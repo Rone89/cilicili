@@ -623,6 +623,8 @@ struct DanmakuSettingsSheet: View {
     let toggleDanmaku: () -> Void
     let updateDanmakuSettings: (DanmakuSettings) -> Void
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.videoDetailSplitSheetDismiss) private var splitSheetDismiss
+    private func closeSheet() { if let splitSheetDismiss { splitSheetDismiss() } else { dismiss() } }
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -635,7 +637,7 @@ struct DanmakuSettingsSheet: View {
                 title: "弹幕设置",
                 closeAccessibilityIdentifier: "ui.videoDetail.sheet.danmakuSettings.done"
             ) {
-                dismiss()
+                closeSheet()
             }
         }.accessibilityIdentifier("ui.videoDetail.sheet.danmakuSettings")
     }

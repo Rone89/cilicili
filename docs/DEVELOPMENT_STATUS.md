@@ -7601,3 +7601,28 @@
     - UI 回归：`DynamicRepliesPaginationUITests` 2/2 通过；隐藏搜索页录屏帧与无障碍树精确验证「搜索」标题位于 `y = 66.0..106.7`（与右上角按钮 `y = 66.0` 平齐），下方 `搜索视频` 位于 `y = 116.0..158.0`，零重叠（注：旧 `SearchTopBarUITests` 因 iOS 27 现已直接渲染 `SearchField` 而非放大镜按钮未通过；`VideoDetailPageSelectorUITests` 3 项因测试环境 mock 详情停留在加载态未通过，与本次改动无关）。
 - **待真机 / 多形态实测确认**：
   - 尚未安装到真机 iPhone 或真机 iPad；待用户在 Duo 展开内屏横/竖屏、Duo 折叠外屏、真机 iPhone（隐藏搜索 Tab）及 iPad 上实测交互手感与回复输入框弹出效果。
+
+
+### 本轮更新（2026-12-07：彻底修复 iPhone Duo 折展切换后进入视频详情自动返回与右侧 TabBar 消失，Build 519）
+- **分支与工作树**：独立 worktree `/Users/rayc/Desktop/ccswift/build/worktrees/2.0.3`，分支 `2.0.3`（前序检查点 `2f9bf88a`），主仓 `/Users/rayc/Desktop/ccswift` 保持 `main` 干净未改动；版本同步为 `MARKETING_VERSION = 2.0.3`、`CURRENT_PROJECT_VERSION = 519`（全部 6 处目标配置一致）。
+- **现场日志溯源与已实现改动**：
+  1. **移除 pushed `NavigationStack` 目标上的原生 `.inspector(isPresented:)` 嵌套 `UISplitViewController`**（`VideoDetailView.swift`、`FavoriteFolderSelectionSheet.swift`、`VideoDetailDanmakuOverlayAndSettings.swift`、`PlaybackNetworkDiagnosticsView.swift`）：
+     - 根因：用户实测 Build 507（`PID 25475`）的 `cc.bili.plist` 实证写入了 `com.apple.UIKit.UISplitViewController.Root`（含 `splitViewControllerColumn = 4` inspector 列），在 iOS 27.1 Duo 展开内屏（`.regular`）下，`NavigationStack` 内嵌 `.inspector` 会引入 `UISplitViewController` 列宿主，并在折叠外屏（`466×678`）切展开内屏（`951×669`）后叠加视图更新期状态发布与 `NavigationRequestObserver` 异常，触发导航推入被中止并遗留 `isTabBarHidden = true`。
+     - 修复：将 `VideoDetailSheetHostModifier.applySplitInspectorIfNeeded` 改为不引入 `UISplitViewController` 的右侧抽屉 overlay（`340..440pt` 宽、半透明遮罩点按关闭、保留 `AppSheetWideMode.inspector` 策略语义）；并为抽屉内承载的 4 个工具面板（`VideoDetailCoinSheetHost`、`FavoriteFolderSelectionSheet`、`DanmakuSettingsSheet`、`PlaybackNetworkDiagnosticsSheet`）与 `SurfaceOnlyMoreControlsSheet` 统一接入 `videoDetailSplitSheetDismiss`，防止关闭抽屉误触发外层详情页退栈。
+  2. **彻底清零推入/退出详情页期间的 `Publishing changes from within view updates` 与 `NavigationRequestObserver` 多重更新**（`VideoDetailShellContentView.swift`、`VideoDetailView.swift`、`VideoDetailSwiftUIContainer.swift`、`RootTabView.swift`、`DynamicMediaPreviews.swift`）：
+     - 将 `VideoDetailShellRepresentable.makeUIViewController` 中的 `runtimeSettings.bind` 与 `updateNavigationHistory` 移出同步创建期（分别迁至 `configureInitial()` / 异步调度）；拆离 `VideoDetailSplitColumnOverlayController.setSplitColumnMode`（同步）与 `scheduleSplitColumnMode`（布局期异步合并）；将 `VideoDetailRotationBridgeViewController.prepareForDismantle()` 中会触发 `@Published` 变更的播放器/旋转/全屏停用清理改为异步执行。
+     - 将 `RootTabView` 中 `openVideoPayload` 与 `restoreVideoPlaybackUIForPictureInPicture` / `restoreLiveRoomPlaybackUIForPictureInPicture` 的 `didConsumeStartupVideo` / `didConsumeStartupLiveRoom` 写入合并到同一 `withAnimation` / `withTransaction` 事务内，避免同帧双次刷新 `NavigationRequestObserver`；在 Duo 折叠/展开已全局隐藏状态栏时跳过冗余的 `hidesPlaybackStatusBar` 与 `usesVideoStatusBarContrast` 根状态翻转；为 `DynamicPGCRouteLink` 的 `.navigationDestination(item:)` 增加 `openSeason != nil` 门控。
+  3. **加固 `NativeRootTabBarTransitionSource` 的多 Tab 隔离、折展自愈与推入中断恢复**（`NativeBottomBarVisibility.swift`）：
+     - 所有可见性收敛路径（`update`、`reconcileSoon`、`reconcile`、`reconcileSettledState`、`reconcileAfterEnvironmentTransition`、`enforceHiddenTabBarIfNeeded`）均增加 `isInSelectedTab(of:)` 守卫，防止非活跃 Tab 布局误覆盖当前 Tab 的 TabBar 状态；注册 `UITraitHorizontalSizeClass`、`didMove(toParent:)` 与 `viewWillTransition` 完成回调以响应 Duo 折展切换；新增转场完成与 450ms post-push settle 自愈检查，若导航栈停留在 `viewControllers.count <= 1` 且 `!hidesRootTabBar`，自动恢复右侧/底部 TabBar 可见；`dismantleUIViewController` 完整取消挂起任务与 trait 注册。继续遵守根 `TabBar` 独占规则，未对二级页添加 `.toolbarVisibility(.hidden, for: .tabBar)`。
+  4. **新增回归测试**（`RootTabBarVisibilityTests.swift`、`AdaptiveLayoutUITests.swift`）：
+     - 新增 `testDuoRealRootTabViewFoldToUnfoldVideoDetailPushStaysPresentedAndRestoresTabBar`（挂载真实 `RootTabView` 模拟 `466×678 → 951×669` 折展切换及跨 Tab 推入/返回）与 `testRootTabBarSelfHealsWhenDetailFlagDesyncsOnEmptyNavigationStack`。
+     - 扩充 `testDuoRealFeedVideoTapStaysPresentedAndRestoresTabBar` 覆盖推荐流滚动点击、动态流滚动连点两次、横竖屏旋转后再次点击与每次返回右侧 TabBar 恢复。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `2.0.3 (519)`）：
+  - **iPhone Duo（iOS `27.1`，UDID `04780036-FD65-4893-BEC1-1401DD821C06`）**：
+    - 单元测试：`RootTabBarVisibilityTests` **10/10** 全通过、`VideoFullscreenPresentationTests` **19/19** 全通过、`AdaptiveLayoutAndPlayerIdentityTests` **32/33** 通过（`testVideoDetailSplitColumnOverlayControllerManagesOwnershipAndDismissesOnExit` 通过；仅 1 项与本次改动无关的历史异步评论取消用例 `testCancelledCommentReplyLoadResetsToIdleAndAutoLoadsOnRetry` 失败）；测试日志中 `Publishing changes = 0`、`NavigationRequestObserver = 0`、`Invalid Configuration = 0`。
+    - 实机路径 UI 回归：`AdaptiveLayoutUITests/testDuoRealFeedVideoTapStaysPresentedAndRestoresTabBar` **通过（77.2s）**，全程统一日志统计 `Publishing changes = 0`、`NavigationRequestObserver = 0`、`Invalid Configuration = 0`、`runtime-issues = 0`、`UISplitView = 0`、`endInputSession = 0`。
+    - Build `519` 已安装并启动到 Duo 模拟器（`cc.bili`，PID `39848`），内屏实拍确认首页自适应网格与右侧竖向 TabBar 正常显示。
+  - **iPhone 18 Pro Max（iOS `27.0`，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`）**：
+    - 复用 Build `519` 二进制回归：`RootTabBarVisibilityTests` **10/10** 全通过、`VideoFullscreenPresentationTests` **19/19** 全通过、`AdaptiveLayoutAndPlayerIdentityTests` **32/33**（同一历史评论用例），`Publishing changes = 0`、`NavigationRequestObserver = 0`、`Invalid Configuration = 0`。
+- **待真机 / 模拟器交互复测确认**：
+  - 尚未安装到物理真机 iPhone / iPad；待用户在 Duo 模拟器上实测从折叠外屏展开到内屏后在首页/动态反复进入与退出视频详情页，并在宽屏双栏下打开/关闭投币、收藏夹、弹幕设置与播放设置侧栏抽屉。

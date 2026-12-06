@@ -17,18 +17,20 @@ struct FavoriteFolderSelectionSheet: View {
     let loadFavoriteFolders: (Bool) async -> Void
     let saveFavoriteFolders: (Set<Int>) async -> Bool
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.videoDetailSplitSheetDismiss) private var splitSheetDismiss
     @State private var selectedFolderIDs = Set<Int>()
     @State private var didInitializeSelection = false
     @State private var retryTask: Task<Void, Never>?
     @State private var retryTaskToken: UUID?
     @State private var saveTask: Task<Void, Never>?
     @State private var saveTaskToken: UUID?
+    private func closeSheet() { if let splitSheetDismiss { splitSheetDismiss() } else { dismiss() } }
     var body: some View {
         NavigationStack {
             Form { folderFormContent }
                 .appNativeSheetRootChrome(title: "选择收藏夹") {
                     cancelPendingTasks()
-                    dismiss()
+                    closeSheet()
                 } trailing: {
                     Button("保存", action: saveSelection)
                         .fontWeight(.semibold)
@@ -114,7 +116,7 @@ struct FavoriteFolderSelectionSheet: View {
             saveTaskToken = nil
             if didSave {
                 Haptics.success()
-                dismiss()
+                closeSheet()
             }
         }
     }

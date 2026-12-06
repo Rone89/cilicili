@@ -955,7 +955,9 @@ struct VideoDetailShellRepresentable: UIViewControllerRepresentable {
     let onOpenDanmakuComposer: () -> Void
     let onNavigateBack: () -> Void
     func makeUIViewController(context: Context) -> VideoDetailRotationBridgeViewController {
-        runtimeSettings.bind(dependencies.libraryStore)
+        let libraryStore = dependencies.libraryStore
+        let settingsStore = runtimeSettings
+        DispatchQueue.main.async { settingsStore.bind(libraryStore) }
         let systemChromeVisibility = $hidesSystemChrome
         let inlineOverlayBottomToolbarHidden = $hidesBottomToolbarForInlineOverlay
         let adaptiveStatusBarStyle = $usesAdaptiveStatusBarStyle
@@ -1002,7 +1004,7 @@ struct VideoDetailShellRepresentable: UIViewControllerRepresentable {
             onPausedCollapsedToolbarVisibilityChange: { syncAsync(pausedCollapsedToolbarVisible, $0) },
             collapsedHeaderBridge: collapsedHeaderBridge, usesTransparentNavigationBar: usesTransparentNavigationBar,
             onNavigateBack: onNavigateBack)
-        controller.updateNavigationHistory(navigationHistory)
+        controller.scheduleNavigationHistoryUpdate(navigationHistory)
         return controller
     }
     func updateUIViewController(_ controller: VideoDetailRotationBridgeViewController, context _: Context) {
@@ -1204,6 +1206,12 @@ struct VideoDetailSplitUtilitySheetPayload: Identifiable {
         }
     }
     func setSplitColumnMode(_ active: Bool) {
+        pendingSplitColumnMode = nil
+        guard isSplitColumnMode != active else { return }
+        isSplitColumnMode = active
+        if !active { dismissAll() }
+    }
+    func scheduleSplitColumnMode(_ active: Bool) {
         let current = pendingSplitColumnMode ?? isSplitColumnMode
         guard current != active else { return }
         pendingSplitColumnMode = active
@@ -1213,10 +1221,7 @@ struct VideoDetailSplitUtilitySheetPayload: Identifiable {
             guard let self else { return }
             self.isSplitColumnModeUpdateScheduled = false
             guard let latest = self.pendingSplitColumnMode else { return }
-            self.pendingSplitColumnMode = nil
-            guard self.isSplitColumnMode != latest else { return }
-            self.isSplitColumnMode = latest
-            if !latest { self.dismissAll() }
+            self.setSplitColumnMode(latest)
         }
     }
     func presentInlineComposer(
@@ -1303,7 +1308,7 @@ extension EnvironmentValues {
             view.setNeedsLayout()
         }
         view.isHidden = !isSplitActive
-        overlay.setSplitColumnMode(isSplitActive)
+        overlay.scheduleSplitColumnMode(isSplitActive)
     }
     func updateCommentThreadPresentation(_ presentation: VideoDetailCommentThreadSheetPresentation?) {
         currentCommentThreadPresentation = presentation

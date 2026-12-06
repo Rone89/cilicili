@@ -324,6 +324,130 @@ import XCTest
         XCTAssertEqual(nav.viewControllers.count, 1)
         XCTAssertFalse(tbc.isTabBarHidden, "返回首页后必须恢复右侧/底部 TabBar 可见性")
     }
+    func testDuoRealRootTabViewFoldToUnfoldVideoDetailPushStaysPresentedAndRestoresTabBar() async throws {
+        func findNav(in vc: UIViewController?) -> UINavigationController? {
+            guard let vc else { return nil }
+            if let nav = vc as? UINavigationController { return nav }
+            for child in vc.children { if let found = findNav(in: child) { return found } }
+            return nil
+        }
+
+        let deps = AppDependencies()
+        let prevOuter = deps.libraryStore.duoOuterBarAxis
+        let prevInner = deps.libraryStore.duoInnerBarAxis
+        deps.libraryStore.setDuoOuterBarAxis(.vertical)
+        deps.libraryStore.setDuoInnerBarAxis(.vertical)
+        defer {
+            deps.libraryStore.setDuoOuterBarAxis(prevOuter)
+            deps.libraryStore.setDuoInnerBarAxis(prevInner)
+        }
+
+        let rootView = RootTabView()
+            .nativeBottomScrollEdgeBlur()
+            .environmentObject(deps)
+            .environmentObject(deps.sessionStore)
+            .environmentObject(deps.libraryStore)
+            .environmentObject(deps.homeRecommendDiagnosticsStore)
+
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let fullBounds = scene.coordinateSpace.bounds
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 466, height: 678)
+        window.rootViewController = UIHostingController(rootView: rootView)
+        window.makeKeyAndVisible()
+        defer { tearDownWindow(window) }
+
+        await waitUntil(timeout: 3.0) { self.findTabBarController(in: window.rootViewController) != nil }
+        let tbc = try XCTUnwrap(findTabBarController(in: window.rootViewController))
+        try await Task.sleep(for: .milliseconds(600))
+        XCTAssertFalse(tbc.isTabBarHidden, "折叠外屏初始 TabBar 应可见")
+
+        // 1) Push & pop a video while in folded cover geometry (466x678)
+        let coverNav = try XCTUnwrap(findNav(in: tbc.selectedViewController))
+        let restoredCover = await PictureInPictureRestoreCoordinator.shared.restoreHandler?(
+            RootTabView.seedVideo(bvid: "BV1GJ411x7h7")
+        )
+        XCTAssertEqual(restoredCover, true, "外屏应成功推入视频详情页")
+        await waitUntil(timeout: 2.5) { coverNav.viewControllers.count == 2 && tbc.isTabBarHidden }
+        try await Task.sleep(for: .milliseconds(800))
+        XCTAssertEqual(coverNav.viewControllers.count, 2, "外屏视频详情页应保持展示")
+        XCTAssertTrue(tbc.isTabBarHidden)
+
+        coverNav.popViewController(animated: true)
+        await waitUntil(timeout: 2.5) { coverNav.viewControllers.count == 1 && !tbc.isTabBarHidden }
+        XCTAssertEqual(coverNav.viewControllers.count, 1)
+        XCTAssertFalse(tbc.isTabBarHidden, "外屏返回后应恢复 TabBar")
+
+        // 2) Transition window geometry from folded cover (466x678) to unfolded inner landscape (fullBounds)
+        window.frame = fullBounds
+        window.setNeedsLayout()
+        window.layoutIfNeeded()
+        try await Task.sleep(for: .milliseconds(800))
+
+        // Switch to Dynamic tab (index 1)
+        if (tbc.viewControllers?.count ?? 0) > 1 {
+            tbc.selectedIndex = 1
+        }
+        try await Task.sleep(for: .milliseconds(600))
+        let innerNav = try XCTUnwrap(findNav(in: tbc.selectedViewController))
+        XCTAssertEqual(innerNav.viewControllers.count, 1)
+        XCTAssertFalse(tbc.isTabBarHidden, "展开到内屏并切换动态后右侧 TabBar 应可见")
+
+        // 3) Push video after fold->unfold transition
+        let restoredInner = await PictureInPictureRestoreCoordinator.shared.restoreHandler?(
+            RootTabView.seedVideo(bvid: "BV1RbCgzLEX4")
+        )
+        XCTAssertEqual(restoredInner, true, "展开态应成功推入视频详情页")
+        await waitUntil(timeout: 2.5) { innerNav.viewControllers.count == 2 }
+        try await Task.sleep(for: .milliseconds(1200))
+        XCTAssertEqual(
+            innerNav.viewControllers.count, 2,
+            "折展切换后进入视频详情页不得自动退回 (navCount=\(innerNav.viewControllers.count), isTabBarHidden=\(tbc.isTabBarHidden))"
+        )
+        XCTAssertTrue(tbc.isTabBarHidden)
+
+        innerNav.popViewController(animated: true)
+        await waitUntil(timeout: 2.5) { innerNav.viewControllers.count == 1 && !tbc.isTabBarHidden }
+        XCTAssertEqual(innerNav.viewControllers.count, 1)
+        XCTAssertFalse(tbc.isTabBarHidden, "展开态返回后右侧 TabBar 必须恢复可见")
+    }
+    func testRootTabBarSelfHealsWhenDetailFlagDesyncsOnEmptyNavigationStack() async throws {
+        final class Driver: ObservableObject {
+            @Published var isDetailPresented = false
+        }
+        struct Host: View {
+            @ObservedObject var driver: Driver
+            var body: some View {
+                TabView {
+                    Tab("首页", systemImage: "house") {
+                        NavigationStack {
+                            Text("Home Root")
+                        }
+                        .coordinatesRootTabBarTransitions(
+                            isDetailPresented: driver.isDetailPresented, hidesRootTabBar: false)
+                    }
+                    Tab("动态", systemImage: "sparkles") {
+                        NavigationStack { Text("Dynamic Root") }
+                    }
+                }
+                .tabViewStyle(.tabBarOnly)
+            }
+        }
+        let driver = Driver()
+        let window = try makeHostedWindow(rootView: Host(driver: driver))
+        defer { tearDownWindow(window) }
+        await waitUntil(timeout: 2.0) { self.findTabBarController(in: window.rootViewController) != nil }
+        let tbc = try XCTUnwrap(findTabBarController(in: window.rootViewController))
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertFalse(tbc.isTabBarHidden)
+
+        // Simulate a stale/aborted push where isDetailPresented flips true without a pushed view controller.
+        driver.isDetailPresented = true
+        await waitUntil(timeout: 1.5) { tbc.isTabBarHidden }
+        // Post-push settle check must self-heal and restore TabBar visibility once stack remains at root.
+        await waitUntil(timeout: 1.5) { !tbc.isTabBarHidden }
+        XCTAssertFalse(tbc.isTabBarHidden, "推入中断且导航栈停留在根页时，TabBar 必须自动恢复可见")
+    }
     func testFullWidthSelectionSheetMatchesContainerWidthOnRegularDisplay() async throws {
         final class Driver: ObservableObject {
             @Published var isPresented = false

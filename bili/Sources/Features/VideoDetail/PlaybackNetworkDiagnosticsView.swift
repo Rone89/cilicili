@@ -260,6 +260,7 @@ struct PlaybackNetworkDiagnosticsSheet: View {
     @ObservedObject var relatedStore: VideoDetailRelatedRenderStore
     @ObservedObject var libraryStore: LibraryStore
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.videoDetailSplitSheetDismiss) private var splitSheetDismiss
     @StateObject private var performanceObserver: PlayerPerformanceSessionObserver
     @State private var isProbingPlaybackCDN = false
     @State private var playbackCDNProbeTask: Task<Void, Never>?
@@ -314,7 +315,7 @@ struct PlaybackNetworkDiagnosticsSheet: View {
                 }
                 probeSection
             }.appNativeSheetRootChrome(title: "网络诊断") {
-                dismiss()
+                if let splitSheetDismiss { splitSheetDismiss() } else { dismiss() }
             }.task {
                 playbackURLPreferenceSnapshots = PlaybackURLPreferenceStore.shared.rankedSnapshots(limit: 8)
                 await refreshHLSBridgeSources()

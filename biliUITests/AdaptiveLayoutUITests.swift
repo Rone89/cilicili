@@ -2,6 +2,149 @@ import XCTest
 
 @MainActor final class AdaptiveLayoutUITests: XCTestCase {
     override func setUpWithError() throws { continueAfterFailure = false }
+    func testDuoRealFeedVideoTapStaysPresentedAndRestoresTabBar() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-test-enable-animations"]
+        app.launch()
+        addTeardownBlock { app.terminate() }
+
+        let playerFrame = element("ui.videoDetail.playerFrame", in: app).firstMatch
+        let backButton = app.buttons["video.detail.history-back"].firstMatch
+        let homeTab = app.buttons["首页"].firstMatch
+        let dynamicTab = app.buttons["动态"].firstMatch
+
+        // 1) Home tab: scroll down then tap a real visible video card
+        let homeModeMenu = app.buttons["home.feed.modeMenu"].firstMatch
+        XCTAssertTrue(homeModeMenu.waitForExistence(timeout: 20), app.debugDescription)
+        let feedScroll = app.scrollViews.firstMatch
+        XCTAssertTrue(feedScroll.waitForExistence(timeout: 15), app.debugDescription)
+        let hasHomeCard = waitForCondition(timeout: 20) {
+            feedScroll.buttons.allElementsBoundByIndex.contains {
+                $0.exists && $0.frame.width > 120 && $0.frame.height > 100 && $0.frame.minY >= 120 && $0.frame.maxY <= 620
+            }
+        }
+        XCTAssertTrue(hasHomeCard, "Home feed cards did not load:\n\(app.debugDescription)")
+        feedScroll.swipeUp(velocity: .slow)
+        Thread.sleep(forTimeInterval: 0.8)
+        let candidate = feedScroll.buttons.allElementsBoundByIndex.first {
+            $0.exists && $0.frame.width > 120 && $0.frame.height > 100
+                && $0.frame.minY >= 140 && $0.frame.maxY <= 580 && $0.frame.maxX <= 860
+        }
+        XCTAssertNotNil(candidate, "No visible Home video card after scroll:\n\(app.debugDescription)")
+        candidate?.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        let homeAppeared = playerFrame.waitForExistence(timeout: 5)
+        Thread.sleep(forTimeInterval: 2.0)
+        let homeStillPresented = playerFrame.exists
+        XCTAssertTrue(
+            homeAppeared && homeStillPresented,
+            "[Step1 Home scrolled] 进入视频详情页自动退回 (appeared=\(homeAppeared), stillPresented=\(homeStillPresented))\n\(app.debugDescription)"
+        )
+        XCTAssertTrue(backButton.waitForExistence(timeout: 5), app.debugDescription)
+        backButton.tap()
+        Thread.sleep(forTimeInterval: 1.2)
+        XCTAssertTrue(
+            dynamicTab.waitForExistence(timeout: 5),
+            "[Step1 Home back] 返回首页后右侧 TabBar 消失\n\(app.debugDescription)"
+        )
+
+        // 2) Switch to Dynamic tab -> scroll down twice -> tap video card
+        dynamicTab.tap()
+        let dynamicTitle = app.staticTexts["dynamic.feed.title"].firstMatch
+        XCTAssertTrue(dynamicTitle.waitForExistence(timeout: 15), app.debugDescription)
+        let dynamicCardQuery = app.descendants(matching: .any).matching(
+            NSPredicate(
+                format: "identifier BEGINSWITH %@ OR identifier BEGINSWITH %@",
+                "dynamic.uniformGrid.card.", "dynamic.waterfall.card."
+            )
+        )
+        XCTAssertTrue(dynamicCardQuery.firstMatch.waitForExistence(timeout: 25), app.debugDescription)
+
+        let dynScroll = app.scrollViews.firstMatch
+        if dynScroll.exists {
+            dynScroll.swipeUp(velocity: .slow)
+            Thread.sleep(forTimeInterval: 0.5)
+            dynScroll.swipeUp(velocity: .slow)
+            Thread.sleep(forTimeInterval: 0.8)
+        }
+        let tappableDynButton = dynamicCardQuery.allElementsBoundByIndex
+            .compactMap { card -> XCUIElement? in
+                let button = card.buttons.firstMatch
+                return (button.exists && button.frame.height > 80 && button.frame.minY >= 120 && button.frame.maxY <= 580 && button.frame.maxX <= 860) ? button : nil
+            }
+            .first
+        XCTAssertNotNil(tappableDynButton, "No visible dynamic card button after scroll:\n\(app.debugDescription)")
+        tappableDynButton?.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+
+        let dynAppeared = playerFrame.waitForExistence(timeout: 5)
+        Thread.sleep(forTimeInterval: 2.0)
+        let dynStillPresented = playerFrame.exists
+        XCTAssertTrue(
+            dynAppeared && dynStillPresented,
+            "[Step2 Dynamic scrolled #1] 点击动态视频后自动退回 (appeared=\(dynAppeared), stillPresented=\(dynStillPresented))\n\(app.debugDescription)"
+        )
+        XCTAssertTrue(backButton.waitForExistence(timeout: 5), app.debugDescription)
+        backButton.tap()
+        Thread.sleep(forTimeInterval: 1.2)
+        XCTAssertTrue(
+            homeTab.waitForExistence(timeout: 5),
+            "[Step2 Dynamic back #1] 返回动态页后右侧 TabBar 消失\n\(app.debugDescription)"
+        )
+
+        // 3) Tap a 2nd dynamic video card in the same session
+        let secondDynButton = dynamicCardQuery.allElementsBoundByIndex
+            .compactMap { card -> XCUIElement? in
+                let button = card.buttons.firstMatch
+                return (button.exists && button.frame.height > 80 && button.frame.minY >= 120 && button.frame.maxY <= 580 && button.frame.maxX <= 860) ? button : nil
+            }
+            .dropFirst()
+            .first ?? tappableDynButton
+        secondDynButton?.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        let dyn2Appeared = playerFrame.waitForExistence(timeout: 5)
+        Thread.sleep(forTimeInterval: 2.0)
+        let dyn2StillPresented = playerFrame.exists
+        XCTAssertTrue(
+            dyn2Appeared && dyn2StillPresented,
+            "[Step3 Dynamic #2] 第二次进入视频详情页自动退回 (appeared=\(dyn2Appeared), stillPresented=\(dyn2StillPresented))\n\(app.debugDescription)"
+        )
+        XCTAssertTrue(backButton.waitForExistence(timeout: 5), app.debugDescription)
+        backButton.tap()
+        Thread.sleep(forTimeInterval: 1.2)
+        XCTAssertTrue(
+            homeTab.waitForExistence(timeout: 5),
+            "[Step3 Dynamic back #2] 第二次返回动态页后右侧 TabBar 消失\n\(app.debugDescription)"
+        )
+
+        // 4) Rotate to portrait and back to landscape, then enter video detail again
+        XCUIDevice.shared.orientation = .portrait
+        _ = waitForCondition(timeout: 4) { app.windows.firstMatch.frame.height > app.windows.firstMatch.frame.width }
+        Thread.sleep(forTimeInterval: 0.6)
+        XCUIDevice.shared.orientation = .landscapeLeft
+        _ = waitForCondition(timeout: 4) { app.windows.firstMatch.frame.width > app.windows.firstMatch.frame.height }
+        Thread.sleep(forTimeInterval: 0.8)
+
+        let postRotateButton = dynamicCardQuery.allElementsBoundByIndex
+            .compactMap { card -> XCUIElement? in
+                let button = card.buttons.firstMatch
+                return (button.exists && button.frame.height > 80 && button.frame.minY >= 120 && button.frame.maxY <= 580 && button.frame.maxX <= 860) ? button : nil
+            }
+            .first
+        XCTAssertNotNil(postRotateButton, app.debugDescription)
+        postRotateButton?.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        let postRotAppeared = playerFrame.waitForExistence(timeout: 5)
+        Thread.sleep(forTimeInterval: 2.0)
+        let postRotStillPresented = playerFrame.exists
+        XCTAssertTrue(
+            postRotAppeared && postRotStillPresented,
+            "[Step4 Post-rotation] 旋转后再进入视频详情页自动退回 (appeared=\(postRotAppeared), stillPresented=\(postRotStillPresented))\n\(app.debugDescription)"
+        )
+        XCTAssertTrue(backButton.waitForExistence(timeout: 5), app.debugDescription)
+        backButton.tap()
+        Thread.sleep(forTimeInterval: 1.2)
+        XCTAssertTrue(
+            homeTab.waitForExistence(timeout: 5),
+            "[Step4 Post-rotation back] 旋转后返回右侧 TabBar 消失\n\(app.debugDescription)"
+        )
+    }
     func testAdaptiveVideoDetailSplitAndFullscreenAcrossOrientations() {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()

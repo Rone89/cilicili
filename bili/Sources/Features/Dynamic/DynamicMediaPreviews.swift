@@ -258,8 +258,8 @@ struct DynamicPGCRouteLink: View {
     var compact = false
     @Environment(\.openPgcSeasonRouteAction) private var openSeason
     @State private var selectedRoute: PgcSeasonRoute?
-    var body: some View {
-        Group {
+    @ViewBuilder var body: some View {
+        let baseContent = Group {
             if let route = pgc.playbackRoute {
                 Button {
                     if let openSeason { openSeason(route) } else { selectedRoute = route }
@@ -271,9 +271,12 @@ struct DynamicPGCRouteLink: View {
             } else {
                 DynamicPGCPreview(pgc: pgc, compact: compact)
             }
-        }.accessibilityIdentifier("dynamic.pgc.card.\(pgc.episodeID ?? pgc.seasonID ?? 0)").navigationDestination(
-            item: $selectedRoute
-        ) { PgcSeasonPlaybackRouteView(route: $0) }
+        }.accessibilityIdentifier("dynamic.pgc.card.\(pgc.episodeID ?? pgc.seasonID ?? 0)")
+        if openSeason != nil {
+            baseContent
+        } else {
+            baseContent.navigationDestination(item: $selectedRoute) { PgcSeasonPlaybackRouteView(route: $0) }
+        }
     }
 }
 

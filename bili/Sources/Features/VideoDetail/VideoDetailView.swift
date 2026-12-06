@@ -345,11 +345,13 @@ struct VideoDetailContentPage: View {
 
 struct VideoDetailCoinSheetHost: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.videoDetailSplitSheetDismiss) private var splitSheetDismiss
     @Environment(\.appThemeTintColor) private var appTintColor
     @ObservedObject var viewModel: VideoDetailViewModel
     @State private var selectedCoinCount = 1
     @State private var shouldLike = true
     @State private var isSubmitting = false
+    private func closeSheet() { if let splitSheetDismiss { splitSheetDismiss() } else { dismiss() } }
     private var remainingCoinCount: Int { max(0, 2 - viewModel.interactionState.coinCount) }
     private var availableCoinCounts: [Int] { remainingCoinCount > 0 ? Array(1...remainingCoinCount) : [] }
     var body: some View {
@@ -379,7 +381,7 @@ struct VideoDetailCoinSheetHost: View {
                 }.padding(.horizontal, 24).padding(.vertical, 12)
             }
                 .appNativeSheetRootChrome(title: "投币") {
-                    dismiss()
+                    closeSheet()
                 } trailing: {
                     Button {
                         shouldLike.toggle()
@@ -404,7 +406,7 @@ struct VideoDetailCoinSheetHost: View {
             isSubmitting = false
             if succeeded {
                 Haptics.success()
-                dismiss()
+                closeSheet()
             }
         }
     }
@@ -597,13 +599,37 @@ private struct VideoDetailSheetHostModifier: ViewModifier {
         sheetContext: AppVideoSheetContext,
         maxHeight: CGFloat?
     ) -> some View {
-        let isInspectorPresented = Binding<Bool>(
-            get: { usesInspector && inspectorPresentedBinding.wrappedValue },
-            set: { newValue in if !newValue { dismissAllInspectorSheets() } }
-        )
-        return base.inspector(isPresented: isInspectorPresented) {
-            inspectorActiveContent(maxHeight: maxHeight)
-                .inspectorColumnWidth(min: 340, ideal: sheetContext.inspectorWidth, max: 440)
+        let isPresented = usesInspector && inspectorPresentedBinding.wrappedValue
+        let panelWidth = min(max(sheetContext.inspectorWidth, 340), 440)
+        return base.overlay {
+            if isPresented {
+                ZStack(alignment: .trailing) {
+                    Color.black.opacity(0.28)
+                        .ignoresSafeArea()
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            dismissAllInspectorSheets()
+                        }
+                        .accessibilityLabel("关闭面板")
+                        .accessibilityAddTraits(.isButton)
+                    inspectorActiveContent(maxHeight: maxHeight)
+                        .frame(width: panelWidth)
+                        .frame(maxHeight: .infinity)
+                        .background(Color(.systemGroupedBackground))
+                        .clipShape(
+                            UnevenRoundedRectangle(
+                                topLeadingRadius: 20,
+                                bottomLeadingRadius: 20,
+                                bottomTrailingRadius: 0,
+                                topTrailingRadius: 0,
+                                style: .continuous
+                            )
+                        )
+                        .shadow(color: .black.opacity(0.24), radius: 16, x: -4, y: 0)
+                        .transition(.move(edge: .trailing).combined(with: .opacity))
+                }
+                .animation(.snappy(duration: 0.26, extraBounce: 0), value: isPresented)
+            }
         }
     }
 
@@ -710,7 +736,10 @@ private struct VideoDetailSheetHostModifier: ViewModifier {
             detailViewModel: viewModel, viewModel: presentation.playerViewModel,
             qualityStore: viewModel.playbackRenderStore.qualityControlStore,
             selectPlayVariant: { viewModel.selectPlayVariant($0) },
-            onToggleDanmaku: { viewModel.toggleDanmaku() }, close: { route.wrappedValue = nil }
+            onToggleDanmaku: { viewModel.toggleDanmaku() }, close: {
+                presentation.finish()
+                route.wrappedValue = nil
+            }
         ).environment(\.videoDetailBelowPlayerSheetMaxHeight, maxHeight)
     }
 
@@ -1099,6 +1128,7 @@ struct VideoDetailView: View {
             .environment(\.navigationHistoryBackAction, popOneVideoLevel)
     }
     private func configureInitial() {
+        runtimeSettings.bind(dependencies.libraryStore)
         if !hasAppliedInitialDefaultTab {
             hasAppliedInitialDefaultTab = true
             let resolvedTab = VideoDetailViewPresentationState.resolveInitialContentTab(

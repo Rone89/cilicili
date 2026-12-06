@@ -2442,24 +2442,36 @@ struct VideoRotationFrameReportFloatingWindow: View {
         let viewModel = contentController.viewModel
         viewModel.isRouteRemovedFromNavigationStack = nil
         viewModel.playerWindowFrameProvider = nil
-        if !viewModel.isAwaitingRelatedVideoReturnPlayback {
+        let shouldStopPlayback = !viewModel.isAwaitingRelatedVideoReturnPlayback
+        let preferredWindow = view.window
+        let preferredFrameInWindow = convertedPlayerFrame(in: preferredWindow)
+        if shouldStopPlayback {
             viewModel.markExitingVideoDetailRoute()
-            let preferredWindow = view.window
-            let handedOff = viewModel.handoffToSystemMiniPlayerIfEligible(
-                preferredFrameInWindow: convertedPlayerFrame(in: preferredWindow), preferredWindow: preferredWindow)
-            if !handedOff { viewModel.stopPlaybackForDeallocation() }
         }
         collapsedBarDragController.detach()
         collapsedHeaderBridge?.onResumePlayback = nil
         collapsedHeaderBridge?.onExpandPausedPlayer = nil
         navigationBarTouchPassthrough.end()
-        setImmersivePlayback(false)
-        fullscreenStage.forceAbortAndRestore()
-        recoverInterruptedRotationIfNeeded(reason: "dismantle")
         cancelRotationTasks()
-        rotationCoordinator.deactivate(in: view.window?.windowScene)
-        contentController.prepareForDismantle()
         releaseSystemBackGestureOwnership()
+        let contentController = self.contentController
+        let rotationCoordinator = self.rotationCoordinator
+        let fullscreenStage = self.fullscreenStage
+        let windowScene = preferredWindow?.windowScene
+        // Defer @Published-mutating cleanup to the next main runloop tick so dismantling inside
+        // SwiftUI's view-graph teardown never emits "Publishing changes from within view updates".
+        DispatchQueue.main.async { [weak self] in
+            if shouldStopPlayback {
+                let handedOff = viewModel.handoffToSystemMiniPlayerIfEligible(
+                    preferredFrameInWindow: preferredFrameInWindow, preferredWindow: preferredWindow)
+                if !handedOff { viewModel.stopPlaybackForDeallocation() }
+            }
+            self?.setImmersivePlayback(false)
+            fullscreenStage.forceAbortAndRestore()
+            self?.recoverInterruptedRotationIfNeeded(reason: "dismantle")
+            rotationCoordinator.deactivate(in: windowScene)
+            contentController.prepareForDismantle()
+        }
     }
     override func viewWillTransition(to size: CGSize, with transitionCoordinator: UIViewControllerTransitionCoordinator)
     {

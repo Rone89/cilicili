@@ -153,12 +153,14 @@ struct RootTabView: View {
                 usesVideoStatusBarContrast ? .dark : rootSettings.appearanceMode.preferredColorScheme
             ).onPreferenceChange(VideoDetailStatusBarContrastPreferenceKey.self) { active in
                 let resolvedAppearance = runtimeSettings.appearanceMode.preferredColorScheme ?? systemColorScheme
-                let effectiveActive = active && resolvedAppearance != .dark
+                let effectiveActive =
+                    active && resolvedAppearance != .dark && !isDuoInnerFullscreenActive && !isDuoFoldedCoverActive
                 guard usesVideoStatusBarContrast != effectiveActive else { return }
                 videoContentColorScheme = effectiveActive ? systemColorScheme : nil
                 usesVideoStatusBarContrast = effectiveActive
             }.onPreferenceChange(PlaybackDetailStatusBarHiddenPreferenceKey.self) { hidden in
-                if hidesPlaybackStatusBar != hidden { hidesPlaybackStatusBar = hidden }
+                let effectiveHidden = (isDuoInnerFullscreenActive || isDuoFoldedCoverActive) ? false : hidden
+                if hidesPlaybackStatusBar != effectiveHidden { hidesPlaybackStatusBar = effectiveHidden }
             }.onChange(of: systemColorScheme) { _, newScheme in
                 if (runtimeSettings.appearanceMode.preferredColorScheme ?? newScheme) == .dark,
                     usesVideoStatusBarContrast
@@ -618,8 +620,10 @@ struct RootTabView: View {
         if !SystemMiniPlayerCoordinator.shared.hasRetainedSession(for: video) { beginPlaybackPreload(for: video) }
         if !activeRootNavigationPathIsEmpty { ActivePlaybackCoordinator.shared.pauseActivePlaybackForNavigation() }
         let opensFromStartup = shouldStartDetail && !didConsumeStartupVideo
-        didConsumeStartupVideo = true
-        let push = { appendActiveRootRoute(route) }
+        let push = {
+            if !didConsumeStartupVideo { didConsumeStartupVideo = true }
+            appendActiveRootRoute(route)
+        }
         if opensFromStartup {
             var transaction = Transaction()
             transaction.disablesAnimations = true
@@ -651,27 +655,36 @@ struct RootTabView: View {
         }
     }
     func restoreLiveRoomPlaybackUIForPictureInPicture(_ room: LiveRoom) async -> Bool {
-        didConsumeStartupLiveRoom = true
-        let released = await restorePictureInPictureRoute(room, maxAttempts: 35) {
+        let released = await restorePictureInPictureRoute(
+            room,
+            beforeAppend: { if !didConsumeStartupLiveRoom { didConsumeStartupLiveRoom = true } },
+            maxAttempts: 35
+        ) {
             !SystemMiniPlayerCoordinator.shared.hasRetainedLiveSession(for: room.roomID)
         }
         return released && !SystemMiniPlayerCoordinator.shared.hasRetainedLiveSession(for: room.roomID)
     }
     func restoreVideoPlaybackUIForPictureInPicture(_ video: VideoItem) async -> Bool {
         if !SystemMiniPlayerCoordinator.shared.hasRetainedSession(for: video) { beginPlaybackPreload(for: video) }
-        didConsumeStartupVideo = true
-        return await restorePictureInPictureRoute(video, maxAttempts: 25) {
+        return await restorePictureInPictureRoute(
+            video,
+            beforeAppend: { if !didConsumeStartupVideo { didConsumeStartupVideo = true } },
+            maxAttempts: 25
+        ) {
             !SystemMiniPlayerCoordinator.shared.hasRetainedSession(for: video)
         }
     }
     private func restorePictureInPictureRoute<Route: Hashable>(
-        _ route: Route, maxAttempts: Int, isSessionReleased: () -> Bool
+        _ route: Route, beforeAppend: () -> Void = {}, maxAttempts: Int, isSessionReleased: () -> Bool
     ) async -> Bool {
         AppOrientationLock.restorePortrait()
         let targetCount = activeRootNavigationPathCount + 1
         var transaction = Transaction()
         transaction.disablesAnimations = true
-        withTransaction(transaction) { appendActiveRootRoute(route) }
+        withTransaction(transaction) {
+            beforeAppend()
+            appendActiveRootRoute(route)
+        }
         for _ in 0..<maxAttempts {
             await Task.yield()
             if activeRootNavigationPathCount >= targetCount, isSessionReleased() { break }

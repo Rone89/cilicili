@@ -38,7 +38,7 @@ private struct NativeRootTabBarTransitionSource: UIViewControllerRepresentable {
         controller.installRootTabTap()
         controller.update(isDetailPresented: isDetailPresented, hidesRootTabBar: hidesRootTabBar)
     }
-    static func dismantleUIViewController(_ controller: Controller, coordinator: ()) { controller.removeRootTabTap() }
+    static func dismantleUIViewController(_ controller: Controller, coordinator: ()) { controller.cleanup() }
     final class Controller: UIViewController, UIGestureRecognizerDelegate {
         var onRootTabTap: (() -> Void)?
         var capturesSelectedTabTap, isSearchTab: Bool
@@ -53,6 +53,8 @@ private struct NativeRootTabBarTransitionSource: UIViewControllerRepresentable {
         private var hidesRootTabBar, isDetailPresented: Bool
         private var isRevealingForPopTransition = false
         private var reconcileTask: Task<Void, Never>?
+        private var settleCheckTask: Task<Void, Never>?
+        private var traitChangeRegistration: (any UITraitChangeRegistration)?
         init(
             isDetailPresented: Bool, hidesRootTabBar: Bool, onRootTabTap: (() -> Void)?, capturesSelectedTabTap: Bool,
             isSearchTab: Bool
@@ -72,6 +74,17 @@ private struct NativeRootTabBarTransitionSource: UIViewControllerRepresentable {
             view.backgroundColor = .clear
             view.isUserInteractionEnabled = false
             self.view = view
+        }
+        override func viewDidLoad() {
+            super.viewDidLoad()
+            traitChangeRegistration = registerForTraitChanges([UITraitHorizontalSizeClass.self]) {
+                (self: Controller, _) in
+                self.reconcileAfterEnvironmentTransition()
+            }
+        }
+        override func didMove(toParent parent: UIViewController?) {
+            super.didMove(toParent: parent)
+            if parent != nil { reconcileAfterEnvironmentTransition() }
         }
         override func viewWillAppear(_ animated: Bool) {
             super.viewWillAppear(animated)
@@ -114,7 +127,7 @@ private struct NativeRootTabBarTransitionSource: UIViewControllerRepresentable {
             super.viewWillTransition(to: size, with: coordinator)
             coordinator.animate(
                 alongsideTransition: { [weak self] _ in self?.enforceHiddenTabBarIfNeeded() },
-                completion: { [weak self] _ in self?.enforceHiddenTabBarIfNeeded() })
+                completion: { [weak self] _ in self?.reconcileAfterEnvironmentTransition() })
         }
         func installRootTabTap() {
             guard onRootTabTap != nil, let controller = enclosingTabBarController(),
@@ -131,10 +144,14 @@ private struct NativeRootTabBarTransitionSource: UIViewControllerRepresentable {
             self.isDetailPresented = isDetailPresented
             self.hidesRootTabBar = hidesRootTabBar
             let shouldHide = isDetailPresented || hidesRootTabBar
-            if !shouldHide, viewIfLoaded?.window != nil, let navigationController = selectedNavigationController(),
+            if !shouldHide, viewIfLoaded?.window != nil,
+                let tabBarController = enclosingTabBarController(),
+                isInSelectedTab(of: tabBarController),
+                let navigationController = selectedNavigationController(),
                 let coordinator = navigationController.transitionCoordinator
             {
                 reconcileTask?.cancel()
+                settleCheckTask?.cancel()
                 setRootTabBarHidden(false, animated: true)
                 coordinator.animate(alongsideTransition: nil) { [weak self] _ in
                     self?.reconcile(animated: false)
@@ -142,6 +159,17 @@ private struct NativeRootTabBarTransitionSource: UIViewControllerRepresentable {
                 return
             }
             reconcileSoon()
+        }
+        func cleanup() {
+            reconcileTask?.cancel()
+            reconcileTask = nil
+            settleCheckTask?.cancel()
+            settleCheckTask = nil
+            if let traitChangeRegistration {
+                unregisterForTraitChanges(traitChangeRegistration)
+                self.traitChangeRegistration = nil
+            }
+            removeRootTabTap()
         }
         func removeRootTabTap() { rootTabTap.view?.removeGestureRecognizer(rootTabTap) }
         // A minimized tab is a menu button with a non-nil accessibility value:
@@ -185,17 +213,68 @@ private struct NativeRootTabBarTransitionSource: UIViewControllerRepresentable {
         }
         private func reconcileSoon() {
             reconcileTask?.cancel()
+            settleCheckTask?.cancel()
             reconcileTask = Task { @MainActor [weak self] in
                 await Task.yield()
                 guard !Task.isCancelled, let self, self.viewIfLoaded?.window != nil,
+                    let tabBarController = self.enclosingTabBarController(),
+                    self.isInSelectedTab(of: tabBarController),
                     let navigationController = self.selectedNavigationController()
                 else { return }
-                let animated = navigationController.transitionCoordinator != nil
-                self.setRootTabBarHidden(self.isDetailPresented || self.hidesRootTabBar, animated: animated)
+                let coordinator = navigationController.transitionCoordinator
+                let animated = coordinator != nil
+                let shouldHide = self.isDetailPresented || self.hidesRootTabBar
+                self.setRootTabBarHidden(shouldHide, animated: animated)
+                if let coordinator {
+                    coordinator.animate(alongsideTransition: nil) { [weak self] _ in
+                        self?.reconcileSettledState()
+                    }
+                } else if shouldHide && !self.hidesRootTabBar {
+                    self.schedulePostPushSettleCheck()
+                }
             }
         }
+        private func schedulePostPushSettleCheck() {
+            settleCheckTask?.cancel()
+            settleCheckTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(450))
+                guard !Task.isCancelled, let self else { return }
+                self.reconcileSettledState()
+            }
+        }
+        private func reconcileAfterEnvironmentTransition() {
+            guard viewIfLoaded?.window != nil, let tabBarController = enclosingTabBarController(),
+                isInSelectedTab(of: tabBarController)
+            else { return }
+            reconcileSettledState()
+        }
+        private func reconcileSettledState() {
+            guard !isRevealingForPopTransition, viewIfLoaded?.window != nil,
+                let tabBarController = enclosingTabBarController(),
+                isInSelectedTab(of: tabBarController),
+                let navigationController = selectedNavigationController()
+            else { return }
+            if let coordinator = navigationController.transitionCoordinator {
+                coordinator.animate(alongsideTransition: nil) { [weak self] _ in
+                    self?.reconcileSettledState()
+                }
+                return
+            }
+            let actuallyHasDetail = navigationController.viewControllers.count > 1
+            let shouldHide = hidesRootTabBar || (isDetailPresented && actuallyHasDetail)
+            setRootTabBarHidden(shouldHide, animated: false)
+        }
         private func reconcile(animated: Bool) {
-            guard viewIfLoaded?.window != nil, selectedNavigationController() != nil else { return }
+            guard viewIfLoaded?.window != nil, let tabBarController = enclosingTabBarController(),
+                isInSelectedTab(of: tabBarController),
+                let navigationController = selectedNavigationController()
+            else { return }
+            if !hidesRootTabBar && navigationController.transitionCoordinator == nil
+                && navigationController.viewControllers.count <= 1
+            {
+                setRootTabBarHidden(false, animated: animated)
+                return
+            }
             setRootTabBarHidden(isDetailPresented || hidesRootTabBar, animated: animated)
         }
         private func setRootTabBarHidden(_ hidden: Bool, animated: Bool) {
@@ -206,17 +285,24 @@ private struct NativeRootTabBarTransitionSource: UIViewControllerRepresentable {
         }
         private func enforceHiddenTabBarIfNeeded() {
             guard !isRevealingForPopTransition, viewIfLoaded?.window != nil,
-                let tabBarController = enclosingTabBarController()
+                let tabBarController = enclosingTabBarController(),
+                isInSelectedTab(of: tabBarController),
+                let navigationController = selectedNavigationController()
             else { return }
-            if isDetailPresented || hidesRootTabBar {
+            let hasDetailOrTransition =
+                navigationController.viewControllers.count > 1 || navigationController.transitionCoordinator != nil
+            if hidesRootTabBar || (isDetailPresented && hasDetailOrTransition) {
                 if !tabBarController.isTabBarHidden { tabBarController.setTabBarHidden(true, animated: false) }
-            } else if tabBarController.isTabBarHidden,
-                let navigationController = selectedNavigationController(),
+            } else if !isDetailPresented, !hidesRootTabBar, tabBarController.isTabBarHidden,
                 navigationController.transitionCoordinator == nil,
                 navigationController.viewControllers.count <= 1
             {
                 tabBarController.setTabBarHidden(false, animated: false)
             }
+        }
+        private func isInSelectedTab(of tabBarController: UITabBarController) -> Bool {
+            guard let selected = tabBarController.selectedViewController else { return true }
+            return isDescendant(of: selected)
         }
         private func isDescendant(of ancestor: UIViewController) -> Bool {
             var current: UIViewController? = self
