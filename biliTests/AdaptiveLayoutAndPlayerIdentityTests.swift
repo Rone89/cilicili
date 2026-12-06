@@ -1491,6 +1491,9 @@ import XCTest
                 hostSafeAreaRight: 84, hostAdditionalRight: 0, parentSafeAreaRight: 84), -84, accuracy: 0.1)
         XCTAssertEqual(
             AdaptiveLayoutPolicy.duoTrailingSafeAreaAdditionalInset(
+                hostSafeAreaRight: 84, hostAdditionalRight: -84, parentSafeAreaRight: 84), -84, accuracy: 0.1)
+        XCTAssertEqual(
+            AdaptiveLayoutPolicy.duoTrailingSafeAreaAdditionalInset(
                 hostSafeAreaRight: 0, hostAdditionalRight: -84, parentSafeAreaRight: 84), -84, accuracy: 0.1)
         XCTAssertEqual(
             AdaptiveLayoutPolicy.duoTrailingSafeAreaAdditionalInset(
@@ -1519,5 +1522,67 @@ import XCTest
         DuoCoverTrailingSafeAreaCoordinator.deactivate(token: tokenB, host: host)
         XCTAssertEqual(host.additionalSafeAreaInsets.right, 0, accuracy: 0.1)
         XCTAssertEqual(DuoCoverTrailingSafeAreaCoordinator.activeTokenCount(for: host), 0)
+    }
+    @MainActor func testDuoCoverTrailingSafeAreaNeutralizerPreservesInsetDuringCoveredPushAndRestoresOnRemoval() {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 500, height: 900))
+        let host = UIViewController()
+        let nav = UINavigationController(rootViewController: host)
+        nav.additionalSafeAreaInsets.right = 84
+        window.rootViewController = nav
+        window.makeKeyAndVisible()
+        nav.view.layoutIfNeeded()
+        host.view.layoutIfNeeded()
+
+        let neutralizer = DuoCoverTrailingSafeAreaNeutralizer.Controller(isActive: true)
+        host.addChild(neutralizer)
+        host.view.addSubview(neutralizer.view)
+        neutralizer.didMove(toParent: host)
+        neutralizer.viewWillAppear(false)
+        neutralizer.viewDidAppear(false)
+
+        XCTAssertEqual(host.additionalSafeAreaInsets.right, -84, accuracy: 0.1)
+        XCTAssertEqual(DuoCoverTrailingSafeAreaCoordinator.activeTokenCount(for: host), 1)
+
+        // Simulating a push onto VideoDetailView covering `host` must NOT clear host's trailing inset mid-transition.
+        neutralizer.viewWillDisappear(true)
+        neutralizer.viewDidDisappear(true)
+        XCTAssertEqual(host.additionalSafeAreaInsets.right, -84, accuracy: 0.1)
+        XCTAssertEqual(DuoCoverTrailingSafeAreaCoordinator.activeTokenCount(for: host), 1)
+
+        // Removing the neutralizer (e.g. popping `host`) must restore the inset and release the token.
+        neutralizer.willMove(toParent: nil)
+        neutralizer.view.removeFromSuperview()
+        neutralizer.removeFromParent()
+        XCTAssertEqual(host.additionalSafeAreaInsets.right, 0, accuracy: 0.1)
+        XCTAssertEqual(DuoCoverTrailingSafeAreaCoordinator.activeTokenCount(for: host), 0)
+
+        window.isHidden = true
+    }
+    @MainActor func testFavoriteResourceEntryParsesUGCFirstCIDAndOriginalSortFastPath() throws {
+        let json = """
+        {
+          "medias": [
+            {
+              "id": 123456,
+              "bvid": "BV1favTest123",
+              "title": "收藏夹测试视频",
+              "cover": "https://i0.hdslb.com/bfs/archive/test.jpg",
+              "duration": 321,
+              "fav_time": 1700000000,
+              "upper": { "mid": 42, "name": "测试UP", "face": "https://i0.hdslb.com/bfs/face/test.jpg" },
+              "cnt_info": { "play": 8888, "collect": 99 },
+              "ugc": { "first_cid": 987654321 }
+            }
+          ]
+        }
+        """
+        let payload = try JSONDecoder().decode(DynamicJSONValue.self, from: Data(json.utf8))
+        let entries = payload.accountVideoEntries
+        XCTAssertEqual(entries.count, 1)
+        XCTAssertEqual(entries[0].bvid, "BV1favTest123")
+        XCTAssertEqual(entries[0].aid, 123456)
+        XCTAssertEqual(entries[0].cid, 987654321)
+        XCTAssertEqual(entries[0].videoItem.cid, 987654321)
+        XCTAssertEqual(LibraryVideoOrder.original.arrange(entries, query: "   "), entries)
     }
 }

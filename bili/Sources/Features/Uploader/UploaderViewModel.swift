@@ -7,7 +7,7 @@ enum UploaderVideoOrder: String, CaseIterable, Identifiable, Sendable {
     var title: String { self == .pubdate ? "最新发布" : "最多播放" }
 }
 
-enum UploaderSpaceLibraryKind: String {
+enum UploaderSpaceLibraryKind: String, Hashable {
     case favorites, bangumi
     var title: String { self == .favorites ? "收藏" : "追番" }
 }

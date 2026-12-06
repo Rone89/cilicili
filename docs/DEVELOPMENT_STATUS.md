@@ -7523,3 +7523,19 @@
   - 单元测试 30/30 全部通过（`** TEST SUCCEEDED **`）：`PlayerFormalPlaybackConfigurationTests` 底部 Tab 相关 5/5（含新增 5 个上限、拖拽排序持久化、隐藏默认页过滤与设置备份导入导出）、`RootTabBarVisibilityTests`、`FormalStartupFeatureTests`、`SettingsBackupTests`。
   - UI 回归测试 2/2 全部通过（`** TEST EXECUTE SUCCEEDED **`）：`RootTabScrollUITests.testEnablingTabFromStandaloneHomePreservesSettingsScroll` 与 `testHiddenMineSwitchKeepsVisibleTabsAndHomeButtonStillReturns`。
 - **待真机确认**：Build `480` 尚未编译安装到真机；待推真机实测 5 个 Tab 视觉间距、拖拽重排后底栏即时生效、消息 Tab 未读红点、以及从收藏/消息根 Tab 进入二级页再返回时的底栏过渡动画。
+
+### 本轮更新（2026-12-06：分析并优化 iPhone Duo 收藏夹进入视频卡顿，Build 482）
+- **定位根因与已实现改动**（Build `2.0.1 (482)`，`AdaptiveLayoutPolicy.swift`、`AccountLibraryManagement.swift`、`BiliModels.swift`、`RootTabView.swift`、`UploaderSpaceSections.swift`、`UploaderView.swift`、`UploaderViewModel.swift`、`UITestFixtureRootView.swift`、`AdaptiveLayoutAndPlayerIdentityTests.swift`、`bili.xcodeproj/project.pbxproj`）：
+  1. **修复 Duo 侧边安全区正反馈叠加与压栈首帧重排**：
+     - 修复 `AdaptiveLayoutPolicy.duoTrailingSafeAreaAdditionalInset` 在 UIKit 尚未刷新 `host.view.safeAreaInsets.right` 时反复用 `hostSafeAreaRight - hostAdditionalRight` 计算导致 `-84 -> -168 -> -252 -> -336` 级联放大重排的正反馈缺陷，改为以 `parentSafeAreaRight` 为幂等基准。
+     - 修复 `DuoCoverTrailingSafeAreaNeutralizer.Controller` 在 `viewWillDisappear` 立即清零 `additionalSafeAreaInsets.right` 导致收藏夹列表在压栈动画第 0 帧宽度骤变并全量重排的问题；改为仅在真正出栈/移除（`didMove(toParent: nil)` / `viewDidDisappear` 且 `isMovingFromParent` / `dismantleUIViewController`）或关闭激活时还原。
+  2. **消除收藏夹无 value `NavigationLink` 引起的导航栈失步与 Duo Chrome 缺失**：
+     - 将「我的 → 账号收藏 → 收藏夹」与「UP 主空间 → 收藏夹 / 追番」统一改用值路由（`FavoriteFolderRoute`、`UploaderFavoriteFolderRoute`、`UploaderSpaceLibraryRoute`），全部纳入 `RootTabView.attachRootDestinations` 并统一挂载 `.adaptiveDuoFullscreenChrome(...)`，消除点击视频时 SwiftUI 同步卸载无值页面再压入 `VideoDetailView` 的双重转场与 Duo 垂直栏位/状态栏重排。
+  3. **消除收藏夹列表主线程冗余重绘与分配**：
+     - `AccountLibraryListPage` 与 `FavoriteFolderContentPage` 通过 `AccountLibraryRevisionObserver` 仅订阅对应变更版本号，解除对整个 `LibraryStore` 的 `@EnvironmentObject` 订阅（防止进入视频写历史/设置时触发背后收藏夹整页重绘）；
+     - `LibraryVideoOrder.arrange` 为默认无搜索场景增加 O(1) 零拷贝快路径；`AccountLibraryVideoManagementModifier` 仅在编辑态计算 `entries.map(\.id)` 并保护 `onDisappear` 避免多余 `@State` 写入；`LibraryVideoRow` 复用静态 `DateFormatter`；收藏夹与 UP 主收藏夹列表补齐 `.defersRemoteImageLoadsDuringFastScroll()`。
+  4. **补齐收藏夹视频 `ugc.first_cid` 解析**：`DynamicJSONValue.accountVideoEntry` 补充读取 `/x/v3/fav/resource/list` 的 `ugc.first_cid`，使按压/点击收藏夹视频即可直接命中 `cid` 预热播放流，减少首帧等待。
+- **已验证结果**（`iPhone 18 Pro Max`，iOS `27.0` 模拟器，共享 `Xcode-27` 缓存，Build `482`）：
+  - 单元测试 9/9 全部通过（`** TEST SUCCEEDED **`）：`AdaptiveLayoutAndPlayerIdentityTests` 4/4（含新建 Duo 安全区覆盖保活与移除恢复、幂等防叠加、收藏夹 `ugc.first_cid` 与快路径排序测试）、`RootTabBarVisibilityTests` 4/4、`PlayerFormalPlaybackConfigurationTests` 底部 Tab 上限与排序 1/1。
+  - UI 回归测试 1/1 通过（`** TEST EXECUTE SUCCEEDED **`）：`AccountLibraryManagementUITests.testFavoriteSearchOnlyLoadedItemsAndLoadMore`（验证 `FavoriteFolderRoute` 值路由进入收藏夹、分页、搜索、批量管理全流程正常）。
+- **待真机 / Duo 实测确认**：Build `482` 尚未安装到真机或 iPhone Duo；待在 iPhone Duo 外屏与展开内屏实测「我的 → 账号收藏 → 收藏夹 → 视频」及「收藏根 Tab → 收藏夹 → 视频」的进出动画流畅度与返回留存。

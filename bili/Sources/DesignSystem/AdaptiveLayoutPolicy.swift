@@ -315,11 +315,9 @@ nonisolated enum AdaptiveLayoutPolicy {
     static func duoTrailingSafeAreaAdditionalInset(
         hostSafeAreaRight: CGFloat, hostAdditionalRight: CGFloat, parentSafeAreaRight: CGFloat
     ) -> CGFloat {
-        let baseRight =
-            hostSafeAreaRight > 0.5
-            ? max(0, hostSafeAreaRight - hostAdditionalRight)
-            : max(0, parentSafeAreaRight)
-        return baseRight > 0.5 ? -baseRight : 0
+        if parentSafeAreaRight > 0.5 { return -parentSafeAreaRight }
+        if hostSafeAreaRight > 0.5, hostAdditionalRight >= -0.5 { return -hostSafeAreaRight }
+        return 0
     }
     static func duoFoldedTrailingChromeClearance(
         containerSize: CGSize, safeAreaInsets: EdgeInsets, windowBoundsSize: CGSize? = nil,
@@ -505,6 +503,9 @@ struct DuoCoverTrailingSafeAreaNeutralizer: UIViewControllerRepresentable {
     func updateUIViewController(_ uiViewController: Controller, context _: Context) {
         uiViewController.update(isActive: isActive)
     }
+    static func dismantleUIViewController(_ uiViewController: Controller, coordinator _: ()) {
+        uiViewController.restoreIfNeeded()
+    }
     final class Controller: UIViewController {
         private var isActive: Bool
         private weak var adjustedHost: UIViewController?
@@ -531,9 +532,11 @@ struct DuoCoverTrailingSafeAreaNeutralizer: UIViewControllerRepresentable {
             super.viewSafeAreaInsetsDidChange()
             reconcile()
         }
-        override func viewWillDisappear(_ animated: Bool) {
-            super.viewWillDisappear(animated)
-            restoreIfNeeded()
+        override func viewDidDisappear(_ animated: Bool) {
+            super.viewDidDisappear(animated)
+            if parent == nil || isMovingFromParent || adjustedHost?.isMovingFromParent == true {
+                restoreIfNeeded()
+            }
         }
         override func didMove(toParent parent: UIViewController?) {
             super.didMove(toParent: parent)
@@ -569,7 +572,7 @@ struct DuoCoverTrailingSafeAreaNeutralizer: UIViewControllerRepresentable {
                 token: ObjectIdentifier(self), host: host, parentSafeAreaRight: parentRight)
             adjustedHost = host
         }
-        private func restoreIfNeeded() {
+        func restoreIfNeeded() {
             guard let host = adjustedHost else { return }
             DuoCoverTrailingSafeAreaCoordinator.deactivate(token: ObjectIdentifier(self), host: host)
             adjustedHost = nil

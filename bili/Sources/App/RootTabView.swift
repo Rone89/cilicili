@@ -291,6 +291,20 @@ struct RootTabView: View {
                 persistentOverlaysHidden: isDuoInnerFullscreenActive
             ).toolbarColorScheme(navigationBarColorScheme, for: .navigationBar).navigationHistoryTitle(
                 route.folder.displayTitle)
+        }.navigationDestination(for: UploaderFavoriteFolderRoute.self) { route in
+            UploaderFavoriteFolderContentPage(folder: route.folder).bottomBarBackButton()
+                .environment(\.isRootTabContent, false).adaptiveDuoFullscreenChrome(
+                    isHidden: disablesDuoVerticalBar, statusBarHidden: hidesGlobalStatusBar,
+                    persistentOverlaysHidden: isDuoInnerFullscreenActive
+                ).toolbarColorScheme(navigationBarColorScheme, for: .navigationBar).navigationHistoryTitle(
+                    route.folder.displayTitle)
+        }.navigationDestination(for: UploaderSpaceLibraryRoute.self) { route in
+            UploaderSpaceLibraryPage(owner: route.owner, kind: route.kind).bottomBarBackButton()
+                .environment(\.isRootTabContent, false).adaptiveDuoFullscreenChrome(
+                    isHidden: disablesDuoVerticalBar, statusBarHidden: hidesGlobalStatusBar,
+                    persistentOverlaysHidden: isDuoInnerFullscreenActive
+                ).toolbarColorScheme(navigationBarColorScheme, for: .navigationBar).navigationHistoryTitle(
+                    route.kind.title)
         }.navigationDestination(for: AccountMessageCenterRoute.self) { route in
             Group {
                 if let viewModel = mineViewModelHolder.accountMessageViewModel {

@@ -3196,7 +3196,9 @@ nonisolated enum DynamicJSONValue: Codable, Hashable, Sendable {
         let title = object.firstText("title", "long_title", "name") ?? "未命名视频"
         let pic = object.firstText("pic", "cover", "cover_url", "thumbnail")?.normalizedBiliURL()
         let duration = object["duration"]?.intValue
-        let cid = object["cid"]?.intValue ?? history?["cid"]?.intValue
+        let cid =
+            object["cid"]?.intValue ?? object["ugc"]?.objectValue?["first_cid"]?.intValue
+            ?? history?["cid"]?.intValue
         let ownerMID = upper?["mid"]?.intValue ?? ownerObject?["mid"]?.intValue ?? object.firstInt("author_mid", "mid")
         let ownerName = firstNonBlankDynamicText([
             upper?["name"]?.textValue, ownerObject?["name"]?.textValue,

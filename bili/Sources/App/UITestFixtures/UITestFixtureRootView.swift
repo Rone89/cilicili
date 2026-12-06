@@ -608,7 +608,11 @@ struct UITestFixtureRootView: View {
         }
         var body: some View {
             NavigationStack {
-                AccountLibraryListPage(kind: favorites ? .favorites : .watchLater, viewModel: model).navigationTitle(
+                AccountLibraryListPage(kind: favorites ? .favorites : .watchLater, viewModel: model)
+                    .navigationDestination(for: FavoriteFolderRoute.self) { route in
+                        FavoriteFolderContentPage(folder: route.folder, viewModel: model)
+                    }
+                    .navigationTitle(
                     favorites ? "收藏夹" : "稍后再看"
                 ).environment(\.openVideoAction, { openedTitle = $0.title }).toolbar {
                     if showsDetailMenu {

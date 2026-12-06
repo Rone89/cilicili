@@ -302,11 +302,10 @@ private struct UploaderSpaceOverviewContent: View {
                         Label("查看更多", systemImage: "chevron.right")
                     }.font(.subheadline)
                 } else if section == .favorites || section == .bangumi {
-                    NavigationLink {
-                        UploaderSpaceLibraryPage(
-                            owner: viewModel.seedOwner, kind: section == .favorites ? .favorites : .bangumi
-                        ).bottomBarBackButton()
-                    } label: {
+                    NavigationLink(
+                        value: UploaderSpaceLibraryRoute(
+                            owner: viewModel.seedOwner, kind: section == .favorites ? .favorites : .bangumi)
+                    ) {
                         Label("查看更多", systemImage: "chevron.right")
                     }.font(.subheadline)
                 }

@@ -149,6 +149,7 @@ nonisolated enum LibraryVideoOrder: String, CaseIterable, Identifiable {
     }
     func arrange(_ entries: [AccountVideoEntry], query: String = "") -> [AccountVideoEntry] {
         let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if self == .original && query.isEmpty { return entries }
         let matches = entries.enumerated().filter { _, item in
             query.isEmpty || item.title.localizedStandardContains(query)
                 || (item.owner?.name.localizedStandardContains(query) ?? false)
@@ -212,6 +213,16 @@ struct LibrarySearchField: View {
     }
 }
 
+private enum LibraryVideoDateFormatter {
+    @MainActor private static let formatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateStyle = .short
+        formatter.timeStyle = .short
+        return formatter
+    }()
+    @MainActor static func string(from date: Date) -> String { formatter.string(from: date) }
+}
+
 struct LibraryVideoRow: View {
     @Environment(\.appThemeTintColor) private var appTintColor
     let item: AccountVideoEntry
@@ -237,7 +248,7 @@ struct LibraryVideoRow: View {
                 }
                 HStack(spacing: 8) {
                     Label(BiliFormatters.compactCount(item.stat?.view), systemImage: "play.rectangle")
-                    Text("\(timestampTitle) \(item.savedAt.formatted(date: .numeric, time: .shortened))")
+                    Text("\(timestampTitle) \(LibraryVideoDateFormatter.string(from: item.savedAt))")
                 }.font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                 if let resumeTime = item.resumeTime {
                     VStack(alignment: .leading, spacing: 2) {
@@ -564,16 +575,18 @@ struct AccountLibraryVideoManagementModifier: ViewModifier {
             Button("好") { controller.message = nil }
         } message: {
             Text(controller.message ?? "")
-        }.onChange(of: entries.map(\.id)) { _, _ in selection.formIntersection(selectableIDs) }.onChange(of: editMode) {
+        }.onChange(of: editMode.isEditing ? entries.map(\.id) : []) { _, _ in
+            if !selection.isEmpty { selection.formIntersection(selectableIDs) }
+        }.onChange(of: editMode) {
             _, mode in if !mode.isEditing { clearSelectionState() }
         }.onChange(of: enabled) { _, value in
             if !value {
-                editMode = .inactive
+                if editMode != .inactive { editMode = .inactive }
                 clearSelectionState()
             }
         }.onDisappear {
-            editMode = .inactive
-            selection = []
+            if editMode != .inactive { editMode = .inactive }
+            if !selection.isEmpty { selection = [] }
         }
     }
     @ViewBuilder private func managedBase(_ content: Content) -> some View {
@@ -661,13 +674,38 @@ struct AccountLibraryVideoManagementModifier: ViewModifier {
     }
 }
 
+@MainActor private final class AccountLibraryRevisionObserver: ObservableObject {
+    @Published private(set) var revision = 0
+    private weak var boundStore: LibraryStore?
+    private var boundPurpose: BiliAccountPurpose?
+    private var cancellable: AnyCancellable?
+    func bind(store: LibraryStore, purpose: BiliAccountPurpose) {
+        guard boundStore !== store || boundPurpose != purpose else { return }
+        boundStore = store
+        boundPurpose = purpose
+        let initial = store.accountLibraryRevision(for: purpose)
+        if revision != initial { revision = initial }
+        if purpose == .historyRead {
+            cancellable = store.$accountWatchLaterChangeRevision.removeDuplicates().sink { [weak self] value in
+                guard let self, self.revision != value else { return }
+                self.revision = value
+            }
+        } else {
+            cancellable = store.$accountFavoriteChangeRevision.removeDuplicates().sink { [weak self] value in
+                guard let self, self.revision != value else { return }
+                self.revision = value
+            }
+        }
+    }
+}
+
 struct AccountLibraryListPage: View {
     let kind: AccountLibraryKind
     @ObservedObject var viewModel: MineViewModel
     @EnvironmentObject private var sessionStore: SessionStore
-    @EnvironmentObject private var libraryStore: LibraryStore
     @Environment(\.isRootTabContent) private var isRootTabContent
     @StateObject private var titleState = FeedChromeTitleState()
+    @StateObject private var libraryRevision = AccountLibraryRevisionObserver()
     @State private var selectedIDs = Set<String>()
     @State private var editMode: EditMode = .inactive
     @State private var confirmsClear = false
@@ -749,6 +787,7 @@ struct AccountLibraryListPage: View {
                 }
             }
             .nativeTopScrollEdgeEffect(hidesRootNavigationTitle: !isRootTabContent)
+            .defersRemoteImageLoadsDuringFastScroll()
             .scrollDismissesKeyboard(.interactively).standardPageHorizontalContentMargins()
             .rootFloatingFeedTitle(
                 kind.title, state: titleState, accessibilityID: "library.\(kind.accessibilityKey).title",
@@ -798,12 +837,19 @@ struct AccountLibraryListPage: View {
                         Image(systemName: "arrow.clockwise")
                     }.disabled(!sessionStore.isLoggedIn || state.isLoading)
                 }
+            }.onAppear {
+                libraryRevision.bind(
+                    store: viewModel.libraryManagement.api.libraryStore,
+                    purpose: kind == .watchLater ? .historyRead : .interaction)
             }.task(id: managedTaskID) {
-                selectedIDs = []
-                editMode = .inactive
-                searchText = ""
-                sortOrder = .original
-                viewingFilter = .all
+                libraryRevision.bind(
+                    store: viewModel.libraryManagement.api.libraryStore,
+                    purpose: kind == .watchLater ? .historyRead : .interaction)
+                if !selectedIDs.isEmpty { selectedIDs = [] }
+                if editMode != .inactive { editMode = .inactive }
+                if !searchText.isEmpty { searchText = "" }
+                if sortOrder != .original { sortOrder = .original }
+                if viewingFilter != .all { viewingFilter = .all }
                 guard !viewModel.libraryManagement.isBusy else { return }
                 await viewModel.synchronizeManagedLibrary(kind: kind)
                 if kind == .history || state == .idle, sessionStore.isLoggedIn, items.isEmpty, !state.isLoading {
@@ -855,7 +901,7 @@ struct AccountLibraryListPage: View {
     }
     private var managementEnabled: Bool { sessionStore.isLoggedIn && kind == .watchLater }
     private var managedTaskID: String {
-        "\(sessionStore.accountConfigurationVersion)-\(sessionStore.interactionAccountCredentialVersion)-\(sessionStore.historyAccountCredentialVersion)-\(sessionStore.playbackCredentialVersion)-\(libraryStore.accountLibraryRevision(for: kind == .watchLater ? .historyRead : .interaction))"
+        "\(sessionStore.accountConfigurationVersion)-\(sessionStore.interactionAccountCredentialVersion)-\(sessionStore.historyAccountCredentialVersion)-\(sessionStore.playbackCredentialVersion)-\(libraryRevision.revision)"
     }
     private var items: [AccountVideoEntry] {
         switch kind {
@@ -896,12 +942,13 @@ struct FavoriteFolderContentPage: View {
     let folder: FavoriteFolder
     @ObservedObject var viewModel: MineViewModel
     @EnvironmentObject private var sessionStore: SessionStore
-    @EnvironmentObject private var libraryStore: LibraryStore
+    @StateObject private var libraryRevision = AccountLibraryRevisionObserver()
     @State private var selectedIDs = Set<String>()
     @State private var editMode: EditMode = .inactive
     @State private var searchText = ""
     @State private var sortOrder: LibraryVideoOrder = .original
     var body: some View {
+        let arrangedItems = visibleItems
         List(selection: managementEnabled ? $selectedIDs : nil) {
             Section {
                 if sessionStore.isLoggedIn {
@@ -911,7 +958,7 @@ struct FavoriteFolderContentPage: View {
                         LibraryVideoSortMenu(order: $sortOrder, identifier: "library.favorite.sort")
                     }
                 }
-                content
+                content(arrangedItems)
             } header: {
                 if isSearching {
                     Text("仅搜索已加载的 \(items.count) 个内容").accessibilityIdentifier("library.favorite.search.scope")
@@ -925,11 +972,13 @@ struct FavoriteFolderContentPage: View {
             }
         }.modifier(
             AccountLibraryVideoManagementModifier(
-                controller: viewModel.libraryManagement, enabled: managementEnabled, entries: visibleItems,
+                controller: viewModel.libraryManagement, enabled: managementEnabled, entries: arrangedItems,
                 source: folder, folders: viewModel.favoriteFolders, selection: $selectedIDs, editMode: $editMode,
                 reload: reload)
-        ).onChange(of: searchText) { _, _ in selectedIDs = [] }.onChange(of: sortOrder) { _, _ in selectedIDs = [] }
-            .nativeTopScrollEdgeEffect().standardPageHorizontalContentMargins().hiddenInlineNavigationTitle().toolbar {
+        ).onChange(of: searchText) { _, _ in if !selectedIDs.isEmpty { selectedIDs = [] } }
+            .onChange(of: sortOrder) { _, _ in if !selectedIDs.isEmpty { selectedIDs = [] } }
+            .nativeTopScrollEdgeEffect().defersRemoteImageLoadsDuringFastScroll()
+            .standardPageHorizontalContentMargins().hiddenInlineNavigationTitle().toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         Task { await reload() }
@@ -937,17 +986,20 @@ struct FavoriteFolderContentPage: View {
                         Image(systemName: "arrow.clockwise")
                     }.disabled(!sessionStore.isLoggedIn || state.isLoading)
                 }
+            }.onAppear {
+                libraryRevision.bind(store: viewModel.libraryManagement.api.libraryStore, purpose: .interaction)
             }.task(id: managedTaskID) {
-                selectedIDs = []
-                editMode = .inactive
-                searchText = ""
-                sortOrder = .original
+                libraryRevision.bind(store: viewModel.libraryManagement.api.libraryStore, purpose: .interaction)
+                if !selectedIDs.isEmpty { selectedIDs = [] }
+                if editMode != .inactive { editMode = .inactive }
+                if !searchText.isEmpty { searchText = "" }
+                if sortOrder != .original { sortOrder = .original }
                 guard !viewModel.libraryManagement.isBusy else { return }
                 await viewModel.synchronizeManagedLibrary(kind: .favorites, folder: folder)
                 if state == .idle, sessionStore.isLoggedIn, items.isEmpty, !state.isLoading { await reload() }
             }.refreshable { await reload() }
     }
-    @ViewBuilder private var content: some View {
+    @ViewBuilder private func content(_ arrangedItems: [AccountVideoEntry]) -> some View {
         if !sessionStore.isLoggedIn {
             LibraryEmptyRow(title: "登录后同步账号收藏", systemImage: "star")
         } else if items.isEmpty && state.isLoading {
@@ -957,10 +1009,10 @@ struct FavoriteFolderContentPage: View {
         } else if items.isEmpty {
             LibraryEmptyRow(title: "这个收藏夹还没有视频", systemImage: "folder")
         } else {
-            if isSearching && visibleItems.isEmpty {
+            if isSearching && arrangedItems.isEmpty {
                 LibraryEmptyRow(title: "已加载的收藏中没有匹配结果", systemImage: "magnifyingglass")
             }
-            ForEach(visibleItems) { item in
+            ForEach(arrangedItems) { item in
                 AccountLibraryManagedVideoRow(
                     item: item, timestampTitle: "收藏时间", isEditing: managementEnabled && editMode.isEditing,
                     canManage: managementEnabled && (item.aid ?? 0) > 0
@@ -1004,7 +1056,7 @@ struct FavoriteFolderContentPage: View {
                 accountMID: viewModel.libraryManagement.api.requestSnapshot(purpose: .interaction).currentUserMID)
     }
     private var managedTaskID: String {
-        "\(sessionStore.accountConfigurationVersion)-\(sessionStore.interactionAccountCredentialVersion)-\(sessionStore.historyAccountCredentialVersion)-\(sessionStore.playbackCredentialVersion)-\(libraryStore.accountFavoriteChangeRevision)"
+        "\(sessionStore.accountConfigurationVersion)-\(sessionStore.interactionAccountCredentialVersion)-\(sessionStore.historyAccountCredentialVersion)-\(sessionStore.playbackCredentialVersion)-\(libraryRevision.revision)"
     }
     private var items: [AccountVideoEntry] { viewModel.favoriteFolderEntries[folder.id] ?? [] }
     private var normalizedSearch: String { searchText.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -1021,7 +1073,6 @@ struct FavoriteFolderContentPage: View {
 struct FavoriteFolderManagementContent: View {
     @ObservedObject var viewModel: MineViewModel
     @ObservedObject var controller: AccountLibraryManagementController
-    @Environment(\.isRootTabContent) private var isRootTabContent
     @Environment(\.favoriteFolderManagementActions) private var actions
     private var accountMID: Int? { controller.api.requestSnapshot(purpose: .interaction).currentUserMID }
     var body: some View {
@@ -1029,18 +1080,8 @@ struct FavoriteFolderManagementContent: View {
             if viewModel.favoriteFolders.isEmpty { LibraryEmptyRow(title: "还没有收藏夹", systemImage: "folder") }
             ForEach(viewModel.favoriteFolders) { folder in
                 let editable = folder.canManage(accountMID: accountMID) && !folder.isDefaultFolder
-                Group {
-                    if isRootTabContent {
-                        NavigationLink(value: FavoriteFolderRoute(folder: folder)) {
-                            FavoriteFolderRow(folder: folder, showsStatus: true, showsDisclosureIndicator: false)
-                        }
-                    } else {
-                        NavigationLink {
-                            FavoriteFolderContentPage(folder: folder, viewModel: viewModel)
-                        } label: {
-                            FavoriteFolderRow(folder: folder, showsStatus: true, showsDisclosureIndicator: false)
-                        }
-                    }
+                NavigationLink(value: FavoriteFolderRoute(folder: folder)) {
+                    FavoriteFolderRow(folder: folder, showsStatus: true, showsDisclosureIndicator: false)
                 }.contextMenu {
                     if editable {
                         Button("编辑收藏夹", systemImage: "pencil") { actions?.edit(folder) }

@@ -117,6 +117,13 @@ private func uploaderAspectCover(_ urlString: String?, aspectRatio: CGFloat, cor
     }
 }
 
+struct UploaderFavoriteFolderRoute: Hashable { let folder: FavoriteFolder }
+
+struct UploaderSpaceLibraryRoute: Hashable {
+    let owner: VideoOwner
+    let kind: UploaderSpaceLibraryKind
+}
+
 struct UploaderFavoriteFolderPreviewCard: View {
     let item: UploaderSpaceFavoritePreview
     @ObservedObject var viewModel: UploaderViewModel
@@ -124,9 +131,7 @@ struct UploaderFavoriteFolderPreviewCard: View {
     private var state: LoadingState { viewModel.favoriteFolderPreviewStates[item.folder.id] ?? .idle }
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            NavigationLink {
-                UploaderFavoriteFolderContentPage(folder: item.folder).bottomBarBackButton()
-            } label: {
+            NavigationLink(value: UploaderFavoriteFolderRoute(folder: item.folder)) {
                 HStack(spacing: 8) {
                     Text(item.folder.displayTitle).font(.headline).foregroundStyle(.primary)
                     Spacer(minLength: 4)
@@ -263,7 +268,8 @@ private struct UploaderFavoriteFolderList: View {
                     LibraryLoadMoreTriggerRow(title: "正在加载更多收藏") { Task { await model.loadMore() } }
                 }
             }
-        }.standardPageHorizontalContentMargins().nativeTopScrollEdgeEffect().navigationTitle(folder.displayTitle)
+        }.standardPageHorizontalContentMargins().defersRemoteImageLoadsDuringFastScroll()
+            .nativeTopScrollEdgeEffect().navigationTitle(folder.displayTitle)
             .navigationBarTitleDisplayMode(.inline).toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("刷新", systemImage: "arrow.clockwise") { Task { await model.refresh() } }.disabled(
