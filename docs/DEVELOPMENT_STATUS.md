@@ -7465,3 +7465,10 @@
   - `SystemMiniPlayerCoordinatorTests`：26/26 全部通过（`** TEST EXECUTE SUCCEEDED **`）。
   - `AdaptiveLayoutAndPlayerIdentityTests`：30/31 通过；唯一失败为无关既有评论回复取消竞态用例 `testCancelledCommentReplyLoadResetsToIdleAndAutoLoadsOnRetry`。
 - **待真机确认**：Build `472` 尚未编译安装到真机；待推真机验证浅色/深色模式下进入与退出（点击返回及侧滑返回）视频/直播页、以及按钮/手势/重力横竖屏切换时状态栏平滑无闪烁。
+
+### 本轮更新（2026-12-06：Build 473 真机安装并拉起）
+- **版本递增与签名安装**：将 `bili.xcodeproj/project.pbxproj` 全部 6 个 target 配置递增至 `2.0.1 (473)`，在工作树 `/Users/rayc/Desktop/ccswift/build/worktrees/code-slim-40` 执行 `./scripts/install_device.sh` 完成 `Release-iphoneos` 编译与签名校验（`app.bamboo2779.brussels691`，Team `G933USCY46`，SHA-256 `defb4d194877daf9684d07d7f74d1c6a5a3588937b3ac8c5a7492a662c7a009c`），并已安装至真机 `00008160-001C311028434036` 且成功拉起（`Launched application with app.bamboo2779.brussels691 bundle identifier.`）。
+- **待真机确认**：在真机 Build `473` 中实测：
+  1. 浅色/深色模式下点击进入、按钮返回与侧滑返回（含中途取消侧滑）视频详情页及直播页时状态栏颜色平滑过渡无跳变；
+  2. 按钮、三区手势及重力旋转进出横竖屏全屏时状态栏与导航栏平滑隐藏/恢复无闪烁；
+  3. Build `471` 的下拉控制中心流畅度与全屏暂停返回竖屏对齐效果。
