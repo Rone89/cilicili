@@ -7570,3 +7570,11 @@
   - **iPhone 18 Pro Max（iOS `27.0`，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`）**：
     - `RootTabBarVisibilityTests` 5/5 全部通过；`AdaptiveLayoutAndPlayerIdentityTests` 32/33（同一无关评论时序用例失败）。
 - **待实测确认**：在 Duo 模拟器展开内屏横屏（右侧竖栏）下连续从「我的」进入多个二级页再返回，确认已无上移和宽度跳动；后续真机发版时随本分支一并合入。
+
+
+### 本轮更新（2026-12-06：版本升级至 2.0.2 / Build 503，合入 main 并发布 v2.0.2）
+- **版本升级与分支合入**：
+  - 将 `bili.xcodeproj/project.pbxproj` 全部 6 处配置同步升级为 `MARKETING_VERSION = 2.0.2`、`CURRENT_PROJECT_VERSION = 503`。
+  - 已先将 `origin/main`（`c6e6de35`）无冲突并入 `refactor/code-slim-40`，再快进同步至本地 `main` 并推送 `origin/main`。
+- **发版构建与产物**：
+  - 通过 `Scripts/build-release-unsigned-ipa.sh`（复用共享 `Xcode-27` 缓存）构建 `Release` 未签名设备 IPA（`bili-release-unsigned.ipa` + `bili-release-unsigned.ipa.sha256`，Bundle ID `com.rayc.cilicili`），并创建 GitHub Release `v2.0.2` 附完整中文更新说明与校验值。
