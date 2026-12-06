@@ -1138,6 +1138,24 @@ extension UIView {
         at location: CGPoint, in bounds: CGRect, safeAreaInsets: UIEdgeInsets, showsPlaybackControls: Bool) -> Bool {
         guard location.x > max(safeAreaInsets.left, 24), location.x < bounds.width - max(safeAreaInsets.right, 24)
         else { return false }
+        let windowBounds = playerViewController?.view.window?.bounds
+        let isFullscreen = viewModel?.isNativeFullScreenPresented == true
+            || (windowBounds.map { bounds.height >= $0.height - 2 } ?? false)
+        if isFullscreen {
+            let windowSafe = playerViewController?.view.window?.safeAreaInsets ?? .zero
+            let effectiveSafe = UIEdgeInsets(
+                top: max(safeAreaInsets.top, windowSafe.top),
+                left: max(safeAreaInsets.left, windowSafe.left),
+                bottom: max(safeAreaInsets.bottom, windowSafe.bottom),
+                right: max(safeAreaInsets.right, windowSafe.right)
+            )
+            let exclusions = PlayerSurfaceVerticalAdjustmentPolicy.systemEdgeVerticalExclusionInsets(
+                containerHeight: bounds.height,
+                safeAreaInsets: effectiveSafe,
+                isFullscreenActive: true
+            )
+            if location.y < exclusions.top { return false }
+        }
         return !(showsPlaybackControls && location.y > bounds.height - safeAreaInsets.bottom - 52)
     }
     private func shouldBeginLongPress(

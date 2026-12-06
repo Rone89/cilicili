@@ -177,7 +177,7 @@ struct StatusBarStyleBridge: UIViewControllerRepresentable {
         override var preferredStatusBarStyle: UIStatusBarStyle { style }
         override var prefersStatusBarHidden: Bool { isHidden }
         override var prefersHomeIndicatorAutoHidden: Bool { hidesHomeIndicator }
-        override var preferredScreenEdgesDeferringSystemGestures: UIRectEdge { hidesHomeIndicator ? .all : [] }
+        override var preferredScreenEdgesDeferringSystemGestures: UIRectEdge { hidesHomeIndicator ? .bottom : [] }
         @available(iOS 27.1, *) override var preferredVerticalBarBehavior: UIVerticalBarBehavior {
             disablesVerticalBar ? .disabled : .automatic
         }

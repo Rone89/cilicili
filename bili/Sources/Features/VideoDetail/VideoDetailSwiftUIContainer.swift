@@ -163,7 +163,9 @@ nonisolated struct VideoDetailRotationRecoveryPolicy: Equatable {
     func updateOrientationLock(isPortraitVideo: Bool, isCurrentlyLandscape: Bool, in scene: UIWindowScene?) {
         if isPortraitVideo {
             AppOrientationLock.update(to: .portrait, in: scene)
-            if isCurrentlyLandscape { requestGeometryUpdate(to: .portrait, in: scene) }
+            if isCurrentlyLandscape || scene?.effectiveGeometry.interfaceOrientation.isLandscape == true {
+                requestGeometryUpdate(to: .portrait, in: scene)
+            }
         } else {
             AppOrientationLock.update(to: .allButUpsideDown, in: scene)
         }
@@ -950,9 +952,10 @@ struct VideoRotationFrameReportFloatingWindow: View {
         }.store(in: &aspectRatioCancellables)
     }
     private func applyPlayerAspectRatioIfNeeded(_ ratio: CGFloat?) {
-        guard VideoDetailInitialVideoGeometry.metadataAspectRatio(for: viewModel.detail) == nil, let ratio,
-            ratio.isFinite, ratio > 0.1, abs(videoAspectRatio - ratio) > 0.001
-        else { return }
+        guard let ratio, ratio.isFinite, ratio > 0.1, abs(videoAspectRatio - ratio) > 0.001 else { return }
+        let hasMetadata = VideoDetailInitialVideoGeometry.metadataAspectRatio(for: viewModel.detail) != nil
+        let orientationDisagrees = (ratio < 0.9) != (videoAspectRatio < 0.9)
+        guard !hasMetadata || orientationDisagrees else { return }
         videoAspectRatio = ratio
         currentPlayerHeight = nil
         pausedPlayerHeight = nil
@@ -2000,6 +2003,14 @@ struct VideoRotationFrameReportFloatingWindow: View {
             self.setNeedsStatusBarAppearanceUpdate()
             if #available(iOS 27.1, *) { self.setNeedsUpdateOfVerticalBarConfiguration() }
         }.store(in: &cancellables)
+        contentController.contentModel.$videoAspectRatio
+            .map { $0 < 0.9 }
+            .removeDuplicates()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                self?.updateOrientationLock()
+            }
+            .store(in: &cancellables)
     }
     @available(*, unavailable) required init?(coder _: NSCoder) { fatalError("init(coder:) has not been implemented") }
     func updateSelectedContentTab(_ binding: Binding<VideoDetailContentTab>) {
@@ -2015,7 +2026,10 @@ struct VideoRotationFrameReportFloatingWindow: View {
         DispatchQueue.main.async { [weak self] in self?.updateNavigationHistory(history) }
     }
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
-        VideoFullscreenOrientationLease.shared.supportedInterfaceOrientations(for: view.window?.windowScene)
+        if contentController.isPortraitVideo, !AdaptiveLayoutPolicy.allowsUnrestrictedRootOrientation(for: view.window) {
+            return .portrait
+        }
+        return VideoFullscreenOrientationLease.shared.supportedInterfaceOrientations(for: view.window?.windowScene)
             ?? AppOrientationLock.supportedOrientations
     }
     private var isDuoFoldedCoverDisplay: Bool {
@@ -2083,7 +2097,7 @@ struct VideoRotationFrameReportFloatingWindow: View {
         contentController.contentModel.updateCollapsedNavigationBarHeight(effectiveHeight)
     }
     override var prefersHomeIndicatorAutoHidden: Bool { isImmersivePlayback }
-    override var preferredScreenEdgesDeferringSystemGestures: UIRectEdge { isImmersivePlayback ? .all : [] }
+    override var preferredScreenEdgesDeferringSystemGestures: UIRectEdge { isImmersivePlayback ? .bottom : [] }
     @available(iOS 27.1, *) override var preferredVerticalBarBehavior: UIVerticalBarBehavior {
         if isImmersivePlayback
             || AdaptiveLayoutPolicy.disablesDuoVerticalBar(
@@ -2406,8 +2420,14 @@ struct VideoRotationFrameReportFloatingWindow: View {
         let toLandscape: Bool
         if targetTreatsLandscapeAsSplitDetail {
             toLandscape = rotationCoordinator.isLandscape
+        } else if contentController.isPortraitVideo {
+            toLandscape = false
         } else {
             toLandscape = size.width > size.height
+        }
+        if contentController.isPortraitVideo, !targetTreatsLandscapeAsSplitDetail, size.width > size.height {
+            updateOrientationLock()
+            return
         }
         if !libraryStore.usesSystemNativePlaybackControlsUI,
            toLandscape,
@@ -2589,6 +2609,25 @@ struct VideoRotationFrameReportFloatingWindow: View {
             let mask: UIInterfaceOrientationMask =
                 view.window?.traitCollection.userInterfaceIdiom == .pad ? .all : .allButUpsideDown
             AppOrientationLock.update(to: mask, in: view.window?.windowScene)
+            return
+        }
+        if contentController.isPortraitVideo {
+            if contentController.viewModel.libraryStore.usesSystemNativePlaybackControlsUI,
+               NativeFullscreenOrientationLease.shared.phase != nil
+            {
+                return
+            }
+            let sceneIsLandscape = view.window?.windowScene?.effectiveGeometry.interfaceOrientation.isLandscape == true
+            if fullscreenStage.isActive, (rotationCoordinator.isLandscape || sceneIsLandscape),
+               !rotationCoordinator.isPortraitFullscreen
+            {
+                fullscreenStage.forceAbortAndRestore()
+            }
+            rotationCoordinator.updateOrientationLock(
+                isPortraitVideo: true,
+                isCurrentlyLandscape: rotationCoordinator.isLandscape || sceneIsLandscape,
+                in: view.window?.windowScene
+            )
             return
         }
         if contentController.viewModel.libraryStore.usesSystemNativePlaybackControlsUI {

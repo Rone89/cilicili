@@ -262,7 +262,10 @@ nonisolated struct VideoDimension: Decodable, Hashable {
     let width, height, rotate: Int?
     var aspectRatio: Double? {
         guard var width, var height, width > 0, height > 0 else { return nil }
-        if abs(rotate ?? 0) == 90 || abs(rotate ?? 0) == 270 { swap(&width, &height) }
+        let normalizedRotate = abs(rotate ?? 0)
+        if normalizedRotate == 1 || normalizedRotate == 90 || normalizedRotate == 270 {
+            swap(&width, &height)
+        }
         return Double(width) / Double(height)
     }
 }

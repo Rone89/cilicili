@@ -132,4 +132,56 @@ final class PlayerSurfaceVerticalAdjustmentPolicyTests: XCTestCase {
         let searchIDs = MineSearchCatalog.search("双指缩放").map(\.id)
         XCTAssertTrue(searchIDs.contains("playback-settings"))
     }
+
+    func testAllowsVerticalGestureStartExcludesTopAndBottomSystemEdgesInFullscreen() {
+        let landscapeBounds = CGRect(x: 0, y: 0, width: 874, height: 402)
+        let landscapeSafe = UIEdgeInsets(top: 0, left: 62, bottom: 21, right: 62)
+        XCTAssertFalse(
+            PlayerSurfaceVerticalAdjustmentPolicy.allowsVerticalGestureStart(
+                at: CGPoint(x: 120, y: 0), in: landscapeBounds, safeAreaInsets: landscapeSafe, isFullscreenActive: true))
+        XCTAssertFalse(
+            PlayerSurfaceVerticalAdjustmentPolicy.allowsVerticalGestureStart(
+                at: CGPoint(x: 750, y: 20), in: landscapeBounds, safeAreaInsets: landscapeSafe, isFullscreenActive: true))
+        XCTAssertFalse(
+            PlayerSurfaceVerticalAdjustmentPolicy.allowsVerticalGestureStart(
+                at: CGPoint(x: 437, y: 47), in: landscapeBounds, safeAreaInsets: landscapeSafe, isFullscreenActive: true))
+        XCTAssertFalse(
+            PlayerSurfaceVerticalAdjustmentPolicy.allowsVerticalGestureStart(
+                at: CGPoint(x: 120, y: 390), in: landscapeBounds, safeAreaInsets: landscapeSafe, isFullscreenActive: true))
+        XCTAssertTrue(
+            PlayerSurfaceVerticalAdjustmentPolicy.allowsVerticalGestureStart(
+                at: CGPoint(x: 120, y: 48), in: landscapeBounds, safeAreaInsets: landscapeSafe, isFullscreenActive: true))
+        XCTAssertTrue(
+            PlayerSurfaceVerticalAdjustmentPolicy.allowsVerticalGestureStart(
+                at: CGPoint(x: 750, y: 200), in: landscapeBounds, safeAreaInsets: landscapeSafe, isFullscreenActive: true))
+        XCTAssertTrue(
+            PlayerSurfaceVerticalAdjustmentPolicy.allowsVerticalGestureStart(
+                at: CGPoint(x: 437, y: 360), in: landscapeBounds, safeAreaInsets: landscapeSafe, isFullscreenActive: true))
+
+        let portraitBounds = CGRect(x: 0, y: 0, width: 440, height: 956)
+        let portraitSafe = UIEdgeInsets(top: 62, left: 0, bottom: 34, right: 0)
+        XCTAssertFalse(
+            PlayerSurfaceVerticalAdjustmentPolicy.allowsVerticalGestureStart(
+                at: CGPoint(x: 80, y: 30), in: portraitBounds, safeAreaInsets: portraitSafe, isFullscreenActive: true))
+        XCTAssertFalse(
+            PlayerSurfaceVerticalAdjustmentPolicy.allowsVerticalGestureStart(
+                at: CGPoint(x: 360, y: 70), in: portraitBounds, safeAreaInsets: portraitSafe, isFullscreenActive: true))
+        XCTAssertFalse(
+            PlayerSurfaceVerticalAdjustmentPolicy.allowsVerticalGestureStart(
+                at: CGPoint(x: 220, y: 930), in: portraitBounds, safeAreaInsets: portraitSafe, isFullscreenActive: true))
+        XCTAssertTrue(
+            PlayerSurfaceVerticalAdjustmentPolicy.allowsVerticalGestureStart(
+                at: CGPoint(x: 80, y: 80), in: portraitBounds, safeAreaInsets: portraitSafe, isFullscreenActive: true))
+        XCTAssertTrue(
+            PlayerSurfaceVerticalAdjustmentPolicy.allowsVerticalGestureStart(
+                at: CGPoint(x: 360, y: 500), in: portraitBounds, safeAreaInsets: portraitSafe, isFullscreenActive: true))
+
+        let inlineBounds = CGRect(x: 0, y: 0, width: 440, height: 248)
+        XCTAssertTrue(
+            PlayerSurfaceVerticalAdjustmentPolicy.allowsVerticalGestureStart(
+                at: CGPoint(x: 80, y: 10), in: inlineBounds, safeAreaInsets: .zero, isFullscreenActive: false))
+        XCTAssertTrue(
+            PlayerSurfaceVerticalAdjustmentPolicy.allowsVerticalGestureStart(
+                at: CGPoint(x: 360, y: 240), in: inlineBounds, safeAreaInsets: .zero, isFullscreenActive: false))
+    }
 }

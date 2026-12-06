@@ -7356,3 +7356,13 @@
 - **分支、工作树与基线**：`refactor/code-slim-40`（独立工作树 `/Users/rayc/Desktop/ccswift/build/worktrees/code-slim-40`，基线 `a94686c0`；原 `/Users/rayc/Desktop/ccswift` `main` 工作区保持未改动），版本 `2.0.1 (460)`（6 个配置同步）。随本提交本地保存，未推送远端。
 - **真机安装**：执行 `./scripts/install_device.sh` 编译 `Release-iphoneos` 通过（`** BUILD SUCCEEDED **`），重签校验通过（`2.0.1 (460)`，Bundle ID `app.bamboo2779.brussels691`，`SHA-256: 8591a6d9c664ba5123dd15447e9f59f3f082cecf54eddc4aec86428b8d65fb26`），已安装至真机 `00008160-001C311028434036` 并成功拉起应用。
 - **待真机交互验收**：请在真机上实测：1) 全屏按钮点击与物理横持旋转的 120fps 缩放+旋转无缝衔接与零黑屏闪断；2) 横屏/竖屏全屏下顶部 `88pt` 及中间 `1/3` 区域（开启三区手势时）下拉跟手退出，且左侧亮度/右侧音量调节无手势冲突；3) 竖屏视频原地放大全屏与退出回落；4) 全屏期间打开设置弹窗或弹幕输入框无模态阻塞。
+
+## 2026-12-06 禁止竖屏视频重力横屏与隔离全屏顶部系统手势（Build 461）
+
+- **分支、工作树与基线**：`refactor/code-slim-40`（独立工作树 `/Users/rayc/Desktop/ccswift/build/worktrees/code-slim-40`，基线 `6f365022`；原 `/Users/rayc/Desktop/ccswift` `main` 工作区保持未改动），版本 `2.0.1 (461)`（6 个配置同步）。随本提交本地保存，未推送远端。
+- **已实现**：
+  1. **禁止竖屏视频重力横屏（[BiliModels.swift](bili/Sources/Models/BiliModels.swift)、[VideoDetailSwiftUIContainer.swift](bili/Sources/Features/VideoDetail/VideoDetailSwiftUIContainer.swift)）**：`VideoDimension.aspectRatio` 补齐 B 站 `rotate == 1` 竖屏旋转标记识别；`applyPlayerAspectRatioIfNeeded` 在实际解码方向与初始估算冲突时纠偏；`VideoDetailRotationBridgeViewController` 订阅 `$videoAspectRatio` 实时锁死 `.portrait`，并在 `supportedInterfaceOrientations`、`updateOrientationLock()` 与 `viewWillTransition(to:with:)` 中彻底拦截非宽屏分栏的竖屏视频进入横屏全屏。
+  2. **全屏顶部系统手势隔离（[VideoDetailSwiftUIContainer.swift](bili/Sources/Features/VideoDetail/VideoDetailSwiftUIContainer.swift)、[PlaybackDetailShell.swift](bili/Sources/Features/Player/PlaybackDetailShell.swift)、[BiliPlayerSurfaceGestureLayer.swift](bili/Sources/Features/Player/BiliPlayerSurfaceGestureLayer.swift)、[VideoFullscreenPresentation.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoFullscreenPresentation.swift)、[VideoSurfaceView.swift](bili/Sources/Features/Player/VideoSurfaceView.swift)）**：全屏 `preferredScreenEdgesDeferringSystemGestures` 从 `.all` 改为仅延后 `.bottom`（顶部通知中心/控制中心首滑直接响应）；在 `PlayerSurfaceVerticalAdjustmentPolicy` 新增顶部/底部系统边缘垂直手势排除区（横屏顶部 `48pt`、竖屏全屏 `safeAreaTop + 16pt`），同步应用于亮度/音量/三区手势、原生播放器手势层及全屏舞台下拉退出手势（且下拉退出限定在顶部排除区之下、中间 `1/3` 区域，避免抢占左亮度/右音量）。
+- **已验证（本地模拟器单元测试）**：
+  - 在 `iPhone 18 Pro Max (iOS 27.0)` 模拟器（Build 461，共享 `Xcode-27` 缓存，`-parallel-testing-enabled NO`）串行运行 `VideoFullscreenPresentationTests`（6/6）、`PlayerSurfaceVerticalAdjustmentPolicyTests`、`NativeFullscreenOrientationLeaseTests` 与 `PlaybackDetailSharedLayoutTests` 共 **86 项测试全部通过（0 失败）**（含新增的竖屏旋转拦截用例与系统边缘手势排除用例；`xcodebuild` 在打印 86 项全部通过后于退出收尾阶段挂起，已确认测试本体通过）。
+- **待真机确认**：Build 461 尚未编译安装到真机；待推真机实测竖屏视频物理横持保持竖屏不横转，以及横屏/竖屏全屏时从顶部下拉通知中心、控制中心不再误触亮度、音量或三区手势。

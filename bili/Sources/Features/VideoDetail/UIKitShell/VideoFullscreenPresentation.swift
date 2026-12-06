@@ -94,18 +94,31 @@ nonisolated enum VideoFullscreenTransitionGeometry {
         startLocation: CGPoint,
         velocity: CGPoint,
         bounds: CGRect,
+        safeAreaInsets: UIEdgeInsets = .zero,
         threeZoneEnabled: Bool
     ) -> Bool {
         guard bounds.width > 1, bounds.height > 1 else { return false }
         guard velocity.y > 0, abs(velocity.y) > abs(velocity.x) * 1.25 else { return false }
-        if startLocation.y <= 88 {
-            return true
+        guard PlayerSurfaceVerticalAdjustmentPolicy.allowsVerticalGestureStart(
+            at: startLocation,
+            in: bounds,
+            safeAreaInsets: safeAreaInsets,
+            isFullscreenActive: true
+        ) else {
+            return false
         }
+        let third = bounds.width / 3
+        let inCenterThird = startLocation.x >= third && startLocation.x <= third * 2
         if threeZoneEnabled {
-            let third = bounds.width / 3
-            return startLocation.x >= third && startLocation.x <= third * 2
+            return inCenterThird
         }
-        return false
+        let topExclusion = PlayerSurfaceVerticalAdjustmentPolicy.systemEdgeVerticalExclusionInsets(
+            containerHeight: bounds.height,
+            safeAreaInsets: safeAreaInsets,
+            isFullscreenActive: true
+        ).top
+        let upperDismissMaxY = min(topExclusion + 64, bounds.height * 0.42)
+        return inCenterThird && startLocation.y <= upperDismissMaxY
     }
 }
 
@@ -1148,6 +1161,16 @@ nonisolated enum VideoFullscreenTransitionGeometry {
         return true
     }
 
+    private var effectiveStageSafeAreaInsets: UIEdgeInsets {
+        let windowSafe = stageRootView.window?.safeAreaInsets ?? .zero
+        return UIEdgeInsets(
+            top: max(stageRootView.safeAreaInsets.top, windowSafe.top),
+            left: max(stageRootView.safeAreaInsets.left, windowSafe.left),
+            bottom: max(stageRootView.safeAreaInsets.bottom, windowSafe.bottom),
+            right: max(stageRootView.safeAreaInsets.right, windowSafe.right)
+        )
+    }
+
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         guard gestureRecognizer === dismissPanGesture else { return true }
         guard mode == .activeLandscape || mode == .activeInPlace(isPortraitVideo: true)
@@ -1158,6 +1181,7 @@ nonisolated enum VideoFullscreenTransitionGeometry {
             startLocation: interactiveStartLocation,
             velocity: velocity,
             bounds: stageRootView.bounds,
+            safeAreaInsets: effectiveStageSafeAreaInsets,
             threeZoneEnabled: libraryStore.playerThreeZoneVerticalGestureEnabled
         )
     }
@@ -1175,6 +1199,7 @@ nonisolated enum VideoFullscreenTransitionGeometry {
             startLocation: interactiveStartLocation,
             velocity: velocity,
             bounds: stageRootView.bounds,
+            safeAreaInsets: effectiveStageSafeAreaInsets,
             threeZoneEnabled: libraryStore.playerThreeZoneVerticalGestureEnabled
         )
     }

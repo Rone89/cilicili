@@ -62,13 +62,42 @@ import XCTest
         XCTAssertTrue(dragged.shouldCommit)
 
         let bounds = CGRect(x: 0, y: 0, width: 874, height: 402)
-        // Left/right brightness & volume zones outside top 88pt should NOT be hijacked:
+        // Top system edge (Notification/Control Center) must NEVER be hijacked across left/center/right:
+        for startX: CGFloat in [80, 437, 780] {
+            XCTAssertFalse(
+                VideoFullscreenTransitionGeometry.shouldBeginInteractiveDismiss(
+                    startLocation: CGPoint(x: startX, y: 10),
+                    velocity: CGPoint(x: 0, y: 400),
+                    bounds: bounds,
+                    threeZoneEnabled: true
+                )
+            )
+            XCTAssertFalse(
+                VideoFullscreenTransitionGeometry.shouldBeginInteractiveDismiss(
+                    startLocation: CGPoint(x: startX, y: 44),
+                    velocity: CGPoint(x: 0, y: 400),
+                    bounds: bounds,
+                    threeZoneEnabled: false
+                )
+            )
+        }
+        // Portrait fullscreen with top safeArea=62 excludes y <= 78:
         XCTAssertFalse(
             VideoFullscreenTransitionGeometry.shouldBeginInteractiveDismiss(
-                startLocation: CGPoint(x: 80, y: 220),
+                startLocation: CGPoint(x: 220, y: 70),
+                velocity: CGPoint(x: 0, y: 400),
+                bounds: CGRect(x: 0, y: 0, width: 440, height: 956),
+                safeAreaInsets: UIEdgeInsets(top: 62, left: 0, bottom: 34, right: 0),
+                threeZoneEnabled: true
+            )
+        )
+        // Left/right brightness & volume zones should NOT be hijacked even in upper band:
+        XCTAssertFalse(
+            VideoFullscreenTransitionGeometry.shouldBeginInteractiveDismiss(
+                startLocation: CGPoint(x: 80, y: 70),
                 velocity: CGPoint(x: 0, y: 400),
                 bounds: bounds,
-                threeZoneEnabled: true
+                threeZoneEnabled: false
             )
         )
         XCTAssertFalse(
@@ -79,10 +108,19 @@ import XCTest
                 threeZoneEnabled: true
             )
         )
-        // Top 88pt strip & center 1/3 (when threeZoneEnabled) allow swipe-down dismiss:
+        // Center upper band below top exclusion allows swipe-down dismiss even when threeZoneEnabled=false;
+        // center mid-screen allows swipe-down dismiss when threeZoneEnabled=true:
         XCTAssertTrue(
             VideoFullscreenTransitionGeometry.shouldBeginInteractiveDismiss(
-                startLocation: CGPoint(x: 80, y: 44),
+                startLocation: CGPoint(x: 437, y: 72),
+                velocity: CGPoint(x: 0, y: 400),
+                bounds: bounds,
+                threeZoneEnabled: false
+            )
+        )
+        XCTAssertFalse(
+            VideoFullscreenTransitionGeometry.shouldBeginInteractiveDismiss(
+                startLocation: CGPoint(x: 437, y: 220),
                 velocity: CGPoint(x: 0, y: 400),
                 bounds: bounds,
                 threeZoneEnabled: false
@@ -96,6 +134,71 @@ import XCTest
                 threeZoneEnabled: true
             )
         )
+    }
+
+    func testPortraitVideoLocksOrientationAndRefusesLandscapeRotation() throws {
+        let rotatedDimension = VideoDimension(width: 1920, height: 1080, rotate: 1)
+        let rotatedRatio = try XCTUnwrap(rotatedDimension.aspectRatio)
+        XCTAssertEqual(rotatedRatio, 1080.0 / 1920.0, accuracy: 0.001)
+        XCTAssertLessThan(rotatedRatio, 0.9)
+
+        let dependencies = AppDependencies()
+        let runtime = VideoDetailRuntimeSettingsStore()
+        runtime.bind(dependencies.libraryStore)
+        let portraitVideo = try JSONDecoder.bili.decode(
+            VideoItem.self,
+            from: Data(
+                #"{"bvid":"BVPortraitLockProbe","title":"竖屏禁止横屏","dimension":{"width":1920,"height":1080,"rotate":1}}"#
+                    .utf8)
+        )
+        let detailModel = VideoDetailViewModel(
+            seedVideo: portraitVideo,
+            api: dependencies.api,
+            libraryStore: dependencies.libraryStore,
+            sessionStore: dependencies.sessionStore,
+            sponsorBlockService: dependencies.sponsorBlockService
+        )
+        var chromeChanges = [Bool]()
+        let bridge = VideoDetailRotationBridgeViewController(
+            initialVideo: portraitVideo,
+            viewModel: detailModel,
+            runtimeSettings: runtime,
+            dependencies: dependencies,
+            openVideoOwnerRoute: nil,
+            selectedContentTab: .constant(.detail),
+            onShowNetworkDiagnostics: {},
+            onShowFavoriteFolders: {},
+            onShowCoinPicker: {},
+            onOpenCommentComposer: { _ in },
+            onShowDanmakuSettings: {},
+            onPresentPlayerMoreControls: { _, _ in },
+            onDismissPlayerMoreControls: {},
+            onReply: { _ in },
+            onSystemChromeVisibilityChange: { chromeChanges.append($0) },
+            onNavigateBack: {}
+        )
+        defer {
+            bridge.prepareForDismantle()
+            detailModel.stopPlaybackForNavigation()
+        }
+        bridge.traitOverrides.userInterfaceIdiom = .phone
+        bridge.traitOverrides.horizontalSizeClass = .compact
+        bridge.view.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
+        bridge.loadViewIfNeeded()
+
+        XCTAssertEqual(bridge.supportedInterfaceOrientations, .portrait)
+        XCTAssertEqual(bridge.preferredScreenEdgesDeferringSystemGestures, [])
+
+        // Simulate physical rotation attempt to landscape: portrait video must refuse entering landscape fullscreen.
+        let coordinator = NoopTransitionCoordinator()
+        bridge.viewWillTransition(to: CGSize(width: 874, height: 402), with: coordinator)
+        XCTAssertFalse(bridge.prefersStatusBarHidden)
+        XCTAssertTrue(chromeChanges.isEmpty)
+
+        // Entering portrait in-place fullscreen defers only .bottom edge (never .top Notification/Control Center).
+        bridge.requestVideoDetailFullscreen()
+        XCTAssertTrue(bridge.prefersStatusBarHidden)
+        XCTAssertEqual(bridge.preferredScreenEdgesDeferringSystemGestures, .bottom)
     }
 
     func testOrientationLeaseMaskAndExitRestoration() {
@@ -390,4 +493,28 @@ import XCTest
         await writer.finishWriting()
         return url
     }
+}
+
+private final class NoopTransitionCoordinator: NSObject, UIViewControllerTransitionCoordinator {
+    var isAnimated: Bool { false }
+    var presentationStyle: UIModalPresentationStyle { .none }
+    var initiallyInteractive: Bool { false }
+    var isInterruptible: Bool { false }
+    var isInteractive: Bool { false }
+    var isCancelled: Bool { false }
+    var transitionDuration: TimeInterval { 0 }
+    var percentComplete: CGFloat { 0 }
+    var completionVelocity: CGFloat { 0 }
+    var completionCurve: UIView.AnimationCurve { .linear }
+    var containerView: UIView { UIView() }
+    var targetTransform: CGAffineTransform { .identity }
+    func viewController(forKey _: UITransitionContextViewControllerKey) -> UIViewController? { nil }
+    func view(forKey _: UITransitionContextViewKey) -> UIView? { nil }
+    func animate(alongsideTransition _: ((UIViewControllerTransitionCoordinatorContext) -> Void)?,
+                 completion _: ((UIViewControllerTransitionCoordinatorContext) -> Void)?) -> Bool { true }
+    func animateAlongsideTransition(in _: UIView?,
+                                    animation _: ((UIViewControllerTransitionCoordinatorContext) -> Void)?,
+                                    completion _: ((UIViewControllerTransitionCoordinatorContext) -> Void)?) -> Bool { true }
+    func notifyWhenInteractionEnds(_ _: @escaping (UIViewControllerTransitionCoordinatorContext) -> Void) {}
+    func notifyWhenInteractionChanges(_ _: @escaping (UIViewControllerTransitionCoordinatorContext) -> Void) {}
 }
