@@ -7539,3 +7539,7 @@
   - 单元测试 9/9 全部通过（`** TEST SUCCEEDED **`）：`AdaptiveLayoutAndPlayerIdentityTests` 4/4（含新建 Duo 安全区覆盖保活与移除恢复、幂等防叠加、收藏夹 `ugc.first_cid` 与快路径排序测试）、`RootTabBarVisibilityTests` 4/4、`PlayerFormalPlaybackConfigurationTests` 底部 Tab 上限与排序 1/1。
   - UI 回归测试 1/1 通过（`** TEST EXECUTE SUCCEEDED **`）：`AccountLibraryManagementUITests.testFavoriteSearchOnlyLoadedItemsAndLoadMore`（验证 `FavoriteFolderRoute` 值路由进入收藏夹、分页、搜索、批量管理全流程正常）。
 - **待真机 / Duo 实测确认**：Build `482` 尚未安装到真机或 iPhone Duo；待在 iPhone Duo 外屏与展开内屏实测「我的 → 账号收藏 → 收藏夹 → 视频」及「收藏根 Tab → 收藏夹 → 视频」的进出动画流畅度与返回留存。
+
+### 本轮更新（2026-12-06：Build 483 安装并拉起到 iPhone Duo 模拟器）
+- **已验证部署**：将 `bili.xcodeproj/project.pbxproj` 全部 6 处配置递增至 `2.0.1 (483)`，复用共享缓存 `Xcode-27` 为 `iPhone Duo`（iOS `27.1`，UDID `04780036-FD65-4893-BEC1-1401DD821C06`）编译 `Debug-iphonesimulator` 并完成安装与拉起（`cc.bili`，`2.0.1 (483)`，PID `85674`）。
+- **待用户在 Duo 模拟器实测**：验证底部 Tab 新增可选项（最多 5 个 + 拖拽排序）以及 iPhone Duo 外屏/展开内屏从收藏夹进入视频的流畅度。
