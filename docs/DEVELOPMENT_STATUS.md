@@ -7407,3 +7407,7 @@
   - `VideoFullscreenPresentationTests`：11/11 全部通过（`** TEST SUCCEEDED **`）。
   - 另在合跑批次中，`PlayerDoubleTapGesturePolicyTests`（3/3）与 `SystemBackGestureDelegateLeaseTests`（2/2）通过，`NativeFullscreenOrientationLeaseTests/testCustomClearGlassControlsInheritHostAppearanceUnderLightThemeHost` 存在无关失败（已单独重跑 `VideoFullscreenPresentationTests` 干净通过）。
 - **待真机确认**：Build `467` 尚未编译安装到真机；待推真机后验证重力横屏进入全屏后再使用三区手势向下退出时能平滑转回竖屏详情页。
+
+### 本轮更新（2026-12-06：Build 468 真机安装并拉起）
+- **版本递增与签名安装**：将 `bili.xcodeproj/project.pbxproj` 全部 6 个 target 配置递增至 `2.0.1 (468)`，在工作树 `/Users/rayc/Desktop/ccswift/build/worktrees/code-slim-40` 执行 `./scripts/install_device.sh` 完成 `Release-iphoneos` 编译与签名校验（`app.bamboo2779.brussels691`，Team `G933USCY46`，SHA-256 `47a8831a53ccb8a8effe409f5c5b251ebf9263ef641d455ba66349b5e1804d04`），并已安装至真机 `00008160-001C311028434036` 且成功拉起（`Launched application with app.bamboo2779.brussels691 bundle identifier.`）。
+- **待真机确认**：在真机 Build `468` 中验证重力旋转进入横屏全屏后再使用三区手势向下退出全屏，确认能够平滑转回竖屏详情页，且连续多次快速进出全屏无黑屏或布局错位。
