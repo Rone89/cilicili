@@ -8104,3 +8104,12 @@
   - Build `2.0.3 (568)` 已覆盖安装并启动到 `cilicili-iPad-Pro-13` 模拟器（PID `29029`，容器 `Info.plist` 核验为 `2.0.3 / 568`）。
 - **待交互实测确认**：
   - 可直接在 `cilicili-iPad-Pro-13` 模拟器打开视频详情页并点击评论回复或分P/合集，查看弹窗在所属分栏内的对称居中效果。
+
+
+### 本轮更新（2026-12-08：合并 2.0.3 至本地与 GitHub main 并发布 v2.0.3 正式 Release，Build 569）
+- **分支与版本**：版本 `MARKETING_VERSION = 2.0.3`、`CURRENT_PROJECT_VERSION = 569`（全部 6 处目标配置一致）；`2.0.3` 分支完整快进合并至本地 `/Users/rayc/Desktop/ccswift` `main` 并推送至 `origin/main`。
+- **未签名 Release IPA 构建与校验**：
+  - 复用主仓共享 `Xcode-27` 编译缓存执行 `Scripts/build-release-unsigned-ipa.sh` 构建 `Release` 未签名设备 IPA（`bili-release-unsigned.ipa` + `bili-release-unsigned.ipa.sha256`）。
+  - **包体信息**：Bundle ID `com.rayc.cilicili`，版本 `2.0.3`（Build `569`），`zipinfo` 核验包内无 `_CodeSignature` 与 `embedded.mobileprovision`，SHA-256 为 `302ab98b7c2f1582d0778e6517b24b1f2dd2cde39c4ff7585aae189a18e67481`。
+- **GitHub Release 发布**：
+  - 基于最新 `origin/main` 创建正式 Release `v2.0.3`，上传 `bili-release-unsigned.ipa` 与 `bili-release-unsigned.ipa.sha256`，并附包含相对于 `v2.0.2` 全量新增功能与修复项的详尽中文更新说明。
