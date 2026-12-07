@@ -419,6 +419,62 @@ nonisolated enum AppSheetSizingPolicy {
         )
     }
 
+    /// 计算双栏模式下贴左栏（选集/分P）或贴右栏（评论回复/查看对话）弹窗在 `sheet.containerView` 中的目标水平中心点 `midX`。
+    /// iPadOS 26/27 的 `UISheetPresentationController` 在 `.pad` 形态下会对 `.trailing` / `.leading` 悬浮卡片默认施加约 `25pt` 屏幕外侧留白，
+    /// 若直接使用系统默认 `x` 会导致右栏评论弹窗整体左偏约 `19pt`（左边缘侵入视频区 `13pt`、右侧漏出底层评论文字 `25pt`）。
+    /// 将卡片水平中心对齐至所属分栏中心（并保留至少 `minEdgeMargin` 屏幕安全边），可使 iPad 与 Duo 均严格对称落在本栏内部。
+    static func splitColumnSheetCenterX(
+        containerBounds: CGRect,
+        columnWidth: CGFloat,
+        presentedWidth: CGFloat,
+        isLeading: Bool,
+        anchorFrameInContainer: CGRect? = nil,
+        minEdgeMargin: CGFloat = 6
+    ) -> CGFloat? {
+        guard containerBounds.width.isFinite,
+              containerBounds.width > 0,
+              presentedWidth.isFinite,
+              presentedWidth > 0,
+              presentedWidth < containerBounds.width - 20
+        else {
+            return nil
+        }
+
+        let columnRect: CGRect
+        if !isLeading,
+           let anchorFrameInContainer,
+           anchorFrameInContainer.width.isFinite,
+           anchorFrameInContainer.width >= 260
+        {
+            columnRect = anchorFrameInContainer
+        } else {
+            let resolvedColumnWidth = max(columnWidth, presentedWidth + minEdgeMargin * 2)
+            if isLeading {
+                columnRect = CGRect(
+                    x: containerBounds.minX,
+                    y: containerBounds.minY,
+                    width: resolvedColumnWidth,
+                    height: containerBounds.height
+                )
+            } else {
+                columnRect = CGRect(
+                    x: containerBounds.maxX - resolvedColumnWidth,
+                    y: containerBounds.minY,
+                    width: resolvedColumnWidth,
+                    height: containerBounds.height
+                )
+            }
+        }
+
+        let halfWidth = presentedWidth / 2
+        let minCenterX = containerBounds.minX + minEdgeMargin + halfWidth
+        let maxCenterX = containerBounds.maxX - minEdgeMargin - halfWidth
+        guard minCenterX <= maxCenterX else {
+            return columnRect.midX
+        }
+        return min(max(columnRect.midX, minCenterX), maxCenterX)
+    }
+
     static func resolveDetents(
         kind: AppSheetPresentationKind,
         belowVideoHeight: CGFloat?,
@@ -1156,6 +1212,7 @@ private enum AppSplitColumnSheetEdgePlacement: Equatable {
 
 private struct AppSplitCommentsSheetConfigurator: UIViewControllerRepresentable {
     var placement: AppSplitColumnSheetEdgePlacement = .trailing
+    let columnWidth: CGFloat
     let targetWidth: CGFloat
     let targetHeight: CGFloat?
     var locksFullColumnHeightWhenTargetNil = true
@@ -1164,6 +1221,7 @@ private struct AppSplitCommentsSheetConfigurator: UIViewControllerRepresentable 
     func makeUIViewController(context _: Context) -> Controller {
         Controller(
             placement: placement,
+            columnWidth: columnWidth,
             targetWidth: targetWidth,
             targetHeight: targetHeight,
             locksFullColumnHeightWhenTargetNil: locksFullColumnHeightWhenTargetNil,
@@ -1173,11 +1231,16 @@ private struct AppSplitCommentsSheetConfigurator: UIViewControllerRepresentable 
 
     func updateUIViewController(_ uiViewController: Controller, context _: Context) {
         uiViewController.placement = placement
+        uiViewController.columnWidth = columnWidth
         uiViewController.targetWidth = targetWidth
         uiViewController.targetHeight = targetHeight
         uiViewController.locksFullColumnHeightWhenTargetNil = locksFullColumnHeightWhenTargetNil
         uiViewController.anchorView = anchorView
         uiViewController.applySplitCommentsSheetLayoutIfNeeded()
+    }
+
+    static func dismantleUIViewController(_ uiViewController: Controller, coordinator _: ()) {
+        uiViewController.tearDownObservations()
     }
 
     final class Controller: UIViewController {
@@ -1219,20 +1282,28 @@ private struct AppSplitCommentsSheetConfigurator: UIViewControllerRepresentable 
         }
 
         var placement: AppSplitColumnSheetEdgePlacement
+        var columnWidth: CGFloat
         var targetWidth: CGFloat
         var targetHeight: CGFloat?
         var locksFullColumnHeightWhenTargetNil: Bool
         weak var anchorView: UIView?
         private weak var installedObserverView: ObserverView?
+        private weak var installedContainerObserverView: ObserverView?
+        private weak var observedPresentedView: UIView?
+        private var presentedCenterObservation: NSKeyValueObservation?
+        private var presentedBoundsObservation: NSKeyValueObservation?
+        private var isAligningPresentedCenter = false
 
         init(
             placement: AppSplitColumnSheetEdgePlacement,
+            columnWidth: CGFloat,
             targetWidth: CGFloat,
             targetHeight: CGFloat?,
             locksFullColumnHeightWhenTargetNil: Bool,
             anchorView: UIView?
         ) {
             self.placement = placement
+            self.columnWidth = columnWidth
             self.targetWidth = targetWidth
             self.targetHeight = targetHeight
             self.locksFullColumnHeightWhenTargetNil = locksFullColumnHeightWhenTargetNil
@@ -1363,6 +1434,91 @@ private struct AppSplitCommentsSheetConfigurator: UIViewControllerRepresentable 
                     neutralizeTrailingSafeAreaInViewTree(rootView, visited: &visited)
                 }
             }
+            installSheetAlignmentObserversIfNeeded(sheet: sheet)
+            alignPresentedSheetHorizontallyIfNeeded(sheet: sheet)
+        }
+
+        func tearDownObservations() {
+            presentedCenterObservation?.invalidate()
+            presentedCenterObservation = nil
+            presentedBoundsObservation?.invalidate()
+            presentedBoundsObservation = nil
+            observedPresentedView = nil
+            installedObserverView?.removeFromSuperview()
+            installedObserverView = nil
+            installedContainerObserverView?.removeFromSuperview()
+            installedContainerObserverView = nil
+        }
+
+        private func installSheetAlignmentObserversIfNeeded(sheet: UISheetPresentationController) {
+            if let containerView = sheet.containerView,
+               installedContainerObserverView?.superview !== containerView
+            {
+                installedContainerObserverView?.removeFromSuperview()
+                let containerObserver = ObserverView(frame: .zero)
+                containerObserver.backgroundColor = .clear
+                containerObserver.isUserInteractionEnabled = false
+                containerObserver.onLayoutOrSafeAreaChange = { [weak self] in
+                    self?.alignPresentedSheetHorizontallyIfNeeded()
+                }
+                containerView.insertSubview(containerObserver, at: 0)
+                installedContainerObserverView = containerObserver
+            }
+
+            if let presentedView = sheet.presentedView,
+               observedPresentedView !== presentedView
+            {
+                presentedCenterObservation?.invalidate()
+                presentedBoundsObservation?.invalidate()
+                observedPresentedView = presentedView
+                presentedCenterObservation = presentedView.observe(\.center, options: [.new]) { [weak self] _, _ in
+                    MainActor.assumeIsolated {
+                        self?.alignPresentedSheetHorizontallyIfNeeded()
+                    }
+                }
+                presentedBoundsObservation = presentedView.observe(\.bounds, options: [.new]) { [weak self] _, _ in
+                    MainActor.assumeIsolated {
+                        self?.alignPresentedSheetHorizontallyIfNeeded()
+                    }
+                }
+            }
+        }
+
+        private func alignPresentedSheetHorizontallyIfNeeded(sheet explicitSheet: UISheetPresentationController? = nil) {
+            guard !isAligningPresentedCenter else { return }
+            guard let sheet = explicitSheet ?? enclosingSheetPresentedController()?.sheetPresentationController,
+                  let containerView = sheet.containerView,
+                  let presentedView = sheet.presentedView
+            else {
+                return
+            }
+            let anchorRect: CGRect? = {
+                guard placement == .trailing,
+                      let anchorView,
+                      anchorView.window != nil,
+                      anchorView.window === containerView.window,
+                      !anchorView.isHidden,
+                      anchorView.bounds.width >= 260
+                else {
+                    return nil
+                }
+                return anchorView.convert(anchorView.bounds, to: containerView)
+            }()
+            guard let desiredCenterX = AppSheetSizingPolicy.splitColumnSheetCenterX(
+                containerBounds: containerView.bounds,
+                columnWidth: columnWidth,
+                presentedWidth: presentedView.bounds.width,
+                isLeading: placement == .leading,
+                anchorFrameInContainer: anchorRect
+            ) else {
+                return
+            }
+            guard abs(presentedView.center.x - desiredCenterX) > 0.5 else {
+                return
+            }
+            isAligningPresentedCenter = true
+            defer { isAligningPresentedCenter = false }
+            presentedView.center = CGPoint(x: desiredCenterX, y: presentedView.center.y)
         }
 
         private func installObserverIfNeeded(on presentedVC: UIViewController) {
@@ -1373,11 +1529,17 @@ private struct AppSplitCommentsSheetConfigurator: UIViewControllerRepresentable 
             observer.isUserInteractionEnabled = false
             observer.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             observer.onLayoutOrSafeAreaChange = { [weak self, weak presentedVC] in
-                guard let self, let presentedVC, self.placement == .trailing else { return }
-                var visited = Set<ObjectIdentifier>()
-                self.neutralizeTrailingSafeArea(in: presentedVC, visited: &visited)
-                if let rootView = presentedVC.viewIfLoaded {
-                    self.neutralizeTrailingSafeAreaInViewTree(rootView, visited: &visited)
+                guard let self, let presentedVC else { return }
+                if self.placement == .trailing {
+                    var visited = Set<ObjectIdentifier>()
+                    self.neutralizeTrailingSafeArea(in: presentedVC, visited: &visited)
+                    if let rootView = presentedVC.viewIfLoaded {
+                        self.neutralizeTrailingSafeAreaInViewTree(rootView, visited: &visited)
+                    }
+                }
+                if let sheet = presentedVC.sheetPresentationController {
+                    self.installSheetAlignmentObserversIfNeeded(sheet: sheet)
+                    self.alignPresentedSheetHorizontallyIfNeeded(sheet: sheet)
                 }
             }
             presentedVC.view.insertSubview(observer, at: 0)
@@ -1442,6 +1604,7 @@ private struct AppSplitCommentsSheetConfigurator: UIViewControllerRepresentable 
 }
 
 private struct AppSplitCommentsSheetPresentationModifier: ViewModifier {
+    let columnWidth: CGFloat
     let targetWidth: CGFloat
     let targetHeight: CGFloat?
     weak var anchorView: UIView?
@@ -1457,6 +1620,7 @@ private struct AppSplitCommentsSheetPresentationModifier: ViewModifier {
             )
             .background {
                 AppSplitCommentsSheetConfigurator(
+                    columnWidth: columnWidth,
                     targetWidth: targetWidth,
                     targetHeight: targetHeight,
                     anchorView: anchorView
@@ -1513,6 +1677,7 @@ private struct AppSplitPlayerSheetPresentationModifier: ViewModifier {
             .background {
                 AppSplitCommentsSheetConfigurator(
                     placement: .leading,
+                    columnWidth: context.resolvedSplitPlayerColumnWidth,
                     targetWidth: spec.targetWidth,
                     targetHeight: nil,
                     locksFullColumnHeightWhenTargetNil: false,
@@ -1762,6 +1927,7 @@ private struct AppFullWidthVideoSheetItemModifier<Item: Identifiable, SheetConte
                     if usesSplitCommentsSheet {
                         baseSheet.modifier(
                             AppSplitCommentsSheetPresentationModifier(
+                                columnWidth: context.resolvedSplitCommentsWidth,
                                 targetWidth: splitSheetWidth,
                                 targetHeight: splitSheetHeight,
                                 anchorView: splitCommentsAnchorView

@@ -8085,3 +8085,22 @@
      - 复用主仓共享 `Xcode-27` 编译缓存完成 `Release-iphoneos` 全模块优化构建（Build `2.0.3 (566)`），随后通过 `SKIP_BUILD=1 APP_PATH=... ./Scripts/install_device.sh` 使用本机 `~/Desktop/18pm证书` 签名材料完成重签（Bundle ID `app.bamboo2779.brussels691`，可执行二进制 SHA-256 `888fcc951a38d968398d79e9a9a2edbc9c1ea11eb37a45ae2624ded53d4a4eed`），`codesign --verify --deep --strict` 校验通过，已原位覆盖安装并成功拉起真机应用。
 - **待真机与 iPad 实测确认**：
   - 可直接在 `RCe2027` 真机与 `cilicili-iPad-Pro-13` 模拟器核验本分支全部改动（操作按钮胶囊计数、评论输入弹窗、相关推荐 6 条、分栏与竖屏弹窗高度限制、动态样式显隐及评论骨架占位自适应布局）。
+
+
+### 本轮更新（2026-12-08：修复 iPad 横屏双栏评论回复/查看对话及选集弹窗水平偏移问题，Build 568）
+- **分支与工作树**：独立 worktree `/Users/rayc/Desktop/ccswift/build/worktrees/2.0.3`，分支 `2.0.3`（基于 `cd2303c9`），主仓 `/Users/rayc/Desktop/ccswift` 保持 `main` 干净未改动；版本同步为 `MARKETING_VERSION = 2.0.3`、`CURRENT_PROJECT_VERSION = 568`（全部 6 处目标配置一致）。
+- **根因定位（基于 `cilicili-iPad-Pro-13` `1376×1032pt` 实时截图像素测量与单测复现）**：
+  - 在 `iPad Pro 13-inch` 横屏双栏模式下，左右分栏分割线位于 `x = 956.0pt`，右侧评论栏为 `956.0 .. 1376.0pt`（宽 `420.0pt`，弹窗目标宽度 `420 - 12 = 408.0pt`）。
+  - 与 `iPhone Duo`（`.phone` 形态，系统默认贴边留白 `6pt`）不同，iPadOS 26/27 的 `UISheetPresentationController` 在 `.pad` 形态下对 `preferredPlacement = .trailing`（及 `.leading`）悬浮卡片强制施加了 **`25.0pt`** 的屏幕外侧圆角留白，将 `408.0pt` 宽的评论回复弹窗右边缘放在 `1376 - 25 = 1351.0pt`，导致左边缘落到 `1351 - 408 = 943.0pt`——整体相对右栏中心（`1166.0pt`）向左偏移 **`19.0pt`**，左侧越过 `956.0pt` 分割线侵入视频画面 `13.0pt`，右侧则漏出 `25.0pt` 底层评论点赞数与句尾文字（同理 `.leading` 选集弹窗在 iPad 上也会向右越过分割线 `9.0pt`）。
+- **已实现改动**：
+  1. **双栏左右弹窗严格对齐所属分栏水平中心**（`bili/Sources/DesignSystem/AppNativeSheetPresentation.swift`）：
+     - 新增 `AppSheetSizingPolicy.splitColumnSheetCenterX(...)`，优先按实时 `splitCommentsAnchorView` 坐标系或分栏列宽计算弹窗目标 `midX`（保留至少 `6pt` 屏幕安全边）。
+     - 在 `AppSplitCommentsSheetConfigurator.Controller` 中对 `sheet.presentedView`（`center` / `bounds`）及 `sheet.containerView` 安装轻量对齐观察器并在 `dismantleUIViewController` 中自动释放：在 iPad Pro 13 寸上将右栏评论回复/查看对话弹窗精准对齐至 `x = 962.0 .. 1370.0pt`（距左分割线 `+6pt`、距右屏边 `-6pt`、中心 `1166.0pt`），将左栏选集/分P弹窗精准对齐至 `x = 8.0 .. 948.0pt`（不越过 `956.0pt` 分割线）；在 `iPhone Duo` 上与原生位置差为 `0.0pt` 保持零额外偏移。
+  2. **跨 iPad 与 Duo 双模拟器几何回归单测**（`biliTests/RootTabBarVisibilityTests.swift`）：
+     - 升级 `testSplitCommentsSheetAnchorsToTrailingColumnWithNativeLiquidGlass` 并新增 `testSplitColumnSheetCenterXAlignsTrailingCommentsAndLeadingPlayerSheetsOnIPadAndDuo`，实测校验右栏评论弹窗 `minX >= dividerX + 4`、`maxX >= containerWidth - 10`、`midX == columnMidX ± 1.5pt` 及左栏选集弹窗 `maxX <= dividerX - 4`。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `2.0.3 (568)`）：
+  - `cilicili-iPad-Pro-13`（`F3373D0E-7DA7-43FF-BD0D-3B112C8A1859`）：双栏弹窗对齐与导航栈隔离 **3/3** 全部通过（`** TEST SUCCEEDED **`）。
+  - `iPhone Duo`（`04780036-FD65-4893-BEC1-1401DD821C06`）：同组 **3/3** 交叉验证全部通过（`** TEST EXECUTE SUCCEEDED **`）。
+  - Build `2.0.3 (568)` 已覆盖安装并启动到 `cilicili-iPad-Pro-13` 模拟器（PID `29029`，容器 `Info.plist` 核验为 `2.0.3 / 568`）。
+- **待交互实测确认**：
+  - 可直接在 `cilicili-iPad-Pro-13` 模拟器打开视频详情页并点击评论回复或分P/合集，查看弹窗在所属分栏内的对称居中效果。

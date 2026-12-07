@@ -602,13 +602,15 @@ import XCTest
             }
         }
         let driver = Driver()
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let sceneBounds = scene.effectiveGeometry.coordinateSpace.bounds.size
         let context = AppVideoSheetContext(
             adaptiveMode: .twoColumnSplit,
             horizontalSizeClassIsRegular: true,
             usesDuoFoldedHorizontalBounds: false,
             usesFullscreenLayout: false,
-            containerWidth: 951,
-            containerHeight: 669,
+            containerWidth: max(sceneBounds.width, 951),
+            containerHeight: max(sceneBounds.height, 669),
             playerBottomY: 353,
             playerCenterX: 314,
             videoAspectRatio: 16.0 / 9.0,
@@ -666,6 +668,14 @@ import XCTest
             XCTAssertGreaterThanOrEqual(
                 frameInWindow.minX, window.bounds.width - 323,
                 "双栏评论弹窗左边缘 \(frameInWindow.minX) 不应覆盖左侧视频与简介区（窗口宽 \(window.bounds.width)）"
+            )
+            XCTAssertGreaterThanOrEqual(
+                frameInWindow.maxX, window.bounds.width - 10,
+                "双栏评论弹窗右边缘 \(frameInWindow.maxX) 不应因 iPad 默认 25pt 留白向左偏移漏出底层评论（窗口宽 \(window.bounds.width)）"
+            )
+            XCTAssertEqual(
+                frameInWindow.midX, window.bounds.width - 323.0 / 2.0, accuracy: 1.5,
+                "双栏评论弹窗水平中心 \(frameInWindow.midX) 应严格对齐右栏中心"
             )
             XCTAssertGreaterThanOrEqual(
                 frameInWindow.height, window.bounds.height * 0.85,
@@ -1673,6 +1683,133 @@ import XCTest
         await waitUntil(timeout: 2.5) { innerNav.viewControllers.count == 1 && !tbc.isTabBarHidden }
         XCTAssertEqual(innerNav.viewControllers.count, 1)
         XCTAssertFalse(tbc.isTabBarHidden)
+    }
+    func testSplitColumnSheetCenterXAlignsTrailingCommentsAndLeadingPlayerSheetsOnIPadAndDuo() async throws {
+        // 1) 几何公式校验：iPad Pro 13 寸 (1376x1032, 左栏 956 / 右栏 420)
+        let ipad13Bounds = CGRect(x: 0, y: 0, width: 1376, height: 1032)
+        let ipadTrailingMidX = try XCTUnwrap(
+            AppSheetSizingPolicy.splitColumnSheetCenterX(
+                containerBounds: ipad13Bounds,
+                columnWidth: 420,
+                presentedWidth: 408,
+                isLeading: false
+            )
+        )
+        XCTAssertEqual(ipadTrailingMidX, 1166.0, accuracy: 0.01)
+        XCTAssertEqual(ipadTrailingMidX - 204, 962.0, accuracy: 0.01, "左边缘应在 956pt 分割线右侧 6pt，不压视频")
+        XCTAssertEqual(ipadTrailingMidX + 204, 1370.0, accuracy: 0.01, "右边缘应距屏幕右边缘 6pt，不露出底层评论")
+
+        let ipadLeadingMidX = try XCTUnwrap(
+            AppSheetSizingPolicy.splitColumnSheetCenterX(
+                containerBounds: ipad13Bounds,
+                columnWidth: 956,
+                presentedWidth: 940,
+                isLeading: true
+            )
+        )
+        XCTAssertEqual(ipadLeadingMidX, 478.0, accuracy: 0.01)
+        XCTAssertEqual(ipadLeadingMidX - 470, 8.0, accuracy: 0.01)
+        XCTAssertEqual(ipadLeadingMidX + 470, 948.0, accuracy: 0.01, "左栏选集弹窗右边缘不得越过 956pt 分割线")
+
+        // 2) 带右侧竖向导航条安全区的锚点视图优先对齐
+        let anchoredDuoMidX = try XCTUnwrap(
+            AppSheetSizingPolicy.splitColumnSheetCenterX(
+                containerBounds: CGRect(x: 0, y: 0, width: 951, height: 669),
+                columnWidth: 300,
+                presentedWidth: 288,
+                isLeading: false,
+                anchorFrameInContainer: CGRect(x: 576, y: 0, width: 300, height: 669)
+            )
+        )
+        XCTAssertEqual(anchoredDuoMidX, 726.0, accuracy: 0.01)
+
+        // 3) 真实窗口呈现校验（覆盖当前运行的 iPad Pro 13 寸或 Duo 展开横屏）
+        struct ReplyItem: Identifiable { let id = "ipad-split-reply" }
+        final class Driver: ObservableObject {
+            @Published var replyItem: ReplyItem?
+            @Published var showEpisodes = false
+        }
+        struct Host: View {
+            @ObservedObject var driver: Driver
+            let context: AppVideoSheetContext
+            var body: some View {
+                Color.clear
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .appFullWidthVideoSheet(
+                        item: $driver.replyItem,
+                        context: context,
+                        kind: .mediumOrLarge,
+                        anchorsToSplitCommentsColumn: true
+                    ) { _ in
+                        NavigationStack {
+                            Text("评论回复测试")
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .appNativeSheetRootChrome(title: "评论回复") {
+                                    driver.replyItem = nil
+                                }
+                        }
+                    }
+                    .appFullWidthVideoSheet(
+                        isPresented: $driver.showEpisodes,
+                        context: context,
+                        kind: .mediumOrLarge,
+                        anchorsToSplitPlayerColumn: true,
+                        splitSelectionItemCount: 6
+                    ) {
+                        NavigationStack {
+                            Text("分P测试")
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .appNativeSheetRootChrome(title: "选集") {
+                                    driver.showEpisodes = false
+                                }
+                        }
+                    }
+            }
+        }
+
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let bounds = scene.effectiveGeometry.coordinateSpace.bounds.size
+        guard bounds.width >= 700, bounds.width > bounds.height else { return }
+        let split = AdaptiveLayoutPolicy.videoDetailSplitColumnWidths(totalWidth: bounds.width)
+        let context = AppVideoSheetContext(
+            adaptiveMode: .twoColumnSplit,
+            horizontalSizeClassIsRegular: true,
+            usesDuoFoldedHorizontalBounds: false,
+            usesFullscreenLayout: false,
+            containerWidth: bounds.width,
+            containerHeight: bounds.height,
+            playerBottomY: (split.playerColumnWidth * 9 / 16).rounded(),
+            playerCenterX: split.playerColumnWidth / 2,
+            videoAspectRatio: 16.0 / 9.0,
+            splitCommentsWidth: split.contentColumnWidth,
+            splitPlayerColumnWidth: split.playerColumnWidth
+        )
+        let driver = Driver()
+        let window = try makeHostedWindow(rootView: Host(driver: driver, context: context))
+        defer { tearDownWindow(window) }
+        try await Task.sleep(for: .milliseconds(250))
+
+        driver.replyItem = ReplyItem()
+        await waitUntil(timeout: 2.0) { window.rootViewController?.presentedViewController != nil }
+        let replyPresented = try XCTUnwrap(window.rootViewController?.presentedViewController)
+        try await Task.sleep(for: .milliseconds(450))
+        let replyFrame = replyPresented.view.convert(replyPresented.view.bounds, to: window)
+        let dividerX = split.playerColumnWidth
+        XCTAssertGreaterThanOrEqual(replyFrame.minX, dividerX + 4, "右栏评论弹窗左边缘 \(replyFrame.minX) 不得侵入左栏视频区 \(dividerX)")
+        XCTAssertGreaterThanOrEqual(replyFrame.maxX, bounds.width - 10, "右栏评论弹窗右边缘 \(replyFrame.maxX) 不得向左偏移漏出底层评论")
+        XCTAssertEqual(replyFrame.midX, dividerX + split.contentColumnWidth / 2, accuracy: 1.5)
+
+        driver.replyItem = nil
+        await waitUntil(timeout: 2.0) { window.rootViewController?.presentedViewController == nil }
+
+        driver.showEpisodes = true
+        await waitUntil(timeout: 2.0) { window.rootViewController?.presentedViewController != nil }
+        let episodePresented = try XCTUnwrap(window.rootViewController?.presentedViewController)
+        try await Task.sleep(for: .milliseconds(450))
+        let episodeFrame = episodePresented.view.convert(episodePresented.view.bounds, to: window)
+        XCTAssertGreaterThanOrEqual(episodeFrame.minX, 4)
+        XCTAssertLessThanOrEqual(episodeFrame.maxX, dividerX - 4, "左栏选集弹窗右边缘 \(episodeFrame.maxX) 不得越过分割线 \(dividerX)")
+        XCTAssertEqual(episodeFrame.midX, dividerX / 2, accuracy: 2.0)
     }
     private func waitUntil(timeout: TimeInterval, condition: @escaping () -> Bool) async {
         let deadline = Date().addingTimeInterval(timeout)
