@@ -166,6 +166,8 @@ extension View {
         }
         let controller = makeClearHostingController(rootView: rootView, sizingOptions: targetOptions)
         controller.view.translatesAutoresizingMaskIntoConstraints = false
+        controller.view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        controller.view.setContentHuggingPriority(.defaultLow, for: .horizontal)
         contentView.addSubview(controller.view)
         NSLayoutConstraint.activate([
             controller.view.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
@@ -644,9 +646,11 @@ private struct VideoDetailCommentRowHostView: View {
                     selectSort: props.actions.selectCommentSortAction
                 ).padding(.horizontal, props.horizontalPadding).padding(.top, Self.listTopPadding).padding(.bottom, 10)
             case .loading:
-                CommentsSkeletonContent(horizontalPadding: props.horizontalPadding).accessibilityElement(
-                    children: .ignore
-                ).accessibilityLabel("正在加载评论").accessibilityIdentifier("comments.loading")
+                CommentsSkeletonContent(horizontalPadding: props.horizontalPadding)
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("正在加载评论")
+                    .accessibilityIdentifier("comments.loading")
             case .error(let message):
                 CommentUnavailableStateView(kind: .failed(message: message, retry: props.actions.retryCommentsAction))
                     .padding(.horizontal, props.horizontalPadding).frame(

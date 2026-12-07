@@ -8052,3 +8052,25 @@
   - Build `2.0.3 (562)` 已覆盖安装并启动到 `iPhone Duo` 模拟器（容器 `Info.plist` 核验为 `2.0.3 / 562`）。
 - **待多形态交互实测确认**：
   - 可直接在 `iPhone Duo` 模拟器对比「普通」样式（柔和系统 `.secondary` 次级灰）与「液态玻璃」样式（清晰系统 `.primary` 主色）下的胶囊效果。
+
+
+### 本轮更新（2026-12-08：修复 Duo 横屏双栏评论区与分栏回复弹窗骨架占位组件左右超宽裁切问题，Build 565）
+- **分支与工作树**：独立 worktree `/Users/rayc/Desktop/ccswift/build/worktrees/2.0.3`，分支 `2.0.3`（基于 `afab454d`），主仓 `/Users/rayc/Desktop/ccswift` 保持 `main` 干净未改动；版本同步为 `MARKETING_VERSION = 2.0.3`、`CURRENT_PROJECT_VERSION = 565`（全部 6 处目标配置一致）。
+- **根因定位**：
+  1. **主评论区骨架屏固定宽度超出 Duo 横屏右栏宽度**：在 `iPhone Duo` 横屏展开双栏模式下（安全区内右栏宽度约 `288–323pt`，`contentHorizontalInset = 16pt`），`CommentsSkeletonContent` 此前对首行昵称（`132pt`）、元信息（`82pt`）、点赞（`52pt`）及间距硬编码了刚性固定宽度，加上 `38pt` 头像、`10pt` 间距与左右内边距后最小总宽达 **`362–370pt`**，超出容器宽度 `39–74pt`。
+  2. **`UIHostingController` 居中超宽内容触发左右边缘双侧裁切**：`.loading` 单元格使用 `tracksIntrinsicContentSize: true`（`sizingOptions = [.intrinsicContentSize]`），SwiftUI 将拒绝压缩的 `362pt` 骨架视图在 `288–323pt` 宿主视图内水平居中（`minX ≈ -19.5pt .. -37pt`），导致左侧 `38pt` 圆形头像左半部分与右侧 `52pt` 点赞占位色块右半部分同时被 `contentView.clipsToBounds = true` 裁切遮挡。
+  3. **分栏回复弹窗骨架屏同类固定宽度隐患**：`CommentLoadingSkeletonRow`（复用于 `307pt` Duo 右侧分栏回复/查看对话弹窗）第 2 行正文硬编码 `width: 230`（总宽 `320pt > 307pt`），在窄弹窗下同样存在横向溢出。
+- **已实现改动**：
+  1. **评论骨架屏窄栏比例自适应布局**（`bili/Sources/Features/VideoDetail/VideoDetailCommentsSectionView.swift`）：
+     - 新增 `CommentSkeletonColumnMetrics` 与 `CommentSkeletonTextColumnLayout: Layout`：在常规宽屏（文字栏 `>= 315pt`，如竖屏 iPhone）下精确保持原有 `132 / 82 / 52 / 230 / 136pt` 视觉尺寸不变；在 Duo / iPad 窄分栏（文字栏 `~208–243pt`）下按可用列宽平滑收敛各段宽度并将点赞色块贴齐右内边距、次行正文保持 `75%` 段落短尾，确保任意列宽下零横向溢出；同时为 `CommentsSkeletonContent` 与分割线补齐 `.frame(maxWidth: .infinity, alignment: .leading)` 与右侧内边距。
+  2. **宿主单元格横向抗压缩降级与顶左对齐**（`bili/Sources/Features/VideoDetail/VideoDetailCommentsTableViewHost.swift`）：
+     - `VideoDetailHostingTableViewCell.configure` 为 `controller.view` 设置横向 `.defaultLow` 抗压缩与吸附优先级，仅保留纵向自适应行高；`.loading` 项显式声明 `.frame(maxWidth: .infinity, alignment: .topLeading)`。
+  3. **分栏回复弹窗骨架屏弹性宽度收敛**（`bili/Sources/DesignSystem/StateAndSkeletonViews.swift`）：
+     - `CommentLoadingSkeletonRow` 将固定 `width: 104 / 230` 改为 `.frame(maxWidth: ..., alignment: .leading)` + `.padding(.trailing, 36)`，适配 `307pt` Duo 分栏回复弹窗。
+  4. **新增 8-bit sRGB 窄分栏宿主像素边界回归单测**（`biliTests/DynamicInteractionAndDetailTests.swift`）：
+     - 新增 `testCommentsSkeletonFitsDuoSplitColumnWithoutEdgeClipping`：实测 `288pt` 与 `323pt` 真实 `VideoDetailCommentContentCell` 在暗色窗口渲染下左/右 `16pt` 内边距区最大亮度 `< 0.03`（零越界裁切像素）、`38pt` 圆形头像与右上角点赞占位色块完整落位，且 `307pt` 分栏回复弹窗骨架屏不超宽。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `2.0.3 (565)`，`iPhone Duo` / iOS `27.1` / `04780036-FD65-4893-BEC1-1401DD821C06`）：
+  - `DynamicInteractionAndDetailTests` **20/20** 全部通过（`** TEST SUCCEEDED **`，0 失败）。
+  - Build `2.0.3 (565)` 已覆盖安装并启动到 `iPhone Duo` 模拟器（Bundle ID `cc.bili`，容器 `Info.plist` 核验为 `2.0.3 / 565`）。
+- **待多形态交互实测确认**：
+  - 可直接在 `iPhone Duo` 模拟器横屏展开状态下打开视频详情页或切换评论排序，查看右侧分栏评论骨架占位头像与各行色块的完整对齐效果。

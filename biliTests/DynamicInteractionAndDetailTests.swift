@@ -434,4 +434,148 @@ import XCTest
         let state = DynamicLikeDisplayState(isLiked: true, likeCount: 0)
         XCTAssertEqual(state.toggled(), DynamicLikeDisplayState(isLiked: false, likeCount: 0))
     }
+    func testCommentsSkeletonFitsDuoSplitColumnWithoutEdgeClipping() async throws {
+        let spacing = VideoDetailSkeletonStyle.commentLineSpacing
+        for availableWidth in [CGFloat(0), 120, 210, 243, 305, 380] {
+            let metrics = CommentSkeletonColumnMetrics(availableWidth: availableWidth)
+            if availableWidth >= spacing * 3 {
+                XCTAssertLessThanOrEqual(
+                    metrics.nameWidth + metrics.metaWidth + metrics.likeWidth + spacing * 3,
+                    availableWidth + 0.001,
+                    "骨架屏首行三段色块总宽在 availableWidth=\(availableWidth) 下不得溢出"
+                )
+            }
+            XCTAssertLessThanOrEqual(metrics.bodyShortWidth, availableWidth + 0.001)
+            XCTAssertLessThanOrEqual(metrics.replyWidth, availableWidth + 0.001)
+        }
+
+        let wideMetrics = CommentSkeletonColumnMetrics(availableWidth: 320)
+        XCTAssertEqual(wideMetrics.nameWidth, VideoDetailSkeletonStyle.commentNameWidth)
+        XCTAssertEqual(wideMetrics.metaWidth, VideoDetailSkeletonStyle.commentMetaWidth)
+        XCTAssertEqual(wideMetrics.likeWidth, VideoDetailSkeletonStyle.commentLikeWidth)
+        XCTAssertEqual(wideMetrics.bodyShortWidth, VideoDetailSkeletonStyle.commentBodyShortWidth)
+        XCTAssertEqual(wideMetrics.replyWidth, VideoDetailSkeletonStyle.commentReplyWidth)
+
+        let duoSplitMetrics = CommentSkeletonColumnMetrics(availableWidth: 210)
+        XCTAssertGreaterThanOrEqual(duoSplitMetrics.likeWidth, 28)
+        XCTAssertLessThan(duoSplitMetrics.bodyShortWidth, duoSplitMetrics.bodyFullWidth - 36)
+
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let pad: CGFloat = 16
+        for paneWidth in [CGFloat(288), CGFloat(323)] {
+            let vc = UIViewController()
+            vc.view.backgroundColor = .black
+            let cell = VideoDetailCommentContentCell(style: .default, reuseIdentifier: "skeleton-test")
+            cell.configure(
+                rootView: AnyView(
+                    CommentsSkeletonContent(horizontalPadding: pad)
+                        .frame(maxWidth: .infinity, alignment: .topLeading)
+                        .environment(\.colorScheme, .dark)
+                ),
+                tracksIntrinsicContentSize: true
+            )
+            let fittedCellSize = cell.contentView.systemLayoutSizeFitting(
+                CGSize(width: paneWidth, height: UIView.layoutFittingCompressedSize.height),
+                withHorizontalFittingPriority: .required,
+                verticalFittingPriority: .fittingSizeLevel
+            )
+            let cellHeight = max(fittedCellSize.height.rounded(.up), 420)
+            cell.frame = CGRect(x: 0, y: 0, width: paneWidth, height: cellHeight)
+            vc.view.addSubview(cell)
+
+            let window = UIWindow(windowScene: scene)
+            window.overrideUserInterfaceStyle = .dark
+            window.backgroundColor = .black
+            window.frame = CGRect(x: 0, y: 0, width: paneWidth, height: cellHeight)
+            window.rootViewController = vc
+            window.makeKeyAndVisible()
+            defer {
+                window.isHidden = true
+                window.rootViewController = nil
+            }
+            try await Task.sleep(for: .milliseconds(120))
+            vc.view.layoutIfNeeded()
+            cell.layoutIfNeeded()
+
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 2
+            format.preferredRange = .standard
+            let image = UIGraphicsImageRenderer(size: window.bounds.size, format: format).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+            let rawCGImage = try XCTUnwrap(image.cgImage)
+            let pixelWidth = rawCGImage.width
+            let pixelHeight = rawCGImage.height
+            let bpp = 4
+            let bytesPerRow = pixelWidth * bpp
+            var rgbaBuffer = [UInt8](repeating: 0, count: pixelHeight * bytesPerRow)
+            let colorSpace = CGColorSpaceCreateDeviceRGB()
+            let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+            let ctx = try XCTUnwrap(
+                CGContext(
+                    data: &rgbaBuffer, width: pixelWidth, height: pixelHeight,
+                    bitsPerComponent: 8, bytesPerRow: bytesPerRow, space: colorSpace, bitmapInfo: bitmapInfo
+                )
+            )
+            ctx.draw(rawCGImage, in: CGRect(x: 0, y: 0, width: pixelWidth, height: pixelHeight))
+
+            func lumaAt(ptX: CGFloat, ptY: CGFloat) -> Double {
+                let px = min(max(Int((ptX * format.scale).rounded()), 0), pixelWidth - 1)
+                let py = min(max(Int((ptY * format.scale).rounded()), 0), pixelHeight - 1)
+                let offset = py * bytesPerRow + px * bpp
+                let r = Double(rgbaBuffer[offset]) / 255.0
+                let g = Double(rgbaBuffer[offset + 1]) / 255.0
+                let b = Double(rgbaBuffer[offset + 2]) / 255.0
+                return 0.2126 * r + 0.7152 * g + 0.0722 * b
+            }
+
+            var leftMarginMaxLuma = 0.0
+            var rightMarginMaxLuma = 0.0
+            for y in stride(from: CGFloat(6), through: CGFloat(420), by: 2) {
+                for x in stride(from: CGFloat(1), through: pad - 3, by: 2) {
+                    leftMarginMaxLuma = max(leftMarginMaxLuma, lumaAt(ptX: x, ptY: y))
+                }
+                for x in stride(from: paneWidth - pad + 3, through: paneWidth - 1, by: 2) {
+                    rightMarginMaxLuma = max(rightMarginMaxLuma, lumaAt(ptX: x, ptY: y))
+                }
+            }
+
+            XCTAssertLessThan(
+                leftMarginMaxLuma, 0.03,
+                "Duo 横屏分栏 width=\(paneWidth) 左侧内边距区不得出现被左移裁切的骨架头像像素 (maxLuma=\(leftMarginMaxLuma))"
+            )
+            XCTAssertLessThan(
+                rightMarginMaxLuma, 0.03,
+                "Duo 横屏分栏 width=\(paneWidth) 右侧内边距区不得出现越界裁切的骨架色块像素 (maxLuma=\(rightMarginMaxLuma))"
+            )
+
+            let avatarCenterX = pad + VideoDetailSkeletonStyle.commentAvatarSize / 2
+            let avatarCenterY = VideoDetailSkeletonStyle.commentRowVerticalPadding
+                + VideoDetailSkeletonStyle.commentAvatarSize / 2
+            XCTAssertGreaterThan(
+                lumaAt(ptX: avatarCenterX, ptY: avatarCenterY), 0.08,
+                "width=\(paneWidth) 下 38pt 圆形骨架头像应完整落在 x=\(pad)...\(pad + 38) 区间内"
+            )
+
+            let likeSampleX = paneWidth - pad - 10
+            let likeSampleY = VideoDetailSkeletonStyle.commentRowVerticalPadding
+                + VideoDetailSkeletonStyle.commentNameHeight / 2
+            XCTAssertGreaterThan(
+                lumaAt(ptX: likeSampleX, ptY: likeSampleY), 0.08,
+                "width=\(paneWidth) 下右上角点赞骨架色块应完整贴齐右内边距内侧而不越界"
+            )
+        }
+
+        let sheetSkeletonHost = UIHostingController(
+            rootView: CommentLoadingSkeletonList()
+                .padding(.horizontal, 20)
+                .frame(width: 307, alignment: .leading)
+        )
+        sheetSkeletonHost.safeAreaRegions = []
+        let fittedSheetSkeleton = sheetSkeletonHost.sizeThatFits(in: CGSize(width: 307, height: 600))
+        XCTAssertLessThanOrEqual(
+            fittedSheetSkeleton.width, 307.5,
+            "307pt Duo 分栏回复弹窗骨架屏总宽不得超出弹窗宽度"
+        )
+    }
 }

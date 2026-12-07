@@ -343,14 +343,16 @@ struct CommentLoadingSkeletonRow: View {
         HStack(alignment: .top, spacing: 10) {
             SkeletonBlock(width: 40, height: 40, shape: .circle)
             VStack(alignment: .leading, spacing: 7) {
-                SkeletonBlock(width: 104, height: 13, shape: .capsule)
+                SkeletonBlock(height: 13, shape: .capsule).frame(maxWidth: 104, alignment: .leading)
                 SkeletonBlock(height: 14, shape: .rounded(5))
-                SkeletonBlock(width: 230, height: 14, shape: .rounded(5))
+                SkeletonBlock(height: 14, shape: .rounded(5))
+                    .frame(maxWidth: 230, alignment: .leading)
+                    .padding(.trailing, 36)
                 HStack(spacing: 12) {
                     SkeletonBlock(width: 52, height: 10, shape: .capsule)
                     SkeletonBlock(width: 38, height: 10, shape: .capsule)
                 }.padding(.top, 2)
-            }
+            }.frame(maxWidth: .infinity, alignment: .leading)
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
 }

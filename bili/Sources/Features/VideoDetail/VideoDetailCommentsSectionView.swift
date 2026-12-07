@@ -34,50 +34,126 @@ struct CommentImageButton: View {
     }
 }
 
-private func skeletonLine(width: CGFloat? = nil, height: CGFloat) -> some View {
+struct CommentSkeletonColumnMetrics: Equatable {
+    let nameWidth: CGFloat
+    let metaWidth: CGFloat
+    let likeWidth: CGFloat
+    let bodyFullWidth: CGFloat
+    let bodyShortWidth: CGFloat
+    let replyWidth: CGFloat
+
+    init(availableWidth: CGFloat) {
+        let width = max(availableWidth, 0)
+        let spacing = VideoDetailSkeletonStyle.commentLineSpacing
+        let resolvedName = min(VideoDetailSkeletonStyle.commentNameWidth, (width * 0.43).rounded())
+        let rawMeta = min(VideoDetailSkeletonStyle.commentMetaWidth, (width * 0.27).rounded())
+        let resolvedMeta = min(rawMeta, max(width - resolvedName - spacing, 0))
+        let remainingForLike = max(width - resolvedName - resolvedMeta - spacing * 3, 0)
+        let desiredLike = min(VideoDetailSkeletonStyle.commentLikeWidth, max(28, (width * 0.17).rounded()))
+        self.nameWidth = resolvedName
+        self.metaWidth = resolvedMeta
+        self.likeWidth = min(desiredLike, remainingForLike)
+        self.bodyFullWidth = width
+        self.bodyShortWidth = min(VideoDetailSkeletonStyle.commentBodyShortWidth, (width * 0.75).rounded())
+        self.replyWidth = min(VideoDetailSkeletonStyle.commentReplyWidth, (width * 0.45).rounded())
+    }
+}
+
+private struct CommentSkeletonTextColumnLayout: Layout {
+    private static let headerHeight: CGFloat = max(
+        VideoDetailSkeletonStyle.commentNameHeight, VideoDetailSkeletonStyle.commentMetaHeight)
+    private static let totalHeight: CGFloat =
+        headerHeight
+        + VideoDetailSkeletonStyle.commentLineSpacing
+        + VideoDetailSkeletonStyle.commentBodyHeight
+        + VideoDetailSkeletonStyle.commentLineSpacing
+        + VideoDetailSkeletonStyle.commentBodyHeight
+        + VideoDetailSkeletonStyle.commentLineSpacing
+        + VideoDetailSkeletonStyle.commentReplyHeight
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews _: Subviews, cache _: inout ()) -> CGSize {
+        let resolvedWidth: CGFloat
+        if let proposedWidth = proposal.width {
+            resolvedWidth = proposedWidth.isFinite ? max(proposedWidth, 0) : 10_000
+        } else {
+            resolvedWidth = VideoDetailSkeletonStyle.commentNameWidth
+        }
+        return CGSize(width: resolvedWidth, height: Self.totalHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
+        guard subviews.count == 6 else { return }
+        let metrics = CommentSkeletonColumnMetrics(availableWidth: bounds.width)
+        let lineSpacing = VideoDetailSkeletonStyle.commentLineSpacing
+        let headerMidY = bounds.minY + Self.headerHeight / 2
+
+        subviews[0].place(
+            at: CGPoint(x: bounds.minX, y: headerMidY),
+            anchor: .leading,
+            proposal: ProposedViewSize(width: metrics.nameWidth, height: VideoDetailSkeletonStyle.commentNameHeight))
+        let metaX = min(bounds.minX + metrics.nameWidth + lineSpacing, bounds.maxX)
+        subviews[1].place(
+            at: CGPoint(x: metaX, y: headerMidY),
+            anchor: .leading,
+            proposal: ProposedViewSize(width: metrics.metaWidth, height: VideoDetailSkeletonStyle.commentMetaHeight))
+        subviews[2].place(
+            at: CGPoint(x: bounds.maxX, y: headerMidY),
+            anchor: .trailing,
+            proposal: ProposedViewSize(width: metrics.likeWidth, height: VideoDetailSkeletonStyle.commentMetaHeight))
+
+        let bodyLine1Y = bounds.minY + Self.headerHeight + lineSpacing
+        subviews[3].place(
+            at: CGPoint(x: bounds.minX, y: bodyLine1Y),
+            anchor: .topLeading,
+            proposal: ProposedViewSize(width: metrics.bodyFullWidth, height: VideoDetailSkeletonStyle.commentBodyHeight)
+        )
+
+        let bodyLine2Y = bodyLine1Y + VideoDetailSkeletonStyle.commentBodyHeight + lineSpacing
+        subviews[4].place(
+            at: CGPoint(x: bounds.minX, y: bodyLine2Y),
+            anchor: .topLeading,
+            proposal: ProposedViewSize(
+                width: metrics.bodyShortWidth, height: VideoDetailSkeletonStyle.commentBodyHeight))
+
+        let replyY = bodyLine2Y + VideoDetailSkeletonStyle.commentBodyHeight + lineSpacing
+        subviews[5].place(
+            at: CGPoint(x: bounds.minX, y: replyY),
+            anchor: .topLeading,
+            proposal: ProposedViewSize(width: metrics.replyWidth, height: VideoDetailSkeletonStyle.commentReplyHeight))
+    }
+}
+
+private func skeletonBar() -> some View {
     RoundedRectangle(cornerRadius: VideoDetailSkeletonStyle.commentLineCornerRadius, style: .continuous).fill(
-        VideoDetailTheme.secondarySurface
-    ).frame(width: width, height: height)
+        VideoDetailTheme.secondarySurface)
 }
 
 struct CommentsSkeletonContent: View {
     var rowCount = 4
     let horizontalPadding: CGFloat
     var body: some View {
+        let dividerLeading =
+            horizontalPadding + VideoDetailSkeletonStyle.commentAvatarSize + VideoDetailSkeletonStyle.commentRowSpacing
         VStack(alignment: .leading, spacing: 0) {
             ForEach(0..<rowCount, id: \.self) { _ in
                 HStack(alignment: .top, spacing: VideoDetailSkeletonStyle.commentRowSpacing) {
                     Circle().fill(VideoDetailTheme.secondarySurface).frame(
                         width: VideoDetailSkeletonStyle.commentAvatarSize,
                         height: VideoDetailSkeletonStyle.commentAvatarSize)
-                    VStack(alignment: .leading, spacing: VideoDetailSkeletonStyle.commentLineSpacing) {
-                        HStack(spacing: VideoDetailSkeletonStyle.commentLineSpacing) {
-                            skeletonLine(
-                                width: VideoDetailSkeletonStyle.commentNameWidth,
-                                height: VideoDetailSkeletonStyle.commentNameHeight)
-                            skeletonLine(
-                                width: VideoDetailSkeletonStyle.commentMetaWidth,
-                                height: VideoDetailSkeletonStyle.commentMetaHeight)
-                            Spacer(minLength: VideoDetailSkeletonStyle.commentLineSpacing)
-                            skeletonLine(
-                                width: VideoDetailSkeletonStyle.commentLikeWidth,
-                                height: VideoDetailSkeletonStyle.commentMetaHeight)
-                        }
-                        VStack(alignment: .leading, spacing: VideoDetailSkeletonStyle.commentLineSpacing) {
-                            skeletonLine(height: VideoDetailSkeletonStyle.commentBodyHeight)
-                            skeletonLine(
-                                width: VideoDetailSkeletonStyle.commentBodyShortWidth,
-                                height: VideoDetailSkeletonStyle.commentBodyHeight)
-                        }
-                        skeletonLine(
-                            width: VideoDetailSkeletonStyle.commentReplyWidth,
-                            height: VideoDetailSkeletonStyle.commentReplyHeight)
+                    CommentSkeletonTextColumnLayout {
+                        skeletonBar()
+                        skeletonBar()
+                        skeletonBar()
+                        skeletonBar()
+                        skeletonBar()
+                        skeletonBar()
                     }
-                }.padding(.vertical, VideoDetailSkeletonStyle.commentRowVerticalPadding).padding(
-                    .horizontal, horizontalPadding)
-                Divider().padding(.leading, horizontalPadding + 48)
+                }.frame(maxWidth: .infinity, alignment: .leading).padding(
+                    .vertical, VideoDetailSkeletonStyle.commentRowVerticalPadding
+                ).padding(.horizontal, horizontalPadding)
+                Divider().padding(.leading, dividerLeading).padding(.trailing, horizontalPadding)
             }
-        }.accessibilityLabel("正在加载评论")
+        }.frame(maxWidth: .infinity, alignment: .leading).accessibilityLabel("正在加载评论")
     }
 }
 
