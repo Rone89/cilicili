@@ -7703,3 +7703,24 @@
   - 安装末步自动拉起因设备处于锁屏态返回 `FBSOpenApplicationErrorDomain error 7 (Locked)`，应用本身已安装就绪，解锁后可直接打开使用。
 - **待真机实测确认**：
   - 解锁 `RCe2027` 打开 `cilicili 2.0.3 (525)`，实测横竖屏旋转隐藏控件（转场中与转场后均不显示）、播放控件出现/消失的 iOS 原生动画，以及全站顶部 Toolbar 按钮的中性主色显示效果。
+
+
+### 本轮更新（2026-12-07：新增 GitHub Releases 自动与手动检测更新提醒功能，Build 526）
+- **分支与工作树**：独立 worktree `/Users/rayc/Desktop/ccswift/build/worktrees/2.0.3`，分支 `2.0.3`（基于 `5c81f96a`），主仓 `/Users/rayc/Desktop/ccswift` 保持 `main` 干净未改动；版本同步为 `MARKETING_VERSION = 2.0.3`、`CURRENT_PROJECT_VERSION = 526`（全部 6 处目标配置一致）。
+- **已实现改动**：
+  1. **GitHub Release 更新检测服务与策略**（`bili/Sources/Services/AppUpdateService.swift`）：
+     - 实现 `AppSemanticVersion` 语义化版本解析与比对（兼容 `v` 前缀、缺省补丁位、预发布后缀），`GitHubReleaseAPIResponse` 解析 `Rone89/cilicili` 最新正式 Release（自动过滤 `draft` / `prerelease`，并优先提取 `.ipa` 附件名、体积与直链）。
+     - 实现 `GitHubReleaseUpdateFetcher`（请求 `https://api.github.com/repos/Rone89/cilicili/releases/latest`，携带 `If-None-Match` `ETag` 缓存以利用 304 免计入未认证限流配额，对 403/429 限流、404 与网络异常做中文错误映射）。
+     - 实现 `@MainActor` `AppUpdateStore`：支持启动静默检查开关（默认开）、6 小时冷却持久化、忽略当前新版本标签（本地升级后自动清理过期缓存与忽略标记）、测试/UI Fixture 进程自动屏蔽以及手动强制检查。
+  2. **原生更新提示弹窗与「关于」常驻入口**（`bili/Sources/Features/Mine/AppUpdatePresentation.swift`、`bili/Sources/App/AppDependencies.swift`、`bili/Sources/App/RootTabView.swift`、`bili/Sources/Features/Mine/MineView.swift`）：
+     - 在 `AppDependencies.startupMaintenanceTask` 首页首屏稳定后触发静默冷启动检测；在 `RootTabView` 通过独立观察修饰器 `presentsAppUpdateSheet` 挂载 `AppUpdateReleaseSheet`，避免全局状态刷新拖累根视图。
+     - `AppUpdateReleaseSheet` 采用现有 `appNativeSheetRootChrome` 液态玻璃原生弹窗，展示版本跃迁、发布时间、Markdown 更新说明、主按钮「前往 GitHub Release」、次按钮「下载 IPA（含体积）」（检测到 `.ipa` 附件时显示）以及「复制链接」「忽略此版本」。
+     - 在「我的 → 关于」区块新增新版胶囊徽标（点击版本行直接弹出已缓存新版说明）、「检查更新」手动检测行（含加载态/最新/发现新版/失败原因提示）与「启动时自动检查更新」开关，完整保留原「项目地址」交互。
+  3. **新增单元测试**（`biliTests/AppUpdateServiceTests.swift`）：
+     - 覆盖语义化版本比较、GitHub Release JSON 与 `.ipa` 附件/草稿/预发布过滤、6 小时冷却 + ETag 304 复用 + 忽略版本、手动检查绕过冷却与错误呈现、自动开关关闭与升级后清理过期缓存，以及测试进程屏蔽。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `2.0.3 (526)`，基线模拟器 `iPhone 18 Pro Max` / iOS `27.0` / `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`）：
+  - 单元测试 **16/16** 全部通过（0 失败，本轮新增及改动文件 0 编译告警）：
+    - `AppUpdateServiceTests` **6/6** 通过
+    - `RootTabBarVisibilityTests` **10/10** 通过
+- **待真机实测确认**：
+  - 尚未构建并安装 Build `526` 到物理真机 `RCe2027`；注：当前真机本地版本 `2.0.3` 高于 GitHub 当前最新正式 Release `v2.0.2`，安装后在「我的 → 关于 → 检查更新」会正常提示「已是最新」，后续在 GitHub 发布 `v2.0.4`（或更高版本）时即可直接触发冷启动更新弹窗与「下载 IPA」跳转。

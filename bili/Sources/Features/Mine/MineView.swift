@@ -576,15 +576,26 @@ private struct MineSettingsSection: View {
 }
 
 private struct MineAboutSection: View {
+    @EnvironmentObject private var dependencies: AppDependencies
+    var body: some View {
+        MineAboutSectionContent(updateStore: dependencies.appUpdateStore)
+    }
+}
+
+private struct MineAboutSectionContent: View {
     @Environment(\.openURL) private var openURL
+    @Environment(\.appThemeTintColor) private var appTintColor
+    @ObservedObject var updateStore: AppUpdateStore
     private static let projectURL = URL(string: "https://github.com/Rone89/cilicili")!
     var body: some View {
-        Section("关于") {
-            HStack {
-                Label("版本", systemImage: "info.circle")
-                Spacer(minLength: 12)
-                Text(versionText).foregroundStyle(.secondary).monospacedDigit()
+        Section {
+            versionRow
+            checkUpdateRow
+            Toggle(isOn: $updateStore.autoCheckEnabled) {
+                Label("启动时自动检查更新", systemImage: "sparkles")
             }
+            .tint(appTintColor)
+            .accessibilityIdentifier("mine.about.autoCheckUpdate")
             HStack {
                 Label("项目地址", systemImage: "arrow.up.right.square")
                 Spacer(minLength: 12)
@@ -595,7 +606,107 @@ private struct MineAboutSection: View {
                     before: TapGesture().onEnded { openURL(Self.projectURL) })
             ).accessibilityAddTraits(.isButton).accessibilityHint("轻点打开项目地址，长按复制").accessibilityAction(named: "复制项目地址")
             { copyProjectAddress() }
+        } header: {
+            Text("关于")
+        } footer: {
+            if let footerText = aboutFooterText {
+                Text(footerText)
+            }
         }
+    }
+    @ViewBuilder private var versionRow: some View {
+        if let update = updateStore.availableUpdate {
+            Button {
+                updateStore.presentAvailableUpdate()
+            } label: {
+                HStack(spacing: 8) {
+                    Label("版本", systemImage: "info.circle").foregroundStyle(.primary)
+                    Spacer(minLength: 8)
+                    Text(versionText).foregroundStyle(.secondary).monospacedDigit()
+                    HStack(spacing: 4) {
+                        Circle().fill(appTintColor).frame(width: 6, height: 6)
+                        Text("v\(update.version)").font(.caption.weight(.semibold)).monospacedDigit()
+                    }
+                    .foregroundStyle(appTintColor)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(appTintColor.opacity(0.14), in: Capsule())
+                }
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("mine.about.versionWithUpdate")
+            .accessibilityLabel("版本 \(versionText)，发现新版本 v\(update.version)")
+            .accessibilityHint("轻点查看新版本更新说明")
+        } else {
+            HStack {
+                Label("版本", systemImage: "info.circle")
+                Spacer(minLength: 12)
+                Text(versionText).foregroundStyle(.secondary).monospacedDigit()
+            }
+        }
+    }
+    private var checkUpdateRow: some View {
+        Button {
+            Task { await updateStore.checkForUpdatesManually() }
+        } label: {
+            HStack(spacing: 10) {
+                Label("检查更新", systemImage: "arrow.triangle.2.circlepath").foregroundStyle(.primary)
+                Spacer(minLength: 12)
+                if updateStore.isChecking {
+                    ProgressView().controlSize(.small)
+                    Text("正在检查…").font(.subheadline).foregroundStyle(.secondary)
+                } else {
+                    Text(checkStatusText)
+                        .font(.subheadline)
+                        .foregroundStyle(checkStatusColor)
+                        .lineLimit(1)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        .disabled(updateStore.isChecking)
+        .accessibilityIdentifier("mine.about.checkUpdate")
+    }
+    private var checkStatusText: String {
+        switch updateStore.state {
+        case .idle:
+            if let update = updateStore.availableUpdate {
+                return "发现 v\(update.version)"
+            }
+            return ""
+        case .checking:
+            return "正在检查…"
+        case .upToDate:
+            return "已是最新"
+        case .updateAvailable(let release):
+            return "发现 v\(release.version)"
+        case .failed:
+            return "检查失败"
+        }
+    }
+    private var checkStatusColor: Color {
+        switch updateStore.state {
+        case .updateAvailable:
+            return appTintColor
+        case .idle:
+            return updateStore.hasAvailableUpdate ? appTintColor : .secondary
+        case .failed:
+            return .red
+        case .checking, .upToDate:
+            return .secondary
+        }
+    }
+    private var aboutFooterText: String? {
+        if case .failed(let message) = updateStore.state {
+            return message
+        }
+        if let ignoredTag = updateStore.ignoredTag,
+           let update = updateStore.availableUpdate,
+           update.tagName == ignoredTag
+        {
+            return "已忽略 \(ignoredTag) 的自动弹窗提醒，点击「检查更新」或版本号仍可查看。"
+        }
+        return nil
     }
     private var versionText: String {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "-"

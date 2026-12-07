@@ -9,6 +9,7 @@ import UIKit
     let api: BiliAPIClient
     let accountMessageService: AccountMessageService
     let sponsorBlockService: SponsorBlockService
+    let appUpdateStore: AppUpdateStore
     private let networkMetricsRecorder: BiliNetworkMetricsRecorder
     private var sessionCancellables = Set<AnyCancellable>()
     private var hasScheduledStartupWork = false
@@ -40,6 +41,7 @@ import UIKit
         self.api = api
         self.accountMessageService = AccountMessageService(sessionStore: sessionStore, api: api)
         self.sponsorBlockService = SponsorBlockService.shared
+        self.appUpdateStore = AppUpdateStore()
         sessionStore.$playbackCredentialVersion.dropFirst().sink { [weak self] _ in
             HomeFeedSnapshotStorage.shared.clear()
             Task {
@@ -157,6 +159,7 @@ import UIKit
             guard !Task.isCancelled else { return }
             self.refreshPlaybackCDNProbeOnAppActivationIfNeeded()
             self.hasCompletedStartupMaintenance = true
+            await self.appUpdateStore.checkForUpdatesIfNeededOnLaunch()
         }
     }
     private nonisolated static func waitForColdStartForegroundWindowIfNeeded(initialGraceNanoseconds: UInt64) async {

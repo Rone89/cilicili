@@ -170,7 +170,7 @@ struct RootTabView: View {
                 }
             }.sheet(item: $inAppBrowserItem) { item in
                 InAppBrowserView(url: item.url).ignoresSafeArea().presentationSizing(.page)
-            }.environment(
+            }.presentsAppUpdateSheet(updateStore: dependencies.appUpdateStore).environment(
                 \.appContentColorScheme,
                 runtimeSettings.appearanceMode.preferredColorScheme ?? videoContentColorScheme ?? systemColorScheme
             ).onAppear {
