@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 import UIKit
 
@@ -132,6 +133,47 @@ extension EnvironmentValues {
     @Entry var usesSplitCommentsTopBarChrome = false
     @Entry var isSplitPlayerSelectionSheet = false
     @Entry var isSplitPlayerTwoColumnGridEnabled = false
+    @Entry var appManagedStackedBelowVideoSheetSpec: AppStackedBelowVideoSheetSpec? = nil
+    @Entry var appManagedStackedBelowVideoSelectionBox: AppManagedSheetDetentSelectionBox? = nil
+}
+
+@MainActor final class AppManagedSheetDetentSelectionBox: ObservableObject {
+    @Published var selectedDetent: PresentationDetent?
+    init(selectedDetent: PresentationDetent? = nil) {
+        self.selectedDetent = selectedDetent
+    }
+}
+
+private struct AppManagedStackedBelowVideoDetentsChildModifier: ViewModifier {
+    @Environment(\.appManagedStackedBelowVideoSheetSpec) private var spec
+    @Environment(\.appManagedStackedBelowVideoSelectionBox) private var selectionBox
+
+    func body(content: Content) -> some View {
+        if let spec {
+            let selectionBinding = Binding<PresentationDetent>(
+                get: {
+                    if let current = selectionBox?.selectedDetent, spec.detents.contains(current) {
+                        return current
+                    }
+                    return spec.initialDetent
+                },
+                set: { nextValue in
+                    selectionBox?.selectedDetent = nextValue
+                }
+            )
+            content
+                .presentationDetents(spec.detents, selection: selectionBinding)
+                .presentationContentInteraction(.scrolls)
+        } else {
+            content
+        }
+    }
+}
+
+extension View {
+    func applyManagedStackedBelowVideoDetents() -> some View {
+        modifier(AppManagedStackedBelowVideoDetentsChildModifier())
+    }
 }
 
 nonisolated struct AppSplitPlayerSelectionSheetSpec: Equatable, Sendable {
@@ -889,17 +931,44 @@ struct AppFullWidthSheetPresentationSizing: PresentationSizing, Sendable {
 }
 
 private struct AppFullWidthSheetConfigurator: UIViewControllerRepresentable {
-    func makeUIViewController(context _: Context) -> Controller { Controller() }
+    var maxAllowedHeight: CGFloat? = nil
+
+    func makeUIViewController(context _: Context) -> Controller {
+        Controller(maxAllowedHeight: maxAllowedHeight)
+    }
     func updateUIViewController(_ uiViewController: Controller, context _: Context) {
+        uiViewController.maxAllowedHeight = maxAllowedHeight
         uiViewController.applyFullWidthIfNeeded()
     }
 
     final class Controller: UIViewController {
+        var maxAllowedHeight: CGFloat?
+
+        init(maxAllowedHeight: CGFloat? = nil) {
+            self.maxAllowedHeight = maxAllowedHeight
+            super.init(nibName: nil, bundle: nil)
+        }
+
+        @available(*, unavailable)
+        required init?(coder _: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
         override func loadView() {
             let view = UIView(frame: .zero)
             view.backgroundColor = .clear
             view.isUserInteractionEnabled = false
             self.view = view
+        }
+
+        override func didMove(toParent parent: UIViewController?) {
+            super.didMove(toParent: parent)
+            if parent != nil {
+                applyFullWidthIfNeeded()
+            }
+        }
+
+        override func viewIsAppearing(_ animated: Bool) {
+            super.viewIsAppearing(animated)
+            applyFullWidthIfNeeded()
         }
 
         override func viewWillAppear(_ animated: Bool) {
@@ -925,6 +994,10 @@ private struct AppFullWidthSheetConfigurator: UIViewControllerRepresentable {
             )
         }
 
+        private static func needsRegularVerticalOverride(_ overrides: UITraitOverrides) -> Bool {
+            !overrides.contains(UITraitVerticalSizeClass.self) || overrides.verticalSizeClass != .regular
+        }
+
         func applyFullWidthIfNeeded() {
             guard let presentedVC = enclosingSheetPresentedController(),
                   let sheet = presentedVC.sheetPresentationController
@@ -938,10 +1011,59 @@ private struct AppFullWidthSheetConfigurator: UIViewControllerRepresentable {
                 ?? 0
             guard containerWidth.isFinite, containerWidth > 0 else { return }
 
+            let windowSize = window?.bounds.size ?? sheet.containerView?.bounds.size ?? CGSize(width: containerWidth, height: 0)
+            let idiom = window?.traitCollection.userInterfaceIdiom ?? UIDevice.current.userInterfaceIdiom
             let isDuoContainer = AdaptiveLayoutPolicy.isDuoDisplay(
-                containerSize: window?.bounds.size ?? CGSize(width: containerWidth, height: 0),
-                userInterfaceIdiom: window?.traitCollection.userInterfaceIdiom ?? UIDevice.current.userInterfaceIdiom
+                containerSize: windowSize,
+                userInterfaceIdiom: idiom
             )
+            let isPortraitDuoFoldedCover =
+                AdaptiveLayoutPolicy.isDuoFoldedCoverDisplay(
+                    containerSize: windowSize,
+                    userInterfaceIdiom: idiom
+                ) && windowSize.height > windowSize.width
+            if isPortraitDuoFoldedCover {
+                // iPhone Duo 折叠外屏 (466x678) 的物理场景在 iOS 27.1 下报告 verticalSizeClass == .compact，
+                // 会导致 UISheetPresentationController 忽略自定义高度档位并允许/强制全屏展开。
+                // 在竖向外屏下将弹窗宿主的 verticalSizeClass 覆盖为 .regular，使系统严格执行视频下方双档限高。
+                if Self.needsRegularVerticalOverride(sheet.traitOverrides) {
+                    sheet.traitOverrides.verticalSizeClass = .regular
+                }
+                if let containerView = sheet.containerView,
+                   Self.needsRegularVerticalOverride(containerView.traitOverrides)
+                {
+                    containerView.traitOverrides.verticalSizeClass = .regular
+                }
+                if Self.needsRegularVerticalOverride(presentedVC.traitOverrides) {
+                    presentedVC.traitOverrides.verticalSizeClass = .regular
+                }
+            }
+
+            if let maxAllowedHeight, maxAllowedHeight.isFinite, maxAllowedHeight > 0 {
+                let hasUncappedSystemDetent = sheet.detents.contains {
+                    $0.identifier == .large || $0.identifier == .medium
+                }
+                if hasUncappedSystemDetent {
+                    let ceiling = max(maxAllowedHeight.rounded(.down), 136)
+                    let lower = min(max((ceiling * 0.68).rounded(.down), 136), max(ceiling - 44, 136))
+                    let lowerID = UISheetPresentationController.Detent.Identifier(
+                        "cc.bili.belowVideo.lower.\(Int(lower))"
+                    )
+                    let maxID = UISheetPresentationController.Detent.Identifier(
+                        "cc.bili.belowVideo.max.\(Int(ceiling))"
+                    )
+                    sheet.detents =
+                        abs(ceiling - lower) >= 1
+                        ? [
+                            .custom(identifier: lowerID) { _ in lower },
+                            .custom(identifier: maxID) { _ in ceiling },
+                        ]
+                        : [.custom(identifier: maxID) { _ in ceiling }]
+                    sheet.selectedDetentIdentifier = maxID
+                    sheet.largestUndimmedDetentIdentifier = maxID
+                }
+            }
+
             let usesRegularWidthContainer =
                 presentedVC.presentingViewController?.traitCollection.horizontalSizeClass == .regular
                 || window?.traitCollection.horizontalSizeClass == .regular
@@ -1412,12 +1534,13 @@ private struct AppSplitPlayerSheetPresentationModifier: ViewModifier {
 
 private struct AppFullWidthSheetPresentationModifier: ViewModifier {
     let fallbackWidth: CGFloat?
+    var maxAllowedHeight: CGFloat? = nil
 
     func body(content: Content) -> some View {
         content
             .presentationSizing(AppFullWidthSheetPresentationSizing(fallbackWidth: fallbackWidth))
             .background {
-                AppFullWidthSheetConfigurator()
+                AppFullWidthSheetConfigurator(maxAllowedHeight: maxAllowedHeight)
                     .frame(width: 0, height: 0)
                     .allowsHitTesting(false)
             }
@@ -1428,25 +1551,29 @@ private struct AppStackedBelowVideoSheetPresentationModifier: ViewModifier {
     let spec: AppStackedBelowVideoSheetSpec
     let allowBackgroundInteraction: Bool
     let fallbackWidth: CGFloat?
-    @State private var selectedDetent: PresentationDetent?
+    let usesCompactTopBarChrome: Bool
+    @StateObject private var selectionBox = AppManagedSheetDetentSelectionBox()
 
     func body(content: Content) -> some View {
         let selectionBinding = Binding<PresentationDetent>(
             get: {
-                if let selectedDetent, spec.detents.contains(selectedDetent) {
+                if let selectedDetent = selectionBox.selectedDetent, spec.detents.contains(selectedDetent) {
                     return selectedDetent
                 }
                 return spec.initialDetent
             },
             set: { newValue in
-                selectedDetent = newValue
+                selectionBox.selectedDetent = newValue
             }
         )
         content
+            .environment(\.usesSplitCommentsTopBarChrome, usesCompactTopBarChrome)
+            .environment(\.appManagedStackedBelowVideoSheetSpec, spec)
+            .environment(\.appManagedStackedBelowVideoSelectionBox, selectionBox)
             .presentationDetents(spec.detents, selection: selectionBinding)
             .presentationDragIndicator(.visible)
             .presentationContentInteraction(.scrolls)
-            .appFullWidthSheetPresentation(fallbackWidth: fallbackWidth)
+            .appFullWidthSheetPresentation(fallbackWidth: fallbackWidth, maxAllowedHeight: spec.maxHeight)
             .modifier(
                 AppSheetBackgroundInteractionModifier(
                     enabled: allowBackgroundInteraction,
@@ -1455,10 +1582,10 @@ private struct AppStackedBelowVideoSheetPresentationModifier: ViewModifier {
                 )
             )
             .onAppear {
-                selectedDetent = spec.initialDetent
+                selectionBox.selectedDetent = spec.initialDetent
             }
             .onChange(of: spec) { _, nextSpec in
-                selectedDetent = nextSpec.initialDetent
+                selectionBox.selectedDetent = nextSpec.initialDetent
             }
     }
 }
@@ -1520,7 +1647,8 @@ private struct AppFullWidthVideoSheetPresentedModifier<SheetContent: View>: View
                         AppStackedBelowVideoSheetPresentationModifier(
                             spec: stackedBelowSpec,
                             allowBackgroundInteraction: allowBackgroundInteraction,
-                            fallbackWidth: context.containerWidth > 0 ? context.containerWidth : nil
+                            fallbackWidth: context.containerWidth > 0 ? context.containerWidth : nil,
+                            usesCompactTopBarChrome: context.isDuoDisplay
                         )
                     )
                 } else {
@@ -1616,7 +1744,8 @@ private struct AppFullWidthVideoSheetItemModifier<Item: Identifiable, SheetConte
                         AppStackedBelowVideoSheetPresentationModifier(
                             spec: stackedBelowSpec,
                             allowBackgroundInteraction: allowBackgroundInteraction,
-                            fallbackWidth: context.containerWidth > 0 ? context.containerWidth : nil
+                            fallbackWidth: context.containerWidth > 0 ? context.containerWidth : nil,
+                            usesCompactTopBarChrome: context.isDuoDisplay
                         )
                     )
                 } else {
@@ -1753,8 +1882,16 @@ extension View {
         )
     }
 
-    func appFullWidthSheetPresentation(fallbackWidth: CGFloat? = nil) -> some View {
-        modifier(AppFullWidthSheetPresentationModifier(fallbackWidth: fallbackWidth))
+    func appFullWidthSheetPresentation(
+        fallbackWidth: CGFloat? = nil,
+        maxAllowedHeight: CGFloat? = nil
+    ) -> some View {
+        modifier(
+            AppFullWidthSheetPresentationModifier(
+                fallbackWidth: fallbackWidth,
+                maxAllowedHeight: maxAllowedHeight
+            )
+        )
     }
 
     func appFullWidthVideoSheet<SheetContent: View>(

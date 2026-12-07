@@ -1010,7 +1010,9 @@ struct VideoRotationFrameReportFloatingWindow: View {
             playerCenterX: videoSheetContext.playerCenterX,
             videoAspectRatio: videoAspectRatio,
             splitCommentsWidth: videoSheetContext.splitCommentsWidth,
-            splitPlayerColumnWidth: videoSheetContext.splitPlayerColumnWidth
+            splitPlayerColumnWidth: videoSheetContext.splitPlayerColumnWidth,
+            bottomSafeAreaInset: videoSheetContext.bottomSafeAreaInset,
+            isDuoDisplay: videoSheetContext.isDuoDisplay
         )
         let nextStackedHeight = nextContext.belowVideoDetentHeight
         if videoSheetContext != nextContext || stackedBelowPlayerSheetMaxHeight != nextStackedHeight {
@@ -1378,7 +1380,9 @@ struct VideoRotationFrameReportFloatingWindow: View {
                     x: layout.playerFrame.midX, y: layout.playerFrame.midY
                 ).disablingRotationTransaction(suppressesRotationAnimation).zIndex(2)
             }
-        }.frame(width: size.width, height: size.height, alignment: .topLeading).onChange(of: layout) { _, newLayout in
+        }.frame(width: size.width, height: size.height, alignment: .topLeading).onChange(of: layout, initial: true) {
+            _, newLayout in
+            guard newLayout.contentFrame.height > 0 || newLayout.playerFrame.height > 0 else { return }
             guard
                 newLayout.playerFrame != model.playerFrame || newLayout.contentTopInset != model.contentState.topInset
                     || newLayout.contentFrame != model.splitContentFrame
@@ -1555,8 +1559,10 @@ struct VideoRotationFrameReportFloatingWindow: View {
                     ).position(x: layout.contentFrame.midX, y: layout.contentFrame.midY).zIndex(4)
                 }
             }.frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading).onAppear {
+                if layout.contentFrame.height > 0 || layout.playerFrame.height > 0 {
+                    model.scheduleLayoutSynchronization(layout)
+                }
                 DispatchQueue.main.async {
-                    model.synchronize(layout: layout)
                     model.updateCollapsedChrome(bounds: stageBounds)
                 }
             }
@@ -1720,6 +1726,9 @@ struct VideoRotationFrameReportFloatingWindow: View {
         view.addSubview(splitSheetContainer.view)
         splitSheetContainer.didMove(toParent: self)
         splitColumnOverlay.updateStackedBelowPlayerSheetMaxHeight(contentModel.stackedBelowPlayerSheetMaxHeight)
+        if contentModel.videoSheetContext.playerBottomY > 0 {
+            splitColumnOverlay.updateVideoSheetContext(contentModel.videoSheetContext)
+        }
         contentModel.onSplitContentGeometryChange = {
             [weak self] frame, isSplitActive, heightFraction, stackedMaxHeight, sheetContext in
             guard let self else { return }

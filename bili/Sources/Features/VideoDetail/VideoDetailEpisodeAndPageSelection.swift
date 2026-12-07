@@ -148,6 +148,7 @@ struct VideoDetailCompactSelectionSheet: View {
         NavigationStack {
             selectionScrollView
                 .scrollContentBackground(.hidden)
+                .applyManagedStackedBelowVideoDetents()
                 .appNativeSheetRootChrome(
                     title: resolvedNavigationTitle,
                     closeAccessibilityIdentifier: "video.detail.pageSheet.close"

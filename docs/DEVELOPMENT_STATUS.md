@@ -7948,3 +7948,27 @@
   - Build `2.0.3 (553)` 已覆盖安装并启动到 `iPhone Duo` 模拟器（Bundle ID `cc.bili`，PID `4599`，容器 `Info.plist` 核验为 `2.0.3 / 553`）。
 - **待多形态与真机交互实测确认**：
   - 待用户在 `iPhone Duo` 模拟器（外屏、内屏竖屏及横屏）与 iPad / iPhone 真机实测：视频详情相关推荐 6 条展示、竖屏与外屏下分P/评论/评论回复弹窗紧贴底边不遮挡顶部 16:9 画面、动态页隐藏不需要的布局样式，以及从首页直播流/动态进入直播间稳定停留播放；如需侧载到真机/iPad，可按需基于最新提交重打未签名 Release IPA。
+
+
+### 本轮更新（2026-12-07：修复 Duo 折叠外屏评论/对话弹窗可被展开至全屏遮挡顶部视频，Build 555）
+- **分支与工作树**：独立 worktree `/Users/rayc/Desktop/ccswift/build/worktrees/2.0.3`，分支 `2.0.3`（基于 `eed3ccb2`），主仓 `/Users/rayc/Desktop/ccswift` 保持 `main` 干净未改动；版本同步为 `MARKETING_VERSION = 2.0.3`、`CURRENT_PROJECT_VERSION = 555`（全部 6 处目标配置一致）。
+- **根因定位（结合实时折叠外屏 `LCD` `466×678` 实况截图测量：顶部 `16:9` 视频占 `0..262pt`，但弹窗「查看对话」展开到了 `y = 8..678pt` 且右侧留有 `76pt` 竖栏）**：
+  1. **SwiftUI `NavigationStack` 推入二级页重置弹窗档位**：`CommentRepliesSheet` 使用 `CommentThreadNavigationContainer`（内置 `NavigationStack(path: $dialogPath)`），此前 `.presentationDetents(spec.detents)` 仅挂载在 `NavigationStack` 外层。在 iOS 26/27 SwiftUI 中，弹窗高度档位按 `NavigationStack` 当前栈顶目标视图解析；当从根页「评论回复」点击进入二级页「查看对话」（`.navigationDestination` 未附带 `.presentationDetents`）时，SwiftUI 会将 `UISheetPresentationController.detents` 重置回系统默认 `[.large]`，导致可上拉/直接展开覆盖全屏至 `y = 8pt`。
+  2. **Duo 折叠外屏 `verticalSizeClass == .compact` 紧凑高度全屏接管与右侧竖栏挤压**：在 iOS 27.1 下，`iPhone Duo` 折叠外屏（`466×678`）物理 `UIWindowScene` 报告 `verticalSizeClass == .compact`；UIKit `UISheetPresentationController` 在 `compact` 纵向尺寸类下会进入紧凑高度模式（忽略自定义 `.height(...)` 档位并按全屏高度展开）。同时当用户外屏工具栏方向设为竖向（`duoOuterBarAxis == .vertical`）时，弹窗内 `NavigationStack` 将 `.bottomBar` 中的返回/刷新按钮渲染为右侧 `76pt` `UIVerticalBar`，挤占 `450pt` 窄弹窗右侧空间。
+  3. **折叠/展开切换与比例刷新时的上下文同步缺口**：`VideoDetailSwiftUIContainer` 中 `refreshVideoSheetContextForAspectRatioChange()` 重建 `AppVideoSheetContext` 时遗漏 `bottomSafeAreaInset` 与 `isDuoDisplay`，且 `.onAppear` 存在未校验非零帧的异步 `synchronize` 竞态。
+- **已实现改动**：
+  1. **跨 `NavigationStack` 根页与所有 push 子页继承限高档位**（`bili/Sources/DesignSystem/AppNativeSheetPresentation.swift`、`bili/Sources/Features/VideoDetail/CommentSharedPresentation.swift`、`bili/Sources/Features/VideoDetail/VideoDetailEpisodeAndPageSelection.swift`）：
+     - 新增 `AppManagedSheetDetentSelectionBox`、环境键 `appManagedStackedBelowVideoSheetSpec` / `appManagedStackedBelowVideoSelectionBox` 及修饰器 `View.applyManagedStackedBelowVideoDetents()`，同步挂载到 `CommentThreadNavigationContainer` 的 `rootContent`（「评论回复」）与 `.navigationDestination`（「查看对话」）、`CommentOwnerProfileNavigationContainer` 以及 `VideoDetailCompactSelectionSheet` 根视图，确保 push / pop 任意层级均严格共享同一套视频下方双档限高。
+     - 在 Duo 显示器（含折叠外屏）的视频下方弹窗内注入 `usesSplitCommentsTopBarChrome = context.isDuoDisplay`，将关闭/返回与刷新按钮收敛进弹窗顶部导航栏，避免 `duoOuterBarAxis == .vertical` 在外屏窄弹窗右侧生成 `76pt` `UIVerticalBar`。
+  2. **Duo 竖向折叠外屏 `UISheetPresentationController` `verticalSizeClass = .regular` 覆盖与 UIKit 最高档位兜底锁**（`bili/Sources/DesignSystem/AppNativeSheetPresentation.swift`）：
+     - 在 `AppFullWidthSheetConfigurator.Controller.applyFullWidthIfNeeded()` 中，当检测到竖向 Duo 折叠外屏（`isDuoFoldedCoverDisplay && windowSize.height > windowSize.width`）时，通过 `contains(UITraitVerticalSizeClass.self)` 安全守卫将 `sheet`、`sheet.containerView` 与 `presentedVC` 的 `traitOverrides.verticalSizeClass` 覆盖为 `.regular`，解除 `compact` 纵向尺寸类的全屏强制展开（不影响宿主窗口与其他视图的原始 trait）。
+     - 为视频下方弹窗传入 `maxAllowedHeight: spec.maxHeight`，一旦检测到 `sheet.detents` 出现未封顶系统档位（`.large` / `.medium`），立即在 UIKit 层替换为 `<= maxAllowedHeight` 的自定义双档高度并锁定 `largestUndimmedDetentIdentifier`。
+  3. **补齐播放器上下文同步**（`bili/Sources/Features/VideoDetail/VideoDetailSwiftUIContainer.swift`）：
+     - `refreshVideoSheetContextForAspectRatioChange()` 完整保留 `bottomSafeAreaInset` 与 `isDuoDisplay`；`.onAppear` 与 `.onChange(of: layout, initial: true)` 统一走带非零几何帧守卫的 `scheduleLayoutSynchronization`，并在 `viewDidLoad` 同步已有 `videoSheetContext`。
+  4. **升级真实折叠外屏回归单测**（`biliTests/RootTabBarVisibilityTests.swift`）：
+     - 升级 `testStackedBelowVideoSheetsStayBelowTop16x9PlayerOnDuoOuterDuoInnerPortraitAndIPadPortrait`：在 Duo 外屏 `466×678` 窗口上显式覆盖 `window.traitOverrides.verticalSizeClass = .compact` 还原真实外屏物理特征，挂载真实 `CommentThreadNavigationContainer`，依次校验根页「评论回复」无 `.large` 且 `minY >= playerBottomY - 1`、推入二级页「查看对话」（`dialogPath = [101]`）后仍无 `.large`、并遍历激活 `sheet.detents` 中的全部档位验证最高档顶缘始终不侵入顶部 `16:9` 视频区域。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `2.0.3 (555)`，真实折叠态 `iPhone Duo` / iOS `27.1` / `04780036-FD65-4893-BEC1-1401DD821C06`）：
+  - `RootTabBarVisibilityTests` **19/19** 全部通过（`** TEST EXECUTE SUCCEEDED **`，0 失败）。
+  - Build `2.0.3 (555)` 已覆盖安装并启动到折叠态 `iPhone Duo` 模拟器（Bundle ID `cc.bili`，PID `11665`，容器 `Info.plist` 核验为 `2.0.3 / 555`）。
+- **待多形态交互实测确认**：
+  - 可直接在当前折叠态 `iPhone Duo` 外屏进入任意 `16:9` 视频，实测点击评论回复、推入「查看对话」及上拉拖拽抓手：弹窗最高严格停在顶部 `16:9` 视频底边（`y ≈ 262pt`），且不再出现右侧 `76pt` 竖栏挤压正文宽度。

@@ -1414,6 +1414,7 @@ import XCTest
             @Published var context: AppVideoSheetContext
             @Published var episodePayload: EpisodePayload?
             @Published var commentPayload: CommentPayload?
+            @Published var dialogPath: [Int] = []
             init(context: AppVideoSheetContext) { self.context = context }
         }
         struct Host: View {
@@ -1440,21 +1441,36 @@ import XCTest
                         kind: .mediumOrLarge,
                         anchorsToSplitCommentsColumn: true
                     ) { _ in
-                        NavigationStack {
-                            ScrollView {
-                                VStack(alignment: .leading, spacing: 12) {
-                                    ForEach(0..<12, id: \.self) { idx in
-                                        Text("评论回复测试内容行 #\(idx + 1)")
-                                            .frame(maxWidth: .infinity, alignment: .leading)
-                                            .padding(.horizontal, 16)
+                        CommentThreadNavigationContainer(
+                            path: $driver.dialogPath,
+                            onDismiss: { driver.commentPayload = nil },
+                            onRefreshRoot: {},
+                            onRefreshDestination: { _ in },
+                            rootContent: {
+                                ScrollView {
+                                    VStack(alignment: .leading, spacing: 12) {
+                                        ForEach(0..<12, id: \.self) { idx in
+                                            Text("评论回复测试内容行 #\(idx + 1)")
+                                                .frame(maxWidth: .infinity, alignment: .leading)
+                                                .padding(.horizontal, 16)
+                                        }
                                     }
+                                    .padding(.vertical, 12)
                                 }
-                                .padding(.vertical, 12)
+                            },
+                            destinationContent: { dialogID in
+                                ScrollView {
+                                    VStack(alignment: .leading, spacing: 12) {
+                                        ForEach(0..<12, id: \.self) { idx in
+                                            Text("查看对话 #\(dialogID) 测试内容行 #\(idx + 1)")
+                                                .frame(maxWidth: .infinity, alignment: .leading)
+                                                .padding(.horizontal, 16)
+                                        }
+                                    }
+                                    .padding(.vertical, 12)
+                                }
                             }
-                            .appNativeSheetRootChrome(title: "评论回复") {
-                                driver.commentPayload = nil
-                            }
-                        }
+                        )
                     }
             }
         }
@@ -1474,7 +1490,11 @@ import XCTest
             }
         }
 
-        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let connectedWindowScenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let scene = try XCTUnwrap(
+            connectedWindowScenes.first { $0.activationState == .foregroundActive }
+                ?? connectedWindowScenes.first
+        )
         let initialContext = AppVideoSheetContext.defaultCompact
         let driver = Driver(context: initialContext)
         let window = UIWindow(windowScene: scene)
@@ -1484,6 +1504,12 @@ import XCTest
 
         for item in cases {
             window.frame = CGRect(origin: .zero, size: item.size)
+            // Duo 折叠外屏 (466x678) 真实物理场景在 iOS 27.1 下报告 verticalSizeClass == .compact
+            if item.isDuo && !item.isRegular {
+                window.traitOverrides.verticalSizeClass = .compact
+            } else {
+                window.traitOverrides.verticalSizeClass = .regular
+            }
             window.setNeedsLayout()
             window.layoutIfNeeded()
             try await Task.sleep(for: .milliseconds(200))
@@ -1525,11 +1551,17 @@ import XCTest
             driver.episodePayload = nil
             await waitUntil(timeout: 2.0) { window.rootViewController?.presentedViewController == nil }
 
-            // B) 评论 / 评论回复弹窗
+            // B) 评论回复弹窗（根页「评论回复」+ 推入二级页「查看对话」+ 遍历全部档位尝试上拉展开）
+            driver.dialogPath = []
             driver.commentPayload = CommentPayload()
             await waitUntil(timeout: 2.0) { window.rootViewController?.presentedViewController != nil }
             let commentVC = try XCTUnwrap(window.rootViewController?.presentedViewController)
             try await Task.sleep(for: .milliseconds(450))
+            let commentSheet = try XCTUnwrap(commentVC.sheetPresentationController)
+            XCTAssertFalse(
+                commentSheet.detents.contains { $0.identifier == .large },
+                "\(item.label) 评论回复弹窗不得包含 .large 全屏档位"
+            )
             let commentFrame = commentVC.view.convert(commentVC.view.bounds, to: window)
             XCTAssertGreaterThanOrEqual(
                 commentFrame.minY,
@@ -1542,7 +1574,28 @@ import XCTest
                 "\(item.label) 评论回复弹窗底缘 \(commentFrame.maxY) 必须贴合屏幕底部而非垂直居中浮空（屏幕高 \(actualSize.height)）"
             )
 
+            // 推入二级页「查看对话」（复现 NavigationStack push 后档位是否被重置为 .large 全屏）
+            driver.dialogPath = [101]
+            try await Task.sleep(for: .milliseconds(450))
+            XCTAssertFalse(
+                commentSheet.detents.contains { $0.identifier == .large },
+                "\(item.label) 推入「查看对话」后弹窗仍不得出现 .large 全屏档位"
+            )
+            for detent in commentSheet.detents {
+                commentSheet.animateChanges {
+                    commentSheet.selectedDetentIdentifier = detent.identifier
+                }
+                try await Task.sleep(for: .milliseconds(220))
+                let expandedDialogFrame = commentVC.view.convert(commentVC.view.bounds, to: window)
+                XCTAssertGreaterThanOrEqual(
+                    expandedDialogFrame.minY,
+                    playerBottomY - 1,
+                    "\(item.label) 查看对话切换至最高档位 (\(detent.identifier.rawValue)) 后顶缘 \(expandedDialogFrame.minY) 仍不得覆盖顶部 16:9 视频区域（playerBottomY=\(playerBottomY)）"
+                )
+            }
+
             driver.commentPayload = nil
+            driver.dialogPath = []
             await waitUntil(timeout: 2.0) { window.rootViewController?.presentedViewController == nil }
         }
     }

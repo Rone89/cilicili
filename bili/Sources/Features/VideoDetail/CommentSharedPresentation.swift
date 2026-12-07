@@ -847,6 +847,7 @@ struct CommentOwnerProfileNavigationContainer<Content: View>: View {
                     }
                 }
                 .toolbarVisibility(usesSplitCommentsTopBarChrome ? .hidden : .automatic, for: .bottomBar)
+                .applyManagedStackedBelowVideoDetents()
             if usesSplitCommentsTopBarChrome {
                 page.ignoresSafeArea(.container, edges: .trailing)
             } else {
@@ -905,6 +906,7 @@ struct CommentThreadNavigationContainer<Destination: Hashable, RootContent: View
                     }
                 }
                 .toolbarVisibility(usesSplitCommentsTopBarChrome ? .hidden : .automatic, for: .bottomBar)
+                .applyManagedStackedBelowVideoDetents()
                 .navigationDestination(for: Destination.self) { destination in
                     wrappedContent(destinationContent(destination))
                         .navigationTitle(destinationTitle)
@@ -943,6 +945,7 @@ struct CommentThreadNavigationContainer<Destination: Hashable, RootContent: View
                             }
                         }
                         .toolbarVisibility(usesSplitCommentsTopBarChrome ? .hidden : .automatic, for: .bottomBar)
+                        .applyManagedStackedBelowVideoDetents()
                 }
         }
         .commentOwnerProfileSheet(route: $profileRoute)
