@@ -7693,3 +7693,13 @@
     - `PlayerFormalPlaybackConfigurationTests/testControlsOverlayUnmountsButtonRowAndUIKitAccessoriesWhileScrubbing` **1/1** 通过（前序 Build `523` 全跑该类 83 项时其余均通过，仅 1 项与本轮无关的历史用例 `testAudioOnlyPlaybackPublishesNowPlayingWhileActivelyPlaying` 失败）
 - **待真机实测确认**：
   - 尚未构建并安装 Build `524` 到物理真机 `RCe2027`；待安装后实测视频与直播页横竖屏旋转（物理旋转、全屏按钮、下拉退出）不再唤醒且转场后不显示控件、单点唤出/隐藏与 3 秒自动隐藏的原生动画手感，以及各页面顶部工具栏按钮（历史/稍后再看/收藏夹/消息/私信/设置编辑/诊断/评论举报等）已全部呈中性主色无主题色染色。
+
+
+### 本轮更新（2026-12-07：编译并安装 2.0.3 / Build 525 到真机 RCe2027）
+- **分支与工作树**：独立 worktree `/Users/rayc/Desktop/ccswift/build/worktrees/2.0.3`，分支 `2.0.3`（基于 `0aeb7ab4`）；本轮按构建号规范递增 6 处 `CURRENT_PROJECT_VERSION` 至 `525`（`MARKETING_VERSION = 2.0.3` 保持同步），无额外源码改动，未改动仓库签名配置；主仓 `/Users/rayc/Desktop/ccswift` 保持 `main` 干净。
+- **已验证安装结果**：
+  - 通过 `DEVICE_UDID=00008160-001C311028434036 make device-install` 执行本地 `Release` 构建并签名校验通过，产物二进制 SHA-256：`efc6f64be93298168fec3e2455135a0d006640b6b05ff499cfa9e7f6f6f57f12`，Bundle ID：`app.bamboo2779.brussels691`。
+  - 已原位覆盖安装到物理真机 `RCe2027`（iPhone 18 Pro Max，`00008160-001C311028434036`），`xcrun devicectl device info apps` 复核已安装版本为 `cilicili 2.0.3 (525)`。
+  - 安装末步自动拉起因设备处于锁屏态返回 `FBSOpenApplicationErrorDomain error 7 (Locked)`，应用本身已安装就绪，解锁后可直接打开使用。
+- **待真机实测确认**：
+  - 解锁 `RCe2027` 打开 `cilicili 2.0.3 (525)`，实测横竖屏旋转隐藏控件（转场中与转场后均不显示）、播放控件出现/消失的 iOS 原生动画，以及全站顶部 Toolbar 按钮的中性主色显示效果。
