@@ -695,7 +695,8 @@ struct VideoRotationFrameReportFloatingWindow: View {
             containerHeight: effectiveSheetUsesFullscreen ? layout.playerFrame.maxY : layout.contentFrame.maxY,
             playerBottomY: layout.playerFrame.maxY,
             playerCenterX: layout.playerFrame.midX,
-            videoAspectRatio: videoAspectRatio
+            videoAspectRatio: videoAspectRatio,
+            splitCommentsWidth: layout.adaptiveMode == .twoColumnSplit ? layout.contentFrame.width : 0
         )
         let nextStackedBelowPlayerHeight = nextVideoSheetContext.belowVideoDetentHeight
         let nextInlineFrame: CGRect

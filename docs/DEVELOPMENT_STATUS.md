@@ -7800,3 +7800,23 @@
   - 通过共享 `Xcode-27` 缓存完成 `Debug` 模拟器编译（`** BUILD SUCCEEDED **`），已覆盖安装并拉起到 `iPhone Duo`（iOS `27.1`，`04780036-FD65-4893-BEC1-1401DD821C06`，Bundle ID `cc.bili`，PID `68647`），容器内 `Info.plist` 核验为 `2.0.3 (533)`。
 - **待交互实测确认**：
   - 在 `iPhone Duo` 展开内屏横屏态（右侧竖栏与横向模式）实测全新三区双栏视频播放页：左栏顶部吸顶播放器 + 下方简介与推荐独立滚动、右栏全高评论区（顶部固定评论数与排序 Header）、以及精简后的右侧竖栏/底部 Liquid Glass 发评论与发弹幕交互；物理真机 `RCe2027` 尚未安装 Build `532/533`。
+
+
+### 本轮更新（2026-12-07：Duo / iPad 横屏双栏评论回复与查看对话弹窗改为仅覆盖右侧评论区的系统原生液态玻璃 Sheet，Build 538）
+- **分支与工作树**：独立 worktree `/Users/rayc/Desktop/ccswift/build/worktrees/2.0.3`，分支 `2.0.3`（基于 `f9e674ce`），主仓 `/Users/rayc/Desktop/ccswift` 保持 `main` 干净未改动；版本同步为 `MARKETING_VERSION = 2.0.3`、`CURRENT_PROJECT_VERSION = 538`（全部 6 处目标配置一致）。
+- **已实现改动**：
+  1. **右侧评论区专属原生 Liquid Glass Sheet 定位与尺寸**（`bili/Sources/DesignSystem/AppNativeSheetPresentation.swift`）：
+     - `AppVideoSheetContext` 新增 `splitCommentsWidth` 与 `resolvedSplitCommentsWidth`。
+     - 新增 `AppSplitCommentsSheetPresentationSizing` 与 `AppSplitCommentsSheetConfigurator`：在 `.twoColumnSplit`（非全屏）下对标记 `anchorsToSplitCommentsColumn: true` 的评论弹窗启用系统原生 `UISheetPresentationController`，配置 `prefersPageSizing = false`、`prefersEdgeAttachedInCompactHeight = true`、`widthFollowsPreferredContentSizeWhenEdgeAttached = true`、`largestUndimmedDetentIdentifier = .large`（左侧视频画面与简介保持不压暗且可直接交互），在 iOS 27.0+ 使用原生 `preferredPlacement = .trailing`（iOS 26.x 回退 `sourceView = splitCommentsAnchorView`），并将宽高按右栏尺寸减去原生浮空边距对齐（宽 `splitCommentsWidth - 12`，高 `containerHeight - 16`）。
+  2. **接入视频详情页评论回复与查看对话弹窗**（`bili/Sources/Features/VideoDetail/VideoDetailView.swift`、`bili/Sources/Features/VideoDetail/VideoDetailSwiftUIContainer.swift`、`bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellContentView.swift`）：
+     - `VideoDetailSwiftUIContainerModel.synchronize(layout:)` 同步写入右侧评论栏宽度 `splitCommentsWidth`，`VideoDetailSplitColumnSheetContainerController` 暴露右栏 `splitCommentsAnchorView`。
+     - `VideoDetailView` 中 `commentThreadRouteBinding`（查看回复）与 `$splitColumnOverlay.commentDialogSheet`（查看对话）开启 `anchorsToSplitCommentsColumn: true`；同时顺手消除 `VideoDetailSplitCommentsPane` 内一处 `weak viewModel` 捕获告警。
+     - 发评论输入条 `RichCommentComposerPresenter` 沿用既有 `VideoDetailSplitColumnSheetContainerController` 仅覆盖右栏且带液态玻璃材质。
+  3. **新增单元测试**（`biliTests/RootTabBarVisibilityTests.swift`）：
+     - 新增 `testSplitCommentsSheetAnchorsToTrailingColumnWithNativeLiquidGlass`，校验双栏评论弹窗为系统原生 `UISheetPresentationController`、`widthFollowsPreferredContentSizeWhenEdgeAttached == true`、`prefersPageSizing == false`、`largestUndimmedDetentIdentifier == .large`、`preferredPlacement == .trailing`，并在宽屏窗口上校验弹窗宽高与左缘不越界。
+- **已验证结果**（共享 `Xcode-27` 缓存）：
+  - **iPhone Duo 模拟器实测**（iOS `27.1`，`04780036-FD65-4893-BEC1-1401DD821C06`，Build `537` 探针复核）：在 `951×669` 窗口（右栏评论区 `x = 628..951`）下，原生 Liquid Glass 弹窗实测窗口坐标为 `(x=632, y=8, w=311, h=653)`，完美覆盖右侧评论区且零遮挡左侧视频/简介。
+  - **基线模拟器单测**（`iPhone 18 Pro Max` / iOS `27.0` / `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，Build `538`）：`RootTabBarVisibilityTests` **11/11** 全部通过（0 失败）。
+  - **iPhone Duo 安装验证**：Build `2.0.3 (538)` 已覆盖安装并拉起到 `iPhone Duo`（`cc.bili`，PID `71169`，容器 `Info.plist` 核验为 `2.0.3 / 538`）。
+- **待多形态交互实测确认**：
+  - 在 `iPhone Duo` 模拟器展开横屏打开任意视频，点击评论「查看回复 / 查看对话」确认只覆盖右侧评论区、系统原生 Liquid Glass 质感及左侧视频可同时交互；物理真机 `RCe2027` 与 iPad 真机尚未安装 Build `538`。

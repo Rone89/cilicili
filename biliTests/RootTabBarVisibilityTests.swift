@@ -548,6 +548,81 @@ import XCTest
             "系统原生评论液态玻璃弹窗宽度 \(presentedWidth) 不应被异常压窄（容器宽 \(containerWidth)）"
         )
     }
+    func testSplitCommentsSheetAnchorsToTrailingColumnWithNativeLiquidGlass() async throws {
+        struct Item: Identifiable { let id = "split-reply-1" }
+        final class Driver: ObservableObject {
+            @Published var item: Item?
+        }
+        struct Host: View {
+            @ObservedObject var driver: Driver
+            let context: AppVideoSheetContext
+            var body: some View {
+                Color.clear
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .appFullWidthVideoSheet(
+                        item: $driver.item,
+                        context: context,
+                        kind: .mediumOrLarge,
+                        anchorsToSplitCommentsColumn: true
+                    ) { _ in
+                        NavigationStack {
+                            Text("回复详情")
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .appNativeSheetRootChrome(title: "查看对话") {
+                                    driver.item = nil
+                                }
+                        }
+                    }
+            }
+        }
+        let driver = Driver()
+        let context = AppVideoSheetContext(
+            adaptiveMode: .twoColumnSplit,
+            horizontalSizeClassIsRegular: true,
+            usesDuoFoldedHorizontalBounds: false,
+            usesFullscreenLayout: false,
+            containerWidth: 951,
+            containerHeight: 669,
+            playerBottomY: 353,
+            playerCenterX: 314,
+            videoAspectRatio: 16.0 / 9.0,
+            splitCommentsWidth: 323
+        )
+        let window = try makeHostedWindow(rootView: Host(driver: driver, context: context))
+        defer { tearDownWindow(window) }
+        try await Task.sleep(for: .milliseconds(250))
+
+        driver.item = Item()
+        await waitUntil(timeout: 2.0) { window.rootViewController?.presentedViewController != nil }
+        let presented = try XCTUnwrap(window.rootViewController?.presentedViewController)
+        try await Task.sleep(for: .milliseconds(450))
+        let sheet = try XCTUnwrap(
+            presented.sheetPresentationController,
+            "双栏评论/回复弹窗必须使用系统原生 UISheetPresentationController 液态玻璃弹窗"
+        )
+        let frameInWindow = presented.view.convert(presented.view.bounds, to: window)
+        XCTAssertTrue(sheet.widthFollowsPreferredContentSizeWhenEdgeAttached)
+        XCTAssertFalse(sheet.prefersPageSizing)
+        XCTAssertEqual(sheet.largestUndimmedDetentIdentifier, .large)
+        XCTAssertEqual(context.resolvedSplitCommentsWidth, 323, accuracy: 0.5)
+        if #available(iOS 27.0, *) {
+            XCTAssertEqual(sheet.preferredPlacement, .trailing)
+        }
+        if window.bounds.width >= 700 {
+            XCTAssertLessThanOrEqual(
+                frameInWindow.width, 323,
+                "双栏评论弹窗宽度 \(frameInWindow.width) 不应超过右栏评论区范围（窗口宽 \(window.bounds.width)）"
+            )
+            XCTAssertGreaterThanOrEqual(
+                frameInWindow.minX, window.bounds.width - 323,
+                "双栏评论弹窗左边缘 \(frameInWindow.minX) 不应覆盖左侧视频与简介区（窗口宽 \(window.bounds.width)）"
+            )
+            XCTAssertGreaterThanOrEqual(
+                frameInWindow.height, window.bounds.height * 0.85,
+                "双栏评论弹窗高度 \(frameInWindow.height) 应填满右侧评论区高度（窗口高 \(window.bounds.height)）"
+            )
+        }
+    }
     private func waitUntil(timeout: TimeInterval, condition: @escaping () -> Bool) async {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {

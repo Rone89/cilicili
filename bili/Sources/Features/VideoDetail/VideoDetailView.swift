@@ -475,14 +475,18 @@ private struct VideoDetailSheetHostModifier: ViewModifier {
             .appFullWidthVideoSheet(
                 item: commentThreadRouteBinding,
                 context: sheetContext,
-                kind: .mediumOrLarge
+                kind: .mediumOrLarge,
+                anchorsToSplitCommentsColumn: true,
+                splitCommentsAnchorView: splitColumnOverlay.splitCommentsAnchorView
             ) { presentation in
                 commentThreadSheetContent(presentation, maxHeight: maxHeight)
             }
             .appFullWidthVideoSheet(
                 item: $splitColumnOverlay.commentDialogSheet,
                 context: sheetContext,
-                kind: .mediumOrLarge
+                kind: .mediumOrLarge,
+                anchorsToSplitCommentsColumn: true,
+                splitCommentsAnchorView: splitColumnOverlay.splitCommentsAnchorView
             ) { dialog in
                 CommentDialogSheet(
                     rootComment: dialog.rootComment,

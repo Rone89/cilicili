@@ -1163,7 +1163,7 @@ struct VideoDetailSplitCommentsPane: View {
             VideoDetailSplitCommentsHeaderBar(
                 store: viewModel.commentsRenderStore, horizontalPadding: standardHorizontalInset,
                 topSafeArea: topSafeArea,
-                selectSort: { sort in Task { [weak viewModel] in await viewModel?.selectCommentSort(sort) } })
+                selectSort: { [weak viewModel] sort in Task { await viewModel?.selectCommentSort(sort) } })
             VideoDetailCommentsUIKitPage(
                 viewModel: viewModel, onReply: guardedReply, onReplyInThread: guardedReplyInThread,
                 onComposeReply: { onOpenCommentComposer($0) }, onOpenCommentComposer: guardedOpenRootComposer,
@@ -1295,6 +1295,7 @@ struct VideoDetailSplitUtilitySheetPayload: Identifiable {
     @Published var utilitySheet: VideoDetailSplitUtilitySheetPayload?
     @Published var inlineComposer: VideoDetailSplitInlineComposerPayload?
     @Published private(set) var videoSheetContext: AppVideoSheetContext = .defaultCompact
+    weak var splitCommentsAnchorView: UIView?
     private(set) var stackedBelowPlayerSheetMaxHeight: CGFloat?
     private var pendingVideoSheetContext: AppVideoSheetContext?
     private var isVideoSheetContextUpdateScheduled = false
@@ -1317,6 +1318,7 @@ struct VideoDetailSplitUtilitySheetPayload: Identifiable {
             || abs(current.containerWidth - context.containerWidth) > 1
             || abs(current.containerHeight - context.containerHeight) > 1
             || abs(current.playerBottomY - context.playerBottomY) > 1
+            || abs(current.splitCommentsWidth - context.splitCommentsWidth) > 1
         guard modeChanged || geometryChanged else { return }
         pendingVideoSheetContext = context
         guard !isVideoSheetContextUpdateScheduled else { return }
@@ -1422,6 +1424,7 @@ extension EnvironmentValues {
     }
     override func viewDidLoad() {
         super.viewDidLoad()
+        overlay.splitCommentsAnchorView = view
         bindOverlayState()
     }
     override func viewDidLayoutSubviews() {
