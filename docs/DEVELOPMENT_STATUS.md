@@ -7993,3 +7993,17 @@
   - Build `2.0.3 (557)` 已覆盖安装并启动到 `iPhone Duo` 模拟器（Bundle ID `cc.bili`，PID `15392`，容器 `Info.plist` 核验为 `2.0.3 / 557`）。
 - **待多形态交互实测确认**：
   - 可在 `iPhone Duo` 模拟器进入「我的 → 界面与外观 → 视频详情页 → 显示操作按钮数量」开启开关，在折叠外屏与展开横屏播放页对比普通/液态玻璃样式下的胶囊计数、零值纯图标收敛与点击点赞/投币即时 `+1` 效果。
+
+
+### 本轮更新（2026-12-07：操作按钮计数胶囊改为固定等宽长度与全行五项严格等距排布，Build 558）
+- **分支与工作树**：独立 worktree `/Users/rayc/Desktop/ccswift/build/worktrees/2.0.3`，分支 `2.0.3`（基于 `5ccd46d1`），主仓 `/Users/rayc/Desktop/ccswift` 保持 `main` 干净未改动；版本同步为 `MARKETING_VERSION = 2.0.3`、`CURRENT_PROJECT_VERSION = 558`（全部 6 处目标配置一致）。
+- **已实现改动**：
+  1. **固定胶囊宽度 + 全屏幕宽度五项严格等距排布**（`bili/Sources/Features/VideoDetail/VideoDetailInfoAndActionStrip.swift`、`bili/Sources/Features/Mine/MineSettingsViews.swift`）：
+     - 新增 `VideoDetailActionCapsuleStripLayout(contentWidth:)`：在常规与宽屏容器（`contentWidth >= 338pt`，覆盖 iPhone 竖屏、Duo 折叠外屏、Duo 内屏竖屏及 Duo / iPad 横屏双栏左列）下，将点赞、投币、收藏三个胶囊统一固定为 **`78×36pt`** 等长胶囊（可完整容纳 `128.6万` 等百万级长数不截断；当数量为 `0` 或加载中 `nil` 时保持相同 `78×36pt` 胶囊轮廓仅居中显示图标，消除数值不同或加载前后的胶囊长度参差与位移），并将 UP 主头像（`44pt`）、三个固定 `78pt` 胶囊与「更多」圆钮（`36pt`，热区外扩不占布局宽度）按 `itemSpacing = (contentWidth - 44 - 78*3 - 36) / 4` 进行全行首尾贴边、四段间距 `0.00pt` 误差严格相等排布；在 `< 338pt` 极窄分屏窗口下按比例收敛不溢出。
+  2. **更新几何与宿主渲染单元测试**（`biliTests/DynamicInteractionAndDetailTests.swift`）：
+     - 校验 `[338, 358, 370, 408, 596, 768]` 全宽度下 `capsuleWidth == 78` 恒定不变且四段 `itemSpacing` 严格均分，以及 `[160, 280]` 窄宽防溢出与真实 `UIWindow` 渲染契约。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `2.0.3 (558)`，`iPhone Duo` / iOS `27.1` / `04780036-FD65-4893-BEC1-1401DD821C06`）：
+  - `DynamicInteractionAndDetailTests` **18/18**、`VideoDetailOwnerMenuTests` **5/5**（共 **23/23**）全部通过（`** TEST SUCCEEDED **`，0 失败）。
+  - Build `2.0.3 (558)` 已覆盖安装并启动到 `iPhone Duo` 模拟器（Bundle ID `cc.bili`，PID `17108`，容器 `Info.plist` 核验为 `2.0.3 / 558`）。
+- **待多形态交互实测确认**：
+  - 可直接在 `iPhone Duo` 模拟器（展开横屏左栏与折叠外屏）查看开启「显示操作按钮数量」后的固定等宽胶囊与全行五按钮等距排布效果。

@@ -25,14 +25,56 @@ struct VideoDetailActionStripLayout {
 }
 
 nonisolated enum VideoDetailActionCountFormatter {
-    static let wideGroupingWidthThreshold: CGFloat = 460
     static func badgeText(for count: Int?) -> String? {
         guard let count, count > 0 else { return nil }
         let formatted = BiliFormatters.compactCount(count)
         return (formatted.isEmpty || formatted == "-") ? nil : formatted
     }
-    static func usesWideLeadingGroup(contentWidth: CGFloat) -> Bool {
-        contentWidth.isFinite && contentWidth >= wideGroupingWidthThreshold
+}
+
+struct VideoDetailActionCapsuleStripLayout: Equatable {
+    static let preferredCapsuleWidth: CGFloat = 78
+    static let capsuleVisualHeight: CGFloat = 36
+    static let rowHeight: CGFloat = VideoDetailActionStrip.Metrics.rowHeight
+    static let preferredAvatarSide: CGFloat = VideoDetailActionStrip.Metrics.avatarImageSide
+    static let preferredMoreSide: CGFloat = 36
+    static let minimumItemSpacing: CGFloat = 6
+
+    let contentWidth: CGFloat
+    let avatarWidth: CGFloat
+    let capsuleWidth: CGFloat
+    let moreWidth: CGFloat
+    let itemSpacing: CGFloat
+
+    init(contentWidth: CGFloat) {
+        let safeWidth = max(contentWidth, 1)
+        self.contentWidth = safeWidth
+        let idealMinWidth =
+            Self.preferredAvatarSide
+            + Self.preferredCapsuleWidth * 3
+            + Self.preferredMoreSide
+            + Self.minimumItemSpacing * 4
+        if safeWidth >= idealMinWidth {
+            self.avatarWidth = Self.preferredAvatarSide
+            self.capsuleWidth = Self.preferredCapsuleWidth
+            self.moreWidth = Self.preferredMoreSide
+            let occupied = avatarWidth + capsuleWidth * 3 + moreWidth
+            self.itemSpacing = (safeWidth - occupied) / 4
+        } else {
+            let gap = min(Self.minimumItemSpacing, max((safeWidth * 0.02).rounded(.down), 0))
+            let available = max(safeWidth - gap * 4, 5)
+            let avatar = min(Self.preferredAvatarSide, max((available * 0.16).rounded(.down), 1))
+            let more = min(Self.preferredMoreSide, max((available * 0.14).rounded(.down), 1))
+            let eachCapsule = max((available - avatar - more) / 3, 1)
+            self.avatarWidth = avatar
+            self.capsuleWidth = eachCapsule
+            self.moreWidth = more
+            self.itemSpacing = max((safeWidth - avatar - more - eachCapsule * 3) / 4, 0)
+        }
+    }
+
+    var contentGroupWidth: CGFloat {
+        avatarWidth + capsuleWidth * 3 + moreWidth + itemSpacing * 4
     }
 }
 
@@ -109,6 +151,7 @@ struct VideoDetailMoreMenu: View {
     let shareSubject, shareMessage: String
     var usesPlainStyle = false
     var usesCapsuleChrome = false
+    var capsuleCircleSide: CGFloat = VideoDetailActionStrip.Metrics.capsuleVisualHeight
     @State private var isAdded: Bool?
     @State private var isBusy = false
     @State private var isLoading = false
@@ -147,15 +190,14 @@ struct VideoDetailMoreMenu: View {
                     .font(.system(size: VideoDetailActionStrip.Metrics.capsuleIconSize, weight: .semibold))
                     .symbolRenderingMode(.monochrome)
                     .foregroundStyle(usesPlainStyle ? .secondary : .primary)
-                    .frame(
-                        width: VideoDetailActionStrip.Metrics.capsuleVisualHeight,
-                        height: VideoDetailActionStrip.Metrics.capsuleVisualHeight
-                    )
+                    .frame(width: capsuleCircleSide, height: min(capsuleCircleSide, VideoDetailActionStrip.Metrics.capsuleVisualHeight))
                     .background {
                         actionStripCapsuleSurface(usesPlain: usesPlainStyle, isSelected: false, appTintColor: .accentColor)
                     }
-                    .frame(width: 40, height: VideoDetailActionStrip.Metrics.rowHeight)
+                    .frame(width: capsuleCircleSide, height: VideoDetailActionStrip.Metrics.rowHeight)
+                    .padding(.horizontal, 4)
                     .contentShape(Rectangle())
+                    .padding(.horizontal, -4)
             } else {
                 actionStripIconLabel(
                     systemImage: completedMessage == nil ? "ellipsis" : "checkmark",
@@ -269,13 +311,12 @@ struct VideoDetailActionStrip: View, Equatable {
         let layout = VideoDetailActionStripLayout(contentWidth: model.contentWidth)
         Group {
             if showsActionCounts {
-                let glassSpacing: CGFloat =
-                    VideoDetailActionCountFormatter.usesWideLeadingGroup(contentWidth: model.contentWidth) ? 10 : 8
+                let capsuleLayout = VideoDetailActionCapsuleStripLayout(contentWidth: model.contentWidth)
                 if usesPlain {
-                    capsuleCountsRow(layout: layout, usesPlain: true)
+                    capsuleCountsRow(capsuleLayout: capsuleLayout, usesPlain: true)
                 } else {
-                    GlassEffectContainer(spacing: glassSpacing) {
-                        capsuleCountsRow(layout: layout, usesPlain: false)
+                    GlassEffectContainer(spacing: min(capsuleLayout.itemSpacing, 24)) {
+                        capsuleCountsRow(capsuleLayout: capsuleLayout, usesPlain: false)
                     }
                 }
             } else if usesPlain {
@@ -336,101 +377,51 @@ struct VideoDetailActionStrip: View, Equatable {
             ).frame(width: layout.columnWidth, height: layout.rowHeight)
         }.frame(width: layout.contentGroupWidth, height: layout.rowHeight, alignment: .leading)
     }
-    @ViewBuilder private func capsuleCountsRow(layout: VideoDetailActionStripLayout, usesPlain: Bool) -> some View {
-        let isWide = VideoDetailActionCountFormatter.usesWideLeadingGroup(contentWidth: model.contentWidth)
+    private func capsuleCountsRow(capsuleLayout: VideoDetailActionCapsuleStripLayout, usesPlain: Bool) -> some View {
         let likeBadge = VideoDetailActionCountFormatter.badgeText(for: model.likeCount)
         let coinBadge = VideoDetailActionCountFormatter.badgeText(for: model.totalCoinCount)
         let favBadge = VideoDetailActionCountFormatter.badgeText(for: model.favoriteCount)
-        let avatarSide = min(Metrics.capsuleAvatarSide, max(model.contentWidth / 5, 28))
-        if isWide {
-            HStack(spacing: 10) {
-                avatarSlot(side: avatarSide)
-                    .frame(width: Metrics.rowHeight, height: Metrics.rowHeight)
-                    .padding(.trailing, 4)
-                capsuleCountButton(
-                    title: model.isLiked ? "已点赞" : "点赞",
-                    icon: model.isLiked ? "hand.thumbsup.fill" : "hand.thumbsup",
-                    badgeText: likeBadge,
-                    isSelected: model.isLiked,
-                    disabled: model.isMutatingLike,
-                    usesPlain: usesPlain,
-                    isWideLayout: true,
-                    action: onLike
-                ).accessibilityIdentifier("video.detail.like")
-                capsuleCountButton(
-                    title: model.isCoined ? "已投币" : "投币",
-                    icon: model.isCoined ? "bitcoinsign.circle.fill" : "bitcoinsign.circle",
-                    badgeText: coinBadge,
-                    isSelected: model.isCoined,
-                    disabled: model.isMutatingCoin,
-                    usesPlain: usesPlain,
-                    blocksTouches: model.coinCount >= 2,
-                    isWideLayout: true,
-                    action: onCoin
-                ).accessibilityIdentifier("video.detail.coin")
-                capsuleCountButton(
-                    title: model.isFavorited ? "已收藏" : "收藏",
-                    icon: model.isFavorited ? "star.fill" : "star",
-                    badgeText: favBadge,
-                    isSelected: model.isFavorited,
-                    disabled: model.isMutatingFavorite || !model.canFavorite,
-                    usesPlain: usesPlain,
-                    isWideLayout: true,
-                    action: onFavorite
-                ).accessibilityIdentifier("video.detail.favorite")
-                Spacer(minLength: 10)
-                VideoDetailMoreMenu(
-                    api: dependencies.api, aid: model.aid, shareURL: model.shareURL, shareSubject: model.shareSubject,
-                    shareMessage: model.shareMessage, usesPlainStyle: usesPlain, usesCapsuleChrome: true
-                )
-            }
-            .frame(width: model.contentWidth, height: layout.rowHeight, alignment: .leading)
-        } else {
-            HStack(spacing: 0) {
-                avatarSlot(side: avatarSide)
-                    .frame(width: avatarSide, height: Metrics.rowHeight)
-                Spacer(minLength: 5)
-                capsuleCountButton(
-                    title: model.isLiked ? "已点赞" : "点赞",
-                    icon: model.isLiked ? "hand.thumbsup.fill" : "hand.thumbsup",
-                    badgeText: likeBadge,
-                    isSelected: model.isLiked,
-                    disabled: model.isMutatingLike,
-                    usesPlain: usesPlain,
-                    isWideLayout: false,
-                    action: onLike
-                ).accessibilityIdentifier("video.detail.like")
-                Spacer(minLength: 5)
-                capsuleCountButton(
-                    title: model.isCoined ? "已投币" : "投币",
-                    icon: model.isCoined ? "bitcoinsign.circle.fill" : "bitcoinsign.circle",
-                    badgeText: coinBadge,
-                    isSelected: model.isCoined,
-                    disabled: model.isMutatingCoin,
-                    usesPlain: usesPlain,
-                    blocksTouches: model.coinCount >= 2,
-                    isWideLayout: false,
-                    action: onCoin
-                ).accessibilityIdentifier("video.detail.coin")
-                Spacer(minLength: 5)
-                capsuleCountButton(
-                    title: model.isFavorited ? "已收藏" : "收藏",
-                    icon: model.isFavorited ? "star.fill" : "star",
-                    badgeText: favBadge,
-                    isSelected: model.isFavorited,
-                    disabled: model.isMutatingFavorite || !model.canFavorite,
-                    usesPlain: usesPlain,
-                    isWideLayout: false,
-                    action: onFavorite
-                ).accessibilityIdentifier("video.detail.favorite")
-                Spacer(minLength: 5)
-                VideoDetailMoreMenu(
-                    api: dependencies.api, aid: model.aid, shareURL: model.shareURL, shareSubject: model.shareSubject,
-                    shareMessage: model.shareMessage, usesPlainStyle: usesPlain, usesCapsuleChrome: true
-                )
-            }
-            .frame(width: model.contentWidth, height: layout.rowHeight, alignment: .center)
+        return HStack(spacing: capsuleLayout.itemSpacing) {
+            avatarSlot(side: capsuleLayout.avatarWidth)
+                .frame(width: capsuleLayout.avatarWidth, height: Metrics.rowHeight)
+            capsuleCountButton(
+                title: model.isLiked ? "已点赞" : "点赞",
+                icon: model.isLiked ? "hand.thumbsup.fill" : "hand.thumbsup",
+                badgeText: likeBadge,
+                isSelected: model.isLiked,
+                disabled: model.isMutatingLike,
+                usesPlain: usesPlain,
+                capsuleWidth: capsuleLayout.capsuleWidth,
+                action: onLike
+            ).accessibilityIdentifier("video.detail.like")
+            capsuleCountButton(
+                title: model.isCoined ? "已投币" : "投币",
+                icon: model.isCoined ? "bitcoinsign.circle.fill" : "bitcoinsign.circle",
+                badgeText: coinBadge,
+                isSelected: model.isCoined,
+                disabled: model.isMutatingCoin,
+                usesPlain: usesPlain,
+                blocksTouches: model.coinCount >= 2,
+                capsuleWidth: capsuleLayout.capsuleWidth,
+                action: onCoin
+            ).accessibilityIdentifier("video.detail.coin")
+            capsuleCountButton(
+                title: model.isFavorited ? "已收藏" : "收藏",
+                icon: model.isFavorited ? "star.fill" : "star",
+                badgeText: favBadge,
+                isSelected: model.isFavorited,
+                disabled: model.isMutatingFavorite || !model.canFavorite,
+                usesPlain: usesPlain,
+                capsuleWidth: capsuleLayout.capsuleWidth,
+                action: onFavorite
+            ).accessibilityIdentifier("video.detail.favorite")
+            VideoDetailMoreMenu(
+                api: dependencies.api, aid: model.aid, shareURL: model.shareURL, shareSubject: model.shareSubject,
+                shareMessage: model.shareMessage, usesPlainStyle: usesPlain, usesCapsuleChrome: true,
+                capsuleCircleSide: capsuleLayout.moreWidth
+            ).frame(width: capsuleLayout.moreWidth, height: Metrics.rowHeight)
         }
+        .frame(width: capsuleLayout.contentGroupWidth, height: Metrics.rowHeight, alignment: .leading)
     }
     private func stripButton(
         title: String, icon: String, isSelected: Bool, color: Color, disabled: Bool, usesPlain: Bool,
@@ -447,15 +438,16 @@ struct VideoDetailActionStrip: View, Equatable {
     }
     private func capsuleCountButton(
         title: String, icon: String, badgeText: String?, isSelected: Bool, disabled: Bool, usesPlain: Bool,
-        blocksTouches: Bool = false, isWideLayout: Bool, action: @escaping () -> Void
+        blocksTouches: Bool = false, capsuleWidth: CGFloat, action: @escaping () -> Void
     ) -> some View {
         let fgIconColor = iconColor(isSelected, usesPlain: usesPlain)
         let fgCountColor: Color =
             isSelected ? appTintColor : (usesPlain ? .secondary : Color.primary.opacity(0.86))
+        let visualHeight = min(Metrics.capsuleVisualHeight, capsuleWidth)
         return Button(action: action) {
             Group {
                 if let badgeText {
-                    HStack(spacing: 4.5) {
+                    HStack(spacing: 4) {
                         Image(systemName: icon)
                             .font(.system(size: Metrics.capsuleIconSize, weight: .semibold))
                             .symbolRenderingMode(.monochrome)
@@ -465,30 +457,29 @@ struct VideoDetailActionStrip: View, Equatable {
                             .font(.system(size: Metrics.capsuleCountFontSize, weight: .semibold))
                             .monospacedDigit()
                             .lineLimit(1)
-                            .minimumScaleFactor(0.84)
+                            .minimumScaleFactor(0.80)
                             .allowsTightening(true)
                             .foregroundStyle(fgCountColor)
                             .contentTransition(.numericText())
                     }
-                    .padding(.horizontal, isWideLayout ? 12 : 9.5)
-                    .frame(minWidth: Metrics.capsuleVisualHeight, minHeight: Metrics.capsuleVisualHeight)
+                    .padding(.horizontal, 7)
                 } else {
                     Image(systemName: icon)
                         .font(.system(size: Metrics.capsuleIconSize, weight: .semibold))
                         .symbolRenderingMode(.monochrome)
                         .foregroundStyle(fgIconColor)
                         .symbolEffect(.bounce, value: isSelected)
-                        .frame(width: Metrics.capsuleVisualHeight, height: Metrics.capsuleVisualHeight)
                 }
             }
+            .frame(width: capsuleWidth, height: visualHeight)
             .background {
                 actionStripCapsuleSurface(usesPlain: usesPlain, isSelected: isSelected, appTintColor: appTintColor)
             }
-            .frame(minWidth: 40, minHeight: Metrics.rowHeight)
+            .frame(width: capsuleWidth, height: Metrics.rowHeight)
             .contentShape(Rectangle())
         }
         .buttonStyle(ActionStripCapsulePressButtonStyle())
-        .fixedSize(horizontal: isWideLayout, vertical: false)
+        .frame(width: capsuleWidth, height: Metrics.rowHeight)
         .disabled(disabled)
         .allowsHitTesting(!blocksTouches)
         .opacity(disabled ? 0.52 : 1)

@@ -118,9 +118,21 @@ import XCTest
         XCTAssertEqual(VideoDetailActionCountFormatter.badgeText(for: 4206), "4206")
         XCTAssertEqual(VideoDetailActionCountFormatter.badgeText(for: 18_420), "1.8万")
         XCTAssertEqual(VideoDetailActionCountFormatter.badgeText(for: 1_286_000), "128.6万")
-        XCTAssertFalse(VideoDetailActionCountFormatter.usesWideLeadingGroup(contentWidth: 358))
-        XCTAssertFalse(VideoDetailActionCountFormatter.usesWideLeadingGroup(contentWidth: 370))
-        XCTAssertTrue(VideoDetailActionCountFormatter.usesWideLeadingGroup(contentWidth: 596))
+
+        for width in [CGFloat(338), 358, 370, 408, 596, 768] {
+            let capsuleLayout = VideoDetailActionCapsuleStripLayout(contentWidth: width)
+            XCTAssertEqual(capsuleLayout.avatarWidth, 44, accuracy: 0.001)
+            XCTAssertEqual(capsuleLayout.capsuleWidth, 78, accuracy: 0.001, "常规与宽屏下胶囊长度应固定一致为 78pt")
+            XCTAssertEqual(capsuleLayout.moreWidth, 36, accuracy: 0.001)
+            let expectedSpacing = (width - 44 - 78 * 3 - 36) / 4
+            XCTAssertEqual(capsuleLayout.itemSpacing, expectedSpacing, accuracy: 0.001, "五个按钮之间的四段间距必须严格相等")
+            XCTAssertEqual(capsuleLayout.contentGroupWidth, width, accuracy: 0.001)
+        }
+        for narrowWidth in [CGFloat(160), 280] {
+            let narrowLayout = VideoDetailActionCapsuleStripLayout(contentWidth: narrowWidth)
+            XCTAssertLessThanOrEqual(narrowLayout.contentGroupWidth, narrowWidth + 0.001)
+            XCTAssertGreaterThan(narrowLayout.capsuleWidth, 0)
+        }
 
         let baseStat = VideoStat(view: 1000, danmaku: 5, reply: 8, like: 12, coin: 0, favorite: 3)
         let seed = VideoItem(
