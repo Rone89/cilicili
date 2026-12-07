@@ -8019,3 +8019,21 @@
   - Build `2.0.3 (559)` 已覆盖安装并启动到 `iPhone Duo` 模拟器（容器 `Info.plist` 核验为 `2.0.3 / 559`）。
 - **待多形态交互实测确认**：
   - 可直接在 `iPhone Duo` 模拟器查看开启「显示操作按钮数量」后，三个 `78×44pt` 胶囊与首尾 `44×44pt` 头像、`⋯` 圆钮完全等高且等距排布的效果。
+
+
+### 本轮更新（2026-12-07：修复液态玻璃与普通胶囊内文字/图标可见度低与反白模糊问题，Build 561）
+- **分支与工作树**：独立 worktree `/Users/rayc/Desktop/ccswift/build/worktrees/2.0.3`，分支 `2.0.3`（基于 `b926d64f`），主仓 `/Users/rayc/Desktop/ccswift` 保持 `main` 干净未改动；版本同步为 `MARKETING_VERSION = 2.0.3`、`CURRENT_PROJECT_VERSION = 561`（全部 6 处目标配置一致）。
+- **根因定位（基于 `iPhone Duo` 展开内屏实时截图采样对比）**：
+  1. **`GlassEffectContainer` 背景玻璃层覆盖前景文字**：此前 `capsuleCountButton` 将 `Color.clear.biliGlassEffect(...)` 放在 `.background { ... }` 子树内；在 iOS 26/27 SwiftUI 的 `GlassEffectContainer` 中，所有挂载 `.glassEffect` 的视图会被提升至顶层毛玻璃合成平面，导致未挂载 `.glassEffect` 的前景图标与计数文字被压在乳白毛玻璃下方发生模糊冲淡（而右侧 `⋯` 为 UIKit `_UIMenuButton` 独立 `UIView` 层级因此保持纯黑）。
+  2. **播放页状态栏 `.dark` 窗口覆盖导致 `Color.primary` 反白**：浅色模式下播放视频时，`RootTabView` 为保持白色状态栏在 `UIWindow` 层级设置 `.preferredColorScheme(.dark)` 并通过 SwiftUI `.environment(\.colorScheme, .light)` 驱动内容层；此前将前景色转型为 `SwiftUI.Color.primary`（桥接 `UIColor.label`）以及默认 `biliGlassEffect` 染色 `Color(.systemBackground)`，均读取到了宿主窗口的 `.dark` `traitCollection` 而在浅色胶囊上渲染为近乎纯白文字。
+- **已实现改动**：
+  1. **直接前景玻璃层挂载 + 显式 `colorScheme` 高对比度调色板**（`bili/Sources/Features/VideoDetail/VideoDetailInfoAndActionStrip.swift`）：
+     - 新增 `VideoDetailActionStripPalette` 与 `View.actionStripCapsuleChrome(...)`：将 `.biliGlassEffect(..., interactive: true, in: Capsule())` 直接挂载在承载图标与数字的 `capsuleWidth × visualHeight` 前景内容容器上（杜绝被 `GlassEffectContainer` 毛玻璃反压）。
+     - 完全基于 SwiftUI `@Environment(\.colorScheme)` 解析前景色、玻璃微染色与普通模式底色（浅色玻璃未选中态采用 `#1C1C1E` 高对比深炭黑、深色采用 `#F5F5F7` 亮白，选中态采用主题色与清晰描边），彻底免疫宿主 `UIWindow` 的 `.dark` 状态栏覆盖。
+  2. **新增 8-bit sRGB 真实像素对比度回归单测**（`biliTests/DynamicInteractionAndDetailTests.swift`）：
+     - 新增 `testActionCountCapsuleMaintainsHighContrastGlyphsWhenWindowUsesDarkStatusBarOverride`：还原 `window.overrideUserInterfaceStyle = .dark` + `.environment(\.colorScheme, .light)` 真实播放页环境，对渲染位图做 8-bit sRGB 像素亮度采样，校验 `liquidGlass` 与 `plain` 两种模式下胶囊文字最深亮度 `< 0.30` 且与胶囊底色亮度差 `> 0.55`。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `2.0.3 (561)`，`iPhone Duo` / iOS `27.1` / `04780036-FD65-4893-BEC1-1401DD821C06`）：
+  - `DynamicInteractionAndDetailTests` **19/19**、`VideoDetailOwnerMenuTests` **5/5**（共 **24/24**）全部通过（`** TEST SUCCEEDED **`，0 失败）。
+  - Build `2.0.3 (561)` 已覆盖安装并启动到 `iPhone Duo` 模拟器（容器 `Info.plist` 核验为 `2.0.3 / 561`）。
+- **待多形态交互实测确认**：
+  - 可直接在 `iPhone Duo` 模拟器进入视频播放页查看修复后清晰锐利的胶囊文字与图标对比度。

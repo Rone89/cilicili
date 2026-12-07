@@ -218,6 +218,103 @@ import XCTest
             }
         }
     }
+    func testActionCountCapsuleMaintainsHighContrastGlyphsWhenWindowUsesDarkStatusBarOverride() async throws {
+        let deps = AppDependencies()
+        let owner = VideoOwner(mid: 42, name: "测试 UP", face: nil)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let width: CGFloat = 596
+
+        for style in [VideoDetailActionButtonStyle.liquidGlass, .plain] {
+            let model = VideoDetailActionStripModel(
+                owner: owner, aid: 101, canFavorite: true,
+                shareURL: URL(string: "https://www.bilibili.com/video/BV1test"),
+                shareSubject: "测试", shareMessage: "测试", contentWidth: width,
+                isFollowing: false, isLiked: false, isCoined: false, isFavorited: false,
+                coinCount: 0, isMutatingLike: false, isMutatingCoin: false,
+                isMutatingFavorite: false, isMutatingFollow: false,
+                likeCount: 37, totalCoinCount: 0, favoriteCount: 30
+            )
+            let root = ZStack {
+                Color(white: 0.96)
+                VideoDetailActionStrip(
+                    model: model, onFollow: {}, onLike: {}, onCoin: {}, onFavorite: {}
+                )
+            }
+            .frame(width: width + 24, height: 68)
+            .environment(\.colorScheme, .light)
+            .environment(\.showsVideoDetailActionCounts, true)
+            .environment(\.videoDetailActionButtonStyle, style)
+            .environmentObject(deps)
+            .environmentObject(deps.libraryStore)
+            .environmentObject(deps.sessionStore)
+
+            let host = UIHostingController(rootView: root)
+            host.safeAreaRegions = []
+            let window = UIWindow(windowScene: scene)
+            // 还原播放页在浅色模式下为保持白色状态栏而在窗口级设置的 .dark userInterfaceStyle
+            window.overrideUserInterfaceStyle = .dark
+            window.frame = CGRect(x: 0, y: 0, width: width + 24, height: 68)
+            window.rootViewController = host
+            window.makeKeyAndVisible()
+            defer {
+                window.isHidden = true
+                window.rootViewController = nil
+            }
+            try await Task.sleep(for: .milliseconds(160))
+            host.view.layoutIfNeeded()
+
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 2
+            format.preferredRange = .standard
+            let image = UIGraphicsImageRenderer(size: window.bounds.size, format: format).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+            let rawCGImage = try XCTUnwrap(image.cgImage)
+            let pixelWidth = rawCGImage.width
+            let pixelHeight = rawCGImage.height
+            let bpp = 4
+            let bytesPerRow = pixelWidth * bpp
+            var rgbaBuffer = [UInt8](repeating: 255, count: pixelHeight * bytesPerRow)
+            let colorSpace = CGColorSpaceCreateDeviceRGB()
+            let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+            let ctx = try XCTUnwrap(
+                CGContext(
+                    data: &rgbaBuffer, width: pixelWidth, height: pixelHeight,
+                    bitsPerComponent: 8, bytesPerRow: bytesPerRow, space: colorSpace, bitmapInfo: bitmapInfo
+                )
+            )
+            ctx.draw(rawCGImage, in: CGRect(x: 0, y: 0, width: pixelWidth, height: pixelHeight))
+
+            // 采样第一个未选中点赞胶囊（"👍 37"）所在区域的最小像素亮度，确保文字在浅色玻璃上未被反白或毛玻璃遮盖
+            let layout = VideoDetailActionCapsuleStripLayout(contentWidth: width)
+            let likeMinX = Int((12 + layout.avatarWidth + layout.itemSpacing + 6) * format.scale)
+            let likeMaxX = Int((12 + layout.avatarWidth + layout.itemSpacing + layout.capsuleWidth - 6) * format.scale)
+            let minY = Int(14 * format.scale)
+            let maxY = Int(54 * format.scale)
+
+            var darkestLuma: Double = 1.0
+            var brightestLuma: Double = 0.0
+            for y in max(0, minY)..<min(pixelHeight, maxY) {
+                for x in max(0, likeMinX)..<min(pixelWidth, likeMaxX) {
+                    let offset = y * bytesPerRow + x * bpp
+                    let r = Double(rgbaBuffer[offset]) / 255.0
+                    let g = Double(rgbaBuffer[offset + 1]) / 255.0
+                    let b = Double(rgbaBuffer[offset + 2]) / 255.0
+                    let luma = 0.2126 * r + 0.7152 * g + 0.0722 * b
+                    darkestLuma = min(darkestLuma, luma)
+                    brightestLuma = max(brightestLuma, luma)
+                }
+            }
+            XCTAssertLessThan(
+                darkestLuma, 0.30,
+                "style=\(style) 下胶囊内文字/图标最深亮度 \(darkestLuma) 必须足够深（最高背景亮度 \(brightestLuma)）"
+            )
+            XCTAssertGreaterThan(
+                brightestLuma - darkestLuma, 0.55,
+                "style=\(style) 下胶囊文字(darkest=\(darkestLuma))与胶囊底色(brightest=\(brightestLuma))亮度差 \(brightestLuma - darkestLuma) 应保持高可见对比度"
+            )
+        }
+    }
     func testVideoDetailInlineActionsUseExpandedTouchTarget() {
         let layout = VideoDetailActionStripLayout(contentWidth: 390)
         XCTAssertEqual(layout.rowHeight, 44)

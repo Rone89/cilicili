@@ -102,25 +102,87 @@ private struct ActionStripCapsulePressButtonStyle: ButtonStyle {
     }
 }
 
-@ViewBuilder private func actionStripCapsuleSurface(
-    usesPlain: Bool, isSelected: Bool, appTintColor: Color
-) -> some View {
-    if usesPlain {
-        Capsule(style: .continuous)
-            .fill(isSelected ? appTintColor.opacity(0.15) : Color(.tertiarySystemFill))
+nonisolated enum VideoDetailActionStripPalette {
+    static func foregroundColor(
+        isSelected: Bool,
+        usesPlain: Bool,
+        colorScheme: ColorScheme,
+        appTintColor: Color
+    ) -> Color {
+        if isSelected {
+            return appTintColor
+        }
+        if usesPlain {
+            return colorScheme == .dark
+                ? Color(white: 0.90)
+                : Color(red: 0.18, green: 0.18, blue: 0.20)
+        }
+        return colorScheme == .dark
+            ? Color(white: 0.96)
+            : Color(red: 0.11, green: 0.11, blue: 0.12)
+    }
+
+    static func plainBackgroundColor(
+        isSelected: Bool,
+        colorScheme: ColorScheme,
+        appTintColor: Color
+    ) -> Color {
+        if isSelected {
+            return appTintColor.opacity(colorScheme == .dark ? 0.22 : 0.14)
+        }
+        return colorScheme == .dark
+            ? Color.white.opacity(0.11)
+            : Color.black.opacity(0.06)
+    }
+
+    static func glassTintColor(
+        isSelected: Bool,
+        colorScheme: ColorScheme,
+        appTintColor: Color
+    ) -> Color {
+        if isSelected {
+            return appTintColor.opacity(colorScheme == .dark ? 0.26 : 0.18)
+        }
+        return colorScheme == .dark
+            ? Color.white.opacity(0.08)
+            : Color.white.opacity(0.24)
+    }
+}
+
+extension View {
+    @ViewBuilder fileprivate func actionStripCapsuleChrome(
+        usesPlain: Bool,
+        isSelected: Bool,
+        colorScheme: ColorScheme,
+        appTintColor: Color
+    ) -> some View {
+        let shape = Capsule(style: .continuous)
+        if usesPlain {
+            background {
+                shape
+                    .fill(
+                        VideoDetailActionStripPalette.plainBackgroundColor(
+                            isSelected: isSelected, colorScheme: colorScheme, appTintColor: appTintColor)
+                    )
+                    .overlay {
+                        if isSelected {
+                            shape.strokeBorder(appTintColor.opacity(0.34), lineWidth: 0.85)
+                        }
+                    }
+            }
+        } else {
+            biliGlassEffect(
+                tint: VideoDetailActionStripPalette.glassTintColor(
+                    isSelected: isSelected, colorScheme: colorScheme, appTintColor: appTintColor),
+                interactive: true,
+                in: shape
+            )
             .overlay {
                 if isSelected {
-                    Capsule(style: .continuous).strokeBorder(appTintColor.opacity(0.32), lineWidth: 0.8)
+                    shape.strokeBorder(appTintColor.opacity(0.40), lineWidth: 0.85)
                 }
             }
-    } else if isSelected {
-        Color.clear
-            .biliGlassEffect(tint: appTintColor.opacity(0.20), interactive: true, in: Capsule(style: .continuous))
-            .overlay {
-                Capsule(style: .continuous).strokeBorder(appTintColor.opacity(0.38), lineWidth: 0.8)
-            }
-    } else {
-        Color.clear.biliGlassEffect(interactive: true, in: Capsule(style: .continuous))
+        }
     }
 }
 
@@ -145,6 +207,7 @@ private func actionStripIconLabel(systemImage: String, foregroundStyle: Color) -
 struct VideoDetailMoreMenu: View {
     @EnvironmentObject private var sessionStore: SessionStore
     @EnvironmentObject private var libraryStore: LibraryStore
+    @Environment(\.colorScheme) private var colorScheme
     let api: BiliAPIClient
     let aid: Int?
     let shareURL: URL?
@@ -185,15 +248,21 @@ struct VideoDetailMoreMenu: View {
                 }
             }
         } label: {
+            let fgColor = VideoDetailActionStripPalette.foregroundColor(
+                isSelected: false, usesPlain: usesPlainStyle, colorScheme: colorScheme, appTintColor: .accentColor)
             if usesCapsuleChrome {
                 Image(systemName: completedMessage == nil ? "ellipsis" : "checkmark")
                     .font(.system(size: VideoDetailActionStrip.Metrics.iconSize, weight: .semibold))
                     .symbolRenderingMode(.monochrome)
-                    .foregroundStyle(usesPlainStyle ? .secondary : .primary)
-                    .frame(width: capsuleCircleSide, height: min(capsuleCircleSide, VideoDetailActionStrip.Metrics.capsuleVisualHeight))
-                    .background {
-                        actionStripCapsuleSurface(usesPlain: usesPlainStyle, isSelected: false, appTintColor: .accentColor)
-                    }
+                    .foregroundStyle(fgColor)
+                    .frame(
+                        width: capsuleCircleSide,
+                        height: min(capsuleCircleSide, VideoDetailActionStrip.Metrics.capsuleVisualHeight)
+                    )
+                    .actionStripCapsuleChrome(
+                        usesPlain: usesPlainStyle, isSelected: false, colorScheme: colorScheme,
+                        appTintColor: .accentColor
+                    )
                     .frame(width: capsuleCircleSide, height: VideoDetailActionStrip.Metrics.rowHeight)
                     .padding(.horizontal, 4)
                     .contentShape(Rectangle())
@@ -201,7 +270,7 @@ struct VideoDetailMoreMenu: View {
             } else {
                 actionStripIconLabel(
                     systemImage: completedMessage == nil ? "ellipsis" : "checkmark",
-                    foregroundStyle: usesPlainStyle ? .secondary : .primary)
+                    foregroundStyle: fgColor)
             }
         }
         .modifier(VideoDetailMoreMenuChromeModifier(usesPlainStyle: usesPlainStyle, usesCapsuleChrome: usesCapsuleChrome))
@@ -302,6 +371,7 @@ struct VideoDetailActionStrip: View, Equatable {
     let onCoin: () -> Void
     let onFavorite: () -> Void
     @EnvironmentObject private var dependencies: AppDependencies
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.appThemeTintColor) private var appTintColor
     @Environment(\.videoDetailActionButtonStyle) private var actionButtonStyle
     @Environment(\.showsVideoDetailActionCounts) private var showsActionCounts
@@ -329,7 +399,8 @@ struct VideoDetailActionStrip: View, Equatable {
         }.frame(width: model.contentWidth, height: layout.rowHeight, alignment: .center)
     }
     private func iconColor(_ selected: Bool, usesPlain: Bool) -> Color {
-        selected ? appTintColor : (usesPlain ? .secondary : .primary)
+        VideoDetailActionStripPalette.foregroundColor(
+            isSelected: selected, usesPlain: usesPlain, colorScheme: colorScheme, appTintColor: appTintColor)
     }
     @ViewBuilder private func avatarSlot(side: CGFloat) -> some View {
         if let owner = model.owner, owner.mid > 0 {
@@ -440,18 +511,16 @@ struct VideoDetailActionStrip: View, Equatable {
         title: String, icon: String, badgeText: String?, isSelected: Bool, disabled: Bool, usesPlain: Bool,
         blocksTouches: Bool = false, capsuleWidth: CGFloat, action: @escaping () -> Void
     ) -> some View {
-        let fgIconColor = iconColor(isSelected, usesPlain: usesPlain)
-        let fgCountColor: Color =
-            isSelected ? appTintColor : (usesPlain ? .secondary : Color.primary.opacity(0.86))
+        let fgColor = VideoDetailActionStripPalette.foregroundColor(
+            isSelected: isSelected, usesPlain: usesPlain, colorScheme: colorScheme, appTintColor: appTintColor)
         let visualHeight = min(Metrics.capsuleVisualHeight, capsuleWidth)
         return Button(action: action) {
             Group {
                 if let badgeText {
-                    HStack(spacing: 4) {
+                    HStack(spacing: 4.5) {
                         Image(systemName: icon)
                             .font(.system(size: Metrics.capsuleIconSize, weight: .semibold))
                             .symbolRenderingMode(.monochrome)
-                            .foregroundStyle(fgIconColor)
                             .symbolEffect(.bounce, value: isSelected)
                         Text(badgeText)
                             .font(.system(size: Metrics.capsuleCountFontSize, weight: .semibold))
@@ -459,7 +528,6 @@ struct VideoDetailActionStrip: View, Equatable {
                             .lineLimit(1)
                             .minimumScaleFactor(0.80)
                             .allowsTightening(true)
-                            .foregroundStyle(fgCountColor)
                             .contentTransition(.numericText())
                     }
                     .padding(.horizontal, 7)
@@ -467,14 +535,14 @@ struct VideoDetailActionStrip: View, Equatable {
                     Image(systemName: icon)
                         .font(.system(size: Metrics.capsuleIconSize, weight: .semibold))
                         .symbolRenderingMode(.monochrome)
-                        .foregroundStyle(fgIconColor)
                         .symbolEffect(.bounce, value: isSelected)
                 }
             }
+            .foregroundStyle(fgColor)
             .frame(width: capsuleWidth, height: visualHeight)
-            .background {
-                actionStripCapsuleSurface(usesPlain: usesPlain, isSelected: isSelected, appTintColor: appTintColor)
-            }
+            .actionStripCapsuleChrome(
+                usesPlain: usesPlain, isSelected: isSelected, colorScheme: colorScheme, appTintColor: appTintColor
+            )
             .frame(width: capsuleWidth, height: Metrics.rowHeight)
             .contentShape(Rectangle())
         }
