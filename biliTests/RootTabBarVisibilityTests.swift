@@ -630,7 +630,6 @@ import XCTest
         XCTAssertTrue(sheet.widthFollowsPreferredContentSizeWhenEdgeAttached)
         XCTAssertFalse(sheet.prefersPageSizing)
         XCTAssertEqual(sheet.largestUndimmedDetentIdentifier, .large)
-        XCTAssertEqual(presented.preferredContentSize.width, 311, accuracy: 0.5)
         XCTAssertEqual(context.resolvedSplitCommentsWidth, 323, accuracy: 0.5)
         if #available(iOS 27.0, *) {
             XCTAssertEqual(sheet.preferredPlacement, .trailing)
@@ -643,6 +642,7 @@ import XCTest
         }
         let labels = findLabels(in: presented.view)
         let bodyLabel = try XCTUnwrap(labels.first, "弹窗内应渲染评论正文标签")
+        let bodyFrameInSheet = bodyLabel.convert(bodyLabel.bounds, to: presented.view)
         var chain: [String] = []
         var cursor: UIView? = bodyLabel
         while let current = cursor {
@@ -650,13 +650,13 @@ import XCTest
             if current === presented.view { break }
             cursor = current.superview
         }
-        XCTAssertLessThanOrEqual(
-            presented.view.safeAreaInsets.right, 2,
-            "双栏评论弹窗不应在右侧生成竖向工具栏占用安全区（safeArea=\(presented.view.safeAreaInsets)）"
-        )
         XCTAssertGreaterThanOrEqual(
             bodyLabel.bounds.width, frameInWindow.width - 96,
             "评论正文宽度 \(bodyLabel.bounds.width) 应充分利用弹窗宽度 \(frameInWindow.width)（safeArea=\(presented.view.safeAreaInsets), chain=\(chain.joined(separator: " -> "))）"
+        )
+        XCTAssertGreaterThanOrEqual(
+            bodyFrameInSheet.maxX, presented.view.bounds.width - 24,
+            "评论正文右边缘 \(bodyFrameInSheet.maxX) 应延伸至弹窗右侧内边距处（弹窗宽 \(presented.view.bounds.width)）"
         )
         if window.bounds.width >= 700 {
             XCTAssertLessThanOrEqual(
@@ -734,6 +734,128 @@ import XCTest
         let scrollFrame = horizontalToolScroll.convert(horizontalToolScroll.bounds, to: host.view)
         XCTAssertGreaterThanOrEqual(scrollFrame.minX, 0)
         XCTAssertLessThanOrEqual(scrollFrame.maxX, 323.5)
+    }
+    func testSplitCommentsSheetInsideOuterNavigationPathDoesNotPopDetailOrCrashOnNextPush() async throws {
+        struct VideoRoute: Hashable { let bvid: String }
+        struct SheetItem: Identifiable {
+            let id: Int
+            let rootComment: Comment
+        }
+        final class Driver: ObservableObject {
+            @Published var outerPath = NavigationPath()
+            @Published var sheetItem: SheetItem?
+            let threadStore = VideoDetailCommentThreadRenderStore()
+        }
+        let sampleComment = try JSONDecoder.bili.decode(
+            Comment.self,
+            from: Data(
+                """
+                {
+                  "rpid": 9101,
+                  "mid": 77,
+                  "like": 5,
+                  "rcount": 2,
+                  "ctime": 1730000000,
+                  "member": {"mid": "77", "uname": "楼中楼测试", "avatar": ""},
+                  "content": {"message": "测试外层 NavigationPath 与弹窗内 [Comment] NavigationStack 隔离"}
+                }
+                """.utf8))
+        let deps = AppDependencies()
+        let splitContext = AppVideoSheetContext(
+            adaptiveMode: .twoColumnSplit,
+            horizontalSizeClassIsRegular: true,
+            usesDuoFoldedHorizontalBounds: false,
+            usesFullscreenLayout: false,
+            containerWidth: 951,
+            containerHeight: 669,
+            playerBottomY: 353,
+            playerCenterX: 314,
+            videoAspectRatio: 16.0 / 9.0,
+            splitCommentsWidth: 323
+        )
+        struct Host: View {
+            @ObservedObject var driver: Driver
+            let splitContext: AppVideoSheetContext
+            let deps: AppDependencies
+            var body: some View {
+                NavigationStack(path: $driver.outerPath) {
+                    Text("首页列表")
+                        .navigationDestination(for: VideoRoute.self) { route in
+                            Text("视频详情 \(route.bvid)")
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .appFullWidthVideoSheet(
+                                    item: $driver.sheetItem,
+                                    context: splitContext,
+                                    kind: .mediumOrLarge,
+                                    anchorsToSplitCommentsColumn: true
+                                ) { item in
+                                    CommentRepliesSheet(
+                                        rootComment: item.rootComment,
+                                        store: driver.threadStore,
+                                        loadReplies: { _ in },
+                                        reloadReplies: { _ in },
+                                        loadMoreReplies: { _ in },
+                                        loadDialog: { _, _ in },
+                                        reloadDialog: { _, _ in },
+                                        submitReply: { _, _, _ in }
+                                    )
+                                    .environmentObject(deps)
+                                    .environmentObject(deps.libraryStore)
+                                    .environmentObject(deps.sessionStore)
+                                }
+                        }
+                }
+                .environmentObject(deps)
+                .environmentObject(deps.libraryStore)
+                .environmentObject(deps.sessionStore)
+            }
+        }
+        func findNavigationController(in vc: UIViewController?) -> UINavigationController? {
+            guard let vc else { return nil }
+            if let nav = vc as? UINavigationController { return nav }
+            for child in vc.children {
+                if let found = findNavigationController(in: child) { return found }
+            }
+            return nil
+        }
+
+        let driver = Driver()
+        let window = try makeHostedWindow(rootView: Host(driver: driver, splitContext: splitContext, deps: deps))
+        defer { tearDownWindow(window) }
+        try await Task.sleep(for: .milliseconds(200))
+        let outerNav = try XCTUnwrap(findNavigationController(in: window.rootViewController))
+
+        // 1. 进入视频详情页
+        driver.outerPath.append(VideoRoute(bvid: "BVTestVideo1"))
+        await waitUntil(timeout: 2.0) { outerNav.viewControllers.count == 2 }
+        XCTAssertEqual(driver.outerPath.count, 1)
+        XCTAssertEqual(outerNav.viewControllers.count, 2)
+
+        // 2. 唤起分栏评论回复弹窗（内部含 NavigationStack(path: $dialogPath) of [Comment]）：绝不能把外层视频详情页退栈
+        driver.sheetItem = SheetItem(id: sampleComment.id, rootComment: sampleComment)
+        await waitUntil(timeout: 2.0) {
+            window.rootViewController?.presentedViewController != nil || outerNav.presentedViewController != nil
+        }
+        try await Task.sleep(for: .milliseconds(350))
+        XCTAssertEqual(driver.outerPath.count, 1, "唤起分栏评论回复弹窗不得导致外层视频详情页 NavigationPath 退栈")
+        XCTAssertEqual(outerNav.viewControllers.count, 2, "唤起分栏评论回复弹窗时外层视频详情页控制器必须保留在栈顶")
+        let presented = try XCTUnwrap(
+            outerNav.presentedViewController ?? window.rootViewController?.presentedViewController)
+        if #available(iOS 27.0, *) {
+            XCTAssertEqual(presented.sheetPresentationController?.preferredPlacement, .trailing)
+        }
+
+        // 3. 关闭评论弹窗，返回首页并再次点击进入新视频（或连续 push 下一个视频），绝不能触发 comparisonTypeMismatch 闪退
+        driver.sheetItem = nil
+        await waitUntil(timeout: 2.0) {
+            window.rootViewController?.presentedViewController == nil && outerNav.presentedViewController == nil
+        }
+        driver.outerPath.removeLast()
+        await waitUntil(timeout: 2.0) { outerNav.viewControllers.count == 1 }
+        driver.outerPath.append(VideoRoute(bvid: "BVTestVideo2"))
+        await waitUntil(timeout: 2.0) { outerNav.viewControllers.count == 2 }
+        XCTAssertEqual(driver.outerPath.count, 1)
+        XCTAssertEqual(outerNav.viewControllers.count, 2)
     }
     private func waitUntil(timeout: TimeInterval, condition: @escaping () -> Bool) async {
         let deadline = Date().addingTimeInterval(timeout)

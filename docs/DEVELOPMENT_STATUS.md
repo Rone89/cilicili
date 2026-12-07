@@ -7846,3 +7846,22 @@
 - **待多形态交互实测确认**：
   - 在 `iPhone Duo` 模拟器展开横屏实测：（1）视频窗口外的左栏简介/推荐与右栏评论区任意位置原生全局右滑返回（视频窗口内保持不触发）；（2）点击评论输入时输入框卡片完整居中于右栏且不被左侧视频裁切、底层右侧竖栏自动隐藏；（3）点击「查看回复 / 查看对话」时原生 Liquid Glass 弹窗直接从底部沿右栏升起、满高展示且正文文本充分利用弹窗宽度。
   - `iPhone 18 Pro Max` 默认模拟器与物理真机 `RCe2027`、iPad 真机尚未复跑/安装 Build `543`（注：`VideoDetailTabSwipeNavigationTests` 内 2 项旧 detent 断言用例为分支既有失败，与本轮改动无关）。
+
+
+### 本轮更新（2026-12-07：修复 Duo 唤起分栏评论弹窗导致视频详情页退栈及再次点击视频 `comparisonTypeMismatch` 闪退，Build 546）
+- **分支与工作树**：独立 worktree `/Users/rayc/Desktop/ccswift/build/worktrees/2.0.3`，分支 `2.0.3`（基于 `823410b1`），主仓 `/Users/rayc/Desktop/ccswift` 保持 `main` 干净未改动；版本同步为 `MARKETING_VERSION = 2.0.3`、`CURRENT_PROJECT_VERSION = 546`（全部 6 处目标配置一致）。
+- **崩溃根因定位**（`bili-2026-12-07-192603.ips` + 模拟器系统日志）：
+  - Build `543` 引入的自定义 `AppSplitCommentsSheetPresenter` 使用裸 `UIHostingController` + `root.present(host, animated: true)` 绕过了 SwiftUI 原生 `.sheet` 的 `NavigationAuthority` 隔离边界，导致弹窗内 `CommentThreadNavigationContainer` 的 `NavigationStack(path: $dialogPath)`（`[Comment]` 空数组 `[]`）直接绑定到外层根 Tab 的 `NavigationColumnState`（原为 `NavigationPath`），一唤起弹窗即把外层视频详情页退栈回首页，并将列路径存储覆盖为 `Array<Comment>`；随后在首页再次点击视频向 `NavigationPath` push 路由时，在 `SwiftUI/NavigationColumnState.swift:698`（`NavigationColumnState.boundPathChange(to:environment:)`）触发 `Fatal error: SwiftUI.AnyNavigationPath.Error.comparisonTypeMismatch` 崩溃。
+- **已实现改动**：
+  1. **全面切回原生 SwiftUI `.sheet(item:)` + iOS 27 原生 `.presentationPlacement(.trailing)`**（`bili/Sources/DesignSystem/AppNativeSheetPresentation.swift`、`bili/Sources/Features/VideoDetail/CommentSharedPresentation.swift`）：
+     - 移除绕过 SwiftUI 模态边界的 `AppSplitCommentsSheetPresenter`，统一回归原生 SwiftUI `.sheet(item: $item)`，恢复 SwiftUI 官方模态导航栈隔离，彻底杜绝内外 `NavigationStack` 串栈退页与路径类型冲突闪退。
+     - 在 `AppSplitCommentsSheetPresentationModifier` 中使用 iOS 27.0+ 官方声明式 `.presentationPlacement(.trailing)` 搭配 `.presentationSizing(AppSplitCommentsSheetPresentationSizing(...))`（iOS 26.x 由 `AppSplitCommentsSheetConfigurator` 回退 `sourceView`），在系统呈现动画启动前即锁定右侧评论栏位置，保持从底部垂直直接上升至右栏目标位置的原生液态玻璃动画与 `653pt` 满高。
+     - 在分栏评论弹窗内对 `NavigationStack` 页面应用 `.ignoresSafeArea(.container, edges: .trailing)` 并配合顶栏关闭/返回与刷新按钮，使 SwiftUI `HostingScrollView` 原生忽略 Duo 右侧 `75–76pt` 屏幕竖栏容器安全区，正文右缘直达弹窗右侧 `14pt` 内边距。
+  2. **新增退栈与二次点击视频防闪退回归单测**（`biliTests/RootTabBarVisibilityTests.swift`）：
+     - 新增 `testSplitCommentsSheetInsideOuterNavigationPathDoesNotPopDetailOrCrashOnNextPush`：完整复现外层 `NavigationStack(path: NavigationPath)` push 视频路由 → 唤起含 `NavigationStack(path: [Comment])` 的 `CommentRepliesSheet`（校验外层 `outerPath.count == 1` 且栈顶控制器不退栈、`preferredPlacement == .trailing`）→ 关闭弹窗返回并再次 push 新视频路由（校验零崩溃且导航栈正常）。
+     - 增强 `testSplitCommentsSheetAnchorsToTrailingColumnWithNativeLiquidGlass` 校验评论正文标签在弹窗坐标系内的右边界 `maxX >= sheetWidth - 24`。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `2.0.3 (546)`，`iPhone Duo` / iOS `27.1` / `04780036-FD65-4893-BEC1-1401DD821C06`）：
+  - `RootTabBarVisibilityTests` **13/13** 全部通过（`** TEST SUCCEEDED **`，0 失败）。
+  - Build `2.0.3 (546)` 已覆盖安装并启动到 `iPhone Duo` 模拟器（Bundle ID `cc.bili`，PID `82852`，`Info.plist` 核验为 `2.0.3 / 546`）。
+- **待多形态交互实测确认**：
+  - 在 `iPhone Duo` 模拟器中打开视频详情页，点击评论打开回复/查看对话弹窗（确认视频详情页保持在当前页不回退、弹窗从右栏底部直接升起且文本满宽），关闭后返回或继续点击其他视频确认不再闪退；真机 `RCe2027` 与 iPad 尚未安装 Build `546`。

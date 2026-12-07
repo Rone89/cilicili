@@ -275,8 +275,9 @@ private struct AppNativeSheetRootChromeModifier<TrailingContent: View>: ViewModi
     let onClose: () -> Void
     let trailingContent: TrailingContent
 
+    @ViewBuilder
     func body(content: Content) -> some View {
-        content
+        let base = content
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .softTopScrollEdgeContainer()
@@ -308,6 +309,11 @@ private struct AppNativeSheetRootChromeModifier<TrailingContent: View>: ViewModi
                 }
             }
             .toolbarVisibility(usesSplitCommentsTopBarChrome ? .hidden : .automatic, for: .bottomBar)
+        if usesSplitCommentsTopBarChrome {
+            base.ignoresSafeArea(.container, edges: .trailing)
+        } else {
+            base
+        }
     }
 }
 
@@ -317,8 +323,9 @@ private struct AppNativeSheetRootCloseOnlyChromeModifier: ViewModifier {
     let closeAccessibilityIdentifier: String
     let onClose: () -> Void
 
+    @ViewBuilder
     func body(content: Content) -> some View {
-        content
+        let base = content
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .softTopScrollEdgeContainer()
@@ -342,6 +349,11 @@ private struct AppNativeSheetRootCloseOnlyChromeModifier: ViewModifier {
                 }
             }
             .toolbarVisibility(usesSplitCommentsTopBarChrome ? .hidden : .automatic, for: .bottomBar)
+        if usesSplitCommentsTopBarChrome {
+            base.ignoresSafeArea(.container, edges: .trailing)
+        } else {
+            base
+        }
     }
 }
 
@@ -727,260 +739,297 @@ private struct AppFullWidthSheetConfigurator: UIViewControllerRepresentable {
     }
 }
 
-private struct AppSplitCommentsSheetPresenter<Item: Identifiable, SheetContent: View>: UIViewControllerRepresentable {
-    @Environment(\.colorScheme) private var inheritedColorScheme
-    @Environment(\.appContentColorScheme) private var appContentColorScheme
-    @Environment(\.appThemeTintColor) private var appThemeTintColor
-    @Environment(\.openAppURLAction) private var openAppURL
-    @Binding var item: Item?
-    let isActive: Bool
+struct AppSplitCommentsSheetPresentationSizing: PresentationSizing, Sendable {
+    let targetWidth: CGFloat
+    let targetHeight: CGFloat?
+
+    func proposedSize(for root: PresentationSizingRoot, context: PresentationSizingContext) -> ProposedViewSize {
+        ProposedViewSize(width: max(targetWidth, 300), height: targetHeight)
+    }
+}
+
+private struct AppSplitCommentsSheetConfigurator: UIViewControllerRepresentable {
     let targetWidth: CGFloat
     let targetHeight: CGFloat?
     weak var anchorView: UIView?
-    let sheetContent: (Item) -> SheetContent
 
-    func makeCoordinator() -> Coordinator { Coordinator() }
-
-    func makeUIViewController(context _: Context) -> PresenterViewController {
-        let controller = PresenterViewController()
-        controller.view.backgroundColor = .clear
-        controller.view.isUserInteractionEnabled = false
-        return controller
+    func makeUIViewController(context _: Context) -> Controller {
+        Controller(targetWidth: targetWidth, targetHeight: targetHeight, anchorView: anchorView)
     }
 
-    func updateUIViewController(_ uiViewController: PresenterViewController, context: Context) {
-        let colorScheme = appContentColorScheme ?? inheritedColorScheme
-        let itemBinding = $item
-        context.coordinator.update(
-            item: isActive ? item : nil,
-            dismissAnimated: isActive,
-            colorScheme: colorScheme,
-            appThemeTintColor: appThemeTintColor,
-            openAppURL: openAppURL,
-            targetWidth: targetWidth,
-            targetHeight: targetHeight,
-            anchorView: anchorView,
-            presenter: uiViewController,
-            onDismiss: {
-                if itemBinding.wrappedValue != nil { itemBinding.wrappedValue = nil }
-            },
-            sheetContent: sheetContent
-        )
+    func updateUIViewController(_ uiViewController: Controller, context _: Context) {
+        uiViewController.targetWidth = targetWidth
+        uiViewController.targetHeight = targetHeight
+        uiViewController.anchorView = anchorView
+        uiViewController.applySplitCommentsSheetLayoutIfNeeded()
     }
 
-    static func dismantleUIViewController(_ uiViewController: PresenterViewController, coordinator: Coordinator) {
-        coordinator.dismantle()
-    }
+    final class Controller: UIViewController {
+        private final class AnchorProbeView: UIView {
+            var onWindowOrLayoutChange: (() -> Void)?
 
-    final class PresenterViewController: UIViewController {}
+            override func didMoveToWindow() {
+                super.didMoveToWindow()
+                if window != nil {
+                    onWindowOrLayoutChange?()
+                }
+            }
 
-    private final class SplitCommentsSheetHostingController: UIHostingController<AnyView> {
-        override func viewSafeAreaInsetsDidChange() {
-            super.viewSafeAreaInsetsDidChange()
-            neutralizeInheritedTrailingVerticalBarSafeAreaIfNeeded()
+            override func didMoveToSuperview() {
+                super.didMoveToSuperview()
+                if superview != nil {
+                    onWindowOrLayoutChange?()
+                }
+            }
+
+            override func layoutSubviews() {
+                super.layoutSubviews()
+                onWindowOrLayoutChange?()
+            }
         }
 
-        override func viewWillLayoutSubviews() {
-            super.viewWillLayoutSubviews()
-            neutralizeInheritedTrailingVerticalBarSafeAreaIfNeeded()
+        private final class ObserverView: UIView {
+            var onLayoutOrSafeAreaChange: (() -> Void)?
+
+            override func safeAreaInsetsDidChange() {
+                super.safeAreaInsetsDidChange()
+                onLayoutOrSafeAreaChange?()
+            }
+
+            override func layoutSubviews() {
+                super.layoutSubviews()
+                onLayoutOrSafeAreaChange?()
+            }
+        }
+
+        var targetWidth: CGFloat
+        var targetHeight: CGFloat?
+        weak var anchorView: UIView?
+        private weak var installedObserverView: ObserverView?
+
+        init(targetWidth: CGFloat, targetHeight: CGFloat?, anchorView: UIView?) {
+            self.targetWidth = targetWidth
+            self.targetHeight = targetHeight
+            self.anchorView = anchorView
+            super.init(nibName: nil, bundle: nil)
+        }
+
+        @available(*, unavailable)
+        required init?(coder _: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+        override func loadView() {
+            let view = AnchorProbeView(frame: .zero)
+            view.backgroundColor = .clear
+            view.isUserInteractionEnabled = false
+            view.onWindowOrLayoutChange = { [weak self] in
+                self?.applySplitCommentsSheetLayoutIfNeeded()
+                DispatchQueue.main.async { [weak self] in
+                    self?.applySplitCommentsSheetLayoutIfNeeded()
+                }
+            }
+            self.view = view
+        }
+
+        override func didMove(toParent parent: UIViewController?) {
+            super.didMove(toParent: parent)
+            if parent != nil {
+                applySplitCommentsSheetLayoutIfNeeded()
+                DispatchQueue.main.async { [weak self] in
+                    self?.applySplitCommentsSheetLayoutIfNeeded()
+                }
+            }
+        }
+
+        override func viewIsAppearing(_ animated: Bool) {
+            super.viewIsAppearing(animated)
+            applySplitCommentsSheetLayoutIfNeeded()
+        }
+
+        override func viewWillAppear(_ animated: Bool) {
+            super.viewWillAppear(animated)
+            applySplitCommentsSheetLayoutIfNeeded()
+        }
+
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            applySplitCommentsSheetLayoutIfNeeded()
         }
 
         override func viewDidLayoutSubviews() {
             super.viewDidLayoutSubviews()
-            neutralizeInheritedTrailingVerticalBarSafeAreaIfNeeded()
+            applySplitCommentsSheetLayoutIfNeeded()
         }
 
-        private func neutralizeInheritedTrailingVerticalBarSafeAreaIfNeeded() {
-            neutralizeTrailingSafeArea(in: self)
+        override func viewSafeAreaInsetsDidChange() {
+            super.viewSafeAreaInsetsDidChange()
+            applySplitCommentsSheetLayoutIfNeeded()
         }
 
-        private func neutralizeTrailingSafeArea(in controller: UIViewController) {
-            guard controller.isViewLoaded else { return }
+        override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
+            super.viewWillTransition(to: size, with: coordinator)
+            coordinator.animate(
+                alongsideTransition: { [weak self] _ in self?.applySplitCommentsSheetLayoutIfNeeded() },
+                completion: { [weak self] _ in self?.applySplitCommentsSheetLayoutIfNeeded() }
+            )
+        }
+
+        func applySplitCommentsSheetLayoutIfNeeded() {
+            guard let presentedVC = enclosingSheetPresentedController(),
+                  let sheet = presentedVC.sheetPresentationController
+            else {
+                return
+            }
+            installObserverIfNeeded(on: presentedVC)
+            let clampedWidth = max(targetWidth.rounded(), 300)
+            let resolvedHeight: CGFloat = {
+                if let targetHeight, targetHeight.isFinite, targetHeight > 0 {
+                    return targetHeight.rounded()
+                }
+                let containerHeight = sheet.containerView?.bounds.height
+                    ?? presentedVC.viewIfLoaded?.window?.bounds.height
+                    ?? 0
+                return containerHeight > 200 ? (containerHeight - 16).rounded() : presentedVC.preferredContentSize.height
+            }()
+            if sheet.prefersPageSizing {
+                sheet.prefersPageSizing = false
+            }
+            if !sheet.prefersEdgeAttachedInCompactHeight {
+                sheet.prefersEdgeAttachedInCompactHeight = true
+            }
+            if !sheet.widthFollowsPreferredContentSizeWhenEdgeAttached {
+                sheet.widthFollowsPreferredContentSizeWhenEdgeAttached = true
+            }
+            if sheet.largestUndimmedDetentIdentifier != .large {
+                sheet.largestUndimmedDetentIdentifier = .large
+            }
+            if #available(iOS 27.0, *) {
+                if sheet.sourceView != nil {
+                    sheet.sourceView = nil
+                }
+                if sheet.preferredPlacement != .trailing {
+                    sheet.preferredPlacement = .trailing
+                }
+            } else if let anchorView, anchorView.window != nil, sheet.sourceView !== anchorView {
+                sheet.sourceView = anchorView
+            }
+            if abs(presentedVC.preferredContentSize.width - clampedWidth) > 0.5
+                || (resolvedHeight > 0 && abs(presentedVC.preferredContentSize.height - resolvedHeight) > 0.5)
+            {
+                presentedVC.preferredContentSize = CGSize(
+                    width: clampedWidth,
+                    height: resolvedHeight > 0 ? resolvedHeight : presentedVC.preferredContentSize.height
+                )
+            }
+            var visited = Set<ObjectIdentifier>()
+            neutralizeTrailingSafeArea(in: presentedVC, visited: &visited)
+            if let rootView = presentedVC.viewIfLoaded {
+                neutralizeTrailingSafeAreaInViewTree(rootView, visited: &visited)
+            }
+        }
+
+        private func installObserverIfNeeded(on presentedVC: UIViewController) {
+            guard installedObserverView?.superview !== presentedVC.view else { return }
+            installedObserverView?.removeFromSuperview()
+            let observer = ObserverView(frame: presentedVC.view.bounds)
+            observer.backgroundColor = .clear
+            observer.isUserInteractionEnabled = false
+            observer.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            observer.onLayoutOrSafeAreaChange = { [weak self, weak presentedVC] in
+                guard let self, let presentedVC else { return }
+                var visited = Set<ObjectIdentifier>()
+                self.neutralizeTrailingSafeArea(in: presentedVC, visited: &visited)
+                if let rootView = presentedVC.viewIfLoaded {
+                    self.neutralizeTrailingSafeAreaInViewTree(rootView, visited: &visited)
+                }
+            }
+            presentedVC.view.insertSubview(observer, at: 0)
+            installedObserverView = observer
+        }
+
+        private func neutralizeTrailingSafeArea(
+            in controller: UIViewController,
+            visited: inout Set<ObjectIdentifier>
+        ) {
+            let id = ObjectIdentifier(controller)
+            guard visited.insert(id).inserted, controller.isViewLoaded else { return }
             let baseRight = controller.view.safeAreaInsets.right - controller.additionalSafeAreaInsets.right
             let targetAdditionalRight = baseRight > 0.5 ? -baseRight : 0
             if abs(controller.additionalSafeAreaInsets.right - targetAdditionalRight) > 0.5 {
                 controller.additionalSafeAreaInsets.right = targetAdditionalRight
             }
             for child in controller.children {
-                neutralizeTrailingSafeArea(in: child)
+                neutralizeTrailingSafeArea(in: child, visited: &visited)
             }
+        }
+
+        private func neutralizeTrailingSafeAreaInViewTree(
+            _ view: UIView,
+            visited: inout Set<ObjectIdentifier>
+        ) {
+            if let owningVC = view.next as? UIViewController, owningVC.viewIfLoaded === view {
+                neutralizeTrailingSafeArea(in: owningVC, visited: &visited)
+            }
+            for subview in view.subviews {
+                neutralizeTrailingSafeAreaInViewTree(subview, visited: &visited)
+            }
+        }
+
+        private func enclosingSheetPresentedController() -> UIViewController? {
+            var candidate: UIViewController?
+            var responder: UIResponder? = viewIfLoaded ?? self
+            while let current = responder {
+                if let vc = current as? UIViewController {
+                    if vc.sheetPresentationController != nil {
+                        candidate = vc
+                    }
+                    if vc.presentingViewController != nil, vc.sheetPresentationController != nil {
+                        return vc
+                    }
+                }
+                responder = current.next
+            }
+            var cursor: UIViewController? = self
+            while let current = cursor {
+                if current.sheetPresentationController != nil {
+                    candidate = current
+                }
+                if current.presentingViewController != nil, current.sheetPresentationController != nil {
+                    return current
+                }
+                cursor = current.parent
+            }
+            return candidate
         }
     }
+}
 
-    final class Coordinator: NSObject, UISheetPresentationControllerDelegate {
-        private weak var presentedController: SplitCommentsSheetHostingController?
-        private var presentedItemID: AnyHashable?
-        private var pendingPresentationTask: Task<Void, Never>?
-        private var onDismiss: (() -> Void)?
+private struct AppSplitCommentsSheetPresentationModifier: ViewModifier {
+    let targetWidth: CGFloat
+    let targetHeight: CGFloat?
+    weak var anchorView: UIView?
 
-        func dismantle() {
-            pendingPresentationTask?.cancel()
-            pendingPresentationTask = nil
-            onDismiss = nil
-            if let controller = presentedController {
-                presentedController = nil
-                presentedItemID = nil
-                if controller.presentingViewController != nil || controller.isBeingPresented {
-                    controller.dismiss(animated: false)
-                }
-            }
-        }
-
-        func update(
-            item: Item?,
-            dismissAnimated: Bool,
-            colorScheme: ColorScheme,
-            appThemeTintColor: Color,
-            openAppURL: ((URL) -> Void)?,
-            targetWidth: CGFloat,
-            targetHeight: CGFloat?,
-            anchorView: UIView?,
-            presenter: UIViewController,
-            onDismiss: @escaping () -> Void,
-            sheetContent: (Item) -> SheetContent
-        ) {
-            self.onDismiss = onDismiss
-            guard let item else {
-                pendingPresentationTask?.cancel()
-                pendingPresentationTask = nil
-                guard let controller = presentedController else { return }
-                presentedController = nil
-                presentedItemID = nil
-                if controller.presentingViewController != nil || controller.isBeingPresented {
-                    controller.dismiss(animated: dismissAnimated)
-                }
-                return
-            }
-
-            let clampedWidth = max(targetWidth.rounded(), 300)
-            let resolvedHeight: CGFloat = {
-                if let targetHeight, targetHeight.isFinite, targetHeight > 0 {
-                    return targetHeight.rounded()
-                }
-                let windowHeight = presenter.viewIfLoaded?.window?.bounds.height
-                    ?? UIApplication.shared.playbackDetailForegroundKeyWindow?.bounds.height
-                    ?? 669
-                return max((windowHeight - 16).rounded(), 420)
-            }()
-
-            let wrappedView = AnyView(
-                sheetContent(item)
-                    .softTopScrollEdgeContainer()
-                    .environment(\.appAdaptiveVideoSheetManagedDetents, true)
-                    .environment(\.usesSplitCommentsTopBarChrome, true)
-                    .environment(\.videoDetailSplitColumnOverlay, nil)
-                    .environment(\.videoDetailSplitSheetDismiss, onDismiss)
-                    .environment(\.videoDetailStandardHorizontalInset, 14)
-                    .environment(\.colorScheme, colorScheme)
-                    .environment(\.appContentColorScheme, colorScheme)
-                    .environment(\.appThemeTintColor, appThemeTintColor)
-                    .environment(\.openAppURLAction, openAppURL)
-                    .preferredColorScheme(colorScheme)
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        let configured = content
+            .ignoresSafeArea(.container, edges: .trailing)
+            .environment(\.usesSplitCommentsTopBarChrome, true)
+            .environment(\.videoDetailStandardHorizontalInset, 14)
+            .presentationSizing(
+                AppSplitCommentsSheetPresentationSizing(targetWidth: targetWidth, targetHeight: targetHeight)
             )
-
-            let itemID = AnyHashable(item.id)
-            if let existing = presentedController, presentedItemID == itemID {
-                existing.overrideUserInterfaceStyle = colorScheme == .dark ? .dark : .light
-                existing.rootView = wrappedView
-                configureSheet(
-                    existing, width: clampedWidth, height: resolvedHeight, anchorView: anchorView, animateChange: true)
-                return
+            .background {
+                AppSplitCommentsSheetConfigurator(
+                    targetWidth: targetWidth,
+                    targetHeight: targetHeight,
+                    anchorView: anchorView
+                )
+                .frame(width: 0, height: 0)
+                .allowsHitTesting(false)
             }
-
-            if let existing = presentedController {
-                presentedController = nil
-                presentedItemID = nil
-                if existing.presentingViewController != nil || existing.isBeingPresented {
-                    existing.dismiss(animated: false)
-                }
-            }
-
-            let host = SplitCommentsSheetHostingController(rootView: wrappedView)
-            host.overrideUserInterfaceStyle = colorScheme == .dark ? .dark : .light
-            host.modalPresentationStyle = .pageSheet
-            configureSheet(host, width: clampedWidth, height: resolvedHeight, anchorView: anchorView, animateChange: false)
-            presentedController = host
-            presentedItemID = itemID
-            presentWhenAvailable(host, from: presenter)
-        }
-
-        private func configureSheet(
-            _ controller: UIViewController,
-            width: CGFloat,
-            height: CGFloat,
-            anchorView: UIView?,
-            animateChange: Bool
-        ) {
-            let apply = {
-                if abs(controller.preferredContentSize.width - width) > 0.5
-                    || abs(controller.preferredContentSize.height - height) > 0.5
-                {
-                    controller.preferredContentSize = CGSize(width: width, height: height)
-                }
-                guard let sheet = controller.sheetPresentationController else { return }
-                sheet.delegate = self
-                if sheet.prefersPageSizing {
-                    sheet.prefersPageSizing = false
-                }
-                if !sheet.prefersEdgeAttachedInCompactHeight {
-                    sheet.prefersEdgeAttachedInCompactHeight = true
-                }
-                if !sheet.widthFollowsPreferredContentSizeWhenEdgeAttached {
-                    sheet.widthFollowsPreferredContentSizeWhenEdgeAttached = true
-                }
-                if sheet.detents.count != 1 || sheet.detents.first?.identifier != .large {
-                    sheet.detents = [.large()]
-                }
-                if !sheet.prefersGrabberVisible {
-                    sheet.prefersGrabberVisible = true
-                }
-                if sheet.largestUndimmedDetentIdentifier != .large {
-                    sheet.largestUndimmedDetentIdentifier = .large
-                }
-                if #available(iOS 27.0, *) {
-                    if sheet.sourceView != nil {
-                        sheet.sourceView = nil
-                    }
-                    if sheet.preferredPlacement != .trailing {
-                        sheet.preferredPlacement = .trailing
-                    }
-                } else if let anchorView, anchorView.window != nil, sheet.sourceView !== anchorView {
-                    sheet.sourceView = anchorView
-                }
-            }
-            if animateChange, let sheet = controller.sheetPresentationController {
-                sheet.animateChanges { apply() }
-            } else {
-                apply()
-            }
-        }
-
-        private func presentWhenAvailable(_ host: SplitCommentsSheetHostingController, from presenter: UIViewController) {
-            pendingPresentationTask?.cancel()
-            pendingPresentationTask = Task { @MainActor [weak self, weak presenter] in
-                guard let self else { return }
-                while !Task.isCancelled {
-                    guard let presenter, self.presentedController === host else { return }
-                    var root = presenter
-                    while let parent = root.parent { root = parent }
-                    if root.viewIfLoaded?.window != nil, root.presentedViewController == nil,
-                        root.transitionCoordinator == nil, !root.isBeingPresented, !root.isBeingDismissed
-                    {
-                        root.present(host, animated: true)
-                        self.pendingPresentationTask = nil
-                        return
-                    }
-                    try? await Task.sleep(for: .milliseconds(16))
-                }
-            }
-        }
-
-        func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
-            pendingPresentationTask?.cancel()
-            pendingPresentationTask = nil
-            presentedController = nil
-            presentedItemID = nil
-            onDismiss?()
+        if #available(iOS 27.0, *) {
+            configured.presentationPlacement(.trailing)
+        } else {
+            configured
         }
     }
 }
@@ -1060,61 +1109,62 @@ private struct AppFullWidthVideoSheetItemModifier<Item: Identifiable, SheetConte
         let usesSplitCommentsSheet =
             anchorsToSplitCommentsColumn && context.adaptiveMode == .twoColumnSplit && !context.usesFullscreenLayout
         let belowHeight = context.belowVideoDetentHeight
-        let portraitMaxFraction = context.isPortraitVideo ? AppSheetSizingPolicy.portraitVideoSheetMaxFraction : nil
-        let detents = customDetents ?? AppSheetSizingPolicy.resolveDetents(
-            kind: kind,
-            belowVideoHeight: belowHeight,
-            shortContentFraction: shortContentFraction,
-            maxFraction: portraitMaxFraction
-        )
+        let portraitMaxFraction =
+            (!usesSplitCommentsSheet && context.isPortraitVideo)
+            ? AppSheetSizingPolicy.portraitVideoSheetMaxFraction : nil
+        let detents: Set<PresentationDetent> =
+            if usesSplitCommentsSheet {
+                [.large]
+            } else {
+                customDetents ?? AppSheetSizingPolicy.resolveDetents(
+                    kind: kind,
+                    belowVideoHeight: belowHeight,
+                    shortContentFraction: shortContentFraction,
+                    maxFraction: portraitMaxFraction
+                )
+            }
         let interactionDetent: PresentationDetent? =
-            belowHeight.map { .height($0) }
-            ?? portraitMaxFraction.flatMap { fraction in
-                let maxDetent = PresentationDetent.fraction(fraction)
-                return detents.contains(maxDetent) ? maxDetent : .medium
+            if usesSplitCommentsSheet {
+                .large
+            } else {
+                belowHeight.map { .height($0) }
+                    ?? portraitMaxFraction.flatMap { fraction in
+                        let maxDetent = PresentationDetent.fraction(fraction)
+                        return detents.contains(maxDetent) ? maxDetent : .medium
+                    }
             }
-        let standardSheetItem = Binding<Item?>(
-            get: { usesSplitCommentsSheet ? nil : item },
-            set: { newValue in
-                if !usesSplitCommentsSheet { item = newValue }
-            }
-        )
         let splitSheetWidth = max((context.resolvedSplitCommentsWidth - 12).rounded(), 300)
         let splitSheetHeight: CGFloat? = context.containerHeight > 200
             ? (context.containerHeight - 16).rounded() : nil
 
         content
-            .sheet(item: standardSheetItem) { current in
-                sheetContent(current)
+            .sheet(item: $item) { current in
+                let baseSheet = sheetContent(current)
                     .softTopScrollEdgeContainer()
                     .environment(\.appAdaptiveVideoSheetManagedDetents, true)
                     .environment(\.videoDetailSplitColumnOverlay, nil)
                     .environment(\.videoDetailSplitSheetDismiss, nil)
                     .presentationDetents(detents)
                     .presentationDragIndicator(.visible)
-                    .appFullWidthSheetPresentation(
-                        fallbackWidth: context.containerWidth > 0 ? context.containerWidth : nil
-                    )
                     .modifier(
                         AppSheetBackgroundInteractionModifier(
-                            enabled: allowBackgroundInteraction,
+                            enabled: allowBackgroundInteraction || usesSplitCommentsSheet,
                             availableDetents: detents,
                             upThroughDetent: interactionDetent
                         )
                     )
-            }
-            .background {
-                if anchorsToSplitCommentsColumn {
-                    AppSplitCommentsSheetPresenter(
-                        item: $item,
-                        isActive: usesSplitCommentsSheet,
-                        targetWidth: splitSheetWidth,
-                        targetHeight: splitSheetHeight,
-                        anchorView: splitCommentsAnchorView,
-                        sheetContent: sheetContent
+                if usesSplitCommentsSheet {
+                    baseSheet.modifier(
+                        AppSplitCommentsSheetPresentationModifier(
+                            targetWidth: splitSheetWidth,
+                            targetHeight: splitSheetHeight,
+                            anchorView: splitCommentsAnchorView
+                        )
                     )
-                    .frame(width: 0, height: 0)
-                    .allowsHitTesting(false)
+                } else {
+                    baseSheet.appFullWidthSheetPresentation(
+                        fallbackWidth: context.containerWidth > 0 ? context.containerWidth : nil
+                    )
                 }
             }
     }

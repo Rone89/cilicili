@@ -819,7 +819,7 @@ struct CommentOwnerProfileNavigationContainer<Content: View>: View {
     }
     var body: some View {
         NavigationStack {
-            commentContent
+            let page = commentContent
                 .navigationTitle(title)
                 .navigationBarTitleDisplayMode(.inline)
                 .softTopScrollEdgeContainer()
@@ -847,6 +847,11 @@ struct CommentOwnerProfileNavigationContainer<Content: View>: View {
                     }
                 }
                 .toolbarVisibility(usesSplitCommentsTopBarChrome ? .hidden : .automatic, for: .bottomBar)
+            if usesSplitCommentsTopBarChrome {
+                page.ignoresSafeArea(.container, edges: .trailing)
+            } else {
+                page
+            }
         }
         .commentOwnerProfileSheet(route: $profileRoute)
     }
@@ -942,8 +947,14 @@ struct CommentThreadNavigationContainer<Destination: Hashable, RootContent: View
         }
         .commentOwnerProfileSheet(route: $profileRoute)
     }
+    @ViewBuilder
     private func wrappedContent<Page: View>(_ page: Page) -> some View {
-        page.commentChildRouteEnvironment(openProfile: openProfile, fallbackOpenURL: openAppURL)
+        let base = page.commentChildRouteEnvironment(openProfile: openProfile, fallbackOpenURL: openAppURL)
+        if usesSplitCommentsTopBarChrome {
+            base.ignoresSafeArea(.container, edges: .trailing)
+        } else {
+            base
+        }
     }
     private func openProfile(_ owner: VideoOwner) {
         if owner.mid > 0 { profileRoute = CommentOwnerProfileRoute(owner: owner) }
@@ -2160,6 +2171,7 @@ private struct CommentSheetPresentation: ViewModifier {
     @Environment(\.videoDetailBelowPlayerSheetMaxHeight) private var videoDetailBelowPlayerSheetMaxHeight
     @Environment(\.appVideoSheetContext) private var videoSheetContext
     @Environment(\.appAdaptiveVideoSheetManagedDetents) private var managedDetents
+    @Environment(\.usesSplitCommentsTopBarChrome) private var usesSplitCommentsTopBarChrome
     @AppStorage(CommentInteractionSettings.limitsSheetMaxHeightKey) private var limitsSheetMaxHeight =
         CommentInteractionSettings.defaultLimitsSheetMaxHeight
     @State private var selectedDetent: PresentationDetent = .medium
@@ -2178,11 +2190,12 @@ private struct CommentSheetPresentation: ViewModifier {
             && CommentSheetPresentationPolicy.shouldLimitHeight(
                 limitsMaxHeight: limitsSheetMaxHeight, verticalSizeClass: verticalSizeClass)
         if splitSheetDismiss != nil || managedDetents {
-            content.softTopScrollEdgeContainer().nativeBottomScrollEdgeBlur().environment(
-                \.colorScheme, contentColorScheme
-            ).preferredColorScheme(contentColorScheme).environment(
-                \.commentSheetToolbarConfiguration,
-                CommentSheetToolbarConfiguration(onDismiss: onDismiss, onRefresh: onRefresh))
+            content.softTopScrollEdgeContainer().nativeBottomScrollEdgeBlur(isEnabled: !usesSplitCommentsTopBarChrome)
+                .environment(
+                    \.colorScheme, contentColorScheme
+                ).preferredColorScheme(contentColorScheme).environment(
+                    \.commentSheetToolbarConfiguration,
+                    CommentSheetToolbarConfiguration(onDismiss: onDismiss, onRefresh: onRefresh))
         } else {
             content.softTopScrollEdgeContainer().nativeBottomScrollEdgeBlur().environment(
                 \.colorScheme, contentColorScheme
