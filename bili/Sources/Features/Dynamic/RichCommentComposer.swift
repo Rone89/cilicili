@@ -9,26 +9,133 @@ struct DynamicCommentComposerTarget: Identifiable, Equatable, Sendable {
     let rootID, parentID: Int?
     let authorName: String?
     let authorMID: Int?
-    init(rootID: Int?, parentID: Int?, authorName: String?, authorMID: Int? = nil) {
+    let previewText: String?
+    init(
+        rootID: Int?,
+        parentID: Int?,
+        authorName: String?,
+        authorMID: Int? = nil,
+        previewText: String? = nil
+    ) {
         self.rootID = rootID
         self.parentID = parentID
         self.authorName = authorName
         self.authorMID = authorMID
+        let normalizedPreview = previewText?
+            .replacingOccurrences(of: "\r\n", with: " ")
+            .replacingOccurrences(of: "\n", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        self.previewText = (normalizedPreview?.isEmpty == false) ? normalizedPreview : nil
+    }
+    static func == (lhs: DynamicCommentComposerTarget, rhs: DynamicCommentComposerTarget) -> Bool {
+        lhs.rootID == rhs.rootID
+            && lhs.parentID == rhs.parentID
+            && lhs.authorName == rhs.authorName
+            && lhs.authorMID == rhs.authorMID
     }
     static let dynamic = DynamicCommentComposerTarget(rootID: nil, parentID: nil, authorName: nil, authorMID: nil)
     static func reply(root: Comment, parent: Comment) -> DynamicCommentComposerTarget {
         DynamicCommentComposerTarget(
-            rootID: root.rpid, parentID: parent.rpid, authorName: parent.member?.uname,
-            authorMID: parent.member?.mid?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty.flatMap(Int.init))
+            rootID: root.rpid,
+            parentID: parent.rpid,
+            authorName: parent.member?.uname,
+            authorMID: parent.member?.mid?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty.flatMap(Int.init),
+            previewText: parent.content?.message
+        )
     }
     var id: String {
         guard let rootID, let parentID else { return "dynamic" }
         return "reply:\(rootID):\(parentID)"
     }
-    var title: String { authorName == nil ? "发表评论" : "回复评论" }
+    var title: String {
+        if let authorName = authorName?.trimmingCharacters(in: .whitespacesAndNewlines), !authorName.isEmpty {
+            return "回复 @\(authorName)"
+        }
+        return "发表评论"
+    }
     var prompt: String {
-        guard let authorName, !authorName.isEmpty else { return "友善发言，理性讨论" }
-        return "回复 @\(authorName)"
+        if let authorName = authorName?.trimmingCharacters(in: .whitespacesAndNewlines), !authorName.isEmpty {
+            return "回复 @\(authorName)…"
+        }
+        return "发一条友善的评论…"
+    }
+}
+
+nonisolated struct RichCommentComposerLayoutMetrics: Equatable, Sendable {
+    let cardWidth: CGFloat
+    let leadingMargin: CGFloat
+    let trailingMargin: CGFloat
+    let verticalOuterPadding: CGFloat
+    let cardInnerPadding: CGFloat
+    let cardCornerRadius: CGFloat
+    let restingEditorMinHeight: CGFloat
+    let maxEditorHeight: CGFloat
+
+    var deleteButtonTrailingInset: CGFloat {
+        trailingMargin + cardInnerPadding
+    }
+}
+
+nonisolated enum RichCommentComposerLayoutPolicy {
+    static let toolbarIconDimension: CGFloat = 34
+
+    static func resolve(
+        containerSize: CGSize,
+        safeAreaInsets: EdgeInsets = EdgeInsets(),
+        isDuoDisplay: Bool = false
+    ) -> RichCommentComposerLayoutMetrics {
+        let totalWidth = max(containerSize.width, 320)
+        let totalHeight = max(containerSize.height, 320)
+        // Compact non-Duo phone landscape respects hardware sensor/Dynamic Island horizontal safe areas;
+        // iPhone portrait, Duo folded cover, Duo unfolded inner display, and iPad center over the full keyboard width.
+        let isCompactPhoneLandscape = !isDuoDisplay && totalWidth > totalHeight && totalHeight < 450
+        let safeLeading = isCompactPhoneLandscape ? max(safeAreaInsets.leading, 0) : 0
+        let safeTrailing = isCompactPhoneLandscape ? max(safeAreaInsets.trailing, 0) : 0
+        let usableWidth = max(totalWidth - safeLeading - safeTrailing, 280)
+
+        let minSideMargin: CGFloat
+        let maxReadableCardWidth: CGFloat
+        if usableWidth >= 1100 {
+            minSideMargin = 24
+            maxReadableCardWidth = 600
+        } else if usableWidth >= 600 {
+            minSideMargin = 20
+            maxReadableCardWidth = 560
+        } else if usableWidth >= 450 {
+            // Duo folded outer cover (~480-530pt)
+            minSideMargin = 14
+            maxReadableCardWidth = 540
+        } else {
+            // Standard iPhone portrait (375-440pt)
+            minSideMargin = 12
+            maxReadableCardWidth = 520
+        }
+
+        let cardWidth = min(max(usableWidth - minSideMargin * 2, 260), maxReadableCardWidth).rounded(.down)
+        let extraSpace = max(usableWidth - cardWidth, 0)
+        let leadingWithinUsable = (extraSpace / 2).rounded(.down)
+        let trailingWithinUsable = max(extraSpace - leadingWithinUsable, 0)
+
+        let leadingMargin = safeLeading + leadingWithinUsable
+        let trailingMargin = safeTrailing + trailingWithinUsable
+
+        let isShortHeight = totalHeight < 450
+        let restingEditorMinHeight: CGFloat = isShortHeight ? 54 : 72
+        let maxEditorHeight: CGFloat = isShortHeight ? 96 : 144
+        let cardCornerRadius: CGFloat = usableWidth >= 500 ? 24 : 22
+        let cardInnerPadding: CGFloat = 14
+        let verticalOuterPadding: CGFloat = isShortHeight ? 6 : 10
+
+        return RichCommentComposerLayoutMetrics(
+            cardWidth: cardWidth,
+            leadingMargin: leadingMargin,
+            trailingMargin: trailingMargin,
+            verticalOuterPadding: verticalOuterPadding,
+            cardInnerPadding: cardInnerPadding,
+            cardCornerRadius: cardCornerRadius,
+            restingEditorMinHeight: restingEditorMinHeight,
+            maxEditorHeight: maxEditorHeight
+        )
     }
 }
 
@@ -100,12 +207,21 @@ struct DynamicInlineCommentEmotePicker: View {
                 }
             }
             if let onDelete {
-                Button(action: onDelete) { Image(systemName: "delete.left").frame(width: 32, height: 32) }.buttonStyle(
-                    .glass
-                ).buttonBorderShape(.circle).controlSize(.small).padding(.top, 12).padding(
-                    .trailing, deleteButtonTrailingInset
-                ).accessibilityLabel("删除").accessibilityHint("删除光标前的文字或表情").accessibilityIdentifier(
-                    "dynamic.comment.emotePicker.delete")
+                Button(action: onDelete) {
+                    Image(systemName: "delete.left")
+                        .frame(
+                            width: RichCommentComposerLayoutPolicy.toolbarIconDimension,
+                            height: RichCommentComposerLayoutPolicy.toolbarIconDimension
+                        )
+                }
+                .buttonStyle(.glass)
+                .buttonBorderShape(.circle)
+                .controlSize(.small)
+                .padding(.top, 12)
+                .padding(.trailing, deleteButtonTrailingInset)
+                .accessibilityLabel("删除")
+                .accessibilityHint("删除光标前的文字或表情")
+                .accessibilityIdentifier("dynamic.comment.emotePicker.delete")
             }
         }.frame(maxWidth: .infinity, maxHeight: .infinity).clipShape(panelShape).background {
             Color.clear.biliGlassEffect(interactive: true, in: panelShape)
@@ -439,13 +555,79 @@ struct RichCommentComposerPresenter: UIViewControllerRepresentable {
         coordinator.dismantle()
     }
     final class PresenterViewController: UIViewController {}
+    final class ComposerOverlayHostingController: UIHostingController<AnyView> {
+        override func viewSafeAreaInsetsDidChange() {
+            super.viewSafeAreaInsetsDidChange()
+            neutralizeDuoSoftwareTrailingSafeAreaIfNeeded()
+        }
+        override func viewDidLayoutSubviews() {
+            super.viewDidLayoutSubviews()
+            neutralizeDuoSoftwareTrailingSafeAreaIfNeeded()
+        }
+        private func neutralizeDuoSoftwareTrailingSafeAreaIfNeeded() {
+            let referenceSize = view.window?.bounds.size ?? view.bounds.size
+            let idiom = view.window?.traitCollection.userInterfaceIdiom ?? traitCollection.userInterfaceIdiom
+            let isDuo =
+                AdaptiveLayoutPolicy.isDuoDisplay(containerSize: referenceSize, userInterfaceIdiom: idiom)
+                || AdaptiveLayoutPolicy.usesVerticalTrailingChromeRail(for: view.window)
+            guard isDuo else {
+                if abs(additionalSafeAreaInsets.right) > 0.5 {
+                    additionalSafeAreaInsets.right = 0
+                }
+                return
+            }
+            let baseRight = view.safeAreaInsets.right - additionalSafeAreaInsets.right
+            let desiredAdditionalRight = baseRight > 0.5 ? -baseRight : 0
+            if abs(additionalSafeAreaInsets.right - desiredAdditionalRight) > 0.5 {
+                additionalSafeAreaInsets.right = desiredAdditionalRight
+            }
+        }
+    }
+    private struct ComposerAdaptiveOverlayRoot<ComposerBody: View>: View {
+        let onBackdropTap: () -> Void
+        let composerBody: (RichCommentComposerLayoutMetrics) -> ComposerBody
+
+        var body: some View {
+            GeometryReader { proxy in
+                let windowSize = UIApplication.shared.playbackDetailForegroundKeyWindow?.bounds.size ?? proxy.size
+                let idiom =
+                    UIApplication.shared.playbackDetailForegroundKeyWindow?.traitCollection.userInterfaceIdiom
+                    ?? UIDevice.current.userInterfaceIdiom
+                let fullReferenceSize = CGSize(
+                    width: max(proxy.size.width, windowSize.width),
+                    height: max(proxy.size.height, windowSize.height)
+                )
+                let isDuo = AdaptiveLayoutPolicy.isDuoDisplay(
+                    containerSize: fullReferenceSize,
+                    userInterfaceIdiom: idiom
+                )
+                let effectiveWidth = isDuo ? fullReferenceSize.width : proxy.size.width
+                let metrics = RichCommentComposerLayoutPolicy.resolve(
+                    containerSize: CGSize(width: effectiveWidth, height: fullReferenceSize.height),
+                    safeAreaInsets: proxy.safeAreaInsets,
+                    isDuoDisplay: isDuo
+                )
+                ZStack(alignment: .bottom) {
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .onTapGesture(perform: onBackdropTap)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    composerBody(metrics)
+                }
+                .frame(width: effectiveWidth, height: proxy.size.height, alignment: .bottom)
+            }
+            .ignoresSafeArea(.container, edges: [.bottom, .horizontal])
+        }
+    }
     final class Coordinator: NSObject, UIAdaptivePresentationControllerDelegate {
         private weak var presentedController: UIHostingController<AnyView>?
         private var presentedTargetID: String?
         private var pendingPresentationTask: Task<Void, Never>?
         private weak var activeSplitOverlay: VideoDetailSplitColumnOverlayController?
         func dismantle() {
-            activeSplitOverlay?.dismissInlineComposerIfOwned(by: ObjectIdentifier(self))
+            let ownerID = ObjectIdentifier(self)
+            activeSplitOverlay?.dismissInlineComposerIfOwned(by: ownerID)
+            activeSplitOverlay?.setModalCommentComposerActive(false, ownerID: ownerID)
             activeSplitOverlay = nil
             pendingPresentationTask?.cancel()
             pendingPresentationTask = nil
@@ -466,7 +648,10 @@ struct RichCommentComposerPresenter: UIViewControllerRepresentable {
                 pendingPresentationTask?.cancel()
                 pendingPresentationTask = nil
                 if let overlay = splitColumnOverlay ?? activeSplitOverlay {
-                    DispatchQueue.main.async { overlay.dismissInlineComposerIfOwned(by: ownerID) }
+                    DispatchQueue.main.async {
+                        overlay.dismissInlineComposerIfOwned(by: ownerID)
+                        overlay.setModalCommentComposerActive(false, ownerID: ownerID)
+                    }
                 }
                 activeSplitOverlay = nil
                 guard let presentedController else { return }
@@ -477,51 +662,43 @@ struct RichCommentComposerPresenter: UIViewControllerRepresentable {
                 }
                 return
             }
-            let effectiveHorizontalPadding: CGFloat =
-                (splitColumnOverlay?.isSplitColumnMode == true)
-                ? min(horizontalPadding ?? 10, 10)
-                : (horizontalPadding ?? 20)
-            let rootView = AnyView(
-                VStack(spacing: 0) {
-                    Color.clear.contentShape(Rectangle()).onTapGesture { targetBinding.wrappedValue = nil }.frame(
-                        maxWidth: .infinity, maxHeight: .infinity)
-                    ScopedRichCommentComposerView(
-                        sessionStore: api.sessionStore, libraryStore: api.libraryStore, localDraft: draft(target),
-                        target: target, contentTarget: contentTarget, api: api,
-                        horizontalPadding: effectiveHorizontalPadding, extras: extras, submit: submit,
-                        submitWithMetadata: submitWithMetadata, onDismiss: { targetBinding.wrappedValue = nil })
-                }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom).ignoresSafeArea(
-                    .container, edges: .bottom
-                ).environment(\.colorScheme, colorScheme).environment(\.appContentColorScheme, colorScheme)
-                    .preferredColorScheme(colorScheme))
-            if let splitColumnOverlay, splitColumnOverlay.isSplitColumnMode {
-                if let presentedController {
-                    self.presentedController = nil
-                    presentedTargetID = nil
-                    if presentedController.presentingViewController != nil || presentedController.isBeingPresented {
-                        presentedController.dismiss(animated: false)
-                    }
-                }
+            if let splitColumnOverlay {
                 activeSplitOverlay = splitColumnOverlay
-                let targetID = target.id
                 DispatchQueue.main.async {
-                    splitColumnOverlay.presentInlineComposer(
-                        ownerID: ownerID, targetID: targetID, content: rootView,
-                        onDismiss: { targetBinding.wrappedValue = nil })
+                    splitColumnOverlay.dismissInlineComposerIfOwned(by: ownerID)
+                    splitColumnOverlay.setModalCommentComposerActive(true, ownerID: ownerID)
                 }
-                return
             }
-            if let overlay = activeSplitOverlay {
-                DispatchQueue.main.async { overlay.dismissInlineComposerIfOwned(by: ownerID) }
-                activeSplitOverlay = nil
-            }
+            let rootView = AnyView(
+                ComposerAdaptiveOverlayRoot(
+                    onBackdropTap: { targetBinding.wrappedValue = nil }
+                ) { metrics in
+                    ScopedRichCommentComposerView(
+                        sessionStore: api.sessionStore,
+                        libraryStore: api.libraryStore,
+                        localDraft: draft(target),
+                        target: target,
+                        contentTarget: contentTarget,
+                        api: api,
+                        horizontalPadding: horizontalPadding ?? metrics.leadingMargin,
+                        layoutMetrics: metrics,
+                        extras: extras,
+                        submit: submit,
+                        submitWithMetadata: submitWithMetadata,
+                        onDismiss: { targetBinding.wrappedValue = nil }
+                    )
+                }
+                .environment(\.colorScheme, colorScheme)
+                .environment(\.appContentColorScheme, colorScheme)
+                .preferredColorScheme(colorScheme)
+            )
             if let presentedController {
                 presentedTargetID = target.id
                 presentedController.overrideUserInterfaceStyle = colorScheme == .dark ? .dark : .light
                 presentedController.rootView = rootView
                 return
             }
-            let host = UIHostingController(rootView: rootView)
+            let host = ComposerOverlayHostingController(rootView: rootView)
             host.overrideUserInterfaceStyle = colorScheme == .dark ? .dark : .light
             host.view.backgroundColor = .clear
             host.view.isOpaque = false
@@ -541,6 +718,13 @@ struct RichCommentComposerPresenter: UIViewControllerRepresentable {
                     guard let presenter, self.presentedController === host else { return }
                     var root = presenter
                     while let parent = root.parent { root = parent }
+                    while let existingPresented = root.presentedViewController,
+                          existingPresented !== host,
+                          !existingPresented.isBeingDismissed,
+                          !existingPresented.isBeingPresented
+                    {
+                        root = existingPresented
+                    }
                     if root.viewIfLoaded?.window != nil, root.presentedViewController == nil,
                         root.transitionCoordinator == nil, !root.isBeingPresented, !root.isBeingDismissed
                     {
@@ -557,6 +741,9 @@ struct RichCommentComposerPresenter: UIViewControllerRepresentable {
             }
         }
         func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
+            let ownerID = ObjectIdentifier(self)
+            activeSplitOverlay?.setModalCommentComposerActive(false, ownerID: ownerID)
+            activeSplitOverlay = nil
             pendingPresentationTask?.cancel()
             pendingPresentationTask = nil
             presentedController = nil
@@ -581,10 +768,16 @@ struct RichCommentTextView: UIViewRepresentable {
     let dynamicTypeSize: DynamicTypeSize
     var deleteButtonTrailingInset: CGFloat = 34
     let onFocusChange: (Bool) -> Void
+    var onMarkedTextChange: ((Bool) -> Void)? = nil
     let onEditorTap: () -> Void
     let onHeightChange: (CGFloat) -> Void
     func makeCoordinator() -> Coordinator {
-        Coordinator(draft: $draft, onFocusChange: onFocusChange, onHeightChange: onHeightChange)
+        Coordinator(
+            draft: $draft,
+            onFocusChange: onFocusChange,
+            onMarkedTextChange: onMarkedTextChange,
+            onHeightChange: onHeightChange
+        )
     }
     func makeUIView(context: Context) -> RichCommentUIKitTextView {
         let textView = RichCommentUIKitTextView()
@@ -601,6 +794,7 @@ struct RichCommentTextView: UIViewRepresentable {
     func updateUIView(_ textView: RichCommentUIKitTextView, context: Context) {
         context.coordinator.updateDraftBinding($draft)
         context.coordinator.onFocusChange = onFocusChange
+        context.coordinator.onMarkedTextChange = onMarkedTextChange
         context.coordinator.onHeightChange = onHeightChange
         textView.onTap = onEditorTap
         textView.font = .preferredFont(forTextStyle: .body)
@@ -615,17 +809,22 @@ struct RichCommentTextView: UIViewRepresentable {
     final class Coordinator: NSObject, UITextViewDelegate {
         @Binding var draft: RichCommentDraft
         var onFocusChange: (Bool) -> Void
+        var onMarkedTextChange: ((Bool) -> Void)?
         var onHeightChange: (CGFloat) -> Void
         private var isApplyingDraft = false
         private var renderedElements: [RichCommentDraftElement] = []
         private var renderedFontPointSize: CGFloat?
+        private var lastHasMarkedText = false
         private var imageTask: Task<Void, Never>?
         init(
-            draft: Binding<RichCommentDraft>, onFocusChange: @escaping (Bool) -> Void,
+            draft: Binding<RichCommentDraft>,
+            onFocusChange: @escaping (Bool) -> Void,
+            onMarkedTextChange: ((Bool) -> Void)? = nil,
             onHeightChange: @escaping (CGFloat) -> Void
         ) {
             _draft = draft
             self.onFocusChange = onFocusChange
+            self.onMarkedTextChange = onMarkedTextChange
             self.onHeightChange = onHeightChange
         }
         deinit { imageTask?.cancel() }
@@ -663,7 +862,12 @@ struct RichCommentTextView: UIViewRepresentable {
             return true
         }
         func textViewDidChange(_ textView: UITextView) {
-            guard !isApplyingDraft, textView.markedTextRange == nil,
+            let hasMarked = textView.markedTextRange != nil
+            if hasMarked != lastHasMarkedText {
+                lastHasMarkedText = hasMarked
+                onMarkedTextChange?(hasMarked)
+            }
+            guard !isApplyingDraft, !hasMarked,
                 let richTextView = textView as? RichCommentUIKitTextView
             else { return }
             let elements = Self.elements(from: richTextView.attributedText)
@@ -673,6 +877,19 @@ struct RichCommentTextView: UIViewRepresentable {
             renderedElements = elements
             renderedFontPointSize = richTextView.font?.pointSize
             if updatedDraft != draft { draft = updatedDraft }
+        }
+        func textView(
+            _ textView: UITextView,
+            editMenuForTextIn range: NSRange,
+            suggestedActions: [UIMenuElement]
+        ) -> UIMenu? {
+            let filtered = suggestedActions.filter { element in
+                if let menu = element as? UIMenu, menu.identifier == .autoFill {
+                    return false
+                }
+                return true
+            }
+            return filtered.isEmpty ? nil : UIMenu(children: filtered)
         }
         func textViewDidChangeSelection(_ textView: UITextView) {
             guard !isApplyingDraft, textView.markedTextRange == nil,
@@ -864,10 +1081,17 @@ final class RichCommentUIKitTextView: UITextView {
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
         super.touchesEnded(touches, with: event)
         wantsFocus = true
+        let needsSwitchBackToKeyboard = (inputMode != .keyboard)
+        let needsFirstResponder = !isFirstResponder
+        guard needsSwitchBackToKeyboard || needsFirstResponder else { return }
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
-            self.onTap?()
-            if !self.isFirstResponder { self.becomeFirstResponder() }
+            if needsSwitchBackToKeyboard {
+                self.onTap?()
+            }
+            if !self.isFirstResponder {
+                self.becomeFirstResponder()
+            }
         }
     }
     func setFocused(_ isFocused: Bool) {
@@ -1016,6 +1240,7 @@ struct RichCommentComposerView: View {
     let api: BiliAPIClient
     let extras: RichCommentComposerExtras?
     let horizontalPadding: CGFloat
+    let layoutMetrics: RichCommentComposerLayoutMetrics?
     let submit: (DynamicCommentComposerTarget, String, [DynamicCommentImage]?) async throws -> Void
     let submitWithMetadata:
         (
@@ -1025,7 +1250,8 @@ struct RichCommentComposerView: View {
     let onDismiss: (() -> Void)?
     @State private var inputMode: RichCommentInputMode = .keyboard
     @State private var isEditorFocused = false
-    @State private var editorHeight: CGFloat = 44
+    @State private var hasMarkedText = false
+    @State private var editorHeight: CGFloat = 72
     @State private var emotePackages = [CommentEmotePackageModel]()
     @State private var emotes = [BiliInlineEmote]()
     @State private var selectedPhotos = [PhotosPickerItem]()
@@ -1040,7 +1266,7 @@ struct RichCommentComposerView: View {
     @State private var photoLoadTask: Task<Void, Never>?
     @State private var submitTask: Task<Void, Never>?
     private static let maximumImageCount = 9
-    private static let controlSize: CGFloat = 32
+    private static let controlSize: CGFloat = RichCommentComposerLayoutPolicy.toolbarIconDimension
     init(
         draft: Binding<RichCommentDraft>, target: DynamicCommentComposerTarget, api: BiliAPIClient,
         extras: RichCommentComposerExtras? = nil,
@@ -1048,7 +1274,8 @@ struct RichCommentComposerView: View {
         submitWithMetadata: (
             (DynamicCommentComposerTarget, String, [DynamicCommentImage]?, RichCommentSubmissionMetadata) async throws
                 -> Void
-        )? = nil, horizontalPadding: CGFloat = 20, onDismiss: (() -> Void)? = nil
+        )? = nil, horizontalPadding: CGFloat = 20, layoutMetrics: RichCommentComposerLayoutMetrics? = nil,
+        onDismiss: (() -> Void)? = nil
     ) {
         self._draft = draft
         self.target = target
@@ -1057,13 +1284,33 @@ struct RichCommentComposerView: View {
         self.submit = submit
         self.submitWithMetadata = submitWithMetadata
         self.horizontalPadding = horizontalPadding
+        self.layoutMetrics = layoutMetrics
         self.onDismiss = onDismiss
     }
     private var canSend: Bool {
         draft.canSubmitWithCurrentAPI && draft.unavailableImageCount == 0 && !isSubmitting && !isLoadingImages
     }
+    private var showsPlaceholder: Bool {
+        draft.displayText.isEmpty && !hasMarkedText
+    }
+    private func closeComposer() {
+        isEditorFocused = false
+        if let onDismiss {
+            onDismiss()
+        } else {
+            dismiss()
+        }
+    }
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let cardInnerPadding = layoutMetrics?.cardInnerPadding ?? 14
+        let cardCornerRadius = layoutMetrics?.cardCornerRadius ?? 24
+        let minEditorHeight = layoutMetrics?.restingEditorMinHeight ?? 72
+        let maxEditorHeight = layoutMetrics?.maxEditorHeight ?? 144
+        let resolvedDeleteButtonTrailingInset =
+            layoutMetrics?.deleteButtonTrailingInset ?? (horizontalPadding + cardInnerPadding)
+        let cardShape = RoundedRectangle(cornerRadius: cardCornerRadius, style: .continuous)
+
+        let cardBody = VStack(alignment: .leading, spacing: 10) {
             if draft.unavailableImageCount > 0 {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("上次选择的 \(draft.unavailableImageCount) 张图片未恢复，请重新添加").font(.footnote).accessibilityIdentifier(
@@ -1082,17 +1329,41 @@ struct RichCommentComposerView: View {
                 Text("评论已发送，后续修改已保留").font(.footnote).foregroundStyle(.secondary).accessibilityIdentifier(
                     "dynamic.comment.composer.newerDraftPreserved")
             }
-            if let authorName = target.authorName, !authorName.isEmpty {
-                Label("回复 @\(authorName)", systemImage: "arrowshape.turn.up.left").font(.subheadline).foregroundStyle(
-                    .secondary)
+            composerContextHeader
+            ZStack(alignment: .topLeading) {
+                if showsPlaceholder {
+                    Text(target.prompt)
+                        .font(.body)
+                        .foregroundStyle(Color(uiColor: .placeholderText))
+                        .lineLimit(2)
+                        .padding(.top, 8)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+                RichCommentTextView(
+                    draft: $draft,
+                    isFocused: $isEditorFocused,
+                    inputMode: inputMode,
+                    inputViewHeight: 216,
+                    emotes: emotes,
+                    emotePackages: emotePackages,
+                    dynamicTypeSize: dynamicTypeSize,
+                    deleteButtonTrailingInset: resolvedDeleteButtonTrailingInset,
+                    onFocusChange: { isEditorFocused = $0 },
+                    onMarkedTextChange: { hasMarkedText = $0 },
+                    onEditorTap: focusEditor,
+                    onHeightChange: { editorHeight = $0 }
+                )
+                .frame(maxWidth: .infinity)
+                .frame(height: min(max(editorHeight, minEditorHeight), maxEditorHeight))
+                .accessibilityIdentifier("dynamic.comment.composer.editor")
             }
-            RichCommentTextView(
-                draft: $draft, isFocused: $isEditorFocused, inputMode: inputMode, inputViewHeight: 216, emotes: emotes,
-                emotePackages: emotePackages, dynamicTypeSize: dynamicTypeSize,
-                deleteButtonTrailingInset: horizontalPadding + 14, onFocusChange: { isEditorFocused = $0 },
-                onEditorTap: focusEditor, onHeightChange: { editorHeight = $0 }
-            ).frame(maxWidth: .infinity).frame(height: min(max(editorHeight, 44), 132)).accessibilityIdentifier(
-                "dynamic.comment.composer.editor")
+            .padding(.horizontal, 10)
+            .padding(.vertical, 2)
+            .background(
+                Color(uiColor: .tertiarySystemFill).opacity(0.65),
+                in: RoundedRectangle(cornerRadius: 13, style: .continuous)
+            )
             if !draft.images.isEmpty {
                 attachmentStrip
             } else if isLoadingImages {
@@ -1107,7 +1378,12 @@ struct RichCommentComposerView: View {
                     .foregroundStyle(appTintColor)
             }
             toolbarControls
-        }.frame(maxWidth: .infinity, alignment: .leading).background {
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background {
+            Color.clear
+                .contentShape(Rectangle())
+                .onTapGesture { focusEditor() }
             #if DEBUG
                 if ProcessInfo.processInfo.arguments.contains("commentAppearance") {
                     CommentSheetAppearanceProbe(identifier: "comment.appearance.composerStyle").frame(
@@ -1115,9 +1391,20 @@ struct RichCommentComposerView: View {
                     ).allowsHitTesting(false)
                 }
             #endif
-        }.padding(14).frame(maxWidth: .infinity).biliGlassEffect(
-            interactive: true, in: .rect(cornerRadius: 24, style: .continuous)
-        ).padding(.horizontal, horizontalPadding).padding(.vertical, 12).presentationBackground(Color.clear)
+        }
+        .padding(cardInnerPadding)
+        .frame(width: layoutMetrics?.cardWidth)
+        .frame(maxWidth: layoutMetrics == nil ? .infinity : nil)
+        .biliGlassEffect(
+            interactive: true, in: .rect(cornerRadius: cardCornerRadius, style: .continuous)
+        )
+        .contentShape(cardShape)
+        .padding(.leading, layoutMetrics?.leadingMargin ?? horizontalPadding)
+        .padding(.trailing, layoutMetrics?.trailingMargin ?? horizontalPadding)
+        .padding(.vertical, layoutMetrics?.verticalOuterPadding ?? 10)
+
+        cardBody
+            .presentationBackground(Color.clear)
             .presentationDetents([.medium, .large]).presentationDragIndicator(.visible).interactiveDismissDisabled(
                 isSubmitting
             ).task {
@@ -1153,6 +1440,49 @@ struct RichCommentComposerView: View {
             } message: {
                 Text(errorMessage ?? "请稍后重试")
             }
+    }
+    private var composerContextHeader: some View {
+        let trimmedAuthor = target.authorName?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isReply = (trimmedAuthor?.isEmpty == false)
+        return HStack(spacing: 6) {
+            Image(systemName: isReply ? "arrowshape.turn.up.left" : "square.and.pencil")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            Text(target.title)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .layoutPriority(1)
+            if isReply, let previewText = target.previewText, !previewText.isEmpty {
+                Text("·")
+                    .font(.footnote)
+                    .foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
+                Text(previewText)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            Spacer(minLength: 6)
+            Button(action: closeComposer) {
+                Image(systemName: "keyboard.chevron.compact.down")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 28, height: 28)
+                    .background(Color(uiColor: .tertiarySystemFill).opacity(0.75), in: Circle())
+            }
+            .buttonStyle(.plain)
+            .frame(minWidth: 36, minHeight: 28)
+            .contentShape(Rectangle())
+            .disabled(isSubmitting)
+            .accessibilityLabel("收起评论输入框")
+            .accessibilityIdentifier("dynamic.comment.composer.close")
+        }
+        .frame(height: 28)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("dynamic.comment.composer.header")
     }
     private var attachmentStrip: some View {
         ScrollView(.horizontal, showsIndicators: false) {

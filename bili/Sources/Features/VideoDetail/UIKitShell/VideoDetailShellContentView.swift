@@ -1354,6 +1354,8 @@ struct VideoDetailSplitUtilitySheetPayload: Identifiable {
     @Published var commentDialogSheet: VideoDetailSplitCommentDialogPayload?
     @Published var utilitySheet: VideoDetailSplitUtilitySheetPayload?
     @Published var inlineComposer: VideoDetailSplitInlineComposerPayload?
+    @Published private(set) var hasActiveModalCommentComposer = false
+    private var activeModalComposerOwnerIDs: Set<ObjectIdentifier> = []
     @Published private(set) var videoSheetContext: AppVideoSheetContext = .defaultCompact
     weak var splitCommentsAnchorView: UIView?
     private(set) var stackedBelowPlayerSheetMaxHeight: CGFloat?
@@ -1363,6 +1365,7 @@ struct VideoDetailSplitUtilitySheetPayload: Identifiable {
     private var isSplitColumnModeUpdateScheduled = false
     var hasActiveOverlay: Bool {
         selectionSheet != nil || commentDialogSheet != nil || utilitySheet != nil || inlineComposer != nil
+            || hasActiveModalCommentComposer
     }
     func updateStackedBelowPlayerSheetMaxHeight(_ height: CGFloat?) { stackedBelowPlayerSheetMaxHeight = height }
     func updateVideoSheetContext(_ context: AppVideoSheetContext) {
@@ -1423,9 +1426,24 @@ struct VideoDetailSplitUtilitySheetPayload: Identifiable {
         guard inlineComposer?.ownerID == ownerID else { return }
         inlineComposer = nil
     }
+    func setModalCommentComposerActive(_ active: Bool, ownerID: ObjectIdentifier) {
+        if active {
+            activeModalComposerOwnerIDs.insert(ownerID)
+        } else {
+            activeModalComposerOwnerIDs.remove(ownerID)
+        }
+        let next = !activeModalComposerOwnerIDs.isEmpty
+        if hasActiveModalCommentComposer != next {
+            hasActiveModalCommentComposer = next
+        }
+    }
     func dismissAll() {
         selectionSheet = nil
         commentDialogSheet = nil
+        if !activeModalComposerOwnerIDs.isEmpty {
+            activeModalComposerOwnerIDs.removeAll()
+            hasActiveModalCommentComposer = false
+        }
         if let utility = utilitySheet {
             utilitySheet = nil
             utility.onDismiss()
@@ -1456,7 +1474,10 @@ extension EnvironmentValues {
     var onOverlayVisibilityChange: ((Bool) -> Void)?
     var hasVisibleOverlay: Bool { inlineComposerHost != nil }
     private var shouldHideUnderlyingBottomToolbar: Bool {
-        inlineComposerHost != nil || currentCommentThreadPresentation != nil || overlay.commentDialogSheet != nil
+        inlineComposerHost != nil
+            || overlay.hasActiveModalCommentComposer
+            || currentCommentThreadPresentation != nil
+            || overlay.commentDialogSheet != nil
     }
     private func notifyOverlayVisibilityIfNeeded() {
         viewIfLoaded?.isUserInteractionEnabled = (inlineComposerHost != nil)
@@ -1511,6 +1532,9 @@ extension EnvironmentValues {
         overlay.$inlineComposer.receive(on: RunLoop.main).sink { [weak self] in self?.syncInlineComposer($0) }.store(
             in: &cancellables)
         overlay.$commentDialogSheet.receive(on: RunLoop.main).sink { [weak self] _ in
+            self?.notifyOverlayVisibilityIfNeeded()
+        }.store(in: &cancellables)
+        overlay.$hasActiveModalCommentComposer.receive(on: RunLoop.main).sink { [weak self] _ in
             self?.notifyOverlayVisibilityIfNeeded()
         }.store(in: &cancellables)
     }

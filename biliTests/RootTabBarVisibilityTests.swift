@@ -1048,6 +1048,262 @@ import XCTest
             }
         }
     }
+
+    func testRichCommentComposerLayoutPolicyAdaptsAcrossPhoneDuoOuterDuoInnerAndIPad() {
+        // 1. 普通 iPhone 竖屏 (393x852 & 440x956)
+        let phoneStandard = RichCommentComposerLayoutPolicy.resolve(
+            containerSize: CGSize(width: 393, height: 852),
+            safeAreaInsets: EdgeInsets(top: 59, leading: 0, bottom: 34, trailing: 0),
+            isDuoDisplay: false
+        )
+        XCTAssertEqual(phoneStandard.cardWidth, 369, accuracy: 0.5)
+        XCTAssertEqual(phoneStandard.leadingMargin, 12, accuracy: 0.5)
+        XCTAssertEqual(phoneStandard.trailingMargin, 12, accuracy: 0.5)
+        XCTAssertEqual(phoneStandard.restingEditorMinHeight, 72, accuracy: 0.5)
+        XCTAssertEqual(phoneStandard.deleteButtonTrailingInset, 26, accuracy: 0.5)
+
+        let phoneProMax = RichCommentComposerLayoutPolicy.resolve(
+            containerSize: CGSize(width: 440, height: 956),
+            safeAreaInsets: EdgeInsets(top: 62, leading: 0, bottom: 34, trailing: 0),
+            isDuoDisplay: false
+        )
+        XCTAssertEqual(phoneProMax.cardWidth, 416, accuracy: 0.5)
+        XCTAssertEqual(phoneProMax.leadingMargin, 12, accuracy: 0.5)
+        XCTAssertEqual(phoneProMax.trailingMargin, 12, accuracy: 0.5)
+
+        // 2. Duo 折叠外屏 (~486x852，即使存在 76pt 右侧竖栏安全区也必须对称铺满，不被挤压偏左)
+        let duoOuter = RichCommentComposerLayoutPolicy.resolve(
+            containerSize: CGSize(width: 486, height: 852),
+            safeAreaInsets: EdgeInsets(top: 48, leading: 0, bottom: 24, trailing: 76),
+            isDuoDisplay: true
+        )
+        XCTAssertEqual(duoOuter.cardWidth, 458, accuracy: 0.5)
+        XCTAssertEqual(duoOuter.leadingMargin, 14, accuracy: 0.5)
+        XCTAssertEqual(duoOuter.trailingMargin, 14, accuracy: 0.5)
+        XCTAssertEqual(duoOuter.restingEditorMinHeight, 72, accuracy: 0.5)
+
+        // 3. Duo 展开内屏横屏 (951x669)
+        let duoInner = RichCommentComposerLayoutPolicy.resolve(
+            containerSize: CGSize(width: 951, height: 669),
+            safeAreaInsets: EdgeInsets(top: 36, leading: 0, bottom: 20, trailing: 76),
+            isDuoDisplay: true
+        )
+        XCTAssertEqual(duoInner.cardWidth, 560, accuracy: 0.5)
+        XCTAssertEqual(duoInner.leadingMargin, 195, accuracy: 0.5)
+        XCTAssertEqual(duoInner.trailingMargin, 196, accuracy: 0.5)
+        XCTAssertEqual(duoInner.restingEditorMinHeight, 72, accuracy: 0.5)
+
+        // 4. iPad 竖屏 (834x1194) 与横屏 (1194x834)
+        let ipadPortrait = RichCommentComposerLayoutPolicy.resolve(
+            containerSize: CGSize(width: 834, height: 1194),
+            isDuoDisplay: false
+        )
+        XCTAssertEqual(ipadPortrait.cardWidth, 560, accuracy: 0.5)
+        XCTAssertEqual(ipadPortrait.leadingMargin, 137, accuracy: 0.5)
+
+        let ipadLandscape = RichCommentComposerLayoutPolicy.resolve(
+            containerSize: CGSize(width: 1194, height: 834),
+            isDuoDisplay: false
+        )
+        XCTAssertEqual(ipadLandscape.cardWidth, 600, accuracy: 0.5)
+        XCTAssertEqual(ipadLandscape.leadingMargin, 297, accuracy: 0.5)
+
+        // 5. 普通 iPhone 紧凑横屏 (852x393，保留灵动岛硬件水平安全区并收缩编辑框初始高度)
+        let phoneLandscape = RichCommentComposerLayoutPolicy.resolve(
+            containerSize: CGSize(width: 852, height: 393),
+            safeAreaInsets: EdgeInsets(top: 0, leading: 59, bottom: 21, trailing: 59),
+            isDuoDisplay: false
+        )
+        XCTAssertEqual(phoneLandscape.cardWidth, 560, accuracy: 0.5)
+        XCTAssertEqual(phoneLandscape.restingEditorMinHeight, 54, accuracy: 0.5)
+        XCTAssertGreaterThanOrEqual(phoneLandscape.leadingMargin, 59)
+    }
+
+    func testRichCommentComposerFiltersAutoFillMenuAndUnifiesSizeAcrossAllCommentAndReplyEntries() async throws {
+        // 1. 验证 AutoFill 气泡菜单项被过滤，同时正常粘贴等操作保留
+        var sampleDraft = RichCommentDraft()
+        let coordinator = RichCommentTextView.Coordinator(
+            draft: Binding(get: { sampleDraft }, set: { sampleDraft = $0 }),
+            onFocusChange: { _ in },
+            onHeightChange: { _ in }
+        )
+        let dummyTextView = RichCommentUIKitTextView()
+        let autoFillMenu = UIMenu(title: "AutoFill", identifier: .autoFill, children: [
+            UIAction(title: "Contacts") { _ in }
+        ])
+        let onlyAutoFillResult = coordinator.textView(
+            dummyTextView,
+            editMenuForTextIn: NSRange(location: 0, length: 0),
+            suggestedActions: [autoFillMenu]
+        )
+        XCTAssertNil(onlyAutoFillResult, "仅含 AutoFill 项时应直接抑制气泡弹出，避免遮挡评论输入顶栏")
+
+        let pasteAction = UIAction(title: "粘贴") { _ in }
+        let mixedResult = coordinator.textView(
+            dummyTextView,
+            editMenuForTextIn: NSRange(location: 0, length: 0),
+            suggestedActions: [pasteAction, autoFillMenu]
+        )
+        XCTAssertEqual(mixedResult?.children.count, 1, "保留粘贴等常规编辑操作并剔除 AutoFill 菜单")
+
+        // 2. 验证 ① 点发评论、② 主页点评论回复、③ 查看回复 Sheet 内点回复 三处入口弹出的输入舱宽高完全一致且不再缩成 227pt 小块
+        let deps = AppDependencies()
+        let sampleComment = try JSONDecoder().decode(
+            Comment.self,
+            from: Data(
+                #"{"rpid":8801,"oid":1,"type":1,"mid":99,"root":0,"parent":0,"count":2,"rcount":2,"ctime":1700000000,"like":12,"member":{"mid":"99","uname":"Von曼施坦因","avatar":""},"content":{"message":"本人就是西澳大学毕业的\n这只短尾矮袋鼠太可爱了"}}"#
+                    .utf8
+            )
+        )
+        let replyTarget = DynamicCommentComposerTarget.reply(root: sampleComment, parent: sampleComment)
+        XCTAssertEqual(replyTarget.previewText, "本人就是西澳大学毕业的 这只短尾矮袋鼠太可爱了")
+
+        struct SheetItem: Identifiable { let id = "replies-sheet" }
+        final class Driver: ObservableObject {
+            @Published var mainComposerTarget: DynamicCommentComposerTarget?
+            @Published var repliesSheetItem: SheetItem?
+            @Published var sheetComposerTarget: DynamicCommentComposerTarget?
+            let drafts = RichCommentDraftStore()
+            let splitOverlay = VideoDetailSplitColumnOverlayController()
+        }
+        struct Host: View {
+            @ObservedObject var driver: Driver
+            let splitContext: AppVideoSheetContext
+            let deps: AppDependencies
+            var body: some View {
+                Color.clear
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background {
+                        RichCommentComposerPresenter(
+                            target: $driver.mainComposerTarget,
+                            draft: { driver.drafts.binding(for: $0) },
+                            api: deps.api,
+                            horizontalPadding: 16,
+                            extras: RichCommentComposerExtras(
+                                currentPlaybackSeconds: { 18 },
+                                captureVideoFrameJPEGData: { Data([0xFF]) }
+                            ),
+                            submit: { _, _, _ in }
+                        )
+                        .environment(\.videoDetailSplitColumnOverlay, driver.splitOverlay)
+                        .allowsHitTesting(false)
+                    }
+                    .appFullWidthVideoSheet(
+                        item: $driver.repliesSheetItem,
+                        context: splitContext,
+                        kind: .mediumOrLarge,
+                        anchorsToSplitCommentsColumn: true
+                    ) { _ in
+                        Color.clear
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .background {
+                                RichCommentComposerPresenter(
+                                    target: $driver.sheetComposerTarget,
+                                    draft: { driver.drafts.binding(for: $0) },
+                                    api: deps.api,
+                                    horizontalPadding: 28,
+                                    extras: RichCommentComposerExtras(currentPlaybackSeconds: { 18 }),
+                                    submit: { _, _, _ in }
+                                )
+                                .allowsHitTesting(false)
+                            }
+                    }
+            }
+        }
+        func findTextViews(in view: UIView) -> [RichCommentUIKitTextView] {
+            var found: [RichCommentUIKitTextView] = []
+            if let tv = view as? RichCommentUIKitTextView { found.append(tv) }
+            for sub in view.subviews { found.append(contentsOf: findTextViews(in: sub)) }
+            return found
+        }
+        func topPresentedController(from root: UIViewController?) -> UIViewController? {
+            var current = root
+            while let next = current?.presentedViewController { current = next }
+            return current === root ? nil : current
+        }
+
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let bounds = scene.effectiveGeometry.coordinateSpace.bounds.size
+        let splitWidths = AdaptiveLayoutPolicy.videoDetailSplitColumnWidths(totalWidth: max(bounds.width, 951))
+        let splitContext = AppVideoSheetContext(
+            adaptiveMode: .twoColumnSplit,
+            horizontalSizeClassIsRegular: true,
+            usesDuoFoldedHorizontalBounds: false,
+            usesFullscreenLayout: false,
+            containerWidth: max(bounds.width, 951),
+            containerHeight: max(bounds.height, 669),
+            playerBottomY: 353,
+            playerCenterX: splitWidths.playerColumnWidth / 2,
+            videoAspectRatio: 16.0 / 9.0,
+            splitCommentsWidth: splitWidths.contentColumnWidth,
+            splitPlayerColumnWidth: splitWidths.playerColumnWidth
+        )
+        let driver = Driver()
+        driver.splitOverlay.setSplitColumnMode(true)
+        let window = try makeHostedWindow(rootView: Host(driver: driver, splitContext: splitContext, deps: deps))
+        defer { tearDownWindow(window) }
+        try await Task.sleep(for: .milliseconds(200))
+
+        // 入口 ①：主页点击发评论 (.dynamic)
+        driver.mainComposerTarget = .dynamic
+        await waitUntil(timeout: 2.0) { topPresentedController(from: window.rootViewController) != nil }
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertTrue(driver.splitOverlay.hasActiveModalCommentComposer, "唤起评论输入舱时应通知分栏容器隐藏底层工具栏")
+        let presentedNew = try XCTUnwrap(topPresentedController(from: window.rootViewController))
+        presentedNew.view.layoutIfNeeded()
+        let newEditor = try XCTUnwrap(findTextViews(in: presentedNew.view).first)
+        let newEditorFrame = newEditor.convert(newEditor.bounds, to: window)
+
+        // 入口 ②：主页直接点击某条评论进行回复 (replyTarget)
+        driver.mainComposerTarget = replyTarget
+        try await Task.sleep(for: .milliseconds(300))
+        presentedNew.view.layoutIfNeeded()
+        let mainReplyEditor = try XCTUnwrap(findTextViews(in: presentedNew.view).first)
+        let mainReplyEditorFrame = mainReplyEditor.convert(mainReplyEditor.bounds, to: window)
+
+        XCTAssertEqual(
+            newEditorFrame.width, mainReplyEditorFrame.width, accuracy: 1.0,
+            "主页发评论 (\(newEditorFrame.width)) 与主页点评论回复 (\(mainReplyEditorFrame.width)) 宽度必须一致"
+        )
+        XCTAssertEqual(
+            newEditorFrame.height, mainReplyEditorFrame.height, accuracy: 1.0,
+            "主页发评论 (\(newEditorFrame.height)) 与主页点评论回复 (\(mainReplyEditorFrame.height)) 初始高度必须一致"
+        )
+        XCTAssertGreaterThanOrEqual(newEditorFrame.height, 70, "评论编辑框初始高度应达到 3 行 (~72pt)，不再是 44pt 单行")
+        if window.bounds.width >= 700 {
+            XCTAssertGreaterThanOrEqual(
+                newEditorFrame.width, 480,
+                "Duo/iPad 横屏下评论编辑区宽度 (\(newEditorFrame.width)) 应扩展至可读宽度，不再被压成 ~199pt 小盒"
+            )
+        }
+
+        driver.mainComposerTarget = nil
+        await waitUntil(timeout: 2.0) { topPresentedController(from: window.rootViewController) == nil }
+        XCTAssertFalse(driver.splitOverlay.hasActiveModalCommentComposer)
+
+        // 入口 ③：打开右侧 311pt「查看回复」Sheet 后在弹窗内部点击回复
+        driver.repliesSheetItem = SheetItem()
+        await waitUntil(timeout: 2.0) { window.rootViewController?.presentedViewController != nil }
+        try await Task.sleep(for: .milliseconds(350))
+        let repliesSheetVC = try XCTUnwrap(window.rootViewController?.presentedViewController)
+
+        driver.sheetComposerTarget = replyTarget
+        await waitUntil(timeout: 2.0) { repliesSheetVC.presentedViewController != nil }
+        try await Task.sleep(for: .milliseconds(300))
+        let sheetComposerVC = try XCTUnwrap(repliesSheetVC.presentedViewController)
+        sheetComposerVC.view.layoutIfNeeded()
+        let sheetReplyEditor = try XCTUnwrap(findTextViews(in: sheetComposerVC.view).first)
+        let sheetReplyEditorFrame = sheetReplyEditor.convert(sheetReplyEditor.bounds, to: window)
+
+        XCTAssertEqual(
+            sheetReplyEditorFrame.width, mainReplyEditorFrame.width, accuracy: 1.0,
+            "查看回复弹窗内点回复 (\(sheetReplyEditorFrame.width)) 与主页点评论回复 (\(mainReplyEditorFrame.width)) 宽度必须 100% 一致"
+        )
+        XCTAssertEqual(
+            sheetReplyEditorFrame.height, mainReplyEditorFrame.height, accuracy: 1.0,
+            "查看回复弹窗内点回复 (\(sheetReplyEditorFrame.height)) 与主页点评论回复 (\(mainReplyEditorFrame.height)) 高度必须 100% 一致"
+        )
+    }
     private func waitUntil(timeout: TimeInterval, condition: @escaping () -> Bool) async {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {

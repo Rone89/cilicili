@@ -7900,3 +7900,26 @@
   - **包体核验**：Bundle ID `com.rayc.cilicili`，版本 `2.0.3`，Build `550`，`signed: false`，`zipinfo` 核验包内无 `_CodeSignature` 与 `embedded.mobileprovision`，SHA-256 为 `a3d12ef49d048d0fad77388b97cebfb44ee13780fe967fc106a30fc6c0915cc2`（本地打包产物，非远端 CI 产物）。
 - **待真机 / 平板侧载实测确认**：
   - 待用户通过自签工具侧载 `2.0.3 (550)` 到 iPad / iPhone 真机，实测横屏三区双栏播放页、右侧局部液态玻璃评论弹窗与左栏视频下方自适应双档分P弹窗体验。
+
+
+### 本轮更新（2026-12-07：全形态统一优化评论与回复输入弹窗尺寸及 Apple HIG 交互细节，Build 552）
+- **分支与工作树**：独立 worktree `/Users/rayc/Desktop/ccswift/build/worktrees/2.0.3`，分支 `2.0.3`（基于 `1e2c7b4e`），主仓 `/Users/rayc/Desktop/ccswift` 保持 `main` 干净未改动；版本同步为 `MARKETING_VERSION = 2.0.3`、`CURRENT_PROJECT_VERSION = 552`（全部 6 处目标配置一致）。
+- **根因定位（Duo 输入框仅 `227pt` 过小 & 发评论与评论回复尺寸分裂）**：
+  1. 原先在视频主页双栏下将评论输入内嵌在右侧 `323pt` 栏容器内，且未抵消 Duo 右侧 `76pt` 竖栏系统安全区，扣除左右外边距后仅剩 `227pt` 小方块；而在「查看回复 / 查看对话」Sheet 内点击回复时因 `splitColumnOverlay` 置空回退为 `.overFullScreen` 全屏宽（约 `827pt`），造成近 4 倍宽度跳变。
+  2. 写主评论无顶栏、回复评论多出顶栏（高度跳变约 `28pt`），初始编辑框仅单行 `44pt` 且无占位提示，空焦点时还会触发系统 `AutoFill` 菜单气泡遮挡顶部标题；同时 Duo 折叠外屏也受 `76pt` 右侧安全区偏左挤压，普通 iPhone 竖屏左右 `20pt×2` 外边距过宽导致输入空间偏窄。
+- **已实现改动**：
+  1. **全形态统一键盘上方可读宽度液态玻璃输入舱**（`bili/Sources/Features/Dynamic/RichCommentComposer.swift`、`bili/Sources/Features/Dynamic/ScopedCommentDraftCache.swift`、`bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellContentView.swift`）：
+     - 新增 `RichCommentComposerLayoutPolicy`、`ComposerOverlayHostingController` 与 `ComposerAdaptiveOverlayRoot`：统一所有入口（① 发主评论、② 主页点主评论回复、③ 查看回复/对话 Sheet 内点回复、④ 动态与专栏评论）走同一套 `.overFullScreen` 键盘正上方居中容器，并通过 `VideoDetailSplitColumnOverlayController.setModalCommentComposerActive(_:ownerID:)` 继续在输入期间自动隐藏底层 Duo 右侧竖栏与分栏底栏。
+     - **全屏幕形态自适应尺寸**：普通 iPhone 竖屏收紧至对称 `12pt` 边距（宽 `369–416pt`）；Duo 折叠外屏抵消 `76pt` 软件竖栏安全区后对称居中铺满（`14pt` 边距，宽 `458pt`）；Duo 展开横屏与 iPad 竖屏居中锁定 `560pt` 黄金可读行宽（6 项工具全平铺免横滑）；iPad 横屏居中锁定 `600pt`；普通 iPhone 紧凑横屏（高 `< 450pt`）自动避让灵动岛硬件水平安全区并收敛初始编辑高度至 `54pt`；同步对齐表情面板右上角删除按钮 `deleteButtonTrailingInset`。
+  2. **固定上下文顶栏、3 行起步编辑区、引用摘要与 `AutoFill` 遮挡抑制**（`bili/Sources/Features/Dynamic/RichCommentComposer.swift`）：
+     - 固定 `28pt` 统一上下文顶栏（主评论显示 `发表评论`，回复显示 `回复 @用户名` 并内联展示单行原评论引用摘要 `target.previewText`，右侧提供一键收起键盘按钮 `dynamic.comment.composer.close`），彻底消除写评论与回复的高度差。
+     - 编辑区升级为 `72pt`（约 3 行）起步、最高自动增高至 `144pt` 的标准语义凹陷编辑槽（遵循 Apple HIG *Liquid Glass* 层级约束不叠玻璃），补齐支持中文拼音 `markedTextRange` 首键即隐的动态占位文案（`发一条友善的评论…` / `回复 @用户名…`）。
+     - 实现 `UITextViewDelegate.textView(_:editMenuForTextIn:suggestedActions:)` 剔除 `UIMenu.Identifier.autoFill`（仅含 AutoFill 时返回 `nil` 直接不弹出气泡，剪贴板有内容时完整保留 `粘贴` 等正常操作），并优化 `touchesEnded` 避免已聚焦状态下重复抢焦点闪出菜单。
+  3. **新增全形态与跨入口一致性回归单测**（`biliTests/RootTabBarVisibilityTests.swift`）：
+     - 新增 `testRichCommentComposerLayoutPolicyAdaptsAcrossPhoneDuoOuterDuoInnerAndIPad` 校验普通 iPhone 竖屏、Pro Max 竖屏、Duo 折叠外屏、Duo 展开内屏、iPad 竖横屏与 iPhone 紧凑横屏的自适应宽度、对称边距与表情删除键对齐。
+     - 新增 `testRichCommentComposerFiltersAutoFillMenuAndUnifiesSizeAcrossAllCommentAndReplyEntries` 校验 `AutoFill` 菜单过滤保留粘贴、原评论换行摘要归一化，以及真实窗口下「发主评论 / 主页点评论回复 / 查看回复 Sheet 内点回复」三处入口弹出的编辑区宽高 100% 一致（误差 `<= 1pt`）。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `2.0.3 (552)`，`iPhone Duo` / iOS `27.1` / `04780036-FD65-4893-BEC1-1401DD821C06`）：
+  - `RootTabBarVisibilityTests` **17/17**、`RichCommentDraftTests` **18/18**、`ScopedCommentDraftCacheTests` **4/4**（共 **39/39**）全部通过（`** TEST SUCCEEDED **`，0 失败）。
+  - Build `2.0.3 (552)` 已覆盖安装并拉起到 `iPhone Duo` 模拟器（Bundle ID `cc.bili`，PID `97189`，容器 `Info.plist` 核验为 `2.0.3 / 552`）。
+- **待多形态交互实测与后续打包提示**：
+  - 可直接在 `iPhone Duo` 模拟器（展开横屏与折叠外屏）对比点击底部/侧栏「发评论」、直接点评论回复以及进「查看回复」弹窗再点回复的统一 `560pt` / 外屏全宽 3 行输入舱体验；此前打包的未签名 IPA（`Build 550`）尚未包含本轮 `Build 552` 评论输入舱改动，确认交互满意后可按需重打最新未签名 IPA。

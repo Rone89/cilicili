@@ -261,6 +261,7 @@ struct ScopedRichCommentComposerView: View {
     let contentTarget: CommentLikeTarget?
     let api: BiliAPIClient
     let horizontalPadding: CGFloat
+    var layoutMetrics: RichCommentComposerLayoutMetrics? = nil
     var extras: RichCommentComposerExtras?
     let submit: (DynamicCommentComposerTarget, String, [DynamicCommentImage]?) async throws -> Void
     var submitWithMetadata:
@@ -287,7 +288,10 @@ struct ScopedRichCommentComposerView: View {
                             if key != nil, !isCurrent(snapshot) { throw CancellationError() }
                             try await handler(target, message, pictures, metadata)
                         }
-                    }, horizontalPadding: horizontalPadding, onDismiss: onDismiss
+                    },
+                    horizontalPadding: horizontalPadding,
+                    layoutMetrics: layoutMetrics,
+                    onDismiss: onDismiss
                 ).id(ScopedCommentDraftPresentationID(key: key, credentialVersion: snapshot.playbackCredentialVersion))
             }
         }.task { await cache.load() }.onDisappear { Task { await cache.flush() } }.onChange(of: scenePhase) {
