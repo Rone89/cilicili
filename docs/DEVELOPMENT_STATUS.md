@@ -7724,3 +7724,13 @@
     - `RootTabBarVisibilityTests` **10/10** 通过
 - **待真机实测确认**：
   - 尚未构建并安装 Build `526` 到物理真机 `RCe2027`；注：当前真机本地版本 `2.0.3` 高于 GitHub 当前最新正式 Release `v2.0.2`，安装后在「我的 → 关于 → 检查更新」会正常提示「已是最新」，后续在 GitHub 发布 `v2.0.4`（或更高版本）时即可直接触发冷启动更新弹窗与「下载 IPA」跳转。
+
+
+### 本轮更新（2026-12-07：编译并安装 2.0.3 / Build 527 到真机 RCe2027）
+- **分支与工作树**：独立 worktree `/Users/rayc/Desktop/ccswift/build/worktrees/2.0.3`，分支 `2.0.3`（基于 `dd645e34`）；本轮按构建号规范递增 6 处 `CURRENT_PROJECT_VERSION` 至 `527`（`MARKETING_VERSION = 2.0.3` 保持同步），无额外源码改动，未改动仓库签名配置；主仓 `/Users/rayc/Desktop/ccswift` 保持 `main` 干净。
+- **已验证安装结果**：
+  - 通过 `DEVICE_UDID=00008160-001C311028434036 make device-install` 执行本地 `Release` 构建并签名校验通过，产物二进制 SHA-256：`74dc0d582c413fea21d20d11b5737db0bfb14e8ba6893fed44bf986e948fb7b1`，Bundle ID：`app.bamboo2779.brussels691`。
+  - 已原位覆盖安装到物理真机 `RCe2027`（iPhone 18 Pro Max，`00008160-001C311028434036`），`xcrun devicectl device info apps` 复核已安装版本为 `cilicili 2.0.3 (527)`。
+  - 安装末步自动拉起因设备处于锁屏态返回 `FBSOpenApplicationErrorDomain error 7 (Locked)`，应用本身已安装就绪，解锁后可直接打开使用。
+- **待真机实测确认**：
+  - 解锁 `RCe2027` 打开 `cilicili 2.0.3 (527)`，实测「我的 → 关于」里的手动「检查更新」、「启动时自动检查更新」开关与排版效果（因本地 `2.0.3` 高于 GitHub 当前 `v2.0.2`，检查后将显示「已是最新」，后续发布 `v2.0.4+` 即会触发弹窗与「下载 IPA」直链）。
