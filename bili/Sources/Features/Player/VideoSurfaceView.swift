@@ -771,7 +771,7 @@ extension UIView {
     private enum PanMode {
         case undecided, ignored
         case seeking(duration: TimeInterval)
-        case adjusting(target: PlayerSurfaceVerticalAdjustmentTarget, initialValue: Float)
+        case adjusting(target: PlayerSurfaceVerticalAdjustmentTarget, initialValue: Float, didApplyValue: Bool)
     }
     var onCustomGestureSuppressionChanged: ((_ isSuppressed: Bool, _ hidesNativeTransportControls: Bool) -> Void)?
     private weak var playerViewController: AVPlayerViewController?
@@ -793,6 +793,7 @@ extension UIView {
     private lazy var longPressGesture = UILongPressGestureRecognizer(
         target: self, action: #selector(handleLongPress(_:)))
     private var panMode = PanMode.undecided
+    private var panTouchBeganLocation: CGPoint?
     private var panStartLocation: CGPoint?
     private var lastHorizontalTranslationX: CGFloat = 0
     private var currentSeekProgress: Double?
@@ -938,7 +939,7 @@ extension UIView {
             cancelActiveInteraction()
             return }
         switch gesture.state {
-        case .began: panStartLocation = gesture.location(in: view)
+        case .began: panStartLocation = panTouchBeganLocation ?? gesture.location(in: view)
             lastHorizontalTranslationX = 0
             currentSeekProgress = nil
             panMode = isSpeedBoostGestureActive ? .ignored : .undecided
@@ -948,12 +949,12 @@ extension UIView {
             if case .undecided = panMode {
                 beginPanInteractionIfNeeded(
                     translation: translation, startLocation: panStartLocation ?? gesture.location(in: view),
-                    size: view.bounds.size, viewModel: viewModel)
+                    view: view, viewModel: viewModel)
             }
             updatePanInteraction(
                 translation: translation, velocity: velocity, size: view.bounds.size, viewModel: viewModel)
-        case .ended: finishPanInteraction(commitsSeek: !isSpeedBoostGestureActive)
-        case .cancelled, .failed: finishPanInteraction(commitsSeek: false)
+        case .ended: finishPanInteraction(commitsSeek: !isSpeedBoostGestureActive, rollsBackVerticalAdjustment: false)
+        case .cancelled, .failed: finishPanInteraction(commitsSeek: false, rollsBackVerticalAdjustment: true)
         default: break
         }
     }
@@ -1003,7 +1004,8 @@ extension UIView {
         if !isPanInteractionActive { endCustomGestureControlsSuppressionIfNeeded() }
     }
     private func beginPanInteractionIfNeeded(
-        translation: CGPoint, startLocation: CGPoint, size: CGSize, viewModel: PlayerStateViewModel) {
+        translation: CGPoint, startLocation: CGPoint, view: UIView, viewModel: PlayerStateViewModel) {
+        let size = view.bounds.size
         guard let axis = PlayerSurfaceGestureAxisPolicy.axis(
                 translation: CGSize(width: translation.x, height: translation.y), activationDistance: 8,
                 dominanceRatio: 3) else { return }
@@ -1020,8 +1022,19 @@ extension UIView {
             beginCustomGestureControlsSuppressionIfNeeded()
             viewModel.playbackClock.updateSeekPreview(progress: startProgress, force: true)
             viewModel.beginUserScrubInteraction(source: .surfaceGesture)
-        case .vertical: guard
-                let target = PlayerSurfaceVerticalAdjustmentPolicy.target(
+        case .vertical:
+            let edgeContext = verticalEdgeContext(for: view)
+            guard PlayerSurfaceVerticalAdjustmentPolicy.allowsVerticalGestureStart(
+                at: startLocation,
+                in: view.bounds,
+                safeAreaInsets: edgeContext.safeAreaInsets,
+                isFullscreenActive: edgeContext.isFullscreen,
+                protectsBottomEdge: edgeContext.protectsBottomEdge
+            ) else {
+                panMode = .ignored
+                return
+            }
+            guard let target = PlayerSurfaceVerticalAdjustmentPolicy.target(
                     startLocationX: startLocation.x, width: size.width) else {
                 panMode = .ignored
                 return }
@@ -1029,7 +1042,7 @@ extension UIView {
             guard let initialValue = systemValue(for: target) else {
                 panMode = .ignored
                 return }
-            panMode = .adjusting(target: target, initialValue: initialValue)
+            panMode = .adjusting(target: target, initialValue: initialValue, didApplyValue: false)
             beginCustomGestureControlsSuppressionIfNeeded()
         }
     }
@@ -1046,22 +1059,28 @@ extension UIView {
             currentSeekProgress = progress
             viewModel.playbackClock.updateSeekPreview(progress: progress)
             hudModel.presentation = .seek(progress: progress, duration: duration)
-        case .adjusting(let target, let initialValue):
+        case .adjusting(let target, let initialValue, _):
             let value = PlayerSurfaceVerticalAdjustmentPolicy.adjustedValue(
                 initialValue: initialValue, verticalTranslation: translation.y, height: size.height)
+            panMode = .adjusting(target: target, initialValue: initialValue, didApplyValue: true)
             applySystemValue(value, for: target)
             hudModel.presentation = .adjustment(target: target, value: value)
         case .undecided, .ignored: break
         }
     }
-    private func finishPanInteraction(commitsSeek: Bool) {
+    private func finishPanInteraction(commitsSeek: Bool, rollsBackVerticalAdjustment: Bool = false) {
         if case .seeking = panMode {
             if commitsSeek, let currentSeekProgress {
                 viewModel?.seekAfterSliderCommit(to: currentSeekProgress)
             } else { viewModel?.cancelUserScrubInteraction() }
             viewModel?.playbackClock.clearSeekPreview()
+        } else if case .adjusting(let target, let initialValue, let didApplyValue) = panMode,
+            rollsBackVerticalAdjustment, didApplyValue
+        {
+            applySystemValue(initialValue, for: target)
         }
         panMode = .undecided
+        panTouchBeganLocation = nil
         panStartLocation = nil
         lastHorizontalTranslationX = 0
         currentSeekProgress = nil
@@ -1071,7 +1090,10 @@ extension UIView {
         }
     }
     private func cancelActiveInteraction(speedBoostReason: PlayerSpeedBoostEndReason = .systemInterrupted) {
-        finishPanInteraction(commitsSeek: false)
+        finishPanInteraction(
+            commitsSeek: false,
+            rollsBackVerticalAdjustment: speedBoostReason == .background || speedBoostReason == .systemInterrupted
+        )
         endSpeedBoostIfActive(reason: speedBoostReason)
         endCustomGestureControlsSuppressionIfNeeded()
     }
@@ -1134,6 +1156,26 @@ extension UIView {
         }
         return true
     }
+    private func verticalEdgeContext(for view: UIView)
+        -> (safeAreaInsets: UIEdgeInsets, isFullscreen: Bool, protectsBottomEdge: Bool)
+    {
+        let window = view.window ?? playerViewController?.view.window
+        let windowSafe = window?.safeAreaInsets ?? .zero
+        let effectiveSafe = UIEdgeInsets(
+            top: max(view.safeAreaInsets.top, windowSafe.top),
+            left: max(view.safeAreaInsets.left, windowSafe.left),
+            bottom: max(view.safeAreaInsets.bottom, windowSafe.bottom),
+            right: max(view.safeAreaInsets.right, windowSafe.right)
+        )
+        let isFullscreen = viewModel?.isNativeFullScreenPresented == true
+            || (window.map { view.bounds.height >= $0.bounds.height - 2 } ?? false)
+        let protectsBottomEdge: Bool = {
+            guard let window, window.bounds.height > 0 else { return false }
+            let frameInWindow = view.convert(view.bounds, to: window)
+            return window.bounds.maxY - frameInWindow.maxY <= 24
+        }()
+        return (effectiveSafe, isFullscreen, protectsBottomEdge)
+    }
     private func shouldBeginSurfaceGesture(
         at location: CGPoint, in bounds: CGRect, safeAreaInsets: UIEdgeInsets, showsPlaybackControls: Bool) -> Bool {
         guard location.x > max(safeAreaInsets.left, 24), location.x < bounds.width - max(safeAreaInsets.right, 24)
@@ -1191,9 +1233,29 @@ extension NativePlayerSurfaceGestureController: UIGestureRecognizerDelegate {
         let location = gestureRecognizer.location(in: view)
         let nativeControlsVisible = Self.areNativeControlsCurrentlyVisible(in: playerViewController)
         if gestureRecognizer === panGesture {
-            return !isSpeedBoostGestureActive && shouldBeginSurfaceGesture(
-                    at: location, in: view.bounds, safeAreaInsets: view.safeAreaInsets,
-                    showsPlaybackControls: nativeControlsVisible)
+            let startLocation = panTouchBeganLocation ?? location
+            guard !isSpeedBoostGestureActive, shouldBeginSurfaceGesture(
+                at: startLocation, in: view.bounds, safeAreaInsets: view.safeAreaInsets,
+                showsPlaybackControls: nativeControlsVisible)
+            else {
+                panTouchBeganLocation = nil
+                return false
+            }
+            let velocity = panGesture.velocity(in: view)
+            let edgeContext = verticalEdgeContext(for: view)
+            if abs(velocity.y) > abs(velocity.x),
+               !PlayerSurfaceVerticalAdjustmentPolicy.allowsVerticalGestureStart(
+                   at: startLocation,
+                   in: view.bounds,
+                   safeAreaInsets: edgeContext.safeAreaInsets,
+                   isFullscreenActive: edgeContext.isFullscreen,
+                   protectsBottomEdge: edgeContext.protectsBottomEdge
+               )
+            {
+                panTouchBeganLocation = nil
+                return false
+            }
+            return true
         }
         if gestureRecognizer === longPressGesture {
             return shouldBeginLongPress(at: location, in: view.bounds, safeAreaInsets: view.safeAreaInsets,
@@ -1217,6 +1279,9 @@ extension NativePlayerSurfaceGestureController: UIGestureRecognizerDelegate {
         while let currentView = touchedView, currentView !== gestureRecognizer.view {
             if currentView is UIControl { return false }
             touchedView = currentView.superview
+        }
+        if gestureRecognizer === panGesture, let view = gestureRecognizer.view {
+            panTouchBeganLocation = touch.location(in: view)
         }
         return true
     }

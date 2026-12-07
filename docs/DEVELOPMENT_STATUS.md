@@ -7636,3 +7636,25 @@
   - 安装末步自动拉起因设备处于锁屏态返回 `FBSOpenApplicationErrorDomain error 7 (Locked)`，应用本身已安装就绪，解锁后可直接打开使用。
 - **待真机实测确认**：
   - 解锁 `RCe2027` 打开 `cilicili 2.0.3 (520)` 实测隐藏搜索 Tab 标题排版、视频详情与评论/回复/分P弹窗交互。
+
+
+### 本轮更新（2026-12-07：优化关闭双指缩放与三分屏手势时底部上滑返回桌面误触亮度/音量，Build 521）
+- **分支与工作树**：独立 worktree `/Users/rayc/Desktop/ccswift/build/worktrees/2.0.3`，分支 `2.0.3`（基于 `119640ad`），主仓 `/Users/rayc/Desktop/ccswift` 保持 `main` 干净未改动；版本同步为 `MARKETING_VERSION = 2.0.3`、`CURRENT_PROJECT_VERSION = 521`（全部 6 处目标配置一致）。
+- **已实现改动（方案 A + 保留底部二次上滑防误触）**：
+  1. **捕获真实落指起手点 `touchBegan` 消除坐标上漂**（`BiliPlayerSurfaceGestureLayer.swift`、`VideoSurfaceView.swift`）：
+     - 在 `BiliPlayerUIKitSurfaceGestureOverlay.Coordinator` 与 `NativePlayerSurfaceGestureController` 的 `gestureRecognizer(_:shouldReceive:)` 中实时记录 `panTouchBeganLocation`，供 `gestureRecognizerShouldBegin`、`.began` 锁定的 `panStartLocation` 与 `beginPanIfNeeded` / `beginPanInteractionIfNeeded` 判定使用，解决 `UIPanGestureRecognizer` 识别起滑前已向上位移 10–15pt 绕过底部护栏的问题。
+  2. **加宽底部系统手势保护区并针对 Home 条中段阶梯加高，同步保护贴底非全屏画面**（`BiliPlayerSurfaceGestureLayer.swift`、`VideoSurfaceView.swift`、`LiveRoomSurfaceCoordinatorView.swift`、`BiliPlayerView.swift`）：
+     - 将 `PlayerSurfaceVerticalAdjustmentPolicy.systemEdgeVerticalExclusionInsets` 底部基础保护区从 `max(safeBottom + 8, 24)` 提升至 `min(max(safeBottom + 36, 56), height * 0.22)`（横屏约 `57pt`、竖屏全屏约 `70pt`），新增 `bottomEdgeVerticalExclusion(atX:in:safeAreaInsets:isFullscreenActive:protectsBottomEdge:)` 在底部 Home 条居中区域（半宽 `110–200pt`）额外加高 `+24pt`（横屏约 `81pt`、竖屏约 `94pt`，上限 `height * 0.28`）。
+     - 通过窗口坐标检测（`window.bounds.maxY - frameInWindow.maxY <= 24`）补齐贴近屏幕底部的非全屏/双栏播放器底部防误触保护，并补齐 `LiveRoomSurfaceCoordinatorView` 与 `BiliPlayerView` 向 `BiliPlayerSurfaceGestureLayerHost` 透传 `isFullscreenActive`；同步为原生播放器手势控制器补齐缺失的底部边缘守卫。
+     - 按用户选择保留全屏 `preferredScreenEdgesDeferringSystemGestures = .bottom`（不改动现有底部防误触手势延迟策略）。
+  3. **系统接管取消或切后台时自动回滚亮度/音量**（`BiliPlayerSurfaceGestureLayer.swift`、`VideoSurfaceView.swift`）：
+     - 在 `PanMode.adjusting` 中记录 `didApplyValue`，当手势进入 `.cancelled` / `.failed` 或收到 `UIApplication.willResignActiveNotification`（及原生控制器 `.background` / `.systemInterrupted` 取消路径）时自动把亮度/音量恢复到 `initialValue`；正常 `.ended` 手势保持调整结果不变。
+  4. **补齐策略与真实手势协调器单元测试**（`PlayerSurfaceVerticalAdjustmentPolicyTests.swift`）：
+     - 更新横竖屏全屏边缘边界与非全屏贴底保护断言，并新增 `testSurfaceGestureOverlayBlocksBottomTouchBeganDriftAndRollsBackOnCancel` 覆盖底部起手坐标上漂拦截、`.cancelled` 自动回滚及正常 `.ended` 保留。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `2.0.3 (521)`，基线模拟器 `iPhone 18 Pro Max` / iOS `27.0` / `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`）：
+  - 单元测试 **45/45** 全部通过（0 失败，本次改动文件 0 编译告警）：
+    - `PlayerSurfaceVerticalAdjustmentPolicyTests` **14/14** 通过
+    - `VideoFullscreenPresentationTests` **19/19** 通过（含 `preferredScreenEdgesDeferringSystemGestures == .bottom` 与下拉退出全屏手势策略）
+    - `NativeFullscreenOrientationLeaseTests` **12/12** 通过
+- **待真机实测确认**：
+  - 尚未构建并安装 Build `521` 到物理真机 `RCe2027`；待安装后在关闭双指缩放与三分屏手势的状态下，于横屏全屏、竖屏全屏与直播/双栏贴底场景实测从底部 Home 条上滑返回桌面与切后台，确认不再误触亮度/音量，且画面中上部正常左右调节手感不受影响。

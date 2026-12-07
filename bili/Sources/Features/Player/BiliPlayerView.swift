@@ -279,7 +279,8 @@ private struct BiliPlayerViewContent: View {
             seekPreviewModel: context.seekPreviewModel, seekPreviewAPI: context.seekPreviewAPI,
             seekPreviewContext: context.seekPreviewContext, holdCurrentFrameForSeek: context.holdCurrentFrameForSeek,
             prepareUserSeekWarmup: context.prepareUserSeekWarmup,
-            resetPreparedScrubProgress: context.resetPreparedScrubProgress)
+            resetPreparedScrubProgress: context.resetPreparedScrubProgress,
+            isFullscreenActive: cfg.isFullscreenActive)
     }
     @ViewBuilder private var playbackControls: some View {
         if NativePlaybackControlsExperiment.usesCustomControlsOverlay() {

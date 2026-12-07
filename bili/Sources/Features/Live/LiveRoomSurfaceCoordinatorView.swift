@@ -304,7 +304,8 @@ private struct LiveRoomSurfaceOnlyOverlay: View {
                             seekPreviewContext: renderContext.seekPreviewContext,
                             holdCurrentFrameForSeek: holdCurrentFrameForSeek,
                             prepareUserSeekWarmup: prepareUserSeekWarmupIfNeeded,
-                            resetPreparedScrubProgress: { lastPreparedScrubProgress = -1 }).zIndex(1)
+                            resetPreparedScrubProgress: { lastPreparedScrubProgress = -1 },
+                            isFullscreenActive: fullscreenMode != nil).zIndex(1)
                         BiliPlayerSurfaceOverlayLayer(
                             state: chromeState, speedBoostModel: renderContext.speedBoostModel,
                             seekPreviewModel: renderContext.seekPreviewModel).zIndex(2)

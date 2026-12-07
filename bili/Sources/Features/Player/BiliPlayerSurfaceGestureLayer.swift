@@ -112,29 +112,62 @@ nonisolated enum PlayerSurfaceVerticalAdjustmentPolicy {
     static func systemEdgeVerticalExclusionInsets(
         containerHeight: CGFloat,
         safeAreaInsets: UIEdgeInsets,
-        isFullscreenActive: Bool
+        isFullscreenActive: Bool,
+        protectsBottomEdge: Bool = false
     ) -> (top: CGFloat, bottom: CGFloat) {
-        guard isFullscreenActive, containerHeight > 0 else { return (0, 0) }
-        let topExclusion = min(max(safeAreaInsets.top + 16, 48), containerHeight * 0.28)
-        let bottomExclusion = min(max(safeAreaInsets.bottom + 8, 24), containerHeight * 0.16)
+        guard containerHeight > 0 else { return (0, 0) }
+        let topExclusion = isFullscreenActive
+            ? min(max(safeAreaInsets.top + 16, 48), containerHeight * 0.28)
+            : 0
+        let bottomExclusion = (isFullscreenActive || protectsBottomEdge)
+            ? min(max(safeAreaInsets.bottom + 36, 56), containerHeight * 0.22)
+            : 0
         return (topExclusion, bottomExclusion)
+    }
+    static func bottomEdgeVerticalExclusion(
+        atX locationX: CGFloat,
+        in bounds: CGRect,
+        safeAreaInsets: UIEdgeInsets,
+        isFullscreenActive: Bool,
+        protectsBottomEdge: Bool = false
+    ) -> CGFloat {
+        let baseBottom = systemEdgeVerticalExclusionInsets(
+            containerHeight: bounds.height,
+            safeAreaInsets: safeAreaInsets,
+            isFullscreenActive: isFullscreenActive,
+            protectsBottomEdge: protectsBottomEdge
+        ).bottom
+        guard baseBottom > 0, bounds.width > 0, bounds.height > 0 else { return 0 }
+        let centerHalfWidth = min(max(bounds.width * 0.24, 110), 200)
+        let isInHomeIndicatorBand = abs(locationX - bounds.width / 2) <= centerHalfWidth
+        guard isInHomeIndicatorBand else { return baseBottom }
+        return min(baseBottom + 24, bounds.height * 0.28)
     }
     static func allowsVerticalGestureStart(
         at location: CGPoint,
         in bounds: CGRect,
         safeAreaInsets: UIEdgeInsets,
-        isFullscreenActive: Bool
+        isFullscreenActive: Bool,
+        protectsBottomEdge: Bool = false
     ) -> Bool {
         guard bounds.width > 0, bounds.height > 0,
               location.x >= 0, location.x <= bounds.width,
               location.y >= 0, location.y <= bounds.height
         else { return false }
-        let exclusions = systemEdgeVerticalExclusionInsets(
+        let topExclusion = systemEdgeVerticalExclusionInsets(
             containerHeight: bounds.height,
             safeAreaInsets: safeAreaInsets,
-            isFullscreenActive: isFullscreenActive
+            isFullscreenActive: isFullscreenActive,
+            protectsBottomEdge: protectsBottomEdge
+        ).top
+        let bottomExclusion = bottomEdgeVerticalExclusion(
+            atX: location.x,
+            in: bounds,
+            safeAreaInsets: safeAreaInsets,
+            isFullscreenActive: isFullscreenActive,
+            protectsBottomEdge: protectsBottomEdge
         )
-        return location.y >= exclusions.top && location.y <= bounds.height - exclusions.bottom
+        return location.y >= topExclusion && location.y <= bounds.height - bottomExclusion
     }
 }
 
@@ -363,7 +396,7 @@ struct BiliPlayerSurfaceGestureLayerHost<Content: View>: View {
     }
 }
 
-private struct BiliPlayerUIKitSurfaceGestureOverlay: UIViewRepresentable {
+struct BiliPlayerUIKitSurfaceGestureOverlay: UIViewRepresentable {
     let clock: PlayerPlaybackClock
     let durationHint: TimeInterval?
     let canSeek, allowsDoubleTapPlaybackToggle: Bool
@@ -398,7 +431,7 @@ private struct BiliPlayerUIKitSurfaceGestureOverlay: UIViewRepresentable {
             case undecided
             case ignored
             case seeking(duration: TimeInterval)
-            case adjusting(target: PlayerSurfaceVerticalAdjustmentTarget, initialValue: Float)
+            case adjusting(target: PlayerSurfaceVerticalAdjustmentTarget, initialValue: Float, didApplyValue: Bool)
             case fullscreenToggle(didTrigger: Bool)
         }
         private var parent: BiliPlayerUIKitSurfaceGestureOverlay
@@ -409,6 +442,7 @@ private struct BiliPlayerUIKitSurfaceGestureOverlay: UIViewRepresentable {
             target: self, action: #selector(handleLongPress(_:)))
         private lazy var pinchGesture = UIPinchGestureRecognizer(target: self, action: #selector(handlePinch(_:)))
         private var panMode: PanMode = .undecided
+        private var panTouchBeganLocation: CGPoint?
         private var panStartLocation: CGPoint = .zero
         private var lastHorizontalTranslationX: CGFloat = 0
         private var currentSeekProgress: Double?
@@ -417,9 +451,20 @@ private struct BiliPlayerUIKitSurfaceGestureOverlay: UIViewRepresentable {
         private var speedBoostStartLocation: CGPoint = .zero
         private var isPinchInteractionActive = false
         private var didTriggerPinchFullscreen = false
+        private var resignActiveCancellable: AnyCancellable?
         init(parent: BiliPlayerUIKitSurfaceGestureOverlay) {
             self.parent = parent
             super.init()
+            resignActiveCancellable = NotificationCenter.default.publisher(
+                for: UIApplication.willResignActiveNotification
+            ).sink { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.cancelActiveInteractions(
+                        speedBoostReason: .systemInterrupted,
+                        rollsBackVerticalAdjustment: true
+                    )
+                }
+            }
         }
         func install(on view: UIView) {
             for tap in [singleTapGesture, doubleTapGesture] {
@@ -457,11 +502,19 @@ private struct BiliPlayerUIKitSurfaceGestureOverlay: UIViewRepresentable {
             if parent.allowsDoubleTapPlaybackToggle { singleTapGesture.require(toFail: doubleTapGesture) }
             pinchGesture.isEnabled = parent.pinchFullscreenGestureEnabled
         }
-        func cancelActiveInteractions(speedBoostReason: PlayerSpeedBoostEndReason) {
+        func cancelActiveInteractions(
+            speedBoostReason: PlayerSpeedBoostEndReason,
+            rollsBackVerticalAdjustment: Bool = false
+        ) {
             if case .seeking = panMode {
                 parent.onHorizontalSeekCancelled()
                 parent.clock.clearSeekPreview()
-            } else if case .adjusting = panMode { parent.onVerticalAdjustmentEnded() }
+            } else if case .adjusting(let target, let initialValue, let didApplyValue) = panMode {
+                if rollsBackVerticalAdjustment, didApplyValue {
+                    parent.onVerticalAdjustmentChanged(target, initialValue)
+                }
+                parent.onVerticalAdjustmentEnded()
+            }
             resetPanState()
             isPinchInteractionActive = false
             didTriggerPinchFullscreen = false
@@ -511,7 +564,7 @@ private struct BiliPlayerUIKitSurfaceGestureOverlay: UIViewRepresentable {
         @objc private func handlePan(_ gesture: UIPanGestureRecognizer) {
             guard let view = gesture.view else { return }
             switch gesture.state {
-            case .began: panStartLocation = gesture.location(in: view)
+            case .began: panStartLocation = panTouchBeganLocation ?? gesture.location(in: view)
                 lastHorizontalTranslationX = 0
                 currentSeekProgress = nil
                 isHorizontalSeekCancelPending = false
@@ -526,12 +579,25 @@ private struct BiliPlayerUIKitSurfaceGestureOverlay: UIViewRepresentable {
                         translation: translation,
                         location: location,
                         size: size,
-                        safeAreaInsets: effectiveSafeAreaInsets(for: view)
+                        safeAreaInsets: effectiveSafeAreaInsets(for: view),
+                        protectsBottomEdge: isTouchingWindowBottomEdge(for: view)
                     )
                 }
                 updatePan(translation: translation, location: location, velocity: velocity, size: size)
-            case .ended: finishPan(commitsSeek: !isSpeedBoostActive, gesture: gesture, in: view)
-            case .cancelled, .failed: finishPan(commitsSeek: false, gesture: gesture, in: view)
+            case .ended:
+                finishPan(
+                    commitsSeek: !isSpeedBoostActive,
+                    rollsBackVerticalAdjustment: false,
+                    gesture: gesture,
+                    in: view
+                )
+            case .cancelled, .failed:
+                finishPan(
+                    commitsSeek: false,
+                    rollsBackVerticalAdjustment: true,
+                    gesture: gesture,
+                    in: view
+                )
             default: break
             }
         }
@@ -550,11 +616,17 @@ private struct BiliPlayerUIKitSurfaceGestureOverlay: UIViewRepresentable {
                 right: max(view.safeAreaInsets.right, windowSafe.right)
             )
         }
+        private func isTouchingWindowBottomEdge(for view: UIView) -> Bool {
+            guard let window = view.window, window.bounds.height > 0 else { return false }
+            let frameInWindow = view.convert(view.bounds, to: window)
+            return window.bounds.maxY - frameInWindow.maxY <= 24
+        }
         private func beginPanIfNeeded(
             translation: CGPoint,
             location: CGPoint,
             size: CGSize,
-            safeAreaInsets: UIEdgeInsets
+            safeAreaInsets: UIEdgeInsets,
+            protectsBottomEdge: Bool
         ) {
             guard let axis = PlayerSurfaceGestureAxisPolicy.axis(
                     translation: CGSize(width: translation.x, height: translation.y), activationDistance: 8,
@@ -578,7 +650,8 @@ private struct BiliPlayerUIKitSurfaceGestureOverlay: UIViewRepresentable {
                     at: panStartLocation,
                     in: CGRect(origin: .zero, size: size),
                     safeAreaInsets: safeAreaInsets,
-                    isFullscreenActive: parent.isFullscreenActive
+                    isFullscreenActive: parent.isFullscreenActive,
+                    protectsBottomEdge: protectsBottomEdge
                 ) else {
                     panMode = .ignored
                     return
@@ -594,7 +667,7 @@ private struct BiliPlayerUIKitSurfaceGestureOverlay: UIViewRepresentable {
                     else {
                         panMode = .ignored
                         return }
-                    panMode = .adjusting(target: target, initialValue: initialValue)
+                    panMode = .adjusting(target: target, initialValue: initialValue, didApplyValue: false)
                     parent.onVerticalAdjustmentBegan(target, initialValue)
                 case .fullscreenToggle:
                     let canTrigger =
@@ -620,7 +693,9 @@ private struct BiliPlayerUIKitSurfaceGestureOverlay: UIViewRepresentable {
                     parent.onHorizontalSeekCancelPendingChanged(cancelPending)
                 }
                 parent.onHorizontalSeekChanged(progress, velocity.x)
-            case .adjusting(let target, let initialValue): parent.onVerticalAdjustmentChanged(
+            case .adjusting(let target, let initialValue, _):
+                panMode = .adjusting(target: target, initialValue: initialValue, didApplyValue: true)
+                parent.onVerticalAdjustmentChanged(
                     target, PlayerSurfaceVerticalAdjustmentPolicy.adjustedValue(
                         initialValue: initialValue, verticalTranslation: translation.y, height: size.height))
             case .fullscreenToggle(let didTrigger): guard !didTrigger,
@@ -633,7 +708,12 @@ private struct BiliPlayerUIKitSurfaceGestureOverlay: UIViewRepresentable {
             case .undecided, .ignored: break
             }
         }
-        private func finishPan(commitsSeek: Bool, gesture: UIPanGestureRecognizer, in view: UIView) {
+        private func finishPan(
+            commitsSeek: Bool,
+            rollsBackVerticalAdjustment: Bool,
+            gesture: UIPanGestureRecognizer,
+            in view: UIView
+        ) {
             switch panMode {
             case .seeking: if commitsSeek {
                     updatePan(translation: gesture.translation(in: view), location: gesture.location(in: view),
@@ -645,13 +725,18 @@ private struct BiliPlayerUIKitSurfaceGestureOverlay: UIViewRepresentable {
                     parent.onHorizontalSeekCancelled()
                     parent.clock.clearSeekPreview()
                 }
-            case .adjusting: parent.onVerticalAdjustmentEnded()
+            case .adjusting(let target, let initialValue, let didApplyValue):
+                if rollsBackVerticalAdjustment, didApplyValue {
+                    parent.onVerticalAdjustmentChanged(target, initialValue)
+                }
+                parent.onVerticalAdjustmentEnded()
             case .fullscreenToggle, .undecided, .ignored: break
             }
             resetPanState()
         }
         private func resetPanState() {
             panMode = .undecided
+            panTouchBeganLocation = nil
             panStartLocation = .zero
             lastHorizontalTranslationX = 0
             currentSeekProgress = nil
@@ -683,18 +768,90 @@ private struct BiliPlayerUIKitSurfaceGestureOverlay: UIViewRepresentable {
             default: break
             }
         }
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            if gestureRecognizer === panGesture, let view = gestureRecognizer.view {
+                panTouchBeganLocation = touch.location(in: view)
+            }
+            return true
+        }
+        #if DEBUG
+            func debugRecordPanTouchBegan(at location: CGPoint) {
+                panTouchBeganLocation = location
+            }
+            func debugShouldBeginPan(
+                fallbackLocation: CGPoint,
+                velocity: CGPoint,
+                in view: UIView
+            ) -> Bool {
+                let startLocation = panTouchBeganLocation ?? fallbackLocation
+                if abs(velocity.y) > abs(velocity.x),
+                   !PlayerSurfaceVerticalAdjustmentPolicy.allowsVerticalGestureStart(
+                       at: startLocation,
+                       in: view.bounds,
+                       safeAreaInsets: effectiveSafeAreaInsets(for: view),
+                       isFullscreenActive: parent.isFullscreenActive,
+                       protectsBottomEdge: isTouchingWindowBottomEdge(for: view)
+                   )
+                {
+                    panTouchBeganLocation = nil
+                    return false
+                }
+                return true
+            }
+            func debugSimulatePan(
+                state: UIGestureRecognizer.State,
+                location: CGPoint,
+                translation: CGPoint,
+                velocity: CGPoint = .zero,
+                in view: UIView
+            ) {
+                switch state {
+                case .began:
+                    panStartLocation = panTouchBeganLocation ?? location
+                    lastHorizontalTranslationX = 0
+                    currentSeekProgress = nil
+                    isHorizontalSeekCancelPending = false
+                    panMode = (isSpeedBoostActive || isPinchInteractionActive) ? .ignored : .undecided
+                case .changed:
+                    guard !isSpeedBoostActive, !isPinchInteractionActive else { return }
+                    let size = view.bounds.size
+                    if case .undecided = panMode {
+                        beginPanIfNeeded(
+                            translation: translation,
+                            location: location,
+                            size: size,
+                            safeAreaInsets: effectiveSafeAreaInsets(for: view),
+                            protectsBottomEdge: isTouchingWindowBottomEdge(for: view)
+                        )
+                    }
+                    updatePan(translation: translation, location: location, velocity: velocity, size: size)
+                case .ended:
+                    if case .adjusting = panMode { parent.onVerticalAdjustmentEnded() }
+                    resetPanState()
+                case .cancelled, .failed:
+                    if case .adjusting(let target, let initialValue, let didApplyValue) = panMode {
+                        if didApplyValue { parent.onVerticalAdjustmentChanged(target, initialValue) }
+                        parent.onVerticalAdjustmentEnded()
+                    }
+                    resetPanState()
+                default: break
+                }
+            }
+        #endif
         func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
             if gestureRecognizer === panGesture, let view = gestureRecognizer.view {
                 let velocity = panGesture.velocity(in: view)
-                let location = panGesture.location(in: view)
+                let startLocation = panTouchBeganLocation ?? panGesture.location(in: view)
                 if abs(velocity.y) > abs(velocity.x),
                    !PlayerSurfaceVerticalAdjustmentPolicy.allowsVerticalGestureStart(
-                       at: location,
+                       at: startLocation,
                        in: view.bounds,
                        safeAreaInsets: effectiveSafeAreaInsets(for: view),
-                       isFullscreenActive: parent.isFullscreenActive
+                       isFullscreenActive: parent.isFullscreenActive,
+                       protectsBottomEdge: isTouchingWindowBottomEdge(for: view)
                    )
                 {
+                    panTouchBeganLocation = nil
                     return false
                 }
             }
