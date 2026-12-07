@@ -7658,3 +7658,12 @@
     - `NativeFullscreenOrientationLeaseTests` **12/12** 通过
 - **待真机实测确认**：
   - 尚未构建并安装 Build `521` 到物理真机 `RCe2027`；待安装后在关闭双指缩放与三分屏手势的状态下，于横屏全屏、竖屏全屏与直播/双栏贴底场景实测从底部 Home 条上滑返回桌面与切后台，确认不再误触亮度/音量，且画面中上部正常左右调节手感不受影响。
+
+
+### 本轮更新（2026-12-07：编译并安装 2.0.3 / Build 522 到真机 RCe2027）
+- **分支与工作树**：独立 worktree `/Users/rayc/Desktop/ccswift/build/worktrees/2.0.3`，分支 `2.0.3`（基于 `37cc9bf4`）；本轮按构建号规范递增 6 处 `CURRENT_PROJECT_VERSION` 至 `522`（`MARKETING_VERSION = 2.0.3` 保持同步），无额外源码改动，未改动仓库签名配置；主仓 `/Users/rayc/Desktop/ccswift` 保持 `main` 干净。
+- **已验证安装结果**：
+  - 通过 `DEVICE_UDID=00008160-001C311028434036 make device-install` 执行本地 `Release` 构建并签名校验通过，产物二进制 SHA-256：`5e2a3f69d1c0844ddf21a87051335f0aebe3189fdf96879ddbfef1cf71078bdc`，Bundle ID：`app.bamboo2779.brussels691`。
+  - 已原位覆盖安装并成功拉起到物理真机 `RCe2027`（iPhone 18 Pro Max，`00008160-001C311028434036`），`xcrun devicectl device info apps` 复核已安装版本为 `cilicili 2.0.3 (522)`。
+- **待真机实测确认**：
+  - 在 `RCe2027` 上保持「双指缩放」与「三分屏手势」关闭，实测横屏全屏、竖屏全屏与直播/贴底播放器从底部 Home 条上滑返回桌面/切后台是否不再误触亮度与音量，且画面中上部正常左右调节手感不受影响。
