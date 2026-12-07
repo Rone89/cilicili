@@ -553,9 +553,26 @@ import XCTest
         final class Driver: ObservableObject {
             @Published var item: Item?
         }
+        let sampleComment = try JSONDecoder.bili.decode(
+            Comment.self,
+            from: Data(
+                """
+                {
+                  "rpid": 9001,
+                  "mid": 42,
+                  "like": 12,
+                  "rcount": 3,
+                  "ctime": 1730000000,
+                  "member": {"mid": "42", "uname": "测试用户", "avatar": ""},
+                  "content": {"message": "这是一条用于验证双栏评论回复弹窗文本宽度的长评论内容，应该完整贴合弹窗可用宽度进行换行，而不会在右侧留出大片空白。"}
+                }
+                """.utf8))
+        let deps = AppDependencies()
         struct Host: View {
             @ObservedObject var driver: Driver
             let context: AppVideoSheetContext
+            let sampleComment: Comment
+            let deps: AppDependencies
             var body: some View {
                 Color.clear
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -566,12 +583,21 @@ import XCTest
                         anchorsToSplitCommentsColumn: true
                     ) { _ in
                         NavigationStack {
-                            Text("回复详情")
-                                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                                .appNativeSheetRootChrome(title: "查看对话") {
-                                    driver.item = nil
+                            ScrollView {
+                                VStack(alignment: .leading, spacing: 0) {
+                                    CommentReplyRootView(comment: sampleComment)
+                                        .padding(.horizontal, 14)
+                                        .padding(.vertical, 8)
                                 }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            .appNativeSheetRootChrome(title: "评论回复") {
+                                driver.item = nil
+                            }
                         }
+                        .environmentObject(deps)
+                        .environmentObject(deps.libraryStore)
+                        .environmentObject(deps.sessionStore)
                     }
             }
         }
@@ -588,7 +614,7 @@ import XCTest
             videoAspectRatio: 16.0 / 9.0,
             splitCommentsWidth: 323
         )
-        let window = try makeHostedWindow(rootView: Host(driver: driver, context: context))
+        let window = try makeHostedWindow(rootView: Host(driver: driver, context: context, sampleComment: sampleComment, deps: deps))
         defer { tearDownWindow(window) }
         try await Task.sleep(for: .milliseconds(250))
 
@@ -604,10 +630,34 @@ import XCTest
         XCTAssertTrue(sheet.widthFollowsPreferredContentSizeWhenEdgeAttached)
         XCTAssertFalse(sheet.prefersPageSizing)
         XCTAssertEqual(sheet.largestUndimmedDetentIdentifier, .large)
+        XCTAssertEqual(presented.preferredContentSize.width, 311, accuracy: 0.5)
         XCTAssertEqual(context.resolvedSplitCommentsWidth, 323, accuracy: 0.5)
         if #available(iOS 27.0, *) {
             XCTAssertEqual(sheet.preferredPlacement, .trailing)
         }
+        func findLabels(in view: UIView) -> [BiliInteractiveAttributedLabel] {
+            var found: [BiliInteractiveAttributedLabel] = []
+            if let label = view as? BiliInteractiveAttributedLabel { found.append(label) }
+            for subview in view.subviews { found.append(contentsOf: findLabels(in: subview)) }
+            return found
+        }
+        let labels = findLabels(in: presented.view)
+        let bodyLabel = try XCTUnwrap(labels.first, "弹窗内应渲染评论正文标签")
+        var chain: [String] = []
+        var cursor: UIView? = bodyLabel
+        while let current = cursor {
+            chain.append("\(type(of: current))(\(Int(current.bounds.width))x\(Int(current.bounds.height)),saR=\(Int(current.safeAreaInsets.right)),lmR=\(Int(current.layoutMargins.right)))")
+            if current === presented.view { break }
+            cursor = current.superview
+        }
+        XCTAssertLessThanOrEqual(
+            presented.view.safeAreaInsets.right, 2,
+            "双栏评论弹窗不应在右侧生成竖向工具栏占用安全区（safeArea=\(presented.view.safeAreaInsets)）"
+        )
+        XCTAssertGreaterThanOrEqual(
+            bodyLabel.bounds.width, frameInWindow.width - 96,
+            "评论正文宽度 \(bodyLabel.bounds.width) 应充分利用弹窗宽度 \(frameInWindow.width)（safeArea=\(presented.view.safeAreaInsets), chain=\(chain.joined(separator: " -> "))）"
+        )
         if window.bounds.width >= 700 {
             XCTAssertLessThanOrEqual(
                 frameInWindow.width, 323,
@@ -622,6 +672,68 @@ import XCTest
                 "双栏评论弹窗高度 \(frameInWindow.height) 应填满右侧评论区高度（窗口高 \(window.bounds.height)）"
             )
         }
+    }
+    func testSplitRichCommentComposerFitsWithinDuoCommentsColumnWidth() async throws {
+        let deps = AppDependencies()
+        struct ComposerHost: View {
+            @State var draft = RichCommentDraft()
+            let deps: AppDependencies
+            var body: some View {
+                VStack(spacing: 0) {
+                    Spacer(minLength: 0)
+                    RichCommentComposerView(
+                        draft: $draft,
+                        target: .dynamic,
+                        api: deps.api,
+                        extras: RichCommentComposerExtras(
+                            currentPlaybackSeconds: { 42 },
+                            captureVideoFrameJPEGData: { Data([0xFF]) }
+                        ),
+                        submit: { _, _, _ in },
+                        horizontalPadding: 10
+                    )
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                .environmentObject(deps)
+                .environmentObject(deps.libraryStore)
+                .environmentObject(deps.sessionStore)
+            }
+        }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 323, height: 669)
+        let host = UIHostingController(rootView: ComposerHost(deps: deps))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { tearDownWindow(window) }
+        try await Task.sleep(for: .milliseconds(300))
+        host.view.layoutIfNeeded()
+        func findSubviews<T: UIView>(of type: T.Type, in view: UIView) -> [T] {
+            var result: [T] = []
+            if let typed = view as? T { result.append(typed) }
+            for sub in view.subviews { result.append(contentsOf: findSubviews(of: type, in: sub)) }
+            return result
+        }
+        let fittedSize = host.sizeThatFits(in: CGSize(width: 323, height: 669))
+        XCTAssertLessThanOrEqual(
+            fittedSize.width, 323.5,
+            "评论输入框整体宽度 \(fittedSize.width) 不得超出 Duo 323pt 右栏宽度")
+        let textView = try XCTUnwrap(
+            findSubviews(of: RichCommentUIKitTextView.self, in: host.view).first,
+            "应挂载评论文本输入视图")
+        let textFrame = textView.convert(textView.bounds, to: host.view)
+        XCTAssertGreaterThanOrEqual(
+            textFrame.minX, 0,
+            "评论输入框文本区（\(textFrame)）不得溢出 323pt 右栏左边界被视频窗口裁切")
+        XCTAssertLessThanOrEqual(
+            textFrame.maxX, 323.5,
+            "评论输入框文本区（\(textFrame)）不得溢出 323pt 右栏右边界")
+        let horizontalToolScroll = try XCTUnwrap(
+            findSubviews(of: UIScrollView.self, in: host.view).first(where: { !($0 is UITextView) }),
+            "评论输入框工具按钮栏应使用横向滚动容器")
+        let scrollFrame = horizontalToolScroll.convert(horizontalToolScroll.bounds, to: host.view)
+        XCTAssertGreaterThanOrEqual(scrollFrame.minX, 0)
+        XCTAssertLessThanOrEqual(scrollFrame.maxX, 323.5)
     }
     private func waitUntil(timeout: TimeInterval, condition: @escaping () -> Bool) async {
         let deadline = Date().addingTimeInterval(timeout)

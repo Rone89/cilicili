@@ -490,4 +490,55 @@ final class VideoDetailTabSwipeNavigationTests: XCTestCase {
         driver.resetImmediately()
         XCTAssertTrue(tapGuard.shouldAllowContentTap())
     }
+    @MainActor func testTwoColumnSplitAllowsGlobalSwipeBackOutsidePlayerEvenWhenSelectedTabIsComments() throws {
+        let defaults = makeUserDefaults()
+        let libraryStore = LibraryStore(userDefaults: defaults)
+        libraryStore.setVideoDetailSwipeTabSwitchEnabled(true)
+        let runtime = VideoDetailRuntimeSettingsStore()
+        runtime.bind(libraryStore)
+        let dependencies = AppDependencies()
+        let video = try JSONDecoder.bili.decode(
+            VideoItem.self,
+            from: Data(#"{"bvid":"BVDuoSplitSwipeBack1","title":"双栏全局右滑返回测试","dimension":{"width":1920,"height":1080}}"#.utf8))
+        let viewModel = VideoDetailViewModel(
+            seedVideo: video, api: dependencies.api, libraryStore: libraryStore,
+            sessionStore: dependencies.sessionStore, sponsorBlockService: dependencies.sponsorBlockService)
+        var selectedTab: VideoDetailContentTab = .comments
+        let tabBinding = Binding<VideoDetailContentTab>(get: { selectedTab }, set: { selectedTab = $0 })
+        let bridge = VideoDetailRotationBridgeViewController(
+            initialVideo: video, viewModel: viewModel, runtimeSettings: runtime, dependencies: dependencies,
+            openVideoOwnerRoute: nil, selectedContentTab: tabBinding, onShowNetworkDiagnostics: {},
+            onShowFavoriteFolders: {}, onShowCoinPicker: {}, onOpenCommentComposer: { _ in }, onShowDanmakuSettings: {},
+            onPresentPlayerMoreControls: { _, _ in }, onDismissPlayerMoreControls: {}, onReply: { _ in },
+            onSystemChromeVisibilityChange: { _ in }, onNavigateBack: {})
+        defer {
+            bridge.prepareForDismantle()
+            viewModel.stopPlaybackForNavigation()
+        }
+        let root = UIViewController()
+        let navigationController = UINavigationController(rootViewController: root)
+        navigationController.pushViewController(bridge, animated: false)
+        bridge.loadViewIfNeeded()
+        let contentController = try XCTUnwrap(
+            bridge.children.compactMap { $0 as? VideoDetailSwiftUIContainerViewController }.first)
+        let splitLayout = contentController.contentModel.layout(
+            in: CGSize(width: 951, height: 669), safeAreaTop: 0, safeAreaBottom: 0, safeAreaLeading: 0,
+            safeAreaTrailing: 0, horizontalSizeClass: .regular, rotationCoordinator: contentController.rotationCoordinator)
+        contentController.contentModel.synchronize(layout: splitLayout)
+        XCTAssertEqual(splitLayout.adaptiveMode, .twoColumnSplit)
+        XCTAssertTrue(contentController.isTwoColumnSplitActive)
+        let contentPopGesture = try XCTUnwrap(navigationController.interactiveContentPopGestureRecognizer)
+        let edgePopGesture = try XCTUnwrap(navigationController.interactivePopGestureRecognizer)
+        XCTAssertTrue(
+            bridge.gestureRecognizerShouldBegin(contentPopGesture),
+            "双栏模式下即使选中的逻辑 tab 为评论，也应允许 iOS 原生全局右滑返回")
+        XCTAssertTrue(bridge.gestureRecognizerShouldBegin(edgePopGesture))
+        XCTAssertTrue(contentController.playerFrame.contains(CGPoint(x: 200, y: 150)))
+        XCTAssertFalse(contentController.playerFrame.contains(CGPoint(x: 200, y: 500)))
+        XCTAssertFalse(contentController.playerFrame.contains(CGPoint(x: 800, y: 200)))
+        XCTAssertFalse(
+            VideoDetailContentSheetPolicy.shouldBeginVerticalPan(
+                velocity: CGPoint(x: 320, y: 20), translation: CGPoint(x: 24, y: 2)),
+            "横向右滑手势应由纵向滚动容器让渡给系统全局右滑返回")
+    }
 }

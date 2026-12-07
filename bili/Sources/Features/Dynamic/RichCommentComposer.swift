@@ -477,6 +477,10 @@ struct RichCommentComposerPresenter: UIViewControllerRepresentable {
                 }
                 return
             }
+            let effectiveHorizontalPadding: CGFloat =
+                (splitColumnOverlay?.isSplitColumnMode == true)
+                ? min(horizontalPadding ?? 10, 10)
+                : (horizontalPadding ?? 20)
             let rootView = AnyView(
                 VStack(spacing: 0) {
                     Color.clear.contentShape(Rectangle()).onTapGesture { targetBinding.wrappedValue = nil }.frame(
@@ -484,7 +488,7 @@ struct RichCommentComposerPresenter: UIViewControllerRepresentable {
                     ScopedRichCommentComposerView(
                         sessionStore: api.sessionStore, libraryStore: api.libraryStore, localDraft: draft(target),
                         target: target, contentTarget: contentTarget, api: api,
-                        horizontalPadding: horizontalPadding ?? 20, extras: extras, submit: submit,
+                        horizontalPadding: effectiveHorizontalPadding, extras: extras, submit: submit,
                         submitWithMetadata: submitWithMetadata, onDismiss: { targetBinding.wrappedValue = nil })
                 }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom).ignoresSafeArea(
                     .container, edges: .bottom
@@ -1087,7 +1091,8 @@ struct RichCommentComposerView: View {
                 emotePackages: emotePackages, dynamicTypeSize: dynamicTypeSize,
                 deleteButtonTrailingInset: horizontalPadding + 14, onFocusChange: { isEditorFocused = $0 },
                 onEditorTap: focusEditor, onHeightChange: { editorHeight = $0 }
-            ).frame(height: min(max(editorHeight, 44), 132)).accessibilityIdentifier("dynamic.comment.composer.editor")
+            ).frame(maxWidth: .infinity).frame(height: min(max(editorHeight, 44), 132)).accessibilityIdentifier(
+                "dynamic.comment.composer.editor")
             if !draft.images.isEmpty {
                 attachmentStrip
             } else if isLoadingImages {
@@ -1102,7 +1107,7 @@ struct RichCommentComposerView: View {
                     .foregroundStyle(appTintColor)
             }
             toolbarControls
-        }.background {
+        }.frame(maxWidth: .infinity, alignment: .leading).background {
             #if DEBUG
                 if ProcessInfo.processInfo.arguments.contains("commentAppearance") {
                     CommentSheetAppearanceProbe(identifier: "comment.appearance.composerStyle").frame(
@@ -1200,48 +1205,54 @@ struct RichCommentComposerView: View {
     }
     private var toolbarControls: some View {
         HStack(spacing: 8) {
-            composerToolButton(
-                systemImage: inputMode == .emotes ? "keyboard" : "face.smiling",
-                label: inputMode == .emotes ? "切换至系统键盘" : "选择表情", identifier: "dynamic.comment.composer.emote",
-                transitionsSymbol: true, action: toggleEmotes)
-            if target.rootID == nil {
-                composerToolButton(
-                    systemImage: "photo", label: "添加图片", identifier: "dynamic.comment.composer.photo",
-                    disabled: draft.images.count >= Self.maximumImageCount || isSubmitting
-                ) { showsPhotoPicker = true }
-            }
-            composerToolButton(
-                systemImage: "at", label: "@用户", identifier: "dynamic.comment.composer.mention", disabled: isSubmitting
-            ) {
-                isEditorFocused = false
-                showsMentionPicker = true
-            }
-            if let currentPlaybackSeconds = extras?.currentPlaybackSeconds {
-                composerToolButton(
-                    systemImage: "clock", label: "插入当前播放时间", identifier: "dynamic.comment.composer.timestamp",
-                    disabled: isSubmitting
-                ) {
-                    draft = draft.insertingPlaybackTimestamp(
-                        seconds: max(0, Int((currentPlaybackSeconds() ?? 0).rounded(.down))))
-                    focusEditor()
-                }
-            }
-            if target.rootID == nil, let captureFrame = extras?.captureVideoFrameJPEGData {
-                composerToolButton(
-                    systemImage: "camera.viewfinder", label: "截取当前视频画面",
-                    identifier: "dynamic.comment.composer.captureFrame",
-                    disabled: draft.images.count >= Self.maximumImageCount || isSubmitting
-                ) { captureVideoFrame(using: captureFrame) }
-            }
-            composerToolButton(
-                systemImage: draft.syncToDynamic ? "arrowshape.turn.up.forward.fill" : "arrowshape.turn.up.forward",
-                label: "同时转发到动态", identifier: "dynamic.comment.composer.syncToDynamic", disabled: isSubmitting,
-                foreground: draft.syncToDynamic ? appTintColor : .primary, value: draft.syncToDynamic ? "已开启" : "已关闭"
-            ) {
-                draft.syncToDynamic.toggle()
-                Haptics.light()
-            }
-            Spacer(minLength: 0)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    composerToolButton(
+                        systemImage: inputMode == .emotes ? "keyboard" : "face.smiling",
+                        label: inputMode == .emotes ? "切换至系统键盘" : "选择表情", identifier: "dynamic.comment.composer.emote",
+                        transitionsSymbol: true, action: toggleEmotes)
+                    if target.rootID == nil {
+                        composerToolButton(
+                            systemImage: "photo", label: "添加图片", identifier: "dynamic.comment.composer.photo",
+                            disabled: draft.images.count >= Self.maximumImageCount || isSubmitting
+                        ) { showsPhotoPicker = true }
+                    }
+                    composerToolButton(
+                        systemImage: "at", label: "@用户", identifier: "dynamic.comment.composer.mention",
+                        disabled: isSubmitting
+                    ) {
+                        isEditorFocused = false
+                        showsMentionPicker = true
+                    }
+                    if let currentPlaybackSeconds = extras?.currentPlaybackSeconds {
+                        composerToolButton(
+                            systemImage: "clock", label: "插入当前播放时间", identifier: "dynamic.comment.composer.timestamp",
+                            disabled: isSubmitting
+                        ) {
+                            draft = draft.insertingPlaybackTimestamp(
+                                seconds: max(0, Int((currentPlaybackSeconds() ?? 0).rounded(.down))))
+                            focusEditor()
+                        }
+                    }
+                    if target.rootID == nil, let captureFrame = extras?.captureVideoFrameJPEGData {
+                        composerToolButton(
+                            systemImage: "camera.viewfinder", label: "截取当前视频画面",
+                            identifier: "dynamic.comment.composer.captureFrame",
+                            disabled: draft.images.count >= Self.maximumImageCount || isSubmitting
+                        ) { captureVideoFrame(using: captureFrame) }
+                    }
+                    composerToolButton(
+                        systemImage: draft.syncToDynamic
+                            ? "arrowshape.turn.up.forward.fill" : "arrowshape.turn.up.forward",
+                        label: "同时转发到动态", identifier: "dynamic.comment.composer.syncToDynamic", disabled: isSubmitting,
+                        foreground: draft.syncToDynamic ? appTintColor : .primary,
+                        value: draft.syncToDynamic ? "已开启" : "已关闭"
+                    ) {
+                        draft.syncToDynamic.toggle()
+                        Haptics.light()
+                    }
+                }.padding(.vertical, 2)
+            }.scrollBounceBehavior(.basedOnSize).frame(maxWidth: .infinity, alignment: .leading)
             let sendButton = Button(action: submitDraft) {
                 if isSubmitting {
                     ProgressView().controlSize(.small).frame(width: Self.controlSize, height: Self.controlSize)

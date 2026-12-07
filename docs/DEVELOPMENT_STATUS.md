@@ -7820,3 +7820,29 @@
   - **iPhone Duo 安装验证**：Build `2.0.3 (538)` 已覆盖安装并拉起到 `iPhone Duo`（`cc.bili`，PID `71169`，容器 `Info.plist` 核验为 `2.0.3 / 538`）。
 - **待多形态交互实测确认**：
   - 在 `iPhone Duo` 模拟器展开横屏打开任意视频，点击评论「查看回复 / 查看对话」确认只覆盖右侧评论区、系统原生 Liquid Glass 质感及左侧视频可同时交互；物理真机 `RCe2027` 与 iPad 真机尚未安装 Build `538`。
+
+
+
+### 本轮更新（2026-12-07：修复 Duo / iPad 横屏视频详情页全局右滑返回、评论输入框裁切遮挡与评论弹窗弹出动画及全宽文本排版，Build 543）
+- **分支与工作树**：独立 worktree `/Users/rayc/Desktop/ccswift/build/worktrees/2.0.3`，分支 `2.0.3`（基于 `61c8f861`），主仓 `/Users/rayc/Desktop/ccswift` 保持 `main` 干净未改动；版本同步为 `MARKETING_VERSION = 2.0.3`、`CURRENT_PROJECT_VERSION = 543`（全部 6 处目标配置一致）。
+- **已实现改动**：
+  1. **视频详情页分栏全局右滑返回（排除视频窗口区域）**（`bili/Sources/Features/VideoDetail/VideoDetailSwiftUIContainer.swift`、`bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellContentView.swift`）：
+     - `VideoDetailRotationBridgeViewController` 在 `.twoColumnSplit` 模式下计算 `effectiveSwipeTabSwitchEnabledForSystemBack = contentController.isSwipeTabSwitchEnabled && !contentController.isTwoColumnSplitActive`，解除单栏评论 tab 对 `interactiveContentPopGestureRecognizer` / `interactivePopGestureRecognizer` 的拦截，同时继续由 `!contentController.playerFrame.contains(touch.location(in: view))` 精确排除视频播放器区域，且保留纵向滚动不增加 `shouldBeRequiredToFailBy` 延迟的不变量。
+     - 将 `VideoDetailSplitDetailPane` 的左栏简介/推荐滚动容器改为基于 `VideoDetailEdgeEffectScrollView` 的 `VideoDetailSplitVerticalScrollHost`（横向滑动直接拒绝垂直 pan，让渡给系统全局右滑返回），并显式传入 `dependencies` 注入完整环境对象。
+  2. **修复 Duo 评论输入框在 323pt 右栏溢出被视频窗口裁切及键盘弹出工具栏错乱**（`bili/Sources/Features/Dynamic/RichCommentComposer.swift`、`bili/Sources/Features/VideoDetail/VideoDetailDanmakuActions.swift`、`bili/Sources/Features/VideoDetail/VideoDetailTabSwipeNavigation.swift`、`bili/Sources/Features/VideoDetail/VideoDetailSwiftUIContainer.swift`、`bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellContentView.swift`）：
+     - 将 `RichCommentComposerView.toolbarControls` 左侧 6 枚玻璃工具按钮包裹进 `.scrollBounceBehavior(.basedOnSize)` 横向滚动容器、右侧固定发送按钮，并在分栏模式下收紧左右外边距至 `10pt`、补齐内部 `RichCommentTextView` / `VStack` 全宽约束（同步收紧分栏弹幕输入框边距），使整张输入框卡片严格适配 Duo `323pt` 右栏宽度，不再向左溢出至视频边界被裁切。
+     - `VideoDetailBottomToolbarModifier.resolveToolbarGeometry(proxy:)` 结合 `keyWindow.bounds.size` 计算参考高度，避免系统键盘弹出压缩 `proxy.size.height` 后误将 `isTwoColumnSplit` 翻回 `false` 导致右侧竖栏退化回 `[简介, 评论]` 按钮。
+     - 扩展 `VideoDetailSwiftUIContainerModel.updateBottomToolbarVisibility()` 与 `VideoDetailSplitColumnSheetContainerController`：分栏下弹出内联输入条或评论回复/查看对话弹窗时自动隐藏底层 Duo 竖向工具条与分栏底部栏，防止与输入框发送键或弹窗重叠。
+  3. **分栏评论弹窗改为弹出前配置原生动画并修复评论正文全宽排版**（`bili/Sources/DesignSystem/AppNativeSheetPresentation.swift`、`bili/Sources/Features/VideoDetail/CommentSharedPresentation.swift`、`bili/Sources/Features/VideoDetail/VideoDetailCommentSheets.swift`、`bili/Sources/Features/VideoDetail/VideoDetailView.swift`）：
+     - 以 `AppSplitCommentsSheetPresenter` 替换原先弹出后才在 `viewWillAppear` 补配的 `AppSplitCommentsSheetConfigurator`：在调用 `root.present(host, animated: true)` **之前**即完成 `modalPresentationStyle = .pageSheet`、`preferredContentSize`、`prefersPageSizing = false`、`widthFollowsPreferredContentSizeWhenEdgeAttached = true`、`largestUndimmedDetentIdentifier = .large` 及 iOS 27+ `preferredPlacement = .trailing` 配置，使弹窗直接从底部沿右侧评论区目标位置垂直升起，消除先居中再横移跳动。
+     - 新增 `SplitCommentsSheetHostingController` 递归抵消 Duo 贴右栏弹窗从屏幕及子 `UINavigationController` 继承的 `72–76pt` 右侧竖向栏安全区，并在分栏评论弹窗内启用顶栏关闭/返回与刷新按钮（`.topBarLeading` / `.topBarTrailing`，隐藏 `.bottomBar`），同时保持 `653pt` 满高且不触发底层窗口状态栏轴向重排；iPhone 竖屏继续保留原有 `.bottomBar`。
+     - 将 `CommentReplyItemRowBody.expandsContentColumn` 默认设为 `true`，为 `CommentTranslatableBodyView` 与回复/对话列表容器补齐 `.frame(maxWidth: .infinity, alignment: .leading)`，并在分栏评论弹窗中使用紧凑 `14pt` 水平边距。
+  4. **新增与更新回归单测**（`biliTests/RootTabBarVisibilityTests.swift`、`biliTests/VideoDetailTabSwipeNavigationTests.swift`）：
+     - 扩展 `testSplitCommentsSheetAnchorsToTrailingColumnWithNativeLiquidGlass` 校验 `preferredContentSize.width == 311`、`safeAreaInsets.right <= 2`、`height >= 85%` 及真实 `BiliInteractiveAttributedLabel` 正文宽度充分利用弹窗宽；新增 `testSplitRichCommentComposerFitsWithinDuoCommentsColumnWidth` 与 `testTwoColumnSplitAllowsGlobalSwipeBackOutsidePlayerEvenWhenSelectedTabIsComments`。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `2.0.3 (543)`，`iPhone Duo` / iOS `27.1` / `04780036-FD65-4893-BEC1-1401DD821C06`）：
+  - 定向 6 项回归测试全部通过（`** TEST SUCCEEDED **`）：`testSplitCommentsSheetAnchorsToTrailingColumnWithNativeLiquidGlass`、`testSplitRichCommentComposerFitsWithinDuoCommentsColumnWidth`、`testTwoColumnSplitAllowsGlobalSwipeBackOutsidePlayerEvenWhenSelectedTabIsComments`、`testHorizontalSwipeControllerScrollFailureRequirementAndBackArbitration`、`testVideoDetailContainerPreservesPlayerAndSurfaceIdentityAcrossContinuousResizing`、`testVideoDetailShellLayoutSwitchesModesSmoothly`。
+  - 完整 `RootTabBarVisibilityTests` **12/12** 全部通过（`** TEST EXECUTE SUCCEEDED **`）。
+  - Build `2.0.3 (543)` 已安装并启动到 `iPhone Duo` 模拟器（Bundle ID `cc.bili`，PID `76797`，`Info.plist` 核验为 `2.0.3 / 543`）。
+- **待多形态交互实测确认**：
+  - 在 `iPhone Duo` 模拟器展开横屏实测：（1）视频窗口外的左栏简介/推荐与右栏评论区任意位置原生全局右滑返回（视频窗口内保持不触发）；（2）点击评论输入时输入框卡片完整居中于右栏且不被左侧视频裁切、底层右侧竖栏自动隐藏；（3）点击「查看回复 / 查看对话」时原生 Liquid Glass 弹窗直接从底部沿右栏升起、满高展示且正文文本充分利用弹窗宽度。
+  - `iPhone 18 Pro Max` 默认模拟器与物理真机 `RCe2027`、iPad 真机尚未复跑/安装 Build `543`（注：`VideoDetailTabSwipeNavigationTests` 内 2 项旧 detent 断言用例为分支既有失败，与本轮改动无关）。

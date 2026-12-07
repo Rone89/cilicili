@@ -448,6 +448,8 @@ struct VideoDetailCommentThreadSheetPresentation: Identifiable {
 }
 
 private struct VideoDetailSheetHostModifier: ViewModifier {
+    @EnvironmentObject private var dependencies: AppDependencies
+    @Environment(\.openVideoOwnerRouteAction) private var openVideoOwnerRoute
     @ObservedObject var viewModel: VideoDetailViewModel
     @ObservedObject var libraryStore: LibraryStore
     @ObservedObject var splitColumnOverlay: VideoDetailSplitColumnOverlayController
@@ -499,6 +501,25 @@ private struct VideoDetailSheetHostModifier: ViewModifier {
                     submitReply: dialog.submitReply,
                     submitReplyWithMetadata: dialog.submitReplyWithMetadata
                 )
+                .environmentObject(dependencies)
+                .environmentObject(libraryStore)
+                .environmentObject(dependencies.sessionStore)
+                .environment(\.openVideoOwnerRouteAction, openVideoOwnerRoute)
+                .environment(
+                    \.videoDetailStandardHorizontalInset,
+                    sheetContext.adaptiveMode == .twoColumnSplit ? 14 : libraryStore.standardPageHorizontalInset
+                )
+                .environment(\.commentContentOwnerMID, viewModel.detail.owner?.mid)
+                .commentLikeTarget(
+                    oid: viewModel.commentTarget?.oid,
+                    type: viewModel.commentTarget?.type,
+                    referer: viewModel.detail.bvid.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        ? "https://www.bilibili.com"
+                        : "https://www.bilibili.com/video/\(viewModel.detail.bvid.trimmingCharacters(in: .whitespacesAndNewlines))"
+                )
+                .environment(\.commentTimestampJumpContext, viewModel.commentTimestampJumpContext)
+                .environment(\.commentModerationContext, viewModel.makeCommentModerationContext())
+                .environment(\.commentActionCoordinator, viewModel.commentActionCoordinator)
             }
             .appFullWidthVideoSheet(
                 item: $splitColumnOverlay.selectionSheet,
@@ -721,16 +742,22 @@ private struct VideoDetailSheetHostModifier: ViewModifier {
     ) -> some View {
         let bvid = viewModel.detail.bvid.trimmingCharacters(in: .whitespacesAndNewlines)
         let referer = bvid.isEmpty ? "https://www.bilibili.com" : "https://www.bilibili.com/video/\(bvid)"
+        let sheetHorizontalInset =
+            splitColumnOverlay.videoSheetContext.adaptiveMode == .twoColumnSplit
+            ? 14 : libraryStore.standardPageHorizontalInset
         return viewModel.makeCommentRepliesSheet(
             presentation: presentation, submitReply: submitReply,
             submitReplyWithMetadata: submitReplyWithMetadata
-        ).environment(\.videoDetailStandardHorizontalInset, libraryStore.standardPageHorizontalInset)
+        ).environmentObject(dependencies).environmentObject(libraryStore).environmentObject(dependencies.sessionStore)
+            .environment(\.openVideoOwnerRouteAction, openVideoOwnerRoute)
+            .environment(\.videoDetailStandardHorizontalInset, sheetHorizontalInset)
             .environment(\.videoDetailBelowPlayerSheetMaxHeight, maxHeight).environment(
                 \.commentContentOwnerMID, viewModel.detail.owner?.mid
             ).commentLikeTarget(
                 oid: viewModel.commentTarget?.oid, type: viewModel.commentTarget?.type, referer: referer
             ).environment(\.commentTimestampJumpContext, viewModel.commentTimestampJumpContext).environment(
-                \.commentModerationContext, viewModel.makeCommentModerationContext())
+                \.commentModerationContext, viewModel.makeCommentModerationContext()
+            ).environment(\.commentActionCoordinator, viewModel.commentActionCoordinator)
     }
 
     private func moreControlsSheetContent(

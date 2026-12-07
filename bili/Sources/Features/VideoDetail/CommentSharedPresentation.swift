@@ -809,6 +809,7 @@ private struct CommentOwnerProfileRoute: Identifiable {
 struct CommentOwnerProfileNavigationContainer<Content: View>: View {
     @Environment(\.commentSheetToolbarConfiguration) private var toolbarConfiguration
     @Environment(\.openAppURLAction) private var openAppURL
+    @Environment(\.usesSplitCommentsTopBarChrome) private var usesSplitCommentsTopBarChrome
     @State private var profileRoute: CommentOwnerProfileRoute?
     var title: String = "评论"
     @ViewBuilder let content: () -> Content
@@ -822,18 +823,30 @@ struct CommentOwnerProfileNavigationContainer<Content: View>: View {
                 .navigationTitle(title)
                 .navigationBarTitleDisplayMode(.inline)
                 .softTopScrollEdgeContainer()
-                .nativeBottomScrollEdgeBlur()
+                .nativeBottomScrollEdgeBlur(isEnabled: !usesSplitCommentsTopBarChrome)
                 .toolbar {
-                    ToolbarItem(placement: .bottomBar) {
-                        AppSheetCloseButton(action: toolbarConfiguration.onDismiss, accessibilityLabel: "返回")
-                    }
-                    ToolbarSpacer(.flexible, placement: .bottomBar)
-                    ToolbarItem(placement: .bottomBar) {
-                        Button("刷新", systemImage: "arrow.clockwise", action: toolbarConfiguration.onRefresh)
-                            .tint(.primary)
-                            .accessibilityLabel("刷新评论")
+                    if usesSplitCommentsTopBarChrome {
+                        ToolbarItem(placement: .topBarLeading) {
+                            AppSheetCloseButton(action: toolbarConfiguration.onDismiss, accessibilityLabel: "关闭")
+                        }
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button("刷新", systemImage: "arrow.clockwise", action: toolbarConfiguration.onRefresh)
+                                .tint(.primary)
+                                .accessibilityLabel("刷新评论")
+                        }
+                    } else {
+                        ToolbarItem(placement: .bottomBar) {
+                            AppSheetCloseButton(action: toolbarConfiguration.onDismiss, accessibilityLabel: "返回")
+                        }
+                        ToolbarSpacer(.flexible, placement: .bottomBar)
+                        ToolbarItem(placement: .bottomBar) {
+                            Button("刷新", systemImage: "arrow.clockwise", action: toolbarConfiguration.onRefresh)
+                                .tint(.primary)
+                                .accessibilityLabel("刷新评论")
+                        }
                     }
                 }
+                .toolbarVisibility(usesSplitCommentsTopBarChrome ? .hidden : .automatic, for: .bottomBar)
         }
         .commentOwnerProfileSheet(route: $profileRoute)
     }
@@ -847,6 +860,7 @@ struct CommentOwnerProfileNavigationContainer<Content: View>: View {
 
 struct CommentThreadNavigationContainer<Destination: Hashable, RootContent: View, DestinationContent: View>: View {
     @Environment(\.openAppURLAction) private var openAppURL
+    @Environment(\.usesSplitCommentsTopBarChrome) private var usesSplitCommentsTopBarChrome
     @Binding var path: [Destination]
     var rootTitle: String = "评论回复"
     var destinationTitle: String = "查看对话"
@@ -862,40 +876,68 @@ struct CommentThreadNavigationContainer<Destination: Hashable, RootContent: View
                 .navigationTitle(rootTitle)
                 .navigationBarTitleDisplayMode(.inline)
                 .softTopScrollEdgeContainer()
-                .nativeBottomScrollEdgeBlur()
+                .nativeBottomScrollEdgeBlur(isEnabled: !usesSplitCommentsTopBarChrome)
                 .toolbar {
-                    ToolbarItem(placement: .bottomBar) {
-                        AppSheetCloseButton(action: onDismiss, accessibilityLabel: "返回")
-                    }
-                    ToolbarSpacer(.flexible, placement: .bottomBar)
-                    ToolbarItem(placement: .bottomBar) {
-                        Button("刷新", systemImage: "arrow.clockwise", action: onRefreshRoot)
-                            .tint(.primary)
-                            .accessibilityLabel("刷新评论")
+                    if usesSplitCommentsTopBarChrome {
+                        ToolbarItem(placement: .topBarLeading) {
+                            AppSheetCloseButton(action: onDismiss, accessibilityLabel: "关闭")
+                        }
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button("刷新", systemImage: "arrow.clockwise", action: onRefreshRoot)
+                                .tint(.primary)
+                                .accessibilityLabel("刷新评论")
+                        }
+                    } else {
+                        ToolbarItem(placement: .bottomBar) {
+                            AppSheetCloseButton(action: onDismiss, accessibilityLabel: "返回")
+                        }
+                        ToolbarSpacer(.flexible, placement: .bottomBar)
+                        ToolbarItem(placement: .bottomBar) {
+                            Button("刷新", systemImage: "arrow.clockwise", action: onRefreshRoot)
+                                .tint(.primary)
+                                .accessibilityLabel("刷新评论")
+                        }
                     }
                 }
+                .toolbarVisibility(usesSplitCommentsTopBarChrome ? .hidden : .automatic, for: .bottomBar)
                 .navigationDestination(for: Destination.self) { destination in
                     wrappedContent(destinationContent(destination))
                         .navigationTitle(destinationTitle)
                         .navigationBarTitleDisplayMode(.inline)
                         .navigationBarBackButtonHidden(true)
                         .softTopScrollEdgeContainer()
-                        .nativeBottomScrollEdgeBlur()
+                        .nativeBottomScrollEdgeBlur(isEnabled: !usesSplitCommentsTopBarChrome)
                         .toolbar {
-                            ToolbarItem(placement: .bottomBar) {
-                                AppSheetBackButton {
-                                    if !path.isEmpty { _ = path.popLast() }
+                            if usesSplitCommentsTopBarChrome {
+                                ToolbarItem(placement: .topBarLeading) {
+                                    AppSheetBackButton {
+                                        if !path.isEmpty { _ = path.popLast() }
+                                    }
                                 }
-                            }
-                            ToolbarSpacer(.flexible, placement: .bottomBar)
-                            ToolbarItem(placement: .bottomBar) {
-                                Button("刷新", systemImage: "arrow.clockwise") {
-                                    onRefreshDestination(destination)
+                                ToolbarItem(placement: .topBarTrailing) {
+                                    Button("刷新", systemImage: "arrow.clockwise") {
+                                        onRefreshDestination(destination)
+                                    }
+                                    .tint(.primary)
+                                    .accessibilityLabel("刷新对话")
                                 }
-                                .tint(.primary)
-                                .accessibilityLabel("刷新对话")
+                            } else {
+                                ToolbarItem(placement: .bottomBar) {
+                                    AppSheetBackButton {
+                                        if !path.isEmpty { _ = path.popLast() }
+                                    }
+                                }
+                                ToolbarSpacer(.flexible, placement: .bottomBar)
+                                ToolbarItem(placement: .bottomBar) {
+                                    Button("刷新", systemImage: "arrow.clockwise") {
+                                        onRefreshDestination(destination)
+                                    }
+                                    .tint(.primary)
+                                    .accessibilityLabel("刷新对话")
+                                }
                             }
                         }
+                        .toolbarVisibility(usesSplitCommentsTopBarChrome ? .hidden : .automatic, for: .bottomBar)
                 }
         }
         .commentOwnerProfileSheet(route: $profileRoute)
@@ -1572,7 +1614,7 @@ struct CommentTranslatableBodyView: View {
                 typographyRole: typographyRole, onNonLinkTap: onNonLinkTap, onExpand: onExpand)
             if comment.canTranslate { translationToggleButton(entry: entry).padding(.top, 4) }
             CommentRichMetadataView(comment: comment, displayedContent: displayedContent)
-        }.onAppear { translationEntry = translationStore.entry(for: comment.rpid) }.onChange(of: comment.rpid) {
+        }.frame(maxWidth: .infinity, alignment: .leading).onAppear { translationEntry = translationStore.entry(for: comment.rpid) }.onChange(of: comment.rpid) {
             _, newRPID in translationEntry = translationStore.entry(for: newRPID)
         }.onReceive(translationStore.entryChangedPublisher) { changedID in
             guard changedID == comment.rpid else { return }

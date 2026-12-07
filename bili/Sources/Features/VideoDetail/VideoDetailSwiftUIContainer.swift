@@ -766,7 +766,9 @@ struct VideoRotationFrameReportFloatingWindow: View {
     }
     private func updateBottomToolbarVisibility() {
         let hidesForInlineOverlay =
-            lastAdaptiveMode == .compactStacked && !lastUsesDuoFoldedHorizontalBounds && hasActiveInlineOverlay
+            ((lastAdaptiveMode == .compactStacked && !lastUsesDuoFoldedHorizontalBounds)
+                || lastAdaptiveMode == .twoColumnSplit)
+            && hasActiveInlineOverlay
         let shouldHide = lastUsesFullscreenLayout || hidesForInlineOverlay
         if contentState.hidesBottomToolbar != shouldHide { contentState.hidesBottomToolbar = shouldHide }
         if lastHidesBottomToolbarForInlineOverlay != hidesForInlineOverlay {
@@ -1434,9 +1436,9 @@ struct VideoRotationFrameReportFloatingWindow: View {
             ZStack(alignment: .topLeading) {
                 if isTwoColumnSplit {
                     VideoDetailSplitDetailPane(
-                        viewModel: viewModel, updateGate: model.contentUpdateGate, runtimeSettings: runtimeSettings,
-                        state: model.contentState, layoutWidth: layout.detailContentFrame.width,
-                        standardHorizontalInset: detailHorizontalInset,
+                        dependencies: dependencies, viewModel: viewModel, updateGate: model.contentUpdateGate,
+                        runtimeSettings: runtimeSettings, state: model.contentState,
+                        layoutWidth: layout.detailContentFrame.width, standardHorizontalInset: detailHorizontalInset,
                         bottomInset: max(model.rootSafeAreaInsets.bottom, 16),
                         onShowNetworkDiagnostics: onShowNetworkDiagnostics,
                         onShowFavoriteFolders: onShowFavoriteFolders, onShowCoinPicker: onShowCoinPicker,
@@ -1533,7 +1535,7 @@ struct VideoRotationFrameReportFloatingWindow: View {
                         ).zIndex(3)
                     }
                 }
-                if isTwoColumnSplit, !usesVerticalRailInSplit {
+                if isTwoColumnSplit, !usesVerticalRailInSplit, !model.contentState.hidesBottomToolbar {
                     VideoDetailSplitColumnBottomToolbar(
                         navigationHistory: model.navigationHistory, onNavigateBack: onNavigateBack,
                         onOpenCommentComposer: { onOpenCommentComposer(nil) },
@@ -1810,6 +1812,7 @@ struct VideoRotationFrameReportFloatingWindow: View {
         contentModel.contentState.tabSwipeDriver.finalizeActiveAnimatorImmediatelyIfNeeded()
     }
     var isSwipeTabSwitchEnabled: Bool { runtimeSettings.swipeTabSwitchEnabled }
+    var isTwoColumnSplitActive: Bool { contentModel.isTwoColumnSplitActive }
     var isPortraitVideo: Bool { contentModel.videoAspectRatio < 0.9 }
     func setSecondaryContentMounted(_ mounted: Bool) { contentModel.setSecondaryContentMounted(mounted) }
     func setBackgroundRenderFreezeActive(_ active: Bool) { contentModel.setBackgroundRenderFreezeActive(active) }
@@ -3002,6 +3005,9 @@ extension VideoDetailRotationBridgeViewController: VideoDetailRotationBridgeDele
 }
 
 extension VideoDetailRotationBridgeViewController: UIGestureRecognizerDelegate {
+    private var effectiveSwipeTabSwitchEnabledForSystemBack: Bool {
+        contentController.isSwipeTabSwitchEnabled && !contentController.isTwoColumnSplitActive
+    }
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         guard isSystemBackGesture(gestureRecognizer) else { return true }
         guard !rotationCoordinator.isAnyFullscreen else { return false }
@@ -3015,7 +3021,7 @@ extension VideoDetailRotationBridgeViewController: UIGestureRecognizerDelegate {
         let isEdgeBackGesture = gestureRecognizer === navigationController.interactivePopGestureRecognizer
         guard
             VideoDetailTabSwipeNavigationPolicy.shouldBeginSystemBackGesture(
-                swipeTabSwitchEnabled: contentController.isSwipeTabSwitchEnabled,
+                swipeTabSwitchEnabled: effectiveSwipeTabSwitchEnabledForSystemBack,
                 selectedTab: contentController.currentSelectedContentTab, velocity: velocity, translation: translation,
                 isEdgeBackGesture: isEdgeBackGesture)
         else { return false }
@@ -3029,7 +3035,7 @@ extension VideoDetailRotationBridgeViewController: UIGestureRecognizerDelegate {
         guard !contentController.hasActiveSplitColumnOverlay else { return false }
         guard
             VideoDetailTabSwipeNavigationPolicy.allowsSystemBackGesture(
-                swipeTabSwitchEnabled: contentController.isSwipeTabSwitchEnabled,
+                swipeTabSwitchEnabled: effectiveSwipeTabSwitchEnabledForSystemBack,
                 selectedTab: contentController.currentSelectedContentTab)
         else { return false }
         return !contentController.playerFrame.contains(touch.location(in: view))
@@ -3040,7 +3046,7 @@ extension VideoDetailRotationBridgeViewController: UIGestureRecognizerDelegate {
         guard let navigationController, gestureRecognizer === navigationController.interactivePopGestureRecognizer,
             !rotationCoordinator.isAnyFullscreen, !contentController.hasActiveSplitColumnOverlay,
             VideoDetailTabSwipeNavigationPolicy.allowsSystemBackGesture(
-                swipeTabSwitchEnabled: contentController.isSwipeTabSwitchEnabled,
+                swipeTabSwitchEnabled: effectiveSwipeTabSwitchEnabledForSystemBack,
                 selectedTab: contentController.currentSelectedContentTab),
             let scrollView = otherGestureRecognizer.view as? UIScrollView,
             otherGestureRecognizer === scrollView.panGestureRecognizer, scrollView.isDescendant(of: view),

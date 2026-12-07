@@ -20,7 +20,7 @@ private struct CommentReplyItemRowBody: View {
     let display: VideoDetailCommentDisplayModel
     let avatarSize: CGFloat
     var usesDialogImageGrid = false
-    var expandsContentColumn = false
+    var expandsContentColumn = true
     var showDialog: (() -> Void)?
     var verticalPadding: CGFloat = 10
     var body: some View {
@@ -28,7 +28,7 @@ private struct CommentReplyItemRowBody: View {
             HStack(alignment: .top, spacing: 10) {
                 CommentAvatar(urlString: display.avatarURLString, owner: display.authorOwner, size: avatarSize)
                 contentColumn
-            }
+            }.frame(maxWidth: .infinity, alignment: .leading)
         }.padding(.vertical, verticalPadding).commentActionsMenu(
             longPressEnabled: longPressCommentActionsEnabled, text: comment.content?.message, copyTitle: "复制评论",
             replyAction: replyAction, comment: comment)
@@ -48,7 +48,7 @@ private struct CommentReplyItemRowBody: View {
             CommentTranslatableBodyView(
                 comment: comment, font: .subheadline, textColor: CommentPalette.bodyText, emoteSize: 20,
                 typographyRole: .commentBody, onNonLinkTap: commentTapAction
-            ).padding(.top, 4).fixedSize(horizontal: false, vertical: true)
+            ).frame(maxWidth: .infinity, alignment: .leading).padding(.top, 4).fixedSize(horizontal: false, vertical: true)
             if !display.pictures.isEmpty {
                 if usesDialogImageGrid {
                     DynamicCommentImageGrid(images: display.pictures).padding(.top, 8)
@@ -209,7 +209,7 @@ private struct CommentDialogPageView: View {
                         .vertical, 14)
                     Divider()
                     dialogStateBody(snapshot: snapshot)
-                }
+                }.frame(maxWidth: .infinity, alignment: .leading)
             }.defersRemoteImageLoadsDuringFastScroll().nativeTopScrollEdgeEffect().task(
                 id: store.contentRevision
             ) { await loadDialog(rootComment, focusReply) }.onAppear {
@@ -460,7 +460,7 @@ private struct CommentRepliesSheetContentHost: View {
                         }, selectSort: { sort in Task { await selectReplySort(sort, rootComment) } }
                     ).padding(.horizontal, pad).padding(.vertical, 10)
                     repliesContentBody(snapshot: snapshot, blockedAuthorMIDs: blockedAuthorMIDs, pad: pad)
-                }
+                }.frame(maxWidth: .infinity, alignment: .leading)
             }.defersRemoteImageLoadsDuringFastScroll().nativeTopScrollEdgeEffect().task(
                 id: "\(store.contentRevision)-\(isActiveScreen)"
             ) {
@@ -549,7 +549,7 @@ private struct CommentRepliesSheetContentHost: View {
                     }
                 }
                 repliesFooter(snapshot: snapshot).padding(.horizontal, pad).padding(.vertical, 12)
-            }
+            }.frame(maxWidth: .infinity, alignment: .leading)
         }
     }
     private func repliesFooter(snapshot: VideoDetailCommentThreadRepliesSnapshot) -> some View {

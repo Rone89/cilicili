@@ -515,6 +515,10 @@ struct VideoDetailDanmakuComposerPresenter: UIViewControllerRepresentable {
                 if didSend { self?.didSendCurrentTarget = true }
                 targetBinding.wrappedValue = nil
             }
+            let effectiveHorizontalPadding: CGFloat =
+                (splitColumnOverlay?.isSplitColumnMode == true)
+                ? min(horizontalPadding, 10)
+                : horizontalPadding
             let rootView = AnyView(
                 ZStack(alignment: .bottom) {
                     Color.black.opacity(0.24).ignoresSafeArea().contentShape(Rectangle()).onTapGesture {
@@ -522,7 +526,7 @@ struct VideoDetailDanmakuComposerPresenter: UIViewControllerRepresentable {
                     }
                     VideoDetailDanmakuComposerView(
                         initialDraft: initialDraft, style: style, isVIPAccount: isVIPAccount, isLoggedIn: isLoggedIn,
-                        horizontalPadding: horizontalPadding, onDraftChange: onDraftChange, onSubmit: onSubmit,
+                        horizontalPadding: effectiveHorizontalPadding, onDraftChange: onDraftChange, onSubmit: onSubmit,
                         onClose: closeComposer)
                 }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom).environment(
                     \.colorScheme, colorScheme

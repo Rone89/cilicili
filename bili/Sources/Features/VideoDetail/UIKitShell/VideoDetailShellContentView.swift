@@ -1051,7 +1051,60 @@ struct VideoDetailVerticalToolbarTabButton: View {
     }
 }
 
+@MainActor private struct VideoDetailSplitVerticalScrollHost<Content: View>: UIViewRepresentable {
+    let content: Content
+    init(@ViewBuilder content: () -> Content) { self.content = content() }
+    func makeCoordinator() -> Coordinator { Coordinator(rootView: content) }
+    func makeUIView(context: Context) -> VideoDetailEdgeEffectScrollView {
+        let scrollView = VideoDetailEdgeEffectScrollView(frame: .zero)
+        scrollView.backgroundColor = .clear
+        scrollView.alwaysBounceVertical = true
+        scrollView.alwaysBounceHorizontal = false
+        scrollView.showsVerticalScrollIndicator = true
+        scrollView.showsHorizontalScrollIndicator = false
+        scrollView.contentInsetAdjustmentBehavior = .never
+        scrollView.topEdgeEffect.style = .automatic
+        scrollView.topEdgeEffect.isHidden = false
+        let hostedView = context.coordinator.hostingController.view!
+        hostedView.backgroundColor = .clear
+        hostedView.translatesAutoresizingMaskIntoConstraints = false
+        scrollView.addSubview(hostedView)
+        NSLayoutConstraint.activate([
+            hostedView.leadingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.leadingAnchor),
+            hostedView.trailingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.trailingAnchor),
+            hostedView.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor),
+            hostedView.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor),
+            hostedView.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor),
+        ])
+        return scrollView
+    }
+    func updateUIView(_ scrollView: VideoDetailEdgeEffectScrollView, context: Context) {
+        context.coordinator.hostingController.rootView = content
+        context.coordinator.hostingController.view.invalidateIntrinsicContentSize()
+    }
+    static func dismantleUIView(_ scrollView: VideoDetailEdgeEffectScrollView, coordinator: Coordinator) {
+        coordinator.hostingController.view.removeFromSuperview()
+    }
+    @MainActor final class Coordinator {
+        let hostingController: UIHostingController<Content>
+        init(rootView: Content) {
+            let controller = UIHostingController(rootView: rootView)
+            controller.sizingOptions = [.intrinsicContentSize]
+            controller.safeAreaRegions = []
+            controller.view.backgroundColor = .clear
+            self.hostingController = controller
+        }
+    }
+}
+
 struct VideoDetailSplitDetailPane: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.appContentColorScheme) private var appContentColorScheme
+    @Environment(\.appThemeTintColor) private var appThemeTintColor
+    @Environment(\.videoDetailActionButtonStyle) private var actionButtonStyle
+    @Environment(\.markRelatedVideoNavigation) private var markRelatedVideoNavigation
+    @Environment(\.openAppURLAction) private var openAppURL
+    let dependencies: AppDependencies
     let viewModel: VideoDetailViewModel
     @ObservedObject var updateGate: VideoDetailContentUpdateGate
     @ObservedObject var runtimeSettings: VideoDetailRuntimeSettingsStore
@@ -1070,7 +1123,7 @@ struct VideoDetailSplitDetailPane: View {
         let _ = updateGate.revision
         let mountsSecondaryContent =
             !runtimeSettings.defersVideoDetailSecondaryContent || state.mountsSecondaryContent
-        ScrollView {
+        VideoDetailSplitVerticalScrollHost {
             VStack(alignment: .leading, spacing: PlaybackDetailContentMetrics.spacing) {
                 VideoDetailLoadedDetailContentPage(
                     viewModel: viewModel, detail: viewModel.detail, layoutWidth: layoutWidth,
@@ -1082,15 +1135,22 @@ struct VideoDetailSplitDetailPane: View {
             .frame(width: layoutWidth, alignment: .leading)
             .padding(.top, PlaybackDetailContentMetrics.topPadding)
             .padding(.bottom, max(bottomInset, 20) + 12)
+            .environmentObject(dependencies)
+            .environmentObject(dependencies.libraryStore)
+            .environmentObject(dependencies.sessionStore)
+            .environment(\.colorScheme, appContentColorScheme ?? colorScheme)
+            .environment(\.appContentColorScheme, appContentColorScheme)
+            .environment(\.appThemeTintColor, appThemeTintColor)
+            .environment(\.videoDetailActionButtonStyle, actionButtonStyle)
+            .environment(\.markRelatedVideoNavigation, markRelatedVideoNavigation)
+            .environment(\.openAppURLAction, openAppURL)
+            .environment(\.videoDetailStandardHorizontalInset, standardHorizontalInset)
+            .environment(\.shouldAllowVideoRouteTap, { allowsContentTap })
+            .environment(\.openVideoOwnerRouteAction, openVideoOwnerRoute)
+            .environment(\.commentContentOwnerMID, viewModel.detail.owner?.mid)
         }
-        .scrollIndicators(.automatic)
-        .scrollEdgeEffectStyle(.automatic, for: .top)
         .background(VideoDetailTheme.background)
         .allowsHitTesting(!state.suppressesInteractiveContentActions)
-        .environment(\.videoDetailStandardHorizontalInset, standardHorizontalInset)
-        .environment(\.shouldAllowVideoRouteTap, { allowsContentTap })
-        .environment(\.openVideoOwnerRouteAction, openVideoOwnerRoute)
-        .environment(\.commentContentOwnerMID, viewModel.detail.owner?.mid)
         .accessibilityIdentifier("video.detail.split.detailPane")
     }
 }
@@ -1394,12 +1454,15 @@ extension EnvironmentValues {
     private var lastReportedOverlayVisible = false
     var onOverlayVisibilityChange: ((Bool) -> Void)?
     var hasVisibleOverlay: Bool { inlineComposerHost != nil }
+    private var shouldHideUnderlyingBottomToolbar: Bool {
+        inlineComposerHost != nil || currentCommentThreadPresentation != nil || overlay.commentDialogSheet != nil
+    }
     private func notifyOverlayVisibilityIfNeeded() {
-        let visible = hasVisibleOverlay
-        viewIfLoaded?.isUserInteractionEnabled = visible
-        guard visible != lastReportedOverlayVisible else { return }
-        lastReportedOverlayVisible = visible
-        onOverlayVisibilityChange?(visible)
+        viewIfLoaded?.isUserInteractionEnabled = (inlineComposerHost != nil)
+        let hidesToolbar = shouldHideUnderlyingBottomToolbar
+        guard hidesToolbar != lastReportedOverlayVisible else { return }
+        lastReportedOverlayVisible = hidesToolbar
+        onOverlayVisibilityChange?(hidesToolbar)
     }
     init(
         overlay: VideoDetailSplitColumnOverlayController, viewModel: VideoDetailViewModel,
@@ -1441,10 +1504,14 @@ extension EnvironmentValues {
     }
     func updateCommentThreadPresentation(_ presentation: VideoDetailCommentThreadSheetPresentation?) {
         currentCommentThreadPresentation = presentation
+        notifyOverlayVisibilityIfNeeded()
     }
     private func bindOverlayState() {
         overlay.$inlineComposer.receive(on: RunLoop.main).sink { [weak self] in self?.syncInlineComposer($0) }.store(
             in: &cancellables)
+        overlay.$commentDialogSheet.receive(on: RunLoop.main).sink { [weak self] _ in
+            self?.notifyOverlayVisibilityIfNeeded()
+        }.store(in: &cancellables)
     }
     private var videoReferer: String {
         let bvid = viewModel.detail.bvid.trimmingCharacters(in: .whitespacesAndNewlines)
