@@ -7887,3 +7887,16 @@
   - Build `2.0.3 (549)` 已覆盖安装并拉起到 `iPhone Duo` 模拟器（Bundle ID `cc.bili`，PID `89087`，容器 `Info.plist` 核验为 `2.0.3 / 549`）。
 - **待多形态交互实测确认**：
   - 在 `iPhone Duo` 展开横屏打开含少量分P（2–4P）与长合集/多P视频，实测弹窗贴合左栏视频下方弹出（上方视频与右栏评论同时 100% 可见）、双列紧凑卡片切集、正倒序切换自动居中及抓手上拉展开第二档体验；`iPhone 18 Pro Max` 默认模拟器、iPad 与物理真机 `RCe2027` 尚未安装 Build `549`。
+
+
+### 本轮更新（2026-12-07：编译打包 2.0.3 / Build 550 未签名 Release IPA）
+- **分支与工作树**：独立 worktree `/Users/rayc/Desktop/ccswift/build/worktrees/2.0.3`，分支 `2.0.3`（基于 `5983aa68`），主仓 `/Users/rayc/Desktop/ccswift` 保持 `main` 干净未改动；按规范将全部 6 处 `CURRENT_PROJECT_VERSION` 递增至 `550`（`MARKETING_VERSION = 2.0.3` 保持同步）。
+- **已验证打包结果**：
+  - 通过共享 `Xcode-27` 缓存执行 `Scripts/build-release-unsigned-ipa.sh` 完成 `Release`（`iphoneos`）未签名编译打包。
+  - **输出产物**：
+    - IPA：`/Users/rayc/Desktop/ccswift/build/worktrees/2.0.3/build/release-unsigned-ipa/bili-release-unsigned.ipa`（`27M`）
+    - 元数据与校验文件：`build-info.json`、`bili-release-unsigned.ipa.sha256`
+    - 构建日志：`/Users/rayc/Desktop/ccswift/build/worktrees/2.0.3/build/logs/release-unsigned-ipa.log`
+  - **包体核验**：Bundle ID `com.rayc.cilicili`，版本 `2.0.3`，Build `550`，`signed: false`，`zipinfo` 核验包内无 `_CodeSignature` 与 `embedded.mobileprovision`，SHA-256 为 `a3d12ef49d048d0fad77388b97cebfb44ee13780fe967fc106a30fc6c0915cc2`（本地打包产物，非远端 CI 产物）。
+- **待真机 / 平板侧载实测确认**：
+  - 待用户通过自签工具侧载 `2.0.3 (550)` 到 iPad / iPhone 真机，实测横屏三区双栏播放页、右侧局部液态玻璃评论弹窗与左栏视频下方自适应双档分P弹窗体验。
