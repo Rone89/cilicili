@@ -7792,3 +7792,11 @@
     - 另 3 项非本轮改动领域的原有失败用例：`VideoDetailTabSwipeNavigationTests` 的 2 项旧弹窗 detent 断言用例及 `PlaybackDetailSharedLayoutTests.testSystemRotationNotifiesOuterToolbarWithoutFullscreenButton`。
 - **待多形态设备实测确认**：
   - 尚未将 Build `532` 安装到 `iPhone Duo` 模拟器、iPad 或真机 `RCe2027`；待安装后实测 iPad / Duo 横屏三区同屏排版、左栏播放器吸顶 + 下方简介与 2 列/1 列相关推荐滚动、右栏评论流及原生液态玻璃发评论/回复弹窗体验。
+
+
+### 本轮更新（2026-12-07：编译并安装 2.0.3 / Build 533 到 iPhone Duo 模拟器）
+- **分支与工作树**：独立 worktree `/Users/rayc/Desktop/ccswift/build/worktrees/2.0.3`，分支 `2.0.3`（基于 `6fa21b0c`）；按用户明确要求递增 6 处 `CURRENT_PROJECT_VERSION` 至 `533`（`MARKETING_VERSION = 2.0.3` 保持同步），无额外源码改动；主仓 `/Users/rayc/Desktop/ccswift` 保持 `main` 干净。
+- **已验证安装结果**：
+  - 通过共享 `Xcode-27` 缓存完成 `Debug` 模拟器编译（`** BUILD SUCCEEDED **`），已覆盖安装并拉起到 `iPhone Duo`（iOS `27.1`，`04780036-FD65-4893-BEC1-1401DD821C06`，Bundle ID `cc.bili`，PID `68647`），容器内 `Info.plist` 核验为 `2.0.3 (533)`。
+- **待交互实测确认**：
+  - 在 `iPhone Duo` 展开内屏横屏态（右侧竖栏与横向模式）实测全新三区双栏视频播放页：左栏顶部吸顶播放器 + 下方简介与推荐独立滚动、右栏全高评论区（顶部固定评论数与排序 Header）、以及精简后的右侧竖栏/底部 Liquid Glass 发评论与发弹幕交互；物理真机 `RCe2027` 尚未安装 Build `532/533`。
