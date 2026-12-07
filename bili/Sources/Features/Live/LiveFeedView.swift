@@ -189,7 +189,7 @@ private struct LiveCategoryToolbarButton: View {
             Label("直播分类", systemImage: viewModel.selectedCategory == nil
                     ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill"
             ).labelStyle(.iconOnly)
-        }.tint(.primary).menuOrder(.fixed).accessibilityLabel("直播分类").accessibilityValue(selectedTitle)
+        }.tint(.primary).foregroundStyle(.primary).menuOrder(.fixed).accessibilityLabel("直播分类").accessibilityValue(selectedTitle)
             .accessibilityIdentifier("live.feed.categories")
     }
     @ViewBuilder private func groupMenu(_ group: LiveAreaGroup) -> some View {
@@ -230,7 +230,8 @@ private struct LiveRefreshToolbarButton: View {
             if isLoading {
                 ProgressView().controlSize(.small)
             } else { Label("刷新直播", systemImage: "arrow.clockwise").labelStyle(.iconOnly) }
-        }.tint(.primary).disabled(isLoading).accessibilityLabel("刷新直播").accessibilityIdentifier("live.feed.refresh")
+        }.tint(.primary).foregroundStyle(.primary).disabled(isLoading).accessibilityLabel("刷新直播")
+            .accessibilityIdentifier("live.feed.refresh")
     }
 }
 

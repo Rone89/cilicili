@@ -15,6 +15,7 @@ import UIKit
     func setLandscape(_ landscape: Bool)
     func setPortraitFullscreen(_ active: Bool)
     func setBareSurfaceTransitionActive(_ active: Bool, retainsChromeTree: Bool)
+    func requestPlaybackControlsHideForRotation()
     func prewarmRotationChrome()
     func cancelRotationChromePrewarm()
     func refreshLayoutImmediately()
@@ -23,6 +24,7 @@ import UIKit
 
 extension PlayerSurfaceHosting {
     var isRotationChromePrewarmed: Bool { false }
+    func requestPlaybackControlsHideForRotation() {}
     func tearDown() {}
 }
 
@@ -141,6 +143,9 @@ struct PlayerSurfaceSnapshot: Equatable {
 }
 
 @MainActor final class PlayerPlaybackControlsVisibilityModel: ObservableObject {
+    nonisolated static let showAnimation: Animation = .smooth(duration: 0.26)
+    nonisolated static let hideAnimation: Animation = .smooth(duration: 0.28)
+    private static let hideRemovalDelayNanoseconds: UInt64 = 320_000_000
     @Published var isVisible = true
     @Published private(set) var opacity = 1.0
     @Published private(set) var acceptsHitTesting = true
@@ -165,6 +170,7 @@ struct PlayerSurfaceSnapshot: Equatable {
             showsPlaybackControls: showsPlaybackControls, isLayoutTransitioning: isLayoutTransitioning)
         if keepsVisible { cancelAutoHide() }
     }
+    func hideForRotation() { hide(animated: false) }
     func toggle(showsPlaybackControls: Bool, isLayoutTransitioning: Bool) {
         guard showsPlaybackControls else { return }
         if isVisible, opacity > 0.5 {
@@ -176,23 +182,40 @@ struct PlayerSurfaceSnapshot: Equatable {
     func hide(animated: Bool) {
         cancelAutoHide()
         hideCompletionTask?.cancel()
-        let update = { self.opacity = 0 }
+        hideCompletionTask = nil
         if animated && !UIAccessibility.isReduceMotionEnabled {
-            isVisible = true
-            acceptsHitTesting = false
-            withAnimation(.default, update)
-            hideCompletionTask = Task { @MainActor [weak self] in
-                try? await Task.sleep(nanoseconds: 350_000_000)
-                guard let self, !Task.isCancelled else { return }
-                self.isVisible = false
+            if !isVisible && opacity == 0 {
+                if acceptsHitTesting {
+                    var transaction = Transaction(animation: nil)
+                    transaction.disablesAnimations = true
+                    withTransaction(transaction) { self.acceptsHitTesting = false }
+                }
+                return
+            }
+            withAnimation(Self.hideAnimation) {
+                self.isVisible = true
                 self.acceptsHitTesting = false
+                self.opacity = 0
+            }
+            hideCompletionTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: Self.hideRemovalDelayNanoseconds)
+                guard let self, !Task.isCancelled else { return }
+                var transaction = Transaction(animation: nil)
+                transaction.disablesAnimations = true
+                withTransaction(transaction) {
+                    self.isVisible = false
+                    self.acceptsHitTesting = false
+                }
                 self.hideCompletionTask = nil
             }
         } else {
-            update()
-            isVisible = false
-            acceptsHitTesting = false
-            hideCompletionTask = nil
+            var transaction = Transaction(animation: nil)
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                self.opacity = 0
+                self.isVisible = false
+                self.acceptsHitTesting = false
+            }
         }
     }
     func show(
@@ -201,10 +224,21 @@ struct PlayerSurfaceSnapshot: Equatable {
         guard showsPlaybackControls else { return }
         hideCompletionTask?.cancel()
         hideCompletionTask = nil
-        isVisible = true
-        acceptsHitTesting = true
-        let update = { self.opacity = 1 }
-        if animated { withAnimation(.default, update) } else { update() }
+        if animated && !UIAccessibility.isReduceMotionEnabled {
+            withAnimation(Self.showAnimation) {
+                self.isVisible = true
+                self.acceptsHitTesting = true
+                self.opacity = 1
+            }
+        } else {
+            var transaction = Transaction(animation: nil)
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                self.isVisible = true
+                self.acceptsHitTesting = true
+                self.opacity = 1
+            }
+        }
         if scheduleAutoHide {
             self.scheduleAutoHide(
                 showsPlaybackControls: showsPlaybackControls, isLayoutTransitioning: isLayoutTransitioning)
@@ -268,6 +302,7 @@ struct BiliPlayerPlaybackControlsVisibilityActions {
             isLayoutTransitioning: configuration.isLayoutTransitioning)
     }
     func cancelAutoHide() { playbackControlsVisibility.cancelAutoHide() }
+    func hideForRotation() { playbackControlsVisibility.hideForRotation() }
 }
 
 struct BiliPlayerSpeedBoostActions {
@@ -648,7 +683,7 @@ struct BiliPlayerViewRuntimeContextBuilder {
         guard !viewModel.isTerminated, allowsPlaybackActivation else { return }
         if !configuration.isLayoutTransitioning { releaseRotationSnapshotAfterSurfaceSettle() }
         viewModel.setVideoGravity(videoGravity)
-        visibilityActions.scheduleAutoHide()
+        playbackControlsVisibility.hideForRotation()
     }
     private func handlePresentationChange() {
         guard !viewModel.isTerminated, allowsPlaybackActivation else { return }

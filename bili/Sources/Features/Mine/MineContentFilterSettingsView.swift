@@ -180,7 +180,9 @@ private struct KeywordFilterSettingsView: View {
                 }
             }
         }.tint(tintColor).listStyle(.insetGrouped).nativeTopScrollEdgeEffect().hiddenInlineNavigationTitle().toolbar {
-            ToolbarItem(placement: .topBarTrailing) { Button("完成") { dismiss() } }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("完成") { dismiss() }.tint(.primary).foregroundStyle(.primary)
+            }
         }
     }
     private func add(_ normalized: String) {

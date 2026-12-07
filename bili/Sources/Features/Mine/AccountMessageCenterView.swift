@@ -88,19 +88,21 @@ struct AccountMessageCenterView: View {
                         } else {
                             Image(systemName: "checkmark.circle")
                         }
-                    }.disabled(
+                    }.tint(.primary).foregroundStyle(.primary).disabled(
                         !sessionStore.isLoggedIn || viewModel.unreadSummary.total == 0 || viewModel.isMarkingAllRead
                     ).accessibilityLabel("通知全部已读")
                     Button {
                         Task { await viewModel.refreshUnread(force: true) }
                     } label: {
                         Image(systemName: "arrow.clockwise")
-                    }.disabled(!sessionStore.isLoggedIn || viewModel.unreadState.isLoading).accessibilityLabel("刷新账号消息")
+                    }.tint(.primary).foregroundStyle(.primary).disabled(
+                        !sessionStore.isLoggedIn || viewModel.unreadState.isLoading
+                    ).accessibilityLabel("刷新账号消息")
                     Button {
                         showsDiagnostics = true
                     } label: {
                         Image(systemName: "waveform.path.ecg")
-                    }.accessibilityLabel("账号消息诊断")
+                    }.tint(.primary).foregroundStyle(.primary).accessibilityLabel("账号消息诊断")
                 }
             }.task(id: sessionStore.playbackCredentialVersion) {
                 if sessionStore.isLoggedIn { await viewModel.refreshUnread() }
@@ -215,7 +217,7 @@ private struct AccountMessageInboxView: View {
                     }
                 } label: {
                     Image(systemName: filter == .all ? "line.3.horizontal.decrease.circle" : filter.systemImage)
-                }.accessibilityLabel("筛选：\(filter.title)")
+                }.tint(.primary).foregroundStyle(.primary).accessibilityLabel("筛选：\(filter.title)")
             }
         }.task { await viewModel.loadAllIfNeeded() }.refreshable { await viewModel.refreshAll() }
             .accountMessageDeleteDialog(pendingDeletion: $pendingDeletion, viewModel: viewModel)
@@ -273,7 +275,8 @@ struct AccountMessageFeedView: View {
                     Task { await viewModel.refresh(category) }
                 } label: {
                     Image(systemName: "arrow.clockwise")
-                }.disabled(!sessionStore.isLoggedIn || feed.state.isLoading).accessibilityLabel("刷新\(category.title)")
+                }.tint(.primary).foregroundStyle(.primary).disabled(!sessionStore.isLoggedIn || feed.state.isLoading)
+                    .accessibilityLabel("刷新\(category.title)")
             }
         }.task { await viewModel.loadIfNeeded(category) }.refreshable { await viewModel.refresh(category) }
             .accountMessageDeleteDialog(pendingDeletion: $pendingDeletion, viewModel: viewModel)

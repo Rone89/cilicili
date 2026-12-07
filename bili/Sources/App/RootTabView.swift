@@ -365,7 +365,8 @@ struct RootTabView: View {
                                         Label(page.title, systemImage: page == tab ? "checkmark" : page.systemImage)
                                     }
                                 }
-                            }.labelStyle(.iconOnly).tint(.primary).accessibilityIdentifier("root.hiddenPageSwitcher")
+                            }.labelStyle(.iconOnly).tint(.primary).foregroundStyle(.primary)
+                                .accessibilityIdentifier("root.hiddenPageSwitcher")
                         }
                     }
                 }, detailPath: detailPath, usesTransparentPlaybackNavigationBar: usesTransparentPlaybackNavigationBar,

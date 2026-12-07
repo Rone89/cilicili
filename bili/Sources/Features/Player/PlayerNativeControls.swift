@@ -165,7 +165,7 @@ struct BiliPlayerNativeControlsActionBuilder {
                 }
             }, onToggleFullscreen: {
                 guard !viewModel.isTerminated else { return }
-                visibilityActions.markInteraction()
+                visibilityActions.hideForRotation()
                 if isFullscreenActiveOverride ?? configuration.isFullscreenActive {
                     configuration.onExitFullscreen?()
                 } else { configuration.onRequestFullscreen?() }

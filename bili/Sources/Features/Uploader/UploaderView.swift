@@ -119,7 +119,7 @@ struct UploaderSpaceContentView: View {
             ToolbarItem(placement: .topBarTrailing) {
                 ShareLink(item: URL(string: "https://space.bilibili.com/\(owner.mid)")!) {
                     Label("分享个人空间", systemImage: "square.and.arrow.up")
-                }.labelStyle(.iconOnly).tint(.primary).accessibilityLabel("分享个人空间")
+                }.labelStyle(.iconOnly).tint(.primary).foregroundStyle(.primary).accessibilityLabel("分享个人空间")
             }
         }.toolbarBackground(.automatic, for: .bottomBar).toolbarVisibility(.visible, for: .bottomBar)
     }

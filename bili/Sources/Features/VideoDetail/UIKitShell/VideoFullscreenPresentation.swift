@@ -664,6 +664,7 @@ nonisolated enum VideoFullscreenTransitionGeometry {
             allowsUnrestrictedRootOrientation: AdaptiveLayoutPolicy.allowsUnrestrictedRootOrientation(for: hostView.window)
         )
 
+        surfaceHost.requestPlaybackControlsHideForRotation()
         surfaceHost.setTransitionChromeHidden(true, animated: true, duration: 0.10)
         mode = .enteringLandscape
 
@@ -711,6 +712,7 @@ nonisolated enum VideoFullscreenTransitionGeometry {
             allowsUnrestrictedRootOrientation: AdaptiveLayoutPolicy.allowsUnrestrictedRootOrientation(for: hostView.window)
         )
         mode = .enteringLandscape
+        surfaceHost.requestPlaybackControlsHideForRotation()
         surfaceHost.setTransitionChromeHidden(true, animated: true, duration: 0.08)
         animateRotationTransition(to: size, isEntering: true, with: coordinator) { [weak self] in
             guard let self, self.mode == .activeLandscape else { return }
@@ -733,6 +735,7 @@ nonisolated enum VideoFullscreenTransitionGeometry {
         guard mountStageAndLoanContent(surfaceHost: surfaceHost, in: hostView) else { return }
 
         mode = .enteringInPlace(isPortraitVideo: isPortraitVideo)
+        surfaceHost.requestPlaybackControlsHideForRotation()
         surfaceHost.setTransitionChromeHidden(true, animated: true, duration: 0.10)
         onImmersiveChanged(true)
         if isPortraitVideo {
@@ -790,6 +793,7 @@ nonisolated enum VideoFullscreenTransitionGeometry {
             entryWatchdogTask?.cancel()
             entryWatchdogTask = nil
             mode = .exitingLandscape
+            surfaceHost?.requestPlaybackControlsHideForRotation()
             surfaceHost?.setTransitionChromeHidden(true, animated: true, duration: 0.10)
             let scene = mountedHostView?.window?.windowScene
             let forcesPortrait = requiresPortraitExit
@@ -885,6 +889,7 @@ nonisolated enum VideoFullscreenTransitionGeometry {
                 animateRotationTransition(to: size, isEntering: false, with: coordinator)
             }
         case .activeLandscape:
+            surfaceHost?.requestPlaybackControlsHideForRotation()
             if size.width > size.height {
                 coordinator.animate(alongsideTransition: { [weak self] _ in
                     guard let self else { return }
@@ -1163,6 +1168,7 @@ nonisolated enum VideoFullscreenTransitionGeometry {
             forceAbortAndRestore()
             return
         }
+        surfaceHost.requestPlaybackControlsHideForRotation()
         surfaceHost.setTransitionChromeHidden(true, animated: true, duration: 0.10)
         onImmersiveChanged(false)
         let targetInlineRect = savedInlineFrameInHostView.width > 1

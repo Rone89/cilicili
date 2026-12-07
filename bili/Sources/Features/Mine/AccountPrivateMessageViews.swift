@@ -322,7 +322,7 @@ struct AccountPrivateMessageSessionsView: View {
                             }.disabled(state.isLoading)
                         } label: {
                             Image(systemName: "ellipsis.circle")
-                        }.accessibilityLabel("私信操作")
+                        }.tint(.primary).foregroundStyle(.primary).accessibilityLabel("私信操作")
                     }
                 }
             }.task { if state == .idle { await load() } }.refreshable { await load() }.confirmationDialog(
@@ -640,7 +640,8 @@ struct AccountPrivateMessageConversationView: View {
                             state.isLoading || isSending || isSendingImage)
                     } label: {
                         Image(systemName: "ellipsis")
-                    }.accessibilityLabel("会话操作").accessibilityIdentifier("privateMessage.actions")
+                    }.tint(.primary).foregroundStyle(.primary).accessibilityLabel("会话操作")
+                        .accessibilityIdentifier("privateMessage.actions")
                 }
             }.sheet(item: $reportingMessage) { message in
                 AccountPrivateMessageReportSheet(message: message, viewModel: viewModel).softTopScrollEdgeContainer()

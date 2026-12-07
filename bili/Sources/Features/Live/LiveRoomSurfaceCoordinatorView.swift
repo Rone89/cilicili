@@ -18,6 +18,7 @@ import UIKit
         }
     }
     private let state: State
+    private let playbackControlsVisibility = PlayerPlaybackControlsVisibilityModel()
     private weak var liveViewModel: LiveRoomViewModel?
     private let rotationStabilityState: LiveRotationSurfaceAlignmentState
     private let danmakuOverlayState: LiveDanmakuOverlayState
@@ -55,7 +56,8 @@ import UIKit
             nativeAllowsPictureInPicturePlayback: nil, bindsSurfaceImmediately: !viewModel.didTransferToSystemMiniPlayer
         )
         self.overlayHostingController = UIHostingController(rootView: LiveRoomSurfaceRoot(
-                state: state, danmakuOverlayState: danmakuOverlayState, viewModel: viewModel,
+                state: state, playbackControlsVisibility: playbackControlsVisibility,
+                danmakuOverlayState: danmakuOverlayState, viewModel: viewModel,
                 dependencies: dependencies, onRequestFullscreen: onRequestFullscreen,
                 onExitFullscreen: onExitFullscreen, onOpenAnchorProfile: onOpenAnchorProfile))
         super.init(frame: .zero)
@@ -130,11 +132,18 @@ import UIKit
     func setBareSurfaceTransitionActive(_ active: Bool, retainsChromeTree: Bool) {
         guard !isTornDown else { return }
         cancelRotationChromePrewarm()
-        if active { setOverlayVisible(false) }
+        if active {
+            playbackControlsVisibility.hideForRotation()
+            setOverlayVisible(false)
+        }
         state.setBareSurfaceTransitionActive(active, retainsChromeTree: retainsChromeTree)
         danmakuOverlayState.setUpdatesDeferred(active)
         rotationStabilityState.setBareSurfaceTransitionActive(active)
         if !active { setOverlayVisible(true) }
+    }
+    func requestPlaybackControlsHideForRotation() {
+        guard !isTornDown else { return }
+        playbackControlsVisibility.hideForRotation()
     }
     private func setOverlayVisible(_ visible: Bool) {
         UIView.performWithoutAnimation {
@@ -210,6 +219,7 @@ import UIKit
 
 private struct LiveRoomSurfaceRoot: View {
     @ObservedObject var state: LiveRoomSurfaceHost.State
+    @ObservedObject var playbackControlsVisibility: PlayerPlaybackControlsVisibilityModel
     @ObservedObject var danmakuOverlayState: LiveDanmakuOverlayState
     @ObservedObject var viewModel: LiveRoomViewModel
     let dependencies: AppDependencies
@@ -218,7 +228,8 @@ private struct LiveRoomSurfaceRoot: View {
     let onOpenAnchorProfile: ((VideoOwner) -> Void)?
     var body: some View {
         LiveRoomSurfaceOnlyOverlay(
-            playerViewModel: state.playerViewModel, state: state, danmakuOverlayState: danmakuOverlayState,
+            playerViewModel: state.playerViewModel, state: state,
+            playbackControlsVisibility: playbackControlsVisibility, danmakuOverlayState: danmakuOverlayState,
             viewModel: viewModel, dependencies: dependencies, onRequestFullscreen: onRequestFullscreen,
             onExitFullscreen: onExitFullscreen, onOpenAnchorProfile: onOpenAnchorProfile
         ).id(ObjectIdentifier(state.playerViewModel)).frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -237,6 +248,7 @@ private struct LiveRoomSurfaceOnlyOverlay: View {
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @ObservedObject var playerViewModel: PlayerStateViewModel
     @ObservedObject var state: LiveRoomSurfaceHost.State
+    @ObservedObject var playbackControlsVisibility: PlayerPlaybackControlsVisibilityModel
     @ObservedObject var danmakuOverlayState: LiveDanmakuOverlayState
     @ObservedObject var viewModel: LiveRoomViewModel
     @ObservedObject private var libraryStore: LibraryStore
@@ -245,7 +257,6 @@ private struct LiveRoomSurfaceOnlyOverlay: View {
     let onExitFullscreen: (PlayerStateViewModel?) -> Void
     let onOpenAnchorProfile: ((VideoOwner) -> Void)?
     @StateObject private var surfaceState: PlayerSurfaceStateModel
-    @StateObject private var playbackControlsVisibility = PlayerPlaybackControlsVisibilityModel()
     @StateObject private var rotationTransitionSnapshotModel = PlayerRotationTransitionSnapshotModel()
     @StateObject private var seekTransitionSnapshotModel = PlayerRotationTransitionSnapshotModel()
     @StateObject private var appBackgroundRecoverySnapshotModel = PlayerRotationTransitionSnapshotModel()
@@ -256,11 +267,13 @@ private struct LiveRoomSurfaceOnlyOverlay: View {
     @State private var lastPreparedScrubProgress = -1.0
     @State private var isLandscapeMoreControlsPresented = false
     init(playerViewModel: PlayerStateViewModel, state: LiveRoomSurfaceHost.State,
+        playbackControlsVisibility: PlayerPlaybackControlsVisibilityModel,
         danmakuOverlayState: LiveDanmakuOverlayState, viewModel: LiveRoomViewModel, dependencies: AppDependencies,
         onRequestFullscreen: @escaping (PlayerStateViewModel?) -> Void,
         onExitFullscreen: @escaping (PlayerStateViewModel?) -> Void, onOpenAnchorProfile: ((VideoOwner) -> Void)?) {
         self.playerViewModel = playerViewModel
         self.state = state
+        self.playbackControlsVisibility = playbackControlsVisibility
         self.danmakuOverlayState = danmakuOverlayState
         self.viewModel = viewModel
         self.libraryStore = dependencies.libraryStore
@@ -343,8 +356,14 @@ private struct LiveRoomSurfaceOnlyOverlay: View {
             .onChange(of: state.isBareSurfaceTransitionActive) { _, isActive in
                 if isActive {
                     isLandscapeMoreControlsPresented = false
-                    playbackControlsVisibility.cancelAutoHide()
+                    playbackControlsVisibility.hideForRotation()
                 }
+            }.onChange(of: state.usesLandscapeChrome) { _, _ in
+                guard !state.isBareSurfaceTransitionActive else { return }
+                playbackControlsVisibility.hideForRotation()
+            }.onChange(of: state.isPortraitFullscreen) { _, _ in
+                guard !state.isBareSurfaceTransitionActive else { return }
+                playbackControlsVisibility.hideForRotation()
             }.onChange(of: fullscreenMode?.isLandscape != true) { _, isExited in
                 if isExited { isLandscapeMoreControlsPresented = false }
             }.onChange(of: surfaceState.isUserSeeking) { _, isUserSeeking in

@@ -230,13 +230,14 @@ struct ResourceLoadingDiagnosticsView: View {
                     reload()
                 } label: {
                     Image(systemName: "arrow.clockwise")
-                }.accessibilityLabel("刷新资源加载诊断")
+                }.tint(.primary).foregroundStyle(.primary).accessibilityLabel("刷新资源加载诊断")
                 Button {
                     ResourceLoadingDiagnostics.shared.reset()
                     reload()
                 } label: {
                     Image(systemName: "trash")
-                }.disabled(snapshot.events.isEmpty).accessibilityLabel("清空资源加载诊断")
+                }.tint(.primary).foregroundStyle(.primary).disabled(snapshot.events.isEmpty)
+                    .accessibilityLabel("清空资源加载诊断")
             }
         }.task { reload() }
     }
@@ -358,7 +359,9 @@ struct RemoteImageDiagnosticsView: View {
                         Task { await reload() }
                     } label: {
                         Image(systemName: "arrow.clockwise")
-                    }.disabled(isLoading || !libraryStore.remoteImageDiagnosticsEnabled).accessibilityLabel("刷新图片加载诊断")
+                    }.tint(.primary).foregroundStyle(.primary)
+                        .disabled(isLoading || !libraryStore.remoteImageDiagnosticsEnabled)
+                        .accessibilityLabel("刷新图片加载诊断")
                 }
             }.task { await reload() }.onChange(of: libraryStore.remoteImageDiagnosticsEnabled) { _, isEnabled in
                 if isEnabled { Task { await reload() } } else { clearVisibleStatistics() }

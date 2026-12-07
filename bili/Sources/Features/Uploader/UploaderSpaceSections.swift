@@ -274,7 +274,7 @@ private struct UploaderFavoriteFolderList: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("刷新", systemImage: "arrow.clockwise") { Task { await model.refresh() } }.disabled(
                         model.state.isLoading || model.loadMoreState.isLoading
-                    ).tint(.primary)
+                    ).tint(.primary).foregroundStyle(.primary)
                 }
             }.task { if model.state == .idle { await model.refresh() } }.refreshable { await model.refresh() }
     }
@@ -338,7 +338,7 @@ private struct UploaderSpaceLibraryContent: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("刷新", systemImage: "arrow.clockwise") { Task { await refresh() } }.disabled(
                         model.state.isLoading || model.loadMoreState.isLoading
-                    ).tint(.primary)
+                    ).tint(.primary).foregroundStyle(.primary)
                 }
             }.task { if model.state == .idle { await model.refresh() } }.refreshable { await refresh() }
     }

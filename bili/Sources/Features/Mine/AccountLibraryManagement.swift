@@ -597,7 +597,7 @@ struct AccountLibraryVideoManagementModifier: ViewModifier {
                         ToolbarItem(placement: .topBarLeading) {
                             Button(selection.count == selectableIDs.count ? "取消全选" : "全选") {
                                 selection = selection.count == selectableIDs.count ? [] : selectableIDs
-                            }.accessibilityIdentifier("library.manage.selectAll")
+                            }.tint(.primary).foregroundStyle(.primary).accessibilityIdentifier("library.manage.selectAll")
                         }
                         ToolbarItem(placement: .topBarTrailing) {
                             Button("移除", systemImage: "trash", role: .destructive) { confirmsRemoval = true }
@@ -610,7 +610,8 @@ struct AccountLibraryVideoManagementModifier: ViewModifier {
                         } else {
                             Button(editMode.isEditing ? "完成" : "选择") {
                                 editMode = editMode.isEditing ? .inactive : .active
-                            }.disabled(entries.isEmpty).accessibilityIdentifier("library.manage.select")
+                            }.tint(.primary).foregroundStyle(.primary).disabled(entries.isEmpty)
+                                .accessibilityIdentifier("library.manage.select")
                         }
                     }
                 }
@@ -632,7 +633,8 @@ struct AccountLibraryVideoManagementModifier: ViewModifier {
                         } else {
                             Button(editMode.isEditing ? "完成" : "选择") {
                                 editMode = editMode.isEditing ? .inactive : .active
-                            }.disabled(entries.isEmpty).accessibilityIdentifier("library.manage.select")
+                            }.tint(.primary).foregroundStyle(.primary).disabled(entries.isEmpty)
+                                .accessibilityIdentifier("library.manage.select")
                         }
                     }
                     if editMode.isEditing {
@@ -826,8 +828,8 @@ struct AccountLibraryListPage: View {
                                 .disabled(items.isEmpty)
                         } label: {
                             Image(systemName: "ellipsis.circle")
-                        }.accessibilityIdentifier("library.watchLater.actions").accessibilityValue(viewingFilter.title)
-                            .disabled(viewModel.libraryManagement.isBusy)
+                        }.tint(.primary).foregroundStyle(.primary).accessibilityIdentifier("library.watchLater.actions")
+                            .accessibilityValue(viewingFilter.title).disabled(viewModel.libraryManagement.isBusy)
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
@@ -835,7 +837,7 @@ struct AccountLibraryListPage: View {
                         Task { await reload() }
                     } label: {
                         Image(systemName: "arrow.clockwise")
-                    }.disabled(!sessionStore.isLoggedIn || state.isLoading)
+                    }.tint(.primary).foregroundStyle(.primary).disabled(!sessionStore.isLoggedIn || state.isLoading)
                 }
             }.onAppear {
                 libraryRevision.bind(
@@ -984,7 +986,7 @@ struct FavoriteFolderContentPage: View {
                         Task { await reload() }
                     } label: {
                         Image(systemName: "arrow.clockwise")
-                    }.disabled(!sessionStore.isLoggedIn || state.isLoading)
+                    }.tint(.primary).foregroundStyle(.primary).disabled(!sessionStore.isLoggedIn || state.isLoading)
                 }
             }.onAppear {
                 libraryRevision.bind(store: viewModel.libraryManagement.api.libraryStore, purpose: .interaction)
@@ -1139,8 +1141,8 @@ struct FavoriteFolderManagementModifier: ViewModifier {
                                 || !viewModel.favoriteFolders.allSatisfy { $0.canManage(accountMID: accountMID) })
                     } label: {
                         Image(systemName: "ellipsis.circle")
-                    }.accessibilityLabel("收藏夹管理").accessibilityIdentifier("library.favorites.actions").disabled(
-                        controller.isBusy)
+                    }.tint(.primary).foregroundStyle(.primary).accessibilityLabel("收藏夹管理")
+                        .accessibilityIdentifier("library.favorites.actions").disabled(controller.isBusy)
                 }
             }
         }.sheet(isPresented: $showsEditor) {

@@ -1445,7 +1445,11 @@ private struct RichCommentMentionPickerSheet: View {
             }.navigationTitle("@提及用户").navigationBarTitleDisplayMode(.inline).softTopScrollEdgeContainer()
                 .nativeBottomScrollEdgeBlur().searchable(
                 text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索用户名"
-            ).toolbar { ToolbarItem(placement: .topBarTrailing) { Button("取消") { dismiss() } } }.task(id: trimmedQuery)
+            ).toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("取消") { dismiss() }.tint(.primary).foregroundStyle(.primary)
+                }
+            }.task(id: trimmedQuery)
             { await performSearch() }
         }.appNativeNonVideoSheetSizing(kind: .mediumOrLarge, wideSizing: .form)
     }

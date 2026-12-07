@@ -199,8 +199,8 @@ private struct DynamicLayoutModeMenu: View {
             } else {
                 Image(systemName: layoutMode.systemImage)
             }
-        }.tint(.primary).accessibilityLabel("切换信息流布局").accessibilityValue(layoutMode.title).accessibilityIdentifier(
-            "dynamic.layoutMode.toggle")
+        }.tint(.primary).foregroundStyle(.primary).accessibilityLabel("切换信息流布局").accessibilityValue(layoutMode.title)
+            .accessibilityIdentifier("dynamic.layoutMode.toggle")
         if usesGlassCircle { menu.glassEffect(.regular.interactive(), in: Circle()) } else { menu }
     }
 }
@@ -221,8 +221,8 @@ private struct DynamicFeedKindMenu: View {
             } else {
                 Image(systemName: current.systemImage)
             }
-        }.tint(.primary).accessibilityLabel("切换动态选项").accessibilityValue(current.title).accessibilityIdentifier(
-            "dynamic.feedPicker")
+        }.tint(.primary).foregroundStyle(.primary).accessibilityLabel("切换动态选项").accessibilityValue(current.title)
+            .accessibilityIdentifier("dynamic.feedPicker")
         if usesGlassCircle { menu.glassEffect(.regular.interactive(), in: Circle()) } else { menu }
     }
 }
@@ -378,7 +378,9 @@ struct DynamicUPSelector: View {
                     }), prompt: "搜索全部已关注 UP 主"
             ).navigationTitle("选择 UP 主").navigationBarTitleDisplayMode(.inline).softTopScrollEdgeContainer()
                 .nativeBottomScrollEdgeBlur().toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("取消") { dismiss() }.tint(.primary).foregroundStyle(.primary)
+                    }
                 }.task { await model.loadInitial() }.task(id: model.searchQuery) {
                 guard !model.searchQuery.isEmpty else { return }
                 guard (try? await Task.sleep(for: .milliseconds(300))) != nil else { return }

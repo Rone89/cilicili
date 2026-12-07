@@ -2539,6 +2539,9 @@ struct VideoRotationFrameReportFloatingWindow: View {
             targetTreatsLandscapeAsSplitDetail: targetTreatsLandscapeAsSplitDetail,
             autoFullscreenEnabled: contentController.viewModel.libraryStore
                 .videoDetailLandscapeRotationAutoFullscreenEnabled)
+        if (size.width > size.height) != (view.bounds.width > view.bounds.height) || splitRotationAction != .keepCurrent {
+            contentController.contentModel.activeSurfaceHost?.requestPlaybackControlsHideForRotation()
+        }
         switch splitRotationAction {
         case .enterInPlaceFullscreen: rotationCoordinator.setInPlaceFullscreen(true)
         case .exitInPlaceFullscreen:
@@ -2618,6 +2621,7 @@ struct VideoRotationFrameReportFloatingWindow: View {
             return
         }
         if contentController.isPortraitVideo {
+            contentController.contentModel.activeSurfaceHost?.requestPlaybackControlsHideForRotation()
             setImmersivePlayback(true)
             rotationCoordinator.setPortraitFullscreen(true)
             updateOrientationLock()
@@ -2628,6 +2632,7 @@ struct VideoRotationFrameReportFloatingWindow: View {
         if AdaptiveLayoutPolicy.treatsLandscapeRotationAsSplitDetail(
             containerSize: view.bounds.size, traitCollection: traitCollection, adaptiveEnabled: true)
         {
+            contentController.contentModel.activeSurfaceHost?.requestPlaybackControlsHideForRotation()
             setImmersivePlayback(true)
             rotationCoordinator.setInPlaceFullscreen(true)
             contentController.recoverStableLayout()
@@ -2635,6 +2640,7 @@ struct VideoRotationFrameReportFloatingWindow: View {
             setNeedsUpdateOfHomeIndicatorAutoHidden()
             return
         }
+        contentController.contentModel.activeSurfaceHost?.requestPlaybackControlsHideForRotation()
         let scene = view.window?.windowScene
         if scene?.effectiveGeometry.interfaceOrientation.isLandscape == true {
             setImmersivePlayback(true)
@@ -2656,6 +2662,7 @@ struct VideoRotationFrameReportFloatingWindow: View {
             return
         }
         if rotationCoordinator.isPortraitFullscreen || rotationCoordinator.isInPlaceFullscreen {
+            contentController.contentModel.activeSurfaceHost?.requestPlaybackControlsHideForRotation()
             if rotationCoordinator.isPortraitFullscreen {
                 rotationCoordinator.setPortraitFullscreen(false)
             } else {
@@ -2668,6 +2675,7 @@ struct VideoRotationFrameReportFloatingWindow: View {
             setNeedsUpdateOfHomeIndicatorAutoHidden()
             return
         }
+        contentController.contentModel.activeSurfaceHost?.requestPlaybackControlsHideForRotation()
         let scene = view.window?.windowScene
         if scene?.effectiveGeometry.interfaceOrientation.isPortrait == true {
             setImmersivePlayback(shouldUseImmersiveChrome(for: view.bounds.size, isLandscapeFullscreen: false))

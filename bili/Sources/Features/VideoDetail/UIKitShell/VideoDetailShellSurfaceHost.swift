@@ -256,6 +256,9 @@ extension UIView {
     func setBareSurfaceTransitionActive(_ active: Bool, retainsChromeTree: Bool) {
         host?.setBareSurfaceTransitionActive(active, retainsChromeTree: retainsChromeTree)
     }
+    func requestPlaybackControlsHideForRotation() {
+        host?.requestPlaybackControlsHideForRotation()
+    }
     func cancelRotationChromePrewarm() {
         rotationChromePrewarmCancellable = nil
         host?.cancelRotationChromePrewarm()
@@ -644,6 +647,7 @@ struct VideoDetailFullscreenBatteryStatus: View {
         #endif
     }
     private let state: State
+    private let playbackControlsVisibility = PlayerPlaybackControlsVisibilityModel()
     private weak var detailViewModel: VideoDetailViewModel?
     private let overlayState: VideoDetailShellOverlayState
     private let experimentState: VideoDetailPerformanceExperimentState
@@ -745,7 +749,8 @@ struct VideoDetailFullscreenBatteryStatus: View {
             showsNativePlaybackSpeeds: true, enablesNativeSurfaceGestures: usesNativeSurface && !usesCustomOverlay,
             nativeAllowsPictureInPicturePlayback: nil, bindsSurfaceImmediately: bindsPlayerSurface)
         let overlayRoot = SurfaceOnlyPlayerOverlayRoot(
-            detailViewModel: detailViewModel, state: state, rotationCoordinator: rotationCoordinator,
+            detailViewModel: detailViewModel, state: state, playbackControlsVisibility: playbackControlsVisibility,
+            rotationCoordinator: rotationCoordinator,
             overlayState: overlayState, experimentState: experimentState, runtimeSettings: runtimeSettings,
             dependencies: dependencies, onShowMoreControls: onShowMoreControls,
             onDismissMoreControls: onDismissMoreControls, onToggleDanmaku: onToggleDanmaku,
@@ -810,7 +815,7 @@ struct VideoDetailFullscreenBatteryStatus: View {
         }.store(in: &cancellables)
         rotationCoordinator.$isSystemRotationTransitioning.removeDuplicates().sink { [weak self] isTransitioning in
             if isTransitioning {
-                Task { @MainActor [weak self] in self?.state.requestPlaybackControlsHideForRotation() }
+                Task { @MainActor [weak self] in self?.requestPlaybackControlsHideForRotation() }
             } else {
                 Task { @MainActor [weak self] in
                     guard let self, !self.isTornDown else { return }
@@ -1875,8 +1880,12 @@ struct VideoDetailFullscreenBatteryStatus: View {
         overlayHostingController.view.removeFromSuperview()
         overlayHostingController.removeFromParent()
     }
-    func requestPlaybackControlsHideForRotation() { state.requestPlaybackControlsHideForRotation() }
+    func requestPlaybackControlsHideForRotation() {
+        playbackControlsVisibility.hideForRotation()
+        state.requestPlaybackControlsHideForRotation()
+    }
     #if DEBUG
+        var playbackControlsVisibilityForTesting: PlayerPlaybackControlsVisibilityModel { playbackControlsVisibility }
         func revealPlaybackControlsForTesting() { state.requestPlaybackControlsRevealForTesting() }
     #endif
     func setBareSurfaceTransitionActive(_ active: Bool, retainsChromeTree: Bool = false) {
@@ -2185,6 +2194,7 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let detailViewModel: VideoDetailViewModel
     @ObservedObject var state: VideoDetailShellSurfaceHost.State
+    @ObservedObject var playbackControlsVisibility: PlayerPlaybackControlsVisibilityModel
     @ObservedObject var rotationCoordinator: PlaybackRotationCoordinator
     @ObservedObject var overlayState: VideoDetailShellOverlayState
     let experimentState: VideoDetailPerformanceExperimentState
@@ -2199,7 +2209,6 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
     let onRequestFullscreen: () -> Void
     let onExitFullscreen: () -> Void
     @StateObject private var surfaceState: PlayerSurfaceStateModel
-    @StateObject private var playbackControlsVisibility = PlayerPlaybackControlsVisibilityModel()
     @StateObject private var rotationTransitionSnapshotModel = PlayerRotationTransitionSnapshotModel()
     @StateObject private var seekTransitionSnapshotModel = PlayerRotationTransitionSnapshotModel()
     @StateObject private var appBackgroundRecoverySnapshotModel = PlayerRotationTransitionSnapshotModel()
@@ -2226,6 +2235,7 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
     private var isPortraitFullscreen: Bool { rotationCoordinator.isPortraitFullscreen }
     init(
         detailViewModel: VideoDetailViewModel, state: VideoDetailShellSurfaceHost.State,
+        playbackControlsVisibility: PlayerPlaybackControlsVisibilityModel,
         rotationCoordinator: PlaybackRotationCoordinator, overlayState: VideoDetailShellOverlayState,
         experimentState: VideoDetailPerformanceExperimentState, runtimeSettings: VideoDetailRuntimeSettingsStore,
         dependencies: AppDependencies, onShowMoreControls: @escaping (@escaping () -> Void) -> Void,
@@ -2235,6 +2245,7 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
     ) {
         self.detailViewModel = detailViewModel
         self.state = state
+        self.playbackControlsVisibility = playbackControlsVisibility
         self.rotationCoordinator = rotationCoordinator
         self.overlayState = overlayState
         self.experimentState = experimentState
@@ -2376,6 +2387,7 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
         }.onChange(of: isLandscape) { _, isLandscape in
             guard !isBareSurfaceTransitionActive else { return }
             setQualitySelectionPresented(false)
+            playbackControlsVisibility.hideForRotation()
             if isLandscape {
                 portraitMoreControlsRequestID = nil
                 onDismissMoreControls()
@@ -2384,6 +2396,10 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
             } else {
                 isMoreControlsPresented = false
             }
+        }.onChange(of: isPortraitFullscreen) { _, _ in
+            guard !isBareSurfaceTransitionActive else { return }
+            setQualitySelectionPresented(false)
+            playbackControlsVisibility.hideForRotation()
         }.onChange(of: overlaySnapshot.playbackContentMode) { _, mode in
             if mode != .audioOnly { isVideoListenQueuePresented = false }
             guard mode == .audioOnly else { return }
@@ -2406,8 +2422,11 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
             onDismissMoreControls()
             playbackControlsVisibility.cancelAutoHide()
         }.onChange(of: state.playbackControlsHideRequestGeneration) { _, _ in
+            isMoreControlsPresented = false
+            isVideoListenQueuePresented = false
+            portraitMoreControlsRequestID = nil
             setQualitySelectionPresented(false)
-            playbackControlsVisibility.hide(animated: false)
+            playbackControlsVisibility.hideForRotation()
         }.onChange(of: state.playbackControlsRevealRequestGeneration) { _, _ in
             playbackControlsVisibility.markInteraction(
                 keepsVisible: true, showsPlaybackControls: keepsChromeMounted,
@@ -2487,7 +2506,8 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
                 && (isMoreControlsPresented || portraitMoreControlsRequestID != nil || isVideoListenQueuePresented
                     || isQualitySelectionPresented),
             ignoresContainerSafeArea: true, keepsPlayerSurfaceStable: true, fullscreenMode: fullscreenMode,
-            isLayoutTransitioning: isBareSurfaceTransitionActive, usesLiveSurfaceDuringLayoutTransition: true,
+            isLayoutTransitioning: isBareSurfaceTransitionActive || rotationCoordinator.isSystemRotationTransitioning,
+            usesLiveSurfaceDuringLayoutTransition: true,
             disablesSurfaceImplicitLayoutAnimations: true, showsRotationTransitionSnapshot: false,
             onRequestFullscreen: isAudioOnlyPlayback ? nil : onRequestFullscreen,
             onExitFullscreen: isAudioOnlyPlayback ? nil : onExitFullscreen

@@ -271,13 +271,14 @@ struct PlayerPerformanceLogView: View {
                         }
                     } label: {
                         Image(systemName: didCopy ? "checkmark" : "doc.on.doc")
-                    }.disabled(empty).accessibilityLabel(didCopy ? "已复制性能日志" : "复制性能日志")
+                    }.tint(.primary).foregroundStyle(.primary).disabled(empty)
+                        .accessibilityLabel(didCopy ? "已复制性能日志" : "复制性能日志")
                     Button {
                         store.clear()
                         PlaybackDetailPerformanceMonitor.shared.clear()
                     } label: {
                         Image(systemName: "trash")
-                    }.disabled(empty).accessibilityLabel("清空性能日志")
+                    }.tint(.primary).foregroundStyle(.primary).disabled(empty).accessibilityLabel("清空性能日志")
                 }
             }
     }

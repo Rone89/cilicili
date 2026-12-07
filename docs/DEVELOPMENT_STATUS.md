@@ -7667,3 +7667,29 @@
   - 已原位覆盖安装并成功拉起到物理真机 `RCe2027`（iPhone 18 Pro Max，`00008160-001C311028434036`），`xcrun devicectl device info apps` 复核已安装版本为 `cilicili 2.0.3 (522)`。
 - **待真机实测确认**：
   - 在 `RCe2027` 上保持「双指缩放」与「三分屏手势」关闭，实测横屏全屏、竖屏全屏与直播/贴底播放器从底部 Home 条上滑返回桌面/切后台是否不再误触亮度与音量，且画面中上部正常左右调节手感不受影响。
+
+
+### 本轮更新（2026-12-07：横竖屏旋转默认隐藏播放控件、接入播放控件 iOS 原生显隐动画、全站顶部 Toolbar 按钮去主题色，Build 524）
+- **分支与工作树**：独立 worktree `/Users/rayc/Desktop/ccswift/build/worktrees/2.0.3`，分支 `2.0.3`（基于 `e4ac8f4b`），主仓 `/Users/rayc/Desktop/ccswift` 保持 `main` 干净未改动；版本同步为 `MARKETING_VERSION = 2.0.3`、`CURRENT_PROJECT_VERSION = 524`（全部 6 处目标配置一致）。
+- **已实现改动**：
+  1. **横竖屏旋转默认隐藏播放控件，转场完成后保持不显示**（`PlayerNativeControls.swift`、`BiliPlayerLifecycleHost.swift`、`VideoDetailShellSurfaceHost.swift`、`VideoFullscreenPresentation.swift`、`VideoDetailSwiftUIContainer.swift`、`LiveRoomSurfaceCoordinatorView.swift`、`LiveRoomShellViewController.swift`）：
+     - 将 `BiliPlayerNativeControlsActionBuilder.onToggleFullscreen` 从调用 `visibilityActions.markInteraction()` 改为 `visibilityActions.hideForRotation()`，点击全屏/退出全屏按钮不再唤醒播放控件。
+     - 将 `PlayerPlaybackControlsVisibilityModel` 上移由 `VideoDetailShellSurfaceHost` 与 `LiveRoomSurfaceHost` 直接持有，并在 `PlayerSurfaceHosting` / `PlayerSurfaceController` 增加同步 `requestPlaybackControlsHideForRotation()`，消除此前依赖异步 `Task` + `.onChange` 隐藏导致的竞态。
+     - 在 `VideoFullscreenStageController` 全部全屏/旋转入口与出口（物理横竖屏旋转、点击进出横屏/原位全屏、180° 翻转）、`VideoDetailRotationBridgeViewController`（含 Duo/iPad 拆分旋转）、`LiveRoomShellViewController` 以及 `BiliPlayerLifecycleHost.handleFullscreenActiveChange` 统一同步隐藏控件，确保旋转过程中和转场结束后控件均保持隐藏，直至用户主动点击屏幕唤醒。
+  2. **接入播放控件出现与消失的 iOS 原生动画**（`BiliPlayerLifecycleHost.swift`、`BiliPlayerSurfaceOverlayLayer.swift`）：
+     - 根因修复：`PlayerPlaybackControlsVisibilityModel.show/hide` 此前在 `withAnimation` 之前先修改了 `@Published var isVisible` / `acceptsHitTesting`，导致同一 tick 内 SwiftUI 事务被 `animation = nil` 锁死，吞掉后续 `withAnimation`。
+     - 修复：将 `show` 与 `hide` 中所有 `@Published` 状态写入收敛进单一 `withAnimation(.smooth(duration: 0.26))`（出现）与 `withAnimation(.smooth(duration: 0.28))`（消失）事务（非动画路径与 320ms 淡出完成后的卸载则显式使用禁用动画的 `Transaction`），并在 `BiliPlayerControlsOverlayLayer` 为顶部/底部液态玻璃控件补齐与 `opacity` 联动的轻柔边缘位移（顶部 `-4pt`、底部 `+6pt`）和原生 `.transition`，同时统一以 `presentation.showsAuxiliaryChrome` 门控全屏顶栏并完整遵循系统“减弱动态效果”设置；拖拽进度条切换 `isProgressOnlyScrubbing` 保持立即卸载按钮行，不影响现有拖拽契约。
+  3. **全站顶部 Toolbar 按钮统一去除主题色**（`RootTabView.swift`、`DynamicView.swift`、`RichCommentComposer.swift`、`LiveFeedView.swift`、`AccountLibraryManagement.swift`、`AccountMessageCenterView.swift`、`AccountPrivateMessageViews.swift`、`MineContentFilterSettingsView.swift`、`MineDeveloperDiagnosticsViews.swift`、`MineSettingsViews.swift`、`ResourceCacheManagementView.swift`、`UploaderSpaceSections.swift`、`UploaderView.swift`、`CommentSharedPresentation.swift`）：
+     - 因 `RootTabView` 在顶层设置了 `.tint(appTintColor)`，未显式声明主色的顶部 `ToolbarItem` / `ToolbarItemGroup` / `EditButton` / `Menu` / `ShareLink` 会继承主题色；已逐一核查并统一为 `.tint(.primary).foregroundStyle(.primary)`（保留语义化 `role: .destructive` 红色删除按钮），脚本复验全仓顶部工具栏按钮零遗漏。
+  4. **新增回归单元测试**（`PlayerPlaybackControlsVisibilityModelTests.swift`、`VideoFullscreenPresentationTests.swift`）：
+     - 新增 `testHideForRotationImmediatelyHidesControlsAndStaysHiddenAfterTransitionSettles`、`testAnimatedHideWhenAlreadyHiddenDoesNotRemountControls`、`testToggleFullscreenActionHidesControlsInsteadOfWakingThem` 以及 `testFullscreenStageRotationHidesPlaybackControlsAndKeepsThemHiddenAfterCompletion`。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `2.0.3 (524)`，基线模拟器 `iPhone 18 Pro Max` / iOS `27.0` / `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`）：
+  - 定向回归单元测试 **64/64** 全部通过（0 失败，本轮改动文件 0 编译告警；收尾阶段按既往记录终止卡住的 `simctl diagnose` 子进程后 `xcodebuild` 正常退出 0）：
+    - `PlayerPlaybackControlsVisibilityModelTests` **7/7** 通过
+    - `VideoFullscreenPresentationTests` **20/20** 通过
+    - `PlayerSpeedBoostPolicyTests` **12/12** 通过
+    - `PlayerSurfaceVerticalAdjustmentPolicyTests` **14/14** 通过
+    - `RootTabBarVisibilityTests` **10/10** 通过
+    - `PlayerFormalPlaybackConfigurationTests/testControlsOverlayUnmountsButtonRowAndUIKitAccessoriesWhileScrubbing` **1/1** 通过（前序 Build `523` 全跑该类 83 项时其余均通过，仅 1 项与本轮无关的历史用例 `testAudioOnlyPlaybackPublishesNowPlayingWhileActivelyPlaying` 失败）
+- **待真机实测确认**：
+  - 尚未构建并安装 Build `524` 到物理真机 `RCe2027`；待安装后实测视频与直播页横竖屏旋转（物理旋转、全屏按钮、下拉退出）不再唤醒且转场后不显示控件、单点唤出/隐藏与 3 秒自动隐藏的原生动画手感，以及各页面顶部工具栏按钮（历史/稍后再看/收藏夹/消息/私信/设置编辑/诊断/评论举报等）已全部呈中性主色无主题色染色。

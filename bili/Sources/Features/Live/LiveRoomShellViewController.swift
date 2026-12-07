@@ -238,6 +238,7 @@ import UIKit
         contentHost.view.isUserInteractionEnabled = rotationPolicy.allowsContentHostInteraction(
             duringTransitionToLandscape: toLandscape)
         isSystemRotationTransitioning = true
+        playerSurfaceController.requestPlaybackControlsHideForRotation()
         reportSystemChromeHiddenIfNeeded()
         contentState.setChatUpdatesDeferred(true)
         viewModel.liveDanmakuRenderStore.setRenderedUpdatesDeferred(true)
@@ -518,6 +519,7 @@ import UIKit
         switch LiveRoomVideoDetailLayoutPolicy.fullscreenMode(videoAspectRatio: actualVideoAspectRatio) {
         case .portrait: setPortraitFullscreen(true)
         case .landscape:
+            playerSurfaceController.requestPlaybackControlsHideForRotation()
             let scene = view.window?.windowScene
             let target = VideoDetailRotationPolicy().preferredLandscapeInterfaceOrientation(
                 currentInterfaceOrientation: scene?.effectiveGeometry.interfaceOrientation,
@@ -531,6 +533,7 @@ import UIKit
         if isPortraitFullscreen {
             setPortraitFullscreen(false)
         } else if usesLandscapeLiveFullscreen {
+            playerSurfaceController.requestPlaybackControlsHideForRotation()
             let scene = view.window?.windowScene
             AppOrientationLock.update(to: .allButUpsideDown, in: scene)
             AppOrientationLock.requestGeometryUpdate(to: .portrait, in: scene)
@@ -538,6 +541,7 @@ import UIKit
     }
     private func setPortraitFullscreen(_ active: Bool) {
         guard isPortraitFullscreen != active, !active || isPortraitLiveVideo else { return }
+        playerSurfaceController.requestPlaybackControlsHideForRotation()
         isPortraitFullscreen = active
         playerSurfaceController.setPortraitFullscreen(active)
         reportSystemChromeHiddenIfNeeded()

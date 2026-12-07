@@ -126,6 +126,10 @@ struct BiliPlayerControlsOverlayLayer: View {
         let hasTopChrome = state.topLeadingControlsAccessory != nil || state.topCenterControlsAccessory != nil
             || state.topTrailingControlsAccessory != nil
         let topPad: CGFloat = usesFullscreenChromeSpacing ? 14 : 10
+        let topGlideOffset: CGFloat = reduceMotion ? 0 : (1 - presentation.auxiliaryChromeOpacity) * -4
+        let bottomGlideOffset: CGFloat = reduceMotion ? 0 : (1 - presentation.playbackControlsContainerOpacity) * 6
+        let topChromeTransition: AnyTransition = reduceMotion ? .identity : .opacity.combined(with: .offset(y: -4))
+        let bottomControlsTransition: AnyTransition = reduceMotion ? .identity : .opacity.combined(with: .offset(y: 6))
         ZStack(alignment: .bottom) {
             Group {
                 if isEdgeScrimEnabled, presentation.showsAuxiliaryChrome {
@@ -134,16 +138,19 @@ struct BiliPlayerControlsOverlayLayer: View {
                 }
                 if presentation.showsAuxiliaryChrome, let topLeading = state.topLeadingControlsAccessory {
                     topLeading.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                        .padding(.top, topPad + topInset).padding(.leading, leadingPad).transition(.opacity).zIndex(8)
+                        .padding(.top, topPad + topInset).padding(.leading, leadingPad)
+                        .offset(y: topGlideOffset).transition(topChromeTransition).zIndex(8)
                 }
-                if !presentation.isProgressOnlyScrubbing, let topCenter = state.topCenterControlsAccessory {
+                if presentation.showsAuxiliaryChrome, let topCenter = state.topCenterControlsAccessory {
                     topCenter.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                         .padding(.top, max(topPad, safeInsets.top)).padding(.leading, leadingPad)
-                        .padding(.trailing, trailingPad).transition(.opacity).zIndex(8)
+                        .padding(.trailing, trailingPad)
+                        .offset(y: topGlideOffset).transition(topChromeTransition).zIndex(8)
                 }
                 if presentation.showsAuxiliaryChrome, let topTrailing = state.topTrailingControlsAccessory {
                     topTrailing.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-                        .padding(.top, topPad + topInset).padding(.trailing, trailingPad).transition(.opacity).zIndex(8)
+                        .padding(.top, topPad + topInset).padding(.trailing, trailingPad)
+                        .offset(y: topGlideOffset).transition(topChromeTransition).zIndex(8)
                 }
             }.opacity(presentation.auxiliaryChromeOpacity)
                 .allowsHitTesting(presentation.auxiliaryChromeAllowsHitTesting)
@@ -164,8 +171,9 @@ struct BiliPlayerControlsOverlayLayer: View {
                 }.environment(\.playerScrubProgressOnlyActive, presentation.isProgressOnlyScrubbing)
                     .environment(\.playerShowsControlButtonRow, presentation.showsControlButtonRow)
                     .opacity(presentation.playbackControlsContainerOpacity)
+                    .offset(y: bottomGlideOffset)
                     .allowsHitTesting(presentation.playbackControlsContainerAllowsHitTesting)
-                    .transition(.opacity).zIndex(7)
+                    .transition(bottomControlsTransition).zIndex(7)
             }
         }.frame(maxWidth: .infinity, maxHeight: .infinity).transaction { transaction in
             if reduceMotion { transaction.animation = nil }

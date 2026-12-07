@@ -1248,6 +1248,105 @@ import XCTest
         XCTAssertEqual(immersiveEvents, [true, false, true])
     }
 
+    func testFullscreenStageRotationHidesPlaybackControlsAndKeepsThemHiddenAfterCompletion() async throws {
+        let dependencies = AppDependencies()
+        let player = PlayerStateViewModel(
+            videoURL: nil,
+            audioURL: nil,
+            title: "Rotation controls hide probe",
+            referer: "https://www.bilibili.com",
+            engine: PlayerLifecycleEngineSpy(isPlaying: true)
+        )
+        let video = try JSONDecoder().decode(
+            VideoItem.self,
+            from: Data(#"{"bvid":"BV1ROTCTRL","aid":1003,"cid":2004,"title":"Rotation controls hide probe","duration":10,"dimension":{"width":1920,"height":1080}}"#.utf8)
+        )
+        let detailVM = VideoDetailViewModel(
+            seedVideo: video,
+            api: dependencies.api,
+            libraryStore: dependencies.libraryStore,
+            sessionStore: dependencies.sessionStore,
+            sponsorBlockService: dependencies.sponsorBlockService
+        )
+        let runtimeSettings = VideoDetailRuntimeSettingsStore()
+        let rotationCoordinator = PlaybackRotationCoordinator()
+        let host = VideoDetailShellSurfaceHost(
+            playerViewModel: player,
+            detailViewModel: detailVM,
+            dependencies: dependencies,
+            runtimeSettings: runtimeSettings,
+            rotationCoordinator: rotationCoordinator,
+            onShowMoreControls: { $0() },
+            onDismissMoreControls: {},
+            onRequestFullscreen: {},
+            onExitFullscreen: {},
+            onToggleDanmaku: {},
+            onShowDanmakuSettings: {}
+        )
+
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let bridgeVC = UIViewController()
+        bridgeVC.view.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
+        bridgeVC.view.addSubview(host)
+        host.frame = CGRect(x: 0, y: 62, width: 402, height: 226)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = bridgeVC
+        window.makeKeyAndVisible()
+        defer {
+            host.tearDown()
+            window.isHidden = true
+            window.rootViewController = nil
+            player.stop()
+        }
+
+        let stage = VideoFullscreenStageController(
+            bridgeController: bridgeVC,
+            rotationCoordinator: rotationCoordinator,
+            libraryStore: dependencies.libraryStore,
+            onImmersiveChanged: { _ in },
+            onStageActiveChanged: { _ in },
+            expectedPortraitInlineFrameProvider: { _, _ in CGRect(x: 0, y: 62, width: 402, height: 226) }
+        )
+        defer { stage.forceAbortAndRestore() }
+
+        let visibility = host.playbackControlsVisibilityForTesting
+        XCTAssertTrue(visibility.isVisible)
+        XCTAssertEqual(visibility.opacity, 1)
+
+        // Portrait -> landscape rotation hides controls synchronously and keeps them hidden after completion.
+        let enterCoordinator = StatusBarMockTransitionCoordinator()
+        stage.handlePhysicalRotationToLandscape(
+            surfaceHost: host,
+            to: CGSize(width: 874, height: 402),
+            with: enterCoordinator
+        )
+        XCTAssertFalse(visibility.isVisible)
+        XCTAssertEqual(visibility.opacity, 0)
+        XCTAssertFalse(visibility.acceptsHitTesting)
+
+        enterCoordinator.completeTransition(cancelled: false)
+        try await Task.sleep(for: .milliseconds(80))
+        XCTAssertFalse(visibility.isVisible)
+        XCTAssertEqual(visibility.opacity, 0)
+        XCTAssertFalse(visibility.acceptsHitTesting)
+
+        // User reveals controls in landscape, then rotates back to portrait -> controls must hide and stay hidden.
+        visibility.show(scheduleAutoHide: false, animated: false, showsPlaybackControls: true)
+        XCTAssertTrue(visibility.isVisible)
+
+        let exitCoordinator = StatusBarMockTransitionCoordinator()
+        stage.handleViewWillTransition(to: CGSize(width: 402, height: 874), with: exitCoordinator)
+        XCTAssertFalse(visibility.isVisible)
+        XCTAssertEqual(visibility.opacity, 0)
+        XCTAssertFalse(visibility.acceptsHitTesting)
+
+        exitCoordinator.completeTransition(cancelled: false)
+        try await Task.sleep(for: .milliseconds(80))
+        XCTAssertFalse(visibility.isVisible)
+        XCTAssertEqual(visibility.opacity, 0)
+        XCTAssertFalse(visibility.acceptsHitTesting)
+    }
+
     func testLiveRoomShellUpdatesStatusBarAndSystemChromeSynchronouslyOnRotationStart() {
         let dependencies = AppDependencies()
         let room = LiveRoom(

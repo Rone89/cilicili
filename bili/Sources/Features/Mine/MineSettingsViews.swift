@@ -366,7 +366,7 @@ struct RootTabSettingsView: View {
         }.labelStyle(.titleAndIcon).mineSettingsFormChrome(tint: libraryStore.appTintColor)
             .navigationHistoryTitle("底部 Tab 显示").toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    EditButton().disabled(reorderableVisibleTabs.count < 2)
+                    EditButton().tint(.primary).foregroundStyle(.primary).disabled(reorderableVisibleTabs.count < 2)
                         .accessibilityIdentifier("settings.rootTabs.edit")
                 }
             }
@@ -646,7 +646,8 @@ struct DynamicFeedTabSettingsView: View {
             }
         }.mineSettingsFormChrome(tint: libraryStore.appTintColor).toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                EditButton().accessibilityIdentifier("settings.dynamicFeedTabs.edit")
+                EditButton().tint(.primary).foregroundStyle(.primary)
+                    .accessibilityIdentifier("settings.dynamicFeedTabs.edit")
             }
         }
     }

@@ -767,9 +767,12 @@ private struct CommentReportSheet: View {
                 if let errorMessage { Section { Text(errorMessage).font(.footnote).foregroundStyle(.red) } }
             }.navigationTitle("举报评论").navigationBarTitleDisplayMode(.inline).softTopScrollEdgeContainer()
                 .nativeBottomScrollEdgeBlur().toolbar {
-                    ToolbarItem(placement: .topBarLeading) { Button("取消") { dismiss() } }
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button("取消") { dismiss() }.tint(.primary).foregroundStyle(.primary)
+                    }
                     ToolbarItem(placement: .topBarTrailing) {
-                        Button(isSubmitting ? "提交中..." : "提交") { submit() }.disabled(!canSubmit || isSubmitting)
+                        Button(isSubmitting ? "提交中..." : "提交") { submit() }.tint(.primary).foregroundStyle(.primary)
+                            .disabled(!canSubmit || isSubmitting)
                     }
                 }
         }.appNativeNonVideoSheetSizing(kind: .mediumOrLarge, wideSizing: .form)
