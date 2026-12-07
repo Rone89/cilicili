@@ -119,12 +119,18 @@ import XCTest
         XCTAssertEqual(VideoDetailActionCountFormatter.badgeText(for: 18_420), "1.8万")
         XCTAssertEqual(VideoDetailActionCountFormatter.badgeText(for: 1_286_000), "128.6万")
 
-        for width in [CGFloat(338), 358, 370, 408, 596, 768] {
+        for width in [CGFloat(342), 358, 370, 408, 596, 768] {
             let capsuleLayout = VideoDetailActionCapsuleStripLayout(contentWidth: width)
             XCTAssertEqual(capsuleLayout.avatarWidth, 44, accuracy: 0.001)
             XCTAssertEqual(capsuleLayout.capsuleWidth, 78, accuracy: 0.001, "常规与宽屏下胶囊长度应固定一致为 78pt")
-            XCTAssertEqual(capsuleLayout.moreWidth, 36, accuracy: 0.001)
-            let expectedSpacing = (width - 44 - 78 * 3 - 36) / 4
+            XCTAssertEqual(
+                VideoDetailActionCapsuleStripLayout.capsuleVisualHeight,
+                capsuleLayout.avatarWidth,
+                accuracy: 0.001,
+                "胶囊视觉高度必须与 44pt 头像按钮高度完全一致"
+            )
+            XCTAssertEqual(capsuleLayout.moreWidth, 44, accuracy: 0.001, "更多圆钮直径应与 44pt 头像及胶囊高度一致")
+            let expectedSpacing = (width - 44 - 78 * 3 - 44) / 4
             XCTAssertEqual(capsuleLayout.itemSpacing, expectedSpacing, accuracy: 0.001, "五个按钮之间的四段间距必须严格相等")
             XCTAssertEqual(capsuleLayout.contentGroupWidth, width, accuracy: 0.001)
         }

@@ -8007,3 +8007,15 @@
   - Build `2.0.3 (558)` 已覆盖安装并启动到 `iPhone Duo` 模拟器（Bundle ID `cc.bili`，PID `17108`，容器 `Info.plist` 核验为 `2.0.3 / 558`）。
 - **待多形态交互实测确认**：
   - 可直接在 `iPhone Duo` 模拟器（展开横屏左栏与折叠外屏）查看开启「显示操作按钮数量」后的固定等宽胶囊与全行五按钮等距排布效果。
+
+
+### 本轮更新（2026-12-07：对齐操作计数胶囊与更多圆钮视觉高度至 44pt 头像高度，Build 559）
+- **分支与工作树**：独立 worktree `/Users/rayc/Desktop/ccswift/build/worktrees/2.0.3`，分支 `2.0.3`（基于 `33333db7`），主仓 `/Users/rayc/Desktop/ccswift` 保持 `main` 干净未改动；版本同步为 `MARKETING_VERSION = 2.0.3`、`CURRENT_PROJECT_VERSION = 559`（全部 6 处目标配置一致）。
+- **根因与修复**（`bili/Sources/Features/VideoDetail/VideoDetailInfoAndActionStrip.swift`、`biliTests/DynamicInteractionAndDetailTests.swift`）：
+  - **根因**：未开启计数时，原版圆形按钮通过 SwiftUI 系统 `.controlSize(.regular)` 在 `32×32pt` 图标外叠加了上下各 `6pt` 的系统边框内边距，最终可见圆直径为 **`44×44pt`**（与 `44×44pt` UP 主头像完全等高）；而自定义胶囊背景此前显式将 `capsuleVisualHeight` 与 `preferredMoreSide` 写成了 `36pt`，导致开启胶囊计数后按钮高度比左侧 `44pt` 头像矮了 `8pt`。
+  - **修复**：将 `Metrics.capsuleVisualHeight`、`VideoDetailActionCapsuleStripLayout.capsuleVisualHeight` 与 `preferredMoreSide` 统一提升至 **`44pt`**（`78×44pt` 固定胶囊 + `44×44pt` 更多圆钮，胶囊图标字号同步适配至 `16pt`、`⋯` 恢复 `17pt`），与左侧 `44×44pt` UP 主头像及未开启计数时的 `44×44pt` 圆形按钮保持像素级上下齐平，同时继续保持全行五项严格四段等距。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `2.0.3 (559)`，`iPhone Duo` / iOS `27.1` / `04780036-FD65-4893-BEC1-1401DD821C06`）：
+  - `DynamicInteractionAndDetailTests` **18/18**、`VideoDetailOwnerMenuTests` **5/5**（共 **23/23**）全部通过（`** TEST SUCCEEDED **`，0 失败）。
+  - Build `2.0.3 (559)` 已覆盖安装并启动到 `iPhone Duo` 模拟器（容器 `Info.plist` 核验为 `2.0.3 / 559`）。
+- **待多形态交互实测确认**：
+  - 可直接在 `iPhone Duo` 模拟器查看开启「显示操作按钮数量」后，三个 `78×44pt` 胶囊与首尾 `44×44pt` 头像、`⋯` 圆钮完全等高且等距排布的效果。

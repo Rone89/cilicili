@@ -34,11 +34,11 @@ nonisolated enum VideoDetailActionCountFormatter {
 
 struct VideoDetailActionCapsuleStripLayout: Equatable {
     static let preferredCapsuleWidth: CGFloat = 78
-    static let capsuleVisualHeight: CGFloat = 36
+    static let capsuleVisualHeight: CGFloat = VideoDetailActionStrip.Metrics.rowHeight
     static let rowHeight: CGFloat = VideoDetailActionStrip.Metrics.rowHeight
     static let preferredAvatarSide: CGFloat = VideoDetailActionStrip.Metrics.avatarImageSide
-    static let preferredMoreSide: CGFloat = 36
-    static let minimumItemSpacing: CGFloat = 6
+    static let preferredMoreSide: CGFloat = VideoDetailActionStrip.Metrics.rowHeight
+    static let minimumItemSpacing: CGFloat = 5
 
     let contentWidth: CGFloat
     let avatarWidth: CGFloat
@@ -187,7 +187,7 @@ struct VideoDetailMoreMenu: View {
         } label: {
             if usesCapsuleChrome {
                 Image(systemName: completedMessage == nil ? "ellipsis" : "checkmark")
-                    .font(.system(size: VideoDetailActionStrip.Metrics.capsuleIconSize, weight: .semibold))
+                    .font(.system(size: VideoDetailActionStrip.Metrics.iconSize, weight: .semibold))
                     .symbolRenderingMode(.monochrome)
                     .foregroundStyle(usesPlainStyle ? .secondary : .primary)
                     .frame(width: capsuleCircleSide, height: min(capsuleCircleSide, VideoDetailActionStrip.Metrics.capsuleVisualHeight))
@@ -289,9 +289,9 @@ struct VideoDetailActionStrip: View, Equatable {
         static let rowHeight: CGFloat = 44
         static let actionLabelSide: CGFloat = 32
         static let avatarImageSide: CGFloat = 44
-        static let capsuleAvatarSide: CGFloat = 42
-        static let capsuleVisualHeight: CGFloat = 36
-        static let capsuleIconSize: CGFloat = 15
+        static let capsuleAvatarSide: CGFloat = 44
+        static let capsuleVisualHeight: CGFloat = 44
+        static let capsuleIconSize: CGFloat = 16
         static let capsuleCountFontSize: CGFloat = 13
         static let iconSize: CGFloat = 17
         static let avatarPixelSize = 112
