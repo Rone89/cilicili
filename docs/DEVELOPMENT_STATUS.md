@@ -7865,3 +7865,25 @@
   - Build `2.0.3 (546)` 已覆盖安装并启动到 `iPhone Duo` 模拟器（Bundle ID `cc.bili`，PID `82852`，`Info.plist` 核验为 `2.0.3 / 546`）。
 - **待多形态交互实测确认**：
   - 在 `iPhone Duo` 模拟器中打开视频详情页，点击评论打开回复/查看对话弹窗（确认视频详情页保持在当前页不回退、弹窗从右栏底部直接升起且文本满宽），关闭后返回或继续点击其他视频确认不再闪退；真机 `RCe2027` 与 iPad 尚未安装 Build `546`。
+
+
+### 本轮更新（2026-12-07：优化 Duo / iPad 横屏双栏分P/合集/分集弹窗为左栏视频下方自适应双档液态玻璃 Sheet 与双列紧凑卡片，Build 549）
+- **分支与工作树**：独立 worktree `/Users/rayc/Desktop/ccswift/build/worktrees/2.0.3`，分支 `2.0.3`（基于 `74721659`），主仓 `/Users/rayc/Desktop/ccswift` 保持 `main` 干净未改动；版本同步为 `MARKETING_VERSION = 2.0.3`、`CURRENT_PROJECT_VERSION = 549`（全部 6 处目标配置一致）。
+- **已实现改动**：
+  1. **左栏视频下方原生液态玻璃双档 Sheet 定位与自适应高度**（`bili/Sources/DesignSystem/AppNativeSheetPresentation.swift`、`bili/Sources/Features/VideoDetail/VideoDetailSwiftUIContainer.swift`、`bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellContentView.swift`）：
+     - `AppVideoSheetContext` 新增 `splitPlayerColumnWidth` 与 `resolvedSplitPlayerColumnWidth`，在双栏横屏下精确同步左侧主栏宽度（如 Duo `628pt`、iPad 11" `788pt`）。
+     - 新增 `AppSplitPlayerSelectionSheetSpec`、`AppSheetSizingPolicy.splitPlayerSelectionSpec(...)` 与 `AppSplitPlayerSheetPresentationModifier`：在 `.twoColumnSplit`（非全屏）下使用原生 SwiftUI `.sheet` + iOS 27.0+ `.presentationPlacement(.leading)` + `prefersPageSizing = false` + `widthFollowsPreferredContentSizeWhenEdgeAttached = true`，将弹窗宽度收敛至左栏内（`playerColumnWidth - 16`，如 Duo `612pt`、iPad 11" `772pt`），右侧评论区 100% 露出且不压暗背景（`.presentationBackgroundInteraction(.enabled)`）。
+     - **自适应双档高度与底边贴合**：短列表（如 `2–4P`）默认停靠高度按实际行数自动收缩至 `176–218pt` 零留白，多集默认停靠在视频正下方净可用高度（`containerHeight - playerBottomY - 16`，如 Duo `300pt`、iPad 11" `375pt`，上方视频画面 0% 遮挡）；同时始终保留第二档高度（短列表收敛在视频下方高度内，长合集开放至 `82%` 屏高如 Duo `548pt` / iPad `683pt`），确保 iOS 27 `regular × regular` 尺寸类下系统始终将弹窗底边贴合左栏底部而不按单档 `formSheet` 垂直居中遮挡视频，并启用 `.presentationContentInteraction(.scrolls)` 防止列表内滚动误触上拉遮挡视频。
+     - 横屏分P弹窗复用紧凑顶栏 Chrome（关闭 `xmark` 与正/倒序按钮移至 `.topBarLeading` / `.topBarTrailing`，隐藏 `.bottomBar`），回收底部 `56pt` 冗余纵向空间并规避 Duo 右侧竖向安全区影响。
+  2. **双列紧凑分P卡片网格与当前播放集自动定位**（`bili/Sources/Features/VideoDetail/VideoDetailEpisodeAndPageSelection.swift`、`bili/Sources/Features/VideoDetail/VideoDetailView.swift`）：
+     - `VideoDetailCompactEntryWithSheet`（分P / 合集 / 分集）与 `$splitColumnOverlay.selectionSheet` 统一接入 `anchorsToSplitPlayerColumn: true` 及条目数驱动高度。
+     - `VideoDetailCompactSelectionSheet` 在横屏左栏宽弹窗下启用双列 `LazyVGrid` 紧凑卡片（`76×43` `16:9` 封面 + 双行标题 + 播放中动态波形标识，视频下方默认档内同屏直出 `6–8` 集；遵循 Apple HIG *Liquid Glass* 层级约束卡片内使用标准语义填充不叠玻璃，并在无障碍大字号 `dynamicTypeSize.isAccessibilitySize` 下自动回退单列）。
+     - 引入 `ScrollViewReader`：打开长合集弹窗或切换正/倒序时自动滚动居中定位至当前播放集。
+  3. **新增回归单测**（`biliTests/RootTabBarVisibilityTests.swift`）：
+     - 新增 `testSplitPlayerSelectionSpecAdaptsHeightAndGridToItemCountAndDynamicType` 校验 Duo / iPad 不同集数（`2P / 4P / 8P / 24P`）的双档高度与无障碍大字号单列回退。
+     - 新增 `testSplitPlayerSelectionSheetAnchorsBelowPlayerInLeftColumnAndAdaptsHeight` 在真实窗口中实测验证 `2P` 紧凑贴底高度（`height <= 220`、`minY >= playerBottomY`、`maxX <= playerColumnWidth`）及 `24P` 视频下方默认档与 `animateChanges` 第二档展开行为。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `2.0.3 (549)`，`iPhone Duo` / iOS `27.1` / `04780036-FD65-4893-BEC1-1401DD821C06`）：
+  - `RootTabBarVisibilityTests` **15/15** 全部通过（`** TEST SUCCEEDED **`，0 失败）。
+  - Build `2.0.3 (549)` 已覆盖安装并拉起到 `iPhone Duo` 模拟器（Bundle ID `cc.bili`，PID `89087`，容器 `Info.plist` 核验为 `2.0.3 / 549`）。
+- **待多形态交互实测确认**：
+  - 在 `iPhone Duo` 展开横屏打开含少量分P（2–4P）与长合集/多P视频，实测弹窗贴合左栏视频下方弹出（上方视频与右栏评论同时 100% 可见）、双列紧凑卡片切集、正倒序切换自动居中及抓手上拉展开第二档体验；`iPhone 18 Pro Max` 默认模拟器、iPad 与物理真机 `RCe2027` 尚未安装 Build `549`。

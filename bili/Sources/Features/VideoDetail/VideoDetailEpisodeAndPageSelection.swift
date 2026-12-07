@@ -123,18 +123,33 @@ struct VideoDetailCompactSelectionSheet: View {
     @Environment(\.videoDetailBelowPlayerSheetMaxHeight) private var belowPlayerMaxHeight
     @Environment(\.videoDetailSplitColumnOverlay) private var splitColumnOverlay
     @Environment(\.appThemeTintColor) private var appTintColor
+    @Environment(\.isSplitPlayerSelectionSheet) private var isSplitPlayerSelectionSheet
+    @Environment(\.isSplitPlayerTwoColumnGridEnabled) private var isSplitPlayerTwoColumnGridEnabled
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let sectionTitle: String
     let items: [VideoDetailCompactSelectionItem]
     let selectItem: (VideoDetailCompactSelectionItem) -> Void
     @State private var isReverseOrder = false
     private var displayedItems: [VideoDetailCompactSelectionItem] { isReverseOrder ? items.reversed() : items }
+    private var usesTwoColumnGrid: Bool {
+        isSplitPlayerSelectionSheet
+            && isSplitPlayerTwoColumnGridEnabled
+            && !dynamicTypeSize.isAccessibilitySize
+            && displayedItems.count >= 2
+    }
+    private var resolvedNavigationTitle: String {
+        if isSplitPlayerSelectionSheet, !items.isEmpty {
+            return "\(sectionTitle) (\(items.count))"
+        }
+        return sectionTitle
+    }
     private func closeSheet() { if let splitSheetDismiss { splitSheetDismiss() } else { dismiss() } }
     var body: some View {
         NavigationStack {
             selectionScrollView
                 .scrollContentBackground(.hidden)
                 .appNativeSheetRootChrome(
-                    title: sectionTitle,
+                    title: resolvedNavigationTitle,
                     closeAccessibilityIdentifier: "video.detail.pageSheet.close"
                 ) {
                     closeSheet()
@@ -145,19 +160,140 @@ struct VideoDetailCompactSelectionSheet: View {
         .accessibilityIdentifier("video.detail.pageSheet")
     }
     private var selectionScrollView: some View {
-        ScrollView {
-            LazyVStack(spacing: 0) {
-                ForEach(Array(displayedItems.enumerated()), id: \.element.id) { index, item in
-                    selectionRow(item)
-                    if index < displayedItems.count - 1 { Divider() }
+        ScrollViewReader { scrollProxy in
+            ScrollView {
+                if usesTwoColumnGrid {
+                    let columns = [
+                        GridItem(.flexible(minimum: 180), spacing: 8, alignment: .top),
+                        GridItem(.flexible(minimum: 180), spacing: 8, alignment: .top),
+                    ]
+                    LazyVGrid(columns: columns, alignment: .leading, spacing: 8) {
+                        ForEach(displayedItems) { item in
+                            splitSelectionGridCard(item)
+                                .id(item.id)
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.top, 6)
+                    .padding(.bottom, 14)
+                } else {
+                    LazyVStack(spacing: 0) {
+                        ForEach(Array(displayedItems.enumerated()), id: \.element.id) { index, item in
+                            selectionRow(item)
+                                .id(item.id)
+                            if index < displayedItems.count - 1 { Divider() }
+                        }
+                    }
+                    .padding(.horizontal, isSplitPlayerSelectionSheet ? 12 : 14)
+                    .padding(.top, isSplitPlayerSelectionSheet ? 6 : 8)
+                    .padding(.bottom, isSplitPlayerSelectionSheet ? 14 : 18)
                 }
-            }.padding(.horizontal, 14).padding(.top, 8).padding(.bottom, 18)
+            }
+            .onAppear {
+                scrollToSelectedItemIfNeeded(using: scrollProxy, animated: false, onlyWhenBeyondInitialFold: true)
+            }
+            .onChange(of: isReverseOrder) { _, _ in
+                scrollToSelectedItemIfNeeded(using: scrollProxy, animated: true, onlyWhenBeyondInitialFold: false)
+            }
         }
     }
+    private func scrollToSelectedItemIfNeeded(
+        using scrollProxy: ScrollViewProxy,
+        animated: Bool,
+        onlyWhenBeyondInitialFold: Bool
+    ) {
+        guard let selectedIndex = displayedItems.firstIndex(where: \.isSelected) else { return }
+        let initialFoldCount = usesTwoColumnGrid ? 4 : 2
+        if onlyWhenBeyondInitialFold && selectedIndex < initialFoldCount {
+            return
+        }
+        let targetID = displayedItems[selectedIndex].id
+        DispatchQueue.main.async {
+            if animated {
+                withAnimation(.smooth(duration: 0.2)) {
+                    scrollProxy.scrollTo(targetID, anchor: .center)
+                }
+            } else {
+                scrollProxy.scrollTo(targetID, anchor: .center)
+            }
+        }
+    }
+    private func rowAccessibilityLabel(for item: VideoDetailCompactSelectionItem) -> String {
+        if let numberLabel = item.numberLabel, numberLabel != item.displayTitle {
+            return "\(numberLabel) \(item.displayTitle)"
+        }
+        return item.displayTitle
+    }
+    private func splitSelectionGridCard(_ item: VideoDetailCompactSelectionItem) -> some View {
+        let rowLabel = rowAccessibilityLabel(for: item)
+        let cardShape = RoundedRectangle(cornerRadius: 11, style: .continuous)
+        return Button {
+            guard item.isSelectable else { return }
+            closeSheet()
+            if !item.isSelected { selectItem(item) }
+        } label: {
+            HStack(alignment: .center, spacing: 8) {
+                rowCover(item.coverURLString)
+                    .frame(width: 76, height: 43)
+                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(item.displayTitle)
+                        .appTypography(.videoDetailEntryValue, fallback: .footnote.weight(.medium))
+                        .fontWeight(item.isSelected ? .semibold : .medium)
+                        .foregroundStyle(item.isSelected ? appTintColor : Color.primary)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    HStack(spacing: 5) {
+                        if item.isSelected {
+                            HStack(spacing: 2.5) {
+                                Image(systemName: "waveform")
+                                    .font(.caption2.weight(.semibold))
+                                Text("播放中")
+                            }
+                        }
+                        if let numberLabel = item.numberLabel, numberLabel != item.displayTitle {
+                            Text(numberLabel)
+                        }
+                        if let durationText = item.durationText {
+                            Text(durationText)
+                        }
+                        if let badgeText = item.badgeText, !badgeText.isEmpty {
+                            SearchSoftPill(badgeText)
+                        }
+                    }
+                    .appTypography(.commentMeta, fallback: .caption2)
+                    .monospacedDigit()
+                    .foregroundStyle(item.isSelected ? appTintColor.opacity(0.85) : CommentPalette.secondaryMeta)
+                    .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 7)
+            .frame(maxWidth: .infinity, minHeight: 60, alignment: .leading)
+            .background(
+                item.isSelected
+                    ? appTintColor.opacity(0.13)
+                    : Color(uiColor: .secondarySystemFill).opacity(0.55),
+                in: cardShape
+            )
+            .overlay {
+                cardShape.strokeBorder(
+                    item.isSelected ? appTintColor.opacity(0.36) : Color.primary.opacity(0.06),
+                    lineWidth: item.isSelected ? 1 : 0.5
+                )
+            }
+            .contentShape(cardShape)
+        }
+        .buttonStyle(.plain)
+        .opacity(item.isSelectable ? 1 : 0.55)
+        .accessibilityLabel(rowLabel)
+        .accessibilityValue(item.isSelected ? "当前播放" : (item.isSelectable ? "" : "暂不可播放"))
+        .accessibilityIdentifier("video.detail.pageSheet.item.\(item.id)")
+    }
     private func selectionRow(_ item: VideoDetailCompactSelectionItem) -> some View {
-        let rowLabel =
-            (item.numberLabel != nil && item.numberLabel != item.displayTitle)
-            ? "\(item.numberLabel!) \(item.displayTitle)" : item.displayTitle
+        let rowLabel = rowAccessibilityLabel(for: item)
         return Button {
             guard item.isSelectable else { return }
             closeSheet()
@@ -239,7 +375,13 @@ private struct VideoDetailCompactEntryWithSheet: View {
             sectionTitle: sectionTitle, countUnit: countUnit, items: items,
             accessibilityIdentifier: accessibilityIdentifier,
             showsSheet: $isSheetPresented
-        ).appFullWidthVideoSheet(isPresented: $isSheetPresented, context: context, kind: .mediumOrLarge) {
+        ).appFullWidthVideoSheet(
+            isPresented: $isSheetPresented,
+            context: context,
+            kind: .mediumOrLarge,
+            anchorsToSplitPlayerColumn: true,
+            splitSelectionItemCount: items.count
+        ) {
             VideoDetailCompactSelectionSheet(sectionTitle: sheetTitle, items: items, selectItem: selectItem)
         }
     }

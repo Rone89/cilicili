@@ -857,6 +857,197 @@ import XCTest
         XCTAssertEqual(driver.outerPath.count, 1)
         XCTAssertEqual(outerNav.viewControllers.count, 2)
     }
+
+    func testSplitPlayerSelectionSpecAdaptsHeightAndGridToItemCountAndDynamicType() {
+        let duoContext = AppVideoSheetContext(
+            adaptiveMode: .twoColumnSplit,
+            horizontalSizeClassIsRegular: true,
+            usesDuoFoldedHorizontalBounds: false,
+            usesFullscreenLayout: false,
+            containerWidth: 951,
+            containerHeight: 669,
+            playerBottomY: 353,
+            playerCenterX: 314,
+            videoAspectRatio: 16.0 / 9.0,
+            splitCommentsWidth: 323,
+            splitPlayerColumnWidth: 628
+        )
+        let duoShort = AppSheetSizingPolicy.splitPlayerSelectionSpec(context: duoContext, itemCount: 2)
+        XCTAssertTrue(duoShort.usesTwoColumnGrid)
+        XCTAssertEqual(duoShort.targetWidth, 612, accuracy: 0.5)
+        XCTAssertEqual(duoShort.restingHeight, 176, accuracy: 0.5)
+        XCTAssertEqual(duoShort.expandedHeight, 300, accuracy: 0.5, "2P 短列表默认收缩至 176pt，第二档不越过视频下方 300pt 以保持底边贴合")
+
+        let duoFour = AppSheetSizingPolicy.splitPlayerSelectionSpec(context: duoContext, itemCount: 4)
+        XCTAssertEqual(duoFour.restingHeight, 218, accuracy: 0.5)
+        XCTAssertEqual(duoFour.expandedHeight, 300, accuracy: 0.5)
+
+        let duoLong = AppSheetSizingPolicy.splitPlayerSelectionSpec(context: duoContext, itemCount: 24)
+        XCTAssertTrue(duoLong.usesTwoColumnGrid)
+        XCTAssertEqual(duoLong.restingHeight, 300, accuracy: 0.5, "长合集默认档必须停在视频正下方（<= 669 - 353 - 16）")
+        XCTAssertEqual(duoLong.expandedHeight, 548, accuracy: 0.5, "长合集应开放约 82% 屏高的第二档上拉高度")
+
+        let duoA11y = AppSheetSizingPolicy.splitPlayerSelectionSpec(
+            context: duoContext,
+            itemCount: 24,
+            isAccessibilityDynamicType: true
+        )
+        XCTAssertFalse(duoA11y.usesTwoColumnGrid, "无障碍大字号下应自动回退为单列布局")
+
+        let ipadContext = AppVideoSheetContext(
+            adaptiveMode: .twoColumnSplit,
+            horizontalSizeClassIsRegular: true,
+            usesDuoFoldedHorizontalBounds: false,
+            usesFullscreenLayout: false,
+            containerWidth: 1194,
+            containerHeight: 834,
+            playerBottomY: 443,
+            playerCenterX: 394,
+            videoAspectRatio: 16.0 / 9.0,
+            splitCommentsWidth: 406,
+            splitPlayerColumnWidth: 788
+        )
+        let ipadEight = AppSheetSizingPolicy.splitPlayerSelectionSpec(context: ipadContext, itemCount: 8)
+        XCTAssertEqual(ipadEight.targetWidth, 772, accuracy: 0.5)
+        XCTAssertEqual(ipadEight.restingHeight, 366, accuracy: 0.5)
+        XCTAssertEqual(ipadEight.expandedHeight, 462, accuracy: 0.5)
+
+        let ipadLong = AppSheetSizingPolicy.splitPlayerSelectionSpec(context: ipadContext, itemCount: 24)
+        XCTAssertEqual(ipadLong.restingHeight, 375, accuracy: 0.5)
+        XCTAssertEqual(ipadLong.expandedHeight, 683, accuracy: 0.5)
+    }
+
+    func testSplitPlayerSelectionSheetAnchorsBelowPlayerInLeftColumnAndAdaptsHeight() async throws {
+        struct Payload: Identifiable {
+            let id = UUID()
+            let items: [VideoDetailCompactSelectionItem]
+        }
+        final class Driver: ObservableObject {
+            @Published var payload: Payload?
+        }
+        struct Host: View {
+            @ObservedObject var driver: Driver
+            let context: AppVideoSheetContext
+            var body: some View {
+                Color.clear
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .appFullWidthVideoSheet(
+                        item: $driver.payload,
+                        context: context,
+                        kind: .mediumOrLarge,
+                        anchorsToSplitPlayerColumn: true,
+                        splitSelectionItemCount: { $0.items.count }
+                    ) { payload in
+                        VideoDetailCompactSelectionSheet(
+                            sectionTitle: "全部分P",
+                            items: payload.items,
+                            selectItem: { _ in }
+                        )
+                    }
+            }
+        }
+        func makeItems(count: Int, selectedIndex: Int) -> [VideoDetailCompactSelectionItem] {
+            (1...count).map { idx in
+                VideoDetailCompactSelectionItem(
+                    id: idx,
+                    displayTitle: "第 \(idx) 集 核心内容测试",
+                    numberLabel: "P\(idx)",
+                    durationText: "06:15",
+                    badgeText: nil,
+                    coverURLString: nil,
+                    isSelected: idx == selectedIndex,
+                    isSelectable: true,
+                    selectVideo: nil
+                )
+            }
+        }
+
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let bounds = scene.effectiveGeometry.coordinateSpace.bounds.size
+        let splitWidths = AdaptiveLayoutPolicy.videoDetailSplitColumnWidths(totalWidth: max(bounds.width, 951))
+        let playerBottomY = (splitWidths.playerColumnWidth * 9.0 / 16.0).rounded(.down)
+        let context = AppVideoSheetContext(
+            adaptiveMode: .twoColumnSplit,
+            horizontalSizeClassIsRegular: true,
+            usesDuoFoldedHorizontalBounds: false,
+            usesFullscreenLayout: false,
+            containerWidth: max(bounds.width, 951),
+            containerHeight: max(bounds.height, 669),
+            playerBottomY: min(playerBottomY, max(bounds.height, 669) - 260),
+            playerCenterX: splitWidths.playerColumnWidth / 2,
+            videoAspectRatio: 16.0 / 9.0,
+            splitCommentsWidth: splitWidths.contentColumnWidth,
+            splitPlayerColumnWidth: splitWidths.playerColumnWidth
+        )
+        let driver = Driver()
+        let window = try makeHostedWindow(rootView: Host(driver: driver, context: context))
+        defer { tearDownWindow(window) }
+        try await Task.sleep(for: .milliseconds(200))
+
+        // 1. 短列表 (2P)：应贴合左栏底部紧凑收缩，不挡视频也不挡右栏评论
+        driver.payload = Payload(items: makeItems(count: 2, selectedIndex: 1))
+        await waitUntil(timeout: 2.0) { window.rootViewController?.presentedViewController != nil }
+        let shortPresented = try XCTUnwrap(window.rootViewController?.presentedViewController)
+        try await Task.sleep(for: .milliseconds(450))
+        let shortSheet = try XCTUnwrap(shortPresented.sheetPresentationController)
+        XCTAssertFalse(shortSheet.prefersPageSizing)
+        XCTAssertTrue(shortSheet.widthFollowsPreferredContentSizeWhenEdgeAttached)
+        if #available(iOS 27.0, *) {
+            XCTAssertEqual(shortSheet.preferredPlacement, .leading)
+        }
+        let shortFrame = shortPresented.view.convert(shortPresented.view.bounds, to: window)
+        if window.bounds.width >= 700 && window.bounds.width > window.bounds.height {
+            XCTAssertLessThanOrEqual(
+                shortFrame.maxX, splitWidths.playerColumnWidth + 4,
+                "左栏分P弹窗右缘 \(shortFrame.maxX) 不得侵入右侧评论区（左栏宽 \(splitWidths.playerColumnWidth)）"
+            )
+            XCTAssertLessThanOrEqual(
+                shortFrame.height, 220,
+                "2P 短列表弹窗高度 \(shortFrame.height) 应紧凑贴合内容（预期 ~176pt），不应留出半屏空白"
+            )
+            XCTAssertGreaterThanOrEqual(
+                shortFrame.minY, context.playerBottomY,
+                "2P 弹窗顶缘 \(shortFrame.minY) 不得遮挡上方视频画面（playerBottomY=\(context.playerBottomY)）"
+            )
+        }
+
+        driver.payload = nil
+        await waitUntil(timeout: 2.0) { window.rootViewController?.presentedViewController == nil }
+
+        // 2. 长合集 (24P)：默认档停在视频正下方不遮挡画面，且具备第二档可上拉高度
+        driver.payload = Payload(items: makeItems(count: 24, selectedIndex: 14))
+        await waitUntil(timeout: 2.0) { window.rootViewController?.presentedViewController != nil }
+        let longPresented = try XCTUnwrap(window.rootViewController?.presentedViewController)
+        try await Task.sleep(for: .milliseconds(450))
+        let longSheet = try XCTUnwrap(longPresented.sheetPresentationController)
+        XCTAssertEqual(longSheet.detents.count, 2, "24P 长合集应具备 [视频下方默认档, 上拉展开档] 两档高度")
+        let longRestFrame = longPresented.view.convert(longPresented.view.bounds, to: window)
+        if window.bounds.width >= 700 && window.bounds.width > window.bounds.height {
+            XCTAssertLessThanOrEqual(
+                longRestFrame.maxX, splitWidths.playerColumnWidth + 4,
+                "24P 左栏分P弹窗右缘 \(longRestFrame.maxX) 不得遮挡右侧评论区"
+            )
+            XCTAssertGreaterThanOrEqual(
+                longRestFrame.minY, context.playerBottomY - 2,
+                "24P 默认档顶缘 \(longRestFrame.minY) 不得遮挡上方视频画面（playerBottomY=\(context.playerBottomY)）"
+            )
+            XCTAssertLessThanOrEqual(
+                longRestFrame.height, context.containerHeight - context.playerBottomY + 4,
+                "24P 默认档高度 \(longRestFrame.height) 应收敛在视频下方区域内"
+            )
+            if let expandedID = longSheet.detents.last?.identifier {
+                longSheet.animateChanges {
+                    longSheet.selectedDetentIdentifier = expandedID
+                }
+                try await Task.sleep(for: .milliseconds(250))
+                let longExpandedFrame = longPresented.view.convert(longPresented.view.bounds, to: window)
+                XCTAssertGreaterThan(
+                    longExpandedFrame.height, longRestFrame.height + 120,
+                    "24P 切换至第二档后高度 \(longExpandedFrame.height) 应显著展开（默认档 \(longRestFrame.height)）"
+                )
+            }
+        }
+    }
     private func waitUntil(timeout: TimeInterval, condition: @escaping () -> Bool) async {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {

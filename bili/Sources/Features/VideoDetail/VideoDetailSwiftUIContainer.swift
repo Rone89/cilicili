@@ -696,7 +696,8 @@ struct VideoRotationFrameReportFloatingWindow: View {
             playerBottomY: layout.playerFrame.maxY,
             playerCenterX: layout.playerFrame.midX,
             videoAspectRatio: videoAspectRatio,
-            splitCommentsWidth: layout.adaptiveMode == .twoColumnSplit ? layout.contentFrame.width : 0
+            splitCommentsWidth: layout.adaptiveMode == .twoColumnSplit ? layout.contentFrame.width : 0,
+            splitPlayerColumnWidth: layout.adaptiveMode == .twoColumnSplit ? layout.playerFrame.width : 0
         )
         let nextStackedBelowPlayerHeight = nextVideoSheetContext.belowVideoDetentHeight
         let nextInlineFrame: CGRect
@@ -1000,7 +1001,9 @@ struct VideoRotationFrameReportFloatingWindow: View {
             containerHeight: videoSheetContext.containerHeight,
             playerBottomY: videoSheetContext.playerBottomY,
             playerCenterX: videoSheetContext.playerCenterX,
-            videoAspectRatio: videoAspectRatio
+            videoAspectRatio: videoAspectRatio,
+            splitCommentsWidth: videoSheetContext.splitCommentsWidth,
+            splitPlayerColumnWidth: videoSheetContext.splitPlayerColumnWidth
         )
         let nextStackedHeight = nextContext.belowVideoDetentHeight
         if videoSheetContext != nextContext || stackedBelowPlayerSheetMaxHeight != nextStackedHeight {

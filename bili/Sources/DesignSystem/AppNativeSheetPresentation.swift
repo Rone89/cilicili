@@ -29,6 +29,7 @@ nonisolated struct AppVideoSheetContext: Equatable, Sendable {
     let playerCenterX: CGFloat
     let videoAspectRatio: CGFloat
     var splitCommentsWidth: CGFloat = 0
+    var splitPlayerColumnWidth: CGFloat = 0
 
     static let defaultCompact = AppVideoSheetContext(
         adaptiveMode: .compactStacked,
@@ -92,6 +93,23 @@ nonisolated struct AppVideoSheetContext: Equatable, Sendable {
             totalWidth: max(containerWidth, AdaptiveLayoutPolicy.videoDetailSplitMinWidth)
         ).contentColumnWidth
     }
+
+    var resolvedSplitPlayerColumnWidth: CGFloat {
+        if splitPlayerColumnWidth.isFinite, splitPlayerColumnWidth >= 360 {
+            return splitPlayerColumnWidth
+        }
+        if containerWidth.isFinite,
+           containerWidth > 0,
+           splitCommentsWidth.isFinite,
+           splitCommentsWidth >= 300,
+           containerWidth - splitCommentsWidth >= 360
+        {
+            return containerWidth - splitCommentsWidth
+        }
+        return AdaptiveLayoutPolicy.videoDetailSplitColumnWidths(
+            totalWidth: max(containerWidth, AdaptiveLayoutPolicy.videoDetailSplitMinWidth)
+        ).playerColumnWidth
+    }
 }
 
 private struct AppVideoSheetContextEnvironmentKey: EnvironmentKey {
@@ -106,6 +124,26 @@ extension EnvironmentValues {
 
     @Entry var appAdaptiveVideoSheetManagedDetents = false
     @Entry var usesSplitCommentsTopBarChrome = false
+    @Entry var isSplitPlayerSelectionSheet = false
+    @Entry var isSplitPlayerTwoColumnGridEnabled = false
+}
+
+nonisolated struct AppSplitPlayerSelectionSheetSpec: Equatable, Sendable {
+    let usesTwoColumnGrid: Bool
+    let targetWidth: CGFloat
+    let restingHeight: CGFloat
+    let expandedHeight: CGFloat
+
+    var restingDetent: PresentationDetent { .height(restingHeight) }
+
+    var expandedDetent: PresentationDetent { .height(expandedHeight) }
+
+    var detents: Set<PresentationDetent> {
+        if abs(expandedHeight - restingHeight) >= 1 {
+            return [.height(restingHeight), .height(expandedHeight)]
+        }
+        return [.height(restingHeight)]
+    }
 }
 
 nonisolated enum AppSheetSizingPolicy {
@@ -184,6 +222,75 @@ nonisolated enum AppSheetSizingPolicy {
             return 380
         }
         return min(max((containerWidth * 0.34).rounded(.down), 340), 440)
+    }
+
+    static let splitSelectionMinSheetHeight: CGFloat = 176
+    static let splitSelectionBelowPlayerClearance: CGFloat = 16
+    static let splitSelectionExpandedMaxFraction: CGFloat = 0.82
+    static let splitSelectionSecondDetentMinDelta: CGFloat = 48
+
+    static func splitPlayerSelectionSpec(
+        context: AppVideoSheetContext,
+        itemCount: Int,
+        isAccessibilityDynamicType: Bool = false
+    ) -> AppSplitPlayerSelectionSheetSpec {
+        let playerColumnWidth = context.resolvedSplitPlayerColumnWidth
+        let targetWidth = max((playerColumnWidth - 16).rounded(.down), 340)
+        let safeCount = max(itemCount, 1)
+        let usesTwoColumnGrid = !isAccessibilityDynamicType && targetWidth >= 500 && safeCount >= 2
+        let rowCount = usesTwoColumnGrid ? Int(ceil(Double(safeCount) / 2.0)) : safeCount
+        let rowHeight: CGFloat = usesTwoColumnGrid ? 66 : 76
+        let rowSpacing: CGFloat = usesTwoColumnGrid ? 8 : 2
+        let chromeHeight: CGFloat = 78
+        let estimatedContentHeight = (
+            chromeHeight
+                + CGFloat(rowCount) * rowHeight
+                + CGFloat(max(rowCount - 1, 0)) * rowSpacing
+        ).rounded(.up)
+
+        let containerHeight = context.containerHeight.isFinite && context.containerHeight > 0
+            ? context.containerHeight : 669
+        let belowPlayerCap: CGFloat = {
+            if context.playerBottomY.isFinite,
+               context.playerBottomY > 0,
+               containerHeight > context.playerBottomY
+            {
+                let rawBelow = (containerHeight - context.playerBottomY - splitSelectionBelowPlayerClearance)
+                    .rounded(.down)
+                if rawBelow >= splitSelectionMinSheetHeight {
+                    return rawBelow
+                }
+            }
+            return max((containerHeight * 0.46).rounded(.down), 220)
+        }()
+
+        let restingHeight = min(
+            max(estimatedContentHeight, splitSelectionMinSheetHeight),
+            max(belowPlayerCap, splitSelectionMinSheetHeight)
+        ).rounded(.down)
+        let maxExpandedCap = max(
+            (containerHeight * splitSelectionExpandedMaxFraction).rounded(.down),
+            restingHeight + splitSelectionSecondDetentMinDelta
+        )
+        // iOS 27 regular×regular 下单档自定义高度 Sheet 会按 formSheet 垂直居中浮空；
+        // 保持至少两档高度可确保系统始终将弹窗底边贴合左栏底部，同时短列表第二档优先收敛在视频下方高度内。
+        let naturalExpanded = min(estimatedContentHeight, maxExpandedCap).rounded(.down)
+        let expandedHeight: CGFloat = {
+            if naturalExpanded - restingHeight >= splitSelectionSecondDetentMinDelta {
+                return naturalExpanded
+            }
+            if belowPlayerCap - restingHeight >= splitSelectionSecondDetentMinDelta {
+                return belowPlayerCap
+            }
+            return min(restingHeight + 96, maxExpandedCap).rounded(.down)
+        }()
+
+        return AppSplitPlayerSelectionSheetSpec(
+            usesTwoColumnGrid: usesTwoColumnGrid,
+            targetWidth: targetWidth,
+            restingHeight: restingHeight,
+            expandedHeight: expandedHeight
+        )
     }
 
     static func resolveDetents(
@@ -748,18 +855,33 @@ struct AppSplitCommentsSheetPresentationSizing: PresentationSizing, Sendable {
     }
 }
 
+private enum AppSplitColumnSheetEdgePlacement: Equatable {
+    case leading
+    case trailing
+}
+
 private struct AppSplitCommentsSheetConfigurator: UIViewControllerRepresentable {
+    var placement: AppSplitColumnSheetEdgePlacement = .trailing
     let targetWidth: CGFloat
     let targetHeight: CGFloat?
+    var locksFullColumnHeightWhenTargetNil = true
     weak var anchorView: UIView?
 
     func makeUIViewController(context _: Context) -> Controller {
-        Controller(targetWidth: targetWidth, targetHeight: targetHeight, anchorView: anchorView)
+        Controller(
+            placement: placement,
+            targetWidth: targetWidth,
+            targetHeight: targetHeight,
+            locksFullColumnHeightWhenTargetNil: locksFullColumnHeightWhenTargetNil,
+            anchorView: anchorView
+        )
     }
 
     func updateUIViewController(_ uiViewController: Controller, context _: Context) {
+        uiViewController.placement = placement
         uiViewController.targetWidth = targetWidth
         uiViewController.targetHeight = targetHeight
+        uiViewController.locksFullColumnHeightWhenTargetNil = locksFullColumnHeightWhenTargetNil
         uiViewController.anchorView = anchorView
         uiViewController.applySplitCommentsSheetLayoutIfNeeded()
     }
@@ -802,14 +924,24 @@ private struct AppSplitCommentsSheetConfigurator: UIViewControllerRepresentable 
             }
         }
 
+        var placement: AppSplitColumnSheetEdgePlacement
         var targetWidth: CGFloat
         var targetHeight: CGFloat?
+        var locksFullColumnHeightWhenTargetNil: Bool
         weak var anchorView: UIView?
         private weak var installedObserverView: ObserverView?
 
-        init(targetWidth: CGFloat, targetHeight: CGFloat?, anchorView: UIView?) {
+        init(
+            placement: AppSplitColumnSheetEdgePlacement,
+            targetWidth: CGFloat,
+            targetHeight: CGFloat?,
+            locksFullColumnHeightWhenTargetNil: Bool,
+            anchorView: UIView?
+        ) {
+            self.placement = placement
             self.targetWidth = targetWidth
             self.targetHeight = targetHeight
+            self.locksFullColumnHeightWhenTargetNil = locksFullColumnHeightWhenTargetNil
             self.anchorView = anchorView
             super.init(nibName: nil, bundle: nil)
         }
@@ -881,14 +1013,17 @@ private struct AppSplitCommentsSheetConfigurator: UIViewControllerRepresentable 
             }
             installObserverIfNeeded(on: presentedVC)
             let clampedWidth = max(targetWidth.rounded(), 300)
-            let resolvedHeight: CGFloat = {
+            let resolvedHeight: CGFloat? = {
                 if let targetHeight, targetHeight.isFinite, targetHeight > 0 {
                     return targetHeight.rounded()
+                }
+                guard locksFullColumnHeightWhenTargetNil else {
+                    return nil
                 }
                 let containerHeight = sheet.containerView?.bounds.height
                     ?? presentedVC.viewIfLoaded?.window?.bounds.height
                     ?? 0
-                return containerHeight > 200 ? (containerHeight - 16).rounded() : presentedVC.preferredContentSize.height
+                return containerHeight > 200 ? (containerHeight - 16).rounded() : nil
             }()
             if sheet.prefersPageSizing {
                 sheet.prefersPageSizing = false
@@ -899,31 +1034,40 @@ private struct AppSplitCommentsSheetConfigurator: UIViewControllerRepresentable 
             if !sheet.widthFollowsPreferredContentSizeWhenEdgeAttached {
                 sheet.widthFollowsPreferredContentSizeWhenEdgeAttached = true
             }
-            if sheet.largestUndimmedDetentIdentifier != .large {
-                sheet.largestUndimmedDetentIdentifier = .large
+            let targetUndimmedID = sheet.detents.last?.identifier ?? .large
+            if sheet.largestUndimmedDetentIdentifier != targetUndimmedID {
+                sheet.largestUndimmedDetentIdentifier = targetUndimmedID
             }
             if #available(iOS 27.0, *) {
                 if sheet.sourceView != nil {
                     sheet.sourceView = nil
                 }
-                if sheet.preferredPlacement != .trailing {
-                    sheet.preferredPlacement = .trailing
+                let desiredPlacement: UISheetPresentationController.Placement =
+                    placement == .leading ? .leading : .trailing
+                if sheet.preferredPlacement != desiredPlacement {
+                    sheet.preferredPlacement = desiredPlacement
                 }
             } else if let anchorView, anchorView.window != nil, sheet.sourceView !== anchorView {
                 sheet.sourceView = anchorView
             }
-            if abs(presentedVC.preferredContentSize.width - clampedWidth) > 0.5
-                || (resolvedHeight > 0 && abs(presentedVC.preferredContentSize.height - resolvedHeight) > 0.5)
-            {
+            if let resolvedHeight, resolvedHeight > 0 {
+                if abs(presentedVC.preferredContentSize.width - clampedWidth) > 0.5
+                    || abs(presentedVC.preferredContentSize.height - resolvedHeight) > 0.5
+                {
+                    presentedVC.preferredContentSize = CGSize(width: clampedWidth, height: resolvedHeight)
+                }
+            } else if abs(presentedVC.preferredContentSize.width - clampedWidth) > 0.5 {
                 presentedVC.preferredContentSize = CGSize(
                     width: clampedWidth,
-                    height: resolvedHeight > 0 ? resolvedHeight : presentedVC.preferredContentSize.height
+                    height: presentedVC.preferredContentSize.height
                 )
             }
-            var visited = Set<ObjectIdentifier>()
-            neutralizeTrailingSafeArea(in: presentedVC, visited: &visited)
-            if let rootView = presentedVC.viewIfLoaded {
-                neutralizeTrailingSafeAreaInViewTree(rootView, visited: &visited)
+            if placement == .trailing {
+                var visited = Set<ObjectIdentifier>()
+                neutralizeTrailingSafeArea(in: presentedVC, visited: &visited)
+                if let rootView = presentedVC.viewIfLoaded {
+                    neutralizeTrailingSafeAreaInViewTree(rootView, visited: &visited)
+                }
             }
         }
 
@@ -935,7 +1079,7 @@ private struct AppSplitCommentsSheetConfigurator: UIViewControllerRepresentable 
             observer.isUserInteractionEnabled = false
             observer.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             observer.onLayoutOrSafeAreaChange = { [weak self, weak presentedVC] in
-                guard let self, let presentedVC else { return }
+                guard let self, let presentedVC, self.placement == .trailing else { return }
                 var visited = Set<ObjectIdentifier>()
                 self.neutralizeTrailingSafeArea(in: presentedVC, visited: &visited)
                 if let rootView = presentedVC.viewIfLoaded {
@@ -1034,6 +1178,66 @@ private struct AppSplitCommentsSheetPresentationModifier: ViewModifier {
     }
 }
 
+private struct AppSplitPlayerSheetPresentationModifier: ViewModifier {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    let context: AppVideoSheetContext
+    let itemCount: Int
+    @State private var selectedDetent: PresentationDetent?
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        let spec = AppSheetSizingPolicy.splitPlayerSelectionSpec(
+            context: context,
+            itemCount: itemCount,
+            isAccessibilityDynamicType: dynamicTypeSize.isAccessibilitySize
+        )
+        let selectionBinding = Binding<PresentationDetent>(
+            get: {
+                if let selectedDetent, spec.detents.contains(selectedDetent) {
+                    return selectedDetent
+                }
+                return spec.restingDetent
+            },
+            set: { newValue in
+                selectedDetent = newValue
+            }
+        )
+        let configured = content
+            .environment(\.usesSplitCommentsTopBarChrome, true)
+            .environment(\.isSplitPlayerSelectionSheet, true)
+            .environment(\.isSplitPlayerTwoColumnGridEnabled, spec.usesTwoColumnGrid)
+            .presentationDetents(spec.detents, selection: selectionBinding)
+            .presentationDragIndicator(.visible)
+            .presentationContentInteraction(.scrolls)
+            .presentationBackgroundInteraction(.enabled)
+            .presentationSizing(
+                AppSplitCommentsSheetPresentationSizing(
+                    targetWidth: spec.targetWidth,
+                    targetHeight: nil
+                )
+            )
+            .background {
+                AppSplitCommentsSheetConfigurator(
+                    placement: .leading,
+                    targetWidth: spec.targetWidth,
+                    targetHeight: nil,
+                    locksFullColumnHeightWhenTargetNil: false,
+                    anchorView: nil
+                )
+                .frame(width: 0, height: 0)
+                .allowsHitTesting(false)
+            }
+            .onAppear {
+                selectedDetent = spec.restingDetent
+            }
+        if #available(iOS 27.0, *) {
+            configured.presentationPlacement(.leading)
+        } else {
+            configured
+        }
+    }
+}
+
 private struct AppFullWidthSheetPresentationModifier: ViewModifier {
     let fallbackWidth: CGFloat?
 
@@ -1055,9 +1259,13 @@ private struct AppFullWidthVideoSheetPresentedModifier<SheetContent: View>: View
     let allowBackgroundInteraction: Bool
     let shortContentFraction: CGFloat
     let customDetents: Set<PresentationDetent>?
+    let anchorsToSplitPlayerColumn: Bool
+    let splitSelectionItemCount: Int?
     let sheetContent: () -> SheetContent
 
     func body(content: Content) -> some View {
+        let usesSplitPlayerSheet =
+            anchorsToSplitPlayerColumn && context.adaptiveMode == .twoColumnSplit && !context.usesFullscreenLayout
         let belowHeight = context.belowVideoDetentHeight
         let portraitMaxFraction = context.isPortraitVideo ? AppSheetSizingPolicy.portraitVideoSheetMaxFraction : nil
         let detents = customDetents ?? AppSheetSizingPolicy.resolveDetents(
@@ -1075,21 +1283,33 @@ private struct AppFullWidthVideoSheetPresentedModifier<SheetContent: View>: View
 
         content
             .sheet(isPresented: $isPresented) {
-                sheetContent()
+                let baseSheet = sheetContent()
                     .softTopScrollEdgeContainer()
                     .environment(\.appAdaptiveVideoSheetManagedDetents, true)
                     .environment(\.videoDetailSplitColumnOverlay, nil)
                     .environment(\.videoDetailSplitSheetDismiss, nil)
-                    .presentationDetents(detents)
-                    .presentationDragIndicator(.visible)
-                    .appFullWidthSheetPresentation(fallbackWidth: context.containerWidth > 0 ? context.containerWidth : nil)
-                    .modifier(
-                        AppSheetBackgroundInteractionModifier(
-                            enabled: allowBackgroundInteraction,
-                            availableDetents: detents,
-                            upThroughDetent: interactionDetent
+                if usesSplitPlayerSheet {
+                    baseSheet.modifier(
+                        AppSplitPlayerSheetPresentationModifier(
+                            context: context,
+                            itemCount: splitSelectionItemCount ?? 6
                         )
                     )
+                } else {
+                    baseSheet
+                        .presentationDetents(detents)
+                        .presentationDragIndicator(.visible)
+                        .appFullWidthSheetPresentation(
+                            fallbackWidth: context.containerWidth > 0 ? context.containerWidth : nil
+                        )
+                        .modifier(
+                            AppSheetBackgroundInteractionModifier(
+                                enabled: allowBackgroundInteraction,
+                                availableDetents: detents,
+                                upThroughDetent: interactionDetent
+                            )
+                        )
+                }
             }
     }
 }
@@ -1102,15 +1322,22 @@ private struct AppFullWidthVideoSheetItemModifier<Item: Identifiable, SheetConte
     let shortContentFraction: CGFloat
     let customDetents: Set<PresentationDetent>?
     let anchorsToSplitCommentsColumn: Bool
+    let anchorsToSplitPlayerColumn: Bool
+    let splitSelectionItemCount: ((Item) -> Int)?
     weak var splitCommentsAnchorView: UIView?
     let sheetContent: (Item) -> SheetContent
 
     func body(content: Content) -> some View {
         let usesSplitCommentsSheet =
             anchorsToSplitCommentsColumn && context.adaptiveMode == .twoColumnSplit && !context.usesFullscreenLayout
+        let usesSplitPlayerSheet =
+            !usesSplitCommentsSheet
+            && anchorsToSplitPlayerColumn
+            && context.adaptiveMode == .twoColumnSplit
+            && !context.usesFullscreenLayout
         let belowHeight = context.belowVideoDetentHeight
         let portraitMaxFraction =
-            (!usesSplitCommentsSheet && context.isPortraitVideo)
+            (!usesSplitCommentsSheet && !usesSplitPlayerSheet && context.isPortraitVideo)
             ? AppSheetSizingPolicy.portraitVideoSheetMaxFraction : nil
         let detents: Set<PresentationDetent> =
             if usesSplitCommentsSheet {
@@ -1139,32 +1366,42 @@ private struct AppFullWidthVideoSheetItemModifier<Item: Identifiable, SheetConte
 
         content
             .sheet(item: $item) { current in
-                let baseSheet = sheetContent(current)
+                let rawSheet = sheetContent(current)
                     .softTopScrollEdgeContainer()
                     .environment(\.appAdaptiveVideoSheetManagedDetents, true)
                     .environment(\.videoDetailSplitColumnOverlay, nil)
                     .environment(\.videoDetailSplitSheetDismiss, nil)
-                    .presentationDetents(detents)
-                    .presentationDragIndicator(.visible)
-                    .modifier(
-                        AppSheetBackgroundInteractionModifier(
-                            enabled: allowBackgroundInteraction || usesSplitCommentsSheet,
-                            availableDetents: detents,
-                            upThroughDetent: interactionDetent
-                        )
-                    )
-                if usesSplitCommentsSheet {
-                    baseSheet.modifier(
-                        AppSplitCommentsSheetPresentationModifier(
-                            targetWidth: splitSheetWidth,
-                            targetHeight: splitSheetHeight,
-                            anchorView: splitCommentsAnchorView
+                if usesSplitPlayerSheet {
+                    rawSheet.modifier(
+                        AppSplitPlayerSheetPresentationModifier(
+                            context: context,
+                            itemCount: splitSelectionItemCount?(current) ?? 6
                         )
                     )
                 } else {
-                    baseSheet.appFullWidthSheetPresentation(
-                        fallbackWidth: context.containerWidth > 0 ? context.containerWidth : nil
-                    )
+                    let baseSheet = rawSheet
+                        .presentationDetents(detents)
+                        .presentationDragIndicator(.visible)
+                        .modifier(
+                            AppSheetBackgroundInteractionModifier(
+                                enabled: allowBackgroundInteraction || usesSplitCommentsSheet,
+                                availableDetents: detents,
+                                upThroughDetent: interactionDetent
+                            )
+                        )
+                    if usesSplitCommentsSheet {
+                        baseSheet.modifier(
+                            AppSplitCommentsSheetPresentationModifier(
+                                targetWidth: splitSheetWidth,
+                                targetHeight: splitSheetHeight,
+                                anchorView: splitCommentsAnchorView
+                            )
+                        )
+                    } else {
+                        baseSheet.appFullWidthSheetPresentation(
+                            fallbackWidth: context.containerWidth > 0 ? context.containerWidth : nil
+                        )
+                    }
                 }
             }
     }
@@ -1286,6 +1523,8 @@ extension View {
         allowBackgroundInteraction: Bool = true,
         shortContentFraction: CGFloat = 0.42,
         customDetents: Set<PresentationDetent>? = nil,
+        anchorsToSplitPlayerColumn: Bool = false,
+        splitSelectionItemCount: Int? = nil,
         @ViewBuilder content: @escaping () -> SheetContent
     ) -> some View {
         modifier(
@@ -1296,6 +1535,8 @@ extension View {
                 allowBackgroundInteraction: allowBackgroundInteraction,
                 shortContentFraction: shortContentFraction,
                 customDetents: customDetents,
+                anchorsToSplitPlayerColumn: anchorsToSplitPlayerColumn,
+                splitSelectionItemCount: splitSelectionItemCount,
                 sheetContent: content
             )
         )
@@ -1309,6 +1550,8 @@ extension View {
         shortContentFraction: CGFloat = 0.42,
         customDetents: Set<PresentationDetent>? = nil,
         anchorsToSplitCommentsColumn: Bool = false,
+        anchorsToSplitPlayerColumn: Bool = false,
+        splitSelectionItemCount: ((Item) -> Int)? = nil,
         splitCommentsAnchorView: UIView? = nil,
         @ViewBuilder content: @escaping (Item) -> SheetContent
     ) -> some View {
@@ -1321,6 +1564,8 @@ extension View {
                 shortContentFraction: shortContentFraction,
                 customDetents: customDetents,
                 anchorsToSplitCommentsColumn: anchorsToSplitCommentsColumn,
+                anchorsToSplitPlayerColumn: anchorsToSplitPlayerColumn,
+                splitSelectionItemCount: splitSelectionItemCount,
                 splitCommentsAnchorView: splitCommentsAnchorView,
                 sheetContent: content
             )

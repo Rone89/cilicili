@@ -1379,6 +1379,7 @@ struct VideoDetailSplitUtilitySheetPayload: Identifiable {
             || abs(current.containerHeight - context.containerHeight) > 1
             || abs(current.playerBottomY - context.playerBottomY) > 1
             || abs(current.splitCommentsWidth - context.splitCommentsWidth) > 1
+            || abs(current.splitPlayerColumnWidth - context.splitPlayerColumnWidth) > 1
         guard modeChanged || geometryChanged else { return }
         pendingVideoSheetContext = context
         guard !isVideoSheetContextUpdateScheduled else { return }

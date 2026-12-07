@@ -524,7 +524,9 @@ private struct VideoDetailSheetHostModifier: ViewModifier {
             .appFullWidthVideoSheet(
                 item: $splitColumnOverlay.selectionSheet,
                 context: sheetContext,
-                kind: .mediumOrLarge
+                kind: .mediumOrLarge,
+                anchorsToSplitPlayerColumn: true,
+                splitSelectionItemCount: { $0.items.count }
             ) { selection in
                 VideoDetailCompactSelectionSheet(
                     sectionTitle: selection.sectionTitle,
