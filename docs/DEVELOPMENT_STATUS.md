@@ -7758,3 +7758,11 @@
     - `VideoFullscreenPresentationTests` **20/20** 通过
 - **待多形态实测确认**：
   - 尚未将 Build `529` 重新安装到 `iPhone Duo` 模拟器或真机 `RCe2027`；待安装后在 Duo 折展态及 iPad 上实测评论、回复、分P/合集弹窗的原生液态玻璃效果与交互。
+
+
+### 本轮更新（2026-12-07：编译并安装 2.0.3 / Build 530 到 iPhone Duo 模拟器）
+- **分支与工作树**：独立 worktree `/Users/rayc/Desktop/ccswift/build/worktrees/2.0.3`，分支 `2.0.3`（基于 `6746c9e4`）；按用户明确要求递增 6 处 `CURRENT_PROJECT_VERSION` 至 `530`（`MARKETING_VERSION = 2.0.3` 保持同步），无额外源码改动；主仓 `/Users/rayc/Desktop/ccswift` 保持 `main` 干净。
+- **已验证安装结果**：
+  - 通过共享 `Xcode-27` 缓存完成 `Debug` 模拟器编译（`** BUILD SUCCEEDED **`），已覆盖安装并拉起到 `iPhone Duo`（iOS `27.1`，`04780036-FD65-4893-BEC1-1401DD821C06`，Bundle ID `cc.bili`，PID `59277`），容器内 `Info.plist` 核验为 `2.0.3 (530)`。
+- **待多形态实测确认**：
+  - 在 `iPhone Duo` 折叠外屏与展开内屏实测评论、回复与分P/合集弹窗的系统原生 `.sheet` 液态玻璃质感与交互；真机 `RCe2027` 尚未安装 Build `529/530`。
