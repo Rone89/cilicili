@@ -103,23 +103,15 @@ private struct ActionStripCapsulePressButtonStyle: ButtonStyle {
 }
 
 nonisolated enum VideoDetailActionStripPalette {
-    static func foregroundColor(
+    static func foregroundStyle(
         isSelected: Bool,
         usesPlain: Bool,
-        colorScheme: ColorScheme,
         appTintColor: Color
-    ) -> Color {
+    ) -> AnyShapeStyle {
         if isSelected {
-            return appTintColor
+            return AnyShapeStyle(appTintColor)
         }
-        if usesPlain {
-            return colorScheme == .dark
-                ? Color(white: 0.90)
-                : Color(red: 0.18, green: 0.18, blue: 0.20)
-        }
-        return colorScheme == .dark
-            ? Color(white: 0.96)
-            : Color(red: 0.11, green: 0.11, blue: 0.12)
+        return usesPlain ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary)
     }
 
     static func plainBackgroundColor(
@@ -130,9 +122,8 @@ nonisolated enum VideoDetailActionStripPalette {
         if isSelected {
             return appTintColor.opacity(colorScheme == .dark ? 0.22 : 0.14)
         }
-        return colorScheme == .dark
-            ? Color.white.opacity(0.11)
-            : Color.black.opacity(0.06)
+        return Color(red: 120.0 / 255.0, green: 120.0 / 255.0, blue: 128.0 / 255.0)
+            .opacity(colorScheme == .dark ? 0.24 : 0.12)
     }
 
     static func glassTintColor(
@@ -196,7 +187,7 @@ extension View {
     }
 }
 
-private func actionStripIconLabel(systemImage: String, foregroundStyle: Color) -> some View {
+private func actionStripIconLabel(systemImage: String, foregroundStyle: AnyShapeStyle) -> some View {
     Image(systemName: systemImage).font(.system(size: VideoDetailActionStrip.Metrics.iconSize, weight: .semibold))
         .symbolRenderingMode(.monochrome).frame(
             width: VideoDetailActionStrip.Metrics.actionLabelSide,
@@ -248,13 +239,13 @@ struct VideoDetailMoreMenu: View {
                 }
             }
         } label: {
-            let fgColor = VideoDetailActionStripPalette.foregroundColor(
-                isSelected: false, usesPlain: usesPlainStyle, colorScheme: colorScheme, appTintColor: .accentColor)
+            let fgStyle = VideoDetailActionStripPalette.foregroundStyle(
+                isSelected: false, usesPlain: usesPlainStyle, appTintColor: .accentColor)
             if usesCapsuleChrome {
                 Image(systemName: completedMessage == nil ? "ellipsis" : "checkmark")
                     .font(.system(size: VideoDetailActionStrip.Metrics.iconSize, weight: .semibold))
                     .symbolRenderingMode(.monochrome)
-                    .foregroundStyle(fgColor)
+                    .foregroundStyle(fgStyle)
                     .frame(
                         width: capsuleCircleSide,
                         height: min(capsuleCircleSide, VideoDetailActionStrip.Metrics.capsuleVisualHeight)
@@ -270,7 +261,7 @@ struct VideoDetailMoreMenu: View {
             } else {
                 actionStripIconLabel(
                     systemImage: completedMessage == nil ? "ellipsis" : "checkmark",
-                    foregroundStyle: fgColor)
+                    foregroundStyle: fgStyle)
             }
         }
         .modifier(VideoDetailMoreMenuChromeModifier(usesPlainStyle: usesPlainStyle, usesCapsuleChrome: usesCapsuleChrome))
@@ -398,9 +389,13 @@ struct VideoDetailActionStrip: View, Equatable {
             }
         }.frame(width: model.contentWidth, height: layout.rowHeight, alignment: .center)
     }
-    private func iconColor(_ selected: Bool, usesPlain: Bool) -> Color {
-        VideoDetailActionStripPalette.foregroundColor(
-            isSelected: selected, usesPlain: usesPlain, colorScheme: colorScheme, appTintColor: appTintColor)
+    private func iconForegroundStyle(_ selected: Bool, usesPlain: Bool) -> AnyShapeStyle {
+        VideoDetailActionStripPalette.foregroundStyle(
+            isSelected: selected, usesPlain: usesPlain, appTintColor: appTintColor)
+    }
+    private func iconTint(_ selected: Bool, usesPlain: Bool) -> Color? {
+        guard usesPlain else { return nil }
+        return selected ? appTintColor : .secondary
     }
     @ViewBuilder private func avatarSlot(side: CGFloat) -> some View {
         if let owner = model.owner, owner.mid > 0 {
@@ -422,7 +417,8 @@ struct VideoDetailActionStrip: View, Equatable {
                 title: model.isLiked ? "已点赞" : "点赞",
                 icon: model.isLiked ? "hand.thumbsup.fill" : "hand.thumbsup",
                 isSelected: model.isLiked,
-                color: iconColor(model.isLiked, usesPlain: usesPlain),
+                foregroundStyle: iconForegroundStyle(model.isLiked, usesPlain: usesPlain),
+                tint: iconTint(model.isLiked, usesPlain: usesPlain),
                 disabled: model.isMutatingLike, usesPlain: usesPlain, width: layout.columnWidth,
                 height: layout.rowHeight, action: onLike
             ).accessibilityIdentifier("video.detail.like")
@@ -430,7 +426,9 @@ struct VideoDetailActionStrip: View, Equatable {
                 title: model.isCoined ? "已投币" : "投币",
                 icon: model.isCoined ? "bitcoinsign.circle.fill" : "bitcoinsign.circle",
                 isSelected: model.isCoined,
-                color: iconColor(model.isCoined, usesPlain: usesPlain), disabled: model.isMutatingCoin,
+                foregroundStyle: iconForegroundStyle(model.isCoined, usesPlain: usesPlain),
+                tint: iconTint(model.isCoined, usesPlain: usesPlain),
+                disabled: model.isMutatingCoin,
                 usesPlain: usesPlain, blocksTouches: model.coinCount >= 2, width: layout.columnWidth,
                 height: layout.rowHeight, action: onCoin
             ).accessibilityIdentifier("video.detail.coin")
@@ -438,7 +436,8 @@ struct VideoDetailActionStrip: View, Equatable {
                 title: model.isFavorited ? "已收藏" : "收藏",
                 icon: model.isFavorited ? "star.fill" : "star",
                 isSelected: model.isFavorited,
-                color: iconColor(model.isFavorited, usesPlain: usesPlain),
+                foregroundStyle: iconForegroundStyle(model.isFavorited, usesPlain: usesPlain),
+                tint: iconTint(model.isFavorited, usesPlain: usesPlain),
                 disabled: model.isMutatingFavorite || !model.canFavorite, usesPlain: usesPlain,
                 width: layout.columnWidth, height: layout.rowHeight, action: onFavorite
             ).accessibilityIdentifier("video.detail.favorite")
@@ -495,14 +494,14 @@ struct VideoDetailActionStrip: View, Equatable {
         .frame(width: capsuleLayout.contentGroupWidth, height: Metrics.rowHeight, alignment: .leading)
     }
     private func stripButton(
-        title: String, icon: String, isSelected: Bool, color: Color, disabled: Bool, usesPlain: Bool,
-        blocksTouches: Bool = false, width: CGFloat, height: CGFloat, action: @escaping () -> Void
+        title: String, icon: String, isSelected: Bool, foregroundStyle: AnyShapeStyle, tint: Color?, disabled: Bool,
+        usesPlain: Bool, blocksTouches: Bool = false, width: CGFloat, height: CGFloat, action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
-            actionStripIconLabel(systemImage: icon, foregroundStyle: color)
+            actionStripIconLabel(systemImage: icon, foregroundStyle: foregroundStyle)
                 .symbolEffect(.bounce, value: isSelected)
         }
-        .actionStripButtonAppearance(usesPlainStyle: usesPlain, tint: usesPlain ? color : nil).contentShape(
+        .actionStripButtonAppearance(usesPlainStyle: usesPlain, tint: tint).contentShape(
             Rectangle()
         ).disabled(disabled).allowsHitTesting(!blocksTouches).opacity(disabled ? 0.52 : 1).accessibilityLabel(title)
         .frame(width: width, height: height)
@@ -511,8 +510,7 @@ struct VideoDetailActionStrip: View, Equatable {
         title: String, icon: String, badgeText: String?, isSelected: Bool, disabled: Bool, usesPlain: Bool,
         blocksTouches: Bool = false, capsuleWidth: CGFloat, action: @escaping () -> Void
     ) -> some View {
-        let fgColor = VideoDetailActionStripPalette.foregroundColor(
-            isSelected: isSelected, usesPlain: usesPlain, colorScheme: colorScheme, appTintColor: appTintColor)
+        let fgStyle = iconForegroundStyle(isSelected, usesPlain: usesPlain)
         let visualHeight = min(Metrics.capsuleVisualHeight, capsuleWidth)
         return Button(action: action) {
             Group {
@@ -538,7 +536,7 @@ struct VideoDetailActionStrip: View, Equatable {
                         .symbolEffect(.bounce, value: isSelected)
                 }
             }
-            .foregroundStyle(fgColor)
+            .foregroundStyle(fgStyle)
             .frame(width: capsuleWidth, height: visualHeight)
             .actionStripCapsuleChrome(
                 usesPlain: usesPlain, isSelected: isSelected, colorScheme: colorScheme, appTintColor: appTintColor

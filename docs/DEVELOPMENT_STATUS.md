@@ -8037,3 +8037,18 @@
   - Build `2.0.3 (561)` 已覆盖安装并启动到 `iPhone Duo` 模拟器（容器 `Info.plist` 核验为 `2.0.3 / 561`）。
 - **待多形态交互实测确认**：
   - 可直接在 `iPhone Duo` 模拟器进入视频播放页查看修复后清晰锐利的胶囊文字与图标对比度。
+
+
+### 本轮更新（2026-12-07：恢复操作胶囊原生语义配色，普通样式回归系统次级灰、液态玻璃保持系统主色，Build 562）
+- **分支与工作树**：独立 worktree `/Users/rayc/Desktop/ccswift/build/worktrees/2.0.3`，分支 `2.0.3`（基于 `4fd4ecda`），主仓 `/Users/rayc/Desktop/ccswift` 保持 `main` 干净未改动；版本同步为 `MARKETING_VERSION = 2.0.3`、`CURRENT_PROJECT_VERSION = 562`（全部 6 处目标配置一致）。
+- **已实现改动**：
+  1. **采用 SwiftUI `HierarchicalShapeStyle`（`AnyShapeStyle(.secondary)` / `AnyShapeStyle(.primary)`）恢复原生色彩层级**（`bili/Sources/Features/VideoDetail/VideoDetailInfoAndActionStrip.swift`）：
+     - 移除上一版硬编码加深炭黑色值，`VideoDetailActionStripPalette.foregroundStyle` 未选中态在「普通」样式下返回 `AnyShapeStyle(.secondary)`（与未开启计数时的普通圆钮以及评论区右上角「`⇅ 热度`」`CommentSortControl` 柔和次级灰 100% 一致），在「液态玻璃」样式下返回 `AnyShapeStyle(.primary)`（与底栏液态玻璃按钮一致）。
+     - 由于 `HierarchicalShapeStyle` 直接跟随 SwiftUI `@Environment(\.colorScheme)` 求值而非桥接 `UIColor.label`，配合前景容器直接挂载 `.biliGlassEffect`，在浅色播放页 `UIWindow.overrideUserInterfaceStyle = .dark` 下同样不会反白或被毛玻璃遮挡。
+  2. **升级双材质像素亮度区间单测**（`biliTests/DynamicInteractionAndDetailTests.swift`）：
+     - `testActionCountCapsuleMaintainsHighContrastGlyphsWhenWindowUsesDarkStatusBarOverride` 分别校验 `liquidGlass` 的 `.primary` 清晰主色亮度区间（`darkestLuma < 0.25`、`diff > 0.60`）以及 `plain` 的 `.secondary` 柔和次级灰亮度区间（`0.24 < darkestLuma < 0.62`、`diff > 0.28`）。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `2.0.3 (562)`，`iPhone Duo` / iOS `27.1` / `04780036-FD65-4893-BEC1-1401DD821C06`）：
+  - `DynamicInteractionAndDetailTests` **19/19**、`VideoDetailOwnerMenuTests` **5/5**（共 **24/24**）全部通过（`** TEST SUCCEEDED **`，0 失败）。
+  - Build `2.0.3 (562)` 已覆盖安装并启动到 `iPhone Duo` 模拟器（容器 `Info.plist` 核验为 `2.0.3 / 562`）。
+- **待多形态交互实测确认**：
+  - 可直接在 `iPhone Duo` 模拟器对比「普通」样式（柔和系统 `.secondary` 次级灰）与「液态玻璃」样式（清晰系统 `.primary` 主色）下的胶囊效果。

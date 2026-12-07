@@ -305,14 +305,29 @@ import XCTest
                     brightestLuma = max(brightestLuma, luma)
                 }
             }
-            XCTAssertLessThan(
-                darkestLuma, 0.30,
-                "style=\(style) 下胶囊内文字/图标最深亮度 \(darkestLuma) 必须足够深（最高背景亮度 \(brightestLuma)）"
-            )
-            XCTAssertGreaterThan(
-                brightestLuma - darkestLuma, 0.55,
-                "style=\(style) 下胶囊文字(darkest=\(darkestLuma))与胶囊底色(brightest=\(brightestLuma))亮度差 \(brightestLuma - darkestLuma) 应保持高可见对比度"
-            )
+            if style == .liquidGlass {
+                XCTAssertLessThan(
+                    darkestLuma, 0.25,
+                    "liquidGlass 下应保持系统 .primary 清晰主色 (darkest=\(darkestLuma), brightest=\(brightestLuma))"
+                )
+                XCTAssertGreaterThan(
+                    brightestLuma - darkestLuma, 0.60,
+                    "liquidGlass 下文字与底色亮度差 \(brightestLuma - darkestLuma) 应保持高对比清晰度"
+                )
+            } else {
+                XCTAssertGreaterThan(
+                    darkestLuma, 0.24,
+                    "plain 普通样式应恢复系统 .secondary 柔和次级灰而非加深死黑 (darkest=\(darkestLuma))"
+                )
+                XCTAssertLessThan(
+                    darkestLuma, 0.62,
+                    "plain 普通样式 .secondary 次级灰不得因窗口 .dark 覆盖反白消失 (darkest=\(darkestLuma))"
+                )
+                XCTAssertGreaterThan(
+                    brightestLuma - darkestLuma, 0.28,
+                    "plain 普通样式次级灰文字与胶囊底色仍需保持清晰可读对比度 (diff=\(brightestLuma - darkestLuma))"
+                )
+            }
         }
     }
     func testVideoDetailInlineActionsUseExpandedTouchTarget() {
