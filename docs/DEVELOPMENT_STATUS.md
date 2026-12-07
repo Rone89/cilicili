@@ -7626,3 +7626,13 @@
     - 复用 Build `519` 二进制回归：`RootTabBarVisibilityTests` **10/10** 全通过、`VideoFullscreenPresentationTests` **19/19** 全通过、`AdaptiveLayoutAndPlayerIdentityTests` **32/33**（同一历史评论用例），`Publishing changes = 0`、`NavigationRequestObserver = 0`、`Invalid Configuration = 0`。
 - **待真机 / 模拟器交互复测确认**：
   - 尚未安装到物理真机 iPhone / iPad；待用户在 Duo 模拟器上实测从折叠外屏展开到内屏后在首页/动态反复进入与退出视频详情页，并在宽屏双栏下打开/关闭投币、收藏夹、弹幕设置与播放设置侧栏抽屉。
+
+
+### 本轮更新（2026-12-07：编译并安装 2.0.3 / Build 520 到真机 RCe2027）
+- **分支与工作树**：独立 worktree `/Users/rayc/Desktop/ccswift/build/worktrees/2.0.3`，分支 `2.0.3`（基于 `6a282932`）；本轮仅按版本规范递增 6 处 `CURRENT_PROJECT_VERSION` 至 `520`（`MARKETING_VERSION = 2.0.3` 保持同步），无额外源码改动，未改动仓库签名配置；主仓 `/Users/rayc/Desktop/ccswift` 保持 `main` 干净。
+- **已验证安装结果**：
+  - 通过 `DEVICE_UDID=00008160-001C311028434036 make device-install` 执行本地 `Release` 构建并签名校验通过（`codesign --verify --deep --strict`），产物二进制 SHA-256：`3d5baf6688ffed62074e4d4bba461d2e014d1fbeb37e54926eb033ab29d2c3c4`，Bundle ID：`app.bamboo2779.brussels691`。
+  - 已原位覆盖安装到物理真机 `RCe2027`（iPhone 18 Pro Max，`00008160-001C311028434036`），`xcrun devicectl device info apps` 复核已安装版本为 `cilicili 2.0.3 (520)`。
+  - 安装末步自动拉起因设备处于锁屏态返回 `FBSOpenApplicationErrorDomain error 7 (Locked)`，应用本身已安装就绪，解锁后可直接打开使用。
+- **待真机实测确认**：
+  - 解锁 `RCe2027` 打开 `cilicili 2.0.3 (520)` 实测隐藏搜索 Tab 标题排版、视频详情与评论/回复/分P弹窗交互。
