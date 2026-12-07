@@ -11,10 +11,14 @@ enum VideoDetailRelatedStyle {
     static let retryVerticalPadding: CGFloat = 16
     static let retrySpacing: CGFloat = 10
     static let rowVerticalPadding: CGFloat = 10
+    static let gridColumnSpacing: CGFloat = 16
+    static let gridRowSpacing: CGFloat = 4
     static let placeholderCount = 6
     static let coverWidthRatio: CGFloat = 0.40
     static let minimumCoverWidth: CGFloat = 132
+    static let minimumGridCoverWidth: CGFloat = 124
     static let maximumCoverWidth: CGFloat = 160
+    static let maximumGridCoverWidth: CGFloat = 156
     static let coverAspectRatio: CGFloat = 9 / 16
     static let dividerSpacingAfterCover: CGFloat = 12
     static let coverCornerRadius: CGFloat = 10
@@ -25,13 +29,29 @@ enum VideoDetailRelatedStyle {
 
 struct VideoDetailRelatedListLayout {
     let layoutWidth, horizontalPadding: CGFloat
-    init(layoutWidth: CGFloat, horizontalPadding: CGFloat = VideoDetailRelatedStyle.horizontalPadding) {
+    let columnCount: Int
+    init(
+        layoutWidth: CGFloat, horizontalPadding: CGFloat = VideoDetailRelatedStyle.horizontalPadding,
+        isAccessibilityDynamicType: Bool = false
+    ) {
         self.layoutWidth = layoutWidth
         self.horizontalPadding = horizontalPadding
+        self.columnCount = AdaptiveLayoutPolicy.videoDetailRelatedColumnCount(
+            for: layoutWidth, isAccessibilityDynamicType: isAccessibilityDynamicType)
     }
     var contentWidth: CGFloat { max(layoutWidth - horizontalPadding * 2, 1) }
+    var itemWidth: CGFloat {
+        guard columnCount > 1 else { return contentWidth }
+        let totalSpacing = VideoDetailRelatedStyle.gridColumnSpacing * CGFloat(columnCount - 1)
+        return max((contentWidth - totalSpacing) / CGFloat(columnCount), 1)
+    }
     var coverWidth: CGFloat {
-        min(
+        if columnCount > 1 {
+            return min(
+                max(itemWidth * VideoDetailRelatedStyle.coverWidthRatio, VideoDetailRelatedStyle.minimumGridCoverWidth),
+                VideoDetailRelatedStyle.maximumGridCoverWidth)
+        }
+        return min(
             max(contentWidth * VideoDetailRelatedStyle.coverWidthRatio, VideoDetailRelatedStyle.minimumCoverWidth),
             VideoDetailRelatedStyle.maximumCoverWidth)
     }
@@ -182,15 +202,31 @@ struct VideoDetailRelatedHeader: View {
 struct VideoDetailRelatedPlaceholderList: View {
     let layout: VideoDetailRelatedListLayout
     var body: some View {
-        VStack(spacing: 0) {
-            ForEach(0..<VideoDetailRelatedStyle.placeholderCount, id: \.self) { _ in
-                VideoCompactListPlaceholderRow(
-                    coverSize: layout.coverSize, fill: Color(.tertiarySystemFill).opacity(0.64),
-                    cornerRadius: VideoDetailRelatedStyle.coverCornerRadius,
-                    titleMinHeight: VideoDetailRelatedStyle.rowTitleMinHeight, authorStyle: .plain,
-                    metadataStyle: .related
-                ).padding(.vertical, VideoDetailRelatedStyle.rowVerticalPadding)
-                Divider().padding(.leading, layout.dividerLeadingPadding)
+        if layout.columnCount > 1 {
+            let columns = Array(
+                repeating: GridItem(.flexible(), spacing: VideoDetailRelatedStyle.gridColumnSpacing, alignment: .top),
+                count: layout.columnCount)
+            LazyVGrid(columns: columns, alignment: .leading, spacing: VideoDetailRelatedStyle.gridRowSpacing) {
+                ForEach(0..<VideoDetailRelatedStyle.placeholderCount, id: \.self) { _ in
+                    VideoCompactListPlaceholderRow(
+                        coverSize: layout.coverSize, fill: Color(.tertiarySystemFill).opacity(0.64),
+                        cornerRadius: VideoDetailRelatedStyle.coverCornerRadius,
+                        titleMinHeight: VideoDetailRelatedStyle.rowTitleMinHeight, authorStyle: .plain,
+                        metadataStyle: .related
+                    ).padding(.vertical, VideoDetailRelatedStyle.rowVerticalPadding)
+                }
+            }
+        } else {
+            VStack(spacing: 0) {
+                ForEach(0..<VideoDetailRelatedStyle.placeholderCount, id: \.self) { _ in
+                    VideoCompactListPlaceholderRow(
+                        coverSize: layout.coverSize, fill: Color(.tertiarySystemFill).opacity(0.64),
+                        cornerRadius: VideoDetailRelatedStyle.coverCornerRadius,
+                        titleMinHeight: VideoDetailRelatedStyle.rowTitleMinHeight, authorStyle: .plain,
+                        metadataStyle: .related
+                    ).padding(.vertical, VideoDetailRelatedStyle.rowVerticalPadding)
+                    Divider().padding(.leading, layout.dividerLeadingPadding)
+                }
             }
         }
     }
@@ -323,6 +359,7 @@ private struct VideoDetailRelatedRow: View, Equatable {
 
 struct VideoDetailRelatedSection: View {
     @EnvironmentObject private var dependencies: AppDependencies
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.videoDetailStandardHorizontalInset) private var standardHorizontalInset
     @Environment(\.markRelatedVideoNavigation) private var markRelatedVideoNavigation
     @ObservedObject var store: VideoDetailRelatedRenderStore
@@ -331,16 +368,21 @@ struct VideoDetailRelatedSection: View {
     let retryRelated: () async -> Void
     @State private var preloadedRelatedVideos = Set<String>()
     var body: some View {
-        let layout = VideoDetailRelatedListLayout(layoutWidth: layoutWidth, horizontalPadding: standardHorizontalInset)
+        let layout = VideoDetailRelatedListLayout(
+            layoutWidth: layoutWidth, horizontalPadding: standardHorizontalInset,
+            isAccessibilityDynamicType: dynamicTypeSize.isAccessibilitySize)
         let items = store.relatedItems
         let showsLoading = items.isEmpty && (store.state == .idle || store.state.isLoading)
         VStack(alignment: .leading, spacing: VideoDetailRelatedStyle.sectionSpacing) {
             VideoDetailRelatedHeader(isLoading: showsLoading).padding(.horizontal, layout.horizontalPadding)
             if !items.isEmpty {
-                let lastID = items.last?.id
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(items) { item in
-                        VStack(spacing: 0) {
+                if layout.columnCount > 1 {
+                    let columns = Array(
+                        repeating: GridItem(
+                            .flexible(), spacing: VideoDetailRelatedStyle.gridColumnSpacing, alignment: .top),
+                        count: layout.columnCount)
+                    LazyVGrid(columns: columns, alignment: .leading, spacing: VideoDetailRelatedStyle.gridRowSpacing) {
+                        ForEach(items) { item in
                             VideoRouteLink(item.video, onOpen: { markRelatedVideoNavigation?(item.video) }) {
                                 VideoDetailRelatedRow(item: item, coverSize: layout.coverSize).equatable()
                             }.buttonStyle(.plain).task(id: item.id) {
@@ -349,10 +391,26 @@ struct VideoDetailRelatedSection: View {
                                     runtimeSettings: runtimeSettings
                                 ).beginPreloadIfNeeded(item.video)
                             }
-                            if item.id != lastID { Divider().padding(.leading, layout.dividerLeadingPadding) }
                         }
-                    }
-                }.padding(.horizontal, layout.horizontalPadding).transition(.opacity)
+                    }.padding(.horizontal, layout.horizontalPadding).transition(.opacity)
+                } else {
+                    let lastID = items.last?.id
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(items) { item in
+                            VStack(spacing: 0) {
+                                VideoRouteLink(item.video, onOpen: { markRelatedVideoNavigation?(item.video) }) {
+                                    VideoDetailRelatedRow(item: item, coverSize: layout.coverSize).equatable()
+                                }.buttonStyle(.plain).task(id: item.id) {
+                                    await VideoDetailRelatedPreloadActions(
+                                        preloadedVideoIDs: $preloadedRelatedVideos, api: dependencies.api,
+                                        runtimeSettings: runtimeSettings
+                                    ).beginPreloadIfNeeded(item.video)
+                                }
+                                if item.id != lastID { Divider().padding(.leading, layout.dividerLeadingPadding) }
+                            }
+                        }
+                    }.padding(.horizontal, layout.horizontalPadding).transition(.opacity)
+                }
             } else if case .failed(let message) = store.state {
                 VStack(spacing: VideoDetailRelatedStyle.retrySpacing) {
                     Label("相关推荐加载失败", systemImage: "rectangle.stack.badge.exclamationmark").font(

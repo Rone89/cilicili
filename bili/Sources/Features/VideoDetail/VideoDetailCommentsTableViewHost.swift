@@ -45,6 +45,7 @@ import UIKit
             diagnosticsMetricsID: diagnosticsMetricsID, cellEnvironment: cellEnvironment, tab: context.tab,
             topInset: context.topInset, bottomInset: context.bottomInset,
             minimumPlayerHeight: context.minimumPlayerHeight, isActive: context.isActive,
+            showsInlineHeader: context.showsInlineHeader,
             tabSwipeDriver: context.tabSwipeDriver, sheetDriver: context.sheetDriver,
             showsBottomEdgeEffect: context.showsBottomEdgeEffect, onScrollOffsetChange: context.onScrollOffsetChange,
             onScrollPhaseChange: context.onScrollPhaseChange)
@@ -234,6 +235,7 @@ private struct VideoDetailCommentRowHostView: View {
             let tab: VideoDetailContentTab
             let topInset, bottomInset, minimumPlayerHeight: CGFloat
             let isActive: Bool
+            let showsInlineHeader: Bool
             let tabSwipeDriver: VideoDetailTabSwipeDriver?
             let sheetDriver: VideoDetailContentSheetDriver?
             let showsBottomEdgeEffect: Bool
@@ -397,6 +399,7 @@ private struct VideoDetailCommentRowHostView: View {
                 || self.props.cellEnvironment.commentTimestampJumpContext?.videoDurationSeconds
                     != props.cellEnvironment.commentTimestampJumpContext?.videoDurationSeconds
             let headerLayoutChanged = self.props.horizontalPadding != props.horizontalPadding
+            let showsInlineHeaderChanged = self.props.showsInlineHeader != props.showsInlineHeader
             let activeChanged = self.props.isActive != props.isActive
             let previousDriver = self.props.tabSwipeDriver
             let previousGrabberPadding = self.props.sheetDriver?.configuration.isCompactStacked == true
@@ -425,6 +428,11 @@ private struct VideoDetailCommentRowHostView: View {
                 lastSelectedSort = props.store.selectedSort
                 lastHeaderSignature = nil
                 lastFooterSignature = nil
+                refreshSnapshot(reloadData: true)
+            } else if showsInlineHeaderChanged {
+                cachedRowHeights[.header] = nil
+                seededHeights[.header] = nil
+                lastHeaderSignature = nil
                 refreshSnapshot(reloadData: true)
             }
             if layoutChanged || headerPaddingChanged {
@@ -567,7 +575,11 @@ private struct VideoDetailCommentRowHostView: View {
             }
             let headerSignature = HeaderSignature(
                 replyCountText: props.store.replyCountText, selectedSort: props.store.selectedSort)
-            if lastHeaderSignature != nil, lastHeaderSignature != headerSignature { reconfiguredItems.append(.header) }
+            if props.showsInlineHeader, lastHeaderSignature != nil, lastHeaderSignature != headerSignature,
+                items.contains(.header)
+            {
+                reconfiguredItems.append(.header)
+            }
             lastHeaderSignature = headerSignature
             let footerSignature = FooterSignature(
                 loadMoreState: props.store.loadMoreState, hasMoreComments: props.store.hasMoreComments,
@@ -604,7 +616,7 @@ private struct VideoDetailCommentRowHostView: View {
         private func makeItems(store: VideoDetailCommentsRenderStore, itemsByID: [Int: VideoDetailCommentDisplayItem])
             -> [Item]
         {
-            var items: [Item] = [.header]
+            var items: [Item] = props.showsInlineHeader ? [.header] : []
             let shouldShowLoadingPlaceholder =
                 store.state.isLoading || (store.state == .idle && !store.didCompleteInitialLoad)
             let contentState = CommentsSectionContentState(

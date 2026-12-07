@@ -7766,3 +7766,29 @@
   - 通过共享 `Xcode-27` 缓存完成 `Debug` 模拟器编译（`** BUILD SUCCEEDED **`），已覆盖安装并拉起到 `iPhone Duo`（iOS `27.1`，`04780036-FD65-4893-BEC1-1401DD821C06`，Bundle ID `cc.bili`，PID `59277`），容器内 `Info.plist` 核验为 `2.0.3 (530)`。
 - **待多形态实测确认**：
   - 在 `iPhone Duo` 折叠外屏与展开内屏实测评论、回复与分P/合集弹窗的系统原生 `.sheet` 液态玻璃质感与交互；真机 `RCe2027` 尚未安装 Build `529/530`。
+
+
+
+### 本轮更新（2026-12-07：按 Apple HIG 重构平板 / iPhone Duo 横屏视频播放页三区双栏布局，Build 532）
+- **分支与工作树**：独立 worktree `/Users/rayc/Desktop/ccswift/build/worktrees/2.0.3`，分支 `2.0.3`（基于 `bb8c143f`），主仓 `/Users/rayc/Desktop/ccswift` 保持 `main` 干净未改动；版本同步为 `MARKETING_VERSION = 2.0.3`、`CURRENT_PROJECT_VERSION = 532`（全部 6 处目标配置一致）。
+- **已实现改动**：
+  1. **响应式双栏比例与推荐网格策略**（`bili/Sources/DesignSystem/AdaptiveLayoutPolicy.swift`、`bili/Sources/Features/VideoDetail/VideoDetailRelatedSectionAndActions.swift`）：
+     - 将横屏双栏右栏（评论区）宽度调整为 `clamp(round(totalWidth * 0.34), 320, 420)`，左栏占剩余 `63%–69%` 宽度（如 iPad Pro 13" 为 `946 / 420pt`、iPad 11" 为 `788 / 406pt`、iPhone Duo 竖栏为 `547 / 320pt`、Duo 横栏为 `628 / 323pt`）。
+     - 新增 `AdaptiveLayoutPolicy.videoDetailRelatedColumnCount(for:isAccessibilityDynamicType:)`，左栏宽度 ≥ `660pt` 时相关推荐自动切换 2 列 `LazyVGrid`，iPhone Duo / 窄分屏及系统辅助功能大字号自动降为 1 列 `LazyVStack`。
+  2. **三区同屏双栏几何与左吸顶播放器 + 下方简介推荐**（`bili/Sources/Features/VideoDetail/VideoDetailTabSwipeNavigation.swift`、`bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellContentView.swift`、`bili/Sources/Features/VideoDetail/VideoDetailSwiftUIContainer.swift`）：
+     - `VideoDetailShellLayout` 新增 `detailContentFrame`：横屏双栏下左栏顶部固定吸顶播放器（16:9 舞台并受 `min(60% 高度, 可用高度 - 240pt)` 上限约束，确保 9:16 竖屏视频按原始比例居中且不把下方简介挤出首屏），左栏下方为独立滚动的 `VideoDetailSplitDetailPane`（承载 UP 主、标题、三连操作、分集选集与相关推荐）。
+     - 右栏重构为全高独立 `VideoDetailSplitCommentsPane`（`VideoDetailCommentsPageContext.showsInlineHeader = false`），顶部常驻固定 `VideoDetailSplitCommentsHeaderBar`（`评论` + 实时条数 + 排序切换 + `Divider`），下方全高承载 UIKit 评论列表，两栏之间以 `1px` 系统动态语义 `separator` 分隔；横屏双栏自动禁用 `VideoDetailHorizontalTabSwipeController`。
+  3. **横屏工具栏瘦身与 Duo 右侧竖栏精简**（`bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellContentView.swift`、`bili/Sources/Features/VideoDetail/VideoDetailTabSwipeNavigation.swift`、`bili/Sources/Features/VideoDetail/VideoDetailView.swift`）：
+     - 移除双栏模式下冗余的「简介 | 评论」分段切换器。
+     - iPad / Duo 横向栏模式下，右栏底部统一以单组 `GlassEffectContainer` 承载单色 Regular Liquid Glass「返回（含长按历史菜单）+ 加入评论大军…… 悬浮输入胶囊 + 发弹幕」三枚控件。
+     - iPhone Duo 右侧系统竖栏在双栏模式下保留顶部返回 + 底部「发表评论 / 发弹幕」三枚单色按钮，折叠外屏与内屏竖屏继续保留原有「简介 / 评论」竖栏切换不变。
+  4. **单元测试更新**（`biliTests/AdaptiveLayoutAndPlayerIdentityTests.swift`）：
+     - 更新并扩充 `testVideoDetailShellLayoutResolvesTwoColumnSplitAndRevertsToCompact`，覆盖 iPad 13"、Duo 横栏、Duo 竖栏 + 9:16 竖屏视频舞台上限及 2 列 / 1 列 / 无障碍大字号推荐列数断点。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `2.0.3 (532)`，基线模拟器 `iPhone 18 Pro Max` / iOS `27.0` / `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`）：
+  - `Debug` 模拟器编译通过（本轮改动文件 0 编译错误）。
+  - 定向运行 4 个测试类共 **119** 项，通过 **115** 项：
+    - `AdaptiveLayoutAndPlayerIdentityTests` 双栏布局与播放器连续缩放身份保持用例全部通过；1 项无关异步取消竞态用例失败（`testCancelledCommentReplyLoadResetsToIdleAndAutoLoadsOnRetry`）。
+    - `VideoFullscreenPresentationTests` 全部通过。
+    - 另 3 项非本轮改动领域的原有失败用例：`VideoDetailTabSwipeNavigationTests` 的 2 项旧弹窗 detent 断言用例及 `PlaybackDetailSharedLayoutTests.testSystemRotationNotifiesOuterToolbarWithoutFullscreenButton`。
+- **待多形态设备实测确认**：
+  - 尚未将 Build `532` 安装到 `iPhone Duo` 模拟器、iPad 或真机 `RCe2027`；待安装后实测 iPad / Duo 横屏三区同屏排版、左栏播放器吸顶 + 下方简介与 2 列/1 列相关推荐滚动、右栏评论流及原生液态玻璃发评论/回复弹窗体验。

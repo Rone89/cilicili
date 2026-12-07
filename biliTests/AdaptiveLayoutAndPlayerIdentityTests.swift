@@ -99,9 +99,15 @@ import XCTest
         XCTAssertEqual(split.contentFrame.minY, 0)
         XCTAssertEqual(split.contentFrame.height, 1024)
         XCTAssertEqual(split.playerFrame.minX, 0)
-        XCTAssertGreaterThanOrEqual(split.playerFrame.width, 800)
+        XCTAssertEqual(split.playerFrame.minY, 24)
+        XCTAssertEqual(split.playerFrame.width, 946, accuracy: 0.5)
+        XCTAssertEqual(split.playerFrame.height, 532, accuracy: 0.5)
+        XCTAssertEqual(split.detailContentFrame.minX, 0)
+        XCTAssertEqual(split.detailContentFrame.minY, split.playerFrame.maxY, accuracy: 0.5)
+        XCTAssertEqual(split.detailContentFrame.width, split.playerFrame.width, accuracy: 0.5)
+        XCTAssertEqual(split.detailContentFrame.height, 468, accuracy: 0.5)
         XCTAssertEqual(split.contentFrame.minX, split.playerFrame.width, accuracy: 0.5)
-        XCTAssertEqual(split.contentFrame.width, 460, accuracy: 0.5)
+        XCTAssertEqual(split.contentFrame.width, 420, accuracy: 0.5)
         XCTAssertEqual(split.danmakuCanvasSize, split.playerFrame.size)
         let duoInnerLandscape = VideoDetailShellLayout.resolve(
             bounds: CGRect(x: 0, y: 0, width: 951, height: 669), safeAreaTop: 0, safeAreaBottom: 20,
@@ -110,7 +116,25 @@ import XCTest
         XCTAssertEqual(duoInnerLandscape.adaptiveMode, .twoColumnSplit)
         XCTAssertEqual(duoInnerLandscape.contentFrame.minY, 0)
         XCTAssertEqual(duoInnerLandscape.contentFrame.height, 669)
-        XCTAssertEqual(duoInnerLandscape.contentFrame.width, 380, accuracy: 0.5)
+        XCTAssertEqual(duoInnerLandscape.contentFrame.width, 323, accuracy: 0.5)
+        XCTAssertEqual(duoInnerLandscape.playerFrame.minY, 0)
+        XCTAssertEqual(duoInnerLandscape.playerFrame.width, 628, accuracy: 0.5)
+        XCTAssertEqual(duoInnerLandscape.playerFrame.height, 353, accuracy: 0.5)
+        XCTAssertEqual(duoInnerLandscape.detailContentFrame.height, 316, accuracy: 0.5)
+        let duoVerticalRailSplit = VideoDetailShellLayout.resolve(
+            bounds: CGRect(x: 0, y: 0, width: 867, height: 669), safeAreaTop: 0, safeAreaBottom: 0,
+            videoAspectRatio: 9.0 / 16.0, currentPlayerHeight: nil, isPlaybackActive: true, isLandscape: false,
+            isPortraitFullscreen: false, horizontalSizeClass: .regular)
+        XCTAssertEqual(duoVerticalRailSplit.adaptiveMode, .twoColumnSplit)
+        XCTAssertEqual(duoVerticalRailSplit.contentFrame.width, 320, accuracy: 0.5)
+        XCTAssertEqual(duoVerticalRailSplit.playerFrame.width, 547, accuracy: 0.5)
+        XCTAssertEqual(duoVerticalRailSplit.playerFrame.height, 308, accuracy: 0.5)
+        XCTAssertGreaterThanOrEqual(duoVerticalRailSplit.detailContentFrame.height, 350)
+        XCTAssertEqual(AdaptiveLayoutPolicy.videoDetailRelatedColumnCount(for: 946), 2)
+        XCTAssertEqual(AdaptiveLayoutPolicy.videoDetailRelatedColumnCount(for: 788), 2)
+        XCTAssertEqual(AdaptiveLayoutPolicy.videoDetailRelatedColumnCount(for: 628), 1)
+        XCTAssertEqual(AdaptiveLayoutPolicy.videoDetailRelatedColumnCount(for: 547), 1)
+        XCTAssertEqual(AdaptiveLayoutPolicy.videoDetailRelatedColumnCount(for: 946, isAccessibilityDynamicType: true), 1)
         let narrowSplit = VideoDetailShellLayout.resolve(
             bounds: CGRect(x: 0, y: 0, width: 500, height: 1024), safeAreaTop: 24, safeAreaBottom: 20,
             videoAspectRatio: 16.0 / 9.0, currentPlayerHeight: nil, isPlaybackActive: true, isLandscape: false,

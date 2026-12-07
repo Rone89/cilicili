@@ -440,6 +440,7 @@ struct VideoDetailLoadedCommentsContentPage: View {
     let bottomInset: CGFloat
     let minimumPlayerHeight, standardHorizontalInset: CGFloat
     let isActive: Bool
+    var showsInlineHeader: Bool = true
     let tabSwipeDriver: VideoDetailTabSwipeDriver?
     let sheetDriver: VideoDetailContentSheetDriver?
     let showsBottomEdgeEffect: Bool

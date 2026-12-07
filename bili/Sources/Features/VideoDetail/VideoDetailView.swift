@@ -867,6 +867,7 @@ private struct VideoDetailViewContentResolver: View {
     @Binding var isShowingCoinPicker: Bool
     @Binding var isShowingNetworkDiagnostics: Bool
     let collapsedHeaderBridge: VideoDetailCollapsedHeaderBridge
+    let commentComposerRequestID: Int
     let danmakuComposerRequestID: Int
     let onNavigateBack: () -> Void
     @State private var commentComposerTarget: DynamicCommentComposerTarget?
@@ -890,7 +891,9 @@ private struct VideoDetailViewContentResolver: View {
                 try await viewModel.submitCommentDraft(target: $0, message: $1, pictures: $2, metadata: .empty)
             }, onOpenCommentComposer: openCommentComposer(for:), onOpenDanmakuComposer: openDanmakuComposer,
             onNavigateBack: onNavigateBack
-        ).ignoresSafeArea().onChange(of: danmakuComposerRequestID) { _, _ in openDanmakuComposer() }.onChange(
+        ).ignoresSafeArea().onChange(of: commentComposerRequestID) { _, _ in openCommentComposer(for: nil) }.onChange(
+            of: danmakuComposerRequestID
+        ) { _, _ in openDanmakuComposer() }.onChange(
             of: viewModel.transientFeedbackToast
         ) { _, toast in if let toast { showDanmakuToast(toast.message) } }.overlay(alignment: .top) {
             if let danmakuToastMessage {
@@ -1043,6 +1046,7 @@ struct VideoDetailView: View {
     @State private var hidesBottomToolbarForInlineOverlay = false
     @State private var usesAdaptiveStatusBarStyle = false
     @State private var isPausedCollapsedToolbarVisible = false
+    @State private var commentComposerRequestID = 0
     @State private var danmakuComposerRequestID = 0
     @State private var collapsedHeaderBridge = VideoDetailCollapsedHeaderBridge()
     init(
@@ -1094,8 +1098,8 @@ struct VideoDetailView: View {
                     isShowingFavoriteFolders: $presentationState.isShowingFavoriteFolders,
                     isShowingCoinPicker: $presentationState.isShowingCoinPicker,
                     isShowingNetworkDiagnostics: $presentationState.isShowingNetworkDiagnostics,
-                    collapsedHeaderBridge: collapsedHeaderBridge, danmakuComposerRequestID: danmakuComposerRequestID,
-                    onNavigateBack: popOneVideoLevel)
+                    collapsedHeaderBridge: collapsedHeaderBridge, commentComposerRequestID: commentComposerRequestID,
+                    danmakuComposerRequestID: danmakuComposerRequestID, onNavigateBack: popOneVideoLevel)
             } initialContent: {
                 VideoDetailInitialContent(
                     seedVideo: seedVideo, selectedContentTab: $presentationState.selectedContentTab,
@@ -1109,6 +1113,7 @@ struct VideoDetailView: View {
                 VideoDetailBottomToolbarModifier(
                     isHidden: hidesSystemChrome || hidesBottomToolbarForInlineOverlay,
                     isPausedCollapsedToolbarVisible: showCollapsedBar, selection: $presentationState.selectedContentTab,
+                    onOpenCommentComposer: { commentComposerRequestID += 1 },
                     onOpenDanmakuComposer: { danmakuComposerRequestID += 1 },
                     collapsedToolbarTitleStore: holder.viewModel?.descriptionRenderStore,
                     collapsedToolbarFallbackTitle: seedVideo.title,

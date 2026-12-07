@@ -8,6 +8,7 @@ import UIKit
     static let pausedCollapsedBarHeight: CGFloat = 54
     let adaptiveMode: VideoDetailAdaptiveMode
     let playerStageFrame, playerFrame: CGRect
+    let detailContentFrame: CGRect
     let danmakuCanvasSize: CGSize
     let contentFrame: CGRect
     let contentTopInset: CGFloat?
@@ -65,7 +66,7 @@ import UIKit
             let frozenContentSize = fullscreenContentFrameSize ?? bounds.size
             return Self(
                 adaptiveMode: .fullscreen, playerStageFrame: bounds, playerFrame: bounds,
-                danmakuCanvasSize: bounds.size,
+                detailContentFrame: .zero, danmakuCanvasSize: bounds.size,
                 contentFrame: CGRect(
                     x: bounds.minX, y: bounds.maxY, width: frozenContentSize.width,
                     height: max(frozenContentSize.height, 1)), contentTopInset: nil, usesFullscreenLayout: true,
@@ -73,22 +74,28 @@ import UIKit
         }
         if adaptiveMode == .twoColumnSplit {
             let split = AdaptiveLayoutPolicy.videoDetailSplitColumnWidths(totalWidth: bounds.width)
-            let availableStageHeight = max(bounds.height, 220)
-            let clampedAspect =
-                (videoAspectRatio.isFinite && videoAspectRatio > 0)
-                ? min(max(videoAspectRatio, 0.72), 2.35) : (16.0 / 9.0)
-            let idealPlayerHeight = (split.playerColumnWidth / clampedAspect).rounded()
-            let playerHeight = min(availableStageHeight, max(idealPlayerHeight, 220))
-            let playerY = bounds.minY + max((availableStageHeight - playerHeight) / 2, 0).rounded()
+            let effectiveTopSafeArea = max(safeAreaTop, 0)
+            let availableStageHeight = max(bounds.height - effectiveTopSafeArea, 220)
+            let standard169Height = standardPlayerHeight(forWidth: split.playerColumnWidth)
+            let maxStageHeight = max(
+                min((availableStageHeight * 0.60).rounded(), availableStageHeight - 240),
+                min(availableStageHeight, 220))
+            let playerHeight = min(availableStageHeight, max(min(standard169Height, maxStageHeight), 220))
+            let playerY = bounds.minY + effectiveTopSafeArea
             let playerFrame = CGRect(x: bounds.minX, y: playerY, width: split.playerColumnWidth, height: playerHeight)
             let playerStageFrame = CGRect(
-                x: bounds.minX, y: bounds.minY, width: split.playerColumnWidth, height: bounds.height)
+                x: bounds.minX, y: bounds.minY, width: split.playerColumnWidth,
+                height: effectiveTopSafeArea + playerHeight)
+            let detailContentFrame = CGRect(
+                x: bounds.minX, y: playerFrame.maxY, width: split.playerColumnWidth,
+                height: max(bounds.maxY - playerFrame.maxY, 0))
             let contentFrame = CGRect(
                 x: bounds.minX + split.playerColumnWidth, y: bounds.minY, width: split.contentColumnWidth,
                 height: max(bounds.height, 0))
             return Self(
                 adaptiveMode: .twoColumnSplit, playerStageFrame: playerStageFrame, playerFrame: playerFrame,
-                danmakuCanvasSize: playerFrame.size, contentFrame: contentFrame, contentTopInset: 0,
+                detailContentFrame: detailContentFrame, danmakuCanvasSize: playerFrame.size,
+                contentFrame: contentFrame, contentTopInset: 0,
                 usesFullscreenLayout: false, usesDuoFoldedHorizontalBounds: false)
         }
         _ = (safeAreaBottom, safeAreaLeading, safeAreaTrailing)
@@ -106,7 +113,7 @@ import UIKit
             x: stageMinX, y: bounds.minY + effectiveSafeAreaTop, width: stageWidth, height: max(playerHeight, 0))
         return Self(
             adaptiveMode: .compactStacked, playerStageFrame: playerFrame, playerFrame: playerFrame,
-            danmakuCanvasSize: CGSize(width: stageWidth, height: expandedHeight),
+            detailContentFrame: .zero, danmakuCanvasSize: CGSize(width: stageWidth, height: expandedHeight),
             contentFrame: CGRect(
                 x: stageMinX, y: bounds.minY + effectiveSafeAreaTop, width: stageWidth,
                 height: max(bounds.height - effectiveSafeAreaTop, 0)), contentTopInset: expandedHeight,
@@ -1409,36 +1416,50 @@ private struct VideoDetailScrollingTabPage<Content: View>: View {
 }
 
 struct VideoDetailBottomToolbarModifier: ViewModifier {
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.navigationHistoryContext) private var navigationHistory
     @Environment(\.navigationHistoryBackAction) private var navigationHistoryBackAction
     @Environment(\.appThemeTintColor) private var appTintColor
     @Environment(\.disablesDuoVerticalBar) private var disablesDuoVerticalBar
     @Environment(\.usesDuoVerticalBar) private var envUsesDuoVerticalBar
     @State private var usesVerticalRightRail = false
+    @State private var isTwoColumnSplit = false
     var isEnabled = true
     let isHidden: Bool
     var isPausedCollapsedToolbarVisible = false
     @Binding var selection: VideoDetailContentTab
+    var onOpenCommentComposer: (() -> Void)? = nil
     let onOpenDanmakuComposer: (() -> Void)?
     var collapsedToolbarTitleStore: VideoDetailDescriptionRenderStore? = nil
     var collapsedToolbarFallbackTitle: String = ""
     var onResumeFromCollapsedToolbar: (() -> Void)? = nil
     var onExpandFromCollapsedToolbar: (() -> Void)? = nil
-    private func resolveUsesVerticalRightRail(proxy: GeometryProxy) -> Bool {
+    private nonisolated struct ToolbarGeometry: Equatable, Sendable {
+        let usesVerticalRightRail: Bool
+        let isTwoColumnSplit: Bool
+    }
+    private func resolveToolbarGeometry(proxy: GeometryProxy) -> ToolbarGeometry {
+        let verticalRail: Bool
         if AdaptiveLayoutPolicy.usesVerticalTrailingChromeRail(
             containerSize: proxy.size, safeAreaInsets: proxy.safeAreaInsets)
         {
-            return true
+            verticalRail = true
+        } else {
+            verticalRail = AdaptiveLayoutPolicy.usesVerticalTrailingChromeRail(
+                for: UIApplication.shared.playbackDetailForegroundKeyWindow)
         }
-        return AdaptiveLayoutPolicy.usesVerticalTrailingChromeRail(
-            for: UIApplication.shared.playbackDetailForegroundKeyWindow)
+        let split = AdaptiveLayoutPolicy.videoDetailMode(
+            containerSize: proxy.size, horizontalSizeClass: horizontalSizeClass,
+            isFullscreenActive: false, adaptiveEnabled: true) == .twoColumnSplit
+        return ToolbarGeometry(usesVerticalRightRail: verticalRail, isTwoColumnSplit: split)
     }
     @ViewBuilder func body(content: Content) -> some View {
         if isEnabled {
-            content.onGeometryChange(for: Bool.self) { proxy in
-                resolveUsesVerticalRightRail(proxy: proxy)
+            content.onGeometryChange(for: ToolbarGeometry.self) { proxy in
+                resolveToolbarGeometry(proxy: proxy)
             } action: { nextValue in
-                usesVerticalRightRail = nextValue
+                usesVerticalRightRail = nextValue.usesVerticalRightRail
+                isTwoColumnSplit = nextValue.isTwoColumnSplit
             }.onChange(of: envUsesDuoVerticalBar) { _, nextValue in
                 usesVerticalRightRail = nextValue
             }.onChange(of: disablesDuoVerticalBar) { _, isDisabled in
@@ -1479,21 +1500,34 @@ struct VideoDetailBottomToolbarModifier: ViewModifier {
                     let isVerticalRightRail = !disablesDuoVerticalBar && (envUsesDuoVerticalBar || usesVerticalRightRail)
                     if isVerticalRightRail {
                         ToolbarSpacer(.flexible, placement: .bottomBar)
-                        ToolbarItem(placement: .bottomBar) {
-                            VideoDetailVerticalToolbarTabButton(tab: .detail, isSelected: selection == .detail) {
-                                selection = .detail
+                        if isTwoColumnSplit {
+                            if let onOpenCommentComposer {
+                                ToolbarItem(placement: .bottomBar) {
+                                    VideoDetailToolbarCommentAction(onComment: onOpenCommentComposer)
+                                }.sharedBackgroundVisibility(.automatic)
                             }
-                        }
-                        ToolbarItem(placement: .bottomBar) {
-                            VideoDetailVerticalToolbarTabButton(tab: .comments, isSelected: selection == .comments) {
-                                selection = .comments
+                            if let onOpenDanmakuComposer {
+                                ToolbarItem(placement: .bottomBar) {
+                                    VideoDetailToolbarDanmakuAction(onOpenDanmaku: onOpenDanmakuComposer)
+                                }.sharedBackgroundVisibility(.automatic)
                             }
-                        }
-                        if let onOpenDanmakuComposer {
-                            ToolbarSpacer(.fixed, placement: .bottomBar)
+                        } else {
                             ToolbarItem(placement: .bottomBar) {
-                                VideoDetailToolbarDanmakuAction(onOpenDanmaku: onOpenDanmakuComposer)
-                            }.sharedBackgroundVisibility(.automatic)
+                                VideoDetailVerticalToolbarTabButton(tab: .detail, isSelected: selection == .detail) {
+                                    selection = .detail
+                                }
+                            }
+                            ToolbarItem(placement: .bottomBar) {
+                                VideoDetailVerticalToolbarTabButton(tab: .comments, isSelected: selection == .comments) {
+                                    selection = .comments
+                                }
+                            }
+                            if let onOpenDanmakuComposer {
+                                ToolbarSpacer(.fixed, placement: .bottomBar)
+                                ToolbarItem(placement: .bottomBar) {
+                                    VideoDetailToolbarDanmakuAction(onOpenDanmaku: onOpenDanmakuComposer)
+                                }.sharedBackgroundVisibility(.automatic)
+                            }
                         }
                     } else if let onOpenDanmakuComposer {
                         ToolbarSpacer(.flexible, placement: .bottomBar)

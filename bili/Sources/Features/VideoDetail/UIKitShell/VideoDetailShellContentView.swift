@@ -1051,16 +1051,150 @@ struct VideoDetailVerticalToolbarTabButton: View {
     }
 }
 
+struct VideoDetailSplitDetailPane: View {
+    let viewModel: VideoDetailViewModel
+    @ObservedObject var updateGate: VideoDetailContentUpdateGate
+    @ObservedObject var runtimeSettings: VideoDetailRuntimeSettingsStore
+    @ObservedObject var state: VideoDetailShellContentView.State
+    let layoutWidth: CGFloat
+    let standardHorizontalInset: CGFloat
+    let bottomInset: CGFloat
+    let onShowNetworkDiagnostics: () -> Void
+    let onShowFavoriteFolders: () -> Void
+    let onShowCoinPicker: () -> Void
+    let openVideoOwnerRoute: ((VideoOwner) -> Void)?
+    private var allowsContentTap: Bool {
+        !state.suppressesInteractiveContentActions && state.contentTapGuard.shouldAllowContentTap()
+    }
+    var body: some View {
+        let _ = updateGate.revision
+        let mountsSecondaryContent =
+            !runtimeSettings.defersVideoDetailSecondaryContent || state.mountsSecondaryContent
+        ScrollView {
+            VStack(alignment: .leading, spacing: PlaybackDetailContentMetrics.spacing) {
+                VideoDetailLoadedDetailContentPage(
+                    viewModel: viewModel, detail: viewModel.detail, layoutWidth: layoutWidth,
+                    mountsSecondaryContent: mountsSecondaryContent, runtimeSettings: runtimeSettings.snapshot,
+                    onShowNetworkDiagnostics: onShowNetworkDiagnostics,
+                    onShowFavoriteFolders: onShowFavoriteFolders, onShowCoinPicker: onShowCoinPicker,
+                    showsSummary: true, showsRecommendations: true)
+            }
+            .frame(width: layoutWidth, alignment: .leading)
+            .padding(.top, PlaybackDetailContentMetrics.topPadding)
+            .padding(.bottom, max(bottomInset, 20) + 12)
+        }
+        .scrollIndicators(.automatic)
+        .scrollEdgeEffectStyle(.automatic, for: .top)
+        .background(VideoDetailTheme.background)
+        .allowsHitTesting(!state.suppressesInteractiveContentActions)
+        .environment(\.videoDetailStandardHorizontalInset, standardHorizontalInset)
+        .environment(\.shouldAllowVideoRouteTap, { allowsContentTap })
+        .environment(\.openVideoOwnerRouteAction, openVideoOwnerRoute)
+        .environment(\.commentContentOwnerMID, viewModel.detail.owner?.mid)
+        .accessibilityIdentifier("video.detail.split.detailPane")
+    }
+}
+
+private struct VideoDetailSplitCommentsHeaderBar: View {
+    @ObservedObject var store: VideoDetailCommentsRenderStore
+    let horizontalPadding: CGFloat
+    let topSafeArea: CGFloat
+    let selectSort: (CommentSort) -> Void
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(alignment: .center, spacing: 8) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text("评论")
+                        .font(.headline)
+                        .foregroundStyle(.primary)
+                    if let replyCountText = store.replyCountText, !replyCountText.isEmpty {
+                        Text(replyCountText)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                            .contentTransition(.numericText())
+                    }
+                }
+                Spacer(minLength: 8)
+                CommentSortControl(
+                    selectedSort: store.selectedSort, isInteractive: true, style: .compact,
+                    selectSort: selectSort)
+            }
+            .padding(.horizontal, horizontalPadding)
+            .padding(.top, max(topSafeArea, 0) + 10)
+            .padding(.bottom, 10)
+            Divider()
+        }
+        .background(VideoDetailTheme.background)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("video.detail.split.commentsHeader")
+    }
+}
+
+struct VideoDetailSplitCommentsPane: View {
+    let viewModel: VideoDetailViewModel
+    @ObservedObject var state: VideoDetailShellContentView.State
+    let standardHorizontalInset: CGFloat
+    let topSafeArea: CGFloat
+    let bottomInset: CGFloat
+    let onOpenCommentComposer: (Comment?) -> Void
+    let onReply: (Comment) -> Void
+    var onReplyInThread: ((Comment, Comment) -> Void)? = nil
+    let openVideoOwnerRoute: ((VideoOwner) -> Void)?
+    private var allowsContentTap: Bool {
+        !state.suppressesInteractiveContentActions && state.contentTapGuard.shouldAllowContentTap()
+    }
+    var body: some View {
+        let bvid = viewModel.detail.bvid.trimmingCharacters(in: .whitespacesAndNewlines)
+        let referer = bvid.isEmpty ? "https://www.bilibili.com" : "https://www.bilibili.com/video/\(bvid)"
+        let guardedReply: (Comment) -> Void = { comment in
+            guard allowsContentTap else { return }
+            onReply(comment)
+        }
+        let guardedReplyInThread: (Comment, Comment) -> Void = { rootComment, targetReply in
+            guard allowsContentTap else { return }
+            if let onReplyInThread { onReplyInThread(rootComment, targetReply) } else { onReply(rootComment) }
+        }
+        let guardedOpenRootComposer: () -> Void = {
+            guard allowsContentTap else { return }
+            onOpenCommentComposer(nil)
+        }
+        VStack(spacing: 0) {
+            VideoDetailSplitCommentsHeaderBar(
+                store: viewModel.commentsRenderStore, horizontalPadding: standardHorizontalInset,
+                topSafeArea: topSafeArea,
+                selectSort: { sort in Task { [weak viewModel] in await viewModel?.selectCommentSort(sort) } })
+            VideoDetailCommentsUIKitPage(
+                viewModel: viewModel, onReply: guardedReply, onReplyInThread: guardedReplyInThread,
+                onComposeReply: { onOpenCommentComposer($0) }, onOpenCommentComposer: guardedOpenRootComposer,
+                context: VideoDetailCommentsPageContext(
+                    tab: .comments, topInset: 4, bottomInset: bottomInset, minimumPlayerHeight: 0,
+                    standardHorizontalInset: standardHorizontalInset, isActive: true, showsInlineHeader: false,
+                    tabSwipeDriver: nil, sheetDriver: nil, showsBottomEdgeEffect: false, scrollAdjustment: nil,
+                    onScrollOffsetChange: nil, onScrollPhaseChange: nil)
+            ).frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .background(VideoDetailTheme.background)
+        .allowsHitTesting(!state.suppressesInteractiveContentActions)
+        .commentLikeTarget(oid: viewModel.commentTarget?.oid, type: viewModel.commentTarget?.type, referer: referer)
+        .environment(\.commentTimestampJumpContext, viewModel.commentTimestampJumpContext)
+        .environment(\.commentModerationContext, viewModel.makeCommentModerationContext())
+        .environment(\.commentActionCoordinator, viewModel.commentActionCoordinator)
+        .environment(\.openVideoOwnerRouteAction, openVideoOwnerRoute)
+        .environment(\.commentContentOwnerMID, viewModel.detail.owner?.mid)
+        .environment(\.shouldAllowVideoRouteTap, { allowsContentTap })
+        .accessibilityIdentifier("video.detail.split.commentsPane")
+    }
+}
+
 struct VideoDetailSplitColumnBottomToolbar: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Namespace private var selectionNamespace
     let navigationHistory: NavigationHistoryContext?
     let onNavigateBack: () -> Void
-    @Binding var selection: VideoDetailContentTab
+    let onOpenCommentComposer: (() -> Void)?
     let onOpenDanmakuComposer: (() -> Void)?
     var body: some View {
-        GlassEffectContainer(spacing: 12) {
-            HStack(spacing: 12) {
+        GlassEffectContainer(spacing: 10) {
+            HStack(spacing: 10) {
                 if let navigationHistory {
                     VideoDetailHistoryBackMenu(
                         history: navigationHistory, onBack: onNavigateBack, circularControlSize: 44
@@ -1074,9 +1208,32 @@ struct VideoDetailSplitColumnBottomToolbar: View {
                         .accessibilityIdentifier("video.detail.history-back").glassEffect(
                             .regular.interactive(), in: .circle)
                 }
-                Spacer(minLength: 8)
-                segmentedControl
-                Spacer(minLength: 8)
+                if let onOpenCommentComposer {
+                    Button(action: onOpenCommentComposer) {
+                        HStack(spacing: 8) {
+                            Text(CommentComposerTriggerButton.placeholder)
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                            Spacer(minLength: 4)
+                            Image(systemName: "square.and.pencil")
+                                .font(.system(size: 15, weight: .medium))
+                                .foregroundStyle(.primary)
+                        }
+                        .padding(.horizontal, 14)
+                        .frame(maxWidth: .infinity, minHeight: 44, maxHeight: 44)
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .tint(.primary)
+                    .accessibilityLabel(CommentComposerTriggerButton.placeholder)
+                    .accessibilityHint("点击打开评论输入弹窗")
+                    .accessibilityIdentifier("comments.header")
+                    .glassEffect(.regular.interactive(), in: .capsule)
+                } else {
+                    Spacer(minLength: 8)
+                }
                 if let onOpenDanmakuComposer {
                     Button(action: onOpenDanmakuComposer) {
                         Image("DanmakuCompose").font(.system(size: 17, weight: .medium)).frame(width: 44, height: 44)
@@ -1084,40 +1241,9 @@ struct VideoDetailSplitColumnBottomToolbar: View {
                     }.buttonStyle(.plain).foregroundStyle(.primary).tint(.primary).accessibilityLabel("发弹幕")
                         .accessibilityIdentifier("video.detail.toolbar-danmaku").glassEffect(
                             .regular.interactive(), in: .circle)
-                } else {
-                    Color.clear.frame(width: 44, height: 44).accessibilityHidden(true)
                 }
-            }.padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 16)
+            }.padding(.horizontal, 14).padding(.top, 8).padding(.bottom, 16)
         }
-    }
-    private var segmentedControl: some View {
-        HStack(spacing: 0) {
-            ForEach(VideoDetailContentTab.allCases) { tab in
-                let isSelected = selection == tab
-                let segmentTitle = tab == .detail ? "简介" : "评论"
-                Button {
-                    guard selection != tab else { return }
-                    if reduceMotion {
-                        selection = tab
-                    } else {
-                        withAnimation(.snappy(duration: 0.24, extraBounce: 0)) { selection = tab }
-                    }
-                } label: {
-                    Text(segmentTitle).font(.system(size: 15, weight: isSelected ? .semibold : .medium))
-                        .foregroundStyle(isSelected ? Color.primary : Color.primary.opacity(0.75)).frame(
-                            maxWidth: .infinity, maxHeight: .infinity
-                        ).background {
-                            if isSelected {
-                                Capsule().fill(Color.primary.opacity(0.11)).matchedGeometryEffect(
-                                    id: "video.detail.split.segment.thumb", in: selectionNamespace)
-                            }
-                        }.contentShape(Capsule())
-                }.buttonStyle(.plain).accessibilityLabel(segmentTitle).accessibilityAddTraits(
-                    isSelected ? .isSelected : [])
-            }
-        }.padding(4).frame(width: VideoDetailToolbarSegmentedPickerView.toolbarWidth, height: 44).glassEffect(
-            .regular.interactive(), in: .capsule
-        ).accessibilityElement(children: .contain).accessibilityIdentifier("video.detail.toolbar-picker")
     }
 }
 

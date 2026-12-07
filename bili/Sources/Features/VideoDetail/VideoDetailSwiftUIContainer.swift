@@ -1377,6 +1377,7 @@ struct VideoRotationFrameReportFloatingWindow: View {
 }
 
 @MainActor struct VideoDetailSwiftUIContainer: View {
+    @Environment(\.displayScale) private var displayScale
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.appContentColorScheme) private var appContentColorScheme
     @Environment(\.colorScheme) private var inheritedColorScheme
@@ -1413,56 +1414,101 @@ struct VideoRotationFrameReportFloatingWindow: View {
                 safeAreaTrailing: model.rootSafeAreaInsets.right, horizontalSizeClass: horizontalSizeClass,
                 rotationCoordinator: rotationCoordinator)
             let isCompactStacked = layout.adaptiveMode == .compactStacked && !layout.usesFullscreenLayout
+            let isTwoColumnSplit = layout.adaptiveMode == .twoColumnSplit && !layout.usesFullscreenLayout
             let contentHorizontalInset = AdaptiveLayoutPolicy.horizontalInset(
                 for: layout.contentFrame.width, horizontalSizeClass: horizontalSizeClass,
                 containerHeight: layout.contentFrame.height, adaptiveEnabled: true)
+            let detailHorizontalInset = AdaptiveLayoutPolicy.horizontalInset(
+                for: layout.detailContentFrame.width, horizontalSizeClass: horizontalSizeClass,
+                containerHeight: layout.detailContentFrame.height, adaptiveEnabled: true)
             let stageBounds = CGSize(width: layout.contentFrame.width, height: proxy.size.height)
             let compactTopExtension = isCompactStacked ? max(model.rootSafeAreaInsets.top, 0) : 0
             let contentHostHeight = layout.contentFrame.height + compactTopExtension
             let contentHostMidY = (layout.contentFrame.minY - compactTopExtension) + contentHostHeight / 2
+            let _ = model.usesVerticalRailInTwoColumnSplit
+            let usesVerticalRailInSplit = AdaptiveLayoutPolicy.usesVerticalRailForTwoColumnVideoDetail(
+                for: UIApplication.shared.playbackDetailForegroundKeyWindow, containerSize: proxy.size,
+                userInterfaceIdiom: UIDevice.current.userInterfaceIdiom,
+                innerAxis: dependencies.libraryStore.duoInnerBarAxis)
             ZStack(alignment: .topLeading) {
-                VideoDetailShellContentView(
-                    viewModel: viewModel, updateGate: model.contentUpdateGate, runtimeSettings: runtimeSettings,
-                    state: model.contentState, layoutWidth: layout.contentFrame.width,
-                    placesTopInsetInScrollContent: true, standardHorizontalInset: contentHorizontalInset,
-                    interactiveMinimumPlayerHeight: layout.adaptiveMode == .twoColumnSplit
-                        ? 0 : model.interactiveScrollContentMinimumPlayerHeight(forWidth: layout.contentFrame.width),
-                    selectedContentTab: $selectedContentTab, onShowNetworkDiagnostics: onShowNetworkDiagnostics,
-                    onShowFavoriteFolders: onShowFavoriteFolders, onShowCoinPicker: onShowCoinPicker,
-                    onOpenCommentComposer: onOpenCommentComposer, onReply: onReply, onReplyInThread: onReplyInThread,
-                    openVideoOwnerRoute: openVideoOwnerRoute,
-                    onSelectedTabChange: { tab in
-                        if layout.adaptiveMode == .compactStacked,
-                            !model.contentState.sheetDriver.configuration.isCompactStacked
-                        {
+                if isTwoColumnSplit {
+                    VideoDetailSplitDetailPane(
+                        viewModel: viewModel, updateGate: model.contentUpdateGate, runtimeSettings: runtimeSettings,
+                        state: model.contentState, layoutWidth: layout.detailContentFrame.width,
+                        standardHorizontalInset: detailHorizontalInset,
+                        bottomInset: max(model.rootSafeAreaInsets.bottom, 16),
+                        onShowNetworkDiagnostics: onShowNetworkDiagnostics,
+                        onShowFavoriteFolders: onShowFavoriteFolders, onShowCoinPicker: onShowCoinPicker,
+                        openVideoOwnerRoute: openVideoOwnerRoute
+                    ).frame(width: layout.detailContentFrame.width, height: layout.detailContentFrame.height)
+                        .position(x: layout.detailContentFrame.midX, y: layout.detailContentFrame.midY)
+                        .disablingRotationTransaction(rotationCoordinator.isTransitioning || layout.usesFullscreenLayout)
+                        .zIndex(1)
+                    VideoDetailSplitCommentsPane(
+                        viewModel: viewModel, state: model.contentState,
+                        standardHorizontalInset: contentHorizontalInset,
+                        topSafeArea: max(model.rootSafeAreaInsets.top, 0),
+                        bottomInset: usesVerticalRailInSplit
+                            ? max(model.rootSafeAreaInsets.bottom, 16)
+                            : max(model.rootSafeAreaInsets.bottom, 20) + 68,
+                        onOpenCommentComposer: onOpenCommentComposer, onReply: onReply,
+                        onReplyInThread: onReplyInThread, openVideoOwnerRoute: openVideoOwnerRoute
+                    ).frame(width: layout.contentFrame.width, height: layout.contentFrame.height)
+                        .position(x: layout.contentFrame.midX, y: layout.contentFrame.midY)
+                        .disablingRotationTransaction(rotationCoordinator.isTransitioning || layout.usesFullscreenLayout)
+                        .zIndex(1)
+                    let hairlineWidth = 1 / max(displayScale, 1)
+                    Rectangle()
+                        .fill(Color(uiColor: .separator))
+                        .frame(width: hairlineWidth, height: proxy.size.height)
+                        .position(x: layout.contentFrame.minX, y: proxy.size.height / 2)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                        .zIndex(3)
+                } else {
+                    VideoDetailShellContentView(
+                        viewModel: viewModel, updateGate: model.contentUpdateGate, runtimeSettings: runtimeSettings,
+                        state: model.contentState, layoutWidth: layout.contentFrame.width,
+                        placesTopInsetInScrollContent: true, standardHorizontalInset: contentHorizontalInset,
+                        interactiveMinimumPlayerHeight: model.interactiveScrollContentMinimumPlayerHeight(
+                            forWidth: layout.contentFrame.width),
+                        selectedContentTab: $selectedContentTab, onShowNetworkDiagnostics: onShowNetworkDiagnostics,
+                        onShowFavoriteFolders: onShowFavoriteFolders, onShowCoinPicker: onShowCoinPicker,
+                        onOpenCommentComposer: onOpenCommentComposer, onReply: onReply,
+                        onReplyInThread: onReplyInThread, openVideoOwnerRoute: openVideoOwnerRoute,
+                        onSelectedTabChange: { tab in
+                            if layout.adaptiveMode == .compactStacked,
+                                !model.contentState.sheetDriver.configuration.isCompactStacked
+                            {
+                                model.prepareInteractiveTabChange(to: tab, bounds: stageBounds)
+                            }
+                            DispatchQueue.main.async {
+                                model.handleSelectedTabChange(
+                                    tab, bounds: stageBounds, rotationCoordinator: rotationCoordinator)
+                            }
+                        },
+                        onSelectionWillChange: { tab in
+                            guard layout.adaptiveMode == .compactStacked,
+                                !model.contentState.sheetDriver.configuration.isCompactStacked
+                            else { return }
                             model.prepareInteractiveTabChange(to: tab, bounds: stageBounds)
+                        },
+                        onScrollOffsetChange: { tab, offset in
+                            guard layout.adaptiveMode == .compactStacked else { return }
+                            model.recordContentScrollOffset(
+                                tab: tab, offset: offset, selectedTab: selectedContentTab, bounds: stageBounds)
+                        },
+                        onScrollPhaseChange: { tab, phase in
+                            guard layout.adaptiveMode == .compactStacked else { return }
+                            model.handleInteractiveScrollPhase(tab: tab, phase: phase, selectedTab: selectedContentTab)
                         }
-                        DispatchQueue.main.async {
-                            model.handleSelectedTabChange(
-                                tab, bounds: stageBounds, rotationCoordinator: rotationCoordinator)
-                        }
-                    },
-                    onSelectionWillChange: { tab in
-                        guard layout.adaptiveMode == .compactStacked,
-                            !model.contentState.sheetDriver.configuration.isCompactStacked
-                        else { return }
-                        model.prepareInteractiveTabChange(to: tab, bounds: stageBounds)
-                    },
-                    onScrollOffsetChange: { tab, offset in
-                        guard layout.adaptiveMode == .compactStacked else { return }
-                        model.recordContentScrollOffset(
-                            tab: tab, offset: offset, selectedTab: selectedContentTab, bounds: stageBounds)
-                    },
-                    onScrollPhaseChange: { tab, phase in
-                        guard layout.adaptiveMode == .compactStacked else { return }
-                        model.handleInteractiveScrollPhase(tab: tab, phase: phase, selectedTab: selectedContentTab)
-                    }
-                ).frame(width: layout.contentFrame.width, height: contentHostHeight).position(
-                    x: layout.contentFrame.midX, y: contentHostMidY
-                ).opacity(layout.usesFullscreenLayout ? 0 : 1).allowsHitTesting(
-                    !layout.usesFullscreenLayout && !model.contentState.suppressesInteractiveContentActions
-                ).disablingRotationTransaction(rotationCoordinator.isTransitioning || layout.usesFullscreenLayout)
-                    .zIndex(1)
+                    ).frame(width: layout.contentFrame.width, height: contentHostHeight).position(
+                        x: layout.contentFrame.midX, y: contentHostMidY
+                    ).opacity(layout.usesFullscreenLayout ? 0 : 1).allowsHitTesting(
+                        !layout.usesFullscreenLayout && !model.contentState.suppressesInteractiveContentActions
+                    ).disablingRotationTransaction(rotationCoordinator.isTransitioning || layout.usesFullscreenLayout)
+                        .zIndex(1)
+                }
                 VideoDetailInteractivePlayerLayer(
                     model: model, rotationCoordinator: rotationCoordinator, viewModel: viewModel, size: proxy.size,
                     safeAreaTop: model.rootSafeAreaInsets.top, safeAreaBottom: model.rootSafeAreaInsets.bottom,
@@ -1486,15 +1532,11 @@ struct VideoRotationFrameReportFloatingWindow: View {
                         ).zIndex(3)
                     }
                 }
-                let _ = model.usesVerticalRailInTwoColumnSplit
-                let usesVerticalRailInSplit = AdaptiveLayoutPolicy.usesVerticalRailForTwoColumnVideoDetail(
-                    for: UIApplication.shared.playbackDetailForegroundKeyWindow, containerSize: proxy.size,
-                    userInterfaceIdiom: UIDevice.current.userInterfaceIdiom,
-                    innerAxis: dependencies.libraryStore.duoInnerBarAxis)
-                if layout.adaptiveMode == .twoColumnSplit, !layout.usesFullscreenLayout, !usesVerticalRailInSplit {
+                if isTwoColumnSplit, !usesVerticalRailInSplit {
                     VideoDetailSplitColumnBottomToolbar(
                         navigationHistory: model.navigationHistory, onNavigateBack: onNavigateBack,
-                        selection: $selectedContentTab, onOpenDanmakuComposer: onOpenDanmakuComposer
+                        onOpenCommentComposer: { onOpenCommentComposer(nil) },
+                        onOpenDanmakuComposer: onOpenDanmakuComposer
                     ).frame(width: layout.contentFrame.width).frame(
                         width: layout.contentFrame.width, height: layout.contentFrame.height, alignment: .bottom
                     ).position(x: layout.contentFrame.midX, y: layout.contentFrame.midY).zIndex(4)
@@ -1570,6 +1612,7 @@ struct VideoRotationFrameReportFloatingWindow: View {
             isEnabled: { [weak self] in
                 guard let self else { return false }
                 return self.runtimeSettings.swipeTabSwitchEnabled && !self.rotationCoordinator.isAnyFullscreen
+                    && !self.contentModel.isTwoColumnSplitActive
                     && !self.hasActiveSplitColumnOverlay
                     && !self.contentModel.contentState.suppressesInteractiveContentActions
                     && !self.contentModel.contentState.contentTapGuard.isSystemBackGestureActive

@@ -176,13 +176,20 @@ nonisolated enum AdaptiveLayoutPolicy {
         }
         return .compactStacked
     }
+    static let videoDetailRelatedTwoColumnMinWidth: CGFloat = 660
     static func videoDetailSplitColumnWidths(totalWidth: CGFloat) -> (
         playerColumnWidth: CGFloat, contentColumnWidth: CGFloat
     ) {
         let safeTotal = max(totalWidth, videoDetailSplitMinWidth)
-        let preferredRight = min(max((safeTotal * 0.40).rounded(), 330), 460)
+        let preferredRight = min(max((safeTotal * 0.34).rounded(), 320), 420)
         let playerColumnWidth = max(safeTotal - preferredRight, 360)
         return (playerColumnWidth, max(safeTotal - playerColumnWidth, 320))
+    }
+    static func videoDetailRelatedColumnCount(
+        for layoutWidth: CGFloat, isAccessibilityDynamicType: Bool = false
+    ) -> Int {
+        guard !isAccessibilityDynamicType else { return 1 }
+        return layoutWidth >= videoDetailRelatedTwoColumnMinWidth ? 2 : 1
     }
     static func usesVerticalTrailingChromeRail(containerSize: CGSize, safeAreaInsets: EdgeInsets) -> Bool {
         guard containerSize.width > 0, containerSize.height > 0 else { return false }
