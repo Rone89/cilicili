@@ -7734,3 +7734,11 @@
   - 安装末步自动拉起因设备处于锁屏态返回 `FBSOpenApplicationErrorDomain error 7 (Locked)`，应用本身已安装就绪，解锁后可直接打开使用。
 - **待真机实测确认**：
   - 解锁 `RCe2027` 打开 `cilicili 2.0.3 (527)`，实测「我的 → 关于」里的手动「检查更新」、「启动时自动检查更新」开关与排版效果（因本地 `2.0.3` 高于 GitHub 当前 `v2.0.2`，检查后将显示「已是最新」，后续发布 `v2.0.4+` 即会触发弹窗与「下载 IPA」直链）。
+
+
+### 本轮更新（2026-12-07：编译并安装 2.0.3 / Build 528 到 iPhone Duo 模拟器）
+- **分支与工作树**：独立 worktree `/Users/rayc/Desktop/ccswift/build/worktrees/2.0.3`，分支 `2.0.3`（基于 `dff8fd60`）；按用户明确要求针对 `iPhone Duo`（iOS `27.1`，UDID `04780036-FD65-4893-BEC1-1401DD821C06`）递增 6 处 `CURRENT_PROJECT_VERSION` 至 `528`（`MARKETING_VERSION = 2.0.3` 保持同步），无额外源码改动；主仓 `/Users/rayc/Desktop/ccswift` 保持 `main` 干净。
+- **已验证安装结果**：
+  - 通过共享 `Xcode-27` 缓存完成 `Debug` 模拟器构建（`** BUILD SUCCEEDED **`），已覆盖安装并拉起到 `iPhone Duo`（`cc.bili`，PID `56100`），容器内 `Info.plist` 核验为 `2.0.3 (528)`。
+- **待交互实测确认**：
+  - 在 `iPhone Duo` 模拟器上可直接验证底部防误触优化、横竖屏旋转默认隐藏播放控件、播放控件原生显隐动画、顶部 Toolbar 去主题色以及「我的 → 关于」里的 GitHub 更新检测功能。
