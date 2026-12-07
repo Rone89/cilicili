@@ -204,6 +204,21 @@ final class VideoPlaybackOrderPolicyTests: XCTestCase {
                 minimumDurationSeconds: 0, minimumViewCount: 0, minimumLikeRatioPercent: 0, blockedKeywords: [],
                 appliesToRelatedVideos: false), limit: 5)
         XCTAssertEqual(selected.map(\.bvid), ["BVFresh1", "BVFresh2", "BVFresh3", "BVFresh4", "BVFresh5"])
+
+        let fresh7 = makeVideo(bvid: "BVFresh7", aid: 10, cid: 100)
+        XCTAssertEqual(VideoDetailViewModel.relatedRecommendationsLimit, 6)
+        XCTAssertEqual(VideoDetailViewModel.minimumExpandedRelatedCount, 6)
+        let selectedDefaultSix = VideoDetailRelatedSelectionPolicy.selectRecommendations(
+            from: [current, watched1, fresh1, watched2, fresh2, fresh3, fresh4, fresh5, fresh6, fresh7],
+            currentBVID: "BVCurrent", watchedBVIDs: ["BVWatched1", "BVWatched2"],
+            filterConfiguration: VideoRecommendationFilterConfiguration(
+                minimumDurationSeconds: 0, minimumViewCount: 0, minimumLikeRatioPercent: 0, blockedKeywords: [],
+                appliesToRelatedVideos: false),
+            limit: VideoDetailViewModel.relatedRecommendationsLimit)
+        XCTAssertEqual(
+            selectedDefaultSix.map(\.bvid),
+            ["BVFresh1", "BVFresh2", "BVFresh3", "BVFresh4", "BVFresh5", "BVFresh6"]
+        )
     }
     func testRelatedSelectionPolicyDoesNotPadWithWatchedAndFallsBackOnlyWhenAllWatched() {
         let watched = makeVideo(bvid: "BVWatched", aid: 2, cid: 22)

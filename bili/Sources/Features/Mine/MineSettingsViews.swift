@@ -558,6 +558,13 @@ struct MineHomeSettingsSection: View {
                 MineSettingsLabel("动态页默认样式", info: "每次打开或切回动态页时默认使用的布局（经典列表、瀑布流、等高网格）；页内右上角仍可临时切换。")
             }.accessibilityIdentifier("settings.display.dynamicDefaultLayoutMode")
             NavigationLink {
+                DynamicFeedLayoutSettingsView(libraryStore: libraryStore).bottomBarBackButton()
+            } label: {
+                let modes = libraryStore.visibleDynamicFeedLayoutModes
+                let summary = modes.count == 1 ? "仅显示\(modes[0].title)" : modes.map(\.title).joined(separator: "、")
+                PlainSettingsNavigationRow(title: "动态页可选样式", subtitle: summary)
+            }.accessibilityIdentifier("settings.dynamicFeedLayouts.entry")
+            NavigationLink {
                 DynamicFeedTabSettingsView(libraryStore: libraryStore).bottomBarBackButton()
             } label: {
                 let kinds = libraryStore.visibleDynamicFeedKinds
@@ -656,21 +663,83 @@ struct DynamicFeedTabSettingsView: View {
     }
 }
 
+struct DynamicFeedLayoutSettingsView: View {
+    @ObservedObject var libraryStore: LibraryStore
+    private var visibleModes: [DynamicFeedLayoutMode] { libraryStore.visibleDynamicFeedLayoutModes }
+    private var hiddenModes: [DynamicFeedLayoutMode] {
+        DynamicFeedLayoutMode.defaultOrder.filter { !visibleModes.contains($0) }
+    }
+    var body: some View {
+        Form {
+            if visibleModes.count > 1 {
+                Section {
+                    DynamicFeedDefaultLayoutPicker(libraryStore: libraryStore) { Text("动态页默认样式") }
+                        .accessibilityIdentifier("settings.dynamicFeedLayouts.defaultMode")
+                } header: {
+                    MineSettingsSectionHeader(
+                        "打开时默认样式",
+                        info: "存在多种可用样式时，每次打开或切回动态页默认使用此样式；页内右上角仍可临时切换。"
+                    )
+                }
+            }
+            Section {
+                ForEach(visibleModes) { mode in
+                    Toggle( isOn: visibilityBinding(mode)) {
+                        Label(mode.title, systemImage: mode.systemImage)
+                    }
+                    .disabled(visibleModes.count <= 1)
+                    .accessibilityIdentifier("settings.dynamicFeedLayouts.toggle.\(mode.rawValue)")
+                }
+            } header: {
+                MineSettingsSectionHeader(
+                    "显示的样式",
+                    info: "至少保留一种样式。隐藏不需要的样式后，动态页右上角切换菜单将不再展示该项；只保留一种样式时，动态页右上角会自动隐藏样式切换按钮。"
+                )
+            }
+            if !hiddenModes.isEmpty {
+                Section {
+                    ForEach(hiddenModes) { mode in
+                        Toggle(isOn: visibilityBinding(mode)) {
+                            Label(mode.title, systemImage: mode.systemImage)
+                        }
+                        .accessibilityIdentifier("settings.dynamicFeedLayouts.toggle.\(mode.rawValue)")
+                    }
+                } header: {
+                    MineSettingsSectionHeader("已隐藏", info: "重新开启后，该样式会回到动态页切换菜单中。")
+                }
+            }
+            Section {
+                Button("恢复默认") { libraryStore.resetDynamicFeedLayoutModes() }
+                    .accessibilityIdentifier("settings.dynamicFeedLayouts.reset")
+            }
+        }
+        .navigationTitle("动态页可选样式")
+        .mineSettingsFormChrome(tint: libraryStore.appTintColor)
+    }
+    private func visibilityBinding(_ mode: DynamicFeedLayoutMode) -> Binding<Bool> {
+        Binding(
+            get: { visibleModes.contains(mode) },
+            set: { libraryStore.setDynamicFeedLayoutMode(mode, isVisible: $0) }
+        )
+    }
+}
+
 struct DynamicFeedDefaultLayoutPicker<Label: View>: View {
     @ObservedObject var libraryStore: LibraryStore
     @ViewBuilder let label: () -> Label
     var body: some View {
+        let modes = libraryStore.visibleDynamicFeedLayoutModes
         Picker(
             selection: Binding(
                 get: { libraryStore.dynamicFeedDefaultLayoutMode },
                 set: { libraryStore.setDynamicFeedDefaultLayoutMode($0) })
         ) {
-            ForEach(DynamicFeedLayoutMode.allCases) { mode in
+            ForEach(modes) { mode in
                 SwiftUI.Label(mode.title, systemImage: mode.systemImage).tag(mode)
             }
         } label: {
             label()
-        }.pickerStyle(.menu)
+        }.pickerStyle(.menu).disabled(modes.count <= 1)
     }
 }
 

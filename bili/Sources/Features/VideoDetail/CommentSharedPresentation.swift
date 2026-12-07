@@ -2196,6 +2196,30 @@ private struct CommentSheetPresentation: ViewModifier {
                 ).preferredColorScheme(contentColorScheme).environment(
                     \.commentSheetToolbarConfiguration,
                     CommentSheetToolbarConfiguration(onDismiss: onDismiss, onRefresh: onRefresh))
+        } else if let resolvedVideoDetailMaxHeight, resolvedVideoDetailMaxHeight > 0 {
+            let stackedSpec = AppSheetSizingPolicy.stackedBelowVideoSheetSpec(
+                kind: .mediumOrLarge,
+                belowVideoHeight: resolvedVideoDetailMaxHeight
+            )
+            let selectionBinding = Binding<PresentationDetent>(
+                get: { stackedSpec.detents.contains(selectedDetent) ? selectedDetent : stackedSpec.initialDetent },
+                set: { selectedDetent = $0 }
+            )
+            content.softTopScrollEdgeContainer().nativeBottomScrollEdgeBlur().environment(
+                \.colorScheme, contentColorScheme
+            ).preferredColorScheme(
+                contentColorScheme
+            ).presentationDetents(stackedSpec.detents, selection: selectionBinding)
+                .presentationContentInteraction(.scrolls)
+                .presentationDragIndicator(.visible)
+                .appFullWidthSheetPresentation(
+                    fallbackWidth: activeVideoSheetContext.containerWidth > 0
+                        ? activeVideoSheetContext.containerWidth : nil
+                )
+                .onAppear { selectedDetent = stackedSpec.initialDetent }
+                .environment(
+                    \.commentSheetToolbarConfiguration,
+                    CommentSheetToolbarConfiguration(onDismiss: onDismiss, onRefresh: onRefresh))
         } else {
             content.softTopScrollEdgeContainer().nativeBottomScrollEdgeBlur().environment(
                 \.colorScheme, contentColorScheme
@@ -2217,6 +2241,7 @@ private struct VideoDetailBelowPlayerSheetDetentsModifier: ViewModifier {
     @Environment(\.videoDetailSplitColumnOverlay) private var splitColumnOverlay
     @Environment(\.appVideoSheetContext) private var videoSheetContext
     @Environment(\.appAdaptiveVideoSheetManagedDetents) private var managedDetents
+    @State private var selectedDetent: PresentationDetent?
     let fallback: Set<PresentationDetent>
     func body(content: Content) -> some View {
         let activeVideoSheetContext = splitColumnOverlay?.videoSheetContext ?? videoSheetContext
@@ -2233,8 +2258,24 @@ private struct VideoDetailBelowPlayerSheetDetentsModifier: ViewModifier {
                   let maxHeight = belowPlayerMaxHeight ?? splitColumnOverlay?.stackedBelowPlayerSheetMaxHeight,
                   maxHeight > 0
         {
-            content.softTopScrollEdgeContainer().nativeBottomScrollEdgeBlur().presentationDetents([.height(maxHeight)])
-                .presentationContentInteraction(.scrolls).presentationSizing(.form)
+            let spec = AppSheetSizingPolicy.stackedBelowVideoSheetSpec(
+                kind: fallback == [.medium] ? .shortContent : .mediumOrLarge,
+                belowVideoHeight: maxHeight
+            )
+            let selectionBinding = Binding<PresentationDetent>(
+                get: {
+                    if let selectedDetent, spec.detents.contains(selectedDetent) {
+                        return selectedDetent
+                    }
+                    return spec.initialDetent
+                },
+                set: { selectedDetent = $0 }
+            )
+            content.softTopScrollEdgeContainer().nativeBottomScrollEdgeBlur()
+                .presentationDetents(spec.detents, selection: selectionBinding)
+                .presentationContentInteraction(.scrolls)
+                .onAppear { selectedDetent = spec.initialDetent }
+                .presentationSizing(.form)
         } else {
             content.softTopScrollEdgeContainer().nativeBottomScrollEdgeBlur().presentationDetents(fallback)
                 .presentationSizing(.form)

@@ -413,7 +413,12 @@ import UIKit
                 containerHeight: bounds.height,
                 playerBottomY: usesFullscreenLayout ? 0 : playerContainer.frame.maxY,
                 playerCenterX: usesFullscreenLayout ? bounds.midX : playerContainer.frame.midX,
-                videoAspectRatio: actualVideoAspectRatio ?? surfaceVideoAspectRatio
+                videoAspectRatio: actualVideoAspectRatio ?? surfaceVideoAspectRatio,
+                bottomSafeAreaInset: safeAreaBottom,
+                isDuoDisplay: AdaptiveLayoutPolicy.isDuoDisplay(
+                    containerSize: bounds.size,
+                    userInterfaceIdiom: traitCollection.userInterfaceIdiom
+                )
             )
             contentState.updateVideoSheetContext(nextSheetContext)
             if lastPublishedVideoSheetContext != nextSheetContext {

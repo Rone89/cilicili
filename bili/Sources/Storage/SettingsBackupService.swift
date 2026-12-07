@@ -160,6 +160,7 @@ struct RootRuntimeSettingsSnapshot: Equatable {
     var showsVideoCoverDurationBadges: Bool = VideoCoverDurationBadgeSettings.defaultIsEnabled
     var showsVideoCoverStats = false
     var visibleDynamicFeedKinds: [DynamicFeedKind] = DynamicFeedKind.defaultOrder
+    var visibleDynamicFeedLayoutModes: [DynamicFeedLayoutMode] = DynamicFeedLayoutMode.defaultOrder
     var commentBodyCollapseLineLimit: Int = LibraryStore.defaultCommentBodyCollapseLineLimit
     var commentInlineReplyExpandThreshold: Int = LibraryStore.defaultCommentInlineReplyExpandThreshold
     var appTintColor: Color { AppThemeTintColor.color(for: appTintColorHex) }
@@ -176,6 +177,7 @@ extension RootRuntimeSettingsSnapshot {
             showsVideoCoverDurationBadges: libraryStore.showsVideoCoverDurationBadges,
             showsVideoCoverStats: libraryStore.showsVideoCoverStats,
             visibleDynamicFeedKinds: libraryStore.visibleDynamicFeedKinds,
+            visibleDynamicFeedLayoutModes: libraryStore.visibleDynamicFeedLayoutModes,
             commentBodyCollapseLineLimit: libraryStore.commentBodyCollapseLineLimit,
             commentInlineReplyExpandThreshold: libraryStore.commentInlineReplyExpandThreshold)
     }
@@ -192,12 +194,15 @@ extension RootRuntimeSettingsSnapshot {
 struct DynamicRuntimeSettingsSnapshot: Equatable {
     var dynamicFeedLayoutMode: DynamicFeedLayoutMode = LibraryStore.defaultDynamicFeedLayoutMode
     var visibleDynamicFeedKinds: [DynamicFeedKind] = DynamicFeedKind.defaultOrder
+    var visibleDynamicFeedLayoutModes: [DynamicFeedLayoutMode] = DynamicFeedLayoutMode.defaultOrder
 }
 
 extension DynamicRuntimeSettingsSnapshot {
     @MainActor init(libraryStore: LibraryStore) {
-        self.init(dynamicFeedLayoutMode: libraryStore.dynamicFeedLayoutMode,
-            visibleDynamicFeedKinds: libraryStore.visibleDynamicFeedKinds)
+        self.init(
+            dynamicFeedLayoutMode: libraryStore.dynamicFeedLayoutMode,
+            visibleDynamicFeedKinds: libraryStore.visibleDynamicFeedKinds,
+            visibleDynamicFeedLayoutModes: libraryStore.visibleDynamicFeedLayoutModes)
     }
 }
 

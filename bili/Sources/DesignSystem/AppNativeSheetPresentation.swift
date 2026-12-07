@@ -30,6 +30,8 @@ nonisolated struct AppVideoSheetContext: Equatable, Sendable {
     let videoAspectRatio: CGFloat
     var splitCommentsWidth: CGFloat = 0
     var splitPlayerColumnWidth: CGFloat = 0
+    var bottomSafeAreaInset: CGFloat = 0
+    var isDuoDisplay: Bool = false
 
     static let defaultCompact = AppVideoSheetContext(
         adaptiveMode: .compactStacked,
@@ -51,10 +53,14 @@ nonisolated struct AppVideoSheetContext: Equatable, Sendable {
         guard !usesFullscreenLayout, adaptiveMode == .compactStacked else {
             return nil
         }
+        let floatingBottomInset =
+            (horizontalSizeClassIsRegular || usesDuoFoldedHorizontalBounds || isDuoDisplay)
+            ? max(bottomSafeAreaInset, 0) : 0
         return AppSheetSizingPolicy.belowVideoDetentHeight(
             containerHeight: containerHeight,
             playerBottomY: playerBottomY,
-            videoAspectRatio: videoAspectRatio
+            videoAspectRatio: videoAspectRatio,
+            regularFloatingBottomInset: floatingBottomInset
         )
     }
 
@@ -146,21 +152,44 @@ nonisolated struct AppSplitPlayerSelectionSheetSpec: Equatable, Sendable {
     }
 }
 
+nonisolated struct AppStackedBelowVideoSheetSpec: Equatable, Sendable {
+    let lowerHeight: CGFloat
+    let maxHeight: CGFloat
+    let initialHeight: CGFloat
+
+    var lowerDetent: PresentationDetent { .height(lowerHeight) }
+
+    var maxDetent: PresentationDetent { .height(maxHeight) }
+
+    var initialDetent: PresentationDetent { .height(initialHeight) }
+
+    var detents: Set<PresentationDetent> {
+        if abs(maxHeight - lowerHeight) >= 1 {
+            return [.height(lowerHeight), .height(maxHeight)]
+        }
+        return [.height(maxHeight)]
+    }
+}
+
 nonisolated enum AppSheetSizingPolicy {
     static let portraitVideoAspectThreshold: CGFloat = 0.9
     static let portraitVideoSheetMaxFraction: CGFloat = 0.65
     static let minimumBelowVideoSheetHeight: CGFloat = 180
     static let minimumRemainingHeightAboveSheet: CGFloat = 200
     static let belowVideoGap: CGFloat = 26
+    static let stackedBelowVideoSecondDetentMinDelta: CGFloat = 44
+    static let stackedBelowVideoCompactMinHeight: CGFloat = 136
 
     /// 计算不遮挡视频画面的最大弹窗高度。
     /// - Note: 当 `videoAspectRatio < 0.9`（竖屏视频）时返回 `nil`，豁免「不覆盖视频区域」限制，
     ///   改由 `portraitVideoSheetMaxFraction` 限制最高不超过屏幕高度的 65%。
-    ///   同时不再重复减去 `bottomSafeAreaInset`，因为 SwiftUI `.presentationDetents([.height(...)])` 的测量已贴合屏幕底边。
+    ///   对紧凑竖屏手机不再重复减去 `bottomSafeAreaInset`；对 `regular` 宽度或 Duo 浮空贴底卡片，
+    ///   按 `max(belowVideoGap, regularFloatingBottomInset + 12)` 保证卡片顶边始终位于 16:9 播放器底边之下。
     static func belowVideoDetentHeight(
         containerHeight: CGFloat,
         playerBottomY: CGFloat,
-        videoAspectRatio: CGFloat? = nil
+        videoAspectRatio: CGFloat? = nil,
+        regularFloatingBottomInset: CGFloat = 0
     ) -> CGFloat? {
         if let videoAspectRatio, videoAspectRatio > 0, videoAspectRatio < portraitVideoAspectThreshold {
             return nil
@@ -172,12 +201,67 @@ nonisolated enum AppSheetSizingPolicy {
         else {
             return nil
         }
-        let availableHeight = containerHeight - playerBottomY - belowVideoGap
+        let effectiveGap = max(belowVideoGap, max(regularFloatingBottomInset, 0) + 12)
+        let availableHeight = containerHeight - playerBottomY - effectiveGap
         guard availableHeight >= minimumBelowVideoSheetHeight else {
             return nil
         }
         let maxAllowedHeight = max(containerHeight - minimumRemainingHeightAboveSheet, minimumBelowVideoSheetHeight)
         return min(availableHeight, maxAllowedHeight).rounded(.down)
+    }
+
+    /// 竖屏 / Duo 外屏 / Duo 内屏竖屏 / iPad 竖屏（`.compactStacked`）在 16:9 等非竖屏视频下方的双档贴底弹窗规格。
+    /// - Important: iOS 27 在 `regular` 宽度 / Duo 形态下，若 `prefersPageSizing = false` 且仅提供单个 `.height(...)` 档位，
+    ///   `UISheetPresentationController` 会将卡片按 `formSheet` 在窗口垂直居中浮空，导致上沿侵入顶部 16:9 视频区域。
+    ///   始终提供两个均不超过 `belowVideoHeight` 的高度档位并显式绑定初始选中档位，可强制系统将弹窗贴合屏幕底边且最高不超过视频底边。
+    static func stackedBelowVideoSheetSpec(
+        kind: AppSheetPresentationKind,
+        belowVideoHeight: CGFloat,
+        selectionItemCount: Int? = nil
+    ) -> AppStackedBelowVideoSheetSpec {
+        let ceiling = max(belowVideoHeight.rounded(.down), stackedBelowVideoCompactMinHeight)
+        let defaultCompact = min(
+            max((ceiling * 0.68).rounded(.down), stackedBelowVideoCompactMinHeight),
+            max(ceiling - stackedBelowVideoSecondDetentMinDelta, stackedBelowVideoCompactMinHeight)
+        )
+
+        if let selectionItemCount {
+            let safeCount = max(selectionItemCount, 1)
+            let estimatedHeight = (78 + CGFloat(safeCount) * 78).rounded(.up)
+            let minSelectionHeight = min(splitSelectionMinSheetHeight, ceiling)
+            if ceiling - max(estimatedHeight, minSelectionHeight) >= stackedBelowVideoSecondDetentMinDelta {
+                let fittedLower = max(minSelectionHeight, estimatedHeight).rounded(.down)
+                return AppStackedBelowVideoSheetSpec(
+                    lowerHeight: fittedLower,
+                    maxHeight: ceiling,
+                    initialHeight: fittedLower
+                )
+            }
+            return AppStackedBelowVideoSheetSpec(
+                lowerHeight: defaultCompact,
+                maxHeight: ceiling,
+                initialHeight: ceiling
+            )
+        }
+
+        switch kind {
+        case .shortContent:
+            let shortLower = min(
+                max((ceiling * 0.72).rounded(.down), stackedBelowVideoCompactMinHeight),
+                max(ceiling - stackedBelowVideoSecondDetentMinDelta, stackedBelowVideoCompactMinHeight)
+            )
+            return AppStackedBelowVideoSheetSpec(
+                lowerHeight: shortLower,
+                maxHeight: ceiling,
+                initialHeight: shortLower
+            )
+        case .mediumOrLarge, .detailContent:
+            return AppStackedBelowVideoSheetSpec(
+                lowerHeight: defaultCompact,
+                maxHeight: ceiling,
+                initialHeight: ceiling
+            )
+        }
     }
 
     static func resolveVideoSheetPresentation(
@@ -620,15 +704,42 @@ private struct AppAdaptiveVideoSheetPresentedModifier<SheetContent: View>: ViewM
             }
 
         if handlesInspector {
-            let inspectorIsPresented = Binding<Bool>(
-                get: { context.wideMode == .inspector && isPresented },
-                set: { newValue in if !newValue { isPresented = false } }
-            )
-            base.inspector(isPresented: inspectorIsPresented) {
-                sheetContent()
-                    .softTopScrollEdgeContainer()
-                    .environment(\.appAdaptiveVideoSheetManagedDetents, true)
-                    .inspectorColumnWidth(min: 340, ideal: context.inspectorWidth, max: 440)
+            let isInspectorOverlayPresented = context.wideMode == .inspector && isPresented
+            let panelWidth = min(max(context.inspectorWidth, 340), 440)
+            base.overlay {
+                if isInspectorOverlayPresented {
+                    ZStack(alignment: .trailing) {
+                        Color.black.opacity(0.28)
+                            .ignoresSafeArea()
+                            .contentShape(Rectangle())
+                            .onTapGesture {
+                                isPresented = false
+                            }
+                            .accessibilityLabel("关闭面板")
+                            .accessibilityAddTraits(.isButton)
+                        sheetContent()
+                            .softTopScrollEdgeContainer()
+                            .environment(\.appAdaptiveVideoSheetManagedDetents, true)
+                            .environment(\.videoDetailSplitSheetDismiss) {
+                                isPresented = false
+                            }
+                            .frame(width: panelWidth)
+                            .frame(maxHeight: .infinity)
+                            .background(Color(.systemGroupedBackground))
+                            .clipShape(
+                                UnevenRoundedRectangle(
+                                    topLeadingRadius: 20,
+                                    bottomLeadingRadius: 20,
+                                    bottomTrailingRadius: 0,
+                                    topTrailingRadius: 0,
+                                    style: .continuous
+                                )
+                            )
+                            .shadow(color: .black.opacity(0.24), radius: 16, x: -4, y: 0)
+                            .transition(.move(edge: .trailing).combined(with: .opacity))
+                    }
+                    .animation(.snappy(duration: 0.26, extraBounce: 0), value: isInspectorOverlayPresented)
+                }
             }
         } else {
             base
@@ -711,16 +822,41 @@ private struct AppAdaptiveVideoSheetItemModifier<Item: Identifiable, SheetConten
             }
 
         if handlesInspector {
-            let inspectorIsPresented = Binding<Bool>(
-                get: { context.wideMode == .inspector && item != nil },
-                set: { newValue in if !newValue { item = nil } }
-            )
-            base.inspector(isPresented: inspectorIsPresented) {
-                if let current = item {
-                    sheetContent(current)
-                        .softTopScrollEdgeContainer()
-                        .environment(\.appAdaptiveVideoSheetManagedDetents, true)
-                        .inspectorColumnWidth(min: 340, ideal: context.inspectorWidth, max: 440)
+            let isInspectorOverlayPresented = context.wideMode == .inspector && item != nil
+            let panelWidth = min(max(context.inspectorWidth, 340), 440)
+            base.overlay {
+                if isInspectorOverlayPresented, let current = item {
+                    ZStack(alignment: .trailing) {
+                        Color.black.opacity(0.28)
+                            .ignoresSafeArea()
+                            .contentShape(Rectangle())
+                            .onTapGesture {
+                                item = nil
+                            }
+                            .accessibilityLabel("关闭面板")
+                            .accessibilityAddTraits(.isButton)
+                        sheetContent(current)
+                            .softTopScrollEdgeContainer()
+                            .environment(\.appAdaptiveVideoSheetManagedDetents, true)
+                            .environment(\.videoDetailSplitSheetDismiss) {
+                                item = nil
+                            }
+                            .frame(width: panelWidth)
+                            .frame(maxHeight: .infinity)
+                            .background(Color(.systemGroupedBackground))
+                            .clipShape(
+                                UnevenRoundedRectangle(
+                                    topLeadingRadius: 20,
+                                    bottomLeadingRadius: 20,
+                                    bottomTrailingRadius: 0,
+                                    topTrailingRadius: 0,
+                                    style: .continuous
+                                )
+                            )
+                            .shadow(color: .black.opacity(0.24), radius: 16, x: -4, y: 0)
+                            .transition(.move(edge: .trailing).combined(with: .opacity))
+                    }
+                    .animation(.snappy(duration: 0.26, extraBounce: 0), value: isInspectorOverlayPresented)
                 }
             }
         } else {
@@ -802,14 +938,15 @@ private struct AppFullWidthSheetConfigurator: UIViewControllerRepresentable {
                 ?? 0
             guard containerWidth.isFinite, containerWidth > 0 else { return }
 
+            let isDuoContainer = AdaptiveLayoutPolicy.isDuoDisplay(
+                containerSize: window?.bounds.size ?? CGSize(width: containerWidth, height: 0),
+                userInterfaceIdiom: window?.traitCollection.userInterfaceIdiom ?? UIDevice.current.userInterfaceIdiom
+            )
             let usesRegularWidthContainer =
                 presentedVC.presentingViewController?.traitCollection.horizontalSizeClass == .regular
                 || window?.traitCollection.horizontalSizeClass == .regular
                 || UIDevice.current.userInterfaceIdiom == .pad
-                || AdaptiveLayoutPolicy.isDuoDisplay(
-                    containerSize: window?.bounds.size ?? CGSize(width: containerWidth, height: 0),
-                    userInterfaceIdiom: window?.traitCollection.userInterfaceIdiom ?? UIDevice.current.userInterfaceIdiom
-                )
+                || isDuoContainer
             guard usesRegularWidthContainer else { return }
 
             if sheet.prefersPageSizing {
@@ -826,6 +963,41 @@ private struct AppFullWidthSheetConfigurator: UIViewControllerRepresentable {
                     width: containerWidth,
                     height: presentedVC.preferredContentSize.height
                 )
+            }
+            if isDuoContainer {
+                var visited = Set<ObjectIdentifier>()
+                neutralizeTrailingSafeArea(in: presentedVC, visited: &visited)
+                if let rootView = presentedVC.viewIfLoaded {
+                    neutralizeTrailingSafeAreaInViewTree(rootView, visited: &visited)
+                }
+            }
+        }
+
+        private func neutralizeTrailingSafeArea(
+            in controller: UIViewController,
+            visited: inout Set<ObjectIdentifier>
+        ) {
+            let id = ObjectIdentifier(controller)
+            guard visited.insert(id).inserted, controller.isViewLoaded else { return }
+            let baseRight = controller.view.safeAreaInsets.right - controller.additionalSafeAreaInsets.right
+            let targetAdditionalRight = baseRight > 0.5 ? -baseRight : 0
+            if abs(controller.additionalSafeAreaInsets.right - targetAdditionalRight) > 0.5 {
+                controller.additionalSafeAreaInsets.right = targetAdditionalRight
+            }
+            for child in controller.children {
+                neutralizeTrailingSafeArea(in: child, visited: &visited)
+            }
+        }
+
+        private func neutralizeTrailingSafeAreaInViewTree(
+            _ view: UIView,
+            visited: inout Set<ObjectIdentifier>
+        ) {
+            if let owningVC = view.next as? UIViewController, owningVC.viewIfLoaded === view {
+                neutralizeTrailingSafeArea(in: owningVC, visited: &visited)
+            }
+            for subview in view.subviews {
+                neutralizeTrailingSafeAreaInViewTree(subview, visited: &visited)
             }
         }
 
@@ -1252,6 +1424,45 @@ private struct AppFullWidthSheetPresentationModifier: ViewModifier {
     }
 }
 
+private struct AppStackedBelowVideoSheetPresentationModifier: ViewModifier {
+    let spec: AppStackedBelowVideoSheetSpec
+    let allowBackgroundInteraction: Bool
+    let fallbackWidth: CGFloat?
+    @State private var selectedDetent: PresentationDetent?
+
+    func body(content: Content) -> some View {
+        let selectionBinding = Binding<PresentationDetent>(
+            get: {
+                if let selectedDetent, spec.detents.contains(selectedDetent) {
+                    return selectedDetent
+                }
+                return spec.initialDetent
+            },
+            set: { newValue in
+                selectedDetent = newValue
+            }
+        )
+        content
+            .presentationDetents(spec.detents, selection: selectionBinding)
+            .presentationDragIndicator(.visible)
+            .presentationContentInteraction(.scrolls)
+            .appFullWidthSheetPresentation(fallbackWidth: fallbackWidth)
+            .modifier(
+                AppSheetBackgroundInteractionModifier(
+                    enabled: allowBackgroundInteraction,
+                    availableDetents: spec.detents,
+                    upThroughDetent: spec.maxDetent
+                )
+            )
+            .onAppear {
+                selectedDetent = spec.initialDetent
+            }
+            .onChange(of: spec) { _, nextSpec in
+                selectedDetent = nextSpec.initialDetent
+            }
+    }
+}
+
 private struct AppFullWidthVideoSheetPresentedModifier<SheetContent: View>: ViewModifier {
     @Binding var isPresented: Bool
     let context: AppVideoSheetContext
@@ -1267,6 +1478,15 @@ private struct AppFullWidthVideoSheetPresentedModifier<SheetContent: View>: View
         let usesSplitPlayerSheet =
             anchorsToSplitPlayerColumn && context.adaptiveMode == .twoColumnSplit && !context.usesFullscreenLayout
         let belowHeight = context.belowVideoDetentHeight
+        let stackedBelowSpec: AppStackedBelowVideoSheetSpec? =
+            (!usesSplitPlayerSheet && customDetents == nil)
+            ? belowHeight.map {
+                AppSheetSizingPolicy.stackedBelowVideoSheetSpec(
+                    kind: kind,
+                    belowVideoHeight: $0,
+                    selectionItemCount: splitSelectionItemCount
+                )
+            } : nil
         let portraitMaxFraction = context.isPortraitVideo ? AppSheetSizingPolicy.portraitVideoSheetMaxFraction : nil
         let detents = customDetents ?? AppSheetSizingPolicy.resolveDetents(
             kind: kind,
@@ -1293,6 +1513,14 @@ private struct AppFullWidthVideoSheetPresentedModifier<SheetContent: View>: View
                         AppSplitPlayerSheetPresentationModifier(
                             context: context,
                             itemCount: splitSelectionItemCount ?? 6
+                        )
+                    )
+                } else if let stackedBelowSpec {
+                    baseSheet.modifier(
+                        AppStackedBelowVideoSheetPresentationModifier(
+                            spec: stackedBelowSpec,
+                            allowBackgroundInteraction: allowBackgroundInteraction,
+                            fallbackWidth: context.containerWidth > 0 ? context.containerWidth : nil
                         )
                     )
                 } else {
@@ -1376,6 +1604,19 @@ private struct AppFullWidthVideoSheetItemModifier<Item: Identifiable, SheetConte
                         AppSplitPlayerSheetPresentationModifier(
                             context: context,
                             itemCount: splitSelectionItemCount?(current) ?? 6
+                        )
+                    )
+                } else if !usesSplitCommentsSheet, customDetents == nil, let belowHeight {
+                    let stackedBelowSpec = AppSheetSizingPolicy.stackedBelowVideoSheetSpec(
+                        kind: kind,
+                        belowVideoHeight: belowHeight,
+                        selectionItemCount: splitSelectionItemCount?(current)
+                    )
+                    rawSheet.modifier(
+                        AppStackedBelowVideoSheetPresentationModifier(
+                            spec: stackedBelowSpec,
+                            allowBackgroundInteraction: allowBackgroundInteraction,
+                            fallbackWidth: context.containerWidth > 0 ? context.containerWidth : nil
                         )
                     )
                 } else {

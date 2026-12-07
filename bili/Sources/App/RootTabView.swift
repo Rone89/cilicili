@@ -335,7 +335,9 @@ struct RootTabView: View {
         let hidesGlobalStatusBar = isDuoInnerFullscreenActive || isDuoFoldedCoverActive || hidesPlaybackStatusBar
         let usesTransparentPlaybackNavigationBar =
             [.home, .mine, .search, .live, .favorites, .messages, .watchLater, .history].contains(tab)
-            || (tab == .dynamic && (rootSettings.visibleDynamicFeedKinds.count > 1 || showsPageSwitcher))
+            || (tab == .dynamic
+                && (rootSettings.visibleDynamicFeedKinds.count > 1
+                    || rootSettings.visibleDynamicFeedLayoutModes.count > 1 || showsPageSwitcher))
         let navigationBarColorScheme =
             rootSettings.appearanceMode.preferredColorScheme ?? videoContentColorScheme ?? systemColorScheme
         NavigationStack(path: detailPath) {
@@ -592,9 +594,14 @@ struct RootTabView: View {
         withAnimation(.smooth(duration: 0.30)) { appendActiveRootRoute(route) }
     }
     func openLiveRoomFromLink(_ room: LiveRoom) {
-        showsHomeLiveFeed = true
-        selectAvailableRootTab(.home)
-        openLiveRoom(room)
+        AppOrientationLock.restorePortrait()
+        SystemMiniPlayerCoordinator.shared.prepareForOpeningLiveRoom(room)
+        if !activeRootNavigationPathIsEmpty { ActivePlaybackCoordinator.shared.stopActivePlayback() }
+        withAnimation(.smooth(duration: 0.30)) {
+            if !showsHomeLiveFeed { showsHomeLiveFeed = true }
+            selectAvailableRootTab(.home)
+            appendActiveRootRoute(room)
+        }
     }
     func openLiveRoom(_ room: LiveRoom) {
         AppOrientationLock.restorePortrait()

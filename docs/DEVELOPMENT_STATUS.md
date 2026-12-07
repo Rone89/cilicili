@@ -7923,3 +7923,28 @@
   - Build `2.0.3 (552)` 已覆盖安装并拉起到 `iPhone Duo` 模拟器（Bundle ID `cc.bili`，PID `97189`，容器 `Info.plist` 核验为 `2.0.3 / 552`）。
 - **待多形态交互实测与后续打包提示**：
   - 可直接在 `iPhone Duo` 模拟器（展开横屏与折叠外屏）对比点击底部/侧栏「发评论」、直接点评论回复以及进「查看回复」弹窗再点回复的统一 `560pt` / 外屏全宽 3 行输入舱体验；此前打包的未签名 IPA（`Build 550`）尚未包含本轮 `Build 552` 评论输入舱改动，确认交互满意后可按需重打最新未签名 IPA。
+
+
+### 本轮更新（2026-12-07：相关推荐扩至 6 条、竖屏/外屏弹窗贴底不遮挡 16:9 视频、动态样式可隐藏及直播间自动返回修复，Build 553）
+- **分支与工作树**：独立 worktree `/Users/rayc/Desktop/ccswift/build/worktrees/2.0.3`，分支 `2.0.3`（基于 `f544edeb`），主仓 `/Users/rayc/Desktop/ccswift` 保持 `main` 干净未改动；版本同步为 `MARKETING_VERSION = 2.0.3`、`CURRENT_PROJECT_VERSION = 553`（全部 6 处目标配置一致）。
+- **已实现改动**：
+  1. **视频播放页相关推荐数量调整为 6 个**（`bili/Sources/Features/VideoDetail/VideoDetailViewModel.swift`）：
+     - 将 `VideoDetailViewModel.relatedRecommendationsLimit` 从 `5` 调整为 `6`（`minimumExpandedRelatedCount` 同步跟随为 `6`），在单列与宽屏双列相关推荐网格中均补齐整双数条目。
+  2. **Duo 外屏 / Duo 内屏竖屏 / iPad 竖屏的分P、评论与评论回复弹窗贴底高度限制，不覆盖顶部 16:9 视频区域**（`bili/Sources/DesignSystem/AppNativeSheetPresentation.swift`、`bili/Sources/Features/VideoDetail/VideoDetailSwiftUIContainer.swift`、`bili/Sources/Features/VideoDetail/CommentSharedPresentation.swift`、`bili/Sources/Features/Dynamic/RichCommentComposer.swift`）：
+     - 根因：在 iOS 27 `regular` 宽度与 Duo 容器下，`AppFullWidthSheetConfigurator` 设置 `sheet.prefersPageSizing = false` 以铺满容器宽度，但原先 `.compactStacked` 下仅提供单档 `[.height(belowVideoHeight)]`，导致 `UISheetPresentationController` 按单档 `formSheet` 在窗口垂直居中浮空（`midY ≈ containerHeight / 2`），上沿直接侵入顶部 `16:9` 播放器区域；同时 iPad 竖屏 / Duo 外屏浮空卡片底边距还需计入底部安全区净空。
+     - 修复：新增 `AppStackedBelowVideoSheetSpec`、`AppSheetSizingPolicy.stackedBelowVideoSheetSpec(...)` 与 `AppStackedBelowVideoSheetPresentationModifier`，在 `.compactStacked` 非竖屏视频下方始终提供**两档均不超过 `belowVideoHeight`** 的贴底高度并绑定初始选中档位（短分P列表默认紧凑贴合内容高度、最高上拉止于 `belowVideoHeight`；长分P列表与评论/评论回复/查看对话默认直接展开至 `belowVideoHeight`），配合 `.presentationContentInteraction(.scrolls)` 防止滚动上扩遮挡视频；`AppVideoSheetContext` 同步传入 `bottomSafeAreaInset` 与 `isDuoDisplay` 校准浮空底边距并在全宽底部 Sheet 内抵消 Duo 右侧竖栏安全区；`RichCommentComposerLayoutPolicy` 同步支持 `minimumTopY` 在竖屏 16:9 视频下方与软键盘之间自动收敛最大编辑区高度。
+  3. **动态页布局样式支持隐藏不需要的样式**（`bili/Sources/Storage/LibraryStore.swift`、`bili/Sources/Storage/SettingsBackupService.swift`、`bili/Sources/Features/Dynamic/DynamicView.swift`、`bili/Sources/Features/Mine/MineSettingsViews.swift`、`bili/Sources/App/RootTabView.swift`）：
+     - `LibraryStore` 新增 `visibleDynamicFeedLayoutModes`（持久化键 `cc.bili.display.visibleDynamicFeedLayoutModes.v1`，纳入设置备份与 `DynamicRuntimeSettingsSnapshot` / `RootRuntimeSettingsSnapshot`），保证至少保留 1 种可见样式；当隐藏当前默认或正在使用的样式时自动回退至首个可见样式。
+     - 动态页右上角布局切换菜单仅展示未隐藏样式，并内置「显示/隐藏样式」子菜单支持就地隐藏；当仅保留 1 种样式（如仅保留「经典列表」）时，动态页右上角自动隐藏样式切换按钮；同时在「我的 → 首页、动态与搜索 → 动态页可选样式」（`DynamicFeedLayoutSettingsView`）中提供完整的显示/已隐藏开关与恢复默认入口。
+  4. **修复进入直播间后立即自动返回**（`bili/Sources/DesignSystem/AppNativeSheetPresentation.swift`、`bili/Sources/Features/Live/LiveRoomDetailView.swift`、`bili/Sources/Features/Live/LiveRoomShellContentView.swift`、`bili/Sources/App/RootTabView.swift`）：
+     - 根因：Build `519` 移除了 `VideoDetailView` 上的 SwiftUI 原生 `.inspector(isPresented:)`（因其会在 `NavigationStack` 推入目标内嵌套 `UISplitViewController` 列宿主并在 Duo / `regular` 宽度下触发推入即自动退栈 bounce-back），但 `LiveRoomDetailView` 与 `LiveRoomShellContentView` 挂载的 `.appAdaptiveVideoSheet` 仍默认启用 `handlesInspector = true` 注入 `base.inspector(isPresented:)`。
+     - 修复：将 `AppAdaptiveVideoSheetPresentedModifier` 与 `AppAdaptiveVideoSheetItemModifier` 内部的 `base.inspector(isPresented:)` 统一替换为无 `UISplitViewController` 的右侧抽屉 overlay（注入 `videoDetailSplitSheetDismiss`），并在 `LiveRoomDetailView` / `LiveRoomShellContentView` 显式声明 `handlesInspector: false`；同时将 `LiveRoomShellRepresentable` 的 `onSystemChromeVisibilityChange` 改为异步主队列合并回写、合并 `openLiveRoomFromLink` 路由状态更新到单一动画事务。
+  5. **新增回归单元测试**（`biliTests/RootTabBarVisibilityTests.swift`、`biliTests/DynamicFeedTabConfigurationTests.swift`、`biliTests/VideoPlaybackOrderPolicyTests.swift`）：
+     - 新增 `testStackedBelowVideoSheetsStayBelowTop16x9PlayerOnDuoOuterDuoInnerPortraitAndIPadPortrait`（覆盖 Duo 外屏 `466×678`、Duo 内屏竖屏 `669×951`、iPad 竖屏 `834×1194` 的策略与真实 `UIWindow` + `UISheetPresentationController` 实测 `minY >= playerBottomY` 且底缘贴底）。
+     - 新增 `testLiveRoomPushStaysPresentedWithoutAutoReturnAcrossDuoFoldAndUnfold`（挂载真实 `RootTabView` 在折叠外屏与展开内屏推入直播间，校验稳定保持 `viewControllers.count == 2` 且层级内 `UISplitViewController` 数量为 `0`）。
+     - 新增 `testDynamicFeedLayoutModeVisibilityHidingFallbackAndPersistence` 与相关推荐默认 `6` 条回填单测。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `2.0.3 (553)`，`iPhone Duo` / iOS `27.1` / `04780036-FD65-4893-BEC1-1401DD821C06`）：
+  - `RootTabBarVisibilityTests` **19/19**、`DynamicFeedTabConfigurationTests` **9/9**、`VideoPlaybackOrderPolicyTests` **10/10**、`AdaptiveLayoutAndPlayerIdentityTests` 高度与动态布局专项 **3/3**（共 **41/41**）全部通过（`** TEST SUCCEEDED **`，0 失败）。
+  - Build `2.0.3 (553)` 已覆盖安装并启动到 `iPhone Duo` 模拟器（Bundle ID `cc.bili`，PID `4599`，容器 `Info.plist` 核验为 `2.0.3 / 553`）。
+- **待多形态与真机交互实测确认**：
+  - 待用户在 `iPhone Duo` 模拟器（外屏、内屏竖屏及横屏）与 iPad / iPhone 真机实测：视频详情相关推荐 6 条展示、竖屏与外屏下分P/评论/评论回复弹窗紧贴底边不遮挡顶部 16:9 画面、动态页隐藏不需要的布局样式，以及从首页直播流/动态进入直播间稳定停留播放；如需侧载到真机/iPad，可按需基于最新提交重打未签名 Release IPA。

@@ -87,4 +87,49 @@ import XCTest
         XCTAssertEqual(DynamicFeedKind.normalizedVisibleKinds(["unknown"]), DynamicFeedKind.defaultOrder)
         XCTAssertEqual(DynamicFeedKind.normalizedVisibleKinds(["all", "all", "unknown"]), [.all])
     }
+
+    func testDynamicFeedLayoutModeVisibilityHidingFallbackAndPersistence() {
+        let defaults = makeUserDefaults()
+        let store = LibraryStore(userDefaults: defaults)
+        XCTAssertEqual(store.visibleDynamicFeedLayoutModes, [.list, .waterfall, .uniformGrid])
+
+        // 设为瀑布流后隐藏瀑布流：默认样式与当前样式应自动回退到首个可见样式（经典列表）
+        store.setDynamicFeedDefaultLayoutMode(.waterfall)
+        XCTAssertEqual(store.dynamicFeedDefaultLayoutMode, .waterfall)
+        XCTAssertEqual(store.dynamicFeedLayoutMode, .waterfall)
+
+        store.setDynamicFeedLayoutMode(.waterfall, isVisible: false)
+        XCTAssertEqual(store.visibleDynamicFeedLayoutModes, [.list, .uniformGrid])
+        XCTAssertEqual(store.dynamicFeedDefaultLayoutMode, .list)
+        XCTAssertEqual(store.dynamicFeedLayoutMode, .list)
+
+        // 再隐藏等高网格：仅剩经典列表，且最后一项不可再被隐藏
+        store.setDynamicFeedLayoutMode(.uniformGrid, isVisible: false)
+        XCTAssertEqual(store.visibleDynamicFeedLayoutModes, [.list])
+        store.setDynamicFeedLayoutMode(.list, isVisible: false)
+        XCTAssertEqual(store.visibleDynamicFeedLayoutModes, [.list], "至少应保留一种动态布局样式")
+
+        // 尝试切到已隐藏样式时保持在可见样式
+        store.setDynamicFeedLayoutMode(.waterfall)
+        XCTAssertEqual(store.dynamicFeedLayoutMode, .list)
+
+        // 重新从 UserDefaults 加载保持一致
+        let reloaded = LibraryStore(userDefaults: defaults)
+        XCTAssertEqual(reloaded.visibleDynamicFeedLayoutModes, [.list])
+        XCTAssertEqual(reloaded.dynamicFeedDefaultLayoutMode, .list)
+        XCTAssertEqual(reloaded.dynamicFeedLayoutMode, .list)
+
+        let runtimeSnapshot = DynamicRuntimeSettingsSnapshot(libraryStore: reloaded)
+        XCTAssertEqual(runtimeSnapshot.visibleDynamicFeedLayoutModes, [.list])
+
+        // 重新启用与恢复默认按 canonical 顺序排布
+        store.setDynamicFeedLayoutMode(.uniformGrid, isVisible: true)
+        XCTAssertEqual(store.visibleDynamicFeedLayoutModes, [.list, .uniformGrid])
+        store.resetDynamicFeedLayoutModes()
+        XCTAssertEqual(store.visibleDynamicFeedLayoutModes, DynamicFeedLayoutMode.defaultOrder)
+        XCTAssertEqual(
+            LibraryStore(userDefaults: defaults).visibleDynamicFeedLayoutModes,
+            DynamicFeedLayoutMode.defaultOrder
+        )
+    }
 }

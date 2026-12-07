@@ -82,7 +82,9 @@ nonisolated enum RichCommentComposerLayoutPolicy {
     static func resolve(
         containerSize: CGSize,
         safeAreaInsets: EdgeInsets = EdgeInsets(),
-        isDuoDisplay: Bool = false
+        isDuoDisplay: Bool = false,
+        availableAboveKeyboardHeight: CGFloat? = nil,
+        minimumTopY: CGFloat = 0
     ) -> RichCommentComposerLayoutMetrics {
         let totalWidth = max(containerSize.width, 320)
         let totalHeight = max(containerSize.height, 320)
@@ -120,11 +122,28 @@ nonisolated enum RichCommentComposerLayoutPolicy {
         let trailingMargin = safeTrailing + trailingWithinUsable
 
         let isShortHeight = totalHeight < 450
-        let restingEditorMinHeight: CGFloat = isShortHeight ? 54 : 72
-        let maxEditorHeight: CGFloat = isShortHeight ? 96 : 144
+        let baseRestingEditorMinHeight: CGFloat = isShortHeight ? 54 : 72
+        let baseMaxEditorHeight: CGFloat = isShortHeight ? 96 : 144
         let cardCornerRadius: CGFloat = usableWidth >= 500 ? 24 : 22
-        let cardInnerPadding: CGFloat = 14
-        let verticalOuterPadding: CGFloat = isShortHeight ? 6 : 10
+        var cardInnerPadding: CGFloat = 14
+        var verticalOuterPadding: CGFloat = isShortHeight ? 6 : 10
+        var restingEditorMinHeight = baseRestingEditorMinHeight
+        var maxEditorHeight = baseMaxEditorHeight
+
+        if minimumTopY > 0 {
+            let aboveKeyboard = max(availableAboveKeyboardHeight ?? totalHeight, 160)
+            let availableBelowVideo = aboveKeyboard - minimumTopY
+            if availableBelowVideo < 290 {
+                if availableBelowVideo < 190 {
+                    verticalOuterPadding = 6
+                    cardInnerPadding = 12
+                }
+                let chromeOverhead: CGFloat = availableBelowVideo < 190 ? 96 : 124
+                let cappedMaxEditor = max(42, (availableBelowVideo - chromeOverhead).rounded(.down))
+                maxEditorHeight = min(baseMaxEditorHeight, cappedMaxEditor)
+                restingEditorMinHeight = min(baseRestingEditorMinHeight, maxEditorHeight)
+            }
+        }
 
         return RichCommentComposerLayoutMetrics(
             cardWidth: cardWidth,
@@ -505,6 +524,7 @@ struct RichCommentComposerPresenter: UIViewControllerRepresentable {
     @Environment(\.appContentColorScheme) private var appContentColorScheme
     @Environment(\.commentLikeTarget) private var inheritedCommentTarget
     @Environment(\.videoDetailSplitColumnOverlay) private var splitColumnOverlay
+    @Environment(\.appVideoSheetContext) private var envVideoSheetContext
     @Binding var target: DynamicCommentComposerTarget?
     let draft: (DynamicCommentComposerTarget) -> Binding<RichCommentDraft>
     let api: BiliAPIClient
@@ -545,11 +565,18 @@ struct RichCommentComposerPresenter: UIViewControllerRepresentable {
         return controller
     }
     func updateUIViewController(_ controller: PresenterViewController, context: Context) {
+        let sheetContext = splitColumnOverlay?.videoSheetContext ?? envVideoSheetContext
+        let minimumTopY: CGFloat =
+            (sheetContext.adaptiveMode == .compactStacked
+                && !sheetContext.usesFullscreenLayout
+                && !sheetContext.isPortraitVideo
+                && sheetContext.playerBottomY > 0)
+            ? (sheetContext.playerBottomY + 8) : 0
         context.coordinator.update(
             target: target, colorScheme: appContentColorScheme ?? inheritedColorScheme, draft: draft, api: api,
             horizontalPadding: horizontalPadding, contentTarget: contentTarget ?? inheritedCommentTarget,
             extras: extras, submit: submit, submitWithMetadata: submitWithMetadata, presenter: controller,
-            targetBinding: $target, splitColumnOverlay: splitColumnOverlay)
+            targetBinding: $target, splitColumnOverlay: splitColumnOverlay, minimumTopY: minimumTopY)
     }
     static func dismantleUIViewController(_ uiViewController: PresenterViewController, coordinator: Coordinator) {
         coordinator.dismantle()
@@ -584,6 +611,7 @@ struct RichCommentComposerPresenter: UIViewControllerRepresentable {
         }
     }
     private struct ComposerAdaptiveOverlayRoot<ComposerBody: View>: View {
+        let minimumTopY: CGFloat
         let onBackdropTap: () -> Void
         let composerBody: (RichCommentComposerLayoutMetrics) -> ComposerBody
 
@@ -605,7 +633,9 @@ struct RichCommentComposerPresenter: UIViewControllerRepresentable {
                 let metrics = RichCommentComposerLayoutPolicy.resolve(
                     containerSize: CGSize(width: effectiveWidth, height: fullReferenceSize.height),
                     safeAreaInsets: proxy.safeAreaInsets,
-                    isDuoDisplay: isDuo
+                    isDuoDisplay: isDuo,
+                    availableAboveKeyboardHeight: proxy.size.height,
+                    minimumTopY: minimumTopY
                 )
                 ZStack(alignment: .bottom) {
                     Color.clear
@@ -641,7 +671,7 @@ struct RichCommentComposerPresenter: UIViewControllerRepresentable {
                 (DynamicCommentComposerTarget, String, [DynamicCommentImage]?, RichCommentSubmissionMetadata)
                     async throws -> Void
             )?, presenter: UIViewController, targetBinding: Binding<DynamicCommentComposerTarget?>,
-            splitColumnOverlay: VideoDetailSplitColumnOverlayController?
+            splitColumnOverlay: VideoDetailSplitColumnOverlayController?, minimumTopY: CGFloat = 0
         ) {
             let ownerID = ObjectIdentifier(self)
             guard let target else {
@@ -671,6 +701,7 @@ struct RichCommentComposerPresenter: UIViewControllerRepresentable {
             }
             let rootView = AnyView(
                 ComposerAdaptiveOverlayRoot(
+                    minimumTopY: minimumTopY,
                     onBackdropTap: { targetBinding.wrappedValue = nil }
                 ) { metrics in
                     ScopedRichCommentComposerView(

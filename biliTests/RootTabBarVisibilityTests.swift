@@ -1304,6 +1304,323 @@ import XCTest
             "查看回复弹窗内点回复 (\(sheetReplyEditorFrame.height)) 与主页点评论回复 (\(mainReplyEditorFrame.height)) 高度必须 100% 一致"
         )
     }
+
+    func testStackedBelowVideoSheetsStayBelowTop16x9PlayerOnDuoOuterDuoInnerPortraitAndIPadPortrait() async throws {
+        struct FormFactorCase {
+            let label: String
+            let size: CGSize
+            let safeTop: CGFloat
+            let safeBottom: CGFloat
+            let isRegular: Bool
+            let isDuo: Bool
+        }
+        let cases: [FormFactorCase] = [
+            FormFactorCase(
+                label: "Duo 外屏 (466x678)",
+                size: CGSize(width: 466, height: 678),
+                safeTop: 0,
+                safeBottom: 21,
+                isRegular: false,
+                isDuo: true
+            ),
+            FormFactorCase(
+                label: "Duo 内屏竖屏 (669x951)",
+                size: CGSize(width: 669, height: 951),
+                safeTop: 0,
+                safeBottom: 0,
+                isRegular: true,
+                isDuo: true
+            ),
+            FormFactorCase(
+                label: "iPad 竖屏 (834x1194)",
+                size: CGSize(width: 834, height: 1194),
+                safeTop: 24,
+                safeBottom: 20,
+                isRegular: true,
+                isDuo: false
+            ),
+        ]
+
+        // 1. 策略数值校验：三种形态下分P（短/长列表）与评论/评论回复均具备双档且最高不超过 belowVideoHeight
+        for item in cases {
+            let playerHeight = VideoDetailShellLayout.standardPlayerHeight(forWidth: item.size.width)
+            let playerBottomY = item.safeTop + playerHeight
+            let context = AppVideoSheetContext(
+                adaptiveMode: .compactStacked,
+                horizontalSizeClassIsRegular: item.isRegular,
+                usesDuoFoldedHorizontalBounds: false,
+                usesFullscreenLayout: false,
+                containerWidth: item.size.width,
+                containerHeight: item.size.height,
+                playerBottomY: playerBottomY,
+                playerCenterX: item.size.width / 2,
+                videoAspectRatio: 16.0 / 9.0,
+                bottomSafeAreaInset: item.safeBottom,
+                isDuoDisplay: item.isDuo
+            )
+            let belowHeight = try XCTUnwrap(context.belowVideoDetentHeight, "\(item.label) 应解析出 belowVideoDetentHeight")
+            XCTAssertLessThanOrEqual(
+                belowHeight,
+                item.size.height - playerBottomY - max(26, item.safeBottom + 12),
+                "\(item.label) belowVideoHeight 不得侵入 16:9 播放器区域"
+            )
+
+            let shortEpisodeSpec = AppSheetSizingPolicy.stackedBelowVideoSheetSpec(
+                kind: .mediumOrLarge,
+                belowVideoHeight: belowHeight,
+                selectionItemCount: 2
+            )
+            XCTAssertEqual(shortEpisodeSpec.detents.count, 2, "\(item.label) 2P 分P弹窗必须提供两档高度防止居中浮空")
+            XCTAssertLessThan(shortEpisodeSpec.initialHeight, shortEpisodeSpec.maxHeight, "\(item.label) 2P 初始应紧凑贴底")
+            XCTAssertEqual(shortEpisodeSpec.maxHeight, belowHeight)
+
+            let longEpisodeSpec = AppSheetSizingPolicy.stackedBelowVideoSheetSpec(
+                kind: .mediumOrLarge,
+                belowVideoHeight: belowHeight,
+                selectionItemCount: 16
+            )
+            XCTAssertEqual(longEpisodeSpec.detents.count, 2, "\(item.label) 16P 分P弹窗必须提供两档高度防止居中浮空")
+            XCTAssertEqual(longEpisodeSpec.initialHeight, belowHeight)
+            XCTAssertEqual(longEpisodeSpec.maxHeight, belowHeight)
+
+            let commentSpec = AppSheetSizingPolicy.stackedBelowVideoSheetSpec(
+                kind: .mediumOrLarge,
+                belowVideoHeight: belowHeight
+            )
+            XCTAssertEqual(commentSpec.detents.count, 2, "\(item.label) 评论/评论回复弹窗必须提供两档高度防止居中浮空")
+            XCTAssertEqual(commentSpec.initialHeight, belowHeight)
+            XCTAssertEqual(commentSpec.maxHeight, belowHeight)
+        }
+
+        // 评论/回复输入弹窗在 Duo 外屏软键盘升起时自动压缩最大编辑高度，避免上越 16:9 视频底边
+        let duoOuterComposer = RichCommentComposerLayoutPolicy.resolve(
+            containerSize: CGSize(width: 466, height: 678),
+            isDuoDisplay: true,
+            availableAboveKeyboardHeight: 408,
+            minimumTopY: 262 + 8
+        )
+        XCTAssertLessThanOrEqual(duoOuterComposer.maxEditorHeight, 56)
+        XCTAssertLessThanOrEqual(duoOuterComposer.restingEditorMinHeight, duoOuterComposer.maxEditorHeight)
+
+        // 2. 真实 UIWindow + UISheetPresentationController 实测坐标：顶缘 minY >= playerBottomY，底缘贴底不浮空
+        struct EpisodePayload: Identifiable {
+            let id = UUID()
+            let items: [VideoDetailCompactSelectionItem]
+        }
+        struct CommentPayload: Identifiable {
+            let id = UUID()
+        }
+        final class Driver: ObservableObject {
+            @Published var context: AppVideoSheetContext
+            @Published var episodePayload: EpisodePayload?
+            @Published var commentPayload: CommentPayload?
+            init(context: AppVideoSheetContext) { self.context = context }
+        }
+        struct Host: View {
+            @ObservedObject var driver: Driver
+            var body: some View {
+                Color.clear
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .appFullWidthVideoSheet(
+                        item: $driver.episodePayload,
+                        context: driver.context,
+                        kind: .mediumOrLarge,
+                        anchorsToSplitPlayerColumn: true,
+                        splitSelectionItemCount: { $0.items.count }
+                    ) { payload in
+                        VideoDetailCompactSelectionSheet(
+                            sectionTitle: "全部分P",
+                            items: payload.items,
+                            selectItem: { _ in }
+                        )
+                    }
+                    .appFullWidthVideoSheet(
+                        item: $driver.commentPayload,
+                        context: driver.context,
+                        kind: .mediumOrLarge,
+                        anchorsToSplitCommentsColumn: true
+                    ) { _ in
+                        NavigationStack {
+                            ScrollView {
+                                VStack(alignment: .leading, spacing: 12) {
+                                    ForEach(0..<12, id: \.self) { idx in
+                                        Text("评论回复测试内容行 #\(idx + 1)")
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                            .padding(.horizontal, 16)
+                                    }
+                                }
+                                .padding(.vertical, 12)
+                            }
+                            .appNativeSheetRootChrome(title: "评论回复") {
+                                driver.commentPayload = nil
+                            }
+                        }
+                    }
+            }
+        }
+        let makeItems: (Int) -> [VideoDetailCompactSelectionItem] = { count in
+            (1...count).map { index in
+                VideoDetailCompactSelectionItem(
+                    id: index,
+                    displayTitle: "第 \(index) 集：竖屏不挡 16:9 视频测试",
+                    numberLabel: "P\(index)",
+                    durationText: "08:20",
+                    badgeText: nil,
+                    coverURLString: nil,
+                    isSelected: index == 1,
+                    isSelectable: true,
+                    selectVideo: nil
+                )
+            }
+        }
+
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let initialContext = AppVideoSheetContext.defaultCompact
+        let driver = Driver(context: initialContext)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIHostingController(rootView: Host(driver: driver))
+        window.makeKeyAndVisible()
+        defer { tearDownWindow(window) }
+
+        for item in cases {
+            window.frame = CGRect(origin: .zero, size: item.size)
+            window.setNeedsLayout()
+            window.layoutIfNeeded()
+            try await Task.sleep(for: .milliseconds(200))
+
+            let actualSize = window.bounds.size
+            let playerBottomY = item.safeTop + VideoDetailShellLayout.standardPlayerHeight(forWidth: actualSize.width)
+            driver.context = AppVideoSheetContext(
+                adaptiveMode: .compactStacked,
+                horizontalSizeClassIsRegular: item.isRegular,
+                usesDuoFoldedHorizontalBounds: false,
+                usesFullscreenLayout: false,
+                containerWidth: actualSize.width,
+                containerHeight: actualSize.height,
+                playerBottomY: playerBottomY,
+                playerCenterX: actualSize.width / 2,
+                videoAspectRatio: 16.0 / 9.0,
+                bottomSafeAreaInset: max(item.safeBottom, window.safeAreaInsets.bottom),
+                isDuoDisplay: item.isDuo
+            )
+            try await Task.sleep(for: .milliseconds(100))
+
+            // A) 分P 弹窗 (12P)
+            driver.episodePayload = EpisodePayload(items: makeItems(12))
+            await waitUntil(timeout: 2.0) { window.rootViewController?.presentedViewController != nil }
+            let episodeVC = try XCTUnwrap(window.rootViewController?.presentedViewController)
+            try await Task.sleep(for: .milliseconds(450))
+            let episodeFrame = episodeVC.view.convert(episodeVC.view.bounds, to: window)
+            XCTAssertGreaterThanOrEqual(
+                episodeFrame.minY,
+                playerBottomY - 1,
+                "\(item.label) 分P弹窗顶缘 \(episodeFrame.minY) 不得覆盖顶部 16:9 视频区域（playerBottomY=\(playerBottomY)）"
+            )
+            XCTAssertGreaterThanOrEqual(
+                episodeFrame.maxY,
+                actualSize.height - 40,
+                "\(item.label) 分P弹窗底缘 \(episodeFrame.maxY) 必须贴合屏幕底部而非垂直居中浮空（屏幕高 \(actualSize.height)）"
+            )
+
+            driver.episodePayload = nil
+            await waitUntil(timeout: 2.0) { window.rootViewController?.presentedViewController == nil }
+
+            // B) 评论 / 评论回复弹窗
+            driver.commentPayload = CommentPayload()
+            await waitUntil(timeout: 2.0) { window.rootViewController?.presentedViewController != nil }
+            let commentVC = try XCTUnwrap(window.rootViewController?.presentedViewController)
+            try await Task.sleep(for: .milliseconds(450))
+            let commentFrame = commentVC.view.convert(commentVC.view.bounds, to: window)
+            XCTAssertGreaterThanOrEqual(
+                commentFrame.minY,
+                playerBottomY - 1,
+                "\(item.label) 评论回复弹窗顶缘 \(commentFrame.minY) 不得覆盖顶部 16:9 视频区域（playerBottomY=\(playerBottomY)）"
+            )
+            XCTAssertGreaterThanOrEqual(
+                commentFrame.maxY,
+                actualSize.height - 40,
+                "\(item.label) 评论回复弹窗底缘 \(commentFrame.maxY) 必须贴合屏幕底部而非垂直居中浮空（屏幕高 \(actualSize.height)）"
+            )
+
+            driver.commentPayload = nil
+            await waitUntil(timeout: 2.0) { window.rootViewController?.presentedViewController == nil }
+        }
+    }
+
+    func testLiveRoomPushStaysPresentedWithoutAutoReturnAcrossDuoFoldAndUnfold() async throws {
+        func findNav(in vc: UIViewController?) -> UINavigationController? {
+            guard let vc else { return nil }
+            if let nav = vc as? UINavigationController { return nav }
+            for child in vc.children { if let found = findNav(in: child) { return found } }
+            return nil
+        }
+        func countSplitViewControllers(in vc: UIViewController?) -> Int {
+            guard let vc else { return 0 }
+            let own = (vc is UISplitViewController) ? 1 : 0
+            return own + vc.children.reduce(0) { $0 + countSplitViewControllers(in: $1) }
+        }
+
+        let deps = AppDependencies()
+        let rootView = RootTabView()
+            .nativeBottomScrollEdgeBlur()
+            .environmentObject(deps)
+            .environmentObject(deps.sessionStore)
+            .environmentObject(deps.libraryStore)
+            .environmentObject(deps.homeRecommendDiagnosticsStore)
+
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let fullBounds = scene.coordinateSpace.bounds
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 466, height: 678)
+        window.rootViewController = UIHostingController(rootView: rootView)
+        window.makeKeyAndVisible()
+        defer { tearDownWindow(window) }
+
+        await waitUntil(timeout: 3.0) { self.findTabBarController(in: window.rootViewController) != nil }
+        let tbc = try XCTUnwrap(findTabBarController(in: window.rootViewController))
+        try await Task.sleep(for: .milliseconds(600))
+
+        // 1) 在折叠外屏推入直播间：不得自动退回，且层级中不得出现 UISplitViewController
+        let coverNav = try XCTUnwrap(findNav(in: tbc.selectedViewController))
+        let pushedCover = await PictureInPictureRestoreCoordinator.shared.restoreLiveRoomHandler?(
+            RootTabView.seedLiveRoom(roomID: 21452505)
+        )
+        XCTAssertEqual(pushedCover, true, "折叠外屏应成功推入直播间")
+        await waitUntil(timeout: 2.5) { coverNav.viewControllers.count == 2 && tbc.isTabBarHidden }
+        try await Task.sleep(for: .milliseconds(900))
+        XCTAssertEqual(coverNav.viewControllers.count, 2, "外屏进入直播间后必须稳定保持展示，不得自动返回")
+        XCTAssertEqual(countSplitViewControllers(in: window.rootViewController), 0, "直播间推入不得引入 UISplitViewController")
+
+        coverNav.popViewController(animated: true)
+        await waitUntil(timeout: 2.5) { coverNav.viewControllers.count == 1 && !tbc.isTabBarHidden }
+        XCTAssertEqual(coverNav.viewControllers.count, 1)
+
+        // 2) 切换到展开内屏（regular 宽度）再推入直播间：依然稳定留在直播间，不发生 inspector 分栏退栈
+        window.frame = fullBounds
+        window.setNeedsLayout()
+        window.layoutIfNeeded()
+        try await Task.sleep(for: .milliseconds(700))
+
+        let innerNav = try XCTUnwrap(findNav(in: tbc.selectedViewController))
+        let pushedInner = await PictureInPictureRestoreCoordinator.shared.restoreLiveRoomHandler?(
+            RootTabView.seedLiveRoom(roomID: 22637261)
+        )
+        XCTAssertEqual(pushedInner, true, "展开内屏应成功推入直播间")
+        await waitUntil(timeout: 2.5) { innerNav.viewControllers.count == 2 && tbc.isTabBarHidden }
+        try await Task.sleep(for: .milliseconds(1100))
+        XCTAssertEqual(
+            innerNav.viewControllers.count,
+            2,
+            "展开内屏进入直播间后必须保持展示，不得自动退回 (navCount=\(innerNav.viewControllers.count))"
+        )
+        XCTAssertEqual(countSplitViewControllers(in: window.rootViewController), 0, "展开内屏直播间不得嵌套 UISplitViewController")
+        XCTAssertTrue(tbc.isTabBarHidden)
+
+        innerNav.popViewController(animated: true)
+        await waitUntil(timeout: 2.5) { innerNav.viewControllers.count == 1 && !tbc.isTabBarHidden }
+        XCTAssertEqual(innerNav.viewControllers.count, 1)
+        XCTAssertFalse(tbc.isTabBarHidden)
+    }
     private func waitUntil(timeout: TimeInterval, condition: @escaping () -> Bool) async {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {

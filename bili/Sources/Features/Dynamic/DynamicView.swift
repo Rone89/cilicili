@@ -32,6 +32,7 @@ struct DynamicContentRoot: View {
         _selectedFeed = State(initialValue: libraryStore.visibleDynamicFeedKinds.first ?? .all)
     }
     private var visibleFeedKinds: [DynamicFeedKind] { runtimeSettings.visibleDynamicFeedKinds }
+    private var visibleLayoutModes: [DynamicFeedLayoutMode] { runtimeSettings.visibleDynamicFeedLayoutModes }
     private var usesRootNavigationToolbar: Bool { isRootTabContent }
     var body: some View {
         Group {
@@ -80,8 +81,10 @@ struct DynamicContentRoot: View {
             if !usesRootNavigationToolbar {
                 DynamicTopBar(
                     titleState: titleState, kinds: visibleFeedKinds, currentKind: selectedFeed,
-                    layoutMode: runtimeSettings.dynamicFeedLayoutMode, onSelect: { selectedFeed = $0 },
-                    onSelectLayoutMode: { libraryStore.setDynamicFeedLayoutMode($0) })
+                    layoutMode: runtimeSettings.dynamicFeedLayoutMode, visibleLayoutModes: visibleLayoutModes,
+                    onSelect: { selectedFeed = $0 },
+                    onSelectLayoutMode: { libraryStore.setDynamicFeedLayoutMode($0) },
+                    onSetLayoutModeVisible: { libraryStore.setDynamicFeedLayoutMode($0, isVisible: $1) })
             }
         }.toolbarVisibility(
             usesRootNavigationToolbar ? .visible : (isRootTabContent ? .hidden : .visible), for: .navigationBar
@@ -89,11 +92,12 @@ struct DynamicContentRoot: View {
             selectedFeed.pageTitle, state: titleState, accessibilityID: "dynamic.feed.title",
             isEnabled: usesRootNavigationToolbar
         ).toolbar {
-            if usesRootNavigationToolbar {
+            if usesRootNavigationToolbar && visibleLayoutModes.count > 1 {
                 ToolbarItem(placement: .topBarTrailing) {
                     DynamicLayoutModeMenu(
-                        layoutMode: runtimeSettings.dynamicFeedLayoutMode, usesGlassCircle: false,
-                        onSelect: { libraryStore.setDynamicFeedLayoutMode($0) })
+                        layoutMode: runtimeSettings.dynamicFeedLayoutMode, visibleModes: visibleLayoutModes,
+                        usesGlassCircle: false, onSelect: { libraryStore.setDynamicFeedLayoutMode($0) },
+                        onSetModeVisible: { libraryStore.setDynamicFeedLayoutMode($0, isVisible: $1) })
                 }
             }
             if usesRootNavigationToolbar && visibleFeedKinds.count > 1 {
@@ -158,8 +162,10 @@ struct DynamicTopBar: View {
     let kinds: [DynamicFeedKind]
     let currentKind: DynamicFeedKind
     var layoutMode: DynamicFeedLayoutMode = LibraryStore.defaultDynamicFeedLayoutMode
+    var visibleLayoutModes: [DynamicFeedLayoutMode] = DynamicFeedLayoutMode.defaultOrder
     let onSelect: (DynamicFeedKind) -> Void
     var onSelectLayoutMode: ((DynamicFeedLayoutMode) -> Void)?
+    var onSetLayoutModeVisible: ((DynamicFeedLayoutMode, Bool) -> Void)?
     var body: some View {
         HStack(spacing: 10) {
             if titleState.progress <= 0.9 {
@@ -172,8 +178,10 @@ struct DynamicTopBar: View {
                     .allowsHitTesting(false)
             }
             Spacer(minLength: 8)
-            if let onSelectLayoutMode {
-                DynamicLayoutModeMenu(layoutMode: layoutMode, usesGlassCircle: true, onSelect: onSelectLayoutMode)
+            if let onSelectLayoutMode, visibleLayoutModes.count > 1 {
+                DynamicLayoutModeMenu(
+                    layoutMode: layoutMode, visibleModes: visibleLayoutModes, usesGlassCircle: true,
+                    onSelect: onSelectLayoutMode, onSetModeVisible: onSetLayoutModeVisible)
             }
             if kinds.count > 1 {
                 DynamicFeedKindMenu(kinds: kinds, current: currentKind, usesGlassCircle: true, onSelect: onSelect)
@@ -184,13 +192,29 @@ struct DynamicTopBar: View {
 
 private struct DynamicLayoutModeMenu: View {
     let layoutMode: DynamicFeedLayoutMode
+    var visibleModes: [DynamicFeedLayoutMode] = DynamicFeedLayoutMode.defaultOrder
     let usesGlassCircle: Bool
     let onSelect: (DynamicFeedLayoutMode) -> Void
+    var onSetModeVisible: ((DynamicFeedLayoutMode, Bool) -> Void)?
     @ViewBuilder var body: some View {
         let menu = Menu {
             Picker("信息流布局", selection: Binding(get: { layoutMode }, set: onSelect)) {
-                ForEach(DynamicFeedLayoutMode.allCases) { mode in
+                ForEach(visibleModes) { mode in
                     Label(mode.title, systemImage: mode.systemImage).tag(mode)
+                }
+            }
+            if let onSetModeVisible {
+                Divider()
+                Menu("显示/隐藏样式", systemImage: "eye.slash") {
+                    ForEach(DynamicFeedLayoutMode.defaultOrder) { mode in
+                        let isVisible = visibleModes.contains(mode)
+                        Button {
+                            onSetModeVisible(mode, !isVisible)
+                        } label: {
+                            Label(mode.title, systemImage: isVisible ? "checkmark" : mode.systemImage)
+                        }
+                        .disabled(isVisible && visibleModes.count <= 1)
+                    }
                 }
             }
         } label: {

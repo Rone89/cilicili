@@ -39,6 +39,7 @@ nonisolated final class PlaybackProgressStorage: @unchecked Sendable {
 
 nonisolated enum DynamicFeedLayoutMode: String, CaseIterable, Identifiable, Sendable {
     case list, waterfall, uniformGrid
+    static let defaultOrder: [Self] = [.list, .waterfall, .uniformGrid]
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -55,6 +56,12 @@ nonisolated enum DynamicFeedLayoutMode: String, CaseIterable, Identifiable, Send
         }
     }
     var usesMultiColumnFeed: Bool { self == .waterfall || self == .uniformGrid }
+    static func normalizedVisibleModes(_ rawValues: [String]?) -> [Self] {
+        guard let rawValues, !rawValues.isEmpty else { return defaultOrder }
+        let parsed = Set(rawValues.compactMap(Self.init(rawValue:)))
+        let ordered = defaultOrder.filter { parsed.contains($0) }
+        return ordered.isEmpty ? defaultOrder : ordered
+    }
 }
 
 nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, Sendable {
@@ -169,6 +176,8 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
     @Published private(set) var force120HzScrollingEnabled = false
     @Published private(set) var visibleRootTabs: [AppTab] = AppTab.defaultVisibleTabs
     @Published private(set) var visibleDynamicFeedKinds: [DynamicFeedKind] = DynamicFeedKind.defaultOrder
+    @Published private(set) var visibleDynamicFeedLayoutModes: [DynamicFeedLayoutMode] =
+        DynamicFeedLayoutMode.defaultOrder
     @Published private(set) var dynamicFeedDefaultLayoutMode: DynamicFeedLayoutMode = defaultDynamicFeedLayoutMode
     @Published private(set) var dynamicFeedLayoutMode: DynamicFeedLayoutMode = defaultDynamicFeedLayoutMode
     @Published private(set) var homeFeedLayout: HomeFeedLayout = defaultHomeFeedLayout
@@ -284,6 +293,7 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
     private static let force120HzScrollingEnabledKey = RefreshRateManager.isEnabledKey
     private static let visibleRootTabsKey = "cc.bili.display.visibleRootTabs.v1"
     private static let visibleDynamicFeedKindsKey = "cc.bili.display.visibleDynamicFeedKinds.v1"
+    private static let visibleDynamicFeedLayoutModesKey = "cc.bili.display.visibleDynamicFeedLayoutModes.v1"
     private static let dynamicFeedDefaultLayoutModeKey = "cc.bili.dynamic.feedLayoutMode.v1"
     private static let homeFeedLayoutKey = "cc.bili.home.feedLayout.v1"
     private static let homeRecommendFeedSourcePreferenceKey = "cc.bili.home.recommendFeedSourcePreference.v1"
@@ -675,8 +685,15 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
         visibleRootTabs = Self.normalizedVisibleRootTabs(userDefaults.stringArray(forKey: Self.visibleRootTabsKey))
         visibleDynamicFeedKinds = DynamicFeedKind.normalizedVisibleKinds(
             userDefaults.stringArray(forKey: Self.visibleDynamicFeedKindsKey))
-        let defaultDynamicLayoutMode = readRaw(
+        let loadedVisibleLayoutModes = DynamicFeedLayoutMode.normalizedVisibleModes(
+            userDefaults.stringArray(forKey: Self.visibleDynamicFeedLayoutModesKey))
+        visibleDynamicFeedLayoutModes = loadedVisibleLayoutModes
+        let storedDefaultDynamicLayoutMode = readRaw(
             Self.dynamicFeedDefaultLayoutModeKey, default: Self.defaultDynamicFeedLayoutMode)
+        let defaultDynamicLayoutMode =
+            loadedVisibleLayoutModes.contains(storedDefaultDynamicLayoutMode)
+            ? storedDefaultDynamicLayoutMode
+            : (loadedVisibleLayoutModes.first ?? Self.defaultDynamicFeedLayoutMode)
         dynamicFeedDefaultLayoutMode = defaultDynamicLayoutMode
         dynamicFeedLayoutMode = defaultDynamicLayoutMode
         homeFeedLayout = readRaw(Self.homeFeedLayoutKey, default: Self.defaultHomeFeedLayout)
@@ -1352,12 +1369,51 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
         visibleDynamicFeedKinds = normalized
         userDefaults.set(normalized.map(\.rawValue), forKey: Self.visibleDynamicFeedKindsKey)
     }
+    func setDynamicFeedLayoutMode(_ mode: DynamicFeedLayoutMode, isVisible: Bool) {
+        var modes = visibleDynamicFeedLayoutModes
+        if isVisible {
+            if !modes.contains(mode) {
+                let allowed = Set(modes).union([mode])
+                modes = DynamicFeedLayoutMode.defaultOrder.filter { allowed.contains($0) }
+            }
+        } else {
+            guard modes.count > 1 else { return }
+            modes.removeAll { $0 == mode }
+        }
+        setVisibleDynamicFeedLayoutModes(modes)
+    }
+    func resetDynamicFeedLayoutModes() {
+        setVisibleDynamicFeedLayoutModes(DynamicFeedLayoutMode.defaultOrder)
+    }
+    private func setVisibleDynamicFeedLayoutModes(_ modes: [DynamicFeedLayoutMode]) {
+        let normalized = DynamicFeedLayoutMode.normalizedVisibleModes(modes.map(\.rawValue))
+        guard normalized != visibleDynamicFeedLayoutModes else { return }
+        visibleDynamicFeedLayoutModes = normalized
+        userDefaults.set(normalized.map(\.rawValue), forKey: Self.visibleDynamicFeedLayoutModesKey)
+        let fallbackMode = normalized.first ?? Self.defaultDynamicFeedLayoutMode
+        if !normalized.contains(dynamicFeedDefaultLayoutMode) {
+            dynamicFeedDefaultLayoutMode = fallbackMode
+            userDefaults.set(fallbackMode.rawValue, forKey: Self.dynamicFeedDefaultLayoutModeKey)
+        }
+        if !normalized.contains(dynamicFeedLayoutMode) {
+            dynamicFeedLayoutMode = dynamicFeedDefaultLayoutMode
+        }
+    }
     func setDynamicFeedDefaultLayoutMode(_ mode: DynamicFeedLayoutMode) {
+        if !visibleDynamicFeedLayoutModes.contains(mode) {
+            setDynamicFeedLayoutMode(mode, isVisible: true)
+        }
         dynamicFeedDefaultLayoutMode = mode
         dynamicFeedLayoutMode = mode
         userDefaults.set(mode.rawValue, forKey: Self.dynamicFeedDefaultLayoutModeKey)
     }
-    func setDynamicFeedLayoutMode(_ mode: DynamicFeedLayoutMode) { dynamicFeedLayoutMode = mode }
+    func setDynamicFeedLayoutMode(_ mode: DynamicFeedLayoutMode) {
+        let resolvedMode =
+            visibleDynamicFeedLayoutModes.contains(mode)
+            ? mode
+            : (visibleDynamicFeedLayoutModes.first ?? Self.defaultDynamicFeedLayoutMode)
+        dynamicFeedLayoutMode = resolvedMode
+    }
     func resetDynamicFeedLayoutModeToDefault() {
         if dynamicFeedLayoutMode != dynamicFeedDefaultLayoutMode { dynamicFeedLayoutMode =
             dynamicFeedDefaultLayoutMode }

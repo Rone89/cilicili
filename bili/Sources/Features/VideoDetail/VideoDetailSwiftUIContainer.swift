@@ -686,18 +686,25 @@ struct VideoRotationFrameReportFloatingWindow: View {
                 || videoAspectRatio < AppSheetSizingPolicy.portraitVideoAspectThreshold)
         let effectiveSheetUsesFullscreen = layout.usesFullscreenLayout || isCompactFullscreenStageSheet
         let containerWidth = max(layout.contentFrame.maxX, layout.playerFrame.maxX)
+        let containerHeight = effectiveSheetUsesFullscreen ? layout.playerFrame.maxY : layout.contentFrame.maxY
+        let isDuoDisplay = AdaptiveLayoutPolicy.isDuoDisplay(
+            containerSize: CGSize(width: containerWidth, height: containerHeight),
+            userInterfaceIdiom: UIDevice.current.userInterfaceIdiom
+        )
         let nextVideoSheetContext = AppVideoSheetContext(
             adaptiveMode: layout.adaptiveMode,
             horizontalSizeClassIsRegular: lastHorizontalSizeClass == .regular && containerWidth >= 560,
             usesDuoFoldedHorizontalBounds: layout.usesDuoFoldedHorizontalBounds,
             usesFullscreenLayout: effectiveSheetUsesFullscreen,
             containerWidth: containerWidth,
-            containerHeight: effectiveSheetUsesFullscreen ? layout.playerFrame.maxY : layout.contentFrame.maxY,
+            containerHeight: containerHeight,
             playerBottomY: layout.playerFrame.maxY,
             playerCenterX: layout.playerFrame.midX,
             videoAspectRatio: videoAspectRatio,
             splitCommentsWidth: layout.adaptiveMode == .twoColumnSplit ? layout.contentFrame.width : 0,
-            splitPlayerColumnWidth: layout.adaptiveMode == .twoColumnSplit ? layout.playerFrame.width : 0
+            splitPlayerColumnWidth: layout.adaptiveMode == .twoColumnSplit ? layout.playerFrame.width : 0,
+            bottomSafeAreaInset: max(rootSafeAreaInsets.bottom, 0),
+            isDuoDisplay: isDuoDisplay
         )
         let nextStackedBelowPlayerHeight = nextVideoSheetContext.belowVideoDetentHeight
         let nextInlineFrame: CGRect

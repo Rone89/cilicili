@@ -38,7 +38,7 @@ struct LiveRoomDetailView: View {
                 || AdaptiveLayoutPolicy.usesVerticalTrailingChromeRail(
                     for: UIApplication.shared.playbackDetailForegroundKeyWindow)
         } action: { nextValue in
-            usesVerticalRightRail = nextValue
+            if usesVerticalRightRail != nextValue { usesVerticalRightRail = nextValue }
         }.onChange(of: envUsesDuoVerticalBar) { _, nextValue in
             usesVerticalRightRail = nextValue
         }.onChange(of: disablesDuoVerticalBar) { _, isDisabled in
@@ -84,7 +84,8 @@ struct LiveRoomDetailView: View {
             }.appAdaptiveVideoSheet(
                 isPresented: $isShowingPortraitPlaybackSettings,
                 context: videoSheetContext,
-                kind: .mediumOrLarge
+                kind: .mediumOrLarge,
+                handlesInspector: false
             ) {
                 if let viewModel = holder.viewModel {
                     LiveRoomPortraitPlaybackSettings(viewModel: viewModel).softTopScrollEdgeContainer()
@@ -142,7 +143,13 @@ struct LiveRoomShellRepresentable: UIViewControllerRepresentable {
         let chromeVisibility = $hidesSystemChrome
         return LiveRoomShellViewController(viewModel: viewModel, dependencies: dependencies,
             usesTransparentNavigationBar: usesTransparentNavigationBar,
-            onSystemChromeVisibilityChange: { isHidden in chromeVisibility.wrappedValue = isHidden },
+            onSystemChromeVisibilityChange: { isHidden in
+                DispatchQueue.main.async {
+                    if chromeVisibility.wrappedValue != isHidden {
+                        chromeVisibility.wrappedValue = isHidden
+                    }
+                }
+            },
             onOpenAnchorProfile: { owner in
                 if let openVideoOwnerRoute {
                     openVideoOwnerRoute(owner)
