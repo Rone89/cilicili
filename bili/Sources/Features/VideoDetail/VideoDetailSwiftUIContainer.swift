@@ -1571,7 +1571,8 @@ struct VideoRotationFrameReportFloatingWindow: View {
         ).environment(
             \.navigationHistoryContext, model.navigationHistory
         ).environment(\.navigationHistoryBackAction, model.navigationHistory != nil ? onNavigateBack : nil).environment(
-            \.videoDetailActionButtonStyle, dependencies.libraryStore.videoDetailActionButtonStyle)
+            \.videoDetailActionButtonStyle, dependencies.libraryStore.videoDetailActionButtonStyle
+        ).environment(\.showsVideoDetailActionCounts, runtimeSettings.showsActionCounts)
     }
 }
 

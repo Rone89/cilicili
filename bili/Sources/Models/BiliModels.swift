@@ -193,6 +193,21 @@ nonisolated struct VideoItem: Identifiable, Decodable, Hashable, Sendable {
         if (pgcEpisodeID ?? 0) > 0 || (pgcSeasonID ?? 0) > 0 { return true }
         return bvid.hasPrefix("ep") && Int(bvid.dropFirst(2)) != nil
     }
+    nonisolated func updatingInteractionCounts(likeDelta: Int = 0, coinDelta: Int = 0, favoriteDelta: Int = 0) -> VideoItem {
+        guard likeDelta != 0 || coinDelta != 0 || favoriteDelta != 0, let stat else { return self }
+        let updatedStat = stat.updatingInteractionCounts(
+            likeDelta: likeDelta, coinDelta: coinDelta, favoriteDelta: favoriteDelta)
+        guard updatedStat != stat else { return self }
+        return updatingStat(updatedStat)
+    }
+    nonisolated func updatingStat(_ updatedStat: VideoStat?) -> VideoItem {
+        VideoItem(
+            bvid: bvid, aid: aid, title: title, pic: pic, desc: desc, duration: duration, pubdate: pubdate,
+            owner: owner, stat: updatedStat, cid: cid, pages: pages, dimension: dimension,
+            historyResumeTime: historyResumeTime, historyCID: historyCID, recommendReason: recommendReason,
+            recommendationFeedback: recommendationFeedback, pgcSeasonID: pgcSeasonID, pgcEpisodeID: pgcEpisodeID,
+            ugcSeason: ugcSeason, isChargingExclusive: isChargingExclusive)
+    }
 }
 
 nonisolated struct VideoOwner: Hashable, Sendable {
@@ -246,6 +261,15 @@ nonisolated struct VideoStat: Decodable, Hashable, Sendable {
         if count.hasSuffix("万"), let value = Double(count.dropLast()) { return Int(exactly: (value * 10_000).rounded()) }
         if count.hasSuffix("亿"), let value = Double(count.dropLast()) { return Int(exactly: (value * 100_000_000).rounded()) }
         return Int(count)
+    }
+    func updatingInteractionCounts(likeDelta: Int = 0, coinDelta: Int = 0, favoriteDelta: Int = 0) -> VideoStat {
+        VideoStat(
+            view: view,
+            danmaku: danmaku,
+            reply: reply,
+            like: like.map { max(0, $0 + likeDelta) },
+            coin: coin.map { max(0, $0 + coinDelta) },
+            favorite: favorite.map { max(0, $0 + favoriteDelta) })
     }
 }
 

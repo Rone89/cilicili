@@ -43,6 +43,8 @@ nonisolated enum VideoDetailPlaybackHistorySelectionPolicy {
 nonisolated struct VideoDetailInteractionMutationConfirmation: Equatable, Sendable {
     let kind: VideoDetailInteractionMutationKind
     let state: VideoInteractionState
+    var previousStat: VideoStat? = nil
+    var optimisticStat: VideoStat? = nil
     func reconciling(_ refreshedState: VideoInteractionState) -> VideoInteractionState {
         var reconciled = refreshedState
         switch kind {
@@ -52,6 +54,30 @@ nonisolated struct VideoDetailInteractionMutationConfirmation: Equatable, Sendab
         case .follow: reconciled.isFollowing = state.isFollowing
         }
         return reconciled
+    }
+    func reconcilingStat(_ refreshedStat: VideoStat?) -> VideoStat? {
+        guard let refreshedStat, let previousStat, let optimisticStat else { return refreshedStat }
+        let resolvedLike: Int? = {
+            guard let refreshed = refreshedStat.like, let prev = previousStat.like, let opt = optimisticStat.like,
+                opt != prev, refreshed == prev
+            else { return refreshedStat.like }
+            return opt
+        }()
+        let resolvedCoin: Int? = {
+            guard let refreshed = refreshedStat.coin, let prev = previousStat.coin, let opt = optimisticStat.coin,
+                opt != prev, refreshed == prev
+            else { return refreshedStat.coin }
+            return opt
+        }()
+        let resolvedFavorite: Int? = {
+            guard let refreshed = refreshedStat.favorite, let prev = previousStat.favorite,
+                let opt = optimisticStat.favorite, opt != prev, refreshed == prev
+            else { return refreshedStat.favorite }
+            return opt
+        }()
+        return VideoStat(
+            view: refreshedStat.view, danmaku: refreshedStat.danmaku, reply: refreshedStat.reply,
+            like: resolvedLike, coin: resolvedCoin, favorite: resolvedFavorite)
     }
 }
 

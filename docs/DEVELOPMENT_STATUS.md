@@ -7972,3 +7972,24 @@
   - Build `2.0.3 (555)` 已覆盖安装并启动到折叠态 `iPhone Duo` 模拟器（Bundle ID `cc.bili`，PID `11665`，容器 `Info.plist` 核验为 `2.0.3 / 555`）。
 - **待多形态交互实测确认**：
   - 可直接在当前折叠态 `iPhone Duo` 外屏进入任意 `16:9` 视频，实测点击评论回复、推入「查看对话」及上拉拖拽抓手：弹窗最高严格停在顶部 `16:9` 视频底边（`y ≈ 262pt`），且不再出现右侧 `76pt` 竖栏挤压正文宽度。
+
+
+### 本轮更新（2026-12-07：新增默认关闭的「显示操作按钮数量」开关与方案 A 横向自适应胶囊样式，Build 557）
+- **分支与工作树**：独立 worktree `/Users/rayc/Desktop/ccswift/build/worktrees/2.0.3`，分支 `2.0.3`（基于 `246d858b`），主仓 `/Users/rayc/Desktop/ccswift` 保持 `main` 干净未改动；版本同步为 `MARKETING_VERSION = 2.0.3`、`CURRENT_PROJECT_VERSION = 557`（全部 6 处目标配置一致）。
+- **已实现改动**：
+  1. **新增默认关闭的可持久化设置项「显示操作按钮数量」**（`bili/Sources/Storage/LibraryStore.swift`、`bili/Sources/Storage/SettingsBackupService.swift`、`bili/Sources/Features/Mine/MineSettingsViews.swift`、`bili/Sources/App/RootTabView.swift`、`bili/Sources/Features/VideoDetail/VideoDetailView.swift`、`bili/Sources/Features/VideoDetail/VideoDetailSwiftUIContainer.swift`、`bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellContentView.swift`）：
+     - `LibraryStore` 新增 `showsVideoDetailActionCounts`（默认值 `false`，持久化键 `cc.bili.videoDetail.showsActionCounts.v1`，自动纳入 `SettingsBackupService` JSON 导出与恢复重载），同步接入 `RootRuntimeSettingsSnapshot`、`VideoDetailRuntimeSettingsSnapshot` 与环境键 `@Entry var showsVideoDetailActionCounts`。
+     - 在「我的 → 界面与外观 → 视频详情页」的「操作按钮样式」正下方新增 `MineSettingsToggle("显示操作按钮数量")`（`settings.display.showsVideoDetailActionCounts`）。
+  2. **遵循 Apple HIG 的方案 A 横向自适应胶囊药丸与零值正圆收敛**（`bili/Sources/Features/VideoDetail/VideoDetailInfoAndActionStrip.swift`）：
+     - 默认关闭时完整保留既有 5 列 `44pt` 正圆按钮布局，同时补齐已赞（`hand.thumbsup.fill`）与已收藏（`star.fill`）的实心符号变体及 `.symbolEffect(.bounce)` 状态双重编码。
+     - 开启后维持 **`44pt` 零纵向增高**行高：首尾 UP 主头像与「更多」按钮保持正圆视觉锚定，中间点赞、投币、收藏采用 `36pt` 视觉高度（`≥ 40×44pt` 触控热区）圆角胶囊展示 `15pt Semibold` 图标 + `13pt Semibold` `.monospacedDigit()` 等宽数字与 `.contentTransition(.numericText())` 翻滚过渡；当某项数量为 `0` 或加载中（`nil`）时自动收敛为 `36×36pt` 纯图标正圆按钮（不展示 `0` 或 `-`）。
+     - 完整适配「液态玻璃」（`GlassEffectContainer` + 未激活单色玻璃 / 已激活 `20%` 柔粉染色玻璃与细高光描边）与「普通」（`tertiarySystemFill` / `15%` 柔粉染色底座）双材质，以及窄屏（`< 460pt` 等距弹性分布，Duo 外屏 `358pt` 可完整容纳 3 个百万级 `128.6万`）与宽屏（`>= 460pt` Duo/iPad 横屏左栏左对齐紧凑排布 + 右侧 `⋯` 锚定）自适应布局。
+  3. **点赞 / 投币 / 收藏乐观计数与 CDN 延迟防回跳**（`bili/Sources/Models/BiliModels.swift`、`bili/Sources/Features/VideoDetail/VideoDetailViewModel.swift`、`bili/Sources/Features/VideoDetail/VideoDetailInteractionActions.swift`）：
+     - `VideoItem` / `VideoStat` 新增 `updatingInteractionCounts(likeDelta:coinDelta:favoriteDelta:)`，`performInteractionMutation` 在请求成功后即时更新计数，`VideoDetailInteractionMutationConfirmation.reconcilingStat` 在 `refreshDetailMetadata` 返回未刷新的旧 CDN 计数时保留乐观值防止数字回跳。
+  4. **新增单元测试与断言对齐**（`biliTests/DynamicInteractionAndDetailTests.swift`）：
+     - 新增 `testShowsVideoDetailActionCountsDefaultsOffPersistsAndExportsInBackup`、`testVideoDetailActionCountFormatterZeroCollapseAndOptimisticReconciliation` 与 `testVideoDetailActionStripFitsCompactAndWideWidthsWithoutOverflowWhenCountsToggled`（实测 `358pt` 与 `596pt`、开关启停与双材质共 8 种组合下均保持 `44pt` 行高且零横向溢出），并同步对齐 `testDynamicCommentComposerTargetSeparatesTopLevelAndReplyDrafts` 的 Build `552` 标题/占位符预期。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `2.0.3 (557)`，`iPhone Duo` / iOS `27.1` / `04780036-FD65-4893-BEC1-1401DD821C06`）：
+  - `DynamicInteractionAndDetailTests` **18/18**、`VideoDetailOwnerMenuTests` **5/5**（共 **23/23**）全部通过（`** TEST SUCCEEDED **`，0 失败）。
+  - Build `2.0.3 (557)` 已覆盖安装并启动到 `iPhone Duo` 模拟器（Bundle ID `cc.bili`，PID `15392`，容器 `Info.plist` 核验为 `2.0.3 / 557`）。
+- **待多形态交互实测确认**：
+  - 可在 `iPhone Duo` 模拟器进入「我的 → 界面与外观 → 视频详情页 → 显示操作按钮数量」开启开关，在折叠外屏与展开横屏播放页对比普通/液态玻璃样式下的胶囊计数、零值纯图标收敛与点击点赞/投币即时 `+1` 效果。

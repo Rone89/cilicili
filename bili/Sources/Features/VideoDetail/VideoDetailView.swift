@@ -53,6 +53,7 @@ extension EnvironmentValues {
     @Entry var videoDetailUsesTransparentNavigationBar = false
     @Entry var videoDetailStandardHorizontalInset: CGFloat = 20
     @Entry var videoDetailActionButtonStyle: VideoDetailActionButtonStyle = .plain
+    @Entry var showsVideoDetailActionCounts: Bool = LibraryStore.defaultShowsVideoDetailActionCounts
 }
 
 enum VideoDetailContentPageMetrics { static let commentsTopPadding: CGFloat = 4 }
@@ -1140,6 +1141,7 @@ struct VideoDetailView: View {
                 ).environment(
                     \.videoDetailStandardHorizontalInset, dependencies.libraryStore.standardPageHorizontalInset
                 ).environment(\.videoDetailActionButtonStyle, dependencies.libraryStore.videoDetailActionButtonStyle)
+                    .environment(\.showsVideoDetailActionCounts, runtimeSettings.showsActionCounts)
                     .ignoresSafeArea(.container, edges: .trailing)
                     .playbackUnderTransparentNavigationBar(usesTransparentNavigationBar).task { configureInitial() }
             }.environment(\.videoDetailHasOuterBottomBar, true).modifier(

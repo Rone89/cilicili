@@ -157,6 +157,7 @@ struct RootRuntimeSettingsSnapshot: Equatable {
     var appTintColorHex: String = LibraryStore.defaultAppTintColorHex
     var appIconPreference: AppIconPreference = .system
     var videoDetailActionButtonStyle: VideoDetailActionButtonStyle = .plain
+    var showsVideoDetailActionCounts: Bool = LibraryStore.defaultShowsVideoDetailActionCounts
     var showsVideoCoverDurationBadges: Bool = VideoCoverDurationBadgeSettings.defaultIsEnabled
     var showsVideoCoverStats = false
     var visibleDynamicFeedKinds: [DynamicFeedKind] = DynamicFeedKind.defaultOrder
@@ -174,6 +175,7 @@ extension RootRuntimeSettingsSnapshot {
             visibleRootTabs: libraryStore.visibleRootTabs, appTintColorHex: libraryStore.appTintColorHex,
             appIconPreference: libraryStore.appIconPreference,
             videoDetailActionButtonStyle: libraryStore.videoDetailActionButtonStyle,
+            showsVideoDetailActionCounts: libraryStore.showsVideoDetailActionCounts,
             showsVideoCoverDurationBadges: libraryStore.showsVideoCoverDurationBadges,
             showsVideoCoverStats: libraryStore.showsVideoCoverStats,
             visibleDynamicFeedKinds: libraryStore.visibleDynamicFeedKinds,
@@ -252,6 +254,7 @@ struct VideoDetailRuntimeSettingsSnapshot: Equatable {
     var defersVideoDetailSecondaryContent = true
     var defaultExpandDescriptionEnabled = LibraryStore.defaultVideoDetailDefaultExpandDescriptionEnabled
     var swipeTabSwitchEnabled = LibraryStore.defaultVideoDetailSwipeTabSwitchEnabled
+    var showsActionCounts = LibraryStore.defaultShowsVideoDetailActionCounts
     var usesCustomPlaybackControlsOverlay = true
     var commentBodyCollapseLineLimit = LibraryStore.defaultCommentBodyCollapseLineLimit
     var commentInlineReplyExpandThreshold = CommentInlineReplyExpandPolicy.defaultThreshold
@@ -274,6 +277,7 @@ struct VideoDetailRuntimeSettingsSnapshot: Equatable {
                 minimizesTabBarOnScroll: store.minimizesTabBarOnScroll, defersVideoDetailSecondaryContent: true,
                 defaultExpandDescriptionEnabled: store.videoDetailDefaultExpandDescriptionEnabled,
                 swipeTabSwitchEnabled: store.videoDetailSwipeTabSwitchEnabled,
+                showsActionCounts: store.showsVideoDetailActionCounts,
                 usesCustomPlaybackControlsOverlay: store.usesCustomPlaybackControlsOverlay,
                 commentBodyCollapseLineLimit: store.commentBodyCollapseLineLimit,
                 commentInlineReplyExpandThreshold: store.commentInlineReplyExpandThreshold)

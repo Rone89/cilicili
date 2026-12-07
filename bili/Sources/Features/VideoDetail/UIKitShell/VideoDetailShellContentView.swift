@@ -1102,6 +1102,7 @@ struct VideoDetailSplitDetailPane: View {
     @Environment(\.appContentColorScheme) private var appContentColorScheme
     @Environment(\.appThemeTintColor) private var appThemeTintColor
     @Environment(\.videoDetailActionButtonStyle) private var actionButtonStyle
+    @Environment(\.showsVideoDetailActionCounts) private var showsActionCounts
     @Environment(\.markRelatedVideoNavigation) private var markRelatedVideoNavigation
     @Environment(\.openAppURLAction) private var openAppURL
     let dependencies: AppDependencies
@@ -1142,6 +1143,7 @@ struct VideoDetailSplitDetailPane: View {
             .environment(\.appContentColorScheme, appContentColorScheme)
             .environment(\.appThemeTintColor, appThemeTintColor)
             .environment(\.videoDetailActionButtonStyle, actionButtonStyle)
+            .environment(\.showsVideoDetailActionCounts, showsActionCounts)
             .environment(\.markRelatedVideoNavigation, markRelatedVideoNavigation)
             .environment(\.openAppURLAction, openAppURL)
             .environment(\.videoDetailStandardHorizontalInset, standardHorizontalInset)

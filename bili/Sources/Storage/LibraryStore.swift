@@ -162,7 +162,9 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
     @Published private(set) var accountFavoriteChangeRevision = 0
     @Published private(set) var accountWatchLaterChangeRevision = 0
     @Published private(set) var dynamicCommentHitAreaVisualizationExperimentEnabled = false
+    static let defaultShowsVideoDetailActionCounts = false
     @Published private(set) var videoDetailActionButtonStyle: VideoDetailActionButtonStyle = .plain
+    @Published private(set) var showsVideoDetailActionCounts: Bool = defaultShowsVideoDetailActionCounts
     @Published private(set) var minimizesTabBarOnScroll = true
     @Published private(set) var duoOuterBarAxis: DuoBarAxisPreference = .horizontal
     @Published private(set) var duoInnerBarAxis: DuoBarAxisPreference = .horizontal
@@ -281,6 +283,7 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
     private static let blockedHomeRecommendationUPNamesKey = "cc.bili.home.blockedUPNames.v1"
     private static let blockedHomeRecommendationUPMIDsKey = "cc.bili.home.blockedUPMIDs.v1"
     private static let videoDetailActionButtonStyleKey = "cc.bili.videoDetail.actionButtonStyle.v1"
+    private static let showsVideoDetailActionCountsKey = "cc.bili.videoDetail.showsActionCounts.v1"
     private static let minimizesTabBarOnScrollKey = "cc.bili.display.minimizesTabBarOnScroll.v1"
     static let duoOuterBarAxisKey = "cc.bili.display.duoOuterBarAxis.v1"
     static let duoInnerBarAxisKey = "cc.bili.display.duoInnerBarAxis.v1"
@@ -660,6 +663,8 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
             userDefaults.dictionary(forKey: Self.blockedHomeRecommendationUPNamesKey) as? [String: String] ?? [:]
         blockedHomeRecommendationUPMIDs = readMIDSet(Self.blockedHomeRecommendationUPMIDsKey)
         videoDetailActionButtonStyle = readRaw(Self.videoDetailActionButtonStyleKey, default: .plain)
+        showsVideoDetailActionCounts = readBool(
+            Self.showsVideoDetailActionCountsKey, default: Self.defaultShowsVideoDetailActionCounts)
         minimizesTabBarOnScroll = readBool(Self.minimizesTabBarOnScrollKey, default: true)
         duoOuterBarAxis = readRaw(Self.duoOuterBarAxisKey, default: .horizontal)
         duoInnerBarAxis = readRaw(Self.duoInnerBarAxisKey, default: .horizontal)
@@ -1262,6 +1267,9 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
     }
     func setVideoDetailActionButtonStyle(_ style: VideoDetailActionButtonStyle) {
         storeRaw(\.videoDetailActionButtonStyle, style, key: Self.videoDetailActionButtonStyleKey)
+    }
+    func setShowsVideoDetailActionCounts(_ isEnabled: Bool) {
+        store(\.showsVideoDetailActionCounts, isEnabled, key: Self.showsVideoDetailActionCountsKey)
     }
     private static func boolValue(forKey key: String, in userDefaults: UserDefaults) -> Bool? {
         if let value = userDefaults.object(forKey: key) as? Bool { return value }

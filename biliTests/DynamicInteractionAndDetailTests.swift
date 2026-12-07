@@ -1,4 +1,6 @@
 import Foundation
+import SwiftUI
+import UIKit
 import XCTest
 
 @testable import bili
@@ -80,6 +82,124 @@ import XCTest
         initialStore.setVideoDetailActionButtonStyle(.plain)
         XCTAssertEqual(LibraryStore(userDefaults: defaults).videoDetailActionButtonStyle, .plain)
     }
+    func testShowsVideoDetailActionCountsDefaultsOffPersistsAndExportsInBackup() throws {
+        let suiteName = "cc.bili.tests.video-detail-shows-action-counts.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let initialStore = LibraryStore(userDefaults: defaults)
+        XCTAssertFalse(initialStore.showsVideoDetailActionCounts, "显示操作按钮数量开关必须默认关闭")
+        XCTAssertFalse(RootRuntimeSettingsSnapshot(libraryStore: initialStore).showsVideoDetailActionCounts)
+
+        initialStore.setShowsVideoDetailActionCounts(true)
+        XCTAssertTrue(initialStore.showsVideoDetailActionCounts)
+        XCTAssertTrue(LibraryStore(userDefaults: defaults).showsVideoDetailActionCounts)
+
+        let archive = SettingsBackupService.exportArchive(from: defaults)
+        XCTAssertEqual(archive.entries["cc.bili.videoDetail.showsActionCounts.v1"], .bool(true))
+
+        let restoreSuite = "cc.bili.tests.video-detail-shows-action-counts-restore.\(UUID().uuidString)"
+        let restoreDefaults = UserDefaults(suiteName: restoreSuite)!
+        defer { restoreDefaults.removePersistentDomain(forName: restoreSuite) }
+        let restoredStore = LibraryStore(userDefaults: restoreDefaults)
+        XCTAssertFalse(restoredStore.showsVideoDetailActionCounts)
+        try SettingsBackupService.importArchive(archive, into: restoreDefaults)
+        restoredStore.reloadPreferencesFromUserDefaults()
+        XCTAssertTrue(restoredStore.showsVideoDetailActionCounts)
+
+        initialStore.setShowsVideoDetailActionCounts(false)
+        XCTAssertFalse(LibraryStore(userDefaults: defaults).showsVideoDetailActionCounts)
+    }
+    func testVideoDetailActionCountFormatterZeroCollapseAndOptimisticReconciliation() {
+        XCTAssertNil(VideoDetailActionCountFormatter.badgeText(for: nil), "加载中 nil 应自动收敛为纯图标")
+        XCTAssertNil(VideoDetailActionCountFormatter.badgeText(for: 0), "零值应自动收敛为纯图标，不显示 0")
+        XCTAssertNil(VideoDetailActionCountFormatter.badgeText(for: -3))
+        XCTAssertEqual(VideoDetailActionCountFormatter.badgeText(for: 12), "12")
+        XCTAssertEqual(VideoDetailActionCountFormatter.badgeText(for: 4206), "4206")
+        XCTAssertEqual(VideoDetailActionCountFormatter.badgeText(for: 18_420), "1.8万")
+        XCTAssertEqual(VideoDetailActionCountFormatter.badgeText(for: 1_286_000), "128.6万")
+        XCTAssertFalse(VideoDetailActionCountFormatter.usesWideLeadingGroup(contentWidth: 358))
+        XCTAssertFalse(VideoDetailActionCountFormatter.usesWideLeadingGroup(contentWidth: 370))
+        XCTAssertTrue(VideoDetailActionCountFormatter.usesWideLeadingGroup(contentWidth: 596))
+
+        let baseStat = VideoStat(view: 1000, danmaku: 5, reply: 8, like: 12, coin: 0, favorite: 3)
+        let seed = VideoItem(
+            bvid: "BV1TestCount", aid: 1001, title: "计数测试", pic: nil, desc: nil, duration: 60, pubdate: nil,
+            owner: VideoOwner(mid: 9, name: "UP", face: nil), stat: baseStat, cid: 1, pages: nil, dimension: nil)
+        let optimistic = seed.updatingInteractionCounts(likeDelta: 1, coinDelta: 2, favoriteDelta: -1)
+        XCTAssertEqual(optimistic.stat?.like, 13)
+        XCTAssertEqual(optimistic.stat?.coin, 2)
+        XCTAssertEqual(optimistic.stat?.favorite, 2)
+
+        let confirmation = VideoDetailInteractionMutationConfirmation(
+            kind: .like,
+            state: VideoInteractionState(isLiked: true, coinCount: 2, isFavorited: false, isFollowing: false),
+            previousStat: baseStat,
+            optimisticStat: optimistic.stat
+        )
+        // CDN 尚未刷新仍返回旧值 12 时，应保留乐观更新后的 13 防止数字回跳
+        let staleReconciled = confirmation.reconcilingStat(baseStat)
+        XCTAssertEqual(staleReconciled?.like, 13)
+        XCTAssertEqual(staleReconciled?.coin, 2)
+        XCTAssertEqual(staleReconciled?.favorite, 2)
+
+        // CDN 已返回更新后的真实计数 20 时，应采用最新服务端数值
+        let freshServerStat = VideoStat(view: 1020, danmaku: 5, reply: 8, like: 20, coin: 5, favorite: 4)
+        let freshReconciled = confirmation.reconcilingStat(freshServerStat)
+        XCTAssertEqual(freshReconciled?.like, 20)
+        XCTAssertEqual(freshReconciled?.coin, 5)
+        XCTAssertEqual(freshReconciled?.favorite, 4)
+    }
+    func testVideoDetailActionStripFitsCompactAndWideWidthsWithoutOverflowWhenCountsToggled() async throws {
+        let deps = AppDependencies()
+        let owner = VideoOwner(mid: 42, name: "测试 UP", face: nil)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+
+        for width in [CGFloat(358), CGFloat(596)] {
+            for showsCounts in [false, true] {
+                for style in [VideoDetailActionButtonStyle.liquidGlass, .plain] {
+                    let model = VideoDetailActionStripModel(
+                        owner: owner, aid: 101, canFavorite: true,
+                        shareURL: URL(string: "https://www.bilibili.com/video/BV1test"),
+                        shareSubject: "测试", shareMessage: "测试", contentWidth: width,
+                        isFollowing: false, isLiked: true, isCoined: false, isFavorited: true,
+                        coinCount: 0, isMutatingLike: false, isMutatingCoin: false,
+                        isMutatingFavorite: false, isMutatingFollow: false,
+                        likeCount: 1_286_000, totalCoinCount: 0, favoriteCount: 891_000
+                    )
+                    let root = VideoDetailActionStrip(
+                        model: model, onFollow: {}, onLike: {}, onCoin: {}, onFavorite: {}
+                    )
+                    .environment(\.showsVideoDetailActionCounts, showsCounts)
+                    .environment(\.videoDetailActionButtonStyle, style)
+                    .environmentObject(deps)
+                    .environmentObject(deps.libraryStore)
+                    .environmentObject(deps.sessionStore)
+
+                    let host = UIHostingController(rootView: root)
+                    host.safeAreaRegions = []
+                    let window = UIWindow(windowScene: scene)
+                    window.frame = CGRect(x: 0, y: 0, width: width + 32, height: 120)
+                    window.rootViewController = host
+                    window.makeKeyAndVisible()
+                    try await Task.sleep(for: .milliseconds(80))
+                    host.view.layoutIfNeeded()
+
+                    let fitted = host.sizeThatFits(in: CGSize(width: width, height: 120))
+                    XCTAssertEqual(
+                        fitted.height, 44, accuracy: 1.0,
+                        "操作栏高度在 showsCounts=\(showsCounts), style=\(style), width=\(width) 下必须保持 44pt 零纵向增高"
+                    )
+                    XCTAssertLessThanOrEqual(
+                        fitted.width, width + 1.0,
+                        "操作栏总宽 \(fitted.width) 不得超出容器宽度 \(width)"
+                    )
+                    window.isHidden = true
+                    window.rootViewController = nil
+                }
+            }
+        }
+    }
     func testVideoDetailInlineActionsUseExpandedTouchTarget() {
         let layout = VideoDetailActionStripLayout(contentWidth: 390)
         XCTAssertEqual(layout.rowHeight, 44)
@@ -131,8 +251,9 @@ import XCTest
         XCTAssertEqual(rootReply.id, "reply:101:101")
         XCTAssertEqual(nestedReply.id, "reply:101:202")
         XCTAssertNotEqual(rootReply, nestedReply)
-        XCTAssertEqual(nestedReply.title, "回复评论")
-        XCTAssertEqual(nestedReply.prompt, "回复 @楼中楼作者")
+        XCTAssertEqual(topLevel.title, "发表评论")
+        XCTAssertEqual(nestedReply.title, "回复 @楼中楼作者")
+        XCTAssertEqual(nestedReply.prompt, "回复 @楼中楼作者…")
     }
     func testOptimisticStateUpdatesLikeCountAndReturnsToOriginalState() {
         let original = DynamicLikeDisplayState(isLiked: false, likeCount: 7)

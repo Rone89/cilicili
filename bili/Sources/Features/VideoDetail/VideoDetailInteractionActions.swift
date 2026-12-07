@@ -118,6 +118,8 @@ extension VideoDetailViewModel {
         _ kind: VideoDetailInteractionMutationKind, isCurrent: () -> Bool = { true }, operation: () async throws -> Void
     ) async -> Bool {
         guard !isPlaybackInvalidatedForNavigation, !isMutatingInteraction else { return false }
+        let previousState = interactionState
+        let previousStat = detail.stat
         setInteractionMutationActive(true, for: kind)
         interactionMutationRevision += 1
         interactionMessage = nil
@@ -125,8 +127,19 @@ extension VideoDetailViewModel {
         do {
             try await operation()
             guard !isPlaybackInvalidatedForNavigation, isCurrent() else { return false }
+            let likeDelta =
+                (interactionState.isLiked == previousState.isLiked) ? 0 : (interactionState.isLiked ? 1 : -1)
+            let coinDelta = max(0, interactionState.coinCount - previousState.coinCount)
+            let favoriteDelta =
+                (interactionState.isFavorited == previousState.isFavorited) ? 0 : (interactionState.isFavorited ? 1 : -1)
+            if likeDelta != 0 || coinDelta != 0 || favoriteDelta != 0 {
+                detail = detail.updatingInteractionCounts(
+                    likeDelta: likeDelta, coinDelta: coinDelta, favoriteDelta: favoriteDelta)
+            }
+            let optimisticStat = detail.stat
             await refreshDetailMetadata(
-                preserving: VideoDetailInteractionMutationConfirmation(kind: kind, state: interactionState))
+                preserving: VideoDetailInteractionMutationConfirmation(
+                    kind: kind, state: interactionState, previousStat: previousStat, optimisticStat: optimisticStat))
             return true
         } catch {
             guard !isPlaybackInvalidatedForNavigation, isCurrent() else { return false }
@@ -182,7 +195,11 @@ extension VideoDetailViewModel {
                 throw BiliAPIError.missingPayload
             }
             guard isCurrentVideoContext(aid: aid, bvid: bvid) else { return }
-            detail = updated
+            if let confirmation {
+                detail = updated.updatingStat(confirmation.reconcilingStat(updated.stat))
+            } else {
+                detail = updated
+            }
             syncCommentsRenderStore()
             if selectedCID == nil { selectedCID = updated.pages?.first?.cid ?? updated.cid }
         } catch {}

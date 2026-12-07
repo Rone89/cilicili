@@ -389,6 +389,11 @@ struct MineDetailAndCommentSettingsSection: View {
                 set: { libraryStore.setVideoDetailActionButtonStyle($0) }
             ) { ForEach(VideoDetailActionButtonStyle.allCases) { style in Text(style.title).tag(style) } }
             MineSettingsToggle(
+                "显示操作按钮数量", info: "开启后，视频播放页的点赞、投币与收藏按钮以胶囊样式展示互动数量；数量为 0 时自动收敛为纯图标按钮。",
+                get: { libraryStore.showsVideoDetailActionCounts },
+                set: { libraryStore.setShowsVideoDetailActionCounts($0) }
+            ).accessibilityIdentifier("settings.display.showsVideoDetailActionCounts")
+            MineSettingsToggle(
                 "默认展开视频页简介", info: "开启后，视频详情页始终展示完整标题与简介，不提供折叠功能。",
                 get: { libraryStore.videoDetailDefaultExpandDescriptionEnabled },
                 set: { libraryStore.setVideoDetailDefaultExpandDescriptionEnabled($0) }

@@ -139,6 +139,8 @@ struct RootTabView: View {
             .environment(\.commentBodyCollapseLineLimit, rootSettings.commentBodyCollapseLineLimit).environment(
                 \.commentInlineReplyExpandThreshold, rootSettings.commentInlineReplyExpandThreshold
             ).environment(\.videoDetailActionButtonStyle, rootSettings.videoDetailActionButtonStyle).environment(
+                \.showsVideoDetailActionCounts, rootSettings.showsVideoDetailActionCounts
+            ).environment(
                 \.showsVideoCoverDurationBadges, rootSettings.showsVideoCoverDurationBadges
             ).environment(\.showsVideoCoverStats, rootSettings.showsVideoCoverStats).environment(
                 \.visibleRootTabs, rootSettings.visibleRootTabs
