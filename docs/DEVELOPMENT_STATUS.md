@@ -8074,3 +8074,14 @@
   - Build `2.0.3 (565)` 已覆盖安装并启动到 `iPhone Duo` 模拟器（Bundle ID `cc.bili`，容器 `Info.plist` 核验为 `2.0.3 / 565`）。
 - **待多形态交互实测确认**：
   - 可直接在 `iPhone Duo` 模拟器横屏展开状态下打开视频详情页或切换评论排序，查看右侧分栏评论骨架占位头像与各行色块的完整对齐效果。
+
+
+### 本轮更新（2026-12-08：安装最新版本至 RCe2027 真机与 cilicili-iPad-Pro-13 模拟器，Build 566）
+- **分支与工作树**：独立 worktree `/Users/rayc/Desktop/ccswift/build/worktrees/2.0.3`，分支 `2.0.3`（基于 `339b6f85`），主仓 `/Users/rayc/Desktop/ccswift` 保持 `main` 干净未改动；版本同步为 `MARKETING_VERSION = 2.0.3`、`CURRENT_PROJECT_VERSION = 566`（全部 6 处目标配置一致）。
+- **已验证安装与启动结果**：
+  1. **iPad 模拟器（`cilicili-iPad-Pro-13` / `iPad Pro 13-inch (M5)`，UDID `F3373D0E-7DA7-43FF-BD0D-3B112C8A1859`）**：
+     - 启动模拟器并安装最新模拟器构建产物 `2.0.3 (565)`（Bundle ID `cc.bili`，源码与 `339b6f85` 完全一致），容器 `Info.plist` 核验为 `2.0.3 / 565`，已拉起运行（PID `24356`）。
+  2. **真机（`RCe2027` / `iPhone 18 Pro Max`，UDID `00008160-001C311028434036`）**：
+     - 复用主仓共享 `Xcode-27` 编译缓存完成 `Release-iphoneos` 全模块优化构建（Build `2.0.3 (566)`），随后通过 `SKIP_BUILD=1 APP_PATH=... ./Scripts/install_device.sh` 使用本机 `~/Desktop/18pm证书` 签名材料完成重签（Bundle ID `app.bamboo2779.brussels691`，可执行二进制 SHA-256 `888fcc951a38d968398d79e9a9a2edbc9c1ea11eb37a45ae2624ded53d4a4eed`），`codesign --verify --deep --strict` 校验通过，已原位覆盖安装并成功拉起真机应用。
+- **待真机与 iPad 实测确认**：
+  - 可直接在 `RCe2027` 真机与 `cilicili-iPad-Pro-13` 模拟器核验本分支全部改动（操作按钮胶囊计数、评论输入弹窗、相关推荐 6 条、分栏与竖屏弹窗高度限制、动态样式显隐及评论骨架占位自适应布局）。
