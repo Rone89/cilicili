@@ -7742,3 +7742,19 @@
   - 通过共享 `Xcode-27` 缓存完成 `Debug` 模拟器构建（`** BUILD SUCCEEDED **`），已覆盖安装并拉起到 `iPhone Duo`（`cc.bili`，PID `56100`），容器内 `Info.plist` 核验为 `2.0.3 (528)`。
 - **待交互实测确认**：
   - 在 `iPhone Duo` 模拟器上可直接验证底部防误触优化、横竖屏旋转默认隐藏播放控件、播放控件原生显隐动画、顶部 Toolbar 去主题色以及「我的 → 关于」里的 GitHub 更新检测功能。
+
+
+### 本轮更新（2026-12-07：将 Duo / iPad 评论、回复与分P弹窗改回系统原生 `.sheet` 液态玻璃弹窗，Build 529）
+- **分支与工作树**：独立 worktree `/Users/rayc/Desktop/ccswift/build/worktrees/2.0.3`，分支 `2.0.3`（基于 `93dab2ad`），主仓 `/Users/rayc/Desktop/ccswift` 保持 `main` 干净未改动；版本同步为 `MARKETING_VERSION = 2.0.3`、`CURRENT_PROJECT_VERSION = 529`（全部 6 处目标配置一致）。
+- **已实现改动**：
+  1. **移除自定义 `.fullScreenCover` 壳层，统一改回系统原生 `.sheet` 液态玻璃弹窗**（`bili/Sources/DesignSystem/AppNativeSheetPresentation.swift`）：
+     - 删除此前为突破 `_UIFormSheetPresentationController` 宽屏限宽而引入的非液态玻璃 `AppFullWidthBottomSheetShell` 与 `usesFullWidthBottomSheetCover`。
+     - 将 `AppFullWidthVideoSheetPresentedModifier`、`AppFullWidthVideoSheetItemModifier` 与 `AppFullWidthCommentSheetItemModifier` 全部统一为系统原生 `.sheet(...)`（同时保留 `.appFullWidthSheetPresentation(...)` 与 `prefersEdgeAttachedInCompactHeight = true` 在系统原生 `.sheet` 范围内尽量放宽宽度，并保留双栏覆盖层环境变量隔离），使 iPhone、iPhone Duo 与 iPad 全部使用真正的 iOS 26/27 原生液态玻璃弹窗。
+  2. **更新单元测试**（`biliTests/RootTabBarVisibilityTests.swift`）：
+     - 将 `testFullWidthSelectionSheetMatchesContainerWidthOnRegularDisplay` 与 `testFullWidthCommentSheetMatchesContainerWidthOnRegularDisplay` 更新为校验系统原生 `UISheetPresentationController` 存在及非异常压窄宽度。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `2.0.3 (529)`，基线模拟器 `iPhone 18 Pro Max` / iOS `27.0` / `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`）：
+  - 单元测试 **30/30** 全部通过（0 失败，本轮改动文件 0 编译告警；收尾阶段终止卡住的 `simctl diagnose` 子进程后 `xcodebuild` 正常退出 0）：
+    - `RootTabBarVisibilityTests` **10/10** 通过
+    - `VideoFullscreenPresentationTests` **20/20** 通过
+- **待多形态实测确认**：
+  - 尚未将 Build `529` 重新安装到 `iPhone Duo` 模拟器或真机 `RCe2027`；待安装后在 Duo 折展态及 iPad 上实测评论、回复、分P/合集弹窗的原生液态玻璃效果与交互。

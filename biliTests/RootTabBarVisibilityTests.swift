@@ -497,10 +497,13 @@ import XCTest
         try await Task.sleep(for: .milliseconds(450))
         let presentedWidth = presented.view.bounds.width
         let containerWidth = window.bounds.width
-        print("[FullWidthSheetDiag] window=\(window.bounds) presentedFrame=\(presented.view.frame) sheet=\(String(describing: presented.sheetPresentationController))")
-        XCTAssertEqual(
-            presentedWidth, containerWidth, accuracy: 2.0,
-            "宽屏/Duo 弹窗宽度 \(presentedWidth) 应与屏幕宽度 \(containerWidth) 一致"
+        XCTAssertNotNil(
+            presented.sheetPresentationController,
+            "选集/分P弹窗必须使用系统原生 UISheetPresentationController 液态玻璃弹窗"
+        )
+        XCTAssertGreaterThanOrEqual(
+            presentedWidth, min(containerWidth - 20, 600),
+            "系统原生选集/分P液态玻璃弹窗宽度 \(presentedWidth) 不应被异常压窄（容器宽 \(containerWidth)）"
         )
     }
     func testFullWidthCommentSheetMatchesContainerWidthOnRegularDisplay() async throws {
@@ -536,9 +539,13 @@ import XCTest
         try await Task.sleep(for: .milliseconds(450))
         let presentedWidth = presented.view.bounds.width
         let containerWidth = window.bounds.width
-        XCTAssertEqual(
-            presentedWidth, containerWidth, accuracy: 2.0,
-            "宽屏/Duo 评论弹窗宽度 \(presentedWidth) 应与屏幕宽度 \(containerWidth) 一致"
+        XCTAssertNotNil(
+            presented.sheetPresentationController,
+            "评论/回复弹窗必须使用系统原生 UISheetPresentationController 液态玻璃弹窗"
+        )
+        XCTAssertGreaterThanOrEqual(
+            presentedWidth, min(containerWidth - 20, 600),
+            "系统原生评论液态玻璃弹窗宽度 \(presentedWidth) 不应被异常压窄（容器宽 \(containerWidth)）"
         )
     }
     private func waitUntil(timeout: TimeInterval, condition: @escaping () -> Bool) async {

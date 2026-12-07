@@ -175,41 +175,6 @@ nonisolated enum AppSheetSizingPolicy {
         return min(max((containerWidth * 0.34).rounded(.down), 340), 440)
     }
 
-    @MainActor static func usesFullWidthBottomSheetCover(
-        horizontalSizeClass: UserInterfaceSizeClass?,
-        isDuoDisplayHint: Bool = false,
-        context: AppVideoSheetContext? = nil
-    ) -> Bool {
-        if UIDevice.current.userInterfaceIdiom == .pad {
-            return true
-        }
-        if horizontalSizeClass == .regular || isDuoDisplayHint {
-            return true
-        }
-        if let context {
-            if context.horizontalSizeClassIsRegular || context.usesDuoFoldedHorizontalBounds {
-                return true
-            }
-            let contextSize = CGSize(width: context.containerWidth, height: context.containerHeight)
-            if AdaptiveLayoutPolicy.isDuoDisplay(
-                containerSize: contextSize,
-                userInterfaceIdiom: UIDevice.current.userInterfaceIdiom
-            ) {
-                return true
-            }
-        }
-        if let window = UIApplication.shared.playbackDetailForegroundKeyWindow {
-            let idiom = window.traitCollection.userInterfaceIdiom
-            if idiom == .pad || window.traitCollection.horizontalSizeClass == .regular {
-                return true
-            }
-            if AdaptiveLayoutPolicy.isDuoDisplay(containerSize: window.bounds.size, userInterfaceIdiom: idiom) {
-                return true
-            }
-        }
-        return false
-    }
-
     static func resolveDetents(
         kind: AppSheetPresentationKind,
         belowVideoHeight: CGFloat?,
@@ -725,195 +690,6 @@ private struct AppFullWidthSheetConfigurator: UIViewControllerRepresentable {
     }
 }
 
-private struct AppFullWidthBottomSheetShell<SheetContent: View>: View {
-    @Environment(\.colorScheme) private var colorScheme
-    let belowVideoHeight: CGFloat?
-    let portraitVideoMaxFraction: CGFloat?
-    let prefersLargeInitialHeight: Bool
-    let isVideoAnchored: Bool
-    let onDismiss: () -> Void
-    @ViewBuilder let sheetContent: () -> SheetContent
-
-    @State private var isExpandedToLarge = false
-    @State private var dragTranslationY: CGFloat = 0
-    @State private var isBackdropVisible = false
-    @State private var containerSafeAreaInsets = EdgeInsets()
-
-    private var canExpandToLarge: Bool {
-        belowVideoHeight == nil && portraitVideoMaxFraction == nil && !prefersLargeInitialHeight
-    }
-
-    private func mediumHeight(for containerHeight: CGFloat) -> CGFloat {
-        if let belowVideoHeight, belowVideoHeight.isFinite, belowVideoHeight > 0 {
-            return max(min(belowVideoHeight, max(containerHeight - 24, 1)), 1)
-        }
-        if let portraitVideoMaxFraction, portraitVideoMaxFraction.isFinite,
-           portraitVideoMaxFraction > 0, portraitVideoMaxFraction < 1
-        {
-            return max((containerHeight * portraitVideoMaxFraction).rounded(.down), 1)
-        }
-        let minComfortable = min(containerHeight * 0.85, 440)
-        return max((containerHeight * 0.65).rounded(.down), minComfortable, 1)
-    }
-
-    private func largeHeight(for containerHeight: CGFloat, topSafeArea: CGFloat) -> CGFloat {
-        let topClearance = max(topSafeArea, 16) + 12
-        return max(containerHeight - topClearance, mediumHeight(for: containerHeight))
-    }
-
-    private func targetHeight(for containerHeight: CGFloat, topSafeArea: CGFloat) -> CGFloat {
-        if prefersLargeInitialHeight || (canExpandToLarge && isExpandedToLarge) {
-            return largeHeight(for: containerHeight, topSafeArea: topSafeArea)
-        }
-        return mediumHeight(for: containerHeight)
-    }
-
-    var body: some View {
-        ZStack {
-            Color.clear
-                .allowsHitTesting(false)
-                .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: {
-                    containerSafeAreaInsets = $0
-                }
-
-            GeometryReader { proxy in
-                let containerWidth = max(proxy.size.width, 1)
-                let containerHeight = max(proxy.size.height, 1)
-                let topSafeArea = containerSafeAreaInsets.top
-                let baseHeight = targetHeight(for: containerHeight, topSafeArea: topSafeArea)
-                let maxSheetHeight = largeHeight(for: containerHeight, topSafeArea: topSafeArea)
-                let effectiveHeight: CGFloat = {
-                    if dragTranslationY < 0 {
-                        let upward = -dragTranslationY
-                        if canExpandToLarge && !isExpandedToLarge {
-                            return max(min(baseHeight + upward, maxSheetHeight), 1)
-                        }
-                        return max(min(baseHeight + upward * 0.22, maxSheetHeight), 1)
-                    }
-                    return max(baseHeight, 1)
-                }()
-                let downwardOffset = max(dragTranslationY, 0)
-                let backdropOpacity: Double = isBackdropVisible ? (isVideoAnchored ? 0.16 : 0.28) : 0
-
-                ZStack(alignment: .bottom) {
-                    Color.black.opacity(backdropOpacity)
-                        .ignoresSafeArea()
-                        .contentShape(Rectangle())
-                        .onTapGesture {
-                            onDismiss()
-                        }
-                        .accessibilityLabel("关闭弹窗")
-                        .accessibilityAddTraits(.isButton)
-
-                    VStack(spacing: 0) {
-                        grabberHandle(containerHeight: containerHeight, topSafeArea: topSafeArea, baseHeight: baseHeight)
-                        sheetContent()
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .safeAreaPadding(.bottom, containerSafeAreaInsets.bottom)
-                            .safeAreaPadding(.leading, containerSafeAreaInsets.leading)
-                            .safeAreaPadding(.trailing, containerSafeAreaInsets.trailing)
-                    }
-                    .frame(width: containerWidth, height: effectiveHeight, alignment: .top)
-                    .background(
-                        UnevenRoundedRectangle(
-                            topLeadingRadius: 28,
-                            bottomLeadingRadius: 0,
-                            bottomTrailingRadius: 0,
-                            topTrailingRadius: 28,
-                            style: .continuous
-                        )
-                        .fill(Color(.systemGroupedBackground))
-                        .overlay(alignment: .top) {
-                            UnevenRoundedRectangle(
-                                topLeadingRadius: 28,
-                                bottomLeadingRadius: 0,
-                                bottomTrailingRadius: 0,
-                                topTrailingRadius: 28,
-                                style: .continuous
-                            )
-                            .strokeBorder(
-                                colorScheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.06),
-                                lineWidth: 0.5
-                            )
-                        }
-                    )
-                    .clipShape(
-                        UnevenRoundedRectangle(
-                            topLeadingRadius: 28,
-                            bottomLeadingRadius: 0,
-                            bottomTrailingRadius: 0,
-                            topTrailingRadius: 28,
-                            style: .continuous
-                        )
-                    )
-                    .shadow(color: .black.opacity(colorScheme == .dark ? 0.42 : 0.16), radius: 18, x: 0, y: -4)
-                    .offset(y: downwardOffset)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-            }
-            .ignoresSafeArea(.container, edges: .all)
-        }
-        .onAppear {
-            withAnimation(.easeOut(duration: 0.22)) {
-                isBackdropVisible = true
-            }
-        }
-    }
-
-    private func grabberHandle(containerHeight: CGFloat, topSafeArea: CGFloat, baseHeight: CGFloat) -> some View {
-        ZStack {
-            Capsule()
-                .fill(Color(.tertiaryLabel))
-                .frame(width: 38, height: 5)
-        }
-        .frame(maxWidth: .infinity)
-        .frame(height: 22)
-        .contentShape(Rectangle())
-        .gesture(
-            DragGesture(minimumDistance: 4, coordinateSpace: .global)
-                .onChanged { value in
-                    dragTranslationY = value.translation.height
-                }
-                .onEnded { value in
-                    let translation = value.translation.height
-                    let predicted = value.predictedEndTranslation.height
-                    if canExpandToLarge {
-                        if !isExpandedToLarge, (translation < -60 || predicted < -140) {
-                            withAnimation(.snappy(duration: 0.26, extraBounce: 0)) {
-                                isExpandedToLarge = true
-                                dragTranslationY = 0
-                            }
-                            return
-                        }
-                        if isExpandedToLarge, (translation > 70 || predicted > 160) {
-                            let medium = mediumHeight(for: containerHeight)
-                            let large = largeHeight(for: containerHeight, topSafeArea: topSafeArea)
-                            if translation > (large - medium) + 90 || predicted > large * 0.65 {
-                                dragTranslationY = 0
-                                onDismiss()
-                            } else {
-                                withAnimation(.snappy(duration: 0.26, extraBounce: 0)) {
-                                    isExpandedToLarge = false
-                                    dragTranslationY = 0
-                                }
-                            }
-                            return
-                        }
-                    }
-                    if translation > min(baseHeight * 0.28, 120) || predicted > 240 {
-                        dragTranslationY = 0
-                        onDismiss()
-                    } else {
-                        withAnimation(.snappy(duration: 0.24, extraBounce: 0)) {
-                            dragTranslationY = 0
-                        }
-                    }
-                }
-        )
-        .accessibilityHidden(true)
-    }
-}
-
 private struct AppFullWidthSheetPresentationModifier: ViewModifier {
     let fallbackWidth: CGFloat?
 
@@ -929,9 +705,6 @@ private struct AppFullWidthSheetPresentationModifier: ViewModifier {
 }
 
 private struct AppFullWidthVideoSheetPresentedModifier<SheetContent: View>: ViewModifier {
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @Environment(\.isDuoFoldedCoverDisplay) private var isDuoFoldedCoverDisplay
-    @Environment(\.isDuoUnfoldedInnerDisplay) private var isDuoUnfoldedInnerDisplay
     @Binding var isPresented: Bool
     let context: AppVideoSheetContext
     let kind: AppSheetPresentationKind
@@ -940,14 +713,6 @@ private struct AppFullWidthVideoSheetPresentedModifier<SheetContent: View>: View
     let customDetents: Set<PresentationDetent>?
     let sheetContent: () -> SheetContent
 
-    private var usesFullWidthCover: Bool {
-        AppSheetSizingPolicy.usesFullWidthBottomSheetCover(
-            horizontalSizeClass: horizontalSizeClass,
-            isDuoDisplayHint: isDuoFoldedCoverDisplay || isDuoUnfoldedInnerDisplay,
-            context: context
-        )
-    }
-
     func body(content: Content) -> some View {
         let belowHeight = context.belowVideoDetentHeight
         let portraitMaxFraction = context.isPortraitVideo ? AppSheetSizingPolicy.portraitVideoSheetMaxFraction : nil
@@ -964,20 +729,13 @@ private struct AppFullWidthVideoSheetPresentedModifier<SheetContent: View>: View
                 return detents.contains(maxDetent) ? maxDetent : .medium
             }
 
-        let sheetIsPresented = Binding<Bool>(
-            get: { !usesFullWidthCover && isPresented },
-            set: { newValue in if !newValue { isPresented = false } }
-        )
-        let coverIsPresented = Binding<Bool>(
-            get: { usesFullWidthCover && isPresented },
-            set: { newValue in if !newValue { isPresented = false } }
-        )
-
         content
-            .sheet(isPresented: sheetIsPresented) {
+            .sheet(isPresented: $isPresented) {
                 sheetContent()
                     .softTopScrollEdgeContainer()
                     .environment(\.appAdaptiveVideoSheetManagedDetents, true)
+                    .environment(\.videoDetailSplitColumnOverlay, nil)
+                    .environment(\.videoDetailSplitSheetDismiss, nil)
                     .presentationDetents(detents)
                     .presentationDragIndicator(.visible)
                     .appFullWidthSheetPresentation(fallbackWidth: context.containerWidth > 0 ? context.containerWidth : nil)
@@ -989,29 +747,10 @@ private struct AppFullWidthVideoSheetPresentedModifier<SheetContent: View>: View
                         )
                     )
             }
-            .fullScreenCover(isPresented: coverIsPresented) {
-                AppFullWidthBottomSheetShell(
-                    belowVideoHeight: belowHeight,
-                    portraitVideoMaxFraction: portraitMaxFraction,
-                    prefersLargeInitialHeight: kind == .detailContent,
-                    isVideoAnchored: belowHeight != nil || portraitMaxFraction != nil,
-                    onDismiss: { isPresented = false }
-                ) {
-                    sheetContent()
-                        .softTopScrollEdgeContainer()
-                        .environment(\.appAdaptiveVideoSheetManagedDetents, true)
-                        .environment(\.videoDetailSplitColumnOverlay, nil)
-                        .environment(\.videoDetailSplitSheetDismiss, nil)
-                }
-                .presentationBackground(.clear)
-            }
     }
 }
 
 private struct AppFullWidthVideoSheetItemModifier<Item: Identifiable, SheetContent: View>: ViewModifier {
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @Environment(\.isDuoFoldedCoverDisplay) private var isDuoFoldedCoverDisplay
-    @Environment(\.isDuoUnfoldedInnerDisplay) private var isDuoUnfoldedInnerDisplay
     @Binding var item: Item?
     let context: AppVideoSheetContext
     let kind: AppSheetPresentationKind
@@ -1020,14 +759,6 @@ private struct AppFullWidthVideoSheetItemModifier<Item: Identifiable, SheetConte
     let customDetents: Set<PresentationDetent>?
     let sheetContent: (Item) -> SheetContent
 
-    private var usesFullWidthCover: Bool {
-        AppSheetSizingPolicy.usesFullWidthBottomSheetCover(
-            horizontalSizeClass: horizontalSizeClass,
-            isDuoDisplayHint: isDuoFoldedCoverDisplay || isDuoUnfoldedInnerDisplay,
-            context: context
-        )
-    }
-
     func body(content: Content) -> some View {
         let belowHeight = context.belowVideoDetentHeight
         let portraitMaxFraction = context.isPortraitVideo ? AppSheetSizingPolicy.portraitVideoSheetMaxFraction : nil
@@ -1044,20 +775,13 @@ private struct AppFullWidthVideoSheetItemModifier<Item: Identifiable, SheetConte
                 return detents.contains(maxDetent) ? maxDetent : .medium
             }
 
-        let sheetItem = Binding<Item?>(
-            get: { !usesFullWidthCover ? item : nil },
-            set: { newValue in if newValue == nil { item = nil } }
-        )
-        let coverItem = Binding<Item?>(
-            get: { usesFullWidthCover ? item : nil },
-            set: { newValue in if newValue == nil { item = nil } }
-        )
-
         content
-            .sheet(item: sheetItem) { current in
+            .sheet(item: $item) { current in
                 sheetContent(current)
                     .softTopScrollEdgeContainer()
                     .environment(\.appAdaptiveVideoSheetManagedDetents, true)
+                    .environment(\.videoDetailSplitColumnOverlay, nil)
+                    .environment(\.videoDetailSplitSheetDismiss, nil)
                     .presentationDetents(detents)
                     .presentationDragIndicator(.visible)
                     .appFullWidthSheetPresentation(fallbackWidth: context.containerWidth > 0 ? context.containerWidth : nil)
@@ -1069,67 +793,20 @@ private struct AppFullWidthVideoSheetItemModifier<Item: Identifiable, SheetConte
                         )
                     )
             }
-            .fullScreenCover(item: coverItem) { current in
-                AppFullWidthBottomSheetShell(
-                    belowVideoHeight: belowHeight,
-                    portraitVideoMaxFraction: portraitMaxFraction,
-                    prefersLargeInitialHeight: kind == .detailContent,
-                    isVideoAnchored: belowHeight != nil || portraitMaxFraction != nil,
-                    onDismiss: { item = nil }
-                ) {
-                    sheetContent(current)
-                        .softTopScrollEdgeContainer()
-                        .environment(\.appAdaptiveVideoSheetManagedDetents, true)
-                        .environment(\.videoDetailSplitColumnOverlay, nil)
-                        .environment(\.videoDetailSplitSheetDismiss, nil)
-                }
-                .presentationBackground(.clear)
-            }
     }
 }
 
 private struct AppFullWidthCommentSheetItemModifier<Item: Identifiable, SheetContent: View>: ViewModifier {
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @Environment(\.isDuoFoldedCoverDisplay) private var isDuoFoldedCoverDisplay
-    @Environment(\.isDuoUnfoldedInnerDisplay) private var isDuoUnfoldedInnerDisplay
     @Binding var item: Item?
     let sheetContent: (Item) -> SheetContent
 
-    private var usesFullWidthCover: Bool {
-        AppSheetSizingPolicy.usesFullWidthBottomSheetCover(
-            horizontalSizeClass: horizontalSizeClass,
-            isDuoDisplayHint: isDuoFoldedCoverDisplay || isDuoUnfoldedInnerDisplay
-        )
-    }
-
     func body(content: Content) -> some View {
-        let sheetItem = Binding<Item?>(
-            get: { !usesFullWidthCover ? item : nil },
-            set: { newValue in if newValue == nil { item = nil } }
-        )
-        let coverItem = Binding<Item?>(
-            get: { usesFullWidthCover ? item : nil },
-            set: { newValue in if newValue == nil { item = nil } }
-        )
-
         content
-            .sheet(item: sheetItem) { current in
+            .sheet(item: $item) { current in
                 sheetContent(current)
-            }
-            .fullScreenCover(item: coverItem) { current in
-                AppFullWidthBottomSheetShell(
-                    belowVideoHeight: nil,
-                    portraitVideoMaxFraction: nil,
-                    prefersLargeInitialHeight: false,
-                    isVideoAnchored: false,
-                    onDismiss: { item = nil }
-                ) {
-                    sheetContent(current)
-                        .environment(\.appAdaptiveVideoSheetManagedDetents, true)
-                        .environment(\.videoDetailSplitColumnOverlay, nil)
-                        .environment(\.videoDetailSplitSheetDismiss, nil)
-                }
-                .presentationBackground(.clear)
+                    .environment(\.videoDetailSplitColumnOverlay, nil)
+                    .environment(\.videoDetailSplitSheetDismiss, nil)
+                    .appFullWidthSheetPresentation()
             }
     }
 }
