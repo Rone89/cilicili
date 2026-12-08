@@ -60,6 +60,13 @@ nonisolated enum ZoomyViewerInteractionPolicy {
     static func toastAutoDismissNanoseconds(isAssistiveTechActive: Bool) -> UInt64 {
         isAssistiveTechActive ? 4_000_000_000 : 1_600_000_000
     }
+    static func chromeEdgeInsets(for windowSafeAreaInsets: UIEdgeInsets) -> EdgeInsets {
+        EdgeInsets(
+            top: max(windowSafeAreaInsets.top, 16) + 8,
+            leading: max(windowSafeAreaInsets.left, 0) + 16,
+            bottom: max(windowSafeAreaInsets.bottom, 12) + 12,
+            trailing: max(windowSafeAreaInsets.right, 0) + 16)
+    }
     static func canBeginDismiss(
         usesLongImageScrolling: Bool, zoomScale: CGFloat, minimumZoomScale: CGFloat, contentOffsetY: CGFloat,
         topContentInset: CGFloat
@@ -146,6 +153,7 @@ struct ZoomyFullScreenImageViewer: View {
     @State private var dismissDragOffset: CGSize = .zero
     @State private var dismissDragScale: CGFloat = 1
     @State private var viewportHeight: CGFloat = 844
+    @State private var windowSafeAreaInsets: UIEdgeInsets = ZoomyFullScreenImageViewer.currentWindowSafeAreaInsets()
     @State private var isPagingTransitioning = false
     @State private var isLongPressActionSheetPresented = false
     @State private var selectedSnapshot: ZoomyViewerMediaSnapshot?
@@ -181,6 +189,10 @@ struct ZoomyFullScreenImageViewer: View {
             (colorScheme == .dark ? Color.black : Color.white).opacity(backgroundOpacity).ignoresSafeArea()
             viewerPages.scaleEffect(dismissDragScale).offset(x: dismissDragOffset.width, y: dismissDragOffset.height)
             pageIndicator
+        }.background {
+            ZoomyWindowSafeAreaObserver { insets in
+                if windowSafeAreaInsets != insets { windowSafeAreaInsets = insets }
+            }.frame(width: 0, height: 0).allowsHitTesting(false).accessibilityHidden(true)
         }.onGeometryChange(for: CGFloat.self) {
             $0.size.height
         } action: { nextHeight in
@@ -215,8 +227,12 @@ struct ZoomyFullScreenImageViewer: View {
         ZoomyViewerInteractionPolicy.dismissBackgroundOpacity(
             translationY: dismissDragOffset.height, viewportHeight: viewportHeight)
     }
+    private static func currentWindowSafeAreaInsets() -> UIEdgeInsets {
+        UIApplication.shared.playbackDetailForegroundKeyWindow?.safeAreaInsets ?? .zero
+    }
     private var pageIndicator: some View {
         let actionBarOpacity = areActionControlsVisible ? 1 - min(max(abs(dismissDragOffset.height) / 180, 0), 1) : 0
+        let chromeInsets = ZoomyViewerInteractionPolicy.chromeEdgeInsets(for: windowSafeAreaInsets)
         return VStack(spacing: 0) {
             HStack(spacing: 12) {
                 Button {
@@ -238,7 +254,8 @@ struct ZoomyFullScreenImageViewer: View {
                 }
                 Spacer(minLength: 8)
                 Color.clear.frame(width: 44, height: 44).accessibilityHidden(true)
-            }.padding(.horizontal, 16).padding(.top, 10).opacity(actionBarOpacity)
+            }.padding(.leading, chromeInsets.leading).padding(.trailing, chromeInsets.trailing)
+                .padding(.top, chromeInsets.top).opacity(actionBarOpacity)
                 .allowsHitTesting(areActionControlsVisible).accessibilityHidden(!areActionControlsVisible)
             Spacer()
             if let toastMessage {
@@ -280,8 +297,9 @@ struct ZoomyFullScreenImageViewer: View {
                     ).foregroundStyle(.primary).biliGlassEffect(interactive: true, in: Capsule()).accessibilityLabel(
                         selectedOriginalLoadState.buttonTitle)
                 }
-            }.padding(.bottom, 12).opacity(actionBarOpacity).allowsHitTesting(areActionControlsVisible)
-                .accessibilityHidden(!areActionControlsVisible)
+            }.padding(.leading, chromeInsets.leading).padding(.trailing, chromeInsets.trailing)
+                .padding(.bottom, chromeInsets.bottom).opacity(actionBarOpacity)
+                .allowsHitTesting(areActionControlsVisible).accessibilityHidden(!areActionControlsVisible)
         }.background {
             if items.count > 1 {
                 HStack(spacing: 0) {
@@ -504,6 +522,42 @@ struct ZoomyFullScreenImageViewer: View {
             try? await Task.sleep(nanoseconds: duration)
             guard !Task.isCancelled else { return }
             withAnimation(reduceMotion ? nil : .snappy(duration: 0.18)) { toastMessage = nil }
+        }
+    }
+}
+
+private struct ZoomyWindowSafeAreaObserver: UIViewRepresentable {
+    let onChange: (UIEdgeInsets) -> Void
+    func makeUIView(context _: Context) -> ProbeView {
+        let view = ProbeView()
+        view.onChange = onChange
+        return view
+    }
+    func updateUIView(_ view: ProbeView, context _: Context) {
+        view.onChange = onChange
+        view.reportWindowSafeArea()
+    }
+    final class ProbeView: UIView {
+        var onChange: ((UIEdgeInsets) -> Void)?
+        private var lastReported: UIEdgeInsets?
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            reportWindowSafeArea()
+        }
+        override func safeAreaInsetsDidChange() {
+            super.safeAreaInsetsDidChange()
+            reportWindowSafeArea()
+        }
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            reportWindowSafeArea()
+        }
+        func reportWindowSafeArea() {
+            guard let window else { return }
+            let insets = window.safeAreaInsets
+            guard insets != lastReported else { return }
+            lastReported = insets
+            DispatchQueue.main.async { [weak self] in self?.onChange?(insets) }
         }
     }
 }

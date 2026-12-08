@@ -8539,3 +8539,14 @@
   - 真机 `RCe2027`（`iPhone 18 Pro Max`，UDID `00008160-001C311028434036`）：编译 `Release` Build `2.0.3 (643)` 成功（`** BUILD SUCCEEDED **`），通过 `Scripts/install_device.sh` 完成签名校验（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `80113788dba82ea2074ea936a308ca56adbea6c309992310da83792839121830`），已原位覆盖安装并成功拉起。
 - **待真机验收**：
   - 待用户在真机 `RCe2027`（Build `643`）复核：全屏看图器顶部关闭按钮/页码与底栏不压 Home Indicator、保存进度转圈；资源缓存页三色占比条/折叠技术明细/清理进度；版本更新弹窗热区与正文复制；播放设置芯片自动折行、相关推荐空态与原生滚动指示条；如复核 Duo 内屏默认隐藏信号与时间，可再按需推送 Build `642` 到 Duo 模拟器。
+
+
+
+### 本轮补充（2026-12-09：修复全屏图片浏览器顶栏与底栏安全区避让，Build 644 / 645）
+- **分支与工作区**：`/Users/rayc/Desktop/ccswift/build/worktrees/ui-hig-polish`（分支 `feat/apple-hig-ui-polish`，基于 `869f06a4`）；先递增至 `644` 验证单测，再递增至 `645` 构建并安装真机 Release 包。
+- **问题根因与修复**（`ZoomyFullScreenImageViewer.swift`、`AppleHIGPartSixCraftPolishTests.swift`）：
+  - 因 `ZoomyImagePreview` 宿主 `UIHostingController` 为保护全屏缩放过渡而设置 `safeAreaRegions = []`，导致 `ZoomyFullScreenImageViewer` 内 SwiftUI 安全区为 `.zero`，顶部关闭按钮与页码胶囊进入状态栏区域。
+  - 保持宿主 `safeAreaRegions = []` 不变，新增 `ZoomyWindowSafeAreaObserver` 与 `ZoomyViewerInteractionPolicy.chromeEdgeInsets(for:)`，首帧同步读取并实时监听真实 `window.safeAreaInsets`（刘海/灵动岛机型顶部 `window.safeAreaInsets.top + 8`、底部 `window.safeAreaInsets.bottom + 12`、横屏同步避让左右侧安全区），确保顶栏关闭钮/页码位于状态栏下方、底栏稳妥避开 Home Indicator。
+- **已验证结果**：
+  - `iPhone 18 Pro Max (iOS 27.0)` 模拟器 Build `2.0.3 (644)`：`AppleHIGPartSixCraftPolishTests` 与 `ZoomyLongImageViewerTests` 全部通过（`** TEST SUCCEEDED **`）。
+  - 真机 `RCe2027`（`00008160-001C311028434036`）：已签名安装并拉起 `Release` Build `2.0.3 (645)`（`app.bamboo2779.brussels691`，SHA-256 `fac72c9a19054dbef56db88e7af398f25738cd0045bfc4136c77aaae3ee65aff`）。

@@ -1,3 +1,5 @@
+import SwiftUI
+import UIKit
 import XCTest
 
 @testable import bili
@@ -16,6 +18,17 @@ final class AppleHIGPartSixCraftPolishTests: XCTestCase {
         XCTAssertGreaterThan(
             ZoomyViewerInteractionPolicy.toastAutoDismissNanoseconds(isAssistiveTechActive: true),
             ZoomyViewerInteractionPolicy.toastAutoDismissNanoseconds(isAssistiveTechActive: false))
+
+        let notchInsets = ZoomyViewerInteractionPolicy.chromeEdgeInsets(
+            for: UIEdgeInsets(top: 62, left: 0, bottom: 34, right: 0))
+        XCTAssertEqual(notchInsets.top, 70)
+        XCTAssertEqual(notchInsets.bottom, 46)
+        XCTAssertEqual(notchInsets.leading, 16)
+        XCTAssertEqual(notchInsets.trailing, 16)
+
+        let zeroInsets = ZoomyViewerInteractionPolicy.chromeEdgeInsets(for: .zero)
+        XCTAssertEqual(zeroInsets.top, 24)
+        XCTAssertEqual(zeroInsets.bottom, 24)
     }
 
     func testResourceCacheCategoryBreakdownComputesSafeFractionsAndTotals() {
