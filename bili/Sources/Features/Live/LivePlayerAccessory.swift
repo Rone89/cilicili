@@ -157,6 +157,7 @@ struct LiveRoomTrailingControlsGroup: View {
 
 struct LiveRoomFullscreenStatusBarView: View {
     @Environment(\.playerNativeControlMetrics) private var metrics
+    @Environment(\.appThemeTintColor) private var appTintColor
     @ObservedObject var viewModel: LiveRoomViewModel
     let onOpenAnchorProfile: ((VideoOwner) -> Void)?
     private var headerText: String {
@@ -179,8 +180,10 @@ struct LiveRoomFullscreenStatusBarView: View {
             .biliLiquidGlassForeground(shadowOpacity: 0.20)
     }
     @ViewBuilder private func leadingTitlePill(height: CGFloat) -> some View {
+        let statusLabel = viewModel.isLive ? "直播中" : "未开播"
         let content = HStack(spacing: 7) {
-            Circle().fill(viewModel.isLive ? Color.pink : Color.secondary).frame(width: 7, height: 7)
+            Circle().fill(viewModel.isLive ? appTintColor : Color.secondary).frame(width: 7, height: 7)
+                .accessibilityHidden(true)
             Text(headerText).font(.system(size: metrics.controlHeight >= 40 ? 14 : 13, weight: .semibold))
                 .foregroundStyle(.white.opacity(0.98)).lineLimit(1).truncationMode(.tail)
                 .shadow(color: .black.opacity(0.40), radius: 2, y: 1)
@@ -191,6 +194,11 @@ struct LiveRoomFullscreenStatusBarView: View {
             } label: {
                 content
             }.buttonStyle(.plain).biliPlayerClearGlass(interactive: true, in: Capsule())
-        } else { content.biliPlayerClearGlass(interactive: false, in: Capsule()) }
+                .accessibilityLabel("\(statusLabel)，\(headerText)")
+        } else {
+            content.biliPlayerClearGlass(interactive: false, in: Capsule())
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("\(statusLabel)，\(headerText)")
+        }
     }
 }

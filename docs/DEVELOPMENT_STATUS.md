@@ -8451,3 +8451,28 @@
 - **已验证结果**：
   - `iPhone 18 Pro Max (iOS 27.0)` 模拟器 Build `2.0.3 (633)`：`AppleHIGPartOneAccessibilityTests`（6/6，含常规浅/深色 `filledColor == tintColor` 严格一致性断言）与 `AppleHIGPartThreePlayerAndSheetsTests`（5/5）共 **11/11 全部通过**，已安装并拉起（`cc.bili`，PID `61035`）。
   - 真机 `RCe2027`（`00008160-001C311028434036`）：已签名安装并拉起 `Release` Build `2.0.3 (634)`（`app.bamboo2779.brussels691`，SHA-256 `d353d89f78a78bbde321bb2abb7899037fbd450ca1f5f271a6d32bafa1bdae6f`）。
+
+
+
+### 本轮更新（2026-12-09：Apple HIG Part 4 专栏详情、评论输入器、动态信息流与直播体验精修，Build 637 / 638）
+- **分支与工作区**：独立 worktree `/Users/rayc/Desktop/ccswift/build/worktrees/ui-hig-polish`，分支 `feat/apple-hig-ui-polish`（基于 `49dfc6e8` / Build `634`，主仓 `/Users/rayc/Desktop/ccswift` 零改动）；经 Build `637` 完成 `iPhone 18 Pro Max` 模拟器 8 组回归单测，再递增至 `638` 完成真机 Release 编译与安装（6 处 `CURRENT_PROJECT_VERSION = 638`，`MARKETING_VERSION = 2.0.3`）。
+- **审批范围与设计取舍（均按方案 1 落地）**：
+  - **取舍 #1（直播广场选中分区提示）**：采用方案 1 — 默认「全部直播」零额外占用，仅在选中具体分区时按需显示 `当前分区：大类 · 子类` 轻提示条与一键「重置」按钮。
+  - **取舍 #2（直播间小窗入口整理）**：采用方案 1 — 顶部磁贴保留「立即小窗」（应用内）与「画中画」（系统），将「退出时自动应用内小窗」开关迁入列表设置区并移除横屏抽屉重复「应用内小窗」行。
+- **已实现改动**：
+  1. **模块 A（专栏详情与富文本评论输入器）**（`ArticleDetailView.swift`、`RichCommentComposer.swift`）：
+     - 专栏详情为 `DynamicCommentsSheetContent` 传入 `showsInlineComposer: false` 消除双评论输入框；移除重复冲突的 `.refreshable`；新增 `ArticleDetailLoadingPlaceholder(route:)` 路由渐进骨架；将 `metadataRow` 与 `statsBar` 改为 `PlaybackSettingsWrappingFlowLayout` 以兼容 AX 大字号折行。
+     - 富文本评论输入器移除外层 `.biliGlassEffect` 内表情删除键与 `composerToolButton` 的 `.buttonStyle(.glass)` 玻璃套玻璃违例，改用 `40×40pt` `tertiarySystemFill` 清晰圆钮与 `10pt` 间距（保留 `RichCommentComposerLayoutPolicy.toolbarIconDimension = 34` 兼容既有单测）；顶栏高度由固定 `28pt` 改为 `minHeight: 40pt` 并扩大关闭按钮热区至 `44×40pt`；`@提及用户` 弹窗「取消」按钮移至 `.cancellationAction` 左侧并为无头像行补齐 `32×32pt` 圆形占位对齐。
+  2. **模块 B（动态瀑布流、空态登录与直播广场）**（`DynamicWaterfallFeedView.swift`、`DynamicFeedScrollContent.swift`、`DynamicFeedCard.swift`、`DynamicComments.swift`、`DynamicCommentsViewModel.swift`、`DynamicMediaPreviews.swift`、`LiveFeedView.swift`）：
+     - `DynamicWaterfallLayoutPlanner` 接入 `dynamicTypeSize` 高度估算与缓存失效，且瀑布流与网格在 AX 无障碍大字号下自动降级为单列；动态骨架背景按多列/单列模式匹配 `.systemGroupedBackground`/`.systemBackground` 消除闪白；未登录空态升级为 `ContentUnavailableView` + 直达 `MineOverlayRoute.accountManagement` 的「立即登录」主按钮；全动态模块 4 处 `"Unknown"` 中文化为 `"未知用户"`。
+     - 新增 `LiveFeedCategoryPresentation` 支持直播广场按需分区状态条与 AX 单列降级；骨架背景对齐 `.systemGroupedBackground`；「我关注的直播」精简为「关注直播」；`LiveRoomCard` 封面升级为标准 `16:9` + `VideoCoverBottomScrim` + 分区/人气角标，并将缺省封面时的主播头像改为居中圆形展示，修复拉伸正方形头像问题。
+  3. **模块 C（直播间 Duo 避让、单栈诊断与设置去重）**（`LivePlayerAccessory.swift`、`LivePlaybackDiagnosticsSheet.swift`、`LiveRoomShellContentView.swift`）：
+     - `LivePlayerAccessory` 直播状态圆点改用动态 `appTintColor` 并为读屏补充「直播中 / 未开播」明确语义标签。
+     - `LivePlaybackDiagnosticsSheet` 增加 `embedsNavigationStack` 开关，支持从竖屏设置单栈 `NavigationLink` 推入并精简 6 条 `"固定开启"` 噪声行；移除竖屏设置内的嵌套 `.sheet(isPresented: $showsDiagnostics)`。
+     - 新增 `LiveRoomLayoutPolicy`：`LiveRoomBelowPlayerAnchorStrip` 接入 `trailingChromeClearance` 右侧避让，避免 iPhone Duo 右侧竖栏遮挡主播「关注 / 简介」按钮，并将按钮高度提升至 `38pt`（`44pt` 触控区）；按方案 1 完成小窗/画中画入口去重；`LiveRoomQuickActionsGrid` 支持 AX 大字号 2 列自适应（`minHeight: 64`、补齐 `.accessibilityValue` / `.isSelected`）；弹幕连接失败/断开空态新增「重新连接」按钮直连 `refreshLiveToLatest()`。
+- **已验证结果**（复用主仓共享 `Xcode-27` 缓存）：
+  - `iPhone 18 Pro Max (iOS 27.0)` 模拟器（UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，Build `2.0.3 (637)`）：8 组套件共 **86/86 全部通过**（`** TEST SUCCEEDED **`，0 失败、0 跳过）——含新增 `AppleHIGPartFourDynamicArticleLiveTests`（**3/3**）、`AppleHIGPartThreePlayerAndSheetsTests`、`AppleHIGPartTwoNavigationAndGlassTests`、`AppleHIGPartOneAccessibilityTests`、`LiveRoomPlaybackLifecycleTests`、`LiveDanmakuRenderStoreTests`、`DynamicInteractionAndDetailTests`、`RootTabBarVisibilityTests`。根 TabBar 规则静态校验通过（零 `.toolbarVisibility(.hidden, for: .tabBar)`）。
+  - 真机 `RCe2027`（`iPhone 18 Pro Max`，UDID `00008160-001C311028434036`）：编译 `Release` Build `2.0.3 (638)` 成功（`** BUILD SUCCEEDED **`），通过 `Scripts/install_device.sh` 完成签名校验（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `5332c98405c7e3a9869a354ed8f97b938949cf43840cf275dbd9737fb2070437`），已原位覆盖安装并成功拉起。
+- **待真机验收与后续**：
+  - 待用户在真机 `RCe2027`（Build `638`）复核：专栏详情单一评论框与首屏骨架、富文本输入器去双层玻璃与顶栏热区、`@提及` 左上角取消、动态未登录直达按钮与瀑布流大字号单列、直播广场选中分区提示条/16:9 卡片与无拉伸默认头像、直播间设置去重小窗与单栈诊断页、弹幕断连重连按钮。
+  - 验收通过后进入 **Part 5（搜索、UP 主空间、我的/设置/私信 + iPhone Duo 深度适配）** 方案与交互式预览评审。

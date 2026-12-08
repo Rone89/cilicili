@@ -228,15 +228,14 @@ struct DynamicInlineCommentEmotePicker: View {
             if let onDelete {
                 Button(action: onDelete) {
                     Image(systemName: "delete.left")
-                        .frame(
-                            width: RichCommentComposerLayoutPolicy.toolbarIconDimension,
-                            height: RichCommentComposerLayoutPolicy.toolbarIconDimension
-                        )
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundStyle(.primary)
+                        .frame(width: 40, height: 40)
+                        .background(Color(uiColor: .tertiarySystemFill), in: Circle())
+                        .contentShape(Circle())
                 }
-                .buttonStyle(.glass)
-                .buttonBorderShape(.circle)
-                .controlSize(.small)
-                .padding(.top, 12)
+                .buttonStyle(.plain)
+                .padding(.top, 10)
                 .padding(.trailing, deleteButtonTrailingInset)
                 .accessibilityLabel("删除")
                 .accessibilityHint("删除光标前的文字或表情")
@@ -1501,17 +1500,17 @@ struct RichCommentComposerView: View {
                 Image(systemName: "keyboard.chevron.compact.down")
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(.secondary)
-                    .frame(width: 28, height: 28)
-                    .background(Color(uiColor: .tertiarySystemFill).opacity(0.75), in: Circle())
+                    .frame(width: 30, height: 30)
+                    .background(Color(uiColor: .tertiarySystemFill).opacity(0.85), in: Circle())
             }
             .buttonStyle(.plain)
-            .frame(minWidth: 36, minHeight: 28)
+            .frame(minWidth: 44, minHeight: 40)
             .contentShape(Rectangle())
             .disabled(isSubmitting)
             .accessibilityLabel("收起评论输入框")
             .accessibilityIdentifier("dynamic.comment.composer.close")
         }
-        .frame(height: 28)
+        .frame(minHeight: 40)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("dynamic.comment.composer.header")
     }
@@ -1550,24 +1549,26 @@ struct RichCommentComposerView: View {
         systemImage: String, label: String, identifier: String, disabled: Bool = false, foreground: Color? = nil,
         value: String? = nil, transitionsSymbol: Bool = false, action: @escaping () -> Void
     ) -> some View {
+        let side = max(Self.controlSize, 40)
         let base = Button(action: action) {
-            let icon = Image(systemName: systemImage)
-            if transitionsSymbol {
-                icon.contentTransition(.symbolEffect(.replace)).frame(width: Self.controlSize, height: Self.controlSize)
-            } else if let foreground {
-                icon.foregroundStyle(foreground).frame(width: Self.controlSize, height: Self.controlSize)
-            } else {
-                icon.frame(width: Self.controlSize, height: Self.controlSize)
-            }
-        }.buttonStyle(.glass).buttonBorderShape(.circle).controlSize(.small).disabled(disabled).accessibilityLabel(
+            let icon = Image(systemName: systemImage).font(.system(size: 16, weight: .medium))
+            Group {
+                if transitionsSymbol {
+                    icon.contentTransition(.symbolEffect(.replace)).foregroundStyle(foreground ?? .primary)
+                } else {
+                    icon.foregroundStyle(foreground ?? .primary)
+                }
+            }.frame(width: side, height: side).background(Color(uiColor: .tertiarySystemFill), in: Circle())
+                .contentShape(Circle())
+        }.buttonStyle(.plain).disabled(disabled).opacity(disabled ? 0.42 : 1).accessibilityLabel(
             label
         ).accessibilityIdentifier(identifier)
         return Group { if let value { base.accessibilityValue(value) } else { base } }
     }
     private var toolbarControls: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 10) {
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
+                HStack(spacing: 10) {
                     composerToolButton(
                         systemImage: inputMode == .emotes ? "keyboard" : "face.smiling",
                         label: inputMode == .emotes ? "切换至系统键盘" : "选择表情", identifier: "dynamic.comment.composer.emote",
@@ -1818,7 +1819,7 @@ private struct RichCommentMentionPickerSheet: View {
                 .nativeBottomScrollEdgeBlur(isEnabled: false).searchable(
                 text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索用户名"
             ).toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .cancellationAction) {
                     Button("取消") { dismiss() }.tint(.primary).foregroundStyle(.primary)
                 }
             }.toolbarVisibility(.hidden, for: .bottomBar).task(id: trimmedQuery)
@@ -1827,13 +1828,17 @@ private struct RichCommentMentionPickerSheet: View {
     }
     private func userRow(name: String, avatarURL: URL?, subtitle: String?, trailingLabel: String?) -> some View {
         HStack(spacing: 10) {
-            if let avatarURL {
-                CachedRemoteImage(url: avatarURL, targetPixelSize: 64) {
-                    $0.resizable().scaledToFill()
-                } placeholder: {
-                    Circle().fill(Color.secondary.opacity(0.2))
-                }.frame(width: 32, height: 32).clipShape(Circle())
-            }
+            Group {
+                if let avatarURL {
+                    CachedRemoteImage(url: avatarURL, targetPixelSize: 64) {
+                        $0.resizable().scaledToFill()
+                    } placeholder: {
+                        Circle().fill(Color.secondary.opacity(0.2))
+                    }
+                } else {
+                    Image(systemName: "person.crop.circle.fill").resizable().foregroundStyle(.secondary)
+                }
+            }.frame(width: 32, height: 32).clipShape(Circle())
             VStack(alignment: .leading, spacing: 2) {
                 Text(name).foregroundStyle(.primary)
                 if let subtitle { Text(subtitle).font(.caption).foregroundStyle(.secondary) }

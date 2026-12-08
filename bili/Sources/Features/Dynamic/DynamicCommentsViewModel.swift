@@ -64,7 +64,7 @@ struct DynamicCommentRowDisplayModel: Equatable {
     let visibleReplyCount: Int
     let pictures: [DynamicImageItem]
     init(comment: Comment) {
-        authorName = comment.member?.uname?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty ?? "Unknown"
+        authorName = comment.member?.uname?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty ?? "未知用户"
         authorOwner = comment.member?.videoOwner
         avatarURLString = comment.member?.avatar
         isVIPAuthor = comment.member?.hasVIPNicknameColor ?? false

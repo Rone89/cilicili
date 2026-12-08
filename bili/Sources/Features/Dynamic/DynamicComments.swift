@@ -481,7 +481,7 @@ struct DynamicReplyPreviewRow: View {
         let isOwner = (contentOwnerMID ?? 0) > 0 && reply.member?.videoOwner?.mid == contentOwnerMID
         DynamicCommentText(
             content: reply.content, font: .caption, textColor: CommentPalette.bodyText, emoteSize: 18,
-            leadingName: reply.member?.uname ?? "Unknown", leadingNameColor: CommentPalette.previewAuthorName,
+            leadingName: reply.member?.uname ?? "未知用户", leadingNameColor: CommentPalette.previewAuthorName,
             showsLeadingUPBadge: isOwner, typographyRole: .metadata, leadingNameTypographyRole: .commentPreviewAuthor,
             onNonLinkTap: showReplies
         ).lineLimit(isFullyExpandedInline ? nil : 2).fixedSize(horizontal: false, vertical: true).commentActionsMenu(

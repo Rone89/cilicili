@@ -7,32 +7,41 @@ import SwiftUI
     private var lastColumnCount = 0
     private var lastCardWidth: CGFloat = 0
     private var lastFirstItemID: String?
+    private var lastDynamicTypeSize: DynamicTypeSize = .large
     private var cachedCellBuckets: [[DynamicFeedCellModel]] = []
     private var cachedCellCount = -1
     private var cachedLastItemID: String?
     private var cachedRowSpacing: CGFloat = -1
-    func columns(for items: [DynamicFeedItem], columnCount: Int, cardWidth: CGFloat, rowSpacing: CGFloat = 10)
-        -> [[DynamicFeedItem]]
-    {
+    func columns(
+        for items: [DynamicFeedItem], columnCount: Int, cardWidth: CGFloat, rowSpacing: CGFloat = 10,
+        dynamicTypeSize: DynamicTypeSize = .large
+    ) -> [[DynamicFeedItem]] {
         buildColumns(
-            entries: items, columnCount: columnCount, cardWidth: cardWidth, rowSpacing: rowSpacing, id: \.id,
-            height: { Self.estimatedCardHeight(for: $0, cardWidth: cardWidth) })
+            entries: items, columnCount: columnCount, cardWidth: cardWidth, rowSpacing: rowSpacing,
+            dynamicTypeSize: dynamicTypeSize, id: \.id,
+            height: { Self.estimatedCardHeight(for: $0, cardWidth: cardWidth, dynamicTypeSize: dynamicTypeSize) })
     }
-    func columns(for cells: [DynamicFeedCellModel], columnCount: Int, cardWidth: CGFloat, rowSpacing: CGFloat = 10)
-        -> [[DynamicFeedCellModel]]
-    {
+    func columns(
+        for cells: [DynamicFeedCellModel], columnCount: Int, cardWidth: CGFloat, rowSpacing: CGFloat = 10,
+        dynamicTypeSize: DynamicTypeSize = .large
+    ) -> [[DynamicFeedCellModel]] {
         let count = max(1, columnCount)
         let firstID = cells.first?.id
         let lastID = cells.last?.id
         if !cells.isEmpty, cells.count == cachedCellCount, lastColumnCount == count,
-            abs(lastCardWidth - cardWidth) <= 0.5, cachedRowSpacing == rowSpacing, lastFirstItemID == firstID,
-            cachedLastItemID == lastID, cachedCellBuckets.count == count
+            lastDynamicTypeSize == dynamicTypeSize, abs(lastCardWidth - cardWidth) <= 0.5,
+            cachedRowSpacing == rowSpacing, lastFirstItemID == firstID, cachedLastItemID == lastID,
+            cachedCellBuckets.count == count
         {
             return cachedCellBuckets
         }
         let buckets = buildColumns(
-            entries: cells, columnCount: count, cardWidth: cardWidth, rowSpacing: rowSpacing, id: \.id,
-            height: { Self.estimatedCardHeight(for: $0.item, display: $0.display, cardWidth: cardWidth) })
+            entries: cells, columnCount: count, cardWidth: cardWidth, rowSpacing: rowSpacing,
+            dynamicTypeSize: dynamicTypeSize, id: \.id,
+            height: {
+                Self.estimatedCardHeight(
+                    for: $0.item, display: $0.display, cardWidth: cardWidth, dynamicTypeSize: dynamicTypeSize)
+            })
         if !cells.isEmpty {
             cachedCellBuckets = buckets
             cachedCellCount = cells.count
@@ -42,19 +51,19 @@ import SwiftUI
         return buckets
     }
     private func buildColumns<Entry>(
-        entries: [Entry], columnCount: Int, cardWidth: CGFloat, rowSpacing: CGFloat, id: (Entry) -> String,
-        height: (Entry) -> CGFloat
+        entries: [Entry], columnCount: Int, cardWidth: CGFloat, rowSpacing: CGFloat,
+        dynamicTypeSize: DynamicTypeSize, id: (Entry) -> String, height: (Entry) -> CGFloat
     ) -> [[Entry]] {
         let count = max(1, columnCount)
         guard !entries.isEmpty else {
-            reset(columnCount: count, cardWidth: cardWidth, firstItemID: nil)
+            reset(columnCount: count, cardWidth: cardWidth, firstItemID: nil, dynamicTypeSize: dynamicTypeSize)
             return Array(repeating: [], count: count)
         }
         let firstID = entries.first.map(id)
-        if lastColumnCount != count || abs(lastCardWidth - cardWidth) > 2
+        if lastColumnCount != count || lastDynamicTypeSize != dynamicTypeSize || abs(lastCardWidth - cardWidth) > 2
             || (lastFirstItemID != nil && lastFirstItemID != firstID) || entries.count < assignedColumnByID.count
         {
-            reset(columnCount: count, cardWidth: cardWidth, firstItemID: firstID)
+            reset(columnCount: count, cardWidth: cardWidth, firstItemID: firstID, dynamicTypeSize: dynamicTypeSize)
         } else if lastFirstItemID == nil {
             lastFirstItemID = firstID
         }
@@ -79,10 +88,13 @@ import SwiftUI
         }
         return buckets
     }
-    private func reset(columnCount: Int, cardWidth: CGFloat, firstItemID: String?) {
+    private func reset(
+        columnCount: Int, cardWidth: CGFloat, firstItemID: String?, dynamicTypeSize: DynamicTypeSize = .large
+    ) {
         assignedColumnByID.removeAll(keepingCapacity: true)
         columnHeights = Array(repeating: 0, count: columnCount)
         lastColumnCount = columnCount
+        lastDynamicTypeSize = dynamicTypeSize
         lastCardWidth = cardWidth
         lastFirstItemID = firstItemID
         cachedCellBuckets = []
@@ -110,17 +122,22 @@ import SwiftUI
     static func primaryImageItem(for item: DynamicFeedItem, display: DynamicFeedCardDisplayModel) -> DynamicImageItem? {
         display.imageItems.first ?? item.original?.imageItems.first(where: { $0.normalizedURL != nil })
     }
-    static func estimatedCardHeight(for item: DynamicFeedItem, cardWidth: CGFloat) -> CGFloat {
-        estimatedCardHeight(for: item, display: DynamicFeedCardDisplayModel(item: item), cardWidth: cardWidth)
+    static func estimatedCardHeight(
+        for item: DynamicFeedItem, cardWidth: CGFloat, dynamicTypeSize: DynamicTypeSize = .large
+    ) -> CGFloat {
+        estimatedCardHeight(
+            for: item, display: DynamicFeedCardDisplayModel(item: item), cardWidth: cardWidth,
+            dynamicTypeSize: dynamicTypeSize)
     }
-    static func estimatedCardHeight(for item: DynamicFeedItem, display: DynamicFeedCardDisplayModel, cardWidth: CGFloat)
-        -> CGFloat
-    {
+    static func estimatedCardHeight(
+        for item: DynamicFeedItem, display: DynamicFeedCardDisplayModel, cardWidth: CGFloat,
+        dynamicTypeSize: DynamicTypeSize = .large
+    ) -> CGFloat {
         let safeWidth = max(cardWidth, 140)
         let headline = headlineText(for: item, display: display)
-        let titleHeight = DynamicGridCardMetrics.headlineLineAreaHeight(for: .large)
+        let titleHeight = DynamicGridCardMetrics.headlineLineAreaHeight(for: dynamicTypeSize)
         let footerHeight =
-            DynamicGridCardMetrics.titleToMetadataSpacing + DynamicGridCardMetrics.metadataRowHeight(for: .large)
+            DynamicGridCardMetrics.titleToMetadataSpacing + DynamicGridCardMetrics.metadataRowHeight(for: dynamicTypeSize)
             + DynamicGridCardMetrics.contentInset
         if let ratio = visualAspectRatio(for: item, display: display), ratio > 0 {
             let headlineBlock = headline.isEmpty ? 0 : DynamicGridCardMetrics.coverToTitleSpacing + titleHeight
@@ -183,6 +200,7 @@ enum DynamicGridCardMetrics {
 }
 
 struct DynamicWaterfallFeedView: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let api: BiliAPIClient
     let viewModel: DynamicViewModel
     let cells: [DynamicFeedCellModel]
@@ -190,11 +208,13 @@ struct DynamicWaterfallFeedView: View {
     let columnCount: Int
     @StateObject private var planner = DynamicWaterfallLayoutPlanner()
     var body: some View {
-        let cardWidth = DynamicGridCardMetrics.cardWidth(contentWidth: contentWidth, columnCount: columnCount)
+        let effectiveColumns = dynamicTypeSize.isAccessibilitySize ? 1 : max(1, columnCount)
+        let cardWidth = DynamicGridCardMetrics.cardWidth(contentWidth: contentWidth, columnCount: effectiveColumns)
         let lastID = cells.last?.id
         let triggerID = DynamicFeedPaginationSentinel.triggerID(in: cells)
         let columns = planner.columns(
-            for: cells, columnCount: columnCount, cardWidth: cardWidth, rowSpacing: DynamicGridCardMetrics.rowSpacing)
+            for: cells, columnCount: effectiveColumns, cardWidth: cardWidth,
+            rowSpacing: DynamicGridCardMetrics.rowSpacing, dynamicTypeSize: dynamicTypeSize)
         HStack(alignment: .top, spacing: DynamicGridCardMetrics.columnSpacing) {
             ForEach(0..<columns.count, id: \.self) { columnIndex in
                 LazyVStack(spacing: DynamicGridCardMetrics.rowSpacing) {
@@ -212,13 +232,14 @@ struct DynamicWaterfallFeedView: View {
 }
 
 struct DynamicUniformGridFeedView: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let api: BiliAPIClient
     let viewModel: DynamicViewModel
     let cells: [DynamicFeedCellModel]
     let contentWidth: CGFloat
     let columnCount: Int
     var body: some View {
-        let safeCount = max(1, columnCount)
+        let safeCount = dynamicTypeSize.isAccessibilitySize ? 1 : max(1, columnCount)
         let cardWidth = DynamicGridCardMetrics.cardWidth(contentWidth: contentWidth, columnCount: safeCount)
         let gridColumns = Array(
             repeating: GridItem(.fixed(cardWidth), spacing: DynamicGridCardMetrics.columnSpacing, alignment: .top),

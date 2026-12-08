@@ -26,7 +26,7 @@ struct ArticleDetailDestination: View {
                         }
                     }
             } else {
-                DelayedLoadingContent { ProgressView("正在加载专栏...") }
+                ArticleDetailLoadingPlaceholder(route: route)
             }
         }.navigationTitle("").navigationBarTitleDisplayMode(.inline).toolbar {
             DetailStickyAuthorPrincipalToolbar(
@@ -50,6 +50,44 @@ struct ArticleDetailDestination: View {
             loadErrorMessage = error.localizedDescription
         }
         isLoading = false
+    }
+}
+
+private struct ArticleDetailLoadingPlaceholder: View {
+    let route: ArticleRoute
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                if let coverURL = route.coverURL {
+                    Color(.secondarySystemBackground).aspectRatio(16 / 9, contentMode: .fit).overlay {
+                        CachedRemoteImage(url: coverURL, targetPixelSize: 720, animatesAppearance: false) { image in
+                            image.resizable().scaledToFill()
+                        } placeholder: {
+                            Color.clear
+                        }.frame(maxWidth: .infinity, maxHeight: .infinity).clipped()
+                    }.clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                }
+                if !route.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Text(route.title).font(.title2.weight(.bold)).foregroundStyle(.primary)
+                        .accessibilityAddTraits(.isHeader)
+                }
+                if let authorName = route.authorName, !authorName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                {
+                    HStack(spacing: 10) {
+                        AvatarRemoteImage(urlString: route.authorAvatarURL?.absoluteString, pixelSize: 96) {
+                            Image(systemName: "person.crop.circle.fill").foregroundStyle(.secondary)
+                        }.frame(width: 34, height: 34).clipShape(Circle())
+                        Text(authorName).font(.subheadline.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
+                    }
+                }
+                DelayedLoadingContent {
+                    HStack(spacing: 10) {
+                        ProgressView().controlSize(.small)
+                        Text("正在加载专栏正文…").font(.subheadline).foregroundStyle(.secondary)
+                    }.padding(.top, 8)
+                }
+            }.padding(.horizontal, 16).padding(.top, 12).adaptiveReadableWidth()
+        }.background(Color(.systemBackground))
     }
 }
 
@@ -162,7 +200,8 @@ private struct ArticleDetailView: View {
                         showReplyInThread: { root, reply in
                             replySheetPresentation = DynamicCommentRepliesSheetPresentation.thread(
                                 root: root, reply: reply)
-                        }, contentHorizontalPadding: 0, openCommentComposer: { richCommentComposerTarget = .dynamic },
+                        }, contentHorizontalPadding: 0, showsInlineComposer: false,
+                        openCommentComposer: { richCommentComposerTarget = .dynamic },
                         replyToComment: { root, parent in richCommentComposerTarget = .reply(root: root, parent: parent)
                         })
                 }
@@ -245,7 +284,7 @@ private struct ArticleDetailView: View {
                 commentsViewModel.setFilterPolicy(libraryStore.commentFilterPolicy)
                 await commentsViewModel.loadInitial()
             }.onChange(of: libraryStore.commentFilterPolicy) { _, policy in commentsViewModel.setFilterPolicy(policy) }
-            .refreshable { await commentsViewModel.reload() }.appFullWidthCommentSheet(item: $replySheetPresentation) { presentation in
+            .appFullWidthCommentSheet(item: $replySheetPresentation) { presentation in
                 DynamicCommentRepliesSheet(
                     rootComment: presentation.rootComment, replyStore: commentsViewModel.replyStore, api: api,
                     initialReplyID: presentation.initialReplyID, initialDialogReply: presentation.initialDialogReply,
@@ -276,7 +315,7 @@ private struct ArticleDetailView: View {
         if commentsViewModel.canLoadComments { await commentsViewModel.loadInitial() }
     }
     private var metadataRow: some View {
-        HStack(spacing: 8) {
+        PlaybackSettingsWrappingFlowLayout(spacing: 8, rowSpacing: 6) {
             if let categoryName = detail.categoryName, !categoryName.isEmpty {
                 Text(categoryName).font(.caption.weight(.medium)).foregroundStyle(.secondary).padding(.horizontal, 8)
                     .padding(.vertical, 3).background(Color(.secondarySystemBackground), in: Capsule())
@@ -317,7 +356,7 @@ private struct ArticleDetailView: View {
             (BiliCoinSymbol.outline, "投币", stats.coinCount), ("star", "收藏", stats.favoriteCount),
             ("bubble.right", "评论", stats.replyCount),
         ]
-        return HStack(spacing: 16) {
+        return PlaybackSettingsWrappingFlowLayout(spacing: 16, rowSpacing: 8) {
             ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                 if let value = item.value {
                     let countText = value >= 10_000 ? String(format: "%.1f万", Double(value) / 10_000.0) : "\(value)"

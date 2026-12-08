@@ -29,7 +29,8 @@ struct DynamicInitialFeedContent: View {
     var body: some View {
         Group {
             if isLoggedIn { DynamicFeedSkeletonScrollContent(layoutMode: layoutMode) } else { DynamicLoginEmptyState() }
-        }.rootFloatingTabBarContentPadding().background(Color(.systemBackground))
+        }.rootFloatingTabBarContentPadding().background(
+            layoutMode.usesMultiColumnFeed ? Color(.systemGroupedBackground) : Color(.systemBackground))
     }
 }
 
@@ -55,7 +56,8 @@ struct DynamicFeedScreenContent: View {
                 trailingChromeClearance: trailingChromeClearance, layoutMode: layoutMode,
                 waterfallColumnCount: metrics.columnCount, selectedUP: selectedUP, onChooseUP: onChooseUP,
                 titleState: titleState)
-        }.duoCoverFullWidthContainer().background(Color(.systemBackground))
+        }.duoCoverFullWidthContainer().background(
+            layoutMode.usesMultiColumnFeed ? Color(.systemGroupedBackground) : Color(.systemBackground))
     }
 }
 
@@ -381,7 +383,18 @@ struct DynamicFeedErrorOverlay: View {
 }
 
 struct DynamicLoginEmptyState: View {
-    var body: some View { EmptyStateView(title: "暂无动态", systemImage: "sparkles", message: "登录后会显示你关注 UP 的动态。") }
+    @Environment(\.appThemeTintFillColor) private var appTintFillColor
+    var body: some View {
+        ContentUnavailableView {
+            Label("登录后查看动态", systemImage: "sparkles")
+        } description: {
+            Text("登录账号后，你关注的 UP 主新动态会显示在这里。")
+        } actions: {
+            NavigationLink(value: MineOverlayRoute.accountManagement) {
+                Label("立即登录", systemImage: "person.crop.circle")
+            }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule).tint(appTintFillColor)
+        }.frame(maxWidth: .infinity).padding(.top, 72)
+    }
 }
 
 struct DynamicFeedEmptyState: View {
@@ -393,7 +406,7 @@ struct DynamicFeedEmptyState: View {
             case .pgc: ("暂无番剧动态", "关注的番剧更新会显示在这里。")
             case .article: ("暂无专栏动态", "关注用户的专栏会显示在这里。")
             case .up: ("该 UP 暂无动态", "可更换 UP 主或下拉刷新。")
-            default: isVideoFeed ? ("暂无投稿视频", "关注用户的投稿视频会显示在这里。") : ("暂无动态", "登录后会显示你关注 UP 的动态。")
+            default: isVideoFeed ? ("暂无投稿视频", "关注用户的投稿视频会显示在这里。") : ("暂无动态", "关注 UP 主的新动态会显示在这里，下拉可刷新。")
             }
         EmptyStateView(title: title, systemImage: "sparkles", message: message)
     }

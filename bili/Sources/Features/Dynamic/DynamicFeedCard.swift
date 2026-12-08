@@ -71,7 +71,7 @@ struct DynamicFeedCardDisplayModel {
         let imageItems = pgc?.bodyImages(from: item.imageItems) ?? item.imageItems.filter { $0.normalizedURL != nil }
         let textSegments = pgc != nil ? (item.modules?.moduleDynamic?.desc?.segments ?? []) : item.textSegments
         let topLevelDisplayText = DynamicTextSegment.displayText(from: textSegments)
-        let authorName = item.author?.name ?? "Unknown"
+        let authorName = item.author?.name ?? "未知用户"
         let isPureTextDynamic =
             pgc == nil && video == nil && live == nil && paidContent == nil && imageItems.isEmpty
             && item.original == nil && !item.isForward && !(topLevelDisplayText?.isEmpty ?? true)

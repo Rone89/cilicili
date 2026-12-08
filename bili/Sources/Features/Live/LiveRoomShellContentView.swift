@@ -171,6 +171,7 @@ private struct LiveRoomPlainDanmakuTimeline: View {
     var trailingChromeClearance: CGFloat = 0
     var usesDarkForeground = true
     let onEnableDanmaku: () -> Void
+    var onReconnect: (() -> Void)? = nil
     @State private var followState = LiveRoomChatFollowState()
     private let bottomAnchorID = "live-room-plain-danmaku-bottom"
     private var visibleItems: ArraySlice<DanmakuItem> { renderState.snapshot.items.suffix(120) }
@@ -189,7 +190,8 @@ private struct LiveRoomPlainDanmakuTimeline: View {
                 LiveRoomDanmakuEmptyState(
                     phase: renderState.snapshot.connectionPhase, error: renderState.snapshot.connectionError,
                     isLoadingHistory: renderState.snapshot.isLoadingHistory,
-                    historyError: renderState.snapshot.historyError).frame(maxWidth: .infinity, maxHeight: .infinity)
+                    historyError: renderState.snapshot.historyError, onReconnect: onReconnect
+                ).frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 VStack(alignment: .leading, spacing: 0) {
                     if let connectionNotice {
@@ -298,13 +300,16 @@ private struct LiveRoomPortraitLayoutView: View {
             Color.black.frame(height: state.topSafeAreaInset).accessibilityHidden(true)
             Color.clear.frame(height: state.playerHeight).accessibilityHidden(true)
             LiveRoomBelowPlayerAnchorStrip(
-                viewModel: viewModel, onOpenAnchorProfile: onOpenAnchorProfile, onOpenRoomInfo: { showsRoomInfo = true }
+                viewModel: viewModel, trailingChromeClearance: state.trailingChromeClearance,
+                onOpenAnchorProfile: onOpenAnchorProfile, onOpenRoomInfo: { showsRoomInfo = true }
             )
             LiveRoomPlainDanmakuTimeline(
                 renderState: state.chatTimelineState, isDanmakuEnabled: viewModel.isDanmakuEnabled,
                 bottomSafeAreaInset: 0, trailingChromeClearance: state.trailingChromeClearance,
                 usesDarkForeground: false,
-                onEnableDanmaku: { viewModel.setDanmakuEnabled(true) }).padding(.bottom, state.bottomSafeAreaInset)
+                onEnableDanmaku: { viewModel.setDanmakuEnabled(true) },
+                onReconnect: { viewModel.refreshLiveToLatest() }
+            ).padding(.bottom, state.bottomSafeAreaInset)
         }.background(liveRoomGroupedBackground).ignoresSafeArea()
             .environment(\.appVideoSheetContext, state.videoSheetContext)
             .appAdaptiveVideoSheet(
@@ -318,10 +323,18 @@ private struct LiveRoomPortraitLayoutView: View {
     }
 }
 
+nonisolated enum LiveRoomLayoutPolicy {
+    static func quickActionColumns(isAccessibilitySize: Bool) -> Int { isAccessibilitySize ? 2 : 4 }
+    static func anchorStripTrailingPadding(trailingChromeClearance: CGFloat) -> CGFloat {
+        16 + max(0, trailingChromeClearance)
+    }
+}
+
 private struct LiveRoomBelowPlayerAnchorStrip: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.appThemeTintFillColor) private var appTintFillColor
     @ObservedObject var viewModel: LiveRoomViewModel
+    var trailingChromeClearance: CGFloat = 0
     let onOpenAnchorProfile: (VideoOwner) -> Void
     let onOpenRoomInfo: () -> Void
     private var onlineCount: String? {
@@ -359,9 +372,9 @@ private struct LiveRoomBelowPlayerAnchorStrip: View {
                 } label: {
                     Text(viewModel.isFollowingAnchor ? "已关注" : "+ 关注").font(.caption.weight(.semibold))
                         .foregroundStyle(viewModel.isFollowingAnchor ? Color.secondary : Color.white)
-                        .padding(.horizontal, 12).frame(minHeight: 34).background(
+                        .padding(.horizontal, 12).frame(minHeight: 38).background(
                             viewModel.isFollowingAnchor ? Color(.tertiarySystemFill) : appTintFillColor, in: Capsule())
-                        .contentShape(Capsule())
+                        .padding(.vertical, 3).contentShape(Rectangle()).padding(.vertical, -3)
                 }.buttonStyle(.plain).disabled(viewModel.isMutatingAnchorFollow)
                     .opacity(viewModel.isMutatingAnchorFollow ? 0.65 : 1)
                     .sensoryFeedback(.selection, trigger: viewModel.isFollowingAnchor)
@@ -370,10 +383,13 @@ private struct LiveRoomBelowPlayerAnchorStrip: View {
             }
             Button(action: onOpenRoomInfo) {
                 Label("简介", systemImage: "info.circle").font(.caption.weight(.medium)).foregroundStyle(.secondary)
-                    .padding(.horizontal, 10).frame(minHeight: 34).background(Color(.tertiarySystemFill), in: Capsule())
-                    .contentShape(Capsule())
+                    .padding(.horizontal, 10).frame(minHeight: 38).background(Color(.tertiarySystemFill), in: Capsule())
+                    .padding(.vertical, 3).contentShape(Rectangle()).padding(.vertical, -3)
             }.buttonStyle(.plain).accessibilityIdentifier("ui.live.roomInfo")
-        }.padding(.horizontal, 16).padding(.vertical, 8).background(Color(.secondarySystemGroupedBackground))
+        }.padding(.leading, 16)
+            .padding(
+                .trailing, LiveRoomLayoutPolicy.anchorStripTrailingPadding(trailingChromeClearance: trailingChromeClearance)
+            ).padding(.vertical, 8).background(Color(.secondarySystemGroupedBackground))
             .overlay(alignment: .bottom) { Divider() }
     }
 }
@@ -410,7 +426,7 @@ private struct LiveRoomInfoSheet: View {
     }
 }
 
-private enum LiveRoomPortraitMoreDestination: Hashable { case danmaku }
+private enum LiveRoomPortraitMoreDestination: Hashable { case danmaku, diagnostics }
 
 private struct LiveSettingsToastHostModifier: ViewModifier {
     @Binding var toastMessage: String?
@@ -429,7 +445,6 @@ private struct LiveSettingsToastHostModifier: ViewModifier {
 struct LiveRoomPortraitPlaybackSettings: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject var viewModel: LiveRoomViewModel
-    @State private var showsDiagnostics = false
     @State private var toastMessage: String?
     var body: some View {
         NavigationStack {
@@ -447,6 +462,17 @@ struct LiveRoomPortraitPlaybackSettings: View {
                     }
                 }
                 Section {
+                    Toggle(
+                        isOn: Binding(
+                            get: { viewModel.libraryStore.autoPictureInPictureOnExitEnabled },
+                            set: { viewModel.libraryStore.setAutoPictureInPictureOnExitEnabled($0) })
+                    ) {
+                        Label {
+                            Text("退出时自动应用内小窗").foregroundStyle(.primary)
+                        } icon: {
+                            Image(systemName: "rectangle.inset.bottomright.filled").foregroundStyle(.secondary)
+                        }
+                    }
                     NavigationLink(value: LiveRoomPortraitMoreDestination.danmaku) {
                         HStack {
                             Label {
@@ -460,32 +486,26 @@ struct LiveRoomPortraitPlaybackSettings: View {
                     }
                 }
                 Section {
-                    Button {
-                        showsDiagnostics = true
-                    } label: {
-                        HStack {
-                            Label {
-                                Text("直播播放诊断").foregroundStyle(.primary)
-                            } icon: {
-                                Image(systemName: "waveform.path.ecg.rectangle").foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            Image(systemName: "chevron.right").font(.caption2.weight(.semibold))
-                                .foregroundStyle(.tertiary)
+                    NavigationLink(value: LiveRoomPortraitMoreDestination.diagnostics) {
+                        Label {
+                            Text("直播播放诊断").foregroundStyle(.primary)
+                        } icon: {
+                            Image(systemName: "waveform.path.ecg.rectangle").foregroundStyle(.secondary)
                         }
                     }
                 }
             }.listStyle(.insetGrouped).listSectionSpacing(12)
                 .appNativeSheetRootChrome(title: "播放设置") {
                     dismiss()
-                }.navigationDestination(for: LiveRoomPortraitMoreDestination.self) { _ in
-                    LiveRoomPortraitDanmakuSubpage(viewModel: viewModel)
+                }.navigationDestination(for: LiveRoomPortraitMoreDestination.self) { destination in
+                    switch destination {
+                    case .danmaku:
+                        LiveRoomPortraitDanmakuSubpage(viewModel: viewModel)
+                    case .diagnostics:
+                        LivePlaybackDiagnosticsSheet(viewModel: viewModel, embedsNavigationStack: false)
+                    }
                 }
         }.modifier(LiveSettingsToastHostModifier(toastMessage: $toastMessage, topPadding: 56))
-            .sheet(isPresented: $showsDiagnostics) {
-                LivePlaybackDiagnosticsSheet(viewModel: viewModel).softTopScrollEdgeContainer()
-                    .appNativeNonVideoSheetSizing(kind: .mediumOrLarge, wideSizing: .form)
-            }
     }
     private var danmakuSummary: String {
         viewModel.isDanmakuEnabled ? "\(viewModel.danmakuSettings.danmakuKit.displayArea.title) 区域" : "已关闭"
@@ -493,18 +513,23 @@ struct LiveRoomPortraitPlaybackSettings: View {
 }
 
 private struct LiveRoomQuickActionsGrid: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @ObservedObject var viewModel: LiveRoomViewModel
     @ObservedObject var libraryStore: LibraryStore
     let style: PlaybackSettingsSurfaceStyle
     let onDismiss: () -> Void
     let onShowToast: (String) -> Void
     @State private var isCapturingScreenshot = false
-    private let columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: 4)
+    private var columns: [GridItem] {
+        Array(
+            repeating: GridItem(.flexible(), spacing: 8),
+            count: LiveRoomLayoutPolicy.quickActionColumns(isAccessibilitySize: dynamicTypeSize.isAccessibilitySize))
+    }
     var body: some View {
         LazyVGrid(columns: columns, spacing: 8) {
             quickTile(title: viewModel.isDanmakuEnabled ? "弹幕已开" : "弹幕已关",
                 systemImage: viewModel.isDanmakuEnabled ? "text.bubble.fill" : "text.bubble",
-                isActive: viewModel.isDanmakuEnabled, action: viewModel.toggleDanmaku
+                isActive: viewModel.isDanmakuEnabled, isToggle: true, action: viewModel.toggleDanmaku
             ).sensoryFeedback(.selection, trigger: viewModel.isDanmakuEnabled)
             quickTile(title: isCapturingScreenshot ? "保存中" : "截图", systemImage: "camera", isActive: false,
                 isDisabled: isCapturingScreenshot) {
@@ -518,42 +543,45 @@ private struct LiveRoomQuickActionsGrid: View {
                 }
             }
             quickTile(title: "刷新最新", systemImage: "arrow.clockwise", isActive: false, action: viewModel.refreshLiveToLatest)
-            quickTile(title: "立即小窗", systemImage: "rectangle.inset.bottomright.filled", isActive: false,
+            quickTile(title: "立即小窗", systemImage: "pip.enter", isActive: false,
                 isDisabled: viewModel.playerViewModel == nil || viewModel.isLiveListenModeEnabled) {
                 guard !viewModel.isLiveListenModeEnabled else { return }
                 viewModel.pendingInAppMiniPlayerAfterSettingsDismiss = true
                 onDismiss()
             }
-            quickTile(title: "应用外画中画", systemImage: libraryStore.pictureInPictureEnabled ? "pip.fill" : "pip",
-                isActive: libraryStore.pictureInPictureEnabled
+            quickTile(title: "画中画", systemImage: libraryStore.pictureInPictureEnabled ? "pip.fill" : "pip",
+                isActive: libraryStore.pictureInPictureEnabled, isToggle: true
             ) { libraryStore.setPictureInPictureEnabled(!libraryStore.pictureInPictureEnabled) }
-            quickTile(title: "应用内小窗", systemImage: libraryStore.autoPictureInPictureOnExitEnabled
-                    ? "rectangle.inset.bottomright.filled" : "rectangle.on.rectangle",
-                isActive: libraryStore.autoPictureInPictureOnExitEnabled
-            ) { libraryStore.setAutoPictureInPictureOnExitEnabled(!libraryStore.autoPictureInPictureOnExitEnabled) }
             quickTile(title: "后台播放",
                 systemImage: viewModel.isBackgroundPlaybackEnabled ? "speaker.wave.2.fill" : "speaker.wave.2",
-                isActive: viewModel.isBackgroundPlaybackEnabled
+                isActive: viewModel.isBackgroundPlaybackEnabled, isToggle: true
             ) { viewModel.setBackgroundPlaybackEnabled(!viewModel.isBackgroundPlaybackEnabled) }
             quickTile(title: viewModel.isSwitchingLiveListenMode
                     ? "切换中" : (viewModel.isLiveListenModeEnabled ? "听直播中" : "听直播"), systemImage: "headphones",
-                isActive: viewModel.isLiveListenModeEnabled, isDisabled: viewModel.isSwitchingLiveListenMode,
+                isActive: viewModel.isLiveListenModeEnabled, isToggle: true,
+                isDisabled: viewModel.isSwitchingLiveListenMode,
                 action: viewModel.toggleLiveListenMode)
         }
     }
     private func quickTile(
-        title: String, systemImage: String, isActive: Bool, isDisabled: Bool = false, action: @escaping () -> Void
+        title: String, systemImage: String, isActive: Bool, isToggle: Bool = false, isDisabled: Bool = false,
+        action: @escaping () -> Void
     ) -> some View {
         let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
         return Button(action: action) {
             VStack(spacing: 6) {
                 Image(systemName: systemImage).font(.system(size: 18, weight: .medium)).frame(height: 18)
-                Text(title).font(.caption2.weight(.medium)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.82)
-            }.foregroundStyle(isActive ? Color.accentColor : Color.primary).frame(maxWidth: .infinity).frame(height: 64)
+                Text(title).font(.caption2.weight(.medium)).monospacedDigit()
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1).minimumScaleFactor(0.82)
+                    .multilineTextAlignment(.center)
+            }.foregroundStyle(isActive ? Color.accentColor : Color.primary).padding(.horizontal, 4)
+                .padding(.vertical, 8).frame(maxWidth: .infinity, minHeight: 64)
                 .background(isActive ? style.activeTileBackground : style.tileBackground, in: shape).overlay {
                     shape.strokeBorder(isActive ? style.activeTileBorder : style.cardBorder, lineWidth: 0.7)
                 }.contentShape(shape)
         }.buttonStyle(.borderless).disabled(isDisabled).opacity(isDisabled ? 0.45 : 1)
+            .accessibilityValue(isToggle ? (isActive ? "已开启" : "已关闭") : "")
+            .accessibilityAddTraits(isActive ? .isSelected : [])
     }
 }
 
@@ -721,13 +749,18 @@ struct LiveRoomPlaybackSettingsPanel: View {
                 }
             }
             VStack(spacing: 0) {
-                if viewModel.playerViewModel != nil, !viewModel.isLiveListenModeEnabled {
-                    actionRow(title: "应用内小窗", systemImage: "rectangle.inset.bottomright.filled", value: "缩成小窗并返回") {
-                        viewModel.pendingInAppMiniPlayerAfterSettingsDismiss = true
-                        onDismiss()
-                    }
-                    Divider().overlay(style.dividerColor)
-                }
+                Toggle(
+                    isOn: Binding(
+                        get: { viewModel.libraryStore.autoPictureInPictureOnExitEnabled },
+                        set: { viewModel.libraryStore.setAutoPictureInPictureOnExitEnabled($0) })
+                ) {
+                    Label {
+                        Text("退出时自动应用内小窗").foregroundStyle(.primary)
+                    } icon: {
+                        Image(systemName: "rectangle.inset.bottomright.filled").foregroundStyle(.secondary)
+                    }.font(.subheadline)
+                }.padding(.horizontal, 14).padding(.vertical, 10)
+                Divider().overlay(style.dividerColor)
                 Toggle(isOn: Binding(
                         get: { viewModel.danmakuSettings.hidesInPortrait }, set: viewModel.setDanmakuHidesInPortrait)
                 ) {
@@ -786,19 +819,27 @@ private struct LiveRoomDanmakuEmptyState: View {
     let error: String?
     let isLoadingHistory: Bool
     let historyError: String?
+    var onReconnect: (() -> Void)? = nil
     var body: some View {
-        Group {
-            if showsLoadingIndicator {
-                ProgressView(title)
-            } else {
-                ContentUnavailableView {
-                    Label(title, systemImage: systemImage)
-                } description: {
-                    if let subtitle { Text(subtitle) }
+        if showsLoadingIndicator {
+            ProgressView(title)
+                .accessibilityLabel(title)
+        } else {
+            ContentUnavailableView {
+                Label(title, systemImage: systemImage)
+            } description: {
+                if let subtitle { Text(subtitle) }
+            } actions: {
+                if showsReconnectAction, let onReconnect {
+                    Button(action: onReconnect) {
+                        Label("重新连接", systemImage: "arrow.clockwise")
+                    }.buttonStyle(.bordered).buttonBorderShape(.capsule)
                 }
             }
-        }.accessibilityElement(children: .combine)
-            .accessibilityLabel([title, subtitle].compactMap { $0 }.joined(separator: "，"))
+        }
+    }
+    private var showsReconnectAction: Bool {
+        phase == .failed || phase == .stopped
     }
     private var showsLoadingIndicator: Bool {
         if isLoadingHistory { return true }

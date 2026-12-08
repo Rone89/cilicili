@@ -6,6 +6,7 @@ import UIKit
 
 @MainActor struct LivePlaybackDiagnosticsSheet: View {
     @ObservedObject var viewModel: LiveRoomViewModel
+    var embedsNavigationStack = true
     @ObservedObject private var performanceStore = PlayerPerformanceStore.shared
     @Environment(\.dismiss) private var dismiss
     @State private var didCopyDiagnostics = false
@@ -16,8 +17,34 @@ import UIKit
             ? viewModel.streamCandidates[viewModel.currentCandidateIndex] : nil
     }
     var body: some View {
-        NavigationStack {
-            Form {
+        if embedsNavigationStack {
+            NavigationStack {
+                diagnosticsForm.appNativeSheetRootChrome(title: "直播播放诊断") {
+                    dismiss()
+                } trailing: {
+                    copyButton
+                }
+            }
+        } else {
+            diagnosticsForm.appNativeSheetSubpageChrome(title: "直播播放诊断") {
+                dismiss()
+            } trailing: {
+                copyButton
+            }
+        }
+    }
+    private var copyButton: some View {
+        Button {
+            UIPasteboard.general.string = LivePlaybackDiagnosticsTextBuilder(
+                viewModel: viewModel, performanceSession: performanceSession
+            ).text
+            didCopyDiagnostics = true
+        } label: {
+            Image(systemName: "doc.on.doc")
+        }.tint(.primary).accessibilityLabel("复制直播播放诊断")
+    }
+    private var diagnosticsForm: some View {
+        Form {
                 if didCopyDiagnostics {
                     Section { Label("诊断信息已复制", systemImage: "checkmark.circle.fill").foregroundStyle(.green) }
                 }
@@ -62,24 +89,8 @@ import UIKit
                 }
                 Section("性能记录") { performanceRows }
                 Section("旋转") { LivePlaybackDiagnosticsRotationRows(state: viewModel.liveRotationSurfaceAlignmentState) }
-                Section("直播优化") {
-                    ForEach(["并行启动", "CDN 自适应", "慢启动换线", "HLS 快启动", "弹幕合批", "旋转画面稳定"], id: \.self) {
-                        row($0, value: "固定开启")
-                    }
-                }
                 Section("弹幕") { LivePlaybackDiagnosticsDanmakuRows(store: viewModel.liveDanmakuRenderStore) }
-            }.appNativeSheetRootChrome(title: "直播播放诊断") {
-                dismiss()
-            } trailing: {
-                Button {
-                    UIPasteboard.general.string = LivePlaybackDiagnosticsTextBuilder(
-                            viewModel: viewModel, performanceSession: performanceSession).text
-                    didCopyDiagnostics = true
-                } label: {
-                    Image(systemName: "doc.on.doc")
-                }.tint(.primary).accessibilityLabel("复制直播播放诊断")
             }
-        }
     }
     @ViewBuilder private var performanceRows: some View {
         if let session = performanceSession {

@@ -19,7 +19,22 @@ struct LiveView: View {
     }
 }
 
+nonisolated enum LiveFeedCategoryPresentation {
+    static func activeCategoryLabel(selected: LiveFeedCategory?, categories: [LiveAreaGroup]) -> String? {
+        guard let selected else { return nil }
+        guard let group = categories.first(where: { $0.id == selected.parentID }) else { return "已选分区" }
+        if selected.areaID > 0, let child = group.children.first(where: { $0.id == selected.areaID }) {
+            return "\(group.name) · \(child.name)"
+        }
+        return group.name
+    }
+    static func effectiveColumnCount(baseColumnCount: Int, isAccessibilitySize: Bool) -> Int {
+        isAccessibilitySize ? 1 : max(1, baseColumnCount)
+    }
+}
+
 struct LiveFeedScreenContent: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @EnvironmentObject private var dependencies: AppDependencies
     @ObservedObject var holder: LiveViewModelHolder
@@ -32,12 +47,14 @@ struct LiveFeedScreenContent: View {
             GeometryReader { proxy in
                 let metrics = liveFeedGridMetrics(
                     size: AdaptiveLayoutPolicy.safeContentSize(for: proxy), horizontalSizeClass: horizontalSizeClass)
+                let columnCount = LiveFeedCategoryPresentation.effectiveColumnCount(
+                    baseColumnCount: metrics.columnCount, isAccessibilitySize: dynamicTypeSize.isAccessibilitySize)
                 ScrollView {
-                    LiveFeedSkeletonList(columnCount: metrics.columnCount).adaptiveCenteredFeedContainer(
+                    LiveFeedSkeletonList(columnCount: columnCount).adaptiveCenteredFeedContainer(
                         maxWidth: AdaptiveLayoutPolicy.multiColumnFeedMaxWidth, horizontalInset: metrics.inset,
                         trailingChromeClearance: AdaptiveLayoutPolicy.duoFoldedTrailingChromeClearance(for: proxy))
                 }.rootFloatingTabBarContentPadding().nativeTopScrollEdgeEffect(hidesRootNavigationTitle: false)
-                    .background(Color(.systemBackground))
+                    .background(Color(.systemGroupedBackground))
             }.duoCoverFullWidthContainer().task { holder.configure(api: dependencies.api) }
         }
     }
@@ -65,6 +82,9 @@ private struct LiveTitleScrollSample: Equatable {
 
 struct LiveFeedView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.appThemeTintColor) private var appTintColor
+    @Environment(\.appThemeSoftBadgeTextColor) private var softBadgeTextColor
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.feedChromeTitleState) private var titleState
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @ObservedObject var viewModel: LiveViewModel
@@ -74,7 +94,16 @@ struct LiveFeedView: View {
     @State private var containerSize: CGSize = .zero
     @State private var trailingChromeClearance: CGFloat = 0
     private var gridMetrics: (inset: CGFloat, columnCount: Int) {
-        liveFeedGridMetrics(size: containerSize, horizontalSizeClass: horizontalSizeClass)
+        let base = liveFeedGridMetrics(size: containerSize, horizontalSizeClass: horizontalSizeClass)
+        return (
+            base.inset,
+            LiveFeedCategoryPresentation.effectiveColumnCount(
+                baseColumnCount: base.columnCount, isAccessibilitySize: dynamicTypeSize.isAccessibilitySize)
+        )
+    }
+    private var activeCategoryLabel: String? {
+        LiveFeedCategoryPresentation.activeCategoryLabel(
+            selected: viewModel.selectedCategory, categories: viewModel.categories)
     }
     var body: some View {
         ScrollViewReader { proxy in
@@ -86,6 +115,30 @@ struct LiveFeedView: View {
         return ScrollView {
             LazyVStack(spacing: 0) {
                 Color.clear.frame(height: 0).id("live.feed.top")
+                if let activeCategoryLabel {
+                    HStack(spacing: 10) {
+                        Label("当前分区：\(activeCategoryLabel)", systemImage: "line.3.horizontal.decrease.circle.fill")
+                            .font(.subheadline.weight(.semibold)).foregroundStyle(softBadgeTextColor).lineLimit(1)
+                        Spacer(minLength: 6)
+                        Button {
+                            viewModel.selectCategory(nil)
+                        } label: {
+                            HStack(spacing: 4) {
+                                Text("重置")
+                                Image(systemName: "xmark.circle.fill")
+                            }.font(.caption.weight(.semibold)).foregroundStyle(softBadgeTextColor)
+                                .padding(.horizontal, 10).frame(minHeight: 34)
+                                .background(appTintColor.opacity(0.14), in: Capsule())
+                                .contentShape(Capsule())
+                        }.buttonStyle(.plain).accessibilityLabel("重置直播分区为推荐")
+                            .accessibilityIdentifier("live.feed.categoryReset")
+                    }.padding(.horizontal, 12).padding(.vertical, 6).frame(minHeight: 44).background(
+                        appTintColor.opacity(0.10), in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    ).overlay {
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .strokeBorder(appTintColor.opacity(0.28), lineWidth: 0.75)
+                    }.padding(.bottom, 12).accessibilityIdentifier("live.feed.activeCategoryBanner")
+                }
                 if let followedViewModel { LiveFeedFollowedSection(viewModel: followedViewModel) }
                 LiveFeedContent(viewModel: viewModel, columnCount: metrics.columnCount)
                 LiveFeedPaginationFooter(viewModel: viewModel)
@@ -150,7 +203,7 @@ private struct LiveFeedFollowedSection: View {
                     owner: VideoOwner(mid: room.uid ?? 0, name: room.uname, face: room.face), liveRoom: room)
             }
             FollowedLiveStrip(
-                items: items, isLoading: viewModel.state == .idle || viewModel.state.isLoading, title: "我关注的直播",
+                items: items, isLoading: viewModel.state == .idle || viewModel.state.isLoading, title: "关注直播",
                 isLoadingMore: viewModel.isLoadingMore, onLoadMore: viewModel.hasMore ? { loadMore() } : nil)
         }
     }
@@ -325,16 +378,24 @@ struct LiveRoomCard: View {
     let room: LiveRoom
     private var title: String { room.title.nilIfEmpty ?? "直播间" }
     private var anchorName: String { room.uname.nilIfEmpty ?? "UP 主" }
+    private var areaLabel: String? { room.areaName?.nilIfEmpty ?? room.parentAreaName?.nilIfEmpty }
+    private var onlineLabel: String? {
+        guard let online = room.online, online > 0 else { return nil }
+        return BiliFormatters.compactCount(online)
+    }
     private func coverThumbnail(_ raw: String?) -> URL? {
         raw.map { $0.biliCoverThumbnailURL(width: 420, height: 236) }.flatMap(URL.init(string:))
     }
     private var avatarFallbackURL: URL? {
         room.face.flatMap { URL(string: $0.normalizedBiliURL().biliAvatarThumbnailURL(size: 240)) }
     }
+    private var accessibilitySummary: String {
+        [title, anchorName, areaLabel, onlineLabel.map { "\($0) 人在线" }].compactMap { $0 }.joined(separator: "，")
+    }
     var body: some View {
         let candidates = room.coverCandidates
         VStack(alignment: .leading, spacing: 8) {
-            Color.gray.opacity(0.14).aspectRatio(16 / 10, contentMode: .fit).overlay {
+            Color.gray.opacity(0.14).aspectRatio(16 / 9, contentMode: .fit).overlay {
                 CachedRemoteImage(
                     url: coverThumbnail(candidates.first), fallbackURL: coverThumbnail(candidates.dropFirst().first),
                     targetPixelSize: 420, animatesAppearance: false) { image in
@@ -342,6 +403,27 @@ struct LiveRoomCard: View {
                 } placeholder: {
                     coverFallbackPlaceholder
                 }.frame(maxWidth: .infinity, maxHeight: .infinity).clipped()
+            }.overlay(alignment: .bottom) {
+                if areaLabel != nil || onlineLabel != nil {
+                    VideoCoverBottomScrim()
+                }
+            }.overlay(alignment: .bottom) {
+                if areaLabel != nil || onlineLabel != nil {
+                    HStack(spacing: 6) {
+                        if let areaLabel {
+                            Text(areaLabel).font(.caption2.weight(.semibold)).foregroundStyle(.white).lineLimit(1)
+                                .padding(.horizontal, 6).padding(.vertical, 2)
+                                .background(Color.black.opacity(0.55), in: Capsule())
+                        }
+                        Spacer(minLength: 4)
+                        if let onlineLabel {
+                            HStack(spacing: 3) {
+                                Image(systemName: "person.2.fill").font(.system(size: 10, weight: .semibold))
+                                Text(onlineLabel).font(.caption2.weight(.semibold)).monospacedDigit()
+                            }.foregroundStyle(.white).lineLimit(1).shadow(color: .black.opacity(0.45), radius: 2, y: 1)
+                        }
+                    }.padding(.horizontal, 7).padding(.bottom, 6)
+                }
             }.videoCardBorderedCover(cornerRadius: 16)
             VStack(alignment: .leading, spacing: 5) {
                 StableVideoTitleText(title, style: .homeCompact).frame(
@@ -354,18 +436,25 @@ struct LiveRoomCard: View {
         }.frame(maxWidth: .infinity, alignment: .leading)
             .videoCardBorderedSurface(cornerRadius: 16, showsShadow: false, usesGroupedSurface: true)
             .contentShape(Rectangle()).accessibilityElement(children: .combine)
-            .accessibilityLabel("\(title)，\(anchorName)")
+            .accessibilityLabel(accessibilitySummary)
     }
     @ViewBuilder private var coverFallbackPlaceholder: some View {
-        let base = Color.gray.opacity(0.14).overlay {
-            Image(systemName: "play.tv").font(.title3).foregroundStyle(.secondary)
-        }
-        if let avatarFallbackURL {
-            CachedRemoteImage(url: avatarFallbackURL, targetPixelSize: 420, animatesAppearance: false) { image in
-                image.resizable().scaledToFill()
-            } placeholder: {
-                base
+        let base = LinearGradient(
+            colors: [Color(.secondarySystemFill), Color(.tertiarySystemFill)], startPoint: .topLeading,
+            endPoint: .bottomTrailing)
+        ZStack {
+            base
+            if let avatarFallbackURL {
+                CachedRemoteImage(url: avatarFallbackURL, targetPixelSize: 180, animatesAppearance: false) { image in
+                    image.resizable().scaledToFill()
+                } placeholder: {
+                    Image(systemName: "play.tv").font(.title3).foregroundStyle(.secondary)
+                }.frame(width: 48, height: 48).clipShape(Circle()).overlay {
+                    Circle().strokeBorder(Color.white.opacity(0.75), lineWidth: 1.5)
+                }.shadow(color: .black.opacity(0.18), radius: 6, y: 2)
+            } else {
+                Image(systemName: "play.tv").font(.title3).foregroundStyle(.secondary)
             }
-        } else { base }
+        }
     }
 }

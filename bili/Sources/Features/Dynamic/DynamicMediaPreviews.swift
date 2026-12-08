@@ -135,7 +135,7 @@ struct DynamicOriginalPreview: View {
                     let identity = HStack(spacing: 6) {
                         Image(systemName: "quote.opening").font(.caption2.weight(.bold)).foregroundStyle(appTintColor)
                         Text("转发自").font(.caption.weight(.semibold)).foregroundStyle(.secondary).lineLimit(1)
-                        Text("@\(author.name ?? "Unknown")").font(.caption.weight(.semibold)).foregroundStyle(.primary)
+                        Text("@\(author.name ?? "未知用户")").font(.caption.weight(.semibold)).foregroundStyle(.primary)
                             .lineLimit(1)
                     }.contentShape(Rectangle())
                     if let authorOwner, authorOwner.mid > 0 {
