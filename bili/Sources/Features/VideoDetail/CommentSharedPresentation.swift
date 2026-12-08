@@ -1701,6 +1701,14 @@ struct CommentShareCardPayload: Identifiable {
     let contentOwnerMID: Int?
 }
 
+nonisolated enum CommentShareCardLayoutPolicy {
+    static let exportCardWidth: CGFloat = 350
+    static func previewCardWidth(containerWidth: CGFloat, horizontalPadding: CGFloat = 16) -> CGFloat {
+        guard containerWidth.isFinite, containerWidth > 0 else { return exportCardWidth }
+        return min(max(containerWidth - horizontalPadding * 2, 240), exportCardWidth)
+    }
+}
+
 struct CommentShareCardSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
@@ -1710,7 +1718,6 @@ struct CommentShareCardSheet: View {
     @State private var showsFooterQR = true
     @State private var avatarsByURL: [String: UIImage] = [:]
     @State private var isExporting = false
-    private var cardWidth: CGFloat { 350 }
     private var shareURLString: String {
         guard let first = payload.comments.first else { return "" }
         let type = Int(payload.target?.type ?? 1)
@@ -1739,10 +1746,14 @@ struct CommentShareCardSheet: View {
     }
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(spacing: 16) {
-                    cardContent(displayColorScheme: colorScheme).shadow(color: .black.opacity(0.08), radius: 14, y: 6)
-                        .padding(.horizontal, 16).padding(.top, 12)
+            GeometryReader { proxy in
+                let previewWidth = CommentShareCardLayoutPolicy.previewCardWidth(containerWidth: proxy.size.width)
+                ScrollView {
+                    VStack(spacing: 16) {
+                        cardContent(displayColorScheme: colorScheme, width: previewWidth).shadow(
+                            color: .black.opacity(0.08), radius: 14, y: 6
+                        ).padding(.horizontal, 16).padding(.top, 12)
+                    }.frame(maxWidth: .infinity)
                 }
             }.background(Color(uiColor: .systemGroupedBackground))
                 .navigationTitle(payload.comments.count > 1 ? "保存对话链卡片" : "保存评论卡片")
@@ -1757,29 +1768,35 @@ struct CommentShareCardSheet: View {
                         Button {
                             showsFooterQR.toggle()
                         } label: {
-                            Image(systemName: showsFooterQR ? "qrcode" : "qrcode.viewfinder")
+                            Label(
+                                showsFooterQR ? "隐藏二维码与来源" : "显示二维码与来源",
+                                systemImage: showsFooterQR ? "qrcode" : "qrcode.viewfinder"
+                            ).labelStyle(.iconOnly)
                         }.tint(.primary).accessibilityLabel(showsFooterQR ? "隐藏二维码与来源" : "显示二维码与来源")
                         Button {
                             Task { await exportCardImage(isShare: true) }
                         } label: {
-                            Image(systemName: "square.and.arrow.up")
+                            Label("分享", systemImage: "square.and.arrow.up").labelStyle(.iconOnly)
                         }.tint(.primary).disabled(isExporting).accessibilityLabel("分享")
+                    }
+                    ToolbarItem(placement: .topBarTrailing) {
                         Button {
                             Task { await exportCardImage(isShare: false) }
                         } label: {
                             if isExporting {
-                                ProgressView()
+                                ProgressView().controlSize(.small)
                             } else {
                                 Text("保存")
                             }
-                        }.fontWeight(.semibold).tint(.primary).disabled(isExporting).accessibilityLabel("保存到相册")
+                        }.buttonStyle(.borderedProminent).tint(appTintColor).fontWeight(.semibold)
+                            .disabled(isExporting).accessibilityLabel("保存到相册")
                     }
                 }.toolbarVisibility(.hidden, for: .bottomBar).task {
                 await preloadAvatars()
             }
         }.appNativeNonVideoSheetSizing(kind: .mediumOrLarge, wideSizing: .form)
     }
-    private func cardContent(displayColorScheme: ColorScheme) -> some View {
+    private func cardContent(displayColorScheme: ColorScheme, width: CGFloat) -> some View {
         let cardBg = displayColorScheme == .dark ? Color(uiColor: .secondarySystemGroupedBackground) : Color.white
         return VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(payload.comments.enumerated()), id: \.element.id) { index, comment in
@@ -1793,7 +1810,7 @@ struct CommentShareCardSheet: View {
                         Text("cilicili · 评论分享").font(.caption.weight(.semibold)).foregroundStyle(.primary)
                         if !shareURLString.isEmpty { Text("识别右侧二维码定位原评论").font(.caption2).foregroundStyle(.secondary) }
                         Text(BiliFormatters.publishDate(Int(Date().timeIntervalSince1970))).font(.caption2)
-                            .foregroundStyle(.tertiary)
+                            .foregroundStyle(.secondary)
                     }
                     Spacer(minLength: 8)
                     if let qrImage {
@@ -1804,11 +1821,11 @@ struct CommentShareCardSheet: View {
                             Image(uiImage: qrImage).interpolation(.none).resizable().frame(width: 64, height: 64)
                                 .padding(4).background(
                                     Color.white, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                        }.buttonStyle(.plain)
+                        }.buttonStyle(.plain).accessibilityLabel("复制评论定位链接").accessibilityHint("轻点复制原评论链接")
                     }
                 }.padding(16)
             }
-        }.frame(width: cardWidth, alignment: .leading).background(
+        }.frame(width: width, alignment: .leading).background(
             cardBg, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
     private func commentCardRow(_ comment: Comment) -> some View {
@@ -1861,8 +1878,9 @@ struct CommentShareCardSheet: View {
         isExporting = true
         defer { isExporting = false }
         let renderer = ImageRenderer(
-            content: cardContent(displayColorScheme: colorScheme).environment(\.colorScheme, colorScheme).environment(
-                \.appThemeTintColor, appTintColor))
+            content: cardContent(
+                displayColorScheme: colorScheme, width: CommentShareCardLayoutPolicy.exportCardWidth
+            ).environment(\.colorScheme, colorScheme).environment(\.appThemeTintColor, appTintColor))
         renderer.scale = 3.0
         guard let image = renderer.uiImage else {
             onToast("生成评论卡片失败")
@@ -2052,6 +2070,7 @@ struct DynamicCommentFullRowReplyTarget<Content: View>: View {
 }
 
 private struct CommentHighlightFlashModifier: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let isHighlighted: Bool
     let tintColor: Color
     let steadyOpacity: Double
@@ -2064,6 +2083,10 @@ private struct CommentHighlightFlashModifier: ViewModifier {
     private func triggerFlashIfNeeded() {
         guard isHighlighted else {
             flashOpacity = 0
+            return
+        }
+        if reduceMotion {
+            flashOpacity = max(0.10, steadyOpacity)
             return
         }
         flashOpacity = max(0.18, steadyOpacity)

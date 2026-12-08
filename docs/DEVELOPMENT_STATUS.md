@@ -8550,3 +8550,31 @@
 - **已验证结果**：
   - `iPhone 18 Pro Max (iOS 27.0)` 模拟器 Build `2.0.3 (644)`：`AppleHIGPartSixCraftPolishTests` 与 `ZoomyLongImageViewerTests` 全部通过（`** TEST SUCCEEDED **`）。
   - 真机 `RCe2027`（`00008160-001C311028434036`）：已签名安装并拉起 `Release` Build `2.0.3 (645)`（`app.bamboo2779.brussels691`，SHA-256 `fac72c9a19054dbef56db88e7af398f25738cd0045bfc4136c77aaae3ee65aff`）。
+
+
+
+### 本轮更新（2026-12-09：Apple HIG Part 7 弹幕发送与设置、视频详情主题色/番剧对比度、消息中心子页与全库 Duo 工具栏/设置子页精修，Build 646 / 647）
+- **分支与工作区**：独立 worktree `/Users/rayc/Desktop/ccswift/build/worktrees/ui-hig-polish`，分支 `feat/apple-hig-ui-polish`（基于 `1a41d679` / Build `645`，主仓 `/Users/rayc/Desktop/ccswift` 零改动）；先递增至 `646` 完成 `iPhone 18 Pro Max` 模拟器 11 组单测回归，再递增至 `647` 完成真机 Release 编译与签名安装（6 处 `CURRENT_PROJECT_VERSION = 647`，`MARKETING_VERSION = 2.0.3`）。
+- **审批范围与设计取舍（均按方案 1 落地）**：
+  - **取舍 #1（设置页 `?` 说明气泡 `MineSettingsInfoTip`）**：采用方案 1（渐进收口）— 移除 Duo 设置与 `Section footer` 重复的 `?` 气泡、将设置备份页白底大段说明迁入原生 `Section footer` 并补齐状态变更 `AccessibilityNotification.Announcement` 语音播报，其余 `?` 保留紧凑视觉并将隐形触控热区由 `28pt` 扩至 `36×36pt`。
+  - **取舍 #2（弹幕发送器关闭入口）**：采用方案 1 — 在输入栏最左侧新增低调 `✕` 关闭圆钮（`video.detail.danmakuComposer.close`，含 `44pt` 垂直扩展热区与 `.keyboardShortcut(.escape)`），同时补齐背景遮罩无障碍关闭语义、宿主 `UIKeyCommand` 硬件 `Esc` 与 VoiceOver `.accessibilityAction(.escape)`。
+- **已实现改动**：
+  1. **模块 A（弹幕发送器与弹幕设置面板）**（`VideoDetailDanmakuActions.swift`、`VideoDetailDanmakuOverlayAndSettings.swift`）：
+     - 新增 `DanmakuComposerAccessibilityPolicy`：修正禁用态发送按钮浅色模式对比度（`.white` → `.secondary`）、未登录态正确禁用发送、清空键热区扩至 `32×32pt` 且升至 `.secondary`；样式面板取消 `width: 32` 固定标签宽并在 AX 字号下纵向堆叠，14 个预设色补齐中文色名与基于亮度的选中对勾，网格改自适应 `36×36pt` 热区，面板动效响应 `accessibilityReduceMotion`。
+     - 新增 `DanmakuSettingsAccessibilityPolicy`：显示区域/帧率/字体粗细胶囊由 `30pt` 升级至 `minHeight: 38pt` 且支持 AX 折行；「同屏上限」滑块补齐 `.accessibilityValue(kit.maxVisibleCountTitle)`（正确播报 `"不限"`）；实时预览卡锁定最低 `11pt` 字号并合并为单句无障碍摘要；类型筛选 AX 下自动单列，折叠项补齐展开态播报与 `reduceMotion`。
+  2. **模块 B（视频详情主题色、番剧对比度与横屏抽屉）**（`VideoDetailInfoAndActionStrip.swift`、`VideoDetailEpisodeAndPageSelection.swift`、`VideoDetailPlaybackSettingsMenu.swift`）：
+     - `VideoDetailPgcResolutionPlaceholder` 固定 `.environment(\.colorScheme, .dark)`，把「网页查看」升级为清晰高对比白框按钮（`minHeight: 44pt`），根治浅色模式 `1:1` 黑底黑字不可见问题；重试按钮加载中内联显示 `ProgressView`。
+     - `VideoDetailPinnedStaticProgressTrack` 进度填充色由硬编码粉色改为读取 `@Environment(\.appThemeTintColor)`，与用户自选主题色实时统一。
+     - 横屏播放设置抽屉返回/关闭圆钮外扩 `44×44pt` 隐形热区，背景叠加 `colorSchemeContrast == .increased` 强边框回退；视频详情与分P/分集共 9 处微动效接入 `accessibilityReduceMotion`。
+  3. **模块 C（消息中心通知子页）**（`AccountMessageCenterView.swift`）：
+     - 新增 `AccountMessagePresentationPolicy`：将点赞通知「已停止提醒」徽标与变更中 `ProgressView` 移至元信息行（时间戳旁），修复有封面图时 `else if` 吞掉静音图标的功能级视觉 Bug。
+     - 通知行新增原生 `.swipeActions(edge: .trailing, allowsFullSwipe: false)`（左滑触发二次确认删除与点赞提醒静音/恢复）；评论定位弹窗补齐 `"评论详情"` 标题；上下文引用改原生 `2.5pt` 竖条；新增粉丝时间戳由 `.tertiary` 升至 `.secondary`。
+  4. **模块 D（全库 iPhone Duo 工具栏标签、评论分享卡片与设置子页一致性）**（`AccountMessageCenterView.swift`、`AccountLibraryManagement.swift`、`ArticleDetailView.swift`、`VideoDetailEpisodeAndPageSelection.swift`、`CommentSharedPresentation.swift`、`MineSettingsViews.swift`、`MineContentFilterSettingsView.swift`、`MinePlaybackSettingsView.swift`）：
+     - 全库 9+ 处工具栏纯图标按钮统一升级为 `Label("中文操作名", systemImage:)`，确保 iPhone Duo 竖栏系统溢出菜单完整显示中文标题。
+     - `CommentShareCardSheet` 新增 `CommentShareCardLayoutPolicy`（预览按容器宽自适应防窄屏裁切，导出维持 `350pt @3x`），拆分次级图标组与最右独立 `.borderedProminent`「保存」主操作，二维码补齐无障碍标签、日期升至 `.secondary`，评论高亮闪烁接入 `reduceMotion`。
+     - `KeywordFilterSettingsView` 移除 push 页面多余顶栏「完成」按钮，新增 `KeywordFilterInputValidationPolicy` 实时拦截重复项与无效 `/正则/`；为内容过滤 3 个列表子页与 `VideoCodecSelectionSettingsView` 补齐 `.standardPageHorizontalContentMargins()`；清零最后 2 处「取流」文案；CDN 测速时间戳/Host 升至 `.secondary`，新增 `PlaybackCDNStatusVisualPolicy` 为线路行补齐非颜色图标与 `.isSelected` 无障碍性状。
+- **已验证结果**（复用主仓共享 `Xcode-27` 缓存）：
+  - `iPhone 18 Pro Max (iOS 27.0)` 模拟器（UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，Build `2.0.3 (646)`）：11 组套件共 **76/76 全部通过**（`** TEST SUCCEEDED **`，0 失败、新增/修改代码零编译警告）——含新增 `AppleHIGPartSevenCraftTests`（**6/6**）、Part 1–6 全部 HIG 套件、`VideoDanmakuSendingTests`、`DanmakuSettingsTests`、`AccountMessageModelsTests`、`MineSearchCatalogTests`。
+  - 真机 `RCe2027`（`iPhone 18 Pro Max`，UDID `00008160-001C311028434036`）：编译 `Release` Build `2.0.3 (647)` 成功（`** BUILD SUCCEEDED **`），经 `SKIP_BUILD=1 ./Scripts/install_device.sh` 完成签名校验（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `cd884e800a2ef0846cefa2904fa9f901bc497db19c023d28565e964b9b7175b4`）并已原位安装成功（因真机当时处于锁屏态，系统拒绝自动拉起，解锁后点桌面图标即可打开）。
+- **待真机验收**：
+  - 待用户在真机 `RCe2027`（Build `647`）解锁后复核：弹幕发送器左侧 `✕` 关闭键/样式面板中文色点与浅色禁用态发送键、弹幕设置页加高胶囊与预览卡片、视频详情底栏进度条跟随自选主题色与横屏设置抽屉、消息中心通知左滑删除/静音及带封面静音徽标、评论分享卡片顶栏独立「保存」按钮与窄屏居中，以及关键词过滤页正则校验与设置备份页原生 footer。

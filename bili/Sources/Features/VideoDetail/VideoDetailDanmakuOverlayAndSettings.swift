@@ -678,7 +678,27 @@ private struct DanmakuSettingsSlider: View {
     }
 }
 
+nonisolated enum DanmakuSettingsAccessibilityPolicy {
+    static func previewSummary(
+        isDanmakuEnabled: Bool, displayAreaTitle: String, fontScale: Double, opacity: Double
+    ) -> String {
+        guard isDanmakuEnabled else { return "弹幕实时预览：弹幕已关闭" }
+        let scalePercent = Int((fontScale * 100).rounded())
+        let opacityPercent = Int((opacity * 100).rounded())
+        return "弹幕实时预览：已开启，\(displayAreaTitle)，字号 \(scalePercent)%，不透明度 \(opacityPercent)%"
+    }
+    static func previewFontSize(fontScale: Double, multiplier: Double = 1.0) -> CGFloat {
+        max(11, min(20, 14 * fontScale * multiplier))
+    }
+    static func typeFilterColumnCount(isAccessibilitySize: Bool) -> Int { isAccessibilitySize ? 1 : 2 }
+    static func presetPillColumnCount(optionCount: Int, isAccessibilitySize: Bool) -> Int {
+        isAccessibilitySize ? min(2, max(1, optionCount)) : max(1, optionCount)
+    }
+}
+
 struct DanmakuSettingsUnifiedContent: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let isDanmakuEnabled: Bool
     let settings: DanmakuSettings
     @Binding var hidesDanmakuInPortrait: Bool
@@ -691,6 +711,18 @@ struct DanmakuSettingsUnifiedContent: View {
         ("1/4 屏", .topQuarter), ("半屏", .topHalf), ("3/4 屏", .topThreeQuarters), ("全屏", .full),
     ]
     var body: some View {
+        let isAccessibilitySize = dynamicTypeSize.isAccessibilitySize
+        let areaColumns = Array(
+            repeating: GridItem(.flexible(), spacing: 6),
+            count: DanmakuSettingsAccessibilityPolicy.presetPillColumnCount(
+                optionCount: areaPresets.count, isAccessibilitySize: isAccessibilitySize))
+        let frameRateColumns = Array(
+            repeating: GridItem(.flexible(), spacing: 6),
+            count: DanmakuSettingsAccessibilityPolicy.presetPillColumnCount(
+                optionCount: DanmakuFrameRateOption.allCases.count, isAccessibilitySize: isAccessibilitySize))
+        let typeFilterColumns = Array(
+            repeating: GridItem(.flexible(), spacing: 8),
+            count: DanmakuSettingsAccessibilityPolicy.typeFilterColumnCount(isAccessibilitySize: isAccessibilitySize))
         VStack(alignment: .leading, spacing: 12) {
             livePreviewCard
             danmakuCard(style: style) {
@@ -714,16 +746,16 @@ struct DanmakuSettingsUnifiedContent: View {
                             Text(kit.displayArea.title).font(.caption.weight(.semibold)).monospacedDigit()
                                 .foregroundStyle(Color.accentColor)
                         }
-                        HStack(spacing: 6) {
+                        LazyVGrid(columns: areaColumns, spacing: 6) {
                             ForEach(areaPresets, id: \.title) { preset in
                                 let isSelected = abs(kit.displayArea.fraction - preset.area.fraction) < 0.06
                                 Button {
                                     updateKitSettings { $0.displayArea = preset.area }
                                 } label: {
                                     Text(preset.title).font(.caption.weight(isSelected ? .semibold : .regular))
-                                        .foregroundStyle(isSelected ? Color.accentColor : Color.primary).frame(
-                                            maxWidth: .infinity
-                                        ).frame(height: 30).background(
+                                        .foregroundStyle(isSelected ? Color.accentColor : Color.primary)
+                                        .lineLimit(1).minimumScaleFactor(0.85)
+                                        .padding(.horizontal, 6).frame(maxWidth: .infinity, minHeight: 38).background(
                                             isSelected ? style.activePillBackground : style.pillBackground,
                                             in: Capsule())
                                 }.buttonStyle(.plain).accessibilityAddTraits(isSelected ? .isSelected : [])
@@ -757,6 +789,7 @@ struct DanmakuSettingsUnifiedContent: View {
                                 DanmakuKitRenderSettings.minimumVisibleCount)...Double(
                                     DanmakuKitRenderSettings.unlimitedVisibleCountValue), step: 10
                         ).accessibilityIdentifier("ui.danmakuKit.settings.maxVisibleCount").accessibilityLabel("同屏弹幕上限")
+                            .accessibilityValue(kit.maxVisibleCountTitle)
                     }.padding(14)
                     danmakuDivider(style: style)
                     Toggle("海量弹幕（轨道满时仍显示）", isOn: kitBinding(\.allowsDanmakuOverlap)).padding(.horizontal, 14).padding(
@@ -768,16 +801,16 @@ struct DanmakuSettingsUnifiedContent: View {
                             Spacer()
                             Text(kit.preferredFrameRate.title).font(.caption).foregroundStyle(.secondary)
                         }
-                        HStack(spacing: 6) {
+                        LazyVGrid(columns: frameRateColumns, spacing: 6) {
                             ForEach(DanmakuFrameRateOption.allCases) { option in
                                 let isSelected = kit.preferredFrameRate == option
                                 Button {
                                     updateKitSettings { $0.preferredFrameRate = option }
                                 } label: {
                                     Text(option.title).font(.caption.weight(isSelected ? .semibold : .regular))
-                                        .foregroundStyle(isSelected ? Color.accentColor : Color.primary).frame(
-                                            maxWidth: .infinity
-                                        ).frame(height: 30).background(
+                                        .foregroundStyle(isSelected ? Color.accentColor : Color.primary)
+                                        .lineLimit(1).minimumScaleFactor(0.85)
+                                        .padding(.horizontal, 6).frame(maxWidth: .infinity, minHeight: 38).background(
                                             isSelected ? style.activePillBackground : style.pillBackground,
                                             in: Capsule())
                                 }.buttonStyle(.plain).accessibilityAddTraits(isSelected ? .isSelected : [])
@@ -819,8 +852,8 @@ struct DanmakuSettingsUnifiedContent: View {
                                     } label: {
                                         Text(weight.title).font(.caption.weight(isSelected ? .semibold : .regular))
                                             .foregroundStyle(isSelected ? Color.accentColor : Color.primary).padding(
-                                                .horizontal, 12
-                                            ).frame(height: 30).background(
+                                                .horizontal, 14
+                                            ).frame(minHeight: 38).background(
                                                 isSelected ? style.activePillBackground : style.pillBackground,
                                                 in: Capsule())
                                     }.buttonStyle(.plain).accessibilityAddTraits(isSelected ? .isSelected : [])
@@ -836,7 +869,7 @@ struct DanmakuSettingsUnifiedContent: View {
                 }
             }
             danmakuCard(style: style) {
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+                LazyVGrid(columns: typeFilterColumns, spacing: 8) {
                     typeFilterChip("滚动弹幕", kitBinding(\.enablesFloating), "ui.danmakuKit.settings.floating")
                     typeFilterChip("顶部弹幕", kitBinding(\.enablesTop), "ui.danmakuKit.settings.top")
                     typeFilterChip("底部弹幕", kitBinding(\.enablesBottom), "ui.danmakuKit.settings.bottom")
@@ -846,16 +879,20 @@ struct DanmakuSettingsUnifiedContent: View {
             danmakuCard(style: style) {
                 VStack(spacing: 0) {
                     Button {
-                        withAnimation(.easeInOut(duration: 0.2)) { showsAdvancedTrackLayout.toggle() }
+                        if reduceMotion {
+                            showsAdvancedTrackLayout.toggle()
+                        } else {
+                            withAnimation(.easeInOut(duration: 0.2)) { showsAdvancedTrackLayout.toggle() }
+                        }
                     } label: {
                         HStack {
                             Text("高级轨道布局").font(.subheadline.weight(.medium)).foregroundStyle(.primary)
                             Spacer()
                             Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(
-                                .tertiary
-                            ).rotationEffect(.degrees(showsAdvancedTrackLayout ? 90 : 0))
-                        }.padding(14).contentShape(Rectangle())
-                    }.buttonStyle(.plain)
+                                .secondary
+                            ).rotationEffect(.degrees(showsAdvancedTrackLayout ? 90 : 0)).accessibilityHidden(true)
+                        }.padding(14).frame(minHeight: 44).contentShape(Rectangle())
+                    }.buttonStyle(.plain).accessibilityValue(showsAdvancedTrackLayout ? "已展开" : "已收起")
                     if showsAdvancedTrackLayout {
                         danmakuDivider(style: style)
                         DanmakuSettingsSlider(
@@ -888,7 +925,9 @@ struct DanmakuSettingsUnifiedContent: View {
             case .heavy: .heavy
             case .black: .black
             }
-        let fontSize = max(11, min(20, 14 * kit.fontScale))
+        let fontSize = DanmakuSettingsAccessibilityPolicy.previewFontSize(fontScale: kit.fontScale)
+        let secondaryFontSize = DanmakuSettingsAccessibilityPolicy.previewFontSize(
+            fontScale: kit.fontScale, multiplier: 0.9)
         return ZStack(alignment: .bottomTrailing) {
             LinearGradient(
                 colors: [Color(red: 0.11, green: 0.16, blue: 0.24), Color(red: 0.06, green: 0.09, blue: 0.16)],
@@ -896,9 +935,8 @@ struct DanmakuSettingsUnifiedContent: View {
             if isDanmakuEnabled {
                 VStack(alignment: .leading, spacing: 5) {
                     if kit.enablesTop {
-                        Text("顶部固定弹幕 · 实时预览").font(.system(size: fontSize * 0.9, weight: weight)).foregroundStyle(
-                            .white.opacity(kit.opacity)
-                        ).frame(maxWidth: .infinity, alignment: .center)
+                        Text("顶部固定弹幕 · 实时预览").font(.system(size: secondaryFontSize, weight: weight))
+                            .foregroundStyle(.white.opacity(kit.opacity)).frame(maxWidth: .infinity, alignment: .center)
                     }
                     if kit.enablesFloating {
                         Text("前方高能！这段太帅了 🔥").font(.system(size: fontSize, weight: weight)).foregroundStyle(
@@ -911,20 +949,24 @@ struct DanmakuSettingsUnifiedContent: View {
                         ).padding(.leading, 44)
                     }
                     if !kit.enablesFloating && !kit.enablesTop && kit.enablesBottom {
-                        Text("底部弹幕已开启").font(.system(size: fontSize * 0.9, weight: weight)).foregroundStyle(
+                        Text("底部弹幕已开启").font(.system(size: secondaryFontSize, weight: weight)).foregroundStyle(
                             .white.opacity(kit.opacity)
                         ).frame(maxWidth: .infinity, alignment: .center)
                     }
                 }.shadow(color: .black.opacity(0.85), radius: 1.5, y: 1).padding(.horizontal, 12).padding(.vertical, 8)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             } else {
-                Text("弹幕已关闭").font(.caption).foregroundStyle(.white.opacity(0.6)).frame(
+                Text("弹幕已关闭").font(.caption).foregroundStyle(.white.opacity(0.75)).frame(
                     maxWidth: .infinity, maxHeight: .infinity)
             }
             Text("实时预览 · \(kit.displayArea.title)").font(.caption2.weight(.medium)).foregroundStyle(
-                .white.opacity(0.75)
+                .white.opacity(0.8)
             ).padding(.horizontal, 8).padding(.vertical, 4)
-        }.frame(height: 76).clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        }.frame(minHeight: 76).clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .accessibilityElement(children: .ignore).accessibilityLabel(
+                DanmakuSettingsAccessibilityPolicy.previewSummary(
+                    isDanmakuEnabled: isDanmakuEnabled, displayAreaTitle: kit.displayArea.title,
+                    fontScale: kit.fontScale, opacity: kit.opacity))
     }
     private func typeFilterChip(_ title: String, _ isOn: Binding<Bool>, _ identifier: String) -> some View {
         let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
@@ -934,12 +976,13 @@ struct DanmakuSettingsUnifiedContent: View {
         } label: {
             HStack {
                 Text(title).font(.footnote.weight(active ? .semibold : .regular)).foregroundStyle(
-                    active ? Color.accentColor : Color.primary)
+                    active ? Color.accentColor : Color.primary
+                ).lineLimit(2)
                 Spacer()
                 Image(systemName: "checkmark").font(.system(size: 13, weight: .semibold)).foregroundStyle(
                     Color.accentColor
                 ).opacity(active ? 1 : 0).accessibilityHidden(true)
-            }.padding(.horizontal, 10).padding(.vertical, 9).background(
+            }.padding(.horizontal, 10).padding(.vertical, 9).frame(minHeight: 44).background(
                 active ? style.activeTileBackground : style.pillBackground, in: shape
             ).overlay { shape.strokeBorder(active ? style.activeTileBorder : .clear, lineWidth: 0.7) }.contentShape(
                 shape)

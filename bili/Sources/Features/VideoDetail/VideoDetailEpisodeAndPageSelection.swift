@@ -126,6 +126,7 @@ struct VideoDetailCompactSelectionSheet: View {
     @Environment(\.isSplitPlayerSelectionSheet) private var isSplitPlayerSelectionSheet
     @Environment(\.isSplitPlayerTwoColumnGridEnabled) private var isSplitPlayerTwoColumnGridEnabled
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let sectionTitle: String
     let items: [VideoDetailCompactSelectionItem]
     let selectItem: (VideoDetailCompactSelectionItem) -> Void
@@ -210,7 +211,7 @@ struct VideoDetailCompactSelectionSheet: View {
         }
         let targetID = displayedItems[selectedIndex].id
         DispatchQueue.main.async {
-            if animated {
+            if animated && !reduceMotion {
                 withAnimation(.smooth(duration: 0.2)) {
                     scrollProxy.scrollTo(targetID, anchor: .center)
                 }
@@ -354,10 +355,15 @@ struct VideoDetailCompactSelectionSheet: View {
     }
     private var reverseOrderToolbarButton: some View {
         Button {
-            withAnimation(.smooth(duration: 0.2)) { isReverseOrder.toggle() }
+            if reduceMotion {
+                isReverseOrder.toggle()
+            } else {
+                withAnimation(.smooth(duration: 0.2)) { isReverseOrder.toggle() }
+            }
         } label: {
-            Image(systemName: isReverseOrder ? "arrow.down" : "arrow.up").font(.body.weight(.semibold))
-        }.tint(.primary).accessibilityLabel(isReverseOrder ? "正序" : "倒序").accessibilityIdentifier(
+            Label(isReverseOrder ? "正序" : "倒序", systemImage: isReverseOrder ? "arrow.down" : "arrow.up")
+                .labelStyle(.iconOnly).font(.body.weight(.semibold))
+        }.tint(.primary).accessibilityLabel(isReverseOrder ? "切换为正序" : "切换为倒序").accessibilityIdentifier(
             "video.detail.pageSheet.order")
     }
 }
@@ -531,6 +537,7 @@ struct VideoDetailPgcSeasonInfoBlock: View {
     let detail: VideoItem
     let defaultExpanded: Bool
     @Environment(\.appThemeTintColor) private var appTintColor
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isDescriptionExpanded: Bool
     init(
         season: PgcSeasonInfo, detail: VideoItem,
@@ -577,7 +584,11 @@ struct VideoDetailPgcSeasonInfoBlock: View {
                             VideoDetailTheme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     if needsDescriptionExpansion && !defaultExpanded {
                         Button(isDescriptionExpanded ? "收起简介" : "展开简介") {
-                            withAnimation(.snappy(duration: 0.22)) { isDescriptionExpanded.toggle() }
+                            if reduceMotion {
+                                isDescriptionExpanded.toggle()
+                            } else {
+                                withAnimation(.snappy(duration: 0.22)) { isDescriptionExpanded.toggle() }
+                            }
                         }.font(.footnote.weight(.semibold)).foregroundStyle(appTintColor).padding(.vertical, 8)
                             .frame(minHeight: 36).contentShape(Rectangle()).buttonStyle(.plain)
                     }
@@ -616,24 +627,39 @@ struct VideoDetailPgcResolutionPlaceholder: View {
     @State private var retryRevision = 0
     @State private var isRetrying = false
     var body: some View {
+        let isBusy = isRetrying || store.isDetailLoading
         ZStack {
             Color.black
             if let message = store.failedMessage {
                 VStack(spacing: 12) {
                     Text(message).font(.footnote).foregroundStyle(.white).multilineTextAlignment(.center)
-                    HStack {
-                        Button("重试") {
+                    HStack(spacing: 10) {
+                        Button {
                             isRetrying = true
                             retryRevision &+= 1
-                        }.buttonStyle(.borderedProminent).disabled(isRetrying || store.isDetailLoading)
+                        } label: {
+                            HStack(spacing: 6) {
+                                if isBusy { ProgressView().controlSize(.small).tint(.white) }
+                                Text(isBusy ? "重试中…" : "重试")
+                            }.frame(minHeight: 32)
+                        }.buttonStyle(.borderedProminent).disabled(isBusy)
                             .accessibilityIdentifier("pgc.detail.retry")
                         if let url = URL(string: "https://www.bilibili.com/bangumi/play/ep\(episodeID)") {
-                            AppLinkButton(url: url) { Text("网页查看") }
+                            AppLinkButton(url: url) {
+                                Text("网页查看").font(.subheadline.weight(.medium)).foregroundStyle(.white)
+                                    .padding(.horizontal, 14).frame(minHeight: 44).background(
+                                        Color.white.opacity(0.18),
+                                        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    ).overlay {
+                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                            .strokeBorder(Color.white.opacity(0.32), lineWidth: 0.8)
+                                    }.contentShape(Rectangle())
+                            }.accessibilityIdentifier("pgc.detail.openWeb")
                         }
                     }
                 }.padding()
             }
-        }.task(id: retryRevision) {
+        }.environment(\.colorScheme, .dark).task(id: retryRevision) {
             guard retryRevision > 0 else { return }
             defer { isRetrying = false }
             await retry()

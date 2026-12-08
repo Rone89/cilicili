@@ -877,7 +877,7 @@ struct AccountLibraryListPage: View {
                     Button {
                         Task { await reload() }
                     } label: {
-                        Image(systemName: "arrow.clockwise")
+                        Label("刷新", systemImage: "arrow.clockwise").labelStyle(.iconOnly)
                     }.tint(.primary).foregroundStyle(.primary).accessibilityLabel("刷新").disabled(
                         !sessionStore.isLoggedIn || state.isLoading)
                 }
@@ -1033,7 +1033,7 @@ struct FavoriteFolderContentPage: View {
                     Button {
                         Task { await reload() }
                     } label: {
-                        Image(systemName: "arrow.clockwise")
+                        Label("刷新", systemImage: "arrow.clockwise").labelStyle(.iconOnly)
                     }.tint(.primary).foregroundStyle(.primary).accessibilityLabel("刷新").disabled(
                         !sessionStore.isLoggedIn || state.isLoading)
                 }

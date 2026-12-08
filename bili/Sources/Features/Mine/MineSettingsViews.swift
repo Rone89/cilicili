@@ -32,6 +32,7 @@ struct SettingsNavigationRow: View {
 }
 
 struct MineSettingsInfoTip: View {
+    static let hitTargetSide: CGFloat = 36
     let text: String
     var subject: String? = nil
     @State private var isPresented = false
@@ -40,12 +41,13 @@ struct MineSettingsInfoTip: View {
         return (trimmedSubject.isEmpty ? "说明：" : "\(trimmedSubject)的说明：") + text
     }
     var body: some View {
+        let expansion = max((Self.hitTargetSide - 28) / 2, 0)
         Button {
             isPresented = true
         } label: {
             Image(systemName: "questionmark.circle").font(.system(size: 15, weight: .regular)).foregroundStyle(
                 .secondary
-            ).frame(width: 28, height: 28).contentShape(Rectangle())
+            ).frame(width: 28, height: 28).padding(expansion).contentShape(Rectangle()).padding(-expansion)
         }.buttonStyle(.borderless).accessibilityLabel(Self.accessibilityLabel(subject: subject, text: text))
             .accessibilityIdentifier("mine.settings.infoTip").popover(isPresented: $isPresented) {
                 MineSettingsInfoBubble(text: text).presentationCompactAdaptation(.popover)
@@ -299,7 +301,6 @@ struct MineDisplaySettingsSection: View {
             Section {
                 MineSettingsMenuPicker(
                     "TabBar 与工具栏方向",
-                    info: "统一控制 iPhone Duo 外屏与展开内屏横屏的 TabBar 及工具栏方向（内屏竖屏由系统固定采用底部横向栏）。",
                     get: { libraryStore.duoBarAxis },
                     set: { libraryStore.setDuoBarAxis($0) }
                 ) {
@@ -308,7 +309,6 @@ struct MineDisplaySettingsSection: View {
                 if libraryStore.duoBarAxis == .vertical {
                     MineSettingsToggle(
                         "隐藏视频页工具栏发弹幕按钮",
-                        info: "开启后将隐藏 iPhone Duo 外屏与内屏横屏视频播放页右侧竖栏中的发送弹幕按钮，仍可使用视频播放控件中的发送弹幕按钮。",
                         get: { libraryStore.hidesDuoVerticalRailDanmakuButton },
                         set: { libraryStore.setHidesDuoVerticalRailDanmakuButton($0) }
                     ).accessibilityIdentifier("settings.display.hidesDuoVerticalRailDanmakuButton")
@@ -798,7 +798,7 @@ struct MinePrivacySettingsView: View {
         Form {
             Section {
                 MineSettingsToggle(
-                    "无痕模式", info: "开启后，播放取流仍使用账号信息，但不会上报观看进度到云端历史。", get: { libraryStore.incognitoModeEnabled },
+                    "无痕模式", info: "开启后，加载视频仍使用账号信息，但不会上报观看进度到云端历史。", get: { libraryStore.incognitoModeEnabled },
                     set: { libraryStore.setIncognitoModeEnabled($0) })
                 MineSettingsToggle(
                     "游客推荐模式",
@@ -821,12 +821,14 @@ struct MineSettingsBackupView: View {
     @State private var statusIsError = false
     var body: some View {
         Form {
-            Section("备份范围") {
+            Section {
                 LabeledContent("可导出设置项") {
                     Text("\(exportableEntryCount) 项").foregroundStyle(.secondary).monospacedDigit()
                 }
-                Text("仅备份外观、播放偏好、弹幕、内容过滤、评论与隐私开关等本地设置；不包含登录 Cookie、账号凭证、私信草稿、缓存与播放进度，适合自签或换证重装后快速恢复。").font(.footnote)
-                    .foregroundStyle(.secondary)
+            } header: {
+                Text("备份范围")
+            } footer: {
+                Text("仅备份外观、播放偏好、弹幕、内容过滤、评论与隐私开关等本地设置；不包含登录 Cookie、账号凭证、私信草稿、缓存与播放进度，适合重装后快速恢复。")
             }
             Section("备份与恢复") {
                 Button(action: prepareExport) { MineSettingsLabel("导出设置备份 (JSON)") }.accessibilityIdentifier(
@@ -838,10 +840,19 @@ struct MineSettingsBackupView: View {
                 }.accessibilityIdentifier("mine.settings.backup.import")
             }
             if let statusMessage {
-                Section("状态") { Text(statusMessage).font(.footnote).foregroundStyle(statusIsError ? .red : .secondary) }
+                Section("状态") {
+                    Label(
+                        statusMessage,
+                        systemImage: statusIsError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill"
+                    ).font(.footnote).foregroundStyle(statusIsError ? .red : .secondary)
+                }
             }
         }.mineSettingsFormChrome(title: "设置备份与恢复", tint: libraryStore.appTintColor).onAppear {
             exportableEntryCount = SettingsBackupService.exportableEntryCount()
+        }.onChange(of: statusMessage) { _, next in
+            if let next, !next.isEmpty {
+                AccessibilityNotification.Announcement(next).post()
+            }
         }.fileExporter(
             isPresented: $isExporting, document: exportDocument, contentType: .json,
             defaultFilename: SettingsBackupService.defaultExportFilename()

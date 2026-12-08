@@ -1248,6 +1248,8 @@ private struct SurfaceOnlySettingsSubpageBottomBackContainer<Content: View>: Vie
 
 struct SurfaceOnlyLandscapeMoreControlsOverlay: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage(PlaybackRecoveryTestSettings.showsPlayerMenuEntryKey) private var showsRecoveryTestEntry = false
     @AppStorage(PlaybackDeveloperMenuPolicy.showsPlayerDebugEntriesKey) private var showsPlayerDebugEntries = false
     @ObservedObject var detailViewModel: VideoDetailViewModel
@@ -1281,12 +1283,13 @@ struct SurfaceOnlyLandscapeMoreControlsOverlay: View {
             ZStack(alignment: .trailing) {
                 Color.black.opacity(0.28).ignoresSafeArea().contentShape(Rectangle()).onTapGesture(perform: close)
                 panel(width: panelWidth).padding(.top, max(insets.top, 10)).padding(.bottom, max(insets.bottom, 10))
-                    .padding(.trailing, max(insets.right, 10)).transition(.move(edge: .trailing))
+                    .padding(.trailing, max(insets.right, 10)).transition(reduceMotion ? .opacity : .move(edge: .trailing))
             }
         }
     }
     private func panel(width: CGFloat) -> some View {
         let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
+        let usesOpaqueSurface = reduceTransparency || colorSchemeContrast == .increased
         return VStack(spacing: 0) {
             ZStack {
                 Text(subpage?.title ?? "播放设置").font(.headline).foregroundStyle(.primary).lineLimit(1)
@@ -1297,8 +1300,8 @@ struct SurfaceOnlyLandscapeMoreControlsOverlay: View {
                     Spacer()
                     headerCircleButton("xmark", size: 12, tint: .secondary, label: "关闭", action: close)
                 }
-            }.frame(height: 48).padding(.horizontal, 14)
-            Rectangle().fill(Color.white.opacity(0.10)).frame(height: 0.6)
+            }.frame(height: 48).padding(.horizontal, 7)
+            Rectangle().fill(Color.white.opacity(usesOpaqueSurface ? 0.22 : 0.10)).frame(height: 0.6)
             Group {
                 if let subpage {
                     surfaceOnlySettingsSubpageView(
@@ -1309,9 +1312,9 @@ struct SurfaceOnlyLandscapeMoreControlsOverlay: View {
                     rootPage
                 }
             }.playbackSettingsToastOverlay(message: $toastMessage, topPadding: 8).animation(
-                .easeOut(duration: 0.18), value: subpage)
+                reduceMotion ? nil : .easeOut(duration: 0.18), value: subpage)
         }.frame(width: width).frame(maxHeight: .infinity).background {
-            if reduceTransparency {
+            if usesOpaqueSurface {
                 Color(white: 0.11)
             } else {
                 ZStack {
@@ -1319,7 +1322,10 @@ struct SurfaceOnlyLandscapeMoreControlsOverlay: View {
                     Color.black.opacity(0.56)
                 }
             }
-        }.clipShape(shape).overlay { shape.strokeBorder(Color.white.opacity(0.14), lineWidth: 0.8) }.shadow(
+        }.clipShape(shape).overlay {
+            shape.strokeBorder(
+                Color.white.opacity(usesOpaqueSurface ? 0.28 : 0.14), lineWidth: usesOpaqueSurface ? 1.1 : 0.8)
+        }.shadow(
             color: .black.opacity(0.42), radius: 22, x: 0, y: 10
         ).environment(\.colorScheme, .dark)
     }
@@ -1328,8 +1334,9 @@ struct SurfaceOnlyLandscapeMoreControlsOverlay: View {
     ) -> some View {
         Button(action: action) {
             Image(systemName: systemImage).font(.system(size: size, weight: .semibold)).frame(width: 30, height: 30)
-                .background(Color.white.opacity(0.10), in: Circle())
-        }.buttonStyle(.plain).foregroundStyle(tint).contentShape(Circle()).accessibilityLabel(label)
+                .background(Color.white.opacity(0.12), in: Circle()).frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }.buttonStyle(.plain).foregroundStyle(tint).accessibilityLabel(label)
     }
     private var rootPage: some View {
         ScrollView {
@@ -1339,7 +1346,13 @@ struct SurfaceOnlyLandscapeMoreControlsOverlay: View {
                     style: .landscapeGlass, danmakuEnabled: danmakuSettingsStore.isDanmakuEnabled,
                     onToggleDanmaku: onToggleDanmaku, onOpenSleepTimer: { subpage = .sleepTimer },
                     onOpenQueue: { subpage = .queue }, onOpenAudio: { subpage = .audio },
-                    onShowToast: { message in withAnimation(.easeInOut(duration: 0.2)) { toastMessage = message } })
+                    onShowToast: { message in
+                        if reduceMotion {
+                            toastMessage = message
+                        } else {
+                            withAnimation(.easeInOut(duration: 0.2)) { toastMessage = message }
+                        }
+                    })
                 PlaybackSettingsInlineSelectorsCard(
                     detailViewModel: detailViewModel, viewModel: viewModel, libraryStore: libraryStore,
                     style: .landscapeGlass

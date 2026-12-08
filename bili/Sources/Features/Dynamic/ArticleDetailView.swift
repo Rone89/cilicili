@@ -643,7 +643,7 @@ struct DetailBottomInteractionToolbar: ToolbarContent {
         let base = Group {
             if usesDuoVerticalBar {
                 Button(action: openComment) {
-                    Image(systemName: "square.and.pencil").font(.body)
+                    Label("评论", systemImage: "square.and.pencil").labelStyle(.iconOnly).font(.body)
                 }
             } else {
                 Button(action: openComment) {
@@ -662,8 +662,12 @@ struct DetailBottomInteractionToolbar: ToolbarContent {
     @ViewBuilder private var likeButton: some View {
         let likeTint: Color = likeState.isLiked ? .accentColor : .primary
         let base = Button(action: toggleLike) {
-            Image(systemName: likeState.isLiked ? "hand.thumbsup.fill" : "hand.thumbsup").font(.body).symbolEffect(
-                .bounce, options: reduceMotion ? .nonRepeating : .default, value: likeState.isLiked)
+            Label {
+                Text(likeState.isLiked ? "取消点赞" : "点赞")
+            } icon: {
+                Image(systemName: likeState.isLiked ? "hand.thumbsup.fill" : "hand.thumbsup").font(.body).symbolEffect(
+                    .bounce, options: reduceMotion ? .nonRepeating : .default, value: likeState.isLiked)
+            }.labelStyle(.iconOnly)
         }.controlSize(.small).imageScale(.medium).foregroundStyle(likeTint).tint(likeTint).disabled(
             isMutatingLike || !canLike
         ).accessibilityLabel(likeState.isLiked ? "取消点赞" : "点赞").accessibilityValue(

@@ -424,6 +424,7 @@ struct VideoDetailDanmakuComposerTarget: Identifiable, Equatable {
 }
 
 private final class VideoDetailDanmakuComposerHostViewController: UIHostingController<AnyView> {
+    var onEscapeDismiss: (() -> Void)?
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
         if let window = viewIfLoaded?.window { return AppOrientationLock.resolvedSupportedOrientations(for: window) }
         return presentingViewController?.supportedInterfaceOrientations ?? AppOrientationLock.supportedOrientations
@@ -433,6 +434,54 @@ private final class VideoDetailDanmakuComposerHostViewController: UIHostingContr
             ?? super.preferredInterfaceOrientationForPresentation
     }
     override var shouldAutorotate: Bool { presentingViewController?.shouldAutorotate ?? true }
+    override var keyCommands: [UIKeyCommand]? {
+        let escape = UIKeyCommand(
+            input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(handleEscapeKeyCommand))
+        escape.wantsPriorityOverSystemBehavior = true
+        return [escape]
+    }
+    @objc private func handleEscapeKeyCommand() { onEscapeDismiss?() }
+    override func accessibilityPerformEscape() -> Bool {
+        guard let onEscapeDismiss else { return false }
+        onEscapeDismiss()
+        return true
+    }
+}
+
+nonisolated enum DanmakuComposerAccessibilityPolicy {
+    static let presetColorNames: [UInt32: String] = [
+        0xFF_FF_FF: "白色",
+        0xFE_03_02: "红色",
+        0xFF_72_04: "橙色",
+        0xFF_AA_02: "橘黄色",
+        0xFF_D3_02: "金黄色",
+        0xFF_FF_00: "明黄色",
+        0xA0_EE_00: "嫩绿色",
+        0x00_CD_00: "翠绿色",
+        0x01_98_99: "青绿色",
+        0x42_66_BE: "深蓝色",
+        0x89_D5_FF: "天蓝色",
+        0xCC_02_73: "玫红色",
+        0x22_22_22: "炭黑色",
+        0x9B_9B_9B: "银灰色",
+    ]
+    static func canSend(draftText: String, isLoggedIn: Bool, isSubmitting: Bool) -> Bool {
+        isLoggedIn && !draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !isSubmitting
+    }
+    static func colorAccessibilityName(for rgb: UInt32) -> String {
+        let masked = rgb & 0xFF_FF_FF
+        if let name = presetColorNames[masked] { return "弹幕颜色 \(name)" }
+        return String(format: "自定义弹幕颜色 #%06X", masked)
+    }
+    static func usesDarkSwatchCheckmark(for rgb: UInt32) -> Bool {
+        let r = Double((rgb >> 16) & 0xFF) / 255
+        let g = Double((rgb >> 8) & 0xFF) / 255
+        let b = Double(rgb & 0xFF) / 255
+        func linearize(_ c: Double) -> Double { c <= 0.03928 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
+        let luminance = 0.2126 * linearize(r) + 0.7152 * linearize(g) + 0.0722 * linearize(b)
+        return luminance > 0.45
+    }
+    static func usesStackedStyleLabels(isAccessibilitySize: Bool) -> Bool { isAccessibilitySize }
 }
 
 struct VideoDetailDanmakuComposerPresenter: UIViewControllerRepresentable {
@@ -528,7 +577,7 @@ struct VideoDetailDanmakuComposerPresenter: UIViewControllerRepresentable {
                 ZStack(alignment: .bottom) {
                     Color.black.opacity(0.24).ignoresSafeArea().contentShape(Rectangle()).onTapGesture {
                         closeComposer(false)
-                    }
+                    }.accessibilityElement().accessibilityLabel("关闭弹幕输入").accessibilityAddTraits(.isButton)
                     VideoDetailDanmakuComposerView(
                         initialDraft: initialDraft, style: style, isVIPAccount: isVIPAccount, isLoggedIn: isLoggedIn,
                         horizontalPadding: effectiveHorizontalPadding, onDraftChange: onDraftChange, onSubmit: onSubmit,
@@ -552,15 +601,17 @@ struct VideoDetailDanmakuComposerPresenter: UIViewControllerRepresentable {
                 activeSplitOverlay = nil
             }
             if let presentedController {
+                presentedController.onEscapeDismiss = { closeComposer(false) }
                 presentedController.overrideUserInterfaceStyle = colorScheme == .dark ? .dark : .light
                 presentedController.rootView = rootView
                 return
             }
             let host = VideoDetailDanmakuComposerHostViewController(rootView: rootView)
+            host.onEscapeDismiss = { closeComposer(false) }
             host.overrideUserInterfaceStyle = colorScheme == .dark ? .dark : .light
             host.view.backgroundColor = .clear
             host.view.isOpaque = false
-            host.view.alpha = 0
+            host.view.alpha = UIAccessibility.isReduceMotionEnabled ? 1 : 0
             host.modalPresentationStyle = .overFullScreen
             host.modalTransitionStyle = .crossDissolve
             host.presentationController?.delegate = self
@@ -585,9 +636,13 @@ struct VideoDetailDanmakuComposerPresenter: UIViewControllerRepresentable {
                         !anchor.isBeingPresented, !anchor.isBeingDismissed, anchor !== host
                     {
                         anchor.present(host, animated: false) {
-                            UIView.animate(
-                                withDuration: 0.16, delay: 0, options: [.curveEaseOut, .beginFromCurrentState]
-                            ) { host.view.alpha = 1 }
+                            if UIAccessibility.isReduceMotionEnabled {
+                                host.view.alpha = 1
+                            } else {
+                                UIView.animate(
+                                    withDuration: 0.16, delay: 0, options: [.curveEaseOut, .beginFromCurrentState]
+                                ) { host.view.alpha = 1 }
+                            }
                         }
                         self.pendingPresentationTask = nil
                         return
@@ -613,6 +668,8 @@ struct VideoDetailDanmakuComposerPresenter: UIViewControllerRepresentable {
 struct VideoDetailDanmakuComposerView: View {
     @Environment(\.appThemeTintColor) private var appTintColor
     @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Binding var style: DanmakuSendStylePreference
     let isVIPAccount, isLoggedIn: Bool
     let horizontalPadding: CGFloat
@@ -639,7 +696,10 @@ struct VideoDetailDanmakuComposerView: View {
         self.onClose = onClose
     }
     private var trimmedText: String { draftText.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var canSend: Bool { !trimmedText.isEmpty && !isSubmitting }
+    private var canSend: Bool {
+        DanmakuComposerAccessibilityPolicy.canSend(
+            draftText: draftText, isLoggedIn: isLoggedIn, isSubmitting: isSubmitting)
+    }
     private var isCompactHeight: Bool { verticalSizeClass == .compact }
     private var maxEditorLines: Int { isCompactHeight ? 2 : 4 }
     var body: some View {
@@ -660,13 +720,16 @@ struct VideoDetailDanmakuComposerView: View {
             inputBar
             if showsStylePanel {
                 Divider().opacity(0.35)
-                stylePanel.transition(.opacity.combined(with: .move(edge: .bottom)))
+                stylePanel.transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .bottom)))
             }
         }.padding(isCompactHeight ? 10 : 12).frame(maxWidth: 560).biliGlassEffect(
             interactive: true, in: .rect(cornerRadius: 24, style: .continuous)
         ).padding(.horizontal, min(horizontalPadding, 16)).padding(.vertical, isCompactHeight ? 6 : 10).animation(
-            .snappy(duration: 0.22), value: showsStylePanel
-        ).onAppear {
+            reduceMotion ? nil : .snappy(duration: 0.22), value: showsStylePanel
+        ).accessibilityAction(.escape) {
+            isInputFocused = false
+            onClose(false)
+        }.onAppear {
             if !isVIPAccount && style.isVIPColorful { style.isVIPColorful = false }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { if !showsStylePanel { isInputFocused = true } }
         }.onChange(of: draftText) { _, nextValue in
@@ -677,15 +740,28 @@ struct VideoDetailDanmakuComposerView: View {
     private var inputBar: some View {
         HStack(alignment: .bottom, spacing: 8) {
             Button {
+                isInputFocused = false
+                onClose(false)
+            } label: {
+                Image(systemName: "xmark").font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)
+                    .frame(width: 34, height: 34).background(Color(uiColor: .secondarySystemFill), in: Circle())
+                    .padding(.vertical, 5).padding(.horizontal, 3).contentShape(Rectangle()).padding(.vertical, -5)
+                    .padding(.horizontal, -3)
+            }.buttonStyle(.plain).padding(.bottom, 2).keyboardShortcut(.escape, modifiers: [])
+                .accessibilityLabel("关闭弹幕输入").accessibilityIdentifier("video.detail.danmakuComposer.close")
+            Button {
                 showsStylePanel.toggle()
                 isInputFocused = !showsStylePanel
             } label: {
                 Image(systemName: "textformat").font(.system(size: 16, weight: .semibold)).foregroundStyle(
                     showsStylePanel ? appTintColor : .secondary
                 ).frame(width: 36, height: 36).background(
-                    (showsStylePanel ? appTintColor.opacity(0.14) : Color(uiColor: .secondarySystemFill)), in: Circle())
-            }.buttonStyle(.plain).padding(.bottom, 1).accessibilityLabel("弹幕样式").accessibilityIdentifier(
-                "video.detail.danmakuComposer.styleToggle")
+                    (showsStylePanel ? appTintColor.opacity(0.14) : Color(uiColor: .secondarySystemFill)), in: Circle()
+                ).padding(.vertical, 4).padding(.horizontal, 2).contentShape(Rectangle()).padding(.vertical, -4)
+                    .padding(.horizontal, -2)
+            }.buttonStyle(.plain).padding(.bottom, 1).accessibilityLabel("弹幕样式")
+                .accessibilityValue(showsStylePanel ? "已展开" : "已收起")
+                .accessibilityIdentifier("video.detail.danmakuComposer.styleToggle")
             HStack(alignment: .bottom, spacing: 6) {
                 DanmakuAutoGrowingTextView(
                     text: $draftText, isFocused: $isInputFocused, placeholder: "发条弹幕见证当下……", maxLines: maxEditorLines,
@@ -704,10 +780,11 @@ struct VideoDetailDanmakuComposerView: View {
                             Button {
                                 draftText = ""
                             } label: {
-                                Image(systemName: "xmark.circle.fill").font(.subheadline).foregroundStyle(.tertiary)
+                                Image(systemName: "xmark.circle.fill").font(.subheadline).foregroundStyle(.secondary)
+                                    .frame(minWidth: 32, minHeight: 32).contentShape(Rectangle())
                             }.buttonStyle(.plain).accessibilityLabel("清空弹幕内容")
                         }
-                    }.padding(.bottom, 9)
+                    }.padding(.bottom, 3)
                 }
             }.padding(.horizontal, 12).frame(minHeight: 38).background(
                 Color(uiColor: .secondarySystemFill), in: RoundedRectangle(cornerRadius: 19, style: .continuous))
@@ -718,31 +795,38 @@ struct VideoDetailDanmakuComposerView: View {
                     if isSubmitting {
                         ProgressView().controlSize(.small).tint(.white)
                     } else {
-                        Image(systemName: "arrow.up").font(.system(size: 15, weight: .bold)).foregroundStyle(.white)
+                        Image(systemName: "arrow.up").font(.system(size: 15, weight: .bold))
+                            .foregroundStyle(canSend ? Color.white : Color.secondary)
                     }
                 }.frame(width: 36, height: 36).background(
-                    canSend ? appTintColor : Color(uiColor: .tertiarySystemFill), in: Circle())
+                    canSend ? appTintColor : Color(uiColor: .tertiarySystemFill), in: Circle()
+                ).padding(.vertical, 4).padding(.horizontal, 2).contentShape(Rectangle()).padding(.vertical, -4)
+                    .padding(.horizontal, -2)
             }.buttonStyle(.plain).padding(.bottom, 1).disabled(!canSend).accessibilityLabel("发送弹幕")
+                .accessibilityHint(isLoggedIn ? "" : "请先登录账号后再发送弹幕")
                 .accessibilityIdentifier("video.detail.danmakuComposer.send")
         }
     }
     private var stylePanel: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            styleOptionRow(label: "字号", options: DanmakuSendFontSize.allCases, selected: style.fontSize, title: \.title)
-            { style.fontSize = $0 }
-            styleOptionRow(label: "位置", options: DanmakuSendMode.allCases, selected: style.mode, title: \.title) {
-                style.mode = $0
-            }
-            HStack(alignment: .top, spacing: 12) {
-                Text("颜色").font(.footnote.weight(.medium)).foregroundStyle(.secondary).frame(
-                    width: 32, alignment: .leading
-                ).padding(.top, 6)
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 8), spacing: 8) {
+        let usesStackedLabels = DanmakuComposerAccessibilityPolicy.usesStackedStyleLabels(
+            isAccessibilitySize: dynamicTypeSize.isAccessibilitySize)
+        return VStack(alignment: .leading, spacing: 12) {
+            styleOptionRow(
+                label: "字号", options: DanmakuSendFontSize.allCases, selected: style.fontSize, title: \.title,
+                usesStackedLabels: usesStackedLabels
+            ) { style.fontSize = $0 }
+            styleOptionRow(
+                label: "位置", options: DanmakuSendMode.allCases, selected: style.mode, title: \.title,
+                usesStackedLabels: usesStackedLabels
+            ) { style.mode = $0 }
+            styleSectionLayout(label: "颜色", usesStackedLabels: usesStackedLabels) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 36), spacing: 10)], spacing: 10) {
                     ForEach(DanmakuSendStylePreference.presetColors, id: \.self) { rgb in
                         swatchButton(
-                            fill: AnyShapeStyle(color(from: rgb)), innerBorderOpacity: rgb == 0xFF_FF_FF ? 0.25 : 0.12,
+                            fill: AnyShapeStyle(color(from: rgb)), innerBorderOpacity: rgb == 0xFF_FF_FF ? 0.28 : 0.12,
                             isSelected: !style.isVIPColorful && style.colorRGB == rgb,
-                            label: String(format: "颜色 #%06X", rgb)
+                            usesDarkCheckmark: DanmakuComposerAccessibilityPolicy.usesDarkSwatchCheckmark(for: rgb),
+                            label: DanmakuComposerAccessibilityPolicy.colorAccessibilityName(for: rgb)
                         ) {
                             style.isVIPColorful = false
                             style.colorRGB = rgb
@@ -757,51 +841,75 @@ struct VideoDetailDanmakuComposerView: View {
                                         Color(red: 1.0, green: 0.60, blue: 0.38),
                                         Color(red: 1.0, green: 0.82, blue: 0.40),
                                     ], startPoint: .topLeading, endPoint: .bottomTrailing)), innerBorderOpacity: nil,
-                            isSelected: style.isVIPColorful, label: "大会员渐变彩色"
+                            isSelected: style.isVIPColorful, usesDarkCheckmark: false, label: "弹幕颜色 大会员渐变彩色"
                         ) { style.isVIPColorful = true }
                     }
                     ColorPicker("自定义弹幕颜色", selection: customColorBinding, supportsOpacity: false).labelsHidden().frame(
-                        width: 28, height: 28
+                        width: 36, height: 36
                     ).accessibilityLabel("自定义弹幕颜色")
                 }
             }
         }.padding(.top, 2).padding(.bottom, 4).accessibilityIdentifier("video.detail.danmakuComposer.stylePanel")
     }
+    @ViewBuilder private func styleSectionLayout<Content: View>(
+        label: String, usesStackedLabels: Bool, @ViewBuilder content: () -> Content
+    ) -> some View {
+        if usesStackedLabels {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(label).font(.footnote.weight(.medium)).foregroundStyle(.secondary)
+                content()
+            }
+        } else {
+            HStack(alignment: .top, spacing: 12) {
+                Text(label).font(.footnote.weight(.medium)).foregroundStyle(.secondary)
+                    .frame(minWidth: 34, alignment: .leading).padding(.top, 8)
+                content()
+            }
+        }
+    }
     private func styleOptionRow<Option: Identifiable & Equatable>(
-        label: String, options: [Option], selected: Option, title: KeyPath<Option, String>,
+        label: String, options: [Option], selected: Option, title: KeyPath<Option, String>, usesStackedLabels: Bool,
         onSelect: @escaping (Option) -> Void
     ) -> some View {
-        HStack(spacing: 12) {
-            Text(label).font(.footnote.weight(.medium)).foregroundStyle(.secondary).frame(
-                width: 32, alignment: .leading)
-            HStack(spacing: 8) {
-                ForEach(options) { option in
-                    let isSelected = selected == option
-                    Button {
-                        onSelect(option)
-                    } label: {
-                        Text(option[keyPath: title]).font(.footnote.weight(isSelected ? .semibold : .regular))
-                            .foregroundStyle(isSelected ? appTintColor : .primary).padding(.horizontal, 14).padding(
-                                .vertical, 6
-                            ).background(
-                                isSelected ? appTintColor.opacity(0.16) : Color(uiColor: .secondarySystemFill),
-                                in: Capsule())
-                    }.buttonStyle(.plain)
+        styleSectionLayout(label: label, usesStackedLabels: usesStackedLabels) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(options) { option in
+                        let isSelected = selected == option
+                        Button {
+                            onSelect(option)
+                        } label: {
+                            Text(option[keyPath: title]).font(.footnote.weight(isSelected ? .semibold : .regular))
+                                .foregroundStyle(isSelected ? appTintColor : .primary).padding(.horizontal, 14)
+                                .frame(minHeight: 36).background(
+                                    isSelected ? appTintColor.opacity(0.16) : Color(uiColor: .secondarySystemFill),
+                                    in: Capsule()
+                                ).overlay {
+                                    if isSelected { Capsule().strokeBorder(appTintColor.opacity(0.4), lineWidth: 0.8) }
+                                }
+                        }.buttonStyle(.plain).accessibilityAddTraits(isSelected ? .isSelected : [])
+                    }
                 }
             }
         }
     }
     private func swatchButton(
-        fill: AnyShapeStyle, innerBorderOpacity: Double?, isSelected: Bool, label: String, action: @escaping () -> Void
+        fill: AnyShapeStyle, innerBorderOpacity: Double?, isSelected: Bool, usesDarkCheckmark: Bool, label: String,
+        action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
             Circle().fill(fill).overlay {
                 if let innerBorderOpacity {
                     Circle().strokeBorder(Color.primary.opacity(innerBorderOpacity), lineWidth: 1)
                 }
-            }.padding(3).overlay(Circle().strokeBorder(isSelected ? appTintColor : .clear, lineWidth: 2)).frame(
-                width: 28, height: 28)
-        }.buttonStyle(.plain).accessibilityLabel(label)
+                if isSelected {
+                    Image(systemName: "checkmark").font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(usesDarkCheckmark ? Color.black.opacity(0.85) : Color.white)
+                }
+            }.frame(width: 28, height: 28).padding(3).overlay {
+                Circle().strokeBorder(isSelected ? appTintColor : .clear, lineWidth: 2)
+            }.frame(width: 36, height: 36).contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityLabel(label).accessibilityAddTraits(isSelected ? .isSelected : [])
     }
     private func color(from rgb: UInt32) -> Color {
         Color(

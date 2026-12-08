@@ -256,7 +256,7 @@ struct MinePlaybackSettingsView: View {
         } header: {
             MineSettingsSectionHeader(
                 "高级播放设置",
-                info: showsAdvancedPlaybackSettings ? "高级选项会影响播放线路、取流来源和诊断信息；不确定时保持自动即可。" : "遇到地区网络异常或需要诊断时再打开。")
+                info: showsAdvancedPlaybackSettings ? "高级选项会影响播放线路、播放来源和诊断信息；不确定时保持自动即可。" : "遇到地区网络异常或需要诊断时再打开。")
         }
     }
     private var developerDiagnosticsSection: some View {
@@ -347,7 +347,7 @@ struct MinePlaybackSettingsView: View {
                     }.font(.caption).foregroundStyle(.secondary)
                 }
                 Text("上次测速 \(snapshot.probedAt.formatted(date: .abbreviated, time: .shortened))").font(.caption2)
-                    .foregroundStyle(expired ? AnyShapeStyle(.orange) : AnyShapeStyle(.tertiary))
+                    .foregroundStyle(expired ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
                 if snapshot.isWeakReferenceOnly {
                     Label("本次没有真实播放地址，只是 Host 连通性弱参考；403/959 不代表真实播放失败。", systemImage: "exclamationmark.triangle").font(
                         .caption2
@@ -396,9 +396,9 @@ struct MinePlaybackSettingsView: View {
                                     Text(
                                         [probedHost, result.probePathDescription].compactMap { $0 }.joined(
                                             separator: " · ")
-                                    ).font(.caption2).lineLimit(2).foregroundStyle(.tertiary)
+                                    ).font(.caption2).lineLimit(2).foregroundStyle(.secondary)
                                 }
-                            }.foregroundStyle(result.didSucceed ? .secondary : .tertiary)
+                            }.foregroundStyle(.secondary)
                         }
                     }.padding(.top, 4)
                 } label: {
@@ -439,7 +439,7 @@ struct MinePlaybackSettingsView: View {
                                 }.font(.caption2).foregroundStyle(snapshot.failureCount > 0 ? .orange : .secondary)
                                     .lineLimit(1)
                                 Text("最近 \(snapshot.lastUpdatedAt.formatted(date: .abbreviated, time: .shortened))")
-                                    .font(.caption2).foregroundStyle(.tertiary)
+                                    .font(.caption2).foregroundStyle(.secondary)
                             }.padding(.vertical, 3)
                         }
                     }.padding(.top, 4)
@@ -628,6 +628,29 @@ struct MinePlaybackSettingsView: View {
     }
 }
 
+nonisolated enum PlaybackCDNStatusVisualPolicy {
+    struct StatusIndicator: Equatable {
+        let systemImage: String
+        let accessibilityState: String
+    }
+    static func indicator(
+        didSucceed: Bool, isThrottledThroughput: Bool, isWeakReference: Bool, isCandidateCompatible: Bool
+    ) -> StatusIndicator {
+        if didSucceed {
+            if isThrottledThroughput {
+                return StatusIndicator(systemImage: "tortoise.fill", accessibilityState: "带宽偏低")
+            }
+            if isWeakReference {
+                return StatusIndicator(systemImage: "info.circle", accessibilityState: "弱参考")
+            }
+            return StatusIndicator(systemImage: "checkmark.circle.fill", accessibilityState: "线路畅通")
+        }
+        return isCandidateCompatible
+            ? StatusIndicator(systemImage: "minus.circle", accessibilityState: "暂未测速")
+            : StatusIndicator(systemImage: "exclamationmark.triangle.fill", accessibilityState: "线路异常")
+    }
+}
+
 struct PlaybackCDNSelectionSettingsView: View {
     @ObservedObject var libraryStore: LibraryStore
     let api: BiliAPIClient
@@ -737,6 +760,11 @@ struct PlaybackCDNSelectionSettingsView: View {
         let isPending =
             viewModel.isProbing && viewModel.probeScope.candidates.contains(preference)
             && viewModel.liveResultsByPreference[preference] == nil
+        let indicator = result.map {
+            PlaybackCDNStatusVisualPolicy.indicator(
+                didSucceed: $0.didSucceed, isThrottledThroughput: $0.isThrottledThroughput,
+                isWeakReference: $0.isWeakReference, isCandidateCompatible: $0.isCandidateCompatible)
+        }
         return Button {
             libraryStore.setPlaybackCDNPreference(preference)
         } label: {
@@ -766,16 +794,33 @@ struct PlaybackCDNSelectionSettingsView: View {
                         .secondary
                     ).lineLimit(1)
                 } else if let result, preference.isManualHost {
-                    Text(result.formattedMetricsSummary).font(.caption.monospacedDigit()).foregroundStyle(
-                        metricColor(for: result)
-                    ).lineLimit(1)
+                    HStack(spacing: 4) {
+                        if let indicator {
+                            Image(systemName: indicator.systemImage).font(.caption2.weight(.semibold))
+                                .accessibilityHidden(true)
+                        }
+                        Text(result.formattedMetricsSummary).font(.caption.monospacedDigit()).lineLimit(1)
+                    }.foregroundStyle(metricColor(for: result))
                 }
                 if isSelected {
                     Image(systemName: "checkmark").font(.footnote.weight(.semibold)).foregroundStyle(
-                        libraryStore.appTintColor)
+                        libraryStore.appTintColor
+                    ).accessibilityHidden(true)
                 }
             }.contentShape(Rectangle())
-        }.buttonStyle(.plain)
+        }.buttonStyle(.plain).accessibilityElement(children: .ignore).accessibilityLabel(preference.title)
+            .accessibilityValue(cdnAccessibilityValue(preference: preference, result: result, indicator: indicator, isSelected: isSelected))
+            .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+    private func cdnAccessibilityValue(
+        preference: PlaybackCDNPreference, result: PlaybackCDNProbeResult?,
+        indicator: PlaybackCDNStatusVisualPolicy.StatusIndicator?, isSelected: Bool
+    ) -> String {
+        var parts = [String]()
+        if isSelected { parts.append("已选中") }
+        if let indicator { parts.append(indicator.accessibilityState) }
+        if let result, preference.isManualHost { parts.append(result.formattedMetricsSummary) }
+        return parts.joined(separator: "，")
     }
     private func rowSubtitle(for preference: PlaybackCDNPreference, result: PlaybackCDNProbeResult?) -> String? {
         guard let host = preference.host else { return preference.detail }
@@ -845,7 +890,8 @@ struct VideoCodecSelectionSettingsView: View {
                 MineSettingsSectionHeader("启用编码", info: "关闭后不会请求或选择该编码。为保证视频可以播放，至少需要保留一种。")
             }
         }.environment(\.editMode, .constant(.active)).tint(libraryStore.appTintColor).listStyle(.insetGrouped)
-            .nativeTopScrollEdgeEffect().visibleInlineNavigationTitle("视频编码偏好").onChange(
+            .standardPageHorizontalContentMargins().nativeTopScrollEdgeEffect().visibleInlineNavigationTitle("视频编码偏好")
+            .onChange(
                 of: libraryStore.videoCodecPreference
             ) {
                 _, preference in if preference.codecOrder != codecOrder { codecOrder = preference.codecOrder }

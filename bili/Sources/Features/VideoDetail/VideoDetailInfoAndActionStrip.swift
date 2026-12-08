@@ -369,6 +369,7 @@ struct VideoDetailActionStrip: View, Equatable {
     @EnvironmentObject private var dependencies: AppDependencies
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.appThemeTintColor) private var appTintColor
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.videoDetailActionButtonStyle) private var actionButtonStyle
     @Environment(\.showsVideoDetailActionCounts) private var showsActionCounts
     static func == (lhs: VideoDetailActionStrip, rhs: VideoDetailActionStrip) -> Bool { lhs.model == rhs.model }
@@ -504,7 +505,7 @@ struct VideoDetailActionStrip: View, Equatable {
     ) -> some View {
         Button(action: action) {
             actionStripIconLabel(systemImage: icon, foregroundStyle: foregroundStyle)
-                .symbolEffect(.bounce, value: isSelected)
+                .biliBounceSymbolEffect(value: isSelected, reduceMotion: reduceMotion)
         }
         .actionStripButtonAppearance(usesPlainStyle: usesPlain, tint: tint).contentShape(
             Rectangle()
@@ -524,21 +525,21 @@ struct VideoDetailActionStrip: View, Equatable {
                         Image(systemName: icon)
                             .font(.system(size: Metrics.capsuleIconSize, weight: .semibold))
                             .symbolRenderingMode(.monochrome)
-                            .symbolEffect(.bounce, value: isSelected)
+                            .biliBounceSymbolEffect(value: isSelected, reduceMotion: reduceMotion)
                         Text(badgeText)
                             .font(.system(size: Metrics.capsuleCountFontSize, weight: .semibold))
                             .monospacedDigit()
                             .lineLimit(1)
                             .minimumScaleFactor(0.86)
                             .allowsTightening(true)
-                            .contentTransition(.numericText())
+                            .contentTransition(reduceMotion ? .identity : .numericText())
                     }
                     .padding(.horizontal, 7)
                 } else {
                     Image(systemName: icon)
                         .font(.system(size: Metrics.capsuleIconSize, weight: .semibold))
                         .symbolRenderingMode(.monochrome)
-                        .symbolEffect(.bounce, value: isSelected)
+                        .biliBounceSymbolEffect(value: isSelected, reduceMotion: reduceMotion)
                 }
             }
             .foregroundStyle(fgStyle)
@@ -556,8 +557,8 @@ struct VideoDetailActionStrip: View, Equatable {
         .opacity(disabled ? 0.52 : 1)
         .accessibilityLabel(title)
         .accessibilityValue(badgeText ?? "")
-        .animation(.snappy(duration: 0.22, extraBounce: 0), value: badgeText)
-        .animation(.snappy(duration: 0.20, extraBounce: 0), value: isSelected)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.22, extraBounce: 0), value: badgeText)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.20, extraBounce: 0), value: isSelected)
     }
     private func ownerMenu(owner: VideoOwner, side: CGFloat) -> some View {
         let isFollowing = model.isFollowing
@@ -578,13 +579,20 @@ struct VideoDetailActionStrip: View, Equatable {
                     Circle().fill(isFollowing ? Color.primary.opacity(0.16) : appTintColor)
                     Image(systemName: isFollowing ? "checkmark" : "plus").font(.system(size: 8.5, weight: .bold))
                         .foregroundStyle(isFollowing ? Color.primary.opacity(0.82) : Color.white).contentTransition(
-                            .symbolEffect(.replace))
+                            reduceMotion ? .identity : .symbolEffect(.replace))
                 }.frame(width: 16, height: 16).overlay { Circle().stroke(VideoDetailTheme.background, lineWidth: 2) }
-                    .animation(.smooth(duration: 0.2), value: isFollowing).accessibilityHidden(true).offset(x: 2, y: 2)
+                    .animation(reduceMotion ? nil : .smooth(duration: 0.2), value: isFollowing).accessibilityHidden(true)
+                    .offset(x: 2, y: 2)
             }
         }.buttonStyle(.plain).menuIndicator(.hidden).contentShape(Circle()).accessibilityLabel("\(owner.name)，UP 主菜单")
             .accessibilityValue(isFollowing ? "已关注" : "未关注").accessibilityHint("查看个人空间或更改关注状态").accessibilityIdentifier(
                 "video.detail.ownerMenu")
+    }
+}
+
+extension View {
+    @ViewBuilder fileprivate func biliBounceSymbolEffect<Value: Equatable>(value: Value, reduceMotion: Bool) -> some View {
+        if reduceMotion { self } else { self.symbolEffect(.bounce, value: value) }
     }
 }
 
@@ -747,6 +755,7 @@ struct VideoDetailInfoLoadingPlaceholder: View {
 
 struct VideoDetailResolvedInfoContent: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var store: VideoDetailDescriptionRenderStore
     @Binding var isExpanded: Bool
     var allowsCollapse = true
@@ -780,12 +789,16 @@ struct VideoDetailResolvedInfoContent: View {
                     .padding(.top, 6).zIndex(0)
             }
         }.frame(maxWidth: .infinity, alignment: .leading).animation(
-            allowsCollapse ? .snappy(duration: 0.22) : nil, value: effectiveIsExpanded)
+            allowsCollapse && !reduceMotion ? .snappy(duration: 0.22) : nil, value: effectiveIsExpanded)
     }
     @ViewBuilder private func titleRow(presentation: VideoDetailInfoPresentation) -> some View {
         if Self.canToggleExpansion(allowsCollapse: allowsCollapse, presentation: presentation) {
             Button {
-                withAnimation(.snappy(duration: 0.22)) { isExpanded.toggle() }
+                if reduceMotion {
+                    isExpanded.toggle()
+                } else {
+                    withAnimation(.snappy(duration: 0.22)) { isExpanded.toggle() }
+                }
             } label: {
                 HStack(alignment: .top, spacing: 6) {
                     VideoDetailInfoTitleText(text: presentation.titleText, isExpanded: effectiveIsExpanded)
@@ -900,13 +913,14 @@ struct VideoDetailHistoryBackMenu: View {
 }
 
 struct VideoDetailPinnedStaticProgressTrack: View {
+    @Environment(\.appThemeTintColor) private var appTintColor
     let progress: Double
     var body: some View {
         let clampedProgress = min(max(progress, 0), 1)
         ZStack(alignment: .bottomLeading) {
             Color.clear
             Capsule().fill(Color.white.opacity(0.24)).frame(height: VideoDetailPinnedProgressBar.visibleHeight)
-            Capsule().fill(Color(red: 1.0, green: 0.36, blue: 0.58)).frame(maxWidth: .infinity).frame(
+            Capsule().fill(appTintColor).frame(maxWidth: .infinity).frame(
                 height: VideoDetailPinnedProgressBar.visibleHeight
             ).scaleEffect(x: clampedProgress, y: 1, anchor: .leading)
         }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading).frame(

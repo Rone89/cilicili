@@ -113,13 +113,35 @@ struct DynamicKeywordFilterSettingsView: View {
     }
 }
 
+nonisolated enum KeywordFilterInputValidationPolicy {
+    static func validationError(draft: String, existing: [String], allowsRegex: Bool) -> String? {
+        let normalized = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !normalized.isEmpty else { return nil }
+        if existing.contains(where: { $0.caseInsensitiveCompare(normalized) == .orderedSame }) {
+            return "该屏蔽规则已存在"
+        }
+        if allowsRegex, normalized.hasPrefix("/"), normalized.hasSuffix("/") {
+            guard normalized.count >= 2 else { return "正则表达式格式无效" }
+            let pattern = String(normalized.dropFirst().dropLast())
+            guard !pattern.isEmpty else { return "正则表达式不能为空" }
+            do {
+                _ = try NSRegularExpression(pattern: pattern)
+            } catch {
+                return "正则表达式格式无效"
+            }
+        }
+        return nil
+    }
+}
+
 struct CommentKeywordFilterSettingsView: View {
     @ObservedObject var libraryStore: LibraryStore
     var body: some View {
         KeywordFilterSettingsView(
             title: "评论屏蔽词", tintColor: libraryStore.appTintColor, placeholder: "输入关键词或 /正则表达式/",
             footer: "命中任意规则的评论和子回复会自动隐藏；支持普通关键词与 /正则/ 格式。", emptyText: "还没有添加评论屏蔽规则",
-            keywords: libraryStore.blockedCommentKeywords, onAdd: { libraryStore.addBlockedCommentKeyword($0) },
+            allowsRegex: true, keywords: libraryStore.blockedCommentKeywords,
+            onAdd: { libraryStore.addBlockedCommentKeyword($0) },
             onRemove: { libraryStore.removeBlockedCommentKeyword($0) },
             onClear: { libraryStore.clearBlockedCommentKeywords() })
     }
@@ -141,25 +163,32 @@ private struct KeywordFilterSettingsView: View {
     let title: String
     let tintColor: Color
     let placeholder, footer, emptyText: String
+    var allowsRegex = false
     let keywords: [String]
     let onAdd: (String) -> Void
     let onRemove: (String) -> Void
     let onClear: () -> Void
-    @Environment(\.dismiss) private var dismiss
     @State private var draftKeyword = ""
     @State private var isConfirmingClear = false
     @FocusState private var isDraftFocused: Bool
     var body: some View {
         let normalized = draftKeyword.trimmingCharacters(in: .whitespacesAndNewlines)
+        let validationError = KeywordFilterInputValidationPolicy.validationError(
+            draft: draftKeyword, existing: keywords, allowsRegex: allowsRegex)
+        let canAdd = !normalized.isEmpty && validationError == nil
         List {
             Section {
                 TextField(placeholder, text: $draftKeyword).textInputAutocapitalization(.never).autocorrectionDisabled()
-                    .focused($isDraftFocused).submitLabel(.done).onSubmit { add(normalized) }
+                    .focused($isDraftFocused).submitLabel(.done).onSubmit { if canAdd { add(normalized) } }
+                if let validationError {
+                    Label(validationError, systemImage: "exclamationmark.triangle.fill").font(.caption)
+                        .foregroundStyle(.orange)
+                }
                 Button {
                     add(normalized)
                 } label: {
                     MineSettingsLabel("添加关键词")
-                }.disabled(normalized.isEmpty)
+                }.disabled(!canAdd)
             } header: {
                 MineSettingsSectionHeader("添加关键词", info: footer)
             }
@@ -194,11 +223,8 @@ private struct KeywordFilterSettingsView: View {
             Button("取消", role: .cancel) {}
         } message: {
             Text("共 \(keywords.count) 条已屏蔽关键词将被移除且无法恢复。")
-        }.tint(tintColor).listStyle(.insetGrouped).nativeTopScrollEdgeEffect().visibleInlineNavigationTitle(title).toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button("完成") { dismiss() }.tint(.primary).foregroundStyle(.primary)
-            }
-        }
+        }.tint(tintColor).listStyle(.insetGrouped).standardPageHorizontalContentMargins().nativeTopScrollEdgeEffect()
+            .visibleInlineNavigationTitle(title)
     }
     private func add(_ normalized: String) {
         guard !normalized.isEmpty else { return }
@@ -235,8 +261,8 @@ private struct LocalBlockedUPSettingsView: View {
                 MineSettingsSectionHeader(
                     "本地已屏蔽的 UP 主", info: "仅管理本机首页推荐屏蔽，不会解除 Bilibili 服务器拉黑。解除后，该 UP 的内容可在后续推荐中再次出现。")
             }
-        }.tint(libraryStore.appTintColor).listStyle(.insetGrouped).nativeTopScrollEdgeEffect()
-            .visibleInlineNavigationTitle("已屏蔽的 UP 主").task {
+        }.tint(libraryStore.appTintColor).listStyle(.insetGrouped).standardPageHorizontalContentMargins()
+            .nativeTopScrollEdgeEffect().visibleInlineNavigationTitle("已屏蔽的 UP 主").task {
                 for mid in sortedMIDs {
                     guard !Task.isCancelled else { return }
                     if libraryStore.blockedHomeRecommendationUPNames[String(mid)] == nil,
@@ -286,8 +312,8 @@ private struct AccountBlacklistSettingsView: View {
             } header: {
                 MineSettingsSectionHeader("账户黑名单", info: "管理当前主账户在 Bilibili 已拉黑的用户。解除账户拉黑不会解除本机推荐屏蔽。")
             }
-        }.tint(libraryStore.appTintColor).listStyle(.insetGrouped).nativeTopScrollEdgeEffect()
-            .visibleInlineNavigationTitle("账户黑名单").task(id: sessionStore.mainAccountMID) { await load(reset: true) }.refreshable
+        }.tint(libraryStore.appTintColor).listStyle(.insetGrouped).standardPageHorizontalContentMargins()
+            .nativeTopScrollEdgeEffect().visibleInlineNavigationTitle("账户黑名单").task(id: sessionStore.mainAccountMID) { await load(reset: true) }.refreshable
         { await load(reset: true) }.confirmationDialog(
             "解除拉黑「\(pendingRemoval?.uname ?? "")」？",
             isPresented: Binding(get: { pendingRemoval != nil }, set: { if !$0 { pendingRemoval = nil } }),

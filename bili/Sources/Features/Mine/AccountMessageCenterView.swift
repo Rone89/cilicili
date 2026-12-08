@@ -1,6 +1,14 @@
 import SwiftUI
 import UIKit
 
+nonisolated enum AccountMessagePresentationPolicy {
+    static let commentThreadSheetTitle = "评论详情"
+    static func showsInlineLikeMutedBadge(isLikeNotificationMuted: Bool) -> Bool { isLikeNotificationMuted }
+    static func supportsSwipeMuteLike(category: AccountMessageCategory, serverID: Int?) -> Bool {
+        category == .like && serverID != nil
+    }
+}
+
 enum AccountMessageCenterRoute: Hashable {
     case privateMessages
     case inbox
@@ -219,7 +227,10 @@ private struct AccountMessageInboxView: View {
                         }
                     }
                 } label: {
-                    Image(systemName: filter == .all ? "line.3.horizontal.decrease.circle" : filter.systemImage)
+                    Label(
+                        "筛选：\(filter.title)",
+                        systemImage: filter == .all ? "line.3.horizontal.decrease.circle" : filter.systemImage
+                    ).labelStyle(.iconOnly)
                 }.tint(.primary).foregroundStyle(.primary).accessibilityLabel("筛选：\(filter.title)")
             }
         }.task { await viewModel.loadAllIfNeeded() }.refreshable { await viewModel.refreshAll() }
@@ -277,7 +288,7 @@ struct AccountMessageFeedView: View {
                 Button {
                     Task { await viewModel.refresh(category) }
                 } label: {
-                    Image(systemName: "arrow.clockwise")
+                    Label("刷新\(category.title)", systemImage: "arrow.clockwise").labelStyle(.iconOnly)
                 }.tint(.primary).foregroundStyle(.primary).disabled(!sessionStore.isLoggedIn || feed.state.isLoading)
                     .accessibilityLabel("刷新\(category.title)")
             }
@@ -309,8 +320,29 @@ private struct AccountMessageGroupedSections: View {
     }
     private func rows(_ subset: [AccountMessageItem]) -> some View {
         ForEach(subset) { item in
-            AccountMessageFeedRow(item: item, viewModel: viewModel).contextMenu {
-                if item.category == .like, item.serverID != nil {
+            let canMuteLike = AccountMessagePresentationPolicy.supportsSwipeMuteLike(
+                category: item.category, serverID: item.serverID)
+            AccountMessageFeedRow(item: item, viewModel: viewModel).swipeActions(
+                edge: .trailing, allowsFullSwipe: false
+            ) {
+                if item.canDelete {
+                    Button(role: .destructive) {
+                        pendingDeletion = item
+                    } label: {
+                        Label("删除", systemImage: "trash")
+                    }
+                }
+                if canMuteLike {
+                    Button {
+                        Task { await viewModel.toggleLikeNotification(item) }
+                    } label: {
+                        Label(
+                            item.isLikeNotificationMuted ? "恢复提醒" : "停止提醒",
+                            systemImage: item.isLikeNotificationMuted ? "bell" : "bell.slash")
+                    }.tint(item.isLikeNotificationMuted ? .blue : .orange)
+                }
+            }.contextMenu {
+                if canMuteLike {
                     Button {
                         Task { await viewModel.toggleLikeNotification(item) }
                     } label: {
@@ -382,13 +414,29 @@ private struct AccountMessageFeedRow: View {
                     textColor: .primary, emoteSize: 21, showsLinkButtons: false, typographyRole: .messagePreview
                 ).lineLimit(5)
                 ForEach(Array(item.contextLines.enumerated()), id: \.offset) { _, context in
-                    BiliEmoteText(
-                        content: nil, plainText: "| \(context)", inlineEmotes: viewModel.inlineEmotes, font: .caption,
-                        textColor: .secondary, emoteSize: 17, showsLinkButtons: false, typographyRole: .metadata
-                    ).lineLimit(1)
+                    HStack(alignment: .center, spacing: 6) {
+                        Capsule().fill(Color(uiColor: .separator)).frame(width: 2.5, height: 14).accessibilityHidden(true)
+                        BiliEmoteText(
+                            content: nil, plainText: context, inlineEmotes: viewModel.inlineEmotes, font: .caption,
+                            textColor: .secondary, emoteSize: 17, showsLinkButtons: false, typographyRole: .metadata
+                        ).lineLimit(1)
+                    }
                 }
-                if let displayTime = item.displayTime {
-                    Text(displayTime).appTypography(.tertiaryMetadata, fallback: .caption2).foregroundStyle(.secondary)
+                let showsMutedBadge = AccountMessagePresentationPolicy.showsInlineLikeMutedBadge(
+                    isLikeNotificationMuted: item.isLikeNotificationMuted)
+                let isMutatingItem = viewModel.isMutating(item)
+                if item.displayTime != nil || showsMutedBadge || isMutatingItem {
+                    HStack(spacing: 6) {
+                        if let displayTime = item.displayTime {
+                            Text(displayTime).appTypography(.tertiaryMetadata, fallback: .caption2).foregroundStyle(.secondary)
+                        }
+                        if showsMutedBadge {
+                            Label("已停止提醒", systemImage: "bell.slash.fill").font(.caption2.weight(.medium))
+                                .foregroundStyle(.secondary).padding(.horizontal, 6).padding(.vertical, 2).background(
+                                    Color(uiColor: .secondarySystemFill), in: Capsule())
+                        }
+                        if isMutatingItem { ProgressView().controlSize(.mini) }
+                    }
                 }
                 if item.category == .system, AccountMessageRichTextParser.containsLink(in: item.body),
                     item.routeURL != nil
@@ -408,10 +456,6 @@ private struct AccountMessageFeedRow: View {
                 } placeholder: {
                     Color.gray.opacity(0.14)
                 }.frame(width: 64, height: 42).videoCoverSurface(cornerRadius: 6, shadowLevel: .subtle)
-            } else if viewModel.isMutating(item) {
-                ProgressView().controlSize(.small)
-            } else if item.isLikeNotificationMuted {
-                Image(systemName: "bell.slash.fill").font(.caption).foregroundStyle(.secondary)
             }
         }.contentShape(Rectangle())
     }
@@ -463,7 +507,7 @@ private struct AccountMessageCommentThreadSheet: View {
             content.environment(\.openVideoOwnerRouteAction, nil).environment(\.openVideoAction, nil).environment(
                 \.openLiveRoomAction, nil
             ).environment(\.openPgcSeasonRouteAction, nil).videoDestinations()
-                .navigationTitle("")
+                .navigationTitle(AccountMessagePresentationPolicy.commentThreadSheetTitle)
                 .navigationBarTitleDisplayMode(.inline)
                 .softTopScrollEdgeContainer()
                 .nativeBottomScrollEdgeBlur(isEnabled: false)
@@ -473,7 +517,10 @@ private struct AccountMessageCommentThreadSheet: View {
                     }
                     if let originalURL = target.originalURL {
                         ToolbarItem(placement: .topBarTrailing) {
-                            AppLinkButton(url: originalURL) { Image(systemName: "arrow.up.right.square") }
+                            AppLinkButton(url: originalURL) {
+                                Label("查看\(target.contentTitle)", systemImage: "arrow.up.right.square")
+                                    .labelStyle(.iconOnly)
+                            }
                                 .tint(.primary)
                                 .accessibilityLabel("查看\(target.contentTitle)")
                         }
@@ -732,7 +779,7 @@ private struct AccountMessageFollowersView: View {
                         AccountMessageActorListRow(
                             actor: follower.actor, avatarSize: 44, sign: follower.sign,
                             inlineEmotes: viewModel.inlineEmotes, displayTime: follower.displayTime,
-                            timeRole: .tertiaryMetadata, timeFallback: .caption2, timeStyle: .tertiary
+                            timeRole: .tertiaryMetadata, timeFallback: .caption2, timeStyle: .secondary
                         ).task { if follower.id == followers.last?.id && hasMore { await load(reset: false) } }
                     }
                 } header: {
@@ -798,13 +845,14 @@ struct AccountMessageDiagnosticsView: View {
                     Button {
                         store.reset()
                     } label: {
-                        Image(systemName: "trash")
+                        Label("清空诊断", systemImage: "trash").labelStyle(.iconOnly)
                     }.tint(.primary).disabled(store.events.isEmpty).accessibilityLabel("清空诊断")
                     Button {
                         UIPasteboard.general.string = store.report
                         didCopy = true
                     } label: {
-                        Image(systemName: didCopy ? "checkmark" : "doc.on.doc")
+                        Label(didCopy ? "已复制诊断" : "复制诊断", systemImage: didCopy ? "checkmark" : "doc.on.doc")
+                            .labelStyle(.iconOnly)
                     }.tint(.primary).accessibilityLabel("复制诊断")
                 }
             }.toolbarVisibility(.hidden, for: .bottomBar)
