@@ -2202,7 +2202,8 @@ private struct CommentSheetPresentation: ViewModifier {
         } else if let resolvedVideoDetailMaxHeight, resolvedVideoDetailMaxHeight > 0 {
             let stackedSpec = AppSheetSizingPolicy.stackedBelowVideoSheetSpec(
                 kind: .mediumOrLarge,
-                belowVideoHeight: resolvedVideoDetailMaxHeight
+                belowVideoHeight: resolvedVideoDetailMaxHeight,
+                requiresDualDetentForEdgeAttachment: activeVideoSheetContext.requiresDualDetentForBelowVideoEdgeAttachment
             )
             let selectionBinding = Binding<PresentationDetent>(
                 get: { stackedSpec.detents.contains(selectedDetent) ? selectedDetent : stackedSpec.initialDetent },
@@ -2263,7 +2264,8 @@ private struct VideoDetailBelowPlayerSheetDetentsModifier: ViewModifier {
         {
             let spec = AppSheetSizingPolicy.stackedBelowVideoSheetSpec(
                 kind: fallback == [.medium] ? .shortContent : .mediumOrLarge,
-                belowVideoHeight: maxHeight
+                belowVideoHeight: maxHeight,
+                requiresDualDetentForEdgeAttachment: activeVideoSheetContext.requiresDualDetentForBelowVideoEdgeAttachment
             )
             let selectionBinding = Binding<PresentationDetent>(
                 get: {

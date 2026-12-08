@@ -8113,3 +8113,19 @@
   - **包体信息**：Bundle ID `com.rayc.cilicili`，版本 `2.0.3`（Build `569`），`zipinfo` 核验包内无 `_CodeSignature` 与 `embedded.mobileprovision`，SHA-256 为 `302ab98b7c2f1582d0778e6517b24b1f2dd2cde39c4ff7585aae189a18e67481`。
 - **GitHub Release 发布**：
   - 基于最新 `origin/main` 创建正式 Release `v2.0.3`，上传 `bili-release-unsigned.ipa` 与 `bili-release-unsigned.ipa.sha256`，并附包含相对于 `v2.0.2` 全量新增功能与修复项的详尽中文更新说明。
+
+
+### 本轮更新（2026-12-08：将普通竖屏 iPhone 的视频播放页分P与评论弹窗收敛为单一固定视频下方高度，Build 571）
+- **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（基于 `16b153d0`）；版本同步为 `MARKETING_VERSION = 2.0.3`、`CURRENT_PROJECT_VERSION = 571`（全部 6 处目标配置一致）。
+- **根因**：
+  - Build `553` 为规避 iOS 27 在 `regular` 宽度（iPad 竖屏）与 `iPhone Duo`（折叠外屏 / 内屏竖屏）下将单档 `.height(belowVideoHeight)` 弹窗按 `formSheet` 垂直居中浮空而遮挡顶部 16:9 视频的问题，在 `AppSheetSizingPolicy.stackedBelowVideoSheetSpec` 中统一加入了约 `68%` 的低档位；该双档策略同时作用于普通紧凑竖屏 iPhone，导致普通 iPhone 上的分P、评论回复弹窗也出现「贴近视频底边 + 68% 半高」两档高度。
+- **已实现改动**：
+  1. **按屏幕形态分流单档与双档贴底策略**（`bili/Sources/DesignSystem/AppNativeSheetPresentation.swift`、`bili/Sources/Features/VideoDetail/CommentSharedPresentation.swift`）：
+     - `AppVideoSheetContext` 新增 `requiresDualDetentForBelowVideoEdgeAttachment`（仅在 `horizontalSizeClassIsRegular || usesDuoFoldedHorizontalBounds || isDuoDisplay` 时为 `true`，普通紧凑竖屏 iPhone 含 Pro Max 均为 `false`）。
+     - `AppSheetSizingPolicy.stackedBelowVideoSheetSpec` 与 `AppFullWidthSheetConfigurator.Controller.applyFullWidthIfNeeded` 按该标记分流：普通竖屏 iPhone 上所有分P/合集及评论/评论回复/查看对话弹窗均严格锁定单一固定高度 `[.height(belowVideoHeight)]`（下拉直接关闭，不再卡在 68% 半高档）；Duo 折叠外屏、Duo 内屏竖屏与 iPad 竖屏继续保持双档贴底防浮空。
+  2. **新增普通 iPhone 单一固定高度回归单测**（`biliTests/RootTabBarVisibilityTests.swift`）：
+     - 新增 `testCompactPhoneVideoSheetsUseSingleFixedBelowVideoDetent`，校验 `393×852` / `440×956` 策略单档契约，并在真实 `iPhone 18 Pro Max` 窗口实测分P（`2P`）、评论回复与推入「查看对话」二级页均满足 `sheet.detents.count == 1`、`minY >= playerBottomY - 1` 且贴合底部。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `2.0.3 (571)`，基线模拟器 `iPhone 18 Pro Max` / iOS `27.0` / `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`）：
+  - `testCompactPhoneVideoSheetsUseSingleFixedBelowVideoDetent` 与 `testStackedBelowVideoSheetsStayBelowTop16x9PlayerOnDuoOuterDuoInnerPortraitAndIPadPortrait` **2/2** 全部通过（`** TEST SUCCEEDED **`）。
+- **待真机实测确认**：
+  - 尚未安装 Build `571` 到物理真机 `RCe2027`；按需通过 `make device-install` 安装后即可在真机复核分P、评论回复与查看对话均固定为视频下方单一高度。

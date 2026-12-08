@@ -1811,6 +1811,165 @@ import XCTest
         XCTAssertLessThanOrEqual(episodeFrame.maxX, dividerX - 4, "左栏选集弹窗右边缘 \(episodeFrame.maxX) 不得越过分割线 \(dividerX)")
         XCTAssertEqual(episodeFrame.midX, dividerX / 2, accuracy: 2.0)
     }
+    func testCompactPhoneVideoSheetsUseSingleFixedBelowVideoDetent() async throws {
+        // 1) 策略校验：普通竖屏 iPhone（393x852 与 440x956）分P（短/长列表）与评论回复均锁定单一固定高度，不产生第二档 68% 半高
+        for size in [CGSize(width: 393, height: 852), CGSize(width: 440, height: 956)] {
+            let safeTop: CGFloat = 62
+            let playerBottomY = safeTop + VideoDetailShellLayout.standardPlayerHeight(forWidth: size.width)
+            let context = AppVideoSheetContext(
+                adaptiveMode: .compactStacked,
+                horizontalSizeClassIsRegular: false,
+                usesDuoFoldedHorizontalBounds: false,
+                usesFullscreenLayout: false,
+                containerWidth: size.width,
+                containerHeight: size.height,
+                playerBottomY: playerBottomY,
+                playerCenterX: size.width / 2,
+                videoAspectRatio: 16.0 / 9.0,
+                bottomSafeAreaInset: 34,
+                isDuoDisplay: false
+            )
+            XCTAssertFalse(context.requiresDualDetentForBelowVideoEdgeAttachment)
+            let belowHeight = try XCTUnwrap(context.belowVideoDetentHeight)
+
+            for count in [nil, 2, 16] as [Int?] {
+                let spec = AppSheetSizingPolicy.stackedBelowVideoSheetSpec(
+                    kind: .mediumOrLarge,
+                    belowVideoHeight: belowHeight,
+                    selectionItemCount: count,
+                    requiresDualDetentForEdgeAttachment: context.requiresDualDetentForBelowVideoEdgeAttachment
+                )
+                XCTAssertEqual(
+                    spec.detents.count, 1,
+                    "普通 iPhone (\(size)) itemCount=\(String(describing: count)) 应仅有一个固定高度档位，不应出现中间半高档"
+                )
+                XCTAssertEqual(spec.lowerHeight, belowHeight)
+                XCTAssertEqual(spec.maxHeight, belowHeight)
+                XCTAssertEqual(spec.initialHeight, belowHeight)
+            }
+        }
+
+        // 2) 真实 UIWindow + UISheetPresentationController 实测：普通 iPhone 窗口下分P、评论回复及推入查看对话均只有 1 个固定高度档位且紧贴视频下方
+        struct EpisodePayload: Identifiable {
+            let id = UUID()
+            let items: [VideoDetailCompactSelectionItem]
+        }
+        struct CommentPayload: Identifiable { let id = UUID() }
+        final class Driver: ObservableObject {
+            @Published var context: AppVideoSheetContext
+            @Published var episodePayload: EpisodePayload?
+            @Published var commentPayload: CommentPayload?
+            @Published var dialogPath: [Int] = []
+            init(context: AppVideoSheetContext) { self.context = context }
+        }
+        struct Host: View {
+            @ObservedObject var driver: Driver
+            var body: some View {
+                Color.clear
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .appFullWidthVideoSheet(
+                        item: $driver.episodePayload,
+                        context: driver.context,
+                        kind: .mediumOrLarge,
+                        anchorsToSplitPlayerColumn: true,
+                        splitSelectionItemCount: { $0.items.count }
+                    ) { payload in
+                        VideoDetailCompactSelectionSheet(
+                            sectionTitle: "全部分P",
+                            items: payload.items,
+                            selectItem: { _ in }
+                        )
+                    }
+                    .appFullWidthVideoSheet(
+                        item: $driver.commentPayload,
+                        context: driver.context,
+                        kind: .mediumOrLarge,
+                        anchorsToSplitCommentsColumn: true
+                    ) { _ in
+                        CommentThreadNavigationContainer(
+                            path: $driver.dialogPath,
+                            onDismiss: { driver.commentPayload = nil },
+                            onRefreshRoot: {},
+                            onRefreshDestination: { _ in },
+                            rootContent: {
+                                ScrollView {
+                                    Text("普通 iPhone 评论回复固定高度测试")
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .padding(16)
+                                }
+                            },
+                            destinationContent: { dialogID in
+                                ScrollView {
+                                    Text("查看对话 #\(dialogID)")
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .padding(16)
+                                }
+                            }
+                        )
+                    }
+            }
+        }
+
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let bounds = scene.effectiveGeometry.coordinateSpace.bounds.size
+        guard bounds.width < 450, bounds.height > bounds.width else { return }
+        let safeTop: CGFloat = 62
+        let playerBottomY = safeTop + VideoDetailShellLayout.standardPlayerHeight(forWidth: bounds.width)
+        let context = AppVideoSheetContext(
+            adaptiveMode: .compactStacked,
+            horizontalSizeClassIsRegular: false,
+            usesDuoFoldedHorizontalBounds: false,
+            usesFullscreenLayout: false,
+            containerWidth: bounds.width,
+            containerHeight: bounds.height,
+            playerBottomY: playerBottomY,
+            playerCenterX: bounds.width / 2,
+            videoAspectRatio: 16.0 / 9.0,
+            bottomSafeAreaInset: 34,
+            isDuoDisplay: false
+        )
+        let driver = Driver(context: context)
+        let window = try makeHostedWindow(rootView: Host(driver: driver))
+        defer { tearDownWindow(window) }
+        try await Task.sleep(for: .milliseconds(250))
+
+        // 验证分P弹窗（2P）仅 1 个固定高度档位且紧贴视频下方
+        driver.episodePayload = EpisodePayload(items: (1...2).map { index in
+            VideoDetailCompactSelectionItem(
+                id: index, displayTitle: "P\(index) 测试", numberLabel: "P\(index)",
+                durationText: "05:00", badgeText: nil, coverURLString: nil,
+                isSelected: index == 1, isSelectable: true, selectVideo: nil
+            )
+        })
+        await waitUntil(timeout: 2.0) { window.rootViewController?.presentedViewController != nil }
+        let episodePresented = try XCTUnwrap(window.rootViewController?.presentedViewController)
+        try await Task.sleep(for: .milliseconds(450))
+        let episodeSheet = try XCTUnwrap(episodePresented.sheetPresentationController)
+        let episodeFrame = episodePresented.view.convert(episodePresented.view.bounds, to: window)
+        XCTAssertEqual(episodeSheet.detents.count, 1, "普通 iPhone 分P弹窗应固定单一高度档位")
+        XCTAssertGreaterThanOrEqual(episodeFrame.minY, playerBottomY - 1, "分P弹窗顶缘不得覆盖 16:9 视频")
+        XCTAssertGreaterThanOrEqual(episodeFrame.maxY, bounds.height - 16, "分P弹窗应贴合屏幕底部不居中浮空")
+
+        driver.episodePayload = nil
+        await waitUntil(timeout: 2.0) { window.rootViewController?.presentedViewController == nil }
+
+        // 验证评论回复及推入「查看对话」均仅 1 个固定高度档位且紧贴视频下方
+        driver.commentPayload = CommentPayload()
+        await waitUntil(timeout: 2.0) { window.rootViewController?.presentedViewController != nil }
+        let commentPresented = try XCTUnwrap(window.rootViewController?.presentedViewController)
+        try await Task.sleep(for: .milliseconds(450))
+        let commentSheet = try XCTUnwrap(commentPresented.sheetPresentationController)
+        let commentFrame = commentPresented.view.convert(commentPresented.view.bounds, to: window)
+        XCTAssertEqual(commentSheet.detents.count, 1, "普通 iPhone 评论回复弹窗应固定单一高度档位")
+        XCTAssertGreaterThanOrEqual(commentFrame.minY, playerBottomY - 1, "评论回复弹窗顶缘不得覆盖 16:9 视频")
+        XCTAssertGreaterThanOrEqual(commentFrame.maxY, bounds.height - 16, "评论回复弹窗应贴合屏幕底部不居中浮空")
+
+        driver.dialogPath = [101]
+        try await Task.sleep(for: .milliseconds(450))
+        let dialogFrame = commentPresented.view.convert(commentPresented.view.bounds, to: window)
+        XCTAssertEqual(commentSheet.detents.count, 1, "推入查看对话后仍应保持单一固定高度档位")
+        XCTAssertGreaterThanOrEqual(dialogFrame.minY, playerBottomY - 1, "查看对话顶缘不得覆盖 16:9 视频")
+    }
     private func waitUntil(timeout: TimeInterval, condition: @escaping () -> Bool) async {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {

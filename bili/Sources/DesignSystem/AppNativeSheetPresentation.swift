@@ -50,12 +50,16 @@ nonisolated struct AppVideoSheetContext: Equatable, Sendable {
         videoAspectRatio > 0 && videoAspectRatio < AppSheetSizingPolicy.portraitVideoAspectThreshold
     }
 
+    var requiresDualDetentForBelowVideoEdgeAttachment: Bool {
+        horizontalSizeClassIsRegular || usesDuoFoldedHorizontalBounds || isDuoDisplay
+    }
+
     var belowVideoDetentHeight: CGFloat? {
         guard !usesFullscreenLayout, adaptiveMode == .compactStacked else {
             return nil
         }
         let floatingBottomInset =
-            (horizontalSizeClassIsRegular || usesDuoFoldedHorizontalBounds || isDuoDisplay)
+            requiresDualDetentForBelowVideoEdgeAttachment
             ? max(bottomSafeAreaInset, 0) : 0
         return AppSheetSizingPolicy.belowVideoDetentHeight(
             containerHeight: containerHeight,
@@ -252,16 +256,39 @@ nonisolated enum AppSheetSizingPolicy {
         return min(availableHeight, maxAllowedHeight).rounded(.down)
     }
 
-    /// 竖屏 / Duo 外屏 / Duo 内屏竖屏 / iPad 竖屏（`.compactStacked`）在 16:9 等非竖屏视频下方的双档贴底弹窗规格。
-    /// - Important: iOS 27 在 `regular` 宽度 / Duo 形态下，若 `prefersPageSizing = false` 且仅提供单个 `.height(...)` 档位，
-    ///   `UISheetPresentationController` 会将卡片按 `formSheet` 在窗口垂直居中浮空，导致上沿侵入顶部 16:9 视频区域。
-    ///   始终提供两个均不超过 `belowVideoHeight` 的高度档位并显式绑定初始选中档位，可强制系统将弹窗贴合屏幕底边且最高不超过视频底边。
+    /// 竖屏 / Duo 外屏 / Duo 内屏竖屏 / iPad 竖屏（`.compactStacked`）在 16:9 等非竖屏视频下方的贴底弹窗规格。
+    /// - Important:
+    ///   - 普通紧凑竖屏 iPhone（`requiresDualDetentForEdgeAttachment == false`）下系统原生底部 Sheet 天然贴底，
+    ///     分P/合集与评论/评论回复均直接锁定为单一固定高度 `[.height(belowVideoHeight)]`（不会出现 68% 的中间停靠档位）。
+    ///   - iOS 27 在 `regular` 宽度 / Duo 形态（`requiresDualDetentForEdgeAttachment == true`）下，若 `prefersPageSizing = false`
+    ///     且仅提供单个 `.height(...)` 档位，`UISheetPresentationController` 会将卡片按 `formSheet` 在窗口垂直居中浮空导致遮挡顶部 16:9 视频；
+    ///     因此仅对 Duo 外屏、Duo 内屏竖屏与 iPad 竖屏提供两个均不超过 `belowVideoHeight` 的贴底高度档位。
     static func stackedBelowVideoSheetSpec(
         kind: AppSheetPresentationKind,
         belowVideoHeight: CGFloat,
-        selectionItemCount: Int? = nil
+        selectionItemCount: Int? = nil,
+        requiresDualDetentForEdgeAttachment: Bool = true
     ) -> AppStackedBelowVideoSheetSpec {
         let ceiling = max(belowVideoHeight.rounded(.down), stackedBelowVideoCompactMinHeight)
+        if !requiresDualDetentForEdgeAttachment {
+            if kind == .shortContent && selectionItemCount == nil {
+                let shortHeight = min(
+                    max((ceiling * 0.72).rounded(.down), stackedBelowVideoCompactMinHeight),
+                    ceiling
+                )
+                return AppStackedBelowVideoSheetSpec(
+                    lowerHeight: shortHeight,
+                    maxHeight: shortHeight,
+                    initialHeight: shortHeight
+                )
+            }
+            return AppStackedBelowVideoSheetSpec(
+                lowerHeight: ceiling,
+                maxHeight: ceiling,
+                initialHeight: ceiling
+            )
+        }
+
         let defaultCompact = min(
             max((ceiling * 0.68).rounded(.down), stackedBelowVideoCompactMinHeight),
             max(ceiling - stackedBelowVideoSecondDetentMinDelta, stackedBelowVideoCompactMinHeight)
@@ -1095,6 +1122,12 @@ private struct AppFullWidthSheetConfigurator: UIViewControllerRepresentable {
                 }
             }
 
+            let usesRegularWidthContainer =
+                presentedVC.presentingViewController?.traitCollection.horizontalSizeClass == .regular
+                || window?.traitCollection.horizontalSizeClass == .regular
+                || UIDevice.current.userInterfaceIdiom == .pad
+                || isDuoContainer
+
             if let maxAllowedHeight, maxAllowedHeight.isFinite, maxAllowedHeight > 0 {
                 let hasUncappedSystemDetent = sheet.detents.contains {
                     $0.identifier == .large || $0.identifier == .medium
@@ -1109,7 +1142,7 @@ private struct AppFullWidthSheetConfigurator: UIViewControllerRepresentable {
                         "cc.bili.belowVideo.max.\(Int(ceiling))"
                     )
                     sheet.detents =
-                        abs(ceiling - lower) >= 1
+                        (usesRegularWidthContainer && abs(ceiling - lower) >= 1)
                         ? [
                             .custom(identifier: lowerID) { _ in lower },
                             .custom(identifier: maxID) { _ in ceiling },
@@ -1120,11 +1153,6 @@ private struct AppFullWidthSheetConfigurator: UIViewControllerRepresentable {
                 }
             }
 
-            let usesRegularWidthContainer =
-                presentedVC.presentingViewController?.traitCollection.horizontalSizeClass == .regular
-                || window?.traitCollection.horizontalSizeClass == .regular
-                || UIDevice.current.userInterfaceIdiom == .pad
-                || isDuoContainer
             guard usesRegularWidthContainer else { return }
 
             if sheet.prefersPageSizing {
@@ -1776,7 +1804,8 @@ private struct AppFullWidthVideoSheetPresentedModifier<SheetContent: View>: View
                 AppSheetSizingPolicy.stackedBelowVideoSheetSpec(
                     kind: kind,
                     belowVideoHeight: $0,
-                    selectionItemCount: splitSelectionItemCount
+                    selectionItemCount: splitSelectionItemCount,
+                    requiresDualDetentForEdgeAttachment: context.requiresDualDetentForBelowVideoEdgeAttachment
                 )
             } : nil
         let portraitMaxFraction = context.isPortraitVideo ? AppSheetSizingPolicy.portraitVideoSheetMaxFraction : nil
@@ -1903,7 +1932,8 @@ private struct AppFullWidthVideoSheetItemModifier<Item: Identifiable, SheetConte
                     let stackedBelowSpec = AppSheetSizingPolicy.stackedBelowVideoSheetSpec(
                         kind: kind,
                         belowVideoHeight: belowHeight,
-                        selectionItemCount: splitSelectionItemCount?(current)
+                        selectionItemCount: splitSelectionItemCount?(current),
+                        requiresDualDetentForEdgeAttachment: context.requiresDualDetentForBelowVideoEdgeAttachment
                     )
                     rawSheet.modifier(
                         AppStackedBelowVideoSheetPresentationModifier(
