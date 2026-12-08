@@ -520,7 +520,7 @@ private struct AccountPrivateMessageSessionRow: View {
 
 struct AccountPrivateMessageConversationView: View {
     @State private var conversationWidth: CGFloat = 0
-    @State private var showsMessageComposer = false
+    @FocusState private var isComposerFocused: Bool
     let session: AccountPrivateMessageSession
     @ObservedObject var viewModel: AccountMessageCenterViewModel
     let onMarkedRead: () -> Void
@@ -565,11 +565,14 @@ struct AccountPrivateMessageConversationView: View {
                             AccountPrivateMessageBubble(
                                 message: entry.message, inlineEmotes: viewModel.inlineEmotes,
                                 isMutating: mutatingMessageIDs.contains(entry.message.id),
-                                availableWidth: conversationWidth > 0 ? conversationWidth - 28 : nil
+                                availableWidth: conversationWidth > 0
+                                    ? min(conversationWidth, AdaptiveLayoutPolicy.readableListMaxWidth) - 28 : nil
                             ).contextMenu { messageContextMenu(for: entry.message) }
                         }.padding(.top, entry.startsSenderGroup ? 12 : 3).id(entry.id)
                     }
-                }.padding(.horizontal, 14).padding(.vertical, 12).background(PrivateMessageScrollGesturePriority())
+                }.padding(.horizontal, 14).padding(.vertical, 12)
+                    .adaptiveReadableWidth(maxWidth: AdaptiveLayoutPolicy.readableListMaxWidth)
+                    .background(PrivateMessageScrollGesturePriority())
             }.defaultScrollAnchor(.top).accessibilityIdentifier("privateMessage.messages").scrollDismissesKeyboard(
                 .interactively
             ).contentShape(Rectangle()).refreshable {
@@ -589,37 +592,20 @@ struct AccountPrivateMessageConversationView: View {
                 scrollToLatest(using: proxy)
                 _ = await readAcknowledgement
                 await synchronizeLoop(using: proxy)
-            }.bottomBarBackButton(showsToolbar: false).toolbar {
-                if !showsMessageComposer {
-                    ToolbarItem(placement: .bottomBar) { BottomBarBackButton() }
-                    ToolbarSpacer(.flexible, placement: .bottomBar)
-                    ToolbarItem(placement: .bottomBar) {
-                        Button {
-                            showsMessageComposer = true
-                        } label: {
-                            HStack(alignment: .firstTextBaseline, spacing: 4) {
-                                Image(systemName: "square.and.pencil")
-                                Text("点击发送电波")
-                            }.font(.body).padding(.horizontal, 6)
-                        }.controlSize(.small).imageScale(.medium).foregroundStyle(.primary).buttonBorderShape(.capsule)
-                            .accessibilityLabel("发私信").accessibilityIdentifier("privateMessage.openComposer")
-                    }
-                    ToolbarSpacer(.flexible, placement: .bottomBar)
-                }
-            }.toolbarBackground(.automatic, for: .bottomBar).nativeBottomScrollEdgeBlur()
-                .nativeBottomScrollEdgeBlurVisibility(isHidden: showsMessageComposer).toolbar(
-                    showsMessageComposer ? .hidden : .automatic, for: .bottomBar
-                ).fullScreenCover(isPresented: $showsMessageComposer) {
-                NativePrivateMessageComposerPresentation(onDismiss: { showsMessageComposer = false }) { focus in
-                    composer(using: proxy, focus: focus).sheet(isPresented: $showsEmotePicker) {
-                        AccountPrivateMessageEmotePicker(emotes: Array(viewModel.inlineEmotes.values)) { token in
-                            draft.append(token)
-                            focus.wrappedValue = true
-                        }.appNativeNonVideoSheetSizing(kind: .mediumOrLarge, wideSizing: .form)
-                    }
-                }.presentationBackground(.clear).photosPicker(
-                    isPresented: $showsPhotoPicker, selection: $selectedPhoto, matching: .images)
-            }.onChange(of: selectedPhoto) { _, item in
+            }.safeAreaInset(edge: .bottom, spacing: 0) {
+                composer(using: proxy, focus: $isComposerFocused)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 8)
+                    .padding(.bottom, 10)
+                    .adaptiveReadableWidth(maxWidth: AdaptiveLayoutPolicy.readableListMaxWidth)
+            }.sheet(isPresented: $showsEmotePicker) {
+                AccountPrivateMessageEmotePicker(emotes: Array(viewModel.inlineEmotes.values)) { token in
+                    draft.append(token)
+                    isComposerFocused = true
+                }.appNativeNonVideoSheetSizing(kind: .mediumOrLarge, wideSizing: .form)
+            }.photosPicker(
+                isPresented: $showsPhotoPicker, selection: $selectedPhoto, matching: .images
+            ).onChange(of: selectedPhoto) { _, item in
                 guard let item else { return }
                 Task { await sendSelectedPhoto(item, using: proxy) }
             }
@@ -878,7 +864,6 @@ struct AccountPrivateMessageConversationView: View {
             try await viewModel.sendPrivateTextMessage(talkerID: session.talkerID, text: text)
             guard !Task.isCancelled else { return }
             draft = ""
-            showsMessageComposer = false
             viewModel.savePrivateMessageDraft("", talkerID: session.talkerID)
             await load(reset: true)
             scrollToLatest(using: proxy)
@@ -916,7 +901,6 @@ struct AccountPrivateMessageConversationView: View {
             guard !Task.isCancelled else { return }
             failedImageData = nil
             lastFailureWasImage = false
-            showsMessageComposer = false
             await load(reset: true)
             scrollToLatest(using: proxy)
             onConversationChanged()

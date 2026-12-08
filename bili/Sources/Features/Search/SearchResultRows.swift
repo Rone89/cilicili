@@ -73,7 +73,7 @@ struct SearchVideoResultSkeletonRow: View {
                     }
                 }
             }.frame(maxWidth: .infinity, minHeight: 88, alignment: .topLeading)
-        }.padding(10).frame(maxWidth: .infinity, alignment: .topLeading).frame(height: 108, alignment: .topLeading)
+        }.padding(10).frame(maxWidth: .infinity, alignment: .topLeading).frame(minHeight: 108, alignment: .topLeading)
             .compactVideoResultSurface(cornerRadius: 18).allowsHitTesting(false).accessibilityLabel("正在加载搜索结果")
     }
 }
@@ -121,33 +121,43 @@ struct SearchResultRouteRow: View {
         }
     }
     private func liveRoomRow(_ room: SearchLiveRoomItem) -> some View {
-        HStack(alignment: .top, spacing: 12) {
+        let displayTitle = SearchPresentationPolicy.liveRoomDisplayTitle(room.title)
+        let displayAnchor = SearchPresentationPolicy.liveRoomDisplayAnchor(room.uname)
+        let coverString = room.resolvedCoverURL?.absoluteString
+        return HStack(alignment: .top, spacing: 12) {
             ZStack(alignment: .topLeading) {
-                AsyncImage(url: room.resolvedCoverURL) { image in
+                CachedRemoteImage(
+                    url: coverString.flatMap { URL(string: $0.biliCoverThumbnailURL(width: 280, height: 176)) },
+                    fallbackURL: room.resolvedCoverURL, targetPixelSize: 280, animatesAppearance: false
+                ) { image in
                     image.resizable().scaledToFill()
                 } placeholder: {
-                    Color.secondary.opacity(0.18)
-                }.frame(width: 148, height: 92).clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color(.tertiarySystemFill)).overlay {
+                        Image(systemName: "play.tv").font(.title3).foregroundStyle(.secondary)
+                    }
+                }.frame(width: 140, height: 88).videoCoverSurface(
+                    cornerRadius: 10, shadowLevel: .subtle, emphasizesBorder: true, appliesUnifiedBorder: false)
                 Text(room.liveStatus == 1 ? "直播中" : "未开播").font(.caption2.weight(.semibold)).foregroundStyle(.white)
                     .padding(.horizontal, 6).padding(.vertical, 2).background(
                         (room.liveStatus == 1 ? appTintFillColor : Color.black.opacity(0.68)), in: Capsule()
                     ).padding(6)
-            }.frame(width: 148, height: 92)
+            }.frame(width: 140, height: 88)
             VStack(alignment: .leading, spacing: 6) {
-                Text(room.title.isEmpty ? "直播间 \(room.roomID)" : room.title).font(.subheadline.weight(.semibold))
+                Text(displayTitle).font(.subheadline.weight(.semibold))
                     .foregroundStyle(.primary).lineLimit(2)
                 HStack(spacing: 6) {
                     Image(systemName: "person.crop.circle").font(.caption)
-                    Text(room.uname.isEmpty ? "UID \(room.uid)" : room.uname).lineLimit(1)
+                    Text(displayAnchor).lineLimit(1)
                 }.font(.caption).foregroundStyle(.secondary)
                 HStack(spacing: 8) {
                     if let cateName = room.cateName, !cateName.isEmpty { Text(cateName).lineLimit(1) }
                     if let online = room.online, online > 0 {
-                        Label("\(online)", systemImage: "eye").accessibilityLabel("\(online) 人在线")
+                        Label(BiliFormatters.compactCount(online), systemImage: "eye")
+                            .accessibilityLabel("\(online) 人在线")
                     }
                 }.font(.caption2).foregroundStyle(.secondary)
             }.frame(maxWidth: .infinity, alignment: .leading)
-        }.padding(.vertical, 4).accessibilityElement(children: .combine).accessibilityIdentifier(
+        }.padding(.vertical, 2).accessibilityElement(children: .combine).accessibilityIdentifier(
             "search.live.row.\(room.roomID)")
     }
 }

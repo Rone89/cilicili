@@ -359,7 +359,7 @@ struct MineAccountSection: View {
                 } label: {
                     let count = sessionStore.accounts.count
                     SettingsNavigationRow(
-                        title: "账号管理与分流", subtitle: count > 1 ? "已登录 \(count) 个账号 · 切换与身份分配" : "添加账号或分配取流与互动身份",
+                        title: "账号管理与分流", subtitle: count > 1 ? "已登录 \(count) 个账号 · 切换与身份分配" : "添加账号或分配播放与互动身份",
                         systemImage: "person.2.fill", iconBackgroundColor: .blue)
                 }.accessibilityIdentifier("mine.account.management")
             } else {
@@ -406,7 +406,7 @@ private struct MineAccountSwitcherMenu: View {
         } label: {
             HStack(spacing: 8) {
                 MineLoggedInHeaderView(
-                    avatarURLString: sessionStore.user?.face, username: sessionStore.user?.uname ?? "Logged in",
+                    avatarURLString: sessionStore.user?.face, username: sessionStore.user?.uname ?? "已登录",
                     uidText: "UID \(sessionStore.user?.mid ?? 0)")
                 Spacer(minLength: 8)
                 Image(systemName: "chevron.up.chevron.down").font(.footnote.weight(.semibold)).foregroundStyle(
@@ -455,7 +455,7 @@ struct MineLoginPanelView: View {
                 .foregroundStyle(.secondary).multilineTextAlignment(.center)
             VStack(spacing: 8) {
                 loginButton(
-                    "App 短信验证码登录", subtitle: "更适合 App 端推荐，可能触发风控", badge: "推荐", systemImage: "message.badge",
+                    "App 短信验证码登录", subtitle: "更适合 App 端推荐，可能需要安全验证", badge: "推荐", systemImage: "message.badge",
                     tint: appTintColor, isProminent: true, action: onSMSLogin)
                 loginButton(
                     "App 扫码登录", subtitle: "更稳定；当前更适合配合网页端推荐", badge: "稳定", systemImage: "qrcode", tint: .blue,

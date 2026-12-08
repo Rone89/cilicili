@@ -8476,3 +8476,33 @@
 - **待真机验收与后续**：
   - 待用户在真机 `RCe2027`（Build `638`）复核：专栏详情单一评论框与首屏骨架、富文本输入器去双层玻璃与顶栏热区、`@提及` 左上角取消、动态未登录直达按钮与瀑布流大字号单列、直播广场选中分区提示条/16:9 卡片与无拉伸默认头像、直播间设置去重小窗与单栈诊断页、弹幕断连重连按钮。
   - 验收通过后进入 **Part 5（搜索、UP 主空间、我的/设置/私信 + iPhone Duo 深度适配）** 方案与交互式预览评审。
+
+
+
+### 本轮更新（2026-12-09：Apple HIG Part 5 收官 — 搜索、UP 主空间、私信贴底输入、媒体库 Toast、深色主题色块修复与 iPhone Duo 适配，Build 639 / 640）
+- **分支与工作区**：独立 worktree `/Users/rayc/Desktop/ccswift/build/worktrees/ui-hig-polish`，分支 `feat/apple-hig-ui-polish`（基于 `788d3ac5` / Build `638`，主仓 `/Users/rayc/Desktop/ccswift` 保持零改动）；经 Build `639` 完成 `iPhone 18 Pro Max` 模拟器 13 组回归单测，再递增至 `640` 完成真机 Release 编译与安装（6 处 `CURRENT_PROJECT_VERSION = 640`，`MARKETING_VERSION = 2.0.3`）。
+- **审批范围与设计取舍**：
+  - **取舍 #1（私信输入栏）**：采用方案 2 — 移除 `.fullScreenCover` 盖层与底栏圆形返回键，改为 iMessage 式常驻 `.safeAreaInset(edge: .bottom)` 贴底玻璃输入栏（一步打字、可自由滑看聊天记录，恢复原生左上角与侧滑返回）。
+  - **取舍 #2（设置边界 & Duo 状态栏）**：采用方案 1 — 保留外观/固定字号与 Duo 栏位开关，直板机自动隐藏无效 Duo 栏位分区；Duo 常规浏览态恢复显示系统状态栏与 Home Indicator（仅播放全屏/状态栏请求隐藏时隐藏）。
+  - **Duo 竖内屏列数（用户明确指示）**：iPhone Duo 竖内屏（如 `669×951`）保持 **3 列**，横内屏宽屏保持偶数 **4 列 / 2 列** 避免跨物理折痕。
+- **已实现改动**：
+  1. **模块 A（搜索页精修）**（`SearchViewModel.swift`、`SearchView.swift`、`SearchListView.swift`、`SearchResultRows.swift`）：
+     - `SearchListView` 分栏胶囊常显全部 6 个中文标签且遵循 `reduceMotion`；AX 大字号下热搜/结果自动降为单列；`SearchLoadingList` 背景对齐 `.systemGroupedBackground` 消除闪白；补全热搜加载失败与分页 `loadMore` 失败的行内重试及「已显示全部结果」尾注。
+     - `SearchFilterToolbarMenu` 升级为原生 SwiftUI `Menu` + `Picker` + `Label("排序方式", systemImage: "slider.horizontal.3")`（保留 `search.filters.menu` 标识符）。
+     - `SearchResultRows.liveRoomRow` 升级为 `CachedRemoteImage` + `140×88` 统一封面、去工程 ID（`未知直播间` / `未知主播`）并格式化在线人数；`SearchVideoResultSkeletonRow` 改为自适应 `minHeight: 108`。
+  2. **模块 B（UP 主空间）**（`UploaderView.swift`、`UploaderSpaceSections.swift`）：
+     - 为空间 Banner 顶部添加 `56pt` 轻暗渐变遮罩保护状态栏与分享按钮；滚过头部后顶栏平滑淡入 UP 主昵称。
+     - 新增 `UploaderSpaceLayoutPolicy`（Duo 竖内屏 3 列、横内屏宽屏 4 列、AX 大字号降列）；修复收藏预览空槽深色 `.systemBackground` 黑洞改为 `.tertiarySystemFill`；末尾提示由 `.tertiary` 升至 `.secondary`；放宽底栏 5 段 Picker 宽度并在 Duo 竖栏模式下移入头部防挤压；`UploaderSpaceLibraryContent` 接入宽屏居中与 `trailingChromeClearance`。
+  3. **模块 C（私信、媒体库、我的页与登录流）**（`AccountPrivateMessageViews.swift`、`AccountLibraryManagement.swift`、`ThemeAndFormatters.swift`、`MineSettingsViews.swift`、`MineView.swift`、`AccountMessageCenterView.swift`、`MineAuthAndAccountsView.swift`）：
+     - 私信对话重构为常驻 `.safeAreaInset(edge: .bottom)` 贴底输入栏并补齐 `readableListMaxWidth` 宽屏居中。
+     - 媒体库新增 `AccountLibraryFeedbackPolicy` 与非阻断 `AccountLibraryToastBanner`（常规成功操作自动淡出不打断，仅报错或存在重试项时弹出「管理结果」提醒）；观看记录、稍后再看与收藏夹详情统一升级为原生 `.searchable(...)` 并将排序移至顶栏。
+     - 修复深色模式下主题色块勾选号硬编码 `.black` 导致几乎不可见的 Bug（新增 `AppThemeTintColor.swatchCheckmarkUIColor` 按 WCAG 相对亮度动态选白/黑，8 套常规色深浅模式均呈现高对比纯白勾）。
+     - 新增 `MineSettingsVisibilityPolicy` 在直板 iPhone 隐藏无效 Duo 栏位分区；消息中心心电图诊断入口收拢至开发者调试开关下并为顶栏补齐 `Label`；清理 `"Logged in"`、`"风控"`、`"取流"` 文案；网页登录补线性加载进度条与失败重试，扫码弹窗包入 `ScrollView` + 柔和边框防深色眩光，短信登录报错文字改 `.red`。
+  4. **模块 D（iPhone Duo 适配收官）**（`AdaptiveLayoutPolicy.swift`、`RootTabView.swift`）：
+     - 新增 `duoAdjustedGridColumns` 保持 Duo 竖内屏 3 列、横内屏偶数分栏且完整保留 iPad 既有 3 列列表契约；新增 `shouldHideRootBrowsingStatusBar` / `shouldHideRootBrowsingHomeIndicator`，在 `RootTabView` 恢复 Duo 常规浏览态系统状态栏与 Home Indicator。
+- **已验证结果**（复用主仓共享 `Xcode-27` 缓存）：
+  - `iPhone 18 Pro Max (iOS 27.0)` 模拟器（UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，Build `2.0.3 (639)`）：13 组套件执行 84 项，**82 项通过**——其中新增 `AppleHIGPartFiveFinalPolishTests`（**5/5**）、Part 1–4 全部 HIG 套件（**17/17**，总计 **22/22**）、`SearchViewModelProgressiveLoadingTests`、`UploaderSpaceOverviewTests`、`NativePrivateMessagePresentationTests`、`PrivateMessageScrollGesturePriorityTests`、`LibraryVideoOrderingTests`、`MineSearchCatalogTests` 均 **100% 通过**；2 项失败经核实均非本轮回归（`SearchFeatureTests/testArticleSearchScopeMetadata` 为本分支前既有基线断言未含 `.live`；`RootTabBarVisibilityTests/testDuoOuterRealVideoDetailPlaybackSettingsSurvivesFullscreenExitAndStaysBelowVideo` 日志证实系外网实测拉取 `BV1GJ411x7h7` 超 5 秒触发 `VideoDetailLoadTimeoutError`）。根 TabBar 规则静态校验通过（零 `.toolbarVisibility(.hidden, for: .tabBar)`）。
+  - 真机 `RCe2027`（`iPhone 18 Pro Max`，UDID `00008160-001C311028434036`）：编译 `Release` Build `2.0.3 (640)` 成功（`** BUILD SUCCEEDED **`），通过 `Scripts/install_device.sh` 完成签名校验（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `4b19bd1e4f3d4e22677b957899935ba3c6b73d0bd380afeb0d5fb2828610dec4`），已原位覆盖安装并成功拉起。
+- **待真机验收与后续**：
+  - 待用户在真机 `RCe2027`（Build `640`）与按需在 iPhone Duo 模拟器复核：搜索常显分栏文字与直播行缓存封面、UP 主空间顶图渐变/滚动昵称/柔灰空槽、私信常驻贴底输入栏与右滑返回、媒体库非阻断 Toast 与原生搜索、深色模式下主题色块高对比白勾、直板机不再显示无效 Duo 选项、消息中心顶栏清爽无心电图图标、以及 Duo 竖内屏 3 列与浏览态状态栏回归。
+  - 全 5 轮 Apple HIG 优化已全部收官，待验收后按需合并或继续微调。

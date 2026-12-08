@@ -92,6 +92,30 @@ enum AppThemeTintColor {
 
     static func color(for hex: String) -> Color { Color(uiColor: uiColor(for: hex)) }
 
+    nonisolated static func relativeLuminance(of color: UIColor) -> CGFloat {
+        var r: CGFloat = 0
+        var g: CGFloat = 0
+        var b: CGFloat = 0
+        var a: CGFloat = 0
+        guard color.getRed(&r, green: &g, blue: &b, alpha: &a) else { return 0 }
+        func linearize(_ channel: CGFloat) -> CGFloat {
+            channel <= 0.03928 ? channel / 12.92 : pow((channel + 0.055) / 1.055, 2.4)
+        }
+        return 0.2126 * linearize(r) + 0.7152 * linearize(g) + 0.0722 * linearize(b)
+    }
+
+    static func swatchCheckmarkUIColor(for hex: String) -> UIColor {
+        let base = uiColor(for: hex)
+        return UIColor { traits in
+            let resolved = base.resolvedColor(with: traits)
+            return relativeLuminance(of: resolved) > 0.45 ? .black : .white
+        }
+    }
+
+    static func swatchCheckmarkColor(for hex: String) -> Color {
+        Color(uiColor: swatchCheckmarkUIColor(for: hex))
+    }
+
     static func uiColor(for hex: String) -> UIColor {
         let normalized = normalizedHex(hex) ?? defaultHex
         if let preset = preset(for: normalized) {

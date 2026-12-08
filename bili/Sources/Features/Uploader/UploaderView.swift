@@ -26,10 +26,11 @@ struct UploaderView: View {
                     isPresentedInSheet: isPresentedInSheet)
             } else {
                 InitialContentLoadingView(title: "正在加载 UP 主主页").allowsHitTesting(false).accessibilityLabel(
-                    "正在加载 UP 主主页")
+                    "正在加载 UP 主主页"
+                ).navigationTitle("")
             }
         }.id(configurationID).task(id: configurationID) { holder.configure(owner: owner, api: dependencies.api) }
-            .navigationTitle("").navigationBarTitleDisplayMode(.inline).nativeBottomScrollEdgeBlurVisibility(
+            .navigationBarTitleDisplayMode(.inline).nativeBottomScrollEdgeBlurVisibility(
                 isHidden: isPresentedInSheet)
     }
     private var configurationID: String {
@@ -42,6 +43,26 @@ struct UploaderView: View {
     }
 }
 
+nonisolated enum UploaderSpaceLayoutPolicy {
+    static func favoritePreviewSlotCount(
+        containerWidth: CGFloat, isDuoUnfolded: Bool, isAccessibilitySize: Bool
+    ) -> Int {
+        if isAccessibilitySize { return containerWidth > 0 && containerWidth < 360 ? 1 : 2 }
+        if isDuoUnfolded { return containerWidth >= 840 ? 4 : 3 }
+        return containerWidth >= 840 ? 4 : 3
+    }
+    static func bangumiGridColumnCount(
+        containerWidth: CGFloat, isDuoUnfolded: Bool, isAccessibilitySize: Bool
+    ) -> Int {
+        if isAccessibilitySize { return 2 }
+        if isDuoUnfolded { return containerWidth >= 840 ? 4 : 3 }
+        return containerWidth >= 840 ? 4 : 3
+    }
+    static func showsScrolledNavigationTitle(scrollOffset: CGFloat, hasBanner: Bool) -> Bool {
+        scrollOffset > (hasBanner ? 175 : 85)
+    }
+}
+
 nonisolated private struct UploaderViewportGeometry: Equatable, Sendable {
     let safeSize: CGSize
     let trailingChromeClearance: CGFloat
@@ -50,6 +71,9 @@ nonisolated private struct UploaderViewportGeometry: Equatable, Sendable {
 struct UploaderSpaceContentView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.usesDuoVerticalBar) private var usesDuoVerticalBar
+    @Environment(\.isDuoUnfoldedInnerDisplay) private var isDuoUnfoldedInnerDisplay
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @EnvironmentObject private var dependencies: AppDependencies
     let owner: VideoOwner
     @ObservedObject var viewModel: UploaderViewModel
@@ -59,6 +83,7 @@ struct UploaderSpaceContentView: View {
     @State private var selectedSection: UploaderSpaceSection = .home
     @State private var containerSize: CGSize = .zero
     @State private var trailingChromeClearance: CGFloat = 0
+    @State private var showsScrolledTitle = false
     private let visibleBannerHeight: CGFloat = 120
     private var contentWidth: CGFloat { containerSize.width }
     private var viewportHeight: CGFloat { containerSize.height > 0 ? containerSize.height : 900 }
@@ -98,12 +123,19 @@ struct UploaderSpaceContentView: View {
                         image.resizable().scaledToFill()
                     } placeholder: {
                         Rectangle().fill(.quaternary)
+                    }.overlay(alignment: .top) {
+                        LinearGradient(
+                            colors: [Color.black.opacity(0.38), Color.black.opacity(0.14), .clear],
+                            startPoint: .top, endPoint: .bottom
+                        ).frame(height: geometry.safeAreaInsets.top + 56)
                     }.frame(width: geometry.size.width, height: visibleBannerHeight + geometry.safeAreaInsets.top)
                         .clipped().offset(y: -geometry.safeAreaInsets.top).allowsHitTesting(false).accessibilityHidden(
                             true)
                 }
             }
-        }.background(.background).nativeTopNavigationChrome().bottomBarBackButton(
+        }.background(.background).navigationTitle(
+            showsScrolledTitle ? (viewModel.profile?.card?.name ?? owner.name) : ""
+        ).nativeTopNavigationChrome().bottomBarBackButton(
             isEnabled: !isPresentedInSheet, showsToolbar: false
         ).task {
             await viewModel.loadInitial()
@@ -125,14 +157,17 @@ struct UploaderSpaceContentView: View {
                 }
             } else {
                 ToolbarItem(placement: .bottomBar) { BottomBarBackButton() }
-                ToolbarSpacer(.flexible, placement: .bottomBar)
-                ToolbarItem(placement: .bottomBar) {
-                    Picker("空间内容", selection: $selectedSection) {
-                        ForEach(viewModel.spaceSections) { section in Text(section.title).tag(section) }
-                    }.pickerStyle(.segmented).frame(width: contentWidth > 0 ? min(264, max(contentWidth - 96, 1)) : 240)
-                        .accessibilityIdentifier("uploader.space.sections")
-                }.sharedBackgroundVisibility(.hidden)
-                ToolbarSpacer(.flexible, placement: .bottomBar)
+                if !usesDuoVerticalBar {
+                    ToolbarSpacer(.flexible, placement: .bottomBar)
+                    ToolbarItem(placement: .bottomBar) {
+                        Picker("空间内容", selection: $selectedSection) {
+                            ForEach(viewModel.spaceSections) { section in Text(section.title).tag(section) }
+                        }.pickerStyle(.segmented).frame(
+                            width: contentWidth > 0 ? min(308, max(contentWidth - 88, 1)) : 264
+                        ).accessibilityIdentifier("uploader.space.sections")
+                    }.sharedBackgroundVisibility(.hidden)
+                    ToolbarSpacer(.flexible, placement: .bottomBar)
+                }
             }
             ToolbarItem(placement: .topBarTrailing) {
                 ShareLink(item: URL(string: "https://space.bilibili.com/\(owner.mid)")!) {
@@ -151,9 +186,22 @@ struct UploaderSpaceContentView: View {
                         owner: owner, viewModel: viewModel, horizontalInset: effectiveHorizontalInset
                     ).padding(.top, backgroundURL == nil ? 12 : 14).adaptiveReadableWidth(
                         maxWidth: AdaptiveLayoutPolicy.multiColumnFeedMaxWidth)
+                    if usesDuoVerticalBar && !isPresentedInSheet {
+                        Picker("空间内容", selection: $selectedSection) {
+                            ForEach(viewModel.spaceSections) { section in Text(section.title).tag(section) }
+                        }.pickerStyle(.segmented).padding(.horizontal, effectiveHorizontalInset)
+                            .adaptiveReadableWidth(maxWidth: AdaptiveLayoutPolicy.multiColumnFeedMaxWidth)
+                            .accessibilityIdentifier("uploader.space.sections")
+                    }
                     selectedContent
                 }.padding(.trailing, trailingChromeClearance).padding(.bottom, 24).background(.background)
             }
+        }.onScrollGeometryChange(for: CGFloat.self) { geometry in
+            geometry.contentOffset.y + geometry.contentInsets.top
+        } action: { _, offset in
+            let next = UploaderSpaceLayoutPolicy.showsScrolledNavigationTitle(
+                scrollOffset: offset, hasBanner: backgroundURL != nil)
+            if next != showsScrolledTitle { showsScrolledTitle = next }
         }.duoCoverFullWidthContainer().nativeTopScrollEdgeEffect(hidesRootNavigationTitle: false).onGeometryChange(
             for: UploaderViewportGeometry.self
         ) { proxy in
@@ -173,8 +221,9 @@ struct UploaderSpaceContentView: View {
     @ViewBuilder private var selectedContent: some View {
         switch selectedSection {
         case .home:
-            UploaderSpaceOverviewContent(viewModel: viewModel, metrics: metrics) { selectedSection = $0 }
-                .adaptiveReadableWidth(maxWidth: AdaptiveLayoutPolicy.multiColumnFeedMaxWidth)
+            UploaderSpaceOverviewContent(viewModel: viewModel, metrics: metrics, containerWidth: contentWidth) {
+                selectedSection = $0
+            }.adaptiveReadableWidth(maxWidth: AdaptiveLayoutPolicy.multiColumnFeedMaxWidth)
         case .videos:
             UploaderVideosSection(viewModel: viewModel, metrics: metrics).adaptiveReadableWidth(
                 maxWidth: AdaptiveLayoutPolicy.multiColumnFeedMaxWidth)
@@ -207,7 +256,7 @@ struct UploaderSpaceContentView: View {
         let items = viewModel.ownSpaceFavorites?.items ?? []
         return LazyVStack(alignment: .leading, spacing: 12) {
             ForEach(items, id: \.folder.id) { item in
-                UploaderFavoriteFolderPreviewCard(item: item, viewModel: viewModel)
+                UploaderFavoriteFolderPreviewCard(item: item, viewModel: viewModel, containerWidth: contentWidth)
             }
             ownLibraryStatus("收藏", state: viewModel.ownSpaceFavoritesState, isEmpty: items.isEmpty) {
                 await viewModel.loadOwnSpaceFavorites(force: true, requiresCompleteList: true)
@@ -219,7 +268,7 @@ struct UploaderSpaceContentView: View {
     private var ownBangumiContent: some View {
         VStack(alignment: .leading, spacing: 16) {
             if !viewModel.ownBangumiItems.isEmpty {
-                UploaderSpaceBangumiGrid(items: viewModel.ownBangumiItems) { seasonID in
+                UploaderSpaceBangumiGrid(items: viewModel.ownBangumiItems, containerWidth: contentWidth) { seasonID in
                     await viewModel.loadMoreOwnBangumiIfNeeded(seasonID: seasonID)
                 }
             }
@@ -251,8 +300,11 @@ struct UploaderSpaceContentView: View {
 }
 
 private struct UploaderSpaceOverviewContent: View {
+    @Environment(\.isDuoUnfoldedInnerDisplay) private var isDuoUnfoldedInnerDisplay
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @ObservedObject var viewModel: UploaderViewModel
     let metrics: HomeFeedLayoutMetrics
+    var containerWidth: CGFloat = 390
     let showSection: (UploaderSpaceSection) -> Void
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
@@ -346,7 +398,10 @@ private struct UploaderSpaceOverviewContent: View {
                     "收藏", count: favorites.count, isPublic: viewModel.spaceOverview?.privacy?.favoritesVisible,
                     moreSection: .favorites)
                 ForEach(Array(favorites.items.prefix(2).enumerated()), id: \.offset) { _, item in
-                    if item.folder.id > 0 { UploaderFavoriteFolderPreviewCard(item: item, viewModel: viewModel) }
+                    if item.folder.id > 0 {
+                        UploaderFavoriteFolderPreviewCard(
+                            item: item, viewModel: viewModel, containerWidth: containerWidth)
+                    }
                 }
             }.padding(.horizontal, metrics.feedHorizontalPadding).task(id: previewIDs) {
                 await viewModel.loadFavoriteFolderPreviews(folderIDs: previewIDs)
@@ -359,12 +414,15 @@ private struct UploaderSpaceOverviewContent: View {
     }
     @ViewBuilder private var bangumiSection: some View {
         let items = viewModel.bangumiPreview?.items.filter { $0.seasonID != nil } ?? []
+        let previewCount = UploaderSpaceLayoutPolicy.bangumiGridColumnCount(
+            containerWidth: containerWidth, isDuoUnfolded: isDuoUnfoldedInnerDisplay,
+            isAccessibilitySize: dynamicTypeSize.isAccessibilitySize)
         if !items.isEmpty {
             VStack(alignment: .leading, spacing: 12) {
                 heading(
                     "追番", count: viewModel.bangumiPreview?.count,
                     isPublic: viewModel.spaceOverview?.privacy?.bangumiVisible, moreSection: .bangumi)
-                UploaderSpaceBangumiGrid(items: Array(items.prefix(3)))
+                UploaderSpaceBangumiGrid(items: Array(items.prefix(previewCount)), containerWidth: containerWidth)
             }.padding(.horizontal, metrics.feedHorizontalPadding)
         }
         moduleStatus(

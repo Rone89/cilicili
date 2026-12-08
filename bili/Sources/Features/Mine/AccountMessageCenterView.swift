@@ -33,6 +33,7 @@ struct AccountMessageCenterView: View {
     @Environment(\.isRootTabContent) private var isRootTabContent
     @StateObject private var titleState = FeedChromeTitleState()
     @State private var showsDiagnostics = false
+    @AppStorage(PlaybackDeveloperMenuPolicy.showsPlayerDebugEntriesKey) private var showsDeveloperDebugEntries = false
     var body: some View {
         List {
             if sessionStore.isLoggedIn {
@@ -86,7 +87,7 @@ struct AccountMessageCenterView: View {
                         if viewModel.isMarkingAllRead {
                             ProgressView().controlSize(.small)
                         } else {
-                            Image(systemName: "checkmark.circle")
+                            Label("通知全部已读", systemImage: "checkmark.circle").labelStyle(.iconOnly)
                         }
                     }.tint(.primary).foregroundStyle(.primary).disabled(
                         !sessionStore.isLoggedIn || viewModel.unreadSummary.total == 0 || viewModel.isMarkingAllRead
@@ -94,15 +95,17 @@ struct AccountMessageCenterView: View {
                     Button {
                         Task { await viewModel.refreshUnread(force: true) }
                     } label: {
-                        Image(systemName: "arrow.clockwise")
+                        Label("刷新账号消息", systemImage: "arrow.clockwise").labelStyle(.iconOnly)
                     }.tint(.primary).foregroundStyle(.primary).disabled(
                         !sessionStore.isLoggedIn || viewModel.unreadState.isLoading
                     ).accessibilityLabel("刷新账号消息")
-                    Button {
-                        showsDiagnostics = true
-                    } label: {
-                        Image(systemName: "waveform.path.ecg")
-                    }.tint(.primary).foregroundStyle(.primary).accessibilityLabel("账号消息诊断")
+                    if showsDeveloperDebugEntries {
+                        Button {
+                            showsDiagnostics = true
+                        } label: {
+                            Label("账号消息诊断", systemImage: "waveform.path.ecg").labelStyle(.iconOnly)
+                        }.tint(.primary).foregroundStyle(.primary).accessibilityLabel("账号消息诊断")
+                    }
                 }
             }.task(id: sessionStore.playbackCredentialVersion) {
                 if sessionStore.isLoggedIn { await viewModel.refreshUnread() }

@@ -338,10 +338,58 @@ nonisolated struct LibraryBatchProgress {
     let stage: String
 }
 
+nonisolated enum AccountLibraryFeedbackPolicy {
+    static func usesBlockingAlert(isError: Bool, retryCount: Int) -> Bool {
+        isError || retryCount > 0
+    }
+}
+
+private struct AccountLibraryToastBanner: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let message: String
+    let onDismiss: () -> Void
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).accessibilityHidden(true)
+            Text(message).font(.subheadline.weight(.medium)).foregroundStyle(.primary).lineLimit(2)
+            Spacer(minLength: 4)
+            Button(action: onDismiss) {
+                Image(systemName: "xmark").font(.caption.weight(.bold)).foregroundStyle(.secondary)
+                    .frame(width: 32, height: 32).contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityLabel("关闭提示")
+        }.padding(.leading, 14).padding(.trailing, 8).padding(.vertical, 8)
+            .biliGlassEffect(in: Capsule())
+            .padding(.horizontal, 16)
+            .padding(.bottom, 12)
+            .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+            .accessibilityIdentifier("library.manage.toast")
+            .task(id: message) {
+                guard !UIAccessibility.isVoiceOverRunning, !UIAccessibility.isSwitchControlRunning else { return }
+                try? await Task.sleep(for: .seconds(2.6))
+                guard !Task.isCancelled else { return }
+                onDismiss()
+            }
+    }
+}
+
+private struct ConditionalSearchableModifier: ViewModifier {
+    let isEnabled: Bool
+    @Binding var text: String
+    let prompt: String
+    func body(content: Content) -> some View {
+        if isEnabled {
+            content.searchable(text: $text, prompt: prompt)
+        } else {
+            content
+        }
+    }
+}
+
 @MainActor final class AccountLibraryManagementController: ObservableObject {
     @Published private(set) var isBusy = false
     @Published private(set) var batchProgress: LibraryBatchProgress?
     @Published var message: String?
+    @Published var lastMessageIsError = false
     @Published private var pendingRetry: PendingRetry?
     private(set) var displayedContexts: [BiliAccountPurpose: LibraryManagementContext] = [:]
     let api: BiliAPIClient
@@ -383,11 +431,13 @@ nonisolated struct LibraryBatchProgress {
         guard !isBusy, !entries.isEmpty else { return }
         pendingRetry = nil
         guard let context = displayedContexts[source == nil ? .historyRead : .interaction] else {
+            lastMessageIsError = true
             message = "操作已停止或账号已切换，请检查列表状态"
             return
         }
         let aids = Array(Set(entries.compactMap(\.aid).filter { $0 > 0 })).sorted()
         guard aids.count == entries.count else {
+            lastMessageIsError = true
             message = "选择包含无法管理的视频，请重新选择"
             return
         }
@@ -399,6 +449,7 @@ nonisolated struct LibraryBatchProgress {
     private func execute(steps: [Step], source: FavoriteFolder?, context: LibraryManagementContext) async {
         isBusy = true
         message = nil
+        lastMessageIsError = false
         defer {
             isBusy = false
             batchProgress = nil
@@ -454,6 +505,7 @@ nonisolated struct LibraryBatchProgress {
                 pendingRetry = PendingRetry(source: source, context: context, steps: remaining)
             }
         }
+        lastMessageIsError = result.failure != nil || result.copiedButNotRemoved > 0
         message = result.message
     }
     func mutate(purpose: BiliAccountPurpose, operation: (LibraryManagementContext) async throws -> Void) async -> Bool {
@@ -464,9 +516,11 @@ nonisolated struct LibraryBatchProgress {
         do {
             let context = try await api.libraryManagementContext(purpose: purpose)
             try await operation(context)
+            lastMessageIsError = false
             message = "操作完成"
             return true
         } catch {
+            lastMessageIsError = true
             message = error is CancellationError ? "账号已切换，已停止操作" : error.localizedDescription
             return false
         }
@@ -527,7 +581,13 @@ struct AccountLibraryVideoManagementModifier: ViewModifier {
     @State private var transferAction: LibraryVideoManagementAction?
     func body(content: Content) -> some View {
         let candidateFolders = folders.filter { $0.id != source?.id }
-        managedBase(content).disabled(controller.isBusy).overlay {
+        let retryCount = controller.retryItemCount(source: source)
+        let showsBlockingAlert =
+            enabled && controller.message != nil
+            && AccountLibraryFeedbackPolicy.usesBlockingAlert(
+                isError: controller.lastMessageIsError, retryCount: retryCount)
+        let showsToast = enabled && !showsBlockingAlert && controller.message != nil
+        return managedBase(content).disabled(controller.isBusy).overlay {
             if enabled, let progress = controller.batchProgress {
                 VStack(spacing: 12) {
                     Text(progress.stage).font(.headline).accessibilityIdentifier("library.manage.progress.stage")
@@ -536,6 +596,10 @@ struct AccountLibraryVideoManagementModifier: ViewModifier {
                         .foregroundStyle(.secondary).accessibilityIdentifier("library.manage.progress.count")
                 }.padding(20).frame(maxWidth: 280).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))
                     .allowsHitTesting(false)
+            }
+        }.overlay(alignment: .bottom) {
+            if showsToast, let text = controller.message {
+                AccountLibraryToastBanner(message: text) { controller.message = nil }
             }
         }.confirmationDialog("移除所选的 \(selection.count) 项？", isPresented: $confirmsRemoval, titleVisibility: .visible) {
             Button("移除", role: .destructive) { run(.remove) }.accessibilityIdentifier("library.manage.confirmRemove")
@@ -562,10 +626,9 @@ struct AccountLibraryVideoManagementModifier: ViewModifier {
         }.alert(
             "管理结果",
             isPresented: Binding(
-                get: { enabled && controller.message != nil },
+                get: { showsBlockingAlert },
                 set: { if !$0 { Task { @MainActor in controller.message = nil } } })
         ) {
-            let retryCount = controller.retryItemCount(source: source)
             if retryCount > 0 {
                 Button("重试未完成的 \(retryCount) 项") {
                     controller.message = nil
@@ -717,49 +780,10 @@ struct AccountLibraryListPage: View {
     @State private var searchText = ""
     @State private var sortOrder: LibraryVideoOrder = .original
     @State private var viewingFilter: WatchLaterViewingFilter = .all
-    @FocusState private var isHistorySearchFocused: Bool
     var body: some View {
+        let supportsNativeSearch = (kind == .history || kind == .watchLater) && sessionStore.isLoggedIn
         List(selection: managementEnabled ? $selectedIDs : nil) {
-            if kind == .history && sessionStore.isLoggedIn {
-                Section {
-                    HStack(spacing: 8) {
-                        Image(systemName: "magnifyingglass").font(.body.weight(.medium)).foregroundStyle(.secondary)
-                            .accessibilityHidden(true)
-                        TextField("搜索观看记录", text: $searchText).focused($isHistorySearchFocused)
-                            .textInputAutocapitalization(.never).autocorrectionDisabled().submitLabel(.search).onSubmit
-                        { isHistorySearchFocused = false }.accessibilityIdentifier("library.history.search.field")
-                        if !searchText.isEmpty {
-                            Button {
-                                searchText = ""
-                            } label: {
-                                Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary).frame(
-                                    width: 36, height: 36
-                                ).contentShape(Rectangle())
-                            }.buttonStyle(.plain).accessibilityLabel("清除搜索").accessibilityIdentifier(
-                                "library.history.search.clear")
-                        }
-                        if isHistorySearchFocused || !searchText.isEmpty {
-                            Button {
-                                searchText = ""
-                                isHistorySearchFocused = false
-                            } label: {
-                                Text("取消").font(.subheadline).foregroundStyle(.secondary).padding(.horizontal, 6)
-                                    .frame(minHeight: 36).contentShape(Rectangle())
-                            }.buttonStyle(.plain).accessibilityIdentifier("library.history.search.cancel")
-                        }
-                    }.listRowInsets(EdgeInsets(top: 10, leading: 14, bottom: 10, trailing: 14)).listRowBackground(
-                        Color(.tertiarySystemFill)
-                    ).listRowSeparator(.hidden)
-                }
-            }
             Section {
-                if kind == .watchLater && sessionStore.isLoggedIn {
-                    HStack {
-                        LibrarySearchField(
-                            text: $searchText, prompt: "搜索已加载的稍后再看", identifier: "library.watchLater.search.field")
-                        LibraryVideoSortMenu(order: $sortOrder, identifier: "library.watchLater.sort")
-                    }
-                }
                 content
             } header: {
                 if isSearching {
@@ -774,6 +798,10 @@ struct AccountLibraryListPage: View {
                 }
             }
         }.modifier(
+            ConditionalSearchableModifier(
+                isEnabled: supportsNativeSearch, text: $searchText,
+                prompt: kind == .history ? "搜索观看记录" : "搜索已加载的稍后再看")
+        ).modifier(
             AccountLibraryVideoManagementModifier(
                 controller: viewModel.libraryManagement, enabled: managementEnabled, entries: visibleItems, source: nil,
                 folders: viewModel.favoriteFolders, selection: $selectedIDs, editMode: $editMode, reload: reload,
@@ -800,7 +828,7 @@ struct AccountLibraryListPage: View {
             .scrollDismissesKeyboard(.interactively).standardPageHorizontalContentMargins()
             .rootFloatingFeedTitle(
                 kind.title, state: titleState, accessibilityID: "library.\(kind.accessibilityKey).title",
-                isEnabled: isRootTabContent
+                isEnabled: isRootTabContent, hasAttachedTopSearchBar: supportsNativeSearch
             )
             .modifier(AccountLibraryNavigationChromeModifier(title: kind.title, isRootTabContent: isRootTabContent))
             .confirmationDialog(
@@ -822,6 +850,11 @@ struct AccountLibraryListPage: View {
             } message: {
                 Text("将移除该账号稍后再看中的全部视频，此操作不能撤销。")
             }.toolbar {
+                if kind == .watchLater && sessionStore.isLoggedIn {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        LibraryVideoSortMenu(order: $sortOrder, identifier: "library.watchLater.sort")
+                    }
+                }
                 if managementEnabled {
                     ToolbarItem(placement: .topBarTrailing) {
                         Menu {
@@ -962,13 +995,6 @@ struct FavoriteFolderContentPage: View {
         let arrangedItems = visibleItems
         List(selection: managementEnabled ? $selectedIDs : nil) {
             Section {
-                if sessionStore.isLoggedIn {
-                    HStack {
-                        LibrarySearchField(
-                            text: $searchText, prompt: "搜索已加载的收藏", identifier: "library.favorite.search.field")
-                        LibraryVideoSortMenu(order: $sortOrder, identifier: "library.favorite.sort")
-                    }
-                }
                 content(arrangedItems)
             } header: {
                 if isSearching {
@@ -982,6 +1008,9 @@ struct FavoriteFolderContentPage: View {
                 }
             }
         }.modifier(
+            ConditionalSearchableModifier(
+                isEnabled: sessionStore.isLoggedIn, text: $searchText, prompt: "搜索已加载的收藏")
+        ).modifier(
             AccountLibraryVideoManagementModifier(
                 controller: viewModel.libraryManagement, enabled: managementEnabled, entries: arrangedItems,
                 source: folder, folders: viewModel.favoriteFolders, selection: $selectedIDs, editMode: $editMode,
@@ -995,6 +1024,11 @@ struct FavoriteFolderContentPage: View {
                     return trimmed.isEmpty ? "收藏夹" : trimmed
                 }()
             ).toolbar {
+                if sessionStore.isLoggedIn {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        LibraryVideoSortMenu(order: $sortOrder, identifier: "library.favorite.sort")
+                    }
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         Task { await reload() }
@@ -1135,7 +1169,11 @@ struct FavoriteFolderManagementModifier: ViewModifier {
     @State private var pendingDeletion: FavoriteFolder?
     private var accountMID: Int? { controller.api.requestSnapshot(purpose: .interaction).currentUserMID }
     func body(content: Content) -> some View {
-        content.environment(
+        let showsBlockingAlert =
+            enabled && controller.message != nil
+            && AccountLibraryFeedbackPolicy.usesBlockingAlert(isError: controller.lastMessageIsError, retryCount: 0)
+        let showsToast = enabled && !showsBlockingAlert && controller.message != nil
+        return content.environment(
             \.favoriteFolderManagementActions,
             enabled
                 ? FavoriteFolderManagementActions(
@@ -1143,7 +1181,11 @@ struct FavoriteFolderManagementModifier: ViewModifier {
                         editorFolder = $0
                         showsEditor = true
                     }, delete: { pendingDeletion = $0 }) : nil
-        ).toolbar {
+        ).overlay(alignment: .bottom) {
+            if showsToast, let text = controller.message {
+                AccountLibraryToastBanner(message: text) { controller.message = nil }
+            }
+        }.toolbar {
             if enabled {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
@@ -1190,7 +1232,7 @@ struct FavoriteFolderManagementModifier: ViewModifier {
         }.alert(
             "管理结果",
             isPresented: Binding(
-                get: { enabled && controller.message != nil },
+                get: { showsBlockingAlert },
                 set: { if !$0 { Task { @MainActor in controller.message = nil } } })
         ) {
             Button("好") { controller.message = nil }

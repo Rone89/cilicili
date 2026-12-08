@@ -36,7 +36,7 @@ struct UploaderVideosSection: View {
                         InlineLoadingStateView(title: "正在加载更多").padding(.vertical, 8).gridCellColumns(
                             metrics.feedColumns.count)
                     } else if !viewModel.hasMoreVideos {
-                        Text("没有更多投稿了").font(.caption).foregroundStyle(.tertiary).frame(maxWidth: .infinity).padding(
+                        Text("没有更多投稿了").font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(
                             .vertical, 14
                         ).gridCellColumns(metrics.feedColumns.count)
                     }
@@ -93,7 +93,7 @@ struct UploaderDynamicsSection: View {
                             ).padding(.vertical, 10).foregroundStyle(.primary)
                         }.buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.small)
                     } else {
-                        Text("没有更多动态了").font(.caption).foregroundStyle(.tertiary).frame(maxWidth: .infinity).padding(
+                        Text("没有更多动态了").font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(
                             .vertical, 14)
                     }
                 }.padding(.top, 6)
@@ -125,10 +125,18 @@ struct UploaderSpaceLibraryRoute: Hashable {
 }
 
 struct UploaderFavoriteFolderPreviewCard: View {
+    @Environment(\.isDuoUnfoldedInnerDisplay) private var isDuoUnfoldedInnerDisplay
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let item: UploaderSpaceFavoritePreview
     @ObservedObject var viewModel: UploaderViewModel
+    var containerWidth: CGFloat = 390
     private var entries: [AccountVideoEntry] { viewModel.favoriteFolderPreviews[item.folder.id] ?? [] }
     private var state: LoadingState { viewModel.favoriteFolderPreviewStates[item.folder.id] ?? .idle }
+    private var slotCount: Int {
+        UploaderSpaceLayoutPolicy.favoritePreviewSlotCount(
+            containerWidth: containerWidth, isDuoUnfolded: isDuoUnfoldedInnerDisplay,
+            isAccessibilitySize: dynamicTypeSize.isAccessibilitySize)
+    }
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             NavigationLink(value: UploaderFavoriteFolderRoute(folder: item.folder)) {
@@ -146,7 +154,7 @@ struct UploaderFavoriteFolderPreviewCard: View {
                 }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityHint("打开收藏夹内容")
             HStack(alignment: .top, spacing: 8) {
-                ForEach(0..<3, id: \.self) { index in
+                ForEach(0..<slotCount, id: \.self) { index in
                     if entries.indices.contains(index) {
                         let entry = entries[index]
                         VideoRouteLink(entry.videoItem) {
@@ -160,7 +168,7 @@ struct UploaderFavoriteFolderPreviewCard: View {
                     } else {
                         VStack(spacing: 8) {
                             RoundedRectangle(cornerRadius: 8, style: .continuous).fill(
-                                Color(uiColor: .systemBackground)
+                                Color(uiColor: .tertiarySystemFill)
                             ).aspectRatio(16.0 / 9.0, contentMode: .fit).overlay {
                                 if index == 0, state == .idle || state.isLoading {
                                     ProgressView().accessibilityLabel("正在加载收藏预览")
@@ -190,12 +198,20 @@ struct UploaderFavoriteFolderPreviewCard: View {
 
 struct UploaderSpaceBangumiGrid: View {
     @Environment(\.openPgcSeasonRouteAction) private var openSeason
+    @Environment(\.isDuoUnfoldedInnerDisplay) private var isDuoUnfoldedInnerDisplay
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let items: [UploaderSpaceVideoPreview]
+    var containerWidth: CGFloat = 390
     var loadMore: ((Int?) async -> Void)? = nil
+    private var columnCount: Int {
+        UploaderSpaceLayoutPolicy.bangumiGridColumnCount(
+            containerWidth: containerWidth, isDuoUnfolded: isDuoUnfoldedInnerDisplay,
+            isAccessibilitySize: dynamicTypeSize.isAccessibilitySize)
+    }
     var body: some View {
         LazyVGrid(
-            columns: Array(repeating: GridItem(.flexible(minimum: 0), alignment: .top), count: 3), alignment: .leading,
-            spacing: 14
+            columns: Array(repeating: GridItem(.flexible(minimum: 0), alignment: .top), count: columnCount),
+            alignment: .leading, spacing: 14
         ) { ForEach(items, id: \.seasonID) { item in seasonCell(item).task { await loadMore?(item.seasonID) } } }
         .padding(14).background(
             Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
@@ -298,21 +314,31 @@ struct UploaderSpaceLibraryPage: View {
 }
 
 private struct UploaderSpaceLibraryContent: View {
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     let kind: UploaderSpaceLibraryKind
     @StateObject private var model: UploaderSpaceLibraryViewModel
+    @State private var containerWidth: CGFloat = 390
+    @State private var trailingChromeClearance: CGFloat = 0
     init(owner: VideoOwner, kind: UploaderSpaceLibraryKind, api: BiliAPIClient) {
         self.kind = kind
         _model = StateObject(wrappedValue: UploaderSpaceLibraryViewModel(owner: owner, kind: kind, api: api))
+    }
+    private var effectiveHorizontalInset: CGFloat {
+        containerWidth > 0
+            ? AdaptiveLayoutPolicy.horizontalInset(
+                for: containerWidth, horizontalSizeClass: horizontalSizeClass, adaptiveEnabled: true)
+            : LibraryStore.standardPageHorizontalInset
     }
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 12) {
                 if kind == .favorites {
                     ForEach(model.folders, id: \.folder.id) { item in
-                        UploaderFavoriteFolderPreviewCard(item: item, viewModel: model.previewModel)
+                        UploaderFavoriteFolderPreviewCard(
+                            item: item, viewModel: model.previewModel, containerWidth: containerWidth)
                     }
                 } else if !model.bangumi.isEmpty {
-                    UploaderSpaceBangumiGrid(items: model.bangumi) { seasonID in
+                    UploaderSpaceBangumiGrid(items: model.bangumi, containerWidth: containerWidth) { seasonID in
                         if seasonID == model.bangumi.last?.seasonID, model.loadMoreState == .idle {
                             await model.loadMore()
                         }
@@ -333,9 +359,19 @@ private struct UploaderSpaceLibraryContent: View {
                 } else if model.hasMore {
                     Button("加载更多追番") { Task { await model.loadMore() } }.frame(maxWidth: .infinity)
                 }
-            }.padding(.horizontal, 20).padding(.vertical, 14).task(id: model.folders.map(\.folder.id)) {
+            }.adaptiveCenteredFeedContainer(
+                maxWidth: AdaptiveLayoutPolicy.multiColumnFeedMaxWidth, horizontalInset: effectiveHorizontalInset,
+                trailingChromeClearance: trailingChromeClearance
+            ).padding(.vertical, 14).task(id: model.folders.map(\.folder.id)) {
                 await model.previewModel.loadFavoriteFolderPreviews(folderIDs: model.folders.map(\.folder.id))
             }
+        }.onGeometryChange(for: CGSize.self) { proxy in
+            CGSize(
+                width: AdaptiveLayoutPolicy.safeContentSize(for: proxy).width,
+                height: AdaptiveLayoutPolicy.duoFoldedTrailingChromeClearance(for: proxy))
+        } action: { _, metrics in
+            if abs(metrics.width - containerWidth) > 0.5 { containerWidth = metrics.width }
+            if abs(metrics.height - trailingChromeClearance) > 0.5 { trailingChromeClearance = metrics.height }
         }.nativeTopScrollEdgeEffect(hidesRootNavigationTitle: false).navigationTitle(kind.title)
             .navigationBarTitleDisplayMode(.inline).toolbar {
                 ToolbarItem(placement: .topBarTrailing) {

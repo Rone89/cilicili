@@ -197,51 +197,33 @@ struct SearchFilterToolbarMenu: View {
     @ObservedObject var viewModel: SearchViewModel
     var iconPointSize: CGFloat = 15
     var controlSize: CGFloat? = nil
+    private var selectionDescription: String {
+        viewModel.selectedScope.supportsOrder ? viewModel.selectedOrder.title : "当前类型不支持排序"
+    }
     var body: some View {
-        SearchFilterToolbarMenuButton(
-            selectedOrder: viewModel.selectedOrder, supportsOrder: viewModel.selectedScope.supportsOrder,
-            selectionDescription: viewModel.selectedScope.supportsOrder ? viewModel.selectedOrder.title : "当前类型不支持排序",
-            iconPointSize: iconPointSize, controlSize: controlSize,
-            onSelectOrder: { order in Task { await viewModel.selectOrder(order) } })
-    }
-}
-
-private struct SearchFilterToolbarMenuButton: UIViewRepresentable {
-    let selectedOrder: SearchSortOrder
-    let supportsOrder: Bool
-    let selectionDescription: String
-    let iconPointSize: CGFloat
-    let controlSize: CGFloat?
-    let onSelectOrder: (SearchSortOrder) -> Void
-    func makeUIView(context _: Context) -> UIButton {
-        let button = UIButton(type: .system)
-        button.showsMenuAsPrimaryAction = true
-        button.accessibilityIdentifier = "search.filters.menu"
-        button.accessibilityLabel = "排序方式"
-        configure(button)
-        return button
-    }
-    func updateUIView(_ button: UIButton, context _: Context) { configure(button) }
-    func sizeThatFits(_ proposal: ProposedViewSize, uiView button: UIButton, context _: Context) -> CGSize? {
-        if let controlSize { return CGSize(width: controlSize, height: controlSize) }
-        let size = button.intrinsicContentSize
-        return CGSize(width: max(36, size.width), height: max(36, size.height))
-    }
-    private func configure(_ button: UIButton) {
-        button.tintColor = .label
-        let config = UIImage.SymbolConfiguration(pointSize: iconPointSize, weight: .semibold)
-        button.setImage(UIImage(systemName: "slider.horizontal.3", withConfiguration: config), for: .normal)
-        button.accessibilityValue = selectionDescription
-        let actions = SearchSortOrder.allCases.map { order in
-            let isSelected = order == selectedOrder
-            let action = UIAction(
-                title: order.title, image: UIImage(systemName: isSelected ? "checkmark" : "arrow.up.arrow.down"),
-                attributes: supportsOrder ? [] : [.disabled], state: isSelected ? .on : .off
-            ) { _ in onSelectOrder(order) }
-            action.accessibilityValue = isSelected ? "已选中" : ""
-            return action
-        }
-        button.menu = UIMenu(title: "", children: [UIMenu(title: "排序方式", options: .displayInline, children: actions)])
+        Menu {
+            if viewModel.selectedScope.supportsOrder {
+                Picker(
+                    "排序方式",
+                    selection: Binding(
+                        get: { viewModel.selectedOrder },
+                        set: { order in Task { await viewModel.selectOrder(order) } })
+                ) {
+                    ForEach(SearchSortOrder.allCases) { order in
+                        Text(order.title).tag(order)
+                    }
+                }
+            } else {
+                Text("当前类型不支持排序")
+            }
+        } label: {
+            Label("排序方式", systemImage: "slider.horizontal.3").labelStyle(.iconOnly).font(
+                .system(size: iconPointSize, weight: .semibold)
+            ).frame(
+                minWidth: controlSize ?? 36, minHeight: controlSize ?? 36
+            ).contentShape(Rectangle())
+        }.tint(.primary).foregroundStyle(.primary).accessibilityIdentifier("search.filters.menu")
+            .accessibilityLabel("排序方式").accessibilityValue(selectionDescription)
     }
 }
 

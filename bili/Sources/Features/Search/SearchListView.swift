@@ -7,10 +7,26 @@ nonisolated private struct SearchListViewportGeometry: Equatable, Sendable {
 
 private struct SearchTitleScrollSample: Equatable { let sum, insetsTop: CGFloat }
 
+nonisolated enum SearchPresentationPolicy {
+    static func effectiveColumnCount(baseColumnCount: Int, isAccessibilitySize: Bool) -> Int {
+        isAccessibilitySize ? 1 : max(1, baseColumnCount)
+    }
+    static func liveRoomDisplayTitle(_ rawTitle: String) -> String {
+        let trimmed = rawTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "未知直播间" : trimmed
+    }
+    static func liveRoomDisplayAnchor(_ rawAnchor: String) -> String {
+        let trimmed = rawAnchor.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "未知主播" : trimmed
+    }
+}
+
 struct SearchListView: View {
     @Environment(\.rootTabScrollRequest) private var rootTabScrollRequest
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.appThemeTintFillColor) private var appTintFillColor
     @ObservedObject var viewModel: SearchViewModel
     let showsHotSearches: Bool
     var titleState: FeedChromeTitleState? = nil
@@ -33,16 +49,22 @@ struct SearchListView: View {
                 containerHeight: containerSize.height, adaptiveEnabled: true) : LibraryStore.standardPageHorizontalInset
     }
     private var discoveryColumnCount: Int {
-        containerSize.width > 0
+        let base =
+            containerSize.width > 0
             ? AdaptiveLayoutPolicy.searchDiscoveryColumnCount(
                 containerWidth: containerSize.width, containerHeight: containerSize.height,
                 horizontalSizeClass: horizontalSizeClass, adaptiveEnabled: true) : 2
+        return SearchPresentationPolicy.effectiveColumnCount(
+            baseColumnCount: base, isAccessibilitySize: dynamicTypeSize.isAccessibilitySize)
     }
     private var resultColumnCount: Int {
-        containerSize.width > 0
+        let base =
+            containerSize.width > 0
             ? AdaptiveLayoutPolicy.listCardColumnCount(
                 containerWidth: containerSize.width, containerHeight: containerSize.height,
                 horizontalSizeClass: horizontalSizeClass, adaptiveEnabled: true) : 1
+        return SearchPresentationPolicy.effectiveColumnCount(
+            baseColumnCount: base, isAccessibilitySize: dynamicTypeSize.isAccessibilitySize)
     }
     private var discoveryColumns: [GridItem] {
         Array(repeating: GridItem(.flexible(), spacing: 10), count: max(discoveryColumnCount, 1))
@@ -116,15 +138,19 @@ struct SearchListView: View {
                     Button {
                         Task { await viewModel.selectScope(scope) }
                     } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: scope.systemImage)
-                            if selected { Text(scope.title).lineLimit(1) }
+                        HStack(spacing: 5) {
+                            if selected { Image(systemName: scope.systemImage).accessibilityHidden(true) }
+                            Text(scope.title).lineLimit(1)
                         }.font(.subheadline.weight(.semibold)).fixedSize(horizontal: true, vertical: false).padding(
-                            .horizontal, selected ? 16 : 0
-                        ).frame(minWidth: 44, minHeight: 44).foregroundStyle(
-                            selected ? Color(.systemBackground) : Color.primary
-                        ).background(selected ? Color.primary : Color(.secondarySystemGroupedBackground), in: Capsule())
-                            .animation(.smooth(duration: 0.25), value: selected)
+                            .horizontal, 14
+                        ).frame(minWidth: 44, minHeight: 40).foregroundStyle(
+                            selected ? Color.white : Color.primary
+                        ).background(selected ? appTintFillColor : Color(.secondarySystemGroupedBackground), in: Capsule())
+                            .overlay {
+                                if !selected {
+                                    Capsule().stroke(Color(.separator).opacity(0.14), lineWidth: 0.6)
+                                }
+                            }.animation(reduceMotion ? nil : .smooth(duration: 0.22), value: selected)
                     }.buttonStyle(.plain).accessibilityLabel("搜索类型：\(scope.title)").accessibilityValue(
                         selected ? "已选中" : "未选中"
                     ).accessibilityAddTraits(selected ? [.isSelected] : []).accessibilityIdentifier(
@@ -159,6 +185,21 @@ struct SearchListView: View {
                         }
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading).accessibilityLabel("正在加载热门搜索")
+            } else if case .failed(let message) = viewModel.hotSearchState {
+                VStack(alignment: .leading, spacing: 12) {
+                    Label("大家都在搜", systemImage: "flame.fill").font(.headline).labelStyle(.titleAndIcon).foregroundStyle(
+                        .primary)
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("热门搜索加载失败").font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
+                            Text(message).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                        }
+                        Spacer(minLength: 8)
+                        Button("重试") { Task { await viewModel.loadHotSearch() } }.buttonStyle(.bordered)
+                            .controlSize(.small)
+                    }.padding(14).background(
+                        Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                }.frame(maxWidth: .infinity, alignment: .leading)
             } else if viewModel.hotSearches.isEmpty {
                 if viewModel.searchHistory.isEmpty {
                     EmptyStateView(title: "暂无热门搜索", systemImage: "magnifyingglass", message: "输入关键词后搜索。").padding(
@@ -286,6 +327,19 @@ struct SearchListView: View {
             SearchLoadingContent(
                 scope: viewModel.selectedScope, count: max(4, resultColumnCount * 2), showsTitle: false,
                 columnCount: resultColumnCount)
+        } else if case .failed(let message) = viewModel.state, !viewModel.results.isEmpty {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("加载更多失败").font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
+                    Text(message).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                }
+                Spacer(minLength: 8)
+                Button("重试") { Task { await viewModel.retryLoadMore() } }.buttonStyle(.bordered).controlSize(.small)
+            }.padding(14).background(
+                Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        } else if !viewModel.hasMore, viewModel.state == .loaded, !viewModel.results.isEmpty {
+            Text("已显示全部结果").font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(
+                .vertical, 10)
         }
     }
     private func requestNextPage() {
@@ -370,7 +424,7 @@ struct SearchLoadingList: View {
                 ).padding(.bottom, 18)
             }.duoCoverFullWidthContainer().contentMargins(.top, 0, for: .scrollContent).scrollDismissesKeyboard(.immediately).scrollBounceBehavior(
                 .always, axes: .vertical
-            ).background(Color(.systemBackground)).nativeTopScrollEdgeEffect()
+            ).background(Color(.systemGroupedBackground)).nativeTopScrollEdgeEffect()
         }
     }
 }

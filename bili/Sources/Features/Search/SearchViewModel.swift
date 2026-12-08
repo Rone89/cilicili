@@ -126,7 +126,7 @@ extension BiliAPIClient: SearchAPIProviding {}
     private var activeSearchTask, coverPrefetchTask: Task<Void, Never>?
     private var page = 1
     private var lastKeyword = ""
-    private var hasMore = false
+    @Published private(set) var hasMore = false
     private var searchGeneration = 0
     init(api: any SearchAPIProviding, historyDefaults: UserDefaults = .standard) {
         self.api = api
@@ -241,6 +241,9 @@ extension BiliAPIClient: SearchAPIProviding {}
         guard selectedOrder != order else { return }
         selectedOrder = order
         if selectedScope.supportsOrder, !lastKeyword.isEmpty { await search(lastKeyword) }
+    }
+    func retryLoadMore() async {
+        await loadMoreIfNeeded(current: results.last)
     }
     func loadMoreIfNeeded(current item: SearchResultItem?) async {
         guard let item, !state.isLoading, !lastKeyword.isEmpty, hasMore,

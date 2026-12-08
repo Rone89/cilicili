@@ -171,13 +171,47 @@ struct MineAccountManagementView: View {
 
 struct BiliWebLoginView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.appThemeTintColor) private var appTintColor
     var usesIsolatedSession = false
     let onLoginCookies: ([HTTPCookie]) -> Void
+    @State private var estimatedProgress: Double = 0
+    @State private var isLoadingPage = true
+    @State private var loadErrorMessage: String?
+    @State private var reloadToken = 0
     var body: some View {
         NavigationStack {
-            BiliWebLoginWebView(usesIsolatedSession: usesIsolatedSession) { cookies in
-                onLoginCookies(cookies)
-                dismiss()
+            ZStack(alignment: .top) {
+                BiliWebLoginWebView(
+                    usesIsolatedSession: usesIsolatedSession, reloadToken: reloadToken,
+                    onProgressChange: { progress, loading in
+                        estimatedProgress = progress
+                        isLoadingPage = loading
+                    },
+                    onLoadError: { message in
+                        loadErrorMessage = message
+                    },
+                    onLoginCookies: { cookies in
+                        onLoginCookies(cookies)
+                        dismiss()
+                    })
+                if isLoadingPage {
+                    ProgressView(value: min(max(estimatedProgress, 0.08), 1.0))
+                        .progressViewStyle(.linear)
+                        .tint(appTintColor)
+                        .accessibilityLabel("正在加载登录页面")
+                }
+                if let loadErrorMessage {
+                    ContentUnavailableView {
+                        Label("登录页面加载失败", systemImage: "wifi.exclamationmark")
+                    } description: {
+                        Text(loadErrorMessage)
+                    } actions: {
+                        Button("重新加载") {
+                            self.loadErrorMessage = nil
+                            reloadToken &+= 1
+                        }.buttonStyle(.borderedProminent).tint(appTintColor)
+                    }.frame(maxWidth: .infinity, maxHeight: .infinity).background(Color(.systemBackground))
+                }
             }.appNativeSheetRootChrome(title: "网页登录") {
                 dismiss()
             }
@@ -188,6 +222,9 @@ struct BiliWebLoginView: View {
 private struct BiliWebLoginWebView: UIViewRepresentable {
     private static let loginURL = URL(string: "https://passport.bilibili.com/login")!
     let usesIsolatedSession: Bool
+    let reloadToken: Int
+    let onProgressChange: (Double, Bool) -> Void
+    let onLoadError: (String?) -> Void
     let onLoginCookies: ([HTTPCookie]) -> Void
     func makeUIView(context: Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
@@ -198,20 +235,73 @@ private struct BiliWebLoginWebView: UIViewRepresentable {
         webView.allowsBackForwardNavigationGestures = true
         webView.customUserAgent =
             "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
-        var request = URLRequest(url: Self.loginURL)
-        request.setValue("https://www.bilibili.com", forHTTPHeaderField: "Referer")
-        request.setValue("zh-CN,zh;q=0.9", forHTTPHeaderField: "Accept-Language")
-        webView.load(request)
+        context.coordinator.observeProgress(of: webView)
+        context.coordinator.loadLoginPage(in: webView)
         return webView
     }
-    func updateUIView(_ webView: WKWebView, context: Context) {}
-    func makeCoordinator() -> Coordinator { Coordinator(onLoginCookies: onLoginCookies) }
+    func updateUIView(_ webView: WKWebView, context: Context) {
+        if context.coordinator.lastReloadToken != reloadToken {
+            context.coordinator.lastReloadToken = reloadToken
+            context.coordinator.loadLoginPage(in: webView)
+        }
+    }
+    func makeCoordinator() -> Coordinator {
+        Coordinator(
+            reloadToken: reloadToken, onProgressChange: onProgressChange, onLoadError: onLoadError,
+            onLoginCookies: onLoginCookies)
+    }
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
+        var lastReloadToken: Int
+        private let onProgressChange: (Double, Bool) -> Void
+        private let onLoadError: (String?) -> Void
         private let onLoginCookies: ([HTTPCookie]) -> Void
+        private var progressObservation: NSKeyValueObservation?
         private var didCompleteLogin = false
-        init(onLoginCookies: @escaping ([HTTPCookie]) -> Void) { self.onLoginCookies = onLoginCookies }
-        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { inspectCookies(in: webView) }
+        init(
+            reloadToken: Int, onProgressChange: @escaping (Double, Bool) -> Void,
+            onLoadError: @escaping (String?) -> Void, onLoginCookies: @escaping ([HTTPCookie]) -> Void
+        ) {
+            self.lastReloadToken = reloadToken
+            self.onProgressChange = onProgressChange
+            self.onLoadError = onLoadError
+            self.onLoginCookies = onLoginCookies
+        }
+        func observeProgress(of webView: WKWebView) {
+            progressObservation = webView.observe(\.estimatedProgress, options: [.new]) { [weak self] view, _ in
+                Task { @MainActor [weak self] in
+                    self?.onProgressChange(view.estimatedProgress, view.isLoading)
+                }
+            }
+        }
+        func loadLoginPage(in webView: WKWebView) {
+            onLoadError(nil)
+            onProgressChange(0.1, true)
+            var request = URLRequest(url: BiliWebLoginWebView.loginURL)
+            request.setValue("https://www.bilibili.com", forHTTPHeaderField: "Referer")
+            request.setValue("zh-CN,zh;q=0.9", forHTTPHeaderField: "Accept-Language")
+            webView.load(request)
+        }
+        func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+            onLoadError(nil)
+            onProgressChange(max(webView.estimatedProgress, 0.12), true)
+        }
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            onProgressChange(1.0, false)
+            inspectCookies(in: webView)
+        }
         func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) { inspectCookies(in: webView) }
+        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+            handleNavigationError(error)
+        }
+        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+            handleNavigationError(error)
+        }
+        private func handleNavigationError(_ error: Error) {
+            let nsError = error as NSError
+            guard nsError.code != NSURLErrorCancelled else { return }
+            onProgressChange(0, false)
+            onLoadError(error.localizedDescription)
+        }
         func webView(
             _ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
             decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void
@@ -314,9 +404,12 @@ struct QRCodeLoginContent: View {
             return false
         }()
         return VStack(spacing: 18) {
-            QRCodeImage(value: info.url).frame(width: 236, height: 236).padding(14).background(.white).clipShape(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-            ).accessibilityLabel("登录二维码")
+            QRCodeImage(value: info.url).frame(width: 224, height: 224).padding(14).background(
+                Color.white.opacity(0.96), in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+            ).overlay {
+                RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(
+                    Color(.separator).opacity(0.28), lineWidth: 0.8)
+            }.accessibilityLabel("登录二维码")
             Label(state.message, systemImage: isScanned ? "checkmark.circle" : "qrcode.viewfinder").font(
                 .subheadline.weight(.semibold)
             ).foregroundStyle(isScanned ? appTintColor : .secondary).multilineTextAlignment(.center)
@@ -357,9 +450,11 @@ struct QRCodeLoginView: View {
     @State private var dismissTask: Task<Void, Never>?
     var body: some View {
         NavigationStack {
-            VStack(spacing: 22) {
-                QRCodeLoginContent(state: viewModel.qrLoginState) { Task { await viewModel.startQRCodeLogin() } }
-            }.frame(maxWidth: .infinity, maxHeight: .infinity).padding(24).background(Color(.systemBackground))
+            ScrollView {
+                VStack(spacing: 22) {
+                    QRCodeLoginContent(state: viewModel.qrLoginState) { Task { await viewModel.startQRCodeLogin() } }
+                }.frame(maxWidth: .infinity).padding(24)
+            }.background(Color(.systemBackground))
                 .appNativeSheetRootChrome(title: "扫码登录") {
                     dismiss()
                 }
@@ -385,6 +480,7 @@ struct SMSLoginView: View {
     @State private var code = ""
     @State private var captchaKey = ""
     @State private var message = ""
+    @State private var messageIsError = false
     @State private var isSendingCode = false
     @State private var isLoggingIn = false
     @State private var cooldown = 0
@@ -407,7 +503,10 @@ struct SMSLoginView: View {
                     }
                 }
                 if !message.isEmpty {
-                    Section { Text(message).font(.footnote).foregroundStyle(message == "登录成功" ? .green : .secondary) }
+                    Section {
+                        Text(message).font(.footnote).foregroundStyle(
+                            message == "登录成功" ? .green : (messageIsError ? .red : .secondary))
+                    }
                 }
                 Section {
                     Button(action: login) {
@@ -433,10 +532,12 @@ struct SMSLoginView: View {
         guard canSendCode else { return }
         isSendingCode = true
         message = ""
+        messageIsError = false
         Task {
             do {
                 captchaKey = try await viewModel.sendAppSMSCode(phone: normalizedPhone, countryCode: countryCode)
                 message = "验证码已发送"
+                messageIsError = false
                 cooldownTask?.cancel()
                 cooldown = 60
                 cooldownTask = Task { @MainActor in
@@ -445,7 +546,10 @@ struct SMSLoginView: View {
                         if !Task.isCancelled { cooldown -= 1 }
                     }
                 }
-            } catch { message = error.localizedDescription }
+            } catch {
+                message = error.localizedDescription
+                messageIsError = true
+            }
             isSendingCode = false
         }
     }
@@ -453,14 +557,19 @@ struct SMSLoginView: View {
         guard canLogin else { return }
         isLoggingIn = true
         message = ""
+        messageIsError = false
         Task {
             do {
                 try await viewModel.completeAppSMSLogin(
                     phone: normalizedPhone, countryCode: countryCode, code: normalizedCode, captchaKey: captchaKey)
                 message = "登录成功"
+                messageIsError = false
                 try? await Task.sleep(for: .milliseconds(800))
                 dismiss()
-            } catch { message = error.localizedDescription }
+            } catch {
+                message = error.localizedDescription
+                messageIsError = true
+            }
             isLoggingIn = false
         }
     }

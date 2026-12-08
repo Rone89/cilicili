@@ -77,14 +77,33 @@ nonisolated enum AdaptiveLayoutPolicy {
         case .wide: return wideHorizontalInset
         }
     }
+    static func duoAdjustedGridColumns(
+        _ columns: Int, containerSize: CGSize, userInterfaceIdiom: UIUserInterfaceIdiom = .phone
+    ) -> Int {
+        guard isDuoUnfoldedInnerDisplay(containerSize: containerSize, userInterfaceIdiom: userInterfaceIdiom) else {
+            return columns
+        }
+        // Portrait Duo inner display keeps 3 columns per explicit UX decision;
+        // landscape Duo inner display enforces even column counts so no column crosses the center fold.
+        guard containerSize.width > containerSize.height, columns > 2, columns % 2 == 1 else {
+            return columns
+        }
+        return columns - 1
+    }
+    static func shouldHideRootBrowsingStatusBar(hidesPlaybackStatusBar: Bool) -> Bool {
+        hidesPlaybackStatusBar
+    }
+    static func shouldHideRootBrowsingHomeIndicator(hidesPlaybackStatusBar: Bool) -> Bool {
+        hidesPlaybackStatusBar
+    }
     static func feedGridColumnCount(
         containerWidth: CGFloat, containerHeight: CGFloat = 900, horizontalSizeClass: UserInterfaceSizeClass? = nil,
         horizontalInset: CGFloat, columnSpacing: CGFloat, preferredMinimumCardWidth: CGFloat = 205, maxColumns: Int = 5,
         adaptiveEnabled: Bool = true
     ) -> Int {
+        let size = CGSize(width: containerWidth, height: containerHeight)
         let tier = widthTier(
-            containerSize: CGSize(width: containerWidth, height: containerHeight),
-            horizontalSizeClass: horizontalSizeClass, adaptiveEnabled: adaptiveEnabled)
+            containerSize: size, horizontalSizeClass: horizontalSizeClass, adaptiveEnabled: adaptiveEnabled)
         guard tier != .compact else { return 2 }
         let width = max(containerWidth, 0)
         let rawColumns: Int
@@ -97,34 +116,40 @@ nonisolated enum AdaptiveLayoutPolicy {
             let minWideCardWidth = max(preferredMinimumCardWidth, 230)
             rawColumns = max(4, Int(floor((availableWidth + columnSpacing) / (minWideCardWidth + columnSpacing))))
         }
-        return max(2, min(maxColumns, rawColumns))
+        let clamped = max(2, min(maxColumns, rawColumns))
+        return duoAdjustedGridColumns(clamped, containerSize: size)
     }
     static func listCardColumnCount(
         containerWidth: CGFloat, containerHeight: CGFloat = 900, horizontalSizeClass: UserInterfaceSizeClass? = nil,
         adaptiveEnabled: Bool = true
     ) -> Int {
+        let size = CGSize(width: containerWidth, height: containerHeight)
+        let base: Int
         switch widthTier(
-            containerSize: CGSize(width: containerWidth, height: containerHeight),
-            horizontalSizeClass: horizontalSizeClass, adaptiveEnabled: adaptiveEnabled)
+            containerSize: size, horizontalSizeClass: horizontalSizeClass, adaptiveEnabled: adaptiveEnabled)
         {
-        case .compact: return 1
-        case .medium: return containerWidth >= 680 ? 2 : 1
-        case .expanded: return 2
-        case .wide: return 3
+        case .compact: base = 1
+        case .medium: base = containerWidth >= 680 ? 2 : 1
+        case .expanded: base = 2
+        case .wide: base = 3
         }
+        return duoAdjustedGridColumns(
+            base, containerSize: size, userInterfaceIdiom: containerWidth >= 1024 ? .pad : .phone)
     }
     static func searchDiscoveryColumnCount(
         containerWidth: CGFloat, containerHeight: CGFloat = 900, horizontalSizeClass: UserInterfaceSizeClass? = nil,
         adaptiveEnabled: Bool = true
     ) -> Int {
+        let size = CGSize(width: containerWidth, height: containerHeight)
+        let base: Int
         switch widthTier(
-            containerSize: CGSize(width: containerWidth, height: containerHeight),
-            horizontalSizeClass: horizontalSizeClass, adaptiveEnabled: adaptiveEnabled)
+            containerSize: size, horizontalSizeClass: horizontalSizeClass, adaptiveEnabled: adaptiveEnabled)
         {
-        case .compact: return 2
-        case .medium: return 3
-        case .expanded, .wide: return 4
+        case .compact: base = 2
+        case .medium: base = 3
+        case .expanded, .wide: base = 4
         }
+        return duoAdjustedGridColumns(base, containerSize: size)
     }
     static func centeredContentWidth(containerWidth: CGFloat, maxContentWidth: CGFloat, horizontalInset: CGFloat)
         -> CGFloat
