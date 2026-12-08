@@ -349,52 +349,82 @@ struct VideoDetailContentPage: View {
     }
 }
 
+nonisolated enum VideoDetailCoinSheetState: Equatable {
+    case available(remaining: Int)
+    case alreadyFull
+    static func resolve(currentCoinCount: Int, maxCoinCount: Int = 2) -> Self {
+        let remaining = max(0, maxCoinCount - max(0, currentCoinCount))
+        return remaining > 0 ? .available(remaining: remaining) : .alreadyFull
+    }
+}
+
 struct VideoDetailCoinSheetHost: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.videoDetailSplitSheetDismiss) private var splitSheetDismiss
     @Environment(\.appThemeTintColor) private var appTintColor
+    @Environment(\.appThemeTintFillColor) private var appTintFillColor
+    @Environment(\.appThemeSoftBadgeTextColor) private var softBadgeTextColor
     @ObservedObject var viewModel: VideoDetailViewModel
-    @State private var selectedCoinCount = 1
+    @State private var selectedCoinCount = 2
     @State private var shouldLike = true
     @State private var isSubmitting = false
     private func closeSheet() { if let splitSheetDismiss { splitSheetDismiss() } else { dismiss() } }
-    private var remainingCoinCount: Int { max(0, 2 - viewModel.interactionState.coinCount) }
+    private var sheetState: VideoDetailCoinSheetState {
+        VideoDetailCoinSheetState.resolve(currentCoinCount: viewModel.interactionState.coinCount)
+    }
+    private var remainingCoinCount: Int {
+        switch sheetState {
+        case .available(let remaining): remaining
+        case .alreadyFull: 0
+        }
+    }
     private var availableCoinCounts: [Int] { remainingCoinCount > 0 ? Array(1...remainingCoinCount) : [] }
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 8) {
-                    Text("已投 \(viewModel.interactionState.coinCount) / 2 枚 · \(shouldLike ? "投币时同时点赞" : "投币，不点赞")").font(
-                        .subheadline
-                    ).foregroundStyle(.secondary)
-                    Picker("投币数量", selection: $selectedCoinCount) {
-                        ForEach(availableCoinCounts, id: \.self) { Text("\($0) 枚").tag($0) }
-                    }.pickerStyle(.wheel).labelsHidden().frame(height: 150).clipped().disabled(
-                        isSubmitting || availableCoinCounts.isEmpty)
-                    if let message = viewModel.interactionMessage, !message.isEmpty {
-                        Text(message).font(.footnote).foregroundStyle(.red).multilineTextAlignment(.center).lineLimit(2)
+                VStack(spacing: 16) {
+                    switch sheetState {
+                    case .alreadyFull:
+                        VStack(spacing: 10) {
+                            Image(systemName: "checkmark.circle.fill").font(.system(size: 38))
+                                .foregroundStyle(appTintColor).accessibilityHidden(true)
+                            Text("本视频已投满 2 枚硬币").font(.headline).foregroundStyle(.primary)
+                            Text("感谢你的支持，已投硬币不可重复追加。").font(.subheadline).foregroundStyle(.secondary)
+                                .multilineTextAlignment(.center)
+                            Button("好") { closeSheet() }.buttonStyle(.borderedProminent).tint(appTintFillColor)
+                                .controlSize(.large).padding(.top, 6)
+                        }.frame(maxWidth: .infinity).padding(.vertical, 24)
+                    case .available:
+                        Text("本视频已投 \(viewModel.interactionState.coinCount) / 2 枚，还可投 \(remainingCoinCount) 枚")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                        HStack(spacing: 12) {
+                            coinChoiceCard(count: 1, subtitle: "投 1 枚硬币", enabled: remainingCoinCount >= 1)
+                            coinChoiceCard(count: 2, subtitle: "强力支持 UP 主", enabled: remainingCoinCount >= 2)
+                        }
+                        Toggle(isOn: $shouldLike) {
+                            Label("投币时同时点赞", systemImage: shouldLike ? "hand.thumbsup.fill" : "hand.thumbsup")
+                                .font(.subheadline.weight(.medium))
+                        }.tint(appTintFillColor).padding(.horizontal, 14).padding(.vertical, 10).background(
+                            Color(uiColor: .secondarySystemGroupedBackground),
+                            in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        ).disabled(isSubmitting).accessibilityIdentifier("video.detail.coin.alsoLike")
+                        if let message = viewModel.interactionMessage, !message.isEmpty {
+                            Text(message).font(.footnote).foregroundStyle(.red).multilineTextAlignment(.center)
+                                .lineLimit(2)
+                        }
+                        Button(action: submit) {
+                            Group {
+                                if isSubmitting {
+                                    ProgressView().tint(.white)
+                                } else {
+                                    Label("确认投 \(selectedCoinCount) 枚硬币", systemImage: BiliCoinSymbol.outline)
+                                }
+                            }.frame(maxWidth: .infinity)
+                        }.buttonStyle(.borderedProminent).tint(appTintFillColor).controlSize(.large).disabled(
+                            isSubmitting || availableCoinCounts.isEmpty)
                     }
-                    Button(action: submit) {
-                        Group {
-                            if isSubmitting {
-                                ProgressView()
-                            } else {
-                                Label("投 \(selectedCoinCount) 枚", systemImage: "bitcoinsign.circle")
-                            }
-                        }.frame(maxWidth: .infinity)
-                    }.buttonStyle(.borderedProminent).tint(appTintColor).controlSize(.large).disabled(
-                        isSubmitting || availableCoinCounts.isEmpty)
-                }.padding(.horizontal, 24).padding(.vertical, 12)
-            }
-                .appNativeSheetRootChrome(title: "投币") {
-                    closeSheet()
-                } trailing: {
-                    Button {
-                        shouldLike.toggle()
-                    } label: {
-                        Image(systemName: shouldLike ? "hand.thumbsup.fill" : "hand.thumbsup")
-                    }.tint(.primary).disabled(isSubmitting).accessibilityLabel(shouldLike ? "投币同时点赞：开" : "投币同时点赞：关")
-                }
+                }.padding(.horizontal, 20).padding(.vertical, 14)
+            }.appNativeSheetRootChrome(title: "投币支持") { closeSheet() }
         }.interactiveDismissDisabled(
             isSubmitting
         ).onAppear {
@@ -402,7 +432,38 @@ struct VideoDetailCoinSheetHost: View {
             normalizeSelection()
         }.onChange(of: remainingCoinCount) { _, _ in normalizeSelection() }
     }
-    private func normalizeSelection() { selectedCoinCount = min(max(selectedCoinCount, 1), max(remainingCoinCount, 1)) }
+    private func coinChoiceCard(count: Int, subtitle: String, enabled: Bool) -> some View {
+        let isSelected = enabled && selectedCoinCount == count
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        return Button {
+            guard enabled, !isSubmitting else { return }
+            selectedCoinCount = count
+            Haptics.light()
+        } label: {
+            VStack(spacing: 4) {
+                HStack(spacing: 4) {
+                    Image(systemName: isSelected ? BiliCoinSymbol.filled : BiliCoinSymbol.outline)
+                        .font(.system(size: 16, weight: .semibold))
+                    Text("\(count) 枚").font(.title3.weight(.bold)).monospacedDigit()
+                }.foregroundStyle(isSelected ? softBadgeTextColor : .primary)
+                Text(enabled ? subtitle : "已达上限").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }.frame(maxWidth: .infinity, minHeight: 74).padding(.horizontal, 8).background(
+                isSelected ? appTintColor.opacity(0.14) : Color(uiColor: .secondarySystemGroupedBackground), in: shape
+            ).overlay {
+                shape.strokeBorder(
+                    isSelected ? appTintColor : Color(uiColor: .separator).opacity(0.24),
+                    lineWidth: isSelected ? 1.5 : 0.7)
+            }.contentShape(shape)
+        }.buttonStyle(.plain).disabled(!enabled || isSubmitting).opacity(enabled ? 1 : 0.45)
+            .accessibilityLabel("投 \(count) 枚硬币，\(enabled ? subtitle : "已达上限")")
+            .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+    private func normalizeSelection() {
+        guard remainingCoinCount > 0 else { return }
+        if !availableCoinCounts.contains(selectedCoinCount) {
+            selectedCoinCount = remainingCoinCount
+        }
+    }
     private func submit() {
         guard !isSubmitting, availableCoinCounts.contains(selectedCoinCount) else { return }
         let coinCount = selectedCoinCount
@@ -961,7 +1022,8 @@ private struct VideoDetailViewContentResolver: View {
     private func handleDanmakuComposerDismiss(_ dismissedTarget: VideoDetailDanmakuComposerTarget, didSend: Bool) {
         if dismissedTarget.wasPlayingBeforeOpen { viewModel.stablePlayerViewModel?.play() }
         if didSend {
-            let isLandscape = UIScreen.main.bounds.width > UIScreen.main.bounds.height
+            let windowSize = UIApplication.shared.playbackDetailForegroundKeyWindow?.bounds.size
+            let isLandscape = windowSize.map { $0.width > $0.height } ?? false
             let message = (!isLandscape && libraryStore.danmakuSettings.hidesInPortrait) ? "弹幕已发送（竖屏已开启隐藏弹幕）" : "弹幕已发送"
             showDanmakuToast(message)
         }

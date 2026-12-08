@@ -319,8 +319,10 @@ extension UIView {
     @Published private(set) var batteryLevel: Double?
     @Published private(set) var isCharging = false
     private var observers: [NSObjectProtocol] = []
+    private static var activeMonitorCount = 0
+    private static var previousBatteryMonitoringEnabled = false
     init() {
-        UIDevice.current.isBatteryMonitoringEnabled = true
+        Self.acquireMonitoring()
         refresh()
         let center = NotificationCenter.default
         for name in [UIDevice.batteryLevelDidChangeNotification, UIDevice.batteryStateDidChangeNotification] {
@@ -333,6 +335,20 @@ extension UIView {
     deinit {
         let center = NotificationCenter.default
         observers.forEach { center.removeObserver($0) }
+        Task { @MainActor in Self.releaseMonitoring() }
+    }
+    private static func acquireMonitoring() {
+        if activeMonitorCount == 0 {
+            previousBatteryMonitoringEnabled = UIDevice.current.isBatteryMonitoringEnabled
+            UIDevice.current.isBatteryMonitoringEnabled = true
+        }
+        activeMonitorCount += 1
+    }
+    private static func releaseMonitoring() {
+        activeMonitorCount = max(0, activeMonitorCount - 1)
+        if activeMonitorCount == 0 {
+            UIDevice.current.isBatteryMonitoringEnabled = previousBatteryMonitoringEnabled
+        }
     }
     private func refresh() {
         let level = UIDevice.current.batteryLevel
@@ -1272,14 +1288,50 @@ struct VideoDetailFullscreenBatteryStatus: View {
             sendDanmakuHeightConstraint: sendDanmakuHeightConstraint, optionsWidthConstraint: optionsWidthConstraint,
             optionsHeightConstraint: optionsHeightConstraint)
     }
+    private final class AdaptiveNativeMediaGlassView: UIVisualEffectView {
+        private var observers: [NSObjectProtocol] = []
+        init() {
+            super.init(effect: nil)
+            translatesAutoresizingMaskIntoConstraints = false
+            overrideUserInterfaceStyle = .dark
+            cornerConfiguration = .capsule()
+            clipsToBounds = true
+            applyAdaptiveAppearance()
+            let center = NotificationCenter.default
+            for name in [
+                UIAccessibility.reduceTransparencyStatusDidChangeNotification,
+                UIAccessibility.darkerSystemColorsStatusDidChangeNotification,
+            ] {
+                observers.append(
+                    center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                        Task { @MainActor in self?.applyAdaptiveAppearance() }
+                    })
+            }
+        }
+        @available(*, unavailable) required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+        deinit {
+            let center = NotificationCenter.default
+            observers.forEach { center.removeObserver($0) }
+        }
+        private func applyAdaptiveAppearance() {
+            if UIAccessibility.isReduceTransparencyEnabled || UIAccessibility.isDarkerSystemColorsEnabled {
+                effect = nil
+                backgroundColor = UIColor.black.withAlphaComponent(0.78)
+                layer.borderWidth = 0.75
+                layer.borderColor = UIColor.white.withAlphaComponent(0.32).cgColor
+            } else {
+                backgroundColor = .clear
+                layer.borderWidth = 0
+                layer.borderColor = nil
+                let glassEffect = UIGlassEffect(style: .clear)
+                glassEffect.isInteractive = true
+                glassEffect.tintColor = UIColor.black.withAlphaComponent(0.20)
+                effect = glassEffect
+            }
+        }
+    }
     private static func wrapInNativeMediaGlass(_ child: UIView) -> UIVisualEffectView {
-        let glassEffect = UIGlassEffect(style: .regular)
-        glassEffect.isInteractive = true
-        glassEffect.tintColor = UIColor.black.withAlphaComponent(0.26)
-        let glassView = UIVisualEffectView(effect: glassEffect)
-        glassView.translatesAutoresizingMaskIntoConstraints = false
-        glassView.overrideUserInterfaceStyle = .dark
-        glassView.cornerConfiguration = .capsule()
+        let glassView = AdaptiveNativeMediaGlassView()
         glassView.contentView.addSubview(child)
         child.pinEdges(to: glassView.contentView)
         return glassView
@@ -2984,14 +3036,14 @@ private struct VideoDetailLeadingMediaControlsGroup: View {
         let showsQuality = qualityStore.hasQualityMenu
         let showsSubtitle = hasSelectableSubtitleTracks
         if showsQuality && showsSubtitle {
-            HStack(spacing: 2) {
+            HStack(spacing: 4) {
                 VideoDetailInlineQualityMenuControl(
                     store: qualityStore, metrics: metrics, isLandscape: isLandscape, usesStandaloneGlass: false,
                     onPress: onQualityPress, onMenuWillOpen: onMenuWillOpen, onMenuDidClose: onMenuDidClose,
                     selectPlayVariant: selectPlayVariant)
                 Color.white.opacity(0.28).frame(width: 0.5, height: metrics.controlHeight * 0.44)
                 subtitleButton.frame(width: metrics.controlHeight, height: metrics.controlHeight)
-            }.padding(.horizontal, 2).biliPlayerClearGlass(interactive: true, in: Capsule())
+            }.padding(.horizontal, 4).biliPlayerClearGlass(interactive: true, in: Capsule())
                 .biliPlayerExpandedHitTarget(metrics: metrics)
         } else {
             HStack(spacing: metrics.controlSpacing) {
@@ -3029,7 +3081,7 @@ private struct VideoDetailTrailingDanmakuAndMoreControlsGroup: View {
     let onMoreAction: () -> Void
     var body: some View {
         if usesFullscreenStatusChrome {
-            HStack(spacing: 2) {
+            HStack(spacing: 4) {
                 SurfaceOnlyUIKitSendDanmakuButton(metrics: metrics, action: onOpenDanmakuComposer).frame(
                     width: metrics.controlHeight, height: metrics.controlHeight)
                 Color.white.opacity(0.28).frame(width: 0.5, height: metrics.controlHeight * 0.44)
@@ -3037,7 +3089,7 @@ private struct VideoDetailTrailingDanmakuAndMoreControlsGroup: View {
                     metrics: metrics, systemImageName: "gear", onPressBegan: onMorePressBegan,
                     onPressEnded: onMorePressEnded, action: onMoreAction
                 ).frame(width: metrics.controlHeight, height: metrics.controlHeight).accessibilityLabel("更多播放设置")
-            }.padding(.horizontal, 2).biliPlayerClearGlass(interactive: true, in: Capsule())
+            }.padding(.horizontal, 4).biliPlayerClearGlass(interactive: true, in: Capsule())
                 .biliPlayerExpandedHitTarget(metrics: metrics)
         } else {
             SurfaceOnlyUIKitSendDanmakuButton(metrics: metrics, action: onOpenDanmakuComposer).frame(

@@ -8414,3 +8414,29 @@
 - **待真机验收与后续**：
   - 待用户在真机 `RCe2027`（Build `627`）复核：22 处二级页内联标题与返回 TabBar 过渡、底部 `44pt` 返回键与长按历史、首页卡片按压反馈与断网错态、TabBar 填充图标，以及系统「降低透明度」开关下的浮层与封面角标高对比表现。
   - 验收通过后进入 Part 3（视频详情页、播放器快捷键/排布、隐藏开发调试菜单、解耦弹窗叠层与统一勾选样式）方案与预览评审。
+
+
+
+### 本轮更新（2026-12-09：底部圆形返回键修复 + Apple HIG Part 3 播放器交互、播放设置瘦身与弹窗重构，Build 631 / 632）
+- **分支与工作区**：独立 worktree `/Users/rayc/Desktop/ccswift/build/worktrees/ui-hig-polish`，分支 `feat/apple-hig-ui-polish`（基于 `b231cd0f` → `ebf61ed9` 圆形返回键热修，主仓 `/Users/rayc/Desktop/ccswift` 保持零改动）；先递增至 `631` 完成 `iPhone 18 Pro Max` 模拟器全套单测与安装，再递增至 `632` 完成真机 Release 构建、签名与拉起（6 处 `CURRENT_PROJECT_VERSION = 632`，`MARKETING_VERSION = 2.0.3`）。
+- **前置热修（已随本包合入，本地提交 `ebf61ed9`）**：
+  - 将 `.bottomBar` 内 `BottomBarBackButton` 与 `VideoDetailHistoryBackMenu` 内层图标尺寸还原为 `38×38`（系统 `UIBarButtonItem` 底座本身已提供 `≥44pt` 圆形玻璃与触控区），修复被系统内边距撑成椭圆胶囊的问题；独立悬浮栏 `circularControlSize: 44` 圆形保持不变。
+- **已实现改动（Part 3 三大模块，取舍 #1/#2 均按方案 1 落地）**：
+  1. **模块 A（播放器交互、快捷键与视频浮层工艺）**（`PlayerNativeControls.swift`、`VideoDetailSwiftUIContainer.swift`、`VideoDetailShellSurfaceHost.swift`、`VideoDetailView.swift`）：
+     - 新增 `PlayerHardwareKeyboardCommand` / `PlayerHardwareKeyboardPolicy` 并在 `VideoDetailSwiftUIContainerViewController` 挂载原生 UIKit `UIKeyCommand`（`Space` 播放/暂停、`←/→` 快退/快进 5s、`F` 全屏、`M` 静音、`D` 弹幕），输入焦点活跃或存在阻断弹窗时自动让行不抢占打字。
+     - 将 `PlayerNativeControlMetrics` 在 `<414pt` 宽度的 `controlSpacing` 由 `6pt → 12pt`、`414pt+` 由 `8pt → 10pt`，并放宽组合胶囊内按钮间距，确保扩展 `44pt` 热区彼此零重叠。
+     - `wrapInNativeMediaGlass` 升级为 `AdaptiveNativeMediaGlassView`：视频画面上改用纯 `UIGlassEffect(style: .clear)` 并监听 `reduceTransparency` / `darkerSystemColors` 自动回退高对比深底；`VideoDetailStatusBatteryMonitor` 改为引用计数安全复位 `isBatteryMonitoringEnabled`；移除 `VideoDetailView` 对 `UIScreen.main.bounds` 的依赖改用前景窗口尺寸。
+  2. **模块 B（播放设置瘦身、选态统一与语义细节）**（`VideoDetailPlaybackSettingsMenu.swift`、`MineDeveloperDiagnosticsViews.swift`、`BiliPlayerView.swift`、`VideoDetailSubtitleAndQualityControls.swift`、`VideoDetailDanmakuOverlayAndSettings.swift`）：
+     - 新增 `PlaybackDeveloperMenuPolicy` 与「我的 → 开发者与诊断 → 显示播放器调试与巡检入口」开关（默认关闭），普通用户「播放设置」默认隐藏「弹幕稳定性巡检 / 播放性能诊断 / 播放控件边缘遮罩」，保留只读「解码与播放信息」与观影核心控制。
+     - 统一清晰度、音质、倍速、定时关闭、播放列表与弹幕过滤芯片的 4 套冲突勾选风格为 Apple HIG 标准右侧 `checkmark`（配 `appTintColor` 与 `.isSelected`）。
+     - 为 `VideoDetailPlayerSurfaceSubtitleLayer` 接入 `MediaAccessibility` 的 `MACaptionAppearanceGetRelativeCharacterSize(.user, nil)` 缩放，支持系统听力辅助字幕字号。
+  3. **模块 C（投币 / 收藏 / 评论弹窗重构与防叠层）**（`VideoDetailView.swift`、`VideoDetailInfoAndActionStrip.swift`、`ArticleDetailView.swift`、`FavoriteFolderSelectionSheet.swift`、`CommentSharedPresentation.swift`）：
+     - 新增 `BiliCoinSymbol`（`c.circle` / `c.circle.fill`）替换全站 `bitcoinsign.circle` 比特币图标；重构 `VideoDetailCoinSheetHost` 为 1/2 枚双卡选择 + 正文原生「投币时同时点赞」`Toggle` + 高对比 `appThemeTintFillColor` 主按钮，并在已投满 `2/2` 时呈现友好完成态取代空白禁用滚轮。
+     - `FavoriteFolderSelectionSheet` 补全保存中 `ProgressView`、`.interactiveDismissDisabled(isSaving)` 防误滑关闭、弹窗顶部内联失败提示与重试按钮，清理 `"AV 号"` 工程文案。
+     - `CommentActionCoordinator` 收拢 4 个并列 `.sheet(item:)` 为单一 `CommentActionModalRoute` 路由；`CommentShareCardSheet` 分享前先收起预览卡片再由顶层控制器拉起系统分享表，消除 3 层弹窗叠套。
+- **已验证结果**（复用主仓共享 `Xcode-27` 缓存）：
+  - `iPhone 18 Pro Max (iOS 27.0)` 模拟器（UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，Build `2.0.3 (631)`，`-parallel-testing-enabled NO`）：8 组套件共 **66/66 全部通过**（`** TEST SUCCEEDED **`）——含新增 `AppleHIGPartThreePlayerAndSheetsTests`（**5/5**）、`AppleHIGPartTwoNavigationAndGlassTests`（**3/3**）、`AppleHIGPartOneAccessibilityTests`（**6/6**）、`PlaybackRecoveryCoordinatorTests`、`RootTabBarVisibilityTests`（**25/25**）、`VideoDetailInteractionReliabilityTests`（**5/5**）、`DanmakuSettingsTests` 及 `PlayerFormalPlaybackConfigurationTests/testAdaptivePlayerControlMetricsScaleAcrossPhoneDuoAndIPad`。已安装并拉起模拟器应用（`cc.bili`，PID `58985`）。
+  - 真机 `RCe2027`（`iPhone 18 Pro Max`，UDID `00008160-001C311028434036`）：编译 `Release` Build `2.0.3 (632)` 成功（`** BUILD SUCCEEDED **`），通过 `Scripts/install_device.sh` 完成签名校验（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `3fb666705f4405dddc011dc1f70507c88033419e94afe1c70cfb32ffd93d6f82`），已原位覆盖安装并成功拉起。
+- **待真机验收与后续**：
+  - 待用户在真机 `RCe2027`（Build `632`）复核：二级页底部返回按钮已恢复圆形；播放器浮层 `.clear` 玻璃与按钮间距；播放设置默认清爽无工程调试项且右侧勾选统一；新版投币双卡/正文点赞/已投满态、收藏夹保存加载与报错内联、以及评论卡片单层分享体验。
+  - 验收完成后可推进 **Part 4（动态流、专栏详情、直播广场与直播间精修）** 方案与预览评审。

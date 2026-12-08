@@ -140,6 +140,11 @@ nonisolated enum VideoDetailActionStripPalette {
     }
 }
 
+nonisolated enum BiliCoinSymbol {
+    static let outline = "c.circle"
+    static let filled = "c.circle.fill"
+}
+
 extension View {
     @ViewBuilder fileprivate func actionStripCapsuleChrome(
         usesPlain: Bool,
@@ -424,7 +429,7 @@ struct VideoDetailActionStrip: View, Equatable {
             ).accessibilityIdentifier("video.detail.like")
             stripButton(
                 title: model.isCoined ? "已投币" : "投币",
-                icon: model.isCoined ? "bitcoinsign.circle.fill" : "bitcoinsign.circle",
+                icon: model.isCoined ? BiliCoinSymbol.filled : BiliCoinSymbol.outline,
                 isSelected: model.isCoined,
                 foregroundStyle: iconForegroundStyle(model.isCoined, usesPlain: usesPlain),
                 tint: iconTint(model.isCoined, usesPlain: usesPlain),
@@ -466,7 +471,7 @@ struct VideoDetailActionStrip: View, Equatable {
             ).accessibilityIdentifier("video.detail.like")
             capsuleCountButton(
                 title: model.isCoined ? "已投币" : "投币",
-                icon: model.isCoined ? "bitcoinsign.circle.fill" : "bitcoinsign.circle",
+                icon: model.isCoined ? BiliCoinSymbol.filled : BiliCoinSymbol.outline,
                 badgeText: coinBadge,
                 isSelected: model.isCoined,
                 disabled: model.isMutatingCoin,

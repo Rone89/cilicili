@@ -314,7 +314,7 @@ private struct ArticleDetailView: View {
     private func statsBar(_ stats: ArticleStats) -> some View {
         let items: [(icon: String, label: String, value: Int?)] = [
             ("eye", "阅读", stats.viewCount), ("hand.thumbsup", "点赞", currentLikeCount ?? stats.likeCount),
-            ("bitcoinsign.circle", "投币", stats.coinCount), ("star", "收藏", stats.favoriteCount),
+            (BiliCoinSymbol.outline, "投币", stats.coinCount), ("star", "收藏", stats.favoriteCount),
             ("bubble.right", "评论", stats.replyCount),
         ]
         return HStack(spacing: 16) {

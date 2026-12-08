@@ -331,7 +331,10 @@ private struct BiliPlayerViewContent: View {
 
 private struct BiliPlayerMoreControlsSheet: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.appThemeTintColor) private var appTintColor
     @EnvironmentObject private var libraryStore: LibraryStore
+    @AppStorage(PlaybackRecoveryTestSettings.showsPlayerMenuEntryKey) private var showsRecoveryTestEntry = false
+    @AppStorage(PlaybackDeveloperMenuPolicy.showsPlayerDebugEntriesKey) private var showsPlayerDebugEntries = false
     @ObservedObject var viewModel: PlayerStateViewModel
     let configuration: BiliPlayerViewConfiguration
     @Binding var showsRateChoices: Bool
@@ -341,17 +344,21 @@ private struct BiliPlayerMoreControlsSheet: View {
                 if let moreControlsContent = configuration.moreControlsContent { moreControlsContent }
                 if showsRateChoices {
                     ForEach(BiliPlaybackRate.allCases) { rate in
+                        let isSelected = rate == viewModel.playbackRate
                         Button {
                             viewModel.setPlaybackRate(rate)
                             dismiss()
                         } label: {
-                            Label {
+                            HStack(spacing: 12) {
+                                Image(systemName: "speedometer").foregroundStyle(.secondary).frame(width: 22)
                                 Text(rate.title).foregroundStyle(.primary)
-                            } icon: {
-                                Image(systemName: rate == viewModel.playbackRate ? "checkmark" : "speedometer")
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
+                                Spacer(minLength: 8)
+                                if isSelected {
+                                    Image(systemName: "checkmark").font(.system(size: 14, weight: .semibold))
+                                        .foregroundStyle(appTintColor).accessibilityHidden(true)
+                                }
+                            }.contentShape(Rectangle())
+                        }.accessibilityAddTraits(isSelected ? .isSelected : [])
                     }
                 } else if !configuration.replacesStandardMoreControls {
                     if configuration.onShowDanmakuSettings != nil || configuration.onToggleDanmaku != nil {
@@ -395,22 +402,26 @@ private struct BiliPlayerMoreControlsSheet: View {
                     } icon: {
                         Image(systemName: "cpu").foregroundStyle(.secondary)
                     }
-                    Toggle(isOn: Binding(get: { libraryStore.playerPerformanceOverlayEnabled },
-                            set: { libraryStore.setPlayerPerformanceOverlayEnabled($0) })
+                    if PlaybackDeveloperMenuPolicy.showsDebugControls(
+                        showsPlayerDebugEntries: showsPlayerDebugEntries, showsRecoveryTestEntry: showsRecoveryTestEntry
                     ) {
-                        Label {
-                            Text("播放性能诊断").foregroundStyle(.primary)
-                        } icon: {
-                            Image(systemName: "waveform.path.ecg.rectangle").foregroundStyle(.secondary)
+                        Toggle(isOn: Binding(get: { libraryStore.playerPerformanceOverlayEnabled },
+                                set: { libraryStore.setPlayerPerformanceOverlayEnabled($0) })
+                        ) {
+                            Label {
+                                Text("播放性能诊断").foregroundStyle(.primary)
+                            } icon: {
+                                Image(systemName: "waveform.path.ecg.rectangle").foregroundStyle(.secondary)
+                            }
                         }
-                    }
-                    Toggle(isOn: Binding(get: { libraryStore.playerControlEdgeScrimEnabled },
-                            set: { libraryStore.setPlayerControlEdgeScrimEnabled($0) })
-                    ) {
-                        Label {
-                            Text("播放控件边缘遮罩").foregroundStyle(.primary)
-                        } icon: {
-                            Image(systemName: "rectangle.topthird.inset.filled").foregroundStyle(.secondary)
+                        Toggle(isOn: Binding(get: { libraryStore.playerControlEdgeScrimEnabled },
+                                set: { libraryStore.setPlayerControlEdgeScrimEnabled($0) })
+                        ) {
+                            Label {
+                                Text("播放控件边缘遮罩").foregroundStyle(.primary)
+                            } icon: {
+                                Image(systemName: "rectangle.topthird.inset.filled").foregroundStyle(.secondary)
+                            }
                         }
                     }
                 }

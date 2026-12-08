@@ -1990,6 +1990,62 @@ struct VideoRotationFrameReportFloatingWindow: View {
             onOpenDanmakuComposer: onOpenDanmakuComposer,
             onNavigateBack: { [weak self] in self?.rotationDelegate?.navigateBackFromVideoDetail() })
     }
+    override var keyCommands: [UIKeyCommand]? {
+        let specs: [(input: String, title: String, action: Selector)] = [
+            (" ", "播放/暂停", #selector(handleKeyboardTogglePlayPause)),
+            (UIKeyCommand.inputLeftArrow, "快退 5 秒", #selector(handleKeyboardSeekBackward)),
+            (UIKeyCommand.inputRightArrow, "快进 5 秒", #selector(handleKeyboardSeekForward)),
+            ("f", "切换全屏", #selector(handleKeyboardToggleFullscreen)),
+            ("m", "静音/取消静音", #selector(handleKeyboardToggleMute)),
+            ("d", "显示/隐藏弹幕", #selector(handleKeyboardToggleDanmaku)),
+        ]
+        return specs.map { spec in
+            let command = UIKeyCommand(title: spec.title, action: spec.action, input: spec.input)
+            command.wantsPriorityOverSystemBehavior = false
+            return command
+        }
+    }
+    private func canExecuteHardwareKeyboardShortcut() -> Bool {
+        PlayerHardwareKeyboardPolicy.shouldHandleCommand(
+            isTextInputActive: Self.isTextInputFirstResponder(in: view.window),
+            hasBlockingModal: presentedViewController != nil || hasActiveSplitColumnOverlay)
+    }
+    private static func isTextInputFirstResponder(in view: UIView?) -> Bool {
+        guard let view else { return false }
+        if view.isFirstResponder {
+            return view is UITextField || view is UITextView || view is UISearchBar || view is UITextInput
+        }
+        for subview in view.subviews where isTextInputFirstResponder(in: subview) { return true }
+        return false
+    }
+    @objc private func handleKeyboardTogglePlayPause() {
+        guard canExecuteHardwareKeyboardShortcut(), let player = viewModel.stablePlayerViewModel else { return }
+        if player.isPlaying { player.pause() } else { player.play() }
+    }
+    @objc private func handleKeyboardSeekBackward() {
+        guard canExecuteHardwareKeyboardShortcut(), let player = viewModel.stablePlayerViewModel else { return }
+        player.seek(by: -PlayerHardwareKeyboardPolicy.defaultSeekStepSeconds)
+    }
+    @objc private func handleKeyboardSeekForward() {
+        guard canExecuteHardwareKeyboardShortcut(), let player = viewModel.stablePlayerViewModel else { return }
+        player.seek(by: PlayerHardwareKeyboardPolicy.defaultSeekStepSeconds)
+    }
+    @objc private func handleKeyboardToggleFullscreen() {
+        guard canExecuteHardwareKeyboardShortcut() else { return }
+        if rotationCoordinator.isAnyFullscreen {
+            rotationDelegate?.requestVideoDetailExitFullscreen()
+        } else {
+            rotationDelegate?.requestVideoDetailFullscreen()
+        }
+    }
+    @objc private func handleKeyboardToggleMute() {
+        guard canExecuteHardwareKeyboardShortcut(), let player = viewModel.stablePlayerViewModel else { return }
+        player.setMuted(!player.isMuted)
+    }
+    @objc private func handleKeyboardToggleDanmaku() {
+        guard canExecuteHardwareKeyboardShortcut() else { return }
+        onToggleDanmaku()
+    }
     private func publishLatestRotationDiagnostic() {
         #if DEBUG
             guard let record = playbackDiagnostics.completedRotationRecords.last,

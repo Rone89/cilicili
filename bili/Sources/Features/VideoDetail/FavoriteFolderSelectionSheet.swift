@@ -20,6 +20,8 @@ struct FavoriteFolderSelectionSheet: View {
     @Environment(\.videoDetailSplitSheetDismiss) private var splitSheetDismiss
     @State private var selectedFolderIDs = Set<Int>()
     @State private var didInitializeSelection = false
+    @State private var isSaving = false
+    @State private var saveErrorMessage: String?
     @State private var retryTask: Task<Void, Never>?
     @State private var retryTaskToken: UUID?
     @State private var saveTask: Task<Void, Never>?
@@ -32,17 +34,22 @@ struct FavoriteFolderSelectionSheet: View {
                     cancelPendingTasks()
                     closeSheet()
                 } trailing: {
-                    Button("保存", action: saveSelection)
-                        .fontWeight(.semibold)
-                        .tint(.primary)
-                        .disabled(store.favoriteFolderState.isLoading || store.isMutatingInteraction)
+                    if isSaving || store.isMutatingInteraction {
+                        ProgressView().controlSize(.small).accessibilityLabel("正在保存收藏夹")
+                    } else {
+                        Button("保存", action: saveSelection)
+                            .fontWeight(.semibold)
+                            .tint(.primary)
+                            .disabled(store.favoriteFolderState.isLoading)
+                    }
                 }
                 .task {
                     await loadFavoriteFolders(false)
                     guard !Task.isCancelled else { return }
                     initializeSelectionIfNeeded(force: false)
                 }.onChange(of: store.favoriteFolders) { _, _ in initializeSelectionIfNeeded(force: false) }
-        }.videoDetailBelowPlayerSheetDetents(fallback: [.medium, .large]).onDisappear(perform: cancelPendingTasks)
+        }.interactiveDismissDisabled(isSaving || store.isMutatingInteraction)
+            .videoDetailBelowPlayerSheetDetents(fallback: [.medium, .large]).onDisappear(perform: cancelPendingTasks)
     }
     @ViewBuilder private var folderFormContent: some View {
         if store.favoriteFolders.isEmpty && store.favoriteFolderState.isLoading {
@@ -60,6 +67,16 @@ struct FavoriteFolderSelectionSheet: View {
         } else if store.favoriteFolders.isEmpty {
             Section { ContentUnavailableView("暂无收藏夹", systemImage: "folder", description: Text("请先在 B 站创建收藏夹。")) }
         } else {
+            if let saveErrorMessage {
+                Section {
+                    HStack(spacing: 10) {
+                        Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.red).accessibilityHidden(true)
+                        Text(saveErrorMessage).font(.footnote).foregroundStyle(.red)
+                        Spacer(minLength: 4)
+                        Button("重试", action: saveSelection).font(.footnote.weight(.semibold))
+                    }
+                }
+            }
             Section {
                 ForEach(store.favoriteFolders) { folder in
                     Toggle(
@@ -105,18 +122,24 @@ struct FavoriteFolderSelectionSheet: View {
         }
     }
     private func saveSelection() {
+        guard !isSaving else { return }
         saveTask?.cancel()
         let token = UUID()
         let ids = selectedFolderIDs
+        saveErrorMessage = nil
+        isSaving = true
         saveTaskToken = token
         saveTask = Task { @MainActor in
             let didSave = await saveFavoriteFolders(ids)
             guard saveTaskToken == token else { return }
+            isSaving = false
             saveTask = nil
             saveTaskToken = nil
             if didSave {
                 Haptics.success()
                 closeSheet()
+            } else {
+                saveErrorMessage = "保存失败，请检查网络后重试"
             }
         }
     }
@@ -135,7 +158,7 @@ extension VideoDetailViewModel {
         guard !isPlaybackInvalidatedForNavigation else { return }
         guard let aid = detail.aid else {
             favoriteFolders = []
-            favoriteFolderState = .failed("没有找到视频 AV 号，无法读取收藏夹")
+            favoriteFolderState = .failed("当前视频信息尚未加载完成，请稍后重试")
             return
         }
         let bvid = detail.bvid
@@ -167,7 +190,7 @@ extension VideoDetailViewModel {
     }
     @discardableResult func setFavoriteFolders(selectedIDs: Set<Int>) async -> Bool {
         guard let aid = detail.aid else {
-            interactionMessage = "没有找到视频 AV 号，无法收藏"
+            interactionMessage = "当前视频信息尚未加载完成，请稍后重试"
             return false
         }
         let bvid = detail.bvid

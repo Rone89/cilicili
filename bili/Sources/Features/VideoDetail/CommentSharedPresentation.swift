@@ -526,18 +526,30 @@ struct CommentModerationTargetPayload: Identifiable {
     let context: CommentModerationContext
 }
 
+enum CommentActionModalRoute: Identifiable {
+    case freeCopy(CommentFreeCopyPayload)
+    case emotePreview(BiliEmotePreviewItem)
+    case shareCard(CommentShareCardPayload)
+    case report(CommentModerationTargetPayload)
+    var id: String {
+        switch self {
+        case .freeCopy(let payload): "freeCopy-\(payload.id.uuidString)"
+        case .emotePreview(let item): "emote-\(item.id)"
+        case .shareCard(let payload): "shareCard-\(payload.id.uuidString)"
+        case .report(let target): "report-\(target.id.uuidString)"
+        }
+    }
+}
+
 @MainActor final class CommentActionCoordinator: ObservableObject {
-    @Published var freeCopyPayload: CommentFreeCopyPayload?
+    @Published var activeModal: CommentActionModalRoute?
     @Published var deleteTarget: CommentModerationTargetPayload?
     @Published var blockTarget: CommentModerationTargetPayload?
-    @Published var reportTarget: CommentModerationTargetPayload?
-    @Published var emotePreviewItem: BiliEmotePreviewItem?
-    @Published var shareCardPayload: CommentShareCardPayload?
     @Published var toastMessage: String?
     private var toastTask: Task<Void, Never>?
-    func presentFreeCopy(text: String) { freeCopyPayload = CommentFreeCopyPayload(text: text) }
-    func presentEmotePreview(_ item: BiliEmotePreviewItem) { emotePreviewItem = item }
-    func presentShareCard(_ payload: CommentShareCardPayload) { shareCardPayload = payload }
+    func presentFreeCopy(text: String) { activeModal = .freeCopy(CommentFreeCopyPayload(text: text)) }
+    func presentEmotePreview(_ item: BiliEmotePreviewItem) { activeModal = .emotePreview(item) }
+    func presentShareCard(_ payload: CommentShareCardPayload) { activeModal = .shareCard(payload) }
     func requestDelete(_ comment: Comment, context: CommentModerationContext) {
         deleteTarget = CommentModerationTargetPayload(comment: comment, context: context)
     }
@@ -545,7 +557,7 @@ struct CommentModerationTargetPayload: Identifiable {
         blockTarget = CommentModerationTargetPayload(comment: comment, context: context)
     }
     func requestReport(_ comment: Comment, context: CommentModerationContext) {
-        reportTarget = CommentModerationTargetPayload(comment: comment, context: context)
+        activeModal = .report(CommentModerationTargetPayload(comment: comment, context: context))
     }
     func showToast(_ message: String) {
         toastTask?.cancel()
@@ -566,14 +578,17 @@ private struct CommentActionModalsModifier: ViewModifier {
     func body(content: Content) -> some View {
         content.environment(\.commentActionCoordinator, coordinator).environment(\.commentEmoteTapHandler) { item in
             coordinator.presentEmotePreview(item)
-        }.sheet(item: $coordinator.freeCopyPayload) { payload in
-            CommentFreeCopySheet(text: payload.text, libraryStore: libraryStore, onToast: notifyToast)
-        }.sheet(item: $coordinator.emotePreviewItem) { item in
-            CommentEmotePreviewSheet(item: item, onToast: notifyToast)
-        }.sheet(item: $coordinator.shareCardPayload) { payload in
-            CommentShareCardSheet(payload: payload, onToast: notifyToast)
-        }.sheet(item: $coordinator.reportTarget) { target in
-            CommentReportSheet(comment: target.comment, context: target.context)
+        }.sheet(item: $coordinator.activeModal) { route in
+            switch route {
+            case .freeCopy(let payload):
+                CommentFreeCopySheet(text: payload.text, libraryStore: libraryStore, onToast: notifyToast)
+            case .emotePreview(let item):
+                CommentEmotePreviewSheet(item: item, onToast: notifyToast)
+            case .shareCard(let payload):
+                CommentShareCardSheet(payload: payload, onToast: notifyToast)
+            case .report(let target):
+                CommentReportSheet(comment: target.comment, context: target.context)
+            }
         }.confirmationDialog(
             "确认删除这条评论？",
             isPresented: Binding(
@@ -1695,7 +1710,6 @@ struct CommentShareCardSheet: View {
     @State private var showsFooterQR = true
     @State private var avatarsByURL: [String: UIImage] = [:]
     @State private var isExporting = false
-    @State private var shareActivityItems: [Any]?
     private var cardWidth: CGFloat { 350 }
     private var shareURLString: String {
         guard let first = payload.comments.first else { return "" }
@@ -1760,9 +1774,7 @@ struct CommentShareCardSheet: View {
                             }
                         }.fontWeight(.semibold).tint(.primary).disabled(isExporting).accessibilityLabel("保存到相册")
                     }
-                }.toolbarVisibility(.hidden, for: .bottomBar).sheet(
-                isPresented: Binding(get: { shareActivityItems != nil }, set: { if !$0 { shareActivityItems = nil } })
-            ) { if let shareActivityItems { CommentActivityShareSheet(items: shareActivityItems) } }.task {
+                }.toolbarVisibility(.hidden, for: .bottomBar).task {
                 await preloadAvatars()
             }
         }.appNativeNonVideoSheetSizing(kind: .mediumOrLarge, wideSizing: .form)
@@ -1857,7 +1869,11 @@ struct CommentShareCardSheet: View {
             return
         }
         if isShare {
-            shareActivityItems = [image]
+            dismiss()
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(260))
+                CommentActivitySharePresenter.present(items: [image])
+            }
         } else {
             let saved = await ZoomyPhotoLibrarySaver.saveImage(image)
             if saved {
@@ -1871,12 +1887,22 @@ struct CommentShareCardSheet: View {
     }
 }
 
-private struct CommentActivityShareSheet: UIViewControllerRepresentable {
-    let items: [Any]
-    func makeUIViewController(context: Context) -> UIActivityViewController {
-        UIActivityViewController(activityItems: items, applicationActivities: nil)
+@MainActor private enum CommentActivitySharePresenter {
+    static func present(items: [Any]) {
+        guard let root = UIApplication.shared.playbackDetailForegroundKeyWindow?.rootViewController else { return }
+        var presenter = root
+        while let next = presenter.presentedViewController, !next.isBeingDismissed {
+            presenter = next
+        }
+        let controller = UIActivityViewController(activityItems: items, applicationActivities: nil)
+        if let popover = controller.popoverPresentationController {
+            popover.sourceView = presenter.view
+            popover.sourceRect = CGRect(
+                x: presenter.view.bounds.midX, y: presenter.view.bounds.midY, width: 1, height: 1)
+            popover.permittedArrowDirections = []
+        }
+        presenter.present(controller, animated: true)
     }
-    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
 }
 
 enum CommentRowMetrics {

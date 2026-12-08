@@ -1,5 +1,6 @@
 import Combine
 import Foundation
+import MediaAccessibility
 import SwiftUI
 import UIKit
 import os
@@ -290,7 +291,18 @@ struct VideoDetailPlayerSurfaceSubtitleLayer: View {
         let base = controlsVisible ? max(Layout.bottomPadding, controlsClearance) : Layout.bottomPadding
         return base + max(0, contentBottomInset)
     }
-    private var fontSize: CGFloat { Layout.portraitFontSize * (isFullscreen ? Layout.fullscreenFontScale : 1) }
+    static func resolvedCaptionScale(for relativeCharacterSize: CGFloat) -> CGFloat {
+        guard relativeCharacterSize.isFinite, relativeCharacterSize > 0 else { return 1.0 }
+        return min(max(relativeCharacterSize, 0.75), 1.75)
+    }
+    static func resolvedFontSize(isFullscreen: Bool, relativeCharacterSize: CGFloat) -> CGFloat {
+        let base = Layout.portraitFontSize * (isFullscreen ? Layout.fullscreenFontScale : 1)
+        return (base * resolvedCaptionScale(for: relativeCharacterSize)).rounded()
+    }
+    private var fontSize: CGFloat {
+        Self.resolvedFontSize(
+            isFullscreen: isFullscreen, relativeCharacterSize: MACaptionAppearanceGetRelativeCharacterSize(.user, nil))
+    }
     private var bottomPadding: CGFloat {
         Self.resolvedBottomPadding(
             controlsVisible: controlsVisibilityAreVisible, isFullscreen: isFullscreen,
@@ -634,6 +646,7 @@ private struct VideoDetailInlineQualityMenuButton: UIViewRepresentable {
 }
 
 struct VideoDetailQuickQualitySelectionSheet: View {
+    @Environment(\.appThemeTintColor) private var appTintColor
     @ObservedObject var store: VideoDetailQualityControlRenderStore
     let selectPlayVariant: (PlayVariant) -> Void
     let close: () -> Void
@@ -651,6 +664,9 @@ struct VideoDetailQuickQualitySelectionSheet: View {
                 }
                 ForEach(store.qualityMenuItems) { item in
                     let isSelected = item.systemImage == "largecircle.fill.circle"
+                    let statusLeadingIcon: String? =
+                        (item.systemImage == "lock.fill" || item.systemImage == "arrow.triangle.2.circlepath")
+                        ? item.systemImage : nil
                     Button {
                         guard let found = store.qualityMenuItems.first(where: { $0.id == item.id }), !found.isDisabled
                         else { return }
@@ -658,17 +674,21 @@ struct VideoDetailQuickQualitySelectionSheet: View {
                         closeSheet()
                     } label: {
                         HStack(spacing: 12) {
-                            Image(systemName: item.systemImage).font(.system(size: 16, weight: .semibold))
-                                .foregroundStyle(
-                                    item.isDisabled ? Color.secondary : isSelected ? Color.accentColor : Color.secondary
-                                ).frame(width: 22)
+                            if let statusLeadingIcon {
+                                Image(systemName: statusLeadingIcon).font(.system(size: 15, weight: .semibold))
+                                    .foregroundStyle(.secondary).frame(width: 20)
+                            }
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(item.title).foregroundStyle(.primary)
                                 if let subtitle = item.subtitle, !subtitle.isEmpty {
                                     Text(subtitle).font(.caption).foregroundStyle(.secondary)
                                 }
                             }
-                            Spacer(minLength: 0)
+                            Spacer(minLength: 8)
+                            if isSelected {
+                                Image(systemName: "checkmark").font(.system(size: 14, weight: .semibold))
+                                    .foregroundStyle(appTintColor)
+                            }
                         }.contentShape(Rectangle())
                     }.buttonStyle(.plain).disabled(item.isDisabled).opacity(item.isDisabled ? 0.45 : 1)
                         .accessibilityLabel(item.subtitle.map { "\(item.title), \($0)" } ?? item.title)

@@ -936,8 +936,9 @@ struct DanmakuSettingsUnifiedContent: View {
                 Text(title).font(.footnote.weight(active ? .semibold : .regular)).foregroundStyle(
                     active ? Color.accentColor : Color.primary)
                 Spacer()
-                Image(systemName: active ? "checkmark.circle.fill" : "circle").font(.system(size: 14)).foregroundStyle(
-                    active ? Color.accentColor : Color.secondary)
+                Image(systemName: "checkmark").font(.system(size: 13, weight: .semibold)).foregroundStyle(
+                    Color.accentColor
+                ).opacity(active ? 1 : 0).accessibilityHidden(true)
             }.padding(.horizontal, 10).padding(.vertical, 9).background(
                 active ? style.activeTileBackground : style.pillBackground, in: shape
             ).overlay { shape.strokeBorder(active ? style.activeTileBorder : .clear, lineWidth: 0.7) }.contentShape(

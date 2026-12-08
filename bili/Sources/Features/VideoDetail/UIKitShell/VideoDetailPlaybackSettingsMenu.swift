@@ -548,11 +548,24 @@ enum SurfaceOnlyPlaybackFormatText {
     }
 }
 
+nonisolated enum PlaybackDeveloperMenuPolicy {
+    static let showsPlayerDebugEntriesKey = "cc.bili.playback.showsPlayerDebugEntries.v1"
+    static func showsDebugControls(showsPlayerDebugEntries: Bool, showsRecoveryTestEntry: Bool) -> Bool {
+        showsPlayerDebugEntries || showsRecoveryTestEntry
+    }
+}
+
 struct SurfaceOnlyPlaybackDiagnosticsAndInfoPage: View {
+    @AppStorage(PlaybackDeveloperMenuPolicy.showsPlayerDebugEntriesKey) private var showsPlayerDebugEntries = false
+    @AppStorage(PlaybackRecoveryTestSettings.showsPlayerMenuEntryKey) private var showsRecoveryTestEntry = false
     @ObservedObject var detailViewModel: VideoDetailViewModel
     @ObservedObject var viewModel: PlayerStateViewModel
     @ObservedObject var libraryStore: LibraryStore
     let usesLandscapePanel: Bool
+    private var showsDebugControls: Bool {
+        PlaybackDeveloperMenuPolicy.showsDebugControls(
+            showsPlayerDebugEntries: showsPlayerDebugEntries, showsRecoveryTestEntry: showsRecoveryTestEntry)
+    }
     var body: some View {
         if usesLandscapePanel {
             ScrollView {
@@ -565,18 +578,20 @@ struct SurfaceOnlyPlaybackDiagnosticsAndInfoPage: View {
                         Divider().padding(.leading, 44)
                         SurfaceOnlyLandscapeInfoRow(title: "动态范围", systemImage: "sparkles.tv", value: dynamicRangeTitle)
                     }.surfaceOnlyLandscapeGlassGroup()
-                    VStack(spacing: 0) {
-                        SurfaceOnlyLandscapeToggleRow(
-                            title: "硬解优先", systemImage: "cpu", accessory: nil, isOn: forceHardwareDecodeBinding)
-                        Divider().padding(.leading, 44)
-                        SurfaceOnlyLandscapeToggleRow(
-                            title: "播放性能诊断", systemImage: "waveform.path.ecg.rectangle", accessory: nil,
-                            isOn: performanceOverlayBinding)
-                        Divider().padding(.leading, 44)
-                        SurfaceOnlyLandscapeToggleRow(
-                            title: "播放控件边缘遮罩", systemImage: "rectangle.topthird.inset.filled", accessory: nil,
-                            isOn: edgeScrimBinding)
-                    }.surfaceOnlyLandscapeGlassGroup()
+                    if showsDebugControls {
+                        VStack(spacing: 0) {
+                            SurfaceOnlyLandscapeToggleRow(
+                                title: "硬解优先", systemImage: "cpu", accessory: nil, isOn: forceHardwareDecodeBinding)
+                            Divider().padding(.leading, 44)
+                            SurfaceOnlyLandscapeToggleRow(
+                                title: "播放性能诊断", systemImage: "waveform.path.ecg.rectangle", accessory: nil,
+                                isOn: performanceOverlayBinding)
+                            Divider().padding(.leading, 44)
+                            SurfaceOnlyLandscapeToggleRow(
+                                title: "播放控件边缘遮罩", systemImage: "rectangle.topthird.inset.filled", accessory: nil,
+                                isOn: edgeScrimBinding)
+                        }.surfaceOnlyLandscapeGlassGroup()
+                    }
                 }.padding(12)
             }
         } else {
@@ -586,15 +601,17 @@ struct SurfaceOnlyPlaybackDiagnosticsAndInfoPage: View {
                     LabeledContent("解码路径", value: decodeTitle)
                     LabeledContent("动态范围", value: dynamicRangeTitle)
                 }
-                Section("解码与调试选项") {
-                    Toggle(isOn: forceHardwareDecodeBinding) {
-                        PlaybackSettingsRowLabel(title: "硬解优先", systemImage: "cpu")
-                    }
-                    Toggle(isOn: performanceOverlayBinding) {
-                        PlaybackSettingsRowLabel(title: "播放性能诊断", systemImage: "waveform.path.ecg.rectangle")
-                    }
-                    Toggle(isOn: edgeScrimBinding) {
-                        PlaybackSettingsRowLabel(title: "播放控件边缘遮罩", systemImage: "rectangle.topthird.inset.filled")
+                if showsDebugControls {
+                    Section("解码与调试选项") {
+                        Toggle(isOn: forceHardwareDecodeBinding) {
+                            PlaybackSettingsRowLabel(title: "硬解优先", systemImage: "cpu")
+                        }
+                        Toggle(isOn: performanceOverlayBinding) {
+                            PlaybackSettingsRowLabel(title: "播放性能诊断", systemImage: "waveform.path.ecg.rectangle")
+                        }
+                        Toggle(isOn: edgeScrimBinding) {
+                            PlaybackSettingsRowLabel(title: "播放控件边缘遮罩", systemImage: "rectangle.topthird.inset.filled")
+                        }
                     }
                 }
             }.formStyle(.grouped).navigationTitle("解码与播放信息").navigationBarTitleDisplayMode(.inline)
@@ -659,28 +676,33 @@ struct SurfaceOnlyLandscapeToggleRow: View {
 }
 
 struct SurfaceOnlyLandscapeMenuRow: View {
+    @Environment(\.appThemeTintColor) private var appTintColor
     let title: String
     let subtitle: String?
-    let systemImage: String
+    let systemImage: String?
     let accessory: String?
     let showsChevron: Bool
+    let isSelected: Bool
     let action: () -> Void
     init(
-        title: String, subtitle: String? = nil, systemImage: String, accessory: String?, showsChevron: Bool,
-        action: @escaping () -> Void
+        title: String, subtitle: String? = nil, systemImage: String?, accessory: String?, showsChevron: Bool,
+        isSelected: Bool = false, action: @escaping () -> Void
     ) {
         self.title = title
         self.subtitle = subtitle
         self.systemImage = systemImage
         self.accessory = accessory
         self.showsChevron = showsChevron
+        self.isSelected = isSelected
         self.action = action
     }
     var body: some View {
         Button(action: action) {
             HStack(spacing: 12) {
-                Image(systemName: systemImage).font(.system(size: 16, weight: .semibold)).foregroundStyle(.secondary)
-                    .frame(width: 22)
+                if let systemImage {
+                    Image(systemName: systemImage).font(.system(size: 16, weight: .semibold)).foregroundStyle(.secondary)
+                        .frame(width: 22)
+                }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title).font(.subheadline).foregroundStyle(.primary).lineLimit(1)
                     if let subtitle, !subtitle.isEmpty {
@@ -689,11 +711,15 @@ struct SurfaceOnlyLandscapeMenuRow: View {
                 }
                 Spacer(minLength: 8)
                 if let accessory { Text(accessory).font(.subheadline).foregroundStyle(.secondary).lineLimit(1) }
+                if isSelected {
+                    Image(systemName: "checkmark").font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(appTintColor).accessibilityHidden(true)
+                }
                 if showsChevron {
                     Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
                 }
             }.frame(minHeight: 44).padding(.horizontal, 12).contentShape(Rectangle())
-        }.buttonStyle(.plain)
+        }.buttonStyle(.plain).accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 
@@ -718,12 +744,14 @@ private struct PlaybackSettingsChoiceItem: Identifiable {
     let id: String
     let title: String
     var subtitle: String? = nil
-    let systemImage: String
+    let systemImage: String?
+    var isSelected = false
     var isDisabled = false
     let action: () -> Void
 }
 
 private struct PlaybackSettingsAdaptiveMenuPage: View {
+    @Environment(\.appThemeTintColor) private var appTintColor
     let navigationTitle: String
     var switchingMessage: String? = nil
     let items: [PlaybackSettingsChoiceItem]
@@ -740,7 +768,7 @@ private struct PlaybackSettingsAdaptiveMenuPage: View {
                         ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                             SurfaceOnlyLandscapeMenuRow(
                                 title: item.title, subtitle: item.subtitle, systemImage: item.systemImage,
-                                accessory: nil, showsChevron: false, action: item.action
+                                accessory: nil, showsChevron: false, isSelected: item.isSelected, action: item.action
                             ).disabled(item.isDisabled).opacity(item.isDisabled ? 0.45 : 1)
                             if index < items.count - 1 { Divider().padding(.leading, 44) }
                         }
@@ -757,9 +785,24 @@ private struct PlaybackSettingsAdaptiveMenuPage: View {
                 }
                 ForEach(items) { item in
                     Button(action: item.action) {
-                        PlaybackSettingsRowLabel(
-                            title: item.title, subtitle: item.subtitle, systemImage: item.systemImage)
+                        HStack(spacing: 12) {
+                            if let systemImage = item.systemImage {
+                                Image(systemName: systemImage).foregroundStyle(.secondary).frame(width: 22)
+                            }
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(item.title).foregroundStyle(.primary)
+                                if let subtitle = item.subtitle, !subtitle.isEmpty {
+                                    Text(subtitle).font(.caption).foregroundStyle(.secondary)
+                                }
+                            }
+                            Spacer(minLength: 8)
+                            if item.isSelected {
+                                Image(systemName: "checkmark").font(.system(size: 14, weight: .semibold))
+                                    .foregroundStyle(appTintColor).accessibilityHidden(true)
+                            }
+                        }.contentShape(Rectangle())
                     }.disabled(item.isDisabled).opacity(item.isDisabled ? 0.45 : 1)
+                        .accessibilityAddTraits(item.isSelected ? .isSelected : [])
                 }
             }.listStyle(.insetGrouped).navigationTitle(navigationTitle).navigationBarTitleDisplayMode(.inline)
                 .softTopScrollEdgeContainer()
@@ -776,9 +819,13 @@ private struct SurfaceOnlyQualityChoicesPage: View {
         PlaybackSettingsAdaptiveMenuPage(
             navigationTitle: "清晰度", switchingMessage: qualityStore.isSwitchingPlayQuality ? "正在切换清晰度" : nil,
             items: qualityStore.qualityMenuItems.map { item in
-                PlaybackSettingsChoiceItem(
-                    id: item.id, title: item.title, subtitle: item.subtitle, systemImage: item.systemImage,
-                    isDisabled: item.isDisabled
+                let isSelected = item.systemImage == "largecircle.fill.circle"
+                let leadingIcon: String? =
+                    (item.systemImage == "lock.fill" || item.systemImage == "arrow.triangle.2.circlepath")
+                    ? item.systemImage : nil
+                return PlaybackSettingsChoiceItem(
+                    id: item.id, title: item.title, subtitle: item.subtitle, systemImage: leadingIcon,
+                    isSelected: isSelected, isDisabled: item.isDisabled
                 ) {
                     selectPlayVariant(item.variant)
                     closeSheet()
@@ -795,7 +842,8 @@ private struct SurfaceOnlyAudioChoicesPage: View {
         let autoItem = PlaybackSettingsChoiceItem(
             id: "auto", title: "自动",
             subtitle: PlaybackSettingsSummaryFormatter.automaticAudioSubtitle(for: detailViewModel),
-            systemImage: detailViewModel.selectedVideoListenAudioPreferenceKey == nil ? "checkmark" : "wand.and.stars"
+            systemImage: "wand.and.stars",
+            isSelected: detailViewModel.selectedVideoListenAudioPreferenceKey == nil
         ) {
             detailViewModel.selectVideoListenAudioVariant(nil)
             closeSheet()
@@ -803,8 +851,8 @@ private struct SurfaceOnlyAudioChoicesPage: View {
         let variantItems = detailViewModel.videoListenAudioVariants.map { variant in
             PlaybackSettingsChoiceItem(
                 id: variant.id, title: variant.title, subtitle: variant.subtitle,
-                systemImage: detailViewModel.selectedVideoListenAudioPreferenceKey == variant.preferenceKey
-                    ? "checkmark" : variant.systemImage
+                systemImage: variant.systemImage,
+                isSelected: detailViewModel.selectedVideoListenAudioPreferenceKey == variant.preferenceKey
             ) {
                 detailViewModel.selectVideoListenAudioVariant(variant)
                 closeSheet()
@@ -825,9 +873,8 @@ private struct SurfaceOnlyVideoListenSleepTimerPage: View {
             navigationTitle: "定时关闭",
             items: VideoListenSleepTimerOption.allCases.map { option in
                 PlaybackSettingsChoiceItem(
-                    id: option.rawValue, title: option.title,
-                    systemImage: detailViewModel.videoListenSleepTimerOption == option
-                        ? "checkmark.circle.fill" : option.systemImage
+                    id: option.rawValue, title: option.title, systemImage: option.systemImage,
+                    isSelected: detailViewModel.videoListenSleepTimerOption == option
                 ) {
                     detailViewModel.setVideoListenSleepTimer(option)
                     closeSheet()
@@ -837,6 +884,7 @@ private struct SurfaceOnlyVideoListenSleepTimerPage: View {
 }
 
 struct SurfaceOnlyVideoListenQueuePage: View {
+    @Environment(\.appThemeTintColor) private var appTintColor
     @ObservedObject var detailViewModel: VideoDetailViewModel
     var usesLandscapePanel = false
     let closeSheet: () -> Void
@@ -853,8 +901,9 @@ struct SurfaceOnlyVideoListenQueuePage: View {
                                 index, entry in
                                 SurfaceOnlyLandscapeMenuRow(
                                     title: entry.title, subtitle: entry.subtitle,
-                                    systemImage: entry.isCurrent ? "checkmark.circle.fill" : "play.circle",
-                                    accessory: entry.isCurrent ? "正在播放" : nil, showsChevron: false
+                                    systemImage: entry.isCurrent ? "speaker.wave.2.fill" : "play.circle",
+                                    accessory: entry.isCurrent ? "正在播放" : nil, showsChevron: false,
+                                    isSelected: entry.isCurrent
                                 ) {
                                     detailViewModel.selectVideoListenQueueEntry(entry)
                                     closeSheet()
@@ -896,13 +945,18 @@ struct SurfaceOnlyVideoListenQueuePage: View {
                                             }
                                         }
                                         Spacer()
-                                        if entry.isCurrent { Text("正在播放").font(.caption).foregroundStyle(.secondary) }
+                                        if entry.isCurrent {
+                                            Text("正在播放").font(.caption).foregroundStyle(.secondary)
+                                            Image(systemName: "checkmark").font(.system(size: 14, weight: .semibold))
+                                                .foregroundStyle(appTintColor).accessibilityHidden(true)
+                                        }
                                     }
                                 } icon: {
-                                    Image(systemName: entry.isCurrent ? "checkmark.circle.fill" : "play.circle")
+                                    Image(systemName: entry.isCurrent ? "speaker.wave.2.fill" : "play.circle")
                                         .foregroundStyle(.secondary)
                                 }
-                            }.task { await detailViewModel.loadMoreVideoListenQueueIfNeeded(current: entry) }
+                            }.accessibilityAddTraits(entry.isCurrent ? .isSelected : [])
+                                .task { await detailViewModel.loadMoreVideoListenQueueIfNeeded(current: entry) }
                         }
                         if detailViewModel.isLoadingVideoListenQueue {
                             HStack(spacing: 8) {
@@ -1039,6 +1093,7 @@ private enum SurfaceOnlySettingsSubpage: Hashable, Identifiable {
 struct SurfaceOnlyMoreControlsSheet: View {
     @Environment(\.dismiss) private var dismiss
     @AppStorage(PlaybackRecoveryTestSettings.showsPlayerMenuEntryKey) private var showsRecoveryTestEntry = false
+    @AppStorage(PlaybackDeveloperMenuPolicy.showsPlayerDebugEntriesKey) private var showsPlayerDebugEntries = false
     @ObservedObject var detailViewModel: VideoDetailViewModel
     @ObservedObject var viewModel: PlayerStateViewModel
     @ObservedObject private var libraryStore: LibraryStore
@@ -1113,7 +1168,9 @@ struct SurfaceOnlyMoreControlsSheet: View {
                     }
                 }
                 Section {
-                    if !detailViewModel.isVideoListenModeEnabled {
+                    if PlaybackDeveloperMenuPolicy.showsDebugControls(
+                        showsPlayerDebugEntries: showsPlayerDebugEntries, showsRecoveryTestEntry: showsRecoveryTestEntry
+                    ) && !detailViewModel.isVideoListenModeEnabled {
                         NavigationLink(value: SurfaceOnlySettingsSubpage.danmakuStability) {
                             PlaybackSettingsRowLabel(
                                 title: "弹幕稳定性巡检", systemImage: "gauge.with.dots.needle.67percent")
@@ -1191,6 +1248,8 @@ private struct SurfaceOnlySettingsSubpageBottomBackContainer<Content: View>: Vie
 
 struct SurfaceOnlyLandscapeMoreControlsOverlay: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @AppStorage(PlaybackRecoveryTestSettings.showsPlayerMenuEntryKey) private var showsRecoveryTestEntry = false
+    @AppStorage(PlaybackDeveloperMenuPolicy.showsPlayerDebugEntriesKey) private var showsPlayerDebugEntries = false
     @ObservedObject var detailViewModel: VideoDetailViewModel
     @ObservedObject var viewModel: PlayerStateViewModel
     @ObservedObject var libraryStore: LibraryStore
@@ -1319,7 +1378,9 @@ struct SurfaceOnlyLandscapeMoreControlsOverlay: View {
                     }
                 }.surfaceOnlyLandscapeGlassGroup()
                 VStack(spacing: 0) {
-                    if !detailViewModel.isVideoListenModeEnabled {
+                    if PlaybackDeveloperMenuPolicy.showsDebugControls(
+                        showsPlayerDebugEntries: showsPlayerDebugEntries, showsRecoveryTestEntry: showsRecoveryTestEntry
+                    ) && !detailViewModel.isVideoListenModeEnabled {
                         SurfaceOnlyLandscapeMenuRow(
                             title: "弹幕稳定性巡检", systemImage: "gauge.with.dots.needle.67percent",
                             accessory: DanmakuStabilityInspector.shared.isRunning ? "巡检中" : nil,

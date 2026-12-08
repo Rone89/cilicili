@@ -3,6 +3,7 @@ import UIKit
 
 struct MineDeveloperDiagnosticsView: View {
     @AppStorage(PlaybackRecoveryTestSettings.showsPlayerMenuEntryKey) private var showsRecoveryTestEntry = false
+    @AppStorage(PlaybackDeveloperMenuPolicy.showsPlayerDebugEntriesKey) private var showsPlayerDebugEntries = false
     @ObservedObject var libraryStore: LibraryStore
     let api: BiliAPIClient
     var body: some View {
@@ -15,6 +16,10 @@ struct MineDeveloperDiagnosticsView: View {
                 }.accessibilityIdentifier("mine.diagnostics.performanceSelfTest")
                 MineSettingsToggle("显示自动恢复测试入口", info: "在视频的更多播放设置中显示自动恢复测试。", isOn: $showsRecoveryTestEntry)
                     .accessibilityIdentifier("mine.diagnostics.recoveryTestEntry")
+                MineSettingsToggle(
+                    "显示播放器调试与巡检入口", info: "在播放器的「播放设置」中显示弹幕稳定性巡检、播放性能诊断浮层与边缘遮罩开关。",
+                    isOn: $showsPlayerDebugEntries
+                ).accessibilityIdentifier("mine.diagnostics.playerDebugEntries")
                 MineSettingsToggle(
                     "记录图片加载诊断", info: "只记录缓存、滚动和 CDN 的汇总数字，不记录图片、链接、账号或 Cookie。",
                     get: { libraryStore.remoteImageDiagnosticsEnabled },

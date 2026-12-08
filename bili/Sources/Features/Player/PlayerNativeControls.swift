@@ -1,6 +1,37 @@
 import Foundation
 import SwiftUI
 
+nonisolated enum PlayerHardwareKeyboardCommand: String, CaseIterable, Equatable, Sendable {
+    case togglePlayPause
+    case seekBackward
+    case seekForward
+    case toggleFullscreen
+    case toggleMute
+    case toggleDanmaku
+    var seekDeltaSeconds: Double? {
+        switch self {
+        case .seekBackward: -5
+        case .seekForward: 5
+        default: nil
+        }
+    }
+}
+
+nonisolated enum PlayerHardwareKeyboardPolicy {
+    static let defaultSeekStepSeconds: Double = 5
+    static func shouldHandleCommand(isTextInputActive: Bool, hasBlockingModal: Bool) -> Bool {
+        !isTextInputActive && !hasBlockingModal
+    }
+    static func resolvedSeekTarget(currentTime: Double, duration: Double?, deltaSeconds: Double) -> Double {
+        let base = currentTime.isFinite ? currentTime : 0
+        let raw = base + deltaSeconds
+        if let duration, duration.isFinite, duration > 0 {
+            return min(max(raw, 0), duration)
+        }
+        return max(raw, 0)
+    }
+}
+
 struct PlayerNativeControlMetrics: Equatable {
     let controlHeight, progressControlHeight, sliderVisualScale, iconSize: CGFloat
     let timeFont: Font
@@ -10,7 +41,7 @@ struct PlayerNativeControlMetrics: Equatable {
     var maxChromeWidth: CGFloat? = nil
     static let portrait = PlayerNativeControlMetrics(
         controlHeight: 34, progressControlHeight: 26, sliderVisualScale: 0.90, iconSize: 15,
-        timeFont: .caption.monospacedDigit(), stackSpacing: 6, groupSpacing: 12, controlSpacing: 8, timeLabelWidth: 108,
+        timeFont: .caption.monospacedDigit(), stackSpacing: 6, groupSpacing: 12, controlSpacing: 10, timeLabelWidth: 108,
         qualityButtonMaxWidth: 112, qualityHorizontalPadding: 9)
     static let livePortrait = PlayerNativeControlMetrics(
         controlHeight: 36, progressControlHeight: 26, sliderVisualScale: 0.90, iconSize: 15,
@@ -60,12 +91,12 @@ struct PlayerNativeControlMetrics: Equatable {
         if width >= 414 {
             return PlayerNativeControlMetrics(
                 controlHeight: isLive ? 36 : 34, progressControlHeight: 26, sliderVisualScale: 0.90, iconSize: 15,
-                timeFont: .caption.monospacedDigit(), stackSpacing: 6, groupSpacing: 12, controlSpacing: 8,
+                timeFont: .caption.monospacedDigit(), stackSpacing: 6, groupSpacing: 12, controlSpacing: 10,
                 timeLabelWidth: 108, qualityButtonMaxWidth: 112, qualityHorizontalPadding: 9)
         }
         return PlayerNativeControlMetrics(
             controlHeight: isLive ? 34 : 32, progressControlHeight: 24, sliderVisualScale: 0.86, iconSize: 14,
-            timeFont: .caption2.monospacedDigit(), stackSpacing: 6, groupSpacing: 10, controlSpacing: 6,
+            timeFont: .caption2.monospacedDigit(), stackSpacing: 6, groupSpacing: 10, controlSpacing: 12,
             timeLabelWidth: 104, qualityButtonMaxWidth: 68, qualityHorizontalPadding: 8, horizontalEdgeInset: 16)
     }
     func sized(controlHeight: CGFloat, iconSize: CGFloat) -> PlayerNativeControlMetrics {
