@@ -330,6 +330,9 @@ extension VideoDetailViewModel {
     func toggleDanmaku() {
         isDanmakuEnabled.toggle()
         libraryStore.setDanmakuEnabled(isDanmakuEnabled)
+        syncDanmakuSettingsRenderStore()
+        syncPlaybackRenderStore()
+        syncDanmakuRenderStore()
         if isDanmakuEnabled, danmakuItems.isEmpty {
             scheduleDanmakuLoadIfNeeded()
         } else if !isDanmakuEnabled {
@@ -340,6 +343,8 @@ extension VideoDetailViewModel {
         let normalizedSettings = settings.normalized
         danmakuSettings = normalizedSettings
         libraryStore.setDanmakuSettings(normalizedSettings)
+        syncDanmakuSettingsRenderStore()
+        syncDanmakuRenderStore()
     }
     var effectiveDanmakuSettings: DanmakuSettings {
         var settings = danmakuSettings

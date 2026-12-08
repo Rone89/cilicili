@@ -1,3 +1,4 @@
+import Combine
 import XCTest
 
 @testable import bili
@@ -104,5 +105,57 @@ final class DanmakuSettingsTests: XCTestCase {
         XCTAssertFalse(DanmakuRenderPolicy.supports(redItem, settings: settings))
         XCTAssertFalse(DanmakuRenderPolicy.supports(darkItem, settings: settings))
         XCTAssertFalse(DanmakuRenderPolicy.supports(vipGradientItem, settings: settings))
+    }
+    @MainActor func testVideoDetailToggleDanmakuAndSettingsSyncRenderStoresImmediately() throws {
+        let defaultsName = "DanmakuSettingsSyncTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: defaultsName)!
+        defer { defaults.removePersistentDomain(forName: defaultsName) }
+        let libraryStore = LibraryStore(userDefaults: defaults)
+        let sessionStore = SessionStore(keychain: KeychainStore.inMemory(service: defaultsName))
+        let api = BiliAPIClient(
+            session: URLSession(configuration: .ephemeral), sessionStore: sessionStore, libraryStore: libraryStore,
+            homeRecommendDiagnosticsStore: .shared)
+        let sponsorBlockService = SponsorBlockService(session: URLSession(configuration: .ephemeral))
+        let video = try JSONDecoder.bili.decode(
+            VideoItem.self,
+            from: Data(#"{"bvid":"BVDanmakuSyncProbe","title":"Danmaku sync probe","cid":1}"#.utf8))
+        let viewModel = VideoDetailViewModel(
+            seedVideo: video, api: api, libraryStore: libraryStore, sessionStore: sessionStore,
+            sponsorBlockService: sponsorBlockService)
+        var settingsStoreChanges = 0
+        let cancellable = viewModel.danmakuSettingsRenderStore.objectWillChange.sink { _ in settingsStoreChanges += 1 }
+        defer { cancellable.cancel() }
+
+        XCTAssertTrue(viewModel.isDanmakuEnabled)
+        XCTAssertTrue(viewModel.danmakuSettingsRenderStore.isDanmakuEnabled)
+        XCTAssertTrue(viewModel.playbackRenderStore.isDanmakuEnabled)
+        XCTAssertTrue(viewModel.danmakuRenderStore.isDanmakuEnabled)
+
+        viewModel.toggleDanmaku()
+        XCTAssertFalse(viewModel.isDanmakuEnabled)
+        XCTAssertFalse(viewModel.libraryStore.danmakuEnabled)
+        XCTAssertFalse(viewModel.danmakuSettingsRenderStore.isDanmakuEnabled)
+        XCTAssertFalse(viewModel.playbackRenderStore.isDanmakuEnabled)
+        XCTAssertFalse(viewModel.danmakuRenderStore.isDanmakuEnabled)
+        XCTAssertEqual(
+            PlaybackSettingsSummaryFormatter.danmakuSummary(store: viewModel.danmakuSettingsRenderStore), "已关闭")
+        XCTAssertEqual(settingsStoreChanges, 1)
+
+        viewModel.toggleDanmaku()
+        XCTAssertTrue(viewModel.isDanmakuEnabled)
+        XCTAssertTrue(viewModel.libraryStore.danmakuEnabled)
+        XCTAssertTrue(viewModel.danmakuSettingsRenderStore.isDanmakuEnabled)
+        XCTAssertTrue(viewModel.playbackRenderStore.isDanmakuEnabled)
+        XCTAssertTrue(viewModel.danmakuRenderStore.isDanmakuEnabled)
+        XCTAssertEqual(settingsStoreChanges, 2)
+
+        var nextSettings = viewModel.danmakuSettings
+        nextSettings.danmakuKit.displayArea = .topQuarter
+        viewModel.updateDanmakuSettings(nextSettings)
+        XCTAssertEqual(viewModel.danmakuSettingsRenderStore.danmakuSettings.danmakuKit.displayArea, .topQuarter)
+        XCTAssertEqual(viewModel.danmakuRenderStore.effectiveSettings.danmakuKit.displayArea, .topQuarter)
+        XCTAssertEqual(
+            PlaybackSettingsSummaryFormatter.danmakuSummary(store: viewModel.danmakuSettingsRenderStore), "25% 区域")
+        XCTAssertEqual(settingsStoreChanges, 3)
     }
 }

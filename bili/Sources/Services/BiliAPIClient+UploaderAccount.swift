@@ -261,7 +261,8 @@ extension BiliAPIClient {
             userAgent: Self.webUserAgent, cookieHeader: await uploaderProfileRequestContext().anonymousCookieHeader,
             cachePolicy: .reloadIgnoringLocalCacheData)
     }
-    private func fetchUploaderViewerRelation(mid: Int) async throws -> UploaderViewerRelation {
+    func fetchUploaderViewerRelation(mid: Int) async throws -> UploaderViewerRelation {
+        guard mid > 0 else { throw BiliAPIError.api(code: -1, message: "UP 主 UID 无效") }
         let snapshot = await uploaderProfileRequestContext()
         if snapshot.isLoggedIn, !snapshot.cookieHeader.isEmpty {
             do {

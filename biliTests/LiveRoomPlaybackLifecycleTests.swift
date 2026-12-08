@@ -202,6 +202,101 @@ import XCTest
         XCTAssertEqual(changeCount, 2)
         XCTAssertTrue(holder.viewModel?.isShowingPortraitPlaybackSettings == false)
     }
+    func testAnchorFollowStatusUsesViewerRelationAndUpdatesOnToggleAndLogout() async throws {
+        let defaultsName = "LiveRoomAnchorFollowTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: defaultsName)!
+        defer { defaults.removePersistentDomain(forName: defaultsName) }
+        let lock = NSLock()
+        var stubbedRelationAttribute = 2
+        var capturedModifyActions: [String] = []
+        LiveRoomListenModeStubURLProtocol.requestHandler = { request in
+            let url = try XCTUnwrap(request.url)
+            let path = url.path
+            let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            if path == "/x/relation" {
+                let attribute = lock.withLock { stubbedRelationAttribute }
+                let body = #"{"code":0,"data":{"mid":88,"attribute":\#(attribute),"special":0}}"#
+                return (response, Data(body.utf8))
+            }
+            if path == "/x/relation/modify" {
+                let rawBody = Self.requestBodyString(from: request)
+                let form = Self.parseFormFields(rawBody)
+                if let act = form["act"] { lock.withLock { capturedModifyActions.append(act) } }
+                return (response, Data(#"{"code":0,"message":"0","data":{}}"#.utf8))
+            }
+            if path == "/live_user/v1/UserInfo/get_anchor_in_room" {
+                let body = #"{"code":0,"data":{"info":{"uid":88,"uname":"主播甲"},"relation_info":{"attention":98765}}}"#
+                return (response, Data(body.utf8))
+            }
+            return (response, Data(#"{"code":0,"data":{}}"#.utf8))
+        }
+        defer { LiveRoomListenModeStubURLProtocol.requestHandler = nil }
+
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [LiveRoomListenModeStubURLProtocol.self]
+        let session = URLSession(configuration: config)
+        let libraryStore = LibraryStore(userDefaults: defaults)
+        let sessionStore = SessionStore(keychain: KeychainStore.inMemory(service: defaultsName))
+        try sessionStore.saveLoginCookies(["SESSDATA": "live-session", "DedeUserID": "1001", "bili_jct": "live-csrf"])
+        let api = BiliAPIClient(
+            session: session, sessionStore: sessionStore, libraryStore: libraryStore,
+            homeRecommendDiagnosticsStore: .shared)
+        let room = LiveRoom(
+            roomID: 7788, title: "关注状态测试间", uname: "主播甲", uid: 88, face: nil, cover: nil, keyframe: nil,
+            online: 120, areaName: "生活", parentAreaName: "娱乐", liveStatus: 1)
+        let viewModel = LiveRoomViewModel(seedRoom: room, api: api, libraryStore: libraryStore)
+
+        XCTAssertFalse(viewModel.isFollowingAnchor)
+        await viewModel.refreshAnchorFollowStatus(force: true)
+        XCTAssertTrue(viewModel.isFollowingAnchor)
+
+        await viewModel.toggleFollowAnchor()
+        XCTAssertFalse(viewModel.isFollowingAnchor)
+        XCTAssertEqual(viewModel.interactionMessage, "已取消关注")
+        XCTAssertEqual(lock.withLock { capturedModifyActions }, ["2"])
+
+        await viewModel.toggleFollowAnchor()
+        XCTAssertTrue(viewModel.isFollowingAnchor)
+        XCTAssertEqual(viewModel.interactionMessage, "已关注主播")
+        XCTAssertEqual(lock.withLock { capturedModifyActions }, ["2", "1"])
+
+        // Even when anchorInfo.relationInfo.attention (follower count) is large, viewer relation attribute 0 means unfollowed.
+        lock.withLock { stubbedRelationAttribute = 0 }
+        _ = try await api.fetchLiveAnchorInfo(roomID: 7788)
+        await viewModel.refreshAnchorFollowStatus(force: true)
+        XCTAssertFalse(viewModel.isFollowingAnchor)
+
+        // Restore followed state, then verify logout resets isFollowingAnchor immediately.
+        lock.withLock { stubbedRelationAttribute = 2 }
+        await viewModel.refreshAnchorFollowStatus(force: true)
+        XCTAssertTrue(viewModel.isFollowingAnchor)
+        try sessionStore.logout()
+        await Task.yield()
+        XCTAssertFalse(viewModel.isFollowingAnchor)
+    }
+    private static func requestBodyString(from request: URLRequest) -> String {
+        if let body = request.httpBody, !body.isEmpty { return String(decoding: body, as: UTF8.self) }
+        guard let stream = request.httpBodyStream else { return "" }
+        stream.open()
+        defer { stream.close() }
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 1024)
+        while stream.hasBytesAvailable {
+            let count = stream.read(&buffer, maxLength: buffer.count)
+            if count <= 0 { break }
+            data.append(buffer, count: count)
+        }
+        return String(decoding: data, as: UTF8.self)
+    }
+    private static func parseFormFields(_ body: String) -> [String: String] {
+        var result: [String: String] = [:]
+        for pair in body.split(separator: "&") {
+            let parts = pair.split(separator: "=", maxSplits: 1)
+            guard parts.count == 2 else { continue }
+            result[String(parts[0])] = String(parts[1])
+        }
+        return result
+    }
     private func makeViewModel(defaults: UserDefaults, keychainService: String) -> LiveRoomViewModel {
         let libraryStore = LibraryStore(userDefaults: defaults)
         let sessionStore = SessionStore(keychain: KeychainStore.inMemory(service: keychainService))

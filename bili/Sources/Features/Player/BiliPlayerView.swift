@@ -345,7 +345,12 @@ private struct BiliPlayerMoreControlsSheet: View {
                             viewModel.setPlaybackRate(rate)
                             dismiss()
                         } label: {
-                            Label(rate.title, systemImage: rate == viewModel.playbackRate ? "checkmark" : "speedometer")
+                            Label {
+                                Text(rate.title).foregroundStyle(.primary)
+                            } icon: {
+                                Image(systemName: rate == viewModel.playbackRate ? "checkmark" : "speedometer")
+                                    .foregroundStyle(.secondary)
+                            }
                         }
                     }
                 } else if !configuration.replacesStandardMoreControls {
@@ -358,28 +363,56 @@ private struct BiliPlayerMoreControlsSheet: View {
                                 } else { configuration.onToggleDanmaku?() }
                             }
                         } label: {
-                            Label("弹幕设置", systemImage: "text.bubble")
+                            Label {
+                                Text("弹幕设置").foregroundStyle(.primary)
+                            } icon: {
+                                Image(systemName: "text.bubble").foregroundStyle(.secondary)
+                            }
                         }
                     }
                     Button {
                         showsRateChoices = true
                     } label: {
                         HStack {
-                            Label("倍速", systemImage: "speedometer")
+                            Label {
+                                Text("倍速").foregroundStyle(.primary)
+                            } icon: {
+                                Image(systemName: "speedometer").foregroundStyle(.secondary)
+                            }
                             Spacer()
                             Text(viewModel.playbackRate.title).foregroundStyle(.secondary)
                             Image(systemName: "chevron.right").font(.caption.weight(.semibold))
                                 .foregroundStyle(.tertiary)
                         }
                     }
-                    Label("视频格式：\(videoFormatTitle)", systemImage: "film").foregroundStyle(.secondary)
-                    Label("解码：\(decodeTitle)", systemImage: "cpu").foregroundStyle(.secondary)
+                    Label {
+                        Text("视频格式：\(videoFormatTitle)").foregroundStyle(.secondary)
+                    } icon: {
+                        Image(systemName: "film").foregroundStyle(.secondary)
+                    }
+                    Label {
+                        Text("解码：\(decodeTitle)").foregroundStyle(.secondary)
+                    } icon: {
+                        Image(systemName: "cpu").foregroundStyle(.secondary)
+                    }
                     Toggle(isOn: Binding(get: { libraryStore.playerPerformanceOverlayEnabled },
                             set: { libraryStore.setPlayerPerformanceOverlayEnabled($0) })
-                    ) { Label("播放性能诊断", systemImage: "waveform.path.ecg.rectangle") }
+                    ) {
+                        Label {
+                            Text("播放性能诊断").foregroundStyle(.primary)
+                        } icon: {
+                            Image(systemName: "waveform.path.ecg.rectangle").foregroundStyle(.secondary)
+                        }
+                    }
                     Toggle(isOn: Binding(get: { libraryStore.playerControlEdgeScrimEnabled },
                             set: { libraryStore.setPlayerControlEdgeScrimEnabled($0) })
-                    ) { Label("播放控件边缘遮罩", systemImage: "rectangle.topthird.inset.filled") }
+                    ) {
+                        Label {
+                            Text("播放控件边缘遮罩").foregroundStyle(.primary)
+                        } icon: {
+                            Image(systemName: "rectangle.topthird.inset.filled").foregroundStyle(.secondary)
+                        }
+                    }
                 }
             }.foregroundStyle(.primary)
                 .listStyle(.insetGrouped)

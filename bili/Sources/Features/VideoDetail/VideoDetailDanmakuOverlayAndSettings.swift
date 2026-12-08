@@ -665,7 +665,11 @@ private struct DanmakuSettingsSlider: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Label(title, systemImage: systemImage)
+                Label {
+                    Text(title).foregroundStyle(.primary)
+                } icon: {
+                    Image(systemName: systemImage).foregroundStyle(.secondary)
+                }
                 Spacer()
                 Text(valueText).font(.caption.monospacedDigit().weight(.semibold)).foregroundStyle(.secondary)
             }
@@ -800,7 +804,11 @@ struct DanmakuSettingsUnifiedContent: View {
                     ).padding(14)
                     danmakuDivider(style: style)
                     VStack(alignment: .leading, spacing: 8) {
-                        Label("字体粗细", systemImage: "bold").font(.subheadline)
+                        Label {
+                            Text("字体粗细").foregroundStyle(.primary)
+                        } icon: {
+                            Image(systemName: "bold").foregroundStyle(.secondary)
+                        }.font(.subheadline)
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 6) {
                                 ForEach(DanmakuFontWeightOption.allCases) { weight in

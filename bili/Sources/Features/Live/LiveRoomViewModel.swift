@@ -38,6 +38,7 @@ struct LiveStreamQualityMenuItem: Identifiable, Hashable {
     @Published var isLiveListenModeEnabled = false
     @Published var isSwitchingLiveListenMode = false
     @Published var slowStartupRouteSwitchStatus = "未运行"
+    @Published private(set) var isFollowingAnchor = false
     @Published private(set) var isMutatingAnchorFollow = false
     @Published private(set) var interactionMessage: String?
     let seedRoom: LiveRoom
@@ -49,7 +50,9 @@ struct LiveStreamQualityMenuItem: Identifiable, Hashable {
     var availableQualities: [LiveStreamQuality] = []
     var currentCandidateIndex = 0
     var selectedQualityQN: Int? = LiveStreamQuality.defaultPreferredQN
-    private var loadingTask, metadataTask, metadataFallbackTask: Task<Void, Never>?
+    private var loadingTask, metadataTask, metadataFallbackTask, anchorFollowStatusTask: Task<Void, Never>?
+    private var anchorFollowLoadedUID: Int?
+    private var anchorFollowMutationRevision = 0
     var streamHTTPHeaders: [String: String] = [:]
     var qualitySwitchTask, liveEdgeRefreshTask, startupWatchdogTask, slowStartupRouteSwitchTask: Task<Void, Never>?
     var playbackStallWatchdogTask, liveListenModeSwitchTask: Task<Void, Never>?
@@ -88,11 +91,15 @@ struct LiveStreamQualityMenuItem: Identifiable, Hashable {
             self.danmakuSettings = settings.normalized
             self.liveDanmakuRenderStore.updateSettings(self.effectiveDanmakuSettings)
         }.store(in: &cancellables)
+        api.sessionStore.$accountConfigurationVersion.dropFirst().removeDuplicates().sink { [weak self] _ in
+            self?.handleAccountConfigurationChanged()
+        }.store(in: &cancellables)
     }
     deinit {
         loadingTask?.cancel()
         metadataTask?.cancel()
         metadataFallbackTask?.cancel()
+        anchorFollowStatusTask?.cancel()
         qualitySwitchTask?.cancel()
         liveEdgeRefreshTask?.cancel()
         startupWatchdogTask?.cancel()
@@ -133,7 +140,6 @@ struct LiveStreamQualityMenuItem: Identifiable, Hashable {
         return (uid ?? 0) > 0 ? uid : nil
     }
     var anchorOwner: VideoOwner { VideoOwner(mid: anchorUIDForFollow ?? 0, name: anchorName, face: anchorFace) }
-    var isFollowingAnchor: Bool { (anchorInfo?.relationInfo?.attention ?? 0) > 0 }
     var isLive: Bool {
         if let roomInfo { return roomInfo.isLive }
         if let liveStatus = roomSummary?.liveStatus { return liveStatus == 1 }
@@ -171,6 +177,9 @@ struct LiveStreamQualityMenuItem: Identifiable, Hashable {
     func resumePlaybackAfterCoveredNavigationIfNeeded() {
         if let playerViewModel, !playerViewModel.isTerminated {
             resumeLiveDanmakuIfNeeded()
+            if let uid = anchorUIDForFollow {
+                scheduleAnchorFollowStatusLoad(uid: uid, generation: currentLoadGeneration, force: true)
+            }
             return }
         playerViewModel = nil
         startLoading()
@@ -178,6 +187,7 @@ struct LiveStreamQualityMenuItem: Identifiable, Hashable {
     func reload() {
         stopCurrentLoadAndPlayback()
         resetStreamSelectionState()
+        anchorFollowLoadedUID = nil
         state = .idle
         startLoading()
     }
@@ -261,6 +271,8 @@ struct LiveStreamQualityMenuItem: Identifiable, Hashable {
         metadataTask = nil
         metadataFallbackTask?.cancel()
         metadataFallbackTask = nil
+        anchorFollowStatusTask?.cancel()
+        anchorFollowStatusTask = nil
         qualitySwitchTask?.cancel()
         qualitySwitchTask = nil
         liveEdgeRefreshTask?.cancel()
@@ -278,6 +290,7 @@ struct LiveStreamQualityMenuItem: Identifiable, Hashable {
         isShowingLivePlaybackDiagnostics = false
         isShowingLiveDanmakuSettings = false
         cancelStreamAndMetadataTasks()
+        anchorFollowLoadedUID = nil
         slowStartupRouteSwitchStatus = "未运行"
         playerViewModel?.onPlaybackFailure = nil
         playerViewModel?.stop()
@@ -312,6 +325,9 @@ struct LiveStreamQualityMenuItem: Identifiable, Hashable {
         } else {
             state = .failed("这条直播动态缺少直播间信息")
             return }
+        if let uid = anchorUIDForFollow {
+            scheduleAnchorFollowStatusLoad(uid: uid, generation: generation)
+        }
         let metricsID = "live-\(resolvedRoomID)"
         PlayerMetricsLog.record(.routeOpen, metricsID: metricsID, title: title, message: "source=live")
         PlayerMetricsLog.record(.playURLStart, metricsID: metricsID, title: title, message: "source=liveV2")
@@ -398,15 +414,80 @@ struct LiveStreamQualityMenuItem: Identifiable, Hashable {
         guard let uid = anchorUIDForFollow else {
             interactionMessage = "没有找到主播 UID，无法关注"
             return }
+        anchorFollowStatusTask?.cancel()
+        anchorFollowStatusTask = nil
+        anchorFollowMutationRevision &+= 1
+        let mutationRevision = anchorFollowMutationRevision
+        let generation = currentLoadGeneration
         isMutatingAnchorFollow = true
         interactionMessage = nil
         let targetState = !isFollowingAnchor
         do {
             try await api.setUploaderFollowing(mid: uid, following: targetState)
-            if roomID > 0 { anchorInfo = try? await api.fetchLiveAnchorInfo(roomID: roomID) }
+            guard isCurrentLoad(generation), anchorFollowMutationRevision == mutationRevision,
+                anchorUIDForFollow == uid
+            else {
+                isMutatingAnchorFollow = false
+                return
+            }
+            isFollowingAnchor = targetState
+            anchorFollowLoadedUID = uid
             interactionMessage = targetState ? "已关注主播" : "已取消关注"
+        } catch BiliAPIError.missingSESSDATA {
+            interactionMessage = "请先登录后再关注主播"
         } catch { interactionMessage = "关注操作失败：\(error.localizedDescription)" }
         isMutatingAnchorFollow = false
+    }
+    func refreshAnchorFollowStatus(force: Bool = false) async {
+        guard let uid = anchorUIDForFollow else {
+            isFollowingAnchor = false
+            anchorFollowLoadedUID = nil
+            return
+        }
+        await loadAnchorFollowStatus(uid: uid, generation: currentLoadGeneration, force: force)
+    }
+    private func scheduleAnchorFollowStatusLoad(uid: Int, generation: Int, force: Bool = false) {
+        guard uid > 0, isCurrentLoad(generation), !isMutatingAnchorFollow else { return }
+        if !force, anchorFollowLoadedUID == uid, anchorFollowStatusTask == nil { return }
+        anchorFollowStatusTask?.cancel()
+        anchorFollowStatusTask = Task { @MainActor [weak self] in
+            await self?.loadAnchorFollowStatus(uid: uid, generation: generation, force: force)
+            guard let self, self.isCurrentLoad(generation) else { return }
+            self.anchorFollowStatusTask = nil
+        }
+    }
+    private func loadAnchorFollowStatus(uid: Int, generation: Int, force: Bool) async {
+        guard uid > 0, isCurrentLoad(generation), !isMutatingAnchorFollow else { return }
+        if !force, anchorFollowLoadedUID == uid { return }
+        let mutationRevision = anchorFollowMutationRevision
+        let accountVersion = api.sessionStore.accountConfigurationVersion
+        do {
+            let relation = try await api.fetchUploaderViewerRelation(mid: uid)
+            guard !Task.isCancelled, isCurrentLoad(generation), !isMutatingAnchorFollow,
+                anchorFollowMutationRevision == mutationRevision,
+                api.sessionStore.accountConfigurationVersion == accountVersion, anchorUIDForFollow == uid
+            else { return }
+            if let following = relation.following {
+                isFollowingAnchor = following
+                anchorFollowLoadedUID = uid
+            }
+        } catch BiliAPIError.missingSESSDATA {
+            guard !Task.isCancelled, isCurrentLoad(generation), !isMutatingAnchorFollow,
+                anchorFollowMutationRevision == mutationRevision,
+                api.sessionStore.accountConfigurationVersion == accountVersion, anchorUIDForFollow == uid
+            else { return }
+            isFollowingAnchor = false
+            anchorFollowLoadedUID = uid
+        } catch {}
+    }
+    private func handleAccountConfigurationChanged() {
+        anchorFollowStatusTask?.cancel()
+        anchorFollowStatusTask = nil
+        anchorFollowMutationRevision &+= 1
+        anchorFollowLoadedUID = nil
+        isFollowingAnchor = false
+        guard api.sessionStore.isLoggedIn, let uid = anchorUIDForFollow else { return }
+        scheduleAnchorFollowStatusLoad(uid: uid, generation: currentLoadGeneration, force: true)
     }
     private func loadRoomMetadata(roomID: Int, generation: Int) async {
         let api = self.api
@@ -416,6 +497,10 @@ struct LiveStreamQualityMenuItem: Identifiable, Hashable {
         guard !Task.isCancelled, isCurrentLoad(generation) else { return }
         roomInfo = loadedRoomInfo
         anchorInfo = loadedAnchorInfo
+        if let uid = anchorUIDForFollow {
+            await loadAnchorFollowStatus(
+                uid: uid, generation: generation, force: anchorFollowLoadedUID != uid || needsAdoptedSessionRefresh)
+        }
     }
     func showLivePlaybackDiagnostics() { isShowingLivePlaybackDiagnostics = true }
     func refreshLiveToLatest() {

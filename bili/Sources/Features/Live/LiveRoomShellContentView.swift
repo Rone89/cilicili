@@ -359,6 +359,10 @@ private struct LiveRoomBelowPlayerAnchorStrip: View {
                         .padding(.horizontal, 12).frame(minHeight: 30).background(
                             viewModel.isFollowingAnchor ? Color(.tertiarySystemFill) : Color.accentColor, in: Capsule())
                 }.buttonStyle(.plain).disabled(viewModel.isMutatingAnchorFollow)
+                    .opacity(viewModel.isMutatingAnchorFollow ? 0.65 : 1)
+                    .sensoryFeedback(.selection, trigger: viewModel.isFollowingAnchor)
+                    .accessibilityLabel(viewModel.isFollowingAnchor ? "已关注主播" : "关注主播")
+                    .accessibilityIdentifier("ui.live.follow")
             }
             Button(action: onOpenRoomInfo) {
                 Label("简介", systemImage: "info.circle").font(.caption.weight(.medium)).foregroundStyle(.secondary)
@@ -440,7 +444,11 @@ struct LiveRoomPortraitPlaybackSettings: View {
                 Section {
                     NavigationLink(value: LiveRoomPortraitMoreDestination.danmaku) {
                         HStack {
-                            Label("弹幕设置", systemImage: "text.bubble").tint(.primary)
+                            Label {
+                                Text("弹幕设置").foregroundStyle(.primary)
+                            } icon: {
+                                Image(systemName: "text.bubble").foregroundStyle(.secondary)
+                            }
                             Spacer()
                             Text(danmakuSummary).font(.subheadline).foregroundStyle(.secondary)
                         }
@@ -451,7 +459,11 @@ struct LiveRoomPortraitPlaybackSettings: View {
                         showsDiagnostics = true
                     } label: {
                         HStack {
-                            Label("直播播放诊断", systemImage: "waveform.path.ecg.rectangle").foregroundStyle(.primary)
+                            Label {
+                                Text("直播播放诊断").foregroundStyle(.primary)
+                            } icon: {
+                                Image(systemName: "waveform.path.ecg.rectangle").foregroundStyle(.secondary)
+                            }
                             Spacer()
                             Image(systemName: "chevron.right").font(.caption2.weight(.semibold))
                                 .foregroundStyle(.tertiary)
@@ -487,7 +499,8 @@ private struct LiveRoomQuickActionsGrid: View {
         LazyVGrid(columns: columns, spacing: 8) {
             quickTile(title: viewModel.isDanmakuEnabled ? "弹幕已开" : "弹幕已关",
                 systemImage: viewModel.isDanmakuEnabled ? "text.bubble.fill" : "text.bubble",
-                isActive: viewModel.isDanmakuEnabled, action: viewModel.toggleDanmaku)
+                isActive: viewModel.isDanmakuEnabled, action: viewModel.toggleDanmaku
+            ).sensoryFeedback(.selection, trigger: viewModel.isDanmakuEnabled)
             quickTile(title: isCapturingScreenshot ? "保存中" : "截图", systemImage: "camera", isActive: false,
                 isDisabled: isCapturingScreenshot) {
                 guard !isCapturingScreenshot else { return }
@@ -535,7 +548,7 @@ private struct LiveRoomQuickActionsGrid: View {
                 .background(isActive ? style.activeTileBackground : style.tileBackground, in: shape).overlay {
                     shape.strokeBorder(isActive ? style.activeTileBorder : style.cardBorder, lineWidth: 0.7)
                 }.contentShape(shape)
-        }.buttonStyle(.plain).disabled(isDisabled).opacity(isDisabled ? 0.45 : 1)
+        }.buttonStyle(.borderless).disabled(isDisabled).opacity(isDisabled ? 0.45 : 1)
     }
 }
 
@@ -695,7 +708,13 @@ struct LiveRoomPlaybackSettingsPanel: View {
                 }
                 Toggle(isOn: Binding(
                         get: { viewModel.danmakuSettings.hidesInPortrait }, set: viewModel.setDanmakuHidesInPortrait)
-                ) { Label("竖屏隐藏画面弹幕", systemImage: "eye.slash").font(.subheadline) }
+                ) {
+                    Label {
+                        Text("竖屏隐藏画面弹幕").foregroundStyle(.primary)
+                    } icon: {
+                        Image(systemName: "eye.slash").foregroundStyle(.secondary)
+                    }.font(.subheadline)
+                }
                     .disabled(!viewModel.isDanmakuEnabled).padding(.horizontal, 14).padding(.vertical, 10)
                 Divider().overlay(style.dividerColor)
                 actionRow(title: "弹幕显示设置", systemImage: "slider.horizontal.3",
@@ -727,7 +746,11 @@ struct LiveRoomPlaybackSettingsPanel: View {
         action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 10) {
-                Label(title, systemImage: systemImage).font(.subheadline).foregroundStyle(.primary)
+                Label {
+                    Text(title).foregroundStyle(.primary)
+                } icon: {
+                    Image(systemName: systemImage).foregroundStyle(.secondary)
+                }.font(.subheadline)
                 Spacer(minLength: 8)
                 if let value, !value.isEmpty { Text(value).font(.caption).foregroundStyle(.secondary) }
                 Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(.tertiary)

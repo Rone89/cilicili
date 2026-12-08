@@ -8312,3 +8312,26 @@
   - `iPhone 18 Pro Max`（iOS `27.0`，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`）：上述 6 项核心回归用例 `test-without-building` 交叉验证 **6/6** 全部通过（`** TEST EXECUTE SUCCEEDED **`）。
 - **待真机实测确认**：
   - 可直接在当前 `iPhone Duo` 模拟器折叠外屏点开任意横屏视频（包括进出全屏后再点齿轮）复核：播放设置默认紧贴 16:9 视频底边下方且上拉不会覆盖视频，列表卡片左右对称无右侧 76pt 空白；物理真机 `RCe2027` 尚未安装 Build `613`。
+
+
+
+### 本轮更新（2026-12-08：修复视频播放设置弹幕开关响应迟钝、去除设置文字前主题色图标、修复直播播放页关注状态显示，Build 615）
+- **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（基于 `c7a0145c`）；按构建号规范在编译前递增全部 6 处 `CURRENT_PROJECT_VERSION` 至 `615`（`MARKETING_VERSION = 2.0.3` 保持同步）。
+- **根因定位与已实现改动**：
+  1. **修复视频播放设置弹幕开关不灵敏**（`bili/Sources/Features/VideoDetail/VideoDetailDanmakuActions.swift`、`bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailPlaybackSettingsMenu.swift`）：
+     - 根因：`SurfaceOnlyMoreControlsSheet`、`SurfaceOnlyLandscapeMoreControlsOverlay` 与 `SurfaceOnlyDanmakuSettingsPage` 均读取 `detailViewModel.danmakuSettingsRenderStore` 的状态，却未对该 Store 挂 `@ObservedObject`；而 `VideoDetailViewModel.isDanmakuEnabled` 的 `didSet` 通过 `scheduleRenderStoreSync` 延迟 16ms 才更新 `danmakuSettingsRenderStore`，导致点击弹幕开关后界面立即重绘时读到的是旧值，16ms 后 Store 刷新时又因未被观察而不触发重绘，表现为点击无响应或需要再点一次才翻转；同时弹幕快捷磁贴缺少触感反馈且使用 `.buttonStyle(.plain)` 在 `List` 内无按压高亮。
+     - 修复：在 `toggleDanmaku()` 中同步刷新 `syncDanmakuSettingsRenderStore()`、`syncPlaybackRenderStore()` 与 `syncDanmakuRenderStore()`，在 `updateDanmakuSettings(_:)` 中同步刷新 `syncDanmakuSettingsRenderStore()` 与 `syncDanmakuRenderStore()`；为上述 3 个设置视图补齐 `@ObservedObject private var danmakuSettingsStore`；将 `PlaybackSettingsTileButton` 与 `LiveRoomQuickActionsGrid` 切换为 `.buttonStyle(.borderless)` 并为弹幕磁贴补充 `.sensoryFeedback(.selection, trigger: ...)` 与 `ui.player.danmakuToggle` 标识。
+  2. **去除视频（及直播）播放设置文字前图标的主题色**（`bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailPlaybackSettingsMenu.swift`、`bili/Sources/Features/VideoDetail/VideoDetailDanmakuOverlayAndSettings.swift`、`bili/Sources/Features/Player/BiliPlayerView.swift`、`bili/Sources/Features/Live/LiveRoomShellContentView.swift`）：
+     - 根因：SwiftUI `List(.insetGrouped)` / `Form(.grouped)` 中使用简写 `Label(title, systemImage:)` 会自动用应用粉色 `accentColor` 着色前导图标（即便对 `Label` 设置 `.tint(.primary)` 也会被系统覆盖）。
+     - 修复：新增 `PlaybackSettingsRowLabel` 显式拆分 `Text(title).foregroundStyle(.primary)` 与 `Image(systemName:).foregroundStyle(.secondary)`，统一替换播放设置主页（清晰度、弹幕设置、弹幕稳定性巡检、自动恢复测试、解码与播放信息、听视频音质/播放列表/定时关闭）、子页选项列表（`PlaybackSettingsAdaptiveMenuPage`、`SurfaceOnlyVideoListenQueuePage`、`SurfaceOnlyPlaybackDiagnosticsAndInfoPage`）、弹幕设置项（`DanmakuSettingsSlider` / 字体粗细）、`BiliPlayerMoreControlsSheet` 及直播设置列表的文字前图标，彻底消除粉色主题色渲染。
+  3. **修复直播播放页关注按钮不显示关注状态**（`bili/Sources/Services/BiliAPIClient+UploaderAccount.swift`、`bili/Sources/Features/Live/LiveRoomViewModel.swift`、`bili/Sources/Features/Live/LiveRoomShellContentView.swift`）：
+     - 根因：`LiveRoomViewModel.isFollowingAnchor` 此前错误写成计算属性 `(anchorInfo?.relationInfo?.attention ?? 0) > 0`，读取的是 `/live_user/v1/UserInfo/get_anchor_in_room`（带 `.short` 缓存）中的主播粉丝数而非当前登录用户的关注关系，且 `toggleFollowAnchor()` 后既未更新本地关注状态又重拉了带缓存的旧接口。
+     - 修复：开放 `BiliAPIClient.fetchUploaderViewerRelation(mid:)`（复用支持 Web Cookie 与 App `access_key` 的 `/x/relation?fid=...` 无缓存查询）；将 `LiveRoomViewModel.isFollowingAnchor` 改为 `@Published private(set) var`，在进房加载、房间元数据返回、页面返回恢复及账号切换/登出时自动拉取或重置真实关注关系；`toggleFollowAnchor()` 成功后按修订号防竞态立即更新 `isFollowingAnchor`，并为未登录态提示 `"请先登录后再关注主播"`；在 `LiveRoomBelowPlayerAnchorStrip` 为关注按钮补充加载态透明度、触感反馈与无障碍标识 `ui.live.follow`。
+  4. **新增回归单元测试**（`biliTests/DanmakuSettingsTests.swift`、`biliTests/LiveRoomPlaybackLifecycleTests.swift`）：
+     - 新增 `testVideoDetailToggleDanmakuAndSettingsSyncRenderStoresImmediately`，验证 `toggleDanmaku()` 与 `updateDanmakuSettings(_:)` 零延迟同步更新全部弹幕 RenderStore 并即时发布变更。
+     - 新增 `testAnchorFollowStatusUsesViewerRelationAndUpdatesOnToggleAndLogout`，验证已登录 `attribute=2` 显示已关注、点击取关/关注调用 `/x/relation/modify` 并即时翻转状态、`attribute=0` 时即使 `relation_info.attention` 粉丝数很大仍保持未关注、以及 `sessionStore.logout()` 后立即归零。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `2.0.3 (615)`）：
+  - `iPhone 18 Pro Max`（iOS `27.0`，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，`-parallel-testing-enabled NO`）：`DanmakuSettingsTests`（7/7）、`LiveRoomPlaybackLifecycleTests`（8/8）、`VideoDetailInteractionReliabilityTests`（5/5）、`VideoDetailOwnerMenuTests`（5/5）共 **25/25** 全部通过（`** TEST EXECUTE SUCCEEDED **`）。
+  - 注：同轮顺带跑过 `VideoDetailSurfaceHostTests`（12 项中 8 通过、4 项既有 `UIWindow`/画质过渡用例失败），本次未改动 `VideoDetailShellSurfaceHost` 及其窗口过渡逻辑。
+- **待真机实测确认**：
+  - 待在真机（`make device-install`）或模拟器实测复核：视频播放设置页快速连续点按弹幕开关即时切换并带触感反馈、设置页及子页文字前图标全部为中性灰不再使用粉色主题色、以及已登录账号进入已关注/未关注主播直播间时关注按钮正确显示「已关注 / + 关注」且点击切换状态即时生效；物理真机 `RCe2027` 尚未安装 Build `615`。

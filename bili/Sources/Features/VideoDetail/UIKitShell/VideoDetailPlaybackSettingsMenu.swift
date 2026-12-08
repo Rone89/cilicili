@@ -158,7 +158,27 @@ private struct PlaybackSettingsTileButton: View {
                 .background(isActive ? style.activeTileBackground : style.tileBackground, in: shape).overlay {
                     shape.strokeBorder(isActive ? style.activeTileBorder : style.cardBorder, lineWidth: 0.7)
                 }.contentShape(shape)
-        }.buttonStyle(.plain).disabled(isDisabled).opacity(isDisabled && dimsWhenDisabled ? 0.45 : 1)
+        }.buttonStyle(.borderless).disabled(isDisabled).opacity(isDisabled && dimsWhenDisabled ? 0.45 : 1)
+    }
+}
+
+private struct PlaybackSettingsRowLabel: View {
+    let title: String
+    var subtitle: String? = nil
+    let systemImage: String
+    var body: some View {
+        Label {
+            if let subtitle, !subtitle.isEmpty {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).foregroundStyle(.primary)
+                    Text(subtitle).font(.caption).foregroundStyle(.secondary)
+                }
+            } else {
+                Text(title).foregroundStyle(.primary)
+            }
+        } icon: {
+            Image(systemName: systemImage).foregroundStyle(.secondary)
+        }
     }
 }
 
@@ -198,7 +218,9 @@ struct PlaybackSettingsQuickActionsGrid: View {
                 quickTile(
                     title: danmakuEnabled ? "弹幕已开" : "弹幕已关",
                     systemImage: danmakuEnabled ? "text.bubble.fill" : "text.bubble", isActive: danmakuEnabled,
-                    action: onToggleDanmaku)
+                    action: onToggleDanmaku
+                ).sensoryFeedback(.selection, trigger: danmakuEnabled)
+                    .accessibilityIdentifier("ui.player.danmakuToggle")
                 PlaybackSettingsWatchLaterTile(
                     detailViewModel: detailViewModel, libraryStore: libraryStore, style: style, onShowToast: onShowToast
                 )
@@ -564,11 +586,15 @@ struct SurfaceOnlyPlaybackDiagnosticsAndInfoPage: View {
                     LabeledContent("动态范围", value: dynamicRangeTitle)
                 }
                 Section("解码与调试选项") {
-                    Toggle(isOn: forceHardwareDecodeBinding) { Label("硬解优先", systemImage: "cpu") }
-                    Toggle(isOn: performanceOverlayBinding) {
-                        Label("播放性能诊断", systemImage: "waveform.path.ecg.rectangle")
+                    Toggle(isOn: forceHardwareDecodeBinding) {
+                        PlaybackSettingsRowLabel(title: "硬解优先", systemImage: "cpu")
                     }
-                    Toggle(isOn: edgeScrimBinding) { Label("播放控件边缘遮罩", systemImage: "rectangle.topthird.inset.filled") }
+                    Toggle(isOn: performanceOverlayBinding) {
+                        PlaybackSettingsRowLabel(title: "播放性能诊断", systemImage: "waveform.path.ecg.rectangle")
+                    }
+                    Toggle(isOn: edgeScrimBinding) {
+                        PlaybackSettingsRowLabel(title: "播放控件边缘遮罩", systemImage: "rectangle.topthird.inset.filled")
+                    }
                 }
             }.formStyle(.grouped).navigationTitle("解码与播放信息").navigationBarTitleDisplayMode(.inline)
         }
@@ -730,16 +756,8 @@ private struct PlaybackSettingsAdaptiveMenuPage: View {
                 }
                 ForEach(items) { item in
                     Button(action: item.action) {
-                        Label {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(item.title)
-                                if let subtitle = item.subtitle, !subtitle.isEmpty {
-                                    Text(subtitle).font(.caption).foregroundStyle(.secondary)
-                                }
-                            }
-                        } icon: {
-                            Image(systemName: item.systemImage)
-                        }
+                        PlaybackSettingsRowLabel(
+                            title: item.title, subtitle: item.subtitle, systemImage: item.systemImage)
                     }.disabled(item.isDisabled).opacity(item.isDisabled ? 0.45 : 1)
                 }
             }.listStyle(.insetGrouped).navigationTitle(navigationTitle).navigationBarTitleDisplayMode(.inline)
@@ -871,7 +889,7 @@ struct SurfaceOnlyVideoListenQueuePage: View {
                                 Label {
                                     HStack {
                                         VStack(alignment: .leading, spacing: 2) {
-                                            Text(entry.title)
+                                            Text(entry.title).foregroundStyle(.primary)
                                             if let subtitle = entry.subtitle {
                                                 Text(subtitle).font(.caption).foregroundStyle(.secondary)
                                             }
@@ -881,6 +899,7 @@ struct SurfaceOnlyVideoListenQueuePage: View {
                                     }
                                 } icon: {
                                     Image(systemName: entry.isCurrent ? "checkmark.circle.fill" : "play.circle")
+                                        .foregroundStyle(.secondary)
                                 }
                             }.task { await detailViewModel.loadMoreVideoListenQueueIfNeeded(current: entry) }
                         }
@@ -936,15 +955,21 @@ struct SurfaceOnlyVideoListenQueuePage: View {
 
 private struct SurfaceOnlyDanmakuSettingsPage: View {
     @ObservedObject var detailViewModel: VideoDetailViewModel
+    @ObservedObject private var danmakuSettingsStore: VideoDetailDanmakuSettingsRenderStore
     let toggleDanmaku: () -> Void
     let usesLandscapePanel: Bool
+    init(detailViewModel: VideoDetailViewModel, toggleDanmaku: @escaping () -> Void, usesLandscapePanel: Bool) {
+        self.detailViewModel = detailViewModel
+        self._danmakuSettingsStore = ObservedObject(wrappedValue: detailViewModel.danmakuSettingsRenderStore)
+        self.toggleDanmaku = toggleDanmaku
+        self.usesLandscapePanel = usesLandscapePanel
+    }
     var body: some View {
-        let store = detailViewModel.danmakuSettingsRenderStore
         let update: (DanmakuSettings) -> Void = { detailViewModel.updateDanmakuSettings($0) }
         let content = ScrollView {
             DanmakuSettingsUnifiedContent(
-                isDanmakuEnabled: store.isDanmakuEnabled, settings: store.danmakuSettings,
-                hidesDanmakuInPortrait: store.hidesInPortraitBinding(updateSettings: update),
+                isDanmakuEnabled: danmakuSettingsStore.isDanmakuEnabled, settings: danmakuSettingsStore.danmakuSettings,
+                hidesDanmakuInPortrait: danmakuSettingsStore.hidesInPortraitBinding(updateSettings: update),
                 style: usesLandscapePanel ? .landscapeGlass : .sheet, toggleDanmaku: toggleDanmaku,
                 updateSettings: update
             ).padding(.horizontal, usesLandscapePanel ? 12 : 16).padding(.vertical, 12)
@@ -1017,6 +1042,7 @@ struct SurfaceOnlyMoreControlsSheet: View {
     @ObservedObject var viewModel: PlayerStateViewModel
     @ObservedObject private var libraryStore: LibraryStore
     @ObservedObject var qualityStore: VideoDetailQualityControlRenderStore
+    @ObservedObject private var danmakuSettingsStore: VideoDetailDanmakuSettingsRenderStore
     let selectPlayVariant: (PlayVariant) -> Void
     let onToggleDanmaku: () -> Void
     let closeAction: (() -> Void)?
@@ -1031,6 +1057,7 @@ struct SurfaceOnlyMoreControlsSheet: View {
         self.viewModel = viewModel
         self._libraryStore = ObservedObject(wrappedValue: detailViewModel.libraryStore)
         self.qualityStore = qualityStore
+        self._danmakuSettingsStore = ObservedObject(wrappedValue: detailViewModel.danmakuSettingsRenderStore)
         self.selectPlayVariant = selectPlayVariant
         self.onToggleDanmaku = onToggleDanmaku
         self.closeAction = close
@@ -1042,7 +1069,7 @@ struct SurfaceOnlyMoreControlsSheet: View {
                 Section {
                     PlaybackSettingsQuickActionsGrid(
                         detailViewModel: detailViewModel, viewModel: viewModel, libraryStore: libraryStore,
-                        style: .sheet, danmakuEnabled: detailViewModel.danmakuSettingsRenderStore.isDanmakuEnabled,
+                        style: .sheet, danmakuEnabled: danmakuSettingsStore.isDanmakuEnabled,
                         onToggleDanmaku: onToggleDanmaku, onOpenSleepTimer: { destination = .sleepTimer },
                         onOpenQueue: { destination = .queue }, onOpenAudio: { destination = .audio },
                         onShowToast: { message in withAnimation(.easeInOut(duration: 0.2)) { toastMessage = message } }
@@ -1059,26 +1086,25 @@ struct SurfaceOnlyMoreControlsSheet: View {
                         if !detailViewModel.videoListenAudioVariants.isEmpty {
                             portraitRow(
                                 .audio, title: "音质", systemImage: "waveform",
-                                value: detailViewModel.videoListenAudioAccessoryTitle, tintsPrimary: false)
+                                value: detailViewModel.videoListenAudioAccessoryTitle)
                         }
                         portraitRow(
                             .queue, title: "播放列表", systemImage: "list.bullet",
-                            value: detailViewModel.videoListenQueueAccessoryTitle, tintsPrimary: false)
+                            value: detailViewModel.videoListenQueueAccessoryTitle)
                         portraitRow(
                             .sleepTimer, title: "定时关闭", systemImage: "timer",
-                            value: detailViewModel.videoListenSleepTimerAccessoryTitle, tintsPrimary: false)
+                            value: detailViewModel.videoListenSleepTimerAccessoryTitle)
                     } else {
                         if qualityStore.hasQualityMenu {
                             portraitRow(
                                 .quality, title: "清晰度", systemImage: qualityStore.qualityButtonSystemImage,
-                                value: qualityStore.qualityAccessoryButtonTitle, tintsPrimary: true
+                                value: qualityStore.qualityAccessoryButtonTitle
                             ).accessibilityIdentifier("ui.player.quality")
                         }
-                        let summary = PlaybackSettingsSummaryFormatter.danmakuSummary(
-                            store: detailViewModel.danmakuSettingsRenderStore)
+                        let summary = PlaybackSettingsSummaryFormatter.danmakuSummary(store: danmakuSettingsStore)
                         NavigationLink(value: SurfaceOnlySettingsSubpage.danmaku) {
                             HStack {
-                                Label("弹幕设置", systemImage: "text.bubble").tint(.primary)
+                                PlaybackSettingsRowLabel(title: "弹幕设置", systemImage: "text.bubble")
                                 Spacer()
                                 Text(summary).font(.subheadline).foregroundStyle(.secondary)
                             }
@@ -1088,17 +1114,18 @@ struct SurfaceOnlyMoreControlsSheet: View {
                 Section {
                     if !detailViewModel.isVideoListenModeEnabled {
                         NavigationLink(value: SurfaceOnlySettingsSubpage.danmakuStability) {
-                            Label("弹幕稳定性巡检", systemImage: "gauge.with.dots.needle.67percent")
+                            PlaybackSettingsRowLabel(
+                                title: "弹幕稳定性巡检", systemImage: "gauge.with.dots.needle.67percent")
                         }.accessibilityIdentifier("danmaku.stability.open")
                     }
                     if showsRecoveryTestEntry && !detailViewModel.isVideoListenModeEnabled {
                         NavigationLink(value: SurfaceOnlySettingsSubpage.recoveryTest) {
-                            Label("自动恢复测试", systemImage: "testtube.2")
+                            PlaybackSettingsRowLabel(title: "自动恢复测试", systemImage: "testtube.2")
                         }.accessibilityIdentifier("recovery.test.open")
                     }
                     NavigationLink(value: SurfaceOnlySettingsSubpage.diagnosticsAndInfo) {
                         HStack {
-                            Label("解码与播放信息", systemImage: "cpu").tint(.primary)
+                            PlaybackSettingsRowLabel(title: "解码与播放信息", systemImage: "cpu")
                             Spacer()
                             Text(
                                 PlaybackSettingsSummaryFormatter.diagnosticsCompactSummary(
@@ -1128,15 +1155,11 @@ struct SurfaceOnlyMoreControlsSheet: View {
         }
     }
     private func portraitRow(
-        _ destination: SurfaceOnlySettingsSubpage, title: String, systemImage: String, value: String, tintsPrimary: Bool
+        _ destination: SurfaceOnlySettingsSubpage, title: String, systemImage: String, value: String
     ) -> some View {
         NavigationLink(value: destination) {
             HStack {
-                if tintsPrimary {
-                    Label(title, systemImage: systemImage).tint(.primary)
-                } else {
-                    Label(title, systemImage: systemImage)
-                }
+                PlaybackSettingsRowLabel(title: title, systemImage: systemImage)
                 Spacer()
                 Text(value).foregroundStyle(.secondary)
             }
@@ -1171,11 +1194,26 @@ struct SurfaceOnlyLandscapeMoreControlsOverlay: View {
     @ObservedObject var viewModel: PlayerStateViewModel
     @ObservedObject var libraryStore: LibraryStore
     @ObservedObject var qualityStore: VideoDetailQualityControlRenderStore
+    @ObservedObject private var danmakuSettingsStore: VideoDetailDanmakuSettingsRenderStore
     let selectPlayVariant: (PlayVariant) -> Void
     let onToggleDanmaku: () -> Void
     let close: () -> Void
     @State private var subpage: SurfaceOnlySettingsSubpage?
     @State private var toastMessage: String?
+    init(
+        detailViewModel: VideoDetailViewModel, viewModel: PlayerStateViewModel, libraryStore: LibraryStore,
+        qualityStore: VideoDetailQualityControlRenderStore, selectPlayVariant: @escaping (PlayVariant) -> Void,
+        onToggleDanmaku: @escaping () -> Void, close: @escaping () -> Void
+    ) {
+        self.detailViewModel = detailViewModel
+        self.viewModel = viewModel
+        self.libraryStore = libraryStore
+        self.qualityStore = qualityStore
+        self._danmakuSettingsStore = ObservedObject(wrappedValue: detailViewModel.danmakuSettingsRenderStore)
+        self.selectPlayVariant = selectPlayVariant
+        self.onToggleDanmaku = onToggleDanmaku
+        self.close = close
+    }
     var body: some View {
         GeometryReader { proxy in
             let panelWidth = min(max(proxy.size.width * 0.40, 332), 392)
@@ -1238,7 +1276,7 @@ struct SurfaceOnlyLandscapeMoreControlsOverlay: View {
             VStack(spacing: 12) {
                 PlaybackSettingsQuickActionsGrid(
                     detailViewModel: detailViewModel, viewModel: viewModel, libraryStore: libraryStore,
-                    style: .landscapeGlass, danmakuEnabled: detailViewModel.danmakuSettingsRenderStore.isDanmakuEnabled,
+                    style: .landscapeGlass, danmakuEnabled: danmakuSettingsStore.isDanmakuEnabled,
                     onToggleDanmaku: onToggleDanmaku, onOpenSleepTimer: { subpage = .sleepTimer },
                     onOpenQueue: { subpage = .queue }, onOpenAudio: { subpage = .audio },
                     onShowToast: { message in withAnimation(.easeInOut(duration: 0.2)) { toastMessage = message } })
@@ -1274,8 +1312,8 @@ struct SurfaceOnlyLandscapeMoreControlsOverlay: View {
                         }
                         SurfaceOnlyLandscapeMenuRow(
                             title: "弹幕设置", systemImage: "text.bubble",
-                            accessory: PlaybackSettingsSummaryFormatter.danmakuSummary(
-                                store: detailViewModel.danmakuSettingsRenderStore), showsChevron: true
+                            accessory: PlaybackSettingsSummaryFormatter.danmakuSummary(store: danmakuSettingsStore),
+                            showsChevron: true
                         ) { subpage = .danmaku }
                     }
                 }.surfaceOnlyLandscapeGlassGroup()
