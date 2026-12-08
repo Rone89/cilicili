@@ -489,6 +489,60 @@ nonisolated enum AppSheetSizingPolicy {
         )
     }
 
+    /// 计算双栏模式下锚定在左侧视频下方简介区（`.leading`）的通用弹窗规格：
+    /// - 有 `selectionItemCount`（分P/合集）时沿用 `splitPlayerSelectionSpec`；
+    /// - 无 `selectionItemCount`（播放设置、弹幕设置、画质/字幕、诊断、收藏夹、投币等）时，
+    ///   宽度贴合左栏简介宽度，默认停靠在视频正下方不遮挡播放画面，且支持上拉展开至 82% 高度。
+    static func splitPlayerSheetSpec(
+        context: AppVideoSheetContext,
+        kind: AppSheetPresentationKind,
+        selectionItemCount: Int? = nil,
+        isAccessibilityDynamicType: Bool = false
+    ) -> AppSplitPlayerSelectionSheetSpec {
+        if let selectionItemCount {
+            return splitPlayerSelectionSpec(
+                context: context,
+                itemCount: selectionItemCount,
+                isAccessibilityDynamicType: isAccessibilityDynamicType
+            )
+        }
+        let playerColumnWidth = context.resolvedSplitPlayerColumnWidth
+        let targetWidth = max((playerColumnWidth - 16).rounded(.down), 340)
+        let containerHeight = context.containerHeight.isFinite && context.containerHeight > 0
+            ? context.containerHeight : 669
+        let belowPlayerCap: CGFloat = {
+            if context.playerBottomY.isFinite,
+               context.playerBottomY > 0,
+               containerHeight > context.playerBottomY
+            {
+                let rawBelow = (containerHeight - context.playerBottomY - splitSelectionBelowPlayerClearance)
+                    .rounded(.down)
+                if rawBelow >= splitSelectionMinSheetHeight {
+                    return rawBelow
+                }
+            }
+            return max((containerHeight * 0.46).rounded(.down), 220)
+        }()
+        let restingHeight: CGFloat = {
+            switch kind {
+            case .shortContent:
+                return max(min(belowPlayerCap, 260), splitSelectionMinSheetHeight).rounded(.down)
+            case .mediumOrLarge, .detailContent:
+                return max(belowPlayerCap, splitSelectionMinSheetHeight).rounded(.down)
+            }
+        }()
+        let maxExpandedCap = max(
+            (containerHeight * splitSelectionExpandedMaxFraction).rounded(.down),
+            restingHeight + splitSelectionSecondDetentMinDelta
+        )
+        return AppSplitPlayerSelectionSheetSpec(
+            usesTwoColumnGrid: false,
+            targetWidth: targetWidth,
+            restingHeight: restingHeight,
+            expandedHeight: maxExpandedCap
+        )
+    }
+
     /// 计算双栏模式下贴左栏（选集/分P）或贴右栏（评论回复/查看对话）弹窗在 `sheet.containerView` 中的目标水平中心点 `midX`。
     /// iPadOS 26/27 的 `UISheetPresentationController` 在 `.pad` 形态下会对 `.trailing` / `.leading` 悬浮卡片默认施加约 `25pt` 屏幕外侧留白，
     /// 若直接使用系统默认 `x` 会导致右栏评论弹窗整体左偏约 `19pt`（左边缘侵入视频区 `13pt`、右侧漏出底层评论文字 `25pt`）。
@@ -655,6 +709,11 @@ private struct AppNativeSheetRootChromeModifier<TrailingContent: View>: ViewModi
             }
             .toolbarVisibility(.hidden, for: .bottomBar)
             .applyManagedStackedBelowVideoDetents()
+            .background {
+                AppDuoSheetNeutralizerTrigger()
+                    .frame(width: 0, height: 0)
+                    .allowsHitTesting(false)
+            }
         if usesSplitCommentsTopBarChrome {
             base.ignoresSafeArea(.container, edges: .trailing)
         } else {
@@ -686,6 +745,11 @@ private struct AppNativeSheetRootCloseOnlyChromeModifier: ViewModifier {
             }
             .toolbarVisibility(.hidden, for: .bottomBar)
             .applyManagedStackedBelowVideoDetents()
+            .background {
+                AppDuoSheetNeutralizerTrigger()
+                    .frame(width: 0, height: 0)
+                    .allowsHitTesting(false)
+            }
         if usesSplitCommentsTopBarChrome {
             base.ignoresSafeArea(.container, edges: .trailing)
         } else {
@@ -721,6 +785,11 @@ private struct AppNativeSheetSubpageChromeModifier<TrailingContent: View>: ViewM
             }
             .toolbarVisibility(.hidden, for: .bottomBar)
             .applyManagedStackedBelowVideoDetents()
+            .background {
+                AppDuoSheetNeutralizerTrigger()
+                    .frame(width: 0, height: 0)
+                    .allowsHitTesting(false)
+            }
     }
 }
 
@@ -746,6 +815,11 @@ private struct AppNativeSheetSubpageBackOnlyChromeModifier: ViewModifier {
             }
             .toolbarVisibility(.hidden, for: .bottomBar)
             .applyManagedStackedBelowVideoDetents()
+            .background {
+                AppDuoSheetNeutralizerTrigger()
+                    .frame(width: 0, height: 0)
+                    .allowsHitTesting(false)
+            }
     }
 }
 
@@ -1075,6 +1149,9 @@ private struct AppFullWidthSheetConfigurator: UIViewControllerRepresentable {
             super.didMove(toParent: parent)
             if parent != nil {
                 applyFullWidthIfNeeded()
+                DispatchQueue.main.async { [weak self] in
+                    self?.applyFullWidthIfNeeded()
+                }
             }
         }
 
@@ -1090,6 +1167,14 @@ private struct AppFullWidthSheetConfigurator: UIViewControllerRepresentable {
 
         override func viewDidAppear(_ animated: Bool) {
             super.viewDidAppear(animated)
+            applyFullWidthIfNeeded()
+            DispatchQueue.main.async { [weak self] in
+                self?.applyFullWidthIfNeeded()
+            }
+        }
+
+        override func viewSafeAreaInsetsDidChange() {
+            super.viewSafeAreaInsetsDidChange()
             applyFullWidthIfNeeded()
         }
 
@@ -1200,55 +1285,260 @@ private struct AppFullWidthSheetConfigurator: UIViewControllerRepresentable {
                 )
             }
             if isDuoContainer {
-                var visited = Set<ObjectIdentifier>()
-                neutralizeTrailingSafeArea(in: presentedVC, visited: &visited)
-                if let rootView = presentedVC.viewIfLoaded {
-                    neutralizeTrailingSafeAreaInViewTree(rootView, visited: &visited)
-                }
-            }
-        }
-
-        private func neutralizeTrailingSafeArea(
-            in controller: UIViewController,
-            visited: inout Set<ObjectIdentifier>
-        ) {
-            let id = ObjectIdentifier(controller)
-            guard visited.insert(id).inserted, controller.isViewLoaded else { return }
-            let baseRight = controller.view.safeAreaInsets.right - controller.additionalSafeAreaInsets.right
-            let targetAdditionalRight = baseRight > 0.5 ? -baseRight : 0
-            if abs(controller.additionalSafeAreaInsets.right - targetAdditionalRight) > 0.5 {
-                controller.additionalSafeAreaInsets.right = targetAdditionalRight
-            }
-            for child in controller.children {
-                neutralizeTrailingSafeArea(in: child, visited: &visited)
-            }
-        }
-
-        private func neutralizeTrailingSafeAreaInViewTree(
-            _ view: UIView,
-            visited: inout Set<ObjectIdentifier>
-        ) {
-            if let owningVC = view.next as? UIViewController, owningVC.viewIfLoaded === view {
-                neutralizeTrailingSafeArea(in: owningVC, visited: &visited)
-            }
-            for subview in view.subviews {
-                neutralizeTrailingSafeAreaInViewTree(subview, visited: &visited)
+                AppDuoSheetTrailingSafeAreaNeutralizer.neutralize(
+                    presentedVC: presentedVC,
+                    window: window,
+                    containerView: sheet.containerView
+                )
             }
         }
 
         private func enclosingSheetPresentedController() -> UIViewController? {
+            if let sheet = sheetPresentationController {
+                return sheet.presentedViewController
+            }
             var cursor: UIViewController? = self
-            var candidate: UIViewController?
             while let current = cursor {
-                if current.sheetPresentationController != nil {
-                    candidate = current
-                }
-                if current.presentingViewController != nil, current.sheetPresentationController != nil {
-                    return current
+                if let sheet = current.sheetPresentationController {
+                    return sheet.presentedViewController
                 }
                 cursor = current.parent
             }
-            return candidate
+            return nil
+        }
+    }
+}
+
+@MainActor enum AppDuoSheetTrailingSafeAreaNeutralizer {
+    static func inheritedTrailingSafeArea(
+        for controller: UIViewController,
+        window: UIWindow?,
+        containerView: UIView?
+    ) -> CGFloat {
+        guard controller.isViewLoaded, let view = controller.view, view.bounds.width > 10 else {
+            return 0
+        }
+        let superviewRight = view.superview?.safeAreaInsets.right ?? 0
+        let windowOverlapRight: CGFloat = {
+            guard let window, window.bounds.width > 0 else { return 0 }
+            let referenceSafeRight = max(window.safeAreaInsets.right, containerView?.safeAreaInsets.right ?? 0)
+            guard referenceSafeRight > 0.5 else { return 0 }
+            let frameInWindow = view.convert(view.bounds, to: window)
+            let windowSafeRightEdge = window.bounds.maxX - referenceSafeRight
+            return max(0, (frameInWindow.maxX - windowSafeRightEdge).rounded(.up))
+        }()
+        let resolved = max(superviewRight, windowOverlapRight)
+        if resolved > 0.5 || view.superview != nil || window != nil {
+            return resolved
+        }
+        let currentAdditional = controller.additionalSafeAreaInsets.right
+        if currentAdditional >= -0.5 {
+            return max(0, view.safeAreaInsets.right)
+        }
+        return max(0, view.safeAreaInsets.right - currentAdditional)
+    }
+
+    static func neutralize(
+        presentedVC: UIViewController,
+        window: UIWindow?,
+        containerView: UIView?
+    ) {
+        guard presentedVC.isViewLoaded else { return }
+        let inheritedRight = inheritedTrailingSafeArea(
+            for: presentedVC,
+            window: window,
+            containerView: containerView
+        )
+        let targetAdditionalRight = inheritedRight > 0.5 ? -inheritedRight : 0
+        if abs(presentedVC.additionalSafeAreaInsets.right - targetAdditionalRight) > 0.5 {
+            presentedVC.additionalSafeAreaInsets.right = targetAdditionalRight
+        }
+        // iOS 27.1 的 UINavigationController 在 Duo 竖栏重叠时会向其子页 NavigationStackHostingController
+        // 重新注入右侧竖栏安全区，并将子级 VC 的 systemMinimumLayoutMargins.trailing 置为 0pt（leading 仍为 16pt）。
+        // 仅在根 presentedVC 与导航子页单次中和 inheritedRight（当脱离竖栏区域时全部清零），
+        // 并用固定 top/bottom=0 的常量 directionalLayoutMargins 补齐对称 trailing，绝不读取回写避免安全区叠加。
+        for child in presentedVC.children {
+            if let nav = child as? UINavigationController {
+                if abs(nav.additionalSafeAreaInsets.right) > 0.5 {
+                    nav.additionalSafeAreaInsets.right = 0
+                }
+                for navChild in nav.children {
+                    if abs(navChild.additionalSafeAreaInsets.right - targetAdditionalRight) > 0.5 {
+                        navChild.additionalSafeAreaInsets.right = targetAdditionalRight
+                    }
+                    resetChildAdditionalTrailingSafeArea(in: navChild)
+                }
+            } else {
+                if child.additionalSafeAreaInsets.right < -0.5 {
+                    child.additionalSafeAreaInsets.right = 0
+                }
+                resetChildAdditionalTrailingSafeArea(in: child)
+            }
+        }
+        applySymmetricConstantHorizontalMarginsIfNeeded(in: presentedVC, active: inheritedRight > 0.5)
+        let targetHorizontalListMargin = inheritedRight > 0.5
+            ? symmetricHorizontalSystemMarginWhenTrailingCollapsed(in: presentedVC)
+            : 0
+        applyCompositionalListSymmetricHorizontalMargins(
+            in: presentedVC.view,
+            horizontalMargin: targetHorizontalListMargin
+        )
+    }
+
+    private static let compensatedCollectionViews = NSMapTable<UICollectionView, NSNumber>.weakToStrongObjects()
+
+    private static func resetChildAdditionalTrailingSafeArea(in parent: UIViewController) {
+        for child in parent.children {
+            if child.additionalSafeAreaInsets.right < -0.5 {
+                child.additionalSafeAreaInsets.right = 0
+            }
+            resetChildAdditionalTrailingSafeArea(in: child)
+        }
+    }
+
+    private static func symmetricHorizontalSystemMarginWhenTrailingCollapsed(in controller: UIViewController) -> CGFloat {
+        var resolved: CGFloat = 0
+        let sysMin = controller.systemMinimumLayoutMargins
+        if sysMin.leading > 0.5, sysMin.trailing < sysMin.leading - 0.5 {
+            resolved = max(resolved, sysMin.leading)
+        }
+        for child in controller.children {
+            resolved = max(resolved, symmetricHorizontalSystemMarginWhenTrailingCollapsed(in: child))
+        }
+        return resolved
+    }
+
+    /// iOS 27.1 的 UINavigationController 在 Duo 竖栏重叠区会把 systemMinimumLayoutMargins.trailing 置为 0，
+    /// 导致底层 UICollectionViewCompositionalLayout（SwiftUI List(.insetGrouped) / Form）左缩 16pt、右缩 0pt。
+    /// 为受影响的纵向 Compositional UICollectionView 设置 top/bottom=0 的常量对称 directionalLayoutMargins，
+    /// 使右侧 section 边距恢复为 max(sysMin.trailing, directionalLayoutMargins.trailing) == 16pt，且不产生横向滚动。
+    private static func applyCompositionalListSymmetricHorizontalMargins(
+        in rootView: UIView?,
+        horizontalMargin: CGFloat
+    ) {
+        guard let rootView else { return }
+        if let collectionView = rootView as? UICollectionView,
+           collectionView.collectionViewLayout is UICollectionViewCompositionalLayout,
+           !collectionView.alwaysBounceHorizontal
+        {
+            if horizontalMargin > 0.5 {
+                compensatedCollectionViews.setObject(NSNumber(value: Double(horizontalMargin)), forKey: collectionView)
+                let safeLeft = collectionView.insetsLayoutMarginsFromSafeArea ? collectionView.safeAreaInsets.left : 0
+                let safeRight = collectionView.insetsLayoutMarginsFromSafeArea ? collectionView.safeAreaInsets.right : 0
+                let currentLeftWithoutSafe = collectionView.layoutMargins.left - safeLeft
+                let currentRightWithoutSafe = collectionView.layoutMargins.right - safeRight
+                if abs(currentLeftWithoutSafe - horizontalMargin) > 0.5
+                    || abs(currentRightWithoutSafe - horizontalMargin) > 0.5
+                {
+                    collectionView.directionalLayoutMargins = NSDirectionalEdgeInsets(
+                        top: 0,
+                        leading: horizontalMargin,
+                        bottom: 0,
+                        trailing: horizontalMargin
+                    )
+                    collectionView.collectionViewLayout.invalidateLayout()
+                }
+            } else if compensatedCollectionViews.object(forKey: collectionView) != nil {
+                compensatedCollectionViews.removeObject(forKey: collectionView)
+                let safeLeft = collectionView.insetsLayoutMarginsFromSafeArea ? collectionView.safeAreaInsets.left : 0
+                let safeRight = collectionView.insetsLayoutMarginsFromSafeArea ? collectionView.safeAreaInsets.right : 0
+                let currentLeftWithoutSafe = collectionView.layoutMargins.left - safeLeft
+                let currentRightWithoutSafe = collectionView.layoutMargins.right - safeRight
+                if abs(currentLeftWithoutSafe) > 0.5 || abs(currentRightWithoutSafe) > 0.5 {
+                    collectionView.directionalLayoutMargins = .zero
+                    collectionView.collectionViewLayout.invalidateLayout()
+                }
+            }
+            return
+        }
+        for subview in rootView.subviews {
+            applyCompositionalListSymmetricHorizontalMargins(in: subview, horizontalMargin: horizontalMargin)
+        }
+    }
+
+    private static func applySymmetricConstantHorizontalMarginsIfNeeded(
+        in controller: UIViewController,
+        active: Bool
+    ) {
+        if controller.isViewLoaded, let view = controller.view {
+            let sysMin = controller.systemMinimumLayoutMargins
+            if active, sysMin.leading > 0.5, sysMin.trailing < sysMin.leading - 0.5 {
+                let expected = NSDirectionalEdgeInsets(
+                    top: 0,
+                    leading: sysMin.leading,
+                    bottom: 0,
+                    trailing: sysMin.leading
+                )
+                let currentRightWithoutSafe = view.layoutMargins.right - (view.insetsLayoutMarginsFromSafeArea ? view.safeAreaInsets.right : 0)
+                if abs(currentRightWithoutSafe - sysMin.leading) > 0.5 {
+                    view.directionalLayoutMargins = expected
+                }
+            }
+        }
+        for child in controller.children {
+            applySymmetricConstantHorizontalMarginsIfNeeded(in: child, active: active)
+        }
+    }
+}
+
+private struct AppDuoSheetNeutralizerTrigger: UIViewControllerRepresentable {
+    func makeUIViewController(context _: Context) -> Controller { Controller() }
+    func updateUIViewController(_ uiViewController: Controller, context _: Context) {
+        uiViewController.neutralizeIfNeeded()
+    }
+
+    final class Controller: UIViewController {
+        override func loadView() {
+            let v = UIView(frame: .zero)
+            v.backgroundColor = .clear
+            v.isUserInteractionEnabled = false
+            self.view = v
+        }
+
+        override func viewIsAppearing(_ animated: Bool) {
+            super.viewIsAppearing(animated)
+            neutralizeIfNeeded()
+        }
+
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            neutralizeIfNeeded()
+            DispatchQueue.main.async { [weak self] in
+                self?.neutralizeIfNeeded()
+            }
+        }
+
+        override func viewDidLayoutSubviews() {
+            super.viewDidLayoutSubviews()
+            neutralizeIfNeeded()
+        }
+
+        func neutralizeIfNeeded() {
+            guard let sheet = sheetPresentationController ?? enclosingSheetController() else { return }
+            let presentedVC = sheet.presentedViewController
+            let window = presentedVC.view.window ?? view.window
+            guard let window else { return }
+            let isDuo = AdaptiveLayoutPolicy.isDuoDisplay(
+                containerSize: window.bounds.size,
+                userInterfaceIdiom: window.traitCollection.userInterfaceIdiom
+            )
+            guard isDuo else { return }
+            AppDuoSheetTrailingSafeAreaNeutralizer.neutralize(
+                presentedVC: presentedVC,
+                window: window,
+                containerView: sheet.containerView
+            )
+        }
+
+        private func enclosingSheetController() -> UISheetPresentationController? {
+            var cursor: UIViewController? = self
+            while let current = cursor {
+                if let sheet = current.sheetPresentationController {
+                    return sheet
+                }
+                cursor = current.parent
+            }
+            return nil
         }
     }
 }
@@ -1407,6 +1697,9 @@ private struct AppSplitCommentsSheetConfigurator: UIViewControllerRepresentable 
         override func viewDidAppear(_ animated: Bool) {
             super.viewDidAppear(animated)
             applySplitCommentsSheetLayoutIfNeeded()
+            DispatchQueue.main.async { [weak self] in
+                self?.applySplitCommentsSheetLayoutIfNeeded()
+            }
         }
 
         override func viewDidLayoutSubviews() {
@@ -1456,9 +1749,11 @@ private struct AppSplitCommentsSheetConfigurator: UIViewControllerRepresentable 
             if !sheet.widthFollowsPreferredContentSizeWhenEdgeAttached {
                 sheet.widthFollowsPreferredContentSizeWhenEdgeAttached = true
             }
-            let targetUndimmedID = sheet.detents.last?.identifier ?? .large
-            if sheet.largestUndimmedDetentIdentifier != targetUndimmedID {
-                sheet.largestUndimmedDetentIdentifier = targetUndimmedID
+            if locksFullColumnHeightWhenTargetNil || sheet.detents.count <= 1 {
+                let targetUndimmedID = sheet.detents.last?.identifier ?? .large
+                if sheet.largestUndimmedDetentIdentifier != targetUndimmedID {
+                    sheet.largestUndimmedDetentIdentifier = targetUndimmedID
+                }
             }
             if #available(iOS 27.0, *) {
                 if sheet.sourceView != nil {
@@ -1479,20 +1774,17 @@ private struct AppSplitCommentsSheetConfigurator: UIViewControllerRepresentable 
                     presentedVC.preferredContentSize = CGSize(width: clampedWidth, height: resolvedHeight)
                 }
             } else if abs(presentedVC.preferredContentSize.width - clampedWidth) > 0.5 {
-                presentedVC.preferredContentSize = CGSize(
-                    width: clampedWidth,
-                    height: presentedVC.preferredContentSize.height
-                )
-            }
-            if placement == .trailing {
-                var visited = Set<ObjectIdentifier>()
-                neutralizeTrailingSafeArea(in: presentedVC, visited: &visited)
-                if let rootView = presentedVC.viewIfLoaded {
-                    neutralizeTrailingSafeAreaInViewTree(rootView, visited: &visited)
-                }
+                presentedVC.preferredContentSize = CGSize(width: clampedWidth, height: 0)
             }
             installSheetAlignmentObserversIfNeeded(sheet: sheet)
             alignPresentedSheetHorizontallyIfNeeded(sheet: sheet)
+            if placement == .trailing {
+                AppDuoSheetTrailingSafeAreaNeutralizer.neutralize(
+                    presentedVC: presentedVC,
+                    window: presentedVC.view.window ?? view.window,
+                    containerView: sheet.containerView
+                )
+            }
         }
 
         func tearDownObservations() {
@@ -1576,6 +1868,13 @@ private struct AppSplitCommentsSheetConfigurator: UIViewControllerRepresentable 
             isAligningPresentedCenter = true
             defer { isAligningPresentedCenter = false }
             presentedView.center = CGPoint(x: desiredCenterX, y: presentedView.center.y)
+            if placement == .trailing, let presentedVC = enclosingSheetPresentedController() {
+                AppDuoSheetTrailingSafeAreaNeutralizer.neutralize(
+                    presentedVC: presentedVC,
+                    window: presentedVC.view.window ?? view.window,
+                    containerView: containerView
+                )
+            }
         }
 
         private func installObserverIfNeeded(on presentedVC: UIViewController) {
@@ -1588,11 +1887,11 @@ private struct AppSplitCommentsSheetConfigurator: UIViewControllerRepresentable 
             observer.onLayoutOrSafeAreaChange = { [weak self, weak presentedVC] in
                 guard let self, let presentedVC else { return }
                 if self.placement == .trailing {
-                    var visited = Set<ObjectIdentifier>()
-                    self.neutralizeTrailingSafeArea(in: presentedVC, visited: &visited)
-                    if let rootView = presentedVC.viewIfLoaded {
-                        self.neutralizeTrailingSafeAreaInViewTree(rootView, visited: &visited)
-                    }
+                    AppDuoSheetTrailingSafeAreaNeutralizer.neutralize(
+                        presentedVC: presentedVC,
+                        window: presentedVC.view.window ?? self.view.window,
+                        containerView: presentedVC.sheetPresentationController?.containerView
+                    )
                 }
                 if let sheet = presentedVC.sheetPresentationController {
                     self.installSheetAlignmentObserversIfNeeded(sheet: sheet)
@@ -1603,59 +1902,25 @@ private struct AppSplitCommentsSheetConfigurator: UIViewControllerRepresentable 
             installedObserverView = observer
         }
 
-        private func neutralizeTrailingSafeArea(
-            in controller: UIViewController,
-            visited: inout Set<ObjectIdentifier>
-        ) {
-            let id = ObjectIdentifier(controller)
-            guard visited.insert(id).inserted, controller.isViewLoaded else { return }
-            let baseRight = controller.view.safeAreaInsets.right - controller.additionalSafeAreaInsets.right
-            let targetAdditionalRight = baseRight > 0.5 ? -baseRight : 0
-            if abs(controller.additionalSafeAreaInsets.right - targetAdditionalRight) > 0.5 {
-                controller.additionalSafeAreaInsets.right = targetAdditionalRight
-            }
-            for child in controller.children {
-                neutralizeTrailingSafeArea(in: child, visited: &visited)
-            }
-        }
-
-        private func neutralizeTrailingSafeAreaInViewTree(
-            _ view: UIView,
-            visited: inout Set<ObjectIdentifier>
-        ) {
-            if let owningVC = view.next as? UIViewController, owningVC.viewIfLoaded === view {
-                neutralizeTrailingSafeArea(in: owningVC, visited: &visited)
-            }
-            for subview in view.subviews {
-                neutralizeTrailingSafeAreaInViewTree(subview, visited: &visited)
-            }
-        }
-
         private func enclosingSheetPresentedController() -> UIViewController? {
-            var candidate: UIViewController?
+            if let sheet = sheetPresentationController {
+                return sheet.presentedViewController
+            }
             var responder: UIResponder? = viewIfLoaded ?? self
             while let current = responder {
-                if let vc = current as? UIViewController {
-                    if vc.sheetPresentationController != nil {
-                        candidate = vc
-                    }
-                    if vc.presentingViewController != nil, vc.sheetPresentationController != nil {
-                        return vc
-                    }
+                if let vc = current as? UIViewController, let sheet = vc.sheetPresentationController {
+                    return sheet.presentedViewController
                 }
                 responder = current.next
             }
             var cursor: UIViewController? = self
             while let current = cursor {
-                if current.sheetPresentationController != nil {
-                    candidate = current
-                }
-                if current.presentingViewController != nil, current.sheetPresentationController != nil {
-                    return current
+                if let sheet = current.sheetPresentationController {
+                    return sheet.presentedViewController
                 }
                 cursor = current.parent
             }
-            return candidate
+            return nil
         }
     }
 }
@@ -1696,14 +1961,16 @@ private struct AppSplitCommentsSheetPresentationModifier: ViewModifier {
 private struct AppSplitPlayerSheetPresentationModifier: ViewModifier {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let context: AppVideoSheetContext
-    let itemCount: Int
+    let kind: AppSheetPresentationKind
+    let selectionItemCount: Int?
     @State private var selectedDetent: PresentationDetent?
 
     @ViewBuilder
     func body(content: Content) -> some View {
-        let spec = AppSheetSizingPolicy.splitPlayerSelectionSpec(
+        let spec = AppSheetSizingPolicy.splitPlayerSheetSpec(
             context: context,
-            itemCount: itemCount,
+            kind: kind,
+            selectionItemCount: selectionItemCount,
             isAccessibilityDynamicType: dynamicTypeSize.isAccessibilitySize
         )
         let selectionBinding = Binding<PresentationDetent>(
@@ -1719,7 +1986,7 @@ private struct AppSplitPlayerSheetPresentationModifier: ViewModifier {
         )
         let configured = content
             .environment(\.usesSplitCommentsTopBarChrome, true)
-            .environment(\.isSplitPlayerSelectionSheet, true)
+            .environment(\.isSplitPlayerSelectionSheet, selectionItemCount != nil)
             .environment(\.isSplitPlayerTwoColumnGridEnabled, spec.usesTwoColumnGrid)
             .presentationDetents(spec.detents, selection: selectionBinding)
             .presentationDragIndicator(.visible)
@@ -1883,7 +2150,8 @@ private struct AppFullWidthVideoSheetPresentedModifier<SheetContent: View>: View
                     baseSheet.modifier(
                         AppSplitPlayerSheetPresentationModifier(
                             context: context,
-                            itemCount: splitSelectionItemCount ?? 6
+                            kind: kind,
+                            selectionItemCount: splitSelectionItemCount
                         )
                     )
                 } else if let stackedBelowSpec {
@@ -1986,7 +2254,8 @@ private struct AppFullWidthVideoSheetItemModifier<Item: Identifiable, SheetConte
                     rawSheet.modifier(
                         AppSplitPlayerSheetPresentationModifier(
                             context: context,
-                            itemCount: splitSelectionItemCount?(current) ?? 6
+                            kind: kind,
+                            selectionItemCount: splitSelectionItemCount?(current)
                         )
                     )
                 } else if !usesSplitCommentsSheet, customDetents == nil, let belowHeight {

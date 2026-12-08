@@ -1045,7 +1045,7 @@ import XCTest
                 longRestFrame.height, context.containerHeight - context.playerBottomY + 4,
                 "24P 默认档高度 \(longRestFrame.height) 应收敛在视频下方区域内"
             )
-            if let expandedID = longSheet.detents.last?.identifier {
+            if let expandedID = longSheet.detents.first(where: { $0.identifier != longSheet.selectedDetentIdentifier })?.identifier {
                 longSheet.animateChanges {
                     longSheet.selectedDetentIdentifier = expandedID
                 }
@@ -1055,6 +1055,8 @@ import XCTest
                     longExpandedFrame.height, longRestFrame.height + 120,
                     "24P 切换至第二档后高度 \(longExpandedFrame.height) 应显著展开（默认档 \(longRestFrame.height)）"
                 )
+            } else {
+                XCTFail("24P 长合集应能找到不同于默认档的展开档位")
             }
         }
     }
@@ -2350,6 +2352,310 @@ import XCTest
             let subpageFrame = settingsVC.view.convert(settingsVC.view.bounds, to: window)
             XCTAssertGreaterThanOrEqual(subpageFrame.minY, playerBottomY - 1, "播放设置二级页不得覆盖顶部 16:9 视频")
         }
+    }
+
+    func testDuoOuterPlaybackSettingsListMarginsAreSymmetricAndSplitSettingsAnchorBelowPlayer() async throws {
+        // 1) 策略校验：Duo 内屏横屏 (951x669) 下设置弹窗应锚定在左侧视频下方简介区（宽度 612pt，默认停靠视频下方，可上拉至 82%）
+        let duoSplitWidths = AdaptiveLayoutPolicy.videoDetailSplitColumnWidths(totalWidth: 951)
+        let duoPlayerBottomY = (duoSplitWidths.playerColumnWidth * 9.0 / 16.0).rounded(.down) // 353pt
+        let duoLandscapeContext = AppVideoSheetContext(
+            adaptiveMode: .twoColumnSplit,
+            horizontalSizeClassIsRegular: true,
+            usesDuoFoldedHorizontalBounds: false,
+            usesFullscreenLayout: false,
+            containerWidth: 951,
+            containerHeight: 669,
+            playerBottomY: duoPlayerBottomY,
+            playerCenterX: duoSplitWidths.playerColumnWidth / 2,
+            videoAspectRatio: 16.0 / 9.0,
+            splitCommentsWidth: duoSplitWidths.contentColumnWidth,
+            splitPlayerColumnWidth: duoSplitWidths.playerColumnWidth,
+            isDuoDisplay: true
+        )
+        let settingsSpec = AppSheetSizingPolicy.splitPlayerSheetSpec(
+            context: duoLandscapeContext,
+            kind: .mediumOrLarge,
+            selectionItemCount: nil
+        )
+        XCTAssertFalse(settingsSpec.usesTwoColumnGrid, "通用设置弹窗不应启用选集双列网格")
+        XCTAssertEqual(
+            settingsSpec.targetWidth,
+            (duoSplitWidths.playerColumnWidth - 16).rounded(.down),
+            "内屏横屏设置弹窗应使用左侧视频/简介列宽（612pt），而非右侧评论列宽（311pt）"
+        )
+        XCTAssertEqual(
+            settingsSpec.restingHeight,
+            669 - duoPlayerBottomY - AppSheetSizingPolicy.splitSelectionBelowPlayerClearance,
+            "内屏横屏设置弹窗默认停靠高度应收敛在视频下方简介区，不遮挡顶部 16:9 画面"
+        )
+        XCTAssertEqual(
+            settingsSpec.expandedHeight,
+            (669 * AppSheetSizingPolicy.splitSelectionExpandedMaxFraction).rounded(.down),
+            "内屏横屏设置弹窗应支持上拉展开至 82% 容器高度"
+        )
+        let shortSettingsSpec = AppSheetSizingPolicy.splitPlayerSheetSpec(
+            context: duoLandscapeContext,
+            kind: .shortContent,
+            selectionItemCount: nil
+        )
+        XCTAssertLessThanOrEqual(shortSettingsSpec.restingHeight, 260)
+        XCTAssertEqual(shortSettingsSpec.detents.count, 2)
+
+        // 2) 安全区中和器单测：仅中和根 presentedVC，严禁对子级 NavigationController / List 宿主残留负值
+        let rootVC = UIViewController()
+        let navVC = UINavigationController(rootViewController: UIViewController())
+        rootVC.addChild(navVC)
+        rootVC.view.addSubview(navVC.view)
+        navVC.didMove(toParent: rootVC)
+        navVC.additionalSafeAreaInsets.right = -76
+        navVC.topViewController?.additionalSafeAreaInsets.right = -76
+        AppDuoSheetTrailingSafeAreaNeutralizer.neutralize(presentedVC: rootVC, window: nil, containerView: nil)
+        XCTAssertEqual(navVC.additionalSafeAreaInsets.right, 0, "子级 UINavigationController 不得残留负右侧安全区")
+        XCTAssertEqual(
+            navVC.topViewController?.additionalSafeAreaInsets.right ?? -1,
+            0,
+            "孙级 List 宿主 VC 不得残留负右侧安全区"
+        )
+
+        // 3) 真实 UIWindow 实测：外屏 / 当前模拟器下播放设置 insetGrouped List 左右留白严格对称，且内屏双栏模式锚定 .leading 左栏
+        func findCollectionView(in view: UIView) -> UICollectionView? {
+            if let cv = view as? UICollectionView { return cv }
+            for subview in view.subviews {
+                if let found = findCollectionView(in: subview) { return found }
+            }
+            return nil
+        }
+        func collectChildAdditionalTrailingInsets(in parent: UIViewController) -> [CGFloat] {
+            var values: [CGFloat] = []
+            for child in parent.children {
+                values.append(child.additionalSafeAreaInsets.right)
+                values.append(contentsOf: collectChildAdditionalTrailingInsets(in: child))
+            }
+            return values
+        }
+
+        struct SettingsPayload: Identifiable { let id = UUID() }
+        struct TrailingProbePayload: Identifiable { let id = UUID() }
+        final class Driver: ObservableObject {
+            @Published var context: AppVideoSheetContext
+            @Published var settingsItem: SettingsPayload?
+            @Published var trailingListItem: TrailingProbePayload?
+            @Published var trailingStateTick: Int = 0
+            init(context: AppVideoSheetContext) { self.context = context }
+        }
+        struct Host: View {
+            @ObservedObject var driver: Driver
+            var body: some View {
+                Color.clear
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .appFullWidthVideoSheet(
+                        item: $driver.settingsItem,
+                        context: driver.context,
+                        kind: .mediumOrLarge,
+                        anchorsToSplitPlayerColumn: true
+                    ) { _ in
+                        NavigationStack {
+                            List {
+                                Section {
+                                    Text("听视频 · 弹幕 · 稍后再看 · 截图")
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                }
+                                Section {
+                                    Text("播放倍速 · 播放顺序")
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                }
+                            }
+                            .listStyle(.insetGrouped)
+                            .appNativeSheetRootChrome(title: "播放设置") {
+                                driver.settingsItem = nil
+                            }
+                        }
+                    }
+                    .appFullWidthVideoSheet(
+                        item: $driver.trailingListItem,
+                        context: driver.context,
+                        kind: .mediumOrLarge,
+                        anchorsToSplitCommentsColumn: true
+                    ) { _ in
+                        NavigationStack {
+                            List {
+                                Section {
+                                    Text("重叠右侧竖栏安全区对称性测试 #\(driver.trailingStateTick)")
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                }
+                            }
+                            .listStyle(.insetGrouped)
+                            .appNativeSheetRootChrome(title: "播放设置") {
+                                driver.trailingListItem = nil
+                            }
+                        }
+                    }
+            }
+        }
+
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let bounds = scene.effectiveGeometry.coordinateSpace.bounds.size
+        let idiom = scene.traitCollection.userInterfaceIdiom
+        let isDuo = AdaptiveLayoutPolicy.isDuoDisplay(containerSize: bounds, userInterfaceIdiom: idiom)
+        let isDuoOuter = AdaptiveLayoutPolicy.isDuoFoldedCoverDisplay(containerSize: bounds, userInterfaceIdiom: idiom)
+        let stackedPlayerBottomY =
+            (isDuoOuter ? 0 : scene.windows.first?.safeAreaInsets.top ?? 0)
+            + VideoDetailShellLayout.standardPlayerHeight(forWidth: bounds.width)
+        let stackedContext = AppVideoSheetContext(
+            adaptiveMode: .compactStacked,
+            horizontalSizeClassIsRegular: scene.traitCollection.horizontalSizeClass == .regular,
+            usesDuoFoldedHorizontalBounds: isDuoOuter,
+            usesFullscreenLayout: false,
+            containerWidth: bounds.width,
+            containerHeight: bounds.height,
+            playerBottomY: stackedPlayerBottomY,
+            playerCenterX: bounds.width / 2,
+            videoAspectRatio: 16.0 / 9.0,
+            bottomSafeAreaInset: 20,
+            isDuoDisplay: isDuo
+        )
+        final class VerticalBarHostingController<Content: View>: UIHostingController<Content> {
+            @available(iOS 27.1, *) override var preferredVerticalBarBehavior: UIVerticalBarBehavior { .automatic }
+        }
+        let driver = Driver(context: stackedContext)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = VerticalBarHostingController(rootView: Host(driver: driver))
+        window.makeKeyAndVisible()
+        defer { tearDownWindow(window) }
+        try await Task.sleep(for: .milliseconds(300))
+
+        // A) 竖屏 / Duo 外屏（真实竖栏宿主）下强校验 List(.insetGrouped) 左右边距对称性
+        driver.settingsItem = SettingsPayload()
+        await waitUntil(timeout: 2.0) { window.rootViewController?.presentedViewController != nil }
+        let stackedPresented = try XCTUnwrap(window.rootViewController?.presentedViewController)
+        try await Task.sleep(for: .milliseconds(550))
+        stackedPresented.view.layoutIfNeeded()
+
+        for childRight in collectChildAdditionalTrailingInsets(in: stackedPresented) {
+            XCTAssertGreaterThanOrEqual(
+                childRight,
+                -0.5,
+                "弹窗子 VC 的 additionalSafeAreaInsets.right (\(childRight)) 不得为负值，避免吃掉 List 右侧边距"
+            )
+        }
+        let collectionView = try XCTUnwrap(
+            findCollectionView(in: stackedPresented.view),
+            "播放设置 List(.insetGrouped) 必须挂载 UICollectionView"
+        )
+        collectionView.layoutIfNeeded()
+        let cell = try XCTUnwrap(collectionView.visibleCells.first, "播放设置列表应至少渲染一个可见 Cell")
+        let sheetWidth = stackedPresented.view.bounds.width
+        let cellFrameInSheet = cell.convert(cell.bounds, to: stackedPresented.view)
+        let leftInset = cellFrameInSheet.minX
+        let rightInset = sheetWidth - cellFrameInSheet.maxX
+        let superSafe = stackedPresented.view.superview?.safeAreaInsets ?? .zero
+        XCTAssertGreaterThanOrEqual(
+            rightInset,
+            10,
+            "外屏播放设置右侧边距 \(rightInset)pt 过窄（左=\(leftInset)pt，窗宽=\(sheetWidth)pt，winSafe=\(window.safeAreaInsets)，superSafe=\(superSafe)）"
+        )
+        XCTAssertEqual(
+            leftInset,
+            rightInset,
+            accuracy: 2.5,
+            "外屏播放设置 List 内容必须左右居中对称（左=\(leftInset)pt，右=\(rightInset)pt，winSafe=\(window.safeAreaInsets)，superSafe=\(superSafe)）"
+        )
+
+        driver.settingsItem = nil
+        await waitUntil(timeout: 2.0) { window.rootViewController?.presentedViewController == nil }
+
+        // B) 切换至 Duo 内屏横屏分栏上下文：播放设置必须锚定左侧视频下方（.leading + 左栏宽度 612pt），而非右侧评论列
+        driver.context = duoLandscapeContext
+        try await Task.sleep(for: .milliseconds(100))
+        driver.settingsItem = SettingsPayload()
+        await waitUntil(timeout: 2.0) { window.rootViewController?.presentedViewController != nil }
+        let splitPresented = try XCTUnwrap(window.rootViewController?.presentedViewController)
+        try await Task.sleep(for: .milliseconds(450))
+        let splitSheet = try XCTUnwrap(splitPresented.sheetPresentationController)
+        if #available(iOS 27.0, *) {
+            XCTAssertEqual(
+                splitSheet.preferredPlacement,
+                .leading,
+                "Duo 内屏横屏下播放设置必须锚定在左侧视频下方简介区（.leading），不得出现在右侧评论区（.trailing）"
+            )
+        }
+        XCTAssertEqual(splitSheet.detents.count, 2, "内屏横屏播放设置应保留 [视频下方默认档, 上拉展开档] 两档高度")
+        XCTAssertEqual(
+            splitPresented.preferredContentSize.width,
+            settingsSpec.targetWidth,
+            accuracy: 1.0,
+            "内屏横屏播放设置弹窗宽度应匹配左侧视频/简介列（612pt）"
+        )
+        if bounds.width >= 700 && bounds.width > bounds.height {
+            let splitFrame = splitPresented.view.convert(splitPresented.view.bounds, to: window)
+            XCTAssertLessThanOrEqual(
+                splitFrame.maxX,
+                duoSplitWidths.playerColumnWidth + 4,
+                "内屏横屏设置弹窗右缘 \(splitFrame.maxX) 不得侵入右侧评论列（左栏宽 \(duoSplitWidths.playerColumnWidth)）"
+            )
+            XCTAssertGreaterThanOrEqual(
+                splitFrame.minY,
+                duoPlayerBottomY - 2,
+                "内屏横屏设置弹窗默认顶缘 \(splitFrame.minY) 不得遮挡上方 16:9 视频（playerBottomY=\(duoPlayerBottomY)）"
+            )
+        }
+
+        driver.settingsItem = nil
+        await waitUntil(timeout: 2.0) { window.rootViewController?.presentedViewController == nil }
+
+        // C) 在重叠 84pt 右侧竖栏安全区的卡片上实测 List(.insetGrouped) 左右对称性，并验证状态刷新后不回退
+        driver.trailingListItem = TrailingProbePayload()
+        await waitUntil(timeout: 2.0) { window.rootViewController?.presentedViewController != nil }
+        let trailingPresented = try XCTUnwrap(window.rootViewController?.presentedViewController)
+        try await Task.sleep(for: .milliseconds(500))
+        trailingPresented.view.layoutIfNeeded()
+        for child in trailingPresented.children {
+            if let nav = child as? UINavigationController {
+                XCTAssertEqual(nav.additionalSafeAreaInsets.right, 0, accuracy: 0.5, "UINavigationController 自身不得叠加负安全区")
+                for navChild in nav.children {
+                    XCTAssertLessThan(navChild.view.layoutMargins.top, 120, "子页顶部边距不得发生安全区累加异常")
+                }
+            }
+        }
+        let trailingCV = try XCTUnwrap(findCollectionView(in: trailingPresented.view))
+        trailingCV.layoutIfNeeded()
+        let trailingCell = try XCTUnwrap(trailingCV.visibleCells.first)
+        let trailingSheetW = trailingPresented.view.bounds.width
+        let trailingCellFrame = trailingCell.convert(trailingCell.bounds, to: trailingPresented.view)
+        let trailingLeft = trailingCellFrame.minX
+        let trailingRight = trailingSheetW - trailingCellFrame.maxX
+        XCTAssertGreaterThanOrEqual(
+            trailingRight,
+            10,
+            "重叠右侧竖栏安全区时 List 右侧边距 \(trailingRight)pt 过窄（左=\(trailingLeft)pt）"
+        )
+        XCTAssertEqual(
+            trailingLeft,
+            trailingRight,
+            accuracy: 2.5,
+            "重叠右侧竖栏安全区时 List 左右边距必须严格对称（左=\(trailingLeft)pt，右=\(trailingRight)pt）"
+        )
+        XCTAssertLessThanOrEqual(
+            trailingCV.contentSize.width,
+            trailingCV.bounds.width + 0.5,
+            "补偿右侧边距后不得引入横向滚动（contentW=\(trailingCV.contentSize.width), boundsW=\(trailingCV.bounds.width)）"
+        )
+
+        // 模拟用户点击切换设置项触发 SwiftUI 重绘，确认对称边距持久保持不回退
+        driver.trailingStateTick += 1
+        try await Task.sleep(for: .milliseconds(250))
+        trailingPresented.view.layoutIfNeeded()
+        trailingCV.layoutIfNeeded()
+        let refreshedCell = try XCTUnwrap(trailingCV.visibleCells.first)
+        let refreshedFrame = refreshedCell.convert(refreshedCell.bounds, to: trailingPresented.view)
+        let refreshedLeft = refreshedFrame.minX
+        let refreshedRight = trailingSheetW - refreshedFrame.maxX
+        XCTAssertEqual(
+            refreshedLeft,
+            refreshedRight,
+            accuracy: 2.5,
+            "SwiftUI 状态刷新后 List 左右边距仍须严格对称（左=\(refreshedLeft)pt，右=\(refreshedRight)pt）"
+        )
     }
     private func waitUntil(timeout: TimeInterval, condition: @escaping () -> Bool) async {
         let deadline = Date().addingTimeInterval(timeout)

@@ -8268,3 +8268,24 @@
   - `iPhone 18 Pro Max`（iOS `27.0`，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`）：同组 **5/5** 用例 `test-without-building` 交叉回归全部通过（`** TEST EXECUTE SUCCEEDED **`）。
 - **待真机实测确认**：
   - 可直接在当前 `iPhone Duo` 模拟器外屏视频评论页确认「仅评论点赞按钮向左避开竖栏、评论正文与回复保持全宽」的实际观感；物理真机 `RCe2027` 尚未安装 Build `585`。
+
+
+
+### 本轮更新（2026-12-08：修复 Duo 外屏视频设置弹窗列表内容偏右 + Duo 内屏横屏设置类弹窗锚定左侧视频下方简介区，Build 599）
+- **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（基于 `b014abe0`）；按构建号规范递增全部 6 处 `CURRENT_PROJECT_VERSION` 至 `599`（`MARKETING_VERSION = 2.0.3` 保持同步）。
+- **已实现改动**：
+  1. **修复 Duo 外屏（及重叠右侧竖栏安全区时）视频设置弹窗 `List(.insetGrouped)` / `Form` 内容偏右**（`bili/Sources/DesignSystem/AppNativeSheetPresentation.swift`）：
+     - 定位并修复三层叠加根因：（a）`AppFullWidthSheetConfigurator` 与 `AppSplitCommentsSheetConfigurator` 中的 `enclosingSheetPresentedController()` 此前因 UIKit 属性代理误返回了 0×0 辅助子 `Controller` 而非真正的 `sheet.presentedViewController`（`PresentationHostingController`），导致右侧竖栏安全区中和未生效；（b）iOS 27.1 `UINavigationController` 在与 Duo 右侧竖栏重叠时会向子页 `NavigationStackHostingController` 重新注入右侧竖栏安全区，并将 `systemMinimumLayoutMargins.trailing` 置为 `0pt`（`leading` 仍为 `16pt`）；（c）底层 SwiftUI `List(.insetGrouped)` / `Form`（`UpdateCoalescingCollectionView`）按 `max(sysMin, directionalLayoutMargins)` 计算 section 水平边距，导致左留白 `16pt`、右留白 `0pt`。
+     - 统一提取 `AppDuoSheetTrailingSafeAreaNeutralizer`：在根 `presentedVC` 与导航子页单次精准中和继承的右侧竖栏安全区（脱离竖栏区自动归零），在受影响的纵向 `UICollectionViewCompositionalLayout` 上以固定 `top/bottom = 0` 的常量对称 `directionalLayoutMargins` 补齐 `16pt` 左右边距（并触发单次布局失效、不引入横向滚动、不影响 `ScrollView` / `UITableView`），同时通过 `AppDuoSheetNeutralizerTrigger` 在弹窗根页与 push 子页及 SwiftUI 状态刷新后幂等保持。
+  2. **Duo 内屏横屏视频设置与播放控制类弹窗改锚定在左侧视频下方简介区**（`bili/Sources/DesignSystem/AppNativeSheetPresentation.swift`、`bili/Sources/Features/VideoDetail/VideoDetailView.swift`）：
+     - 新增 `AppSheetSizingPolicy.splitPlayerSheetSpec(context:kind:selectionItemCount:isAccessibilityDynamicType:)`，扩展 `AppSplitPlayerSheetPresentationModifier` 支持无 `selectionItemCount` 的通用左栏弹窗（Duo 内屏横屏 `951×669pt` 下宽度 `612pt` 贴合左栏简介列、默认高度 `300pt` 紧贴 `353pt` 16:9 视频正下方 `y=361pt`、支持上拉展开至 `548pt`，零遮挡视频且不侵入右侧评论列）。
+     - 将 `VideoDetailView` 中的播放设置（`moreControlsRouteBinding`）、收藏夹、投币、弹幕设置、网络诊断、字幕选择、清晰度选择共 7 类视频/播放弹窗由 `anchorsToSplitCommentsColumn: true` 切为 `anchorsToSplitPlayerColumn: true`；评论回复（`commentThreadRouteBinding`）与查看对话（`commentDialogSheet`）继续保留在右侧评论列（`anchorsToSplitCommentsColumn: true`）。
+     - 顺带修复 `AppSplitCommentsSheetConfigurator` 此前将多档 `.leading` 弹窗的 `largestUndimmedDetentIdentifier` 设为 `sheet.detents.last` 的随机顺序隐患（SwiftUI `Set<PresentationDetent>` 顺序依赖进程随机哈希种子，有 50% 概率把默认档排在末尾），多档左栏弹窗改由 SwiftUI `.presentationBackgroundInteraction(.enabled)` 统一管理，且无锁定高度时不将 `preferredContentSize.height` 写死。
+  3. **新增与加固回归单元测试**（`biliTests/RootTabBarVisibilityTests.swift`）：
+     - 新增 `testDuoOuterPlaybackSettingsListMarginsAreSymmetricAndSplitSettingsAnchorBelowPlayer`，覆盖 `splitPlayerSheetSpec` 规格策略、`AppDuoSheetTrailingSafeAreaNeutralizer` 安全区层级防护、真实 `UIWindow` + `VerticalBarHostingController` 下的播放设置 `List(.insetGrouped)` 左右对称边距（`16pt / 16pt`）、重叠 `84pt` 右侧竖栏安全区场景及 SwiftUI 状态刷新后持久保持、以及 Duo 内屏横屏 `.leading` 锚定几何断言（`splitFrame = (8, 361, 612, 300)`）。
+     - 修复 `testSplitPlayerSelectionSheetAnchorsBelowPlayerInLeftColumnAndAdaptsHeight` 中使用 `longSheet.detents.last` 触发 50% 随机选回默认档的问题，改为确定性选取不同于当前 `selectedDetentIdentifier` 的展开档位。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `2.0.3 (599)`）：
+  - `iPhone Duo`（iOS `27.1`，UDID `04780036-FD65-4893-BEC1-1401DD821C06`）：`testDuoOuterPlaybackSettingsListMarginsAreSymmetricAndSplitSettingsAnchorBelowPlayer`、`testPlaybackSettingsMatchesCommentSheetFormAndAllSheetsMoveControlsToTopBar`、`testStackedBelowVideoSheetsStayBelowTop16x9PlayerOnDuoOuterDuoInnerPortraitAndIPadPortrait`、`testSplitPlayerSelectionSpecAdaptsHeightAndGridToItemCountAndDynamicType`、`testSplitPlayerSelectionSheetAnchorsBelowPlayerInLeftColumnAndAdaptsHeight` **5/5** 全部通过（`** TEST SUCCEEDED **`）；Build `2.0.3 (599)` 已安装并启动于 `iPhone Duo` 模拟器（`cc.bili`）。
+  - `iPhone 18 Pro Max`（iOS `27.0`，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`）：上述同组 **5/5** 用例 `test-without-building` 交叉回归全部通过（`Executed 5 tests, with 0 failures`）。
+- **待真机实测确认**：
+  - 可直接在当前 `iPhone Duo` 模拟器复核：折叠外屏打开「播放设置」列表左右留白对称，展开内屏横屏打开「播放设置 / 弹幕设置 / 清晰度」等弹窗均弹出在左侧视频下方简介区且可上拉展开；物理真机 `RCe2027` 尚未安装 Build `599`。

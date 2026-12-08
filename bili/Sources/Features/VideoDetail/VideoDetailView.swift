@@ -544,8 +544,7 @@ private struct VideoDetailSheetHostModifier: ViewModifier {
                 item: moreControlsRouteBinding,
                 context: sheetContext,
                 kind: .mediumOrLarge,
-                anchorsToSplitCommentsColumn: true,
-                splitCommentsAnchorView: splitColumnOverlay.splitCommentsAnchorView
+                anchorsToSplitPlayerColumn: true
             ) { presentation in
                 moreControlsSheetContent(presentation, maxHeight: maxHeight)
             }
@@ -553,8 +552,7 @@ private struct VideoDetailSheetHostModifier: ViewModifier {
                 isPresented: isShowingFavoriteFolders,
                 context: sheetContext,
                 kind: .mediumOrLarge,
-                anchorsToSplitCommentsColumn: true,
-                splitCommentsAnchorView: splitColumnOverlay.splitCommentsAnchorView
+                anchorsToSplitPlayerColumn: true
             ) {
                 favoriteFoldersSheetContent(maxHeight: maxHeight)
             }
@@ -562,8 +560,7 @@ private struct VideoDetailSheetHostModifier: ViewModifier {
                 isPresented: isShowingCoinPicker,
                 context: sheetContext,
                 kind: .shortContent,
-                anchorsToSplitCommentsColumn: true,
-                splitCommentsAnchorView: splitColumnOverlay.splitCommentsAnchorView
+                anchorsToSplitPlayerColumn: true
             ) {
                 VideoDetailCoinSheetHost(viewModel: viewModel).softTopScrollEdgeContainer()
             }
@@ -571,8 +568,7 @@ private struct VideoDetailSheetHostModifier: ViewModifier {
                 isPresented: isShowingDanmakuSettings,
                 context: sheetContext,
                 kind: .mediumOrLarge,
-                anchorsToSplitCommentsColumn: true,
-                splitCommentsAnchorView: splitColumnOverlay.splitCommentsAnchorView
+                anchorsToSplitPlayerColumn: true
             ) {
                 danmakuSettingsSheetContent(maxHeight: maxHeight)
             }
@@ -580,8 +576,7 @@ private struct VideoDetailSheetHostModifier: ViewModifier {
                 isPresented: isShowingNetworkDiagnostics,
                 context: sheetContext,
                 kind: .mediumOrLarge,
-                anchorsToSplitCommentsColumn: true,
-                splitCommentsAnchorView: splitColumnOverlay.splitCommentsAnchorView
+                anchorsToSplitPlayerColumn: true
             ) {
                 PlaybackNetworkDiagnosticsSheet(
                     diagnosticsStore: viewModel.networkDiagnosticsRenderStore,
@@ -598,8 +593,7 @@ private struct VideoDetailSheetHostModifier: ViewModifier {
                 isPresented: $isShowingSubtitleSelection,
                 context: sheetContext,
                 kind: .shortContent,
-                anchorsToSplitCommentsColumn: true,
-                splitCommentsAnchorView: splitColumnOverlay.splitCommentsAnchorView
+                anchorsToSplitPlayerColumn: true
             ) {
                 subtitleSheet(close: {
                     isShowingSubtitleSelection = false
@@ -618,8 +612,7 @@ private struct VideoDetailSheetHostModifier: ViewModifier {
                 isPresented: $isShowingQualitySelection,
                 context: sheetContext,
                 kind: .shortContent,
-                anchorsToSplitCommentsColumn: true,
-                splitCommentsAnchorView: splitColumnOverlay.splitCommentsAnchorView
+                anchorsToSplitPlayerColumn: true
             ) {
                 qualitySheet(close: {
                     isShowingQualitySelection = false
