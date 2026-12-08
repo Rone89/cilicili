@@ -8249,3 +8249,22 @@
   - `iPhone 18 Pro Max`（iOS `27.0`，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`）：上述 **5/5** 同组用例 `test-without-building` 交叉验证全部通过（`** TEST EXECUTE SUCCEEDED **`）。
 - **待真机实测确认**：
   - 可直接在当前 `iPhone Duo` 模拟器外屏点开任意视频进入评论页复核右侧避让效果（点赞按钮与正文行尾均位于悬浮竖栏左侧且可顺畅点按）；物理真机 `RCe2027` 尚未安装 Build `580`。
+
+
+
+### 本轮更新（2026-12-08：Duo 折叠外屏竖栏调整为仅评论点赞按钮避让 78pt、评论正文与回复恢复标准全宽，Build 585）
+- **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（基于 `bfbc1a56`）；按构建号规范递增全部 6 处 `CURRENT_PROJECT_VERSION` 至 `585`（`MARKETING_VERSION = 2.0.3` 保持同步）。
+- **已实现改动**：
+  1. **将 78pt 右侧避让收窄至评论点赞按钮行，评论正文恢复标准 16pt 全宽**（`bili/Sources/Features/VideoDetail/VideoDetailCommentsSectionView.swift`、`bili/Sources/Features/VideoDetail/VideoDetailCommentsTableViewHost.swift`）：
+     - 在 `CommentRow` 新增 `likeButtonTrailingPadding: CGFloat = 0`（纳入 `Equatable` 比对），仅对 `header` 槽位（含右侧 `CommentLikeButton`）施加 `max(trailingInset - horizontalPadding, 0)`（Duo 外屏竖栏下 `78 - 16 = 62pt`）的右侧避让，确保点赞按钮右缘稳定落在 `x ≈ 388pt`（悬浮竖栏 `x ≈ 393.3pt` 左侧）。
+     - `CommentRow` 正文（`CommentTranslatableBodyView`）、媒体图组、回复预览卡片、分割线、`CommentHeaderBar`（位于悬浮竖栏上方不遮挡）、空/错态及底部尾注全部恢复对称的 `horizontalPadding`（`16pt`）全宽。
+     - 同步更新 `CommentSkeletonColumnMetrics` / `CommentSkeletonTextColumnLayout` / `CommentsSkeletonContent`，骨架屏正文行保持全宽，仅点赞占位条同步左移 `likeButtonTrailingPadding`。
+  2. **修复 `UITableViewDiffableDataSource` 边距变更时可见单元格刷新链路**（`bili/Sources/Features/VideoDetail/VideoDetailCommentsTableViewHost.swift`）：
+     - 在 `VideoDetailHostingTableViewCell.configure` 更新 `rootView` 后补调用 `hostingController.view.setNeedsLayout()`；在 `Coordinator.update` 触发 `layoutChanged || headerPaddingChanged` 时优先使用 `dataSource.applySnapshotUsingReloadData(dataSource.snapshot())`，保证动态切换「横向底栏 / 右侧竖栏」时当前可见评论行立即重排点赞按钮位置。
+  3. **像素级单测校验**（`biliTests/CommentPhaseThreeEnhancementTests.swift`）：
+     - 将行高测试升级为 `testCommentsTableViewHostOffsetsOnlyLikeButtonWhenTrailingPaddingIs78AndPreservesFullBodyWidth`，在 `466×678` `UIWindow` 上结合 `UIGraphicsImageRenderer` 像素采样与正控对照验证：切至 `78pt` 避让后点赞按钮从 `x=395..455pt`（0 像素残留）完整左移至 `x=325..390pt`，同时评论正文仍全宽绘制至右侧且长评论行高与 `16pt` 完全一致（而正控将正文缩窄 `62pt` 时行高显著增高 >10pt）。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `2.0.3 (585)`）：
+  - `iPhone Duo`（iOS `27.1`，UDID `04780036-FD65-4893-BEC1-1401DD821C06`）：`testDuoFoldedOuterVerticalRailCommentsTrailingInsetPolicy`、`testDuoBarAxisPreferencesPersistAndRoundTripInBackup`、`testCommentsTableViewHostOffsetsOnlyLikeButtonWhenTrailingPaddingIs78AndPreservesFullBodyWidth`、`testReloadPromptRowPreservesFullHeightAndNeverOverlapsHeaderAcrossCellReuse`、`testVideoDetailRuntimeSettingsSnapshotTracksPlayerOverlayInputs` **5/5** 全部通过（`** TEST SUCCEEDED **`）；Build `2.0.3 (585)` 已覆盖安装并启动于 `iPhone Duo` 模拟器（`cc.bili`）。
+  - `iPhone 18 Pro Max`（iOS `27.0`，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`）：同组 **5/5** 用例 `test-without-building` 交叉回归全部通过（`** TEST EXECUTE SUCCEEDED **`）。
+- **待真机实测确认**：
+  - 可直接在当前 `iPhone Duo` 模拟器外屏视频评论页确认「仅评论点赞按钮向左避开竖栏、评论正文与回复保持全宽」的实际观感；物理真机 `RCe2027` 尚未安装 Build `585`。

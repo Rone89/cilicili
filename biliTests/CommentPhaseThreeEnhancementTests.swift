@@ -741,7 +741,9 @@ import XCTest
         XCTAssertTrue(reloadCell.contentView.clipsToBounds)
         XCTAssertNotEqual(headerCell.reuseIdentifier, reloadCell.reuseIdentifier)
     }
-    @MainActor func testCommentsTableViewHostInvalidatesRowHeightCacheWhenTrailingPaddingChanges() async throws {
+    @MainActor func testCommentsTableViewHostOffsetsOnlyLikeButtonWhenTrailingPaddingIs78AndPreservesFullBodyWidth()
+        async throws
+    {
         let suiteName = "CommentPhaseThreeTrailingPaddingTest.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
@@ -749,31 +751,37 @@ import XCTest
         let dependencies = AppDependencies()
         let store = VideoDetailCommentsRenderStore()
         let longMessage =
-            "这是一条用于验证折叠屏外屏使用右侧竖栏避让后换行增高并自动失效缓存行高的长评论测试文案，确保评论点赞按钮、正文行尾与分割线都不会被右侧悬浮竖栏遮挡，同时切回横向底栏后能恢复原本较紧凑的行高表现。"
+            "这是一条用于验证折叠屏外屏开启右侧竖栏时仅点赞按钮向左避让而评论正文保持标准全宽的长评论测试文案，正文行宽与换行高度应与横向底栏完全一致。"
         store.setSnapshot(
             VideoDetailCommentsRenderSnapshot(
-                comments: [Comment(rpid: 101, content: CommentContent(message: longMessage))], state: .loaded,
-                selectedSort: .hot, didCompleteInitialLoad: true))
+                comments: [
+                    Comment(
+                        rpid: 101, member: CommentMember(mid: "1", uname: "甲", avatar: nil),
+                        content: CommentContent(message: longMessage), like: 88)
+                ], state: .loaded, selectedSort: .hot, didCompleteInitialLoad: true))
         let actions = VideoDetailCommentsSectionActions(
             beginInitialCommentsLoad: {}, selectCommentSort: { _ in }, retryComments: {}, loadMoreComments: {},
             showReplies: { _ in }, replyToComment: nil, openCommentComposer: {}, showAllComments: nil)
+        let likeTarget = CommentLikeTarget(oid: "12345", type: 1, referer: "https://www.bilibili.com/video/BV1duoOuter")
         let cellEnvironment = VideoDetailCommentsCellEnvironment(
             dependencies: dependencies, libraryStore: libraryStore, appTintColor: .pink,
-            commentBodyCollapseLineLimit: 6, commentInlineReplyExpandThreshold: 3, commentLikeTarget: nil,
+            commentBodyCollapseLineLimit: 6, commentInlineReplyExpandThreshold: 3, commentLikeTarget: likeTarget,
             commentTimestampJumpContext: nil, commentModerationContext: nil, commentActionCoordinator: nil,
             openAppURL: nil)
-        func makeHost(trailingPadding: CGFloat) -> VideoDetailCommentsTableViewHost {
+        func makeHost(horizontalPadding: CGFloat = 16, trailingPadding: CGFloat) -> VideoDetailCommentsTableViewHost {
             let context = VideoDetailCommentsPageContext(
-                tab: .comments, topInset: 0, bottomInset: 96, minimumPlayerHeight: 56, standardHorizontalInset: 16,
-                trailingHorizontalInset: trailingPadding, isActive: true, tabSwipeDriver: nil, sheetDriver: nil,
-                showsBottomEdgeEffect: false, scrollAdjustment: nil, onScrollOffsetChange: nil,
-                onScrollPhaseChange: nil)
+                tab: .comments, topInset: 0, bottomInset: 96, minimumPlayerHeight: 56,
+                standardHorizontalInset: horizontalPadding, trailingHorizontalInset: trailingPadding, isActive: true,
+                tabSwipeDriver: nil, sheetDriver: nil, showsBottomEdgeEffect: false, scrollAdjustment: nil,
+                onScrollOffsetChange: nil, onScrollPhaseChange: nil)
             return VideoDetailCommentsTableViewHost(
-                store: store, actions: actions, style: .plain, horizontalPadding: 16, trailingPadding: trailingPadding,
-                ownerMID: nil, diagnosticsMetricsID: "BV1duoOuterTrailing", cellEnvironment: cellEnvironment,
-                context: context)
+                store: store, actions: actions, style: .plain, horizontalPadding: horizontalPadding,
+                trailingPadding: trailingPadding, ownerMID: nil, diagnosticsMetricsID: "BV1duoOuterTrailing",
+                cellEnvironment: cellEnvironment, context: context)
         }
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 466, height: 678))
+        window.overrideUserInterfaceStyle = .light
+        window.backgroundColor = .white
         let hostController = UIHostingController(rootView: makeHost(trailingPadding: 16))
         window.rootViewController = hostController
         window.makeKeyAndVisible()
@@ -784,39 +792,142 @@ import XCTest
         func settleLayout() async {
             window.setNeedsLayout()
             window.layoutIfNeeded()
+            if let table = findTableView(in: hostController.view) {
+                table.setNeedsLayout()
+                table.layoutIfNeeded()
+                for cell in table.visibleCells {
+                    cell.setNeedsLayout()
+                    cell.layoutIfNeeded()
+                }
+            }
+            CATransaction.flush()
             await Task.yield()
-            try? await Task.sleep(nanoseconds: 50_000_000)
+            try? await Task.sleep(nanoseconds: 60_000_000)
             window.layoutIfNeeded()
+            if let table = findTableView(in: hostController.view) {
+                table.layoutIfNeeded()
+                for cell in table.visibleCells {
+                    cell.setNeedsLayout()
+                    cell.layoutIfNeeded()
+                }
+            }
+            CATransaction.flush()
         }
         func findTableView(in root: UIView) -> UITableView? {
             if let table = root as? UITableView { return table }
             for child in root.subviews { if let found = findTableView(in: child) { return found } }
             return nil
         }
+        func countInkPixels(in cell: UITableViewCell, rect: CGRect) -> Int {
+            cell.setNeedsLayout()
+            cell.layoutIfNeeded()
+            CATransaction.flush()
+            let bounds = cell.bounds
+            guard bounds.width > 1, bounds.height > 1 else { return 0 }
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            format.opaque = true
+            let image = UIGraphicsImageRenderer(size: bounds.size, format: format).image { ctx in
+                UIColor.white.setFill()
+                ctx.fill(bounds)
+                cell.layer.render(in: ctx.cgContext)
+            }
+            guard let cgImage = image.cgImage,
+                let data = cgImage.dataProvider?.data,
+                let bytes = CFDataGetBytePtr(data)
+            else { return 0 }
+            let width = cgImage.width
+            let height = cgImage.height
+            let bytesPerRow = cgImage.bytesPerRow
+            let bpp = cgImage.bitsPerPixel / 8
+            let minX = max(0, Int(rect.minX.rounded(.down)))
+            let maxX = min(width, Int(rect.maxX.rounded(.up)))
+            let minY = max(0, Int(rect.minY.rounded(.down)))
+            let maxY = min(height, Int(rect.maxY.rounded(.up)))
+            var count = 0
+            for y in minY..<maxY {
+                for x in minX..<maxX {
+                    let offset = y * bytesPerRow + x * bpp
+                    let r = bytes[offset]
+                    let g = bytes[offset + 1]
+                    let b = bytes[offset + 2]
+                    if r < 245 || g < 245 || b < 245 { count += 1 }
+                }
+            }
+            return count
+        }
+
+        // 1. 骨架屏同样仅偏移点赞占位，正文保持全宽
+        let skeletonMetrics = CommentSkeletonColumnMetrics(availableWidth: 390, likeButtonTrailingPadding: 62)
+        XCTAssertEqual(skeletonMetrics.bodyFullWidth, 390, "骨架屏评论正文应保持全宽，不受 78pt 按钮避让影响")
+        XCTAssertLessThanOrEqual(
+            skeletonMetrics.nameWidth + skeletonMetrics.metaWidth + skeletonMetrics.likeWidth, 390 - 62)
+
+        // 右侧悬浮竖栏避让区域（x ∈ [395, 455]）与避让后的点赞按钮区域（x ∈ [325, 390]）
+        let headerRightRailZone = CGRect(x: 395, y: 8, width: 60, height: 28)
+        let headerClearedLikeZone = CGRect(x: 325, y: 8, width: 65, height: 28)
+        let bodyRightZone = CGRect(x: 395, y: 38, width: 58, height: 48)
+
+        // 2. 横向底栏（trailingPadding = 16，额外按钮偏移 = 0）
         await settleLayout()
         let tableView = try XCTUnwrap(findTableView(in: hostController.view))
         tableView.layoutIfNeeded()
+        XCTAssertEqual(tableView.bounds.width, 466, accuracy: 1.0)
         let horizontalRowHeight = tableView.rectForRow(at: IndexPath(row: 1, section: 0)).height
         XCTAssertGreaterThan(horizontalRowHeight, 40)
+        let horizontalCell = try XCTUnwrap(tableView.cellForRow(at: IndexPath(row: 1, section: 0)))
+        XCTAssertGreaterThan(
+            countInkPixels(in: horizontalCell, rect: headerRightRailZone), 15,
+            "横向底栏下评论点赞按钮应位于标准右侧区域 (x=395..455)"
+        )
+        XCTAssertGreaterThan(
+            countInkPixels(in: horizontalCell, rect: bodyRightZone), 20,
+            "横向底栏下评论正文应延伸至标准右侧区域"
+        )
 
-        // 切换至 Duo 外屏竖栏 78pt 避让：行宽缩窄 62pt，缓存行高应失效并测得更高行高
+        // 3. 切换至 Duo 外屏竖栏（trailingPadding = 78，仅点赞按钮左移 62pt，正文保持 16pt 全宽）
         hostController.rootView = makeHost(trailingPadding: 78)
         await settleLayout()
         tableView.layoutIfNeeded()
         let verticalRailRowHeight = tableView.rectForRow(at: IndexPath(row: 1, section: 0)).height
+        XCTAssertEqual(
+            verticalRailRowHeight, horizontalRowHeight, accuracy: 1.0,
+            "评论正文不避让 78pt，长评论行高应与横向底栏保持一致 (16pt=\(horizontalRowHeight), 78pt=\(verticalRailRowHeight))"
+        )
+        let verticalCell = try XCTUnwrap(tableView.cellForRow(at: IndexPath(row: 1, section: 0)))
+        XCTAssertEqual(
+            countInkPixels(in: verticalCell, rect: headerRightRailZone), 0,
+            "Duo 外屏开启右侧竖栏后，评论点赞按钮应完全移出右侧悬浮竖栏区域 (x=395..455)"
+        )
         XCTAssertGreaterThan(
-            verticalRailRowHeight, horizontalRowHeight + 10,
-            "右侧避让增至 78pt 后应清空缓存行高并因换行增加而测得更高行高 (16pt=\(horizontalRowHeight), 78pt=\(verticalRailRowHeight))"
+            countInkPixels(in: verticalCell, rect: headerClearedLikeZone), 15,
+            "Duo 外屏开启右侧竖栏后，评论点赞按钮应左移至避让区 (x=325..390)"
+        )
+        XCTAssertGreaterThan(
+            countInkPixels(in: verticalCell, rect: bodyRightZone), 20,
+            "Duo 外屏开启右侧竖栏后，评论正文仍应保持全宽延伸至右侧区域，不避让 78pt"
         )
 
-        // 切回 16pt 横向底栏：行高应重新收紧回接近初始高度
+        // 4. 切回 16pt 横向底栏：点赞按钮恢复原位，正文行高仍不变
         hostController.rootView = makeHost(trailingPadding: 16)
         await settleLayout()
         tableView.layoutIfNeeded()
         let restoredRowHeight = tableView.rectForRow(at: IndexPath(row: 1, section: 0)).height
-        XCTAssertLessThan(
-            restoredRowHeight, verticalRailRowHeight - 10,
-            "右侧避让恢复为 16pt 后应清空缓存行高并恢复更紧凑的行高 (78pt=\(verticalRailRowHeight), restored=\(restoredRowHeight))"
+        XCTAssertEqual(restoredRowHeight, horizontalRowHeight, accuracy: 1.0)
+        let restoredCell = try XCTUnwrap(tableView.cellForRow(at: IndexPath(row: 1, section: 0)))
+        XCTAssertGreaterThan(
+            countInkPixels(in: restoredCell, rect: headerRightRailZone), 15,
+            "切回横向底栏后评论点赞按钮应恢复原右侧位置"
+        )
+
+        // 5. 正向对照：若正文宽度真的缩窄 62pt（左右各缩 31pt），行高会明显增大，反向证实步骤 3 正文确实未收缩
+        hostController.rootView = makeHost(horizontalPadding: 47, trailingPadding: 47)
+        await settleLayout()
+        tableView.layoutIfNeeded()
+        let narrowBodyRowHeight = tableView.rectForRow(at: IndexPath(row: 1, section: 0)).height
+        XCTAssertGreaterThan(
+            narrowBodyRowHeight, verticalRailRowHeight + 10,
+            "正向对照：正文宽度缩窄 62pt 时长评论行高应明显增加 (full=\(verticalRailRowHeight), narrow=\(narrowBodyRowHeight))"
         )
     }
 }

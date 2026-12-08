@@ -41,9 +41,10 @@ import UIKit
         coordinator.detach(from: view)
     }
     private var coordinatorProps: Coordinator.Props {
-        Coordinator.Props(
+        let effectiveTrailing = trailingPadding ?? horizontalPadding
+        return Coordinator.Props(
             store: store, actions: actions, style: style, horizontalPadding: horizontalPadding,
-            trailingPadding: trailingPadding ?? horizontalPadding, ownerMID: ownerMID,
+            likeButtonTrailingPadding: max(effectiveTrailing - horizontalPadding, 0), ownerMID: ownerMID,
             diagnosticsMetricsID: diagnosticsMetricsID, cellEnvironment: cellEnvironment, tab: context.tab,
             topInset: context.topInset, bottomInset: context.bottomInset,
             minimumPlayerHeight: context.minimumPlayerHeight, isActive: context.isActive,
@@ -164,6 +165,7 @@ extension View {
             if tracksIntrinsicContentSize {
                 hostingController.view.invalidateIntrinsicContentSize()
             }
+            hostingController.view.setNeedsLayout()
             return
         }
         let controller = makeClearHostingController(rootView: rootView, sizingOptions: targetOptions)
@@ -188,7 +190,7 @@ private struct VideoDetailCommentRowHostView: View {
     let displayItem: VideoDetailCommentDisplayItem
     let style: CommentSectionStyle
     let horizontalPadding: CGFloat
-    let trailingPadding: CGFloat
+    let likeButtonTrailingPadding: CGFloat
     let ownerMID: Int?
     let cellEnvironment: VideoDetailCommentsCellEnvironment
     let showReplies: () -> Void
@@ -200,11 +202,12 @@ private struct VideoDetailCommentRowHostView: View {
     var body: some View {
         VStack(spacing: 0) {
             CommentRow(
-                item: displayItem, style: style, showReplies: showReplies, showReplyInThread: showReplyInThread,
+                item: displayItem, style: style, likeButtonTrailingPadding: likeButtonTrailingPadding,
+                showReplies: showReplies, showReplyInThread: showReplyInThread,
                 replyToComment: replyToComment, onExpandText: onExpandText
-            ).equatable().padding(.leading, horizontalPadding).padding(.trailing, trailingPadding)
+            ).equatable().padding(.horizontal, horizontalPadding)
             Divider().padding(.leading, horizontalPadding + CommentRowMetrics.contentLeadingOffset).padding(
-                .trailing, trailingPadding)
+                .trailing, horizontalPadding)
         }.frame(width: fixedWidth, alignment: .topLeading).applyingCommentsCellEnvironment(
             cellEnvironment, ownerMID: ownerMID
         ).environment(\.isOffscreenCommentHeightMeasurement, isOffscreenMeasurement)
@@ -234,7 +237,7 @@ private struct VideoDetailCommentRowHostView: View {
             let actions: VideoDetailCommentsSectionActions
             let style: CommentSectionStyle
             let horizontalPadding: CGFloat
-            let trailingPadding: CGFloat
+            let likeButtonTrailingPadding: CGFloat
             let ownerMID: Int?
             let diagnosticsMetricsID: String
             let cellEnvironment: VideoDetailCommentsCellEnvironment
@@ -401,7 +404,7 @@ private struct VideoDetailCommentRowHostView: View {
                     != props.cellEnvironment.commentInlineReplyExpandThreshold
             let paddingChanged =
                 abs(self.props.horizontalPadding - props.horizontalPadding) > 0.5
-                || abs(self.props.trailingPadding - props.trailingPadding) > 0.5
+                || abs(self.props.likeButtonTrailingPadding - props.likeButtonTrailingPadding) > 0.5
             let layoutChanged =
                 self.props.style != props.style || paddingChanged
                 || self.props.ownerMID != props.ownerMID || collapseLineLimitChanged
@@ -462,7 +465,11 @@ private struct VideoDetailCommentRowHostView: View {
                         seedMissingItems(items: [.header], width: tableView.bounds.width)
                     }
                 }
-                tableView?.reloadData()
+                if let dataSource {
+                    dataSource.applySnapshotUsingReloadData(dataSource.snapshot())
+                } else {
+                    tableView?.reloadData()
+                }
             }
             if activeChanged, props.tabSwipeDriver == nil { updateAccessibility() }
             if let scrollAdjustment, scrollAdjustment.tab == props.tab, scrollAdjustment.token != lastAdjustmentToken {
@@ -656,12 +663,11 @@ private struct VideoDetailCommentRowHostView: View {
                 CommentHeaderBar(
                     selectedSort: props.store.selectedSort, onOpenCommentComposer: props.actions.openCommentComposer,
                     selectSort: props.actions.selectCommentSortAction
-                ).padding(.leading, props.horizontalPadding).padding(.trailing, props.trailingPadding).padding(
-                    .top, Self.listTopPadding
-                ).padding(.bottom, 10)
+                ).padding(.horizontal, props.horizontalPadding).padding(.top, Self.listTopPadding).padding(.bottom, 10)
             case .loading:
                 CommentsSkeletonContent(
-                    horizontalPadding: props.horizontalPadding, trailingPadding: props.trailingPadding
+                    horizontalPadding: props.horizontalPadding,
+                    likeButtonTrailingPadding: props.likeButtonTrailingPadding
                 )
                     .frame(maxWidth: .infinity, alignment: .topLeading)
                     .accessibilityElement(children: .ignore)
@@ -669,16 +675,15 @@ private struct VideoDetailCommentRowHostView: View {
                     .accessibilityIdentifier("comments.loading")
             case .error(let message):
                 CommentUnavailableStateView(kind: .failed(message: message, retry: props.actions.retryCommentsAction))
-                    .padding(.leading, props.horizontalPadding).padding(.trailing, props.trailingPadding).frame(
+                    .padding(.horizontal, props.horizontalPadding).frame(
                         minHeight: emptyStateMinimumHeight, alignment: .center)
             case .reloadPrompt:
                 CommentUnavailableStateView(kind: .reloadPrompt(retry: props.actions.retryCommentsAction)).padding(
-                    .leading, props.horizontalPadding
-                ).padding(.trailing, props.trailingPadding).frame(
-                    minHeight: emptyStateMinimumHeight, alignment: .center)
+                    .horizontal, props.horizontalPadding
+                ).frame(minHeight: emptyStateMinimumHeight, alignment: .center)
             case .empty:
                 CommentUnavailableStateView(kind: .empty(openCommentComposer: props.actions.openCommentComposer))
-                    .padding(.leading, props.horizontalPadding).padding(.trailing, props.trailingPadding).frame(
+                    .padding(.horizontal, props.horizontalPadding).frame(
                         minHeight: emptyStateMinimumHeight, alignment: .center
                     ).accessibilityIdentifier("comments.empty")
             case .spacer: Color.clear.frame(height: 1)
@@ -687,8 +692,7 @@ private struct VideoDetailCommentRowHostView: View {
                 CommentsTableFooterContent(
                     loadMoreState: props.store.loadMoreState, hasMoreComments: props.store.hasMoreComments,
                     foldCard: props.store.foldCard, isLoadingFoldedComments: props.store.isLoadingFoldedComments,
-                    horizontalPadding: props.horizontalPadding, trailingPadding: props.trailingPadding,
-                    loadMore: props.actions.loadMoreCommentsAction,
+                    horizontalPadding: props.horizontalPadding, loadMore: props.actions.loadMoreCommentsAction,
                     loadFoldedComments: props.actions.loadFoldedCommentsAction)
             }
         }
@@ -906,7 +910,7 @@ private struct VideoDetailCommentRowHostView: View {
             let actions = props.actions
             return VideoDetailCommentRowHostView(
                 displayItem: displayItem, style: props.style, horizontalPadding: props.horizontalPadding,
-                trailingPadding: props.trailingPadding,
+                likeButtonTrailingPadding: props.likeButtonTrailingPadding,
                 ownerMID: props.ownerMID, cellEnvironment: props.cellEnvironment,
                 showReplies: { actions.showReplies(displayItem.comment) },
                 showReplyInThread: { targetReply in actions.showReply(displayItem.comment, targetReply: targetReply) },
@@ -964,19 +968,20 @@ private struct VideoDetailCommentRowHostView: View {
             else { return }
             let targetWidth = pendingDeferredSeedWidth
             let targetHorizontalPadding = props.horizontalPadding
-            let targetTrailingPadding = props.trailingPadding
+            let targetLikeButtonTrailingPadding = props.likeButtonTrailingPadding
             deferredSeedTask = Task { @MainActor [weak self] in
                 defer { self?.deferredSeedTask = nil }
                 while let self, !Task.isCancelled, self.isAttached, !self.pendingDeferredSeedItems.isEmpty,
                     abs(self.lastCachedWidth - targetWidth) <= 0.5,
                     abs(self.props.horizontalPadding - targetHorizontalPadding) <= 0.5,
-                    abs(self.props.trailingPadding - targetTrailingPadding) <= 0.5, let tableView = self.tableView,
+                    abs(self.props.likeButtonTrailingPadding - targetLikeButtonTrailingPadding) <= 0.5,
+                    let tableView = self.tableView,
                     !tableView.isDragging, !tableView.isDecelerating
                 {
                     await Task.yield()
                     guard !Task.isCancelled, self.isAttached, abs(self.lastCachedWidth - targetWidth) <= 0.5,
                         abs(self.props.horizontalPadding - targetHorizontalPadding) <= 0.5,
-                        abs(self.props.trailingPadding - targetTrailingPadding) <= 0.5,
+                        abs(self.props.likeButtonTrailingPadding - targetLikeButtonTrailingPadding) <= 0.5,
                         !tableView.isDragging, !tableView.isDecelerating
                     else { return }
                     let frameBudgetStart = CACurrentMediaTime()
@@ -1040,7 +1045,6 @@ private struct CommentsTableFooterContent: View {
     let foldCard: CommentFoldCard?
     let isLoadingFoldedComments: Bool
     let horizontalPadding: CGFloat
-    let trailingPadding: CGFloat
     let loadMore: () -> Void
     let loadFoldedComments: () -> Void
     var body: some View {
@@ -1068,7 +1072,7 @@ private struct CommentsTableFooterContent: View {
                 Text("没有更多评论了").font(.caption).foregroundStyle(CommentPalette.tertiaryMeta).frame(maxWidth: .infinity)
                     .padding(.vertical, 14)
             }
-        }.padding(.leading, horizontalPadding).padding(.trailing, trailingPadding).padding(.top, 8)
+        }.padding(.horizontal, horizontalPadding).padding(.top, 8)
     }
 }
 

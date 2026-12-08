@@ -42,14 +42,15 @@ struct CommentSkeletonColumnMetrics: Equatable {
     let bodyShortWidth: CGFloat
     let replyWidth: CGFloat
 
-    init(availableWidth: CGFloat) {
+    init(availableWidth: CGFloat, likeButtonTrailingPadding: CGFloat = 0) {
         let width = max(availableWidth, 0)
+        let headerWidth = max(width - max(likeButtonTrailingPadding, 0), 0)
         let spacing = VideoDetailSkeletonStyle.commentLineSpacing
-        let resolvedName = min(VideoDetailSkeletonStyle.commentNameWidth, (width * 0.43).rounded())
-        let rawMeta = min(VideoDetailSkeletonStyle.commentMetaWidth, (width * 0.27).rounded())
-        let resolvedMeta = min(rawMeta, max(width - resolvedName - spacing, 0))
-        let remainingForLike = max(width - resolvedName - resolvedMeta - spacing * 3, 0)
-        let desiredLike = min(VideoDetailSkeletonStyle.commentLikeWidth, max(28, (width * 0.17).rounded()))
+        let resolvedName = min(VideoDetailSkeletonStyle.commentNameWidth, (headerWidth * 0.43).rounded())
+        let rawMeta = min(VideoDetailSkeletonStyle.commentMetaWidth, (headerWidth * 0.27).rounded())
+        let resolvedMeta = min(rawMeta, max(headerWidth - resolvedName - spacing, 0))
+        let remainingForLike = max(headerWidth - resolvedName - resolvedMeta - spacing * 3, 0)
+        let desiredLike = min(VideoDetailSkeletonStyle.commentLikeWidth, max(28, (headerWidth * 0.17).rounded()))
         self.nameWidth = resolvedName
         self.metaWidth = resolvedMeta
         self.likeWidth = min(desiredLike, remainingForLike)
@@ -60,6 +61,7 @@ struct CommentSkeletonColumnMetrics: Equatable {
 }
 
 private struct CommentSkeletonTextColumnLayout: Layout {
+    var likeButtonTrailingPadding: CGFloat = 0
     private static let headerHeight: CGFloat = max(
         VideoDetailSkeletonStyle.commentNameHeight, VideoDetailSkeletonStyle.commentMetaHeight)
     private static let totalHeight: CGFloat =
@@ -83,7 +85,9 @@ private struct CommentSkeletonTextColumnLayout: Layout {
 
     func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
         guard subviews.count == 6 else { return }
-        let metrics = CommentSkeletonColumnMetrics(availableWidth: bounds.width)
+        let trailingOffset = max(likeButtonTrailingPadding, 0)
+        let metrics = CommentSkeletonColumnMetrics(
+            availableWidth: bounds.width, likeButtonTrailingPadding: trailingOffset)
         let lineSpacing = VideoDetailSkeletonStyle.commentLineSpacing
         let headerMidY = bounds.minY + Self.headerHeight / 2
 
@@ -97,7 +101,7 @@ private struct CommentSkeletonTextColumnLayout: Layout {
             anchor: .leading,
             proposal: ProposedViewSize(width: metrics.metaWidth, height: VideoDetailSkeletonStyle.commentMetaHeight))
         subviews[2].place(
-            at: CGPoint(x: bounds.maxX, y: headerMidY),
+            at: CGPoint(x: max(bounds.minX, bounds.maxX - trailingOffset), y: headerMidY),
             anchor: .trailing,
             proposal: ProposedViewSize(width: metrics.likeWidth, height: VideoDetailSkeletonStyle.commentMetaHeight))
 
@@ -131,9 +135,8 @@ private func skeletonBar() -> some View {
 struct CommentsSkeletonContent: View {
     var rowCount = 4
     let horizontalPadding: CGFloat
-    var trailingPadding: CGFloat? = nil
+    var likeButtonTrailingPadding: CGFloat = 0
     var body: some View {
-        let effectiveTrailingPadding = trailingPadding ?? horizontalPadding
         let dividerLeading =
             horizontalPadding + VideoDetailSkeletonStyle.commentAvatarSize + VideoDetailSkeletonStyle.commentRowSpacing
         VStack(alignment: .leading, spacing: 0) {
@@ -142,7 +145,7 @@ struct CommentsSkeletonContent: View {
                     Circle().fill(VideoDetailTheme.secondarySurface).frame(
                         width: VideoDetailSkeletonStyle.commentAvatarSize,
                         height: VideoDetailSkeletonStyle.commentAvatarSize)
-                    CommentSkeletonTextColumnLayout {
+                    CommentSkeletonTextColumnLayout(likeButtonTrailingPadding: likeButtonTrailingPadding) {
                         skeletonBar()
                         skeletonBar()
                         skeletonBar()
@@ -152,8 +155,8 @@ struct CommentsSkeletonContent: View {
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(
                     .vertical, VideoDetailSkeletonStyle.commentRowVerticalPadding
-                ).padding(.leading, horizontalPadding).padding(.trailing, effectiveTrailingPadding)
-                Divider().padding(.leading, dividerLeading).padding(.trailing, effectiveTrailingPadding)
+                ).padding(.horizontal, horizontalPadding)
+                Divider().padding(.leading, dividerLeading).padding(.trailing, horizontalPadding)
             }
         }.frame(maxWidth: .infinity, alignment: .leading).accessibilityLabel("正在加载评论")
     }
@@ -323,6 +326,7 @@ struct CommentRow: View, Equatable {
     @Environment(\.commentInlineReplyExpandThreshold) private var inlineReplyExpandThreshold
     let item: VideoDetailCommentDisplayItem
     let style: CommentSectionStyle
+    var likeButtonTrailingPadding: CGFloat = 0
     let showReplies: () -> Void
     var showReplyInThread: ((Comment) -> Void)? = nil
     var replyToComment: ((Comment) -> Void)? = nil
@@ -331,6 +335,7 @@ struct CommentRow: View, Equatable {
     private var display: VideoDetailCommentDisplayModel { item.display }
     static func == (lhs: CommentRow, rhs: CommentRow) -> Bool {
         lhs.item == rhs.item && lhs.style == rhs.style
+            && lhs.likeButtonTrailingPadding == rhs.likeButtonTrailingPadding
             && lhs.longPressCommentActionsEnabled == rhs.longPressCommentActionsEnabled
             && (lhs.showReplyInThread != nil) == (rhs.showReplyInThread != nil)
             && (lhs.replyToComment != nil) == (rhs.replyToComment != nil)
@@ -360,7 +365,7 @@ struct CommentRow: View, Equatable {
                 }
                 Spacer(minLength: 8)
                 CommentLikeButton(comment: comment)
-            }
+            }.padding(.trailing, max(likeButtonTrailingPadding, 0))
         } bodyContent: {
             CommentTranslatableBodyView(
                 comment: comment, font: .subheadline, textColor: CommentPalette.bodyText, emoteSize: 21,
@@ -403,46 +408,43 @@ private struct CommentsSectionView: View {
     let actions: VideoDetailCommentsSectionActions
     var body: some View {
         let pad = standardHorizontalInset
-        let trailingPad = commentsTrailingInset ?? pad
+        let likeButtonTrailingPad = max((commentsTrailingInset ?? pad) - pad, 0)
         let shouldShowLoading = store.state.isLoading || store.state == .idle
         let state = CommentsSectionContentState(store: store, shouldShowLoadingPlaceholder: shouldShowLoading)
         VStack(alignment: .leading, spacing: 10) {
             CommentHeaderBar(
                 selectedSort: store.selectedSort, onOpenCommentComposer: actions.openCommentComposer,
                 selectSort: actions.selectCommentSortAction
-            ).padding(.leading, pad).padding(.trailing, trailingPad)
+            ).padding(.horizontal, pad)
             switch state {
-            case .loading: CommentsSkeletonContent(horizontalPadding: pad, trailingPadding: trailingPad)
+            case .loading:
+                CommentsSkeletonContent(horizontalPadding: pad, likeButtonTrailingPadding: likeButtonTrailingPad)
             case .failed(let message):
                 CommentUnavailableStateView(kind: .failed(message: message, retry: actions.retryCommentsAction))
-                    .padding(.leading, pad).padding(.trailing, trailingPad).frame(
-                        minHeight: max(emptyStateMinimumHeight, 240), alignment: .center
-                    ).clipped()
+                    .padding(.horizontal, pad).frame(minHeight: max(emptyStateMinimumHeight, 240), alignment: .center)
+                    .clipped()
             case .empty:
                 CommentUnavailableStateView(kind: .empty(openCommentComposer: actions.openCommentComposer)).padding(
-                    .leading, pad
-                ).padding(.trailing, trailingPad).frame(
-                    minHeight: max(emptyStateMinimumHeight, 240), alignment: .center
-                ).clipped()
+                    .horizontal, pad
+                ).frame(minHeight: max(emptyStateMinimumHeight, 240), alignment: .center).clipped()
             case .reloadPrompt:
                 CommentUnavailableStateView(kind: .reloadPrompt(retry: actions.retryCommentsAction)).padding(
-                    .leading, pad
-                ).padding(.trailing, trailingPad).frame(
-                    minHeight: max(emptyStateMinimumHeight, 240), alignment: .center
-                ).clipped()
+                    .horizontal, pad
+                ).frame(minHeight: max(emptyStateMinimumHeight, 240), alignment: .center).clipped()
             case .spacer: Color.clear.frame(height: 1)
             case .loaded:
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(store.commentItems) { item in
                         CommentRow(
-                            item: item, style: style, showReplies: { actions.showReplies(item.comment) },
+                            item: item, style: style, likeButtonTrailingPadding: likeButtonTrailingPad,
+                            showReplies: { actions.showReplies(item.comment) },
                             showReplyInThread: { actions.showReply(item.comment, targetReply: $0) },
                             replyToComment: actions.replyToComment
-                        ).equatable().padding(.leading, pad).padding(.trailing, trailingPad)
+                        ).equatable().padding(.horizontal, pad)
                         Divider().padding(.leading, pad + CommentRowMetrics.contentLeadingOffset).padding(
-                            .trailing, trailingPad)
+                            .trailing, pad)
                     }
-                    loadMoreFooter.padding(.leading, pad).padding(.trailing, trailingPad).padding(.top, 8)
+                    loadMoreFooter.padding(.horizontal, pad).padding(.top, 8)
                 }
             }
         }.background(style == .grouped ? VideoDetailTheme.surface : Color.clear).task(
@@ -496,11 +498,12 @@ struct InitialVideoDetailCommentsContentPage: View {
     @Environment(\.videoDetailStandardHorizontalInset) private var standardHorizontalInset
     @Environment(\.videoDetailCommentsTrailingInset) private var commentsTrailingInset
     var body: some View {
-        let trailingPad = commentsTrailingInset ?? standardHorizontalInset
+        let likeButtonTrailingPad = max((commentsTrailingInset ?? standardHorizontalInset) - standardHorizontalInset, 0)
         VStack(alignment: .leading, spacing: 12) {
             CommentHeaderBar(selectedSort: .hot, isInteractive: false, onOpenCommentComposer: nil, selectSort: { _ in })
-                .padding(.leading, standardHorizontalInset).padding(.trailing, trailingPad)
-            CommentsSkeletonContent(horizontalPadding: standardHorizontalInset, trailingPadding: trailingPad)
+                .padding(.horizontal, standardHorizontalInset)
+            CommentsSkeletonContent(
+                horizontalPadding: standardHorizontalInset, likeButtonTrailingPadding: likeButtonTrailingPad)
         }.padding(.vertical, 10).allowsHitTesting(false).padding(.top, VideoDetailContentPageMetrics.commentsTopPadding)
     }
 }
