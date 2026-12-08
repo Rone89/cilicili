@@ -277,23 +277,31 @@ struct MineDisplaySettingsSection: View {
                 get: { libraryStore.force120HzScrollingEnabled },
                 set: { libraryStore.setForce120HzScrollingEnabled($0) })
         }
-        Section("折叠屏栏位（iPhone Duo）") {
+        Section {
             MineSettingsMenuPicker(
-                "外屏 TabBar 与工具栏方向",
-                info: "选择 iPhone Duo 外屏使用底部横向栏或右侧竖向栏；外屏默认隐藏顶部时间与信号状态栏。",
-                get: { libraryStore.duoOuterBarAxis },
-                set: { libraryStore.setDuoOuterBarAxis($0) }
+                "TabBar 与工具栏方向",
+                info: "统一控制 iPhone Duo 外屏与展开内屏横屏的 TabBar 及工具栏方向（内屏竖屏由系统固定采用底部横向栏）；外屏默认隐藏顶部时间与信号状态栏。",
+                get: { libraryStore.duoBarAxis },
+                set: { libraryStore.setDuoBarAxis($0) }
             ) {
                 ForEach(DuoBarAxisPreference.allCases) { axis in Text(axis.title).tag(axis) }
-            }.accessibilityIdentifier("settings.display.duoOuterBarAxis")
-            MineSettingsMenuPicker(
-                "内屏横屏 TabBar 与工具栏方向",
-                info: "选择 iPhone Duo 展开内屏横屏时使用底部横向栏或右侧竖向栏；内屏竖屏由系统固定采用底部横向栏。",
-                get: { libraryStore.duoInnerBarAxis },
-                set: { libraryStore.setDuoInnerBarAxis($0) }
-            ) {
-                ForEach(DuoBarAxisPreference.allCases) { axis in Text(axis.title).tag(axis) }
-            }.accessibilityIdentifier("settings.display.duoInnerBarAxis")
+            }.accessibilityIdentifier("settings.display.duoBarAxis")
+            if libraryStore.duoBarAxis == .vertical {
+                MineSettingsToggle(
+                    "隐藏视频页工具栏发弹幕按钮",
+                    info: "开启后将隐藏 iPhone Duo 外屏与内屏横屏视频播放页右侧竖栏中的发送弹幕按钮，仍可使用视频播放控件中的发送弹幕按钮。",
+                    get: { libraryStore.hidesDuoVerticalRailDanmakuButton },
+                    set: { libraryStore.setHidesDuoVerticalRailDanmakuButton($0) }
+                ).accessibilityIdentifier("settings.display.hidesDuoVerticalRailDanmakuButton")
+            }
+        } header: {
+            Text("折叠屏栏位（iPhone Duo）")
+        } footer: {
+            if libraryStore.duoBarAxis == .vertical {
+                Text("开启“隐藏视频页工具栏发弹幕按钮”后，外屏与内屏横屏视频播放页右侧竖栏将不再显示发送弹幕按钮；隐藏后仍可使用视频控件中的发送弹幕按钮。")
+            } else {
+                Text("统一控制 iPhone Duo 外屏与展开内屏横屏的 TabBar 及工具栏方向；内屏竖屏由系统固定采用底部横向栏。")
+            }
         }
     }
 }

@@ -1145,15 +1145,48 @@ import XCTest
         defaults.removePersistentDomain(forName: suiteName)
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let store = LibraryStore(userDefaults: defaults)
+        XCTAssertEqual(store.duoBarAxis, .horizontal)
         XCTAssertEqual(store.duoOuterBarAxis, .horizontal)
         XCTAssertEqual(store.duoInnerBarAxis, .horizontal)
-        store.setDuoOuterBarAxis(.vertical)
-        store.setDuoInnerBarAxis(.vertical)
+        XCTAssertFalse(store.hidesDuoVerticalRailDanmakuButton)
+
+        // 统一设置 duoBarAxis 后外屏与内屏同步切换
+        store.setDuoBarAxis(.vertical)
+        store.setHidesDuoVerticalRailDanmakuButton(true)
+        XCTAssertEqual(store.duoBarAxis, .vertical)
         XCTAssertEqual(store.duoOuterBarAxis, .vertical)
         XCTAssertEqual(store.duoInnerBarAxis, .vertical)
+        XCTAssertTrue(store.hidesDuoVerticalRailDanmakuButton)
+
         let snapshot = RootRuntimeSettingsSnapshot(libraryStore: store)
+        XCTAssertEqual(snapshot.duoBarAxis, .vertical)
         XCTAssertEqual(snapshot.duoOuterBarAxis, .vertical)
         XCTAssertEqual(snapshot.duoInnerBarAxis, .vertical)
+
+        let videoRuntimeStore = VideoDetailRuntimeSettingsStore()
+        videoRuntimeStore.bind(store)
+        XCTAssertTrue(videoRuntimeStore.hidesDuoVerticalRailDanmakuButton)
+
+        // 右侧竖栏开关仅在右侧竖栏生效，不影响底部横向栏
+        XCTAssertFalse(
+            VideoDetailBottomToolbarModifier.showsToolbarDanmakuButton(
+                hasHandler: true, isVerticalRightRail: true, hidesVerticalRailDanmakuButton: true
+            ),
+            "使用右侧竖栏且开启隐藏开关时应隐藏视频页工具栏发送弹幕按钮"
+        )
+        XCTAssertTrue(
+            VideoDetailBottomToolbarModifier.showsToolbarDanmakuButton(
+                hasHandler: true, isVerticalRightRail: true, hidesVerticalRailDanmakuButton: false
+            ),
+            "关闭隐藏开关时右侧竖栏应正常显示发送弹幕按钮"
+        )
+        XCTAssertTrue(
+            VideoDetailBottomToolbarModifier.showsToolbarDanmakuButton(
+                hasHandler: true, isVerticalRightRail: false, hidesVerticalRailDanmakuButton: true
+            ),
+            "底部横向栏下不得隐藏视频页工具栏发送弹幕按钮"
+        )
+
         let archive = SettingsBackupService.exportArchive(from: defaults)
         let data = try SettingsBackupService.encodeJSON(archive)
         let decoded = try SettingsBackupService.decodeJSON(data)
@@ -1163,8 +1196,19 @@ import XCTest
         defer { restoreDefaults.removePersistentDomain(forName: restoreSuiteName) }
         try SettingsBackupService.importArchive(decoded, into: restoreDefaults)
         let restoredStore = LibraryStore(userDefaults: restoreDefaults)
+        XCTAssertEqual(restoredStore.duoBarAxis, .vertical)
         XCTAssertEqual(restoredStore.duoOuterBarAxis, .vertical)
         XCTAssertEqual(restoredStore.duoInnerBarAxis, .vertical)
+        XCTAssertTrue(restoredStore.hidesDuoVerticalRailDanmakuButton)
+
+        // 旧版拆分键自动迁移至统一 duoBarAxis
+        let legacySuiteName = "cc.bili.tests.duoBarAxis.legacy.\(UUID().uuidString)"
+        let legacyDefaults = try XCTUnwrap(UserDefaults(suiteName: legacySuiteName))
+        legacyDefaults.removePersistentDomain(forName: legacySuiteName)
+        defer { legacyDefaults.removePersistentDomain(forName: legacySuiteName) }
+        legacyDefaults.set(DuoBarAxisPreference.vertical.rawValue, forKey: LibraryStore.duoOuterBarAxisKey)
+        let migratedStore = LibraryStore(userDefaults: legacyDefaults)
+        XCTAssertEqual(migratedStore.duoBarAxis, .vertical)
     }
     func testSplitColumnSheetDismissRemovesOverlayContainerAndNotifiesVisibilityChange() async throws {
         let dependencies = AppDependencies()

@@ -63,8 +63,7 @@ nonisolated struct AppVideoSheetContext: Equatable, Sendable {
             playerBottomY: playerBottomY,
             videoAspectRatio: videoAspectRatio,
             usesRegularFloatingSheet: horizontalSizeClassIsRegular,
-            compactDuoHardwareBottomInset: (!horizontalSizeClassIsRegular && requiresDualDetentForBelowVideoEdgeAttachment)
-                ? max(bottomSafeAreaInset, 0) : 0
+            usesDuoOuterFloatingSheet: !horizontalSizeClassIsRegular && requiresDualDetentForBelowVideoEdgeAttachment
         )
     }
 
@@ -222,6 +221,10 @@ nonisolated enum AppSheetSizingPolicy {
     static let minimumBelowVideoSheetHeight: CGFloat = 180
     static let minimumRemainingHeightAboveSheet: CGFloat = 200
     static let belowVideoGap: CGFloat = 26
+    /// iOS 27 在 Duo 折叠外屏（466×678）下同样以 `prefersPageSizing = false` 浮空卡片渲染，
+    /// 系统会在 detent 高度基础上叠加约 `26pt` 顶部/抓手留白及 `8pt` 底边距（合计 `34pt`）；
+    /// 使用 `44pt` 预留可使分P/评论/播放设置弹窗顶缘稳定落在 `playerBottomY + 10pt`，彻底消除轻微遮挡视频底边的问题。
+    static let duoOuterFloatingBelowVideoGap: CGFloat = 44
     /// iOS 27 在 `regular` 宽度（Duo 内屏竖屏 / iPad 竖屏）下，浮空贴底 Sheet 实际高度会在 `detentHeight`
     /// 基础上叠加 `34pt` 系统底部/抓手留白并距屏幕底缘 `8pt`（合计 `42pt`）；
     /// 因此使用 `50pt` 预留即可让顶缘精确落在 `playerBottomY + 8pt`（与普通 iPhone 一致且绝不遮挡视频），
@@ -233,15 +236,15 @@ nonisolated enum AppSheetSizingPolicy {
     /// 计算不遮挡视频画面的最大弹窗高度。
     /// - Note: 当 `videoAspectRatio < 0.9`（竖屏视频）时返回 `nil`，豁免「不覆盖视频区域」限制，
     ///   改由 `portraitVideoSheetMaxFraction` 限制最高不超过屏幕高度的 65%。
-    ///   对紧凑宽度（普通竖屏 iPhone / Duo 折叠外屏）保留 `belowVideoGap (26pt)`；
-    ///   对 `regular` 宽度（Duo 内屏竖屏 / iPad 竖屏）浮空贴底卡片按 `regularFloatingBelowVideoGap (50pt)` 计算，
-    ///   使卡片顶缘稳定紧贴 16:9 播放器底边下方约 8pt。
+    ///   - 普通紧凑竖屏手机：`belowVideoGap (26pt)`；
+    ///   - Duo 折叠外屏浮空贴底卡片：`duoOuterFloatingBelowVideoGap (44pt)`；
+    ///   - `regular` 宽度（Duo 内屏竖屏 / iPad 竖屏）浮空贴底卡片：`regularFloatingBelowVideoGap (50pt)`。
     static func belowVideoDetentHeight(
         containerHeight: CGFloat,
         playerBottomY: CGFloat,
         videoAspectRatio: CGFloat? = nil,
         usesRegularFloatingSheet: Bool = false,
-        compactDuoHardwareBottomInset: CGFloat = 0
+        usesDuoOuterFloatingSheet: Bool = false
     ) -> CGFloat? {
         if let videoAspectRatio, videoAspectRatio > 0, videoAspectRatio < portraitVideoAspectThreshold {
             return nil
@@ -256,8 +259,10 @@ nonisolated enum AppSheetSizingPolicy {
         let effectiveGap: CGFloat =
             if usesRegularFloatingSheet {
                 regularFloatingBelowVideoGap
+            } else if usesDuoOuterFloatingSheet {
+                duoOuterFloatingBelowVideoGap
             } else {
-                max(belowVideoGap, min(max(compactDuoHardwareBottomInset, 0), 34))
+                belowVideoGap
             }
         let availableHeight = containerHeight - playerBottomY - effectiveGap
         guard availableHeight >= minimumBelowVideoSheetHeight else {

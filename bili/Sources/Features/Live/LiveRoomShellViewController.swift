@@ -109,8 +109,7 @@ import UIKit
             || AdaptiveLayoutPolicy.disablesDuoVerticalBar(
                 for: view.window, containerSize: view.bounds.size,
                 userInterfaceIdiom: traitCollection.userInterfaceIdiom,
-                outerAxis: dependencies.libraryStore.duoOuterBarAxis,
-                innerAxis: dependencies.libraryStore.duoInnerBarAxis)
+                barAxis: dependencies.libraryStore.duoBarAxis)
         {
             return .disabled
         }
@@ -147,10 +146,7 @@ import UIKit
         dependencies.libraryStore.$appearanceMode.removeDuplicates().receive(on: RunLoop.main).sink {
             [weak self] mode in self?.applyAppearanceMode(mode)
         }.store(in: &cancellables)
-        Publishers.Merge(
-            dependencies.libraryStore.$duoOuterBarAxis.map { _ in () },
-            dependencies.libraryStore.$duoInnerBarAxis.map { _ in () }
-        ).receive(on: RunLoop.main).sink { [weak self] _ in
+        dependencies.libraryStore.$duoBarAxis.receive(on: RunLoop.main).sink { [weak self] _ in
             guard let self else { return }
             self.setNeedsStatusBarAppearanceUpdate()
             if #available(iOS 27.1, *) { self.setNeedsUpdateOfVerticalBarConfiguration() }

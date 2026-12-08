@@ -1088,6 +1088,9 @@ struct VideoDetailView: View {
                     isPausedCollapsedToolbarVisible: showCollapsedBar, selection: $presentationState.selectedContentTab,
                     onOpenCommentComposer: { commentComposerRequestID += 1 },
                     onOpenDanmakuComposer: { danmakuComposerRequestID += 1 },
+                    hidesVerticalRailDanmakuButton: runtimeSettings.isBound
+                        ? runtimeSettings.hidesDuoVerticalRailDanmakuButton
+                        : dependencies.libraryStore.hidesDuoVerticalRailDanmakuButton,
                     collapsedToolbarTitleStore: holder.viewModel?.descriptionRenderStore,
                     collapsedToolbarFallbackTitle: seedVideo.title,
                     onResumeFromCollapsedToolbar: { collapsedHeaderBridge.onResumePlayback?() },

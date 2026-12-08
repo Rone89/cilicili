@@ -1430,10 +1430,17 @@ struct VideoDetailBottomToolbarModifier: ViewModifier {
     @Binding var selection: VideoDetailContentTab
     var onOpenCommentComposer: (() -> Void)? = nil
     let onOpenDanmakuComposer: (() -> Void)?
+    var hidesVerticalRailDanmakuButton = false
     var collapsedToolbarTitleStore: VideoDetailDescriptionRenderStore? = nil
     var collapsedToolbarFallbackTitle: String = ""
     var onResumeFromCollapsedToolbar: (() -> Void)? = nil
     var onExpandFromCollapsedToolbar: (() -> Void)? = nil
+    nonisolated static func showsToolbarDanmakuButton(
+        hasHandler: Bool, isVerticalRightRail: Bool, hidesVerticalRailDanmakuButton: Bool
+    ) -> Bool {
+        guard hasHandler else { return false }
+        return !isVerticalRightRail || !hidesVerticalRailDanmakuButton
+    }
     private nonisolated struct ToolbarGeometry: Equatable, Sendable {
         let usesVerticalRightRail: Bool
         let isTwoColumnSplit: Bool
@@ -1507,6 +1514,11 @@ struct VideoDetailBottomToolbarModifier: ViewModifier {
                         }
                     }
                     let isVerticalRightRail = !disablesDuoVerticalBar && (envUsesDuoVerticalBar || usesVerticalRightRail)
+                    let showsDanmakuAction = Self.showsToolbarDanmakuButton(
+                        hasHandler: onOpenDanmakuComposer != nil,
+                        isVerticalRightRail: isVerticalRightRail,
+                        hidesVerticalRailDanmakuButton: hidesVerticalRailDanmakuButton
+                    )
                     if isVerticalRightRail {
                         ToolbarSpacer(.flexible, placement: .bottomBar)
                         if isTwoColumnSplit {
@@ -1515,7 +1527,7 @@ struct VideoDetailBottomToolbarModifier: ViewModifier {
                                     VideoDetailToolbarCommentAction(onComment: onOpenCommentComposer)
                                 }.sharedBackgroundVisibility(.automatic)
                             }
-                            if let onOpenDanmakuComposer {
+                            if showsDanmakuAction, let onOpenDanmakuComposer {
                                 ToolbarItem(placement: .bottomBar) {
                                     VideoDetailToolbarDanmakuAction(onOpenDanmaku: onOpenDanmakuComposer)
                                 }.sharedBackgroundVisibility(.automatic)
@@ -1531,14 +1543,14 @@ struct VideoDetailBottomToolbarModifier: ViewModifier {
                                     selection = .comments
                                 }
                             }
-                            if let onOpenDanmakuComposer {
+                            if showsDanmakuAction, let onOpenDanmakuComposer {
                                 ToolbarSpacer(.fixed, placement: .bottomBar)
                                 ToolbarItem(placement: .bottomBar) {
                                     VideoDetailToolbarDanmakuAction(onOpenDanmaku: onOpenDanmakuComposer)
                                 }.sharedBackgroundVisibility(.automatic)
                             }
                         }
-                    } else if let onOpenDanmakuComposer {
+                    } else if showsDanmakuAction, let onOpenDanmakuComposer {
                         ToolbarSpacer(.flexible, placement: .bottomBar)
                         ToolbarItem(placement: .bottomBar) {
                             VideoDetailToolbarSegmentedPickerView(selection: $selection).frame(

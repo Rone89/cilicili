@@ -124,6 +124,7 @@ enum KeychainError: LocalizedError {
 @MainActor class RuntimeSettingsObserver<Snapshot: Equatable>: ObservableObject {
     @Published fileprivate(set) var snapshot: Snapshot
     fileprivate weak var libraryStore: LibraryStore?
+    var isBound: Bool { libraryStore != nil }
     private var cancellable: AnyCancellable?
     private let buildSnapshot: @MainActor (LibraryStore) -> Snapshot
     fileprivate init(initial: Snapshot, buildSnapshot: @escaping @MainActor (LibraryStore) -> Snapshot) {
@@ -151,8 +152,9 @@ enum KeychainError: LocalizedError {
 struct RootRuntimeSettingsSnapshot: Equatable {
     var appearanceMode: AppAppearanceMode = .system
     var minimizesTabBarOnScroll = true
-    var duoOuterBarAxis: DuoBarAxisPreference = .horizontal
-    var duoInnerBarAxis: DuoBarAxisPreference = .horizontal
+    var duoBarAxis: DuoBarAxisPreference = .horizontal
+    var duoOuterBarAxis: DuoBarAxisPreference { duoBarAxis }
+    var duoInnerBarAxis: DuoBarAxisPreference { duoBarAxis }
     var visibleRootTabs: [AppTab] = AppTab.defaultVisibleTabs
     var appTintColorHex: String = LibraryStore.defaultAppTintColorHex
     var appIconPreference: AppIconPreference = .system
@@ -171,7 +173,7 @@ extension RootRuntimeSettingsSnapshot {
     @MainActor init(libraryStore: LibraryStore) {
         self.init(
             appearanceMode: libraryStore.appearanceMode, minimizesTabBarOnScroll: libraryStore.minimizesTabBarOnScroll,
-            duoOuterBarAxis: libraryStore.duoOuterBarAxis, duoInnerBarAxis: libraryStore.duoInnerBarAxis,
+            duoBarAxis: libraryStore.duoBarAxis,
             visibleRootTabs: libraryStore.visibleRootTabs, appTintColorHex: libraryStore.appTintColorHex,
             appIconPreference: libraryStore.appIconPreference,
             videoDetailActionButtonStyle: libraryStore.videoDetailActionButtonStyle,
@@ -186,7 +188,6 @@ extension RootRuntimeSettingsSnapshot {
 }
 
 @MainActor final class RootRuntimeSettingsStore: RuntimeSettingsObserver<RootRuntimeSettingsSnapshot> {
-    var isBound: Bool { libraryStore != nil }
     init() { super.init(initial: RootRuntimeSettingsSnapshot(), buildSnapshot: RootRuntimeSettingsSnapshot.init) }
     func currentSnapshot(fallback libraryStore: LibraryStore) -> RootRuntimeSettingsSnapshot {
         self.libraryStore != nil ? snapshot : RootRuntimeSettingsSnapshot(libraryStore: libraryStore)
@@ -251,6 +252,7 @@ struct VideoDetailRuntimeSettingsSnapshot: Equatable {
     var preferredVideoQuality: Int? = LibraryStore.defaultPreferredVideoQuality
     var effectivePlaybackCDNPreference: PlaybackCDNPreference = .automatic
     var minimizesTabBarOnScroll = true
+    var hidesDuoVerticalRailDanmakuButton = false
     var defersVideoDetailSecondaryContent = true
     var defaultExpandDescriptionEnabled = LibraryStore.defaultVideoDetailDefaultExpandDescriptionEnabled
     var swipeTabSwitchEnabled = LibraryStore.defaultVideoDetailSwipeTabSwitchEnabled
@@ -274,7 +276,9 @@ struct VideoDetailRuntimeSettingsSnapshot: Equatable {
                 showsPinnedProgressBar: store.showsVideoDetailPinnedProgressBar,
                 preferredVideoQuality: store.effectivePreferredVideoQuality,
                 effectivePlaybackCDNPreference: store.effectivePlaybackCDNPreference,
-                minimizesTabBarOnScroll: store.minimizesTabBarOnScroll, defersVideoDetailSecondaryContent: true,
+                minimizesTabBarOnScroll: store.minimizesTabBarOnScroll,
+                hidesDuoVerticalRailDanmakuButton: store.hidesDuoVerticalRailDanmakuButton,
+                defersVideoDetailSecondaryContent: true,
                 defaultExpandDescriptionEnabled: store.videoDetailDefaultExpandDescriptionEnabled,
                 swipeTabSwitchEnabled: store.videoDetailSwipeTabSwitchEnabled,
                 showsActionCounts: store.showsVideoDetailActionCounts,

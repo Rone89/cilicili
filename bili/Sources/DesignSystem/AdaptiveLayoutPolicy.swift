@@ -228,6 +228,22 @@ nonisolated enum AdaptiveLayoutPolicy {
     }
     static func disablesDuoVerticalBar(
         containerSize: CGSize, userInterfaceIdiom: UIUserInterfaceIdiom,
+        barAxis: DuoBarAxisPreference
+    ) -> Bool {
+        disablesDuoVerticalBar(
+            containerSize: containerSize, userInterfaceIdiom: userInterfaceIdiom,
+            outerAxis: barAxis, innerAxis: barAxis)
+    }
+    @MainActor static func disablesDuoVerticalBar(
+        for window: UIWindow?, containerSize: CGSize, userInterfaceIdiom: UIUserInterfaceIdiom,
+        barAxis: DuoBarAxisPreference
+    ) -> Bool {
+        disablesDuoVerticalBar(
+            for: window, containerSize: containerSize, userInterfaceIdiom: userInterfaceIdiom,
+            outerAxis: barAxis, innerAxis: barAxis)
+    }
+    static func disablesDuoVerticalBar(
+        containerSize: CGSize, userInterfaceIdiom: UIUserInterfaceIdiom,
         outerAxis: DuoBarAxisPreference, innerAxis: DuoBarAxisPreference
     ) -> Bool {
         if isDuoUnfoldedInnerDisplay(containerSize: containerSize, userInterfaceIdiom: userInterfaceIdiom) {
@@ -265,6 +281,19 @@ nonisolated enum AdaptiveLayoutPolicy {
             return containerSize.width > containerSize.height
         }
         return false
+    }
+    static func usesVerticalRailForTwoColumnVideoDetail(
+        containerSize: CGSize, userInterfaceIdiom: UIUserInterfaceIdiom, barAxis: DuoBarAxisPreference
+    ) -> Bool {
+        usesVerticalRailForTwoColumnVideoDetail(
+            containerSize: containerSize, userInterfaceIdiom: userInterfaceIdiom, innerAxis: barAxis)
+    }
+    @MainActor static func usesVerticalRailForTwoColumnVideoDetail(
+        for window: UIWindow?, containerSize: CGSize, userInterfaceIdiom: UIUserInterfaceIdiom,
+        barAxis: DuoBarAxisPreference
+    ) -> Bool {
+        usesVerticalRailForTwoColumnVideoDetail(
+            for: window, containerSize: containerSize, userInterfaceIdiom: userInterfaceIdiom, innerAxis: barAxis)
     }
     static func usesVerticalRailForTwoColumnVideoDetail(
         containerSize: CGSize, userInterfaceIdiom: UIUserInterfaceIdiom, innerAxis: DuoBarAxisPreference

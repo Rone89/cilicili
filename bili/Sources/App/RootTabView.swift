@@ -69,9 +69,8 @@ struct RootTabView: View {
         let resolvedContentScheme =
             rootSettings.appearanceMode.preferredColorScheme ?? videoContentColorScheme ?? systemColorScheme
         let disablesDuoVerticalBar =
-            isDuoInnerFullscreenActive
-            ? rootSettings.duoInnerBarAxis.disablesVerticalBar
-            : (isDuoFoldedCoverActive ? rootSettings.duoOuterBarAxis.disablesVerticalBar : false)
+            (isDuoInnerFullscreenActive || isDuoFoldedCoverActive)
+            ? rootSettings.duoBarAxis.disablesVerticalBar : false
         let hidesGlobalStatusBar = isDuoInnerFullscreenActive || isDuoFoldedCoverActive || hidesPlaybackStatusBar
         return rootTabBar.onGeometryChange(for: RootDisplayLayoutTraits.self) { proxy in
             let idiom = UIDevice.current.userInterfaceIdiom
@@ -331,9 +330,8 @@ struct RootTabView: View {
     ) -> some View {
         let rootSettings = runtimeSettings.currentSnapshot(fallback: dependencies.libraryStore)
         let disablesDuoVerticalBar =
-            isDuoInnerFullscreenActive
-            ? rootSettings.duoInnerBarAxis.disablesVerticalBar
-            : (isDuoFoldedCoverActive ? rootSettings.duoOuterBarAxis.disablesVerticalBar : false)
+            (isDuoInnerFullscreenActive || isDuoFoldedCoverActive)
+            ? rootSettings.duoBarAxis.disablesVerticalBar : false
         let hidesGlobalStatusBar = isDuoInnerFullscreenActive || isDuoFoldedCoverActive || hidesPlaybackStatusBar
         let usesTransparentPlaybackNavigationBar =
             [.home, .mine, .search, .live, .favorites, .messages, .watchLater, .history].contains(tab)
@@ -385,9 +383,8 @@ struct RootTabView: View {
     private func searchRootTabNavigationStack(detailPath: Binding<NavigationPath>) -> some View {
         let rootSettings = runtimeSettings.currentSnapshot(fallback: dependencies.libraryStore)
         let disablesDuoVerticalBar =
-            isDuoInnerFullscreenActive
-            ? rootSettings.duoInnerBarAxis.disablesVerticalBar
-            : (isDuoFoldedCoverActive ? rootSettings.duoOuterBarAxis.disablesVerticalBar : false)
+            (isDuoInnerFullscreenActive || isDuoFoldedCoverActive)
+            ? rootSettings.duoBarAxis.disablesVerticalBar : false
         let hidesGlobalStatusBar = isDuoInnerFullscreenActive || isDuoFoldedCoverActive || hidesPlaybackStatusBar
         let navigationBarColorScheme =
             rootSettings.appearanceMode.preferredColorScheme ?? videoContentColorScheme ?? systemColorScheme

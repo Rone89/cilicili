@@ -1449,7 +1449,7 @@ struct VideoRotationFrameReportFloatingWindow: View {
             let usesVerticalRailInSplit = AdaptiveLayoutPolicy.usesVerticalRailForTwoColumnVideoDetail(
                 for: UIApplication.shared.playbackDetailForegroundKeyWindow, containerSize: proxy.size,
                 userInterfaceIdiom: UIDevice.current.userInterfaceIdiom,
-                innerAxis: dependencies.libraryStore.duoInnerBarAxis)
+                barAxis: dependencies.libraryStore.duoBarAxis)
             ZStack(alignment: .topLeading) {
                 if isTwoColumnSplit {
                     VideoDetailSplitDetailPane(
@@ -2107,9 +2107,7 @@ struct VideoRotationFrameReportFloatingWindow: View {
             self?.contentController.contentModel.expandPausedPlayerFromCollapsedHeader()
         }
         bindApplicationLifecycleForRotationRecovery()
-        Publishers.Merge(
-            libraryStore.$duoOuterBarAxis.map { _ in () }, libraryStore.$duoInnerBarAxis.map { _ in () }
-        ).receive(on: RunLoop.main).sink { [weak self] _ in
+        libraryStore.$duoBarAxis.receive(on: RunLoop.main).sink { [weak self] _ in
             guard let self else { return }
             self.contentController.contentModel.updateUsesVerticalRailInTwoColumnSplit(
                 self.usesDuoVerticalRailInTwoColumnSplit(for: self.view.bounds.size))
@@ -2221,8 +2219,7 @@ struct VideoRotationFrameReportFloatingWindow: View {
         if isImmersivePlayback
             || AdaptiveLayoutPolicy.disablesDuoVerticalBar(
                 for: view.window, containerSize: view.bounds.size,
-                userInterfaceIdiom: traitCollection.userInterfaceIdiom, outerAxis: libraryStore.duoOuterBarAxis,
-                innerAxis: libraryStore.duoInnerBarAxis)
+                userInterfaceIdiom: traitCollection.userInterfaceIdiom, barAxis: libraryStore.duoBarAxis)
         {
             return .disabled
         }
@@ -2814,7 +2811,7 @@ struct VideoRotationFrameReportFloatingWindow: View {
     private func usesDuoVerticalRailInTwoColumnSplit(for containerSize: CGSize) -> Bool {
         AdaptiveLayoutPolicy.usesVerticalRailForTwoColumnVideoDetail(
             for: view.window, containerSize: containerSize, userInterfaceIdiom: traitCollection.userInterfaceIdiom,
-            innerAxis: libraryStore.duoInnerBarAxis)
+            barAxis: libraryStore.duoBarAxis)
     }
     private func shouldUseImmersiveChrome(for containerSize: CGSize, isLandscapeFullscreen: Bool) -> Bool {
         if isLandscapeFullscreen || rotationCoordinator.isPortraitFullscreen || rotationCoordinator.isInPlaceFullscreen

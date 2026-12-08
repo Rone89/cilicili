@@ -8203,3 +8203,25 @@
   - Build `2.0.3 (578)` 已覆盖安装并启动于 `iPhone Duo` 模拟器（`cc.bili`）。
 - **待真机实测确认**：
   - 可直接在 `iPhone Duo` 模拟器复核多图评论缩略图比例；物理真机 `RCe2027` 尚未安装 Build `578`。
+
+
+
+### 本轮更新（2026-12-08：消除 Duo 外屏分P/评论弹窗轻微覆盖视频、统一 Duo 外内屏栏位方向单一设置及右侧竖栏隐藏工具栏发弹幕开关，Build 579）
+- **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（基于 `89166a44`）；按构建号规范递增全部 6 处 `CURRENT_PROJECT_VERSION` 至 `579`（`MARKETING_VERSION = 2.0.3` 保持同步）。
+- **已实现改动**：
+  1. **修复 Duo 折叠外屏分P/评论/播放设置弹窗轻微覆盖顶部 16:9 视频底边**（`bili/Sources/DesignSystem/AppNativeSheetPresentation.swift`）：
+     - 像素实测用户上传的 Duo 外屏真机/模拟器截图（`466×678pt`）：因外屏同样设置了 `prefersPageSizing = false`，系统在 detent 高度基础上叠加约 `26pt` 留白与 `8pt` 底边距（合计 `34pt`），此前 `belowVideoGap = 26pt` 使弹窗顶缘落至 `254pt`（覆盖 `262pt` 16:9 视频底边约 `8pt`）。
+     - 新增 `AppSheetSizingPolicy.duoOuterFloatingBelowVideoGap = 44pt`，使 Duo 外屏所有视频下方弹窗（分P、评论回复、查看对话、播放设置等）顶缘稳定落在 `playerBottomY + 10pt`，彻底消除重叠且保持紧贴；Duo 内屏竖屏 / iPad 竖屏（`50pt`）与普通紧凑 iPhone（`26pt`）维持原策略。
+  2. **统一 Duo 外屏与内屏的 TabBar/工具栏方向为单一设置**（`bili/Sources/Storage/LibraryStore.swift`、`bili/Sources/Storage/SettingsBackupService.swift`、`bili/Sources/DesignSystem/AdaptiveLayoutPolicy.swift`、`bili/Sources/App/RootTabView.swift`、`bili/Sources/Features/VideoDetail/VideoDetailSwiftUIContainer.swift`、`bili/Sources/Features/Live/LiveRoomShellViewController.swift`、`bili/Sources/Features/Mine/MineSettingsViews.swift`、`bili/Sources/Features/Mine/MineView.swift`）：
+     - 在 `LibraryStore` 中新增统一配置 `duoBarAxis`（键 `cc.bili.display.duoBarAxis.v1`，支持自动迁移旧版 `duoOuterBarAxisKey`/`duoInnerBarAxisKey` 并同步写入以兼容设置备份与旧测试），原两项「外屏 TabBar 与工具栏方向」「内屏横屏 TabBar 与工具栏方向」合并为单一菜单项「TabBar 与工具栏方向」（`settings.display.duoBarAxis`）。
+  3. **使用右侧竖栏时支持隐藏外屏/内屏横屏视频播放页工具栏发送弹幕按钮并附控件提示**（`bili/Sources/Storage/LibraryStore.swift`、`bili/Sources/Storage/SettingsBackupService.swift`、`bili/Sources/Features/Mine/MineSettingsViews.swift`、`bili/Sources/Features/VideoDetail/VideoDetailTabSwipeNavigation.swift`、`bili/Sources/Features/VideoDetail/VideoDetailView.swift`）：
+     - 新增开关 `hidesDuoVerticalRailDanmakuButton`（键 `cc.bili.display.hidesDuoVerticalRailDanmakuButton.v1`，默认 `false`，自动纳入 `SettingsBackupService` 导入/导出与 `VideoDetailRuntimeSettingsSnapshot`）。
+     - 当「TabBar 与工具栏方向」选择「右侧竖栏」时，在设置项下方展示「隐藏视频页工具栏发弹幕按钮」（`settings.display.hidesDuoVerticalRailDanmakuButton`），并在说明弹窗及区块脚注明确提示「隐藏后仍可使用视频控件中的发送弹幕按钮」。
+     - `VideoDetailBottomToolbarModifier` 在 `isVerticalRightRail` 生效时（覆盖 Duo 外屏竖栏及 Duo 展开内屏横屏竖栏）按该开关隐藏工具栏的 `VideoDetailToolbarDanmakuAction`，同时保持底部横向栏不受影响、且首帧读取不闪现。
+  4. **回归单测更新**（`biliTests/RootTabBarVisibilityTests.swift`、`biliTests/AdaptiveLayoutAndPlayerIdentityTests.swift`）：
+     - 更新 `testStackedBelowVideoSheetsStayBelowTop16x9PlayerOnDuoOuterDuoInnerPortraitAndIPadPortrait` 的 Duo 外屏 `44pt` 预留策略校验；扩展 `testDuoBarAxisPreferencesPersistAndRoundTripInBackup` 覆盖统一 `duoBarAxis`、旧键迁移、`hidesDuoVerticalRailDanmakuButton` 持久化/备份往返及 `VideoDetailBottomToolbarModifier.showsToolbarDanmakuButton` 全分支逻辑。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `2.0.3 (579)`）：
+  - `iPhone Duo`（iOS `27.1`，UDID `04780036-FD65-4893-BEC1-1401DD821C06`）：`testDuoBarAxisPreferencesPersistAndRoundTripInBackup`、`testVideoDetailSheetHeightPolicyStaysBelowVideoAcrossAspectRatiosAndPreservesDynamicFallback`、`testStackedBelowVideoSheetsStayBelowTop16x9PlayerOnDuoOuterDuoInnerPortraitAndIPadPortrait`、`testPlaybackSettingsMatchesCommentSheetFormAndAllSheetsMoveControlsToTopBar`、`testCompactPhoneVideoSheetsUseSingleFixedBelowVideoDetent`、`testDuoRealRootTabViewFoldToUnfoldVideoDetailPushStaysPresentedAndRestoresTabBar` **6/6** 全部通过（`** TEST SUCCEEDED **`），且 Build `2.0.3 (579)` 已安装并启动于 `iPhone Duo` 模拟器。
+  - `iPhone 18 Pro Max`（iOS `27.0`，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`）：`testDuoBarAxisPreferencesPersistAndRoundTripInBackup`、`testStackedBelowVideoSheetsStayBelowTop16x9PlayerOnDuoOuterDuoInnerPortraitAndIPadPortrait`、`testCompactPhoneVideoSheetsUseSingleFixedBelowVideoDetent`、`testPlaybackSettingsMatchesCommentSheetFormAndAllSheetsMoveControlsToTopBar` **4/4** 全部通过（0 失败）。
+- **待真机实测确认**：
+  - 可直接在 `iPhone Duo` 折叠外屏验证分P/评论弹窗顶边不再压住视频，并在「我的 → 外观与显示 → 折叠屏栏位（iPhone Duo）」切至右侧竖栏体验统一方向设置与隐藏工具栏发弹幕开关；物理真机 `RCe2027` 尚未安装 Build `579`。

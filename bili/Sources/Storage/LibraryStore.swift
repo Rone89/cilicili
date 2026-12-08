@@ -166,8 +166,10 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
     @Published private(set) var videoDetailActionButtonStyle: VideoDetailActionButtonStyle = .plain
     @Published private(set) var showsVideoDetailActionCounts: Bool = defaultShowsVideoDetailActionCounts
     @Published private(set) var minimizesTabBarOnScroll = true
-    @Published private(set) var duoOuterBarAxis: DuoBarAxisPreference = .horizontal
-    @Published private(set) var duoInnerBarAxis: DuoBarAxisPreference = .horizontal
+    @Published private(set) var duoBarAxis: DuoBarAxisPreference = .horizontal
+    @Published private(set) var hidesDuoVerticalRailDanmakuButton = false
+    var duoOuterBarAxis: DuoBarAxisPreference { duoBarAxis }
+    var duoInnerBarAxis: DuoBarAxisPreference { duoBarAxis }
     @Published private(set) var liquidGlassStylePreference = AppLiquidGlassStylePreference(storedRawValue: nil)
     @Published private(set) var remoteImageClarityPreset: RemoteImageClarityPreset = .defaultValue
     @Published private(set) var videoCoverBadgeShadowOpacity = VideoCoverBadgeShadow.defaultOpacity
@@ -285,8 +287,10 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
     private static let videoDetailActionButtonStyleKey = "cc.bili.videoDetail.actionButtonStyle.v1"
     private static let showsVideoDetailActionCountsKey = "cc.bili.videoDetail.showsActionCounts.v1"
     private static let minimizesTabBarOnScrollKey = "cc.bili.display.minimizesTabBarOnScroll.v1"
+    static let duoBarAxisKey = "cc.bili.display.duoBarAxis.v1"
     static let duoOuterBarAxisKey = "cc.bili.display.duoOuterBarAxis.v1"
     static let duoInnerBarAxisKey = "cc.bili.display.duoInnerBarAxis.v1"
+    static let hidesDuoVerticalRailDanmakuButtonKey = "cc.bili.display.hidesDuoVerticalRailDanmakuButton.v1"
     private static let liquidGlassStylePreferenceKey = AppLiquidGlassStylePreference.storageKey
     private static let remoteImageClarityPresetKey = RemoteImageClarityPreset.storageKey
     private static let videoCoverBadgeShadowOpacityKey = VideoCoverBadgeShadow.storageKey
@@ -666,8 +670,16 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
         showsVideoDetailActionCounts = readBool(
             Self.showsVideoDetailActionCountsKey, default: Self.defaultShowsVideoDetailActionCounts)
         minimizesTabBarOnScroll = readBool(Self.minimizesTabBarOnScrollKey, default: true)
-        duoOuterBarAxis = readRaw(Self.duoOuterBarAxisKey, default: .horizontal)
-        duoInnerBarAxis = readRaw(Self.duoInnerBarAxisKey, default: .horizontal)
+        if let storedAxisRaw = userDefaults.string(forKey: Self.duoBarAxisKey),
+           let unifiedAxis = DuoBarAxisPreference(rawValue: storedAxisRaw)
+        {
+            duoBarAxis = unifiedAxis
+        } else {
+            let legacyOuter: DuoBarAxisPreference = readRaw(Self.duoOuterBarAxisKey, default: .horizontal)
+            let legacyInner: DuoBarAxisPreference = readRaw(Self.duoInnerBarAxisKey, default: .horizontal)
+            duoBarAxis = (legacyOuter == .vertical || legacyInner == .vertical) ? .vertical : .horizontal
+        }
+        hidesDuoVerticalRailDanmakuButton = readBool(Self.hidesDuoVerticalRailDanmakuButtonKey, default: false)
         liquidGlassStylePreference = AppLiquidGlassStylePreference(
             storedRawValue: userDefaults.string(forKey: Self.liquidGlassStylePreferenceKey))
         let clarityPreset = RemoteImageClarityPreset.stored(in: userDefaults)
@@ -1282,11 +1294,19 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
     func setMinimizesTabBarOnScroll(_ isEnabled: Bool) {
         store(\.minimizesTabBarOnScroll, isEnabled, key: Self.minimizesTabBarOnScrollKey)
     }
+    func setDuoBarAxis(_ axis: DuoBarAxisPreference) {
+        storeRaw(\.duoBarAxis, axis, key: Self.duoBarAxisKey)
+        userDefaults.set(axis.rawValue, forKey: Self.duoOuterBarAxisKey)
+        userDefaults.set(axis.rawValue, forKey: Self.duoInnerBarAxisKey)
+    }
     func setDuoOuterBarAxis(_ axis: DuoBarAxisPreference) {
-        storeRaw(\.duoOuterBarAxis, axis, key: Self.duoOuterBarAxisKey)
+        setDuoBarAxis(axis)
     }
     func setDuoInnerBarAxis(_ axis: DuoBarAxisPreference) {
-        storeRaw(\.duoInnerBarAxis, axis, key: Self.duoInnerBarAxisKey)
+        setDuoBarAxis(axis)
+    }
+    func setHidesDuoVerticalRailDanmakuButton(_ isHidden: Bool) {
+        store(\.hidesDuoVerticalRailDanmakuButton, isHidden, key: Self.hidesDuoVerticalRailDanmakuButtonKey)
     }
     func setRemoteImageClarityPreset(_ preset: RemoteImageClarityPreset) {
         storeRaw(\.remoteImageClarityPreset, preset, key: Self.remoteImageClarityPresetKey)

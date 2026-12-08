@@ -1368,9 +1368,14 @@ import XCTest
                 bottomSafeAreaInset: item.safeBottom,
                 isDuoDisplay: item.isDuo
             )
-            let expectedGap = item.isRegular
-                ? AppSheetSizingPolicy.regularFloatingBelowVideoGap
-                : AppSheetSizingPolicy.belowVideoGap
+            let expectedGap: CGFloat =
+                if item.isRegular {
+                    AppSheetSizingPolicy.regularFloatingBelowVideoGap
+                } else if item.isDuo {
+                    AppSheetSizingPolicy.duoOuterFloatingBelowVideoGap
+                } else {
+                    AppSheetSizingPolicy.belowVideoGap
+                }
             let belowHeight = try XCTUnwrap(context.belowVideoDetentHeight, "\(item.label) 应解析出 belowVideoDetentHeight")
             XCTAssertEqual(
                 belowHeight,
