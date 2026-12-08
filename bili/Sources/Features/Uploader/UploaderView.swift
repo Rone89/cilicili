@@ -6,25 +6,31 @@ struct UploaderView: View {
     let owner: VideoOwner
     let allowsPullToRefresh: Bool
     let horizontalInset: CGFloat?
+    let isPresentedInSheet: Bool
     @StateObject private var holder = UploaderViewModelHolder()
-    init(owner: VideoOwner, allowsPullToRefresh: Bool = true, horizontalInset: CGFloat? = nil) {
+    init(
+        owner: VideoOwner, allowsPullToRefresh: Bool = true, horizontalInset: CGFloat? = nil,
+        isPresentedInSheet: Bool = false
+    ) {
         self.owner = owner
         self.allowsPullToRefresh = allowsPullToRefresh
         self.horizontalInset = horizontalInset
+        self.isPresentedInSheet = isPresentedInSheet
     }
     var body: some View {
         Group {
             if let viewModel = holder.viewModel, viewModel.isCurrentViewerContext {
                 UploaderSpaceContentView(
                     owner: owner, viewModel: viewModel, allowsPullToRefresh: allowsPullToRefresh,
-                    horizontalInset: horizontalInset ?? LibraryStore.standardPageHorizontalInset)
+                    horizontalInset: horizontalInset ?? LibraryStore.standardPageHorizontalInset,
+                    isPresentedInSheet: isPresentedInSheet)
             } else {
                 InitialContentLoadingView(title: "正在加载 UP 主主页").allowsHitTesting(false).accessibilityLabel(
                     "正在加载 UP 主主页")
             }
         }.id(configurationID).task(id: configurationID) { holder.configure(owner: owner, api: dependencies.api) }
             .navigationTitle("").navigationBarTitleDisplayMode(.inline).nativeBottomScrollEdgeBlurVisibility(
-                isHidden: false)
+                isHidden: isPresentedInSheet)
     }
     private var configurationID: String {
         _ = sessionStore.accountConfigurationVersion
@@ -49,6 +55,7 @@ struct UploaderSpaceContentView: View {
     @ObservedObject var viewModel: UploaderViewModel
     let allowsPullToRefresh: Bool
     var horizontalInset: CGFloat = 20
+    var isPresentedInSheet = false
     @State private var selectedSection: UploaderSpaceSection = .home
     @State private var containerSize: CGSize = .zero
     @State private var trailingChromeClearance: CGFloat = 0
@@ -96,7 +103,9 @@ struct UploaderSpaceContentView: View {
                             true)
                 }
             }
-        }.background(.background).nativeTopNavigationChrome().bottomBarBackButton(showsToolbar: false).task {
+        }.background(.background).nativeTopNavigationChrome().bottomBarBackButton(
+            isEnabled: !isPresentedInSheet, showsToolbar: false
+        ).task {
             await viewModel.loadInitial()
         }.task(id: selectedSection) {
             switch selectedSection {
@@ -107,21 +116,31 @@ struct UploaderSpaceContentView: View {
             case .bangumi: await viewModel.loadOwnBangumiList()
             }
         }.toolbar {
-            ToolbarItem(placement: .bottomBar) { BottomBarBackButton() }
-            ToolbarSpacer(.flexible, placement: .bottomBar)
-            ToolbarItem(placement: .bottomBar) {
-                Picker("空间内容", selection: $selectedSection) {
-                    ForEach(viewModel.spaceSections) { section in Text(section.title).tag(section) }
-                }.pickerStyle(.segmented).frame(width: contentWidth > 0 ? min(264, max(contentWidth - 96, 1)) : 240)
-                    .accessibilityIdentifier("uploader.space.sections")
-            }.sharedBackgroundVisibility(.hidden)
-            ToolbarSpacer(.flexible, placement: .bottomBar)
+            if isPresentedInSheet {
+                ToolbarItem(placement: .principal) {
+                    Picker("空间内容", selection: $selectedSection) {
+                        ForEach(viewModel.spaceSections) { section in Text(section.title).tag(section) }
+                    }.pickerStyle(.segmented).frame(width: contentWidth > 0 ? min(240, max(contentWidth - 136, 1)) : 200)
+                        .accessibilityIdentifier("uploader.space.sections")
+                }
+            } else {
+                ToolbarItem(placement: .bottomBar) { BottomBarBackButton() }
+                ToolbarSpacer(.flexible, placement: .bottomBar)
+                ToolbarItem(placement: .bottomBar) {
+                    Picker("空间内容", selection: $selectedSection) {
+                        ForEach(viewModel.spaceSections) { section in Text(section.title).tag(section) }
+                    }.pickerStyle(.segmented).frame(width: contentWidth > 0 ? min(264, max(contentWidth - 96, 1)) : 240)
+                        .accessibilityIdentifier("uploader.space.sections")
+                }.sharedBackgroundVisibility(.hidden)
+                ToolbarSpacer(.flexible, placement: .bottomBar)
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 ShareLink(item: URL(string: "https://space.bilibili.com/\(owner.mid)")!) {
                     Label("分享个人空间", systemImage: "square.and.arrow.up")
                 }.labelStyle(.iconOnly).tint(.primary).foregroundStyle(.primary).accessibilityLabel("分享个人空间")
             }
-        }.toolbarBackground(.automatic, for: .bottomBar).toolbarVisibility(.visible, for: .bottomBar)
+        }.toolbarBackground(.automatic, for: .bottomBar).toolbarVisibility(
+            isPresentedInSheet ? .hidden : .visible, for: .bottomBar)
     }
     private var baseScrollContent: some View {
         ScrollView {

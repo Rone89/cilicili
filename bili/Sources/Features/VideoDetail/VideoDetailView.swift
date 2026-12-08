@@ -535,43 +535,48 @@ private struct VideoDetailSheetHostModifier: ViewModifier {
                     selectItem: selection.selectItem
                 )
             }
-            .appAdaptiveVideoSheet(
+            .appFullWidthVideoSheet(
                 item: moreControlsRouteBinding,
                 context: sheetContext,
                 kind: .mediumOrLarge,
-                handlesInspector: false
+                anchorsToSplitCommentsColumn: true,
+                splitCommentsAnchorView: splitColumnOverlay.splitCommentsAnchorView
             ) { presentation in
                 moreControlsSheetContent(presentation, maxHeight: maxHeight)
             }
-            .appAdaptiveVideoSheet(
+            .appFullWidthVideoSheet(
                 isPresented: isShowingFavoriteFolders,
                 context: sheetContext,
                 kind: .mediumOrLarge,
-                handlesInspector: false
+                anchorsToSplitCommentsColumn: true,
+                splitCommentsAnchorView: splitColumnOverlay.splitCommentsAnchorView
             ) {
                 favoriteFoldersSheetContent(maxHeight: maxHeight)
             }
-            .appAdaptiveVideoSheet(
+            .appFullWidthVideoSheet(
                 isPresented: isShowingCoinPicker,
                 context: sheetContext,
                 kind: .shortContent,
-                handlesInspector: false
+                anchorsToSplitCommentsColumn: true,
+                splitCommentsAnchorView: splitColumnOverlay.splitCommentsAnchorView
             ) {
                 VideoDetailCoinSheetHost(viewModel: viewModel).softTopScrollEdgeContainer()
             }
-            .appAdaptiveVideoSheet(
+            .appFullWidthVideoSheet(
                 isPresented: isShowingDanmakuSettings,
                 context: sheetContext,
                 kind: .mediumOrLarge,
-                handlesInspector: false
+                anchorsToSplitCommentsColumn: true,
+                splitCommentsAnchorView: splitColumnOverlay.splitCommentsAnchorView
             ) {
                 danmakuSettingsSheetContent(maxHeight: maxHeight)
             }
-            .appAdaptiveVideoSheet(
+            .appFullWidthVideoSheet(
                 isPresented: isShowingNetworkDiagnostics,
                 context: sheetContext,
                 kind: .mediumOrLarge,
-                handlesInspector: false
+                anchorsToSplitCommentsColumn: true,
+                splitCommentsAnchorView: splitColumnOverlay.splitCommentsAnchorView
             ) {
                 PlaybackNetworkDiagnosticsSheet(
                     diagnosticsStore: viewModel.networkDiagnosticsRenderStore,
@@ -580,16 +585,16 @@ private struct VideoDetailSheetHostModifier: ViewModifier {
                 ).softTopScrollEdgeContainer()
             }
             .onChange(of: viewModel.isShowingSubtitleSelection) { _, isShowing in
-                syncUtilitySheet(
-                    isShowing: isShowing, localFlag: $isShowingSubtitleSelection,
-                    resetModelFlag: { viewModel.isShowingSubtitleSelection = false }
-                ) { AnyView(subtitleSheet(close: $0)) }
+                if isShowingSubtitleSelection != isShowing {
+                    isShowingSubtitleSelection = isShowing
+                }
             }
-            .appAdaptiveVideoSheet(
+            .appFullWidthVideoSheet(
                 isPresented: $isShowingSubtitleSelection,
                 context: sheetContext,
                 kind: .shortContent,
-                handlesInspector: false
+                anchorsToSplitCommentsColumn: true,
+                splitCommentsAnchorView: splitColumnOverlay.splitCommentsAnchorView
             ) {
                 subtitleSheet(close: {
                     isShowingSubtitleSelection = false
@@ -600,16 +605,16 @@ private struct VideoDetailSheetHostModifier: ViewModifier {
                 if !newValue { viewModel.isShowingSubtitleSelection = false }
             }
             .onChange(of: viewModel.isShowingQualitySelection) { _, isShowing in
-                syncUtilitySheet(
-                    isShowing: isShowing, localFlag: $isShowingQualitySelection,
-                    resetModelFlag: { viewModel.isShowingQualitySelection = false }
-                ) { AnyView(qualitySheet(close: $0)) }
+                if isShowingQualitySelection != isShowing {
+                    isShowingQualitySelection = isShowing
+                }
             }
-            .appAdaptiveVideoSheet(
+            .appFullWidthVideoSheet(
                 isPresented: $isShowingQualitySelection,
                 context: sheetContext,
                 kind: .shortContent,
-                handlesInspector: false
+                anchorsToSplitCommentsColumn: true,
+                splitCommentsAnchorView: splitColumnOverlay.splitCommentsAnchorView
             ) {
                 qualitySheet(close: {
                     isShowingQualitySelection = false
@@ -665,16 +670,7 @@ private struct VideoDetailSheetHostModifier: ViewModifier {
     private var inspectorPresentedBinding: Binding<Bool> {
         Binding(
             get: {
-                let showsMoreControls: Bool = {
-                    if case .moreControls = route.wrappedValue { return true }
-                    return false
-                }()
-                return splitColumnOverlay.utilitySheet != nil
-                    || showsMoreControls
-                    || isShowingFavoriteFolders.wrappedValue
-                    || isShowingCoinPicker.wrappedValue
-                    || isShowingDanmakuSettings.wrappedValue
-                    || isShowingNetworkDiagnostics.wrappedValue
+                splitColumnOverlay.utilitySheet != nil
             },
             set: { isPresented in
                 guard !isPresented else { return }
@@ -688,55 +684,15 @@ private struct VideoDetailSheetHostModifier: ViewModifier {
             splitColumnOverlay.utilitySheet = nil
             utility.onDismiss()
         }
-        if case .moreControls(let p) = route.wrappedValue {
-            p.finish()
-            route.wrappedValue = nil
-        }
-        isShowingFavoriteFolders.wrappedValue = false
-        isShowingCoinPicker.wrappedValue = false
-        isShowingDanmakuSettings.wrappedValue = false
-        isShowingNetworkDiagnostics.wrappedValue = false
-        viewModel.isShowingSubtitleSelection = false
-        viewModel.isShowingQualitySelection = false
     }
 
     @ViewBuilder
-    private func inspectorActiveContent(maxHeight: CGFloat?) -> some View {
+    private func inspectorActiveContent(maxHeight _: CGFloat?) -> some View {
         if let utility = splitColumnOverlay.utilitySheet {
             utility.content.environment(\.videoDetailSplitSheetDismiss) {
                 let current = splitColumnOverlay.utilitySheet
                 splitColumnOverlay.utilitySheet = nil
                 current?.onDismiss()
-            }
-        } else if case .moreControls(let presentation) = route.wrappedValue {
-            moreControlsSheetContent(presentation, maxHeight: maxHeight)
-                .environment(\.videoDetailSplitSheetDismiss) {
-                    presentation.finish()
-                    route.wrappedValue = nil
-                }
-        } else if isShowingFavoriteFolders.wrappedValue {
-            favoriteFoldersSheetContent(maxHeight: maxHeight)
-                .environment(\.videoDetailSplitSheetDismiss) {
-                    isShowingFavoriteFolders.wrappedValue = false
-                }
-        } else if isShowingCoinPicker.wrappedValue {
-            VideoDetailCoinSheetHost(viewModel: viewModel)
-                .softTopScrollEdgeContainer()
-                .environment(\.videoDetailSplitSheetDismiss) {
-                    isShowingCoinPicker.wrappedValue = false
-                }
-        } else if isShowingDanmakuSettings.wrappedValue {
-            danmakuSettingsSheetContent(maxHeight: maxHeight)
-                .environment(\.videoDetailSplitSheetDismiss) {
-                    isShowingDanmakuSettings.wrappedValue = false
-                }
-        } else if isShowingNetworkDiagnostics.wrappedValue {
-            PlaybackNetworkDiagnosticsSheet(
-                diagnosticsStore: viewModel.networkDiagnosticsRenderStore,
-                relatedStore: viewModel.relatedRenderStore,
-                libraryStore: libraryStore
-            ).softTopScrollEdgeContainer().environment(\.videoDetailSplitSheetDismiss) {
-                isShowingNetworkDiagnostics.wrappedValue = false
             }
         }
     }
@@ -806,25 +762,6 @@ private struct VideoDetailSheetHostModifier: ViewModifier {
         VideoDetailQuickQualitySelectionSheet(
             store: viewModel.playbackRenderStore.qualityControlStore,
             selectPlayVariant: { viewModel.selectPlayVariant($0) }, close: close)
-    }
-    private func syncUtilitySheet(
-        isShowing: Bool, localFlag: Binding<Bool>, resetModelFlag: @escaping () -> Void,
-        buildContent: (@escaping () -> Void) -> AnyView
-    ) {
-        if splitColumnOverlay.isSplitColumnMode {
-            if isShowing {
-                splitColumnOverlay.utilitySheet = VideoDetailSplitUtilitySheetPayload(
-                    content: buildContent {
-                        resetModelFlag()
-                        splitColumnOverlay.utilitySheet = nil
-                    }, onDismiss: resetModelFlag)
-            } else if splitColumnOverlay.utilitySheet != nil {
-                splitColumnOverlay.utilitySheet = nil
-            }
-            localFlag.wrappedValue = false
-        } else {
-            localFlag.wrappedValue = isShowing
-        }
     }
     private var commentThreadRouteBinding: Binding<VideoDetailCommentThreadSheetPresentation?> {
         Binding(

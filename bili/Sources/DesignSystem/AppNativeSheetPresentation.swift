@@ -58,14 +58,13 @@ nonisolated struct AppVideoSheetContext: Equatable, Sendable {
         guard !usesFullscreenLayout, adaptiveMode == .compactStacked else {
             return nil
         }
-        let floatingBottomInset =
-            requiresDualDetentForBelowVideoEdgeAttachment
-            ? max(bottomSafeAreaInset, 0) : 0
         return AppSheetSizingPolicy.belowVideoDetentHeight(
             containerHeight: containerHeight,
             playerBottomY: playerBottomY,
             videoAspectRatio: videoAspectRatio,
-            regularFloatingBottomInset: floatingBottomInset
+            usesRegularFloatingSheet: horizontalSizeClassIsRegular,
+            compactDuoHardwareBottomInset: (!horizontalSizeClassIsRegular && requiresDualDetentForBelowVideoEdgeAttachment)
+                ? max(bottomSafeAreaInset, 0) : 0
         )
     }
 
@@ -223,19 +222,26 @@ nonisolated enum AppSheetSizingPolicy {
     static let minimumBelowVideoSheetHeight: CGFloat = 180
     static let minimumRemainingHeightAboveSheet: CGFloat = 200
     static let belowVideoGap: CGFloat = 26
+    /// iOS 27 在 `regular` 宽度（Duo 内屏竖屏 / iPad 竖屏）下，浮空贴底 Sheet 实际高度会在 `detentHeight`
+    /// 基础上叠加 `34pt` 系统底部/抓手留白并距屏幕底缘 `8pt`（合计 `42pt`）；
+    /// 因此使用 `50pt` 预留即可让顶缘精确落在 `playerBottomY + 8pt`（与普通 iPhone 一致且绝不遮挡视频），
+    /// 同时不再受底层页面 `.bottomBar` 抬高的 `rootSafeAreaInsets.bottom` 干扰。
+    static let regularFloatingBelowVideoGap: CGFloat = 50
     static let stackedBelowVideoSecondDetentMinDelta: CGFloat = 44
     static let stackedBelowVideoCompactMinHeight: CGFloat = 136
 
     /// 计算不遮挡视频画面的最大弹窗高度。
     /// - Note: 当 `videoAspectRatio < 0.9`（竖屏视频）时返回 `nil`，豁免「不覆盖视频区域」限制，
     ///   改由 `portraitVideoSheetMaxFraction` 限制最高不超过屏幕高度的 65%。
-    ///   对紧凑竖屏手机不再重复减去 `bottomSafeAreaInset`；对 `regular` 宽度或 Duo 浮空贴底卡片，
-    ///   按 `max(belowVideoGap, regularFloatingBottomInset + 12)` 保证卡片顶边始终位于 16:9 播放器底边之下。
+    ///   对紧凑宽度（普通竖屏 iPhone / Duo 折叠外屏）保留 `belowVideoGap (26pt)`；
+    ///   对 `regular` 宽度（Duo 内屏竖屏 / iPad 竖屏）浮空贴底卡片按 `regularFloatingBelowVideoGap (50pt)` 计算，
+    ///   使卡片顶缘稳定紧贴 16:9 播放器底边下方约 8pt。
     static func belowVideoDetentHeight(
         containerHeight: CGFloat,
         playerBottomY: CGFloat,
         videoAspectRatio: CGFloat? = nil,
-        regularFloatingBottomInset: CGFloat = 0
+        usesRegularFloatingSheet: Bool = false,
+        compactDuoHardwareBottomInset: CGFloat = 0
     ) -> CGFloat? {
         if let videoAspectRatio, videoAspectRatio > 0, videoAspectRatio < portraitVideoAspectThreshold {
             return nil
@@ -247,7 +253,12 @@ nonisolated enum AppSheetSizingPolicy {
         else {
             return nil
         }
-        let effectiveGap = max(belowVideoGap, max(regularFloatingBottomInset, 0) + 12)
+        let effectiveGap: CGFloat =
+            if usesRegularFloatingSheet {
+                regularFloatingBelowVideoGap
+            } else {
+                max(belowVideoGap, min(max(compactDuoHardwareBottomInset, 0), 34))
+            }
         let availableHeight = containerHeight - playerBottomY - effectiveGap
         guard availableHeight >= minimumBelowVideoSheetHeight else {
             return nil
@@ -624,34 +635,21 @@ private struct AppNativeSheetRootChromeModifier<TrailingContent: View>: ViewModi
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .softTopScrollEdgeContainer()
-            .nativeBottomScrollEdgeBlur(isEnabled: !usesSplitCommentsTopBarChrome)
+            .nativeBottomScrollEdgeBlur(isEnabled: false)
             .toolbar {
-                if usesSplitCommentsTopBarChrome {
-                    ToolbarItem(placement: .topBarLeading) {
-                        AppSheetCloseButton(
-                            action: onClose,
-                            accessibilityIdentifier: closeAccessibilityIdentifier
-                        )
-                    }
-                    ToolbarItem(placement: .topBarTrailing) {
-                        trailingContent
-                            .tint(.primary)
-                    }
-                } else {
-                    ToolbarItem(placement: .bottomBar) {
-                        AppSheetCloseButton(
-                            action: onClose,
-                            accessibilityIdentifier: closeAccessibilityIdentifier
-                        )
-                    }
-                    ToolbarSpacer(.flexible, placement: .bottomBar)
-                    ToolbarItem(placement: .bottomBar) {
-                        trailingContent
-                            .tint(.primary)
-                    }
+                ToolbarItem(placement: .topBarLeading) {
+                    AppSheetCloseButton(
+                        action: onClose,
+                        accessibilityIdentifier: closeAccessibilityIdentifier
+                    )
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    trailingContent
+                        .tint(.primary)
                 }
             }
-            .toolbarVisibility(usesSplitCommentsTopBarChrome ? .hidden : .automatic, for: .bottomBar)
+            .toolbarVisibility(.hidden, for: .bottomBar)
+            .applyManagedStackedBelowVideoDetents()
         if usesSplitCommentsTopBarChrome {
             base.ignoresSafeArea(.container, edges: .trailing)
         } else {
@@ -672,26 +670,17 @@ private struct AppNativeSheetRootCloseOnlyChromeModifier: ViewModifier {
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .softTopScrollEdgeContainer()
-            .nativeBottomScrollEdgeBlur(isEnabled: !usesSplitCommentsTopBarChrome)
+            .nativeBottomScrollEdgeBlur(isEnabled: false)
             .toolbar {
-                if usesSplitCommentsTopBarChrome {
-                    ToolbarItem(placement: .topBarLeading) {
-                        AppSheetCloseButton(
-                            action: onClose,
-                            accessibilityIdentifier: closeAccessibilityIdentifier
-                        )
-                    }
-                } else {
-                    ToolbarItem(placement: .bottomBar) {
-                        AppSheetCloseButton(
-                            action: onClose,
-                            accessibilityIdentifier: closeAccessibilityIdentifier
-                        )
-                    }
-                    ToolbarSpacer(.flexible, placement: .bottomBar)
+                ToolbarItem(placement: .topBarLeading) {
+                    AppSheetCloseButton(
+                        action: onClose,
+                        accessibilityIdentifier: closeAccessibilityIdentifier
+                    )
                 }
             }
-            .toolbarVisibility(usesSplitCommentsTopBarChrome ? .hidden : .automatic, for: .bottomBar)
+            .toolbarVisibility(.hidden, for: .bottomBar)
+            .applyManagedStackedBelowVideoDetents()
         if usesSplitCommentsTopBarChrome {
             base.ignoresSafeArea(.container, edges: .trailing)
         } else {
@@ -712,20 +701,21 @@ private struct AppNativeSheetSubpageChromeModifier<TrailingContent: View>: ViewM
             .navigationBarTitleDisplayMode(.inline)
             .navigationBarBackButtonHidden(true)
             .softTopScrollEdgeContainer()
-            .nativeBottomScrollEdgeBlur()
+            .nativeBottomScrollEdgeBlur(isEnabled: false)
             .toolbar {
-                ToolbarItem(placement: .bottomBar) {
+                ToolbarItem(placement: .topBarLeading) {
                     AppSheetBackButton(
                         action: onBack,
                         accessibilityIdentifier: backAccessibilityIdentifier
                     )
                 }
-                ToolbarSpacer(.flexible, placement: .bottomBar)
-                ToolbarItem(placement: .bottomBar) {
+                ToolbarItem(placement: .topBarTrailing) {
                     trailingContent
                         .tint(.primary)
                 }
             }
+            .toolbarVisibility(.hidden, for: .bottomBar)
+            .applyManagedStackedBelowVideoDetents()
     }
 }
 
@@ -740,16 +730,17 @@ private struct AppNativeSheetSubpageBackOnlyChromeModifier: ViewModifier {
             .navigationBarTitleDisplayMode(.inline)
             .navigationBarBackButtonHidden(true)
             .softTopScrollEdgeContainer()
-            .nativeBottomScrollEdgeBlur()
+            .nativeBottomScrollEdgeBlur(isEnabled: false)
             .toolbar {
-                ToolbarItem(placement: .bottomBar) {
+                ToolbarItem(placement: .topBarLeading) {
                     AppSheetBackButton(
                         action: onBack,
                         accessibilityIdentifier: backAccessibilityIdentifier
                     )
                 }
-                ToolbarSpacer(.flexible, placement: .bottomBar)
             }
+            .toolbarVisibility(.hidden, for: .bottomBar)
+            .applyManagedStackedBelowVideoDetents()
     }
 }
 
@@ -1823,16 +1814,23 @@ private struct AppFullWidthVideoSheetPresentedModifier<SheetContent: View>: View
     let allowBackgroundInteraction: Bool
     let shortContentFraction: CGFloat
     let customDetents: Set<PresentationDetent>?
+    let anchorsToSplitCommentsColumn: Bool
     let anchorsToSplitPlayerColumn: Bool
     let splitSelectionItemCount: Int?
+    weak var splitCommentsAnchorView: UIView?
     let sheetContent: () -> SheetContent
 
     func body(content: Content) -> some View {
+        let usesSplitCommentsSheet =
+            anchorsToSplitCommentsColumn && context.adaptiveMode == .twoColumnSplit && !context.usesFullscreenLayout
         let usesSplitPlayerSheet =
-            anchorsToSplitPlayerColumn && context.adaptiveMode == .twoColumnSplit && !context.usesFullscreenLayout
+            !usesSplitCommentsSheet
+            && anchorsToSplitPlayerColumn
+            && context.adaptiveMode == .twoColumnSplit
+            && !context.usesFullscreenLayout
         let belowHeight = context.belowVideoDetentHeight
         let stackedBelowSpec: AppStackedBelowVideoSheetSpec? =
-            (!usesSplitPlayerSheet && customDetents == nil)
+            (!usesSplitCommentsSheet && !usesSplitPlayerSheet && customDetents == nil)
             ? belowHeight.map {
                 AppSheetSizingPolicy.stackedBelowVideoSheetSpec(
                     kind: kind,
@@ -1841,19 +1839,33 @@ private struct AppFullWidthVideoSheetPresentedModifier<SheetContent: View>: View
                     requiresDualDetentForEdgeAttachment: context.requiresDualDetentForBelowVideoEdgeAttachment
                 )
             } : nil
-        let portraitMaxFraction = context.isPortraitVideo ? AppSheetSizingPolicy.portraitVideoSheetMaxFraction : nil
-        let detents = customDetents ?? AppSheetSizingPolicy.resolveDetents(
-            kind: kind,
-            belowVideoHeight: belowHeight,
-            shortContentFraction: shortContentFraction,
-            maxFraction: portraitMaxFraction
-        )
-        let interactionDetent: PresentationDetent? =
-            belowHeight.map { .height($0) }
-            ?? portraitMaxFraction.flatMap { fraction in
-                let maxDetent = PresentationDetent.fraction(fraction)
-                return detents.contains(maxDetent) ? maxDetent : .medium
+        let portraitMaxFraction =
+            (!usesSplitCommentsSheet && !usesSplitPlayerSheet && context.isPortraitVideo)
+            ? AppSheetSizingPolicy.portraitVideoSheetMaxFraction : nil
+        let detents: Set<PresentationDetent> =
+            if usesSplitCommentsSheet {
+                [.large]
+            } else {
+                customDetents ?? AppSheetSizingPolicy.resolveDetents(
+                    kind: kind,
+                    belowVideoHeight: belowHeight,
+                    shortContentFraction: shortContentFraction,
+                    maxFraction: portraitMaxFraction
+                )
             }
+        let interactionDetent: PresentationDetent? =
+            if usesSplitCommentsSheet {
+                .large
+            } else {
+                belowHeight.map { .height($0) }
+                    ?? portraitMaxFraction.flatMap { fraction in
+                        let maxDetent = PresentationDetent.fraction(fraction)
+                        return detents.contains(maxDetent) ? maxDetent : .medium
+                    }
+            }
+        let splitSheetWidth = max((context.resolvedSplitCommentsWidth - 12).rounded(), 300)
+        let splitSheetHeight: CGFloat? = context.containerHeight > 200
+            ? (context.containerHeight - 16).rounded() : nil
 
         content
             .sheet(isPresented: $isPresented) {
@@ -1879,19 +1891,30 @@ private struct AppFullWidthVideoSheetPresentedModifier<SheetContent: View>: View
                         )
                     )
                 } else {
-                    baseSheet
+                    let configured = baseSheet
                         .presentationDetents(detents)
                         .presentationDragIndicator(.visible)
-                        .appFullWidthSheetPresentation(
-                            fallbackWidth: context.containerWidth > 0 ? context.containerWidth : nil
-                        )
                         .modifier(
                             AppSheetBackgroundInteractionModifier(
-                                enabled: allowBackgroundInteraction,
+                                enabled: allowBackgroundInteraction || usesSplitCommentsSheet,
                                 availableDetents: detents,
                                 upThroughDetent: interactionDetent
                             )
                         )
+                    if usesSplitCommentsSheet {
+                        configured.modifier(
+                            AppSplitCommentsSheetPresentationModifier(
+                                columnWidth: context.resolvedSplitCommentsWidth,
+                                targetWidth: splitSheetWidth,
+                                targetHeight: splitSheetHeight,
+                                anchorView: splitCommentsAnchorView
+                            )
+                        )
+                    } else {
+                        configured.appFullWidthSheetPresentation(
+                            fallbackWidth: context.containerWidth > 0 ? context.containerWidth : nil
+                        )
+                    }
                 }
             }
     }
@@ -2130,8 +2153,10 @@ extension View {
         allowBackgroundInteraction: Bool = true,
         shortContentFraction: CGFloat = 0.42,
         customDetents: Set<PresentationDetent>? = nil,
+        anchorsToSplitCommentsColumn: Bool = false,
         anchorsToSplitPlayerColumn: Bool = false,
         splitSelectionItemCount: Int? = nil,
+        splitCommentsAnchorView: UIView? = nil,
         @ViewBuilder content: @escaping () -> SheetContent
     ) -> some View {
         modifier(
@@ -2142,8 +2167,10 @@ extension View {
                 allowBackgroundInteraction: allowBackgroundInteraction,
                 shortContentFraction: shortContentFraction,
                 customDetents: customDetents,
+                anchorsToSplitCommentsColumn: anchorsToSplitCommentsColumn,
                 anchorsToSplitPlayerColumn: anchorsToSplitPlayerColumn,
                 splitSelectionItemCount: splitSelectionItemCount,
+                splitCommentsAnchorView: splitCommentsAnchorView,
                 sheetContent: content
             )
         )

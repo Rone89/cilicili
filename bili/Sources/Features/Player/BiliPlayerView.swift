@@ -386,17 +386,17 @@ private struct BiliPlayerMoreControlsSheet: View {
                 .navigationTitle(showsRateChoices ? "倍速" : (configuration.replacesStandardMoreControls ? "更多设置" : "播放设置"))
                 .navigationBarTitleDisplayMode(.inline)
                 .softTopScrollEdgeContainer()
-                .nativeBottomScrollEdgeBlur()
+                .nativeBottomScrollEdgeBlur(isEnabled: false)
                 .toolbar {
-                    ToolbarItem(placement: .bottomBar) {
+                    ToolbarItem(placement: .topBarLeading) {
                         if showsRateChoices {
                             AppSheetBackButton { showsRateChoices = false }
                         } else {
                             AppSheetCloseButton { dismiss() }
                         }
                     }
-                    ToolbarSpacer(.flexible, placement: .bottomBar)
                 }
+                .toolbarVisibility(.hidden, for: .bottomBar)
         }.appNativeNonVideoSheetSizing(kind: .shortContent, wideSizing: .form)
     }
     private var decodeTitle: String {

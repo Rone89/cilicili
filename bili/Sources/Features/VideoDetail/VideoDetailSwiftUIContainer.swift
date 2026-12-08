@@ -691,6 +691,9 @@ struct VideoRotationFrameReportFloatingWindow: View {
             containerSize: CGSize(width: containerWidth, height: containerHeight),
             userInterfaceIdiom: UIDevice.current.userInterfaceIdiom
         )
+        let windowBottomSafeAreaInset =
+            UIApplication.shared.playbackDetailForegroundKeyWindow?.safeAreaInsets.bottom
+            ?? min(max(rootSafeAreaInsets.bottom, 0), 34)
         let nextVideoSheetContext = AppVideoSheetContext(
             adaptiveMode: layout.adaptiveMode,
             horizontalSizeClassIsRegular: lastHorizontalSizeClass == .regular && containerWidth >= 560,
@@ -703,7 +706,7 @@ struct VideoRotationFrameReportFloatingWindow: View {
             videoAspectRatio: videoAspectRatio,
             splitCommentsWidth: layout.adaptiveMode == .twoColumnSplit ? layout.contentFrame.width : 0,
             splitPlayerColumnWidth: layout.adaptiveMode == .twoColumnSplit ? layout.playerFrame.width : 0,
-            bottomSafeAreaInset: max(rootSafeAreaInsets.bottom, 0),
+            bottomSafeAreaInset: max(windowBottomSafeAreaInset, 0),
             isDuoDisplay: isDuoDisplay
         )
         let nextStackedBelowPlayerHeight = nextVideoSheetContext.belowVideoDetentHeight

@@ -1368,11 +1368,14 @@ import XCTest
                 bottomSafeAreaInset: item.safeBottom,
                 isDuoDisplay: item.isDuo
             )
+            let expectedGap = item.isRegular
+                ? AppSheetSizingPolicy.regularFloatingBelowVideoGap
+                : AppSheetSizingPolicy.belowVideoGap
             let belowHeight = try XCTUnwrap(context.belowVideoDetentHeight, "\(item.label) 应解析出 belowVideoDetentHeight")
-            XCTAssertLessThanOrEqual(
+            XCTAssertEqual(
                 belowHeight,
-                item.size.height - playerBottomY - max(26, item.safeBottom + 12),
-                "\(item.label) belowVideoHeight 不得侵入 16:9 播放器区域"
+                (item.size.height - playerBottomY - expectedGap).rounded(.down),
+                "\(item.label) belowVideoHeight 应紧贴 16:9 播放器下方且不被底层页面 bottomBar safeArea 拉大空隙"
             )
 
             let shortEpisodeSpec = AppSheetSizingPolicy.stackedBelowVideoSheetSpec(
@@ -1577,6 +1580,11 @@ import XCTest
                 commentFrame.minY,
                 playerBottomY - 1,
                 "\(item.label) 评论回复弹窗顶缘 \(commentFrame.minY) 不得覆盖顶部 16:9 视频区域（playerBottomY=\(playerBottomY)）"
+            )
+            XCTAssertLessThanOrEqual(
+                commentFrame.minY - playerBottomY,
+                22,
+                "\(item.label) 评论回复弹窗顶缘 \(commentFrame.minY) 距视频底边 \(playerBottomY) 的间隙不得过大（实测 \(commentFrame.minY - playerBottomY)pt）"
             )
             XCTAssertGreaterThanOrEqual(
                 commentFrame.maxY,
@@ -2101,6 +2109,242 @@ import XCTest
             shortFrame.height, 260,
             "清晰度/字幕/投币短内容 Popover 高度 \(shortFrame.height) 不得塌缩为标题条"
         )
+    }
+
+    func testPlaybackSettingsMatchesCommentSheetFormAndAllSheetsMoveControlsToTopBar() async throws {
+        func findNavigationController(in vc: UIViewController?) -> UINavigationController? {
+            guard let vc else { return nil }
+            if let nav = vc as? UINavigationController { return nav }
+            for child in vc.children {
+                if let found = findNavigationController(in: child) { return found }
+            }
+            return nil
+        }
+
+        func hasTopBarLeadingControl(in nav: UINavigationController) -> Bool {
+            if let item = nav.topViewController?.navigationItem {
+                if item.leftBarButtonItem != nil
+                    || !(item.leftBarButtonItems ?? []).isEmpty
+                    || !item.leadingItemGroups.isEmpty
+                {
+                    return true
+                }
+            }
+            return containsInteractiveButton(in: nav.navigationBar, leadingSide: true, barMidX: nav.navigationBar.bounds.midX)
+        }
+        func hasTopBarTrailingControl(in nav: UINavigationController) -> Bool {
+            if let item = nav.topViewController?.navigationItem {
+                if item.rightBarButtonItem != nil
+                    || !(item.rightBarButtonItems ?? []).isEmpty
+                    || !item.trailingItemGroups.isEmpty
+                {
+                    return true
+                }
+            }
+            return containsInteractiveButton(in: nav.navigationBar, leadingSide: false, barMidX: nav.navigationBar.bounds.midX)
+        }
+        func containsInteractiveButton(in root: UIView, leadingSide: Bool, barMidX: CGFloat) -> Bool {
+            var queue: [UIView] = [root]
+            while !queue.isEmpty {
+                let current = queue.removeFirst()
+                let isControl = current is UIControl
+                    || current.accessibilityTraits.contains(.button)
+                if isControl, !current.isHidden, current.alpha > 0.01, current.bounds.width >= 16, current.bounds.height >= 16 {
+                    let frameInBar = current.convert(current.bounds, to: root)
+                    if leadingSide ? (frameInBar.midX < barMidX) : (frameInBar.midX > barMidX) {
+                        return true
+                    }
+                }
+                queue.append(contentsOf: current.subviews)
+            }
+            return false
+        }
+
+        // 1) 策略校验：Duo 上即便底层页面带 .bottomBar（rootSafeAreaInsets.bottom=83pt），
+        //    评论与播放设置弹窗的 belowVideoDetentHeight 仍严格按 regularFloatingBelowVideoGap(50pt) 计算，不产生 ~53pt 顶部大空隙
+        let duoInnerPortrait = AppVideoSheetContext(
+            adaptiveMode: .compactStacked,
+            horizontalSizeClassIsRegular: true,
+            usesDuoFoldedHorizontalBounds: false,
+            usesFullscreenLayout: false,
+            containerWidth: 669,
+            containerHeight: 951,
+            playerBottomY: 376,
+            playerCenterX: 334.5,
+            videoAspectRatio: 16.0 / 9.0,
+            bottomSafeAreaInset: 83,
+            isDuoDisplay: true
+        )
+        XCTAssertEqual(
+            duoInnerPortrait.belowVideoDetentHeight,
+            951 - 376 - AppSheetSizingPolicy.regularFloatingBelowVideoGap,
+            "Duo 内屏竖屏弹窗高度不应被底层页面 bottomBar safeArea 扣除导致顶部大空隙"
+        )
+
+        // 2) 真实 UIWindow 实测：播放设置采用与评论弹窗完全一致的 .appFullWidthVideoSheet 形态，
+        //    且根页与推入二级页的关闭/返回/操作按钮全部位于顶部导航栏、底部工具栏隐藏为空
+        struct SheetPayload: Identifiable { let id = UUID() }
+        final class Driver: ObservableObject {
+            @Published var context: AppVideoSheetContext
+            @Published var commentItem: SheetPayload?
+            @Published var settingsItem: SheetPayload?
+            @Published var settingsPath: [String] = []
+            init(context: AppVideoSheetContext) { self.context = context }
+        }
+        struct Host: View {
+            @ObservedObject var driver: Driver
+            var body: some View {
+                Color.clear
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .appFullWidthVideoSheet(
+                        item: $driver.commentItem,
+                        context: driver.context,
+                        kind: .mediumOrLarge,
+                        anchorsToSplitCommentsColumn: true
+                    ) { _ in
+                        NavigationStack {
+                            List { Text("评论内容") }
+                                .appNativeSheetRootChrome(title: "评论回复") {
+                                    driver.commentItem = nil
+                                } trailing: {
+                                    Button("刷新", systemImage: "arrow.clockwise") {}
+                                }
+                        }
+                    }
+                    .appFullWidthVideoSheet(
+                        item: $driver.settingsItem,
+                        context: driver.context,
+                        kind: .mediumOrLarge,
+                        anchorsToSplitCommentsColumn: true
+                    ) { _ in
+                        NavigationStack(path: $driver.settingsPath) {
+                            List {
+                                Section {
+                                    Text("快捷开关")
+                                    Text("清晰度")
+                                    Text("弹幕设置")
+                                }
+                            }
+                            .listStyle(.insetGrouped)
+                            .appNativeSheetRootChrome(title: "播放设置") {
+                                driver.settingsItem = nil
+                            }
+                            .navigationDestination(for: String.self) { sub in
+                                List { Text("子页内容 \(sub)") }
+                                    .appNativeSheetSubpageChrome(title: sub) {
+                                        _ = driver.settingsPath.popLast()
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let bounds = scene.effectiveGeometry.coordinateSpace.bounds.size
+        let isLandscapeSplit = bounds.width >= AdaptiveLayoutPolicy.videoDetailSplitMinWidth
+        let playerBottomY = VideoDetailShellLayout.standardPlayerHeight(forWidth: bounds.width)
+        let isDuo = AdaptiveLayoutPolicy.isDuoDisplay(
+            containerSize: bounds,
+            userInterfaceIdiom: UIDevice.current.userInterfaceIdiom
+        )
+        let isRegular = bounds.width >= 560
+        let context = AppVideoSheetContext(
+            adaptiveMode: isLandscapeSplit ? .twoColumnSplit : .compactStacked,
+            horizontalSizeClassIsRegular: isRegular,
+            usesDuoFoldedHorizontalBounds: false,
+            usesFullscreenLayout: false,
+            containerWidth: bounds.width,
+            containerHeight: bounds.height,
+            playerBottomY: playerBottomY,
+            playerCenterX: bounds.width / 2,
+            videoAspectRatio: 16.0 / 9.0,
+            splitCommentsWidth: isLandscapeSplit
+                ? AdaptiveLayoutPolicy.videoDetailSplitColumnWidths(totalWidth: bounds.width).contentColumnWidth : 0,
+            splitPlayerColumnWidth: isLandscapeSplit
+                ? AdaptiveLayoutPolicy.videoDetailSplitColumnWidths(totalWidth: bounds.width).playerColumnWidth : 0,
+            bottomSafeAreaInset: 20,
+            isDuoDisplay: isDuo
+        )
+
+        let driver = Driver(context: context)
+        let window = try makeHostedWindow(rootView: Host(driver: driver))
+        defer { tearDownWindow(window) }
+        try await Task.sleep(for: .milliseconds(250))
+
+        // A) 先拉起评论弹窗，记录其真实 frame 与顶部工具栏状态
+        driver.commentItem = SheetPayload()
+        await waitUntil(timeout: 2.0) { window.rootViewController?.presentedViewController != nil }
+        let commentVC = try XCTUnwrap(window.rootViewController?.presentedViewController)
+        try await Task.sleep(for: .milliseconds(450))
+        let commentFrame = commentVC.view.convert(commentVC.view.bounds, to: window)
+        let commentNav = try XCTUnwrap(findNavigationController(in: commentVC))
+        XCTAssertTrue(
+            commentNav.isToolbarHidden || (commentNav.topViewController?.toolbarItems?.isEmpty ?? true),
+            "评论弹窗底部工具栏必须隐藏且无底栏控件"
+        )
+        XCTAssertTrue(
+            hasTopBarLeadingControl(in: commentNav),
+            "评论弹窗关闭按钮必须位于顶部导航栏左侧"
+        )
+        XCTAssertTrue(
+            hasTopBarTrailingControl(in: commentNav),
+            "评论弹窗刷新按钮必须位于顶部导航栏右侧"
+        )
+
+        driver.commentItem = nil
+        await waitUntil(timeout: 2.0) { window.rootViewController?.presentedViewController == nil }
+
+        // B) 再拉起播放设置弹窗：必须为原生 UISheetPresentationController 且与评论弹窗 frame 完全一致
+        driver.settingsItem = SheetPayload()
+        await waitUntil(timeout: 2.0) { window.rootViewController?.presentedViewController != nil }
+        let settingsVC = try XCTUnwrap(window.rootViewController?.presentedViewController)
+        try await Task.sleep(for: .milliseconds(450))
+        let settingsSheet = try XCTUnwrap(
+            settingsVC.sheetPresentationController,
+            "播放设置必须以与评论弹窗一致的原生 UISheetPresentationController 展示，而非 Popover"
+        )
+        let settingsFrame = settingsVC.view.convert(settingsVC.view.bounds, to: window)
+        XCTAssertEqual(settingsFrame.minY, commentFrame.minY, accuracy: 2.0, "播放设置与评论弹窗顶缘必须一致")
+        XCTAssertEqual(settingsFrame.maxY, commentFrame.maxY, accuracy: 2.0, "播放设置与评论弹窗底缘必须一致")
+        XCTAssertEqual(settingsFrame.width, commentFrame.width, accuracy: 2.0, "播放设置与评论弹窗宽度必须一致")
+        if !isLandscapeSplit {
+            XCTAssertGreaterThanOrEqual(settingsFrame.minY, playerBottomY - 1, "播放设置弹窗不得覆盖 16:9 视频")
+            XCTAssertLessThanOrEqual(
+                settingsFrame.minY - playerBottomY,
+                22,
+                "播放设置/评论弹窗顶缘 \(settingsFrame.minY) 距视频底边 \(playerBottomY) 间隙应紧贴（实测 \(settingsFrame.minY - playerBottomY)pt）"
+            )
+        }
+        let settingsNav = try XCTUnwrap(findNavigationController(in: settingsVC))
+        XCTAssertTrue(
+            settingsNav.isToolbarHidden || (settingsNav.topViewController?.toolbarItems?.isEmpty ?? true),
+            "播放设置弹窗根页底部工具栏必须隐藏且无底栏控件"
+        )
+        XCTAssertTrue(
+            hasTopBarLeadingControl(in: settingsNav),
+            "播放设置根页关闭按钮必须位于顶部导航栏左侧"
+        )
+
+        // C) 推入二级设置页：返回按钮位于顶部导航栏左侧、无底部栏，且竖屏下依然保持视频下方限高档位
+        driver.settingsPath = ["弹幕设置"]
+        try await Task.sleep(for: .milliseconds(450))
+        XCTAssertTrue(
+            settingsNav.isToolbarHidden || (settingsNav.topViewController?.toolbarItems?.isEmpty ?? true),
+            "播放设置二级页底部工具栏必须隐藏且无底栏控件"
+        )
+        XCTAssertTrue(
+            hasTopBarLeadingControl(in: settingsNav),
+            "播放设置二级页返回按钮必须位于顶部导航栏左侧"
+        )
+        if !isLandscapeSplit {
+            XCTAssertFalse(
+                settingsSheet.detents.contains { $0.identifier == .large },
+                "播放设置推入二级页后不得丢失视频下方限高档位"
+            )
+            let subpageFrame = settingsVC.view.convert(settingsVC.view.bounds, to: window)
+            XCTAssertGreaterThanOrEqual(subpageFrame.minY, playerBottomY - 1, "播放设置二级页不得覆盖顶部 16:9 视频")
+        }
     }
     private func waitUntil(timeout: TimeInterval, condition: @escaping () -> Bool) async {
         let deadline = Date().addingTimeInterval(timeout)

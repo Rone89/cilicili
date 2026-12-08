@@ -8163,3 +8163,26 @@
   - Build `2.0.3 (574)` 已覆盖安装并启动到 `iPhone Duo` 模拟器（`Info.plist` 核验为 `2.0.3 / 574`）。
 - **待多形态交互实测确认**：
   - 可直接在 `iPhone Duo` 模拟器竖屏打开视频详情页，点击播放器右下角「播放设置」、清晰度、弹幕设置及收藏夹/投币，确认面板完整展开且顶栏关闭与子页返回按钮位置清爽。
+
+
+
+### 本轮更新（2026-12-08：统一播放设置为评论同款原生弹窗、收紧 Duo 视频下方顶距、全应用弹窗底部控件移至顶部，Build 577）
+- **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（基于 `f9119da2`）；按构建号规范递增全部 6 处 `CURRENT_PROJECT_VERSION` 至 `577`（`MARKETING_VERSION = 2.0.3` 保持同步）。
+- **已实现改动**：
+  1. **播放设置及视频工具弹窗统一采用评论同款原生 Liquid Glass 弹窗形态**（`bili/Sources/DesignSystem/AppNativeSheetPresentation.swift`、`bili/Sources/Features/VideoDetail/VideoDetailView.swift`、`bili/Sources/Features/Live/LiveRoomDetailView.swift`、`bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailPlaybackSettingsMenu.swift`）：
+     - 扩展 `AppFullWidthVideoSheetPresentedModifier` 支持 `anchorsToSplitCommentsColumn` 与 `splitCommentsAnchorView`，与 `item:` 版本保持一致。
+     - 将视频详情页的「播放设置」（`moreControlsRouteBinding`）及同组工具弹窗（收藏夹、投币、弹幕设置、网络诊断、字幕、清晰度）与直播间竖屏「播放设置」（`isShowingPortraitPlaybackSettings`）全部切换为 `.appFullWidthVideoSheet(..., anchorsToSplitCommentsColumn: true)`：在普通 iPhone、Duo 折叠外屏、Duo 内屏竖屏与 iPad 竖屏下展示为紧贴视频下方的全宽原生 Liquid Glass Sheet（不再弹出带箭头的 `.popover`）；在 Duo / iPad 横屏双栏下锚定于右侧评论栏展示为右栏原生 Liquid Glass Sheet（不再使用半透明遮罩抽屉），同时在 `AppNativeSheetRootChromeModifier` / `AppNativeSheetSubpageChromeModifier` / `SurfaceOnlySettingsSubpageBottomBackContainer` 内自动注入 `.applyManagedStackedBelowVideoDetents()`，确保推入清晰度、弹幕设置、解码与播放信息等二级子页不丢失视频下方限高档位。
+  2. **收紧 Duo / iPad 竖屏评论与设置弹窗与顶部 16:9 视频区域之间的空隙**（`bili/Sources/DesignSystem/AppNativeSheetPresentation.swift`、`bili/Sources/Features/VideoDetail/VideoDetailSwiftUIContainer.swift`）：
+     - 像素实测原 Duo 内屏竖屏截图（`669×951pt`，视频底边 `376pt`，旧弹窗顶边 `429pt`，空隙达 `53pt`）并结合真实 `UIWindow` 坐标定位根因：`VideoDetailSwiftUIContainer` 此前将含底层页面 `.bottomBar` 高度的 `rootSafeAreaInsets.bottom`（约 `83pt`）传入 `AppVideoSheetContext.bottomSafeAreaInset`，叠加 `+12pt` 导致过度扣除；同时 iOS 27 在 `regular` 宽度浮空贴底卡片下会在 `detentHeight` 基础上叠加 `34pt` 系统底部/抓手留白并距屏幕底缘 `8pt`（合计 `42pt`）。
+     - `VideoDetailSwiftUIContainer` 改为读取真实窗口硬件 `safeAreaInsets.bottom`；`AppSheetSizingPolicy.belowVideoDetentHeight` 对 `regular` 宽度浮空贴底弹窗使用 `regularFloatingBelowVideoGap = 50pt`（精确落在 `playerBottomY + 8pt`，与普通 iPhone 的 `~8.4pt` 一致且绝不遮挡视频），对紧凑宽度 Duo 外屏使用 `max(belowVideoGap, min(compactDuoHardwareBottomInset, 34))`，普通紧凑竖屏 iPhone 维持 `belowVideoGap = 26pt` 不变。
+  3. **全应用所有弹窗底部控件统一迁至弹窗顶部导航栏**（`bili/Sources/DesignSystem/AppNativeSheetPresentation.swift`、`bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailPlaybackSettingsMenu.swift`、`bili/Sources/Features/VideoDetail/CommentSharedPresentation.swift`、`bili/Sources/Features/Mine/AccountMessageCenterView.swift`、`bili/Sources/Features/Player/BiliPlayerView.swift`、`bili/Sources/Features/Uploader/UploaderView.swift`、`bili/Sources/Features/Dynamic/DynamicView.swift`、`bili/Sources/Features/Dynamic/RichCommentComposer.swift`）：
+     - 全局 `AppNativeSheetRootChromeModifier` / `AppNativeSheetRootCloseOnlyChromeModifier` / `AppNativeSheetSubpageChromeModifier` / `AppNativeSheetSubpageBackOnlyChromeModifier` 以及 `SurfaceOnlySettingsSubpageBottomBackContainer`、`CommentOwnerProfileNavigationContainer`、`CommentThreadNavigationContainer`、`CommentShareCardSheet`、`AccountMessageCommentThreadSheet`、`AccountMessageDiagnosticsView`、`BiliPlayerView` 更多设置弹窗全部无条件改为 `.topBarLeading`（关闭 `×` / 返回 `<`）+ `.topBarTrailing`（刷新 / 排序 / 保存 / 分享等），统一 `.toolbarVisibility(.hidden, for: .bottomBar)` 与 `.nativeBottomScrollEdgeBlur(isEnabled: false)`。
+     - 为弹窗模式下的 `UploaderView(isPresentedInSheet: true)`（评论区点击头像弹出的用户主页 Sheet）隐藏底部栏并将分段切换移至顶部 `.principal`，避免内嵌页面带出 `.bottomBar`；全仓常规推入页面的 `.bottomBar` 导航栏保持原样不动。
+  4. **新增与收紧回归测试**（`biliTests/RootTabBarVisibilityTests.swift`）：
+     - 新增 `testPlaybackSettingsMatchesCommentSheetFormAndAllSheetsMoveControlsToTopBar`，实测验证播放设置与评论弹窗的真实 `UIWindow` frame（`minY` / `maxY` / `width`）完全一致、采用原生 `UISheetPresentationController`、推入二级页保持视频下方限高，且所有弹窗根页与子页底栏隐藏、控件均位于顶部导航栏。
+     - 在 `testStackedBelowVideoSheetsStayBelowTop16x9PlayerOnDuoOuterDuoInnerPortraitAndIPadPortrait` 增加 `commentFrame.minY - playerBottomY <= 22` 的紧贴顶距上限校验。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `2.0.3 (577)`）：
+  - `iPhone 18 Pro Max`（iOS `27.0`，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`）：`testCompactPhoneVideoSheetsUseSingleFixedBelowVideoDetent`、`testPlaybackSettingsMatchesCommentSheetFormAndAllSheetsMoveControlsToTopBar`、`testStackedBelowVideoSheetsStayBelowTop16x9PlayerOnDuoOuterDuoInnerPortraitAndIPadPortrait`、`testVideoDetailSheetHeightPolicyStaysBelowVideoAcrossAspectRatiosAndPreservesDynamicFallback`、`testAppSheetSizingPolicyPortraitExemptionAndWideModes` **5/5** 全部通过（`** TEST SUCCEEDED **`）。
+  - `iPhone Duo`（iOS `27.1`，UDID `04780036-FD65-4893-BEC1-1401DD821C06`）：上述 **5/5** 同组用例 `test-without-building` 全部通过（`** TEST EXECUTE SUCCEEDED **`），且 Build `2.0.3 (577)` 已安装并启动运行于 `iPhone Duo` 模拟器（`cc.bili`）。
+- **待真机实测确认**：
+  - 尚未安装 Build `577` 到物理真机 `RCe2027`；可在当前 `iPhone Duo` 模拟器直接体验评论/播放设置/所有弹窗的新形态与顶栏按钮，确认满意后再按需执行 `make device-install` 安装真机。

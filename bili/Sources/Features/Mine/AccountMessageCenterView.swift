@@ -463,20 +463,20 @@ private struct AccountMessageCommentThreadSheet: View {
                 .navigationTitle("")
                 .navigationBarTitleDisplayMode(.inline)
                 .softTopScrollEdgeContainer()
-                .nativeBottomScrollEdgeBlur()
+                .nativeBottomScrollEdgeBlur(isEnabled: false)
                 .toolbar {
-                    ToolbarItem(placement: .bottomBar) {
+                    ToolbarItem(placement: .topBarLeading) {
                         AppSheetCloseButton { dismiss() }
                     }
-                    ToolbarSpacer(.flexible, placement: .bottomBar)
                     if let originalURL = target.originalURL {
-                        ToolbarItem(placement: .bottomBar) {
+                        ToolbarItem(placement: .topBarTrailing) {
                             AppLinkButton(url: originalURL) { Image(systemName: "arrow.up.right.square") }
                                 .tint(.primary)
                                 .accessibilityLabel("查看\(target.contentTitle)")
                         }
                     }
                 }
+                .toolbarVisibility(.hidden, for: .bottomBar)
         }.commentSheetPresentation().task(id: target.id) { await load() }
     }
     @ViewBuilder private var content: some View {
@@ -786,12 +786,12 @@ struct AccountMessageDiagnosticsView: View {
             ScrollView {
                 Text(store.report).appTypography(.diagnostic, fallback: .system(.caption, design: .monospaced))
                     .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(16)
-            }.navigationTitle("消息诊断").navigationBarTitleDisplayMode(.inline).softTopScrollEdgeContainer().nativeBottomScrollEdgeBlur().toolbar {
-                ToolbarItem(placement: .bottomBar) {
+            }.navigationTitle("消息诊断").navigationBarTitleDisplayMode(.inline).softTopScrollEdgeContainer()
+                .nativeBottomScrollEdgeBlur(isEnabled: false).toolbar {
+                ToolbarItem(placement: .topBarLeading) {
                     AppSheetCloseButton { dismiss() }
                 }
-                ToolbarSpacer(.flexible, placement: .bottomBar)
-                ToolbarItemGroup(placement: .bottomBar) {
+                ToolbarItemGroup(placement: .topBarTrailing) {
                     Button {
                         store.reset()
                     } label: {
@@ -804,7 +804,7 @@ struct AccountMessageDiagnosticsView: View {
                         Image(systemName: didCopy ? "checkmark" : "doc.on.doc")
                     }.tint(.primary).accessibilityLabel("复制诊断")
                 }
-            }
+            }.toolbarVisibility(.hidden, for: .bottomBar)
         }.appNativeNonVideoSheetSizing(kind: .mediumOrLarge, wideSizing: .form)
     }
 }

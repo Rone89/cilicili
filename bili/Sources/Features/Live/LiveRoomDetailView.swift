@@ -81,11 +81,11 @@ struct LiveRoomDetailView: View {
                     viewModel.pendingInAppMiniPlayerAfterSettingsDismiss = false
                     viewModel.requestInAppMiniPlayer()
                 }
-            }.appAdaptiveVideoSheet(
+            }.appFullWidthVideoSheet(
                 isPresented: $isShowingPortraitPlaybackSettings,
                 context: videoSheetContext,
                 kind: .mediumOrLarge,
-                handlesInspector: false
+                anchorsToSplitCommentsColumn: true
             ) {
                 if let viewModel = holder.viewModel {
                     LiveRoomPortraitPlaybackSettings(viewModel: viewModel).softTopScrollEdgeContainer()

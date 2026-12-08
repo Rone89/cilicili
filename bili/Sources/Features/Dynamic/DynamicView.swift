@@ -401,11 +401,11 @@ struct DynamicUPSelector: View {
                         model.updateSearchQuery($0)
                     }), prompt: "搜索全部已关注 UP 主"
             ).navigationTitle("选择 UP 主").navigationBarTitleDisplayMode(.inline).softTopScrollEdgeContainer()
-                .nativeBottomScrollEdgeBlur().toolbar {
+                .nativeBottomScrollEdgeBlur(isEnabled: false).toolbar {
                     ToolbarItem(placement: .cancellationAction) {
                         Button("取消") { dismiss() }.tint(.primary).foregroundStyle(.primary)
                     }
-                }.task { await model.loadInitial() }.task(id: model.searchQuery) {
+                }.toolbarVisibility(.hidden, for: .bottomBar).task { await model.loadInitial() }.task(id: model.searchQuery) {
                 guard !model.searchQuery.isEmpty else { return }
                 guard (try? await Task.sleep(for: .milliseconds(300))) != nil else { return }
                 await model.loadSearch()

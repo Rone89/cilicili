@@ -766,7 +766,7 @@ private struct CommentReportSheet: View {
                 Section { Toggle("举报后同时拉黑该用户", isOn: $addToBlacklist) }
                 if let errorMessage { Section { Text(errorMessage).font(.footnote).foregroundStyle(.red) } }
             }.navigationTitle("举报评论").navigationBarTitleDisplayMode(.inline).softTopScrollEdgeContainer()
-                .nativeBottomScrollEdgeBlur().toolbar {
+                .nativeBottomScrollEdgeBlur(isEnabled: false).toolbar {
                     ToolbarItem(placement: .topBarLeading) {
                         Button("取消") { dismiss() }.tint(.primary).foregroundStyle(.primary)
                     }
@@ -774,7 +774,7 @@ private struct CommentReportSheet: View {
                         Button(isSubmitting ? "提交中..." : "提交") { submit() }.tint(.primary).foregroundStyle(.primary)
                             .disabled(!canSubmit || isSubmitting)
                     }
-                }
+                }.toolbarVisibility(.hidden, for: .bottomBar)
         }.appNativeNonVideoSheetSizing(kind: .mediumOrLarge, wideSizing: .form)
     }
     private var canSubmit: Bool {
@@ -823,30 +823,18 @@ struct CommentOwnerProfileNavigationContainer<Content: View>: View {
                 .navigationTitle(title)
                 .navigationBarTitleDisplayMode(.inline)
                 .softTopScrollEdgeContainer()
-                .nativeBottomScrollEdgeBlur(isEnabled: !usesSplitCommentsTopBarChrome)
+                .nativeBottomScrollEdgeBlur(isEnabled: false)
                 .toolbar {
-                    if usesSplitCommentsTopBarChrome {
-                        ToolbarItem(placement: .topBarLeading) {
-                            AppSheetCloseButton(action: toolbarConfiguration.onDismiss, accessibilityLabel: "关闭")
-                        }
-                        ToolbarItem(placement: .topBarTrailing) {
-                            Button("刷新", systemImage: "arrow.clockwise", action: toolbarConfiguration.onRefresh)
-                                .tint(.primary)
-                                .accessibilityLabel("刷新评论")
-                        }
-                    } else {
-                        ToolbarItem(placement: .bottomBar) {
-                            AppSheetCloseButton(action: toolbarConfiguration.onDismiss, accessibilityLabel: "返回")
-                        }
-                        ToolbarSpacer(.flexible, placement: .bottomBar)
-                        ToolbarItem(placement: .bottomBar) {
-                            Button("刷新", systemImage: "arrow.clockwise", action: toolbarConfiguration.onRefresh)
-                                .tint(.primary)
-                                .accessibilityLabel("刷新评论")
-                        }
+                    ToolbarItem(placement: .topBarLeading) {
+                        AppSheetCloseButton(action: toolbarConfiguration.onDismiss, accessibilityLabel: "关闭")
+                    }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("刷新", systemImage: "arrow.clockwise", action: toolbarConfiguration.onRefresh)
+                            .tint(.primary)
+                            .accessibilityLabel("刷新评论")
                     }
                 }
-                .toolbarVisibility(usesSplitCommentsTopBarChrome ? .hidden : .automatic, for: .bottomBar)
+                .toolbarVisibility(.hidden, for: .bottomBar)
                 .applyManagedStackedBelowVideoDetents()
             if usesSplitCommentsTopBarChrome {
                 page.ignoresSafeArea(.container, edges: .trailing)
@@ -882,30 +870,18 @@ struct CommentThreadNavigationContainer<Destination: Hashable, RootContent: View
                 .navigationTitle(rootTitle)
                 .navigationBarTitleDisplayMode(.inline)
                 .softTopScrollEdgeContainer()
-                .nativeBottomScrollEdgeBlur(isEnabled: !usesSplitCommentsTopBarChrome)
+                .nativeBottomScrollEdgeBlur(isEnabled: false)
                 .toolbar {
-                    if usesSplitCommentsTopBarChrome {
-                        ToolbarItem(placement: .topBarLeading) {
-                            AppSheetCloseButton(action: onDismiss, accessibilityLabel: "关闭")
-                        }
-                        ToolbarItem(placement: .topBarTrailing) {
-                            Button("刷新", systemImage: "arrow.clockwise", action: onRefreshRoot)
-                                .tint(.primary)
-                                .accessibilityLabel("刷新评论")
-                        }
-                    } else {
-                        ToolbarItem(placement: .bottomBar) {
-                            AppSheetCloseButton(action: onDismiss, accessibilityLabel: "返回")
-                        }
-                        ToolbarSpacer(.flexible, placement: .bottomBar)
-                        ToolbarItem(placement: .bottomBar) {
-                            Button("刷新", systemImage: "arrow.clockwise", action: onRefreshRoot)
-                                .tint(.primary)
-                                .accessibilityLabel("刷新评论")
-                        }
+                    ToolbarItem(placement: .topBarLeading) {
+                        AppSheetCloseButton(action: onDismiss, accessibilityLabel: "关闭")
+                    }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("刷新", systemImage: "arrow.clockwise", action: onRefreshRoot)
+                            .tint(.primary)
+                            .accessibilityLabel("刷新评论")
                     }
                 }
-                .toolbarVisibility(usesSplitCommentsTopBarChrome ? .hidden : .automatic, for: .bottomBar)
+                .toolbarVisibility(.hidden, for: .bottomBar)
                 .applyManagedStackedBelowVideoDetents()
                 .navigationDestination(for: Destination.self) { destination in
                     wrappedContent(destinationContent(destination))
@@ -913,38 +889,22 @@ struct CommentThreadNavigationContainer<Destination: Hashable, RootContent: View
                         .navigationBarTitleDisplayMode(.inline)
                         .navigationBarBackButtonHidden(true)
                         .softTopScrollEdgeContainer()
-                        .nativeBottomScrollEdgeBlur(isEnabled: !usesSplitCommentsTopBarChrome)
+                        .nativeBottomScrollEdgeBlur(isEnabled: false)
                         .toolbar {
-                            if usesSplitCommentsTopBarChrome {
-                                ToolbarItem(placement: .topBarLeading) {
-                                    AppSheetBackButton {
-                                        if !path.isEmpty { _ = path.popLast() }
-                                    }
-                                }
-                                ToolbarItem(placement: .topBarTrailing) {
-                                    Button("刷新", systemImage: "arrow.clockwise") {
-                                        onRefreshDestination(destination)
-                                    }
-                                    .tint(.primary)
-                                    .accessibilityLabel("刷新对话")
-                                }
-                            } else {
-                                ToolbarItem(placement: .bottomBar) {
-                                    AppSheetBackButton {
-                                        if !path.isEmpty { _ = path.popLast() }
-                                    }
-                                }
-                                ToolbarSpacer(.flexible, placement: .bottomBar)
-                                ToolbarItem(placement: .bottomBar) {
-                                    Button("刷新", systemImage: "arrow.clockwise") {
-                                        onRefreshDestination(destination)
-                                    }
-                                    .tint(.primary)
-                                    .accessibilityLabel("刷新对话")
+                            ToolbarItem(placement: .topBarLeading) {
+                                AppSheetBackButton {
+                                    if !path.isEmpty { _ = path.popLast() }
                                 }
                             }
+                            ToolbarItem(placement: .topBarTrailing) {
+                                Button("刷新", systemImage: "arrow.clockwise") {
+                                    onRefreshDestination(destination)
+                                }
+                                .tint(.primary)
+                                .accessibilityLabel("刷新对话")
+                            }
                         }
-                        .toolbarVisibility(usesSplitCommentsTopBarChrome ? .hidden : .automatic, for: .bottomBar)
+                        .toolbarVisibility(.hidden, for: .bottomBar)
                         .applyManagedStackedBelowVideoDetents()
                 }
         }
@@ -1771,13 +1731,12 @@ struct CommentShareCardSheet: View {
                 .navigationTitle(payload.comments.count > 1 ? "保存对话链卡片" : "保存评论卡片")
                 .navigationBarTitleDisplayMode(.inline)
                 .softTopScrollEdgeContainer()
-                .nativeBottomScrollEdgeBlur()
+                .nativeBottomScrollEdgeBlur(isEnabled: false)
                 .toolbar {
-                    ToolbarItem(placement: .bottomBar) {
+                    ToolbarItem(placement: .topBarLeading) {
                         AppSheetCloseButton { dismiss() }
                     }
-                    ToolbarSpacer(.flexible, placement: .bottomBar)
-                    ToolbarItemGroup(placement: .bottomBar) {
+                    ToolbarItemGroup(placement: .topBarTrailing) {
                         Button {
                             showsFooterQR.toggle()
                         } label: {
@@ -1798,7 +1757,7 @@ struct CommentShareCardSheet: View {
                             }
                         }.fontWeight(.semibold).tint(.primary).disabled(isExporting).accessibilityLabel("保存到相册")
                     }
-                }.sheet(
+                }.toolbarVisibility(.hidden, for: .bottomBar).sheet(
                 isPresented: Binding(get: { shareActivityItems != nil }, set: { if !$0 { shareActivityItems = nil } })
             ) { if let shareActivityItems { CommentActivityShareSheet(items: shareActivityItems) } }.task {
                 await preloadAvatars()
@@ -2193,7 +2152,7 @@ private struct CommentSheetPresentation: ViewModifier {
             && CommentSheetPresentationPolicy.shouldLimitHeight(
                 limitsMaxHeight: limitsSheetMaxHeight, verticalSizeClass: verticalSizeClass)
         if splitSheetDismiss != nil || managedDetents {
-            content.softTopScrollEdgeContainer().nativeBottomScrollEdgeBlur(isEnabled: !usesSplitCommentsTopBarChrome)
+            content.softTopScrollEdgeContainer().nativeBottomScrollEdgeBlur(isEnabled: false)
                 .environment(
                     \.colorScheme, contentColorScheme
                 ).preferredColorScheme(contentColorScheme).environment(
@@ -2209,7 +2168,7 @@ private struct CommentSheetPresentation: ViewModifier {
                 get: { stackedSpec.detents.contains(selectedDetent) ? selectedDetent : stackedSpec.initialDetent },
                 set: { selectedDetent = $0 }
             )
-            content.softTopScrollEdgeContainer().nativeBottomScrollEdgeBlur().environment(
+            content.softTopScrollEdgeContainer().nativeBottomScrollEdgeBlur(isEnabled: false).environment(
                 \.colorScheme, contentColorScheme
             ).preferredColorScheme(
                 contentColorScheme
@@ -2225,7 +2184,7 @@ private struct CommentSheetPresentation: ViewModifier {
                     \.commentSheetToolbarConfiguration,
                     CommentSheetToolbarConfiguration(onDismiss: onDismiss, onRefresh: onRefresh))
         } else {
-            content.softTopScrollEdgeContainer().nativeBottomScrollEdgeBlur().environment(
+            content.softTopScrollEdgeContainer().nativeBottomScrollEdgeBlur(isEnabled: false).environment(
                 \.colorScheme, contentColorScheme
             ).preferredColorScheme(
                 contentColorScheme
@@ -2250,11 +2209,11 @@ private struct VideoDetailBelowPlayerSheetDetentsModifier: ViewModifier {
     func body(content: Content) -> some View {
         let activeVideoSheetContext = splitColumnOverlay?.videoSheetContext ?? videoSheetContext
         if managedDetents || activeVideoSheetContext.wideMode != .sheet {
-            content.softTopScrollEdgeContainer().nativeBottomScrollEdgeBlur()
+            content.softTopScrollEdgeContainer().nativeBottomScrollEdgeBlur(isEnabled: false)
         } else if let portraitMaxFraction = activeVideoSheetContext.portraitVideoSheetMaxFraction {
             let cappedDetents: Set<PresentationDetent> =
                 fallback == [.medium] ? [.medium] : [.fraction(portraitMaxFraction)]
-            content.softTopScrollEdgeContainer().nativeBottomScrollEdgeBlur()
+            content.softTopScrollEdgeContainer().nativeBottomScrollEdgeBlur(isEnabled: false)
                 .presentationDetents(cappedDetents)
                 .presentationContentInteraction(.scrolls)
                 .presentationSizing(.form)
@@ -2276,13 +2235,13 @@ private struct VideoDetailBelowPlayerSheetDetentsModifier: ViewModifier {
                 },
                 set: { selectedDetent = $0 }
             )
-            content.softTopScrollEdgeContainer().nativeBottomScrollEdgeBlur()
+            content.softTopScrollEdgeContainer().nativeBottomScrollEdgeBlur(isEnabled: false)
                 .presentationDetents(spec.detents, selection: selectionBinding)
                 .presentationContentInteraction(.scrolls)
                 .onAppear { selectedDetent = spec.initialDetent }
                 .presentationSizing(.form)
         } else {
-            content.softTopScrollEdgeContainer().nativeBottomScrollEdgeBlur().presentationDetents(fallback)
+            content.softTopScrollEdgeContainer().nativeBottomScrollEdgeBlur(isEnabled: false).presentationDetents(fallback)
                 .presentationSizing(.form)
         }
     }
@@ -2300,7 +2259,7 @@ extension View {
     fileprivate func commentOwnerProfileSheet(route: Binding<CommentOwnerProfileRoute?>) -> some View {
         sheet(item: route) { item in
             NavigationStack {
-                UploaderView(owner: item.owner, horizontalInset: 20).environment(\.openVideoOwnerRouteAction, nil)
+                UploaderView(owner: item.owner, horizontalInset: 20, isPresentedInSheet: true).environment(\.openVideoOwnerRouteAction, nil)
                     .environment(\.openVideoAction, nil).environment(\.openLiveRoomAction, nil).environment(
                         \.openPgcSeasonRouteAction, nil
                     ).videoDestinations().appNativeSheetRootChrome(
