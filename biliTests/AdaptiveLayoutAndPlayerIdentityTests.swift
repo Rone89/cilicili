@@ -1165,6 +1165,7 @@ import XCTest
 
         let videoRuntimeStore = VideoDetailRuntimeSettingsStore()
         videoRuntimeStore.bind(store)
+        XCTAssertEqual(videoRuntimeStore.duoBarAxis, .vertical)
         XCTAssertTrue(videoRuntimeStore.hidesDuoVerticalRailDanmakuButton)
 
         // 右侧竖栏开关仅在右侧竖栏生效，不影响底部横向栏
@@ -1209,6 +1210,89 @@ import XCTest
         legacyDefaults.set(DuoBarAxisPreference.vertical.rawValue, forKey: LibraryStore.duoOuterBarAxisKey)
         let migratedStore = LibraryStore(userDefaults: legacyDefaults)
         XCTAssertEqual(migratedStore.duoBarAxis, .vertical)
+    }
+    func testDuoFoldedOuterVerticalRailCommentsTrailingInsetPolicy() {
+        let baseInset: CGFloat = 16
+        let duoOuterPortrait = CGSize(width: 466, height: 678)
+        let duoOuterLandscape = CGSize(width: 678, height: 466)
+        let duoInnerPortrait = CGSize(width: 669, height: 951)
+        let duoInnerLandscape = CGSize(width: 951, height: 669)
+        let regularPhoneProMax = CGSize(width: 440, height: 956)
+        let regularPhonePro = CGSize(width: 393, height: 852)
+        let iPadPortrait = CGSize(width: 834, height: 1194)
+
+        XCTAssertEqual(AdaptiveLayoutPolicy.duoFoldedOuterVerticalRailCommentsTrailingInset, 78)
+
+        // 仅在 Duo 折叠外屏竖屏 + 堆叠视频页 + 开启右侧竖栏时启用 78pt 右侧避让
+        XCTAssertEqual(
+            AdaptiveLayoutPolicy.videoDetailCommentsTrailingInset(
+                baseInset: baseInset, containerSize: duoOuterPortrait, userInterfaceIdiom: .phone,
+                adaptiveMode: .compactStacked, barAxis: .vertical),
+            78,
+            "Duo 折叠外屏开启右侧竖栏时评论区右侧避让应提升至 78pt，避开悬浮竖栏"
+        )
+        XCTAssertEqual(
+            AdaptiveLayoutPolicy.videoDetailCommentsTrailingInset(
+                baseInset: 84, containerSize: duoOuterPortrait, userInterfaceIdiom: .phone,
+                adaptiveMode: .compactStacked, barAxis: .vertical),
+            84,
+            "基础边距大于 78pt 时应保留更大的基础边距"
+        )
+
+        // 关闭右侧竖栏（横向底栏）、外屏横屏、全屏均保持原基础边距
+        XCTAssertEqual(
+            AdaptiveLayoutPolicy.videoDetailCommentsTrailingInset(
+                baseInset: baseInset, containerSize: duoOuterPortrait, userInterfaceIdiom: .phone,
+                adaptiveMode: .compactStacked, barAxis: .horizontal),
+            baseInset,
+            "Duo 折叠外屏使用横向底栏时评论区右侧边距应保持基础值"
+        )
+        XCTAssertEqual(
+            AdaptiveLayoutPolicy.videoDetailCommentsTrailingInset(
+                baseInset: baseInset, containerSize: duoOuterLandscape, userInterfaceIdiom: .phone,
+                adaptiveMode: .compactStacked, barAxis: .vertical),
+            baseInset
+        )
+        XCTAssertEqual(
+            AdaptiveLayoutPolicy.videoDetailCommentsTrailingInset(
+                baseInset: baseInset, containerSize: duoOuterPortrait, userInterfaceIdiom: .phone,
+                adaptiveMode: .fullscreen, barAxis: .vertical),
+            baseInset
+        )
+
+        // Duo 展开内屏（竖屏堆叠 & 横屏分栏）、常规 iPhone、iPad 均不受影响
+        XCTAssertEqual(
+            AdaptiveLayoutPolicy.videoDetailCommentsTrailingInset(
+                baseInset: baseInset, containerSize: duoInnerPortrait, userInterfaceIdiom: .phone,
+                adaptiveMode: .compactStacked, barAxis: .vertical),
+            baseInset,
+            "Duo 展开内屏竖屏不得套用外屏 78pt 右侧避让"
+        )
+        XCTAssertEqual(
+            AdaptiveLayoutPolicy.videoDetailCommentsTrailingInset(
+                baseInset: baseInset, containerSize: duoInnerLandscape, userInterfaceIdiom: .phone,
+                adaptiveMode: .twoColumnSplit, barAxis: .vertical),
+            baseInset,
+            "Duo 展开内屏横屏分栏不得套用外屏 78pt 右侧避让"
+        )
+        XCTAssertEqual(
+            AdaptiveLayoutPolicy.videoDetailCommentsTrailingInset(
+                baseInset: baseInset, containerSize: regularPhoneProMax, userInterfaceIdiom: .phone,
+                adaptiveMode: .compactStacked, barAxis: .vertical),
+            baseInset
+        )
+        XCTAssertEqual(
+            AdaptiveLayoutPolicy.videoDetailCommentsTrailingInset(
+                baseInset: baseInset, containerSize: regularPhonePro, userInterfaceIdiom: .phone,
+                adaptiveMode: .compactStacked, barAxis: .vertical),
+            baseInset
+        )
+        XCTAssertEqual(
+            AdaptiveLayoutPolicy.videoDetailCommentsTrailingInset(
+                baseInset: baseInset, containerSize: iPadPortrait, userInterfaceIdiom: .pad,
+                adaptiveMode: .compactStacked, barAxis: .vertical),
+            baseInset
+        )
     }
     func testSplitColumnSheetDismissRemovesOverlayContainerAndNotifiesVisibilityChange() async throws {
         let dependencies = AppDependencies()

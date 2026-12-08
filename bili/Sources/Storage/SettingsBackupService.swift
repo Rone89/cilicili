@@ -252,6 +252,7 @@ struct VideoDetailRuntimeSettingsSnapshot: Equatable {
     var preferredVideoQuality: Int? = LibraryStore.defaultPreferredVideoQuality
     var effectivePlaybackCDNPreference: PlaybackCDNPreference = .automatic
     var minimizesTabBarOnScroll = true
+    var duoBarAxis: DuoBarAxisPreference = .horizontal
     var hidesDuoVerticalRailDanmakuButton = false
     var defersVideoDetailSecondaryContent = true
     var defaultExpandDescriptionEnabled = LibraryStore.defaultVideoDetailDefaultExpandDescriptionEnabled
@@ -277,6 +278,7 @@ struct VideoDetailRuntimeSettingsSnapshot: Equatable {
                 preferredVideoQuality: store.effectivePreferredVideoQuality,
                 effectivePlaybackCDNPreference: store.effectivePlaybackCDNPreference,
                 minimizesTabBarOnScroll: store.minimizesTabBarOnScroll,
+                duoBarAxis: store.duoBarAxis,
                 hidesDuoVerticalRailDanmakuButton: store.hidesDuoVerticalRailDanmakuButton,
                 defersVideoDetailSecondaryContent: true,
                 defaultExpandDescriptionEnabled: store.videoDetailDefaultExpandDescriptionEnabled,

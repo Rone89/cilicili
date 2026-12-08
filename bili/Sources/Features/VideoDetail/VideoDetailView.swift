@@ -52,6 +52,7 @@ struct VideoDetailStatusBarContrastPreferenceKey: PreferenceKey {
 extension EnvironmentValues {
     @Entry var videoDetailUsesTransparentNavigationBar = false
     @Entry var videoDetailStandardHorizontalInset: CGFloat = 20
+    @Entry var videoDetailCommentsTrailingInset: CGFloat? = nil
     @Entry var videoDetailActionButtonStyle: VideoDetailActionButtonStyle = .plain
     @Entry var showsVideoDetailActionCounts: Bool = LibraryStore.defaultShowsVideoDetailActionCounts
 }
@@ -115,12 +116,16 @@ private struct VideoDetailInitialContent: View {
                 }
                 return standardHeight
             }()
+            let commentsTrailingInset = AdaptiveLayoutPolicy.videoDetailCommentsTrailingInset(
+                for: UIApplication.shared.playbackDetailForegroundKeyWindow, baseInset: standardHorizontalInset,
+                containerSize: proxy.size, userInterfaceIdiom: UIDevice.current.userInterfaceIdiom,
+                adaptiveMode: .compactStacked, barAxis: runtimeSettings.duoBarAxis)
             PlaybackDetailPlayerStage(
                 screenSize: CGSize(width: width, height: proxy.size.height), background: VideoDetailTheme.background
             ) {
                 VideoDetailNativeContentTabView(
                     selection: $selectedContentTab, layoutWidth: width, topInset: playerHeight,
-                    standardHorizontalInset: standardHorizontalInset,
+                    standardHorizontalInset: standardHorizontalInset, commentsTrailingInset: commentsTrailingInset,
                     mountsSecondaryContent: !runtimeSettings.defersVideoDetailSecondaryContent,
                     onScrollOffsetChange: nil
                 ) { tab, mountsSecondaryContent in

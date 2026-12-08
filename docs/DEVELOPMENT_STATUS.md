@@ -8225,3 +8225,27 @@
   - `iPhone 18 Pro Max`（iOS `27.0`，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`）：`testDuoBarAxisPreferencesPersistAndRoundTripInBackup`、`testStackedBelowVideoSheetsStayBelowTop16x9PlayerOnDuoOuterDuoInnerPortraitAndIPadPortrait`、`testCompactPhoneVideoSheetsUseSingleFixedBelowVideoDetent`、`testPlaybackSettingsMatchesCommentSheetFormAndAllSheetsMoveControlsToTopBar` **4/4** 全部通过（0 失败）。
 - **待真机实测确认**：
   - 可直接在 `iPhone Duo` 折叠外屏验证分P/评论弹窗顶边不再压住视频，并在「我的 → 外观与显示 → 折叠屏栏位（iPhone Duo）」切至右侧竖栏体验统一方向设置与隐藏工具栏发弹幕开关；物理真机 `RCe2027` 尚未安装 Build `579`。
+
+
+
+### 本轮更新（2026-12-08：Duo 折叠外屏开启右侧竖栏时视频页评论区统一增设 78pt 右侧避让，避免评论点赞按钮与正文行尾被遮挡，Build 580）
+- **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（基于 `de69cc7a`）；按构建号规范递增全部 6 处 `CURRENT_PROJECT_VERSION` 至 `580`（`MARKETING_VERSION = 2.0.3` 保持同步）。
+- **问题分析与确认方案**：
+  - 实测 `iPhone Duo` 折叠外屏（`466×678pt`）实时截屏，开启「右侧竖栏」时右侧悬浮工具栏（返回 `<`、简介 `i`、评论 `💬`）左缘位于 `x ≈ 393.3pt`（距屏右约 `72.7pt`），而视频页评论列表左右对称使用 `16pt` 边距，导致右侧评论点赞按钮（`👍`）落入竖栏下方无法点按且正文行尾被压住。
+  - 提供 1:1 交互预览后，用户确认采用 **方案 A（右侧统一避让 `78pt`）** 且 **仅应用于 Duo 折叠外屏**（外屏正文栏宽仍保留 `328pt`，比常规 `393pt` iPhone 宽 `11pt`，且头部输入条/排序按钮、评论点赞、正文、分割线、骨架屏与尾注右侧完全齐平）。
+- **已实现改动**：
+  1. **新增 Duo 折叠外屏竖栏评论右侧避让策略**（`bili/Sources/DesignSystem/AdaptiveLayoutPolicy.swift`）：
+     - 新增 `duoFoldedOuterVerticalRailCommentsTrailingInset = 78` 与 `videoDetailCommentsTrailingInset(...)`：仅当 `adaptiveMode == .compactStacked && barAxis == .vertical && containerSize.height >= containerSize.width && isDuoFoldedCoverDisplay(...)` 同时满足时返回 `max(baseInset, 78)`；Duo 横向底栏、Duo 展开内屏（竖屏/横屏分栏）、常规 iPhone、iPad 均维持原 `baseInset`。
+  2. **实时响应横竖栏切换并透传至评论区全路径**（`bili/Sources/Storage/SettingsBackupService.swift`、`bili/Sources/Features/VideoDetail/VideoDetailSwiftUIContainer.swift`、`bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellContentView.swift`、`bili/Sources/Features/VideoDetail/VideoDetailTabSwipeNavigation.swift`、`bili/Sources/Features/VideoDetail/VideoDetailView.swift`）：
+     - 将 `duoBarAxis` 纳入 `VideoDetailRuntimeSettingsSnapshot` 与 `VideoDetailRuntimeSettingsStore`，在视频页存活期间切换横竖栏即可即时重算 `commentsTrailingInset`；新增环境值 `videoDetailCommentsTrailingInset` 并同步传递至 `VideoDetailCommentsPageContext.trailingHorizontalInset`、`CommentsSectionView` 与 `InitialVideoDetailCommentsContentPage`；双栏分栏 `VideoDetailSplitCommentsPane` 保持不受影响。
+  3. **评论列表独立右侧边距与行高缓存全量失效重算**（`bili/Sources/Features/VideoDetail/VideoDetailCommentsSectionView.swift`、`bili/Sources/Features/VideoDetail/VideoDetailCommentsTableViewHost.swift`）：
+     - 为 `VideoDetailCommentsTableViewHost`、`VideoDetailCommentRowHostView`、`CommentsSkeletonContent`、`CommentsTableFooterContent` 及评论头/空错态统一增加独立的 `trailingPadding` 参数。
+     - 修复 `Coordinator.update` 此前在边距变化时仅清理 `.header` 缓存的问题：当 `horizontalPadding` 或 `trailingPadding` 变化超过 `0.5pt` 时，取消在途延后测量任务、清空全部 `cachedRowHeights` 与 `seededHeights`、按新宽度重新预测并 `reloadData()`，同时在 `scheduleDeferredSeedingIfIdle` 中校验边距一致性避免旧尺寸回写。
+  4. **补充单元测试**（`biliTests/AdaptiveLayoutAndPlayerIdentityTests.swift`、`biliTests/CommentPhaseThreeEnhancementTests.swift`）：
+     - 新增 `testDuoFoldedOuterVerticalRailCommentsTrailingInsetPolicy` 覆盖 Duo 折叠外屏竖/横栏、旋转、全屏、Duo 展开内屏竖屏/横屏分栏、常规 iPhone（393/440pt）及 iPad 全矩阵，并补充 `VideoDetailRuntimeSettingsStore.duoBarAxis` 同步断言。
+     - 新增 `testCommentsTableViewHostInvalidatesRowHeightCacheWhenTrailingPaddingChanges`，在 `466×678` 真实 `UIWindow + UITableView` 下验证 `trailingPadding` 从 `16pt → 78pt → 16pt` 切换时，长评论行高缓存正确失效并随换行变化增高/恢复。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `2.0.3 (580)`）：
+  - `iPhone Duo`（iOS `27.1`，UDID `04780036-FD65-4893-BEC1-1401DD821C06`）：`testDuoFoldedOuterVerticalRailCommentsTrailingInsetPolicy`、`testDuoBarAxisPreferencesPersistAndRoundTripInBackup`、`testCommentsTableViewHostInvalidatesRowHeightCacheWhenTrailingPaddingChanges`、`testReloadPromptRowPreservesFullHeightAndNeverOverlapsHeaderAcrossCellReuse`、`testVideoDetailRuntimeSettingsSnapshotTracksPlayerOverlayInputs` **5/5** 全部通过（`** TEST SUCCEEDED **`）；Build `2.0.3 (580)` 已安装并启动于 `iPhone Duo` 模拟器（`cc.bili`），外屏竖栏正常渲染。
+  - `iPhone 18 Pro Max`（iOS `27.0`，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`）：上述 **5/5** 同组用例 `test-without-building` 交叉验证全部通过（`** TEST EXECUTE SUCCEEDED **`）。
+- **待真机实测确认**：
+  - 可直接在当前 `iPhone Duo` 模拟器外屏点开任意视频进入评论页复核右侧避让效果（点赞按钮与正文行尾均位于悬浮竖栏左侧且可顺畅点按）；物理真机 `RCe2027` 尚未安装 Build `580`。

@@ -217,6 +217,30 @@ nonisolated enum AdaptiveLayoutPolicy {
         let minSide = min(containerSize.width, containerSize.height)
         return userInterfaceIdiom == .phone && minSide >= 450 && minSide < 540
     }
+    static let duoFoldedOuterVerticalRailCommentsTrailingInset: CGFloat = 78
+    static func videoDetailCommentsTrailingInset(
+        baseInset: CGFloat, containerSize: CGSize, userInterfaceIdiom: UIUserInterfaceIdiom,
+        adaptiveMode: VideoDetailAdaptiveMode, barAxis: DuoBarAxisPreference
+    ) -> CGFloat {
+        guard adaptiveMode == .compactStacked, barAxis == .vertical, containerSize.height >= containerSize.width,
+            isDuoFoldedCoverDisplay(containerSize: containerSize, userInterfaceIdiom: userInterfaceIdiom)
+        else { return baseInset }
+        return max(baseInset, duoFoldedOuterVerticalRailCommentsTrailingInset)
+    }
+    @MainActor static func videoDetailCommentsTrailingInset(
+        for window: UIWindow?, baseInset: CGFloat, containerSize: CGSize, userInterfaceIdiom: UIUserInterfaceIdiom,
+        adaptiveMode: VideoDetailAdaptiveMode, barAxis: DuoBarAxisPreference
+    ) -> CGFloat {
+        if let window, window.bounds.width > 0, window.bounds.height > 0 {
+            return videoDetailCommentsTrailingInset(
+                baseInset: baseInset, containerSize: window.bounds.size,
+                userInterfaceIdiom: window.traitCollection.userInterfaceIdiom, adaptiveMode: adaptiveMode,
+                barAxis: barAxis)
+        }
+        return videoDetailCommentsTrailingInset(
+            baseInset: baseInset, containerSize: containerSize, userInterfaceIdiom: userInterfaceIdiom,
+            adaptiveMode: adaptiveMode, barAxis: barAxis)
+    }
     static func isDuoDisplay(containerSize: CGSize, userInterfaceIdiom: UIUserInterfaceIdiom) -> Bool {
         isDuoFoldedCoverDisplay(containerSize: containerSize, userInterfaceIdiom: userInterfaceIdiom)
             || isDuoUnfoldedInnerDisplay(containerSize: containerSize, userInterfaceIdiom: userInterfaceIdiom)

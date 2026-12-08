@@ -1438,6 +1438,10 @@ struct VideoRotationFrameReportFloatingWindow: View {
             let contentHorizontalInset = AdaptiveLayoutPolicy.horizontalInset(
                 for: layout.contentFrame.width, horizontalSizeClass: horizontalSizeClass,
                 containerHeight: layout.contentFrame.height, adaptiveEnabled: true)
+            let commentsTrailingInset = AdaptiveLayoutPolicy.videoDetailCommentsTrailingInset(
+                for: UIApplication.shared.playbackDetailForegroundKeyWindow, baseInset: contentHorizontalInset,
+                containerSize: proxy.size, userInterfaceIdiom: UIDevice.current.userInterfaceIdiom,
+                adaptiveMode: layout.adaptiveMode, barAxis: runtimeSettings.duoBarAxis)
             let detailHorizontalInset = AdaptiveLayoutPolicy.horizontalInset(
                 for: layout.detailContentFrame.width, horizontalSizeClass: horizontalSizeClass,
                 containerHeight: layout.detailContentFrame.height, adaptiveEnabled: true)
@@ -1490,6 +1494,7 @@ struct VideoRotationFrameReportFloatingWindow: View {
                         viewModel: viewModel, updateGate: model.contentUpdateGate, runtimeSettings: runtimeSettings,
                         state: model.contentState, layoutWidth: layout.contentFrame.width,
                         placesTopInsetInScrollContent: true, standardHorizontalInset: contentHorizontalInset,
+                        commentsTrailingInset: commentsTrailingInset,
                         interactiveMinimumPlayerHeight: model.interactiveScrollContentMinimumPlayerHeight(
                             forWidth: layout.contentFrame.width),
                         selectedContentTab: $selectedContentTab, onShowNetworkDiagnostics: onShowNetworkDiagnostics,

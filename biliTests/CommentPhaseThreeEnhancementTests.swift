@@ -741,6 +741,84 @@ import XCTest
         XCTAssertTrue(reloadCell.contentView.clipsToBounds)
         XCTAssertNotEqual(headerCell.reuseIdentifier, reloadCell.reuseIdentifier)
     }
+    @MainActor func testCommentsTableViewHostInvalidatesRowHeightCacheWhenTrailingPaddingChanges() async throws {
+        let suiteName = "CommentPhaseThreeTrailingPaddingTest.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let libraryStore = LibraryStore(userDefaults: defaults)
+        let dependencies = AppDependencies()
+        let store = VideoDetailCommentsRenderStore()
+        let longMessage =
+            "这是一条用于验证折叠屏外屏使用右侧竖栏避让后换行增高并自动失效缓存行高的长评论测试文案，确保评论点赞按钮、正文行尾与分割线都不会被右侧悬浮竖栏遮挡，同时切回横向底栏后能恢复原本较紧凑的行高表现。"
+        store.setSnapshot(
+            VideoDetailCommentsRenderSnapshot(
+                comments: [Comment(rpid: 101, content: CommentContent(message: longMessage))], state: .loaded,
+                selectedSort: .hot, didCompleteInitialLoad: true))
+        let actions = VideoDetailCommentsSectionActions(
+            beginInitialCommentsLoad: {}, selectCommentSort: { _ in }, retryComments: {}, loadMoreComments: {},
+            showReplies: { _ in }, replyToComment: nil, openCommentComposer: {}, showAllComments: nil)
+        let cellEnvironment = VideoDetailCommentsCellEnvironment(
+            dependencies: dependencies, libraryStore: libraryStore, appTintColor: .pink,
+            commentBodyCollapseLineLimit: 6, commentInlineReplyExpandThreshold: 3, commentLikeTarget: nil,
+            commentTimestampJumpContext: nil, commentModerationContext: nil, commentActionCoordinator: nil,
+            openAppURL: nil)
+        func makeHost(trailingPadding: CGFloat) -> VideoDetailCommentsTableViewHost {
+            let context = VideoDetailCommentsPageContext(
+                tab: .comments, topInset: 0, bottomInset: 96, minimumPlayerHeight: 56, standardHorizontalInset: 16,
+                trailingHorizontalInset: trailingPadding, isActive: true, tabSwipeDriver: nil, sheetDriver: nil,
+                showsBottomEdgeEffect: false, scrollAdjustment: nil, onScrollOffsetChange: nil,
+                onScrollPhaseChange: nil)
+            return VideoDetailCommentsTableViewHost(
+                store: store, actions: actions, style: .plain, horizontalPadding: 16, trailingPadding: trailingPadding,
+                ownerMID: nil, diagnosticsMetricsID: "BV1duoOuterTrailing", cellEnvironment: cellEnvironment,
+                context: context)
+        }
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 466, height: 678))
+        let hostController = UIHostingController(rootView: makeHost(trailingPadding: 16))
+        window.rootViewController = hostController
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        func settleLayout() async {
+            window.setNeedsLayout()
+            window.layoutIfNeeded()
+            await Task.yield()
+            try? await Task.sleep(nanoseconds: 50_000_000)
+            window.layoutIfNeeded()
+        }
+        func findTableView(in root: UIView) -> UITableView? {
+            if let table = root as? UITableView { return table }
+            for child in root.subviews { if let found = findTableView(in: child) { return found } }
+            return nil
+        }
+        await settleLayout()
+        let tableView = try XCTUnwrap(findTableView(in: hostController.view))
+        tableView.layoutIfNeeded()
+        let horizontalRowHeight = tableView.rectForRow(at: IndexPath(row: 1, section: 0)).height
+        XCTAssertGreaterThan(horizontalRowHeight, 40)
+
+        // 切换至 Duo 外屏竖栏 78pt 避让：行宽缩窄 62pt，缓存行高应失效并测得更高行高
+        hostController.rootView = makeHost(trailingPadding: 78)
+        await settleLayout()
+        tableView.layoutIfNeeded()
+        let verticalRailRowHeight = tableView.rectForRow(at: IndexPath(row: 1, section: 0)).height
+        XCTAssertGreaterThan(
+            verticalRailRowHeight, horizontalRowHeight + 10,
+            "右侧避让增至 78pt 后应清空缓存行高并因换行增加而测得更高行高 (16pt=\(horizontalRowHeight), 78pt=\(verticalRailRowHeight))"
+        )
+
+        // 切回 16pt 横向底栏：行高应重新收紧回接近初始高度
+        hostController.rootView = makeHost(trailingPadding: 16)
+        await settleLayout()
+        tableView.layoutIfNeeded()
+        let restoredRowHeight = tableView.rectForRow(at: IndexPath(row: 1, section: 0)).height
+        XCTAssertLessThan(
+            restoredRowHeight, verticalRailRowHeight - 10,
+            "右侧避让恢复为 16pt 后应清空缓存行高并恢复更紧凑的行高 (78pt=\(verticalRailRowHeight), restored=\(restoredRowHeight))"
+        )
+    }
 }
 
 private final class CommentPhaseThreeFocusReplyURLProtocol: URLProtocol {

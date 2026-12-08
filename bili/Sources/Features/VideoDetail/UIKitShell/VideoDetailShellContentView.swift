@@ -848,7 +848,9 @@ struct VideoDetailShellContentView: View {
     @ObservedObject var state: State
     let layoutWidth: CGFloat
     let placesTopInsetInScrollContent: Bool
-    let standardHorizontalInset, interactiveMinimumPlayerHeight: CGFloat
+    let standardHorizontalInset: CGFloat
+    var commentsTrailingInset: CGFloat? = nil
+    let interactiveMinimumPlayerHeight: CGFloat
     @Binding var selectedContentTab: VideoDetailContentTab
     let onShowNetworkDiagnostics: () -> Void
     let onShowFavoriteFolders: () -> Void
@@ -881,7 +883,8 @@ struct VideoDetailShellContentView: View {
         }
         VideoDetailNativeContentTabView(
             selection: $selectedContentTab, layoutWidth: layoutWidth, topInset: state.topInset,
-            standardHorizontalInset: standardHorizontalInset, bottomInset: state.bottomInset,
+            standardHorizontalInset: standardHorizontalInset,
+            commentsTrailingInset: commentsTrailingInset ?? standardHorizontalInset, bottomInset: state.bottomInset,
             scrollAdjustment: state.scrollAdjustment,
             mountsSecondaryContent: !runtimeSettings.defersVideoDetailSecondaryContent || state.mountsSecondaryContent,
             hidesBottomToolbar: state.hidesBottomToolbar, managesBottomToolbar: false,

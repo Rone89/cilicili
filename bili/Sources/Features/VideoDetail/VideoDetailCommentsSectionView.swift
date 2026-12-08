@@ -131,7 +131,9 @@ private func skeletonBar() -> some View {
 struct CommentsSkeletonContent: View {
     var rowCount = 4
     let horizontalPadding: CGFloat
+    var trailingPadding: CGFloat? = nil
     var body: some View {
+        let effectiveTrailingPadding = trailingPadding ?? horizontalPadding
         let dividerLeading =
             horizontalPadding + VideoDetailSkeletonStyle.commentAvatarSize + VideoDetailSkeletonStyle.commentRowSpacing
         VStack(alignment: .leading, spacing: 0) {
@@ -150,8 +152,8 @@ struct CommentsSkeletonContent: View {
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(
                     .vertical, VideoDetailSkeletonStyle.commentRowVerticalPadding
-                ).padding(.horizontal, horizontalPadding)
-                Divider().padding(.leading, dividerLeading).padding(.trailing, horizontalPadding)
+                ).padding(.leading, horizontalPadding).padding(.trailing, effectiveTrailingPadding)
+                Divider().padding(.leading, dividerLeading).padding(.trailing, effectiveTrailingPadding)
             }
         }.frame(maxWidth: .infinity, alignment: .leading).accessibilityLabel("正在加载评论")
     }
@@ -394,33 +396,40 @@ struct CommentRow: View, Equatable {
 
 private struct CommentsSectionView: View {
     @Environment(\.videoDetailStandardHorizontalInset) private var standardHorizontalInset
+    @Environment(\.videoDetailCommentsTrailingInset) private var commentsTrailingInset
     @Environment(\.videoDetailCommentsEmptyStateMinimumHeight) private var emptyStateMinimumHeight
     @ObservedObject var store: VideoDetailCommentsRenderStore
     let style: CommentSectionStyle
     let actions: VideoDetailCommentsSectionActions
     var body: some View {
         let pad = standardHorizontalInset
+        let trailingPad = commentsTrailingInset ?? pad
         let shouldShowLoading = store.state.isLoading || store.state == .idle
         let state = CommentsSectionContentState(store: store, shouldShowLoadingPlaceholder: shouldShowLoading)
         VStack(alignment: .leading, spacing: 10) {
             CommentHeaderBar(
                 selectedSort: store.selectedSort, onOpenCommentComposer: actions.openCommentComposer,
                 selectSort: actions.selectCommentSortAction
-            ).padding(.horizontal, pad)
+            ).padding(.leading, pad).padding(.trailing, trailingPad)
             switch state {
-            case .loading: CommentsSkeletonContent(horizontalPadding: pad)
+            case .loading: CommentsSkeletonContent(horizontalPadding: pad, trailingPadding: trailingPad)
             case .failed(let message):
                 CommentUnavailableStateView(kind: .failed(message: message, retry: actions.retryCommentsAction))
-                    .padding(.horizontal, pad).frame(minHeight: max(emptyStateMinimumHeight, 240), alignment: .center)
-                    .clipped()
+                    .padding(.leading, pad).padding(.trailing, trailingPad).frame(
+                        minHeight: max(emptyStateMinimumHeight, 240), alignment: .center
+                    ).clipped()
             case .empty:
                 CommentUnavailableStateView(kind: .empty(openCommentComposer: actions.openCommentComposer)).padding(
-                    .horizontal, pad
-                ).frame(minHeight: max(emptyStateMinimumHeight, 240), alignment: .center).clipped()
+                    .leading, pad
+                ).padding(.trailing, trailingPad).frame(
+                    minHeight: max(emptyStateMinimumHeight, 240), alignment: .center
+                ).clipped()
             case .reloadPrompt:
                 CommentUnavailableStateView(kind: .reloadPrompt(retry: actions.retryCommentsAction)).padding(
-                    .horizontal, pad
-                ).frame(minHeight: max(emptyStateMinimumHeight, 240), alignment: .center).clipped()
+                    .leading, pad
+                ).padding(.trailing, trailingPad).frame(
+                    minHeight: max(emptyStateMinimumHeight, 240), alignment: .center
+                ).clipped()
             case .spacer: Color.clear.frame(height: 1)
             case .loaded:
                 LazyVStack(alignment: .leading, spacing: 0) {
@@ -429,11 +438,11 @@ private struct CommentsSectionView: View {
                             item: item, style: style, showReplies: { actions.showReplies(item.comment) },
                             showReplyInThread: { actions.showReply(item.comment, targetReply: $0) },
                             replyToComment: actions.replyToComment
-                        ).equatable().padding(.horizontal, pad)
+                        ).equatable().padding(.leading, pad).padding(.trailing, trailingPad)
                         Divider().padding(.leading, pad + CommentRowMetrics.contentLeadingOffset).padding(
-                            .trailing, pad)
+                            .trailing, trailingPad)
                     }
-                    loadMoreFooter.padding(.horizontal, pad).padding(.top, 8)
+                    loadMoreFooter.padding(.leading, pad).padding(.trailing, trailingPad).padding(.top, 8)
                 }
             }
         }.background(style == .grouped ? VideoDetailTheme.surface : Color.clear).task(
@@ -485,11 +494,13 @@ private struct CommentsSectionView: View {
 
 struct InitialVideoDetailCommentsContentPage: View {
     @Environment(\.videoDetailStandardHorizontalInset) private var standardHorizontalInset
+    @Environment(\.videoDetailCommentsTrailingInset) private var commentsTrailingInset
     var body: some View {
+        let trailingPad = commentsTrailingInset ?? standardHorizontalInset
         VStack(alignment: .leading, spacing: 12) {
             CommentHeaderBar(selectedSort: .hot, isInteractive: false, onOpenCommentComposer: nil, selectSort: { _ in })
-                .padding(.horizontal, standardHorizontalInset)
-            CommentsSkeletonContent(horizontalPadding: standardHorizontalInset)
+                .padding(.leading, standardHorizontalInset).padding(.trailing, trailingPad)
+            CommentsSkeletonContent(horizontalPadding: standardHorizontalInset, trailingPadding: trailingPad)
         }.padding(.vertical, 10).allowsHitTesting(false).padding(.top, VideoDetailContentPageMetrics.commentsTopPadding)
     }
 }
@@ -515,6 +526,7 @@ struct VideoDetailLoadedCommentsContentPage: View {
     let topInset: CGFloat
     let bottomInset: CGFloat
     let minimumPlayerHeight, standardHorizontalInset: CGFloat
+    var trailingHorizontalInset: CGFloat? = nil
     let isActive: Bool
     var showsInlineHeader: Bool = true
     let tabSwipeDriver: VideoDetailTabSwipeDriver?
@@ -523,6 +535,7 @@ struct VideoDetailLoadedCommentsContentPage: View {
     let scrollAdjustment: VideoDetailScrollAdjustment?
     let onScrollOffsetChange: ((VideoDetailContentTab, CGFloat) -> Void)?
     let onScrollPhaseChange: ((VideoDetailContentTab, ScrollPhase) -> Void)?
+    var effectiveTrailingHorizontalInset: CGFloat { trailingHorizontalInset ?? standardHorizontalInset }
 }
 
 @MainActor struct VideoDetailCommentsUIKitPage: View {
@@ -547,6 +560,7 @@ struct VideoDetailLoadedCommentsContentPage: View {
             onOpenCommentComposer: onOpenCommentComposer)
         VideoDetailCommentsTableViewHost(
             store: store, actions: actions, style: .plain, horizontalPadding: context.standardHorizontalInset,
+            trailingPadding: context.effectiveTrailingHorizontalInset,
             ownerMID: viewModel.detail.owner?.mid, diagnosticsMetricsID: viewModel.detail.bvid,
             cellEnvironment: VideoDetailCommentsCellEnvironment(
                 dependencies: dependencies, libraryStore: libraryStore, appTintColor: appTintColor,

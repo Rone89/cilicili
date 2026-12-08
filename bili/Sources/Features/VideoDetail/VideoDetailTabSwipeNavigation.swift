@@ -963,6 +963,7 @@ struct VideoDetailNativeContentTabView<Content: View>: View {
     let layoutWidth: CGFloat
     let topInset: CGFloat
     var standardHorizontalInset: CGFloat = 20
+    var commentsTrailingInset: CGFloat? = nil
     var bottomInset: CGFloat = 0
     var scrollAdjustment: VideoDetailScrollAdjustment?
     let mountsSecondaryContent: Bool
@@ -999,7 +1000,8 @@ struct VideoDetailNativeContentTabView<Content: View>: View {
                 selection: toolbarSelection, onOpenDanmakuComposer: onOpenDanmakuComposer)
         ).nativeBottomScrollEdgeBlur(isEnabled: !hidesBottomToolbar).nativeBottomScrollEdgeBlurVisibility(
             isHidden: hidesBottomToolbar
-        ).tint(appTintColor).environment(\.videoDetailStandardHorizontalInset, standardHorizontalInset)
+        ).tint(appTintColor).environment(\.videoDetailStandardHorizontalInset, standardHorizontalInset).environment(
+            \.videoDetailCommentsTrailingInset, commentsTrailingInset ?? standardHorizontalInset)
     }
     @ViewBuilder private var tabContent: some View {
         let usesDirectUIKitSwipe = swipeTabSwitchEnabled && tabSwipeDriver != nil
@@ -1033,7 +1035,9 @@ struct VideoDetailNativeContentTabView<Content: View>: View {
                         tab: tab, topInset: sheetDriver != nil ? 0 : topInset,
                         bottomInset: bottomInset + segmentedPickerHeight + 16,
                         minimumPlayerHeight: interactiveMinimumPlayerHeight,
-                        standardHorizontalInset: standardHorizontalInset, isActive: selection == tab,
+                        standardHorizontalInset: standardHorizontalInset,
+                        trailingHorizontalInset: commentsTrailingInset ?? standardHorizontalInset,
+                        isActive: selection == tab,
                         tabSwipeDriver: tabSwipeDriver, sheetDriver: sheetDriver,
                         showsBottomEdgeEffect: !hidesBottomToolbar, scrollAdjustment: scrollAdjustment,
                         onScrollOffsetChange: onScrollOffsetChange, onScrollPhaseChange: onScrollPhaseChange))
@@ -1058,7 +1062,9 @@ struct VideoDetailNativeContentTabView<Content: View>: View {
                 tab: tab, scrollAdjustment: scrollAdjustment, onScrollOffsetChange: onScrollOffsetChange,
                 onScrollPhaseChange: onScrollPhaseChange, summary: tab == .detail ? summary : nil, topInset: 0,
                 minimumPlayerHeight: 0, bottomInset: bottomInset + segmentedPickerHeight + 16,
-                standardHorizontalInset: standardHorizontalInset, content: { _ in pageContent() })
+                standardHorizontalInset: standardHorizontalInset,
+                commentsTrailingInset: commentsTrailingInset ?? standardHorizontalInset,
+                content: { _ in pageContent() })
         }
     }
 }
@@ -1380,6 +1386,7 @@ private struct VideoDetailScrollingTabPage<Content: View>: View {
     let onScrollPhaseChange: ((VideoDetailContentTab, ScrollPhase) -> Void)?
     let summary: AnyView?
     let topInset, minimumPlayerHeight, bottomInset, standardHorizontalInset: CGFloat
+    var commentsTrailingInset: CGFloat? = nil
     @ViewBuilder let content: (VideoDetailContentTab) -> Content
     @State private var position = ScrollPosition()
     var body: some View {
@@ -1389,7 +1396,9 @@ private struct VideoDetailScrollingTabPage<Content: View>: View {
                     minHeight: minimumScrollableContentHeight(viewportHeight: proxy.size.height), alignment: .top)
             }.environment(
                 \.videoDetailCommentsEmptyStateMinimumHeight, topInset > 0 ? max(proxy.size.height - bottomInset, 0) : 0
-            ).environment(\.videoDetailStandardHorizontalInset, standardHorizontalInset).scrollPosition($position)
+            ).environment(\.videoDetailStandardHorizontalInset, standardHorizontalInset).environment(
+                \.videoDetailCommentsTrailingInset, commentsTrailingInset ?? standardHorizontalInset
+            ).scrollPosition($position)
                 .contentMargins(.bottom, bottomInset, for: .scrollContent).scrollIndicators(.hidden)
                 .nativeTopScrollEdgeEffect().onScrollGeometryChange(for: CGFloat.self) {
                     max(0, $0.contentOffset.y + $0.contentInsets.top)
