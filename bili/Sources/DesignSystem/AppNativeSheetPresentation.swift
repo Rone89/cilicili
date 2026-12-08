@@ -1126,9 +1126,30 @@ private struct AppFullWidthSheetConfigurator: UIViewControllerRepresentable {
         uiViewController.maxAllowedHeight = maxAllowedHeight
         uiViewController.applyFullWidthIfNeeded()
     }
+    static func dismantleUIViewController(_ uiViewController: Controller, coordinator _: ()) {
+        uiViewController.tearDownObservations()
+    }
 
     final class Controller: UIViewController {
         var maxAllowedHeight: CGFloat?
+        private var isApplying = false
+        private var installedContainerObserverView: ObserverView?
+        private weak var observedPresentedView: UIView?
+        private var presentedBoundsObservation: NSKeyValueObservation?
+
+        private final class ObserverView: UIView {
+            var onLayoutOrSafeAreaChange: (() -> Void)?
+
+            override func layoutSubviews() {
+                super.layoutSubviews()
+                onLayoutOrSafeAreaChange?()
+            }
+
+            override func safeAreaInsetsDidChange() {
+                super.safeAreaInsetsDidChange()
+                onLayoutOrSafeAreaChange?()
+            }
+        }
 
         init(maxAllowedHeight: CGFloat? = nil) {
             self.maxAllowedHeight = maxAllowedHeight
@@ -1137,6 +1158,15 @@ private struct AppFullWidthSheetConfigurator: UIViewControllerRepresentable {
 
         @available(*, unavailable)
         required init?(coder _: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+        func tearDownObservations() {
+            presentedBoundsObservation?.invalidate()
+            presentedBoundsObservation = nil
+            observedPresentedView = nil
+            installedContainerObserverView?.onLayoutOrSafeAreaChange = nil
+            installedContainerObserverView?.removeFromSuperview()
+            installedContainerObserverView = nil
+        }
 
         override func loadView() {
             let view = UIView(frame: .zero)
@@ -1196,11 +1226,15 @@ private struct AppFullWidthSheetConfigurator: UIViewControllerRepresentable {
         }
 
         func applyFullWidthIfNeeded() {
+            guard !isApplying else { return }
             guard let presentedVC = enclosingSheetPresentedController(),
                   let sheet = presentedVC.sheetPresentationController
             else {
                 return
             }
+            isApplying = true
+            defer { isApplying = false }
+            installObserversIfNeeded(sheet: sheet)
             let window = presentedVC.view.window ?? view.window ?? UIApplication.shared.playbackDetailForegroundKeyWindow
             let containerWidth = sheet.containerView?.bounds.width
                 ?? window?.bounds.width
@@ -1293,19 +1327,67 @@ private struct AppFullWidthSheetConfigurator: UIViewControllerRepresentable {
             }
         }
 
+        private func installObserversIfNeeded(sheet: UISheetPresentationController) {
+            if let containerView = sheet.containerView,
+               installedContainerObserverView?.superview !== containerView
+            {
+                installedContainerObserverView?.onLayoutOrSafeAreaChange = nil
+                installedContainerObserverView?.removeFromSuperview()
+                let observer = ObserverView(frame: containerView.bounds)
+                observer.backgroundColor = .clear
+                observer.isUserInteractionEnabled = false
+                observer.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+                observer.onLayoutOrSafeAreaChange = { [weak self] in
+                    self?.applyFullWidthIfNeeded()
+                }
+                installedContainerObserverView = observer
+                containerView.insertSubview(observer, at: 0)
+            }
+            if let presentedView = sheet.presentedView,
+               observedPresentedView !== presentedView
+            {
+                presentedBoundsObservation?.invalidate()
+                observedPresentedView = presentedView
+                presentedBoundsObservation = presentedView.observe(\.bounds, options: [.new]) { [weak self] _, _ in
+                    MainActor.assumeIsolated {
+                        self?.applyFullWidthIfNeeded()
+                    }
+                }
+            }
+        }
+
         private func enclosingSheetPresentedController() -> UIViewController? {
-            if let sheet = sheetPresentationController {
+            appEnclosingPresentedSheetController()
+        }
+    }
+}
+
+private extension UIViewController {
+    /// 安全定位实际被系统以 `UISheetPresentationController` 呈递的宿主 VC。
+    /// - Important: 绝不在 `presentingViewController == nil` 的子 VC 上直接读取 `sheetPresentationController`，
+    ///   否则 UIKit 会为 `0×0` 子 VC 惰性创建并缓存孤立的假 `UISheetPresentationController`，
+    ///   导致后续所有 `verticalSizeClass` 覆盖、限高与安全区中和全部写入假对象而对真实弹窗失效。
+    func appEnclosingPresentedSheetController() -> UIViewController? {
+        var cursor: UIViewController? = self
+        while let current = cursor {
+            if current.presentingViewController != nil,
+               let sheet = current.sheetPresentationController
+            {
                 return sheet.presentedViewController
             }
-            var cursor: UIViewController? = self
-            while let current = cursor {
-                if let sheet = current.sheetPresentationController {
-                    return sheet.presentedViewController
-                }
-                cursor = current.parent
-            }
-            return nil
+            cursor = current.parent
         }
+        var responder: UIResponder? = viewIfLoaded ?? self
+        while let current = responder {
+            if let vc = current as? UIViewController,
+               vc.presentingViewController != nil,
+               let sheet = vc.sheetPresentationController
+            {
+                return sheet.presentedViewController
+            }
+            responder = current.next
+        }
+        return nil
     }
 }
 
@@ -1357,7 +1439,24 @@ private struct AppFullWidthSheetConfigurator: UIViewControllerRepresentable {
         // 重新注入右侧竖栏安全区，并将子级 VC 的 systemMinimumLayoutMargins.trailing 置为 0pt（leading 仍为 16pt）。
         // 仅在根 presentedVC 与导航子页单次中和 inheritedRight（当脱离竖栏区域时全部清零），
         // 并用固定 top/bottom=0 的常量 directionalLayoutMargins 补齐对称 trailing，绝不读取回写避免安全区叠加。
-        for child in presentedVC.children {
+        neutralizeNavigationDescendants(in: presentedVC, targetAdditionalRight: targetAdditionalRight)
+        applySymmetricConstantHorizontalMarginsIfNeeded(in: presentedVC, active: inheritedRight > 0.5)
+        let targetHorizontalListMargin = inheritedRight > 0.5
+            ? symmetricHorizontalSystemMarginWhenTrailingCollapsed(in: presentedVC)
+            : 0
+        applyCompositionalListSymmetricHorizontalMargins(
+            in: presentedVC.view,
+            horizontalMargin: targetHorizontalListMargin
+        )
+    }
+
+    private static let compensatedCollectionViews = NSMapTable<UICollectionView, NSNumber>.weakToStrongObjects()
+
+    private static func neutralizeNavigationDescendants(
+        in parent: UIViewController,
+        targetAdditionalRight: CGFloat
+    ) {
+        for child in parent.children {
             if let nav = child as? UINavigationController {
                 if abs(nav.additionalSafeAreaInsets.right) > 0.5 {
                     nav.additionalSafeAreaInsets.right = 0
@@ -1372,20 +1471,10 @@ private struct AppFullWidthSheetConfigurator: UIViewControllerRepresentable {
                 if child.additionalSafeAreaInsets.right < -0.5 {
                     child.additionalSafeAreaInsets.right = 0
                 }
-                resetChildAdditionalTrailingSafeArea(in: child)
+                neutralizeNavigationDescendants(in: child, targetAdditionalRight: targetAdditionalRight)
             }
         }
-        applySymmetricConstantHorizontalMarginsIfNeeded(in: presentedVC, active: inheritedRight > 0.5)
-        let targetHorizontalListMargin = inheritedRight > 0.5
-            ? symmetricHorizontalSystemMarginWhenTrailingCollapsed(in: presentedVC)
-            : 0
-        applyCompositionalListSymmetricHorizontalMargins(
-            in: presentedVC.view,
-            horizontalMargin: targetHorizontalListMargin
-        )
     }
-
-    private static let compensatedCollectionViews = NSMapTable<UICollectionView, NSNumber>.weakToStrongObjects()
 
     private static func resetChildAdditionalTrailingSafeArea(in parent: UIViewController) {
         for child in parent.children {
@@ -1486,13 +1575,54 @@ private struct AppDuoSheetNeutralizerTrigger: UIViewControllerRepresentable {
     func updateUIViewController(_ uiViewController: Controller, context _: Context) {
         uiViewController.neutralizeIfNeeded()
     }
+    static func dismantleUIViewController(_ uiViewController: Controller, coordinator _: ()) {
+        uiViewController.tearDownObservations()
+    }
 
     final class Controller: UIViewController {
+        private var isNeutralizing = false
+        private var installedContainerObserverView: ObserverView?
+        private weak var observedPresentedView: UIView?
+        private var presentedBoundsObservation: NSKeyValueObservation?
+
+        private final class ObserverView: UIView {
+            var onLayoutOrSafeAreaChange: (() -> Void)?
+
+            override func layoutSubviews() {
+                super.layoutSubviews()
+                onLayoutOrSafeAreaChange?()
+            }
+
+            override func safeAreaInsetsDidChange() {
+                super.safeAreaInsetsDidChange()
+                onLayoutOrSafeAreaChange?()
+            }
+        }
+
+        func tearDownObservations() {
+            presentedBoundsObservation?.invalidate()
+            presentedBoundsObservation = nil
+            observedPresentedView = nil
+            installedContainerObserverView?.onLayoutOrSafeAreaChange = nil
+            installedContainerObserverView?.removeFromSuperview()
+            installedContainerObserverView = nil
+        }
+
         override func loadView() {
             let v = UIView(frame: .zero)
             v.backgroundColor = .clear
             v.isUserInteractionEnabled = false
             self.view = v
+        }
+
+        override func didMove(toParent parent: UIViewController?) {
+            super.didMove(toParent: parent)
+            if parent != nil {
+                neutralizeIfNeeded()
+                DispatchQueue.main.async { [weak self] in
+                    self?.neutralizeIfNeeded()
+                }
+            }
         }
 
         override func viewIsAppearing(_ animated: Bool) {
@@ -1508,14 +1638,24 @@ private struct AppDuoSheetNeutralizerTrigger: UIViewControllerRepresentable {
             }
         }
 
+        override func viewSafeAreaInsetsDidChange() {
+            super.viewSafeAreaInsetsDidChange()
+            neutralizeIfNeeded()
+        }
+
         override func viewDidLayoutSubviews() {
             super.viewDidLayoutSubviews()
             neutralizeIfNeeded()
         }
 
         func neutralizeIfNeeded() {
-            guard let sheet = sheetPresentationController ?? enclosingSheetController() else { return }
-            let presentedVC = sheet.presentedViewController
+            guard !isNeutralizing else { return }
+            guard let presentedVC = appEnclosingPresentedSheetController(),
+                  let sheet = presentedVC.sheetPresentationController
+            else { return }
+            isNeutralizing = true
+            defer { isNeutralizing = false }
+            installObserversIfNeeded(sheet: sheet)
             let window = presentedVC.view.window ?? view.window
             guard let window else { return }
             let isDuo = AdaptiveLayoutPolicy.isDuoDisplay(
@@ -1530,15 +1670,33 @@ private struct AppDuoSheetNeutralizerTrigger: UIViewControllerRepresentable {
             )
         }
 
-        private func enclosingSheetController() -> UISheetPresentationController? {
-            var cursor: UIViewController? = self
-            while let current = cursor {
-                if let sheet = current.sheetPresentationController {
-                    return sheet
+        private func installObserversIfNeeded(sheet: UISheetPresentationController) {
+            if let containerView = sheet.containerView,
+               installedContainerObserverView?.superview !== containerView
+            {
+                installedContainerObserverView?.onLayoutOrSafeAreaChange = nil
+                installedContainerObserverView?.removeFromSuperview()
+                let observer = ObserverView(frame: containerView.bounds)
+                observer.backgroundColor = .clear
+                observer.isUserInteractionEnabled = false
+                observer.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+                observer.onLayoutOrSafeAreaChange = { [weak self] in
+                    self?.neutralizeIfNeeded()
                 }
-                cursor = current.parent
+                installedContainerObserverView = observer
+                containerView.insertSubview(observer, at: 0)
             }
-            return nil
+            if let presentedView = sheet.presentedView,
+               observedPresentedView !== presentedView
+            {
+                presentedBoundsObservation?.invalidate()
+                observedPresentedView = presentedView
+                presentedBoundsObservation = presentedView.observe(\.bounds, options: [.new]) { [weak self] _, _ in
+                    MainActor.assumeIsolated {
+                        self?.neutralizeIfNeeded()
+                    }
+                }
+            }
         }
     }
 }
@@ -1803,15 +1961,27 @@ private struct AppSplitCommentsSheetConfigurator: UIViewControllerRepresentable 
             if let containerView = sheet.containerView,
                installedContainerObserverView?.superview !== containerView
             {
+                installedContainerObserverView?.onLayoutOrSafeAreaChange = nil
                 installedContainerObserverView?.removeFromSuperview()
-                let containerObserver = ObserverView(frame: .zero)
+                let containerObserver = ObserverView(frame: containerView.bounds)
                 containerObserver.backgroundColor = .clear
                 containerObserver.isUserInteractionEnabled = false
+                containerObserver.autoresizingMask = [.flexibleWidth, .flexibleHeight]
                 containerObserver.onLayoutOrSafeAreaChange = { [weak self] in
-                    self?.alignPresentedSheetHorizontallyIfNeeded()
+                    guard let self else { return }
+                    if self.placement == .trailing,
+                       let presentedVC = self.enclosingSheetPresentedController()
+                    {
+                        AppDuoSheetTrailingSafeAreaNeutralizer.neutralize(
+                            presentedVC: presentedVC,
+                            window: presentedVC.view.window ?? self.view.window,
+                            containerView: presentedVC.sheetPresentationController?.containerView
+                        )
+                    }
+                    self.alignPresentedSheetHorizontallyIfNeeded()
                 }
-                containerView.insertSubview(containerObserver, at: 0)
                 installedContainerObserverView = containerObserver
+                containerView.insertSubview(containerObserver, at: 0)
             }
 
             if let presentedView = sheet.presentedView,
@@ -1878,49 +2048,13 @@ private struct AppSplitCommentsSheetConfigurator: UIViewControllerRepresentable 
         }
 
         private func installObserverIfNeeded(on presentedVC: UIViewController) {
-            guard installedObserverView?.superview !== presentedVC.view else { return }
-            installedObserverView?.removeFromSuperview()
-            let observer = ObserverView(frame: presentedVC.view.bounds)
-            observer.backgroundColor = .clear
-            observer.isUserInteractionEnabled = false
-            observer.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-            observer.onLayoutOrSafeAreaChange = { [weak self, weak presentedVC] in
-                guard let self, let presentedVC else { return }
-                if self.placement == .trailing {
-                    AppDuoSheetTrailingSafeAreaNeutralizer.neutralize(
-                        presentedVC: presentedVC,
-                        window: presentedVC.view.window ?? self.view.window,
-                        containerView: presentedVC.sheetPresentationController?.containerView
-                    )
-                }
-                if let sheet = presentedVC.sheetPresentationController {
-                    self.installSheetAlignmentObserversIfNeeded(sheet: sheet)
-                    self.alignPresentedSheetHorizontallyIfNeeded(sheet: sheet)
-                }
+            if let sheet = presentedVC.sheetPresentationController {
+                installSheetAlignmentObserversIfNeeded(sheet: sheet)
             }
-            presentedVC.view.insertSubview(observer, at: 0)
-            installedObserverView = observer
         }
 
         private func enclosingSheetPresentedController() -> UIViewController? {
-            if let sheet = sheetPresentationController {
-                return sheet.presentedViewController
-            }
-            var responder: UIResponder? = viewIfLoaded ?? self
-            while let current = responder {
-                if let vc = current as? UIViewController, let sheet = vc.sheetPresentationController {
-                    return sheet.presentedViewController
-                }
-                responder = current.next
-            }
-            var cursor: UIViewController? = self
-            while let current = cursor {
-                if let sheet = current.sheetPresentationController {
-                    return sheet.presentedViewController
-                }
-                cursor = current.parent
-            }
-            return nil
+            appEnclosingPresentedSheetController()
         }
     }
 }
@@ -2184,9 +2318,11 @@ private struct AppFullWidthVideoSheetPresentedModifier<SheetContent: View>: View
                             )
                         )
                     } else {
-                        configured.appFullWidthSheetPresentation(
-                            fallbackWidth: context.containerWidth > 0 ? context.containerWidth : nil
-                        )
+                        configured
+                            .environment(\.usesSplitCommentsTopBarChrome, context.isDuoDisplay)
+                            .appFullWidthSheetPresentation(
+                                fallbackWidth: context.containerWidth > 0 ? context.containerWidth : nil
+                            )
                     }
                 }
             }
@@ -2294,9 +2430,11 @@ private struct AppFullWidthVideoSheetItemModifier<Item: Identifiable, SheetConte
                             )
                         )
                     } else {
-                        baseSheet.appFullWidthSheetPresentation(
-                            fallbackWidth: context.containerWidth > 0 ? context.containerWidth : nil
-                        )
+                        baseSheet
+                            .environment(\.usesSplitCommentsTopBarChrome, context.isDuoDisplay)
+                            .appFullWidthSheetPresentation(
+                                fallbackWidth: context.containerWidth > 0 ? context.containerWidth : nil
+                            )
                     }
                 }
             }

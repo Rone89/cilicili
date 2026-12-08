@@ -8289,3 +8289,26 @@
   - `iPhone 18 Pro Max`（iOS `27.0`，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`）：上述同组 **5/5** 用例 `test-without-building` 交叉回归全部通过（`Executed 5 tests, with 0 failures`）。
 - **待真机实测确认**：
   - 可直接在当前 `iPhone Duo` 模拟器复核：折叠外屏打开「播放设置」列表左右留白对称，展开内屏横屏打开「播放设置 / 弹幕设置 / 清晰度」等弹窗均弹出在左侧视频下方简介区且可上拉展开；物理真机 `RCe2027` 尚未安装 Build `599`。
+
+
+
+### 本轮更新（2026-12-08：修复 Duo 折叠外屏播放设置退化为 `[.medium, .large]` 留空/遮挡视频及右侧 76pt 空白回归，Build 613）
+- **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（基于 `ec617e21`）；按构建号规范递增全部 6 处 `CURRENT_PROJECT_VERSION` 至 `613`（`MARKETING_VERSION = 2.0.3` 保持同步）。
+- **根因定位与已实现改动**：
+  1. **修复 `sheetPresentationController` 短路导致的 Duo 外屏配置与安全区中和失效**（`bili/Sources/DesignSystem/AppNativeSheetPresentation.swift`）：
+     - `ec617e21` 在 `AppFullWidthSheetConfigurator`、`AppDuoSheetNeutralizerTrigger` 与 `AppSplitCommentsSheetConfigurator` 中直接读取子 VC 的 `self.sheetPresentationController`（未先校验 `presentingViewController != nil`）。在 SwiftUI 于挂载前调用 `updateUIViewController` 时，UIKit 会为未呈递的 `0×0` 子 VC 惰性创建并缓存孤立的假 `UISheetPresentationController`，导致真实弹窗丢失 `verticalSizeClass = .regular` 覆盖、`prefersPageSizing = false`、最大高度钳制与 `AppDuoSheetTrailingSafeAreaNeutralizer` 安全区中和，从而在外屏（`466×678`）退化为 `.medium`（顶缘 `y≈333pt` 离 262pt 视频留大段空白）与 `.large`（顶缘 `y=90pt` 遮挡视频），同时列表右侧残留 `76pt` 竖栏安全区空白。
+     - 统一提取 `UIViewController.appEnclosingPresentedSheetController()`，仅沿 `parent` / `responder` 链匹配 `presentingViewController != nil` 的真实呈递宿主 VC；将全宽/中和观察器改挂在纯 UIKit `sheet.containerView`（防重入 + 先赋值后插入）并配合 `sheet.presentedView` 的 `bounds` KVO，同时清理 `AppSplitCommentsSheetConfigurator` 此前对 `_UIHostingView.insertSubview` 的 SwiftUI 运行时告警。
+     - 将 `AppDuoSheetTrailingSafeAreaNeutralizer` 升级为递归定位子层级内的 `UINavigationController`，并为 Branch 3 兜底弹窗补齐 Duo 场景的 `.environment(\.usesSplitCommentsTopBarChrome, context.isDuoDisplay)`。
+  2. **修复进出全屏舞台后 `videoSheetContext` 永久卡死在 `usesFullscreenLayout = true / belowVideoDetentHeight = nil`**（`bili/Sources/Features/VideoDetail/VideoDetailSwiftUIContainer.swift`、`bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellContentView.swift`）：
+     - 修正 `VideoDetailSwiftUIContainerModel.synchronize(layout:)` 在 `isCompactFullscreenStageSheet` 期间把 `containerHeight` 误算为 `layout.playerFrame.maxY`（`262pt`）导致 `isDuoDisplay = false` 的缺陷，改为仅当 `layout.usesFullscreenLayout` 为真时取 `playerFrame.maxY`。
+     - 记录 `lastSynchronizedLayout`，在 `setFullscreenStageActive(false)`、`recoverStableLayout()`、`prepareForInPlaceFullscreenPortraitExit()` 及 `VideoDetailInteractivePlayerLayer` 变更监听中立即重同步 `videoSheetContext`；在 `VideoDetailSwiftUIContainerViewController.viewDidLayoutSubviews()` 补齐纯 UIKit 侧冷启动 `seedInitialVideoSheetContextIfNeeded()`；在 `VideoDetailSplitColumnOverlayController` 增加 `flushPendingVideoSheetContextIfNeeded()` 并在 `presentPlayerMoreControls` 弹出前同步落盘（同时将 `isDuoDisplay` 纳入 `modeChanged` 比对），消除双跳异步竞态。
+  3. **修复后台旋转控件预热误关播放设置弹窗**（`bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellSurfaceHost.swift`）：
+     - 在 `SurfaceOnlyPlayerOverlayRoot` 的 `.onChange(of: isLandscape)` 与 `.onChange(of: isBareSurfaceTransitionActive)` 中补充 `rotationCoordinator.prewarmLandscape == nil` 保护，避免视频首帧出图后 `prewarmRotationChrome()` 误触发 `onDismissMoreControls()` 自动关掉用户打开的播放设置弹窗。
+  4. **新增与更新折叠外屏实机回归测试**（`biliTests/RootTabBarVisibilityTests.swift`）：
+     - 修正 `testDuoOuterPlaybackSettingsListMarginsAreSymmetricAndSplitSettingsAnchorBelowPlayer` 在真实折叠外屏（`466×678`）上的旧子 VC 负安全区断言，并补充严苛的顶缘贴合视频下方（`minY >= playerBottomY - 1`、`minY - playerBottomY <= 22`）及禁用 `[.medium, .large]` 断言。
+     - 新增 `testDuoOuterRealVideoDetailPlaybackSettingsSurvivesFullscreenExitAndStaysBelowVideo`，挂载真实 `RootTabView → VideoDetailView`，验证经历全屏舞台进出与后台预热后 `containerHeight`、`isDuoDisplay`、`usesFullscreenLayout` 与 `belowVideoDetentHeight` 即时恢复，打开播放设置稳定停靠视频下方（`y ≈ 264pt`、无 `[.medium, .large]`）且列表左右边距严格对称。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `2.0.3 (613)`）：
+  - `iPhone Duo` 折叠外屏态（`466×678`，iOS `27.1`，UDID `04780036-FD65-4893-BEC1-1401DD821C06`）：`testDuoOuterRealVideoDetailPlaybackSettingsSurvivesFullscreenExitAndStaysBelowVideo`、`testDuoOuterPlaybackSettingsListMarginsAreSymmetricAndSplitSettingsAnchorBelowPlayer`、`testStackedBelowVideoSheetsStayBelowTop16x9PlayerOnDuoOuterDuoInnerPortraitAndIPadPortrait`、`testPlaybackSettingsMatchesCommentSheetFormAndAllSheetsMoveControlsToTopBar`、`testCompactPhoneVideoSheetsUseSingleFixedBelowVideoDetent`、`testSplitPlayerSelectionSheetAnchorsBelowPlayerInLeftColumnAndAdaptsHeight` **6/6** 全部通过（`** TEST SUCCEEDED **`，零 `_UIHostingView` 告警），加验双栏 `testSplitCommentsSheetAnchorsToTrailingColumnWithNativeLiquidGlass` 与 `testSplitColumnSheetCenterXAlignsTrailingCommentsAndLeadingPlayerSheetsOnIPadAndDuo` **2/2** 通过；Build `2.0.3 (613)` 已覆盖安装并启动于 `iPhone Duo` 模拟器（`cc.bili`）。
+  - `iPhone 18 Pro Max`（iOS `27.0`，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`）：上述 6 项核心回归用例 `test-without-building` 交叉验证 **6/6** 全部通过（`** TEST EXECUTE SUCCEEDED **`）。
+- **待真机实测确认**：
+  - 可直接在当前 `iPhone Duo` 模拟器折叠外屏点开任意横屏视频（包括进出全屏后再点齿轮）复核：播放设置默认紧贴 16:9 视频底边下方且上拉不会覆盖视频，列表卡片左右对称无右侧 76pt 空白；物理真机 `RCe2027` 尚未安装 Build `613`。

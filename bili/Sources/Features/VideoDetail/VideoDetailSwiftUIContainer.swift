@@ -457,6 +457,7 @@ struct VideoRotationFrameReportFloatingWindow: View {
     private var isBackgroundRenderFreezeActive = false
     private var layoutSynchronizationScheduled = false
     private var pendingLayout: VideoDetailShellLayout?
+    private var lastSynchronizedLayout: VideoDetailShellLayout?
     private var lastEmbeddedContentSize: CGSize?
     private var lastCompactStageBoundsSize: CGSize?
     init(
@@ -565,13 +566,30 @@ struct VideoRotationFrameReportFloatingWindow: View {
         } else {
             resetPortraitEmbeddedGeometry()
         }
+        if let lastSynchronizedLayout {
+            if !active {
+                synchronize(layout: lastSynchronizedLayout)
+            } else {
+                scheduleLayoutSynchronization(lastSynchronizedLayout)
+            }
+        }
     }
     func recoverStableLayout() {
         isBareSurfaceTransitionActive = false
         retainsChromeDuringBareSurfaceTransition = false
         contentState.suppressesInteractiveContentActions = false
+        if !isFullscreenStageActive, videoSheetContext.usesFullscreenLayout,
+            let lastSynchronizedLayout, !lastSynchronizedLayout.usesFullscreenLayout
+        {
+            scheduleLayoutSynchronization(lastSynchronizedLayout)
+        }
     }
-    func prepareForInPlaceFullscreenPortraitExit() { resetPortraitEmbeddedGeometry() }
+    func prepareForInPlaceFullscreenPortraitExit() {
+        resetPortraitEmbeddedGeometry()
+        if let lastSynchronizedLayout, !lastSynchronizedLayout.usesFullscreenLayout {
+            scheduleLayoutSynchronization(lastSynchronizedLayout)
+        }
+    }
     func canApplySafeAreaInsets(_ insets: UIEdgeInsets, isPortraitContainer: Bool) -> Bool {
         guard !rotationCoordinator.layoutLandscape, !rotationCoordinator.isPortraitFullscreen, isPortraitContainer
         else { return false }
@@ -650,6 +668,7 @@ struct VideoRotationFrameReportFloatingWindow: View {
     }
     func storedInteractiveScrollOffset(for tab: VideoDetailContentTab) -> CGFloat { interactiveScrollOffsets[tab] ?? 0 }
     func synchronize(layout: VideoDetailShellLayout) {
+        lastSynchronizedLayout = layout
         #if DEBUG
             if playerFrame != layout.playerFrame {
                 print(
@@ -686,7 +705,7 @@ struct VideoRotationFrameReportFloatingWindow: View {
                 || videoAspectRatio < AppSheetSizingPolicy.portraitVideoAspectThreshold)
         let effectiveSheetUsesFullscreen = layout.usesFullscreenLayout || isCompactFullscreenStageSheet
         let containerWidth = max(layout.contentFrame.maxX, layout.playerFrame.maxX)
-        let containerHeight = effectiveSheetUsesFullscreen ? layout.playerFrame.maxY : layout.contentFrame.maxY
+        let containerHeight = layout.usesFullscreenLayout ? layout.playerFrame.maxY : layout.contentFrame.maxY
         let isDuoDisplay = AdaptiveLayoutPolicy.isDuoDisplay(
             containerSize: CGSize(width: containerWidth, height: containerHeight),
             userInterfaceIdiom: UIDevice.current.userInterfaceIdiom
@@ -1386,12 +1405,18 @@ struct VideoRotationFrameReportFloatingWindow: View {
         }.frame(width: size.width, height: size.height, alignment: .topLeading).onChange(of: layout, initial: true) {
             _, newLayout in
             guard newLayout.contentFrame.height > 0 || newLayout.playerFrame.height > 0 else { return }
+            let expectedFullscreen = newLayout.usesFullscreenLayout || model.isFullscreenStageActive
             guard
                 newLayout.playerFrame != model.playerFrame || newLayout.contentTopInset != model.contentState.topInset
                     || newLayout.contentFrame != model.splitContentFrame
                     || (newLayout.adaptiveMode == .twoColumnSplit) != model.isTwoColumnSplitActive
+                    || model.videoSheetContext.usesFullscreenLayout != expectedFullscreen
+                    || model.videoSheetContext.playerBottomY <= 0
             else { return }
             model.scheduleLayoutSynchronization(newLayout)
+        }.onChange(of: model.isFullscreenStageActive) { _, _ in
+            guard layout.contentFrame.height > 0 || layout.playerFrame.height > 0 else { return }
+            model.scheduleLayoutSynchronization(layout)
         }
     }
 }
@@ -1792,6 +1817,23 @@ struct VideoRotationFrameReportFloatingWindow: View {
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         scheduleRootSafeAreaInsetsSyncIfNeeded()
+        seedInitialVideoSheetContextIfNeeded()
+    }
+    private func seedInitialVideoSheetContextIfNeeded() {
+        guard contentModel.videoSheetContext.playerBottomY <= 0,
+            view.bounds.width > 0, view.bounds.height > 0,
+            !rotationCoordinator.layoutLandscape, !rotationCoordinator.isPortraitFullscreen,
+            !contentModel.isFullscreenStageActive
+        else { return }
+        let insets = playerSafeAreaInsets
+        let horizontalSizeClass: UserInterfaceSizeClass? =
+            traitCollection.horizontalSizeClass == .regular ? .regular : .compact
+        let initialLayout = contentModel.layout(
+            in: view.bounds.size, safeAreaTop: insets.top, safeAreaBottom: insets.bottom,
+            safeAreaLeading: insets.left, safeAreaTrailing: insets.right,
+            horizontalSizeClass: horizontalSizeClass, rotationCoordinator: rotationCoordinator)
+        guard initialLayout.playerFrame.maxY > 0 else { return }
+        contentModel.scheduleLayoutSynchronization(initialLayout)
     }
     private func scheduleRootSafeAreaInsetsSyncIfNeeded() {
         let insets = playerSafeAreaInsets
@@ -1863,6 +1905,7 @@ struct VideoRotationFrameReportFloatingWindow: View {
             onDismiss()
             return
         }
+        splitColumnOverlay.flushPendingVideoSheetContextIfNeeded()
         onPresentPlayerMoreControls(player, onDismiss)
     }
     func updateNavigateBackAction(_ action: @escaping () -> Void) { onNavigateBack = action }

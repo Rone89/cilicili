@@ -1373,7 +1373,7 @@ struct VideoDetailSplitUtilitySheetPayload: Identifiable {
             || hasActiveModalCommentComposer
     }
     func updateStackedBelowPlayerSheetMaxHeight(_ height: CGFloat?) { stackedBelowPlayerSheetMaxHeight = height }
-    func updateVideoSheetContext(_ context: AppVideoSheetContext) {
+    func updateVideoSheetContext(_ context: AppVideoSheetContext, immediate: Bool = false) {
         let current = pendingVideoSheetContext ?? videoSheetContext
         let modeChanged =
             current.adaptiveMode != context.adaptiveMode
@@ -1381,6 +1381,7 @@ struct VideoDetailSplitUtilitySheetPayload: Identifiable {
             || current.usesDuoFoldedHorizontalBounds != context.usesDuoFoldedHorizontalBounds
             || current.usesFullscreenLayout != context.usesFullscreenLayout
             || current.isPortraitVideo != context.isPortraitVideo
+            || current.isDuoDisplay != context.isDuoDisplay
         let geometryChanged =
             abs((current.belowVideoDetentHeight ?? -1) - (context.belowVideoDetentHeight ?? -1)) > 1
             || abs(current.containerWidth - context.containerWidth) > 1
@@ -1388,18 +1389,31 @@ struct VideoDetailSplitUtilitySheetPayload: Identifiable {
             || abs(current.playerBottomY - context.playerBottomY) > 1
             || abs(current.splitCommentsWidth - context.splitCommentsWidth) > 1
             || abs(current.splitPlayerColumnWidth - context.splitPlayerColumnWidth) > 1
-        guard modeChanged || geometryChanged else { return }
+        guard modeChanged || geometryChanged else {
+            if immediate { flushPendingVideoSheetContextIfNeeded() }
+            return
+        }
+        if immediate {
+            pendingVideoSheetContext = nil
+            isVideoSheetContextUpdateScheduled = false
+            if videoSheetContext != context {
+                videoSheetContext = context
+            }
+            return
+        }
         pendingVideoSheetContext = context
         guard !isVideoSheetContextUpdateScheduled else { return }
         isVideoSheetContextUpdateScheduled = true
         DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            self.isVideoSheetContextUpdateScheduled = false
-            guard let latest = self.pendingVideoSheetContext else { return }
-            self.pendingVideoSheetContext = nil
-            if self.videoSheetContext != latest {
-                self.videoSheetContext = latest
-            }
+            self?.flushPendingVideoSheetContextIfNeeded()
+        }
+    }
+    func flushPendingVideoSheetContextIfNeeded() {
+        isVideoSheetContextUpdateScheduled = false
+        guard let latest = pendingVideoSheetContext else { return }
+        pendingVideoSheetContext = nil
+        if videoSheetContext != latest {
+            videoSheetContext = latest
         }
     }
     func setSplitColumnMode(_ active: Bool) {

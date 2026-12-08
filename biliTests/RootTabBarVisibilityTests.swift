@@ -2531,11 +2531,43 @@ import XCTest
         try await Task.sleep(for: .milliseconds(550))
         stackedPresented.view.layoutIfNeeded()
 
-        for childRight in collectChildAdditionalTrailingInsets(in: stackedPresented) {
+        for child in stackedPresented.children {
+            if let nav = child as? UINavigationController {
+                XCTAssertEqual(nav.additionalSafeAreaInsets.right, 0, accuracy: 0.5, "UINavigationController 自身不得叠加负安全区")
+                for navChild in nav.children {
+                    XCTAssertLessThan(navChild.view.layoutMargins.top, 120, "子页顶部边距不得发生安全区累加异常")
+                    for grandRight in collectChildAdditionalTrailingInsets(in: navChild) {
+                        XCTAssertGreaterThanOrEqual(
+                            grandRight,
+                            -0.5,
+                            "导航子页内部孙子 VC 的 additionalSafeAreaInsets.right (\(grandRight)) 不得为负值"
+                        )
+                    }
+                }
+            } else {
+                XCTAssertGreaterThanOrEqual(
+                    child.additionalSafeAreaInsets.right,
+                    -0.5,
+                    "非导航子 VC 的 additionalSafeAreaInsets.right (\(child.additionalSafeAreaInsets.right)) 不得为负值"
+                )
+            }
+        }
+        if bounds.height > bounds.width {
+            let stackedSheet = try XCTUnwrap(stackedPresented.sheetPresentationController)
+            XCTAssertFalse(
+                stackedSheet.detents.contains { $0.identifier == .large || $0.identifier == .medium },
+                "竖屏/外屏播放设置弹窗不得退化为 [.medium, .large] 系统档位（实测 \(stackedSheet.detents.map(\.identifier.rawValue))）"
+            )
+            let stackedFrame = stackedPresented.view.convert(stackedPresented.view.bounds, to: window)
             XCTAssertGreaterThanOrEqual(
-                childRight,
-                -0.5,
-                "弹窗子 VC 的 additionalSafeAreaInsets.right (\(childRight)) 不得为负值，避免吃掉 List 右侧边距"
+                stackedFrame.minY,
+                stackedPlayerBottomY - 1,
+                "外屏播放设置弹窗顶缘 \(stackedFrame.minY) 不得覆盖顶部 16:9 视频（playerBottomY=\(stackedPlayerBottomY)）"
+            )
+            XCTAssertLessThanOrEqual(
+                stackedFrame.minY - stackedPlayerBottomY,
+                22,
+                "外屏播放设置弹窗顶缘 \(stackedFrame.minY) 距视频底边 \(stackedPlayerBottomY) 间隙不得过大（实测 \(stackedFrame.minY - stackedPlayerBottomY)pt）"
             )
         }
         let collectionView = try XCTUnwrap(
@@ -2656,6 +2688,151 @@ import XCTest
             accuracy: 2.5,
             "SwiftUI 状态刷新后 List 左右边距仍须严格对称（左=\(refreshedLeft)pt，右=\(refreshedRight)pt）"
         )
+    }
+
+    func testDuoOuterRealVideoDetailPlaybackSettingsSurvivesFullscreenExitAndStaysBelowVideo() async throws {
+        let deps = AppDependencies()
+        let prevAxis = deps.libraryStore.duoBarAxis
+        deps.libraryStore.setDuoBarAxis(.vertical)
+        defer { deps.libraryStore.setDuoBarAxis(prevAxis) }
+
+        func findCollectionView(in view: UIView) -> UICollectionView? {
+            if let cv = view as? UICollectionView { return cv }
+            for sub in view.subviews {
+                if let found = findCollectionView(in: sub) { return found }
+            }
+            return nil
+        }
+        func findContainerVC(in vc: UIViewController?) -> VideoDetailSwiftUIContainerViewController? {
+            guard let vc else { return nil }
+            if let c = vc as? VideoDetailSwiftUIContainerViewController { return c }
+            for child in vc.children {
+                if let found = findContainerVC(in: child) { return found }
+            }
+            return nil
+        }
+        func topPresentedVC(in window: UIWindow) -> UIViewController? {
+            var top: UIViewController? = window.rootViewController
+            while let p = top?.presentedViewController { top = p }
+            return top === window.rootViewController ? nil : top
+        }
+
+        let rootView = RootTabView()
+            .nativeBottomScrollEdgeBlur()
+            .environmentObject(deps)
+            .environmentObject(deps.sessionStore)
+            .environmentObject(deps.libraryStore)
+            .environmentObject(deps.homeRecommendDiagnosticsStore)
+
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIHostingController(rootView: rootView)
+        window.makeKeyAndVisible()
+        defer { tearDownWindow(window) }
+
+        await waitUntil(timeout: 3.0) { self.findTabBarController(in: window.rootViewController) != nil }
+        try await Task.sleep(for: .milliseconds(400))
+
+        _ = await PictureInPictureRestoreCoordinator.shared.restoreHandler?(
+            RootTabView.seedVideo(bvid: "BV1GJ411x7h7")
+        )
+        await waitUntil(timeout: 5.0) {
+            guard let c = findContainerVC(in: window.rootViewController) else { return false }
+            return c.contentModel.activePlayerViewModel != nil && c.contentModel.playerFrame.height > 10
+        }
+        try await Task.sleep(for: .milliseconds(450))
+        let containerVC = try XCTUnwrap(findContainerVC(in: window.rootViewController))
+        let winSize = window.bounds.size
+        guard winSize.height > winSize.width else { return }
+
+        let idiom = window.traitCollection.userInterfaceIdiom
+        let isDuo = AdaptiveLayoutPolicy.isDuoDisplay(containerSize: winSize, userInterfaceIdiom: idiom)
+        let isDuoOuter = AdaptiveLayoutPolicy.isDuoFoldedCoverDisplay(containerSize: winSize, userInterfaceIdiom: idiom)
+        let expectedPlayerBottomY = containerVC.contentModel.playerFrame.maxY
+
+        // 模拟在真实视频页上经历一次原地/横屏全屏舞台激活与退出（此前退出时未重同步，会永久卡死在 usesFullscreenLayout=true / belowH=nil）
+        containerVC.contentModel.setFullscreenStageActive(true)
+        let stageLayout = containerVC.contentModel.layout(
+            in: winSize,
+            safeAreaTop: isDuoOuter ? 0 : window.safeAreaInsets.top,
+            safeAreaBottom: window.safeAreaInsets.bottom,
+            safeAreaLeading: window.safeAreaInsets.left,
+            safeAreaTrailing: window.safeAreaInsets.right,
+            horizontalSizeClass: window.traitCollection.horizontalSizeClass == .regular ? .regular : .compact,
+            rotationCoordinator: containerVC.rotationCoordinator
+        )
+        containerVC.contentModel.synchronize(layout: stageLayout)
+        XCTAssertEqual(
+            containerVC.contentModel.videoSheetContext.containerHeight,
+            winSize.height,
+            accuracy: 2.0,
+            "全屏舞台激活期间 containerHeight 必须保持真实容器高度，不得塌缩成 16:9 播放器高度"
+        )
+        XCTAssertEqual(
+            containerVC.contentModel.videoSheetContext.isDuoDisplay,
+            isDuo,
+            "全屏舞台激活期间不得误判丢失 isDuoDisplay 标志"
+        )
+
+        containerVC.contentModel.setFullscreenStageActive(false)
+        await waitUntil(timeout: 1.5) {
+            !containerVC.contentModel.videoSheetContext.usesFullscreenLayout
+                && containerVC.contentModel.videoSheetContext.belowVideoDetentHeight != nil
+        }
+        XCTAssertFalse(
+            containerVC.contentModel.videoSheetContext.usesFullscreenLayout,
+            "退出全屏舞台后必须立即恢复 usesFullscreenLayout = false"
+        )
+        XCTAssertNotNil(
+            containerVC.contentModel.videoSheetContext.belowVideoDetentHeight,
+            "退出全屏舞台后必须立即恢复视频下方限高 belowVideoDetentHeight"
+        )
+
+        containerVC.presentPlayerMoreControls(onDismiss: {})
+        await waitUntil(timeout: 2.5) { topPresentedVC(in: window) != nil }
+        let presented = try XCTUnwrap(topPresentedVC(in: window))
+        await waitUntil(timeout: 2.5) {
+            guard presented.view.window != nil else { return false }
+            presented.view.layoutIfNeeded()
+            let frame = presented.view.convert(presented.view.bounds, to: window)
+            return presented.transitionCoordinator == nil && frame.minY > 0.5 && frame.minY < window.bounds.height - 40
+        }
+        try await Task.sleep(for: .milliseconds(350))
+        presented.view.layoutIfNeeded()
+
+        let sheet = try XCTUnwrap(presented.sheetPresentationController)
+        let frameInWin = presented.view.convert(presented.view.bounds, to: window)
+        XCTAssertFalse(
+            sheet.detents.contains { $0.identifier == .medium || $0.identifier == .large },
+            "退出全屏后再开播放设置不得退化为 [.medium, .large]（实测 \(sheet.detents.map(\.identifier.rawValue))）"
+        )
+        XCTAssertGreaterThanOrEqual(
+            frameInWin.minY,
+            expectedPlayerBottomY - 1,
+            "退出全屏后播放设置顶缘 \(frameInWin.minY) 不得覆盖顶部视频（playerBottomY=\(expectedPlayerBottomY)）"
+        )
+        XCTAssertLessThanOrEqual(
+            frameInWin.minY - expectedPlayerBottomY,
+            24,
+            "退出全屏后播放设置顶缘 \(frameInWin.minY) 距视频底边 \(expectedPlayerBottomY) 不得留出大段空白"
+        )
+
+        let collectionView = try XCTUnwrap(findCollectionView(in: presented.view))
+        collectionView.layoutIfNeeded()
+        let cell = try XCTUnwrap(collectionView.visibleCells.first)
+        let cellFrame = cell.convert(cell.bounds, to: presented.view)
+        let leftInset = cellFrame.minX
+        let rightInset = presented.view.bounds.width - cellFrame.maxX
+        XCTAssertGreaterThanOrEqual(rightInset, 10, "播放设置列表右侧边距 \(rightInset)pt 过窄")
+        XCTAssertEqual(
+            leftInset,
+            rightInset,
+            accuracy: 2.5,
+            "退出全屏后再开播放设置列表左右边距仍须严格对称（左=\(leftInset)pt，右=\(rightInset)pt）"
+        )
+
+        containerVC.dismissPlayerMoreControls()
+        await waitUntil(timeout: 2.0) { topPresentedVC(in: window) == nil }
     }
     private func waitUntil(timeout: TimeInterval, condition: @escaping () -> Bool) async {
         let deadline = Date().addingTimeInterval(timeout)

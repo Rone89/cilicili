@@ -2385,7 +2385,7 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
             context.lifecycleActions.onPlayerChanged()
             experimentState.recordPlayerRebind()
         }.onChange(of: isLandscape) { _, isLandscape in
-            guard !isBareSurfaceTransitionActive else { return }
+            guard !isBareSurfaceTransitionActive, rotationCoordinator.prewarmLandscape == nil else { return }
             setQualitySelectionPresented(false)
             playbackControlsVisibility.hideForRotation()
             if isLandscape {
@@ -2409,7 +2409,7 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
             onDismissMoreControls()
             if isLandscape { onExitFullscreen() }
         }.onChange(of: isBareSurfaceTransitionActive) { _, isActive in
-            guard isActive else { return }
+            guard isActive, rotationCoordinator.prewarmLandscape == nil else { return }
             var transaction = Transaction(animation: nil)
             transaction.disablesAnimations = true
             withTransaction(transaction) {
