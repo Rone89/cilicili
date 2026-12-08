@@ -1970,6 +1970,138 @@ import XCTest
         XCTAssertEqual(commentSheet.detents.count, 1, "推入查看对话后仍应保持单一固定高度档位")
         XCTAssertGreaterThanOrEqual(dialogFrame.minY, playerBottomY - 1, "查看对话顶缘不得覆盖 16:9 视频")
     }
+    func testAdaptiveVideoPopoverPreservesExpandedContentHeightForListNavigationStackOnDuoPortrait() async throws {
+        // 1) 高度策略校验：Duo 外屏 / Duo 内屏竖屏 / iPad 竖屏下均给出充裕具体高度，不塌缩
+        let duoInnerMediumHeight = AppSheetSizingPolicy.widePopoverHeight(
+            kind: .mediumOrLarge, containerHeight: 951, playerBottomY: 376, bottomSafeAreaInset: 20
+        )
+        XCTAssertGreaterThanOrEqual(duoInnerMediumHeight, 460)
+        XCTAssertLessThanOrEqual(duoInnerMediumHeight, 560)
+
+        let duoInnerShortHeight = AppSheetSizingPolicy.widePopoverHeight(
+            kind: .shortContent, containerHeight: 951, playerBottomY: 376, bottomSafeAreaInset: 20
+        )
+        XCTAssertEqual(duoInnerShortHeight, 360)
+
+        let duoOuterMediumHeight = AppSheetSizingPolicy.widePopoverHeight(
+            kind: .mediumOrLarge, containerHeight: 678, playerBottomY: 262, bottomSafeAreaInset: 0
+        )
+        XCTAssertGreaterThanOrEqual(duoOuterMediumHeight, 330)
+        XCTAssertLessThanOrEqual(duoOuterMediumHeight, 400)
+
+        let ipadPortraitMediumHeight = AppSheetSizingPolicy.widePopoverHeight(
+            kind: .mediumOrLarge, containerHeight: 1194, playerBottomY: 493, bottomSafeAreaInset: 20
+        )
+        XCTAssertEqual(ipadPortraitMediumHeight, 560)
+
+        // 2) 真实 UIWindow + UIPopoverPresentationController 实测：NavigationStack { List } 不得塌缩为 ~64pt 标题条
+        struct SettingsItem: Identifiable { let id = "playback-settings" }
+        final class Driver: ObservableObject {
+            @Published var item: SettingsItem?
+            @Published var showShort = false
+        }
+        struct Host: View {
+            @ObservedObject var driver: Driver
+            let context: AppVideoSheetContext
+            var body: some View {
+                Color.clear
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .appAdaptiveVideoSheet(
+                        item: $driver.item,
+                        context: context,
+                        kind: .mediumOrLarge,
+                        handlesInspector: false
+                    ) { _ in
+                        NavigationStack {
+                            List {
+                                Section {
+                                    Text("定时关闭")
+                                    Text("后台播放")
+                                }
+                                Section {
+                                    Text("倍速 1.0x")
+                                    Text("清晰度 1080P")
+                                    Text("弹幕设置")
+                                    Text("解码与播放信息")
+                                }
+                            }
+                            .listStyle(.insetGrouped)
+                            .appNativeSheetRootChrome(title: "播放设置") {
+                                driver.item = nil
+                            }
+                        }
+                    }
+                    .appAdaptiveVideoSheet(
+                        isPresented: $driver.showShort,
+                        context: context,
+                        kind: .shortContent,
+                        handlesInspector: false
+                    ) {
+                        NavigationStack {
+                            List {
+                                Text("1080P 高清")
+                                Text("720P 高清")
+                            }
+                            .listStyle(.insetGrouped)
+                            .appNativeSheetRootChrome(title: "清晰度") {
+                                driver.showShort = false
+                            }
+                        }
+                    }
+            }
+        }
+
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let bounds = scene.effectiveGeometry.coordinateSpace.bounds.size
+        guard bounds.width >= 450, bounds.height > bounds.width else { return }
+        let playerBottomY = VideoDetailShellLayout.standardPlayerHeight(forWidth: bounds.width)
+        let context = AppVideoSheetContext(
+            adaptiveMode: .compactStacked,
+            horizontalSizeClassIsRegular: bounds.width >= 560,
+            usesDuoFoldedHorizontalBounds: bounds.width < 540,
+            usesFullscreenLayout: false,
+            containerWidth: bounds.width,
+            containerHeight: bounds.height,
+            playerBottomY: playerBottomY,
+            playerCenterX: bounds.width / 2,
+            videoAspectRatio: 16.0 / 9.0,
+            bottomSafeAreaInset: 20,
+            isDuoDisplay: true
+        )
+        XCTAssertEqual(context.wideMode, .popover)
+
+        let driver = Driver()
+        let window = try makeHostedWindow(rootView: Host(driver: driver, context: context))
+        defer { tearDownWindow(window) }
+        try await Task.sleep(for: .milliseconds(250))
+
+        driver.item = SettingsItem()
+        await waitUntil(timeout: 2.0) { window.rootViewController?.presentedViewController != nil }
+        let settingsPresented = try XCTUnwrap(window.rootViewController?.presentedViewController)
+        try await Task.sleep(for: .milliseconds(450))
+        let settingsFrame = settingsPresented.view.convert(settingsPresented.view.bounds, to: window)
+        XCTAssertGreaterThanOrEqual(
+            settingsFrame.height, 340,
+            "播放设置 Popover 高度 \(settingsFrame.height) 不得塌缩为仅含标题栏的细条"
+        )
+        XCTAssertGreaterThanOrEqual(
+            settingsFrame.width, 360,
+            "播放设置 Popover 宽度 \(settingsFrame.width) 应匹配预期可读宽度"
+        )
+
+        driver.item = nil
+        await waitUntil(timeout: 2.0) { window.rootViewController?.presentedViewController == nil }
+
+        driver.showShort = true
+        await waitUntil(timeout: 2.0) { window.rootViewController?.presentedViewController != nil }
+        let shortPresented = try XCTUnwrap(window.rootViewController?.presentedViewController)
+        try await Task.sleep(for: .milliseconds(450))
+        let shortFrame = shortPresented.view.convert(shortPresented.view.bounds, to: window)
+        XCTAssertGreaterThanOrEqual(
+            shortFrame.height, 260,
+            "清晰度/字幕/投币短内容 Popover 高度 \(shortFrame.height) 不得塌缩为标题条"
+        )
+    }
     private func waitUntil(timeout: TimeInterval, condition: @escaping () -> Bool) async {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {

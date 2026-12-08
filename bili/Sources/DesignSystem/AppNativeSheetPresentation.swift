@@ -370,6 +370,33 @@ nonisolated enum AppSheetSizingPolicy {
         return min(below, 640)
     }
 
+    /// 为 `.popover` 内的滚动型页面（`NavigationStack { List / ScrollView }`）提供确定高度。
+    /// SwiftUI 中仅设 `.frame(maxHeight:)` 时，滚动列表在 Popover 里的理想高度会塌缩为 `0pt`，
+    /// 导致整个「播放设置 / 收藏夹 / 弹幕设置」被压扁成仅约 `64pt` 的标题条。
+    static func widePopoverHeight(
+        kind: AppSheetPresentationKind,
+        containerHeight: CGFloat,
+        playerBottomY: CGFloat,
+        bottomSafeAreaInset: CGFloat = 0
+    ) -> CGFloat {
+        let maxAllowed = widePopoverMaxHeight(
+            containerHeight: containerHeight,
+            playerBottomY: playerBottomY
+        )
+        let availableBelowPlayer: CGFloat = {
+            guard containerHeight.isFinite, containerHeight > 0 else { return maxAllowed }
+            let chromeAllowance: CGFloat = 64 + max(bottomSafeAreaInset, 0)
+            let raw = containerHeight - max(playerBottomY, 0) - chromeAllowance
+            return max(min(raw, maxAllowed), 260)
+        }()
+        switch kind {
+        case .shortContent:
+            return min(availableBelowPlayer, 360).rounded(.down)
+        case .mediumOrLarge, .detailContent:
+            return min(availableBelowPlayer, 560).rounded(.down)
+        }
+    }
+
     static func inspectorWidth(containerWidth: CGFloat) -> CGFloat {
         guard containerWidth.isFinite, containerWidth > 0 else {
             return 380
@@ -790,9 +817,11 @@ private struct AppAdaptiveVideoSheetPresentedModifier<SheetContent: View>: ViewM
         )
         let anchorX = max(context.playerCenterX, 1)
         let anchorY = max(context.playerBottomY, 1)
-        let maxPopoverHeight = AppSheetSizingPolicy.widePopoverMaxHeight(
+        let popoverHeight = AppSheetSizingPolicy.widePopoverHeight(
+            kind: kind,
             containerHeight: context.containerHeight,
-            playerBottomY: context.playerBottomY
+            playerBottomY: context.playerBottomY,
+            bottomSafeAreaInset: context.bottomSafeAreaInset
         )
 
         let base = content
@@ -823,8 +852,8 @@ private struct AppAdaptiveVideoSheetPresentedModifier<SheetContent: View>: ViewM
                 sheetContent()
                     .softTopScrollEdgeContainer()
                     .environment(\.appAdaptiveVideoSheetManagedDetents, true)
-                    .frame(width: context.popoverWidth)
-                    .frame(maxHeight: maxPopoverHeight)
+                    .environment(\.usesSplitCommentsTopBarChrome, true)
+                    .frame(width: context.popoverWidth, height: popoverHeight)
                     .presentationCompactAdaptation(.none)
             }
 
@@ -845,6 +874,7 @@ private struct AppAdaptiveVideoSheetPresentedModifier<SheetContent: View>: ViewM
                         sheetContent()
                             .softTopScrollEdgeContainer()
                             .environment(\.appAdaptiveVideoSheetManagedDetents, true)
+                            .environment(\.usesSplitCommentsTopBarChrome, true)
                             .environment(\.videoDetailSplitSheetDismiss) {
                                 isPresented = false
                             }
@@ -908,9 +938,11 @@ private struct AppAdaptiveVideoSheetItemModifier<Item: Identifiable, SheetConten
         )
         let anchorX = max(context.playerCenterX, 1)
         let anchorY = max(context.playerBottomY, 1)
-        let maxPopoverHeight = AppSheetSizingPolicy.widePopoverMaxHeight(
+        let popoverHeight = AppSheetSizingPolicy.widePopoverHeight(
+            kind: kind,
             containerHeight: context.containerHeight,
-            playerBottomY: context.playerBottomY
+            playerBottomY: context.playerBottomY,
+            bottomSafeAreaInset: context.bottomSafeAreaInset
         )
 
         let base = content
@@ -941,8 +973,8 @@ private struct AppAdaptiveVideoSheetItemModifier<Item: Identifiable, SheetConten
                 sheetContent(current)
                     .softTopScrollEdgeContainer()
                     .environment(\.appAdaptiveVideoSheetManagedDetents, true)
-                    .frame(width: context.popoverWidth)
-                    .frame(maxHeight: maxPopoverHeight)
+                    .environment(\.usesSplitCommentsTopBarChrome, true)
+                    .frame(width: context.popoverWidth, height: popoverHeight)
                     .presentationCompactAdaptation(.none)
             }
 
@@ -963,6 +995,7 @@ private struct AppAdaptiveVideoSheetItemModifier<Item: Identifiable, SheetConten
                         sheetContent(current)
                             .softTopScrollEdgeContainer()
                             .environment(\.appAdaptiveVideoSheetManagedDetents, true)
+                            .environment(\.usesSplitCommentsTopBarChrome, true)
                             .environment(\.videoDetailSplitSheetDismiss) {
                                 item = nil
                             }

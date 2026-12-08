@@ -8146,3 +8146,20 @@
   - 通过共享 `Xcode-27` 缓存完成 `Debug` 模拟器编译（`** BUILD SUCCEEDED **`），已启动 `iPhone Duo` 并覆盖安装拉起 `cc.bili`（PID `37999`），容器 `Info.plist` 核验为 `2.0.3 / 573`。
 - **待多形态交互实测确认**：
   - 可直接在 `iPhone Duo` 模拟器（折叠外屏、内屏竖屏及展开横屏）复核分P、评论回复与「查看对话」的贴底双档防浮空表现及其余最新特性。
+
+
+### 本轮更新（2026-12-08：修复 Duo 竖屏与 iPad 竖屏下「播放设置」等 Popover 弹窗塌缩为标题条问题，Build 574）
+- **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（基于 `fc750316`）；版本同步为 `MARKETING_VERSION = 2.0.3`、`CURRENT_PROJECT_VERSION = 574`（全部 6 处目标配置一致）。
+- **根因定位（基于 `iPhone Duo` 内屏竖屏 `669×951pt` 实时截图）**：
+  - 在 Duo 内屏竖屏、Duo 折叠外屏与 iPad 竖屏（`.compactStacked` + `regular` 宽度）下，`AppAdaptiveVideoSheetPresentedModifier` 与 `AppAdaptiveVideoSheetItemModifier` 将「播放设置」「收藏夹」「投币」「弹幕设置」「网络诊断」「清晰度」「字幕」及直播间设置面板路由至 `.popover`，但此前仅设置了 `.frame(maxHeight: maxPopoverHeight)` 而未提供具体高度。
+  - 在 SwiftUI 中，`NavigationStack { List { ... } }` 等滚动列表的理想高度为 `0pt`，导致 `UIPopoverPresentationController` 仅按导航栏高度将整张设置弹窗压扁为约 `64pt` 的细条（仅见 `[×] 播放设置`，且 `.bottomBar` 关闭按钮与顶栏标题发生挤压重叠）。
+- **已实现改动**：
+  1. **为 `.popover` 提供按屏高与弹窗类型计算的明确高度并统一顶栏 Chrome**（`bili/Sources/DesignSystem/AppNativeSheetPresentation.swift`、`bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailPlaybackSettingsMenu.swift`、`bili/Sources/Features/VideoDetail/VideoDetailView.swift`）：
+     - 新增 `AppSheetSizingPolicy.widePopoverHeight(kind:containerHeight:playerBottomY:bottomSafeAreaInset:)`：在视频下方可用空间内为 `.mediumOrLarge`（播放设置/收藏夹/弹幕设置/诊断）提供 `~352–560pt` 明确高度、为 `.shortContent`（投币/清晰度/字幕）提供 `~352–360pt` 明确高度，同时为 `.popover` 与横屏右侧抽屉注入 `.environment(\.usesSplitCommentsTopBarChrome, true)`，使根页 `[×]` 关闭按钮与 `SurfaceOnlySettingsSubpageBottomBackContainer` 二级子页 `<` 返回按钮均收敛在顶栏 `.topBarLeading` 并隐藏冗余 `.bottomBar`。
+  2. **新增 Popover 列表防塌缩回归单测**（`biliTests/RootTabBarVisibilityTests.swift`）：
+     - 新增 `testAdaptiveVideoPopoverPreservesExpandedContentHeightForListNavigationStackOnDuoPortrait`，校验 Duo 外屏 / Duo 内屏竖屏 / iPad 竖屏高度策略并在真实 `iPhone Duo` 竖屏窗口挂载 `NavigationStack { List }` 实测 `item:` 与 `isPresented:` 两种 Popover 高度均正常展开不塌缩。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `2.0.3 (574)`，`iPhone Duo` / iOS `27.1` / `04780036-FD65-4893-BEC1-1401DD821C06`）：
+  - `testAdaptiveVideoPopoverPreservesExpandedContentHeightForListNavigationStackOnDuoPortrait`、`testStackedBelowVideoSheetsStayBelowTop16x9PlayerOnDuoOuterDuoInnerPortraitAndIPadPortrait` 与 `testAdaptiveVideoSheetWithInspectorEnabledPreservesIdentityAcrossWideModeChanges` **3/3** 全部通过（`** TEST SUCCEEDED **`）。
+  - Build `2.0.3 (574)` 已覆盖安装并启动到 `iPhone Duo` 模拟器（`Info.plist` 核验为 `2.0.3 / 574`）。
+- **待多形态交互实测确认**：
+  - 可直接在 `iPhone Duo` 模拟器竖屏打开视频详情页，点击播放器右下角「播放设置」、清晰度、弹幕设置及收藏夹/投币，确认面板完整展开且顶栏关闭与子页返回按钮位置清爽。

@@ -1146,21 +1146,32 @@ struct SurfaceOnlyMoreControlsSheet: View {
 
 private struct SurfaceOnlySettingsSubpageBottomBackContainer<Content: View>: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.usesSplitCommentsTopBarChrome) private var usesSplitCommentsTopBarChrome
     @ViewBuilder let content: () -> Content
     var body: some View {
         content()
             .navigationBarBackButtonHidden(true)
             .softTopScrollEdgeContainer()
-            .nativeBottomScrollEdgeBlur()
+            .nativeBottomScrollEdgeBlur(isEnabled: !usesSplitCommentsTopBarChrome)
             .toolbar {
-                ToolbarItem(placement: .bottomBar) {
-                    AppSheetBackButton(
-                        action: { dismiss() },
-                        accessibilityIdentifier: "ui.videoDetail.sheet.subpage.back"
-                    )
+                if usesSplitCommentsTopBarChrome {
+                    ToolbarItem(placement: .topBarLeading) {
+                        AppSheetBackButton(
+                            action: { dismiss() },
+                            accessibilityIdentifier: "ui.videoDetail.sheet.subpage.back"
+                        )
+                    }
+                } else {
+                    ToolbarItem(placement: .bottomBar) {
+                        AppSheetBackButton(
+                            action: { dismiss() },
+                            accessibilityIdentifier: "ui.videoDetail.sheet.subpage.back"
+                        )
+                    }
+                    ToolbarSpacer(.flexible, placement: .bottomBar)
                 }
-                ToolbarSpacer(.flexible, placement: .bottomBar)
             }
+            .toolbarVisibility(usesSplitCommentsTopBarChrome ? .hidden : .automatic, for: .bottomBar)
     }
 }
 

@@ -641,6 +641,7 @@ private struct VideoDetailSheetHostModifier: ViewModifier {
                         .accessibilityLabel("关闭面板")
                         .accessibilityAddTraits(.isButton)
                     inspectorActiveContent(maxHeight: maxHeight)
+                        .environment(\.usesSplitCommentsTopBarChrome, true)
                         .frame(width: panelWidth)
                         .frame(maxHeight: .infinity)
                         .background(Color(.systemGroupedBackground))
