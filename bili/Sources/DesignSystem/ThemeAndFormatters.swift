@@ -32,36 +32,36 @@ enum AppThemeTintColor {
     nonisolated static let tonePresets: [TonePreset] = [
         TonePreset(
             hex: "#FB7299", name: "樱花粉", lightHex: "#E54B78", lightHighContrastHex: "#C82860",
-            darkHex: "#FF85A8", darkHighContrastHex: "#FFA3BE", filledSurfaceHex: "#C82860",
-            filledSurfaceHighContrastHex: "#9F1B4A", softChipLightTextHex: "#B01E52"),
+            darkHex: "#E54B78", darkHighContrastHex: "#FF85A8", filledSurfaceHex: "#E54B78",
+            filledSurfaceHighContrastHex: "#C82860", softChipLightTextHex: "#B01E52"),
         TonePreset(
             hex: "#FF2D55", name: "绯红", lightHex: "#E8254E", lightHighContrastHex: "#C91E45",
-            darkHex: "#FF6482", darkHighContrastHex: "#FF8DA3", filledSurfaceHex: "#C91E45",
-            filledSurfaceHighContrastHex: "#9E1334", softChipLightTextHex: "#A81738"),
+            darkHex: "#F03E62", darkHighContrastHex: "#FF7A94", filledSurfaceHex: "#E8254E",
+            filledSurfaceHighContrastHex: "#C91E45", softChipLightTextHex: "#A81738"),
         TonePreset(
             hex: "#AF52DE", name: "紫罗兰", lightHex: "#AF52DE", lightHighContrastHex: "#8932B8",
-            darkHex: "#DA8FFF", darkHighContrastHex: "#E6B3FF", filledSurfaceHex: "#8932B8",
-            filledSurfaceHighContrastHex: "#6B2294", softChipLightTextHex: "#72269C"),
+            darkHex: "#BF5AF2", darkHighContrastHex: "#DF9CFF", filledSurfaceHex: "#AF52DE",
+            filledSurfaceHighContrastHex: "#8932B8", softChipLightTextHex: "#72269C"),
         TonePreset(
             hex: "#5856D6", name: "靛青", lightHex: "#5856D6", lightHighContrastHex: "#4644B8",
-            darkHex: "#8D8BFF", darkHighContrastHex: "#B0AEFF", filledSurfaceHex: "#4644B8",
-            filledSurfaceHighContrastHex: "#343296", softChipLightTextHex: "#37359E"),
+            darkHex: "#7876F0", darkHighContrastHex: "#A5A3FF", filledSurfaceHex: "#5856D6",
+            filledSurfaceHighContrastHex: "#4644B8", softChipLightTextHex: "#37359E"),
         TonePreset(
             hex: "#007AFF", name: "湛蓝", lightHex: "#007AFF", lightHighContrastHex: "#0062CC",
-            darkHex: "#4DA3FF", darkHighContrastHex: "#80BEFF", filledSurfaceHex: "#0062CC",
-            filledSurfaceHighContrastHex: "#004999", softChipLightTextHex: "#0050A8"),
+            darkHex: "#0A84FF", darkHighContrastHex: "#64B5FF", filledSurfaceHex: "#007AFF",
+            filledSurfaceHighContrastHex: "#0062CC", softChipLightTextHex: "#0050A8"),
         TonePreset(
             hex: "#5AC8FA", name: "青碧", lightHex: "#00889B", lightHighContrastHex: "#006A78",
-            darkHex: "#5AD4F0", darkHighContrastHex: "#8CE4F8", filledSurfaceHex: "#006A78",
-            filledSurfaceHighContrastHex: "#004F5A", softChipLightTextHex: "#005662"),
+            darkHex: "#0099AD", darkHighContrastHex: "#5AD4F0", filledSurfaceHex: "#00889B",
+            filledSurfaceHighContrastHex: "#006A78", softChipLightTextHex: "#005662"),
         TonePreset(
             hex: "#34C759", name: "翠绿", lightHex: "#249A47", lightHighContrastHex: "#1B7A37",
-            darkHex: "#4CD964", darkHighContrastHex: "#7CE890", filledSurfaceHex: "#1B7A37",
-            filledSurfaceHighContrastHex: "#125C28", softChipLightTextHex: "#14622B"),
+            darkHex: "#28A745", darkHighContrastHex: "#5CE076", filledSurfaceHex: "#249A47",
+            filledSurfaceHighContrastHex: "#1B7A37", softChipLightTextHex: "#14622B"),
         TonePreset(
             hex: "#FF9500", name: "琥珀", lightHex: "#C96A00", lightHighContrastHex: "#A65300",
-            darkHex: "#FFB340", darkHighContrastHex: "#FFC970", filledSurfaceHex: "#A65300",
-            filledSurfaceHighContrastHex: "#7F3E00", softChipLightTextHex: "#8C4500"),
+            darkHex: "#D97706", darkHighContrastHex: "#FFB340", filledSurfaceHex: "#C96A00",
+            filledSurfaceHighContrastHex: "#A65300", softChipLightTextHex: "#8C4500"),
     ]
     nonisolated static let toneHexes = tonePresets.map(\.hex)
     nonisolated static let liveSenderTealUI = UIColor { traits in
@@ -119,14 +119,19 @@ enum AppThemeTintColor {
         let normalized = normalizedHex(hex) ?? defaultHex
         if let preset = preset(for: normalized) {
             return UIColor { traits in
-                let isHigh = traits.accessibilityContrast == .high
-                return staticUIColor(hex: isHigh ? preset.filledSurfaceHighContrastHex : preset.filledSurfaceHex)
+                if traits.accessibilityContrast == .high {
+                    return staticUIColor(hex: preset.filledSurfaceHighContrastHex)
+                }
+                if traits.userInterfaceStyle == .dark {
+                    return staticUIColor(hex: preset.darkHex)
+                }
+                return staticUIColor(hex: preset.filledSurfaceHex)
             }
         }
         let base = staticUIColor(hex: normalized)
         return UIColor { traits in
             let isHigh = traits.accessibilityContrast == .high
-            return calibratedColor(base, against: .white, minimumRatio: isHigh ? 6.5 : 4.8, lighten: false)
+            return calibratedColor(base, against: .white, minimumRatio: isHigh ? 5.2 : 3.5, lighten: false)
         }
     }
 

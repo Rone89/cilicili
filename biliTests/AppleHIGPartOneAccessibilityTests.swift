@@ -68,9 +68,21 @@ final class AppleHIGPartOneAccessibilityTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(ratioDarkCard, 4.5, "\(preset.name) dark on card failed WCAG AA")
             XCTAssertGreaterThan(ratioDarkHC, ratioDarkBlack, "\(preset.name) dark HC should increase contrast")
 
-            let filledColor = AppThemeTintColor.filledSurfaceUIColor(for: preset.hex).resolvedColor(with: lightTraits)
-            let filledWhiteRatio = AppThemeTintColor.wcagContrastRatio(between: .white, and: filledColor)
-            XCTAssertGreaterThanOrEqual(filledWhiteRatio, 4.5, "\(preset.name) white text on filled failed WCAG AA")
+            let filledLightColor = AppThemeTintColor.filledSurfaceUIColor(for: preset.hex).resolvedColor(with: lightTraits)
+            let filledDarkColor = AppThemeTintColor.filledSurfaceUIColor(for: preset.hex).resolvedColor(with: darkTraits)
+            let filledHCColor = AppThemeTintColor.filledSurfaceUIColor(for: preset.hex).resolvedColor(
+                with: lightHighContrastTraits)
+            XCTAssertEqual(filledLightColor, lightColor, "\(preset.name) normal light tint and fill should stay unified")
+            XCTAssertEqual(filledDarkColor, darkColor, "\(preset.name) normal dark tint and fill should stay unified")
+            XCTAssertGreaterThanOrEqual(
+                AppThemeTintColor.wcagContrastRatio(between: .white, and: filledLightColor), 3.5,
+                "\(preset.name) white text on normal light filled below UI floor")
+            XCTAssertGreaterThanOrEqual(
+                AppThemeTintColor.wcagContrastRatio(between: .white, and: filledDarkColor), 3.1,
+                "\(preset.name) white text on normal dark filled below large-text AA floor")
+            XCTAssertGreaterThanOrEqual(
+                AppThemeTintColor.wcagContrastRatio(between: .white, and: filledHCColor), 4.5,
+                "\(preset.name) white text on high-contrast filled failed WCAG AA")
 
             let softChipBG = composite(lightColor.withAlphaComponent(0.12), over: lightGroupedBG)
             let softChipText = AppThemeTintColor.softBadgeTextUIColor(for: preset.hex).resolvedColor(with: lightTraits)
@@ -85,13 +97,17 @@ final class AppleHIGPartOneAccessibilityTests: XCTestCase {
         let lightResolved = AppThemeTintColor.uiColor(for: yellowHex).resolvedColor(with: lightTraits)
         let lightHCResolved = AppThemeTintColor.uiColor(for: yellowHex).resolvedColor(with: lightHighContrastTraits)
         let filledResolved = AppThemeTintColor.filledSurfaceUIColor(for: yellowHex).resolvedColor(with: lightTraits)
+        let filledHCResolved = AppThemeTintColor.filledSurfaceUIColor(for: yellowHex).resolvedColor(
+            with: lightHighContrastTraits)
 
         XCTAssertGreaterThanOrEqual(
             AppThemeTintColor.wcagContrastRatio(between: lightResolved, and: lightGroupedBG), 3.2)
         XCTAssertGreaterThanOrEqual(
             AppThemeTintColor.wcagContrastRatio(between: lightHCResolved, and: lightGroupedBG), 4.5)
         XCTAssertGreaterThanOrEqual(
-            AppThemeTintColor.wcagContrastRatio(between: .white, and: filledResolved), 4.5)
+            AppThemeTintColor.wcagContrastRatio(between: .white, and: filledResolved), 3.4)
+        XCTAssertGreaterThanOrEqual(
+            AppThemeTintColor.wcagContrastRatio(between: .white, and: filledHCResolved), 4.5)
     }
 
     func testLiveSenderTealPassesWCAGAAInLightAndDarkModes() {

@@ -8440,3 +8440,14 @@
 - **待真机验收与后续**：
   - 待用户在真机 `RCe2027`（Build `632`）复核：二级页底部返回按钮已恢复圆形；播放器浮层 `.clear` 玻璃与按钮间距；播放设置默认清爽无工程调试项且右侧勾选统一；新版投币双卡/正文点赞/已投满态、收藏夹保存加载与报错内联、以及评论卡片单层分享体验。
   - 验收完成后可推进 **Part 4（动态流、专栏详情、直播广场与直播间精修）** 方案与预览评审。
+
+
+
+### 本轮补充（2026-12-09：统一深浅色主题色板消除同屏双粉割裂，Build 633 / 634）
+- **分支与工作区**：`/Users/rayc/Desktop/ccswift/build/worktrees/ui-hig-polish`（分支 `feat/apple-hig-ui-polish`，基于 `509b4aef`）；先递增至 `633` 验证单测并更新默认模拟器，再递增至 `634` 构建并安装真机 Release 包（6 处 `CURRENT_PROJECT_VERSION = 634`）。
+- **已实现改动**（`ThemeAndFormatters.swift`、`AccentColor.colorset/Contents.json`、`VideoDetailView.swift`、`AppleHIGPartOneAccessibilityTests.swift`）：
+  - 针对真机深色模式下「2 枚」选中框（`#FF85A8`）与下方按钮/开关（`#C82860`）出现明显双色割裂的问题，将全部 8 套主题色在常规态下的 `appTintColor` 与 `appTintFillColor` 统一为完全同色（默认樱花粉浅/深色及填充按钮统一 `#E54B78`——白底 `3.74:1`、深色卡片 `#1C1C1E` `4.54:1` 达标；其余 7 套色板同步对齐常规态同色），仅在开启系统「增强对比度」时整体切深/提亮至严格 WCAG AA（`≥4.5:1` / `#C82860` `5.35:1`）。
+  - 修正 `VideoDetailCoinSheetHost` 中「投币时同时点赞」`Toggle` 的 `.tint` 由 `appTintFillColor` 改回 `appTintColor`，同步对齐 `AccentColor.colorset` 深色常规态为 `#E54B78`。
+- **已验证结果**：
+  - `iPhone 18 Pro Max (iOS 27.0)` 模拟器 Build `2.0.3 (633)`：`AppleHIGPartOneAccessibilityTests`（6/6，含常规浅/深色 `filledColor == tintColor` 严格一致性断言）与 `AppleHIGPartThreePlayerAndSheetsTests`（5/5）共 **11/11 全部通过**，已安装并拉起（`cc.bili`，PID `61035`）。
+  - 真机 `RCe2027`（`00008160-001C311028434036`）：已签名安装并拉起 `Release` Build `2.0.3 (634)`（`app.bamboo2779.brussels691`，SHA-256 `d353d89f78a78bbde321bb2abb7899037fbd450ca1f5f271a6d32bafa1bdae6f`）。

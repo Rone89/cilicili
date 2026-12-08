@@ -404,7 +404,7 @@ struct VideoDetailCoinSheetHost: View {
                         Toggle(isOn: $shouldLike) {
                             Label("投币时同时点赞", systemImage: shouldLike ? "hand.thumbsup.fill" : "hand.thumbsup")
                                 .font(.subheadline.weight(.medium))
-                        }.tint(appTintFillColor).padding(.horizontal, 14).padding(.vertical, 10).background(
+                        }.tint(appTintColor).padding(.horizontal, 14).padding(.vertical, 10).background(
                             Color(uiColor: .secondarySystemGroupedBackground),
                             in: RoundedRectangle(cornerRadius: 14, style: .continuous)
                         ).disabled(isSubmitting).accessibilityIdentifier("video.detail.coin.alsoLike")
