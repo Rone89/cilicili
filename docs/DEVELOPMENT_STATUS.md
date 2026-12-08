@@ -8138,3 +8138,11 @@
   - 已原位覆盖安装至物理真机 `RCe2027`（`iPhone 18 Pro Max`，UDID `00008160-001C311028434036`），`xcrun devicectl device info apps` 复核已安装版本为 `2.0.3 (572)`；末步自动拉起因设备处于锁屏态返回 `FBSOpenApplicationErrorDomain error 7 (Locked)`，解锁后可直接打开验证。
 - **待真机实测确认**：
   - 解锁 `RCe2027` 打开 `cilicili 2.0.3 (572)`，进入 16:9 视频播放页点击分P、评论回复及「查看对话」，确认均固定在顶部视频下方的单一高度且下拉直接收起（不再停在 68% 中间半高档）。
+
+
+### 本轮更新（2026-12-08：编译并安装 2.0.3 / Build 573 到 iPhone Duo 模拟器）
+- **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（基于 `41ea7ce8`）；按用户明确要求针对 `iPhone Duo`（iOS `27.1`，UDID `04780036-FD65-4893-BEC1-1401DD821C06`）递增 6 处 `CURRENT_PROJECT_VERSION` 至 `573`（`MARKETING_VERSION = 2.0.3` 保持同步），无额外源码改动。
+- **已验证安装结果**：
+  - 通过共享 `Xcode-27` 缓存完成 `Debug` 模拟器编译（`** BUILD SUCCEEDED **`），已启动 `iPhone Duo` 并覆盖安装拉起 `cc.bili`（PID `37999`），容器 `Info.plist` 核验为 `2.0.3 / 573`。
+- **待多形态交互实测确认**：
+  - 可直接在 `iPhone Duo` 模拟器（折叠外屏、内屏竖屏及展开横屏）复核分P、评论回复与「查看对话」的贴底双档防浮空表现及其余最新特性。
