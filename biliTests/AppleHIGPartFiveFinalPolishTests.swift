@@ -94,9 +94,16 @@ final class AppleHIGPartFiveFinalPolishTests: XCTestCase {
             AdaptiveLayoutPolicy.listCardColumnCount(
                 containerWidth: 1366, containerHeight: 1024, horizontalSizeClass: .regular),
             3)
-        // Normal Duo browsing keeps status bar & Home Indicator visible unless playback requests hiding
-        XCTAssertFalse(AdaptiveLayoutPolicy.shouldHideRootBrowsingStatusBar(hidesPlaybackStatusBar: false))
-        XCTAssertTrue(AdaptiveLayoutPolicy.shouldHideRootBrowsingStatusBar(hidesPlaybackStatusBar: true))
+        // Duo inner display hides status bar (signal & time) by default; outer/regular display shows it unless playback hides
+        XCTAssertTrue(
+            AdaptiveLayoutPolicy.shouldHideRootBrowsingStatusBar(
+                isDuoInnerDisplay: true, hidesPlaybackStatusBar: false))
+        XCTAssertFalse(
+            AdaptiveLayoutPolicy.shouldHideRootBrowsingStatusBar(
+                isDuoInnerDisplay: false, hidesPlaybackStatusBar: false))
+        XCTAssertTrue(
+            AdaptiveLayoutPolicy.shouldHideRootBrowsingStatusBar(
+                isDuoInnerDisplay: false, hidesPlaybackStatusBar: true))
         XCTAssertFalse(AdaptiveLayoutPolicy.shouldHideRootBrowsingHomeIndicator(hidesPlaybackStatusBar: false))
         XCTAssertTrue(AdaptiveLayoutPolicy.shouldHideRootBrowsingHomeIndicator(hidesPlaybackStatusBar: true))
     }

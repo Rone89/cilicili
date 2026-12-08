@@ -8507,3 +8507,11 @@
 - **待真机验收与后续**：
   - 待用户在真机 `RCe2027`（Build `640`）与按需在 iPhone Duo 模拟器复核：搜索常显分栏文字与直播行缓存封面、UP 主空间顶图渐变/滚动昵称/柔灰空槽、私信常驻贴底输入栏与右滑返回、媒体库非阻断 Toast 与原生搜索、深色模式下主题色块高对比白勾、直板机不再显示无效 Duo 选项、消息中心顶栏清爽无心电图图标、以及 Duo 竖内屏 3 列与浏览态状态栏回归。
   - 全 5 轮 Apple HIG 优化已全部收官，待验收后按需合并或继续微调。
+
+
+
+### 本轮补充（2026-12-09：iPhone Duo 内屏默认隐藏信号与时间状态栏，暂未编译安装）
+- **分支与工作区**：`/Users/rayc/Desktop/ccswift/build/worktrees/ui-hig-polish`（分支 `feat/apple-hig-ui-polish`，基于 `b9b10936`）。
+- **已实现改动**（`AdaptiveLayoutPolicy.swift`、`RootTabView.swift`、`AppleHIGPartFiveFinalPolishTests.swift`）：
+  - `AdaptiveLayoutPolicy.shouldHideRootBrowsingStatusBar(isDuoInnerDisplay:hidesPlaybackStatusBar:)` 调整为 `isDuoInnerDisplay || hidesPlaybackStatusBar`，使 iPhone Duo 展开内屏默认隐藏顶部信号与时间状态栏（外屏及普通直板机常规浏览态保持显示，Home Indicator 仍仅在播放隐藏态隐藏）。
+- **验证状态**：按用户明确要求**暂未执行编译、单测或真机/模拟器安装**，将随下一轮 Part 6 一并回归验证。

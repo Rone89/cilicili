@@ -72,7 +72,7 @@ struct RootTabView: View {
             (isDuoInnerFullscreenActive || isDuoFoldedCoverActive)
             ? rootSettings.duoBarAxis.disablesVerticalBar : false
         let hidesGlobalStatusBar = AdaptiveLayoutPolicy.shouldHideRootBrowsingStatusBar(
-            hidesPlaybackStatusBar: hidesPlaybackStatusBar)
+            isDuoInnerDisplay: isDuoInnerFullscreenActive, hidesPlaybackStatusBar: hidesPlaybackStatusBar)
         let hidesGlobalHomeIndicator = AdaptiveLayoutPolicy.shouldHideRootBrowsingHomeIndicator(
             hidesPlaybackStatusBar: hidesPlaybackStatusBar)
         return rootTabBar.onGeometryChange(for: RootDisplayLayoutTraits.self) { proxy in
@@ -284,7 +284,7 @@ struct RootTabView: View {
                 sessionStore: dependencies.sessionStore, api: dependencies.api
             ).adaptiveDuoFullscreenChrome(
                 isHidden: disablesDuoVerticalBar, statusBarHidden: hidesGlobalStatusBar,
-                persistentOverlaysHidden: hidesGlobalStatusBar
+                persistentOverlaysHidden: hidesPlaybackStatusBar
             ).toolbarColorScheme(
                 navigationBarColorScheme, for: .navigationBar
             ).navigationHistoryTitle(route.navigationDisplayTitle)
@@ -297,21 +297,21 @@ struct RootTabView: View {
                 }
             }.environment(\.isRootTabContent, false).adaptiveDuoFullscreenChrome(
                 isHidden: disablesDuoVerticalBar, statusBarHidden: hidesGlobalStatusBar,
-                persistentOverlaysHidden: hidesGlobalStatusBar
+                persistentOverlaysHidden: hidesPlaybackStatusBar
             ).toolbarColorScheme(navigationBarColorScheme, for: .navigationBar).navigationHistoryTitle(
                 route.folder.displayTitle)
         }.navigationDestination(for: UploaderFavoriteFolderRoute.self) { route in
             UploaderFavoriteFolderContentPage(folder: route.folder).bottomBarBackButton()
                 .environment(\.isRootTabContent, false).adaptiveDuoFullscreenChrome(
                     isHidden: disablesDuoVerticalBar, statusBarHidden: hidesGlobalStatusBar,
-                    persistentOverlaysHidden: hidesGlobalStatusBar
+                    persistentOverlaysHidden: hidesPlaybackStatusBar
                 ).toolbarColorScheme(navigationBarColorScheme, for: .navigationBar).navigationHistoryTitle(
                     route.folder.displayTitle)
         }.navigationDestination(for: UploaderSpaceLibraryRoute.self) { route in
             UploaderSpaceLibraryPage(owner: route.owner, kind: route.kind).bottomBarBackButton()
                 .environment(\.isRootTabContent, false).adaptiveDuoFullscreenChrome(
                     isHidden: disablesDuoVerticalBar, statusBarHidden: hidesGlobalStatusBar,
-                    persistentOverlaysHidden: hidesGlobalStatusBar
+                    persistentOverlaysHidden: hidesPlaybackStatusBar
                 ).toolbarColorScheme(navigationBarColorScheme, for: .navigationBar).navigationHistoryTitle(
                     route.kind.title)
         }.navigationDestination(for: AccountMessageCenterRoute.self) { route in
@@ -323,7 +323,7 @@ struct RootTabView: View {
                 }
             }.environment(\.isRootTabContent, false).adaptiveDuoFullscreenChrome(
                 isHidden: disablesDuoVerticalBar, statusBarHidden: hidesGlobalStatusBar,
-                persistentOverlaysHidden: hidesGlobalStatusBar
+                persistentOverlaysHidden: hidesPlaybackStatusBar
             ).toolbarColorScheme(navigationBarColorScheme, for: .navigationBar).navigationHistoryTitle(
                 route.navigationTitle)
         }.videoDestinations(
@@ -339,7 +339,7 @@ struct RootTabView: View {
             (isDuoInnerFullscreenActive || isDuoFoldedCoverActive)
             ? rootSettings.duoBarAxis.disablesVerticalBar : false
         let hidesGlobalStatusBar = AdaptiveLayoutPolicy.shouldHideRootBrowsingStatusBar(
-            hidesPlaybackStatusBar: hidesPlaybackStatusBar)
+            isDuoInnerDisplay: isDuoInnerFullscreenActive, hidesPlaybackStatusBar: hidesPlaybackStatusBar)
         let usesTransparentPlaybackNavigationBar =
             [.home, .mine, .search, .live, .favorites, .messages, .watchLater, .history].contains(tab)
             || (tab == .dynamic
@@ -351,7 +351,7 @@ struct RootTabView: View {
             attachRootDestinations(
                 to: rootTabContentWithChrome(for: tab, detailPath: detailPath).adaptiveDuoFullscreenChrome(
                     isHidden: disablesDuoVerticalBar, statusBarHidden: hidesGlobalStatusBar,
-                    persistentOverlaysHidden: hidesGlobalStatusBar
+                    persistentOverlaysHidden: hidesPlaybackStatusBar
                 ).environment(\.rootTabScrollRequest, rootTabScrollRequests[tab]).environment(
                     \.showsHiddenRootPageSwitcher, showsPageSwitcher
                 ).environment(
@@ -393,7 +393,7 @@ struct RootTabView: View {
             (isDuoInnerFullscreenActive || isDuoFoldedCoverActive)
             ? rootSettings.duoBarAxis.disablesVerticalBar : false
         let hidesGlobalStatusBar = AdaptiveLayoutPolicy.shouldHideRootBrowsingStatusBar(
-            hidesPlaybackStatusBar: hidesPlaybackStatusBar)
+            isDuoInnerDisplay: isDuoInnerFullscreenActive, hidesPlaybackStatusBar: hidesPlaybackStatusBar)
         let navigationBarColorScheme =
             rootSettings.appearanceMode.preferredColorScheme ?? videoContentColorScheme ?? systemColorScheme
         return NavigationStack(path: detailPath) {
@@ -405,7 +405,7 @@ struct RootTabView: View {
                     onSubmit: submitRootSearch
                 ).environment(\.isRootTabContent, true).adaptiveDuoFullscreenChrome(
                     isHidden: disablesDuoVerticalBar, statusBarHidden: hidesGlobalStatusBar,
-                    persistentOverlaysHidden: hidesGlobalStatusBar
+                    persistentOverlaysHidden: hidesPlaybackStatusBar
                 ).environment(\.rootTabScrollRequest, rootTabScrollRequests[.search]).environment(
                     \.showsHiddenRootPageSwitcher, false
                 ).environment(\.rootHiddenPageSwitcher, nil).toolbarBackground(.hidden, for: .navigationBar)
