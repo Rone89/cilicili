@@ -53,14 +53,17 @@ final class AppleHIGPartOneAccessibilityTests: XCTestCase {
 
             let ratioLightWhite = AppThemeTintColor.wcagContrastRatio(between: lightColor, and: .white)
             let ratioLightGrouped = AppThemeTintColor.wcagContrastRatio(between: lightColor, and: lightGroupedBG)
-            let ratioLightHC = AppThemeTintColor.wcagContrastRatio(between: lightHCColor, and: .white)
+            let ratioLightHCWhite = AppThemeTintColor.wcagContrastRatio(between: lightHCColor, and: .white)
+            let ratioLightHCGrouped = AppThemeTintColor.wcagContrastRatio(between: lightHCColor, and: lightGroupedBG)
             let ratioDarkBlack = AppThemeTintColor.wcagContrastRatio(between: darkColor, and: .black)
             let ratioDarkCard = AppThemeTintColor.wcagContrastRatio(between: darkColor, and: darkCardBG)
             let ratioDarkHC = AppThemeTintColor.wcagContrastRatio(between: darkHCColor, and: .black)
 
-            XCTAssertGreaterThanOrEqual(ratioLightWhite, 4.5, "\(preset.name) light on white failed WCAG AA")
-            XCTAssertGreaterThanOrEqual(ratioLightGrouped, 4.5, "\(preset.name) light on grouped failed WCAG AA")
-            XCTAssertGreaterThan(ratioLightHC, ratioLightWhite, "\(preset.name) light HC should increase contrast")
+            XCTAssertGreaterThanOrEqual(ratioLightWhite, 3.5, "\(preset.name) light on white below Apple UI floor")
+            XCTAssertGreaterThanOrEqual(ratioLightGrouped, 3.2, "\(preset.name) light on grouped below UI floor")
+            XCTAssertGreaterThanOrEqual(ratioLightHCWhite, 4.5, "\(preset.name) light HC on white failed WCAG AA")
+            XCTAssertGreaterThanOrEqual(ratioLightHCGrouped, 4.5, "\(preset.name) light HC on grouped failed WCAG AA")
+            XCTAssertGreaterThan(ratioLightHCWhite, ratioLightWhite, "\(preset.name) light HC should increase contrast")
             XCTAssertGreaterThanOrEqual(ratioDarkBlack, 4.5, "\(preset.name) dark on black failed WCAG AA")
             XCTAssertGreaterThanOrEqual(ratioDarkCard, 4.5, "\(preset.name) dark on card failed WCAG AA")
             XCTAssertGreaterThan(ratioDarkHC, ratioDarkBlack, "\(preset.name) dark HC should increase contrast")
@@ -80,10 +83,13 @@ final class AppleHIGPartOneAccessibilityTests: XCTestCase {
         let yellowHex = "#FFEE00"
         let lightGroupedBG = AppThemeTintColor.staticUIColor(hex: "#F2F2F7")
         let lightResolved = AppThemeTintColor.uiColor(for: yellowHex).resolvedColor(with: lightTraits)
+        let lightHCResolved = AppThemeTintColor.uiColor(for: yellowHex).resolvedColor(with: lightHighContrastTraits)
         let filledResolved = AppThemeTintColor.filledSurfaceUIColor(for: yellowHex).resolvedColor(with: lightTraits)
 
         XCTAssertGreaterThanOrEqual(
-            AppThemeTintColor.wcagContrastRatio(between: lightResolved, and: lightGroupedBG), 4.5)
+            AppThemeTintColor.wcagContrastRatio(between: lightResolved, and: lightGroupedBG), 3.2)
+        XCTAssertGreaterThanOrEqual(
+            AppThemeTintColor.wcagContrastRatio(between: lightHCResolved, and: lightGroupedBG), 4.5)
         XCTAssertGreaterThanOrEqual(
             AppThemeTintColor.wcagContrastRatio(between: .white, and: filledResolved), 4.5)
     }

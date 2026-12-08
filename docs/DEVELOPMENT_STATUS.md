@@ -8374,3 +8374,15 @@
   - 真机 `RCe2027`（`iPhone 18 Pro Max`，UDID `00008160-001C311028434036`）：复用主仓共享 `Xcode-27` 缓存构建 `Release` Build `2.0.3 (622)`（`** BUILD SUCCEEDED **`），通过 `Scripts/install_device.sh` 完成深度签名校验（Bundle ID `app.bamboo2779.brussels691`，可执行二进制 SHA-256 `b8f04c1e3278f29479594d2d30f753a525d67e9772a9f67942d9ee7f517759da`）并原位覆盖安装成功；仅因设备当前锁屏导致自动拉起被系统拒绝（`Locked`），解锁后直接点开即可验收。
 - **待验收与后续**：
   - 待用户在真机 `RCe2027`（Build `622`）与 `iPhone Duo` 模拟器（Build `621`）按 Part 1 验收清单复核浅/深色对比度、8 色选择器、动态/封面角标、高频热区与高危二次确认；验收通过后继续推进 Part 2（首页与设置子页原生标题、内容层去玻璃与 `reduceTransparency` 统一回退）。
+
+
+
+### 本轮补充（2026-12-09：按用户确认落地分场景樱粉色板折中方案，Build 623 / 624）
+- **分支与工作区**：`/Users/rayc/Desktop/ccswift/build/worktrees/ui-hig-polish`（分支 `feat/apple-hig-ui-polish`，基于 `4a03a346`）；先递增至 `623` 完成单测与 Duo 安装，再递增至 `624` 完成真机 Release 构建与拉起（6 处 `CURRENT_PROJECT_VERSION = 624`）。
+- **已实现改动**（`ThemeAndFormatters.swift`、`AccentColor.colorset/Contents.json`、`AppleHIGPartOneAccessibilityTests.swift`）：
+  - 浅色常规态采用更粉嫩的 `#E54B78`（白底 `3.74:1` / APCA `64.0`，齐平 Apple 原生 `#FF2D55`，其余 7 套主题色浅色常规态同步校准至鲜活的 `3.63–5.65:1`）。
+  - 白字填充面（私信发件气泡、关注/登录主按钮、直播角标）维持高对比 `#C82860`（`5.35:1`），浅底小字徽章维持 `#B01E52`（`5.52:1`），开启系统「增强对比度」时全局自动切深至 `#C82860`（`≥4.79:1`）。
+- **已验证结果**：
+  - `iPhone 18 Pro Max (iOS 27.0)` 模拟器 Build `2.0.3 (623)`：`AppleHIGPartOneAccessibilityTests` **6/6** 全部通过（`** TEST SUCCEEDED **`）。
+  - `iPhone Duo (iOS 27.1)` 模拟器：已安装并拉起 Build `2.0.3 (623)`（`cc.bili`，PID `47864`）。
+  - 真机 `RCe2027`（`00008160-001C311028434036`）：已安装并成功拉起 `Release` Build `2.0.3 (624)`（`app.bamboo2779.brussels691`，可执行二进制 SHA-256 `1ae9f21bb5046a39eae872bea304d27a54dd79c4ad37b464c908e18fa89baab6`）。
