@@ -864,7 +864,7 @@ struct VideoDetailHistoryBackMenu: View {
         }
     }
     private var iconLabel: some View {
-        let side = circularControlSize ?? 38
+        let side = circularControlSize ?? 44
         let image = Image(systemName: "chevron.backward")
         return Group { if circularControlSize != nil { image.font(.system(size: 17, weight: .medium)) } else { image } }
             .frame(width: side, height: side).contentShape(Circle())

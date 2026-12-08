@@ -327,7 +327,6 @@ private struct HomeTopBarProfileButtonContent: View {
     let action: () -> Void
     let onOpenMessages: () -> Void
     var body: some View {
-        let isVerticalBar = usesVerticalBar || envUsesDuoVerticalBar
         let showsUnread = sessionStore.isLoggedIn && hasUnread
         Menu {
             Button("个人空间", systemImage: "person.crop.circle", action: action)
@@ -335,14 +334,16 @@ private struct HomeTopBarProfileButtonContent: View {
         } label: {
             AvatarRemoteImage(urlString: sessionStore.isLoggedIn ? sessionStore.user?.face : nil, pixelSize: 96) {
                 Image(systemName: "person.crop.circle.fill").resizable().foregroundStyle(.secondary)
-            }.frame(width: 32, height: 32).clipShape(Circle()).accessibilityHidden(true).overlay(alignment: .topLeading)
+            }.frame(width: 32, height: 32).clipShape(Circle()).accessibilityHidden(true).overlay(alignment: .topTrailing)
             {
-                Circle().fill(appTintColor).frame(width: 8, height: 8).offset(x: 1, y: 1).opacity(showsUnread ? 1 : 0)
-                    .allowsHitTesting(false).accessibilityHidden(true).transaction {
+                Circle().fill(appTintColor).frame(width: 9, height: 9).overlay {
+                    Circle().stroke(Color(.systemBackground), lineWidth: 1.5)
+                }.offset(x: 1, y: -1).opacity(showsUnread ? 1 : 0).allowsHitTesting(false).accessibilityHidden(true)
+                    .transaction {
                         $0.animation = nil
                         $0.disablesAnimations = true
                     }
-            }.offset(x: isVerticalBar ? 0 : 5)
+            }.frame(width: 44, height: 44).contentShape(Circle())
         }.buttonStyle(.plain).accessibilityLabel("个人空间与消息").accessibilityValue(
             sessionStore.isLoggedIn ? (hasUnread ? "有未读消息" : "全部已读") : "未登录"
         ).accessibilityIdentifier("home.account.avatar")

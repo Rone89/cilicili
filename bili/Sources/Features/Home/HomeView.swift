@@ -135,7 +135,7 @@ struct HomeFeedScreenContent: View {
     private var effectiveLayout: HomeFeedLayout {
         let base = AdaptiveLayoutPolicy.effectiveHomeFeedLayout(
             runtimeSettings.homeFeedLayout, restrictsToAdaptiveGrid: restrictsHomeFeedLayoutToAdaptiveGrid)
-        guard !restrictsHomeFeedLayoutToAdaptiveGrid, dynamicTypeSize.isAccessibilitySize else { return base }
+        guard dynamicTypeSize.isAccessibilitySize else { return base }
         switch base {
         case .doubleColumn, .borderedDoubleColumn: return .singleColumn
         case .singleColumn, .borderedSingleColumn: return base
@@ -218,8 +218,8 @@ struct HomeFeedScreenContent: View {
                     HStack(spacing: 6) {
                         Image(systemName: "arrow.up").font(.caption.weight(.bold))
                         Text("有 \(viewModel.pendingColdStartFreshCount) 条新推荐").font(.subheadline.weight(.semibold))
-                    }.foregroundStyle(.primary).padding(.horizontal, 14).padding(.vertical, 9).glassEffect(
-                        .regular.interactive(), in: Capsule())
+                    }.foregroundStyle(.primary).padding(.horizontal, 14).padding(.vertical, 9).biliGlassEffect(
+                        interactive: true, in: Capsule())
                 }.buttonStyle(.plain).padding(.top, 10).transition(.move(edge: .top).combined(with: .opacity))
                     .accessibilityIdentifier("home.coldStart.freshFeedBanner")
             }
@@ -272,15 +272,15 @@ struct HomeRecommendationFeedbackNoticeView: View {
                         }.buttonStyle(.plain).disabled(isUndoing).accessibilityIdentifier("home.recommendation.undo")
                     }
                 }.padding(.leading, 14).padding(.trailing, onUndo == nil ? 14 : 6).padding(.vertical, 5)
-                    .frame(minHeight: 44).glassEffect(.regular.interactive(), in: Capsule())
+                    .frame(minHeight: 44).biliGlassEffect(interactive: true, in: Capsule())
                     .accessibilityElement(children: .contain).accessibilityLabel(message)
             case .failure(let message):
                 HStack(spacing: 8) {
                     Image(systemName: "info.circle").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
                         .accessibilityHidden(true)
                     Text(message).font(.subheadline).foregroundStyle(.primary).lineLimit(2)
-                }.padding(.horizontal, 14).padding(.vertical, 10).frame(minHeight: 44).glassEffect(
-                    .regular, in: Capsule()
+                }.padding(.horizontal, 14).padding(.vertical, 10).frame(minHeight: 44).biliGlassEffect(
+                    interactive: false, in: Capsule()
                 ).allowsHitTesting(false)
             }
         }.padding(.top, 10).padding(.horizontal, 16)

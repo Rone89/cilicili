@@ -97,7 +97,7 @@ struct MineContentFilterSettingsView: View {
                     get: { libraryStore.appliesRecommendFiltersToRelatedVideos },
                     set: { libraryStore.setAppliesRecommendFiltersToRelatedVideos($0) })
             }
-        }.mineSettingsFormChrome(tint: libraryStore.appTintColor)
+        }.mineSettingsFormChrome(title: "内容屏蔽", tint: libraryStore.appTintColor)
     }
 }
 
@@ -105,7 +105,7 @@ struct DynamicKeywordFilterSettingsView: View {
     @ObservedObject var libraryStore: LibraryStore
     var body: some View {
         KeywordFilterSettingsView(
-            tintColor: libraryStore.appTintColor, placeholder: "输入关键词",
+            title: "动态屏蔽词", tintColor: libraryStore.appTintColor, placeholder: "输入关键词",
             footer: "命中任意关键词的动态会自动隐藏。关键词会匹配正文、标题、视频标题和转发内容。", emptyText: "还没有添加关键词",
             keywords: libraryStore.blockedDynamicKeywords, onAdd: { libraryStore.addBlockedDynamicKeyword($0) },
             onRemove: { libraryStore.removeBlockedDynamicKeyword($0) },
@@ -117,7 +117,7 @@ struct CommentKeywordFilterSettingsView: View {
     @ObservedObject var libraryStore: LibraryStore
     var body: some View {
         KeywordFilterSettingsView(
-            tintColor: libraryStore.appTintColor, placeholder: "输入关键词或 /正则表达式/",
+            title: "评论屏蔽词", tintColor: libraryStore.appTintColor, placeholder: "输入关键词或 /正则表达式/",
             footer: "命中任意规则的评论和子回复会自动隐藏；支持普通关键词与 /正则/ 格式。", emptyText: "还没有添加评论屏蔽规则",
             keywords: libraryStore.blockedCommentKeywords, onAdd: { libraryStore.addBlockedCommentKeyword($0) },
             onRemove: { libraryStore.removeBlockedCommentKeyword($0) },
@@ -129,7 +129,7 @@ struct RecommendKeywordFilterSettingsView: View {
     @ObservedObject var libraryStore: LibraryStore
     var body: some View {
         KeywordFilterSettingsView(
-            tintColor: libraryStore.appTintColor, placeholder: "输入关键词", footer: "命中标题关键词的推荐视频会自动隐藏。",
+            title: "推荐屏蔽词", tintColor: libraryStore.appTintColor, placeholder: "输入关键词", footer: "命中标题关键词的推荐视频会自动隐藏。",
             emptyText: "还没有添加关键词", keywords: libraryStore.blockedRecommendKeywords,
             onAdd: { libraryStore.addBlockedRecommendKeyword($0) },
             onRemove: { libraryStore.removeBlockedRecommendKeyword($0) },
@@ -138,6 +138,7 @@ struct RecommendKeywordFilterSettingsView: View {
 }
 
 private struct KeywordFilterSettingsView: View {
+    let title: String
     let tintColor: Color
     let placeholder, footer, emptyText: String
     let keywords: [String]
@@ -193,7 +194,7 @@ private struct KeywordFilterSettingsView: View {
             Button("取消", role: .cancel) {}
         } message: {
             Text("共 \(keywords.count) 条已屏蔽关键词将被移除且无法恢复。")
-        }.tint(tintColor).listStyle(.insetGrouped).nativeTopScrollEdgeEffect().hiddenInlineNavigationTitle().toolbar {
+        }.tint(tintColor).listStyle(.insetGrouped).nativeTopScrollEdgeEffect().visibleInlineNavigationTitle(title).toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button("完成") { dismiss() }.tint(.primary).foregroundStyle(.primary)
             }
@@ -235,7 +236,7 @@ private struct LocalBlockedUPSettingsView: View {
                     "本地已屏蔽的 UP 主", info: "仅管理本机首页推荐屏蔽，不会解除 Bilibili 服务器拉黑。解除后，该 UP 的内容可在后续推荐中再次出现。")
             }
         }.tint(libraryStore.appTintColor).listStyle(.insetGrouped).nativeTopScrollEdgeEffect()
-            .hiddenInlineNavigationTitle().task {
+            .visibleInlineNavigationTitle("已屏蔽的 UP 主").task {
                 for mid in sortedMIDs {
                     guard !Task.isCancelled else { return }
                     if libraryStore.blockedHomeRecommendationUPNames[String(mid)] == nil,
@@ -286,7 +287,7 @@ private struct AccountBlacklistSettingsView: View {
                 MineSettingsSectionHeader("账户黑名单", info: "管理当前主账户在 Bilibili 已拉黑的用户。解除账户拉黑不会解除本机推荐屏蔽。")
             }
         }.tint(libraryStore.appTintColor).listStyle(.insetGrouped).nativeTopScrollEdgeEffect()
-            .hiddenInlineNavigationTitle().task(id: sessionStore.mainAccountMID) { await load(reset: true) }.refreshable
+            .visibleInlineNavigationTitle("账户黑名单").task(id: sessionStore.mainAccountMID) { await load(reset: true) }.refreshable
         { await load(reset: true) }.confirmationDialog(
             "解除拉黑「\(pendingRemoval?.uname ?? "")」？",
             isPresented: Binding(get: { pendingRemoval != nil }, set: { if !$0 { pendingRemoval = nil } }),

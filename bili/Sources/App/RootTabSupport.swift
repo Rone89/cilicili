@@ -28,14 +28,14 @@ enum AppTab: String, CaseIterable, Codable, Identifiable, Hashable {
     }
     var systemImage: String {
         switch self {
-        case .home: "house"
+        case .home: "house.fill"
         case .dynamic: "sparkles"
-        case .favorites: "star"
-        case .messages: "bell"
-        case .watchLater: "clock.badge.checkmark"
+        case .favorites: "star.fill"
+        case .messages: "bell.fill"
+        case .watchLater: "clock.badge.checkmark.fill"
         case .history: "clock.arrow.circlepath"
-        case .live: "play.tv"
-        case .mine: "person.crop.circle"
+        case .live: "play.tv.fill"
+        case .mine: "person.crop.circle.fill"
         case .search: "magnifyingglass"
         }
     }
@@ -204,7 +204,7 @@ struct BottomBarBackButton: View {
                 history: navigationHistory, onBack: performBack, accessibilityIdentifier: accessibilityIdentifier)
         } else {
             Button(action: performBack) {
-                Image(systemName: "chevron.backward").frame(width: 38, height: 38).contentShape(Circle())
+                Image(systemName: "chevron.backward").frame(width: 44, height: 44).contentShape(Circle())
             }.tint(.primary).foregroundStyle(.primary).accessibilityLabel("返回").accessibilityIdentifier(
                 accessibilityIdentifier)
         }

@@ -826,9 +826,8 @@ struct DynamicFeedActionBar: View {
             if let actionMessage {
                 Text(actionMessage).font(.caption.weight(.semibold)).foregroundStyle(.primary).lineLimit(1).padding(
                     .horizontal, 12
-                ).frame(height: 32).biliGlassEffect(interactive: false, in: Capsule()).shadow(
-                    color: .black.opacity(0.10), radius: 10, y: 4
-                ).accessibilityLabel(actionMessage).padding(.trailing, 12).padding(.bottom, 10).transition(
+                ).frame(height: 32).biliGlassEffect(interactive: false, in: Capsule())
+                    .accessibilityLabel(actionMessage).padding(.trailing, 12).padding(.bottom, 10).transition(
                     .opacity.combined(with: .scale(scale: 0.94, anchor: .bottomTrailing))
                 ).allowsHitTesting(false)
             }

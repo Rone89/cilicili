@@ -500,6 +500,7 @@ struct FavoriteFolderRoute: Hashable { let folder: FavoriteFolder }
 private struct AccountLibraryTitleScrollSample: Equatable { let sum, insetsTop: CGFloat }
 
 private struct AccountLibraryNavigationChromeModifier: ViewModifier {
+    let title: String
     let isRootTabContent: Bool
     func body(content: Content) -> some View {
         if isRootTabContent {
@@ -507,7 +508,7 @@ private struct AccountLibraryNavigationChromeModifier: ViewModifier {
                 .toolbarBackground(.hidden, for: .navigationBar)
                 .toolbarVisibility(.visible, for: .navigationBar)
         } else {
-            content.hiddenInlineNavigationTitle()
+            content.visibleInlineNavigationTitle(title)
         }
     }
 }
@@ -801,7 +802,7 @@ struct AccountLibraryListPage: View {
                 kind.title, state: titleState, accessibilityID: "library.\(kind.accessibilityKey).title",
                 isEnabled: isRootTabContent
             )
-            .modifier(AccountLibraryNavigationChromeModifier(isRootTabContent: isRootTabContent))
+            .modifier(AccountLibraryNavigationChromeModifier(title: kind.title, isRootTabContent: isRootTabContent))
             .confirmationDialog(
                 "清空稍后再看？", isPresented: $confirmsClear, titleVisibility: .visible
             ) {
@@ -988,7 +989,12 @@ struct FavoriteFolderContentPage: View {
         ).onChange(of: searchText) { _, _ in if !selectedIDs.isEmpty { selectedIDs = [] } }
             .onChange(of: sortOrder) { _, _ in if !selectedIDs.isEmpty { selectedIDs = [] } }
             .nativeTopScrollEdgeEffect().defersRemoteImageLoadsDuringFastScroll()
-            .standardPageHorizontalContentMargins().hiddenInlineNavigationTitle().toolbar {
+            .standardPageHorizontalContentMargins().visibleInlineNavigationTitle(
+                {
+                    let trimmed = folder.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    return trimmed.isEmpty ? "收藏夹" : trimmed
+                }()
+            ).toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         Task { await reload() }

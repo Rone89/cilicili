@@ -259,7 +259,7 @@ struct RootTabView: View {
                             searchRootTabNavigationStack(detailPath: rootNavigationPathBinding(for: .search))
                         }
                     }
-                }.tabViewSearchActivation(.searchTabSelection).tabViewStyle(.tabBarOnly)
+                }.tabViewSearchActivation(.searchTabSelection).adaptiveRootTabViewStyle()
             }
         }.toolbarVisibility(visibleRootTabs.count == 1 ? .hidden : .automatic, for: .tabBar).tint(
             runtimeSettings.currentSnapshot(fallback: dependencies.libraryStore).appTintColor
@@ -456,7 +456,7 @@ struct RootTabView: View {
                         onVideoSelect: openVideo))
             } else {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity).background(Color(.systemBackground))
-                    .toolbarVisibility(.hidden, for: .navigationBar).task {
+                    .task {
                         homeViewModelHolder.configure(
                             api: dependencies.api, libraryStore: dependencies.libraryStore,
                             sessionStore: dependencies.sessionStore, initialMode: .recommend)
@@ -715,5 +715,15 @@ struct RootTabView: View {
             recentTimes = recentTimes.filter { keptKeys.contains($0.key) }
         }
         return true
+    }
+}
+
+private extension View {
+    @ViewBuilder func adaptiveRootTabViewStyle() -> some View {
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            tabViewStyle(.sidebarAdaptable)
+        } else {
+            tabViewStyle(.tabBarOnly)
+        }
     }
 }

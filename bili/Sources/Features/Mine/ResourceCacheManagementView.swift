@@ -109,7 +109,7 @@ struct ResourceCacheManagementView: View {
                 summary.map { "当前已统计缓存约 \(ResourceCacheByteFormatter.bytes($0.managedBytes))，清理后下次浏览将重新加载资源。" }
                     ?? "清理后下次浏览将重新加载封面与缓存资源。")
         }.tint(libraryStore.appTintColor).listStyle(.insetGrouped).nativeTopScrollEdgeEffect()
-            .hiddenInlineNavigationTitle().disabled(isWorking).task { await reload() }.refreshable { await reload() }
+            .visibleInlineNavigationTitle("资源缓存管理").disabled(isWorking).task { await reload() }.refreshable { await reload() }
             .onChange(of: isCacheLimitEnabled) { _, _ in scheduleCacheLimitApply() }.onChange(of: cacheLimitMegabytes) {
                 _, value in
                 let clamped = ResourceCacheLimitSettings.clampedMegabytes(value)
@@ -248,7 +248,7 @@ struct ResourceLoadingDiagnosticsView: View {
             } footer: {
                 Text("仅包含次数、耗时、缓存大小和功能状态，不包含链接、图片内容、账号、Cookie 或视频标题。")
             }
-        }.mineSettingsFormChrome(tint: libraryStore.appTintColor).toolbar {
+        }.mineSettingsFormChrome(title: "资源加载诊断", tint: libraryStore.appTintColor).toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Button {
                     reload()

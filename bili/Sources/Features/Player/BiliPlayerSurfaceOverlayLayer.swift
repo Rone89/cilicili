@@ -54,12 +54,13 @@ extension View {
 
 private struct BiliPlayerClearGlassModifier<GlassShape: Shape>: ViewModifier {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     let interactive: Bool
     let shape: GlassShape
     @ViewBuilder func body(content: Content) -> some View {
-        if reduceTransparency {
-            content.background(Color.black.opacity(0.62), in: shape).overlay {
-                shape.stroke(Color.white.opacity(0.24), lineWidth: 0.5)
+        if reduceTransparency || colorSchemeContrast == .increased {
+            content.background(Color.black.opacity(0.78), in: shape).overlay {
+                shape.stroke(Color.white.opacity(0.32), lineWidth: 0.75)
             }
         } else if #available(iOS 26, *) {
             content.glassEffect(.clear.interactive(interactive), in: shape)

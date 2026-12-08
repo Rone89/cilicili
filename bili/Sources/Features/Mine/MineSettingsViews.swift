@@ -158,9 +158,15 @@ struct MineSettingsMenuPicker<SelectionValue: Hashable, Content: View>: View {
 }
 
 extension View {
-    func mineSettingsFormChrome(tint: Color) -> some View {
-        self.tint(tint).formStyle(.grouped).standardPageHorizontalContentMargins().nativeTopScrollEdgeEffect()
-            .hiddenInlineNavigationTitle()
+    func mineSettingsFormChrome(title: String? = nil, tint: Color) -> some View {
+        Group {
+            if let title {
+                self.navigationTitle(title)
+            } else {
+                self
+            }
+        }.navigationBarTitleDisplayMode(.inline).tint(tint).formStyle(.grouped).standardPageHorizontalContentMargins()
+            .nativeTopScrollEdgeEffect()
     }
 }
 
@@ -189,7 +195,7 @@ struct MineInterfaceSettingsView: View {
     @ObservedObject var libraryStore: LibraryStore
     var body: some View {
         Form { MineDisplaySettingsSection(libraryStore: libraryStore) }.mineSettingsFormChrome(
-            tint: libraryStore.appTintColor)
+            title: "显示与界面", tint: libraryStore.appTintColor)
     }
 }
 
@@ -202,7 +208,7 @@ struct MineHomeAndSearchSettingsView: View {
                 MineSettingsToggle(
                     "显示热门搜索", get: { libraryStore.showsHotSearches }, set: { libraryStore.setShowsHotSearches($0) })
             }
-        }.mineSettingsFormChrome(tint: libraryStore.appTintColor)
+        }.mineSettingsFormChrome(title: "首页与搜索", tint: libraryStore.appTintColor)
     }
 }
 
@@ -210,7 +216,7 @@ struct MineDetailAndCommentSettingsView: View {
     @ObservedObject var libraryStore: LibraryStore
     var body: some View {
         Form { MineDetailAndCommentSettingsSection(libraryStore: libraryStore) }.mineSettingsFormChrome(
-            tint: libraryStore.appTintColor)
+            title: "详情页与评论", tint: libraryStore.appTintColor)
     }
 }
 
@@ -371,7 +377,7 @@ struct RootTabSettingsView: View {
                 Button("恢复默认") { libraryStore.resetVisibleRootTabs() }
                     .accessibilityIdentifier("settings.rootTabs.reset")
             }
-        }.labelStyle(.titleAndIcon).mineSettingsFormChrome(tint: libraryStore.appTintColor)
+        }.labelStyle(.titleAndIcon).mineSettingsFormChrome(title: "底部 Tab 显示", tint: libraryStore.appTintColor)
             .navigationHistoryTitle("底部 Tab 显示").toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     EditButton().tint(.primary).foregroundStyle(.primary).disabled(reorderableVisibleTabs.count < 2)
@@ -393,7 +399,8 @@ struct MineDetailAndCommentSettingsSection: View {
     var body: some View {
         Section("视频详情页") {
             MineSettingsMenuPicker(
-                "操作按钮样式", info: "影响详情页与动态中的操作按钮，可选择普通或液态玻璃。", get: { libraryStore.videoDetailActionButtonStyle },
+                "操作按钮样式", info: "影响详情页与动态中的操作按钮，默认推荐使用普通样式，也可切换液态玻璃（自动适配系统降低透明度）。",
+                get: { libraryStore.videoDetailActionButtonStyle },
                 set: { libraryStore.setVideoDetailActionButtonStyle($0) }
             ) { ForEach(VideoDetailActionButtonStyle.allCases) { style in Text(style.title).tag(style) } }
             MineSettingsToggle(
@@ -679,7 +686,7 @@ struct DynamicFeedTabSettingsView: View {
                 Button("恢复默认") { libraryStore.resetDynamicFeedTabs() }.accessibilityIdentifier(
                     "settings.dynamicFeedTabs.reset")
             }
-        }.mineSettingsFormChrome(tint: libraryStore.appTintColor).toolbar {
+        }.mineSettingsFormChrome(title: "动态页分类标签", tint: libraryStore.appTintColor).toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 EditButton().tint(.primary).foregroundStyle(.primary)
                     .accessibilityIdentifier("settings.dynamicFeedTabs.edit")
@@ -784,7 +791,7 @@ struct MinePrivacySettingsView: View {
                     info: "只影响首页推荐：开启后按未登录状态请求，不使用账号画像；关闭后 App 端推荐会带登录状态请求。点赞、投币、收藏、关注等账号操作不受影响。多账号用途可在“账号管理”中调整。",
                     get: { libraryStore.guestModeEnabled }, set: { libraryStore.setGuestModeEnabled($0) })
             }
-        }.mineSettingsFormChrome(tint: libraryStore.appTintColor)
+        }.mineSettingsFormChrome(title: "隐私与推荐", tint: libraryStore.appTintColor)
     }
 }
 
@@ -819,7 +826,7 @@ struct MineSettingsBackupView: View {
             if let statusMessage {
                 Section("状态") { Text(statusMessage).font(.footnote).foregroundStyle(statusIsError ? .red : .secondary) }
             }
-        }.mineSettingsFormChrome(tint: libraryStore.appTintColor).onAppear {
+        }.mineSettingsFormChrome(title: "设置备份与恢复", tint: libraryStore.appTintColor).onAppear {
             exportableEntryCount = SettingsBackupService.exportableEntryCount()
         }.fileExporter(
             isPresented: $isExporting, document: exportDocument, contentType: .json,

@@ -34,7 +34,7 @@ struct MinePlaybackSettingsView: View {
                 developerAdvancedSection
                 developerDiagnosticsSection
             }
-        }.mineSettingsFormChrome(tint: libraryStore.appTintColor).task {
+        }.mineSettingsFormChrome(title: mode == .developer ? "播放高级选项" : "播放设置", tint: libraryStore.appTintColor).task {
             guard mode == .developer else { return }
             playbackCustomCDNHostDraft = libraryStore.playbackCustomCDNHost ?? ""
             refreshPlaybackURLPreferenceSnapshots()
@@ -649,7 +649,7 @@ struct PlaybackCDNSelectionSettingsView: View {
                     set: { libraryStore.setPrefersBackupAudioURL($0) })
             }
         }.tint(libraryStore.appTintColor).listStyle(.insetGrouped).standardPageHorizontalContentMargins()
-            .nativeTopScrollEdgeEffect().hiddenInlineNavigationTitle().task {
+            .nativeTopScrollEdgeEffect().visibleInlineNavigationTitle("播放线路与 CDN").task {
                 viewModel.syncInitialState(from: libraryStore)
             }.onChange(of: libraryStore.playbackCustomCDNHost) { _, host in viewModel.customHostDraft = host ?? "" }
             .onDisappear { viewModel.stopProbe() }
@@ -845,7 +845,9 @@ struct VideoCodecSelectionSettingsView: View {
                 MineSettingsSectionHeader("启用编码", info: "关闭后不会请求或选择该编码。为保证视频可以播放，至少需要保留一种。")
             }
         }.environment(\.editMode, .constant(.active)).tint(libraryStore.appTintColor).listStyle(.insetGrouped)
-            .nativeTopScrollEdgeEffect().hiddenInlineNavigationTitle().onChange(of: libraryStore.videoCodecPreference) {
+            .nativeTopScrollEdgeEffect().visibleInlineNavigationTitle("视频编码偏好").onChange(
+                of: libraryStore.videoCodecPreference
+            ) {
                 _, preference in if preference.codecOrder != codecOrder { codecOrder = preference.codecOrder }
             }
     }

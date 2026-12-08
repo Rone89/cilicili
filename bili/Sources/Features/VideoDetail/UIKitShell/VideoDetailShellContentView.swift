@@ -1263,15 +1263,15 @@ struct VideoDetailSplitColumnBottomToolbar: View {
                 if let navigationHistory {
                     VideoDetailHistoryBackMenu(
                         history: navigationHistory, onBack: onNavigateBack, circularControlSize: 44
-                    ).glassEffect(.regular.interactive(), in: .circle)
+                    ).biliGlassEffect(interactive: true, in: Circle())
                 } else {
                     Button(action: onNavigateBack) {
                         Image(systemName: "chevron.backward").font(.system(size: 17, weight: .medium)).frame(
                             width: 44, height: 44
                         ).contentShape(Circle())
                     }.buttonStyle(.plain).foregroundStyle(.primary).tint(.primary).accessibilityLabel("返回")
-                        .accessibilityIdentifier("video.detail.history-back").glassEffect(
-                            .regular.interactive(), in: .circle)
+                        .accessibilityIdentifier("video.detail.history-back").biliGlassEffect(
+                            interactive: true, in: Circle())
                 }
                 if let onOpenCommentComposer {
                     Button(action: onOpenCommentComposer) {
@@ -1295,7 +1295,7 @@ struct VideoDetailSplitColumnBottomToolbar: View {
                     .accessibilityLabel(CommentComposerTriggerButton.placeholder)
                     .accessibilityHint("点击打开评论输入弹窗")
                     .accessibilityIdentifier("comments.header")
-                    .glassEffect(.regular.interactive(), in: .capsule)
+                    .biliGlassEffect(interactive: true, in: Capsule())
                 } else {
                     Spacer(minLength: 8)
                 }
@@ -1304,8 +1304,8 @@ struct VideoDetailSplitColumnBottomToolbar: View {
                         Image("DanmakuCompose").font(.system(size: 17, weight: .medium)).frame(width: 44, height: 44)
                             .contentShape(Circle())
                     }.buttonStyle(.plain).foregroundStyle(.primary).tint(.primary).accessibilityLabel("发弹幕")
-                        .accessibilityIdentifier("video.detail.toolbar-danmaku").glassEffect(
-                            .regular.interactive(), in: .circle)
+                        .accessibilityIdentifier("video.detail.toolbar-danmaku").biliGlassEffect(
+                            interactive: true, in: Circle())
                 }
             }.padding(.horizontal, 14).padding(.top, 8).padding(.bottom, 16)
         }

@@ -612,6 +612,8 @@ private struct LiveRoomInlineSelectorsCard: View {
 }
 
 struct LiveRoomLandscapeSettingsDrawerOverlay: View {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @ObservedObject var viewModel: LiveRoomViewModel
     let drawerWidth: CGFloat
     let close: () -> Void
@@ -620,6 +622,7 @@ struct LiveRoomLandscapeSettingsDrawerOverlay: View {
     @State private var toastMessage: String?
     var body: some View {
         let panelShape = RoundedRectangle(cornerRadius: 24, style: .continuous)
+        let usesOpaqueSurface = reduceTransparency || colorSchemeContrast == .increased
         ZStack(alignment: .trailing) {
             Color.black.opacity(0.32).ignoresSafeArea().onTapGesture(perform: close)
             VStack(spacing: 0) {
@@ -641,8 +644,17 @@ struct LiveRoomLandscapeSettingsDrawerOverlay: View {
                     ).padding(.horizontal, 14).padding(.bottom, 16)
                 }
             }.modifier(LiveSettingsToastHostModifier(toastMessage: $toastMessage, topPadding: 52))
-                .frame(width: drawerWidth).frame(maxHeight: .infinity).background(.ultraThinMaterial, in: panelShape)
-                .overlay { panelShape.strokeBorder(Color.white.opacity(0.16), lineWidth: 0.5) }
+                .frame(width: drawerWidth).frame(maxHeight: .infinity).background {
+                    if usesOpaqueSurface {
+                        panelShape.fill(Color(uiColor: .secondarySystemBackground))
+                    } else {
+                        panelShape.fill(.ultraThinMaterial)
+                    }
+                }
+                .overlay {
+                    panelShape.strokeBorder(
+                        Color.white.opacity(usesOpaqueSurface ? 0.28 : 0.16), lineWidth: usesOpaqueSurface ? 1 : 0.5)
+                }
                 .padding(.vertical, 12).padding(.trailing, 12).environment(\.colorScheme, .dark)
         }.sheet(isPresented: $showsDanmakuStyle) {
             LiveDanmakuSettingsSheet(viewModel: viewModel).softTopScrollEdgeContainer()

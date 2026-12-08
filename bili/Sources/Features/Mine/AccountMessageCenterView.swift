@@ -122,8 +122,8 @@ struct AccountMessageCenterView: View {
 }
 
 extension View {
-    fileprivate func accountMessageReadableListChrome() -> some View {
-        hiddenInlineNavigationTitle().standardPageHorizontalContentMargins(
+    fileprivate func accountMessageReadableListChrome(title: String) -> some View {
+        visibleInlineNavigationTitle(title).standardPageHorizontalContentMargins(
             maxContentWidth: AdaptiveLayoutPolicy.readableListMaxWidth
         ).nativeTopScrollEdgeEffect()
     }
@@ -207,7 +207,7 @@ private struct AccountMessageInboxView: View {
                     }
                 }
             }
-        }.accountMessageReadableListChrome().searchable(text: $searchText, prompt: "搜索已加载消息").toolbar {
+        }.accountMessageReadableListChrome(title: "全部通知").searchable(text: $searchText, prompt: "搜索已加载消息").toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Picker("筛选", selection: $filter) {
@@ -269,7 +269,7 @@ struct AccountMessageFeedView: View {
                     Section { LibraryLoadMoreTriggerRow(title: "加载更多") { Task { await viewModel.loadMore(category) } } }
                 }
             }
-        }.accountMessageReadableListChrome().toolbar {
+        }.accountMessageReadableListChrome(title: category.title).toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
                     Task { await viewModel.refresh(category) }
@@ -665,7 +665,7 @@ private struct AccountMessageLikeDetailView: View {
                     }
                 }
             }
-        }.accountMessageReadableListChrome().task { if state == .idle { await load(reset: true) } }.refreshable {
+        }.accountMessageReadableListChrome(title: "点赞详情").task { if state == .idle { await load(reset: true) } }.refreshable {
             await load(reset: true)
         }
     }
@@ -745,7 +745,7 @@ private struct AccountMessageFollowersView: View {
                     }
                 }
             }
-        }.accountMessageReadableListChrome().task { if state == .idle { await load(reset: true) } }.refreshable {
+        }.accountMessageReadableListChrome(title: "新增粉丝").task { if state == .idle { await load(reset: true) } }.refreshable {
             await load(reset: true)
         }
     }

@@ -8386,3 +8386,31 @@
   - `iPhone 18 Pro Max (iOS 27.0)` 模拟器 Build `2.0.3 (623)`：`AppleHIGPartOneAccessibilityTests` **6/6** 全部通过（`** TEST SUCCEEDED **`）。
   - `iPhone Duo (iOS 27.1)` 模拟器：已安装并拉起 Build `2.0.3 (623)`（`cc.bili`，PID `47864`）。
   - 真机 `RCe2027`（`00008160-001C311028434036`）：已安装并成功拉起 `Release` Build `2.0.3 (624)`（`app.bamboo2779.brussels691`，可执行二进制 SHA-256 `1ae9f21bb5046a39eae872bea304d27a54dd79c4ad37b464c908e18fa89baab6`）。
+
+
+
+### 本轮更新（2026-12-09：Apple HIG Part 2 首页交互修复、22 处二级页标题恢复与 Liquid Glass 两层纪律，Build 626 / 627）
+- **分支与工作区**：独立 worktree `/Users/rayc/Desktop/ccswift/build/worktrees/ui-hig-polish`，分支 `feat/apple-hig-ui-polish`（基于 `21ee018e` / Build `624`，主仓 `/Users/rayc/Desktop/ccswift` 零改动）；先递增至 `626` 完成 `iPhone 18 Pro Max` 模拟器单测与安装，再递增至 `627` 完成真机 Release 构建与安装（6 处 `CURRENT_PROJECT_VERSION = 627`，`MARKETING_VERSION = 2.0.3`）。
+- **审批范围与设计取舍**：
+  - 按用户指示**跳过 A1（首页与根列表页滚动标题逻辑）**，保留现有 `RootFloatingFeedTitleModifier` / `FeedChromeTitleState` / `RootFloatingNavigationTitleModifier` 行为不变。
+  - **取舍 #1（二级页返回键）**：采用方案 1 — 保留底部拇指返回键与长按历史菜单，点击热区从 `38×38pt` 升至标准 `44×44pt`，同时恢复顶部原生内联标题。
+  - **取舍 #2（操作按钮样式开关）**：采用方案 1 — 保持默认普通样式并保留设置项，统一补齐「降低透明度」自动回退、移除玻璃重阴影并更新说明文案。
+- **已实现改动**：
+  1. **模块 A（首页体验与交互 Bug 修复）**（`HomeFeedScrollView.swift`、`HomeFeedCards.swift`、`HomeTopBar.swift`、`VideoCardView.swift`、`HomeView.swift`、`RootTabView.swift`）：
+     - 新增 `HomeFeedEmptyStatePresentation`，确保首屏空态与断网报错态严格互斥，并以原生 `ContentUnavailableView` + `重新加载` 主按钮呈现，修复重叠叠层 Bug。
+     - 修复 `HomeFeedCards` 主流程卡片双 `.buttonStyle(.plain).buttonStyle(PressPreloadButtonStyle)` 导致按压缩放与按下预加载静默失效的问题，并为 `PressPreloadButtonStyle` 接入 `accessibilityReduceMotion` 适配。
+     - 修复 `HomeTopBarProfileButtonContent` 头像偏移与 `32pt` 偏小点击区，归位 `44×44pt` 热区并为未读红点增加 `1.5pt` 自适应背景描边环。
+     - 将非首页紧凑卡片固定高度改为 `minHeight`（并动态缩放两行标题最小高度），避免 AX 大字号截断；解除 `HomeView.effectiveLayout` 在 iPad/Duo 无障碍大字号下的单列降级阻断；移除冷启动占位态 `.toolbarVisibility(.hidden, for: .navigationBar)` 消除导航栏首帧闪烁。
+  2. **模块 B（22 处二级页原生内联标题恢复与主导航规范）**（`LiquidGlassTabBar.swift`、`MineSettingsViews.swift`、`MinePlaybackSettingsView.swift`、`MineContentFilterSettingsView.swift`、`MineDeveloperDiagnosticsViews.swift`、`MineAuthAndAccountsView.swift`、`ResourceCacheManagementView.swift`、`AccountMessageCenterView.swift`、`AccountPrivateMessageViews.swift`、`AccountLibraryManagement.swift`、`DynamicComments.swift`、`RootTabSupport.swift`、`RootTabView.swift`、`VideoDetailInfoAndActionStrip.swift`）：
+     - 新增 `visibleInlineNavigationTitle(_:)` 并改造 `mineSettingsFormChrome(title:tint:)`，为全部 22 处设置、账号、缓存、消息中心、私信列表、片单与动态评论二级页恢复原生内联导航标题；全程未触碰任何 `.toolbarVisibility(.hidden, for: .tabBar)`，完整保留 `NativeRootTabBarTransitionSource` 根 TabBar 显隐所有权。
+     - `AppTab.systemImage` 升级为 Apple HIG 推荐填充版 SF Symbols（`house.fill`、`star.fill`、`bell.fill`、`clock.badge.checkmark.fill`、`play.tv.fill`、`person.crop.circle.fill`）；iPadOS 端启用 `.tabViewStyle(.sidebarAdaptable)`（iPhone & Duo 保持 `.tabBarOnly`）。
+     - `BottomBarBackButton` 与 `VideoDetailHistoryBackMenu` 默认热区升级至 `44×44pt`。
+  3. **模块 C（Liquid Glass 两层纪律与全局防透回退）**（`LiquidGlassTabBar.swift`、`VideoCoverBadges.swift`、`DynamicComments.swift`、`HomeView.swift`、`VideoCardView.swift`、`DynamicFeedCard.swift`、`DynamicView.swift`、`AccountPrivateMessageViews.swift`、`VideoDetailShellContentView.swift`、`LiveRoomShellContentView.swift`、`BiliPlayerSurfaceOverlayLayer.swift`）：
+     - 引入 `BiliAdaptiveGlassPolicy` / `BiliAdaptiveGlassModifier` / `BiliAdaptiveGlassButtonModifier`：移除 `biliGlassEffect` 默认 `systemBackground.opacity(0.18)` 灰白雾罩（默认纯 `.regular`），并在开启「降低透明度」或「增强对比度」时全局自动回退为高对比不透明表面 + 边框；同步接管首页悬浮条、私信输入框、动态顶栏圆钮、视频详情底栏、卡片 `.ultraThinMaterial`、直播横屏抽屉与播放器 Clear Glass。
+     - 清理滚动视频封面角标（`VideoCoverBadges`）的逐卡 Liquid Glass 叠层，保留深色高对比衬底并在防透模式下抬升至 `≥0.86`；消除 `DynamicCommentErrorView` 玻璃套玻璃违例，收敛为分组卡片 + 胶囊按钮；移除 `DynamicFeedActionBar` 提示气泡多余重阴影。
+- **已验证结果**（复用主仓共享 `Xcode-27` 缓存）：
+  - `iPhone 18 Pro Max (iOS 27.0)` 模拟器（UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，Build `2.0.3 (626)`，`-parallel-testing-enabled NO`）：执行 6 组套件共 94 项测试，93 项通过——其中新增 `AppleHIGPartTwoNavigationAndGlassTests`（**3/3**）、`AppleHIGPartOneAccessibilityTests`（**6/6**）、`FeedChromeTitleStateTests`、`DynamicInteractionAndDetailTests`、`RootTabBarVisibilityTests`（**25/25**）全部 100% 通过；唯一 1 项失败为基线既有网络层异步重试用例 `AdaptiveLayoutAndPlayerIdentityTests/testCancelledCommentReplyLoadResetsToIdleAndAutoLoadsOnRetry`（未触碰 `BiliAPIClient` / `VideoDetailViewModel`）。已安装并拉起模拟器应用（`cc.bili`，PID `53890`）。
+  - 真机 `RCe2027`（`iPhone 18 Pro Max`，UDID `00008160-001C311028434036`）：编译 `Release` Build `2.0.3 (627)` 成功（`** BUILD SUCCEEDED **`），通过 `Scripts/install_device.sh` 完成签名校验（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `e5352cfcc6e93c62601dd1d6bc04e66de33832481ca504c580da30bacb9092a8`），已原位安装并成功拉起。
+- **待真机验收与后续**：
+  - 待用户在真机 `RCe2027`（Build `627`）复核：22 处二级页内联标题与返回 TabBar 过渡、底部 `44pt` 返回键与长按历史、首页卡片按压反馈与断网错态、TabBar 填充图标，以及系统「降低透明度」开关下的浮层与封面角标高对比表现。
+  - 验收通过后进入 Part 3（视频详情页、播放器快捷键/排布、隐藏开发调试菜单、解耦弹窗叠层与统一勾选样式）方案与预览评审。

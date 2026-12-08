@@ -177,12 +177,10 @@ struct VideoCoverPlayBadge: View {
     var size: CGFloat = 40
     var iconSize: CGFloat = 15
     var body: some View {
-        GlassEffectContainer(spacing: 8) {
-            Image(systemName: "play.fill").font(.system(size: iconSize, weight: .bold)).videoCoverBadgeForeground(
-                opacity: 0
-            ).offset(x: 1).frame(width: size, height: size).videoCoverBadgeBackground(style: .clear, in: Circle())
-                .accessibilityHidden(true)
-        }
+        Image(systemName: "play.fill").font(.system(size: iconSize, weight: .bold)).videoCoverBadgeForeground(
+            opacity: 0
+        ).offset(x: 1).frame(width: size, height: size).videoCoverBadgeBackground(style: .clear, in: Circle())
+            .accessibilityHidden(true)
     }
 }
 
@@ -207,27 +205,26 @@ enum VideoCoverBadgeGlassStyle { case clear, regular }
 private struct VideoCoverBadgeBackgroundModifier<BadgeShape: InsettableShape>: ViewModifier {
     let shape: BadgeShape
     let style: VideoCoverBadgeGlassStyle
-    @ViewBuilder func body(content: Content) -> some View {
-        switch style {
-        case .clear:
-            content.videoCoverReadableBacking(style: style, in: shape).biliPlayerClearGlass(
-                interactive: false, in: shape)
-        case .regular: content.videoCoverReadableBacking(style: style, in: shape).biliRegularGlassEffect(in: shape)
-        }
+    func body(content: Content) -> some View {
+        content.videoCoverReadableBacking(style: style, in: shape)
     }
 }
 
 private struct VideoCoverReadableBackingModifier<BadgeShape: InsettableShape>: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @AppStorage(VideoCoverBadgeContrastBacking.storageKey) private var contrastOpacity = VideoCoverBadgeContrastBacking
         .defaultOpacity
     let shape: BadgeShape
     let style: VideoCoverBadgeGlassStyle
     func body(content: Content) -> some View {
         let normalized = VideoCoverBadgeContrastBacking.normalized(contrastOpacity)
-        let backing = VideoCoverBadgeContrastBacking.normalized(normalized + (style == .clear ? 0.05 : -0.05))
-        let stroke = style == .clear ? 0.18 : 0.12
+        let baseBacking = VideoCoverBadgeContrastBacking.normalized(normalized + (style == .clear ? 0.08 : 0.02))
+        let forcesHighContrast = reduceTransparency || colorSchemeContrast == .increased
+        let backing = forcesHighContrast ? max(baseBacking, 0.86) : baseBacking
+        let stroke = forcesHighContrast ? 0.32 : (style == .clear ? 0.20 : 0.14)
         content.background { shape.fill(Color.black.opacity(backing)) }.overlay {
-            shape.strokeBorder(Color.white.opacity(stroke), lineWidth: 0.5)
+            shape.strokeBorder(Color.white.opacity(stroke), lineWidth: forcesHighContrast ? 0.75 : 0.5)
         }
     }
 }

@@ -183,9 +183,9 @@ struct VideoCardBorderedCompactBody: View, Equatable {
                 StableVideoTitleText(
                     display.title, style: usesHomeTypography ? .homeCompact : .compactCard, lineLimit: 2
                 ).frame(
-                    minHeight: usesHomeTypography
-                        ? StableVideoTitleText.minimumTwoLineHeight(for: .homeCompact, dynamicTypeSize: dynamicTypeSize)
-                        : 38, alignment: .topLeading)
+                    minHeight: StableVideoTitleText.minimumTwoLineHeight(
+                        for: usesHomeTypography ? .homeCompact : .compactCard, dynamicTypeSize: dynamicTypeSize),
+                    alignment: .topLeading)
                 Spacer(minLength: 0)
                 VStack(alignment: .leading, spacing: 4) {
                     if !display.authorName.isEmpty {
@@ -219,9 +219,7 @@ struct VideoCardBorderedCompactBody: View, Equatable {
                     }
                 }
             }.frame(maxWidth: .infinity, minHeight: coverSize.height, alignment: .topLeading)
-        }.padding(10).frame(maxWidth: .infinity, alignment: .topLeading).frame(
-            minHeight: usesHomeTypography ? max(coverSize.height + 20, 108) : nil, alignment: .topLeading
-        ).frame(height: usesHomeTypography ? nil : max(coverSize.height + 20, 108), alignment: .topLeading)
+        }.padding(10).frame(maxWidth: .infinity, minHeight: max(coverSize.height + 20, 108), alignment: .topLeading)
             .compactVideoResultSurface(cornerRadius: usesHomeTypography ? 20 : 18).contentShape(Rectangle())
             .accessibilityElement(children: .combine).accessibilityLabel(display.accessibilitySummary)
     }
@@ -253,16 +251,19 @@ extension View {
 
 private struct VideoCardBorderedSurfaceModifier: ViewModifier {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     let cornerRadius: CGFloat
     let showsShadow, usesGroupedSurface: Bool
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        let forcesOpaque = usesGroupedSurface || reduceTransparency || colorSchemeContrast == .increased
         let borderColor =
-            usesGroupedSurface
-            ? Color(.separator).opacity(0.16)
+            forcesOpaque
+            ? Color(.separator).opacity(colorSchemeContrast == .increased ? 0.42 : 0.16)
             : (colorScheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.06))
         content.background {
-            if usesGroupedSurface {
+            if forcesOpaque {
                 shape.fill(Color(.secondarySystemGroupedBackground))
             } else {
                 shape.fill(.ultraThinMaterial)

@@ -66,7 +66,7 @@ struct NativePrivateMessageComposer: View {
                         }
                     }.frame(maxWidth: .infinity, maxHeight: .infinity)
                 }.buttonStyle(.plain).frame(width: baseControlHeight, height: baseControlHeight).foregroundStyle(tint)
-                    .glassEffect(.regular.interactive(), in: Circle()).disabled(isBusy).accessibilityLabel("添加附件")
+                    .biliGlassEffect(interactive: true, in: Circle()).disabled(isBusy).accessibilityLabel("添加附件")
                     .accessibilityIdentifier("privateMessage.attachments")
                 HStack(alignment: .bottom, spacing: 2) {
                     TextField("私信", text: $text, axis: .vertical).lineLimit(1...5).appTypography(
@@ -86,7 +86,8 @@ struct NativePrivateMessageComposer: View {
                     }.buttonStyle(.plain).foregroundStyle(tint).disabled(
                         isBusy || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                     ).accessibilityLabel("发送私信").accessibilityIdentifier("privateMessage.send")
-                }.glassEffect(.regular.interactive(), in: RoundedRectangle(cornerRadius: 24)).accessibilityElement(
+                }.biliGlassEffect(interactive: true, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                    .accessibilityElement(
                     children: .contain
                 ).accessibilityIdentifier("privateMessage.inputContainer")
             }
@@ -302,7 +303,7 @@ struct AccountPrivateMessageSessionsView: View {
                     }.listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
                 }
             }
-        }.listStyle(.insetGrouped).overlay { sessionListOverlay }.hiddenInlineNavigationTitle()
+        }.listStyle(.insetGrouped).overlay { sessionListOverlay }.visibleInlineNavigationTitle("私信")
             .standardPageHorizontalContentMargins(maxContentWidth: AdaptiveLayoutPolicy.readableListMaxWidth)
             .nativeTopScrollEdgeEffect().searchable(text: $searchText, prompt: "搜索用户或最近消息").toolbar {
                 ToolbarItem(placement: .topBarTrailing) {

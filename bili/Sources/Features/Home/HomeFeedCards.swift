@@ -77,14 +77,15 @@ struct HomeFeedContentActions {
 }
 
 struct PressPreloadButtonStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let onPress: () -> Void
     init(onPress: @escaping () -> Void) { self.onPress = onPress }
     func makeBody(configuration: Configuration) -> some View {
         configuration.label.contentShape(Rectangle()).opacity(configuration.isPressed ? 0.94 : 1).scaleEffect(
-            configuration.isPressed ? 0.985 : 1
-        ).animation(.smooth(duration: 0.12), value: configuration.isPressed).onChange(of: configuration.isPressed) {
-            _, isPressed in if isPressed { onPress() }
-        }
+            (!reduceMotion && configuration.isPressed) ? 0.985 : 1
+        ).animation(reduceMotion ? nil : .smooth(duration: 0.12), value: configuration.isPressed).onChange(
+            of: configuration.isPressed
+        ) { _, isPressed in if isPressed { onPress() } }
     }
 }
 
@@ -250,7 +251,7 @@ struct HomeFeedVideoCardButton: View, Equatable {
                 onVideoSelect(video)
             } label: {
                 HomeFeedVideoCardLabel(metrics: metrics, display: display)
-            }.buttonStyle(.plain).buttonStyle(PressPreloadButtonStyle { actions.onVideoPress(video) })
+            }.buttonStyle(PressPreloadButtonStyle { actions.onVideoPress(video) })
         } else {
             Button {
                 actions.onVideoTap(video)

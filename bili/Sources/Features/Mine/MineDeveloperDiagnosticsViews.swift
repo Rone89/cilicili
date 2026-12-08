@@ -67,7 +67,7 @@ struct MineDeveloperDiagnosticsView: View {
                     .settingsSubtitle, fallback: .caption
                 ).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
-        }.mineSettingsFormChrome(tint: libraryStore.appTintColor)
+        }.mineSettingsFormChrome(title: "开发者诊断", tint: libraryStore.appTintColor)
     }
 }
 
@@ -198,7 +198,7 @@ struct MineHomeRecommendDiagnosticsView: View {
                     Label("导出性能历史", systemImage: "square.and.arrow.up")
                 }
             }
-        }.mineSettingsFormChrome(tint: libraryStore.appTintColor)
+        }.mineSettingsFormChrome(title: "推荐诊断", tint: libraryStore.appTintColor)
     }
     private func yesNo(_ value: Bool) -> String { value ? "是" : "否" }
     private func formattedInt(_ value: Int?) -> String { value.map(String.init) ?? "-" }
@@ -257,7 +257,7 @@ struct PlayerPerformanceLogView: View {
                 }
             }
         }.tint(libraryStore.appTintColor).listStyle(.insetGrouped).nativeTopScrollEdgeEffect()
-            .hiddenInlineNavigationTitle().toolbar {
+            .visibleInlineNavigationTitle("播放性能日志").toolbar {
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     Button {
                         UIPasteboard.general.string = [

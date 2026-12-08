@@ -32,6 +32,9 @@ extension View {
             ToolbarItem(placement: .principal) { Color.clear.frame(width: 1, height: 1).accessibilityHidden(true) }
         }
     }
+    @ViewBuilder func visibleInlineNavigationTitle(_ title: String) -> some View {
+        navigationTitle(title).navigationBarTitleDisplayMode(.inline)
+    }
     @ViewBuilder func hiddenInlineNavigationTitle() -> some View {
         navigationTitle("").navigationBarTitleDisplayMode(.inline).toolbarBackground(.hidden, for: .navigationBar)
             .toolbar {
@@ -58,22 +61,79 @@ extension View {
         scrollEdgeEffectHidden(isHidden, for: .bottom)
     }
     @ViewBuilder func biliGlassEffect<S: Shape>(
-        tint: Color = Color(.systemBackground).opacity(0.18), interactive: Bool = false, in shape: S
+        tint: Color? = nil, interactive: Bool = false, in shape: S
     ) -> some View {
-        if #available(iOS 26, *) {
-            glassEffect(.regular.tint(tint).interactive(interactive), in: shape)
-        } else {
-            background(.ultraThinMaterial, in: shape)
-        }
+        modifier(BiliAdaptiveGlassModifier(tint: tint, interactive: interactive, shape: shape))
     }
     @ViewBuilder func biliRegularGlassEffect<S: Shape>(interactive: Bool = false, in shape: S) -> some View {
         biliGlassEffect(interactive: interactive, in: shape)
     }
     @ViewBuilder func biliGlassButtonStyle(prominent: Bool = false) -> some View {
-        if prominent { buttonStyle(.glassProminent) } else { buttonStyle(.glass) }
+        modifier(BiliAdaptiveGlassButtonModifier(prominent: prominent))
     }
     func biliLiquidGlassForeground(shadowOpacity: Double = 0.20) -> some View {
         foregroundStyle(.white).shadow(color: .black.opacity(min(max(shadowOpacity, 0), 1)), radius: 2.5, x: 0, y: 1)
+    }
+}
+
+nonisolated enum BiliAdaptiveGlassPolicy: Equatable {
+    case liquidGlass
+    case opaqueHighContrast
+    static func resolve(
+        reduceTransparency: Bool, colorSchemeContrast: ColorSchemeContrast
+    ) -> Self {
+        (reduceTransparency || colorSchemeContrast == .increased) ? .opaqueHighContrast : .liquidGlass
+    }
+}
+
+private struct BiliAdaptiveGlassModifier<GlassShape: Shape>: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.colorScheme) private var colorScheme
+    let tint: Color?
+    let interactive: Bool
+    let shape: GlassShape
+    @ViewBuilder func body(content: Content) -> some View {
+        switch BiliAdaptiveGlassPolicy.resolve(
+            reduceTransparency: reduceTransparency, colorSchemeContrast: colorSchemeContrast
+        ) {
+        case .opaqueHighContrast:
+            let base = Color(
+                uiColor: colorScheme == .dark ? .tertiarySystemGroupedBackground : .secondarySystemGroupedBackground)
+            let border = Color(uiColor: .separator).opacity(colorScheme == .dark ? 0.58 : 0.44)
+            content.background {
+                ZStack {
+                    shape.fill(base)
+                    if let tint { shape.fill(tint.opacity(0.18)) }
+                }
+            }.overlay { shape.stroke(border, lineWidth: 1) }
+        case .liquidGlass:
+            if #available(iOS 26, *) {
+                if let tint {
+                    content.glassEffect(.regular.tint(tint).interactive(interactive), in: shape)
+                } else {
+                    content.glassEffect(.regular.interactive(interactive), in: shape)
+                }
+            } else {
+                content.background(.ultraThinMaterial, in: shape)
+            }
+        }
+    }
+}
+
+private struct BiliAdaptiveGlassButtonModifier: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    let prominent: Bool
+    @ViewBuilder func body(content: Content) -> some View {
+        switch BiliAdaptiveGlassPolicy.resolve(
+            reduceTransparency: reduceTransparency, colorSchemeContrast: colorSchemeContrast
+        ) {
+        case .opaqueHighContrast:
+            if prominent { content.buttonStyle(.borderedProminent) } else { content.buttonStyle(.bordered) }
+        case .liquidGlass:
+            if prominent { content.buttonStyle(.glassProminent) } else { content.buttonStyle(.glass) }
+        }
     }
 }
 

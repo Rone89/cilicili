@@ -76,6 +76,7 @@ struct DynamicCommentErrorView: View {
     let message: String
     let retry: () -> Void
     var body: some View {
+        let cardShape = RoundedRectangle(cornerRadius: 16, style: .continuous)
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 Image(systemName: "exclamationmark.circle").foregroundStyle(.orange)
@@ -83,11 +84,10 @@ struct DynamicCommentErrorView: View {
             }
             Text(message).font(.caption).foregroundStyle(.secondary).lineLimit(2)
             Button(action: retry) { Label("重试", systemImage: "arrow.clockwise").font(.caption.weight(.semibold)) }
-                .biliGlassButtonStyle(prominent: false).controlSize(.small).buttonBorderShape(.capsule).tint(
-                    appTintColor)
-        }.frame(maxWidth: .infinity, alignment: .leading).padding(13).clipShape(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-        ).biliGlassEffect(interactive: false, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .buttonStyle(.bordered).controlSize(.small).buttonBorderShape(.capsule).tint(appTintColor)
+        }.frame(maxWidth: .infinity, alignment: .leading).padding(13).background(
+            Color(.secondarySystemGroupedBackground), in: cardShape
+        ).overlay { cardShape.strokeBorder(Color(.separator).opacity(0.24), lineWidth: 0.6) }
     }
 }
 
@@ -616,7 +616,7 @@ struct DynamicCommentRepliesSheet: View {
                                 replyToComment: { composerTarget = .reply(root: rootComment, parent: $0) })
                         }
                     }.accessibilityIdentifier("dynamic.replies.scroll").defersRemoteImageLoadsDuringFastScroll()
-                        .hiddenInlineNavigationTitle().nativeTopScrollEdgeEffect().task(
+                        .visibleInlineNavigationTitle("评论详情").nativeTopScrollEdgeEffect().task(
                             id: "\(replyStore.contentRevision)-\(dialogPath.isEmpty)"
                         ) {
                             if dialogPath.isEmpty {
@@ -708,7 +708,7 @@ private struct DynamicCommentDialogPageView: View {
                         rootComment: rootComment, focusReply: focusReply, replyToComment: replyToComment,
                         replyStore: replyStore)
                 }
-            }.defersRemoteImageLoadsDuringFastScroll().hiddenInlineNavigationTitle().nativeTopScrollEdgeEffect().task(
+            }.defersRemoteImageLoadsDuringFastScroll().visibleInlineNavigationTitle("对话详情").nativeTopScrollEdgeEffect().task(
                 id: replyStore.contentRevision
             ) { await replyStore.loadDialog(for: rootComment, reply: focusReply) }.onAppear {
                 scrollToFocusedReply(using: proxy, replyIDs: replyIDs, animated: false)

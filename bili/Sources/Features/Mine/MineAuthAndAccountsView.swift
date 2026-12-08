@@ -44,7 +44,7 @@ struct MineAccountManagementView: View {
                 }
             }
         }.tint(libraryStore.appTintColor).formStyle(.grouped).standardPageHorizontalContentMargins()
-            .nativeTopScrollEdgeEffect().hiddenInlineNavigationTitle().sheet(isPresented: $isShowingWebLogin) {
+            .nativeTopScrollEdgeEffect().visibleInlineNavigationTitle("账号管理").sheet(isPresented: $isShowingWebLogin) {
                 BiliWebLoginView(usesIsolatedSession: true) { cookies in addAccount(cookies) }
             }.alert(
                 "账号操作失败", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })

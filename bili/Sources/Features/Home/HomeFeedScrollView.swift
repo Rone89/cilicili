@@ -148,8 +148,23 @@ nonisolated private struct HomeFeedViewportGeometry: Equatable, Sendable {
     let safeWidth, viewportHeight, trailingChromeClearance: CGFloat
 }
 
+nonisolated enum HomeFeedEmptyStatePresentation: Equatable {
+    case content
+    case empty
+    case failed(String)
+    static func resolve(videoCount: Int, state: LoadingState) -> Self {
+        guard videoCount == 0 else { return .content }
+        switch state {
+        case .idle, .loading: return .content
+        case .failed(let message): return .failed(message)
+        case .loaded: return .empty
+        }
+    }
+}
+
 struct HomeFeedScrollView<FeedContent: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.appThemeTintFillColor) private var appTintFillColor
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.rootTabScrollRequest) private var rootTabScrollRequest
     @Environment(\.feedChromeTitleState) private var chromeTitleState
@@ -214,8 +229,18 @@ struct HomeFeedScrollView<FeedContent: View>: View {
             ).nativeTopScrollEdgeEffect(hidesRootNavigationTitle: false).animation(
                 reduceMotion ? nil : .smooth(duration: 0.24), value: layout
             ).overlay {
-                if case .failed(let message) = viewModel.state, viewModel.videos.isEmpty {
-                    ErrorStateView(title: "加载失败", message: message) { Task { await viewModel.refresh() } }
+                if case .failed(let message) = emptyStatePresentation {
+                    ContentUnavailableView {
+                        Label("加载失败", systemImage: "wifi.exclamationmark")
+                    } description: {
+                        Text(message)
+                    } actions: {
+                        Button {
+                            Task { await viewModel.refresh() }
+                        } label: {
+                            Label("重新加载", systemImage: "arrow.clockwise")
+                        }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule).tint(appTintFillColor)
+                    }.frame(maxWidth: .infinity, maxHeight: .infinity).padding(.horizontal, 24)
                 }
             }.onChange(of: scrollActions.topScrollRequestID) { _, _ in
                 chromeTitleState?.reset()
@@ -232,15 +257,28 @@ struct HomeFeedScrollView<FeedContent: View>: View {
             }
         }
     }
+    private var emptyStatePresentation: HomeFeedEmptyStatePresentation {
+        HomeFeedEmptyStatePresentation.resolve(videoCount: viewModel.videos.count, state: viewModel.state)
+    }
     @ViewBuilder private var feedStateContent: some View {
-        let isInitialPlaceholder = viewModel.videos.isEmpty && (viewModel.state == .idle || viewModel.state.isLoading)
         VStack(spacing: 6) {
-            if isInitialPlaceholder || !viewModel.videos.isEmpty {
+            switch emptyStatePresentation {
+            case .content:
                 feedContent()
-            } else {
-                EmptyStateView(title: "暂无内容", systemImage: "play.rectangle", message: "下拉刷新或切换频道再试。").frame(
-                    maxWidth: .infinity
-                ).padding(.top, 120)
+            case .empty:
+                ContentUnavailableView {
+                    Label("暂无内容", systemImage: "play.rectangle")
+                } description: {
+                    Text("下拉刷新或切换频道再试。")
+                } actions: {
+                    Button {
+                        Task { await viewModel.refresh() }
+                    } label: {
+                        Label("重新加载", systemImage: "arrow.clockwise")
+                    }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule).tint(appTintFillColor)
+                }.frame(maxWidth: .infinity).padding(.top, 96)
+            case .failed:
+                Color.clear.frame(height: 1).accessibilityHidden(true)
             }
         }
     }

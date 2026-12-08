@@ -225,7 +225,7 @@ private struct DynamicLayoutModeMenu: View {
             }
         }.tint(.primary).foregroundStyle(.primary).accessibilityLabel("切换信息流布局").accessibilityValue(layoutMode.title)
             .accessibilityIdentifier("dynamic.layoutMode.toggle")
-        if usesGlassCircle { menu.glassEffect(.regular.interactive(), in: Circle()) } else { menu }
+        if usesGlassCircle { menu.biliGlassEffect(interactive: true, in: Circle()) } else { menu }
     }
 }
 
@@ -247,7 +247,7 @@ private struct DynamicFeedKindMenu: View {
             }
         }.tint(.primary).foregroundStyle(.primary).accessibilityLabel("切换动态选项").accessibilityValue(current.title)
             .accessibilityIdentifier("dynamic.feedPicker")
-        if usesGlassCircle { menu.glassEffect(.regular.interactive(), in: Circle()) } else { menu }
+        if usesGlassCircle { menu.biliGlassEffect(interactive: true, in: Circle()) } else { menu }
     }
 }
 
