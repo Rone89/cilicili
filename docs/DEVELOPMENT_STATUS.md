@@ -8186,3 +8186,20 @@
   - `iPhone Duo`（iOS `27.1`，UDID `04780036-FD65-4893-BEC1-1401DD821C06`）：上述 **5/5** 同组用例 `test-without-building` 全部通过（`** TEST EXECUTE SUCCEEDED **`），且 Build `2.0.3 (577)` 已安装并启动运行于 `iPhone Duo` 模拟器（`cc.bili`）。
 - **待真机实测确认**：
   - 尚未安装 Build `577` 到物理真机 `RCe2027`；可在当前 `iPhone Duo` 模拟器直接体验评论/播放设置/所有弹窗的新形态与顶栏按钮，确认满意后再按需执行 `make device-install` 安装真机。
+
+
+
+### 本轮更新（2026-12-08：限制宽屏下评论多图缩略图最大宽度上限，避免 Duo/iPad 撑满半屏，Build 578）
+- **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（基于 `49930b9f`）；按构建号规范递增全部 6 处 `CURRENT_PROJECT_VERSION` 至 `578`（`MARKETING_VERSION = 2.0.3` 保持同步）。
+- **根因定位（基于 `iPhone Duo` 内屏竖屏 `669×951pt` 实时截图）**：
+  - `CompactDynamicImageMosaicGrid` 仅对单图分支固定了 `132pt` 宽度上限，而多图分支 `CompactCommentMosaicContainer` 直接采用父容器全部可用宽度且没有任何最大宽度上限；在 Duo 内屏竖屏（评论正文栏宽约 `585pt`）或 iPad 竖屏下，2–4 图缩略图按 `16:9` 放大到 `585×329pt`（5–9 图更放大至 `585×585pt`），占据近半个屏幕。
+- **已实现改动**：
+  1. **新增评论多图最大宽度上限**（`bili/Sources/DesignSystem/CompactDynamicImageMosaicGrid.swift`）：
+     - 在 `CompactDynamicImageMosaicMetrics` 新增 `maxMultiImageWidth: CGFloat = 300`，并在 `CompactCommentMosaicContainer.sizeThatFits` 与 `placeSubviews` 中对可用宽度按 `min(rawWidth, maxMultiImageWidth)` 截断且保持左对齐：Duo/iPad 宽屏下 2–4 图稳定收敛在 `300×169pt`（每图 `147×169pt`，与单图缩略图高度协调），7–9 图收敛在 `300×300pt`（每格 `96×96pt`）；窄栏与普通竖屏仍按实际列宽正常收缩。
+  2. **更新多图宽度上限与旋转回缩单测**（`biliTests/CommentMosaicRotationTests.swift`）：
+     - 补充 `585pt`（Duo 内屏评论列宽）、`800pt`（iPad）与 `160pt`/`260pt` 窄栏切换测试，验证宽屏严格限宽 `300pt`、回切窄栏准确收缩。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `2.0.3 (578)`，`iPhone Duo` / iOS `27.1` / `04780036-FD65-4893-BEC1-1401DD821C06`）：
+  - `CommentMosaicRotationTests/testMultiImageGridShrinksAfterWideLayout` 通过（`** TEST SUCCEEDED **`）。
+  - Build `2.0.3 (578)` 已覆盖安装并启动于 `iPhone Duo` 模拟器（`cc.bili`）。
+- **待真机实测确认**：
+  - 可直接在 `iPhone Duo` 模拟器复核多图评论缩略图比例；物理真机 `RCe2027` 尚未安装 Build `578`。

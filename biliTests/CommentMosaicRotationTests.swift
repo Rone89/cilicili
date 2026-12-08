@@ -25,17 +25,20 @@ final class CommentMosaicRotationTests: XCTestCase {
             window.rootViewController = host
             window.isHidden = false
             defer { window.isHidden = true }
-            for width in [CGFloat(320), 800, 160, 320, 800, 320] {
+            for width in [CGFloat(320), 585, 800, 160, 260, 800, 320] {
                 window.frame.size.width = width
                 host.view.frame = window.bounds
                 host.view.setNeedsLayout()
                 host.view.layoutIfNeeded()
                 await Task.yield()
                 let size = host.sizeThatFits(in: CGSize(width: width, height: 10000))
-                XCTAssertEqual(size.width, width, accuracy: 1, "count=\(count), width=\(width)")
+                let expectedWidth = min(width, CompactDynamicImageMosaicMetrics.maxMultiImageWidth)
+                XCTAssertEqual(size.width, expectedWidth, accuracy: 1, "count=\(count), width=\(width)")
                 let rows = CGFloat((count + 2) / 3)
                 let spacing = DynamicImageGridMetrics.spacing
-                let height = count <= 4 ? width * 9 / 16 : rows * (width - 2 * spacing) / 3 + (rows - 1) * spacing
+                let height = count <= 4
+                    ? expectedWidth * 9 / 16
+                    : rows * (expectedWidth - 2 * spacing) / 3 + (rows - 1) * spacing
                 XCTAssertEqual(size.height, height, accuracy: 1, "count=\(count), width=\(width)")
             }
         }
