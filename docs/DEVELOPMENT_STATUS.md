@@ -8334,4 +8334,4 @@
   - `iPhone 18 Pro Max`（iOS `27.0`，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，`-parallel-testing-enabled NO`）：`DanmakuSettingsTests`（7/7）、`LiveRoomPlaybackLifecycleTests`（8/8）、`VideoDetailInteractionReliabilityTests`（5/5）、`VideoDetailOwnerMenuTests`（5/5）共 **25/25** 全部通过（`** TEST EXECUTE SUCCEEDED **`）。
   - 注：同轮顺带跑过 `VideoDetailSurfaceHostTests`（12 项中 8 通过、4 项既有 `UIWindow`/画质过渡用例失败），本次未改动 `VideoDetailShellSurfaceHost` 及其窗口过渡逻辑。
 - **待真机实测确认**：
-  - 待在真机（`make device-install`）或模拟器实测复核：视频播放设置页快速连续点按弹幕开关即时切换并带触感反馈、设置页及子页文字前图标全部为中性灰不再使用粉色主题色、以及已登录账号进入已关注/未关注主播直播间时关注按钮正确显示「已关注 / + 关注」且点击切换状态即时生效；物理真机 `RCe2027` 尚未安装 Build `615`。
+  - 按用户要求已递增至 Build `2.0.3 (616)`、复用共享 `Xcode-27` 缓存编译并覆盖安装启动至 `iPhone Duo` 模拟器（UDID `04780036-FD65-4893-BEC1-1401DD821C06`，PID `29879`），可直接在当前 Duo 模拟器复核视频播放设置弹幕开关响应、设置文字前中性灰图标以及直播播放页主播关注状态；物理真机 `RCe2027` 尚未安装 Build `616`。
