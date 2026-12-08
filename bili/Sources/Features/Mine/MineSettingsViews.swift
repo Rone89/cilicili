@@ -178,7 +178,7 @@ struct MinePlaybackPreferenceChip: View {
     let title: String
     init(title: String, systemImage _: String = "") { self.title = title }
     var body: some View {
-        Text(title).appTypography(.badge, fallback: .caption2.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.78)
+        Text(title).appTypography(.badge, fallback: .caption2.weight(.semibold)).lineLimit(1)
             .foregroundStyle(.secondary).padding(.horizontal, 8).padding(.vertical, 5).background(
                 Color(uiColor: .secondarySystemGroupedBackground), in: Capsule()
             ).overlay { Capsule().stroke(Color(uiColor: .separator).opacity(0.10), lineWidth: 0.5) }
@@ -463,24 +463,31 @@ private struct MineThemeColorControl: View {
     @ObservedObject var libraryStore: LibraryStore
     @State private var selectionMode: ThemeColorSelectionMode = .tone
     @State private var tintHexDraft = ""
-    private let swatchHexes = AppThemeTintColor.toneHexes
+    @Environment(\.colorScheme) private var colorScheme
+    private let swatchPresets = AppThemeTintColor.tonePresets
+    private let swatchColumns = Array(repeating: GridItem(.flexible(), spacing: 10), count: 4)
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            MineSettingsLabel("主色调", info: "影响 App 选中状态、系统控件高亮和首页点击刷新颜色。")
+            MineSettingsLabel("主色调", info: "影响 App 选中状态、系统控件高亮和首页轻点刷新颜色。")
             Picker("选择方式", selection: $selectionMode) {
                 ForEach(ThemeColorSelectionMode.allCases) { mode in Text(mode.title).tag(mode) }
             }.pickerStyle(.segmented)
             switch selectionMode {
             case .tone:
-                HStack(spacing: 0) {
-                    ForEach(Array(swatchHexes.enumerated()), id: \.element) { index, hex in
-                        if index > 0 { Spacer(minLength: 6) }
+                LazyVGrid(columns: swatchColumns, spacing: 12) {
+                    ForEach(swatchPresets) { preset in
+                        let isSelected = libraryStore.appTintColorHex == preset.hex
                         Button {
-                            libraryStore.setAppTintColorHex(hex)
+                            libraryStore.setAppTintColorHex(preset.hex)
                             tintHexDraft = libraryStore.appTintColorHex
                         } label: {
-                            colorSwatch(hex).padding(.vertical, 4).contentShape(Rectangle())
-                        }.buttonStyle(.plain).accessibilityLabel("选择颜色 \(hex)")
+                            VStack(spacing: 4) {
+                                colorSwatch(preset, isSelected: isSelected)
+                                Text(preset.name).font(.caption2.weight(isSelected ? .semibold : .regular))
+                                    .foregroundStyle(isSelected ? .primary : .secondary).lineLimit(1)
+                            }.frame(maxWidth: .infinity, minHeight: 48).contentShape(Rectangle())
+                        }.buttonStyle(.plain).accessibilityLabel("主题色 \(preset.name)").accessibilityAddTraits(
+                            isSelected ? .isSelected : [])
                     }
                 }.frame(maxWidth: .infinity)
             case .palette:
@@ -507,7 +514,9 @@ private struct MineThemeColorControl: View {
             HStack(spacing: 10) {
                 Circle().fill(libraryStore.appTintColor).frame(width: 18, height: 18).overlay {
                     Circle().stroke(Color(.separator).opacity(0.30), lineWidth: 0.8)
-                }
+                }.accessibilityHidden(true)
+                Text(AppThemeTintColor.displayName(for: libraryStore.appTintColorHex)).font(.footnote.weight(.medium))
+                    .foregroundStyle(.secondary)
                 Text(libraryStore.appTintColorHex).font(.footnote.monospaced()).foregroundStyle(.secondary)
                 Spacer(minLength: 0)
                 Button("恢复默认") {
@@ -518,7 +527,7 @@ private struct MineThemeColorControl: View {
             }
         }.onAppear {
             tintHexDraft = libraryStore.appTintColorHex
-            selectionMode = swatchHexes.contains(libraryStore.appTintColorHex) ? .tone : .palette
+            selectionMode = swatchPresets.contains { $0.hex == libraryStore.appTintColorHex } ? .tone : .palette
         }.onChange(of: libraryStore.appTintColorHex) { _, hex in tintHexDraft = hex }.tint(libraryStore.appTintColor)
     }
     private func commitDraftHex() {
@@ -526,12 +535,18 @@ private struct MineThemeColorControl: View {
         libraryStore.setAppTintColorHex(normalized)
         tintHexDraft = libraryStore.appTintColorHex
     }
-    private func colorSwatch(_ hex: String) -> some View {
-        Circle().fill(AppThemeTintColor.color(for: hex)).frame(width: 26, height: 26).overlay {
-            if libraryStore.appTintColorHex == hex {
-                Image(systemName: "checkmark").font(.system(size: 11, weight: .bold)).foregroundStyle(.white)
+    private func colorSwatch(_ preset: AppThemeTintColor.TonePreset, isSelected: Bool) -> some View {
+        let swatchColor = AppThemeTintColor.color(for: preset.hex)
+        let checkmarkColor: Color = colorScheme == .dark ? .black : .white
+        return Circle().fill(swatchColor).frame(width: 34, height: 34).overlay {
+            if isSelected {
+                Image(systemName: "checkmark").font(.caption.weight(.bold)).foregroundStyle(checkmarkColor)
             }
-        }.overlay { Circle().stroke(Color(.separator).opacity(0.30), lineWidth: 0.8) }
+        }.overlay {
+            Circle().stroke(
+                isSelected ? swatchColor : Color(.separator).opacity(0.30), lineWidth: isSelected ? 2 : 0.8
+            ).padding(isSelected ? -3 : 0)
+        }
     }
 }
 

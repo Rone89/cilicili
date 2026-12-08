@@ -178,6 +178,7 @@ struct MineContentView: View {
     @Binding var searchText: String
     var isSearchFocused: FocusState<Bool>.Binding
     var titleState: FeedChromeTitleState? = nil
+    @State private var isConfirmingLogout = false
     var body: some View {
         Form {
             inlineSearchSection
@@ -209,15 +210,18 @@ struct MineContentView: View {
                     Button {
                         searchText = ""
                     } label: {
-                        Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                        Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary).frame(width: 36, height: 36)
+                            .contentShape(Rectangle())
                     }.buttonStyle(.plain).accessibilityLabel("清除搜索").accessibilityIdentifier("mine.search.clear")
                 }
                 if isSearchFocused.wrappedValue || !searchText.isEmpty {
-                    Button("取消") {
+                    Button {
                         searchText = ""
                         isSearchFocused.wrappedValue = false
-                    }.font(.subheadline).foregroundStyle(.secondary).buttonStyle(.plain).accessibilityIdentifier(
-                        "mine.search.cancel")
+                    } label: {
+                        Text("取消").font(.subheadline).foregroundStyle(.secondary).padding(.horizontal, 6)
+                            .frame(minHeight: 36).contentShape(Rectangle())
+                    }.buttonStyle(.plain).accessibilityIdentifier("mine.search.cancel")
                 }
             }.listRowInsets(EdgeInsets(top: 10, leading: 14, bottom: 10, trailing: 14)).listRowBackground(
                 Color(.tertiarySystemFill)
@@ -234,7 +238,7 @@ struct MineContentView: View {
         }
         MineAccountSection(
             viewModel: viewModel, sessionStore: sessionStore, onQRCodeLogin: onQRCodeLogin, onSMSLogin: onSMSLogin,
-            onWebLogin: onWebLogin, onOpenRoute: onOpenRoute)
+            onWebLogin: onWebLogin, onOpenRoute: onOpenRoute, onRequestLogoutAll: { isConfirmingLogout = true })
         MineAccountLibrarySection(
             accountMessageViewModel: accountMessageViewModel, isLoggedIn: sessionStore.isLoggedIn,
             onOpenRoute: onOpenRoute)
@@ -243,11 +247,24 @@ struct MineContentView: View {
         if sessionStore.isLoggedIn {
             Section {
                 Button(role: .destructive) {
-                    viewModel.logout()
+                    isConfirmingLogout = true
                 } label: {
                     Text(sessionStore.accounts.count > 1 ? "退出所有账号" : "退出登录").frame(
                         maxWidth: .infinity, alignment: .center)
                 }.accessibilityIdentifier("mine.account.logout")
+            }.confirmationDialog(
+                sessionStore.accounts.count > 1 ? "确认退出所有账号？" : "确认退出登录？",
+                isPresented: $isConfirmingLogout, titleVisibility: .visible
+            ) {
+                Button(sessionStore.accounts.count > 1 ? "退出所有账号" : "退出登录", role: .destructive) {
+                    viewModel.logout()
+                }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text(
+                    sessionStore.accounts.count > 1
+                        ? "将清除本地已保存的 \(sessionStore.accounts.count) 个账号凭证与登录 Cookie，需重新登录。"
+                        : "将清除当前账号的本地登录凭证与 Cookie，需重新登录。")
             }
         }
     }
@@ -331,11 +348,12 @@ struct MineAccountSection: View {
     let onSMSLogin: () -> Void
     let onWebLogin: () -> Void
     let onOpenRoute: (MineOverlayRoute) -> Void
+    let onRequestLogoutAll: () -> Void
     var body: some View {
         Section {
             if sessionStore.isLoggedIn {
                 MineAccountSwitcherMenu(
-                    sessionStore: sessionStore, onOpenRoute: onOpenRoute, onLogoutAll: { viewModel.logout() })
+                    sessionStore: sessionStore, onOpenRoute: onOpenRoute, onLogoutAll: onRequestLogoutAll)
                 MineOverlayNavigationButton {
                     onOpenRoute(.accountManagement)
                 } label: {
@@ -423,6 +441,8 @@ struct MineLoggedInHeaderView: View {
 
 struct MineLoginPanelView: View {
     @Environment(\.appThemeTintColor) private var appTintColor
+    @Environment(\.appThemeTintFillColor) private var appTintFillColor
+    @Environment(\.appThemeSoftBadgeTextColor) private var softBadgeTextColor
     let message: String
     let onQRCodeLogin: () -> Void
     let onSMSLogin: () -> Void
@@ -456,14 +476,16 @@ struct MineLoginPanelView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
                         Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
-                        Text(badge).font(.caption2.weight(.semibold)).foregroundStyle(isProminent ? .white : tint)
-                            .padding(.horizontal, 6).padding(.vertical, 2).background(
-                                Capsule().fill(isProminent ? tint : tint.opacity(0.12)))
+                        Text(badge).font(.caption2.weight(.semibold)).foregroundStyle(
+                            isProminent ? .white : softBadgeTextColor
+                        ).padding(.horizontal, 6).padding(.vertical, 2).background(
+                            Capsule().fill(isProminent ? appTintFillColor : tint.opacity(0.12)))
                     }
                     Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                 }
                 Spacer(minLength: 8)
                 Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
             }.padding(12).frame(maxWidth: .infinity, alignment: .leading).background(
                 RoundedRectangle(cornerRadius: 8, style: .continuous).fill(
                     isProminent ? tint.opacity(0.10) : Color(uiColor: .secondarySystemGroupedBackground))
@@ -585,6 +607,7 @@ private struct MineAboutSection: View {
 private struct MineAboutSectionContent: View {
     @Environment(\.openURL) private var openURL
     @Environment(\.appThemeTintColor) private var appTintColor
+    @Environment(\.appThemeSoftBadgeTextColor) private var softBadgeTextColor
     @ObservedObject var updateStore: AppUpdateStore
     private static let projectURL = URL(string: "https://github.com/Rone89/cilicili")!
     var body: some View {
@@ -624,13 +647,13 @@ private struct MineAboutSectionContent: View {
                     Spacer(minLength: 8)
                     Text(versionText).foregroundStyle(.secondary).monospacedDigit()
                     HStack(spacing: 4) {
-                        Circle().fill(appTintColor).frame(width: 6, height: 6)
+                        Circle().fill(softBadgeTextColor).frame(width: 6, height: 6)
                         Text("v\(update.version)").font(.caption.weight(.semibold)).monospacedDigit()
                     }
-                    .foregroundStyle(appTintColor)
+                    .foregroundStyle(softBadgeTextColor)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 3)
-                    .background(appTintColor.opacity(0.14), in: Capsule())
+                    .background(appTintColor.opacity(0.12), in: Capsule())
                 }
             }
             .buttonStyle(.plain)

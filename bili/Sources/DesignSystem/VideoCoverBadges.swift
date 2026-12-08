@@ -154,18 +154,18 @@ struct VideoCoverDurationBadge: View {
     }
     var body: some View {
         if showsVideoCoverDurationBadges {
-            let base = Text(duration).monospacedDigit().lineLimit(1).truncationMode(.tail).minimumScaleFactor(0.86)
+            let base = Text(duration).monospacedDigit().lineLimit(1).truncationMode(.tail)
                 .allowsTightening(true)
             switch style {
             case .capsule:
-                base.font(.system(size: 11, weight: .semibold)).videoCoverBadgeForeground(opacity: 0).padding(
+                base.font(.caption2.weight(.semibold)).videoCoverBadgeForeground(opacity: 0).padding(
                     .horizontal, 6
                 ).padding(.vertical, 4).videoCoverBadgeBackground(style: .clear, in: Capsule()).fixedSize(
                     horizontal: true, vertical: false
                 ).frame(maxWidth: maxWidth, alignment: .trailing).clipped().accessibilityLabel("视频时长 \(duration)")
             case .lightweight:
-                base.font(.caption2.weight(.semibold)).foregroundStyle(Color.white.opacity(0.94)).shadow(
-                    color: .black.opacity(0.45), radius: 2, x: 0, y: 1
+                base.font(.caption2.weight(.semibold)).foregroundStyle(Color.white).shadow(
+                    color: .black.opacity(0.50), radius: 2, x: 0, y: 1
                 ).fixedSize(horizontal: true, vertical: false).frame(maxWidth: maxWidth, alignment: .trailing).clipped()
                     .accessibilityLabel("视频时长 \(duration)")
             }
@@ -187,7 +187,7 @@ struct VideoCoverPlayBadge: View {
 }
 
 struct VideoCoverBottomScrim: View {
-    var opacity: Double = 0.42
+    var opacity: Double = 0.58
     var heightFraction: CGFloat = 0.40
     var body: some View {
         let fadeStart = max(0, 1.0 - min(max(Double(heightFraction), 0.12), 0.9))
@@ -258,7 +258,7 @@ struct VideoCoverMetaOverlay: View {
     var body: some View {
         if showsViewCount || showsDuration || playBadge != nil {
             ZStack(alignment: .bottom) {
-                VideoCoverBottomScrim(opacity: showsViewCount ? 0.60 : 0.42)
+                VideoCoverBottomScrim(opacity: showsViewCount ? 0.64 : 0.58)
                 if let playBadge {
                     playBadge.padding(horizontalPadding).frame(
                         maxWidth: .infinity, maxHeight: .infinity, alignment: showsViewCount ? .center : .bottomLeading)
@@ -268,9 +268,9 @@ struct VideoCoverMetaOverlay: View {
                         if showsViewCount {
                             HStack(spacing: 3) {
                                 Image(systemName: "play.rectangle")
-                                Text(viewText).minimumScaleFactor(0.75)
+                                Text(viewText)
                             }.font(.caption2.monospacedDigit().weight(.medium)).foregroundStyle(.white).shadow(
-                                color: .black.opacity(0.45), radius: 2, y: 1
+                                color: .black.opacity(0.50), radius: 2, y: 1
                             ).lineLimit(1).accessibilityElement(children: .ignore).accessibilityLabel("播放量 \(viewText)")
                         }
                         if showsDuration {

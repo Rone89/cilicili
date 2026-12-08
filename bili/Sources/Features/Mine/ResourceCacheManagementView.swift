@@ -12,6 +12,8 @@ struct ResourceCacheManagementView: View {
         .defaultLimitMegabytes
     @State private var summary: ResourceCacheSummary?
     @State private var isWorking = false
+    @State private var isConfirmingClearAll = false
+    @State private var clearResultMessage: String?
     var body: some View {
         let isDev = mode == .developer
         List {
@@ -82,11 +84,30 @@ struct ResourceCacheManagementView: View {
                     clearButton("清理弹幕缓存") { await ResourceCacheCenter.clearDanmakuSegments() }
                 }
                 Button(role: .destructive) {
-                    performClear { await ResourceCacheCenter.clearAll() }
+                    isConfirmingClearAll = true
                 } label: {
                     MineSettingsLabel(isDev ? "清理全部资源缓存" : "清理全部缓存")
                 }
+                if let clearResultMessage {
+                    Label(clearResultMessage, systemImage: "checkmark.circle.fill").font(.caption).foregroundStyle(
+                        .secondary)
+                }
             }
+        }.confirmationDialog(
+            isDev ? "清理全部资源缓存？" : "清理全部本地缓存？", isPresented: $isConfirmingClearAll, titleVisibility: .visible
+        ) {
+            Button(isDev ? "清理全部资源缓存" : "清理全部缓存", role: .destructive) {
+                let beforeBytes = summary?.managedBytes ?? 0
+                performClear(completionMessage: { afterBytes in
+                    let freed = max(beforeBytes - afterBytes, 0)
+                    return freed > 0 ? "已清理缓存，释放 \(ResourceCacheByteFormatter.bytes(freed))" : "已清理全部缓存"
+                }) { await ResourceCacheCenter.clearAll() }
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text(
+                summary.map { "当前已统计缓存约 \(ResourceCacheByteFormatter.bytes($0.managedBytes))，清理后下次浏览将重新加载资源。" }
+                    ?? "清理后下次浏览将重新加载封面与缓存资源。")
         }.tint(libraryStore.appTintColor).listStyle(.insetGrouped).nativeTopScrollEdgeEffect()
             .hiddenInlineNavigationTitle().disabled(isWorking).task { await reload() }.refreshable { await reload() }
             .onChange(of: isCacheLimitEnabled) { _, _ in scheduleCacheLimitApply() }.onChange(of: cacheLimitMegabytes) {
@@ -119,11 +140,14 @@ struct ResourceCacheManagementView: View {
             ? "上限 \(ResourceCacheByteFormatter.megabytes(ResourceCacheLimitSettings.clampedMegabytes(cacheLimitMegabytes)))"
             : "未启用自动上限"
     }
-    private func performClear(_ operation: @escaping () async -> Void) {
+    private func performClear(
+        completionMessage: ((Int) -> String)? = nil, _ operation: @escaping () async -> Void
+    ) {
         Task {
             isWorking = true
             await operation()
             await reload()
+            if let completionMessage { clearResultMessage = completionMessage(summary?.managedBytes ?? 0) }
             isWorking = false
         }
     }

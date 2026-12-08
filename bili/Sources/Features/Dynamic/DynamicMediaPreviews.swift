@@ -194,7 +194,7 @@ struct DynamicArchivePreview: View {
             YouTubeStyleVideoFeedCardView(
                 display: display, showsMetadataSummary: false, showsPlayBadge: true, fixedCoverAspectRatio: 16 / 9,
                 usesHomeTypography: true, titleLineLimit: 2
-            ).accessibilityElement(children: .combine).accessibilityLabel("瑙嗛 \(video.title)")
+            ).accessibilityElement(children: .combine).accessibilityLabel("视频 \(video.title)")
         case .compact:
             HStack(spacing: 10) {
                 FixedAspectPreview(aspectRatio: 16 / 9) {
@@ -368,6 +368,7 @@ struct DynamicLiveRouteLink<Label: View>: View {
 struct DynamicLivePreview: View {
     enum Style { case large, compact }
     @Environment(\.appThemeTintColor) private var appTintColor
+    @Environment(\.appThemeTintFillColor) private var appTintFillColor
     let live: DynamicLive
     var style: Style = .large
     var body: some View {
@@ -394,7 +395,7 @@ struct DynamicLivePreview: View {
                 }.padding(8).background(Color(.secondarySystemGroupedBackground)).clipShape(
                     RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
-        }.accessibilityElement(children: .combine).accessibilityLabel("鐩存挱 \(live.displayTitle)")
+        }.accessibilityElement(children: .combine).accessibilityLabel("直播 \(live.displayTitle)")
     }
     private var cover: some View {
         let sourceURLString = live.normalizedCoverURL
@@ -410,8 +411,10 @@ struct DynamicLivePreview: View {
                 } phasePlaceholder: { phase, _ in
                     BiliMediaPlaceholder(style: .video, phase: phase, iconSize: 17)
                 }.frame(maxWidth: .infinity, maxHeight: .infinity).clipped()
-                Text(live.statusText).font(.caption2.weight(.bold)).foregroundStyle(.primary).padding(.horizontal, 6)
-                    .padding(.vertical, 3).videoCoverBadgeBackground(style: .regular, in: Capsule()).padding(8)
+                Text(live.statusText).font(.caption2.weight(.bold)).foregroundStyle(.white).padding(.horizontal, 7)
+                    .padding(.vertical, 3).background(
+                        live.statusText.contains("直播") ? appTintFillColor : Color.black.opacity(0.68), in: Capsule()
+                    ).padding(8)
             }
         }.background(BiliMediaPlaceholder(style: .video, iconSize: 17)).videoCoverSurface(
             cornerRadius: 12, shadowLevel: .regular)

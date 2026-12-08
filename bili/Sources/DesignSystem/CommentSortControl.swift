@@ -94,12 +94,14 @@ private struct NavigationToolbarSearch: ViewModifier {
                 HStack(spacing: 8) {
                     inputField
                     if isEditing {
-                        Button("取消") {
+                        Button {
                             isFocused = false
                             UIApplication.shared.sendAction(
                                 #selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
                             text = ""
                             isEditing = false
+                        } label: {
+                            Text("取消").padding(.horizontal, 6).frame(minHeight: 44).contentShape(Rectangle())
                         }.buttonStyle(.plain).foregroundStyle(.primary).fixedSize().accessibilityIdentifier(
                             "navigation.search.cancel")
                     }
@@ -132,7 +134,8 @@ private struct NavigationToolbarSearch: ViewModifier {
                 Button {
                     text = ""
                 } label: {
-                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary).frame(width: 36, height: 36)
+                        .contentShape(Rectangle())
                 }.buttonStyle(.plain).accessibilityLabel("清除搜索文字").accessibilityIdentifier("navigation.search.clear")
             }
         }.font(.body).padding(.horizontal, 12).frame(maxWidth: .infinity, minHeight: 44).biliRegularGlassEffect(

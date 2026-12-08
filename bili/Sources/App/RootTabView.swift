@@ -135,6 +135,9 @@ struct RootTabView: View {
         ).environment(\.openPgcSeasonRouteAction, openPgcSeasonRoute).environment(
             \.openVideoOwnerRouteAction, openVideoOwnerRoute
         ).environment(\.openAppURLAction, openAppURL).environment(\.appThemeTintColor, rootSettings.appTintColor)
+            .environment(\.appThemeTintFillColor, rootSettings.appTintFillColor).environment(
+                \.appThemeSoftBadgeTextColor, rootSettings.appSoftBadgeTextColor
+            )
             .environment(\.commentBodyCollapseLineLimit, rootSettings.commentBodyCollapseLineLimit).environment(
                 \.commentInlineReplyExpandThreshold, rootSettings.commentInlineReplyExpandThreshold
             ).environment(\.videoDetailActionButtonStyle, rootSettings.videoDetailActionButtonStyle).environment(

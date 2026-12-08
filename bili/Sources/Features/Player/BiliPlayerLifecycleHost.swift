@@ -247,6 +247,7 @@ struct PlayerSurfaceSnapshot: Equatable {
     func scheduleAutoHide(showsPlaybackControls: Bool, isLayoutTransitioning: Bool) {
         guard showsPlaybackControls, isVisible, !isLayoutTransitioning, !isAutoHideSuspended else { return }
         cancelAutoHide()
+        if UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning { return }
         #if DEBUG
             let arguments = ProcessInfo.processInfo.arguments
             if (arguments.contains("--ui-test-video-detail-network")
@@ -256,7 +257,9 @@ struct PlayerSurfaceSnapshot: Equatable {
         #endif
         autoHideTask = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 3_000_000_000)
-            guard let self, !Task.isCancelled, !self.isAutoHideSuspended else { return }
+            guard let self, !Task.isCancelled, !self.isAutoHideSuspended,
+                !UIAccessibility.isVoiceOverRunning, !UIAccessibility.isSwitchControlRunning
+            else { return }
             self.autoHideTask = nil
             self.hide(animated: true)
         }

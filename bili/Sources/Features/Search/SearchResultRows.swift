@@ -80,6 +80,7 @@ struct SearchVideoResultSkeletonRow: View {
 
 struct SearchResultRouteRow: View {
     @Environment(\.openPgcSeasonRouteAction) private var openPgcSeasonRoute
+    @Environment(\.appThemeTintFillColor) private var appTintFillColor
     let result: SearchResultItem
     var body: some View {
         switch result {
@@ -129,7 +130,7 @@ struct SearchResultRouteRow: View {
                 }.frame(width: 148, height: 92).clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 Text(room.liveStatus == 1 ? "直播中" : "未开播").font(.caption2.weight(.semibold)).foregroundStyle(.white)
                     .padding(.horizontal, 6).padding(.vertical, 2).background(
-                        (room.liveStatus == 1 ? Color.pink : Color.black.opacity(0.65)), in: Capsule()
+                        (room.liveStatus == 1 ? appTintFillColor : Color.black.opacity(0.68)), in: Capsule()
                     ).padding(6)
             }.frame(width: 148, height: 92)
             VStack(alignment: .leading, spacing: 6) {
@@ -141,8 +142,10 @@ struct SearchResultRouteRow: View {
                 }.font(.caption).foregroundStyle(.secondary)
                 HStack(spacing: 8) {
                     if let cateName = room.cateName, !cateName.isEmpty { Text(cateName).lineLimit(1) }
-                    if let online = room.online, online > 0 { Label("\(online)", systemImage: "eye") }
-                }.font(.caption2).foregroundStyle(.tertiary)
+                    if let online = room.online, online > 0 {
+                        Label("\(online)", systemImage: "eye").accessibilityLabel("\(online) 人在线")
+                    }
+                }.font(.caption2).foregroundStyle(.secondary)
             }.frame(maxWidth: .infinity, alignment: .leading)
         }.padding(.vertical, 4).accessibilityElement(children: .combine).accessibilityIdentifier(
             "search.live.row.\(room.roomID)")
@@ -173,13 +176,14 @@ struct SearchArticleResultRow: View {
                     SearchMetadataLabel(text: BiliFormatters.compactCount(article.view), systemImage: "eye")
                     SearchMetadataLabel(text: BiliFormatters.compactCount(article.reply), systemImage: "bubble.left")
                     SearchMetadataLabel(text: BiliFormatters.compactCount(article.like), systemImage: "hand.thumbsup")
-                }.appTypography(.tertiaryMetadata, fallback: .caption2).foregroundStyle(.tertiary)
+                }.appTypography(.tertiaryMetadata, fallback: .caption2).foregroundStyle(.secondary)
             }.frame(maxWidth: .infinity, minHeight: 78, alignment: .topLeading)
-        }.contentShape(Rectangle())
+        }.contentShape(Rectangle()).accessibilityElement(children: .combine)
     }
 }
 
 struct SearchMediaResultRow: View {
+    @Environment(\.appThemeSoftBadgeTextColor) private var softBadgeTextColor
     let media: SearchMediaItem
     let kind: String
     var body: some View {
@@ -192,7 +196,7 @@ struct SearchMediaResultRow: View {
                     .foregroundStyle(.primary).lineLimit(2)
                 HStack(spacing: 8) {
                     SearchSoftPill(media.typeName ?? kind)
-                    if let rating = media.rating, !rating.isEmpty { SearchSoftPill("\(rating)分", tint: .pink) }
+                    if let rating = media.rating, !rating.isEmpty { SearchSoftPill("\(rating)分", tint: softBadgeTextColor) }
                     if let indexShow = media.indexShow, !indexShow.isEmpty { Text(indexShow) }
                 }.appTypography(.metadata, fallback: .caption).foregroundStyle(.secondary).lineLimit(1)
                 if let stylesText = media.stylesText, !stylesText.isEmpty {
@@ -204,11 +208,12 @@ struct SearchMediaResultRow: View {
                         .foregroundStyle(.secondary).lineLimit(2)
                 }
             }.frame(maxWidth: .infinity, minHeight: 102, alignment: .topLeading)
-        }.contentShape(Rectangle())
+        }.contentShape(Rectangle()).accessibilityElement(children: .combine)
     }
 }
 
 struct SearchUserResultRow: View {
+    @Environment(\.appThemeTintColor) private var appTintColor
     let user: SearchUserItem
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
@@ -223,7 +228,7 @@ struct SearchUserResultRow: View {
                     if user.isFollowing == true {
                         Label("已关注", systemImage: "checkmark.circle.fill").appTypography(
                             .badge, fallback: .caption2.weight(.semibold)
-                        ).foregroundStyle(.pink)
+                        ).foregroundStyle(appTintColor)
                     }
                 }
                 Group {
@@ -239,8 +244,8 @@ struct SearchUserResultRow: View {
                     SearchMetadataLabel(text: BiliFormatters.compactCount(user.fans), systemImage: "person.2")
                     SearchMetadataLabel(
                         text: BiliFormatters.compactCount(user.videos), systemImage: "play.square.stack")
-                }.appTypography(.tertiaryMetadata, fallback: .caption2).foregroundStyle(.tertiary)
+                }.appTypography(.tertiaryMetadata, fallback: .caption2).foregroundStyle(.secondary)
             }.frame(maxWidth: .infinity, minHeight: 58, alignment: .topLeading)
-        }.foregroundStyle(.primary).contentShape(Rectangle())
+        }.foregroundStyle(.primary).contentShape(Rectangle()).accessibilityElement(children: .combine)
     }
 }

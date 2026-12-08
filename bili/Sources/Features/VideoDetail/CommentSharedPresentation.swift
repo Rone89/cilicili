@@ -1061,7 +1061,7 @@ struct CommentInlineActionLabel: View {
     let title, systemImage: String
     var body: some View {
         Label(title, systemImage: systemImage).font(.footnote.weight(.medium)).labelStyle(.titleAndIcon).lineLimit(1)
-            .minimumScaleFactor(0.82).frame(minHeight: 22, alignment: .leading)
+            .minimumScaleFactor(0.86).frame(minHeight: 36, alignment: .leading).contentShape(Rectangle())
     }
 }
 
@@ -1372,18 +1372,20 @@ struct CommentThreadedNodeRow<RowContent: View>: View {
                     if isCollapsed {
                         Label("展开 \(max(node.collapsedChildCount, 1)) 条回复", systemImage: "chevron.right").font(
                             .caption.weight(.medium)
-                        ).foregroundStyle(.primary).padding(.horizontal, 9).padding(.vertical, 4).frame(minHeight: 24)
-                            .background(Color(uiColor: .secondarySystemFill), in: Capsule())
+                        ).foregroundStyle(.primary).padding(.horizontal, 10).padding(.vertical, 6).frame(minHeight: 34)
+                            .background(Color(uiColor: .secondarySystemFill), in: Capsule()).contentShape(Capsule())
                     } else {
                         Label("收起", systemImage: "chevron.up").font(.caption2.weight(.medium)).foregroundStyle(
-                            CommentPalette.secondaryMeta)
+                            CommentPalette.secondaryMeta
+                        ).padding(.vertical, 8).padding(.trailing, 6).frame(minHeight: 34).contentShape(Rectangle())
                     }
                 }.buttonStyle(.plain)
             }
             if node.depth > 0, let onFocusParent {
                 Button(action: onFocusParent) {
-                    Label("父评论", systemImage: "arrow.turn.left.up").font(.caption2).foregroundStyle(
-                        CommentPalette.tertiaryMeta)
+                    Label("父评论", systemImage: "arrow.turn.left.up").font(.caption2.weight(.medium)).foregroundStyle(
+                        CommentPalette.secondaryMeta
+                    ).padding(.vertical, 8).padding(.horizontal, 4).frame(minHeight: 34).contentShape(Rectangle())
                 }.buttonStyle(.plain)
             }
         }
@@ -1508,7 +1510,7 @@ struct CommentRichMetadataView: View {
             Button {
                 openAppURL?(url)
             } label: {
-                content
+                content.padding(.vertical, 6).frame(minHeight: 34, alignment: .leading).contentShape(Rectangle())
             }.buttonStyle(.plain).dynamicCommentHitArea(.control)
         } else {
             content
@@ -1546,7 +1548,7 @@ struct CommentRichMetadataView: View {
             Button {
                 openAppURL?(url)
             } label: {
-                chip
+                chip.padding(.vertical, 5).frame(minHeight: 32).contentShape(Rectangle())
             }.buttonStyle(.plain).dynamicCommentHitArea(.control)
         } else {
             chip
@@ -1613,7 +1615,8 @@ struct CommentTranslatableBodyView: View {
                     Image(systemName: "translate").font(.caption2.weight(.semibold))
                 }
                 Text(isTranslated ? "查看原文" : "翻译").font(.caption.weight(.medium))
-            }.foregroundStyle(isTranslated ? appTintColor : CommentPalette.secondaryMeta).padding(.vertical, 2)
+            }.foregroundStyle(isTranslated ? appTintColor : CommentPalette.secondaryMeta).padding(.vertical, 8)
+                .padding(.trailing, 8).frame(minHeight: 34, alignment: .leading).contentShape(Rectangle())
         }.buttonStyle(.plain).disabled(isLoading).dynamicCommentHitArea(.control)
     }
 }

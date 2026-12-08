@@ -132,6 +132,7 @@ private struct ArticleDetailView: View {
                 }
                 VStack(alignment: .leading, spacing: 10) {
                     Text(detail.title).font(.title2.weight(.bold)).foregroundStyle(.primary).textSelection(.enabled)
+                        .accessibilityAddTraits(.isHeader)
                     if detail.categoryName != nil || detail.publishTime != nil || detail.wordCount != nil {
                         metadataRow
                     }
@@ -311,18 +312,19 @@ private struct ArticleDetailView: View {
         }
     }
     private func statsBar(_ stats: ArticleStats) -> some View {
-        let items: [(String, Int?)] = [
-            ("eye", stats.viewCount), ("hand.thumbsup", currentLikeCount ?? stats.likeCount),
-            ("bitcoinsign.circle", stats.coinCount), ("star", stats.favoriteCount), ("bubble.right", stats.replyCount),
+        let items: [(icon: String, label: String, value: Int?)] = [
+            ("eye", "阅读", stats.viewCount), ("hand.thumbsup", "点赞", currentLikeCount ?? stats.likeCount),
+            ("bitcoinsign.circle", "投币", stats.coinCount), ("star", "收藏", stats.favoriteCount),
+            ("bubble.right", "评论", stats.replyCount),
         ]
         return HStack(spacing: 16) {
-            ForEach(Array(items.enumerated()), id: \.offset) { _, pair in
-                if let value = pair.1 {
+            ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+                if let value = item.value {
+                    let countText = value >= 10_000 ? String(format: "%.1f万", Double(value) / 10_000.0) : "\(value)"
                     HStack(spacing: 4) {
-                        Image(systemName: pair.0)
-                        Text(value >= 10_000 ? String(format: "%.1f万", Double(value) / 10_000.0) : "\(value)")
-                            .monospacedDigit()
-                    }
+                        Image(systemName: item.icon).accessibilityHidden(true)
+                        Text(countText).monospacedDigit()
+                    }.accessibilityElement(children: .combine).accessibilityLabel("\(item.label) \(countText)")
                 }
             }
         }.font(.caption).foregroundStyle(.secondary)
@@ -344,6 +346,7 @@ private struct ArticleBlockView: View {
                 default: .subheadline.weight(.semibold)
                 }
             Text(text).font(font).foregroundStyle(.primary).textSelection(.enabled).padding(.top, level <= 2 ? 6 : 2)
+                .accessibilityAddTraits(.isHeader)
         case .paragraph(_, let runs, let alignment):
             let textAlign: TextAlignment =
                 switch alignment {

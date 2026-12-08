@@ -357,9 +357,9 @@ struct DynamicImageGridTile: View {
             if item.index == 8, imagesCount > 9 {
                 ZStack {
                     Color.clear
-                    Text("+\(imagesCount - 9)").font(.title3.weight(.bold)).foregroundStyle(.primary).padding(
+                    Text("+\(imagesCount - 9)").font(.title3.weight(.bold)).foregroundStyle(.white).padding(
                         .horizontal, 14
-                    ).padding(.vertical, 7).videoCoverBadgeBackground(style: .regular, in: Capsule())
+                    ).padding(.vertical, 7).background(Color.black.opacity(0.68), in: Capsule())
                 }
             }
         }.accessibilityLabel(imagesCount > 1 ? "查看第 \(item.index + 1) 张图片，共 \(imagesCount) 张" : "查看图片")

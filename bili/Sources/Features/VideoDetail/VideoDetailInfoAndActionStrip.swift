@@ -524,7 +524,7 @@ struct VideoDetailActionStrip: View, Equatable {
                             .font(.system(size: Metrics.capsuleCountFontSize, weight: .semibold))
                             .monospacedDigit()
                             .lineLimit(1)
-                            .minimumScaleFactor(0.80)
+                            .minimumScaleFactor(0.86)
                             .allowsTightening(true)
                             .contentTransition(.numericText())
                     }
@@ -779,18 +779,19 @@ struct VideoDetailResolvedInfoContent: View {
     }
     @ViewBuilder private func titleRow(presentation: VideoDetailInfoPresentation) -> some View {
         if Self.canToggleExpansion(allowsCollapse: allowsCollapse, presentation: presentation) {
-            HStack(alignment: .top, spacing: 6) {
-                VideoDetailInfoTitleText(text: presentation.titleText, isExpanded: effectiveIsExpanded)
-                Button {
-                    withAnimation(.snappy(duration: 0.22)) { isExpanded.toggle() }
-                } label: {
-                    Image(systemName: "chevron.down").font(.system(size: 12, weight: .semibold)).rotationEffect(
+            Button {
+                withAnimation(.snappy(duration: 0.22)) { isExpanded.toggle() }
+            } label: {
+                HStack(alignment: .top, spacing: 6) {
+                    VideoDetailInfoTitleText(text: presentation.titleText, isExpanded: effectiveIsExpanded)
+                    Image(systemName: "chevron.down").font(.caption.weight(.semibold)).rotationEffect(
                         .degrees(effectiveIsExpanded ? 180 : 0)
-                    ).frame(width: 28, height: 24).contentShape(Rectangle())
-                }.buttonStyle(.plain).foregroundStyle(CommentPalette.tertiaryMeta).accessibilityLabel(
-                    effectiveIsExpanded ? "收起视频详情" : "展开视频详情"
-                ).accessibilityIdentifier("ui.videoDetail.info.expandToggle")
-            }
+                    ).foregroundStyle(CommentPalette.secondaryMeta).frame(width: 28, height: 24)
+                        .accessibilityHidden(true)
+                }.frame(maxWidth: .infinity, minHeight: 36, alignment: .topLeading).contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityLabel(
+                "\(presentation.titleText)，\(effectiveIsExpanded ? "收起视频详情" : "展开视频详情")"
+            ).accessibilityIdentifier("ui.videoDetail.info.expandToggle")
         } else {
             VideoDetailInfoTitleText(text: presentation.titleText, isExpanded: effectiveIsExpanded)
         }
@@ -909,7 +910,7 @@ struct VideoDetailPinnedStaticProgressTrack: View {
 }
 
 struct VideoDetailPinnedProgressBar: View {
-    static let height: CGFloat = 18
+    static let height: CGFloat = 28
     static let visibleHeight: CGFloat = 3
     @ObservedObject var playerViewModel: PlayerStateViewModel
     @ObservedObject var playbackClock: PlayerPlaybackClock

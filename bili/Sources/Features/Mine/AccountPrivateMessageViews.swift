@@ -1106,7 +1106,6 @@ private struct AccountPrivateMessageEmotePicker: View {
                                             Image(systemName: "face.smiling").foregroundStyle(.secondary)
                                         }.frame(width: 38, height: 38)
                                         Text(emote.token).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
-                                            .minimumScaleFactor(0.75)
                                     }.frame(maxWidth: .infinity, minHeight: 62)
                                 }.buttonStyle(.plain).accessibilityLabel(emote.token)
                             }
@@ -1126,6 +1125,7 @@ private struct AccountPrivateMessageBubble: View {
     let isMutating: Bool
     var availableWidth: CGFloat? = nil
     @Environment(\.appThemeTintColor) private var appTintColor
+    @Environment(\.appThemeTintFillColor) private var appTintFillColor
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     var body: some View {
@@ -1174,7 +1174,7 @@ private struct AccountPrivateMessageBubble: View {
         }.padding(.horizontal, 12).padding(.vertical, 8).background(
             message.isWithdrawn
                 ? Color(uiColor: .tertiarySystemFill)
-                : (message.isOutgoing ? appTintColor : Color(uiColor: .secondarySystemFill)),
+                : (message.isOutgoing ? appTintFillColor : Color(uiColor: .secondarySystemFill)),
             in: UnevenRoundedRectangle(
                 topLeadingRadius: 18, bottomLeadingRadius: message.isOutgoing ? 18 : 6,
                 bottomTrailingRadius: message.isOutgoing ? 6 : 18, topTrailingRadius: 18, style: .continuous)

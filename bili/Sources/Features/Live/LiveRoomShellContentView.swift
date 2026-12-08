@@ -268,7 +268,9 @@ private struct LiveRoomPlainDanmakuRow: View {
     }
     @ViewBuilder private var messageContent: some View {
         let senderColor =
-            sender.usesFallback ? (usesDarkForeground ? Color.white.opacity(0.62) : Color.secondary) : Color.teal
+            sender.usesFallback
+            ? (usesDarkForeground ? Color.white.opacity(0.72) : Color.secondary)
+            : (usesDarkForeground ? Color(uiColor: AppThemeTintColor.staticUIColor(hex: "#40C8E0")) : AppThemeTintColor.liveSenderTeal)
         let messageColor: Color = usesDarkForeground ? .white : .primary
         let category = dynamicTypeSize.uiContentSizeCategory
         if item.inlineEmotes.isEmpty {
@@ -318,6 +320,7 @@ private struct LiveRoomPortraitLayoutView: View {
 
 private struct LiveRoomBelowPlayerAnchorStrip: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.appThemeTintFillColor) private var appTintFillColor
     @ObservedObject var viewModel: LiveRoomViewModel
     let onOpenAnchorProfile: (VideoOwner) -> Void
     let onOpenRoomInfo: () -> Void
@@ -356,8 +359,9 @@ private struct LiveRoomBelowPlayerAnchorStrip: View {
                 } label: {
                     Text(viewModel.isFollowingAnchor ? "已关注" : "+ 关注").font(.caption.weight(.semibold))
                         .foregroundStyle(viewModel.isFollowingAnchor ? Color.secondary : Color.white)
-                        .padding(.horizontal, 12).frame(minHeight: 30).background(
-                            viewModel.isFollowingAnchor ? Color(.tertiarySystemFill) : Color.accentColor, in: Capsule())
+                        .padding(.horizontal, 12).frame(minHeight: 34).background(
+                            viewModel.isFollowingAnchor ? Color(.tertiarySystemFill) : appTintFillColor, in: Capsule())
+                        .contentShape(Capsule())
                 }.buttonStyle(.plain).disabled(viewModel.isMutatingAnchorFollow)
                     .opacity(viewModel.isMutatingAnchorFollow ? 0.65 : 1)
                     .sensoryFeedback(.selection, trigger: viewModel.isFollowingAnchor)
@@ -366,7 +370,8 @@ private struct LiveRoomBelowPlayerAnchorStrip: View {
             }
             Button(action: onOpenRoomInfo) {
                 Label("简介", systemImage: "info.circle").font(.caption.weight(.medium)).foregroundStyle(.secondary)
-                    .padding(.horizontal, 10).frame(minHeight: 30).background(Color(.tertiarySystemFill), in: Capsule())
+                    .padding(.horizontal, 10).frame(minHeight: 34).background(Color(.tertiarySystemFill), in: Capsule())
+                    .contentShape(Capsule())
             }.buttonStyle(.plain).accessibilityIdentifier("ui.live.roomInfo")
         }.padding(.horizontal, 16).padding(.vertical, 8).background(Color(.secondarySystemGroupedBackground))
             .overlay(alignment: .bottom) { Divider() }
@@ -593,12 +598,16 @@ private struct LiveRoomInlineSelectorsCard: View {
     }
     private func selectorChip(title: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Text(title).font(.caption.weight(isSelected ? .semibold : .regular))
-                .foregroundStyle(isSelected ? Color.accentColor : Color.primary).padding(.horizontal, 12)
-                .frame(height: 30).background(isSelected ? style.activePillBackground : style.pillBackground,
-                    in: Capsule())
-                .contentShape(Capsule())
-        }.buttonStyle(.plain)
+            HStack(spacing: 4) {
+                if isSelected {
+                    Image(systemName: "checkmark").font(.caption2.weight(.bold)).accessibilityHidden(true)
+                }
+                Text(title).font(.caption.weight(isSelected ? .semibold : .regular))
+            }.foregroundStyle(isSelected ? Color.accentColor : Color.primary).padding(.horizontal, 12)
+                .frame(minHeight: 34).background(
+                    isSelected ? style.activePillBackground : style.pillBackground, in: Capsule()
+                ).contentShape(Capsule())
+        }.buttonStyle(.plain).accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 
@@ -618,10 +627,11 @@ struct LiveRoomLandscapeSettingsDrawerOverlay: View {
                     Text("直播设置").font(.headline).foregroundStyle(.white)
                     Spacer()
                     Button(action: close) {
-                        Image(systemName: "xmark").font(.system(size: 13, weight: .bold))
-                            .foregroundStyle(.white.opacity(0.9)).frame(width: 28, height: 28)
-                            .background(Color.white.opacity(0.14), in: Circle())
-                    }.buttonStyle(.plain)
+                        Image(systemName: "xmark").font(.footnote.weight(.bold))
+                            .foregroundStyle(.white.opacity(0.92)).frame(width: 30, height: 30)
+                            .background(Color.white.opacity(0.16), in: Circle())
+                            .frame(width: 44, height: 44).contentShape(Rectangle())
+                    }.buttonStyle(.plain).accessibilityLabel("关闭")
                 }.padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 8)
                 ScrollView {
                     LiveRoomPlaybackSettingsPanel(style: .landscapeGlass, viewModel: viewModel, onDismiss: close,

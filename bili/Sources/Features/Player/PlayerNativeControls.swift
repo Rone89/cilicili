@@ -551,6 +551,15 @@ struct PlayerNativeProgressSlider: View {
             }.onDisappear { hasDeliveredScrubStart = false }
             .transaction { transaction in if !style.usesEdgeToEdgeBottomAlignment { transaction.animation = nil } }
             .accessibilityLabel("播放进度").accessibilityValue("\(Int((displayProgress * 100).rounded()))%")
+            .accessibilityAdjustableAction { direction in
+                guard effectiveCanSeek, let duration = clock.duration, duration > 0 else { return }
+                let step = min(max(10.0 / duration, 0.02), 0.10)
+                let delta = direction == .increment ? step : -step
+                let target = min(max(displayProgress + delta, 0), 1)
+                onScrubStart(displayProgress)
+                onScrubChanged(target)
+                onScrubEnded(target)
+            }
     }
     @ViewBuilder private func progressTrack(width: CGFloat) -> some View {
         if style == .bottomEdgeHairline {

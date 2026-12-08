@@ -607,14 +607,13 @@ struct DynamicHomeVideoFeedCard: View {
                         DynamicVideoTitleText(video.title, style: .feed, lineLimit: 1)
                     }.padding(.horizontal, horizontalContentInset)
                     if let videoDisplay = display.videoDisplay { DynamicFeedVideoCover(display: videoDisplay) }
-                }.contentShape(Rectangle())
+                }.contentShape(Rectangle()).accessibilityElement(children: .combine).accessibilityLabel(
+                    "视频 \(video.title)")
             }
             DynamicFeedActionBar(
                 display: display, initialIsLiked: initialIsLiked, initialLikeCount: display.initialLikeCount,
                 onShowComments: onShowComments)
-        }.padding(.top, 5).padding(.bottom, 7).frame(maxWidth: .infinity, alignment: .leading).accessibilityElement(
-            children: .combine
-        ).accessibilityLabel("鐟欏棝顣?\(video.title)")
+        }.padding(.top, 5).padding(.bottom, 7).frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

@@ -153,12 +153,13 @@ private struct PlaybackSettingsTileButton: View {
                 } else {
                     Image(systemName: systemImage).font(.system(size: 18, weight: .medium)).frame(height: 18)
                 }
-                Text(title).font(.caption2.weight(.medium)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.82)
+                Text(title).font(.caption2.weight(.medium)).monospacedDigit().lineLimit(1)
             }.foregroundStyle(isActive ? Color.accentColor : Color.primary).frame(maxWidth: .infinity).frame(height: 64)
                 .background(isActive ? style.activeTileBackground : style.tileBackground, in: shape).overlay {
                     shape.strokeBorder(isActive ? style.activeTileBorder : style.cardBorder, lineWidth: 0.7)
                 }.contentShape(shape)
         }.buttonStyle(.borderless).disabled(isDisabled).opacity(isDisabled && dimsWhenDisabled ? 0.45 : 1)
+            .accessibilityAddTraits(isActive ? .isSelected : [])
     }
 }
 

@@ -8351,3 +8351,26 @@
   - 真机 `RCe2027`（`iPhone 18 Pro Max`，UDID `00008160-001C311028434036`，Build `2.0.3 (618)`）：排查并恢复用户钥匙串搜索列表中的 `login.keychain-db`（解决此前残留临时钥匙串导致 `G933USCY46` 中间证书链不可见的问题）后，执行 `DEVICE_UDID=00008160-001C311028434036 make device-install` 完成 `Release` 构建与签名校验（Bundle ID `app.bamboo2779.brussels691`，可执行二进制 SHA-256 `4055d7e15b5b910177d9ce753f8cb09dc2ad9bbc37235c9cdca97550e4ed7ff8`），已原位覆盖安装并成功拉起真机应用。
 - **待真机实测确认**：
   - 可直接在 `RCe2027` 真机复核本轮及上轮全部改动：新配置下「竖屏时隐藏弹幕」默认关闭（如真机此前手动保存过弹幕设置则保留原开关，可在「弹幕设置」中关闭）、视频播放设置弹幕开关即时切换、设置文字前图标为中性灰、以及直播播放页关注按钮准确显示已关注/未关注状态。
+
+
+
+### 本轮更新（2026-12-08：Apple HIG Part 1 视觉对比度底座、无障碍硬伤清零与高危操作安全护栏，Build 621 / 622）
+- **分支与工作区**：独立 worktree `/Users/rayc/Desktop/ccswift/build/worktrees/ui-hig-polish`，分支 `feat/apple-hig-ui-polish`（基于 `main` `53bcae9c` / Build `618`，主仓保持零改动）；按构建号规范先递增至 `621` 完成模拟器单测与 Duo 安装，再递增至 `622` 完成真机 Release 构建与安装（全部 6 处 `CURRENT_PROJECT_VERSION = 622`，`MARKETING_VERSION = 2.0.3`）。
+- **已实现改动（Part 1 三大模块）**：
+  1. **模块 A：自适应高对比色彩底座**（`bili/Assets.xcassets/AccentColor.colorset/Contents.json`、`ThemeAndFormatters.swift`、`SettingsBackupService.swift`、`RootTabView.swift`、`FeedTypography.swift`、`VideoCoverBadges.swift`、`MineSettingsViews.swift`、`AccountPrivateMessageViews.swift`、`LiveRoomShellContentView.swift`、`SearchResultRows.swift`、`SearchListView.swift`、`UploaderView.swift`、`MineAuthAndAccountsView.swift`、`VideoDetailCommentsSectionView.swift`、`MineView.swift`）：
+     - 保留 `#FB7299` 等存档键完全兼容，`AppThemeTintColor` 升级为 8 套浅/深/高对比自适应动态色板（樱花粉浅色 `#C82860` `5.35:1` / 深色 `#FF85A8` `9.17:1` / 白字填充面 `#C82860` `5.35:1`，其余 7 色全部 `≥4.79:1`），并为 `ColorPicker` 自定义颜色增加自动 WCAG 亮度校准；同步配置 `AccentColor.colorset` 与环境键 `appThemeTintFillColor` / `appThemeSoftBadgeTextColor`。
+     - `MineThemeColorControl` 升级为 `4×2` 中文色名网格（每项 `≥48pt` 高、高对比选中勾与 `.isSelected`）；私信发件气泡与关注/登录主按钮统一改用 `appThemeTintFillColor`。
+     - `CommentPalette` 接入系统 `accessibilityContrast == .high` 并提升浅色二级灰对比度至 `≥4.64:1`；直播间竖屏弹幕昵称改用自适应 `liveSenderTeal`（浅色 `#006A78` `5.65:1` / 深色 `#40C8E0` `10.56:1`）；视频封面底部渐变遮罩默认值由 `0.42` 提至 `0.58`（白底 `5.33:1`）；清理搜索/评论区信息文本误用 `.tertiary` 与硬编码 `Color.pink`。
+  2. **模块 B：清零 VO 乱码、吞按钮 Bug、`<11pt` 极小角标与播放器无障碍红线**（`DynamicFeedCard.swift`、`DynamicMediaPreviews.swift`、`DynamicView.swift`、`DynamicImageGrid.swift`、`StateAndSkeletonViews.swift`、`VideoCardView.swift`、`VideoDetailEpisodeAndPageSelection.swift`、`ArticleDetailView.swift`、`VideoDetailDanmakuOverlayAndSettings.swift`、`VideoDetailPlaybackSettingsMenu.swift`、`LiveRoomShellContentView.swift`、`AccountLibraryManagement.swift`、`PlayerNativeControls.swift`、`BiliPlayerLifecycleHost.swift`）：
+     - 修正 3 处 UTF-8 乱码读屏标签（`"鐟欏棝顣?"` / `"瑙嗛"` / `"鐩存挱"`）；修复 4 处 `.accessibilityElement(children: .combine)` 吞掉「重试」、动态操作栏、视频元数据与番剧展开按钮的问题。
+     - 修复 `8pt`「直播中」与 3 处浅色「暗底暗字」角标，改用 `≥11pt` 纯白字高对比实色胶囊（仅开播头像显活环），清零弹幕水印 `10pt` 与 `<11pt` 缩界；补全专栏 5 项统计读屏标签与 `.isHeader`、横屏直播关闭按钮、媒体库刷新/菜单、二维码与弹幕滑块读屏标签。
+     - 播放器主进度条补 `.accessibilityAdjustableAction`（±10s 调节），开启 VoiceOver / Switch Control 时暂停 3 秒自动隐藏控件。
+  3. **模块 C：`<28pt` 高频热区抬升 + 4 处高危操作二次确认**（`HomeView.swift`、`CommentSortControl.swift`、`SearchListView.swift`、`MineView.swift`、`MineAuthAndAccountsView.swift`、`ResourceCacheManagementView.swift`、`MineContentFilterSettingsView.swift`、`DynamicWaterfallFeedView.swift`、`VideoDetailInfoAndActionStrip.swift`、`CommentSharedPresentation.swift`、`UploaderView.swift`、`UploaderSpaceSections.swift`、`AccountLibraryManagement.swift`）：
+     - 抬升首页撤销条（辅助模式免自动消失）、通用/我的/媒体库搜索清除与取消、动态瀑布流底栏（统一 `hand.thumbsup` + 触感反馈）、视频简介标题整行可点展开、吸顶进度条（`18pt → 28pt`）、评论树/翻译/投票与弹幕重置、UP 主空间「查看更多 ›」（同步纠正箭头右置）热区。
+     - 为退出登录/退出所有账号、删除账号、清理全部缓存（附释放空间内联摘要）、清空搜索历史与清空全部关键词（并补原生 `.onDelete`）统一补全 `.confirmationDialog(.destructive + .cancel)`。
+- **已验证结果**（复用主仓共享 `Xcode-27` 缓存）：
+  - `iPhone 18 Pro Max`（iOS `27.0`，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，Build `2.0.3 (621)`，`-parallel-testing-enabled NO`）：新增 `AppleHIGPartOneAccessibilityTests`（**6/6**）、`CommentPhaseThreeEnhancementTests/testUpLikedCardLabelDeduplicationAndCommentPaletteDynamicColors`、`DanmakuSettingsTests`、`LiveRoomPlaybackLifecycleTests`、`SearchViewModelProgressiveLoadingTests`、`VideoDetailInteractionReliabilityTests` 全部通过（共执行 135 项，132 通过；2 项既有未改动模块用例失败：`CommentPhaseThreeEnhancementTests/testCommentReplyPreviewHydrationPolicyAndHydrator` 与 `PlayerFormalPlaybackConfigurationTests/testAudioOnlyPlaybackPublishesNowPlayingWhileActivelyPlaying`，`test-without-building` 独立复测确认与本轮 Part 1 无关）。
+  - `iPhone Duo` 模拟器（iOS `27.1`，UDID `04780036-FD65-4893-BEC1-1401DD821C06`）：已安装并成功拉起 Build `2.0.3 (621)`（`cc.bili`，PID `43849`）。
+  - 真机 `RCe2027`（`iPhone 18 Pro Max`，UDID `00008160-001C311028434036`）：复用主仓共享 `Xcode-27` 缓存构建 `Release` Build `2.0.3 (622)`（`** BUILD SUCCEEDED **`），通过 `Scripts/install_device.sh` 完成深度签名校验（Bundle ID `app.bamboo2779.brussels691`，可执行二进制 SHA-256 `b8f04c1e3278f29479594d2d30f753a525d67e9772a9f67942d9ee7f517759da`）并原位覆盖安装成功；仅因设备当前锁屏导致自动拉起被系统拒绝（`Locked`），解锁后直接点开即可验收。
+- **待验收与后续**：
+  - 待用户在真机 `RCe2027`（Build `622`）与 `iPhone Duo` 模拟器（Build `621`）按 Part 1 验收清单复核浅/深色对比度、8 色选择器、动态/封面角标、高频热区与高危二次确认；验收通过后继续推进 Part 2（首页与设置子页原生标题、内容层去玻璃与 `reduceTransparency` 统一回退）。

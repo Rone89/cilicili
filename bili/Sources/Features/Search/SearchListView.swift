@@ -20,6 +20,7 @@ struct SearchListView: View {
     @State private var isPaginationVisible = false
     @State private var containerSize: CGSize = .zero
     @State private var trailingChromeClearance: CGFloat = 0
+    @State private var isConfirmingClearHistory = false
     @State private var scrollOffsets = ScrollOffsets()
     private final class ScrollOffsets {
         var current: CGFloat = 0
@@ -236,8 +237,17 @@ struct SearchListView: View {
             HStack {
                 Label("搜索历史", systemImage: "clock.arrow.circlepath").font(.headline).labelStyle(.titleAndIcon)
                 Spacer()
-                Button("清空") { viewModel.clearSearchHistory() }.font(.footnote).foregroundStyle(.secondary)
-                    .accessibilityIdentifier("search.history.clear")
+                Button {
+                    isConfirmingClearHistory = true
+                } label: {
+                    Text("清空").font(.footnote.weight(.medium)).foregroundStyle(.secondary).padding(.horizontal, 10)
+                        .frame(minHeight: 44).contentShape(Rectangle())
+                }.buttonStyle(.plain).accessibilityIdentifier("search.history.clear")
+            }.confirmationDialog("清空全部搜索历史？", isPresented: $isConfirmingClearHistory, titleVisibility: .visible) {
+                Button("清空搜索历史", role: .destructive) { viewModel.clearSearchHistory() }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("本地共 \(viewModel.searchHistory.count) 条搜索记录将被移除且无法恢复。")
             }
             PlaybackSettingsWrappingFlowLayout(spacing: 8, rowSpacing: 8) {
                 ForEach(Array(viewModel.searchHistory.enumerated()), id: \.element) { index, keyword in
@@ -312,7 +322,7 @@ private struct SearchSuggestionRow: View {
             }.buttonStyle(SearchSuggestionRowButtonStyle()).accessibilityLabel("搜索建议：\(entry.value)")
                 .accessibilityIdentifier("search.suggestion.item.\(index)")
             Button(action: onFill) {
-                Image(systemName: "arrow.up.left").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary).frame(
+                Image(systemName: "arrow.up.left").font(.footnote.weight(.semibold)).foregroundStyle(.secondary).frame(
                     width: 44, height: 46
                 ).contentShape(Rectangle())
             }.buttonStyle(SearchSuggestionRowButtonStyle()).accessibilityLabel("填入搜索框：\(entry.value)")

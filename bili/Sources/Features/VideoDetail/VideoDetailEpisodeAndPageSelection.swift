@@ -575,13 +575,12 @@ struct VideoDetailPgcSeasonInfoBlock: View {
                     if needsDescriptionExpansion && !defaultExpanded {
                         Button(isDescriptionExpanded ? "收起简介" : "展开简介") {
                             withAnimation(.snappy(duration: 0.22)) { isDescriptionExpanded.toggle() }
-                        }.font(.footnote.weight(.semibold)).foregroundStyle(appTintColor).buttonStyle(.plain)
+                        }.font(.footnote.weight(.semibold)).foregroundStyle(appTintColor).padding(.vertical, 8)
+                            .frame(minHeight: 36).contentShape(Rectangle()).buttonStyle(.plain)
                     }
                 }
             }
-        }.frame(maxWidth: .infinity, alignment: .leading).accessibilityElement(children: .combine).accessibilityLabel(
-            "番剧 \(season.displayTitle)"
-        ).onChange(of: season.seasonID) { oldValue, newValue in
+        }.frame(maxWidth: .infinity, alignment: .leading).onChange(of: season.seasonID) { oldValue, newValue in
             guard oldValue != newValue else { return }
             isDescriptionExpanded = defaultExpanded
         }.onChange(of: defaultExpanded) { _, newValue in isDescriptionExpanded = newValue }

@@ -424,7 +424,8 @@ private struct DynamicWaterfallCard: View {
         ).clipped().background(Color(.tertiarySystemFill).opacity(0.4))
     }
     private var footerRow: some View {
-        HStack(spacing: 6) {
+        let targetHeight = max(DynamicGridCardMetrics.metadataRowHeight(for: dynamicTypeSize), 36)
+        return HStack(spacing: 8) {
             Button {
                 if let owner = display.authorOwner { openVideoOwnerRouteAction?(owner) }
             } label: {
@@ -432,13 +433,13 @@ private struct DynamicWaterfallCard: View {
                     BilibiliUPBadge(size: DynamicGridCardMetrics.authorBadgeSize, color: CommentPalette.secondaryMeta)
                     Text(display.authorName).appTypography(.homeCardAuthor, fallback: .caption.weight(.medium))
                         .foregroundStyle(CommentPalette.authorName).lineLimit(1)
-                }
+                }.frame(minHeight: targetHeight, alignment: .leading).contentShape(Rectangle())
             }.buttonStyle(.plain).disabled(display.authorOwner == nil)
-            Spacer(minLength: 4)
+            Spacer(minLength: 8)
             Button(action: toggleLike) {
-                HStack(spacing: 3) {
-                    Image(systemName: likeState.isLiked ? "heart.fill" : "heart").font(
-                        .system(size: 12, weight: .medium)
+                HStack(spacing: 4) {
+                    Image(systemName: likeState.isLiked ? "hand.thumbsup.fill" : "hand.thumbsup").font(
+                        .caption.weight(.medium)
                     ).foregroundStyle(likeState.isLiked ? appTintColor : CommentPalette.secondaryMeta)
                     if likeState.likeCount > 0 {
                         Text(BiliFormatters.compactCount(likeState.likeCount)).appTypography(
@@ -447,9 +448,12 @@ private struct DynamicWaterfallCard: View {
                             likeState.isLiked ? appTintColor : CommentPalette.secondaryMeta
                         ).lineLimit(1)
                     }
-                }.frame(minHeight: DynamicGridCardMetrics.metadataRowHeight(for: dynamicTypeSize)).contentShape(
-                    Rectangle())
-            }.buttonStyle(.plain).disabled(isMutatingLike).accessibilityLabel(likeState.isLiked ? "取消点赞" : "点赞")
+                }.padding(.horizontal, 4).frame(minWidth: 36, minHeight: targetHeight, alignment: .trailing)
+                    .contentShape(Rectangle())
+            }.buttonStyle(.plain).disabled(isMutatingLike)
+                .accessibilityLabel(likeState.isLiked ? "取消点赞" : "点赞")
+                .accessibilityValue(likeState.likeCount > 0 ? "\(likeState.likeCount) 赞" : "")
+                .accessibilityAddTraits(likeState.isLiked ? .isSelected : [])
         }
     }
     private func openCardDestination() {
@@ -477,14 +481,22 @@ private struct DynamicWaterfallCard: View {
     private func toggleLike() {
         let account = dependencies.sessionStore.credentialSnapshot(
             for: .interaction, multiAccountEnabled: dependencies.libraryStore.multiAccountEnabled)
-        guard account.isLoggedIn, !isMutatingLike else { return }
+        guard account.isLoggedIn else {
+            Haptics.medium()
+            return
+        }
+        guard !isMutatingLike else { return }
         let previous = likeState
         let target = previous.toggled()
         isMutatingLike = true
+        Haptics.light()
         withAnimation(.snappy(duration: 0.2)) { likeState = target }
         Task { @MainActor in
             do { try await dependencies.api.setDynamicLike(dynamicID: display.dynamicID, liked: target.isLiked) } catch
-            { withAnimation(.snappy(duration: 0.2)) { likeState = previous } }
+            {
+                Haptics.medium()
+                withAnimation(.snappy(duration: 0.2)) { likeState = previous }
+            }
             isMutatingLike = false
         }
     }

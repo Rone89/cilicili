@@ -463,9 +463,11 @@ private struct CommentsSectionView: View {
             nearViewportLoadTrigger(Color.clear.frame(height: 1))
         } else if store.hasMoreComments {
             nearViewportLoadTrigger(
-                Text("继续下滑加载更多评论").font(.caption).foregroundStyle(.tertiary).frame(maxWidth: .infinity, minHeight: 44)
-                    .padding(.vertical, 12).contentShape(Rectangle()).onTapGesture(
-                        perform: actions.loadMoreCommentsAction)
+                Button(action: actions.loadMoreCommentsAction) {
+                    Text("继续下滑加载更多评论").font(.caption).foregroundStyle(.secondary).frame(
+                        maxWidth: .infinity, minHeight: 44
+                    ).padding(.vertical, 12).contentShape(Rectangle())
+                }.buttonStyle(.plain)
             ).accessibilityIdentifier("comments.loadMore")
         } else if let foldCard = store.foldCard {
             if store.isLoadingFoldedComments {
@@ -478,7 +480,7 @@ private struct CommentsSectionView: View {
                     .accessibilityIdentifier("comments.expandFolded")
             }
         } else {
-            Text("没有更多评论了").font(.caption).foregroundStyle(.tertiary).frame(maxWidth: .infinity).padding(.vertical, 14)
+            Text("没有更多评论了").font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.vertical, 14)
         }
     }
     private func nearViewportLoadTrigger<V: View>(_ content: V) -> some View {

@@ -673,7 +673,7 @@ private struct DanmakuSettingsSlider: View {
                 Spacer()
                 Text(valueText).font(.caption.monospacedDigit().weight(.semibold)).foregroundStyle(.secondary)
             }
-            Slider(value: $value, in: range, step: step)
+            Slider(value: $value, in: range, step: step).accessibilityLabel(title).accessibilityValue(valueText)
         }.padding(.vertical, 2)
     }
 }
@@ -726,7 +726,7 @@ struct DanmakuSettingsUnifiedContent: View {
                                         ).frame(height: 30).background(
                                             isSelected ? style.activePillBackground : style.pillBackground,
                                             in: Capsule())
-                                }.buttonStyle(.plain)
+                                }.buttonStyle(.plain).accessibilityAddTraits(isSelected ? .isSelected : [])
                             }
                         }
                     }.padding(14)
@@ -740,8 +740,9 @@ struct DanmakuSettingsUnifiedContent: View {
                                 updateKitSettings {
                                     $0.maxVisibleCount = DanmakuKitRenderSettings.defaultMaxVisibleCount
                                 }
-                            }.font(.caption).accessibilityLabel(
-                                "重置同屏弹幕上限为 \(DanmakuKitRenderSettings.defaultMaxVisibleCount) 条")
+                            }.font(.caption.weight(.medium)).padding(.horizontal, 8).padding(.vertical, 8)
+                                .frame(minHeight: 36).contentShape(Rectangle()).buttonStyle(.plain).accessibilityLabel(
+                                    "重置同屏弹幕上限为 \(DanmakuKitRenderSettings.defaultMaxVisibleCount) 条")
                         }
                         Slider(
                             value: Binding(
@@ -779,7 +780,7 @@ struct DanmakuSettingsUnifiedContent: View {
                                         ).frame(height: 30).background(
                                             isSelected ? style.activePillBackground : style.pillBackground,
                                             in: Capsule())
-                                }.buttonStyle(.plain)
+                                }.buttonStyle(.plain).accessibilityAddTraits(isSelected ? .isSelected : [])
                             }
                         }.accessibilityIdentifier("ui.danmakuKit.settings.frameRate")
                     }.padding(14)
@@ -822,7 +823,7 @@ struct DanmakuSettingsUnifiedContent: View {
                                             ).frame(height: 30).background(
                                                 isSelected ? style.activePillBackground : style.pillBackground,
                                                 in: Capsule())
-                                    }.buttonStyle(.plain)
+                                    }.buttonStyle(.plain).accessibilityAddTraits(isSelected ? .isSelected : [])
                                 }
                             }
                         }.accessibilityIdentifier("ui.danmakuKit.settings.fontWeight")
@@ -920,8 +921,8 @@ struct DanmakuSettingsUnifiedContent: View {
                 Text("弹幕已关闭").font(.caption).foregroundStyle(.white.opacity(0.6)).frame(
                     maxWidth: .infinity, maxHeight: .infinity)
             }
-            Text("实时预览 · \(kit.displayArea.title)").font(.system(size: 10, weight: .medium)).foregroundStyle(
-                .white.opacity(0.55)
+            Text("实时预览 · \(kit.displayArea.title)").font(.caption2.weight(.medium)).foregroundStyle(
+                .white.opacity(0.75)
             ).padding(.horizontal, 8).padding(.vertical, 4)
         }.frame(height: 76).clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
@@ -941,7 +942,9 @@ struct DanmakuSettingsUnifiedContent: View {
                 active ? style.activeTileBackground : style.pillBackground, in: shape
             ).overlay { shape.strokeBorder(active ? style.activeTileBorder : .clear, lineWidth: 0.7) }.contentShape(
                 shape)
-        }.buttonStyle(.plain).accessibilityIdentifier(identifier)
+        }.buttonStyle(.plain).accessibilityValue(active ? "已开启" : "已关闭").accessibilityAddTraits(
+            active ? .isSelected : []
+        ).accessibilityIdentifier(identifier)
     }
     private func kitBinding<T>(_ keyPath: WritableKeyPath<DanmakuKitRenderSettings, T>) -> Binding<T> {
         Binding(

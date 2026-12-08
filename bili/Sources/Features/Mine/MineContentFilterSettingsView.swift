@@ -146,6 +146,7 @@ private struct KeywordFilterSettingsView: View {
     let onClear: () -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var draftKeyword = ""
+    @State private var isConfirmingClear = false
     @FocusState private var isDraftFocused: Bool
     var body: some View {
         let normalized = draftKeyword.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -172,13 +173,26 @@ private struct KeywordFilterSettingsView: View {
                             Button(role: .destructive) {
                                 onRemove(keyword)
                             } label: {
-                                Image(systemName: "minus.circle")
+                                Image(systemName: "minus.circle").frame(width: 40, height: 40).contentShape(Rectangle())
                             }.buttonStyle(.plain).accessibilityLabel("删除 \(keyword)")
                         }
+                    }.onDelete { indexSet in
+                        for index in indexSet where keywords.indices.contains(index) {
+                            onRemove(keywords[index])
+                        }
                     }
-                    Button(role: .destructive, action: onClear) { MineSettingsLabel("清空全部") }
+                    Button(role: .destructive) {
+                        isConfirmingClear = true
+                    } label: {
+                        MineSettingsLabel("清空全部")
+                    }
                 }
             }
+        }.confirmationDialog("清空全部屏蔽关键词？", isPresented: $isConfirmingClear, titleVisibility: .visible) {
+            Button("清空全部", role: .destructive, action: onClear)
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("共 \(keywords.count) 条已屏蔽关键词将被移除且无法恢复。")
         }.tint(tintColor).listStyle(.insetGrouped).nativeTopScrollEdgeEffect().hiddenInlineNavigationTitle().toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button("完成") { dismiss() }.tint(.primary).foregroundStyle(.primary)

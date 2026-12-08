@@ -253,25 +253,37 @@ enum CommentTypography { static let bodyLineSpacing: CGFloat = 3 }
 enum CommentPalette {
     static let bodyTextUI = dynamicColor(
         light: UIColor(red: 20 / 255, green: 20 / 255, blue: 22 / 255, alpha: 1),
-        dark: UIColor(red: 242 / 255, green: 242 / 255, blue: 247 / 255, alpha: 1))
-    static let authorNameUI = metaColor(lightAlpha: 0.80, darkAlpha: 0.78)
-    static let previewAuthorNameUI = metaColor(lightAlpha: 0.60, darkAlpha: 0.60)
-    static let replyActionUI = metaColor(lightAlpha: 0.70, darkAlpha: 0.70)
-    static let secondaryMetaUI = metaColor(lightAlpha: 0.52, darkAlpha: 0.52)
-    static let tertiaryMetaUI = metaColor(lightAlpha: 0.34, darkAlpha: 0.34)
+        lightHighContrast: .black,
+        dark: UIColor(red: 242 / 255, green: 242 / 255, blue: 247 / 255, alpha: 1),
+        darkHighContrast: .white)
+    static let authorNameUI = metaColor(lightAlpha: 0.88, lightHighContrastAlpha: 0.96, darkAlpha: 0.86, darkHighContrastAlpha: 0.96)
+    static let previewAuthorNameUI = metaColor(lightAlpha: 0.78, lightHighContrastAlpha: 0.88, darkAlpha: 0.74, darkHighContrastAlpha: 0.88)
+    static let replyActionUI = metaColor(lightAlpha: 0.82, lightHighContrastAlpha: 0.92, darkAlpha: 0.80, darkHighContrastAlpha: 0.92)
+    static let secondaryMetaUI = metaColor(lightAlpha: 0.74, lightHighContrastAlpha: 0.86, darkAlpha: 0.68, darkHighContrastAlpha: 0.84)
+    static let tertiaryMetaUI = metaColor(lightAlpha: 0.56, lightHighContrastAlpha: 0.72, darkAlpha: 0.52, darkHighContrastAlpha: 0.70)
     static var bodyText: Color { Color(uiColor: bodyTextUI) }
     static var authorName: Color { Color(uiColor: authorNameUI) }
     static var previewAuthorName: Color { Color(uiColor: previewAuthorNameUI) }
     static var replyAction: Color { Color(uiColor: replyActionUI) }
     static var secondaryMeta: Color { Color(uiColor: secondaryMetaUI) }
     static var tertiaryMeta: Color { Color(uiColor: tertiaryMetaUI) }
-    private static func metaColor(lightAlpha: CGFloat, darkAlpha: CGFloat) -> UIColor {
+    private static func metaColor(
+        lightAlpha: CGFloat, lightHighContrastAlpha: CGFloat, darkAlpha: CGFloat, darkHighContrastAlpha: CGFloat
+    ) -> UIColor {
         dynamicColor(
             light: UIColor(red: 60 / 255, green: 60 / 255, blue: 67 / 255, alpha: lightAlpha),
-            dark: UIColor(red: 235 / 255, green: 235 / 255, blue: 245 / 255, alpha: darkAlpha))
+            lightHighContrast: UIColor(red: 60 / 255, green: 60 / 255, blue: 67 / 255, alpha: lightHighContrastAlpha),
+            dark: UIColor(red: 235 / 255, green: 235 / 255, blue: 245 / 255, alpha: darkAlpha),
+            darkHighContrast: UIColor(red: 235 / 255, green: 235 / 255, blue: 245 / 255, alpha: darkHighContrastAlpha))
     }
-    private static func dynamicColor(light: UIColor, dark: UIColor) -> UIColor {
-        UIColor { traits in traits.userInterfaceStyle == .dark ? dark : light }
+    private static func dynamicColor(
+        light: UIColor, lightHighContrast: UIColor, dark: UIColor, darkHighContrast: UIColor
+    ) -> UIColor {
+        UIColor { traits in
+            let isHigh = traits.accessibilityContrast == .high
+            if traits.userInterfaceStyle == .dark { return isHigh ? darkHighContrast : dark }
+            return isHigh ? lightHighContrast : light
+        }
     }
 }
 

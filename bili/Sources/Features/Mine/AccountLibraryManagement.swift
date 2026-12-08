@@ -187,7 +187,8 @@ struct LibraryVideoSortMenu: View {
                 ForEach(LibraryVideoOrder.allCases) { option in Text(option.title).tag(option) }
             }
         } label: {
-            Label("排序", systemImage: "arrow.up.arrow.down").labelStyle(.iconOnly)
+            Label("排序", systemImage: "arrow.up.arrow.down").labelStyle(.iconOnly).frame(width: 36, height: 36)
+                .contentShape(Rectangle())
         }.buttonStyle(.borderless).accessibilityIdentifier(identifier).accessibilityValue(order.title)
     }
 }
@@ -206,7 +207,8 @@ struct LibrarySearchField: View {
                 Button {
                     text = ""
                 } label: {
-                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary).frame(width: 36, height: 36)
+                        .contentShape(Rectangle())
                 }.buttonStyle(.plain).accessibilityLabel("清除搜索")
             }
         }
@@ -729,16 +731,20 @@ struct AccountLibraryListPage: View {
                             Button {
                                 searchText = ""
                             } label: {
-                                Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                                Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary).frame(
+                                    width: 36, height: 36
+                                ).contentShape(Rectangle())
                             }.buttonStyle(.plain).accessibilityLabel("清除搜索").accessibilityIdentifier(
                                 "library.history.search.clear")
                         }
                         if isHistorySearchFocused || !searchText.isEmpty {
-                            Button("取消") {
+                            Button {
                                 searchText = ""
                                 isHistorySearchFocused = false
-                            }.font(.subheadline).foregroundStyle(.secondary).buttonStyle(.plain)
-                                .accessibilityIdentifier("library.history.search.cancel")
+                            } label: {
+                                Text("取消").font(.subheadline).foregroundStyle(.secondary).padding(.horizontal, 6)
+                                    .frame(minHeight: 36).contentShape(Rectangle())
+                            }.buttonStyle(.plain).accessibilityIdentifier("library.history.search.cancel")
                         }
                     }.listRowInsets(EdgeInsets(top: 10, leading: 14, bottom: 10, trailing: 14)).listRowBackground(
                         Color(.tertiarySystemFill)
@@ -828,7 +834,8 @@ struct AccountLibraryListPage: View {
                                 .disabled(items.isEmpty)
                         } label: {
                             Image(systemName: "ellipsis.circle")
-                        }.tint(.primary).foregroundStyle(.primary).accessibilityIdentifier("library.watchLater.actions")
+                        }.tint(.primary).foregroundStyle(.primary).accessibilityLabel("稍后再看操作")
+                            .accessibilityIdentifier("library.watchLater.actions")
                             .accessibilityValue(viewingFilter.title).disabled(viewModel.libraryManagement.isBusy)
                     }
                 }
@@ -837,7 +844,8 @@ struct AccountLibraryListPage: View {
                         Task { await reload() }
                     } label: {
                         Image(systemName: "arrow.clockwise")
-                    }.tint(.primary).foregroundStyle(.primary).disabled(!sessionStore.isLoggedIn || state.isLoading)
+                    }.tint(.primary).foregroundStyle(.primary).accessibilityLabel("刷新").disabled(
+                        !sessionStore.isLoggedIn || state.isLoading)
                 }
             }.onAppear {
                 libraryRevision.bind(
@@ -986,7 +994,8 @@ struct FavoriteFolderContentPage: View {
                         Task { await reload() }
                     } label: {
                         Image(systemName: "arrow.clockwise")
-                    }.tint(.primary).foregroundStyle(.primary).disabled(!sessionStore.isLoggedIn || state.isLoading)
+                    }.tint(.primary).foregroundStyle(.primary).accessibilityLabel("刷新").disabled(
+                        !sessionStore.isLoggedIn || state.isLoading)
                 }
             }.onAppear {
                 libraryRevision.bind(store: viewModel.libraryManagement.api.libraryStore, purpose: .interaction)

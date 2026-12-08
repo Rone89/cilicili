@@ -314,19 +314,24 @@ private struct UploaderSpaceOverviewContent: View {
             }
             Spacer(minLength: 0)
             if let section = moreSection {
+                let moreLabel = HStack(spacing: 3) {
+                    Text("查看更多")
+                    Image(systemName: "chevron.right").font(.caption.weight(.semibold)).accessibilityHidden(true)
+                }.font(.subheadline).padding(.vertical, 8).padding(.leading, 8).frame(minHeight: 40)
+                    .contentShape(Rectangle())
                 if viewModel.spaceSections.contains(section) {
                     Button {
                         showSection(section)
                     } label: {
-                        Label("查看更多", systemImage: "chevron.right")
-                    }.font(.subheadline)
+                        moreLabel
+                    }.buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel("查看全部\(title)")
                 } else if section == .favorites || section == .bangumi {
                     NavigationLink(
                         value: UploaderSpaceLibraryRoute(
                             owner: viewModel.seedOwner, kind: section == .favorites ? .favorites : .bangumi)
                     ) {
-                        Label("查看更多", systemImage: "chevron.right")
-                    }.font(.subheadline)
+                        moreLabel.foregroundStyle(.secondary)
+                    }.buttonStyle(.plain).accessibilityLabel("查看全部\(title)")
                 }
             }
         }
@@ -390,6 +395,7 @@ private struct UploaderSpaceOverviewContent: View {
 }
 
 struct UploaderSpaceHeaderView: View {
+    @Environment(\.appThemeTintColor) private var appTintColor
     let owner: VideoOwner
     @ObservedObject var viewModel: UploaderViewModel
     var horizontalInset: CGFloat = 20
@@ -401,7 +407,7 @@ struct UploaderSpaceHeaderView: View {
                 HStack(spacing: 16) {
                     AvatarRemoteImage(urlString: card?.face ?? owner.face, pixelSize: 240) {
                         Image(systemName: "person.crop.circle.fill").resizable().foregroundStyle(.secondary)
-                    }.frame(width: 80, height: 80).clipShape(Circle())
+                    }.frame(width: 80, height: 80).clipShape(Circle()).accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 8) {
                         Text(card?.name ?? owner.name).font(.title2.weight(.bold))
                         if viewModel.isOwnSpace {
@@ -413,7 +419,8 @@ struct UploaderSpaceHeaderView: View {
                                 if viewModel.viewerRelationState.isLoading {
                                     ProgressView()
                                 } else {
-                                    Text("重新获取关注状态").font(.caption)
+                                    Text("重新获取关注状态").font(.caption.weight(.medium)).padding(.vertical, 8)
+                                        .frame(minHeight: 36).contentShape(Rectangle())
                                 }
                             }.disabled(viewModel.viewerRelationState.isLoading)
                         } else {
@@ -447,7 +454,7 @@ struct UploaderSpaceHeaderView: View {
             Divider().padding(.horizontal, horizontalInset)
             if let message = viewModel.followMessage, !message.isEmpty {
                 Label(message, systemImage: viewModel.isFollowing ? "checkmark.circle" : "info.circle").font(.caption)
-                    .foregroundStyle(viewModel.isFollowing ? Color.pink : Color.secondary).padding(
+                    .foregroundStyle(viewModel.isFollowing ? appTintColor : Color.secondary).padding(
                         .horizontal, horizontalInset)
             }
             if case .failed(let message) = viewModel.profileState {
@@ -457,10 +464,12 @@ struct UploaderSpaceHeaderView: View {
         }
     }
     private func statItem(_ title: String, value: Int?) -> some View {
-        VStack(alignment: .center, spacing: 4) {
-            Text(BiliFormatters.compactCount(value)).font(.subheadline.weight(.bold))
+        let countText = BiliFormatters.compactCount(value)
+        return VStack(alignment: .center, spacing: 4) {
+            Text(countText).font(.subheadline.weight(.bold))
             Text(title).font(.caption2).foregroundStyle(.secondary)
-        }.frame(maxWidth: .infinity, alignment: .center)
+        }.frame(maxWidth: .infinity, alignment: .center).accessibilityElement(children: .combine).accessibilityLabel(
+            value == nil ? "\(title) 暂无数据" : "\(title) \(countText)")
     }
     @ViewBuilder private var badges: some View {
         if let level = overview?.level { Text("LV\(level)").font(.caption.weight(.semibold)) }
@@ -473,16 +482,17 @@ struct UploaderSpaceHeaderView: View {
 
 struct UploaderFollowButton: View {
     @Environment(\.appThemeTintColor) private var appTintColor
+    @Environment(\.appThemeTintFillColor) private var appTintFillColor
     let owner: VideoOwner
     @ObservedObject var viewModel: UploaderViewModel
     var body: some View {
         Group {
             if viewModel.isFollowing {
-                Button(action: toggleFollow) { label }.buttonStyle(.bordered)
+                Button(action: toggleFollow) { label }.buttonStyle(.bordered).tint(appTintColor)
             } else {
-                Button(action: toggleFollow) { label }.buttonStyle(.borderedProminent)
+                Button(action: toggleFollow) { label }.buttonStyle(.borderedProminent).tint(appTintFillColor)
             }
-        }.buttonBorderShape(.capsule).controlSize(.small).tint(appTintColor).disabled(
+        }.buttonBorderShape(.capsule).controlSize(.small).disabled(
             viewModel.isMutatingFollow || owner.mid <= 0)
     }
     private var label: some View {

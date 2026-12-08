@@ -13,20 +13,139 @@ enum AppLiquidGlassStylePreference: String, CaseIterable, Identifiable {
 }
 
 enum AppThemeTintColor {
+    struct TonePreset: Identifiable, Hashable, Sendable {
+        let hex: String
+        let name: String
+        let lightHex: String
+        let lightHighContrastHex: String
+        let darkHex: String
+        let darkHighContrastHex: String
+        let filledSurfaceHex: String
+        let filledSurfaceHighContrastHex: String
+        let softChipLightTextHex: String
+        var id: String { hex }
+    }
+
     nonisolated static let defaultHex = "#FB7299"
     nonisolated static let previousDefaultHex = "#EE719E"
     nonisolated static let legacyDefaultHexes = ["#007AFF", "#FF2D55"]
-    nonisolated static let toneHexes = [
-        "#FB7299", "#FF2D55", "#AF52DE", "#5856D6", "#007AFF", "#5AC8FA", "#34C759", "#FF9500",
+    nonisolated static let tonePresets: [TonePreset] = [
+        TonePreset(
+            hex: "#FB7299", name: "樱花粉", lightHex: "#C82860", lightHighContrastHex: "#9F1B4A",
+            darkHex: "#FF85A8", darkHighContrastHex: "#FFA3BE", filledSurfaceHex: "#C82860",
+            filledSurfaceHighContrastHex: "#9F1B4A", softChipLightTextHex: "#B01E52"),
+        TonePreset(
+            hex: "#FF2D55", name: "绯红", lightHex: "#C91E45", lightHighContrastHex: "#9E1334",
+            darkHex: "#FF6482", darkHighContrastHex: "#FF8DA3", filledSurfaceHex: "#C91E45",
+            filledSurfaceHighContrastHex: "#9E1334", softChipLightTextHex: "#A81738"),
+        TonePreset(
+            hex: "#AF52DE", name: "紫罗兰", lightHex: "#8932B8", lightHighContrastHex: "#6B2294",
+            darkHex: "#DA8FFF", darkHighContrastHex: "#E6B3FF", filledSurfaceHex: "#8932B8",
+            filledSurfaceHighContrastHex: "#6B2294", softChipLightTextHex: "#72269C"),
+        TonePreset(
+            hex: "#5856D6", name: "靛青", lightHex: "#4644B8", lightHighContrastHex: "#343296",
+            darkHex: "#8D8BFF", darkHighContrastHex: "#B0AEFF", filledSurfaceHex: "#4644B8",
+            filledSurfaceHighContrastHex: "#343296", softChipLightTextHex: "#37359E"),
+        TonePreset(
+            hex: "#007AFF", name: "湛蓝", lightHex: "#0062CC", lightHighContrastHex: "#004999",
+            darkHex: "#4DA3FF", darkHighContrastHex: "#80BEFF", filledSurfaceHex: "#0062CC",
+            filledSurfaceHighContrastHex: "#004999", softChipLightTextHex: "#0050A8"),
+        TonePreset(
+            hex: "#5AC8FA", name: "青碧", lightHex: "#006A78", lightHighContrastHex: "#004F5A",
+            darkHex: "#5AD4F0", darkHighContrastHex: "#8CE4F8", filledSurfaceHex: "#006A78",
+            filledSurfaceHighContrastHex: "#004F5A", softChipLightTextHex: "#005662"),
+        TonePreset(
+            hex: "#34C759", name: "翠绿", lightHex: "#1B7A37", lightHighContrastHex: "#125C28",
+            darkHex: "#4CD964", darkHighContrastHex: "#7CE890", filledSurfaceHex: "#1B7A37",
+            filledSurfaceHighContrastHex: "#125C28", softChipLightTextHex: "#14622B"),
+        TonePreset(
+            hex: "#FF9500", name: "琥珀", lightHex: "#A65300", lightHighContrastHex: "#7F3E00",
+            darkHex: "#FFB340", darkHighContrastHex: "#FFC970", filledSurfaceHex: "#A65300",
+            filledSurfaceHighContrastHex: "#7F3E00", softChipLightTextHex: "#8C4500"),
     ]
-    static func normalizedHex(_ rawValue: String?) -> String? {
+    nonisolated static let toneHexes = tonePresets.map(\.hex)
+    nonisolated static let liveSenderTealUI = UIColor { traits in
+        let isHigh = traits.accessibilityContrast == .high
+        if traits.userInterfaceStyle == .dark {
+            return staticUIColor(hex: isHigh ? "#7CE4F5" : "#40C8E0")
+        }
+        return staticUIColor(hex: isHigh ? "#004F5A" : "#006A78")
+    }
+    static var liveSenderTeal: Color { Color(uiColor: liveSenderTealUI) }
+
+    nonisolated static func preset(for hex: String) -> TonePreset? {
+        guard let normalized = normalizedHex(hex) else { return nil }
+        return tonePresets.first { $0.hex == normalized }
+    }
+
+    nonisolated static func displayName(for hex: String) -> String {
+        if let preset = preset(for: hex) { return preset.name }
+        return normalizedHex(hex) ?? hex
+    }
+
+    nonisolated static func normalizedHex(_ rawValue: String?) -> String? {
         guard let rawValue else { return nil }
         let trimmed = rawValue.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "#", with: "")
         guard trimmed.count == 6, trimmed.allSatisfy(\.isHexDigit) else { return nil }
         return "#\(trimmed.uppercased())"
     }
-    static func color(for hex: String) -> Color { Color(hexRGB: normalizedHex(hex) ?? defaultHex) ?? .pink }
-    static func uiColor(for hex: String) -> UIColor { UIColor(color(for: hex)) }
+
+    static func color(for hex: String) -> Color { Color(uiColor: uiColor(for: hex)) }
+
+    static func uiColor(for hex: String) -> UIColor {
+        let normalized = normalizedHex(hex) ?? defaultHex
+        if let preset = preset(for: normalized) {
+            return UIColor { traits in
+                let isHigh = traits.accessibilityContrast == .high
+                if traits.userInterfaceStyle == .dark {
+                    return staticUIColor(hex: isHigh ? preset.darkHighContrastHex : preset.darkHex)
+                }
+                return staticUIColor(hex: isHigh ? preset.lightHighContrastHex : preset.lightHex)
+            }
+        }
+        let base = staticUIColor(hex: normalized)
+        return UIColor { traits in
+            let isHigh = traits.accessibilityContrast == .high
+            if traits.userInterfaceStyle == .dark {
+                return calibratedColor(base, against: staticUIColor(hex: "#1C1C1E"), minimumRatio: isHigh ? 6.5 : 4.8, lighten: true)
+            }
+            return calibratedColor(base, against: staticUIColor(hex: "#F2F2F7"), minimumRatio: isHigh ? 6.5 : 4.7, lighten: false)
+        }
+    }
+
+    static func filledSurfaceColor(for hex: String) -> Color { Color(uiColor: filledSurfaceUIColor(for: hex)) }
+
+    static func filledSurfaceUIColor(for hex: String) -> UIColor {
+        let normalized = normalizedHex(hex) ?? defaultHex
+        if let preset = preset(for: normalized) {
+            return UIColor { traits in
+                let isHigh = traits.accessibilityContrast == .high
+                return staticUIColor(hex: isHigh ? preset.filledSurfaceHighContrastHex : preset.filledSurfaceHex)
+            }
+        }
+        let base = staticUIColor(hex: normalized)
+        return UIColor { traits in
+            let isHigh = traits.accessibilityContrast == .high
+            return calibratedColor(base, against: .white, minimumRatio: isHigh ? 6.5 : 4.8, lighten: false)
+        }
+    }
+
+    static func softBadgeTextColor(for hex: String) -> Color { Color(uiColor: softBadgeTextUIColor(for: hex)) }
+
+    static func softBadgeTextUIColor(for hex: String) -> UIColor {
+        let normalized = normalizedHex(hex) ?? defaultHex
+        if let preset = preset(for: normalized) {
+            return UIColor { traits in
+                let isHigh = traits.accessibilityContrast == .high
+                if traits.userInterfaceStyle == .dark {
+                    return staticUIColor(hex: isHigh ? preset.darkHighContrastHex : preset.darkHex)
+                }
+                return staticUIColor(hex: isHigh ? preset.lightHighContrastHex : preset.softChipLightTextHex)
+            }
+        }
+        return uiColor(for: normalized)
+    }
+
     static func hexString(from color: Color) -> String? {
         var red: CGFloat = 0
         var green: CGFloat = 0
@@ -35,16 +154,71 @@ enum AppThemeTintColor {
         guard UIColor(color).getRed(&red, green: &green, blue: &blue, alpha: &alpha) else { return nil }
         return String(format: "#%02X%02X%02X", Int(round(red * 255)), Int(round(green * 255)), Int(round(blue * 255)))
     }
+
+    nonisolated static func srgbComponents(hex: String) -> (r: Double, g: Double, b: Double)? {
+        guard let normalized = normalizedHex(hex), let value = Int(String(normalized.dropFirst()), radix: 16) else {
+            return nil
+        }
+        return (
+            Double((value >> 16) & 0xff) / 255.0,
+            Double((value >> 8) & 0xff) / 255.0,
+            Double(value & 0xff) / 255.0
+        )
+    }
+
+    nonisolated static func staticUIColor(hex: String) -> UIColor {
+        guard let c = srgbComponents(hex: hex) else { return .systemPink }
+        return UIColor(red: c.r, green: c.g, blue: c.b, alpha: 1)
+    }
+
+    nonisolated static func relativeLuminance(r: Double, g: Double, b: Double) -> Double {
+        func linear(_ v: Double) -> Double {
+            v <= 0.04045 ? (v / 12.92) : pow((v + 0.055) / 1.055, 2.4)
+        }
+        return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+    }
+
+    nonisolated static func wcagContrastRatio(between first: UIColor, and second: UIColor) -> Double {
+        var r1: CGFloat = 0, g1: CGFloat = 0, b1: CGFloat = 0, a1: CGFloat = 0
+        var r2: CGFloat = 0, g2: CGFloat = 0, b2: CGFloat = 0, a2: CGFloat = 0
+        guard first.getRed(&r1, green: &g1, blue: &b1, alpha: &a1),
+            second.getRed(&r2, green: &g2, blue: &b2, alpha: &a2)
+        else { return 1 }
+        let l1 = relativeLuminance(r: Double(r1), g: Double(g1), b: Double(b1))
+        let l2 = relativeLuminance(r: Double(r2), g: Double(g2), b: Double(b2))
+        return (max(l1, l2) + 0.05) / (min(l1, l2) + 0.05)
+    }
+
+    nonisolated private static func calibratedColor(
+        _ base: UIColor, against background: UIColor, minimumRatio: Double, lighten: Bool
+    ) -> UIColor {
+        if wcagContrastRatio(between: base, and: background) >= minimumRatio { return base }
+        var hue: CGFloat = 0, sat: CGFloat = 0, bri: CGFloat = 0, alpha: CGFloat = 1
+        guard base.getHue(&hue, saturation: &sat, brightness: &bri, alpha: &alpha) else { return base }
+        var current = base
+        for step in 1...24 {
+            let progress = CGFloat(step) / 24.0
+            let candidate: UIColor
+            if lighten {
+                let targetBri = min(1.0, bri + (1.0 - bri) * progress)
+                let targetSat = max(0.28, sat * (1.0 - 0.35 * progress))
+                candidate = UIColor(hue: hue, saturation: targetSat, brightness: targetBri, alpha: 1)
+            } else {
+                let targetBri = max(0.18, bri * (1.0 - 0.72 * progress))
+                let targetSat = min(1.0, sat + (1.0 - sat) * 0.25 * progress)
+                candidate = UIColor(hue: hue, saturation: targetSat, brightness: targetBri, alpha: 1)
+            }
+            current = candidate
+            if wcagContrastRatio(between: candidate, and: background) >= minimumRatio { return candidate }
+        }
+        return current
+    }
 }
 
 extension Color {
     init?(hexRGB: String) {
-        guard let normalized = AppThemeTintColor.normalizedHex(hexRGB),
-            let value = Int(String(normalized.dropFirst()), radix: 16)
-        else { return nil }
-        self.init(
-            red: Double((value >> 16) & 0xff) / 255.0, green: Double((value >> 8) & 0xff) / 255.0,
-            blue: Double(value & 0xff) / 255.0)
+        guard let c = AppThemeTintColor.srgbComponents(hex: hexRGB) else { return nil }
+        self.init(red: c.r, green: c.g, blue: c.b)
     }
 }
 
@@ -52,10 +226,26 @@ private struct AppThemeTintColorKey: EnvironmentKey {
     static let defaultValue: Color = AppThemeTintColor.color(for: AppThemeTintColor.defaultHex)
 }
 
+private struct AppThemeTintFillColorKey: EnvironmentKey {
+    static let defaultValue: Color = AppThemeTintColor.filledSurfaceColor(for: AppThemeTintColor.defaultHex)
+}
+
+private struct AppThemeSoftBadgeTextColorKey: EnvironmentKey {
+    static let defaultValue: Color = AppThemeTintColor.softBadgeTextColor(for: AppThemeTintColor.defaultHex)
+}
+
 extension EnvironmentValues {
     var appThemeTintColor: Color {
         get { self[AppThemeTintColorKey.self] }
         set { self[AppThemeTintColorKey.self] = newValue }
+    }
+    var appThemeTintFillColor: Color {
+        get { self[AppThemeTintFillColorKey.self] }
+        set { self[AppThemeTintFillColorKey.self] = newValue }
+    }
+    var appThemeSoftBadgeTextColor: Color {
+        get { self[AppThemeSoftBadgeTextColorKey.self] }
+        set { self[AppThemeSoftBadgeTextColorKey.self] = newValue }
     }
 }
 
@@ -70,20 +260,21 @@ struct BilibiliUPBadge: View {
 }
 
 struct DetailToolbarFollowButton: View {
+    @Environment(\.appThemeSoftBadgeTextColor) private var badgeTextColor
+    @Environment(\.appThemeTintColor) private var appTintColor
     let isFollowing, isLoading, canFollow: Bool
     let action: () -> Void
-    private static let accent = Color(red: 0.98, green: 0.22, blue: 0.43)
     var body: some View {
-        let fill = isFollowing ? Color(.tertiarySystemFill) : Self.accent.opacity(0.14)
-        let stroke = isFollowing ? Color.secondary.opacity(0.16) : Self.accent.opacity(0.20)
+        let fill = isFollowing ? Color(.tertiarySystemFill) : appTintColor.opacity(0.12)
+        let stroke = isFollowing ? Color.secondary.opacity(0.16) : appTintColor.opacity(0.24)
         Button(action: action) {
-            Text(isFollowing ? "已关注" : "关注").font(.caption.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.86)
-                .padding(.horizontal, isFollowing ? 8 : 10).frame(minWidth: 56).frame(height: 28)
+            Text(isFollowing ? "已关注" : "关注").font(.caption.weight(.semibold)).lineLimit(1)
+                .padding(.horizontal, isFollowing ? 10 : 12).frame(minWidth: 58, minHeight: 30)
         }.buttonStyle(.plain).disabled(!canFollow || isLoading).opacity((canFollow && !isLoading) ? 1 : 0.58)
-            .foregroundStyle(isFollowing ? Color.secondary : Self.accent).background {
+            .foregroundStyle(isFollowing ? Color.secondary : badgeTextColor).background {
                 Capsule(style: .continuous).fill(fill)
-            }.overlay { Capsule(style: .continuous).stroke(stroke, lineWidth: 0.7) }.accessibilityLabel(
-                isFollowing ? "已关注" : "关注")
+            }.overlay { Capsule(style: .continuous).stroke(stroke, lineWidth: 0.7) }.contentShape(Capsule())
+            .accessibilityLabel(isFollowing ? "已关注" : "关注")
     }
 }
 

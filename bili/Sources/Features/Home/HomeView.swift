@@ -228,8 +228,11 @@ struct HomeFeedScreenContent: View {
         ).task(id: viewModel.recommendationFeedbackNotice) {
             guard viewModel.recommendationFeedbackNotice != nil else { return }
             let delaySeconds = viewModel.canUndoRecommendationFeedback ? 4 : 3
+            if UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning { return }
             try? await Task.sleep(for: .seconds(delaySeconds))
-            if !Task.isCancelled { viewModel.clearRecommendationFeedbackNotice() }
+            if !Task.isCancelled, !UIAccessibility.isVoiceOverRunning, !UIAccessibility.isSwitchControlRunning {
+                viewModel.clearRecommendationFeedbackNotice()
+            }
         }
     }
 }
@@ -246,6 +249,7 @@ enum HomeRecommendationFeedbackNotice: Equatable {
 
 struct HomeRecommendationFeedbackNoticeView: View {
     @Environment(\.appThemeTintColor) private var appTintColor
+    @Environment(\.appThemeSoftBadgeTextColor) private var softBadgeTextColor
     let notice: HomeRecommendationFeedbackNotice
     var isUndoing = false
     var onUndo: (() -> Void)? = nil
@@ -255,20 +259,29 @@ struct HomeRecommendationFeedbackNoticeView: View {
             case .success(let message):
                 HStack(spacing: 10) {
                     Image(systemName: "checkmark.circle.fill").font(.subheadline.weight(.semibold)).foregroundStyle(
-                        appTintColor)
-                    Text(message).font(.subheadline.weight(.medium)).foregroundStyle(.primary).lineLimit(1)
+                        appTintColor
+                    ).accessibilityHidden(true)
+                    Text(message).font(.subheadline.weight(.medium)).foregroundStyle(.primary).lineLimit(2)
                     if let onUndo {
-                        Divider().frame(height: 14)
+                        Divider().frame(height: 16)
                         Button(action: onUndo) {
-                            Text("撤销").font(.subheadline.weight(.semibold)).foregroundStyle(appTintColor)
+                            Text("撤销").font(.subheadline.weight(.semibold)).foregroundStyle(softBadgeTextColor)
+                                .padding(.horizontal, 12).frame(minHeight: 38).background(
+                                    appTintColor.opacity(0.12), in: Capsule()
+                                ).contentShape(Capsule())
                         }.buttonStyle(.plain).disabled(isUndoing).accessibilityIdentifier("home.recommendation.undo")
                     }
-                }.padding(.horizontal, 14).padding(.vertical, 9).glassEffect(.regular.interactive(), in: Capsule())
+                }.padding(.leading, 14).padding(.trailing, onUndo == nil ? 14 : 6).padding(.vertical, 5)
+                    .frame(minHeight: 44).glassEffect(.regular.interactive(), in: Capsule())
                     .accessibilityElement(children: .contain).accessibilityLabel(message)
             case .failure(let message):
-                VideoDetailNoticeLabel(message: message, systemImage: "info.circle").padding(.horizontal, 14).padding(
-                    .vertical, 9
-                ).glassEffect(.regular, in: Capsule()).allowsHitTesting(false)
+                HStack(spacing: 8) {
+                    Image(systemName: "info.circle").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                    Text(message).font(.subheadline).foregroundStyle(.primary).lineLimit(2)
+                }.padding(.horizontal, 14).padding(.vertical, 10).frame(minHeight: 44).glassEffect(
+                    .regular, in: Capsule()
+                ).allowsHitTesting(false)
             }
         }.padding(.top, 10).padding(.horizontal, 16)
     }

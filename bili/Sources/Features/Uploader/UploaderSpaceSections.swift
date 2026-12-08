@@ -175,9 +175,12 @@ struct UploaderFavoriteFolderPreviewCard: View {
                 HStack(alignment: .firstTextBaseline) {
                     Text("预览加载失败：\(message)").font(.caption).foregroundStyle(.secondary).lineLimit(2)
                     Spacer(minLength: 4)
-                    Button("重试") {
+                    Button {
                         Task { await viewModel.loadFavoriteFolderPreviews(folderIDs: [item.folder.id], force: true) }
-                    }.font(.caption)
+                    } label: {
+                        Text("重试").font(.caption.weight(.medium)).padding(.horizontal, 10).frame(minHeight: 36)
+                            .contentShape(Rectangle())
+                    }.buttonStyle(.plain).foregroundStyle(.tint)
                 }
             }
         }.padding(14).background(

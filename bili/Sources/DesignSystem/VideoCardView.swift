@@ -36,6 +36,14 @@ nonisolated struct VideoCardDisplayModel: Identifiable, Equatable {
             string: source.biliImageThumbnailURL(fitting: size, scale: scale, maximumPixelLength: maximumPixelLength))
             ?? largeCoverURL ?? coverURL
     }
+    var accessibilitySummary: String {
+        var parts = [title]
+        if !authorName.isEmpty, authorName != "Unknown" { parts.append("UP 主 \(authorName)") }
+        if !viewText.isEmpty, !viewText.hasPrefix("-") { parts.append("播放量 \(viewText)") }
+        if !durationText.isEmpty { parts.append("时长 \(durationText)") }
+        if !publishTimeText.isEmpty { parts.append(publishTimeText) }
+        return parts.joined(separator: "，")
+    }
     func coverTargetPixelSize(fitting size: CGSize, scale: CGFloat, maximumPixelLength: Int = 1280) -> Int {
         String.biliThumbnailMaxPixelSide(fitting: size, scale: scale, maximumPixelLength: maximumPixelLength)
     }
@@ -215,7 +223,7 @@ struct VideoCardBorderedCompactBody: View, Equatable {
             minHeight: usesHomeTypography ? max(coverSize.height + 20, 108) : nil, alignment: .topLeading
         ).frame(height: usesHomeTypography ? nil : max(coverSize.height + 20, 108), alignment: .topLeading)
             .compactVideoResultSurface(cornerRadius: usesHomeTypography ? 20 : 18).contentShape(Rectangle())
-            .accessibilityElement(children: .combine).accessibilityLabel(display.title)
+            .accessibilityElement(children: .combine).accessibilityLabel(display.accessibilitySummary)
     }
 }
 
@@ -330,12 +338,12 @@ struct VideoCompactListRow: View, Equatable {
                         if !display.publishTimeText.isEmpty {
                             Label(display.publishTimeText, systemImage: "clock").labelStyle(.titleAndIcon)
                         }
-                    }.appTypography(.tertiaryMetadata, fallback: .caption2).foregroundStyle(.tertiary).lineLimit(1)
+                    }.appTypography(.tertiaryMetadata, fallback: .caption2).foregroundStyle(.secondary).lineLimit(1)
                 }
             }.frame(maxWidth: .infinity, minHeight: coverSize.height, alignment: .topLeading)
         }.frame(maxWidth: .infinity, alignment: .topLeading).contentShape(Rectangle()).accessibilityElement(
             children: .combine
-        ).accessibilityLabel(display.title)
+        ).accessibilityLabel(display.accessibilitySummary)
     }
 }
 

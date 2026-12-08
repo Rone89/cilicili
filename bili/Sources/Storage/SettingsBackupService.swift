@@ -167,6 +167,8 @@ struct RootRuntimeSettingsSnapshot: Equatable {
     var commentBodyCollapseLineLimit: Int = LibraryStore.defaultCommentBodyCollapseLineLimit
     var commentInlineReplyExpandThreshold: Int = LibraryStore.defaultCommentInlineReplyExpandThreshold
     var appTintColor: Color { AppThemeTintColor.color(for: appTintColorHex) }
+    var appTintFillColor: Color { AppThemeTintColor.filledSurfaceColor(for: appTintColorHex) }
+    var appSoftBadgeTextColor: Color { AppThemeTintColor.softBadgeTextColor(for: appTintColorHex) }
 }
 
 extension RootRuntimeSettingsSnapshot {
@@ -263,6 +265,8 @@ struct VideoDetailRuntimeSettingsSnapshot: Equatable {
     var commentInlineReplyExpandThreshold = CommentInlineReplyExpandPolicy.defaultThreshold
     var allowsPictureInPictureController: Bool { pictureInPictureEnabled || autoPictureInPictureOnExitEnabled }
     var appTintColor: Color { AppThemeTintColor.color(for: appTintColorHex) }
+    var appTintFillColor: Color { AppThemeTintColor.filledSurfaceColor(for: appTintColorHex) }
+    var appSoftBadgeTextColor: Color { AppThemeTintColor.softBadgeTextColor(for: appTintColorHex) }
 }
 
 @MainActor final class VideoDetailRuntimeSettingsStore: RuntimeSettingsObserver<VideoDetailRuntimeSettingsSnapshot> {

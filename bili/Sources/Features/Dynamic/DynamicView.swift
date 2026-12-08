@@ -321,29 +321,31 @@ struct FollowedLiveStrip: View {
 }
 
 private struct FollowedLiveAvatar: View {
-    @Environment(\.appThemeTintColor) private var appTintColor
+    @Environment(\.appThemeTintFillColor) private var appTintFillColor
     let item: DynamicTopUploaderStripItem
     private var anchorName: String {
         let trimmed = item.owner.name.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? "UP 主" : trimmed
     }
     var body: some View {
-        VStack(spacing: 5) {
+        VStack(spacing: 6) {
             ZStack(alignment: .bottom) {
                 AvatarRemoteImage(urlString: item.owner.face, pixelSize: 96) {
                     Image(systemName: "person.crop.circle.fill").font(.system(size: 44)).foregroundStyle(.tertiary)
                 }.frame(width: 48, height: 48).clipShape(Circle()).overlay {
-                    Circle().stroke(appTintColor.opacity(0.72), lineWidth: 1.5)
+                    Circle().stroke(
+                        item.isLive ? appTintFillColor : Color(.separator).opacity(0.32),
+                        lineWidth: item.isLive ? 2 : 0.75)
                 }.mediaShadow(.regular)
                 if item.isLive {
-                    Text("直播中").font(.system(size: 8, weight: .bold)).foregroundStyle(.primary).padding(.horizontal, 5)
-                        .padding(.vertical, 2.5).videoCoverBadgeBackground(style: .regular, in: Capsule()).offset(y: 4)
+                    Text("直播中").font(.caption2.weight(.bold)).foregroundStyle(.white).padding(.horizontal, 6)
+                        .padding(.vertical, 2).background(appTintFillColor, in: Capsule()).offset(y: 6)
                 }
-            }
+            }.padding(.bottom, item.isLive ? 3 : 0)
             Text(anchorName).appTypography(.compactAuthor, fallback: .caption2.weight(.semibold)).foregroundStyle(
                 .primary
-            ).lineLimit(1).frame(width: 58)
-        }.frame(width: 60).accessibilityElement(children: .combine).accessibilityLabel(
+            ).lineLimit(1).frame(width: 62)
+        }.frame(width: 64).accessibilityElement(children: .combine).accessibilityLabel(
             item.isLive ? "\(anchorName) 正在直播" : anchorName)
     }
 }

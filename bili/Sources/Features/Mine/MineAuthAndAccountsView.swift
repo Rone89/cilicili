@@ -11,6 +11,7 @@ struct MineAccountManagementView: View {
     @State private var isShowingWebLogin = false
     @State private var isAddingAccount = false
     @State private var isConfirmingLogoutAll = false
+    @State private var pendingRemoveAccount: BiliAccountSummary?
     @State private var errorMessage: String?
     var body: some View {
         Form {
@@ -123,14 +124,29 @@ struct MineAccountManagementView: View {
             Spacer(minLength: 8)
             Menu {
                 Button(role: .destructive) {
-                    performAccountAction { try sessionStore.removeAccount(mid: account.mid) }
+                    pendingRemoveAccount = account
                 } label: {
                     Label("删除账号", systemImage: "trash")
                 }.disabled(sessionStore.mainAccountMID == account.mid)
             } label: {
-                Image(systemName: "ellipsis.circle").font(.title3).frame(width: 32, height: 32).contentShape(Circle())
+                Image(systemName: "ellipsis.circle").font(.title3).frame(width: 44, height: 44).contentShape(Rectangle())
             }.accessibilityLabel("\(account.displayName)账号管理")
-        }.padding(.vertical, 2)
+        }.padding(.vertical, 2).confirmationDialog(
+            "确认删除「\(pendingRemoveAccount?.displayName ?? "该账号")」？",
+            isPresented: Binding(
+                get: { pendingRemoveAccount?.mid == account.mid },
+                set: { if !$0 { pendingRemoveAccount = nil } }),
+            titleVisibility: .visible
+        ) {
+            Button("删除账号", role: .destructive) {
+                let targetMID = account.mid
+                pendingRemoveAccount = nil
+                performAccountAction { try sessionStore.removeAccount(mid: targetMID) }
+            }
+            Button("取消", role: .cancel) { pendingRemoveAccount = nil }
+        } message: {
+            Text("仅从本机移除该账号的登录凭证，不影响 B 站账号本身。")
+        }
     }
     private func performAccountAction(_ action: () throws -> Void) {
         do { try action() } catch { errorMessage = error.localizedDescription }
@@ -269,6 +285,7 @@ struct QRCodeImage: View {
 
 struct QRCodeLoginContent: View {
     @Environment(\.appThemeTintColor) private var appTintColor
+    @Environment(\.appThemeTintFillColor) private var appTintFillColor
     let state: QRCodeLoginState
     let refresh: () -> Void
     @State private var copiedURL = false
@@ -298,7 +315,8 @@ struct QRCodeLoginContent: View {
         }()
         return VStack(spacing: 18) {
             QRCodeImage(value: info.url).frame(width: 236, height: 236).padding(14).background(.white).clipShape(
-                RoundedRectangle(cornerRadius: 8, style: .continuous))
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+            ).accessibilityLabel("登录二维码")
             Label(state.message, systemImage: isScanned ? "checkmark.circle" : "qrcode.viewfinder").font(
                 .subheadline.weight(.semibold)
             ).foregroundStyle(isScanned ? appTintColor : .secondary).multilineTextAlignment(.center)
@@ -311,7 +329,7 @@ struct QRCodeLoginContent: View {
                     if let url = components.url { UIApplication.shared.open(url) }
                 } label: {
                     Label("用 B 站打开", systemImage: "arrow.up.forward.app")
-                }.buttonStyle(.borderedProminent).tint(.pink)
+                }.buttonStyle(.borderedProminent).tint(appTintFillColor)
                 Button(action: refresh) { Label("刷新", systemImage: "arrow.clockwise") }.buttonStyle(.bordered)
             }
             Button {
