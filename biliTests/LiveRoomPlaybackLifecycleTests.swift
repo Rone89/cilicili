@@ -60,14 +60,15 @@ import XCTest
         XCTAssertFalse(viewModel.isShowingLiveDanmakuSettings)
         viewModel.showLiveDanmakuSettings()
         XCTAssertTrue(viewModel.isShowingLiveDanmakuSettings)
+        XCTAssertFalse(viewModel.danmakuSettings.hidesInPortrait)
         var settings = viewModel.danmakuSettings
         settings.danmakuKit.fontScale = 1.2
-        settings.hidesInPortrait = false
+        settings.hidesInPortrait = true
         viewModel.updateDanmakuSettings(settings)
         XCTAssertEqual(viewModel.danmakuSettings.danmakuKit.fontScale, 1.2, accuracy: 0.001)
-        XCTAssertFalse(viewModel.danmakuSettings.hidesInPortrait)
+        XCTAssertTrue(viewModel.danmakuSettings.hidesInPortrait)
         XCTAssertEqual(viewModel.liveDanmakuRenderStore.settings.danmakuKit.fontScale, 1.2, accuracy: 0.001)
-        XCTAssertFalse(viewModel.liveDanmakuRenderStore.settings.hidesInPortrait)
+        XCTAssertTrue(viewModel.liveDanmakuRenderStore.settings.hidesInPortrait)
         viewModel.stopPlaybackForNavigation()
         XCTAssertFalse(viewModel.isShowingLiveDanmakuSettings)
     }

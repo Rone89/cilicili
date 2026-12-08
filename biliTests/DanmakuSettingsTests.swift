@@ -4,7 +4,9 @@ import XCTest
 @testable import bili
 
 final class DanmakuSettingsTests: XCTestCase {
-    @MainActor func testLegacySettingsDefaultToHidingDanmakuInPortrait() throws {
+    @MainActor func testDefaultAndLegacySettingsShowDanmakuInPortraitByDefault() throws {
+        XCTAssertFalse(DanmakuSettings.default.hidesInPortrait)
+        XCTAssertFalse(DanmakuSettings().hidesInPortrait)
         let data = Data(
             """
             {
@@ -17,12 +19,15 @@ final class DanmakuSettingsTests: XCTestCase {
             }
             """.utf8)
         let settings = try JSONDecoder().decode(DanmakuSettings.self, from: data)
-        XCTAssertTrue(settings.hidesInPortrait)
+        XCTAssertFalse(settings.hidesInPortrait)
         XCTAssertTrue(settings.danmakuKit.allowsDanmakuOverlap)
         XCTAssertFalse(settings.danmakuKit.blocksColorful)
         XCTAssertEqual(settings.danmakuKit.displayArea.fraction, 0.75)
         XCTAssertEqual(settings.danmakuKit.fontScale, 1.25)
         XCTAssertEqual(settings.danmakuKit.opacity, 0.75)
+        let explicitHidden = try JSONDecoder().decode(
+            DanmakuSettings.self, from: Data(#"{"hidesInPortrait":true}"#.utf8))
+        XCTAssertTrue(explicitHidden.hidesInPortrait)
     }
     func testDanmakuKitSettingsPersistNestedConfiguration() throws {
         var settings = DanmakuSettings.default

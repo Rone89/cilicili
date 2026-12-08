@@ -8335,3 +8335,19 @@
   - 注：同轮顺带跑过 `VideoDetailSurfaceHostTests`（12 项中 8 通过、4 项既有 `UIWindow`/画质过渡用例失败），本次未改动 `VideoDetailShellSurfaceHost` 及其窗口过渡逻辑。
 - **待真机实测确认**：
   - 按用户要求已递增至 Build `2.0.3 (616)`、复用共享 `Xcode-27` 缓存编译并覆盖安装启动至 `iPhone Duo` 模拟器（UDID `04780036-FD65-4893-BEC1-1401DD821C06`，PID `29879`），可直接在当前 Duo 模拟器复核视频播放设置弹幕开关响应、设置文字前中性灰图标以及直播播放页主播关注状态；物理真机 `RCe2027` 尚未安装 Build `616`。
+
+
+
+### 本轮更新（2026-12-08：将「竖屏时隐藏弹幕」默认改为关闭，并编译安装 2.0.3 / Build 618 至真机 RCe2027）
+- **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（基于 `373bef76`）；按构建号规范先递增至 `617` 完成模拟器单测，再递增至 `618` 完成真机 Release 构建（全部 6 处 `CURRENT_PROJECT_VERSION = 618`，`MARKETING_VERSION = 2.0.3` 保持同步，未修改仓库签名配置）。
+- **已实现改动**：
+  1. **「竖屏时隐藏弹幕」默认值改为关闭**（`bili/Sources/Services/DanmakuService.swift`）：
+     - 将 `DanmakuSettings` 两个初始化方法参数默认值、`DanmakuSettings.default` 及旧版 JSON 缺少 `hidesInPortrait` 字段时的解码回退值统一由 `true` 改为 `false`（用户已显式保存过开启状态的本地配置保持不变）。
+  2. **同步更新单元测试**（`biliTests/DanmakuSettingsTests.swift`、`biliTests/LiveRoomPlaybackLifecycleTests.swift`）：
+     - 将 `testLegacySettingsDefaultToHidingDanmakuInPortrait` 更新为 `testDefaultAndLegacySettingsShowDanmakuInPortraitByDefault`，校验默认实例与缺省解码均为 `false`、显式 `"hidesInPortrait": true` 仍正确解码为 `true`。
+     - 更新 `testDanmakuSettingsPresentationAndUpdatesResetWithNavigation`，校验直播间初始默认为 `false` 且切换为 `true` 后同步写入 `liveDanmakuRenderStore`。
+- **已验证结果**（共享 `Xcode-27` 缓存）：
+  - `iPhone 18 Pro Max`（iOS `27.0`，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，Build `2.0.3 (617)`，`-parallel-testing-enabled NO`）：`DanmakuSettingsTests`、`LiveRoomPlaybackLifecycleTests`、`LiveDanmakuRenderStoreTests`、`VideoDanmakuSendingTests` 共 **40/40** 全部通过（`** TEST SUCCEEDED **`）。
+  - 真机 `RCe2027`（`iPhone 18 Pro Max`，UDID `00008160-001C311028434036`，Build `2.0.3 (618)`）：排查并恢复用户钥匙串搜索列表中的 `login.keychain-db`（解决此前残留临时钥匙串导致 `G933USCY46` 中间证书链不可见的问题）后，执行 `DEVICE_UDID=00008160-001C311028434036 make device-install` 完成 `Release` 构建与签名校验（Bundle ID `app.bamboo2779.brussels691`，可执行二进制 SHA-256 `4055d7e15b5b910177d9ce753f8cb09dc2ad9bbc37235c9cdca97550e4ed7ff8`），已原位覆盖安装并成功拉起真机应用。
+- **待真机实测确认**：
+  - 可直接在 `RCe2027` 真机复核本轮及上轮全部改动：新配置下「竖屏时隐藏弹幕」默认关闭（如真机此前手动保存过弹幕设置则保留原开关，可在「弹幕设置」中关闭）、视频播放设置弹幕开关即时切换、设置文字前图标为中性灰、以及直播播放页关注按钮准确显示已关注/未关注状态。

@@ -7,14 +7,14 @@ struct DanmakuSettings: Codable, Equatable, Sendable {
     var loadFactor: Double
     var hidesInPortrait: Bool
     var danmakuKit: DanmakuKitRenderSettings
-    nonisolated init(loadFactor: Double = 1.0, hidesInPortrait: Bool = true,
+    nonisolated init(loadFactor: Double = 1.0, hidesInPortrait: Bool = false,
         danmakuKit: DanmakuKitRenderSettings = .default) {
         self.loadFactor = loadFactor
         self.hidesInPortrait = hidesInPortrait
         self.danmakuKit = danmakuKit
     }
     nonisolated init(fontScale: Double, opacity: Double, displayArea: DanmakuDisplayArea,
-        fontWeight: DanmakuFontWeightOption, loadFactor: Double = 1.0, hidesInPortrait: Bool = true,
+        fontWeight: DanmakuFontWeightOption, loadFactor: Double = 1.0, hidesInPortrait: Bool = false,
         allowsDanmakuOverlap: Bool = false, danmakuKit: DanmakuKitRenderSettings? = nil) {
         self.init(
             loadFactor: loadFactor, hidesInPortrait: hidesInPortrait, danmakuKit: danmakuKit
@@ -29,7 +29,7 @@ struct DanmakuSettings: Codable, Equatable, Sendable {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         loadFactor = try c.opt(.loadFactor) ?? 1.0
-        hidesInPortrait = try c.opt(.hidesInPortrait) ?? true
+        hidesInPortrait = try c.opt(.hidesInPortrait) ?? false
         var kit = try c.opt(.danmakuKit) ?? DanmakuKitRenderSettings.default
         let kc = (try? c.superDecoder(forKey: .danmakuKit)).flatMap {
             try? $0.container(keyedBy: DanmakuKitRenderSettings.CodingKeys.self)
@@ -53,7 +53,7 @@ struct DanmakuSettings: Codable, Equatable, Sendable {
         try c.encode(hidesInPortrait, forKey: .hidesInPortrait)
         try c.encode(danmakuKit, forKey: .danmakuKit)
     }
-    static let `default` = DanmakuSettings(loadFactor: 1.0, hidesInPortrait: true, danmakuKit: .default)
+    static let `default` = DanmakuSettings(loadFactor: 1.0, hidesInPortrait: false, danmakuKit: .default)
     nonisolated var normalized: DanmakuSettings {
         DanmakuSettings(loadFactor: min(max(loadFactor, 0.35), 1.0), hidesInPortrait: hidesInPortrait,
             danmakuKit: danmakuKit.normalized)
