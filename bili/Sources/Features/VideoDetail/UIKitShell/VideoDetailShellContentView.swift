@@ -1293,7 +1293,7 @@ struct VideoDetailSplitColumnBottomToolbar: View {
                     .buttonStyle(.plain)
                     .tint(.primary)
                     .accessibilityLabel(CommentComposerTriggerButton.placeholder)
-                    .accessibilityHint("点击打开评论输入弹窗")
+                    .accessibilityHint("轻点打开评论输入弹窗")
                     .accessibilityIdentifier("comments.header")
                     .biliGlassEffect(interactive: true, in: Capsule())
                 } else {

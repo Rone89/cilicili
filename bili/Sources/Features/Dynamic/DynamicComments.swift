@@ -319,7 +319,7 @@ struct DynamicCommentsListContent: View {
     }
     @ViewBuilder var body: some View {
         if !viewModel.canLoadComments {
-            EmptyStateView(title: "暂不支持评论", systemImage: "bubble.left", message: "这条动态没有返回评论入口。").padding(
+            EmptyStateView(title: "暂不支持评论", systemImage: "bubble.left", message: "该动态暂未开放评论。").padding(
                 .horizontal, contentHorizontalPadding
             ).padding(.vertical, 16)
         } else if viewModel.comments.isEmpty && viewModel.state.isLoading {

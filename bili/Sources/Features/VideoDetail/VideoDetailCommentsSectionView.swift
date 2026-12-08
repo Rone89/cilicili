@@ -311,7 +311,7 @@ private struct ReplyPreviewRow: View {
         let replyAction = replyToComment.map { action in { action(reply) } }
         CommentBodyText(
             content: reply.content, font: .caption, textColor: CommentPalette.bodyText, emoteSize: 18,
-            leadingName: reply.member?.uname ?? "Unknown", leadingNameColor: CommentPalette.previewAuthorName,
+            leadingName: reply.member?.uname ?? "未知用户", leadingNameColor: CommentPalette.previewAuthorName,
             showsLeadingUPBadge: isOwner, showsLinkButtons: false, typographyRole: .metadata,
             leadingNameTypographyRole: .commentPreviewAuthor, onNonLinkTap: showReplies
         ).lineLimit(isFullyExpandedInline ? nil : 2).fixedSize(horizontal: false, vertical: true).commentActionsMenu(

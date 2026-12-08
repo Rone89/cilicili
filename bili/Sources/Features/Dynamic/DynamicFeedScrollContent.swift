@@ -287,7 +287,7 @@ struct DynamicFeedFooter: View {
             }.buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.small).tint(appTintColor).padding(
                 .top, 10)
         } else {
-            Text("没有更多动态了").font(.caption).foregroundStyle(.tertiary).frame(maxWidth: .infinity).padding(.vertical, 14)
+            Text("没有更多动态了").font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.vertical, 14)
         }
     }
 }

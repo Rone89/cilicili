@@ -452,7 +452,7 @@ extension Array where Element == Comment {
     ) async -> DynamicCommentRefreshOutcome {
         guard generation == replyLoadGenerations[comment.id] else { return .superseded }
         guard let oid = commentOID, let type = commentType else {
-            updateSnapshot { $0.replyStates[comment.id] = .failed("这条动态没有返回评论入口") }
+            updateSnapshot { $0.replyStates[comment.id] = .failed("该动态暂未开放评论") }
             return .failed
         }
         updateSnapshot { $0.replyStates[comment.id] = .loading }
@@ -532,7 +532,7 @@ extension Array where Element == Comment {
         let key = dialogKey(root: root, reply: reply)
         guard generation == dialogLoadGenerations[key] else { return }
         guard let oid = commentOID, let type = commentType else {
-            updateSnapshot { $0.dialogStates[key] = .failed("这条动态没有返回评论入口") }
+            updateSnapshot { $0.dialogStates[key] = .failed("该动态暂未开放评论") }
             return
         }
         if reset {
@@ -814,7 +814,7 @@ nonisolated enum DynamicCommentRefreshOutcome: Equatable, Sendable { case refres
     ) async -> DynamicCommentRefreshOutcome {
         guard generation == loadGeneration else { return .superseded }
         guard let oid = commentOID, let type = commentType else {
-            state = .failed("这条动态没有返回评论入口")
+            state = .failed("该动态暂未开放评论")
             commentsEnd = true
             return .failed
         }
@@ -859,7 +859,7 @@ nonisolated enum DynamicCommentRefreshOutcome: Equatable, Sendable { case refres
                 else {
                     if !commentsEnd, cursor.isEmpty || !didAppendComments {
                         if cursor.isEmpty { cursor = previousCursor }
-                        loadMoreState = .failed("评论分页暂未推进，点击继续加载")
+                        loadMoreState = .failed("暂未加载到更多评论，轻点继续")
                     }
                     return .refreshed
                 }
@@ -868,7 +868,7 @@ nonisolated enum DynamicCommentRefreshOutcome: Equatable, Sendable { case refres
             } catch is CancellationError {
                 guard generation == loadGeneration else { return .superseded }
                 state = (isInitialPage && comments.isEmpty) ? .idle : .loaded
-                loadMoreState = !isInitialPage ? .failed("评论加载已中断，点击重试") : .idle
+                loadMoreState = !isInitialPage ? .failed("评论加载已中断，轻点重试") : .idle
                 return .failed
             } catch {
                 guard generation == loadGeneration else { return .superseded }

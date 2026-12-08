@@ -183,7 +183,7 @@ private struct VideoDetailInitialContent: View {
                 HStack(spacing: 10) {
                     Text("分P").font(.headline).foregroundStyle(.secondary)
                     if let pageCount = seedVideo.pages?.count {
-                        Text("\(pageCount) P").font(.caption).foregroundStyle(.tertiary)
+                        Text("\(pageCount) P").font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
                     SkeletonBlock(width: 120, height: 14, shape: .capsule)

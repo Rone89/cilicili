@@ -2334,7 +2334,7 @@ extension View {
                 get: { coordinator.showLoadAllConfirmation },
                 set: { if !$0 { coordinator.showLoadAllConfirmation = false } })
         ) {
-            Button("加载全部并建树", action: onConfirm)
+            Button("加载全部回复", action: onConfirm)
             Button("先看已加载回复") { coordinator.enableTreeWithLoadedReplies() }
             Button("取消", role: .cancel) { coordinator.showLoadAllConfirmation = false }
         } message: {

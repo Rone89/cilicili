@@ -157,6 +157,27 @@ struct VideoDetailRelatedRenderSnapshot: Equatable {
     }
 }
 
+nonisolated enum VideoDetailRelatedEmptyStatePolicy {
+    enum PresentationKind: Equatable, Sendable {
+        case items
+        case loading
+        case empty
+        case failed(String)
+    }
+    static func resolvedLoadedState(filteredCount: Int) -> LoadingState {
+        _ = filteredCount
+        return .loaded
+    }
+    static func presentationKind(itemCount: Int, state: LoadingState) -> PresentationKind {
+        if itemCount > 0 { return .items }
+        switch state {
+        case .idle, .loading: return .loading
+        case .loaded: return .empty
+        case .failed(let message): return .failed(message)
+        }
+    }
+}
+
 nonisolated enum VideoDetailRelatedSelectionPolicy {
     static func selectRecommendations(
         from videos: [VideoItem], currentBVID: String, watchedBVIDs: Set<String>,
@@ -426,6 +447,18 @@ struct VideoDetailRelatedSection: View {
                     }.buttonStyle(.bordered).controlSize(.small)
                 }.frame(maxWidth: .infinity).padding(.horizontal, layout.horizontalPadding).padding(
                     .vertical, VideoDetailRelatedStyle.retryVerticalPadding)
+            } else if store.state == .loaded {
+                VStack(spacing: VideoDetailRelatedStyle.retrySpacing) {
+                    Label("暂无相关推荐", systemImage: "rectangle.stack").font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    Text("当前暂无可展示的相关视频").font(.caption).foregroundStyle(.secondary)
+                    Button {
+                        Task { await retryRelated() }
+                    } label: {
+                        Label("重新加载", systemImage: "arrow.clockwise").font(.caption.weight(.semibold))
+                    }.buttonStyle(.bordered).controlSize(.small)
+                }.frame(maxWidth: .infinity).padding(.horizontal, layout.horizontalPadding).padding(
+                    .vertical, VideoDetailRelatedStyle.retryVerticalPadding)
             } else {
                 VideoDetailRelatedPlaceholderList(layout: layout).padding(.horizontal, layout.horizontalPadding)
                     .allowsHitTesting(false)
@@ -449,7 +482,7 @@ extension VideoDetailViewModel {
         guard !filtered.isEmpty || related.isEmpty else { return }
         related = filtered
         lastRelatedLoadTimedOut = false
-        relatedState = filtered.isEmpty ? .failed("暂无相关推荐") : .loaded
+        relatedState = VideoDetailRelatedEmptyStatePolicy.resolvedLoadedState(filteredCount: filtered.count)
         if !filtered.isEmpty {
             prefetchRelatedArtwork(filtered)
             scheduleRelatedPlaybackPreloadIfAppropriate(for: filtered)

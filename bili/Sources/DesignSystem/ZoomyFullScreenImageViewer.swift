@@ -48,6 +48,18 @@ nonisolated enum ZoomyViewerInteractionPolicy {
         return Set([selectedIndex - 1, selectedIndex, selectedIndex + 1].filter { (0..<pageCount).contains($0) })
     }
     static func usesNumericPageIndicator(pageCount: Int) -> Bool { pageCount > maximumDotPageCount }
+    static func adjacentItemID(itemIDs: [String], currentID: String, delta: Int) -> String? {
+        guard let currentIndex = itemIDs.firstIndex(of: currentID) else { return nil }
+        let targetIndex = currentIndex + delta
+        guard itemIDs.indices.contains(targetIndex) else { return nil }
+        return itemIDs[targetIndex]
+    }
+    static func pageCounterAccessibilityLabel(currentIndex: Int, totalCount: Int) -> String {
+        "第 \(currentIndex + 1) 张，共 \(totalCount) 张"
+    }
+    static func toastAutoDismissNanoseconds(isAssistiveTechActive: Bool) -> UInt64 {
+        isAssistiveTechActive ? 4_000_000_000 : 1_600_000_000
+    }
     static func canBeginDismiss(
         usesLongImageScrolling: Bool, zoomScale: CGFloat, minimumZoomScale: CGFloat, contentOffsetY: CGFloat,
         topContentInset: CGFloat
@@ -119,6 +131,7 @@ nonisolated enum ZoomyOriginalLoadState: Equatable {
 
 struct ZoomyFullScreenImageViewer: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let initialImage: UIImage?
     let url: URL?
     let items: [ZoomyImagePreviewItem]
@@ -204,56 +217,98 @@ struct ZoomyFullScreenImageViewer: View {
     }
     private var pageIndicator: some View {
         let actionBarOpacity = areActionControlsVisible ? 1 - min(max(abs(dismissDragOffset.height) / 180, 0), 1) : 0
-        return VStack {
+        return VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                Button {
+                    isPresented = false
+                } label: {
+                    Image(systemName: "xmark").font(.system(size: 16, weight: .semibold)).frame(width: 44, height: 44)
+                        .contentShape(Circle())
+                }.buttonStyle(.plain).foregroundStyle(.primary).biliGlassEffect(interactive: true, in: Circle())
+                    .accessibilityLabel("关闭图片预览").accessibilityIdentifier("zoomy.viewer.close")
+                    .keyboardShortcut(.escape, modifiers: [])
+                Spacer(minLength: 8)
+                if items.count > 1 {
+                    Text("\(selectedIndex + 1) / \(items.count)").font(.caption.monospacedDigit().weight(.semibold))
+                        .foregroundStyle(.primary).padding(.horizontal, 12).frame(minWidth: 52, minHeight: 34)
+                        .biliGlassEffect(in: Capsule())
+                        .accessibilityLabel(
+                            ZoomyViewerInteractionPolicy.pageCounterAccessibilityLabel(
+                                currentIndex: selectedIndex, totalCount: items.count))
+                }
+                Spacer(minLength: 8)
+                Color.clear.frame(width: 44, height: 44).accessibilityHidden(true)
+            }.padding(.horizontal, 16).padding(.top, 10).opacity(actionBarOpacity)
+                .allowsHitTesting(areActionControlsVisible).accessibilityHidden(!areActionControlsVisible)
             Spacer()
+            if let toastMessage {
+                Button {
+                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.18)) { self.toastMessage = nil }
+                } label: {
+                    Text(toastMessage).font(.caption.weight(.semibold)).foregroundStyle(.white).lineLimit(1).padding(
+                        .horizontal, 14
+                    ).frame(minHeight: 34).background(.black.opacity(0.68), in: Capsule())
+                }.buttonStyle(.plain).padding(.bottom, 10).accessibilityLabel(toastMessage)
+            }
             HStack(spacing: 10) {
-                HStack(spacing: 18) {
-                    viewerActionButton(systemImage: "square.and.arrow.down", accessibilityLabel: "保存图片") {
+                HStack(spacing: 14) {
+                    viewerActionButton(
+                        systemImage: "square.and.arrow.down", accessibilityLabel: "保存图片", isBusy: isSavingImage
+                    ) {
                         saveCurrentImage()
                     }.disabled(!canExportSelectedMedia || isSavingImage || isPreparingShare)
-                    if items.count > 1 {
-                        if ZoomyViewerInteractionPolicy.usesNumericPageIndicator(pageCount: items.count) {
-                            Text("\(selectedIndex + 1) / \(items.count)").font(
-                                .caption.monospacedDigit().weight(.semibold)
-                            ).frame(minWidth: 48).frame(height: 22).allowsHitTesting(false).accessibilityLabel(
-                                "第 \(selectedIndex + 1) 张，共 \(items.count) 张")
-                        } else {
-                            ZoomyViewerPageControl(numberOfPages: items.count, currentPage: selectedIndex).frame(
-                                width: min(CGFloat(items.count) * 18 + 24, 180), height: 22
-                            ).allowsHitTesting(false).accessibilityHidden(true)
-                        }
+                        .keyboardShortcut("s", modifiers: .command)
+                    if items.count > 1, !ZoomyViewerInteractionPolicy.usesNumericPageIndicator(pageCount: items.count) {
+                        ZoomyViewerPageControl(numberOfPages: items.count, currentPage: selectedIndex).frame(
+                            width: min(CGFloat(items.count) * 18 + 24, 180), height: 22
+                        ).allowsHitTesting(false).accessibilityHidden(true)
                     }
-                    viewerActionButton(systemImage: "square.and.arrow.up", accessibilityLabel: "分享图片") {
+                    viewerActionButton(
+                        systemImage: "square.and.arrow.up", accessibilityLabel: "分享图片", isBusy: isPreparingShare
+                    ) {
                         shareCurrentImage()
                     }.disabled(!canExportSelectedMedia || isSavingImage || isPreparingShare)
-                }.padding(.horizontal, 14).padding(.vertical, 8).biliGlassEffect(interactive: true, in: Capsule())
+                }.padding(.horizontal, 12).padding(.vertical, 4).biliGlassEffect(interactive: true, in: Capsule())
                 if canRequestOriginalSelectedMedia {
                     Button(action: requestOriginalSelectedMedia) {
                         HStack(spacing: 6) {
                             if selectedOriginalLoadState == .loading { ProgressView().controlSize(.small) }
                             Text(selectedOriginalLoadState.buttonTitle)
-                        }
+                        }.frame(minHeight: 40).padding(.horizontal, 14)
                     }.disabled(selectedOriginalLoadState == .loading).font(.caption.weight(.semibold)).buttonStyle(
                         .plain
-                    ).foregroundStyle(.primary).frame(height: 30).padding(.horizontal, 14).padding(.vertical, 8)
-                        .biliGlassEffect(interactive: true, in: Capsule()).accessibilityLabel(
-                            selectedOriginalLoadState.buttonTitle)
+                    ).foregroundStyle(.primary).biliGlassEffect(interactive: true, in: Capsule()).accessibilityLabel(
+                        selectedOriginalLoadState.buttonTitle)
                 }
-            }.padding(.bottom, 22).opacity(actionBarOpacity).allowsHitTesting(areActionControlsVisible)
+            }.padding(.bottom, 12).opacity(actionBarOpacity).allowsHitTesting(areActionControlsVisible)
                 .accessibilityHidden(!areActionControlsVisible)
-            if let toastMessage {
-                Text(toastMessage).font(.caption.weight(.semibold)).foregroundStyle(.white).lineLimit(1).padding(
-                    .horizontal, 14
-                ).frame(height: 34).background(.black.opacity(0.58), in: Capsule()).padding(.bottom, 10)
+        }.background {
+            if items.count > 1 {
+                HStack(spacing: 0) {
+                    Button("上一张") { stepSelection(delta: -1) }.keyboardShortcut(.leftArrow, modifiers: [])
+                    Button("下一张") { stepSelection(delta: 1) }.keyboardShortcut(.rightArrow, modifiers: [])
+                }.frame(width: 0, height: 0).opacity(0.001).allowsHitTesting(false).accessibilityHidden(true)
             }
-        }.ignoresSafeArea(.container, edges: .bottom)
+        }
     }
-    private func viewerActionButton(systemImage: String, accessibilityLabel: String, action: @escaping () -> Void)
-        -> some View
-    {
+    private func stepSelection(delta: Int) {
+        guard
+            let nextID = ZoomyViewerInteractionPolicy.adjacentItemID(
+                itemIDs: items.map(\.id), currentID: selectedItemID, delta: delta)
+        else { return }
+        selectedItemID = nextID
+    }
+    private func viewerActionButton(
+        systemImage: String, accessibilityLabel: String, isBusy: Bool = false, action: @escaping () -> Void
+    ) -> some View {
         Button(action: action) {
-            Image(systemName: systemImage).font(.system(size: 16, weight: .semibold)).frame(width: 34, height: 30)
-                .contentShape(Rectangle())
+            Group {
+                if isBusy {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Image(systemName: systemImage).font(.system(size: 16, weight: .semibold))
+                }
+            }.frame(width: 44, height: 40).contentShape(Rectangle())
         }.buttonStyle(.plain).foregroundStyle(.primary).accessibilityLabel(accessibilityLabel)
     }
     @ViewBuilder private func imagePage(for item: ZoomyImagePreviewItem?) -> some View {
@@ -272,7 +327,9 @@ struct ZoomyFullScreenImageViewer: View {
                 originalRetryRequestID: originalRetryRequests[resolved.id, default: 0],
                 onOriginalLoadStateChanged: { originalLoadStates[resolved.id] = $0 }, isSelected: isItemSelected,
                 isDismissGestureEnabled: isItemSelected && !isPagingTransitioning, isPresented: $isPresented,
-                onSingleTap: { withAnimation(.easeInOut(duration: 0.16)) { areActionControlsVisible.toggle() } },
+                onSingleTap: {
+                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.16)) { areActionControlsVisible.toggle() }
+                },
                 onLongPress: {
                     guard canExportSelectedMedia else { return }
                     Haptics.light()
@@ -350,7 +407,7 @@ struct ZoomyFullScreenImageViewer: View {
         resetDismissDrag()
     }
     private func resetDismissDrag() {
-        withAnimation(.spring(response: 0.25, dampingFraction: 0.88)) {
+        withAnimation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.88)) {
             dismissDragOffset = .zero
             dismissDragScale = 1
             onDismissDragChanged(.zero, 1, 1)
@@ -440,11 +497,13 @@ struct ZoomyFullScreenImageViewer: View {
     }
     private func showToast(_ message: String) {
         toastTask?.cancel()
-        withAnimation(.snappy(duration: 0.18)) { toastMessage = message }
+        withAnimation(reduceMotion ? nil : .snappy(duration: 0.18)) { toastMessage = message }
+        let duration = ZoomyViewerInteractionPolicy.toastAutoDismissNanoseconds(
+            isAssistiveTechActive: UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning)
         toastTask = Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            try? await Task.sleep(nanoseconds: duration)
             guard !Task.isCancelled else { return }
-            withAnimation(.snappy(duration: 0.18)) { toastMessage = nil }
+            withAnimation(reduceMotion ? nil : .snappy(duration: 0.18)) { toastMessage = nil }
         }
     }
 }

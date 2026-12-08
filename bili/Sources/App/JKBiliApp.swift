@@ -67,7 +67,7 @@ private struct MainInterfaceHost: View {
 private struct ProductionMainInterfaceHost: View {
     @StateObject private var dependencies = AppDependencies()
     var body: some View {
-        RootTabView().nativeBottomScrollEdgeBlur().scrollIndicators(.hidden, axes: .vertical).environmentObject(
+        RootTabView().nativeBottomScrollEdgeBlur().environmentObject(
             dependencies
         ).environmentObject(dependencies.sessionStore).environmentObject(dependencies.libraryStore).environmentObject(
             dependencies.homeRecommendDiagnosticsStore

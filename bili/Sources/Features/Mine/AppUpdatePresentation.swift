@@ -3,6 +3,7 @@ import UIKit
 
 struct AppUpdateReleaseSheet: View {
     @Environment(\.appThemeTintColor) private var appTintColor
+    @Environment(\.appThemeTintFillColor) private var appTintFillColor
     let release: AppUpdateRelease
     let currentVersion: String
     let isIgnored: Bool
@@ -53,7 +54,8 @@ struct AppUpdateReleaseSheet: View {
                         .foregroundStyle(.secondary)
                     Image(systemName: "arrow.right")
                         .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
                     Text("v\(release.version)")
                         .fontWeight(.semibold)
                         .foregroundStyle(appTintColor)
@@ -82,7 +84,7 @@ struct AppUpdateReleaseSheet: View {
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.large)
-            .tint(appTintColor)
+            .tint(appTintFillColor)
             .accessibilityIdentifier("app.update.openRelease")
 
             if let ipaDownloadURL = release.ipaDownloadURL {
@@ -112,7 +114,8 @@ struct AppUpdateReleaseSheet: View {
                 } label: {
                     Label(didCopyLink ? "已复制链接" : "复制链接", systemImage: didCopyLink ? "checkmark" : "doc.on.doc")
                         .font(.subheadline)
-                        .frame(maxWidth: .infinity)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.borderless)
                 .tint(.secondary)
@@ -125,7 +128,8 @@ struct AppUpdateReleaseSheet: View {
                 } label: {
                     Label(isIgnored ? "已忽略此版本" : "忽略此版本", systemImage: "eye.slash")
                         .font(.subheadline)
-                        .frame(maxWidth: .infinity)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.borderless)
                 .tint(.secondary)
@@ -149,6 +153,7 @@ struct AppUpdateReleaseSheet: View {
                     .foregroundStyle(.secondary)
             } else {
                 AppUpdateReleaseNotesView(markdown: release.releaseNotes)
+                    .textSelection(.enabled)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -214,6 +219,7 @@ private struct AppUpdateReleaseNotesView: View {
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.primary)
                         .padding(.top, 4)
+                        .accessibilityAddTraits(.isHeader)
                 case .bullet(_, let text):
                     HStack(alignment: .top, spacing: 8) {
                         Text("•")

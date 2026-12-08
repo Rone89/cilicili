@@ -52,7 +52,7 @@ struct MinePlaybackSettingsView: View {
         Section("播放行为") {
             VStack(alignment: .leading, spacing: 8) {
                 MineSettingsLabel("当前配置").font(.subheadline.weight(.semibold))
-                HStack(spacing: 8) {
+                PlaybackSettingsWrappingFlowLayout(spacing: 8, rowSpacing: 8) {
                     MinePlaybackPreferenceChip(
                         title: LibraryStore.videoQualityTitle(libraryStore.preferredVideoQuality))
                     MinePlaybackPreferenceChip(title: libraryStore.videoCodecPreference.title)

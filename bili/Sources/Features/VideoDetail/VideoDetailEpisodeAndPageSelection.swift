@@ -473,9 +473,12 @@ struct VideoDetailPgcEpisodeSection<ActionContent: View>: View {
                     HStack {
                         Text("分集").font(.headline)
                         Spacer()
-                        Button("重试") { Task { await load(force: true) } }.font(.caption.weight(.semibold)).buttonStyle(
-                            .plain
-                        ).foregroundStyle(appTintColor)
+                        Button {
+                            Task { await load(force: true) }
+                        } label: {
+                            Text("重试").font(.caption.weight(.semibold)).padding(.horizontal, 10).frame(minHeight: 36)
+                                .contentShape(Rectangle())
+                        }.buttonStyle(.bordered).controlSize(.small).tint(appTintColor)
                     }
                     Text(message).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                 }

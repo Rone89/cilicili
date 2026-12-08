@@ -8515,3 +8515,27 @@
 - **已实现改动**（`AdaptiveLayoutPolicy.swift`、`RootTabView.swift`、`AppleHIGPartFiveFinalPolishTests.swift`）：
   - `AdaptiveLayoutPolicy.shouldHideRootBrowsingStatusBar(isDuoInnerDisplay:hidesPlaybackStatusBar:)` 调整为 `isDuoInnerDisplay || hidesPlaybackStatusBar`，使 iPhone Duo 展开内屏默认隐藏顶部信号与时间状态栏（外屏及普通直板机常规浏览态保持显示，Home Indicator 仍仅在播放隐藏态隐藏）。
 - **验证状态**：按用户明确要求**暂未执行编译、单测或真机/模拟器安装**，将随下一轮 Part 6 一并回归验证。
+
+
+
+### 本轮更新（2026-12-09：Apple HIG Part 6 全屏图片浏览器、资源缓存可视化与全站微工艺精修，Build 642 / 643）
+- **分支与工作区**：独立 worktree `/Users/rayc/Desktop/ccswift/build/worktrees/ui-hig-polish`，分支 `feat/apple-hig-ui-polish`（基于 `1e5faa31` / Build `641`，主仓 `/Users/rayc/Desktop/ccswift` 零改动）；先递增至 `642` 完成 `iPhone 18 Pro Max` 模拟器 11 组回归单测，再递增至 `643` 完成真机 Release 编译与安装（6 处 `CURRENT_PROJECT_VERSION = 643`，`MARKETING_VERSION = 2.0.3`）。
+- **审批范围与设计取舍（均按方案 1 落地）**：
+  - **取舍 #1（普通用户缓存页信息密度）**：采用方案 1 — 顶部展示苹果「储存空间」风格总占用与 3 色占比条（图片 / 视频播放 / 其他），下方为 3 行友好分类汇总与默认折叠的 `DisclosureGroup("查看技术分项")`。
+  - **取舍 #2（全局垂直滚动指示器）**：采用方案 1 — 移除 `JKBiliApp.swift` 全局强制 `.scrollIndicators(.hidden, axes: .vertical)`，恢复长列表、设置页、专栏与评论区的系统原生自动滚动条。
+- **已实现改动**：
+  1. **模块 A（全屏图片浏览器）**（`ZoomyFullScreenImageViewer.swift`）：
+     - 顶部安全区新增 `44×44pt` 显式圆形玻璃关闭按钮（`zoomy.viewer.close`）与居中多图页码胶囊（含完整读屏标签），随单点同步显隐。
+     - 移除底栏 `.ignoresSafeArea(.container, edges: .bottom)` 彻底解决压 Home Indicator 问题；保存/分享热区放大至 `44×40pt`、`查看原图` 升至 `minHeight: 40pt`，保存/分享准备期在图标位呈现 `ProgressView`；新增 `Esc` / `←` / `→` / `⌘S` 硬件键盘快捷键、接入 `accessibilityReduceMotion` 并在 VoiceOver/切换控制下延长 Toast 停留且支持轻点关闭。
+  2. **模块 B（资源缓存可视化与版本更新弹窗）**（`ResourceCacheManagementView.swift`、`AppUpdatePresentation.swift`）：
+     - 新增 `ResourceCacheCategoryBreakdown` 汇总图片/视频播放/其他三类字节与占比，顶部渲染总占用占比条与自适应图例；清理执行期按钮内联显示 `ProgressView` + `"正在清理缓存…"`；补齐 `.standardPageHorizontalContentMargins()`。
+     - `AppUpdateReleaseSheet` 主按钮对齐 `appThemeTintFillColor`，版本箭头升至 `.secondary`，底部「复制链接 / 忽略此版本」热区扩至 `minHeight: 44pt`，更新说明小标题补齐 `.isHeader` 并允许正文 `.textSelection(.enabled)`。
+  3. **模块 C（视频详情空态 Bug、番剧/配置芯片与全站文案/滚动条）**（`VideoDetailRelatedSectionAndActions.swift`、`VideoDetailEpisodeAndPageSelection.swift`、`MinePlaybackSettingsView.swift`、`JKBiliApp.swift`、`CommentSharedPresentation.swift`、`HomeFeedCards.swift`、`DynamicComments.swift`、`DynamicCommentsViewModel.swift`、`VideoDetailCommentsSectionView.swift`、`DynamicFeedScrollContent.swift`、`VideoDetailView.swift`、`VideoDetailShellContentView.swift`）：
+     - 新增 `VideoDetailRelatedEmptyStatePolicy` 修复相关推荐正常返回空列表时误写 `.failed("暂无相关推荐")` 导致界面误报「相关推荐加载失败」的 Bug，改为 `.loaded` 友好空态。
+     - 番剧分集加载失败重试按钮升级为 `minHeight: 36pt` 边框胶囊；播放设置「当前配置」4 枚芯片改用 `PlaybackSettingsWrappingFlowLayout` 自动折行不截断。
+     - 彻底清零残余文案与低对比项（`"加载全部并建树"` → `"加载全部回复"`、`"这条动态没有返回评论入口"` → `"该动态暂未开放评论"`、`"点击刷新/重试"` → `"轻点刷新/重试"`、残留 `"Unknown"` → `"未知用户"`、`"没有更多动态了"` 与 `"\(pageCount) P"` 升至 `.secondary`）；移除 `JKBiliApp.swift` 全局强隐垂直滚动条。
+- **已验证结果**（复用主仓共享 `Xcode-27` 缓存）：
+  - `iPhone 18 Pro Max (iOS 27.0)` 模拟器（UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，Build `2.0.3 (642)`）：11 组套件共 **115/115 全部通过**（`** TEST SUCCEEDED **`，0 失败、0 跳过、0 运行时警告）——含新增 `AppleHIGPartSixCraftPolishTests`（**3/3**）、含 `1e5faa31` Duo 内屏状态栏断言的 `AppleHIGPartFiveFinalPolishTests`（**5/5**）、Part 1–4 全部 HIG 套件（**17/17**，全 6 轮共 **25/25**）、`ZoomyLongImageViewerTests`、`AppUpdateServiceTests`、`ResourceLoadingServicesTests`、`VideoRecommendationFilterTests` 与 `DynamicInteractionAndDetailTests`。根 TabBar 规则静态校验通过（零 `.toolbarVisibility(.hidden, for: .tabBar)`）。
+  - 真机 `RCe2027`（`iPhone 18 Pro Max`，UDID `00008160-001C311028434036`）：编译 `Release` Build `2.0.3 (643)` 成功（`** BUILD SUCCEEDED **`），通过 `Scripts/install_device.sh` 完成签名校验（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `80113788dba82ea2074ea936a308ca56adbea6c309992310da83792839121830`），已原位覆盖安装并成功拉起。
+- **待真机验收**：
+  - 待用户在真机 `RCe2027`（Build `643`）复核：全屏看图器顶部关闭按钮/页码与底栏不压 Home Indicator、保存进度转圈；资源缓存页三色占比条/折叠技术明细/清理进度；版本更新弹窗热区与正文复制；播放设置芯片自动折行、相关推荐空态与原生滚动指示条；如复核 Duo 内屏默认隐藏信号与时间，可再按需推送 Build `642` 到 Duo 模拟器。

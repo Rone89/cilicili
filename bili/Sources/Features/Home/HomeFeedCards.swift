@@ -388,7 +388,7 @@ struct HomeFeedLastSeenMarkerCard: View {
                     maxWidth: .infinity, alignment: .topLeading
                 ).contentShape(Rectangle())
             }
-        }.buttonStyle(.plain).accessibilityLabel("上次看到这里，点击刷新")
+        }.buttonStyle(.plain).accessibilityLabel("上次看到这里，轻点刷新")
     }
     private func singleColumnPillLabel(usesSystemSecondaryFill: Bool) -> some View {
         let fill =
@@ -399,7 +399,7 @@ struct HomeFeedLastSeenMarkerCard: View {
                 Text("上次看到这里").foregroundStyle(CommentPalette.secondaryMeta)
                 Text("·").foregroundStyle(CommentPalette.tertiaryMeta)
                 HStack(spacing: 3) {
-                    Text("点击刷新")
+                    Text("轻点刷新")
                     Image(systemName: "arrow.clockwise").font(.system(size: 11, weight: .semibold))
                 }.foregroundStyle(appTintColor)
             }.appTypography(.homeCardMeta, fallback: .caption).fontWeight(.medium).padding(.horizontal, 14).padding(
@@ -419,7 +419,7 @@ struct HomeFeedLastSeenMarkerCard: View {
             HStack(spacing: 5) {
                 Image(systemName: "arrow.clockwise.circle.fill").font(.system(size: 14, weight: .medium))
                     .foregroundStyle(CommentPalette.secondaryMeta)
-                Text("点击刷新").appTypography(.homeCardAuthor, fallback: .caption.weight(.medium)).foregroundStyle(
+                Text("轻点刷新").appTypography(.homeCardAuthor, fallback: .caption.weight(.medium)).foregroundStyle(
                     CommentPalette.authorName
                 ).lineLimit(1)
                 Spacer(minLength: 6)
@@ -442,7 +442,7 @@ struct HomeFeedLastSeenMarkerCard: View {
                         Image(systemName: "arrow.clockwise").font(.system(size: 17, weight: .semibold)).foregroundStyle(
                             appTintColor)
                     }
-                    Text("点击刷新").font(.footnote.weight(.semibold)).foregroundStyle(CommentPalette.authorName).lineLimit(
+                    Text("轻点刷新").font(.footnote.weight(.semibold)).foregroundStyle(CommentPalette.authorName).lineLimit(
                         1)
                 }
             }
@@ -528,7 +528,7 @@ struct HomeRecommendationFeedbackMenu: ViewModifier {
     }
     private var blockTitle: String {
         let name = video.owner?.name.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return name.isEmpty || name == "Unknown" ? "屏蔽该 UP？" : "屏蔽「\(name)」？"
+        return name.isEmpty || name == "Unknown" || name == "未知用户" ? "屏蔽该 UP？" : "屏蔽「\(name)」？"
     }
     private func nativeMenu(actions: HomeRecommendationFeedbackActions) -> UIMenu {
         var items = [UIMenuElement]()

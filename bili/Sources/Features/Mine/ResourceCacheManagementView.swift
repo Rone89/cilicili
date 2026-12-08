@@ -2,9 +2,37 @@ import Foundation
 import SwiftUI
 import UIKit
 
+nonisolated struct ResourceCacheCategoryBreakdown: Equatable, Sendable {
+    let imageBytes: Int
+    let videoBytes: Int
+    let otherBytes: Int
+    var totalBytes: Int { imageBytes + videoBytes + otherBytes }
+    var imageFraction: Double { fraction(of: imageBytes) }
+    var videoFraction: Double { fraction(of: videoBytes) }
+    var otherFraction: Double { fraction(of: otherBytes) }
+    init(imageBytes: Int, videoBytes: Int, otherBytes: Int) {
+        self.imageBytes = max(0, imageBytes)
+        self.videoBytes = max(0, videoBytes)
+        self.otherBytes = max(0, otherBytes)
+    }
+    init(summary: ResourceCacheSummary) {
+        self.init(
+            imageBytes: summary.image.diskUsage,
+            videoBytes: max(0, summary.videoRangeMedia.estimatedBytes) + max(0, summary.progressiveMedia.estimatedBytes),
+            otherBytes: max(0, summary.api.diskUsage) + max(0, summary.apiMemory.estimatedBytes)
+                + max(0, summary.danmakuSegments.estimatedBytes))
+    }
+    private func fraction(of part: Int) -> Double {
+        let total = totalBytes
+        guard total > 0 else { return 0 }
+        return Double(part) / Double(total)
+    }
+}
+
 struct ResourceCacheManagementView: View {
     enum Mode: Equatable { case user, developer }
     @EnvironmentObject private var libraryStore: LibraryStore
+    @Environment(\.appThemeTintFillColor) private var appTintFillColor
     let mode: Mode
     @AppStorage(ResourceCacheLimitSettings.isEnabledKey) private var isCacheLimitEnabled = ResourceCacheLimitSettings
         .defaultIsEnabled
@@ -14,45 +42,31 @@ struct ResourceCacheManagementView: View {
     @State private var isWorking = false
     @State private var isConfirmingClearAll = false
     @State private var clearResultMessage: String?
+    @State private var isTechnicalDetailsExpanded = false
     var body: some View {
         let isDev = mode == .developer
         List {
-            Section("统计") {
-                if let summary {
-                    cacheRow(
-                        "已统计缓存", ResourceCacheByteFormatter.bytes(summary.managedBytes), subtitle: cacheLimitSubtitle)
-                    cacheRow("磁盘缓存", ResourceCacheByteFormatter.bytes(summary.diskBytes), subtitle: "图片、网络响应和视频分片")
-                    cacheRow(
-                        "内存缓存（估算）", ResourceCacheByteFormatter.bytes(summary.estimatedMemoryBytes),
-                        subtitle: "仅包含部分缓存，不代表应用总内存")
-                    cacheRow(
-                        "PlayURL", "\(summary.playURL.count)/\(summary.playURL.capacity)",
-                        subtitle: isDev ? "命中 \(summary.playURL.hits) · 未命中 \(summary.playURL.misses)" : "播放地址缓存")
-                    cacheRow(
-                        "图片", "\(summary.image.memoryEntryCount) 张",
-                        subtitle:
-                            "磁盘 \(ResourceCacheByteFormatter.bytes(summary.image.diskUsage)) / \(ResourceCacheByteFormatter.bytes(summary.image.diskCapacity))"
-                    )
-                    cacheRow(
-                        "API", ResourceCacheByteFormatter.bytes(summary.api.diskUsage),
-                        subtitle: "内存 \(ResourceCacheByteFormatter.bytes(summary.api.memoryUsage))")
-                    cacheRow(
-                        "视频分片", "\(summary.videoRangeMedia.entryCount) 段",
-                        subtitle:
-                            "\(ResourceCacheByteFormatter.bytes(summary.videoRangeMedia.estimatedBytes)) / \(ResourceCacheByteFormatter.bytes(summary.videoRangeMedia.byteCapacity))"
-                    )
-                    cacheRow(
-                        "播放小片段", "\(summary.progressiveMedia.entryCount) 段",
-                        subtitle:
-                            "\(ResourceCacheByteFormatter.bytes(summary.progressiveMedia.estimatedBytes)) / \(ResourceCacheByteFormatter.bytes(summary.progressiveMedia.byteCapacity))"
-                    )
-                    cacheRow(
-                        "弹幕", "\(summary.danmakuSegments.danmakuSegmentCount) 段",
-                        subtitle:
-                            "\(ResourceCacheByteFormatter.bytes(summary.danmakuSegments.estimatedBytes)) / \(ResourceCacheByteFormatter.bytes(summary.danmakuSegments.byteCapacity))"
-                    )
-                } else {
-                    ProgressView()
+            if let summary {
+                let breakdown = ResourceCacheCategoryBreakdown(summary: summary)
+                Section("空间占用") {
+                    storageOverviewCard(summary: summary, breakdown: breakdown)
+                    if isDev {
+                        technicalDetailRows(summary: summary, isDev: true)
+                    } else {
+                        cacheRow("图片缓存", ResourceCacheByteFormatter.bytes(breakdown.imageBytes), subtitle: "封面、头像与动态配图")
+                        cacheRow("视频与播放缓存", ResourceCacheByteFormatter.bytes(breakdown.videoBytes), subtitle: "视频分段与预热片段")
+                        cacheRow("弹幕与其他缓存", ResourceCacheByteFormatter.bytes(breakdown.otherBytes), subtitle: "弹幕分段与接口缓存")
+                        DisclosureGroup("查看技术分项", isExpanded: $isTechnicalDetailsExpanded) {
+                            technicalDetailRows(summary: summary, isDev: false)
+                        }
+                    }
+                }
+            } else {
+                Section("空间占用") {
+                    HStack(spacing: 10) {
+                        ProgressView()
+                        Text("正在统计缓存占用…").font(.subheadline).foregroundStyle(.secondary)
+                    }.padding(.vertical, 6)
                 }
             }
             if isDev {
@@ -86,7 +100,10 @@ struct ResourceCacheManagementView: View {
                 Button(role: .destructive) {
                     isConfirmingClearAll = true
                 } label: {
-                    MineSettingsLabel(isDev ? "清理全部资源缓存" : "清理全部缓存")
+                    HStack(spacing: 10) {
+                        if isWorking { ProgressView().controlSize(.small) }
+                        MineSettingsLabel(isWorking ? "正在清理缓存…" : (isDev ? "清理全部资源缓存" : "清理全部缓存"))
+                    }
                 }
                 if let clearResultMessage {
                     Label(clearResultMessage, systemImage: "checkmark.circle.fill").font(.caption).foregroundStyle(
@@ -108,7 +125,8 @@ struct ResourceCacheManagementView: View {
             Text(
                 summary.map { "当前已统计缓存约 \(ResourceCacheByteFormatter.bytes($0.managedBytes))，清理后下次浏览将重新加载资源。" }
                     ?? "清理后下次浏览将重新加载封面与缓存资源。")
-        }.tint(libraryStore.appTintColor).listStyle(.insetGrouped).nativeTopScrollEdgeEffect()
+        }.tint(libraryStore.appTintColor).listStyle(.insetGrouped).standardPageHorizontalContentMargins()
+            .nativeTopScrollEdgeEffect()
             .visibleInlineNavigationTitle("资源缓存管理").disabled(isWorking).task { await reload() }.refreshable { await reload() }
             .onChange(of: isCacheLimitEnabled) { _, _ in scheduleCacheLimitApply() }.onChange(of: cacheLimitMegabytes) {
                 _, value in
@@ -116,6 +134,80 @@ struct ResourceCacheManagementView: View {
                 if clamped != value { cacheLimitMegabytes = clamped }
                 scheduleCacheLimitApply()
             }
+    }
+    private func storageOverviewCard(summary: ResourceCacheSummary, breakdown: ResourceCacheCategoryBreakdown) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("已占用本地缓存").font(.subheadline.weight(.semibold))
+                    Text(cacheLimitSubtitle).font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 8)
+                Text(ResourceCacheByteFormatter.bytes(summary.managedBytes)).font(.title3.weight(.bold).monospacedDigit())
+                    .foregroundStyle(.primary)
+            }
+            GeometryReader { proxy in
+                let width = max(proxy.size.width, 1)
+                let imgW = breakdown.totalBytes > 0 ? max(breakdown.imageBytes > 0 ? 4 : 0, width * breakdown.imageFraction) : 0
+                let vidW = breakdown.totalBytes > 0 ? max(breakdown.videoBytes > 0 ? 4 : 0, width * breakdown.videoFraction) : 0
+                let othW = breakdown.totalBytes > 0 ? max(breakdown.otherBytes > 0 ? 4 : 0, width - imgW - vidW) : 0
+                HStack(spacing: 2) {
+                    if breakdown.totalBytes > 0 {
+                        if breakdown.imageBytes > 0 { RoundedRectangle(cornerRadius: 4).fill(appTintFillColor).frame(width: imgW) }
+                        if breakdown.videoBytes > 0 { RoundedRectangle(cornerRadius: 4).fill(Color.blue).frame(width: vidW) }
+                        if breakdown.otherBytes > 0 { RoundedRectangle(cornerRadius: 4).fill(Color.orange).frame(width: othW) }
+                    } else {
+                        RoundedRectangle(cornerRadius: 6).fill(Color(.tertiarySystemFill))
+                    }
+                }.frame(maxWidth: .infinity, alignment: .leading)
+            }.frame(height: 12).clipShape(Capsule()).accessibilityHidden(true)
+            PlaybackSettingsWrappingFlowLayout(spacing: 12, rowSpacing: 6) {
+                storageLegend(title: "图片", bytes: breakdown.imageBytes, color: appTintFillColor)
+                storageLegend(title: "视频播放", bytes: breakdown.videoBytes, color: .blue)
+                storageLegend(title: "其他", bytes: breakdown.otherBytes, color: .orange)
+            }
+        }.padding(.vertical, 6).accessibilityElement(children: .combine)
+            .accessibilityLabel(
+                "已占用本地缓存 \(ResourceCacheByteFormatter.bytes(summary.managedBytes))，其中图片 \(ResourceCacheByteFormatter.bytes(breakdown.imageBytes))，视频与播放 \(ResourceCacheByteFormatter.bytes(breakdown.videoBytes))，其他 \(ResourceCacheByteFormatter.bytes(breakdown.otherBytes))")
+    }
+    private func storageLegend(title: String, bytes: Int, color: Color) -> some View {
+        HStack(spacing: 5) {
+            Circle().fill(color).frame(width: 8, height: 8)
+            Text("\(title) \(ResourceCacheByteFormatter.bytes(bytes))").font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+        }
+    }
+    @ViewBuilder private func technicalDetailRows(summary: ResourceCacheSummary, isDev: Bool) -> some View {
+        cacheRow("磁盘缓存", ResourceCacheByteFormatter.bytes(summary.diskBytes), subtitle: "图片、网络响应和视频分片")
+        cacheRow(
+            "内存缓存（估算）", ResourceCacheByteFormatter.bytes(summary.estimatedMemoryBytes),
+            subtitle: "仅包含部分缓存，不代表应用总内存")
+        cacheRow(
+            "PlayURL", "\(summary.playURL.count)/\(summary.playURL.capacity)",
+            subtitle: isDev ? "命中 \(summary.playURL.hits) · 未命中 \(summary.playURL.misses)" : "播放地址缓存")
+        cacheRow(
+            "图片", "\(summary.image.memoryEntryCount) 张",
+            subtitle:
+                "磁盘 \(ResourceCacheByteFormatter.bytes(summary.image.diskUsage)) / \(ResourceCacheByteFormatter.bytes(summary.image.diskCapacity))"
+        )
+        cacheRow(
+            "API", ResourceCacheByteFormatter.bytes(summary.api.diskUsage),
+            subtitle: "内存 \(ResourceCacheByteFormatter.bytes(summary.api.memoryUsage))")
+        cacheRow(
+            "视频分片", "\(summary.videoRangeMedia.entryCount) 段",
+            subtitle:
+                "\(ResourceCacheByteFormatter.bytes(summary.videoRangeMedia.estimatedBytes)) / \(ResourceCacheByteFormatter.bytes(summary.videoRangeMedia.byteCapacity))"
+        )
+        cacheRow(
+            "播放小片段", "\(summary.progressiveMedia.entryCount) 段",
+            subtitle:
+                "\(ResourceCacheByteFormatter.bytes(summary.progressiveMedia.estimatedBytes)) / \(ResourceCacheByteFormatter.bytes(summary.progressiveMedia.byteCapacity))"
+        )
+        cacheRow(
+            "弹幕", "\(summary.danmakuSegments.danmakuSegmentCount) 段",
+            subtitle:
+                "\(ResourceCacheByteFormatter.bytes(summary.danmakuSegments.estimatedBytes)) / \(ResourceCacheByteFormatter.bytes(summary.danmakuSegments.byteCapacity))"
+        )
     }
     private func cacheRow(_ title: String, _ value: String, subtitle: String) -> some View {
         VStack(alignment: .leading, spacing: 3) {
