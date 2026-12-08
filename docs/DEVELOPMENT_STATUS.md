@@ -8503,6 +8503,7 @@
 - **已验证结果**（复用主仓共享 `Xcode-27` 缓存）：
   - `iPhone 18 Pro Max (iOS 27.0)` 模拟器（UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，Build `2.0.3 (639)`）：13 组套件执行 84 项，**82 项通过**——其中新增 `AppleHIGPartFiveFinalPolishTests`（**5/5**）、Part 1–4 全部 HIG 套件（**17/17**，总计 **22/22**）、`SearchViewModelProgressiveLoadingTests`、`UploaderSpaceOverviewTests`、`NativePrivateMessagePresentationTests`、`PrivateMessageScrollGesturePriorityTests`、`LibraryVideoOrderingTests`、`MineSearchCatalogTests` 均 **100% 通过**；2 项失败经核实均非本轮回归（`SearchFeatureTests/testArticleSearchScopeMetadata` 为本分支前既有基线断言未含 `.live`；`RootTabBarVisibilityTests/testDuoOuterRealVideoDetailPlaybackSettingsSurvivesFullscreenExitAndStaysBelowVideo` 日志证实系外网实测拉取 `BV1GJ411x7h7` 超 5 秒触发 `VideoDetailLoadTimeoutError`）。根 TabBar 规则静态校验通过（零 `.toolbarVisibility(.hidden, for: .tabBar)`）。
   - 真机 `RCe2027`（`iPhone 18 Pro Max`，UDID `00008160-001C311028434036`）：编译 `Release` Build `2.0.3 (640)` 成功（`** BUILD SUCCEEDED **`），通过 `Scripts/install_device.sh` 完成签名校验（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `4b19bd1e4f3d4e22677b957899935ba3c6b73d0bd380afeb0d5fb2828610dec4`），已原位覆盖安装并成功拉起。
+  - `iPhone Duo (iOS 27.1)` 模拟器（UDID `04780036-FD65-4893-BEC1-1401DD821C06`，按用户明确要求测试 Duo）：递增至 Build `2.0.3 (641)` 编译 `Debug` 成功（`** BUILD SUCCEEDED **`），已安装并拉起（`cc.bili`，PID `74357`）。
 - **待真机验收与后续**：
   - 待用户在真机 `RCe2027`（Build `640`）与按需在 iPhone Duo 模拟器复核：搜索常显分栏文字与直播行缓存封面、UP 主空间顶图渐变/滚动昵称/柔灰空槽、私信常驻贴底输入栏与右滑返回、媒体库非阻断 Toast 与原生搜索、深色模式下主题色块高对比白勾、直板机不再显示无效 Duo 选项、消息中心顶栏清爽无心电图图标、以及 Duo 竖内屏 3 列与浏览态状态栏回归。
   - 全 5 轮 Apple HIG 优化已全部收官，待验收后按需合并或继续微调。
