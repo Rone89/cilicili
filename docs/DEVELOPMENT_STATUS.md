@@ -8129,3 +8129,12 @@
   - `testCompactPhoneVideoSheetsUseSingleFixedBelowVideoDetent` 与 `testStackedBelowVideoSheetsStayBelowTop16x9PlayerOnDuoOuterDuoInnerPortraitAndIPadPortrait` **2/2** 全部通过（`** TEST SUCCEEDED **`）。
 - **待真机实测确认**：
   - 尚未安装 Build `571` 到物理真机 `RCe2027`；按需通过 `make device-install` 安装后即可在真机复核分P、评论回复与查看对话均固定为视频下方单一高度。
+
+
+### 本轮更新（2026-12-08：编译并安装 2.0.3 / Build 572 到真机 RCe2027）
+- **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（基于 `26ca4601`）；按构建号规范递增全部 6 处 `CURRENT_PROJECT_VERSION` 至 `572`（`MARKETING_VERSION = 2.0.3` 保持同步），未改动仓库签名配置。
+- **已验证安装结果**：
+  - 在主仓执行 `make device-install` 完成 `Release` 构建（共享 `Xcode-27` 缓存）并通过 `codesign --verify --deep --strict` 校验，产物二进制 SHA-256 为 `d161b768a1af4fe0fe1d87d993a9f54fbba9da1052cc93edfd1941587e95e8de`，Bundle ID 为 `app.bamboo2779.brussels691`。
+  - 已原位覆盖安装至物理真机 `RCe2027`（`iPhone 18 Pro Max`，UDID `00008160-001C311028434036`），`xcrun devicectl device info apps` 复核已安装版本为 `2.0.3 (572)`；末步自动拉起因设备处于锁屏态返回 `FBSOpenApplicationErrorDomain error 7 (Locked)`，解锁后可直接打开验证。
+- **待真机实测确认**：
+  - 解锁 `RCe2027` 打开 `cilicili 2.0.3 (572)`，进入 16:9 视频播放页点击分P、评论回复及「查看对话」，确认均固定在顶部视频下方的单一高度且下拉直接收起（不再停在 68% 中间半高档）。
