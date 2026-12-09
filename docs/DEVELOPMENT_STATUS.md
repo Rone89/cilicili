@@ -9232,3 +9232,31 @@
     1. 冷启动首页（直接拉取新鲜推荐）的首屏文字与封面到达速度、快速上下滑动首页/动态/搜索列表时图片无闪烁白屏及 `.avif` 显示与 `.gif`/特殊图回退 `.webp` 正常；
     2. 点进已停留预热的推荐视频、切回详情页、或二次打开刚看过的视频与详情/UP 主空间时的首帧秒开与详情填充速度；
     3. 长时间滑动与连续播放多个高码率视频下的发热、内存占用，以及设置页「清理缓存」对图片/API/视频缓存的释放是否正常。
+
+
+
+### 本轮更新（2026-12-10：Phase 4 深度资源加载加速 — 启动期 HTTP/3 预连、跨像素桶共享解码内存、表情/评论区资源统一快存、评论与弹幕首屏并行预取、全站列表预解码升级，Build 735 / 736）
+- **分支与工作区**：独立 worktree `/Users/rayc/Desktop/ccswift/build/worktrees/ui-hig-polish`，分支 `feat/apple-hig-ui-polish`（承接 `7caad08b`、`4912bc6b`、`abeb0085`，本地提交未推送；主仓 `/Users/rayc/Desktop/ccswift` 保持干净未改动）。
+- **已实现改动**：
+  1. **启动期 DNS / TLS / HTTP/3 连接预热**（`ResourceLoadingServices.swift`、`PerformanceServices.swift`、`BiliAPIClient.swift`、`AppDependencies.swift`）：
+     - 新增 `actor BiliNetworkPreconnectCoordinator`（45 秒同源冷却防抖，支持 `reset()` 与强制重连），并行以 `HEAD` + `assumesHTTP3Capable = true` 在 `RemoteImageCache` 图片连接池与 `BiliAPIClient` API 连接池内提前打热 `i0.hdslb.com` 及对端 API 主机（`api.bilibili.com` / `app.bilibili.com`）；
+     - 接入冷启动 `AppDependencies.init()`、后台切回前台 `handleAppDidBecomeActive()`，以及经 1 秒防抖后的网络切换 `refreshForPlaybackNetworkClassChange()`（并在 `RemoteImageCache.refreshNetworkSessionForPathChange()` 中取消在途 `preconnectTask` 再释放旧 `URLSession`，彻底杜绝网络抖动期间向已失效 session 建任务导致的 `NSGenericException`）。
+  2. **跨像素桶清晰度无损共享命中 & 表情/头像快存统一**（`PerformanceServices.swift`、`BiliEmoteText.swift`、`VideoDetailCommentStoreAndActions.swift`）：
+     - `RemoteImageDecodedMemoryStore` 新增按 `identity` 索引的像素桶映射，在 `.standard` 策略下当精确像素键未命中时自动复用同图近邻/更高清已解码位图（`>= 0.90x` 且 `<= max(2x, 192px)`；绝不小图拉大、`.highQualityViewer` 保持严格精确匹配），让冷启动 `480px` 预热封面与不同页面 `64–132px` 头像/表情实现跨尺寸 0ms 共享命中；`RemoteImageCache.cachedImage` 同步走该路径，异步淡入缩短至 `0.10s`。
+     - `BiliEmoteImageStore` 升级为：对非 `.gif` 的 `hdslb.com` 表情自动转为紧凑 `132px` `.avif`（保留原图回退）；`cachedImage(for:)` 同步直查 `RemoteImageDecodedMemoryStore.shared` 实现第 0 帧零占位渲染；新增 `prefetch(_:maximumConcurrentLoads:)` 并发批量预热。
+     - 视频评论页在 `applyLoadedCommentPage` 后立即并发预热前 12 条评论及预览楼中楼的作者头像（`96px`）、内联表情（`132px`）与前 6 张配图（`360px`）。
+  3. **评论与弹幕首屏并行预取 + 解除弹幕主线程绑定**（`ResourceLoadingServices.swift`、`BiliAPIClient+Comments.swift`、`VideoDetailViewModel.swift`、`VideoDetailDanmakuActions.swift`）：
+     - 移除了 `ResourceRequestLimiter.runDanmaku` 闭包上误标的 `@MainActor`（并将并发上限从 `2` 调至 `3`），使弹幕请求与 protobuf 解析完全脱离主线程；
+     - `DanmakuResourceCache` 新增 `hasCachedDanmaku(for:segmentIndex:)` 与 `coalescedFetchSegment`，防止预取与首帧消费重复发包；
+     - `VideoDetailDanmakuActions` 在缓存命中时立即应用弹幕，未命中且处于非保守环境时于起播 `120ms` 后以 `URLSessionTask.lowPriority` 静默预拉首片弹幕（不抢占首帧视频带宽）；
+     - `VideoDetailViewModel` 在 `startPlaybackAfterFastStartActivation()` 与 `loadFullDetailAndMetadata()` 自动挂载 `beginInitialCommentsLoadIfNeeded(waitForPlaybackStart: true)`，视频首帧就绪后立即后台拉取热评首屏，切到评论 Tab 零等待。
+  4. **全站视频列表无缝预解码并发升级**（`SearchViewModel.swift`、`UploaderViewModel.swift`、`LiveViewModel.swift`、`VideoDetailRelatedSectionAndActions.swift`）：
+     - 搜索页、UP 主空间、直播推荐流封面预取窗口提至 `14` 条、并发 `2 → 5`；视频详情相关推荐封面预取延迟 `550ms → 180ms`、并发 `2 → 4`。
+- **已验证结果**（复用 worktree 共享 `Xcode-27` 缓存，默认模拟器 `iPhone 18 Pro Max (iOS 27.0)`，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，`-parallel-testing-enabled NO`）：
+  - **Phase 4 专项及全链路回归**（Build `2.0.3 (735)`）：新增 `PhaseFourDeepAccelerationTests`（4 项：HTTP/3 HEAD 预连去重与冷却、跨像素桶清晰度无损共享且不降质、表情快存第 0 帧同步命中与 AVIF 缩略转换、弹幕在途请求合并与脱离 `@MainActor` 校验）+ `BiliEmoteCacheBudgetTests` + `DanmakuParserConcurrencyTests` + `DanmakuSmartMaskAndMergeTests` + `FormalStartupFeatureTests` + `HomeFeedImagePrefetchPolicyTests` + `ImageLoadingPipelineOptimizationTests` + `RemoteImageCDNFailoverTests`（11/11，覆盖并发路径切换 session 安全）+ `RemoteImageURLClarityTests` + `ResourceLoadingExperimentTests` + `ResourceLoadingServicesTests` + `RootTabBarVisibilityTests` + `SearchViewModelProgressiveLoadingTests` + `StartupAndAPILoadingOptimizationTests` + `UploaderSpaceOverviewTests` + `VideoDetailInteractionReliabilityTests` + `VideoRangeCacheOptimizationTests`，共 **17 个测试套件 189/189 全部通过**（`** TEST SUCCEEDED **`，执行耗时 52.543s）。
+  - **真机 `RCe2027` 安装**（`iPhone 18 Pro Max`，UDID `00008160-001C311028434036`）：编译 `Release` Build `2.0.3 (736)` 成功（`** BUILD SUCCEEDED **`），通过 `make device-install` 完成签名校验（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `69ec100214efe409903994db005ea5a793c5d753abde544a626b23cd1b7b0bcd`），已原位覆盖安装并成功自动拉起应用。
+- **待真机验收**：
+  - 待用户在真机 `RCe2027`（Build `736`）复核：
+    1. 冷启动进首页与首屏 `.avif` 封面加载速度（验证 `i0.hdslb.com` 预连 + 跨像素桶命中效果），以及后台切回前台后首次加载响应；
+    2. 点进视频起播瞬间弹幕是否基本随首帧同步出现，随后滑向「评论」Tab 时热评列表、评论头像、内联表情与评论配图是否瞬时直出无占位闪烁；
+    3. 搜索页、UP 主空间、直播推荐流与相关推荐列表快速浏览时的封面跟手度，以及 Wi-Fi/蜂窝切换过程中无异常闪退。

@@ -276,14 +276,14 @@ nonisolated struct LiveFeedCategory: Hashable {
         imagePrefetchTask?.cancel()
         let conservative = PlaybackEnvironment.current.shouldPreferConservativePlayback
         var seenCovers = Set<String>()
-        let coverSources = rooms.prefix(conservative ? 6 : 10).compactMap { room -> RemoteImageSource? in
+        let coverSources = rooms.prefix(conservative ? 6 : 14).compactMap { room -> RemoteImageSource? in
             guard let cover = coverSource(for: room), seenCovers.insert(cover.identity).inserted else { return nil }
             return cover.source
         }
         guard !coverSources.isEmpty else { return }
         imagePrefetchTask = Task(priority: .utility) {
             await RemoteImageCache.shared.prefetch(
-                coverSources, targetPixelSize: 420, maximumConcurrentLoads: conservative ? 1 : 2)
+                coverSources, targetPixelSize: 420, maximumConcurrentLoads: conservative ? 2 : 5)
         }
     }
     private func coverSource(for room: LiveRoom) -> (identity: String, source: RemoteImageSource)? {

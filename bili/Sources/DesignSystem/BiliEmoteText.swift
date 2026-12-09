@@ -987,14 +987,52 @@ final class BiliEmoteImageStore {
         cache.totalCostLimit = BiliEmoteCacheBudget.imageCostLimit
         placeholderCache.countLimit = 8
     }
-    func cachedImage(for url: URL) -> UIImage? { cache.object(forKey: url as NSURL) }
+    nonisolated static func optimizedEmoteURL(for url: URL, targetPixelSize: Int = 132) -> URL {
+        let normalized = url.absoluteString.normalizedBiliURL()
+        let resized = normalized.biliImageThumbnailURL(maxSide: targetPixelSize)
+        return URL(string: resized) ?? URL(string: normalized) ?? url
+    }
+    func cachedImage(for url: URL) -> UIImage? {
+        if let direct = cache.object(forKey: url as NSURL) { return direct }
+        let optimized = Self.optimizedEmoteURL(for: url)
+        if let sharedImage = RemoteImageDecodedMemoryStore.shared.image(
+            for: optimized, scale: 2, targetPixelSize: 132)
+            ?? (optimized != url
+                ? RemoteImageDecodedMemoryStore.shared.image(for: url, scale: 2, targetPixelSize: 132) : nil)
+        {
+            cache.setObject(sharedImage, forKey: url as NSURL, cost: sharedImage.memoryCost)
+            return sharedImage
+        }
+        return nil
+    }
     func image(for url: URL) async -> UIImage? {
         if let cachedImage = cachedImage(for: url) { return cachedImage }
-        if let image = await RemoteImageCache.shared.load(url: url, scale: 2, targetPixelSize: 132) {
+        let optimized = Self.optimizedEmoteURL(for: url)
+        if let image = await RemoteImageCache.shared.load(url: optimized, scale: 2, targetPixelSize: 132) {
             cache.setObject(image, forKey: url as NSURL, cost: image.memoryCost)
             return image
         }
+        if optimized != url,
+            let fallback = await RemoteImageCache.shared.load(url: url, scale: 2, targetPixelSize: 132)
+        {
+            cache.setObject(fallback, forKey: url as NSURL, cost: fallback.memoryCost)
+            return fallback
+        }
         return nil
+    }
+    func prefetch(_ urls: [URL], maximumConcurrentLoads: Int = 6) async {
+        var seen = Set<String>()
+        var sources: [RemoteImageSource] = []
+        for url in urls {
+            guard cachedImage(for: url) == nil else { continue }
+            let identity = url.absoluteString.biliImageCacheIdentityURLString()
+            guard seen.insert(identity).inserted else { continue }
+            let optimized = Self.optimizedEmoteURL(for: url)
+            sources.append(RemoteImageSource(url: optimized, fallbackURL: optimized == url ? nil : url))
+        }
+        guard !sources.isEmpty else { return }
+        await RemoteImageCache.shared.prefetch(
+            sources, scale: 2, targetPixelSize: 132, maximumConcurrentLoads: maximumConcurrentLoads)
     }
     func clear() {
         cache.removeAllObjects()

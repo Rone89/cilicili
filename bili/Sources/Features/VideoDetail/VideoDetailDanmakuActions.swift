@@ -32,6 +32,7 @@ extension VideoDetailViewModel {
         let token = UUID()
         let generation = danmakuLoadGeneration
         danmakuStartupLoadToken = token
+        prefetchInitialDanmakuSegmentIfEligible(cid: cid, around: playbackTime, generation: generation)
         danmakuStartupLoadTask = Task(priority: .utility) { [weak self] in
             guard let self else { return }
             defer { self.clearDanmakuStartupLoadTaskIfCurrent(token) }
@@ -41,6 +42,33 @@ extension VideoDetailViewModel {
             else { return }
             let currentPlaybackTime = self.stablePlayerViewModel?.currentTime ?? playbackTime
             self.scheduleDanmakuSegments(cid: cid, around: currentPlaybackTime, force: false, generation: generation)
+        }
+    }
+    private func prefetchInitialDanmakuSegmentIfEligible(cid: Int, around playbackTime: TimeInterval, generation: Int) {
+        danmakuPrefetchTask?.cancel()
+        let initialSegment = danmakuSegmentIndex(for: playbackTime)
+        let conservative = PlaybackEnvironment.current.shouldPreferConservativePlayback
+        let api = api
+        danmakuPrefetchTask = Task(priority: .utility) { [weak self] in
+            let alreadyCached = await DanmakuResourceCache.shared.hasCachedDanmaku(
+                for: cid, segmentIndex: initialSegment)
+            if alreadyCached {
+                guard let self, !Task.isCancelled, !self.isPlaybackInvalidatedForNavigation,
+                    self.selectedCID == cid, self.isDanmakuEnabled, self.danmakuLoadGeneration == generation
+                else { return }
+                self.scheduleDanmakuSegments(cid: cid, around: playbackTime, force: false, generation: generation)
+                return
+            }
+            guard !conservative else { return }
+            try? await Task.sleep(nanoseconds: 120_000_000)
+            guard !Task.isCancelled else { return }
+            let stillValid = self.map {
+                !$0.isPlaybackInvalidatedForNavigation && $0.selectedCID == cid && $0.isDanmakuEnabled
+                    && $0.danmakuLoadGeneration == generation
+            } ?? false
+            guard stillValid else { return }
+            _ = try? await api.fetchDanmakuSegmentWithState(
+                cid: cid, segmentIndex: initialSegment, priority: URLSessionTask.lowPriority)
         }
     }
     func loadFullDanmakuFallback(cid: Int, generation: Int) async {
@@ -379,6 +407,8 @@ extension VideoDetailViewModel {
         danmakuStartupLoadTask?.cancel()
         danmakuStartupLoadTask = nil
         danmakuStartupLoadToken = nil
+        danmakuPrefetchTask?.cancel()
+        danmakuPrefetchTask = nil
         danmakuTask?.cancel()
         danmakuTask = nil
         danmakuSegmentTasks.values.forEach { $0.cancel() }

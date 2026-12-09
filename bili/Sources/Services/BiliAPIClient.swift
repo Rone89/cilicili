@@ -544,6 +544,16 @@ nonisolated extension BiliAPIClient {
         _ = try? await fetchNavUser()
         if await state.freshCachedWBIKeys() == nil { await prewarmPlaybackSigningKeys() }
     }
+    func preconnectCoreHosts(feedSource: HomeRecommendFeedSourcePreference, force: Bool = false) async {
+        let targets: [URL] =
+            if force {
+                [BiliURLSessionFactory.preconnectAPIURL, BiliURLSessionFactory.preconnectAppAPIURL]
+            } else {
+                feedSource == .app ? [BiliURLSessionFactory.preconnectAPIURL] : [BiliURLSessionFactory.preconnectAppAPIURL]
+            }
+        _ = await BiliNetworkPreconnectCoordinator.shared.preconnect(
+            urls: targets, using: session, assumesHTTP3: true, force: force)
+    }
     func resetPlaybackAuthorizationState() async {
         await state.clearAllPlayURLFailuresAndTasks()
         await ResourceCacheCenter.clearAPI()

@@ -892,6 +892,7 @@ extension VideoDetailViewModel {
                 }
                 applyLoadedCommentPage(page, isInitialPage: isInitialPage)
                 let pageComments = (page.topReplies ?? []) + (page.replies ?? [])
+                scheduleCommentMediaPrefetch(for: pageComments)
                 let pageImageCount = pageComments.reduce(0) { $0 + ($1.content?.pictures.count ?? 0) }
                 PlayerMetricsLog.record(
                     .manifestStage, metricsID: detail.bvid,
@@ -1530,6 +1531,71 @@ extension VideoDetailViewModel {
         commentLoadMoreState = .idle
         didCompleteInitialCommentLoad = false
         await loadCommentsPage(presentsErrors: true)
+    }
+    func scheduleCommentMediaPrefetch(for incomingComments: [Comment]) {
+        guard !incomingComments.isEmpty, !isPlaybackInvalidatedForNavigation else { return }
+        let conservative = PlaybackEnvironment.current.shouldPreferConservativePlayback
+        let commentLimit = conservative ? 6 : 12
+        let pictureLimit = conservative ? 3 : 6
+        var seenAvatars = Set<String>()
+        var avatarSources: [RemoteImageSource] = []
+        var seenEmotes = Set<String>()
+        var emoteURLs: [URL] = []
+        var seenPictures = Set<String>()
+        var pictureSources: [RemoteImageSource] = []
+        func collect(from comment: Comment) {
+            if avatarSources.count < commentLimit,
+                let rawAvatar = comment.member?.avatar?.normalizedBiliURL(),
+                seenAvatars.insert(rawAvatar).inserted,
+                let thumb = URL(string: rawAvatar.biliAvatarThumbnailURL(size: 96))
+            {
+                avatarSources.append(RemoteImageSource(url: thumb, fallbackURL: URL(string: rawAvatar)))
+            }
+            if emoteURLs.count < (conservative ? 8 : 18), let emotes = comment.content?.emotes {
+                for emote in emotes.values {
+                    guard emoteURLs.count < (conservative ? 8 : 18),
+                        let rawURL = emote.displayURL,
+                        seenEmotes.insert(rawURL).inserted,
+                        let url = URL(string: rawURL)
+                    else { continue }
+                    emoteURLs.append(url)
+                }
+            }
+            if pictureSources.count < pictureLimit, let pictures = comment.content?.pictures {
+                for picture in pictures {
+                    guard pictureSources.count < pictureLimit else { break }
+                    let rawPic = picture.url.normalizedBiliURL()
+                    guard seenPictures.insert(rawPic).inserted,
+                        let thumb = URL(string: rawPic.biliImageThumbnailURL(maxSide: 360))
+                    else { continue }
+                    pictureSources.append(RemoteImageSource(url: thumb, fallbackURL: URL(string: rawPic)))
+                }
+            }
+        }
+        for comment in incomingComments.prefix(commentLimit) {
+            collect(from: comment)
+            for preview in (comment.replies ?? []).prefix(2) { collect(from: preview) }
+        }
+        guard !avatarSources.isEmpty || !emoteURLs.isEmpty || !pictureSources.isEmpty else { return }
+        let concurrency = conservative ? 2 : 5
+        commentMediaPrefetchTask?.cancel()
+        commentMediaPrefetchTask = Task(priority: .utility) {
+            async let avatarsTask: Void = {
+                guard !avatarSources.isEmpty else { return }
+                await RemoteImageCache.shared.prefetch(
+                    avatarSources, targetPixelSize: 96, maximumConcurrentLoads: concurrency)
+            }()
+            async let emotesTask: Void = {
+                guard !emoteURLs.isEmpty else { return }
+                await BiliEmoteImageStore.shared.prefetch(emoteURLs, maximumConcurrentLoads: concurrency)
+            }()
+            async let picturesTask: Void = {
+                guard !pictureSources.isEmpty else { return }
+                await RemoteImageCache.shared.prefetch(
+                    pictureSources, targetPixelSize: 360, maximumConcurrentLoads: conservative ? 1 : 3)
+            }()
+            _ = await (avatarsTask, emotesTask, picturesTask)
+        }
     }
 }
 

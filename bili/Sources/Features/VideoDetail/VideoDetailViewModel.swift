@@ -308,7 +308,7 @@ extension UIApplication {
     @Published var danmakuSettings: DanmakuSettings = .default {
         didSet { scheduleRenderStoreSync([.danmakuSettings, .danmaku]) }
     }
-    var danmakuTask, danmakuStartupLoadTask: Task<Void, Never>?
+    var danmakuTask, danmakuStartupLoadTask, danmakuPrefetchTask: Task<Void, Never>?
     var danmakuStartupLoadToken: UUID?
     var danmakuLoadGeneration = 0
     var danmakuSegmentTasks: [Int: Task<Void, Never>] = [:]
@@ -335,7 +335,7 @@ extension UIApplication {
     let sponsorBlockService: SponsorBlockService
     let playbackOptions: VideoDetailPlaybackOptions
     var backgroundTasks = [UUID: Task<Void, Never>]()
-    var pageLoadingTask, detailLoadingTask, playVariantSwitchTask, commentsLoadingTask: Task<Void, Never>?
+    var pageLoadingTask, detailLoadingTask, playVariantSwitchTask, commentsLoadingTask, commentMediaPrefetchTask: Task<Void, Never>?
     var pageLoadingToken, detailLoadingToken, commentsLoadingToken, playVariantSwitchToken: UUID?
     var startupPlayURLTask: Task<PlayURLData, Error>?
     var startupPlayURLTaskKey: String?
@@ -459,6 +459,8 @@ extension UIApplication {
         sponsorBlockSubtitleFetchTask?.cancel()
         danmakuTask?.cancel()
         danmakuStartupLoadTask?.cancel()
+        danmakuPrefetchTask?.cancel()
+        commentMediaPrefetchTask?.cancel()
         danmakuSegmentTasks.values.forEach { $0.cancel() }
         Self.cancelMediaWarmupsPreservingCache()
     }
@@ -576,6 +578,7 @@ extension UIApplication {
         await prioritizeCurrentPlaybackForStartup()
         scheduleUploaderAndInteractionLoadIfNeeded()
         scheduleFullDetailLoadIfNeeded(priority: .utility, waitsForFirstFrame: libraryStore.videoDetailAutoplayEnabled)
+        beginInitialCommentsLoadIfNeeded(waitForPlaybackStart: true)
         await loadPlayURLIfNeeded()
     }
     @discardableResult func activateCurrentDetailForFastStart(source: String) -> Bool {
@@ -694,6 +697,7 @@ extension UIApplication {
             beginCloudHistoryResumeFetchIfNeeded()
             schedulePlayURLLoadIfNeeded()
             scheduleUploaderAndInteractionLoadIfNeeded()
+            beginInitialCommentsLoadIfNeeded(waitForPlaybackStart: true)
             if isCurrentDetailTask { detailLoadingTask = nil }
             signpostMessage = "bvid=\(detail.bvid) loaded"
         } catch {
@@ -766,6 +770,10 @@ extension UIApplication {
     func cancelBackgroundTasks() {
         backgroundTasks.values.forEach { $0.cancel() }
         backgroundTasks.removeAll()
+        danmakuPrefetchTask?.cancel()
+        danmakuPrefetchTask = nil
+        commentMediaPrefetchTask?.cancel()
+        commentMediaPrefetchTask = nil
         cloudHistoryResumeTask?.cancel()
         cloudHistoryResumeTask = nil
         cloudHistoryResumeTaskAid = nil

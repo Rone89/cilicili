@@ -224,6 +224,9 @@ nonisolated enum BiliURLSessionFactory {
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
     static let imageUserAgent = mobileUserAgent
     static let responseCompressionHeader = "zstd, br, gzip, deflate"
+    static let preconnectImageURL = URL(string: "https://i0.hdslb.com/bfs/static/jinkela/long/images/favicon.ico")!
+    static let preconnectAPIURL = URL(string: "https://api.bilibili.com/")!
+    static let preconnectAppAPIURL = URL(string: "https://app.bilibili.com/")!
     static let sharedMediaDownloadSession: URLSession = makeImageSession()
     private static let apiURLCache = URLCache(memoryCapacity: 32 * 1024 * 1024, diskCapacity: 96 * 1024 * 1024,
         directory: URL.cachesDirectory.appending(path: "BiliAPICache", directoryHint: .isDirectory))
@@ -1398,13 +1401,39 @@ actor DanmakuResourceCache {
     private let ttl: TimeInterval
     private let danmakuLimit, byteCapacity: Int
     private var danmakuSegments: [DanmakuSegmentCacheKey: DanmakuEntry] = [:]
+    private var inFlightSegments: [DanmakuSegmentCacheKey: Task<DanmakuSegmentFetchResult, Error>] = [:]
     private var closedByOwnerCIDs: Set<Int> = []
-    private var estimatedBytes = 0, hits = 0, misses = 0, evictions = 0
+    private var estimatedBytes = 0, hits = 0, misses = 0, evictions = 0, inFlightCoalesceCount = 0
     init(ttl: TimeInterval = 30 * 60, danmakuLimit: Int = 24, byteCapacity: Int = 3 * 1024 * 1024) {
         self.ttl = ttl
         self.danmakuLimit = danmakuLimit
         self.byteCapacity = byteCapacity
     }
+    func hasCachedDanmaku(for cid: Int, segmentIndex: Int = 1) -> Bool {
+        trimExpired()
+        return danmakuSegments[DanmakuSegmentCacheKey(cid: cid, segmentIndex: segmentIndex)] != nil
+    }
+    func coalescedFetchSegment(
+        cid: Int, segmentIndex: Int, loader: @escaping @Sendable () async throws -> DanmakuSegmentFetchResult
+    ) async throws -> DanmakuSegmentFetchResult {
+        if let cached = danmaku(for: cid, segmentIndex: segmentIndex) {
+            return DanmakuSegmentFetchResult(items: cached, isClosedByOwner: isDanmakuClosedByOwner(for: cid))
+        }
+        let key = DanmakuSegmentCacheKey(cid: cid, segmentIndex: segmentIndex)
+        if let existing = inFlightSegments[key] {
+            inFlightCoalesceCount += 1
+            return try await existing.value
+        }
+        let task = Task<DanmakuSegmentFetchResult, Error>(priority: .utility) {
+            try await loader()
+        }
+        inFlightSegments[key] = task
+        defer {
+            if inFlightSegments[key] == task { inFlightSegments[key] = nil }
+        }
+        return try await task.value
+    }
+    func inFlightCoalescedCount() -> Int { inFlightCoalesceCount }
     func danmaku(for cid: Int, segmentIndex: Int = 1) -> [DanmakuItem]? {
         trimExpired()
         let key = DanmakuSegmentCacheKey(cid: cid, segmentIndex: segmentIndex)
@@ -1439,8 +1468,11 @@ actor DanmakuResourceCache {
     func clear() {
         evictions += danmakuSegments.count
         danmakuSegments.removeAll()
+        for task in inFlightSegments.values { task.cancel() }
+        inFlightSegments.removeAll()
         closedByOwnerCIDs.removeAll()
         estimatedBytes = 0
+        inFlightCoalesceCount = 0
     }
     func statistics() -> TimedResourceCacheStatistics {
         trimExpired()
@@ -1461,12 +1493,51 @@ actor DanmakuResourceCache {
     }
 }
 
+actor BiliNetworkPreconnectCoordinator {
+    static let shared = BiliNetworkPreconnectCoordinator()
+    private let cooldown: TimeInterval
+    private var lastPreconnectAtByOrigin: [String: TimeInterval] = [:]
+    init(cooldown: TimeInterval = 45) { self.cooldown = cooldown }
+    @discardableResult func preconnect(
+        urls: [URL], using session: URLSession, assumesHTTP3: Bool = true, force: Bool = false
+    ) async -> Int {
+        let now = CFAbsoluteTimeGetCurrent()
+        var targets: [URL] = []
+        var seenOrigins = Set<String>()
+        for url in urls {
+            guard let host = url.host?.lowercased(), !host.isEmpty else { continue }
+            let scheme = (url.scheme ?? "https").lowercased()
+            let origin = "\(scheme)://\(host)"
+            guard seenOrigins.insert(origin).inserted else { continue }
+            if !force, let lastAt = lastPreconnectAtByOrigin[origin], now - lastAt < cooldown { continue }
+            lastPreconnectAtByOrigin[origin] = now
+            targets.append(url)
+        }
+        guard !targets.isEmpty else { return 0 }
+        await withTaskGroup(of: Void.self) { group in
+            for url in targets {
+                group.addTask(priority: .utility) {
+                    var request = URLRequest(url: url)
+                    request.httpMethod = "HEAD"
+                    request.cachePolicy = .reloadIgnoringLocalCacheData
+                    request.timeoutInterval = 3.0
+                    request.networkServiceType = .responsiveData
+                    request.assumesHTTP3Capable = assumesHTTP3
+                    _ = try? await session.data(for: request)
+                }
+            }
+        }
+        return targets.count
+    }
+    func reset() { lastPreconnectAtByOrigin.removeAll() }
+}
+
 actor ResourceRequestLimiter {
     static let shared = ResourceRequestLimiter()
-    private let maxConcurrentDanmakuLoads = 2
+    private let maxConcurrentDanmakuLoads = 3
     private var activeDanmakuLoads = 0
     private var danmakuWaiters: [CheckedContinuation<Void, Never>] = []
-    func runDanmaku<T: Sendable>(_ operation: @MainActor @Sendable () async throws -> T) async throws -> T {
+    func runDanmaku<T: Sendable>(_ operation: @Sendable () async throws -> T) async throws -> T {
         if activeDanmakuLoads >= maxConcurrentDanmakuLoads {
             await withCheckedContinuation { danmakuWaiters.append($0) }
         }

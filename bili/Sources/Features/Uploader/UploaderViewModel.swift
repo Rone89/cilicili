@@ -377,7 +377,7 @@ enum UploaderSpaceLibraryKind: String, Hashable {
     }
     private func scheduleVideoCoverPrefetch(for incomingVideos: [VideoItem]) {
         let isConservative = PlaybackEnvironment.current.shouldPreferConservativePlayback
-        let sources = incomingVideos.prefix(isConservative ? 4 : 8).compactMap { video -> RemoteImageSource? in
+        let sources = incomingVideos.prefix(isConservative ? 4 : 14).compactMap { video -> RemoteImageSource? in
             guard let pic = video.pic?.normalizedBiliURL(),
                 let url = URL(string: pic.biliCoverThumbnailURL(width: 480, height: 270))
             else { return nil }
@@ -387,7 +387,7 @@ enum UploaderSpaceLibraryKind: String, Hashable {
         videoCoverPrefetchTask?.cancel()
         videoCoverPrefetchTask = Task(priority: .utility) {
             await RemoteImageCache.shared.prefetch(
-                sources, targetPixelSize: 480, maximumConcurrentLoads: isConservative ? 1 : 2)
+                sources, targetPixelSize: 480, maximumConcurrentLoads: isConservative ? 2 : 5)
         }
     }
     private func applyVideoPage(_ page: UploaderVideoPageResult, appending: Bool) {

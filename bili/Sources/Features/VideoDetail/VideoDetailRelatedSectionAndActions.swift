@@ -615,12 +615,12 @@ extension VideoDetailViewModel {
                     self?.clearRelatedArtworkPrefetchTaskIfCurrent(generation: prefetchGeneration)
                 }
             }
-            try? await Task.sleep(nanoseconds: 550_000_000)
+            try? await Task.sleep(nanoseconds: 180_000_000)
             guard let self, !Task.isCancelled, !self.isPlaybackInvalidatedForNavigation, self.detail.bvid == bvid,
                 self.relatedArtworkPrefetchGeneration == prefetchGeneration
             else { return }
             await RemoteImageCache.shared.prefetch(
-                sources, targetPixelSize: spec.targetPixelSize, maximumConcurrentLoads: usesCompactArtwork ? 1 : 2)
+                sources, targetPixelSize: spec.targetPixelSize, maximumConcurrentLoads: usesCompactArtwork ? 2 : 4)
         }
     }
     func refreshRelatedInBackgroundIfNeeded() async {

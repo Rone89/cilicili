@@ -349,7 +349,7 @@ extension BiliAPIClient: SearchAPIProviding {}
     }
     private func scheduleCoverPrefetch(for items: [SearchResultItem]) {
         let isConservative = PlaybackEnvironment.current.shouldPreferConservativePlayback
-        let sources = items.prefix(isConservative ? 4 : 8).compactMap { item -> RemoteImageSource? in
+        let sources = items.prefix(isConservative ? 4 : 14).compactMap { item -> RemoteImageSource? in
             switch item {
             case .video(let video):
                 guard let pic = video.pic?.normalizedBiliURL(),
@@ -371,7 +371,7 @@ extension BiliAPIClient: SearchAPIProviding {}
         coverPrefetchTask?.cancel()
         coverPrefetchTask = Task(priority: .utility) {
             await RemoteImageCache.shared.prefetch(
-                sources, targetPixelSize: 480, maximumConcurrentLoads: isConservative ? 1 : 2)
+                sources, targetPixelSize: 480, maximumConcurrentLoads: isConservative ? 2 : 5)
         }
     }
 }

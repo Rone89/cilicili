@@ -14,7 +14,7 @@ import UIKit
     private var sessionCancellables = Set<AnyCancellable>()
     private var hasScheduledStartupWork = false
     private var hasCompletedStartupMaintenance = false
-    private var earlyHomeRecommendPrefetchTask, startupWarmupTask, startupMaintenanceTask: Task<Void, Never>?
+    private var earlyHomeRecommendPrefetchTask, networkPreconnectTask, startupWarmupTask, startupMaintenanceTask: Task<Void, Never>?
     private let playbackNetworkRefreshCoordinator = PlaybackNetworkRefreshCoordinator()
     init() {
         let sessionStore = SessionStore()
@@ -90,9 +90,20 @@ import UIKit
         {
             earlyHomeRecommendPrefetchTask = Task(priority: .userInitiated) { await api.prewarmInitialRecommendFeed() }
         }
+        if UITestFixtureScenario.current == nil,
+            ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil
+        {
+            let feedSource = libraryStore.homeRecommendFeedSourcePreference
+            networkPreconnectTask = Task(priority: .userInitiated) {
+                async let imageWarm: Void = RemoteImageCache.shared.preconnectImageHost()
+                async let apiWarm: Void = api.preconnectCoreHosts(feedSource: feedSource)
+                _ = await (imageWarm, apiWarm)
+            }
+        }
     }
     deinit {
         earlyHomeRecommendPrefetchTask?.cancel()
+        networkPreconnectTask?.cancel()
         startupWarmupTask?.cancel()
         startupMaintenanceTask?.cancel()
     }
@@ -172,6 +183,13 @@ import UIKit
         guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
         if hasCompletedStartupMaintenance {
             refreshPlaybackCDNProbeOnAppActivationIfNeeded()
+            let api = api
+            let feedSource = libraryStore.homeRecommendFeedSourcePreference
+            Task(priority: .utility) {
+                async let imageWarm: Void = RemoteImageCache.shared.preconnectImageHost()
+                async let apiWarm: Void = api.preconnectCoreHosts(feedSource: feedSource)
+                _ = await (imageWarm, apiWarm)
+            }
         } else {
             scheduleStartupWorkIfNeeded()
         }
@@ -179,11 +197,18 @@ import UIKit
     private func refreshForPlaybackNetworkClassChange() {
         StageOneBaselineMetricsStore.shared.recordNetworkRefreshBatch()
         libraryStore.syncPlaybackCDNProbeSnapshotForCurrentContext()
+        let api = api
+        let feedSource = libraryStore.homeRecommendFeedSourcePreference
         Task(priority: .utility) { [libraryStore] in
             await RemoteImageCache.shared.refreshNetworkSessionForPathChange()
             BiliPlaybackNetworkSessionPool.shared.refreshForNetworkPathChange()
             PlaybackRangeStreamingSessionCoordinator.refreshForNetworkPathChange()
             PlaybackCDNProbeCoordinator.shared.refreshIfNeeded(libraryStore: libraryStore)
+            guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
+            await BiliNetworkPreconnectCoordinator.shared.reset()
+            async let imageWarm: Void = RemoteImageCache.shared.preconnectImageHost(force: true)
+            async let apiWarm: Void = api.preconnectCoreHosts(feedSource: feedSource, force: true)
+            _ = await (imageWarm, apiWarm)
         }
     }
 }

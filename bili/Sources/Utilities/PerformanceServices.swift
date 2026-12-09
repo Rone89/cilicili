@@ -2851,9 +2851,17 @@ nonisolated final class RemoteImageClarityPresetCache: @unchecked Sendable {
 
 nonisolated final class RemoteImageDecodedMemoryStore: @unchecked Sendable {
     static let shared = RemoteImageDecodedMemoryStore()
+    private struct BucketEntry: Equatable {
+        let pixelSize: Int
+        let cacheKey: String
+    }
+    private struct MetadataState {
+        var keys = Set<String>()
+        var bucketsByIdentity: [String: [BucketEntry]] = [:]
+    }
     private let cache = NSCache<NSString, UIImage>()
     private let sourcePixelSizes = NSCache<NSString, NSValue>()
-    private let metadataLock = OSAllocatedUnfairLock<Set<String>>(initialState: [])
+    private let metadataLock = OSAllocatedUnfairLock<MetadataState>(initialState: MetadataState())
     init() {
         let initialBudget = RemoteImageAdaptiveBudget.current
         sourcePixelSizes.countLimit = 2_048
@@ -2861,7 +2869,7 @@ nonisolated final class RemoteImageDecodedMemoryStore: @unchecked Sendable {
         cache.totalCostLimit = initialBudget.memoryCostLimit
     }
     var totalCostLimit: Int { cache.totalCostLimit }
-    var trackedEntryCount: Int { metadataLock.withLock(\.count) }
+    var trackedEntryCount: Int { metadataLock.withLock { $0.keys.count } }
     func applyLimits(countLimit: Int, costLimit: Int) {
         cache.countLimit = countLimit
         cache.totalCostLimit = costLimit
@@ -2871,8 +2879,41 @@ nonisolated final class RemoteImageDecodedMemoryStore: @unchecked Sendable {
         for url: URL, scale: CGFloat = 1, targetPixelSize: Int? = nil,
         decodePolicy: RemoteImageDecodePolicy = .standard
     ) -> UIImage? {
-        let key = Self.cacheKeyString(for: url, scale: scale, targetPixelSize: targetPixelSize, decodePolicy: decodePolicy)
-        return cache.object(forKey: key as NSString)
+        let effectivePixelSize = RemoteImageDecodeSizing.effectiveTargetPixelSize(
+            targetPixelSize, scale: scale, policy: decodePolicy, environment: PlaybackEnvironment.current)
+        let identity = url.absoluteString.biliImageCacheIdentityURLString()
+        let exactKey = "\(identity)#px=\(effectivePixelSize)"
+        if let exact = cache.object(forKey: exactKey as NSString) { return exact }
+        guard decodePolicy == .standard, effectivePixelSize > 0 else { return nil }
+        let buckets = metadataLock.withLock { $0.bucketsByIdentity[identity] }
+        guard let buckets, !buckets.isEmpty else { return nil }
+        let minimumAcceptable = Int((Double(effectivePixelSize) * 0.90).rounded(.down))
+        let maximumAcceptable = max(effectivePixelSize * 2, 192)
+        var bestEntry: (pixelSize: Int, image: UIImage)?
+        for bucket in buckets {
+            guard let candidateImage = cache.object(forKey: bucket.cacheKey as NSString) else { continue }
+            let qualifies: Bool
+            if bucket.pixelSize == 0 {
+                qualifies = effectivePixelSize <= 960
+            } else {
+                qualifies = bucket.pixelSize >= minimumAcceptable && bucket.pixelSize <= maximumAcceptable
+            }
+            guard qualifies else { continue }
+            if let existing = bestEntry {
+                let candidateIsAtLeastTarget = bucket.pixelSize == 0 || bucket.pixelSize >= effectivePixelSize
+                let existingIsAtLeastTarget = existing.pixelSize == 0 || existing.pixelSize >= effectivePixelSize
+                if candidateIsAtLeastTarget && !existingIsAtLeastTarget {
+                    bestEntry = (bucket.pixelSize, candidateImage)
+                } else if candidateIsAtLeastTarget == existingIsAtLeastTarget {
+                    let candidateDelta = bucket.pixelSize == 0 ? Int.max : abs(bucket.pixelSize - effectivePixelSize)
+                    let existingDelta = existing.pixelSize == 0 ? Int.max : abs(existing.pixelSize - effectivePixelSize)
+                    if candidateDelta < existingDelta { bestEntry = (bucket.pixelSize, candidateImage) }
+                }
+            } else {
+                bestEntry = (bucket.pixelSize, candidateImage)
+            }
+        }
+        return bestEntry?.image
     }
     func sourcePixelSize(forIdentity identity: String) -> CGSize? {
         sourcePixelSizes.object(forKey: identity as NSString)?.cgSizeValue
@@ -2881,17 +2922,33 @@ nonisolated final class RemoteImageDecodedMemoryStore: @unchecked Sendable {
         if let sourcePixelSize {
             sourcePixelSizes.setObject(NSValue(cgSize: sourcePixelSize), forKey: identity as NSString)
         }
+        let parsedPixelSize = Self.parsedPixelSize(fromCacheKey: key)
         cache.setObject(image, forKey: key as NSString, cost: image.memoryCost)
-        metadataLock.withLock { keys in
-            keys.insert(key)
-            if keys.count > 4_096 { keys = keys.filter { cache.object(forKey: $0 as NSString) != nil } }
+        metadataLock.withLock { state in
+            state.keys.insert(key)
+            if let parsedPixelSize {
+                var list = state.bucketsByIdentity[identity] ?? []
+                if !list.contains(where: { $0.cacheKey == key }) {
+                    list.append(BucketEntry(pixelSize: parsedPixelSize, cacheKey: key))
+                    if list.count > 4 { list.removeFirst(list.count - 4) }
+                    state.bucketsByIdentity[identity] = list
+                }
+            }
+            if state.keys.count > 4_096 {
+                state.keys = state.keys.filter { cache.object(forKey: $0 as NSString) != nil }
+                state.bucketsByIdentity = state.bucketsByIdentity.compactMapValues { list in
+                    let live = list.filter { cache.object(forKey: $0.cacheKey as NSString) != nil }
+                    return live.isEmpty ? nil : live
+                }
+            }
         }
     }
     @discardableResult func clear() -> Int {
         cache.removeAllObjects()
-        return metadataLock.withLock { keys in
-            let count = keys.count
-            keys.removeAll()
+        return metadataLock.withLock { state in
+            let count = state.keys.count
+            state.keys.removeAll()
+            state.bucketsByIdentity.removeAll()
             return count
         }
     }
@@ -2901,6 +2958,10 @@ nonisolated final class RemoteImageDecodedMemoryStore: @unchecked Sendable {
         let effectivePixelSize = RemoteImageDecodeSizing.effectiveTargetPixelSize(
             targetPixelSize, scale: scale, policy: decodePolicy, environment: PlaybackEnvironment.current)
         return "\(url.absoluteString.biliImageCacheIdentityURLString())#px=\(effectivePixelSize)"
+    }
+    private static func parsedPixelSize(fromCacheKey key: String) -> Int? {
+        guard let markerRange = key.range(of: "#px=", options: .backwards) else { return nil }
+        return Int(key[markerRange.upperBound...])
     }
 }
 
@@ -3261,7 +3322,7 @@ struct CachedRemoteImage<Content: View, Placeholder: View>: View {
             if let image {
                 content(Image(uiImage: image)).transition(animatesAppearance ? .opacity : .identity)
             } else { placeholder(loader.phase == .failed && reloadToken == 0 ? .loading : loader.phase, retry) }
-        }.animation(animatesAppearance ? .easeInOut(duration: 0.16) : nil, value: image != nil).onChange(
+        }.animation(animatesAppearance ? .easeInOut(duration: 0.10) : nil, value: image != nil).onChange(
             of: loader.phase
         ) { _, phase in scheduleAutomaticRetryIfNeeded(for: phase) }.task(id: taskKey) {
             guard needsLoad else {
@@ -3483,7 +3544,7 @@ actor RemoteImageCache {
     private var failedLoads: [ImageCacheKey: Date] = [:]
     private var avifUnsupportedBaseIdentities = Set<String>()
     private var appliedBudget: RemoteImageAdaptiveBudget?
-    private var diskTrimTask: Task<Void, Never>?
+    private var diskTrimTask, preconnectTask: Task<Void, Never>?
     private var session: URLSession
     private let makeSession: @Sendable () -> URLSession
     private let failedLoadTTL: TimeInterval = 2
@@ -3525,9 +3586,22 @@ actor RemoteImageCache {
         if RemoteImageDiagnosticsSettings.isRecordingEnabled { evictions += evicted }
         if cancelInFlight { cancelAllInFlightLoads() }
     }
+    func preconnectImageHost(force: Bool = false) async {
+        let activeSession = session
+        preconnectTask?.cancel()
+        let task = Task(priority: .utility) {
+            guard !Task.isCancelled else { return }
+            _ = await BiliNetworkPreconnectCoordinator.shared.preconnect(
+                urls: [BiliURLSessionFactory.preconnectImageURL], using: activeSession, assumesHTTP3: true, force: force)
+        }
+        preconnectTask = task
+        await task.value
+    }
     func refreshNetworkSessionForPathChange() {
         applyAdaptiveBudgetIfNeeded()
         RemoteImageCDNHealthMemory.shared.reset()
+        preconnectTask?.cancel()
+        preconnectTask = nil
         let oldSession = session
         session = makeSession()
         oldSession.finishTasksAndInvalidate()
@@ -3909,8 +3983,7 @@ actor RemoteImageCache {
     private func cachedImage(for url: URL, scale: CGFloat, targetPixelSize: Int?,
         decodePolicy: RemoteImageDecodePolicy = .standard) -> UIImage? {
         decodedMemoryStore.image(
-            forCacheKey: cacheKey(for: url, scale: scale, targetPixelSize: targetPixelSize, decodePolicy: decodePolicy)
-                .stringKey
+            for: url, scale: scale, targetPixelSize: targetPixelSize, decodePolicy: decodePolicy
         )
     }
     private func imageCandidateURLs(for url: URL) -> [URL] {

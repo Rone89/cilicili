@@ -1271,8 +1271,10 @@ extension BiliAPIClient {
         return DanmakuRequestContext(commentURL: commentURL, apiURL: baseURL,
             guestModeCookieHeader: snapshot.guestModeEnabled ? snapshot.anonymousCookieHeader : nil)
     }
-    func fetchDanmakuData(for request: URLRequest) async throws -> (Data, URLResponse) {
-        try await data(for: request, priority: URLSessionTask.defaultPriority)
+    func fetchDanmakuData(for request: URLRequest, priority: Float = URLSessionTask.defaultPriority) async throws
+        -> (Data, URLResponse)
+    {
+        try await data(for: request, priority: priority)
     }
     func fetchDanmaku(cid: Int) async throws -> [DanmakuItem] {
         if let cached = await DanmakuResourceCache.shared.danmaku(for: cid, segmentIndex: 0) { return cached }
@@ -1297,34 +1299,40 @@ extension BiliAPIClient {
     func fetchDanmakuSegment(cid: Int, segmentIndex: Int) async throws -> [DanmakuItem] {
         try await fetchDanmakuSegmentWithState(cid: cid, segmentIndex: segmentIndex).items
     }
-    func fetchDanmakuSegmentWithState(cid: Int, segmentIndex: Int) async throws -> DanmakuSegmentFetchResult {
+    func fetchDanmakuSegmentWithState(
+        cid: Int, segmentIndex: Int, priority: Float = URLSessionTask.defaultPriority
+    ) async throws -> DanmakuSegmentFetchResult {
         let normalizedSegmentIndex = max(1, segmentIndex)
-        if let cached = await DanmakuResourceCache.shared.danmaku(for: cid, segmentIndex: normalizedSegmentIndex) {
-            return DanmakuSegmentFetchResult(
-                items: cached, isClosedByOwner: await DanmakuResourceCache.shared.isDanmakuClosedByOwner(for: cid))
-        }
-        return try await ResourceRequestLimiter.shared.runDanmaku { [self] in
-            if let cached = await DanmakuResourceCache.shared.danmaku(for: cid, segmentIndex: normalizedSegmentIndex) {
-                return DanmakuSegmentFetchResult(
-                    items: cached, isClosedByOwner: await DanmakuResourceCache.shared.isDanmakuClosedByOwner(for: cid))
+        return try await DanmakuResourceCache.shared.coalescedFetchSegment(
+            cid: cid, segmentIndex: normalizedSegmentIndex
+        ) { [self] in
+            try await ResourceRequestLimiter.shared.runDanmaku { [self] in
+                if let cached = await DanmakuResourceCache.shared.danmaku(for: cid, segmentIndex: normalizedSegmentIndex)
+                {
+                    return DanmakuSegmentFetchResult(
+                        items: cached,
+                        isClosedByOwner: await DanmakuResourceCache.shared.isDanmakuClosedByOwner(for: cid))
+                }
+                let context = await danmakuRequestContext()
+                var request = try await makeRequest(base: context.apiURL, path: "/x/v2/dm/web/seg.so",
+                    query: ["type": "1", "oid": String(cid), "segment_index": String(normalizedSegmentIndex)],
+                    referer: "https://www.bilibili.com", userAgent: Self.webUserAgent,
+                    cookieHeader: context.guestModeCookieHeader, cachePolicy: .returnCacheDataElseLoad)
+                request.networkServiceType = .responsiveData
+                request.timeoutInterval = 8
+                request.setValue("application/octet-stream,*/*", forHTTPHeaderField: "Accept")
+                let (data, response) = try await fetchDanmakuData(for: request, priority: priority)
+                guard let httpResponse = response as? HTTPURLResponse, (200..<300).contains(httpResponse.statusCode)
+                else {
+                    throw BiliAPIError.emptyData
+                }
+                let parsed = try await Self.parseDanmakuSegmentResult(
+                    data, context: DanmakuSegmentParseContext(cid: cid, segmentIndex: normalizedSegmentIndex))
+                await DanmakuResourceCache.shared.storeDanmaku(
+                    parsed.items, for: cid, segmentIndex: normalizedSegmentIndex)
+                if parsed.isClosedByOwner { await DanmakuResourceCache.shared.storeDanmakuClosedByOwner(true, for: cid) }
+                return DanmakuSegmentFetchResult(items: parsed.items, isClosedByOwner: parsed.isClosedByOwner)
             }
-            let context = await danmakuRequestContext()
-            var request = try await makeRequest(base: context.apiURL, path: "/x/v2/dm/web/seg.so",
-                query: ["type": "1", "oid": String(cid), "segment_index": String(normalizedSegmentIndex)],
-                referer: "https://www.bilibili.com", userAgent: Self.webUserAgent,
-                cookieHeader: context.guestModeCookieHeader, cachePolicy: .returnCacheDataElseLoad)
-            request.networkServiceType = .responsiveData
-            request.timeoutInterval = 8
-            request.setValue("application/octet-stream,*/*", forHTTPHeaderField: "Accept")
-            let (data, response) = try await fetchDanmakuData(for: request)
-            guard let httpResponse = response as? HTTPURLResponse, (200..<300).contains(httpResponse.statusCode) else {
-                throw BiliAPIError.emptyData
-            }
-            let parsed = try await Self.parseDanmakuSegmentResult(
-                data, context: DanmakuSegmentParseContext(cid: cid, segmentIndex: normalizedSegmentIndex))
-            await DanmakuResourceCache.shared.storeDanmaku(parsed.items, for: cid, segmentIndex: normalizedSegmentIndex)
-            if parsed.isClosedByOwner { await DanmakuResourceCache.shared.storeDanmakuClosedByOwner(true, for: cid) }
-            return DanmakuSegmentFetchResult(items: parsed.items, isClosedByOwner: parsed.isClosedByOwner)
         }
     }
     func sendVideoDanmaku(_ request: DanmakuPostRequest) async throws -> DanmakuPostResponse {
