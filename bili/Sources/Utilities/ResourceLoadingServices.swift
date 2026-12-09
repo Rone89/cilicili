@@ -249,7 +249,7 @@ nonisolated enum BiliURLSessionFactory {
         let config = URLSessionConfiguration.default
         config.requestCachePolicy = .returnCacheDataElseLoad
         config.urlCache = imageURLCache
-        config.httpMaximumConnectionsPerHost = 8
+        config.httpMaximumConnectionsPerHost = 12
         config.waitsForConnectivity = true
         config.networkServiceType = .responsiveData
         config.timeoutIntervalForRequest = 10

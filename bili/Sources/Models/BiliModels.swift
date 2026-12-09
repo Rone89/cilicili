@@ -4339,6 +4339,21 @@ nonisolated struct DynamicArchiveStat: Decodable, Hashable {
     }
 }
 
+nonisolated private enum BiliImageCacheIdentityMemo {
+    private static let cache: NSCache<NSString, NSString> = {
+        let cache = NSCache<NSString, NSString>()
+        cache.countLimit = 4_096
+        return cache
+    }()
+    static func value(for key: String, compute: () -> String) -> String {
+        let nsKey = key as NSString
+        if let cached = cache.object(forKey: nsKey) { return cached as String }
+        let computed = compute()
+        cache.setObject(computed as NSString, forKey: nsKey)
+        return computed
+    }
+}
+
 nonisolated private enum BiliModelCompiledRegex {
     static let spaceMIDRegexes: [NSRegularExpression] = [
         #"(?i)space\.bilibili\.com/(\d+)"#, #"(?i)bilibili://space/(\d+)"#, #"(?i)(?:^|[?&])(?:mid|uid|vmid)=(\d+)"#,
@@ -4405,22 +4420,28 @@ nonisolated extension String {
                 maximumPixelLength: maximumPixelLength))
     }
     func biliImageCacheIdentityURLString() -> String {
-        let normalized = normalizedBiliURL()
-        guard normalized.contains("hdslb.com") else { return normalized }
-        let base = normalized.biliImageBaseURL()
-        let fullRange = NSRange(normalized.startIndex..<normalized.endIndex, in: normalized)
-        if normalized.hasSuffix("_0e.webp"),
-            let match = BiliModelCompiledRegex.fit0eWebpSuffixRegex?.firstMatch(in: normalized, range: fullRange),
-            let suffix = Range(match.range, in: normalized)
-        { return "\(base)#fit\(normalized[suffix])" }
-        let hasAtWidthSuffix = normalized.contains("@")
-            && BiliModelCompiledRegex.atWidthResizeRegex?.firstMatch(in: normalized, range: fullRange) != nil
-        guard normalized.contains("imageView2") || hasAtWidthSuffix else { return base }
-        let sourcePixelBucket = normalized.biliImageURLPixelBucket.map { "#src-\($0)" } ?? ""
-        if let ratio = normalized.biliImageURLAspectRatio {
-            return "\(base)#crop-\(Int((ratio * 100).rounded()))\(sourcePixelBucket)"
+        BiliImageCacheIdentityMemo.value(for: self) {
+            let normalized = normalizedBiliURL()
+            guard normalized.contains("hdslb.com") else { return normalized }
+            let base = normalized.biliImageCanonicalIdentityBaseURL()
+            let fullRange = NSRange(normalized.startIndex..<normalized.endIndex, in: normalized)
+            if normalized.hasSuffix("_0e.webp"),
+                let match = BiliModelCompiledRegex.fit0eWebpSuffixRegex?.firstMatch(in: normalized, range: fullRange),
+                let suffix = Range(match.range, in: normalized)
+            { return "\(base)#fit\(normalized[suffix])" }
+            let hasAtWidthSuffix = normalized.contains("@")
+                && BiliModelCompiledRegex.atWidthResizeRegex?.firstMatch(in: normalized, range: fullRange) != nil
+            guard normalized.contains("imageView2") || hasAtWidthSuffix else { return base }
+            let sourcePixelBucket = normalized.biliImageURLPixelBucket.map { "#src-\($0)" } ?? ""
+            if let ratio = normalized.biliImageURLAspectRatio {
+                return "\(base)#crop-\(Int((ratio * 100).rounded()))\(sourcePixelBucket)"
+            }
+            return "\(base)#fit\(sourcePixelBucket)"
         }
-        return "\(base)#fit\(sourcePixelBucket)"
+    }
+    func biliResizeWebPFallbackURLString() -> String? {
+        guard contains("hdslb.com"), contains("@"), hasSuffix(".avif") else { return nil }
+        return String(dropLast(5)) + ".webp"
     }
     static func biliThumbnailMaxPixelSide(fitting size: CGSize, scale: CGFloat, maximumPixelLength: Int = 1280) -> Int {
         Swift.max(biliThumbnailPixelLength(size.width, scale: scale, maximum: maximumPixelLength),
@@ -4469,8 +4490,11 @@ nonisolated extension String {
         return ((maxSide + 159) / 160) * 160
     }
     private func biliResizeSuffixURL(dimensions: String) -> String {
+        let base = biliImageBaseURL()
         let qualitySuffix = RemoteImageClarityPreset.stored().quality.map { "_\($0)q" } ?? ""
-        return "\(biliImageBaseURL())@\(dimensions)\(qualitySuffix).webp"
+        let lowerBase = base.lowercased()
+        let formatExtension = lowerBase.hasSuffix(".gif") ? "webp" : "avif"
+        return "\(base)@\(dimensions)\(qualitySuffix).\(formatExtension)"
     }
     private static func biliThumbnailPixelLength(_ points: CGFloat, scale: CGFloat, minimum: Int = 96, maximum: Int)
         -> Int {
@@ -4481,6 +4505,16 @@ nonisolated extension String {
         var base = String(self[..<(firstIndex(of: "?") ?? endIndex)])
         let lastSlash = base.lastIndex(of: "/") ?? base.startIndex
         if let suffixStart = base[lastSlash...].firstIndex(of: "@") { base = String(base[..<suffixStart]) }
+        return base
+    }
+    private func biliImageCanonicalIdentityBaseURL() -> String {
+        let base = biliImageBaseURL()
+        if base.hasPrefix("https://i1.hdslb.com/") {
+            return "https://i0.hdslb.com/" + base.dropFirst("https://i1.hdslb.com/".count)
+        }
+        if base.hasPrefix("https://i2.hdslb.com/") {
+            return "https://i0.hdslb.com/" + base.dropFirst("https://i2.hdslb.com/".count)
+        }
         return base
     }
     func removingHTMLTags() -> String {

@@ -710,7 +710,9 @@ nonisolated enum PerformanceAcceptancePlayerLogAnalyzer {
         )
         let bucketAligned =
             resolved?.targetPixelSize == 480 && resolved?.url.absoluteString == expectedPrefetchURL
-            && (!alignmentTarget.contains("hdslb.com") || resolved?.url.absoluteString.hasSuffix(".webp") == true)
+            && (!alignmentTarget.contains("hdslb.com")
+                || resolved?.url.absoluteString.hasSuffix(".avif") == true
+                || resolved?.url.absoluteString.hasSuffix(".webp") == true)
             && (!alignmentTarget.contains("hdslb.com") || resolved?.fallbackURL?.absoluteString == alignmentTarget)
         var metrics: [(String, String)] = [
             ("waterfallBucket", "\(resolved?.targetPixelSize ?? 0)"), ("prefetchAligned", boolText(bucketAligned)),

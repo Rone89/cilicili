@@ -224,9 +224,9 @@ actor DynamicFeedDiskSnapshotStore {
             Task { await ResourceLoadingForegroundPriorityGate.shared.beginFirstScreenPriorityWindow(for: .dynamic) }
         }
         let environment = PlaybackEnvironment.current
-        let snapshot = Array(items.prefix(environment.shouldPreferConservativePlayback ? 5 : 8))
-        let adaptiveDelay = initialDelay + (environment.shouldPreferConservativePlayback ? 0.45 : 0.2)
-        resourcePrefetchDebouncer.schedule(delay: .milliseconds(max(Int64((adaptiveDelay * 1000).rounded()), 120))) {
+        let snapshot = Array(items.prefix(environment.shouldPreferConservativePlayback ? 5 : 12))
+        let adaptiveDelay = initialDelay + (environment.shouldPreferConservativePlayback ? 0.30 : 0.04)
+        resourcePrefetchDebouncer.schedule(delay: .milliseconds(max(Int64((adaptiveDelay * 1000).rounded()), 40))) {
             [weak self] in
             guard let self else { return }
             self.scheduleImagePrefetch(for: snapshot)
@@ -247,20 +247,18 @@ actor DynamicFeedDiskSnapshotStore {
         let expandedSize = DynamicImageThumbnailSizing.targetPixelSize(
             usesExpandedImage: true, usesCompactImages: conservative)
         let coverSize = conservative ? 360 : 480
-        let maxConcurrency = conservative ? 1 : 2
+        let maxConcurrency = conservative ? 2 : 6
         imagePrefetchTask = Task(priority: .utility) {
             guard !Task.isCancelled else { return }
             async let compactImages: Void = RemoteImageCache.shared.prefetch(
                 plan.compact, targetPixelSize: compactSize, maximumConcurrentLoads: maxConcurrency)
             async let covers: Void = RemoteImageCache.shared.prefetch(
                 plan.covers, targetPixelSize: coverSize, maximumConcurrentLoads: maxConcurrency)
-            _ = await (compactImages, covers)
-            guard !Task.isCancelled else { return }
             async let expandedImages: Void = RemoteImageCache.shared.prefetch(
-                plan.expanded, targetPixelSize: expandedSize, maximumConcurrentLoads: 1)
+                plan.expanded, targetPixelSize: expandedSize, maximumConcurrentLoads: conservative ? 1 : 3)
             async let avatars: Void = RemoteImageCache.shared.prefetch(
-                plan.avatars, targetPixelSize: 96, maximumConcurrentLoads: 1)
-            _ = await (expandedImages, avatars)
+                plan.avatars, targetPixelSize: 96, maximumConcurrentLoads: conservative ? 1 : 3)
+            _ = await (compactImages, covers, expandedImages, avatars)
         }
     }
     private func dynamicImagePrefetchPlan(for items: [DynamicFeedItem], conservative: Bool) -> (

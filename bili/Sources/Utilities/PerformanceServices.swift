@@ -1,9 +1,11 @@
 import AVFoundation
 import Combine
+import CryptoKit
 import ImageIO
 import OSLog
 import SwiftUI
 import UIKit
+import os
 
 enum VideoPreloadMediaWarmupMode: Sendable {
     case full, routePlanOnly
@@ -2566,6 +2568,12 @@ nonisolated enum RemoteImageClarityPreset: String, CaseIterable, Identifiable, C
         }
     }
     static func stored(in userDefaults: UserDefaults = .standard) -> RemoteImageClarityPreset {
+        if userDefaults === UserDefaults.standard {
+            return RemoteImageClarityPresetCache.shared.current()
+        }
+        return resolveStored(in: userDefaults)
+    }
+    fileprivate static func resolveStored(in userDefaults: UserDefaults) -> RemoteImageClarityPreset {
         if let rawValue = userDefaults.string(forKey: storageKey),
             let preset = RemoteImageClarityPreset(rawValue: rawValue)
         { return preset }
@@ -2578,6 +2586,316 @@ nonisolated enum RemoteImageClarityPreset: String, CaseIterable, Identifiable, C
             }
         }
         return defaultValue
+    }
+}
+
+nonisolated final class RemoteImageClarityPresetCache: @unchecked Sendable {
+    static let shared = RemoteImageClarityPresetCache()
+    private let cachedPreset = OSAllocatedUnfairLock<RemoteImageClarityPreset?>(initialState: nil)
+    private var observer: NSObjectProtocol?
+    private init() {
+        observer = NotificationCenter.default.addObserver(
+            forName: UserDefaults.didChangeNotification, object: UserDefaults.standard, queue: nil
+        ) { [weak self] _ in
+            self?.invalidate()
+        }
+    }
+    func current() -> RemoteImageClarityPreset {
+        if let cached = cachedPreset.withLock({ $0 }) { return cached }
+        let resolved = RemoteImageClarityPreset.resolveStored(in: .standard)
+        cachedPreset.withLock { $0 = resolved }
+        return resolved
+    }
+    func invalidate() { cachedPreset.withLock { $0 = nil } }
+}
+
+nonisolated final class RemoteImageDecodedMemoryStore: @unchecked Sendable {
+    static let shared = RemoteImageDecodedMemoryStore()
+    private let cache = NSCache<NSString, UIImage>()
+    private let sourcePixelSizes = NSCache<NSString, NSValue>()
+    private let metadataLock = OSAllocatedUnfairLock<Set<String>>(initialState: [])
+    init() {
+        let initialBudget = RemoteImageAdaptiveBudget.current
+        sourcePixelSizes.countLimit = 2_048
+        cache.countLimit = initialBudget.memoryEntryLimit
+        cache.totalCostLimit = initialBudget.memoryCostLimit
+    }
+    var totalCostLimit: Int { cache.totalCostLimit }
+    var trackedEntryCount: Int { metadataLock.withLock(\.count) }
+    func applyLimits(countLimit: Int, costLimit: Int) {
+        cache.countLimit = countLimit
+        cache.totalCostLimit = costLimit
+    }
+    func image(forCacheKey key: String) -> UIImage? { cache.object(forKey: key as NSString) }
+    func image(
+        for url: URL, scale: CGFloat = 1, targetPixelSize: Int? = nil,
+        decodePolicy: RemoteImageDecodePolicy = .standard
+    ) -> UIImage? {
+        let key = Self.cacheKeyString(for: url, scale: scale, targetPixelSize: targetPixelSize, decodePolicy: decodePolicy)
+        return cache.object(forKey: key as NSString)
+    }
+    func sourcePixelSize(forIdentity identity: String) -> CGSize? {
+        sourcePixelSizes.object(forKey: identity as NSString)?.cgSizeValue
+    }
+    func store(_ image: UIImage, forCacheKey key: String, identity: String, sourcePixelSize: CGSize?) {
+        if let sourcePixelSize {
+            sourcePixelSizes.setObject(NSValue(cgSize: sourcePixelSize), forKey: identity as NSString)
+        }
+        cache.setObject(image, forKey: key as NSString, cost: image.memoryCost)
+        metadataLock.withLock { keys in
+            keys.insert(key)
+            if keys.count > 4_096 { keys = keys.filter { cache.object(forKey: $0 as NSString) != nil } }
+        }
+    }
+    @discardableResult func clear() -> Int {
+        cache.removeAllObjects()
+        return metadataLock.withLock { keys in
+            let count = keys.count
+            keys.removeAll()
+            return count
+        }
+    }
+    static func cacheKeyString(
+        for url: URL, scale: CGFloat, targetPixelSize: Int?, decodePolicy: RemoteImageDecodePolicy
+    ) -> String {
+        let effectivePixelSize = RemoteImageDecodeSizing.effectiveTargetPixelSize(
+            targetPixelSize, scale: scale, policy: decodePolicy, environment: PlaybackEnvironment.current)
+        return "\(url.absoluteString.biliImageCacheIdentityURLString())#px=\(effectivePixelSize)"
+    }
+}
+
+nonisolated enum RemoteImageDecodePool {
+    private static let queue: OperationQueue = {
+        let q = OperationQueue()
+        q.name = "cc.bili.remote-image-decode"
+        q.qualityOfService = .userInitiated
+        q.maxConcurrentOperationCount = max(2, min(ProcessInfo.processInfo.activeProcessorCount, 6))
+        return q
+    }()
+    static func decode(
+        data: Data, scale: CGFloat, targetPixelSize: Int?, priority: RemoteImageLoadPriority
+    ) async -> (image: UIImage, sourcePixelSize: CGSize?)? {
+        guard !Task.isCancelled else { return nil }
+        let cancelled = OSAllocatedUnfairLock(initialState: false)
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                let operation = BlockOperation {
+                    guard !cancelled.withLock({ $0 }),
+                        let decodedResult = UIImage.downsampledImageWithSourcePixelSize(
+                            data: data, scale: scale, targetPixelSize: targetPixelSize)
+                    else {
+                        continuation.resume(returning: nil)
+                        return
+                    }
+                    let decoded = decodedResult.image
+                    let displayImage = (decodedResult.didDecodeImmediately || decoded.hasAlphaChannel)
+                        ? decoded : (decoded.preparingForDisplay() ?? decoded)
+                    continuation.resume(returning: (displayImage, decodedResult.sourcePixelSize))
+                }
+                operation.queuePriority = priority == .visible ? .veryHigh : .normal
+                operation.qualityOfService = priority == .visible ? .userInitiated : .utility
+                queue.addOperation(operation)
+            }
+        } onCancel: {
+            cancelled.withLock { $0 = true }
+        }
+    }
+    static func readAndDecodeFromDisk(
+        fileURL: URL, scale: CGFloat, targetPixelSize: Int?, priority: RemoteImageLoadPriority
+    ) async -> (image: UIImage, sourcePixelSize: CGSize?)? {
+        guard !Task.isCancelled else { return nil }
+        let cancelled = OSAllocatedUnfairLock(initialState: false)
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                let operation = BlockOperation {
+                    guard !cancelled.withLock({ $0 }),
+                        let data = try? Data(contentsOf: fileURL, options: .mappedIfSafe), !data.isEmpty,
+                        let decodedResult = UIImage.downsampledImageWithSourcePixelSize(
+                            data: data, scale: scale, targetPixelSize: targetPixelSize)
+                    else {
+                        continuation.resume(returning: nil)
+                        return
+                    }
+                    let decoded = decodedResult.image
+                    let displayImage = (decodedResult.didDecodeImmediately || decoded.hasAlphaChannel)
+                        ? decoded : (decoded.preparingForDisplay() ?? decoded)
+                    continuation.resume(returning: (displayImage, decodedResult.sourcePixelSize))
+                }
+                operation.queuePriority = priority == .visible ? .veryHigh : .normal
+                operation.qualityOfService = priority == .visible ? .userInitiated : .utility
+                queue.addOperation(operation)
+            }
+        } onCancel: {
+            cancelled.withLock { $0 = true }
+        }
+    }
+}
+
+nonisolated final class RemoteImageFastDiskCache: @unchecked Sendable {
+    static let shared = RemoteImageFastDiskCache()
+    private struct Entry {
+        var bytes: Int
+        var lastAccess: TimeInterval
+    }
+    private struct IndexState {
+        var isIndexed = false
+        var entries: [String: Entry] = [:]
+        var totalBytes = 0
+        var capacityBytes: Int
+    }
+    let directoryURL: URL
+    private let state: OSAllocatedUnfairLock<IndexState>
+    private let ioQueue = DispatchQueue(label: "cc.bili.remote-image-fast-disk", qos: .utility)
+    private let hasPreparedDirectory = OSAllocatedUnfairLock(initialState: false)
+    init(
+        directoryURL: URL = URL.cachesDirectory.appending(path: "BiliRemoteImageFastDisk", directoryHint: .isDirectory),
+        capacityBytes: Int = 512 * 1024 * 1024
+    ) {
+        self.directoryURL = directoryURL
+        self.state = OSAllocatedUnfairLock(initialState: IndexState(capacityBytes: max(capacityBytes, 16 * 1024 * 1024)))
+        ioQueue.async { [weak self] in self?.buildInitialIndex() }
+    }
+    var currentDiskUsage: Int { state.withLock(\.totalBytes) }
+    func updateCapacity(_ capacityBytes: Int) {
+        let clamped = max(capacityBytes, 16 * 1024 * 1024)
+        let needsTrim = state.withLock { s -> Bool in
+            s.capacityBytes = clamped
+            return s.isIndexed && s.totalBytes > clamped + 32 * 1024 * 1024
+        }
+        if needsTrim { ioQueue.async { [weak self] in self?.trimIfNeededOnIOQueue(targetBytes: clamped) } }
+    }
+    func existingFileURL(forIdentity identity: String) -> URL? {
+        let fileKey = Self.fileKey(for: identity)
+        let now = CACurrentMediaTime()
+        let lookup: (indexed: Bool, found: Bool) = state.withLock { s in
+            if s.entries[fileKey] != nil {
+                s.entries[fileKey]?.lastAccess = now
+                return (s.isIndexed, true)
+            }
+            return (s.isIndexed, false)
+        }
+        if lookup.found { return directoryURL.appending(path: fileKey) }
+        if lookup.indexed { return nil }
+        let candidate = directoryURL.appending(path: fileKey)
+        guard FileManager.default.fileExists(atPath: candidate.path) else { return nil }
+        let size = (try? candidate.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        state.withLock { s in
+            if s.entries[fileKey] == nil {
+                s.entries[fileKey] = Entry(bytes: max(size, 0), lastAccess: now)
+                s.totalBytes += max(size, 0)
+            }
+        }
+        return candidate
+    }
+    func store(_ data: Data, forIdentity identity: String) {
+        guard !data.isEmpty, data.count <= 24 * 1024 * 1024 else { return }
+        let fileKey = Self.fileKey(for: identity)
+        let byteCount = data.count
+        ioQueue.async { [weak self] in
+            guard let self else { return }
+            self.ensureDirectoryOnIOQueue()
+            let fileURL = self.directoryURL.appending(path: fileKey)
+            do {
+                try data.write(to: fileURL, options: .atomic)
+                let now = CACurrentMediaTime()
+                let trimTarget: Int? = self.state.withLock { s in
+                    if let previous = s.entries[fileKey] { s.totalBytes = max(0, s.totalBytes - previous.bytes) }
+                    s.entries[fileKey] = Entry(bytes: byteCount, lastAccess: now)
+                    s.totalBytes += byteCount
+                    return s.totalBytes > s.capacityBytes + 32 * 1024 * 1024 ? s.capacityBytes : nil
+                }
+                if let trimTarget { self.trimIfNeededOnIOQueue(targetBytes: trimTarget) }
+            } catch {}
+        }
+    }
+    func trim(to targetBytes: Int) {
+        let clamped = max(0, targetBytes)
+        ioQueue.async { [weak self] in self?.trimIfNeededOnIOQueue(targetBytes: clamped) }
+    }
+    func clear() async {
+        await withCheckedContinuation { continuation in
+            ioQueue.async { [weak self] in
+                if let self {
+                    try? FileManager.default.removeItem(at: self.directoryURL)
+                    self.hasPreparedDirectory.withLock { $0 = false }
+                    self.state.withLock { s in
+                        s.entries.removeAll()
+                        s.totalBytes = 0
+                        s.isIndexed = true
+                    }
+                }
+                continuation.resume()
+            }
+        }
+    }
+    func waitForPendingWrites() async {
+        await withCheckedContinuation { continuation in ioQueue.async { continuation.resume() } }
+    }
+    static func fileKey(for identity: String) -> String {
+        let digest = SHA256.hash(data: Data(identity.utf8))
+        return digest.prefix(16).map { String(format: "%02x", $0) }.joined()
+    }
+    private func ensureDirectoryOnIOQueue() {
+        guard !hasPreparedDirectory.withLock({ $0 }) else { return }
+        let fm = FileManager.default
+        if !fm.fileExists(atPath: directoryURL.path) {
+            try? fm.createDirectory(at: directoryURL, withIntermediateDirectories: true)
+        }
+        var url = directoryURL
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? url.setResourceValues(values)
+        hasPreparedDirectory.withLock { $0 = true }
+    }
+    private func buildInitialIndex() {
+        let fm = FileManager.default
+        guard let urls = try? fm.contentsOfDirectory(
+            at: directoryURL, includingPropertiesForKeys: [.fileSizeKey, .contentModificationDateKey],
+            options: [.skipsHiddenFiles])
+        else {
+            state.withLock { $0.isIndexed = true }
+            return
+        }
+        var loaded: [String: Entry] = [:]
+        loaded.reserveCapacity(urls.count)
+        var total = 0
+        for fileURL in urls {
+            let values = try? fileURL.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+            let size = max(values?.fileSize ?? 0, 0)
+            let mtime = values?.contentModificationDate?.timeIntervalSinceReferenceDate ?? 0
+            loaded[fileURL.lastPathComponent] = Entry(bytes: size, lastAccess: mtime)
+            total += size
+        }
+        let trimTarget: Int? = state.withLock { s in
+            for (k, v) in loaded where s.entries[k] == nil {
+                s.entries[k] = v
+                s.totalBytes += v.bytes
+            }
+            s.isIndexed = true
+            return s.totalBytes > s.capacityBytes + 32 * 1024 * 1024 ? s.capacityBytes : nil
+        }
+        if let trimTarget { trimIfNeededOnIOQueue(targetBytes: trimTarget) }
+    }
+    private func trimIfNeededOnIOQueue(targetBytes: Int) {
+        let evictionKeys: [(key: String, bytes: Int)] = state.withLock { s in
+            guard s.totalBytes > targetBytes else { return [] }
+            let sorted = s.entries.sorted { $0.value.lastAccess < $1.value.lastAccess }
+            var remaining = s.totalBytes
+            var victims: [(String, Int)] = []
+            for (key, entry) in sorted {
+                guard remaining > targetBytes else { break }
+                victims.append((key, entry.bytes))
+                remaining -= entry.bytes
+            }
+            for (key, bytes) in victims {
+                s.entries.removeValue(forKey: key)
+                s.totalBytes = max(0, s.totalBytes - bytes)
+            }
+            return victims
+        }
+        guard !evictionKeys.isEmpty else { return }
+        let fm = FileManager.default
+        for (key, _) in evictionKeys { try? fm.removeItem(at: directoryURL.appending(path: key)) }
     }
 }
 
@@ -2728,8 +3046,20 @@ struct CachedRemoteImage<Content: View, Placeholder: View>: View {
     }
     private var displayedImage: UIImage? {
         if let image = loader.cachedImage(for: cacheIdentity) { return image }
-        guard cachePolicy == .standard, displayCachePolicy.retainsImage, reloadToken == 0 else { return nil }
-        return RemoteImageDisplayMemoryCache.shared.image(for: cacheIdentity)
+        guard cachePolicy == .standard, reloadToken == 0 else { return nil }
+        if displayCachePolicy.retainsImage,
+            let image = RemoteImageDisplayMemoryCache.shared.image(for: cacheIdentity)
+        {
+            return image
+        }
+        for candidateURL in resolvedURLs {
+            if let image = RemoteImageDecodedMemoryStore.shared.image(
+                for: candidateURL, scale: scale, targetPixelSize: targetPixelSize)
+            {
+                return image
+            }
+        }
+        return nil
     }
     private func retry() {
         automaticRetryTask?.cancel()
@@ -2823,21 +3153,21 @@ struct AvatarRemoteImage<Placeholder: View>: View {
             assignLoaded(cachedImage, identity: identity, storeInDisplayCache: false)
             return
         }
+        if cachePolicy == .standard {
+            for candidateURL in urls {
+                if let cachedImage = RemoteImageDecodedMemoryStore.shared.image(
+                    for: candidateURL, scale: scale, targetPixelSize: targetPixelSize)
+                {
+                    assignLoaded(cachedImage, identity: identity, storeInDisplayCache: displayCachePolicy.retainsImage)
+                    return
+                }
+            }
+        }
         if phase != .loading { phase = .loading }
         if clearsFailedMarkers {
             for candidateURL in urls {
                 await RemoteImageCache.shared.clearFailure(
                     for: candidateURL, scale: scale, targetPixelSize: targetPixelSize)
-            }
-        }
-        if cachePolicy == .standard {
-            for candidateURL in urls {
-                if let cachedImage = await RemoteImageCache.shared.image(
-                    for: candidateURL, scale: scale, targetPixelSize: targetPixelSize) {
-                    guard loadIdentity == identity else { return }
-                    assignLoaded(cachedImage, identity: identity, storeInDisplayCache: displayCachePolicy.retainsImage)
-                    return
-                }
             }
         }
         task = Task(priority: .userInitiated) { [weak self, identity, urls, cachePolicy, displayCachePolicy] in
@@ -2889,11 +3219,12 @@ nonisolated private func uniqueRemoteImageURLs(_ urls: [URL?]) -> [URL] {
 
 actor RemoteImageCache {
     static let shared = RemoteImageCache()
-    private let cache = NSCache<NSURL, UIImage>()
-    private let sourcePixelSizes = NSCache<NSString, NSValue>()
+    private let decodedMemoryStore: RemoteImageDecodedMemoryStore
+    private let fastDiskCache: RemoteImageFastDiskCache?
     private enum ImageTaskResult {
         case image(UIImage, sourcePixelSize: CGSize?)
-        case failed, cancelled
+        case failed(formatUnsupported: Bool)
+        case cancelled
     }
     private struct ImageLoadWaiter {
         let priority: RemoteImageLoadPriority
@@ -2908,9 +3239,9 @@ actor RemoteImageCache {
     }
     private var inFlight: [ImageCacheKey: InFlightImageLoad] = [:]
     private var diskRequests: [ImageCacheKey: DiskRequestEntry] = [:]
-    private var storedKeys = Set<ImageCacheKey>()
     private var hits = 0, misses = 0, stores = 0, evictions = 0, inFlightReuseCount = 0, loadTaskCount = 0
     private var failedLoads: [ImageCacheKey: Date] = [:]
+    private var avifUnsupportedBaseIdentities = Set<String>()
     private var appliedBudget: RemoteImageAdaptiveBudget?
     private var diskTrimTask: Task<Void, Never>?
     private var session: URLSession
@@ -2921,30 +3252,37 @@ actor RemoteImageCache {
         let sessionFactory: @Sendable () -> URLSession = { BiliURLSessionFactory.makeImageSession() }
         makeSession = sessionFactory
         session = sessionFactory()
+        decodedMemoryStore = RemoteImageDecodedMemoryStore.shared
+        fastDiskCache = RemoteImageFastDiskCache.shared
         let initialBudget = RemoteImageAdaptiveBudget.current
         appliedBudget = initialBudget
-        sourcePixelSizes.countLimit = 2_048
-        cache.countLimit = initialBudget.memoryEntryLimit
-        cache.totalCostLimit = initialBudget.memoryCostLimit
+        decodedMemoryStore.applyLimits(
+            countLimit: initialBudget.memoryEntryLimit, costLimit: initialBudget.memoryCostLimit)
+        fastDiskCache?.updateCapacity(initialBudget.diskCapacity)
         BiliURLSessionFactory.imageURLCache.memoryCapacity = initialBudget.urlCacheMemoryCapacity
         BiliURLSessionFactory.imageURLCache.diskCapacity = initialBudget.diskCapacity
     }
     #if DEBUG
-        init(sessionFactory: @escaping @Sendable () -> URLSession) {
+        init(
+            sessionFactory: @escaping @Sendable () -> URLSession,
+            decodedMemoryStore: RemoteImageDecodedMemoryStore = RemoteImageDecodedMemoryStore(),
+            fastDiskCache: RemoteImageFastDiskCache? = nil
+        ) {
             makeSession = sessionFactory
             session = sessionFactory()
+            self.decodedMemoryStore = decodedMemoryStore
+            self.fastDiskCache = fastDiskCache
             let initialBudget = RemoteImageAdaptiveBudget.current
             appliedBudget = initialBudget
-            sourcePixelSizes.countLimit = 2_048
-            cache.countLimit = initialBudget.memoryEntryLimit
-            cache.totalCostLimit = initialBudget.memoryCostLimit
+            decodedMemoryStore.applyLimits(
+                countLimit: initialBudget.memoryEntryLimit, costLimit: initialBudget.memoryCostLimit)
+            fastDiskCache?.updateCapacity(initialBudget.diskCapacity)
         }
     #endif
     func applyAdaptiveBudget() { applyAdaptiveBudgetIfNeeded() }
     func clearMemoryCache(cancelInFlight: Bool = false) {
-        cache.removeAllObjects()
-        if RemoteImageDiagnosticsSettings.isRecordingEnabled { evictions += storedKeys.count }
-        storedKeys.removeAll()
+        let evicted = decodedMemoryStore.clear()
+        if RemoteImageDiagnosticsSettings.isRecordingEnabled { evictions += evicted }
         if cancelInFlight { cancelAllInFlightLoads() }
     }
     func refreshNetworkSessionForPathChange() {
@@ -2966,37 +3304,38 @@ actor RemoteImageCache {
     }
     func image(for url: URL, scale: CGFloat = 1, targetPixelSize: Int? = nil,
         decodePolicy: RemoteImageDecodePolicy = .standard) -> UIImage? {
-        for candidateURL in imageCandidateURLs(for: url) {
-            if let image = cachedImage(
-                for: candidateURL, scale: scale, targetPixelSize: targetPixelSize, decodePolicy: decodePolicy) {
-                if RemoteImageDiagnosticsSettings.isRecordingEnabled { hits += 1 }
-                return image
-            }
+        if let image = cachedImage(
+            for: url, scale: scale, targetPixelSize: targetPixelSize, decodePolicy: decodePolicy) {
+            if RemoteImageDiagnosticsSettings.isRecordingEnabled { hits += 1 }
+            return image
         }
         if RemoteImageDiagnosticsSettings.isRecordingEnabled { misses += 1 }
         return nil
     }
     func sourcePixelSize(for url: URL) -> CGSize? {
-        sourcePixelSizes.object(forKey: url.absoluteString.biliImageCacheIdentityURLString() as NSString)?.cgSizeValue
+        decodedMemoryStore.sourcePixelSize(forIdentity: url.absoluteString.biliImageCacheIdentityURLString())
     }
-    func clearDiskCache() {
+    func clearDiskCache() async {
         diskTrimTask?.cancel()
         diskTrimTask = nil
         BiliURLSessionFactory.imageURLCache.removeAllCachedResponses()
         diskRequests.removeAll()
+        avifUnsupportedBaseIdentities.removeAll()
+        await fastDiskCache?.clear()
     }
     func clearFailure(for url: URL, scale: CGFloat = 1, targetPixelSize: Int? = nil,
         decodePolicy: RemoteImageDecodePolicy = .standard) {
-        for candidateURL in imageCandidateURLs(for: url) {
-            failedLoads[cacheKey(
-                for: candidateURL, scale: scale, targetPixelSize: targetPixelSize, decodePolicy: decodePolicy)] = nil
-        }
+        let key = cacheKey(for: url, scale: scale, targetPixelSize: targetPixelSize, decodePolicy: decodePolicy)
+        failedLoads[key] = nil
+        avifUnsupportedBaseIdentities.remove(url.absoluteString.biliImageOriginalURL())
     }
     func statistics() -> RemoteImageCacheStatistics {
         applyAdaptiveBudgetIfNeeded()
         trimDiskCacheIfNeeded(budget: appliedBudget ?? RemoteImageAdaptiveBudget.current)
-        return RemoteImageCacheStatistics(memoryEntryCount: storedKeys.count, inFlightCount: inFlight.count,
-            memoryCostLimit: cache.totalCostLimit, diskUsage: BiliURLSessionFactory.imageURLCache.currentDiskUsage,
+        let fastDiskUsage = fastDiskCache?.currentDiskUsage ?? 0
+        return RemoteImageCacheStatistics(memoryEntryCount: decodedMemoryStore.trackedEntryCount,
+            inFlightCount: inFlight.count, memoryCostLimit: decodedMemoryStore.totalCostLimit,
+            diskUsage: fastDiskUsage + BiliURLSessionFactory.imageURLCache.currentDiskUsage,
             diskCapacity: BiliURLSessionFactory.imageURLCache.diskCapacity, hits: hits, misses: misses, stores: stores,
             evictions: evictions, inFlightReuseCount: inFlightReuseCount, loadTaskCount: loadTaskCount)
     }
@@ -3062,39 +3401,78 @@ actor RemoteImageCache {
         priority: RemoteImageLoadPriority = .visible, decodePolicy: RemoteImageDecodePolicy = .standard
     ) async -> UIImage? {
         applyAdaptiveBudgetIfNeeded()
-        let candidateURLs = imageCandidateURLs(for: url)
-        if cachePolicy == .standard {
-            for candidateURL in candidateURLs {
-                if let cached = cachedImage(
-                    for: candidateURL, scale: scale, targetPixelSize: targetPixelSize, decodePolicy: decodePolicy) {
-                    if RemoteImageDiagnosticsSettings.isRecordingEnabled { hits += 1 }
-                    return cached
-                }
-            }
+        if cachePolicy == .standard,
+            let cached = cachedImage(
+                for: url, scale: scale, targetPixelSize: targetPixelSize, decodePolicy: decodePolicy) {
+            if RemoteImageDiagnosticsSettings.isRecordingEnabled { hits += 1 }
+            return cached
         }
         await RemoteImageLoadSuppressionGate.shared.waitUntilAllowed(priority: priority)
         guard !Task.isCancelled else { return nil }
+        let webpFallbackURL = url.absoluteString.biliResizeWebPFallbackURLString().flatMap(URL.init(string:))
+        let baseIdentity = webpFallbackURL != nil ? url.absoluteString.biliImageOriginalURL() : nil
+        let primaryURL: URL
+        let secondaryFallbackURL: URL?
+        if let webpFallbackURL, let baseIdentity, avifUnsupportedBaseIdentities.contains(baseIdentity) {
+            primaryURL = webpFallbackURL
+            secondaryFallbackURL = nil
+        } else {
+            primaryURL = url
+            secondaryFallbackURL = webpFallbackURL
+        }
+        let primaryOutcome = await loadCandidateChain(
+            for: primaryURL, scale: scale, targetPixelSize: targetPixelSize, cachePolicy: cachePolicy,
+            priority: priority, decodePolicy: decodePolicy, allowsImmediateFormatFallback: secondaryFallbackURL != nil)
+        switch primaryOutcome {
+        case .image(let image, _): return image
+        case .cancelled: return nil
+        case .failed(let formatUnsupported):
+            if formatUnsupported, let baseIdentity { recordAVIFUnsupported(baseIdentity: baseIdentity) }
+            guard let secondaryFallbackURL, !Task.isCancelled else { return nil }
+            let fallbackKey = cacheKey(
+                for: secondaryFallbackURL, scale: scale, targetPixelSize: targetPixelSize, decodePolicy: decodePolicy)
+            failedLoads[fallbackKey] = nil
+            let fallbackOutcome = await loadCandidateChain(
+                for: secondaryFallbackURL, scale: scale, targetPixelSize: targetPixelSize, cachePolicy: cachePolicy,
+                priority: priority, decodePolicy: decodePolicy, allowsImmediateFormatFallback: false)
+            if case .image(let image, _) = fallbackOutcome { return image }
+            return nil
+        }
+    }
+    private func loadCandidateChain(
+        for url: URL, scale: CGFloat, targetPixelSize: Int?, cachePolicy: RemoteImageCachePolicy,
+        priority: RemoteImageLoadPriority, decodePolicy: RemoteImageDecodePolicy, allowsImmediateFormatFallback: Bool
+    ) async -> ImageTaskResult {
+        let candidateURLs = imageCandidateURLs(for: url)
+        var lastFormatUnsupported = false
         for candidateURL in candidateURLs {
-            guard !Task.isCancelled else { return nil }
+            guard !Task.isCancelled else { return .cancelled }
             var result = await loadSingle(
                 url: candidateURL, originalURL: url, scale: scale, targetPixelSize: targetPixelSize,
                 cachePolicy: cachePolicy, priority: priority, decodePolicy: decodePolicy)
             assertIsolated()
             if case .cancelled = result {
-                guard !Task.isCancelled else { return nil }
+                guard !Task.isCancelled else { return .cancelled }
                 result = await loadSingle(
                     url: candidateURL, originalURL: url, scale: scale, targetPixelSize: targetPixelSize,
                     cachePolicy: cachePolicy, priority: priority, decodePolicy: decodePolicy)
                 assertIsolated()
             }
-            if Task.isCancelled { return nil }
+            if Task.isCancelled { return .cancelled }
             switch result {
-            case .image(let image, _): return image
-            case .failed: continue
-            case .cancelled: return nil
+            case .image: return result
+            case .failed(let formatUnsupported):
+                lastFormatUnsupported = formatUnsupported
+                if formatUnsupported && allowsImmediateFormatFallback { return .failed(formatUnsupported: true) }
+                continue
+            case .cancelled: return .cancelled
             }
         }
-        return nil
+        return .failed(formatUnsupported: lastFormatUnsupported)
+    }
+    private func recordAVIFUnsupported(baseIdentity: String) {
+        if avifUnsupportedBaseIdentities.count >= 512 { avifUnsupportedBaseIdentities.removeAll(keepingCapacity: true) }
+        avifUnsupportedBaseIdentities.insert(baseIdentity)
     }
     private func loadSingle(url: URL, originalURL: URL, scale: CGFloat, targetPixelSize: Int?,
         cachePolicy: RemoteImageCachePolicy, priority: RemoteImageLoadPriority, decodePolicy: RemoteImageDecodePolicy
@@ -3107,7 +3485,7 @@ actor RemoteImageCache {
         }
         guard !isTemporarilyFailed(key) else {
             if RemoteImageDiagnosticsSettings.isRecordingEnabled { misses += 1 }
-            return .failed
+            return .failed(formatUnsupported: false)
         }
         guard !Task.isCancelled else { return .cancelled }
         let waiterID = UUID()
@@ -3172,22 +3550,18 @@ actor RemoteImageCache {
         inFlight[key] = nil
         switch result {
         case .image(let image, let sourcePixelSize):
-            if let sourcePixelSize {
-                sourcePixelSizes.setObject(NSValue(cgSize: sourcePixelSize), forKey: key.identity as NSString)
-            }
             failedLoads[key] = nil
-            cache.setObject(image, forKey: key.nsKey, cost: image.memoryCost)
-            storedKeys.insert(key)
-            if storedKeys.count > 4_096 { storedKeys = storedKeys.filter { cache.object(forKey: $0.nsKey) != nil } }
+            decodedMemoryStore.store(image, forCacheKey: key.stringKey, identity: key.identity,
+                sourcePixelSize: sourcePixelSize)
             if RemoteImageDiagnosticsSettings.isRecordingEnabled { stores += 1 }
             scheduleDiskTrimIfNeeded()
             ResourceCacheAutoTrim.schedule()
         case .cancelled:
             diskRequests[key] = nil
             failedLoads[key] = nil
-        case .failed:
+        case .failed(let formatUnsupported):
             diskRequests[key] = nil
-            failedLoads[key] = Date()
+            if !formatUnsupported { failedLoads[key] = Date() }
         }
         for waiter in load.waiters.values { waiter.continuation.resume(returning: result) }
     }
@@ -3204,8 +3578,10 @@ actor RemoteImageCache {
         cachePolicy: RemoteImageCachePolicy, priority: RemoteImageLoadPriority, decodePolicy: RemoteImageDecodePolicy,
         initialWaiterID: UUID, initialContinuation: CheckedContinuation<ImageTaskResult, Never>) -> InFlightImageLoad {
         let session = session
+        let fastDiskCache = fastDiskCache
         let effectiveTargetPixelSize = effectiveTargetPixelSize(
             targetPixelSize, scale: scale, decodePolicy: decodePolicy)
+        let isAVIFThumbnail = url.absoluteString.biliResizeWebPFallbackURLString() != nil
         var request = URLRequest(url: url)
         request.cachePolicy = cachePolicy.requestCachePolicy
         for (headerKey, headerValue) in BiliURLSessionFactory.imageHeaders() {
@@ -3215,16 +3591,26 @@ actor RemoteImageCache {
             RemoteImageCDNFailoverPolicy.isEligible(url) ? .imageFailover : .image
         if cachePolicy == .standard { recordDiskRequest(key: key, request: request) }
         if RemoteImageDiagnosticsSettings.isRecordingEnabled { loadTaskCount += 1 }
-        RemoteImageCDNHealthMemory.shared.recordRequest(for: url, originalURL: originalURL)
         let loadID = UUID()
         let networkPriority = priority.networkTaskPriority
         let priorityHandle = BiliNetworkTaskPriorityHandle(priority: networkPriority)
-        let task = Task(priority: priority.taskPriority) { [weak self] in
+        let identity = key.identity
+        let task = Task.detached(priority: priority.taskPriority) { [weak self] in
             let result: ImageTaskResult = await {
                 guard !Task.isCancelled else {
                     RemoteImageCDNHealthMemory.shared.recordCancellation(for: url)
                     return .cancelled
                 }
+                if cachePolicy == .standard, let diskFileURL = fastDiskCache?.existingFileURL(forIdentity: identity) {
+                    if let decoded = await RemoteImageDecodePool.readAndDecodeFromDisk(
+                        fileURL: diskFileURL, scale: scale, targetPixelSize: effectiveTargetPixelSize,
+                        priority: priority)
+                    {
+                        return .image(decoded.image, sourcePixelSize: decoded.sourcePixelSize)
+                    }
+                    guard !Task.isCancelled else { return .cancelled }
+                }
+                RemoteImageCDNHealthMemory.shared.recordRequest(for: url, originalURL: originalURL)
                 do {
                     let (data, response) = try await BiliNetworkRetry.data(
                         session: session, request: request, priority: networkPriority, priorityHandle: priorityHandle,
@@ -3235,25 +3621,31 @@ actor RemoteImageCache {
                     }
                     guard let response = response as? HTTPURLResponse else {
                         RemoteImageCDNHealthMemory.shared.recordOtherFailure(for: url)
-                        return .failed
+                        return .failed(formatUnsupported: false)
                     }
                     guard (200..<300).contains(response.statusCode) else {
+                        if isAVIFThumbnail && [400, 404, 415, 422].contains(response.statusCode) {
+                            return .failed(formatUnsupported: true)
+                        }
                         if RemoteImageCDNFailoverPolicy.shouldDemote(statusCode: response.statusCode) {
                             RemoteImageCDNHealthMemory.shared.recordTransientFailure(for: url)
                         } else { RemoteImageCDNHealthMemory.shared.recordHTTPFailure(for: url) }
-                        return .failed
+                        return .failed(formatUnsupported: false)
                     }
                     RemoteImageCDNHealthMemory.shared.recordSuccess(for: url)
-                    guard let decodedResult = UIImage.downsampledImageWithSourcePixelSize(
-                        data: data, scale: scale, targetPixelSize: effectiveTargetPixelSize)
+                    guard let decoded = await RemoteImageDecodePool.decode(
+                        data: data, scale: scale, targetPixelSize: effectiveTargetPixelSize, priority: priority)
                     else {
+                        guard !Task.isCancelled else {
+                            RemoteImageCDNHealthMemory.shared.recordCancellation(for: url)
+                            return .cancelled
+                        }
+                        if isAVIFThumbnail { return .failed(formatUnsupported: true) }
                         RemoteImageCDNHealthMemory.shared.recordDecodeFailure(for: url)
-                        return .failed
+                        return .failed(formatUnsupported: false)
                     }
-                    let decoded = decodedResult.image
-                    let displayImage = (decodedResult.didDecodeImmediately || decoded.hasAlphaChannel)
-                        ? decoded : (decoded.preparingForDisplay() ?? decoded)
-                    return .image(displayImage, sourcePixelSize: decodedResult.sourcePixelSize)
+                    if cachePolicy == .standard { fastDiskCache?.store(data, forIdentity: identity) }
+                    return .image(decoded.image, sourcePixelSize: decoded.sourcePixelSize)
                 } catch {
                     if Task.isCancelled || (error as? URLError)?.code == .cancelled {
                         RemoteImageCDNHealthMemory.shared.recordCancellation(for: url)
@@ -3261,7 +3653,7 @@ actor RemoteImageCache {
                     } else if RemoteImageCDNFailoverPolicy.shouldDemote(error: error) {
                         RemoteImageCDNHealthMemory.shared.recordTransientFailure(for: url)
                     } else { RemoteImageCDNHealthMemory.shared.recordOtherFailure(for: url) }
-                    return .failed
+                    return .failed(formatUnsupported: false)
                 }
             }()
             await self?.finish(key: key, loadID: loadID, result: result)
@@ -3276,8 +3668,9 @@ actor RemoteImageCache {
     }
     private func cachedImage(for url: URL, scale: CGFloat, targetPixelSize: Int?,
         decodePolicy: RemoteImageDecodePolicy = .standard) -> UIImage? {
-        cache.object(
-            forKey: cacheKey(for: url, scale: scale, targetPixelSize: targetPixelSize, decodePolicy: decodePolicy).nsKey
+        decodedMemoryStore.image(
+            forCacheKey: cacheKey(for: url, scale: scale, targetPixelSize: targetPixelSize, decodePolicy: decodePolicy)
+                .stringKey
         )
     }
     private func imageCandidateURLs(for url: URL) -> [URL] {
@@ -3293,8 +3686,8 @@ actor RemoteImageCache {
         let budget = RemoteImageAdaptiveBudget.current
         guard appliedBudget != budget else { return }
         appliedBudget = budget
-        cache.countLimit = budget.memoryEntryLimit
-        cache.totalCostLimit = budget.memoryCostLimit
+        decodedMemoryStore.applyLimits(countLimit: budget.memoryEntryLimit, costLimit: budget.memoryCostLimit)
+        fastDiskCache?.updateCapacity(budget.diskCapacity)
         BiliURLSessionFactory.imageURLCache.memoryCapacity = budget.urlCacheMemoryCapacity
         BiliURLSessionFactory.imageURLCache.diskCapacity = budget.diskCapacity
         if budget.trimsMemoryImmediately { clearMemoryCache(cancelInFlight: false) }
@@ -3315,6 +3708,11 @@ actor RemoteImageCache {
         trimDiskCacheIfNeeded(budget: appliedBudget ?? RemoteImageAdaptiveBudget.current)
     }
     private func trimDiskCacheIfNeeded(budget: RemoteImageAdaptiveBudget) {
+        if budget.trimsDiskWhenOverBudget, let fastDiskCache,
+            fastDiskCache.currentDiskUsage > budget.diskCapacity + budget.diskTrimSlackBytes
+        {
+            fastDiskCache.trim(to: max(0, budget.diskCapacity - budget.diskTrimSlackBytes / 2))
+        }
         guard budget.trimsDiskWhenOverBudget,
             BiliURLSessionFactory.imageURLCache.currentDiskUsage > budget.diskCapacity + budget.diskTrimSlackBytes
         else { return }
@@ -3350,11 +3748,11 @@ nonisolated private struct RemoteImagePrefetchBudget: Sendable {
     nonisolated static var current: RemoteImagePrefetchBudget {
         let env = PlaybackEnvironment.current
         if env.isLowPowerModeEnabled || env.isThermallyConstrained {
-            return RemoteImagePrefetchBudget(maximumURLs: 3, maximumConcurrentLoads: 1)
+            return RemoteImagePrefetchBudget(maximumURLs: 4, maximumConcurrentLoads: 1)
         }
         return (env.networkClass == .wifi || env.networkClass == .unknown)
-            ? RemoteImagePrefetchBudget(maximumURLs: 8, maximumConcurrentLoads: 2)
-            : RemoteImagePrefetchBudget(maximumURLs: 4, maximumConcurrentLoads: 1)
+            ? RemoteImagePrefetchBudget(maximumURLs: 16, maximumConcurrentLoads: 6)
+            : RemoteImagePrefetchBudget(maximumURLs: 8, maximumConcurrentLoads: 3)
     }
 }
 
@@ -3381,8 +3779,9 @@ nonisolated private struct RemoteImageAdaptiveBudget: Equatable, Sendable {
 nonisolated private struct ImageCacheKey: Hashable, Sendable {
     let identity: String
     let targetPixelSize: Int?
+    nonisolated var stringKey: String { "\(identity)#px=\(targetPixelSize ?? 0)" }
     nonisolated var nsKey: NSURL {
-        let cacheString = "\(identity)#px=\(targetPixelSize ?? 0)"
+        let cacheString = stringKey
         return NSURL(string: cacheString) ?? NSURL(fileURLWithPath: cacheString)
     }
 }
@@ -3463,7 +3862,7 @@ nonisolated enum RemoteImageCDNFailoverPolicy {
     }
     static func candidateURLs(for url: URL) -> [URL] {
         guard let sourceHost = url.host?.lowercased(), interchangeableHosts.contains(sourceHost) else { return [url] }
-        return ([sourceHost] + interchangeableHosts.filter { $0 != sourceHost }).compactMap { host in
+        return interchangeableHosts.compactMap { host in
             guard host != sourceHost else { return url }
             var components = URLComponents(url: url, resolvingAgainstBaseURL: false)
             components?.host = host

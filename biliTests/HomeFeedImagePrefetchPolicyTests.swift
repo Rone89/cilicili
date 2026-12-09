@@ -5,10 +5,14 @@ import XCTest
 final class HomeFeedImagePrefetchPolicyTests: XCTestCase {
     @MainActor func testInitialPrefetchAdaptsToLayoutAndEnvironment() {
         XCTAssertEqual(
-            HomeFeedImagePrefetchPolicy.initialPrefetchLimit(layout: .singleColumn, isConservative: false), 5)
+            HomeFeedImagePrefetchPolicy.initialPrefetchLimit(layout: .singleColumn, isConservative: false), 8)
         XCTAssertEqual(
-            HomeFeedImagePrefetchPolicy.initialPrefetchLimit(layout: .doubleColumn, isConservative: false), 6)
-        XCTAssertEqual(HomeFeedImagePrefetchPolicy.initialPrefetchLimit(layout: .doubleColumn, isConservative: true), 3)
+            HomeFeedImagePrefetchPolicy.initialPrefetchLimit(layout: .doubleColumn, isConservative: false), 12)
+        XCTAssertEqual(
+            HomeFeedImagePrefetchPolicy.initialPrefetchLimit(layout: .doubleColumn, isConservative: true), 4)
+        XCTAssertEqual(HomeFeedImagePrefetchPolicy.maximumConcurrentLoads(isConservative: false), 6)
+        XCTAssertEqual(HomeFeedImagePrefetchPolicy.maximumConcurrentLoads(isConservative: true), 2)
+        XCTAssertEqual(HomeFeedImagePrefetchPolicy.lookaheadDebounceNanoseconds(), 30_000_000)
     }
     @MainActor func testLookaheadStartsBeyondVisibleViewport() {
         XCTAssertEqual(HomeFeedImagePrefetchPolicy.lookaheadStartIndex(visibleIndex: 3, layout: .singleColumn), 6)

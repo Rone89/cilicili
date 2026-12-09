@@ -563,7 +563,7 @@ final class ResourceLoadingExperimentTests: XCTestCase {
         XCTAssertEqual(iphoneVideoCover.targetPixelSize, 480)
         XCTAssertEqual(
             iphoneVideoCover.url.absoluteString, rawVideoCover.biliCoverThumbnailURL(width: 480, height: 270))
-        XCTAssertTrue(iphoneVideoCover.url.absoluteString.hasSuffix(".webp"))
+        XCTAssertTrue(iphoneVideoCover.url.absoluteString.hasSuffix(".avif"))
         XCTAssertEqual(iphoneVideoCover.fallbackURL?.absoluteString, rawVideoCover)
         let rawDrawPhoto = "https://i0.hdslb.com/bfs/new_dyn/portrait-photo.png"
         let drawPhotoRequest = try XCTUnwrap(

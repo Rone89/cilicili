@@ -69,7 +69,7 @@ final class RemoteImageURLClarityTests: XCTestCase {
         withPreset(.automatic) {
             XCTAssertEqual(
                 hdslbSource.biliCoverThumbnailURL(width: 480, height: 270),
-                "https://i0.hdslb.com/bfs/archive/088e084c6ddda75faeadf62af0c976f31434dab1.jpg@480w_270h.webp")
+                "https://i0.hdslb.com/bfs/archive/088e084c6ddda75faeadf62af0c976f31434dab1.jpg@480w_270h.avif")
         }
     }
     func testPinnedQualityAppendsQualityPiece() {
@@ -80,7 +80,7 @@ final class RemoteImageURLClarityTests: XCTestCase {
             withPreset(preset) {
                 XCTAssertEqual(
                     hdslbSource.biliCoverThumbnailURL(width: 480, height: 270),
-                    "https://i0.hdslb.com/bfs/archive/088e084c6ddda75faeadf62af0c976f31434dab1.jpg@480w_270h_\(digit)q.webp"
+                    "https://i0.hdslb.com/bfs/archive/088e084c6ddda75faeadf62af0c976f31434dab1.jpg@480w_270h_\(digit)q.avif"
                 )
             }
         }
@@ -90,7 +90,7 @@ final class RemoteImageURLClarityTests: XCTestCase {
             // 480 is below the dataSaver 560px cap, isolating the width-only suffix.
             XCTAssertEqual(
                 hdslbSource.biliImageThumbnailURL(maxSide: 480),
-                "https://i0.hdslb.com/bfs/archive/088e084c6ddda75faeadf62af0c976f31434dab1.jpg@480w_60q.webp")
+                "https://i0.hdslb.com/bfs/archive/088e084c6ddda75faeadf62af0c976f31434dab1.jpg@480w_60q.avif")
         }
     }
     func testDataSaverCapsCoverSize() {
@@ -104,8 +104,26 @@ final class RemoteImageURLClarityTests: XCTestCase {
         withPreset(.high) {
             XCTAssertEqual(
                 "https://i0.hdslb.com/bfs/archive/abc.jpg@1920w_1080h.webp".biliCoverThumbnailURL(
-                    width: 480, height: 270), "https://i0.hdslb.com/bfs/archive/abc.jpg@480w_270h_90q.webp")
+                    width: 480, height: 270), "https://i0.hdslb.com/bfs/archive/abc.jpg@480w_270h_90q.avif")
         }
+    }
+    func testGIFSourceKeepsWebPResizeSuffixAndAVIFProducesWebPFallback() {
+        withPreset(.automatic) {
+            XCTAssertEqual(
+                "https://i0.hdslb.com/bfs/new_dyn/anim.gif".biliImageThumbnailURL(maxSide: 480),
+                "https://i0.hdslb.com/bfs/new_dyn/anim.gif@480w.webp")
+            let avifURL = hdslbSource.biliCoverThumbnailURL(width: 480, height: 270)
+            XCTAssertEqual(
+                avifURL.biliResizeWebPFallbackURLString(),
+                "https://i0.hdslb.com/bfs/archive/088e084c6ddda75faeadf62af0c976f31434dab1.jpg@480w_270h.webp")
+        }
+    }
+    func testInterchangeableHostsAndFormatsShareCanonicalCacheIdentity() {
+        let i0Avif = "https://i0.hdslb.com/bfs/archive/shared.jpg@480w_270h.avif".biliImageCacheIdentityURLString()
+        let i1Webp = "https://i1.hdslb.com/bfs/archive/shared.jpg@480w_270h.webp".biliImageCacheIdentityURLString()
+        let i2Avif = "https://i2.hdslb.com/bfs/archive/shared.jpg@480w_270h_90q.avif".biliImageCacheIdentityURLString()
+        XCTAssertEqual(i0Avif, i1Webp)
+        XCTAssertEqual(i0Avif, i2Avif)
     }
     func testNonHdslbURLIsLeftUntouched() {
         withPreset(.dataSaver) {
