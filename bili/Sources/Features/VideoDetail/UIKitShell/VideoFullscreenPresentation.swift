@@ -944,13 +944,25 @@ nonisolated enum VideoFullscreenTransitionGeometry {
     }
 
     private func mountStageAndLoanContent(surfaceHost: VideoDetailShellSurfaceHost, in hostView: UIView) -> Bool {
-        guard let loaned = surfaceHost.loanContentContainerForFullscreenStage() else { return false }
+        // The loaned container holds child view controllers (the controls overlay's UIHostingController and, when
+        // installed, the native AVPlayerViewController) that stay parented to the detail controller while the stage
+        // sits in the navigation controller's view. UIKit validates that containment whenever a subtree enters a
+        // window and raises UIViewControllerHierarchyInconsistency on a mismatch, so mounting may only move the
+        // container between superviews of the same window.
+        guard let hostWindow = hostView.window,
+              surfaceHost.window === hostWindow,
+              let loaned = loanContentContainer(from: surfaceHost, inside: hostWindow)
+        else { return false }
         self.surfaceHost = surfaceHost
         self.mountedHostView = hostView
         savedInlineFrameInHostView = surfaceHost.convert(surfaceHost.bounds, to: hostView)
         savedInlineSize = surfaceHost.bounds.size
 
         UIView.performWithoutAnimation {
+            // Content stranded by an earlier session must not ride into the window along with the stage.
+            for leftover in stageView.subviews where leftover !== loaned {
+                leftover.removeFromSuperview()
+            }
             stageRootView.frame = hostView.bounds
             backdropView.frame = stageRootView.bounds
             backdropView.alpha = 0
@@ -969,6 +981,23 @@ nonisolated enum VideoFullscreenTransitionGeometry {
             loaned.layoutIfNeeded()
         }
         return true
+    }
+
+    /// Loans the surface host's content container. When an earlier stage session left the container outside
+    /// `window`, it is first returned to its inline home so that it re-enters the window under its own parent
+    /// controller instead of under the stage.
+    private func loanContentContainer(
+        from surfaceHost: VideoDetailShellSurfaceHost,
+        inside window: UIWindow
+    ) -> UIView? {
+        guard let loaned = surfaceHost.loanContentContainerForFullscreenStage() else { return nil }
+        guard loaned.window !== window else { return loaned }
+        surfaceHost.reclaimContentContainerFromFullscreenStage()
+        guard let reloaned = surfaceHost.loanContentContainerForFullscreenStage(), reloaned.window === window else {
+            surfaceHost.reclaimContentContainerFromFullscreenStage()
+            return nil
+        }
+        return reloaned
     }
 
     private func layoutLoanedContent(in bounds: CGRect) {
