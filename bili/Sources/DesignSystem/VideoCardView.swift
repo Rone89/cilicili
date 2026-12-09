@@ -292,6 +292,32 @@ struct VideoCompactCover: View, Equatable {
     }
 }
 
+nonisolated enum VideoCompactRelatedMetadataFormatter {
+    static func showsCoverDurationBadge(for style: VideoCompactListRow.MetadataStyle) -> Bool {
+        _ = style
+        return true
+    }
+
+    static func showsCoverViewCount(for style: VideoCompactListRow.MetadataStyle) -> Bool {
+        style != .related
+    }
+
+    static func relatedStatsText(viewText: String, publishTimeText: String) -> String {
+        let trimmedView = viewText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedPublish = publishTimeText.trimmingCharacters(in: .whitespacesAndNewlines)
+        var parts: [String] = []
+        if !trimmedView.isEmpty, trimmedView != "-" {
+            let formattedView =
+                (trimmedView.hasSuffix("播放") || trimmedView.hasSuffix("观看")) ? trimmedView : "\(trimmedView)播放"
+            parts.append(formattedView)
+        }
+        if !trimmedPublish.isEmpty, trimmedPublish != "-" {
+            parts.append(trimmedPublish)
+        }
+        return parts.joined(separator: " · ")
+    }
+}
+
 struct VideoCompactListRow: View, Equatable {
     enum AuthorStyle: Equatable {
         case plain
@@ -311,7 +337,8 @@ struct VideoCompactListRow: View, Equatable {
             VideoCompactCover(
                 display: display, size: coverSize, maximumPixelLength: coverMaximumPixelLength,
                 cornerRadius: coverCornerRadius, showsBorder: showsCoverBorder,
-                showsViewCount: metadataStyle != .related, showsDurationBadge: metadataStyle != .related)
+                showsViewCount: VideoCompactRelatedMetadataFormatter.showsCoverViewCount(for: metadataStyle),
+                showsDurationBadge: VideoCompactRelatedMetadataFormatter.showsCoverDurationBadge(for: metadataStyle))
             VStack(alignment: .leading, spacing: 5) {
                 StableVideoTitleText(display.title, style: .related, lineLimit: 2).frame(
                     minHeight: titleMinHeight, alignment: .topLeading)
@@ -327,8 +354,10 @@ struct VideoCompactListRow: View, Equatable {
                     ).foregroundStyle(.secondary).lineLimit(1)
                 }
                 if metadataStyle == .related {
-                    if !display.publishTimeText.isEmpty {
-                        Text(display.publishTimeText).appTypography(.commentMeta, fallback: .caption2).monospacedDigit()
+                    let statsText = VideoCompactRelatedMetadataFormatter.relatedStatsText(
+                        viewText: display.viewText, publishTimeText: display.publishTimeText)
+                    if !statsText.isEmpty {
+                        Text(statsText).appTypography(.commentMeta, fallback: .caption2).monospacedDigit()
                             .foregroundStyle(CommentPalette.secondaryMeta).lineLimit(1)
                     }
                 } else {

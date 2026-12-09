@@ -378,6 +378,58 @@ private struct VideoDetailRelatedRow: View, Equatable {
     }
 }
 
+private struct VideoDetailRelatedRowContextMenu: ViewModifier {
+    @EnvironmentObject private var dependencies: AppDependencies
+    @Environment(\.openVideoOwnerRouteAction) private var openVideoOwnerRoute
+    let video: VideoItem
+    func body(content: Content) -> some View {
+        let trimmedBVID = video.bvid.trimmingCharacters(in: .whitespacesAndNewlines)
+        let shareURL = trimmedBVID.isEmpty ? nil : URL(string: "https://www.bilibili.com/video/\(trimmedBVID)")
+        content.contextMenu {
+            Section {
+                if let aid = video.aid, aid > 0, dependencies.sessionStore.isLoggedIn {
+                    Button {
+                        Task { @MainActor in
+                            do {
+                                let ctx = try await dependencies.api.libraryManagementContext(purpose: .historyRead)
+                                try await dependencies.api.setWatchLater(aid: aid, added: true, context: ctx)
+                                Haptics.success()
+                                AccessibilityNotification.Announcement("已添加到稍后再看").post()
+                            } catch {
+                                UINotificationFeedbackGenerator().notificationOccurred(.warning)
+                                AccessibilityNotification.Announcement("添加到稍后再看失败").post()
+                            }
+                        }
+                    } label: {
+                        Label("添加到稍后再看", systemImage: "clock.badge.plus")
+                    }
+                }
+                if let owner = video.owner, owner.mid > 0, let openVideoOwnerRoute {
+                    Button {
+                        openVideoOwnerRoute(owner)
+                    } label: {
+                        Label("查看 UP 主空间", systemImage: "person.crop.rectangle")
+                    }
+                }
+            }
+            if let shareURL {
+                Section {
+                    Button {
+                        UIPasteboard.general.string = shareURL.absoluteString
+                        Haptics.success()
+                        AccessibilityNotification.Announcement("已复制视频链接").post()
+                    } label: {
+                        Label("复制视频链接", systemImage: "link")
+                    }
+                    ShareLink(item: shareURL, subject: Text(video.title)) {
+                        Label("分享视频", systemImage: "square.and.arrow.up")
+                    }
+                }
+            }
+        }
+    }
+}
+
 struct VideoDetailRelatedSection: View {
     @EnvironmentObject private var dependencies: AppDependencies
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -407,7 +459,10 @@ struct VideoDetailRelatedSection: View {
                         ForEach(items) { item in
                             VideoRouteLink(item.video, onOpen: { markRelatedVideoNavigation?(item.video) }) {
                                 VideoDetailRelatedRow(item: item, coverSize: layout.coverSize).equatable()
-                            }.buttonStyle(.plain).task(id: item.id) {
+                            }
+                            .buttonStyle(.plain)
+                            .modifier(VideoDetailRelatedRowContextMenu(video: item.video))
+                            .task(id: item.id) {
                                 await VideoDetailRelatedPreloadActions(
                                     preloadedVideoIDs: $preloadedRelatedVideos, api: dependencies.api,
                                     runtimeSettings: runtimeSettings
@@ -422,7 +477,10 @@ struct VideoDetailRelatedSection: View {
                             VStack(spacing: 0) {
                                 VideoRouteLink(item.video, onOpen: { markRelatedVideoNavigation?(item.video) }) {
                                     VideoDetailRelatedRow(item: item, coverSize: layout.coverSize).equatable()
-                                }.buttonStyle(.plain).task(id: item.id) {
+                                }
+                                .buttonStyle(.plain)
+                                .modifier(VideoDetailRelatedRowContextMenu(video: item.video))
+                                .task(id: item.id) {
                                     await VideoDetailRelatedPreloadActions(
                                         preloadedVideoIDs: $preloadedRelatedVideos, api: dependencies.api,
                                         runtimeSettings: runtimeSettings
@@ -446,12 +504,13 @@ struct VideoDetailRelatedSection: View {
                     } label: {
                         Label("重新加载", systemImage: "arrow.clockwise")
                             .font(.caption.weight(.semibold))
-                            .padding(.horizontal, 10)
-                            .frame(minHeight: 32)
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: 36)
                     }
                     .buttonStyle(.bordered)
                     .buttonBorderShape(.capsule)
                     .tint(appTintColor)
+                    .frame(minHeight: 44)
                 }.frame(maxWidth: .infinity).padding(.horizontal, layout.horizontalPadding).padding(
                     .vertical, VideoDetailRelatedStyle.retryVerticalPadding)
             } else if store.state == .loaded {
@@ -464,12 +523,13 @@ struct VideoDetailRelatedSection: View {
                     } label: {
                         Label("重新加载", systemImage: "arrow.clockwise")
                             .font(.caption.weight(.semibold))
-                            .padding(.horizontal, 10)
-                            .frame(minHeight: 32)
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: 36)
                     }
                     .buttonStyle(.bordered)
                     .buttonBorderShape(.capsule)
                     .tint(appTintColor)
+                    .frame(minHeight: 44)
                 }.frame(maxWidth: .infinity).padding(.horizontal, layout.horizontalPadding).padding(
                     .vertical, VideoDetailRelatedStyle.retryVerticalPadding)
             } else {

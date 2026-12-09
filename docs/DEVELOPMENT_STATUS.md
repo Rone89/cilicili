@@ -8774,3 +8774,31 @@
   - 真机 `RCe2027`（`iPhone 18 Pro Max`，UDID `00008160-001C311028434036`）：编译 `Release` Build `2.0.3 (666)` 成功（`** BUILD SUCCEEDED **`），首次无线传输偶发 `CoreDevice` 连接中断后按规范执行 `SKIP_BUILD=1`（`make device-resign`）完成签名校验（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `9a0756f2d77734113c81a8240ce234aab8133f445b54a533f886a863c159cf77`）、原位覆盖安装并自动拉起应用。
 - **待真机验收**：
   - 待用户在真机 `RCe2027`（Build `666`）确认「评论回复」与「查看对话」半屏弹窗底部评论输入框已完全移除。
+
+
+
+
+### 本轮更新（2026-12-09：Apple HIG Part 14 视频简介页专项优化——折叠态 2 行无断层披露头与弹幕数、展开态 BV 号一键复制胶囊与简介章节时间戳空降、长按点赞一键三连与首屏胶囊骨架零跳变、分集当前进度徽标及相关推荐时长角标/播放量回归与长按稍后再看菜单，Build 667 / 668）
+- **分支与工作区**：独立 worktree `/Users/rayc/Desktop/ccswift/build/worktrees/ui-hig-polish`，分支 `feat/apple-hig-ui-polish`（基于 `20eef41a` / Build `666`，主仓 `/Users/rayc/Desktop/ccswift` 零改动）；先递增至 `667` 完成默认 `iPhone 18 Pro Max (iOS 27.0)` 模拟器 19 组单测串行回归，再递增至 `668` 完成真机 Release 编译、签名校验与原位覆盖安装（6 处 `CURRENT_PROJECT_VERSION = 668`，`MARKETING_VERSION = 2.0.3`）。
+- **审批范围与设计取舍（按用户确认的预览与推荐方案落地）**：
+  - **取舍 #1（默认折叠态标题显示行数）**：采用方案 A — 默认折叠态最多展示 `2` 行标题（`VideoDetailOverviewMetadataPolicy.collapsedTitleLineLimit = 2`），并将标题与 UP 主/统计元信息合并为统一无断层的渐进式披露热区（`≥ 44pt`），彻底消除原 1 行截断强撑 `44pt` 留下的约 `24pt` 空白断层。
+  - **取舍 #2（多 P / 合集内嵌选集入口形态）**：采用方案 A — 进度感知单行紧凑入口卡（`VideoDetailCompactEntryButton` 展示主题色 `waveform` 图标、当前标题及 `3 / 12 个` / `2 / 8 P` 等宽位置进度胶囊，轻点弹出半屏选集抽屉）。
+- **已实现改动**：
+  1. **模块 A（标题双行无断层披露、弹幕统计、BV 号一键复制与简介时间戳空降）**（`VideoDetailInfoAndActionStrip.swift`、`BiliEmoteText.swift`、`VideoDetailOwnerMenuTests.swift`）：
+     - 新增 `VideoDetailOverviewMetadataPolicy`：折叠态标题支持最多 `2` 行，元信息行补齐等宽弹幕量（`UP主 · 42.8万观看 · 2618弹幕 · 2026-12-08`），披露切换补齐 `Haptics.light()` 轻触感。
+     - 展开详情卡顶部新增 `BV1...` 一键复制胶囊（`ui.videoDetail.info.copyBVID`，轻点复制并切换 2 秒绿色 `✓ 已复制 BV...` 内联回显 + `Haptics.success()` + VoiceOver 播报）、UP 主粉丝规模徽章与充电专属标识。
+     - `BiliLinkedText` 接入 `commentTimestampJumpContext`（并在 `VideoDetailSummaryCard` 注入环境），使视频简介中的章节时间点（如 `02:14`）自动渲染为可一键空降定位的 `▶︎ 02:14` 等宽胶囊。
+  2. **模块 B（长按点赞一键三连、更多菜单去 `.alert` 弹窗与首屏胶囊骨架对齐）**（`VideoDetailInfoAndActionStrip.swift`、`VideoDetailInteractionActions.swift`、`VideoDetailView.swift`）：
+     - 新增 `VideoDetailTripleActionPolicy` 与 `VideoDetailViewModel.performTripleAction()`（遵循 Build 54 先赞/带赞投币鉴权顺序并自动加入默认收藏夹，幂等跳过已达成项）；点赞按钮支持长按触发一键三连（带防松手误触取消保护）、更多菜单提供显式「一键三连」项并注册 `.accessibilityAction(named: "一键三连")`；`VideoDetailInteractionNotice` 新增正向确认识别以主题色对勾胶囊展示 `"已完成一键三连"`。
+     - `VideoDetailMoreMenu` 移除稍后再看错误的阻断式 `.alert` 改走非阻断内联提示与语音播报，并补齐「复制 BV 号」菜单项。
+     - `VideoDetailInitialContent` 在开启 `showsActionCounts` 时按 `VideoDetailActionCapsuleStripLayout` 几何尺寸渲染「1 圆头像 + 3 等宽胶囊 + 1 圆更多」骨架屏，消除数据返回时的横向跳变。
+  3. **模块 C（分集进度感知卡片与番剧 `44pt` 触控修复）**（`VideoDetailEpisodeAndPageSelection.swift`）：
+     - `VideoDetailSelectionPresentationPolicy` 新增 `compactProgressBadgeText`，在选集入口卡高亮呈现 `3 / 12` 当前播放进度；番剧分集加载失败升级为圆角表面卡 + `44pt` 胶囊重试按钮；番剧简介展开/收起按钮补齐 `chevron` 图标与 `minHeight: 44`。
+  4. **模块 D（相关推荐封面时长与播放量回归、长按快捷菜单与投币大字号适配）**（`VideoCardView.swift`、`VideoDetailRelatedSectionAndActions.swift`、`VideoDetailView.swift`）：
+     - 新增 `VideoCompactRelatedMetadataFormatter`：恢复相关推荐封面右下角等宽时长角标（`showsCoverDurationBadge = true`），并在作者名下方呈现 `86.4万播放 · 3天前` 等宽统计。
+     - 相关推荐行补齐原生 `.contextMenu`（`添加到稍后再看`、`查看 UP 主空间`、`复制视频链接`、`分享视频`），并将推荐失败/空态的「重新加载」扩至 `44pt` 点击高度；`VideoDetailCoinSheetHost` 在 AX 大字号下将 `1 枚 / 2 枚` 卡片自动切换为纵向堆叠并为报错补充警示图标。
+- **已验证结果**（复用主仓共享 `Xcode-27` 缓存）：
+  - `iPhone 18 Pro Max (iOS 27.0)` 模拟器（UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，Build `2.0.3 (667)`，`-parallel-testing-enabled NO`）：19 组套件共 **124/124 全部通过**（`** TEST SUCCEEDED **`，退出码 `0`，0 失败、本轮全部修改与新增源码 **0 新增编译警告**；测后仅终止卡住的 `simctl diagnose` 子进程）——含新增 `AppleHIGPartFourteenCraftTests`（**4/4**）、Part 1–13 全部 HIG 套件（**60/60**，全 14 轮共 **64/64**）、`VideoDetailOwnerMenuTests`（5/5）、`DynamicInteractionAndDetailTests`、`CommentSortControlTests`（2/2）、`CommentPhaseOneEnhancementTests` 与 `RootTabBarVisibilityTests`（25/25）。
+  - 真机 `RCe2027`（`iPhone 18 Pro Max`，UDID `00008160-001C311028434036`）：编译 `Release` Build `2.0.3 (668)` 成功（`** BUILD SUCCEEDED **`），通过 `make device-install` 完成签名校验（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `220da3d43a58ead6c58568bc37dac352430a1e6472dce58958e466bd36f7ac8f`）并已原位覆盖安装成功（安装完成瞬间手机处于锁屏状态，解锁后点桌面图标即可打开）。
+- **待真机验收**：
+  - 待用户在真机 `RCe2027`（Build `668`）解锁后复核：简介页默认 2 行无断层标题与弹幕数、展开详情后的 `BV` 号一键复制胶囊与简介章节 `▶︎` 时间戳空降、长按点赞触发「一键三连」及首屏胶囊骨架零跳变、合集/分P 入口卡的 `3 / 12` 进度胶囊，以及相关推荐视频封面的右下时长角标、播放量统计和长按「添加到稍后再看」快捷菜单。

@@ -167,17 +167,37 @@ private struct VideoDetailInitialContent: View {
             let fill = VideoDetailTheme.secondarySurface.opacity(VideoDetailSkeletonStyle.actionStripFillOpacity)
             VStack(alignment: .leading, spacing: 12) {
                 VideoDetailInfoLoadingPlaceholder(titleText: seedVideo.title)
-                HStack(spacing: stripLayout.actionSpacing) {
-                    Circle().fill(fill).frame(width: stripLayout.avatarImageSide, height: stripLayout.avatarImageSide)
-                        .frame(width: stripLayout.avatarColumnWidth, height: stripLayout.rowHeight).padding(
-                            .trailing, stripLayout.avatarActionSpacing - stripLayout.actionSpacing)
-                    ForEach(0..<4, id: \.self) { _ in
+                if runtimeSettings.showsActionCounts {
+                    let capsuleLayout = VideoDetailActionCapsuleStripLayout(contentWidth: contentWidth)
+                    HStack(spacing: capsuleLayout.itemSpacing) {
                         Circle().fill(fill).frame(
-                            width: stripLayout.actionLabelSide, height: stripLayout.actionLabelSide
-                        ).frame(width: stripLayout.columnWidth, height: stripLayout.rowHeight)
-                    }
-                }.frame(width: contentWidth, height: stripLayout.rowHeight, alignment: .leading).accessibilityHidden(
-                    true)
+                            width: capsuleLayout.avatarWidth, height: capsuleLayout.avatarWidth
+                        ).frame(width: capsuleLayout.avatarWidth, height: VideoDetailActionStrip.Metrics.rowHeight)
+                        ForEach(0..<3, id: \.self) { _ in
+                            Capsule().fill(fill).frame(
+                                width: capsuleLayout.capsuleWidth,
+                                height: min(VideoDetailActionStrip.Metrics.capsuleVisualHeight, capsuleLayout.capsuleWidth)
+                            ).frame(width: capsuleLayout.capsuleWidth, height: VideoDetailActionStrip.Metrics.rowHeight)
+                        }
+                        Circle().fill(fill).frame(
+                            width: capsuleLayout.moreWidth,
+                            height: min(VideoDetailActionStrip.Metrics.capsuleVisualHeight, capsuleLayout.moreWidth)
+                        ).frame(width: capsuleLayout.moreWidth, height: VideoDetailActionStrip.Metrics.rowHeight)
+                    }.frame(width: contentWidth, height: VideoDetailActionStrip.Metrics.rowHeight, alignment: .leading)
+                        .accessibilityHidden(true)
+                } else {
+                    HStack(spacing: stripLayout.actionSpacing) {
+                        Circle().fill(fill).frame(width: stripLayout.avatarImageSide, height: stripLayout.avatarImageSide)
+                            .frame(width: stripLayout.avatarColumnWidth, height: stripLayout.rowHeight).padding(
+                                .trailing, stripLayout.avatarActionSpacing - stripLayout.actionSpacing)
+                        ForEach(0..<4, id: \.self) { _ in
+                            Circle().fill(fill).frame(
+                                width: stripLayout.actionLabelSide, height: stripLayout.actionLabelSide
+                            ).frame(width: stripLayout.columnWidth, height: stripLayout.rowHeight)
+                        }
+                    }.frame(width: contentWidth, height: stripLayout.rowHeight, alignment: .leading).accessibilityHidden(
+                        true)
+                }
             }.frame(width: contentWidth, alignment: .leading).allowsHitTesting(false).padding(.horizontal, inset)
             if !seedVideo.isPGCEpisode && (seedVideo.pages?.count ?? 1) > 1 {
                 HStack(spacing: 10) {
@@ -233,13 +253,24 @@ struct VideoDetailSummaryCard: View {
                 onFavorite: {
                     Haptics.light()
                     onShowFavoriteFolders()
+                },
+                onTripleAction: {
+                    Haptics.medium()
+                    Task { [weak viewModel] in
+                        if await viewModel?.performTripleAction() == true { Haptics.success() }
+                    }
+                },
+                onNoticeMessage: { [weak viewModel] message in
+                    viewModel?.interactionMessage = message
                 })
             if showsNetworkDiagnosticsButton { VideoDetailNetworkDiagnosticsButton(action: onShowNetworkDiagnostics) }
             VideoDetailInteractionNotice(store: viewModel.interactionRenderStore)
             VideoDetailPlayURLNotice(
                 placeholderStore: viewModel.playbackRenderStore.placeholderStore,
                 retry: { Task { [weak viewModel] in await viewModel?.retryPlayURL() } })
-        }.frame(width: contentWidth, alignment: .leading)
+        }
+        .frame(width: contentWidth, alignment: .leading)
+        .environment(\.commentTimestampJumpContext, viewModel.commentTimestampJumpContext)
     }
 }
 
@@ -364,6 +395,7 @@ struct VideoDetailCoinSheetHost: View {
     @Environment(\.appThemeTintColor) private var appTintColor
     @Environment(\.appThemeTintFillColor) private var appTintFillColor
     @Environment(\.appThemeSoftBadgeTextColor) private var softBadgeTextColor
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @ObservedObject var viewModel: VideoDetailViewModel
     @State private var selectedCoinCount = 2
     @State private var shouldLike = true
@@ -397,9 +429,18 @@ struct VideoDetailCoinSheetHost: View {
                     case .available:
                         Text("本视频已投 \(viewModel.interactionState.coinCount) / 2 枚，还可投 \(remainingCoinCount) 枚")
                             .font(.subheadline).foregroundStyle(.secondary)
-                        HStack(spacing: 12) {
-                            coinChoiceCard(count: 1, subtitle: "投 1 枚硬币", enabled: remainingCoinCount >= 1)
-                            coinChoiceCard(count: 2, subtitle: "强力支持 UP 主", enabled: remainingCoinCount >= 2)
+                        Group {
+                            if dynamicTypeSize.isAccessibilitySize {
+                                VStack(spacing: 10) {
+                                    coinChoiceCard(count: 1, subtitle: "投 1 枚硬币", enabled: remainingCoinCount >= 1)
+                                    coinChoiceCard(count: 2, subtitle: "强力支持 UP 主", enabled: remainingCoinCount >= 2)
+                                }
+                            } else {
+                                HStack(spacing: 12) {
+                                    coinChoiceCard(count: 1, subtitle: "投 1 枚硬币", enabled: remainingCoinCount >= 1)
+                                    coinChoiceCard(count: 2, subtitle: "强力支持 UP 主", enabled: remainingCoinCount >= 2)
+                                }
+                            }
                         }
                         Toggle(isOn: $shouldLike) {
                             Label("投币时同时点赞", systemImage: shouldLike ? "hand.thumbsup.fill" : "hand.thumbsup")
@@ -409,8 +450,15 @@ struct VideoDetailCoinSheetHost: View {
                             in: RoundedRectangle(cornerRadius: 14, style: .continuous)
                         ).disabled(isSubmitting).accessibilityIdentifier("video.detail.coin.alsoLike")
                         if let message = viewModel.interactionMessage, !message.isEmpty {
-                            Text(message).font(.footnote).foregroundStyle(.red).multilineTextAlignment(.center)
-                                .lineLimit(2)
+                            HStack(spacing: 6) {
+                                Image(systemName: "exclamationmark.circle.fill")
+                                    .font(.caption)
+                                    .accessibilityHidden(true)
+                                Text(message).font(.footnote)
+                            }
+                            .foregroundStyle(.red)
+                            .multilineTextAlignment(.center)
+                            .lineLimit(2)
                         }
                         Button(action: submit) {
                             Group {

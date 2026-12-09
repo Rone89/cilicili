@@ -10,6 +10,31 @@ nonisolated enum VideoDetailNoticePresentationPolicy {
     static func displayDurationSeconds(isVoiceOverRunning: Bool, isSwitchControlRunning: Bool) -> Double {
         (isVoiceOverRunning || isSwitchControlRunning) ? assistiveDisplaySeconds : standardDisplaySeconds
     }
+
+    static func isPositiveConfirmation(_ message: String) -> Bool {
+        let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.hasPrefix("已完成")
+            || trimmed.hasPrefix("已更新")
+            || trimmed.hasPrefix("已添加")
+            || trimmed.hasPrefix("已从稍后再看移除")
+            || trimmed.hasPrefix("已取消")
+            || trimmed.hasPrefix("已复制")
+            || trimmed.hasPrefix("本视频已完成")
+    }
+}
+
+nonisolated enum VideoDetailTripleActionPolicy {
+    static let actionTitle = "一键三连"
+    static let completedMessage = "已完成一键三连"
+    static let alreadyCompletedMessage = "本视频已完成三连支持"
+
+    static func isAlreadyFullyTripled(isLiked: Bool, coinCount: Int, isFavorited: Bool) -> Bool {
+        isLiked && coinCount >= 2 && isFavorited
+    }
+
+    static func targetCoinDelta(currentCoinCount: Int, maxCoinCount: Int = 2) -> Int {
+        max(0, maxCoinCount - max(0, currentCoinCount))
+    }
 }
 
 struct VideoDetailInteractionNotice: View {
@@ -52,10 +77,11 @@ struct VideoDetailInteractionNotice: View {
                 .transition(.opacity)
             }
             if let message = store.interactionMessage, !message.isEmpty {
+                let isPositive = VideoDetailNoticePresentationPolicy.isPositiveConfirmation(message)
                 HStack(spacing: 8) {
-                    Image(systemName: "exclamationmark.circle.fill")
+                    Image(systemName: isPositive ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(isPositive ? appTintColor : .orange)
                         .accessibilityHidden(true)
                     Text(message)
                         .font(.caption)
@@ -64,7 +90,10 @@ struct VideoDetailInteractionNotice: View {
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
-                .background(Color.orange.opacity(0.10), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .background(
+                    (isPositive ? appTintColor : Color.orange).opacity(0.11),
+                    in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                )
             }
         }
         .onAppear { updateVisibleFallbackMessage(store.playbackFallbackMessage) }
@@ -174,6 +203,60 @@ extension VideoDetailViewModel {
             }
         }
         if succeeded, confirmedLike, isCurrentVideoContext(aid: aid, bvid: bvid) { interactionState.isLiked = true }
+        return succeeded
+    }
+    @discardableResult func performTripleAction() async -> Bool {
+        guard let aid = detail.aid else {
+            interactionMessage = "没有找到视频 AV 号，无法一键三连"
+            return false
+        }
+        if VideoDetailTripleActionPolicy.isAlreadyFullyTripled(
+            isLiked: interactionState.isLiked,
+            coinCount: interactionState.coinCount,
+            isFavorited: interactionState.isFavorited)
+        {
+            interactionMessage = VideoDetailTripleActionPolicy.alreadyCompletedMessage
+            return true
+        }
+        let bvid = detail.bvid
+        let coinDelta = VideoDetailTripleActionPolicy.targetCoinDelta(currentCoinCount: interactionState.coinCount)
+        let succeeded = await performInteractionMutation(
+            .like, isCurrent: { isCurrentVideoContext(aid: aid, bvid: bvid) }
+        ) {
+            if coinDelta > 0 {
+                let likedByCoin = try await api.addVideoCoin(aid: aid, multiply: coinDelta, selectLike: true)
+                guard isCurrentVideoContext(aid: aid, bvid: bvid) else { throw CancellationError() }
+                interactionState.coinCount = min(2, interactionState.coinCount + coinDelta)
+                if likedByCoin == true || interactionState.isLiked {
+                    interactionState.isLiked = true
+                } else {
+                    try? await api.toggleVideoLike(aid: aid, liked: true)
+                    guard isCurrentVideoContext(aid: aid, bvid: bvid) else { throw CancellationError() }
+                    interactionState.isLiked = true
+                }
+            } else if !interactionState.isLiked {
+                try await api.toggleVideoLike(aid: aid, liked: true)
+                guard isCurrentVideoContext(aid: aid, bvid: bvid) else { throw CancellationError() }
+                interactionState.isLiked = true
+            }
+            if !interactionState.isFavorited {
+                let folders: [FavoriteFolder]
+                if !favoriteFolders.isEmpty {
+                    folders = favoriteFolders
+                } else {
+                    folders = (try? await api.fetchFavoriteFolders(for: aid)) ?? []
+                }
+                guard isCurrentVideoContext(aid: aid, bvid: bvid) else { throw CancellationError() }
+                if let defaultFolder = folders.first(where: { $0.displayTitle == "默认收藏夹" }) ?? folders.first {
+                    try? await api.setVideoFavorite(aid: aid, addFolderIDs: [defaultFolder.id], removeFolderIDs: [])
+                    guard isCurrentVideoContext(aid: aid, bvid: bvid) else { throw CancellationError() }
+                    interactionState.isFavorited = true
+                }
+            }
+        }
+        if succeeded, isCurrentVideoContext(aid: aid, bvid: bvid) {
+            interactionMessage = VideoDetailTripleActionPolicy.completedMessage
+        }
         return succeeded
     }
     @discardableResult func toggleFollow() async -> Bool {

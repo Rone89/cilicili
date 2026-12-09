@@ -19,6 +19,14 @@ nonisolated enum VideoDetailSelectionPresentationPolicy {
     static func rowAccessibilityValue(isSelected: Bool, isSelectable: Bool) -> String {
         isSelected ? "当前播放" : (isSelectable ? "" : "暂不可播放")
     }
+
+    static func compactProgressBadgeText(selectedIndex: Int?, totalCount: Int, countUnit: String) -> String {
+        let clampedTotal = max(totalCount, 0)
+        if let selectedIndex, selectedIndex >= 0, clampedTotal > 0 {
+            return "\(min(selectedIndex + 1, clampedTotal)) / \(clampedTotal) \(countUnit)"
+        }
+        return "共 \(clampedTotal) \(countUnit)"
+    }
 }
 
 struct VideoDetailPageSelectorRenderSnapshot: Equatable {
@@ -94,31 +102,57 @@ extension VideoDetailCompactSelectionItem {
 }
 
 struct VideoDetailCompactEntryButton: View {
+    @Environment(\.appThemeTintColor) private var appTintColor
     let sectionTitle, countUnit: String
     let items: [VideoDetailCompactSelectionItem]
     let accessibilityIdentifier: String
     @Binding var showsSheet: Bool
     private let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
-    private var currentItem: VideoDetailCompactSelectionItem? { items.first { $0.isSelected } ?? items.first }
+    private var selectedIndex: Int? { items.firstIndex { $0.isSelected } }
+    private var currentItem: VideoDetailCompactSelectionItem? {
+        selectedIndex.map { items[$0] } ?? items.first
+    }
+    private var progressBadgeText: String {
+        VideoDetailSelectionPresentationPolicy.compactProgressBadgeText(
+            selectedIndex: selectedIndex, totalCount: items.count, countUnit: countUnit)
+    }
     var body: some View {
         Button {
+            Haptics.light()
             showsSheet = true
         } label: {
             HStack(spacing: 8) {
-                Text(sectionTitle).appTypography(.videoDetailMetaAuthor, fallback: .footnote.weight(.semibold))
-                    .foregroundStyle(CommentPalette.authorName)
+                HStack(spacing: 4) {
+                    Image(systemName: "waveform")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(appTintColor)
+                        .accessibilityHidden(true)
+                    Text(sectionTitle)
+                        .appTypography(.videoDetailMetaAuthor, fallback: .footnote.weight(.semibold))
+                        .foregroundStyle(CommentPalette.authorName)
+                }
                 Circle().fill(CommentPalette.tertiaryMeta).frame(width: 3, height: 3).accessibilityHidden(true)
                 Text(currentText).appTypography(.videoDetailEntryValue, fallback: .subheadline.weight(.medium))
                     .foregroundStyle(.primary).lineLimit(1).truncationMode(.tail)
                 Spacer(minLength: 8)
-                Text("共 \(items.count) \(countUnit)").appTypography(.commentMeta, fallback: .caption).monospacedDigit()
-                    .foregroundStyle(CommentPalette.secondaryMeta)
+                Text(progressBadgeText)
+                    .appTypography(.commentMeta, fallback: .caption.weight(.semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(appTintColor)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(appTintColor.opacity(0.12), in: Capsule())
                 Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(
                     CommentPalette.tertiaryMeta
                 ).accessibilityHidden(true)
-            }.padding(.horizontal, 14).frame(maxWidth: .infinity, minHeight: 48, alignment: .leading).background(
-                VideoDetailTheme.surface, in: shape
-            ).contentShape(shape)
+            }
+            .padding(.horizontal, 14)
+            .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+            .background(VideoDetailTheme.surface, in: shape)
+            .overlay {
+                shape.strokeBorder(Color(uiColor: .separator).opacity(0.15), lineWidth: 0.6)
+            }
+            .contentShape(shape)
         }.buttonStyle(.plain).accessibilityLabel(accessibilityText).accessibilityHint("点按查看全部\(sectionTitle)")
             .accessibilityIdentifier(accessibilityIdentifier)
     }
@@ -132,7 +166,7 @@ struct VideoDetailCompactEntryButton: View {
     private var accessibilityText: String {
         guard let current = currentItem else { return sectionTitle }
         let numberPart = current.numberLabel.map { "\($0) " } ?? ""
-        return "\(sectionTitle)，当前 \(numberPart)\(current.displayTitle)，共 \(items.count) \(countUnit)"
+        return "\(sectionTitle)，当前 \(numberPart)\(current.displayTitle)，进度 \(progressBadgeText)"
     }
 }
 
@@ -534,17 +568,25 @@ struct VideoDetailPgcEpisodeSection<ActionContent: View>: View {
             } else if case .failed(let message) = state {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
-                        Text("分集").font(.headline)
+                        Label("分集加载失败", systemImage: "exclamationmark.circle").font(.subheadline.weight(.semibold))
                         Spacer()
                         Button {
                             Task { await load(force: true) }
                         } label: {
-                            Text("重试").font(.caption.weight(.semibold)).padding(.horizontal, 10).frame(minHeight: 36)
-                                .contentShape(Rectangle())
-                        }.buttonStyle(.bordered).controlSize(.small).tint(appTintColor)
+                            Label("重试", systemImage: "arrow.clockwise")
+                                .font(.caption.weight(.semibold))
+                                .padding(.horizontal, 10)
+                                .frame(minHeight: 36)
+                        }
+                        .buttonStyle(.bordered)
+                        .buttonBorderShape(.capsule)
+                        .tint(appTintColor)
+                        .frame(minHeight: 44)
                     }
                     Text(message).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                 }
+                .padding(13)
+                .background(VideoDetailTheme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             }
         }.frame(maxWidth: .infinity, alignment: .leading).task(
             id: "\(detail.pgcSeasonID ?? 0)-\(resolvedEpisodeID ?? 0)-\(detail.cid ?? 0)"
@@ -640,14 +682,24 @@ struct VideoDetailPgcSeasonInfoBlock: View {
                         ).background(
                             VideoDetailTheme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     if needsDescriptionExpansion && !defaultExpanded {
-                        Button(isDescriptionExpanded ? "收起简介" : "展开简介") {
+                        Button {
+                            Haptics.light()
                             if reduceMotion {
                                 isDescriptionExpanded.toggle()
                             } else {
                                 withAnimation(.snappy(duration: 0.22)) { isDescriptionExpanded.toggle() }
                             }
-                        }.font(.footnote.weight(.semibold)).foregroundStyle(appTintColor).padding(.vertical, 8)
-                            .frame(minHeight: 36).contentShape(Rectangle()).buttonStyle(.plain)
+                        } label: {
+                            Label(
+                                isDescriptionExpanded ? "收起简介" : "展开简介",
+                                systemImage: isDescriptionExpanded ? "chevron.up" : "chevron.down"
+                            )
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(appTintColor)
+                            .frame(minHeight: 44, alignment: .leading)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
                     }
                 }
             }

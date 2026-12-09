@@ -49,8 +49,8 @@ import XCTest
         XCTAssertEqual(expanded.detailMetadataText, "128.4万观看 · 11-28")
         XCTAssertEqual(expanded.metadataText, "影视飓风 · 128.4万观看 · 11-28")
     }
-    func testCollapsedInfoTitleUsesSingleLineAndExpandButtonPolicy() {
-        XCTAssertEqual(VideoDetailInfoTitleText.resolvedLineLimit(isExpanded: false), 1)
+    func testCollapsedInfoTitleUsesTwoLinesAndExpandButtonPolicy() {
+        XCTAssertEqual(VideoDetailInfoTitleText.resolvedLineLimit(isExpanded: false), 2)
         XCTAssertNil(VideoDetailInfoTitleText.resolvedLineLimit(isExpanded: true))
         let store = VideoDetailDescriptionRenderStore()
         var withDescription = VideoDetailDescriptionRenderSnapshot()

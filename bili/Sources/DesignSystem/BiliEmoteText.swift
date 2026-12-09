@@ -160,6 +160,7 @@ struct BiliEmoteText: View {
 struct BiliLinkedText: View {
     @Environment(\.appThemeTintColor) private var appTintColor
     @Environment(\.openAppURLAction) private var openAppURL
+    @Environment(\.commentTimestampJumpContext) private var timestampJumpContext
     let text: String
     let font: UIFont
     let textColor: Color
@@ -179,9 +180,18 @@ struct BiliLinkedText: View {
         BiliAttributedEmoteLabel(
             input: BiliEmoteRenderInput(
                 content: nil, inlineEmotes: [:], plainText: text, baseFont: font, textColor: UIColor(textColor),
-                accentColor: UIColor(appTintColor), leadingName: nil, leadingNameColor: .secondaryLabel,
-                leadingNameFont: nil, emoteSize: font.lineHeight, lineLimit: lineLimit, lineSpacing: lineSpacing),
-            onURLTap: { openAppURL?($0) }, onNonLinkTap: nil
+                accentColor: UIColor(appTintColor), linkColor: UIColor(appTintColor), leadingName: nil,
+                leadingNameColor: .secondaryLabel, leadingNameFont: nil, emoteSize: font.lineHeight,
+                lineLimit: lineLimit, lineSpacing: lineSpacing,
+                timestampDurationLimitSeconds: timestampJumpContext?.videoDurationSeconds),
+            onURLTap: { url in
+                if let jump = BiliCommentTimestampExtractor.parseLinkURL(url), let timestampJumpContext {
+                    Haptics.light()
+                    timestampJumpContext.onSeek(TimeInterval(jump.seconds), jump.label)
+                } else {
+                    openAppURL?(url)
+                }
+            }, onNonLinkTap: nil
         ).frame(maxWidth: .infinity, alignment: .leading)
     }
 }
