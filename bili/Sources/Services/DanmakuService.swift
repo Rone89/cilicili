@@ -355,23 +355,53 @@ nonisolated enum DanmakuDuplicateMerger {
             if isTrailingPunctuation(text[prev]) { coreEnd = prev } else { break }
         }
         let slice = coreEnd > start ? text[start..<coreEnd] : text[start..<end]
-        let lowered = slice.lowercased()
-        var charCount = 0
-        var isAllSixes = true
-        var firstIsTwo = false
-        var restAllThrees = true
-        for ch in lowered {
-            if charCount == 0 { firstIsTwo = (ch == "2") } else if ch != "3" { restAllThrees = false }
-            if ch != "6" { isAllSixes = false }
-            charCount += 1
+        let hasASCIIUpper = slice.utf8.contains { $0 >= 0x41 && $0 <= 0x5A }
+        let normalizedSource: Substring = hasASCIIUpper ? Substring(slice.lowercased()) : slice
+        if let firstByte = normalizedSource.utf8.first, firstByte == 0x36 || firstByte == 0x32,
+            normalizedSource.utf8.count >= 3
+        {
+            var isAllSixes = (firstByte == 0x36)
+            var isTwoThrees = (firstByte == 0x32)
+            var idx = normalizedSource.utf8.startIndex
+            normalizedSource.utf8.formIndex(after: &idx)
+            while idx < normalizedSource.utf8.endIndex && (isAllSixes || isTwoThrees) {
+                let b = normalizedSource.utf8[idx]
+                if b != 0x36 { isAllSixes = false }
+                if b != 0x33 { isTwoThrees = false }
+                normalizedSource.utf8.formIndex(after: &idx)
+            }
+            if isAllSixes { return "666" }
+            if isTwoThrees { return "233" }
         }
-        if charCount >= 3 && isAllSixes { return "666" }
-        if charCount >= 3 && firstIsTwo && restAllThrees { return "233" }
-        var collapsed = ""
-        collapsed.reserveCapacity(lowered.utf8.count)
+        // Single-pass check: avoid building a new string when no collapsing or whitespace normalization is needed.
+        var needsTransform = false
         var lastChar: Character?
         var repeatCount = 0
-        for ch in lowered {
+        for ch in normalizedSource {
+            if ch.isWhitespace {
+                if ch != " " || lastChar == " " {
+                    needsTransform = true
+                    break
+                }
+                lastChar = " "
+                repeatCount = 1
+            } else if ch == lastChar {
+                repeatCount += 1
+                if !ch.isNumber, repeatCount > 3 {
+                    needsTransform = true
+                    break
+                }
+            } else {
+                lastChar = ch
+                repeatCount = 1
+            }
+        }
+        if !needsTransform { return String(normalizedSource) }
+        var collapsed = ""
+        collapsed.reserveCapacity(normalizedSource.utf8.count)
+        lastChar = nil
+        repeatCount = 0
+        for ch in normalizedSource {
             let normalizedCh: Character = ch.isWhitespace ? " " : ch
             if normalizedCh == lastChar {
                 repeatCount += 1
@@ -674,7 +704,7 @@ nonisolated struct DanmakuSegmentProtobufParser {
         let content = String(
             decoding: UnsafeBufferPointer(start: base.advanced(by: contentRange.lowerBound), count: contentRange.count),
             as: UTF8.self)
-        guard let text = content.trimmedNil else { return nil }
+        guard let text = Self.trimWhitespaceZeroBridge(content) else { return nil }
         let idString = idStringRange.flatMap { range -> String? in
             guard !range.isEmpty else { return nil }
             let decoded = String(
@@ -686,6 +716,18 @@ nonisolated struct DanmakuSegmentProtobufParser {
         return DanmakuItem(
             id: idPrefix + suffix, time: TimeInterval(progressMilliseconds) / 1000, mode: mode,
             fontSize: fontSize, color: color, colorful: colorful, text: text)
+    }
+    static func trimWhitespaceZeroBridge(_ value: String) -> String? {
+        var start = value.startIndex
+        var end = value.endIndex
+        while start < end, value[start].isWhitespace { start = value.index(after: start) }
+        while end > start {
+            let prev = value.index(before: end)
+            if value[prev].isWhitespace { end = prev } else { break }
+        }
+        guard start < end else { return nil }
+        if start == value.startIndex && end == value.endIndex { return value }
+        return String(value[start..<end])
     }
 }
 

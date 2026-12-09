@@ -4008,9 +4008,20 @@ nonisolated struct DynamicLive: Decodable, Hashable {
                 return roomID
             }
         }
-        guard let range = link.range(of: #"live\.bilibili\.com/(?:h5/)?\d+"#, options: .regularExpression) else { return nil }
-        let matched = String(link[range])
-        return matched.range(of: #"\d+"#, options: .regularExpression).flatMap { Int(matched[$0]) }
+        var searchStart = link.startIndex
+        while let hostRange = link.range(of: "live.bilibili.com/", range: searchStart..<link.endIndex) {
+            var rest = link[hostRange.upperBound...]
+            if rest.hasPrefix("h5/") { rest = rest.dropFirst(3) }
+            var digitsEnd = rest.startIndex
+            while digitsEnd < rest.endIndex, rest[digitsEnd].isASCII, rest[digitsEnd].isNumber {
+                digitsEnd = rest.index(after: digitsEnd)
+            }
+            if digitsEnd > rest.startIndex, let roomID = Int(rest[..<digitsEnd]) {
+                return roomID
+            }
+            searchStart = hostRange.upperBound
+        }
+        return nil
     }
     private static func embeddedContentObject(from object: [String: DynamicJSONValue]) -> [String: DynamicJSONValue]? {
         for key in ["content", "card", "live_play_info"] {

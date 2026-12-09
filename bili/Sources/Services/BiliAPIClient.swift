@@ -1001,7 +1001,6 @@ nonisolated extension BiliAPIClient {
 
 nonisolated final class BiliNetworkMetricsRecorder: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     private let logger = Logger(subsystem: "cc.bili", category: "NetworkMetrics")
-    private static let looseBVIDRegex = try? NSRegularExpression(pattern: #"BV[A-Za-z0-9]+"#)
     func urlSession(_ session: URLSession, task: URLSessionTask, didFinishCollecting metrics: URLSessionTaskMetrics) {
         guard let tx = metrics.transactionMetrics.last, let url = tx.request.url else { return }
         let resolvedMetricsID = Self.metricsID(for: url)
@@ -1033,24 +1032,35 @@ nonisolated final class BiliNetworkMetricsRecorder: NSObject, URLSessionTaskDele
         }
     }
     static func metricsID(for url: URL) -> String? {
-        if let query = url.query, query.contains("bvid="),
-            let bvid = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: {
-                $0.name == "bvid"
-            })?.value, !bvid.isEmpty
-        {
+        if let query = url.query, let bvid = extractQueryBVID(from: query) {
             return bvid
         }
         let path = url.path
-        guard path.contains("BV") else { return nil }
-        if let regex = looseBVIDRegex {
-            let fullRange = NSRange(path.startIndex..<path.endIndex, in: path)
-            guard let match = regex.firstMatch(in: path, range: fullRange),
-                let range = Range(match.range, in: path)
-            else { return nil }
-            return String(path[range])
+        var searchStart = path.startIndex
+        while let bvRange = path.range(of: "BV", range: searchStart..<path.endIndex) {
+            var end = bvRange.upperBound
+            while end < path.endIndex {
+                let scalar = path[end]
+                guard scalar.isASCII, scalar.isLetter || scalar.isNumber else { break }
+                end = path.index(after: end)
+            }
+            if end > bvRange.upperBound {
+                return String(path[bvRange.lowerBound..<end])
+            }
+            searchStart = bvRange.upperBound
         }
-        guard let range = path.range(of: #"BV[A-Za-z0-9]+"#, options: .regularExpression) else { return nil }
-        return String(path[range])
+        return nil
+    }
+    private static func extractQueryBVID(from query: String) -> String? {
+        guard query.contains("bvid=") else { return nil }
+        for pair in query.split(separator: "&", omittingEmptySubsequences: true) {
+            if pair.hasPrefix("bvid=") {
+                let raw = pair.dropFirst(5)
+                guard !raw.isEmpty else { return nil }
+                return raw.removingPercentEncoding ?? String(raw)
+            }
+        }
+        return nil
     }
 }
 

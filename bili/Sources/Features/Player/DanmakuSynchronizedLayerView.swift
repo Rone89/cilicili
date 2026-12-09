@@ -280,6 +280,10 @@ enum DanmakuSharedTextGlyphCache {
         generationLock.withLock { $0 &+= 1 }
         cache.removeAllObjects()
     }
+    nonisolated static func cachedGlyphDimensionsForTesting(forKey key: String) -> (pixelWidth: Int, pixelHeight: Int, size: CGSize)? {
+        guard let entry = cache.object(forKey: key as NSString) else { return nil }
+        return (entry.image.width, entry.image.height, entry.size)
+    }
     @MainActor static func prewarmPlainLiveItems(_ items: [DanmakuItem], settings: DanmakuSettings) {
         guard !items.isEmpty else { return }
         let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
@@ -2591,19 +2595,48 @@ enum DanmakuSharedTextGlyphCache {
                 image: cgImage, size: clampedSize, missingEmoteURLs: Set(rendered.missingImageURLs)),
             rendered.missingImageURLs)
     }
+    private nonisolated static let fgColorFromContextKey = NSAttributedString.Key(
+        kCTForegroundColorFromContextAttributeName as String)
+    private nonisolated static let blackHaloOuterCGColor: CGColor =
+        CGColor(colorSpace: sharedColorSpace, components: [0, 0, 0, 0.32]) ?? UIColor.black.withAlphaComponent(0.32).cgColor
+    private nonisolated static let blackHaloInnerCGColor: CGColor =
+        CGColor(colorSpace: sharedColorSpace, components: [0, 0, 0, 0.84]) ?? UIColor.black.withAlphaComponent(0.84).cgColor
+    private nonisolated static let whiteHaloOuterCGColor: CGColor =
+        CGColor(colorSpace: sharedColorSpace, components: [1, 1, 1, 0.32]) ?? UIColor.white.withAlphaComponent(0.32).cgColor
+    private nonisolated static let whiteHaloInnerCGColor: CGColor =
+        CGColor(colorSpace: sharedColorSpace, components: [1, 1, 1, 0.84]) ?? UIColor.white.withAlphaComponent(0.84).cgColor
+    private nonisolated static let selfSentBorderCGColor: CGColor =
+        CGColor(colorSpace: sharedColorSpace, components: [1, 1, 1, 0.92]) ?? UIColor.white.withAlphaComponent(0.92).cgColor
+    private nonisolated static let whiteFillCGColor: CGColor =
+        CGColor(colorSpace: sharedColorSpace, components: [1, 1, 1, 1]) ?? UIColor.white.cgColor
+    private nonisolated static let goldBadgeFillCGColor: CGColor =
+        CGColor(colorSpace: sharedColorSpace, components: [1.0, 0.88, 0.42, 1.0])
+        ?? UIColor(red: 1.0, green: 0.88, blue: 0.42, alpha: 1.0).cgColor
+    private nonisolated static let badgeFontCache = OSAllocatedUnfairLock(initialState: [Int: UIFont]())
+    private nonisolated static func cachedBadgeFont(forPointSize pointSize: CGFloat) -> UIFont {
+        let resolvedSize = max(11, pointSize * 0.76)
+        let bucket = Int((resolvedSize * 10).rounded())
+        return badgeFontCache.withLock { cache in
+            if let existing = cache[bucket] { return existing }
+            let font = UIFont.monospacedDigitSystemFont(ofSize: resolvedSize, weight: .bold)
+            if cache.count >= 32 { cache.removeAll(keepingCapacity: true) }
+            cache[bucket] = font
+            return font
+        }
+    }
     private nonisolated static func rasterizePlainTextCoreText(
         text: String, font: UIFont, color: UIColor, scale: CGFloat,
         horizontalPadding: CGFloat, verticalPadding: CGFloat,
         isVIPGradientColorful: Bool, isSelfSent: Bool, mergedCount: Int = 1
     ) -> (image: CGImage, size: CGSize) {
-        let fgKey = NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String)
+        let fgKey = fgColorFromContextKey
         let attributes: [NSAttributedString.Key: Any] = [.font: font, fgKey: true]
         let attributed: NSAttributedString
         let badgeStartUTF16: Int
         if mergedCount > 1 {
             let mutable = NSMutableAttributedString(string: text, attributes: attributes)
             badgeStartUTF16 = mutable.length
-            let badgeFont = UIFont.monospacedDigitSystemFont(ofSize: max(11, font.pointSize * 0.76), weight: .bold)
+            let badgeFont = cachedBadgeFont(forPointSize: font.pointSize)
             mutable.append(NSAttributedString(
                 string: " ×\(mergedCount)",
                 attributes: [.font: badgeFont, fgKey: true, .baselineOffset: font.pointSize * 0.14]))
@@ -2635,7 +2668,7 @@ enum DanmakuSharedTextGlyphCache {
             data: nil, width: pixelWidth, height: pixelHeight, bitsPerComponent: 8, bytesPerRow: 0,
             space: sharedColorSpace, bitmapInfo: bitmapInfo)
         else {
-            return (fallbackClearImage(), clampedSize)
+            return (cachedFallbackClearImage, clampedSize)
         }
         cgContext.scaleBy(x: resolvedScale, y: resolvedScale)
         cgContext.setAllowsAntialiasing(true)
@@ -2650,7 +2683,7 @@ enum DanmakuSharedTextGlyphCache {
             let rect = CGRect(origin: .zero, size: clampedSize).insetBy(dx: 1.5, dy: 1.5)
             let borderPath = CGPath(roundedRect: rect, cornerWidth: 5, cornerHeight: 5, transform: nil)
             cgContext.saveGState()
-            cgContext.setStrokeColor(UIColor.white.withAlphaComponent(0.92).cgColor)
+            cgContext.setStrokeColor(selfSentBorderCGColor)
             cgContext.setLineWidth(1.25)
             cgContext.addPath(borderPath)
             cgContext.strokePath()
@@ -2661,23 +2694,25 @@ enum DanmakuSharedTextGlyphCache {
         let baselineY = (rawBaselineY * resolvedScale).rounded() / resolvedScale
         let outerStrokeWidth = min(max(font.pointSize * 0.145, 2.4), 3.4)
         let innerStrokeWidth = min(max(font.pointSize * 0.08, 1.3), 1.8)
-        let baseHaloColor: UIColor = {
-            guard !isVIPGradientColorful else { return UIColor.black }
-            var r: CGFloat = 1, g: CGFloat = 1, b: CGFloat = 1
+        var r: CGFloat = 1, g: CGFloat = 1, b: CGFloat = 1
+        let usesWhiteHalo: Bool
+        if isVIPGradientColorful {
+            usesWhiteHalo = false
+        } else {
             color.getRed(&r, green: &g, blue: &b, alpha: nil)
             let luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b
-            return luminance < 0.15 ? UIColor.white : UIColor.black
-        }()
+            usesWhiteHalo = luminance < 0.15
+        }
         cgContext.saveGState()
         cgContext.setTextDrawingMode(.stroke)
         cgContext.setLineJoin(.round)
         cgContext.setLineCap(.round)
         cgContext.setLineWidth(outerStrokeWidth)
-        cgContext.setStrokeColor(baseHaloColor.withAlphaComponent(0.32).cgColor)
+        cgContext.setStrokeColor(usesWhiteHalo ? whiteHaloOuterCGColor : blackHaloOuterCGColor)
         cgContext.textPosition = CGPoint(x: originX, y: baselineY)
         CTLineDraw(line, cgContext)
         cgContext.setLineWidth(innerStrokeWidth)
-        cgContext.setStrokeColor(baseHaloColor.withAlphaComponent(0.84).cgColor)
+        cgContext.setStrokeColor(usesWhiteHalo ? whiteHaloInnerCGColor : blackHaloInnerCGColor)
         cgContext.textPosition = CGPoint(x: originX, y: baselineY)
         CTLineDraw(line, cgContext)
         cgContext.restoreGState()
@@ -2686,7 +2721,7 @@ enum DanmakuSharedTextGlyphCache {
             cgContext.beginTransparencyLayer(auxiliaryInfo: nil)
             cgContext.textPosition = CGPoint(x: originX, y: baselineY)
             cgContext.setTextDrawingMode(.fill)
-            cgContext.setFillColor(UIColor.white.cgColor)
+            cgContext.setFillColor(whiteFillCGColor)
             CTLineDraw(line, cgContext)
             cgContext.setBlendMode(.sourceAtop)
             let textRect = CGRect(x: originX, y: 0, width: max(lineWidth, 1), height: clampedSize.height)
@@ -2697,13 +2732,10 @@ enum DanmakuSharedTextGlyphCache {
             cgContext.endTransparencyLayer()
             cgContext.restoreGState()
         } else {
-            let badgeColor: UIColor = {
-                var r: CGFloat = 1, g: CGFloat = 1, b: CGFloat = 1
-                color.getRed(&r, green: &g, blue: &b, alpha: nil)
-                let isNearWhite = r > 0.92 && g > 0.92 && b > 0.92
-                return isNearWhite ? UIColor(red: 1.0, green: 0.88, blue: 0.42, alpha: 1.0) : color
-            }()
+            let fillCGColor = color.cgColor
             if mergedCount > 1 {
+                let isNearWhite = r > 0.92 && g > 0.92 && b > 0.92
+                let badgeCGColor = isNearWhite ? goldBadgeFillCGColor : fillCGColor
                 let runs = CTLineGetGlyphRuns(line) as? [CTRun] ?? []
                 cgContext.saveGState()
                 cgContext.textPosition = CGPoint(x: originX, y: baselineY)
@@ -2711,7 +2743,7 @@ enum DanmakuSharedTextGlyphCache {
                 for run in runs {
                     let runRange = CTRunGetStringRange(run)
                     let isBadgeRun = runRange.location >= badgeStartUTF16
-                    cgContext.setFillColor((isBadgeRun ? badgeColor : color).cgColor)
+                    cgContext.setFillColor(isBadgeRun ? badgeCGColor : fillCGColor)
                     CTRunDraw(run, cgContext, CFRange(location: 0, length: 0))
                 }
                 cgContext.restoreGState()
@@ -2719,19 +2751,24 @@ enum DanmakuSharedTextGlyphCache {
                 cgContext.saveGState()
                 cgContext.textPosition = CGPoint(x: originX, y: baselineY)
                 cgContext.setTextDrawingMode(.fill)
-                cgContext.setFillColor(color.cgColor)
+                cgContext.setFillColor(fillCGColor)
                 CTLineDraw(line, cgContext)
                 cgContext.restoreGState()
             }
         }
-        return (cgContext.makeImage() ?? fallbackClearImage(), clampedSize)
+        return (cgContext.makeImage() ?? cachedFallbackClearImage, clampedSize)
     }
-    private nonisolated static func fallbackClearImage() -> CGImage {
-        UIGraphicsImageRenderer(size: .init(width: 1, height: 1)).image { _ in
-            UIColor.clear.setFill()
-            UIBezierPath(rect: CGRect(x: 0, y: 0, width: 1, height: 1)).fill()
-        }.cgImage!
-    }
+    private nonisolated static let cachedFallbackClearImage: CGImage = {
+        let bitmapInfo = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+        if let ctx = CGContext(
+            data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: sharedColorSpace,
+            bitmapInfo: bitmapInfo), let img = ctx.makeImage()
+        {
+            return img
+        }
+        return UIGraphicsImageRenderer(size: .init(width: 1, height: 1)).image { _ in }.cgImage!
+    }()
+    private nonisolated static func fallbackClearImage() -> CGImage { cachedFallbackClearImage }
     private nonisolated static func rasterizeTextGlyph(
         attributedText: NSAttributedString, size clampedSize: CGSize, scale: CGFloat, isVIPGradientColorful: Bool,
         isSelfSent: Bool) -> CGImage {

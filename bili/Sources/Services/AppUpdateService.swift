@@ -212,13 +212,23 @@ nonisolated struct GitHubReleaseAPIResponse: Decodable, Sendable {
         return ipaAssets.first
     }
 
+    private static let isoFormatterLock = NSLock()
+    private nonisolated(unsafe) static let fractionalISOFormatter: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter
+    }()
+    private nonisolated(unsafe) static let standardISOFormatter: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime]
+        return formatter
+    }()
+
     private static func parseISO8601Date(_ raw: String) -> Date? {
-        let fractional = ISO8601DateFormatter()
-        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let date = fractional.date(from: raw) { return date }
-        let standard = ISO8601DateFormatter()
-        standard.formatOptions = [.withInternetDateTime]
-        return standard.date(from: raw)
+        isoFormatterLock.withLock {
+            if let date = fractionalISOFormatter.date(from: raw) { return date }
+            return standardISOFormatter.date(from: raw)
+        }
     }
 }
 

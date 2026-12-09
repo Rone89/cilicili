@@ -629,7 +629,17 @@ nonisolated enum AccountMessageLinkResolver {
         return nil
     }
     private static func firstBVID(in values: [String]) -> String? {
-        values.first { $0.range(of: #"^BV[A-Za-z0-9]+$"#, options: .regularExpression) != nil }
+        values.first { value in
+            let utf8 = value.utf8
+            guard utf8.count > 2 else { return false }
+            var iter = utf8.makeIterator()
+            guard iter.next() == 0x42, iter.next() == 0x56 else { return false }  // "BV"
+            while let b = iter.next() {
+                let isAlnum = (b >= 0x30 && b <= 0x39) || (b >= 0x41 && b <= 0x5A) || (b >= 0x61 && b <= 0x7A)
+                if !isAlnum { return false }
+            }
+            return true
+        }
     }
     private static func firstNumeric(in values: [String]) -> String? { values.first { Int($0) != nil } }
     private static func firstAVID(in values: [String]) -> String? {

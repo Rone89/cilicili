@@ -262,7 +262,7 @@ final class PlayerSystemControlsHostView: UIView {
 }
 
 struct BiliPlayerSurfaceGestureLayerHost<Content: View>: View {
-    @EnvironmentObject private var libraryStore: LibraryStore
+    @EnvironmentObject private var dependencies: AppDependencies
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let content: Content
     let visibilityActions: BiliPlayerPlaybackControlsVisibilityActions
@@ -285,6 +285,8 @@ struct BiliPlayerSurfaceGestureLayerHost<Content: View>: View {
     @State private var hardwareVolumeIndicatorValue: Float?
     @State private var hardwareVolumeIndicatorDismissTask: Task<Void, Never>?
     @State private var lastGestureRequestedVolume: Float?
+    @State private var threeZoneVerticalGestureOverride: Bool?
+    @State private var pinchFullscreenGestureOverride: Bool?
     private var resolvedDuration: TimeInterval { viewModel.playbackClock.duration ?? viewModel.displayDuration ?? 0 }
     var body: some View {
         ZStack {
@@ -330,8 +332,10 @@ struct BiliPlayerSurfaceGestureLayerHost<Content: View>: View {
                     viewModel.playbackClock.clearSeekPreview()
                     resetPreparedScrubProgress()
                 }, onHorizontalSeekCancelPendingChanged: { seekPreviewModel.setCancellationPending($0) },
-                threeZoneVerticalGestureEnabled: libraryStore.playerThreeZoneVerticalGestureEnabled,
-                pinchFullscreenGestureEnabled: libraryStore.playerPinchFullscreenGestureEnabled,
+                threeZoneVerticalGestureEnabled: threeZoneVerticalGestureOverride
+                    ?? dependencies.libraryStore.playerThreeZoneVerticalGestureEnabled,
+                pinchFullscreenGestureEnabled: pinchFullscreenGestureOverride
+                    ?? dependencies.libraryStore.playerPinchFullscreenGestureEnabled,
                 isFullscreenActive: isFullscreenActive, onRequestFullscreen: onRequestFullscreen,
                 onExitFullscreen: onExitFullscreen, systemValueProvider: { target in
                     target == .brightness ? systemControlsController.displayBrightness
@@ -363,6 +367,12 @@ struct BiliPlayerSurfaceGestureLayerHost<Content: View>: View {
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.96)))
             }
         }.frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle())
+            .onReceive(dependencies.libraryStore.$playerThreeZoneVerticalGestureEnabled.removeDuplicates()) { enabled in
+                if threeZoneVerticalGestureOverride != enabled { threeZoneVerticalGestureOverride = enabled }
+            }
+            .onReceive(dependencies.libraryStore.$playerPinchFullscreenGestureEnabled.removeDuplicates()) { enabled in
+                if pinchFullscreenGestureOverride != enabled { pinchFullscreenGestureOverride = enabled }
+            }
             .onChange(of: systemControlsController.outputVolume) { prev, curr in
                 handleOutputVolumeChange(previousValue: prev, currentValue: curr)
             }.onDisappear {

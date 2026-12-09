@@ -123,7 +123,6 @@ struct BiliPlayerViewRenderState {
 struct BiliPlayerView: View {
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @EnvironmentObject private var dependencies: AppDependencies
-    @EnvironmentObject private var libraryStore: LibraryStore
     @StateObject private var viewModelBox: PlayerViewModelBox
     @StateObject private var surfaceState: PlayerSurfaceStateModel
     @StateObject private var playbackControlsVisibility = PlayerPlaybackControlsVisibilityModel()
@@ -134,12 +133,14 @@ struct BiliPlayerView: View {
     @StateObject private var seekPreviewBox = PlayerSeekPreviewModelBox()
     @StateObject private var playbackProgressCoordinator = PlayerPlaybackProgressCoordinator()
     @State private var lastPreparedScrubProgress = -1.0
+    @State private var pictureInPictureEnabledOverride: Bool?
     @StateObject private var progressReporter = PlayerPlaybackProgressReporter()
     private let historyVideo: VideoItem?
     private let historyCID: Int?
     private let historyDuration: TimeInterval?
     private let configuration: BiliPlayerViewConfiguration
     private var viewModel: PlayerStateViewModel { viewModelBox.viewModel }
+    private var libraryStore: LibraryStore { dependencies.libraryStore }
     init(viewModel: PlayerStateViewModel, historyVideo: VideoItem? = nil, historyCID: Int? = nil,
         duration: TimeInterval? = nil, presentation: BiliPlayerPresentation = .fullScreen,
         showsNavigationChrome: Bool = true, showsPlaybackControls: Bool = true,
@@ -175,6 +176,7 @@ struct BiliPlayerView: View {
         _surfaceState = StateObject(wrappedValue: PlayerSurfaceStateModel(viewModel: viewModel))
     }
     var body: some View {
+        let isPictureInPictureEnabled = pictureInPictureEnabledOverride ?? libraryStore.pictureInPictureEnabled
         let context = BiliPlayerViewRuntimeContextBuilder(
             dependencies: dependencies, libraryStore: libraryStore, viewModel: viewModel, surfaceState: surfaceState,
             playbackControlsVisibility: playbackControlsVisibility,
@@ -184,7 +186,7 @@ struct BiliPlayerView: View {
             seekPreviewModel: seekPreviewBox.model, playbackProgressCoordinator: playbackProgressCoordinator,
             progressReporter: progressReporter, historyVideo: historyVideo, historyCID: historyCID,
             historyDuration: historyDuration, configuration: configuration,
-            isPictureInPictureEnabled: libraryStore.pictureInPictureEnabled, videoGravity: .resizeAspect,
+            isPictureInPictureEnabled: isPictureInPictureEnabled, videoGravity: .resizeAspect,
             holdCurrentFrameForSeek: holdCurrentFrameForSeek, prepareUserSeekWarmup: prepareUserSeekWarmupIfNeeded,
             resetPreparedScrubProgress: { lastPreparedScrubProgress = -1 }).context
         let state = BiliPlayerViewRenderState(context: context.renderContext, verticalSizeClass: verticalSizeClass)
@@ -194,7 +196,10 @@ struct BiliPlayerView: View {
                 isFullscreenActive: configuration.isFullscreenActive, presentation: configuration.presentation,
                 isLayoutTransitioning: configuration.isLayoutTransitioning,
                 isSecondaryControlsPresented: configuration.isSecondaryControlsPresented,
-                isPictureInPictureEnabled: libraryStore.pictureInPictureEnabled, actions: context.lifecycleActions)
+                isPictureInPictureEnabled: isPictureInPictureEnabled, actions: context.lifecycleActions)
+            .onReceive(libraryStore.$pictureInPictureEnabled.removeDuplicates()) { enabled in
+                if pictureInPictureEnabledOverride != enabled { pictureInPictureEnabledOverride = enabled }
+            }
             .onChange(of: surfaceState.isUserSeeking) { _, isUserSeeking in
                 updateSeekTransitionSnapshot(isUserSeeking: isUserSeeking)
             }

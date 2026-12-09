@@ -9421,3 +9421,31 @@
   - 待用户在真机 `RCe2027`（Build `757`）实测：
     1. 打开热门视频保持在“简介”Tab 起播，随后切到“评论”Tab 快速连续滑动（含多头像/表情/带图评论、翻页加载、点赞与展开长评），确认起播不掉帧、评论滚动无闪烁且图片/表情即时出现；
     2. 打开视频与动态的嵌套回复/树状楼中楼/查看对话弹窗，反复折叠展开分支、点击父级定位、点赞与回复，确认流畅无整页闪烁且发评草稿保持正常。
+
+
+
+### 本轮更新（2026-12-10：Phase 10 全应用图片内存命中零任务快路径、播放器全局状态去扇出与弹幕引擎底层提速，Build 758 / 759 / 760）
+- **分支与工作区**：独立 worktree `/Users/rayc/Desktop/ccswift/build/worktrees/ui-hig-polish`，分支 `feat/apple-hig-ui-polish`（承接 `818263eb`，本地提交未推送；主仓 `/Users/rayc/Desktop/ccswift` 保持干净未改动）。
+- **已实现改动**：
+  1. **全应用 `CachedRemoteImage` 内存命中零任务快路径与 `AvatarRemoteImageURLCache`**（`PerformanceServices.swift`）：
+     - `CachedRemoteImage` 将 0/1/2 URL 去重（`resolveUniquePair`）与 `makeCacheIdentity` 改为零中间数组/零 `Set` 分支快路径（与旧缓存键逐字节一致）；
+     - 拆分 `CachedRemoteImageAsyncLoaderView`：当目标图已命中 `RemoteImageDisplayMemoryCache` 或 `RemoteImageDecodedMemoryStore`（覆盖已预热的首页/动态/评论/搜索卡片与头像）时直接渲染 `content(Image(uiImage:))`，完全跳过 `@StateObject CachedRemoteImageLoader` 堆分配、`.task` 主线程协程启动、`.onChange`、`.onDisappear` 与 `.animation` 挂载；冷加载路径仍保留独立异步宿主与 0.10s 淡入过渡且不触发外层重建；
+     - 新增 `AvatarRemoteImageURLCache`（512 条上限、`OSAllocatedUnfairLock`、按 `(rawURL, pixelSize, clarityPreset)` 建键），消除 `AvatarRemoteImage.init` 在每次父视图刷新时的重复 URL 归一化、缩略图后缀拼接与双次 `URL(string:)` 解析。
+  2. **播放器顶层消除 `LibraryStore` 90+ 项 `@Published` 全局扇出**（`BiliPlayerView.swift`、`BiliPlayerSurfaceGestureLayer.swift`）：
+     - `BiliPlayerView` 与 `BiliPlayerSurfaceGestureLayerHost` 移除 `@EnvironmentObject private var libraryStore: LibraryStore`（改经无 `@Published` 的 `dependencies.libraryStore` 访问），仅用 `.onReceive(...removeDuplicates())` 精准订阅实际读取的 3 项布尔设置（`pictureInPictureEnabled`、`playerThreeZoneVerticalGestureEnabled`、`playerPinchFullscreenGestureEnabled`），切断后台 CDN 探测、收藏/稍后再看/弹幕/字幕/评论设置变更引发的整套播放器与视频画面层重建。
+  3. **弹幕引擎 CoreText 光栅化、Protobuf 解析与去重归并底层加速**（`DanmakuSynchronizedLayerView.swift`、`DanmakuService.swift`）：
+     - `DanmakuSynchronizedLayerView.rasterizePlainTextCoreText` 预缓存静态 `kCTForegroundColorFromContextAttributeName` 键、黑白描边/自发边框/纯白/金色角标 `CGColor` 与按字号分桶的 `badgeFontCache`，并将每条弹幕的重复 `color.getRed` 合并为单次，普通单条弹幕（`mergedCount == 1`）完全跳过无用的 `badgeColor` 计算与分配；
+     - `DanmakuDuplicateMerger.normalizedMergeKey` 新增 ASCII 大写快速扫描（纯中文/小写弹幕跳过 ICU `lowercased()`）、首字节 `'6'`/`'2'` 门控（98%+ 弹幕跳过 `666`/`233` 扫描）以及无需折叠时的零逐字重拼直返路径；
+     - `DanmakuSegmentProtobufParser` 新增 `trimWhitespaceZeroBridge` 纯 Swift 空白裁剪（零 Foundation `NSString` 桥接，已修剪文本零拷贝直返）。
+  4. **剩余动态正则、动态格式化器与 `URLComponents` 热路径清零**（`BiliAPIClient.swift`、`PlaybackEnvironment.swift`、`BiliModels.swift`、`AccountMessageModels.swift`、`VideoDetailPlayerPerformanceOverlay.swift`、`AppUpdateService.swift`）：
+     - `BiliVideoID.extractBVID`、`BiliNetworkMetricsRecorder.metricsID(for:)`、`BiliModels` 直播间链接解析与 `AccountMessageModels.firstBVID` 全部改为纯 Swift UTF-8 零正则、零 `URLComponents` 解析；
+     - 缓存 `VideoDetailPlayerPerformanceOverlay` 的 `DateFormatter` 与 `AppUpdateService` 的两枚 `ISO8601DateFormatter`。
+- **已验证结果**（复用 worktree 共享 `Xcode-27` 缓存）：
+  - `iPhone 18 Pro Max (iOS 27.0)` 模拟器（UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，Build `2.0.3 (759)`，`-parallel-testing-enabled NO`）：
+    - 新增 `PhaseTenImagePipelinePlayerAndDanmakuOptimizationTests`（6/6，耗时 0.036s：`CachedRemoteImage` 零数组键逐字节校验与双层内存快路径命中、`AvatarRemoteImageURLCache` 记忆化与清晰度分桶、弹幕去重与 Protobuf 零桥接裁剪全语义校验、零正则 BVID/网络指标边界匹配、弹幕 CoreText 预热 5 类样式合法位图）+ `DanmakuSynchronizedLayerTests`（52/52）+ `ImageLoadingPipelineOptimizationTests` + `RemoteImageCDNFailoverTests` + `RemoteImageScrollLoadSuppressionTests` + `RemoteImageURLClarityTests` + `ResourceLoadingServicesTests` + `ResourceLoadingExperimentTests` + `StartupAndAPILoadingOptimizationTests` + `AppMemoryPressureTests` + `PhaseNineCommentRenderingAndTableOptimizationTests` + `PhaseEightFeedScrollAndRichTextOptimizationTests` + `PhaseSevenVideoDetailAndLiveEfficiencyTests` + `PhaseSixEfficiencyAndPowerTests` + `PhaseFivePlaybackAndCommentAccelerationTests` + `PhaseFourDeepAccelerationTests` + `HomeConsecutivePullRefreshTests` + `RootTabBarVisibilityTests`（25/25）+ `LiveRoomPlaybackLifecycleTests` + `VideoDetailInteractionReliabilityTests`，共 **20 个测试套件 231/231 全部通过**（`** TEST SUCCEEDED **`，耗时 55.650s）。
+  - **Release 真机编译与签名校验**：Build `2.0.3 (760)` 通过 `make device-install` 完成 Release 构建与签名校验（`** BUILD SUCCEEDED **`，Bundle ID `app.bamboo2779.brussels691`，重签就绪产物 SHA-256 `e3166f079b30d0ee128f484d0d6da253a9143194ed440f07d586d0ea3ae8b49c`）。
+- **待真机安装与验收**：
+  - 推送安装阶段因真机 `RCe2027`（UDID `00008160-001C311028434036`）处于锁屏/断连状态返回 `CoreDeviceError 4016` 尚未完成推送；真机解锁恢复连接后直接执行 `SKIP_BUILD=1 ./scripts/install_device.sh` 即可将已签名产物 `2.0.3 (760)` 原位推送并拉起。
+  - 待真机实测验证：
+    1. 首页、动态、评论与搜索页面在二次滑回/预热命中后的首帧出图跟手度与滚动帧率；
+    2. 视频播放期间切换点赞/收藏/弹幕/字幕设置或后台 CDN 探测刷新时，视频画面与手势层零闪烁、高密弹幕段（含合并弹幕 ×N 与大会员渐变弹幕）流畅度与温控表现。

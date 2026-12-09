@@ -3316,11 +3316,6 @@ enum RemoteImageLoadingPhase: Equatable {
 }
 
 struct CachedRemoteImage<Content: View, Placeholder: View>: View {
-    private struct LoadTaskKey: Equatable {
-        let identity: String
-        let reloadToken: Int
-        let needsLoad: Bool
-    }
     let url, fallbackURL: URL?
     let scale: CGFloat
     let targetPixelSize: Int?
@@ -3331,9 +3326,6 @@ struct CachedRemoteImage<Content: View, Placeholder: View>: View {
     private let cacheIdentity: String
     @ViewBuilder let content: (Image) -> Content
     @ViewBuilder let placeholder: (RemoteImageLoadingPhase, @escaping () -> Void) -> Placeholder
-    @StateObject private var loader = CachedRemoteImageLoader()
-    @State private var reloadToken = 0
-    @State private var automaticRetryTask: Task<Void, Never>?
     init(url: URL?, fallbackURL: URL? = nil, scale: CGFloat = 1, targetPixelSize: Int? = nil,
         cachePolicy: RemoteImageCachePolicy = .standard, displayCachePolicy: RemoteImageDisplayCachePolicy = .retained,
         animatesAppearance: Bool = true, @ViewBuilder content: @escaping (Image) -> Content,
@@ -3354,13 +3346,92 @@ struct CachedRemoteImage<Content: View, Placeholder: View>: View {
         self.cachePolicy = cachePolicy
         self.displayCachePolicy = displayCachePolicy
         self.animatesAppearance = animatesAppearance
-        let urls = uniqueRemoteImageURLs([url, fallbackURL])
+        let urls = Self.resolveUniquePair(url: url, fallbackURL: fallbackURL)
         self.resolvedURLs = urls
         self.cacheIdentity = Self.makeCacheIdentity(
             urls: urls, targetPixelSize: targetPixelSize, scale: scale, cachePolicy: cachePolicy)
         self.content = content
         self.placeholder = phasePlaceholder
     }
+    var body: some View {
+        if let cached = Self.syncMemoryCachedImage(
+            urls: resolvedURLs, identity: cacheIdentity, scale: scale, targetPixelSize: targetPixelSize,
+            cachePolicy: cachePolicy, displayCachePolicy: displayCachePolicy)
+        {
+            content(Image(uiImage: cached)).onAppear {
+                if RemoteImageDiagnosticsSettings.isRecordingEnabled {
+                    RemoteImageDisplayMemoryCache.shared.recordSyncDisplayHitIfRecording()
+                }
+            }
+        } else {
+            CachedRemoteImageAsyncLoaderView(
+                resolvedURLs: resolvedURLs, cacheIdentity: cacheIdentity, scale: scale,
+                targetPixelSize: targetPixelSize, cachePolicy: cachePolicy, displayCachePolicy: displayCachePolicy,
+                animatesAppearance: animatesAppearance, content: content, placeholder: placeholder)
+        }
+    }
+    nonisolated static func resolveUniquePair(url: URL?, fallbackURL: URL?) -> [URL] {
+        switch (url, fallbackURL) {
+        case (.none, .none): return []
+        case (.some(let primary), .none): return [primary]
+        case (.none, .some(let fallback)): return [fallback]
+        case (.some(let primary), .some(let fallback)):
+            return primary == fallback ? [primary] : [primary, fallback]
+        }
+    }
+    nonisolated static func makeCacheIdentity(urls: [URL], targetPixelSize: Int?, scale: CGFloat,
+        cachePolicy: RemoteImageCachePolicy) -> String {
+        let pixel = targetPixelSize ?? 0
+        switch urls.count {
+        case 0:
+            return "|\(pixel)|\(scale)|\(cachePolicy)"
+        case 1:
+            return "\(urls[0].absoluteString)|\(pixel)|\(scale)|\(cachePolicy)"
+        case 2:
+            return "\(urls[0].absoluteString)|\(urls[1].absoluteString)|\(pixel)|\(scale)|\(cachePolicy)"
+        default:
+            return "\(urls.map(\.absoluteString).joined(separator: "|"))|\(pixel)|\(scale)|\(cachePolicy)"
+        }
+    }
+    static func syncMemoryCachedImage(
+        urls: [URL], identity: String, scale: CGFloat, targetPixelSize: Int?,
+        cachePolicy: RemoteImageCachePolicy, displayCachePolicy: RemoteImageDisplayCachePolicy
+    ) -> UIImage? {
+        guard cachePolicy == .standard else { return nil }
+        if displayCachePolicy.retainsImage,
+            let image = RemoteImageDisplayMemoryCache.shared.image(for: identity)
+        {
+            return image
+        }
+        for candidateURL in urls {
+            if let image = RemoteImageDecodedMemoryStore.shared.image(
+                for: candidateURL, scale: scale, targetPixelSize: targetPixelSize)
+            {
+                return image
+            }
+        }
+        return nil
+    }
+}
+
+private struct CachedRemoteImageAsyncLoaderView<Content: View, Placeholder: View>: View {
+    private struct LoadTaskKey: Equatable {
+        let identity: String
+        let reloadToken: Int
+        let needsLoad: Bool
+    }
+    let resolvedURLs: [URL]
+    let cacheIdentity: String
+    let scale: CGFloat
+    let targetPixelSize: Int?
+    let cachePolicy: RemoteImageCachePolicy
+    let displayCachePolicy: RemoteImageDisplayCachePolicy
+    let animatesAppearance: Bool
+    @ViewBuilder let content: (Image) -> Content
+    @ViewBuilder let placeholder: (RemoteImageLoadingPhase, @escaping () -> Void) -> Placeholder
+    @StateObject private var loader = CachedRemoteImageLoader()
+    @State private var reloadToken = 0
+    @State private var automaticRetryTask: Task<Void, Never>?
     var body: some View {
         let image = displayedImage
         let needsLoad = image == nil
@@ -3388,26 +3459,12 @@ struct CachedRemoteImage<Content: View, Placeholder: View>: View {
             if loader.image == nil && loader.phase != .idle { loader.reset() }
         }
     }
-    nonisolated static func makeCacheIdentity(urls: [URL], targetPixelSize: Int?, scale: CGFloat,
-        cachePolicy: RemoteImageCachePolicy) -> String {
-        "\(urls.map(\.absoluteString).joined(separator: "|"))|\(targetPixelSize ?? 0)|\(scale)|\(cachePolicy)"
-    }
     private var displayedImage: UIImage? {
         if let image = loader.cachedImage(for: cacheIdentity) { return image }
-        guard cachePolicy == .standard, reloadToken == 0 else { return nil }
-        if displayCachePolicy.retainsImage,
-            let image = RemoteImageDisplayMemoryCache.shared.image(for: cacheIdentity)
-        {
-            return image
-        }
-        for candidateURL in resolvedURLs {
-            if let image = RemoteImageDecodedMemoryStore.shared.image(
-                for: candidateURL, scale: scale, targetPixelSize: targetPixelSize)
-            {
-                return image
-            }
-        }
-        return nil
+        guard reloadToken == 0 else { return nil }
+        return CachedRemoteImage<Content, Placeholder>.syncMemoryCachedImage(
+            urls: resolvedURLs, identity: cacheIdentity, scale: scale, targetPixelSize: targetPixelSize,
+            cachePolicy: cachePolicy, displayCachePolicy: displayCachePolicy)
     }
     private func retry() {
         automaticRetryTask?.cancel()
@@ -3433,6 +3490,48 @@ struct CachedRemoteImage<Content: View, Placeholder: View>: View {
     }
 }
 
+nonisolated enum AvatarRemoteImageURLCache {
+    private struct CacheKey: Hashable {
+        let rawURL: String
+        let pixelSize: Int
+        let clarityPreset: RemoteImageClarityPreset
+    }
+    struct ResolvedPair: Equatable, Sendable {
+        let thumbnailURL: URL?
+        let sourceURL: URL?
+    }
+    private struct State {
+        var entries: [CacheKey: ResolvedPair] = [:]
+        var missCount = 0
+    }
+    private static let maximumEntries = 512
+    private static let lock = OSAllocatedUnfairLock(initialState: State())
+    static func resolve(
+        urlString: String?, pixelSize: Int, clarityPreset: RemoteImageClarityPreset = RemoteImageClarityPreset.stored()
+    ) -> ResolvedPair {
+        guard let urlString, !urlString.isEmpty else { return ResolvedPair(thumbnailURL: nil, sourceURL: nil) }
+        let key = CacheKey(rawURL: urlString, pixelSize: pixelSize, clarityPreset: clarityPreset)
+        if let cached = lock.withLock({ $0.entries[key] }) { return cached }
+        let normalized = urlString.normalizedBiliURL()
+        let pair = ResolvedPair(
+            thumbnailURL: URL(string: normalized.biliAvatarThumbnailURL(size: pixelSize)),
+            sourceURL: URL(string: normalized))
+        lock.withLock { state in
+            if state.entries.count >= maximumEntries { state.entries.removeAll(keepingCapacity: true) }
+            state.entries[key] = pair
+            state.missCount += 1
+        }
+        return pair
+    }
+    static var missCountForTesting: Int { lock.withLock(\.missCount) }
+    static func clear() {
+        lock.withLock { state in
+            state.entries.removeAll(keepingCapacity: true)
+            state.missCount = 0
+        }
+    }
+}
+
 struct AvatarRemoteImage<Placeholder: View>: View {
     let urlString: String?
     let pixelSize: Int
@@ -3446,9 +3545,9 @@ struct AvatarRemoteImage<Placeholder: View>: View {
         self.pixelSize = pixelSize
         self.displayCachePolicy = displayCachePolicy
         self.animatesAppearance = animatesAppearance
-        let normalized = urlString?.normalizedBiliURL()
-        self.sourceURL = normalized.flatMap(URL.init(string:))
-        self.thumbnailURL = normalized.map { $0.biliAvatarThumbnailURL(size: pixelSize) }.flatMap(URL.init(string:))
+        let resolved = AvatarRemoteImageURLCache.resolve(urlString: urlString, pixelSize: pixelSize)
+        self.sourceURL = resolved.sourceURL
+        self.thumbnailURL = resolved.thumbnailURL
         self.placeholder = placeholder
     }
     var body: some View {

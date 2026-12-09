@@ -349,19 +349,42 @@ nonisolated enum BiliVideoID {
     private static let maxAID: UInt64 = 1 << 51
     private static let base: UInt64 = 58
     private static let alphabet = Array("FcwAPNKTMug3GV5Lj7EJnHpWsx4tb8haYeviqBz6rkCy12mUSDQX9RdoZf")
-    private static let strictBVIDPattern = #"(?<![A-Za-z0-9])BV1[1-9A-HJ-NP-Za-km-z]{9}(?![A-Za-z0-9])"#
-    private static let strictBVIDRegex = try? NSRegularExpression(pattern: strictBVIDPattern)
+    @inline(__always) private static func isASCIIAlphanumeric(_ b: UInt8) -> Bool {
+        (b >= 0x30 && b <= 0x39) || (b >= 0x41 && b <= 0x5A) || (b >= 0x61 && b <= 0x7A)
+    }
+    @inline(__always) private static func isBase58Byte(_ b: UInt8) -> Bool {
+        (b >= 0x31 && b <= 0x39)  // 1-9
+            || (b >= 0x41 && b <= 0x48)  // A-H
+            || (b >= 0x4A && b <= 0x4E)  // J-N
+            || (b >= 0x50 && b <= 0x5A)  // P-Z
+            || (b >= 0x61 && b <= 0x6B)  // a-k
+            || (b >= 0x6D && b <= 0x7A)  // m-z
+    }
     static func extractBVID(from text: String?) -> String? {
-        guard let text, !text.isEmpty else { return nil }
-        if let regex = strictBVIDRegex {
-            let fullRange = NSRange(text.startIndex..<text.endIndex, in: text)
-            guard let match = regex.firstMatch(in: text, range: fullRange),
-                let range = Range(match.range, in: text)
-            else { return nil }
-            return String(text[range])
+        guard let text, text.utf8.count >= 12 else { return nil }
+        let bytes = Array(text.utf8)
+        let count = bytes.count
+        var i = 0
+        while i + 12 <= count {
+            if bytes[i] == 0x42 && bytes[i + 1] == 0x56 && bytes[i + 2] == 0x31 {  // "BV1"
+                let boundaryBefore = (i == 0) || !isASCIIAlphanumeric(bytes[i - 1])
+                let boundaryAfter = (i + 12 == count) || !isASCIIAlphanumeric(bytes[i + 12])
+                if boundaryBefore && boundaryAfter {
+                    var valid = true
+                    for offset in 3..<12 {
+                        if !isBase58Byte(bytes[i + offset]) {
+                            valid = false
+                            break
+                        }
+                    }
+                    if valid {
+                        return String(decoding: bytes[i..<(i + 12)], as: UTF8.self)
+                    }
+                }
+            }
+            i += 1
         }
-        guard let range = text.range(of: strictBVIDPattern, options: .regularExpression) else { return nil }
-        return String(text[range])
+        return nil
     }
     static func avToBV(_ aid: Int) -> String? {
         guard aid > 0 else { return nil }

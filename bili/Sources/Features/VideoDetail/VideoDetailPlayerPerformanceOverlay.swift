@@ -360,12 +360,16 @@ enum PlayerPerformanceOverlayFormatting {
             "overlayFlushCount: \(snap.overlayFlushCount)", "lastEvent: \(snap.lastEvent)",
         ].joined(separator: "\n")
     }
+    private static let liveDiagnosticsDateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        return formatter
+    }()
     private static func liveDiagnosticsText(
         metricsID: String, diagnosticsStore: VideoDetailNetworkDiagnosticsRenderStore,
         playerViewModel: PlayerStateViewModel?
     ) -> String {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        let formatter = liveDiagnosticsDateFormatter
         let selectedStream = selectedStreamText(
             diagnosticsStore.selectedPlayVariant, playbackContentMode: playerViewModel?.playbackContentMode ?? .video,
             requestedAudioStream: playerViewModel?.requestedAudioStream, includeCodecTags: true)
