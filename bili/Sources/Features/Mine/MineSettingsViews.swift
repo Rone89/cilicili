@@ -927,10 +927,77 @@ struct DynamicFeedDefaultLayoutPicker<Label: View>: View {
     }
 }
 
+nonisolated struct MinePrivacyStatusSummary: Equatable, Sendable {
+    let title: String
+    let subtitle: String
+    let systemImage: String
+    let isProtected: Bool
+}
+
+nonisolated enum MinePrivacyPresentationPolicy {
+    static let navigationTitle = "隐私设置"
+    static let showsTopStatusSummary = true
+
+    static func statusSummary(incognito: Bool, guestRecommend: Bool) -> MinePrivacyStatusSummary {
+        switch (incognito, guestRecommend) {
+        case (true, true):
+            MinePrivacyStatusSummary(
+                title: "无痕 + 游客推荐已开启",
+                subtitle: "不上报云端观看历史，首页按未登录状态推荐。",
+                systemImage: "lock.shield.fill",
+                isProtected: true)
+        case (true, false):
+            MinePrivacyStatusSummary(
+                title: "无痕模式已开启",
+                subtitle: "观看视频不会上报进度到云端历史记录。",
+                systemImage: "eye.slash.fill",
+                isProtected: true)
+        case (false, true):
+            MinePrivacyStatusSummary(
+                title: "游客推荐模式已开启",
+                subtitle: "首页推荐不使用账号画像，互动操作不受影响。",
+                systemImage: "safari.fill",
+                isProtected: true)
+        case (false, false):
+            MinePrivacyStatusSummary(
+                title: "标准模式",
+                subtitle: "正常同步云端观看历史并使用账号画像推荐。",
+                systemImage: "checkmark.shield.fill",
+                isProtected: false)
+        }
+    }
+}
+
 struct MinePrivacySettingsView: View {
     @ObservedObject var libraryStore: LibraryStore
     var body: some View {
+        let summary = MinePrivacyPresentationPolicy.statusSummary(
+            incognito: libraryStore.incognitoModeEnabled,
+            guestRecommend: libraryStore.guestModeEnabled)
         Form {
+            if MinePrivacyPresentationPolicy.showsTopStatusSummary {
+                Section("当前保护状态") {
+                    HStack(spacing: 12) {
+                        Image(systemName: summary.systemImage)
+                            .font(.title3.weight(.semibold))
+                            .foregroundStyle(summary.isProtected ? libraryStore.appTintColor : .secondary)
+                            .frame(width: 32, height: 32)
+                            .background(
+                                (summary.isProtected ? libraryStore.appTintColor : Color.secondary).opacity(0.12),
+                                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            )
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(summary.title).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
+                            Text(summary.subtitle).font(.caption).foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .padding(.vertical, 2)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("mine.privacy.statusSummary")
+                }
+            }
             Section {
                 MineSettingsToggle(
                     "无痕模式", info: "开启后，加载视频仍使用账号信息，但不会上报观看进度到云端历史。", get: { libraryStore.incognitoModeEnabled },
@@ -939,8 +1006,12 @@ struct MinePrivacySettingsView: View {
                     "游客推荐模式",
                     info: "只影响首页推荐：开启后按未登录状态请求，不使用账号画像；关闭后 App 端推荐会带登录状态请求。点赞、投币、收藏、关注等账号操作不受影响。多账号用途可在“账号管理”中调整。",
                     get: { libraryStore.guestModeEnabled }, set: { libraryStore.setGuestModeEnabled($0) })
+            } header: {
+                Text("浏览与推荐开关")
+            } footer: {
+                Text("无痕模式控制是否上报云端播放历史；游客推荐模式仅作用于首页推荐，不影响点赞、投币、收藏和关注。")
             }
-        }.mineSettingsFormChrome(title: "隐私与推荐", tint: libraryStore.appTintColor)
+        }.mineSettingsFormChrome(title: MinePrivacyPresentationPolicy.navigationTitle, tint: libraryStore.appTintColor)
     }
 }
 
@@ -966,12 +1037,13 @@ struct MineSettingsBackupView: View {
                 Text("仅备份外观、播放偏好、弹幕、内容过滤、评论与隐私开关等本地设置；不包含登录 Cookie、账号凭证、私信草稿、缓存与播放进度，适合重装后快速恢复。")
             }
             Section("备份与恢复") {
-                Button(action: prepareExport) { MineSettingsLabel("导出设置备份 (JSON)") }.accessibilityIdentifier(
-                    "mine.settings.backup.export")
+                Button(action: prepareExport) {
+                    Label("导出设置备份 (JSON)", systemImage: "square.and.arrow.up")
+                }.accessibilityIdentifier("mine.settings.backup.export")
                 Button {
                     isImporting = true
                 } label: {
-                    MineSettingsLabel("从备份文件恢复")
+                    Label("从备份文件恢复", systemImage: "square.and.arrow.down")
                 }.accessibilityIdentifier("mine.settings.backup.import")
             }
             if let statusMessage {
@@ -979,7 +1051,7 @@ struct MineSettingsBackupView: View {
                     Label(
                         statusMessage,
                         systemImage: statusIsError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill"
-                    ).font(.footnote).foregroundStyle(statusIsError ? .red : .secondary)
+                    ).font(.footnote.weight(.medium)).foregroundStyle(statusIsError ? Color.red : Color.green)
                 }
             }
         }.mineSettingsFormChrome(title: "设置备份与恢复", tint: libraryStore.appTintColor).onAppear {
@@ -997,10 +1069,12 @@ struct MineSettingsBackupView: View {
             case .success:
                 statusIsError = false
                 statusMessage = "已导出 \(exportableEntryCount) 项设置备份。"
+                Haptics.success()
             case .failure(let error):
                 if (error as NSError).code != NSUserCancelledError {
                     statusIsError = true
                     statusMessage = "导出失败：\(error.localizedDescription)"
+                    UINotificationFeedbackGenerator().notificationOccurred(.warning)
                 }
             }
         }.fileImporter(isPresented: $isImporting, allowedContentTypes: [.json], allowsMultipleSelection: false) {
@@ -1058,9 +1132,11 @@ struct MineSettingsBackupView: View {
             exportableEntryCount = SettingsBackupService.exportableEntryCount()
             statusIsError = false
             statusMessage = "已恢复 \(appliedCount) 项设置并立即生效。"
+            Haptics.success()
         } catch {
             statusIsError = true
             statusMessage = "恢复失败：\(error.localizedDescription)"
+            UINotificationFeedbackGenerator().notificationOccurred(.warning)
         }
     }
 }

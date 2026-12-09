@@ -46,6 +46,13 @@ nonisolated struct AccountLogoutConfirmationCopy: Equatable, Sendable {
     let message: String
 }
 
+nonisolated enum AuthPresentationPolicy {
+    static let minimumButtonHeight: CGFloat = 44
+    static func stacksQRCodePrimaryActionsVertically(isAccessibilitySize: Bool) -> Bool {
+        isAccessibilitySize
+    }
+}
+
 nonisolated enum AccountManagementCopyPolicy {
     static func logoutConfirmationCopy(accountCount: Int) -> AccountLogoutConfirmationCopy {
         if accountCount > 1 {
@@ -71,6 +78,8 @@ struct MineAccountManagementView: View {
     @State private var isConfirmingLogoutAll = false
     @State private var pendingRemoveAccount: BiliAccountSummary?
     @State private var errorMessage: String?
+    @State private var copiedUIDMessage: String?
+    @State private var copiedUIDTask: Task<Void, Never>?
     private var logoutCopy: AccountLogoutConfirmationCopy {
         AccountManagementCopyPolicy.logoutConfirmationCopy(accountCount: sessionStore.accounts.count)
     }
@@ -86,9 +95,14 @@ struct MineAccountManagementView: View {
                 }.disabled(isAddingAccount)
                 if isAddingAccount {
                     HStack(spacing: 10) {
-                        ProgressView()
+                        ProgressView().controlSize(.small)
                         Text("正在验证账号").foregroundStyle(.secondary)
                     }
+                }
+                if let copiedUIDMessage {
+                    Label(copiedUIDMessage, systemImage: "checkmark.circle.fill")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.green)
                 }
             } footer: {
                 Text("新增账号使用独立的临时网页登录环境，不会自动带入当前主账号的 Cookie；目前仅支持通过网页登录添加更多账号。")
@@ -134,14 +148,19 @@ struct MineAccountManagementView: View {
                 if let targetAccount = pendingRemoveAccount {
                     Button("删除账号", role: .destructive) {
                         let targetMID = targetAccount.mid
+                        let targetName = targetAccount.displayName
                         pendingRemoveAccount = nil
-                        performAccountAction { try sessionStore.removeAccount(mid: targetMID) }
+                        performAccountAction {
+                            try sessionStore.removeAccount(mid: targetMID)
+                            Haptics.light()
+                            AccessibilityNotification.Announcement("已删除账号 \(targetName)").post()
+                        }
                     }
                 }
                 Button("取消", role: .cancel) { pendingRemoveAccount = nil }
             } message: {
                 Text("仅从本机移除该账号的登录凭证，不影响 B 站账号本身。")
-            }
+            }.onDisappear { copiedUIDTask?.cancel() }
     }
     private var purposeSection: some View {
         Section {
@@ -200,24 +219,21 @@ struct MineAccountManagementView: View {
             AvatarRemoteImage(urlString: account.face, pixelSize: 96) {
                 Circle().fill(.quaternary).overlay { Image(systemName: "person.fill").foregroundStyle(.secondary) }
             }.frame(width: 42, height: 42).clipShape(Circle()).accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 5) {
                 Text(account.displayName).appTypography(.settingsRow, fallback: .body).lineLimit(1)
-                HStack(spacing: 6) {
-                    Text("UID \(account.mid)").appTypography(.settingsSubtitle, fallback: .caption).foregroundStyle(
-                        .secondary
-                    ).lineLimit(1)
-                    if !badges.isEmpty {
-                        HStack(spacing: 4) {
-                            ForEach(badges) { badge in
-                                Text(badge.title).font(.caption2.weight(.semibold))
-                                    .foregroundStyle(badge.emphasis == .primary ? softBadgeTextColor : .secondary)
-                                    .padding(.horizontal, 6).padding(.vertical, 2)
-                                    .background(
-                                        badge.emphasis == .primary
-                                            ? appTintColor.opacity(0.14) : Color(.tertiarySystemFill),
-                                        in: Capsule())
-                            }
-                        }
+                PlaybackSettingsWrappingFlowLayout(spacing: 6, rowSpacing: 5) {
+                    Text("UID \(account.mid)").appTypography(.settingsSubtitle, fallback: .caption)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    ForEach(badges) { badge in
+                        Text(badge.title).font(.caption2.weight(.semibold))
+                            .foregroundStyle(badge.emphasis == .primary ? softBadgeTextColor : .secondary)
+                            .padding(.horizontal, 6).padding(.vertical, 2)
+                            .background(
+                                badge.emphasis == .primary
+                                    ? appTintColor.opacity(0.14) : Color(.tertiarySystemFill),
+                                in: Capsule())
                     }
                 }
             }.accessibilityElement(children: .ignore).accessibilityLabel(
@@ -227,9 +243,18 @@ struct MineAccountManagementView: View {
             if showsMenu {
                 Menu {
                     Button {
-                        performAccountAction { try sessionStore.selectMainAccount(mid: account.mid) }
+                        performAccountAction {
+                            try sessionStore.selectMainAccount(mid: account.mid)
+                            Haptics.success()
+                            AccessibilityNotification.Announcement("已将 \(account.displayName) 设为主账号").post()
+                        }
                     } label: {
                         Label("设为当前主账号", systemImage: "person.crop.circle.badge.checkmark")
+                    }
+                    Button {
+                        copyAccountUID(account)
+                    } label: {
+                        Label("复制 UID（\(account.mid)）", systemImage: "doc.on.doc")
                     }
                     Divider()
                     Button(role: .destructive) {
@@ -242,7 +267,24 @@ struct MineAccountManagementView: View {
                         .frame(width: 44, height: 44).contentShape(Rectangle())
                 }.accessibilityLabel("\(account.displayName)账号管理")
             }
-        }.padding(.vertical, 2).swipeActions(edge: .trailing, allowsFullSwipe: false) {
+        }.padding(.vertical, 2).contextMenu {
+            Button("复制 UID（\(account.mid)）", systemImage: "doc.on.doc") {
+                copyAccountUID(account)
+            }
+            if showsMenu {
+                Button("设为当前主账号", systemImage: "person.crop.circle.badge.checkmark") {
+                    performAccountAction {
+                        try sessionStore.selectMainAccount(mid: account.mid)
+                        Haptics.success()
+                        AccessibilityNotification.Announcement("已将 \(account.displayName) 设为主账号").post()
+                    }
+                }
+                Divider()
+                Button("删除账号", systemImage: "trash", role: .destructive) {
+                    pendingRemoveAccount = account
+                }
+            }
+        }.swipeActions(edge: .trailing, allowsFullSwipe: false) {
             if showsMenu {
                 Button(role: .destructive) {
                     pendingRemoveAccount = account
@@ -250,6 +292,19 @@ struct MineAccountManagementView: View {
                     Label("删除", systemImage: "trash")
                 }
             }
+        }
+    }
+    private func copyAccountUID(_ account: BiliAccountSummary) {
+        UIPasteboard.general.string = String(account.mid)
+        Haptics.success()
+        let text = "已复制 \(account.displayName) 的 UID \(account.mid)"
+        AccessibilityNotification.Announcement(text).post()
+        copiedUIDMessage = text
+        copiedUIDTask?.cancel()
+        copiedUIDTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(2.2))
+            guard !Task.isCancelled else { return }
+            copiedUIDMessage = nil
         }
     }
     private func performAccountAction(_ action: () throws -> Void) {
@@ -310,10 +365,14 @@ struct BiliWebLoginView: View {
                     } description: {
                         Text(loadErrorMessage)
                     } actions: {
-                        Button("重新加载") {
+                        Button {
+                            Haptics.light()
                             self.loadErrorMessage = nil
                             reloadToken &+= 1
-                        }.buttonStyle(.borderedProminent).tint(appTintColor)
+                        } label: {
+                            Text("重新加载").font(.subheadline.weight(.semibold)).padding(.horizontal, 14)
+                                .frame(minHeight: AuthPresentationPolicy.minimumButtonHeight)
+                        }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule).tint(appTintColor)
                     }.frame(maxWidth: .infinity, maxHeight: .infinity).background(Color(.systemBackground))
                 }
             }.appNativeSheetRootChrome(title: "网页登录") {
@@ -480,6 +539,8 @@ struct QRCodeImage: View {
 struct QRCodeLoginContent: View {
     @Environment(\.appThemeTintColor) private var appTintColor
     @Environment(\.appThemeTintFillColor) private var appTintFillColor
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let state: QRCodeLoginState
     let refresh: () -> Void
     @State private var copiedURL = false
@@ -518,32 +579,65 @@ struct QRCodeLoginContent: View {
             Label(state.message, systemImage: isScanned ? "checkmark.circle" : "qrcode.viewfinder").font(
                 .subheadline.weight(.semibold)
             ).foregroundStyle(isScanned ? appTintColor : .secondary).multilineTextAlignment(.center)
-            HStack(spacing: 12) {
-                Button {
-                    var components = URLComponents()
-                    components.scheme = "bilibili"
-                    components.host = "browser"
-                    components.queryItems = [URLQueryItem(name: "url", value: info.url)]
-                    if let url = components.url { UIApplication.shared.open(url) }
-                } label: {
-                    Label("用 B 站打开", systemImage: "arrow.up.forward.app")
-                }.buttonStyle(.borderedProminent).tint(appTintFillColor)
-                Button(action: refresh) { Label("刷新", systemImage: "arrow.clockwise") }.buttonStyle(.bordered)
+            let openBiliButton = Button {
+                Haptics.light()
+                var components = URLComponents()
+                components.scheme = "bilibili"
+                components.host = "browser"
+                components.queryItems = [URLQueryItem(name: "url", value: info.url)]
+                if let url = components.url { UIApplication.shared.open(url) }
+            } label: {
+                Label("用 B 站打开", systemImage: "arrow.up.forward.app")
+                    .font(.subheadline.weight(.semibold))
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: AuthPresentationPolicy.minimumButtonHeight)
+            }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule).tint(appTintFillColor)
+
+            let refreshButton = Button {
+                Haptics.light()
+                refresh()
+            } label: {
+                Label("刷新", systemImage: "arrow.clockwise")
+                    .font(.subheadline.weight(.medium))
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: AuthPresentationPolicy.minimumButtonHeight)
+            }.buttonStyle(.bordered).buttonBorderShape(.capsule)
+
+            if AuthPresentationPolicy.stacksQRCodePrimaryActionsVertically(
+                isAccessibilitySize: dynamicTypeSize.isAccessibilitySize)
+            {
+                VStack(spacing: 10) {
+                    openBiliButton
+                    refreshButton
+                }
+            } else {
+                HStack(spacing: 12) {
+                    openBiliButton
+                    refreshButton
+                }
             }
             Button {
                 UIPasteboard.general.string = info.url
                 Haptics.success()
                 AccessibilityNotification.Announcement("已复制登录链接").post()
-                copiedURL = true
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) { copiedURL = true }
                 copyResetTask?.cancel()
                 copyResetTask = Task { @MainActor in
                     try? await Task.sleep(for: .seconds(2))
                     guard !Task.isCancelled else { return }
-                    copiedURL = false
+                    withAnimation(reduceMotion ? nil : .easeIn(duration: 0.16)) { copiedURL = false }
                 }
             } label: {
-                Label(copiedURL ? "已复制链接" : "复制登录链接", systemImage: copiedURL ? "checkmark" : "doc.on.doc")
-            }.buttonStyle(.bordered).onDisappear { copyResetTask?.cancel() }
+                Label(
+                    copiedURL ? "已复制登录链接" : "复制登录链接",
+                    systemImage: copiedURL ? "checkmark.circle.fill" : "doc.on.doc"
+                )
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(copiedURL ? Color.green : Color.primary)
+                .padding(.horizontal, 14)
+                .frame(minHeight: AuthPresentationPolicy.minimumButtonHeight)
+            }.buttonStyle(.bordered).buttonBorderShape(.capsule).tint(copiedURL ? .green : appTintColor)
+                .onDisappear { copyResetTask?.cancel() }
         }
     }
     private func retryView(systemImage: String, title: String, message: String) -> some View {
@@ -552,8 +646,15 @@ struct QRCodeLoginContent: View {
                 .accessibilityHidden(true)
             Text(title).font(.headline)
             Text(message).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
-            Button(action: refresh) { Label("重新生成", systemImage: "arrow.clockwise") }.buttonStyle(.borderedProminent)
-                .tint(appTintFillColor)
+            Button {
+                Haptics.light()
+                refresh()
+            } label: {
+                Label("重新生成", systemImage: "arrow.clockwise")
+                    .font(.subheadline.weight(.semibold))
+                    .padding(.horizontal, 16)
+                    .frame(minHeight: AuthPresentationPolicy.minimumButtonHeight)
+            }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule).tint(appTintFillColor)
         }
     }
 }
@@ -665,8 +766,8 @@ struct SMSLoginView: View {
                             } else {
                                 Label("登录", systemImage: "checkmark.circle").fontWeight(.semibold)
                             }
-                        }.frame(maxWidth: .infinity, minHeight: 34)
-                    }.buttonStyle(.borderedProminent).tint(appTintFillColor).controlSize(.large)
+                        }.frame(maxWidth: .infinity, minHeight: AuthPresentationPolicy.minimumButtonHeight)
+                    }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule).tint(appTintFillColor)
                         .disabled(!canLogin).listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
                         .accessibilityIdentifier("mine.smsLogin.submit")
                 } footer: {
@@ -686,11 +787,13 @@ struct SMSLoginView: View {
     }
     private var sendCodeButton: some View {
         Button(action: sendCode) {
-            if isSendingCode {
-                ProgressView().controlSize(.small)
-            } else {
-                Text(cooldown > 0 ? "\(cooldown)s" : "获取验证码").monospacedDigit()
-            }
+            Group {
+                if isSendingCode {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Text(cooldown > 0 ? "\(cooldown)s" : "获取验证码").monospacedDigit()
+                }
+            }.frame(minHeight: AuthPresentationPolicy.minimumButtonHeight).contentShape(Rectangle())
         }.tint(appTintColor).disabled(!canSendCode).accessibilityLabel(
             SMSLoginFormPolicy.sendCodeAccessibilityLabel(cooldown: cooldown, isSending: isSendingCode))
     }
@@ -708,6 +811,7 @@ struct SMSLoginView: View {
         Task {
             do {
                 captchaKey = try await viewModel.sendAppSMSCode(phone: normalizedPhone, countryCode: countryCode)
+                Haptics.success()
                 message = "验证码已发送"
                 messageIsError = false
                 cooldownTask?.cancel()
@@ -719,6 +823,7 @@ struct SMSLoginView: View {
                     }
                 }
             } catch {
+                UINotificationFeedbackGenerator().notificationOccurred(.warning)
                 message = error.localizedDescription
                 messageIsError = true
             }
@@ -734,11 +839,13 @@ struct SMSLoginView: View {
             do {
                 try await viewModel.completeAppSMSLogin(
                     phone: normalizedPhone, countryCode: countryCode, code: normalizedCode, captchaKey: captchaKey)
+                Haptics.success()
                 message = "登录成功"
                 messageIsError = false
                 try? await Task.sleep(for: .milliseconds(800))
                 dismiss()
             } catch {
+                UINotificationFeedbackGenerator().notificationOccurred(.warning)
                 message = error.localizedDescription
                 messageIsError = true
             }

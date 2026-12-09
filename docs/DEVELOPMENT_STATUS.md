@@ -8903,3 +8903,28 @@
   - 真机 `RCe2027`（`iPhone 18 Pro Max`，UDID `00008160-001C311028434036`）：编译 `Release` Build `2.0.3 (678)` 成功（`** BUILD SUCCEEDED **`），通过 `make device-install` 完成签名校验（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `530158f936440d9a42106a30a7be9c895c22690b93850d64c28bd95964c30864`），已原位覆盖安装并成功自动拉起应用。
 - **待真机验收**：
   - 待用户在真机 `RCe2027`（Build `678`）复核：全屏图片查看器底部圆点指示器已取消且底栏玻璃胶囊仅保留下载与分享按钮（`44×44pt`）；私信普通红点与免打扰深灰胶囊对比度、聊天复制顶部 Liquid Glass 提示条；设置页全局 `44pt` 说明问号、关闭「使用系统字号」后的实时 3 级样本预览滑块、播放配置芯片层级与 AV1 硬解行内展开；以及评论撰写器 `44pt` 工具栏与专栏阅读时长估算。
+
+
+
+### 本轮更新（2026-12-09：Apple HIG Part 19 账号登录、缓存隐私备份与全应用基础架构收官精修——流式徽标与 44pt 胶囊登录 × 缓存分项单清与无溢出占比条 × 隐私状态摘要与配置备份反馈 × 错误态/通知条/减动效导航底座，Build 679 / 680）
+- **分支与工作区**：独立 worktree `/Users/rayc/Desktop/ccswift/build/worktrees/ui-hig-polish`，分支 `feat/apple-hig-ui-polish`（基于 `14188cc8` / Build `678`，主仓 `/Users/rayc/Desktop/ccswift` 零改动）；先递增至 `679` 完成默认 `iPhone 18 Pro Max (iOS 27.0)` 模拟器 24 组套件串行回归，再递增至 `680` 完成真机 Release 编译、签名校验、覆盖安装与自动拉起（6 处 `CURRENT_PROJECT_VERSION = 680`，`MARKETING_VERSION = 2.0.3`）。
+- **审批范围与设计取舍（按用户确认的推荐方案落地）**：
+  - **取舍 #1（缓存管理用户态单清能力）**：采用方案 A — 在「清理全部缓存」上方新增「清理图片缓存」（调用 `clearImages(includeDisk: true)`）与「清理视频与播放缓存」（调用 `clearProgressiveMedia()`）两个温和单清入口，展示实时体积并在 `0` 字节时自动禁用（`ResourceCachePresentationPolicy.offersUserCategoryClearActions = true`），用户态标题统一为「缓存管理」。
+  - **取舍 #2（隐私设置顶部状态摘要）**：采用方案 A — 页面标题统一为「隐私设置」（`MinePrivacyPresentationPolicy.navigationTitle`），顶部新增动态 4 态隐私保护状态摘要卡（反映无痕浏览与首页游客推荐组合状态）并补齐开关分组 Footer 边界说明。
+- **已实现改动**：
+  1. **模块 A（账号管理与多方式登录体验）**（`MineAuthAndAccountsView.swift`）：
+     - 新增 `AuthPresentationPolicy`（`minimumButtonHeight = 44`，AX 大字号扫码主操作自动竖排堆叠）。
+     - `MineAccountManagementView` 顶部刷新升级为内联小号 `ProgressView`，UID（`.monospacedDigit()`）与主账号/待验证徽标改为自适应流式换行布局；行长按菜单与尾部菜单均新增「复制 UID」（2.2 秒内联绿勾确认 + `Haptics.success()` + VoiceOver 播报），设为主账号与移除账号补齐触觉与读屏反馈。
+     - 网页登录错误重试、扫码登录「用 B 站打开 / 刷新 / 复制登录链接（绿勾回显）/ 重新生成」与短信登录「登录 / 获取验证码」全面升级为 `≥ 44pt` 胶囊按钮并补齐成功/警告触觉。
+  2. **模块 B（缓存管理、隐私设置与配置备份反馈）**（`ResourceCacheManagementView.swift`、`MineSettingsViews.swift`）：
+     - 新增 `ResourceCachePresentationPolicy`：修复多段占比条窄屏溢出计算（精确扣除间距后按比例分配宽度并保护最小可见段），增强对比度下补齐占比条描边，AX 大字号下 `cacheRow` 副标题放宽至 2 行；用户态新增图片/视频分项单清与「清理全部缓存」结果绿勾回显、触觉和 VoiceOver 播报，顶栏刷新按钮在统计中原地切小号 `ProgressView`。
+     - 新增 `MinePrivacyStatusSummary` 与 `MinePrivacyPresentationPolicy`：隐私设置页统一标题并加入顶部 4 态动态保护状态卡及分组说明；`MineSettingsBackupView` 导出/导入按钮补齐语义图标（`square.and.arrow.up` / `square.and.arrow.down`）、成功绿勾与成败触觉反馈。
+  3. **模块 C（全应用错误态、互动提示条与导航减动效底座）**（`StateAndSkeletonViews.swift`、`VideoDetailInteractionActions.swift`、`RootTabSupport.swift`、`LiquidGlassTabBar.swift`）：
+     - 新增 `ContentStateSurfacePolicy`（`minimumRetryButtonHeight = 44`，增强对比度 / 降低透明度表面不透明度自动升至 `1.0`）；`BiliContentStateSurface` 与 `ErrorStateView` 重试按钮升至 `44pt` 胶囊并补齐轻触觉。
+     - 扩展 `VideoDetailNoticePresentationPolicy.minimumNoticeHeight = 44`：视频详情页两处互动提示条均升级为 `≥ 44pt` 可点击收起横幅（尾随 `xmark` + VoiceOver `"关闭提示"` 动作）。
+     - `RootTabSupport.BottomBarBackButton` 降级返回按钮由 `38×38pt` 扩至 `44×44pt`；`LiquidGlassTabBar` 中 `TopScrollEdgeEffect` 与 `RootFloatingNavigationTitleModifier` 接入 `accessibilityReduceMotion`（减动效下跳过 `.smooth` 动画与 `0.92` 缩放，仅保留平稳透明度过渡）。
+- **已验证结果**（复用主仓共享 `Xcode-27` 缓存）：
+  - `iPhone 18 Pro Max (iOS 27.0)` 模拟器（UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，Build `2.0.3 (679)`，`-parallel-testing-enabled NO`）：24 组回归套件共 **131/131 全部一次通过**（`** TEST SUCCEEDED **`，0 失败）——含新增 `AppleHIGPartNineteenCraftTests`（**3/3**）、Part 1–18 全部 HIG 套件（**78/78**，全 19 轮共 **81/81**）、`MultiAccountSessionTests`（15/15）、`SettingsBackupTests`（5/5）、`MineSearchCatalogTests`（4/4）、`LoadingPresentationPolicyTests`（1/1）与 `RootTabBarVisibilityTests`（25/25）。全局裸 `.red` 角标扫描 `0` 残留；根 TabBar 规则静态校验 `0` 违规；主仓 `git status` 干净。
+  - 真机 `RCe2027`（`iPhone 18 Pro Max`，UDID `00008160-001C311028434036`）：编译 `Release` Build `2.0.3 (680)` 成功（`** BUILD SUCCEEDED **`），通过 `make device-install` 完成签名校验（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `bb337b0bb790070e21b0b533f45df3b00fb2d1aa447bacefa1afa4abd13d3fee`），已原位覆盖安装并成功自动拉起应用。
+- **待真机验收**：
+  - 待用户在真机 `RCe2027`（Build `680`）复核：账号管理页流式换行徽标与「复制 UID」内联绿勾确认、扫码/短信登录 `44pt` 胶囊按钮；缓存管理页「清理图片缓存」「清理视频与播放缓存」单清与占比条精准对齐；隐私设置页统一标题与顶部 4 态保护摘要卡、配置备份按钮图标与触觉；以及全应用 `44pt` 错误重试胶囊、视频详情页可点击收起互动提示条和开启「减弱动态效果」后的导航标题平滑淡入效果。

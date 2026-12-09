@@ -6,6 +6,7 @@ nonisolated enum VideoDetailNoticePresentationPolicy {
     static let standardDisplaySeconds: Double = 4.0
     static let assistiveDisplaySeconds: Double = 7.0
     static let supportsTapToDismiss = true
+    static let minimumNoticeHeight: CGFloat = 44
 
     static func displayDurationSeconds(isVoiceOverRunning: Bool, isSwitchControlRunning: Bool) -> Double {
         (isVoiceOverRunning || isSwitchControlRunning) ? assistiveDisplaySeconds : standardDisplaySeconds
@@ -42,6 +43,7 @@ struct VideoDetailInteractionNotice: View {
     @Environment(\.appThemeTintColor) private var appTintColor
     @ObservedObject var store: VideoDetailInteractionRenderStore
     @State private var visibleFallbackMessage: String?
+    @State private var dismissedInteractionMessage: String?
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if let message = visibleFallbackMessage, !message.isEmpty {
@@ -63,7 +65,7 @@ struct VideoDetailInteractionNotice: View {
                     }
                     .padding(.horizontal, 12)
                     .padding(.vertical, 9)
-                    .frame(minHeight: 36)
+                    .frame(minHeight: VideoDetailNoticePresentationPolicy.minimumNoticeHeight)
                     .background(appTintColor.opacity(0.11), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .overlay {
                         RoundedRectangle(cornerRadius: 12, style: .continuous)
@@ -74,26 +76,47 @@ struct VideoDetailInteractionNotice: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(message)
                 .accessibilityHint("轻点关闭提示")
+                .accessibilityAction(named: "关闭提示") { dismissFallbackMessage() }
                 .transition(.opacity)
             }
-            if let message = store.interactionMessage, !message.isEmpty {
+            if let message = store.interactionMessage, !message.isEmpty, dismissedInteractionMessage != message {
                 let isPositive = VideoDetailNoticePresentationPolicy.isPositiveConfirmation(message)
-                HStack(spacing: 8) {
-                    Image(systemName: isPositive ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(isPositive ? appTintColor : .orange)
-                        .accessibilityHidden(true)
-                    Text(message)
-                        .font(.caption)
-                        .foregroundStyle(.primary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                Button {
+                    if reduceMotion {
+                        dismissedInteractionMessage = message
+                    } else {
+                        withAnimation(.easeOut(duration: 0.18)) { dismissedInteractionMessage = message }
+                    }
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: isPositive ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(isPositive ? appTintColor : .orange)
+                            .accessibilityHidden(true)
+                        Text(message)
+                            .font(.caption)
+                            .foregroundStyle(.primary)
+                            .multilineTextAlignment(.leading)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Image(systemName: "xmark")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(.secondary)
+                            .accessibilityHidden(true)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
+                    .frame(minHeight: VideoDetailNoticePresentationPolicy.minimumNoticeHeight)
+                    .background(
+                        (isPositive ? appTintColor : Color.orange).opacity(0.11),
+                        in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    )
+                    .contentShape(Rectangle())
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .background(
-                    (isPositive ? appTintColor : Color.orange).opacity(0.11),
-                    in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-                )
+                .buttonStyle(.plain)
+                .accessibilityLabel(message)
+                .accessibilityHint("轻点关闭提示")
+                .accessibilityAction(named: "关闭提示") { dismissedInteractionMessage = message }
+                .transition(.opacity)
             }
         }
         .onAppear { updateVisibleFallbackMessage(store.playbackFallbackMessage) }
@@ -101,6 +124,7 @@ struct VideoDetailInteractionNotice: View {
             updateVisibleFallbackMessage(message)
         }
         .onChange(of: store.interactionMessage) { _, message in
+            dismissedInteractionMessage = nil
             if let message, !message.isEmpty {
                 AccessibilityNotification.Announcement(message).post()
             }

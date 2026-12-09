@@ -142,6 +142,7 @@ struct TopScrollEdgeEffect: ViewModifier {
     @Environment(\.isPresented) private var isPresented
     @Environment(\.prefersSoftTopScrollEdgeEffect) private var prefersSoftTopScrollEdgeEffect
     @Environment(\.rootNavigationTitleHidden) private var rootNavigationTitleHidden
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var scrollState = ScrollState()
     let hidesRootNavigationTitle: Bool
     let navigationTitleHideDistance: CGFloat
@@ -169,11 +170,16 @@ struct TopScrollEdgeEffect: ViewModifier {
         guard !isPresented else { return }
         let isHidden = scrollState.contentOffsetY > navigationTitleHideDistance
         guard rootNavigationTitleHidden.wrappedValue != isHidden else { return }
-        withAnimation(.smooth(duration: 0.18)) { rootNavigationTitleHidden.wrappedValue = isHidden }
+        if reduceMotion {
+            rootNavigationTitleHidden.wrappedValue = isHidden
+        } else {
+            withAnimation(.smooth(duration: 0.18)) { rootNavigationTitleHidden.wrappedValue = isHidden }
+        }
     }
 }
 
 private struct RootFloatingNavigationTitleModifier<Accessory: View>: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let title: String
     let accessoryUsesFullWidth: Bool
     let accessory: () -> Accessory
@@ -204,10 +210,11 @@ private struct RootFloatingNavigationTitleModifier<Accessory: View>: ViewModifie
     }
     private var titleView: some View {
         Text(title).font(.largeTitle.weight(.bold)).lineLimit(1).minimumScaleFactor(0.82).opacity(isTitleHidden ? 0 : 1)
-            .scaleEffect(isTitleHidden ? 0.92 : 1, anchor: .leading).clipped()
+            .scaleEffect(isTitleHidden && !reduceMotion ? 0.92 : 1, anchor: .leading).clipped()
     }
     private var accessoryView: some View {
-        accessory().opacity(isTitleHidden ? 0 : 1).scaleEffect(isTitleHidden ? 0.92 : 1, anchor: .trailing)
+        accessory().opacity(isTitleHidden ? 0 : 1)
+            .scaleEffect(isTitleHidden && !reduceMotion ? 0.92 : 1, anchor: .trailing)
             .allowsHitTesting(!isTitleHidden)
     }
 }

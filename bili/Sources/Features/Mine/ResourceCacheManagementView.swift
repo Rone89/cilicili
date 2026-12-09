@@ -29,10 +29,42 @@ nonisolated struct ResourceCacheCategoryBreakdown: Equatable, Sendable {
     }
 }
 
+nonisolated enum ResourceCachePresentationPolicy {
+    static let offersUserCategoryClearActions = true
+
+    static func navigationTitle(isDeveloperMode: Bool) -> String {
+        isDeveloperMode ? "资源缓存管理" : "缓存管理"
+    }
+
+    static func segmentWidths(
+        totalWidth: CGFloat, spacing: CGFloat = 2, breakdown: ResourceCacheCategoryBreakdown
+    ) -> (image: CGFloat, video: CGFloat, other: CGFloat) {
+        let clampedTotal = max(totalWidth, 0)
+        guard breakdown.totalBytes > 0, clampedTotal > 0 else { return (0, 0, 0) }
+        let parts: [Int] = [breakdown.imageBytes, breakdown.videoBytes, breakdown.otherBytes]
+        let activeCount = parts.filter { $0 > 0 }.count
+        let available = max(0, clampedTotal - spacing * CGFloat(max(0, activeCount - 1)))
+        guard available > 0 else { return (0, 0, 0) }
+
+        let minSegment: CGFloat = min(4, available / CGFloat(max(activeCount, 1)))
+        var widths: [CGFloat] = parts.map { bytes in
+            bytes > 0 ? max(minSegment, available * CGFloat(bytes) / CGFloat(breakdown.totalBytes)) : 0
+        }
+        let sum = widths.reduce(0, +)
+        if sum > available, sum > 0 {
+            let scale = available / sum
+            widths = widths.map { $0 * scale }
+        }
+        return (widths[0], widths[1], widths[2])
+    }
+}
+
 struct ResourceCacheManagementView: View {
     enum Mode: Equatable { case user, developer }
     @EnvironmentObject private var libraryStore: LibraryStore
     @Environment(\.appThemeTintFillColor) private var appTintFillColor
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let mode: Mode
     @AppStorage(ResourceCacheLimitSettings.isEnabledKey) private var isCacheLimitEnabled = ResourceCacheLimitSettings
         .defaultIsEnabled
@@ -40,6 +72,7 @@ struct ResourceCacheManagementView: View {
         .defaultLimitMegabytes
     @State private var summary: ResourceCacheSummary?
     @State private var isWorking = false
+    @State private var isReloading = false
     @State private var isConfirmingClearAll = false
     @State private var clearResultMessage: String?
     @State private var isTechnicalDetailsExpanded = false
@@ -96,6 +129,26 @@ struct ResourceCacheManagementView: View {
                     clearButton("清理 API 缓存") { await ResourceCacheCenter.clearAPI() }
                     clearButton("清理播放片段缓存") { await ResourceCacheCenter.clearProgressiveMedia() }
                     clearButton("清理弹幕缓存") { await ResourceCacheCenter.clearDanmakuSegments() }
+                } else if ResourceCachePresentationPolicy.offersUserCategoryClearActions {
+                    let breakdown = summary.map(ResourceCacheCategoryBreakdown.init(summary:))
+                    let imageBytes = breakdown?.imageBytes ?? 0
+                    let videoBytes = breakdown?.videoBytes ?? 0
+                    userCategoryClearButton(title: "清理图片缓存", bytes: imageBytes) {
+                        let beforeBytes = summary?.managedBytes ?? 0
+                        performClear(completionMessage: { afterBytes in
+                            let freed = max(beforeBytes - afterBytes, 0)
+                            return freed > 0
+                                ? "已清理图片缓存，释放 \(ResourceCacheByteFormatter.bytes(freed))" : "已清理图片缓存"
+                        }) { await ResourceCacheCenter.clearImages(includeDisk: true) }
+                    }
+                    userCategoryClearButton(title: "清理视频与播放缓存", bytes: videoBytes) {
+                        let beforeBytes = summary?.managedBytes ?? 0
+                        performClear(completionMessage: { afterBytes in
+                            let freed = max(beforeBytes - afterBytes, 0)
+                            return freed > 0
+                                ? "已清理视频与播放缓存，释放 \(ResourceCacheByteFormatter.bytes(freed))" : "已清理视频与播放缓存"
+                        }) { await ResourceCacheCenter.clearProgressiveMedia() }
+                    }
                 }
                 Button(role: .destructive) {
                     isConfirmingClearAll = true
@@ -106,8 +159,10 @@ struct ResourceCacheManagementView: View {
                     }
                 }
                 if let clearResultMessage {
-                    Label(clearResultMessage, systemImage: "checkmark.circle.fill").font(.caption).foregroundStyle(
-                        .secondary)
+                    Label(clearResultMessage, systemImage: "checkmark.circle.fill")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.green)
+                        .accessibilityIdentifier("mine.cache.clearResult")
                 }
             }
         }.confirmationDialog(
@@ -127,7 +182,23 @@ struct ResourceCacheManagementView: View {
                     ?? "清理后下次浏览将重新加载封面与缓存资源。")
         }.tint(libraryStore.appTintColor).listStyle(.insetGrouped).standardPageHorizontalContentMargins()
             .nativeTopScrollEdgeEffect()
-            .visibleInlineNavigationTitle("资源缓存管理").disabled(isWorking).task { await reload() }.refreshable { await reload() }
+            .visibleInlineNavigationTitle(ResourceCachePresentationPolicy.navigationTitle(isDeveloperMode: isDev))
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        Haptics.light()
+                        Task { await reload() }
+                    } label: {
+                        if isReloading {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Label("刷新缓存统计", systemImage: "arrow.clockwise").labelStyle(.iconOnly)
+                        }
+                    }.tint(.primary).foregroundStyle(.primary).disabled(isWorking || isReloading)
+                        .accessibilityLabel("刷新缓存统计")
+                }
+            }
+            .disabled(isWorking).task { await reload() }.refreshable { await reload() }
             .onChange(of: isCacheLimitEnabled) { _, _ in scheduleCacheLimitApply() }.onChange(of: cacheLimitMegabytes) {
                 _, value in
                 let clamped = ResourceCacheLimitSettings.clampedMegabytes(value)
@@ -147,20 +218,22 @@ struct ResourceCacheManagementView: View {
                     .foregroundStyle(.primary)
             }
             GeometryReader { proxy in
-                let width = max(proxy.size.width, 1)
-                let imgW = breakdown.totalBytes > 0 ? max(breakdown.imageBytes > 0 ? 4 : 0, width * breakdown.imageFraction) : 0
-                let vidW = breakdown.totalBytes > 0 ? max(breakdown.videoBytes > 0 ? 4 : 0, width * breakdown.videoFraction) : 0
-                let othW = breakdown.totalBytes > 0 ? max(breakdown.otherBytes > 0 ? 4 : 0, width - imgW - vidW) : 0
+                let widths = ResourceCachePresentationPolicy.segmentWidths(
+                    totalWidth: proxy.size.width, spacing: 2, breakdown: breakdown)
                 HStack(spacing: 2) {
                     if breakdown.totalBytes > 0 {
-                        if breakdown.imageBytes > 0 { RoundedRectangle(cornerRadius: 4).fill(appTintFillColor).frame(width: imgW) }
-                        if breakdown.videoBytes > 0 { RoundedRectangle(cornerRadius: 4).fill(Color.blue).frame(width: vidW) }
-                        if breakdown.otherBytes > 0 { RoundedRectangle(cornerRadius: 4).fill(Color.orange).frame(width: othW) }
+                        if widths.image > 0 { RoundedRectangle(cornerRadius: 4).fill(appTintFillColor).frame(width: widths.image) }
+                        if widths.video > 0 { RoundedRectangle(cornerRadius: 4).fill(Color.blue).frame(width: widths.video) }
+                        if widths.other > 0 { RoundedRectangle(cornerRadius: 4).fill(Color.orange).frame(width: widths.other) }
                     } else {
                         RoundedRectangle(cornerRadius: 6).fill(Color(.tertiarySystemFill))
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
-            }.frame(height: 12).clipShape(Capsule()).accessibilityHidden(true)
+            }.frame(height: 12).clipShape(Capsule()).overlay {
+                if colorSchemeContrast == .increased {
+                    Capsule().strokeBorder(Color(.separator).opacity(0.6), lineWidth: 0.75)
+                }
+            }.accessibilityHidden(true)
             PlaybackSettingsWrappingFlowLayout(spacing: 12, rowSpacing: 6) {
                 storageLegend(title: "图片", bytes: breakdown.imageBytes, color: appTintFillColor)
                 storageLegend(title: "视频播放", bytes: breakdown.videoBytes, color: .blue)
@@ -216,8 +289,19 @@ struct ResourceCacheManagementView: View {
                 Spacer()
                 Text(value).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1)
             }
-            Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            Text(subtitle).font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
         }.padding(.vertical, 2)
+    }
+    private func userCategoryClearButton(title: String, bytes: Int, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack {
+                Text(title).foregroundStyle(bytes > 0 ? .primary : .secondary)
+                Spacer(minLength: 8)
+                Text(ResourceCacheByteFormatter.bytes(bytes)).font(.subheadline.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+        }.disabled(bytes <= 0 || isWorking)
     }
     private func clearButton(_ title: String, operation: @escaping () async -> Void) -> some View {
         Button {
@@ -239,11 +323,22 @@ struct ResourceCacheManagementView: View {
             isWorking = true
             await operation()
             await reload()
-            if let completionMessage { clearResultMessage = completionMessage(summary?.managedBytes ?? 0) }
+            if let completionMessage {
+                let message = completionMessage(summary?.managedBytes ?? 0)
+                clearResultMessage = message
+                Haptics.success()
+                AccessibilityNotification.Announcement(message).post()
+            } else {
+                Haptics.light()
+            }
             isWorking = false
         }
     }
-    private func reload() async { summary = await ResourceCacheCenter.summary() }
+    private func reload() async {
+        isReloading = true
+        defer { isReloading = false }
+        summary = await ResourceCacheCenter.summary()
+    }
     private func scheduleCacheLimitApply() {
         Task {
             if isCacheLimitEnabled {

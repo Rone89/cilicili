@@ -204,7 +204,7 @@ struct BottomBarBackButton: View {
                 history: navigationHistory, onBack: performBack, accessibilityIdentifier: accessibilityIdentifier)
         } else {
             Button(action: performBack) {
-                Image(systemName: "chevron.backward").frame(width: 38, height: 38).contentShape(Circle())
+                Image(systemName: "chevron.backward").frame(width: 44, height: 44).contentShape(Circle())
             }.tint(.primary).foregroundStyle(.primary).accessibilityLabel("返回").accessibilityIdentifier(
                 accessibilityIdentifier)
         }

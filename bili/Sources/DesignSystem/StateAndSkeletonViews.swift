@@ -15,8 +15,17 @@ nonisolated enum LoadingPresentationPolicy {
     static func shouldPresentIndicator(after elapsed: Duration) -> Bool { elapsed >= minimumIndicatorDelay }
 }
 
+nonisolated enum ContentStateSurfacePolicy {
+    static let minimumRetryButtonHeight: CGFloat = 44
+
+    static func surfaceOpacity(highContrast: Bool, reduceTransparency: Bool) -> Double {
+        (highContrast || reduceTransparency) ? 1.0 : 0.78
+    }
+}
+
 struct BiliContentStateSurface<Actions: View>: View {
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     let title, message, systemImage: String
     let tint: Color
     let actions: Actions
@@ -32,6 +41,8 @@ struct BiliContentStateSurface<Actions: View>: View {
     }
     var body: some View {
         let highContrast = colorSchemeContrast == .increased
+        let opacity = ContentStateSurfacePolicy.surfaceOpacity(
+            highContrast: highContrast, reduceTransparency: reduceTransparency)
         VStack(spacing: 12) {
             VStack(spacing: 12) {
                 Image(systemName: systemImage).font(.system(size: 28, weight: .semibold)).foregroundStyle(tint).frame(
@@ -45,10 +56,10 @@ struct BiliContentStateSurface<Actions: View>: View {
             }.accessibilityElement(children: .combine)
             actions
         }.frame(maxWidth: .infinity).padding(.horizontal, 20).padding(.vertical, 24).background(
-            Color(.secondarySystemGroupedBackground).opacity(0.78)
+            Color(.secondarySystemGroupedBackground).opacity(opacity)
         ).clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous)).overlay {
             RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(
-                Color(.separator).opacity(highContrast ? 0.32 : 0.12), lineWidth: highContrast ? 1.0 : 0.6)
+                Color(.separator).opacity(highContrast ? 0.36 : 0.12), lineWidth: highContrast ? 1.0 : 0.6)
         }.padding(.horizontal, 18)
     }
 }
@@ -78,10 +89,15 @@ struct ErrorStateView: View {
         BiliContentStateSurface(title: title, message: message, systemImage: "exclamationmark.triangle", tint: .orange)
         {
             if let retry {
-                Button(action: retry) {
-                    Label("重试", systemImage: "arrow.clockwise").frame(minHeight: 30)
+                Button {
+                    Haptics.light()
+                    retry()
+                } label: {
+                    Label("重试", systemImage: "arrow.clockwise")
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: ContentStateSurfacePolicy.minimumRetryButtonHeight)
                 }.font(.subheadline.weight(.semibold)).buttonStyle(.bordered).buttonBorderShape(.capsule)
-                    .tint(appTintColor).frame(minHeight: 44)
+                    .tint(appTintColor)
             }
         }
     }
