@@ -269,6 +269,7 @@ extension UIWindow {
         BiliEmoteMemoryCache.clear()
         Task {
             await RemoteImageCache.shared.clearMemoryCache(cancelInFlight: true)
+            await VideoRangeCache.shared.clearHotMemoryCache()
             await PlayURLCache.shared.clearMemoryCache()
             await DanmakuResourceCache.shared.clear()
         }

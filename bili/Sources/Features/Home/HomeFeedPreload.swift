@@ -197,7 +197,7 @@ struct HomeFeedImageLookaheadRequest: Equatable {
     }
     func schedulePlaybackPreload(for videos: [VideoItem], initialDelay: TimeInterval) {
         playbackPreloadTask?.cancel()
-        let limit = PlaybackEnvironment.current.shouldPreferConservativePlayback ? 1 : 2
+        let limit = PlaybackEnvironment.current.shouldPreferConservativePlayback ? 1 : 3
         let candidates = Array(
             videos.filter { $0.cid != nil && !$0.bvid.isEmpty && !$0.bvid.hasPrefix("av") }.prefix(limit))
         guard !candidates.isEmpty else {
@@ -207,7 +207,7 @@ struct HomeFeedImageLookaheadRequest: Equatable {
         let preferredQuality = libraryStore.effectivePreferredVideoQuality
         let cdnPreference = libraryStore.effectivePlaybackCDNPreference
         playbackPreloadTask = Task(priority: .utility) { [api, cdnPreference] in
-            let startupDelay = max(0.05, min(initialDelay, 0.24))
+            let startupDelay = max(0.04, min(initialDelay, 0.16))
             try? await Task.sleep(nanoseconds: UInt64(startupDelay * 1_000_000_000))
             let fgDelay = await ResourceLoadingForegroundPriorityGate.shared.backgroundDelayNanoseconds(for: .home)
             if fgDelay > 0 { try? await Task.sleep(nanoseconds: fgDelay) }
@@ -220,8 +220,8 @@ struct HomeFeedImageLookaheadRequest: Equatable {
                 await VideoPreloadCenter.shared.preloadPlayInfo(
                     video, api: api, preferredQuality: preferredQuality, cdnPreference: cdnPreference,
                     priority: .utility, warmsMedia: true, mediaWarmupMode: isPrimary ? .full : .routePlanOnly,
-                    mediaWarmupDelay: isPrimary ? 0 : 0.14, preloadSource: "startup")
-                if index < candidates.count - 1 { try? await Task.sleep(nanoseconds: 650_000_000) }
+                    mediaWarmupDelay: isPrimary ? 0 : 0.08, preloadSource: "startup")
+                if index < candidates.count - 1 { try? await Task.sleep(nanoseconds: 280_000_000) }
             }
         }
     }
@@ -240,8 +240,8 @@ struct HomeFeedImageLookaheadRequest: Equatable {
         let video: VideoItem
         let index: Int
     }
-    private static let stableVisiblePreloadDelayNanoseconds: UInt64 = 650_000_000
-    private static let stableVisiblePreloadLimit = 3
+    private static let stableVisiblePreloadDelayNanoseconds: UInt64 = 350_000_000
+    private static let stableVisiblePreloadLimit = 5
     private static let initialFullPreloadCardCount = 2
     private var pressedPreloadVideos = Set<String>()
     private var stableVisibleCandidates = [String: StableCandidate]()

@@ -643,7 +643,7 @@ extension UIApplication {
                     !self.isPlaybackInvalidatedForNavigation
                 else { return }
                 if case .firstFrame = release {
-                    try? await Task.sleep(nanoseconds: 220_000_000)
+                    try? await Task.sleep(nanoseconds: 60_000_000)
                     guard !Task.isCancelled, !self.isPlaybackInvalidatedForNavigation else { return }
                 }
             }

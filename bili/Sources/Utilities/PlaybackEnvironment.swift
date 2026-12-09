@@ -411,6 +411,7 @@ final class AppMemoryPressureMonitor: @unchecked Sendable {
         guard lock.withLock({ cooldownPolicy.shouldHandle(level: level, now: Date()) }) else { return }
         Task(priority: .utility) {
             await RemoteImageCache.shared.clearMemoryCache(cancelInFlight: false)
+            await VideoRangeCache.shared.clearHotMemoryCache()
             await PlayURLCache.shared.clearMemoryCache()
             _ = ZoomyTemporaryMediaMaintenance.cleanupTemporaryFiles()
             if level == .critical { URLCache.shared.removeAllCachedResponses() }

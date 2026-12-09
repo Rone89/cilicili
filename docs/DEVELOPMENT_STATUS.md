@@ -9203,3 +9203,32 @@
   - 待用户在真机 `RCe2027`（Build `723`）分别在「设置 → 评论弹窗默认查看方式」切换**树状**与**线性**复核：
     1. 两种模式下评论回复弹窗都不再显示「线性 / 树状」切换控件；树状模式下不显示「热度 / 时间」排序切换，切到线性模式后正常显示排序切换；
     2. 树状模式下点击视频评论区的任意楼中楼预览回复，不再跳入「查看对话」页，而是直接打开评论回复弹窗并滚动定位、闪烁高亮到对应评论。
+
+
+
+### 本轮更新（2026-12-10：全链路资源加载性能优化三阶段落地 — 图片引擎重构、冷启动瘦身与 API 加速、视频分段内存热层与跨 CDN 复用，Build 726–732）
+- **分支与工作区**：独立 worktree `/Users/rayc/Desktop/ccswift/build/worktrees/ui-hig-polish`，分支 `feat/apple-hig-ui-polish`（按阶段拆分 3 个本地提交检查点，均未推送；主仓 `/Users/rayc/Desktop/ccswift` 保持干净未改动）。
+- **用户拍板约束**：
+  - 首页冷启动**不展示旧快照**，每次启动直接拉取新鲜推荐流；
+  - `hdslb.com` 缩略图**优先使用 `.avif`**（跳过 `.gif` 源图），遇 HTTP `400/404/415/422` 或解码失败时自动无缝回退 `.webp` 并记忆不支持 AVIF 的原图标识（不连坐降级 CDN 主机）。
+- **已实现改动**：
+  1. **Phase 1 — 图片引擎重构与格式升级**（本地提交 `7caad08b`，Build `726` / 真机 `727`）：
+     - `BiliModels.swift`：新增 `BiliImageCacheIdentityMemo`（`NSCache`，4096 上限）消除热路径正则重复计算；将 `i1/i2.hdslb.com` 统一归并至 `i0.hdslb.com` 复用单一 HTTP/2/3 连接与缓存键；`biliResizeSuffixURL` 默认切换 `.avif` 并新增 `biliResizeWebPFallbackURLString()` 自动回退链路。
+     - `PerformanceServices.swift`、`ResourceLoadingServices.swift`：新增 `RemoteImageClarityPresetCache`（消除每张卡片 `UserDefaults` 读取）、共享 `RemoteImageDecodedMemoryStore`（实现 `CachedRemoteImage` 第 0 帧零占位同步命中）、独立并发 `RemoteImageDecodePool`（2–6 线程异步解码 + `preparingForDisplay()`，彻底移出 `actor RemoteImageCache` 与主线程）以及自研 `RemoteImageFastDiskCache`（`Caches/BiliRemoteImageFastDisk`，内存键索引零 miss 系统调用 + `mappedIfSafe` 直读，绕开 `URLCache` SQLite 锁）；图片会话单主机最大并发连接从 `8` 提升至 `12`。
+     - `HomeFeedPreload.swift`、`DynamicViewModel.swift`、`PerformanceAcceptanceSelfTest.swift`：提高 Wi-Fi/蜂窝图片预取窗口与并发度（首页双列 `12` / 并发 `6` / 防抖 `30ms`；动态 `12` / 并发 `6` / 防抖 `40ms` 且四类图片桶并发预取）。
+  2. **Phase 2 — 冷启动瘦身与 API 加速**（本地提交 `4912bc6b`，Build `729` / 真机 `730`）：
+     - `SessionStore.swift`、`LibraryStore.swift`：新增单键聚合 Keychain 凭证包 `MULTI_ACCOUNT_CREDENTIALS_BUNDLE_V1`（兼容旧单账号键回退并自动回填），将冷启动 Keychain IPC 收敛为固定 2 次，并将 4 次旧迁移键读取收拢进 `loadedAccounts.isEmpty` 分支；以 `OSAllocatedUnfairLock` 暴露无 `@MainActor` 跳线的 `threadSafeCredentialSnapshot`、`threadSafeRecommendCacheIdentityKey` 与 `ThreadSafeRequestSettings`。
+     - `BiliAPIClient.swift`、`BiliAPIClient+FeedSearch.swift`、`ResourceLoadingServices.swift`：`requestSnapshot(purpose:)` 改为 `nonisolated` 消除每次 API 请求的主线程排队；新增零 actor 跳线解码对象缓存 `BiliAPIDecodedObjectCache` 与二进制头磁盘 SWR 缓存 `BiliAPIResponseDiskCache`（`Caches/BiliAPIResponseDiskSWR`，32 MB 上限，接入统计与清理）；冷启动 `prewarmInitialRecommendFeed()` 拿到新鲜推荐流后立即并发预热首屏前 8 张 `.avif` 封面；恢复 `AppRecommendHydrationPolicy` 为 `.normal (12, 4)` / `.conservative (6, 2)`。
+  3. **Phase 3 — 视频分段内存热层、跨 CDN 复用与预加载提速**（本轮提交，Build `731` / 真机 `732`）：
+     - `PerformanceServices.swift`：重写 `actor VideoRangeCache`，新增 `48 MB / 256` 条 LRU 热内存层（低电量/热约束自适应降至 `16 MB / 96` 条，支持零拷贝子区间切片命中）、跨 CDN 主机与签名规范化标识 `canonicalMediaIdentity(for:)`（统一 `.bilivideo.` / `.acgvideo.` / `.akamaized.` 媒体路径，CDN 切换与 PlayURL 过期刷新 100% 复用已缓存分段，同时保持在途任务 `pendingKey` 按单主机隔离以兼容双路容灾）、后台串行写盘队列 `diskIOQueue` 与增量内存磁盘索引（消除读取时 `setAttributes` 同步写盘与全目录扫描，统一使用 `CFAbsoluteTimeGetCurrent()` 保证跨重启 LRU 顺序一致）。
+     - `HomeFeedPreload.swift`、`VideoDetailViewModel.swift`、`AppOrientationLock.swift`、`PlaybackEnvironment.swift`：Wi-Fi 首页播放预加载窗口提至 `3` 条、启动延迟上限 `0.24s → 0.16s`、条间间隔 `650ms → 280ms`、可见稳定等待 `650ms → 350ms`、稳定预加载上限 `3 → 5`；视频详情页首帧后全量详情触发延迟 `220ms → 60ms`；系统内存警告与内存压力监控接入 `VideoRangeCache.shared.clearHotMemoryCache()`。
+- **已验证结果**（复用 worktree 共享 `Xcode-27` 缓存，默认模拟器 `iPhone 18 Pro Max (iOS 27.0)`，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，`-parallel-testing-enabled NO`）：
+  - **Phase 1 回归**（Build `2.0.3 (726)`）：新增 `ImageLoadingPipelineOptimizationTests`（6 项）等 7 个测试套件共 **71/71 全部通过**（`** TEST SUCCEEDED **`，耗时 0.370s）；真机 `RCe2027` 安装 Release Build `2.0.3 (727)` 成功（SHA-256 `0434b523ea6ee7a1bb35e5280088c1dd0f514854ec0bfade46df1eb5b2852e28`）。
+  - **Phase 2 回归**（Build `2.0.3 (729)`）：新增 `StartupAndAPILoadingOptimizationTests`（4 项）等 10 个测试套件共 **119/119 全部通过**（`** TEST SUCCEEDED **`，耗时 1.458s）；真机 `RCe2027` 安装 Release Build `2.0.3 (730)` 成功（SHA-256 `5e39cb6930077dce34cf1d9b5c41f46c4408e510344aa3c89c933bd621e9bfa6`）。
+  - **Phase 3 及全链路回归**（Build `2.0.3 (731)`）：新增 `VideoRangeCacheOptimizationTests`（4 项，耗时 0.004s，含 200 次跨 CDN 内存热层命中亚毫秒基准）+ `VideoRangeCacheCancellationTests` + `VideoRangeSharedFetchTests` + `PlaybackRecoveryRangeTaskOwnershipTests` + `AppMemoryPressureTests` + `HLSBridgeRemoteFailureTests` + `HLSCDNNetworkIsolationTests` + `PlaybackCDNRoutingAndThroughputTests` + `PlaybackStartupRequestSchedulingTests` + `ImageLoadingPipelineOptimizationTests` + `StartupAndAPILoadingOptimizationTests` + `RemoteImageCDNFailoverTests` + `RemoteImageURLClarityTests` + `HomeFeedImagePrefetchPolicyTests` + `ResourceLoadingServicesTests` + `ResourceLoadingExperimentTests` + `RootTabBarVisibilityTests` 共 **17 个测试套件 197/197 全部通过**（`** TEST SUCCEEDED **`，耗时 52.439s）。
+  - **真机 `RCe2027` 最终包**（`iPhone 18 Pro Max`，UDID `00008160-001C311028434036`）：编译 `Release` Build `2.0.3 (732)` 成功（`** BUILD SUCCEEDED **`），通过 `make device-install` 完成签名校验（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `ea353c4c4fb1f9d6edb0f70a09c558219c0f320e9713b62d31e925620e53fb06`），已原位覆盖安装并成功自动拉起应用。
+- **待真机验收**：
+  - 待用户在真机 `RCe2027`（Build `732`）重点体感与功能复核：
+    1. 冷启动首页（直接拉取新鲜推荐）的首屏文字与封面到达速度、快速上下滑动首页/动态/搜索列表时图片无闪烁白屏及 `.avif` 显示与 `.gif`/特殊图回退 `.webp` 正常；
+    2. 点进已停留预热的推荐视频、切回详情页、或二次打开刚看过的视频与详情/UP 主空间时的首帧秒开与详情填充速度；
+    3. 长时间滑动与连续播放多个高码率视频下的发热、内存占用，以及设置页「清理缓存」对图片/API/视频缓存的释放是否正常。
