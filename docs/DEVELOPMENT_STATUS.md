@@ -9443,9 +9443,8 @@
 - **已验证结果**（复用 worktree 共享 `Xcode-27` 缓存）：
   - `iPhone 18 Pro Max (iOS 27.0)` 模拟器（UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，Build `2.0.3 (759)`，`-parallel-testing-enabled NO`）：
     - 新增 `PhaseTenImagePipelinePlayerAndDanmakuOptimizationTests`（6/6，耗时 0.036s：`CachedRemoteImage` 零数组键逐字节校验与双层内存快路径命中、`AvatarRemoteImageURLCache` 记忆化与清晰度分桶、弹幕去重与 Protobuf 零桥接裁剪全语义校验、零正则 BVID/网络指标边界匹配、弹幕 CoreText 预热 5 类样式合法位图）+ `DanmakuSynchronizedLayerTests`（52/52）+ `ImageLoadingPipelineOptimizationTests` + `RemoteImageCDNFailoverTests` + `RemoteImageScrollLoadSuppressionTests` + `RemoteImageURLClarityTests` + `ResourceLoadingServicesTests` + `ResourceLoadingExperimentTests` + `StartupAndAPILoadingOptimizationTests` + `AppMemoryPressureTests` + `PhaseNineCommentRenderingAndTableOptimizationTests` + `PhaseEightFeedScrollAndRichTextOptimizationTests` + `PhaseSevenVideoDetailAndLiveEfficiencyTests` + `PhaseSixEfficiencyAndPowerTests` + `PhaseFivePlaybackAndCommentAccelerationTests` + `PhaseFourDeepAccelerationTests` + `HomeConsecutivePullRefreshTests` + `RootTabBarVisibilityTests`（25/25）+ `LiveRoomPlaybackLifecycleTests` + `VideoDetailInteractionReliabilityTests`，共 **20 个测试套件 231/231 全部通过**（`** TEST SUCCEEDED **`，耗时 55.650s）。
-  - **Release 真机编译与签名校验**：Build `2.0.3 (760)` 通过 `make device-install` 完成 Release 构建与签名校验（`** BUILD SUCCEEDED **`，Bundle ID `app.bamboo2779.brussels691`，重签就绪产物 SHA-256 `e3166f079b30d0ee128f484d0d6da253a9143194ed440f07d586d0ea3ae8b49c`）。
-- **待真机安装与验收**：
-  - 推送安装阶段因真机 `RCe2027`（UDID `00008160-001C311028434036`）处于锁屏/断连状态返回 `CoreDeviceError 4016` 尚未完成推送；真机解锁恢复连接后直接执行 `SKIP_BUILD=1 ./scripts/install_device.sh` 即可将已签名产物 `2.0.3 (760)` 原位推送并拉起。
-  - 待真机实测验证：
+  - **真机 `RCe2027` 安装**（`iPhone 18 Pro Max`，UDID `00008160-001C311028434036`）：Build `2.0.3 (760)` 已完成 Release 构建（`** BUILD SUCCEEDED **`），随后经 `SKIP_BUILD=1 ./scripts/install_device.sh` 完成签名校验（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `d3cd3a8fda66da0af3b35cca91248b5d8708481612c13af97028605c992869d2`），已无线原位覆盖安装并成功自动拉起应用。
+- **待真机验收**：
+  - 待用户在真机 `RCe2027`（Build `760`）实测：
     1. 首页、动态、评论与搜索页面在二次滑回/预热命中后的首帧出图跟手度与滚动帧率；
     2. 视频播放期间切换点赞/收藏/弹幕/字幕设置或后台 CDN 探测刷新时，视频画面与手势层零闪烁、高密弹幕段（含合并弹幕 ×N 与大会员渐变弹幕）流畅度与温控表现。
