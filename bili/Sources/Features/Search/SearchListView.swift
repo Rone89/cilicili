@@ -26,6 +26,7 @@ struct SearchListView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.appThemeTintColor) private var appTintColor
     @Environment(\.appThemeTintFillColor) private var appTintFillColor
     @ObservedObject var viewModel: SearchViewModel
     let showsHotSearches: Bool
@@ -196,7 +197,7 @@ struct SearchListView: View {
                         }
                         Spacer(minLength: 8)
                         Button("重试") { Task { await viewModel.loadHotSearch() } }.buttonStyle(.bordered)
-                            .controlSize(.small)
+                            .tint(appTintColor).controlSize(.small).frame(minHeight: 36)
                     }.padding(14).background(
                         Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 }.frame(maxWidth: .infinity, alignment: .leading)
@@ -260,7 +261,7 @@ struct SearchListView: View {
                         Image(systemName: "magnifyingglass").font(.subheadline.weight(.medium)).frame(width: 20)
                         Text("搜索「\(trimmedQuery)」").font(.body).lineLimit(1)
                         Spacer(minLength: 8)
-                    }.foregroundStyle(Color.accentColor).padding(.horizontal, 14).frame(
+                    }.foregroundStyle(appTintColor).padding(.horizontal, 14).frame(
                         maxWidth: .infinity, minHeight: 46, alignment: .leading
                     ).contentShape(Rectangle())
                 }.buttonStyle(SearchSuggestionRowButtonStyle()).accessibilityLabel("直接搜索 \(trimmedQuery)")
@@ -334,7 +335,8 @@ struct SearchListView: View {
                     Text(message).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                 }
                 Spacer(minLength: 8)
-                Button("重试") { Task { await viewModel.retryLoadMore() } }.buttonStyle(.bordered).controlSize(.small)
+                Button("重试") { Task { await viewModel.retryLoadMore() } }.buttonStyle(.bordered)
+                    .tint(appTintColor).controlSize(.small).frame(minHeight: 36)
             }.padding(14).background(
                 Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         } else if !viewModel.hasMore, viewModel.state == .loaded, !viewModel.results.isEmpty {

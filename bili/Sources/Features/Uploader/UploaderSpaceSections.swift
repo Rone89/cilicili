@@ -127,6 +127,7 @@ struct UploaderSpaceLibraryRoute: Hashable {
 struct UploaderFavoriteFolderPreviewCard: View {
     @Environment(\.isDuoUnfoldedInnerDisplay) private var isDuoUnfoldedInnerDisplay
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.appThemeTintColor) private var appTintColor
     let item: UploaderSpaceFavoritePreview
     @ObservedObject var viewModel: UploaderViewModel
     var containerWidth: CGFloat = 390
@@ -149,7 +150,7 @@ struct UploaderFavoriteFolderPreviewCard: View {
                             if item.isPublic != nil { Text("·") }
                             Text("\(count) 个内容")
                         }
-                        Image(systemName: "chevron.right")
+                        Image(systemName: "chevron.right").accessibilityHidden(true)
                     }.font(.caption).foregroundStyle(.secondary)
                 }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityHint("打开收藏夹内容")
@@ -186,9 +187,9 @@ struct UploaderFavoriteFolderPreviewCard: View {
                     Button {
                         Task { await viewModel.loadFavoriteFolderPreviews(folderIDs: [item.folder.id], force: true) }
                     } label: {
-                        Text("重试").font(.caption.weight(.medium)).padding(.horizontal, 10).frame(minHeight: 36)
+                        Text("重试").font(.caption.weight(.medium)).padding(.horizontal, 12).frame(minHeight: 44)
                             .contentShape(Rectangle())
-                    }.buttonStyle(.plain).foregroundStyle(.tint)
+                    }.buttonStyle(.plain).foregroundStyle(appTintColor)
                 }
             }
         }.padding(14).background(
@@ -315,6 +316,7 @@ struct UploaderSpaceLibraryPage: View {
 
 private struct UploaderSpaceLibraryContent: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.appThemeTintColor) private var appTintColor
     let kind: UploaderSpaceLibraryKind
     @StateObject private var model: UploaderSpaceLibraryViewModel
     @State private var containerWidth: CGFloat = 390
@@ -357,7 +359,14 @@ private struct UploaderSpaceLibraryContent: View {
                 } else if case .failed(let message) = model.loadMoreState {
                     ErrorStateView(title: "更多追番加载失败", message: message) { Task { await model.loadMore() } }
                 } else if model.hasMore {
-                    Button("加载更多追番") { Task { await model.loadMore() } }.frame(maxWidth: .infinity)
+                    Button {
+                        Task { await model.loadMore() }
+                    } label: {
+                        Text("加载更多追番").font(.subheadline.weight(.medium)).frame(maxWidth: .infinity, minHeight: 44)
+                    }
+                    .buttonStyle(.bordered)
+                    .buttonBorderShape(.capsule)
+                    .tint(appTintColor)
                 }
             }.adaptiveCenteredFeedContainer(
                 maxWidth: AdaptiveLayoutPolicy.multiColumnFeedMaxWidth, horizontalInset: effectiveHorizontalInset,

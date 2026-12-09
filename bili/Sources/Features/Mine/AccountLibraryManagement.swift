@@ -1,6 +1,7 @@
 import Combine
 import Foundation
 import SwiftUI
+import UIKit
 
 enum AccountLibraryKind: Hashable, Identifiable {
     case history, favorites, watchLater
@@ -227,6 +228,7 @@ private enum LibraryVideoDateFormatter {
 
 struct LibraryVideoRow: View {
     @Environment(\.appThemeTintColor) private var appTintColor
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let item: AccountVideoEntry
     let timestampTitle: String
     var body: some View {
@@ -241,17 +243,24 @@ struct LibraryVideoRow: View {
                         viewText: BiliFormatters.compactCount(item.stat?.view), horizontalPadding: 5, bottomPadding: 4)
                 }
             } placeholder: {
-                Color.gray.opacity(0.14)
+                BiliMediaPlaceholder(style: .video, phase: .loading, iconSize: 16)
             }.frame(width: 92, height: 58).videoCoverSurface(cornerRadius: 8, shadowLevel: .subtle)
             VStack(alignment: .leading, spacing: 4) {
                 Text(item.title).font(.subheadline.weight(.semibold)).lineLimit(2)
                 if let ownerName = item.owner?.name, !ownerName.isEmpty {
                     Text(ownerName).font(.caption).foregroundStyle(.secondary)
                 }
-                HStack(spacing: 8) {
-                    Label(BiliFormatters.compactCount(item.stat?.view), systemImage: "play.rectangle")
-                    Text("\(timestampTitle) \(LibraryVideoDateFormatter.string(from: item.savedAt))")
-                }.font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                if dynamicTypeSize.isAccessibilitySize {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Label(BiliFormatters.compactCount(item.stat?.view), systemImage: "play.rectangle")
+                        Text("\(timestampTitle) \(LibraryVideoDateFormatter.string(from: item.savedAt))")
+                    }.font(.caption2).foregroundStyle(.secondary)
+                } else {
+                    HStack(spacing: 8) {
+                        Label(BiliFormatters.compactCount(item.stat?.view), systemImage: "play.rectangle")
+                        Text("\(timestampTitle) \(LibraryVideoDateFormatter.string(from: item.savedAt))")
+                    }.font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                }
                 if let resumeTime = item.resumeTime {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("看到 \(BiliFormatters.duration(Int(resumeTime)))").font(.caption2.weight(.semibold))
@@ -275,10 +284,11 @@ struct FavoriteFolderRow: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(folder.displayTitle).font(.subheadline.weight(.semibold)).foregroundStyle(.primary).lineLimit(2)
                 if showsStatus {
-                    HStack(spacing: 6) {
-                        if folder.isDefaultFolder { Text("默认") }
-                        Text(folder.attr == nil ? "状态未知" : (folder.isPrivateFolder ? "私密" : "公开"))
-                    }.font(.caption).foregroundStyle(.secondary)
+                    Text(
+                        FavoriteFolderRowPolicy.statusSummary(
+                            isDefault: folder.isDefaultFolder, hasAttr: folder.attr != nil,
+                            isPrivate: folder.isPrivateFolder)
+                    ).font(.caption).foregroundStyle(.secondary)
                 }
                 HStack(spacing: 8) {
                     Label("\(folder.mediaCount ?? 0) 个内容", systemImage: "play.rectangle.stack")
@@ -291,6 +301,7 @@ struct FavoriteFolderRow: View {
             Spacer(minLength: 8)
             if showsDisclosureIndicator {
                 Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
             }
         }.padding(.vertical, 3)
     }
@@ -338,6 +349,47 @@ nonisolated struct LibraryBatchProgress {
     let stage: String
 }
 
+nonisolated enum AccountLibrarySwipeRemovalPolicy {
+    static let allowsFullSwipe = false
+}
+
+nonisolated enum FavoriteFolderRowPolicy {
+    static func statusSummary(isDefault: Bool, hasAttr: Bool, isPrivate: Bool) -> String {
+        let privacy = hasAttr ? (isPrivate ? "私密" : "公开") : "状态未知"
+        return isDefault ? "默认 · \(privacy)" : privacy
+    }
+}
+
+nonisolated enum FavoriteFolderEditorPolicy {
+    static func canSave(
+        isEditingExisting: Bool,
+        title: String,
+        intro: String,
+        isPrivate: Bool,
+        originalTitle: String?,
+        originalIntro: String?,
+        originalIsPrivate: Bool?,
+        isLoading: Bool,
+        isBusy: Bool,
+        hasContext: Bool
+    ) -> Bool {
+        guard !isLoading, !isBusy, hasContext else { return false }
+        let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedTitle.isEmpty else { return false }
+        guard isEditingExisting else { return true }
+        let baselineTitle = (originalTitle ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let baselineIntro = originalIntro ?? ""
+        let baselinePrivate = originalIsPrivate ?? false
+        return trimmedTitle != baselineTitle || intro != baselineIntro || isPrivate != baselinePrivate
+    }
+}
+
+nonisolated enum FavoriteFolderSortPolicy {
+    static func canSave(originalIDs: [Int], orderedIDs: [Int], isBusy: Bool, hasContext: Bool) -> Bool {
+        !isBusy && hasContext && !orderedIDs.isEmpty && orderedIDs != originalIDs
+    }
+}
+
 nonisolated enum AccountLibraryFeedbackPolicy {
     static func usesBlockingAlert(isError: Bool, retryCount: Int) -> Bool {
         isError || retryCount > 0
@@ -355,15 +407,16 @@ private struct AccountLibraryToastBanner: View {
             Spacer(minLength: 4)
             Button(action: onDismiss) {
                 Image(systemName: "xmark").font(.caption.weight(.bold)).foregroundStyle(.secondary)
-                    .frame(width: 32, height: 32).contentShape(Rectangle())
+                    .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityLabel("关闭提示")
-        }.padding(.leading, 14).padding(.trailing, 8).padding(.vertical, 8)
+        }.padding(.leading, 14).padding(.trailing, 4).padding(.vertical, 4)
             .biliGlassEffect(in: Capsule())
             .padding(.horizontal, 16)
             .padding(.bottom, 12)
             .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
             .accessibilityIdentifier("library.manage.toast")
             .task(id: message) {
+                AccessibilityNotification.Announcement(message).post()
                 guard !UIAccessibility.isVoiceOverRunning, !UIAccessibility.isSwitchControlRunning else { return }
                 try? await Task.sleep(for: .seconds(2.6))
                 guard !Task.isCancelled else { return }
@@ -540,7 +593,7 @@ struct AccountLibraryManagedVideoRow: View {
                 VideoRouteLink(item.videoItem) { LibraryVideoRow(item: item, timestampTitle: timestampTitle) }
             }
         }.tag(item.id).accessibilityIdentifier("library.video.\(item.id)").swipeActions(
-            edge: .trailing, allowsFullSwipe: true
+            edge: .trailing, allowsFullSwipe: AccountLibrarySwipeRemovalPolicy.allowsFullSwipe
         ) {
             if canManage {
                 Button("移除", action: remove).tint(.red).accessibilityIdentifier("library.video.swipeRemove.\(item.id)")
@@ -568,6 +621,7 @@ private struct AccountLibraryNavigationChromeModifier: ViewModifier {
 }
 
 struct AccountLibraryVideoManagementModifier: ViewModifier {
+    @Environment(\.appThemeTintColor) private var appTintColor
     @ObservedObject var controller: AccountLibraryManagementController
     let enabled: Bool
     let entries: [AccountVideoEntry]
@@ -591,7 +645,7 @@ struct AccountLibraryVideoManagementModifier: ViewModifier {
             if enabled, let progress = controller.batchProgress {
                 VStack(spacing: 12) {
                     Text(progress.stage).font(.headline).accessibilityIdentifier("library.manage.progress.stage")
-                    ProgressView(value: Double(progress.completed), total: Double(progress.total))
+                    ProgressView(value: Double(progress.completed), total: Double(progress.total)).tint(appTintColor)
                     Text("已完成 \(progress.completed) / \(progress.total) 项").font(.subheadline.monospacedDigit())
                         .foregroundStyle(.secondary).accessibilityIdentifier("library.manage.progress.count")
                 }.padding(20).frame(maxWidth: 280).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))
@@ -867,7 +921,7 @@ struct AccountLibraryListPage: View {
                             Button("清空稍后再看", systemImage: "trash", role: .destructive) { confirmsClear = true }
                                 .disabled(items.isEmpty)
                         } label: {
-                            Image(systemName: "ellipsis.circle")
+                            Label("稍后再看操作", systemImage: "ellipsis.circle")
                         }.tint(.primary).foregroundStyle(.primary).accessibilityLabel("稍后再看操作")
                             .accessibilityIdentifier("library.watchLater.actions")
                             .accessibilityValue(viewingFilter.title).disabled(viewModel.libraryManagement.isBusy)
@@ -1197,7 +1251,7 @@ struct FavoriteFolderManagementModifier: ViewModifier {
                             viewModel.favoriteFolders.count < 2
                                 || !viewModel.favoriteFolders.allSatisfy { $0.canManage(accountMID: accountMID) })
                     } label: {
-                        Image(systemName: "ellipsis.circle")
+                        Label("收藏夹管理", systemImage: "ellipsis.circle")
                     }.tint(.primary).foregroundStyle(.primary).accessibilityLabel("收藏夹管理")
                         .accessibilityIdentifier("library.favorites.actions").disabled(controller.isBusy)
                 }
@@ -1252,6 +1306,8 @@ struct FavoriteFolderManagementModifier: ViewModifier {
 
 private struct FavoriteFolderEditor: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.appThemeTintColor) private var appTintColor
+    @Environment(\.appThemeTintFillColor) private var appTintFillColor
     @EnvironmentObject private var sessionStore: SessionStore
     let folder: FavoriteFolder?
     @ObservedObject var controller: AccountLibraryManagementController
@@ -1263,18 +1319,45 @@ private struct FavoriteFolderEditor: View {
     @State private var loading = true
     @State private var error: String?
     @State private var accountContext: LibraryManagementContext?
+    private var canSave: Bool {
+        FavoriteFolderEditorPolicy.canSave(
+            isEditingExisting: folder != nil,
+            title: title,
+            intro: intro,
+            isPrivate: isPrivate,
+            originalTitle: loadedFolder?.displayTitle,
+            originalIntro: loadedFolder?.intro,
+            originalIsPrivate: loadedFolder?.isPrivateFolder,
+            isLoading: loading,
+            isBusy: controller.isBusy,
+            hasContext: accountContext != nil)
+    }
     var body: some View {
         NavigationStack {
             Form {
-                if loading { ProgressView("正在读取收藏夹") }
-                if let error { Text(error).foregroundStyle(.red) }
-                TextField("名称", text: $title)
-                TextField("简介", text: $intro, axis: .vertical).lineLimit(3...6)
-                Toggle("私密收藏夹", isOn: $isPrivate)
+                if loading {
+                    Section { ProgressView("正在读取收藏夹") }
+                }
+                if let error {
+                    Section {
+                        Label(error, systemImage: "exclamationmark.triangle.fill")
+                            .font(.subheadline)
+                            .foregroundStyle(.red)
+                    }
+                }
+                Section("基本信息") {
+                    TextField("名称", text: $title)
+                    TextField("简介", text: $intro, axis: .vertical).lineLimit(3...6)
+                }
+                Section {
+                    Toggle("私密收藏夹", isOn: $isPrivate).tint(appTintColor)
+                } footer: {
+                    Text("设为私密后，仅自己可见该收藏夹及其中的视频。")
+                }
             }.appNativeSheetRootChrome(title: folder == nil ? "创建收藏夹" : "编辑收藏夹") {
                 dismiss()
             } trailing: {
-                Button("保存") {
+                Button {
                     Task {
                         guard let accountContext else { return }
                         let ok = await controller.mutate(purpose: .interaction) { _ in
@@ -1283,6 +1366,7 @@ private struct FavoriteFolderEditor: View {
                                 context: accountContext)
                         }
                         if ok {
+                            UINotificationFeedbackGenerator().notificationOccurred(.success)
                             await reload()
                             dismiss()
                         } else {
@@ -1290,12 +1374,13 @@ private struct FavoriteFolderEditor: View {
                             controller.message = nil
                         }
                     }
+                } label: {
+                    if controller.isBusy { ProgressView().controlSize(.small) } else { Text("保存") }
                 }
                 .fontWeight(.semibold)
-                .tint(.primary)
-                .disabled(
-                    loading || controller.isBusy || accountContext == nil
-                        || title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .buttonStyle(.borderedProminent)
+                .tint(appTintFillColor)
+                .disabled(!canSave)
             }.task {
                 do {
                     let context = try await controller.api.libraryManagementContext(purpose: .interaction)
@@ -1316,6 +1401,10 @@ private struct FavoriteFolderEditor: View {
                 }
                 loading = false
             }
+        }.onChange(of: error) { _, newValue in
+            if let newValue {
+                AccessibilityNotification.Announcement(newValue).post()
+            }
         }.appNativeNonVideoSheetSizing(kind: .mediumOrLarge, wideSizing: .form)
             .interactiveDismissDisabled(controller.isBusy)
             .onChange(of: sessionStore.interactionAccountCredentialVersion) {
@@ -1326,6 +1415,7 @@ private struct FavoriteFolderEditor: View {
 
 private struct FavoriteFolderSortSheet: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.appThemeTintFillColor) private var appTintFillColor
     @EnvironmentObject private var sessionStore: SessionStore
     let folders: [FavoriteFolder]
     @ObservedObject var controller: AccountLibraryManagementController
@@ -1333,12 +1423,26 @@ private struct FavoriteFolderSortSheet: View {
     @State private var ordered: [FavoriteFolder] = []
     @State private var context: LibraryManagementContext?
     @State private var error: String?
+    private var canSave: Bool {
+        FavoriteFolderSortPolicy.canSave(
+            originalIDs: folders.map(\.id),
+            orderedIDs: ordered.map(\.id),
+            isBusy: controller.isBusy,
+            hasContext: context != nil)
+    }
     var body: some View {
         NavigationStack {
             List {
-                if let error { Text(error).foregroundStyle(.red) }
+                if let error {
+                    Section {
+                        Label(error, systemImage: "exclamationmark.triangle.fill")
+                            .font(.subheadline)
+                            .foregroundStyle(.red)
+                    }
+                }
                 ForEach(ordered) { folder in
-                    FavoriteFolderRow(folder: folder, showsStatus: true).moveDisabled(folder.isDefaultFolder)
+                    FavoriteFolderRow(folder: folder, showsStatus: true, showsDisclosureIndicator: false)
+                        .moveDisabled(folder.isDefaultFolder)
                 }.onMove { indices, destination in
                     var next = ordered
                     next.move(fromOffsets: indices, toOffset: destination)
@@ -1353,13 +1457,14 @@ private struct FavoriteFolderSortSheet: View {
                 .appNativeSheetRootChrome(title: "收藏夹排序") {
                     dismiss()
                 } trailing: {
-                    Button("保存") {
+                    Button {
                         Task {
                             guard let context else { return }
                             let ok = await controller.mutate(purpose: .interaction) { _ in
                                 try await controller.api.sortFavoriteFolders(ids: ordered.map(\.id), context: context)
                             }
                             if ok {
+                                UINotificationFeedbackGenerator().notificationOccurred(.success)
                                 await reload()
                                 dismiss()
                             } else {
@@ -1367,15 +1472,22 @@ private struct FavoriteFolderSortSheet: View {
                                 controller.message = nil
                             }
                         }
+                    } label: {
+                        if controller.isBusy { ProgressView().controlSize(.small) } else { Text("保存") }
                     }
                     .fontWeight(.semibold)
-                    .tint(.primary)
-                    .disabled(context == nil || controller.isBusy)
+                    .buttonStyle(.borderedProminent)
+                    .tint(appTintFillColor)
+                    .disabled(!canSave)
                 }.task {
                 ordered = folders
                 do { context = try await controller.api.libraryManagementContext(purpose: .interaction) } catch {
                     self.error = error.localizedDescription
                 }
+            }
+        }.onChange(of: error) { _, newValue in
+            if let newValue {
+                AccessibilityNotification.Announcement(newValue).post()
             }
         }.appNativeNonVideoSheetSizing(kind: .mediumOrLarge, wideSizing: .form)
             .interactiveDismissDisabled(controller.isBusy)

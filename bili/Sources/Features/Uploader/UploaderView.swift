@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct UploaderView: View {
     @EnvironmentObject private var dependencies: AppDependencies
@@ -68,12 +69,23 @@ nonisolated private struct UploaderViewportGeometry: Equatable, Sendable {
     let trailingChromeClearance: CGFloat
 }
 
+nonisolated enum UploaderHeaderCopyPolicy {
+    static func uidDisplayText(mid: Int, isCopied: Bool) -> String {
+        isCopied ? "已复制 UID: \(mid)" : "UID: \(mid)"
+    }
+
+    static func uidAccessibilityLabel(mid: Int, isCopied: Bool) -> String {
+        isCopied ? "已复制 UID \(mid)" : "UID \(mid)，轻点复制"
+    }
+}
+
 struct UploaderSpaceContentView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.usesDuoVerticalBar) private var usesDuoVerticalBar
     @Environment(\.isDuoUnfoldedInnerDisplay) private var isDuoUnfoldedInnerDisplay
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.appThemeTintColor) private var appTintColor
     @EnvironmentObject private var dependencies: AppDependencies
     let owner: VideoOwner
     @ObservedObject var viewModel: UploaderViewModel
@@ -280,7 +292,14 @@ struct UploaderSpaceContentView: View {
             } else if case .failed(let message) = viewModel.ownBangumiLoadMoreState {
                 ErrorStateView(title: "更多追番加载失败", message: message) { Task { await viewModel.loadMoreOwnBangumi() } }
             } else if viewModel.ownBangumiHasMore {
-                Button("加载更多追番") { Task { await viewModel.loadMoreOwnBangumi() } }.frame(maxWidth: .infinity)
+                Button {
+                    Task { await viewModel.loadMoreOwnBangumi() }
+                } label: {
+                    Text("加载更多追番").font(.subheadline.weight(.medium)).frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.capsule)
+                .tint(appTintColor)
             }
         }.padding(.horizontal, effectiveHorizontalInset)
     }
@@ -454,9 +473,12 @@ private struct UploaderSpaceOverviewContent: View {
 
 struct UploaderSpaceHeaderView: View {
     @Environment(\.appThemeTintColor) private var appTintColor
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let owner: VideoOwner
     @ObservedObject var viewModel: UploaderViewModel
     var horizontalInset: CGFloat = 20
+    @State private var isUIDCopied = false
+    @State private var uidCopyResetTask: Task<Void, Never>?
     private var card: UploaderCard? { viewModel.profile?.card }
     private var overview: UploaderSpaceOverview? { viewModel.spaceOverview }
     var body: some View {
@@ -493,7 +515,24 @@ struct UploaderSpaceHeaderView: View {
                     HStack(spacing: 8) { badges }
                     VStack(alignment: .leading, spacing: 6) { badges }
                 }
-                Text("UID: \(owner.mid)").font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                Button(action: copyUID) {
+                    HStack(spacing: 5) {
+                        Text(UploaderHeaderCopyPolicy.uidDisplayText(mid: owner.mid, isCopied: isUIDCopied))
+                            .monospacedDigit()
+                        Image(systemName: isUIDCopied ? "checkmark" : "doc.on.doc")
+                            .font(.caption2.weight(.semibold))
+                            .accessibilityHidden(true)
+                    }
+                    .font(.caption)
+                    .foregroundStyle(isUIDCopied ? Color.green : Color.secondary)
+                    .padding(.vertical, 4)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(UploaderHeaderCopyPolicy.uidAccessibilityLabel(mid: owner.mid, isCopied: isUIDCopied))
+                .contextMenu {
+                    Button("复制 UID", systemImage: "doc.on.doc", action: copyUID)
+                }
                 if let sign = card?.sign, !sign.isEmpty {
                     Text(sign).font(.subheadline).foregroundStyle(.secondary).fixedSize(
                         horizontal: false, vertical: true)
@@ -520,11 +559,33 @@ struct UploaderSpaceHeaderView: View {
                     .padding(.horizontal, horizontalInset)
             }
         }
+        .onChange(of: viewModel.followMessage) { _, message in
+            if let message, !message.isEmpty {
+                AccessibilityNotification.Announcement(message).post()
+            }
+        }
+        .onDisappear { uidCopyResetTask?.cancel() }
+    }
+    private func copyUID() {
+        UIPasteboard.general.string = String(owner.mid)
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        AccessibilityNotification.Announcement("已复制 UID \(owner.mid)").post()
+        uidCopyResetTask?.cancel()
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
+            isUIDCopied = true
+        }
+        uidCopyResetTask = Task {
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled else { return }
+            withAnimation(reduceMotion ? nil : .easeIn(duration: 0.18)) {
+                isUIDCopied = false
+            }
+        }
     }
     private func statItem(_ title: String, value: Int?) -> some View {
         let countText = BiliFormatters.compactCount(value)
         return VStack(alignment: .center, spacing: 4) {
-            Text(countText).font(.subheadline.weight(.bold))
+            Text(countText).font(.subheadline.weight(.bold)).monospacedDigit()
             Text(title).font(.caption2).foregroundStyle(.secondary)
         }.frame(maxWidth: .infinity, alignment: .center).accessibilityElement(children: .combine).accessibilityLabel(
             value == nil ? "\(title) 暂无数据" : "\(title) \(countText)")

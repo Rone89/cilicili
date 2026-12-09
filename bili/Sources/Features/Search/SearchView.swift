@@ -131,7 +131,18 @@ struct SearchTabBottomAccessory: View {
     }
 }
 
+nonisolated enum SearchFilterAndRoutePolicy {
+    static func scopeTransitionAnimation(reduceMotion: Bool) -> Animation? {
+        reduceMotion ? nil : .smooth(duration: 0.28)
+    }
+
+    static func pgcRouteAccessibilityLabel(isFailed: Bool) -> String {
+        isFailed ? "打开番剧失败" : "正在打开番剧"
+    }
+}
+
 private struct SearchFilterCapsule: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var viewModel: SearchViewModel
     let usesKeyboardControls: Bool
     let providesOwnBackground: Bool
@@ -154,11 +165,17 @@ private struct SearchFilterCapsule: View {
     }
     private var scopeMenu: some View {
         Menu {
-            ForEach(SearchScope.allCases) { scope in
-                Button {
-                    Task { await viewModel.selectScope(scope, animation: .smooth(duration: 0.28)) }
-                } label: {
-                    Label(scope.title, systemImage: scope == viewModel.selectedScope ? "checkmark" : scope.systemImage)
+            Picker(
+                "搜索类型",
+                selection: Binding(
+                    get: { viewModel.selectedScope },
+                    set: { scope in
+                        let animation = SearchFilterAndRoutePolicy.scopeTransitionAnimation(reduceMotion: reduceMotion)
+                        Task { await viewModel.selectScope(scope, animation: animation) }
+                    })
+            ) {
+                ForEach(SearchScope.allCases) { scope in
+                    Label(scope.title, systemImage: scope.systemImage).tag(scope)
                 }
             }
         } label: {
@@ -168,13 +185,14 @@ private struct SearchFilterCapsule: View {
     }
     private var orderMenu: some View {
         Menu {
-            ForEach(SearchSortOrder.allCases) { order in
-                Button {
-                    Task { await viewModel.selectOrder(order) }
-                } label: {
-                    Label(
-                        order.title, systemImage: order == viewModel.selectedOrder ? "checkmark" : "arrow.up.arrow.down"
-                    )
+            Picker(
+                "排序方式",
+                selection: Binding(
+                    get: { viewModel.selectedOrder },
+                    set: { order in Task { await viewModel.selectOrder(order) } })
+            ) {
+                ForEach(SearchSortOrder.allCases) { order in
+                    Text(order.title).tag(order)
                 }
             }
         } label: {
@@ -187,7 +205,7 @@ private struct SearchFilterCapsule: View {
     private func filterLabel(title: String) -> some View {
         HStack(spacing: 4) {
             Text(title)
-            Image(systemName: "chevron.down").font(.caption2.weight(.bold))
+            Image(systemName: "chevron.down").font(.caption2.weight(.bold)).accessibilityHidden(true)
         }.fixedSize(horizontal: true, vertical: false).frame(maxWidth: .infinity, minHeight: 40).contentShape(
             Rectangle())
     }
@@ -233,6 +251,7 @@ struct PgcSeasonPlaybackRouteView: View {
     let onPopOne: (() -> Void)?
     @EnvironmentObject private var dependencies: AppDependencies
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.appThemeTintFillColor) private var appTintFillColor
     @State private var selectedVideo: VideoItem?
     @State private var reloadRevision = 0
     @State private var state: LoadingState = .idle
@@ -252,24 +271,49 @@ struct PgcSeasonPlaybackRouteView: View {
             id: "\(route.id):\(reloadRevision)"
         ) { await load() }
     }
+    private var isFailedState: Bool {
+        if case .failed = state { return true }
+        return false
+    }
     private var loadingBody: some View {
         VStack(spacing: 12) {
             if case .failed(let message) = state {
                 Image(systemName: "exclamationmark.triangle").font(.title2).foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
                 Text(message).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                Button("重试") { reloadRevision &+= 1 }.buttonStyle(.borderedProminent)
-                if let episodeID = route.episodeID,
-                    let url = URL(string: "https://www.bilibili.com/bangumi/play/ep\(episodeID)")
-                {
-                    AppLinkButton(url: url) { Text("网页查看") }
+                    .padding(.horizontal, 24)
+                HStack(spacing: 10) {
+                    Button {
+                        reloadRevision &+= 1
+                    } label: {
+                        Text("重试").frame(minWidth: 64, minHeight: 30)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(appTintFillColor)
+                    if let episodeID = route.episodeID,
+                        let url = URL(string: "https://www.bilibili.com/bangumi/play/ep\(episodeID)")
+                    {
+                        AppLinkButton(url: url) {
+                            Text("网页查看").frame(minHeight: 30)
+                        }
+                        .buttonStyle(.bordered)
+                    }
                 }
             } else {
                 ProgressView()
                 Text(route.title).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
             }
-            if route.episodeID != nil { Button("返回") { dismiss() }.accessibilityIdentifier("pgc.route.cancel") }
+            if route.episodeID != nil {
+                Button {
+                    dismiss()
+                } label: {
+                    Text("返回").frame(minWidth: 64, minHeight: 30)
+                }
+                .buttonStyle(.bordered)
+                .accessibilityIdentifier("pgc.route.cancel")
+            }
         }.frame(maxWidth: .infinity, maxHeight: .infinity).background(Color(.systemBackground)).bottomBarBackButton()
-            .accessibilityLabel("正在打开番剧")
+            .accessibilityLabel(SearchFilterAndRoutePolicy.pgcRouteAccessibilityLabel(isFailed: isFailedState))
     }
     private func load() async {
         guard route.episodeSeedVideo == nil, selectedVideo == nil else { return }

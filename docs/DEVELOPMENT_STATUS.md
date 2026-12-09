@@ -8646,3 +8646,32 @@
   - 真机 `RCe2027`（`iPhone 18 Pro Max`，UDID `00008160-001C311028434036`）：编译 `Release` Build `2.0.3 (654)` 成功（`** BUILD SUCCEEDED **`），通过 `make device-install` 完成签名校验（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `4de18fe7b7b66d8c4673c28d3c5a96f9b7be02277cb3e068ff1510fc1a93323d`），已原位覆盖安装并成功拉起。
 - **待真机验收**：
   - 待用户在真机 `RCe2027`（Build `654`）复核：收藏夹弹窗主题色开关、无改动禁用、有勾选「保存（N）」及全关变红「取消收藏」；评论表情预览失败兜底、44pt 表情包栏与 `@提及` 原生搜索空态；直播间画质/线路原生勾选菜单、横竖屏直播设置主题色与对勾胶囊；短信登录主按钮/缺项引导/等宽倒计时、扫码复制链接 2 秒复原与主色调非法 Hex 实时校验；以及全站柔和呼吸骨架屏（开启减弱动态时纯静态）。
+
+
+
+
+### 本轮更新（2026-12-09：Apple HIG Part 10 私信会话与聊天、收藏夹/稍后再看防误删与管理弹窗、搜索筛选胶囊/番剧过渡及 UP 主空间细节，Build 655 / 656）
+- **分支与工作区**：独立 worktree `/Users/rayc/Desktop/ccswift/build/worktrees/ui-hig-polish`，分支 `feat/apple-hig-ui-polish`（基于 `ff2246b5` / Build `654`，主仓 `/Users/rayc/Desktop/ccswift` 零改动）；先递增至 `655` 完成默认 `iPhone 18 Pro Max (iOS 27.0)` 模拟器单测回归，再递增至 `656` 完成真机 Release 编译、签名安装与拉起（6 处 `CURRENT_PROJECT_VERSION = 656`，`MARKETING_VERSION = 2.0.3`）。
+- **审批范围与设计取舍（均按推荐方案落地）**：
+  - **取舍 #1（收藏夹内容与稍后再看左滑「移除」防误触）**：采用推荐方案 — 新增 `AccountLibrarySwipeRemovalPolicy` 关闭全滑直删（`allowsFullSwipe = false`），需左滑展开后再轻点红色「移除」按钮，防止单手滑屏误删。
+  - **取舍 #2（私信会话列表滑动快捷操作布局）**：采用推荐方案 — `AccountPrivateMessageSessionsView` 采用右滑（leading）置顶/免打扰 + 左滑（trailing）删除会话（均 `allowsFullSwipe = false`，删除继续走既有二次确认弹窗防误删，并保留长按菜单）。
+- **已实现改动**：
+  1. **模块 A（私信会话列表与聊天体验）**（`AccountPrivateMessageViews.swift`）：
+     - 新增 `PrivateMessageSessionPresentationPolicy`：会话行补齐右滑置顶/免打扰与左滑删除快捷操作、Duo 工具栏 `Label("私信操作", ...)` / `Label("会话操作", ...)`、空态/失败重试主按钮 `.borderedProminent` + `appThemeTintFillColor`、会话行头像与状态图标隐藏装饰语义并聚合完整 VoiceOver 摘要。
+     - `AccountPrivateMessageReportSheet` 对齐 Part 8 规范：新增 `PrivateMessageReportPolicy`，去除 `.inline` `Picker` 假占位行改用主题色勾选行（`.isSelected` + 选定触感），错误提示置顶并触发无障碍播报，顶栏「提交」升级为 `.borderedProminent` + `appThemeTintFillColor` + 加载 `ProgressView`。
+     - 聊天气泡新增 `PrivateMessageBubbleAccessibilityPolicy` 聚合发送者语义，非 Zoomy 图像占位升级为 `BiliMediaPlaceholder`；复制文字/图片链接补齐触觉、语音播报与 2 秒轻提示；发送失败横幅播报错误并给重试按钮绑定主题色与 `minHeight: 36`；`NativePrivateMessageComposer` 禁用态淡化并支持 `⌘+Return` 快捷键发送；`AccountPrivateMessageEmotePicker` 新增 `PrivateMessageEmoteGridPolicy` 在 AX 大字号自动降至 3 列。
+  2. **模块 B（收藏夹管理、稍后再看与观看记录）**（`AccountLibraryManagement.swift`）：
+     - `AccountLibraryManagedVideoRow` 接入 `AccountLibrarySwipeRemovalPolicy.allowsFullSwipe`（`false`）防误删；补齐 `library.watchLater.actions` 与 `library.favorites.actions` 的 Duo `Label` 文案；批量进度条绑定 `appThemeTintColor`。
+     - `FavoriteFolderEditor` 与 `FavoriteFolderSortSheet` 新增 `FavoriteFolderEditorPolicy` / `FavoriteFolderSortPolicy`：编辑态未修改或排序未变更时自动禁用「保存」，顶栏「保存」升级为 `.borderedProminent` + `appThemeTintFillColor` + 加载 `ProgressView` 与成功触感；`Toggle("私密收藏夹")` 跟随主题色，错误提示配图标并播报旁白；排序弹窗传 `showsDisclosureIndicator: false` 移除拖拽行误导性右箭头。
+     - `LibraryVideoRow` 封面占位升级为 `BiliMediaPlaceholder` 并在 AX 大字号纵向排布元信息；`FavoriteFolderRow` 新增 `FavoriteFolderRowPolicy` 使用 `·` 分隔状态并隐藏右箭头装饰语义；`AccountLibraryToastBanner` 关闭热区扩至 `44×44` 且弹出即播报 VoiceOver。
+  3. **模块 C（搜索筛选胶囊、建议列表与番剧过渡页）**（`SearchView.swift`、`SearchListView.swift`）：
+     - 新增 `SearchFilterAndRoutePolicy`：`SearchFilterCapsule` 的类型/排序菜单升级为原生 SwiftUI `Picker`（保留分类语义图标 + 原生标准勾选）并尊重 `accessibilityReduceMotion`；`PgcSeasonPlaybackRouteView` 按加载/失败态动态输出 `"正在打开番剧"` / `"打开番剧失败"`，重试按钮绑定 `appThemeTintFillColor`，网页查看与返回按钮升级 `.bordered` 舒适热区。
+     - `SearchListView` 将 `"搜索「...」"` 由硬编码 `Color.accentColor` 切为 `appThemeTintColor`，热搜失败与加载更多失败重试按钮统一主题色与 `minHeight: 36`。
+  4. **模块 D（UP 主个人空间细节与可操作反馈）**（`UploaderView.swift`、`UploaderSpaceSections.swift`）：
+     - 新增 `UploaderHeaderCopyPolicy`：`UploaderSpaceHeaderView` 的 UID 升级为轻点复制 + 2 秒内联绿色 `"已复制 UID"` 回显、触感与 VoiceOver 播报（同时保留长按复制菜单）；粉丝/关注/获赞/投稿计数补齐 `.monospacedDigit()`；`followMessage` 变更时播报无障碍通知。
+     - 两处 `"加载更多追番"` 升级为 `.bordered` + `.capsule` + `minHeight: 44` + `appThemeTintColor`；`UploaderFavoriteFolderPreviewCard` 隐藏右箭头装饰语义并将预览失败重试按钮扩至 `44pt` + `appThemeTintColor`。
+- **已验证结果**（复用主仓共享 `Xcode-27` 缓存）：
+  - `iPhone 18 Pro Max (iOS 27.0)` 模拟器（UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，Build `2.0.3 (655)`，`-parallel-testing-enabled NO`）：执行 18 组套件共 110 项测试，其中与本轮相关的 **17/17 套件（107/107）全部通过**、本轮改动代码 **0 新增编译警告**——含新增 `AppleHIGPartTenCraftTests`（**5/5**）、Part 1–9 全部 HIG 套件（**43/43**，全 10 轮共 **48/48**）、`NativePrivateMessagePresentationTests`（5/5）、`PrivateMessageScrollGesturePriorityTests`（3/3）、`LibraryVideoOrderingTests`（3/3）、`MineSearchCatalogTests`（4/4）、`RootTabBarVisibilityTests`（25/25）、`SearchViewModelProgressiveLoadingTests`（8/8）与 `UploaderSpaceOverviewTests`（11/11）；仅预存历史用例 `SearchFeatureTests.testArticleSearchScopeMetadata` 因早期加入 `.live` 搜索枚举后的基线漂移（2/3 通过、1 项预存失败）未在本轮触碰；测后按已知规避方案仅终止卡住的 Xcode 27 `simctl diagnose` 诊断子进程。根 TabBar 规则静态校验 0 违规。
+  - 真机 `RCe2027`（`iPhone 18 Pro Max`，UDID `00008160-001C311028434036`）：编译 `Release` Build `2.0.3 (656)` 成功（`** BUILD SUCCEEDED **`），通过 `make device-install` 完成签名校验（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `d3b5d27345213d8e54baca19724fcab85bc7cb305de36bb51e19aaedccc19b8d`），已原位覆盖安装并成功拉起。
+- **待真机验收**：
+  - 待用户在真机 `RCe2027`（Build `656`）复核：私信列表右滑置顶/免打扰与左滑删除（二次确认）、举报私信主题色勾选与置顶报错、复制私信文字/图片链接 2 秒轻提示与 AX 表情 3 列；收藏夹/稍后再看左滑防全滑误删、新建/编辑收藏夹主题色开关与未改动禁用保存、排序弹窗去 `>` 箭头与脏值保存、44pt Toast 关闭按钮；搜索底部筛选原生勾选菜单与番剧打开失败按钮层级；以及 UP 主空间轻点复制 UID 内联反馈和「加载更多追番」胶囊按钮。
