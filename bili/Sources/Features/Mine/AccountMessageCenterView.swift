@@ -3,9 +3,25 @@ import UIKit
 
 nonisolated enum AccountMessagePresentationPolicy {
     static let commentThreadSheetTitle = "评论详情"
+    static let avatarMinimumHitSide: CGFloat = 44
+    static let unreadBadgeLightHex = "#D72638"
+    static let unreadBadgeDarkHex = "#DC2B3B"
+
     static func showsInlineLikeMutedBadge(isLikeNotificationMuted: Bool) -> Bool { isLikeNotificationMuted }
     static func supportsSwipeMuteLike(category: AccountMessageCategory, serverID: Int?) -> Bool {
         category == .like && serverID != nil
+    }
+    static func unreadBadgeBackgroundUIColor() -> UIColor {
+        UIColor { traits in
+            if traits.accessibilityContrast == .high {
+                return traits.userInterfaceStyle == .dark
+                    ? AppThemeTintColor.staticUIColor(hex: "#C91F2E")
+                    : AppThemeTintColor.staticUIColor(hex: "#B81D2B")
+            }
+            return traits.userInterfaceStyle == .dark
+                ? AppThemeTintColor.staticUIColor(hex: unreadBadgeDarkHex)
+                : AppThemeTintColor.staticUIColor(hex: unreadBadgeLightHex)
+        }
     }
 }
 
@@ -41,11 +57,12 @@ struct AccountMessageCenterView: View {
     @Environment(\.isRootTabContent) private var isRootTabContent
     @StateObject private var titleState = FeedChromeTitleState()
     @State private var showsDiagnostics = false
+    @State private var confirmationToastMessage: String?
     @AppStorage(PlaybackDeveloperMenuPolicy.showsPlayerDebugEntriesKey) private var showsDeveloperDebugEntries = false
     var body: some View {
         List {
             if sessionStore.isLoggedIn {
-                Section {
+                Section("私信与总览") {
                     messageDestinationLink(.privateMessages) {
                         AccountMessageCategoryRow(
                             title: "私信", systemImage: "bubble.left.and.bubble.right",
@@ -55,6 +72,8 @@ struct AccountMessageCenterView: View {
                         AccountMessageCategoryRow(
                             title: "全部通知", systemImage: "tray.full", unreadText: viewModel.unreadSummary.badgeText())
                     }
+                }
+                Section("互动分类") {
                     ForEach(AccountMessageCategory.allCases) { category in
                         messageDestinationLink(.category(category)) {
                             AccountMessageCategoryRow(
@@ -90,7 +109,14 @@ struct AccountMessageCenterView: View {
             ).toolbar {
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     Button {
-                        Task { await viewModel.markAllNotificationsRead() }
+                        Haptics.light()
+                        Task {
+                            await viewModel.markAllNotificationsRead()
+                            if viewModel.actionErrorMessage == nil {
+                                Haptics.success()
+                                confirmationToastMessage = "已将全部通知标为已读"
+                            }
+                        }
                     } label: {
                         if viewModel.isMarkingAllRead {
                             ProgressView().controlSize(.small)
@@ -99,11 +125,17 @@ struct AccountMessageCenterView: View {
                         }
                     }.tint(.primary).foregroundStyle(.primary).disabled(
                         !sessionStore.isLoggedIn || viewModel.unreadSummary.total == 0 || viewModel.isMarkingAllRead
-                    ).accessibilityLabel("通知全部已读")
+                    ).accessibilityLabel("通知全部已读").accessibilityValue(
+                        viewModel.unreadSummary.total > 0 ? "\(viewModel.unreadSummary.total) 条未读" : "暂无未读")
                     Button {
+                        Haptics.light()
                         Task { await viewModel.refreshUnread(force: true) }
                     } label: {
-                        Label("刷新账号消息", systemImage: "arrow.clockwise").labelStyle(.iconOnly)
+                        if viewModel.unreadState.isLoading {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Label("刷新账号消息", systemImage: "arrow.clockwise").labelStyle(.iconOnly)
+                        }
                     }.tint(.primary).foregroundStyle(.primary).disabled(
                         !sessionStore.isLoggedIn || viewModel.unreadState.isLoading
                     ).accessibilityLabel("刷新账号消息")
@@ -119,7 +151,7 @@ struct AccountMessageCenterView: View {
                 if sessionStore.isLoggedIn { await viewModel.refreshUnread() }
             }.refreshable { await viewModel.refreshUnread(force: true) }.sheet(isPresented: $showsDiagnostics) {
                 AccountMessageDiagnosticsView(store: viewModel.diagnosticsStore).softTopScrollEdgeContainer()
-            }.accountMessageActionAlert(viewModel: viewModel)
+            }.accountMessageActionBanner(viewModel: viewModel, successToast: $confirmationToastMessage)
     }
     @ViewBuilder private func messageDestinationLink<Label: View>(
         _ route: AccountMessageCenterRoute, @ViewBuilder label: () -> Label
@@ -139,15 +171,12 @@ extension View {
         ).nativeTopScrollEdgeEffect()
     }
     fileprivate func accountMessageActionAlert(viewModel: AccountMessageCenterViewModel) -> some View {
-        alert(
-            "操作失败",
-            isPresented: Binding(
-                get: { viewModel.actionErrorMessage != nil }, set: { if !$0 { viewModel.clearActionError() } })
-        ) {
-            Button("好") { viewModel.clearActionError() }
-        } message: {
-            Text(viewModel.actionErrorMessage ?? "请稍后重试")
-        }
+        modifier(AccountMessageFeedbackBannerModifier(viewModel: viewModel, successToast: .constant(nil)))
+    }
+    fileprivate func accountMessageActionBanner(
+        viewModel: AccountMessageCenterViewModel, successToast: Binding<String?>
+    ) -> some View {
+        modifier(AccountMessageFeedbackBannerModifier(viewModel: viewModel, successToast: successToast))
     }
     fileprivate func accountMessageDeleteDialog(
         pendingDeletion: Binding<AccountMessageItem?>, viewModel: AccountMessageCenterViewModel
@@ -286,9 +315,14 @@ struct AccountMessageFeedView: View {
         }.accountMessageReadableListChrome(title: category.title).toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
+                    Haptics.light()
                     Task { await viewModel.refresh(category) }
                 } label: {
-                    Label("刷新\(category.title)", systemImage: "arrow.clockwise").labelStyle(.iconOnly)
+                    if feed.state.isLoading {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Label("刷新\(category.title)", systemImage: "arrow.clockwise").labelStyle(.iconOnly)
+                    }
                 }.tint(.primary).foregroundStyle(.primary).disabled(!sessionStore.isLoggedIn || feed.state.isLoading)
                     .accessibilityLabel("刷新\(category.title)")
             }
@@ -363,6 +397,63 @@ private struct AccountMessageGroupedSections: View {
     }
 }
 
+private struct AccountMessageFeedbackBannerModifier: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.appThemeTintColor) private var appTintColor
+    @ObservedObject var viewModel: AccountMessageCenterViewModel
+    @Binding var successToast: String?
+    private var activeBanner: (message: String, isError: Bool)? {
+        if let error = viewModel.actionErrorMessage, !error.isEmpty { return (error, true) }
+        if let success = successToast, !success.isEmpty { return (success, false) }
+        return nil
+    }
+    func body(content: Content) -> some View {
+        let transition: AnyTransition =
+            reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity)
+        content.overlay(alignment: .top) {
+            if let banner = activeBanner {
+                Button {
+                    Haptics.light()
+                    dismissBanner()
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: banner.isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(banner.isError ? Color.orange : appTintColor)
+                            .accessibilityHidden(true)
+                        Text(banner.message).font(.subheadline.weight(.medium)).foregroundStyle(.primary).lineLimit(2)
+                    }
+                    .padding(.horizontal, 14).padding(.vertical, 10)
+                    .frame(minHeight: 44)
+                    .biliGlassEffect(interactive: true, in: Capsule())
+                    .contentShape(Capsule())
+                }.buttonStyle(.plain)
+                    .padding(.top, 10).padding(.horizontal, 16)
+                    .transition(transition)
+                    .accessibilityLabel(banner.message)
+                    .accessibilityHint("轻点关闭提示")
+                    .accessibilityAction(named: Text("关闭提示")) { dismissBanner() }
+            }
+        }.animation(reduceMotion ? nil : .smooth(duration: 0.22), value: activeBanner?.message)
+            .task(id: activeBanner?.message) {
+                guard let banner = activeBanner else { return }
+                if banner.isError {
+                    UINotificationFeedbackGenerator().notificationOccurred(.warning)
+                }
+                AccessibilityNotification.Announcement(banner.message).post()
+                let isAssistive = UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning
+                let delaySeconds = isAssistive ? 5.5 : 3.0
+                try? await Task.sleep(for: .seconds(delaySeconds))
+                guard !Task.isCancelled else { return }
+                dismissBanner()
+            }
+    }
+    private func dismissBanner() {
+        if viewModel.actionErrorMessage != nil { viewModel.clearActionError() }
+        if successToast != nil { successToast = nil }
+    }
+}
+
 private struct AccountMessageCategoryRow: View {
     @Environment(\.appThemeTintColor) private var appTintColor
     let title, systemImage: String
@@ -370,13 +461,14 @@ private struct AccountMessageCategoryRow: View {
     var body: some View {
         HStack(spacing: 13) {
             Image(systemName: systemImage).font(.system(size: 18, weight: .medium)).foregroundStyle(appTintColor).frame(
-                width: 28, height: 28)
+                width: 28, height: 28
+            ).accessibilityHidden(true)
             Text(title).appTypography(.messageName, fallback: .subheadline.weight(.medium))
             Spacer(minLength: 8)
             if let unreadText {
                 Text(unreadText).appTypography(.badge, fallback: .caption2.weight(.bold)).foregroundStyle(.white)
-                    .monospacedDigit().padding(.horizontal, 6).frame(minWidth: 20, minHeight: 20).background(
-                        .red, in: Capsule()
+                    .monospacedDigit().padding(.horizontal, 7).frame(minWidth: 22, minHeight: 20).background(
+                        Color(uiColor: AccountMessagePresentationPolicy.unreadBadgeBackgroundUIColor()), in: Capsule()
                     ).accessibilityLabel("\(unreadText) 条未读")
             }
         }.padding(.vertical, 3)
@@ -499,6 +591,9 @@ private struct AccountMessageRouteButton<Label: View>: View {
 private struct AccountMessageCommentThreadSheet: View {
     let target: AccountMessageCommentTarget
     @ObservedObject var viewModel: AccountMessageCenterViewModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.appThemeTintColor) private var appTintColor
+    @Environment(\.appThemeTintFillColor) private var appTintFillColor
     @Environment(\.dismiss) private var dismiss
     @State private var state: LoadingState = .idle
     @State private var thread: AccountMessageCommentThread?
@@ -540,17 +635,23 @@ private struct AccountMessageCommentThreadSheet: View {
                                 .foregroundStyle(.secondary).padding(.horizontal, 16)
                         }
                         CommentReplyRootView(comment: thread.root).padding(.horizontal, 16).id(thread.root.id)
-                        Divider().padding(.horizontal, 16)
+                        CommentSheetSectionBand()
                         ForEach(replyItems) { item in
                             CommentReplyDetailRow(item: item, showDialog: nil).id(item.id).padding(.horizontal, 24)
                                 .frame(maxWidth: .infinity, alignment: .leading).background(
-                                    item.id == thread.focusedReplyID ? Color.accentColor.opacity(0.10) : Color.clear)
+                                    item.id == thread.focusedReplyID ? appTintColor.opacity(0.12) : Color.clear)
                         }
                     }.padding(.vertical, 16)
                 }.task(id: thread.focusedReplyID) {
                     guard let focusedReplyID = thread.focusedReplyID else { return }
                     await Task.yield()
-                    proxy.scrollTo(focusedReplyID, anchor: .center)
+                    if reduceMotion {
+                        proxy.scrollTo(focusedReplyID, anchor: .center)
+                    } else {
+                        withAnimation(.easeInOut(duration: 0.24)) {
+                            proxy.scrollTo(focusedReplyID, anchor: .center)
+                        }
+                    }
                 }
             }
         } else {
@@ -562,9 +663,18 @@ private struct AccountMessageCommentThreadSheet: View {
                 } description: {
                     Text(message)
                 } actions: {
-                    Button("重试") { Task { await load() } }
+                    Button {
+                        Haptics.light()
+                        Task { await load() }
+                    } label: {
+                        Label("重试", systemImage: "arrow.clockwise").padding(.horizontal, 12).frame(minHeight: 36)
+                    }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule).tint(appTintFillColor)
+                        .frame(minHeight: 44)
                     if let originalURL = target.originalURL {
-                        AppLinkButton(url: originalURL) { Text("查看\(target.contentTitle)") }
+                        AppLinkButton(url: originalURL) {
+                            Label("查看\(target.contentTitle)", systemImage: "arrow.up.right.square")
+                                .padding(.horizontal, 12).frame(minHeight: 36)
+                        }.buttonStyle(.bordered).buttonBorderShape(.capsule).frame(minHeight: 44)
                     }
                 }
             case .idle, .loaded: ContentUnavailableView("没有找到评论", systemImage: "text.bubble")
@@ -609,15 +719,18 @@ private struct AccountMessageAvatar: View {
     let item: AccountMessageItem
     @Environment(\.openVideoOwnerRouteAction) private var openVideoOwnerRoute
     var body: some View {
+        let hitSide = AccountMessagePresentationPolicy.avatarMinimumHitSide
         if let owner = item.primaryOwner {
             if let openVideoOwnerRoute {
                 Button {
                     openVideoOwnerRoute(owner)
                 } label: {
-                    avatar
+                    avatar.frame(minWidth: hitSide, minHeight: hitSide).contentShape(Rectangle())
                 }.buttonStyle(.plain).accessibilityLabel("打开\(owner.name)的主页")
             } else {
-                NavigationLink(value: owner) { avatar }.buttonStyle(.plain).accessibilityLabel("打开\(owner.name)的主页")
+                NavigationLink(value: owner) {
+                    avatar.frame(minWidth: hitSide, minHeight: hitSide).contentShape(Rectangle())
+                }.buttonStyle(.plain).accessibilityLabel("打开\(owner.name)的主页")
             }
         } else {
             avatar

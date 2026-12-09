@@ -1,18 +1,40 @@
 import SwiftUI
 
+nonisolated enum ContentFilterPresentationPolicy {
+    static let navigationTitle = "内容过滤"
+    static let minimumDeleteHitSide: CGFloat = 44
+
+    static func minimumViewCountOptionTitle(_ count: Int) -> String {
+        guard count > 0 else { return "不过滤" }
+        return "\(BiliFormatters.compactCount(count))播放"
+    }
+}
+
 struct MineContentFilterSettingsView: View {
     @ObservedObject var libraryStore: LibraryStore
     @ObservedObject var sessionStore: SessionStore
     let api: BiliAPIClient
     var body: some View {
         Form {
-            Section {
+            Section("动态与视频") {
                 MineSettingsToggle(
                     "屏蔽广告动态", info: "按常见推广关键词过滤广告动态。", get: { libraryStore.blocksAdDynamics },
                     set: { libraryStore.setBlocksAdDynamics($0) })
                 MineSettingsToggle(
                     "屏蔽带货动态", info: "按 B 站商品组件和商品元数据过滤带货动态。", get: { libraryStore.blocksGoodsDynamics },
                     set: { libraryStore.setBlocksGoodsDynamics($0) })
+                MineSettingsToggle(
+                    "屏蔽充电视频", info: "在首页推荐、相关推荐、动态和搜索结果中隐藏充电专属视频。", get: { libraryStore.blocksChargingVideos },
+                    set: { libraryStore.setBlocksChargingVideos($0) }
+                ).accessibilityIdentifier("mine.contentFilter.blocksChargingVideos")
+                NavigationLink {
+                    DynamicKeywordFilterSettingsView(libraryStore: libraryStore).bottomBarBackButton()
+                } label: {
+                    PlainSettingsNavigationRow(
+                        title: "自定义动态关键词", subtitle: "\(libraryStore.blockedDynamicKeywords.count) 个关键词")
+                }
+            }
+            Section("评论区") {
                 MineSettingsToggle(
                     "屏蔽带货评论", get: { libraryStore.blocksGoodsComments },
                     set: { libraryStore.setBlocksGoodsComments($0) })
@@ -38,22 +60,6 @@ struct MineContentFilterSettingsView: View {
                     PlainSettingsNavigationRow(
                         title: "自定义评论关键词 / 正则", subtitle: "\(libraryStore.blockedCommentKeywords.count) 条规则")
                 }
-                MineSettingsToggle(
-                    "屏蔽充电视频", info: "在首页推荐、相关推荐、动态和搜索结果中隐藏充电专属视频。", get: { libraryStore.blocksChargingVideos },
-                    set: { libraryStore.setBlocksChargingVideos($0) }
-                ).accessibilityIdentifier("mine.contentFilter.blocksChargingVideos")
-                NavigationLink {
-                    DynamicKeywordFilterSettingsView(libraryStore: libraryStore).bottomBarBackButton()
-                } label: {
-                    PlainSettingsNavigationRow(
-                        title: "自定义动态关键词", subtitle: "\(libraryStore.blockedDynamicKeywords.count) 个关键词")
-                }
-            }
-            Section {
-                NavigationLink("黑名单管理") {
-                    AccountBlacklistSettingsView(sessionStore: sessionStore, libraryStore: libraryStore, api: api)
-                        .bottomBarBackButton()
-                }
             }
             Section("推荐过滤") {
                 NavigationLink {
@@ -75,7 +81,7 @@ struct MineContentFilterSettingsView: View {
                     set: { libraryStore.setRecommendMinimumViewCount($0) }
                 ) {
                     ForEach(LibraryStore.supportedRecommendMinimumViews, id: \.self) { count in
-                        Text(count == 0 ? "不过滤" : "\(count)").tag(count)
+                        Text(ContentFilterPresentationPolicy.minimumViewCountOptionTitle(count)).tag(count)
                     }
                 }
                 MineSettingsMenuPicker(
@@ -97,7 +103,13 @@ struct MineContentFilterSettingsView: View {
                     get: { libraryStore.appliesRecommendFiltersToRelatedVideos },
                     set: { libraryStore.setAppliesRecommendFiltersToRelatedVideos($0) })
             }
-        }.mineSettingsFormChrome(title: "内容屏蔽", tint: libraryStore.appTintColor)
+            Section("黑名单") {
+                NavigationLink("黑名单管理") {
+                    AccountBlacklistSettingsView(sessionStore: sessionStore, libraryStore: libraryStore, api: api)
+                        .bottomBarBackButton()
+                }
+            }
+        }.mineSettingsFormChrome(title: ContentFilterPresentationPolicy.navigationTitle, tint: libraryStore.appTintColor)
     }
 }
 
@@ -201,9 +213,13 @@ private struct KeywordFilterSettingsView: View {
                             Text(keyword).lineLimit(1)
                             Spacer(minLength: 8)
                             Button(role: .destructive) {
+                                Haptics.light()
                                 onRemove(keyword)
                             } label: {
-                                Image(systemName: "minus.circle").frame(width: 40, height: 40).contentShape(Rectangle())
+                                Image(systemName: "minus.circle").frame(
+                                    width: ContentFilterPresentationPolicy.minimumDeleteHitSide,
+                                    height: ContentFilterPresentationPolicy.minimumDeleteHitSide
+                                ).contentShape(Rectangle())
                             }.buttonStyle(.plain).accessibilityLabel("删除 \(keyword)")
                         }
                     }.onDelete { indexSet in
@@ -249,9 +265,12 @@ private struct LocalBlockedUPSettingsView: View {
                         HStack {
                             Text(name ?? "名称暂不可用")
                             Spacer(minLength: 8)
-                            Button("解除屏蔽") { libraryStore.unblockHomeRecommendationUP(mid: mid) }.buttonStyle(
-                                .borderless
-                            ).accessibilityLabel("解除屏蔽 \(name ?? "该 UP 主")")
+                            Button("解除屏蔽") {
+                                Haptics.light()
+                                libraryStore.unblockHomeRecommendationUP(mid: mid)
+                                AccessibilityNotification.Announcement("已解除屏蔽 \(name ?? "该 UP 主")").post()
+                            }.buttonStyle(.borderless).frame(minHeight: 44)
+                                .accessibilityLabel("解除屏蔽 \(name ?? "该 UP 主")")
                         }
                     }.onDelete { offsets in
                         for index in offsets { libraryStore.unblockHomeRecommendationUP(mid: sortedMIDs[index]) }
@@ -297,7 +316,10 @@ private struct AccountBlacklistSettingsView: View {
                         HStack {
                             Text(user.uname)
                             Spacer()
-                            Button("解除拉黑") { pendingRemoval = user }.buttonStyle(.borderless).disabled(removing)
+                            Button("解除拉黑") {
+                                Haptics.light()
+                                pendingRemoval = user
+                            }.buttonStyle(.borderless).frame(minHeight: 44).disabled(removing)
                         }
                     }
                     if loading { ProgressView() }

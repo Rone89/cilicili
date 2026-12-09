@@ -165,6 +165,37 @@ private struct MineRenderSnapshot: Equatable {
     }
 }
 
+nonisolated enum MinePresentationPolicy {
+    static let minimumInteractiveHitHeight: CGFloat = 44
+    static let loginCardCornerRadius: CGFloat = 14
+
+    enum LoginBadgeTone: Equatable, Sendable {
+        case prominent
+        case blue
+        case neutral
+    }
+
+    static func copyableUIDString(mid: Int?) -> String? {
+        guard let mid, mid > 0 else { return nil }
+        return String(mid)
+    }
+
+    static func accountActionChipTitle(accountCount: Int, copiedUID: String?) -> String {
+        if let copiedUID { return "已复制 \(copiedUID)" }
+        return accountCount > 1 ? "切换 (\(accountCount))" : "UID / 切换"
+    }
+}
+
+private struct MineLoginCardButtonStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(configuration.isPressed ? 0.92 : 1)
+            .scaleEffect((!reduceMotion && configuration.isPressed) ? 0.985 : 1)
+            .animation(reduceMotion ? nil : .smooth(duration: 0.14), value: configuration.isPressed)
+    }
+}
+
 struct MineContentView: View {
     @Environment(\.appThemeTintColor) private var appTintColor
     let viewModel: MineViewModel
@@ -208,22 +239,31 @@ struct MineContentView: View {
                     .accessibilityIdentifier("mine.search.field")
                 if !searchText.isEmpty {
                     Button {
+                        Haptics.light()
                         searchText = ""
                     } label: {
-                        Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary).frame(width: 36, height: 36)
-                            .contentShape(Rectangle())
+                        Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                            .frame(
+                                width: MinePresentationPolicy.minimumInteractiveHitHeight,
+                                height: MinePresentationPolicy.minimumInteractiveHitHeight
+                            ).contentShape(Rectangle())
                     }.buttonStyle(.plain).accessibilityLabel("清除搜索").accessibilityIdentifier("mine.search.clear")
                 }
                 if isSearchFocused.wrappedValue || !searchText.isEmpty {
                     Button {
+                        Haptics.light()
                         searchText = ""
                         isSearchFocused.wrappedValue = false
                     } label: {
-                        Text("取消").font(.subheadline).foregroundStyle(.secondary).padding(.horizontal, 6)
-                            .frame(minHeight: 36).contentShape(Rectangle())
+                        Text("取消").font(.subheadline.weight(.medium)).foregroundStyle(appTintColor)
+                            .padding(.horizontal, 8)
+                            .frame(
+                                minWidth: MinePresentationPolicy.minimumInteractiveHitHeight,
+                                minHeight: MinePresentationPolicy.minimumInteractiveHitHeight
+                            ).contentShape(Rectangle())
                     }.buttonStyle(.plain).accessibilityIdentifier("mine.search.cancel")
                 }
-            }.listRowInsets(EdgeInsets(top: 10, leading: 14, bottom: 10, trailing: 14)).listRowBackground(
+            }.listRowInsets(EdgeInsets(top: 6, leading: 14, bottom: 6, trailing: 6)).listRowBackground(
                 Color(.tertiarySystemFill)
             ).listRowSeparator(.hidden)
         }
@@ -283,10 +323,13 @@ struct MineTabBottomSearchAccessory: View {
                     text.isEmpty ? .secondary : .primary
                 ).lineLimit(1)
                 Spacer(minLength: 0)
-            }.frame(maxWidth: .infinity, minHeight: placement == .inline ? 40 : 44).padding(
+            }.frame(
+                maxWidth: .infinity, minHeight: MinePresentationPolicy.minimumInteractiveHitHeight
+            ).padding(
                 .horizontal, placement == .inline ? 12 : 16
             ).contentShape(Capsule())
-        }.buttonStyle(.plain).accessibilityIdentifier("mine.search.field")
+        }.buttonStyle(.plain).accessibilityLabel(trimmedEmpty ? "搜索我的页功能" : "搜索：\(text)")
+            .accessibilityIdentifier("mine.search.field")
     }
 }
 
@@ -372,53 +415,153 @@ struct MineAccountSection: View {
 }
 
 private struct MineAccountSwitcherMenu: View {
+    @Environment(\.openVideoOwnerRouteAction) private var openVideoOwnerRoute
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var sessionStore: SessionStore
     let onOpenRoute: (MineOverlayRoute) -> Void
     let onLogoutAll: () -> Void
-    @State private var errorMessage: String?
+    @State private var inlineErrorMessage: String?
+    @State private var copiedUID: String?
+    @State private var resetTask: Task<Void, Never>?
+    private var currentOwner: VideoOwner? {
+        guard let user = sessionStore.user, let mid = user.mid, mid > 0 else { return nil }
+        return VideoOwner(mid: mid, name: user.uname ?? "已登录", face: user.face)
+    }
     var body: some View {
-        Menu {
-            Section("切换主账号") {
-                ForEach(sessionStore.accounts) { account in
+        let uidValue = sessionStore.user?.mid ?? 0
+        let copyableUID = MinePresentationPolicy.copyableUIDString(mid: uidValue)
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 10) {
+                if let currentOwner, let openVideoOwnerRoute {
                     Button {
-                        do { try sessionStore.selectMainAccount(mid: account.mid) } catch {
-                            errorMessage = error.localizedDescription
-                        }
+                        Haptics.light()
+                        openVideoOwnerRoute(currentOwner)
                     } label: {
-                        Label(
-                            account.displayName,
-                            systemImage: account.mid == sessionStore.mainAccountMID
-                                ? "checkmark.circle.fill" : "person.circle")
-                    }
+                        MineLoggedInHeaderView(
+                            avatarURLString: sessionStore.user?.face,
+                            username: sessionStore.user?.uname ?? "已登录",
+                            uidText: "UID \(uidValue)",
+                            showsSpaceChevron: true
+                        ).frame(maxWidth: .infinity, minHeight: MinePresentationPolicy.minimumInteractiveHitHeight, alignment: .leading)
+                            .contentShape(Rectangle())
+                    }.buttonStyle(.plain).accessibilityLabel("\(currentOwner.name)，UID \(uidValue)")
+                        .accessibilityHint("轻点查看个人空间")
+                        .accessibilityIdentifier("mine.account.profileSpace")
+                } else {
+                    MineLoggedInHeaderView(
+                        avatarURLString: sessionStore.user?.face,
+                        username: sessionStore.user?.uname ?? "已登录",
+                        uidText: "UID \(uidValue)",
+                        showsSpaceChevron: false
+                    ).frame(maxWidth: .infinity, alignment: .leading)
                 }
+
+                Menu {
+                    Section("当前账号") {
+                        if let currentOwner, let openVideoOwnerRoute {
+                            Button {
+                                openVideoOwnerRoute(currentOwner)
+                            } label: {
+                                Label("查看个人空间", systemImage: "person.crop.rectangle")
+                            }
+                        }
+                        if let copyableUID {
+                            Button {
+                                copyUID(copyableUID)
+                            } label: {
+                                Label("复制 UID（\(copyableUID)）", systemImage: "doc.on.doc")
+                            }
+                        }
+                    }
+                    Section("切换主账号") {
+                        ForEach(sessionStore.accounts) { account in
+                            Button {
+                                do {
+                                    try sessionStore.selectMainAccount(mid: account.mid)
+                                    inlineErrorMessage = nil
+                                    Haptics.success()
+                                } catch {
+                                    UINotificationFeedbackGenerator().notificationOccurred(.warning)
+                                    inlineErrorMessage = error.localizedDescription
+                                    AccessibilityNotification.Announcement("切换账号失败：\(error.localizedDescription)").post()
+                                }
+                            } label: {
+                                Label(
+                                    account.displayName,
+                                    systemImage: account.mid == sessionStore.mainAccountMID
+                                        ? "checkmark.circle.fill" : "person.circle")
+                            }
+                        }
+                    }
+                    Section {
+                        Button {
+                            onOpenRoute(.accountManagement)
+                        } label: {
+                            Label("账号管理", systemImage: "person.2")
+                        }
+                        Button(role: .destructive, action: onLogoutAll) {
+                            Label(
+                                sessionStore.accounts.count > 1 ? "退出所有账号" : "退出登录",
+                                systemImage: "rectangle.portrait.and.arrow.right")
+                        }
+                    }
+                } label: {
+                    let chipTitle = MinePresentationPolicy.accountActionChipTitle(
+                        accountCount: sessionStore.accounts.count, copiedUID: copiedUID)
+                    HStack(spacing: 4) {
+                        if copiedUID != nil {
+                            Image(systemName: "checkmark").font(.caption2.weight(.bold))
+                        }
+                        Text(chipTitle).font(.caption.weight(.semibold)).monospacedDigit().lineLimit(1)
+                        if copiedUID == nil {
+                            Image(systemName: "chevron.up.chevron.down").font(.caption2.weight(.semibold))
+                                .foregroundStyle(.tertiary)
+                        }
+                    }
+                    .foregroundStyle(copiedUID != nil ? Color.green : Color.primary)
+                    .padding(.horizontal, 11)
+                    .frame(minHeight: 34)
+                    .background(
+                        (copiedUID != nil ? Color.green.opacity(0.12) : Color(.secondarySystemFill)),
+                        in: Capsule()
+                    )
+                    .padding(.vertical, 5)
+                    .contentShape(Rectangle())
+                }.buttonStyle(.plain).frame(minHeight: MinePresentationPolicy.minimumInteractiveHitHeight)
+                    .accessibilityLabel("切换账号或复制 UID")
+                    .accessibilityIdentifier("mine.account.switcherMenu")
             }
-            Divider()
-            Button {
-                onOpenRoute(.accountManagement)
-            } label: {
-                Label("账号管理", systemImage: "person.2")
+
+            if let inlineErrorMessage {
+                HStack(spacing: 6) {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                        .accessibilityHidden(true)
+                    Text(inlineErrorMessage).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                }.padding(.top, 2)
             }
-            Button(role: .destructive, action: onLogoutAll) {
-                Label(
-                    sessionStore.accounts.count > 1 ? "退出所有账号" : "退出登录",
-                    systemImage: "rectangle.portrait.and.arrow.right")
+        }.onDisappear {
+            resetTask?.cancel()
+            resetTask = nil
+        }
+    }
+    private func copyUID(_ uid: String) {
+        UIPasteboard.general.string = uid
+        Haptics.success()
+        AccessibilityNotification.Announcement("已复制 UID \(uid)").post()
+        resetTask?.cancel()
+        if reduceMotion {
+            copiedUID = uid
+        } else {
+            withAnimation(.easeInOut(duration: 0.18)) { copiedUID = uid }
+        }
+        resetTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled else { return }
+            if reduceMotion {
+                copiedUID = nil
+            } else {
+                withAnimation(.easeInOut(duration: 0.18)) { copiedUID = nil }
             }
-        } label: {
-            HStack(spacing: 8) {
-                MineLoggedInHeaderView(
-                    avatarURLString: sessionStore.user?.face, username: sessionStore.user?.uname ?? "已登录",
-                    uidText: "UID \(sessionStore.user?.mid ?? 0)")
-                Spacer(minLength: 8)
-                Image(systemName: "chevron.up.chevron.down").font(.footnote.weight(.semibold)).foregroundStyle(
-                    .tertiary
-                ).accessibilityHidden(true)
-            }.contentShape(Rectangle())
-        }.buttonStyle(.plain).alert(
-            "账号操作失败", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })
-        ) {
-            Button("好", role: .cancel) {}
-        } message: {
-            Text(errorMessage ?? "请稍后重试")
         }
     }
 }
@@ -426,14 +569,22 @@ private struct MineAccountSwitcherMenu: View {
 struct MineLoggedInHeaderView: View {
     let avatarURLString: String?
     let username, uidText: String
+    var showsSpaceChevron = false
     var body: some View {
         HStack(spacing: 12) {
             AvatarRemoteImage(urlString: avatarURLString, pixelSize: 128) {
                 Image(systemName: "person.crop.circle.fill").resizable().foregroundStyle(.secondary)
-            }.frame(width: 56, height: 56).clipShape(Circle())
+            }.frame(width: 56, height: 56).clipShape(Circle()).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
-                Text(username).font(.headline)
-                Text(uidText).font(.caption).foregroundStyle(.secondary)
+                HStack(spacing: 4) {
+                    Text(username).font(.headline).foregroundStyle(.primary).lineLimit(1)
+                    if showsSpaceChevron {
+                        Image(systemName: "chevron.right").font(.caption.weight(.semibold))
+                            .foregroundStyle(.tertiary).accessibilityHidden(true)
+                    }
+                }
+                Text(showsSpaceChevron ? "\(uidText) · 个人空间" : uidText)
+                    .font(.caption).monospacedDigit().foregroundStyle(.secondary).lineLimit(1)
             }
         }.padding(.vertical, 4)
     }
@@ -442,7 +593,6 @@ struct MineLoggedInHeaderView: View {
 struct MineLoginPanelView: View {
     @Environment(\.appThemeTintColor) private var appTintColor
     @Environment(\.appThemeTintFillColor) private var appTintFillColor
-    @Environment(\.appThemeSoftBadgeTextColor) private var softBadgeTextColor
     let message: String
     let onQRCodeLogin: () -> Void
     let onSMSLogin: () -> Void
@@ -450,49 +600,70 @@ struct MineLoginPanelView: View {
     var body: some View {
         VStack(spacing: 16) {
             Image(systemName: "person.crop.circle.badge.checkmark").font(.system(size: 42, weight: .semibold))
-                .foregroundStyle(appTintColor)
+                .foregroundStyle(appTintColor).accessibilityHidden(true)
             Text(message.isEmpty ? "想让 App 端首页推荐更接近官方，优先用短信验证码；想稳定登录可用扫码。" : message).font(.subheadline)
                 .foregroundStyle(.secondary).multilineTextAlignment(.center)
-            VStack(spacing: 8) {
+            VStack(spacing: 9) {
                 loginButton(
                     "App 短信验证码登录", subtitle: "更适合 App 端推荐，可能需要安全验证", badge: "推荐", systemImage: "message.badge",
-                    tint: appTintColor, isProminent: true, action: onSMSLogin)
+                    tint: appTintColor, badgeTone: .prominent, action: onSMSLogin)
                 loginButton(
                     "App 扫码登录", subtitle: "更稳定；当前更适合配合网页端推荐", badge: "稳定", systemImage: "qrcode", tint: .blue,
-                    isProminent: false, action: onQRCodeLogin)
+                    badgeTone: .blue, action: onQRCodeLogin)
                 loginButton(
                     "网页登录", subtitle: "备用登录方式，首页推荐个性化较弱", badge: "备用", systemImage: "globe", tint: .secondary,
-                    isProminent: false, action: onWebLogin)
+                    badgeTone: .neutral, action: onWebLogin)
             }
         }.frame(maxWidth: .infinity).padding(.vertical)
     }
+    private func badgeForeground(for tone: MinePresentationPolicy.LoginBadgeTone) -> Color {
+        switch tone {
+        case .prominent: .white
+        case .blue: .blue
+        case .neutral: .secondary
+        }
+    }
+    private func badgeBackground(for tone: MinePresentationPolicy.LoginBadgeTone) -> Color {
+        switch tone {
+        case .prominent: appTintFillColor
+        case .blue: Color.blue.opacity(0.14)
+        case .neutral: Color(.tertiarySystemFill)
+        }
+    }
     private func loginButton(
-        _ title: String, subtitle: String, badge: String, systemImage: String, tint: Color, isProminent: Bool,
-        action: @escaping () -> Void
+        _ title: String, subtitle: String, badge: String, systemImage: String, tint: Color,
+        badgeTone: MinePresentationPolicy.LoginBadgeTone, action: @escaping () -> Void
     ) -> some View {
-        Button(action: action) {
+        let isProminent = badgeTone == .prominent
+        let radius = MinePresentationPolicy.loginCardCornerRadius
+        return Button {
+            Haptics.light()
+            action()
+        } label: {
             HStack(spacing: 12) {
                 Image(systemName: systemImage).font(.title3.weight(.semibold)).foregroundStyle(tint).frame(width: 26)
+                    .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
                         Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
-                        Text(badge).font(.caption2.weight(.semibold)).foregroundStyle(
-                            isProminent ? .white : softBadgeTextColor
-                        ).padding(.horizontal, 6).padding(.vertical, 2).background(
-                            Capsule().fill(isProminent ? appTintFillColor : tint.opacity(0.12)))
+                        Text(badge).font(.caption2.weight(.semibold)).foregroundStyle(badgeForeground(for: badgeTone))
+                            .padding(.horizontal, 7).padding(.vertical, 2)
+                            .background(Capsule().fill(badgeBackground(for: badgeTone)))
                     }
                     Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                 }
                 Spacer(minLength: 8)
                 Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
                     .accessibilityHidden(true)
-            }.padding(12).frame(maxWidth: .infinity, alignment: .leading).background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous).fill(
-                    isProminent ? tint.opacity(0.10) : Color(uiColor: .secondarySystemGroupedBackground))
-            ).overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(
-                    isProminent ? tint.opacity(0.45) : Color(uiColor: .separator).opacity(0.35), lineWidth: 1))
-        }.buttonStyle(.plain)
+            }.padding(12).frame(maxWidth: .infinity, minHeight: MinePresentationPolicy.minimumInteractiveHitHeight, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: radius, style: .continuous).fill(
+                        isProminent ? tint.opacity(0.10) : Color(uiColor: .secondarySystemGroupedBackground))
+                ).overlay(
+                    RoundedRectangle(cornerRadius: radius, style: .continuous).stroke(
+                        isProminent ? tint.opacity(0.42) : Color(uiColor: .separator).opacity(0.30), lineWidth: 1))
+                .contentShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+        }.buttonStyle(MineLoginCardButtonStyle())
     }
 }
 
@@ -542,13 +713,13 @@ private struct MineSettingsSection: View {
         Section("内容与隐私") {
             settingsLink(
                 .contentFilterSettings, "内容过滤", contentFilterSummary, "line.3.horizontal.decrease.circle.fill", .orange)
-            settingsLink(.privacySettings, "隐私", privacySummary, "hand.raised.fill", .blue)
+            settingsLink(.privacySettings, "隐私设置", privacySummary, "hand.raised.fill", .blue)
         }
         Section("存储与高级") {
-            settingsLink(.cacheSettings, "缓存空间与清理", "查看占用并清理可重新获取的内容", "internaldrive.fill", .secondary)
+            settingsLink(.cacheSettings, "缓存管理", "查看占用并清理可重新获取的内容", "internaldrive.fill", .secondary)
             settingsLink(.settingsBackup, "设置备份与恢复", "导出或导入不含登录凭证的本地偏好配置", "arrow.up.arrow.down.circle.fill", .teal)
                 .accessibilityIdentifier("mine.settings.backup")
-            settingsLink(.developerDiagnostics, "开发者与诊断", "诊断、实验和高级播放工具", "wrench.and.screwdriver.fill", .secondary)
+            settingsLink(.developerDiagnostics, "开发者诊断", "诊断、实验和高级播放工具", "wrench.and.screwdriver.fill", .secondary)
         }
     }
     private func settingsLink(
@@ -682,6 +853,7 @@ private struct MineAboutSectionContent: View {
     }
     private var checkUpdateRow: some View {
         Button {
+            Haptics.light()
             Task { await updateStore.checkForUpdatesManually() }
         } label: {
             HStack(spacing: 10) {
@@ -691,16 +863,35 @@ private struct MineAboutSectionContent: View {
                     ProgressView().controlSize(.small)
                     Text("正在检查…").font(.subheadline).foregroundStyle(.secondary)
                 } else {
-                    Text(checkStatusText)
-                        .font(.subheadline)
-                        .foregroundStyle(checkStatusColor)
-                        .lineLimit(1)
+                    HStack(spacing: 4) {
+                        if case .failed = updateStore.state {
+                            Image(systemName: "exclamationmark.triangle.fill").font(.caption.weight(.semibold))
+                                .foregroundStyle(.orange).accessibilityHidden(true)
+                        }
+                        Text(checkStatusText)
+                            .font(.subheadline)
+                            .foregroundStyle(checkStatusColor)
+                            .lineLimit(1)
+                    }
                 }
             }
         }
         .buttonStyle(.plain)
         .disabled(updateStore.isChecking)
         .accessibilityIdentifier("mine.about.checkUpdate")
+        .onChange(of: updateStore.state) { _, state in
+            switch state {
+            case .upToDate:
+                AccessibilityNotification.Announcement("当前已是最新版本").post()
+            case .updateAvailable(let release):
+                AccessibilityNotification.Announcement("发现新版本 v\(release.version)").post()
+            case .failed:
+                UINotificationFeedbackGenerator().notificationOccurred(.warning)
+                AccessibilityNotification.Announcement("检查更新失败").post()
+            case .idle, .checking:
+                break
+            }
+        }
     }
     private var checkStatusText: String {
         switch updateStore.state {
@@ -840,16 +1031,16 @@ enum MineSearchCatalog {
                 "评论回复直接展示", "回复直接展开", "评论弹窗默认查看方式", "评论默认查看方式", "树状视图", "线性视图", "树状评论",
             ]),
         MineSearchItem(
-            id: "playback-settings", title: "播放偏好", subtitle: "视频画质、解码、自动播放和播放工具", systemImage: "play.rectangle",
+            id: "playback-settings", title: "播放设置", subtitle: "视频画质、解码、自动播放和播放工具", systemImage: "play.rectangle",
             section: .settings, route: .playbackSettings,
             keywords: [
-                "进入详情自动播放", "播放顺序", "播完暂停", "顺序播放", "单个循环", "列表循环", "自动连播", "竖屏转横屏自动全屏", "横屏自动全屏", "自动全屏", "画中画播放",
+                "播放偏好", "进入详情自动播放", "播放顺序", "播完暂停", "顺序播放", "单个循环", "列表循环", "自动连播", "竖屏转横屏自动全屏", "横屏自动全屏", "自动全屏", "画中画播放",
                 "观看记录同步门槛", "默认画质", "蜂窝网络画质", "视频编码", "硬解优先", "视频三分手势", "双指缩放全屏", "双指放大", "双指缩小", "缩放全屏", "默认倍速",
                 "空降助手", "视频窗口底部进度条", "听视频列表排序", "播放", "画质", "解码", "自动播放", "画中画", "弹幕",
             ]),
         MineSearchItem(
-            id: "cache-settings", title: "缓存空间与清理", subtitle: "查看缓存占用并清理可重新获取的内容", systemImage: "internaldrive",
-            section: .settings, route: .cacheSettings, keywords: ["缓存", "清理", "磁盘", "空间"]),
+            id: "cache-settings", title: "缓存管理", subtitle: "查看缓存占用并清理可重新获取的内容", systemImage: "internaldrive",
+            section: .settings, route: .cacheSettings, keywords: ["缓存空间与清理", "缓存", "清理", "磁盘", "空间"]),
         MineSearchItem(
             id: "settings-backup", title: "设置备份与恢复", subtitle: "导出或导入不含登录凭证的本地偏好配置",
             systemImage: "arrow.up.arrow.down.circle", section: .settings, route: .settingsBackup,
@@ -858,17 +1049,17 @@ enum MineSearchCatalog {
             id: "content-filter-settings", title: "内容过滤", subtitle: "过滤动态、推荐视频和评论内容",
             systemImage: "line.3.horizontal.decrease.circle", section: .settings, route: .contentFilterSettings,
             keywords: [
-                "屏蔽广告动态", "屏蔽带货动态", "屏蔽带货评论", "屏蔽纯@评论", "屏蔽过多@评论", "自定义评论关键词", "评论正则", "评论过滤", "屏蔽充电视频", "充电视频",
+                "内容屏蔽", "屏蔽广告动态", "屏蔽带货动态", "屏蔽带货评论", "屏蔽纯@评论", "屏蔽过多@评论", "自定义评论关键词", "评论正则", "评论过滤", "屏蔽充电视频", "充电视频",
                 "自定义动态关键词", "推荐过滤", "最短时长", "最低播放量", "最低点赞率", "标题关键词", "应用到相关推荐", "过滤", "屏蔽", "关键词", "广告",
             ]),
         MineSearchItem(
-            id: "privacy-settings", title: "隐私", subtitle: "无痕模式和游客推荐模式", systemImage: "hand.raised",
+            id: "privacy-settings", title: "隐私设置", subtitle: "无痕模式和游客推荐模式", systemImage: "hand.raised",
             section: .settings, route: .privacySettings, keywords: ["无痕模式", "游客推荐模式", "隐私", "无痕", "游客"]),
         MineSearchItem(
-            id: "developer-diagnostics", title: "开发者与诊断", subtitle: "诊断、实验和高级播放工具",
+            id: "developer-diagnostics", title: "开发者诊断", subtitle: "诊断、实验和高级播放工具",
             systemImage: "wrench.and.screwdriver", section: .diagnostics, route: .developerDiagnostics,
             keywords: [
-                "图片加载诊断", "播放性能诊断", "网络诊断", "页面导航耗时", "资源加载诊断", "首页推荐诊断", "点击区域", "性能日志", "资源命中统计", "缓存上限", "实验开关",
+                "开发者与诊断", "图片加载诊断", "播放性能诊断", "网络诊断", "页面导航耗时", "资源加载诊断", "首页推荐诊断", "点击区域", "性能日志", "资源命中统计", "缓存上限", "实验开关",
                 "原生播放器控件", "speeds", "showsPlaybackControls", "allowsPictureInPicturePlayback",
             ]),
     ]

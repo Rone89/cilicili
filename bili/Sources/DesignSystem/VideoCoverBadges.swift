@@ -141,8 +141,33 @@ enum VideoCoverBadgeContrastBacking {
     }
 }
 
+nonisolated enum VideoCoverLegibilityPolicy {
+    static let usesMicroCapsuleInStandardMode = true
+    static let standardMicroCapsuleOpacity: Double = 0.62
+    static let highContrastCapsuleOpacity: Double = 0.88
+
+    static func resolvedCapsuleBackingOpacity(forcesHighContrast: Bool) -> Double {
+        forcesHighContrast ? highContrastCapsuleOpacity : standardMicroCapsuleOpacity
+    }
+
+    static func resolvedCapsuleStrokeOpacity(forcesHighContrast: Bool) -> Double {
+        forcesHighContrast ? 0.36 : 0.22
+    }
+
+    static func resolvedBottomScrimOpacity(baseOpacity: Double, forcesHighContrast: Bool) -> Double {
+        forcesHighContrast ? max(baseOpacity, 0.78) : baseOpacity
+    }
+
+    static func resolvedDurationMaxWidth(baseMaxWidth: CGFloat, isAccessibilitySize: Bool) -> CGFloat? {
+        isAccessibilitySize ? nil : baseMaxWidth
+    }
+}
+
 struct VideoCoverDurationBadge: View {
     enum Style { case capsule, lightweight }
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.showsVideoCoverDurationBadges) private var showsVideoCoverDurationBadges
     let duration: String
     private let maxWidth: CGFloat
@@ -154,20 +179,42 @@ struct VideoCoverDurationBadge: View {
     }
     var body: some View {
         if showsVideoCoverDurationBadges {
+            let forcesHighContrast = reduceTransparency || colorSchemeContrast == .increased
+            let effectiveMaxWidth = VideoCoverLegibilityPolicy.resolvedDurationMaxWidth(
+                baseMaxWidth: maxWidth, isAccessibilitySize: dynamicTypeSize.isAccessibilitySize)
             let base = Text(duration).monospacedDigit().lineLimit(1).truncationMode(.tail)
                 .allowsTightening(true)
             switch style {
             case .capsule:
-                base.font(.caption2.weight(.semibold)).videoCoverBadgeForeground(opacity: 0).padding(
-                    .horizontal, 6
-                ).padding(.vertical, 4).videoCoverBadgeBackground(style: .clear, in: Capsule()).fixedSize(
+                base.font(.caption2.weight(.semibold)).foregroundStyle(Color.white).padding(
+                    .horizontal, 6.5
+                ).padding(.vertical, 3.5).videoCoverBadgeBackground(style: .clear, in: Capsule()).fixedSize(
                     horizontal: true, vertical: false
-                ).frame(maxWidth: maxWidth, alignment: .trailing).clipped().accessibilityLabel("视频时长 \(duration)")
-            case .lightweight:
-                base.font(.caption2.weight(.semibold)).foregroundStyle(Color.white).shadow(
-                    color: .black.opacity(0.50), radius: 2, x: 0, y: 1
-                ).fixedSize(horizontal: true, vertical: false).frame(maxWidth: maxWidth, alignment: .trailing).clipped()
+                ).frame(maxWidth: effectiveMaxWidth, alignment: .trailing).clipped()
                     .accessibilityLabel("视频时长 \(duration)")
+            case .lightweight:
+                if VideoCoverLegibilityPolicy.usesMicroCapsuleInStandardMode || forcesHighContrast {
+                    let backing = VideoCoverLegibilityPolicy.resolvedCapsuleBackingOpacity(
+                        forcesHighContrast: forcesHighContrast)
+                    let stroke = VideoCoverLegibilityPolicy.resolvedCapsuleStrokeOpacity(
+                        forcesHighContrast: forcesHighContrast)
+                    base.font(.caption2.weight(.semibold)).foregroundStyle(Color.white)
+                        .padding(.horizontal, 6).padding(.vertical, 2.5)
+                        .background(Color.black.opacity(backing), in: Capsule())
+                        .overlay {
+                            Capsule().strokeBorder(
+                                Color.white.opacity(stroke), lineWidth: forcesHighContrast ? 0.75 : 0.5)
+                        }
+                        .fixedSize(horizontal: true, vertical: false)
+                        .frame(maxWidth: effectiveMaxWidth, alignment: .trailing).clipped()
+                        .accessibilityLabel("视频时长 \(duration)")
+                } else {
+                    base.font(.caption2.weight(.semibold)).foregroundStyle(Color.white).shadow(
+                        color: .black.opacity(0.50), radius: 2, x: 0, y: 1
+                    ).fixedSize(horizontal: true, vertical: false)
+                        .frame(maxWidth: effectiveMaxWidth, alignment: .trailing).clipped()
+                        .accessibilityLabel("视频时长 \(duration)")
+                }
             }
         }
     }
@@ -185,16 +232,21 @@ struct VideoCoverPlayBadge: View {
 }
 
 struct VideoCoverBottomScrim: View {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     var opacity: Double = 0.58
     var heightFraction: CGFloat = 0.40
     var body: some View {
+        let forcesHighContrast = reduceTransparency || colorSchemeContrast == .increased
+        let effectiveOpacity = VideoCoverLegibilityPolicy.resolvedBottomScrimOpacity(
+            baseOpacity: opacity, forcesHighContrast: forcesHighContrast)
         let fadeStart = max(0, 1.0 - min(max(Double(heightFraction), 0.12), 0.9))
         let midLocation = fadeStart + (1.0 - fadeStart) * 0.55
         LinearGradient(
             stops: [
                 .init(color: .clear, location: fadeStart),
-                .init(color: Color.black.opacity(opacity * 0.40), location: midLocation),
-                .init(color: Color.black.opacity(opacity), location: 1.0),
+                .init(color: Color.black.opacity(effectiveOpacity * 0.45), location: midLocation),
+                .init(color: Color.black.opacity(effectiveOpacity), location: 1.0),
             ], startPoint: .top, endPoint: .bottom
         ).allowsHitTesting(false).accessibilityHidden(true)
     }
@@ -242,6 +294,8 @@ extension View {
 enum VideoCoverStatsSettings { static let storageKey = "cc.bili.display.videoCoverStatsEnabled.v1" }
 
 struct VideoCoverMetaOverlay: View {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @Environment(\.showsVideoCoverStats) private var showsVideoCoverStats
     @Environment(\.showsVideoCoverDurationBadges) private var showsVideoCoverDurationBadges
     let viewText: String
@@ -253,6 +307,9 @@ struct VideoCoverMetaOverlay: View {
     private var showsViewCount: Bool { showsVideoCoverStats && !viewText.isEmpty && !viewText.hasPrefix("-") }
     private var showsDuration: Bool { showsVideoCoverDurationBadges && !durationText.isEmpty }
     var body: some View {
+        let forcesHighContrast = reduceTransparency || colorSchemeContrast == .increased
+        let backing = VideoCoverLegibilityPolicy.resolvedCapsuleBackingOpacity(forcesHighContrast: forcesHighContrast)
+        let stroke = VideoCoverLegibilityPolicy.resolvedCapsuleStrokeOpacity(forcesHighContrast: forcesHighContrast)
         if showsViewCount || showsDuration || playBadge != nil {
             ZStack(alignment: .bottom) {
                 VideoCoverBottomScrim(opacity: showsViewCount ? 0.64 : 0.58)
@@ -266,9 +323,14 @@ struct VideoCoverMetaOverlay: View {
                             HStack(spacing: 3) {
                                 Image(systemName: "play.rectangle")
                                 Text(viewText)
-                            }.font(.caption2.monospacedDigit().weight(.medium)).foregroundStyle(.white).shadow(
-                                color: .black.opacity(0.50), radius: 2, y: 1
-                            ).lineLimit(1).accessibilityElement(children: .ignore).accessibilityLabel("播放量 \(viewText)")
+                            }.font(.caption2.monospacedDigit().weight(.medium)).foregroundStyle(.white)
+                                .padding(.horizontal, 6).padding(.vertical, 2.5)
+                                .background(Color.black.opacity(backing), in: Capsule())
+                                .overlay {
+                                    Capsule().strokeBorder(
+                                        Color.white.opacity(stroke), lineWidth: forcesHighContrast ? 0.75 : 0.5)
+                                }
+                                .lineLimit(1).accessibilityElement(children: .ignore).accessibilityLabel("播放量 \(viewText)")
                         }
                         if showsDuration {
                             Spacer(minLength: 0)

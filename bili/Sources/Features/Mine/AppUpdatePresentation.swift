@@ -1,15 +1,24 @@
 import SwiftUI
 import UIKit
 
+nonisolated enum AppUpdateSheetLayoutPolicy {
+    static func stacksFooterActionsVertically(isAccessibilitySize: Bool) -> Bool {
+        isAccessibilitySize
+    }
+}
+
 struct AppUpdateReleaseSheet: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.appThemeTintColor) private var appTintColor
     @Environment(\.appThemeTintFillColor) private var appTintFillColor
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let release: AppUpdateRelease
     let currentVersion: String
     let isIgnored: Bool
     let onIgnore: () -> Void
     let onDismiss: () -> Void
     @State private var didCopyLink = false
+    @State private var copyResetTask: Task<Void, Never>?
 
     var body: some View {
         NavigationStack {
@@ -30,6 +39,10 @@ struct AppUpdateReleaseSheet: View {
             )
         }
         .appNativeNonVideoSheetSizing(kind: .mediumOrLarge, wideSizing: .form)
+        .onDisappear {
+            copyResetTask?.cancel()
+            copyResetTask = nil
+        }
     }
 
     private var headerCard: some View {
@@ -83,6 +96,7 @@ struct AppUpdateReleaseSheet: View {
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent)
+            .buttonBorderShape(.capsule)
             .controlSize(.large)
             .tint(appTintFillColor)
             .accessibilityIdentifier("app.update.openRelease")
@@ -97,49 +111,79 @@ struct AppUpdateReleaseSheet: View {
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.bordered)
+                .buttonBorderShape(.capsule)
                 .controlSize(.large)
                 .tint(.primary)
                 .accessibilityIdentifier("app.update.downloadIPA")
             }
 
-            HStack(spacing: 12) {
-                Button {
-                    UIPasteboard.general.string = release.releasePageURL.absoluteString
-                    UINotificationFeedbackGenerator().notificationOccurred(.success)
-                    didCopyLink = true
-                    Task { @MainActor in
-                        try? await Task.sleep(nanoseconds: 1_500_000_000)
-                        didCopyLink = false
+            let stacksFooter = AppUpdateSheetLayoutPolicy.stacksFooterActionsVertically(
+                isAccessibilitySize: dynamicTypeSize.isAccessibilitySize)
+            Group {
+                if stacksFooter {
+                    VStack(spacing: 4) {
+                        copyLinkButton
+                        Divider()
+                        ignoreVersionButton
                     }
-                } label: {
-                    Label(didCopyLink ? "已复制链接" : "复制链接", systemImage: didCopyLink ? "checkmark" : "doc.on.doc")
-                        .font(.subheadline)
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                        .contentShape(Rectangle())
+                } else {
+                    HStack(spacing: 12) {
+                        copyLinkButton
+                        Divider().frame(height: 16)
+                        ignoreVersionButton
+                    }
                 }
-                .buttonStyle(.borderless)
-                .tint(.secondary)
-
-                Divider()
-                    .frame(height: 16)
-
-                Button {
-                    onIgnore()
-                } label: {
-                    Label(isIgnored ? "已忽略此版本" : "忽略此版本", systemImage: "eye.slash")
-                        .font(.subheadline)
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.borderless)
-                .tint(.secondary)
-                .disabled(isIgnored)
-                .accessibilityIdentifier("app.update.ignore")
             }
             .padding(.top, 2)
         }
         .padding(14)
         .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+
+    private var copyLinkButton: some View {
+        Button {
+            UIPasteboard.general.string = release.releasePageURL.absoluteString
+            Haptics.success()
+            AccessibilityNotification.Announcement("已复制更新链接").post()
+            copyResetTask?.cancel()
+            if reduceMotion {
+                didCopyLink = true
+            } else {
+                withAnimation(.easeInOut(duration: 0.18)) { didCopyLink = true }
+            }
+            copyResetTask = Task { @MainActor in
+                try? await Task.sleep(for: .seconds(2))
+                guard !Task.isCancelled else { return }
+                if reduceMotion {
+                    didCopyLink = false
+                } else {
+                    withAnimation(.easeInOut(duration: 0.18)) { didCopyLink = false }
+                }
+            }
+        } label: {
+            Label(didCopyLink ? "已复制链接" : "复制链接", systemImage: didCopyLink ? "checkmark" : "doc.on.doc")
+                .font(.subheadline.weight(didCopyLink ? .semibold : .regular))
+                .foregroundStyle(didCopyLink ? Color.green : Color.secondary)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+    }
+
+    private var ignoreVersionButton: some View {
+        Button {
+            Haptics.light()
+            onIgnore()
+        } label: {
+            Label(isIgnored ? "已忽略此版本" : "忽略此版本", systemImage: "eye.slash")
+                .font(.subheadline)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .tint(.secondary)
+        .disabled(isIgnored)
+        .accessibilityIdentifier("app.update.ignore")
     }
 
     private var notesCard: some View {

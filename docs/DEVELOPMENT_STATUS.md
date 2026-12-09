@@ -8827,3 +8827,30 @@
   - 真机 `RCe2027`（`iPhone 18 Pro Max`，UDID `00008160-001C311028434036`）：编译 `Release` Build `2.0.3 (670)` 成功（`** BUILD SUCCEEDED **`），通过 `make device-install` 完成签名校验（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `86516f35faefc5309d3f19b73bddc924bf3a2a93f90191a5ff8f7bb6fd92295b`），已原位覆盖安装并成功自动拉起应用。
 - **待真机验收**：
   - 待用户在真机 `RCe2027`（Build `670`）复核：首页推荐与热门频道长按卡片的原生圆角图形化浮起预览与「添加到稍后再看 / 查看 UP 主空间 / 复制链接与 BV 号」菜单、顶部轻提示点击即收、单列大封面 2 行完整标题及顶栏频道联动图标；动态流视频卡 2 行标题与长按菜单、原位实心点赞动效、动态评论抽屉的「`xx条评论，加入评论大军……`」输入胶囊；以及直播卡片左上角「`● 直播中`」徽标与长按菜单、直播间关注内联加载、简介房间号一键复制和弹幕断线一键重连。
+
+
+
+### 本轮更新（2026-12-09：Apple HIG Part 16「我的」账户主页、消息中心、内容过滤、更新弹窗与全应用封面角标对比度专项优化，Build 671–674）
+- **分支与工作区**：独立 worktree `/Users/rayc/Desktop/ccswift/build/worktrees/ui-hig-polish`，分支 `feat/apple-hig-ui-polish`（基于 `af05e5df` / Build `670`，主仓 `/Users/rayc/Desktop/ccswift` 零改动）；模拟器验证阶段因首轮修正 `MineView.swift` 可选解包（`671`→`672`）及新增单测捕获深色未读红点 `#E03140` 对比度 `4.48:1` 略低于 `4.5:1` 后调深至 `#DC2B3B`（`672`→`673`）完成全绿回归，最后递增至 `674` 完成真机 Release 编译、签名校验、覆盖安装与自动拉起（6 处 `CURRENT_PROJECT_VERSION = 674`，`MARKETING_VERSION = 2.0.3`）。
+- **审批范围与设计取舍（按用户确认的预览与推荐方案落地）**：
+  - **取舍 #1（「我的」头部账号卡点击行为）**：采用方案 A — 双效合一卡片：轻点左侧头像/昵称直达个人空间（`mine.account.profileSpace`），右侧独立 `≥ 44pt`「`UID / 切换` / `切换 (N)`」胶囊菜单支持一键复制 UID（2 秒绿勾回显 + `Haptics.success()`）与多账号切换/管理。
+  - **取舍 #2（全应用视频封面角标 `VideoCoverDurationBadge` / 播放量在纯白封面上的可读性方案）**：采用方案 A — 半透明暗底微胶囊（`rgba(0,0,0,0.62)` + `0.5pt` 微白描边，纯白封面对比度 `6.24:1 ≥ 5.8:1`；开启增强对比度或降低透明度时自动升至 `0.88` 实底胶囊 `> 16:1`，且底部渐变遮罩按需升至 `0.78`）。
+- **已实现改动**：
+  1. **模块 A（「我的」个人主页、账号卡、登录面板与搜索目录统一）**（`MineView.swift`）：
+     - 新增 `MinePresentationPolicy`（`44pt` 最小热区、`14pt` 同心圆角、`LoginBadgeTone`、`copyableUIDString`、`accountActionChipTitle`）与遵循 `accessibilityReduceMotion` 的 `MineLoginCardButtonStyle`。
+     - 将顶部搜索清除/取消（补齐 `appTintColor` 与 `Haptics.light()`）及底部搜索入口按钮统一扩至 `≥ 44×44pt`；账号卡左侧直达个人空间、右侧胶囊菜单支持复制 UID（2 秒绿勾内联回显 + VoiceOver 播报）与非阻断行内切号警告条（移除阻断性 `.alert`），UID 启用 `.monospacedDigit()`。
+     - 修复 `MineLoginPanelView` 粉字叠蓝/灰胶囊的语义撞色（按 `.prominent` / `.blue` / `.neutral` 分级配色，同心 `14pt` 连续圆角）；统一路由/列表/搜索标题为 `播放设置`、`内容过滤`、`隐私设置`、`缓存管理`、`开发者诊断`（完整保留 `播放偏好`、`内容屏蔽`、`缓存空间与清理` 等旧搜索关键词）；检查更新行补齐 `Haptics.light()`、报错图标与 VoiceOver 播报。
+  2. **模块 B（账号消息中心分组、WCAG AA 红点对比度、主题色与评论串弹窗）**（`AccountMessageCenterView.swift`）：
+     - 扩展 `AccountMessagePresentationPolicy`（`avatarMinimumHitSide = 44`，未读红点浅色 `#D72638` / 深色 `#DC2B3B` 均达 WCAG AA `≥ 4.5:1`，强对比度切 `#B81D2B` / `#C91F2E`）。
+     - 将扁平 7 项消息中心拆分为「私信与总览」（私信、全部通知）与「互动分类」（回复我的 / @我的 / 收到的赞 / 系统通知 / 新增粉丝）双分组；顶栏刷新按钮补齐内联小号 `ProgressView`；新增非阻断顶部玻璃提示横幅（`AccountMessageFeedbackBannerModifier`，点击即收、遵守 `reduceMotion` 与 VoiceOver 播报）替代阻断性 `.alert("操作失败")`。
+     - 修复 `AccountMessageCommentThreadSheet` 硬编码 `Color.accentColor.opacity(0.10)` 为 `appTintColor.opacity(0.12)`，以 `CommentSheetSectionBand()` 替代裸 `Divider()`，补齐 `reduceMotion` 滚动判断、头像 `44×44pt` 热区及失败重试 `44pt` 胶囊按钮。
+  3. **模块 C（内容过滤四分组、`44pt` 删除热区与版本更新弹窗自适应）**（`MineContentFilterSettingsView.swift`、`AppUpdatePresentation.swift`）：
+     - 新增 `ContentFilterPresentationPolicy`：页面标题由「内容屏蔽」统一为「内容过滤」，将无标题 9 项扁平列表拆分为「动态与视频」「评论区」「推荐过滤」「黑名单」四组；屏蔽词删除图标由 `40×40pt` 扩至 `44×44pt`，「解除屏蔽 / 解除拉黑」补齐 `44pt` 高度与 `Haptics.light()`。
+     - 新增 `AppUpdateSheetLayoutPolicy`：更新弹窗底部「前往 GitHub Release / 下载 IPA」主按钮统一 `.buttonBorderShape(.capsule)` 并在 AX 大字号下自动切换垂直堆叠；「复制链接」升级为 2 秒绿勾内联回显（带可取消 `copyResetTask` + `Haptics.success()` + VoiceOver 播报）。
+  4. **模块 D（全应用视频封面角标高对比度微胶囊与 AX 放宽）**（`VideoCoverBadges.swift`）：
+     - 新增 `VideoCoverLegibilityPolicy`：`VideoCoverDurationBadge` 与 `VideoCoverMetaOverlay` `.lightweight` 模式升级为半透明暗底微胶囊（纯白底对比度 `6.24:1`；增强对比度 / 降低透明度自动升至 `0.88` 实底），`VideoCoverBottomScrim` 在保持默认 `0.58` 契约的前提下支持高对比度动态增强至 `0.78`，AX 大字号下解除 `96pt` 时长最大宽度裁切。
+- **已验证结果**（复用主仓共享 `Xcode-27` 缓存）：
+  - `iPhone 18 Pro Max (iOS 27.0)` 模拟器（UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，Build `2.0.3 (673)`，`-parallel-testing-enabled NO`）：23 组确定性套件共 **157/157 全部通过**（`** TEST SUCCEEDED **`，0 失败）——含新增 `AppleHIGPartSixteenCraftTests`（**4/4**）、Part 1–15 全部 HIG 套件（**68/68**，全 16 轮共 **72/72**）、`MineSearchCatalogTests`（4/4）、`AccountMessageModelsTests`（25/25）、`AppUpdateServiceTests`（6/6）、`MultiAccountSessionTests`（15/15）、`SettingsBackupTests`（5/5）、`VideoRecommendationFilterTests`（5/5）与 `RootTabBarVisibilityTests`（25/25）。根 TabBar 规则静态校验 0 违规。
+  - 真机 `RCe2027`（`iPhone 18 Pro Max`，UDID `00008160-001C311028434036`）：编译 `Release` Build `2.0.3 (674)` 成功（`** BUILD SUCCEEDED **`），通过 `make device-install` 完成签名校验（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `a2e2d730811b55b4ec4579903b05d955306470f0b9c02029a4a2fe97ba1c4d55`），已原位覆盖安装并成功自动拉起应用。
+- **待真机验收**：
+  - 待用户在真机 `RCe2027`（Build `674`）复核：「我的」头部账号卡轻点左侧直达个人空间、右侧胶囊一键复制 UID（2 秒绿勾）与切换账号、未登录登录面板各按钮配色层次、统一后的设置目录搜索与分组；消息中心「私信与总览 / 互动分类」双分组、WCAG 达标未读红点、非阻断顶部提示与评论详情弹窗主题色跟随；内容过滤四分组与 `44pt` 删除/解封热区；版本更新弹窗胶囊按钮与「复制链接」内联绿勾；以及全应用视频封面在浅白背景下的暗底微胶囊角标清晰度。
