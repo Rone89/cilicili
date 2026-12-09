@@ -91,21 +91,24 @@ struct CommentReplyDetailRow: View {
     @Environment(\.appThemeTintColor) private var appTintColor
     let item: VideoDetailCommentReplyDisplayItem
     let isHighlighted: Bool
+    var highlightTrigger: Int = 0
     var avatarSize: CGFloat = CommentRowMetrics.subReplyAvatarSize
     let showDialog: (() -> Void)?
     init(
-        item: VideoDetailCommentReplyDisplayItem, isHighlighted: Bool = false,
+        item: VideoDetailCommentReplyDisplayItem, isHighlighted: Bool = false, highlightTrigger: Int = 0,
         avatarSize: CGFloat = CommentRowMetrics.subReplyAvatarSize, showDialog: (() -> Void)?
     ) {
         self.item = item
         self.isHighlighted = isHighlighted
+        self.highlightTrigger = highlightTrigger
         self.avatarSize = avatarSize
         self.showDialog = showDialog
     }
     var body: some View {
         CommentReplyItemRowBody(
             comment: item.reply, display: item.display, avatarSize: avatarSize, showDialog: showDialog
-        ).commentHighlightFlash(isHighlighted: isHighlighted, tintColor: appTintColor, steadyOpacity: 0.0)
+        ).commentHighlightFlash(
+            isHighlighted: isHighlighted, tintColor: appTintColor, steadyOpacity: 0.0, trigger: highlightTrigger)
     }
 }
 
@@ -425,6 +428,7 @@ private struct CommentRepliesSheetContentHost: View {
     let loadReplies: (Comment) async -> Void
     @StateObject private var treeCoordinator: CommentReplyTreeCoordinator
     @State private var didCompleteLoadedAnchorScroll = false
+    @State private var anchorHighlightTrigger = 0
     init(
         rootComment: Comment, store: VideoDetailCommentThreadRenderStore, highlightedReplyID: Int? = nil,
         isActiveScreen: Bool = true, defaultViewMode: CommentReplySheetViewMode = .linear,
@@ -463,16 +467,11 @@ private struct CommentRepliesSheetContentHost: View {
                     CommentSheetSectionBand()
                     CommentRepliesHeaderBar(
                         totalCount: totalReplyCount, selectedSort: store.replySort(for: rootComment),
-                        isInteractive: !snapshot.state.isLoading, showsTreeToggle: true,
+                        isInteractive: !snapshot.state.isLoading,
                         isTreeMode: treeCoordinator.isTreeMode,
                         isLoadingAllForTree: treeCoordinator.isLoadingAllForTree,
                         treeProgress: treeCoordinator.loadProgress,
-                        onToggleTreeMode: {
-                            treeCoordinator.toggleTreeModeTapped(
-                                totalCount: totalReplyCount, stateProvider: treeStateSnapshot,
-                                loadMore: { await loadMoreReplies(rootComment) },
-                                loadFolded: { await loadFoldedReplies(rootComment) })
-                        }, selectSort: { sort in Task { await selectReplySort(sort, rootComment) } }
+                        selectSort: { sort in Task { await selectReplySort(sort, rootComment) } }
                     ).padding(.horizontal, pad).padding(.vertical, 10)
                     repliesContentBody(snapshot: snapshot, blockedAuthorMIDs: blockedAuthorMIDs, pad: pad)
                 }.frame(maxWidth: .infinity, alignment: .leading)
@@ -487,6 +486,9 @@ private struct CommentRepliesSheetContentHost: View {
                     snapshot.replies.contains(where: { $0.id == targetID })
                 else { return }
                 let isLoaded = snapshot.state == .loaded
+                if treeCoordinator.isTreeMode {
+                    treeCoordinator.expandAncestors(of: targetID, in: snapshot.replies, rootID: rootComment.rpid)
+                }
                 try? await Task.sleep(for: .milliseconds(isLoaded ? 180 : 120))
                 guard !Task.isCancelled else { return }
                 if isLoaded { didCompleteLoadedAnchorScroll = true }
@@ -494,6 +496,12 @@ private struct CommentRepliesSheetContentHost: View {
                     proxy.scrollTo(targetID, anchor: .center)
                 } else {
                     withAnimation(.easeInOut(duration: 0.25)) { proxy.scrollTo(targetID, anchor: .center) }
+                }
+                if isLoaded {
+                    anchorHighlightTrigger &+= 1
+                    try? await Task.sleep(for: .milliseconds(220))
+                    guard !Task.isCancelled else { return }
+                    proxy.scrollTo(targetID, anchor: .center)
                 }
             }.onChange(of: treeCoordinator.focusScrollRevision) { _, _ in
                 guard let targetID = treeCoordinator.focusedNodeID else { return }
@@ -543,6 +551,7 @@ private struct CommentRepliesSheetContentHost: View {
                         CommentThreadedNodeRow(
                             node: node, isCollapsed: treeCoordinator.collapsedNodeIDs.contains(node.id),
                             isHighlighted: node.id == highlightedReplyID || node.id == treeCoordinator.focusedNodeID,
+                            highlightTrigger: node.id == highlightedReplyID ? anchorHighlightTrigger : treeCoordinator.focusScrollRevision,
                             onToggleCollapse: node.hasChildren
                                 ? { treeCoordinator.toggleCollapse(nodeID: node.id) } : nil,
                             onFocusParent: node.parentID != nil ? { treeCoordinator.focusParent(of: node) } : nil
@@ -566,6 +575,7 @@ private struct CommentRepliesSheetContentHost: View {
                     ForEach(snapshot.replyDisplays) { replyDisplay in
                         CommentReplyDetailRow(
                             item: replyDisplay, isHighlighted: replyDisplay.id == highlightedReplyID,
+                            highlightTrigger: replyDisplay.id == highlightedReplyID ? anchorHighlightTrigger : 0,
                             showDialog: replyDisplay.canShowDialog ? { showDialog(replyDisplay.reply) } : nil
                         ).padding(.horizontal, pad).id(replyDisplay.id)
                         Divider().padding(.leading, pad + CommentRowMetrics.subReplyContentLeadingOffset).padding(

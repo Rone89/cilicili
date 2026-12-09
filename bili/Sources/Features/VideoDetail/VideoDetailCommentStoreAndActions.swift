@@ -209,6 +209,17 @@ struct VideoDetailCommentsRenderSnapshot: Equatable {
 }
 
 nonisolated enum VideoDetailCommentReplyDialogEligibility {
+    static func opensDialogDirectly(
+        for targetReply: Comment?, rootComment: Comment, viewMode: CommentReplySheetViewMode
+    ) -> Bool {
+        initialDialogReply(for: targetReply, rootComment: rootComment, viewMode: viewMode) != nil
+    }
+    static func initialDialogReply(
+        for targetReply: Comment?, rootComment: Comment, viewMode: CommentReplySheetViewMode
+    ) -> Comment? {
+        guard viewMode == .linear else { return nil }
+        return initialDialogReply(for: targetReply, rootComment: rootComment)
+    }
     static func initialDialogReply(for targetReply: Comment?, rootComment: Comment) -> Comment? {
         guard let targetReply, canShowDialog(for: targetReply, rootComment: rootComment) else { return nil }
         return targetReply
@@ -720,11 +731,15 @@ extension VideoDetailViewModel {
         let initialDialogReply =
             presentation.opensDialogDirectly
             ? VideoDetailCommentReplyDialogEligibility.initialDialogReply(
-                for: resolvedTargetReply, rootComment: comment) : nil
+                for: resolvedTargetReply, rootComment: comment,
+                viewMode: libraryStore.defaultCommentReplySheetViewMode) : nil
         return CommentRepliesSheet(
             rootComment: comment, store: commentThreadRenderStore, initialReplyID: presentation.secondaryID,
             initialDialogReply: initialDialogReply,
-            loadReplies: { [weak self] in await self?.loadReplies(for: $0, focusReplyID: presentation.secondaryID) },
+            loadReplies: { [weak self] in
+                await self?.loadReplies(
+                    for: $0, focusReplyID: presentation.secondaryID, fallbackReply: resolvedTargetReply)
+            },
             reloadReplies: { [weak self] in await self?.reloadReplies(for: $0) },
             loadMoreReplies: { [weak self] in await self?.loadMoreReplies(for: $0) },
             loadFoldedReplies: { [weak self] in await self?.loadFoldedReplies(for: $0) },
@@ -1095,7 +1110,9 @@ extension VideoDetailViewModel {
             await retryComments()
         }
     }
-    func loadReplyPage(for comment: Comment, reset: Bool, focusReplyID: Int? = nil) async {
+    func loadReplyPage(
+        for comment: Comment, reset: Bool, focusReplyID: Int? = nil, fallbackReply: Comment? = nil
+    ) async {
         guard let target = commentTarget else {
             replyThreadStates[comment.id] = .failed("没有找到评论对象，无法加载回复")
             return
@@ -1120,6 +1137,7 @@ extension VideoDetailViewModel {
                     fetchedReplies.isEmpty ? filteredComments(comment.replies ?? []) : uniqueComments(fetchedReplies)
                 if let focusReplyID, !replies.contains(where: { $0.id == focusReplyID }),
                     let preview = filteredComments(comment.replies ?? []).first(where: { $0.id == focusReplyID })
+                        ?? fallbackReply.flatMap({ $0.id == focusReplyID ? filteredComments([$0]).first : nil })
                 {
                     replies.append(preview)
                 }
@@ -1429,12 +1447,12 @@ extension VideoDetailViewModel {
     func replySort(for comment: Comment) -> CommentSort {
         replyThreadSorts[comment.id] ?? libraryStore.defaultCommentReplySort
     }
-    func loadReplies(for comment: Comment, focusReplyID: Int? = nil) async {
+    func loadReplies(for comment: Comment, focusReplyID: Int? = nil, fallbackReply: Comment? = nil) async {
         guard !(replyThreadStates[comment.id]?.isLoading ?? false) else { return }
         if let existing = replyThreads[comment.id], replyThreadStates[comment.id] == .loaded {
             if let focusReplyID, !existing.contains(where: { $0.id == focusReplyID }) {} else { return }
         }
-        await resetAndLoadReplyPage(for: comment, focusReplyID: focusReplyID)
+        await resetAndLoadReplyPage(for: comment, focusReplyID: focusReplyID, fallbackReply: fallbackReply)
     }
     func reloadReplies(for comment: Comment) async { await resetAndLoadReplyPage(for: comment) }
     func selectReplySort(_ sort: CommentSort, for comment: Comment) async {
@@ -1442,12 +1460,14 @@ extension VideoDetailViewModel {
         replyThreadSorts[comment.id] = sort
         await resetAndLoadReplyPage(for: comment)
     }
-    private func resetAndLoadReplyPage(for comment: Comment, focusReplyID: Int? = nil) async {
+    private func resetAndLoadReplyPage(
+        for comment: Comment, focusReplyID: Int? = nil, fallbackReply: Comment? = nil
+    ) async {
         replyThreadPages[comment.id] = 0
         replyThreadOffsets[comment.id] = nil
         replyThreadFoldCards[comment.id] = nil
         replyThreadHasMore[comment.id] = true
-        await loadReplyPage(for: comment, reset: true, focusReplyID: focusReplyID)
+        await loadReplyPage(for: comment, reset: true, focusReplyID: focusReplyID, fallbackReply: fallbackReply)
     }
     func loadMoreReplies(for comment: Comment) async {
         guard replyThreadHasMore[comment.id] != false, !(replyThreadStates[comment.id]?.isLoading ?? false) else {

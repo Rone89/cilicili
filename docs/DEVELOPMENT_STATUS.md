@@ -9180,3 +9180,26 @@
   - 真机 `RCe2027`（`iPhone 18 Pro Max`，UDID `00008160-001C311028434036`）：编译 `Release` Build `2.0.3 (720)` 成功（`** BUILD SUCCEEDED **`），通过 `make device-install` 完成签名校验（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `684db2a04ddcebae34991d50f67c4066eeab90f5663a9b99598db3c73dacd718`），已原位覆盖安装并成功自动拉起应用。
 - **待真机验收**：
   - 待用户在真机 `RCe2027`（Build `720`）动态页与首页复核：如「麻枝准《AIR》神尾 观铃角色曲「夏影」百万级录音棚试听」等视频标题第一行自然排满不再提前空出 3–4 个字，同时英文单词不断裂、超长两行尾部 `…` 与浅/深色切换显示正常。
+
+
+
+### 本轮更新（2026-12-10：移除评论回复弹窗线性/树状切换控件并按模式控制排序控件显隐、树状模式点击视频评论回复改为弹窗定位跳转，Build 722 / 723）
+- **分支与工作区**：独立 worktree `/Users/rayc/Desktop/ccswift/build/worktrees/ui-hig-polish`，分支 `feat/apple-hig-ui-polish`（本地提交，未推送；主仓 `/Users/rayc/Desktop/ccswift` 保持干净未改动）。
+- **已实现改动**（`CommentSharedPresentation.swift`、`VideoDetailCommentSheets.swift`、`VideoDetailCommentStoreAndActions.swift`、`VideoDetailShellContentView.swift`、`DynamicComments.swift`、`CommentPhaseThreeEnhancementTests.swift`）：
+  1. **评论回复弹窗头栏收敛**：
+     - 在 `CommentSharedPresentation.swift` 新增 `CommentRepliesHeaderBarPolicy`（`showsViewModePicker = false`，`showsSortControl(isTreeMode:) = !isTreeMode`）；
+     - 从 `CommentRepliesHeaderBar` 完全移除「线性 / 树状」分段切换控件（保留设置页「评论弹窗默认查看方式」入口），且仅在线性模式（`!isTreeMode`）下渲染「热度 / 时间」`CommentSortControl`，树状模式下头栏右侧不再出现排序切换控件；
+     - 同步清理视频回复弹窗（`VideoDetailCommentSheets.swift`）和动态/专栏回复弹窗（`DynamicComments.swift`）的头栏调用。
+  2. **树状模式下点击视频评论区回复改为评论回复弹窗内跳转定位**：
+     - 在 `VideoDetailCommentReplyDialogEligibility` 新增 `opensDialogDirectly(for:rootComment:viewMode:)` 与 `initialDialogReply(for:rootComment:viewMode:)`：当 `viewMode == .tree` 时一律返回 `false` / `nil`，仅在 `.linear` 模式下保持可对话回复直达「查看对话」；
+     - 更新 `VideoDetailShellContentView.swift` 的 `onReplyInThread` 与 `VideoDetailCommentStoreAndActions.swift` 的 `makeCommentRepliesSheet`，按 `libraryStore.defaultCommentReplySheetViewMode` 决策是否直达对话页；同步在 `DynamicCommentRepliesSheet.init` 保持树状模式不推入对话页的一致行为；
+     - 为 `loadReplies` / `loadReplyPage` 增加 `fallbackReply` 保底保留机制，并在 `CommentRepliesSheetContentHost` 加载完成后展开目标节点祖先（`CommentReplyTreeCoordinator.expandAncestors`）、执行二段居中滚动定位与高亮闪烁重触发（`anchorHighlightTrigger`），确保点击目标评论后稳定滚至对应节点并高亮提示。
+- **已验证结果**（复用主仓共享 `Xcode-27` 缓存）：
+  - `iPhone 18 Pro Max (iOS 27.0)` 模拟器（UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，Build `2.0.3 (722)`，`-parallel-testing-enabled NO`）：
+    - `CommentPhaseThreeEnhancementTests` 新增及核心用例（5/5，含真实宿主像素渲染验证树状模式头栏无分段与排序控件、线性模式仅显示排序控件，以及 `VideoDetailViewModel.makeCommentRepliesSheet` 树状直开评论弹窗+`fallbackReply` 保底+`expandAncestors` 校验）+ `DynamicInteractionAndDetailTests`（20/20）共 **25/25 全部通过**（`** TEST SUCCEEDED **`，耗时 11s）。
+    - 注：完整跑 `CommentPhaseThreeEnhancementTests` 时，`testCommentReplyPreviewHydrationPolicyAndHydrator` 因冷启动 WBI 请求计数为 `2`（历史用例预期 `1`）失败，与本次改动无关。
+  - 真机 `RCe2027`（`iPhone 18 Pro Max`，UDID `00008160-001C311028434036`）：编译 `Release` Build `2.0.3 (723)` 成功（`** BUILD SUCCEEDED **`），通过 `make device-install` 完成签名校验（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `ff4b273a42e56530c61d99c8734b063063454638afa4e2dd68fb0992ec9b8e82`），已原位覆盖安装并成功自动拉起应用。
+- **待真机验收**：
+  - 待用户在真机 `RCe2027`（Build `723`）分别在「设置 → 评论弹窗默认查看方式」切换**树状**与**线性**复核：
+    1. 两种模式下评论回复弹窗都不再显示「线性 / 树状」切换控件；树状模式下不显示「热度 / 时间」排序切换，切到线性模式后正常显示排序切换；
+    2. 树状模式下点击视频评论区的任意楼中楼预览回复，不再跳入「查看对话」页，而是直接打开评论回复弹窗并滚动定位、闪烁高亮到对应评论。

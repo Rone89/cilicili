@@ -999,8 +999,9 @@ struct VideoDetailShellRepresentable: UIViewControllerRepresentable {
                 sheetRoute = .commentThread(
                     VideoDetailCommentThreadSheetPresentation(
                         rootComment: rootComment, secondaryID: targetReply.id, targetReply: targetReply,
-                        opensDialogDirectly: VideoDetailCommentReplyDialogEligibility.canShowDialog(
-                            for: targetReply, rootComment: rootComment)))
+                        opensDialogDirectly: VideoDetailCommentReplyDialogEligibility.opensDialogDirectly(
+                            for: targetReply, rootComment: rootComment,
+                            viewMode: libraryStore.defaultCommentReplySheetViewMode)))
             }, onSystemChromeVisibilityChange: { syncAsync(systemChromeVisibility, $0) },
             onInlineOverlayBottomToolbarHiddenChange: { syncAsync(inlineOverlayBottomToolbarHidden, $0) },
             onStatusBarCoveredBySheetChange: { syncAsync(adaptiveStatusBarStyle, $0) },

@@ -930,6 +930,202 @@ import XCTest
             "正向对照：正文宽度缩窄 62pt 时长评论行高应明显增加 (full=\(verticalRailRowHeight), narrow=\(narrowBodyRowHeight))"
         )
     }
+
+    @MainActor func testCommentRepliesHeaderBarHidesViewModePickerAndShowsSortControlOnlyInLinearMode() async throws {
+        XCTAssertFalse(CommentRepliesHeaderBarPolicy.showsViewModePicker)
+        XCTAssertFalse(CommentRepliesHeaderBarPolicy.showsSortControl(isTreeMode: true))
+        XCTAssertTrue(CommentRepliesHeaderBarPolicy.showsSortControl(isTreeMode: false))
+
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 120)
+        window.overrideUserInterfaceStyle = .light
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+
+        func countDarkPixels(in view: UIView, rect: CGRect) -> Int {
+            let bounds = view.bounds
+            guard bounds.width > 1, bounds.height > 1 else { return 0 }
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            let image = UIGraphicsImageRenderer(size: bounds.size, format: format).image { ctx in
+                UIColor.white.setFill()
+                ctx.fill(bounds)
+                view.drawHierarchy(in: bounds, afterScreenUpdates: true)
+            }
+            guard let cgImage = image.cgImage else { return 0 }
+            let width = cgImage.width
+            let height = cgImage.height
+            var rgba = [UInt8](repeating: 255, count: width * height * 4)
+            let colorSpace = CGColorSpaceCreateDeviceRGB()
+            guard let ctx = CGContext(
+                data: &rgba, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                space: colorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else { return 0 }
+            ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
+            let minX = max(0, Int(rect.minX.rounded(.down)))
+            let maxX = min(width, Int(rect.maxX.rounded(.up)))
+            let minY = max(0, Int(rect.minY.rounded(.down)))
+            let maxY = min(height, Int(rect.maxY.rounded(.up)))
+            var count = 0
+            for y in minY..<maxY {
+                for x in minX..<maxX {
+                    let offset = (y * width + x) * 4
+                    if rgba[offset] < 235 || rgba[offset + 1] < 235 || rgba[offset + 2] < 235 {
+                        count += 1
+                    }
+                }
+            }
+            return count
+        }
+
+        func containsSegmentedControl(in view: UIView) -> Bool {
+            if view is UISegmentedControl { return true }
+            return view.subviews.contains { containsSegmentedControl(in: $0) }
+        }
+
+        let makeHeader: (Bool) -> AnyView = { isTreeMode in
+            AnyView(
+                CommentRepliesHeaderBar(
+                    totalCount: 18, selectedSort: .hot, isInteractive: true, isTreeMode: isTreeMode,
+                    selectSort: { _ in }
+                )
+                .padding(.horizontal, 16)
+                .frame(width: 390, height: 60, alignment: .leading)
+                .background(Color.white)
+                .environment(\.colorScheme, .light)
+            )
+        }
+
+        let host = UIHostingController(rootView: makeHeader(true))
+        host.safeAreaRegions = []
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        try await Task.sleep(for: .milliseconds(120))
+        host.view.layoutIfNeeded()
+
+        let leadingZone = CGRect(x: 0, y: 0, width: 180, height: host.view.bounds.height)
+        let trailingZone = CGRect(x: 220, y: 0, width: 170, height: host.view.bounds.height)
+        XCTAssertFalse(containsSegmentedControl(in: host.view), "树状模式下评论回复弹窗头栏不应包含线性/树状分段控件")
+        XCTAssertGreaterThan(
+            countDarkPixels(in: host.view, rect: leadingZone), 40,
+            "正向对照：树状模式下头栏左侧应正常渲染「全部回复 · 18」"
+        )
+        XCTAssertEqual(
+            countDarkPixels(in: host.view, rect: trailingZone), 0,
+            "树状模式下评论回复弹窗右侧不应显示线性/树状切换或热度/时间排序控件"
+        )
+
+        host.rootView = makeHeader(false)
+        try await Task.sleep(for: .milliseconds(120))
+        host.view.layoutIfNeeded()
+        XCTAssertFalse(containsSegmentedControl(in: host.view), "线性模式下评论回复弹窗头栏也不应包含线性/树状分段控件")
+        XCTAssertGreaterThan(
+            countDarkPixels(in: host.view, rect: leadingZone), 40,
+            "正向对照：线性模式下头栏左侧应正常渲染「全部回复 · 18」"
+        )
+        XCTAssertGreaterThan(
+            countDarkPixels(in: host.view, rect: trailingZone), 40,
+            "线性模式下评论回复弹窗右侧应显示热度/时间排序切换控件"
+        )
+    }
+
+    @MainActor func testTreeModeVideoCommentReplyOpensThreadSheetAtTargetReplyInsteadOfDialog() async throws {
+        let root = Comment(rpid: 100, content: CommentContent(message: "根评论"), replyCount: 25)
+        let parentReply = Comment(
+            rpid: 101, rootID: 100, parentID: 100, dialogID: 101, content: CommentContent(message: "一级回复"))
+        let nestedReply = Comment(
+            rpid: 999, rootID: 100, parentID: 101, dialogID: 101, content: CommentContent(message: "回复 @一级作者 : 嵌套二级回复"))
+        let mentionReply = Comment(
+            rpid: 103, rootID: 100, parentID: 100, content: CommentContent(message: "回复 @路人甲 : 确实"))
+        let plainDirectReply = Comment(
+            rpid: 104, rootID: 100, parentID: 100, content: CommentContent(message: "普通直接回复"))
+
+        // 1. 策略层：树状模式下任何回复都不应直接打开「查看对话」；线性模式下可对话回复仍直达「查看对话」
+        for candidate in [parentReply, nestedReply, mentionReply, plainDirectReply] {
+            XCTAssertFalse(
+                VideoDetailCommentReplyDialogEligibility.opensDialogDirectly(
+                    for: candidate, rootComment: root, viewMode: .tree))
+            XCTAssertNil(
+                VideoDetailCommentReplyDialogEligibility.initialDialogReply(
+                    for: candidate, rootComment: root, viewMode: .tree))
+        }
+        XCTAssertTrue(
+            VideoDetailCommentReplyDialogEligibility.opensDialogDirectly(
+                for: nestedReply, rootComment: root, viewMode: .linear))
+        XCTAssertEqual(
+            VideoDetailCommentReplyDialogEligibility.initialDialogReply(
+                for: nestedReply, rootComment: root, viewMode: .linear),
+            nestedReply)
+        XCTAssertFalse(
+            VideoDetailCommentReplyDialogEligibility.opensDialogDirectly(
+                for: plainDirectReply, rootComment: root, viewMode: .linear))
+
+        // 2. VideoDetailViewModel.makeCommentRepliesSheet 端到端校验
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [CommentPhaseThreeFocusReplyURLProtocol.self]
+        let suiteName = "CommentTreeJumpTest.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let sessionStore = SessionStore(keychain: KeychainStore.inMemory(service: suiteName))
+        let libraryStore = LibraryStore(userDefaults: defaults)
+        let api = BiliAPIClient(
+            session: URLSession(configuration: config), sessionStore: sessionStore, libraryStore: libraryStore,
+            homeRecommendDiagnosticsStore: .shared)
+        let video = try JSONDecoder.bili.decode(
+            VideoItem.self,
+            from: Data(#"{"bvid":"BV1treejump1","aid":12345,"cid":67890,"title":"Tree Jump Test"}"#.utf8))
+        let viewModel = VideoDetailViewModel(
+            seedVideo: video, api: api, libraryStore: libraryStore, sessionStore: sessionStore,
+            sponsorBlockService: SponsorBlockService())
+
+        libraryStore.setDefaultCommentReplySheetViewMode(.tree)
+        let treePresentation = VideoDetailCommentThreadSheetPresentation(
+            rootComment: root, secondaryID: nestedReply.id, targetReply: nestedReply,
+            opensDialogDirectly: VideoDetailCommentReplyDialogEligibility.opensDialogDirectly(
+                for: nestedReply, rootComment: root, viewMode: libraryStore.defaultCommentReplySheetViewMode))
+        XCTAssertFalse(treePresentation.opensDialogDirectly)
+        let treeSheet = viewModel.makeCommentRepliesSheet(
+            presentation: treePresentation, submitReply: { _, _, _ in }, submitReplyWithMetadata: nil)
+        XCTAssertEqual(treeSheet.initialReplyID, nestedReply.id)
+        XCTAssertNil(treeSheet.initialDialogReply, "树状模式下点击视频评论回复不得直接打开查看对话弹窗")
+
+        // 即使调用方传入 opensDialogDirectly: true（如深链定位），树状模式下仍应在评论回复弹窗根页打开并跳到目标回复
+        let forcedTruePresentation = VideoDetailCommentThreadSheetPresentation(
+            rootComment: root, secondaryID: nestedReply.id, targetReply: nestedReply, opensDialogDirectly: true)
+        let guardedTreeSheet = viewModel.makeCommentRepliesSheet(
+            presentation: forcedTruePresentation, submitReply: { _, _, _ in }, submitReplyWithMetadata: nil)
+        XCTAssertEqual(guardedTreeSheet.initialReplyID, nestedReply.id)
+        XCTAssertNil(guardedTreeSheet.initialDialogReply)
+
+        // 首屏回复接口未返回 nestedReply 且 root.replies 为空时，fallbackReply 仍能保底保留目标回复供树状跳转定位
+        await treeSheet.loadReplies(root)
+        let loadedReplies = viewModel.replies(for: root)
+        XCTAssertTrue(loadedReplies.contains(where: { $0.id == 201 }))
+        XCTAssertTrue(loadedReplies.contains(where: { $0.id == nestedReply.id }))
+
+        // 若目标回复的祖先节点被折叠，expandAncestors 应展开祖先使目标节点可见
+        let coordinator = CommentReplyTreeCoordinator(initialMode: .tree)
+        coordinator.collapsedNodeIDs = [parentReply.id]
+        coordinator.expandAncestors(of: nestedReply.id, in: [parentReply, nestedReply], rootID: root.rpid)
+        XCTAssertFalse(coordinator.collapsedNodeIDs.contains(parentReply.id))
+        let visibleNodes = CommentReplyTreeBuilder.buildVisibleNodes(
+            replies: [parentReply, nestedReply], rootID: root.rpid, collapsedNodeIDs: coordinator.collapsedNodeIDs)
+        XCTAssertTrue(visibleNodes.contains(where: { $0.id == nestedReply.id }))
+
+        // 切回线性模式后，可对话回复仍正常直达查看对话
+        libraryStore.setDefaultCommentReplySheetViewMode(.linear)
+        let linearPresentation = VideoDetailCommentThreadSheetPresentation(
+            rootComment: root, secondaryID: nestedReply.id, targetReply: nestedReply,
+            opensDialogDirectly: VideoDetailCommentReplyDialogEligibility.opensDialogDirectly(
+                for: nestedReply, rootComment: root, viewMode: libraryStore.defaultCommentReplySheetViewMode))
+        XCTAssertTrue(linearPresentation.opensDialogDirectly)
+        let linearSheet = viewModel.makeCommentRepliesSheet(
+            presentation: linearPresentation, submitReply: { _, _, _ in }, submitReplyWithMetadata: nil)
+        XCTAssertEqual(linearSheet.initialDialogReply, nestedReply)
+    }
 }
 
 private final class CommentPhaseThreeFocusReplyURLProtocol: URLProtocol {

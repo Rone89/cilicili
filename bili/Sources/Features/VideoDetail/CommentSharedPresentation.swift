@@ -1533,6 +1533,20 @@ nonisolated enum CommentReplyTreeBuilder {
         focusedNodeID = parentID
         focusScrollRevision &+= 1
     }
+    func expandAncestors(of replyID: Int, in replies: [Comment], rootID: Int) {
+        guard !collapsedNodeIDs.isEmpty else { return }
+        var byID: [Int: Comment] = [:]
+        for reply in replies where reply.rpid > 0 { byID[reply.rpid] = reply }
+        var current = byID[replyID]?.parentID
+        var visited: Set<Int> = [replyID]
+        var steps = 0
+        while let parentID = current, parentID > 0, parentID != rootID, steps < 256 {
+            steps += 1
+            guard visited.insert(parentID).inserted else { break }
+            collapsedNodeIDs.remove(parentID)
+            current = byID[parentID]?.parentID
+        }
+    }
 }
 
 nonisolated enum CommentThreadedLayout {
@@ -1549,6 +1563,7 @@ struct CommentThreadedNodeRow<RowContent: View>: View {
     @Environment(\.appThemeTintColor) private var appTintColor
     let node: CommentReplyTreeNode
     let isCollapsed, isHighlighted: Bool
+    var highlightTrigger: Int = 0
     let onToggleCollapse: (() -> Void)?
     let onFocusParent: (() -> Void)?
     @ViewBuilder let content: () -> RowContent
@@ -1574,7 +1589,8 @@ struct CommentThreadedNodeRow<RowContent: View>: View {
                         if let onToggleCollapse { onToggleCollapse() } else { onFocusParent?() }
                     }
             }
-        }.commentHighlightFlash(isHighlighted: isHighlighted, tintColor: appTintColor, steadyOpacity: 0.0)
+        }.commentHighlightFlash(
+            isHighlighted: isHighlighted, tintColor: appTintColor, steadyOpacity: 0.0, trigger: highlightTrigger)
     }
     private var branchControls: some View {
         HStack(spacing: 12) {
@@ -2195,15 +2211,21 @@ struct CommentUpLikedBadge: View {
     }
 }
 
+nonisolated enum CommentRepliesHeaderBarPolicy {
+    static let showsViewModePicker = false
+
+    static func showsSortControl(isTreeMode: Bool) -> Bool {
+        !isTreeMode
+    }
+}
+
 struct CommentRepliesHeaderBar: View {
     let totalCount: Int
     let selectedSort: CommentSort
     var isInteractive: Bool = true
-    var showsTreeToggle: Bool = false
     var isTreeMode: Bool = false
     var isLoadingAllForTree: Bool = false
     var treeProgress: Double = 0
-    var onToggleTreeMode: (() -> Void)? = nil
     let selectSort: (CommentSort) -> Void
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -2211,29 +2233,16 @@ struct CommentRepliesHeaderBar: View {
                 Text("全部回复 · \(BiliFormatters.compactCount(max(totalCount, 0)))").font(.footnote.weight(.semibold))
                     .foregroundStyle(CommentPalette.authorName).monospacedDigit().lineLimit(1).minimumScaleFactor(0.75)
                 Spacer(minLength: 6)
-                HStack(spacing: 6) {
-                    if showsTreeToggle, let onToggleTreeMode {
+                if isLoadingAllForTree || CommentRepliesHeaderBarPolicy.showsSortControl(isTreeMode: isTreeMode) {
+                    HStack(spacing: 6) {
                         if isLoadingAllForTree { ProgressView().controlSize(.mini) }
-                        Picker(
-                            "回复查看方式",
-                            selection: Binding(
-                                get: { isTreeMode ? CommentReplySheetViewMode.tree : .linear },
-                                set: { nextMode in
-                                    let wantsTree = (nextMode == .tree)
-                                    guard wantsTree != isTreeMode else { return }
-                                    onToggleTreeMode()
-                                })
-                        ) {
-                            Text(CommentReplySheetViewMode.linear.title).tag(CommentReplySheetViewMode.linear)
-                            Text(CommentReplySheetViewMode.tree.title).tag(CommentReplySheetViewMode.tree)
-                        }.pickerStyle(.segmented).labelsHidden().controlSize(.small).fixedSize()
-                            .accessibilityIdentifier("comments.replies.mode.picker").accessibilityLabel(
-                                isTreeMode ? "当前为树状对话视图，可切换为线性" : "当前为线性平铺视图，可切换为树状")
+                        if CommentRepliesHeaderBarPolicy.showsSortControl(isTreeMode: isTreeMode) {
+                            CommentSortControl(
+                                selectedSort: selectedSort, isInteractive: isInteractive, style: .compact,
+                                selectSort: selectSort
+                            ).fixedSize()
+                        }
                     }
-                    CommentSortControl(
-                        selectedSort: selectedSort, isInteractive: isInteractive && !isTreeMode, style: .compact,
-                        selectSort: selectSort
-                    ).fixedSize()
                 }
             }
             if isLoadingAllForTree { ProgressView(value: min(max(treeProgress, 0.05), 1)).tint(.secondary) }
@@ -2312,11 +2321,12 @@ private struct CommentHighlightFlashModifier: ViewModifier {
     let isHighlighted: Bool
     let tintColor: Color
     let steadyOpacity: Double
+    let trigger: Int
     @State private var flashOpacity: Double = 0
     func body(content: Content) -> some View {
         content.background(tintColor.opacity(flashOpacity)).onAppear { triggerFlashIfNeeded() }.onChange(
             of: isHighlighted
-        ) { _, _ in triggerFlashIfNeeded() }
+        ) { _, _ in triggerFlashIfNeeded() }.onChange(of: trigger) { _, _ in triggerFlashIfNeeded() }
     }
     private func triggerFlashIfNeeded() {
         guard isHighlighted else {
@@ -2596,10 +2606,12 @@ extension View {
             Text("当前楼中楼页数较多，也可以先按已加载回复立即切换为树状视图。")
         }
     }
-    func commentHighlightFlash(isHighlighted: Bool, tintColor: Color, steadyOpacity: Double = 0) -> some View {
+    func commentHighlightFlash(
+        isHighlighted: Bool, tintColor: Color, steadyOpacity: Double = 0, trigger: Int = 0
+    ) -> some View {
         modifier(
             CommentHighlightFlashModifier(
-                isHighlighted: isHighlighted, tintColor: tintColor, steadyOpacity: steadyOpacity))
+                isHighlighted: isHighlighted, tintColor: tintColor, steadyOpacity: steadyOpacity, trigger: trigger))
     }
     @ViewBuilder fileprivate func commentSheetHeightDetents(
         limitsHeight: Bool, videoDetailMaxHeight: CGFloat?, portraitVideoMaxFraction: CGFloat? = nil,

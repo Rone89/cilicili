@@ -558,7 +558,9 @@ struct DynamicCommentRepliesSheet: View {
         self.composerExtras = composerExtras
         self.submitReply = submitReply
         self.submitReplyWithMetadata = submitReplyWithMetadata
-        _dialogPath = State(initialValue: initialDialogReply.map { [$0] } ?? [])
+        let effectiveInitialDialogReply =
+            api.libraryStore.defaultCommentReplySheetViewMode == .tree ? nil : initialDialogReply
+        _dialogPath = State(initialValue: effectiveInitialDialogReply.map { [$0] } ?? [])
         _treeCoordinator = StateObject(
             wrappedValue: CommentReplyTreeCoordinator(initialMode: api.libraryStore.defaultCommentReplySheetViewMode))
     }
@@ -611,16 +613,10 @@ struct DynamicCommentRepliesSheet: View {
                             CommentSheetSectionBand()
                             CommentRepliesHeaderBar(
                                 totalCount: totalReplyCount, selectedSort: replyStore.replySort(for: rootComment),
-                                isInteractive: !snapshot.state.isLoading, showsTreeToggle: true,
+                                isInteractive: !snapshot.state.isLoading,
                                 isTreeMode: treeCoordinator.isTreeMode,
                                 isLoadingAllForTree: treeCoordinator.isLoadingAllForTree,
                                 treeProgress: treeCoordinator.loadProgress,
-                                onToggleTreeMode: {
-                                    treeCoordinator.toggleTreeModeTapped(
-                                        totalCount: totalReplyCount, stateProvider: treeStateSnapshot,
-                                        loadMore: { await replyStore.loadMoreReplies(for: rootComment) },
-                                        loadFolded: { await replyStore.loadFoldedReplies(for: rootComment) })
-                                },
                                 selectSort: { sort in Task { await replyStore.selectReplySort(sort, for: rootComment) }
                                 }
                             ).padding(.horizontal, horizontalPadding).padding(.vertical, 10)
