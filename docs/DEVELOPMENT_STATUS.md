@@ -8578,3 +8578,11 @@
   - 真机 `RCe2027`（`iPhone 18 Pro Max`，UDID `00008160-001C311028434036`）：编译 `Release` Build `2.0.3 (647)` 成功（`** BUILD SUCCEEDED **`），经 `SKIP_BUILD=1 ./Scripts/install_device.sh` 完成签名校验（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `cd884e800a2ef0846cefa2904fa9f901bc497db19c023d28565e964b9b7175b4`）并已原位安装成功（因真机当时处于锁屏态，系统拒绝自动拉起，解锁后点桌面图标即可打开）。
 - **待真机验收**：
   - 待用户在真机 `RCe2027`（Build `647`）解锁后复核：弹幕发送器左侧 `✕` 关闭键/样式面板中文色点与浅色禁用态发送键、弹幕设置页加高胶囊与预览卡片、视频详情底栏进度条跟随自选主题色与横屏设置抽屉、消息中心通知左滑删除/静音及带封面静音徽标、评论分享卡片顶栏独立「保存」按钮与窄屏居中，以及关键词过滤页正则校验与设置备份页原生 footer。
+
+
+
+### 本轮补充（2026-12-09：编译安装 Part 7 最新版至 iPhone Duo 模拟器，Build 648）
+- **分支与工作区**：`/Users/rayc/Desktop/ccswift/build/worktrees/ui-hig-polish`（分支 `feat/apple-hig-ui-polish`，基于 `c5e54e17`）；按发布构建规范递增 6 处 `CURRENT_PROJECT_VERSION` 至 `648`（`MARKETING_VERSION = 2.0.3`）。
+- **已验证结果**（按用户明确指令测试 iPhone Duo，复用共享 `Xcode-27` 缓存）：
+  - `iPhone Duo (iOS 27.1)` 模拟器（UDID `04780036-FD65-4893-BEC1-1401DD821C06`）：编译 `Debug` Build `2.0.3 (648)` 成功（`** BUILD SUCCEEDED **`，`CFBundleVersion = 648`），已安装并拉起 `cc.bili`（PID `26195`）。
+  - 当前模拟器内已同步包含 `1e5faa31`（Duo 展开内屏默认隐藏顶部信号与时间状态栏）、Part 6（全屏图片浏览器安全区修复、缓存三色占比条、原生滚动指示条）与 Part 7（全库 Duo 竖栏工具栏溢出中文标题、弹幕发送与设置、详情主题色进度条、消息中心左滑与设置子页宽屏边距）。
