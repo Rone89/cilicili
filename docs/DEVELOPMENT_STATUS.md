@@ -9489,3 +9489,30 @@
   - 待用户在真机 `RCe2027`（Build `768`）实测：
     1. 冷启动首屏速度、长视频（30 分钟以上 4K/1080P60）首帧起播与拖动响应；
     2. 首页/动态流快速加载与滚动（尤其是含直播卡片/付费专栏的动态流）以及 UP 主空间投稿/收藏夹浏览时的流畅度与发热表现。
+
+
+
+### 本轮更新（2026-12-10：Phase 12 播放代理零拷贝/零 `URLComponents` 字节处理、推荐过滤预规范化与高频页面 `LibraryStore` 彻底去扇出，Build 769 / 770）
+- **分支与工作区**：独立 worktree `/Users/rayc/Desktop/ccswift/build/worktrees/ui-hig-polish`，分支 `feat/apple-hig-ui-polish`（承接 `e141b684`，本地提交未推送；主仓 `/Users/rayc/Desktop/ccswift` 保持干净未改动）。
+- **已实现改动**：
+  1. **4K/HDR fMP4 时间轴改写零拷贝/单次 CoW 就地修补**（`DolbyVisionCodecConfiguration.swift`）：
+     - `FMP4TimelineNormalizer.normalizedResult` 改为只读 `data.withUnsafeBytes` + 4 字节 `UInt32` 盒魔数扫描（`moof`/`traf`/`tfdt` 等）收集 `TFDTPatch`，无修补需求时零拷贝直返原始 `Data`，需要修改 `tfdt` 时仅对单一 `Data` 副本 `withUnsafeMutableBytes` 就地覆写 4/8 字节，并补齐 64 位扩展盒尺寸 `largeSize <= range.upperBound - boxStart` 防溢出守护，彻底消除每次 4K/HDR 分片改写的 `[UInt8](data)` → `Data(bytes)` 双重整段堆拷贝（约 10–25MB/片）。
+  2. **本地 HLS 代理 HTTP 请求解析零 `URLComponents` 与响应头单缓冲序列化**（`HLSRemoteRangeStreaming.swift`）：
+     - `HLSProxyRequest.init?(data:)` 重写为纯 Swift `Substring` 与大小写不敏感 UTF-8 字节比对（零 `components(separatedBy:)`、零 `.map(String.init)`、零 `trimmingCharacters`），无 `?`/`#`/`%` 的常规分片路径完全跳过 `URLComponents` 构造；
+     - `HLSProxyHTTPResponse.headerData` 改为预分配单一 `Data` 缓冲直接写入状态行与各响应头字节，消除每个代理分段请求的中间 `[String]` 映射与 `joined(separator:)` 分配。
+  3. **首页/相关推荐过滤关键词预规范化与曝光记录编解码复用**（`HomeFeedPageCoordinator.swift`）：
+     - `VideoRecommendationFilterConfiguration` 构造时一次性预计算 `normalizedBlockedKeywords`，将 `VideoRecommendationFilter.includes` 的 Unicode `.folding` 复杂度由 $O(N \times K)$ 降至 $O(K + N)$；
+     - 首页曝光快照存取改用共享无状态 `JSONDecoder.bili` / `JSONEncoder.bili`。
+  4. **消除高频页面 `LibraryStore` 90+ 项 `@Published` 全量扇出与动态瀑布流标题惰性求值**（`VideoDetailCommentsSectionView.swift`、`VideoDetailSwiftUIContainer.swift`、`SettingsBackupService.swift`、`DynamicComments.swift`、`SearchView.swift`、`DynamicWaterfallFeedView.swift`）：
+     - `VideoDetailCommentsUIKitPage` 移除 `@EnvironmentObject private var libraryStore`，改由 `VideoDetailSwiftUIContainer` 从 `VideoDetailRuntimeSettingsStore` 注入 `\.commentBodyCollapseLineLimit` 与 `\.commentInlineReplyExpandThreshold` 环境值，彻底切断无关 `LibraryStore` 变更触发评论 `UITableView` 宿主的 `updateUIView` 重算；
+     - `DynamicCommentsRuntimeSettingsSnapshot` 纳入 `dynamicCommentHitAreaVisualizationExperimentEnabled` 且 `DynamicCommentsRuntimeSettingsStore(libraryStore:)` 支持首帧同步绑定，`DynamicCommentsSheet` 移除 `@EnvironmentObject private var libraryStore`；
+     - `SearchView` 新增轻量 `SearchHotSearchesObserver` 仅订阅 `libraryStore.$showsHotSearches.removeDuplicates().dropFirst()`，移除 `@EnvironmentObject private var libraryStore`；
+     - `DynamicWaterfallLayoutPlanner.headlineText(for:display:)` 改为按优先级短路求值，命中视频/番剧/直播标题即刻返回，跳过无谓的 8 元素数组构造与转发动态 `DynamicTextSegment.displayText` 拼接。
+- **已验证结果**（复用 worktree 共享 `Xcode-27` 缓存）：
+  - `iPhone 18 Pro Max (iOS 27.0)` 模拟器（UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，Build `2.0.3 (769)`，`-parallel-testing-enabled NO`）：
+    - 新增 `PhaseTwelveHLSStreamingAndViewFanOutOptimizationTests`（6/6 通过：`FMP4TimelineNormalizer` v0/v1/下溢钳制/零拷贝直返/异常 64 位盒尺寸防溢出、`HLSProxyRequest` 零 `URLComponents` 快路径与回退及 `HLSProxyHTTPResponse.headerData` 字节校验、`VideoRecommendationFilter` 预规范化多维匹配、`SearchHotSearchesObserver` 隔离无关变更、`DynamicCommentsRuntimeSettingsStore` 首帧同步与隔离、`DynamicWaterfallLayoutPlanner.headlineText` 惰性优先级）+ `PhaseEleven` + `PhaseTen` + `PhaseNine`（9/9）+ `PhaseEight` + `PhaseSeven` + `PhaseSix` + `PhaseFive` + `PhaseFour` + `VideoRecommendationFilterTests`（5/5）+ `HLSBridgeRemoteFailureTests` + `HLSCDNNetworkIsolationTests` + `PlaybackCDNRoutingAndThroughputTests` + `VideoRangeCacheOptimizationTests` + `HomeConsecutivePullRefreshTests` + `DynamicInteractionAndDetailTests` + `DynamicPGCCardTests` + `SearchViewModelProgressiveLoadingTests` + `ResourceLoadingServicesTests` + `AppMemoryPressureTests` + `RootTabBarVisibilityTests`，共 **21 个测试套件 177/177 一次性全部通过**（`** TEST SUCCEEDED **`，耗时 1m34s）。
+  - **真机 `RCe2027` 安装**（`iPhone 18 Pro Max`，UDID `00008160-001C311028434036`）：编译 `Release` Build `2.0.3 (770)` 成功（`** BUILD SUCCEEDED **`），通过 `make device-install` 完成签名校验（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `fe32fba2c900befaa8c43ceb8d8773db7ec84a9253ccc9ac504986a99bbd6f77`），已无线覆盖安装并成功拉起应用。
+- **待真机验收**：
+  - 待用户在真机 `RCe2027`（Build `770`）实测：
+    1. 长时间播放 4K/HDR/杜比视界高码率视频并反复拖动进度条时的内存峰值、CPU 占用与发热表现；
+    2. 评论页、动态评论弹窗、搜索页与瀑布流动态页在后台设置/收藏/历史变化时的掉帧与跟手表现。

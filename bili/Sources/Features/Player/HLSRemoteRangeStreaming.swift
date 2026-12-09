@@ -466,32 +466,106 @@ struct HLSProxyRequest: Sendable {
     let range: HTTPByteRange?
     let shouldCloseConnection: Bool
     nonisolated init?(data: Data) {
-        guard let rawRequest = String(data: data, encoding: .utf8) else { return nil }
-        let lines = rawRequest.components(separatedBy: "\r\n")
-        guard let requestLine = lines.first else { return nil }
-        let requestParts = requestLine.split(separator: " ", maxSplits: 2).map(String.init)
-        guard requestParts.count >= 2 else { return nil }
-        method = requestParts[0]
-        let rawPath = requestParts[1]
-        let httpVersion = requestParts.indices.contains(2) ? requestParts[2].lowercased() : "http/1.0"
-        path = URLComponents(string: "http://127.0.0.1\(rawPath)")?.path ?? rawPath
+        guard let rawRequest = String(data: data, encoding: .utf8), !rawRequest.isEmpty else { return nil }
+        var lineStart = rawRequest.startIndex
+        guard let firstLineRange = Self.nextLine(in: rawRequest, from: &lineStart) else { return nil }
+        let requestLine = rawRequest[firstLineRange]
+        guard let firstSpace = requestLine.firstIndex(of: " ") else { return nil }
+        let parsedMethod = String(requestLine[..<firstSpace])
+        guard !parsedMethod.isEmpty else { return nil }
+        var afterFirstSpace = requestLine.index(after: firstSpace)
+        while afterFirstSpace < requestLine.endIndex && requestLine[afterFirstSpace] == " " {
+            afterFirstSpace = requestLine.index(after: afterFirstSpace)
+        }
+        guard afterFirstSpace < requestLine.endIndex else { return nil }
+        let pathEnd: String.Index
+        let isHTTP11: Bool
+        if let secondSpace = requestLine[afterFirstSpace...].firstIndex(of: " ") {
+            pathEnd = secondSpace
+            let versionStart = requestLine.index(after: secondSpace)
+            isHTTP11 = Self.asciiEqualsIgnoreCase(Self.trimmedASCII(requestLine[versionStart...]), "http/1.1")
+        } else {
+            pathEnd = requestLine.endIndex
+            isHTTP11 = false
+        }
+        method = parsedMethod
+        let rawPath = requestLine[afterFirstSpace..<pathEnd]
+        path = Self.normalizedRequestPath(rawPath)
         var parsedRange: HTTPByteRange?
-        var connectionValue: String?
-        for line in lines.dropFirst() {
-            let parts = line.split(separator: ":", maxSplits: 1).map(String.init)
-            guard parts.count == 2 else { continue }
-            let key = parts[0].trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            let value = parts[1].trimmingCharacters(in: .whitespacesAndNewlines)
-            if key == "range" {
-                parsedRange = HTTPByteRange(httpHeaderValue: value)
-            } else if key == "connection" { connectionValue = value.lowercased() }
+        var hasClose = false
+        var hasKeepAlive = false
+        while let headerLineRange = Self.nextLine(in: rawRequest, from: &lineStart) {
+            let line = rawRequest[headerLineRange]
+            if line.isEmpty { break }
+            guard let colon = line.firstIndex(of: ":") else { continue }
+            let key = Self.trimmedASCII(line[..<colon])
+            let valueStart = line.index(after: colon)
+            if Self.asciiEqualsIgnoreCase(key, "range") {
+                let value = Self.trimmedASCII(line[valueStart...])
+                parsedRange = HTTPByteRange(httpHeaderValue: String(value))
+            } else if Self.asciiEqualsIgnoreCase(key, "connection") {
+                let value = Self.trimmedASCII(line[valueStart...]).lowercased()
+                if value.contains("close") { hasClose = true }
+                if value.contains("keep-alive") { hasKeepAlive = true }
+            }
         }
         range = parsedRange
-        if connectionValue?.contains("close") == true {
+        if hasClose {
             shouldCloseConnection = true
-        } else if httpVersion == "http/1.1" {
+        } else if isHTTP11 {
             shouldCloseConnection = false
-        } else { shouldCloseConnection = connectionValue?.contains("keep-alive") != true }
+        } else {
+            shouldCloseConnection = !hasKeepAlive
+        }
+    }
+    private nonisolated static func nextLine(in text: String, from cursor: inout String.Index) -> Range<String.Index>? {
+        guard cursor < text.endIndex else { return nil }
+        let start = cursor
+        var idx = start
+        while idx < text.endIndex {
+            let ch = text[idx]
+            if ch == "\r\n" || ch == "\n" || ch == "\r" {
+                let end = idx
+                cursor = text.index(after: idx)
+                return start..<end
+            }
+            idx = text.index(after: idx)
+        }
+        cursor = text.endIndex
+        return start..<text.endIndex
+    }
+    @inline(__always) private nonisolated static func trimmedASCII(_ slice: Substring) -> Substring {
+        var s = slice.startIndex
+        var e = slice.endIndex
+        while s < e && (slice[s] == " " || slice[s] == "\t") { s = slice.index(after: s) }
+        while e > s {
+            let prev = slice.index(before: e)
+            if slice[prev] == " " || slice[prev] == "\t" { e = prev } else { break }
+        }
+        return slice[s..<e]
+    }
+    @inline(__always) private nonisolated static func asciiEqualsIgnoreCase(_ lhs: Substring, _ lowercaseTarget: StaticString)
+        -> Bool
+    {
+        let utf8 = lhs.utf8
+        guard utf8.count == lowercaseTarget.utf8CodeUnitCount else { return false }
+        var idx = utf8.startIndex
+        return lowercaseTarget.withUTF8Buffer { target in
+            for targetByte in target {
+                var b = utf8[idx]
+                if b >= 0x41 && b <= 0x5A { b &+= 32 }
+                if b != targetByte { return false }
+                utf8.formIndex(after: &idx)
+            }
+            return true
+        }
+    }
+    private nonisolated static func normalizedRequestPath(_ rawPath: Substring) -> String {
+        if !rawPath.utf8.contains(where: { $0 == 0x3F || $0 == 0x23 || $0 == 0x25 }) {  // '?', '#', '%'
+            return String(rawPath)
+        }
+        if let path = URLComponents(string: "http://127.0.0.1\(rawPath)")?.path { return path }
+        return String(rawPath)
     }
 }
 
@@ -499,7 +573,20 @@ struct HLSProxyHTTPResponse: Sendable {
     let statusLine: String
     let headers: [String: String]
     nonisolated var headerData: Data {
-        Data((([statusLine] + headers.map { "\($0.key): \($0.value)" }).joined(separator: "\r\n") + "\r\n\r\n").utf8)
+        var data = Data()
+        data.reserveCapacity(statusLine.utf8.count + headers.count * 36 + 6)
+        data.append(contentsOf: statusLine.utf8)
+        let crlf: [UInt8] = [0x0D, 0x0A]
+        let colonSpace: [UInt8] = [0x3A, 0x20]
+        for (key, value) in headers {
+            data.append(contentsOf: crlf)
+            data.append(contentsOf: key.utf8)
+            data.append(contentsOf: colonSpace)
+            data.append(contentsOf: value.utf8)
+        }
+        data.append(contentsOf: crlf)
+        data.append(contentsOf: crlf)
+        return data
     }
 }
 

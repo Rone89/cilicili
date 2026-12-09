@@ -1,9 +1,29 @@
+import Combine
 import SwiftUI
 import UIKit
 
+@MainActor final class SearchHotSearchesObserver: ObservableObject {
+    @Published private(set) var showsHotSearches: Bool?
+    private weak var libraryStore: LibraryStore?
+    private var cancellable: AnyCancellable?
+    func currentValue(in libraryStore: LibraryStore) -> Bool {
+        showsHotSearches ?? libraryStore.showsHotSearches
+    }
+    func bind(_ libraryStore: LibraryStore) {
+        guard self.libraryStore !== libraryStore else { return }
+        self.libraryStore = libraryStore
+        if showsHotSearches != nil, showsHotSearches != libraryStore.showsHotSearches {
+            showsHotSearches = libraryStore.showsHotSearches
+        }
+        cancellable = libraryStore.$showsHotSearches.removeDuplicates().dropFirst().sink { [weak self] value in
+            guard let self, self.showsHotSearches != value else { return }
+            self.showsHotSearches = value
+        }
+    }
+}
+
 struct SearchView: View {
     @EnvironmentObject private var dependencies: AppDependencies
-    @EnvironmentObject private var libraryStore: LibraryStore
     @Environment(\.isRootTabContent) private var isRootTabContent
     let accessoryStore: SearchBottomAccessoryStore
     @ObservedObject var holder: SearchViewModelHolder
@@ -15,6 +35,7 @@ struct SearchView: View {
     @State private var isSearching = false
     @State private var handledActivationRequestID = 0
     @StateObject private var titleState = FeedChromeTitleState()
+    @StateObject private var hotSearchesObserver = SearchHotSearchesObserver()
     init(
         holder: SearchViewModelHolder, accessoryStore: SearchBottomAccessoryStore, searchText: Binding<String>,
         isSearchFocused: FocusState<Bool>.Binding, activationRequestID: Int = 0,
@@ -39,7 +60,9 @@ struct SearchView: View {
                     SearchFilterToolbarMenu(viewModel: viewModel, iconPointSize: 18)
                 }
             }
-        }.toolbarVisibility(.visible, for: .navigationBar).toolbarTitleDisplayMode(.inline)
+        }.toolbarVisibility(.visible, for: .navigationBar).toolbarTitleDisplayMode(.inline).onAppear {
+            hotSearchesObserver.bind(dependencies.libraryStore)
+        }
         if usesTabBarSearchIntegration {
             base
         } else {
@@ -65,7 +88,8 @@ struct SearchView: View {
     @ViewBuilder private var searchContent: some View {
         if let viewModel = holder.viewModel {
             SearchContentView(
-                viewModel: viewModel, showsHotSearches: libraryStore.showsHotSearches, accessoryStore: accessoryStore,
+                viewModel: viewModel, showsHotSearches: hotSearchesObserver.currentValue(in: dependencies.libraryStore),
+                accessoryStore: accessoryStore,
                 titleState: titleState, onDismissKeyboard: { isSearchFocused.wrappedValue = false },
                 onFocusSearch: { isSearchFocused.wrappedValue = true })
         } else {

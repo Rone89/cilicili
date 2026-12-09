@@ -162,10 +162,9 @@ enum DynamicCommentTextBuilder {
 struct DynamicCommentsSheet: View {
     let item: DynamicFeedItem
     @EnvironmentObject private var dependencies: AppDependencies
-    @EnvironmentObject private var libraryStore: LibraryStore
     @Environment(\.dismiss) private var dismiss
     @StateObject private var viewModel: DynamicCommentsViewModel
-    @StateObject private var runtimeSettings = DynamicCommentsRuntimeSettingsStore()
+    @StateObject private var runtimeSettings: DynamicCommentsRuntimeSettingsStore
     @State private var replySheetPresentation: DynamicCommentRepliesSheetPresentation?
     @State private var composerTarget: DynamicCommentComposerTarget?
     @StateObject private var richCommentDrafts = RichCommentDraftStore()
@@ -173,6 +172,8 @@ struct DynamicCommentsSheet: View {
     init(item: DynamicFeedItem, api: BiliAPIClient) {
         self.item = item
         _viewModel = StateObject(wrappedValue: DynamicCommentsViewModel(item: item, api: api))
+        _runtimeSettings = StateObject(
+            wrappedValue: DynamicCommentsRuntimeSettingsStore(libraryStore: api.libraryStore))
     }
     private var referer: String { "https://t.bilibili.com/\(item.idStr)" }
     private var composerExtras: RichCommentComposerExtras {
@@ -201,7 +202,7 @@ struct DynamicCommentsSheet: View {
         }.modifier(
             DynamicCommentEnvironmentModifier(
                 item: item, viewModel: viewModel, referer: referer,
-                hitAreaEnabled: libraryStore.dynamicCommentHitAreaVisualizationExperimentEnabled,
+                hitAreaEnabled: runtimeSettings.dynamicCommentHitAreaVisualizationExperimentEnabled,
                 onToast: { commentActionCoordinator.showToast($0) })
         ).commentActionModals(coordinator: commentActionCoordinator, libraryStore: dependencies.libraryStore).onChange(
             of: runtimeSettings.filterPolicy
@@ -225,7 +226,7 @@ struct DynamicCommentsSheet: View {
             ).modifier(
                 DynamicCommentEnvironmentModifier(
                     item: item, viewModel: viewModel, referer: referer,
-                    hitAreaEnabled: libraryStore.dynamicCommentHitAreaVisualizationExperimentEnabled,
+                    hitAreaEnabled: runtimeSettings.dynamicCommentHitAreaVisualizationExperimentEnabled,
                     onToast: { commentActionCoordinator.showToast($0) }))
         }.background {
             RichCommentComposerPresenter(

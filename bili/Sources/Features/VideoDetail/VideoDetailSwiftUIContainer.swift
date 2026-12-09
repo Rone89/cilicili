@@ -1606,7 +1606,9 @@ struct VideoRotationFrameReportFloatingWindow: View {
             \.navigationHistoryContext, model.navigationHistory
         ).environment(\.navigationHistoryBackAction, model.navigationHistory != nil ? onNavigateBack : nil).environment(
             \.videoDetailActionButtonStyle, dependencies.libraryStore.videoDetailActionButtonStyle
-        ).environment(\.showsVideoDetailActionCounts, runtimeSettings.showsActionCounts)
+        ).environment(\.showsVideoDetailActionCounts, runtimeSettings.showsActionCounts).environment(
+            \.commentBodyCollapseLineLimit, runtimeSettings.commentBodyCollapseLineLimit
+        ).environment(\.commentInlineReplyExpandThreshold, runtimeSettings.commentInlineReplyExpandThreshold)
     }
 }
 

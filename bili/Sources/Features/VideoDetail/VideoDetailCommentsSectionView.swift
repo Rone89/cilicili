@@ -552,8 +552,9 @@ struct VideoDetailLoadedCommentsContentPage: View {
 
 @MainActor struct VideoDetailCommentsUIKitPage: View {
     @EnvironmentObject private var dependencies: AppDependencies
-    @EnvironmentObject private var libraryStore: LibraryStore
     @Environment(\.appThemeTintColor) private var appTintColor
+    @Environment(\.commentBodyCollapseLineLimit) private var commentBodyCollapseLineLimit
+    @Environment(\.commentInlineReplyExpandThreshold) private var commentInlineReplyExpandThreshold
     @Environment(\.commentLikeTarget) private var commentLikeTarget
     @Environment(\.commentTimestampJumpContext) private var commentTimestampJumpContext
     @Environment(\.commentModerationContext) private var commentModerationContext
@@ -575,9 +576,9 @@ struct VideoDetailLoadedCommentsContentPage: View {
             trailingPadding: context.effectiveTrailingHorizontalInset,
             ownerMID: viewModel.detail.owner?.mid, diagnosticsMetricsID: viewModel.detail.bvid,
             cellEnvironment: VideoDetailCommentsCellEnvironment(
-                dependencies: dependencies, libraryStore: libraryStore, appTintColor: appTintColor,
-                commentBodyCollapseLineLimit: libraryStore.commentBodyCollapseLineLimit,
-                commentInlineReplyExpandThreshold: libraryStore.commentInlineReplyExpandThreshold,
+                dependencies: dependencies, libraryStore: dependencies.libraryStore, appTintColor: appTintColor,
+                commentBodyCollapseLineLimit: commentBodyCollapseLineLimit,
+                commentInlineReplyExpandThreshold: commentInlineReplyExpandThreshold,
                 commentLikeTarget: commentLikeTarget, commentTimestampJumpContext: commentTimestampJumpContext,
                 commentModerationContext: commentModerationContext, commentActionCoordinator: commentActionCoordinator,
                 openAppURL: openAppURL), context: context

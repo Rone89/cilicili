@@ -313,7 +313,7 @@ enum HomeGuestRecommendState {
     static func prunedEntries(now: Date = Date()) -> [ExposureEntry] {
         let loaded =
             UserDefaults.standard.data(forKey: exposureKey).flatMap {
-                try? JSONDecoder().decode(ExposureSnapshot.self, from: $0)
+                try? JSONDecoder.bili.decode(ExposureSnapshot.self, from: $0)
             }?.entries ?? []
         let pruned = Array(
             loaded.filter { now.timeIntervalSince($0.exposedAt) < maxExposureAge }.suffix(maxExposureCount))
@@ -321,7 +321,7 @@ enum HomeGuestRecommendState {
         return pruned
     }
     private static func save(_ entries: [ExposureEntry]) {
-        if let data = try? JSONEncoder().encode(ExposureSnapshot(entries: entries)) {
+        if let data = try? JSONEncoder.bili.encode(ExposureSnapshot(entries: entries)) {
             UserDefaults.standard.set(data, forKey: exposureKey)
         }
     }
@@ -332,6 +332,7 @@ nonisolated enum VideoRecommendationFilterContext: Sendable { case feed, related
 nonisolated struct VideoRecommendationFilterConfiguration: Equatable, Sendable {
     let minimumDurationSeconds, minimumViewCount, minimumLikeRatioPercent: Int
     let blockedKeywords: [String]
+    let normalizedBlockedKeywords: [String]
     let appliesToRelatedVideos, blocksChargingVideos: Bool
     init(
         minimumDurationSeconds: Int, minimumViewCount: Int, minimumLikeRatioPercent: Int, blockedKeywords: [String],
@@ -341,6 +342,7 @@ nonisolated struct VideoRecommendationFilterConfiguration: Equatable, Sendable {
         self.minimumViewCount = minimumViewCount
         self.minimumLikeRatioPercent = minimumLikeRatioPercent
         self.blockedKeywords = blockedKeywords
+        self.normalizedBlockedKeywords = blockedKeywords.map(VideoRecommendationFilter.normalizedKeywordText)
         self.appliesToRelatedVideos = appliesToRelatedVideos
         self.blocksChargingVideos = blocksChargingVideos
     }
@@ -379,15 +381,15 @@ nonisolated enum VideoRecommendationFilter {
         {
             return false
         }
-        if !configuration.blockedKeywords.isEmpty {
+        if !configuration.normalizedBlockedKeywords.isEmpty {
             let title = normalizedKeywordText(video.title)
-            if configuration.blockedKeywords.contains(where: { title.contains(normalizedKeywordText($0)) }) {
+            if configuration.normalizedBlockedKeywords.contains(where: { title.contains($0) }) {
                 return false
             }
         }
         return true
     }
-    private static func normalizedKeywordText(_ value: String) -> String {
+    static func normalizedKeywordText(_ value: String) -> String {
         value.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: .current)
     }
 }

@@ -302,6 +302,7 @@ struct DynamicCommentsRuntimeSettingsSnapshot: Equatable {
     var blockedAtMentionLimit = 0
     var blockedCommentKeywords: [String] = []
     var blockedCommentAuthorMIDs: Set<Int64> = []
+    var dynamicCommentHitAreaVisualizationExperimentEnabled = false
     var filterPolicy: BiliCommentFilterPolicy {
         BiliCommentFilterPolicy(blocksGoodsComments: blocksGoodsComments,
             blocksPinnedLotteryComments: blocksPinnedLotteryComments, blocksAtOnlyComments: blocksAtOnlyComments,
@@ -310,17 +311,27 @@ struct DynamicCommentsRuntimeSettingsSnapshot: Equatable {
     }
 }
 
+extension DynamicCommentsRuntimeSettingsSnapshot {
+    @MainActor init(libraryStore: LibraryStore) {
+        self.init(blocksGoodsComments: libraryStore.blocksGoodsComments,
+            blocksPinnedLotteryComments: libraryStore.blocksPinnedLotteryComments,
+            blocksAtOnlyComments: libraryStore.blocksAtOnlyComments,
+            blockedAtMentionLimit: libraryStore.blockedCommentAtLimit,
+            blockedCommentKeywords: libraryStore.blockedCommentKeywords,
+            blockedCommentAuthorMIDs: libraryStore.blockedCommentAuthorMIDs,
+            dynamicCommentHitAreaVisualizationExperimentEnabled:
+                libraryStore.dynamicCommentHitAreaVisualizationExperimentEnabled)
+    }
+}
+
 @MainActor final class DynamicCommentsRuntimeSettingsStore:
     RuntimeSettingsObserver<DynamicCommentsRuntimeSettingsSnapshot>
 {
-    init() {
-        super.init(initial: DynamicCommentsRuntimeSettingsSnapshot()) { store in
-            DynamicCommentsRuntimeSettingsSnapshot(blocksGoodsComments: store.blocksGoodsComments,
-                blocksPinnedLotteryComments: store.blocksPinnedLotteryComments,
-                blocksAtOnlyComments: store.blocksAtOnlyComments, blockedAtMentionLimit: store.blockedCommentAtLimit,
-                blockedCommentKeywords: store.blockedCommentKeywords,
-                blockedCommentAuthorMIDs: store.blockedCommentAuthorMIDs)
-        }
+    init(libraryStore: LibraryStore? = nil) {
+        let initial = libraryStore.map(DynamicCommentsRuntimeSettingsSnapshot.init)
+            ?? DynamicCommentsRuntimeSettingsSnapshot()
+        super.init(initial: initial, buildSnapshot: DynamicCommentsRuntimeSettingsSnapshot.init)
+        if let libraryStore { bind(libraryStore) }
     }
 }
 

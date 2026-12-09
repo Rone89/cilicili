@@ -183,18 +183,24 @@ private struct DynamicWaterfallCardPressStyle: ButtonStyle {
             + footerHeight
     }
     static func headlineText(for item: DynamicFeedItem, display: DynamicFeedCardDisplayModel) -> String {
-        let candidates: [String?] = [
-            display.video?.title, display.pgc?.title, display.live?.title, display.paidContent?.title,
-            item.article?.title ?? item.opusArticle?.title, display.topLevelDisplayText,
-            item.original.flatMap { DynamicTextSegment.displayText(from: $0.textSegments) },
-            item.original?.archive?.title,
-        ]
-        for candidate in candidates {
-            if let trimmed = candidate?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty {
-                return trimmed
+        if let value = trimmedNonEmptyHeadline(display.video?.title) { return value }
+        if let value = trimmedNonEmptyHeadline(display.pgc?.title) { return value }
+        if let value = trimmedNonEmptyHeadline(display.live?.title) { return value }
+        if let value = trimmedNonEmptyHeadline(display.paidContent?.title) { return value }
+        if let value = trimmedNonEmptyHeadline(item.article?.title ?? item.opusArticle?.title) { return value }
+        if let value = trimmedNonEmptyHeadline(display.topLevelDisplayText) { return value }
+        if let original = item.original {
+            if let value = trimmedNonEmptyHeadline(DynamicTextSegment.displayText(from: original.textSegments)) {
+                return value
             }
+            if let value = trimmedNonEmptyHeadline(original.archive?.title) { return value }
         }
         return ""
+    }
+    private static func trimmedNonEmptyHeadline(_ candidate: String?) -> String? {
+        guard let candidate, !candidate.isEmpty else { return nil }
+        let trimmed = candidate.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
     }
 }
 

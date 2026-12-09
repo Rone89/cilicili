@@ -425,6 +425,23 @@ enum FMP4TimelineNormalizer {
         let data: Data
         let didNormalizeTiming: Bool
     }
+    private struct TFDTPatch {
+        let offset: Int
+        let isVersion1: Bool
+        let newValue: UInt64
+    }
+    private nonisolated static let tfdtMagic: UInt32 = 0x7466_6474  // "tfdt"
+    private nonisolated static let moofMagic: UInt32 = 0x6D6F_6F66  // "moof"
+    private nonisolated static let trafMagic: UInt32 = 0x7472_6166  // "traf"
+    private nonisolated static let moovMagic: UInt32 = 0x6D6F_6F76  // "moov"
+    private nonisolated static let trakMagic: UInt32 = 0x7472_616B  // "trak"
+    private nonisolated static let mdiaMagic: UInt32 = 0x6D64_6961  // "mdia"
+    private nonisolated static let minfMagic: UInt32 = 0x6D69_6E66  // "minf"
+    private nonisolated static let stblMagic: UInt32 = 0x7374_626C  // "stbl"
+    private nonisolated static let edtsMagic: UInt32 = 0x6564_7473  // "edts"
+    private nonisolated static let dinfMagic: UInt32 = 0x6469_6E66  // "dinf"
+    private nonisolated static let mvexMagic: UInt32 = 0x6D76_6578  // "mvex"
+
     nonisolated static func normalized(_ data: Data, subtractingBaseMediaDecodeTime baseMediaDecodeTimeOffset: UInt64
     ) -> Data {
         normalizedResult(data, subtractingBaseMediaDecodeTime: baseMediaDecodeTimeOffset).data
@@ -434,28 +451,49 @@ enum FMP4TimelineNormalizer {
         guard baseMediaDecodeTimeOffset > 0, data.count >= 16 else {
             return NormalizationResult(data: data, didNormalizeTiming: baseMediaDecodeTimeOffset == 0)
         }
-        var bytes = [UInt8](data)
-        let didNormalizeTiming = normalizeBoxes(
-            in: &bytes, range: 0..<bytes.count, subtractingBaseMediaDecodeTime: baseMediaDecodeTimeOffset)
-        return NormalizationResult(data: Data(bytes), didNormalizeTiming: didNormalizeTiming)
+        var patches: [TFDTPatch] = []
+        let didNormalizeTiming = data.withUnsafeBytes { rawBuffer -> Bool in
+            let bytes = rawBuffer.bindMemory(to: UInt8.self)
+            return collectPatches(
+                in: bytes, range: 0..<bytes.count, subtractingBaseMediaDecodeTime: baseMediaDecodeTimeOffset,
+                patches: &patches)
+        }
+        guard !patches.isEmpty else {
+            return NormalizationResult(data: data, didNormalizeTiming: didNormalizeTiming)
+        }
+        var output = data
+        output.withUnsafeMutableBytes { rawBuffer in
+            let bytes = rawBuffer.bindMemory(to: UInt8.self)
+            for patch in patches {
+                if patch.isVersion1 {
+                    writeUInt64(patch.newValue, to: bytes, offset: patch.offset)
+                } else {
+                    writeUInt32(UInt32(min(patch.newValue, UInt64(UInt32.max))), to: bytes, offset: patch.offset)
+                }
+            }
+        }
+        return NormalizationResult(data: output, didNormalizeTiming: didNormalizeTiming)
     }
-    private nonisolated static func normalizeBoxes(
-        in bytes: inout [UInt8], range: Range<Int>, subtractingBaseMediaDecodeTime baseMediaDecodeTimeOffset: UInt64
+    private nonisolated static func collectPatches(
+        in bytes: UnsafeBufferPointer<UInt8>, range: Range<Int>,
+        subtractingBaseMediaDecodeTime baseMediaDecodeTimeOffset: UInt64, patches: inout [TFDTPatch]
     ) -> Bool {
         var didNormalizeTiming = false
         var cursor = range.lowerBound
         while cursor + 8 <= range.upperBound {
             let boxStart = cursor
             let declaredSize = Int64(readUInt32(bytes, offset: cursor))
-            let type = String(bytes: bytes[(cursor + 4)..<(cursor + 8)], encoding: .ascii)
+            let type = readUInt32(bytes, offset: cursor + 4)
             cursor += 8
             let boxEnd: Int
             if declaredSize == 1 {
                 guard cursor + 8 <= range.upperBound else { return didNormalizeTiming }
                 let largeSize = readUInt64(bytes, offset: cursor)
                 cursor += 8
-                guard largeSize >= 16 else { return didNormalizeTiming }
-                boxEnd = boxStart + Int(min(UInt64(Int.max), largeSize))
+                guard largeSize >= 16, largeSize <= UInt64(range.upperBound - boxStart) else {
+                    return didNormalizeTiming
+                }
+                boxEnd = boxStart + Int(largeSize)
             } else if declaredSize == 0 {
                 boxEnd = range.upperBound
             } else {
@@ -463,59 +501,74 @@ enum FMP4TimelineNormalizer {
                 boxEnd = boxStart + Int(declaredSize)
             }
             guard boxEnd <= range.upperBound, boxEnd > cursor else { return didNormalizeTiming }
-            if type == "tfdt" {
-                didNormalizeTiming = normalizeTFDT(in: &bytes, payloadStart: cursor, boxEnd: boxEnd,
-                        subtractingBaseMediaDecodeTime: baseMediaDecodeTimeOffset) || didNormalizeTiming
+            if type == tfdtMagic {
+                if let patchResult = makeTFDTPatch(
+                    in: bytes, payloadStart: cursor, boxEnd: boxEnd,
+                    subtractingBaseMediaDecodeTime: baseMediaDecodeTimeOffset)
+                {
+                    if let patch = patchResult.patch { patches.append(patch) }
+                    didNormalizeTiming = true
+                }
             } else if isContainerBox(type) {
-                didNormalizeTiming = normalizeBoxes(
-                        in: &bytes, range: cursor..<boxEnd, subtractingBaseMediaDecodeTime: baseMediaDecodeTimeOffset)
+                didNormalizeTiming = collectPatches(
+                    in: bytes, range: cursor..<boxEnd,
+                    subtractingBaseMediaDecodeTime: baseMediaDecodeTimeOffset, patches: &patches)
                     || didNormalizeTiming
             }
             cursor = boxEnd
         }
         return didNormalizeTiming
     }
-    private nonisolated static func normalizeTFDT(
-        in bytes: inout [UInt8], payloadStart: Int, boxEnd: Int, subtractingBaseMediaDecodeTime offset: UInt64
-    ) -> Bool {
-        guard offset > 0 else { return true }
-        guard payloadStart + 8 <= boxEnd else { return false }
+    private nonisolated static func makeTFDTPatch(
+        in bytes: UnsafeBufferPointer<UInt8>, payloadStart: Int, boxEnd: Int, subtractingBaseMediaDecodeTime offset: UInt64
+    ) -> (patch: TFDTPatch?, didNormalize: Bool)? {
+        guard offset > 0 else { return (nil, true) }
+        guard payloadStart + 8 <= boxEnd else { return nil }
         let version = bytes[payloadStart]
         let timeOffset = payloadStart + 4
         if version == 1 {
-            guard timeOffset + 8 <= boxEnd else { return false }
+            guard timeOffset + 8 <= boxEnd else { return nil }
             let original = readUInt64(bytes, offset: timeOffset)
-            writeUInt64(original > offset ? original - offset : 0, to: &bytes, offset: timeOffset)
+            let normalized = original > offset ? original - offset : 0
+            let patch = normalized != original ? TFDTPatch(offset: timeOffset, isVersion1: true, newValue: normalized) : nil
+            return (patch, true)
         } else {
-            guard timeOffset + 4 <= boxEnd else { return false }
+            guard timeOffset + 4 <= boxEnd else { return nil }
             let original = UInt64(readUInt32(bytes, offset: timeOffset))
             let normalized = original > offset ? original - offset : 0
-            writeUInt32(UInt32(min(normalized, UInt64(UInt32.max))), to: &bytes, offset: timeOffset)
+            let clamped = min(normalized, UInt64(UInt32.max))
+            let patch = clamped != original ? TFDTPatch(offset: timeOffset, isVersion1: false, newValue: clamped) : nil
+            return (patch, true)
         }
-        return true
     }
-    private nonisolated static func isContainerBox(_ type: String?) -> Bool {
+    @inline(__always) private nonisolated static func isContainerBox(_ type: UInt32) -> Bool {
         switch type {
-        case "moof", "traf", "moov", "trak", "mdia", "minf", "stbl", "edts", "dinf", "mvex": true
-        default: false
+        case moofMagic, trafMagic, moovMagic, trakMagic, mdiaMagic, minfMagic, stblMagic, edtsMagic, dinfMagic, mvexMagic:
+            true
+        default:
+            false
         }
     }
-    private nonisolated static func readUInt32(_ bytes: [UInt8], offset: Int) -> UInt32 {
+    @inline(__always) private nonisolated static func readUInt32(_ bytes: UnsafeBufferPointer<UInt8>, offset: Int) -> UInt32 {
         (UInt32(bytes[offset]) << 24) | (UInt32(bytes[offset + 1]) << 16) | (UInt32(bytes[offset + 2]) << 8)
             | UInt32(bytes[offset + 3])
     }
-    private nonisolated static func readUInt64(_ bytes: [UInt8], offset: Int) -> UInt64 {
+    @inline(__always) private nonisolated static func readUInt64(_ bytes: UnsafeBufferPointer<UInt8>, offset: Int) -> UInt64 {
         (UInt64(readUInt32(bytes, offset: offset)) << 32) | UInt64(readUInt32(bytes, offset: offset + 4))
     }
-    private nonisolated static func writeUInt32(_ value: UInt32, to bytes: inout [UInt8], offset: Int) {
+    @inline(__always) private nonisolated static func writeUInt32(
+        _ value: UInt32, to bytes: UnsafeMutableBufferPointer<UInt8>, offset: Int
+    ) {
         bytes[offset] = UInt8((value >> 24) & 0xff)
         bytes[offset + 1] = UInt8((value >> 16) & 0xff)
         bytes[offset + 2] = UInt8((value >> 8) & 0xff)
         bytes[offset + 3] = UInt8(value & 0xff)
     }
-    private nonisolated static func writeUInt64(_ value: UInt64, to bytes: inout [UInt8], offset: Int) {
-        writeUInt32(UInt32((value >> 32) & 0xffff_ffff), to: &bytes, offset: offset)
-        writeUInt32(UInt32(value & 0xffff_ffff), to: &bytes, offset: offset + 4)
+    @inline(__always) private nonisolated static func writeUInt64(
+        _ value: UInt64, to bytes: UnsafeMutableBufferPointer<UInt8>, offset: Int
+    ) {
+        writeUInt32(UInt32((value >> 32) & 0xffff_ffff), to: bytes, offset: offset)
+        writeUInt32(UInt32(value & 0xffff_ffff), to: bytes, offset: offset + 4)
     }
 }
 
