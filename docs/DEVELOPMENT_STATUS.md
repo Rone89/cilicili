@@ -9141,3 +9141,22 @@
   - **iPhone 18 Pro Max（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`）**：`test-without-building` 复跑 `AppleHIGPartTwentyCraftTests` **6/6 全部通过**（`** TEST EXECUTE SUCCEEDED **`）。
 - **待设备/模拟器肉眼复核**：
   - 待用户在 iPhone Duo 模拟器（Build `714`）动态页确认：开启「显示视频封面时长」时，单列视频动态、转发视频动态及番剧动态封面仅显示时长徽标、不再出现播放图标；关闭时长显示时播放图标正常恢复。
+
+
+### 本轮更新（2026-12-09：修复视频详情页液态玻璃操作按钮遮挡数量角标及未选中图标串色主题粉，Build 716 / 717）
+- **分支与工作区**：独立 worktree `/Users/rayc/Desktop/ccswift/build/worktrees/ui-hig-polish`，分支 `feat/apple-hig-ui-polish`（本地提交，未推送；主仓 `/Users/rayc/Desktop/ccswift` 保持干净未改动）。
+- **根因与已实现改动**（`VideoDetailInfoAndActionStrip.swift`、`AppleHIGPartTwentyOneCraftTests.swift`）：
+  1. **液态玻璃圆钮遮挡右上角数量角标**：
+     - 根因：`VideoDetailActionStrip` 在液态玻璃模式下把整行包在 `GlassEffectContainer` 内，iOS 26/27 将容器内所有 `.glass` 按钮提升至独立的液态玻璃合成层，导致挂在按钮 `.overlay` 内的非玻璃 `VideoDetailActionCountCornerBadge` 反而绘制在玻璃图层下方、左半侧数字被按钮圆盘盖住。
+     - 修复：在液态玻璃模式下将数量角标抽离到 `GlassEffectContainer` **外部**的同构 `.overlay`（`stripCountBadgesOverlay` + `badgeOverlaySlot`，与按钮行逐列等宽对齐、`.allowsHitTesting(false)`），确保全部角标稳居液态玻璃层之上且完全无遮挡（同步记录 `VideoDetailActionCountBadgePolicy.placesGlassBadgesOutsideGlassContainer = true`）。
+  2. **未选中态液态玻璃图标被染成主题粉**：
+     - 根因：`.buttonStyle(.glass)` 在未传 `.tint` 时继承了 `RootTabView` 的全局粉色 `.tint(appTintColor)` 并覆盖语义 `.primary`，导致未选中的点赞/投币/收藏/`···` 图标全部变粉。
+     - 修复：新增 `VideoDetailActionStripPalette.buttonTintColor(isSelected:usesPlain:appTintColor:)`，为液态玻璃模式及 `VideoDetailMoreMenu` 显式绑定未选中 `.tint(.primary)`（仅已选中态使用主题色），恢复与底部栏一致的纯净中性白/黑图标；同时将普通模式浅色未选中角标字色调回柔和次级灰 `Color(white: 0.30)` 以满足 `DynamicInteractionAndDetailTests` 对比度规范。
+  3. **新增深色实拍像素单测**（`AppleHIGPartTwentyOneCraftTests.testLiquidGlassActionStripRendersNeutralIconsAndBadgesAboveGlassPlatter`）：在外层施加粉色 `.tint` 的深色宿主窗口中采样点赞按钮像素，断言未选中图标无粉色偏色（`R - G < 0.12`）且呈现明亮中性白（`> 0.70`）。
+- **已验证结果**（复用主仓共享 `Xcode-27` 缓存）：
+  - `iPhone 18 Pro Max (iOS 27.0)` 模拟器（UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，Build `2.0.3 (716)`，`-parallel-testing-enabled NO`）：
+    - `AppleHIGPartTwentyOneCraftTests`（**4/4**）+ `DynamicInteractionAndDetailTests`（**20/20**）共 **24/24 全部通过**（`** TEST SUCCEEDED **`，耗时 13s）。
+    - 深色液态玻璃操作栏渲染帧实拍复核：`19`、`17`、`12` 全部完整浮于玻璃圆钮最上层，四枚未选中图标呈纯净中性白无粉边。
+  - 真机 `RCe2027`（`iPhone 18 Pro Max`，UDID `00008160-001C311028434036`）：编译 `Release` Build `2.0.3 (717)` 成功（`** BUILD SUCCEEDED **`），通过 `make device-install` 完成签名校验（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `7132ce5819dbbe8b86151b2cbc95d50d30eba09ca4b99e2075d26c5a055a493d`），已原位覆盖安装并成功自动拉起应用。
+- **待真机验收**：
+  - 待用户在真机 `RCe2027`（Build `717`）开启液态玻璃按钮与显示操作按钮数量后复核：视频详情页点赞/投币/收藏右上角数字完整浮在玻璃圆钮上方不被遮挡，且未选中态四枚按钮图标呈纯净中性白/黑、不再显示主题粉（点选后高亮主题色）。

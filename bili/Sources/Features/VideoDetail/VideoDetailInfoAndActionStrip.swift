@@ -49,6 +49,7 @@ nonisolated enum VideoDetailActionCountFormatter {
 
 nonisolated enum VideoDetailActionCountBadgePolicy {
     static let usesCornerBadgeOnCircularButtons = true
+    static let placesGlassBadgesOutsideGlassContainer = true
     static let usesBorderStroke = false
     static let fontSize: CGFloat = 10.5
     static let minimumHeight: CGFloat = 16.5
@@ -148,6 +149,17 @@ nonisolated enum VideoDetailActionStripPalette {
         return usesPlain ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary)
     }
 
+    static func buttonTintColor(
+        isSelected: Bool,
+        usesPlain: Bool,
+        appTintColor: Color
+    ) -> Color {
+        if isSelected {
+            return appTintColor
+        }
+        return usesPlain ? .secondary : .primary
+    }
+
     static func plainBackgroundColor(
         isSelected: Bool,
         colorScheme: ColorScheme,
@@ -221,7 +233,7 @@ extension View {
         if usesPlainStyle {
             buttonStyle(.bordered).buttonBorderShape(.circle).controlSize(.regular).tint(tint ?? .secondary)
         } else {
-            buttonBorderShape(.circle).controlSize(.regular).biliGlassButtonStyle()
+            buttonBorderShape(.circle).controlSize(.regular).biliGlassButtonStyle().tint(tint ?? .primary)
         }
     }
 }
@@ -406,7 +418,8 @@ private struct VideoDetailMoreMenuChromeModifier: ViewModifier {
         if usesCapsuleChrome {
             content.buttonStyle(.plain)
         } else {
-            content.actionStripButtonAppearance(usesPlainStyle: usesPlainStyle, tint: usesPlainStyle ? .secondary : nil)
+            content.actionStripButtonAppearance(
+                usesPlainStyle: usesPlainStyle, tint: usesPlainStyle ? .secondary : .primary)
         }
     }
 }
@@ -448,7 +461,12 @@ struct VideoDetailActionStrip: View, Equatable {
                 stripRow(layout: layout, usesPlain: true, showsCounts: showsActionCounts)
             } else {
                 GlassEffectContainer(spacing: min(layout.actionSpacing, 24)) {
-                    stripRow(layout: layout, usesPlain: false, showsCounts: showsActionCounts)
+                    stripRow(layout: layout, usesPlain: false, showsCounts: false)
+                }
+                .overlay {
+                    if showsActionCounts {
+                        stripCountBadgesOverlay(layout: layout, usesPlain: false)
+                    }
                 }
             }
         }.frame(width: model.contentWidth, height: layout.rowHeight, alignment: .center)
@@ -457,9 +475,9 @@ struct VideoDetailActionStrip: View, Equatable {
         VideoDetailActionStripPalette.foregroundStyle(
             isSelected: selected, usesPlain: usesPlain, appTintColor: appTintColor)
     }
-    private func iconTint(_ selected: Bool, usesPlain: Bool) -> Color? {
-        guard usesPlain else { return nil }
-        return selected ? appTintColor : .secondary
+    private func iconTint(_ selected: Bool, usesPlain: Bool) -> Color {
+        VideoDetailActionStripPalette.buttonTintColor(
+            isSelected: selected, usesPlain: usesPlain, appTintColor: appTintColor)
     }
     @ViewBuilder private func avatarSlot(side: CGFloat) -> some View {
         if let owner = model.owner, owner.mid > 0 {
@@ -531,6 +549,57 @@ struct VideoDetailActionStrip: View, Equatable {
                 onTripleAction: onTripleAction, onErrorNotice: onNoticeMessage
             ).frame(width: layout.columnWidth, height: layout.rowHeight)
         }.frame(width: layout.contentGroupWidth, height: layout.rowHeight, alignment: .leading)
+    }
+    private func stripCountBadgesOverlay(layout: VideoDetailActionStripLayout, usesPlain: Bool) -> some View {
+        let likeBadge = VideoDetailActionCountFormatter.badgeText(for: model.likeCount)
+        let coinBadge = VideoDetailActionCountFormatter.badgeText(for: model.totalCoinCount)
+        let favBadge = VideoDetailActionCountFormatter.badgeText(for: model.favoriteCount)
+        return HStack(spacing: layout.actionSpacing) {
+            Color.clear
+                .frame(width: layout.avatarColumnWidth, height: layout.rowHeight)
+                .padding(.trailing, layout.avatarActionSpacing - layout.actionSpacing)
+            badgeOverlaySlot(
+                badgeText: likeBadge, isSelected: model.isLiked, usesPlain: usesPlain,
+                interItemSpacing: layout.actionSpacing, width: layout.columnWidth, height: layout.rowHeight)
+            badgeOverlaySlot(
+                badgeText: coinBadge, isSelected: model.isCoined, usesPlain: usesPlain,
+                interItemSpacing: layout.actionSpacing, width: layout.columnWidth, height: layout.rowHeight)
+            badgeOverlaySlot(
+                badgeText: favBadge, isSelected: model.isFavorited, usesPlain: usesPlain,
+                interItemSpacing: layout.actionSpacing, width: layout.columnWidth, height: layout.rowHeight)
+            Color.clear.frame(width: layout.columnWidth, height: layout.rowHeight)
+        }
+        .frame(width: layout.contentGroupWidth, height: layout.rowHeight, alignment: .leading)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+    private func badgeOverlaySlot(
+        badgeText: String?, isSelected: Bool, usesPlain: Bool, interItemSpacing: CGFloat,
+        width: CGFloat, height: CGFloat
+    ) -> some View {
+        Color.clear
+            .frame(width: width, height: height)
+            .overlay(alignment: .topTrailing) {
+                if let badgeText {
+                    VideoDetailActionCountCornerBadge(
+                        text: badgeText,
+                        isSelected: isSelected,
+                        usesPlain: usesPlain,
+                        colorScheme: colorScheme,
+                        increasedContrast: colorSchemeContrast == .increased,
+                        tintFillColor: appTintFillColor,
+                        reduceMotion: reduceMotion
+                    )
+                    .offset(
+                        x: VideoDetailActionCountBadgePolicy.horizontalOffset(
+                            for: badgeText, availableInterItemSpacing: interItemSpacing),
+                        y: VideoDetailActionCountBadgePolicy.verticalOffset
+                    )
+                    .transition(reduceMotion ? .opacity : .scale(scale: 0.72).combined(with: .opacity))
+                }
+            }
+            .animation(reduceMotion ? nil : .snappy(duration: 0.20, extraBounce: 0), value: badgeText)
+            .animation(reduceMotion ? nil : .snappy(duration: 0.20, extraBounce: 0), value: isSelected)
     }
     private func handleLikeTap() {
         if suppressNextLikeTap {
@@ -638,7 +707,7 @@ private struct VideoDetailActionCountCornerBadge: View {
             return Color(white: increasedContrast ? 0.98 : 0.93)
         }
         return usesPlain
-            ? Color(white: increasedContrast ? 0.16 : 0.24)
+            ? Color(white: increasedContrast ? 0.24 : 0.30)
             : Color(white: increasedContrast ? 0.08 : 0.14)
     }
 
