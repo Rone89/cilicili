@@ -155,7 +155,7 @@ struct CommentDialogSheet: View {
     @Environment(\.videoDetailSplitSheetDismiss) private var splitSheetDismiss
     let rootComment: Comment
     let focusReply: Comment
-    @ObservedObject var store: VideoDetailCommentThreadRenderStore
+    let store: VideoDetailCommentThreadRenderStore
     let loadDialog: (Comment, Comment) async -> Void
     let reloadDialog: (Comment, Comment) async -> Void
     var loadMoreDialog: (Comment, Comment) async -> Void = { _, _ in }
@@ -201,7 +201,7 @@ private struct CommentDialogPageView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let rootComment: Comment
     let focusReply: Comment
-    @ObservedObject var store: VideoDetailCommentThreadRenderStore
+    let store: VideoDetailCommentThreadRenderStore
     let loadDialog: (Comment, Comment) async -> Void
     let reloadDialog: (Comment, Comment) async -> Void
     let loadMoreDialog: (Comment, Comment) async -> Void
@@ -301,7 +301,7 @@ struct CommentRepliesSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.videoDetailSplitSheetDismiss) private var splitSheetDismiss
     let rootComment: Comment
-    @ObservedObject var store: VideoDetailCommentThreadRenderStore
+    let store: VideoDetailCommentThreadRenderStore
     let initialReplyID: Int?
     let initialDialogReply: Comment?
     let loadReplies: (Comment) async -> Void
@@ -534,9 +534,8 @@ private struct CommentRepliesSheetContentHost: View {
             LazyVStack(alignment: .leading, spacing: 0) {
                 if treeCoordinator.isTreeMode {
                     let displaysByID = Dictionary(uniqueKeysWithValues: snapshot.replyDisplays.map { ($0.id, $0) })
-                    let nodes = CommentReplyTreeBuilder.buildVisibleNodes(
-                        replies: snapshot.replies, rootID: rootComment.rpid,
-                        collapsedNodeIDs: treeCoordinator.collapsedNodeIDs, blockedMIDs: blockedAuthorMIDs)
+                    let nodes = treeCoordinator.visibleNodes(
+                        replies: snapshot.replies, rootID: rootComment.rpid, blockedMIDs: blockedAuthorMIDs)
                     if !nodes.isEmpty && nodes.allSatisfy({ $0.depth == 0 && !$0.hasChildren }) {
                         Text("当前为树状视图（当前回复均为直接回复主评论，暂无嵌套分支）").font(.caption2).foregroundStyle(.secondary).padding(
                             .horizontal, pad

@@ -285,11 +285,17 @@ nonisolated enum CommentLikePresentationPolicy {
 }
 
 struct CommentLikeButton: View {
+    private struct SyncSignature: Equatable {
+        let key: CommentLikeEntryKey?
+        let likeState: Int?
+        let like: Int?
+    }
     @Environment(\.commentLikeTarget) private var target
     @Environment(\.commentModerationContext) private var moderationContext
     @Environment(\.commentActionCoordinator) private var coordinator
     @Environment(\.appThemeTintColor) private var appTintColor
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.isOffscreenCommentHeightMeasurement) private var isOffscreenMeasurement
     @EnvironmentObject private var dependencies: AppDependencies
     let comment: Comment
     private let likeStore: CommentLikeStateStore
@@ -301,35 +307,41 @@ struct CommentLikeButton: View {
         self.likeStore = likeStore
     }
     var body: some View {
-        let resolved = effectiveState
-        Group {
-            if target != nil {
-                Button(action: toggleLike) { badge(for: resolved) }
-                    .buttonStyle(.plain)
-                    .disabled(isMutating || likeStore.isMutating(entryKey))
-                    .accessibilityLabel(resolved.isLiked ? "取消点赞评论" : "点赞评论")
-                    .accessibilityValue(CommentLikePresentationPolicy.accessibilityValue(for: resolved.likeCount))
-                    .accessibilityAddTraits(resolved.isLiked ? .isSelected : [])
-            } else {
-                badge(for: resolved)
-            }
-        }.onChange(of: comment.rpid) { _, _ in
-            isMutating = false
-            fallbackErrorMessage = nil
-            displayState = likeStore.resolvedState(for: comment, key: entryKey)
-        }.onChange(of: syncSignature) { _, _ in
-            guard !isMutating else { return }
-            displayState = likeStore.resolvedState(for: comment, key: entryKey)
-        }.onReceive(likeStore.didChange) { change in
-            guard change.key == entryKey else { return }
-            if displayState != change.state {
-                applyStateChange(change.state)
-            }
-        }.alert("评论点赞", isPresented: showsFallbackError) {
-            Button("好", role: .cancel) {}
-        } message: {
-            Text(fallbackErrorMessage ?? "操作失败")
-        }.dynamicCommentHitArea(.control)
+        if isOffscreenMeasurement {
+            badge(for: CommentLikeDisplayState(isLiked: comment.likeState == 1, likeCount: max(0, comment.like ?? 0)))
+        } else {
+            let key = entryKey
+            let resolved = displayState ?? likeStore.resolvedState(for: comment, key: key)
+            let signature = SyncSignature(key: key, likeState: comment.likeState, like: comment.like)
+            Group {
+                if target != nil {
+                    Button(action: toggleLike) { badge(for: resolved) }
+                        .buttonStyle(.plain)
+                        .disabled(isMutating || likeStore.isMutating(key))
+                        .accessibilityLabel(resolved.isLiked ? "取消点赞评论" : "点赞评论")
+                        .accessibilityValue(CommentLikePresentationPolicy.accessibilityValue(for: resolved.likeCount))
+                        .accessibilityAddTraits(resolved.isLiked ? .isSelected : [])
+                } else {
+                    badge(for: resolved)
+                }
+            }.onChange(of: comment.rpid) { _, _ in
+                isMutating = false
+                fallbackErrorMessage = nil
+                displayState = likeStore.resolvedState(for: comment, key: entryKey)
+            }.onChange(of: signature) { _, newSignature in
+                guard !isMutating else { return }
+                displayState = likeStore.resolvedState(for: comment, key: newSignature.key)
+            }.onReceive(likeStore.didChange) { change in
+                guard change.key == key else { return }
+                if displayState != change.state {
+                    applyStateChange(change.state)
+                }
+            }.alert("评论点赞", isPresented: showsFallbackError) {
+                Button("好", role: .cancel) {}
+            } message: {
+                Text(fallbackErrorMessage ?? "操作失败")
+            }.dynamicCommentHitArea(.control)
+        }
     }
     private func badge(for state: CommentLikeDisplayState) -> some View {
         let countText = CommentLikePresentationPolicy.visibleCountText(for: state.likeCount)
@@ -383,10 +395,6 @@ struct CommentLikeButton: View {
     }
     private var effectiveState: CommentLikeDisplayState {
         displayState ?? likeStore.resolvedState(for: comment, key: entryKey)
-    }
-    private var syncSignature: String {
-        let keyPart = entryKey.map { "\($0.accountScope)|\($0.oid)|\($0.type)|\($0.rpid)" } ?? "none"
-        return "\(keyPart)|\(comment.likeState ?? -1)|\(comment.like ?? -1)"
     }
     private var showsFallbackError: Binding<Bool> {
         Binding(
@@ -1445,6 +1453,15 @@ nonisolated enum CommentReplyTreeBuilder {
     @Published var focusedNodeID: Int?
     @Published var focusScrollRevision = 0
     private var loadTask: Task<Void, Never>?
+    private struct VisibleNodesCache {
+        let rootID: Int
+        let replies: [Comment]
+        let collapsedNodeIDs: Set<Int>
+        let blockedMIDs: Set<Int>
+        let nodes: [CommentReplyTreeNode]
+    }
+    private var visibleNodesCache: VisibleNodesCache?
+    private(set) var cachedTreeBuildCount = 0
     init(initialMode: CommentReplySheetViewMode = .linear) { self.isTreeMode = (initialMode == .tree) }
     deinit { loadTask?.cancel() }
     func toggleTreeModeTapped(
@@ -1546,6 +1563,31 @@ nonisolated enum CommentReplyTreeBuilder {
             collapsedNodeIDs.remove(parentID)
             current = byID[parentID]?.parentID
         }
+    }
+    func visibleNodes(replies: [Comment], rootID: Int, blockedMIDs: Set<Int>) -> [CommentReplyTreeNode] {
+        if let cache = visibleNodesCache,
+            cache.rootID == rootID,
+            cache.collapsedNodeIDs == collapsedNodeIDs,
+            cache.blockedMIDs == blockedMIDs,
+            Self.repliesMatch(cache.replies, replies)
+        {
+            return cache.nodes
+        }
+        let nodes = CommentReplyTreeBuilder.buildVisibleNodes(
+            replies: replies, rootID: rootID, collapsedNodeIDs: collapsedNodeIDs, blockedMIDs: blockedMIDs)
+        cachedTreeBuildCount += 1
+        visibleNodesCache = VisibleNodesCache(
+            rootID: rootID, replies: replies, collapsedNodeIDs: collapsedNodeIDs, blockedMIDs: blockedMIDs,
+            nodes: nodes)
+        return nodes
+    }
+    private static func repliesMatch(_ lhs: [Comment], _ rhs: [Comment]) -> Bool {
+        guard lhs.count == rhs.count else { return false }
+        let sameStorage = lhs.withUnsafeBufferPointer { lhsBuffer in
+            rhs.withUnsafeBufferPointer { rhsBuffer in lhsBuffer.baseAddress == rhsBuffer.baseAddress }
+        }
+        if sameStorage { return true }
+        return lhs == rhs
     }
 }
 
@@ -1788,12 +1830,6 @@ struct CommentRichMetadataView: View {
 }
 
 struct CommentTranslatableBodyView: View {
-    private let translationStore = CommentTranslationStore.shared
-    @EnvironmentObject private var dependencies: AppDependencies
-    @Environment(\.commentLikeTarget) private var commentLikeTarget
-    @Environment(\.commentModerationContext) private var moderationContext
-    @Environment(\.commentActionCoordinator) private var coordinator
-    @Environment(\.appThemeTintColor) private var appTintColor
     let comment: Comment
     var font: Font = .subheadline
     var textColor: Color = CommentPalette.bodyText
@@ -1804,6 +1840,44 @@ struct CommentTranslatableBodyView: View {
     var typographyRole: AppTypography.Role? = .commentBody
     var onNonLinkTap: (() -> Void)? = nil
     var onExpand: (() -> Void)? = nil
+    nonisolated static func requiresTranslationObserver(canTranslate: Bool) -> Bool { canTranslate }
+    var body: some View {
+        if Self.requiresTranslationObserver(canTranslate: comment.canTranslate) {
+            CommentTranslatableObservedBodyView(
+                comment: comment, font: font, textColor: textColor, emoteSize: emoteSize,
+                leadingName: leadingName, leadingNameColor: leadingNameColor,
+                showsLeadingUPBadge: showsLeadingUPBadge, typographyRole: typographyRole,
+                onNonLinkTap: onNonLinkTap, onExpand: onExpand)
+        } else {
+            VStack(alignment: .leading, spacing: 0) {
+                CommentBodyText(
+                    content: comment.content, font: font, textColor: textColor, emoteSize: emoteSize,
+                    leadingName: leadingName, leadingNameColor: leadingNameColor,
+                    showsLeadingUPBadge: showsLeadingUPBadge, typographyRole: typographyRole,
+                    onNonLinkTap: onNonLinkTap, onExpand: onExpand)
+                CommentRichMetadataView(comment: comment, displayedContent: comment.content)
+            }.frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
+private struct CommentTranslatableObservedBodyView: View {
+    private let translationStore = CommentTranslationStore.shared
+    @EnvironmentObject private var dependencies: AppDependencies
+    @Environment(\.commentLikeTarget) private var commentLikeTarget
+    @Environment(\.commentModerationContext) private var moderationContext
+    @Environment(\.commentActionCoordinator) private var coordinator
+    @Environment(\.appThemeTintColor) private var appTintColor
+    let comment: Comment
+    let font: Font
+    let textColor: Color
+    let emoteSize: CGFloat
+    let leadingName: String?
+    let leadingNameColor: Color
+    let showsLeadingUPBadge: Bool
+    let typographyRole: AppTypography.Role?
+    let onNonLinkTap: (() -> Void)?
+    let onExpand: (() -> Void)?
     @State private var translationEntry: CommentTranslationStore.Entry?
     private var activeEntry: CommentTranslationStore.Entry? {
         translationEntry ?? translationStore.entry(for: comment.rpid)
@@ -1819,7 +1893,7 @@ struct CommentTranslatableBodyView: View {
                 content: displayedContent, font: font, textColor: textColor, emoteSize: emoteSize,
                 leadingName: leadingName, leadingNameColor: leadingNameColor, showsLeadingUPBadge: showsLeadingUPBadge,
                 typographyRole: typographyRole, onNonLinkTap: onNonLinkTap, onExpand: onExpand)
-            if comment.canTranslate { translationToggleButton(entry: entry).padding(.top, 4) }
+            translationToggleButton(entry: entry).padding(.top, 4)
             CommentRichMetadataView(comment: comment, displayedContent: displayedContent)
         }.frame(maxWidth: .infinity, alignment: .leading).onAppear { translationEntry = translationStore.entry(for: comment.rpid) }.onChange(of: comment.rpid) {
             _, newRPID in translationEntry = translationStore.entry(for: newRPID)

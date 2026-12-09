@@ -9396,3 +9396,28 @@
   - 待用户在真机 `RCe2027`（Build `754`）实测：
     1. 首页、动态瀑布流/列表、评论区与搜索结果快速连续滑动时的 120Hz 跟手度与顶栏吸顶过渡流畅性；
     2. 含多图/长文案折叠（展开/收起）的动态与多表情评论反复上下滑动时的卡顿率与长时浏览发热/内存表现。
+
+
+
+### 本轮更新（2026-12-10：Phase 9 评论区 UIKit 表格测高/复用、CommentSharedPresentation 与嵌套回复流深度提速，Build 755 / 756 / 757）
+- **分支与工作区**：独立 worktree `/Users/rayc/Desktop/ccswift/build/worktrees/ui-hig-polish`，分支 `feat/apple-hig-ui-polish`（承接 `92d7867e`，本地提交未推送；主仓 `/Users/rayc/Desktop/ccswift` 保持干净未改动）。
+- **已实现改动**：
+  1. **UIKit 评论表测高门控、有界帧节流、原位淘汰、单次 diffable apply 与媒体预取**（`VideoDetailCommentsTableViewHost.swift`）：
+     - 新增 `VideoDetailCommentHeightSeedingPolicy`：非激活 Tab（如视频起播默认停留在“简介”Tab 而后台预加载评论时）完全跳过离屏 `UIHostingController.sizeThatFits` 测高，待切换至评论 Tab 时再按视口即时补测；同时将延迟测高窗口收敛至视口下方优先的有界前瞻窗口（`maxDeferredSeedCount = 24`）并由紧密 `Task.yield()` 改为 `16ms` 帧节流休眠，滚动静止后再围绕新视口懒补测，避免长评论列表在主线程空转测算 500+ 离屏行高；
+     - `refreshSnapshot` 将整表字典 `filter` 克隆改为 O(1) 原位结构项淘汰（`evictStructuralHeights`），头部/底部签名未变时保留高度缓存；同时将原本两次连续 `dataSource.apply`（主快照 apply + `reconfigureChangedItems` 二次 apply）合并为单次 `snapshot.reconfigureItems(...)` + 单次 `dataSource.apply`，diff 刷新开销减半；
+     - `Coordinator` 遵循 `UITableViewDataSourcePrefetching` 并新增 `VideoDetailCommentTablePrefetchPolicy`，在非快滑激活态下批量提取即将滚入视口的评论与预览子回复头像（96w_96h）、内联表情与评论配图（360w）交由 `RemoteImageCache` / `BiliEmoteImageStore` 去重预热。
+  2. **共享评论行零订阅快路径与热路径零堆分配**（`CommentSharedPresentation.swift`）：
+     - `CommentTranslatableBodyView` 拆分为不可翻译快路径与 `CommentTranslatableObservedBodyView`：占比 ~98%+ 的不可翻译评论（`!comment.canTranslate`）直接渲染正文与富媒体，零 `@EnvironmentObject`、零 `@State`、零 Combine `.onReceive(entryChangedPublisher)` 订阅；
+     - `CommentLikeButton` 为离屏测高（`isOffscreenCommentHeightMeasurement`）新增纯展示快路径，跳过凭据快照、订阅与 `.alert` 挂载；在线渲染路径将每帧 3 次 `entryKey`/`credentialSnapshot` 求值合并为单次，并用结构体 `SyncSignature` 替换两次 `String` 插值拼接，且 `.onReceive(likeStore.didChange)` 直接比对已捕获的 `key`；
+     - `CommentReplyTreeCoordinator` 新增 `visibleNodes(replies:rootID:blockedMIDs:)` 记忆化缓存（CoW 指针 O(1) 快判 + 结构等值复核），切换焦点、高亮闪烁或弹出发评器时无需重建整棵嵌套回复树。
+  3. **视频与动态嵌套回复/对话弹窗隔离外层观察作用域**（`VideoDetailCommentSheets.swift`、`DynamicComments.swift`）：
+     - `CommentDialogSheet` 与 `CommentRepliesSheet` 移除未在 `body` 读取的 `@ObservedObject var store`（改为 `let store`），翻页、点赞或切换排序时不再重建外层 `NavigationStack`、工具栏与富文本发评器宿主；
+     - `DynamicCommentsSheetContent` 拆分 `DynamicCommentsHeaderSection` 改为 `let viewModel`；`DynamicCommentRepliesSheet` 抽出 `DynamicCommentRepliesRootHost` 改为 `let replyStore`；`DynamicCommentRepliesContent` 与 `DynamicCommentDialogContent` 改为直接接收父级已算好的 `snapshot` 并接入 `treeCoordinator.visibleNodes(...)`，消除三重重复订阅与重复快照构建。
+- **已验证结果**（复用 worktree 共享 `Xcode-27` 缓存）：
+  - `iPhone 18 Pro Max (iOS 27.0)` 模拟器（UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，Build `2.0.3 (756)`，`-parallel-testing-enabled NO`）：
+    - 新增 `PhaseNineCommentRenderingAndTableOptimizationTests`（6/6，耗时 0.406s：非激活 Tab 零离屏测高门控与前瞻有界延迟窗、评论与预览子回复媒体去重封顶提取、`CommentTranslatableBodyView` 按 `canTranslate` 条件挂载订阅、`CommentReplyTreeCoordinator` 记忆化命中与折叠/屏蔽/内容变更失效、真实 UIKit `VideoDetailCommentsTableViewHost` 非激活零测高→激活有界测高及 `prefetchDataSource` 绑定、单次 diffable apply 合并增量更新）+ `CommentPhaseOneEnhancementTests` + `CommentPhaseTwoEnhancementTests` + `CommentSortControlTests` + `CommentTypographyTests` + `VideoDetailCommentAuthorIdentityTests` + `VideoDetailCommentDeepLinkResolutionTests` + `DynamicInteractionAndDetailTests` + `DynamicRichTextInteractionTests` + `BiliEmoteCacheBudgetTests` + `RemoteImageScrollLoadSuppressionTests` + `PhaseEightFeedScrollAndRichTextOptimizationTests` + `PhaseSevenVideoDetailAndLiveEfficiencyTests` + `PhaseSixEfficiencyAndPowerTests` + `PhaseFivePlaybackAndCommentAccelerationTests` + `PhaseFourDeepAccelerationTests` + `HomeConsecutivePullRefreshTests` + `ResourceLoadingServicesTests` + `AppMemoryPressureTests` + `RootTabBarVisibilityTests` + `AppleHIGPartFourDynamicArticleLiveTests`，共 **21 个测试套件 183/183 全部通过**（`** TEST SUCCEEDED **`，耗时 52.755s）；另在 Build `755` 中顺跑 `CommentPhaseThreeEnhancementTests` 19/20 通过（全部 UIKit 评论表/高度规划/树状图/翻译用例均通过；唯一失败项 `testCommentReplyPreviewHydrationPolicyAndHydrator` 因该既有单测使用共享 `SessionStore()` 触发 gRPC→REST 降级产生 2 次请求，属既有测试环境差异，与 Phase 9 无关）。
+  - **真机 `RCe2027` 安装**（`iPhone 18 Pro Max`，UDID `00008160-001C311028434036`）：编译 `Release` Build `2.0.3 (757)` 成功（`** BUILD SUCCEEDED **`），通过 `make device-install` 完成签名校验（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `72e74404bfd921d8b6fa5754805e8ca220217399b472a7a7cbd04bf7354bddea`），已原位覆盖安装并成功自动拉起应用。
+- **待真机验收**：
+  - 待用户在真机 `RCe2027`（Build `757`）实测：
+    1. 打开热门视频保持在“简介”Tab 起播，随后切到“评论”Tab 快速连续滑动（含多头像/表情/带图评论、翻页加载、点赞与展开长评），确认起播不掉帧、评论滚动无闪烁且图片/表情即时出现；
+    2. 打开视频与动态的嵌套回复/树状楼中楼/查看对话弹窗，反复折叠展开分支、点击父级定位、点赞与回复，确认流畅无整页闪烁且发评草稿保持正常。

@@ -29,6 +29,7 @@ import UIKit
     func makeUIView(context: Context) -> VideoDetailCommentsTableContainerView {
         let tableView = Coordinator.makeTableView()
         tableView.delegate = context.coordinator
+        tableView.prefetchDataSource = context.coordinator
         let container = VideoDetailCommentsTableContainerView(tableView: tableView)
         context.coordinator.attach(to: tableView, in: container, scrollAdjustment: self.context.scrollAdjustment)
         return container
@@ -215,7 +216,7 @@ private struct VideoDetailCommentRowHostView: View {
 }
 
 @MainActor extension VideoDetailCommentsTableViewHost {
-    final class Coordinator: NSObject, UITableViewDelegate {
+    final class Coordinator: NSObject, UITableViewDelegate, UITableViewDataSourcePrefetching {
         nonisolated enum Item: Hashable {
             case header
             case loading
@@ -276,8 +277,11 @@ private struct VideoDetailCommentRowHostView: View {
         private var dataSource: UITableViewDiffableDataSource<Int, Item>?
         private var storeCancellable, translationCancellable: AnyCancellable?
         private var deferredSeedTask: Task<Void, Never>?
+        private var prefetchTask: Task<Void, Never>?
         private var pendingDeferredSeedItems: [Item] = []
         private var pendingDeferredSeedWidth: CGFloat = 0
+        private var lastPrefetchBatchIDs: [Int] = []
+        private var lastErrorItem: Item?
         private var isAttached = false
         private var refreshScheduled = false
         private var layoutAdjustmentScheduled = false
@@ -303,6 +307,9 @@ private struct VideoDetailCommentRowHostView: View {
         private lazy var sizingHostController = makeClearHostingController(rootView: AnyView(EmptyView()))
         private var sizingCommentHostController: UIHostingController<VideoDetailCommentRowHostView>?
         private var suppressionScopeID = UUID()
+        private(set) var diffableApplyCountForTesting = 0
+        var seededHeightCountForTesting: Int { seededHeights.count }
+        var cachedHeightCountForTesting: Int { cachedRowHeights.count }
         init(props: Props) {
             self.props = props
             super.init()
@@ -332,6 +339,7 @@ private struct VideoDetailCommentRowHostView: View {
             isAttached = true
             containerView = container
             tableView = view
+            view.prefetchDataSource = self
             view.onLayout = { [weak self] in self?.scheduleLayoutAdjustment() }
             view.register(VideoDetailCommentContentCell.self, forCellReuseIdentifier: Self.cellReuseIdentifier)
             view.register(
@@ -387,8 +395,12 @@ private struct VideoDetailCommentRowHostView: View {
             translationCancellable = nil
             deferredSeedTask?.cancel()
             deferredSeedTask = nil
+            prefetchTask?.cancel()
+            prefetchTask = nil
+            lastPrefetchBatchIDs = []
             tableView?.onLayout = nil
             tableView?.delegate = nil
+            tableView?.prefetchDataSource = nil
             containerView = nil
             isAttached = false
             let scope = suppressionScopeID
@@ -435,6 +447,12 @@ private struct VideoDetailCommentRowHostView: View {
                 if Self.logsHeightDebug { NSLog("CILICILI-HEIGHT clearAll storeChanged") }
                 deferredSeedTask?.cancel()
                 deferredSeedTask = nil
+                pendingDeferredSeedItems = []
+                pendingDeferredSeedWidth = 0
+                prefetchTask?.cancel()
+                prefetchTask = nil
+                lastPrefetchBatchIDs = []
+                lastErrorItem = nil
                 cachedRowHeights.removeAll()
                 seededHeights.removeAll()
                 subscribeToStore()
@@ -473,7 +491,25 @@ private struct VideoDetailCommentRowHostView: View {
                     tableView?.reloadData()
                 }
             }
-            if activeChanged, props.tabSwipeDriver == nil { updateAccessibility() }
+            if activeChanged {
+                if props.isActive {
+                    if !storeChanged && !showsInlineHeaderChanged && !layoutChanged,
+                        let tableView, tableView.bounds.width > 10
+                    {
+                        let items = dataSource?.snapshot().itemIdentifiers ?? makeItems(store: props.store, itemsByID: itemsByID)
+                        seedMissingItems(items: items, width: tableView.bounds.width)
+                    }
+                } else {
+                    deferredSeedTask?.cancel()
+                    deferredSeedTask = nil
+                    pendingDeferredSeedItems = []
+                    pendingDeferredSeedWidth = 0
+                    prefetchTask?.cancel()
+                    prefetchTask = nil
+                    lastPrefetchBatchIDs = []
+                }
+                if props.tabSwipeDriver == nil { updateAccessibility() }
+            }
             if let scrollAdjustment, scrollAdjustment.tab == props.tab, scrollAdjustment.token != lastAdjustmentToken {
                 pendingScrollAdjustment = scrollAdjustment
             }
@@ -527,6 +563,33 @@ private struct VideoDetailCommentRowHostView: View {
                 self.refreshSnapshot()
             }
         }
+        private func evictStructuralHeights(headerChanged: Bool, footerChanged: Bool) {
+            let beforeCount = cachedRowHeights.count
+            cachedRowHeights.removeValue(forKey: .loading)
+            cachedRowHeights.removeValue(forKey: .empty)
+            cachedRowHeights.removeValue(forKey: .reloadPrompt)
+            cachedRowHeights.removeValue(forKey: .spacer)
+            seededHeights.removeValue(forKey: .loading)
+            seededHeights.removeValue(forKey: .empty)
+            seededHeights.removeValue(forKey: .reloadPrompt)
+            seededHeights.removeValue(forKey: .spacer)
+            if let lastErrorItem {
+                cachedRowHeights.removeValue(forKey: lastErrorItem)
+                seededHeights.removeValue(forKey: lastErrorItem)
+                self.lastErrorItem = nil
+            }
+            if headerChanged {
+                cachedRowHeights.removeValue(forKey: .header)
+                seededHeights.removeValue(forKey: .header)
+            }
+            if footerChanged {
+                cachedRowHeights.removeValue(forKey: .footer)
+                seededHeights.removeValue(forKey: .footer)
+            }
+            if Self.logsHeightDebug, cachedRowHeights.count != beforeCount {
+                NSLog("CILICILI-HEIGHT evictedStructural %d -> %d", beforeCount, cachedRowHeights.count)
+            }
+        }
         private func refreshSnapshot(reloadData: Bool = false) {
             guard let dataSource else { return }
             let store = props.store
@@ -542,103 +605,93 @@ private struct VideoDetailCommentRowHostView: View {
                     + " bounds=\(Int(tableView?.bounds.height ?? 0))"
                     + " insetTop=\(Int(tableView?.contentInset.top ?? 0))"
                     + " width=\(Int(tableView?.bounds.width ?? 0))")
-            let beforeCount = cachedRowHeights.count
-            cachedRowHeights = cachedRowHeights.filter { item, _ in
-                if case .comment = item { return true }
+            let sortChanged = lastSelectedSort != nil && lastSelectedSort != store.selectedSort
+            let headerSignature = HeaderSignature(
+                replyCountText: store.replyCountText, selectedSort: store.selectedSort,
+                inputDisable: store.inputDisable, inputDisableText: store.inputDisableText)
+            let footerSignature = FooterSignature(
+                loadMoreState: store.loadMoreState, hasMoreComments: store.hasMoreComments,
+                foldCard: store.foldCard, isLoadingFoldedComments: store.isLoadingFoldedComments)
+            let headerChanged = lastHeaderSignature != nil && lastHeaderSignature != headerSignature
+            let footerChanged = lastFooterSignature != nil && lastFooterSignature != footerSignature
+            evictStructuralHeights(
+                headerChanged: reloadData || sortChanged || headerChanged || !props.showsInlineHeader,
+                footerChanged: reloadData || sortChanged || footerChanged)
+            lastErrorItem = items.first {
+                if case .error = $0 { return true }
                 return false
-            }
-            seededHeights = seededHeights.filter { item, _ in
-                if case .comment = item { return true }
-                return false
-            }
-            if Self.logsHeightDebug, cachedRowHeights.count != beforeCount {
-                NSLog("CILICILI-HEIGHT evictedStructural %d -> %d", beforeCount, cachedRowHeights.count)
             }
             lastEmptyStateMinimumHeight = emptyStateMinimumHeight
+            let reconfiguredTargets: [Item]
+            var needsHeightInvalidation = false
+            if reloadData || sortChanged {
+                reconfiguredTargets = []
+            } else {
+                let previousSnapshotIDs = Set(dataSource.snapshot().itemIdentifiers)
+                var targets: [Item] = []
+                if !previousItemsByID.isEmpty {
+                    for item in items {
+                        guard case .comment(let id) = item, previousSnapshotIDs.contains(item),
+                            let previous = previousItemsByID[id], let current = newItemsByID[id], previous != current
+                        else { continue }
+                        targets.append(item)
+                    }
+                }
+                if props.showsInlineHeader, headerChanged, previousSnapshotIDs.contains(.header),
+                    items.contains(.header)
+                {
+                    targets.append(.header)
+                }
+                if footerChanged, previousSnapshotIDs.contains(.footer), items.contains(.footer) {
+                    targets.append(.footer)
+                }
+                for target in targets {
+                    cachedRowHeights.removeValue(forKey: target)
+                    seededHeights.removeValue(forKey: target)
+                    if target == .header || target == .footer { needsHeightInvalidation = true }
+                }
+                reconfiguredTargets = targets
+            }
             if let tableView, tableView.bounds.width > 10 {
                 seedMissingItems(items: items, width: tableView.bounds.width)
+                if VideoDetailCommentHeightSeedingPolicy.shouldSeedOffscreen(
+                    isActive: props.isActive, width: tableView.bounds.width)
+                {
+                    for target in reconfiguredTargets where seededHeights[target] == nil {
+                        switch target {
+                        case .comment, .header, .footer:
+                            measureSeedHeight(for: target, width: tableView.bounds.width)
+                        default: break
+                        }
+                    }
+                }
             }
             var snapshot = NSDiffableDataSourceSnapshot<Int, Item>()
             snapshot.appendSections([SectionID.main])
             snapshot.appendItems(items)
-            let sortChanged = lastSelectedSort != nil && lastSelectedSort != store.selectedSort
             if sortChanged {
                 pendingVirtualOffset = max(0, (tableView?.contentOffset.y ?? 0) + (tableView?.contentInset.top ?? 0))
             }
             if reloadData || sortChanged {
                 dataSource.applySnapshotUsingReloadData(snapshot)
-                if sortChanged {
-                    lastHeaderSignature = HeaderSignature(
-                        replyCountText: props.store.replyCountText, selectedSort: props.store.selectedSort,
-                        inputDisable: props.store.inputDisable, inputDisableText: props.store.inputDisableText)
-                    lastFooterSignature = FooterSignature(
-                        loadMoreState: props.store.loadMoreState, hasMoreComments: props.store.hasMoreComments,
-                        foldCard: props.store.foldCard, isLoadingFoldedComments: props.store.isLoadingFoldedComments)
-                }
+                diffableApplyCountForTesting += 1
             } else {
-                dataSource.apply(snapshot, animatingDifferences: false)
-                reconfigureChangedItems(
-                    items: items, previousItemsByID: previousItemsByID, newItemsByID: newItemsByID,
-                    dataSource: dataSource)
-            }
-            if sortChanged { scheduleLayoutAdjustment() }
-            lastSelectedSort = store.selectedSort
-        }
-        private func reconfigureChangedItems(
-            items: [Item], previousItemsByID: [Int: VideoDetailCommentDisplayItem],
-            newItemsByID: [Int: VideoDetailCommentDisplayItem], dataSource: UITableViewDiffableDataSource<Int, Item>
-        ) {
-            var reconfiguredItems: [Item] = []
-            if !previousItemsByID.isEmpty {
-                reconfiguredItems = items.filter { item in
-                    guard case .comment(let id) = item, let previous = previousItemsByID[id],
-                        let current = newItemsByID[id]
-                    else { return false }
-                    return previous != current
+                if !reconfiguredTargets.isEmpty {
+                    snapshot.reconfigureItems(reconfiguredTargets)
                 }
-            }
-            let headerSignature = HeaderSignature(
-                replyCountText: props.store.replyCountText, selectedSort: props.store.selectedSort,
-                inputDisable: props.store.inputDisable, inputDisableText: props.store.inputDisableText)
-            if props.showsInlineHeader, lastHeaderSignature != nil, lastHeaderSignature != headerSignature,
-                items.contains(.header)
-            {
-                reconfiguredItems.append(.header)
-            }
-            lastHeaderSignature = headerSignature
-            let footerSignature = FooterSignature(
-                loadMoreState: props.store.loadMoreState, hasMoreComments: props.store.hasMoreComments,
-                foldCard: props.store.foldCard, isLoadingFoldedComments: props.store.isLoadingFoldedComments)
-            if lastFooterSignature != nil, lastFooterSignature != footerSignature, items.contains(.footer) {
-                reconfiguredItems.append(.footer)
-            }
-            lastFooterSignature = footerSignature
-            guard !reconfiguredItems.isEmpty else { return }
-            var reconfigureSnapshot = dataSource.snapshot()
-            let existingItems = Set(reconfigureSnapshot.itemIdentifiers)
-            let targets = reconfiguredItems.filter { existingItems.contains($0) }
-            guard !targets.isEmpty else { return }
-            var needsHeightInvalidation = false
-            if let tableView, tableView.bounds.width > 10 {
-                for target in targets {
-                    switch target {
-                    case .comment, .header, .footer:
-                        cachedRowHeights[target] = nil
-                        seededHeights[target] = nil
-                        measureSeedHeight(for: target, width: tableView.bounds.width)
-                        if target == .header || target == .footer { needsHeightInvalidation = true }
-                    default: break
+                dataSource.apply(snapshot, animatingDifferences: false)
+                diffableApplyCountForTesting += 1
+                if needsHeightInvalidation, let tableView {
+                    UIView.performWithoutAnimation {
+                        tableView.beginUpdates()
+                        tableView.endUpdates()
                     }
                 }
             }
-            reconfigureSnapshot.reconfigureItems(targets)
-            dataSource.apply(reconfigureSnapshot, animatingDifferences: false)
-            if needsHeightInvalidation, let tableView {
-                UIView.performWithoutAnimation {
-                    tableView.beginUpdates()
-                    tableView.endUpdates()
-                }
-            }
+            lastHeaderSignature = headerSignature
+            lastFooterSignature = footerSignature
+            if sortChanged { scheduleLayoutAdjustment() }
+            lastSelectedSort = store.selectedSort
         }
         private static func makeItemsByID(_ commentItems: [VideoDetailCommentDisplayItem]) -> [Int:
             VideoDetailCommentDisplayItem]
@@ -725,10 +778,15 @@ private struct VideoDetailCommentRowHostView: View {
             guard let dataSource, let tableView, dataSource.indexPath(for: item) != nil else { return }
             cachedRowHeights[item] = nil
             seededHeights[item] = nil
-            measureSeedHeight(for: item, width: tableView.bounds.width)
+            if VideoDetailCommentHeightSeedingPolicy.shouldSeedOffscreen(
+                isActive: props.isActive, width: tableView.bounds.width)
+            {
+                measureSeedHeight(for: item, width: tableView.bounds.width)
+            }
             var snapshot = dataSource.snapshot()
             snapshot.reloadItems([item])
             dataSource.apply(snapshot, animatingDifferences: false)
+            diffableApplyCountForTesting += 1
         }
         private func injectedCellEnvironment(_ content: some View) -> some View {
             content.applyingCommentsCellEnvironment(props.cellEnvironment, ownerMID: props.ownerMID)
@@ -963,11 +1021,12 @@ private struct VideoDetailCommentRowHostView: View {
             seededHeights[item] = max(fittingSize.height.rounded(.up), 1)
         }
         private func seedMissingItems(items: [Item], width: CGFloat) {
-            guard width > 10 else { return }
             deferredSeedTask?.cancel()
             deferredSeedTask = nil
             pendingDeferredSeedItems = []
             pendingDeferredSeedWidth = 0
+            guard VideoDetailCommentHeightSeedingPolicy.shouldSeedOffscreen(isActive: props.isActive, width: width)
+            else { return }
             let visibleRows = tableView?.indexPathsForVisibleRows?.map(\.row) ?? []
             let visibleRange: ClosedRange<Int>? = {
                 guard let minRow = visibleRows.min(), let maxRow = visibleRows.max() else { return nil }
@@ -977,42 +1036,100 @@ private struct VideoDetailCommentRowHostView: View {
                 items: items, alreadySeeded: Set(seededHeights.keys), visibleIndices: visibleRange, immediateBudget: 8,
                 viewportBuffer: 4)
             for item in partition.immediate { measureSeedHeight(for: item, width: width) }
-            guard !partition.deferred.isEmpty else { return }
-            pendingDeferredSeedItems = partition.deferred
+            let deferredWindow = VideoDetailCommentHeightSeedingPolicy.selectDeferredWindow(
+                items: items, alreadySeeded: Set(seededHeights.keys), visibleIndices: visibleRange)
+            guard !deferredWindow.isEmpty else { return }
+            pendingDeferredSeedItems = deferredWindow
             pendingDeferredSeedWidth = width
             scheduleDeferredSeedingIfIdle()
         }
         private func scheduleDeferredSeedingIfIdle() {
-            guard deferredSeedTask == nil, !pendingDeferredSeedItems.isEmpty, let tableView, !tableView.isDragging,
-                !tableView.isDecelerating
+            guard props.isActive, deferredSeedTask == nil, !pendingDeferredSeedItems.isEmpty, let tableView,
+                !tableView.isDragging, !tableView.isDecelerating
             else { return }
             let targetWidth = pendingDeferredSeedWidth
             let targetHorizontalPadding = props.horizontalPadding
             let targetLikeButtonTrailingPadding = props.likeButtonTrailingPadding
             deferredSeedTask = Task { @MainActor [weak self] in
                 defer { self?.deferredSeedTask = nil }
-                while let self, !Task.isCancelled, self.isAttached, !self.pendingDeferredSeedItems.isEmpty,
+                while let self, !Task.isCancelled, self.isAttached, self.props.isActive,
+                    !self.pendingDeferredSeedItems.isEmpty,
                     abs(self.lastCachedWidth - targetWidth) <= 0.5,
                     abs(self.props.horizontalPadding - targetHorizontalPadding) <= 0.5,
                     abs(self.props.likeButtonTrailingPadding - targetLikeButtonTrailingPadding) <= 0.5,
                     let tableView = self.tableView,
                     !tableView.isDragging, !tableView.isDecelerating
                 {
-                    await Task.yield()
-                    guard !Task.isCancelled, self.isAttached, abs(self.lastCachedWidth - targetWidth) <= 0.5,
+                    try? await Task.sleep(nanoseconds: VideoDetailCommentHeightSeedingPolicy.deferredChunkSleepNanoseconds)
+                    guard !Task.isCancelled, self.isAttached, self.props.isActive,
+                        abs(self.lastCachedWidth - targetWidth) <= 0.5,
                         abs(self.props.horizontalPadding - targetHorizontalPadding) <= 0.5,
                         abs(self.props.likeButtonTrailingPadding - targetLikeButtonTrailingPadding) <= 0.5,
                         !tableView.isDragging, !tableView.isDecelerating
                     else { return }
                     let frameBudgetStart = CACurrentMediaTime()
                     var measuredInChunk = 0
-                    while measuredInChunk < 4, !self.pendingDeferredSeedItems.isEmpty {
+                    while measuredInChunk < VideoDetailCommentHeightSeedingPolicy.deferredChunkSize,
+                        !self.pendingDeferredSeedItems.isEmpty
+                    {
                         let item = self.pendingDeferredSeedItems.removeFirst()
                         if self.seededHeights[item] == nil { self.measureSeedHeight(for: item, width: targetWidth) }
                         measuredInChunk += 1
-                        if CACurrentMediaTime() - frameBudgetStart >= 0.003 { break }
+                        if CACurrentMediaTime() - frameBudgetStart
+                            >= VideoDetailCommentHeightSeedingPolicy.deferredChunkFrameBudgetSeconds
+                        {
+                            break
+                        }
                     }
                 }
+            }
+        }
+        private func reseedAroundCurrentViewportIfIdle() {
+            guard let tableView,
+                VideoDetailCommentHeightSeedingPolicy.shouldSeedOffscreen(
+                    isActive: props.isActive, width: tableView.bounds.width),
+                !tableView.isDragging, !tableView.isDecelerating,
+                let items = dataSource?.snapshot().itemIdentifiers, !items.isEmpty
+            else { return }
+            seedMissingItems(items: items, width: tableView.bounds.width)
+        }
+        func tableView(_ tableView: UITableView, prefetchRowsAt indexPaths: [IndexPath]) {
+            guard props.isActive, !FastScrollImageLoadSuppressionPolicy.suppressesNetworkLoads(phase: lastPhase),
+                let dataSource
+            else { return }
+            var commentIDs: [Int] = []
+            var comments: [Comment] = []
+            commentIDs.reserveCapacity(min(indexPaths.count, VideoDetailCommentTablePrefetchPolicy.maxRowsPerBatch))
+            comments.reserveCapacity(min(indexPaths.count, VideoDetailCommentTablePrefetchPolicy.maxRowsPerBatch))
+            for indexPath in indexPaths {
+                guard comments.count < VideoDetailCommentTablePrefetchPolicy.maxRowsPerBatch else { break }
+                guard let item = dataSource.itemIdentifier(for: indexPath), case .comment(let id) = item,
+                    let displayItem = itemsByID[id]
+                else { continue }
+                commentIDs.append(id)
+                comments.append(displayItem.comment)
+            }
+            guard !commentIDs.isEmpty, commentIDs != lastPrefetchBatchIDs else { return }
+            let batch = VideoDetailCommentTablePrefetchPolicy.extractMedia(from: comments)
+            guard !batch.isEmpty else { return }
+            lastPrefetchBatchIDs = commentIDs
+            prefetchTask?.cancel()
+            prefetchTask = Task(priority: .utility) {
+                async let avatarsTask: Void = {
+                    guard !batch.avatarSources.isEmpty else { return }
+                    await RemoteImageCache.shared.prefetch(
+                        batch.avatarSources, targetPixelSize: 96, maximumConcurrentLoads: 3)
+                }()
+                async let emotesTask: Void = {
+                    guard !batch.emoteURLs.isEmpty else { return }
+                    await BiliEmoteImageStore.shared.prefetch(batch.emoteURLs, maximumConcurrentLoads: 3)
+                }()
+                async let picturesTask: Void = {
+                    guard !batch.pictureSources.isEmpty else { return }
+                    await RemoteImageCache.shared.prefetch(
+                        batch.pictureSources, targetPixelSize: 360, maximumConcurrentLoads: 2)
+                }()
+                _ = await (avatarsTask, emotesTask, picturesTask)
             }
         }
         func scrollViewDidScroll(_ scrollView: UIScrollView) {
@@ -1027,13 +1144,13 @@ private struct VideoDetailCommentRowHostView: View {
         func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
             if !decelerate {
                 containerView?.sheetChrome.handleInnerDidEndScroll()
-                scheduleDeferredSeedingIfIdle()
+                reseedAroundCurrentViewportIfIdle()
             }
             reportPhase(decelerate ? .decelerating : .idle)
         }
         func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
             containerView?.sheetChrome.handleInnerDidEndScroll()
-            scheduleDeferredSeedingIfIdle()
+            reseedAroundCurrentViewportIfIdle()
             reportPhase(.idle)
         }
         func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) { reportPhase(.idle) }
@@ -1143,5 +1260,107 @@ nonisolated enum VideoDetailCommentHeightSeedPlanner {
             }
         }
         return (immediate, deferred)
+    }
+}
+
+nonisolated enum VideoDetailCommentHeightSeedingPolicy {
+    static let maxDeferredSeedCount = 24
+    static let deferredChunkSize = 4
+    static let deferredChunkSleepNanoseconds: UInt64 = 16_000_000
+    static let deferredChunkFrameBudgetSeconds: CFTimeInterval = 0.003
+    static func shouldSeedOffscreen(isActive: Bool, width: CGFloat) -> Bool {
+        isActive && width > 10
+    }
+    static func selectDeferredWindow<T: Hashable>(
+        items: [T], alreadySeeded: Set<T>, visibleIndices: ClosedRange<Int>?,
+        maxCount: Int = maxDeferredSeedCount
+    ) -> [T] {
+        guard !items.isEmpty, maxCount > 0 else { return [] }
+        var result: [T] = []
+        result.reserveCapacity(min(items.count, maxCount))
+        let forwardStart: Int
+        if let visibleIndices {
+            forwardStart = min(max(visibleIndices.upperBound + 1, 0), items.count)
+        } else {
+            forwardStart = 0
+        }
+        if forwardStart < items.count {
+            for index in forwardStart..<items.count {
+                let item = items[index]
+                if !alreadySeeded.contains(item) {
+                    result.append(item)
+                    if result.count >= maxCount { return result }
+                }
+            }
+        }
+        if let visibleIndices {
+            let backwardStart = min(visibleIndices.lowerBound - 1, items.count - 1)
+            if backwardStart >= 0 {
+                for index in stride(from: backwardStart, through: 0, by: -1) {
+                    let item = items[index]
+                    if !alreadySeeded.contains(item) {
+                        result.append(item)
+                        if result.count >= maxCount { return result }
+                    }
+                }
+            }
+        }
+        return result
+    }
+}
+
+nonisolated enum VideoDetailCommentTablePrefetchPolicy {
+    static let maxRowsPerBatch = 8
+    static let maxAvatarsPerBatch = 10
+    static let maxEmotesPerBatch = 12
+    static let maxPicturesPerBatch = 4
+    struct MediaBatch: Equatable, Sendable {
+        let avatarSources: [RemoteImageSource]
+        let emoteURLs: [URL]
+        let pictureSources: [RemoteImageSource]
+        var isEmpty: Bool { avatarSources.isEmpty && emoteURLs.isEmpty && pictureSources.isEmpty }
+    }
+    static func extractMedia(from comments: [Comment]) -> MediaBatch {
+        guard !comments.isEmpty else { return MediaBatch(avatarSources: [], emoteURLs: [], pictureSources: []) }
+        var seenAvatars = Set<String>()
+        var avatarSources: [RemoteImageSource] = []
+        var seenEmotes = Set<String>()
+        var emoteURLs: [URL] = []
+        var seenPictures = Set<String>()
+        var pictureSources: [RemoteImageSource] = []
+        func collect(from comment: Comment) {
+            if avatarSources.count < maxAvatarsPerBatch,
+                let rawAvatar = comment.member?.avatar?.normalizedBiliURL(),
+                seenAvatars.insert(rawAvatar).inserted,
+                let thumb = URL(string: rawAvatar.biliAvatarThumbnailURL(size: 96))
+            {
+                avatarSources.append(RemoteImageSource(url: thumb, fallbackURL: URL(string: rawAvatar)))
+            }
+            if emoteURLs.count < maxEmotesPerBatch, let emotes = comment.content?.emotes {
+                for key in emotes.keys.sorted() {
+                    guard emoteURLs.count < maxEmotesPerBatch,
+                        let rawURL = emotes[key]?.displayURL,
+                        seenEmotes.insert(rawURL).inserted,
+                        let url = URL(string: rawURL)
+                    else { continue }
+                    emoteURLs.append(url)
+                }
+            }
+            if pictureSources.count < maxPicturesPerBatch, let pictures = comment.content?.pictures {
+                for picture in pictures {
+                    guard pictureSources.count < maxPicturesPerBatch else { break }
+                    let rawPic = picture.url.normalizedBiliURL()
+                    guard seenPictures.insert(rawPic).inserted,
+                        let thumb = URL(string: rawPic.biliImageThumbnailURL(maxSide: 360))
+                    else { continue }
+                    pictureSources.append(RemoteImageSource(url: thumb, fallbackURL: URL(string: rawPic)))
+                }
+            }
+        }
+        for comment in comments.prefix(maxRowsPerBatch) {
+            collect(from: comment)
+            for preview in (comment.replies ?? []).prefix(2) { collect(from: preview) }
+        }
+        return MediaBatch(avatarSources: avatarSources, emoteURLs: emoteURLs, pictureSources: pictureSources)
     }
 }

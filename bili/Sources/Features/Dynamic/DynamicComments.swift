@@ -248,7 +248,7 @@ struct DynamicCommentsSheet: View {
 }
 
 struct DynamicCommentsSheetContent: View {
-    @ObservedObject var viewModel: DynamicCommentsViewModel
+    let viewModel: DynamicCommentsViewModel
     let highlightedCommentID: Int?
     let selectSort: @MainActor @Sendable (CommentSort) -> Void
     let showReplies: (Comment) -> Void
@@ -260,10 +260,9 @@ struct DynamicCommentsSheetContent: View {
     var replyToComment: ((Comment, Comment) -> Void)?
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            DynamicCommentsHeader(
-                selectedSort: Binding(get: { viewModel.selectedSort }, set: selectSort),
-                canCompose: viewModel.canLoadComments, showsInlineComposer: showsInlineComposer,
-                commentCount: viewModel.displayedReplyCount, openCommentComposer: openCommentComposer
+            DynamicCommentsHeaderSection(
+                viewModel: viewModel, selectSort: selectSort, showsInlineComposer: showsInlineComposer,
+                openCommentComposer: openCommentComposer
             ).padding(.horizontal, contentHorizontalPadding).padding(.top, 8).padding(.bottom, 6)
             DynamicCommentsListContent(
                 viewModel: viewModel, highlightedCommentID: highlightedCommentID, showReplies: showReplies,
@@ -271,6 +270,19 @@ struct DynamicCommentsSheetContent: View {
                 dividerHorizontalPadding: dividerHorizontalPadding ?? contentHorizontalPadding,
                 replyToComment: replyToComment)
         }
+    }
+}
+
+private struct DynamicCommentsHeaderSection: View {
+    @ObservedObject var viewModel: DynamicCommentsViewModel
+    let selectSort: @MainActor @Sendable (CommentSort) -> Void
+    let showsInlineComposer: Bool
+    let openCommentComposer: (() -> Void)?
+    var body: some View {
+        DynamicCommentsHeader(
+            selectedSort: Binding(get: { viewModel.selectedSort }, set: selectSort),
+            canCompose: viewModel.canLoadComments, showsInlineComposer: showsInlineComposer,
+            commentCount: viewModel.displayedReplyCount, openCommentComposer: openCommentComposer)
     }
 }
 
@@ -521,10 +533,9 @@ struct DynamicCommentRepliesSheetPresentation: Identifiable {
 }
 
 struct DynamicCommentRepliesSheet: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dismiss) private var dismiss
     let rootComment: Comment
-    @ObservedObject var replyStore: DynamicCommentReplyStore
+    let replyStore: DynamicCommentReplyStore
     let api: BiliAPIClient
     let initialReplyID: Int?
     let initialDialogReply: Comment?
@@ -539,8 +550,6 @@ struct DynamicCommentRepliesSheet: View {
     @State private var composerTarget: DynamicCommentComposerTarget?
     @StateObject private var richCommentDrafts = RichCommentDraftStore()
     @StateObject private var commentActionCoordinator = CommentActionCoordinator()
-    @StateObject private var treeCoordinator: CommentReplyTreeCoordinator
-    @State private var didCompleteLoadedAnchorScroll = false
     init(
         rootComment: Comment, replyStore: DynamicCommentReplyStore, api: BiliAPIClient, initialReplyID: Int? = nil,
         initialDialogReply: Comment? = nil, composerExtras: RichCommentComposerExtras? = nil,
@@ -561,13 +570,6 @@ struct DynamicCommentRepliesSheet: View {
         let effectiveInitialDialogReply =
             api.libraryStore.defaultCommentReplySheetViewMode == .tree ? nil : initialDialogReply
         _dialogPath = State(initialValue: effectiveInitialDialogReply.map { [$0] } ?? [])
-        _treeCoordinator = StateObject(
-            wrappedValue: CommentReplyTreeCoordinator(initialMode: api.libraryStore.defaultCommentReplySheetViewMode))
-    }
-    private func treeStateSnapshot() -> (Int, Bool, Bool, Bool) {
-        let current = replyStore.repliesSnapshot(for: rootComment)
-        let failed = if case .failed = current.state { true } else { false }
-        return (current.replies.count, current.hasMoreReplies, current.foldCard != nil, failed)
     }
     private func performReplySubmission(
         target: DynamicCommentComposerTarget, message: String, pictures: [DynamicCommentImage]?,
@@ -595,74 +597,18 @@ struct DynamicCommentRepliesSheet: View {
         }
     }
     var body: some View {
-        let horizontalPadding = LibraryStore.standardPageHorizontalInset
-        let snapshot = replyStore.repliesSnapshot(for: rootComment)
-        let totalReplyCount = max(rootComment.replyCount ?? 0, snapshot.replies.count)
         CommentThreadNavigationContainer(
             path: $dialogPath, onDismiss: { dismiss() },
             onRefreshRoot: { Task { await replyStore.reloadReplies(for: rootComment) } },
             onRefreshDestination: { reply in Task { await replyStore.reloadDialog(for: rootComment, reply: reply) } },
             rootContent: {
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 0) {
-                            DynamicCommentReplyRootView(
-                                comment: rootComment,
-                                reply: { composerTarget = .reply(root: rootComment, parent: rootComment) }
-                            ).padding(.horizontal, horizontalPadding).padding(.vertical, 8)
-                            CommentSheetSectionBand()
-                            CommentRepliesHeaderBar(
-                                totalCount: totalReplyCount, selectedSort: replyStore.replySort(for: rootComment),
-                                isInteractive: !snapshot.state.isLoading,
-                                isTreeMode: treeCoordinator.isTreeMode,
-                                isLoadingAllForTree: treeCoordinator.isLoadingAllForTree,
-                                treeProgress: treeCoordinator.loadProgress,
-                                selectSort: { sort in Task { await replyStore.selectReplySort(sort, for: rootComment) }
-                                }
-                            ).padding(.horizontal, horizontalPadding).padding(.vertical, 10)
-                            DynamicCommentRepliesContent(
-                                rootComment: rootComment, replyStore: replyStore, highlightedReplyID: initialReplyID,
-                                treeCoordinator: treeCoordinator,
-                                blockedAuthorMIDs: Set(api.libraryStore.blockedCommentAuthorMIDs.map(Int.init)),
-                                showDialog: { dialogPath.append($0) },
-                                replyToComment: { composerTarget = .reply(root: rootComment, parent: $0) })
-                        }
-                    }.accessibilityIdentifier("dynamic.replies.scroll").defersRemoteImageLoadsDuringFastScroll()
-                        .visibleInlineNavigationTitle("评论详情").nativeTopScrollEdgeEffect().task(
-                            id: "\(replyStore.contentRevision)-\(dialogPath.isEmpty)"
-                        ) {
-                            if dialogPath.isEmpty {
-                                await replyStore.loadReplies(for: rootComment, focusReplyID: initialReplyID)
-                            }
-                        }.task(
-                            id:
-                                "\(dialogPath.isEmpty)-\(initialReplyID ?? -1)-\(snapshot.state)-\(snapshot.replies.count)"
-                        ) {
-                            guard dialogPath.isEmpty, let targetID = initialReplyID, !didCompleteLoadedAnchorScroll,
-                                snapshot.replies.contains(where: { $0.id == targetID })
-                            else { return }
-                            let isLoaded = snapshot.state == .loaded
-                            try? await Task.sleep(for: .milliseconds(isLoaded ? 180 : 120))
-                            guard !Task.isCancelled else { return }
-                            if isLoaded { didCompleteLoadedAnchorScroll = true }
-                            if reduceMotion {
-                                proxy.scrollTo(targetID, anchor: .center)
-                            } else {
-                                withAnimation(.easeInOut(duration: 0.25)) { proxy.scrollTo(targetID, anchor: .center) }
-                            }
-                        }.onChange(of: treeCoordinator.focusScrollRevision) { _, _ in
-                            guard let targetID = treeCoordinator.focusedNodeID else { return }
-                            DispatchQueue.main.async {
-                                if reduceMotion {
-                                    proxy.scrollTo(targetID, anchor: .center)
-                                } else {
-                                    withAnimation(.easeInOut(duration: 0.25)) {
-                                        proxy.scrollTo(targetID, anchor: .center)
-                                    }
-                                }
-                            }
-                        }
-                }.environment(\.commentReplyChainProvider) { target in
+                DynamicCommentRepliesRootHost(
+                    rootComment: rootComment, replyStore: replyStore, api: api, initialReplyID: initialReplyID,
+                    isActiveScreen: dialogPath.isEmpty,
+                    defaultViewMode: api.libraryStore.defaultCommentReplySheetViewMode,
+                    showDialog: { dialogPath.append($0) },
+                    replyToComment: { composerTarget = .reply(root: rootComment, parent: $0) }
+                ).environment(\.commentReplyChainProvider) { target in
                     CommentReplyTreeBuilder.replyChain(
                         endingAt: target, in: replyStore.replies(for: rootComment), rootComment: rootComment)
                 }
@@ -678,12 +624,7 @@ struct DynamicCommentRepliesSheet: View {
                     return CommentReplyTreeBuilder.replyChain(endingAt: target, in: combined, rootComment: rootComment)
                 }
             }
-        ).commentTreeLoadConfirmation(coordinator: treeCoordinator) {
-            treeCoordinator.startLoadingAllAndEnableTree(
-                totalCount: totalReplyCount, stateProvider: treeStateSnapshot,
-                loadMore: { await replyStore.loadMoreReplies(for: rootComment) },
-                loadFolded: { await replyStore.loadFoldedReplies(for: rootComment) })
-        }.commentActionModals(coordinator: commentActionCoordinator, libraryStore: api.libraryStore)
+        ).commentActionModals(coordinator: commentActionCoordinator, libraryStore: api.libraryStore)
             .commentSheetPresentation(
                 level: .secondary, onDismiss: { dismiss() },
                 onRefresh: {
@@ -710,6 +651,104 @@ struct DynamicCommentRepliesSheet: View {
     }
 }
 
+private struct DynamicCommentRepliesRootHost: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let rootComment: Comment
+    @ObservedObject var replyStore: DynamicCommentReplyStore
+    let api: BiliAPIClient
+    let initialReplyID: Int?
+    let isActiveScreen: Bool
+    let showDialog: (Comment) -> Void
+    let replyToComment: (Comment) -> Void
+    @StateObject private var treeCoordinator: CommentReplyTreeCoordinator
+    @State private var didCompleteLoadedAnchorScroll = false
+    init(
+        rootComment: Comment, replyStore: DynamicCommentReplyStore, api: BiliAPIClient, initialReplyID: Int?,
+        isActiveScreen: Bool, defaultViewMode: CommentReplySheetViewMode, showDialog: @escaping (Comment) -> Void,
+        replyToComment: @escaping (Comment) -> Void
+    ) {
+        self.rootComment = rootComment
+        self.replyStore = replyStore
+        self.api = api
+        self.initialReplyID = initialReplyID
+        self.isActiveScreen = isActiveScreen
+        self.showDialog = showDialog
+        self.replyToComment = replyToComment
+        _treeCoordinator = StateObject(wrappedValue: CommentReplyTreeCoordinator(initialMode: defaultViewMode))
+    }
+    private func treeStateSnapshot() -> (Int, Bool, Bool, Bool) {
+        let current = replyStore.repliesSnapshot(for: rootComment)
+        let failed = if case .failed = current.state { true } else { false }
+        return (current.replies.count, current.hasMoreReplies, current.foldCard != nil, failed)
+    }
+    var body: some View {
+        let horizontalPadding = LibraryStore.standardPageHorizontalInset
+        let snapshot = replyStore.repliesSnapshot(for: rootComment)
+        let totalReplyCount = max(rootComment.replyCount ?? 0, snapshot.replies.count)
+        let blockedAuthorMIDs = Set(api.libraryStore.blockedCommentAuthorMIDs.map(Int.init))
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    DynamicCommentReplyRootView(
+                        comment: rootComment, reply: { replyToComment(rootComment) }
+                    ).padding(.horizontal, horizontalPadding).padding(.vertical, 8)
+                    CommentSheetSectionBand()
+                    CommentRepliesHeaderBar(
+                        totalCount: totalReplyCount, selectedSort: replyStore.replySort(for: rootComment),
+                        isInteractive: !snapshot.state.isLoading,
+                        isTreeMode: treeCoordinator.isTreeMode,
+                        isLoadingAllForTree: treeCoordinator.isLoadingAllForTree,
+                        treeProgress: treeCoordinator.loadProgress,
+                        selectSort: { sort in Task { await replyStore.selectReplySort(sort, for: rootComment) } }
+                    ).padding(.horizontal, horizontalPadding).padding(.vertical, 10)
+                    DynamicCommentRepliesContent(
+                        rootComment: rootComment, snapshot: snapshot, replyStore: replyStore,
+                        highlightedReplyID: initialReplyID, treeCoordinator: treeCoordinator,
+                        blockedAuthorMIDs: blockedAuthorMIDs, showDialog: showDialog, replyToComment: replyToComment)
+                }
+            }.accessibilityIdentifier("dynamic.replies.scroll").defersRemoteImageLoadsDuringFastScroll()
+                .visibleInlineNavigationTitle("评论详情").nativeTopScrollEdgeEffect().task(
+                    id: "\(replyStore.contentRevision)-\(isActiveScreen)"
+                ) {
+                    if isActiveScreen {
+                        await replyStore.loadReplies(for: rootComment, focusReplyID: initialReplyID)
+                    }
+                }.task(
+                    id: "\(isActiveScreen)-\(initialReplyID ?? -1)-\(snapshot.state)-\(snapshot.replies.count)"
+                ) {
+                    guard isActiveScreen, let targetID = initialReplyID, !didCompleteLoadedAnchorScroll,
+                        snapshot.replies.contains(where: { $0.id == targetID })
+                    else { return }
+                    let isLoaded = snapshot.state == .loaded
+                    try? await Task.sleep(for: .milliseconds(isLoaded ? 180 : 120))
+                    guard !Task.isCancelled else { return }
+                    if isLoaded { didCompleteLoadedAnchorScroll = true }
+                    if reduceMotion {
+                        proxy.scrollTo(targetID, anchor: .center)
+                    } else {
+                        withAnimation(.easeInOut(duration: 0.25)) { proxy.scrollTo(targetID, anchor: .center) }
+                    }
+                }.onChange(of: treeCoordinator.focusScrollRevision) { _, _ in
+                    guard let targetID = treeCoordinator.focusedNodeID else { return }
+                    DispatchQueue.main.async {
+                        if reduceMotion {
+                            proxy.scrollTo(targetID, anchor: .center)
+                        } else {
+                            withAnimation(.easeInOut(duration: 0.25)) {
+                                proxy.scrollTo(targetID, anchor: .center)
+                            }
+                        }
+                    }
+                }
+        }.commentTreeLoadConfirmation(coordinator: treeCoordinator) {
+            treeCoordinator.startLoadingAllAndEnableTree(
+                totalCount: totalReplyCount, stateProvider: treeStateSnapshot,
+                loadMore: { await replyStore.loadMoreReplies(for: rootComment) },
+                loadFolded: { await replyStore.loadFoldedReplies(for: rootComment) })
+        }
+    }
+}
+
 private struct DynamicCommentDialogPageView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let rootComment, focusReply: Comment
@@ -731,8 +770,8 @@ private struct DynamicCommentDialogPageView: View {
                         .padding(.horizontal, horizontalPadding).padding(.top, 10).padding(.bottom, 4)
                         .accessibilityAddTraits(.isHeader)
                     DynamicCommentDialogContent(
-                        rootComment: rootComment, focusReply: focusReply, replyToComment: replyToComment,
-                        replyStore: replyStore)
+                        rootComment: rootComment, focusReply: focusReply, snapshot: snapshot,
+                        replyToComment: replyToComment, replyStore: replyStore)
                 }
             }.defersRemoteImageLoadsDuringFastScroll().visibleInlineNavigationTitle("对话详情").nativeTopScrollEdgeEffect().task(
                 id: replyStore.contentRevision
@@ -764,14 +803,14 @@ private struct DynamicCommentDialogPageView: View {
 struct DynamicCommentRepliesContent: View {
     @Environment(\.appThemeTintColor) private var appTintColor
     let rootComment: Comment
-    @ObservedObject var replyStore: DynamicCommentReplyStore
+    let snapshot: DynamicCommentRepliesSnapshot
+    let replyStore: DynamicCommentReplyStore
     let highlightedReplyID: Int?
-    @ObservedObject var treeCoordinator: CommentReplyTreeCoordinator
+    let treeCoordinator: CommentReplyTreeCoordinator
     var blockedAuthorMIDs: Set<Int> = []
     let showDialog: (Comment) -> Void
     let replyToComment: (Comment) -> Void
     var body: some View {
-        let snapshot = replyStore.repliesSnapshot(for: rootComment)
         let horizontalPadding = LibraryStore.standardPageHorizontalInset
         if snapshot.replies.isEmpty && snapshot.state.isLoading {
             CommentLoadingSkeletonList().padding(.horizontal, horizontalPadding).padding(.vertical, 6)
@@ -785,9 +824,8 @@ struct DynamicCommentRepliesContent: View {
             LazyVStack(alignment: .leading, spacing: 0) {
                 if treeCoordinator.isTreeMode {
                     let itemsByID = Dictionary(uniqueKeysWithValues: snapshot.replyItems.map { ($0.id, $0) })
-                    let nodes = CommentReplyTreeBuilder.buildVisibleNodes(
-                        replies: snapshot.replies, rootID: rootComment.rpid,
-                        collapsedNodeIDs: treeCoordinator.collapsedNodeIDs, blockedMIDs: blockedAuthorMIDs)
+                    let nodes = treeCoordinator.visibleNodes(
+                        replies: snapshot.replies, rootID: rootComment.rpid, blockedMIDs: blockedAuthorMIDs)
                     if !nodes.isEmpty && nodes.allSatisfy({ $0.depth == 0 && !$0.hasChildren }) {
                         Text("当前为树状视图（当前回复均为直接回复主评论，暂无嵌套分支）").font(.caption2).foregroundStyle(
                             CommentPalette.secondaryMeta
@@ -873,10 +911,10 @@ struct DynamicCommentRepliesContent: View {
 
 struct DynamicCommentDialogContent: View {
     let rootComment, focusReply: Comment
+    let snapshot: DynamicCommentDialogSnapshot
     let replyToComment: (Comment) -> Void
-    @ObservedObject var replyStore: DynamicCommentReplyStore
+    let replyStore: DynamicCommentReplyStore
     var body: some View {
-        let snapshot = replyStore.dialogSnapshot(for: rootComment, reply: focusReply)
         if snapshot.items.isEmpty && snapshot.state.isLoading {
             CommentLoadingSkeletonList().padding(.horizontal, 20).padding(.vertical, 6)
         } else if snapshot.items.isEmpty, case .failed(let message) = snapshot.state {
