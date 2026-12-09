@@ -167,37 +167,17 @@ private struct VideoDetailInitialContent: View {
             let fill = VideoDetailTheme.secondarySurface.opacity(VideoDetailSkeletonStyle.actionStripFillOpacity)
             VStack(alignment: .leading, spacing: 12) {
                 VideoDetailInfoLoadingPlaceholder(titleText: seedVideo.title)
-                if runtimeSettings.showsActionCounts {
-                    let capsuleLayout = VideoDetailActionCapsuleStripLayout(contentWidth: contentWidth)
-                    HStack(spacing: capsuleLayout.itemSpacing) {
+                HStack(spacing: stripLayout.actionSpacing) {
+                    Circle().fill(fill).frame(width: stripLayout.avatarImageSide, height: stripLayout.avatarImageSide)
+                        .frame(width: stripLayout.avatarColumnWidth, height: stripLayout.rowHeight).padding(
+                            .trailing, stripLayout.avatarActionSpacing - stripLayout.actionSpacing)
+                    ForEach(0..<4, id: \.self) { _ in
                         Circle().fill(fill).frame(
-                            width: capsuleLayout.avatarWidth, height: capsuleLayout.avatarWidth
-                        ).frame(width: capsuleLayout.avatarWidth, height: VideoDetailActionStrip.Metrics.rowHeight)
-                        ForEach(0..<3, id: \.self) { _ in
-                            Capsule().fill(fill).frame(
-                                width: capsuleLayout.capsuleWidth,
-                                height: min(VideoDetailActionStrip.Metrics.capsuleVisualHeight, capsuleLayout.capsuleWidth)
-                            ).frame(width: capsuleLayout.capsuleWidth, height: VideoDetailActionStrip.Metrics.rowHeight)
-                        }
-                        Circle().fill(fill).frame(
-                            width: capsuleLayout.moreWidth,
-                            height: min(VideoDetailActionStrip.Metrics.capsuleVisualHeight, capsuleLayout.moreWidth)
-                        ).frame(width: capsuleLayout.moreWidth, height: VideoDetailActionStrip.Metrics.rowHeight)
-                    }.frame(width: contentWidth, height: VideoDetailActionStrip.Metrics.rowHeight, alignment: .leading)
-                        .accessibilityHidden(true)
-                } else {
-                    HStack(spacing: stripLayout.actionSpacing) {
-                        Circle().fill(fill).frame(width: stripLayout.avatarImageSide, height: stripLayout.avatarImageSide)
-                            .frame(width: stripLayout.avatarColumnWidth, height: stripLayout.rowHeight).padding(
-                                .trailing, stripLayout.avatarActionSpacing - stripLayout.actionSpacing)
-                        ForEach(0..<4, id: \.self) { _ in
-                            Circle().fill(fill).frame(
-                                width: stripLayout.actionLabelSide, height: stripLayout.actionLabelSide
-                            ).frame(width: stripLayout.columnWidth, height: stripLayout.rowHeight)
-                        }
-                    }.frame(width: contentWidth, height: stripLayout.rowHeight, alignment: .leading).accessibilityHidden(
-                        true)
-                }
+                            width: stripLayout.actionLabelSide, height: stripLayout.actionLabelSide
+                        ).frame(width: stripLayout.columnWidth, height: stripLayout.rowHeight)
+                    }
+                }.frame(width: contentWidth, height: stripLayout.rowHeight, alignment: .leading).accessibilityHidden(
+                    true)
             }.frame(width: contentWidth, alignment: .leading).allowsHitTesting(false).padding(.horizontal, inset)
             if !seedVideo.isPGCEpisode && (seedVideo.pages?.count ?? 1) > 1 {
                 HStack(spacing: 10) {

@@ -480,7 +480,8 @@ struct MineDetailAndCommentSettingsSection: View {
                 set: { libraryStore.setVideoDetailActionButtonStyle($0) }
             ) { ForEach(VideoDetailActionButtonStyle.allCases) { style in Text(style.title).tag(style) } }
             MineSettingsToggle(
-                "显示操作按钮数量", info: "开启后，视频播放页的点赞、投币与收藏按钮以固定宽度等距胶囊展示互动数量；数量为 0 时胶囊内仅居中显示图标。",
+                "显示操作按钮数量",
+                info: "开启后，视频播放页的点赞、投币与收藏按钮右上角以简洁角标展示互动数量（1000 以下显示具体数值，1000 以上按 1k、100k、1m 格式展示；数量为 0 时不显示角标）。",
                 get: { libraryStore.showsVideoDetailActionCounts },
                 set: { libraryStore.setShowsVideoDetailActionCounts($0) }
             ).accessibilityIdentifier("settings.display.showsVideoDetailActionCounts")

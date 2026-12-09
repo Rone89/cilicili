@@ -8953,3 +8953,24 @@
   - 真机 `RCe2027`（`iPhone 18 Pro Max`，UDID `00008160-001C311028434036`）：编译 `Release` Build `2.0.3 (682)` 成功（`** BUILD SUCCEEDED **`），通过 `make device-install` 完成签名校验（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `f8646978f0c30ae1225f9e6161083ca1d30d280f7eed466e1118fa904d5caeb4`），已原位覆盖安装并成功自动拉起应用。
 - **待真机验收**：
   - 待用户在真机 `RCe2027`（Build `682`）复核：首页顶栏 WCAG AA 未读红点与菜单内未读数、长按视频卡「分享视频」、方案 B 精简后的双列「上次看到这里」卡片与单列 AX 换行、断网滑到底部 `44pt` 分页重试条；动态页顶部「最常访问」骨架 shimmer 与 `● 直播中` 徽标、方案 A 长按头像「只看 TA 的动态」与选中 UP 顶部条「全部」一键清除、UP 主选择器原生搜索空态；以及动态瀑布流 `44pt` 作者/点赞热区与长按菜单、亮白配图上替换内容层玻璃后的 `GIF / 长图 / 充电专属` 高对比度暗底微胶囊和 `44pt` 可点击收起操作提示条。
+
+
+### 本轮更新（2026-12-09：Apple HIG Part 21 全站顶部边缘 `.soft` 统一与视频操作按钮右上角 `k/m` 角标重构，Build 683 / 684）
+- **分支与工作区**：独立 worktree `/Users/rayc/Desktop/ccswift/build/worktrees/ui-hig-polish`，分支 `feat/apple-hig-ui-polish`（本地提交，未推送；主仓 `/Users/rayc/Desktop/ccswift` 保持干净未改动）。
+- **已实现改动**：
+  1. **全站顶部滚动边缘统一为 `.soft`（仅保留暂停视频播放页 `.hard`）**（`LiquidGlassTabBar.swift`、`RootTabView.swift`、`AccountMessageCenterView.swift`、`AccountLibraryManagement.swift`、`AccountPrivateMessageViews.swift`、`VideoDetailShellContentView.swift`）：
+     - 将 `TopScrollEdgePolicy` 调整为全站常规页、二级推入页与 Sheet 均启用 `.scrollEdgeEffectStyle(.soft, for: .top)`，并统一保持 `.toolbarBackground(.automatic, for: .navigationBar)` 以确保 iOS 26/27 顶部渐进模糊正确渲染。
+     - 同步切换 `RootTabView` 根页导航栈、消息中心、收藏/历史管理页、私信会话页（移除残留的 `.toolbarBackground(.hidden, for: .navigationBar)`）及 UIKit 分栏详情页（`VideoDetailShellContentView.swift`）为 `.soft` 顶部边缘。
+     - **显式保留 `.hard` 例外**：暂停态视频播放页（`VideoDetailTabSwipeNavigation.swift:308` 与 `VideoDetailView.swift:1210`）保持原样 `.hard` 不变。
+  2. **视频操作按钮数量重构为对称 5 圆钮 + 右上角 `k/m` 紧凑角标**（`VideoDetailInfoAndActionStrip.swift`、`VideoDetailView.swift`、`MineSettingsViews.swift`）：
+     - 重写 `VideoDetailActionCountFormatter.badgeText(for:)`：`<= 0` 或 `nil` 不显示角标；`< 1000` 显示精确数值（如 `12`、`37`、`999`）；`1000..<10000` 保留 1 位小数并去 `.0`（如 `1k`、`2.2k`、`9.9k`）；`10000..<1000000` 取整 `k`（如 `10k`、`100k`、`999k`）；`1000000..<10000000` 保留 1 位小数并去 `.0`（如 `1m`、`1.2m`）；千万级以上取整 `m`、十亿级 `b`。
+     - 新增 `VideoDetailActionCountBadgePolicy` 与 `VideoDetailActionCountCornerBadge`：无论是否开启「显示操作按钮数量」，操作栏与加载骨架屏均保持对称 5 枚 `44pt` 圆钮（零纵向增高、骨架到加载完成零跳变），在点赞 / 投币 / 收藏圆钮右上角悬浮 `16.5pt` 紧凑角标，配备显式匹配 SwiftUI `colorScheme` 的 `1.5pt` 外置背景镂空描边（免疫视频页窗口级 `.dark` 状态栏覆盖）、选中主题实心底 + 白字 / 未选中低扰中性胶囊高对比度、`.numericText()` 减动效适配与安全水平偏移钳位；清理废弃的胶囊渲染辅助代码并同步更新设置页说明文案。
+  3. **测试与契约同步**（`AdaptiveLayoutAndPlayerIdentityTests.swift`、`DynamicInteractionAndDetailTests.swift`、`AppleHIGPartTwentyOneCraftTests.swift`）：
+     - 更新 `TopScrollEdgePolicy` 契约断言与 `VideoDetailActionCountFormatter` / 圆钮角标像素对比度测试，新增 `AppleHIGPartTwentyOneCraftTests`（3 项专项用例）。
+- **已验证结果**（复用主仓共享 `Xcode-27` 缓存）：
+  - `iPhone 18 Pro Max (iOS 27.0)` 模拟器（UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，Build `2.0.3 (683)`，`-parallel-testing-enabled NO`）：
+    - 全部 21 组 Apple HIG 套件（Part 1–21 共 **87/87**，含新增 `AppleHIGPartTwentyOneCraftTests` **3/3**）、`DynamicInteractionAndDetailTests`（**20/20**，含窗口级 `.dark` 覆盖下 `.liquidGlass` / `.plain` 双样式圆钮与角标像素对比度测试）、`AdaptiveLayoutAndPlayerIdentityTests/testTopScrollEdgePolicySeparatesSheetSoftBlurFromRootAutomaticChrome`（**1/1**）与 `RootTabBarVisibilityTests`（**25/25**）全部通过；`PlaybackDetailSharedLayoutTests` 中暂停播放页 `.hard` 边缘与折叠滑动用例全部通过（55/56，仅 1 项与本轮改动无关的既有异步析构用例 `testSystemRotationNotifiesOuterToolbarWithoutFullscreenButton` 失败）。
+    - 静态扫描确认：根 TabBar 规则 `0` 违规；全仓 `.hard` 顶部滚动边缘仅保留在暂停视频播放页两处（`VideoDetailTabSwipeNavigation.swift:308`、`VideoDetailView.swift:1210`）；无残留隐藏导航栏背景的冲突调用。
+  - 真机 `RCe2027`（`iPhone 18 Pro Max`，UDID `00008160-001C311028434036`）：编译 `Release` Build `2.0.3 (684)` 成功（`** BUILD SUCCEEDED **`），通过 `make device-install` 完成签名校验（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `ef438dd09eaf62549de1142c4bd5f4879e7c86cd1638a442048eb9e4ad9cf931`），已原位覆盖安装并成功自动拉起应用。
+- **待真机验收**：
+  - 待用户在真机 `RCe2027`（Build `684`）复核：首页 / 动态 / 直播 / 我的 / 搜索 / 二级设置页 / 收藏历史 / 消息中心与私信会话顶部的 `.soft` 渐进模糊过渡效果；暂停视频并上滑折叠后的播放页顶部 `.hard` 边缘保持原样；以及视频详情页开启「显示操作按钮数量」后，`.liquidGlass` 与 `.plain` 双样式下 5 圆钮对称排列、右上角 `12 / 999 / 1k / 2.2k / 100k / 1m` 角标镂空描边与点赞/投币/收藏选中切换观感。

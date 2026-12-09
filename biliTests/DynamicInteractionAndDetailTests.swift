@@ -115,9 +115,16 @@ import XCTest
         XCTAssertNil(VideoDetailActionCountFormatter.badgeText(for: 0), "零值应自动收敛为纯图标，不显示 0")
         XCTAssertNil(VideoDetailActionCountFormatter.badgeText(for: -3))
         XCTAssertEqual(VideoDetailActionCountFormatter.badgeText(for: 12), "12")
-        XCTAssertEqual(VideoDetailActionCountFormatter.badgeText(for: 4206), "4206")
-        XCTAssertEqual(VideoDetailActionCountFormatter.badgeText(for: 18_420), "1.8万")
-        XCTAssertEqual(VideoDetailActionCountFormatter.badgeText(for: 1_286_000), "128.6万")
+        XCTAssertEqual(VideoDetailActionCountFormatter.badgeText(for: 999), "999")
+        XCTAssertEqual(VideoDetailActionCountFormatter.badgeText(for: 1_000), "1k")
+        XCTAssertEqual(VideoDetailActionCountFormatter.badgeText(for: 2_200), "2.2k")
+        XCTAssertEqual(VideoDetailActionCountFormatter.badgeText(for: 4_206), "4.2k")
+        XCTAssertEqual(VideoDetailActionCountFormatter.badgeText(for: 18_420), "18k")
+        XCTAssertEqual(VideoDetailActionCountFormatter.badgeText(for: 100_000), "100k")
+        XCTAssertEqual(VideoDetailActionCountFormatter.badgeText(for: 999_999), "999k")
+        XCTAssertEqual(VideoDetailActionCountFormatter.badgeText(for: 1_000_000), "1m")
+        XCTAssertEqual(VideoDetailActionCountFormatter.badgeText(for: 1_286_000), "1.2m")
+        XCTAssertEqual(VideoDetailActionCountFormatter.badgeText(for: 12_000_000), "12m")
 
         for width in [CGFloat(342), 358, 370, 408, 596, 768] {
             let capsuleLayout = VideoDetailActionCapsuleStripLayout(contentWidth: width)
@@ -285,12 +292,13 @@ import XCTest
             )
             ctx.draw(rawCGImage, in: CGRect(x: 0, y: 0, width: pixelWidth, height: pixelHeight))
 
-            // 采样第一个未选中点赞胶囊（"👍 37"）所在区域的最小像素亮度，确保文字在浅色玻璃上未被反白或毛玻璃遮盖
-            let layout = VideoDetailActionCapsuleStripLayout(contentWidth: width)
-            let likeMinX = Int((12 + layout.avatarWidth + layout.itemSpacing + 6) * format.scale)
-            let likeMaxX = Int((12 + layout.avatarWidth + layout.itemSpacing + layout.capsuleWidth - 6) * format.scale)
-            let minY = Int(14 * format.scale)
-            let maxY = Int(54 * format.scale)
+            // 采样第一个未选中点赞圆钮及其右上角角标（"37"）区域的最小像素亮度，确保图标与角标在浅色模式下未被窗口级 .dark 覆盖反白
+            let layout = VideoDetailActionStripLayout(contentWidth: width)
+            let likeOriginX = 12 + layout.avatarColumnWidth + layout.avatarActionSpacing
+            let likeMinX = Int(likeOriginX * format.scale)
+            let likeMaxX = Int((likeOriginX + layout.columnWidth + 12) * format.scale)
+            let minY = Int(8 * format.scale)
+            let maxY = Int(56 * format.scale)
 
             var darkestLuma: Double = 1.0
             var brightestLuma: Double = 0.0
@@ -308,24 +316,24 @@ import XCTest
             if style == .liquidGlass {
                 XCTAssertLessThan(
                     darkestLuma, 0.25,
-                    "liquidGlass 下应保持系统 .primary 清晰主色 (darkest=\(darkestLuma), brightest=\(brightestLuma))"
+                    "liquidGlass 下圆钮与角标应保持系统 .primary 清晰主色 (darkest=\(darkestLuma), brightest=\(brightestLuma))"
                 )
                 XCTAssertGreaterThan(
                     brightestLuma - darkestLuma, 0.60,
-                    "liquidGlass 下文字与底色亮度差 \(brightestLuma - darkestLuma) 应保持高对比清晰度"
+                    "liquidGlass 下角标文字与底色亮度差 \(brightestLuma - darkestLuma) 应保持高对比清晰度"
                 )
             } else {
                 XCTAssertGreaterThan(
                     darkestLuma, 0.24,
-                    "plain 普通样式应恢复系统 .secondary 柔和次级灰而非加深死黑 (darkest=\(darkestLuma))"
+                    "plain 普通样式应保持柔和次级灰而非死黑 (darkest=\(darkestLuma))"
                 )
                 XCTAssertLessThan(
                     darkestLuma, 0.62,
-                    "plain 普通样式 .secondary 次级灰不得因窗口 .dark 覆盖反白消失 (darkest=\(darkestLuma))"
+                    "plain 普通样式角标与图标不得因窗口 .dark 覆盖反白消失 (darkest=\(darkestLuma))"
                 )
                 XCTAssertGreaterThan(
                     brightestLuma - darkestLuma, 0.28,
-                    "plain 普通样式次级灰文字与胶囊底色仍需保持清晰可读对比度 (diff=\(brightestLuma - darkestLuma))"
+                    "plain 普通样式角标文字与底色仍需保持清晰可读对比度 (diff=\(brightestLuma - darkestLuma))"
                 )
             }
         }

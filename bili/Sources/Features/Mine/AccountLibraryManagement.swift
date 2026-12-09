@@ -743,7 +743,8 @@ private struct AccountLibraryNavigationChromeModifier: ViewModifier {
     func body(content: Content) -> some View {
         if isRootTabContent {
             content.navigationTitle("").navigationBarTitleDisplayMode(.inline)
-                .toolbarBackground(.hidden, for: .navigationBar)
+                .scrollEdgeEffectStyle(.soft, for: .top)
+                .toolbarBackground(.automatic, for: .navigationBar)
                 .toolbarVisibility(.visible, for: .navigationBar)
         } else {
             content.visibleInlineNavigationTitle(title)

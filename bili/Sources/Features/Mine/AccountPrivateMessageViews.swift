@@ -790,9 +790,7 @@ struct AccountPrivateMessageConversationView: View {
                 $0.size.width
             } action: { _, width in
                 conversationWidth = width
-            }.navigationTitle(session.actor.name).toolbarTitleDisplayMode(.inline).toolbarBackground(
-                .hidden, for: .navigationBar
-            ).nativeTopScrollEdgeEffect().toolbar {
+            }.navigationTitle(session.actor.name).toolbarTitleDisplayMode(.inline).nativeTopScrollEdgeEffect().toolbar {
                 ToolbarItem(placement: .principal) { NativePrivateMessageHeader(actor: session.actor) }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
