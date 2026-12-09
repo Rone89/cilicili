@@ -1240,7 +1240,8 @@ nonisolated enum SponsorBlockServerPolicy {
     static func normalizeServerURL(_ raw: String) -> URL? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
-        let withoutTrailingSlash = trimmed.replacingOccurrences(of: "/+$", with: "", options: .regularExpression)
+        var withoutTrailingSlash = trimmed
+        while withoutTrailingSlash.last == "/" { withoutTrailingSlash.removeLast() }
         guard var components = URLComponents(string: withoutTrailingSlash),
             let scheme = components.scheme?.lowercased(), scheme == "https" || scheme == "http",
             let host = components.host, !host.isEmpty,

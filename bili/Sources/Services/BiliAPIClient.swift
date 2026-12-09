@@ -56,18 +56,41 @@ nonisolated enum WBISigner {
         charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.~")
     static func sign(_ params: [String: String], keys: WBIKeys, timestamp: Int = Int(Date().timeIntervalSince1970))
         -> [String: String] {
-        let raw = Array(keys.imgKey + keys.subKey)
-        let mixinKey = mixinKeyEncTab.prefix(32).compactMap { raw.indices.contains($0) ? String(raw[$0]) : nil }
-            .joined()
+        let mixinKey = makeMixinKey(imgKey: keys.imgKey, subKey: keys.subKey)
         var all = params
         all["wts"] = String(timestamp)
         let query = all.keys.sorted().map { key in
-            let sanitized = (all[key] ?? "").replacingOccurrences(of: "[!'()*]", with: "", options: .regularExpression)
+            let rawValue = all[key] ?? ""
+            let sanitized = sanitizeWBIValue(rawValue)
             let encoded = sanitized.addingPercentEncoding(withAllowedCharacters: allowed) ?? sanitized
             return "\(key)=\(encoded)"
         }.joined(separator: "&")
         all["w_rid"] = BiliAPIClient.md5Hex(query + mixinKey)
         return all
+    }
+    static func sanitizeWBIValue(_ value: String) -> String {
+        let utf8 = value.utf8
+        guard utf8.contains(where: { $0 == 0x21 || $0 == 0x27 || $0 == 0x28 || $0 == 0x29 || $0 == 0x2A }) else {
+            return value
+        }
+        var filtered = String.UnicodeScalarView()
+        filtered.reserveCapacity(value.unicodeScalars.count)
+        for scalar in value.unicodeScalars {
+            switch scalar.value {
+            case 0x21, 0x27, 0x28, 0x29, 0x2A: continue
+            default: filtered.append(scalar)
+            }
+        }
+        return String(filtered)
+    }
+    private static func makeMixinKey(imgKey: String, subKey: String) -> String {
+        let combined = Array((imgKey + subKey).utf8)
+        var bytes: [UInt8] = []
+        bytes.reserveCapacity(32)
+        for index in mixinKeyEncTab.prefix(32) where combined.indices.contains(index) {
+            bytes.append(combined[index])
+        }
+        return String(decoding: bytes, as: UTF8.self)
     }
 }
 

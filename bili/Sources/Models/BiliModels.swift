@@ -928,10 +928,22 @@ nonisolated struct RecommendFeedDescButton: Decodable, Hashable, Sendable {
     }
     private nonisolated static func mid(from uri: String?) -> Int? {
         guard let uri, !uri.isEmpty else { return nil }
-        for (pattern, prefix) in [(#"space/(\d+)"#, "space/"), (#"vmid=(\d+)"#, "vmid=")] {
-            if let range = uri.range(of: pattern, options: .regularExpression) {
-                return Int(uri[range].dropFirst(prefix.count))
+        for prefix in ["space/", "vmid="] {
+            if let value = firstUnsignedInteger(after: prefix, in: uri) { return value }
+        }
+        return nil
+    }
+    private nonisolated static func firstUnsignedInteger(after prefix: String, in text: String) -> Int? {
+        var searchStart = text.startIndex
+        while let prefixRange = text.range(of: prefix, range: searchStart..<text.endIndex) {
+            var digitEnd = prefixRange.upperBound
+            while digitEnd < text.endIndex, text[digitEnd].isASCII, text[digitEnd].isNumber {
+                digitEnd = text.index(after: digitEnd)
             }
+            if digitEnd > prefixRange.upperBound, let parsed = Int(text[prefixRange.upperBound..<digitEnd]) {
+                return parsed
+            }
+            searchStart = prefixRange.upperBound
         }
         return nil
     }
@@ -3319,8 +3331,19 @@ nonisolated enum DynamicJSONValue: Codable, Hashable, Sendable {
         }
     }
     private static func pgcID(from text: String?, prefix: String) -> Int? {
-        guard let text, let range = text.range(of: "\(prefix)/?[0-9]+", options: .regularExpression) else { return nil }
-        return positiveID(Int(String(text[range].filter(\.isNumber))))
+        guard let text, !text.isEmpty else { return nil }
+        var searchStart = text.startIndex
+        while let prefixRange = text.range(of: prefix, range: searchStart..<text.endIndex) {
+            var cursor = prefixRange.upperBound
+            if cursor < text.endIndex, text[cursor] == "/" { cursor = text.index(after: cursor) }
+            let digitStart = cursor
+            while cursor < text.endIndex, text[cursor].isASCII, text[cursor].isNumber {
+                cursor = text.index(after: cursor)
+            }
+            if cursor > digitStart, let parsed = positiveID(Int(text[digitStart..<cursor])) { return parsed }
+            searchStart = prefixRange.upperBound
+        }
+        return nil
     }
     private static func positiveID(_ value: Int?) -> Int? { (value ?? 0) > 0 ? value : nil }
 }
@@ -3405,9 +3428,22 @@ nonisolated struct DynamicPortalLiveUser: Decodable, Hashable {
         face = c.lossyStr(.face)?.normalizedBiliURL()
         title = c.lossyStr(.title)
         roomID = c.lossyInt(.roomID, .roomIDAlt, .roomIDCamel)
-            ?? c.lossyStr(.jumpURL).flatMap { raw in
-                raw.range(of: #"\d+"#, options: .regularExpression).flatMap { Int(raw[$0]) }
+            ?? c.lossyStr(.jumpURL).flatMap(Self.firstPositiveInteger(in:))
+    }
+    private static func firstPositiveInteger(in text: String) -> Int? {
+        var cursor = text.startIndex
+        while cursor < text.endIndex {
+            if text[cursor].isASCII, text[cursor].isNumber {
+                let start = cursor
+                while cursor < text.endIndex, text[cursor].isASCII, text[cursor].isNumber {
+                    cursor = text.index(after: cursor)
+                }
+                if let parsed = Int(text[start..<cursor]) { return parsed }
+            } else {
+                cursor = text.index(after: cursor)
             }
+        }
+        return nil
     }
     var owner: VideoOwner { VideoOwner(mid: mid, name: uname, face: face) }
     var liveRoom: LiveRoom? {

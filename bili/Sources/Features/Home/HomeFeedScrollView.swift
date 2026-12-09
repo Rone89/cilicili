@@ -139,9 +139,20 @@ enum HomeNativeRefreshLayout {
     static func targetOffsetY(restingTopOffsetY: CGFloat) -> CGFloat { restingTopOffsetY - revealDistance }
 }
 
-private struct HomeTitleScrollSample: Equatable {
+struct HomeTitleScrollSample: Equatable {
     let sum, insetsTop: CGFloat
     let isAtTop: Bool
+    static func quantized(sum: CGFloat, insetsTop: CGFloat) -> Self {
+        let clampedInsets = (insetsTop * 2).rounded() / 2
+        let isAtTop = sum <= 0.5
+        let clampedSum: CGFloat
+        if sum > FeedChromeTitleState.fadeDistance + 4 {
+            clampedSum = FeedChromeTitleState.fadeDistance + 4
+        } else {
+            clampedSum = (sum * 2).rounded() / 2
+        }
+        return Self(sum: clampedSum, insetsTop: clampedInsets, isAtTop: isAtTop)
+    }
 }
 
 nonisolated private struct HomeFeedViewportGeometry: Equatable, Sendable {
@@ -208,7 +219,7 @@ struct HomeFeedScrollView<FeedContent: View>: View {
             }.refreshable(action: viewModel.refreshFromUserPull).onScrollGeometryChange(for: HomeTitleScrollSample.self)
             { geometry in
                 let sum = geometry.contentOffset.y + geometry.contentInsets.top
-                return HomeTitleScrollSample(sum: sum, insetsTop: geometry.contentInsets.top, isAtTop: sum <= 0.5)
+                return HomeTitleScrollSample.quantized(sum: sum, insetsTop: geometry.contentInsets.top)
             } action: { _, sample in
                 if isAtTop != sample.isAtTop { isAtTop = sample.isAtTop }
                 if sample.sum > 24 { viewModel.markColdStartScrollInteractionIfNeeded() }

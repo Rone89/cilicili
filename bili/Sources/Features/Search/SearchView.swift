@@ -5,7 +5,7 @@ struct SearchView: View {
     @EnvironmentObject private var dependencies: AppDependencies
     @EnvironmentObject private var libraryStore: LibraryStore
     @Environment(\.isRootTabContent) private var isRootTabContent
-    @ObservedObject var accessoryStore: SearchBottomAccessoryStore
+    let accessoryStore: SearchBottomAccessoryStore
     @ObservedObject var holder: SearchViewModelHolder
     @Binding var searchText: String
     var isSearchFocused: FocusState<Bool>.Binding
@@ -89,7 +89,7 @@ struct SearchContentView: View {
     @Environment(\.isRootTabContent) private var isRootTabContent
     @ObservedObject var viewModel: SearchViewModel
     let showsHotSearches: Bool
-    @ObservedObject var accessoryStore: SearchBottomAccessoryStore
+    let accessoryStore: SearchBottomAccessoryStore
     var titleState: FeedChromeTitleState? = nil
     var onDismissKeyboard: (() -> Void)? = nil
     var onFocusSearch: (() -> Void)? = nil

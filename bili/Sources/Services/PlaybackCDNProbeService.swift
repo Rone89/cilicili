@@ -538,7 +538,7 @@ nonisolated enum PlaybackCDNProbeService {
     private static func pathDescription(for url: URL) -> String {
         let path = url.path.lowercased()
         if path.contains("/upgcxcode/") { return "upgcxcode 媒体片段" }
-        if path.range(of: #"^/v\d+/resource"#, options: .regularExpression) != nil { return "MCDN resource" }
+        if URL.isMCDNResourcePath(path) { return "MCDN resource" }
         return url.pathExtension.isEmpty ? "媒体路径" : "\(url.pathExtension.lowercased()) 媒体路径"
     }
     private static func resolvedAddressFamilies(for host: String) throws -> Set<PlaybackNetworkAddressFamily> {

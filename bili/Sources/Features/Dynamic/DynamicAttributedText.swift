@@ -86,7 +86,7 @@ struct DynamicAttributedTextInput: Equatable {
             }
         }.joined(separator: "\u{1f}")
         return [
-            segmentKey, baseFont.fontName, "\(baseFont.pointSize)", "\(textColor.dynamicRGBAKey)", "\(emoteSize)",
+            segmentKey, baseFont.fontName, "\(baseFont.pointSize)", textColor.rgbaCacheKey, "\(emoteSize)",
             "\(maxLines ?? -1)", typographyRole?.rawValue ?? "", "\(lineSpacing)",
         ].joined(separator: "\u{1e}")
     }
@@ -119,9 +119,34 @@ struct DynamicAttributedTextInput: Equatable {
     func nativeAttributedPlainText(_ text: String) -> AttributedString {
         DynamicTextLineBreakStyle.attributedString(for: text, lineLimit: maxLines, lineSpacing: lineSpacing)
     }
+    private static let lineOverflowCache: NSCache<NSString, NSNumber> = {
+        let cache = NSCache<NSString, NSNumber>()
+        cache.countLimit = 512
+        return cache
+    }()
+    static func clearLineOverflowCache() { lineOverflowCache.removeAllObjects() }
     func exceedsMaximumLineCount(fittingWidth width: CGFloat) -> Bool {
         guard let maxLines, maxLines > 0, width.isFinite, width > 1 else { return false }
-        let textStorage = NSTextStorage(attributedString: render().attributedString)
+        let inputKey = cacheKey
+        let overflowKey = "\(inputKey)|w=\(Int(width.rounded()))|m=\(maxLines)" as NSString
+        if let cached = Self.lineOverflowCache.object(forKey: overflowKey) { return cached.boolValue }
+        let attributed: NSAttributedString
+        let canCacheResult: Bool
+        if let cachedRender = DynamicAttributedTextLabel.cachedRenderResult(for: inputKey) {
+            attributed = cachedRender.attributedString
+            canCacheResult = cachedRender.missingImageURLs.isEmpty
+        } else {
+            let rendered = render()
+            attributed = rendered.attributedString
+            canCacheResult = rendered.missingImageURLs.isEmpty
+            if canCacheResult {
+                DynamicAttributedTextLabel.storeCachedRenderResult(
+                    DynamicAttributedTextRenderResult(
+                        key: inputKey + "|", attributedString: rendered.attributedString, missingImageURLs: []),
+                    for: inputKey)
+            }
+        }
+        let textStorage = NSTextStorage(attributedString: attributed)
         let layoutManager = NSLayoutManager()
         let textContainer = NSTextContainer(size: CGSize(width: width, height: .greatestFiniteMagnitude))
         textContainer.lineFragmentPadding = 0
@@ -134,15 +159,22 @@ struct DynamicAttributedTextInput: Equatable {
         var lineCount = 0
         var glyphIndex = glyphRange.location
         let glyphRangeEnd = NSMaxRange(glyphRange)
+        var exceeds = false
         while glyphIndex < glyphRangeEnd {
             var lineRange = NSRange()
             layoutManager.lineFragmentRect(forGlyphAt: glyphIndex, effectiveRange: &lineRange)
             guard lineRange.length > 0 else { break }
             lineCount += 1
-            if lineCount > maxLines { return true }
+            if lineCount > maxLines {
+                exceeds = true
+                break
+            }
             glyphIndex = NSMaxRange(lineRange)
         }
-        return false
+        if canCacheResult {
+            Self.lineOverflowCache.setObject(NSNumber(value: exceeds), forKey: overflowKey)
+        }
+        return exceeds
     }
     func render() -> (attributedString: NSAttributedString, missingImageURLs: [URL]) {
         let result = NSMutableAttributedString()
@@ -216,17 +248,6 @@ struct DynamicAttributedTextInput: Equatable {
     }
 }
 
-extension UIColor {
-    fileprivate var dynamicRGBAKey: String {
-        var r: CGFloat = 0
-        var g: CGFloat = 0
-        var b: CGFloat = 0
-        var a: CGFloat = 0
-        getRed(&r, green: &g, blue: &b, alpha: &a)
-        return "\(r),\(g),\(b),\(a)"
-    }
-}
-
 // MARK: - TextKit Attributed Label
 
 struct DynamicAttributedTextLabel: UIViewRepresentable {
@@ -238,6 +259,16 @@ struct DynamicAttributedTextLabel: UIViewRepresentable {
     let onContentLayoutChange: (() -> Void)?
     let onExpand: (() -> Void)?
     private static let sharedRenderCache = DynamicAttributedTextRenderCache()
+    static func cachedRenderResult(for key: String) -> DynamicAttributedTextRenderResult? {
+        sharedRenderCache.result(for: key)
+    }
+    static func storeCachedRenderResult(_ result: DynamicAttributedTextRenderResult, for key: String) {
+        sharedRenderCache.set(result, for: key)
+    }
+    static func clearRenderCache() {
+        sharedRenderCache.clear()
+        DynamicAttributedTextInput.clearLineOverflowCache()
+    }
     init(
         input: DynamicAttributedTextInput, preferredWidth: CGFloat?, onURLTap: @escaping (URL) -> Void,
         onNonLinkTap: (() -> Void)?, onContentLayoutChange: (() -> Void)? = nil, onExpand: (() -> Void)? = nil
@@ -302,21 +333,24 @@ struct DynamicAttributedTextLabel: UIViewRepresentable {
             return valid(lastMeasuredWidth).map(ceil)
         }
         func render(_ input: DynamicAttributedTextInput) -> DynamicAttributedTextRenderResult {
-            if cachedInputKey == input.cacheKey, let cachedRenderResult { return cachedRenderResult }
-            if let result = DynamicAttributedTextLabel.sharedRenderCache.result(for: input.cacheKey) {
-                cachedInputKey = input.cacheKey
+            let inputKey = input.cacheKey
+            if cachedInputKey == inputKey, let cachedRenderResult { return cachedRenderResult }
+            if let result = DynamicAttributedTextLabel.sharedRenderCache.result(for: inputKey) {
+                cachedInputKey = inputKey
                 cachedRenderResult = result
                 return result
             }
             let result = input.render()
+            let missingSuffix =
+                result.missingImageURLs.isEmpty
+                ? "" : result.missingImageURLs.map(\.absoluteString).sorted().joined(separator: ",")
             let renderResult = DynamicAttributedTextRenderResult(
-                key: input.cacheKey + "|"
-                    + result.missingImageURLs.map(\.absoluteString).sorted().joined(separator: ","),
+                key: inputKey + "|" + missingSuffix,
                 attributedString: result.attributedString, missingImageURLs: result.missingImageURLs)
             if result.missingImageURLs.isEmpty {
-                DynamicAttributedTextLabel.sharedRenderCache.set(renderResult, for: input.cacheKey)
+                DynamicAttributedTextLabel.sharedRenderCache.set(renderResult, for: inputKey)
             }
-            cachedInputKey = input.cacheKey
+            cachedInputKey = inputKey
             cachedRenderResult = renderResult
             return renderResult
         }
@@ -535,14 +569,23 @@ final class DynamicTextKitAttributedLabel: UIView {
 private final class DynamicAttributedTextRenderCache {
     private final class Entry {
         let result: DynamicAttributedTextRenderResult
-        init(_ result: DynamicAttributedTextRenderResult) { self.result = result }
+        let memoryCost: Int
+        init(_ result: DynamicAttributedTextRenderResult) {
+            self.result = result
+            self.memoryCost = max(result.attributedString.length * 32, 64)
+        }
     }
     private let cache = NSCache<NSString, Entry>()
-    init() { cache.countLimit = 900 }
+    init() {
+        cache.countLimit = 480
+        cache.totalCostLimit = 16 * 1024 * 1024
+    }
     func result(for key: String) -> DynamicAttributedTextRenderResult? { cache.object(forKey: key as NSString)?.result }
     func set(_ result: DynamicAttributedTextRenderResult, for key: String) {
-        cache.setObject(Entry(result), forKey: key as NSString)
+        let entry = Entry(result)
+        cache.setObject(entry, forKey: key as NSString, cost: entry.memoryCost)
     }
+    func clear() { cache.removeAllObjects() }
 }
 
 struct DynamicAttributedTextRenderResult {

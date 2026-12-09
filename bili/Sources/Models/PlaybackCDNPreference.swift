@@ -296,8 +296,7 @@ extension URL {
     fileprivate nonisolated var isCleanBiliMirrorURL: Bool { isRewritableBiliMirrorURL && !hasMCDNQuery }
     fileprivate nonisolated var isIPorMCDNHost: Bool {
         guard let host = host?.lowercased() else { return false }
-        return host.contains(".mcdn.bilivideo.")
-            || host.range(of: #"^\d{1,3}(\.\d{1,3}){3}$"#, options: .regularExpression) != nil
+        return host.contains(".mcdn.bilivideo.") || Self.isIPv4LiteralHost(host)
     }
     fileprivate nonisolated var isMCDNHost: Bool {
         isIPorMCDNHost || host?.lowercased().hasSuffix(".edge.mountaintoys.cn") == true
@@ -309,14 +308,45 @@ extension URL {
             || host.hasPrefix("upos-tf-") || host.hasPrefix("proxy-tf-")
     }
     fileprivate nonisolated var isMCDNResourceURL: Bool {
-        isIPorMCDNHost && path.range(of: #"^/v\d+/resource"#, options: .regularExpression) != nil
+        isIPorMCDNHost && Self.isMCDNResourcePath(path)
     }
     fileprivate nonisolated var isSZBDYDURL: Bool { host?.localizedCaseInsensitiveContains("szbdyd.com") == true }
     fileprivate nonisolated var hasMCDNQuery: Bool {
-        URLComponents(url: self, resolvingAgainstBaseURL: false)?.queryItems?.contains {
+        guard let query = query, query.localizedCaseInsensitiveContains("mcdn") else { return false }
+        return URLComponents(url: self, resolvingAgainstBaseURL: false)?.queryItems?.contains {
             $0.name.localizedCaseInsensitiveCompare("os") == .orderedSame
                 && $0.value?.localizedCaseInsensitiveCompare("mcdn") == .orderedSame
         } == true
+    }
+    nonisolated static func isIPv4LiteralHost(_ host: String) -> Bool {
+        let bytes = Array(host.utf8)
+        guard bytes.count >= 7, bytes.count <= 15 else { return false }
+        var parts = 0
+        var digitsInPart = 0
+        for byte in bytes {
+            if byte == 0x2E { // '.'
+                guard digitsInPart >= 1, digitsInPart <= 3 else { return false }
+                parts += 1
+                digitsInPart = 0
+            } else if byte >= 0x30 && byte <= 0x39 {
+                digitsInPart += 1
+                if digitsInPart > 3 { return false }
+            } else {
+                return false
+            }
+        }
+        return parts == 3 && digitsInPart >= 1 && digitsInPart <= 3
+    }
+    nonisolated static func isMCDNResourcePath(_ path: String) -> Bool {
+        let bytes = Array(path.utf8)
+        guard bytes.count >= 12, bytes[0] == 0x2F, bytes[1] == 0x76 else { return false } // "/v"
+        var index = 2
+        while index < bytes.count, bytes[index] >= 0x30, bytes[index] <= 0x39 { index += 1 }
+        guard index > 2 else { return false }
+        let suffix: [UInt8] = [0x2F, 0x72, 0x65, 0x73, 0x6F, 0x75, 0x72, 0x63, 0x65] // "/resource"
+        guard index + suffix.count <= bytes.count else { return false }
+        for offset in 0..<suffix.count where bytes[index + offset] != suffix[offset] { return false }
+        return true
     }
     fileprivate nonisolated var proxiedTFURL: URL? {
         var components = URLComponents()

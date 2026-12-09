@@ -87,7 +87,9 @@ nonisolated enum BiliCommentTimestampExtractor {
         let h = clamped / 3600
         let m = (clamped % 3600) / 60
         let s = clamped % 60
-        return h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%02d:%02d", m, s)
+        let mText = m < 10 ? "0\(m)" : "\(m)"
+        let sText = s < 10 ? "0\(s)" : "\(s)"
+        return h > 0 ? "\(h):\(mText):\(sText)" : "\(mText):\(sText)"
     }
 }
 
@@ -711,15 +713,26 @@ struct BiliEmoteRenderInput {
     private var topics: [String: CommentTopic] { content?.topics ?? [:] }
     private var vote: CommentVoteRef? { content?.vote }
     var cacheKey: String {
-        let commentEmoteKey = (content?.emotes ?? [:]).map {
-            "\($0.key)=\($0.value.displayURL ?? ""):\($0.value.effectiveSizeScale)"
-        }.sorted().joined(separator: "|")
-        let inlineEmoteKey = inlineEmotes.map {
-            "\($0.key)=\($0.value.displayURL ?? ""):\($0.value.width ?? 0)x\($0.value.height ?? 0):\($0.value.effectiveSizeScale)"
-        }.sorted().joined(separator: "|")
-        let mentionKey = mentions.map { "\($0.text)=\($0.mid.map(String.init) ?? ""):\($0.url ?? "")" }.sorted().joined(
-            separator: "|")
-        let topicKey = topics.map { "\($0.key)=\($0.value.link ?? "")" }.sorted().joined(separator: "|")
+        let rawEmotes = content?.emotes
+        let commentEmoteKey: String =
+            if let rawEmotes, !rawEmotes.isEmpty {
+                rawEmotes.map {
+                    "\($0.key)=\($0.value.displayURL ?? ""):\($0.value.effectiveSizeScale)"
+                }.sorted().joined(separator: "|")
+            } else { "" }
+        let inlineEmoteKey: String =
+            inlineEmotes.isEmpty
+            ? ""
+            : inlineEmotes.map {
+                "\($0.key)=\($0.value.displayURL ?? ""):\($0.value.width ?? 0)x\($0.value.height ?? 0):\($0.value.effectiveSizeScale)"
+            }.sorted().joined(separator: "|")
+        let mentionKey: String =
+            mentions.isEmpty
+            ? ""
+            : mentions.map { "\($0.text)=\($0.mid.map(String.init) ?? ""):\($0.url ?? "")" }.sorted().joined(
+                separator: "|")
+        let topicKey: String =
+            topics.isEmpty ? "" : topics.map { "\($0.key)=\($0.value.link ?? "")" }.sorted().joined(separator: "|")
         let voteKey = vote.map { "\($0.id):\($0.title)" } ?? ""
         return [
             trimmedMessage, commentEmoteKey, inlineEmoteKey, mentionKey, topicKey, voteKey, leadingName ?? "",
@@ -962,8 +975,17 @@ private enum BiliEmoteTextRole { case normal, accent }
 extension UIColor {
     private static let biliLightTraits = UITraitCollection(userInterfaceStyle: .light)
     private static let biliDarkTraits = UITraitCollection(userInterfaceStyle: .dark)
+    private static let biliRGBAKeyCache: NSCache<UIColor, NSString> = {
+        let cache = NSCache<UIColor, NSString>()
+        cache.countLimit = 128
+        return cache
+    }()
     var rgbaCacheKey: String {
-        "\(resolvedColor(with: Self.biliLightTraits).singleResolvedRGBAKey)/\(resolvedColor(with: Self.biliDarkTraits).singleResolvedRGBAKey)"
+        if let cached = Self.biliRGBAKeyCache.object(forKey: self) { return cached as String }
+        let computed =
+            "\(resolvedColor(with: Self.biliLightTraits).singleResolvedRGBAKey)/\(resolvedColor(with: Self.biliDarkTraits).singleResolvedRGBAKey)"
+        Self.biliRGBAKeyCache.setObject(computed as NSString, forKey: self)
+        return computed
     }
     private var singleResolvedRGBAKey: String {
         var r: CGFloat = 0
@@ -1057,5 +1079,6 @@ enum BiliEmoteMemoryCache {
     @MainActor static func clear() {
         BiliAttributedEmoteLabel.clearRenderCache()
         BiliEmoteImageStore.shared.clear()
+        DynamicAttributedTextLabel.clearRenderCache()
     }
 }

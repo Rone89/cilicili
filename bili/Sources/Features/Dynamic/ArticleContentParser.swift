@@ -661,7 +661,7 @@ nonisolated enum ArticleContentParser {
     private static func trimBoundaryWhitespace(_ runs: [ArticleTextRun]) -> [ArticleTextRun] {
         var result = runs
         while let first = result.first {
-            let trimmed = first.text.replacingOccurrences(of: #"^\s+"#, with: "", options: .regularExpression)
+            let trimmed = String(first.text.drop(while: \.isWhitespace))
             guard !trimmed.isEmpty else {
                 result.removeFirst()
                 continue
@@ -672,7 +672,12 @@ nonisolated enum ArticleContentParser {
             break
         }
         while let last = result.last {
-            let trimmed = last.text.replacingOccurrences(of: #"\s+$"#, with: "", options: .regularExpression)
+            var end = last.text.endIndex
+            while end > last.text.startIndex {
+                let prev = last.text.index(before: end)
+                if last.text[prev].isWhitespace { end = prev } else { break }
+            }
+            let trimmed = String(last.text[..<end])
             guard !trimmed.isEmpty else {
                 result.removeLast()
                 continue

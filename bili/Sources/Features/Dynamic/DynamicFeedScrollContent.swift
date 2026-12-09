@@ -37,7 +37,7 @@ struct DynamicInitialFeedContent: View {
 struct DynamicFeedScreenContent: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     let api: BiliAPIClient
-    @ObservedObject var viewModel: DynamicViewModel
+    let viewModel: DynamicViewModel
     let topUploaderStripViewModel: DynamicViewModel
     let isLoggedIn: Bool
     var layoutMode: DynamicFeedLayoutMode = LibraryStore.defaultDynamicFeedLayoutMode
@@ -134,7 +134,7 @@ private struct DynamicFeedBodyContent: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let api: BiliAPIClient
     @ObservedObject var viewModel: DynamicViewModel
-    @ObservedObject var topUploaderStripViewModel: DynamicViewModel
+    let topUploaderStripViewModel: DynamicViewModel
     let isLoggedIn: Bool
     let contentWidth: CGFloat
     let layoutMode: DynamicFeedLayoutMode
@@ -145,10 +145,8 @@ private struct DynamicFeedBodyContent: View {
     var onClearSelectedUP: (() -> Void)? = nil
     var body: some View {
         LazyVStack(spacing: 0) {
-            FollowedLiveStrip(
-                items: topUploaderStripViewModel.topUploaderStripItems,
-                isLoading: isLoggedIn && topUploaderStripViewModel.isTopUploaderStripLoading,
-                onFilterByUP: onFilterByUP)
+            DynamicFollowedLiveStripSection(
+                viewModel: topUploaderStripViewModel, isLoggedIn: isLoggedIn, onFilterByUP: onFilterByUP)
             if let selectedUP, let onChooseUP {
                 let isAX = dynamicTypeSize.isAccessibilitySize
                 let cardShape = RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -240,6 +238,18 @@ private struct DynamicFeedBodyContent: View {
     }
 }
 
+private struct DynamicFollowedLiveStripSection: View {
+    @ObservedObject var viewModel: DynamicViewModel
+    let isLoggedIn: Bool
+    var onFilterByUP: ((VideoOwner) -> Void)? = nil
+    var body: some View {
+        FollowedLiveStrip(
+            items: viewModel.topUploaderStripItems,
+            isLoading: isLoggedIn && viewModel.isTopUploaderStripLoading,
+            onFilterByUP: onFilterByUP)
+    }
+}
+
 private struct DynamicFeedLoadIdentity: Hashable {
     let model: ObjectIdentifier
     let isLoggedIn: Bool
@@ -266,8 +276,8 @@ struct DynamicFeedScrollRestoration: ViewModifier {
     @State private var samples = DynamicFeedScrollState()
     func body(content: Content) -> some View {
         content.scrollPosition($position).onScrollGeometryChange(for: DynamicTitleScrollSample.self) { geometry in
-            DynamicTitleScrollSample(
-                sum: geometry.contentOffset.y + geometry.contentInsets.top, insetsTop: geometry.contentInsets.top)
+            let rawSum = geometry.contentOffset.y + geometry.contentInsets.top
+            return DynamicTitleScrollSample.quantized(sum: rawSum, insetsTop: geometry.contentInsets.top)
         } action: { _, sample in
             samples.update(max(0, sample.sum), for: viewModel)
             titleState?.update(scrollSum: sample.sum, insetsTop: sample.insetsTop, isRefreshing: isRefreshing)
@@ -305,7 +315,19 @@ struct DynamicFeedScrollRestoration: ViewModifier {
     func save() { model?.savedScrollOffset = current }
 }
 
-private struct DynamicTitleScrollSample: Equatable { let sum, insetsTop: CGFloat }
+struct DynamicTitleScrollSample: Equatable {
+    let sum, insetsTop: CGFloat
+    static func quantized(sum: CGFloat, insetsTop: CGFloat) -> Self {
+        let clampedInsets = (insetsTop * 2).rounded() / 2
+        let quantizedSum: CGFloat
+        if sum <= FeedChromeTitleState.fadeDistance + 4 {
+            quantizedSum = (sum * 2).rounded() / 2
+        } else {
+            quantizedSum = (sum / 8).rounded() * 8
+        }
+        return Self(sum: quantizedSum, insetsTop: clampedInsets)
+    }
+}
 
 // MARK: - List, Pagination & Skeletons
 

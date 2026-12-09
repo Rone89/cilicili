@@ -9368,3 +9368,31 @@
     1. 长时间观看高弹幕直播间（竖屏聊天流 + 横屏弹幕叠加），观察流畅度、发热量与掉电速率，以及切换弹幕开关/听直播/弹幕设置时的响应；
     2. 长时间观看视频（含无字幕视频与开启字幕视频、弹出播放设置/评论/收藏夹/投币/弹幕输入），确认播放控件、进度条、字幕与各类面板正常且机身温升明显降低；
     3. 开启低电量模式或机身温升时观察高刷自动降频、解码节能与恢复正常后的流畅度。
+
+
+
+### 本轮更新（2026-12-10：Phase 8 首页/动态/搜索列表滚动零无效重绘、富文本/色彩键缓存与零正则热路径，Build 753 / 754）
+- **分支与工作区**：独立 worktree `/Users/rayc/Desktop/ccswift/build/worktrees/ui-hig-polish`，分支 `feat/apple-hig-ui-polish`（承接 `ed08dde7`，本地提交未推送；主仓 `/Users/rayc/Desktop/ccswift` 保持干净未改动）。
+- **已实现改动**：
+  1. **首页/动态/搜索列表消除高频滚动回调与多余订阅重绘**（`HomeFeedScrollView.swift`、`DynamicFeedScrollContent.swift`、`SearchView.swift`）：
+     - `HomeTitleScrollSample` 新增 `.quantized(sum:insetsTop:)`：顶部 `0...48pt` 过渡区保持 `0.5pt` 精度，越过 `48pt` 后钳位为恒定哨兵值，彻底消除深入首页列表后 120Hz 逐像素触发 `onScrollGeometryChange` 回调；
+     - `DynamicTitleScrollSample` 新增 `.quantized(sum:insetsTop:)`：深列表区按 `8pt` 粗量化，滚动回调频次降低 >15×；
+     - `DynamicFeedScreenContent` 移除未读取的 `@ObservedObject var viewModel`；`DynamicFeedBodyContent` 将顶栏在播 UP 列表拆分为独立 `DynamicFollowedLiveStripSection`，不再因顶栏更新重绘视频/专栏动态流；
+     - `SearchView` 与 `SearchContentView` 移除未读取的 `@ObservedObject var accessoryStore`，避免底栏焦点/附件状态变动重建整页搜索列表。
+  2. **评论/动态富文本排版、色彩键缓存与内存封顶**（`BiliEmoteText.swift`、`DynamicAttributedText.swift`）：
+     - `UIColor.rgbaCacheKey` 新增 128 条上限的 `NSCache<UIColor, NSString>` 缓存，消除每条评论与动态卡片 5 次明暗 Trait 解析与 RGBA 字符串拼接；
+     - `BiliEmoteRenderInput.cacheKey` 对无表情/无 @/无话题的纯文本评论走零数组分配快路径；`BiliCommentTimestampExtractor.formatSeconds` 改为零 ObjC 桥接纯 Swift 拼接；
+     - `DynamicAttributedTextLabel.Coordinator.render` 将重复求值 5 次的计算属性 `input.cacheKey` 改为单次求值；`DynamicAttributedTextInput.exceedsMaximumLineCount(fittingWidth:)` 新增 512 条 `lineOverflowCache` 并优先复用 `DynamicAttributedTextLabel.sharedRenderCache` 中的 `NSAttributedString`，消除滚动经过动态卡片时的反复 `NSLayoutManager` 全量排版；
+     - `DynamicAttributedTextRenderCache` 补齐 `totalCostLimit = 16MB`、`countLimit = 480` 与 `clearRenderCache()`，接入 `BiliEmoteMemoryCache.clear()` 随内存压力即时释放。
+  3. **全链路高频路径零正则与零 `URLComponents` 加速**（`BiliAPIClient.swift`、`PlaybackCDNPreference.swift`、`PlaybackCDNProbeService.swift`、`BiliModels.swift`、`DanmakuService.swift`、`ArticleContentParser.swift`）：
+     - `WBISigner.sign` 去除每个参数动态编译 `[!'()*]` 正则与 `[Character]` 拆分，改为 UTF-8 字节快扫与直接字节拼接 `mixinKey`；
+     - `PlaybackCDNPreference` 与 `PlaybackCDNProbeService` 用纯 Swift 字节解析 `URL.isIPv4LiteralHost` / `URL.isMCDNResourcePath` 替换 IPv4 与 `/v\d+/resource` 动态正则，并为 `hasMCDNQuery` 增加 `"mcdn"` 子串守卫跳过 99% 非 MCDN 链接的 `URLComponents` 构造；
+     - `BiliModels`（`RecommendFeedDescButton.mid`、`pgcID`、`DynamicPortalLiveUser`）、`SponsorBlockServerPolicy.normalizeServerURL` 与 `ArticleContentParser.trimBoundaryWhitespace` 全面替换动态 `.regularExpression` 为纯 Swift 零正则解析。
+- **已验证结果**（复用 worktree 共享 `Xcode-27` 缓存）：
+  - `iPhone 18 Pro Max (iOS 27.0)` 模拟器（UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，Build `2.0.3 (753)`，`-parallel-testing-enabled NO`）：
+    - 新增 `PhaseEightFeedScrollAndRichTextOptimizationTests`（5/5，耗时 0.007s：首页/动态滚动采样量化、色彩键与动态折叠行数缓存复用与内存清理、时间戳与纯文本 `cacheKey` 快路径、WBI 零正则签名、零正则 CDN IPv4/MCDN 分类与模型解析）+ `PhaseSevenVideoDetailAndLiveEfficiencyTests` + `PhaseSixEfficiencyAndPowerTests` + `PhaseFivePlaybackAndCommentAccelerationTests` + `PhaseFourDeepAccelerationTests` + `HomeConsecutivePullRefreshTests` + `HomeFeedModeSwitchTests` + `HomeFeedSnapshotStorageTests` + `DynamicInteractionAndDetailTests` + `SearchViewModelProgressiveLoadingTests` + `BiliEmoteCacheBudgetTests` + `PlaybackCDNRoutingAndThroughputTests` + `PlaybackCDNSettingsProbeTests` + `VideoRangeCacheOptimizationTests` + `ImageLoadingPipelineOptimizationTests` + `StartupAndAPILoadingOptimizationTests` + `ResourceLoadingServicesTests` + `ResourceLoadingExperimentTests` + `AppMemoryPressureTests` + `RootTabBarVisibilityTests`，共 **20 个测试套件 186/186 全部通过**（`** TEST SUCCEEDED **`，耗时 54.385s）。
+  - **真机 `RCe2027` 安装**（`iPhone 18 Pro Max`，UDID `00008160-001C311028434036`）：编译 `Release` Build `2.0.3 (754)` 成功（`** BUILD SUCCEEDED **`），通过 `make device-install` 完成签名校验（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `1a53769b8a0ff672698a994aff88dfb799c27bb24e19c73e673adfbb87b62b36`），已原位覆盖安装并成功自动拉起应用。
+- **待真机验收**：
+  - 待用户在真机 `RCe2027`（Build `754`）实测：
+    1. 首页、动态瀑布流/列表、评论区与搜索结果快速连续滑动时的 120Hz 跟手度与顶栏吸顶过渡流畅性；
+    2. 含多图/长文案折叠（展开/收起）的动态与多表情评论反复上下滑动时的卡顿率与长时浏览发热/内存表现。
