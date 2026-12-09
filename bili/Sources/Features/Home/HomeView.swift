@@ -144,6 +144,7 @@ struct HomeView: View {
 struct HomeFeedScreenContent: View {
     @EnvironmentObject private var dependencies: AppDependencies
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.appThemeTintColor) private var appTintColor
     @Environment(\.displayScale) private var displayScale
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -187,6 +188,7 @@ struct HomeFeedScreenContent: View {
                 actionStore.preload.recordVisibleCard(video, index: index, context: context)
             }, onCardDisappear: { video in actionStore.preload.recordCardDisappearance(video) },
             onLoadMore: { video in await viewModel.loadMoreIfNeeded(current: video) },
+            onRetryLoadMore: { await viewModel.retryLoadMore() },
             onRefreshFromLastSeenMarker: { actionStore.scroll.requestProgrammaticRefresh() },
             cardMenuActions: HomeVideoCardMenuActions(
                 canAddWatchLater: dependencies.sessionStore.isLoggedIn,
@@ -222,6 +224,7 @@ struct HomeFeedScreenContent: View {
             HomeFeedContentSection(
                 metrics: metrics, cells: viewModel.videoCells, lastSeenMarkerIndex: viewModel.lastSeenMarkerIndex,
                 isLoadingMore: viewModel.state.isLoading && !viewModel.isRefreshing && !viewModel.isUserRefreshing,
+                loadMoreErrorMessage: viewModel.loadMoreErrorMessage,
                 actions: contentActions, viewportHeight: viewportState.viewportHeight)
         }.frame(maxWidth: .infinity, maxHeight: .infinity).task(id: prefetchProfile.cacheIdentity) {
             viewModel.updateImagePrefetchProfile(prefetchProfile)
@@ -261,7 +264,8 @@ struct HomeFeedScreenContent: View {
                     actionStore.scroll.requestScrollToTop(animated: !reduceMotion)
                 } label: {
                     HStack(spacing: 6) {
-                        Image(systemName: "arrow.up").font(.caption.weight(.bold))
+                        Image(systemName: "arrow.up").font(.caption.weight(.bold)).foregroundStyle(appTintColor)
+                            .accessibilityHidden(true)
                         Text("有 \(viewModel.pendingColdStartFreshCount) 条新推荐")
                             .font(.subheadline.weight(.semibold)).monospacedDigit()
                     }.foregroundStyle(.primary).padding(.horizontal, 16)
@@ -303,12 +307,15 @@ enum HomeRecommendationFeedbackNotice: Equatable {
 }
 
 struct HomeRecommendationFeedbackNoticeView: View {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @Environment(\.appThemeTintColor) private var appTintColor
     @Environment(\.appThemeSoftBadgeTextColor) private var softBadgeTextColor
     let notice: HomeRecommendationFeedbackNotice
     var isUndoing = false
     var onUndo: (() -> Void)? = nil
     var onDismiss: (() -> Void)? = nil
+    private var forcesOpaqueSurface: Bool { colorSchemeContrast == .increased || reduceTransparency }
     var body: some View {
         Group {
             switch notice {
@@ -321,6 +328,10 @@ struct HomeRecommendationFeedbackNoticeView: View {
                             Image(systemName: "checkmark.circle.fill").font(.subheadline.weight(.semibold))
                                 .foregroundStyle(appTintColor).accessibilityHidden(true)
                             Text(message).font(.subheadline.weight(.medium)).foregroundStyle(.primary).lineLimit(2)
+                            if onUndo == nil {
+                                Image(systemName: "xmark").font(.caption2.weight(.bold)).foregroundStyle(.tertiary)
+                                    .accessibilityHidden(true)
+                            }
                         }.frame(minHeight: HomeTopBannerPresentationPolicy.minimumHitHeight).contentShape(Rectangle())
                     }.buttonStyle(.plain)
                     if let onUndo {
@@ -334,7 +345,17 @@ struct HomeRecommendationFeedbackNoticeView: View {
                     }
                 }.padding(.leading, 14).padding(.trailing, onUndo == nil ? 14 : 6)
                     .frame(minHeight: HomeTopBannerPresentationPolicy.minimumHitHeight)
+                    .background {
+                        if forcesOpaqueSurface {
+                            Capsule().fill(Color(.secondarySystemGroupedBackground))
+                        }
+                    }
                     .biliGlassEffect(interactive: true, in: Capsule())
+                    .overlay {
+                        if forcesOpaqueSurface {
+                            Capsule().strokeBorder(Color(.separator).opacity(0.5), lineWidth: 1)
+                        }
+                    }
                     .accessibilityElement(children: .contain).accessibilityLabel(message)
                     .accessibilityAction(named: Text("关闭提示")) { onDismiss?() }
             case .failure(let message):
@@ -345,9 +366,21 @@ struct HomeRecommendationFeedbackNoticeView: View {
                         Image(systemName: "exclamationmark.triangle.fill").font(.subheadline.weight(.semibold))
                             .foregroundStyle(.orange).accessibilityHidden(true)
                         Text(message).font(.subheadline.weight(.medium)).foregroundStyle(.primary).lineLimit(2)
+                        Image(systemName: "xmark").font(.caption2.weight(.bold)).foregroundStyle(.tertiary)
+                            .accessibilityHidden(true)
                     }.padding(.horizontal, 14).padding(.vertical, 10)
                         .frame(minHeight: HomeTopBannerPresentationPolicy.minimumHitHeight)
+                        .background {
+                            if forcesOpaqueSurface {
+                                Capsule().fill(Color(.secondarySystemGroupedBackground))
+                            }
+                        }
                         .biliGlassEffect(interactive: true, in: Capsule())
+                        .overlay {
+                            if forcesOpaqueSurface {
+                                Capsule().strokeBorder(Color(.separator).opacity(0.5), lineWidth: 1)
+                            }
+                        }
                         .contentShape(Capsule())
                 }.buttonStyle(.plain).accessibilityLabel(message).accessibilityHint("轻点关闭提示")
                     .accessibilityAction(named: Text("关闭提示")) { onDismiss?() }

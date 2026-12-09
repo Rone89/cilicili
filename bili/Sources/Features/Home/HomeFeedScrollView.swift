@@ -236,10 +236,12 @@ struct HomeFeedScrollView<FeedContent: View>: View {
                         Text(message)
                     } actions: {
                         Button {
+                            Haptics.light()
                             Task { await viewModel.refresh() }
                         } label: {
-                            Label("重新加载", systemImage: "arrow.clockwise")
+                            Label("重新加载", systemImage: "arrow.clockwise").padding(.horizontal, 12).frame(minHeight: 36)
                         }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule).tint(appTintFillColor)
+                            .frame(minHeight: 44)
                     }.frame(maxWidth: .infinity, maxHeight: .infinity).padding(.horizontal, 24)
                 }
             }.onChange(of: scrollActions.topScrollRequestID) { _, _ in
@@ -272,10 +274,12 @@ struct HomeFeedScrollView<FeedContent: View>: View {
                     Text("下拉刷新或切换频道再试。")
                 } actions: {
                     Button {
+                        Haptics.light()
                         Task { await viewModel.refresh() }
                     } label: {
-                        Label("重新加载", systemImage: "arrow.clockwise")
+                        Label("重新加载", systemImage: "arrow.clockwise").padding(.horizontal, 12).frame(minHeight: 36)
                     }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule).tint(appTintFillColor)
+                        .frame(minHeight: 44)
                 }.frame(maxWidth: .infinity).padding(.top, 96)
             case .failed:
                 Color.clear.frame(height: 1).accessibilityHidden(true)

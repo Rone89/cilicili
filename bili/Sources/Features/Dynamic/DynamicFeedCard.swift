@@ -366,6 +366,7 @@ private struct DynamicDetailView: View {
     let navigationPath: Binding<NavigationPath>
     @Binding private var isNavigationTitleHidden: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @EnvironmentObject private var libraryStore: LibraryStore
     @StateObject private var commentsViewModel: DynamicCommentsViewModel
@@ -522,16 +523,30 @@ private struct DynamicDetailView: View {
         let repostCount = item.repostCount ?? 0
         let hasStats = repostCount > 0 || currentLikeCount > 0
         if !display.publishTimeText.isEmpty || hasStats {
-            HStack(spacing: 8) {
-                if !display.publishTimeText.isEmpty { Text(display.publishTimeText).lineLimit(1) }
-                Spacer(minLength: 8)
-                if hasStats {
+            Group {
+                if dynamicTypeSize.isAccessibilitySize {
+                    VStack(alignment: .leading, spacing: 4) {
+                        if !display.publishTimeText.isEmpty { Text(display.publishTimeText) }
+                        if hasStats {
+                            HStack(spacing: 10) {
+                                if repostCount > 0 { Text("\(BiliFormatters.compactCount(repostCount)) 转发") }
+                                if currentLikeCount > 0 { Text("\(BiliFormatters.compactCount(currentLikeCount)) 赞") }
+                            }
+                        }
+                    }
+                } else {
                     HStack(spacing: 8) {
-                        if repostCount > 0 { Text("\(BiliFormatters.compactCount(repostCount)) 转发") }
-                        if currentLikeCount > 0 { Text("\(BiliFormatters.compactCount(currentLikeCount)) 赞") }
-                    }.monospacedDigit()
+                        if !display.publishTimeText.isEmpty { Text(display.publishTimeText).lineLimit(1) }
+                        Spacer(minLength: 8)
+                        if hasStats {
+                            HStack(spacing: 8) {
+                                if repostCount > 0 { Text("\(BiliFormatters.compactCount(repostCount)) 转发") }
+                                if currentLikeCount > 0 { Text("\(BiliFormatters.compactCount(currentLikeCount)) 赞") }
+                            }
+                        }
+                    }
                 }
-            }.font(.caption).foregroundStyle(.secondary)
+            }.font(.caption).monospacedDigit().foregroundStyle(.secondary)
         }
     }
 }
@@ -574,6 +589,7 @@ struct DynamicFeedAuthorHeader: View {
         HStack(spacing: 9) {
             if let authorOwner, authorOwner.mid > 0 {
                 VideoOwnerRouteLink(owner: authorOwner) { authorIdentity }
+                    .accessibilityLabel("查看 \(authorName) 的个人空间")
             } else {
                 authorIdentity
             }
@@ -591,7 +607,7 @@ struct DynamicFeedAuthorHeader: View {
             }.frame(width: 36, height: 36).clipShape(Circle())
             Text(authorName).appTypography(.author, fallback: .subheadline.weight(.semibold)).fontWeight(.semibold)
                 .foregroundStyle(CommentPalette.bodyText).lineLimit(1)
-        }.contentShape(Rectangle())
+        }.frame(minHeight: 44, alignment: .leading).contentShape(Rectangle())
     }
 }
 
@@ -694,6 +710,56 @@ struct DynamicHomeVideoFeedCard: View {
     }
 }
 
+private struct DynamicGeneralPostContextMenu: ViewModifier {
+    @Environment(\.openVideoOwnerRouteAction) private var openVideoOwnerRoute
+    let display: DynamicFeedCardDisplayModel
+    let onOpenDetail: (() -> Void)?
+    let onNotice: ((String) -> Void)?
+    func body(content: Content) -> some View {
+        let shareURL = display.shareURL ?? URL(string: "https://t.bilibili.com/\(display.dynamicID)")
+        let hasOwner = (display.authorOwner?.mid ?? 0) > 0 && openVideoOwnerRoute != nil
+        if onOpenDetail != nil || hasOwner || shareURL != nil {
+            content.contextMenu {
+                Section {
+                    if let onOpenDetail {
+                        Button {
+                            Haptics.light()
+                            onOpenDetail()
+                        } label: {
+                            Label("查看动态详情", systemImage: "doc.text.magnifyingglass")
+                        }
+                    }
+                    if let owner = display.authorOwner, owner.mid > 0, let openVideoOwnerRoute {
+                        Button {
+                            Haptics.light()
+                            openVideoOwnerRoute(owner)
+                        } label: {
+                            Label("查看 UP 主空间", systemImage: "person.crop.rectangle")
+                        }
+                    }
+                }
+                if let shareURL {
+                    Section {
+                        Button {
+                            UIPasteboard.general.string = shareURL.absoluteString
+                            Haptics.success()
+                            AccessibilityNotification.Announcement("已复制动态链接").post()
+                            onNotice?("已复制动态链接")
+                        } label: {
+                            Label("复制动态链接", systemImage: "link")
+                        }
+                        ShareLink(item: shareURL, subject: Text(display.shareTitle), message: Text(display.shareMessage)) {
+                            Label("分享动态", systemImage: "square.and.arrow.up")
+                        }
+                    }
+                }
+            }
+        } else {
+            content
+        }
+    }
+}
+
 struct DynamicStandardFeedCardContent: View {
     let item: DynamicFeedItem
     let display: DynamicFeedCardDisplayModel
@@ -705,6 +771,7 @@ struct DynamicStandardFeedCardContent: View {
     let onOpenOriginalDetail: ((DynamicOriginalItem) -> Void)?
     let showsActionBar: Bool
     var article: DynamicArticle?
+    @State private var externalNotice: String?
     private var horizontalContentInset: CGFloat { usesExternalHorizontalInsets ? 0 : 12 }
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -718,7 +785,9 @@ struct DynamicStandardFeedCardContent: View {
                     DynamicFeedTextContent(
                         collapsedInput: display.collapsedTextInput, expandedInput: display.expandedTextInput,
                         copyText: text, preferredWidth: contentWidth, onOpenDetail: onOpenDetail,
-                        allowsCollapsing: allowsTextCollapsing, isExpanded: $isTextExpanded
+                        allowsCollapsing: allowsTextCollapsing,
+                        onCopiedText: { externalNotice = "已复制正文" },
+                        isExpanded: $isTextExpanded
                     ).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, horizontalContentInset)
                 }
                 if let pgc = display.pgc {
@@ -754,10 +823,13 @@ struct DynamicStandardFeedCardContent: View {
                     DynamicForwardUnavailableView().padding(.horizontal, horizontalContentInset)
                 }
             }.frame(maxWidth: .infinity, alignment: .leading).dynamicDetailTapAction(
-                onOpenDetail, identifier: "dynamic.feed.detailTapArea.\(display.dynamicID).content")
+                onOpenDetail, identifier: "dynamic.feed.detailTapArea.\(display.dynamicID).content"
+            ).modifier(
+                DynamicGeneralPostContextMenu(display: display, onOpenDetail: onOpenDetail) { externalNotice = $0 })
             if showsActionBar {
                 DynamicFeedActionBar(
                     display: display, initialIsLiked: item.isLiked, initialLikeCount: display.initialLikeCount,
+                    externalNotice: $externalNotice,
                     onShowComments: onShowComments)
             }
         }.padding(.top, 5).padding(.bottom, 7).frame(maxWidth: .infinity, alignment: .leading)
@@ -774,6 +846,7 @@ struct DynamicSeparatedFeedCardContent: View {
     let onOpenDetail: (() -> Void)?
     let onOpenOriginalDetail: ((DynamicOriginalItem) -> Void)?
     let showsActionBar: Bool
+    @State private var externalNotice: String?
     private var horizontalContentInset: CGFloat { usesExternalHorizontalInsets ? 0 : 12 }
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
@@ -785,7 +858,9 @@ struct DynamicSeparatedFeedCardContent: View {
                     DynamicFeedTextContent(
                         collapsedInput: display.collapsedTextInput, expandedInput: display.expandedTextInput,
                         copyText: text, preferredWidth: contentWidth, onOpenDetail: onOpenDetail,
-                        allowsCollapsing: allowsTextCollapsing, isExpanded: $isTextExpanded
+                        allowsCollapsing: allowsTextCollapsing,
+                        onCopiedText: { externalNotice = "已复制正文" },
+                        isExpanded: $isTextExpanded
                     ).frame(maxWidth: .infinity, alignment: .leading)
                 }
                 if let pgc = display.pgc {
@@ -814,10 +889,13 @@ struct DynamicSeparatedFeedCardContent: View {
                 }
             }.frame(maxWidth: .infinity, alignment: .leading).dynamicDetailTapAction(
                 onOpenDetail, identifier: "dynamic.feed.detailTapArea.\(display.dynamicID).content"
+            ).modifier(
+                DynamicGeneralPostContextMenu(display: display, onOpenDetail: onOpenDetail) { externalNotice = $0 }
             ).padding(.horizontal, horizontalContentInset).padding(.top, 1)
             if showsActionBar {
                 DynamicFeedActionBar(
                     display: display, initialIsLiked: item.isLiked, initialLikeCount: display.initialLikeCount,
+                    externalNotice: $externalNotice,
                     onShowComments: onShowComments
                 ).padding(.top, 1)
             }
@@ -858,6 +936,8 @@ nonisolated enum DynamicActionBarAccessibilityPolicy {
     static func noticeDurationSeconds(isAssistiveTechnologyRunning: Bool) -> Double {
         isAssistiveTechnologyRunning ? 5.0 : 2.8
     }
+
+    static let noticeMinimumHitHeight: CGFloat = 44
 }
 
 struct DynamicActionPillLabel: View {
@@ -904,6 +984,8 @@ extension View {
 struct DynamicFeedActionBar: View {
     @EnvironmentObject private var dependencies: AppDependencies
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @Environment(\.videoDetailActionButtonStyle) private var actionButtonStyle
     let display: DynamicFeedCardDisplayModel
     let initialIsLiked: Bool
@@ -937,11 +1019,39 @@ struct DynamicFeedActionBar: View {
             if actionButtonStyle.usesPlainStyle { actionRow } else { GlassEffectContainer(spacing: 8) { actionRow } }
         }.frame(maxWidth: .infinity).padding(.top, 3).overlay(alignment: .bottomTrailing) {
             if let actionMessage {
-                Text(actionMessage).font(.caption.weight(.semibold)).foregroundStyle(.primary).lineLimit(1).padding(
-                    .horizontal, 12
-                ).frame(minHeight: 34).biliGlassEffect(interactive: false, in: Capsule())
-                    .accessibilityLabel(actionMessage).padding(.trailing, 12).padding(.bottom, 10)
-                    .transition(noticeTransition).allowsHitTesting(false)
+                let isWarning = actionMessage.contains("失败") || actionMessage.contains("请先登录")
+                    || actionMessage.contains("暂无")
+                let forcesOpaque = colorSchemeContrast == .increased || reduceTransparency
+                Button {
+                    Haptics.light()
+                    dismissActionMessage()
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: isWarning ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(isWarning ? Color.orange : Color.green)
+                            .accessibilityHidden(true)
+                        Text(actionMessage).font(.caption.weight(.semibold)).foregroundStyle(.primary).lineLimit(2)
+                        Image(systemName: "xmark").font(.caption2.weight(.bold)).foregroundStyle(.tertiary)
+                            .accessibilityHidden(true)
+                    }.padding(.horizontal, 12).padding(.vertical, 6)
+                        .frame(minHeight: DynamicActionBarAccessibilityPolicy.noticeMinimumHitHeight)
+                        .background {
+                            if forcesOpaque {
+                                Capsule().fill(Color(.secondarySystemGroupedBackground))
+                            }
+                        }
+                        .biliGlassEffect(interactive: true, in: Capsule())
+                        .overlay {
+                            if forcesOpaque {
+                                Capsule().strokeBorder(Color(.separator).opacity(0.5), lineWidth: 1)
+                            }
+                        }
+                        .contentShape(Capsule())
+                }.buttonStyle(.plain).accessibilityLabel(actionMessage).accessibilityHint("轻点关闭提示")
+                    .accessibilityAction(named: Text("关闭提示")) { dismissActionMessage() }
+                    .padding(.trailing, 12).padding(.bottom, 6)
+                    .transition(noticeTransition)
             }
         }.onDisappear {
             actionMessageTask?.cancel()
@@ -1040,11 +1150,16 @@ struct DynamicFeedActionBar: View {
         actionMessageTask = Task { @MainActor in
             try? await Task.sleep(for: .seconds(durationSeconds))
             guard !Task.isCancelled else { return }
-            if reduceMotion {
-                actionMessage = nil
-            } else {
-                withAnimation(.snappy(duration: 0.18)) { actionMessage = nil }
-            }
+            dismissActionMessage()
+        }
+    }
+    private func dismissActionMessage() {
+        actionMessageTask?.cancel()
+        actionMessageTask = nil
+        if reduceMotion {
+            actionMessage = nil
+        } else {
+            withAnimation(.snappy(duration: 0.18)) { actionMessage = nil }
         }
     }
 }

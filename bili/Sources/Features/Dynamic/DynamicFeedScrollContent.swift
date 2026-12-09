@@ -43,6 +43,8 @@ struct DynamicFeedScreenContent: View {
     var layoutMode: DynamicFeedLayoutMode = LibraryStore.defaultDynamicFeedLayoutMode
     var selectedUP: VideoOwner?
     var onChooseUP: (() -> Void)?
+    var onFilterByUP: ((VideoOwner) -> Void)? = nil
+    var onClearSelectedUP: (() -> Void)? = nil
     var titleState: FeedChromeTitleState?
     var body: some View {
         GeometryReader { proxy in
@@ -55,6 +57,7 @@ struct DynamicFeedScreenContent: View {
                 isLoggedIn: isLoggedIn, contentWidth: metrics.contentWidth, horizontalInset: metrics.horizontalInset,
                 trailingChromeClearance: trailingChromeClearance, layoutMode: layoutMode,
                 waterfallColumnCount: metrics.columnCount, selectedUP: selectedUP, onChooseUP: onChooseUP,
+                onFilterByUP: onFilterByUP, onClearSelectedUP: onClearSelectedUP,
                 titleState: titleState)
         }.duoCoverFullWidthContainer().background(
             layoutMode.usesMultiColumnFeed ? Color(.systemGroupedBackground) : Color(.systemBackground))
@@ -75,6 +78,8 @@ struct DynamicFeedScrollContent: View {
     var waterfallColumnCount: Int = 2
     var selectedUP: VideoOwner?
     var onChooseUP: (() -> Void)?
+    var onFilterByUP: ((VideoOwner) -> Void)? = nil
+    var onClearSelectedUP: (() -> Void)? = nil
     var titleState: FeedChromeTitleState?
     var body: some View {
         ScrollView {
@@ -82,7 +87,8 @@ struct DynamicFeedScrollContent: View {
                 DynamicFeedBodyContent(
                     api: api, viewModel: viewModel, topUploaderStripViewModel: topUploaderStripViewModel ?? viewModel,
                     isLoggedIn: isLoggedIn, contentWidth: contentWidth, layoutMode: layoutMode,
-                    waterfallColumnCount: waterfallColumnCount, selectedUP: selectedUP, onChooseUP: onChooseUP
+                    waterfallColumnCount: waterfallColumnCount, selectedUP: selectedUP, onChooseUP: onChooseUP,
+                    onFilterByUP: onFilterByUP, onClearSelectedUP: onClearSelectedUP
                 ).adaptiveCenteredFeedContainer(
                     maxWidth: nil, fixedWidth: contentWidth, horizontalInset: horizontalInset,
                     trailingChromeClearance: trailingChromeClearance
@@ -123,6 +129,9 @@ struct DynamicFeedScrollContent: View {
 
 private struct DynamicFeedBodyContent: View {
     @Environment(\.appThemeTintColor) private var appTintColor
+    @Environment(\.appThemeSoftBadgeTextColor) private var softBadgeTextColor
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let api: BiliAPIClient
     @ObservedObject var viewModel: DynamicViewModel
     @ObservedObject var topUploaderStripViewModel: DynamicViewModel
@@ -132,33 +141,37 @@ private struct DynamicFeedBodyContent: View {
     let waterfallColumnCount: Int
     var selectedUP: VideoOwner?
     var onChooseUP: (() -> Void)?
+    var onFilterByUP: ((VideoOwner) -> Void)? = nil
+    var onClearSelectedUP: (() -> Void)? = nil
     var body: some View {
         LazyVStack(spacing: 0) {
             FollowedLiveStrip(
                 items: topUploaderStripViewModel.topUploaderStripItems,
-                isLoading: isLoggedIn && topUploaderStripViewModel.isTopUploaderStripLoading)
+                isLoading: isLoggedIn && topUploaderStripViewModel.isTopUploaderStripLoading,
+                onFilterByUP: onFilterByUP)
             if let selectedUP, let onChooseUP {
-                Button {
-                    Haptics.light()
-                    onChooseUP()
-                } label: {
-                    HStack(spacing: 8) {
-                        HStack(spacing: 5) {
-                            Text("正在查看：").foregroundStyle(.secondary)
-                            Text(selectedUP.name).fontWeight(.semibold).foregroundStyle(appTintColor).lineLimit(1)
+                let isAX = dynamicTypeSize.isAccessibilitySize
+                let cardShape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+                Group {
+                    if isAX {
+                        VStack(alignment: .leading, spacing: 8) {
+                            selectedUPLabel(selectedUP)
+                            selectedUPActionControls(onChooseUP: onChooseUP)
                         }
-                        Spacer(minLength: 8)
-                        HStack(spacing: 4) {
-                            Text("更换 UP 主")
-                            Image(systemName: "chevron.down").font(.caption.weight(.semibold))
-                        }.font(.footnote.weight(.medium)).foregroundStyle(.secondary)
-                    }.font(.subheadline).padding(.horizontal, 14).frame(minHeight: 44).background(
-                        Color(.secondarySystemFill), in: RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    ).overlay {
-                        RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(
-                            Color(.separator).opacity(0.20), lineWidth: 0.5)
-                    }.contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                }.buttonStyle(.plain).padding(.bottom, 10).accessibilityIdentifier("dynamic.up.change")
+                    } else {
+                        HStack(spacing: 8) {
+                            selectedUPLabel(selectedUP)
+                            Spacer(minLength: 8)
+                            selectedUPActionControls(onChooseUP: onChooseUP)
+                        }
+                    }
+                }.padding(.horizontal, 12).padding(.vertical, isAX ? 10 : 4).frame(minHeight: 44).background(
+                    Color(.secondarySystemFill), in: cardShape
+                ).overlay {
+                    cardShape.strokeBorder(
+                        Color(.separator).opacity(colorSchemeContrast == .increased ? 0.5 : 0.20),
+                        lineWidth: colorSchemeContrast == .increased ? 1 : 0.5)
+                }.padding(.bottom, 10)
             }
             if !isLoggedIn {
                 DynamicLoginEmptyState().frame(maxWidth: .infinity).padding(.top, 110)
@@ -185,6 +198,43 @@ private struct DynamicFeedBodyContent: View {
                         api: api, viewModel: viewModel, cells: viewModel.cells, contentWidth: contentWidth)
                 }
                 DynamicFeedFooter(viewModel: viewModel).padding(.top, 6)
+            }
+        }
+    }
+    private func selectedUPLabel(_ owner: VideoOwner) -> some View {
+        HStack(spacing: 5) {
+            Text("正在查看：").foregroundStyle(.secondary)
+            Text(owner.name).fontWeight(.semibold).foregroundStyle(softBadgeTextColor)
+                .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+        }.font(.subheadline)
+    }
+    private func selectedUPActionControls(onChooseUP: @escaping () -> Void) -> some View {
+        HStack(spacing: 6) {
+            Button {
+                Haptics.light()
+                onChooseUP()
+            } label: {
+                HStack(spacing: 4) {
+                    Text("更换")
+                    Image(systemName: "chevron.down").font(.caption2.weight(.semibold)).accessibilityHidden(true)
+                }.font(.footnote.weight(.semibold)).foregroundStyle(.primary).padding(.horizontal, 10)
+                    .frame(minHeight: 36).background(Color(.secondarySystemGroupedBackground), in: Capsule())
+                    .padding(.vertical, 4).contentShape(Rectangle())
+            }.buttonStyle(.plain).frame(minHeight: 44).accessibilityLabel("更换 UP 主")
+                .accessibilityIdentifier("dynamic.up.change")
+            if let onClearSelectedUP {
+                Button {
+                    Haptics.light()
+                    onClearSelectedUP()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "xmark").font(.caption2.weight(.bold)).accessibilityHidden(true)
+                        Text("全部")
+                    }.font(.footnote.weight(.semibold)).foregroundStyle(softBadgeTextColor).padding(.horizontal, 10)
+                        .frame(minHeight: 36).background(appTintColor.opacity(0.12), in: Capsule())
+                        .padding(.vertical, 4).contentShape(Rectangle())
+                }.buttonStyle(.plain).frame(minHeight: 44).accessibilityLabel("返回全部动态")
+                    .accessibilityIdentifier("dynamic.up.clearFilter")
             }
         }
     }
@@ -288,10 +338,32 @@ enum DynamicFeedPaginationSentinel {
 
 struct DynamicFeedFooter: View {
     @Environment(\.appThemeTintColor) private var appTintColor
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @ObservedObject var viewModel: DynamicViewModel
     var body: some View {
         if viewModel.state.isLoading {
             InlineLoadingStateView(title: "正在加载更多").padding(.vertical, 10).allowsHitTesting(false)
+        } else if case .failed(let message) = viewModel.state {
+            Button {
+                Haptics.light()
+                Task { await viewModel.loadMore() }
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill").font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.orange).accessibilityHidden(true)
+                    Text("更多动态加载失败，点按重试").font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
+                        .lineLimit(2).multilineTextAlignment(.center)
+                    Image(systemName: "arrow.clockwise").font(.caption.weight(.bold)).foregroundStyle(appTintColor)
+                        .accessibilityHidden(true)
+                }.padding(.horizontal, 16).padding(.vertical, 10).frame(maxWidth: .infinity, minHeight: 44)
+                    .background(Color(.secondarySystemGroupedBackground), in: Capsule()).overlay {
+                        Capsule().strokeBorder(
+                            Color(.separator).opacity(colorSchemeContrast == .increased ? 0.5 : 0.22),
+                            lineWidth: colorSchemeContrast == .increased ? 1 : 0.5)
+                    }.contentShape(Capsule())
+            }.buttonStyle(.plain).padding(.top, 10).accessibilityLabel("更多动态加载失败，点按重试")
+                .accessibilityHint(message).accessibilityIdentifier("dynamic.feed.loadMoreRetry")
+                .onAppear { AccessibilityNotification.Announcement("更多动态加载失败，可点按重试").post() }
         } else if viewModel.hasMoreItems {
             Button {
                 Haptics.light()
@@ -407,8 +479,8 @@ struct DynamicLoginEmptyState: View {
             Text("登录账号后，你关注的 UP 主新动态会显示在这里。")
         } actions: {
             NavigationLink(value: MineOverlayRoute.accountManagement) {
-                Label("立即登录", systemImage: "person.crop.circle")
-            }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule).tint(appTintFillColor)
+                Label("立即登录", systemImage: "person.crop.circle").padding(.horizontal, 12).frame(minHeight: 36)
+            }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule).tint(appTintFillColor).frame(minHeight: 44)
         }.frame(maxWidth: .infinity).padding(.top, 72)
     }
 }

@@ -8928,3 +8928,28 @@
   - 真机 `RCe2027`（`iPhone 18 Pro Max`，UDID `00008160-001C311028434036`）：编译 `Release` Build `2.0.3 (680)` 成功（`** BUILD SUCCEEDED **`），通过 `make device-install` 完成签名校验（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `bb337b0bb790070e21b0b533f45df3b00fb2d1aa447bacefa1afa4abd13d3fee`），已原位覆盖安装并成功自动拉起应用。
 - **待真机验收**：
   - 待用户在真机 `RCe2027`（Build `680`）复核：账号管理页流式换行徽标与「复制 UID」内联绿勾确认、扫码/短信登录 `44pt` 胶囊按钮；缓存管理页「清理图片缓存」「清理视频与播放缓存」单清与占比条精准对齐；隐私设置页统一标题与顶部 4 态保护摘要卡、配置备份按钮图标与触觉；以及全应用 `44pt` 错误重试胶囊、视频详情页可点击收起互动提示条和开启「减弱动态效果」后的导航标题平滑淡入效果。
+
+
+
+### 本轮更新（2026-12-09：Apple HIG Part 20 首页与动态页深度精修——顶栏 WCAG AA 未读与菜单未读数 × 分页失败重试与长按分享 × 最常访问长按快筛与筛选条一键回全部 × 瀑布流 44pt/长按菜单与内容层去 Liquid Glass 微胶囊，Build 681 / 682）
+- **分支与工作区**：独立 worktree `/Users/rayc/Desktop/ccswift/build/worktrees/ui-hig-polish`，分支 `feat/apple-hig-ui-polish`（基于 `2e8b5fb5` / Build `680`，主仓 `/Users/rayc/Desktop/ccswift` 零改动）；先递增至 `681` 完成默认 `iPhone 18 Pro Max (iOS 27.0)` 模拟器 30 组套件串行回归，再递增至 `682` 完成真机 Release 编译、签名校验、覆盖安装与自动拉起（6 处 `CURRENT_PROJECT_VERSION = 682`，`MARKETING_VERSION = 2.0.3`）。
+- **审批范围与设计取舍（按用户确认的方案落地）**：
+  - **取舍 #1（首页双列/多列「上次看到这里」刷新卡形态）**：采用方案 B — 保留双列网格内单卡占位（`HomeFeedMarkerAndPaginationPolicy.keepsDoubleColumnGridCard = true`），精简去重刷新文案（封面仅留刷新图标圆徽章，底行统一「上次看到这里 / 轻点获取新推荐」，去除重复文案与冗余「推荐」字样）；同步修复单列分隔胶囊在 AX 大字号下的水平溢出。
+  - **取舍 #2（动态顶部「最常访问」头像点击与单 UP 快筛交互）**：采用方案 A — 保持轻点头像原有直觉习惯（普通进个人空间、直播中进直播间），为头像补齐 `.contextMenu`（「只看 TA 的动态 / 进入个人空间 / 进入直播间」），并在选中 UP 主后的顶部提示条右侧新增 `44pt`「全部」一键清除按钮。
+- **已实现改动**：
+  1. **模块 A（首页顶栏未读语义、分页重试、长按分享与视频卡无障碍）**（`HomeTopBar.swift`、`HomeViewModel.swift`、`HomeFeedScrollView.swift`、`HomeView.swift`、`HomeFeedCards.swift`、`VideoCardView.swift`）：
+     - 新增 `HomeTopBarUnreadPolicy`：顶栏头像未读点统一复用全站 WCAG AA 红点（`AccountMessagePresentationPolicy.unreadBadgeBackgroundUIColor()`），头像菜单内动态展示 `消息（N）`，VoiceOver 明确播报未读条数；`FeedToolbarTitle` 接入 `accessibilityReduceMotion` 跳过滑动位移；模式菜单切换补齐轻触觉。
+     - `HomeViewModel` 新增 `loadMoreErrorMessage` 与 `retryLoadMore()`，彻底消除首页滑到底部分页失败静默吞错问题；首页信息流底部新增 `HomeFeedLoadMoreRetryFooter`（橙色警示、`44pt` 胶囊、触觉与 VoiceOver 播报）；空态/失败页重试按钮升至 `≥ 44pt` + 轻触觉；推荐反馈横幅补齐尾随 `xmark` 关闭提示与增强对比度/降透明实底描边。
+     - 首页视频卡长按菜单 `nativeMenu()` 与 VoiceOver 自定义动作补齐原生「分享视频」（安全弹出 `UIActivityViewController`）；按方案 B 精简双列「上次看到这里」卡并修复单列胶囊 AX 溢出；`VideoCardView` 与 `YouTubeStyleVideoFeedCardView` 补齐合并读屏摘要与 AX 换行。
+  2. **模块 B（动态顶部「最常访问」、单 UP 筛选条、UP 主选择器与分页重试）**（`DynamicView.swift`、`DynamicFeedScrollContent.swift`）：
+     - 新增 `DynamicLiveStripPresentationPolicy`：`FollowedLiveStrip` 骨架包裹 `SkeletonLoadingContainer` 恢复 shimmer；直播徽标升级为全站统一的 `● 直播中` 双重编码暗底微胶囊；AX 大字号放宽宽度至 `86pt`、`lineLimit(2)`；过渡动效与 `DynamicTopBar` 标题滚动接入 `accessibilityReduceMotion`；头像补齐按方案 A 设计的长按快筛菜单。
+     - 选中 UP 主后的顶部提示条支持 AX 竖排并在右侧新增 `44pt`「全部」一键退回按钮；`DynamicUPSelector` 升级 `44pt` 整行热区、轻触觉、原生 `ContentUnavailableView.search(text:)` / 空态与 `44pt` 胶囊加载/重试按钮；`DynamicFeedFooter` 显式处理 `.failed` 分页错误并提供 `44pt` 胶囊重试条。
+  3. **模块 C（动态瀑布流/宫格卡、内容层去 Liquid Glass 误用与动态列表/详情精修）**（`DynamicWaterfallFeedView.swift`、`DynamicImageGrid.swift`、`DynamicMediaPreviews.swift`、`DynamicAttributedText.swift`、`DynamicFeedCard.swift`）：
+     - 新增 `DynamicWaterfallCardPresentationPolicy`：瀑布流/等高宫格卡片底部作者与点赞热区由 `36pt` 扩至 `44pt`；补齐减动效按压态、分组长按 `.contextMenu`（播放/详情、稍后再看、UP 空间、复制链接/BV 号、分享）、合并读屏摘要、高对比度微胶囊角标（`● 直播中` + `.monospacedDigit()`）及点赞减动效与未登录/失败非阻断玻璃提示。
+     - 新增 `DynamicContentLayerBadgePolicy`：移除 `DynamicImageBadgeRow` 与 `DynamicPaidContentPreview` 在滚动内容层图片上误用的 `GlassEffectContainer` + `.clear` 玻璃角标，统一改为 `VideoCoverLegibilityPolicy` 高对比度暗底微胶囊（纯白底 `6.24:1`、强对比 `0.88` 实底）；`DynamicImageCell` 退出动画接入 `reduceMotion`。
+     - 动态列表 `DynamicFeedAuthorHeader` 扩至 `44pt` 触控区；正文复制 `dynamicCopyableText` 补齐 `Haptics.success()`、VoiceOver 播报与提示回调；图文/纯文字/转发动态卡补齐通用 `.contextMenu`；`DynamicFeedActionBar` 提示条升至 `44pt` 可点击收起并区分成功/警告图标；转发引用作者行扩热区与强对比描边，`DynamicLivePreview`/`DynamicPGCPreview` 补齐 `.monospacedDigit()` 与 AX 换行，`DynamicDetailView.detailMetaFooter` 支持 AX 自动竖排。
+- **已验证结果**（复用主仓共享 `Xcode-27` 缓存）：
+  - `iPhone 18 Pro Max (iOS 27.0)` 模拟器（UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，Build `2.0.3 (681)`，`-parallel-testing-enabled NO`）：30 组套件共 **187/187 全部一次通过**（`** TEST SUCCEEDED **`，0 失败）——含新增 `AppleHIGPartTwentyCraftTests`（**3/3**）、Part 1–19 全部 HIG 套件（**81/81**，全 20 轮共 **84/84**）、`FeedChromeTitleStateTests`（6/6）、`HomeFeedModeSwitchTests`（3/3）、`HomeRecommendationFeedbackTests`（5/5）、`DynamicFeedCategoriesTests`（4/4）、`DynamicFeedTabConfigurationTests`（10/10）、`DynamicInteractionAndDetailTests`（20/20）、`DynamicPGCCardTests`（9/9）、`DynamicRichTextInteractionTests`（18/18）、`DynamicVideoFilterTests`（3/3）与 `RootTabBarVisibilityTests`（25/25）。静态校验根 TabBar `0` 违规、全局裸 `.red` 角标 `0` 残留、动态图片/付费内容层 `GlassEffectContainer` `0` 残留。
+  - 真机 `RCe2027`（`iPhone 18 Pro Max`，UDID `00008160-001C311028434036`）：编译 `Release` Build `2.0.3 (682)` 成功（`** BUILD SUCCEEDED **`），通过 `make device-install` 完成签名校验（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `f8646978f0c30ae1225f9e6161083ca1d30d280f7eed466e1118fa904d5caeb4`），已原位覆盖安装并成功自动拉起应用。
+- **待真机验收**：
+  - 待用户在真机 `RCe2027`（Build `682`）复核：首页顶栏 WCAG AA 未读红点与菜单内未读数、长按视频卡「分享视频」、方案 B 精简后的双列「上次看到这里」卡片与单列 AX 换行、断网滑到底部 `44pt` 分页重试条；动态页顶部「最常访问」骨架 shimmer 与 `● 直播中` 徽标、方案 A 长按头像「只看 TA 的动态」与选中 UP 顶部条「全部」一键清除、UP 主选择器原生搜索空态；以及动态瀑布流 `44pt` 作者/点赞热区与长按菜单、亮白配图上替换内容层玻璃后的 `GIF / 长图 / 充电专属` 高对比度暗底微胶囊和 `44pt` 可点击收起操作提示条。

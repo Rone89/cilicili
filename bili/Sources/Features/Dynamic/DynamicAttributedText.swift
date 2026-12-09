@@ -21,11 +21,14 @@ enum DynamicTextLineBreakStyle {
 }
 
 extension View {
-    @ViewBuilder func dynamicCopyableText(_ text: String?) -> some View {
+    @ViewBuilder func dynamicCopyableText(_ text: String?, onCopied: (() -> Void)? = nil) -> some View {
         if let copyText = text?.trimmingCharacters(in: .whitespacesAndNewlines), !copyText.isEmpty {
             contextMenu {
                 Button {
                     UIPasteboard.general.string = copyText
+                    Haptics.success()
+                    AccessibilityNotification.Announcement("已复制正文").post()
+                    onCopied?()
                 } label: {
                     Label("复制", systemImage: "doc.on.doc")
                 }
@@ -602,6 +605,7 @@ struct DynamicFeedTextContent: View {
     let preferredWidth: CGFloat?
     let onOpenDetail: (() -> Void)?
     var allowsCollapsing = true
+    var onCopiedText: (() -> Void)? = nil
     @Binding var isExpanded: Bool
     @State private var measuredShowsExpandButton: Bool?
     @State private var measuredTextWidth: CGFloat = 0
@@ -614,7 +618,7 @@ struct DynamicFeedTextContent: View {
                 onExpand: (allowsCollapsing && !isExpanded) ? { toggleExpanded() } : nil
             ).frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true).transaction {
                 $0.animation = nil
-            }.dynamicCopyableText(copyText)
+            }.dynamicCopyableText(copyText, onCopied: onCopiedText)
             if isExpanded && allowsCollapsing && measuredShowsExpandButton == true {
                 Button(action: toggleExpanded) {
                     HStack(spacing: 4) {

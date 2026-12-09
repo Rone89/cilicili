@@ -71,6 +71,27 @@ struct HomeTopBarActions {
         accountMessageViewModel: nil, onOpenProfile: {}, onOpenMessages: {}, onOpenRootPage: { _ in })
 }
 
+nonisolated enum HomeTopBarUnreadPolicy {
+    static func unreadDotUIColor() -> UIColor {
+        AccountMessagePresentationPolicy.unreadBadgeBackgroundUIColor()
+    }
+
+    static func messagesMenuTitle(unreadBadgeText: String?) -> String {
+        guard let badge = unreadBadgeText?.trimmingCharacters(in: .whitespacesAndNewlines), !badge.isEmpty else {
+            return "消息"
+        }
+        return "消息（\(badge)）"
+    }
+
+    static func avatarAccessibilityValue(isLoggedIn: Bool, unreadBadgeText: String?) -> String {
+        guard isLoggedIn else { return "未登录" }
+        if let badge = unreadBadgeText?.trimmingCharacters(in: .whitespacesAndNewlines), !badge.isEmpty {
+            return "有 \(badge) 条未读消息"
+        }
+        return "全部已读"
+    }
+}
+
 struct HomeTopBar: ToolbarContent {
     let selection: HomePageSelection
     let titleState: FeedChromeTitleState
@@ -97,7 +118,7 @@ struct HomeTopBar: ToolbarContent {
                     onOpenMessages: actions.onOpenMessages)
             } else {
                 HomeTopBarProfileButtonContent(
-                    hasUnread: false, usesVerticalBar: usesDuoVerticalBar, action: actions.onOpenProfile,
+                    unreadBadgeText: nil, usesVerticalBar: usesDuoVerticalBar, action: actions.onOpenProfile,
                     onOpenMessages: actions.onOpenMessages)
             }
         }
@@ -105,6 +126,7 @@ struct HomeTopBar: ToolbarContent {
 }
 
 struct FeedToolbarTitle: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let title: String
     @ObservedObject var state: FeedChromeTitleState
     let accessibilityID: String
@@ -112,7 +134,7 @@ struct FeedToolbarTitle: View {
         let progress = state.progress
         Text(title).appTypography(.pageTitle, fallback: .largeTitle.bold()).foregroundStyle(.primary).lineLimit(1)
             .minimumScaleFactor(0.75).fixedSize(horizontal: true, vertical: false).offset(
-                y: -progress * FeedChromeTitleState.slideDistance
+                y: reduceMotion ? 0 : -progress * FeedChromeTitleState.slideDistance
             ).opacity(progress <= 0.9 ? 1 - progress : 0).accessibilityHidden(progress > 0.9).accessibilityIdentifier(
                 accessibilityID
             ).accessibilityAddTraits(.isHeader).allowsHitTesting(false)
@@ -281,6 +303,7 @@ private struct HomeModeMenuButton: View {
             get: { selection.title },
             set: { title in
                 if let item = HomePageSelection.menuOrder.first(where: { $0.title == title }), item != selection {
+                    Haptics.light()
                     onSelect(item)
                 }
             })
@@ -316,39 +339,44 @@ private struct HomeTopBarProfileButtonWithUnread: View {
     let onOpenMessages: () -> Void
     var body: some View {
         HomeTopBarProfileButtonContent(
-            hasUnread: viewModel.hasUnreadMessages, usesVerticalBar: usesVerticalBar, action: action,
+            unreadBadgeText: viewModel.hasUnreadMessages ? (viewModel.totalUnreadBadgeText ?? "1") : nil,
+            usesVerticalBar: usesVerticalBar, action: action,
             onOpenMessages: onOpenMessages)
     }
 }
 
 private struct HomeTopBarProfileButtonContent: View {
-    @Environment(\.appThemeTintColor) private var appTintColor
     @Environment(\.usesDuoVerticalBar) private var envUsesDuoVerticalBar
     @EnvironmentObject private var sessionStore: SessionStore
-    let hasUnread: Bool
+    let unreadBadgeText: String?
     var usesVerticalBar = false
     let action: () -> Void
     let onOpenMessages: () -> Void
     var body: some View {
-        let showsUnread = sessionStore.isLoggedIn && hasUnread
+        let activeBadgeText = sessionStore.isLoggedIn ? unreadBadgeText : nil
+        let showsUnread = activeBadgeText != nil
         Menu {
             Button("个人空间", systemImage: "person.crop.circle", action: action)
-            Button("消息", systemImage: "bubble.left.and.bubble.right", action: onOpenMessages)
+            Button(
+                HomeTopBarUnreadPolicy.messagesMenuTitle(unreadBadgeText: activeBadgeText),
+                systemImage: "bubble.left.and.bubble.right", action: onOpenMessages)
         } label: {
             AvatarRemoteImage(urlString: sessionStore.isLoggedIn ? sessionStore.user?.face : nil, pixelSize: 96) {
                 Image(systemName: "person.crop.circle.fill").resizable().foregroundStyle(.secondary)
             }.frame(width: 32, height: 32).clipShape(Circle()).accessibilityHidden(true).overlay(alignment: .topTrailing)
             {
-                Circle().fill(appTintColor).frame(width: 9, height: 9).overlay {
-                    Circle().stroke(Color(.systemBackground), lineWidth: 1.5)
-                }.offset(x: 1, y: -1).opacity(showsUnread ? 1 : 0).allowsHitTesting(false).accessibilityHidden(true)
+                Circle().fill(Color(uiColor: HomeTopBarUnreadPolicy.unreadDotUIColor())).frame(width: 9, height: 9)
+                    .overlay {
+                        Circle().stroke(Color(.systemBackground), lineWidth: 1.5)
+                    }.offset(x: 1, y: -1).opacity(showsUnread ? 1 : 0).allowsHitTesting(false).accessibilityHidden(true)
                     .transaction {
                         $0.animation = nil
                         $0.disablesAnimations = true
                     }
             }.frame(width: 44, height: 44).contentShape(Circle())
         }.buttonStyle(.plain).accessibilityLabel("个人空间与消息").accessibilityValue(
-            sessionStore.isLoggedIn ? (hasUnread ? "有未读消息" : "全部已读") : "未登录"
+            HomeTopBarUnreadPolicy.avatarAccessibilityValue(
+                isLoggedIn: sessionStore.isLoggedIn, unreadBadgeText: activeBadgeText)
         ).accessibilityIdentifier("home.account.avatar")
     }
 }

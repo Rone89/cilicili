@@ -66,6 +66,7 @@ struct DynamicForwardUnavailableView: View {
 
 struct DynamicOriginalPreview: View {
     @Environment(\.appThemeTintColor) private var appTintColor
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     private let maxTextLines: Int?
     let item: DynamicOriginalItem
     let parentID: String
@@ -106,13 +107,16 @@ struct DynamicOriginalPreview: View {
         self.topLevelDisplayText = DynamicTextSegment.displayText(from: item.textSegments)
     }
     var body: some View {
+        let increasedContrast = colorSchemeContrast == .increased
         originalContent.padding(.horizontal, 12).padding(.vertical, 10).frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color(.secondarySystemGroupedBackground).opacity(0.78)).overlay(alignment: .leading) {
-                RoundedRectangle(cornerRadius: 2, style: .continuous).fill(appTintColor.opacity(0.58)).frame(width: 3)
+            .background(Color(.secondarySystemGroupedBackground).opacity(increasedContrast ? 1.0 : 0.78))
+            .overlay(alignment: .leading) {
+                RoundedRectangle(cornerRadius: 2, style: .continuous)
+                    .fill(appTintColor.opacity(increasedContrast ? 0.92 : 0.58)).frame(width: 3)
                     .padding(.vertical, 10).padding(.leading, 6)
             }.overlay {
                 RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(
-                    Color(.separator).opacity(0.10), lineWidth: 0.5)
+                    Color(.separator).opacity(increasedContrast ? 0.42 : 0.10), lineWidth: increasedContrast ? 1 : 0.5)
             }.clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous)).dynamicDetailTapAction(
                 onOpenDetail, identifier: "dynamic.feed.originalDetailTapArea.\(parentID).\(item.idStr)",
                 accessibilityLabel: "查看原动态详情")
@@ -132,14 +136,17 @@ struct DynamicOriginalPreview: View {
         } else {
             VStack(alignment: .leading, spacing: 10) {
                 if let author = item.author {
+                    let displayName = author.name ?? "未知用户"
                     let identity = HStack(spacing: 6) {
                         Image(systemName: "quote.opening").font(.caption2.weight(.bold)).foregroundStyle(appTintColor)
+                            .accessibilityHidden(true)
                         Text("转发自").font(.caption.weight(.semibold)).foregroundStyle(.secondary).lineLimit(1)
-                        Text("@\(author.name ?? "未知用户")").font(.caption.weight(.semibold)).foregroundStyle(.primary)
+                        Text("@\(displayName)").font(.caption.weight(.semibold)).foregroundStyle(.primary)
                             .lineLimit(1)
-                    }.contentShape(Rectangle())
+                    }.frame(minHeight: 36, alignment: .leading).padding(.vertical, -4).contentShape(Rectangle())
                     if let authorOwner, authorOwner.mid > 0 {
                         VideoOwnerRouteLink(owner: authorOwner) { identity }
+                            .accessibilityLabel("查看原动态作者 \(displayName) 的个人空间")
                     } else {
                         identity
                     }
@@ -281,6 +288,7 @@ struct DynamicPGCRouteLink: View {
 }
 
 private struct DynamicPGCPreview: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let pgc: DynamicPGC
     let compact: Bool
     var body: some View {
@@ -336,7 +344,8 @@ private struct DynamicPGCPreview: View {
             HStack(spacing: 12) {
                 if let play = pgc.playText { Label(play, systemImage: "play") }
                 if let danmaku = pgc.danmakuText { Label(danmaku, systemImage: "text.bubble") }
-            }.font(.caption).foregroundStyle(.secondary)
+            }.font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
             if pgc.playbackRoute == nil && pgc.jumpURL == nil {
                 Text("暂无可用的播放入口").font(.caption).foregroundStyle(.secondary)
             }
@@ -367,10 +376,13 @@ struct DynamicLiveRouteLink<Label: View>: View {
 
 struct DynamicLivePreview: View {
     enum Style { case large, compact }
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.appThemeTintColor) private var appTintColor
-    @Environment(\.appThemeTintFillColor) private var appTintFillColor
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let live: DynamicLive
     var style: Style = .large
+    private var forcesHighContrastBadge: Bool { colorSchemeContrast == .increased || reduceTransparency }
     var body: some View {
         Group {
             switch style {
@@ -411,10 +423,26 @@ struct DynamicLivePreview: View {
                 } phasePlaceholder: { phase, _ in
                     BiliMediaPlaceholder(style: .video, phase: phase, iconSize: 17)
                 }.frame(maxWidth: .infinity, maxHeight: .infinity).clipped()
-                Text(live.statusText).font(.caption2.weight(.bold)).foregroundStyle(.white).padding(.horizontal, 7)
-                    .padding(.vertical, 3).background(
-                        live.statusText.contains("直播") ? appTintFillColor : Color.black.opacity(0.68), in: Capsule()
-                    ).padding(8)
+                let isLiveStatus = live.statusText.contains("直播")
+                let backingOpacity = VideoCoverLegibilityPolicy.resolvedCapsuleBackingOpacity(
+                    forcesHighContrast: forcesHighContrastBadge)
+                let strokeOpacity = VideoCoverLegibilityPolicy.resolvedCapsuleStrokeOpacity(
+                    forcesHighContrast: forcesHighContrastBadge)
+                HStack(spacing: 4) {
+                    Circle()
+                        .fill(
+                            isLiveStatus
+                                ? Color(uiColor: AccountMessagePresentationPolicy.unreadBadgeBackgroundUIColor())
+                                : Color.secondary
+                        ).frame(width: 5.5, height: 5.5).overlay {
+                            Circle().stroke(.white.opacity(0.75), lineWidth: 0.75)
+                        }.accessibilityHidden(true)
+                    Text(live.statusText)
+                }.font(.caption2.weight(.bold)).foregroundStyle(.white).padding(.horizontal, 7)
+                    .padding(.vertical, 3).background(Color.black.opacity(backingOpacity), in: Capsule()).overlay {
+                        Capsule().strokeBorder(
+                            Color.white.opacity(strokeOpacity), lineWidth: forcesHighContrastBadge ? 0.8 : 0.5)
+                    }.padding(8)
             }
         }.background(BiliMediaPlaceholder(style: .video, iconSize: 17)).videoCoverSurface(
             cornerRadius: 12, shadowLevel: .regular)
@@ -426,11 +454,23 @@ struct DynamicLivePreview: View {
         ).foregroundStyle(.primary).lineLimit(2).fixedSize(horizontal: false, vertical: true)
     }
     private var metadataView: some View {
-        HStack(spacing: 10) {
-            Label(live.statusText, systemImage: "dot.radiowaves.left.and.right").foregroundStyle(appTintColor)
-            if let viewerText = live.viewerText { Text(viewerText) }
-            if let areaName = live.areaName, !areaName.isEmpty { Text(areaName).lineLimit(1) }
-        }.appTypography(.metadata, fallback: .system(size: 13)).foregroundStyle(.secondary).lineLimit(1)
+        Group {
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 3) {
+                    Label(live.statusText, systemImage: "dot.radiowaves.left.and.right").foregroundStyle(appTintColor)
+                    HStack(spacing: 8) {
+                        if let viewerText = live.viewerText { Text(viewerText) }
+                        if let areaName = live.areaName, !areaName.isEmpty { Text(areaName).lineLimit(1) }
+                    }
+                }
+            } else {
+                HStack(spacing: 10) {
+                    Label(live.statusText, systemImage: "dot.radiowaves.left.and.right").foregroundStyle(appTintColor)
+                    if let viewerText = live.viewerText { Text(viewerText) }
+                    if let areaName = live.areaName, !areaName.isEmpty { Text(areaName).lineLimit(1) }
+                }.lineLimit(1)
+            }
+        }.appTypography(.metadata, fallback: .system(size: 13)).monospacedDigit().foregroundStyle(.secondary)
     }
 }
 
@@ -456,9 +496,12 @@ struct DynamicPaidArticleTextPreview: View {
 
 struct DynamicPaidContentPreview: View {
     enum Style { case large, compact }
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.appThemeTintColor) private var appTintColor
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     let content: DynamicPaidContent
     var style: Style = .large
+    private var forcesHighContrastBadge: Bool { colorSchemeContrast == .increased || reduceTransparency }
     var body: some View {
         Group {
             switch style {
@@ -507,12 +550,17 @@ struct DynamicPaidContentPreview: View {
                         style == .large ? 8 : 6
                     ).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
                 }
-                GlassEffectContainer(spacing: 8) {
-                    Label(content.badgeText, systemImage: content.isChargeExclusive ? "bolt.fill" : "sparkles").font(
-                        .caption2.weight(.semibold)
-                    ).labelStyle(.titleAndIcon).videoCoverBadgeForeground(opacity: 0).lineLimit(1).padding(
-                        .horizontal, 8
-                    ).padding(.vertical, 5).videoCoverBadgeBackground(style: .clear, in: Capsule())
+                let badgeOpacity = DynamicContentLayerBadgePolicy.backingOpacity(
+                    forcesHighContrast: forcesHighContrastBadge)
+                let strokeOpacity = DynamicContentLayerBadgePolicy.strokeOpacity(
+                    forcesHighContrast: forcesHighContrastBadge)
+                Label(content.badgeText, systemImage: content.isChargeExclusive ? "bolt.fill" : "sparkles").font(
+                    .caption2.weight(.semibold)
+                ).labelStyle(.titleAndIcon).foregroundStyle(.white).lineLimit(1).padding(
+                    .horizontal, 8
+                ).padding(.vertical, 4).background(Color.black.opacity(badgeOpacity), in: Capsule()).overlay {
+                    Capsule().strokeBorder(
+                        Color.white.opacity(strokeOpacity), lineWidth: forcesHighContrastBadge ? 0.8 : 0.5)
                 }.padding(style == .large ? 10 : 7).frame(
                     maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }

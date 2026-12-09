@@ -69,6 +69,36 @@ nonisolated enum HomeSingleColumnTitlePolicy {
     static let defaultLineLimit: Int = 2
 }
 
+nonisolated enum HomeFeedMarkerAndPaginationPolicy {
+    static let keepsDoubleColumnGridCard = true
+    static let doubleColumnCardTitle = "上次看到这里"
+    static let doubleColumnCardSubtitle = "轻点获取新推荐"
+    static let retryFooterMinimumHeight: CGFloat = 44
+
+    static func stacksSingleColumnMarkerText(isAccessibilitySize: Bool) -> Bool {
+        isAccessibilitySize
+    }
+}
+
+@MainActor private enum HomeVideoActivitySharePresenter {
+    static func present(url: URL, title: String) {
+        guard let root = UIApplication.shared.playbackDetailForegroundKeyWindow?.rootViewController else { return }
+        var presenter = root
+        while let next = presenter.presentedViewController, !next.isBeingDismissed {
+            presenter = next
+        }
+        let items: [Any] = title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? [url] : [title, url]
+        let controller = UIActivityViewController(activityItems: items, applicationActivities: nil)
+        if let popover = controller.popoverPresentationController {
+            popover.sourceView = presenter.view
+            popover.sourceRect = CGRect(
+                x: presenter.view.bounds.midX, y: presenter.view.bounds.midY, width: 1, height: 1)
+            popover.permittedArrowDirections = []
+        }
+        presenter.present(controller, animated: true)
+    }
+}
+
 nonisolated enum HomeVideoCardContextMenuPolicy {
     static func previewCornerRadius(for mode: HomeFeedLayout) -> CGFloat {
         switch mode {
@@ -115,6 +145,7 @@ struct HomeVideoCardMenuActions {
     let addToWatchLater: (VideoItem) async -> Void
     let openOwnerSpace: (VideoOwner) -> Void
     let onCopyText: (String, String) -> Void
+    var onShareVideo: ((URL, String) -> Void)? = nil
 }
 
 struct HomeFeedContentActions {
@@ -124,6 +155,7 @@ struct HomeFeedContentActions {
     let onCardAppear: (VideoItem, Int) -> Void
     let onCardDisappear: (VideoItem) -> Void
     let onLoadMore: (VideoItem) async -> Void
+    var onRetryLoadMore: () async -> Void = {}
     let onRefreshFromLastSeenMarker: () async -> Void
     var cardMenuActions: HomeVideoCardMenuActions? = nil
     var recommendationFeedback: HomeRecommendationFeedbackActions? = nil
@@ -161,6 +193,7 @@ struct HomeFeedContentSection: View {
     let cells: [HomeVideoCellModel]
     let lastSeenMarkerIndex: Int?
     let isLoadingMore: Bool
+    var loadMoreErrorMessage: String? = nil
     let actions: HomeFeedContentActions
     var viewportHeight: CGFloat? = nil
     private var loadMoreTriggerCellID: String? { cells.last?.id }
@@ -184,6 +217,10 @@ struct HomeFeedContentSection: View {
                 if isLoadingMore {
                     InlineLoadingStateView(title: "正在加载更多").padding(.vertical, 8).gridCellColumns(
                         metrics.feedColumns.count)
+                } else if let loadMoreErrorMessage {
+                    HomeFeedLoadMoreRetryFooter(
+                        errorMessage: loadMoreErrorMessage, action: actions.onRetryLoadMore
+                    ).gridCellColumns(metrics.feedColumns.count)
                 }
             }.adaptiveCenteredFeedContainer(
                 maxWidth: metrics.maxContentWidth, horizontalInset: metrics.feedHorizontalPadding)
@@ -221,7 +258,12 @@ struct HomeFeedContentSection: View {
                             loadMoreTriggerCellID: loadMoreTriggerCellID, actions: actions
                         ).equatable()
                     }
-                    if isLoadingMore { InlineLoadingStateView(title: "正在加载更多").padding(.vertical, 8) }
+                    if isLoadingMore {
+                        InlineLoadingStateView(title: "正在加载更多").padding(.vertical, 8)
+                    } else if let loadMoreErrorMessage {
+                        HomeFeedLoadMoreRetryFooter(
+                            errorMessage: loadMoreErrorMessage, action: actions.onRetryLoadMore)
+                    }
                 }
             }
         }.adaptiveCenteredFeedContainer(
@@ -239,6 +281,10 @@ struct HomeFeedContentSection: View {
             if includesLoadingMore {
                 InlineLoadingStateView(title: "正在加载更多").padding(.vertical, 8).gridCellColumns(
                     metrics.singleColumnColumns.count)
+            } else if let loadMoreErrorMessage {
+                HomeFeedLoadMoreRetryFooter(
+                    errorMessage: loadMoreErrorMessage, action: actions.onRetryLoadMore
+                ).gridCellColumns(metrics.singleColumnColumns.count)
             }
         }
     }
@@ -427,8 +473,41 @@ private struct HomeLastSeenMarkerButtonStyle: ButtonStyle {
     }
 }
 
+private struct HomeFeedLoadMoreRetryFooter: View {
+    @Environment(\.appThemeTintColor) private var appTintColor
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    let errorMessage: String
+    let action: () async -> Void
+    var body: some View {
+        Button {
+            Haptics.light()
+            Task { await action() }
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "exclamationmark.triangle.fill").font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.orange).accessibilityHidden(true)
+                Text("更多内容加载失败，点按重试").font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
+                    .lineLimit(2).multilineTextAlignment(.center)
+                Image(systemName: "arrow.clockwise").font(.caption.weight(.bold)).foregroundStyle(appTintColor)
+                    .accessibilityHidden(true)
+            }.padding(.horizontal, 16).padding(.vertical, 10)
+                .frame(maxWidth: .infinity, minHeight: HomeFeedMarkerAndPaginationPolicy.retryFooterMinimumHeight)
+                .background(Color(.secondarySystemGroupedBackground), in: Capsule()).overlay {
+                    Capsule().strokeBorder(
+                        Color(.separator).opacity(colorSchemeContrast == .increased ? 0.5 : 0.22),
+                        lineWidth: colorSchemeContrast == .increased ? 1 : 0.5)
+                }.contentShape(Capsule())
+        }.buttonStyle(HomeLastSeenMarkerButtonStyle()).padding(.vertical, 10)
+            .accessibilityLabel("更多内容加载失败，点按重试").accessibilityHint(errorMessage)
+            .accessibilityIdentifier("home.feed.loadMoreRetry")
+            .onAppear { AccessibilityNotification.Announcement("更多内容加载失败，可点按底部按钮重试").post() }
+    }
+}
+
 struct HomeFeedLastSeenMarkerCard: View {
     @Environment(\.appThemeTintColor) private var appTintColor
+    @Environment(\.appThemeSoftBadgeTextColor) private var softBadgeTextColor
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let metrics: HomeFeedLayoutMetrics
     let action: () async -> Void
@@ -457,44 +536,60 @@ struct HomeFeedLastSeenMarkerCard: View {
                     maxWidth: .infinity, alignment: .topLeading
                 ).contentShape(Rectangle())
             }
-        }.buttonStyle(HomeLastSeenMarkerButtonStyle()).accessibilityLabel("上次看到这里，轻点刷新")
+        }.buttonStyle(HomeLastSeenMarkerButtonStyle()).accessibilityLabel("上次看到这里，轻点获取新推荐")
     }
     private func singleColumnPillLabel(usesSystemSecondaryFill: Bool) -> some View {
         let fill =
             usesSystemSecondaryFill ? Color(.secondarySystemBackground) : Color(.secondarySystemGroupedBackground)
+        let stacksText = HomeFeedMarkerAndPaginationPolicy.stacksSingleColumnMarkerText(
+            isAccessibilitySize: dynamicTypeSize.isAccessibilitySize)
         return HStack(spacing: 12) {
-            VStack(spacing: 0) { Divider() }.frame(maxWidth: .infinity)
-            HStack(spacing: 6) {
-                Text("上次看到这里").foregroundStyle(CommentPalette.secondaryMeta)
-                Text("·").foregroundStyle(CommentPalette.tertiaryMeta)
-                HStack(spacing: 3) {
-                    Text("轻点刷新")
-                    Image(systemName: "arrow.clockwise").font(.system(size: 11, weight: .semibold))
-                }.foregroundStyle(appTintColor)
+            if !stacksText { VStack(spacing: 0) { Divider() }.frame(maxWidth: .infinity) }
+            Group {
+                if stacksText {
+                    VStack(spacing: 4) {
+                        Text(HomeFeedMarkerAndPaginationPolicy.doubleColumnCardTitle)
+                            .foregroundStyle(CommentPalette.secondaryMeta).multilineTextAlignment(.center)
+                        HStack(spacing: 4) {
+                            Image(systemName: "arrow.clockwise").font(.caption.weight(.semibold))
+                                .accessibilityHidden(true)
+                            Text(HomeFeedMarkerAndPaginationPolicy.doubleColumnCardSubtitle)
+                        }.foregroundStyle(softBadgeTextColor)
+                    }.frame(maxWidth: .infinity)
+                } else {
+                    HStack(spacing: 6) {
+                        Text(HomeFeedMarkerAndPaginationPolicy.doubleColumnCardTitle)
+                            .foregroundStyle(CommentPalette.secondaryMeta)
+                        Text("·").foregroundStyle(CommentPalette.tertiaryMeta)
+                        HStack(spacing: 3) {
+                            Text("轻点刷新")
+                            Image(systemName: "arrow.clockwise").font(.system(size: 11, weight: .semibold))
+                                .accessibilityHidden(true)
+                        }.foregroundStyle(softBadgeTextColor)
+                    }.fixedSize(horizontal: true, vertical: false)
+                }
             }.appTypography(.homeCardMeta, fallback: .caption).fontWeight(.medium).padding(.horizontal, 15).padding(
                 .vertical, 8
-            ).frame(minHeight: 36).background(fill, in: Capsule()).overlay {
-                Capsule().strokeBorder(Color(.separator).opacity(0.22), lineWidth: 0.5)
-            }.fixedSize(horizontal: true, vertical: false)
-            VStack(spacing: 0) { Divider() }.frame(maxWidth: .infinity)
+            ).frame(minHeight: 38).background(fill, in: Capsule()).overlay {
+                Capsule().strokeBorder(
+                    Color(.separator).opacity(colorSchemeContrast == .increased ? 0.5 : 0.22),
+                    lineWidth: colorSchemeContrast == .increased ? 1 : 0.5)
+            }
+            if !stacksText { VStack(spacing: 0) { Divider() }.frame(maxWidth: .infinity) }
         }.frame(minHeight: 44).frame(maxWidth: .infinity).contentShape(Rectangle())
     }
     private var doubleColumnTextStack: some View {
         VStack(alignment: .leading, spacing: 5) {
-            StableVideoTitleText("上次看到这里", style: .homeCompact).frame(
+            StableVideoTitleText(HomeFeedMarkerAndPaginationPolicy.doubleColumnCardTitle, style: .homeCompact).frame(
                 minHeight: StableVideoTitleText.minimumTwoLineHeight(
                     for: .homeCompact, dynamicTypeSize: dynamicTypeSize), alignment: .topLeading
             ).frame(maxWidth: .infinity, alignment: .leading)
             HStack(spacing: 5) {
                 Image(systemName: "arrow.clockwise.circle.fill").font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(CommentPalette.secondaryMeta)
-                Text("轻点刷新").appTypography(.homeCardAuthor, fallback: .caption.weight(.medium)).foregroundStyle(
-                    CommentPalette.authorName
-                ).lineLimit(1)
-                Spacer(minLength: 6)
-                Text("推荐").appTypography(.homeCardMeta, fallback: .caption).foregroundStyle(
-                    CommentPalette.secondaryMeta
-                ).lineLimit(1).minimumScaleFactor(0.85)
+                    .foregroundStyle(softBadgeTextColor).accessibilityHidden(true)
+                Text(HomeFeedMarkerAndPaginationPolicy.doubleColumnCardSubtitle)
+                    .appTypography(.homeCardAuthor, fallback: .caption.weight(.medium))
+                    .foregroundStyle(softBadgeTextColor).lineLimit(1)
             }.frame(maxWidth: .infinity, alignment: .leading)
         }
     }
@@ -504,15 +599,15 @@ struct HomeFeedLastSeenMarkerCard: View {
                 shape.fill(Color(.secondarySystemGroupedBackground))
                 shape.fill(
                     LinearGradient(
-                        colors: [appTintColor.opacity(0.08), Color(.tertiarySystemFill).opacity(0.45)],
+                        colors: [appTintColor.opacity(0.09), Color(.tertiarySystemFill).opacity(0.45)],
                         startPoint: .topLeading, endPoint: .bottomTrailing))
-                VStack(spacing: 8) {
-                    Circle().fill(appTintColor.opacity(0.12)).frame(width: 40, height: 40).overlay {
-                        Image(systemName: "arrow.clockwise").font(.system(size: 17, weight: .semibold)).foregroundStyle(
-                            appTintColor)
+                Circle().fill(appTintColor.opacity(0.14)).frame(width: 44, height: 44).overlay {
+                    Image(systemName: "arrow.clockwise").font(.system(size: 18, weight: .semibold)).foregroundStyle(
+                        appTintColor)
+                }.overlay {
+                    if colorSchemeContrast == .increased {
+                        Circle().strokeBorder(appTintColor.opacity(0.65), lineWidth: 1)
                     }
-                    Text("轻点刷新").font(.footnote.weight(.semibold)).foregroundStyle(CommentPalette.authorName).lineLimit(
-                        1)
                 }
             }
         }.frame(maxWidth: .infinity)
@@ -565,6 +660,16 @@ struct HomeRecommendationFeedbackMenu: ViewModifier {
                         if let bvid = HomeVideoCardContextMenuPolicy.normalizedBVID(for: video) {
                             Button("复制 BV 号") {
                                 cardMenuActions.onCopyText(bvid, "已复制 \(bvid)")
+                            }
+                        }
+                        if let shareURL = HomeVideoCardContextMenuPolicy.shareURL(for: video) {
+                            Button("分享视频") {
+                                Haptics.light()
+                                if let onShare = cardMenuActions.onShareVideo {
+                                    onShare(shareURL, video.title)
+                                } else {
+                                    HomeVideoActivitySharePresenter.present(url: shareURL, title: video.title)
+                                }
                             }
                         }
                     }
@@ -656,6 +761,17 @@ struct HomeRecommendationFeedbackMenu: ViewModifier {
                 copyItems.append(
                     UIAction(title: "复制 BV 号", image: UIImage(systemName: "number")) { _ in
                         cardMenuActions.onCopyText(bvid, "已复制 \(bvid)")
+                    })
+            }
+            if let shareURL = HomeVideoCardContextMenuPolicy.shareURL(for: video) {
+                copyItems.append(
+                    UIAction(title: "分享视频", image: UIImage(systemName: "square.and.arrow.up")) { _ in
+                        Haptics.light()
+                        if let onShare = cardMenuActions.onShareVideo {
+                            onShare(shareURL, video.title)
+                        } else {
+                            HomeVideoActivitySharePresenter.present(url: shareURL, title: video.title)
+                        }
                     })
             }
             if !copyItems.isEmpty {

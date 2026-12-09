@@ -144,18 +144,31 @@ nonisolated enum DynamicImageThumbnailSizing {
     }
 }
 
+nonisolated enum DynamicContentLayerBadgePolicy {
+    static let usesLiquidGlassOnContentImages = false
+
+    static func backingOpacity(forcesHighContrast: Bool) -> Double {
+        VideoCoverLegibilityPolicy.resolvedCapsuleBackingOpacity(forcesHighContrast: forcesHighContrast)
+    }
+
+    static func strokeOpacity(forcesHighContrast: Bool) -> Double {
+        VideoCoverLegibilityPolicy.resolvedCapsuleStrokeOpacity(forcesHighContrast: forcesHighContrast)
+    }
+}
+
 struct DynamicImageBadgeRow: View {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     let mediaBadgeText: String?
     let showsLongImage: Bool
     var outerCornerRadius: CGFloat?
+    private var forcesHighContrast: Bool { colorSchemeContrast == .increased || reduceTransparency }
     var body: some View {
         if mediaBadgeText != nil || showsLongImage {
-            GlassEffectContainer(spacing: 6) {
-                HStack(spacing: 6) {
-                    if let mediaBadgeText { badgeChip(accessibility: mediaBadgeText) { Text(mediaBadgeText) } }
-                    if showsLongImage {
-                        badgeChip(accessibility: "长图") { Label("长图", systemImage: "scroll").labelStyle(.titleAndIcon) }
-                    }
+            HStack(spacing: 6) {
+                if let mediaBadgeText { badgeChip(accessibility: mediaBadgeText) { Text(mediaBadgeText) } }
+                if showsLongImage {
+                    badgeChip(accessibility: "长图") { Label("长图", systemImage: "scroll").labelStyle(.titleAndIcon) }
                 }
             }
         }
@@ -163,15 +176,20 @@ struct DynamicImageBadgeRow: View {
     @ViewBuilder private func badgeChip<Content: View>(accessibility: String, @ViewBuilder content: () -> Content)
         -> some View
     {
-        let base = content().font(.caption2.weight(.semibold)).videoCoverBadgeForeground(opacity: 0).padding(
+        let backingOpacity = DynamicContentLayerBadgePolicy.backingOpacity(forcesHighContrast: forcesHighContrast)
+        let strokeOpacity = DynamicContentLayerBadgePolicy.strokeOpacity(forcesHighContrast: forcesHighContrast)
+        let base = content().font(.caption2.weight(.semibold)).foregroundStyle(.white).padding(
             .horizontal, 8
-        ).padding(.vertical, 5)
+        ).padding(.vertical, 4)
         if let outerCornerRadius, outerCornerRadius >= 14 {
-            base.videoCoverBadgeBackground(
-                style: .clear, in: RoundedRectangle(cornerRadius: max(outerCornerRadius - 8, 6), style: .continuous)
-            ).accessibilityLabel(accessibility)
+            let chipShape = RoundedRectangle(cornerRadius: max(outerCornerRadius - 8, 6), style: .continuous)
+            base.background(chipShape.fill(Color.black.opacity(backingOpacity))).overlay {
+                chipShape.strokeBorder(Color.white.opacity(strokeOpacity), lineWidth: forcesHighContrast ? 0.8 : 0.5)
+            }.accessibilityLabel(accessibility)
         } else {
-            base.videoCoverBadgeBackground(style: .clear, in: Capsule()).accessibilityLabel(accessibility)
+            base.background(Capsule().fill(Color.black.opacity(backingOpacity))).overlay {
+                Capsule().strokeBorder(Color.white.opacity(strokeOpacity), lineWidth: forcesHighContrast ? 0.8 : 0.5)
+            }.accessibilityLabel(accessibility)
         }
     }
 }
@@ -214,6 +232,7 @@ struct DynamicImageCellRemoteContent: View {
 
 struct DynamicImageCell: View {
     typealias DisplayMode = DynamicImageCellDisplayMode
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let image: DynamicImageItem
     let previewItems: [ZoomyImagePreviewItem]
     let previewItemID: String?
@@ -295,8 +314,8 @@ struct DynamicImageCell: View {
             cornerRadius: displayMode.cornerRadius, contentMode: displayMode.thumbnailContentMode,
             contentAlignment: displayMode.thumbnailContentAlignment,
             onViewerPresentationChange: { isPresented in
-                if isPresented {
-                    thumbnailShadowOpacityScale = 0
+                if isPresented || reduceMotion {
+                    thumbnailShadowOpacityScale = isPresented ? 0 : 1
                 } else {
                     withAnimation(.easeOut(duration: 0.18)) { thumbnailShadowOpacityScale = 1 }
                 }

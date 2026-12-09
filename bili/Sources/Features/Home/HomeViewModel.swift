@@ -25,6 +25,7 @@ private enum RecommendationUndoRecord {
     @Published private(set) var isBackgroundColdStartRefreshing = false
     @Published private(set) var pendingColdStartFreshVideos: [VideoItem] = []
     @Published var recommendationFeedbackNotice: HomeRecommendationFeedbackNotice?
+    @Published private(set) var loadMoreErrorMessage: String?
     @Published private(set) var canUndoRecommendationFeedback = false
     @Published private(set) var isSubmittingRecommendationFeedback = false
     static let userRefreshRecommendationCount = 10
@@ -124,6 +125,7 @@ private enum RecommendationUndoRecord {
         let revision = requestRevision
         cancelRecommendMetadataHydrationTasks()
         clearColdStartPendingState()
+        loadMoreErrorMessage = nil
         updateLastSeenMarkerIndex(nil)
         updateFeed([])
         pageCoordinator.resetCursor(for: requestedMode)
@@ -168,6 +170,7 @@ private enum RecommendationUndoRecord {
         requestRevision += 1
         cancelRecommendMetadataHydrationTasks()
         clearColdStartPendingState()
+        loadMoreErrorMessage = nil
         let revision = requestRevision
         isRefreshing = true
         state = .loading
@@ -228,6 +231,7 @@ private enum RecommendationUndoRecord {
         let revision = requestRevision
         cancelRecommendMetadataHydrationTasks()
         clearColdStartPendingState()
+        loadMoreErrorMessage = nil
         let previousMode = mode
         if previousMode == .recommend, !videos.isEmpty {
             retainedRecommendVideos = videos
@@ -271,6 +275,7 @@ private enum RecommendationUndoRecord {
         let revision = requestRevision
         cancelRecommendMetadataHydrationTasks()
         clearColdStartPendingState()
+        loadMoreErrorMessage = nil
         state = .loading
         guard revision == requestRevision, !Task.isCancelled else { return }
         await refresh(resetCursor: true)
@@ -279,18 +284,32 @@ private enum RecommendationUndoRecord {
         guard let video, !state.isLoading, !isRefreshing, let index = videos.lastIndex(where: { $0.id == video.id }),
             index >= max(0, videos.count - Self.paginationPrefetchWindow)
         else { return }
+        await performLoadMore()
+    }
+    func retryLoadMore() async {
+        guard !state.isLoading, !isRefreshing, !videos.isEmpty else { return }
+        await performLoadMore()
+    }
+    private func performLoadMore() async {
         let revision = requestRevision
+        loadMoreErrorMessage = nil
         state = .loading
         pageCoordinator.advanceCursor(for: mode)
         do {
             let moreVideos = try await pageCoordinator.fetchCurrentPage(for: mode, existingIDs: Set(videos.map(\.id)))
             guard revision == requestRevision else { return }
             appendUnique(moreVideos)
+            loadMoreErrorMessage = nil
             state = .loaded
         } catch {
             guard revision == requestRevision else { return }
             pageCoordinator.rollbackCursor(for: mode)
-            state = videos.isEmpty ? .failed(error.localizedDescription) : .loaded
+            if videos.isEmpty {
+                state = .failed(error.localizedDescription)
+            } else {
+                loadMoreErrorMessage = error.localizedDescription
+                state = .loaded
+            }
         }
     }
     func replaceVideos(

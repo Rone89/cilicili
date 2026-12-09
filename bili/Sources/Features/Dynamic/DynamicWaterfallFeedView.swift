@@ -1,5 +1,35 @@
 import Combine
 import SwiftUI
+import UIKit
+
+nonisolated enum DynamicWaterfallCardPresentationPolicy {
+    static let footerControlMinimumSize: CGFloat = 44
+    static let usesMicroCapsuleCoverBadges = true
+    static let usesDotAndTextLiveBadge = true
+
+    static func cardAccessibilityLabel(
+        authorName: String, headline: String, badgeText: String?, durationText: String?
+    ) -> String {
+        var parts = [String]()
+        let trimmedAuthor = authorName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedAuthor.isEmpty, trimmedAuthor != "未知用户" { parts.append(trimmedAuthor) }
+        if let badgeText, !badgeText.isEmpty { parts.append(badgeText) }
+        let trimmedHeadline = headline.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedHeadline.isEmpty { parts.append(trimmedHeadline) }
+        if let durationText, !durationText.isEmpty { parts.append("时长 \(durationText)") }
+        return parts.isEmpty ? "动态卡片" : parts.joined(separator: "，")
+    }
+}
+
+private struct DynamicWaterfallCardPressStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(configuration.isPressed ? 0.94 : 1)
+            .scaleEffect((!reduceMotion && configuration.isPressed) ? 0.985 : 1)
+            .animation(reduceMotion ? nil : .smooth(duration: 0.14), value: configuration.isPressed)
+    }
+}
 
 @MainActor final class DynamicWaterfallLayoutPlanner: ObservableObject {
     private var assignedColumnByID: [String: Int] = [:]
@@ -288,7 +318,10 @@ nonisolated enum DynamicWaterfallCoverThumbnailSizing {
 
 private struct DynamicWaterfallCard: View {
     @EnvironmentObject private var dependencies: AppDependencies
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.appThemeTintColor) private var appTintColor
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.dynamicArticleFeedContext) private var articleFeedContext
     @Environment(\.dynamicDetailNavigationPath) private var detailNavigationPath
@@ -306,6 +339,9 @@ private struct DynamicWaterfallCard: View {
     private let coverRequest: DynamicWaterfallCoverRequest?
     @State private var likeState: DynamicLikeDisplayState
     @State private var isMutatingLike = false
+    @State private var cardNoticeMessage: String?
+    @State private var cardNoticeIsWarning = false
+    @State private var cardNoticeTask: Task<Void, Never>?
     init(
         item: DynamicFeedItem, display: DynamicFeedCardDisplayModel? = nil, api: BiliAPIClient, cardWidth: CGFloat,
         uniformVideoCardHeight: Bool = false
@@ -366,6 +402,7 @@ private struct DynamicWaterfallCard: View {
         display.videoDisplay?.durationText.nilIfEmpty ?? display.pgc?.durationText?.nilIfEmpty
     }
     private let cardCornerRadius: CGFloat = 16
+    private var forcesHighContrastBadge: Bool { colorSchemeContrast == .increased || reduceTransparency }
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Button(action: openCardDestination) {
@@ -373,19 +410,129 @@ private struct DynamicWaterfallCard: View {
                     mediaHeader
                     if coverRequest != nil, uniformVideoCardHeight || !headline.isEmpty { coveredHeadline }
                 }.contentShape(Rectangle())
-            }.buttonStyle(.plain)
+            }.buttonStyle(DynamicWaterfallCardPressStyle())
+                .accessibilityLabel(
+                    DynamicWaterfallCardPresentationPolicy.cardAccessibilityLabel(
+                        authorName: display.authorName, headline: headline, badgeText: topRightBadgeText,
+                        durationText: bottomRightDurationText))
             footerRow.padding(.horizontal, DynamicGridCardMetrics.contentInset).padding(
                 .top, DynamicGridCardMetrics.titleToMetadataSpacing
-            ).padding(.bottom, DynamicGridCardMetrics.contentInset)
+            ).padding(.bottom, max(DynamicGridCardMetrics.contentInset - 6, 4))
         }.frame(width: cardWidth, alignment: .leading).videoCardBorderedSurface(
             cornerRadius: cardCornerRadius, showsShadow: false, usesGroupedSurface: true
-        ).accessibilityElement(children: .contain).accessibilityIdentifier(
+        ).overlay(alignment: .bottom) {
+            if let cardNoticeMessage {
+                Button {
+                    Haptics.light()
+                    dismissCardNotice()
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: cardNoticeIsWarning ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(cardNoticeIsWarning ? Color.orange : Color.green)
+                            .accessibilityHidden(true)
+                        Text(cardNoticeMessage).font(.caption2.weight(.semibold)).foregroundStyle(.primary)
+                            .lineLimit(2)
+                    }.padding(.horizontal, 10).padding(.vertical, 6).frame(minHeight: 36)
+                        .background {
+                            if forcesHighContrastBadge {
+                                Capsule().fill(Color(.secondarySystemGroupedBackground))
+                            }
+                        }
+                        .biliGlassEffect(interactive: true, in: Capsule())
+                        .overlay {
+                            if forcesHighContrastBadge {
+                                Capsule().strokeBorder(Color(.separator).opacity(0.55), lineWidth: 1)
+                            }
+                        }
+                        .contentShape(Capsule())
+                }.buttonStyle(.plain).padding(.horizontal, 8).padding(.bottom, 8)
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .bottom)))
+                    .accessibilityLabel(cardNoticeMessage).accessibilityHint("轻点关闭提示")
+            }
+        }.contextMenu {
+            cardContextMenuItems
+        }.onDisappear {
+            cardNoticeTask?.cancel()
+            cardNoticeTask = nil
+        }.accessibilityElement(children: .contain).accessibilityIdentifier(
             uniformVideoCardHeight
                 ? "dynamic.uniformGrid.card.\(display.dynamicID)" : "dynamic.waterfall.card.\(display.dynamicID)")
+    }
+    @ViewBuilder private var cardContextMenuItems: some View {
+        let shareURL = display.shareURL ?? display.video.flatMap(HomeVideoCardContextMenuPolicy.shareURL(for:))
+        let bvid = display.video.flatMap(HomeVideoCardContextMenuPolicy.normalizedBVID(for:))
+        Section {
+            Button {
+                Haptics.light()
+                openCardDestination()
+            } label: {
+                Label(
+                    display.video != nil ? "播放视频" : (display.liveRoom != nil ? "进入直播间" : "查看动态详情"),
+                    systemImage: display.video != nil
+                        ? "play.circle" : (display.liveRoom != nil ? "dot.radiowaves.left.and.right" : "doc.text.magnifyingglass"))
+            }
+            if let video = display.video, let aid = video.aid, aid > 0, dependencies.sessionStore.isLoggedIn {
+                Button {
+                    Task { @MainActor in
+                        do {
+                            let ctx = try await dependencies.api.libraryManagementContext(purpose: .historyRead)
+                            try await dependencies.api.setWatchLater(aid: aid, added: true, context: ctx)
+                            Haptics.success()
+                            showCardNotice("已加稍后再看", isWarning: false)
+                        } catch {
+                            UINotificationFeedbackGenerator().notificationOccurred(.warning)
+                            showCardNotice("添加稍后再看失败", isWarning: true)
+                        }
+                    }
+                } label: {
+                    Label("添加到稍后再看", systemImage: "clock.badge.plus")
+                }
+            }
+            if let owner = display.authorOwner, owner.mid > 0, let openVideoOwnerRouteAction {
+                Button {
+                    Haptics.light()
+                    openVideoOwnerRouteAction(owner)
+                } label: {
+                    Label("查看 UP 主空间", systemImage: "person.crop.rectangle")
+                }
+            }
+        }
+        if shareURL != nil || bvid != nil {
+            Section {
+                if let shareURL {
+                    Button {
+                        UIPasteboard.general.string = shareURL.absoluteString
+                        Haptics.success()
+                        showCardNotice("已复制链接", isWarning: false)
+                    } label: {
+                        Label("复制链接", systemImage: "link")
+                    }
+                }
+                if let bvid {
+                    Button {
+                        UIPasteboard.general.string = bvid
+                        Haptics.success()
+                        showCardNotice("已复制 \(bvid)", isWarning: false)
+                    } label: {
+                        Label("复制 BV 号", systemImage: "number")
+                    }
+                }
+                if let shareURL {
+                    ShareLink(item: shareURL, subject: Text(display.shareTitle), message: Text(display.shareMessage)) {
+                        Label(display.video != nil ? "分享视频" : "分享动态", systemImage: "square.and.arrow.up")
+                    }
+                }
+            }
+        }
     }
     @ViewBuilder private var mediaHeader: some View {
         if let coverRequest, let ratio = resolvedMediaAspectRatio, ratio > 0 {
             let mediaHeight = (cardWidth / ratio).rounded()
+            let backingOpacity = VideoCoverLegibilityPolicy.resolvedCapsuleBackingOpacity(
+                forcesHighContrast: forcesHighContrastBadge)
+            let strokeOpacity = VideoCoverLegibilityPolicy.resolvedCapsuleStrokeOpacity(
+                forcesHighContrast: forcesHighContrastBadge)
             ZStack {
                 Color(.tertiarySystemFill)
                 CachedRemoteImage(
@@ -398,17 +545,32 @@ private struct DynamicWaterfallCard: View {
                 }
             }.frame(width: cardWidth, height: mediaHeight).clipped().overlay(alignment: .topTrailing) {
                 if let badge = topRightBadgeText {
-                    Text(badge).appTypography(.badge, fallback: .caption2.weight(.semibold)).foregroundStyle(.white)
+                    HStack(spacing: 4) {
+                        if display.live != nil {
+                            Circle()
+                                .fill(Color(uiColor: AccountMessagePresentationPolicy.unreadBadgeBackgroundUIColor()))
+                                .frame(width: 5.5, height: 5.5).overlay {
+                                    Circle().stroke(.white.opacity(0.75), lineWidth: 0.75)
+                                }.accessibilityHidden(true)
+                        }
+                        Text(badge).monospacedDigit()
+                    }.appTypography(.badge, fallback: .caption2.weight(.semibold)).foregroundStyle(.white)
                         .padding(.horizontal, 6).padding(.vertical, 3).background(
-                            Capsule().fill(display.live != nil ? appTintColor.opacity(0.90) : Color.black.opacity(0.55))
-                        ).padding(7)
+                            Capsule().fill(Color.black.opacity(backingOpacity))
+                        ).overlay {
+                            Capsule().strokeBorder(
+                                Color.white.opacity(strokeOpacity), lineWidth: forcesHighContrastBadge ? 0.8 : 0.5)
+                        }.padding(7)
                 }
             }.overlay(alignment: .bottomTrailing) {
                 if let duration = bottomRightDurationText {
                     Text(duration).appTypography(.badge, fallback: .caption2.weight(.semibold)).monospacedDigit()
                         .foregroundStyle(.white).padding(.horizontal, 6).padding(.vertical, 2.5).background(
-                            Capsule().fill(Color.black.opacity(0.62))
-                        ).padding(7)
+                            Capsule().fill(Color.black.opacity(backingOpacity))
+                        ).overlay {
+                            Capsule().strokeBorder(
+                                Color.white.opacity(strokeOpacity), lineWidth: forcesHighContrastBadge ? 0.8 : 0.5)
+                        }.padding(7)
                 }
             }.videoCardBorderedCover(
                 in: UnevenRoundedRectangle(
@@ -445,9 +607,12 @@ private struct DynamicWaterfallCard: View {
         ).clipped().background(Color(.tertiarySystemFill).opacity(0.4))
     }
     private var footerRow: some View {
-        let targetHeight = max(DynamicGridCardMetrics.metadataRowHeight(for: dynamicTypeSize), 36)
+        let targetHeight = max(
+            DynamicGridCardMetrics.metadataRowHeight(for: dynamicTypeSize),
+            DynamicWaterfallCardPresentationPolicy.footerControlMinimumSize)
         return HStack(spacing: 8) {
             Button {
+                Haptics.light()
                 if let owner = display.authorOwner { openVideoOwnerRouteAction?(owner) }
             } label: {
                 HStack(spacing: DynamicGridCardMetrics.metadataItemSpacing) {
@@ -456,6 +621,7 @@ private struct DynamicWaterfallCard: View {
                         .foregroundStyle(CommentPalette.authorName).lineLimit(1)
                 }.frame(minHeight: targetHeight, alignment: .leading).contentShape(Rectangle())
             }.buttonStyle(.plain).disabled(display.authorOwner == nil)
+                .accessibilityLabel("查看 \(display.authorName) 的个人空间")
             Spacer(minLength: 8)
             Button(action: toggleLike) {
                 HStack(spacing: 4) {
@@ -469,7 +635,11 @@ private struct DynamicWaterfallCard: View {
                             likeState.isLiked ? appTintColor : CommentPalette.secondaryMeta
                         ).lineLimit(1)
                     }
-                }.padding(.horizontal, 4).frame(minWidth: 36, minHeight: targetHeight, alignment: .trailing)
+                }.padding(.horizontal, 4)
+                    .frame(
+                        minWidth: DynamicWaterfallCardPresentationPolicy.footerControlMinimumSize,
+                        minHeight: targetHeight, alignment: .trailing
+                    )
                     .contentShape(Rectangle())
             }.buttonStyle(.plain).disabled(isMutatingLike)
                 .accessibilityLabel(likeState.isLiked ? "取消点赞" : "点赞")
@@ -503,7 +673,8 @@ private struct DynamicWaterfallCard: View {
         let account = dependencies.sessionStore.credentialSnapshot(
             for: .interaction, multiAccountEnabled: dependencies.libraryStore.multiAccountEnabled)
         guard account.isLoggedIn else {
-            Haptics.medium()
+            UINotificationFeedbackGenerator().notificationOccurred(.warning)
+            showCardNotice("请先登录账号", isWarning: true)
             return
         }
         guard !isMutatingLike else { return }
@@ -511,14 +682,50 @@ private struct DynamicWaterfallCard: View {
         let target = previous.toggled()
         isMutatingLike = true
         Haptics.light()
-        withAnimation(.snappy(duration: 0.2)) { likeState = target }
+        if reduceMotion {
+            likeState = target
+        } else {
+            withAnimation(.snappy(duration: 0.2)) { likeState = target }
+        }
         Task { @MainActor in
             do { try await dependencies.api.setDynamicLike(dynamicID: display.dynamicID, liked: target.isLiked) } catch
             {
-                Haptics.medium()
-                withAnimation(.snappy(duration: 0.2)) { likeState = previous }
+                UINotificationFeedbackGenerator().notificationOccurred(.warning)
+                if reduceMotion {
+                    likeState = previous
+                } else {
+                    withAnimation(.snappy(duration: 0.2)) { likeState = previous }
+                }
+                showCardNotice("点赞失败，请重试", isWarning: true)
             }
             isMutatingLike = false
+        }
+    }
+    private func showCardNotice(_ message: String, isWarning: Bool) {
+        AccessibilityNotification.Announcement(message).post()
+        cardNoticeTask?.cancel()
+        cardNoticeIsWarning = isWarning
+        if reduceMotion {
+            cardNoticeMessage = message
+        } else {
+            withAnimation(.snappy(duration: 0.18)) { cardNoticeMessage = message }
+        }
+        let isAssistive = UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning
+        let duration = DynamicActionBarAccessibilityPolicy.noticeDurationSeconds(
+            isAssistiveTechnologyRunning: isAssistive)
+        cardNoticeTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(duration))
+            guard !Task.isCancelled else { return }
+            dismissCardNotice()
+        }
+    }
+    private func dismissCardNotice() {
+        cardNoticeTask?.cancel()
+        cardNoticeTask = nil
+        if reduceMotion {
+            cardNoticeMessage = nil
+        } else {
+            withAnimation(.snappy(duration: 0.16)) { cardNoticeMessage = nil }
         }
     }
 }

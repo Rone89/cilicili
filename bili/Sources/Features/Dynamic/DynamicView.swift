@@ -48,7 +48,8 @@ struct DynamicContentRoot: View {
                         VStack(spacing: 0) {
                             if let strip = holder.topUploaderStripViewModel {
                                 FollowedLiveStrip(
-                                    items: strip.topUploaderStripItems, isLoading: strip.isTopUploaderStripLoading)
+                                    items: strip.topUploaderStripItems, isLoading: strip.isTopUploaderStripLoading,
+                                    onFilterByUP: filterFeedByUP)
                             }
                             ContentUnavailableView {
                                 Label("选择 UP 主", systemImage: "person.crop.circle")
@@ -60,8 +61,9 @@ struct DynamicContentRoot: View {
                                     showsUPSelector = true
                                 } label: {
                                     Label("选择 UP 主", systemImage: "person.crop.circle.badge.checkmark")
+                                        .padding(.horizontal, 12).frame(minHeight: 36)
                                 }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule).tint(appTintFillColor)
-                                    .disabled(!sessionStore.isLoggedIn)
+                                    .frame(minHeight: 44).disabled(!sessionStore.isLoggedIn)
                             }
                         }.adaptiveCenteredFeedContainer(
                             maxWidth: nil, fixedWidth: metrics.contentWidth, horizontalInset: metrics.horizontalInset,
@@ -77,6 +79,7 @@ struct DynamicContentRoot: View {
                     topUploaderStripViewModel: holder.topUploaderStripViewModel ?? viewModel,
                     isLoggedIn: sessionStore.isLoggedIn, layoutMode: runtimeSettings.dynamicFeedLayoutMode,
                     selectedUP: selectedFeed == .up ? selectedUP : nil, onChooseUP: { showsUPSelector = true },
+                    onFilterByUP: filterFeedByUP, onClearSelectedUP: clearSelectedUPFilter,
                     titleState: titleState)
             } else {
                 DynamicInitialFeedContent(
@@ -148,6 +151,17 @@ struct DynamicContentRoot: View {
             ) { selectedUP = $0 }.softTopScrollEdgeContainer()
         }
     }
+    private func filterFeedByUP(_ owner: VideoOwner) {
+        guard owner.mid > 0 else { return }
+        selectedUP = owner
+        selectedFeed = .up
+        AccessibilityNotification.Announcement("已切换为查看 \(owner.name) 的动态").post()
+    }
+    private func clearSelectedUPFilter() {
+        selectedUP = nil
+        selectedFeed = visibleFeedKinds.first(where: { $0 != .up }) ?? visibleFeedKinds.first ?? .all
+        AccessibilityNotification.Announcement("已返回全部动态").post()
+    }
 }
 
 private struct DynamicFeedAccountContext: Equatable {
@@ -165,6 +179,7 @@ extension View {
 
 struct DynamicTopBar: View {
     private static let controlHeight: CGFloat = 44
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var titleState: FeedChromeTitleState
     let kinds: [DynamicFeedKind]
     let currentKind: DynamicFeedKind
@@ -180,7 +195,7 @@ struct DynamicTopBar: View {
                 Text(currentKind.pageTitle).appTypography(.pageTitle, fallback: .largeTitle.bold()).foregroundStyle(
                     .primary
                 ).lineLimit(1).minimumScaleFactor(0.75).fixedSize(horizontal: true, vertical: false).offset(
-                    y: -progress * FeedChromeTitleState.slideDistance
+                    y: reduceMotion ? 0 : -progress * FeedChromeTitleState.slideDistance
                 ).opacity(1 - progress).accessibilityIdentifier("dynamic.feed.title").accessibilityAddTraits(.isHeader)
                     .allowsHitTesting(false)
             }
@@ -205,7 +220,17 @@ private struct DynamicLayoutModeMenu: View {
     var onSetModeVisible: ((DynamicFeedLayoutMode, Bool) -> Void)?
     @ViewBuilder var body: some View {
         let menu = Menu {
-            Picker("信息流布局", selection: Binding(get: { layoutMode }, set: onSelect)) {
+            Picker(
+                "信息流布局",
+                selection: Binding(
+                    get: { layoutMode },
+                    set: {
+                        if $0 != layoutMode {
+                            Haptics.light()
+                            onSelect($0)
+                        }
+                    })
+            ) {
                 ForEach(visibleModes) { mode in
                     Label(mode.title, systemImage: mode.systemImage).tag(mode)
                 }
@@ -243,7 +268,17 @@ private struct DynamicFeedKindMenu: View {
     let onSelect: (DynamicFeedKind) -> Void
     @ViewBuilder var body: some View {
         let menu = Menu {
-            Picker("切换动态选项", selection: Binding(get: { current }, set: { if $0 != current { onSelect($0) } })) {
+            Picker(
+                "切换动态选项",
+                selection: Binding(
+                    get: { current },
+                    set: {
+                        if $0 != current {
+                            Haptics.light()
+                            onSelect($0)
+                        }
+                    })
+            ) {
                 ForEach(kinds, id: \.self) { kind in Label(kind.title, systemImage: kind.systemImage).tag(kind) }
             }
         } label: {
@@ -259,6 +294,20 @@ private struct DynamicFeedKindMenu: View {
 }
 
 // MARK: - Followed Live Strip
+
+nonisolated enum DynamicLiveStripPresentationPolicy {
+    static let keepsTapNavigationWithContextFilter = true
+    static let usesDotAndTextLiveBadge = true
+    static let upSelectorRowMinimumHeight: CGFloat = 44
+
+    static func itemWidth(isAccessibilitySize: Bool) -> CGFloat {
+        isAccessibilitySize ? 86 : 64
+    }
+
+    static func nameLineLimit(isAccessibilitySize: Bool) -> Int {
+        isAccessibilitySize ? 2 : 1
+    }
+}
 
 struct DynamicTopUploaderStripItem: Identifiable, Hashable {
     let owner: VideoOwner
@@ -277,8 +326,13 @@ struct FollowedLiveStrip: View {
     var title = "最常访问"
     var isLoadingMore = false
     var onLoadMore: (() -> Void)?
+    var onFilterByUP: ((VideoOwner) -> Void)? = nil
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.openLiveRoomAction) private var openLiveRoom
+    @Environment(\.openVideoOwnerRouteAction) private var openVideoOwnerRoute
     var body: some View {
+        let stripTransition: AnyTransition =
+            reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top))
         if !items.isEmpty || isLoading {
             VStack(alignment: .leading, spacing: 8) {
                 Text(title).appTypography(.homeCardAuthor, fallback: .footnote.weight(.semibold)).foregroundStyle(
@@ -287,54 +341,107 @@ struct FollowedLiveStrip: View {
                 ScrollView(.horizontal) {
                     LazyHStack(spacing: 10) {
                         if items.isEmpty {
-                            ForEach(0..<10, id: \.self) { _ in
-                                VStack(spacing: 5) {
-                                    SkeletonBlock(width: 48, height: 48, shape: .circle)
-                                    SkeletonBlock(width: 42, height: 10, shape: .capsule)
-                                }.frame(width: 60).accessibilityHidden(true)
-                            }
+                            SkeletonLoadingContainer {
+                                HStack(spacing: 10) {
+                                    ForEach(0..<10, id: \.self) { _ in
+                                        VStack(spacing: 5) {
+                                            SkeletonBlock(width: 48, height: 48, shape: .circle)
+                                            SkeletonBlock(width: 42, height: 10, shape: .capsule)
+                                        }.frame(width: 60)
+                                    }
+                                }
+                            }.accessibilityElement(children: .ignore).accessibilityLabel("正在加载\(title)")
                         } else {
                             ForEach(items) { item in stripItemLink(item) }
                             if let onLoadMore {
                                 Button(action: onLoadMore) {
-                                    if isLoadingMore { ProgressView() } else { Text("更多").font(.footnote) }
+                                    if isLoadingMore {
+                                        ProgressView().controlSize(.small)
+                                    } else {
+                                        Text("更多").font(.footnote.weight(.medium))
+                                    }
                                 }.frame(minWidth: 44, minHeight: 44).disabled(isLoadingMore).accessibilityLabel(
                                     "加载更多关注直播")
                             }
                         }
                     }.padding(.horizontal, 2)
                 }.scrollIndicators(.hidden).scrollClipDisabled()
-            }.padding(.bottom, 10).transition(.opacity.combined(with: .move(edge: .top)))
+            }.padding(.bottom, 10).transition(stripTransition)
         }
     }
     @ViewBuilder private func stripItemLink(_ item: DynamicTopUploaderStripItem) -> some View {
         let avatar = FollowedLiveAvatar(item: item)
-        if let liveRoom = item.liveRoom {
-            if let openLiveRoom {
-                Button {
-                    openLiveRoom(liveRoom)
-                } label: {
-                    avatar
-                }.buttonStyle(.plain)
+        let baseLink = Group {
+            if let liveRoom = item.liveRoom {
+                if let openLiveRoom {
+                    Button {
+                        Haptics.light()
+                        openLiveRoom(liveRoom)
+                    } label: {
+                        avatar
+                    }.buttonStyle(.plain)
+                } else {
+                    NavigationLink(value: liveRoom) { avatar }.buttonStyle(.plain)
+                }
+            } else if item.owner.mid > 0 {
+                VideoOwnerRouteLink(owner: item.owner) { avatar }
             } else {
-                NavigationLink(value: liveRoom) { avatar }.buttonStyle(.plain)
+                avatar
             }
-        } else if item.owner.mid > 0 {
-            VideoOwnerRouteLink(owner: item.owner) { avatar }
+        }
+        if item.owner.mid > 0 || item.liveRoom != nil {
+            baseLink.contextMenu {
+                if let onFilterByUP, item.owner.mid > 0 {
+                    Button {
+                        Haptics.light()
+                        onFilterByUP(item.owner)
+                    } label: {
+                        Label("只看 TA 的动态", systemImage: "line.3.horizontal.decrease.circle")
+                    }
+                }
+                if item.owner.mid > 0, let openVideoOwnerRoute {
+                    Button {
+                        Haptics.light()
+                        openVideoOwnerRoute(item.owner)
+                    } label: {
+                        Label("进入个人空间", systemImage: "person.crop.rectangle")
+                    }
+                }
+                if let liveRoom = item.liveRoom, let openLiveRoom {
+                    Button {
+                        Haptics.light()
+                        openLiveRoom(liveRoom)
+                    } label: {
+                        Label("进入直播间", systemImage: "dot.radiowaves.left.and.right")
+                    }
+                }
+            }.accessibilityActions {
+                if let onFilterByUP, item.owner.mid > 0 {
+                    Button("只看 \(item.owner.name) 的动态") { onFilterByUP(item.owner) }
+                }
+            }
         } else {
-            avatar
+            baseLink
         }
     }
 }
 
 private struct FollowedLiveAvatar: View {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.appThemeTintFillColor) private var appTintFillColor
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let item: DynamicTopUploaderStripItem
     private var anchorName: String {
         let trimmed = item.owner.name.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? "UP 主" : trimmed
     }
+    private var forcesHighContrastBadge: Bool { colorSchemeContrast == .increased || reduceTransparency }
     var body: some View {
+        let itemWidth = DynamicLiveStripPresentationPolicy.itemWidth(
+            isAccessibilitySize: dynamicTypeSize.isAccessibilitySize)
+        let lineLimit = DynamicLiveStripPresentationPolicy.nameLineLimit(
+            isAccessibilitySize: dynamicTypeSize.isAccessibilitySize)
         VStack(spacing: 6) {
             ZStack(alignment: .bottom) {
                 AvatarRemoteImage(urlString: item.owner.face, pixelSize: 96) {
@@ -345,14 +452,30 @@ private struct FollowedLiveAvatar: View {
                         lineWidth: item.isLive ? 2 : 0.75)
                 }.mediaShadow(.regular)
                 if item.isLive {
-                    Text("直播中").font(.caption2.weight(.bold)).foregroundStyle(.white).padding(.horizontal, 6)
-                        .padding(.vertical, 2).background(appTintFillColor, in: Capsule()).offset(y: 6)
+                    HStack(spacing: 3) {
+                        Circle().fill(Color(uiColor: AccountMessagePresentationPolicy.unreadBadgeBackgroundUIColor()))
+                            .frame(width: 5.5, height: 5.5).overlay {
+                                Circle().stroke(.white.opacity(0.75), lineWidth: 0.75)
+                            }
+                        Text("直播中").font(.caption2.weight(.bold)).foregroundStyle(.white)
+                    }.padding(.horizontal, 6).padding(.vertical, 2).background(
+                        Color.black.opacity(
+                            VideoCoverLegibilityPolicy.resolvedCapsuleBackingOpacity(
+                                forcesHighContrast: forcesHighContrastBadge)),
+                        in: Capsule()
+                    ).overlay {
+                        Capsule().strokeBorder(
+                            Color.white.opacity(
+                                VideoCoverLegibilityPolicy.resolvedCapsuleStrokeOpacity(
+                                    forcesHighContrast: forcesHighContrastBadge)),
+                            lineWidth: forcesHighContrastBadge ? 0.8 : 0.5)
+                    }.offset(y: 6)
                 }
-            }.padding(.bottom, item.isLive ? 3 : 0)
+            }.padding(.bottom, item.isLive ? 4 : 0)
             Text(anchorName).appTypography(.compactAuthor, fallback: .caption2.weight(.semibold)).foregroundStyle(
                 .primary
-            ).lineLimit(1).frame(width: 62)
-        }.frame(width: 64).accessibilityElement(children: .combine).accessibilityLabel(
+            ).lineLimit(lineLimit).multilineTextAlignment(.center).frame(width: max(itemWidth - 2, 60))
+        }.frame(width: itemWidth).accessibilityElement(children: .combine).accessibilityLabel(
             item.isLive ? "\(anchorName) 正在直播" : anchorName)
     }
 }
@@ -360,6 +483,7 @@ private struct FollowedLiveAvatar: View {
 // MARK: - UP Selector
 
 struct DynamicUPSelector: View {
+    @Environment(\.appThemeTintColor) private var appTintColor
     @Environment(\.dismiss) private var dismiss
     @StateObject private var model: DynamicUPSelectionModel
     @State private var searchText = ""
@@ -373,10 +497,12 @@ struct DynamicUPSelector: View {
         let loading = searching ? model.isSearching : model.isLoading
         let error = searching ? model.searchErrorMessage : model.errorMessage
         let hasMore = searching ? model.searchHasMore : model.hasMore
+        let displayedOwners = searching ? model.searchOwners : model.owners
         NavigationStack {
             List {
-                ForEach(searching ? model.searchOwners : model.owners, id: \.mid) { owner in
+                ForEach(displayedOwners, id: \.mid) { owner in
                     Button {
+                        Haptics.light()
                         select(owner)
                         dismiss()
                     } label: {
@@ -384,22 +510,46 @@ struct DynamicUPSelector: View {
                             AvatarRemoteImage(urlString: owner.face, pixelSize: 96) {
                                 Image(systemName: "person.crop.circle.fill").resizable().foregroundStyle(.secondary)
                             }.frame(width: 40, height: 40).clipShape(Circle())
-                            Text(owner.name).foregroundStyle(.primary)
-                        }
+                            Text(owner.name).foregroundStyle(.primary).lineLimit(2)
+                            Spacer(minLength: 0)
+                        }.frame(minHeight: DynamicLiveStripPresentationPolicy.upSelectorRowMinimumHeight)
+                            .contentShape(Rectangle())
                     }.accessibilityIdentifier("dynamic.up.select.\(owner.mid)")
                 }
                 if loading {
-                    ProgressView().frame(maxWidth: .infinity)
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text(searching ? "正在搜索已关注 UP 主" : "正在加载关注列表").font(.footnote).foregroundStyle(.secondary)
+                    }.frame(maxWidth: .infinity, minHeight: 44)
                 } else {
-                    if let error { Text(error).font(.caption).foregroundStyle(.secondary) }
+                    if let error {
+                        HStack(spacing: 8) {
+                            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                                .accessibilityHidden(true)
+                            Text(error).font(.footnote).foregroundStyle(.secondary).lineLimit(3)
+                        }.padding(.vertical, 4)
+                    }
                     if hasMore || error != nil {
-                        Button(error != nil ? "重试" : (searching ? "加载更多搜索结果" : "加载更多关注的 UP")) {
+                        Button {
+                            Haptics.light()
                             Task { if searching { await model.loadSearch() } else { await model.loadMore() } }
-                        }
-                    } else if searching, model.searchOwners.isEmpty {
-                        Text("未找到匹配的已关注 UP 主").foregroundStyle(.secondary)
-                    } else if !searching, model.owners.isEmpty {
-                        Text("暂无关注的 UP 主").foregroundStyle(.secondary)
+                        } label: {
+                            Label(
+                                error != nil ? "重新加载" : (searching ? "加载更多搜索结果" : "加载更多关注的 UP"),
+                                systemImage: error != nil ? "arrow.clockwise" : "chevron.down"
+                            ).font(.subheadline.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 36)
+                        }.buttonStyle(.bordered).buttonBorderShape(.capsule).tint(appTintColor)
+                            .frame(minHeight: 44).listRowSeparator(.hidden)
+                    }
+                }
+            }.overlay {
+                if !loading, error == nil, displayedOwners.isEmpty {
+                    if searching {
+                        ContentUnavailableView.search(text: model.searchQuery)
+                    } else {
+                        ContentUnavailableView(
+                            "暂无关注的 UP 主", systemImage: "person.2",
+                            description: Text("关注 UP 主后，可在这里快速筛选 TA 的动态。"))
                     }
                 }
             }.searchable(
