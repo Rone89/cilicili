@@ -128,24 +128,10 @@ final class AppleHIGPartThirteenCraftTests: XCTestCase {
         XCTAssertEqual(BiliCommentTimestampExtractor.parseLinkURL(resolvedDigitURL)?.seconds, 134)
     }
 
-    func testReplyPreviewCardMetricsAndSecondaryThreadDockedComposerPolicy() {
+    func testReplyPreviewCardMetricsAndInlineActionHitTargets() {
         XCTAssertEqual(CommentReplyPreviewContainerMetrics.cornerRadius, 12)
         XCTAssertGreaterThanOrEqual(CommentReplyPreviewContainerMetrics.minimumHitHeight, 44)
         XCTAssertGreaterThanOrEqual(CommentInlineActionLabel.minimumHitHeight, 44)
-
-        XCTAssertGreaterThanOrEqual(CommentThreadDockedComposerPolicy.minHeight, 44)
-        XCTAssertEqual(
-            CommentThreadDockedComposerPolicy.placeholder(rootAuthorName: " 极客湾Geekerwan "),
-            "回复 @极客湾Geekerwan…")
-        XCTAssertEqual(
-            CommentThreadDockedComposerPolicy.placeholder(rootAuthorName: "   "),
-            "回复主评论…")
-        XCTAssertEqual(
-            CommentThreadDockedComposerPolicy.placeholder(
-                rootAuthorName: "极客湾Geekerwan",
-                isInputDisabled: true,
-                disabledPlaceholder: "UP 主精选评论"),
-            "UP 主精选评论")
     }
 
     private func contrastRatio(foreground: UIColor, over background: UIColor) -> CGFloat {

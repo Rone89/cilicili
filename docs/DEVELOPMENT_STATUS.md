@@ -8761,3 +8761,16 @@
   - 真机 `RCe2027`（`iPhone 18 Pro Max`，UDID `00008160-001C311028434036`）：编译 `Release` Build `2.0.3 (664)` 成功（`** BUILD SUCCEEDED **`），通过 `make device-install` 完成签名校验（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `dfda22c0142378eed083fe9bb2fcb215d341629f4aced5e1e811be52ac07ed97`），已原位覆盖安装并成功自动拉起应用。
 - **待真机验收**：
   - 待用户在真机 `RCe2027`（Build `664`）实测：评论区去掉独立计数行后的单行 `44pt`「`xx条评论，加入评论大军……`」输入胶囊首屏空间感（及双栏底部同步效果）、`0` 赞仅图标去噪与无弹窗点赞轻提示、`▶︎ 02:14` 视频时间戳跳转手感、楼中楼 `12pt` 柔和圆角底卡与尾部箭头、长按评论三段式菜单与「生成评论分享卡」，以及二级「评论回复 / 查看对话」半屏抽屉底部驻留的 `44pt`「回复 @楼主…」输入栏。
+
+
+
+
+### 本轮更新（2026-12-09：移除二级「评论回复 / 查看对话」弹窗底部的评论输入框，Build 665 / 666）
+- **分支与工作区**：独立 worktree `/Users/rayc/Desktop/ccswift/build/worktrees/ui-hig-polish`，分支 `feat/apple-hig-ui-polish`（基于 `55194eec` / Build `664`，主仓 `/Users/rayc/Desktop/ccswift` 零改动）；先递增至 `665` 完成 `iPhone 18 Pro Max (iOS 27.0)` 模拟器回归测试，再递增至 `666` 完成真机 Release 编译、签名安装与拉起（6 处 `CURRENT_PROJECT_VERSION = 666`，`MARKETING_VERSION = 2.0.3`）。
+- **已实现改动**：
+  - 按用户真机反馈（去除评论弹窗底部的评论输入框），移除 `VideoDetailCommentSheets.swift` 中的 `CommentThreadDockedComposerPolicy`、`CommentThreadDockedReplyBar` 及 `CommentRepliesSheet` / `CommentDialogPageView` 的 `.safeAreaInset(edge: .bottom)` 底部驻留输入栏，恢复评论回复弹窗清爽无遮挡的滚到底部阅读体验（点击或长按任意主评论/子评论仍正常唤起富文本回复框）；保留弹窗内分组带、`44pt` 全宽「查看更多回复」按钮与减动效适配，并同步收敛 `AppleHIGPartThirteenCraftTests`。
+- **已验证结果**：
+  - `iPhone 18 Pro Max (iOS 27.0)` 模拟器（UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，Build `2.0.3 (665)`，`-parallel-testing-enabled NO`）：6 组相关套件共 **55/55 全部通过**（含 `AppleHIGPartThirteenCraftTests` 4/4、`AppleHIGPartTwelveCraftTests` 4/4、`CommentSortControlTests` 2/2、`CommentPhaseOneEnhancementTests`、`CommentPhaseTwoEnhancementTests` 与 `RootTabBarVisibilityTests` 25/25；首轮 1 项富文本键盘时机用例瞬时抖动后独立复测 29/29 全过，测后仅终止卡住的 `simctl diagnose` 子进程）。
+  - 真机 `RCe2027`（`iPhone 18 Pro Max`，UDID `00008160-001C311028434036`）：编译 `Release` Build `2.0.3 (666)` 成功（`** BUILD SUCCEEDED **`），首次无线传输偶发 `CoreDevice` 连接中断后按规范执行 `SKIP_BUILD=1`（`make device-resign`）完成签名校验（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `9a0756f2d77734113c81a8240ce234aab8133f445b54a533f886a863c159cf77`）、原位覆盖安装并自动拉起应用。
+- **待真机验收**：
+  - 待用户在真机 `RCe2027`（Build `666`）确认「评论回复」与「查看对话」半屏弹窗底部评论输入框已完全移除。
