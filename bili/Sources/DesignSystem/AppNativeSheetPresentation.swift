@@ -823,7 +823,141 @@ private struct AppNativeSheetSubpageBackOnlyChromeModifier: ViewModifier {
     }
 }
 
+nonisolated enum AppSheetAppearancePolicy {
+    static func resolvedColorScheme(
+        appContentColorScheme: ColorScheme?,
+        inheritedColorScheme: ColorScheme
+    ) -> ColorScheme {
+        appContentColorScheme ?? inheritedColorScheme
+    }
+
+    static func resolvedColorScheme(
+        appearanceMode: AppAppearanceMode,
+        appContentColorScheme: ColorScheme?,
+        inheritedColorScheme: ColorScheme
+    ) -> ColorScheme {
+        appearanceMode.preferredColorScheme ?? appContentColorScheme ?? inheritedColorScheme
+    }
+
+    static func userInterfaceStyle(for colorScheme: ColorScheme) -> UIUserInterfaceStyle {
+        colorScheme == .dark ? .dark : .light
+    }
+}
+
+private struct AppSheetAppearanceBridge: UIViewRepresentable {
+    let colorScheme: ColorScheme
+
+    func makeUIView(context _: Context) -> BridgeView {
+        BridgeView(colorScheme: colorScheme)
+    }
+
+    func updateUIView(_ uiView: BridgeView, context _: Context) {
+        uiView.colorScheme = colorScheme
+        uiView.applyAppearanceIfNeeded()
+    }
+
+    final class BridgeView: UIView {
+        var colorScheme: ColorScheme
+
+        init(colorScheme: ColorScheme) {
+            self.colorScheme = colorScheme
+            super.init(frame: .zero)
+            backgroundColor = .clear
+            isUserInteractionEnabled = false
+        }
+
+        @available(*, unavailable)
+        required init?(coder _: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+        override func didMoveToSuperview() {
+            super.didMoveToSuperview()
+            applyAppearanceIfNeeded()
+        }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            applyAppearanceIfNeeded()
+            DispatchQueue.main.async { [weak self] in
+                self?.applyAppearanceIfNeeded()
+            }
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            applyAppearanceIfNeeded()
+        }
+
+        func applyAppearanceIfNeeded() {
+            guard let presentedVC = enclosingPresentedController() else { return }
+            let targetStyle = AppSheetAppearancePolicy.userInterfaceStyle(for: colorScheme)
+            if presentedVC.overrideUserInterfaceStyle != targetStyle {
+                presentedVC.overrideUserInterfaceStyle = targetStyle
+            }
+            if let presentedRootView = presentedVC.viewIfLoaded,
+               presentedRootView.overrideUserInterfaceStyle != targetStyle
+            {
+                presentedRootView.overrideUserInterfaceStyle = targetStyle
+            }
+            if let presentationController = presentedVC.presentationController {
+                if let containerView = presentationController.containerView,
+                   containerView.overrideUserInterfaceStyle != targetStyle
+                {
+                    containerView.overrideUserInterfaceStyle = targetStyle
+                }
+                if let presentedView = presentationController.presentedView,
+                   presentedView.overrideUserInterfaceStyle != targetStyle
+                {
+                    presentedView.overrideUserInterfaceStyle = targetStyle
+                }
+            }
+        }
+
+        private func enclosingPresentedController() -> UIViewController? {
+            var responder: UIResponder? = self
+            while let current = responder {
+                if let vc = current as? UIViewController {
+                    var cursor: UIViewController? = vc
+                    while let ancestor = cursor {
+                        if ancestor.presentingViewController != nil {
+                            return ancestor
+                        }
+                        cursor = ancestor.parent
+                    }
+                    return nil
+                }
+                responder = current.next
+            }
+            return nil
+        }
+    }
+}
+
+private struct AppSynchronizedSheetAppearanceModifier: ViewModifier {
+    @Environment(\.appContentColorScheme) private var appContentColorScheme
+    @Environment(\.colorScheme) private var inheritedColorScheme
+    let explicitColorScheme: ColorScheme?
+
+    func body(content: Content) -> some View {
+        let resolvedScheme = explicitColorScheme
+            ?? AppSheetAppearancePolicy.resolvedColorScheme(
+                appContentColorScheme: appContentColorScheme,
+                inheritedColorScheme: inheritedColorScheme
+            )
+        content
+            .environment(\.colorScheme, resolvedScheme)
+            .environment(\.appContentColorScheme, resolvedScheme)
+            .preferredColorScheme(resolvedScheme)
+            .background {
+                AppSheetAppearanceBridge(colorScheme: resolvedScheme)
+                    .frame(width: 0, height: 0)
+                    .allowsHitTesting(false)
+            }
+    }
+}
+
 private struct AppNativeNonVideoSheetSizingModifier: ViewModifier {
+    @Environment(\.appContentColorScheme) private var appContentColorScheme
+    @Environment(\.colorScheme) private var inheritedColorScheme
     @Environment(\.appVideoSheetContext) private var videoSheetContext
     @Environment(\.videoDetailSplitColumnOverlay) private var splitColumnOverlay
     let kind: AppSheetPresentationKind
@@ -831,6 +965,10 @@ private struct AppNativeNonVideoSheetSizingModifier: ViewModifier {
     let shortContentFraction: CGFloat
 
     func body(content: Content) -> some View {
+        let resolvedScheme = AppSheetAppearancePolicy.resolvedColorScheme(
+            appContentColorScheme: appContentColorScheme,
+            inheritedColorScheme: inheritedColorScheme
+        )
         let activeContext = splitColumnOverlay?.videoSheetContext ?? videoSheetContext
         let detents = AppSheetSizingPolicy.resolveDetents(
             kind: kind,
@@ -840,6 +978,7 @@ private struct AppNativeNonVideoSheetSizingModifier: ViewModifier {
         )
         let styled = content
             .softTopScrollEdgeContainer()
+            .appSynchronizedSheetAppearance(colorScheme: resolvedScheme)
             .presentationDetents(detents)
             .presentationDragIndicator(.visible)
         switch wideSizing {
@@ -852,6 +991,8 @@ private struct AppNativeNonVideoSheetSizingModifier: ViewModifier {
 }
 
 private struct AppAdaptiveVideoSheetPresentedModifier<SheetContent: View>: ViewModifier {
+    @Environment(\.appContentColorScheme) private var appContentColorScheme
+    @Environment(\.colorScheme) private var inheritedColorScheme
     @Binding var isPresented: Bool
     let context: AppVideoSheetContext
     let kind: AppSheetPresentationKind
@@ -862,6 +1003,10 @@ private struct AppAdaptiveVideoSheetPresentedModifier<SheetContent: View>: ViewM
     let sheetContent: () -> SheetContent
 
     func body(content: Content) -> some View {
+        let resolvedSheetColorScheme = AppSheetAppearancePolicy.resolvedColorScheme(
+            appContentColorScheme: appContentColorScheme,
+            inheritedColorScheme: inheritedColorScheme
+        )
         let belowHeight = context.belowVideoDetentHeight
         let portraitMaxFraction = context.portraitVideoSheetMaxFraction
         let detents = customDetents ?? AppSheetSizingPolicy.resolveDetents(
@@ -898,6 +1043,7 @@ private struct AppAdaptiveVideoSheetPresentedModifier<SheetContent: View>: ViewM
             .sheet(isPresented: sheetIsPresented) {
                 let sheetBody = sheetContent()
                     .softTopScrollEdgeContainer()
+                    .appSynchronizedSheetAppearance(colorScheme: resolvedSheetColorScheme)
                     .environment(\.appAdaptiveVideoSheetManagedDetents, true)
                     .presentationDetents(detents)
                     .presentationDragIndicator(.visible)
@@ -921,6 +1067,7 @@ private struct AppAdaptiveVideoSheetPresentedModifier<SheetContent: View>: ViewM
             ) {
                 sheetContent()
                     .softTopScrollEdgeContainer()
+                    .appSynchronizedSheetAppearance(colorScheme: resolvedSheetColorScheme)
                     .environment(\.appAdaptiveVideoSheetManagedDetents, true)
                     .environment(\.usesSplitCommentsTopBarChrome, true)
                     .frame(width: context.popoverWidth, height: popoverHeight)
@@ -943,6 +1090,7 @@ private struct AppAdaptiveVideoSheetPresentedModifier<SheetContent: View>: ViewM
                             .accessibilityAddTraits(.isButton)
                         sheetContent()
                             .softTopScrollEdgeContainer()
+                            .environment(\.colorScheme, resolvedSheetColorScheme)
                             .environment(\.appAdaptiveVideoSheetManagedDetents, true)
                             .environment(\.usesSplitCommentsTopBarChrome, true)
                             .environment(\.videoDetailSplitSheetDismiss) {
@@ -973,6 +1121,8 @@ private struct AppAdaptiveVideoSheetPresentedModifier<SheetContent: View>: ViewM
 }
 
 private struct AppAdaptiveVideoSheetItemModifier<Item: Identifiable, SheetContent: View>: ViewModifier {
+    @Environment(\.appContentColorScheme) private var appContentColorScheme
+    @Environment(\.colorScheme) private var inheritedColorScheme
     @Binding var item: Item?
     let context: AppVideoSheetContext
     let kind: AppSheetPresentationKind
@@ -983,6 +1133,10 @@ private struct AppAdaptiveVideoSheetItemModifier<Item: Identifiable, SheetConten
     let sheetContent: (Item) -> SheetContent
 
     func body(content: Content) -> some View {
+        let resolvedSheetColorScheme = AppSheetAppearancePolicy.resolvedColorScheme(
+            appContentColorScheme: appContentColorScheme,
+            inheritedColorScheme: inheritedColorScheme
+        )
         let belowHeight = context.belowVideoDetentHeight
         let portraitMaxFraction = context.portraitVideoSheetMaxFraction
         let detents = customDetents ?? AppSheetSizingPolicy.resolveDetents(
@@ -1019,6 +1173,7 @@ private struct AppAdaptiveVideoSheetItemModifier<Item: Identifiable, SheetConten
             .sheet(item: sheetItem) { current in
                 let sheetBody = sheetContent(current)
                     .softTopScrollEdgeContainer()
+                    .appSynchronizedSheetAppearance(colorScheme: resolvedSheetColorScheme)
                     .environment(\.appAdaptiveVideoSheetManagedDetents, true)
                     .presentationDetents(detents)
                     .presentationDragIndicator(.visible)
@@ -1042,6 +1197,7 @@ private struct AppAdaptiveVideoSheetItemModifier<Item: Identifiable, SheetConten
             ) { current in
                 sheetContent(current)
                     .softTopScrollEdgeContainer()
+                    .appSynchronizedSheetAppearance(colorScheme: resolvedSheetColorScheme)
                     .environment(\.appAdaptiveVideoSheetManagedDetents, true)
                     .environment(\.usesSplitCommentsTopBarChrome, true)
                     .frame(width: context.popoverWidth, height: popoverHeight)
@@ -1064,6 +1220,7 @@ private struct AppAdaptiveVideoSheetItemModifier<Item: Identifiable, SheetConten
                             .accessibilityAddTraits(.isButton)
                         sheetContent(current)
                             .softTopScrollEdgeContainer()
+                            .environment(\.colorScheme, resolvedSheetColorScheme)
                             .environment(\.appAdaptiveVideoSheetManagedDetents, true)
                             .environment(\.usesSplitCommentsTopBarChrome, true)
                             .environment(\.videoDetailSplitSheetDismiss) {
@@ -2214,6 +2371,8 @@ private struct AppStackedBelowVideoSheetPresentationModifier: ViewModifier {
 }
 
 private struct AppFullWidthVideoSheetPresentedModifier<SheetContent: View>: ViewModifier {
+    @Environment(\.appContentColorScheme) private var appContentColorScheme
+    @Environment(\.colorScheme) private var inheritedColorScheme
     @Binding var isPresented: Bool
     let context: AppVideoSheetContext
     let kind: AppSheetPresentationKind
@@ -2227,6 +2386,10 @@ private struct AppFullWidthVideoSheetPresentedModifier<SheetContent: View>: View
     let sheetContent: () -> SheetContent
 
     func body(content: Content) -> some View {
+        let resolvedSheetColorScheme = AppSheetAppearancePolicy.resolvedColorScheme(
+            appContentColorScheme: appContentColorScheme,
+            inheritedColorScheme: inheritedColorScheme
+        )
         let usesSplitCommentsSheet =
             anchorsToSplitCommentsColumn && context.adaptiveMode == .twoColumnSplit && !context.usesFullscreenLayout
         let usesSplitPlayerSheet =
@@ -2277,6 +2440,7 @@ private struct AppFullWidthVideoSheetPresentedModifier<SheetContent: View>: View
             .sheet(isPresented: $isPresented) {
                 let baseSheet = sheetContent()
                     .softTopScrollEdgeContainer()
+                    .appSynchronizedSheetAppearance(colorScheme: resolvedSheetColorScheme)
                     .environment(\.appAdaptiveVideoSheetManagedDetents, true)
                     .environment(\.videoDetailSplitColumnOverlay, nil)
                     .environment(\.videoDetailSplitSheetDismiss, nil)
@@ -2330,6 +2494,8 @@ private struct AppFullWidthVideoSheetPresentedModifier<SheetContent: View>: View
 }
 
 private struct AppFullWidthVideoSheetItemModifier<Item: Identifiable, SheetContent: View>: ViewModifier {
+    @Environment(\.appContentColorScheme) private var appContentColorScheme
+    @Environment(\.colorScheme) private var inheritedColorScheme
     @Binding var item: Item?
     let context: AppVideoSheetContext
     let kind: AppSheetPresentationKind
@@ -2343,6 +2509,10 @@ private struct AppFullWidthVideoSheetItemModifier<Item: Identifiable, SheetConte
     let sheetContent: (Item) -> SheetContent
 
     func body(content: Content) -> some View {
+        let resolvedSheetColorScheme = AppSheetAppearancePolicy.resolvedColorScheme(
+            appContentColorScheme: appContentColorScheme,
+            inheritedColorScheme: inheritedColorScheme
+        )
         let usesSplitCommentsSheet =
             anchorsToSplitCommentsColumn && context.adaptiveMode == .twoColumnSplit && !context.usesFullscreenLayout
         let usesSplitPlayerSheet =
@@ -2383,6 +2553,7 @@ private struct AppFullWidthVideoSheetItemModifier<Item: Identifiable, SheetConte
             .sheet(item: $item) { current in
                 let rawSheet = sheetContent(current)
                     .softTopScrollEdgeContainer()
+                    .appSynchronizedSheetAppearance(colorScheme: resolvedSheetColorScheme)
                     .environment(\.appAdaptiveVideoSheetManagedDetents, true)
                     .environment(\.videoDetailSplitColumnOverlay, nil)
                     .environment(\.videoDetailSplitSheetDismiss, nil)
@@ -2442,13 +2613,20 @@ private struct AppFullWidthVideoSheetItemModifier<Item: Identifiable, SheetConte
 }
 
 private struct AppFullWidthCommentSheetItemModifier<Item: Identifiable, SheetContent: View>: ViewModifier {
+    @Environment(\.appContentColorScheme) private var appContentColorScheme
+    @Environment(\.colorScheme) private var inheritedColorScheme
     @Binding var item: Item?
     let sheetContent: (Item) -> SheetContent
 
     func body(content: Content) -> some View {
+        let resolvedSheetColorScheme = AppSheetAppearancePolicy.resolvedColorScheme(
+            appContentColorScheme: appContentColorScheme,
+            inheritedColorScheme: inheritedColorScheme
+        )
         content
             .sheet(item: $item) { current in
                 sheetContent(current)
+                    .appSynchronizedSheetAppearance(colorScheme: resolvedSheetColorScheme)
                     .environment(\.videoDetailSplitColumnOverlay, nil)
                     .environment(\.videoDetailSplitSheetDismiss, nil)
                     .appFullWidthSheetPresentation()
@@ -2530,6 +2708,10 @@ extension View {
                 trailingContent: trailing()
             )
         )
+    }
+
+    func appSynchronizedSheetAppearance(colorScheme: ColorScheme? = nil) -> some View {
+        modifier(AppSynchronizedSheetAppearanceModifier(explicitColorScheme: colorScheme))
     }
 
     func appNativeNonVideoSheetSizing(

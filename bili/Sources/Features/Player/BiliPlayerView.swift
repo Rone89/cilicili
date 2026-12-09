@@ -243,6 +243,8 @@ struct BiliPlayerView: View {
 
 private struct BiliPlayerViewContent: View {
     @Environment(\.playerNativeControlMetrics) private var metrics
+    @Environment(\.appContentColorScheme) private var appContentColorScheme
+    @Environment(\.colorScheme) private var inheritedColorScheme
     let context: BiliPlayerViewRenderContext
     let renderState: BiliPlayerViewRenderState
     @State private var isMoreControlsPresented = false
@@ -260,8 +262,13 @@ private struct BiliPlayerViewContent: View {
         }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center).background(.black)
             .playerOfflineNotice(isBuffering: state.isBuffering, bottomInset: state.contentInsets.bottom)
             .sheet(isPresented: $isMoreControlsPresented) {
+                let resolvedScheme = AppSheetAppearancePolicy.resolvedColorScheme(
+                    appContentColorScheme: appContentColorScheme,
+                    inheritedColorScheme: inheritedColorScheme
+                )
                 BiliPlayerMoreControlsSheet(viewModel: context.viewModel, configuration: context.configuration,
                     showsRateChoices: $showsRateChoices).softTopScrollEdgeContainer()
+                    .appSynchronizedSheetAppearance(colorScheme: resolvedScheme)
             }
     }
     private var surfaceGestureLayer: some View {

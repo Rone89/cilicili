@@ -3,6 +3,7 @@ import UIKit
 
 struct StableVideoTitleText: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.colorScheme) private var colorScheme
     enum Style {
         case feedStory, feedHeadline, compactCard, related, homeCompact, homeHeadline
         var typographyRole: AppTypography.Role {
@@ -39,22 +40,45 @@ struct StableVideoTitleText: View {
         }
     }
     let title: String
-    let style: Style
-    let lineLimit: Int
+    let typographyRole: AppTypography.Role
+    let textColor: UIColor
+    let lineLimit: Int?
     let preferredWidth: CGFloat?
     let lineSpacing: CGFloat
     init(_ title: String, style: Style, lineLimit: Int = 2, preferredWidth: CGFloat? = nil, lineSpacing: CGFloat? = nil)
     {
         self.title = title
-        self.style = style
+        self.typographyRole = style.typographyRole
+        self.textColor = style.textColorUI
         self.lineLimit = lineLimit
         self.preferredWidth = preferredWidth
         self.lineSpacing = lineSpacing ?? style.defaultLineSpacing
     }
+    init(
+        _ title: String,
+        typographyRole: AppTypography.Role,
+        textColor: UIColor = .label,
+        lineLimit: Int? = 2,
+        preferredWidth: CGFloat? = nil,
+        lineSpacing: CGFloat = 0
+    ) {
+        self.title = title
+        self.typographyRole = typographyRole
+        self.textColor = textColor
+        self.lineLimit = lineLimit
+        self.preferredWidth = preferredWidth
+        self.lineSpacing = lineSpacing
+    }
+    nonisolated static func lineBreakStrategy(for title: String) -> NSParagraphStyle.LineBreakStrategy {
+        title.prefersCharacterWrappingForCJKText ? [] : .standard
+    }
+    nonisolated static func lineBreakMode(for lineLimit: Int?) -> NSLineBreakMode {
+        lineLimit == nil ? .byWordWrapping : .byTruncatingTail
+    }
     var body: some View {
         StableVideoTitleLabel(
-            title: title, font: style.typographyRole.uiFont(contentSizeCategory: dynamicTypeSize.uiContentSizeCategory),
-            textColor: style.textColorUI, lineLimit: lineLimit, lineSpacing: lineSpacing,
+            title: title, font: typographyRole.uiFont(contentSizeCategory: dynamicTypeSize.uiContentSizeCategory),
+            textColor: textColor, colorScheme: colorScheme, lineLimit: lineLimit, lineSpacing: lineSpacing,
             preferredWidth: preferredWidth, adjustsFontForContentSizeCategory: true, allowsNaturalHeight: true
         ).frame(maxWidth: .infinity, alignment: .leading).accessibilityLabel(title)
     }
@@ -70,7 +94,8 @@ private struct StableVideoTitleLabel: UIViewRepresentable {
     let title: String
     let font: UIFont
     let textColor: UIColor
-    let lineLimit: Int
+    let colorScheme: ColorScheme
+    let lineLimit: Int?
     let lineSpacing: CGFloat
     let preferredWidth: CGFloat?
     let adjustsFontForContentSizeCategory, allowsNaturalHeight: Bool
@@ -95,7 +120,8 @@ private struct StableVideoTitleLabel: UIViewRepresentable {
         let title, fontName: String
         let pointSize: CGFloat
         let textColor: UIColor
-        let lineLimit: Int
+        let isDarkMode: Bool
+        let lineLimit: Int?
         let lineSpacing: CGFloat
         let preferredWidth: CGFloat?
         let adjustsFontForContentSizeCategory, allowsNaturalHeight: Bool
@@ -103,34 +129,41 @@ private struct StableVideoTitleLabel: UIViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator() }
     func makeUIView(context: Context) -> UILabel {
         let label = UILabel()
-        label.numberOfLines = lineLimit
-        label.lineBreakMode = .byTruncatingTail
+        label.numberOfLines = lineLimit ?? 0
+        label.lineBreakMode = titleLineBreakMode
         label.lineBreakStrategy = titleLineBreakStrategy
+        label.overrideUserInterfaceStyle = colorScheme == .dark ? .dark : .light
         label.adjustsFontForContentSizeCategory = adjustsFontForContentSizeCategory
-        label.allowsDefaultTighteningForTruncation = true
+        label.allowsDefaultTighteningForTruncation = lineLimit != nil
         label.textAlignment = .natural
         label.setContentCompressionResistancePriority(.required, for: .vertical)
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        label.setContentHuggingPriority(.defaultLow, for: .horizontal)
         return label
     }
     func updateUIView(_ label: UILabel, context: Context) {
+        let isDarkMode = colorScheme == .dark
         let signature = Signature(
             title: title, fontName: font.fontName, pointSize: font.pointSize, textColor: textColor,
-            lineLimit: lineLimit, lineSpacing: lineSpacing, preferredWidth: preferredWidth,
+            isDarkMode: isDarkMode, lineLimit: lineLimit, lineSpacing: lineSpacing, preferredWidth: preferredWidth,
             adjustsFontForContentSizeCategory: adjustsFontForContentSizeCategory,
             allowsNaturalHeight: allowsNaturalHeight)
         guard context.coordinator.lastSignature != signature else { return }
         context.coordinator.lastSignature = signature
-        label.numberOfLines = lineLimit
-        label.lineBreakMode = .byTruncatingTail
-        label.lineBreakStrategy = titleLineBreakStrategy
+        let resolvedBreakMode = titleLineBreakMode
+        let resolvedBreakStrategy = titleLineBreakStrategy
+        label.overrideUserInterfaceStyle = isDarkMode ? .dark : .light
+        label.numberOfLines = lineLimit ?? 0
+        label.lineBreakMode = resolvedBreakMode
+        label.lineBreakStrategy = resolvedBreakStrategy
         label.adjustsFontForContentSizeCategory = adjustsFontForContentSizeCategory
+        label.allowsDefaultTighteningForTruncation = lineLimit != nil
         label.attributedText = NSAttributedString(
             string: title,
             attributes: [
                 .font: font, .foregroundColor: textColor,
                 .paragraphStyle: Self.cachedParagraphStyle(
-                    lineBreakMode: .byTruncatingTail, lineBreakStrategy: titleLineBreakStrategy,
+                    lineBreakMode: resolvedBreakMode, lineBreakStrategy: resolvedBreakStrategy,
                     lineSpacing: lineSpacing),
             ])
     }
@@ -146,10 +179,12 @@ private struct StableVideoTitleLabel: UIViewRepresentable {
         context.coordinator.lastMeasuredWidth = width
         uiView.preferredMaxLayoutWidth = width
         let measured = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
-        let maxHeight = ceil(
-            font.lineHeight * CGFloat(max(lineLimit, 1)) + lineSpacing * CGFloat(max(lineLimit - 1, 0)) + 2)
-        return CGSize(
-            width: width, height: allowsNaturalHeight ? ceil(measured.height) : min(ceil(measured.height), maxHeight))
+        if let lineLimit, !allowsNaturalHeight {
+            let maxHeight = ceil(
+                font.lineHeight * CGFloat(max(lineLimit, 1)) + lineSpacing * CGFloat(max(lineLimit - 1, 0)) + 2)
+            return CGSize(width: width, height: min(ceil(measured.height), maxHeight))
+        }
+        return CGSize(width: width, height: ceil(measured.height))
     }
     private struct ParagraphStyleCacheKey: Hashable {
         let lineBreakModeRawValue: Int
@@ -174,8 +209,11 @@ private struct StableVideoTitleLabel: UIViewRepresentable {
         paragraphStyleCache[key] = immutable
         return immutable
     }
+    private var titleLineBreakMode: NSLineBreakMode {
+        StableVideoTitleText.lineBreakMode(for: lineLimit)
+    }
     private var titleLineBreakStrategy: NSParagraphStyle.LineBreakStrategy {
-        title.prefersCharacterWrappingForCJKText ? [] : .standard
+        StableVideoTitleText.lineBreakStrategy(for: title)
     }
 }
 

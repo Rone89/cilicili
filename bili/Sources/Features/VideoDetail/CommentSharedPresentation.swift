@@ -650,23 +650,33 @@ enum CommentActionModalRoute: Identifiable {
 
 private struct CommentActionModalsModifier: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.appContentColorScheme) private var appContentColorScheme
+    @Environment(\.colorScheme) private var inheritedColorScheme
     @ObservedObject var coordinator: CommentActionCoordinator
     let libraryStore: LibraryStore
     let onToast: ((String) -> Void)?
     func body(content: Content) -> some View {
+        let resolvedScheme = AppSheetAppearancePolicy.resolvedColorScheme(
+            appearanceMode: libraryStore.appearanceMode,
+            appContentColorScheme: appContentColorScheme,
+            inheritedColorScheme: inheritedColorScheme
+        )
         content.environment(\.commentActionCoordinator, coordinator).environment(\.commentEmoteTapHandler) { item in
             coordinator.presentEmotePreview(item)
         }.sheet(item: $coordinator.activeModal) { route in
-            switch route {
-            case .freeCopy(let payload):
-                CommentFreeCopySheet(text: payload.text, libraryStore: libraryStore, onToast: notifyToast)
-            case .emotePreview(let item):
-                CommentEmotePreviewSheet(item: item, onToast: notifyToast)
-            case .shareCard(let payload):
-                CommentShareCardSheet(payload: payload, onToast: notifyToast)
-            case .report(let target):
-                CommentReportSheet(comment: target.comment, context: target.context)
+            Group {
+                switch route {
+                case .freeCopy(let payload):
+                    CommentFreeCopySheet(text: payload.text, libraryStore: libraryStore, onToast: notifyToast)
+                case .emotePreview(let item):
+                    CommentEmotePreviewSheet(item: item, onToast: notifyToast)
+                case .shareCard(let payload):
+                    CommentShareCardSheet(payload: payload, onToast: notifyToast)
+                case .report(let target):
+                    CommentReportSheet(comment: target.comment, context: target.context)
+                }
             }
+            .appSynchronizedSheetAppearance(colorScheme: resolvedScheme)
         }.confirmationDialog(
             "确认删除这条评论？",
             isPresented: Binding(
@@ -2433,9 +2443,7 @@ private struct CommentSheetPresentation: ViewModifier {
                 limitsMaxHeight: limitsSheetMaxHeight, verticalSizeClass: verticalSizeClass)
         if splitSheetDismiss != nil || managedDetents {
             content.softTopScrollEdgeContainer().nativeBottomScrollEdgeBlur(isEnabled: false)
-                .environment(
-                    \.colorScheme, contentColorScheme
-                ).preferredColorScheme(contentColorScheme).environment(
+                .appSynchronizedSheetAppearance(colorScheme: contentColorScheme).environment(
                     \.commentSheetToolbarConfiguration,
                     CommentSheetToolbarConfiguration(onDismiss: onDismiss, onRefresh: onRefresh))
         } else if let resolvedVideoDetailMaxHeight, resolvedVideoDetailMaxHeight > 0 {
@@ -2448,11 +2456,9 @@ private struct CommentSheetPresentation: ViewModifier {
                 get: { stackedSpec.detents.contains(selectedDetent) ? selectedDetent : stackedSpec.initialDetent },
                 set: { selectedDetent = $0 }
             )
-            content.softTopScrollEdgeContainer().nativeBottomScrollEdgeBlur(isEnabled: false).environment(
-                \.colorScheme, contentColorScheme
-            ).preferredColorScheme(
-                contentColorScheme
-            ).presentationDetents(stackedSpec.detents, selection: selectionBinding)
+            content.softTopScrollEdgeContainer().nativeBottomScrollEdgeBlur(isEnabled: false)
+                .appSynchronizedSheetAppearance(colorScheme: contentColorScheme)
+                .presentationDetents(stackedSpec.detents, selection: selectionBinding)
                 .presentationContentInteraction(.scrolls)
                 .presentationDragIndicator(.visible)
                 .appFullWidthSheetPresentation(
@@ -2464,17 +2470,15 @@ private struct CommentSheetPresentation: ViewModifier {
                     \.commentSheetToolbarConfiguration,
                     CommentSheetToolbarConfiguration(onDismiss: onDismiss, onRefresh: onRefresh))
         } else {
-            content.softTopScrollEdgeContainer().nativeBottomScrollEdgeBlur(isEnabled: false).environment(
-                \.colorScheme, contentColorScheme
-            ).preferredColorScheme(
-                contentColorScheme
-            ).commentSheetHeightDetents(
-                limitsHeight: shouldLimitHeight, videoDetailMaxHeight: resolvedVideoDetailMaxHeight,
-                portraitVideoMaxFraction: portraitVideoMaxFraction,
-                sheetLevel: sheetLevel, selectedDetent: $selectedDetent
-            ).presentationDragIndicator(.visible).appFullWidthSheetPresentation().environment(
-                \.commentSheetToolbarConfiguration,
-                CommentSheetToolbarConfiguration(onDismiss: onDismiss, onRefresh: onRefresh))
+            content.softTopScrollEdgeContainer().nativeBottomScrollEdgeBlur(isEnabled: false)
+                .appSynchronizedSheetAppearance(colorScheme: contentColorScheme)
+                .commentSheetHeightDetents(
+                    limitsHeight: shouldLimitHeight, videoDetailMaxHeight: resolvedVideoDetailMaxHeight,
+                    portraitVideoMaxFraction: portraitVideoMaxFraction,
+                    sheetLevel: sheetLevel, selectedDetent: $selectedDetent
+                ).presentationDragIndicator(.visible).appFullWidthSheetPresentation().environment(
+                    \.commentSheetToolbarConfiguration,
+                    CommentSheetToolbarConfiguration(onDismiss: onDismiss, onRefresh: onRefresh))
         }
     }
 }

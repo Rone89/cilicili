@@ -881,7 +881,7 @@ struct VideoDetailInfoTitleText: View {
         isExpanded ? nil : VideoDetailOverviewMetadataPolicy.collapsedTitleLineLimit
     }
     var body: some View {
-        PlaybackDetailTitleText(text: text, lineLimit: Self.resolvedLineLimit(isExpanded: isExpanded)).lineSpacing(2)
+        PlaybackDetailTitleText(text: text, lineLimit: Self.resolvedLineLimit(isExpanded: isExpanded), lineSpacing: 2)
             .transaction { $0.animation = nil }
     }
 }

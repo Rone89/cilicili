@@ -175,12 +175,13 @@ struct RootTabView: View {
                     videoContentColorScheme = nil
                     usesVideoStatusBarContrast = false
                 }
-            }.sheet(item: $inAppBrowserItem) { item in
-                InAppBrowserView(url: item.url).ignoresSafeArea().presentationSizing(.page)
-            }.presentsAppUpdateSheet(updateStore: dependencies.appUpdateStore).environment(
+            }.environment(
                 \.appContentColorScheme,
-                runtimeSettings.appearanceMode.preferredColorScheme ?? videoContentColorScheme ?? systemColorScheme
-            ).onAppear {
+                resolvedContentScheme
+            ).sheet(item: $inAppBrowserItem) { item in
+                InAppBrowserView(url: item.url).ignoresSafeArea().presentationSizing(.page)
+                    .appSynchronizedSheetAppearance(colorScheme: resolvedContentScheme)
+            }.presentsAppUpdateSheet(updateStore: dependencies.appUpdateStore).onAppear {
                 runtimeSettings.bind(dependencies.libraryStore)
                 if AppOrientationLock.supportedOrientations == .portrait {
                     AppOrientationLock.reconcileDisplayOrientation(

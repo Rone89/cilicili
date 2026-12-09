@@ -711,10 +711,15 @@ struct PlaybackDetailTitleText: View {
     let text: String
     var lineLimit: Int? = 1
     var typographyRole: AppTypography.Role = .videoDetailTitle
+    var lineSpacing: CGFloat = 0
     var body: some View {
-        Text(text).appTypography(typographyRole, fallback: .callout.weight(.semibold)).foregroundStyle(.primary)
-            .lineLimit(lineLimit).fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .leading)
+        StableVideoTitleText(
+            text,
+            typographyRole: typographyRole,
+            textColor: .label,
+            lineLimit: lineLimit,
+            lineSpacing: lineSpacing
+        )
     }
 }
 

@@ -8986,3 +8986,21 @@
   - 真机 `RCe2027`（`iPhone 18 Pro Max`，UDID `00008160-001C311028434036`）：编译 `Release` Build `2.0.3 (686)` 成功（`** BUILD SUCCEEDED **`），通过 `make device-install` 完成签名校验（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `d056e90b125274b47e52c099845f051e78e658f2aebbb59c4f32f516890da7db`），已原位覆盖安装并成功自动拉起应用。
 - **待真机验收**：
   - 待用户在真机 `RCe2027`（Build `686`）确认各页面顶部滚动边缘已恢复至 Part 20 原样，且视频详情页右上角 `k/m` 紧凑数量角标仍完整生效。
+
+
+### 本轮更新（2026-12-09：修复浅色模式下视频页弹窗仍显深色，以及中文视频标题右侧留白却提前换行，Build 689 / 690）
+- **分支与工作区**：独立 worktree `/Users/rayc/Desktop/ccswift/build/worktrees/ui-hig-polish`，分支 `feat/apple-hig-ui-polish`（本地提交，未推送；主仓 `/Users/rayc/Desktop/ccswift` 保持干净未改动）。
+- **已实现改动**：
+  1. **全站弹窗浅深色外观同步（修复浅色模式下视频页弹窗变深色）**（`AppNativeSheetPresentation.swift`、`RootTabView.swift`、`AppUpdatePresentation.swift`、`CommentSharedPresentation.swift`、`VideoDetailShellSurfaceHost.swift`、`BiliPlayerView.swift`）：
+     - 根因：视频播放页在浅色模式下为保持黑色播放器顶部状态栏白字，由 `RootTabView` 在窗口级施加了 `.preferredColorScheme(.dark)`，导致通过 `.sheet` / `.popover` 弹出的播放设置、收藏夹、投币、弹幕设置、网络诊断、清晰度、播放队列等弹窗直接继承窗口 `.dark` 毛玻璃外观。
+     - 修复：新增 `AppSheetAppearancePolicy` 与零子控制器开销的 `UIViewRepresentable` 桥接 `AppSheetAppearanceBridge`（`View.appSynchronizedSheetAppearance(colorScheme:)`），在呈现侧提前读取 `appContentColorScheme` / `appearanceMode`，并同步设置弹窗 SwiftUI `.environment(\.colorScheme)` + `.preferredColorScheme` 与 UIKit `presentedVC`、`presentedVC.view`、`presentationController.containerView` / `presentedView` 的 `overrideUserInterfaceStyle`；同时在 `RootTabView` 将 `.environment(\.appContentColorScheme, resolvedContentScheme)` 上移至根级 Sheet 之前，并将 `pageColorScheme` 同步至 `VideoDetailShellSurfaceHost.State`。
+  2. **视频标题禁用中文分词与防孤字提前换行（方案 1：汉字自然排满、英文单词保持完整）**（`StableVideoTitleText.swift`、`DynamicMediaPreviews.swift`、`PlaybackDetailShell.swift`、`VideoDetailInfoAndActionStrip.swift`）：
+     - 根因：`DynamicVideoTitleText`（动态单列视频卡、转发卡、番剧卡）使用 SwiftUI `Text(AttributedString)`，但 SwiftUI `Text` 会静默忽略 `NSParagraphStyle` 中的 `lineBreakStrategy` 与 `lineBreakMode`，回退到 iOS 16–27 默认中文语义分词与 `pushOut` 防孤字策略；`PlaybackDetailTitleText` 及动态直播/专栏/充电标题同样直接使用 SwiftUI `Text`，导致首行右侧留出 2–4 字空位却提前折行。
+     - 修复：扩展底层 UIKit `UILabel` 封装 `StableVideoTitleText` 支持 `lineLimit: Int?`（支持展开态无限行 `.byWordWrapping` 与收起态 `.byTruncatingTail`）与 `colorScheme` 显式同步 `label.overrideUserInterfaceStyle`（防止浅色视频页窗口 `.dark` 覆写导致白字），将 `DynamicVideoTitleText`、动态直播/付费/专栏卡片标题及 `PlaybackDetailTitleText` 统一迁至 `StableVideoTitleText`，真正落地 `lineBreakStrategy = []`（关闭中文分词与 `pushOut`，同时保留英文单词完整性）。
+  3. **新增专项单测**（`biliTests/SheetAppearanceAndTitleWrapTests.swift`）：覆盖外观策略解析、窗口级 `.dark` 覆写下弹出视频弹窗的 `presentedVC` / `traitCollection` / `containerView` 全链路 `.light` 运行时断言、动态/详情标题 `UILabel` 宿主与浅色同步断言，以及真机截图同款中文标题的首行排布与英文词完整断言。
+- **已验证结果**（复用主仓共享 `Xcode-27` 缓存）：
+  - `iPhone 18 Pro Max (iOS 27.0)` 模拟器（UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，Build `2.0.3 (689)`，`-parallel-testing-enabled NO`）：
+    - `SheetAppearanceAndTitleWrapTests` **4/4 全部通过**、`AppleHIGPartTwentyOneCraftTests` **3/3 通过**、`AppleHIGPartTwentyCraftTests` **3/3 通过**、`DynamicInteractionAndDetailTests` **20/20 通过**、`RootTabBarVisibilityTests` **25/25 通过**（全量串行跑过 24/25，剩余 `testRichCommentComposerFiltersAutoFillMenuAndUnifiesSizeAcrossAllCommentAndReplyEntries` 独立重跑 1/1 一次通过，此前为前序视频测试后台解码抢占触发 2s 等待超时）。
+  - 真机 `RCe2027`（`iPhone 18 Pro Max`，UDID `00008160-001C311028434036`）：编译 `Release` Build `2.0.3 (690)` 成功（`** BUILD SUCCEEDED **`），经 `SKIP_BUILD=1 ./scripts/install_device.sh` 签名校验通过（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `9ffd5c45605c1879a5213bac2581b95d5b878fb0172661e81755ff926fddf79c`），已原位覆盖安装并成功自动拉起应用。
+- **待真机验收**：
+  - 待用户在真机 `RCe2027`（Build `690`）手动浅色模式下（即使系统处于深色模式）复核：视频播放页弹出的「播放设置」「收藏」「投币支持」「弹幕设置」「解码与播放信息」「清晰度」「播放队列」等全部弹窗均呈现清透浅色毛玻璃，且顶部播放器状态栏仍维持白色清晰可见；动态页单列/转发视频卡与视频详情页的中文标题不再在右侧留出大片空位而提前换行，同时英文单词保持完整不被切断。

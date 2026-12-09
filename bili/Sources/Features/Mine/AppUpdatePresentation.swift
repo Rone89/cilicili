@@ -296,9 +296,15 @@ private struct AppUpdateReleaseNotesView: View {
 }
 
 private struct AppUpdateSheetPresenterModifier: ViewModifier {
+    @Environment(\.appContentColorScheme) private var appContentColorScheme
+    @Environment(\.colorScheme) private var inheritedColorScheme
     @ObservedObject var updateStore: AppUpdateStore
 
     func body(content: Content) -> some View {
+        let resolvedScheme = AppSheetAppearancePolicy.resolvedColorScheme(
+            appContentColorScheme: appContentColorScheme,
+            inheritedColorScheme: inheritedColorScheme
+        )
         content.sheet(item: $updateStore.presentedUpdate) { release in
             AppUpdateReleaseSheet(
                 release: release,
@@ -307,6 +313,7 @@ private struct AppUpdateSheetPresenterModifier: ViewModifier {
                 onIgnore: { updateStore.ignoreVersion(release) },
                 onDismiss: { updateStore.dismissPresentedUpdate() }
             )
+            .appSynchronizedSheetAppearance(colorScheme: resolvedScheme)
         }
     }
 }

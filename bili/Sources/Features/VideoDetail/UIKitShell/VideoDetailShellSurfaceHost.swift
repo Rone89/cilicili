@@ -647,6 +647,7 @@ struct VideoDetailFullscreenBatteryStatus: View {
         @Published var playerViewModel: PlayerStateViewModel
         @Published var videoAspectRatio: CGFloat = 16.0 / 9.0
         @Published var danmakuCanvasSize: CGSize?
+        @Published var pageColorScheme: ColorScheme?
         init(playerViewModel: PlayerStateViewModel) { self.playerViewModel = playerViewModel }
         func setBareSurfaceTransitionActive(_ active: Bool, retainsChromeTree: Bool) {
             if active {
@@ -1721,6 +1722,7 @@ struct VideoDetailFullscreenBatteryStatus: View {
     func setPageColorScheme(_ colorScheme: ColorScheme) {
         guard pageColorScheme != colorScheme else { return }
         pageColorScheme = colorScheme
+        state.pageColorScheme = colorScheme
         updatePlayerFadeCoverColor()
     }
     private func updatePlayerFadeCoverColor() {
@@ -2244,6 +2246,8 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.appContentColorScheme) private var appContentColorScheme
+    @Environment(\.colorScheme) private var inheritedColorScheme
     let detailViewModel: VideoDetailViewModel
     @ObservedObject var state: VideoDetailShellSurfaceHost.State
     @ObservedObject var playbackControlsVisibility: PlayerPlaybackControlsVisibilityModel
@@ -2504,6 +2508,11 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
         ) { _ in experimentState.recordSettingsStatePublish() }.onReceive(subtitleControlAvailabilityPublisher) {
             hasTracks in hasSelectableSubtitleTracks = hasTracks
         }.sheet(isPresented: $isVideoListenQueuePresented) {
+            let resolvedScheme = AppSheetAppearancePolicy.resolvedColorScheme(
+                appearanceMode: libraryStore.appearanceMode,
+                appContentColorScheme: state.pageColorScheme ?? appContentColorScheme,
+                inheritedColorScheme: inheritedColorScheme
+            )
             NavigationStack {
                 SurfaceOnlyVideoListenQueuePage(
                     detailViewModel: detailViewModel, closeSheet: { isVideoListenQueuePresented = false }
@@ -2511,6 +2520,7 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
                     isVideoListenQueuePresented = false
                 }
             }.videoDetailBelowPlayerSheetDetents(fallback: [.medium, .large]).presentationDragIndicator(.visible)
+                .appSynchronizedSheetAppearance(colorScheme: resolvedScheme)
         }
     }
     private var fullscreenMode: PlayerFullscreenMode? {

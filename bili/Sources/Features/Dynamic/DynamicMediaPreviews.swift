@@ -42,12 +42,12 @@ struct DynamicVideoTitleText: View {
         self.lineLimit = lineLimit
     }
     var body: some View {
-        Text(DynamicTextLineBreakStyle.attributedString(for: title, lineLimit: lineLimit)).appTypography(
-            style.typographyRole
-        ).foregroundStyle(.primary).lineLimit(lineLimit).truncationMode(.tail).allowsTightening(true)
-            .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading).fixedSize(
-                horizontal: false, vertical: true
-            ).layoutPriority(1).accessibilityLabel(title)
+        StableVideoTitleText(
+            title,
+            style: style == .feed ? .feedStory : .compactCard,
+            lineLimit: lineLimit
+        )
+        .layoutPriority(1)
     }
 }
 
@@ -448,10 +448,7 @@ struct DynamicLivePreview: View {
             cornerRadius: 12, shadowLevel: .regular)
     }
     private var titleView: some View {
-        Text(live.displayTitle).appTypography(
-            style == .large ? .feedVideoTitle : .compactVideoTitle,
-            fallback: style == .large ? .system(size: 16, weight: .semibold) : .subheadline.weight(.semibold)
-        ).foregroundStyle(.primary).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+        DynamicVideoTitleText(live.displayTitle, style: style == .large ? .feed : .compact, lineLimit: 2)
     }
     private var metadataView: some View {
         Group {
@@ -479,8 +476,7 @@ struct DynamicPaidArticleTextPreview: View {
     let content: DynamicPaidContent
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(content.title).appTypography(.feedVideoTitle).foregroundStyle(.primary).lineLimit(3).fixedSize(
-                horizontal: false, vertical: true)
+            DynamicVideoTitleText(content.title, style: .feed, lineLimit: 3)
             if let subtitle = content.subtitle, !subtitle.isEmpty {
                 Text(subtitle).appTypography(.dynamicBody).foregroundStyle(.secondary).lineLimit(3).fixedSize(
                     horizontal: false, vertical: true)
@@ -567,8 +563,7 @@ struct DynamicPaidContentPreview: View {
         }.videoCoverSurface(cornerRadius: style == .large ? 16 : 10, shadowLevel: style == .large ? .control : .regular)
     }
     private var titleView: some View {
-        Text(content.title).appTypography(.feedVideoTitle).foregroundStyle(.primary).lineLimit(2).fixedSize(
-            horizontal: false, vertical: true)
+        DynamicVideoTitleText(content.title, style: .feed, lineLimit: 2)
     }
     private var metadataView: some View {
         let (kindText, kindIcon): (String, String) =
