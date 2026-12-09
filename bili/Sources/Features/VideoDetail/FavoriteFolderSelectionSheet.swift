@@ -12,11 +12,38 @@ import SwiftUI
     }
 }
 
+nonisolated struct FavoriteFolderSubmitPresentation: Equatable, Sendable {
+    let title: String
+    let isDestructive: Bool
+    let isEnabled: Bool
+}
+
+nonisolated enum FavoriteFolderSelectionPolicy {
+    static func submitPresentation(
+        initialSelectedIDs: Set<Int>, currentSelectedIDs: Set<Int>,
+        hasFolders: Bool, isLoading: Bool, isSaving: Bool
+    ) -> FavoriteFolderSubmitPresentation {
+        guard hasFolders, !isLoading, !isSaving else {
+            return FavoriteFolderSubmitPresentation(title: "保存", isDestructive: false, isEnabled: false)
+        }
+        guard currentSelectedIDs != initialSelectedIDs else {
+            return FavoriteFolderSubmitPresentation(title: "保存", isDestructive: false, isEnabled: false)
+        }
+        if currentSelectedIDs.isEmpty && !initialSelectedIDs.isEmpty {
+            return FavoriteFolderSubmitPresentation(title: "取消收藏", isDestructive: true, isEnabled: true)
+        }
+        return FavoriteFolderSubmitPresentation(
+            title: "保存（\(currentSelectedIDs.count)）", isDestructive: false, isEnabled: true)
+    }
+}
+
 struct FavoriteFolderSelectionSheet: View {
     @ObservedObject var store: VideoDetailFavoriteFolderRenderStore
     let loadFavoriteFolders: (Bool) async -> Void
     let saveFavoriteFolders: (Set<Int>) async -> Bool
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.appThemeTintColor) private var appTintColor
+    @Environment(\.appThemeTintFillColor) private var appTintFillColor
     @Environment(\.videoDetailSplitSheetDismiss) private var splitSheetDismiss
     @State private var selectedFolderIDs = Set<Int>()
     @State private var didInitializeSelection = false
@@ -26,6 +53,17 @@ struct FavoriteFolderSelectionSheet: View {
     @State private var retryTaskToken: UUID?
     @State private var saveTask: Task<Void, Never>?
     @State private var saveTaskToken: UUID?
+    private var initialSelectedFolderIDs: Set<Int> {
+        Set(store.favoriteFolders.filter(\.isFavorited).map(\.id))
+    }
+    private var submitPresentation: FavoriteFolderSubmitPresentation {
+        FavoriteFolderSelectionPolicy.submitPresentation(
+            initialSelectedIDs: initialSelectedFolderIDs,
+            currentSelectedIDs: selectedFolderIDs,
+            hasFolders: !store.favoriteFolders.isEmpty,
+            isLoading: store.favoriteFolderState.isLoading,
+            isSaving: isSaving || store.isMutatingInteraction)
+    }
     private func closeSheet() { if let splitSheetDismiss { splitSheetDismiss() } else { dismiss() } }
     var body: some View {
         NavigationStack {
@@ -37,10 +75,13 @@ struct FavoriteFolderSelectionSheet: View {
                     if isSaving || store.isMutatingInteraction {
                         ProgressView().controlSize(.small).accessibilityLabel("正在保存收藏夹")
                     } else {
-                        Button("保存", action: saveSelection)
-                            .fontWeight(.semibold)
-                            .tint(.primary)
-                            .disabled(store.favoriteFolderState.isLoading)
+                        Button(role: submitPresentation.isDestructive ? .destructive : nil, action: saveSelection) {
+                            Text(submitPresentation.title).fontWeight(.semibold)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(submitPresentation.isDestructive ? .red : appTintFillColor)
+                        .disabled(!submitPresentation.isEnabled)
+                        .accessibilityIdentifier("video.favoriteFolders.save")
                     }
                 }
                 .task {
@@ -61,8 +102,15 @@ struct FavoriteFolderSelectionSheet: View {
             }
         } else if store.favoriteFolders.isEmpty, case .failed(let message) = store.favoriteFolderState {
             Section {
-                ContentUnavailableView("无法读取收藏夹", systemImage: "exclamationmark.circle", description: Text(message))
-                Button(action: retryLoading) { Label("重试", systemImage: "arrow.clockwise") }
+                ContentUnavailableView {
+                    Label("无法读取收藏夹", systemImage: "exclamationmark.circle")
+                } description: {
+                    Text(message)
+                } actions: {
+                    Button(action: retryLoading) {
+                        Label("重试", systemImage: "arrow.clockwise")
+                    }.buttonStyle(.borderedProminent).tint(appTintFillColor)
+                }
             }
         } else if store.favoriteFolders.isEmpty {
             Section { ContentUnavailableView("暂无收藏夹", systemImage: "folder", description: Text("请先在 B 站创建收藏夹。")) }
@@ -73,7 +121,7 @@ struct FavoriteFolderSelectionSheet: View {
                         Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.red).accessibilityHidden(true)
                         Text(saveErrorMessage).font(.footnote).foregroundStyle(.red)
                         Spacer(minLength: 4)
-                        Button("重试", action: saveSelection).font(.footnote.weight(.semibold))
+                        Button("重试", action: saveSelection).font(.footnote.weight(.semibold)).tint(appTintColor)
                     }
                 }
             }
@@ -92,15 +140,16 @@ struct FavoriteFolderSelectionSheet: View {
                     ) {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(folder.displayTitle).font(.subheadline.weight(.semibold)).lineLimit(2)
-                            HStack(spacing: 6) {
-                                Text("\(folder.mediaCount ?? 0) 个内容")
-                                if folder.isFavorited { Text("当前已收藏") }
-                            }.font(.caption).foregroundStyle(.secondary)
+                            Text(
+                                folder.isFavorited
+                                    ? "\(folder.mediaCount ?? 0) 个内容 · 当前已收藏"
+                                    : "\(folder.mediaCount ?? 0) 个内容"
+                            ).font(.caption).foregroundStyle(.secondary)
                         }.padding(.vertical, 2)
-                    }.toggleStyle(.switch)
+                    }.toggleStyle(.switch).tint(appTintColor)
                 }
             } footer: {
-                Text("可同时收藏到多个文件夹；关闭所有开关会取消收藏。")
+                Text("可同时收藏到多个文件夹；关闭所有开关后轻点「取消收藏」即可移出。")
             }
         }
     }
@@ -140,6 +189,7 @@ struct FavoriteFolderSelectionSheet: View {
                 closeSheet()
             } else {
                 saveErrorMessage = "保存失败，请检查网络后重试"
+                AccessibilityNotification.Announcement("收藏夹保存失败，请检查网络后重试").post()
             }
         }
     }

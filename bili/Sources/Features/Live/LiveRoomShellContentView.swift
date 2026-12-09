@@ -429,14 +429,30 @@ private struct LiveRoomInfoSheet: View {
 private enum LiveRoomPortraitMoreDestination: Hashable { case danmaku, diagnostics }
 
 private struct LiveSettingsToastHostModifier: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Binding var toastMessage: String?
     let topPadding: CGFloat
     func body(content: Content) -> some View {
         content.overlay(alignment: .top) {
-            if let toastMessage { PlaybackSettingsToastBanner(message: toastMessage).padding(.top, topPadding) }
+            if let toastMessage {
+                PlaybackSettingsToastBanner(message: toastMessage) {
+                    dismissToast()
+                }.padding(.top, topPadding)
+            }
         }.task(id: toastMessage) {
-            guard toastMessage != nil else { return }
-            do { try await Task.sleep(for: .seconds(2)) } catch { return }
+            guard let text = toastMessage else { return }
+            AccessibilityNotification.Announcement(text).post()
+            let duration = PlaybackSettingsLayoutPolicy.toastDurationSeconds(
+                isVoiceOverRunning: UIAccessibility.isVoiceOverRunning,
+                isSwitchControlRunning: UIAccessibility.isSwitchControlRunning)
+            do { try await Task.sleep(for: .seconds(duration)) } catch { return }
+            dismissToast()
+        }
+    }
+    private func dismissToast() {
+        if reduceMotion {
+            toastMessage = nil
+        } else {
             withAnimation(.easeInOut(duration: 0.2)) { toastMessage = nil }
         }
     }
@@ -444,6 +460,8 @@ private struct LiveSettingsToastHostModifier: ViewModifier {
 
 struct LiveRoomPortraitPlaybackSettings: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.appThemeTintColor) private var appTintColor
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var viewModel: LiveRoomViewModel
     @State private var toastMessage: String?
     var body: some View {
@@ -452,7 +470,13 @@ struct LiveRoomPortraitPlaybackSettings: View {
                 Section {
                     LiveRoomQuickActionsGrid(viewModel: viewModel, libraryStore: viewModel.libraryStore, style: .sheet,
                         onDismiss: { dismiss() },
-                        onShowToast: { message in withAnimation(.easeInOut(duration: 0.2)) { toastMessage = message } }
+                        onShowToast: { message in
+                            if reduceMotion {
+                                toastMessage = message
+                            } else {
+                                withAnimation(.easeInOut(duration: 0.2)) { toastMessage = message }
+                            }
+                        }
                     ).listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
                 }
                 if !viewModel.qualityMenuItems.isEmpty || !viewModel.streamMenuItems.isEmpty {
@@ -472,7 +496,7 @@ struct LiveRoomPortraitPlaybackSettings: View {
                         } icon: {
                             Image(systemName: "rectangle.inset.bottomright.filled").foregroundStyle(.secondary)
                         }
-                    }
+                    }.tint(appTintColor)
                     NavigationLink(value: LiveRoomPortraitMoreDestination.danmaku) {
                         HStack {
                             Label {
@@ -514,6 +538,7 @@ struct LiveRoomPortraitPlaybackSettings: View {
 
 private struct LiveRoomQuickActionsGrid: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.appThemeTintColor) private var appTintColor
     @ObservedObject var viewModel: LiveRoomViewModel
     @ObservedObject var libraryStore: LibraryStore
     let style: PlaybackSettingsSurfaceStyle
@@ -532,7 +557,7 @@ private struct LiveRoomQuickActionsGrid: View {
                 isActive: viewModel.isDanmakuEnabled, isToggle: true, action: viewModel.toggleDanmaku
             ).sensoryFeedback(.selection, trigger: viewModel.isDanmakuEnabled)
             quickTile(title: isCapturingScreenshot ? "保存中" : "截图", systemImage: "camera", isActive: false,
-                isDisabled: isCapturingScreenshot) {
+                isLoading: isCapturingScreenshot, isDisabled: isCapturingScreenshot) {
                 guard !isCapturingScreenshot else { return }
                 isCapturingScreenshot = true
                 Task { @MainActor in
@@ -559,25 +584,35 @@ private struct LiveRoomQuickActionsGrid: View {
             quickTile(title: viewModel.isSwitchingLiveListenMode
                     ? "切换中" : (viewModel.isLiveListenModeEnabled ? "听直播中" : "听直播"), systemImage: "headphones",
                 isActive: viewModel.isLiveListenModeEnabled, isToggle: true,
-                isDisabled: viewModel.isSwitchingLiveListenMode,
+                isLoading: viewModel.isSwitchingLiveListenMode, isDisabled: viewModel.isSwitchingLiveListenMode,
                 action: viewModel.toggleLiveListenMode)
         }
     }
     private func quickTile(
-        title: String, systemImage: String, isActive: Bool, isToggle: Bool = false, isDisabled: Bool = false,
-        action: @escaping () -> Void
+        title: String, systemImage: String, isActive: Bool, isToggle: Bool = false, isLoading: Bool = false,
+        isDisabled: Bool = false, action: @escaping () -> Void
     ) -> some View {
         let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
         return Button(action: action) {
-            VStack(spacing: 6) {
-                Image(systemName: systemImage).font(.system(size: 18, weight: .medium)).frame(height: 18)
+            VStack(spacing: 5) {
+                if isLoading {
+                    ProgressView().controlSize(.small).frame(height: 18)
+                } else {
+                    Image(systemName: systemImage).font(.system(size: 18, weight: .medium)).frame(height: 18)
+                        .accessibilityHidden(true)
+                }
                 Text(title).font(.caption2.weight(.medium)).monospacedDigit()
-                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1).minimumScaleFactor(0.82)
-                    .multilineTextAlignment(.center)
-            }.foregroundStyle(isActive ? Color.accentColor : Color.primary).padding(.horizontal, 4)
-                .padding(.vertical, 8).frame(maxWidth: .infinity, minHeight: 64)
-                .background(isActive ? style.activeTileBackground : style.tileBackground, in: shape).overlay {
-                    shape.strokeBorder(isActive ? style.activeTileBorder : style.cardBorder, lineWidth: 0.7)
+                    .lineLimit(2).minimumScaleFactor(0.85).multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }.foregroundStyle(isActive ? appTintColor : Color.primary).padding(.horizontal, 6)
+                .padding(.vertical, 8).frame(
+                    maxWidth: .infinity, minHeight: PlaybackSettingsLayoutPolicy.quickTileMinHeight,
+                    maxHeight: .infinity)
+                .background(
+                    isActive ? style.activeTileBackground(tint: appTintColor) : style.tileBackground, in: shape
+                ).overlay {
+                    shape.strokeBorder(
+                        isActive ? style.activeTileBorder(tint: appTintColor) : style.cardBorder, lineWidth: 0.7)
                 }.contentShape(shape)
         }.buttonStyle(.borderless).disabled(isDisabled).opacity(isDisabled ? 0.45 : 1)
             .accessibilityValue(isToggle ? (isActive ? "已开启" : "已关闭") : "")
@@ -586,6 +621,7 @@ private struct LiveRoomQuickActionsGrid: View {
 }
 
 private struct LiveRoomInlineSelectorsCard: View {
+    @Environment(\.appThemeTintColor) private var appTintColor
     @ObservedObject var viewModel: LiveRoomViewModel
     let style: PlaybackSettingsSurfaceStyle
     var body: some View {
@@ -619,7 +655,7 @@ private struct LiveRoomInlineSelectorsCard: View {
             HStack {
                 Text(title).font(.caption.weight(.medium)).foregroundStyle(.secondary)
                 Spacer()
-                if let current { Text(current).font(.caption.weight(.semibold)).foregroundStyle(Color.accentColor) }
+                if let current { Text(current).font(.caption.weight(.semibold)).foregroundStyle(appTintColor) }
             }
             PlaybackSettingsWrappingFlowLayout(spacing: 7, rowSpacing: 7) { chips() }
         }
@@ -631,10 +667,13 @@ private struct LiveRoomInlineSelectorsCard: View {
                     Image(systemName: "checkmark").font(.caption2.weight(.bold)).accessibilityHidden(true)
                 }
                 Text(title).font(.caption.weight(isSelected ? .semibold : .regular))
-            }.foregroundStyle(isSelected ? Color.accentColor : Color.primary).padding(.horizontal, 12)
-                .frame(minHeight: 34).background(
-                    isSelected ? style.activePillBackground : style.pillBackground, in: Capsule()
-                ).contentShape(Capsule())
+            }.foregroundStyle(isSelected ? appTintColor : Color.primary).padding(.horizontal, 12).padding(.vertical, 6)
+                .frame(minHeight: PlaybackSettingsLayoutPolicy.selectorPillMinHeight).background(
+                    isSelected ? style.activePillBackground(tint: appTintColor) : style.pillBackground, in: Capsule()
+                ).overlay {
+                    Capsule().strokeBorder(
+                        isSelected ? style.activeTileBorder(tint: appTintColor) : .clear, lineWidth: 0.7)
+                }.contentShape(Capsule())
         }.buttonStyle(.plain).accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
@@ -642,6 +681,7 @@ private struct LiveRoomInlineSelectorsCard: View {
 struct LiveRoomLandscapeSettingsDrawerOverlay: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var viewModel: LiveRoomViewModel
     let drawerWidth: CGFloat
     let close: () -> Void
@@ -668,7 +708,13 @@ struct LiveRoomLandscapeSettingsDrawerOverlay: View {
                     LiveRoomPlaybackSettingsPanel(style: .landscapeGlass, viewModel: viewModel, onDismiss: close,
                         onOpenDanmakuStyle: { showsDanmakuStyle = true },
                         onOpenDiagnostics: { showsDiagnostics = true },
-                        onShowToast: { message in withAnimation(.easeInOut(duration: 0.2)) { toastMessage = message } }
+                        onShowToast: { message in
+                            if reduceMotion {
+                                toastMessage = message
+                            } else {
+                                withAnimation(.easeInOut(duration: 0.2)) { toastMessage = message }
+                            }
+                        }
                     ).padding(.horizontal, 14).padding(.bottom, 16)
                 }
             }.modifier(LiveSettingsToastHostModifier(toastMessage: $toastMessage, topPadding: 52))
@@ -718,6 +764,7 @@ private struct LiveRoomPortraitDanmakuSubpage: View {
 }
 
 struct LiveRoomPlaybackSettingsPanel: View {
+    @Environment(\.appThemeTintColor) private var appTintColor
     let style: PlaybackSettingsSurfaceStyle
     @ObservedObject var viewModel: LiveRoomViewModel
     let onDismiss: () -> Void
@@ -759,7 +806,7 @@ struct LiveRoomPlaybackSettingsPanel: View {
                     } icon: {
                         Image(systemName: "rectangle.inset.bottomright.filled").foregroundStyle(.secondary)
                     }.font(.subheadline)
-                }.padding(.horizontal, 14).padding(.vertical, 10)
+                }.tint(appTintColor).padding(.horizontal, 14).padding(.vertical, 10)
                 Divider().overlay(style.dividerColor)
                 Toggle(isOn: Binding(
                         get: { viewModel.danmakuSettings.hidesInPortrait }, set: viewModel.setDanmakuHidesInPortrait)
@@ -769,7 +816,7 @@ struct LiveRoomPlaybackSettingsPanel: View {
                     } icon: {
                         Image(systemName: "eye.slash").foregroundStyle(.secondary)
                     }.font(.subheadline)
-                }
+                }.tint(appTintColor)
                     .disabled(!viewModel.isDanmakuEnabled).padding(.horizontal, 14).padding(.vertical, 10)
                 Divider().overlay(style.dividerColor)
                 actionRow(title: "弹幕显示设置", systemImage: "slider.horizontal.3",
@@ -792,10 +839,20 @@ struct LiveRoomPlaybackSettingsPanel: View {
     }
     private func optionPill(title: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Text(title).font(.caption.weight(.semibold)).foregroundStyle(isSelected ? Color.accentColor : .primary)
-                .padding(.horizontal, 12).padding(.vertical, 7)
-                .background(isSelected ? style.activePillBackground : style.pillBackground, in: Capsule())
-        }.buttonStyle(.plain)
+            HStack(spacing: 4) {
+                if isSelected {
+                    Image(systemName: "checkmark").font(.caption2.weight(.bold)).accessibilityHidden(true)
+                }
+                Text(title).font(.caption.weight(isSelected ? .semibold : .regular))
+            }.foregroundStyle(isSelected ? appTintColor : .primary).padding(.horizontal, 12).padding(.vertical, 6)
+                .frame(minHeight: PlaybackSettingsLayoutPolicy.selectorPillMinHeight)
+                .background(
+                    isSelected ? style.activePillBackground(tint: appTintColor) : style.pillBackground, in: Capsule()
+                ).overlay {
+                    Capsule().strokeBorder(
+                        isSelected ? style.activeTileBorder(tint: appTintColor) : .clear, lineWidth: 0.7)
+                }.contentShape(Capsule())
+        }.buttonStyle(.plain).accessibilityAddTraits(isSelected ? .isSelected : [])
     }
     private func actionRow(title: String, systemImage: String, value: String?,
         action: @escaping () -> Void) -> some View {
@@ -809,7 +866,8 @@ struct LiveRoomPlaybackSettingsPanel: View {
                 Spacer(minLength: 8)
                 if let value, !value.isEmpty { Text(value).font(.caption).foregroundStyle(.secondary) }
                 Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(.tertiary)
-            }.padding(.horizontal, 14).padding(.vertical, 12).contentShape(Rectangle())
+                    .accessibilityHidden(true)
+            }.frame(minHeight: 44).padding(.horizontal, 14).contentShape(Rectangle())
         }.buttonStyle(.plain)
     }
 }

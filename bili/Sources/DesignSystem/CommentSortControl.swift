@@ -24,7 +24,7 @@ struct CommentComposerTriggerButton: View {
                 ).contentShape(Capsule())
         }.buttonStyle(.plain).disabled(!isInteractive).accessibilityIdentifier("comments.header").accessibilityLabel(
             Self.placeholder
-        ).accessibilityHint("点击打开评论输入弹窗")
+        ).accessibilityHint("轻点打开评论输入弹窗")
     }
 }
 
@@ -46,11 +46,13 @@ struct CommentHeaderBar: View {
 
 struct CommentSortControl: View {
     enum Style { case standard, compact }
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let selectedSort: CommentSort
     var isInteractive = true
     var style: Style = .standard
     let selectSort: (CommentSort) -> Void
     var body: some View {
+        let hitExpansion: CGFloat = style == .compact ? 8 : 0
         Menu {
             Picker("评论排序", selection: Binding(get: { selectedSort }, set: { if $0 != selectedSort { selectSort($0) } }))
             { ForEach(CommentSort.allCases) { Label($0.menuItemTitle, systemImage: $0.symbolName).tag($0) } }
@@ -64,8 +66,9 @@ struct CommentSortControl: View {
             ).fixedSize().padding(.horizontal, style == .compact ? 10 : CommentHeaderMetrics.sortHorizontalPadding)
                 .padding(.vertical, style == .compact ? 5 : CommentHeaderMetrics.controlVerticalPadding).frame(
                     minHeight: style == .compact ? 28 : CommentHeaderMetrics.controlMinHeight
-                ).background(Color(uiColor: .secondarySystemFill), in: Capsule()).contentShape(Capsule()).animation(
-                    .snappy(duration: 0.22), value: selectedSort)
+                ).background(Color(uiColor: .secondarySystemFill), in: Capsule())
+                .padding(.vertical, hitExpansion).contentShape(Rectangle()).padding(.vertical, -hitExpansion)
+                .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: selectedSort)
         } primaryAction: {
             selectSort(selectedSort.toggled)
         }.buttonStyle(.plain).menuIndicator(.hidden).disabled(!isInteractive).sensoryFeedback(

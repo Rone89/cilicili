@@ -8616,3 +8616,33 @@
   - 真机 `RCe2027`（`iPhone 18 Pro Max`，UDID `00008160-001C311028434036`）：编译 `Release` Build `2.0.3 (651)` 成功（`** BUILD SUCCEEDED **`），通过 `make device-install` 完成签名校验（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `bc65e6f1ef4cbb46622e62b093fc9c4a5b9ed2ed29e4fd42e4e06b9c443deccf`）并已原位覆盖安装成功（真机当时锁屏，系统拒绝自动拉起，解锁后点桌面图标即可打开）。
 - **待真机验收**：
   - 待用户在真机 `RCe2027`（Build `651`）解锁后复核：横屏清晰度菜单原生对勾与副标题、字幕选择弹窗对齐/空态/重试按钮、播放设置快捷瓷砖 2 行不截断与倍速/顺序胶囊高度；多账号管理「视频播放账号 / 动态浏览账号」文案、账号角色徽标、副账号菜单设为主账号与左滑删除、单账号退出确认框；「我的」页长按复制项目地址 `"已复制"` 回显与搜索结果右箭头；评论举报顶部错误与主按钮提交、自由选字正则校验；以及播放器进度条 VoiceOver 播报与减弱动态下的手势 HUD / 首页长按效果。
+
+
+
+
+### 本轮更新（2026-12-09：Apple HIG Part 9 收藏夹/评论撰写器与表情预览、直播间工具栏与设置抽屉对齐、短信/扫码登录与主题色设置及呼吸骨架屏，Build 653 / 654）
+- **分支与工作区**：独立 worktree `/Users/rayc/Desktop/ccswift/build/worktrees/ui-hig-polish`，分支 `feat/apple-hig-ui-polish`（基于 `bc0ecd1e` / Build `651`，主仓 `/Users/rayc/Desktop/ccswift` 零改动）；先递增至 `652` / `653` 完成默认 `iPhone 18 Pro Max (iOS 27.0)` 模拟器 14 组单测串行回归，再递增至 `654` 完成真机 Release 编译、签名安装与拉起（6 处 `CURRENT_PROJECT_VERSION = 654`，`MARKETING_VERSION = 2.0.3`）。
+- **审批范围与设计取舍（均按推荐方案 1 落地）**：
+  - **取舍 #1（收藏夹弹窗「关闭全部开关取消收藏」顶栏主按钮呈现）**：采用方案 1 — 新增 `FavoriteFolderSelectionPolicy` 按动作语义动态切换按钮文案与样式：空/失败/无改动时禁用；有勾选时显示主题色主按钮「保存（N）」；关闭全部且原已收藏时变为红色破坏性主按钮「取消收藏」。
+  - **取舍 #2（共享骨架屏加载动效）**：采用方案 1 — 新增 `SkeletonShimmerPolicy`，在 `SkeletonLoadingContainer` 内统一驱动克制的柔和呼吸脉动（opacity `0.55 ↔ 0.92`、`1.15s` 缓动，全站首页/动态/直播/搜索/评论骨架共享单时钟同步），开启系统「减弱动态效果」时自动回退为纯静态。
+- **已实现改动**：
+  1. **模块 A（收藏夹选择、富文本评论撰写器、表情预览与排序控件）**（`FavoriteFolderSelectionSheet.swift`、`RichCommentComposer.swift`、`CommentSharedPresentation.swift`、`CommentSortControl.swift`）：
+     - `FavoriteFolderSelectionSheet` 接入 `FavoriteFolderSelectionPolicy`、顶栏 `.borderedProminent` 主按钮（`appThemeTintFillColor` / `.red`）、开关 `.tint(appTintColor)`、中点分隔元信息、原生 `ContentUnavailableView actions` 重试及保存失败无障碍播报。
+     - `RichCommentComposer` 新增 `RichCommentEmoteGridPolicy` 将表情包 Tab 栏扩至 `44pt` 热区并在 AX 下自动减少表情列数；发送按钮对齐 `appThemeTintFillColor` 并补齐 `⌘ + Return` 发送与 `Esc` 收起；`RichCommentMentionPickerSheet` 升级原生 `ContentUnavailableView.search`、加载提示与失败重试。
+     - `CommentEmotePreviewSheet` 新增 `CommentEmotePreviewPhase` 修复表情图加载失败 `ProgressView()` 永久转圈 Bug（回退「重新加载」），底部双按钮统一 `minHeight: 44pt`、AX 纵向堆叠与 `appThemeTintFillColor`。
+     - `CommentSortControl` 将无障碍提示中的桌面词 `"点击"` 修正为 `"轻点"`，`.compact` 排序胶囊隐形热区扩至 `44pt` 并接入 `accessibilityReduceMotion`。
+  2. **模块 B（直播间工具栏、画质/线路菜单与横竖屏设置面板）**（`LivePlayerAccessory.swift`、`LiveRoomDetailView.swift`、`LiveRoomShellContentView.swift`）：
+     - 底栏 4 项（返回、弹幕开关、回到直播、更多）统一改用 `Label("中文操作名", systemImage:)` 适配 iPhone Duo 竖栏溢出菜单；画质/线路下拉菜单升级为原生 SwiftUI `Picker` 标准勾选态。
+     - 横竖屏直播设置面板全面对齐 Part 8 点播标准：接入 `appThemeTintColor`、瓷砖升至 `minHeight: 68pt` + 2 行折行 + 截图/听直播内联 `ProgressView`；横屏与竖屏画质/线路胶囊统一 `minHeight: 36pt` + 选中对勾 + `.isSelected`；开关绑定主题色；`LiveSettingsToastHostModifier` 复用 5 秒辅助技术时长、轻点关闭、`reduceMotion` 与语音播报。
+     - `LivePlayerFailurePlaceholder` 错误文案升至 `.footnote` + `0.80` 白字，重试按钮升至 `.controlSize(.regular)`（`minHeight: 40pt`）+ `appThemeTintFillColor`。
+  3. **模块 C（短信/扫码登录与外观/自定义标签设置）**（`MineAuthAndAccountsView.swift`、`MineSettingsViews.swift`）：
+     - `SMSLoginView` 新增 `SMSLoginFormPolicy` 在按钮下方给出明确缺项引导；「登录」升级为 `.borderedProminent` + `appThemeTintFillColor` + 内联 `ProgressView`；验证码倒计时加 `.monospacedDigit()` 与完整无障碍播报，AX 大字号下验证码行自动纵向堆叠；`QRCodeLoginContent` 复制登录链接补齐触感、语音播报与 2 秒自动复原，「重新生成」统一 `appThemeTintFillColor`。
+     - `MineThemeColorControl` 新增 `ThemeColorSettingsPolicy`：AX 大字号降 2 列、实时校验非法 Hex 并给出格式提示、当前已是默认色时禁用「恢复默认」、补齐切换触感。
+     - `RootTabSettingsView`、`DynamicFeedTabSettingsView`、`DynamicFeedLayoutSettingsView` 接入 `SettingsResetStatePolicy`：已为默认配置时禁用「恢复默认」并在恢复时提供触感与语音播报；`DynamicFeedTabSettingsView` 仅剩 1 项分类时正确禁用 `EditButton`。
+  4. **模块 D（共享设计系统状态表面与呼吸骨架屏）**（`StateAndSkeletonViews.swift`）：
+     - `BiliContentStateSurface` 在增强对比度下强化边框（`0.32` / `1pt`），`ErrorStateView` 重试按钮保底 `minHeight: 44pt`，`BiliMediaPlaceholder` 失败胶囊改为自适应垂直内边距防大字号裁切，`SkeletonLoadingContainer` 接入 `SkeletonShimmerPolicy` 柔和呼吸脉动与 `accessibilityReduceMotion` 静态回退。
+- **已验证结果**（复用主仓共享 `Xcode-27` 缓存）：
+  - `iPhone 18 Pro Max (iOS 27.0)` 模拟器（UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，Build `2.0.3 (653)`，`-parallel-testing-enabled NO`）：14 组套件共 **100/100 全部通过**（`** TEST SUCCEEDED **`，退出码 `0`，0 失败、新增单测零编译警告；测后因 Xcode 27 附带 `simctl diagnose` 卡顿仅终止该诊断子进程后 `xcodebuild` 正常退出 0）——含新增 `AppleHIGPartNineCraftTests`（**6/6**）、Part 1–8 全部 HIG 套件（**37/37**，全 9 轮共 **43/43**）、`CommentSortControlTests`（2/2）、`RichCommentDraftTests`（18/18）、`LiveRoomPlaybackLifecycleTests`（8/8）、`MineSearchCatalogTests`（4/4）与 `RootTabBarVisibilityTests`（25/25）。根 TabBar 规则静态校验 0 违规。
+  - 真机 `RCe2027`（`iPhone 18 Pro Max`，UDID `00008160-001C311028434036`）：编译 `Release` Build `2.0.3 (654)` 成功（`** BUILD SUCCEEDED **`），通过 `make device-install` 完成签名校验（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `4de18fe7b7b66d8c4673c28d3c5a96f9b7be02277cb3e068ff1510fc1a93323d`），已原位覆盖安装并成功拉起。
+- **待真机验收**：
+  - 待用户在真机 `RCe2027`（Build `654`）复核：收藏夹弹窗主题色开关、无改动禁用、有勾选「保存（N）」及全关变红「取消收藏」；评论表情预览失败兜底、44pt 表情包栏与 `@提及` 原生搜索空态；直播间画质/线路原生勾选菜单、横竖屏直播设置主题色与对勾胶囊；短信登录主按钮/缺项引导/等宽倒计时、扫码复制链接 2 秒复原与主色调非法 Hex 实时校验；以及全站柔和呼吸骨架屏（开启减弱动态时纯静态）。

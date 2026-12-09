@@ -1708,13 +1708,28 @@ struct CommentTranslatableBodyView: View {
     }
 }
 
+nonisolated enum CommentEmotePreviewPhase: Equatable, Sendable {
+    case loading, loaded, failed
+    static func resolve(hasLoadedImage: Bool, didFinishAttempt: Bool) -> Self {
+        if hasLoadedImage { return .loaded }
+        return didFinishAttempt ? .failed : .loading
+    }
+}
+
 struct CommentEmotePreviewSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openAppURLAction) private var openAppURL
     @Environment(\.appThemeTintColor) private var appTintColor
+    @Environment(\.appThemeTintFillColor) private var appTintFillColor
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let item: BiliEmotePreviewItem
     let onToast: (String) -> Void
     @State private var loadedImage: UIImage?
+    @State private var didFinishAttempt = false
+    @State private var reloadToken = 0
+    private var loadPhase: CommentEmotePreviewPhase {
+        CommentEmotePreviewPhase.resolve(hasLoadedImage: loadedImage != nil, didFinishAttempt: didFinishAttempt)
+    }
     var body: some View {
         NavigationStack {
             VStack(spacing: 16) {
@@ -1722,10 +1737,22 @@ struct CommentEmotePreviewSheet: View {
                     RoundedRectangle(cornerRadius: 16, style: .continuous).fill(
                         Color(uiColor: .secondarySystemGroupedBackground)
                     ).frame(width: 112, height: 112)
-                    if let loadedImage {
-                        Image(uiImage: loadedImage).resizable().scaledToFit().frame(width: 88, height: 88)
-                    } else {
-                        ProgressView()
+                    switch loadPhase {
+                    case .loaded:
+                        if let loadedImage {
+                            Image(uiImage: loadedImage).resizable().scaledToFit().frame(width: 88, height: 88)
+                                .accessibilityLabel("表情图片 \(item.token)")
+                        }
+                    case .loading:
+                        ProgressView().accessibilityLabel("正在加载表情图片")
+                    case .failed:
+                        VStack(spacing: 6) {
+                            Image(systemName: "face.smiling").font(.title2).foregroundStyle(.secondary)
+                                .accessibilityHidden(true)
+                            Button("重新加载") {
+                                reloadToken &+= 1
+                            }.font(.caption.weight(.semibold)).tint(appTintColor)
+                        }
                     }
                 }.padding(.top, 8)
                 VStack(spacing: 4) {
@@ -1734,35 +1761,45 @@ struct CommentEmotePreviewSheet: View {
                         Text(jumpTitle).font(.caption).foregroundStyle(.secondary)
                     }
                 }
-                HStack(spacing: 12) {
-                    Button {
-                        CommentCopyAction.copy(item.token)
-                        dismiss()
-                        onToast("已复制表情名称")
-                    } label: {
-                        Label("复制表情名称", systemImage: "doc.on.doc").frame(maxWidth: .infinity)
-                    }.buttonStyle(.bordered)
-                    if let jumpURL = item.jumpURL {
-                        Button {
-                            dismiss()
-                            openAppURL?(jumpURL)
-                        } label: {
-                            Label("表情详情", systemImage: "arrow.up.right.square").frame(maxWidth: .infinity)
-                        }.buttonStyle(.borderedProminent).tint(appTintColor)
+                Group {
+                    if dynamicTypeSize.isAccessibilitySize {
+                        VStack(spacing: 10) { actionButtons }
+                    } else {
+                        HStack(spacing: 12) { actionButtons }
                     }
                 }.padding(.horizontal, 20)
                 Spacer(minLength: 0)
             }.appNativeSheetRootChrome(title: "表情预览") {
                 dismiss()
-            }.task(id: item.id) {
+            }.task(id: "\(item.id)-\(reloadToken)") {
+                didFinishAttempt = false
                 let targetURL = item.animatedURL ?? item.imageURL
                 if let image = await RemoteImageCache.shared.load(url: targetURL, scale: 3, targetPixelSize: 264) {
                     loadedImage = image
                 } else {
                     loadedImage = BiliEmoteImageStore.shared.cachedImage(for: item.imageURL)
                 }
+                didFinishAttempt = true
             }
         }.appNativeNonVideoSheetSizing(kind: .shortContent, wideSizing: .form)
+    }
+    @ViewBuilder private var actionButtons: some View {
+        Button {
+            CommentCopyAction.copy(item.token)
+            Haptics.success()
+            dismiss()
+            onToast("已复制表情名称")
+        } label: {
+            Label("复制表情名称", systemImage: "doc.on.doc").frame(maxWidth: .infinity, minHeight: 30)
+        }.buttonStyle(.bordered).frame(minHeight: 44)
+        if let jumpURL = item.jumpURL {
+            Button {
+                dismiss()
+                openAppURL?(jumpURL)
+            } label: {
+                Label("表情详情", systemImage: "arrow.up.right.square").frame(maxWidth: .infinity, minHeight: 30)
+            }.buttonStyle(.borderedProminent).tint(appTintFillColor).frame(minHeight: 44)
+        }
     }
 }
 

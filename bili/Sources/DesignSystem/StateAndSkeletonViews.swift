@@ -16,6 +16,7 @@ nonisolated enum LoadingPresentationPolicy {
 }
 
 struct BiliContentStateSurface<Actions: View>: View {
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     let title, message, systemImage: String
     let tint: Color
     let actions: Actions
@@ -30,6 +31,7 @@ struct BiliContentStateSurface<Actions: View>: View {
         self.actions = actions()
     }
     var body: some View {
+        let highContrast = colorSchemeContrast == .increased
         VStack(spacing: 12) {
             VStack(spacing: 12) {
                 Image(systemName: systemImage).font(.system(size: 28, weight: .semibold)).foregroundStyle(tint).frame(
@@ -46,7 +48,7 @@ struct BiliContentStateSurface<Actions: View>: View {
             Color(.secondarySystemGroupedBackground).opacity(0.78)
         ).clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous)).overlay {
             RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(
-                Color(.separator).opacity(0.10), lineWidth: 0.6)
+                Color(.separator).opacity(highContrast ? 0.32 : 0.12), lineWidth: highContrast ? 1.0 : 0.6)
         }.padding(.horizontal, 18)
     }
 }
@@ -76,9 +78,10 @@ struct ErrorStateView: View {
         BiliContentStateSurface(title: title, message: message, systemImage: "exclamationmark.triangle", tint: .orange)
         {
             if let retry {
-                Button(action: retry) { Label("重试", systemImage: "arrow.clockwise") }.font(
-                    .subheadline.weight(.semibold)
-                ).buttonStyle(.bordered).buttonBorderShape(.capsule).tint(appTintColor)
+                Button(action: retry) {
+                    Label("重试", systemImage: "arrow.clockwise").frame(minHeight: 30)
+                }.font(.subheadline.weight(.semibold)).buttonStyle(.bordered).buttonBorderShape(.capsule)
+                    .tint(appTintColor).frame(minHeight: 44)
             }
         }
     }
@@ -136,8 +139,8 @@ struct BiliMediaPlaceholder: View {
                 ).foregroundStyle(phase == .failed ? Color.orange : Color.secondary.opacity(0.72))
             }
             if phase == .failed {
-                Text("加载失败").font(.caption2.weight(.semibold)).foregroundStyle(.secondary).padding(.horizontal, 7)
-                    .frame(height: 20).background(Color(.systemBackground).opacity(0.42), in: Capsule()).frame(
+                Text("加载失败").font(.caption2.weight(.semibold)).foregroundStyle(.secondary).padding(.horizontal, 8)
+                    .padding(.vertical, 3).background(Color(.systemBackground).opacity(0.54), in: Capsule()).frame(
                         maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom
                     ).padding(.bottom, 9)
             }
@@ -153,9 +156,43 @@ struct BiliMediaPlaceholder: View {
     }
 }
 
+nonisolated enum SkeletonShimmerPolicy {
+    static let minOpacity: Double = 0.55
+    static let maxOpacity: Double = 0.92
+    static let cycleDuration: TimeInterval = 1.15
+    static func shouldAnimate(reduceMotion: Bool) -> Bool {
+        !reduceMotion
+    }
+    static func restingOpacity(reduceMotion: Bool) -> Double {
+        reduceMotion ? 1.0 : maxOpacity
+    }
+}
+
 struct SkeletonLoadingContainer<Content: View>: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isBreathingDim = false
     @ViewBuilder let content: () -> Content
-    var body: some View { content() }
+    var body: some View {
+        content()
+            .opacity(
+                SkeletonShimmerPolicy.shouldAnimate(reduceMotion: reduceMotion)
+                    ? (isBreathingDim ? SkeletonShimmerPolicy.minOpacity : SkeletonShimmerPolicy.maxOpacity)
+                    : SkeletonShimmerPolicy.restingOpacity(reduceMotion: true)
+            )
+            .task(id: reduceMotion) {
+                guard SkeletonShimmerPolicy.shouldAnimate(reduceMotion: reduceMotion) else {
+                    isBreathingDim = false
+                    return
+                }
+                isBreathingDim = false
+                withAnimation(
+                    .easeInOut(duration: SkeletonShimmerPolicy.cycleDuration).repeatForever(autoreverses: true)
+                ) {
+                    isBreathingDim = true
+                }
+            }
+            .onDisappear { isBreathingDim = false }
+    }
 }
 
 struct SkeletonBlock: View {

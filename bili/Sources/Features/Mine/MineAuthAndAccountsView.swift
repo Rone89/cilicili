@@ -483,6 +483,7 @@ struct QRCodeLoginContent: View {
     let state: QRCodeLoginState
     let refresh: () -> Void
     @State private var copiedURL = false
+    @State private var copyResetTask: Task<Void, Never>?
     var body: some View {
         switch state {
         case .idle, .loading:
@@ -531,19 +532,28 @@ struct QRCodeLoginContent: View {
             }
             Button {
                 UIPasteboard.general.string = info.url
+                Haptics.success()
+                AccessibilityNotification.Announcement("已复制登录链接").post()
                 copiedURL = true
+                copyResetTask?.cancel()
+                copyResetTask = Task { @MainActor in
+                    try? await Task.sleep(for: .seconds(2))
+                    guard !Task.isCancelled else { return }
+                    copiedURL = false
+                }
             } label: {
                 Label(copiedURL ? "已复制链接" : "复制登录链接", systemImage: copiedURL ? "checkmark" : "doc.on.doc")
-            }.buttonStyle(.bordered)
+            }.buttonStyle(.bordered).onDisappear { copyResetTask?.cancel() }
         }
     }
     private func retryView(systemImage: String, title: String, message: String) -> some View {
         VStack(spacing: 14) {
             Image(systemName: systemImage).font(.system(size: 48, weight: .semibold)).foregroundStyle(.secondary)
+                .accessibilityHidden(true)
             Text(title).font(.headline)
             Text(message).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
             Button(action: refresh) { Label("重新生成", systemImage: "arrow.clockwise") }.buttonStyle(.borderedProminent)
-                .tint(appTintColor)
+                .tint(appTintFillColor)
         }
     }
 }
@@ -576,8 +586,25 @@ struct QRCodeLoginView: View {
     }
 }
 
+nonisolated enum SMSLoginFormPolicy {
+    static func readinessHint(phoneDigits: String, captchaKey: String, codeDigits: String) -> String? {
+        if phoneDigits.isEmpty { return "请先输入手机号" }
+        if captchaKey.isEmpty { return "请先轻点「获取验证码」" }
+        if codeDigits.isEmpty { return "请输入收到的短信验证码" }
+        return nil
+    }
+    static func sendCodeAccessibilityLabel(cooldown: Int, isSending: Bool) -> String {
+        if isSending { return "正在获取验证码" }
+        if cooldown > 0 { return "重新获取验证码，剩余 \(cooldown) 秒" }
+        return "获取验证码"
+    }
+}
+
 struct SMSLoginView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.appThemeTintColor) private var appTintColor
+    @Environment(\.appThemeTintFillColor) private var appTintFillColor
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @ObservedObject var viewModel: MineViewModel
     @State private var countryCode = "86"
     @State private var phone = ""
@@ -589,42 +616,83 @@ struct SMSLoginView: View {
     @State private var isLoggingIn = false
     @State private var cooldown = 0
     @State private var cooldownTask: Task<Void, Never>?
+    private var readinessHint: String? {
+        guard !isLoggingIn else { return nil }
+        return SMSLoginFormPolicy.readinessHint(
+            phoneDigits: normalizedPhone, captchaKey: captchaKey, codeDigits: normalizedCode)
+    }
     var body: some View {
         NavigationStack {
             Form {
                 Section {
                     HStack(spacing: 8) {
-                        Text("+").foregroundStyle(.secondary)
+                        Text("+").foregroundStyle(.secondary).accessibilityHidden(true)
                         TextField("86", text: $countryCode).keyboardType(.numberPad).textContentType(.telephoneNumber)
-                            .frame(width: 58)
+                            .frame(width: 58).accessibilityLabel("国际区号")
                         TextField("手机号", text: $phone).keyboardType(.phonePad).textContentType(.telephoneNumber)
                     }
-                    HStack(spacing: 12) {
-                        TextField("验证码", text: $code).keyboardType(.numberPad).textContentType(.oneTimeCode)
-                        Button(action: sendCode) {
-                            if isSendingCode { ProgressView() } else { Text(cooldown > 0 ? "\(cooldown)s" : "获取验证码") }
-                        }.disabled(!canSendCode)
+                    if dynamicTypeSize.isAccessibilitySize {
+                        VStack(alignment: .leading, spacing: 10) {
+                            codeTextField
+                            sendCodeButton
+                        }
+                    } else {
+                        HStack(spacing: 12) {
+                            codeTextField
+                            sendCodeButton
+                        }
                     }
                 }
                 if !message.isEmpty {
                     Section {
-                        Text(message).font(.footnote).foregroundStyle(
+                        Label(
+                            message,
+                            systemImage: message == "登录成功"
+                                ? "checkmark.circle.fill"
+                                : (messageIsError ? "exclamationmark.triangle.fill" : "info.circle")
+                        ).font(.footnote).foregroundStyle(
                             message == "登录成功" ? .green : (messageIsError ? .red : .secondary))
                     }
                 }
                 Section {
                     Button(action: login) {
-                        if isLoggingIn {
-                            ProgressView().frame(maxWidth: .infinity)
-                        } else {
-                            Label("登录", systemImage: "checkmark.circle").frame(maxWidth: .infinity)
-                        }
-                    }.disabled(!canLogin)
+                        Group {
+                            if isLoggingIn {
+                                HStack(spacing: 8) {
+                                    ProgressView().tint(.white)
+                                    Text("登录中…").fontWeight(.semibold)
+                                }
+                            } else {
+                                Label("登录", systemImage: "checkmark.circle").fontWeight(.semibold)
+                            }
+                        }.frame(maxWidth: .infinity, minHeight: 34)
+                    }.buttonStyle(.borderedProminent).tint(appTintFillColor).controlSize(.large)
+                        .disabled(!canLogin).listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
+                        .accessibilityIdentifier("mine.smsLogin.submit")
+                } footer: {
+                    if let readinessHint {
+                        Text(readinessHint)
+                    }
                 }
             }.appNativeSheetRootChrome(title: "短信验证码登录") {
                 dismiss()
+            }.onChange(of: message) { _, next in
+                if !next.isEmpty { AccessibilityNotification.Announcement(next).post() }
             }
         }.appNativeNonVideoSheetSizing(kind: .mediumOrLarge, wideSizing: .form).onDisappear { cooldownTask?.cancel() }
+    }
+    private var codeTextField: some View {
+        TextField("验证码", text: $code).keyboardType(.numberPad).textContentType(.oneTimeCode)
+    }
+    private var sendCodeButton: some View {
+        Button(action: sendCode) {
+            if isSendingCode {
+                ProgressView().controlSize(.small)
+            } else {
+                Text(cooldown > 0 ? "\(cooldown)s" : "获取验证码").monospacedDigit()
+            }
+        }.tint(appTintColor).disabled(!canSendCode).accessibilityLabel(
+            SMSLoginFormPolicy.sendCodeAccessibilityLabel(cooldown: cooldown, isSending: isSendingCode))
     }
     private var normalizedPhone: String { phone.filter(\.isNumber) }
     private var normalizedCode: String { code.filter(\.isNumber) }

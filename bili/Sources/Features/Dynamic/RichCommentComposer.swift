@@ -158,8 +158,18 @@ nonisolated enum RichCommentComposerLayoutPolicy {
     }
 }
 
+nonisolated enum RichCommentEmoteGridPolicy {
+    static let packageTabMinHeight: CGFloat = 44
+    static func columnCount(isTextPackage: Bool, isLargePackage: Bool, isAccessibilitySize: Bool) -> Int {
+        if isTextPackage { return isAccessibilitySize ? 2 : 4 }
+        if isLargePackage { return isAccessibilitySize ? 3 : 5 }
+        return isAccessibilitySize ? 5 : 7
+    }
+}
+
 struct DynamicInlineCommentEmotePicker: View {
     @Environment(\.appThemeTintColor) private var appTintColor
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let packages: [CommentEmotePackageModel]
     let selectedPackageID: Int?
     let onSelectPackage: ((Int) -> Void)?
@@ -190,13 +200,16 @@ struct DynamicInlineCommentEmotePicker: View {
         return packages.first
     }
     private func columns(for package: CommentEmotePackageModel) -> [GridItem] {
+        let count = RichCommentEmoteGridPolicy.columnCount(
+            isTextPackage: package.isTextEmotePackage, isLargePackage: package.isLargeEmotePackage,
+            isAccessibilitySize: dynamicTypeSize.isAccessibilitySize)
         if package.isTextEmotePackage {
-            return Array(repeating: GridItem(.flexible(minimum: 64), spacing: 6), count: 4)
+            return Array(repeating: GridItem(.flexible(minimum: 64), spacing: 6), count: count)
         }
         if package.isLargeEmotePackage {
-            return Array(repeating: GridItem(.flexible(minimum: 52), spacing: 6), count: 5)
+            return Array(repeating: GridItem(.flexible(minimum: 52), spacing: 6), count: count)
         }
-        return Array(repeating: GridItem(.flexible(minimum: 40), spacing: 4), count: 7)
+        return Array(repeating: GridItem(.flexible(minimum: 40), spacing: 4), count: count)
     }
     var body: some View {
         let panelShape = UnevenRoundedRectangle(
@@ -286,7 +299,7 @@ struct DynamicInlineCommentEmotePicker: View {
                                 Text(String(package.title.prefix(3))).font(.caption2.weight(.medium)).lineLimit(1)
                                     .foregroundStyle(isSelected ? appTintColor : .secondary)
                             }
-                        }.frame(minWidth: 38, minHeight: 32).padding(.horizontal, 6).background(
+                        }.frame(minWidth: 44, minHeight: RichCommentEmoteGridPolicy.packageTabMinHeight).padding(.horizontal, 6).background(
                             isSelected ? appTintColor.opacity(0.16) : Color.clear,
                             in: RoundedRectangle(cornerRadius: 10, style: .continuous)
                         ).contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -1263,6 +1276,7 @@ final class RichCommentEmoteInputView: UIInputView {
 struct RichCommentComposerView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.appThemeTintColor) private var appTintColor
+    @Environment(\.appThemeTintFillColor) private var appTintFillColor
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Binding var draft: RichCommentDraft
@@ -1487,7 +1501,7 @@ struct RichCommentComposerView: View {
             if isReply, let previewText = target.previewText, !previewText.isEmpty {
                 Text("·")
                     .font(.footnote)
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(.secondary)
                     .accessibilityHidden(true)
                 Text(previewText)
                     .font(.footnote)
@@ -1507,6 +1521,7 @@ struct RichCommentComposerView: View {
             .frame(minWidth: 44, minHeight: 40)
             .contentShape(Rectangle())
             .disabled(isSubmitting)
+            .keyboardShortcut(.escape, modifiers: [])
             .accessibilityLabel("收起评论输入框")
             .accessibilityIdentifier("dynamic.comment.composer.close")
         }
@@ -1623,12 +1638,13 @@ struct RichCommentComposerView: View {
                 }
             }
             if canSend {
-                sendButton.buttonStyle(.glassProminent).buttonBorderShape(.circle).tint(appTintColor).foregroundStyle(
+                sendButton.buttonStyle(.glassProminent).buttonBorderShape(.circle).tint(appTintFillColor).foregroundStyle(
                     .white
-                ).controlSize(.small).accessibilityLabel(isSubmitting ? "正在发送评论" : "发送评论").accessibilityIdentifier(
-                    "dynamic.comment.composer.send")
+                ).controlSize(.small).keyboardShortcut(.return, modifiers: .command)
+                    .accessibilityLabel(isSubmitting ? "正在发送评论" : "发送评论")
+                    .accessibilityIdentifier("dynamic.comment.composer.send")
             } else {
-                sendButton.buttonStyle(.glass).buttonBorderShape(.circle).foregroundStyle(.primary).controlSize(.small)
+                sendButton.buttonStyle(.glass).buttonBorderShape(.circle).foregroundStyle(.secondary).controlSize(.small)
                     .disabled(true).accessibilityLabel(isSubmitting ? "正在发送评论" : "发送评论").accessibilityIdentifier(
                         "dynamic.comment.composer.send")
             }
@@ -1768,6 +1784,7 @@ struct RichCommentComposerView: View {
 
 private struct RichCommentMentionPickerSheet: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.appThemeTintFillColor) private var appTintFillColor
     let api: BiliAPIClient
     let suggestedUsers: [RichCommentMentionSuggestion]
     let onSelect: (String, Int) -> Void
@@ -1775,6 +1792,7 @@ private struct RichCommentMentionPickerSheet: View {
     @State private var results: [SearchUserItem] = []
     @State private var isSearching = false
     @State private var errorMessage: String?
+    @State private var searchRevision = 0
     private var trimmedQuery: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
     var body: some View {
         NavigationStack {
@@ -1795,15 +1813,22 @@ private struct RichCommentMentionPickerSheet: View {
                     }
                     Section { Text("输入用户名关键词可搜索任意 B 站用户并插入 @提及。").font(.footnote).foregroundStyle(.secondary) }
                 } else if isSearching && results.isEmpty {
-                    HStack {
+                    HStack(spacing: 8) {
                         Spacer()
-                        ProgressView()
+                        ProgressView().controlSize(.small)
+                        Text("正在搜索用户…").font(.subheadline).foregroundStyle(.secondary)
                         Spacer()
-                    }
+                    }.padding(.vertical, 8)
                 } else if let errorMessage {
-                    Text(errorMessage).font(.footnote).foregroundStyle(.secondary)
+                    ContentUnavailableView {
+                        Label("搜索用户失败", systemImage: "exclamationmark.triangle")
+                    } description: {
+                        Text(errorMessage)
+                    } actions: {
+                        Button("重试") { searchRevision &+= 1 }.buttonStyle(.borderedProminent).tint(appTintFillColor)
+                    }
                 } else if results.isEmpty {
-                    Text("没有找到匹配的用户").font(.footnote).foregroundStyle(.secondary)
+                    ContentUnavailableView.search(text: trimmedQuery)
                 } else {
                     ForEach(results) { user in
                         Button {
@@ -1822,7 +1847,7 @@ private struct RichCommentMentionPickerSheet: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("取消") { dismiss() }.tint(.primary).foregroundStyle(.primary)
                 }
-            }.toolbarVisibility(.hidden, for: .bottomBar).task(id: trimmedQuery)
+            }.toolbarVisibility(.hidden, for: .bottomBar).task(id: "\(trimmedQuery)-\(searchRevision)")
             { await performSearch() }
         }.appNativeNonVideoSheetSizing(kind: .mediumOrLarge, wideSizing: .form)
     }
@@ -1838,7 +1863,7 @@ private struct RichCommentMentionPickerSheet: View {
                 } else {
                     Image(systemName: "person.crop.circle.fill").resizable().foregroundStyle(.secondary)
                 }
-            }.frame(width: 32, height: 32).clipShape(Circle())
+            }.frame(width: 32, height: 32).clipShape(Circle()).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(name).foregroundStyle(.primary)
                 if let subtitle { Text(subtitle).font(.caption).foregroundStyle(.secondary) }
@@ -1847,7 +1872,7 @@ private struct RichCommentMentionPickerSheet: View {
                 Spacer()
                 Text(trailingLabel).font(.caption).foregroundStyle(.secondary)
             }
-        }
+        }.contentShape(Rectangle())
     }
     @MainActor private func performSearch() async {
         let keyword = trimmedQuery

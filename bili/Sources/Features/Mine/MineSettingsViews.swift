@@ -326,6 +326,21 @@ struct MineDisplaySettingsSection: View {
     }
 }
 
+nonisolated enum SettingsResetStatePolicy {
+    static func canResetRootTabs(_ visibleTabs: [AppTab]) -> Bool {
+        visibleTabs != AppTab.defaultVisibleTabs
+    }
+    static func canResetDynamicFeedTabs(_ visibleKinds: [DynamicFeedKind]) -> Bool {
+        visibleKinds != DynamicFeedKind.defaultOrder
+    }
+    static func canResetDynamicFeedLayouts(_ visibleModes: [DynamicFeedLayoutMode]) -> Bool {
+        visibleModes != DynamicFeedLayoutMode.defaultOrder
+    }
+    static func canReorderDynamicFeedTabs(_ visibleKinds: [DynamicFeedKind]) -> Bool {
+        visibleKinds.count >= 2
+    }
+}
+
 struct RootTabSettingsView: View {
     @ObservedObject var libraryStore: LibraryStore
     @Environment(\.editMode) private var editMode
@@ -388,7 +403,11 @@ struct RootTabSettingsView: View {
                 }
             }
             Section {
-                Button("恢复默认") { libraryStore.resetVisibleRootTabs() }
+                Button("恢复默认") {
+                    libraryStore.resetVisibleRootTabs()
+                    Haptics.light()
+                    AccessibilityNotification.Announcement("已恢复默认底部 Tab").post()
+                }.disabled(!SettingsResetStatePolicy.canResetRootTabs(visibleTabs))
                     .accessibilityIdentifier("settings.rootTabs.reset")
             }
         }.labelStyle(.titleAndIcon).mineSettingsFormChrome(title: "底部 Tab 显示", tint: libraryStore.appTintColor)
@@ -480,13 +499,39 @@ struct MineDetailAndCommentSettingsSection: View {
     }
 }
 
+nonisolated enum ThemeColorSettingsPolicy {
+    static func swatchColumnCount(isAccessibilitySize: Bool) -> Int {
+        isAccessibilitySize ? 2 : 4
+    }
+    static func hexValidationError(draft: String) -> String? {
+        let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        return AppThemeTintColor.normalizedHex(trimmed) == nil
+            ? "请输入 6 位十六进制色值，例如 \(AppThemeTintColor.defaultHex)" : nil
+    }
+    static func isDefaultColor(currentHex: String) -> Bool {
+        currentHex.caseInsensitiveCompare(AppThemeTintColor.defaultHex) == .orderedSame
+    }
+}
+
 private struct MineThemeColorControl: View {
     @ObservedObject var libraryStore: LibraryStore
     @State private var selectionMode: ThemeColorSelectionMode = .tone
     @State private var tintHexDraft = ""
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     private let swatchPresets = AppThemeTintColor.tonePresets
-    private let swatchColumns = Array(repeating: GridItem(.flexible(), spacing: 10), count: 4)
+    private var swatchColumns: [GridItem] {
+        Array(
+            repeating: GridItem(.flexible(), spacing: 10),
+            count: ThemeColorSettingsPolicy.swatchColumnCount(isAccessibilitySize: dynamicTypeSize.isAccessibilitySize))
+    }
+    private var hexValidationError: String? {
+        ThemeColorSettingsPolicy.hexValidationError(draft: tintHexDraft)
+    }
+    private var isDefaultColor: Bool {
+        ThemeColorSettingsPolicy.isDefaultColor(currentHex: libraryStore.appTintColorHex)
+    }
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             MineSettingsLabel("主色调", info: "影响 App 选中状态、系统控件高亮和首页轻点刷新颜色。")
@@ -505,12 +550,13 @@ private struct MineThemeColorControl: View {
                             VStack(spacing: 4) {
                                 colorSwatch(preset, isSelected: isSelected)
                                 Text(preset.name).font(.caption2.weight(isSelected ? .semibold : .regular))
-                                    .foregroundStyle(isSelected ? .primary : .secondary).lineLimit(1)
+                                    .foregroundStyle(isSelected ? .primary : .secondary)
+                                    .multilineTextAlignment(.center).lineLimit(2)
                             }.frame(maxWidth: .infinity, minHeight: 48).contentShape(Rectangle())
                         }.buttonStyle(.plain).accessibilityLabel("主题色 \(preset.name)").accessibilityAddTraits(
                             isSelected ? .isSelected : [])
                     }
-                }.frame(maxWidth: .infinity)
+                }.frame(maxWidth: .infinity).sensoryFeedback(.selection, trigger: libraryStore.appTintColorHex)
             case .palette:
                 VStack(alignment: .leading, spacing: 10) {
                     ColorPicker(
@@ -530,31 +576,53 @@ private struct MineThemeColorControl: View {
                             AppThemeTintColor.normalizedHex(tintHexDraft) == nil
                         ).buttonStyle(.borderless)
                     }
+                    if let hexValidationError {
+                        Label(hexValidationError, systemImage: "exclamationmark.circle").font(.caption)
+                            .foregroundStyle(.red)
+                    }
                 }
             }
-            HStack(spacing: 10) {
-                Circle().fill(libraryStore.appTintColor).frame(width: 18, height: 18).overlay {
-                    Circle().stroke(Color(.separator).opacity(0.30), lineWidth: 0.8)
-                }.accessibilityHidden(true)
-                Text(AppThemeTintColor.displayName(for: libraryStore.appTintColorHex)).font(.footnote.weight(.medium))
-                    .foregroundStyle(.secondary)
-                Text(libraryStore.appTintColorHex).font(.footnote.monospaced()).foregroundStyle(.secondary)
-                Spacer(minLength: 0)
-                Button("恢复默认") {
-                    libraryStore.resetAppTintColor()
-                    tintHexDraft = libraryStore.appTintColorHex
-                    selectionMode = .tone
-                }.buttonStyle(.borderless)
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 8) {
+                    currentColorSummary
+                    resetDefaultColorButton
+                }
+            } else {
+                HStack(spacing: 10) {
+                    currentColorSummary
+                    Spacer(minLength: 0)
+                    resetDefaultColorButton
+                }
             }
         }.onAppear {
             tintHexDraft = libraryStore.appTintColorHex
             selectionMode = swatchPresets.contains { $0.hex == libraryStore.appTintColorHex } ? .tone : .palette
         }.onChange(of: libraryStore.appTintColorHex) { _, hex in tintHexDraft = hex }.tint(libraryStore.appTintColor)
     }
+    private var currentColorSummary: some View {
+        HStack(spacing: 8) {
+            Circle().fill(libraryStore.appTintColor).frame(width: 18, height: 18).overlay {
+                Circle().stroke(Color(.separator).opacity(0.30), lineWidth: 0.8)
+            }.accessibilityHidden(true)
+            Text(AppThemeTintColor.displayName(for: libraryStore.appTintColorHex)).font(.footnote.weight(.medium))
+                .foregroundStyle(.secondary)
+            Text(libraryStore.appTintColorHex).font(.footnote.monospaced()).foregroundStyle(.secondary)
+        }
+    }
+    private var resetDefaultColorButton: some View {
+        Button("恢复默认") {
+            libraryStore.resetAppTintColor()
+            tintHexDraft = libraryStore.appTintColorHex
+            selectionMode = .tone
+            Haptics.light()
+            AccessibilityNotification.Announcement("已恢复默认主题色").post()
+        }.buttonStyle(.borderless).disabled(isDefaultColor)
+    }
     private func commitDraftHex() {
         guard let normalized = AppThemeTintColor.normalizedHex(tintHexDraft) else { return }
         libraryStore.setAppTintColorHex(normalized)
         tintHexDraft = libraryStore.appTintColorHex
+        Haptics.light()
     }
     private func colorSwatch(_ preset: AppThemeTintColor.TonePreset, isSelected: Bool) -> some View {
         let swatchColor = AppThemeTintColor.color(for: preset.hex)
@@ -562,6 +630,7 @@ private struct MineThemeColorControl: View {
         return Circle().fill(swatchColor).frame(width: 34, height: 34).overlay {
             if isSelected {
                 Image(systemName: "checkmark").font(.caption.weight(.bold)).foregroundStyle(checkmarkColor)
+                    .accessibilityHidden(true)
             }
         }.overlay {
             Circle().stroke(
@@ -697,12 +766,17 @@ struct DynamicFeedTabSettingsView: View {
                 }
             }
             Section {
-                Button("恢复默认") { libraryStore.resetDynamicFeedTabs() }.accessibilityIdentifier(
-                    "settings.dynamicFeedTabs.reset")
+                Button("恢复默认") {
+                    libraryStore.resetDynamicFeedTabs()
+                    Haptics.light()
+                    AccessibilityNotification.Announcement("已恢复默认动态页分类").post()
+                }.disabled(!SettingsResetStatePolicy.canResetDynamicFeedTabs(visibleKinds))
+                    .accessibilityIdentifier("settings.dynamicFeedTabs.reset")
             }
         }.mineSettingsFormChrome(title: "动态页分类标签", tint: libraryStore.appTintColor).toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 EditButton().tint(.primary).foregroundStyle(.primary)
+                    .disabled(!SettingsResetStatePolicy.canReorderDynamicFeedTabs(visibleKinds))
                     .accessibilityIdentifier("settings.dynamicFeedTabs.edit")
             }
         }
@@ -758,7 +832,11 @@ struct DynamicFeedLayoutSettingsView: View {
                 }
             }
             Section {
-                Button("恢复默认") { libraryStore.resetDynamicFeedLayoutModes() }
+                Button("恢复默认") {
+                    libraryStore.resetDynamicFeedLayoutModes()
+                    Haptics.light()
+                    AccessibilityNotification.Announcement("已恢复默认动态页样式").post()
+                }.disabled(!SettingsResetStatePolicy.canResetDynamicFeedLayouts(visibleModes))
                     .accessibilityIdentifier("settings.dynamicFeedLayouts.reset")
             }
         }

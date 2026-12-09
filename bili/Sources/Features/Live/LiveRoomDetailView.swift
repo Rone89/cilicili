@@ -49,7 +49,7 @@ struct LiveRoomDetailView: View {
                     _ = performMiniPlayerHandoffIfNeeded(force: false)
                     dismiss()
                 } label: {
-                    Image(systemName: "chevron.backward")
+                    Label("返回", systemImage: "chevron.backward")
                 }.tint(.primary).accessibilityLabel("返回").accessibilityIdentifier("ui.live.back")
             }
             ToolbarSpacer(.flexible, placement: .bottomBar)
@@ -200,17 +200,20 @@ struct LivePlayerLoadingPlaceholder: View {
 }
 
 struct LivePlayerFailurePlaceholder: View {
-    @Environment(\.appThemeTintColor) private var appTintColor
+    @Environment(\.appThemeTintFillColor) private var appTintFillColor
     let message: String
     let retry: () -> Void
     var body: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 12) {
             Image(systemName: "exclamationmark.triangle.fill").font(.title3).foregroundStyle(.orange)
-            Text("直播加载失败").font(.footnote.weight(.semibold)).foregroundStyle(.white.opacity(0.92))
-            Text(message).font(.caption2).foregroundStyle(.white.opacity(0.62)).multilineTextAlignment(.center)
-                .lineLimit(2).padding(.horizontal, 28)
-            Button(action: retry) { Label("重试", systemImage: "arrow.clockwise").font(.caption.weight(.semibold)) }
-                .buttonStyle(.borderedProminent).controlSize(.small).tint(appTintColor)
+                .accessibilityHidden(true)
+            Text("直播加载失败").font(.subheadline.weight(.semibold)).foregroundStyle(.white.opacity(0.95))
+            Text(message).font(.footnote).foregroundStyle(.white.opacity(0.80)).multilineTextAlignment(.center)
+                .lineLimit(3).padding(.horizontal, 28)
+            Button(action: retry) {
+                Label("重试", systemImage: "arrow.clockwise").font(.subheadline.weight(.semibold))
+                    .frame(minHeight: 28)
+            }.buttonStyle(.borderedProminent).controlSize(.regular).tint(appTintFillColor).frame(minHeight: 40)
         }
     }
 }

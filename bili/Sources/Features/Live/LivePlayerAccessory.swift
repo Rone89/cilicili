@@ -7,7 +7,9 @@ struct LiveRoomToolbarQuickActions: ToolbarContent {
             Button {
                 viewModel.toggleDanmaku()
             } label: {
-                Image(systemName: viewModel.isDanmakuEnabled ? "text.bubble.fill" : "text.bubble")
+                Label(
+                    viewModel.isDanmakuEnabled ? "关闭弹幕" : "开启弹幕",
+                    systemImage: viewModel.isDanmakuEnabled ? "text.bubble.fill" : "text.bubble")
             }.tint(.primary).accessibilityLabel(viewModel.isDanmakuEnabled ? "关闭弹幕" : "开启弹幕")
                 .accessibilityIdentifier("ui.live.danmaku")
         }
@@ -16,7 +18,9 @@ struct LiveRoomToolbarQuickActions: ToolbarContent {
                 Button(action: viewModel.refreshLiveToLatest) {
                     if viewModel.isRefreshingLiveEdge {
                         ProgressView().controlSize(.small)
-                    } else { Image(systemName: "arrow.clockwise") }
+                    } else {
+                        Label("回到直播", systemImage: "arrow.clockwise")
+                    }
                 }.tint(.primary).disabled(viewModel.isRefreshingLiveEdge)
                     .accessibilityLabel(viewModel.isRefreshingLiveEdge ? "正在同步直播" : "回到直播")
                     .accessibilityIdentifier("ui.live.liveEdge")
@@ -36,7 +40,7 @@ struct LiveRoomMoreMenu: View {
                 }
             }
         } label: {
-            Image(systemName: "ellipsis")
+            Label("直播间更多操作", systemImage: "ellipsis")
         }.tint(.primary).accessibilityLabel("直播间更多操作").accessibilityIdentifier("ui.live.more")
     }
 }
@@ -69,11 +73,14 @@ struct LiveRoomLeadingMediaControlsGroup: View {
     }
     private func qualityMenuButton(usesStandaloneGlass: Bool) -> some View {
         Menu {
-            ForEach(viewModel.qualityMenuItems) { item in
-                Button {
-                    viewModel.selectQuality(qn: item.qn)
-                } label: {
-                    Label(item.title, systemImage: item.isSelected ? "checkmark" : "slider.horizontal.3")
+            Picker(
+                "画质",
+                selection: Binding<Int?>(
+                    get: { viewModel.qualityMenuItems.first(where: \.isSelected)?.qn },
+                    set: { if let qn = $0 { viewModel.selectQuality(qn: qn) } })
+            ) {
+                ForEach(viewModel.qualityMenuItems) { item in
+                    Text(item.title).tag(Optional(item.qn))
                 }
             }
         } label: {
@@ -89,11 +96,14 @@ struct LiveRoomLeadingMediaControlsGroup: View {
     }
     private func routeMenuButton(usesStandaloneGlass: Bool) -> some View {
         Menu {
-            ForEach(viewModel.streamMenuItems) { item in
-                Button {
-                    viewModel.selectStreamCandidate(id: item.id)
-                } label: {
-                    Label(item.title, systemImage: item.isSelected ? "checkmark" : "antenna.radiowaves.left.and.right")
+            Picker(
+                "线路",
+                selection: Binding(
+                    get: { viewModel.streamMenuItems.first(where: \.isSelected)?.id },
+                    set: { if let id = $0 { viewModel.selectStreamCandidate(id: id) } })
+            ) {
+                ForEach(viewModel.streamMenuItems) { item in
+                    Text(item.title).tag(Optional(item.id))
                 }
             }
         } label: {
