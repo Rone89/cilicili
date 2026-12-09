@@ -967,103 +967,192 @@ private struct SurfaceOnlyVideoListenSleepTimerPage: View {
     }
 }
 
+nonisolated enum VideoListenQueuePresentationPolicy {
+    static func sectionHeaderTitle(sourceTitle: String, currentIndex: Int?, totalCount: Int) -> String {
+        guard totalCount > 0 else { return "来源：\(sourceTitle)" }
+        let oneBased = min(max((currentIndex ?? 0) + 1, 1), totalCount)
+        return "来源：\(sourceTitle) · 第 \(oneBased) / \(totalCount) 项"
+    }
+
+    static func shouldAutoScrollToCurrent(currentIndex: Int?, initialFoldCount: Int = 3) -> Bool {
+        guard let currentIndex else { return false }
+        return currentIndex >= initialFoldCount
+    }
+}
+
 struct SurfaceOnlyVideoListenQueuePage: View {
     @Environment(\.appThemeTintColor) private var appTintColor
+    @Environment(\.appThemeTintFillColor) private var appTintFillColor
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var detailViewModel: VideoDetailViewModel
     var usesLandscapePanel = false
     let closeSheet: () -> Void
+    private var entries: [VideoListenQueueEntry] { detailViewModel.videoListenQueueEntries }
+    private var currentEntryIndex: Int? { entries.firstIndex(where: \.isCurrent) }
+    private var queueHeaderText: String {
+        VideoListenQueuePresentationPolicy.sectionHeaderTitle(
+            sourceTitle: detailViewModel.videoListenQueueSession.source.title,
+            currentIndex: currentEntryIndex,
+            totalCount: entries.count)
+    }
     var body: some View {
-        Group {
-            if usesLandscapePanel {
-                ScrollView {
-                    if detailViewModel.videoListenQueueEntries.isEmpty {
-                        emptyStateView(usesSubheadline: true).padding(.vertical, 18).surfaceOnlyLandscapeGlassGroup()
-                            .padding(12)
-                    } else {
-                        VStack(spacing: 0) {
-                            ForEach(Array(detailViewModel.videoListenQueueEntries.enumerated()), id: \.element.id) {
-                                index, entry in
-                                SurfaceOnlyLandscapeMenuRow(
-                                    title: entry.title, subtitle: entry.subtitle,
-                                    systemImage: entry.isCurrent ? "speaker.wave.2.fill" : "play.circle",
-                                    accessory: entry.isCurrent ? "正在播放" : nil, showsChevron: false,
-                                    isSelected: entry.isCurrent
-                                ) {
-                                    detailViewModel.selectVideoListenQueueEntry(entry)
-                                    closeSheet()
-                                }.task { await detailViewModel.loadMoreVideoListenQueueIfNeeded(current: entry) }
-                                if index < detailViewModel.videoListenQueueEntries.count - 1 {
-                                    Divider().padding(.leading, 44)
-                                }
-                            }
-                            if detailViewModel.isLoadingVideoListenQueue {
-                                Divider().padding(.leading, 44)
-                                loadingMoreRow.frame(maxWidth: .infinity).padding(.vertical, 12)
-                            } else if detailViewModel.videoListenQueueLoadFailed,
-                                detailViewModel.videoListenQueueEntries.count <= 1
-                            {
-                                Divider().padding(.leading, 44)
-                                reloadQueueButton.font(.subheadline.weight(.semibold)).padding(.vertical, 12)
-                            } else if detailViewModel.videoListenQueueSession.isLoadingMore {
-                                ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(.vertical, 12)
-                            }
-                        }.surfaceOnlyLandscapeGlassGroup().padding(12)
-                    }
-                }
-            } else {
-                List {
-                    if detailViewModel.videoListenQueueEntries.isEmpty {
-                        emptyStateView(usesSubheadline: false)
-                    } else {
-                        ForEach(detailViewModel.videoListenQueueEntries) { entry in
-                            Button {
-                                detailViewModel.selectVideoListenQueueEntry(entry)
-                                closeSheet()
-                            } label: {
-                                Label {
-                                    HStack {
-                                        VStack(alignment: .leading, spacing: 2) {
-                                            Text(entry.title).foregroundStyle(.primary)
-                                            if let subtitle = entry.subtitle {
-                                                Text(subtitle).font(.caption).foregroundStyle(.secondary)
-                                            }
+        ScrollViewReader { scrollProxy in
+            Group {
+                if usesLandscapePanel {
+                    ScrollView {
+                        if entries.isEmpty {
+                            emptyStateView(usesSubheadline: true).padding(.vertical, 18)
+                                .surfaceOnlyLandscapeGlassGroup()
+                                .padding(12)
+                        } else {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text(queueHeaderText)
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(.secondary)
+                                    .monospacedDigit()
+                                    .padding(.horizontal, 6)
+                                VStack(spacing: 0) {
+                                    ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
+                                        SurfaceOnlyLandscapeMenuRow(
+                                            title: entry.title, subtitle: entry.subtitle,
+                                            systemImage: entry.isCurrent ? "speaker.wave.2.fill" : "play.circle",
+                                            accessory: entry.isCurrent ? "正在播放" : nil, showsChevron: false,
+                                            isSelected: entry.isCurrent
+                                        ) {
+                                            detailViewModel.selectVideoListenQueueEntry(entry)
+                                            closeSheet()
                                         }
-                                        Spacer()
-                                        if entry.isCurrent {
-                                            Text("正在播放").font(.caption).foregroundStyle(.secondary)
-                                            Image(systemName: "checkmark").font(.system(size: 14, weight: .semibold))
-                                                .foregroundStyle(appTintColor).accessibilityHidden(true)
+                                        .id(entry.id)
+                                        .task { await detailViewModel.loadMoreVideoListenQueueIfNeeded(current: entry) }
+                                        if index < entries.count - 1 {
+                                            Divider().padding(.leading, 44)
                                         }
                                     }
-                                } icon: {
-                                    Image(systemName: entry.isCurrent ? "speaker.wave.2.fill" : "play.circle")
-                                        .foregroundStyle(.secondary)
-                                }
-                            }.accessibilityAddTraits(entry.isCurrent ? .isSelected : [])
-                                .task { await detailViewModel.loadMoreVideoListenQueueIfNeeded(current: entry) }
-                        }
-                        if detailViewModel.isLoadingVideoListenQueue {
-                            HStack(spacing: 8) {
-                                Spacer()
-                                loadingMoreRow
-                                Spacer()
-                            }
-                        } else if detailViewModel.videoListenQueueLoadFailed,
-                            detailViewModel.videoListenQueueEntries.count <= 1
-                        {
-                            reloadQueueButton
-                        } else if detailViewModel.videoListenQueueSession.isLoadingMore {
-                            HStack {
-                                Spacer()
-                                ProgressView().controlSize(.small)
-                                Spacer()
-                            }
+                                    if detailViewModel.isLoadingVideoListenQueue {
+                                        Divider().padding(.leading, 44)
+                                        loadingMoreRow.frame(maxWidth: .infinity).padding(.vertical, 12)
+                                    } else if detailViewModel.videoListenQueueLoadFailed, entries.count <= 1 {
+                                        Divider().padding(.leading, 44)
+                                        reloadQueueButton.padding(.vertical, 10)
+                                    } else if detailViewModel.videoListenQueueSession.isLoadingMore {
+                                        ProgressView().controlSize(.small).frame(maxWidth: .infinity)
+                                            .padding(.vertical, 12)
+                                    }
+                                }.surfaceOnlyLandscapeGlassGroup()
+                            }.padding(12)
                         }
                     }
-                }.listStyle(.insetGrouped).navigationTitle("播放列表").navigationBarTitleDisplayMode(.inline)
-                    .softTopScrollEdgeContainer()
+                } else if entries.isEmpty {
+                    portraitEmptyStateView
+                        .navigationTitle("播放列表")
+                        .navigationBarTitleDisplayMode(.inline)
+                        .softTopScrollEdgeContainer()
+                } else {
+                    List {
+                        Section {
+                            ForEach(entries) { entry in
+                                Button {
+                                    detailViewModel.selectVideoListenQueueEntry(entry)
+                                    closeSheet()
+                                } label: {
+                                    Label {
+                                        HStack {
+                                            VStack(alignment: .leading, spacing: 2) {
+                                                Text(entry.title)
+                                                    .fontWeight(entry.isCurrent ? .semibold : .regular)
+                                                    .foregroundStyle(entry.isCurrent ? appTintColor : .primary)
+                                                if let subtitle = entry.subtitle {
+                                                    Text(subtitle)
+                                                        .font(.caption)
+                                                        .monospacedDigit()
+                                                        .foregroundStyle(.secondary)
+                                                }
+                                            }
+                                            Spacer(minLength: 8)
+                                            if entry.isCurrent {
+                                                Text("正在播放")
+                                                    .font(.caption.weight(.medium))
+                                                    .foregroundStyle(appTintColor)
+                                                Image(systemName: "checkmark")
+                                                    .font(.system(size: 14, weight: .semibold))
+                                                    .foregroundStyle(appTintColor)
+                                                    .accessibilityHidden(true)
+                                            }
+                                        }
+                                    } icon: {
+                                        Image(systemName: entry.isCurrent ? "speaker.wave.2.fill" : "play.circle")
+                                            .foregroundStyle(entry.isCurrent ? appTintColor : .secondary)
+                                    }
+                                }
+                                .id(entry.id)
+                                .accessibilityAddTraits(entry.isCurrent ? .isSelected : [])
+                                .task { await detailViewModel.loadMoreVideoListenQueueIfNeeded(current: entry) }
+                            }
+                            if detailViewModel.isLoadingVideoListenQueue {
+                                HStack(spacing: 8) {
+                                    Spacer()
+                                    loadingMoreRow
+                                    Spacer()
+                                }
+                            } else if detailViewModel.videoListenQueueLoadFailed, entries.count <= 1 {
+                                reloadQueueButton
+                            } else if detailViewModel.videoListenQueueSession.isLoadingMore {
+                                HStack {
+                                    Spacer()
+                                    ProgressView().controlSize(.small)
+                                    Spacer()
+                                }
+                            }
+                        } header: {
+                            Text(queueHeaderText).monospacedDigit()
+                        }
+                    }.listStyle(.insetGrouped).navigationTitle("播放列表").navigationBarTitleDisplayMode(.inline)
+                        .softTopScrollEdgeContainer()
+                }
+            }
+            .onAppear { scrollToCurrentIfNeeded(using: scrollProxy, animated: false) }
+            .onChange(of: entries.count) { oldCount, newCount in
+                if oldCount <= 1, newCount > 1 {
+                    scrollToCurrentIfNeeded(using: scrollProxy, animated: !reduceMotion)
+                }
             }
         }.task { await detailViewModel.prepareVideoListenQueue() }
+    }
+    private func scrollToCurrentIfNeeded(using proxy: ScrollViewProxy, animated: Bool) {
+        guard VideoListenQueuePresentationPolicy.shouldAutoScrollToCurrent(currentIndex: currentEntryIndex),
+            let currentID = currentEntryIndex.map({ entries[$0].id })
+        else { return }
+        DispatchQueue.main.async {
+            if animated && !reduceMotion {
+                withAnimation(.smooth(duration: 0.2)) { proxy.scrollTo(currentID, anchor: .center) }
+            } else {
+                proxy.scrollTo(currentID, anchor: .center)
+            }
+        }
+    }
+    @ViewBuilder private var portraitEmptyStateView: some View {
+        if detailViewModel.isLoadingVideoListenQueue {
+            ProgressView("正在载入播放列表")
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if detailViewModel.videoListenQueueLoadFailed {
+            ContentUnavailableView {
+                Label("播放列表载入失败", systemImage: "exclamationmark.triangle")
+            } description: {
+                if let errorMessage = detailViewModel.videoListenQueueSession.errorMessage, !errorMessage.isEmpty {
+                    Text(errorMessage)
+                } else {
+                    Text("请检查网络连接后重试。")
+                }
+            } actions: {
+                Button("重新载入") {
+                    Task { await detailViewModel.prepareVideoListenQueue() }
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(appTintFillColor)
+            }
+        } else {
+            ContentUnavailableView("没有可播放内容", systemImage: "music.note.list")
+        }
     }
     private func emptyStateView(usesSubheadline: Bool) -> some View {
         VStack(spacing: 10) {
@@ -1075,8 +1164,14 @@ struct SurfaceOnlyVideoListenQueuePage: View {
                     usesSubheadline ? .subheadline : nil
                 ).foregroundStyle(.secondary)
                 if detailViewModel.videoListenQueueLoadFailed {
-                    Button("重新载入") { Task { await detailViewModel.prepareVideoListenQueue() } }.font(
-                        usesSubheadline ? .subheadline.weight(.semibold) : nil)
+                    Button {
+                        Task { await detailViewModel.prepareVideoListenQueue() }
+                    } label: {
+                        Text("重新载入").font(.subheadline.weight(.semibold)).padding(.horizontal, 12).frame(minHeight: 36)
+                    }
+                    .buttonStyle(.bordered)
+                    .buttonBorderShape(.capsule)
+                    .tint(appTintColor)
                 }
             }
         }.frame(maxWidth: .infinity)
@@ -1088,7 +1183,16 @@ struct SurfaceOnlyVideoListenQueuePage: View {
         }
     }
     private var reloadQueueButton: some View {
-        Button("重新载入播放列表") { Task { await detailViewModel.prepareVideoListenQueue() } }.frame(maxWidth: .infinity)
+        Button {
+            Task { await detailViewModel.prepareVideoListenQueue() }
+        } label: {
+            Label("重新载入播放列表", systemImage: "arrow.clockwise")
+                .font(.subheadline.weight(.medium))
+                .frame(maxWidth: .infinity, minHeight: 36)
+        }
+        .buttonStyle(.bordered)
+        .buttonBorderShape(.capsule)
+        .tint(appTintColor)
     }
 }
 

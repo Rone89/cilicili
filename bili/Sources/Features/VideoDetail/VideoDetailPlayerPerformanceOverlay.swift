@@ -659,6 +659,10 @@ struct VideoDetailPerformanceOverlayContainer: View {
     }
 }
 
+nonisolated enum PlayerPerformanceOverlayHitTargetPolicy {
+    static let copyButtonMinTouchSide: CGFloat = 44
+}
+
 struct PlayerPerformanceOverlay: View {
     @StateObject private var sessionObserver: PlayerPerformanceSessionObserver
     @ObservedObject var diagnosticsStore: VideoDetailNetworkDiagnosticsRenderStore
@@ -725,16 +729,27 @@ struct PlayerPerformanceOverlay: View {
                 UIPasteboard.general.string = PlayerPerformanceOverlayDiagnosticsCopyTextFormatter.text(
                     metricsID: diagnosticsStore.metricsID, session: session, diagnosticsStore: diagnosticsStore,
                     playerViewModel: playerViewModel, experimentSnapshot: experimentSnapshot)
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
+                AccessibilityNotification.Announcement("已复制诊断日志").post()
                 didCopy = true
                 Task { @MainActor in
-                    try? await Task.sleep(nanoseconds: 1_200_000_000)
+                    try? await Task.sleep(for: .seconds(2))
                     didCopy = false
                 }
             } label: {
-                Image(systemName: didCopy ? "checkmark.circle.fill" : "doc.on.doc").font(.caption.weight(.semibold))
-                    .foregroundStyle(didCopy ? .green : .secondary).frame(width: 24, height: 24).contentShape(
-                        Rectangle())
-            }.buttonStyle(.plain).accessibilityLabel(didCopy ? "已复制诊断日志" : "复制诊断日志")
+                Image(systemName: didCopy ? "checkmark.circle.fill" : "doc.on.doc")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(didCopy ? .green : .secondary)
+                    .frame(
+                        minWidth: PlayerPerformanceOverlayHitTargetPolicy.copyButtonMinTouchSide,
+                        minHeight: PlayerPerformanceOverlayHitTargetPolicy.copyButtonMinTouchSide
+                    )
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .padding(.vertical, -10)
+            .padding(.trailing, -10)
+            .accessibilityLabel(didCopy ? "已复制诊断日志" : "复制诊断日志")
         }
     }
     @ViewBuilder private var liveDiagnosticsSection: some View {

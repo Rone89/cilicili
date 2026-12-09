@@ -256,6 +256,34 @@ final class ZoomyThumbnailUIImageView: UIView {
     }
 }
 
+nonisolated enum ZoomyPreviewAccessibilityPolicy {
+    static func accessibilityLabel(
+        currentIndex: Int?,
+        totalCount: Int,
+        isAnimatedGIF: Bool,
+        isLiveImage: Bool,
+        isFailed: Bool
+    ) -> String {
+        if isFailed { return "图片加载失败" }
+        let kindTitle: String =
+            if isAnimatedGIF {
+                "GIF 动图"
+            } else if isLiveImage {
+                "实况图片"
+            } else {
+                "图片"
+            }
+        if totalCount > 1, let currentIndex, currentIndex >= 0, currentIndex < totalCount {
+            return "\(kindTitle)，第 \(currentIndex + 1) 张（共 \(totalCount) 张）"
+        }
+        return kindTitle
+    }
+
+    static func accessibilityHint(canOpenViewer: Bool) -> String {
+        canOpenViewer ? "轻点全屏查看" : ""
+    }
+}
+
 struct ZoomyRemoteImage<Placeholder: View>: View {
     let url, fallbackURL, viewerURL: URL?
     let viewerItems: [ZoomyImagePreviewItem]
@@ -317,6 +345,14 @@ struct ZoomyRemoteImage<Placeholder: View>: View {
         let cacheIdentity =
             [url, fallbackURL].compactMap { $0?.absoluteString }.joined(separator: "|") + "|\(targetPixelSize ?? 0)"
         let shouldHide = viewerGroup?.isItemHidden(resolvedViewerItemID) ?? isSourceContentHidden
+        let items = resolvedViewerItems
+        let currentIndex = items.firstIndex(where: { $0.id == resolvedViewerItemID })
+        let currentItem = currentIndex.map { items[$0] } ?? items.first
+        let isFailedLoad: Bool = {
+            if case .failed = loader.phase, loader.image == nil { return true }
+            return false
+        }()
+        let canOpenViewer = loader.image != nil || items.contains(where: { $0.displayURL != nil })
         Button(action: presentViewer) {
             ZStack {
                 ZoomyThumbnailImageView(
@@ -358,7 +394,18 @@ struct ZoomyRemoteImage<Placeholder: View>: View {
                         onViewerPresentationChange?(false)
                     }
                 ).frame(width: 0, height: 0)
-            ).frame(maxWidth: .infinity, maxHeight: .infinity).accessibilityAddTraits(.isImage)
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .accessibilityLabel(
+                ZoomyPreviewAccessibilityPolicy.accessibilityLabel(
+                    currentIndex: currentIndex,
+                    totalCount: items.count,
+                    isAnimatedGIF: currentItem?.isAnimatedGIF == true,
+                    isLiveImage: currentItem?.isLiveImage == true,
+                    isFailed: isFailedLoad)
+            )
+            .accessibilityHint(ZoomyPreviewAccessibilityPolicy.accessibilityHint(canOpenViewer: canOpenViewer))
+            .accessibilityAddTraits(.isImage)
     }
     private var resolvedViewerItemID: String {
         viewerItemID ?? (viewerURL ?? fallbackURL ?? url)?.absoluteString ?? "single-image"

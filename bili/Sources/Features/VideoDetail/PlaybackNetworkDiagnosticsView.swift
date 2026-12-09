@@ -255,12 +255,25 @@ private struct ObservedNetworkPlayerSection: View {
     }
 }
 
+nonisolated enum PlaybackNetworkDiagnosticsPresentationPolicy {
+    static let showsStickyTrailingCopyButton = true
+
+    static func copyButtonTitle(isCopied: Bool) -> String {
+        isCopied ? "已复制" : "复制"
+    }
+
+    static func copyRowTitle(isCopied: Bool) -> String {
+        isCopied ? "已复制诊断信息" : "复制诊断信息"
+    }
+}
+
 struct PlaybackNetworkDiagnosticsSheet: View {
     @ObservedObject var diagnosticsStore: VideoDetailNetworkDiagnosticsRenderStore
     @ObservedObject var relatedStore: VideoDetailRelatedRenderStore
     @ObservedObject var libraryStore: LibraryStore
     @Environment(\.dismiss) private var dismiss
     @Environment(\.videoDetailSplitSheetDismiss) private var splitSheetDismiss
+    @Environment(\.appThemeTintColor) private var appTintColor
     @StateObject private var performanceObserver: PlayerPerformanceSessionObserver
     @State private var isProbingPlaybackCDN = false
     @State private var playbackCDNProbeTask: Task<Void, Never>?
@@ -294,10 +307,24 @@ struct PlaybackNetworkDiagnosticsSheet: View {
         NavigationStack {
             Form {
                 Section {
-                    Button(action: copyDiagnostics) { Label(copiedMessage ?? "复制诊断信息", systemImage: "doc.on.doc") }
+                    let isCopied = copiedMessage != nil
+                    Button(action: copyDiagnostics) {
+                        Label(
+                            PlaybackNetworkDiagnosticsPresentationPolicy.copyRowTitle(isCopied: isCopied),
+                            systemImage: isCopied ? "checkmark.circle.fill" : "doc.on.doc")
+                    }
+                    .tint(isCopied ? .green : appTintColor)
                     Button(action: probePlaybackCDN) {
-                        Label(isProbingPlaybackCDN ? "CDN 测速中" : "重新测速 CDN", systemImage: "speedometer")
-                    }.disabled(isProbingPlaybackCDN)
+                        HStack(spacing: 8) {
+                            Label(isProbingPlaybackCDN ? "CDN 测速中" : "重新测速 CDN", systemImage: "speedometer")
+                            Spacer(minLength: 8)
+                            if isProbingPlaybackCDN {
+                                ProgressView().controlSize(.small)
+                            }
+                        }
+                    }
+                    .tint(appTintColor)
+                    .disabled(isProbingPlaybackCDN)
                     if let probeMessage { Text(probeMessage).font(.caption).foregroundStyle(.secondary) }
                 }
                 cdnSection
@@ -316,6 +343,18 @@ struct PlaybackNetworkDiagnosticsSheet: View {
                 probeSection
             }.appNativeSheetRootChrome(title: "网络诊断") {
                 if let splitSheetDismiss { splitSheetDismiss() } else { dismiss() }
+            } trailing: {
+                if PlaybackNetworkDiagnosticsPresentationPolicy.showsStickyTrailingCopyButton {
+                    let isCopied = copiedMessage != nil
+                    Button(action: copyDiagnostics) {
+                        Label(
+                            PlaybackNetworkDiagnosticsPresentationPolicy.copyButtonTitle(isCopied: isCopied),
+                            systemImage: isCopied ? "checkmark" : "doc.on.doc")
+                    }
+                    .tint(isCopied ? .green : appTintColor)
+                    .accessibilityLabel(
+                        PlaybackNetworkDiagnosticsPresentationPolicy.copyRowTitle(isCopied: isCopied))
+                }
             }.task {
                 playbackURLPreferenceSnapshots = PlaybackURLPreferenceStore.shared.rankedSnapshots(limit: 8)
                 await refreshHLSBridgeSources()
@@ -497,9 +536,7 @@ struct PlaybackNetworkDiagnosticsSheet: View {
                 optionalMultilineRow("最近 Seek", session.seekMessage)
                 optionalMultilineRow("最近续播验证", session.resumeRecoveryMessage)
                 optionalMultilineRow("最近恢复", session.seekRecoveryMessage)
-                optionalMultilineRow("最近播放恢复", session.playbackRecoveryMessage)
                 optionalMultilineRow("首帧调度", session.startupSchedulerMessage)
-                optionalMultilineRow("AccessLog", session.accessLogMessage)
                 optionalMultilineRow("最近倍速", session.speedBoostMessage)
                 optionalMultilineRow("质量补充", session.qualitySupplementMessage)
                 if !session.timeline.isEmpty {
@@ -748,12 +785,14 @@ struct PlaybackNetworkDiagnosticsSheet: View {
     }
     private func copyDiagnostics() {
         UIPasteboard.general.string = diagnosticsText
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        AccessibilityNotification.Announcement("已复制诊断信息").post()
         let token = UUID()
         copiedMessageTask?.cancel()
         copiedMessageToken = token
         copiedMessage = "已复制诊断信息"
         copiedMessageTask = Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            try? await Task.sleep(for: .seconds(2))
             guard !Task.isCancelled, copiedMessageToken == token else { return }
             copiedMessage = nil
             copiedMessageTask = nil
@@ -788,6 +827,7 @@ struct PlaybackNetworkDiagnosticsSheet: View {
             libraryStore.setPlaybackCDNProbeSnapshot(snapshot)
             if let recommended { libraryStore.setPlaybackCDNPreference(recommended) }
             probeMessage = message
+            AccessibilityNotification.Announcement(message).post()
             playbackURLPreferenceSnapshots = PlaybackURLPreferenceStore.shared.rankedSnapshots(limit: 8)
             isProbingPlaybackCDN = false
             playbackCDNProbeTask = nil

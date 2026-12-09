@@ -658,7 +658,7 @@ struct AppSheetCloseButton: View {
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: "xmark")
+            Label(accessibilityLabel, systemImage: "xmark")
         }
         .tint(.primary)
         .accessibilityLabel(accessibilityLabel)
@@ -673,7 +673,7 @@ struct AppSheetBackButton: View {
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: "chevron.backward")
+            Label(accessibilityLabel, systemImage: "chevron.backward")
         }
         .tint(.primary)
         .accessibilityLabel(accessibilityLabel)

@@ -1,23 +1,96 @@
 import Foundation
 import SwiftUI
+import UIKit
+
+nonisolated enum VideoDetailNoticePresentationPolicy {
+    static let standardDisplaySeconds: Double = 4.0
+    static let assistiveDisplaySeconds: Double = 7.0
+    static let supportsTapToDismiss = true
+
+    static func displayDurationSeconds(isVoiceOverRunning: Bool, isSwitchControlRunning: Bool) -> Double {
+        (isVoiceOverRunning || isSwitchControlRunning) ? assistiveDisplaySeconds : standardDisplaySeconds
+    }
+}
 
 struct VideoDetailInteractionNotice: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.appThemeTintColor) private var appTintColor
     @ObservedObject var store: VideoDetailInteractionRenderStore
     @State private var visibleFallbackMessage: String?
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if let message = visibleFallbackMessage, !message.isEmpty {
-                VideoDetailNoticeLabel(message: message, systemImage: "sparkles.tv").transition(.opacity)
+                Button(action: dismissFallbackMessage) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "sparkles.tv")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(appTintColor)
+                            .accessibilityHidden(true)
+                        Text(message)
+                            .font(.caption)
+                            .foregroundStyle(.primary)
+                            .multilineTextAlignment(.leading)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Image(systemName: "xmark")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(.secondary)
+                            .accessibilityHidden(true)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
+                    .frame(minHeight: 36)
+                    .background(appTintColor.opacity(0.11), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(appTintColor.opacity(0.24), lineWidth: 0.6)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(message)
+                .accessibilityHint("轻点关闭提示")
+                .transition(.opacity)
             }
             if let message = store.interactionMessage, !message.isEmpty {
-                VideoDetailNoticeLabel(message: message, systemImage: "exclamationmark.circle")
+                HStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.circle.fill")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.orange)
+                        .accessibilityHidden(true)
+                    Text(message)
+                        .font(.caption)
+                        .foregroundStyle(.primary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(Color.orange.opacity(0.10), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
-        }.onAppear { updateVisibleFallbackMessage(store.playbackFallbackMessage) }.onChange(
-            of: store.playbackFallbackMessage
-        ) { _, message in updateVisibleFallbackMessage(message) }.task(id: visibleFallbackMessage) {
+        }
+        .onAppear { updateVisibleFallbackMessage(store.playbackFallbackMessage) }
+        .onChange(of: store.playbackFallbackMessage) { _, message in
+            updateVisibleFallbackMessage(message)
+        }
+        .onChange(of: store.interactionMessage) { _, message in
+            if let message, !message.isEmpty {
+                AccessibilityNotification.Announcement(message).post()
+            }
+        }
+        .task(id: visibleFallbackMessage) {
             guard let message = visibleFallbackMessage, !message.isEmpty else { return }
-            try? await Task.sleep(nanoseconds: 2_000_000_000)
-            guard visibleFallbackMessage == message else { return }
+            AccessibilityNotification.Announcement(message).post()
+            let seconds = VideoDetailNoticePresentationPolicy.displayDurationSeconds(
+                isVoiceOverRunning: UIAccessibility.isVoiceOverRunning,
+                isSwitchControlRunning: UIAccessibility.isSwitchControlRunning)
+            try? await Task.sleep(for: .seconds(seconds))
+            guard !Task.isCancelled, visibleFallbackMessage == message else { return }
+            dismissFallbackMessage()
+        }
+    }
+    private func dismissFallbackMessage() {
+        if reduceMotion {
+            visibleFallbackMessage = nil
+        } else {
             withAnimation(.easeOut(duration: 0.18)) { visibleFallbackMessage = nil }
         }
     }
@@ -26,7 +99,11 @@ struct VideoDetailInteractionNotice: View {
             visibleFallbackMessage = nil
             return
         }
-        withAnimation(.easeIn(duration: 0.18)) { visibleFallbackMessage = message }
+        if reduceMotion {
+            visibleFallbackMessage = message
+        } else {
+            withAnimation(.easeIn(duration: 0.18)) { visibleFallbackMessage = message }
+        }
     }
 }
 

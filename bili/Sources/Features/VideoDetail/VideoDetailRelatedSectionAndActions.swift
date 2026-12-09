@@ -381,6 +381,7 @@ private struct VideoDetailRelatedRow: View, Equatable {
 struct VideoDetailRelatedSection: View {
     @EnvironmentObject private var dependencies: AppDependencies
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.appThemeTintColor) private var appTintColor
     @Environment(\.videoDetailStandardHorizontalInset) private var standardHorizontalInset
     @Environment(\.markRelatedVideoNavigation) private var markRelatedVideoNavigation
     @ObservedObject var store: VideoDetailRelatedRenderStore
@@ -443,8 +444,14 @@ struct VideoDetailRelatedSection: View {
                     Button {
                         Task { await retryRelated() }
                     } label: {
-                        Label("重新加载", systemImage: "arrow.clockwise").font(.caption.weight(.semibold))
-                    }.buttonStyle(.bordered).controlSize(.small)
+                        Label("重新加载", systemImage: "arrow.clockwise")
+                            .font(.caption.weight(.semibold))
+                            .padding(.horizontal, 10)
+                            .frame(minHeight: 32)
+                    }
+                    .buttonStyle(.bordered)
+                    .buttonBorderShape(.capsule)
+                    .tint(appTintColor)
                 }.frame(maxWidth: .infinity).padding(.horizontal, layout.horizontalPadding).padding(
                     .vertical, VideoDetailRelatedStyle.retryVerticalPadding)
             } else if store.state == .loaded {
@@ -455,8 +462,14 @@ struct VideoDetailRelatedSection: View {
                     Button {
                         Task { await retryRelated() }
                     } label: {
-                        Label("重新加载", systemImage: "arrow.clockwise").font(.caption.weight(.semibold))
-                    }.buttonStyle(.bordered).controlSize(.small)
+                        Label("重新加载", systemImage: "arrow.clockwise")
+                            .font(.caption.weight(.semibold))
+                            .padding(.horizontal, 10)
+                            .frame(minHeight: 32)
+                    }
+                    .buttonStyle(.bordered)
+                    .buttonBorderShape(.capsule)
+                    .tint(appTintColor)
                 }.frame(maxWidth: .infinity).padding(.horizontal, layout.horizontalPadding).padding(
                     .vertical, VideoDetailRelatedStyle.retryVerticalPadding)
             } else {

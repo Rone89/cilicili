@@ -1,6 +1,25 @@
 import Combine
 import Foundation
 import SwiftUI
+import UIKit
+
+nonisolated enum VideoDetailSelectionPresentationPolicy {
+    static func resolvedSheetTitle(sectionTitle: String, itemCount: Int) -> String {
+        itemCount > 0 ? "\(sectionTitle)（\(itemCount)）" : sectionTitle
+    }
+
+    static func singleColumnCoverSize(isAccessibilitySize: Bool) -> CGSize {
+        isAccessibilitySize ? CGSize(width: 88, height: 50) : CGSize(width: 108, height: 61)
+    }
+
+    static func metadataLineLimit(isAccessibilitySize: Bool) -> Int? {
+        isAccessibilitySize ? 3 : 1
+    }
+
+    static func rowAccessibilityValue(isSelected: Bool, isSelectable: Bool) -> String {
+        isSelected ? "当前播放" : (isSelectable ? "" : "暂不可播放")
+    }
+}
 
 struct VideoDetailPageSelectorRenderSnapshot: Equatable {
     var pages: [VideoPage] = []
@@ -139,10 +158,9 @@ struct VideoDetailCompactSelectionSheet: View {
             && displayedItems.count >= 2
     }
     private var resolvedNavigationTitle: String {
-        if isSplitPlayerSelectionSheet, !items.isEmpty {
-            return "\(sectionTitle) (\(items.count))"
-        }
-        return sectionTitle
+        VideoDetailSelectionPresentationPolicy.resolvedSheetTitle(
+            sectionTitle: sectionTitle,
+            itemCount: items.count)
     }
     private func closeSheet() { if let splitSheetDismiss { splitSheetDismiss() } else { dismiss() } }
     var body: some View {
@@ -251,6 +269,7 @@ struct VideoDetailCompactSelectionSheet: View {
                             HStack(spacing: 2.5) {
                                 Image(systemName: "waveform")
                                     .font(.caption2.weight(.semibold))
+                                    .accessibilityHidden(true)
                                 Text("播放中")
                             }
                         }
@@ -291,46 +310,89 @@ struct VideoDetailCompactSelectionSheet: View {
         .buttonStyle(.plain)
         .opacity(item.isSelectable ? 1 : 0.55)
         .accessibilityLabel(rowLabel)
-        .accessibilityValue(item.isSelected ? "当前播放" : (item.isSelectable ? "" : "暂不可播放"))
+        .accessibilityValue(
+            VideoDetailSelectionPresentationPolicy.rowAccessibilityValue(
+                isSelected: item.isSelected,
+                isSelectable: item.isSelectable)
+        )
+        .accessibilityAddTraits(item.isSelected ? .isSelected : [])
         .accessibilityIdentifier("video.detail.pageSheet.item.\(item.id)")
     }
     private func selectionRow(_ item: VideoDetailCompactSelectionItem) -> some View {
         let rowLabel = rowAccessibilityLabel(for: item)
+        let isAX = dynamicTypeSize.isAccessibilitySize
+        let coverSize = VideoDetailSelectionPresentationPolicy.singleColumnCoverSize(isAccessibilitySize: isAX)
+        let metaLimit = VideoDetailSelectionPresentationPolicy.metadataLineLimit(isAccessibilitySize: isAX)
         return Button {
             guard item.isSelectable else { return }
             closeSheet()
             if !item.isSelected { selectItem(item) }
         } label: {
             HStack(alignment: .top, spacing: 10) {
-                rowCover(item.coverURLString).frame(width: 108, height: 61).clipShape(
+                rowCover(item.coverURLString).frame(width: coverSize.width, height: coverSize.height).clipShape(
                     RoundedRectangle(cornerRadius: 8, style: .continuous))
                 VStack(alignment: .leading, spacing: 5) {
                     Text(item.displayTitle).appTypography(
                         .videoDetailEntryValue, fallback: .subheadline.weight(.medium)
                     ).fontWeight(item.isSelected ? .semibold : .medium).foregroundStyle(
                         item.isSelected ? appTintColor : Color.primary
-                    ).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
-                    HStack(spacing: 6) {
-                        if item.isSelected {
-                            HStack(spacing: 3) {
-                                Image(systemName: "waveform").font(.caption2.weight(.semibold))
-                                Text("正在播放")
+                    ).lineLimit(isAX ? 3 : 2).frame(maxWidth: .infinity, alignment: .leading)
+                    Group {
+                        if isAX {
+                            VStack(alignment: .leading, spacing: 3) {
+                                if item.isSelected {
+                                    HStack(spacing: 3) {
+                                        Image(systemName: "waveform").font(.caption2.weight(.semibold))
+                                            .accessibilityHidden(true)
+                                        Text("正在播放")
+                                    }
+                                }
+                                HStack(spacing: 6) {
+                                    if let numberLabel = item.numberLabel, numberLabel != item.displayTitle {
+                                        Text(numberLabel)
+                                    }
+                                    if let durationText = item.durationText { Text(durationText) }
+                                    if let badgeText = item.badgeText, !badgeText.isEmpty { SearchSoftPill(badgeText) }
+                                }
+                            }
+                        } else {
+                            HStack(spacing: 6) {
+                                if item.isSelected {
+                                    HStack(spacing: 3) {
+                                        Image(systemName: "waveform").font(.caption2.weight(.semibold))
+                                            .accessibilityHidden(true)
+                                        Text("正在播放")
+                                    }
+                                }
+                                if let numberLabel = item.numberLabel, numberLabel != item.displayTitle {
+                                    Text(numberLabel)
+                                }
+                                if let durationText = item.durationText { Text(durationText) }
+                                if let badgeText = item.badgeText, !badgeText.isEmpty { SearchSoftPill(badgeText) }
                             }
                         }
-                        if let numberLabel = item.numberLabel, numberLabel != item.displayTitle { Text(numberLabel) }
-                        if let durationText = item.durationText { Text(durationText) }
-                        if let badgeText = item.badgeText, !badgeText.isEmpty { SearchSoftPill(badgeText) }
-                    }.appTypography(.commentMeta, fallback: .caption).monospacedDigit().foregroundStyle(
-                        item.isSelected ? appTintColor.opacity(0.82) : CommentPalette.secondaryMeta
-                    ).lineLimit(1)
+                    }
+                    .appTypography(.commentMeta, fallback: .caption)
+                    .monospacedDigit()
+                    .foregroundStyle(item.isSelected ? appTintColor.opacity(0.82) : CommentPalette.secondaryMeta)
+                    .lineLimit(metaLimit)
                 }
                 Spacer(minLength: 0)
             }.padding(.horizontal, 10).padding(.vertical, 9).frame(maxWidth: .infinity, alignment: .leading).background(
                 item.isSelected ? appTintColor.opacity(0.10) : Color.clear,
                 in: RoundedRectangle(cornerRadius: 12, style: .continuous)
             ).contentShape(Rectangle())
-        }.buttonStyle(.plain).opacity(item.isSelectable ? 1 : 0.55).accessibilityLabel(rowLabel).accessibilityValue(
-            item.isSelected ? "当前播放" : (item.isSelectable ? "" : "暂不可播放"))
+        }
+        .buttonStyle(.plain)
+        .opacity(item.isSelectable ? 1 : 0.55)
+        .accessibilityLabel(rowLabel)
+        .accessibilityValue(
+            VideoDetailSelectionPresentationPolicy.rowAccessibilityValue(
+                isSelected: item.isSelected,
+                isSelectable: item.isSelectable)
+        )
+        .accessibilityAddTraits(item.isSelected ? .isSelected : [])
+        .accessibilityIdentifier("video.detail.pageSheet.item.\(item.id)")
     }
     @ViewBuilder private func rowCover(_ urlString: String?) -> some View {
         if let normalized = urlString?.normalizedBiliURL(), let fallbackURL = URL(string: normalized) {
@@ -347,14 +409,9 @@ struct VideoDetailCompactSelectionSheet: View {
             BiliMediaPlaceholder(style: .video, iconSize: 16)
         }
     }
-    private var closeToolbarButton: some View {
-        Button(action: closeSheet) {
-            Image(systemName: "chevron.down").font(.body.weight(.semibold)).foregroundStyle(.secondary)
-        }.buttonStyle(.plain).tint(.secondary).accessibilityLabel("关闭").accessibilityIdentifier(
-            "video.detail.pageSheet.close")
-    }
     private var reverseOrderToolbarButton: some View {
         Button {
+            UISelectionFeedbackGenerator().selectionChanged()
             if reduceMotion {
                 isReverseOrder.toggle()
             } else {
@@ -362,7 +419,7 @@ struct VideoDetailCompactSelectionSheet: View {
             }
         } label: {
             Label(isReverseOrder ? "正序" : "倒序", systemImage: isReverseOrder ? "arrow.down" : "arrow.up")
-                .labelStyle(.iconOnly).font(.body.weight(.semibold))
+                .font(.body.weight(.semibold))
         }.tint(.primary).accessibilityLabel(isReverseOrder ? "切换为正序" : "切换为倒序").accessibilityIdentifier(
             "video.detail.pageSheet.order")
     }
@@ -621,6 +678,7 @@ struct VideoDetailPgcSeasonInfoBlock: View {
 }
 
 struct VideoDetailPgcResolutionPlaceholder: View {
+    @Environment(\.appThemeTintFillColor) private var appTintFillColor
     @ObservedObject var store: VideoDetailPlayerPlaceholderRenderStore
     let episodeID: Int
     let retry: () async -> Void
@@ -632,7 +690,15 @@ struct VideoDetailPgcResolutionPlaceholder: View {
             Color.black
             if let message = store.failedMessage {
                 VStack(spacing: 12) {
-                    Text(message).font(.footnote).foregroundStyle(.white).multilineTextAlignment(.center)
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.title3)
+                        .foregroundStyle(.white.opacity(0.85))
+                        .accessibilityHidden(true)
+                    Text(message)
+                        .font(.footnote)
+                        .foregroundStyle(.white.opacity(0.9))
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 16)
                     HStack(spacing: 10) {
                         Button {
                             isRetrying = true
@@ -641,9 +707,15 @@ struct VideoDetailPgcResolutionPlaceholder: View {
                             HStack(spacing: 6) {
                                 if isBusy { ProgressView().controlSize(.small).tint(.white) }
                                 Text(isBusy ? "重试中…" : "重试")
-                            }.frame(minHeight: 32)
-                        }.buttonStyle(.borderedProminent).disabled(isBusy)
-                            .accessibilityIdentifier("pgc.detail.retry")
+                            }
+                            .padding(.horizontal, 6)
+                            .frame(minHeight: 32)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .buttonBorderShape(.roundedRectangle(radius: 10))
+                        .tint(appTintFillColor)
+                        .disabled(isBusy)
+                        .accessibilityIdentifier("pgc.detail.retry")
                         if let url = URL(string: "https://www.bilibili.com/bangumi/play/ep\(episodeID)") {
                             AppLinkButton(url: url) {
                                 Text("网页查看").font(.subheadline.weight(.medium)).foregroundStyle(.white)
@@ -659,11 +731,17 @@ struct VideoDetailPgcResolutionPlaceholder: View {
                     }
                 }.padding()
             }
-        }.environment(\.colorScheme, .dark).task(id: retryRevision) {
-            guard retryRevision > 0 else { return }
-            defer { isRetrying = false }
-            await retry()
-        }
+        }.environment(\.colorScheme, .dark)
+            .onChange(of: store.failedMessage) { _, message in
+                if let message, !message.isEmpty {
+                    AccessibilityNotification.Announcement(message).post()
+                }
+            }
+            .task(id: retryRevision) {
+                guard retryRevision > 0 else { return }
+                defer { isRetrying = false }
+                await retry()
+            }
     }
 }
 

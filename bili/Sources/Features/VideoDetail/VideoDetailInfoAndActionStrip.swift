@@ -93,12 +93,20 @@ struct VideoDetailActionStripModel: Equatable {
     var favoriteCount: Int? = nil
 }
 
+nonisolated enum VideoDetailCoinAccessibilityPolicy {
+    static func coinAccessibilityValue(badgeText: String?, userCoinCount: Int) -> String {
+        let maxedNote = userCoinCount >= 2 ? "已投满 2 枚" : nil
+        return [badgeText, maxedNote].compactMap { ($0?.isEmpty == false) ? $0 : nil }.joined(separator: "，")
+    }
+}
+
 private struct ActionStripCapsulePressButtonStyle: ButtonStyle {
+    let reduceMotion: Bool
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed ? 0.94 : 1.0)
+            .scaleEffect(reduceMotion ? 1.0 : (configuration.isPressed ? 0.94 : 1.0))
             .opacity(configuration.isPressed ? 0.88 : 1.0)
-            .animation(.snappy(duration: 0.16, extraBounce: 0), value: configuration.isPressed)
+            .animation(reduceMotion ? nil : .snappy(duration: 0.16, extraBounce: 0), value: configuration.isPressed)
     }
 }
 
@@ -204,6 +212,7 @@ struct VideoDetailMoreMenu: View {
     @EnvironmentObject private var sessionStore: SessionStore
     @EnvironmentObject private var libraryStore: LibraryStore
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.appThemeTintColor) private var appTintColor
     let api: BiliAPIClient
     let aid: Int?
     let shareURL: URL?
@@ -244,10 +253,11 @@ struct VideoDetailMoreMenu: View {
                 }
             }
         } label: {
+            let isCompleted = completedMessage != nil
             let fgStyle = VideoDetailActionStripPalette.foregroundStyle(
-                isSelected: false, usesPlain: usesPlainStyle, appTintColor: .accentColor)
+                isSelected: isCompleted, usesPlain: usesPlainStyle, appTintColor: appTintColor)
             if usesCapsuleChrome {
-                Image(systemName: completedMessage == nil ? "ellipsis" : "checkmark")
+                Image(systemName: isCompleted ? "checkmark" : "ellipsis")
                     .font(.system(size: VideoDetailActionStrip.Metrics.iconSize, weight: .semibold))
                     .symbolRenderingMode(.monochrome)
                     .foregroundStyle(fgStyle)
@@ -256,8 +266,8 @@ struct VideoDetailMoreMenu: View {
                         height: min(capsuleCircleSide, VideoDetailActionStrip.Metrics.capsuleVisualHeight)
                     )
                     .actionStripCapsuleChrome(
-                        usesPlain: usesPlainStyle, isSelected: false, colorScheme: colorScheme,
-                        appTintColor: .accentColor
+                        usesPlain: usesPlainStyle, isSelected: isCompleted, colorScheme: colorScheme,
+                        appTintColor: appTintColor
                     )
                     .frame(width: capsuleCircleSide, height: VideoDetailActionStrip.Metrics.rowHeight)
                     .padding(.horizontal, 4)
@@ -265,7 +275,7 @@ struct VideoDetailMoreMenu: View {
                     .padding(.horizontal, -4)
             } else {
                 actionStripIconLabel(
-                    systemImage: completedMessage == nil ? "ellipsis" : "checkmark",
+                    systemImage: isCompleted ? "checkmark" : "ellipsis",
                     foregroundStyle: fgStyle)
             }
         }
@@ -278,9 +288,10 @@ struct VideoDetailMoreMenu: View {
                 guard !Task.isCancelled else { return }
                 await load(reportError: false)
             }.task(id: completedMessage) {
-                guard completedMessage != nil else { return }
+                guard let completedMessage else { return }
+                AccessibilityNotification.Announcement(completedMessage).post()
                 do { try await Task.sleep(for: .seconds(2)) } catch { return }
-                completedMessage = nil
+                self.completedMessage = nil
             }.alert("稍后再看", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
                 Button("好") { error = nil }
             } message: {
@@ -435,7 +446,10 @@ struct VideoDetailActionStrip: View, Equatable {
                 foregroundStyle: iconForegroundStyle(model.isCoined, usesPlain: usesPlain),
                 tint: iconTint(model.isCoined, usesPlain: usesPlain),
                 disabled: model.isMutatingCoin,
-                usesPlain: usesPlain, blocksTouches: model.coinCount >= 2, width: layout.columnWidth,
+                usesPlain: usesPlain, blocksTouches: model.coinCount >= 2,
+                accessibilityValue: VideoDetailCoinAccessibilityPolicy.coinAccessibilityValue(
+                    badgeText: nil, userCoinCount: model.coinCount),
+                width: layout.columnWidth,
                 height: layout.rowHeight, action: onCoin
             ).accessibilityIdentifier("video.detail.coin")
             stripButton(
@@ -474,6 +488,8 @@ struct VideoDetailActionStrip: View, Equatable {
                 title: model.isCoined ? "已投币" : "投币",
                 icon: model.isCoined ? BiliCoinSymbol.filled : BiliCoinSymbol.outline,
                 badgeText: coinBadge,
+                accessibilityValueOverride: VideoDetailCoinAccessibilityPolicy.coinAccessibilityValue(
+                    badgeText: coinBadge, userCoinCount: model.coinCount),
                 isSelected: model.isCoined,
                 disabled: model.isMutatingCoin,
                 usesPlain: usesPlain,
@@ -501,7 +517,8 @@ struct VideoDetailActionStrip: View, Equatable {
     }
     private func stripButton(
         title: String, icon: String, isSelected: Bool, foregroundStyle: AnyShapeStyle, tint: Color?, disabled: Bool,
-        usesPlain: Bool, blocksTouches: Bool = false, width: CGFloat, height: CGFloat, action: @escaping () -> Void
+        usesPlain: Bool, blocksTouches: Bool = false, accessibilityValue: String = "", width: CGFloat, height: CGFloat,
+        action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
             actionStripIconLabel(systemImage: icon, foregroundStyle: foregroundStyle)
@@ -509,12 +526,16 @@ struct VideoDetailActionStrip: View, Equatable {
         }
         .actionStripButtonAppearance(usesPlainStyle: usesPlain, tint: tint).contentShape(
             Rectangle()
-        ).disabled(disabled).allowsHitTesting(!blocksTouches).opacity(disabled ? 0.52 : 1).accessibilityLabel(title)
+        ).disabled(disabled).allowsHitTesting(!blocksTouches).opacity(disabled ? 0.52 : 1)
+        .accessibilityLabel(title)
+        .accessibilityValue(accessibilityValue)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
         .frame(width: width, height: height)
     }
     private func capsuleCountButton(
-        title: String, icon: String, badgeText: String?, isSelected: Bool, disabled: Bool, usesPlain: Bool,
-        blocksTouches: Bool = false, capsuleWidth: CGFloat, action: @escaping () -> Void
+        title: String, icon: String, badgeText: String?, accessibilityValueOverride: String? = nil, isSelected: Bool,
+        disabled: Bool, usesPlain: Bool, blocksTouches: Bool = false, capsuleWidth: CGFloat,
+        action: @escaping () -> Void
     ) -> some View {
         let fgStyle = iconForegroundStyle(isSelected, usesPlain: usesPlain)
         let visualHeight = min(Metrics.capsuleVisualHeight, capsuleWidth)
@@ -550,13 +571,14 @@ struct VideoDetailActionStrip: View, Equatable {
             .frame(width: capsuleWidth, height: Metrics.rowHeight)
             .contentShape(Rectangle())
         }
-        .buttonStyle(ActionStripCapsulePressButtonStyle())
+        .buttonStyle(ActionStripCapsulePressButtonStyle(reduceMotion: reduceMotion))
         .frame(width: capsuleWidth, height: Metrics.rowHeight)
         .disabled(disabled)
         .allowsHitTesting(!blocksTouches)
         .opacity(disabled ? 0.52 : 1)
         .accessibilityLabel(title)
-        .accessibilityValue(badgeText ?? "")
+        .accessibilityValue(accessibilityValueOverride ?? badgeText ?? "")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
         .animation(reduceMotion ? nil : .snappy(duration: 0.22, extraBounce: 0), value: badgeText)
         .animation(reduceMotion ? nil : .snappy(duration: 0.20, extraBounce: 0), value: isSelected)
     }
@@ -806,7 +828,7 @@ struct VideoDetailResolvedInfoContent: View {
                         .degrees(effectiveIsExpanded ? 180 : 0)
                     ).foregroundStyle(CommentPalette.secondaryMeta).frame(width: 28, height: 24)
                         .accessibilityHidden(true)
-                }.frame(maxWidth: .infinity, minHeight: 36, alignment: .topLeading).contentShape(Rectangle())
+                }.frame(maxWidth: .infinity, minHeight: 44, alignment: .topLeading).contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityLabel(
                 "\(presentation.titleText)，\(effectiveIsExpanded ? "收起视频详情" : "展开视频详情")"
             ).accessibilityIdentifier("ui.videoDetail.info.expandToggle")
@@ -959,9 +981,9 @@ struct VideoDetailPinnedProgressBar: View {
         return min(max(10 / duration, 0.01), 0.10)
     }
     var accessibilityValue: String {
-        let current = BiliFormatters.duration(Int(displayedTime.rounded()))
-        guard let duration = resolvedDuration, duration > 0 else { return current }
-        return "\(current) / \(BiliFormatters.duration(Int(duration.rounded())))"
+        PlayerProgressAccessibilityFormatter.accessibilityValue(
+            progress: displayedProgress,
+            duration: resolvedDuration)
     }
     var body: some View {
         GeometryReader { proxy in

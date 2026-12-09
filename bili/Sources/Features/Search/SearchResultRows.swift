@@ -1,9 +1,32 @@
 import SwiftUI
 
+nonisolated enum SearchResultAccessibilityFormatter {
+    static func metadataStatLabel(prefix: String, valueText: String) -> String? {
+        let trimmedPrefix = prefix.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedValue = valueText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedValue.isEmpty, trimmedValue != "-" else { return nil }
+        guard !trimmedPrefix.isEmpty else { return trimmedValue }
+        return "\(trimmedPrefix) \(trimmedValue)"
+    }
+}
+
 struct SearchMetadataLabel: View {
     let text, systemImage: String
+    var accessibilityPrefix: String? = nil
     @ViewBuilder var body: some View {
-        if !text.isEmpty, text != "-" { Label(text, systemImage: systemImage).labelStyle(.titleAndIcon).lineLimit(1) }
+        if !text.isEmpty, text != "-" {
+            let base = Label(text, systemImage: systemImage)
+                .labelStyle(.titleAndIcon)
+                .monospacedDigit()
+                .lineLimit(1)
+            if let prefix = accessibilityPrefix,
+                let spoken = SearchResultAccessibilityFormatter.metadataStatLabel(prefix: prefix, valueText: text)
+            {
+                base.accessibilityLabel(spoken)
+            } else {
+                base
+            }
+        }
     }
 }
 
@@ -39,7 +62,8 @@ struct SearchPosterCover: View {
                 Image(systemName: placeholderSystemImage).font(.title3).foregroundStyle(.secondary)
             }
         }.frame(width: size.width, height: size.height).videoCoverSurface(
-            cornerRadius: 10, shadowLevel: .subtle, emphasizesBorder: true, appliesUnifiedBorder: false)
+            cornerRadius: 10, shadowLevel: .subtle, emphasizesBorder: true, appliesUnifiedBorder: false
+        ).accessibilityHidden(true)
     }
 }
 
@@ -136,7 +160,8 @@ struct SearchResultRouteRow: View {
                         Image(systemName: "play.tv").font(.title3).foregroundStyle(.secondary)
                     }
                 }.frame(width: 140, height: 88).videoCoverSurface(
-                    cornerRadius: 10, shadowLevel: .subtle, emphasizesBorder: true, appliesUnifiedBorder: false)
+                    cornerRadius: 10, shadowLevel: .subtle, emphasizesBorder: true, appliesUnifiedBorder: false
+                ).accessibilityHidden(true)
                 Text(room.liveStatus == 1 ? "直播中" : "未开播").font(.caption2.weight(.semibold)).foregroundStyle(.white)
                     .padding(.horizontal, 6).padding(.vertical, 2).background(
                         (room.liveStatus == 1 ? appTintFillColor : Color.black.opacity(0.68)), in: Capsule()
@@ -146,13 +171,14 @@ struct SearchResultRouteRow: View {
                 Text(displayTitle).font(.subheadline.weight(.semibold))
                     .foregroundStyle(.primary).lineLimit(2)
                 HStack(spacing: 6) {
-                    Image(systemName: "person.crop.circle").font(.caption)
+                    Image(systemName: "person.crop.circle").font(.caption).accessibilityHidden(true)
                     Text(displayAnchor).lineLimit(1)
                 }.font(.caption).foregroundStyle(.secondary)
                 HStack(spacing: 8) {
                     if let cateName = room.cateName, !cateName.isEmpty { Text(cateName).lineLimit(1) }
                     if let online = room.online, online > 0 {
                         Label(BiliFormatters.compactCount(online), systemImage: "eye")
+                            .monospacedDigit()
                             .accessibilityLabel("\(online) 人在线")
                     }
                 }.font(.caption2).foregroundStyle(.secondary)
@@ -183,9 +209,15 @@ struct SearchArticleResultRow: View {
                         .foregroundStyle(.secondary).lineLimit(1)
                 }
                 HStack(spacing: 12) {
-                    SearchMetadataLabel(text: BiliFormatters.compactCount(article.view), systemImage: "eye")
-                    SearchMetadataLabel(text: BiliFormatters.compactCount(article.reply), systemImage: "bubble.left")
-                    SearchMetadataLabel(text: BiliFormatters.compactCount(article.like), systemImage: "hand.thumbsup")
+                    SearchMetadataLabel(
+                        text: BiliFormatters.compactCount(article.view), systemImage: "eye",
+                        accessibilityPrefix: "阅读")
+                    SearchMetadataLabel(
+                        text: BiliFormatters.compactCount(article.reply), systemImage: "bubble.left",
+                        accessibilityPrefix: "评论")
+                    SearchMetadataLabel(
+                        text: BiliFormatters.compactCount(article.like), systemImage: "hand.thumbsup",
+                        accessibilityPrefix: "点赞")
                 }.appTypography(.tertiaryMetadata, fallback: .caption2).foregroundStyle(.secondary)
             }.frame(maxWidth: .infinity, minHeight: 78, alignment: .topLeading)
         }.contentShape(Rectangle()).accessibilityElement(children: .combine)
@@ -224,21 +256,35 @@ struct SearchMediaResultRow: View {
 
 struct SearchUserResultRow: View {
     @Environment(\.appThemeTintColor) private var appTintColor
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let user: SearchUserItem
     var body: some View {
+        let isAX = dynamicTypeSize.isAccessibilitySize
         HStack(alignment: .top, spacing: 10) {
             AvatarRemoteImage(urlString: user.face, pixelSize: 112) {
                 Image(systemName: "person.crop.circle.fill").resizable().foregroundStyle(.secondary)
             }.frame(width: 54, height: 54).clipShape(Circle()).overlay { Circle().stroke(.quaternary, lineWidth: 0.7) }
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 6) {
-                    Text(user.name).appTypography(.author, fallback: .subheadline.weight(.semibold)).foregroundStyle(
-                        .primary
-                    ).lineLimit(1)
-                    if user.isFollowing == true {
-                        Label("已关注", systemImage: "checkmark.circle.fill").appTypography(
-                            .badge, fallback: .caption2.weight(.semibold)
-                        ).foregroundStyle(appTintColor)
+                if isAX {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(user.name).appTypography(.author, fallback: .subheadline.weight(.semibold))
+                            .foregroundStyle(.primary).lineLimit(2)
+                        if user.isFollowing == true {
+                            Label("已关注", systemImage: "checkmark.circle.fill").appTypography(
+                                .badge, fallback: .caption2.weight(.semibold)
+                            ).foregroundStyle(appTintColor)
+                        }
+                    }
+                } else {
+                    HStack(spacing: 6) {
+                        Text(user.name).appTypography(.author, fallback: .subheadline.weight(.semibold))
+                            .foregroundStyle(.primary).lineLimit(1)
+                        if user.isFollowing == true {
+                            Label("已关注", systemImage: "checkmark.circle.fill").appTypography(
+                                .badge, fallback: .caption2.weight(.semibold)
+                            ).foregroundStyle(appTintColor)
+                        }
                     }
                 }
                 Group {
@@ -247,13 +293,17 @@ struct SearchUserResultRow: View {
                     } else if let desc = user.officialDescription, !desc.isEmpty {
                         Text(desc)
                     }
-                }.appTypography(.settingsSubtitle, fallback: .caption).foregroundStyle(.secondary).lineLimit(1).frame(
-                    maxWidth: .infinity, minHeight: 16, alignment: .leading)
+                }.appTypography(.settingsSubtitle, fallback: .caption).foregroundStyle(.secondary)
+                    .lineLimit(isAX ? 2 : 1)
+                    .frame(maxWidth: .infinity, minHeight: 16, alignment: .leading)
                 Spacer(minLength: 0)
                 HStack(spacing: 12) {
-                    SearchMetadataLabel(text: BiliFormatters.compactCount(user.fans), systemImage: "person.2")
                     SearchMetadataLabel(
-                        text: BiliFormatters.compactCount(user.videos), systemImage: "play.square.stack")
+                        text: BiliFormatters.compactCount(user.fans), systemImage: "person.2",
+                        accessibilityPrefix: "粉丝")
+                    SearchMetadataLabel(
+                        text: BiliFormatters.compactCount(user.videos), systemImage: "play.square.stack",
+                        accessibilityPrefix: "投稿")
                 }.appTypography(.tertiaryMetadata, fallback: .caption2).foregroundStyle(.secondary)
             }.frame(maxWidth: .infinity, minHeight: 58, alignment: .topLeading)
         }.foregroundStyle(.primary).contentShape(Rectangle()).accessibilityElement(children: .combine)

@@ -8675,3 +8675,33 @@
   - 真机 `RCe2027`（`iPhone 18 Pro Max`，UDID `00008160-001C311028434036`）：编译 `Release` Build `2.0.3 (656)` 成功（`** BUILD SUCCEEDED **`），通过 `make device-install` 完成签名校验（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `d3b5d27345213d8e54baca19724fcab85bc7cb305de36bb51e19aaedccc19b8d`），已原位覆盖安装并成功拉起。
 - **待真机验收**：
   - 待用户在真机 `RCe2027`（Build `656`）复核：私信列表右滑置顶/免打扰与左滑删除（二次确认）、举报私信主题色勾选与置顶报错、复制私信文字/图片链接 2 秒轻提示与 AX 表情 3 列；收藏夹/稍后再看左滑防全滑误删、新建/编辑收藏夹主题色开关与未改动禁用保存、排序弹窗去 `>` 箭头与脏值保存、44pt Toast 关闭按钮；搜索底部筛选原生勾选菜单与番剧打开失败按钮层级；以及 UP 主空间轻点复制 UID 内联反馈和「加载更多追番」胶囊按钮。
+
+
+
+
+### 本轮更新（2026-12-09：Apple HIG Part 11 选集抽屉与番剧失败占位、播放降级提示条与三连栏、听视频队列与搜索多类型卡片、网络诊断与性能浮层精修，Build 657 / 658）
+- **分支与工作区**：独立 worktree `/Users/rayc/Desktop/ccswift/build/worktrees/ui-hig-polish`，分支 `feat/apple-hig-ui-polish`（基于 `f01fd3c4` / Build `656`，主仓 `/Users/rayc/Desktop/ccswift` 零改动）；先递增至 `657` 完成默认 `iPhone 18 Pro Max (iOS 27.0)` 模拟器 15 组单测串行回归，再递增至 `658` 完成真机 Release 编译、签名安装与拉起（6 处 `CURRENT_PROJECT_VERSION = 658`，`MARKETING_VERSION = 2.0.3`）。
+- **审批范围与设计取舍（均按推荐方案落地）**：
+  - **取舍 #1（播放降级与互动提示条停留与关闭策略）**：采用推荐方案 — 新增 `VideoDetailNoticePresentationPolicy`：常规展示延长至 `4.0s`、VoiceOver/切换控制下延长至 `7.0s`，升级为柔和状态胶囊，支持轻点立即收起，弹出即触发 `AccessibilityNotification.Announcement` 并严格遵循 `accessibilityReduceMotion`。
+  - **取舍 #2（播放「网络诊断」面板高频操作入口布局）**：采用推荐方案 — 新增 `PlaybackNetworkDiagnosticsPresentationPolicy`：顶栏右上角常驻「复制」快捷按钮（滑至底部无需回顶即可一键复制）+ 列表首组保留「复制诊断信息 / 重新测速 CDN」双操作行。
+- **已实现改动**：
+  1. **模块 A（选集/分 P 抽屉、通用 Sheet 顶栏与番剧内嵌失败占位）**（`VideoDetailEpisodeAndPageSelection.swift`、`AppNativeSheetPresentation.swift`）：
+     - 新增 `VideoDetailSelectionPresentationPolicy`：竖屏与分栏选集抽屉统一在非空时展示总数（如 `"全部分P（24）"`）；双列卡片与单列选集行补齐 `.isSelected` 性状与单列 `video.detail.pageSheet.item.\(item.id)` 标识符，隐藏装饰性 `waveform` 图标；AX 大字号下收敛缩略图尺寸至 `88×50` 并允许元信息多行折行；正/倒序切换移除抑制 Duo 溢出文字的强制 `.iconOnly` 并补齐 `UISelectionFeedbackGenerator` 触感，清理未引用的 `closeToolbarButton`。
+     - `AppSheetCloseButton` 与 `AppSheetBackButton` 由裸 `Image(systemName:)` 升级为 `Label(accessibilityLabel, systemImage:)` 适配 iPhone Duo 溢出菜单与辅助导航。
+     - `VideoDetailPgcResolutionPlaceholder` 的 `"重试"` 主按钮补绑 `appThemeTintFillColor` 并对齐 `44pt` 高度，补充警示图标并在失败出现时触发 VoiceOver 播报。
+  2. **模块 B（播放降级/互动提示条、三连操作栏与相关推荐状态）**（`VideoDetailInteractionActions.swift`、`VideoDetailInfoAndActionStrip.swift`、`VideoDetailRelatedSectionAndActions.swift`）：
+     - `VideoDetailInteractionNotice` 接入 `VideoDetailNoticePresentationPolicy`（4s/7s 智能收起、轻点关闭、区分降级提示与互动报错色、旁白播报与 `reduceMotion`）。
+     - `ActionStripCapsulePressButtonStyle` 在 `reduceMotion` 下禁用按压缩放；`VideoDetailMoreMenu` 由硬编码 `.accentColor` 切为 `appThemeTintColor` 并在完成态触发语音播报；三连按钮补齐 `.isSelected` 性状与 `VideoDetailCoinAccessibilityPolicy` 投满 2 币读屏值；标题展开行扩至 `minHeight: 44`；`VideoDetailPinnedProgressBar` 统一复用 `PlayerProgressAccessibilityFormatter` 输出带百分比读屏值。
+     - `VideoDetailRelatedSection` 失败态与空态的「重新加载」升级为胶囊边框 + `appThemeTintColor` + 舒适触控热区。
+  3. **模块 C（「听视频」播放列表与搜索多类型结果卡片）**（`VideoDetailPlaybackSettingsMenu.swift`、`SearchResultRows.swift`）：
+     - `SurfaceOnlyVideoListenQueuePage` 新增 `VideoListenQueuePresentationPolicy`：顶部展示队列来源与当前位置摘要（`"来源：UP 主投稿 · 第 2 / 25 项"`），当前播放行图标与标题同步 `appThemeTintColor` 高亮，接入 `ScrollViewReader` 打开自动定位当前曲目（遵循 `reduceMotion`），竖屏失败/空态升级为原生 `ContentUnavailableView` + `appThemeTintFillColor` 主按钮。
+     - `SearchResultRows` 新增 `SearchResultAccessibilityFormatter`：专栏与用户统计补齐 `"阅读 / 评论 / 点赞 / 粉丝 / 投稿"` 中文读屏前缀与 `.monospacedDigit()`，所有装饰封面与头像标记 `.accessibilityHidden(true)`，AX 大字号下用户昵称与 `"已关注"` 自动纵向排布。
+  4. **模块 D（播放网络诊断面板、实时性能浮层与图片缩略图无障碍）**（`PlaybackNetworkDiagnosticsView.swift`、`VideoDetailPlayerPerformanceOverlay.swift`、`ZoomyImagePreview.swift`）：
+     - `PlaybackNetworkDiagnosticsSheet` 接入顶栏常驻「复制」按钮、绿勾状态切换、触感与语音播报，`"重新测速 CDN"` 补充内联 `ProgressView` 与结果播报，并消除 `baselineSection` 中 `AccessLog` 与 `播放恢复` 重复渲染两遍的 Bug。
+     - `PlayerPerformanceOverlay` 新增 `PlayerPerformanceOverlayHitTargetPolicy` 将顶栏复制按钮点击热区由违规的 `24×24pt` 扩至 `44×44pt` 并补齐触感与播报。
+     - `ZoomyRemoteImage` 新增 `ZoomyPreviewAccessibilityPolicy`，自动按多图位置、加载阶段及 `GIF 动图` / `实况图片` 生成清晰中文读屏标签与提示。
+- **已验证结果**（复用主仓共享 `Xcode-27` 缓存）：
+  - `iPhone 18 Pro Max (iOS 27.0)` 模拟器（UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，Build `2.0.3 (657)`，`-parallel-testing-enabled NO`）：15 组套件共 **147/147 全部通过**（`** TEST SUCCEEDED **`，退出码 `0`，0 失败、本轮新增与修改代码 **0 新增编译警告**；测后仅终止卡住的 Xcode 27 `simctl diagnose` 子进程）——含新增 `AppleHIGPartElevenCraftTests`（**4/4**）、Part 1–10 全部 HIG 套件（**48/48**，全 11 轮共 **52/52**）、`VideoListenModeTests`（37/37）、`ZoomyLongImageViewerTests`（27/27）、`RootTabBarVisibilityTests`（25/25）与 `VideoDetailPlaybackDiagnosticsTests`（6/6）。根 TabBar 规则静态校验 0 违规。
+  - 真机 `RCe2027`（`iPhone 18 Pro Max`，UDID `00008160-001C311028434036`）：编译 `Release` Build `2.0.3 (658)` 成功（`** BUILD SUCCEEDED **`），通过 `make device-install` 完成签名校验（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `115487d7629a28833b30cc4d7009643c571ebfaa5d4e0eabdb981a7757103072`），已原位覆盖安装并成功拉起。
+- **待真机验收**：
+  - 待用户在真机 `RCe2027`（Build `658`）复核：选集抽屉总数标题、正倒序切换触感与番剧黑底失败主题色重试；HDR/线路降级提示胶囊 4 秒展示与轻点关闭、三连「更多」完成对勾主题色与相关推荐胶囊重试；「听视频」播放列表来源头部、主题色高亮与自动定位当前曲目；以及网络诊断面板顶栏常驻「复制」、去重后的性能基线和性能浮层 44pt 复制按钮手感。
