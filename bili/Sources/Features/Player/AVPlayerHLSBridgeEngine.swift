@@ -3825,21 +3825,39 @@ struct LocalHLSBridge: Sendable {
         }
         return codec
     }
-    fileprivate nonisolated static func formatDuration(_ duration: TimeInterval) -> String {
-        String(format: "%.6f", max(duration, 0.001))
+    nonisolated static func formatDuration(_ duration: TimeInterval) -> String {
+        let clamped = max(duration, 0.001)
+        let micros = Int64((clamped * 1_000_000.0).rounded(.toNearestOrEven))
+        let whole = micros / 1_000_000
+        let frac = Int(micros % 1_000_000)
+        if frac >= 100_000 { return "\(whole).\(frac)" }
+        if frac >= 10_000 { return "\(whole).0\(frac)" }
+        if frac >= 1_000 { return "\(whole).00\(frac)" }
+        if frac >= 100 { return "\(whole).000\(frac)" }
+        if frac >= 10 { return "\(whole).0000\(frac)" }
+        return "\(whole).00000\(frac)"
     }
 }
 
 enum HLSPlaylistAttributeFormatter {
     nonisolated static func frameRateAttribute(for frameRate: Double?) -> String {
         guard let frameRate, frameRate.isFinite, frameRate > 0 else { return "" }
-        let rounded = (frameRate * 1000).rounded() / 1000
-        guard rounded > 0 else { return "" }
-        if rounded.rounded() == rounded { return ",FRAME-RATE=\(Int(rounded))" }
-        var value = String(format: "%.3f", locale: Locale(identifier: "en_US_POSIX"), rounded)
-        while value.last == "0" { value.removeLast() }
-        if value.last == "." { value.removeLast() }
-        return ",FRAME-RATE=\(value)"
+        let millis = Int((frameRate * 1000.0).rounded(.toNearestOrEven))
+        guard millis > 0 else { return "" }
+        let whole = millis / 1000
+        let frac = millis % 1000
+        if frac == 0 { return ",FRAME-RATE=\(whole)" }
+        let padded: String
+        if frac >= 100 {
+            padded = String(frac)
+        } else if frac >= 10 {
+            padded = "0\(frac)"
+        } else {
+            padded = "00\(frac)"
+        }
+        var trimmed = padded
+        while trimmed.last == "0" { trimmed.removeLast() }
+        return ",FRAME-RATE=\(whole).\(trimmed)"
     }
 }
 
@@ -3964,40 +3982,49 @@ nonisolated struct HLSRendition: Codable, Sendable {
     }
     nonisolated func playlist(baseURL: URL, routePrefix: String) -> String {
         let initURL = mediaURL(baseURL: baseURL, routePrefix: routePrefix, component: "init.mp4")
-        let playlistSegments = references.enumerated().map { index, reference in
-            let segmentURL = mediaURL(baseURL: baseURL, routePrefix: routePrefix, component: "segment-\(index).m4s")
-            return """
-                #EXTINF:\(LocalHLSBridge.formatDuration(reference.duration)),
-                \(segmentURL.absoluteString)
-                """
+        let segmentPrefix = mediaURL(baseURL: baseURL, routePrefix: routePrefix, component: "segment-").absoluteString
+        var output = ""
+        output.reserveCapacity(192 + references.count * (segmentPrefix.utf8.count + 32))
+        output += "#EXTM3U\n"
+        output += "#EXT-X-VERSION:7\n"
+        output += "#EXT-X-INDEPENDENT-SEGMENTS\n"
+        output += "#EXT-X-PLAYLIST-TYPE:VOD\n"
+        output += "#EXT-X-TARGETDURATION:\(Int(ceil(targetDuration)))\n"
+        output += "#EXT-X-MAP:URI=\"\(initURL.absoluteString)\"\n"
+        if references.isEmpty {
+            output += "\n"
+        } else {
+            for (index, reference) in references.enumerated() {
+                output += "#EXTINF:"
+                output += LocalHLSBridge.formatDuration(reference.duration)
+                output += ",\n"
+                output += segmentPrefix
+                output += String(index)
+                output += ".m4s\n"
+            }
         }
-        return """
-            #EXTM3U
-            #EXT-X-VERSION:7
-            #EXT-X-INDEPENDENT-SEGMENTS
-            #EXT-X-PLAYLIST-TYPE:VOD
-            #EXT-X-TARGETDURATION:\(Int(ceil(targetDuration)))
-            #EXT-X-MAP:URI="\(initURL.absoluteString)"
-            \(playlistSegments.joined(separator: "\n"))
-            #EXT-X-ENDLIST
-            """
+        output += "#EXT-X-ENDLIST"
+        return output
     }
     nonisolated func registerRoutes(routePrefix: String, into routes: inout [String: HLSProxyRoute]) {
         let contentType = switch mediaType {
             case .audio: "audio/mp4"
             case .video: "video/mp4"
             }
+        routes.reserveCapacity(routes.count + references.count + 1)
+        let routeBase = "/media/\(routePrefix)/"
         if let initializationData {
-            routes["/media/\(routePrefix)/init.mp4"] = .data(initializationData, contentType: contentType)
+            routes["\(routeBase)init.mp4"] = .data(initializationData, contentType: contentType)
         } else {
-            routes["/media/\(routePrefix)/init.mp4"] = .remoteByteRange(
+            routes["\(routeBase)init.mp4"] = .remoteByteRange(
                 url: sourceURL, fallbackURLs: fallbackSourceURLs, range: initialization, contentType: contentType,
                 transform: nil)
         }
         let segmentTransform = baseMediaDecodeTimeOffsetTicks > 0
             ? HLSMediaSegmentTransform(baseMediaDecodeTimeOffset: baseMediaDecodeTimeOffsetTicks) : nil
+        let segmentRoutePrefix = "\(routeBase)segment-"
         for (index, reference) in references.enumerated() {
-            routes["/media/\(routePrefix)/segment-\(index).m4s"] = .remoteByteRange(
+            routes["\(segmentRoutePrefix)\(index).m4s"] = .remoteByteRange(
                 url: sourceURL, fallbackURLs: fallbackSourceURLs, range: reference.range, contentType: contentType,
                 transform: segmentTransform)
         }
@@ -4281,7 +4308,7 @@ private actor HLSRenditionCache {
             return }
         for fileURL in files {
             guard let data = try? Data(contentsOf: fileURL, options: .mappedIfSafe),
-                let entry = try? JSONDecoder().decode(PersistedEntry.self, from: data) else { continue }
+                let entry = try? JSONDecoder.bili.decode(PersistedEntry.self, from: data) else { continue }
             var sourceTokens = Set(([entry.rendition.sourceURL] + entry.rendition.fallbackSourceURLs)
                 .map(\.absoluteString))
             sourceTokens.insert(VideoRangeCache.canonicalMediaIdentity(for: entry.rendition.sourceURL))
@@ -4291,7 +4318,7 @@ private actor HLSRenditionCache {
     private func loadPersistedEntry(for key: String) -> PersistedEntry? {
         let fileURL = cacheFileURL(for: key)
         guard let data = try? Data(contentsOf: fileURL, options: .mappedIfSafe),
-            let persisted = try? JSONDecoder().decode(PersistedEntry.self, from: data) else { return nil }
+            let persisted = try? JSONDecoder.bili.decode(PersistedEntry.self, from: data) else { return nil }
         guard persisted.date >= Date().addingTimeInterval(-ttl) else {
             try? fileManager.removeItem(at: fileURL)
             return nil
@@ -4833,10 +4860,10 @@ actor HLSSourcePreferenceCache {
         guard !hasLoadedStore else { return }
         hasLoadedStore = true
         if let data = try? Data(contentsOf: storeURL),
-            let persisted = try? JSONDecoder().decode([String: Entry].self, from: data)
+            let persisted = try? JSONDecoder.bili.decode([String: Entry].self, from: data)
         { entries = persisted }
         if let data = try? Data(contentsOf: hostScoreStoreURL),
-            let persistedScores = try? JSONDecoder().decode([String: HostScore].self, from: data)
+            let persistedScores = try? JSONDecoder.bili.decode([String: HostScore].self, from: data)
         { hostScores = persistedScores }
         trimExpired()
         trimIfNeeded()

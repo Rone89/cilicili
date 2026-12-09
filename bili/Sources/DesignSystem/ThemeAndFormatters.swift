@@ -316,10 +316,29 @@ nonisolated enum BiliFormatters {
     }()
     private nonisolated(unsafe) static var cachedCurrentYear: Int?
     private nonisolated(unsafe) static var cachedCurrentYearTimestamp: TimeInterval = -.infinity
+    private static let twoDigitTable: [String] = (0..<60).map { $0 < 10 ? "0\($0)" : "\($0)" }
+    @inline(__always) private static func twoDigits(_ value: Int) -> String {
+        if value >= 0 && value < 60 { return twoDigitTable[value] }
+        if value >= 0 && value < 10 { return "0\(value)" }
+        return String(value)
+    }
+    @inline(__always) private static func fourDigits(_ value: Int) -> String {
+        if value >= 1000 { return String(value) }
+        if value >= 100 { return "0\(value)" }
+        if value >= 10 { return "00\(value)" }
+        if value >= 0 { return "000\(value)" }
+        return String(value)
+    }
     static func compactCount(_ value: Int?) -> String {
         guard let value else { return "-" }
-        if value >= 100_000_000 { return String(format: "%.1f亿", Double(value) / 100_000_000) }
-        if value >= 10_000 { return String(format: "%.1f万", Double(value) / 10_000) }
+        if value >= 100_000_000 {
+            let tenths = Int((Double(value) / 10_000_000.0).rounded(.toNearestOrEven))
+            return "\(tenths / 10).\(tenths % 10)亿"
+        }
+        if value >= 10_000 {
+            let tenths = Int((Double(value) / 1_000.0).rounded(.toNearestOrEven))
+            return "\(tenths / 10).\(tenths % 10)万"
+        }
         return String(value)
     }
     static func duration(_ seconds: Int?) -> String {
@@ -327,7 +346,8 @@ nonisolated enum BiliFormatters {
         let h = seconds / 3600
         let m = (seconds % 3600) / 60
         let s = seconds % 60
-        return h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%02d:%02d", m, s)
+        if h > 0 { return "\(h):\(twoDigits(m)):\(twoDigits(s))" }
+        return "\(twoDigits(m)):\(twoDigits(s))"
     }
     static func relativeTime(_ timestamp: Int?) -> String {
         guard let timestamp, timestamp > 0 else { return "" }
@@ -351,7 +371,7 @@ nonisolated enum BiliFormatters {
         }
         guard let y = comps.year, let m = comps.month, let d = comps.day, let h = comps.hour, let min = comps.minute
         else { return nil }
-        return String(format: "%04d-%02d-%02d %02d:%02d", y, m, d, h, min)
+        return "\(fourDigits(y))-\(twoDigits(m))-\(twoDigits(d)) \(twoDigits(h)):\(twoDigits(min))"
     }
     private static func formatDate(_ date: Date, relativeTo now: Date) -> String {
         let nowReference = now.timeIntervalSinceReferenceDate

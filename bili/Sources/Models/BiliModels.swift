@@ -3153,8 +3153,8 @@ nonisolated enum DynamicJSONValue: Codable, Hashable, Sendable {
         switch self {
         case .object(let object):
             for key in ["live", "live_rcmd", "common", "additional"] {
-                if let data = try? JSONEncoder().encode(object[key]),
-                    let live = try? JSONDecoder().decode(DynamicLive.self, from: data), live.hasLiveIdentity
+                if let value = object[key], let data = try? JSONEncoder.bili.encode(value),
+                    let live = try? JSONDecoder.bili.decode(DynamicLive.self, from: data), live.hasLiveIdentity
                 { return live }
             }
             return nil
@@ -3814,8 +3814,8 @@ nonisolated struct DynamicPaidContent: Hashable {
             case .array(let values):
                 for (index, item) in values.enumerated() { append("\(key).\(index)", value: item) }
             case .string(let text):
-                if let data = text.data(using: .utf8),
-                    let decoded = try? JSONDecoder().decode(DynamicJSONValue.self, from: data)
+                if Self.looksLikeJSONContainer(text), let data = text.data(using: .utf8),
+                    let decoded = try? JSONDecoder.bili.decode(DynamicJSONValue.self, from: data)
                 { append(key, value: decoded) }
             case .number, .bool, .null: return
             }
@@ -3827,6 +3827,13 @@ nonisolated struct DynamicPaidContent: Hashable {
         ] { append(key, value: root[key]) }
         append("root", value: .object(root))
         return result
+    }
+    private static func looksLikeJSONContainer(_ text: String) -> Bool {
+        for byte in text.utf8 {
+            if byte == 0x20 || byte == 0x09 || byte == 0x0A || byte == 0x0D { continue }
+            return byte == 0x7B || byte == 0x5B  // '{' or '['
+        }
+        return false
     }
     private static func content(from object: [String: DynamicJSONValue], sourceKey: String, rootType: String?,
         preferredKind: Kind?) -> DynamicPaidContent? {
@@ -3965,8 +3972,9 @@ nonisolated struct DynamicLive: Decodable, Hashable {
     let liveStatus: Int?
     let badgeText: String?
     init(from decoder: Decoder) throws {
-        if let value = try? decoder.singleValueContainer().decode(String.self), let data = value.data(using: .utf8),
-            let decoded = try? JSONDecoder().decode(DynamicLive.self, from: data) {
+        if let value = try? decoder.singleValueContainer().decode(String.self),
+            Self.looksLikeJSONContainer(value), let data = value.data(using: .utf8),
+            let decoded = try? JSONDecoder.bili.decode(DynamicLive.self, from: data) {
             self = decoded
             return
         }
@@ -4027,12 +4035,20 @@ nonisolated struct DynamicLive: Decodable, Hashable {
         for key in ["content", "card", "live_play_info"] {
             guard let value = object[key] else { continue }
             if let nested = value.objectValueForDynamicParsing { return nested }
-            if let data = value.textValueForDynamicParsing?.data(using: .utf8),
-                let nested = (try? JSONDecoder().decode(DynamicJSONValue.self,
+            if let text = value.textValueForDynamicParsing, looksLikeJSONContainer(text),
+                let data = text.data(using: .utf8),
+                let nested = (try? JSONDecoder.bili.decode(DynamicJSONValue.self,
                     from: data))?.objectValueForDynamicParsing
             { return nested }
         }
         return nil
+    }
+    private static func looksLikeJSONContainer(_ text: String) -> Bool {
+        for byte in text.utf8 {
+            if byte == 0x20 || byte == 0x09 || byte == 0x0A || byte == 0x0D { continue }
+            return byte == 0x7B || byte == 0x5B  // '{' or '['
+        }
+        return false
     }
     private static func firstImageURL(from objects: [[String: DynamicJSONValue]]) -> String? {
         let keys = ["cover", "cover_url", "keyframe", "live_cover", "room_cover", "user_cover", "system_cover", "pic",

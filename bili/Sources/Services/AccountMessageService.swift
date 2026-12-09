@@ -774,10 +774,10 @@ nonisolated enum AccountMessagePayloadDecoder {
         return items?.first?.cursor?.value
     }
     static func validateAcknowledgement(from data: Data) throws {
-        try JSONDecoder().decode(BiliResponse<EmptyPayload>.self, from: data).checkCode()
+        try JSONDecoder.bili.decode(BiliResponse<EmptyPayload>.self, from: data).checkCode()
     }
     private static func payload<T: Decodable>(from data: Data) throws -> T {
-        try JSONDecoder().decode(BiliResponse<T>.self, from: data).unwrap()
+        try JSONDecoder.bili.decode(BiliResponse<T>.self, from: data).unwrap()
     }
     private static func replyItem(_ payload: ReplyItemPayload) -> AccountMessageItem {
         let messageActor = actor(payload.user)

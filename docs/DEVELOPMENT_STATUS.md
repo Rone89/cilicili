@@ -9463,3 +9463,29 @@
   - **真机 `RCe2027` 安装**（`iPhone 18 Pro Max`，UDID `00008160-001C311028434036`）：编译 `Release` Build `2.0.3 (763)` 成功（`** BUILD SUCCEEDED **`），通过 `make device-install` 完成签名校验（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `f714a811e4e9ee7db4ed284fcf290bba416cddab6ceb7cbf911772876d7dc2ef`），已原位无线安装并成功拉起应用。
 - **待真机验收**：
   - 待用户在真机 `RCe2027`（Build `763`）复测原截图场景（打开视频先在“简介”Tab 等评论加载后再点击或横滑切入“评论”Tab、含多条内联回复预览与带图评论快速上下滑动），确认不再出现行高上下裁切或多余黑边空隙。
+
+
+
+### 本轮更新（2026-12-10：Phase 11 全应用零桥接格式化、共享 JSON 编解码器、冷启动迁移快路径与 HLS 起播零拷贝/单缓冲加速，Build 764–768）
+- **分支与工作区**：独立 worktree `/Users/rayc/Desktop/ccswift/build/worktrees/ui-hig-polish`，分支 `feat/apple-hig-ui-polish`（承接 `d654afbd`，本地提交未推送；主仓 `/Users/rayc/Desktop/ccswift` 保持干净未改动）。
+- **已实现改动**：
+  1. **全应用 `BiliFormatters` 零 ObjC 桥接纯 Swift 整数格式化**（`ThemeAndFormatters.swift`）：
+     - `compactCount` 以纯 Swift IEEE-754 银行家舍入整数运算替代 `String(format: "%.1f万"/"%.1f亿")`；`duration` 与 `accountMessageDateTime` 改为 60 项静态两位数查表与纯 Swift 补零拼接，覆盖首页/动态/搜索/评论/空间/播放器全部卡片与进度读数，彻底消除 `NSString` printf 桥接与 `Locale` 查找开销。
+  2. **视频起播关键路径 HLS `SIDXParser` 零拷贝与 M3U8 单缓冲拼装**（`BiliHLSManifestBuilder.swift`、`AVPlayerHLSBridgeEngine.swift`）：
+     - `SIDXParser.parseReferences(from:sidxStartOffset:)` 改为 `data.withUnsafeBytes` 零拷贝字节指针扫描与 4 字节魔数 `0x7369_6478`（`"sidx"`）比对，消除起播阶段对初始化/索引段的整块 `[UInt8](data)` 堆拷贝与逐盒 ASCII `String` 分配；
+     - `LocalHLSBridge.formatDuration` 与 `HLSPlaylistAttributeFormatter.frameRateAttribute` 改为纯 Swift 微秒/千分整数格式化（消除每分片 `String(format: "%.6f")` 桥接与 `Locale(identifier: "en_US_POSIX")` 构造）；
+     - `HLSRendition.playlist(baseURL:routePrefix:)` 复用单次 `segment-` 前缀并预分配单块 `String` 缓冲直接写入（消除长视频双轨 1,000–2,400 次逐分片 `URL.appendingPathComponent` 构造与中间 `[String]` 数组拼接）；`HLSRendition.registerRoutes` 预先 `reserveCapacity` 消除路由字典反复扩容重哈希。
+  3. **共享无状态 `JSONDecoder.bili`/`JSONEncoder.bili` 与动态内嵌 JSON 首字节预检**（`BiliAPIClient.swift`、`BiliModels.swift`、`AccountMessageService.swift`、`BiliAPIClient+VideoPlayback.swift`、`HomeFeedSnapshotStorage.swift`、`AVPlayerHLSBridgeEngine.swift`、`LibraryStore.swift`）：
+     - `JSONDecoder.bili` 与 `JSONEncoder.bili` 改为进程内复用共享无状态实例，并统一替换动态流、消息、字幕、首页快照、HLS 持久化缓存与探测快照中反复构造的 `JSONDecoder()`；
+     - `BiliModels` 动态解析（`candidateObjects`、`DynamicLive.init(from:)`、`embeddedContentObject`）新增 UTF-8 首非空白字节 `{`/`[` 预检（`looksLikeJSONContainer`），跳过普通文案/标题/URL 上 99% 的无谓 `Data` 分配与 `DecodingError` 抛错。
+  4. **冷启动 `LibraryStore.init()` 迁移版本快路径与 UP 空间页 `LibraryStore` 去扇出**（`LibraryStore.swift`、`UploaderSpaceSections.swift`）：
+     - `LibraryStore.migrateColdLaunchDefaultsIfNeeded()` 保留 `retiredExperimentKeys` 清理同时新增 `coldLaunchMigrationVersionKey` 版本快路径，后续冷启动单次整数读取即跳过主题色归一化与多项历史迁移标志读写；去除 `init()` 内重复的 `VideoCodecPreference.stored` 读取；
+     - `UploaderFavoriteFolderContentPage` 与 `UploaderSpaceLibraryPage` 移除 `@EnvironmentObject var libraryStore`（改由 `dependencies.libraryStore` 精准 `.onReceive($guestModeEnabled.removeDuplicates())`），阻断 90+ 项无关设置变动引发的空间列表重建。
+- **已验证结果**（复用 worktree 共享 `Xcode-27` 缓存）：
+  - `iPhone 18 Pro Max (iOS 27.0)` 模拟器（UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，Build `2.0.3 (767)`，`-parallel-testing-enabled NO`）：
+    - 新增 `PhaseElevenFormattersStartupAndHLSPipelineOptimizationTests`（5/5，耗时 0.014s：`BiliFormatters` 零桥接边界逐字节校验、HLS 时长/帧率/50 分片单缓冲 M3U8 与路由注册、`SIDXParser` v0/v1 含前置盒与子段跳过零拷贝解析、`JSONDecoder/Encoder.bili` 单例与动态非 JSON 字符串预检、`LibraryStore` 冷启动迁移二次跳过）+ `PhaseTen` + `PhaseNine`（9/9）+ `PhaseEight` + `PhaseSeven` + `PhaseSix` + `PhaseFive` + `PhaseFour` + `HLSBridgeRemoteFailureTests` + `HLSCDNNetworkIsolationTests` + `PlaybackCDNRoutingAndThroughputTests` + `VideoRangeCacheOptimizationTests` + `StartupAndAPILoadingOptimizationTests` + `HomeFeedSnapshotStorageTests` + `HomeConsecutivePullRefreshTests` + `DynamicInteractionAndDetailTests` + `DynamicPGCCardTests`（9/9）+ `ResourceLoadingServicesTests` + `AppMemoryPressureTests`（19 套 150/150 一次通过）+ `RootTabBarVisibilityTests`（`test-without-building` 复跑 25/25 全部通过，耗时 49.901s），合计 **20 个测试套件 175/175 全部通过**。
+  - **真机 `RCe2027` 安装**（`iPhone 18 Pro Max`，UDID `00008160-001C311028434036`）：编译 `Release` Build `2.0.3 (768)` 成功（`** BUILD SUCCEEDED **`），通过 `make device-install` 完成签名校验（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `74b4a4a756e69549dc2febde210795197c70f0fb5a20b6dfbf38efc932c57c97`），已无线覆盖安装并成功拉起应用。
+- **待真机验收**：
+  - 待用户在真机 `RCe2027`（Build `768`）实测：
+    1. 冷启动首屏速度、长视频（30 分钟以上 4K/1080P60）首帧起播与拖动响应；
+    2. 首页/动态流快速加载与滚动（尤其是含直播卡片/付费专栏的动态流）以及 UP 主空间投稿/收藏夹浏览时的流畅度与发热表现。

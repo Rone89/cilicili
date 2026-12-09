@@ -37,11 +37,17 @@ nonisolated extension BiliResponse: BiliCacheableAPIResponse {
 }
 
 extension JSONDecoder {
-    nonisolated static var bili: JSONDecoder {
+    private nonisolated(unsafe) static let sharedBiliDecoder: JSONDecoder = {
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .useDefaultKeys
         return decoder
-    }
+    }()
+    nonisolated static var bili: JSONDecoder { sharedBiliDecoder }
+}
+
+extension JSONEncoder {
+    private nonisolated(unsafe) static let sharedBiliEncoder = JSONEncoder()
+    nonisolated static var bili: JSONEncoder { sharedBiliEncoder }
 }
 
 nonisolated struct WBIKeys: Codable, Sendable {

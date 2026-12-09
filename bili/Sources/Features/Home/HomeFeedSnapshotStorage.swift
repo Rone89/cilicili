@@ -92,7 +92,7 @@ nonisolated enum HomeFeedSnapshotCache {
         }
         let legacy = legacyKey(mode: mode, guestModeEnabled: guestModeEnabled)
         guard let data = UserDefaults.standard.data(forKey: legacy),
-            let snapshot = try? JSONDecoder().decode(HomeFeedSnapshot.self, from: data),
+            let snapshot = try? JSONDecoder.bili.decode(HomeFeedSnapshot.self, from: data),
             Date().timeIntervalSince(snapshot.savedAt) < maxAge
         else {
             logger.info(
@@ -133,7 +133,7 @@ nonisolated enum HomeFeedSnapshotCache {
             mode: mode, guestModeEnabled: guestModeEnabled, recommendSource: recommendSource,
             accountIdentityKey: accountIdentityKey)
         guard let data = try? Data(contentsOf: url),
-            let snapshot = try? JSONDecoder().decode(HomeFeedSnapshot.self, from: data)
+            let snapshot = try? JSONDecoder.bili.decode(HomeFeedSnapshot.self, from: data)
         else { return nil }
         guard Date().timeIntervalSince(snapshot.savedAt) < maxAge else {
             try? FileManager.default.removeItem(at: url)

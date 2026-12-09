@@ -515,22 +515,32 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
             || (snapshot.recommendedPreference == nil && snapshot.isExpired(freshnessInterval: 15 * 60))
     }
     var playbackCDNProbeRefreshInterval: TimeInterval { TimeInterval(playbackCDNProbeRefreshIntervalMinutes * 60) }
+    private static let coldLaunchMigrationVersionKey = "cc.bili.coldLaunchMigrationVersion.v1"
+    private static let currentColdLaunchMigrationVersion = 1
+    private(set) var didSkipColdLaunchMigrationOnInit = false
     init(userDefaults: UserDefaults = .standard) {
         self.userDefaults = userDefaults
         self.playbackProgressStorage = PlaybackProgressStorage(defaults: userDefaults,
             key: Self.playbackProgressByBVIDKey)
         self.videoCodecPreference = VideoCodecPreference.stored(in: userDefaults)
         migrateColdLaunchDefaultsIfNeeded()
-        loadPreferencesFromDefaults(settleClarityMigration: true)
+        loadPreferencesFromDefaults(settleClarityMigration: true, skipCodecPreferenceRead: true)
         loadProbeSnapshotsOnInit()
         syncThreadSafeRequestSettings()
     }
     func reloadPreferencesFromUserDefaults() {
-        loadPreferencesFromDefaults(settleClarityMigration: false)
+        loadPreferencesFromDefaults(settleClarityMigration: false, skipCodecPreferenceRead: false)
         syncThreadSafeRequestSettings()
         PlayerSettings.shared.reload()
     }
     private func migrateColdLaunchDefaultsIfNeeded() {
+        for key in Self.retiredExperimentKeys where userDefaults.object(forKey: key) != nil {
+            userDefaults.removeObject(forKey: key)
+        }
+        if userDefaults.integer(forKey: Self.coldLaunchMigrationVersionKey) >= Self.currentColdLaunchMigrationVersion {
+            didSkipColdLaunchMigrationOnInit = true
+            return
+        }
         let storedTint = AppThemeTintColor.normalizedHex(userDefaults.string(forKey: Self.appTintColorHexKey))
         let migratedTone = userDefaults.bool(forKey: Self.appTintColorDefaultToneMigrationKey)
         let migratedPrev = userDefaults.bool(forKey: Self.appTintColorPreviousDefaultMigrationKey)
@@ -545,18 +555,16 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
         if userDefaults.object(forKey: Self.multiAccountExperimentEnabledKey) as? Bool != true {
             userDefaults.set(true, forKey: Self.multiAccountExperimentEnabledKey)
         }
-        for key in Self.retiredExperimentKeys where userDefaults.object(forKey: key) != nil {
-            userDefaults.removeObject(forKey: key)
-        }
+        userDefaults.set(Self.currentColdLaunchMigrationVersion, forKey: Self.coldLaunchMigrationVersionKey)
     }
     private func loadProbeSnapshotsOnInit() {
         let contextKey = currentPlaybackCDNProbeContextKey
         if let data = userDefaults.data(forKey: Self.playbackCDNProbeSnapshotsByContextKey),
-            let snapshots = try? JSONDecoder().decode([String: PlaybackCDNProbeSnapshot].self, from: data) {
+            let snapshots = try? JSONDecoder.bili.decode([String: PlaybackCDNProbeSnapshot].self, from: data) {
             playbackCDNProbeSnapshotsByContext = snapshots
             playbackCDNProbeSnapshot = snapshots[contextKey]
         } else if let data = userDefaults.data(forKey: Self.playbackCDNProbeSnapshotKey),
-            let snapshot = try? JSONDecoder().decode(PlaybackCDNProbeSnapshot.self, from: data) {
+            let snapshot = try? JSONDecoder.bili.decode(PlaybackCDNProbeSnapshot.self, from: data) {
             playbackCDNProbeSnapshotsByContext = [contextKey: snapshot]
             playbackCDNProbeSnapshot = snapshot
         } else { playbackCDNProbeSnapshot = nil }
@@ -574,7 +582,7 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
     private func readMIDSet(_ key: String) -> Set<Int64> {
         Set((userDefaults.stringArray(forKey: key) ?? []).compactMap(Int64.init).filter { $0 > 0 })
     }
-    private func loadPreferencesFromDefaults(settleClarityMigration: Bool) {
+    private func loadPreferencesFromDefaults(settleClarityMigration: Bool, skipCodecPreferenceRead: Bool = false) {
         appearanceMode = readRaw(Self.appearanceModeKey, default: .system)
         appIconPreference = readRaw(Self.appIconPreferenceKey, default: .system)
         followsSystemFontSize = readBool(Self.followsSystemFontSizeKey, default: true)
@@ -593,7 +601,9 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
             Self.cellularPreferredVideoQualityKey, default: Self.defaultCellularPreferredVideoQuality)
         playbackStreamSourcePreference = readRaw(
             Self.playbackStreamSourcePreferenceKey, default: Self.defaultPlaybackStreamSourcePreference)
-        videoCodecPreference = VideoCodecPreference.stored(in: userDefaults)
+        if !skipCodecPreferenceRead {
+            videoCodecPreference = VideoCodecPreference.stored(in: userDefaults)
+        }
         forceHardwareDecodeEnabled = PlaybackHardwareDecodePolicy.stored(in: userDefaults)
         playerThreeZoneVerticalGestureEnabled = userDefaults.bool(forKey: Self.playerThreeZoneVerticalGestureKey)
         playerPinchFullscreenGestureEnabled = userDefaults.bool(forKey: Self.playerPinchFullscreenGestureKey)

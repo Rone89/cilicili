@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 
 struct UploaderVideosSection: View {
@@ -254,13 +255,16 @@ struct UploaderSpaceBangumiGrid: View {
 struct UploaderFavoriteFolderContentPage: View {
     @EnvironmentObject private var dependencies: AppDependencies
     @EnvironmentObject private var sessionStore: SessionStore
-    @EnvironmentObject private var libraryStore: LibraryStore
     let folder: FavoriteFolder
+    @State private var guestModeEnabledOverride: Bool?
     var body: some View {
         let _ = sessionStore.accountConfigurationVersion
-        let _ = libraryStore.guestModeEnabled
+        let _ = guestModeEnabledOverride ?? dependencies.libraryStore.guestModeEnabled
         UploaderFavoriteFolderList(folder: folder, api: dependencies.api).id(
-            UploaderSpaceRequestIdentity(dependencies.api.requestSnapshot()))
+            UploaderSpaceRequestIdentity(dependencies.api.requestSnapshot())
+        ).onReceive(dependencies.libraryStore.$guestModeEnabled.removeDuplicates()) { enabled in
+            if guestModeEnabledOverride != enabled { guestModeEnabledOverride = enabled }
+        }
     }
 }
 
@@ -326,14 +330,17 @@ private struct UploaderFavoriteFolderList: View {
 struct UploaderSpaceLibraryPage: View {
     @EnvironmentObject private var dependencies: AppDependencies
     @EnvironmentObject private var sessionStore: SessionStore
-    @EnvironmentObject private var libraryStore: LibraryStore
     let owner: VideoOwner
     let kind: UploaderSpaceLibraryKind
+    @State private var guestModeEnabledOverride: Bool?
     var body: some View {
         let _ = sessionStore.accountConfigurationVersion
-        let _ = libraryStore.guestModeEnabled
+        let _ = guestModeEnabledOverride ?? dependencies.libraryStore.guestModeEnabled
         UploaderSpaceLibraryContent(owner: owner, kind: kind, api: dependencies.api).id(
-            UploaderSpaceRequestIdentity(dependencies.api.requestSnapshot()))
+            UploaderSpaceRequestIdentity(dependencies.api.requestSnapshot())
+        ).onReceive(dependencies.libraryStore.$guestModeEnabled.removeDuplicates()) { enabled in
+            if guestModeEnabledOverride != enabled { guestModeEnabledOverride = enabled }
+        }
     }
 }
 

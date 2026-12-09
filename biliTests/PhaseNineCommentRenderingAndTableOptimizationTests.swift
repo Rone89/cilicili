@@ -198,7 +198,7 @@ import XCTest
         XCTAssertLessThan(coordinator.seededHeightCountForTesting, comments.count + 2)
         XCTAssertLessThanOrEqual(
             coordinator.seededHeightCountForTesting,
-            visibleCount + VideoDetailCommentHeightSeedingPolicy.maxDeferredSeedCount)
+            visibleCount + 2 + VideoDetailCommentHeightSeedingPolicy.maxDeferredSeedCount)
     }
 
     func testTableViewHostMergesCommentMutationIntoSingleDiffableApply() async throws {

@@ -455,7 +455,7 @@ extension BiliAPIClient {
         let (data, _) = try await data(
             for: request, priority: URLSessionTask.lowPriority, retryPolicy: .idempotentMutation)
         guard !data.isEmpty else { throw BiliAPIError.emptyData }
-        return try JSONDecoder().decode(VideoSubtitleCueList.self, from: data).body ?? []
+        return try JSONDecoder.bili.decode(VideoSubtitleCueList.self, from: data).body ?? []
     }
     static func normalizedSubtitleURL(_ raw: String) -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
