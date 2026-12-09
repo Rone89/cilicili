@@ -1039,6 +1039,7 @@ extension BiliAPIClient {
             base: baseURL, path: "/x/v2/reply/add", body: body, referer: "https://t.bilibili.com/",
             cookieHeader: interactionContext.cookieHeader, retryPolicy: .api)
         try response.checkCode()
+        BiliCommentFirstPageCache.shared.invalidate(oid: normalizedOID, type: type)
         return response.payload?.reply
     }
     func uploadDynamicCommentImage(_ imageData: Data) async throws -> DynamicCommentImage {
@@ -1121,6 +1122,7 @@ extension BiliAPIClient {
         for (key, value) in extraBody { body[key] = value }
         try await postFormOK(
             path: path, body: body, referer: referer, cookieHeader: context.cookieHeader, retryPolicy: retryPolicy)
+        BiliCommentFirstPageCache.shared.invalidate(oid: normalizedOID, type: type)
     }
     func fetchComments(aid: Int, cursor: String = "", sort: CommentSort = .hot, cookieHeader: String? = nil)
         async throws -> CommentPage

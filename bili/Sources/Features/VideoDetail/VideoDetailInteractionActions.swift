@@ -490,7 +490,11 @@ extension VideoDetailViewModel {
                     }
                     return
                 }
-                if case .firstFrame = release { try? await Task.sleep(nanoseconds: 350_000_000) }
+                if case .firstFrame = release {
+                    let delayNanoseconds: UInt64 =
+                        PlaybackEnvironment.current.shouldPreferConservativePlayback ? 120_000_000 : 0
+                    if delayNanoseconds > 0 { try? await Task.sleep(nanoseconds: delayNanoseconds) }
+                }
             }
             guard isStillValid() else {
                 if self.uploaderInteractionLoadIdentity == identity,

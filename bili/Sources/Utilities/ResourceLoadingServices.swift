@@ -241,7 +241,7 @@ nonisolated enum BiliURLSessionFactory {
         config.urlCache = apiURLCache
         config.httpCookieStorage = nil
         config.httpShouldSetCookies = false
-        config.httpMaximumConnectionsPerHost = 6
+        config.httpMaximumConnectionsPerHost = 10
         config.waitsForConnectivity = true
         config.networkServiceType = .responsiveData
         config.timeoutIntervalForRequest = 12
@@ -266,7 +266,7 @@ nonisolated enum BiliURLSessionFactory {
     static func makePlaybackResourceSession(delegateQueue: OperationQueue? = nil) -> URLSession {
         URLSession(
             configuration: makeEphemeralConfig(
-                maxConnections: 6, waits: true, serviceType: .video, requestTimeout: 12, resourceTimeout: 60,
+                maxConnections: 8, waits: true, serviceType: .video, requestTimeout: 12, resourceTimeout: 60,
                 headers: playbackHeaders(referer: "https://www.bilibili.com/", cookieHeader: nil)),
             delegate: nil, delegateQueue: delegateQueue)
     }
@@ -274,7 +274,7 @@ nonisolated enum BiliURLSessionFactory {
         URLSession(configuration: makePlaybackDataConfiguration(), delegate: nil, delegateQueue: nil)
     }
     static func makePlaybackDataConfiguration() -> URLSessionConfiguration {
-        makeEphemeralConfig(maxConnections: 8, serviceType: .video, requestTimeout: 8, resourceTimeout: 20,
+        makeEphemeralConfig(maxConnections: 10, serviceType: .video, requestTimeout: 8, resourceTimeout: 20,
             headers: playbackHeaders(referer: "https://www.bilibili.com/", cookieHeader: nil))
     }
     static func makePlaybackStreamingConfiguration() -> URLSessionConfiguration {
@@ -1226,6 +1226,7 @@ actor BiliAPIResponseMemoryCache {
         if self === Self.shared {
             BiliAPIDecodedObjectCache.shared.clear()
             BiliAPIResponseDiskCache.shared.clearSync()
+            BiliCommentFirstPageCache.shared.clear()
         }
     }
     func invalidate(bvid: String) {
@@ -1493,6 +1494,56 @@ actor DanmakuResourceCache {
     }
 }
 
+nonisolated final class BiliCommentFirstPageCache: @unchecked Sendable {
+    static let shared = BiliCommentFirstPageCache()
+    private struct Entry: Sendable {
+        let page: CommentPage
+        let storedAt: TimeInterval
+        var lastAccessedAt: TimeInterval
+    }
+    private let ttl: TimeInterval
+    private let maxEntries: Int
+    private let lock = OSAllocatedUnfairLock<[String: Entry]>(initialState: [:])
+    init(ttl: TimeInterval = 90, maxEntries: Int = 64) {
+        self.ttl = ttl
+        self.maxEntries = maxEntries
+    }
+    static func key(oid: String, type: Int, sort: CommentSort) -> String { "\(oid)|\(type)|\(sort.rawValue)" }
+    func page(oid: String, type: Int, sort: CommentSort, now: TimeInterval = CFAbsoluteTimeGetCurrent()) -> CommentPage? {
+        let cacheKey = Self.key(oid: oid, type: type, sort: sort)
+        return lock.withLock { entries in
+            guard var entry = entries[cacheKey] else { return nil }
+            guard now - entry.storedAt <= ttl else {
+                entries.removeValue(forKey: cacheKey)
+                return nil
+            }
+            entry.lastAccessedAt = now
+            entries[cacheKey] = entry
+            return entry.page
+        }
+    }
+    func store(_ page: CommentPage, oid: String, type: Int, sort: CommentSort, now: TimeInterval = CFAbsoluteTimeGetCurrent()) {
+        let cacheKey = Self.key(oid: oid, type: type, sort: sort)
+        lock.withLock { entries in
+            entries[cacheKey] = Entry(page: page, storedAt: now, lastAccessedAt: now)
+            if entries.count > maxEntries {
+                let overflow = entries.count - maxEntries
+                for victim in entries.sorted(by: { $0.value.lastAccessedAt < $1.value.lastAccessedAt }).prefix(overflow) {
+                    entries.removeValue(forKey: victim.key)
+                }
+            }
+        }
+    }
+    func invalidate(oid: String, type: Int) {
+        let prefix = "\(oid)|\(type)|"
+        lock.withLock { entries in
+            for key in entries.keys where key.hasPrefix(prefix) { entries.removeValue(forKey: key) }
+        }
+    }
+    func clear() { lock.withLock { $0.removeAll() } }
+    var count: Int { lock.withLock(\.count) }
+}
+
 actor BiliNetworkPreconnectCoordinator {
     static let shared = BiliNetworkPreconnectCoordinator()
     private let cooldown: TimeInterval
@@ -1680,6 +1731,7 @@ nonisolated enum ResourceCacheCenter {
     }
     static func clearAPI() async {
         BiliURLSessionFactory.clearAPICache()
+        BiliCommentFirstPageCache.shared.clear()
         await BiliAPIResponseMemoryCache.shared.clear()
     }
     static func clearDanmakuSegments() async { await DanmakuResourceCache.shared.clear() }

@@ -312,7 +312,7 @@ actor DynamicFeedDiskSnapshotStore {
             return
         }
         let candidates = Array(
-            items.compactMap { $0.archive?.asVideoItem(author: $0.author) }.filter { !$0.bvid.isEmpty }.prefix(2))
+            items.compactMap { $0.archive?.asVideoItem(author: $0.author) }.filter { !$0.bvid.isEmpty }.prefix(3))
         guard !candidates.isEmpty else {
             playbackPreloadTask = nil
             return
@@ -333,8 +333,8 @@ actor DynamicFeedDiskSnapshotStore {
                 await VideoPreloadCenter.shared.preloadPlayInfo(
                     video, api: api, preferredQuality: preferredQuality, cdnPreference: cdnPreference,
                     priority: .background, warmsMedia: true, mediaWarmupMode: isPrimary ? .full : .routePlanOnly,
-                    mediaWarmupDelay: isPrimary ? 0.45 : 0.65, preloadSource: "dynamic")
-                if index < candidates.count - 1 { try? await Task.sleep(nanoseconds: 650_000_000) }
+                    mediaWarmupDelay: isPrimary ? 0.25 : 0.35, preloadSource: "dynamic")
+                if index < candidates.count - 1 { try? await Task.sleep(nanoseconds: 260_000_000) }
             }
         }
     }

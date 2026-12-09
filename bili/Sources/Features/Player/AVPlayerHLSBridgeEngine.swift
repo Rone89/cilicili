@@ -3267,7 +3267,7 @@ struct LocalHLSBridge: Sendable {
             )
             return rendition
         }
-        let rendition = renditionResult.rendition
+        let rendition = renditionResult.rendition.rebindingSources(url: track.url, fallbackURLs: track.fallbackURLs)
         let elapsedMilliseconds = PlayerMetricsLog.elapsedMilliseconds(since: start)
         await recordManifestStage(metricsID: metricsID,
             "\(mediaType)RenditionReady cache=\(renditionResult.state.rawValue) refs=\(rendition.references.count) elapsedMs=\(formatMilliseconds(elapsedMilliseconds))"
@@ -3775,7 +3775,19 @@ struct LocalHLSBridge: Sendable {
             case .audio: "audio"
             case .video: "video"
             }
-        return ["timeline-v23-dv-compatible-base-layer", mediaType, track.cacheIdentity,
+        return ["timeline-v24-canonical-media-identity", mediaType, track.canonicalMediaCacheIdentity,
+            "\(initialization.start)-\(initialization.endInclusive)", "\(indexRange.start)-\(indexRange.endInclusive)",
+            "\(track.stream?.bandwidth ?? 0)", track.stream?.codecs ?? "", track.dynamicRange.rawValue,
+        ].joined(separator: "|")
+    }
+    private nonisolated static func bridgeTrackCacheKey(for track: HLSBridgeTrack) -> String? {
+        guard let segmentBase = track.stream?.segmentBase, let initialization = segmentBase.initializationByteRange,
+            let indexRange = segmentBase.indexByteRange else { return nil }
+        let mediaType = switch track.mediaType {
+            case .audio: "audio"
+            case .video: "video"
+            }
+        return ["route-track-v2", mediaType, track.cacheIdentity,
             "\(initialization.start)-\(initialization.endInclusive)", "\(indexRange.start)-\(indexRange.endInclusive)",
             "\(track.stream?.bandwidth ?? 0)", track.stream?.codecs ?? "", track.dynamicRange.rawValue,
         ].joined(separator: "|")
@@ -3800,11 +3812,6 @@ struct LocalHLSBridge: Sendable {
     }
     private nonisolated static func sha256Hex(_ value: String) -> String {
         SHA256.hash(data: Data(value.utf8)).map { String(format: "%02x", $0) }.joined()
-    }
-    private nonisolated static func bridgeTrackCacheKey(for track: HLSBridgeTrack) -> String? {
-        guard let segmentBase = track.stream?.segmentBase, let initialization = segmentBase.initializationByteRange,
-            let indexRange = segmentBase.indexByteRange else { return nil }
-        return renditionCacheKey(for: track, initialization: initialization, indexRange: indexRange)
     }
     private nonisolated static func normalizedCodec(_ codec: String?, mediaType: HLSBridgeTrack.MediaType) -> String {
         guard let codec, !codec.isEmpty else {
@@ -3892,6 +3899,16 @@ nonisolated struct HLSRendition: Codable, Sendable {
         self.hlsBaseLayerCodec = hlsBaseLayerCodec
         self.dimensions = dimensions
         self.frameRate = frameRate
+    }
+    nonisolated func rebindingSources(url: URL, fallbackURLs: [URL]) -> HLSRendition {
+        if sourceURL == url && fallbackSourceURLs == fallbackURLs { return self }
+        return HLSRendition(
+            sourceURL: url, fallbackSourceURLs: fallbackURLs, mediaType: mediaType, quality: quality,
+            initialization: initialization, initializationData: initializationData, references: references,
+            targetDuration: targetDuration, bandwidth: bandwidth, codec: codec, mediaTimeOffset: mediaTimeOffset,
+            baseMediaDecodeTimeOffsetTicks: baseMediaDecodeTimeOffsetTicks, dynamicRange: dynamicRange,
+            dolbyVisionConfiguration: dolbyVisionConfiguration, videoColorInformation: videoColorInformation,
+            hlsBaseLayerCodec: hlsBaseLayerCodec, dimensions: dimensions, frameRate: frameRate)
     }
     nonisolated var hlsCompatibleBaseLayerCodec: String {
         hlsBaseLayerCodec ?? DolbyVisionCodecConfiguration.hlsCompatibleBaseLayerCodec(from: codec)
@@ -4182,11 +4199,11 @@ private actor HLSRenditionCache {
         let id = UUID()
         let task: Task<HLSRendition, Error>
     }
-    private let ttl: TimeInterval = 8 * 60
-    private let maxDiskCount = 96
+    private let ttl: TimeInterval = 30 * 60
+    private let maxDiskCount = 192
     private let fileManager = FileManager.default
     private let rootURL: URL
-    private var memory = HLSTimedCache<HLSRendition>(ttl: 8 * 60, maxCount: 48)
+    private var memory = HLSTimedCache<HLSRendition>(ttl: 30 * 60, maxCount: 96)
     private let pendingJoinTimeoutNanoseconds: UInt64 = 420_000_000
     private var pendingBuilds: [String: PendingBuild] = [:]
     private var storeCountSinceDiskTrim = 0
@@ -4245,8 +4262,12 @@ private actor HLSRenditionCache {
     }
     func removeAll(containingAny mediaURLs: Set<String>) {
         guard !mediaURLs.isEmpty else { return }
+        var matchTokens = mediaURLs
+        for raw in mediaURLs {
+            if let url = URL(string: raw) { matchTokens.insert(VideoRangeCache.canonicalMediaIdentity(for: url)) }
+        }
         let keys = Set(memory.entries.keys).union(pendingBuilds.keys).filter {
-            HLSTimedCache<HLSRendition>.keyMatches($0, mediaURLs: mediaURLs)
+            HLSTimedCache<HLSRendition>.keyMatches($0, mediaURLs: matchTokens)
         }
         for key in keys {
             pendingBuilds.removeValue(forKey: key)?.task.cancel()
@@ -4256,22 +4277,22 @@ private actor HLSRenditionCache {
         guard let files = try? fileManager.contentsOfDirectory(at: rootURL, includingPropertiesForKeys: nil) else {
             return }
         for fileURL in files {
-            guard let data = try? Data(contentsOf: fileURL),
+            guard let data = try? Data(contentsOf: fileURL, options: .mappedIfSafe),
                 let entry = try? JSONDecoder().decode(PersistedEntry.self, from: data) else { continue }
-            let sourceURLs = Set(([entry.rendition.sourceURL] + entry.rendition.fallbackSourceURLs)
+            var sourceTokens = Set(([entry.rendition.sourceURL] + entry.rendition.fallbackSourceURLs)
                 .map(\.absoluteString))
-            if !sourceURLs.isDisjoint(with: mediaURLs) { try? fileManager.removeItem(at: fileURL) }
+            sourceTokens.insert(VideoRangeCache.canonicalMediaIdentity(for: entry.rendition.sourceURL))
+            if !sourceTokens.isDisjoint(with: matchTokens) { try? fileManager.removeItem(at: fileURL) }
         }
     }
     private func loadPersistedEntry(for key: String) -> PersistedEntry? {
         let fileURL = cacheFileURL(for: key)
-        guard fileManager.fileExists(atPath: fileURL.path), let data = try? Data(contentsOf: fileURL),
+        guard let data = try? Data(contentsOf: fileURL, options: .mappedIfSafe),
             let persisted = try? JSONDecoder().decode(PersistedEntry.self, from: data) else { return nil }
         guard persisted.date >= Date().addingTimeInterval(-ttl) else {
             try? fileManager.removeItem(at: fileURL)
             return nil
         }
-        try? fileManager.setAttributes([.modificationDate: Date()], ofItemAtPath: fileURL.path)
         return persisted
     }
     private func storePersistedEntry(_ persisted: PersistedEntry, for key: String) {
@@ -4438,7 +4459,7 @@ private actor HLSBridgeRoutePlanCache {
         let task: Task<HLSBridgeRoutePlan, Error>
     }
     private let pendingJoinTimeoutNanoseconds: UInt64 = 420_000_000
-    private var memory = HLSTimedCache<HLSBridgeRoutePlan>(ttl: 3 * 60, maxCount: 12)
+    private var memory = HLSTimedCache<HLSBridgeRoutePlan>(ttl: 6 * 60, maxCount: 24)
     private var pendingBuilds: [String: PendingBuild] = [:]
     func cachedOrBuild(for key: String, builder: @escaping @Sendable () async throws -> HLSBridgeRoutePlan) async throws
         -> (plan: HLSBridgeRoutePlan, state: State) {
@@ -4513,7 +4534,7 @@ private actor LocalHLSBridgeInstanceCache {
         let storesForReuse: Bool
         let task: Task<LocalHLSBridge, Error>
     }
-    private var memory = HLSTimedCache<LocalHLSBridge>(ttl: 45, maxCount: 3)
+    private var memory = HLSTimedCache<LocalHLSBridge>(ttl: 90, maxCount: 6)
     private var pendingBuilds: [String: PendingBuild] = [:]
     func cachedOrBuild(
         for key: String, storesForReuse: Bool, builder: @escaping @Sendable () async throws -> LocalHLSBridge

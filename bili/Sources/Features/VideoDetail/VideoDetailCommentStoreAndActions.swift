@@ -831,7 +831,7 @@ extension VideoDetailViewModel {
     }
     func retryComments() async {
         cancelCommentsLoadingTask()
-        await loadInitialComments()
+        await loadInitialComments(bypassCache: true)
     }
     func selectCommentSort(_ sort: CommentSort) async {
         guard selectedCommentSort != sort else { return }
@@ -856,7 +856,7 @@ extension VideoDetailViewModel {
             commentLoadMoreState = .idle
         }
     }
-    func loadCommentsPage(presentsErrors: Bool, emptyPageSkipLimit: Int = 0) async {
+    func loadCommentsPage(presentsErrors: Bool, emptyPageSkipLimit: Int = 0, bypassInitialCache: Bool = false) async {
         if PlaybackDiagnosticsExperiment.skipCommentLoading {
             commentState = .idle
             return
@@ -868,6 +868,15 @@ extension VideoDetailViewModel {
         let sort = selectedCommentSort
         let generation = advanceCommentPageLoadGeneration()
         let isInitialPage = comments.isEmpty && commentCursor.isEmpty
+        if isInitialPage, !bypassInitialCache,
+            let cachedPage = BiliCommentFirstPageCache.shared.page(oid: target.oid, type: target.type, sort: sort)
+        {
+            applyLoadedCommentPage(cachedPage, isInitialPage: true)
+            let pageComments = (cachedPage.topReplies ?? []) + (cachedPage.replies ?? [])
+            scheduleCommentMediaPrefetch(for: pageComments)
+            finishCommentPageLoadWithoutSkip(previousCount: 0, previousCursor: "")
+            return
+        }
         let isLoadingMore = !isInitialPage
         var remainingEmptyPageSkips = emptyPageSkipLimit
         var didResolveLoadingState = false
@@ -891,6 +900,9 @@ extension VideoDetailViewModel {
                     return
                 }
                 applyLoadedCommentPage(page, isInitialPage: isInitialPage)
+                if isInitialPage {
+                    BiliCommentFirstPageCache.shared.store(page, oid: target.oid, type: target.type, sort: sort)
+                }
                 let pageComments = (page.topReplies ?? []) + (page.replies ?? [])
                 scheduleCommentMediaPrefetch(for: pageComments)
                 let pageImageCount = pageComments.reduce(0) { $0 + ($1.content?.pictures.count ?? 0) }
@@ -1513,10 +1525,13 @@ extension VideoDetailViewModel {
             await self.loadInitialComments()
         }
     }
-    func loadInitialComments() async {
+    func loadInitialComments(bypassCache: Bool = false) async {
         guard commentTarget != nil else {
             if comments.isEmpty { commentState = .idle }
             return
+        }
+        if bypassCache, let target = commentTarget {
+            BiliCommentFirstPageCache.shared.invalidate(oid: target.oid, type: target.type)
         }
         commentCursor = ""
         commentsEnd = false
@@ -1530,7 +1545,7 @@ extension VideoDetailViewModel {
         }
         commentLoadMoreState = .idle
         didCompleteInitialCommentLoad = false
-        await loadCommentsPage(presentsErrors: true)
+        await loadCommentsPage(presentsErrors: true, bypassInitialCache: bypassCache)
     }
     func scheduleCommentMediaPrefetch(for incomingComments: [Comment]) {
         guard !incomingComments.isEmpty, !isPlaybackInvalidatedForNavigation else { return }

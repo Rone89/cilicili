@@ -159,6 +159,7 @@ struct HLSBridgeTrack: Sendable {
             mediaType: mediaType, dynamicRange: dynamicRange)
     }
     nonisolated var cacheIdentity: String { ([url] + fallbackURLs).map(\.absoluteString).joined(separator: ",") }
+    nonisolated var canonicalMediaCacheIdentity: String { VideoRangeCache.canonicalMediaIdentity(for: url) }
 }
 
 struct HLSBridgeSourceDiagnosticsSnapshot: Identifiable, Equatable, Sendable {

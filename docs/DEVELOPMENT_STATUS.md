@@ -9278,3 +9278,30 @@
   - 真机 `RCe2027`（`iPhone 18 Pro Max`，UDID `00008160-001C311028434036`）：编译 `Release` Build `2.0.3 (740)` 成功（`** BUILD SUCCEEDED **`），通过 `make device-install` 完成签名校验（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `c1e814a897ad0ef283bf0c231d56063938eaed5948605d48d498522a1c5f5d75`），已原位覆盖安装并成功自动拉起应用。
 - **待真机验收**：
   - 待用户在真机 `RCe2027`（Build `740`）连续快速下拉刷新首页推荐（5–10 次）、热门及动态页，确认每次下拉均能稳定刷出新内容且不再出现中途卡住不更新的现象。
+
+
+
+### 本轮更新（2026-12-10：Phase 5 首帧 SIDX 跨 CDN 复用、评论首屏零耗时快存、详情页去硬延迟与连接/预热扩容，Build 742 / 743）
+- **分支与工作区**：独立 worktree `/Users/rayc/Desktop/ccswift/build/worktrees/ui-hig-polish`，分支 `feat/apple-hig-ui-polish`（承接 `dc17a3c4`，本地提交未推送；主仓 `/Users/rayc/Desktop/ccswift` 保持干净未改动）。
+- **已实现改动**：
+  1. **`HLSRenditionCache` 跨 CDN 与跨签名复用 + 读路径零写盘**（`BiliHLSManifestBuilder.swift`、`AVPlayerHLSBridgeEngine.swift`）：
+     - `HLSBridgeTrack` 新增 `canonicalMediaCacheIdentity`（复用 `VideoRangeCache.canonicalMediaIdentity(for:)` 统一 B 站媒体路径），`HLSRendition` 新增 `rebindingSources(url:fallbackURLs:)`；
+     - `renditionCacheKey` 切换至规范化媒体标识，命中后重绑最新鲜的 `sourceURL/fallbackURLs`（`bridgeCacheKey` 仍保持精确 URL 隔离），使 PlayURL 刷新、WBI/Webpage 切源或 CDN 切换时直接跳过 `80–250ms` 的 SIDX/init 下载与解析；
+     - 去除 `HLSRenditionCache.loadPersistedEntry` 热路径同步写 `modificationDate`，改用 `.mappedIfSafe`，并将 TTL 由 `8min` 提至 `30min`、内存/磁盘容量翻倍（`48→96` / `96→192`），同步扩容 `HLSBridgeRoutePlanCache`（`12→24`）与 `LocalHLSBridgeInstanceCache`（`3→6`）。
+  2. **评论首屏 90 秒零跳线内存快存**（`ResourceLoadingServices.swift`、`BiliAPIClient+Comments.swift`、`VideoDetailCommentStoreAndActions.swift`）：
+     - 新增 `OSAllocatedUnfairLock` 保护的 `BiliCommentFirstPageCache`（64 条、90s TTL、按 `oid|type|sort` 区分热度与时间），二次回访视频或切回排序时 0ms 秒出并触发头像/表情/配图预热；
+     - 在发表评论、点赞/删除/置顶/举报评论、手动重试（`retryComments`）及 `ResourceCacheCenter.clearAPI()` / `BiliAPIResponseMemoryCache.clear()` 自动失效清理。
+  3. **详情页去硬延迟、可见图零门控跳线与预热/连接池扩容**（`VideoDetailInteractionActions.swift`、`PerformanceServices.swift`、`DynamicViewModel.swift`、`ResourceLoadingServices.swift`、`ResourceLoadingServicesTests.swift`）：
+     - 移除 `scheduleUploaderAndInteractionLoadIfNeeded` 首帧后固定 `350ms` 硬等待（非保守网络降为 `0ms`，保守网络 `120ms`）；
+     - `RemoteImageCache.load` 对 `.visible` 路径在未开启诊断采集时直接跳过 `RemoteImageLoadSuppressionGate` actor 跳线，`FastScrollImageLoadSuppression.resumeDelayNanoseconds` 从 `120ms → 40ms`；
+     - `VideoPreloadCenter` 并发与缓存全面翻倍（`maxConcurrentPreloads 3→4`、PlayURL/Detail/Related/MediaWarmup 均扩至 `64`、Wi-Fi `maximumFullWarmups 2→3`），动态页播放预加载提速（候选 `2→3`、延迟 `0.45/0.65→0.25/0.35s`、间隔 `650→260ms`）；
+     - `BiliURLSessionFactory` 单主机连接上限扩容（API `6→10`、PlaybackResource `6→8`、PlaybackData `8→10`）。
+- **已验证结果**（复用 worktree 共享 `Xcode-27` 缓存）：
+  - `iPhone 18 Pro Max (iOS 27.0)` 模拟器（UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，Build `2.0.3 (742)`，`-parallel-testing-enabled NO`）：
+    - 新增 `PhaseFivePlaybackAndCommentAccelerationTests`（3/3：HLS 跨 CDN 规范化与源重绑、评论首屏 500 次亚毫秒基准与失效、快速滚动恢复延迟与连接池预算校验）+ `RemoteImageScrollLoadSuppressionTests` + `HLSBridgeRemoteFailureTests` + `HLSCDNNetworkIsolationTests` + `PlaybackRecoveryRangeTaskOwnershipTests` + `PlaybackCDNRoutingAndThroughputTests` + `VideoRangeCacheOptimizationTests` + `ImageLoadingPipelineOptimizationTests` + `StartupAndAPILoadingOptimizationTests` + `PhaseFourDeepAccelerationTests` + `HomeConsecutivePullRefreshTests` + `ResourceLoadingServicesTests` + `ResourceLoadingExperimentTests` + `VideoDetailInteractionReliabilityTests` + `DynamicInteractionAndDetailTests`，共 **15 个测试套件 138/138 全部通过**（`** TEST SUCCEEDED **`，耗时 2.828s）。
+  - 真机 `RCe2027`（`iPhone 18 Pro Max`，UDID `00008160-001C311028434036`）：编译 `Release` Build `2.0.3 (743)` 成功（`** BUILD SUCCEEDED **`），通过 `make device-install` 完成签名校验（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `44f096bb5a2f24a97e5fa655e36ff341fd15bd838e52c8d0ad75d68156378e66`），已原位覆盖安装并成功自动拉起应用。
+- **待真机验收**：
+  - 待用户在真机 `RCe2027`（Build `743`）复核：
+    1. 点进视频首帧亮起同时 UP 主粉丝数/关注状态与点赞/投币/收藏三连状态几乎同步点亮；
+    2. 退出再重进刚看过的视频、或切 CDN/刷 PlayURL 后起播与评论首屏（及热度↔时间切换）瞬时秒开，发表/删除评论或手动重试能正常拉取最新评论；
+    3. 动态页点开顶部视频的起播速度，以及首页/动态快速滑动刚松手刹停时后续封面的预载响应。

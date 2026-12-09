@@ -18,18 +18,18 @@ enum VideoStartupPackageWarmupWaitResult: String, Sendable {
 
 actor VideoPreloadCenter {
     static let shared = VideoPreloadCenter()
-    private let maxConcurrentPreloads = 3
+    private let maxConcurrentPreloads = 4
     private let cachedPlayURLTTL: TimeInterval = 12 * 60
     private let stalePlayablePlayURLTTL: TimeInterval = 20 * 60
-    private let maxCachedPlayURLCount = 32
-    private let cachedDetailTTL: TimeInterval = 180
-    private let maxCachedDetailCount = 24
-    private let cachedRelatedTTL: TimeInterval = 8 * 60
-    private let maxCachedRelatedCount = 32
+    private let maxCachedPlayURLCount = 64
+    private let cachedDetailTTL: TimeInterval = 240
+    private let maxCachedDetailCount = 64
+    private let cachedRelatedTTL: TimeInterval = 10 * 60
+    private let maxCachedRelatedCount = 64
     private let relatedTraceTTL: TimeInterval = 20 * 60
     private let maxRelatedTraceCount = 32
-    private let mediaWarmupTTL: TimeInterval = 120
-    private let maxMediaWarmupCount = 32
+    private let mediaWarmupTTL: TimeInterval = 180
+    private let maxMediaWarmupCount = 64
     private let cloudHistoryResultTTL: TimeInterval = 120
     private let maxCloudHistoryResultCount = 32
     private var defaultPreferredQuality, defaultTargetPreferredQuality: Int?
@@ -1661,7 +1661,7 @@ actor VideoPreloadCenter {
         if environment.isLowPowerModeEnabled { return MediaWarmupBudget(maximumFullWarmups: 1, allowsBackgroundFullWarmup: false, reason: "lowPower") }
         if environment.isThermallyElevated { return MediaWarmupBudget(maximumFullWarmups: 1, allowsBackgroundFullWarmup: false, reason: "thermal") }
         switch environment.networkClass {
-        case .wifi: return MediaWarmupBudget(maximumFullWarmups: 2, allowsBackgroundFullWarmup: true, reason: "wifi")
+        case .wifi: return MediaWarmupBudget(maximumFullWarmups: 3, allowsBackgroundFullWarmup: true, reason: "wifi")
         case .unknown: return MediaWarmupBudget(maximumFullWarmups: 1, allowsBackgroundFullWarmup: false, reason: "unknownNetwork")
         case .cellular, .constrained: return MediaWarmupBudget(maximumFullWarmups: 1, allowsBackgroundFullWarmup: false, reason: "constrainedNetwork")
         }
@@ -3721,7 +3721,9 @@ actor RemoteImageCache {
             if RemoteImageDiagnosticsSettings.isRecordingEnabled { hits += 1 }
             return cached
         }
-        await RemoteImageLoadSuppressionGate.shared.waitUntilAllowed(priority: priority)
+        if priority != .visible || RemoteImageDiagnosticsSettings.isRecordingEnabled {
+            await RemoteImageLoadSuppressionGate.shared.waitUntilAllowed(priority: priority)
+        }
         guard !Task.isCancelled else { return nil }
         let webpFallbackURL = url.absoluteString.biliResizeWebPFallbackURLString().flatMap(URL.init(string:))
         let baseIdentity = webpFallbackURL != nil ? url.absoluteString.biliImageOriginalURL() : nil
@@ -4353,7 +4355,7 @@ nonisolated enum RemoteImageDecodeSizing {
     }
 }
 
-enum FastScrollImageLoadSuppression { static let resumeDelayNanoseconds: UInt64 = 120_000_000 }
+enum FastScrollImageLoadSuppression { static let resumeDelayNanoseconds: UInt64 = 40_000_000 }
 
 enum FastScrollImageLoadSuppressionPolicy {
     nonisolated static func suppressesNetworkLoads(phase: ScrollPhase) -> Bool {
