@@ -9052,3 +9052,26 @@
     1. 首页右上角单颗 App Store 同心液态玻璃头像居中无偏心，红色数字未读角标（如 `5`、`50`、`99+`）完整无裁切且轻点正常展开「个人空间 / 消息（N）」菜单；
     2. 首页左上角 `推荐 ⌄` 静止态清爽无框、下滑滚动后平滑过渡为紧凑玻璃胶囊仍可随时点击切换 `推荐 / 热门 / 直播` 及隐藏页；
     3. 隐藏底部标签页后进入「动态 / 我的 / 搜索」，左上角统一显示 `动态 ⌄` / `我的 ⌄` / `搜索 ⌄` 并可一键切回「首页」，右侧无多余页面切换图标（搜索进入输入态时 `搜索 ⌄` 自动隐藏）。
+
+
+### 本轮更新（2026-12-09：统一首页滚动切换器 44 pt 高度、恢复首页柔和 `.soft` 顶部边缘、操作按钮角标改纯阴影，Build 702 / 703）
+- **分支与工作区**：独立 worktree `/Users/rayc/Desktop/ccswift/build/worktrees/ui-hig-polish`，分支 `feat/apple-hig-ui-polish`（本地提交，未推送；主仓 `/Users/rayc/Desktop/ccswift` 保持干净未改动）。
+- **根因定位与已实现改动**：
+  1. **统一滚动后左上切换器与右侧玻璃头像高度为 `44 pt`**（`HomeTopBar.swift`、`AppleHIGPartTwentyCraftTests.swift`）：
+     - 根因：`RootTitleSwitcherPolicy.compactPillHeight` 原为 `38 pt`，比右侧 `HomeTopBarAvatarLayoutPolicy.glassDiameter`（`44 pt`）矮 `6 pt`。
+     - 修复：直接令 `RootTitleSwitcherPolicy.compactPillHeight = HomeTopBarAvatarLayoutPolicy.glassDiameter`（`44 pt` 单一真源），同步将紧凑胶囊左右内边距调为 `16 pt`、字号 `16.5 pt semibold`、箭头 `12 pt`，与右侧同心玻璃头像严格等高齐平。
+  2. **恢复首页及隐藏根页改前的柔和渐进顶部边缘效果**（`LiquidGlassTabBar.swift`、`HomeView.swift`、`HomeTopBar.swift`）：
+     - 根因：上一轮移除右侧系统玻璃 `⊞` 按钮后，首页导航栏仅剩的两枚 `ToolbarItem` 均开启 `.sharedBackgroundVisibility(.hidden)`，导致 iOS 27 的 `.scrollEdgeEffectStyle(.automatic, for: .top)` 在导航栏内无系统玻璃按钮时自动回落为带硬切线的 `.hard`。
+     - 修复：在 `LiquidGlassTabBar.swift` 新增局部环境键 `\.usesSoftRootTopScrollEdge`（默认 `false`，不改变全局 `TopScrollEdgePolicy` 与二级页面），由 `HomeView` 及启用左上切换器的 `RootFloatingFeedTitleModifier` 显式注入 `true`，在维持 `.toolbarBackground(.hidden, for: .navigationBar)` 不变的前提下显式指定 `.scrollEdgeEffectStyle(.soft, for: .top)`，1:1 还原改前无硬切线的柔和渐进边缘。
+  3. **视频详情页操作按钮数量角标去除全部描边、改用纯阴影浮层**（`VideoDetailInfoAndActionStrip.swift`、`AppleHIGPartTwentyOneCraftTests.swift`）：
+     - 移除 `VideoDetailActionCountCornerBadge` 原有的外层 `cutoutRingColor` 粗挖空描边和内层 `0.5 pt` 细描边（`VideoDetailActionCountBadgePolicy.usesBorderStroke = false`）；浅色未选中态改用轻盈提亮底色 `Color(white: 0.99)`（高对比 `0.96`）、深色态 `Color(white: 0.24)`，配合浅/深色及选中态自适应双层柔和投影（近景 `radius 2.5, y 1` + 弥散 `radius 5, y 2`），层次通透干净。
+- **已验证结果**（复用主仓共享 `Xcode-27` 缓存）：
+  - `iPhone 18 Pro Max (iOS 27.0)` 模拟器（UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，Build `2.0.3 (702)`，`-parallel-testing-enabled NO`）：
+    - `AppleHIGPartTwentyCraftTests`（**5/5**）、`AppleHIGPartTwentyOneCraftTests`（**3/3**）、`FeedChromeTitleStateTests`（**6/6**）、`HomeFeedModeSwitchTests`（**3/3**）、`SheetAppearanceAndTitleWrapTests`（**4/4**）共 **21/21 全部通过**（`** TEST SUCCEEDED **`，耗时 28s）。
+    - 模拟器浅色与深色实拍截屏复核通过：首页顶部硬切线已彻底消失，恢复柔和渐进模糊过渡。
+  - 真机 `RCe2027`（`iPhone 18 Pro Max`，UDID `00008160-001C311028434036`）：编译 `Release` Build `2.0.3 (703)` 成功（`** BUILD SUCCEEDED **`），通过 `make device-install` 完成签名校验（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `c15e574087724bd68981a63f8c9745a9451ae2fe45240e13a391507fec8b9ac0`），已原位覆盖安装并成功自动拉起应用。
+- **待真机验收**：
+  - 待用户在真机 `RCe2027`（Build `703`）复核：
+    1. 首页下滑后左上「推荐 ⌄」液态玻璃胶囊与右侧 `44 pt` 同心液态玻璃头像上下高度严格一致；
+    2. 首页（及隐藏后的「我的」等根页）下滑时顶部边缘为改前柔和渐进过渡，不再出现 `.hard` 硬分割切线；
+    3. 视频详情页开启「显示操作按钮数量」后，点赞/投币/收藏右上角数字角标无任何外框或内描边，在浅色与深色及已选态下仅凭柔和阴影自然浮起。

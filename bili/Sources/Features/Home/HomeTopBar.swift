@@ -124,10 +124,10 @@ nonisolated enum RootTitleSwitcherPolicy {
     static let compactFadeStartProgress: CGFloat = 0.55
     static let compactFadeEndProgress: CGFloat = 0.90
     static let restingTitleFadeMultiplier: CGFloat = 1.45
-    static let compactPillHeight: CGFloat = 38
-    static let compactPillHorizontalPadding: CGFloat = 13
+    static let compactPillHeight: CGFloat = HomeTopBarAvatarLayoutPolicy.glassDiameter
+    static let compactPillHorizontalPadding: CGFloat = 16
     static let restingChevronPointSize: CGFloat = 13
-    static let compactChevronPointSize: CGFloat = 11
+    static let compactChevronPointSize: CGFloat = 12
     static let toolbarOpticalLeadingOffsetX: CGFloat = -6
 
     static func restingOpacity(for progress: CGFloat) -> Double {
@@ -212,9 +212,9 @@ struct RootTitleSwitcherLabel: View {
             .opacity(restingOpacity)
 
             if compactOpacity > 0.01 {
-                HStack(spacing: 4) {
+                HStack(spacing: 5) {
                     Text(title)
-                        .font(.system(size: 16, weight: .semibold))
+                        .font(.system(size: 16.5, weight: .semibold))
                         .foregroundStyle(.primary)
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
@@ -439,7 +439,8 @@ private struct RootFloatingFeedTitleModifier: ViewModifier {
         let activeSwitcher = isEnabled ? rootHiddenPageSwitcher : nil
         let usesLeadingToolbarSwitcher = activeSwitcher != nil && !activePlacement.usesInlineTopChrome
         let usesInlineSwitcher = activeSwitcher != nil && activePlacement.usesInlineTopChrome
-        content.safeAreaPadding(.top, isEnabled ? activePlacement.extraTopSafeAreaPadding : 0).onGeometryChange(
+        content.environment(\.usesSoftRootTopScrollEdge, usesLeadingToolbarSwitcher)
+            .safeAreaPadding(.top, isEnabled ? activePlacement.extraTopSafeAreaPadding : 0).onGeometryChange(
             for: RootFloatingFeedTitlePlacement.self
         ) { proxy in
             let window = UIApplication.shared.playbackDetailForegroundKeyWindow

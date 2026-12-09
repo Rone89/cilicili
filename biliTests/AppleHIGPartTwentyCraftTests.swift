@@ -89,6 +89,11 @@ final class AppleHIGPartTwentyCraftTests: XCTestCase {
             HomeTopBarAvatarLayoutPolicy.borderOpacity(increasedContrast: false))
 
         XCTAssertGreaterThanOrEqual(RootTitleSwitcherPolicy.minimumHitHeight, 44)
+        XCTAssertEqual(
+            RootTitleSwitcherPolicy.compactPillHeight,
+            HomeTopBarAvatarLayoutPolicy.glassDiameter,
+            accuracy: 0.001,
+            "滚动后左上切换器液态玻璃胶囊高度必须与右侧同心玻璃头像外径严格一致（44pt）")
         XCTAssertEqual(RootTitleSwitcherPolicy.restingOpacity(for: 0), 1.0, accuracy: 0.001)
         XCTAssertEqual(RootTitleSwitcherPolicy.compactPillOpacity(for: 0), 0.0, accuracy: 0.001)
         XCTAssertEqual(RootTitleSwitcherPolicy.restingOpacity(for: 1), 0.0, accuracy: 0.001)

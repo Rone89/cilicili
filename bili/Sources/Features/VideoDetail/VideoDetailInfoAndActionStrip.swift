@@ -49,10 +49,14 @@ nonisolated enum VideoDetailActionCountFormatter {
 
 nonisolated enum VideoDetailActionCountBadgePolicy {
     static let usesCornerBadgeOnCircularButtons = true
+    static let usesBorderStroke = false
     static let fontSize: CGFloat = 10.5
     static let minimumHeight: CGFloat = 16.5
     static let minimumWidth: CGFloat = 18
-    static let cutoutStrokeWidth: CGFloat = 1.5
+    static let primaryShadowRadius: CGFloat = 2.5
+    static let primaryShadowYOffset: CGFloat = 1.0
+    static let ambientShadowRadius: CGFloat = 5.0
+    static let ambientShadowYOffset: CGFloat = 2.0
 
     static func horizontalOffset(for badgeText: String, availableInterItemSpacing: CGFloat) -> CGFloat {
         let preferred: CGFloat = badgeText.count >= 4 ? 9 : 6.5
@@ -623,9 +627,9 @@ private struct VideoDetailActionCountCornerBadge: View {
     private var fillColor: Color {
         if isSelected { return tintFillColor }
         if colorScheme == .dark {
-            return Color(white: increasedContrast ? 0.30 : 0.23)
+            return Color(white: increasedContrast ? 0.30 : 0.24)
         }
-        return Color(white: increasedContrast ? 0.86 : 0.915)
+        return Color(white: increasedContrast ? 0.96 : 0.99)
     }
 
     private var textColor: Color {
@@ -634,23 +638,26 @@ private struct VideoDetailActionCountCornerBadge: View {
             return Color(white: increasedContrast ? 0.98 : 0.93)
         }
         return usesPlain
-            ? Color(white: increasedContrast ? 0.22 : 0.30)
+            ? Color(white: increasedContrast ? 0.16 : 0.24)
             : Color(white: increasedContrast ? 0.08 : 0.14)
     }
 
-    private var innerStrokeColor: Color {
-        if isSelected { return .clear }
-        if colorScheme == .dark {
-            return Color.white.opacity(increasedContrast ? 0.26 : 0.12)
+    private var primaryShadowColor: Color {
+        if isSelected {
+            return colorScheme == .dark ? Color.black.opacity(0.46) : tintFillColor.opacity(0.32)
         }
-        return Color.black.opacity(increasedContrast ? 0.22 : 0.07)
+        return colorScheme == .dark
+            ? Color.black.opacity(increasedContrast ? 0.56 : 0.46)
+            : Color.black.opacity(increasedContrast ? 0.20 : 0.14)
     }
 
-    private var cutoutRingColor: Color {
-        let style: UIUserInterfaceStyle = colorScheme == .dark ? .dark : .light
-        return Color(
-            uiColor: UIColor.systemGroupedBackground.resolvedColor(
-                with: UITraitCollection(userInterfaceStyle: style)))
+    private var ambientShadowColor: Color {
+        if isSelected {
+            return colorScheme == .dark ? Color.black.opacity(0.24) : Color.black.opacity(0.12)
+        }
+        return colorScheme == .dark
+            ? Color.black.opacity(0.24)
+            : Color.black.opacity(increasedContrast ? 0.10 : 0.06)
     }
 
     var body: some View {
@@ -667,13 +674,19 @@ private struct VideoDetailActionCountCornerBadge: View {
                 minWidth: VideoDetailActionCountBadgePolicy.minimumWidth,
                 minHeight: VideoDetailActionCountBadgePolicy.minimumHeight
             )
-            .background {
-                shape.stroke(cutoutRingColor, lineWidth: VideoDetailActionCountBadgePolicy.cutoutStrokeWidth * 2)
-            }
             .background(fillColor, in: shape)
-            .overlay {
-                shape.strokeBorder(innerStrokeColor, lineWidth: 0.5)
-            }
+            .shadow(
+                color: primaryShadowColor,
+                radius: VideoDetailActionCountBadgePolicy.primaryShadowRadius,
+                x: 0,
+                y: VideoDetailActionCountBadgePolicy.primaryShadowYOffset
+            )
+            .shadow(
+                color: ambientShadowColor,
+                radius: VideoDetailActionCountBadgePolicy.ambientShadowRadius,
+                x: 0,
+                y: VideoDetailActionCountBadgePolicy.ambientShadowYOffset
+            )
     }
 }
 

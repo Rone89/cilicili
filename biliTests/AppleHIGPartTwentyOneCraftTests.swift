@@ -48,8 +48,10 @@ final class AppleHIGPartTwentyOneCraftTests: XCTestCase {
 
     func testVideoDetailActionCountBadgePolicyClampsHorizontalOffsetSafelyAcrossWidths() {
         XCTAssertTrue(VideoDetailActionCountBadgePolicy.usesCornerBadgeOnCircularButtons)
+        XCTAssertFalse(VideoDetailActionCountBadgePolicy.usesBorderStroke)
         XCTAssertGreaterThanOrEqual(VideoDetailActionCountBadgePolicy.minimumHeight, 16)
-        XCTAssertGreaterThanOrEqual(VideoDetailActionCountBadgePolicy.cutoutStrokeWidth, 1.5)
+        XCTAssertGreaterThan(VideoDetailActionCountBadgePolicy.primaryShadowRadius, 0)
+        XCTAssertGreaterThan(VideoDetailActionCountBadgePolicy.ambientShadowRadius, VideoDetailActionCountBadgePolicy.primaryShadowRadius)
         XCTAssertLessThan(VideoDetailActionCountBadgePolicy.verticalOffset, 0)
 
         let compactLayout = VideoDetailActionStripLayout(contentWidth: 358)
