@@ -93,19 +93,53 @@ nonisolated enum HomeTopBarUnreadPolicy {
 }
 
 nonisolated enum HomeTopBarAvatarLayoutPolicy {
+    static let glassDiameter: CGFloat = 44
     static let avatarDiameter: CGFloat = 36
     static let avatarPixelSize: Int = 108
-    static let unreadDotDiameter: CGFloat = 9
-    static let unreadDotBorderWidth: CGFloat = 1.5
-    static let separatesFromModeMenuWithSpacer = true
+    static let unreadBadgeMinHeight: CGFloat = 18
+    static let unreadBadgeHorizontalPadding: CGFloat = 5
+    static let unreadBadgeOffsetX: CGFloat = 3
+    static let unreadBadgeOffsetY: CGFloat = -3
+    static let toolbarOpticalEdgeOffsetX: CGFloat = 6
     static let hidesSharedGlassBackground = true
+
+    static func normalizedUnreadBadgeText(_ rawText: String?, isLoggedIn: Bool) -> String? {
+        guard isLoggedIn, let trimmed = rawText?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return nil
+        }
+        return trimmed
+    }
 
     static func borderLineWidth(increasedContrast: Bool) -> CGFloat {
         increasedContrast ? 1.0 : 0.5
     }
 
     static func borderOpacity(increasedContrast: Bool) -> Double {
-        increasedContrast ? 0.28 : 0.10
+        increasedContrast ? 0.28 : 0.12
+    }
+}
+
+nonisolated enum RootTitleSwitcherPolicy {
+    static let minimumHitHeight: CGFloat = 44
+    static let compactFadeStartProgress: CGFloat = 0.55
+    static let compactFadeEndProgress: CGFloat = 0.90
+    static let restingTitleFadeMultiplier: CGFloat = 1.45
+    static let compactPillHeight: CGFloat = 38
+    static let compactPillHorizontalPadding: CGFloat = 13
+    static let restingChevronPointSize: CGFloat = 13
+    static let compactChevronPointSize: CGFloat = 11
+    static let toolbarOpticalLeadingOffsetX: CGFloat = -6
+
+    static func restingOpacity(for progress: CGFloat) -> Double {
+        let clamped = min(max(progress, 0), 1)
+        return Double(max(0, 1 - clamped * restingTitleFadeMultiplier))
+    }
+
+    static func compactPillOpacity(for progress: CGFloat) -> Double {
+        let clamped = min(max(progress, 0), 1)
+        guard clamped > compactFadeStartProgress else { return 0 }
+        let span = max(compactFadeEndProgress - compactFadeStartProgress, 0.01)
+        return Double(min(1, (clamped - compactFadeStartProgress) / span))
     }
 }
 
@@ -119,16 +153,19 @@ struct HomeTopBar: ToolbarContent {
     let onRefreshLive: () -> Void
     let onSelect: (HomePageSelection) -> Void
     var body: some ToolbarContent {
+        if !usesDuoVerticalBar {
+            ToolbarItem(placement: .topBarLeading) {
+                HomeTitleSwitcherMenu(
+                    selection: selection, titleState: titleState, hiddenTabs: hiddenTabs,
+                    usesToolbarOpticalLeadingInset: true, onSelect: onSelect,
+                    onOpenRootPage: actions.onOpenRootPage)
+            }
+            .sharedBackgroundVisibility(.hidden)
+        }
         if let liveViewModel {
             LiveFeedToolbar(viewModel: liveViewModel, onRefresh: onRefreshLive)
             ToolbarSpacer(.fixed, placement: .topBarTrailing)
         }
-        ToolbarItem(placement: .topBarTrailing) {
-            HomeModeMenuButton(
-                selection: selection, hiddenTabs: hiddenTabs, onSelect: onSelect,
-                onOpenRootPage: actions.onOpenRootPage)
-        }
-        ToolbarSpacer(.fixed, placement: .topBarTrailing)
         ToolbarItem(placement: .topBarTrailing) {
             if let vm = actions.accountMessageViewModel {
                 HomeTopBarProfileButtonWithUnread(
@@ -141,6 +178,135 @@ struct HomeTopBar: ToolbarContent {
             }
         }
         .sharedBackgroundVisibility(.hidden)
+    }
+}
+
+struct RootTitleSwitcherLabel: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let title: String
+    @ObservedObject var state: FeedChromeTitleState
+    var usesToolbarOpticalLeadingInset = false
+    var body: some View {
+        let progress = state.progress
+        let restingOpacity = RootTitleSwitcherPolicy.restingOpacity(for: progress)
+        let compactOpacity = RootTitleSwitcherPolicy.compactPillOpacity(for: progress)
+        let leadingOpticalOffsetX: CGFloat =
+            usesToolbarOpticalLeadingInset ? RootTitleSwitcherPolicy.toolbarOpticalLeadingOffsetX : 0
+        ZStack(alignment: .leading) {
+            HStack(spacing: 5) {
+                Text(title)
+                    .appTypography(.pageTitle, fallback: .largeTitle.bold())
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                    .fixedSize(horizontal: true, vertical: false)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: RootTitleSwitcherPolicy.restingChevronPointSize, weight: .bold))
+                    .foregroundStyle(.secondary)
+                    .padding(.top, 2)
+            }
+            .offset(
+                x: leadingOpticalOffsetX,
+                y: reduceMotion ? 0 : -progress * FeedChromeTitleState.slideDistance * 0.45
+            )
+            .opacity(restingOpacity)
+
+            if compactOpacity > 0.01 {
+                HStack(spacing: 4) {
+                    Text(title)
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: RootTitleSwitcherPolicy.compactChevronPointSize, weight: .bold))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, RootTitleSwitcherPolicy.compactPillHorizontalPadding)
+                .frame(height: RootTitleSwitcherPolicy.compactPillHeight)
+                .biliGlassEffect(interactive: true, in: Capsule())
+                .offset(x: leadingOpticalOffsetX)
+                .opacity(compactOpacity)
+            }
+        }
+        .frame(minHeight: RootTitleSwitcherPolicy.minimumHitHeight, alignment: .leading)
+        .contentShape(Rectangle())
+    }
+}
+
+struct HomeTitleSwitcherMenu: View {
+    let selection: HomePageSelection
+    @ObservedObject var titleState: FeedChromeTitleState
+    let hiddenTabs: [AppTab]
+    var usesToolbarOpticalLeadingInset = false
+    let onSelect: (HomePageSelection) -> Void
+    let onOpenRootPage: (AppTab) -> Void
+    var body: some View {
+        let binding = Binding(
+            get: { selection.title },
+            set: { title in
+                if let item = HomePageSelection.menuOrder.first(where: { $0.title == title }), item != selection {
+                    Haptics.light()
+                    onSelect(item)
+                }
+            })
+        Menu {
+            Picker("切换首页页面", selection: binding) {
+                ForEach(HomePageSelection.menuOrder, id: \.title) { item in
+                    Label(item.title, systemImage: item.menuSystemImage).tag(item.title)
+                }
+            }
+            if !hiddenTabs.isEmpty {
+                Section {
+                    ForEach(hiddenTabs, id: \.self) { tab in
+                        Button {
+                            Haptics.light()
+                            onOpenRootPage(tab)
+                        } label: {
+                            Label(tab.title, systemImage: tab == .mine ? "slider.horizontal.3" : tab.systemImage)
+                        }
+                    }
+                }
+            }
+        } label: {
+            RootTitleSwitcherLabel(
+                title: selection.title, state: titleState,
+                usesToolbarOpticalLeadingInset: usesToolbarOpticalLeadingInset)
+        }
+        .menuIndicator(.hidden)
+        .tint(.primary)
+        .accessibilityLabel("切换首页页面")
+        .accessibilityValue(selection.title)
+        .accessibilityIdentifier("home.feed.modeMenu")
+    }
+}
+
+struct RootHiddenPageTitleSwitcherMenu: View {
+    let title: String
+    @ObservedObject var state: FeedChromeTitleState
+    let switcher: RootHiddenPageSwitcher
+    var usesToolbarOpticalLeadingInset = false
+    var body: some View {
+        Menu {
+            ForEach(switcher.pages) { page in
+                Button {
+                    if page != switcher.currentPage {
+                        Haptics.light()
+                    }
+                    switcher.onSelect(page)
+                } label: {
+                    Label(page.title, systemImage: page == switcher.currentPage ? "checkmark" : page.systemImage)
+                }
+            }
+        } label: {
+            RootTitleSwitcherLabel(
+                title: title, state: state, usesToolbarOpticalLeadingInset: usesToolbarOpticalLeadingInset)
+        }
+        .menuIndicator(.hidden)
+        .tint(.primary)
+        .accessibilityLabel("切换页面")
+        .accessibilityValue(title)
+        .accessibilityIdentifier("root.hiddenPageSwitcher")
     }
 }
 
@@ -225,6 +391,7 @@ nonisolated enum RootFloatingFeedTitleLayout {
 private struct RootFloatingFeedTitleModifier: ViewModifier {
     @Environment(\.disablesDuoVerticalBar) private var disablesDuoVerticalBar
     @Environment(\.usesDuoVerticalBar) private var usesDuoVerticalBar
+    @Environment(\.rootHiddenPageSwitcher) private var rootHiddenPageSwitcher
     let title: String
     let state: FeedChromeTitleState
     let accessibilityID: String
@@ -269,6 +436,9 @@ private struct RootFloatingFeedTitleModifier: ViewModifier {
         let activePlacement = effectivePlacement
         let activeVerticalBar = usesDuoVerticalBar
         let attachedTopSearchBar = hasAttachedTopSearchBar
+        let activeSwitcher = isEnabled ? rootHiddenPageSwitcher : nil
+        let usesLeadingToolbarSwitcher = activeSwitcher != nil && !activePlacement.usesInlineTopChrome
+        let usesInlineSwitcher = activeSwitcher != nil && activePlacement.usesInlineTopChrome
         content.safeAreaPadding(.top, isEnabled ? activePlacement.extraTopSafeAreaPadding : 0).onGeometryChange(
             for: RootFloatingFeedTitlePlacement.self
         ) { proxy in
@@ -290,8 +460,20 @@ private struct RootFloatingFeedTitleModifier: ViewModifier {
             state.resetBaseline()
         }.onChange(of: usesDuoVerticalBar) { _, _ in
             state.resetBaseline()
+        }.toolbar {
+            if usesLeadingToolbarSwitcher, let switcher = activeSwitcher {
+                ToolbarItem(placement: .topBarLeading) {
+                    RootHiddenPageTitleSwitcherMenu(
+                        title: title, state: state, switcher: switcher, usesToolbarOpticalLeadingInset: true)
+                }
+                .sharedBackgroundVisibility(.hidden)
+            }
         }.overlay(alignment: .topLeading) {
-            if isEnabled {
+            if usesInlineSwitcher, let switcher = activeSwitcher {
+                RootHiddenPageTitleSwitcherMenu(title: title, state: state, switcher: switcher)
+                    .padding(.leading, 20)
+                    .offset(y: activePlacement.titleOffsetY)
+            } else if isEnabled && !usesLeadingToolbarSwitcher {
                 FeedScrolledToolbarTitle(title: title, accessibilityID: accessibilityID, state: state).padding(
                     .leading, 20
                 ).offset(y: activePlacement.titleOffsetY)
@@ -312,45 +494,6 @@ extension View {
     }
 }
 
-private struct HomeModeMenuButton: View {
-    let selection: HomePageSelection
-    let hiddenTabs: [AppTab]
-    let onSelect: (HomePageSelection) -> Void
-    let onOpenRootPage: (AppTab) -> Void
-    var body: some View {
-        let binding = Binding(
-            get: { selection.title },
-            set: { title in
-                if let item = HomePageSelection.menuOrder.first(where: { $0.title == title }), item != selection {
-                    Haptics.light()
-                    onSelect(item)
-                }
-            })
-        Menu {
-            Picker("切换首页页面", selection: binding) {
-                ForEach(HomePageSelection.menuOrder, id: \.title) { item in
-                    Label(item.title, systemImage: item.menuSystemImage).tag(item.title)
-                }
-            }
-            if !hiddenTabs.isEmpty {
-                Section {
-                    ForEach(hiddenTabs, id: \.self) { tab in
-                        Button {
-                            onOpenRootPage(tab)
-                        } label: {
-                            Label(tab.title, systemImage: tab == .mine ? "slider.horizontal.3" : tab.systemImage)
-                        }
-                    }
-                }
-            }
-        } label: {
-            Image(systemName: selection.toolbarSystemImage).font(.system(size: 17, weight: .semibold)).foregroundStyle(
-                .primary)
-        }.tint(.primary).accessibilityLabel("切换首页页面").accessibilityValue(selection.title).accessibilityIdentifier(
-            "home.feed.modeMenu")
-    }
-}
-
 private struct HomeTopBarProfileButtonWithUnread: View {
     @ObservedObject var viewModel: AccountMessageCenterViewModel
     var usesVerticalBar = false
@@ -364,7 +507,7 @@ private struct HomeTopBarProfileButtonWithUnread: View {
     }
 }
 
-private struct HomeTopBarProfileButtonContent: View {
+struct HomeTopBarProfileButtonContent: View {
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @EnvironmentObject private var sessionStore: SessionStore
     let unreadBadgeText: String?
@@ -372,9 +515,12 @@ private struct HomeTopBarProfileButtonContent: View {
     let action: () -> Void
     let onOpenMessages: () -> Void
     var body: some View {
-        let activeBadgeText = sessionStore.isLoggedIn ? unreadBadgeText : nil
+        let activeBadgeText = HomeTopBarAvatarLayoutPolicy.normalizedUnreadBadgeText(
+            unreadBadgeText, isLoggedIn: sessionStore.isLoggedIn)
         let showsUnread = activeBadgeText != nil
+        let displayBadge = activeBadgeText ?? ""
         let increasedContrast = colorSchemeContrast == .increased
+        let glassSide = HomeTopBarAvatarLayoutPolicy.glassDiameter
         let avatarSide = HomeTopBarAvatarLayoutPolicy.avatarDiameter
         Menu {
             Button("个人空间", systemImage: "person.crop.circle", action: action)
@@ -382,37 +528,52 @@ private struct HomeTopBarProfileButtonContent: View {
                 HomeTopBarUnreadPolicy.messagesMenuTitle(unreadBadgeText: activeBadgeText),
                 systemImage: "bubble.left.and.bubble.right", action: onOpenMessages)
         } label: {
-            AvatarRemoteImage(
-                urlString: sessionStore.isLoggedIn ? sessionStore.user?.face : nil,
-                pixelSize: HomeTopBarAvatarLayoutPolicy.avatarPixelSize
-            ) {
-                Image(systemName: "person.crop.circle.fill")
-                    .resizable()
-                    .scaledToFit()
-                    .foregroundStyle(.secondary)
-            }
-            .frame(width: avatarSide, height: avatarSide)
-            .clipShape(Circle())
-            .overlay {
-                Circle().strokeBorder(
-                    Color.primary.opacity(
-                        HomeTopBarAvatarLayoutPolicy.borderOpacity(increasedContrast: increasedContrast)),
-                    lineWidth: HomeTopBarAvatarLayoutPolicy.borderLineWidth(increasedContrast: increasedContrast)
-                )
-            }
-            .overlay(alignment: .topTrailing) {
-                Circle()
-                    .fill(Color(uiColor: HomeTopBarUnreadPolicy.unreadDotUIColor()))
-                    .frame(
-                        width: HomeTopBarAvatarLayoutPolicy.unreadDotDiameter,
-                        height: HomeTopBarAvatarLayoutPolicy.unreadDotDiameter
+            ZStack {
+                AvatarRemoteImage(
+                    urlString: sessionStore.isLoggedIn ? sessionStore.user?.face : nil,
+                    pixelSize: HomeTopBarAvatarLayoutPolicy.avatarPixelSize
+                ) {
+                    Image(systemName: "person.crop.circle.fill")
+                        .resizable()
+                        .scaledToFit()
+                        .symbolRenderingMode(.monochrome)
+                        .foregroundStyle(Color(.secondaryLabel))
+                }
+                .frame(width: avatarSide, height: avatarSide)
+                .clipShape(Circle())
+                .overlay {
+                    Circle().strokeBorder(
+                        Color.primary.opacity(
+                            HomeTopBarAvatarLayoutPolicy.borderOpacity(increasedContrast: increasedContrast)),
+                        lineWidth: HomeTopBarAvatarLayoutPolicy.borderLineWidth(increasedContrast: increasedContrast)
                     )
-                    .overlay {
-                        Circle().stroke(
-                            Color(.systemBackground),
-                            lineWidth: HomeTopBarAvatarLayoutPolicy.unreadDotBorderWidth)
-                    }
-                    .offset(x: 1, y: -1)
+                }
+            }
+            .frame(width: glassSide, height: glassSide)
+            .biliGlassEffect(interactive: true, in: Circle())
+            .overlay(alignment: .topTrailing) {
+                Text(displayBadge)
+                    .font(.system(size: 11.5, weight: .bold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .padding(
+                        .horizontal,
+                        displayBadge.count > 1 ? HomeTopBarAvatarLayoutPolicy.unreadBadgeHorizontalPadding : 0
+                    )
+                    .frame(
+                        minWidth: HomeTopBarAvatarLayoutPolicy.unreadBadgeMinHeight,
+                        minHeight: HomeTopBarAvatarLayoutPolicy.unreadBadgeMinHeight
+                    )
+                    .background(
+                        Capsule().fill(Color(uiColor: HomeTopBarUnreadPolicy.unreadDotUIColor()))
+                    )
+                    .shadow(color: Color.black.opacity(0.18), radius: 2, x: 0, y: 1)
+                    .offset(
+                        x: HomeTopBarAvatarLayoutPolicy.unreadBadgeOffsetX,
+                        y: HomeTopBarAvatarLayoutPolicy.unreadBadgeOffsetY
+                    )
                     .opacity(showsUnread ? 1 : 0)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
@@ -421,10 +582,12 @@ private struct HomeTopBarProfileButtonContent: View {
                         $0.disablesAnimations = true
                     }
             }
+            .offset(x: usesVerticalBar ? 0 : HomeTopBarAvatarLayoutPolicy.toolbarOpticalEdgeOffsetX)
             .contentShape(Circle())
             .accessibilityHidden(true)
         }
         .menuIndicator(.hidden)
+        .tint(.primary)
         .accessibilityLabel("个人空间与消息")
         .accessibilityValue(
             HomeTopBarUnreadPolicy.avatarAccessibilityValue(

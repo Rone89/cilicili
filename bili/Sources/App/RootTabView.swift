@@ -357,29 +357,14 @@ struct RootTabView: View {
                     \.showsHiddenRootPageSwitcher, showsPageSwitcher
                 ).environment(
                     \.rootHiddenPageSwitcher,
-                    showsPageSwitcher && [.search, .mine].contains(tab)
+                    showsPageSwitcher
                         ? RootHiddenPageSwitcher(
                             currentPage: tab, pages: [.home] + hiddenRootPages, onSelect: { selectRootPageFromMenu($0) }
                         ) : nil
                 ).toolbarBackground(.hidden, for: .navigationBar).toolbarColorScheme(
                     navigationBarColorScheme, for: .navigationBar
-                ).navigationTitle("").navigationHistoryTitle(tab.title).toolbarTitleDisplayMode(.inline).toolbar {
-                    if showsPageSwitcher && ![.search, .mine].contains(tab) {
-                        ToolbarSpacer(.fixed, placement: .topBarTrailing)
-                        ToolbarItem(placement: .topBarTrailing) {
-                            Menu("切换页面", systemImage: "line.3.horizontal.decrease") {
-                                ForEach([AppTab.home] + hiddenRootPages) { page in
-                                    Button {
-                                        selectRootPageFromMenu(page)
-                                    } label: {
-                                        Label(page.title, systemImage: page == tab ? "checkmark" : page.systemImage)
-                                    }
-                                }
-                            }.labelStyle(.iconOnly).tint(.primary).foregroundStyle(.primary)
-                                .accessibilityIdentifier("root.hiddenPageSwitcher")
-                        }
-                    }
-                }, detailPath: detailPath, usesTransparentPlaybackNavigationBar: usesTransparentPlaybackNavigationBar,
+                ).navigationTitle("").navigationHistoryTitle(tab.title).toolbarTitleDisplayMode(.inline),
+                detailPath: detailPath, usesTransparentPlaybackNavigationBar: usesTransparentPlaybackNavigationBar,
                 navigationBarColorScheme: navigationBarColorScheme, disablesDuoVerticalBar: disablesDuoVerticalBar,
                 hidesGlobalStatusBar: hidesGlobalStatusBar)
         }.coordinatesRootTabBarTransitions(

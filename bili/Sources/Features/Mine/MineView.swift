@@ -7,7 +7,6 @@ struct MineView: View {
     @EnvironmentObject private var dependencies: AppDependencies
     @EnvironmentObject private var sessionStore: SessionStore
     @Environment(\.isRootTabContent) private var isRootTabContent
-    @Environment(\.rootHiddenPageSwitcher) private var rootHiddenPageSwitcher
     @ObservedObject var holder: MineViewModelHolder
     @Binding var searchText: String
     var isSearchFocused: FocusState<Bool>.Binding
@@ -32,13 +31,7 @@ struct MineView: View {
         }.frame(maxWidth: .infinity, maxHeight: .infinity).background(Color(.systemBackground))
             .duoCoverFullWidthContainer().rootFloatingFeedTitle(
                 AppTab.mine.title, state: titleState, accessibilityID: "mine.feed.title", isEnabled: isRootTabContent
-            ).toolbar {
-            if isRootTabContent, let rootHiddenPageSwitcher {
-                ToolbarItem(placement: .topBarTrailing) {
-                    RootHiddenPageSwitcherButton(switcher: rootHiddenPageSwitcher)
-                }
-            }
-        }.toolbarVisibility(.visible, for: .navigationBar).toolbarTitleDisplayMode(.inline).sheet(item: $loginSheet) {
+            ).toolbarVisibility(.visible, for: .navigationBar).toolbarTitleDisplayMode(.inline).sheet(item: $loginSheet) {
             sheet in
             if let viewModel = holder.viewModel {
                 switch sheet {

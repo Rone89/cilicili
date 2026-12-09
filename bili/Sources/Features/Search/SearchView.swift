@@ -5,7 +5,6 @@ struct SearchView: View {
     @EnvironmentObject private var dependencies: AppDependencies
     @EnvironmentObject private var libraryStore: LibraryStore
     @Environment(\.isRootTabContent) private var isRootTabContent
-    @Environment(\.rootHiddenPageSwitcher) private var rootHiddenPageSwitcher
     @ObservedObject var accessoryStore: SearchBottomAccessoryStore
     @ObservedObject var holder: SearchViewModelHolder
     @Binding var searchText: String
@@ -38,11 +37,6 @@ struct SearchView: View {
             if isRootTabContent, let viewModel = holder.viewModel {
                 ToolbarItem(placement: .topBarTrailing) {
                     SearchFilterToolbarMenu(viewModel: viewModel, iconPointSize: 18)
-                }
-            }
-            if isRootTabContent, let rootHiddenPageSwitcher {
-                ToolbarItem(placement: .topBarTrailing) {
-                    RootHiddenPageSwitcherButton(switcher: rootHiddenPageSwitcher)
                 }
             }
         }.toolbarVisibility(.visible, for: .navigationBar).toolbarTitleDisplayMode(.inline)

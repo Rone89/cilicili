@@ -9030,3 +9030,25 @@
   - 真机 `RCe2027`（`iPhone 18 Pro Max`，UDID `00008160-001C311028434036`）：编译 `Release` Build `2.0.3 (697)` 成功（`** BUILD SUCCEEDED **`），通过 `make device-install` 完成签名校验（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `ee7993bfcca890988ed49f562e9a921283ecd0e66997966c69aad8b27737c3c5`），已原位覆盖安装并成功自动拉起应用。
 - **待真机验收**：
   - 待用户在真机 `RCe2027`（Build `697`）首页顶部复核：左侧模式切换为独立 `44pt` Liquid Glass 圆钮、右侧为独立 `36pt` 圆形头像（无多余嵌套玻璃框）且与左侧圆钮在垂直中轴线上严格居中对齐，轻点头像有原生按压反馈并弹出个人空间/消息菜单，头像呈完整原色显示且未读红点清晰。
+
+
+### 本轮更新（2026-12-09：首页 App Store 同心液态玻璃头像角标 + 全站统一左上角标题切换器重构，Build 700 / 701）
+- **分支与工作区**：独立 worktree `/Users/rayc/Desktop/ccswift/build/worktrees/ui-hig-polish`，分支 `feat/apple-hig-ui-polish`（本地提交，未推送；主仓 `/Users/rayc/Desktop/ccswift` 保持干净未改动）。
+- **已实现改动**：
+  1. **首页右上角 App Store 同心液态玻璃头像 + 红色数字未读角标**（`HomeTopBar.swift`）：
+     - 升级 `HomeTopBarAvatarLayoutPolicy`：`44 × 44 pt` 圆形液态玻璃容器（`.biliGlassEffect(interactive: true, in: Circle())`）居中包裹 `36 × 36 pt` 圆形头像（四周等宽 `4 pt` 玻璃环），搭配 `ToolbarItem(placement: .topBarTrailing)` `.sharedBackgroundVisibility(.hidden)` 与 `+6 pt` 光学边距校准，彻底消除 `_UIButtonBarButton` 偏心。
+     - 将原小圆点升级为未裁切的红色圆角数字胶囊角标（最小高 `18 pt`、圆角等宽粗体白字、复用 `AccountMessageCenterViewModel.totalUnreadBadgeText` 显示 `5` / `50` / `99+`，`0` 条或未登录自动隐藏）；修复未登录占位人像被工具栏染粉问题（`.symbolRenderingMode(.monochrome)` + `Color(.secondaryLabel)` + `.tint(.primary)`）。
+  2. **全站统一左上角可点击「标题 ⌄」切换器**（`HomeTopBar.swift`、`HomeView.swift`、`RootTabView.swift`、`RootTabSupport.swift`、`MineView.swift`、`SearchView.swift`）：
+     - 首页将分区与隐藏页切换菜单从右侧 `⊞` 迁至 `ToolbarItem(placement: .topBarLeading)`（`.sharedBackgroundVisibility(.hidden)`、`-6 pt` 光学对齐卡片 `x = 20 pt` 基准线），顶部静止态呈现纯净无框 `推荐 ⌄` / `热门 ⌄` / `直播 ⌄`，滚屏后平滑过渡为紧凑液态玻璃胶囊以保持随时可切换；移除右侧原 `HomeModeMenuButton`，首页推荐/热门态右上角仅留单颗同心液态玻璃头像（Duo 竖栏自动回落内联可点击切换器）。
+     - `RootTabView` 将 `\.rootHiddenPageSwitcher` 环境值开放给全部隐藏根页（含 `动态`、`我的`、`搜索` 等），由 `RootFloatingFeedTitleModifier` 自动在左上角统一渲染 `动态 ⌄` / `我的 ⌄` / `搜索 ⌄`（未隐藏时维持纯静态标题；搜索激活输入态自动隐藏），并彻底移除 `RootTabView`、`MineView`、`SearchView` 右侧冗余的 `line.3.horizontal.decrease` / `RootHiddenPageSwitcherButton`。
+  3. **更新专项回归测试**（`biliTests/AppleHIGPartTwentyCraftTests.swift`）：覆盖 `HomeTopBarAvatarLayoutPolicy`、`RootTitleSwitcherPolicy`、真实 `UINavigationBar` 首页左上切换器与右上单颗玻璃头像的 `hidesSharedBackground` 及 `midY <= 1.5 pt` 严格居中对齐，以及隐藏根页左上统一标题切换器断言。
+- **已验证结果**（复用主仓共享 `Xcode-27` 缓存）：
+  - `iPhone 18 Pro Max (iOS 27.0)` 模拟器（UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，Build `2.0.3 (700)`，`-parallel-testing-enabled NO`）：
+    - `AppleHIGPartTwentyCraftTests`（**5/5**）、`FeedChromeTitleStateTests`（**6/6**）、`HomeFeedModeSwitchTests`（**3/3**）、`SheetAppearanceAndTitleWrapTests`（**4/4**）共 **18/18 全部通过**（`** TEST SUCCEEDED **`，耗时 22s）。
+    - 模拟器双列浅色/深色实拍截屏复核通过：左上 `推荐 ⌄` 与右上 `44 pt` 同心玻璃头像严格水平中轴对齐且与下方双列卡片左右基准线齐平，未登录态占位头像呈现中性灰无串色。
+  - 真机 `RCe2027`（`iPhone 18 Pro Max`，UDID `00008160-001C311028434036`）：编译 `Release` Build `2.0.3 (701)` 成功（`** BUILD SUCCEEDED **`），通过 `make device-install` 完成签名校验（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `3bee7af08800cff04a7e3525a37912427d779a30febafb100bfc89393ab81363`），已原位覆盖安装并成功自动拉起应用。
+- **待真机验收**：
+  - 待用户在真机 `RCe2027`（Build `701`，已登录有未读消息状态）复核：
+    1. 首页右上角单颗 App Store 同心液态玻璃头像居中无偏心，红色数字未读角标（如 `5`、`50`、`99+`）完整无裁切且轻点正常展开「个人空间 / 消息（N）」菜单；
+    2. 首页左上角 `推荐 ⌄` 静止态清爽无框、下滑滚动后平滑过渡为紧凑玻璃胶囊仍可随时点击切换 `推荐 / 热门 / 直播` 及隐藏页；
+    3. 隐藏底部标签页后进入「动态 / 我的 / 搜索」，左上角统一显示 `动态 ⌄` / `我的 ⌄` / `搜索 ⌄` 并可一键切回「首页」，右侧无多余页面切换图标（搜索进入输入态时 `搜索 ⌄` 自动隐藏）。

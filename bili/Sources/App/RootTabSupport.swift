@@ -150,38 +150,6 @@ struct RootHiddenPageSwitcher {
     let onSelect: (AppTab) -> Void
 }
 
-struct RootHiddenPageSwitcherButton: UIViewRepresentable {
-    let switcher: RootHiddenPageSwitcher
-    func makeUIView(context: Context) -> UIButton {
-        let button = UIButton(type: .system)
-        button.showsMenuAsPrimaryAction = true
-        button.tintColor = .label
-        button.setImage(
-            UIImage(
-                systemName: "line.3.horizontal.decrease",
-                withConfiguration: UIImage.SymbolConfiguration(pointSize: 18, weight: .semibold)), for: .normal)
-        button.accessibilityIdentifier = "root.hiddenPageSwitcher"
-        button.accessibilityLabel = "切换页面"
-        button.menu = makeMenu()
-        return button
-    }
-    func updateUIView(_ button: UIButton, context: Context) { button.menu = makeMenu() }
-    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UIButton, context: Context) -> CGSize? {
-        let size = uiView.intrinsicContentSize
-        return CGSize(width: max(36, size.width), height: max(36, size.height))
-    }
-    private func makeMenu() -> UIMenu {
-        UIMenu(
-            title: "", options: .singleSelection,
-            children: switcher.pages.map { page in
-                UIAction(
-                    title: page.title, image: UIImage(systemName: page.systemImage),
-                    state: page == switcher.currentPage ? .on : .off
-                ) { _ in switcher.onSelect(page) }
-            })
-    }
-}
-
 struct BottomBarBackButton: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.navigationHistoryContext) private var navigationHistory

@@ -68,10 +68,19 @@ final class AppleHIGPartTwentyCraftTests: XCTestCase {
     }
 
     @MainActor
-    func testHomeTopBarAvatarLayoutPolicyAndVerticalCenterAlignmentInNavigationBar() async throws {
+    func testHomeTopBarLeadingTitleSwitcherAndAppStoreGlassAvatarInNavigationBar() async throws {
+        XCTAssertEqual(HomeTopBarAvatarLayoutPolicy.glassDiameter, 44, accuracy: 0.001)
         XCTAssertEqual(HomeTopBarAvatarLayoutPolicy.avatarDiameter, 36, accuracy: 0.001)
-        XCTAssertTrue(HomeTopBarAvatarLayoutPolicy.separatesFromModeMenuWithSpacer)
+        XCTAssertEqual(
+            (HomeTopBarAvatarLayoutPolicy.glassDiameter - HomeTopBarAvatarLayoutPolicy.avatarDiameter) / 2,
+            4,
+            accuracy: 0.001)
+        XCTAssertEqual(HomeTopBarAvatarLayoutPolicy.unreadBadgeMinHeight, 18, accuracy: 0.001)
         XCTAssertTrue(HomeTopBarAvatarLayoutPolicy.hidesSharedGlassBackground)
+        XCTAssertNil(HomeTopBarAvatarLayoutPolicy.normalizedUnreadBadgeText("50", isLoggedIn: false))
+        XCTAssertNil(HomeTopBarAvatarLayoutPolicy.normalizedUnreadBadgeText("  ", isLoggedIn: true))
+        XCTAssertEqual(HomeTopBarAvatarLayoutPolicy.normalizedUnreadBadgeText("50", isLoggedIn: true), "50")
+        XCTAssertEqual(HomeTopBarAvatarLayoutPolicy.normalizedUnreadBadgeText("99+", isLoggedIn: true), "99+")
         XCTAssertGreaterThan(
             HomeTopBarAvatarLayoutPolicy.borderLineWidth(increasedContrast: true),
             HomeTopBarAvatarLayoutPolicy.borderLineWidth(increasedContrast: false))
@@ -79,9 +88,14 @@ final class AppleHIGPartTwentyCraftTests: XCTestCase {
             HomeTopBarAvatarLayoutPolicy.borderOpacity(increasedContrast: true),
             HomeTopBarAvatarLayoutPolicy.borderOpacity(increasedContrast: false))
 
+        XCTAssertGreaterThanOrEqual(RootTitleSwitcherPolicy.minimumHitHeight, 44)
+        XCTAssertEqual(RootTitleSwitcherPolicy.restingOpacity(for: 0), 1.0, accuracy: 0.001)
+        XCTAssertEqual(RootTitleSwitcherPolicy.compactPillOpacity(for: 0), 0.0, accuracy: 0.001)
+        XCTAssertEqual(RootTitleSwitcherPolicy.restingOpacity(for: 1), 0.0, accuracy: 0.001)
+        XCTAssertEqual(RootTitleSwitcherPolicy.compactPillOpacity(for: 1), 1.0, accuracy: 0.001)
+
         let deps = AppDependencies()
         let titleState = FeedChromeTitleState()
-        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let root = NavigationStack {
             Color.clear
                 .navigationTitle("")
@@ -90,7 +104,7 @@ final class AppleHIGPartTwentyCraftTests: XCTestCase {
                     HomeTopBar(
                         selection: HomePageSelection.menuOrder[0],
                         titleState: titleState,
-                        hiddenTabs: [],
+                        hiddenTabs: [.dynamic, .mine, .search],
                         actions: .none,
                         liveViewModel: nil,
                         usesDuoVerticalBar: false,
@@ -104,8 +118,7 @@ final class AppleHIGPartTwentyCraftTests: XCTestCase {
         .environmentObject(deps.libraryStore)
 
         let host = UIHostingController(rootView: root)
-        let window = UIWindow(windowScene: scene)
-        window.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
+        let window = await makeTestWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
         window.rootViewController = host
         window.makeKeyAndVisible()
         defer {
@@ -115,7 +128,7 @@ final class AppleHIGPartTwentyCraftTests: XCTestCase {
 
         let deadline = Date().addingTimeInterval(2.0)
         var resolvedNavBar: UINavigationBar?
-        var trailingButtons: [UIView] = []
+        var barButtons: [UIView] = []
         while Date() < deadline {
             host.view.layoutIfNeeded()
             if let navBar = findNavigationBar(in: window) {
@@ -127,7 +140,7 @@ final class AppleHIGPartTwentyCraftTests: XCTestCase {
                     }
                 if controls.count >= 2 {
                     resolvedNavBar = navBar
-                    trailingButtons = controls
+                    barButtons = controls
                     break
                 }
             }
@@ -135,35 +148,109 @@ final class AppleHIGPartTwentyCraftTests: XCTestCase {
         }
 
         let navBar = try XCTUnwrap(resolvedNavBar, "应能在 NavigationStack 中找到真实 UINavigationBar")
-        XCTAssertGreaterThanOrEqual(
-            trailingButtons.count,
+        XCTAssertEqual(
+            barButtons.count,
             2,
-            "顶栏右侧应存在模式切换与头像两枚工具栏按钮，实际=\(trailingButtons.map { $0.convert($0.bounds, to: window) })"
+            "首页顶栏在推荐模式下应仅有左上标题切换器与右上单颗玻璃头像两枚控件，实际=\(barButtons.map { $0.convert($0.bounds, to: window) })"
         )
+
+        let leadingGroups = navBar.topItem?.leadingItemGroups ?? []
+        let leadingItems = leadingGroups.flatMap(\.barButtonItems) + (navBar.topItem?.leftBarButtonItems ?? [])
+        XCTAssertFalse(leadingItems.isEmpty, "首页左上角必须放置标题切换器 ToolbarItem")
+        XCTAssertTrue(
+            leadingItems.contains(where: \.hidesSharedBackground),
+            "左上角标题切换器必须隐藏系统共享背景胶囊（hidesSharedBackground == true）"
+        )
+
         let trailingGroups = navBar.topItem?.trailingItemGroups ?? []
         let trailingItems = trailingGroups.flatMap(\.barButtonItems) + (navBar.topItem?.rightBarButtonItems ?? [])
+        XCTAssertEqual(trailingItems.count, 1, "推荐模式下右上角应仅保留 1 颗同心液态玻璃头像按钮")
         XCTAssertTrue(
             trailingItems.contains(where: \.hidesSharedBackground),
-            "方案 A 下独立头像 ToolbarItem 必须启用 sharedBackgroundVisibility(.hidden)（hidesSharedBackground == true），groups=\(trailingGroups.count), items=\(trailingItems)"
+            "右上角同心液态玻璃头像 ToolbarItem 必须启用 sharedBackgroundVisibility(.hidden)"
         )
 
-        let modeFrame = trailingButtons[trailingButtons.count - 2].convert(
-            trailingButtons[trailingButtons.count - 2].bounds, to: window)
-        let avatarFrame = trailingButtons[trailingButtons.count - 1].convert(
-            trailingButtons[trailingButtons.count - 1].bounds, to: window)
+        let leadingTitleFrame = barButtons[0].convert(barButtons[0].bounds, to: window)
+        let avatarFrame = barButtons[1].convert(barButtons[1].bounds, to: window)
 
-        XCTAssertGreaterThanOrEqual(avatarFrame.width, 35, "独立圆形头像宽度应不小于 36pt，实际：\(avatarFrame)")
-        XCTAssertGreaterThanOrEqual(avatarFrame.height, 35, "独立圆形头像高度应不小于 36pt，实际：\(avatarFrame)")
+        XCTAssertLessThan(leadingTitleFrame.maxX, window.bounds.midX, "标题切换器应位于导航栏左半区：\(leadingTitleFrame)")
+        XCTAssertGreaterThan(avatarFrame.minX, window.bounds.midX, "玻璃头像按钮应位于导航栏右半区：\(avatarFrame)")
+        XCTAssertGreaterThanOrEqual(avatarFrame.width, 44, "同心液态玻璃头像栏位宽度应不小于 44pt，实际：\(avatarFrame)")
+        XCTAssertGreaterThanOrEqual(avatarFrame.height, 35, "iOS 27 导航栏按钮容器高度应不小于 36pt，实际：\(avatarFrame)")
         XCTAssertLessThanOrEqual(
-            abs(modeFrame.midY - avatarFrame.midY),
+            abs(leadingTitleFrame.midY - avatarFrame.midY),
             1.5,
-            "顶栏头像垂直中轴线（\(avatarFrame.midY)）必须与左侧模式切换圆钮中轴线（\(modeFrame.midY)）严格对齐；mode=\(modeFrame), avatar=\(avatarFrame)"
+            "左上标题切换器（\(leadingTitleFrame.midY)）应与右上玻璃头像（\(avatarFrame.midY)）严格水平中轴对齐"
         )
-        XCTAssertGreaterThan(
-            avatarFrame.minX,
-            modeFrame.maxX - 1.0,
-            "经 ToolbarSpacer(.fixed) 分组后，头像应独立位于模式切换圆钮右侧；mode=\(modeFrame), avatar=\(avatarFrame)"
-        )
+    }
+
+    @MainActor
+    func testHiddenRootPagesUseUnifiedLeadingTitleSwitcherInNavigationBar() async throws {
+        let titleState = FeedChromeTitleState()
+        let switcher = RootHiddenPageSwitcher(
+            currentPage: .dynamic, pages: [.home, .dynamic, .mine, .search], onSelect: { _ in })
+
+        let hiddenRoot = NavigationStack {
+            Color.clear
+                .navigationTitle("")
+                .toolbarTitleDisplayMode(.inline)
+                .rootFloatingFeedTitle(AppTab.dynamic.title, state: titleState, accessibilityID: "dynamic.feed.title")
+        }
+        .environment(\.rootHiddenPageSwitcher, switcher)
+
+        let host = UIHostingController(rootView: hiddenRoot)
+        let window = await makeTestWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+
+        let deadline = Date().addingTimeInterval(2.0)
+        var resolvedNavBar: UINavigationBar?
+        var leadingControls: [UIView] = []
+        while Date() < deadline {
+            host.view.layoutIfNeeded()
+            if let navBar = findNavigationBar(in: window) {
+                navBar.layoutIfNeeded()
+                let controls = collectToolbarButtonViews(in: navBar)
+                    .filter { $0.bounds.width >= 20 && $0.bounds.height >= 20 && !$0.isHidden && $0.alpha > 0.01 }
+                if !controls.isEmpty {
+                    resolvedNavBar = navBar
+                    leadingControls = controls
+                    break
+                }
+            }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+
+        let navBar = try XCTUnwrap(resolvedNavBar, "隐藏根页应渲染真实 UINavigationBar")
+        let leadingItems = (navBar.topItem?.leadingItemGroups ?? []).flatMap(\.barButtonItems)
+            + (navBar.topItem?.leftBarButtonItems ?? [])
+        let trailingItems = (navBar.topItem?.trailingItemGroups ?? []).flatMap(\.barButtonItems)
+            + (navBar.topItem?.rightBarButtonItems ?? [])
+        XCTAssertEqual(leadingItems.count, 1, "隐藏后的动态页应在左上角提供统一标题切换器")
+        XCTAssertTrue(leadingItems.contains(where: \.hidesSharedBackground), "隐藏页左上标题切换器应隐藏共享背景胶囊")
+        XCTAssertTrue(trailingItems.isEmpty, "隐藏根页不再在右上角塞入额外的页面切换器按钮")
+
+        let switcherFrame = leadingControls[0].convert(leadingControls[0].bounds, to: window)
+        XCTAssertLessThan(switcherFrame.maxX, window.bounds.midX, "隐藏页切换器应位于左上角：\(switcherFrame)")
+        XCTAssertGreaterThanOrEqual(switcherFrame.height, 35, "隐藏页左上切换器容器高度应满足导航栏标准行高：\(switcherFrame)")
+    }
+
+    @MainActor
+    private func makeTestWindow(frame: CGRect) async -> UIWindow {
+        let deadline = Date().addingTimeInterval(3.0)
+        while Date() < deadline {
+            if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first {
+                let window = UIWindow(windowScene: scene)
+                window.frame = frame
+                return window
+            }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        return UIWindow(frame: frame)
     }
 
     @MainActor

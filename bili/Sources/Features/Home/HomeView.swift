@@ -107,6 +107,8 @@ struct HomeView: View {
         self.launchConfiguration = launchConfiguration
     }
     var body: some View {
+        let activeSelection: HomePageSelection = showsLiveFeed ? .live : .feed(viewModel.mode)
+        let hiddenTabs = AppTab.hiddenDefaultRootPages(visibleTabs: visibleRootTabs)
         Group {
             if showsLiveFeed {
                 LiveFeedScreenContent(holder: liveFeedHolder)
@@ -116,13 +118,19 @@ struct HomeView: View {
                     launchConfiguration: launchConfiguration)
             }
         }.environment(\.feedChromeTitleState, titleState).contentMargins(.top, 12, for: .scrollContent)
-            .rootFloatingFeedTitle(
-                (showsLiveFeed ? HomePageSelection.live : .feed(viewModel.mode)).title, state: titleState,
-                accessibilityID: "home.feed.title"
-            ).toolbar {
+            .safeAreaPadding(.top, usesDuoVerticalBar ? RootFloatingFeedTitleLayout.inlineTopSafeAreaPadding : 0)
+            .overlay(alignment: .topLeading) {
+                if usesDuoVerticalBar {
+                    HomeTitleSwitcherMenu(
+                        selection: activeSelection, titleState: titleState, hiddenTabs: hiddenTabs,
+                        onSelect: selectPage, onOpenRootPage: topBarActions.onOpenRootPage
+                    )
+                    .padding(.leading, 20)
+                }
+            }.toolbar {
                 HomeTopBar(
-                    selection: showsLiveFeed ? .live : .feed(viewModel.mode), titleState: titleState,
-                    hiddenTabs: AppTab.hiddenDefaultRootPages(visibleTabs: visibleRootTabs),
+                    selection: activeSelection, titleState: titleState,
+                    hiddenTabs: hiddenTabs,
                     actions: topBarActions, liveViewModel: showsLiveFeed ? liveFeedHolder.viewModel : nil,
                     usesDuoVerticalBar: usesDuoVerticalBar,
                     onRefreshLive: { Task { await liveFeedHolder.refresh() } }, onSelect: selectPage)
