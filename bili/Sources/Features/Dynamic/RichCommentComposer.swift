@@ -5,6 +5,11 @@ import UIKit
 
 // MARK: - Composer Target & Inline Emote Picker
 
+nonisolated enum RichCommentComposerTouchPolicy {
+    static let minimumToolControlSide: CGFloat = 44
+    static let minimumCloseButtonHeight: CGFloat = 44
+}
+
 struct DynamicCommentComposerTarget: Identifiable, Equatable, Sendable {
     let rootID, parentID: Int?
     let authorName: String?
@@ -243,7 +248,10 @@ struct DynamicInlineCommentEmotePicker: View {
                     Image(systemName: "delete.left")
                         .font(.system(size: 16, weight: .medium))
                         .foregroundStyle(.primary)
-                        .frame(width: 40, height: 40)
+                        .frame(
+                            width: RichCommentComposerTouchPolicy.minimumToolControlSide,
+                            height: RichCommentComposerTouchPolicy.minimumToolControlSide
+                        )
                         .background(Color(uiColor: .tertiarySystemFill), in: Circle())
                         .contentShape(Circle())
                 }
@@ -262,7 +270,7 @@ struct DynamicInlineCommentEmotePicker: View {
         if package.isTextEmotePackage {
             Text(emote.token).font(.footnote).foregroundStyle(.primary).lineLimit(1).minimumScaleFactor(0.72).padding(
                 .horizontal, 6
-            ).frame(maxWidth: .infinity, minHeight: 40).background(
+            ).frame(maxWidth: .infinity, minHeight: RichCommentComposerTouchPolicy.minimumToolControlSide).background(
                 Color(uiColor: .secondarySystemFill).opacity(0.55),
                 in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         } else {
@@ -1518,14 +1526,14 @@ struct RichCommentComposerView: View {
                     .background(Color(uiColor: .tertiarySystemFill).opacity(0.85), in: Circle())
             }
             .buttonStyle(.plain)
-            .frame(minWidth: 44, minHeight: 40)
+            .frame(minWidth: 44, minHeight: RichCommentComposerTouchPolicy.minimumCloseButtonHeight)
             .contentShape(Rectangle())
             .disabled(isSubmitting)
             .keyboardShortcut(.escape, modifiers: [])
             .accessibilityLabel("收起评论输入框")
             .accessibilityIdentifier("dynamic.comment.composer.close")
         }
-        .frame(minHeight: 40)
+        .frame(minHeight: RichCommentComposerTouchPolicy.minimumCloseButtonHeight)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("dynamic.comment.composer.header")
     }
@@ -1564,7 +1572,7 @@ struct RichCommentComposerView: View {
         systemImage: String, label: String, identifier: String, disabled: Bool = false, foreground: Color? = nil,
         value: String? = nil, transitionsSymbol: Bool = false, action: @escaping () -> Void
     ) -> some View {
-        let side = max(Self.controlSize, 40)
+        let side = max(Self.controlSize, RichCommentComposerTouchPolicy.minimumToolControlSide)
         let base = Button(action: action) {
             let icon = Image(systemName: systemImage).font(.system(size: 16, weight: .medium))
             Group {
@@ -1606,6 +1614,7 @@ struct RichCommentComposerView: View {
                             systemImage: "clock", label: "插入当前播放时间", identifier: "dynamic.comment.composer.timestamp",
                             disabled: isSubmitting
                         ) {
+                            Haptics.light()
                             draft = draft.insertingPlaybackTimestamp(
                                 seconds: max(0, Int((currentPlaybackSeconds() ?? 0).rounded(.down))))
                             focusEditor()
@@ -1616,7 +1625,10 @@ struct RichCommentComposerView: View {
                             systemImage: "camera.viewfinder", label: "截取当前视频画面",
                             identifier: "dynamic.comment.composer.captureFrame",
                             disabled: draft.images.count >= Self.maximumImageCount || isSubmitting
-                        ) { captureVideoFrame(using: captureFrame) }
+                        ) {
+                            Haptics.light()
+                            captureVideoFrame(using: captureFrame)
+                        }
                     }
                     composerToolButton(
                         systemImage: draft.syncToDynamic

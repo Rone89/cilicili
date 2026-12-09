@@ -31,6 +31,25 @@ nonisolated enum NativePrivateMessageTimeline {
 nonisolated enum PrivateMessageSessionPresentationPolicy {
     static let leadingSwipeAllowsFullSwipe = false
     static let trailingSwipeAllowsFullSwipe = false
+    static let minimumInteractiveHeight: CGFloat = 44
+    static let usesMutedGrayUnreadBadge = true
+    static let mutedUnreadBadgeLightHex = "#636366"
+    static let mutedUnreadBadgeDarkHex = "#5A5A5E"
+
+    static func unreadBadgeBackgroundUIColor(isMuted: Bool) -> UIColor {
+        if isMuted && usesMutedGrayUnreadBadge {
+            return UIColor { traits in
+                if traits.accessibilityContrast == .high {
+                    return AppThemeTintColor.staticUIColor(hex: "#48484A")
+                }
+                return traits.userInterfaceStyle == .dark
+                    ? AppThemeTintColor.staticUIColor(hex: mutedUnreadBadgeDarkHex)
+                    : AppThemeTintColor.staticUIColor(hex: mutedUnreadBadgeLightHex)
+            }
+        }
+        return AccountMessagePresentationPolicy.unreadBadgeBackgroundUIColor()
+    }
+
     static func accessibilitySummary(
         actorName: String,
         preview: String,
@@ -584,6 +603,7 @@ struct AccountPrivateMessageSessionsView: View {
 }
 
 private struct AccountPrivateMessageSessionRow: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let session: AccountPrivateMessageSession
     let inlineEmotes: [String: BiliInlineEmote]
     let isMutating: Bool
@@ -596,7 +616,7 @@ private struct AccountPrivateMessageSessionRow: View {
                 HStack(spacing: 5) {
                     Text(session.actor.name).appTypography(
                         .messageName, fallback: .body.weight(session.unreadCount > 0 ? .semibold : .regular)
-                    ).lineLimit(1)
+                    ).lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
                     if session.isMuted {
                         Image(systemName: "bell.slash.fill").font(.caption2).foregroundStyle(.secondary)
                             .accessibilityHidden(true)
@@ -615,8 +635,8 @@ private struct AccountPrivateMessageSessionRow: View {
             Spacer(minLength: 6)
             VStack(alignment: .trailing, spacing: 7) {
                 if let displayTime = session.displayTime {
-                    Text(displayTime).appTypography(.tertiaryMetadata, fallback: .caption2).foregroundStyle(.secondary)
-                        .lineLimit(1)
+                    Text(displayTime).appTypography(.tertiaryMetadata, fallback: .caption2).monospacedDigit()
+                        .foregroundStyle(.secondary).lineLimit(1)
                 }
                 if isMutating {
                     ProgressView().controlSize(.small).frame(minWidth: 20, minHeight: 20)
@@ -625,7 +645,12 @@ private struct AccountPrivateMessageSessionRow: View {
                         .badge, fallback: .caption2.weight(.bold)
                     ).foregroundStyle(.white).monospacedDigit().padding(.horizontal, 6).frame(
                         minWidth: 20, minHeight: 20
-                    ).background(.red, in: Capsule())
+                    ).background(
+                        Color(
+                            uiColor: PrivateMessageSessionPresentationPolicy.unreadBadgeBackgroundUIColor(
+                                isMuted: session.isMuted)),
+                        in: Capsule()
+                    )
                 }
             }
         }.padding(.vertical, 3)
@@ -683,8 +708,8 @@ struct AccountPrivateMessageConversationView: View {
                             if entry.showsTimestamp, let timestamp = entry.message.timestamp {
                                 Text(timestamp.formatted(.dateTime.month().day().hour().minute())).font(
                                     .caption2.weight(.medium)
-                                ).foregroundStyle(.secondary).frame(maxWidth: .infinity).accessibilityIdentifier(
-                                    "privateMessage.timestamp.\(entry.id)")
+                                ).monospacedDigit().foregroundStyle(.secondary).frame(maxWidth: .infinity)
+                                    .accessibilityIdentifier("privateMessage.timestamp.\(entry.id)")
                             }
                             AccountPrivateMessageBubble(
                                 message: entry.message, inlineEmotes: viewModel.inlineEmotes,
@@ -736,16 +761,28 @@ struct AccountPrivateMessageConversationView: View {
         }.overlay { if messages.isEmpty { emptyContent } }
             .overlay(alignment: .top) {
                 if let copyToastMessage {
-                    Label(copyToastMessage, systemImage: "checkmark.circle.fill")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(.primary)
+                    Button {
+                        copyToastTask?.cancel()
+                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
+                            self.copyToastMessage = nil
+                        }
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                                .accessibilityHidden(true)
+                            Text(copyToastMessage).font(.footnote.weight(.semibold)).foregroundStyle(.primary)
+                                .lineLimit(2)
+                        }
                         .padding(.horizontal, 14)
-                        .padding(.vertical, 9)
-                        .background(.ultraThinMaterial, in: Capsule())
-                        .overlay(Capsule().strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.5))
-                        .padding(.top, 10)
-                        .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
-                        .allowsHitTesting(false)
+                        .frame(minHeight: PrivateMessageSessionPresentationPolicy.minimumInteractiveHeight)
+                        .biliGlassEffect(in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.top, 10)
+                    .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
+                    .accessibilityLabel(copyToastMessage)
+                    .accessibilityHint("轻点关闭提示")
+                    .accessibilityAction(named: "关闭提示") { self.copyToastMessage = nil }
                 }
             }
             .background(Color(uiColor: .systemBackground))
@@ -812,13 +849,24 @@ struct AccountPrivateMessageConversationView: View {
             ProgressView("正在加载更早消息").font(.caption).padding(.vertical, 8)
         } else if case .failed(let message) = loadMoreState {
             Button {
+                Haptics.light()
                 Task { await load(reset: false) }
             } label: {
-                Label("加载更早消息失败", systemImage: "arrow.clockwise").font(.caption).multilineTextAlignment(.center)
-            }.tint(appTintColor).frame(minHeight: 36).accessibilityHint(message).padding(.vertical, 4)
+                Label("加载更早消息失败，点击重试", systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption.weight(.semibold))
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: PrivateMessageSessionPresentationPolicy.minimumInteractiveHeight)
+            }.buttonStyle(.bordered).buttonBorderShape(.capsule).tint(.orange).accessibilityHint(message)
+                .padding(.vertical, 4)
         } else if hasMore {
-            Button("加载更早消息") { Task { await load(reset: false) } }.font(.caption.weight(.medium))
-                .tint(appTintColor).frame(minHeight: 36).padding(.vertical, 4)
+            Button {
+                Haptics.light()
+                Task { await load(reset: false) }
+            } label: {
+                Text("加载更早消息").font(.caption.weight(.semibold)).padding(.horizontal, 14)
+                    .frame(minHeight: PrivateMessageSessionPresentationPolicy.minimumInteractiveHeight)
+            }.buttonStyle(.bordered).buttonBorderShape(.capsule).tint(appTintColor).padding(.vertical, 4)
         }
     }
     @ViewBuilder private var emptyContent: some View {
@@ -830,8 +878,13 @@ struct AccountPrivateMessageConversationView: View {
             } description: {
                 Text(message)
             } actions: {
-                Button("重试") { Task { await load(reset: true) } }.buttonStyle(.borderedProminent)
-                    .tint(appTintFillColor)
+                Button {
+                    Haptics.light()
+                    Task { await load(reset: true) }
+                } label: {
+                    Text("重试").font(.subheadline.weight(.semibold))
+                        .frame(minWidth: 88, minHeight: PrivateMessageSessionPresentationPolicy.minimumInteractiveHeight)
+                }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule).tint(appTintFillColor)
             }
         case .idle, .loaded: ContentUnavailableView("暂无私信内容", systemImage: "bubble.left.and.bubble.right")
         }
@@ -939,7 +992,8 @@ struct AccountPrivateMessageConversationView: View {
             copyToastMessage = feedback
         }
         copyToastTask = Task {
-            try? await Task.sleep(for: .seconds(2))
+            guard !UIAccessibility.isVoiceOverRunning, !UIAccessibility.isSwitchControlRunning else { return }
+            try? await Task.sleep(for: .seconds(2.2))
             guard !Task.isCancelled else { return }
             withAnimation(reduceMotion ? nil : .easeIn(duration: 0.2)) {
                 copyToastMessage = nil
@@ -984,6 +1038,8 @@ struct AccountPrivateMessageConversationView: View {
             try await viewModel.withdrawPrivateMessage(talkerID: session.talkerID, messageKey: messageKey)
             guard !Task.isCancelled else { return }
             if let index = messages.firstIndex(where: { $0.id == message.id }) { messages[index].isWithdrawn = true }
+            Haptics.light()
+            AccessibilityNotification.Announcement("已撤回一条私信").post()
             onConversationChanged()
         } catch is CancellationError { return } catch { messageActionErrorMessage = error.localizedDescription }
     }
@@ -997,8 +1053,13 @@ struct AccountPrivateMessageConversationView: View {
                         .lineLimit(2)
                     Spacer(minLength: 4)
                     if hasRetryPayload {
-                        Button("重试") { Task { await retryFailedSend(using: proxy) } }.font(.caption.weight(.semibold))
-                            .tint(appTintColor).frame(minHeight: 36)
+                        Button {
+                            Haptics.light()
+                            Task { await retryFailedSend(using: proxy) }
+                        } label: {
+                            Text("重试").font(.caption.weight(.semibold)).padding(.horizontal, 12)
+                                .frame(minHeight: PrivateMessageSessionPresentationPolicy.minimumInteractiveHeight)
+                        }.buttonStyle(.bordered).buttonBorderShape(.capsule).tint(appTintColor)
                             .disabled(isSending || isSendingImage)
                     }
                 }.padding(.horizontal, 10).padding(.vertical, 8).background(
@@ -1030,6 +1091,7 @@ struct AccountPrivateMessageConversationView: View {
             guard !Task.isCancelled else { return }
             draft = ""
             viewModel.savePrivateMessageDraft("", talkerID: session.talkerID)
+            Haptics.light()
             await load(reset: true)
             scrollToLatest(using: proxy)
             onConversationChanged()
@@ -1066,6 +1128,7 @@ struct AccountPrivateMessageConversationView: View {
             guard !Task.isCancelled else { return }
             failedImageData = nil
             lastFailureWasImage = false
+            Haptics.success()
             await load(reset: true)
             scrollToLatest(using: proxy)
             onConversationChanged()

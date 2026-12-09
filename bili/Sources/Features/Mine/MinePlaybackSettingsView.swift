@@ -2,9 +2,14 @@ import Combine
 import Foundation
 import SwiftUI
 
+nonisolated enum PlaybackDiagnosticsPresentationPolicy {
+    static let usesInlineAV1HardwareProbeDetail = true
+}
+
 struct MinePlaybackSettingsView: View {
     enum Mode: Equatable { case user, developer }
     @Environment(\.restrictsHomeFeedLayoutToAdaptiveGrid) private var showsLargeScreenRotationSettings
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var libraryStore: LibraryStore
     let api: BiliAPIClient
     let mode: Mode
@@ -182,7 +187,7 @@ struct MinePlaybackSettingsView: View {
     private var developerAdvancedSection: some View {
         Section {
             MineSettingsToggle("显示高级选项", isOn: $showsAdvancedPlaybackSettings).animation(
-                .easeInOut(duration: 0.2), value: showsAdvancedPlaybackSettings)
+                reduceMotion ? nil : .easeInOut(duration: 0.2), value: showsAdvancedPlaybackSettings)
             if showsAdvancedPlaybackSettings {
                 MineSettingsMenuPicker(
                     "播放取流来源", get: { libraryStore.playbackStreamSourcePreference },
@@ -265,18 +270,43 @@ struct MinePlaybackSettingsView: View {
                 "播放性能诊断", get: { libraryStore.playerPerformanceOverlayEnabled },
                 set: { libraryStore.setPlayerPerformanceOverlayEnabled($0) })
             Button {
+                Haptics.light()
                 av1HardwareDecodeProbe = PlaybackCodecPolicy.av1HardwareDecodeProbe
-                isShowingAV1HardwareDecodeResult = true
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                    isShowingAV1HardwareDecodeResult.toggle()
+                }
+                if isShowingAV1HardwareDecodeResult {
+                    AccessibilityNotification.Announcement(
+                        "AV1 硬解检测：\(av1HardwareDecodeProbe.settingsStatusTitle)。\(av1HardwareDecodeProbe.detail)"
+                    ).post()
+                }
             } label: {
                 HStack(spacing: 8) {
                     MineSettingsLabel("检测 AV1 硬解")
                     Spacer(minLength: 8)
                     Text(av1HardwareDecodeProbe.settingsStatusTitle).foregroundStyle(.secondary)
+                    Image(systemName: isShowingAV1HardwareDecodeResult ? "chevron.up" : "chevron.down")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                        .accessibilityHidden(true)
                 }
-            }.alert("AV1 硬解检测", isPresented: $isShowingAV1HardwareDecodeResult) {
-                Button("好", role: .cancel) {}
-            } message: {
-                Text(av1HardwareDecodeProbe.detail)
+            }
+            if PlaybackDiagnosticsPresentationPolicy.usesInlineAV1HardwareProbeDetail && isShowingAV1HardwareDecodeResult {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(
+                        systemName: av1HardwareDecodeProbe.isSupported
+                            ? "checkmark.circle.fill" : "info.circle.fill"
+                    )
+                    .foregroundStyle(av1HardwareDecodeProbe.isSupported ? Color.green : Color.orange)
+                    .accessibilityHidden(true)
+                    Text(av1HardwareDecodeProbe.detail)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.vertical, 2)
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("mine.settings.playback.av1InlineDetail")
             }
             NavigationLink {
                 PlayerPerformanceLogView().bottomBarBackButton()

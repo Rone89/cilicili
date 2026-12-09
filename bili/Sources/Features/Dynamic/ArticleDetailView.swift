@@ -1,5 +1,22 @@
 import SwiftUI
 
+nonisolated enum ArticleDetailPresentationPolicy {
+    static let minimumInteractiveHeight: CGFloat = 44
+    static let chineseCharactersPerMinute = 400
+
+    static func estimatedReadingMinutes(wordCount: Int?) -> Int? {
+        guard let wordCount, wordCount > 0 else { return nil }
+        return max(1, Int(ceil(Double(wordCount) / Double(chineseCharactersPerMinute))))
+    }
+
+    static func wordCountAndReadingTimeSummary(wordCount: Int?) -> String? {
+        guard let wordCount, wordCount > 0, let minutes = estimatedReadingMinutes(wordCount: wordCount) else {
+            return nil
+        }
+        return "\(wordCount) 字 · 约 \(minutes) 分钟阅读"
+    }
+}
+
 struct ArticleDetailDestination: View {
     let route: ArticleRoute
     @EnvironmentObject private var dependencies: AppDependencies
@@ -19,10 +36,13 @@ struct ArticleDetailDestination: View {
                     .overlay(alignment: .bottom) {
                         if let fallbackURL = route.webURL {
                             Button {
+                                Haptics.light()
                                 openURL(fallbackURL)
                             } label: {
                                 Label("在浏览器中打开", systemImage: "safari").font(.subheadline.weight(.medium))
-                            }.buttonStyle(.bordered).padding(.bottom, 32)
+                                    .padding(.horizontal, 14)
+                                    .frame(minHeight: ArticleDetailPresentationPolicy.minimumInteractiveHeight)
+                            }.buttonStyle(.bordered).buttonBorderShape(.capsule).padding(.bottom, 32)
                         }
                     }
             } else {
@@ -325,10 +345,10 @@ private struct ArticleDetailView: View {
                 Text(
                     Date(timeIntervalSince1970: TimeInterval(publishTime)).formatted(
                         date: .abbreviated, time: .shortened)
-                ).font(.caption).foregroundStyle(.secondary)
+                ).font(.caption).monospacedDigit().foregroundStyle(.secondary)
             }
-            if let wordCount = detail.wordCount, wordCount > 0 {
-                Text("\(wordCount) 字").font(.caption).foregroundStyle(.secondary)
+            if let summary = ArticleDetailPresentationPolicy.wordCountAndReadingTimeSummary(wordCount: detail.wordCount) {
+                Text(summary).font(.caption).monospacedDigit().foregroundStyle(.secondary)
             }
         }
     }
@@ -339,7 +359,12 @@ private struct ArticleDetailView: View {
                     mid: $0, name: detail.authorName ?? "UP主", face: detail.authorAvatarURL?.absoluteString ?? "") : nil
         }
         return HStack(spacing: 10) {
-            if let owner { VideoOwnerRouteLink(owner: owner) { authorIdentity } } else { authorIdentity }
+            if let owner {
+                VideoOwnerRouteLink(owner: owner) { authorIdentity }
+                    .accessibilityLabel("查看作者 \(owner.name) 的个人空间")
+            } else {
+                authorIdentity
+            }
             Spacer(minLength: 0)
         }
     }
@@ -347,9 +372,9 @@ private struct ArticleDetailView: View {
         HStack(spacing: 10) {
             AvatarRemoteImage(urlString: detail.authorAvatarURL?.absoluteString, pixelSize: 96) {
                 Image(systemName: "person.crop.circle.fill").foregroundStyle(.secondary)
-            }.frame(width: 34, height: 34).clipShape(Circle())
+            }.frame(width: 34, height: 34).clipShape(Circle()).accessibilityHidden(true)
             Text(detail.authorName ?? "UP主").font(.subheadline.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
-        }
+        }.frame(minHeight: ArticleDetailPresentationPolicy.minimumInteractiveHeight).contentShape(Rectangle())
     }
     private func statsBar(_ stats: ArticleStats) -> some View {
         let items: [(icon: String, label: String, value: Int?)] = [

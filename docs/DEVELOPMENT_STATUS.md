@@ -8878,3 +8878,28 @@
   - 真机 `RCe2027`（`iPhone 18 Pro Max`，UDID `00008160-001C311028434036`）：编译 `Release` Build `2.0.3 (676)` 成功（`** BUILD SUCCEEDED **`），通过 `make device-install` 完成签名校验（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `5a97fbc7ac9dee133a86579df59fc4a2d63b53b20ad3a2c0d68d8ce9f942fa76`），已原位覆盖安装并成功自动拉起应用。
 - **待真机验收**：
   - 待用户在真机 `RCe2027`（Build `676`）复核：搜索页筛选/历史/分类 `44pt` 触控手感、热搜 Top 3 序号与按压反馈、视频结果卡封面时长微胶囊及全类型长按菜单、搜索直播卡 `● 直播中` 徽标；UP 主空间页头胶囊徽章、UID/关注 `44pt` 热区、AX 大字号 2×2 数据网格与投稿长按菜单；以及观看记录/稍后再看/收藏夹高对比度未读红点、去重后的封面时长与 `看到 xx:xx / xx:xx` 进度条、三组结构长按菜单与居中空状态。
+
+
+
+### 本轮更新（2026-12-09：Apple HIG Part 18 沟通、沉浸阅读与深度配置收官精修——私信 WCAG 红灰未读胶囊 × 全局设置 44pt 问号/实时字号预览/AV1 行内详情 × 图片查看器去底栏圆点/评论撰写器与专栏 44pt 细节，Build 677 / 678）
+- **分支与工作区**：独立 worktree `/Users/rayc/Desktop/ccswift/build/worktrees/ui-hig-polish`，分支 `feat/apple-hig-ui-polish`（基于 `a15b3d0e` / Build `676`，主仓 `/Users/rayc/Desktop/ccswift` 零改动）；先递增至 `677` 完成默认 `iPhone 18 Pro Max (iOS 27.0)` 模拟器 24 组套件串行回归，再递增至 `678` 完成真机 Release 编译、签名校验、覆盖安装与自动拉起（6 处 `CURRENT_PROJECT_VERSION = 678`，`MARKETING_VERSION = 2.0.3`）。
+- **审批范围与设计取舍（按用户确认的方案与补充要求落地）**：
+  - **取舍 #1（私信「免打扰会话」未读胶囊配色）**：采用方案 A — 普通会话使用 WCAG AA 高对比度红点（浅 `#D72638` `4.97:1` / 深 `#DC2B3B` `4.72:1`），免打扰会话自动切换为 WCAG AA 深灰胶囊（浅 `#636366` `5.91:1` / 深 `#5A5A5E` `6.81:1`，强对比 `#48484A`），清零全仓最后一处裸 `.red` 未读红点（全应用 `0` 处裸 `.red`）。
+  - **取舍 #2（设置页「固定 App 字号」实时样本预览）**：采用方案 A — 关闭「使用系统字号」后在滑块下方嵌入实时 3 级排版样本预览卡（`settings.display.manualFontSize.preview`），实时映射所选 `AppManualFontSize.contentSizeCategory` 并配套滑动档位轻触觉。
+  - **用户补充指令（全屏图片查看器底栏）**：取消全屏图片查看器底部的圆点指示器（`ZoomyViewerInteractionPolicy.showsBottomDotPageIndicator = false`），底栏玻璃胶囊仅保留「下载」和「分享」两个 `44×44pt` 按钮（顶部仍保留清晰的 `1 / N` 数字计数）。
+- **已实现改动**：
+  1. **模块 A（私信会话与聊天体验）**（`AccountPrivateMessageViews.swift`）：
+     - 扩展 `PrivateMessageSessionPresentationPolicy`：全仓最后一处裸 `.red` 升级为普通/免打扰双模式 WCAG AA 胶囊；会话时间与聊天时间分隔补齐 `.monospacedDigit()`，AX 大字号下昵称放宽至 2 行。
+     - 复制提示条由 `.ultraThinMaterial` + 黑白图标升级为 `44pt` 可点击收起的 Liquid Glass 胶囊（`.biliGlassEffect(in: Capsule())` + 绿勾 + VoiceOver 关闭动作，辅助功能开启时暂停自动消失）；「加载更早消息 / 加载失败重试 / 发送失败重试 / 空态重试」全线升级为 `≥ 44pt` 胶囊按钮；发送/撤回补齐触觉与读屏反馈。
+  2. **模块 B（全局设置基础设施、字号实时预览与播放设置）**（`MineSettingsViews.swift`、`MinePlaybackSettingsView.swift`）：
+     - 新增 `MineSettingsPresentationPolicy`：全局 `MineSettingsInfoTip.hitTargetSide` 由 `36pt` 升至 `44pt`（惠及全站 40+ 设置行并兼容 Part 7 契约）+ 轻触感；`PlainSettingsNavigationRow` 副标题补齐 `.monospacedDigit()` 并在 AX 大字号放宽至 2 行；主题色「应用 / 恢复默认」扩至 `44pt`，Hex 校验错误补齐 VoiceOver 播报；「固定 App 字号」嵌入实时 3 级样本预览卡。
+     - `MinePlaybackPreferenceChip` 由与卡片同色的 `secondarySystemGroupedBackground` 修正为 `tertiarySystemFill` + `.monospacedDigit()`；「显示高级选项」动效接入 `accessibilityReduceMotion`；「检测 AV1 硬解」移除纯信息阻断 `.alert`，改为点击行内展开状态详情卡（`PlaybackDiagnosticsPresentationPolicy.usesInlineAV1HardwareProbeDetail = true`）并播报 VoiceOver。
+  3. **模块 C（全屏图片查看器、富文本评论撰写器与专栏阅读器）**（`ZoomyFullScreenImageViewer.swift`、`RichCommentComposer.swift`、`ArticleDetailView.swift`）：
+     - `ZoomyFullScreenImageViewer` 按用户要求取消底部圆点指示器，底栏玻璃胶囊仅保留下载与分享按钮；保存/分享/查看原图/底部 Toast 全线扩至 `44pt`，Toast 适配增强对比度/降低透明度（`0.88` 暗底 + 描边）与无障碍关闭动作。
+     - 新增 `RichCommentComposerTouchPolicy`：评论撰写器顶部收起键、底部全部工具按钮与内嵌表情删除/文字表情键均升至 `44pt` 触控区，插入播放时间戳与截取视频画面补齐 `Haptics.light()`。
+     - 新增 `ArticleDetailPresentationPolicy`：专栏元信息补齐 `.monospacedDigit()` 与按中文 `400 字/分` 估算的阅读时长（如 `1680 字 · 约 5 分钟阅读`）；作者跳转行与失败兜底「在浏览器中打开」按钮补齐 `44pt` 触控热区与读屏标签。
+- **已验证结果**（复用主仓共享 `Xcode-27` 缓存）：
+  - `iPhone 18 Pro Max (iOS 27.0)` 模拟器（UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，Build `2.0.3 (677)`，`-parallel-testing-enabled NO`）：24 组套件共 **162/162 全部一次通过**（`** TEST SUCCEEDED **`，0 失败）——含新增 `AppleHIGPartEighteenCraftTests`（**3/3**）、Part 1–17 全部 HIG 套件（**75/75**，全 18 轮共 **78/78**）、`NativePrivateMessagePresentationTests`（5/5）、`MineSearchCatalogTests`（4/4）、`ArticleDetailTests`（5/5）、`RichCommentDraftTests`（18/18）、`ZoomyLongImageViewerTests`（27/27）与 `RootTabBarVisibilityTests`（25/25）。全局 `.background(.red` 扫描 `0` 残留；根 TabBar 规则静态校验 `0` 违规。
+  - 真机 `RCe2027`（`iPhone 18 Pro Max`，UDID `00008160-001C311028434036`）：编译 `Release` Build `2.0.3 (678)` 成功（`** BUILD SUCCEEDED **`），通过 `make device-install` 完成签名校验（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `530158f936440d9a42106a30a7be9c895c22690b93850d64c28bd95964c30864`），已原位覆盖安装并成功自动拉起应用。
+- **待真机验收**：
+  - 待用户在真机 `RCe2027`（Build `678`）复核：全屏图片查看器底部圆点指示器已取消且底栏玻璃胶囊仅保留下载与分享按钮（`44×44pt`）；私信普通红点与免打扰深灰胶囊对比度、聊天复制顶部 Liquid Glass 提示条；设置页全局 `44pt` 说明问号、关闭「使用系统字号」后的实时 3 级样本预览滑块、播放配置芯片层级与 AV1 硬解行内展开；以及评论撰写器 `44pt` 工具栏与专栏阅读时长估算。

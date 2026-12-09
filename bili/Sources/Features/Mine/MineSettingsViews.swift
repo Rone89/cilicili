@@ -31,8 +31,16 @@ struct SettingsNavigationRow: View {
     }
 }
 
+nonisolated enum MineSettingsPresentationPolicy {
+    static let minimumControlHeight: CGFloat = 44
+    static let showsManualFontSizePreview = true
+    static func subtitleLineLimit(isAccessibilitySize: Bool) -> Int {
+        isAccessibilitySize ? 2 : 1
+    }
+}
+
 struct MineSettingsInfoTip: View {
-    static let hitTargetSide: CGFloat = 36
+    static let hitTargetSide: CGFloat = MineSettingsPresentationPolicy.minimumControlHeight
     let text: String
     var subject: String? = nil
     @State private var isPresented = false
@@ -43,6 +51,7 @@ struct MineSettingsInfoTip: View {
     var body: some View {
         let expansion = max((Self.hitTargetSide - 28) / 2, 0)
         Button {
+            Haptics.light()
             isPresented = true
         } label: {
             Image(systemName: "questionmark.circle").font(.system(size: 15, weight: .regular)).foregroundStyle(
@@ -173,11 +182,14 @@ extension View {
 }
 
 struct PlainSettingsNavigationRow: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let title, subtitle: String
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title).appTypography(.settingsRow, fallback: .subheadline.weight(.semibold)).foregroundStyle(.primary)
-            Text(subtitle).appTypography(.settingsSubtitle, fallback: .caption).foregroundStyle(.secondary).lineLimit(1)
+            Text(subtitle).appTypography(.settingsSubtitle, fallback: .caption).monospacedDigit()
+                .foregroundStyle(.secondary)
+                .lineLimit(MineSettingsPresentationPolicy.subtitleLineLimit(isAccessibilitySize: dynamicTypeSize.isAccessibilitySize))
         }
     }
 }
@@ -186,10 +198,10 @@ struct MinePlaybackPreferenceChip: View {
     let title: String
     init(title: String, systemImage _: String = "") { self.title = title }
     var body: some View {
-        Text(title).appTypography(.badge, fallback: .caption2.weight(.semibold)).lineLimit(1)
-            .foregroundStyle(.secondary).padding(.horizontal, 8).padding(.vertical, 5).background(
-                Color(uiColor: .secondarySystemGroupedBackground), in: Capsule()
-            ).overlay { Capsule().stroke(Color(uiColor: .separator).opacity(0.10), lineWidth: 0.5) }
+        Text(title).appTypography(.badge, fallback: .caption2.weight(.semibold)).monospacedDigit().lineLimit(1)
+            .foregroundStyle(.primary).padding(.horizontal, 9).padding(.vertical, 5).background(
+                Color(uiColor: .tertiarySystemFill), in: Capsule()
+            ).overlay { Capsule().stroke(Color(uiColor: .separator).opacity(0.16), lineWidth: 0.5) }
     }
 }
 
@@ -271,6 +283,37 @@ struct MineDisplaySettingsSection: View {
                     } maximumValueLabel: {
                         Text("A").font(.title3)
                     }.tint(libraryStore.appTintColor).accessibilityValue(libraryStore.manualFontSize.title)
+                        .sensoryFeedback(.selection, trigger: libraryStore.manualFontSize)
+                    if MineSettingsPresentationPolicy.showsManualFontSizePreview {
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text("示例视频标题 · iOS 27 与 Liquid Glass 流畅度实测")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.primary)
+                                .lineLimit(2)
+                            Text("UP主示例 · 48.2万观看 · 14:28")
+                                .font(.caption)
+                                .monospacedDigit()
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                            Text("拖动滑块即可实时预览视频标题、元信息与评论正文大小。")
+                                .font(.footnote)
+                                .foregroundStyle(.primary)
+                                .lineLimit(2)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(12)
+                        .background(
+                            Color(uiColor: .tertiarySystemFill),
+                            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        )
+                        .environment(
+                            \.dynamicTypeSize,
+                            DynamicTypeSize(libraryStore.manualFontSize.contentSizeCategory) ?? .large
+                        )
+                        .accessibilityElement(children: .combine)
+                        .accessibilityLabel("字号预览：当前为\(libraryStore.manualFontSize.title)")
+                        .accessibilityIdentifier("settings.display.manualFontSize.preview")
+                    }
                 }
             }
             MineSettingsMenuPicker(
@@ -572,12 +615,17 @@ private struct MineThemeColorControl: View {
                             .textInputAutocapitalization(.characters).autocorrectionDisabled().keyboardType(
                                 .asciiCapable
                             ).submitLabel(.done).onSubmit(commitDraftHex)
-                        Button(action: commitDraftHex) { MineSettingsLabel("应用") }.disabled(
+                        Button(action: commitDraftHex) {
+                            MineSettingsLabel("应用")
+                                .padding(.horizontal, 8)
+                                .frame(minHeight: MineSettingsPresentationPolicy.minimumControlHeight)
+                                .contentShape(Rectangle())
+                        }.disabled(
                             AppThemeTintColor.normalizedHex(tintHexDraft) == nil
                         ).buttonStyle(.borderless)
                     }
                     if let hexValidationError {
-                        Label(hexValidationError, systemImage: "exclamationmark.circle").font(.caption)
+                        Label(hexValidationError, systemImage: "exclamationmark.circle.fill").font(.caption)
                             .foregroundStyle(.red)
                     }
                 }
@@ -597,7 +645,11 @@ private struct MineThemeColorControl: View {
         }.onAppear {
             tintHexDraft = libraryStore.appTintColorHex
             selectionMode = swatchPresets.contains { $0.hex == libraryStore.appTintColorHex } ? .tone : .palette
-        }.onChange(of: libraryStore.appTintColorHex) { _, hex in tintHexDraft = hex }.tint(libraryStore.appTintColor)
+        }.onChange(of: libraryStore.appTintColorHex) { _, hex in tintHexDraft = hex }
+            .onChange(of: hexValidationError) { _, error in
+                if let error { AccessibilityNotification.Announcement(error).post() }
+            }
+            .tint(libraryStore.appTintColor)
     }
     private var currentColorSummary: some View {
         HStack(spacing: 8) {
@@ -610,12 +662,17 @@ private struct MineThemeColorControl: View {
         }
     }
     private var resetDefaultColorButton: some View {
-        Button("恢复默认") {
+        Button {
             libraryStore.resetAppTintColor()
             tintHexDraft = libraryStore.appTintColorHex
             selectionMode = .tone
             Haptics.light()
             AccessibilityNotification.Announcement("已恢复默认主题色").post()
+        } label: {
+            Text("恢复默认")
+                .padding(.horizontal, 6)
+                .frame(minHeight: MineSettingsPresentationPolicy.minimumControlHeight)
+                .contentShape(Rectangle())
         }.buttonStyle(.borderless).disabled(isDefaultColor)
     }
     private func commitDraftHex() {

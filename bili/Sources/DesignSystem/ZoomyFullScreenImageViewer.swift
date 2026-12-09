@@ -37,6 +37,8 @@ nonisolated enum ZoomyViewerDismissGesturePolicy {
 
 nonisolated enum ZoomyViewerInteractionPolicy {
     static let maximumDotPageCount = 10
+    static let showsBottomDotPageIndicator = false
+    static let minimumControlSide: CGFloat = 44
     static func dismissScale(translationY: CGFloat, viewportHeight: CGFloat = 844) -> CGFloat {
         max(0.65, 1 - max(0, translationY) / max(1, viewportHeight) * 0.45)
     }
@@ -139,6 +141,8 @@ nonisolated enum ZoomyOriginalLoadState: Equatable {
 struct ZoomyFullScreenImageViewer: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     let initialImage: UIImage?
     let url: URL?
     let items: [ZoomyImagePreviewItem]
@@ -259,23 +263,34 @@ struct ZoomyFullScreenImageViewer: View {
                 .allowsHitTesting(areActionControlsVisible).accessibilityHidden(!areActionControlsVisible)
             Spacer()
             if let toastMessage {
+                let forcesHighContrast = reduceTransparency || colorSchemeContrast == .increased
                 Button {
                     withAnimation(reduceMotion ? nil : .snappy(duration: 0.18)) { self.toastMessage = nil }
                 } label: {
                     Text(toastMessage).font(.caption.weight(.semibold)).foregroundStyle(.white).lineLimit(1).padding(
-                        .horizontal, 14
-                    ).frame(minHeight: 34).background(.black.opacity(0.68), in: Capsule())
+                        .horizontal, 16
+                    ).frame(minHeight: ZoomyViewerInteractionPolicy.minimumControlSide).background(
+                        Color.black.opacity(forcesHighContrast ? 0.88 : 0.68), in: Capsule()
+                    ).overlay {
+                        Capsule().strokeBorder(
+                            Color.white.opacity(forcesHighContrast ? 0.42 : 0.20),
+                            lineWidth: forcesHighContrast ? 0.75 : 0.5)
+                    }
                 }.buttonStyle(.plain).padding(.bottom, 10).accessibilityLabel(toastMessage)
+                    .accessibilityHint("轻点关闭提示")
+                    .accessibilityAction(named: "关闭提示") { self.toastMessage = nil }
             }
             HStack(spacing: 10) {
-                HStack(spacing: 14) {
+                HStack(spacing: 12) {
                     viewerActionButton(
                         systemImage: "square.and.arrow.down", accessibilityLabel: "保存图片", isBusy: isSavingImage
                     ) {
                         saveCurrentImage()
                     }.disabled(!canExportSelectedMedia || isSavingImage || isPreparingShare)
                         .keyboardShortcut("s", modifiers: .command)
-                    if items.count > 1, !ZoomyViewerInteractionPolicy.usesNumericPageIndicator(pageCount: items.count) {
+                    if ZoomyViewerInteractionPolicy.showsBottomDotPageIndicator, items.count > 1,
+                        !ZoomyViewerInteractionPolicy.usesNumericPageIndicator(pageCount: items.count)
+                    {
                         ZoomyViewerPageControl(numberOfPages: items.count, currentPage: selectedIndex).frame(
                             width: min(CGFloat(items.count) * 18 + 24, 180), height: 22
                         ).allowsHitTesting(false).accessibilityHidden(true)
@@ -285,13 +300,13 @@ struct ZoomyFullScreenImageViewer: View {
                     ) {
                         shareCurrentImage()
                     }.disabled(!canExportSelectedMedia || isSavingImage || isPreparingShare)
-                }.padding(.horizontal, 12).padding(.vertical, 4).biliGlassEffect(interactive: true, in: Capsule())
+                }.padding(.horizontal, 10).padding(.vertical, 2).biliGlassEffect(interactive: true, in: Capsule())
                 if canRequestOriginalSelectedMedia {
                     Button(action: requestOriginalSelectedMedia) {
                         HStack(spacing: 6) {
                             if selectedOriginalLoadState == .loading { ProgressView().controlSize(.small) }
                             Text(selectedOriginalLoadState.buttonTitle)
-                        }.frame(minHeight: 40).padding(.horizontal, 14)
+                        }.frame(minHeight: ZoomyViewerInteractionPolicy.minimumControlSide).padding(.horizontal, 14)
                     }.disabled(selectedOriginalLoadState == .loading).font(.caption.weight(.semibold)).buttonStyle(
                         .plain
                     ).foregroundStyle(.primary).biliGlassEffect(interactive: true, in: Capsule()).accessibilityLabel(
@@ -326,7 +341,10 @@ struct ZoomyFullScreenImageViewer: View {
                 } else {
                     Image(systemName: systemImage).font(.system(size: 16, weight: .semibold))
                 }
-            }.frame(width: 44, height: 40).contentShape(Rectangle())
+            }.frame(
+                width: ZoomyViewerInteractionPolicy.minimumControlSide,
+                height: ZoomyViewerInteractionPolicy.minimumControlSide
+            ).contentShape(Rectangle())
         }.buttonStyle(.plain).foregroundStyle(.primary).accessibilityLabel(accessibilityLabel)
     }
     @ViewBuilder private func imagePage(for item: ZoomyImagePreviewItem?) -> some View {
