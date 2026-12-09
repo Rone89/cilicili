@@ -117,8 +117,7 @@ struct HomeView: View {
                     viewModel: viewModel, detailPath: $detailPath, actionStore: actionStore,
                     launchConfiguration: launchConfiguration)
             }
-        }.environment(\.feedChromeTitleState, titleState).environment(\.usesSoftRootTopScrollEdge, true)
-            .contentMargins(.top, 12, for: .scrollContent)
+        }.environment(\.feedChromeTitleState, titleState).contentMargins(.top, 12, for: .scrollContent)
             .safeAreaPadding(.top, usesDuoVerticalBar ? RootFloatingFeedTitleLayout.inlineTopSafeAreaPadding : 0)
             .overlay(alignment: .topLeading) {
                 if usesDuoVerticalBar {

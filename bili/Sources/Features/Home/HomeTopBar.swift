@@ -5,7 +5,10 @@ import UIKit
 final class FeedChromeTitleState: ObservableObject {
     static let fadeDistance: CGFloat = 44
     static let slideDistance: CGFloat = 24
+    static let compactActivateProgress: CGFloat = 0.50
+    static let compactDeactivateProgress: CGFloat = 0.28
     @Published private(set) var progress: CGFloat = 0
+    @Published private(set) var isCompactPillActive = false
     private var restingInsetsTop: CGFloat = 0
     func update(
         scrollSum: CGFloat, insetsTop: CGFloat, isRefreshing: Bool = false, tracksRefreshInsetInflation: Bool = true
@@ -15,6 +18,7 @@ final class FeedChromeTitleState: ObservableObject {
         }
         if isRefreshing {
             if progress != 0 { progress = 0 }
+            if isCompactPillActive { isCompactPillActive = false }
             return
         }
         if tracksRefreshInsetInflation {
@@ -22,6 +26,7 @@ final class FeedChromeTitleState: ObservableObject {
             if insetDelta > 1 {
                 if scrollSum <= insetDelta + 0.5 {
                     if progress != 0 { progress = 0 }
+                    if isCompactPillActive { isCompactPillActive = false }
                     return
                 }
                 restingInsetsTop = insetsTop
@@ -32,11 +37,20 @@ final class FeedChromeTitleState: ObservableObject {
         let next = Self.progress(forContentOffsetY: scrollSum)
         guard abs(next - progress) >= 0.01 else { return }
         progress = next
+        if !isCompactPillActive, next >= Self.compactActivateProgress {
+            isCompactPillActive = true
+        } else if isCompactPillActive, next <= Self.compactDeactivateProgress {
+            isCompactPillActive = false
+        }
     }
-    func reset() { if progress != 0 { progress = 0 } }
+    func reset() {
+        if progress != 0 { progress = 0 }
+        if isCompactPillActive { isCompactPillActive = false }
+    }
     func resetBaseline() {
         restingInsetsTop = 0
         if progress != 0 { progress = 0 }
+        if isCompactPillActive { isCompactPillActive = false }
     }
     static func progress(forContentOffsetY offset: CGFloat) -> CGFloat {
         min(max(offset, 0), fadeDistance) / fadeDistance
@@ -94,14 +108,13 @@ nonisolated enum HomeTopBarUnreadPolicy {
 
 nonisolated enum HomeTopBarAvatarLayoutPolicy {
     static let glassDiameter: CGFloat = 44
-    static let avatarDiameter: CGFloat = 36
+    static let avatarDiameter: CGFloat = 34
     static let avatarPixelSize: Int = 108
     static let unreadBadgeMinHeight: CGFloat = 18
     static let unreadBadgeHorizontalPadding: CGFloat = 5
-    static let unreadBadgeOffsetX: CGFloat = 3
-    static let unreadBadgeOffsetY: CGFloat = -3
-    static let toolbarOpticalEdgeOffsetX: CGFloat = 6
-    static let hidesSharedGlassBackground = true
+    static let unreadBadgeOffsetX: CGFloat = 6
+    static let unreadBadgeOffsetY: CGFloat = -6
+    static let usesSystemLiquidGlassPlatter = true
 
     static func normalizedUnreadBadgeText(_ rawText: String?, isLoggedIn: Bool) -> String? {
         guard isLoggedIn, let trimmed = rawText?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
@@ -121,14 +134,15 @@ nonisolated enum HomeTopBarAvatarLayoutPolicy {
 
 nonisolated enum RootTitleSwitcherPolicy {
     static let minimumHitHeight: CGFloat = 44
-    static let compactFadeStartProgress: CGFloat = 0.55
-    static let compactFadeEndProgress: CGFloat = 0.90
-    static let restingTitleFadeMultiplier: CGFloat = 1.45
+    static let compactFadeStartProgress: CGFloat = 0.50
+    static let compactFadeEndProgress: CGFloat = 0.85
+    static let restingTitleFadeMultiplier: CGFloat = 1.6
     static let compactPillHeight: CGFloat = HomeTopBarAvatarLayoutPolicy.glassDiameter
-    static let compactPillHorizontalPadding: CGFloat = 16
+    static let compactPillHorizontalPadding: CGFloat = 6
     static let restingChevronPointSize: CGFloat = 13
     static let compactChevronPointSize: CGFloat = 12
     static let toolbarOpticalLeadingOffsetX: CGFloat = -6
+    static let usesSystemGlassWhenScrolled = true
 
     static func restingOpacity(for progress: CGFloat) -> Double {
         let clamped = min(max(progress, 0), 1)
@@ -145,7 +159,7 @@ nonisolated enum RootTitleSwitcherPolicy {
 
 struct HomeTopBar: ToolbarContent {
     let selection: HomePageSelection
-    let titleState: FeedChromeTitleState
+    @ObservedObject var titleState: FeedChromeTitleState
     let hiddenTabs: [AppTab]
     let actions: HomeTopBarActions
     let liveViewModel: LiveViewModel?
@@ -154,13 +168,15 @@ struct HomeTopBar: ToolbarContent {
     let onSelect: (HomePageSelection) -> Void
     var body: some ToolbarContent {
         if !usesDuoVerticalBar {
+            let usesSystemGlass = titleState.isCompactPillActive
             ToolbarItem(placement: .topBarLeading) {
                 HomeTitleSwitcherMenu(
                     selection: selection, titleState: titleState, hiddenTabs: hiddenTabs,
-                    usesToolbarOpticalLeadingInset: true, onSelect: onSelect,
+                    usesToolbarOpticalLeadingInset: !usesSystemGlass,
+                    usesSystemGlassCompactPill: usesSystemGlass, onSelect: onSelect,
                     onOpenRootPage: actions.onOpenRootPage)
             }
-            .sharedBackgroundVisibility(.hidden)
+            .sharedBackgroundVisibility(usesSystemGlass ? .automatic : .hidden)
         }
         if let liveViewModel {
             LiveFeedToolbar(viewModel: liveViewModel, onRefresh: onRefreshLive)
@@ -177,7 +193,6 @@ struct HomeTopBar: ToolbarContent {
                     onOpenMessages: actions.onOpenMessages)
             }
         }
-        .sharedBackgroundVisibility(.hidden)
     }
 }
 
@@ -186,51 +201,67 @@ struct RootTitleSwitcherLabel: View {
     let title: String
     @ObservedObject var state: FeedChromeTitleState
     var usesToolbarOpticalLeadingInset = false
+    var usesSystemGlassCompactPill = false
     var body: some View {
         let progress = state.progress
-        let restingOpacity = RootTitleSwitcherPolicy.restingOpacity(for: progress)
-        let compactOpacity = RootTitleSwitcherPolicy.compactPillOpacity(for: progress)
-        let leadingOpticalOffsetX: CGFloat =
-            usesToolbarOpticalLeadingInset ? RootTitleSwitcherPolicy.toolbarOpticalLeadingOffsetX : 0
-        ZStack(alignment: .leading) {
-            HStack(spacing: 5) {
+        if usesSystemGlassCompactPill {
+            HStack(spacing: 4) {
                 Text(title)
-                    .appTypography(.pageTitle, fallback: .largeTitle.bold())
+                    .font(.system(size: 16.5, weight: .semibold))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.75)
                     .fixedSize(horizontal: true, vertical: false)
                 Image(systemName: "chevron.down")
-                    .font(.system(size: RootTitleSwitcherPolicy.restingChevronPointSize, weight: .bold))
+                    .font(.system(size: RootTitleSwitcherPolicy.compactChevronPointSize, weight: .bold))
                     .foregroundStyle(.secondary)
-                    .padding(.top, 2)
             }
-            .offset(
-                x: leadingOpticalOffsetX,
-                y: reduceMotion ? 0 : -progress * FeedChromeTitleState.slideDistance * 0.45
-            )
-            .opacity(restingOpacity)
-
-            if compactOpacity > 0.01 {
+            .padding(.horizontal, RootTitleSwitcherPolicy.compactPillHorizontalPadding)
+            .contentShape(Capsule())
+        } else {
+            let restingOpacity = RootTitleSwitcherPolicy.restingOpacity(for: progress)
+            let compactOpacity = RootTitleSwitcherPolicy.compactPillOpacity(for: progress)
+            let leadingOpticalOffsetX: CGFloat =
+                usesToolbarOpticalLeadingInset ? RootTitleSwitcherPolicy.toolbarOpticalLeadingOffsetX : 0
+            ZStack(alignment: .leading) {
                 HStack(spacing: 5) {
                     Text(title)
-                        .font(.system(size: 16.5, weight: .semibold))
+                        .appTypography(.pageTitle, fallback: .largeTitle.bold())
                         .foregroundStyle(.primary)
                         .lineLimit(1)
+                        .minimumScaleFactor(0.75)
                         .fixedSize(horizontal: true, vertical: false)
                     Image(systemName: "chevron.down")
-                        .font(.system(size: RootTitleSwitcherPolicy.compactChevronPointSize, weight: .bold))
+                        .font(.system(size: RootTitleSwitcherPolicy.restingChevronPointSize, weight: .bold))
                         .foregroundStyle(.secondary)
+                        .padding(.top, 2)
                 }
-                .padding(.horizontal, RootTitleSwitcherPolicy.compactPillHorizontalPadding)
-                .frame(height: RootTitleSwitcherPolicy.compactPillHeight)
-                .biliGlassEffect(interactive: true, in: Capsule())
-                .offset(x: leadingOpticalOffsetX)
-                .opacity(compactOpacity)
+                .offset(
+                    x: leadingOpticalOffsetX,
+                    y: reduceMotion ? 0 : -progress * FeedChromeTitleState.slideDistance * 0.45
+                )
+                .opacity(restingOpacity)
+
+                if compactOpacity > 0.01 {
+                    HStack(spacing: 5) {
+                        Text(title)
+                            .font(.system(size: 16.5, weight: .semibold))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: RootTitleSwitcherPolicy.compactChevronPointSize, weight: .bold))
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 16)
+                    .frame(height: RootTitleSwitcherPolicy.compactPillHeight)
+                    .biliGlassEffect(interactive: true, in: Capsule())
+                    .offset(x: leadingOpticalOffsetX)
+                    .opacity(compactOpacity)
+                }
             }
+            .frame(minHeight: RootTitleSwitcherPolicy.minimumHitHeight, alignment: .leading)
+            .contentShape(Rectangle())
         }
-        .frame(minHeight: RootTitleSwitcherPolicy.minimumHitHeight, alignment: .leading)
-        .contentShape(Rectangle())
     }
 }
 
@@ -239,6 +270,7 @@ struct HomeTitleSwitcherMenu: View {
     @ObservedObject var titleState: FeedChromeTitleState
     let hiddenTabs: [AppTab]
     var usesToolbarOpticalLeadingInset = false
+    var usesSystemGlassCompactPill = false
     let onSelect: (HomePageSelection) -> Void
     let onOpenRootPage: (AppTab) -> Void
     var body: some View {
@@ -271,7 +303,8 @@ struct HomeTitleSwitcherMenu: View {
         } label: {
             RootTitleSwitcherLabel(
                 title: selection.title, state: titleState,
-                usesToolbarOpticalLeadingInset: usesToolbarOpticalLeadingInset)
+                usesToolbarOpticalLeadingInset: usesToolbarOpticalLeadingInset,
+                usesSystemGlassCompactPill: usesSystemGlassCompactPill)
         }
         .menuIndicator(.hidden)
         .tint(.primary)
@@ -286,6 +319,7 @@ struct RootHiddenPageTitleSwitcherMenu: View {
     @ObservedObject var state: FeedChromeTitleState
     let switcher: RootHiddenPageSwitcher
     var usesToolbarOpticalLeadingInset = false
+    var usesSystemGlassCompactPill = false
     var body: some View {
         Menu {
             ForEach(switcher.pages) { page in
@@ -300,7 +334,8 @@ struct RootHiddenPageTitleSwitcherMenu: View {
             }
         } label: {
             RootTitleSwitcherLabel(
-                title: title, state: state, usesToolbarOpticalLeadingInset: usesToolbarOpticalLeadingInset)
+                title: title, state: state, usesToolbarOpticalLeadingInset: usesToolbarOpticalLeadingInset,
+                usesSystemGlassCompactPill: usesSystemGlassCompactPill)
         }
         .menuIndicator(.hidden)
         .tint(.primary)
@@ -393,7 +428,7 @@ private struct RootFloatingFeedTitleModifier: ViewModifier {
     @Environment(\.usesDuoVerticalBar) private var usesDuoVerticalBar
     @Environment(\.rootHiddenPageSwitcher) private var rootHiddenPageSwitcher
     let title: String
-    let state: FeedChromeTitleState
+    @ObservedObject var state: FeedChromeTitleState
     let accessibilityID: String
     let isEnabled: Bool
     let hasAttachedTopSearchBar: Bool
@@ -403,7 +438,7 @@ private struct RootFloatingFeedTitleModifier: ViewModifier {
         hasAttachedTopSearchBar: Bool = false
     ) {
         self.title = title
-        self.state = state
+        _state = ObservedObject(wrappedValue: state)
         self.accessibilityID = accessibilityID
         self.isEnabled = isEnabled
         self.hasAttachedTopSearchBar = hasAttachedTopSearchBar
@@ -439,8 +474,8 @@ private struct RootFloatingFeedTitleModifier: ViewModifier {
         let activeSwitcher = isEnabled ? rootHiddenPageSwitcher : nil
         let usesLeadingToolbarSwitcher = activeSwitcher != nil && !activePlacement.usesInlineTopChrome
         let usesInlineSwitcher = activeSwitcher != nil && activePlacement.usesInlineTopChrome
-        content.environment(\.usesSoftRootTopScrollEdge, usesLeadingToolbarSwitcher)
-            .safeAreaPadding(.top, isEnabled ? activePlacement.extraTopSafeAreaPadding : 0).onGeometryChange(
+        let usesSystemGlassCompactPill = state.isCompactPillActive
+        content.safeAreaPadding(.top, isEnabled ? activePlacement.extraTopSafeAreaPadding : 0).onGeometryChange(
             for: RootFloatingFeedTitlePlacement.self
         ) { proxy in
             let window = UIApplication.shared.playbackDetailForegroundKeyWindow
@@ -465,9 +500,11 @@ private struct RootFloatingFeedTitleModifier: ViewModifier {
             if usesLeadingToolbarSwitcher, let switcher = activeSwitcher {
                 ToolbarItem(placement: .topBarLeading) {
                     RootHiddenPageTitleSwitcherMenu(
-                        title: title, state: state, switcher: switcher, usesToolbarOpticalLeadingInset: true)
+                        title: title, state: state, switcher: switcher,
+                        usesToolbarOpticalLeadingInset: !usesSystemGlassCompactPill,
+                        usesSystemGlassCompactPill: usesSystemGlassCompactPill)
                 }
-                .sharedBackgroundVisibility(.hidden)
+                .sharedBackgroundVisibility(usesSystemGlassCompactPill ? .automatic : .hidden)
             }
         }.overlay(alignment: .topLeading) {
             if usesInlineSwitcher, let switcher = activeSwitcher {
@@ -521,7 +558,6 @@ struct HomeTopBarProfileButtonContent: View {
         let showsUnread = activeBadgeText != nil
         let displayBadge = activeBadgeText ?? ""
         let increasedContrast = colorSchemeContrast == .increased
-        let glassSide = HomeTopBarAvatarLayoutPolicy.glassDiameter
         let avatarSide = HomeTopBarAvatarLayoutPolicy.avatarDiameter
         Menu {
             Button("个人空间", systemImage: "person.crop.circle", action: action)
@@ -529,29 +565,25 @@ struct HomeTopBarProfileButtonContent: View {
                 HomeTopBarUnreadPolicy.messagesMenuTitle(unreadBadgeText: activeBadgeText),
                 systemImage: "bubble.left.and.bubble.right", action: onOpenMessages)
         } label: {
-            ZStack {
-                AvatarRemoteImage(
-                    urlString: sessionStore.isLoggedIn ? sessionStore.user?.face : nil,
-                    pixelSize: HomeTopBarAvatarLayoutPolicy.avatarPixelSize
-                ) {
-                    Image(systemName: "person.crop.circle.fill")
-                        .resizable()
-                        .scaledToFit()
-                        .symbolRenderingMode(.monochrome)
-                        .foregroundStyle(Color(.secondaryLabel))
-                }
-                .frame(width: avatarSide, height: avatarSide)
-                .clipShape(Circle())
-                .overlay {
-                    Circle().strokeBorder(
-                        Color.primary.opacity(
-                            HomeTopBarAvatarLayoutPolicy.borderOpacity(increasedContrast: increasedContrast)),
-                        lineWidth: HomeTopBarAvatarLayoutPolicy.borderLineWidth(increasedContrast: increasedContrast)
-                    )
-                }
+            AvatarRemoteImage(
+                urlString: sessionStore.isLoggedIn ? sessionStore.user?.face : nil,
+                pixelSize: HomeTopBarAvatarLayoutPolicy.avatarPixelSize
+            ) {
+                Image(systemName: "person.crop.circle.fill")
+                    .resizable()
+                    .scaledToFit()
+                    .symbolRenderingMode(.monochrome)
+                    .foregroundStyle(Color(.secondaryLabel))
             }
-            .frame(width: glassSide, height: glassSide)
-            .biliGlassEffect(interactive: true, in: Circle())
+            .frame(width: avatarSide, height: avatarSide)
+            .clipShape(Circle())
+            .overlay {
+                Circle().strokeBorder(
+                    Color.primary.opacity(
+                        HomeTopBarAvatarLayoutPolicy.borderOpacity(increasedContrast: increasedContrast)),
+                    lineWidth: HomeTopBarAvatarLayoutPolicy.borderLineWidth(increasedContrast: increasedContrast)
+                )
+            }
             .overlay(alignment: .topTrailing) {
                 Text(displayBadge)
                     .font(.system(size: 11.5, weight: .bold, design: .rounded))
@@ -583,7 +615,6 @@ struct HomeTopBarProfileButtonContent: View {
                         $0.disablesAnimations = true
                     }
             }
-            .offset(x: usesVerticalBar ? 0 : HomeTopBarAvatarLayoutPolicy.toolbarOpticalEdgeOffsetX)
             .contentShape(Circle())
             .accessibilityHidden(true)
         }

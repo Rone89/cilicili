@@ -12,7 +12,6 @@ enum TopScrollEdgePolicy {
 extension EnvironmentValues {
     @Entry var rootNavigationTitleHidden: Binding<Bool> = .constant(false)
     @Entry var prefersSoftTopScrollEdgeEffect = false
-    @Entry var usesSoftRootTopScrollEdge = false
 }
 
 extension View {
@@ -142,7 +141,6 @@ struct TopScrollEdgeEffect: ViewModifier {
     static let defaultNavigationTitleHideDistance: CGFloat = 18
     @Environment(\.isPresented) private var isPresented
     @Environment(\.prefersSoftTopScrollEdgeEffect) private var prefersSoftTopScrollEdgeEffect
-    @Environment(\.usesSoftRootTopScrollEdge) private var usesSoftRootTopScrollEdge
     @Environment(\.rootNavigationTitleHidden) private var rootNavigationTitleHidden
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var scrollState = ScrollState()
@@ -150,11 +148,9 @@ struct TopScrollEdgeEffect: ViewModifier {
     let navigationTitleHideDistance: CGFloat
     private final class ScrollState { var contentOffsetY: CGFloat = 0 }
     @ViewBuilder func body(content: Content) -> some View {
-        let prefersSoftTopEdge =
-            TopScrollEdgePolicy.usesSoftTopScrollEdge(inSheetContainer: prefersSoftTopScrollEdgeEffect)
-            || usesSoftRootTopScrollEdge
         let styled = content.scrollEdgeEffectStyle(
-            prefersSoftTopEdge ? .soft : .automatic, for: .top
+            TopScrollEdgePolicy.usesSoftTopScrollEdge(inSheetContainer: prefersSoftTopScrollEdgeEffect)
+                ? .soft : .automatic, for: .top
         ).toolbarBackground(
             TopScrollEdgePolicy.hidesNavigationBarBackground(inSheetContainer: prefersSoftTopScrollEdgeEffect)
                 ? .hidden : .automatic, for: .navigationBar

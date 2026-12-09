@@ -9075,3 +9075,25 @@
     1. 首页下滑后左上「推荐 ⌄」液态玻璃胶囊与右侧 `44 pt` 同心液态玻璃头像上下高度严格一致；
     2. 首页（及隐藏后的「我的」等根页）下滑时顶部边缘为改前柔和渐进过渡，不再出现 `.hard` 硬分割切线；
     3. 视频详情页开启「显示操作按钮数量」后，点赞/投币/收藏右上角数字角标无任何外框或内描边，在浅色与深色及已选态下仅凭柔和阴影自然浮起。
+
+
+### 本轮更新（2026-12-09：首页恢复未隐藏动态页同款 `.automatic` 锐利顶部边缘 + 原生系统液态玻璃顶栏，Build 706 / 707）
+- **分支与工作区**：独立 worktree `/Users/rayc/Desktop/ccswift/build/worktrees/ui-hig-polish`，分支 `feat/apple-hig-ui-polish`（本地提交，未推送；主仓 `/Users/rayc/Desktop/ccswift` 保持干净未改动）。
+- **根因与已实现改动**：
+  1. **根因确认**（对照用户提供的 Build 703 首页 vs 未隐藏动态页两张真机截图）：未隐藏动态页走 `.scrollEdgeEffectStyle(.automatic, for: .top)` + 系统原生托管 Liquid Glass 按钮（未设 `.sharedBackgroundVisibility(.hidden)`），使 iOS 27 仅在状态栏背后给出极轻渐隐模糊，按钮正后方封面保持 100% 锐利；而 Build 703 首页因强制 `.soft` 导致约 `125 pt` 宽幅雾带覆盖缩略图上半部，且此前 Build 701 因全部 `ToolbarItem` 设了 `.sharedBackgroundVisibility(.hidden)` 才令 `.automatic` 退化为 `.hard`。
+  2. **还原全站根页 `.automatic` 顶部边缘**（`LiquidGlassTabBar.swift`、`HomeView.swift`、`HomeTopBar.swift`）：移除临时 `\.usesSoftRootTopScrollEdge`，让首页及隐藏根页全部恢复与未隐藏动态页 100% 一致的 `.scrollEdgeEffectStyle(.automatic, for: .top)` + `.toolbarBackground(.hidden, for: .navigationBar)`。
+  3. **首页与隐藏根页顶栏切入 iOS 27 系统原生 Liquid Glass**（`HomeTopBar.swift`）：
+     - `FeedChromeTitleState` 新增带回滞防抖的 `isCompactPillActive`（下滑 `>= 0.50` 激活、回顶 `<= 0.28` 退出），避免滚屏抖动与逐帧重建工具栏；
+     - 左上角 `推荐 ⌄`（及隐藏根页 `动态 ⌄ / 我的 ⌄ / 搜索 ⌄`）在顶部静止态保持清爽无框大标题，下滑激活 `isCompactPillActive` 后切换为不加 `.sharedBackgroundVisibility(.hidden)` 的系统原生 Liquid Glass 胶囊；
+     - 首页右上角头像去掉 `.sharedBackgroundVisibility(.hidden)` 与自绘 `.biliGlassEffect`，直接由系统原生 `ToolbarItem` 承载 `44 pt` 同心圆形液态玻璃容器，内嵌居中 `34 pt` 圆形头像与外部骑跨红底数字未读角标（`offset(x: 6, y: -6)`），既实现左右 100% 同高同材质原生折射，又让导航栏始终具备系统托管玻璃项，彻底消除 `.automatic -> .hard` 降级。
+  4. **补齐专项回归单测**（`AppleHIGPartTwentyCraftTests.swift`）：新增 `testHomeTopBarSystemGlassAvatarRendersUnclippedNumericBadgeInNavigationBar` 及滚屏后 `.topBarLeading` 自动切入 `hidesSharedBackground == false` 的实测断言。
+- **已验证结果**（复用主仓共享 `Xcode-27` 缓存）：
+  - `iPhone 18 Pro Max (iOS 27.0)` 模拟器（UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，Build `2.0.3 (706)`，`-parallel-testing-enabled NO`）：
+    - `AppleHIGPartTwentyCraftTests`（**6/6**）、`AppleHIGPartTwentyOneCraftTests`（**3/3**）、`FeedChromeTitleStateTests`（**6/6**）、`HomeFeedModeSwitchTests`（**3/3**）、`SheetAppearanceAndTitleWrapTests`（**4/4**）共 **22/22 全部通过**（`** TEST SUCCEEDED **`）。
+    - 模拟器深色/浅色实拍图及 `"50"` 角标渲染帧逐像素复核通过：下滑时仅状态栏背后极轻模糊，按钮正后方封面文字 100% 锐利（与动态页同款），左右原生系统玻璃容器等高同折射，头像 0 px 同心居中，`"50"` 红标无裁切。
+  - 真机 `RCe2027`（`iPhone 18 Pro Max`，UDID `00008160-001C311028434036`）：编译 `Release` Build `2.0.3 (707)` 成功（`** BUILD SUCCEEDED **`），通过 `make device-install` 完成签名校验（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `3726c424b76fdca6a4f91965df0e858e6c1f205e113653735f8117d31db4ea10`），已原位覆盖安装并成功自动拉起应用。
+- **待真机验收**：
+  - 待用户在真机 `RCe2027`（Build `707`）复核：
+    1. 首页下滑时顶部边缘与未隐藏动态页完全一致（仅状态栏轻柔渐隐，按钮背后视频封面锐利清晰，既无 `.hard` 硬线也无大片 `.soft` 模糊雾带）；
+    2. 左上 `推荐 ⌄` 胶囊与右上同心玻璃头像同为原生系统 Liquid Glass，高度、折射和边缘高光完全统一；
+    3. 已登录有未读消息时，头像居中且红底数字角标（`3` / `50` / `99+`）完整无裁切。
