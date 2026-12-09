@@ -862,6 +862,145 @@ import XCTest
         }
     }
 
+    func testPhysicalRotationMountReturnsStrandedContentHomeBeforeItEntersTheWindow() async throws {
+        // Regression for #76: the loaned container holds the controls overlay's UIHostingController, which stays
+        // parented to the detail controller. Mounting the stage while the container sat outside the window carried
+        // it into the navigation controller's view as part of a window entry, and UIKit raised
+        // UIViewControllerHierarchyInconsistency inside mountStageAndLoanContent.
+        let mediaURL = try await makeLocalTestVideo()
+        defer { try? FileManager.default.removeItem(at: mediaURL) }
+
+        let engine = AVPlayerHLSBridgeEngine()
+        let player = PlayerStateViewModel(
+            videoURL: mediaURL,
+            audioURL: nil,
+            title: "Stranded stage content probe",
+            referer: "https://www.bilibili.com",
+            engine: engine
+        )
+        try await engine.prepare(
+            source: PlayerStreamSource(
+                metricsID: UUID().uuidString,
+                videoURL: mediaURL,
+                audioURL: nil,
+                videoStream: nil,
+                audioStream: nil,
+                alternateVideoRenditions: [],
+                referer: "https://www.bilibili.com",
+                httpHeaders: [:],
+                title: "Stranded stage content probe",
+                durationHint: 10,
+                isLiveStream: false,
+                isLiveHLS: false,
+                liveHLSFormat: nil,
+                resumeTime: 0,
+                dynamicRange: .sdr,
+                cdnPreference: .automatic
+            )
+        )
+
+        let dependencies = AppDependencies()
+        let video = try JSONDecoder.bili.decode(
+            VideoItem.self,
+            from: Data(
+                #"{"bvid":"BV1STRANDED1","aid":1007,"cid":2008,"title":"Stranded stage content probe","duration":10,"dimension":{"width":1920,"height":1080}}"#
+                    .utf8)
+        )
+        let detailVM = VideoDetailViewModel(
+            seedVideo: video,
+            api: dependencies.api,
+            libraryStore: dependencies.libraryStore,
+            sessionStore: dependencies.sessionStore,
+            sponsorBlockService: dependencies.sponsorBlockService
+        )
+        let runtimeSettings = VideoDetailRuntimeSettingsStore()
+        let coordinator = PlaybackRotationCoordinator()
+        let host = VideoDetailShellSurfaceHost(
+            playerViewModel: player,
+            detailViewModel: detailVM,
+            dependencies: dependencies,
+            runtimeSettings: runtimeSettings,
+            rotationCoordinator: coordinator,
+            onShowMoreControls: { $0() },
+            onDismissMoreControls: {},
+            onRequestFullscreen: {},
+            onExitFullscreen: {},
+            onToggleDanmaku: {},
+            onShowDanmakuSettings: {}
+        )
+
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let contentVC = UIViewController()
+        contentVC.loadViewIfNeeded()
+        let nav = UINavigationController(rootViewController: contentVC)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = nav
+        window.makeKeyAndVisible()
+
+        host.frame = CGRect(x: 0, y: 0, width: 402, height: 226)
+        contentVC.view.addSubview(host)
+        host.attach(to: contentVC)
+        host.refreshLayoutImmediately()
+        try await Task.sleep(for: .milliseconds(80))
+
+        let stage = VideoFullscreenStageController(
+            bridgeController: contentVC,
+            rotationCoordinator: coordinator,
+            libraryStore: dependencies.libraryStore,
+            onImmersiveChanged: { _ in },
+            onStageActiveChanged: { _ in },
+            expectedPortraitInlineFrameProvider: { _, _ in CGRect(x: 0, y: 0, width: 402, height: 226) }
+        )
+        defer {
+            stage.forceAbortAndRestore()
+            host.tearDown()
+            window.isHidden = true
+            window.rootViewController = nil
+            player.stop()
+        }
+
+        // A stage whose host view is outside any window must not take the content at all.
+        let detachedBridge = UIViewController()
+        detachedBridge.loadViewIfNeeded()
+        let detachedStage = VideoFullscreenStageController(
+            bridgeController: detachedBridge,
+            rotationCoordinator: coordinator,
+            libraryStore: dependencies.libraryStore,
+            onImmersiveChanged: { _ in },
+            onStageActiveChanged: { _ in },
+            expectedPortraitInlineFrameProvider: { _, _ in CGRect(x: 0, y: 0, width: 402, height: 226) }
+        )
+        detachedStage.handlePhysicalRotationToLandscape(
+            surfaceHost: host,
+            to: CGSize(width: 874, height: 402),
+            with: CompletingTransitionCoordinator()
+        )
+        XCTAssertFalse(detachedStage.isActive)
+        XCTAssertFalse(host.isContentLoanedToFullscreenStage)
+
+        // Strand the container outside the window, as a stage that left the window without reclaiming it would.
+        let strandedSuperview = UIView(frame: CGRect(x: 0, y: 0, width: 874, height: 402))
+        let stranded = try XCTUnwrap(host.loanContentContainerForFullscreenStage())
+        strandedSuperview.addSubview(stranded)
+        XCTAssertNil(stranded.window)
+
+        stage.handlePhysicalRotationToLandscape(
+            surfaceHost: host,
+            to: CGSize(width: 874, height: 402),
+            with: CompletingTransitionCoordinator()
+        )
+
+        XCTAssertTrue(stage.isActive)
+        XCTAssertTrue(host.isContentLoanedToFullscreenStage)
+        XCTAssertTrue(stranded.window === window)
+        XCTAssertFalse(stranded.isDescendant(of: strandedSuperview))
+        XCTAssertTrue(
+            contentVC.children.contains { $0 is UIHostingController<AnyView> },
+            "The controls overlay keeps its parent while the content is loaned"
+        )
+        XCTAssertEqual(nav.children.count, 1, "AVPlayerViewController must never be added to UINavigationController.children")
+    }
+
     func testBeginRestoringExitOrientationSynthesizesLeaseWhenMissing() throws {
         final class OwnerToken {}
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
