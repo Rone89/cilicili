@@ -360,8 +360,7 @@ struct RootTabView: View {
                         ? RootHiddenPageSwitcher(
                             currentPage: tab, pages: [.home] + hiddenRootPages, onSelect: { selectRootPageFromMenu($0) }
                         ) : nil
-                ).scrollEdgeEffectStyle(.soft, for: .top).toolbarBackground(.automatic, for: .navigationBar)
-                    .toolbarColorScheme(
+                ).toolbarBackground(.hidden, for: .navigationBar).toolbarColorScheme(
                     navigationBarColorScheme, for: .navigationBar
                 ).navigationTitle("").navigationHistoryTitle(tab.title).toolbarTitleDisplayMode(.inline).toolbar {
                     if showsPageSwitcher && ![.search, .mine].contains(tab) {
@@ -409,8 +408,7 @@ struct RootTabView: View {
                     persistentOverlaysHidden: hidesPlaybackStatusBar
                 ).environment(\.rootTabScrollRequest, rootTabScrollRequests[.search]).environment(
                     \.showsHiddenRootPageSwitcher, false
-                ).environment(\.rootHiddenPageSwitcher, nil).scrollEdgeEffectStyle(.soft, for: .top)
-                    .toolbarBackground(.automatic, for: .navigationBar)
+                ).environment(\.rootHiddenPageSwitcher, nil).toolbarBackground(.hidden, for: .navigationBar)
                     .toolbarColorScheme(navigationBarColorScheme, for: .navigationBar).navigationTitle("")
                     .navigationHistoryTitle(AppTab.search.title).toolbarTitleDisplayMode(.inline).searchable(
                         text: rootSearchQueryBinding, prompt: searchViewModelHolder.viewModel?.searchPrompt ?? "搜索"

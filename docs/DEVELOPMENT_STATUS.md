@@ -8974,3 +8974,15 @@
   - 真机 `RCe2027`（`iPhone 18 Pro Max`，UDID `00008160-001C311028434036`）：编译 `Release` Build `2.0.3 (684)` 成功（`** BUILD SUCCEEDED **`），通过 `make device-install` 完成签名校验（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `ef438dd09eaf62549de1142c4bd5f4879e7c86cd1638a442048eb9e4ad9cf931`），已原位覆盖安装并成功自动拉起应用。
 - **待真机验收**：
   - 待用户在真机 `RCe2027`（Build `684`）复核：首页 / 动态 / 直播 / 我的 / 搜索 / 二级设置页 / 收藏历史 / 消息中心与私信会话顶部的 `.soft` 渐进模糊过渡效果；暂停视频并上滑折叠后的播放页顶部 `.hard` 边缘保持原样；以及视频详情页开启「显示操作按钮数量」后，`.liquidGlass` 与 `.plain` 双样式下 5 圆钮对称排列、右上角 `12 / 999 / 1k / 2.2k / 100k / 1m` 角标镂空描边与点赞/投币/收藏选中切换观感。
+
+
+### 本轮更新（2026-12-09：回退 Part 21 滚动边缘效果改动，完整保留视频操作按钮右上角 `k/m` 角标，Build 685 / 686）
+- **分支与工作区**：独立 worktree `/Users/rayc/Desktop/ccswift/build/worktrees/ui-hig-polish`，分支 `feat/apple-hig-ui-polish`（本地提交，未推送；主仓 `/Users/rayc/Desktop/ccswift` 保持干净未改动）。
+- **已实现改动**：
+  - 按用户要求完整撤销 `29762ac3` 中关于顶部滚动边缘效果的 7 个文件改动（`LiquidGlassTabBar.swift`、`RootTabView.swift`、`AccountLibraryManagement.swift`、`AccountMessageCenterView.swift`、`AccountPrivateMessageViews.swift`、`VideoDetailShellContentView.swift` 与 `AdaptiveLayoutAndPlayerIdentityTests.swift`），恢复常规根页/推入页 `.automatic` + `.toolbarBackground(.hidden, for: .navigationBar)`、Sheet 容器 `.soft` + `.automatic` 以及 UIKit 分栏详情页 `.automatic` 的既有策略；同步更新 `AppleHIGPartTwentyOneCraftTests.swift` 断言。
+  - **完整保留** Part 21 中的视频操作栏 5 圆钮 + 右上角 `k/m` 紧凑角标设计（`VideoDetailInfoAndActionStrip.swift`、`VideoDetailView.swift`、`MineSettingsViews.swift` 及 `DynamicInteractionAndDetailTests.swift`）。
+- **已验证结果**（复用主仓共享 `Xcode-27` 缓存）：
+  - `iPhone 18 Pro Max (iOS 27.0)` 模拟器（UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，Build `2.0.3 (685)`，`-parallel-testing-enabled NO`）：4 组套件共 **49/49 全部通过**（`AdaptiveLayoutAndPlayerIdentityTests/testTopScrollEdgePolicySeparatesSheetSoftBlurFromRootAutomaticChrome` 1/1、`AppleHIGPartTwentyOneCraftTests` 3/3、`DynamicInteractionAndDetailTests` 20/20、`RootTabBarVisibilityTests` 25/25）。
+  - 真机 `RCe2027`（`iPhone 18 Pro Max`，UDID `00008160-001C311028434036`）：编译 `Release` Build `2.0.3 (686)` 成功（`** BUILD SUCCEEDED **`），通过 `make device-install` 完成签名校验（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `d056e90b125274b47e52c099845f051e78e658f2aebbb59c4f32f516890da7db`），已原位覆盖安装并成功自动拉起应用。
+- **待真机验收**：
+  - 待用户在真机 `RCe2027`（Build `686`）确认各页面顶部滚动边缘已恢复至 Part 20 原样，且视频详情页右上角 `k/m` 紧凑数量角标仍完整生效。

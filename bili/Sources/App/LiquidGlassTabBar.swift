@@ -1,11 +1,11 @@
 import SwiftUI
 
 enum TopScrollEdgePolicy {
-    static func usesSoftTopScrollEdge(inSheetContainer _: Bool) -> Bool {
-        true
+    static func usesSoftTopScrollEdge(inSheetContainer prefersSoftTopScrollEdgeEffect: Bool) -> Bool {
+        prefersSoftTopScrollEdgeEffect
     }
-    static func hidesNavigationBarBackground(inSheetContainer _: Bool) -> Bool {
-        false
+    static func hidesNavigationBarBackground(inSheetContainer prefersSoftTopScrollEdgeEffect: Bool) -> Bool {
+        !prefersSoftTopScrollEdgeEffect
     }
 }
 
@@ -18,9 +18,7 @@ extension View {
     @ViewBuilder func rootFloatingTabBarContentPadding(extra: CGFloat = 0) -> some View {
         safeAreaPadding(.bottom, RootFloatingTabBarMetrics.contentBottomPadding + extra)
     }
-    @ViewBuilder func nativeTopNavigationChrome() -> some View {
-        scrollEdgeEffectStyle(.soft, for: .top).toolbarBackground(.automatic, for: .navigationBar)
-    }
+    @ViewBuilder func nativeTopNavigationChrome() -> some View { toolbarBackground(.hidden, for: .navigationBar) }
     @ViewBuilder func rootNavigationTitle(_ title: String) -> some View { rootNavigationTitle(title) { EmptyView() } }
     @ViewBuilder func rootNavigationTitle<Accessory: View>(
         _ title: String, accessoryUsesFullWidth: Bool = false, @ViewBuilder accessory: @escaping () -> Accessory
@@ -38,9 +36,7 @@ extension View {
         navigationTitle(title).navigationBarTitleDisplayMode(.inline)
     }
     @ViewBuilder func hiddenInlineNavigationTitle() -> some View {
-        navigationTitle("").navigationBarTitleDisplayMode(.inline)
-            .scrollEdgeEffectStyle(.soft, for: .top)
-            .toolbarBackground(.automatic, for: .navigationBar)
+        navigationTitle("").navigationBarTitleDisplayMode(.inline).toolbarBackground(.hidden, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .principal) { Color.clear.frame(width: 1, height: 1).accessibilityHidden(true) }
             }

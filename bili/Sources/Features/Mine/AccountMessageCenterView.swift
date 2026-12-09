@@ -100,8 +100,7 @@ struct AccountMessageCenterView: View {
                         scrollSum: sample.sum, insetsTop: sample.insetsTop, tracksRefreshInsetInflation: false)
                 }
             }
-            .scrollEdgeEffectStyle(.soft, for: .top)
-            .toolbarBackground(.automatic, for: .navigationBar)
+            .toolbarBackground(.hidden, for: .navigationBar)
             .toolbarVisibility(.visible, for: .navigationBar)
             .nativeTopScrollEdgeEffect(hidesRootNavigationTitle: !isRootTabContent)
             .rootFloatingFeedTitle(

@@ -3,17 +3,23 @@ import XCTest
 @testable import bili
 
 final class AppleHIGPartTwentyOneCraftTests: XCTestCase {
-    func testTopScrollEdgePolicyUsesSoftBlurAndAutomaticNavigationBarGlobally() {
-        for inSheet in [false, true] {
-            XCTAssertTrue(
-                TopScrollEdgePolicy.usesSoftTopScrollEdge(inSheetContainer: inSheet),
-                "All regular and sheet scrollable pages should use `.soft` top scroll edge (inSheet=\(inSheet))"
-            )
-            XCTAssertFalse(
-                TopScrollEdgePolicy.hidesNavigationBarBackground(inSheetContainer: inSheet),
-                "Navigation bar background must remain `.automatic` so `.soft` progressive blur renders (inSheet=\(inSheet))"
-            )
-        }
+    func testTopScrollEdgePolicyRestoresRootAutomaticAndSheetSoftBlur() {
+        XCTAssertFalse(
+            TopScrollEdgePolicy.usesSoftTopScrollEdge(inSheetContainer: false),
+            "Root and pushed full-screen pages should keep `.automatic` top scroll edge"
+        )
+        XCTAssertTrue(
+            TopScrollEdgePolicy.hidesNavigationBarBackground(inSheetContainer: false),
+            "Root and pushed full-screen pages should keep `.toolbarBackground(.hidden, for: .navigationBar)`"
+        )
+        XCTAssertTrue(
+            TopScrollEdgePolicy.usesSoftTopScrollEdge(inSheetContainer: true),
+            "Modal sheet containers should retain `.soft` top scroll edge blur"
+        )
+        XCTAssertFalse(
+            TopScrollEdgePolicy.hidesNavigationBarBackground(inSheetContainer: true),
+            "Modal sheet containers should keep `.automatic` navigation bar background"
+        )
     }
 
     func testVideoDetailActionCountFormatterUsesExactBelowThousandAndCompactKMUnitsAbove() {
