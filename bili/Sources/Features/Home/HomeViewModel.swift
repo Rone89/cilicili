@@ -175,7 +175,7 @@ private enum RecommendationUndoRecord {
         isRefreshing = true
         state = .loading
         defer { if revision == requestRevision { isRefreshing = false } }
-        if shouldResetCursor || usesNativeAppRecommend || shouldPreserveExistingRecommendations {
+        if shouldResetCursor {
             pageCoordinator.resetCursor(for: mode)
         } else {
             pageCoordinator.advanceRefreshCursor(for: mode)
@@ -214,7 +214,7 @@ private enum RecommendationUndoRecord {
         guard isModeSwitch || !isRefreshing else { return }
         if !isModeSwitch {
             let now = Date()
-            if let lastUserRefreshDate, now.timeIntervalSince(lastUserRefreshDate) < 1.0 { return }
+            if let lastUserRefreshDate, now.timeIntervalSince(lastUserRefreshDate) < 0.35 { return }
             lastUserRefreshDate = now
         }
         isUserRefreshing = true

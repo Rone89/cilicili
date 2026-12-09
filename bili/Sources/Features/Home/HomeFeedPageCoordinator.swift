@@ -50,6 +50,8 @@ nonisolated enum HomeFeedVisibleChangeDetector {
     let libraryStore: LibraryStore
     var freshIndex = 0
     var popularPage = 1
+    private var appDuplicatePullOffset = 0
+    private var lastAppDuplicatePullAt: Date?
     init(api: BiliAPIClient, libraryStore: LibraryStore) {
         self.api = api
         self.libraryStore = libraryStore
@@ -72,6 +74,8 @@ nonisolated enum HomeFeedVisibleChangeDetector {
             freshIndex =
                 (!usesNativeAppRecommendSource(for: mode) && usesGuestRecommendDiversity(for: mode))
                 ? HomeGuestRecommendState.nextFreshIndex() : 0
+            appDuplicatePullOffset = 0
+            lastAppDuplicatePullAt = nil
         case .popular: popularPage = 1
         }
     }
@@ -122,11 +126,54 @@ nonisolated enum HomeFeedVisibleChangeDetector {
         maximumFreshCount: Int? = nil
     ) async throws -> [VideoItem] {
         switch mode {
-        case .popular: return try await api.fetchPopularVideos(page: popularPage)
+        case .popular: return try await api.fetchPopularVideos(page: popularPage, bypassCache: !previousIDs.isEmpty)
         case .recommend:
             if usesNativeAppRecommendSource(for: mode) {
-                return filterFeedRecommendations(
-                    try await api.fetchRecommendFeed(freshIndex: freshIndex, limit: maximumFreshCount))
+                let excluded = Set(previousIDs)
+                var lastFiltered = [VideoItem]()
+                var collected = [VideoItem]()
+                var collectedIDs = Set<String>()
+                let continuingDuplicateWalk =
+                    !excluded.isEmpty && appDuplicatePullOffset > 0
+                    && lastAppDuplicatePullAt.map { Date().timeIntervalSince($0) < 15 } == true
+                if continuingDuplicateWalk {
+                    appDuplicatePullOffset += 1
+                    freshIndex = appDuplicatePullOffset
+                } else {
+                    appDuplicatePullOffset = 0
+                    lastAppDuplicatePullAt = nil
+                }
+                let maxAttempts = excluded.isEmpty ? 1 : 3
+                for attempt in 0..<maxAttempts {
+                    if attempt > 0 {
+                        appDuplicatePullOffset += 1
+                        freshIndex = max(1, appDuplicatePullOffset)
+                        lastAppDuplicatePullAt = Date()
+                    }
+                    let filtered = filterFeedRecommendations(
+                        try await api.fetchRecommendFeed(freshIndex: freshIndex, limit: maximumFreshCount))
+                    lastFiltered = filtered
+                    guard !excluded.isEmpty else { return filtered }
+                    for video in filtered where !video.id.isEmpty && !excluded.contains(video.id) {
+                        if collectedIDs.insert(video.id).inserted { collected.append(video) }
+                    }
+                    if !collected.isEmpty,
+                        minimumFreshCount == nil || collected.count >= min(minimumFreshCount ?? 0, 6)
+                    {
+                        if attempt == 0 && !continuingDuplicateWalk {
+                            appDuplicatePullOffset = 0
+                            lastAppDuplicatePullAt = nil
+                        } else if continuingDuplicateWalk {
+                            lastAppDuplicatePullAt = Date()
+                        }
+                        break
+                    }
+                }
+                if !collected.isEmpty {
+                    let limit = maximumFreshCount ?? collected.count
+                    return Array(collected.prefix(limit))
+                }
+                return lastFiltered
             }
             if usesGuestRecommendDiversity(for: mode) {
                 return filterFeedRecommendations(

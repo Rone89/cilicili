@@ -174,6 +174,7 @@ actor BiliAPIClientState {
     private var videoDetailTasks: [String: Task<VideoItem, Error>] = [:]
     private var uploaderProfileTasks: [Int: Task<UploaderProfile, Error>] = [:]
     private var appRecommendFeedIndex: Int?
+    private var appFallbackWebFreshIndex = 0
     private let startupWBIHealth = StartupWBIHealthStore()
     private let startupWBIRouteHints = StartupWBIRouteHintStore()
     private var playURLFailureCache: [String: CachedPlayURLFailure] = [:]
@@ -216,6 +217,7 @@ actor BiliAPIClientState {
     func clearVideoListTask(for key: String) { videoListTasks[key] = nil }
     func clearHomeRecommendState() {
         appRecommendFeedIndex = nil
+        appFallbackWebFreshIndex = 0
         prewarmedHomeRecommend = nil
         foregroundClaimedPrewarmKeys.removeAll()
         videoListTasks = videoListTasks.filter { !$0.key.hasPrefix("recommend|") }
@@ -246,6 +248,12 @@ actor BiliAPIClientState {
     }
     func appRecommendFeedIndex(defaulting defaultIndex: Int) -> Int { appRecommendFeedIndex ?? defaultIndex }
     func setAppRecommendFeedIndex(_ index: Int?) { appRecommendFeedIndex = (index ?? 0) > 0 ? index : nil }
+    func nextAppFallbackWebFreshIndex(for requestedFreshIndex: Int) -> Int {
+        guard requestedFreshIndex == 0 else { return requestedFreshIndex }
+        let current = appFallbackWebFreshIndex
+        appFallbackWebFreshIndex += 1
+        return current
+    }
     func videoDetailTask(for bvid: String) -> Task<VideoItem, Error>? { videoDetailTasks[bvid] }
     func setVideoDetailTask(_ task: Task<VideoItem, Error>, for bvid: String) { videoDetailTasks[bvid] = task }
     func clearVideoDetailTask(for bvid: String) { videoDetailTasks[bvid] = nil }
@@ -722,8 +730,9 @@ nonisolated extension BiliAPIClient {
             additionalHeaders: additionalHeaders, cachePolicy: cachePolicy)
         request.networkServiceType = priority >= URLSessionTask.highPriority ? .responsiveData : .default
         if let timeoutInterval { request.timeoutInterval = timeoutInterval }
+        let bypassesLocalCache = cachePolicy == .reloadIgnoringLocalCacheData
         let responseCacheKey = responseCachePolicy.flatMap { _ in Self.responseCacheKey(for: request) }
-        if let responseCachePolicy, let responseCacheKey {
+        if let responseCachePolicy, !bypassesLocalCache, let responseCacheKey {
             if let freshObject = BiliAPIDecodedObjectCache.shared.freshValue(for: responseCacheKey, as: T.self) {
                 return freshObject
             }
@@ -735,7 +744,7 @@ nonisolated extension BiliAPIClient {
             }
         }
         if let responseCachePolicy, responseCachePolicy.staleTTL > responseCachePolicy.freshTTL,
-            cachePolicy != .reloadIgnoringLocalCacheData, let responseCacheKey {
+            !bypassesLocalCache, let responseCacheKey {
             if let staleObject = BiliAPIDecodedObjectCache.shared.staleValue(for: responseCacheKey, as: T.self) {
                 refreshResponseCacheInBackground(request, responseType: T.self, cacheKey: responseCacheKey,
                     policy: responseCachePolicy, priority: priority, responseDataObserver: responseDataObserver)

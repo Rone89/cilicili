@@ -303,13 +303,14 @@ extension BiliAPIClient {
         await state.setVideoDetailTask(task, for: key)
     }
     func clearVideoContentDetailTask(for key: String) async { await state.clearVideoDetailTask(for: key) }
-    func fetchPopularVideos(page: Int = 1) async throws -> [VideoItem] {
-        let taskKey = "popular|\(page)"
+    func fetchPopularVideos(page: Int = 1, bypassCache: Bool = false) async throws -> [VideoItem] {
+        let taskKey = bypassCache ? "popular|\(page)|fresh" : "popular|\(page)"
         if let task = await videoContentListTask(for: taskKey) { return try await task.value }
         let task = Task<[VideoItem], Error>(priority: .userInitiated) { [self] in
             let response: BiliResponse<BiliPage<VideoItem>> = try await get(
                 base: baseURL, path: "/x/web-interface/popular", query: ["pn": String(page), "ps": "20"],
-                responseCachePolicy: .brief)
+                cachePolicy: bypassCache ? .reloadIgnoringLocalCacheData : .useProtocolCachePolicy,
+                responseCachePolicy: bypassCache ? nil : .brief)
             try response.checkCode()
             return response.payload?.list ?? []
         }

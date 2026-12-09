@@ -161,8 +161,9 @@ extension BiliAPIClient {
                     fallbackContext = RecommendFallbackContext(
                         fromSource: .app, reason: "app-error", errorMessage: error.localizedDescription)
                 }
+                let fallbackFreshIndex = await state.nextAppFallbackWebFreshIndex(for: freshIndex)
                 let fallbackVideos = try await fetchWebRecommendFeed(
-                    freshIndex: freshIndex, limit: requestLimit, fallbackContext: fallbackContext)
+                    freshIndex: fallbackFreshIndex, limit: requestLimit, fallbackContext: fallbackContext)
                 Self.recommendLogger.info(
                     "source=web fallbackFrom=app endpoint=/x/web-interface/wbi/index/top/feed/rcmd freshIndex=\(freshIndex, privacy: .public) count=\(fallbackVideos.count, privacy: .public)"
                 )
@@ -221,7 +222,7 @@ extension BiliAPIClient {
         do {
             response = try await get(base: baseURL, path: "/x/web-interface/wbi/index/top/feed/rcmd", query: signed,
                 cookieHeader: await homeRecommendGuestModeCookieHeader(), cachePolicy: .reloadIgnoringLocalCacheData,
-                responseCachePolicy: .brief, priority: URLSessionTask.highPriority)
+                responseCachePolicy: nil, priority: URLSessionTask.highPriority)
         } catch {
             recordRecommendFailure(error.localizedDescription, requestID: diagnosticsRequestID)
             throw error

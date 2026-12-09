@@ -9260,3 +9260,21 @@
     1. 冷启动进首页与首屏 `.avif` 封面加载速度（验证 `i0.hdslb.com` 预连 + 跨像素桶命中效果），以及后台切回前台后首次加载响应；
     2. 点进视频起播瞬间弹幕是否基本随首帧同步出现，随后滑向「评论」Tab 时热评列表、评论头像、内联表情与评论配图是否瞬时直出无占位闪烁；
     3. 搜索页、UP 主空间、直播推荐流与相关推荐列表快速浏览时的封面跟手度，以及 Wi-Fi/蜂窝切换过程中无异常闪退。
+
+
+
+### 本轮更新（2026-12-10：修复连续多次下拉刷新无法刷新新内容，Build 739 / 740）
+- **分支与工作区**：独立 worktree `/Users/rayc/Desktop/ccswift/build/worktrees/ui-hig-polish`，分支 `feat/apple-hig-ui-polish`（承接 `602cd77c`，本地提交未推送；主仓 `/Users/rayc/Desktop/ccswift` 保持干净未改动）。
+- **根因与已实现改动**（`BiliAPIClient.swift`、`BiliAPIClient+FeedSearch.swift`、`BiliAPIClient+VideoPlayback.swift`、`HomeViewModel.swift`、`HomeFeedPageCoordinator.swift`、`HomeConsecutivePullRefreshTests.swift`）：
+  1. **`BiliAPIClient.get` 新鲜缓存分支尊重 `.reloadIgnoringLocalCacheData`**：此前 L726 查 `BiliAPIDecodedObjectCache` / `BiliAPIResponseMemoryCache` 时未跳过 `.reloadIgnoringLocalCacheData`，导致传了忽略本地缓存的接口（如网页推荐 `fetchWebRecommendFeed`）仍在 30 秒 `.brief` 新鲜期内直接命中旧缓存；现统一在 `bypassesLocalCache` 时跳过 fresh 与 stale 缓存读取，并将 `fetchWebRecommendFeed` 改为 `responseCachePolicy: nil`。
+  2. **修复连续下拉游标反复归零与 1 秒冷却误杀**：`HomeViewModel.refresh` 改为仅在显式 `shouldResetCursor` 时归零游标，常规下拉刷新统一走 `advanceRefreshCursor` 使网页推荐 `fresh_idx` 逐次严格递增（不再连续 5 次后卡死在 `0...4`）；将 `refreshFromUserPull()` 防抖间隔由 `1.0s` 缩短至 `0.35s`，避免提速后快速连续下拉被静默吞掉。
+  3. **原生 App 推荐、App→Web 回退与热门下拉全覆盖**：
+     - `HomeFeedPageCoordinator.fetchFreshPage` 为原生 App 推荐新增去重补拉与 15 秒内重复顶批连续向下游标推进（`appDuplicatePullOffset`），当服务端 `idx=0` 短时未轮换时自动沿 `nextIndex` 持续拉出新批次；
+     - `BiliAPIClientState` 新增单调递增 `nextAppFallbackWebFreshIndex`，确保 App 推荐回退 Web 推荐时每次下拉发送不同 `fresh_idx`；
+     - `fetchPopularVideos(page:bypassCache:)` 新增 `bypassCache` 参数，热门页下拉刷新自动绕过 30 秒 `.brief` 缓存。
+- **已验证结果**（复用 worktree 共享 `Xcode-27` 缓存）：
+  - `iPhone 18 Pro Max (iOS 27.0)` 模拟器（UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，Build `2.0.3 (739)`，`-parallel-testing-enabled NO`）：
+    - 新增 `HomeConsecutivePullRefreshTests`（4/4：`.reloadIgnoringLocalCacheData` 绕过缓存、Web 推荐连续 8 次下拉均获新内容、App 推荐在 `idx=0` 重复时连续 6 次下拉推进取新、App→Web 回退连续 5 次递增 `fresh_idx`）+ `HomeFeedModeSwitchTests` + `HomeFeedSnapshotStorageTests` + `HomeRecommendationFeedbackTests` + `FormalStartupFeatureTests` + `BiliAPIResponseMemoryCacheTests` + `StartupAndAPILoadingOptimizationTests` + `PhaseFourDeepAccelerationTests` + 4 项 `BiliAPIClientRequestContractTests` 推荐/动态刷新契约用例，共 **57/57 全部通过**（`** TEST SUCCEEDED **`，耗时 0.911s）。
+  - 真机 `RCe2027`（`iPhone 18 Pro Max`，UDID `00008160-001C311028434036`）：编译 `Release` Build `2.0.3 (740)` 成功（`** BUILD SUCCEEDED **`），通过 `make device-install` 完成签名校验（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `c1e814a897ad0ef283bf0c231d56063938eaed5948605d48d498522a1c5f5d75`），已原位覆盖安装并成功自动拉起应用。
+- **待真机验收**：
+  - 待用户在真机 `RCe2027`（Build `740`）连续快速下拉刷新首页推荐（5–10 次）、热门及动态页，确认每次下拉均能稳定刷出新内容且不再出现中途卡住不更新的现象。
