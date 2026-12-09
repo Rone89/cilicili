@@ -110,11 +110,8 @@ nonisolated enum HomeTopBarAvatarLayoutPolicy {
     static let glassDiameter: CGFloat = 44
     static let avatarDiameter: CGFloat = 34
     static let avatarPixelSize: Int = 108
-    static let unreadBadgeMinHeight: CGFloat = 18
-    static let unreadBadgeHorizontalPadding: CGFloat = 5
-    static let unreadBadgeOffsetX: CGFloat = 6
-    static let unreadBadgeOffsetY: CGFloat = -6
     static let usesSystemLiquidGlassPlatter = true
+    static let usesNativeBarButtonItemBadge = true
 
     static func normalizedUnreadBadgeText(_ rawText: String?, isLoggedIn: Bool) -> String? {
         guard isLoggedIn, let trimmed = rawText?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
@@ -555,8 +552,6 @@ struct HomeTopBarProfileButtonContent: View {
     var body: some View {
         let activeBadgeText = HomeTopBarAvatarLayoutPolicy.normalizedUnreadBadgeText(
             unreadBadgeText, isLoggedIn: sessionStore.isLoggedIn)
-        let showsUnread = activeBadgeText != nil
-        let displayBadge = activeBadgeText ?? ""
         let increasedContrast = colorSchemeContrast == .increased
         let avatarSide = HomeTopBarAvatarLayoutPolicy.avatarDiameter
         Menu {
@@ -584,42 +579,12 @@ struct HomeTopBarProfileButtonContent: View {
                     lineWidth: HomeTopBarAvatarLayoutPolicy.borderLineWidth(increasedContrast: increasedContrast)
                 )
             }
-            .overlay(alignment: .topTrailing) {
-                Text(displayBadge)
-                    .font(.system(size: 11.5, weight: .bold, design: .rounded))
-                    .monospacedDigit()
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .padding(
-                        .horizontal,
-                        displayBadge.count > 1 ? HomeTopBarAvatarLayoutPolicy.unreadBadgeHorizontalPadding : 0
-                    )
-                    .frame(
-                        minWidth: HomeTopBarAvatarLayoutPolicy.unreadBadgeMinHeight,
-                        minHeight: HomeTopBarAvatarLayoutPolicy.unreadBadgeMinHeight
-                    )
-                    .background(
-                        Capsule().fill(Color(uiColor: HomeTopBarUnreadPolicy.unreadDotUIColor()))
-                    )
-                    .shadow(color: Color.black.opacity(0.18), radius: 2, x: 0, y: 1)
-                    .offset(
-                        x: HomeTopBarAvatarLayoutPolicy.unreadBadgeOffsetX,
-                        y: HomeTopBarAvatarLayoutPolicy.unreadBadgeOffsetY
-                    )
-                    .opacity(showsUnread ? 1 : 0)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-                    .transaction {
-                        $0.animation = nil
-                        $0.disablesAnimations = true
-                    }
-            }
             .contentShape(Circle())
             .accessibilityHidden(true)
         }
         .menuIndicator(.hidden)
         .tint(.primary)
+        .badge(activeBadgeText.map(Text.init))
         .accessibilityLabel("个人空间与消息")
         .accessibilityValue(
             HomeTopBarUnreadPolicy.avatarAccessibilityValue(

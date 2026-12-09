@@ -71,8 +71,8 @@ final class AppleHIGPartTwentyCraftTests: XCTestCase {
     func testHomeTopBarLeadingTitleSwitcherAndAppStoreGlassAvatarInNavigationBar() async throws {
         XCTAssertEqual(HomeTopBarAvatarLayoutPolicy.glassDiameter, 44, accuracy: 0.001)
         XCTAssertEqual(HomeTopBarAvatarLayoutPolicy.avatarDiameter, 34, accuracy: 0.001)
-        XCTAssertEqual(HomeTopBarAvatarLayoutPolicy.unreadBadgeMinHeight, 18, accuracy: 0.001)
         XCTAssertTrue(HomeTopBarAvatarLayoutPolicy.usesSystemLiquidGlassPlatter)
+        XCTAssertTrue(HomeTopBarAvatarLayoutPolicy.usesNativeBarButtonItemBadge)
         XCTAssertNil(HomeTopBarAvatarLayoutPolicy.normalizedUnreadBadgeText("50", isLoggedIn: false))
         XCTAssertNil(HomeTopBarAvatarLayoutPolicy.normalizedUnreadBadgeText("  ", isLoggedIn: true))
         XCTAssertEqual(HomeTopBarAvatarLayoutPolicy.normalizedUnreadBadgeText("50", isLoggedIn: true), "50")
@@ -346,6 +346,7 @@ final class AppleHIGPartTwentyCraftTests: XCTestCase {
             + (navBar.topItem?.rightBarButtonItems ?? [])
         XCTAssertEqual(trailingItems.count, 1)
         XCTAssertFalse(trailingItems.contains(where: \.hidesSharedBackground))
+        XCTAssertEqual(trailingItems.first?.badge?.stringValue, "50", "未读数字角标必须直接绑定到原生 UIBarButtonItem.badge 以免变半透明或在菜单变形时被玻璃蒙版切割")
         XCTAssertEqual(barButtons.count, 2)
         let leadingFrame = barButtons[0].convert(barButtons[0].bounds, to: window)
         let trailingFrame = barButtons[1].convert(barButtons[1].bounds, to: window)

@@ -9097,3 +9097,18 @@
     1. 首页下滑时顶部边缘与未隐藏动态页完全一致（仅状态栏轻柔渐隐，按钮背后视频封面锐利清晰，既无 `.hard` 硬线也无大片 `.soft` 模糊雾带）；
     2. 左上 `推荐 ⌄` 胶囊与右上同心玻璃头像同为原生系统 Liquid Glass，高度、折射和边缘高光完全统一；
     3. 已登录有未读消息时，头像居中且红底数字角标（`3` / `50` / `99+`）完整无裁切。
+
+
+### 本轮更新（2026-12-09：首页头像未读角标迁至 iOS 26/27 原生 `UIBarButtonItem.badge`，修复角标半透明与菜单变形切割，Build 709 / 710）
+- **分支与工作区**：独立 worktree `/Users/rayc/Desktop/ccswift/build/worktrees/ui-hig-polish`，分支 `feat/apple-hig-ui-polish`（本地提交，未推送；主仓 `/Users/rayc/Desktop/ccswift` 保持干净未改动）。
+- **根因与已实现改动**（`HomeTopBar.swift`、`AppleHIGPartTwentyCraftTests.swift`）：
+  - 根因：此前把红底数字角标作为 `.overlay` 绘在系统原生液态玻璃 `ToolbarItem` 的 `Menu` label 内部，导致角标被系统液态玻璃 vibrancy/材质管线混成半透明粉红，并在菜单收回变回圆形按钮的一瞬间被液态玻璃形变蒙版沿圆弧切割。
+  - 修复：移除 `HomeTopBarProfileButtonContent` 内 35 行自定义 `.overlay` 角标代码，改为直接对 `Menu` 施加 iOS 26/27 原生 `.badge(activeBadgeText.map(Text.init))`（系统自动映射至 `UIBarButtonItem.badge` / `UIBarButtonItemBadge`，即 App Store 同款机制），由 `UINavigationBar` 在液态玻璃容器与形变蒙版**外层**渲染 100% 实心系统红数字胶囊，同时保持 `hidesSharedBackground == false` 与未隐藏动态页同款锐利 `.automatic` 顶部边缘不受影响。
+  - 在 `AppleHIGPartTwentyCraftTests` 补齐 `trailingItems.first?.badge?.stringValue == "50"` 与 `HomeTopBarAvatarLayoutPolicy.usesNativeBarButtonItemBadge` 断言。
+- **已验证结果**（复用主仓共享 `Xcode-27` 缓存）：
+  - `iPhone 18 Pro Max (iOS 27.0)` 模拟器（UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，Build `2.0.3 (709)`，`-parallel-testing-enabled NO`）：
+    - `AppleHIGPartTwentyCraftTests`（**6/6**）、`AppleHIGPartTwentyOneCraftTests`（**3/3**）、`FeedChromeTitleStateTests`（**6/6**）、`HomeFeedModeSwitchTests`（**3/3**）、`SheetAppearanceAndTitleWrapTests`（**4/4**）共 **22/22 全部通过**（`** TEST SUCCEEDED **`）。
+    - 模拟器 `"50"` 原生角标实拍渲染帧逐像素复核：红底胶囊 100% 实心不透底，与 App Store 截图一致，位于玻璃外环右上缘无任何裁切。
+  - 真机 `RCe2027`（`iPhone 18 Pro Max`，UDID `00008160-001C311028434036`）：编译 `Release` Build `2.0.3 (710)` 成功（`** BUILD SUCCEEDED **`），通过 `make device-install` 完成签名校验（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `5c09e32b9a2362615ea21719c318eb9af417ebf8c3c727186d32b9c8e46696bd`），已原位覆盖安装并成功自动拉起应用。
+- **待真机验收**：
+  - 待用户在真机 `RCe2027`（Build `710`）复核：首页右上角头像未读数字角标呈纯正实心不透明红色（不再半透明），反复点开与收起「个人空间 / 消息」菜单变形回圆钮时角标完整无任何切割，且顶部边缘继续保持与动态页一致的锐利效果。
