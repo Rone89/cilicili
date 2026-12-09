@@ -2,44 +2,108 @@ import SwiftUI
 import UIKit
 
 enum CommentHeaderMetrics {
-    static let controlMinHeight: CGFloat = 40
-    static let controlVerticalPadding: CGFloat = 9
+    static let controlMinHeight: CGFloat = 44
+    static let controlVerticalPadding: CGFloat = 11
     static let composerHorizontalPadding: CGFloat = 14
     static let sortHorizontalPadding: CGFloat = 13
     static let spacing: CGFloat = 10
+}
+
+nonisolated enum CommentComposerAccessPolicy {
+    static let defaultDisabledPlaceholder = "当前评论区暂不支持发表评论"
+    static func resolvedDisabledPlaceholder(rootText: String?) -> String {
+        let trimmed = rootText?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return trimmed.isEmpty ? defaultDisabledPlaceholder : trimmed
+    }
+    static func normalizedCountText(_ raw: String?) -> String? {
+        let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return trimmed.isEmpty ? nil : trimmed
+    }
 }
 
 struct CommentComposerTriggerButton: View {
     static let placeholder = "加入评论大军……"
     static let minHeight: CGFloat = CommentHeaderMetrics.controlMinHeight
     var isInteractive = true
+    var isInputDisabled = false
+    var disabledPlaceholder: String? = nil
     let action: () -> Void
+    private var displayPlaceholder: String {
+        isInputDisabled
+            ? CommentComposerAccessPolicy.resolvedDisabledPlaceholder(rootText: disabledPlaceholder)
+            : Self.placeholder
+    }
     var body: some View {
         Button(action: action) {
-            Text(Self.placeholder).font(.subheadline).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
-                .padding(.horizontal, CommentHeaderMetrics.composerHorizontalPadding).padding(
-                    .vertical, CommentHeaderMetrics.controlVerticalPadding
-                ).frame(maxWidth: .infinity, minHeight: Self.minHeight, alignment: .leading).background(
-                    Color(uiColor: .secondarySystemFill), in: Capsule()
-                ).contentShape(Capsule())
-        }.buttonStyle(.plain).disabled(!isInteractive).accessibilityIdentifier("comments.header").accessibilityLabel(
-            Self.placeholder
-        ).accessibilityHint("轻点打开评论输入弹窗")
+            Group {
+                if isInputDisabled {
+                    HStack(spacing: 6) {
+                        Image(systemName: "lock.fill")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.tertiary)
+                            .accessibilityHidden(true)
+                        Text(displayPlaceholder)
+                            .font(.subheadline)
+                            .foregroundStyle(.tertiary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                } else {
+                    Text(Self.placeholder)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+            }
+            .padding(.horizontal, CommentHeaderMetrics.composerHorizontalPadding)
+            .padding(.vertical, CommentHeaderMetrics.controlVerticalPadding)
+            .frame(maxWidth: .infinity, minHeight: Self.minHeight, alignment: .leading)
+            .background(Color(uiColor: .secondarySystemFill).opacity(isInputDisabled ? 0.65 : 1), in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(!isInteractive || isInputDisabled)
+        .accessibilityIdentifier("comments.header")
+        .accessibilityLabel(displayPlaceholder)
+        .accessibilityHint(isInputDisabled ? "评论区已关闭输入" : "轻点打开评论输入弹窗")
     }
 }
 
 struct CommentHeaderBar: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let selectedSort: CommentSort
+    var replyCountText: String? = nil
     var isInteractive = true
     var canCompose = true
+    var isInputDisabled = false
+    var disabledPlaceholder: String? = nil
     let onOpenCommentComposer: (() -> Void)?
     let selectSort: (CommentSort) -> Void
     var body: some View {
-        HStack(alignment: .center, spacing: CommentHeaderMetrics.spacing) {
-            CommentComposerTriggerButton(
-                isInteractive: isInteractive && canCompose && onOpenCommentComposer != nil,
-                action: { onOpenCommentComposer?() })
-            CommentSortControl(selectedSort: selectedSort, isInteractive: isInteractive, selectSort: selectSort)
+        VStack(alignment: .leading, spacing: 8) {
+            if let countText = CommentComposerAccessPolicy.normalizedCountText(replyCountText) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text("评论")
+                        .font(.headline)
+                        .foregroundStyle(.primary)
+                    Text(countText)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                        .contentTransition(reduceMotion ? .identity : .numericText())
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("comments.header.count")
+            }
+            HStack(alignment: .center, spacing: CommentHeaderMetrics.spacing) {
+                CommentComposerTriggerButton(
+                    isInteractive: isInteractive && canCompose && onOpenCommentComposer != nil,
+                    isInputDisabled: isInputDisabled,
+                    disabledPlaceholder: disabledPlaceholder,
+                    action: { onOpenCommentComposer?() })
+                CommentSortControl(selectedSort: selectedSort, isInteractive: isInteractive, selectSort: selectSort)
+            }
         }
     }
 }

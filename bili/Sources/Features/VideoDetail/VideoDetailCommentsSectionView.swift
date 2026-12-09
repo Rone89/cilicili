@@ -413,7 +413,11 @@ private struct CommentsSectionView: View {
         let state = CommentsSectionContentState(store: store, shouldShowLoadingPlaceholder: shouldShowLoading)
         VStack(alignment: .leading, spacing: 10) {
             CommentHeaderBar(
-                selectedSort: store.selectedSort, onOpenCommentComposer: actions.openCommentComposer,
+                selectedSort: store.selectedSort,
+                replyCountText: store.replyCountText,
+                isInputDisabled: store.inputDisable,
+                disabledPlaceholder: store.inputDisableText,
+                onOpenCommentComposer: actions.openCommentComposer,
                 selectSort: actions.selectCommentSortAction
             ).padding(.horizontal, pad)
             switch state {
@@ -424,7 +428,9 @@ private struct CommentsSectionView: View {
                     .padding(.horizontal, pad).frame(minHeight: max(emptyStateMinimumHeight, 240), alignment: .center)
                     .clipped()
             case .empty:
-                CommentUnavailableStateView(kind: .empty(openCommentComposer: actions.openCommentComposer)).padding(
+                CommentUnavailableStateView(
+                    kind: .empty(openCommentComposer: store.inputDisable ? nil : actions.openCommentComposer)
+                ).padding(
                     .horizontal, pad
                 ).frame(minHeight: max(emptyStateMinimumHeight, 240), alignment: .center).clipped()
             case .reloadPrompt:
@@ -456,9 +462,10 @@ private struct CommentsSectionView: View {
             InlineLoadingStateView(title: "正在加载评论")
         } else if case .failed(let message) = store.loadMoreState {
             Button(action: actions.loadMoreCommentsAction) {
-                Label("评论加载失败，点按重试", systemImage: "arrow.clockwise").font(.caption.weight(.semibold)).foregroundStyle(
+                Label("评论加载失败，轻点重试", systemImage: "arrow.clockwise").font(.caption.weight(.semibold)).foregroundStyle(
                     .secondary
-                ).lineLimit(1).minimumScaleFactor(0.82).frame(maxWidth: .infinity).padding(.vertical, 12)
+                ).lineLimit(1).minimumScaleFactor(0.82).frame(maxWidth: .infinity, minHeight: 44).padding(.vertical, 6)
+                    .contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityHint(message)
             nearViewportLoadTrigger(Color.clear.frame(height: 1))
         } else if store.hasMoreComments {
@@ -475,7 +482,7 @@ private struct CommentsSectionView: View {
             } else {
                 Button(action: actions.loadFoldedCommentsAction) {
                     Label(foldCard.bottomText, systemImage: "chevron.down").font(.caption.weight(.semibold))
-                        .frame(maxWidth: .infinity).padding(.vertical, 12)
+                        .frame(maxWidth: .infinity, minHeight: 44).padding(.vertical, 6).contentShape(Rectangle())
                 }.buttonStyle(.plain).foregroundStyle(CommentPalette.replyAction)
                     .accessibilityIdentifier("comments.expandFolded")
             }

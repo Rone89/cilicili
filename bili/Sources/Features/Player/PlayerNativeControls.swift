@@ -140,6 +140,7 @@ struct PlayerNativePlaybackControlsActions {
     let onScrubChanged: (Double) -> Void
     let onScrubEnded: (Double) -> Void
     let onScrubCancelled: () -> Void
+    var onFineScrubScaleChanged: ((Double) -> Void)? = nil
     let onTogglePlayback: () -> Void
     let onToggleDanmaku: () -> Void
     let onToggleFullscreen: () -> Void
@@ -181,7 +182,9 @@ struct BiliPlayerNativeControlsActionBuilder {
                 viewModel.seekAfterSliderCommit(to: progress)
                 resetPreparedScrubProgress()
                 visibilityActions.markInteraction()
-            }, onScrubCancelled: { seekPreviewModel.endScrub() }, onTogglePlayback: {
+            }, onScrubCancelled: { seekPreviewModel.endScrub() }, onFineScrubScaleChanged: { scale in
+                seekPreviewModel.updateFineScrubScale(scale)
+            }, onTogglePlayback: {
                 guard !viewModel.isTerminated else { return }
                 visibilityActions.markInteraction()
                 viewModel.togglePlayback()
@@ -236,14 +239,22 @@ struct BiliPlayerNativeControlsHost: View {
 }
 
 struct PlayerNativeGlassIconButton: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let systemName, accessibilityLabel: String
     var accessibilityIdentifier: String? = nil
+    var usesSymbolReplaceTransition = false
     let metrics: PlayerNativeControlMetrics
     let action: () -> Void
     @ViewBuilder var body: some View {
+        let icon = Image(systemName: systemName)
+            .font(.system(size: metrics.iconSize, weight: .semibold))
+            .frame(width: metrics.controlHeight, height: metrics.controlHeight)
         let btn = Button(action: action) {
-            Image(systemName: systemName).font(.system(size: metrics.iconSize, weight: .semibold))
-                .frame(width: metrics.controlHeight, height: metrics.controlHeight)
+            if usesSymbolReplaceTransition && !reduceMotion {
+                icon.contentTransition(.symbolEffect(.replace))
+            } else {
+                icon
+            }
         }.biliPlayerCompactGlassCircle(metrics: metrics).accessibilityLabel(accessibilityLabel)
         if let accessibilityIdentifier { btn.accessibilityIdentifier(accessibilityIdentifier) } else { btn }
     }
@@ -306,7 +317,9 @@ struct PlayerNativeControlButtonRow: View {
                 if layout.showsPlaybackToggle {
                     PlayerNativeGlassIconButton(systemName: isPlaying ? "pause.fill" : "play.fill",
                         accessibilityLabel: isPlaying ? "暂停" : "播放",
-                        accessibilityIdentifier: "ui.player.playback.toggle", metrics: metrics,
+                        accessibilityIdentifier: "ui.player.playback.toggle",
+                        usesSymbolReplaceTransition: true,
+                        metrics: metrics,
                         action: actions.onTogglePlayback)
                 }
                 if let controlsLeadingAccessory { controlsLeadingAccessory.frame(height: metrics.controlHeight) }
@@ -357,7 +370,8 @@ struct PlayerNativePlaybackControls: View {
         return PlayerNativeProgressSlider(
             clock: clock, canSeek: canSeek, sliderVisualScale: metrics.sliderVisualScale, style: progressStyle,
             onScrubStart: actions.onScrubStart, onScrubChanged: actions.onScrubChanged,
-            onScrubEnded: actions.onScrubEnded, onScrubCancelled: actions.onScrubCancelled
+            onScrubEnded: actions.onScrubEnded, onScrubCancelled: actions.onScrubCancelled,
+            onFineScrubScaleChanged: actions.onFineScrubScaleChanged
         ).frame(maxWidth: .infinity).frame(height: height)
             .anchorPreference(key: PlayerProgressBoundsPreferenceKey.self, value: .bounds) { $0 }
             .accessibilityIdentifier("ui.player.progress").id(ObjectIdentifier(clock))
@@ -475,6 +489,7 @@ private struct PlayerNativeProgressGestureCaptureLayer: View {
     var usesFineScrubbing = false
     let onScrubChanged: (Double) -> Void
     let onScrubEnded: (Double) -> Void
+    var onFineScrubScaleChanged: ((Double) -> Void)? = nil
     @State private var activeFineScrubSession: FineScrubSession?
     var body: some View {
         GeometryReader { proxy in
@@ -483,11 +498,22 @@ private struct PlayerNativeProgressGestureCaptureLayer: View {
                 }.onEnded { value in
                     if isEnabled {
                         onScrubEnded(resolvedScrubEndedProgress(for: value, width: proxy.size.width))
-                    } else { activeFineScrubSession = nil }
+                    } else {
+                        activeFineScrubSession = nil
+                        onFineScrubScaleChanged?(1.0)
+                    }
                 }).allowsHitTesting(isEnabled)
         }.padding(.vertical, verticalHitPadding)
-            .onChange(of: isEnabled) { _, enabled in if !enabled { activeFineScrubSession = nil } }
-            .onDisappear { activeFineScrubSession = nil }
+            .onChange(of: isEnabled) { _, enabled in
+                if !enabled {
+                    activeFineScrubSession = nil
+                    onFineScrubScaleChanged?(1.0)
+                }
+            }
+            .onDisappear {
+                activeFineScrubSession = nil
+                onFineScrubScaleChanged?(1.0)
+            }
     }
     private func resolvedScrubChangedProgress(for value: DragGesture.Value, width: CGFloat) -> Double {
         guard usesFineScrubbing else {
@@ -506,13 +532,17 @@ private struct PlayerNativeProgressGestureCaptureLayer: View {
             session.anchorProgress = current
             session.anchorX = value.location.x
             session.scale = newScale
+            onFineScrubScaleChanged?(newScale)
             Haptics.light()
         }
         activeFineScrubSession = session
         return current
     }
     private func resolvedScrubEndedProgress(for value: DragGesture.Value, width: CGFloat) -> Double {
-        defer { activeFineScrubSession = nil }
+        defer {
+            activeFineScrubSession = nil
+            onFineScrubScaleChanged?(1.0)
+        }
         guard usesFineScrubbing, let session = activeFineScrubSession else {
             return PlayerNativeProgressScrubCalculator.progress(locationX: value.location.x, width: width)
         }
@@ -566,6 +596,7 @@ struct PlayerNativeProgressSlider: View {
     let onScrubChanged: (Double) -> Void
     let onScrubEnded: (Double) -> Void
     let onScrubCancelled: () -> Void
+    var onFineScrubScaleChanged: ((Double) -> Void)? = nil
     @State private var scrubbingState = PlayerNativeProgressScrubbingState()
     @State private var hasDeliveredScrubStart = false
     private var isVisuallyEditing: Bool { scrubbingState.isEditing || isExternallyScrubbing }
@@ -582,18 +613,19 @@ struct PlayerNativeProgressSlider: View {
             ZStack(alignment: .leading) {
                 progressTrack(width: proxy.size.width)
                 if style == .standard {
-                    Circle().fill(.white.opacity(0.16)).frame(width: thumbDiameter, height: thumbDiameter)
-                        .overlay { Circle().stroke(.white.opacity(0.62), lineWidth: 0.5) }
-                        .shadow(color: .black.opacity(0.24), radius: 3, y: 1)
-                        .biliPlayerClearGlass(interactive: false, in: Circle()).offset(x: Self.thumbLeadingOffset(
+                    Circle().fill(.white.opacity(0.96)).frame(width: thumbDiameter, height: thumbDiameter)
+                        .overlay { Circle().stroke(.white, lineWidth: 0.75) }
+                        .shadow(color: .black.opacity(0.34), radius: 4, y: 1.5)
+                        .offset(x: Self.thumbLeadingOffset(
                                 progress: displayProgress, width: proxy.size.width, thumbDiameter: thumbDiameter)
-                        ).opacity(scrubbingState.isEditing ? 1 : 0.001).allowsHitTesting(false)
+                        ).opacity(isVisuallyEditing ? 1 : 0.001).allowsHitTesting(false)
                 }
                 PlayerNativeProgressGestureCaptureLayer(isEnabled: effectiveCanSeek,
                     verticalHitPadding: style.usesEdgeToEdgeBottomAlignment
                         ? -max((Self.bottomEdgeHitHeight - Self.bottomEdgeLayoutHeight) / 2, 0) : -8,
-                    usesFineScrubbing: style.usesEdgeToEdgeBottomAlignment,
-                    onScrubChanged: { updateScrub(at: $0) }, onScrubEnded: { finishScrub(at: $0) })
+                    usesFineScrubbing: true,
+                    onScrubChanged: { updateScrub(at: $0) }, onScrubEnded: { finishScrub(at: $0) },
+                    onFineScrubScaleChanged: onFineScrubScaleChanged)
             }.frame(width: proxy.size.width, height: proxy.size.height)
         }.disabled(!effectiveCanSeek).onChange(of: effectiveCanSeek) { _, canSeek in
                 if !canSeek {
@@ -663,7 +695,7 @@ struct PlayerNativeProgressSlider: View {
         var didBegin = false
         scrubbingState.beginScrub(at: progress, canSeek: effectiveCanSeek, onScrubStart: { startProgress in
                 didBegin = true
-                if style.usesEdgeToEdgeBottomAlignment { Haptics.light() }
+                Haptics.light()
                 onScrubStart(startProgress)
                 hasDeliveredScrubStart = true
             })
@@ -672,7 +704,7 @@ struct PlayerNativeProgressSlider: View {
         }
     }
     private func finishScrub(at progress: Double) {
-        let shouldHaptic = style.usesEdgeToEdgeBottomAlignment && scrubbingState.isEditing && effectiveCanSeek
+        let shouldHaptic = scrubbingState.isEditing && effectiveCanSeek
         if scrubbingState.isEditing, !hasDeliveredScrubStart { onScrubStart(scrubbingState.editingProgress) }
         hasDeliveredScrubStart = false
         scrubbingState.finishScrub(at: progress, canSeek: effectiveCanSeek, onScrubEnded: onScrubEnded)

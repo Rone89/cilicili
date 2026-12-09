@@ -118,6 +118,8 @@ struct VideoDetailCommentsRenderSnapshot: Equatable {
     var foldCard: CommentFoldCard?
     var isLoadingFoldedComments: Bool
     var replyCountText: String?
+    var inputDisable: Bool
+    var inputDisableText: String?
     private(set) var commentsSignature: VideoDetailCommentListSignature
     var shouldShowEmptyCommentsState: Bool {
         guard didCompleteInitialLoad, comments.isEmpty, state == .loaded else { return false }
@@ -131,7 +133,7 @@ struct VideoDetailCommentsRenderSnapshot: Equatable {
         detail: VideoItem? = nil, comments: [Comment] = [], state: LoadingState = .idle,
         loadMoreState: LoadingState = .idle, selectedSort: CommentSort = .hot, didCompleteInitialLoad: Bool = false,
         hasMoreComments: Bool = false, foldCard: CommentFoldCard? = nil, isLoadingFoldedComments: Bool = false,
-        replyCountText: String? = nil
+        replyCountText: String? = nil, inputDisable: Bool = false, inputDisableText: String? = nil
     ) {
         self.detail = detail
         self.comments = comments
@@ -145,13 +147,16 @@ struct VideoDetailCommentsRenderSnapshot: Equatable {
         self.foldCard = foldCard
         self.isLoadingFoldedComments = isLoadingFoldedComments
         self.replyCountText = replyCountText ?? Self.makeReplyCountText(detail: detail)
+        self.inputDisable = inputDisable
+        self.inputDisableText = inputDisableText
     }
     var changeSignature: VideoDetailCommentsRenderChangeSignature {
         VideoDetailCommentsRenderChangeSignature(
             detailBVID: detail?.bvid, detailReplyCount: detail?.stat?.reply, commentsSignature: commentsSignature,
             state: state, loadMoreState: loadMoreState, selectedSort: selectedSort,
             didCompleteInitialLoad: didCompleteInitialLoad, hasMoreComments: hasMoreComments, foldCard: foldCard,
-            isLoadingFoldedComments: isLoadingFoldedComments, replyCountText: replyCountText)
+            isLoadingFoldedComments: isLoadingFoldedComments, replyCountText: replyCountText,
+            inputDisable: inputDisable, inputDisableText: inputDisableText)
     }
     mutating func setComments(_ newComments: [Comment]) {
         guard !comments.isEmpty else {
@@ -447,6 +452,8 @@ nonisolated struct VideoDetailCommentsRenderChangeSignature: Equatable {
     let foldCard: CommentFoldCard?
     let isLoadingFoldedComments: Bool
     let replyCountText: String?
+    let inputDisable: Bool
+    let inputDisableText: String?
 }
 
 @MainActor final class VideoDetailCommentsRenderStore: ObservableObject {
@@ -465,6 +472,8 @@ nonisolated struct VideoDetailCommentsRenderChangeSignature: Equatable {
     var shouldShowEmptyCommentsState: Bool { snapshot.shouldShowEmptyCommentsState }
     var shouldShowCommentReloadPrompt: Bool { snapshot.shouldShowCommentReloadPrompt }
     var replyCountText: String? { snapshot.replyCountText }
+    var inputDisable: Bool { snapshot.inputDisable }
+    var inputDisableText: String? { snapshot.inputDisableText }
     func commentsLoadTaskID(autoLoads: Bool) -> String {
         [
             detail?.aid.map(String.init) ?? "aid-", detail?.bvid ?? "", detail?.cid.map(String.init) ?? "cid-",
@@ -997,11 +1006,15 @@ extension VideoDetailViewModel {
         let nextFoldCard = commentListState.foldCard
         let nextHasMore = !commentListState.end
         let nextDidCompleteInitial = commentListState.didCompleteInitialLoad
+        let nextInputDisable = commentListState.subjectControl?.inputDisable ?? false
+        let nextInputDisableText = commentListState.subjectControl?.rootText
         commentsRenderStore.updateSnapshot { snapshot in
             if !addedComments.isEmpty { snapshot.appendComments(addedComments) }
             snapshot.foldCard = nextFoldCard
             snapshot.hasMoreComments = nextHasMore
             snapshot.didCompleteInitialLoad = nextDidCompleteInitial
+            snapshot.inputDisable = nextInputDisable
+            snapshot.inputDisableText = nextInputDisableText
             snapshot.state = .loaded
             snapshot.loadMoreState = .idle
         }
@@ -1505,13 +1518,16 @@ extension VideoDetailViewModel {
     func update(
         detail: VideoItem, comments: [Comment], state: LoadingState, loadMoreState: LoadingState,
         selectedSort: CommentSort, didCompleteInitialLoad: Bool, hasMoreComments: Bool,
-        foldCard: CommentFoldCard? = nil, isLoadingFoldedComments: Bool = false
+        foldCard: CommentFoldCard? = nil, isLoadingFoldedComments: Bool = false,
+        inputDisable: Bool = false, inputDisableText: String? = nil
     ) {
         setSnapshot(
             VideoDetailCommentsRenderSnapshot(
                 detail: detail, comments: comments, state: state, loadMoreState: loadMoreState,
                 selectedSort: selectedSort, didCompleteInitialLoad: didCompleteInitialLoad,
-                hasMoreComments: hasMoreComments, foldCard: foldCard, isLoadingFoldedComments: isLoadingFoldedComments))
+                hasMoreComments: hasMoreComments, foldCard: foldCard,
+                isLoadingFoldedComments: isLoadingFoldedComments, inputDisable: inputDisable,
+                inputDisableText: inputDisableText))
     }
     func appendComments(_ newComments: [Comment]) {
         guard !newComments.isEmpty else { return }

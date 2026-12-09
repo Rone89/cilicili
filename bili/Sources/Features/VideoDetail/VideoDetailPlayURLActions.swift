@@ -13,27 +13,59 @@ enum VideoDetailPlayURLLoadMode {
 private typealias VideoDetailPlayURLFallback = (data: PlayURLData, source: String)
 
 struct VideoDetailPlayURLNotice: View {
+    @Environment(\.appThemeTintColor) private var appTintColor
     @ObservedObject var placeholderStore: VideoDetailPlayerPlaceholderRenderStore
     let retry: () -> Void
     var body: some View {
         if placeholderStore.selectedPlayVariant == nil {
             switch placeholderStore.playURLState {
             case .failed(let message):
-                VStack(alignment: .leading, spacing: 8) {
-                    retryButton(title: "播放地址加载失败，点击重试", systemImage: "arrow.clockwise")
-                    Text(message).font(.caption).foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.orange)
+                            .accessibilityHidden(true)
+                        Text("播放地址加载失败")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.primary)
+                    }
+                    Text(message)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(3)
+                    retryButton(title: "重试加载播放地址", systemImage: "arrow.clockwise")
                 }
+                .padding(13)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    VideoDetailTheme.secondarySurface,
+                    in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             case .idle where placeholderStore.isDetailLoaded:
                 retryButton(title: "加载播放地址", systemImage: "play.rectangle")
             default: EmptyView()
             }
         } else if placeholderStore.selectedPlayVariant?.isPlayable == false {
-            Label("当前档位暂不可播放", systemImage: "lock.fill").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            Label("当前清晰度档位暂不可播放", systemImage: "lock.fill")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    VideoDetailTheme.secondarySurface,
+                    in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
     }
     private func retryButton(title: String, systemImage: String) -> some View {
-        Button(action: retry) { Label(title, systemImage: systemImage).frame(maxWidth: .infinity) }.buttonStyle(
-            .bordered)
+        Button(action: retry) {
+            Label(title, systemImage: systemImage)
+                .font(.subheadline.weight(.semibold))
+                .frame(maxWidth: .infinity, minHeight: 32)
+        }
+        .buttonStyle(.bordered)
+        .buttonBorderShape(.capsule)
+        .tint(appTintColor)
+        .frame(minHeight: 44)
     }
 }
 

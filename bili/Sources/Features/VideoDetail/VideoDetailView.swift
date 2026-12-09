@@ -894,6 +894,7 @@ private struct VideoDetailViewContentResolver: View {
     @EnvironmentObject private var dependencies: AppDependencies
     @EnvironmentObject private var libraryStore: LibraryStore
     @EnvironmentObject private var sessionStore: SessionStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let seedVideo: VideoItem
     @ObservedObject var runtimeSettings: VideoDetailRuntimeSettingsStore
     @ObservedObject var viewModel: VideoDetailViewModel
@@ -942,10 +943,10 @@ private struct VideoDetailViewContentResolver: View {
                 Text(danmakuToastMessage).font(.footnote.weight(.medium)).foregroundStyle(.primary).padding(
                     .horizontal, 14
                 ).padding(.vertical, 8).biliGlassEffect(interactive: false, in: Capsule()).padding(.top, 58).transition(
-                    .move(edge: .top).combined(with: .opacity)
+                    reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity)
                 ).allowsHitTesting(false).accessibilityIdentifier("video.detail.danmaku.toast")
             }
-        }.animation(.snappy(duration: 0.22), value: danmakuToastMessage).alert(
+        }.animation(reduceMotion ? nil : .snappy(duration: 0.22), value: danmakuToastMessage).alert(
             "无法发送弹幕",
             isPresented: Binding(
                 get: { danmakuBlockedAlertMessage != nil }, set: { if !$0 { danmakuBlockedAlertMessage = nil } })
@@ -1042,6 +1043,7 @@ private struct VideoDetailViewContentResolver: View {
     private func showDanmakuToast(_ message: String) {
         danmakuToastTask?.cancel()
         danmakuToastMessage = message
+        AccessibilityNotification.Announcement(message).post()
         danmakuToastTask = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(2_200))
             guard !Task.isCancelled else { return }
@@ -1164,6 +1166,7 @@ struct VideoDetailView: View {
                         : dependencies.libraryStore.hidesDuoVerticalRailDanmakuButton,
                     collapsedToolbarTitleStore: holder.viewModel?.descriptionRenderStore,
                     collapsedToolbarFallbackTitle: seedVideo.title,
+                    collapsedToolbarPlaybackClock: holder.viewModel?.stablePlayerViewModel?.playbackClock,
                     onResumeFromCollapsedToolbar: { collapsedHeaderBridge.onResumePlayback?() },
                     onExpandFromCollapsedToolbar: { collapsedHeaderBridge.onExpandPausedPlayer?() })
             ).environment(\.navigationHistoryBackAction, popOneVideoLevel).environment(\.markRelatedVideoNavigation) {

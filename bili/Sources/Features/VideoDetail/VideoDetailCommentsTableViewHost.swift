@@ -255,6 +255,8 @@ private struct VideoDetailCommentRowHostView: View {
         private struct HeaderSignature: Equatable {
             let replyCountText: String?
             let selectedSort: CommentSort
+            let inputDisable: Bool
+            let inputDisableText: String?
         }
         private struct FooterSignature: Equatable {
             let loadMoreState: LoadingState
@@ -567,7 +569,8 @@ private struct VideoDetailCommentRowHostView: View {
                 dataSource.applySnapshotUsingReloadData(snapshot)
                 if sortChanged {
                     lastHeaderSignature = HeaderSignature(
-                        replyCountText: props.store.replyCountText, selectedSort: props.store.selectedSort)
+                        replyCountText: props.store.replyCountText, selectedSort: props.store.selectedSort,
+                        inputDisable: props.store.inputDisable, inputDisableText: props.store.inputDisableText)
                     lastFooterSignature = FooterSignature(
                         loadMoreState: props.store.loadMoreState, hasMoreComments: props.store.hasMoreComments,
                         foldCard: props.store.foldCard, isLoadingFoldedComments: props.store.isLoadingFoldedComments)
@@ -595,7 +598,8 @@ private struct VideoDetailCommentRowHostView: View {
                 }
             }
             let headerSignature = HeaderSignature(
-                replyCountText: props.store.replyCountText, selectedSort: props.store.selectedSort)
+                replyCountText: props.store.replyCountText, selectedSort: props.store.selectedSort,
+                inputDisable: props.store.inputDisable, inputDisableText: props.store.inputDisableText)
             if props.showsInlineHeader, lastHeaderSignature != nil, lastHeaderSignature != headerSignature,
                 items.contains(.header)
             {
@@ -614,17 +618,27 @@ private struct VideoDetailCommentRowHostView: View {
             let existingItems = Set(reconfigureSnapshot.itemIdentifiers)
             let targets = reconfiguredItems.filter { existingItems.contains($0) }
             guard !targets.isEmpty else { return }
+            var needsHeightInvalidation = false
             if let tableView, tableView.bounds.width > 10 {
                 for target in targets {
-                    if case .comment = target {
+                    switch target {
+                    case .comment, .header, .footer:
                         cachedRowHeights[target] = nil
                         seededHeights[target] = nil
                         measureSeedHeight(for: target, width: tableView.bounds.width)
+                        if target == .header || target == .footer { needsHeightInvalidation = true }
+                    default: break
                     }
                 }
             }
             reconfigureSnapshot.reconfigureItems(targets)
             dataSource.apply(reconfigureSnapshot, animatingDifferences: false)
+            if needsHeightInvalidation, let tableView {
+                UIView.performWithoutAnimation {
+                    tableView.beginUpdates()
+                    tableView.endUpdates()
+                }
+            }
         }
         private static func makeItemsByID(_ commentItems: [VideoDetailCommentDisplayItem]) -> [Int:
             VideoDetailCommentDisplayItem]
@@ -661,7 +675,11 @@ private struct VideoDetailCommentRowHostView: View {
             switch item {
             case .header:
                 CommentHeaderBar(
-                    selectedSort: props.store.selectedSort, onOpenCommentComposer: props.actions.openCommentComposer,
+                    selectedSort: props.store.selectedSort,
+                    replyCountText: props.store.replyCountText,
+                    isInputDisabled: props.store.inputDisable,
+                    disabledPlaceholder: props.store.inputDisableText,
+                    onOpenCommentComposer: props.actions.openCommentComposer,
                     selectSort: props.actions.selectCommentSortAction
                 ).padding(.horizontal, props.horizontalPadding).padding(.top, Self.listTopPadding).padding(.bottom, 10)
             case .loading:
@@ -682,7 +700,9 @@ private struct VideoDetailCommentRowHostView: View {
                     .horizontal, props.horizontalPadding
                 ).frame(minHeight: emptyStateMinimumHeight, alignment: .center)
             case .empty:
-                CommentUnavailableStateView(kind: .empty(openCommentComposer: props.actions.openCommentComposer))
+                CommentUnavailableStateView(
+                    kind: .empty(openCommentComposer: props.store.inputDisable ? nil : props.actions.openCommentComposer)
+                )
                     .padding(.horizontal, props.horizontalPadding).frame(
                         minHeight: emptyStateMinimumHeight, alignment: .center
                     ).accessibilityIdentifier("comments.empty")
@@ -1022,6 +1042,7 @@ private struct VideoDetailCommentRowHostView: View {
 
 nonisolated enum CommentListFooterDisplayState: Equatable, Sendable {
     case loadingMore
+    case failedMore(String)
     case loadMore
     case loadingFolded
     case expandFolded(String)
@@ -1030,8 +1051,8 @@ nonisolated enum CommentListFooterDisplayState: Equatable, Sendable {
         loadMoreState: LoadingState, hasMoreComments: Bool, foldCard: CommentFoldCard?, isLoadingFoldedComments: Bool
     ) -> Self {
         if loadMoreState.isLoading { return .loadingMore }
+        if case .failed(let message) = loadMoreState { return .failedMore(message) }
         if hasMoreComments { return .loadMore }
-        if case .failed = loadMoreState { return .loadMore }
         if let foldCard {
             return isLoadingFoldedComments ? .loadingFolded : .expandFolded(foldCard.bottomText)
         }
@@ -1055,6 +1076,19 @@ private struct CommentsTableFooterContent: View {
             switch displayState {
             case .loadingMore:
                 InlineLoadingStateView(title: "正在加载评论")
+            case .failedMore(let message):
+                Button(action: loadMore) {
+                    Label("评论加载失败，轻点重试", systemImage: "arrow.clockwise")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.82)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .padding(.vertical, 6)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint(message)
             case .loadMore:
                 Text("继续下滑加载更多评论").font(.caption).foregroundStyle(CommentPalette.tertiaryMeta).frame(
                     maxWidth: .infinity, minHeight: 44
@@ -1065,7 +1099,9 @@ private struct CommentsTableFooterContent: View {
             case .expandFolded(let title):
                 Button(action: loadFoldedComments) {
                     Label(title, systemImage: "chevron.down").font(.caption.weight(.semibold))
-                        .frame(maxWidth: .infinity).padding(.vertical, 12)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .padding(.vertical, 6)
+                        .contentShape(Rectangle())
                 }.buttonStyle(.plain).foregroundStyle(CommentPalette.replyAction)
                     .accessibilityIdentifier("comments.expandFolded")
             case .noMore:

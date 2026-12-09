@@ -894,8 +894,8 @@ struct PlayerSurfaceVerticalAdjustmentIndicator: View {
             Image(systemName: systemImage).font(.title3.weight(.semibold))
             Text(percentText).font(.caption.weight(.semibold)).monospacedDigit()
             ProgressView(value: Double(value), total: 1).tint(.white).frame(width: 86)
-        }.biliLiquidGlassForeground(shadowOpacity: 0.20).padding(14).frame(minWidth: 112)
-            .biliPlayerClearGlass(interactive: false, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }.biliLiquidGlassForeground(shadowOpacity: 0.24).padding(14).frame(minWidth: 112)
+            .biliPlayerLegibleClearGlass(interactive: false, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             .accessibilityElement(children: .ignore).accessibilityLabel(target.accessibilityLabel)
             .accessibilityValue(percentText).accessibilityAddTraits(.updatesFrequently)
     }

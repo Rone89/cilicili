@@ -8705,3 +8705,31 @@
   - 真机 `RCe2027`（`iPhone 18 Pro Max`，UDID `00008160-001C311028434036`）：编译 `Release` Build `2.0.3 (658)` 成功（`** BUILD SUCCEEDED **`），通过 `make device-install` 完成签名校验（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `115487d7629a28833b30cc4d7009643c571ebfaa5d4e0eabdb981a7757103072`），已原位覆盖安装并成功拉起。
 - **待真机验收**：
   - 待用户在真机 `RCe2027`（Build `658`）复核：选集抽屉总数标题、正倒序切换触感与番剧黑底失败主题色重试；HDR/线路降级提示胶囊 4 秒展示与轻点关闭、三连「更多」完成对勾主题色与相关推荐胶囊重试；「听视频」播放列表来源头部、主题色高亮与自动定位当前曲目；以及网络诊断面板顶栏常驻「复制」、去重后的性能基线和性能浮层 44pt 复制按钮手感。
+
+
+
+
+### 本轮更新（2026-12-09：Apple HIG Part 12 视频播放页专项优化——精细拖动与明亮帧 35% 暗衬底 Clear Glass、空降助手可撤回胶囊、画面错误重试与听视频一键看画面、评论顶栏总数与禁评锁态及折叠顶栏/常驻进度条反馈，Build 659 / 660）
+- **分支与工作区**：独立 worktree `/Users/rayc/Desktop/ccswift/build/worktrees/ui-hig-polish`，分支 `feat/apple-hig-ui-polish`（基于 `1caffa25` / Build `658`，主仓 `/Users/rayc/Desktop/ccswift` 零改动）；先递增至 `659` 完成默认 `iPhone 18 Pro Max (iOS 27.0)` 模拟器 18 组单测串行回归，再递增至 `660` 完成真机 Release 编译、签名校验与原位覆盖安装（6 处 `CURRENT_PROJECT_VERSION = 660`，`MARKETING_VERSION = 2.0.3`）。
+- **审批范围与设计取舍（按用户拍板方案落地）**：
+  - **取舍 #1（空降助手 SponsorBlock 片段跳过交互策略）**：采用方案 1 — 无感自动跳过 + 左下 35% 暗衬底 Clear Glass「撤回跳过」胶囊（`已跳过赞助（18秒） | 撤回`，常规停留 `5.0s`、VoiceOver/切换控制下延长至 `8.0s`，`44pt` 热区，轻点「撤回」立即跳回起跳时间且当前分 P 不再重复自动跳过该片段）。
+  - **取舍 #2（竖屏单栏播放页「评论总数」唯一展示位置）**：采用方案 2 — 底部工具栏分段切换器保持极简对称的「简介 | 评论」（`180pt`），仅在滑到评论 Tab 后的 `CommentHeaderBar` 顶部以等宽数字展示「评论 `<总数>`」，避免多处重复堆砌。
+- **已实现改动**：
+  1. **模块 A（播放器精细拖动反馈与明亮画面 Clear Liquid Glass 可读性）**（`PlayerNativeControls.swift`、`PlayerSeekPreviewModel.swift`、`BiliPlayerSurfaceOverlayLayer.swift`、`BiliPlayerSurfaceGestureLayer.swift`）：
+     - 新增 `PlayerClearGlassLegibilityPolicy` 与 `biliPlayerLegibleClearGlass`：遵循 `liquid-glass.md › Which variant`，为脱离边缘渐变遮罩的悬浮 Clear Glass HUD（快进预览卡、倍速锁胶囊、亮度/音量指示器、空降胶囊、断网与缓冲胶囊）补齐 `35%` 暗色衬底（降低透明度/增强对比度下升至 `82%` 实底 + `36%` 白描边），解决亮白视频帧上纯白前景对比度跌破 `4.5:1` 的问题。
+     - 新增 `PlayerSeekPreviewFormatter`：快进预览卡主时间升级为 `13pt Semibold` 等宽字体，同排新增相对进退差值胶囊（如 `+00:18` / `-01:05`），并在上滑进入 `0.5×` / `0.25×` 精细拖动时实时展示 `"精细拖动 · 0.5× 半速定位"` / `"逐帧微调 · 0.25× 精确定位"`；`.standard` 滑块拖动态升级为 `0.96` 实白圆点，全样式滑杆起止轻触感统一；播放/暂停图标接入 `!reduceMotion` 下的 `.symbolEffect(.replace)` 过渡；倍速锁定胶囊外扩点击热区至 `≥ 44×44pt`。
+  2. **模块 B（空降助手可撤回胶囊、画面内错误可交互重试与「听视频」一键看画面）**（`PlayerStateViewModel.swift`、`BiliPlayerLifecycleHost.swift`、`BiliPlayerView.swift`、`VideoDetailShellSurfaceHost.swift`、`VideoDetailPlayURLActions.swift`）：
+     - 新增 `SponsorBlockSkipNotice` 与 `PlayerSponsorBlockSkipFeedbackPolicy`：在 `PlayerStateViewModel` 发布空降跳过事件、支持 `undoRecentSponsorBlockSkip()` 一键回退并豁免重跳，播报无障碍通知，通过 `PlayerSurfaceStateModel` 桥接至播放器左下 `PlayerSponsorBlockSkipNoticeOverlay`。
+     - 将 `ui.player.error` 移出禁用命中组，新增 `PlayerSurfaceErrorOverlayCard` 与 `PlayerStateViewModel.retryPlaybackFromError()`，支持在 16:9 / 全屏画面内直接点击 `44pt`「重试播放」（取流未就绪时自动走 `retryPlayURL()`，流中断时保留当前进度重建媒体），并同步美化简介区 `VideoDetailPlayURLNotice`；补齐报错与断网的 VoiceOver 播报，并将 3 处 `.scale(scale: 0.96)` 叠层过渡改为遵循 `accessibilityReduceMotion` 的纯淡入回退。
+     - 「听视频」底部快捷栏左侧新增一键 **`看画面`**（`ui.player.listen.returnToVideo`）胶囊按钮（切换中内联 `ProgressView` 防连点），并在 `VideoListenArtworkLayer` 舞台被动联动睡眠定时倒计时/播完当前暂停徽标。
+  3. **模块 C（暂停上滑折叠顶栏观看进度与常驻底部进度条拖动浮泡）**（`VideoDetailTabSwipeNavigation.swift`、`VideoDetailView.swift`、`VideoDetailInfoAndActionStrip.swift`）：
+     - 新增 `VideoDetailCollapsedHeaderFormatter`：暂停上滑收起后的 `VideoDetailCollapsedToolbarTitleView` 支持轻点中央标题直接展开视频画面（附轻触感与无障碍提示），并在标题下方展示 `已看至 04:18 / 12:08` 实时观看位置副标题。
+     - `VideoDetailPinnedProgressBar` 在按住拖动期间补齐起拖轻触感，轨道高度由 `3pt` 动态增厚至 `7pt`（遵循 `reduceMotion`），并在上方浮现 35% 暗衬底 Clear Glass 时间胶囊消除手指遮挡盲拖。
+  4. **模块 D（评论区顶栏总数、`44pt` 触控、禁评诚实锁态与减动效收口）**（`CommentSortControl.swift`、`VideoDetailCommentStoreAndActions.swift`、`VideoDetailRenderStores.swift`、`VideoDetailCommentsTableViewHost.swift`、`VideoDetailCommentsSectionView.swift`）：
+     - `CommentHeaderBar` 接入单源 `replyCountText`（`comments.header.count`，等宽数字），保持底部分段器极简不重复；`CommentHeaderMetrics.controlMinHeight` 升至 `44pt`（同时保持输入条与排序胶囊全字号零偏差等高）。
+     - 新增 `CommentComposerAccessPolicy` 并在 `VideoDetailCommentsRenderSnapshot` 同步 `subjectControl.inputDisable` / `rootText`：UP 主关闭或限制评论时，评论入口直接以 `lock.fill` 只读锁态展示原因且空态隐藏无效「写评论」按钮；评论分页尾部失败重试（`CommentListFooterDisplayState.failedMore`）与展开折叠评论按钮统一扩至 `minHeight: 44pt`；弹幕发送顶部 Toast 接入 `reduceMotion` 纯淡入与 VoiceOver 播报。
+- **已验证结果**（复用主仓共享 `Xcode-27` 缓存）：
+  - `iPhone 18 Pro Max (iOS 27.0)` 模拟器（UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，Build `2.0.3 (659)`，`-parallel-testing-enabled NO`）：18 组套件共 **147/147 全部通过**（`** TEST SUCCEEDED **`，自然退出码 `0`，0 失败、本轮全部修改与新增源码 **0 新增编译警告**）——含新增 `AppleHIGPartTwelveCraftTests`（**4/4**）、Part 1–11 全部 HIG 套件（**52/52**，全 12 轮共 **56/56**）、`CommentSortControlTests`（2/2）、`BiliReplyMainListCodecTests`、`VideoListenModeTests`（37/37）、`RootTabBarVisibilityTests`（25/25）、`VideoDetailPlaybackDiagnosticsTests`（6/6）与 `VideoDetailSubtitleStoreTests`（13/13）。根 TabBar 规则静态校验 0 违规。
+  - 真机 `RCe2027`（`iPhone 18 Pro Max`，UDID `00008160-001C311028434036`）：编译 `Release` Build `2.0.3 (660)` 成功（`** BUILD SUCCEEDED **`），通过 `make device-install` 完成签名校验（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `efb31be9b78abe74ec1525d6ec20880c0af653c493233be0ebf773e131064a6c`）并已原位覆盖安装成功（安装时手机处于锁屏状态，系统拒绝自动拉起，解锁后点桌面图标即可打开）。
+- **待真机验收**：
+  - 待用户在真机 `RCe2027`（Build `660`）解锁后复核：高亮视频画面下快进预览卡与倍速锁等 Clear Glass 浮层的 35% 暗衬底清晰度、上滑 `0.5× / 0.25×` 精细拖动提示与进退差值；空降助手跳过左下 5 秒「撤回」胶囊；画面内播放报错直接点按「重试播放」与「听视频」舞台一键「看画面」及定时徽标；暂停上滑折叠顶栏的观看进度副标题与点击标题展开；常驻底部进度条拖动 `3pt → 7pt` 放大与时间浮泡；以及竖屏底部极简「简介 | 评论」搭配评论 Tab 顶栏评论总数、44pt 输入/排序胶囊与禁评视频只读锁态。

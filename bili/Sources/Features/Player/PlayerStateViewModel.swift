@@ -15,6 +15,40 @@ struct PlaybackTransitionSnapshot {
     }
 }
 
+nonisolated struct SponsorBlockSkipNotice: Equatable, Sendable, Identifiable {
+    let id: UUID
+    let segmentID: String
+    let categoryTitle: String
+    let fromTime: TimeInterval
+    let toTime: TimeInterval
+    init(
+        id: UUID = UUID(),
+        segmentID: String,
+        categoryTitle: String,
+        fromTime: TimeInterval,
+        toTime: TimeInterval
+    ) {
+        self.id = id
+        self.segmentID = segmentID
+        let trimmed = categoryTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.categoryTitle = trimmed.isEmpty ? "空降片段" : trimmed
+        self.fromTime = max(fromTime, 0)
+        self.toTime = max(toTime, self.fromTime)
+    }
+    var skippedSeconds: Int { max(1, Int((toTime - fromTime).rounded())) }
+    var displayText: String { "已跳过\(categoryTitle)（\(skippedSeconds)秒）" }
+    var undoActionTitle: String { "撤回" }
+    var accessibilityAnnouncement: String { "已跳过\(categoryTitle) \(skippedSeconds) 秒，可轻点撤回" }
+}
+
+nonisolated enum PlayerSponsorBlockSkipFeedbackPolicy {
+    static let standardAutoDismissSeconds: TimeInterval = 5.0
+    static let assistiveAutoDismissSeconds: TimeInterval = 8.0
+    static func autoDismissDuration(isAssistiveTechnologyActive: Bool) -> TimeInterval {
+        isAssistiveTechnologyActive ? assistiveAutoDismissSeconds : standardAutoDismissSeconds
+    }
+}
+
 @MainActor enum PlayerStartupResumePolicy {
     case deferred
     case immediate
@@ -316,6 +350,7 @@ enum PlayerScrubInteractionSource: String, Sendable {
     @Published private(set) var isCurrentPlaybackSurfaceReadyForDisplay = false
     @Published private(set) var isAwaitingAppBackgroundSurfaceRecovery = false
     @Published private(set) var activeSponsorBlockSegment: SponsorBlockSegment?
+    @Published private(set) var recentSponsorBlockSkipNotice: SponsorBlockSkipNotice?
     @Published private(set) var prepareElapsedMilliseconds: Int?
     @Published private(set) var firstFrameElapsedMilliseconds: Int?
     @Published private(set) var bufferingCount = 0
@@ -408,6 +443,7 @@ enum PlayerScrubInteractionSource: String, Sendable {
     private var audioSessionCancellables = Set<AnyCancellable>()
     private var audioInterruptionState = VideoListenAudioInterruptionState()
     private var sponsorBlockSkipReportTasks: [UUID: Task<Void, Never>] = [:]
+    private var sponsorBlockNoticeDismissTask: Task<Void, Never>?
     private var pictureInPictureController: AVPictureInPictureController?
     private var configuredPictureInPictureLayerID: ObjectIdentifier?
     private var didConfigurePictureInPicture = false
@@ -551,6 +587,8 @@ enum PlayerScrubInteractionSource: String, Sendable {
         audioSessionCancellables.removeAll()
         sponsorBlockSkipReportTasks.values.forEach { $0.cancel() }
         sponsorBlockSkipReportTasks.removeAll()
+        sponsorBlockNoticeDismissTask?.cancel()
+        sponsorBlockNoticeDismissTask = nil
         onPlaybackFailure = nil
         onPlaybackFailureWithReason = nil
         onFirstFramePresented = nil
@@ -2219,6 +2257,9 @@ enum PlayerScrubInteractionSource: String, Sendable {
         audioInterruptionState.reset()
         sponsorBlockSkipReportTasks.values.forEach { $0.cancel() }
         sponsorBlockSkipReportTasks.removeAll()
+        sponsorBlockNoticeDismissTask?.cancel()
+        sponsorBlockNoticeDismissTask = nil
+        recentSponsorBlockSkipNotice = nil
         navigationAudioSuspension = nil
         seamlessPlaybackHandoffSource = nil
         timeObserver?.invalidate()
@@ -2339,6 +2380,22 @@ enum PlayerScrubInteractionSource: String, Sendable {
         guard !isTerminated else { return }
         recordManualResumePlayRequest()
         play()
+    }
+    func retryPlaybackFromError() {
+        guard !isTerminated else { return }
+        ActivePlaybackCoordinator.shared.activate(self)
+        recoveryAttemptCount = 0
+        wantsAutoplay = true
+        errorMessage = nil
+        lastFailureReason = nil
+        if engine.hasMedia {
+            isBuffering = hasPresentedPlayback
+            isPreparing = !hasPresentedPlayback
+            playbackPhase = hasPresentedPlayback ? .recovering : .preparing
+            rebuildMediaAfterPlaybackInterruption()
+        } else {
+            playFromUserInteraction()
+        }
     }
     @discardableResult func jumpToLiveEdge() -> Bool {
         guard !isTerminated, isLiveStream else { return false }
@@ -2750,6 +2807,7 @@ enum PlayerScrubInteractionSource: String, Sendable {
         if !preservesSkippedIDs {
             skippedSponsorBlockIDs.removeAll()
             sponsorBlockReportedIDs.removeAll()
+            dismissRecentSponsorBlockSkipNotice()
         }
         sponsorBlockSearchIndex = 0
         if !isEnabled || (activeSponsorBlockSegment.map { active in
@@ -2757,12 +2815,52 @@ enum PlayerScrubInteractionSource: String, Sendable {
         } ?? false) {
             activeSponsorBlockSegment = nil
         }
+        if !isEnabled { dismissRecentSponsorBlockSkipNotice() }
         rescheduleTimeObserverIfNeeded()
     }
     func setSponsorBlockEnabled(_ isEnabled: Bool) {
         sponsorBlockEnabled = isEnabled
-        if !isEnabled, activeSponsorBlockSegment != nil { activeSponsorBlockSegment = nil }
+        if !isEnabled {
+            if activeSponsorBlockSegment != nil { activeSponsorBlockSegment = nil }
+            dismissRecentSponsorBlockSkipNotice()
+        }
         rescheduleTimeObserverIfNeeded()
+    }
+    func dismissRecentSponsorBlockSkipNotice() {
+        sponsorBlockNoticeDismissTask?.cancel()
+        sponsorBlockNoticeDismissTask = nil
+        if recentSponsorBlockSkipNotice != nil { recentSponsorBlockSkipNotice = nil }
+    }
+    func undoRecentSponsorBlockSkip() {
+        guard !isTerminated, let notice = recentSponsorBlockSkipNotice else { return }
+        dismissRecentSponsorBlockSkipNotice()
+        skippedSponsorBlockIDs.insert(notice.segmentID)
+        let targetTime = max(notice.fromTime, 0)
+        if let restoredTime = engine.seek(toTime: targetTime) {
+            updatePlaybackTime(restoredTime, force: true, countsAsNaturalPlayback: false)
+        } else {
+            updatePlaybackTime(targetTime, force: true, countsAsNaturalPlayback: false)
+        }
+        Haptics.light()
+        AccessibilityNotification.Announcement("已撤回跳过").post()
+        invalidatePictureInPicturePlaybackState()
+    }
+    private func presentSponsorBlockSkipNotice(segment: SponsorBlockSegment, fromTime: TimeInterval, toTime: TimeInterval) {
+        sponsorBlockNoticeDismissTask?.cancel()
+        let notice = SponsorBlockSkipNotice(
+            segmentID: segment.id, categoryTitle: segment.title, fromTime: fromTime, toTime: toTime)
+        recentSponsorBlockSkipNotice = notice
+        AccessibilityNotification.Announcement(notice.accessibilityAnnouncement).post()
+        let isAssistive = UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning
+        let duration = PlayerSponsorBlockSkipFeedbackPolicy.autoDismissDuration(
+            isAssistiveTechnologyActive: isAssistive)
+        let noticeID = notice.id
+        sponsorBlockNoticeDismissTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(duration))
+            guard let self, !Task.isCancelled, self.recentSponsorBlockSkipNotice?.id == noticeID else { return }
+            self.recentSponsorBlockSkipNotice = nil
+            self.sponsorBlockNoticeDismissTask = nil
+        }
     }
     func togglePictureInPicture() {
         guard isPictureInPictureEnabled else {
@@ -4475,6 +4573,7 @@ enum PlayerScrubInteractionSource: String, Sendable {
             engine.setPlaybackRate(playbackRate.rawValue)
         }
         invalidatePictureInPicturePlaybackState()
+        presentSponsorBlockSkipNotice(segment: segment, fromTime: time, toTime: skippedTo)
         reportSponsorBlockSkip(segment, from: time)
     }
     private func sponsorBlockSegment(at time: TimeInterval) -> SponsorBlockSegment? {

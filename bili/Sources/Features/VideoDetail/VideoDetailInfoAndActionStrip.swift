@@ -936,23 +936,30 @@ struct VideoDetailHistoryBackMenu: View {
 
 struct VideoDetailPinnedStaticProgressTrack: View {
     @Environment(\.appThemeTintColor) private var appTintColor
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let progress: Double
+    var isExpanded = false
     var body: some View {
         let clampedProgress = min(max(progress, 0), 1)
+        let barHeight =
+            isExpanded ? VideoDetailPinnedProgressBar.expandedVisibleHeight : VideoDetailPinnedProgressBar.visibleHeight
         ZStack(alignment: .bottomLeading) {
             Color.clear
-            Capsule().fill(Color.white.opacity(0.24)).frame(height: VideoDetailPinnedProgressBar.visibleHeight)
+            Capsule().fill(Color.white.opacity(isExpanded ? 0.34 : 0.24)).frame(height: barHeight)
             Capsule().fill(appTintColor).frame(maxWidth: .infinity).frame(
-                height: VideoDetailPinnedProgressBar.visibleHeight
+                height: barHeight
             ).scaleEffect(x: clampedProgress, y: 1, anchor: .leading)
-        }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading).frame(
-            height: VideoDetailPinnedProgressBar.height)
+        }
+        .animation(reduceMotion ? nil : .snappy(duration: 0.16), value: isExpanded)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+        .frame(height: VideoDetailPinnedProgressBar.height)
     }
 }
 
 struct VideoDetailPinnedProgressBar: View {
     static let height: CGFloat = 28
     static let visibleHeight: CGFloat = 3
+    static let expandedVisibleHeight: CGFloat = 7
     @ObservedObject var playerViewModel: PlayerStateViewModel
     @ObservedObject var playbackClock: PlayerPlaybackClock
     let onPrepareSeek: (Double) -> Void
@@ -985,10 +992,31 @@ struct VideoDetailPinnedProgressBar: View {
             progress: displayedProgress,
             duration: resolvedDuration)
     }
+    private var floatingScrubTimeText: String? {
+        guard isScrubbing, let duration = resolvedDuration, duration.isFinite, duration > 0 else { return nil }
+        let current = Int(min(max(displayedTime, 0), duration).rounded())
+        let total = max(1, Int(duration.rounded()))
+        return "\(PlayerProgressAccessibilityFormatter.formatTimestamp(current)) / \(PlayerProgressAccessibilityFormatter.formatTimestamp(total))"
+    }
     var body: some View {
         GeometryReader { proxy in
             let width = proxy.size.width
-            VideoDetailPinnedStaticProgressTrack(progress: displayedProgress).contentShape(Rectangle()).gesture(
+            ZStack(alignment: .bottom) {
+                if let timeText = floatingScrubTimeText {
+                    Text(timeText)
+                        .font(.caption.monospacedDigit().weight(.semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4.5)
+                        .biliPlayerLegibleClearGlass(interactive: false, in: Capsule())
+                        .offset(y: -14)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+                VideoDetailPinnedStaticProgressTrack(progress: displayedProgress, isExpanded: isScrubbing)
+            }
+            .contentShape(Rectangle())
+            .gesture(
                 DragGesture(minimumDistance: 0).onChanged { value in
                     guard canInteract else {
                         isScrubbing = false
@@ -997,6 +1025,7 @@ struct VideoDetailPinnedProgressBar: View {
                     }
                     let p = width > 0 ? Self.clamped(Double(value.location.x / width)) : 0
                     if !isScrubbing {
+                        Haptics.light()
                         prepareWarmup(p, force: true)
                         playerViewModel.beginUserScrubInteraction(source: .pinnedProgress)
                     }

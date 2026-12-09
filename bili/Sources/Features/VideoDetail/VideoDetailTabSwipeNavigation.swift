@@ -1442,6 +1442,7 @@ struct VideoDetailBottomToolbarModifier: ViewModifier {
     var hidesVerticalRailDanmakuButton = false
     var collapsedToolbarTitleStore: VideoDetailDescriptionRenderStore? = nil
     var collapsedToolbarFallbackTitle: String = ""
+    var collapsedToolbarPlaybackClock: PlayerPlaybackClock? = nil
     var onResumeFromCollapsedToolbar: (() -> Void)? = nil
     var onExpandFromCollapsedToolbar: (() -> Void)? = nil
     nonisolated static func showsToolbarDanmakuButton(
@@ -1500,7 +1501,10 @@ struct VideoDetailBottomToolbarModifier: ViewModifier {
                     }
                     ToolbarItem(placement: .principal) {
                         VideoDetailCollapsedToolbarTitleView(
-                            store: collapsedToolbarTitleStore, fallbackTitle: collapsedToolbarFallbackTitle)
+                            store: collapsedToolbarTitleStore,
+                            fallbackTitle: collapsedToolbarFallbackTitle,
+                            playbackClock: collapsedToolbarPlaybackClock,
+                            onExpand: onExpandFromCollapsedToolbar)
                     }.sharedBackgroundVisibility(.hidden)
                     if let onExpandFromCollapsedToolbar {
                         ToolbarItem(placement: .topBarTrailing) {
@@ -1586,24 +1590,93 @@ struct VideoDetailBottomToolbarModifier: ViewModifier {
     }
 }
 
+nonisolated enum VideoDetailCollapsedHeaderFormatter {
+    static func progressSubtitle(currentTime: TimeInterval, duration: TimeInterval?) -> String? {
+        guard let duration, duration.isFinite, duration > 0, currentTime.isFinite, currentTime >= 0.5 else {
+            return nil
+        }
+        let clampedCurrent = Int(min(max(currentTime, 0), duration).rounded())
+        let total = max(1, Int(duration.rounded()))
+        return "已看至 \(PlayerProgressAccessibilityFormatter.formatTimestamp(clampedCurrent)) / \(PlayerProgressAccessibilityFormatter.formatTimestamp(total))"
+    }
+}
+
 private struct VideoDetailCollapsedToolbarTitleView: View {
     let store: VideoDetailDescriptionRenderStore?
     let fallbackTitle: String
+    var playbackClock: PlayerPlaybackClock? = nil
+    var onExpand: (() -> Void)? = nil
     var body: some View {
-        if let store { Observed(store: store, fallbackTitle: fallbackTitle) } else { Self.renderedTitle(fallbackTitle) }
+        if let store {
+            Observed(store: store, fallbackTitle: fallbackTitle, playbackClock: playbackClock, onExpand: onExpand)
+        } else {
+            TitleContent(titleText: fallbackTitle, playbackClock: playbackClock, onExpand: onExpand)
+        }
     }
     private struct Observed: View {
         @ObservedObject var store: VideoDetailDescriptionRenderStore
         let fallbackTitle: String
+        let playbackClock: PlayerPlaybackClock?
+        let onExpand: (() -> Void)?
         var body: some View {
             let resolved = store.titleText.trimmingCharacters(in: .whitespacesAndNewlines)
-            renderedTitle(resolved.isEmpty ? fallbackTitle : resolved)
+            TitleContent(
+                titleText: resolved.isEmpty ? fallbackTitle : resolved,
+                playbackClock: playbackClock,
+                onExpand: onExpand)
         }
     }
-    private static func renderedTitle(_ text: String) -> some View {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return Text(trimmed.isEmpty ? "视频详情" : trimmed).font(.headline).foregroundStyle(.primary).lineLimit(1)
-            .truncationMode(.tail).accessibilityIdentifier("video.detail.collapsedBar.title")
+    private struct ClockSubtitle: View {
+        @ObservedObject var clock: PlayerPlaybackClock
+        var body: some View {
+            if let subtitle = VideoDetailCollapsedHeaderFormatter.progressSubtitle(
+                currentTime: clock.displayCurrentTime, duration: clock.duration)
+            {
+                Text(subtitle)
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+        }
+    }
+    private struct TitleContent: View {
+        let titleText: String
+        let playbackClock: PlayerPlaybackClock?
+        let onExpand: (() -> Void)?
+        private var resolvedTitle: String {
+            let trimmed = titleText.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? "视频详情" : trimmed
+        }
+        private var labelStack: some View {
+            VStack(spacing: 1) {
+                Text(resolvedTitle)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                if let playbackClock {
+                    ClockSubtitle(clock: playbackClock)
+                }
+            }
+            .frame(minHeight: 36)
+            .contentShape(Rectangle())
+        }
+        var body: some View {
+            if let onExpand {
+                Button {
+                    Haptics.light()
+                    onExpand()
+                } label: {
+                    labelStack
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("video.detail.collapsedBar.title")
+                .accessibilityHint("轻点展开视频画面")
+            } else {
+                labelStack
+                    .accessibilityIdentifier("video.detail.collapsedBar.title")
+            }
+        }
     }
 }
 

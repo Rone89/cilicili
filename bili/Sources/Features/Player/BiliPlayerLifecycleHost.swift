@@ -51,6 +51,7 @@ struct PlayerSurfaceSnapshot: Equatable {
     var isPictureInPictureActive = false
     var usesNativePlaybackControls = false
     var showsExplicitPlaybackStartControl = false
+    var recentSponsorBlockSkipNotice: SponsorBlockSkipNotice? = nil
     @MainActor init(viewModel: PlayerStateViewModel? = nil) {
         guard let viewModel else { return }
         isPlaying = viewModel.isPlaying
@@ -68,6 +69,7 @@ struct PlayerSurfaceSnapshot: Equatable {
         isPictureInPictureActive = viewModel.isPictureInPictureActive
         usesNativePlaybackControls = viewModel.usesNativePlaybackControls
         showsExplicitPlaybackStartControl = viewModel.showsExplicitPlaybackStartControl
+        recentSponsorBlockSkipNotice = viewModel.recentSponsorBlockSkipNotice
     }
 }
 
@@ -93,6 +95,7 @@ struct PlayerSurfaceSnapshot: Equatable {
     var isPictureInPictureActive: Bool { snapshot.isPictureInPictureActive }
     var usesNativePlaybackControls: Bool { snapshot.usesNativePlaybackControls }
     var showsExplicitPlaybackStartControl: Bool { snapshot.showsExplicitPlaybackStartControl }
+    var recentSponsorBlockSkipNotice: SponsorBlockSkipNotice? { snapshot.recentSponsorBlockSkipNotice }
     func bind(viewModel: PlayerStateViewModel) {
         guard self.viewModel !== viewModel else {
             refreshSnapshot(from: viewModel)
@@ -121,6 +124,7 @@ struct PlayerSurfaceSnapshot: Equatable {
         observe(viewModel.$isPictureInPictureActive)
         observe(viewModel.$isPictureInPictureEnabled)
         observe(viewModel.$engineDiagnostics)
+        observe(viewModel.$recentSponsorBlockSkipNotice)
         viewModel.$loadingProgress.removeDuplicates { abs($0 - $1) < 0.01 }
             .sink { [weak self] _ in self?.scheduleSnapshotRefresh() }.store(in: &cancellables)
     }

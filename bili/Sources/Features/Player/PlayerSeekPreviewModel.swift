@@ -287,13 +287,41 @@ nonisolated struct VideoShotMetadata: Decodable, Equatable, Sendable {
     }
 }
 
+nonisolated enum PlayerSeekPreviewFormatter {
+    static func formattedDuration(_ value: TimeInterval) -> String {
+        let seconds = max(Int(value.rounded()), 0)
+        let hours = seconds / 3600
+        let minutes = (seconds % 3600) / 60
+        let remainingSeconds = seconds % 60
+        return hours > 0
+            ? String(format: "%d:%02d:%02d", hours, minutes, remainingSeconds)
+            : String(format: "%02d:%02d", minutes, remainingSeconds)
+    }
+    static func formattedDelta(currentTime: TimeInterval, anchorTime: TimeInterval) -> String? {
+        let deltaSeconds = Int(currentTime.rounded()) - Int(anchorTime.rounded())
+        guard deltaSeconds != 0 else { return nil }
+        let sign = deltaSeconds > 0 ? "+" : "-"
+        return "\(sign)\(formattedDuration(TimeInterval(abs(deltaSeconds))))"
+    }
+    static func fineScrubHint(for scale: Double) -> String? {
+        guard scale.isFinite, scale < 0.99 else { return nil }
+        if scale <= 0.30 { return "逐帧微调 · 0.25× 精确定位" }
+        return "精细拖动 · 0.5× 半速定位"
+    }
+}
+
 struct PlayerSeekPreviewPresentation {
     let progress: Double
     let duration: TimeInterval
     let image: UIImage?
     let imageAspectRatio: CGFloat?
     let isLoading, isCancelPending: Bool
+    var anchorProgress: Double = 0
+    var fineScrubScale: Double = 1.0
     var currentTime: TimeInterval { min(max(progress, 0), 1) * duration }
+    var anchorTime: TimeInterval { min(max(anchorProgress, 0), 1) * duration }
+    var deltaText: String? { PlayerSeekPreviewFormatter.formattedDelta(currentTime: currentTime, anchorTime: anchorTime) }
+    var fineScrubHintText: String? { PlayerSeekPreviewFormatter.fineScrubHint(for: fineScrubScale) }
 }
 
 @MainActor final class PlayerSeekPreviewModelBox: ObservableObject { let model = PlayerSeekPreviewModel() }
@@ -320,6 +348,8 @@ struct PlayerSeekPreviewPresentation {
     private var activeSource: PlayerScrubInteractionSource?
     private var activeTile: VideoShotTile?
     private var activeImage: UIImage?
+    private var anchorProgress: Double = 0
+    private var fineScrubScale: Double = 1.0
     private var frameCache = [VideoShotTile: UIImage]()
     private var frameCacheOrder = [VideoShotTile]()
     private var metadataLoadTask, imageLoadTask: Task<Void, Never>?
@@ -340,6 +370,8 @@ struct PlayerSeekPreviewPresentation {
         scrubState.update(source: source)
         activeTile = nil
         activeImage = nil
+        anchorProgress = min(max(progress, 0), 1)
+        fineScrubScale = 1.0
         publish(progress: progress, duration: duration, isCancelPending: false)
         guard let context, let api else { return }
         prepareMetadataIfNeeded(api: api, context: context)
@@ -360,6 +392,12 @@ struct PlayerSeekPreviewPresentation {
         guard let presentation else { return }
         publish(progress: presentation.progress, duration: presentation.duration, isCancelPending: isPending)
     }
+    func updateFineScrubScale(_ scale: Double) {
+        let resolvedScale = scale.isFinite && scale > 0 ? scale : 1.0
+        guard abs(resolvedScale - fineScrubScale) > 0.001 else { return }
+        fineScrubScale = resolvedScale
+        refreshPresentation()
+    }
     func endScrub() {
         if case .waiting = metadataState {
             metadataLoadGeneration &+= 1
@@ -373,6 +411,8 @@ struct PlayerSeekPreviewPresentation {
         scrubState.update(source: nil)
         activeTile = nil
         activeImage = nil
+        anchorProgress = 0
+        fineScrubScale = 1.0
         imageLoadGeneration &+= 1
         imageLoadTask?.cancel()
         imageLoadTask = nil
@@ -497,7 +537,8 @@ struct PlayerSeekPreviewPresentation {
             }
         presentation = PlayerSeekPreviewPresentation(
             progress: min(max(progress, 0), 1), duration: duration, image: activeImage,
-            imageAspectRatio: metadata?.previewAspectRatio, isLoading: isLoading, isCancelPending: isCancelPending)
+            imageAspectRatio: metadata?.previewAspectRatio, isLoading: isLoading, isCancelPending: isCancelPending,
+            anchorProgress: anchorProgress, fineScrubScale: fineScrubScale)
     }
     private func record(_ message: String) {
         guard let metricsID = activeContext?.bvid ?? metadataContext?.bvid, !metricsID.isEmpty else { return }
@@ -525,23 +566,44 @@ struct PlayerSeekPreviewOverlay: View {
     var body: some View {
         VStack(spacing: 6) {
             if presentation.isCancelPending {
-                Text("松开手指，取消进退").font(.caption2.weight(.semibold)).lineLimit(1)
+                Label("松开手指，取消进退", systemImage: "arrow.uturn.backward")
+                    .font(.footnote.weight(.semibold))
+                    .lineLimit(1)
             } else {
                 previewImage
-                Text(timeText).font(.caption2.weight(.semibold)).lineLimit(1).monospacedDigit()
+                HStack(spacing: 6) {
+                    Text(timeText)
+                        .font(.footnote.weight(.semibold))
+                        .lineLimit(1)
+                        .monospacedDigit()
+                    if let deltaText = presentation.deltaText {
+                        Text(deltaText)
+                            .font(.caption2.weight(.bold))
+                            .monospacedDigit()
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Color.white.opacity(0.20), in: Capsule())
+                    }
+                }
+                if let fineHint = presentation.fineScrubHintText {
+                    Label(fineHint, systemImage: "arrow.up.and.down")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.white.opacity(0.92))
+                        .lineLimit(1)
+                }
             }
-        }.biliLiquidGlassForeground(shadowOpacity: 0.20).padding(.horizontal, 10).padding(.vertical, 8)
-            .biliPlayerClearGlass(interactive: false, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        }.biliLiquidGlassForeground(shadowOpacity: 0.24).padding(.horizontal, 12).padding(.vertical, 9)
+            .biliPlayerLegibleClearGlass(interactive: false, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             .accessibilityElement(children: .combine)
-            .accessibilityLabel(presentation.isCancelPending ? "松开手指，取消进退" : timeText)
+            .accessibilityLabel(accessibilityDescription)
     }
     @ViewBuilder private var previewImage: some View {
         if let image = presentation.image {
             Image(uiImage: image).resizable().scaledToFit().frame(width: previewWidth, height: previewHeight)
-                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
         } else if presentation.isLoading {
             ZStack {
-                RoundedRectangle(cornerRadius: 6, style: .continuous).fill(.black.opacity(0.18))
+                RoundedRectangle(cornerRadius: 7, style: .continuous).fill(.black.opacity(0.24))
                 ProgressView().controlSize(.small).tint(.white).accessibilityHidden(true)
             }.frame(width: previewWidth, height: previewHeight)
         }
@@ -552,15 +614,14 @@ struct PlayerSeekPreviewOverlay: View {
         return aspectRatio > 0 ? min(max(previewWidth / aspectRatio, 64), 112) : 90
     }
     private var timeText: String {
-        "\(formatDuration(presentation.currentTime)) / \(formatDuration(presentation.duration))"
+        "\(PlayerSeekPreviewFormatter.formattedDuration(presentation.currentTime)) / \(PlayerSeekPreviewFormatter.formattedDuration(presentation.duration))"
     }
-    private func formatDuration(_ value: TimeInterval) -> String {
-        let seconds = max(Int(value.rounded()), 0)
-        let hours = seconds / 3600
-        let minutes = (seconds % 3600) / 60
-        let remainingSeconds = seconds % 60
-        return hours > 0 ? String(format: "%d:%02d:%02d", hours, minutes, remainingSeconds)
-            : String(format: "%02d:%02d", minutes, remainingSeconds)
+    private var accessibilityDescription: String {
+        if presentation.isCancelPending { return "松开手指，取消进退" }
+        var parts = [timeText]
+        if let delta = presentation.deltaText { parts.append(delta) }
+        if let fineHint = presentation.fineScrubHintText { parts.append(fineHint) }
+        return parts.joined(separator: "，")
     }
 }
 
@@ -788,12 +849,17 @@ struct PlayerSpeedBoostIndicator: View {
         let animation: Animation? = reduceMotion ? nil : .easeInOut(duration: 0.14)
         Group {
             if phase == .locked, let onUnlock {
-                Button(action: onUnlock) { pillContent }.buttonStyle(.plain)
+                Button(action: onUnlock) {
+                    pillContent
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                }.buttonStyle(.plain)
             } else { pillContent }
         }.accessibilityElement(children: .combine).accessibilityLabel(accessibilityLabel)
             .accessibilityAddTraits(phase == .locked ? .isButton : .updatesFrequently)
             .accessibilityIdentifier("ui.player.speedBoostIndicator")
-            .scaleEffect(phase == .boosting || phase == .locked ? 1 : 0.96).opacity(phase == .restoring ? 0.82 : 1)
+            .scaleEffect(reduceMotion || phase == .boosting || phase == .locked ? 1 : 0.96)
+            .opacity(phase == .restoring ? 0.82 : 1)
             .animation(animation, value: phase).animation(animation, value: rateTitle)
             .animation(animation, value: isLockTargetHighlighted)
     }
@@ -803,16 +869,16 @@ struct PlayerSpeedBoostIndicator: View {
                 Image(systemName: systemImage).font(.caption.weight(.bold))
                 Text(primaryText).font(.caption.weight(.bold)).monospacedDigit()
                     .contentTransition(reduceMotion ? .identity : .numericText())
-            }.biliLiquidGlassForeground(shadowOpacity: 0.20).padding(.horizontal, 12).frame(height: 30)
-                .biliPlayerClearGlass(interactive: phase == .locked && onUnlock != nil, in: Capsule()).overlay {
+            }.biliLiquidGlassForeground(shadowOpacity: 0.24).padding(.horizontal, 13).frame(height: 32)
+                .biliPlayerLegibleClearGlass(interactive: phase == .locked && onUnlock != nil, in: Capsule()).overlay {
                     if phase == .boosting && isLockTargetHighlighted {
-                        Capsule().strokeBorder(Color.white.opacity(0.75), lineWidth: 1.2)
+                        Capsule().strokeBorder(Color.white.opacity(0.80), lineWidth: 1.2)
                     }
                 }
             if phase == .boosting {
                 Text(isLockTargetHighlighted ? "松手锁定倍速" : "左右滑调速 · 上滑锁定").font(.caption2.weight(.medium))
-                    .foregroundStyle(.white.opacity(0.92)).padding(.horizontal, 8).padding(.vertical, 3)
-                    .background(.black.opacity(0.45), in: Capsule())
+                    .foregroundStyle(.white.opacity(0.95)).padding(.horizontal, 9).padding(.vertical, 3.5)
+                    .background(.black.opacity(0.54), in: Capsule())
             }
         }
     }

@@ -253,7 +253,8 @@ private struct BiliPlayerViewContent: View {
             surfaceGestureLayer.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center).background(.black)
                 .zIndex(0)
             BiliPlayerSurfaceOverlayLayer(
-                state: state, speedBoostModel: context.speedBoostModel, seekPreviewModel: context.seekPreviewModel)
+                state: state, speedBoostModel: context.speedBoostModel, seekPreviewModel: context.seekPreviewModel,
+                onUnlockSpeedBoost: renderState.speedBoostActions.unlock)
             BiliPlayerControlsOverlayLayer(state: state, playbackControls: AnyView(playbackControls),
                 scrubState: context.seekPreviewModel.scrubState)
         }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center).background(.black)
@@ -325,7 +326,10 @@ private struct BiliPlayerViewContent: View {
             topTrailingControlsAccessory: cfg.showsMoreControls ? AnyView(moreButton) : nil,
             isFullscreenActive: cfg.isFullscreenActive, controlsBottomLift: cfg.controlsBottomLift,
             controlsHorizontalInset: cfg.controlsHorizontalInset, contentInsets: EdgeInsets(),
-            errorMessage: context.surfaceState.errorMessage)
+            errorMessage: context.surfaceState.errorMessage,
+            recentSponsorBlockSkipNotice: context.surfaceState.recentSponsorBlockSkipNotice,
+            onUndoSponsorBlockSkip: { context.viewModel.undoRecentSponsorBlockSkip() },
+            onRetryPlayback: { context.viewModel.retryPlaybackFromError() })
     }
 }
 

@@ -353,7 +353,9 @@ extension VideoDetailViewModel {
             detail: detail, comments: comments, state: commentState, loadMoreState: commentLoadMoreState,
             selectedSort: selectedCommentSort, didCompleteInitialLoad: didCompleteInitialCommentLoad,
             hasMoreComments: hasMoreComments, foldCard: commentFoldCard,
-            isLoadingFoldedComments: isLoadingFoldedComments)
+            isLoadingFoldedComments: isLoadingFoldedComments,
+            inputDisable: commentListState.subjectControl?.inputDisable ?? false,
+            inputDisableText: commentListState.subjectControl?.rootText)
     }
     func refreshDetailDisplayMetrics() { detailDisplayMetrics = VideoDetailDisplayMetrics(video: detail) }
     func refreshUploaderFanCountText() {

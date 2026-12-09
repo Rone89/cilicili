@@ -2339,8 +2339,14 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
                 context: renderContext, renderState: renderState, contentInsets: EdgeInsets())
             ZStack {
                 if isAudioOnlyPlayback {
-                    VideoListenArtworkLayer(video: overlaySnapshot.historyVideo, isLandscape: isLandscape)
-                        .allowsHitTesting(false).zIndex(0.5)
+                    VideoListenArtworkLayer(
+                        video: overlaySnapshot.historyVideo,
+                        isLandscape: isLandscape,
+                        sleepTimerOption: detailViewModel.videoListenSleepTimerOption,
+                        sleepTimerDeadline: detailViewModel.videoListenSleepTimerDeadline
+                    )
+                    .allowsHitTesting(false)
+                    .zIndex(0.5)
                 }
                 if shouldKeepChromeMounted {
                     Group {
@@ -2567,7 +2573,31 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
     }
     private var videoListenQuickControls: some View {
         let metrics = controlMetrics
+        let isSwitchingToVideo = overlaySnapshot.isSwitchingVideoListenMode
         return HStack(spacing: metrics.controlSpacing) {
+            Button {
+                guard !isSwitchingToVideo else { return }
+                Haptics.light()
+                detailViewModel.setVideoListenModeEnabled(false)
+            } label: {
+                HStack(spacing: 5) {
+                    if isSwitchingToVideo {
+                        ProgressView().controlSize(.mini).tint(.white).accessibilityHidden(true)
+                    } else {
+                        Image(systemName: "video.fill")
+                            .font(.system(size: max(metrics.iconSize - 1, 12), weight: .semibold))
+                    }
+                    Text("看画面")
+                        .font(.caption.weight(.semibold))
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 11)
+                .frame(height: metrics.controlHeight)
+            }
+            .disabled(isSwitchingToVideo)
+            .biliPlayerCompactGlassCapsule(metrics: metrics)
+            .accessibilityLabel("切回视频画面")
+            .accessibilityIdentifier("ui.player.listen.returnToVideo")
             PlayerNativeGlassIconButton(
                 systemName: "list.bullet", accessibilityLabel: "播放列表，\(detailViewModel.videoListenQueueAccessoryTitle)",
                 metrics: metrics
@@ -2806,7 +2836,17 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
             isFullscreenActive: context.configuration.isFullscreenActive,
             controlsBottomLift: context.configuration.controlsBottomLift,
             controlsHorizontalInset: context.configuration.controlsHorizontalInset, contentInsets: contentInsets,
-            errorMessage: context.surfaceState.errorMessage)
+            errorMessage: context.surfaceState.errorMessage,
+            recentSponsorBlockSkipNotice: context.surfaceState.recentSponsorBlockSkipNotice,
+            onUndoSponsorBlockSkip: { viewModel.undoRecentSponsorBlockSkip() },
+            onRetryPlayback: {
+                Haptics.light()
+                if detailViewModel.selectedPlayVariant == nil {
+                    Task { await detailViewModel.retryPlayURL() }
+                } else {
+                    viewModel.retryPlaybackFromError()
+                }
+            })
     }
     private func prepareUserSeekWarmupIfNeeded(_ progress: Double, force: Bool = false) {
         let clampedProgress = min(max(progress, 0), 1)
@@ -2842,6 +2882,8 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
 private struct VideoListenArtworkLayer: View {
     let video: VideoItem
     let isLandscape: Bool
+    var sleepTimerOption: VideoListenSleepTimerOption = .off
+    var sleepTimerDeadline: Date? = nil
     private let artworkAspectRatio: CGFloat = 16.0 / 9.0
     var body: some View {
         GeometryReader { proxy in
@@ -2851,7 +2893,16 @@ private struct VideoListenArtworkLayer: View {
                 Color.black.opacity(0.52)
                 if proxy.size.height < 280 { compactContent(in: proxy.size) } else { regularContent(in: proxy.size) }
             }
-        }.clipped().accessibilityElement(children: .ignore).accessibilityLabel("听视频中，\(video.title)，\(ownerName)")
+        }.clipped().accessibilityElement(children: .ignore).accessibilityLabel(accessibilitySummary)
+    }
+    private var accessibilitySummary: String {
+        if sleepTimerOption == .endOfCurrent {
+            return "听视频中，播完当前后暂停，\(video.title)，\(ownerName)"
+        }
+        if let deadline = sleepTimerDeadline {
+            return "听视频中，定时关闭剩余 \(VideoListenSleepTimerCountdownFormatter.text(deadline: deadline))，\(video.title)，\(ownerName)"
+        }
+        return "听视频中，\(video.title)，\(ownerName)"
     }
     private var backgroundArtwork: some View {
         CachedRemoteImage(
@@ -2896,9 +2947,36 @@ private struct VideoListenArtworkLayer: View {
     }
     private func metadata(alignment: HorizontalAlignment, textAlignment: TextAlignment) -> some View {
         VStack(alignment: alignment, spacing: 6) {
-            Label("听视频中", systemImage: "headphones").font(.caption.weight(.semibold)).foregroundStyle(.white)
+            HStack(spacing: 6) {
+                Label("听视频中", systemImage: "headphones")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.white)
+                sleepTimerPassiveBadge
+            }
             Text(video.title).font(.headline).foregroundStyle(.white).multilineTextAlignment(textAlignment).lineLimit(2)
             Text(ownerName).font(.subheadline).foregroundStyle(.white.opacity(0.76)).lineLimit(1)
+        }
+    }
+    @ViewBuilder private var sleepTimerPassiveBadge: some View {
+        if let deadline = sleepTimerDeadline {
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                Label(
+                    "\(VideoListenSleepTimerCountdownFormatter.text(deadline: deadline, now: context.date)) 后暂停",
+                    systemImage: "moon.zzz.fill"
+                )
+                .font(.caption2.monospacedDigit().weight(.semibold))
+                .foregroundStyle(.white.opacity(0.92))
+                .padding(.horizontal, 7)
+                .padding(.vertical, 2.5)
+                .background(Color.white.opacity(0.16), in: Capsule())
+            }
+        } else if sleepTimerOption == .endOfCurrent {
+            Label("播完当前暂停", systemImage: "moon.zzz.fill")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.white.opacity(0.92))
+                .padding(.horizontal, 7)
+                .padding(.vertical, 2.5)
+                .background(Color.white.opacity(0.16), in: Capsule())
         }
     }
     private var ownerName: String {
