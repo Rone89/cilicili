@@ -19,19 +19,35 @@ nonisolated enum CommentComposerAccessPolicy {
         let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return trimmed.isEmpty ? nil : trimmed
     }
+    static func normalizedActiveCountText(_ raw: String?) -> String? {
+        guard let normalized = normalizedCountText(raw), normalized != "0" else { return nil }
+        return normalized
+    }
+    static func resolvedComposerPlaceholder(
+        replyCountText: String?, isInputDisabled: Bool = false, disabledPlaceholder: String? = nil
+    ) -> String {
+        if isInputDisabled {
+            return resolvedDisabledPlaceholder(rootText: disabledPlaceholder)
+        }
+        if let countText = normalizedActiveCountText(replyCountText) {
+            return "\(countText)条评论，\(CommentComposerTriggerButton.placeholder)"
+        }
+        return CommentComposerTriggerButton.placeholder
+    }
 }
 
 struct CommentComposerTriggerButton: View {
-    static let placeholder = "加入评论大军……"
+    nonisolated static let placeholder = "加入评论大军……"
     static let minHeight: CGFloat = CommentHeaderMetrics.controlMinHeight
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var replyCountText: String? = nil
     var isInteractive = true
     var isInputDisabled = false
     var disabledPlaceholder: String? = nil
     let action: () -> Void
     private var displayPlaceholder: String {
-        isInputDisabled
-            ? CommentComposerAccessPolicy.resolvedDisabledPlaceholder(rootText: disabledPlaceholder)
-            : Self.placeholder
+        CommentComposerAccessPolicy.resolvedComposerPlaceholder(
+            replyCountText: replyCountText, isInputDisabled: isInputDisabled, disabledPlaceholder: disabledPlaceholder)
     }
     var body: some View {
         Button(action: action) {
@@ -49,9 +65,11 @@ struct CommentComposerTriggerButton: View {
                             .truncationMode(.tail)
                     }
                 } else {
-                    Text(Self.placeholder)
+                    Text(displayPlaceholder)
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                        .contentTransition(reduceMotion ? .identity : .numericText())
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
@@ -71,7 +89,6 @@ struct CommentComposerTriggerButton: View {
 }
 
 struct CommentHeaderBar: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let selectedSort: CommentSort
     var replyCountText: String? = nil
     var isInteractive = true
@@ -81,29 +98,14 @@ struct CommentHeaderBar: View {
     let onOpenCommentComposer: (() -> Void)?
     let selectSort: (CommentSort) -> Void
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if let countText = CommentComposerAccessPolicy.normalizedCountText(replyCountText) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text("评论")
-                        .font(.headline)
-                        .foregroundStyle(.primary)
-                    Text(countText)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
-                        .contentTransition(reduceMotion ? .identity : .numericText())
-                }
-                .accessibilityElement(children: .combine)
-                .accessibilityIdentifier("comments.header.count")
-            }
-            HStack(alignment: .center, spacing: CommentHeaderMetrics.spacing) {
-                CommentComposerTriggerButton(
-                    isInteractive: isInteractive && canCompose && onOpenCommentComposer != nil,
-                    isInputDisabled: isInputDisabled,
-                    disabledPlaceholder: disabledPlaceholder,
-                    action: { onOpenCommentComposer?() })
-                CommentSortControl(selectedSort: selectedSort, isInteractive: isInteractive, selectSort: selectSort)
-            }
+        HStack(alignment: .center, spacing: CommentHeaderMetrics.spacing) {
+            CommentComposerTriggerButton(
+                replyCountText: replyCountText,
+                isInteractive: isInteractive && canCompose && onOpenCommentComposer != nil,
+                isInputDisabled: isInputDisabled,
+                disabledPlaceholder: disabledPlaceholder,
+                action: { onOpenCommentComposer?() })
+            CommentSortControl(selectedSort: selectedSort, isInteractive: isInteractive, selectSort: selectSort)
         }
     }
 }

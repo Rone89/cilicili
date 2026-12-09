@@ -1168,18 +1168,9 @@ private struct VideoDetailSplitCommentsHeaderBar: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(alignment: .center, spacing: 8) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text("评论")
-                        .font(.headline)
-                        .foregroundStyle(.primary)
-                    if let replyCountText = store.replyCountText, !replyCountText.isEmpty {
-                        Text(replyCountText)
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .monospacedDigit()
-                            .contentTransition(.numericText())
-                    }
-                }
+                Text("评论")
+                    .font(.headline)
+                    .foregroundStyle(.primary)
                 Spacer(minLength: 8)
                 CommentSortControl(
                     selectedSort: store.selectedSort, isInteractive: true, style: .compact,
@@ -1253,10 +1244,18 @@ struct VideoDetailSplitCommentsPane: View {
 }
 
 struct VideoDetailSplitColumnBottomToolbar: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ObservedObject var commentsStore: VideoDetailCommentsRenderStore
     let navigationHistory: NavigationHistoryContext?
     let onNavigateBack: () -> Void
     let onOpenCommentComposer: (() -> Void)?
     let onOpenDanmakuComposer: (() -> Void)?
+    private var composerPlaceholder: String {
+        CommentComposerAccessPolicy.resolvedComposerPlaceholder(
+            replyCountText: commentsStore.replyCountText,
+            isInputDisabled: commentsStore.inputDisable,
+            disabledPlaceholder: commentsStore.inputDisableText)
+    }
     var body: some View {
         GlassEffectContainer(spacing: 10) {
             HStack(spacing: 10) {
@@ -1274,28 +1273,40 @@ struct VideoDetailSplitColumnBottomToolbar: View {
                             interactive: true, in: Circle())
                 }
                 if let onOpenCommentComposer {
+                    let isInputDisabled = commentsStore.inputDisable
                     Button(action: onOpenCommentComposer) {
                         HStack(spacing: 8) {
-                            Text(CommentComposerTriggerButton.placeholder)
+                            if isInputDisabled {
+                                Image(systemName: "lock.fill")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.tertiary)
+                                    .accessibilityHidden(true)
+                            }
+                            Text(composerPlaceholder)
                                 .font(.subheadline)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(isInputDisabled ? .tertiary : .secondary)
+                                .monospacedDigit()
+                                .contentTransition(reduceMotion ? .identity : .numericText())
                                 .lineLimit(1)
                                 .truncationMode(.tail)
                             Spacer(minLength: 4)
-                            Image(systemName: "square.and.pencil")
-                                .font(.system(size: 15, weight: .medium))
-                                .foregroundStyle(.primary)
+                            if !isInputDisabled {
+                                Image(systemName: "square.and.pencil")
+                                    .font(.system(size: 15, weight: .medium))
+                                    .foregroundStyle(.primary)
+                            }
                         }
                         .padding(.horizontal, 14)
                         .frame(maxWidth: .infinity, minHeight: 44, maxHeight: 44)
                         .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
+                    .disabled(isInputDisabled)
                     .tint(.primary)
-                    .accessibilityLabel(CommentComposerTriggerButton.placeholder)
-                    .accessibilityHint("轻点打开评论输入弹窗")
+                    .accessibilityLabel(composerPlaceholder)
+                    .accessibilityHint(isInputDisabled ? "评论区已关闭输入" : "轻点打开评论输入弹窗")
                     .accessibilityIdentifier("comments.header")
-                    .biliGlassEffect(interactive: true, in: Capsule())
+                    .biliGlassEffect(interactive: !isInputDisabled, in: Capsule())
                 } else {
                     Spacer(minLength: 8)
                 }

@@ -78,6 +78,13 @@ enum CommentInteractionSettings {
 
 @MainActor enum CommentCopyAction { static func copy(_ text: String) { UIPasteboard.general.string = text } }
 
+nonisolated enum CommentContextMenuPolicy {
+    static let saveCommentShareCardTitle = "生成评论分享卡"
+    static let saveThreadShareCardTitle = "生成对话链分享卡"
+    static let saveCommentShareCardSymbol = "photo.badge.arrow.down"
+    static let saveThreadShareCardSymbol = "rectangle.stack"
+}
+
 private struct CommentActionsMenu: ViewModifier {
     @Environment(\.commentModerationContext) private var moderationContext
     @Environment(\.commentActionCoordinator) private var coordinator
@@ -92,61 +99,78 @@ private struct CommentActionsMenu: ViewModifier {
         let hasModeration = comment != nil && moderationContext != nil
         if copyText != nil || replyAction != nil || hasModeration || (comment != nil && coordinator != nil) {
             content.contextMenu {
-                if let replyAction { Button("回复", systemImage: "arrowshape.turn.up.left", action: replyAction) }
-                if let copyText {
-                    Button(copyTitle, systemImage: "doc.on.doc") { CommentCopyAction.copy(copyText) }
-                    if let coordinator {
-                        Button("自由选择与过滤", systemImage: "text.viewfinder") {
-                            coordinator.presentFreeCopy(text: copyText)
+                Section {
+                    if let replyAction { Button("回复", systemImage: "arrowshape.turn.up.left", action: replyAction) }
+                    if let comment, let moderationContext {
+                        let isDisliked = moderationContext.isDisliked(comment)
+                        Button(
+                            isDisliked ? "取消点踩" : "点踩",
+                            systemImage: isDisliked ? "hand.thumbsdown.fill" : "hand.thumbsdown"
+                        ) { Task { await moderationContext.toggleDislike(comment) } }
+                        if moderationContext.canPin(comment) {
+                            Button(
+                                comment.isPinned ? "取消置顶" : "设为置顶",
+                                systemImage: comment.isPinned ? "pin.slash" : "pin"
+                            ) { Task { await moderationContext.togglePin(comment) } }
                         }
                     }
                 }
-                if let comment, let coordinator {
-                    Button("保存评论图片", systemImage: "photo.on.rectangle") {
-                        coordinator.presentShareCard(
-                            CommentShareCardPayload(
-                                comments: [comment], target: moderationContext?.target,
-                                contentOwnerMID: moderationContext?.contentOwnerMID))
+                Section {
+                    if let copyText {
+                        Button(copyTitle, systemImage: "doc.on.doc") { CommentCopyAction.copy(copyText) }
+                        if let coordinator {
+                            Button("自由选择与过滤", systemImage: "text.viewfinder") {
+                                coordinator.presentFreeCopy(text: copyText)
+                            }
+                        }
                     }
-                    if let replyChainProvider, (comment.rootID ?? 0) > 0, comment.rootID != comment.rpid {
-                        Button("保存对话链图片", systemImage: "rectangle.stack") {
-                            let chain = replyChainProvider(comment)
+                    if let comment, let coordinator {
+                        Button(
+                            CommentContextMenuPolicy.saveCommentShareCardTitle,
+                            systemImage: CommentContextMenuPolicy.saveCommentShareCardSymbol
+                        ) {
                             coordinator.presentShareCard(
                                 CommentShareCardPayload(
-                                    comments: chain.isEmpty ? [comment] : chain, target: moderationContext?.target,
+                                    comments: [comment], target: moderationContext?.target,
                                     contentOwnerMID: moderationContext?.contentOwnerMID))
+                        }
+                        if let replyChainProvider, (comment.rootID ?? 0) > 0, comment.rootID != comment.rpid {
+                            Button(
+                                CommentContextMenuPolicy.saveThreadShareCardTitle,
+                                systemImage: CommentContextMenuPolicy.saveThreadShareCardSymbol
+                            ) {
+                                let chain = replyChainProvider(comment)
+                                coordinator.presentShareCard(
+                                    CommentShareCardPayload(
+                                        comments: chain.isEmpty ? [comment] : chain, target: moderationContext?.target,
+                                        contentOwnerMID: moderationContext?.contentOwnerMID))
+                            }
                         }
                     }
                 }
                 if let comment, let moderationContext {
-                    let isDisliked = moderationContext.isDisliked(comment)
-                    Button(
-                        isDisliked ? "取消点踩" : "点踩", systemImage: isDisliked ? "hand.thumbsdown.fill" : "hand.thumbsdown"
-                    ) { Task { await moderationContext.toggleDislike(comment) } }
-                    if moderationContext.canPin(comment) {
-                        Button(comment.isPinned ? "取消置顶" : "设为置顶", systemImage: comment.isPinned ? "pin.slash" : "pin")
-                        { Task { await moderationContext.togglePin(comment) } }
-                    }
-                    if moderationContext.canDelete(comment) {
-                        Button("删除评论", systemImage: "trash", role: .destructive) {
-                            if let coordinator {
-                                coordinator.requestDelete(comment, context: moderationContext)
-                            } else {
-                                Task { await moderationContext.deleteComment(comment) }
-                            }
-                        }
-                    } else if comment.rpid > 0 {
-                        if let coordinator {
-                            Button("举报评论", systemImage: "exclamationmark.bubble") {
-                                coordinator.requestReport(comment, context: moderationContext)
-                            }
-                        }
-                        if moderationContext.canBlockAuthor(comment) {
-                            Button("屏蔽该用户", systemImage: "person.slash", role: .destructive) {
+                    Section {
+                        if moderationContext.canDelete(comment) {
+                            Button("删除评论", systemImage: "trash", role: .destructive) {
                                 if let coordinator {
-                                    coordinator.requestBlock(comment, context: moderationContext)
+                                    coordinator.requestDelete(comment, context: moderationContext)
                                 } else {
-                                    Task { await moderationContext.blockAuthor(of: comment) }
+                                    Task { await moderationContext.deleteComment(comment) }
+                                }
+                            }
+                        } else if comment.rpid > 0 {
+                            if let coordinator {
+                                Button("举报评论", systemImage: "exclamationmark.bubble") {
+                                    coordinator.requestReport(comment, context: moderationContext)
+                                }
+                            }
+                            if moderationContext.canBlockAuthor(comment) {
+                                Button("屏蔽该用户", systemImage: "person.slash", role: .destructive) {
+                                    if let coordinator {
+                                        coordinator.requestBlock(comment, context: moderationContext)
+                                    } else {
+                                        Task { await moderationContext.blockAuthor(of: comment) }
+                                    }
                                 }
                             }
                         }
@@ -249,15 +273,29 @@ struct CommentLikeTarget: Equatable, Sendable {
     }
 }
 
+nonisolated enum CommentLikePresentationPolicy {
+    static let minimumHitSize: CGFloat = 44
+    static func visibleCountText(for likeCount: Int) -> String? {
+        guard likeCount > 0 else { return nil }
+        return BiliFormatters.compactCount(likeCount)
+    }
+    static func accessibilityValue(for likeCount: Int) -> String {
+        "\(max(0, likeCount)) 个赞"
+    }
+}
+
 struct CommentLikeButton: View {
     @Environment(\.commentLikeTarget) private var target
+    @Environment(\.commentModerationContext) private var moderationContext
+    @Environment(\.commentActionCoordinator) private var coordinator
     @Environment(\.appThemeTintColor) private var appTintColor
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject private var dependencies: AppDependencies
     let comment: Comment
     private let likeStore: CommentLikeStateStore
     @State private var displayState: CommentLikeDisplayState?
     @State private var isMutating = false
-    @State private var errorMessage: String?
+    @State private var fallbackErrorMessage: String?
     init(comment: Comment, likeStore: CommentLikeStateStore = .shared) {
         self.comment = comment
         self.likeStore = likeStore
@@ -266,38 +304,72 @@ struct CommentLikeButton: View {
         let resolved = effectiveState
         Group {
             if target != nil {
-                Button(action: toggleLike) { badge(for: resolved) }.buttonStyle(.plain).disabled(
-                    isMutating || likeStore.isMutating(entryKey)
-                ).accessibilityLabel(resolved.isLiked ? "取消点赞评论" : "点赞评论").accessibilityValue(
-                    "\(resolved.likeCount) 个赞")
+                Button(action: toggleLike) { badge(for: resolved) }
+                    .buttonStyle(.plain)
+                    .disabled(isMutating || likeStore.isMutating(entryKey))
+                    .accessibilityLabel(resolved.isLiked ? "取消点赞评论" : "点赞评论")
+                    .accessibilityValue(CommentLikePresentationPolicy.accessibilityValue(for: resolved.likeCount))
+                    .accessibilityAddTraits(resolved.isLiked ? .isSelected : [])
             } else {
                 badge(for: resolved)
             }
         }.onChange(of: comment.rpid) { _, _ in
             isMutating = false
-            errorMessage = nil
+            fallbackErrorMessage = nil
             displayState = likeStore.resolvedState(for: comment, key: entryKey)
         }.onChange(of: syncSignature) { _, _ in
             guard !isMutating else { return }
             displayState = likeStore.resolvedState(for: comment, key: entryKey)
         }.onReceive(likeStore.didChange) { change in
             guard change.key == entryKey else { return }
-            if displayState != change.state { withAnimation(.snappy(duration: 0.2)) { displayState = change.state } }
-        }.alert("评论点赞", isPresented: showsError) {
+            if displayState != change.state {
+                applyStateChange(change.state)
+            }
+        }.alert("评论点赞", isPresented: showsFallbackError) {
             Button("好", role: .cancel) {}
         } message: {
-            Text(errorMessage ?? "操作失败")
+            Text(fallbackErrorMessage ?? "操作失败")
         }.dynamicCommentHitArea(.control)
     }
     private func badge(for state: CommentLikeDisplayState) -> some View {
-        Label(
-            BiliFormatters.compactCount(state.likeCount),
-            systemImage: state.isLiked ? "hand.thumbsup.fill" : "hand.thumbsup"
-        ).font(.caption.weight(.medium)).monospacedDigit().labelStyle(.titleAndIcon).lineLimit(1).minimumScaleFactor(
-            0.82
-        ).foregroundStyle(state.isLiked ? appTintColor : CommentPalette.secondaryMeta).frame(height: 22).padding(
-            .vertical, 10
-        ).padding(.horizontal, 6).contentShape(Rectangle()).padding(.vertical, -10).padding(.trailing, -6)
+        let countText = CommentLikePresentationPolicy.visibleCountText(for: state.likeCount)
+        return HStack(spacing: 3.5) {
+            Image(systemName: state.isLiked ? "hand.thumbsup.fill" : "hand.thumbsup")
+                .imageScale(.small)
+            if let countText {
+                Text(countText)
+                    .monospacedDigit()
+                    .contentTransition(reduceMotion ? .identity : .numericText())
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.82)
+            }
+        }
+        .font(.caption.weight(.medium))
+        .foregroundStyle(state.isLiked ? appTintColor : CommentPalette.secondaryMeta)
+        .frame(minWidth: 32, minHeight: 22, alignment: .trailing)
+        .padding(.vertical, 11)
+        .padding(.horizontal, 6)
+        .contentShape(Rectangle())
+        .padding(.vertical, -11)
+        .padding(.trailing, -6)
+    }
+    private func applyStateChange(_ next: CommentLikeDisplayState) {
+        if reduceMotion {
+            displayState = next
+        } else {
+            withAnimation(.snappy(duration: 0.2)) { displayState = next }
+        }
+    }
+    private func emitNonBlockingFeedback(_ message: String) {
+        UINotificationFeedbackGenerator().notificationOccurred(.warning)
+        UIAccessibility.post(notification: .announcement, argument: message)
+        if let coordinator {
+            coordinator.showToast(message)
+        } else if let moderationContext {
+            moderationContext.onToast(message)
+        } else {
+            fallbackErrorMessage = message
+        }
     }
     private var interactionAccountScope: String {
         let account = dependencies.sessionStore.credentialSnapshot(
@@ -316,15 +388,17 @@ struct CommentLikeButton: View {
         let keyPart = entryKey.map { "\($0.accountScope)|\($0.oid)|\($0.type)|\($0.rpid)" } ?? "none"
         return "\(keyPart)|\(comment.likeState ?? -1)|\(comment.like ?? -1)"
     }
-    private var showsError: Binding<Bool> {
-        Binding(get: { errorMessage != nil }, set: { isPresented in if !isPresented { errorMessage = nil } })
+    private var showsFallbackError: Binding<Bool> {
+        Binding(
+            get: { fallbackErrorMessage != nil },
+            set: { isPresented in if !isPresented { fallbackErrorMessage = nil } })
     }
     private func toggleLike() {
         guard !isMutating, let target, let key = entryKey else { return }
         let account = dependencies.sessionStore.credentialSnapshot(
             for: .interaction, multiAccountEnabled: dependencies.libraryStore.multiAccountEnabled)
         guard account.isLoggedIn else {
-            errorMessage = "请先登录互动账号"
+            emitNonBlockingFeedback("请先登录互动账号")
             return
         }
         guard likeStore.beginMutation(for: key) else { return }
@@ -332,7 +406,7 @@ struct CommentLikeButton: View {
         let previousState = effectiveState
         let targetState = previousState.toggled()
         isMutating = true
-        withAnimation(.snappy(duration: 0.2)) { displayState = targetState }
+        applyStateChange(targetState)
         likeStore.setOverride(targetState, for: key)
         Task { @MainActor in
             defer {
@@ -345,9 +419,9 @@ struct CommentLikeButton: View {
                     referer: target.referer)
                 Haptics.success()
             } catch {
-                withAnimation(.snappy(duration: 0.2)) { displayState = previousState }
+                applyStateChange(previousState)
                 likeStore.setOverride(previousState, for: key)
-                errorMessage = "操作失败：\(error.localizedDescription)"
+                emitNonBlockingFeedback("点赞未成功：\(error.localizedDescription)")
             }
         }
     }
@@ -1102,7 +1176,15 @@ nonisolated enum CommentInlineReplyExpandPolicy {
     }
 }
 
+nonisolated enum CommentReplyPreviewContainerMetrics {
+    static let cornerRadius: CGFloat = 12
+    static let horizontalPadding: CGFloat = 11
+    static let verticalPadding: CGFloat = 8
+    static let minimumHitHeight: CGFloat = 44
+}
+
 struct CommentReplyPreviewContainer<Content: View>: View {
+    @Environment(\.appThemeTintColor) private var appTintColor
     let replyCount: Int
     let isUpReplied, showsPreview, showsReplyCountAction: Bool
     let showReplies: (() -> Void)?
@@ -1119,22 +1201,33 @@ struct CommentReplyPreviewContainer<Content: View>: View {
         self.content = content()
     }
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        let shape = RoundedRectangle(
+            cornerRadius: CommentReplyPreviewContainerMetrics.cornerRadius, style: .continuous)
+        VStack(alignment: .leading, spacing: showsPreview && showsReplyCountAction ? 4 : 0) {
             if showsPreview {
-                VStack(alignment: .leading, spacing: 4) { content }.frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.leading, 10).background(alignment: .leading) {
-                        Capsule().fill(Color(uiColor: .separator).opacity(0.65)).frame(width: 2).padding(.vertical, 2)
-                    }
+                VStack(alignment: .leading, spacing: 4) { content }
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
             if showsReplyCountAction { replyCountAction }
-        }.padding(.horizontal, 0).contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+        }
+        .padding(.horizontal, CommentReplyPreviewContainerMetrics.horizontalPadding)
+        .padding(.top, showsPreview ? CommentReplyPreviewContainerMetrics.verticalPadding : 2)
+        .padding(.bottom, showsReplyCountAction ? 3 : CommentReplyPreviewContainerMetrics.verticalPadding)
+        .background(Color(uiColor: .secondarySystemFill).opacity(0.62), in: shape)
+        .contentShape(shape)
     }
     @ViewBuilder private var replyCountAction: some View {
-        let label = CommentInlineActionLabel(title: replyCountTitle, systemImage: "bubble.left.and.bubble.right")
+        let actionColor = isUpReplied ? appTintColor : CommentPalette.replyAction
+        let label = CommentInlineActionLabel(
+            title: replyCountTitle,
+            systemImage: "bubble.left.and.bubble.right",
+            showsTrailingChevron: true,
+            fillsMaxWidth: true
+        ).foregroundStyle(actionColor)
         if let showReplies {
-            Button(action: showReplies) { label.foregroundStyle(CommentPalette.replyAction) }.buttonStyle(.plain)
+            Button(action: showReplies) { label }.buttonStyle(.plain)
         } else {
-            label.foregroundStyle(CommentPalette.replyAction)
+            label
         }
     }
     private var replyCountTitle: String { Self.replyCountTitle(replyCount: replyCount, isUpReplied: isUpReplied) }
@@ -1145,10 +1238,31 @@ struct CommentReplyPreviewContainer<Content: View>: View {
 }
 
 struct CommentInlineActionLabel: View {
+    static let minimumHitHeight: CGFloat = 44
     let title, systemImage: String
+    var showsTrailingChevron = false
+    var fillsMaxWidth = false
     var body: some View {
-        Label(title, systemImage: systemImage).font(.footnote.weight(.medium)).labelStyle(.titleAndIcon).lineLimit(1)
-            .minimumScaleFactor(0.86).frame(minHeight: 36, alignment: .leading).contentShape(Rectangle())
+        HStack(spacing: 4) {
+            Label(title, systemImage: systemImage)
+                .font(.footnote.weight(.medium))
+                .monospacedDigit()
+                .labelStyle(.titleAndIcon)
+                .lineLimit(1)
+                .minimumScaleFactor(0.86)
+            if showsTrailingChevron {
+                Image(systemName: "chevron.right")
+                    .font(.caption2.weight(.semibold))
+                    .accessibilityHidden(true)
+            }
+            if fillsMaxWidth {
+                Spacer(minLength: 4)
+            }
+        }
+        .frame(maxWidth: fillsMaxWidth ? .infinity : nil, minHeight: 34, alignment: .leading)
+        .padding(.vertical, 5)
+        .contentShape(Rectangle())
+        .padding(.vertical, -5)
     }
 }
 
@@ -1459,12 +1573,15 @@ struct CommentThreadedNodeRow<RowContent: View>: View {
                     if isCollapsed {
                         Label("展开 \(max(node.collapsedChildCount, 1)) 条回复", systemImage: "chevron.right").font(
                             .caption.weight(.medium)
-                        ).foregroundStyle(.primary).padding(.horizontal, 10).padding(.vertical, 6).frame(minHeight: 34)
-                            .background(Color(uiColor: .secondarySystemFill), in: Capsule()).contentShape(Capsule())
+                        ).monospacedDigit().foregroundStyle(.primary).padding(.horizontal, 10).padding(.vertical, 6)
+                            .frame(minHeight: 34)
+                            .background(Color(uiColor: .secondarySystemFill), in: Capsule())
+                            .padding(.vertical, 5).contentShape(Rectangle()).padding(.vertical, -5)
                     } else {
                         Label("收起", systemImage: "chevron.up").font(.caption2.weight(.medium)).foregroundStyle(
                             CommentPalette.secondaryMeta
-                        ).padding(.vertical, 8).padding(.trailing, 6).frame(minHeight: 34).contentShape(Rectangle())
+                        ).padding(.vertical, 8).padding(.trailing, 6).frame(minHeight: 34)
+                            .padding(.vertical, 5).contentShape(Rectangle()).padding(.vertical, -5)
                     }
                 }.buttonStyle(.plain)
             }
@@ -1472,7 +1589,8 @@ struct CommentThreadedNodeRow<RowContent: View>: View {
                 Button(action: onFocusParent) {
                     Label("父评论", systemImage: "arrow.turn.left.up").font(.caption2.weight(.medium)).foregroundStyle(
                         CommentPalette.secondaryMeta
-                    ).padding(.vertical, 8).padding(.horizontal, 4).frame(minHeight: 34).contentShape(Rectangle())
+                    ).padding(.vertical, 8).padding(.horizontal, 4).frame(minHeight: 34)
+                        .padding(.vertical, 5).contentShape(Rectangle()).padding(.vertical, -5)
                 }.buttonStyle(.plain)
             }
         }
@@ -1703,7 +1821,8 @@ struct CommentTranslatableBodyView: View {
                 }
                 Text(isTranslated ? "查看原文" : "翻译").font(.caption.weight(.medium))
             }.foregroundStyle(isTranslated ? appTintColor : CommentPalette.secondaryMeta).padding(.vertical, 8)
-                .padding(.trailing, 8).frame(minHeight: 34, alignment: .leading).contentShape(Rectangle())
+                .padding(.trailing, 10).frame(minHeight: 34, alignment: .leading)
+                .padding(.vertical, 5).contentShape(Rectangle()).padding(.vertical, -5)
         }.buttonStyle(.plain).disabled(isLoading).dynamicCommentHitArea(.control)
     }
 }

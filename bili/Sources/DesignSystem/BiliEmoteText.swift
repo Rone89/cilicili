@@ -137,6 +137,7 @@ struct BiliEmoteText: View {
                 lineSpacing: lineSpacing, timestampDurationLimitSeconds: timestampJumpContext?.videoDurationSeconds),
             onURLTap: { url in
                 if let jump = BiliCommentTimestampExtractor.parseLinkURL(url), let timestampJumpContext {
+                    Haptics.light()
                     timestampJumpContext.onSeek(TimeInterval(jump.seconds), jump.label)
                 } else {
                     openAppURL?(Self.normalizedActionURL(url))
@@ -328,6 +329,7 @@ private struct BiliAttributedEmoteLabel: UIViewRepresentable {
 
 extension NSAttributedString.Key {
     static let biliMentionURL = NSAttributedString.Key("BiliMentionURL")
+    static let biliTimestampLeadURL = NSAttributedString.Key("BiliTimestampLeadURL")
     static let biliEmotePreview = NSAttributedString.Key("BiliEmotePreview")
 }
 
@@ -367,7 +369,9 @@ final class BiliInteractiveAttributedLabel: UILabel {
             onEmoteTap(emotePreview)
             return
         }
-        let attribute = attributedText.attribute(.biliMentionURL, at: characterIndex, effectiveRange: nil)
+        let attribute =
+            attributedText.attribute(.biliMentionURL, at: characterIndex, effectiveRange: nil)
+            ?? attributedText.attribute(.biliTimestampLeadURL, at: characterIndex, effectiveRange: nil)
         let url = (attribute as? URL) ?? (attribute as? String).flatMap(URL.init(string:))
         if let url { onLinkTap?(url) } else { onNonLinkTap?() }
     }
@@ -443,6 +447,8 @@ enum BiliMentionTextRenderer {
                         title: nsText.substring(with: run.range), url: url, font: font, linkColor: linkColor))
             case .directTokenLink(let url, let displayText):
                 result.append(linkStyledText(displayText, url: url, font: font, linkColor: linkColor))
+            case .timestamp(let url, let displayText):
+                result.append(timestampAttributedString(displayText: displayText, url: url, font: font, linkColor: linkColor))
             }
             cursor = run.range.location + run.range.length
         }
@@ -452,6 +458,31 @@ enum BiliMentionTextRenderer {
     static func linkAttributedString(title rawTitle: String, url: URL, font: UIFont, linkColor: UIColor = mentionColor)
         -> NSAttributedString
     { linkStyledText(AppLinkRouter.inlineTitle(for: url, title: rawTitle), url: url, font: font, linkColor: linkColor) }
+    static func timestampAttributedString(
+        displayText: String, url: URL, font: UIFont, linkColor: UIColor = mentionColor
+    ) -> NSAttributedString {
+        let background = linkColor.withAlphaComponent(0.11)
+        let glyphFont = UIFont.systemFont(ofSize: max(round(font.pointSize * 0.78), 10), weight: .semibold)
+        let digitFont = UIFont.monospacedDigitSystemFont(ofSize: font.pointSize, weight: .medium)
+        let combined = NSMutableAttributedString(
+            string: "▶\u{FE0E}\u{2009}",
+            attributes: [
+                .font: glyphFont,
+                .foregroundColor: linkColor,
+                .backgroundColor: background,
+                .biliTimestampLeadURL: url,
+            ])
+        combined.append(
+            NSAttributedString(
+                string: displayText,
+                attributes: [
+                    .font: digitFont,
+                    .foregroundColor: linkColor,
+                    .backgroundColor: background,
+                    .biliMentionURL: url,
+                ]))
+        return combined
+    }
     private static func plain(_ text: String, color: UIColor, font: UIFont) -> NSAttributedString {
         NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: color])
     }
@@ -524,7 +555,7 @@ enum BiliMentionTextRenderer {
             for match in BiliCommentTimestampExtractor.matches(in: text, maxDurationSeconds: maxDuration) {
                 if let url = BiliCommentTimestampExtractor.linkURL(seconds: match.seconds, label: match.normalizedLabel)
                 {
-                    appendIfDisjoint(match.range, .directTokenLink(url, match.normalizedLabel))
+                    appendIfDisjoint(match.range, .timestamp(url, match.normalizedLabel))
                 }
             }
         }
@@ -573,6 +604,7 @@ enum BiliMentionTextRenderer {
             case mention(URL?)
             case link(URL)
             case directTokenLink(URL, String)
+            case timestamp(URL, String)
         }
     }
 }

@@ -8733,3 +8733,31 @@
   - 真机 `RCe2027`（`iPhone 18 Pro Max`，UDID `00008160-001C311028434036`）：编译 `Release` Build `2.0.3 (660)` 成功（`** BUILD SUCCEEDED **`），通过 `make device-install` 完成签名校验（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `efb31be9b78abe74ec1525d6ec20880c0af653c493233be0ebf773e131064a6c`）并已原位覆盖安装成功（安装时手机处于锁屏状态，系统拒绝自动拉起，解锁后点桌面图标即可打开）。
 - **待真机验收**：
   - 待用户在真机 `RCe2027`（Build `660`）解锁后复核：高亮视频画面下快进预览卡与倍速锁等 Clear Glass 浮层的 35% 暗衬底清晰度、上滑 `0.5× / 0.25×` 精细拖动提示与进退差值；空降助手跳过左下 5 秒「撤回」胶囊；画面内播放报错直接点按「重试播放」与「听视频」舞台一键「看画面」及定时徽标；暂停上滑折叠顶栏的观看进度副标题与点击标题展开；常驻底部进度条拖动 `3pt → 7pt` 放大与时间浮泡；以及竖屏底部极简「简介 | 评论」搭配评论 Tab 顶栏评论总数、44pt 输入/排序胶囊与禁评视频只读锁态。
+
+
+
+
+### 本轮更新（2026-12-09：Apple HIG Part 13 视频评论区专项优化——去掉独立评论数标题行并将「xx条评论，加入评论大军……」融入 44pt 输入胶囊、无弹窗点赞与零赞去噪、4.65:1 色板对比度与三级长按菜单、时间戳引导胶囊、柔和圆角楼中楼及二级抽屉驻底回复栏，Build 663 / 664）
+- **分支与工作区**：独立 worktree `/Users/rayc/Desktop/ccswift/build/worktrees/ui-hig-polish`，分支 `feat/apple-hig-ui-polish`（基于 `21adbfd1` / Build `660`，主仓 `/Users/rayc/Desktop/ccswift` 零改动）；遵循每次编译前递增版本号规则推进至 `663` 完成默认 `iPhone 18 Pro Max (iOS 27.0)` 模拟器 20 组单测串行回归，再递增至 `664` 完成真机 Release 编译、签名校验、覆盖安装与自动拉起（6 处 `CURRENT_PROJECT_VERSION = 664`，`MARKETING_VERSION = 2.0.3`）。严格遵守不开发评论 IP 显示红线。
+- **审批范围与设计取舍（按用户确认的预览与推荐方案落地）**：
+  - **用户核心锁定需求（评论计数入框与顶栏瘦身）**：去掉评论区顶栏上方独立的「评论 `<数量>`」标题行，释放首屏约 `30pt` 纵向高度，直接将评论数量融合进 `44pt` 评论输入胶囊（如 **`1.2万条评论，加入评论大军……`**，等宽数字 + `.numericText()` 过渡；`0` 条或未加载回退为 `加入评论大军……`；禁言态保持锁头只读提示），并同步覆盖 iPad / iPhone Duo 双栏底部玻璃评论输入胶囊及双栏评论顶栏去重。
+  - **取舍 #1（楼中楼内联预览区容器视觉风格）**：采用方案 A — `secondarySystemFill` 柔和次级底色 + `12pt` 连续圆角底卡（`CommentReplyPreviewContainerMetrics`），底部展开入口补齐右向箭头 `chevron.right`、UP 主参与回复主题色高亮及 `≥ 44pt` 全宽点击热区。
+  - **取舍 #2（未获赞评论 `0` 赞按钮展示方式）**：采用方案 A — `CommentLikePresentationPolicy` 在 `0` 赞时仅展示拇指图标、隐去冰冷数字 `0`（`≥ 1` 赞展示等宽紧凑数字，VoiceOver `accessibilityValue` 仍准确播报 `"0 个赞"`）。
+- **已实现改动**：
+  1. **模块 A（顶栏去计数行、评论数入框与双栏同步）**（`CommentSortControl.swift`、`VideoDetailShellContentView.swift`、`VideoDetailSwiftUIContainer.swift`）：
+     - `CommentComposerAccessPolicy` 新增 `normalizedActiveCountText` 与 `resolvedComposerPlaceholder`；`CommentHeaderBar` 移除原独立 `comments.header.count` 标题行，回归单行 `44pt` 输入胶囊 + 排序胶囊等高布局（全动态字号 `.xSmall` 至 `.accessibility1` 左右高度差 `< 0.5pt`）。
+     - 双栏底部 `VideoDetailSplitColumnBottomToolbar` 接入 `commentsStore` 动态展示 `"xx条评论，加入评论大军……"` 及禁言锁定态，同时移除 `VideoDetailSplitCommentsHeaderBar` 重复数字。
+  2. **模块 B（评论行无弹窗点赞、色板对比度达标与三级分组菜单）**（`CommentSharedPresentation.swift`、`FeedTypography.swift`、`CommentPhaseThreeEnhancementTests.swift`）：
+     - `CommentLikeButton` 将未登录与网络失败反馈由阻断式 `.alert` 改为非阻断 `commentActionCoordinator` / `commentModerationContext` 轻量 Toast + 告警触感 + VoiceOver 播报；点击热区扩至 `≥ 44×44pt`，补齐 `.isSelected` 无障碍特征、`reduceMotion` 判断与 `.numericText()` 过渡。
+     - 新增 `CommentContextMenuPolicy`，将 `CommentActionsMenu` 用原生 `Section` 整理为「互动与置顶」「复制与生成评论分享卡（修正原易混淆的“保存评论图片”）」「举报/删除/屏蔽破坏性操作」三段分组。
+     - `CommentPalette.secondaryMetaUI` 浅/深色不透明度由 `0.74 / 0.68` 提升至 `0.78 / 0.74`，确保在主背景与楼中楼浅灰圆角底卡上对比度均稳定 `≥ 4.5:1`（实测 `≥ 4.65:1`）。
+  3. **模块 C（视频时间戳引导胶囊、柔和圆角楼中楼与行内 `44pt` 热区）**（`BiliEmoteText.swift`、`CommentSharedPresentation.swift`）：
+     - `BiliMentionTextRenderer` 新增 `.timestamp` 富文本分支与 `.biliTimestampLeadURL` 属性：为视频时间戳渲染 `▶︎` 引导符 + 等宽 Medium 数字 + `11%` 主题淡底纹（告别仅靠颜色区分 `@提及`），双区段点击均触发 `Haptics.light()` 并跳转进度，且完全兼容既有 `.biliMentionURL` 区间提取契约。
+     - `CommentReplyPreviewContainer` 升级为 `12pt` 柔和圆角卡片，并将 `CommentInlineActionLabel`、树状分支 `"展开/收起/父评论"` 与 `"翻译/查看原文"` 触控热区全部外扩补齐至 `44pt`。
+  4. **模块 D（二级回复与查看对话半屏抽屉驻底回复栏与减动效闭环）**（`VideoDetailCommentSheets.swift`）：
+     - 新增 `CommentThreadDockedComposerPolicy` 与 `CommentThreadDockedReplyBar`（`comments.thread.replyBar`），在 `CommentRepliesSheet` 与 `CommentDialogPageView` 底部通过 `.safeAreaInset(edge: .bottom)` 常驻 `44pt` `"回复 @楼主…"` 胶囊输入条；将底部 `"查看更多回复"` 按钮补齐 `minHeight: 44` 全宽热区；补齐 `CommentRepliesSheetContentHost` 锚点定位的 `accessibilityReduceMotion` 判断，并为 `CommentDialogPageView` 增加分组带与 `"对话上下文"` 标题。
+- **已验证结果**（复用主仓共享 `Xcode-27` 缓存）：
+  - `iPhone 18 Pro Max (iOS 27.0)` 模拟器（UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，Build `2.0.3 (663)`，`-parallel-testing-enabled NO`）：20 组确定性套件共 **152/152 全部通过**（`** TEST EXECUTE SUCCEEDED **`，自然退出码 `0`，0 失败、本轮全部修改与新增源码 **0 新增编译警告**）——含新增 `AppleHIGPartThirteenCraftTests`（**4/4**）、Part 1–12 全部 HIG 套件（**56/56**，全 13 轮共 **60/60**）、`CommentSortControlTests`（2/2）、`CommentPhaseOneEnhancementTests`、`CommentPhaseTwoEnhancementTests`、`CommentPhaseThreeEnhancementTests`（17/17 确定性用例；仅未触碰的预存异步测试 `testCommentReplyPreviewHydrationPolicyAndHydrator` 因拦截全量请求的测试 `URLProtocol` 把 WBI 预请求一并计入而恒为 `2`）、`BiliReplyMainListCodecTests`、`DynamicInteractionAndDetailTests` 与 `RootTabBarVisibilityTests`（25/25）。根 TabBar 规则静态校验 0 违规。
+  - 真机 `RCe2027`（`iPhone 18 Pro Max`，UDID `00008160-001C311028434036`）：编译 `Release` Build `2.0.3 (664)` 成功（`** BUILD SUCCEEDED **`），通过 `make device-install` 完成签名校验（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `dfda22c0142378eed083fe9bb2fcb215d341629f4aced5e1e811be52ac07ed97`），已原位覆盖安装并成功自动拉起应用。
+- **待真机验收**：
+  - 待用户在真机 `RCe2027`（Build `664`）实测：评论区去掉独立计数行后的单行 `44pt`「`xx条评论，加入评论大军……`」输入胶囊首屏空间感（及双栏底部同步效果）、`0` 赞仅图标去噪与无弹窗点赞轻提示、`▶︎ 02:14` 视频时间戳跳转手感、楼中楼 `12pt` 柔和圆角底卡与尾部箭头、长按评论三段式菜单与「生成评论分享卡」，以及二级「评论回复 / 查看对话」半屏抽屉底部驻留的 `44pt`「回复 @楼主…」输入栏。

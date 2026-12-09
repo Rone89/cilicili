@@ -1,6 +1,76 @@
 import Foundation
 import SwiftUI
 
+nonisolated enum CommentThreadDockedComposerPolicy {
+    static let minHeight: CGFloat = CommentHeaderMetrics.controlMinHeight
+    static func placeholder(
+        rootAuthorName: String?, isInputDisabled: Bool = false, disabledPlaceholder: String? = nil
+    ) -> String {
+        if isInputDisabled {
+            return CommentComposerAccessPolicy.resolvedDisabledPlaceholder(rootText: disabledPlaceholder)
+        }
+        let trimmed = rootAuthorName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return trimmed.isEmpty ? "回复主评论…" : "回复 @\(trimmed)…"
+    }
+}
+
+private struct CommentThreadDockedReplyBar: View {
+    let rootComment: Comment
+    let horizontalInset: CGFloat
+    var isInputDisabled = false
+    var disabledPlaceholder: String? = nil
+    let onReplyToRoot: () -> Void
+    private var placeholderText: String {
+        let authorName = CommentRowDisplayModel(comment: rootComment).authorName
+        return CommentThreadDockedComposerPolicy.placeholder(
+            rootAuthorName: authorName,
+            isInputDisabled: isInputDisabled,
+            disabledPlaceholder: disabledPlaceholder)
+    }
+    var body: some View {
+        VStack(spacing: 0) {
+            Divider()
+            Button(action: onReplyToRoot) {
+                HStack(spacing: 8) {
+                    if isInputDisabled {
+                        Image(systemName: "lock.fill")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.tertiary)
+                            .accessibilityHidden(true)
+                    }
+                    Text(placeholderText)
+                        .font(.subheadline)
+                        .foregroundStyle(isInputDisabled ? .tertiary : .secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Spacer(minLength: 4)
+                    if !isInputDisabled {
+                        Image(systemName: "square.and.pencil")
+                            .font(.system(size: 15, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .accessibilityHidden(true)
+                    }
+                }
+                .padding(.horizontal, CommentHeaderMetrics.composerHorizontalPadding)
+                .frame(maxWidth: .infinity, minHeight: CommentThreadDockedComposerPolicy.minHeight)
+                .background(
+                    Color(uiColor: .secondarySystemFill).opacity(isInputDisabled ? 0.65 : 1),
+                    in: Capsule()
+                )
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .disabled(isInputDisabled)
+            .accessibilityIdentifier("comments.thread.replyBar")
+            .accessibilityLabel(placeholderText)
+            .accessibilityHint(isInputDisabled ? "评论区已关闭输入" : "轻点打开回复输入弹窗")
+            .padding(.horizontal, horizontalInset)
+            .padding(.vertical, 8)
+        }
+        .background(.bar)
+    }
+}
+
 nonisolated struct VideoDetailCommentDialogDisplayItem: Identifiable, Equatable {
     let id: Int
     let reply: Comment
@@ -58,8 +128,11 @@ private struct CommentReplyItemRowBody: View {
                 }
             }
             if let showDialog {
-                Button(action: showDialog) { CommentInlineActionLabel(title: "查看对话", systemImage: "text.bubble") }
-                    .buttonStyle(.plain).foregroundStyle(CommentPalette.replyAction).padding(.top, 8)
+                Button(action: showDialog) {
+                    CommentInlineActionLabel(
+                        title: "查看对话", systemImage: "text.bubble", showsTrailingChevron: true)
+                }
+                .buttonStyle(.plain).foregroundStyle(CommentPalette.replyAction).padding(.top, 8)
             }
         }
         if expandsContentColumn { col.frame(maxWidth: .infinity, alignment: .leading).layoutPriority(1) } else { col }
@@ -193,6 +266,7 @@ private struct CommentDialogPageView: View {
     @Environment(\.appThemeTintColor) private var appTintColor
     @Environment(\.videoDetailStandardHorizontalInset) private var standardHorizontalInset
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.videoCommentReplyComposerAction) private var replyToComment
     let rootComment: Comment
     let focusReply: Comment
     @ObservedObject var store: VideoDetailCommentThreadRenderStore
@@ -207,11 +281,29 @@ private struct CommentDialogPageView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     CommentReplyRootView(comment: rootComment).padding(.horizontal, standardHorizontalInset).padding(
-                        .vertical, 14)
-                    Divider()
+                        .vertical, 10)
+                    CommentSheetSectionBand()
+                    if !snapshot.items.isEmpty {
+                        Text("对话上下文 · \(BiliFormatters.compactCount(snapshot.items.count))")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(CommentPalette.authorName)
+                            .monospacedDigit()
+                            .padding(.horizontal, standardHorizontalInset)
+                            .padding(.vertical, 10)
+                        Divider()
+                    }
                     dialogStateBody(snapshot: snapshot)
                 }.frame(maxWidth: .infinity, alignment: .leading)
-            }.defersRemoteImageLoadsDuringFastScroll().nativeTopScrollEdgeEffect().task(
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if let replyToComment {
+                    CommentThreadDockedReplyBar(
+                        rootComment: rootComment,
+                        horizontalInset: standardHorizontalInset,
+                        onReplyToRoot: { replyToComment(rootComment) })
+                }
+            }
+            .defersRemoteImageLoadsDuringFastScroll().nativeTopScrollEdgeEffect().task(
                 id: store.contentRevision
             ) { await loadDialog(rootComment, focusReply) }.onAppear {
                 scrollToFocusedReply(using: proxy, replyIDs: replyIDs, animated: false)
@@ -399,6 +491,8 @@ struct CommentRepliesSheet: View {
 private struct CommentRepliesSheetContentHost: View {
     @Environment(\.videoDetailStandardHorizontalInset) private var standardHorizontalInset
     @Environment(\.commentModerationContext) private var moderationContext
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.videoCommentReplyComposerAction) private var replyToComment
     let rootComment: Comment
     @ObservedObject var store: VideoDetailCommentThreadRenderStore
     let highlightedReplyID: Int?
@@ -462,7 +556,16 @@ private struct CommentRepliesSheetContentHost: View {
                     ).padding(.horizontal, pad).padding(.vertical, 10)
                     repliesContentBody(snapshot: snapshot, blockedAuthorMIDs: blockedAuthorMIDs, pad: pad)
                 }.frame(maxWidth: .infinity, alignment: .leading)
-            }.defersRemoteImageLoadsDuringFastScroll().nativeTopScrollEdgeEffect().task(
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if let replyToComment {
+                    CommentThreadDockedReplyBar(
+                        rootComment: rootComment,
+                        horizontalInset: pad,
+                        onReplyToRoot: { replyToComment(rootComment) })
+                }
+            }
+            .defersRemoteImageLoadsDuringFastScroll().nativeTopScrollEdgeEffect().task(
                 id: "\(store.contentRevision)-\(isActiveScreen)"
             ) {
                 guard isActiveScreen else { return }
@@ -475,11 +578,19 @@ private struct CommentRepliesSheetContentHost: View {
                 try? await Task.sleep(for: .milliseconds(isLoaded ? 180 : 120))
                 guard !Task.isCancelled else { return }
                 if isLoaded { didCompleteLoadedAnchorScroll = true }
-                withAnimation(.easeInOut(duration: 0.25)) { proxy.scrollTo(targetID, anchor: .center) }
+                if reduceMotion {
+                    proxy.scrollTo(targetID, anchor: .center)
+                } else {
+                    withAnimation(.easeInOut(duration: 0.25)) { proxy.scrollTo(targetID, anchor: .center) }
+                }
             }.onChange(of: treeCoordinator.focusScrollRevision) { _, _ in
                 guard let targetID = treeCoordinator.focusedNodeID else { return }
                 DispatchQueue.main.async {
-                    withAnimation(.easeInOut(duration: 0.25)) { proxy.scrollTo(targetID, anchor: .center) }
+                    if reduceMotion {
+                        proxy.scrollTo(targetID, anchor: .center)
+                    } else {
+                        withAnimation(.easeInOut(duration: 0.25)) { proxy.scrollTo(targetID, anchor: .center) }
+                    }
                 }
             }
         }.commentTreeLoadConfirmation(coordinator: treeCoordinator) {
@@ -574,9 +685,10 @@ private struct CommentRepliesSheetContentHost: View {
         Button {
             Task { await action() }
         } label: {
-            Label(title, systemImage: "chevron.down").font(.caption.weight(.semibold)).frame(
-                maxWidth: .infinity, alignment: .leading
-            ).padding(.vertical, 9)
+            Label(title, systemImage: "chevron.down")
+                .font(.caption.weight(.semibold))
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
         }.buttonStyle(.plain).foregroundStyle(CommentPalette.replyAction)
     }
 }

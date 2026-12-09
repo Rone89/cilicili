@@ -1584,6 +1584,7 @@ struct VideoRotationFrameReportFloatingWindow: View {
                 }
                 if isTwoColumnSplit, !usesVerticalRailInSplit, !model.contentState.hidesBottomToolbar {
                     VideoDetailSplitColumnBottomToolbar(
+                        commentsStore: viewModel.commentsRenderStore,
                         navigationHistory: model.navigationHistory, onNavigateBack: onNavigateBack,
                         onOpenCommentComposer: { onOpenCommentComposer(nil) },
                         onOpenDanmakuComposer: onOpenDanmakuComposer
