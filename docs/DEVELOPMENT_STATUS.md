@@ -8854,3 +8854,27 @@
   - 真机 `RCe2027`（`iPhone 18 Pro Max`，UDID `00008160-001C311028434036`）：编译 `Release` Build `2.0.3 (674)` 成功（`** BUILD SUCCEEDED **`），通过 `make device-install` 完成签名校验（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `a2e2d730811b55b4ec4579903b05d955306470f0b9c02029a4a2fe97ba1c4d55`），已原位覆盖安装并成功自动拉起应用。
 - **待真机验收**：
   - 待用户在真机 `RCe2027`（Build `674`）复核：「我的」头部账号卡轻点左侧直达个人空间、右侧胶囊一键复制 UID（2 秒绿勾）与切换账号、未登录登录面板各按钮配色层次、统一后的设置目录搜索与分组；消息中心「私信与总览 / 互动分类」双分组、WCAG 达标未读红点、非阻断顶部提示与评论详情弹窗主题色跟随；内容过滤四分组与 `44pt` 删除/解封热区；版本更新弹窗胶囊按钮与「复制链接」内联绿勾；以及全应用视频封面在浅白背景下的暗底微胶囊角标清晰度。
+
+
+
+### 本轮更新（2026-12-09：Apple HIG Part 17 发现与个人资产三大高频链路专项优化——搜索体验 × UP 主空间 × 个人媒体库，Build 675 / 676）
+- **分支与工作区**：独立 worktree `/Users/rayc/Desktop/ccswift/build/worktrees/ui-hig-polish`，分支 `feat/apple-hig-ui-polish`（基于 `cb71c218` / Build `674`，主仓 `/Users/rayc/Desktop/ccswift` 零改动）；先递增至 `675` 完成默认 `iPhone 18 Pro Max (iOS 27.0)` 模拟器 24 组确定性套件串行回归，再递增至 `676` 完成真机 Release 编译、签名校验、覆盖安装与自动拉起（6 处 `CURRENT_PROJECT_VERSION = 676`，`MARKETING_VERSION = 2.0.3`）。
+- **审批范围与设计取舍（按用户确认的预览与推荐方案落地）**：
+  - **取舍 #1（搜索「视频结果卡」时长微胶囊与「大家都在搜」序号层级）**：采用方案 A — 搜索视频卡封面右下角恢复 Part 16 高对比度**时长微胶囊**（`SearchPresentationPolicy.showsVideoCoverDurationBadge = true`，底行元信息专注播放量与发布时间），同时「大家都在搜」展示 `1–10` 等宽序号（Top 3 用主题色强调、4–10 用三级灰）。
+  - **取舍 #2（媒体库 `LibraryVideoRow` 观看记录 / 稍后再看 / 收藏夹封面去重方式）**：采用方案 A — 移除 `92×58` 缩略图上与正文重复的播放量角标，改为右下角高对比度**时长微胶囊**（`AccountLibraryPresentationPolicy.showsCoverDurationMicroCapsule = true`），右侧正文保留 `UP主`、`播放量 · 观看/收藏时间` 与 `看到 04:12 / 12:30` 等宽进度条。
+- **已实现改动**：
+  1. **模块 A（搜索发现、筛选热区与全类型结果上下文菜单）**（`SearchView.swift`、`SearchListView.swift`、`SearchResultRows.swift`）：
+     - 扩展 `SearchFilterAndRoutePolicy` 与 `SearchPresentationPolicy`：底部筛选胶囊、顶栏排序按钮、分类胶囊 `scopeBar`、搜索历史胶囊、热搜/分页失败重试按钮及番剧路由失败页「重试 / 网页查看 / 返回」全线补齐 `≥ 44pt` 触控热区与胶囊形态；统一不可排序类型在底部与顶栏的读屏值为 `"当前类型不支持排序"`。
+     - 为热搜卡片与历史胶囊补充遵循 `accessibilityReduceMotion` 的轻压反馈与 `Haptics.light()`，历史胶囊长按菜单新增「填入搜索框」；搜索结果 4 大类型卡片（视频 / 直播 / UP 主 / 专栏与影视番剧）全面补齐分组 `.contextMenu`（含添加到稍后再看、查看 UP 主/主播空间、复制链接/BV 号/房间号/UID 与原生分享）并配套顶部非阻断玻璃提示条。
+     - `SearchResultRouteRow.liveRoomRow` 升级为与直播流一致的 `● 直播中 / ● 未开播` 双重视觉编码暗底微胶囊（强对比度自动切 `0.88` 实底），直播与影视番剧结果行在 AX 大字号下自动竖排元信息。
+  2. **模块 B（UP 主个人空间页头、AX 2×2 数据网格与视频长按菜单）**（`UploaderView.swift`、`UploaderSpaceSections.swift`）：
+     - 扩展 `UploaderSpaceLayoutPolicy`：页头 `LV / 大会员 / IP 属地` 升级为分层柔和胶囊；可点击复制 `UID` 按钮、关注按钮、「重新获取关注状态」、概览「查看更多」、动态「加载更多」及收藏夹预览卡标题行全线补齐 `≥ 44pt` 触控热区与 `.monospacedDigit()`；粉丝/关注/获赞/投稿四列数据栏在 AX 大字号自动切换 **2×2 网格**；`profileState` 失败行补齐橙色警示与 `44pt` 胶囊重试入口。
+     - 空间概览（投稿 / 最近点赞 / 最近投币）、投稿网格及他人公开收藏夹列表视频卡全面接入统一 `.searchVideoContextMenu` 与非阻断玻璃提示条；收藏夹/空间库顶栏刷新按钮在加载态原地切换为内联 `ProgressView().controlSize(.small)`。
+  3. **模块 C（个人媒体库 WCAG AA 红点收口、去重行布局与三组长按菜单）**（`AccountLibraryManagement.swift`）：
+     - 新增 `AccountLibraryPresentationPolicy`：`AccountLibraryButtonRow` 未读红点从裸 `.red`（浅色 `3.76:1` 不达标）切换为复用 Part 16 的 `AccountMessagePresentationPolicy.unreadBadgeBackgroundUIColor()`（浅色 `#D72638` `4.97:1` / 深色 `#DC2B3B` `4.72:1`，强对比度自动加深），实现全应用未读红点 100% WCAG AA 达标。
+     - `LibraryVideoSortMenu`、`LibrarySearchField` 清除键与 `LibraryErrorRow` 重试按钮全线扩至 `≥ 44pt`；`LibraryVideoRow` 消除封面与正文重复播放量并恢复右下角高对比度时长微胶囊与 `看到 04:12 / 12:30` 等宽进度文案；`FavoriteFolderRow` 补齐 `.monospacedDigit()` 与实心 `star.fill`；`AccountLibraryManagedVideoRow` 升级为三组结构长按菜单（按上下文自动隐藏稍后再看页的重复「添加到稍后再看」项，保留左滑禁用满滑护栏）；顶栏刷新切换内联 `ProgressView`，整页空态升级为居中 `EmptyStateView`，Toast 按成功/失败切换绿勾与橙色警示图标。
+- **已验证结果**（复用主仓共享 `Xcode-27` 缓存）：
+  - `iPhone 18 Pro Max (iOS 27.0)` 模拟器（UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，Build `2.0.3 (675)`，`-parallel-testing-enabled NO`）：24 组确定性回归套件共 **127/127 全部通过**（0 失败）——含新增 `AppleHIGPartSeventeenCraftTests`（**3/3**）、Part 1–16 全部 HIG 套件（**72/72**，全 17 轮共 **75/75**）、`UploaderSpaceOverviewTests`（11/11）、`AccountHistoryRouteTests`（4/4）、`AccountWatchLaterEntryTests`（3/3）、`LibraryVideoOrderingTests`（3/3）、`WatchLaterViewingFilterTests`（2/2）、`MineSearchCatalogTests`（4/4）与 `RootTabBarVisibilityTests`（25/25）；此外 `SearchFeatureTests` 中 2 项相关用例通过，仅预存旧用例 `testArticleSearchScopeMetadata` 因未同步主干已有的 `.live` 搜索分类而保持原状。根 TabBar 规则静态校验 0 违规。
+  - 真机 `RCe2027`（`iPhone 18 Pro Max`，UDID `00008160-001C311028434036`）：编译 `Release` Build `2.0.3 (676)` 成功（`** BUILD SUCCEEDED **`），通过 `make device-install` 完成签名校验（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `5a97fbc7ac9dee133a86579df59fc4a2d63b53b20ad3a2c0d68d8ce9f942fa76`），已原位覆盖安装并成功自动拉起应用。
+- **待真机验收**：
+  - 待用户在真机 `RCe2027`（Build `676`）复核：搜索页筛选/历史/分类 `44pt` 触控手感、热搜 Top 3 序号与按压反馈、视频结果卡封面时长微胶囊及全类型长按菜单、搜索直播卡 `● 直播中` 徽标；UP 主空间页头胶囊徽章、UID/关注 `44pt` 热区、AX 大字号 2×2 数据网格与投稿长按菜单；以及观看记录/稍后再看/收藏夹高对比度未读红点、去重后的封面时长与 `看到 xx:xx / xx:xx` 进度条、三组结构长按菜单与居中空状态。

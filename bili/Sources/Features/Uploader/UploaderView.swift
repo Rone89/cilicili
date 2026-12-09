@@ -45,6 +45,8 @@ struct UploaderView: View {
 }
 
 nonisolated enum UploaderSpaceLayoutPolicy {
+    static let minimumInteractiveHeight: CGFloat = 44
+
     static func favoritePreviewSlotCount(
         containerWidth: CGFloat, isDuoUnfolded: Bool, isAccessibilitySize: Bool
     ) -> Int {
@@ -58,6 +60,9 @@ nonisolated enum UploaderSpaceLayoutPolicy {
         if isAccessibilitySize { return 2 }
         if isDuoUnfolded { return containerWidth >= 840 ? 4 : 3 }
         return containerWidth >= 840 ? 4 : 3
+    }
+    static func statGridColumnCount(isAccessibilitySize: Bool) -> Int {
+        isAccessibilitySize ? 2 : 4
     }
     static func showsScrolledNavigationTitle(scrollOffset: CGFloat, hasBanner: Bool) -> Bool {
         scrollOffset > (hasBanner ? 175 : 85)
@@ -85,6 +90,7 @@ struct UploaderSpaceContentView: View {
     @Environment(\.usesDuoVerticalBar) private var usesDuoVerticalBar
     @Environment(\.isDuoUnfoldedInnerDisplay) private var isDuoUnfoldedInnerDisplay
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.appThemeTintColor) private var appTintColor
     @EnvironmentObject private var dependencies: AppDependencies
     let owner: VideoOwner
@@ -96,6 +102,7 @@ struct UploaderSpaceContentView: View {
     @State private var containerSize: CGSize = .zero
     @State private var trailingChromeClearance: CGFloat = 0
     @State private var showsScrolledTitle = false
+    @State private var actionNotice: SearchActionFeedbackNotice?
     private let visibleBannerHeight: CGFloat = 120
     private var contentWidth: CGFloat { containerSize.width }
     private var viewportHeight: CGFloat { containerSize.height > 0 ? containerSize.height : 900 }
@@ -187,7 +194,43 @@ struct UploaderSpaceContentView: View {
                 }.labelStyle(.iconOnly).tint(.primary).foregroundStyle(.primary).accessibilityLabel("分享个人空间")
             }
         }.toolbarBackground(.automatic, for: .bottomBar).toolbarVisibility(
-            isPresentedInSheet ? .hidden : .visible, for: .bottomBar)
+            isPresentedInSheet ? .hidden : .visible, for: .bottomBar
+        ).overlay(alignment: .top) {
+            if let notice = actionNotice {
+                Button {
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { actionNotice = nil }
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: notice.isSuccess ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                            .foregroundStyle(notice.isSuccess ? Color.green : Color.orange)
+                            .accessibilityHidden(true)
+                        Text(notice.message).font(.subheadline.weight(.medium)).foregroundStyle(.primary).lineLimit(2)
+                    }.padding(.horizontal, 14).padding(.vertical, 10)
+                        .frame(minHeight: UploaderSpaceLayoutPolicy.minimumInteractiveHeight)
+                        .biliGlassEffect(in: Capsule())
+                }.buttonStyle(.plain)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 8)
+                    .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
+                    .accessibilityLabel(notice.message)
+                    .accessibilityHint("轻点关闭提示")
+                    .accessibilityAction(named: "关闭提示") { actionNotice = nil }
+                    .task(id: notice.id) {
+                        AccessibilityNotification.Announcement(notice.message).post()
+                        guard !UIAccessibility.isVoiceOverRunning, !UIAccessibility.isSwitchControlRunning else { return }
+                        try? await Task.sleep(for: .seconds(notice.isSuccess ? 2.4 : 4.2))
+                        guard !Task.isCancelled else { return }
+                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
+                            if actionNotice?.id == notice.id { actionNotice = nil }
+                        }
+                    }
+            }
+        }
+    }
+    private func presentActionFeedback(isSuccess: Bool, message: String) {
+        withAnimation(reduceMotion ? nil : .spring(duration: 0.26)) {
+            actionNotice = SearchActionFeedbackNotice(isSuccess: isSuccess, message: message)
+        }
     }
     private var baseScrollContent: some View {
         ScrollView {
@@ -233,12 +276,21 @@ struct UploaderSpaceContentView: View {
     @ViewBuilder private var selectedContent: some View {
         switch selectedSection {
         case .home:
-            UploaderSpaceOverviewContent(viewModel: viewModel, metrics: metrics, containerWidth: contentWidth) {
+            UploaderSpaceOverviewContent(
+                viewModel: viewModel, metrics: metrics, containerWidth: contentWidth,
+                onActionFeedback: { isSuccess, message in
+                    presentActionFeedback(isSuccess: isSuccess, message: message)
+                }
+            ) {
                 selectedSection = $0
             }.adaptiveReadableWidth(maxWidth: AdaptiveLayoutPolicy.multiColumnFeedMaxWidth)
         case .videos:
-            UploaderVideosSection(viewModel: viewModel, metrics: metrics).adaptiveReadableWidth(
-                maxWidth: AdaptiveLayoutPolicy.multiColumnFeedMaxWidth)
+            UploaderVideosSection(
+                viewModel: viewModel, metrics: metrics,
+                onActionFeedback: { isSuccess, message in
+                    presentActionFeedback(isSuccess: isSuccess, message: message)
+                }
+            ).adaptiveReadableWidth(maxWidth: AdaptiveLayoutPolicy.multiColumnFeedMaxWidth)
         case .dynamics:
             UploaderDynamicsSection(
                 api: dependencies.api, viewModel: viewModel, contentWidth: dynamicsContentWidth,
@@ -324,6 +376,7 @@ private struct UploaderSpaceOverviewContent: View {
     @ObservedObject var viewModel: UploaderViewModel
     let metrics: HomeFeedLayoutMetrics
     var containerWidth: CGFloat = 390
+    var onActionFeedback: ((Bool, String) -> Void)? = nil
     let showSection: (UploaderSpaceSection) -> Void
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
@@ -368,7 +421,11 @@ private struct UploaderSpaceOverviewContent: View {
                             HomeFeedVideoCardLabel(
                                 metrics: metrics, display: VideoCardDisplayModel(video: video),
                                 showsAuthorIdentity: false, usesGenericAuthorIcon: false)
-                        }
+                        }.searchVideoContextMenu(
+                            video: video,
+                            showsOwnerAction: video.owner?.mid != viewModel.seedOwner.mid,
+                            showsWatchLaterAction: true,
+                            onActionFeedback: onActionFeedback)
                     }
                 }
             }.padding(.horizontal, metrics.feedHorizontalPadding)
@@ -379,7 +436,7 @@ private struct UploaderSpaceOverviewContent: View {
     {
         HStack {
             Text(title).font(.headline)
-            if let count { Text(BiliFormatters.compactCount(count)).foregroundStyle(.secondary) }
+            if let count { Text(BiliFormatters.compactCount(count)).monospacedDigit().foregroundStyle(.secondary) }
             if viewModel.isOwnSpace, isPublic == false {
                 Image(systemName: "eye.slash").foregroundStyle(.secondary).accessibilityLabel("仅自己可见")
             }
@@ -388,10 +445,12 @@ private struct UploaderSpaceOverviewContent: View {
                 let moreLabel = HStack(spacing: 3) {
                     Text("查看更多")
                     Image(systemName: "chevron.right").font(.caption.weight(.semibold)).accessibilityHidden(true)
-                }.font(.subheadline).padding(.vertical, 8).padding(.leading, 8).frame(minHeight: 40)
+                }.font(.subheadline).padding(.vertical, 8).padding(.leading, 8)
+                    .frame(minHeight: UploaderSpaceLayoutPolicy.minimumInteractiveHeight)
                     .contentShape(Rectangle())
                 if viewModel.spaceSections.contains(section) {
                     Button {
+                        Haptics.light()
                         showSection(section)
                     } label: {
                         moreLabel
@@ -473,7 +532,9 @@ private struct UploaderSpaceOverviewContent: View {
 
 struct UploaderSpaceHeaderView: View {
     @Environment(\.appThemeTintColor) private var appTintColor
+    @Environment(\.appThemeSoftBadgeTextColor) private var softBadgeTextColor
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let owner: VideoOwner
     @ObservedObject var viewModel: UploaderViewModel
     var horizontalInset: CGFloat = 20
@@ -481,28 +542,35 @@ struct UploaderSpaceHeaderView: View {
     @State private var uidCopyResetTask: Task<Void, Never>?
     private var card: UploaderCard? { viewModel.profile?.card }
     private var overview: UploaderSpaceOverview? { viewModel.spaceOverview }
+    private var statColumnCount: Int {
+        UploaderSpaceLayoutPolicy.statGridColumnCount(isAccessibilitySize: dynamicTypeSize.isAccessibilitySize)
+    }
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 16) {
                     AvatarRemoteImage(urlString: card?.face ?? owner.face, pixelSize: 240) {
                         Image(systemName: "person.crop.circle.fill").resizable().foregroundStyle(.secondary)
                     }.frame(width: 80, height: 80).clipShape(Circle()).accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 6) {
                         Text(card?.name ?? owner.name).font(.title2.weight(.bold))
                         if viewModel.isOwnSpace {
                             Text("我的个人空间").font(.subheadline).foregroundStyle(.secondary)
                         } else if viewModel.profile?.following == nil, viewModel.canChangeRelation {
                             Button {
+                                Haptics.light()
                                 Task { await viewModel.loadViewerRelation(force: true) }
                             } label: {
                                 if viewModel.viewerRelationState.isLoading {
-                                    ProgressView()
+                                    ProgressView().frame(minHeight: UploaderSpaceLayoutPolicy.minimumInteractiveHeight)
                                 } else {
-                                    Text("重新获取关注状态").font(.caption.weight(.medium)).padding(.vertical, 8)
-                                        .frame(minHeight: 36).contentShape(Rectangle())
+                                    Text("重新获取关注状态").font(.caption.weight(.semibold))
+                                        .padding(.horizontal, 10)
+                                        .frame(minHeight: UploaderSpaceLayoutPolicy.minimumInteractiveHeight)
+                                        .contentShape(Rectangle())
                                 }
-                            }.disabled(viewModel.viewerRelationState.isLoading)
+                            }.buttonStyle(.bordered).buttonBorderShape(.capsule).tint(appTintColor)
+                                .disabled(viewModel.viewerRelationState.isLoading)
                         } else {
                             UploaderFollowButton(owner: owner, viewModel: viewModel).disabled(
                                 !viewModel.canChangeRelation || viewModel.profile?.following == nil
@@ -511,21 +579,27 @@ struct UploaderSpaceHeaderView: View {
                     }
                     Spacer(minLength: 0)
                 }
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 8) { badges }
-                    VStack(alignment: .leading, spacing: 6) { badges }
+                if overview?.level != nil || (overview?.vipLabel?.isEmpty == false) || (overview?.location?.isEmpty == false) {
+                    PlaybackSettingsWrappingFlowLayout(spacing: 6, rowSpacing: 6) {
+                        badges
+                    }
                 }
                 Button(action: copyUID) {
-                    HStack(spacing: 5) {
+                    HStack(spacing: 6) {
                         Text(UploaderHeaderCopyPolicy.uidDisplayText(mid: owner.mid, isCopied: isUIDCopied))
                             .monospacedDigit()
                         Image(systemName: isUIDCopied ? "checkmark" : "doc.on.doc")
                             .font(.caption2.weight(.semibold))
                             .accessibilityHidden(true)
                     }
-                    .font(.caption)
+                    .font(.caption.weight(.medium))
                     .foregroundStyle(isUIDCopied ? Color.green : Color.secondary)
-                    .padding(.vertical, 4)
+                    .padding(.horizontal, 10).padding(.vertical, 6)
+                    .background(
+                        isUIDCopied ? Color.green.opacity(0.12) : Color(.secondarySystemFill),
+                        in: Capsule()
+                    )
+                    .frame(minHeight: UploaderSpaceLayoutPolicy.minimumInteractiveHeight, alignment: .leading)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -541,7 +615,10 @@ struct UploaderSpaceHeaderView: View {
                     Label(verification, systemImage: "checkmark.seal").font(.caption).foregroundStyle(.secondary)
                 }
             }.padding(.horizontal, horizontalInset)
-            HStack(spacing: 0) {
+            LazyVGrid(
+                columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: statColumnCount),
+                spacing: 10
+            ) {
                 statItem("粉丝", value: viewModel.followerCount ?? card?.fans)
                 statItem("关注", value: viewModel.followingCount ?? card?.attention)
                 statItem("获赞", value: viewModel.likeCount)
@@ -550,13 +627,27 @@ struct UploaderSpaceHeaderView: View {
             }.padding(.horizontal, horizontalInset)
             Divider().padding(.horizontal, horizontalInset)
             if let message = viewModel.followMessage, !message.isEmpty {
-                Label(message, systemImage: viewModel.isFollowing ? "checkmark.circle" : "info.circle").font(.caption)
-                    .foregroundStyle(viewModel.isFollowing ? appTintColor : Color.secondary).padding(
-                        .horizontal, horizontalInset)
+                Label(message, systemImage: viewModel.isFollowing ? "checkmark.circle.fill" : "info.circle.fill")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(viewModel.isFollowing ? appTintColor : Color.secondary)
+                    .padding(.horizontal, horizontalInset)
             }
             if case .failed(let message) = viewModel.profileState {
-                Label(message, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.secondary)
-                    .padding(.horizontal, horizontalInset)
+                HStack(spacing: 10) {
+                    Label(message, systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                        .lineLimit(2)
+                    Spacer(minLength: 8)
+                    Button {
+                        Haptics.light()
+                        Task { await viewModel.loadInitial() }
+                    } label: {
+                        Text("重试").font(.caption.weight(.semibold))
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: UploaderSpaceLayoutPolicy.minimumInteractiveHeight)
+                    }.buttonStyle(.bordered).buttonBorderShape(.capsule).tint(appTintColor)
+                }.padding(.horizontal, horizontalInset)
             }
         }
         .onChange(of: viewModel.followMessage) { _, message in
@@ -591,10 +682,26 @@ struct UploaderSpaceHeaderView: View {
             value == nil ? "\(title) 暂无数据" : "\(title) \(countText)")
     }
     @ViewBuilder private var badges: some View {
-        if let level = overview?.level { Text("LV\(level)").font(.caption.weight(.semibold)) }
-        if let vip = overview?.vipLabel, !vip.isEmpty { Text(vip).font(.caption.weight(.semibold)) }
+        if let level = overview?.level {
+            Text("LV\(level)")
+                .font(.caption2.weight(.semibold)).monospacedDigit()
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 8).padding(.vertical, 3.5)
+                .background(Color(.tertiarySystemFill), in: Capsule())
+        }
+        if let vip = overview?.vipLabel, !vip.isEmpty {
+            Text(vip)
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(softBadgeTextColor)
+                .padding(.horizontal, 8).padding(.vertical, 3.5)
+                .background(appTintColor.opacity(0.12), in: Capsule())
+        }
         if let location = overview?.location, !location.isEmpty {
-            Text(location).font(.caption).foregroundStyle(.secondary)
+            Label(location, systemImage: "mappin.and.ellipse")
+                .font(.caption2.weight(.medium))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 8).padding(.vertical, 3.5)
+                .background(Color(.tertiarySystemFill), in: Capsule())
         }
     }
 }
@@ -611,8 +718,10 @@ struct UploaderFollowButton: View {
             } else {
                 Button(action: toggleFollow) { label }.buttonStyle(.borderedProminent).tint(appTintFillColor)
             }
-        }.buttonBorderShape(.capsule).controlSize(.small).disabled(
-            viewModel.isMutatingFollow || owner.mid <= 0)
+        }.buttonBorderShape(.capsule)
+            .frame(minHeight: UploaderSpaceLayoutPolicy.minimumInteractiveHeight, alignment: .leading)
+            .contentShape(Rectangle())
+            .disabled(viewModel.isMutatingFollow || owner.mid <= 0)
     }
     private var label: some View {
         HStack(spacing: 6) {
@@ -621,8 +730,8 @@ struct UploaderFollowButton: View {
             } else {
                 Image(systemName: viewModel.isFollowing ? "checkmark" : "plus").font(.caption.weight(.bold))
             }
-            Text(viewModel.isFollowing ? "已关注" : "关注").font(.caption.weight(.semibold))
-        }.frame(minWidth: 62)
+            Text(viewModel.isFollowing ? "已关注" : "关注").font(.subheadline.weight(.semibold))
+        }.frame(minWidth: 68, minHeight: 22)
     }
     private func toggleFollow() {
         Task { if await viewModel.toggleFollow() { Haptics.success() } else { Haptics.light() } }

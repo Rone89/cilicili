@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 nonisolated private struct SearchListViewportGeometry: Equatable, Sendable {
     let safeSize: CGSize
@@ -7,7 +8,22 @@ nonisolated private struct SearchListViewportGeometry: Equatable, Sendable {
 
 private struct SearchTitleScrollSample: Equatable { let sum, insetsTop: CGFloat }
 
+nonisolated struct SearchActionFeedbackNotice: Equatable {
+    let id: UUID
+    let isSuccess: Bool
+    let message: String
+    init(isSuccess: Bool, message: String) {
+        self.id = UUID()
+        self.isSuccess = isSuccess
+        self.message = message
+    }
+}
+
 nonisolated enum SearchPresentationPolicy {
+    static let minimumChipHeight: CGFloat = 44
+    static let showsVideoCoverDurationBadge = true
+    static let showsHotSearchRankNumbers = true
+
     static func effectiveColumnCount(baseColumnCount: Int, isAccessibilitySize: Bool) -> Int {
         isAccessibilitySize ? 1 : max(1, baseColumnCount)
     }
@@ -18,6 +34,19 @@ nonisolated enum SearchPresentationPolicy {
     static func liveRoomDisplayAnchor(_ rawAnchor: String) -> String {
         let trimmed = rawAnchor.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? "未知主播" : trimmed
+    }
+    static func isTopHotSearchRank(_ oneBasedRank: Int) -> Bool {
+        oneBasedRank >= 1 && oneBasedRank <= 3
+    }
+}
+
+private struct SearchCardPressButtonStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(configuration.isPressed ? 0.82 : 1)
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.975 : 1)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: configuration.isPressed)
     }
 }
 
@@ -38,6 +67,7 @@ struct SearchListView: View {
     @State private var containerSize: CGSize = .zero
     @State private var trailingChromeClearance: CGFloat = 0
     @State private var isConfirmingClearHistory = false
+    @State private var actionNotice: SearchActionFeedbackNotice?
     @State private var scrollOffsets = ScrollOffsets()
     private final class ScrollOffsets {
         var current: CGFloat = 0
@@ -130,6 +160,43 @@ struct SearchListView: View {
         ).scrollDismissesKeyboard(.immediately).scrollBounceBehavior(.always, axes: .vertical)
             .defersRemoteImageLoadsDuringFastScroll().duoCoverFullWidthContainer().background(Color(.systemGroupedBackground))
             .nativeTopScrollEdgeEffect(hidesRootNavigationTitle: false)
+            .overlay(alignment: .top) {
+                if let notice = actionNotice {
+                    Button {
+                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { actionNotice = nil }
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: notice.isSuccess ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                                .foregroundStyle(notice.isSuccess ? Color.green : Color.orange)
+                                .accessibilityHidden(true)
+                            Text(notice.message).font(.subheadline.weight(.medium)).foregroundStyle(.primary)
+                                .lineLimit(2)
+                        }.padding(.horizontal, 14).padding(.vertical, 10)
+                            .frame(minHeight: SearchPresentationPolicy.minimumChipHeight)
+                            .biliGlassEffect(in: Capsule())
+                    }.buttonStyle(.plain)
+                        .padding(.horizontal, 16)
+                        .padding(.top, 8)
+                        .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
+                        .accessibilityLabel(notice.message)
+                        .accessibilityHint("轻点关闭提示")
+                        .accessibilityAction(named: "关闭提示") { actionNotice = nil }
+                        .task(id: notice.id) {
+                            AccessibilityNotification.Announcement(notice.message).post()
+                            guard !UIAccessibility.isVoiceOverRunning, !UIAccessibility.isSwitchControlRunning else { return }
+                            try? await Task.sleep(for: .seconds(notice.isSuccess ? 2.4 : 4.2))
+                            guard !Task.isCancelled else { return }
+                            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
+                                if actionNotice?.id == notice.id { actionNotice = nil }
+                            }
+                        }
+                }
+            }
+    }
+    private func presentActionFeedback(isSuccess: Bool, message: String) {
+        withAnimation(reduceMotion ? nil : .spring(duration: 0.26)) {
+            actionNotice = SearchActionFeedbackNotice(isSuccess: isSuccess, message: message)
+        }
     }
     private var scopeBar: some View {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -137,6 +204,7 @@ struct SearchListView: View {
                 ForEach(SearchScope.allCases) { scope in
                     let selected = scope == viewModel.selectedScope
                     Button {
+                        Haptics.light()
                         Task { await viewModel.selectScope(scope) }
                     } label: {
                         HStack(spacing: 5) {
@@ -144,7 +212,7 @@ struct SearchListView: View {
                             Text(scope.title).lineLimit(1)
                         }.font(.subheadline.weight(.semibold)).fixedSize(horizontal: true, vertical: false).padding(
                             .horizontal, 14
-                        ).frame(minWidth: 44, minHeight: 40).foregroundStyle(
+                        ).frame(minWidth: 44, minHeight: SearchPresentationPolicy.minimumChipHeight).foregroundStyle(
                             selected ? Color.white : Color.primary
                         ).background(selected ? appTintFillColor : Color(.secondarySystemGroupedBackground), in: Capsule())
                             .overlay {
@@ -196,8 +264,13 @@ struct SearchListView: View {
                             Text(message).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                         }
                         Spacer(minLength: 8)
-                        Button("重试") { Task { await viewModel.loadHotSearch() } }.buttonStyle(.bordered)
-                            .tint(appTintColor).controlSize(.small).frame(minHeight: 36)
+                        Button {
+                            Haptics.light()
+                            Task { await viewModel.loadHotSearch() }
+                        } label: {
+                            Text("重试").font(.subheadline.weight(.semibold)).padding(.horizontal, 14)
+                                .frame(minHeight: SearchPresentationPolicy.minimumChipHeight)
+                        }.buttonStyle(.bordered).buttonBorderShape(.capsule).tint(appTintColor)
                     }.padding(14).background(
                         Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 }.frame(maxWidth: .infinity, alignment: .leading)
@@ -211,23 +284,38 @@ struct SearchListView: View {
                     Label("大家都在搜", systemImage: "flame.fill").font(.headline).labelStyle(.titleAndIcon).foregroundStyle(
                         .primary)
                     LazyVGrid(columns: discoveryColumns, alignment: .leading, spacing: 10) {
-                        ForEach(Array(viewModel.hotSearches.prefix(10))) { item in
+                        ForEach(Array(viewModel.hotSearches.prefix(10).enumerated()), id: \.element.id) { index, item in
+                            let rank = index + 1
                             Button {
+                                Haptics.light()
                                 Task { await viewModel.searchHotSearch(item) }
                             } label: {
-                                HStack {
+                                HStack(spacing: 8) {
+                                    if SearchPresentationPolicy.showsHotSearchRankNumbers {
+                                        Text("\(rank)")
+                                            .font(.caption.weight(.bold))
+                                            .monospacedDigit()
+                                            .foregroundStyle(
+                                                SearchPresentationPolicy.isTopHotSearchRank(rank)
+                                                    ? appTintColor : Color(.tertiaryLabel)
+                                            )
+                                            .frame(minWidth: 16, alignment: .center)
+                                            .accessibilityHidden(true)
+                                    }
                                     Text(item.showName ?? item.keyword).font(.subheadline.weight(.medium))
                                         .foregroundStyle(.primary).lineLimit(1).truncationMode(.tail)
                                     Spacer(minLength: 0)
                                 }.padding(.horizontal, 12).frame(
-                                    maxWidth: .infinity, minHeight: 44, alignment: .leading
+                                    maxWidth: .infinity, minHeight: SearchPresentationPolicy.minimumChipHeight,
+                                    alignment: .leading
                                 ).background(Color(.secondarySystemGroupedBackground)).clipShape(
                                     RoundedRectangle(cornerRadius: 14, style: .continuous)
                                 ).overlay {
                                     RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(
                                         Color(.separator).opacity(0.10), lineWidth: 0.6)
                                 }
-                            }.buttonStyle(.plain).accessibilityLabel("热门搜索，\(item.showName ?? item.keyword)")
+                            }.buttonStyle(SearchCardPressButtonStyle())
+                                .accessibilityLabel("热门搜索第 \(rank) 名，\(item.showName ?? item.keyword)")
                         }
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
@@ -294,12 +382,20 @@ struct SearchListView: View {
             PlaybackSettingsWrappingFlowLayout(spacing: 8, rowSpacing: 8) {
                 ForEach(Array(viewModel.searchHistory.enumerated()), id: \.element) { index, keyword in
                     Button {
+                        Haptics.light()
                         Task { await viewModel.searchHistoryItem(keyword) }
                     } label: {
                         Text(keyword).font(.subheadline).foregroundStyle(.primary).lineLimit(1).padding(.horizontal, 14)
-                            .frame(minHeight: 36).background(Color(.secondarySystemGroupedBackground), in: Capsule())
+                            .frame(minHeight: SearchPresentationPolicy.minimumChipHeight)
+                            .background(Color(.secondarySystemGroupedBackground), in: Capsule())
                             .overlay { Capsule().stroke(Color(.separator).opacity(0.10), lineWidth: 0.6) }
-                    }.buttonStyle(.plain).contextMenu {
+                    }.buttonStyle(SearchCardPressButtonStyle()).contextMenu {
+                        Button("填入搜索框", systemImage: "arrow.up.left") {
+                            Haptics.light()
+                            viewModel.applySuggestionToQuery(keyword)
+                            onFocusSearch?()
+                        }
+                        Divider()
                         Button("删除此条记录", systemImage: "trash", role: .destructive) {
                             viewModel.removeSearchHistoryItem(keyword)
                         }
@@ -311,10 +407,18 @@ struct SearchListView: View {
     @ViewBuilder private var resultsContent: some View {
         if resultColumnCount > 1 {
             LazyVGrid(columns: resultColumns, alignment: .leading, spacing: 12) {
-                ForEach(viewModel.results) { result in SearchStructuredResultCard(result: result).equatable() }
+                ForEach(viewModel.results) { result in
+                    SearchStructuredResultCard(result: result) { isSuccess, message in
+                        presentActionFeedback(isSuccess: isSuccess, message: message)
+                    }
+                }
             }
         } else {
-            ForEach(viewModel.results) { result in SearchStructuredResultCard(result: result).equatable() }
+            ForEach(viewModel.results) { result in
+                SearchStructuredResultCard(result: result) { isSuccess, message in
+                    presentActionFeedback(isSuccess: isSuccess, message: message)
+                }
+            }
         }
         if !viewModel.results.isEmpty {
             Color.clear.frame(height: 1).accessibilityHidden(true).onAppear {
@@ -335,8 +439,13 @@ struct SearchListView: View {
                     Text(message).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                 }
                 Spacer(minLength: 8)
-                Button("重试") { Task { await viewModel.retryLoadMore() } }.buttonStyle(.bordered)
-                    .tint(appTintColor).controlSize(.small).frame(minHeight: 36)
+                Button {
+                    Haptics.light()
+                    Task { await viewModel.retryLoadMore() }
+                } label: {
+                    Text("重试").font(.subheadline.weight(.semibold)).padding(.horizontal, 14)
+                        .frame(minHeight: SearchPresentationPolicy.minimumChipHeight)
+                }.buttonStyle(.bordered).buttonBorderShape(.capsule).tint(appTintColor)
             }.padding(14).background(
                 Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         } else if !viewModel.hasMore, viewModel.state == .loaded, !viewModel.results.isEmpty {
@@ -387,14 +496,18 @@ private struct SearchSuggestionRow: View {
     }
 }
 
-private struct SearchStructuredResultCard: View, Equatable {
+private struct SearchStructuredResultCard: View {
     let result: SearchResultItem
+    var onActionFeedback: ((Bool, String) -> Void)? = nil
     var body: some View {
         Group {
             switch result {
-            case .video(let video): VideoRouteLink(video) { SearchVideoResultRow(video: video) }
+            case .video(let video):
+                VideoRouteLink(video) { SearchVideoResultRow(video: video) }
+                    .searchVideoContextMenu(video: video, onActionFeedback: onActionFeedback)
             default:
-                SearchResultRouteRow(result: result).padding(14).frame(maxWidth: .infinity, alignment: .leading)
+                SearchResultRouteRow(result: result, onActionFeedback: onActionFeedback)
+                    .padding(14).frame(maxWidth: .infinity, alignment: .leading)
                     .compactVideoResultSurface(cornerRadius: 18).buttonStyle(.plain)
             }
         }

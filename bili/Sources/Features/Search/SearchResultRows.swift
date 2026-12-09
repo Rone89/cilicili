@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 nonisolated enum SearchResultAccessibilityFormatter {
     static func metadataStatLabel(prefix: String, valueText: String) -> String? {
@@ -7,6 +8,15 @@ nonisolated enum SearchResultAccessibilityFormatter {
         guard !trimmedValue.isEmpty, trimmedValue != "-" else { return nil }
         guard !trimmedPrefix.isEmpty else { return trimmedValue }
         return "\(trimmedPrefix) \(trimmedValue)"
+    }
+}
+
+nonisolated enum SearchLiveBadgePolicy {
+    static func statusTitle(isLive: Bool) -> String {
+        isLive ? "直播中" : "未开播"
+    }
+    static func stacksMetaVertically(isAccessibilitySize: Bool) -> Bool {
+        isAccessibilitySize
     }
 }
 
@@ -72,8 +82,11 @@ struct SearchVideoResultRow: View, Equatable {
     init(video: VideoItem) { self.display = VideoCardDisplayModel(video: video) }
     var body: some View {
         VideoCardBorderedCompactBody(
-            display: display, coverSize: CGSize(width: 140, height: 88), leadingMetadata: .duration,
-            showsRecommendReason: false, showsCoverDurationBadge: false
+            display: display, coverSize: CGSize(width: 140, height: 88),
+            leadingMetadata: SearchPresentationPolicy.showsVideoCoverDurationBadge ? .viewCount : .duration,
+            showsRecommendReason: false,
+            showsCoverDurationBadge: SearchPresentationPolicy.showsVideoCoverDurationBadge,
+            usesLightweightCoverDuration: true
         ).equatable()
     }
 }
@@ -102,18 +115,185 @@ struct SearchVideoResultSkeletonRow: View {
     }
 }
 
+extension View {
+    func searchVideoContextMenu(
+        video: VideoItem, showsOwnerAction: Bool = true, showsWatchLaterAction: Bool = true,
+        onActionFeedback: ((Bool, String) -> Void)? = nil
+    ) -> some View {
+        modifier(
+            SearchVideoContextMenuModifier(
+                video: video, showsOwnerAction: showsOwnerAction, showsWatchLaterAction: showsWatchLaterAction,
+                onActionFeedback: onActionFeedback))
+    }
+}
+
+private struct SearchVideoContextMenuModifier: ViewModifier {
+    @EnvironmentObject private var dependencies: AppDependencies
+    @Environment(\.openVideoOwnerRouteAction) private var openVideoOwnerRoute
+    let video: VideoItem
+    let showsOwnerAction: Bool
+    let showsWatchLaterAction: Bool
+    let onActionFeedback: ((Bool, String) -> Void)?
+    func body(content: Content) -> some View {
+        let shareURL = URL(string: "https://www.bilibili.com/video/\(video.bvid)")
+        content.contextMenu {
+            if showsWatchLaterAction || (showsOwnerAction && (video.owner?.mid ?? 0) > 0 && openVideoOwnerRoute != nil) {
+                Section {
+                    if showsWatchLaterAction {
+                        Button("添加到稍后再看", systemImage: "clock.badge.plus") {
+                            Task { await addToWatchLater() }
+                        }
+                    }
+                    if showsOwnerAction, let owner = video.owner, owner.mid > 0, let openVideoOwnerRoute {
+                        Button("查看 UP 主空间", systemImage: "person.crop.circle") {
+                            openVideoOwnerRoute(owner)
+                        }
+                    }
+                }
+            }
+            Section {
+                if let shareURL {
+                    Button("复制视频链接", systemImage: "link") {
+                        copyText(shareURL.absoluteString, message: "已复制视频链接")
+                    }
+                }
+                if !video.bvid.isEmpty {
+                    Button("复制 BV 号", systemImage: "doc.on.doc") {
+                        copyText(video.bvid, message: "已复制 \(video.bvid)")
+                    }
+                }
+                if let shareURL {
+                    ShareLink(item: shareURL) {
+                        Label("分享视频", systemImage: "square.and.arrow.up")
+                    }
+                }
+            }
+        }
+    }
+    private func copyText(_ text: String, message: String) {
+        UIPasteboard.general.string = text
+        Haptics.success()
+        AccessibilityNotification.Announcement(message).post()
+        onActionFeedback?(true, message)
+    }
+    private func addToWatchLater() async {
+        guard let aid = video.aid, aid > 0 else {
+            UINotificationFeedbackGenerator().notificationOccurred(.warning)
+            onActionFeedback?(false, "当前视频暂不支持稍后再看")
+            return
+        }
+        do {
+            let context = try await dependencies.api.libraryManagementContext(purpose: .historyRead)
+            try await dependencies.api.setWatchLater(aid: aid, added: true, context: context)
+            Haptics.success()
+            onActionFeedback?(true, "已添加到稍后再看")
+        } catch {
+            UINotificationFeedbackGenerator().notificationOccurred(.warning)
+            onActionFeedback?(false, error.localizedDescription)
+        }
+    }
+}
+
 struct SearchResultRouteRow: View {
     @Environment(\.openPgcSeasonRouteAction) private var openPgcSeasonRoute
-    @Environment(\.appThemeTintFillColor) private var appTintFillColor
+    @Environment(\.openVideoOwnerRouteAction) private var openVideoOwnerRoute
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let result: SearchResultItem
+    var onActionFeedback: ((Bool, String) -> Void)? = nil
     var body: some View {
         switch result {
-        case .video(let video): VideoRouteLink(video) { SearchVideoResultRow(video: video) }
-        case .live(let room): NavigationLink(value: room.asLiveRoom()) { liveRoomRow(room) }
-        case .user(let user): VideoOwnerRouteLink(owner: user.owner) { SearchUserResultRow(user: user) }
-        case .bangumi(let media): mediaRouteRow(media: media, kind: "番剧")
-        case .movie(let media): mediaRouteRow(media: media, kind: "影视")
-        case .article(let article): articleRouteRow(article)
+        case .video(let video):
+            VideoRouteLink(video) { SearchVideoResultRow(video: video) }
+                .searchVideoContextMenu(video: video, onActionFeedback: onActionFeedback)
+        case .live(let room):
+            NavigationLink(value: room.asLiveRoom()) { liveRoomRow(room) }
+                .contextMenu { liveRoomContextMenu(room) }
+        case .user(let user):
+            VideoOwnerRouteLink(owner: user.owner) { SearchUserResultRow(user: user) }
+                .contextMenu { userContextMenu(user) }
+        case .bangumi(let media):
+            mediaRouteRow(media: media, kind: "番剧")
+                .contextMenu { mediaContextMenu(media) }
+        case .movie(let media):
+            mediaRouteRow(media: media, kind: "影视")
+                .contextMenu { mediaContextMenu(media) }
+        case .article(let article):
+            articleRouteRow(article)
+                .contextMenu { articleContextMenu(article) }
+        }
+    }
+    private func copyText(_ text: String, message: String) {
+        UIPasteboard.general.string = text
+        Haptics.success()
+        AccessibilityNotification.Announcement(message).post()
+        onActionFeedback?(true, message)
+    }
+    @ViewBuilder private func liveRoomContextMenu(_ room: SearchLiveRoomItem) -> some View {
+        let roomURL = URL(string: "https://live.bilibili.com/\(room.roomID)")
+        if room.uid > 0, let openVideoOwnerRoute {
+            Section {
+                Button("查看主播空间", systemImage: "person.crop.circle") {
+                    openVideoOwnerRoute(
+                        VideoOwner(
+                            mid: room.uid, name: SearchPresentationPolicy.liveRoomDisplayAnchor(room.uname),
+                            face: room.uface?.normalizedBiliURL()))
+                }
+            }
+        }
+        Section {
+            if let roomURL {
+                Button("复制直播间链接", systemImage: "link") {
+                    copyText(roomURL.absoluteString, message: "已复制直播间链接")
+                }
+            }
+            if room.roomID > 0 {
+                Button("复制房间号（\(room.roomID)）", systemImage: "doc.on.doc") {
+                    copyText(String(room.roomID), message: "已复制房间号 \(room.roomID)")
+                }
+            }
+            if let roomURL {
+                ShareLink(item: roomURL) {
+                    Label("分享直播间", systemImage: "square.and.arrow.up")
+                }
+            }
+        }
+    }
+    @ViewBuilder private func userContextMenu(_ user: SearchUserItem) -> some View {
+        let spaceURL = URL(string: "https://space.bilibili.com/\(user.mid)")
+        if user.mid > 0 {
+            Button("复制 UID（\(user.mid)）", systemImage: "doc.on.doc") {
+                copyText(String(user.mid), message: "已复制 UID \(user.mid)")
+            }
+        }
+        if let spaceURL {
+            Button("复制空间链接", systemImage: "link") {
+                copyText(spaceURL.absoluteString, message: "已复制空间链接")
+            }
+            ShareLink(item: spaceURL) {
+                Label("分享个人空间", systemImage: "square.and.arrow.up")
+            }
+        }
+    }
+    @ViewBuilder private func articleContextMenu(_ article: SearchArticleItem) -> some View {
+        if let url = article.destinationURL {
+            Button("复制专栏链接", systemImage: "link") {
+                copyText(url.absoluteString, message: "已复制专栏链接")
+            }
+            ShareLink(item: url) {
+                Label("分享专栏", systemImage: "square.and.arrow.up")
+            }
+        }
+    }
+    @ViewBuilder private func mediaContextMenu(_ media: SearchMediaItem) -> some View {
+        if let url = media.destinationURL {
+            Button("复制链接", systemImage: "link") {
+                copyText(url.absoluteString, message: "已复制链接")
+            }
+            ShareLink(item: url) {
+                Label("分享", systemImage: "square.and.arrow.up")
+            }
         }
     }
     @ViewBuilder private func mediaRouteRow(media: SearchMediaItem, kind: String) -> some View {
@@ -148,6 +328,12 @@ struct SearchResultRouteRow: View {
         let displayTitle = SearchPresentationPolicy.liveRoomDisplayTitle(room.title)
         let displayAnchor = SearchPresentationPolicy.liveRoomDisplayAnchor(room.uname)
         let coverString = room.resolvedCoverURL?.absoluteString
+        let isLive = room.liveStatus == 1
+        let forcesHighContrast = reduceTransparency || colorSchemeContrast == .increased
+        let backing = VideoCoverLegibilityPolicy.resolvedCapsuleBackingOpacity(forcesHighContrast: forcesHighContrast)
+        let stroke = VideoCoverLegibilityPolicy.resolvedCapsuleStrokeOpacity(forcesHighContrast: forcesHighContrast)
+        let stacksVertically = SearchLiveBadgePolicy.stacksMetaVertically(
+            isAccessibilitySize: dynamicTypeSize.isAccessibilitySize)
         return HStack(alignment: .top, spacing: 12) {
             ZStack(alignment: .topLeading) {
                 CachedRemoteImage(
@@ -162,10 +348,22 @@ struct SearchResultRouteRow: View {
                 }.frame(width: 140, height: 88).videoCoverSurface(
                     cornerRadius: 10, shadowLevel: .subtle, emphasizesBorder: true, appliesUnifiedBorder: false
                 ).accessibilityHidden(true)
-                Text(room.liveStatus == 1 ? "直播中" : "未开播").font(.caption2.weight(.semibold)).foregroundStyle(.white)
-                    .padding(.horizontal, 6).padding(.vertical, 2).background(
-                        (room.liveStatus == 1 ? appTintFillColor : Color.black.opacity(0.68)), in: Capsule()
-                    ).padding(6)
+                HStack(spacing: 4) {
+                    Circle()
+                        .fill(isLive ? Color(red: 1.0, green: 0.27, blue: 0.23) : Color(.systemGray2))
+                        .frame(width: 6, height: 6)
+                        .accessibilityHidden(true)
+                    Text(SearchLiveBadgePolicy.statusTitle(isLive: isLive))
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(.white)
+                }
+                .padding(.horizontal, 6.5).padding(.vertical, 2.5)
+                .background(Color.black.opacity(backing), in: Capsule())
+                .overlay {
+                    Capsule().strokeBorder(
+                        Color.white.opacity(stroke), lineWidth: forcesHighContrast ? 0.75 : 0.5)
+                }
+                .padding(6)
             }.frame(width: 140, height: 88)
             VStack(alignment: .leading, spacing: 6) {
                 Text(displayTitle).font(.subheadline.weight(.semibold))
@@ -174,14 +372,25 @@ struct SearchResultRouteRow: View {
                     Image(systemName: "person.crop.circle").font(.caption).accessibilityHidden(true)
                     Text(displayAnchor).lineLimit(1)
                 }.font(.caption).foregroundStyle(.secondary)
-                HStack(spacing: 8) {
-                    if let cateName = room.cateName, !cateName.isEmpty { Text(cateName).lineLimit(1) }
-                    if let online = room.online, online > 0 {
-                        Label(BiliFormatters.compactCount(online), systemImage: "eye")
-                            .monospacedDigit()
-                            .accessibilityLabel("\(online) 人在线")
-                    }
-                }.font(.caption2).foregroundStyle(.secondary)
+                if stacksVertically {
+                    VStack(alignment: .leading, spacing: 3) {
+                        if let cateName = room.cateName, !cateName.isEmpty { Text(cateName).lineLimit(1) }
+                        if let online = room.online, online > 0 {
+                            Label(BiliFormatters.compactCount(online), systemImage: "eye")
+                                .monospacedDigit()
+                                .accessibilityLabel("\(online) 人在线")
+                        }
+                    }.font(.caption2).foregroundStyle(.secondary)
+                } else {
+                    HStack(spacing: 8) {
+                        if let cateName = room.cateName, !cateName.isEmpty { Text(cateName).lineLimit(1) }
+                        if let online = room.online, online > 0 {
+                            Label(BiliFormatters.compactCount(online), systemImage: "eye")
+                                .monospacedDigit()
+                                .accessibilityLabel("\(online) 人在线")
+                        }
+                    }.font(.caption2).foregroundStyle(.secondary)
+                }
             }.frame(maxWidth: .infinity, alignment: .leading)
         }.padding(.vertical, 2).accessibilityElement(children: .combine).accessibilityIdentifier(
             "search.live.row.\(room.roomID)")
@@ -226,9 +435,11 @@ struct SearchArticleResultRow: View {
 
 struct SearchMediaResultRow: View {
     @Environment(\.appThemeSoftBadgeTextColor) private var softBadgeTextColor
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let media: SearchMediaItem
     let kind: String
     var body: some View {
+        let isAX = dynamicTypeSize.isAccessibilitySize
         HStack(alignment: .top, spacing: 10) {
             SearchPosterCover(
                 sourceURLString: media.cover, thumbnailWidth: 216, thumbnailHeight: 288, targetPixelSize: 288,
@@ -236,11 +447,27 @@ struct SearchMediaResultRow: View {
             VStack(alignment: .leading, spacing: 5) {
                 Text(media.title).appTypography(.compactVideoTitle, fallback: .subheadline.weight(.semibold))
                     .foregroundStyle(.primary).lineLimit(2)
-                HStack(spacing: 8) {
-                    SearchSoftPill(media.typeName ?? kind)
-                    if let rating = media.rating, !rating.isEmpty { SearchSoftPill("\(rating)分", tint: softBadgeTextColor) }
-                    if let indexShow = media.indexShow, !indexShow.isEmpty { Text(indexShow) }
-                }.appTypography(.metadata, fallback: .caption).foregroundStyle(.secondary).lineLimit(1)
+                if isAX {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 6) {
+                            SearchSoftPill(media.typeName ?? kind)
+                            if let rating = media.rating, !rating.isEmpty {
+                                SearchSoftPill("\(rating)分", tint: softBadgeTextColor)
+                            }
+                        }
+                        if let indexShow = media.indexShow, !indexShow.isEmpty {
+                            Text(indexShow).lineLimit(2)
+                        }
+                    }.appTypography(.metadata, fallback: .caption).foregroundStyle(.secondary)
+                } else {
+                    HStack(spacing: 8) {
+                        SearchSoftPill(media.typeName ?? kind)
+                        if let rating = media.rating, !rating.isEmpty {
+                            SearchSoftPill("\(rating)分", tint: softBadgeTextColor)
+                        }
+                        if let indexShow = media.indexShow, !indexShow.isEmpty { Text(indexShow) }
+                    }.appTypography(.metadata, fallback: .caption).foregroundStyle(.secondary).lineLimit(1)
+                }
                 if let stylesText = media.stylesText, !stylesText.isEmpty {
                     Text(stylesText).appTypography(.tertiaryMetadata, fallback: .caption2).foregroundStyle(.secondary)
                         .lineLimit(1)

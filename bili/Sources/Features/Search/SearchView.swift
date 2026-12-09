@@ -126,18 +126,26 @@ struct SearchTabBottomAccessory: View {
             SearchFilterCapsule(
                 viewModel: viewModel, usesKeyboardControls: store.usesKeyboardControls,
                 providesOwnBackground: providesOwnBackground
-            ).frame(maxWidth: .infinity, minHeight: 40).padding(.horizontal, LibraryStore.standardPageHorizontalInset)
+            ).frame(maxWidth: .infinity, minHeight: SearchFilterAndRoutePolicy.minimumControlHeight)
+                .padding(.horizontal, LibraryStore.standardPageHorizontalInset)
         }
     }
 }
 
 nonisolated enum SearchFilterAndRoutePolicy {
+    static let minimumControlHeight: CGFloat = 44
+    static let minimumToolbarControlSide: CGFloat = 44
+
     static func scopeTransitionAnimation(reduceMotion: Bool) -> Animation? {
         reduceMotion ? nil : .smooth(duration: 0.28)
     }
 
     static func pgcRouteAccessibilityLabel(isFailed: Bool) -> String {
         isFailed ? "打开番剧失败" : "正在打开番剧"
+    }
+
+    static func orderAccessibilityValue(supportsOrder: Bool, selectedOrderTitle: String) -> String {
+        supportsOrder ? selectedOrderTitle : "当前类型不支持排序"
     }
 }
 
@@ -151,14 +159,15 @@ private struct SearchFilterCapsule: View {
             styledMenu(scopeMenu)
             styledMenu(orderMenu)
         }.buttonBorderShape(.capsule).font(.subheadline.weight(.medium)).lineLimit(1).frame(
-            maxWidth: .infinity, minHeight: 40
+            maxWidth: .infinity, minHeight: SearchFilterAndRoutePolicy.minimumControlHeight
         ).foregroundStyle(.primary).background {
             if providesOwnBackground && !usesKeyboardControls { Capsule().fill(.clear).biliGlassEffect(in: Capsule()) }
         }
     }
     @ViewBuilder private func styledMenu<M: View>(_ menu: M) -> some View {
         if usesKeyboardControls {
-            menu.buttonStyle(.plain).frame(height: 44).biliGlassEffect(in: Capsule())
+            menu.buttonStyle(.plain).frame(height: SearchFilterAndRoutePolicy.minimumControlHeight)
+                .biliGlassEffect(in: Capsule())
         } else {
             menu.buttonStyle(.plain)
         }
@@ -170,6 +179,7 @@ private struct SearchFilterCapsule: View {
                 selection: Binding(
                     get: { viewModel.selectedScope },
                     set: { scope in
+                        Haptics.light()
                         let animation = SearchFilterAndRoutePolicy.scopeTransitionAnimation(reduceMotion: reduceMotion)
                         Task { await viewModel.selectScope(scope, animation: animation) }
                     })
@@ -180,7 +190,8 @@ private struct SearchFilterCapsule: View {
             }
         } label: {
             filterLabel(title: viewModel.selectedScope.title)
-        }.frame(maxWidth: .infinity, minHeight: 40).contentShape(Rectangle()).accessibilityLabel("搜索类型")
+        }.frame(maxWidth: .infinity, minHeight: SearchFilterAndRoutePolicy.minimumControlHeight)
+            .contentShape(Rectangle()).accessibilityLabel("搜索类型")
             .accessibilityValue(viewModel.selectedScope.title)
     }
     private var orderMenu: some View {
@@ -189,7 +200,10 @@ private struct SearchFilterCapsule: View {
                 "排序方式",
                 selection: Binding(
                     get: { viewModel.selectedOrder },
-                    set: { order in Task { await viewModel.selectOrder(order) } })
+                    set: { order in
+                        Haptics.light()
+                        Task { await viewModel.selectOrder(order) }
+                    })
             ) {
                 ForEach(SearchSortOrder.allCases) { order in
                     Text(order.title).tag(order)
@@ -197,17 +211,22 @@ private struct SearchFilterCapsule: View {
             }
         } label: {
             filterLabel(title: viewModel.selectedOrder.title)
-        }.frame(maxWidth: .infinity, minHeight: 40).contentShape(Rectangle()).disabled(
-            !viewModel.selectedScope.supportsOrder
-        ).foregroundStyle(viewModel.selectedScope.supportsOrder ? .primary : .secondary).accessibilityLabel("排序方式")
-            .accessibilityValue(viewModel.selectedOrder.title)
+        }.frame(maxWidth: .infinity, minHeight: SearchFilterAndRoutePolicy.minimumControlHeight)
+            .contentShape(Rectangle()).disabled(
+                !viewModel.selectedScope.supportsOrder
+            ).foregroundStyle(viewModel.selectedScope.supportsOrder ? .primary : .secondary).accessibilityLabel("排序方式")
+            .accessibilityValue(
+                SearchFilterAndRoutePolicy.orderAccessibilityValue(
+                    supportsOrder: viewModel.selectedScope.supportsOrder,
+                    selectedOrderTitle: viewModel.selectedOrder.title))
     }
     private func filterLabel(title: String) -> some View {
         HStack(spacing: 4) {
             Text(title)
             Image(systemName: "chevron.down").font(.caption2.weight(.bold)).accessibilityHidden(true)
-        }.fixedSize(horizontal: true, vertical: false).frame(maxWidth: .infinity, minHeight: 40).contentShape(
-            Rectangle())
+        }.fixedSize(horizontal: true, vertical: false)
+            .frame(maxWidth: .infinity, minHeight: SearchFilterAndRoutePolicy.minimumControlHeight)
+            .contentShape(Rectangle())
     }
 }
 
@@ -216,7 +235,9 @@ struct SearchFilterToolbarMenu: View {
     var iconPointSize: CGFloat = 15
     var controlSize: CGFloat? = nil
     private var selectionDescription: String {
-        viewModel.selectedScope.supportsOrder ? viewModel.selectedOrder.title : "当前类型不支持排序"
+        SearchFilterAndRoutePolicy.orderAccessibilityValue(
+            supportsOrder: viewModel.selectedScope.supportsOrder,
+            selectedOrderTitle: viewModel.selectedOrder.title)
     }
     var body: some View {
         Menu {
@@ -225,7 +246,10 @@ struct SearchFilterToolbarMenu: View {
                     "排序方式",
                     selection: Binding(
                         get: { viewModel.selectedOrder },
-                        set: { order in Task { await viewModel.selectOrder(order) } })
+                        set: { order in
+                            Haptics.light()
+                            Task { await viewModel.selectOrder(order) }
+                        })
                 ) {
                     ForEach(SearchSortOrder.allCases) { order in
                         Text(order.title).tag(order)
@@ -238,7 +262,8 @@ struct SearchFilterToolbarMenu: View {
             Label("排序方式", systemImage: "slider.horizontal.3").labelStyle(.iconOnly).font(
                 .system(size: iconPointSize, weight: .semibold)
             ).frame(
-                minWidth: controlSize ?? 36, minHeight: controlSize ?? 36
+                minWidth: controlSize ?? SearchFilterAndRoutePolicy.minimumToolbarControlSide,
+                minHeight: controlSize ?? SearchFilterAndRoutePolicy.minimumToolbarControlSide
             ).contentShape(Rectangle())
         }.tint(.primary).foregroundStyle(.primary).accessibilityIdentifier("search.filters.menu")
             .accessibilityLabel("排序方式").accessibilityValue(selectionDescription)
@@ -284,19 +309,24 @@ struct PgcSeasonPlaybackRouteView: View {
                     .padding(.horizontal, 24)
                 HStack(spacing: 10) {
                     Button {
+                        Haptics.light()
                         reloadRevision &+= 1
                     } label: {
-                        Text("重试").frame(minWidth: 64, minHeight: 30)
+                        Text("重试").font(.subheadline.weight(.semibold))
+                            .frame(minWidth: 72, minHeight: SearchFilterAndRoutePolicy.minimumControlHeight)
                     }
                     .buttonStyle(.borderedProminent)
+                    .buttonBorderShape(.capsule)
                     .tint(appTintFillColor)
                     if let episodeID = route.episodeID,
                         let url = URL(string: "https://www.bilibili.com/bangumi/play/ep\(episodeID)")
                     {
                         AppLinkButton(url: url) {
-                            Text("网页查看").frame(minHeight: 30)
+                            Text("网页查看").font(.subheadline.weight(.medium))
+                                .frame(minWidth: 72, minHeight: SearchFilterAndRoutePolicy.minimumControlHeight)
                         }
                         .buttonStyle(.bordered)
+                        .buttonBorderShape(.capsule)
                     }
                 }
             } else {
@@ -307,9 +337,11 @@ struct PgcSeasonPlaybackRouteView: View {
                 Button {
                     dismiss()
                 } label: {
-                    Text("返回").frame(minWidth: 64, minHeight: 30)
+                    Text("返回").font(.subheadline.weight(.medium))
+                        .frame(minWidth: 72, minHeight: SearchFilterAndRoutePolicy.minimumControlHeight)
                 }
                 .buttonStyle(.bordered)
+                .buttonBorderShape(.capsule)
                 .accessibilityIdentifier("pgc.route.cancel")
             }
         }.frame(maxWidth: .infinity, maxHeight: .infinity).background(Color(.systemBackground)).bottomBarBackButton()

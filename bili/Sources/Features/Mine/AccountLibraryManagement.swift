@@ -33,6 +33,27 @@ enum AccountLibraryKind: Hashable, Identifiable {
     var loadMoreErrorTitle: String { "更多\(meta.moreName)加载失败" }
 }
 
+nonisolated enum AccountLibraryPresentationPolicy {
+    static let minimumControlSide: CGFloat = 44
+    static let showsCoverDurationMicroCapsule = true
+
+    static func unreadBadgeBackgroundUIColor() -> UIColor {
+        AccountMessagePresentationPolicy.unreadBadgeBackgroundUIColor()
+    }
+
+    static func resumeProgressLabel(resumeTime: TimeInterval, totalDuration: Int?) -> String {
+        let current = BiliFormatters.duration(Int(resumeTime))
+        if let totalDuration, totalDuration > 0, totalDuration >= Int(resumeTime) {
+            return "看到 \(current) / \(BiliFormatters.duration(totalDuration))"
+        }
+        return "看到 \(current)"
+    }
+
+    static func showsAddToWatchLaterContextAction(isWatchLaterList: Bool, aid: Int?) -> Bool {
+        !isWatchLaterList && (aid ?? 0) > 0
+    }
+}
+
 struct AccountLibraryButtonRow: View {
     @Environment(\.appThemeTintColor) private var appTintColor
     let title: String
@@ -61,7 +82,7 @@ struct AccountLibraryButtonRow: View {
             if let badgeText {
                 Text(badgeText).appTypography(.badge, fallback: .caption2.weight(.bold)).foregroundStyle(.white)
                     .monospacedDigit().padding(.horizontal, 6).frame(minWidth: 20, minHeight: 20).background(
-                        .red, in: Capsule()
+                        Color(uiColor: AccountLibraryPresentationPolicy.unreadBadgeBackgroundUIColor()), in: Capsule()
                     ).accessibilityLabel("\(badgeText) 条未读")
             }
         }
@@ -98,15 +119,25 @@ struct LibraryLoadMoreTriggerRow: View {
 }
 
 struct LibraryErrorRow: View {
+    @Environment(\.appThemeTintColor) private var appTintColor
     let title, message: String
     let retry: () -> Void
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Label(title, systemImage: "exclamationmark.circle").font(.subheadline.weight(.semibold)).foregroundStyle(
-                .orange)
+            Label(title, systemImage: "exclamationmark.circle.fill").font(.subheadline.weight(.semibold))
+                .foregroundStyle(.orange)
             Text(message).font(.caption).foregroundStyle(.secondary).lineLimit(2)
-            Button(action: retry) { Label("重试", systemImage: "arrow.clockwise").font(.caption.weight(.semibold)) }
-                .buttonStyle(.bordered)
+            Button {
+                Haptics.light()
+                retry()
+            } label: {
+                Label("重试", systemImage: "arrow.clockwise").font(.subheadline.weight(.semibold))
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: AccountLibraryPresentationPolicy.minimumControlSide)
+            }
+            .buttonStyle(.bordered)
+            .buttonBorderShape(.capsule)
+            .tint(appTintColor)
         }.padding(.vertical, 6)
     }
 }
@@ -184,11 +215,23 @@ struct LibraryVideoSortMenu: View {
     let identifier: String
     var body: some View {
         Menu {
-            Picker("排序", selection: $order) {
+            Picker(
+                "排序",
+                selection: Binding(
+                    get: { order },
+                    set: { next in
+                        Haptics.light()
+                        order = next
+                    })
+            ) {
                 ForEach(LibraryVideoOrder.allCases) { option in Text(option.title).tag(option) }
             }
         } label: {
-            Label("排序", systemImage: "arrow.up.arrow.down").labelStyle(.iconOnly).frame(width: 36, height: 36)
+            Label("排序", systemImage: "arrow.up.arrow.down").labelStyle(.iconOnly)
+                .frame(
+                    minWidth: AccountLibraryPresentationPolicy.minimumControlSide,
+                    minHeight: AccountLibraryPresentationPolicy.minimumControlSide
+                )
                 .contentShape(Rectangle())
         }.buttonStyle(.borderless).accessibilityIdentifier(identifier).accessibilityValue(order.title)
     }
@@ -206,9 +249,14 @@ struct LibrarySearchField: View {
                 .textInputAutocapitalization(.never).autocorrectionDisabled().accessibilityIdentifier(identifier)
             if !text.isEmpty {
                 Button {
+                    Haptics.light()
                     text = ""
                 } label: {
-                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary).frame(width: 36, height: 36)
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                        .frame(
+                            minWidth: AccountLibraryPresentationPolicy.minimumControlSide,
+                            minHeight: AccountLibraryPresentationPolicy.minimumControlSide
+                        )
                         .contentShape(Rectangle())
                 }.buttonStyle(.plain).accessibilityLabel("清除搜索")
             }
@@ -233,37 +281,48 @@ struct LibraryVideoRow: View {
     let timestampTitle: String
     var body: some View {
         let urlString = item.pic?.normalizedBiliURL()
+        let totalDuration = item.duration ?? item.playbackDuration.map(Int.init)
+        let coverDurationText = (totalDuration ?? 0) > 0 ? BiliFormatters.duration(totalDuration) : ""
         HStack(spacing: 10) {
             CachedRemoteImage(
                 url: urlString.flatMap { URL(string: $0.biliCoverThumbnailURL(width: 288, height: 180)) },
                 fallbackURL: urlString.flatMap(URL.init(string:)), targetPixelSize: 288
             ) { image in
-                image.resizable().scaledToFill().frame(width: 92, height: 58).clipped().overlay {
-                    VideoCoverMetaOverlay(
-                        viewText: BiliFormatters.compactCount(item.stat?.view), horizontalPadding: 5, bottomPadding: 4)
-                }
+                image.resizable().scaledToFill().frame(width: 92, height: 58).clipped()
             } placeholder: {
                 BiliMediaPlaceholder(style: .video, phase: .loading, iconSize: 16)
-            }.frame(width: 92, height: 58).videoCoverSurface(cornerRadius: 8, shadowLevel: .subtle)
+            }.frame(width: 92, height: 58).overlay(alignment: .bottomTrailing) {
+                if AccountLibraryPresentationPolicy.showsCoverDurationMicroCapsule, !coverDurationText.isEmpty {
+                    VideoCoverDurationBadge(coverDurationText, maxWidth: 74, style: .lightweight)
+                        .padding(4)
+                }
+            }.videoCoverSurface(cornerRadius: 8, shadowLevel: .subtle)
             VStack(alignment: .leading, spacing: 4) {
                 Text(item.title).font(.subheadline.weight(.semibold)).lineLimit(2)
                 if let ownerName = item.owner?.name, !ownerName.isEmpty {
-                    Text(ownerName).font(.caption).foregroundStyle(.secondary)
+                    Text(ownerName).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
                 if dynamicTypeSize.isAccessibilitySize {
                     VStack(alignment: .leading, spacing: 2) {
                         Label(BiliFormatters.compactCount(item.stat?.view), systemImage: "play.rectangle")
+                            .monospacedDigit()
                         Text("\(timestampTitle) \(LibraryVideoDateFormatter.string(from: item.savedAt))")
+                            .monospacedDigit()
                     }.font(.caption2).foregroundStyle(.secondary)
                 } else {
                     HStack(spacing: 8) {
                         Label(BiliFormatters.compactCount(item.stat?.view), systemImage: "play.rectangle")
+                            .monospacedDigit()
                         Text("\(timestampTitle) \(LibraryVideoDateFormatter.string(from: item.savedAt))")
+                            .monospacedDigit()
                     }.font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                 }
                 if let resumeTime = item.resumeTime {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("看到 \(BiliFormatters.duration(Int(resumeTime)))").font(.caption2.weight(.semibold))
+                        Text(
+                            AccountLibraryPresentationPolicy.resumeProgressLabel(
+                                resumeTime: resumeTime, totalDuration: totalDuration)
+                        ).font(.caption2.weight(.semibold)).monospacedDigit()
                             .foregroundStyle(appTintColor)
                         if let progress = item.playbackProgress { ProgressView(value: progress).tint(appTintColor) }
                     }
@@ -291,8 +350,10 @@ struct FavoriteFolderRow: View {
                     ).font(.caption).foregroundStyle(.secondary)
                 }
                 HStack(spacing: 8) {
-                    Label("\(folder.mediaCount ?? 0) 个内容", systemImage: "play.rectangle.stack")
-                    if folder.isFavorited { Label("已收藏当前视频", systemImage: "star").foregroundStyle(appTintColor) }
+                    Label("\(folder.mediaCount ?? 0) 个内容", systemImage: "play.rectangle.stack").monospacedDigit()
+                    if folder.isFavorited {
+                        Label("已收藏当前视频", systemImage: "star.fill").foregroundStyle(appTintColor)
+                    }
                 }.font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 if let intro = folder.intro?.trimmingCharacters(in: .whitespacesAndNewlines), !intro.isEmpty {
                     Text(intro).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
@@ -399,10 +460,13 @@ nonisolated enum AccountLibraryFeedbackPolicy {
 private struct AccountLibraryToastBanner: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let message: String
+    var isSuccess: Bool = true
     let onDismiss: () -> Void
     var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).accessibilityHidden(true)
+            Image(systemName: isSuccess ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                .foregroundStyle(isSuccess ? Color.green : Color.orange)
+                .accessibilityHidden(true)
             Text(message).font(.subheadline.weight(.medium)).foregroundStyle(.primary).lineLimit(2)
             Spacer(minLength: 4)
             Button(action: onDismiss) {
@@ -418,7 +482,7 @@ private struct AccountLibraryToastBanner: View {
             .task(id: message) {
                 AccessibilityNotification.Announcement(message).post()
                 guard !UIAccessibility.isVoiceOverRunning, !UIAccessibility.isSwitchControlRunning else { return }
-                try? await Task.sleep(for: .seconds(2.6))
+                try? await Task.sleep(for: .seconds(isSuccess ? 2.6 : 4.2))
                 guard !Task.isCancelled else { return }
                 onDismiss()
             }
@@ -581,11 +645,19 @@ private struct ConditionalSearchableModifier: ViewModifier {
 }
 
 struct AccountLibraryManagedVideoRow: View {
+    @EnvironmentObject private var dependencies: AppDependencies
+    @Environment(\.openVideoOwnerRouteAction) private var openVideoOwnerRoute
     let item: AccountVideoEntry
     let timestampTitle: String
     let isEditing, canManage: Bool
+    var isWatchLaterList = false
+    var onActionFeedback: ((Bool, String) -> Void)? = nil
     let remove: () -> Void
     var body: some View {
+        let shareURL = URL(string: "https://www.bilibili.com/video/\(item.bvid)")
+        let showsAddWatchLater = AccountLibraryPresentationPolicy.showsAddToWatchLaterContextAction(
+            isWatchLaterList: isWatchLaterList, aid: item.aid)
+        let ownerRoute = item.owner.flatMap { $0.mid > 0 ? $0 : nil }
         Group {
             if isEditing {
                 LibraryVideoRow(item: item, timestampTitle: timestampTitle)
@@ -598,7 +670,66 @@ struct AccountLibraryManagedVideoRow: View {
             if canManage {
                 Button("移除", action: remove).tint(.red).accessibilityIdentifier("library.video.swipeRemove.\(item.id)")
             }
-        }.contextMenu { if canManage { Button("移除", systemImage: "trash", role: .destructive, action: remove) } }
+        }.contextMenu {
+            if (ownerRoute != nil && openVideoOwnerRoute != nil) || showsAddWatchLater {
+                Section {
+                    if let ownerRoute, let openVideoOwnerRoute {
+                        Button("查看 UP 主空间", systemImage: "person.crop.circle") {
+                            openVideoOwnerRoute(ownerRoute)
+                        }
+                    }
+                    if showsAddWatchLater {
+                        Button("添加到稍后再看", systemImage: "clock.badge.plus") {
+                            Task { await addToWatchLater() }
+                        }
+                    }
+                }
+            }
+            Section {
+                if let shareURL {
+                    Button("复制视频链接", systemImage: "link") {
+                        copyText(shareURL.absoluteString, message: "已复制视频链接")
+                    }
+                }
+                if !item.bvid.isEmpty {
+                    Button("复制 BV 号", systemImage: "doc.on.doc") {
+                        copyText(item.bvid, message: "已复制 \(item.bvid)")
+                    }
+                }
+                if let shareURL {
+                    ShareLink(item: shareURL) {
+                        Label("分享视频", systemImage: "square.and.arrow.up")
+                    }
+                }
+            }
+            if canManage {
+                Section {
+                    Button("移除", systemImage: "trash", role: .destructive, action: remove)
+                }
+            }
+        }
+    }
+    private func copyText(_ text: String, message: String) {
+        UIPasteboard.general.string = text
+        Haptics.success()
+        AccessibilityNotification.Announcement(message).post()
+        onActionFeedback?(true, message)
+    }
+    private func addToWatchLater() async {
+        guard let aid = item.aid, aid > 0 else {
+            UINotificationFeedbackGenerator().notificationOccurred(.warning)
+            onActionFeedback?(false, "当前视频暂不支持稍后再看")
+            return
+        }
+        do {
+            let context = try await dependencies.api.libraryManagementContext(purpose: .historyRead)
+            try await dependencies.api.setWatchLater(aid: aid, added: true, context: context)
+            Haptics.success()
+            onActionFeedback?(true, "已添加到稍后再看")
+        } catch {
+            UINotificationFeedbackGenerator().notificationOccurred(.warning)
+            onActionFeedback?(false, error.localizedDescription)
+        }
     }
 }
 
@@ -826,6 +957,7 @@ struct AccountLibraryListPage: View {
     @ObservedObject var viewModel: MineViewModel
     @EnvironmentObject private var sessionStore: SessionStore
     @Environment(\.isRootTabContent) private var isRootTabContent
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @StateObject private var titleState = FeedChromeTitleState()
     @StateObject private var libraryRevision = AccountLibraryRevisionObserver()
     @State private var selectedIDs = Set<String>()
@@ -834,6 +966,7 @@ struct AccountLibraryListPage: View {
     @State private var searchText = ""
     @State private var sortOrder: LibraryVideoOrder = .original
     @State private var viewingFilter: WatchLaterViewingFilter = .all
+    @State private var rowActionNotice: SearchActionFeedbackNotice?
     var body: some View {
         let supportsNativeSearch = (kind == .history || kind == .watchLater) && sessionStore.isLoggedIn
         List(selection: managementEnabled ? $selectedIDs : nil) {
@@ -929,11 +1062,22 @@ struct AccountLibraryListPage: View {
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
+                        Haptics.light()
                         Task { await reload() }
                     } label: {
-                        Label("刷新", systemImage: "arrow.clockwise").labelStyle(.iconOnly)
+                        if state.isLoading {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Label("刷新", systemImage: "arrow.clockwise").labelStyle(.iconOnly)
+                        }
                     }.tint(.primary).foregroundStyle(.primary).accessibilityLabel("刷新").disabled(
                         !sessionStore.isLoggedIn || state.isLoading)
+                }
+            }.overlay(alignment: .bottom) {
+                if let notice = rowActionNotice {
+                    AccountLibraryToastBanner(message: notice.message, isSuccess: notice.isSuccess) {
+                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { rowActionNotice = nil }
+                    }
                 }
             }.onAppear {
                 libraryRevision.bind(
@@ -957,7 +1101,10 @@ struct AccountLibraryListPage: View {
     }
     @ViewBuilder private var content: some View {
         if !sessionStore.isLoggedIn {
-            LibraryEmptyRow(title: kind.loggedOutTitle, systemImage: kind.systemImage)
+            EmptyStateView(title: kind.loggedOutTitle, systemImage: kind.systemImage, message: "登录账号后即可自动同步与管理。")
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 24)
+                .listRowBackground(Color.clear)
         } else if items.isEmpty && state.isLoading {
             LibraryLoadingRow(title: kind.loadingTitle)
         } else if items.isEmpty, case .failed(let message) = state {
@@ -965,7 +1112,10 @@ struct AccountLibraryListPage: View {
         } else if kind == .favorites {
             FavoriteFolderManagementContent(viewModel: viewModel, controller: viewModel.libraryManagement)
         } else if items.isEmpty {
-            LibraryEmptyRow(title: kind.emptyTitle, systemImage: kind.systemImage)
+            EmptyStateView(title: kind.emptyTitle, systemImage: kind.systemImage, message: "下拉刷新或去浏览感兴趣的视频。")
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 24)
+                .listRowBackground(Color.clear)
         } else {
             if kind == .watchLater, visibleItems.isEmpty {
                 LibraryEmptyRow(
@@ -974,7 +1124,13 @@ struct AccountLibraryListPage: View {
             ForEach(visibleItems) { item in
                 AccountLibraryManagedVideoRow(
                     item: item, timestampTitle: kind.timestampTitle, isEditing: managementEnabled && editMode.isEditing,
-                    canManage: managementEnabled && (item.aid ?? 0) > 0
+                    canManage: managementEnabled && (item.aid ?? 0) > 0,
+                    isWatchLaterList: kind == .watchLater,
+                    onActionFeedback: { isSuccess, message in
+                        withAnimation(reduceMotion ? nil : .spring(duration: 0.24)) {
+                            rowActionNotice = SearchActionFeedbackNotice(isSuccess: isSuccess, message: message)
+                        }
+                    }
                 ) {
                     Task {
                         await viewModel.libraryManagement.perform(entries: [item], source: nil, action: .remove)
@@ -1040,11 +1196,13 @@ struct FavoriteFolderContentPage: View {
     let folder: FavoriteFolder
     @ObservedObject var viewModel: MineViewModel
     @EnvironmentObject private var sessionStore: SessionStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @StateObject private var libraryRevision = AccountLibraryRevisionObserver()
     @State private var selectedIDs = Set<String>()
     @State private var editMode: EditMode = .inactive
     @State private var searchText = ""
     @State private var sortOrder: LibraryVideoOrder = .original
+    @State private var rowActionNotice: SearchActionFeedbackNotice?
     var body: some View {
         let arrangedItems = visibleItems
         List(selection: managementEnabled ? $selectedIDs : nil) {
@@ -1085,11 +1243,22 @@ struct FavoriteFolderContentPage: View {
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
+                        Haptics.light()
                         Task { await reload() }
                     } label: {
-                        Label("刷新", systemImage: "arrow.clockwise").labelStyle(.iconOnly)
+                        if state.isLoading {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Label("刷新", systemImage: "arrow.clockwise").labelStyle(.iconOnly)
+                        }
                     }.tint(.primary).foregroundStyle(.primary).accessibilityLabel("刷新").disabled(
                         !sessionStore.isLoggedIn || state.isLoading)
+                }
+            }.overlay(alignment: .bottom) {
+                if let notice = rowActionNotice {
+                    AccountLibraryToastBanner(message: notice.message, isSuccess: notice.isSuccess) {
+                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { rowActionNotice = nil }
+                    }
                 }
             }.onAppear {
                 libraryRevision.bind(store: viewModel.libraryManagement.api.libraryStore, purpose: .interaction)
@@ -1112,7 +1281,10 @@ struct FavoriteFolderContentPage: View {
         } else if items.isEmpty, case .failed(let message) = state {
             LibraryErrorRow(title: "收藏夹同步失败", message: message) { Task { await reload() } }
         } else if items.isEmpty {
-            LibraryEmptyRow(title: "这个收藏夹还没有视频", systemImage: "folder")
+            EmptyStateView(title: "这个收藏夹还没有视频", systemImage: "folder", message: "收藏喜欢的视频后会显示在这里。")
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 24)
+                .listRowBackground(Color.clear)
         } else {
             if isSearching && arrangedItems.isEmpty {
                 LibraryEmptyRow(title: "已加载的收藏中没有匹配结果", systemImage: "magnifyingglass")
@@ -1120,7 +1292,13 @@ struct FavoriteFolderContentPage: View {
             ForEach(arrangedItems) { item in
                 AccountLibraryManagedVideoRow(
                     item: item, timestampTitle: "收藏时间", isEditing: managementEnabled && editMode.isEditing,
-                    canManage: managementEnabled && (item.aid ?? 0) > 0
+                    canManage: managementEnabled && (item.aid ?? 0) > 0,
+                    isWatchLaterList: false,
+                    onActionFeedback: { isSuccess, message in
+                        withAnimation(reduceMotion ? nil : .spring(duration: 0.24)) {
+                            rowActionNotice = SearchActionFeedbackNotice(isSuccess: isSuccess, message: message)
+                        }
+                    }
                 ) {
                     Task {
                         await viewModel.libraryManagement.perform(entries: [item], source: folder, action: .remove)

@@ -3,12 +3,17 @@ import SwiftUI
 struct UploaderVideosSection: View {
     @ObservedObject var viewModel: UploaderViewModel
     let metrics: HomeFeedLayoutMetrics
+    var onActionFeedback: ((Bool, String) -> Void)? = nil
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Picker(
                 "投稿排序",
                 selection: Binding(
-                    get: { viewModel.videoOrder }, set: { order in Task { await viewModel.changeVideoOrder(order) } })
+                    get: { viewModel.videoOrder },
+                    set: { order in
+                        Haptics.light()
+                        Task { await viewModel.changeVideoOrder(order) }
+                    })
             ) { ForEach(UploaderVideoOrder.allCases) { order in Text(order.title).tag(order) } }.pickerStyle(.segmented)
                 .disabled(viewModel.state.isLoading).accessibilityIdentifier("uploader.videos.sort").padding(
                     .horizontal, metrics.feedHorizontalPadding)
@@ -30,7 +35,10 @@ struct UploaderVideosSection: View {
                             HomeFeedVideoCardLabel(
                                 metrics: metrics, display: VideoCardDisplayModel(video: video),
                                 showsAuthorIdentity: false, usesGenericAuthorIcon: false)
-                        }.task { await viewModel.loadMoreIfNeeded(current: video) }
+                        }.searchVideoContextMenu(
+                            video: video, showsOwnerAction: false, showsWatchLaterAction: true,
+                            onActionFeedback: onActionFeedback
+                        ).task { await viewModel.loadMoreIfNeeded(current: video) }
                     }
                     if viewModel.state.isLoading {
                         InlineLoadingStateView(title: "正在加载更多").padding(.vertical, 8).gridCellColumns(
@@ -86,12 +94,13 @@ struct UploaderDynamicsSection: View {
                         InlineLoadingStateView(title: "正在加载更多").padding(.vertical, 8)
                     } else if viewModel.hasMoreDynamicItems {
                         Button {
+                            Haptics.light()
                             Task { await viewModel.loadMoreDynamics() }
                         } label: {
                             Label("加载更多", systemImage: "chevron.down").font(.subheadline.weight(.semibold)).frame(
-                                maxWidth: .infinity
-                            ).padding(.vertical, 10).foregroundStyle(.primary)
-                        }.buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.small)
+                                maxWidth: .infinity, minHeight: UploaderSpaceLayoutPolicy.minimumInteractiveHeight
+                            ).foregroundStyle(.primary)
+                        }.buttonStyle(.bordered).buttonBorderShape(.capsule)
                     } else {
                         Text("没有更多动态了").font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(
                             .vertical, 14)
@@ -148,11 +157,14 @@ struct UploaderFavoriteFolderPreviewCard: View {
                         if let isPublic = item.isPublic { Text(isPublic ? "公开" : "私密") }
                         if let count = item.count ?? item.folder.mediaCount {
                             if item.isPublic != nil { Text("·") }
-                            Text("\(count) 个内容")
+                            Text("\(count) 个内容").monospacedDigit()
                         }
                         Image(systemName: "chevron.right").accessibilityHidden(true)
                     }.font(.caption).foregroundStyle(.secondary)
-                }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                }.frame(
+                    maxWidth: .infinity, minHeight: UploaderSpaceLayoutPolicy.minimumInteractiveHeight,
+                    alignment: .leading
+                ).contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityHint("打开收藏夹内容")
             HStack(alignment: .top, spacing: 8) {
                 ForEach(0..<slotCount, id: \.self) { index in
@@ -271,9 +283,11 @@ private struct UploaderFavoriteFolderList: View {
                 }
             } else {
                 ForEach(model.entries) { item in
-                    VideoRouteLink(item.videoItem) { LibraryVideoRow(item: item, timestampTitle: "收藏时间") }.task {
-                        await model.loadMoreIfNeeded(current: item)
-                    }
+                    VideoRouteLink(item.videoItem) { LibraryVideoRow(item: item, timestampTitle: "收藏时间") }
+                        .searchVideoContextMenu(video: item.videoItem)
+                        .task {
+                            await model.loadMoreIfNeeded(current: item)
+                        }
                 }
                 if model.state.isLoading {
                     LibraryLoadingRow(title: "正在加载收藏夹")
@@ -292,9 +306,18 @@ private struct UploaderFavoriteFolderList: View {
             .nativeTopScrollEdgeEffect().navigationTitle(folder.displayTitle)
             .navigationBarTitleDisplayMode(.inline).toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("刷新", systemImage: "arrow.clockwise") { Task { await model.refresh() } }.disabled(
+                    Button {
+                        Haptics.light()
+                        Task { await model.refresh() }
+                    } label: {
+                        if model.state.isLoading {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Label("刷新", systemImage: "arrow.clockwise").labelStyle(.iconOnly)
+                        }
+                    }.disabled(
                         model.state.isLoading || model.loadMoreState.isLoading
-                    ).tint(.primary).foregroundStyle(.primary)
+                    ).tint(.primary).foregroundStyle(.primary).accessibilityLabel("刷新")
                 }
             }.task { if model.state == .idle { await model.refresh() } }.refreshable { await model.refresh() }
     }
@@ -384,9 +407,18 @@ private struct UploaderSpaceLibraryContent: View {
         }.nativeTopScrollEdgeEffect(hidesRootNavigationTitle: false).navigationTitle(kind.title)
             .navigationBarTitleDisplayMode(.inline).toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("刷新", systemImage: "arrow.clockwise") { Task { await refresh() } }.disabled(
+                    Button {
+                        Haptics.light()
+                        Task { await refresh() }
+                    } label: {
+                        if model.state.isLoading {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Label("刷新", systemImage: "arrow.clockwise").labelStyle(.iconOnly)
+                        }
+                    }.disabled(
                         model.state.isLoading || model.loadMoreState.isLoading
-                    ).tint(.primary).foregroundStyle(.primary)
+                    ).tint(.primary).foregroundStyle(.primary).accessibilityLabel("刷新")
                 }
             }.task { if model.state == .idle { await model.refresh() } }.refreshable { await refresh() }
     }
