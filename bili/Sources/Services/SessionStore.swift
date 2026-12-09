@@ -1,5 +1,6 @@
 import Combine
 import Foundation
+import os
 
 nonisolated enum LoginCredentialKind: String, Codable, Sendable {
     case unknown, web, appQRCodeTV, appSMS
@@ -66,7 +67,7 @@ nonisolated struct StoredBiliAccountRegistry: Codable, Sendable {
     var historyPolicy: WatchHistoryAccountPolicy
 }
 
-nonisolated struct StoredBiliAccountCredentials: Equatable, Sendable {
+nonisolated struct StoredBiliAccountCredentials: Codable, Equatable, Sendable {
     var cookieHeader: String
     var accessKey: String?
     var credentialKind: LoginCredentialKind
@@ -96,36 +97,61 @@ nonisolated struct StoredBiliAccountCredentials: Equatable, Sendable {
     private let loginCookieHeaderKey = "LOGIN_COOKIE_HEADER"
     private let loginCredentialKindKey = "LOGIN_CREDENTIAL_KIND"
     private let accountRegistryKey = "MULTI_ACCOUNT_REGISTRY_V1"
+    private let accountCredentialsBundleKey = "MULTI_ACCOUNT_CREDENTIALS_BUNDLE_V1"
     private let buvidKey = "buvid3"
     private var loginCookieHeader: String?
     private var credentialsByMID: [Int: StoredBiliAccountCredentials]
+    private struct ThreadSafeState: Sendable {
+        var credentialsByMID: [Int: StoredBiliAccountCredentials] = [:]
+        var mainAccountMID, playbackAccountMID, dynamicFeedAccountMID, interactionAccountMID: Int?
+        var historyAccountPolicy: WatchHistoryAccountPolicy = .main
+        var loginCookieHeader, sessdata: String?
+        var loginCredentialKind: LoginCredentialKind = .unknown
+        var playbackCredentialVersion = 0
+        var playbackAccountCredentialVersion = 0
+        var dynamicFeedAccountCredentialVersion = 0
+        var interactionAccountCredentialVersion = 0
+        var historyAccountCredentialVersion = 0
+        var fallbackBuvid3: String = ""
+    }
+    private let threadSafeState = OSAllocatedUnfairLock(initialState: ThreadSafeState())
     init(keychain: KeychainStore? = nil) {
         let keychain = keychain ?? KeychainStore()
         self.keychain = keychain
         let initialFailureCount = keychain.failureCount
         let storedRegistry = Self.loadRegistry(from: keychain, key: accountRegistryKey)
+        let storedBundle = storedRegistry != nil
+            ? Self.loadCredentialsBundle(from: keychain, key: accountCredentialsBundleKey) : nil
         var loadedCredentials = [Int: StoredBiliAccountCredentials]()
         var loadedAccounts = storedRegistry?.accounts ?? []
+        var needsBundleBackfill = false
         for account in loadedAccounts {
-            if let credentials = Self.loadCredentials(for: account.mid, from: keychain) {
+            if let bundled = storedBundle?[account.mid],
+                Self.cookieValue(named: "SESSDATA", in: bundled.cookieHeader)?.isEmpty == false
+            {
+                loadedCredentials[account.mid] = bundled
+            } else if let credentials = Self.loadCredentials(for: account.mid, from: keychain) {
                 loadedCredentials[account.mid] = credentials
+                needsBundleBackfill = true
             }
         }
         loadedAccounts.removeAll { loadedCredentials[$0.mid] == nil }
-        let legacyHeader = try? keychain.read(loginCookieHeaderKey)
-        let legacySESSDATA = (try? keychain.read(sessdataKey)) ?? Self.cookieValue(named: "SESSDATA", in: legacyHeader)
-        let legacyAccessKey = try? keychain.read(accessKeyKey)
-        let legacyKind = Self.loadCredentialKind(from: keychain, key: loginCredentialKindKey)
         var didMigrateLegacyAccount = false
-        if loadedAccounts.isEmpty, let legacySESSDATA, !legacySESSDATA.isEmpty,
-            let legacyMID = Self.cookieValue(named: "DedeUserID", in: legacyHeader).flatMap(Int.init), legacyMID > 0 {
-            var values = Self.cookieValues(in: legacyHeader)
-            values["SESSDATA"] = legacySESSDATA
-            if values["buvid3"]?.isEmpty != false { values["buvid3"] = Self.generatedBuvid3() }
-            loadedCredentials[legacyMID] = StoredBiliAccountCredentials(
-                cookieHeader: Self.cookieHeader(from: values), accessKey: legacyAccessKey, credentialKind: legacyKind)
-            loadedAccounts = [BiliAccountSummary(mid: legacyMID, name: nil, face: nil, credentialKind: legacyKind)]
-            didMigrateLegacyAccount = true
+        if loadedAccounts.isEmpty {
+            let legacyHeader = try? keychain.read(loginCookieHeaderKey)
+            let legacySESSDATA = (try? keychain.read(sessdataKey)) ?? Self.cookieValue(named: "SESSDATA", in: legacyHeader)
+            let legacyAccessKey = try? keychain.read(accessKeyKey)
+            let legacyKind = Self.loadCredentialKind(from: keychain, key: loginCredentialKindKey)
+            if let legacySESSDATA, !legacySESSDATA.isEmpty,
+                let legacyMID = Self.cookieValue(named: "DedeUserID", in: legacyHeader).flatMap(Int.init), legacyMID > 0 {
+                var values = Self.cookieValues(in: legacyHeader)
+                values["SESSDATA"] = legacySESSDATA
+                if values["buvid3"]?.isEmpty != false { values["buvid3"] = Self.generatedBuvid3() }
+                loadedCredentials[legacyMID] = StoredBiliAccountCredentials(
+                    cookieHeader: Self.cookieHeader(from: values), accessKey: legacyAccessKey, credentialKind: legacyKind)
+                loadedAccounts = [BiliAccountSummary(mid: legacyMID, name: nil, face: nil, credentialKind: legacyKind)]
+                didMigrateLegacyAccount = true
+            }
         }
         let validMIDs = Set(loadedAccounts.map(\.mid))
         let validOrNil = { (mid: Int?) in mid.flatMap { validMIDs.contains($0) ? $0 : nil } }
@@ -151,14 +177,19 @@ nonisolated struct StoredBiliAccountCredentials: Equatable, Sendable {
         if !credentialLoadFailed, didMigrateLegacyAccount, let resolvedMainMID,
             let credentials = loadedCredentials[resolvedMainMID] {
             try? persistAccountCredentials(credentials, for: resolvedMainMID)
+            try? persistCredentialsBundle()
             try? persistRegistry()
         } else if !credentialLoadFailed, let sr = storedRegistry,
             sr.mainAccountMID != resolvedMainMID || sr.playbackAccountMID != resolvedPlaybackMID
                 || sr.dynamicFeedAccountMID != resolvedDynamicFeedMID
                 || sr.interactionAccountMID != resolvedInteractionMID || sr.accounts != loadedAccounts {
             try? persistRegistry()
+            if needsBundleBackfill || storedBundle == nil { try? persistCredentialsBundle() }
+        } else if !credentialLoadFailed, !loadedCredentials.isEmpty, (needsBundleBackfill || storedBundle == nil) {
+            try? persistCredentialsBundle()
         }
         self.credentialStorageError = credentialLoadFailed ? keychain.lastFailure?.localizedDescription : nil
+        syncThreadSafeSnapshot()
     }
     private func bumpAllVersions() {
         playbackCredentialVersion &+= 1
@@ -185,6 +216,7 @@ nonisolated struct StoredBiliAccountCredentials: Equatable, Sendable {
         loginCredentialKind = restored.loginCredentialKind
         user = restored.user
         bumpAllVersions()
+        syncThreadSafeSnapshot()
     }
     var isLoggedIn: Bool { sessdata?.isEmpty == false }
     func accountSummary(mid: Int?) -> BiliAccountSummary? {
@@ -200,6 +232,79 @@ nonisolated struct StoredBiliAccountCredentials: Equatable, Sendable {
             return "mid-\(mid)|\(credentialSuffix)"
         }
         return isLoggedIn ? "auth-cookie|\(credentialSuffix)" : "anon-\(buvid3())"
+    }
+    nonisolated func threadSafeCredentialSnapshot(for purpose: BiliAccountPurpose, multiAccountEnabled: Bool)
+        -> BiliAccountCredentialSnapshot
+    {
+        let s = threadSafeState.withLock { $0 }
+        let effectivePurpose: BiliAccountPurpose = multiAccountEnabled ? purpose : .main
+        let valid: (Int?) -> Int? = { mid in (mid != nil && s.credentialsByMID[mid!] != nil) ? mid : nil }
+        let resolution: (mid: Int?, version: Int, isEnabled: Bool)
+        switch effectivePurpose {
+        case .main: resolution = (s.mainAccountMID, s.playbackCredentialVersion, true)
+        case .playback: resolution = (valid(s.playbackAccountMID) ?? s.mainAccountMID, s.playbackAccountCredentialVersion, true)
+        case .dynamicFeed:
+            resolution = (valid(s.dynamicFeedAccountMID) ?? s.mainAccountMID, s.dynamicFeedAccountCredentialVersion, true)
+        case .interaction:
+            resolution = (valid(s.interactionAccountMID) ?? s.mainAccountMID, s.interactionAccountCredentialVersion, true)
+        case .historyRead:
+            resolution = (
+                s.historyAccountPolicy == .playback ? valid(s.playbackAccountMID) ?? s.mainAccountMID : s.mainAccountMID,
+                s.historyAccountCredentialVersion, true)
+        case .historyWrite:
+            if s.historyAccountPolicy == .disabled {
+                resolution = (nil, s.historyAccountCredentialVersion, false)
+            } else {
+                resolution = (
+                    s.historyAccountPolicy == .playback
+                        ? valid(s.playbackAccountMID) ?? s.mainAccountMID : s.mainAccountMID,
+                    s.historyAccountCredentialVersion, true)
+            }
+        }
+        guard resolution.isEnabled, let mid = resolution.mid, let credentials = s.credentialsByMID[mid] else {
+            let mainHeader = Self.resolvedCookieHeader(
+                from: s.loginCookieHeader, fallbackSESSDATA: s.sessdata, fallbackBuvid3: s.fallbackBuvid3)
+            let buvid = Self.cookieValues(in: mainHeader)["buvid3"] ?? s.fallbackBuvid3
+            let anon = "buvid3=\(buvid)"
+            return BiliAccountCredentialSnapshot(accountMID: nil, cookieHeader: anon, anonymousCookieHeader: anon,
+                accessKey: nil, credentialKind: .unknown, isLoggedIn: false, csrfToken: nil,
+                version: resolution.version, isPurposeEnabled: false)
+        }
+        let header = Self.resolvedCookieHeader(
+            from: credentials.cookieHeader,
+            fallbackSESSDATA: Self.cookieValue(named: "SESSDATA", in: credentials.cookieHeader),
+            fallbackBuvid3: s.fallbackBuvid3)
+        let buvid = Self.cookieValue(named: "buvid3", in: header) ?? s.fallbackBuvid3
+        return BiliAccountCredentialSnapshot(
+            accountMID: mid, cookieHeader: header, anonymousCookieHeader: "buvid3=\(buvid)",
+            accessKey: credentials.accessKey?.trimmedNil, credentialKind: credentials.credentialKind,
+            isLoggedIn: Self.cookieValue(named: "SESSDATA", in: header)?.isEmpty == false,
+            csrfToken: Self.cookieValue(named: "bili_jct", in: header), version: resolution.version,
+            isPurposeEnabled: true)
+    }
+    nonisolated func threadSafeRecommendCacheIdentityKey(guestModeEnabled: Bool) -> String {
+        let s = threadSafeState.withLock { $0 }
+        if guestModeEnabled { return "guest-\(s.fallbackBuvid3)" }
+        let credentialSuffix = "login-\(s.loginCredentialKind.rawValue)"
+        let header = Self.resolvedCookieHeader(
+            from: s.loginCookieHeader, fallbackSESSDATA: s.sessdata, fallbackBuvid3: s.fallbackBuvid3)
+        if let mid = Self.cookieValue(named: "DedeUserID", in: header) {
+            return "mid-\(mid)|\(credentialSuffix)"
+        }
+        return (s.sessdata?.isEmpty == false) ? "auth-cookie|\(credentialSuffix)" : "anon-\(s.fallbackBuvid3)"
+    }
+    private func syncThreadSafeSnapshot() {
+        let fallbackBuvid = buvid3()
+        let next = ThreadSafeState(
+            credentialsByMID: credentialsByMID, mainAccountMID: mainAccountMID, playbackAccountMID: playbackAccountMID,
+            dynamicFeedAccountMID: dynamicFeedAccountMID, interactionAccountMID: interactionAccountMID,
+            historyAccountPolicy: historyAccountPolicy, loginCookieHeader: loginCookieHeader, sessdata: sessdata,
+            loginCredentialKind: loginCredentialKind, playbackCredentialVersion: playbackCredentialVersion,
+            playbackAccountCredentialVersion: playbackAccountCredentialVersion,
+            dynamicFeedAccountCredentialVersion: dynamicFeedAccountCredentialVersion,
+            interactionAccountCredentialVersion: interactionAccountCredentialVersion,
+            historyAccountCredentialVersion: historyAccountCredentialVersion, fallbackBuvid3: fallbackBuvid)
+        threadSafeState.withLock { $0 = next }
     }
     func credentialSnapshot(for purpose: BiliAccountPurpose, multiAccountEnabled: Bool) -> BiliAccountCredentialSnapshot
     {
@@ -291,6 +396,7 @@ nonisolated struct StoredBiliAccountCredentials: Equatable, Sendable {
         accountConfigurationVersion &+= 1
         playbackCredentialVersion &+= 1
         historyAccountCredentialVersion &+= 1
+        syncThreadSafeSnapshot()
         try persistRegistry()
         try mirrorMainCredentialsToLegacyKeys()
     }
@@ -302,6 +408,7 @@ nonisolated struct StoredBiliAccountCredentials: Equatable, Sendable {
         self[keyPath: versionKeyPath] &+= 1
         if bumpsHistory { historyAccountCredentialVersion &+= 1 }
         accountConfigurationVersion &+= 1
+        syncThreadSafeSnapshot()
         try persistRegistry()
     }
     func selectPlaybackAccount(mid: Int) throws {
@@ -321,6 +428,7 @@ nonisolated struct StoredBiliAccountCredentials: Equatable, Sendable {
         historyAccountPolicy = policy
         historyAccountCredentialVersion &+= 1
         accountConfigurationVersion &+= 1
+        syncThreadSafeSnapshot()
         try persistRegistry()
     }
     func removeAccount(mid: Int) throws {
@@ -344,6 +452,8 @@ nonisolated struct StoredBiliAccountCredentials: Equatable, Sendable {
         }
         historyAccountCredentialVersion &+= 1
         accountConfigurationVersion &+= 1
+        syncThreadSafeSnapshot()
+        try persistCredentialsBundle()
         try persistRegistry()
     }
     func logout() throws {
@@ -352,7 +462,10 @@ nonisolated struct StoredBiliAccountCredentials: Equatable, Sendable {
             try? deleteAccountCredentials(for: mid)
             ScopedCommentDraftCache.shared.remove(accountMID: mid)
         }
-        for key in [accountRegistryKey, sessdataKey, accessKeyKey, loginCookieHeaderKey, loginCredentialKindKey] {
+        for key in [
+            accountRegistryKey, accountCredentialsBundleKey, sessdataKey, accessKeyKey, loginCookieHeaderKey,
+            loginCredentialKindKey,
+        ] {
             try? keychain.delete(key)
         }
         credentialStorageError = nil
@@ -369,6 +482,7 @@ nonisolated struct StoredBiliAccountCredentials: Equatable, Sendable {
         loginCredentialKind = .unknown
         user = nil
         bumpAllVersions()
+        syncThreadSafeSnapshot()
     }
     func buvid3() -> String {
         if let existing = UserDefaults.standard.string(forKey: buvidKey), !existing.isEmpty { return existing }
@@ -418,6 +532,8 @@ nonisolated struct StoredBiliAccountCredentials: Equatable, Sendable {
         if interactionAccountMID == mid { interactionAccountCredentialVersion &+= 1 }
         historyAccountCredentialVersion &+= 1
         accountConfigurationVersion &+= 1
+        syncThreadSafeSnapshot()
+        try persistCredentialsBundle()
         try persistRegistry()
         return accountSummary(mid: mid)!
     }
@@ -452,9 +568,14 @@ nonisolated struct StoredBiliAccountCredentials: Equatable, Sendable {
             isPurposeEnabled: isPurposeEnabled)
     }
     private func resolvedCookieHeader(from header: String?, fallbackSESSDATA: String?) -> String {
+        Self.resolvedCookieHeader(from: header, fallbackSESSDATA: fallbackSESSDATA, fallbackBuvid3: buvid3())
+    }
+    private nonisolated static func resolvedCookieHeader(
+        from header: String?, fallbackSESSDATA: String?, fallbackBuvid3: String
+    ) -> String {
         var values = Self.cookieValues(in: header)
         if let fallbackSESSDATA = fallbackSESSDATA?.trimmedNil { values["SESSDATA"] = fallbackSESSDATA }
-        if values["buvid3"]?.isEmpty != false { values["buvid3"] = buvid3() }
+        if values["buvid3"]?.isEmpty != false { values["buvid3"] = fallbackBuvid3 }
         return Self.cookieHeader(from: values)
     }
     private func syncPublishedMainAccount() {
@@ -501,6 +622,22 @@ nonisolated struct StoredBiliAccountCredentials: Equatable, Sendable {
         if let accessKey = credentials.accessKey?.trimmedNil {
             try keychain.save(accessKey, for: accessKeyKey)
         } else { try keychain.delete(accessKeyKey) }
+    }
+    private func persistCredentialsBundle() throws {
+        guard credentialStorageError == nil else { throw KeychainError.recoveryRequired }
+        if credentialsByMID.isEmpty {
+            try? keychain.delete(accountCredentialsBundleKey)
+            return
+        }
+        if let value = String(data: try JSONEncoder().encode(credentialsByMID), encoding: .utf8) {
+            try keychain.save(value, for: accountCredentialsBundleKey)
+        }
+    }
+    private static func loadCredentialsBundle(from keychain: KeychainStore, key: String)
+        -> [Int: StoredBiliAccountCredentials]?
+    {
+        guard let raw = try? keychain.read(key), let data = raw.data(using: .utf8) else { return nil }
+        return try? JSONDecoder().decode([Int: StoredBiliAccountCredentials].self, from: data)
     }
     private static func loadRegistry(from keychain: KeychainStore, key: String) -> StoredBiliAccountRegistry? {
         guard let raw = try? keychain.read(key), let data = raw.data(using: .utf8) else { return nil }

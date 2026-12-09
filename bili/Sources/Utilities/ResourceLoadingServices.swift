@@ -1,7 +1,10 @@
+import CryptoKit
 import Foundation
 import Network
 import OSLog
+import QuartzCore
 import UIKit
+import os
 
 nonisolated struct PlayURLCacheKey: Hashable, Sendable {
     let bvid: String
@@ -312,9 +315,13 @@ nonisolated enum BiliURLSessionFactory {
     }
     static func apiCacheStatistics() -> URLCacheStatistics {
         URLCacheStatistics(memoryUsage: apiURLCache.currentMemoryUsage, memoryCapacity: apiURLCache.memoryCapacity,
-            diskUsage: apiURLCache.currentDiskUsage, diskCapacity: apiURLCache.diskCapacity)
+            diskUsage: apiURLCache.currentDiskUsage + BiliAPIResponseDiskCache.shared.currentDiskUsage,
+            diskCapacity: apiURLCache.diskCapacity + BiliAPIResponseDiskCache.shared.capacityBytes)
     }
-    static func clearAPICache() { apiURLCache.removeAllCachedResponses() }
+    static func clearAPICache() {
+        apiURLCache.removeAllCachedResponses()
+        BiliAPIResponseDiskCache.shared.clearSync()
+    }
     static func apiHeaders(referer: String, userAgent: String?, cookieHeader: String) -> [String: String] {
         ["User-Agent": userAgent ?? mobileUserAgent, "Referer": referer, "Origin": "https://www.bilibili.com",
             "Accept": "application/json, text/plain, */*", "Accept-Language": "zh-CN,zh;q=0.9",
@@ -910,6 +917,277 @@ fileprivate nonisolated func trimBudgetedEntries<K: Hashable, V>(
     bytes = max(0, bytes)
 }
 
+nonisolated final class BiliAPIDecodedObjectCache: @unchecked Sendable {
+    static let shared = BiliAPIDecodedObjectCache()
+    private struct Entry {
+        let baseKey: String
+        let value: any Sendable
+        let freshUntil, staleUntil: Date
+        var lastAccessedAt: Date
+    }
+    private struct State {
+        var entries: [String: Entry] = [:]
+        var hits = 0
+        var staleHits = 0
+        var stores = 0
+    }
+    private let maxEntries: Int
+    private let state = OSAllocatedUnfairLock(initialState: State())
+    init(maxEntries: Int = 160) { self.maxEntries = max(maxEntries, 16) }
+    func freshValue<T: Sendable>(for key: String, as type: T.Type = T.self, now: Date = Date()) -> T? {
+        lookup(for: key, as: type, allowingStale: false, now: now)
+    }
+    func staleValue<T: Sendable>(for key: String, as type: T.Type = T.self, now: Date = Date()) -> T? {
+        lookup(for: key, as: type, allowingStale: true, now: now)
+    }
+    func store<T: Sendable>(_ value: T, for key: String, policy: BiliAPIResponseCachePolicy, now: Date = Date()) {
+        guard policy.freshTTL > 0 else { return }
+        let compoundKey = Self.compoundKey(baseKey: key, type: T.self)
+        state.withLock { s in
+            s.entries[compoundKey] = Entry(
+                baseKey: key, value: value, freshUntil: now.addingTimeInterval(policy.freshTTL),
+                staleUntil: now.addingTimeInterval(policy.staleTTL), lastAccessedAt: now)
+            s.stores += 1
+            if s.entries.count > maxEntries {
+                for (expiredKey, entry) in s.entries where entry.staleUntil < now { s.entries[expiredKey] = nil }
+                if s.entries.count > maxEntries {
+                    let overflow = s.entries.count - maxEntries
+                    for victimKey in s.entries.sorted(by: { $0.value.lastAccessedAt < $1.value.lastAccessedAt })
+                        .prefix(overflow).map(\.key) { s.entries[victimKey] = nil }
+                }
+            }
+        }
+    }
+    func invalidate(baseKey: String) {
+        state.withLock { s in
+            for (k, entry) in s.entries where entry.baseKey == baseKey { s.entries[k] = nil }
+        }
+    }
+    func invalidate(bvid: String) {
+        guard !bvid.isEmpty else { return }
+        state.withLock { s in
+            for (k, entry) in s.entries where Self.matchesBVID(entry.baseKey, bvid: bvid) { s.entries[k] = nil }
+        }
+    }
+    func clear() {
+        state.withLock { s in
+            s.entries.removeAll()
+            s.hits = 0
+            s.staleHits = 0
+            s.stores = 0
+        }
+    }
+    func statistics() -> (count: Int, hits: Int, staleHits: Int, stores: Int) {
+        state.withLock { ($0.entries.count, $0.hits, $0.staleHits, $0.stores) }
+    }
+    private func lookup<T: Sendable>(for key: String, as type: T.Type, allowingStale: Bool, now: Date) -> T? {
+        let compoundKey = Self.compoundKey(baseKey: key, type: type)
+        return state.withLock { s -> T? in
+            guard var entry = s.entries[compoundKey] else { return nil }
+            guard entry.staleUntil >= now else {
+                s.entries[compoundKey] = nil
+                return nil
+            }
+            guard allowingStale || entry.freshUntil >= now else { return nil }
+            guard let typed = entry.value as? T else { return nil }
+            entry.lastAccessedAt = now
+            s.entries[compoundKey] = entry
+            if allowingStale, entry.freshUntil < now { s.staleHits += 1 } else { s.hits += 1 }
+            return typed
+        }
+    }
+    private static func compoundKey<T>(baseKey: String, type: T.Type) -> String {
+        "\(baseKey)\n#T:\(ObjectIdentifier(type).hashValue)"
+    }
+    private static func matchesBVID(_ key: String, bvid: String) -> Bool {
+        guard let requestURLString = key.split(separator: "\n", maxSplits: 1).first,
+            let components = URLComponents(string: String(requestURLString))
+        else { return false }
+        return components.queryItems?.contains {
+            $0.name.caseInsensitiveCompare("bvid") == .orderedSame && $0.value == bvid
+        } == true
+    }
+}
+
+nonisolated final class BiliAPIResponseDiskCache: @unchecked Sendable {
+    static let shared = BiliAPIResponseDiskCache()
+    static let minimumPersistableFreshTTL: TimeInterval = 90
+    private static let headerSize = 16
+    private struct EntryMeta {
+        var bytes: Int
+        var lastAccess: TimeInterval
+    }
+    private struct IndexState {
+        var isIndexed = false
+        var entries: [String: EntryMeta] = [:]
+        var totalBytes = 0
+    }
+    let directoryURL: URL
+    let capacityBytes: Int
+    private let state = OSAllocatedUnfairLock(initialState: IndexState())
+    private let ioQueue = DispatchQueue(label: "cc.bili.api-response-disk-swr", qos: .utility)
+    private let hasPreparedDirectory = OSAllocatedUnfairLock(initialState: false)
+    init(
+        directoryURL: URL = URL.cachesDirectory.appending(path: "BiliAPIResponseDiskSWR", directoryHint: .isDirectory),
+        capacityBytes: Int = 32 * 1024 * 1024
+    ) {
+        self.directoryURL = directoryURL
+        self.capacityBytes = max(capacityBytes, 2 * 1024 * 1024)
+        ioQueue.async { [weak self] in self?.buildInitialIndex() }
+    }
+    var currentDiskUsage: Int { state.withLock(\.totalBytes) }
+    static func shouldPersist(policy: BiliAPIResponseCachePolicy) -> Bool {
+        policy.freshTTL >= minimumPersistableFreshTTL && policy.staleTTL >= 300
+    }
+    func load(for key: String, allowingStale: Bool, now: Date = Date()) -> (data: Data, isFresh: Bool)? {
+        let fileKey = Self.fileKey(for: key)
+        let lookup: (indexed: Bool, found: Bool) = state.withLock { s in
+            if s.entries[fileKey] != nil {
+                s.entries[fileKey]?.lastAccess = CACurrentMediaTime()
+                return (s.isIndexed, true)
+            }
+            return (s.isIndexed, false)
+        }
+        if lookup.indexed && !lookup.found { return nil }
+        let fileURL = directoryURL.appending(path: fileKey)
+        guard let raw = try? Data(contentsOf: fileURL, options: .mappedIfSafe), raw.count > Self.headerSize else {
+            if lookup.found {
+                state.withLock { s in
+                    if let removed = s.entries.removeValue(forKey: fileKey) {
+                        s.totalBytes = max(0, s.totalBytes - removed.bytes)
+                    }
+                }
+            }
+            return nil
+        }
+        let freshUntil = Date(timeIntervalSinceReferenceDate: Self.readDouble(from: raw, offset: 0))
+        let staleUntil = Date(timeIntervalSinceReferenceDate: Self.readDouble(from: raw, offset: 8))
+        guard staleUntil >= now else {
+            removeFileAsync(fileKey: fileKey)
+            return nil
+        }
+        let isFresh = freshUntil >= now
+        guard isFresh || allowingStale else { return nil }
+        return (raw.subdata(in: Self.headerSize..<raw.count), isFresh)
+    }
+    func store(_ data: Data, for key: String, policy: BiliAPIResponseCachePolicy, now: Date = Date()) {
+        guard Self.shouldPersist(policy: policy), !data.isEmpty, data.count <= 2 * 1024 * 1024 else { return }
+        let fileKey = Self.fileKey(for: key)
+        var payload = Data(capacity: Self.headerSize + data.count)
+        Self.appendDouble(now.addingTimeInterval(policy.freshTTL).timeIntervalSinceReferenceDate, to: &payload)
+        Self.appendDouble(now.addingTimeInterval(policy.staleTTL).timeIntervalSinceReferenceDate, to: &payload)
+        payload.append(data)
+        let byteCount = payload.count
+        ioQueue.async { [weak self] in
+            guard let self else { return }
+            self.ensureDirectoryOnIOQueue()
+            do {
+                try payload.write(to: self.directoryURL.appending(path: fileKey), options: .atomic)
+                let needsTrim = self.state.withLock { s -> Bool in
+                    if let prev = s.entries[fileKey] { s.totalBytes = max(0, s.totalBytes - prev.bytes) }
+                    s.entries[fileKey] = EntryMeta(bytes: byteCount, lastAccess: CACurrentMediaTime())
+                    s.totalBytes += byteCount
+                    return s.totalBytes > self.capacityBytes + 4 * 1024 * 1024
+                }
+                if needsTrim { self.trimOnIOQueue(targetBytes: self.capacityBytes) }
+            } catch {}
+        }
+    }
+    func clearSync() {
+        ioQueue.sync {
+            try? FileManager.default.removeItem(at: directoryURL)
+            hasPreparedDirectory.withLock { $0 = false }
+            state.withLock { s in
+                s.entries.removeAll()
+                s.totalBytes = 0
+                s.isIndexed = true
+            }
+        }
+    }
+    func waitForPendingWrites() async {
+        await withCheckedContinuation { continuation in ioQueue.async { continuation.resume() } }
+    }
+    private func removeFileAsync(fileKey: String) {
+        state.withLock { s in
+            if let removed = s.entries.removeValue(forKey: fileKey) {
+                s.totalBytes = max(0, s.totalBytes - removed.bytes)
+            }
+        }
+        ioQueue.async { [weak self] in
+            guard let self else { return }
+            try? FileManager.default.removeItem(at: self.directoryURL.appending(path: fileKey))
+        }
+    }
+    private func ensureDirectoryOnIOQueue() {
+        guard !hasPreparedDirectory.withLock({ $0 }) else { return }
+        if !FileManager.default.fileExists(atPath: directoryURL.path) {
+            try? FileManager.default.createDirectory(at: directoryURL, withIntermediateDirectories: true)
+        }
+        var url = directoryURL
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? url.setResourceValues(values)
+        hasPreparedDirectory.withLock { $0 = true }
+    }
+    private func buildInitialIndex() {
+        guard let urls = try? FileManager.default.contentsOfDirectory(
+            at: directoryURL, includingPropertiesForKeys: [.fileSizeKey, .contentModificationDateKey],
+            options: [.skipsHiddenFiles])
+        else {
+            state.withLock { $0.isIndexed = true }
+            return
+        }
+        var loaded: [String: EntryMeta] = [:]
+        loaded.reserveCapacity(urls.count)
+        for fileURL in urls {
+            let values = try? fileURL.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+            let size = max(values?.fileSize ?? 0, 0)
+            let mtime = values?.contentModificationDate?.timeIntervalSinceReferenceDate ?? 0
+            loaded[fileURL.lastPathComponent] = EntryMeta(bytes: size, lastAccess: mtime)
+        }
+        let needsTrim = state.withLock { s -> Bool in
+            for (k, v) in loaded where s.entries[k] == nil {
+                s.entries[k] = v
+                s.totalBytes += v.bytes
+            }
+            s.isIndexed = true
+            return s.totalBytes > capacityBytes + 4 * 1024 * 1024
+        }
+        if needsTrim { trimOnIOQueue(targetBytes: capacityBytes) }
+    }
+    private func trimOnIOQueue(targetBytes: Int) {
+        let victims: [(String, Int)] = state.withLock { s in
+            guard s.totalBytes > targetBytes else { return [] }
+            var remaining = s.totalBytes
+            var removed: [(String, Int)] = []
+            for (key, meta) in s.entries.sorted(by: { $0.value.lastAccess < $1.value.lastAccess }) {
+                guard remaining > targetBytes else { break }
+                removed.append((key, meta.bytes))
+                remaining -= meta.bytes
+            }
+            for (key, bytes) in removed {
+                s.entries.removeValue(forKey: key)
+                s.totalBytes = max(0, s.totalBytes - bytes)
+            }
+            return removed
+        }
+        for (key, _) in victims { try? FileManager.default.removeItem(at: directoryURL.appending(path: key)) }
+    }
+    private static func fileKey(for key: String) -> String {
+        let digest = SHA256.hash(data: Data(key.utf8))
+        return digest.prefix(16).map { String(format: "%02x", $0) }.joined()
+    }
+    private static func appendDouble(_ value: Double, to data: inout Data) {
+        var bits = value.bitPattern.littleEndian
+        withUnsafeBytes(of: &bits) { data.append(contentsOf: $0) }
+    }
+    private static func readDouble(from data: Data, offset: Int) -> Double {
+        var bits: UInt64 = 0
+        _ = withUnsafeMutableBytes(of: &bits) { data.copyBytes(to: $0, from: offset..<(offset + 8)) }
+        return Double(bitPattern: UInt64(littleEndian: bits))
+    }
+}
+
 actor BiliAPIResponseMemoryCache {
     static let shared = BiliAPIResponseMemoryCache()
     private struct Entry {
@@ -925,6 +1203,7 @@ actor BiliAPIResponseMemoryCache {
     func staleData(for key: String, now: Date = Date()) -> Data? { data(for: key, allowingStale: true, now: now) }
     func store(_ data: Data, for key: String, policy: BiliAPIResponseCachePolicy, now: Date = Date()) {
         guard policy.freshTTL > 0, !data.isEmpty, data.count <= maxBytes / 2 else { return }
+        if self === Self.shared { BiliAPIDecodedObjectCache.shared.invalidate(baseKey: key) }
         if let existing = entries[key] { estimatedBytes -= existing.data.count }
         stores += 1
         entries[key] = Entry(data: data, freshUntil: now.addingTimeInterval(policy.freshTTL),
@@ -941,9 +1220,14 @@ actor BiliAPIResponseMemoryCache {
         misses = 0
         stores = 0
         evictions = 0
+        if self === Self.shared {
+            BiliAPIDecodedObjectCache.shared.clear()
+            BiliAPIResponseDiskCache.shared.clearSync()
+        }
     }
     func invalidate(bvid: String) {
         guard !bvid.isEmpty else { return }
+        if self === Self.shared { BiliAPIDecodedObjectCache.shared.invalidate(bvid: bvid) }
         let removedKeys = entries.keys.filter { key in
             guard let requestURLString = key.split(separator: "\n", maxSplits: 1).first,
                 let components = URLComponents(string: String(requestURLString))

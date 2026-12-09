@@ -452,24 +452,25 @@ nonisolated final class BiliAPIClient: @unchecked Sendable {
         let effectivePreferredVideoQuality: Int?
         let playbackPlayableFallbackDeadlineExperimentEnabled: Bool
     }
-    @MainActor func requestSnapshot(purpose: BiliAccountPurpose = .main) -> RequestSnapshot {
-        let preferred = libraryStore.preferredVideoQuality
-        let cellular = libraryStore.cellularPreferredVideoQuality
-        let account = sessionStore.credentialSnapshot(
-            for: purpose, multiAccountEnabled: libraryStore.multiAccountEnabled)
+    nonisolated func requestSnapshot(purpose: BiliAccountPurpose = .main) -> RequestSnapshot {
+        let settings = libraryStore.threadSafeRequestSettings()
+        let preferred = settings.preferredVideoQuality
+        let cellular = settings.cellularPreferredVideoQuality
+        let account = sessionStore.threadSafeCredentialSnapshot(
+            for: purpose, multiAccountEnabled: settings.multiAccountEnabled)
         return RequestSnapshot(
             cookieHeader: account.cookieHeader, anonymousCookieHeader: account.anonymousCookieHeader,
-            appAccessKey: account.accessKey, homeRecommendIdentityKey: sessionStore.recommendCacheIdentityKey(
-                guestModeEnabled: libraryStore.guestModeEnabled),
+            appAccessKey: account.accessKey, homeRecommendIdentityKey: sessionStore.threadSafeRecommendCacheIdentityKey(
+                guestModeEnabled: settings.guestModeEnabled),
             isLoggedIn: account.isLoggedIn, csrfToken: account.csrfToken, currentUserMID: account.accountMID,
             preferredVideoQuality: preferred, cellularPreferredVideoQuality: cellular,
-            playbackStreamSourcePreference: libraryStore.playbackStreamSourcePreference,
-            homeRecommendFeedSourcePreference: libraryStore.homeRecommendFeedSourcePreference,
-            guestModeEnabled: libraryStore.guestModeEnabled, playbackCredentialVersion: account.version,
+            playbackStreamSourcePreference: settings.playbackStreamSourcePreference,
+            homeRecommendFeedSourcePreference: settings.homeRecommendFeedSourcePreference,
+            guestModeEnabled: settings.guestModeEnabled, playbackCredentialVersion: account.version,
             isAccountPurposeEnabled: account.isPurposeEnabled,
             effectivePreferredVideoQuality: LibraryStore.effectivePreferredVideoQuality(
                 preferred: preferred, cellular: cellular, networkClass: PlaybackEnvironment.current.networkClass),
-            playbackPlayableFallbackDeadlineExperimentEnabled: libraryStore
+            playbackPlayableFallbackDeadlineExperimentEnabled: settings
                 .playbackPlayableFallbackDeadlineExperimentEnabled)
     }
 }
@@ -607,24 +608,24 @@ nonisolated extension BiliAPIClient {
         URL(string: url)?.deletingPathExtension().lastPathComponent ?? ""
     }
     func transportRequestContext(purpose: BiliAccountPurpose = .main) async -> BiliAPITransportRequestContext {
-        let s = await requestSnapshot(purpose: purpose)
+        let s = requestSnapshot(purpose: purpose)
         return BiliAPITransportRequestContext(
             cookieHeader: s.cookieHeader, anonymousCookieHeader: s.anonymousCookieHeader, isLoggedIn: s.isLoggedIn,
             csrfToken: s.csrfToken, guestModeEnabled: s.guestModeEnabled)
     }
     func playbackHistoryRequestContext() async -> PlaybackHistoryRequestContext {
-        let s = await requestSnapshot(purpose: .historyWrite)
+        let s = requestSnapshot(purpose: .historyWrite)
         return PlaybackHistoryRequestContext(cookieHeader: s.cookieHeader, appAccessKey: s.appAccessKey,
             isLoggedIn: s.isLoggedIn, csrfToken: s.csrfToken, isAccountPurposeEnabled: s.isAccountPurposeEnabled)
     }
     func videoListenPlaylistRequestContext() async -> VideoListenPlaylistRequestContext {
-        let s = await requestSnapshot(purpose: .playback)
+        let s = requestSnapshot(purpose: .playback)
         return VideoListenPlaylistRequestContext(
             cookieHeader: s.cookieHeader, anonymousCookieHeader: s.anonymousCookieHeader, appAccessKey: s.appAccessKey,
             guestModeEnabled: s.guestModeEnabled)
     }
     func interactionRequestContext(purpose: BiliAccountPurpose = .interaction) async -> InteractionRequestContext {
-        let s = await requestSnapshot(purpose: purpose)
+        let s = requestSnapshot(purpose: purpose)
         return InteractionRequestContext(cookieHeader: s.cookieHeader, appAccessKey: s.appAccessKey,
             isLoggedIn: s.isLoggedIn, csrfToken: s.csrfToken, currentUserMID: s.currentUserMID)
     }
@@ -636,7 +637,7 @@ nonisolated extension BiliAPIClient {
         return (csrf, context)
     }
     func playbackAPIRequestContext() async -> PlaybackAPIRequestContext {
-        let s = await requestSnapshot(purpose: .playback)
+        let s = requestSnapshot(purpose: .playback)
         return PlaybackAPIRequestContext(cookieHeader: s.cookieHeader, anonymousCookieHeader: s.anonymousCookieHeader,
             appAccessKey: s.appAccessKey, effectivePreferredVideoQuality: s.effectivePreferredVideoQuality,
             playbackStreamSourcePreference: s.playbackStreamSourcePreference, isLoggedIn: s.isLoggedIn,
@@ -644,41 +645,42 @@ nonisolated extension BiliAPIClient {
             playbackCredentialVersion: s.playbackCredentialVersion, isAccountPurposeEnabled: s.isAccountPurposeEnabled)
     }
     func videoContentRequestContext() async -> VideoContentRequestContext {
-        let s = await requestSnapshot()
+        let s = requestSnapshot()
         return VideoContentRequestContext(
             cookieHeader: s.cookieHeader, guestModeCookieHeader: s.guestModeEnabled ? s.anonymousCookieHeader : nil,
             credentialVersion: s.playbackCredentialVersion)
     }
     func homeRecommendRequestContext() async -> HomeRecommendRequestContext {
-        let s = await requestSnapshot()
+        let s = requestSnapshot()
         return HomeRecommendRequestContext(
             cookieHeader: s.cookieHeader, anonymousCookieHeader: s.anonymousCookieHeader, appAccessKey: s.appAccessKey,
             identityKey: s.homeRecommendIdentityKey, isLoggedIn: s.isLoggedIn, guestModeEnabled: s.guestModeEnabled,
             feedSource: s.homeRecommendFeedSourcePreference)
     }
     func accountLibraryRequestContext(purpose: BiliAccountPurpose) async -> AccountLibraryRequestContext {
-        let s = await requestSnapshot(purpose: purpose)
+        let s = requestSnapshot(purpose: purpose)
         return AccountLibraryRequestContext(
             cookieHeader: s.cookieHeader, isLoggedIn: s.isLoggedIn, currentUserMID: s.currentUserMID)
     }
     func liveAccountRequestIdentity() async -> (cookieHeader: String, currentUserMID: Int?) {
-        let s = await requestSnapshot()
+        let s = requestSnapshot()
         return (s.cookieHeader, s.currentUserMID)
     }
     func dynamicFeedRequestContext() async -> (cookieHeader: String, anonymousCookieHeader: String, isLoggedIn: Bool,
         currentUserMID: Int?) {
-        let s = await requestSnapshot(purpose: .dynamicFeed)
+        let s = requestSnapshot(purpose: .dynamicFeed)
         return (s.cookieHeader, s.anonymousCookieHeader, s.isLoggedIn, s.currentUserMID)
     }
     func anonymousCookieHeader(purpose: BiliAccountPurpose = .main) async -> String {
-        await requestSnapshot(purpose: purpose).anonymousCookieHeader
+        requestSnapshot(purpose: purpose).anonymousCookieHeader
     }
     func uploaderProfileRequestContext() async -> (cookieHeader: String, anonymousCookieHeader: String,
         appAccessKey: String?, isLoggedIn: Bool) {
-        let s = await requestSnapshot()
+        let s = requestSnapshot()
         return (s.cookieHeader, s.anonymousCookieHeader, s.appAccessKey, s.isLoggedIn)
     }
     func transportSession() -> URLSession { session }
+    private var usesPersistentDiskCache: Bool { session.configuration.urlCache != nil }
     func getPayload<T: Decodable & Sendable>(base: URL? = nil, path: String, query: [String: String],
         referer: String = "https://www.bilibili.com", userAgent: String? = nil, cookieHeader: String? = nil,
         additionalHeaders: [String: String] = [:], cachePolicy: URLRequest.CachePolicy = .useProtocolCachePolicy,
@@ -711,18 +713,43 @@ nonisolated extension BiliAPIClient {
         request.networkServiceType = priority >= URLSessionTask.highPriority ? .responsiveData : .default
         if let timeoutInterval { request.timeoutInterval = timeoutInterval }
         let responseCacheKey = responseCachePolicy.flatMap { _ in Self.responseCacheKey(for: request) }
-        if responseCachePolicy != nil, let responseCacheKey,
-            let cachedData = await BiliAPIResponseMemoryCache.shared.freshData(for: responseCacheKey) {
-            guard !cachedData.isEmpty else { throw BiliAPIError.emptyData }
-            return try await Self.decode(cachedData, priority: priority)
+        if let responseCachePolicy, let responseCacheKey {
+            if let freshObject = BiliAPIDecodedObjectCache.shared.freshValue(for: responseCacheKey, as: T.self) {
+                return freshObject
+            }
+            if let cachedData = await BiliAPIResponseMemoryCache.shared.freshData(for: responseCacheKey) {
+                guard !cachedData.isEmpty else { throw BiliAPIError.emptyData }
+                let decoded: T = try await Self.decode(cachedData, priority: priority)
+                BiliAPIDecodedObjectCache.shared.store(decoded, for: responseCacheKey, policy: responseCachePolicy)
+                return decoded
+            }
         }
         if let responseCachePolicy, responseCachePolicy.staleTTL > responseCachePolicy.freshTTL,
-            cachePolicy != .reloadIgnoringLocalCacheData, let responseCacheKey,
-            let staleData = await BiliAPIResponseMemoryCache.shared.staleData(for: responseCacheKey),
-            let decoded: T = try? await Self.decode(staleData, priority: priority) {
-            refreshResponseCacheInBackground(request, responseType: T.self, cacheKey: responseCacheKey,
-                policy: responseCachePolicy, priority: priority, responseDataObserver: responseDataObserver)
-            return decoded
+            cachePolicy != .reloadIgnoringLocalCacheData, let responseCacheKey {
+            if let staleObject = BiliAPIDecodedObjectCache.shared.staleValue(for: responseCacheKey, as: T.self) {
+                refreshResponseCacheInBackground(request, responseType: T.self, cacheKey: responseCacheKey,
+                    policy: responseCachePolicy, priority: priority, responseDataObserver: responseDataObserver)
+                return staleObject
+            }
+            if let staleData = await BiliAPIResponseMemoryCache.shared.staleData(for: responseCacheKey),
+                let decoded: T = try? await Self.decode(staleData, priority: priority) {
+                refreshResponseCacheInBackground(request, responseType: T.self, cacheKey: responseCacheKey,
+                    policy: responseCachePolicy, priority: priority, responseDataObserver: responseDataObserver)
+                return decoded
+            }
+            if usesPersistentDiskCache, BiliAPIResponseDiskCache.shouldPersist(policy: responseCachePolicy),
+                let diskEntry = BiliAPIResponseDiskCache.shared.load(for: responseCacheKey, allowingStale: true),
+                let decoded: T = try? await Self.decode(diskEntry.data, priority: priority) {
+                if diskEntry.isFresh {
+                    await BiliAPIResponseMemoryCache.shared.store(
+                        diskEntry.data, for: responseCacheKey, policy: responseCachePolicy)
+                    BiliAPIDecodedObjectCache.shared.store(decoded, for: responseCacheKey, policy: responseCachePolicy)
+                } else {
+                    refreshResponseCacheInBackground(request, responseType: T.self, cacheKey: responseCacheKey,
+                        policy: responseCachePolicy, priority: priority, responseDataObserver: responseDataObserver)
+                }
+                return decoded
+            }
         }
         do {
             let data = try await readData(for: request, priority: priority)
@@ -731,15 +758,27 @@ nonisolated extension BiliAPIClient {
             let shouldCache = (decoded as? any BiliCacheableAPIResponse)?.shouldCacheResponseData ?? true
             if shouldCache, let responseCachePolicy, let responseCacheKey {
                 await BiliAPIResponseMemoryCache.shared.store(data, for: responseCacheKey, policy: responseCachePolicy)
+                BiliAPIDecodedObjectCache.shared.store(decoded, for: responseCacheKey, policy: responseCachePolicy)
+                if usesPersistentDiskCache, BiliAPIResponseDiskCache.shouldPersist(policy: responseCachePolicy) {
+                    BiliAPIResponseDiskCache.shared.store(data, for: responseCacheKey, policy: responseCachePolicy)
+                }
             }
             responseDataObserver?(data)
             return decoded
         } catch {
             if let responseCachePolicy, responseCachePolicy.staleTTL > responseCachePolicy.freshTTL,
-                let responseCacheKey,
-                let staleData = await BiliAPIResponseMemoryCache.shared.staleData(for: responseCacheKey),
-                let decoded: T = try? await Self.decode(staleData, priority: priority)
-            { return decoded }
+                let responseCacheKey {
+                if let staleObject = BiliAPIDecodedObjectCache.shared.staleValue(for: responseCacheKey, as: T.self) {
+                    return staleObject
+                }
+                if let staleData = await BiliAPIResponseMemoryCache.shared.staleData(for: responseCacheKey),
+                    let decoded: T = try? await Self.decode(staleData, priority: priority)
+                { return decoded }
+                if usesPersistentDiskCache, BiliAPIResponseDiskCache.shouldPersist(policy: responseCachePolicy),
+                    let diskEntry = BiliAPIResponseDiskCache.shared.load(for: responseCacheKey, allowingStale: true),
+                    let decoded: T = try? await Self.decode(diskEntry.data, priority: priority)
+                { return decoded }
+            }
             throw error
         }
     }
@@ -865,6 +904,10 @@ nonisolated extension BiliAPIClient {
                 (decoded as? any BiliCacheableAPIResponse)?.shouldCacheResponseData ?? true
             else { return }
             await BiliAPIResponseMemoryCache.shared.store(data, for: cacheKey, policy: policy)
+            BiliAPIDecodedObjectCache.shared.store(decoded, for: cacheKey, policy: policy)
+            if usesPersistentDiskCache, BiliAPIResponseDiskCache.shouldPersist(policy: policy) {
+                BiliAPIResponseDiskCache.shared.store(data, for: cacheKey, policy: policy)
+            }
             responseDataObserver?(data)
         }
     }

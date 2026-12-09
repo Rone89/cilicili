@@ -11,8 +11,8 @@ private let liveAPIURL = URL(string: "https://api.live.bilibili.com")!
 
 nonisolated struct AppRecommendHydrationPolicy: Equatable, Sendable {
     let candidateLimit, concurrencyLimit: Int
-    static let normal = AppRecommendHydrationPolicy(candidateLimit: 24, concurrencyLimit: 4)
-    static let conservative = AppRecommendHydrationPolicy(candidateLimit: 12, concurrencyLimit: 2)
+    static let normal = AppRecommendHydrationPolicy(candidateLimit: 12, concurrencyLimit: 4)
+    static let conservative = AppRecommendHydrationPolicy(candidateLimit: 6, concurrencyLimit: 2)
     static func resolve(isConservativeNetwork: Bool) -> AppRecommendHydrationPolicy {
         isConservativeNetwork ? .conservative : .normal
     }
@@ -95,7 +95,21 @@ extension BiliAPIClient {
     func prewarmInitialRecommendFeed() async {
         let context = await homeRecommendRequestContext()
         guard !(context.feedSource == .web && context.guestModeEnabled) else { return }
-        _ = try? await fetchRecommendFeed(freshIndex: 0, limit: nil, isPrewarm: true)
+        guard let videos = try? await fetchRecommendFeed(freshIndex: 0, limit: nil, isPrewarm: true), !videos.isEmpty
+        else { return }
+        let conservative = PlaybackEnvironment.current.shouldPreferConservativePlayback
+        let prefetchCount = conservative ? 4 : 8
+        let coverSources: [RemoteImageSource] = videos.prefix(prefetchCount).compactMap { video in
+            guard let normalized = video.pic?.normalizedBiliURL(),
+                let thumbURL = URL(string: normalized.biliCoverThumbnailURL(width: 480, height: 270))
+            else { return nil }
+            return RemoteImageSource(url: thumbURL, fallbackURL: URL(string: normalized))
+        }
+        guard !coverSources.isEmpty else { return }
+        Task(priority: .userInitiated) {
+            await RemoteImageCache.shared.prefetch(
+                coverSources, targetPixelSize: 480, maximumConcurrentLoads: conservative ? 2 : 6)
+        }
     }
     func fetchRecommendFeed(freshIndex: Int = 0, limit: Int? = nil) async throws -> [VideoItem] {
         try await fetchRecommendFeed(freshIndex: freshIndex, limit: limit, isPrewarm: false)
@@ -1010,7 +1024,7 @@ extension BiliAPIClient {
         return LiveDanmakuClientContext(uid: uid, buvid: buvid, cookieHeader: cookieHeader, headers: headers)
     }
     func fetchFollowedLiveRooms(page: Int, pageSize: Int) async throws -> FollowedLiveRoomsData {
-        let identity = await requestSnapshot(purpose: .main)
+        let identity = requestSnapshot(purpose: .main)
         guard identity.isLoggedIn else { throw BiliAPIError.missingSESSDATA }
         return try await getPayload(
             base: liveAPIURL, path: "/xlive/web-ucenter/v1/xfetter/FeedList", query: [

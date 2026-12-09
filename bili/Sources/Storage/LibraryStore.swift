@@ -1,6 +1,7 @@
 import Combine
 import Foundation
 import SwiftUI
+import os
 
 nonisolated struct StoredPlaybackProgress: Codable, Equatable, Sendable {
     let bvid: String
@@ -79,10 +80,42 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
     @Published private(set) var manualFontSize: AppManualFontSize = .defaultValue
     @Published private(set) var defaultPlaybackRate = 1.0
     @Published private(set) var playbackHistorySyncThresholdSeconds = defaultPlaybackHistorySyncThresholdSeconds
-    @Published private(set) var preferredVideoQuality: Int? = defaultPreferredVideoQuality
-    @Published private(set) var cellularPreferredVideoQuality: Int? = defaultCellularPreferredVideoQuality
+    nonisolated struct ThreadSafeRequestSettings: Sendable {
+        var preferredVideoQuality: Int? = LibraryStore.defaultPreferredVideoQuality
+        var cellularPreferredVideoQuality: Int? = LibraryStore.defaultCellularPreferredVideoQuality
+        var playbackStreamSourcePreference: PlaybackStreamSourcePreference =
+            LibraryStore.defaultPlaybackStreamSourcePreference
+        var homeRecommendFeedSourcePreference: HomeRecommendFeedSourcePreference =
+            LibraryStore.defaultHomeRecommendFeedSourcePreference
+        var guestModeEnabled = false
+        var multiAccountEnabled = true
+        var playbackPlayableFallbackDeadlineExperimentEnabled = PlayableFallbackDeadlineExperiment.defaultIsEnabled
+    }
+    private let threadSafeRequestSettingsLock = OSAllocatedUnfairLock(initialState: ThreadSafeRequestSettings())
+    nonisolated func threadSafeRequestSettings() -> ThreadSafeRequestSettings {
+        threadSafeRequestSettingsLock.withLock { $0 }
+    }
+    private func syncThreadSafeRequestSettings() {
+        let next = ThreadSafeRequestSettings(
+            preferredVideoQuality: preferredVideoQuality,
+            cellularPreferredVideoQuality: cellularPreferredVideoQuality,
+            playbackStreamSourcePreference: playbackStreamSourcePreference,
+            homeRecommendFeedSourcePreference: homeRecommendFeedSourcePreference,
+            guestModeEnabled: guestModeEnabled, multiAccountEnabled: multiAccountEnabled,
+            playbackPlayableFallbackDeadlineExperimentEnabled: playbackPlayableFallbackDeadlineExperimentEnabled)
+        threadSafeRequestSettingsLock.withLock { $0 = next }
+    }
+    @Published private(set) var preferredVideoQuality: Int? = defaultPreferredVideoQuality {
+        didSet { syncThreadSafeRequestSettings() }
+    }
+    @Published private(set) var cellularPreferredVideoQuality: Int? = defaultCellularPreferredVideoQuality {
+        didSet { syncThreadSafeRequestSettings() }
+    }
     @Published private(set) var playbackStreamSourcePreference: PlaybackStreamSourcePreference =
         defaultPlaybackStreamSourcePreference
+    {
+        didSet { syncThreadSafeRequestSettings() }
+    }
     @Published private(set) var videoCodecPreference: VideoCodecPreference
     @Published private(set) var forceHardwareDecodeEnabled = PlaybackHardwareDecodePolicy.defaultValue
     @Published private(set) var playerThreeZoneVerticalGestureEnabled = false
@@ -135,6 +168,9 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
     @Published private(set) var resourceLoadingResumePacketWarmupEnabled = true
     @Published private(set) var playbackPlayableFallbackDeadlineExperimentEnabled =
         PlayableFallbackDeadlineExperiment.defaultIsEnabled
+    {
+        didSet { syncThreadSafeRequestSettings() }
+    }
     @Published private(set) var videoRotationFrameReportOverlayEnabled = false
     @Published private(set) var videoDetailNavigationLatencyDiagnosticsEnabled = false
     @Published private(set) var playerControlEdgeScrimEnabled = true
@@ -153,8 +189,8 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
     @Published private(set) var videoListenPlaylistSortOrder: VideoListenPlaylistSortOrder = .normal
     @Published private(set) var videoSubtitlePreference: VideoSubtitlePreference = .off
     @Published private(set) var incognitoModeEnabled = false
-    @Published private(set) var guestModeEnabled = false
-    @Published private(set) var multiAccountEnabled = true
+    @Published private(set) var guestModeEnabled = false { didSet { syncThreadSafeRequestSettings() } }
+    @Published private(set) var multiAccountEnabled = true { didSet { syncThreadSafeRequestSettings() } }
     @available(*, deprecated, message: "Use multiAccountEnabled") var multiAccountExperimentEnabled: Bool { multiAccountEnabled }
     @Published private(set) var blockedHomeRecommendationUPMIDs: Set<Int64> = []
     @Published private(set) var blockedHomeRecommendationUPNames: [String: String] = [:]
@@ -187,6 +223,9 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
     @Published private(set) var homeFeedLayout: HomeFeedLayout = defaultHomeFeedLayout
     @Published private(set) var homeRecommendFeedSourcePreference: HomeRecommendFeedSourcePreference =
         defaultHomeRecommendFeedSourcePreference
+    {
+        didSet { syncThreadSafeRequestSettings() }
+    }
     @Published private(set) var showsHotSearches = true
     private struct WatchLaterMembershipCache {
         let accountMID: Int?
@@ -484,9 +523,11 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
         migrateColdLaunchDefaultsIfNeeded()
         loadPreferencesFromDefaults(settleClarityMigration: true)
         loadProbeSnapshotsOnInit()
+        syncThreadSafeRequestSettings()
     }
     func reloadPreferencesFromUserDefaults() {
         loadPreferencesFromDefaults(settleClarityMigration: false)
+        syncThreadSafeRequestSettings()
         PlayerSettings.shared.reload()
     }
     private func migrateColdLaunchDefaultsIfNeeded() {
