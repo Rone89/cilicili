@@ -1916,7 +1916,7 @@ import UIKit
         periodicTimeObserver = player.addPeriodicTimeObserver(
             forInterval: CMTime(seconds: 0.25, preferredTimescale: 600), queue: .main) { [weak self] time in
             let seconds = time.seconds
-            Task { @MainActor [weak self] in
+            MainActor.assumeIsolated {
                 guard let self, !self.isStopped, self.player.currentItem === self.playerItem else { return }
                 self.reportFirstFrameIfPossible(currentTime: self.displayTime(fromPlayerTime: seconds))
             }
@@ -3640,6 +3640,9 @@ struct LocalHLSBridge: Sendable {
     nonisolated static func sourceDiagnostics(for urls: [URL]) async -> [HLSBridgeSourceDiagnosticsSnapshot] {
         await HLSSourcePreferenceCache.shared.diagnostics(for: urls)
     }
+    nonisolated static func flushSourcePreferencesForBackground() async {
+        await HLSSourcePreferenceCache.shared.flushPendingPersist()
+    }
     private nonisolated static func warmup(
         track: HLSBridgeTrack, headers: [String: String], around playbackTime: TimeInterval? = nil) async -> Bool {
         guard let segmentBase = track.stream?.segmentBase, let initialization = segmentBase.initializationByteRange,
@@ -3811,7 +3814,7 @@ struct LocalHLSBridge: Sendable {
             }.sorted().joined(separator: "&")
     }
     private nonisolated static func sha256Hex(_ value: String) -> String {
-        SHA256.hash(data: Data(value.utf8)).map { String(format: "%02x", $0) }.joined()
+        BiliFastHexEncoder.lowercaseHex(SHA256.hash(data: Data(value.utf8)))
     }
     private nonisolated static func normalizedCodec(_ codec: String?, mediaType: HLSBridgeTrack.MediaType) -> String {
         guard let codec, !codec.isEmpty else {
@@ -4839,18 +4842,29 @@ actor HLSSourcePreferenceCache {
         trimIfNeeded()
         trimHostScoresIfNeeded()
     }
+    nonisolated static let persistDebounceNanoseconds: UInt64 = 8_000_000_000
     private func schedulePersist() {
         guard persistTask == nil else { return }
         let actor = self
         let storeURL = storeURL
         let hostScoreStoreURL = hostScoreStoreURL
+        let debounce = Self.persistDebounceNanoseconds
         persistTask = Task.detached(priority: .utility) {
-            try? await Task.sleep(nanoseconds: 700_000_000)
+            try? await Task.sleep(nanoseconds: debounce)
+            guard !Task.isCancelled else { return }
             let entries = await actor.persistenceSnapshotForWrite()
             Self.writePersistedEntries(
                 entries.entries, hostScores: entries.hostScores, to: storeURL, hostScoreStoreURL: hostScoreStoreURL)
             await actor.completePersist()
         }
+    }
+    func flushPendingPersist() {
+        guard persistDirty || persistTask != nil else { return }
+        persistTask?.cancel()
+        persistTask = nil
+        persistDirty = false
+        Self.writePersistedEntries(
+            entries, hostScores: hostScores, to: storeURL, hostScoreStoreURL: hostScoreStoreURL)
     }
     private func persistenceSnapshotForWrite() async -> PersistenceSnapshot {
         persistDirty = false

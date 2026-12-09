@@ -22,12 +22,16 @@ nonisolated struct AccountMessageDiagnosticEvent: Identifiable, Equatable, Senda
         if events.count > maximumEventCount { events.removeFirst(events.count - maximumEventCount) }
     }
     func reset() { events = [] }
-    var report: String {
-        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "-"
-        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "-"
+    private static let reportDateFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "zh_CN")
         formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        return formatter
+    }()
+    var report: String {
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "-"
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "-"
+        let formatter = Self.reportDateFormatter
         var lines = [
             "CiliCili 账号消息诊断", "generated: \(formatter.string(from: Date()))", "version: \(version) (\(build))",
             "events: \(events.count)", "success: \(events.filter { $0.outcome == "success" }.count)",

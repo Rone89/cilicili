@@ -9305,3 +9305,36 @@
     1. 点进视频首帧亮起同时 UP 主粉丝数/关注状态与点赞/投币/收藏三连状态几乎同步点亮；
     2. 退出再重进刚看过的视频、或切 CDN/刷 PlayURL 后起播与评论首屏（及热度↔时间切换）瞬时秒开，发表/删除评论或手动重试能正常拉取最新评论；
     3. 动态页点开顶部视频的起播速度，以及首页/动态快速滑动刚松手刹停时后续封面的预载响应。
+
+
+
+### 本轮更新（2026-12-10：Phase 6 全应用运行时效率与功耗深度优化，Build 747 / 749）
+- **分支与工作区**：独立 worktree `/Users/rayc/Desktop/ccswift/build/worktrees/ui-hig-polish`，分支 `feat/apple-hig-ui-polish`（承接 `3c278f8b`，本地提交未推送；主仓 `/Users/rayc/Desktop/ccswift` 保持干净未改动）。
+- **已实现改动**：
+  1. **消除播放控件 120Hz `CADisplayLink` 无限空转与高刷封顶**（`VideoDetailShellSurfaceHost.swift`）：
+     - 新增 `PlayerControlsVisibilitySyncPolicy`：将控件显隐跟随 `CADisplayLink` 的 `preferredFrameRateRange` 由 `60...120 (preferred: 120)` 降至 `30...60 (preferred: 60)`，避免控件淡入淡出将 ProMotion OLED 锁死在 120Hz；
+     - 修复 `rootView == nil && activeAnimated.isEmpty` 分支提前 `return` 不暂停 `displayLink` 导致 120Hz 无限 BFS 遍历子视图的功耗漏洞，收敛帧耗尽后立即 `isPaused = true`。
+  2. **低电量 / 温控自动暂停 120Hz 滚动驱动**（`PlaybackEnvironment.swift`）：
+     - `RefreshRateManager` 新增 `isPausedForPowerOrThermalConstraint` 并监听 `NSProcessInfoPowerStateDidChange` 与 `ProcessInfo.thermalStateDidChangeNotification`，在低电量模式或热状态达到 `.serious`/`.critical` 时自动暂停 `CADisplayLink`，恢复后自动重启。
+  3. **弹幕调度器空闲零唤醒、智能遮罩低电降频与播放器定时器合并**（`DanmakuSynchronizedLayerView.swift`、`PlayerStateViewModel.swift`、`AVPlayerHLSBridgeEngine.swift`）：
+     - `DanmakuSynchronizedLayerView` 为独立调度器增加 `0.08s` `tolerance`，并在无弹幕/暂停时直接停用独立 `Timer`，在无弹幕且未启用智能遮罩时卸下 4Hz `AVPlayer.addPeriodicTimeObserver`；低电量或温控下智能遮罩采样频率由 `15Hz` 降至 `8Hz`（`tolerance 0.025s`）；
+     - `PlayerStateViewModel` 新增 `PlayerPlaybackPollingPolicy`：为状态轮询定时器设置 `tolerance`（促进系统定时器中断合并）、用 `MainActor.assumeIsolated` 消除每 tick `Task` 堆分配，并将暂停空闲轮询间隔由 `2.4s` 延长至 `5.0s`（低电/温控 `8.0s`）、低电/温控播放轮询由 `1.2s → 1.5s`；
+     - `AVPlayerHLSBridgeEngine.ensurePeriodicTimeObserver()` 改用 `MainActor.assumeIsolated` 消除主队列回调内的多余 `Task` 分配。
+  4. **图片解码池 Apple Silicon 能效核（E-Core）自适应与温控/低电联动**（`PerformanceServices.swift`、`AppDependencies.swift`）：
+     - `RemoteImageDecodePool` 新增 `ExecutionProfile`：Wi-Fi 并发上限 `6`、蜂窝 `4`、低电量或温控受限时降至并发 `2` 且将 `.visible`/`.prefetch` QoS 降为 `.utility`/`.background` 以引导至 E 核执行；
+     - `AppDependencies` 监听 `NSProcessInfoPowerStateDidChange` 与 `ProcessInfo.thermalStateDidChangeNotification` 实时同步 `RemoteImageCache.shared.applyAdaptiveBudget()` 与解码池配置。
+  5. **消除诊断持久化/磁盘刷盘风暴与热路径主线程分配**（`PlayerRenderingEngine.swift`、`AVPlayerHLSBridgeEngine.swift`、`AppDependencies.swift`、`BiliAPIClient.swift`、`PlaybackEnvironment.swift`、`AccountMessageModels.swift`、`ResourceLoadingServices.swift`）：
+     - `PlayerPerformanceStore.updateSession` 将每事件全量 `sorted` + `Set` + 字典重建优化为 O(1)/O(N) 原地前移；`schedulePersist()` 将 `sanitizedForPersistence()` 延后至 `3.0s` 防抖窗口后统一执行（原 `350ms` 且每事件同步清洗）；
+     - `PlayerDiagnosticsFileWriter` 刷盘防抖由 `400ms → 3.0s`、批大小由 `32 → 96` 并新增 `flushNow()`；`HLSSourcePreferenceCache` 落盘防抖由 `700ms → 8.0s` 并暴露 `LocalHLSBridge.flushSourcePreferencesForBackground()`；三者均接入 `AppDependencies` 的 `didEnterBackgroundNotification` 保证退后台零丢数；
+     - 新增零 Objective-C 桥接、单次缓冲分配的查表十六进制编码器 `BiliFastHexEncoder` 替换图片高速盘缓存、HLS 分片缓存、API WBI/缓存键与资源快照中的 `String(format: "%02x")`；
+     - `BiliNetworkMetricsRecorder` 新增 `bvid=`/`BV` 快速路径预检与预编译正则，Release 下非视频请求跳过 12 项日志字符串插值；`BiliVideoID.extractBVID` 改为预编译 `NSRegularExpression`；缓存 `PlayerPerformanceCopyTextFormatter`、`AccountMessageDiagnosticsStore`、`ResourceLoadingDiagnosticsTextFormatter` 中的 `DateFormatter`。
+- **已验证结果**（复用 worktree 共享 `Xcode-27` 缓存）：
+  - `iPhone 18 Pro Max (iOS 27.0)` 模拟器（UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，Build `2.0.3 (747)`，`-parallel-testing-enabled NO`）：
+    - 新增 `PhaseSixEfficiencyAndPowerTests`（7/7，耗时 0.013s：控件 60Hz 封顶与防空转、低电/温控 120Hz 自动暂停、弹幕空闲零定时器唤醒与遮罩降频、播放器轮询合并与暂停延长、解码池 E 核 QoS/并发降频、诊断日志/性能会话/HLS 偏好合并刷盘与后台冲刷、零桥接十六进制编码/BVID 提取/网络指标快路径）+ `DanmakuSynchronizedLayerTests` + `PlaybackCDNRoutingAndThroughputTests` + `HLSBridgeRemoteFailureTests` + `AVPlayerStartupPathOptimizationExperimentTests` + `PhaseFivePlaybackAndCommentAccelerationTests` + `PhaseFourDeepAccelerationTests` + `HomeConsecutivePullRefreshTests` + `VideoRangeCacheOptimizationTests` + `ImageLoadingPipelineOptimizationTests` + `StartupAndAPILoadingOptimizationTests` + `ResourceLoadingServicesTests` + `ResourceLoadingExperimentTests` + `AppMemoryPressureTests` + `RootTabBarVisibilityTests` + `HLSCDNNetworkIsolationTests`，共 **16 个测试套件 209/209 全部通过**（`** TEST SUCCEEDED **`，执行耗时 55.520s）。
+  - **Release 真机编译与签名校验**：Build `2.0.3 (749)`（修复 Release `#if !DEBUG` 下 `BiliNetworkMetricsRecorder` 重复解包后）通过 `make device-install` 完成 Release 构建与签名校验（`** BUILD SUCCEEDED **`，Bundle ID `app.bamboo2779.brussels691`，SHA-256 `5829bc475091edddcbb1a936943ec38e29ea2e6277e267bc89985f32563b68a0`）。
+- **待真机安装与验收**：
+  - 安装阶段因真机 `RCe2027`（UDID `00008160-001C311028434036`）处于 `unavailable` 状态返回 `CoreDeviceError 4016` 未完成推送；设备解锁并恢复连接后直接执行 `SKIP_BUILD=1 ./scripts/install_device.sh` 即可将已签名产物 `2.0.3 (749)` 原位安装到真机。
+  - 待真机实测验证：
+    1. 长时间播放（含暂停静置与开启/关闭弹幕、播放控件自动隐藏）时的机身温升与每小时掉电变化；
+    2. 开启系统低电量模式或机身发热时，滚动与图片解码功耗下降且无卡顿/掉帧异常，关闭低电量后恢复原高刷体验；
+    3. 切后台后重新冷启动，播放诊断记录与优选 CDN 线路均已完整保留。

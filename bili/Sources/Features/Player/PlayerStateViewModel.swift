@@ -3464,13 +3464,14 @@ enum PlayerScrubInteractionSource: String, Sendable {
     private func startTimeObserver() {
         timeObserver?.invalidate()
         let timer = Timer(timeInterval: playbackStateRefreshInterval, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in
+            MainActor.assumeIsolated {
                 guard let self, !self.isTerminated else { return }
                 let baselineSurfaceGeneration = self.surfaceAttachmentGeneration
                 guard self.hasCurrentSurface(generation: baselineSurfaceGeneration) else { return }
                 self.refreshPlaybackState()
             }
         }
+        timer.tolerance = PlayerPlaybackPollingPolicy.timerTolerance(for: playbackStateRefreshInterval)
         RunLoop.main.add(timer, forMode: .common)
         timeObserver = timer
     }
@@ -3481,13 +3482,16 @@ enum PlayerScrubInteractionSource: String, Sendable {
         startTimeObserver()
     }
     private func desiredPlaybackStateRefreshInterval() -> TimeInterval {
-        if isUserSeeking { return 0.04 }
-        if isPreparing || isBuffering || playbackPhase == .waitingForFirstFrame || playbackPhase == .recovering
-            || playbackPhase == .seeking
-        { return 0.35 }
-        if sponsorBlockEnabled, !sponsorBlockSegments.isEmpty, wantsAutoplay, engine.hasMedia { return 0.5 }
-        if wantsAutoplay || isPlaying { return playbackRate.rawValue > 1.15 ? 0.9 : 1.2 }
-        return 2.4
+        let env = PlaybackEnvironment.current
+        let isTransitional = isPreparing || isBuffering || playbackPhase == .waitingForFirstFrame
+            || playbackPhase == .recovering || playbackPhase == .seeking
+        return PlayerPlaybackPollingPolicy.refreshInterval(
+            isUserSeeking: isUserSeeking,
+            isTransitional: isTransitional,
+            hasActiveSponsorBlock: sponsorBlockEnabled && !sponsorBlockSegments.isEmpty && wantsAutoplay && engine.hasMedia,
+            isActivelyPlaying: wantsAutoplay || isPlaying,
+            playbackRate: playbackRate.rawValue,
+            isPowerConstrained: env.isLowPowerModeEnabled || env.isThermallyConstrained)
     }
     private func refreshPlaybackState() {
         guard !isTerminated else { return }
@@ -4912,5 +4916,25 @@ extension PlayerStateViewModel: AVPlayerViewControllerDelegate {
             player.syncPictureInPictureState()
             player.errorMessage = "画中画启动失败：\(error.localizedDescription)"
         }
+    }
+}
+
+nonisolated enum PlayerPlaybackPollingPolicy {
+    static func refreshInterval(
+        isUserSeeking: Bool, isTransitional: Bool, hasActiveSponsorBlock: Bool, isActivelyPlaying: Bool,
+        playbackRate: Double, isPowerConstrained: Bool
+    ) -> TimeInterval {
+        if isUserSeeking { return 0.04 }
+        if isTransitional { return 0.35 }
+        if hasActiveSponsorBlock { return 0.5 }
+        if isActivelyPlaying {
+            if playbackRate > 1.15 { return 0.9 }
+            return isPowerConstrained ? 1.5 : 1.2
+        }
+        return isPowerConstrained ? 8.0 : 5.0
+    }
+    static func timerTolerance(for interval: TimeInterval) -> TimeInterval {
+        if interval <= 0.05 { return 0.01 }
+        return min(0.8, max(0.05, interval * 0.25))
     }
 }

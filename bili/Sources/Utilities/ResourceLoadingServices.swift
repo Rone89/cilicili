@@ -1178,7 +1178,7 @@ nonisolated final class BiliAPIResponseDiskCache: @unchecked Sendable {
     }
     private static func fileKey(for key: String) -> String {
         let digest = SHA256.hash(data: Data(key.utf8))
-        return digest.prefix(16).map { String(format: "%02x", $0) }.joined()
+        return BiliFastHexEncoder.lowercaseHex(digest.prefix(16))
     }
     private static func appendDouble(_ value: Double, to data: inout Data) {
         var bits = value.bitPattern.littleEndian
@@ -1876,16 +1876,22 @@ nonisolated final class ResourceLoadingDiagnostics: @unchecked Sendable {
 }
 
 nonisolated enum ResourceLoadingDiagnosticsTextFormatter {
-    static func makeText(snapshot: ResourceLoadingDiagnosticsSnapshot, featureStates: [(String, Bool)]) -> String {
+    private static let dateFormatterLock: OSAllocatedUnfairLock<DateFormatter> = {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "zh_CN")
         formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        return OSAllocatedUnfairLock(initialState: formatter)
+    }()
+    private static func formatTimestamp(_ date: Date) -> String {
+        dateFormatterLock.withLock { $0.string(from: date) }
+    }
+    static func makeText(snapshot: ResourceLoadingDiagnosticsSnapshot, featureStates: [(String, Bool)]) -> String {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "-"
         let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "-"
         let featureText = featureStates.map { "\($0.0)=\($0.1 ? "on" : "off")" }.joined(separator: " ")
         let savedSize = ByteCountFormatter.string(
             fromByteCount: Int64(snapshot.dynamicSnapshotSavedBytes), countStyle: .file)
-        var lines = ["CiliCili 资源加载诊断", "generated: \(formatter.string(from: Date()))",
+        var lines = ["CiliCili 资源加载诊断", "generated: \(formatTimestamp(Date()))",
             "version: \(version) (\(build))", "资源加载调度: 已启用", "小功能: \(featureText)", "", "首屏资源优先",
             "  首屏优先窗口: \(snapshot.firstScreenWindowCount)",
             "  后台预热延后: \(snapshot.backgroundPreloadDeferredCount) · 平均 \(snapshot.averageBackgroundPreloadDeferredMilliseconds)ms",
@@ -1904,7 +1910,7 @@ nonisolated enum ResourceLoadingDiagnosticsTextFormatter {
             for event in snapshot.events.suffix(40).reversed() {
                 let detail = event.detailText.isEmpty ? "" : " · \(event.detailText)"
                 let dur = event.durationMilliseconds > 0 ? " · \(event.durationMilliseconds)ms" : ""
-                lines.append("  \(formatter.string(from: event.timestamp)) · \(event.kind.title)\(dur)\(detail)")
+                lines.append("  \(formatTimestamp(event.timestamp)) · \(event.kind.title)\(dur)\(detail)")
             }
         }
         lines.append(contentsOf: ["", "隐私: 仅包含次数、耗时、缓存大小和功能状态，不包含链接、图片内容、账号、Cookie 或视频标题。"])

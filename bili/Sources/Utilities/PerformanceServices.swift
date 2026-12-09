@@ -2966,17 +2966,61 @@ nonisolated final class RemoteImageDecodedMemoryStore: @unchecked Sendable {
 }
 
 nonisolated enum RemoteImageDecodePool {
+    struct ExecutionProfile: Equatable, Sendable {
+        let maxConcurrentOperations: Int
+        let visibleQualityOfService: QualityOfService
+        let prefetchQualityOfService: QualityOfService
+        static func resolved(
+            for environment: PlaybackEnvironment,
+            processorCount: Int = ProcessInfo.processInfo.activeProcessorCount
+        ) -> ExecutionProfile {
+            if environment.isLowPowerModeEnabled || environment.isThermallyConstrained {
+                return ExecutionProfile(
+                    maxConcurrentOperations: 2,
+                    visibleQualityOfService: .utility,
+                    prefetchQualityOfService: .background)
+            }
+            let concurrencyCap = (environment.networkClass == .wifi || environment.networkClass == .unknown) ? 6 : 4
+            return ExecutionProfile(
+                maxConcurrentOperations: max(2, min(processorCount, concurrencyCap)),
+                visibleQualityOfService: .userInitiated,
+                prefetchQualityOfService: .utility)
+        }
+    }
+    private static let profileLock = OSAllocatedUnfairLock(
+        initialState: ExecutionProfile.resolved(for: PlaybackEnvironment.current))
     private static let queue: OperationQueue = {
         let q = OperationQueue()
         q.name = "cc.bili.remote-image-decode"
-        q.qualityOfService = .userInitiated
-        q.maxConcurrentOperationCount = max(2, min(ProcessInfo.processInfo.activeProcessorCount, 6))
+        let initial = profileLock.withLock { $0 }
+        q.qualityOfService = initial.visibleQualityOfService
+        q.maxConcurrentOperationCount = initial.maxConcurrentOperations
         return q
     }()
+    static var currentProfile: ExecutionProfile { profileLock.withLock { $0 } }
+    static var currentMaxConcurrentOperationCount: Int { queue.maxConcurrentOperationCount }
+    @discardableResult
+    static func applyAdaptiveEnvironment(
+        _ environment: PlaybackEnvironment = PlaybackEnvironment.current,
+        processorCount: Int = ProcessInfo.processInfo.activeProcessorCount
+    ) -> ExecutionProfile {
+        let next = ExecutionProfile.resolved(for: environment, processorCount: processorCount)
+        let changed = profileLock.withLock { state -> Bool in
+            guard state != next else { return false }
+            state = next
+            return true
+        }
+        if changed {
+            queue.maxConcurrentOperationCount = next.maxConcurrentOperations
+            queue.qualityOfService = next.visibleQualityOfService
+        }
+        return next
+    }
     static func decode(
         data: Data, scale: CGFloat, targetPixelSize: Int?, priority: RemoteImageLoadPriority
     ) async -> (image: UIImage, sourcePixelSize: CGSize?)? {
         guard !Task.isCancelled else { return nil }
+        let profile = currentProfile
         let cancelled = OSAllocatedUnfairLock(initialState: false)
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
@@ -2994,7 +3038,8 @@ nonisolated enum RemoteImageDecodePool {
                     continuation.resume(returning: (displayImage, decodedResult.sourcePixelSize))
                 }
                 operation.queuePriority = priority == .visible ? .veryHigh : .normal
-                operation.qualityOfService = priority == .visible ? .userInitiated : .utility
+                operation.qualityOfService =
+                    priority == .visible ? profile.visibleQualityOfService : profile.prefetchQualityOfService
                 queue.addOperation(operation)
             }
         } onCancel: {
@@ -3005,6 +3050,7 @@ nonisolated enum RemoteImageDecodePool {
         fileURL: URL, scale: CGFloat, targetPixelSize: Int?, priority: RemoteImageLoadPriority
     ) async -> (image: UIImage, sourcePixelSize: CGSize?)? {
         guard !Task.isCancelled else { return nil }
+        let profile = currentProfile
         let cancelled = OSAllocatedUnfairLock(initialState: false)
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
@@ -3023,7 +3069,8 @@ nonisolated enum RemoteImageDecodePool {
                     continuation.resume(returning: (displayImage, decodedResult.sourcePixelSize))
                 }
                 operation.queuePriority = priority == .visible ? .veryHigh : .normal
-                operation.qualityOfService = priority == .visible ? .userInitiated : .utility
+                operation.qualityOfService =
+                    priority == .visible ? profile.visibleQualityOfService : profile.prefetchQualityOfService
                 queue.addOperation(operation)
             }
         } onCancel: {
@@ -3134,7 +3181,7 @@ nonisolated final class RemoteImageFastDiskCache: @unchecked Sendable {
     }
     static func fileKey(for identity: String) -> String {
         let digest = SHA256.hash(data: Data(identity.utf8))
-        return digest.prefix(16).map { String(format: "%02x", $0) }.joined()
+        return BiliFastHexEncoder.lowercaseHex(digest.prefix(16))
     }
     private func ensureDirectoryOnIOQueue() {
         guard !hasPreparedDirectory.withLock({ $0 }) else { return }
@@ -3998,6 +4045,7 @@ actor RemoteImageCache {
         return false
     }
     private func applyAdaptiveBudgetIfNeeded() {
+        RemoteImageDecodePool.applyAdaptiveEnvironment(PlaybackEnvironment.current)
         let budget = RemoteImageAdaptiveBudget.current
         guard appliedBudget != budget else { return }
         appliedBudget = budget

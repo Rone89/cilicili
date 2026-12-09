@@ -1438,6 +1438,16 @@ struct VideoDetailFullscreenBatteryStatus: View {
             optionsButton.configuration = optConfig
         }
     }
+    enum PlayerControlsVisibilitySyncPolicy {
+        static let displayLinkFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
+        static let unattachedControlsSettleFrames = 6
+        nonisolated static func shouldKeepDisplayLinkRunning(
+            hasControlsHierarchy: Bool, isAnimating: Bool, alphaDelta: CGFloat, settleFramesRemaining: Int
+        ) -> Bool {
+            if !hasControlsHierarchy { return settleFramesRemaining > 0 }
+            return isAnimating || alphaDelta > 0.002 || settleFramesRemaining > 0
+        }
+    }
     @MainActor private final class NativeControlsVisibilitySynchronizer: NSObject {
         private final class DisplayLinkProxy: NSObject {
             private let onTick: () -> Void
@@ -1482,7 +1492,9 @@ struct VideoDetailFullscreenBatteryStatus: View {
                 force || controlsRoot?.view?.superview == nil || animatedControls.isEmpty
                 || animatedControls.contains(where: { $0.view?.superview == nil })
             if needsRebind { attachObservers() }
-            wakeDisplayLink(settleFrames: 3)
+            let initialSettle = (controlsRoot?.view == nil && animatedControls.isEmpty)
+                ? PlayerControlsVisibilitySyncPolicy.unattachedControlsSettleFrames : 3
+            wakeDisplayLink(settleFrames: initialSettle)
             syncNow()
         }
         func invalidate() {
@@ -1502,7 +1514,7 @@ struct VideoDetailFullscreenBatteryStatus: View {
             guard displayLink == nil else { return }
             let proxy = DisplayLinkProxy { [weak self] in self?.handleDisplayLinkTick() }
             let link = CADisplayLink(target: proxy, selector: #selector(DisplayLinkProxy.handleDisplayLink))
-            link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+            link.preferredFrameRateRange = PlayerControlsVisibilitySyncPolicy.displayLinkFrameRateRange
             link.add(to: .main, forMode: .common)
             displayLink = link
         }
@@ -1599,6 +1611,15 @@ struct VideoDetailFullscreenBatteryStatus: View {
                 if container.alpha != 1 { container.alpha = 1 }
                 if !container.isUserInteractionEnabled { container.isUserInteractionEnabled = true }
                 onVisibilitySynced?(1, true)
+                if PlayerControlsVisibilitySyncPolicy.shouldKeepDisplayLinkRunning(
+                    hasControlsHierarchy: false, isAnimating: false, alphaDelta: 0,
+                    settleFramesRemaining: settleFramesRemaining)
+                {
+                    settleFramesRemaining -= 1
+                    displayLink?.isPaused = false
+                } else {
+                    displayLink?.isPaused = true
+                }
                 return
             }
             let rootHidden = rootView?.isHidden ?? false
@@ -1624,7 +1645,10 @@ struct VideoDetailFullscreenBatteryStatus: View {
             onVisibilitySynced?(clampedAlpha, interactive)
             if interactive || isAnimating || clampedAlpha > 0.01 { onLayoutSyncNeeded() }
             let targetOpacity: CGFloat = targetVisible ? 1 : 0
-            if isAnimating || abs(clampedAlpha - targetOpacity) > 0.002 || settleFramesRemaining > 0 {
+            if PlayerControlsVisibilitySyncPolicy.shouldKeepDisplayLinkRunning(
+                hasControlsHierarchy: true, isAnimating: isAnimating,
+                alphaDelta: abs(clampedAlpha - targetOpacity), settleFramesRemaining: settleFramesRemaining)
+            {
                 if settleFramesRemaining > 0 { settleFramesRemaining -= 1 }
                 displayLink?.isPaused = false
             } else {

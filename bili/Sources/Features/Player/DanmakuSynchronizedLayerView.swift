@@ -348,6 +348,10 @@ enum DanmakuSharedTextGlyphCache {
         }
     }
     private static let schedulerInterval: Double = 0.25
+    private static let standaloneSchedulerTolerance: TimeInterval = 0.08
+    nonisolated static func smartMaskRefreshCadence(isPowerConstrained: Bool) -> (interval: TimeInterval, tolerance: TimeInterval) {
+        isPowerConstrained ? (1.0 / 8.0, 0.025) : (1.0 / 15.0, 0.012)
+    }
     private static let schedulingLookAhead: Double = 2
     private static let speculativeLookAheadThreshold: Double = 0.45
     private static let maxSpeculativePlacementsPerTick = 8
@@ -420,6 +424,7 @@ enum DanmakuSharedTextGlyphCache {
     private enum ActiveSmartMaskMode: Equatable { case disabled, cloud }
     private let maskLoader = DanmakuSmartMaskStreamLoader()
     private var lastAppliedMaskMode: ActiveSmartMaskMode = .disabled
+    private var lastAppliedMaskInterval: TimeInterval?
     private var maskTimer: Timer?
     private var maskHostLayer: CALayer?
     private var maskShapeLayer: CAShapeLayer?
@@ -448,6 +453,8 @@ enum DanmakuSharedTextGlyphCache {
     var loadEmoteImageHandler: (URL) async -> UIImage? = { await BiliEmoteImageStore.shared.image(for: $0) }
     var isSyncLayerInstalled: Bool { playerClockLayer != nil }
     var isStandaloneClockInstalled: Bool { standaloneClockLayer != nil }
+    var debugHasActiveStandaloneScheduler: Bool { standaloneSchedulerTimer != nil }
+    var debugHasActivePlayerTimeObserver: Bool { timeObserver != nil }
     var debugStandaloneClockLayer: CALayer? { standaloneClockLayer }
     var debugPlayerClockLayer: CALayer? { playerClockLayer }
     private(set) var debugPlayerClockReanchorCount = 0
@@ -1037,7 +1044,7 @@ enum DanmakuSharedTextGlyphCache {
                 teardownRendering()
                 return }
             installPlayerClockLayerIfNeeded(for: player.currentItem)
-            if playerClockLayer != nil, timeObserver == nil { addScheduler(to: player) }
+            syncPlayerSchedulerActivity(for: player)
             syncSmartMaskConfiguration()
         case .standalone: removeTimeObserverIfNeeded()
             teardownPlayerClockLayer()
@@ -1046,7 +1053,7 @@ enum DanmakuSharedTextGlyphCache {
                     playbackRate: configuration.playbackRate)
             }
             installStandaloneClockLayerIfNeeded()
-            if standaloneClockLayer != nil { addStandaloneSchedulerIfNeeded() }
+            syncStandaloneSchedulerActivity()
         }
     }
     private func teardownRendering() {
@@ -1161,6 +1168,7 @@ enum DanmakuSharedTextGlyphCache {
             standalonePlaybackRate = sanitizedRate
             applyStandaloneClockLayerTiming()
         }
+        syncStandaloneSchedulerActivity()
         return isDiscontinuousJump
     }
     private func currentStandaloneLogicalTime(at hostTime: CFTimeInterval) -> Double {
@@ -1325,6 +1333,28 @@ enum DanmakuSharedTextGlyphCache {
     private var isPlaybackAdvancing: Bool {
         clockMode == .standalone ? standaloneIsPlaying : playerClockIsPlaying
     }
+    private var needsStandaloneScheduler: Bool {
+        isRenderingActive && clockMode == .standalone && standaloneClockLayer != nil && standaloneIsPlaying
+            && (!sortedItems.isEmpty || !activeEntries.isEmpty)
+    }
+    private func syncStandaloneSchedulerActivity() {
+        if needsStandaloneScheduler {
+            addStandaloneSchedulerIfNeeded()
+        } else {
+            removeStandaloneSchedulerIfNeeded()
+        }
+    }
+    private var needsPlayerScheduler: Bool {
+        isRenderingActive && clockMode == .avPlayer && playerClockLayer != nil
+            && (!sortedItems.isEmpty || !activeEntries.isEmpty || resolvedSmartMaskMode != .disabled)
+    }
+    private func syncPlayerSchedulerActivity(for player: AVPlayer) {
+        if needsPlayerScheduler {
+            if timeObserver == nil { addScheduler(to: player) }
+        } else {
+            removeTimeObserverIfNeeded()
+        }
+    }
     private func addStandaloneSchedulerIfNeeded() {
         guard standaloneSchedulerTimer == nil else { return }
         let timer = Timer(timeInterval: Self.schedulerInterval, repeats: true) { [weak self] _ in
@@ -1333,6 +1363,7 @@ enum DanmakuSharedTextGlyphCache {
                 self.handleSchedulerTick(at: self.resolvedPlaybackTime())
             }
         }
+        timer.tolerance = Self.standaloneSchedulerTolerance
         RunLoop.main.add(timer, forMode: .common)
         standaloneSchedulerTimer = timer
     }
@@ -1389,6 +1420,10 @@ enum DanmakuSharedTextGlyphCache {
     }
     private func handlePlayerPeriodicTick(mediaSeconds: Double) {
         guard isRenderingActive, clockMode == .avPlayer, playerClockLayer != nil else { return }
+        guard needsPlayerScheduler else {
+            removeTimeObserverIfNeeded()
+            return
+        }
         if syncPlayerClock(explicitMediaTime: mediaSeconds) {
             resynchronizePresentation(at: resolvedPlaybackTime())
             return
@@ -1931,28 +1966,36 @@ enum DanmakuSharedTextGlyphCache {
         let modeChanged = mode != lastAppliedMaskMode
         if modeChanged {
             lastAppliedMaskFramePTS = nil
+            lastAppliedMaskInterval = nil
             maskTimer?.invalidate()
             maskTimer = nil
             lastAppliedMaskMode = mode
         }
         guard mode != .disabled else {
+            lastAppliedMaskInterval = nil
             maskTimer?.invalidate()
             maskTimer = nil
             detachSmartMaskLayer()
             return
         }
+        if clockMode == .avPlayer, let player = playbackPlayer { syncPlayerSchedulerActivity(for: player) }
         refreshSmartMaskFrameIfNeeded()
         if isPlaybackAdvancing {
-            if maskTimer == nil {
-                let interval = 1.0 / 15.0
-                let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
+            let env = PlaybackEnvironment.current
+            let cadence = Self.smartMaskRefreshCadence(
+                isPowerConstrained: env.isLowPowerModeEnabled || env.isThermallyConstrained)
+            if maskTimer == nil || lastAppliedMaskInterval != cadence.interval {
+                maskTimer?.invalidate()
+                let timer = Timer(timeInterval: cadence.interval, repeats: true) { [weak self] _ in
                     MainActor.assumeIsolated { self?.refreshSmartMaskFrameIfNeeded() }
                 }
-                timer.tolerance = 0.012
+                timer.tolerance = cadence.tolerance
                 RunLoop.main.add(timer, forMode: .common)
                 maskTimer = timer
+                lastAppliedMaskInterval = cadence.interval
             }
         } else {
+            lastAppliedMaskInterval = nil
             maskTimer?.invalidate()
             maskTimer = nil
         }

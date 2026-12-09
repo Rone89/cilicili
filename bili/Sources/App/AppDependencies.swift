@@ -79,6 +79,17 @@ import UIKit
             StageOneBaselineMetricsStore.shared.flushPendingSaves()
             HomeRecommendFeedbackCenter.shared.flushPendingSaves()
             self?.homeRecommendDiagnosticsStore.flushPendingSaves()
+            PlayerPerformanceStore.shared.flushPendingPersistenceForBackground()
+            Task(priority: .utility) {
+                await PlayerDiagnosticsFileWriter.shared.flushNow()
+                await LocalHLSBridge.flushSourcePreferencesForBackground()
+            }
+        }.store(in: &sessionCancellables)
+        NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange).sink { _ in
+            Task(priority: .utility) { await RemoteImageCache.shared.applyAdaptiveBudget() }
+        }.store(in: &sessionCancellables)
+        NotificationCenter.default.publisher(for: ProcessInfo.thermalStateDidChangeNotification).sink { _ in
+            Task(priority: .utility) { await RemoteImageCache.shared.applyAdaptiveBudget() }
         }.store(in: &sessionCancellables)
         NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification).sink { [weak self] _ in
             Task { @MainActor [weak self] in self?.handleAppDidBecomeActive() }

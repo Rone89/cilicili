@@ -316,16 +316,51 @@ nonisolated enum CellularBiliTrafficCompatibility {
     }
 }
 
+nonisolated enum BiliFastHexEncoder {
+    private static let hexDigits: [UInt8] = Array("0123456789abcdef".utf8)
+    static func lowercaseHex<S: Sequence>(_ bytes: S) -> String where S.Element == UInt8 {
+        if let result = bytes.withContiguousStorageIfAvailable({ encodeBuffer($0) }) {
+            return result
+        }
+        if let contiguous = bytes as? any ContiguousBytes {
+            return contiguous.withUnsafeBytes { raw in
+                encodeBuffer(raw.bindMemory(to: UInt8.self))
+            }
+        }
+        let array = Array(bytes)
+        return array.withUnsafeBufferPointer { encodeBuffer($0) }
+    }
+    private static func encodeBuffer(_ buffer: UnsafeBufferPointer<UInt8>) -> String {
+        guard !buffer.isEmpty else { return "" }
+        return String(unsafeUninitializedCapacity: buffer.count * 2) { out in
+            var index = 0
+            for byte in buffer {
+                out[index] = hexDigits[Int(byte >> 4)]
+                out[index + 1] = hexDigits[Int(byte & 0x0F)]
+                index += 2
+            }
+            return index
+        }
+    }
+}
+
 nonisolated enum BiliVideoID {
     private static let xorCode: UInt64 = 23_442_827_791_579
     private static let maxAID: UInt64 = 1 << 51
     private static let base: UInt64 = 58
     private static let alphabet = Array("FcwAPNKTMug3GV5Lj7EJnHpWsx4tb8haYeviqBz6rkCy12mUSDQX9RdoZf")
     private static let strictBVIDPattern = #"(?<![A-Za-z0-9])BV1[1-9A-HJ-NP-Za-km-z]{9}(?![A-Za-z0-9])"#
+    private static let strictBVIDRegex = try? NSRegularExpression(pattern: strictBVIDPattern)
     static func extractBVID(from text: String?) -> String? {
-        guard let text, !text.isEmpty, let range = text.range(of: strictBVIDPattern, options: .regularExpression) else {
-            return nil
+        guard let text, !text.isEmpty else { return nil }
+        if let regex = strictBVIDRegex {
+            let fullRange = NSRange(text.startIndex..<text.endIndex, in: text)
+            guard let match = regex.firstMatch(in: text, range: fullRange),
+                let range = Range(match.range, in: text)
+            else { return nil }
+            return String(text[range])
         }
+        guard let range = text.range(of: strictBVIDPattern, options: .regularExpression) else { return nil }
         return String(text[range])
     }
     static func avToBV(_ aid: Int) -> String? {
@@ -426,11 +461,16 @@ final class AppMemoryPressureMonitor: @unchecked Sendable {
     private nonisolated(unsafe) var displayLink: CADisplayLink?
     private(set) var isForce120HzEnabled = false
     private(set) var isPausedForAppLifecycle = false
+    private(set) var isPausedForPowerOrThermalConstraint = false
     private nonisolated(unsafe) var lifecycleObservers: [NSObjectProtocol] = []
+    private var shouldPauseDisplayLink: Bool { isPausedForAppLifecycle || isPausedForPowerOrThermalConstraint }
     var isDisplayLinkActive: Bool { displayLink.map { !$0.isPaused } ?? false }
     init(observesApplicationLifecycle: Bool = true) {
         super.init()
         guard observesApplicationLifecycle else { return }
+        let processInfo = ProcessInfo.processInfo
+        isPausedForPowerOrThermalConstraint = Self.isPowerOrThermalConstrained(
+            isLowPowerMode: processInfo.isLowPowerModeEnabled, thermalState: processInfo.thermalState)
         let center = NotificationCenter.default
         lifecycleObservers = [
             center.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) {
@@ -442,11 +482,22 @@ final class AppMemoryPressureMonitor: @unchecked Sendable {
             center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) {
                 [weak self] _ in Task { @MainActor [weak self] in self?.handleAppDidBecomeActive() }
             },
+            center.addObserver(forName: .NSProcessInfoPowerStateDidChange, object: nil, queue: .main) {
+                [weak self] _ in Task { @MainActor [weak self] in self?.refreshPowerAndThermalConstraint() }
+            },
+            center.addObserver(forName: ProcessInfo.thermalStateDidChangeNotification, object: nil, queue: .main) {
+                [weak self] _ in Task { @MainActor [weak self] in self?.refreshPowerAndThermalConstraint() }
+            },
         ]
     }
     deinit {
         displayLink?.invalidate()
         lifecycleObservers.forEach { NotificationCenter.default.removeObserver($0) }
+    }
+    nonisolated static func isPowerOrThermalConstrained(
+        isLowPowerMode: Bool, thermalState: ProcessInfo.ThermalState
+    ) -> Bool {
+        isLowPowerMode || thermalState == .serious || thermalState == .critical
     }
     func restorePersistedPreference() {
         setForce120HzEnabled(UserDefaults.standard.bool(forKey: Self.isEnabledKey), persists: false)
@@ -459,13 +510,13 @@ final class AppMemoryPressureMonitor: @unchecked Sendable {
     func enableForce120Hz() {
         isForce120HzEnabled = true
         if let displayLink {
-            displayLink.isPaused = isPausedForAppLifecycle
+            displayLink.isPaused = shouldPauseDisplayLink
             return
         }
         let link = CADisplayLink(target: self, selector: #selector(displayLinkDidFire(_:)))
         link.preferredFrameRateRange = CAFrameRateRange(minimum: 120, maximum: 120, preferred: 120)
         link.add(to: .main, forMode: Self.displayLinkRunLoopMode)
-        link.isPaused = isPausedForAppLifecycle
+        link.isPaused = shouldPauseDisplayLink
         displayLink = link
     }
     func disableForce120Hz() {
@@ -480,7 +531,23 @@ final class AppMemoryPressureMonitor: @unchecked Sendable {
     func handleAppDidBecomeActive() {
         isPausedForAppLifecycle = false
         guard isForce120HzEnabled else { return }
-        if let displayLink { displayLink.isPaused = false } else { enableForce120Hz() }
+        if let displayLink { displayLink.isPaused = shouldPauseDisplayLink } else { enableForce120Hz() }
+    }
+    func refreshPowerAndThermalConstraint() {
+        let processInfo = ProcessInfo.processInfo
+        updatePowerAndThermalConstraint(
+            isLowPowerMode: processInfo.isLowPowerModeEnabled, thermalState: processInfo.thermalState)
+    }
+    func updatePowerAndThermalConstraint(isLowPowerMode: Bool, thermalState: ProcessInfo.ThermalState) {
+        let constrained = Self.isPowerOrThermalConstrained(
+            isLowPowerMode: isLowPowerMode, thermalState: thermalState)
+        isPausedForPowerOrThermalConstraint = constrained
+        guard isForce120HzEnabled else { return }
+        if let displayLink {
+            displayLink.isPaused = shouldPauseDisplayLink
+        } else if !shouldPauseDisplayLink {
+            enableForce120Hz()
+        }
     }
     @objc private func displayLinkDidFire(_: CADisplayLink) {}
 }

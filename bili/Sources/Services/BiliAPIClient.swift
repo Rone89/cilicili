@@ -496,7 +496,7 @@ nonisolated extension BiliAPIClient {
         } onCancel: { waiter.fail(CancellationError()) }
     }
     static func md5Hex(_ value: String) -> String {
-        Insecure.MD5.hash(data: Data(value.utf8)).map { String(format: "%02x", $0) }.joined()
+        BiliFastHexEncoder.lowercaseHex(Insecure.MD5.hash(data: Data(value.utf8)))
     }
     static func buildMultipartBody(boundary: String, fields: [String: String], fileField: String, fileName: String,
         mimeType: String, fileData: Data) -> Data {
@@ -962,7 +962,7 @@ nonisolated extension BiliAPIClient {
         }.map { "\($0.0)=\($0.1)" }.joined(separator: "\n")
         let material = [canonicalCacheURLString(for: url), "cache=\(request.cachePolicy.rawValue)", headers].joined(
             separator: "\n")
-        return SHA256.hash(data: Data(material.utf8)).map { String(format: "%02x", $0) }.joined()
+        return BiliFastHexEncoder.lowercaseHex(SHA256.hash(data: Data(material.utf8)))
     }
     static func responseCacheKey(for request: URLRequest) -> String? {
         guard let url = request.url else { return nil }
@@ -978,8 +978,13 @@ nonisolated extension BiliAPIClient {
 
 nonisolated final class BiliNetworkMetricsRecorder: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     private let logger = Logger(subsystem: "cc.bili", category: "NetworkMetrics")
+    private static let looseBVIDRegex = try? NSRegularExpression(pattern: #"BV[A-Za-z0-9]+"#)
     func urlSession(_ session: URLSession, task: URLSessionTask, didFinishCollecting metrics: URLSessionTaskMetrics) {
         guard let tx = metrics.transactionMetrics.last, let url = tx.request.url else { return }
+        let resolvedMetricsID = Self.metricsID(for: url)
+        #if !DEBUG
+            guard let metricsID = resolvedMetricsID else { return }
+        #endif
         let ms = { (s: Date?, e: Date?) -> Int in
             guard let s, let e else { return 0 }
             return max(0, Int((e.timeIntervalSince(s) * 1000).rounded()))
@@ -987,7 +992,9 @@ nonisolated final class BiliNetworkMetricsRecorder: NSObject, URLSessionTaskDele
         let message =
             "host=\(url.host ?? "-") path=\(Self.metricsPath(for: url)) proto=\(tx.networkProtocolName ?? "-") \(tx.isReusedConnection ? "reuse" : "new") total=\(Int((max(0, metrics.taskInterval.duration) * 1000).rounded()))ms dns=\(ms(tx.domainLookupStartDate, tx.domainLookupEndDate))ms conn=\(ms(tx.connectStartDate, tx.connectEndDate))ms tls=\(ms(tx.secureConnectionStartDate, tx.secureConnectionEndDate))ms ttfb=\(ms(tx.requestStartDate, tx.responseStartDate))ms"
         logger.info("\(message, privacy: .public)")
-        guard let metricsID = Self.metricsID(for: url) else { return }
+        #if DEBUG
+            guard let metricsID = resolvedMetricsID else { return }
+        #endif
         Task { @MainActor in
             PlayerPerformanceStore.shared.record(.network, metricsID: metricsID, title: nil, message: message)
         }
@@ -1002,12 +1009,25 @@ nonisolated final class BiliNetworkMetricsRecorder: NSObject, URLSessionTaskDele
         default: return url.path.contains("/video/") ? "webpage" : (url.path.isEmpty ? "/" : url.path)
         }
     }
-    private static func metricsID(for url: URL) -> String? {
-        if let bvid = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: {
-            $0.name == "bvid"
-        })?.value, !bvid.isEmpty { return bvid }
-        guard let range = url.path.range(of: #"BV[A-Za-z0-9]+"#, options: .regularExpression) else { return nil }
-        return String(url.path[range])
+    static func metricsID(for url: URL) -> String? {
+        if let query = url.query, query.contains("bvid="),
+            let bvid = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: {
+                $0.name == "bvid"
+            })?.value, !bvid.isEmpty
+        {
+            return bvid
+        }
+        let path = url.path
+        guard path.contains("BV") else { return nil }
+        if let regex = looseBVIDRegex {
+            let fullRange = NSRange(path.startIndex..<path.endIndex, in: path)
+            guard let match = regex.firstMatch(in: path, range: fullRange),
+                let range = Range(match.range, in: path)
+            else { return nil }
+            return String(path[range])
+        }
+        guard let range = path.range(of: #"BV[A-Za-z0-9]+"#, options: .regularExpression) else { return nil }
+        return String(path[range])
     }
 }
 

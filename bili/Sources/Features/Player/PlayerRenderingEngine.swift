@@ -728,13 +728,28 @@ nonisolated enum PlayerDiagnosticsLogMaintenance {
 
 actor PlayerDiagnosticsFileWriter {
     static let shared = PlayerDiagnosticsFileWriter()
-    private let fileName = "player-diagnostics.log"
-    private let flushDelayNanoseconds: UInt64 = 400_000_000
-    private let maximumPendingLineCount = 32
+    nonisolated static let defaultFlushDelayNanoseconds: UInt64 = 3_000_000_000
+    nonisolated static let defaultMaximumPendingLineCount = 96
+    private let fileName: String
+    private let directoryURLOverride: URL?
+    private let flushDelayNanoseconds: UInt64
+    private let maximumPendingLineCount: Int
     private let trimCheckByteInterval = 64 * 1024
     private var pendingLines: [String] = []
     private var flushTask: Task<Void, Never>?
     private var bytesWrittenSinceLastTrimCheck = 0
+    init(
+        fileName: String = "player-diagnostics.log",
+        directoryURL: URL? = nil,
+        flushDelayNanoseconds: UInt64 = defaultFlushDelayNanoseconds,
+        maximumPendingLineCount: Int = defaultMaximumPendingLineCount
+    ) {
+        self.fileName = fileName
+        self.directoryURLOverride = directoryURL
+        self.flushDelayNanoseconds = flushDelayNanoseconds
+        self.maximumPendingLineCount = max(1, maximumPendingLineCount)
+    }
+    var pendingLineCount: Int { pendingLines.count }
     func enqueue(_ line: String) {
         pendingLines.append(line)
         if pendingLines.count >= maximumPendingLineCount {
@@ -749,8 +764,13 @@ actor PlayerDiagnosticsFileWriter {
             if !Task.isCancelled { await self?.flush() }
         }
     }
+    func flushNow() {
+        flushTask?.cancel()
+        flushTask = nil
+        flush()
+    }
     func performStartupMaintenance() {
-        guard let directory = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else {
+        guard let directory = resolvedDirectoryURL() else {
             return }
         let url = directory.appendingPathComponent(fileName)
         guard FileManager.default.fileExists(atPath: url.path) else { return }
@@ -758,10 +778,13 @@ actor PlayerDiagnosticsFileWriter {
         _ = PlayerDiagnosticsLogMaintenance.trimIfNeeded(at: url)
         bytesWrittenSinceLastTrimCheck = 0
     }
+    private func resolvedDirectoryURL() -> URL? {
+        directoryURLOverride ?? FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+    }
     private func flush() {
         flushTask = nil
         guard !pendingLines.isEmpty,
-            let directory = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
+            let directory = resolvedDirectoryURL() else { return }
         let lines = pendingLines
         pendingLines.removeAll(keepingCapacity: true)
         guard let data = (lines.joined(separator: "\n") + "\n").data(using: .utf8) else { return }
@@ -1018,8 +1041,11 @@ private struct PlayerPerformanceSampleGroupAccumulator {
 
 private actor PlayerPerformanceSessionPersistenceWriter {
     static let shared = PlayerPerformanceSessionPersistenceWriter()
-    func persist(_ sessions: [PlayerPerformanceSession], forKey key: String) {
+    nonisolated static func persistSynchronously(_ sessions: [PlayerPerformanceSession], forKey key: String) {
         if let data = try? JSONEncoder().encode(sessions) { UserDefaults.standard.set(data, forKey: key) }
+    }
+    func persist(_ sessions: [PlayerPerformanceSession], forKey key: String) {
+        Self.persistSynchronously(sessions, forKey: key)
     }
 }
 
@@ -1283,11 +1309,11 @@ enum PlayerPerformanceCopyTextFormatter {
         guard let latest = samples.last else { return nil }
         return "\(latest.codec ?? "-") \(latest.resolution ?? "-") \(latest.frameRate.map { "\($0)fps" } ?? "-") \(latest.probe ?? "-")"
     }
-    private static var copyDateFormatter: DateFormatter {
+    private static let copyDateFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
         return formatter
-    }
+    }()
     private static func outlierLimit(for values: [Int], minimumHeadroom: Int, multiplier: Double) -> Int? {
         guard !values.isEmpty else { return nil }
         let sortedValues = values.sorted()
@@ -1314,6 +1340,7 @@ enum PlayerPerformanceCopyTextFormatter {
 @MainActor final class PlayerPerformanceStore: ObservableObject {
     static let shared = PlayerPerformanceStore()
     nonisolated static let startupSchedulerDiagnosticPartLimit = 10
+    nonisolated static let persistDebounceNanoseconds: UInt64 = 3_000_000_000
     private static let persistedSessionsKey = "cc.bili.player.performance.sessions.v2"
     private static let persistedSessionMaxAge: TimeInterval = 7 * 24 * 60 * 60
     private static let performanceOverlayEnabledKey = "cc.bili.playback.performanceOverlayEnabled.v1"
@@ -1326,6 +1353,8 @@ enum PlayerPerformanceCopyTextFormatter {
     private var sessionsByID: [String: PlayerPerformanceSession] = [:]
     private var persistTask: Task<Void, Never>?
     private var persistGeneration = 0
+    private var hasPendingPersistence = false
+    var hasPendingPersistenceForTesting: Bool { hasPendingPersistence }
     private var performanceCopyLogTasks: [String: Task<Void, Never>] = [:]
     private var lastPerformanceCopyLogSignatures: [String: String] = [:]
     private init() { loadPersistedSessions() }
@@ -1421,6 +1450,7 @@ enum PlayerPerformanceCopyTextFormatter {
         objectWillChange.send()
         persistTask?.cancel()
         persistTask = nil
+        hasPendingPersistence = false
         persistGeneration &+= 1
         for task in performanceCopyLogTasks.values { task.cancel() }
         performanceCopyLogTasks.removeAll()
@@ -1608,9 +1638,24 @@ enum PlayerPerformanceCopyTextFormatter {
         }
         appendTimelineEvent(event, to: &session)
         sessionsByID[event.metricsID] = session
-        sessions = Array(sessionsByID.values.sorted { $0.lastUpdatedAt > $1.lastUpdatedAt }.prefix(maxSessionCount))
-        let keptIDs = Set(sessions.map(\.id))
-        sessionsByID = sessionsByID.filter { keptIDs.contains($0.key) }
+        if let first = sessions.first, first.id == event.metricsID,
+            sessions.count == 1 || session.lastUpdatedAt >= sessions[1].lastUpdatedAt
+        {
+            sessions[0] = session
+        } else {
+            if let existingIndex = sessions.firstIndex(where: { $0.id == event.metricsID }) {
+                sessions.remove(at: existingIndex)
+            }
+            if let insertIndex = sessions.firstIndex(where: { session.lastUpdatedAt > $0.lastUpdatedAt }) {
+                sessions.insert(session, at: insertIndex)
+            } else {
+                sessions.append(session)
+            }
+            while sessions.count > maxSessionCount {
+                let evicted = sessions.removeLast()
+                sessionsByID.removeValue(forKey: evicted.id)
+            }
+        }
         schedulePersist()
         schedulePerformanceCopyLogIfNeeded(after: event.kind, for: session)
     }
@@ -1706,21 +1751,36 @@ enum PlayerPerformanceCopyTextFormatter {
                 .sorted { $0.lastUpdatedAt > $1.lastUpdatedAt }.prefix(maxSessionCount))
         sessionsByID = Dictionary(uniqueKeysWithValues: sessions.map { ($0.id, $0) })
     }
+    private func sanitizedSessionsForPersistence() -> [PlayerPerformanceSession] {
+        let cutoff = Date().addingTimeInterval(-Self.persistedSessionMaxAge)
+        return sessions
+            .filter { Self.hasStartupSample($0) && $0.lastUpdatedAt >= cutoff }.prefix(maxPersistedSessionCount)
+            .map { $0.sanitizedForPersistence() }
+    }
     private func schedulePersist() {
+        hasPendingPersistence = true
         persistTask?.cancel()
         persistGeneration &+= 1
         let generation = persistGeneration
-        let cutoff = Date().addingTimeInterval(-Self.persistedSessionMaxAge)
-        let persistedSessions = sessions
-            .filter { Self.hasStartupSample($0) && $0.lastUpdatedAt >= cutoff }.prefix(maxPersistedSessionCount)
-            .map { $0.sanitizedForPersistence() }
-        persistTask = Task { @MainActor [weak self, persistedSessions, generation] in
-            try? await Task.sleep(nanoseconds: 350_000_000)
+        let debounce = Self.persistDebounceNanoseconds
+        persistTask = Task { @MainActor [weak self, generation] in
+            try? await Task.sleep(nanoseconds: debounce)
             guard !Task.isCancelled, let self, self.persistGeneration == generation else { return }
+            self.hasPendingPersistence = false
+            let persistedSessions = self.sanitizedSessionsForPersistence()
             await PlayerPerformanceSessionPersistenceWriter.shared.persist(
                 persistedSessions, forKey: Self.persistedSessionsKey)
             if !Task.isCancelled, self.persistGeneration == generation { self.persistTask = nil }
         }
+    }
+    func flushPendingPersistenceForBackground() {
+        guard hasPendingPersistence || persistTask != nil else { return }
+        persistTask?.cancel()
+        persistTask = nil
+        hasPendingPersistence = false
+        persistGeneration &+= 1
+        PlayerPerformanceSessionPersistenceWriter.persistSynchronously(
+            sanitizedSessionsForPersistence(), forKey: Self.persistedSessionsKey)
     }
     private static func milliseconds(from start: Date, to end: Date) -> Int {
         Int((end.timeIntervalSince(start) * 1000).rounded())
