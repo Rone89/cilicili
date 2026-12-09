@@ -90,6 +90,218 @@ struct StableVideoTitleText: View {
     }
 }
 
+final class StableTitleTextKitView: UIView {
+    private(set) var text: String = ""
+    private(set) var numberOfLines: Int = 0
+    private(set) var lineBreakMode: NSLineBreakMode = .byTruncatingTail
+    private(set) var lineBreakStrategy: NSParagraphStyle.LineBreakStrategy = []
+    private(set) var resolvedForegroundColor: UIColor = .label
+    private var font: UIFont = .preferredFont(forTextStyle: .headline)
+    private var rawTextColor: UIColor = .label
+    private var colorScheme: ColorScheme = .light
+    private var lineSpacing: CGFloat = 0
+    private var lastMeasuredWidth: CGFloat?
+    private var lastMeasuredHeight: CGFloat?
+
+    private let textStorage = NSTextStorage()
+    private let layoutManager = NSLayoutManager()
+    private let textContainer = NSTextContainer(size: .zero)
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        setup()
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        setup()
+    }
+
+    private func setup() {
+        backgroundColor = .clear
+        isOpaque = false
+        clipsToBounds = true
+        contentMode = .redraw
+        isUserInteractionEnabled = false
+        isAccessibilityElement = true
+        accessibilityTraits = .staticText
+        textContainer.lineFragmentPadding = 0
+        layoutManager.addTextContainer(textContainer)
+        textStorage.addLayoutManager(layoutManager)
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitAccessibilityContrast.self]) {
+            (view: StableTitleTextKitView, _) in
+            view.refreshResolvedColorAndRedraw()
+        }
+    }
+
+    func apply(
+        title: String,
+        font: UIFont,
+        textColor: UIColor,
+        colorScheme: ColorScheme,
+        lineLimit: Int?,
+        lineBreakMode: NSLineBreakMode,
+        lineBreakStrategy: NSParagraphStyle.LineBreakStrategy,
+        lineSpacing: CGFloat
+    ) {
+        self.text = title
+        self.font = font
+        self.rawTextColor = textColor
+        self.colorScheme = colorScheme
+        self.numberOfLines = lineLimit ?? 0
+        self.lineBreakMode = lineBreakMode
+        self.lineBreakStrategy = lineBreakStrategy
+        self.lineSpacing = lineSpacing
+        self.overrideUserInterfaceStyle = colorScheme == .dark ? .dark : .light
+        self.accessibilityLabel = title
+        self.lastMeasuredWidth = nil
+        self.lastMeasuredHeight = nil
+        rebuildAttributedText()
+        invalidateIntrinsicContentSize()
+        setNeedsDisplay()
+    }
+
+    override var intrinsicContentSize: CGSize {
+        guard bounds.width > 1 else {
+            return CGSize(width: UIView.noIntrinsicMetric, height: UIView.noIntrinsicMetric)
+        }
+        return measuredSize(fittingWidth: bounds.width)
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        if bounds.width > 1, lastMeasuredWidth != ceil(bounds.width) {
+            setNeedsDisplay()
+        }
+    }
+
+    override func draw(_ rect: CGRect) {
+        super.draw(rect)
+        guard textStorage.length > 0, bounds.width > 1 else { return }
+        configureTextContainer(width: bounds.width)
+        let glyphRange = layoutManager.glyphRange(for: textContainer)
+        layoutManager.drawGlyphs(forGlyphRange: glyphRange, at: .zero)
+    }
+
+    func measuredSize(fittingWidth width: CGFloat) -> CGSize {
+        let clampedWidth = max(ceil(width), 0)
+        guard width.isFinite, width > 1, textStorage.length > 0 else {
+            return CGSize(width: clampedWidth, height: 0)
+        }
+        if let cachedWidth = lastMeasuredWidth, let cachedHeight = lastMeasuredHeight, cachedWidth == clampedWidth {
+            return CGSize(width: clampedWidth, height: cachedHeight)
+        }
+        configureTextContainer(width: clampedWidth)
+        layoutManager.ensureLayout(for: textContainer)
+        let usedRect = layoutManager.usedRect(for: textContainer)
+        let measuredHeight = ceil(max(usedRect.height, 0))
+        lastMeasuredWidth = clampedWidth
+        lastMeasuredHeight = measuredHeight
+        return CGSize(width: clampedWidth, height: measuredHeight)
+    }
+
+    func renderedLines(fittingWidth width: CGFloat) -> [String] {
+        guard width.isFinite, width > 1, textStorage.length > 0 else { return [] }
+        configureTextContainer(width: ceil(width))
+        layoutManager.ensureLayout(for: textContainer)
+        let glyphRange = layoutManager.glyphRange(for: textContainer)
+        let nsText = textStorage.string as NSString
+        var lines: [String] = []
+        layoutManager.enumerateLineFragments(forGlyphRange: glyphRange) { _, _, _, lineGlyphRange, _ in
+            let charRange = self.layoutManager.characterRange(forGlyphRange: lineGlyphRange, actualGlyphRange: nil)
+            if charRange.location != NSNotFound, NSMaxRange(charRange) <= nsText.length {
+                lines.append(nsText.substring(with: charRange))
+            }
+        }
+        return lines
+    }
+
+    func isTruncated(fittingWidth width: CGFloat) -> Bool {
+        guard width.isFinite, width > 1, textStorage.length > 0 else { return false }
+        configureTextContainer(width: ceil(width))
+        layoutManager.ensureLayout(for: textContainer)
+        let glyphRange = layoutManager.glyphRange(for: textContainer)
+        var truncated = false
+        layoutManager.enumerateLineFragments(forGlyphRange: glyphRange) { _, _, _, lineGlyphRange, stop in
+            let range = self.layoutManager.truncatedGlyphRange(inLineFragmentForGlyphAt: lineGlyphRange.location)
+            if range.location != NSNotFound, range.length > 0 {
+                truncated = true
+                stop.pointee = true
+            }
+        }
+        return truncated
+    }
+
+    private func configureTextContainer(width: CGFloat) {
+        textContainer.size = CGSize(width: max(width, 0), height: .greatestFiniteMagnitude)
+        textContainer.maximumNumberOfLines = numberOfLines
+        textContainer.lineBreakMode = lineBreakMode
+    }
+
+    private func refreshResolvedColorAndRedraw() {
+        let nextColor = resolveForegroundColor()
+        guard nextColor != resolvedForegroundColor else { return }
+        resolvedForegroundColor = nextColor
+        if textStorage.length > 0 {
+            textStorage.addAttribute(.foregroundColor, value: nextColor, range: NSRange(location: 0, length: textStorage.length))
+        }
+        setNeedsDisplay()
+    }
+
+    private func resolveForegroundColor() -> UIColor {
+        let targetStyle: UIUserInterfaceStyle = colorScheme == .dark ? .dark : .light
+        let effectiveTraits = traitCollection.modifyingTraits { traits in
+            traits.userInterfaceStyle = targetStyle
+        }
+        return rawTextColor.resolvedColor(with: effectiveTraits)
+    }
+
+    private func rebuildAttributedText() {
+        let resolvedColor = resolveForegroundColor()
+        resolvedForegroundColor = resolvedColor
+        let paragraphStyle = Self.cachedParagraphStyle(
+            lineBreakStrategy: lineBreakStrategy, lineSpacing: lineSpacing)
+        let attributed = NSAttributedString(
+            string: text,
+            attributes: [
+                .font: font,
+                .foregroundColor: resolvedColor,
+                .paragraphStyle: paragraphStyle,
+            ]
+        )
+        textStorage.setAttributedString(attributed)
+    }
+
+    private struct ParagraphStyleCacheKey: Hashable {
+        let lineBreakStrategyRawValue: UInt
+        let lineSpacing: CGFloat
+    }
+
+    private static var paragraphStyleCache: [ParagraphStyleCacheKey: NSParagraphStyle] = [:]
+
+    private static func cachedParagraphStyle(
+        lineBreakStrategy: NSParagraphStyle.LineBreakStrategy,
+        lineSpacing: CGFloat
+    ) -> NSParagraphStyle {
+        let key = ParagraphStyleCacheKey(
+            lineBreakStrategyRawValue: lineBreakStrategy.rawValue,
+            lineSpacing: lineSpacing
+        )
+        if let cached = paragraphStyleCache[key] { return cached }
+        let style = NSMutableParagraphStyle()
+        // TextKit 1 的段落断行模式必须保持 .byWordWrapping，尾部省略交由 textContainer.lineBreakMode 处理；
+        // 若段落本身设为 .byTruncatingTail，NSLayoutManager 会在第一行就提前截断。
+        style.lineBreakMode = .byWordWrapping
+        style.alignment = .natural
+        style.hyphenationFactor = 0
+        style.lineBreakStrategy = lineBreakStrategy
+        if lineSpacing > 0 { style.lineSpacing = lineSpacing }
+        let immutable = style.copy() as? NSParagraphStyle ?? style
+        paragraphStyleCache[key] = immutable
+        return immutable
+    }
+}
+
 private struct StableVideoTitleLabel: UIViewRepresentable {
     let title: String
     let font: UIFont
@@ -127,21 +339,14 @@ private struct StableVideoTitleLabel: UIViewRepresentable {
         let adjustsFontForContentSizeCategory, allowsNaturalHeight: Bool
     }
     func makeCoordinator() -> Coordinator { Coordinator() }
-    func makeUIView(context: Context) -> UILabel {
-        let label = UILabel()
-        label.numberOfLines = lineLimit ?? 0
-        label.lineBreakMode = titleLineBreakMode
-        label.lineBreakStrategy = titleLineBreakStrategy
-        label.overrideUserInterfaceStyle = colorScheme == .dark ? .dark : .light
-        label.adjustsFontForContentSizeCategory = adjustsFontForContentSizeCategory
-        label.allowsDefaultTighteningForTruncation = lineLimit != nil
-        label.textAlignment = .natural
-        label.setContentCompressionResistancePriority(.required, for: .vertical)
-        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        label.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        return label
+    func makeUIView(context: Context) -> StableTitleTextKitView {
+        let view = StableTitleTextKitView()
+        view.setContentCompressionResistancePriority(.required, for: .vertical)
+        view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        view.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        return view
     }
-    func updateUIView(_ label: UILabel, context: Context) {
+    func updateUIView(_ view: StableTitleTextKitView, context: Context) {
         let isDarkMode = colorScheme == .dark
         let signature = Signature(
             title: title, fontName: font.fontName, pointSize: font.pointSize, textColor: textColor,
@@ -150,64 +355,33 @@ private struct StableVideoTitleLabel: UIViewRepresentable {
             allowsNaturalHeight: allowsNaturalHeight)
         guard context.coordinator.lastSignature != signature else { return }
         context.coordinator.lastSignature = signature
-        let resolvedBreakMode = titleLineBreakMode
-        let resolvedBreakStrategy = titleLineBreakStrategy
-        label.overrideUserInterfaceStyle = isDarkMode ? .dark : .light
-        label.numberOfLines = lineLimit ?? 0
-        label.lineBreakMode = resolvedBreakMode
-        label.lineBreakStrategy = resolvedBreakStrategy
-        label.adjustsFontForContentSizeCategory = adjustsFontForContentSizeCategory
-        label.allowsDefaultTighteningForTruncation = lineLimit != nil
-        label.attributedText = NSAttributedString(
-            string: title,
-            attributes: [
-                .font: font, .foregroundColor: textColor,
-                .paragraphStyle: Self.cachedParagraphStyle(
-                    lineBreakMode: resolvedBreakMode, lineBreakStrategy: resolvedBreakStrategy,
-                    lineSpacing: lineSpacing),
-            ])
+        view.apply(
+            title: title,
+            font: font,
+            textColor: textColor,
+            colorScheme: colorScheme,
+            lineLimit: lineLimit,
+            lineBreakMode: titleLineBreakMode,
+            lineBreakStrategy: titleLineBreakStrategy,
+            lineSpacing: lineSpacing
+        )
     }
-    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UILabel, context: Context) -> CGSize? {
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: StableTitleTextKitView, context: Context) -> CGSize? {
         guard
             let width = context.coordinator.measuredWidth(
                 proposedWidth: proposal.width, preferredWidth: preferredWidth, boundsWidth: uiView.bounds.width)
         else {
             context.coordinator.lastMeasuredWidth = nil
-            uiView.preferredMaxLayoutWidth = 0
             return nil
         }
         context.coordinator.lastMeasuredWidth = width
-        uiView.preferredMaxLayoutWidth = width
-        let measured = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
+        let measured = uiView.measuredSize(fittingWidth: width)
         if let lineLimit, !allowsNaturalHeight {
             let maxHeight = ceil(
                 font.lineHeight * CGFloat(max(lineLimit, 1)) + lineSpacing * CGFloat(max(lineLimit - 1, 0)) + 2)
             return CGSize(width: width, height: min(ceil(measured.height), maxHeight))
         }
         return CGSize(width: width, height: ceil(measured.height))
-    }
-    private struct ParagraphStyleCacheKey: Hashable {
-        let lineBreakModeRawValue: Int
-        let lineBreakStrategyRawValue: UInt
-        let lineSpacing: CGFloat
-    }
-    private static var paragraphStyleCache: [ParagraphStyleCacheKey: NSParagraphStyle] = [:]
-    private static func cachedParagraphStyle(
-        lineBreakMode: NSLineBreakMode, lineBreakStrategy: NSParagraphStyle.LineBreakStrategy, lineSpacing: CGFloat
-    ) -> NSParagraphStyle {
-        let key = ParagraphStyleCacheKey(
-            lineBreakModeRawValue: lineBreakMode.rawValue, lineBreakStrategyRawValue: lineBreakStrategy.rawValue,
-            lineSpacing: lineSpacing)
-        if let cached = paragraphStyleCache[key] { return cached }
-        let style = NSMutableParagraphStyle()
-        style.lineBreakMode = lineBreakMode
-        style.alignment = .natural
-        style.hyphenationFactor = 0
-        style.lineBreakStrategy = lineBreakStrategy
-        if lineSpacing > 0 { style.lineSpacing = lineSpacing }
-        let immutable = style.copy() as? NSParagraphStyle ?? style
-        paragraphStyleCache[key] = immutable
-        return immutable
     }
     private var titleLineBreakMode: NSLineBreakMode {
         StableVideoTitleText.lineBreakMode(for: lineLimit)

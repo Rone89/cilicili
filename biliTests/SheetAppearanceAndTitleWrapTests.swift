@@ -113,7 +113,7 @@ final class SheetAppearanceAndTitleWrapTests: XCTestCase {
         }
     }
 
-    func testDynamicAndDetailVideoTitlesUseUIKitLabelWithCJKLineBreakAndLightModeSync() async throws {
+    func testDynamicAndDetailVideoTitlesUseTextKit1ViewWithCJKLineBreakAndLightModeSync() async throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let sampleTitle = "隆重推出 Nano Banana 3，重塑你的图像创作与编辑方式"
         let root = VStack(alignment: .leading, spacing: 12) {
@@ -136,20 +136,105 @@ final class SheetAppearanceAndTitleWrapTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(120))
         host.view.layoutIfNeeded()
 
-        let labels = collectUILabels(in: host.view).filter { $0.text == sampleTitle }
-        XCTAssertEqual(labels.count, 2, "DynamicVideoTitleText 与 PlaybackDetailTitleText 均应使用 UILabel 承载标题")
-        for label in labels {
-            XCTAssertEqual(label.lineBreakStrategy, [], "含中文标题必须禁用 pushOut / 中文分词提前换行")
+        let titleViews = collectTitleViews(in: host.view).filter { $0.text == sampleTitle }
+        XCTAssertEqual(titleViews.count, 2, "DynamicVideoTitleText 与 PlaybackDetailTitleText 均应使用 StableTitleTextKitView 承载标题")
+        for view in titleViews {
+            XCTAssertEqual(view.lineBreakStrategy, [], "含中文标题必须禁用 pushOut / 中文分词提前换行")
             XCTAssertEqual(
-                label.overrideUserInterfaceStyle,
+                view.overrideUserInterfaceStyle,
                 .light,
-                "浅色页面在窗口级 .dark 覆写下，UILabel 必须显式同步 .light 防止浅色背景白字"
+                "浅色页面在窗口级 .dark 覆写下，标题视图必须显式同步 .light 防止浅色背景白字"
             )
+            var white: CGFloat = 1
+            var alpha: CGFloat = 0
+            view.resolvedForegroundColor.getWhite(&white, alpha: &alpha)
+            XCTAssertLessThan(white, 0.25, "浅色标题解析后的文字色应为深色，避免白底白字")
+            XCTAssertGreaterThan(alpha, 0.9)
         }
-        XCTAssertEqual(labels[0].numberOfLines, 2)
-        XCTAssertEqual(labels[0].lineBreakMode, .byTruncatingTail)
-        XCTAssertEqual(labels[1].numberOfLines, 0, "详情页展开标题 lineLimit == nil 时应允许自然多行")
-        XCTAssertEqual(labels[1].lineBreakMode, .byWordWrapping)
+        XCTAssertEqual(titleViews[0].numberOfLines, 2)
+        XCTAssertEqual(titleViews[0].lineBreakMode, .byTruncatingTail)
+        XCTAssertEqual(titleViews[1].numberOfLines, 0, "详情页展开标题 lineLimit == nil 时应允许自然多行")
+        XCTAssertEqual(titleViews[1].lineBreakMode, .byWordWrapping)
+    }
+
+    func testDynamicVideoTitleAvoidsPrematureCJKPushOutAndPreservesEllipsisAndEnglishWords() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let reportedTitle = "麻枝准《AIR》神尾 观铃角色曲「夏影」百万级录音棚试听"
+        let longTitle = "麻枝准《AIR》神尾 观铃角色曲「夏影」百万级录音棚试听现场版无损音质超清重制纪念版，欢迎大家点赞投币收藏"
+        let mixedTitle = "为什么 Apple Intelligence 在 iPhone 18 Pro Max 上这么强"
+        let punctuationTitle = "如何评价最新的摄影旗舰手机？其实真机体验非常惊艳！"
+
+        let root = VStack(alignment: .leading, spacing: 12) {
+            DynamicVideoTitleText(reportedTitle, style: .feed, lineLimit: 2)
+                .frame(width: 408, alignment: .leading)
+            DynamicVideoTitleText(longTitle, style: .feed, lineLimit: 2)
+                .frame(width: 408, alignment: .leading)
+            DynamicVideoTitleText(mixedTitle, style: .feed, lineLimit: 2)
+                .frame(width: 200, alignment: .leading)
+            DynamicVideoTitleText(punctuationTitle, style: .feed, lineLimit: 2)
+                .frame(width: 210, alignment: .leading)
+        }
+        .environment(\.colorScheme, .dark)
+
+        let host = UIHostingController(rootView: root)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 440, height: 420)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        try await Task.sleep(for: .milliseconds(120))
+        host.view.layoutIfNeeded()
+
+        let views = collectTitleViews(in: host.view)
+        let reportedView = try XCTUnwrap(views.first { $0.text == reportedTitle })
+        let longView = try XCTUnwrap(views.first { $0.text == longTitle })
+        let mixedView = try XCTUnwrap(views.first { $0.text == mixedTitle })
+        let punctuationView = try XCTUnwrap(views.first { $0.text == punctuationTitle })
+
+        // 1. 复现截图原句：408pt 宽度下第一行必须自然排满到「录音棚」，不得提前把「录音棚试听」5 字整段推到第二行
+        let lines408 = reportedView.renderedLines(fittingWidth: 408)
+        XCTAssertEqual(
+            lines408,
+            ["麻枝准《AIR》神尾 观铃角色曲「夏影」百万级录音棚", "试听"],
+            "TextKit 1 应在 408pt 下将第一行排满至「录音棚」，而非受 TextKit 2 避短尾行影响提前在「百万级」断行"
+        )
+        XCTAssertFalse(reportedView.isTruncated(fittingWidth: 408))
+
+        // 像素级验证：实际绘制出的第一行右边界应接近 408pt（>= 385pt，原 UILabel 停在 345pt）
+        let paintedLine1MaxX = renderedLine1RightmostX(in: reportedView)
+        XCTAssertGreaterThanOrEqual(
+            paintedLine1MaxX,
+            385,
+            "实际渲染首行最右可见像素应至少到达 385pt（实际：\(paintedLine1MaxX)pt）"
+        )
+
+        // 415pt 下应进一步排到「试」，不因 1 字尾行把整词推下
+        XCTAssertEqual(
+            reportedView.renderedLines(fittingWidth: 415),
+            ["麻枝准《AIR》神尾 观铃角色曲「夏影」百万级录音棚试", "听"]
+        )
+
+        // 2. 超长两行标题必须触发尾部省略号截断，且限制为两行
+        XCTAssertEqual(longView.renderedLines(fittingWidth: 408).count, 2)
+        XCTAssertTrue(longView.isTruncated(fittingWidth: 408), "超出两行的标题必须显示尾部省略号截断")
+
+        // 3. 中英混排英文单词必须保持完整，不从单词中间劈断
+        let mixedLines = mixedView.renderedLines(fittingWidth: 200)
+        XCTAssertTrue(
+            mixedLines.joined(separator: "\n").contains("Intelligence"),
+            "中英混排时英文单词 Intelligence 必须完整保留，实际分行：\(mixedLines)"
+        )
+
+        // 4. 中文标点避头尾：行首不应出现孤立问号「？」
+        let punctuationLines = punctuationView.renderedLines(fittingWidth: 210)
+        XCTAssertEqual(punctuationLines.count, 2)
+        XCTAssertFalse(
+            punctuationLines[1].hasPrefix("？"),
+            "第二行行首不应出现中文问号，实际分行：\(punctuationLines)"
+        )
     }
 
     func testCJKTitlePacksFirstLineWithoutPrematureWordPushOutWhilePreservingEnglishWords() throws {
@@ -190,13 +275,50 @@ final class SheetAppearanceAndTitleWrapTests: XCTestCase {
         )
     }
 
-    private func collectUILabels(in view: UIView) -> [UILabel] {
-        var result: [UILabel] = []
-        if let label = view as? UILabel { result.append(label) }
+    private func collectTitleViews(in view: UIView) -> [StableTitleTextKitView] {
+        var result: [StableTitleTextKitView] = []
+        if let titleView = view as? StableTitleTextKitView { result.append(titleView) }
         for subview in view.subviews {
-            result.append(contentsOf: collectUILabels(in: subview))
+            result.append(contentsOf: collectTitleViews(in: subview))
         }
         return result
+    }
+
+    private func renderedLine1RightmostX(in view: StableTitleTextKitView) -> CGFloat {
+        let size = view.bounds.size
+        guard size.width > 1, size.height > 1 else { return 0 }
+        let renderer = UIGraphicsImageRenderer(size: size)
+        let image = renderer.image { ctx in
+            UIColor.black.setFill()
+            ctx.fill(CGRect(origin: .zero, size: size))
+            view.layer.render(in: ctx.cgContext)
+        }
+        guard let cgImage = image.cgImage else { return 0 }
+        let width = cgImage.width
+        let height = cgImage.height
+        var rgba = [UInt8](repeating: 0, count: width * height * 4)
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        guard let bitmapContext = CGContext(
+            data: &rgba,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: width * 4,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return 0 }
+        bitmapContext.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
+        let midY = height / 2
+        var maxX = 0
+        for y in 0..<midY {
+            for x in 0..<width {
+                let offset = (y * width + x) * 4
+                if rgba[offset] > 100 || rgba[offset + 1] > 100 || rgba[offset + 2] > 100 {
+                    if x > maxX { maxX = x }
+                }
+            }
+        }
+        return CGFloat(maxX) / image.scale
     }
 
     private func renderedLines(

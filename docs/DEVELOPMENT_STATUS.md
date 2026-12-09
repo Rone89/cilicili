@@ -9160,3 +9160,23 @@
   - 真机 `RCe2027`（`iPhone 18 Pro Max`，UDID `00008160-001C311028434036`）：编译 `Release` Build `2.0.3 (717)` 成功（`** BUILD SUCCEEDED **`），通过 `make device-install` 完成签名校验（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `7132ce5819dbbe8b86151b2cbc95d50d30eba09ca4b99e2075d26c5a055a493d`），已原位覆盖安装并成功自动拉起应用。
 - **待真机验收**：
   - 待用户在真机 `RCe2027`（Build `717`）开启液态玻璃按钮与显示操作按钮数量后复核：视频详情页点赞/投币/收藏右上角数字完整浮在玻璃圆钮上方不被遮挡，且未选中态四枚按钮图标呈纯净中性白/黑、不再显示主题粉（点选后高亮主题色）。
+
+
+
+### 本轮更新（2026-12-10：将视频标题底层从 UILabel/TextKit 2 迁移至 TextKit 1，彻底修复简体中文环境下提前换行，Build 719 / 720）
+- **分支与工作区**：独立 worktree `/Users/rayc/Desktop/ccswift/build/worktrees/ui-hig-polish`，分支 `feat/apple-hig-ui-polish`（本地提交，未推送；主仓 `/Users/rayc/Desktop/ccswift` 保持干净未改动）。
+- **根因与已实现改动**（`StableVideoTitleText.swift`、`SheetAppearanceAndTitleWrapTests.swift`）：
+  - **根因**：在简体中文（`zh-Hans`）系统环境下，iOS 27 的原生 `UILabel`（内部走 TextKit 2）在 `.byTruncatingTail` / `.byWordWrapping` 模式下会忽略 `lineBreakStrategy = []`，继续对末行强制执行中文分词 + 避短尾行（pushOut），导致如「麻枝准《AIR》神尾 观铃角色曲「夏影」百万级录音棚试听」在 `408pt` 宽度下提前在「百万级」（`345pt`）换行、右侧空出近 4 个汉字（`63pt`）。而普通动态正文（`DynamicTextKitAttributedLabel`）走的是 TextKit 1 `NSLayoutManager`，因此能自然贴紧右缘。
+  - **方案 1 修复**：在 `StableVideoTitleText.swift` 新增 `StableTitleTextKitView`（TextKit 1 `NSLayoutManager` + `NSTextStorage` + `NSTextContainer`），替换 `StableVideoTitleLabel` 底层 `UILabel`：
+    - 段落样式固定 `lineBreakMode = .byWordWrapping` + `lineBreakStrategy = []`（纯非 CJK 标题保持 `.standard`），尾部省略号截断交由 `textContainer.lineBreakMode = .byTruncatingTail` 与 `maximumNumberOfLines` 控制；
+    - 中文标题紧密排满至行尾，同时完整保留英文整词不劈断、中文标点避头尾、原生简体 PingFang SC 字形与超长两行尾部 `…`；
+    - 保留 `overrideUserInterfaceStyle` 同步与 `traitCollection.modifyingTraits` 颜色解析，确保浅色播放页在深色状态栏窗口覆写下文字仍稳健渲染为深色；
+    - 覆盖全站复用 `StableVideoTitleText` 的动态视频标题、首页单/双列卡片、瀑布流、相关推荐、直播卡片与视频详情页标题。
+  - **单测升级**：更新 `SheetAppearanceAndTitleWrapTests`，直接从真实 `UIHostingController` 宿主采集 `StableTitleTextKitView`，新增 `testDynamicVideoTitleAvoidsPrematureCJKPushOutAndPreservesEllipsisAndEnglishWords` 回归用例，对用户截图原句做分行断言（`408pt` → `……百万级录音棚` / `试听`、`415pt` → `……百万级录音棚试` / `听`）及 RGBA 位图首行像素右边界断言（`>= 385pt`），并同步验证超长 `…` 截断、英文整词 `Intelligence` 与标点避头尾「？」以及浅色文字色解析。
+- **已验证结果**（复用主仓共享 `Xcode-27` 缓存）：
+  - `iPhone 18 Pro Max (iOS 27.0)` 模拟器（UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，Build `2.0.3 (719)`，`-parallel-testing-enabled NO`）：
+    - `SheetAppearanceAndTitleWrapTests`（**5/5**）+ `DynamicInteractionAndDetailTests`（**20/20**）共 **25/25 全部通过**（`** TEST SUCCEEDED **`，耗时 23s，零新增编译警告）。
+    - 注：首次附带运行 `AdaptiveLayoutAndPlayerIdentityTests` 时 `StableVideoTitleText.minimumTwoLineHeight` 用例通过，另 3 项历史宽屏列数/评论取消时序断言失败与本次改动无关。
+  - 真机 `RCe2027`（`iPhone 18 Pro Max`，UDID `00008160-001C311028434036`）：编译 `Release` Build `2.0.3 (720)` 成功（`** BUILD SUCCEEDED **`），通过 `make device-install` 完成签名校验（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `684db2a04ddcebae34991d50f67c4066eeab90f5663a9b99598db3c73dacd718`），已原位覆盖安装并成功自动拉起应用。
+- **待真机验收**：
+  - 待用户在真机 `RCe2027`（Build `720`）动态页与首页复核：如「麻枝准《AIR》神尾 观铃角色曲「夏影」百万级录音棚试听」等视频标题第一行自然排满不再提前空出 3–4 个字，同时英文单词不断裂、超长两行尾部 `…` 与浅/深色切换显示正常。
