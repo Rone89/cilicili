@@ -92,6 +92,23 @@ nonisolated enum HomeTopBarUnreadPolicy {
     }
 }
 
+nonisolated enum HomeTopBarAvatarLayoutPolicy {
+    static let avatarDiameter: CGFloat = 36
+    static let avatarPixelSize: Int = 108
+    static let unreadDotDiameter: CGFloat = 9
+    static let unreadDotBorderWidth: CGFloat = 1.5
+    static let separatesFromModeMenuWithSpacer = true
+    static let hidesSharedGlassBackground = true
+
+    static func borderLineWidth(increasedContrast: Bool) -> CGFloat {
+        increasedContrast ? 1.0 : 0.5
+    }
+
+    static func borderOpacity(increasedContrast: Bool) -> Double {
+        increasedContrast ? 0.28 : 0.10
+    }
+}
+
 struct HomeTopBar: ToolbarContent {
     let selection: HomePageSelection
     let titleState: FeedChromeTitleState
@@ -111,6 +128,7 @@ struct HomeTopBar: ToolbarContent {
                 selection: selection, hiddenTabs: hiddenTabs, onSelect: onSelect,
                 onOpenRootPage: actions.onOpenRootPage)
         }
+        ToolbarSpacer(.fixed, placement: .topBarTrailing)
         ToolbarItem(placement: .topBarTrailing) {
             if let vm = actions.accountMessageViewModel {
                 HomeTopBarProfileButtonWithUnread(
@@ -122,6 +140,7 @@ struct HomeTopBar: ToolbarContent {
                     onOpenMessages: actions.onOpenMessages)
             }
         }
+        .sharedBackgroundVisibility(.hidden)
     }
 }
 
@@ -346,7 +365,7 @@ private struct HomeTopBarProfileButtonWithUnread: View {
 }
 
 private struct HomeTopBarProfileButtonContent: View {
-    @Environment(\.usesDuoVerticalBar) private var envUsesDuoVerticalBar
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @EnvironmentObject private var sessionStore: SessionStore
     let unreadBadgeText: String?
     var usesVerticalBar = false
@@ -355,28 +374,62 @@ private struct HomeTopBarProfileButtonContent: View {
     var body: some View {
         let activeBadgeText = sessionStore.isLoggedIn ? unreadBadgeText : nil
         let showsUnread = activeBadgeText != nil
+        let increasedContrast = colorSchemeContrast == .increased
+        let avatarSide = HomeTopBarAvatarLayoutPolicy.avatarDiameter
         Menu {
             Button("个人空间", systemImage: "person.crop.circle", action: action)
             Button(
                 HomeTopBarUnreadPolicy.messagesMenuTitle(unreadBadgeText: activeBadgeText),
                 systemImage: "bubble.left.and.bubble.right", action: onOpenMessages)
         } label: {
-            AvatarRemoteImage(urlString: sessionStore.isLoggedIn ? sessionStore.user?.face : nil, pixelSize: 96) {
-                Image(systemName: "person.crop.circle.fill").resizable().foregroundStyle(.secondary)
-            }.frame(width: 32, height: 32).clipShape(Circle()).accessibilityHidden(true).overlay(alignment: .topTrailing)
-            {
-                Circle().fill(Color(uiColor: HomeTopBarUnreadPolicy.unreadDotUIColor())).frame(width: 9, height: 9)
+            AvatarRemoteImage(
+                urlString: sessionStore.isLoggedIn ? sessionStore.user?.face : nil,
+                pixelSize: HomeTopBarAvatarLayoutPolicy.avatarPixelSize
+            ) {
+                Image(systemName: "person.crop.circle.fill")
+                    .resizable()
+                    .scaledToFit()
+                    .foregroundStyle(.secondary)
+            }
+            .frame(width: avatarSide, height: avatarSide)
+            .clipShape(Circle())
+            .overlay {
+                Circle().strokeBorder(
+                    Color.primary.opacity(
+                        HomeTopBarAvatarLayoutPolicy.borderOpacity(increasedContrast: increasedContrast)),
+                    lineWidth: HomeTopBarAvatarLayoutPolicy.borderLineWidth(increasedContrast: increasedContrast)
+                )
+            }
+            .overlay(alignment: .topTrailing) {
+                Circle()
+                    .fill(Color(uiColor: HomeTopBarUnreadPolicy.unreadDotUIColor()))
+                    .frame(
+                        width: HomeTopBarAvatarLayoutPolicy.unreadDotDiameter,
+                        height: HomeTopBarAvatarLayoutPolicy.unreadDotDiameter
+                    )
                     .overlay {
-                        Circle().stroke(Color(.systemBackground), lineWidth: 1.5)
-                    }.offset(x: 1, y: -1).opacity(showsUnread ? 1 : 0).allowsHitTesting(false).accessibilityHidden(true)
+                        Circle().stroke(
+                            Color(.systemBackground),
+                            lineWidth: HomeTopBarAvatarLayoutPolicy.unreadDotBorderWidth)
+                    }
+                    .offset(x: 1, y: -1)
+                    .opacity(showsUnread ? 1 : 0)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
                     .transaction {
                         $0.animation = nil
                         $0.disablesAnimations = true
                     }
-            }.frame(width: 44, height: 44).contentShape(Circle())
-        }.buttonStyle(.plain).accessibilityLabel("个人空间与消息").accessibilityValue(
+            }
+            .contentShape(Circle())
+            .accessibilityHidden(true)
+        }
+        .menuIndicator(.hidden)
+        .accessibilityLabel("个人空间与消息")
+        .accessibilityValue(
             HomeTopBarUnreadPolicy.avatarAccessibilityValue(
                 isLoggedIn: sessionStore.isLoggedIn, unreadBadgeText: activeBadgeText)
-        ).accessibilityIdentifier("home.account.avatar")
+        )
+        .accessibilityIdentifier("home.account.avatar")
     }
 }

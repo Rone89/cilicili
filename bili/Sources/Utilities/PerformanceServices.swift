@@ -2777,7 +2777,7 @@ struct AvatarRemoteImage<Placeholder: View>: View {
         CachedRemoteImage(
             url: thumbnailURL, fallbackURL: sourceURL, targetPixelSize: pixelSize,
             displayCachePolicy: displayCachePolicy, animatesAppearance: animatesAppearance
-        ) { $0.resizable().scaledToFill() } placeholder: { placeholder() }
+        ) { $0.renderingMode(.original).resizable().scaledToFill() } placeholder: { placeholder() }
     }
 }
 

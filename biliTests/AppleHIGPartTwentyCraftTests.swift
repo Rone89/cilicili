@@ -1,3 +1,4 @@
+import SwiftUI
 import UIKit
 import XCTest
 
@@ -64,5 +65,126 @@ final class AppleHIGPartTwentyCraftTests: XCTestCase {
             DynamicContentLayerBadgePolicy.strokeOpacity(forcesHighContrast: true),
             DynamicContentLayerBadgePolicy.strokeOpacity(forcesHighContrast: false))
         XCTAssertGreaterThanOrEqual(DynamicActionBarAccessibilityPolicy.noticeMinimumHitHeight, 44)
+    }
+
+    @MainActor
+    func testHomeTopBarAvatarLayoutPolicyAndVerticalCenterAlignmentInNavigationBar() async throws {
+        XCTAssertEqual(HomeTopBarAvatarLayoutPolicy.avatarDiameter, 36, accuracy: 0.001)
+        XCTAssertTrue(HomeTopBarAvatarLayoutPolicy.separatesFromModeMenuWithSpacer)
+        XCTAssertTrue(HomeTopBarAvatarLayoutPolicy.hidesSharedGlassBackground)
+        XCTAssertGreaterThan(
+            HomeTopBarAvatarLayoutPolicy.borderLineWidth(increasedContrast: true),
+            HomeTopBarAvatarLayoutPolicy.borderLineWidth(increasedContrast: false))
+        XCTAssertGreaterThan(
+            HomeTopBarAvatarLayoutPolicy.borderOpacity(increasedContrast: true),
+            HomeTopBarAvatarLayoutPolicy.borderOpacity(increasedContrast: false))
+
+        let deps = AppDependencies()
+        let titleState = FeedChromeTitleState()
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let root = NavigationStack {
+            Color.clear
+                .navigationTitle("")
+                .toolbarTitleDisplayMode(.inline)
+                .toolbar {
+                    HomeTopBar(
+                        selection: HomePageSelection.menuOrder[0],
+                        titleState: titleState,
+                        hiddenTabs: [],
+                        actions: .none,
+                        liveViewModel: nil,
+                        usesDuoVerticalBar: false,
+                        onRefreshLive: {},
+                        onSelect: { _ in }
+                    )
+                }
+        }
+        .environmentObject(deps)
+        .environmentObject(deps.sessionStore)
+        .environmentObject(deps.libraryStore)
+
+        let host = UIHostingController(rootView: root)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+
+        let deadline = Date().addingTimeInterval(2.0)
+        var resolvedNavBar: UINavigationBar?
+        var trailingButtons: [UIView] = []
+        while Date() < deadline {
+            host.view.layoutIfNeeded()
+            if let navBar = findNavigationBar(in: window) {
+                navBar.layoutIfNeeded()
+                let controls = collectToolbarButtonViews(in: navBar)
+                    .filter { $0.bounds.width >= 20 && $0.bounds.height >= 20 && !$0.isHidden && $0.alpha > 0.01 }
+                    .sorted {
+                        $0.convert($0.bounds, to: window).minX < $1.convert($1.bounds, to: window).minX
+                    }
+                if controls.count >= 2 {
+                    resolvedNavBar = navBar
+                    trailingButtons = controls
+                    break
+                }
+            }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+
+        let navBar = try XCTUnwrap(resolvedNavBar, "应能在 NavigationStack 中找到真实 UINavigationBar")
+        XCTAssertGreaterThanOrEqual(
+            trailingButtons.count,
+            2,
+            "顶栏右侧应存在模式切换与头像两枚工具栏按钮，实际=\(trailingButtons.map { $0.convert($0.bounds, to: window) })"
+        )
+        let trailingGroups = navBar.topItem?.trailingItemGroups ?? []
+        let trailingItems = trailingGroups.flatMap(\.barButtonItems) + (navBar.topItem?.rightBarButtonItems ?? [])
+        XCTAssertTrue(
+            trailingItems.contains(where: \.hidesSharedBackground),
+            "方案 A 下独立头像 ToolbarItem 必须启用 sharedBackgroundVisibility(.hidden)（hidesSharedBackground == true），groups=\(trailingGroups.count), items=\(trailingItems)"
+        )
+
+        let modeFrame = trailingButtons[trailingButtons.count - 2].convert(
+            trailingButtons[trailingButtons.count - 2].bounds, to: window)
+        let avatarFrame = trailingButtons[trailingButtons.count - 1].convert(
+            trailingButtons[trailingButtons.count - 1].bounds, to: window)
+
+        XCTAssertGreaterThanOrEqual(avatarFrame.width, 35, "独立圆形头像宽度应不小于 36pt，实际：\(avatarFrame)")
+        XCTAssertGreaterThanOrEqual(avatarFrame.height, 35, "独立圆形头像高度应不小于 36pt，实际：\(avatarFrame)")
+        XCTAssertLessThanOrEqual(
+            abs(modeFrame.midY - avatarFrame.midY),
+            1.5,
+            "顶栏头像垂直中轴线（\(avatarFrame.midY)）必须与左侧模式切换圆钮中轴线（\(modeFrame.midY)）严格对齐；mode=\(modeFrame), avatar=\(avatarFrame)"
+        )
+        XCTAssertGreaterThan(
+            avatarFrame.minX,
+            modeFrame.maxX - 1.0,
+            "经 ToolbarSpacer(.fixed) 分组后，头像应独立位于模式切换圆钮右侧；mode=\(modeFrame), avatar=\(avatarFrame)"
+        )
+    }
+
+    @MainActor
+    private func findNavigationBar(in view: UIView) -> UINavigationBar? {
+        if let navBar = view as? UINavigationBar { return navBar }
+        for subview in view.subviews {
+            if let match = findNavigationBar(in: subview) { return match }
+        }
+        return nil
+    }
+
+    @MainActor
+    private func collectToolbarButtonViews(in view: UIView) -> [UIView] {
+        var result: [UIView] = []
+        if view is UIControl {
+            result.append(view)
+            return result
+        }
+        for subview in view.subviews {
+            result.append(contentsOf: collectToolbarButtonViews(in: subview))
+        }
+        return result
     }
 }

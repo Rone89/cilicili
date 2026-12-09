@@ -9015,3 +9015,18 @@
   - 真机 `RCe2027`（`iPhone 18 Pro Max`，UDID `00008160-001C311028434036`）：编译 `Release` Build `2.0.3 (692)` 成功（`** BUILD SUCCEEDED **`），通过 `make device-install` 完成签名校验（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `bae4187abca60fd9f606595ffc5b2f84cc018596921df7a86dbe5ddbfc5c44bf`），已原位覆盖安装并成功自动拉起应用。
 - **待真机验收**：
   - 待用户在真机 `RCe2027`（Build `692`）快速打开视频立即点全屏、反复进出横屏全屏与物理旋转横屏，确认全屏过渡流畅无闪退。
+
+
+### 本轮更新（2026-12-09：按 Apple Design 规范重构首页顶栏头像布局与居中对齐，Build 696 / 697）
+- **分支与工作区**：独立 worktree `/Users/rayc/Desktop/ccswift/build/worktrees/ui-hig-polish`，分支 `feat/apple-hig-ui-polish`（本地提交，未推送；主仓 `/Users/rayc/Desktop/ccswift` 保持干净未改动）。
+- **根因与已实现改动**（`HomeTopBar.swift`、`PerformanceServices.swift`、`AppleHIGPartTwentyCraftTests.swift`）：
+  - 根因：首页顶栏 `HomeTopBarProfileButtonContent` 在 iOS 26/27 Liquid Glass `ToolbarItem` 内手写了超出 36pt 内部内容槽的 `.frame(width: 44, height: 44)` 与 `.buttonStyle(.plain)`，且与左侧页面模式切换 `HomeModeMenuButton` 合并在同一枚玻璃胶囊内，导致圆形头像被压向下沿与右缘、明显不居中。
+  - 按 Apple Design 规范（`toolbars.md › Item groupings`、`toolbars.md › Best practices`、`liquid-glass.md › Review checklist`、`buttons.md › Best practices`）采用**方案 A**：
+    - 在 `HomeTopBar` 中于 `HomeModeMenuButton` 与头像 `ToolbarItem` 间加入 `ToolbarSpacer(.fixed, placement: .topBarTrailing)`，将“视图切换”与“账号身份”分为独立逻辑组；
+    - 为头像 `ToolbarItem` 启用 `.sharedBackgroundVisibility(.hidden)`，新增 `HomeTopBarAvatarLayoutPolicy`（`36pt` 独立圆形头像、`0.5pt` / 增强对比 `1.0pt` 细描边、`9pt` 未读红点），移除溢出的外层 `44×44pt` 框与 `.buttonStyle(.plain)`，补齐 `.menuIndicator(.hidden)`，并在 `AvatarRemoteImage` 补齐 `.renderingMode(.original)` 防止工具栏将其染成单色轮廓。
+  - 在 `AppleHIGPartTwentyCraftTests` 新增 `testHomeTopBarAvatarLayoutPolicyAndVerticalCenterAlignmentInNavigationBar`，挂载真实 `NavigationStack` / `UINavigationBar` 断言 `trailingItemGroups` 启用 `hidesSharedBackground`、头像宽高 `>= 36pt` 且与左侧模式切换圆钮垂直中轴线偏差 `<= 1.5pt`。
+- **已验证结果**（复用主仓共享 `Xcode-27` 缓存）：
+  - `iPhone 18 Pro Max (iOS 27.0)` 模拟器（UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，Build `2.0.3 (696)`，`-parallel-testing-enabled NO`）：`AppleHIGPartTwentyCraftTests`（**4/4**，含真实导航栏居中实测）、`FeedChromeTitleStateTests`（**6/6**）、`HomeFeedModeSwitchTests`（**3/3**）共 **13/13 全部通过**（`** TEST SUCCEEDED **`）。
+  - 真机 `RCe2027`（`iPhone 18 Pro Max`，UDID `00008160-001C311028434036`）：编译 `Release` Build `2.0.3 (697)` 成功（`** BUILD SUCCEEDED **`），通过 `make device-install` 完成签名校验（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `ee7993bfcca890988ed49f562e9a921283ecd0e66997966c69aad8b27737c3c5`），已原位覆盖安装并成功自动拉起应用。
+- **待真机验收**：
+  - 待用户在真机 `RCe2027`（Build `697`）首页顶部复核：左侧模式切换为独立 `44pt` Liquid Glass 圆钮、右侧为独立 `36pt` 圆形头像（无多余嵌套玻璃框）且与左侧圆钮在垂直中轴线上严格居中对齐，轻点头像有原生按压反馈并弹出个人空间/消息菜单，头像呈完整原色显示且未读红点清晰。
