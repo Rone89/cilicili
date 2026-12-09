@@ -15,14 +15,14 @@ nonisolated enum WatchHistoryAccountPolicy: String, Codable, CaseIterable, Ident
     var title: String {
         switch self {
         case .main: "主账号"
-        case .playback: "视频取流账号"
+        case .playback: "视频播放账号"
         case .disabled: "不上传记录"
         }
     }
     var detail: String {
         switch self {
         case .main: "续播和观看记录使用主账号"
-        case .playback: "续播和观看记录使用视频取流账号"
+        case .playback: "续播和观看记录使用视频播放账号"
         case .disabled: "不上传新进度，历史列表仍显示主账号已有记录"
         }
     }

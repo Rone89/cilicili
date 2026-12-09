@@ -562,8 +562,11 @@ enum CommentActionModalRoute: Identifiable {
     func showToast(_ message: String) {
         toastTask?.cancel()
         toastMessage = message
+        AccessibilityNotification.Announcement(message).post()
+        let durationMilliseconds =
+            (UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning) ? 5_000 : 2_200
         toastTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .milliseconds(2_200))
+            try? await Task.sleep(for: .milliseconds(durationMilliseconds))
             guard !Task.isCancelled else { return }
             self?.toastMessage = nil
             self?.toastTask = nil
@@ -572,6 +575,7 @@ enum CommentActionModalRoute: Identifiable {
 }
 
 private struct CommentActionModalsModifier: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var coordinator: CommentActionCoordinator
     let libraryStore: LibraryStore
     let onToast: ((String) -> Void)?
@@ -623,23 +627,46 @@ private struct CommentActionModalsModifier: ViewModifier {
             if let toastMessage = coordinator.toastMessage {
                 Text(toastMessage).font(.footnote.weight(.medium)).foregroundStyle(.primary).padding(.horizontal, 14)
                     .padding(.vertical, 8).biliGlassEffect(interactive: false, in: Capsule()).padding(.top, 16)
-                    .transition(.move(edge: .top).combined(with: .opacity)).allowsHitTesting(false)
+                    .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
+                    .allowsHitTesting(false)
             }
-        }.animation(.snappy(duration: 0.22), value: coordinator.toastMessage)
+        }.animation(reduceMotion ? nil : .snappy(duration: 0.22), value: coordinator.toastMessage)
     }
     private func notifyToast(_ message: String) {
         if let onToast { onToast(message) } else { coordinator.showToast(message) }
     }
 }
 
+nonisolated enum CommentFreeCopyLayoutPolicy {
+    static func usesStackedActionLayout(isAccessibilitySize: Bool) -> Bool {
+        isAccessibilitySize
+    }
+    static func validationError(candidate: String, existingKeywords: [String]) -> String? {
+        KeywordFilterInputValidationPolicy.validationError(
+            draft: candidate, existing: existingKeywords, allowsRegex: true)
+    }
+}
+
 private struct CommentFreeCopySheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.appThemeTintColor) private var appTintColor
+    @Environment(\.appThemeTintFillColor) private var appTintFillColor
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let text: String
     let libraryStore: LibraryStore
     let onToast: (String) -> Void
     @State private var selectedText = ""
     @State private var keywordDraft = ""
+    private var usesStackedLayout: Bool {
+        CommentFreeCopyLayoutPolicy.usesStackedActionLayout(isAccessibilitySize: dynamicTypeSize.isAccessibilitySize)
+    }
+    private var keywordValidationError: String? {
+        CommentFreeCopyLayoutPolicy.validationError(
+            candidate: resolvedKeywordCandidate, existingKeywords: libraryStore.blockedCommentKeywords)
+    }
+    private var canAddKeyword: Bool {
+        !resolvedKeywordCandidate.isEmpty && keywordValidationError == nil
+    }
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -651,52 +678,77 @@ private struct CommentFreeCopySheet: View {
                                 Color(.secondarySystemGroupedBackground)))
                     VStack(alignment: .leading, spacing: 8) {
                         Text("加入评论屏蔽词").font(.subheadline.weight(.semibold))
-                        HStack(spacing: 8) {
-                            TextField("输入关键词或 /正则表达式/", text: $keywordDraft).textFieldStyle(.roundedBorder)
-                                .textInputAutocapitalization(.never).autocorrectionDisabled()
-                            Button("加入屏蔽") {
-                                let candidate = resolvedKeywordCandidate
-                                guard !candidate.isEmpty else { return }
-                                libraryStore.addBlockedCommentKeyword(candidate)
-                                Haptics.success()
-                                onToast("已加入评论屏蔽词：\(candidate)")
-                                dismiss()
-                            }.buttonStyle(.borderedProminent).tint(appTintColor).disabled(resolvedKeywordCandidate.isEmpty)
+                        if usesStackedLayout {
+                            VStack(alignment: .leading, spacing: 10) {
+                                keywordInputField
+                                addKeywordButton(expandsHorizontally: true)
+                            }
+                        } else {
+                            HStack(spacing: 8) {
+                                keywordInputField
+                                addKeywordButton(expandsHorizontally: false)
+                            }
+                        }
+                        if let keywordValidationError {
+                            Label(keywordValidationError, systemImage: "exclamationmark.circle").font(.caption)
+                                .foregroundStyle(.red)
                         }
                         if !trimmedSelectedText.isEmpty {
                             Button {
                                 keywordDraft = trimmedSelectedText
                             } label: {
                                 Label("填入当前选中文字：「\(trimmedSelectedText)」", systemImage: "text.cursor").font(.caption)
-                                    .lineLimit(1)
-                            }.buttonStyle(.borderless).tint(appTintColor)
+                                    .lineLimit(2).multilineTextAlignment(.leading)
+                            }.buttonStyle(.borderless).tint(appTintColor).frame(minHeight: 36, alignment: .leading)
                         }
                     }
-                    HStack(spacing: 12) {
-                        if !trimmedSelectedText.isEmpty {
-                            Button {
-                                CommentCopyAction.copy(trimmedSelectedText)
-                                Haptics.success()
-                                onToast("已复制选中内容")
-                                dismiss()
-                            } label: {
-                                Label("复制选中", systemImage: "doc.on.doc").frame(maxWidth: .infinity)
-                            }.buttonStyle(.bordered)
-                        }
-                        Button {
-                            CommentCopyAction.copy(text)
-                            Haptics.success()
-                            onToast("已复制全文")
-                            dismiss()
-                        } label: {
-                            Label("复制全文", systemImage: "doc.on.doc.fill").frame(maxWidth: .infinity)
-                        }.buttonStyle(.bordered)
+                    if usesStackedLayout {
+                        VStack(spacing: 10) { copyActionButtons }
+                    } else {
+                        HStack(spacing: 12) { copyActionButtons }
                     }
                 }.padding(16)
             }.appNativeSheetRootChrome(title: "自由选择与过滤") {
                 dismiss()
             }
         }.appNativeNonVideoSheetSizing(kind: .mediumOrLarge, wideSizing: .form)
+    }
+    private var keywordInputField: some View {
+        TextField("输入关键词或 /正则表达式/", text: $keywordDraft).textFieldStyle(.roundedBorder)
+            .textInputAutocapitalization(.never).autocorrectionDisabled()
+    }
+    private func addKeywordButton(expandsHorizontally: Bool) -> some View {
+        Button {
+            let candidate = resolvedKeywordCandidate
+            guard canAddKeyword else { return }
+            libraryStore.addBlockedCommentKeyword(candidate)
+            Haptics.success()
+            onToast("已加入评论屏蔽词：\(candidate)")
+            dismiss()
+        } label: {
+            Text("加入屏蔽").frame(maxWidth: expandsHorizontally ? .infinity : nil, minHeight: 30)
+        }.buttonStyle(.borderedProminent).tint(appTintFillColor).controlSize(.regular)
+            .frame(minHeight: 44).disabled(!canAddKeyword)
+    }
+    @ViewBuilder private var copyActionButtons: some View {
+        if !trimmedSelectedText.isEmpty {
+            Button {
+                CommentCopyAction.copy(trimmedSelectedText)
+                Haptics.success()
+                onToast("已复制选中内容")
+                dismiss()
+            } label: {
+                Label("复制选中", systemImage: "doc.on.doc").frame(maxWidth: .infinity, minHeight: 30)
+            }.buttonStyle(.bordered).frame(minHeight: 44)
+        }
+        Button {
+            CommentCopyAction.copy(text)
+            Haptics.success()
+            onToast("已复制全文")
+            dismiss()
+        } label: {
+            Label("复制全文", systemImage: "doc.on.doc.fill").frame(maxWidth: .infinity, minHeight: 30)
+        }.buttonStyle(.bordered).frame(minHeight: 44)
     }
     private var trimmedSelectedText: String { selectedText.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var resolvedKeywordCandidate: String {
@@ -743,6 +795,7 @@ private struct SelectableCommentTextView: UIViewRepresentable {
 private struct CommentReportSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.appThemeTintColor) private var appTintColor
+    @Environment(\.appThemeTintFillColor) private var appTintFillColor
     let comment: Comment
     let context: CommentModerationContext
     @State private var selectedReason: CommentReportReason?
@@ -753,9 +806,16 @@ private struct CommentReportSheet: View {
     var body: some View {
         NavigationStack {
             Form {
+                if let errorMessage {
+                    Section {
+                        Label(errorMessage, systemImage: "exclamationmark.triangle.fill").font(.footnote)
+                            .foregroundStyle(.red)
+                    }
+                }
                 ForEach(CommentReportCategory.allCategories) { category in
                     Section(category.title) {
                         ForEach(category.reasons) { reason in
+                            let isSelected = selectedReason?.id == reason.id
                             Button {
                                 selectedReason = reason
                                 errorMessage = nil
@@ -764,12 +824,13 @@ private struct CommentReportSheet: View {
                                     Text(reason.requiresDetail ? "\(reason.title)（需填写说明）" : reason.title)
                                         .foregroundStyle(.primary)
                                     Spacer()
-                                    if selectedReason?.id == reason.id {
+                                    if isSelected {
                                         Image(systemName: "checkmark").foregroundStyle(appTintColor).fontWeight(
-                                            .semibold)
+                                            .semibold
+                                        ).accessibilityHidden(true)
                                     }
-                                }
-                            }
+                                }.contentShape(Rectangle())
+                            }.accessibilityAddTraits(isSelected ? .isSelected : [])
                         }
                     }
                 }
@@ -778,16 +839,26 @@ private struct CommentReportSheet: View {
                         TextField("补充举报详情", text: $detailText, axis: .vertical).lineLimit(2...4)
                     }
                 }
-                Section { Toggle("举报后同时拉黑该用户", isOn: $addToBlacklist) }
-                if let errorMessage { Section { Text(errorMessage).font(.footnote).foregroundStyle(.red) } }
+                Section { Toggle("举报后同时拉黑该用户", isOn: $addToBlacklist).tint(appTintColor) }
             }.navigationTitle("举报评论").navigationBarTitleDisplayMode(.inline).softTopScrollEdgeContainer()
                 .nativeBottomScrollEdgeBlur(isEnabled: false).toolbar {
                     ToolbarItem(placement: .topBarLeading) {
                         Button("取消") { dismiss() }.tint(.primary).foregroundStyle(.primary)
                     }
                     ToolbarItem(placement: .topBarTrailing) {
-                        Button(isSubmitting ? "提交中..." : "提交") { submit() }.tint(.primary).foregroundStyle(.primary)
-                            .disabled(!canSubmit || isSubmitting)
+                        Button {
+                            submit()
+                        } label: {
+                            if isSubmitting {
+                                HStack(spacing: 6) {
+                                    ProgressView().controlSize(.small)
+                                    Text("提交中")
+                                }
+                            } else {
+                                Text("提交")
+                            }
+                        }.buttonStyle(.borderedProminent).tint(appTintFillColor).disabled(!canSubmit || isSubmitting)
+                            .accessibilityIdentifier("comment.report.submit")
                     }
                 }.toolbarVisibility(.hidden, for: .bottomBar)
         }.appNativeNonVideoSheetSizing(kind: .mediumOrLarge, wideSizing: .form)
@@ -810,6 +881,7 @@ private struct CommentReportSheet: View {
                 dismiss()
             } catch {
                 errorMessage = error.localizedDescription
+                AccessibilityNotification.Announcement("举报提交失败：\(error.localizedDescription)").post()
                 isSubmitting = false
             }
         }

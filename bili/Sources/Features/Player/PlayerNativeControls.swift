@@ -529,6 +529,28 @@ enum PlayerNativeProgressStyle: Equatable {
     var usesEdgeToEdgeBottomAlignment: Bool { self == .bottomEdgeHairline }
 }
 
+nonisolated enum PlayerProgressAccessibilityFormatter {
+    static func accessibilityValue(progress: Double, duration: TimeInterval?) -> String {
+        let clampedProgress = progress.isFinite ? min(max(progress, 0), 1) : 0
+        let percent = Int((clampedProgress * 100).rounded())
+        guard let duration, duration.isFinite, duration > 0 else {
+            return "\(percent)%"
+        }
+        let currentSeconds = max(0, Int((clampedProgress * duration).rounded()))
+        let totalSeconds = max(1, Int(duration.rounded()))
+        return "\(formatTimestamp(currentSeconds)) / \(formatTimestamp(totalSeconds))（\(percent)%）"
+    }
+    static func formatTimestamp(_ totalSeconds: Int) -> String {
+        let clamped = max(0, totalSeconds)
+        let hours = clamped / 3600
+        let minutes = (clamped % 3600) / 60
+        let seconds = clamped % 60
+        return hours > 0
+            ? String(format: "%d:%02d:%02d", hours, minutes, seconds)
+            : String(format: "%02d:%02d", minutes, seconds)
+    }
+}
+
 struct PlayerNativeProgressSlider: View {
     static let bottomEdgeIdleTrackHeight: CGFloat = 8.0
     static let bottomEdgeEditingTrackHeight: CGFloat = 13.0
@@ -581,7 +603,9 @@ struct PlayerNativeProgressSlider: View {
                 }
             }.onDisappear { hasDeliveredScrubStart = false }
             .transaction { transaction in if !style.usesEdgeToEdgeBottomAlignment { transaction.animation = nil } }
-            .accessibilityLabel("播放进度").accessibilityValue("\(Int((displayProgress * 100).rounded()))%")
+            .accessibilityLabel("播放进度").accessibilityValue(
+                PlayerProgressAccessibilityFormatter.accessibilityValue(
+                    progress: displayProgress, duration: clock.duration))
             .accessibilityAdjustableAction { direction in
                 guard effectiveCanSeek, let duration = clock.duration, duration > 0 else { return }
                 let step = min(max(10.0 / duration, 0.02), 0.10)

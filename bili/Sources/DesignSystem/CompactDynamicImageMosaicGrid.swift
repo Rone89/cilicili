@@ -130,6 +130,7 @@ private struct CompactDynamicImageTile: View {
     let placeholderFill: Color
     @State private var thumbnailShadowOpacityScale = 1.0
     @Environment(\.displayScale) private var displayScale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
         let normalized = item.image.normalizedURL
         let size = Self.thumbnailSize(imageCount: imageCount, aspectRatio: item.aspectRatio)
@@ -142,6 +143,8 @@ private struct CompactDynamicImageTile: View {
             onViewerPresentationChange: { isPresented in
                 if isPresented {
                     thumbnailShadowOpacityScale = 0
+                } else if reduceMotion {
+                    thumbnailShadowOpacityScale = 1
                 } else {
                     withAnimation(.easeOut(duration: 0.18)) { thumbnailShadowOpacityScale = 1 }
                 }

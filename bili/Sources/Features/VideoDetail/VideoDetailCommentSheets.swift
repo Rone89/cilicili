@@ -192,6 +192,7 @@ struct CommentDialogSheet: View {
 private struct CommentDialogPageView: View {
     @Environment(\.appThemeTintColor) private var appTintColor
     @Environment(\.videoDetailStandardHorizontalInset) private var standardHorizontalInset
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let rootComment: Comment
     let focusReply: Comment
     @ObservedObject var store: VideoDetailCommentThreadRenderStore
@@ -260,8 +261,8 @@ private struct CommentDialogPageView: View {
                         Task { await loadMoreDialog(rootComment, focusReply) }
                     } label: {
                         Label("查看更多对话", systemImage: "chevron.down").font(.caption.weight(.semibold)).frame(
-                            maxWidth: .infinity, alignment: .leading
-                        ).padding(.horizontal, standardHorizontalInset).padding(.vertical, 12)
+                            maxWidth: .infinity, minHeight: 44, alignment: .leading
+                        ).padding(.horizontal, standardHorizontalInset).contentShape(Rectangle())
                     }.buttonStyle(.plain).foregroundStyle(CommentPalette.replyAction)
                 }
             }
@@ -270,7 +271,7 @@ private struct CommentDialogPageView: View {
     private func scrollToFocusedReply(using proxy: ScrollViewProxy, replyIDs: [Int], animated: Bool) {
         guard replyIDs.contains(focusReply.id) else { return }
         DispatchQueue.main.async {
-            if animated {
+            if animated && !reduceMotion {
                 withAnimation(.easeInOut(duration: 0.22)) { proxy.scrollTo(focusReply.id, anchor: .center) }
             } else {
                 proxy.scrollTo(focusReply.id, anchor: .center)

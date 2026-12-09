@@ -608,7 +608,10 @@ private struct MineAboutSectionContent: View {
     @Environment(\.openURL) private var openURL
     @Environment(\.appThemeTintColor) private var appTintColor
     @Environment(\.appThemeSoftBadgeTextColor) private var softBadgeTextColor
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var updateStore: AppUpdateStore
+    @State private var copiedProjectAddress = false
+    @State private var copyFeedbackResetTask: Task<Void, Never>?
     private static let projectURL = URL(string: "https://github.com/Rone89/cilicili")!
     var body: some View {
         Section {
@@ -619,16 +622,25 @@ private struct MineAboutSectionContent: View {
             }
             .tint(appTintColor)
             .accessibilityIdentifier("mine.about.autoCheckUpdate")
-            HStack {
+            HStack(spacing: 6) {
                 Label("项目地址", systemImage: "arrow.up.right.square")
                 Spacer(minLength: 12)
-                Text("Rone89/cilicili").foregroundStyle(.secondary).lineLimit(1)
-                Image(systemName: "arrow.up.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                if copiedProjectAddress {
+                    Label("已复制", systemImage: "checkmark.circle.fill").font(.subheadline.weight(.semibold))
+                        .foregroundStyle(appTintColor).lineLimit(1)
+                } else {
+                    Text("Rone89/cilicili").foregroundStyle(.secondary).lineLimit(1)
+                    Image(systemName: "arrow.up.right").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                }
             }.contentShape(Rectangle()).gesture(
                 LongPressGesture(minimumDuration: 0.45).onEnded { _ in copyProjectAddress() }.exclusively(
                     before: TapGesture().onEnded { openURL(Self.projectURL) })
-            ).accessibilityAddTraits(.isButton).accessibilityHint("轻点打开项目地址，长按复制").accessibilityAction(named: "复制项目地址")
-            { copyProjectAddress() }
+            ).accessibilityElement(children: .combine)
+                .accessibilityValue(copiedProjectAddress ? "已复制" : "Rone89/cilicili")
+                .accessibilityAddTraits(.isButton).accessibilityHint("轻点打开项目地址，长按复制")
+                .accessibilityAction(named: "复制项目地址") { copyProjectAddress() }
+                .onDisappear { copyFeedbackResetTask?.cancel() }
         } header: {
             Text("关于")
         } footer: {
@@ -741,6 +753,22 @@ private struct MineAboutSectionContent: View {
     private func copyProjectAddress() {
         UIPasteboard.general.string = Self.projectURL.absoluteString
         UINotificationFeedbackGenerator().notificationOccurred(.success)
+        AccessibilityNotification.Announcement("已复制项目地址").post()
+        copyFeedbackResetTask?.cancel()
+        if reduceMotion {
+            copiedProjectAddress = true
+        } else {
+            withAnimation(.easeInOut(duration: 0.18)) { copiedProjectAddress = true }
+        }
+        copyFeedbackResetTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled else { return }
+            if reduceMotion {
+                copiedProjectAddress = false
+            } else {
+                withAnimation(.easeInOut(duration: 0.18)) { copiedProjectAddress = false }
+            }
+        }
     }
 }
 
@@ -769,7 +797,9 @@ enum MineSearchCatalog {
         MineSearchItem(
             id: "account-management", title: "账号管理", subtitle: "切换账号、添加账号和分配账号用途", systemImage: "person.2",
             section: .account, route: .accountManagement,
-            keywords: ["多账号", "主账号", "切换账号", "添加账号", "账号用途", "视频取流", "动态取流", "互动账号"]),
+            keywords: [
+                "多账号", "主账号", "切换账号", "添加账号", "账号用途", "视频播放", "动态浏览", "视频取流", "动态取流", "互动账号",
+            ]),
         MineSearchItem(
             id: "account-messages", title: "账号消息", subtitle: "查看回复、点赞和系统通知", systemImage: "bell.badge",
             section: .account, route: .accountMessages, keywords: ["通知", "消息", "私信"]),
@@ -878,14 +908,12 @@ private struct MineSearchResultsSection: View {
                 if !sectionResults.isEmpty {
                     Section(section.title) {
                         ForEach(sectionResults) { item in
-                            Button {
+                            MineOverlayNavigationButton {
                                 onOpenRoute(item.route)
                             } label: {
                                 SettingsNavigationRow(
-                                    title: item.title, subtitle: item.subtitle, systemImage: item.systemImage
-                                ).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-                            }.buttonStyle(.plain).contentShape(Rectangle()).accessibilityIdentifier(
-                                "mine.search.\(item.id)")
+                                    title: item.title, subtitle: item.subtitle, systemImage: item.systemImage)
+                            }.accessibilityIdentifier("mine.search.\(item.id)")
                         }
                     }
                 }

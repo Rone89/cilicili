@@ -457,6 +457,7 @@ struct HomeRecommendationFeedbackActions {
 }
 
 struct HomeRecommendationFeedbackMenu: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let video: VideoItem
     let metrics: HomeFeedLayoutMetrics
     let actions: HomeRecommendationFeedbackActions?
@@ -469,13 +470,13 @@ struct HomeRecommendationFeedbackMenu: ViewModifier {
         if let actions,
             (video.owner?.mid ?? 0) > 0 || (actions.canSubmit && video.recommendationFeedback?.hasReasons == true)
         {
-            content.scaleEffect(isMenuPresented ? 0.98 : 1.0).overlay {
+            content.scaleEffect(isMenuPresented && !reduceMotion ? 0.98 : 1.0).overlay {
                 HomeRecommendationMenuInteraction(
                     menu: { nativeMenu(actions: actions) }, onTap: onTap, onPress: onPress,
                     onPresentationChange: { isMenuPresented = $0 }
                 ).accessibilityHidden(true)
             }.overlay { if isMenuPresented { selectionHighlight.allowsHitTesting(false).accessibilityHidden(true) } }
-                .animation(.smooth(duration: 0.18), value: isMenuPresented).accessibilityElement(children: .combine)
+                .animation(reduceMotion ? nil : .smooth(duration: 0.18), value: isMenuPresented).accessibilityElement(children: .combine)
                 .accessibilityValue(isMenuPresented ? "菜单已打开" : "").accessibilityActions {
                     if (video.owner?.mid ?? 0) > 0, !actions.isBusy {
                         Button("屏蔽该 UP") { showsBlockConfirmation = true }

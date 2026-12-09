@@ -814,7 +814,18 @@ private struct VideoDetailSheetHostModifier: ViewModifier {
     private func subtitleSheet(close: @escaping () -> Void) -> some View {
         VideoDetailSubtitleSelectionSheet(
             store: viewModel.subtitleRenderStore,
-            onSelect: { lan in Task { await viewModel.selectSubtitleTrack(lan: lan) } }, close: close
+            onSelect: { lan in Task { await viewModel.selectSubtitleTrack(lan: lan) } }, close: close,
+            onRetry: {
+                Task {
+                    if viewModel.subtitleRenderStore.tracks.isEmpty {
+                        await viewModel.loadSubtitleTracksForCurrentVideo()
+                    } else if let selectedLan = viewModel.subtitleRenderStore.selectedLan {
+                        await viewModel.selectSubtitleTrack(lan: selectedLan)
+                    } else {
+                        await viewModel.loadSubtitleTracksForCurrentVideo()
+                    }
+                }
+            }
         ).commentSheetPresentation()
     }
     private func qualitySheet(close: @escaping () -> Void) -> some View {

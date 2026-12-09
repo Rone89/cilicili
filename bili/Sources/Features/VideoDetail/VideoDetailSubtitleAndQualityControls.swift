@@ -253,6 +253,7 @@ extension VideoDetailViewModel {
 }
 
 struct VideoDetailPlayerSurfaceSubtitleLayer: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var store: VideoDetailSubtitleStore
     @ObservedObject private var cueState: VideoDetailSubtitleStore.CueState
     @ObservedObject var controlsVisibility: PlayerPlaybackControlsVisibilityModel
@@ -322,7 +323,7 @@ struct VideoDetailPlayerSurfaceSubtitleLayer: View {
                         Color.black.opacity(Layout.backgroundOpacity),
                         in: RoundedRectangle(cornerRadius: 6, style: .continuous)
                     ).padding(.horizontal, horizontalPadding).shadow(color: .black.opacity(0.55), radius: 3, x: 0, y: 1)
-                    .padding(.bottom, bottomPadding).animation(.easeOut(duration: 0.2), value: bottomPadding)
+                    .padding(.bottom, bottomPadding).animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: bottomPadding)
             } else if let message = store.loadErrorMessage {
                 Text(message).font(.system(size: 13, weight: .medium)).foregroundStyle(.white.opacity(0.9)).padding(
                     .horizontal, 10
@@ -454,24 +455,64 @@ struct VideoDetailSubtitleMenuButton: UIViewRepresentable {
     }
 }
 
+nonisolated enum VideoDetailSubtitlePresentationPolicy {
+    static func rowAccessibilityLabel(title: String, isAI: Bool) -> String {
+        isAI ? "\(title)（AI 字幕）" : title
+    }
+    static func showsTracksSection(trackCount: Int) -> Bool { trackCount > 0 }
+    static func showsEmptyTracksHint(trackCount: Int, isLoading: Bool, errorMessage: String?) -> Bool {
+        trackCount == 0 && !isLoading && errorMessage == nil
+    }
+}
+
+nonisolated enum VideoDetailQualityMenuPresentationPolicy {
+    static func isSelected(_ item: VideoDetailPlaybackQualityMenuItem) -> Bool {
+        item.systemImage == "largecircle.fill.circle"
+    }
+    static func statusSystemImage(for item: VideoDetailPlaybackQualityMenuItem) -> String? {
+        (item.systemImage == "lock.fill" || item.systemImage == "arrow.triangle.2.circlepath") ? item.systemImage : nil
+    }
+    static func menuActionState(for item: VideoDetailPlaybackQualityMenuItem) -> UIMenuElement.State {
+        isSelected(item) ? .on : .off
+    }
+}
+
 struct VideoDetailSubtitleSelectionSheet: View {
+    @Environment(\.appThemeTintColor) private var appTintColor
     @ObservedObject var store: VideoDetailSubtitleStore
     let onSelect: (String?) -> Void
     let close: () -> Void
+    var onRetry: (() -> Void)? = nil
     var body: some View {
         VideoDetailSplitOrModalSheetContainer(
             title: "字幕", titleAccessibilityIdentifier: "ui.player.subtitle.title", close: close
         ) { closeSheet in
             List {
-                Section {
-                    ForEach(store.tracks) { track in
-                        subtitleRow(
-                            title: track.lanDoc, isAI: track.isAI, isSelected: store.selectedLan == track.lan,
-                            id: "ui.player.subtitle.track.\(track.lan)"
-                        ) {
-                            onSelect(track.lan)
-                            closeSheet()
+                if store.isLoadingTracks && store.tracks.isEmpty {
+                    Section {
+                        HStack(spacing: 10) {
+                            ProgressView().controlSize(.small)
+                            Text("正在加载字幕…").font(.subheadline).foregroundStyle(.secondary)
+                        }.padding(.vertical, 4)
+                    }
+                } else if VideoDetailSubtitlePresentationPolicy.showsTracksSection(trackCount: store.tracks.count) {
+                    Section {
+                        ForEach(store.tracks) { track in
+                            subtitleRow(
+                                title: track.lanDoc, isAI: track.isAI, isSelected: store.selectedLan == track.lan,
+                                id: "ui.player.subtitle.track.\(track.lan)"
+                            ) {
+                                onSelect(track.lan)
+                                closeSheet()
+                            }
                         }
+                    }
+                } else if VideoDetailSubtitlePresentationPolicy.showsEmptyTracksHint(
+                    trackCount: store.tracks.count, isLoading: store.isLoadingTracks,
+                    errorMessage: store.loadErrorMessage)
+                {
+                    Section {
+                        Text("当前视频暂无可用字幕").font(.subheadline).foregroundStyle(.secondary)
                     }
                 }
                 Section {
@@ -484,7 +525,23 @@ struct VideoDetailSubtitleSelectionSheet: View {
                     }
                 }
                 if let message = store.loadErrorMessage {
-                    Section { Text(message).font(.footnote).foregroundStyle(.secondary) }
+                    Section {
+                        HStack(spacing: 8) {
+                            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                                .accessibilityHidden(true)
+                            Text(message).font(.footnote).foregroundStyle(.secondary)
+                        }
+                        if let onRetry {
+                            Button {
+                                onRetry()
+                            } label: {
+                                Label(
+                                    store.isLoadingTracks ? "正在重新加载…" : "重新加载字幕",
+                                    systemImage: "arrow.clockwise")
+                            }.tint(appTintColor).disabled(store.isLoadingTracks)
+                                .accessibilityIdentifier("ui.player.subtitle.retry")
+                        }
+                    }
                 }
             }
         }
@@ -496,17 +553,20 @@ struct VideoDetailSubtitleSelectionSheet: View {
             HStack(spacing: 8) {
                 Text(title).foregroundStyle(.primary)
                 if isAI {
-                    Text("AI").font(.caption2.weight(.bold)).padding(.horizontal, 4).padding(.vertical, 1).background(
-                        Color.accentColor.opacity(0.15), in: RoundedRectangle(cornerRadius: 4, style: .continuous)
-                    ).foregroundStyle(Color.accentColor)
+                    Text("AI").font(.caption2.weight(.bold)).padding(.horizontal, 5).padding(.vertical, 2).background(
+                        appTintColor.opacity(0.15), in: RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    ).foregroundStyle(appTintColor).accessibilityHidden(true)
                 }
                 Spacer(minLength: 0)
                 if isSelected {
                     Image(systemName: "checkmark").font(.system(size: 14, weight: .semibold)).foregroundStyle(
-                        Color.accentColor)
+                        appTintColor
+                    ).accessibilityHidden(true)
                 }
-            }.padding(.horizontal, 16).padding(.vertical, 11).contentShape(Rectangle())
+            }.padding(.vertical, 4).contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityIdentifier(id)
+            .accessibilityLabel(VideoDetailSubtitlePresentationPolicy.rowAccessibilityLabel(title: title, isAI: isAI))
+            .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 
@@ -609,10 +669,14 @@ private struct VideoDetailInlineQualityMenuButton: UIViewRepresentable {
         init(store: VideoDetailQualityControlRenderStore) { self.store = store }
         func makeMenu() -> UIMenu {
             let actions = store.qualityMenuItems.map { item in
-                UIAction(
-                    title: item.title, image: UIImage(systemName: item.systemImage),
+                let statusImage = VideoDetailQualityMenuPresentationPolicy.statusSystemImage(for: item).flatMap {
+                    UIImage(systemName: $0)
+                }
+                return UIAction(
+                    title: item.title, subtitle: item.subtitle, image: statusImage,
                     identifier: UIAction.Identifier("quality-\(item.variant.quality)"),
-                    attributes: item.isDisabled ? [.disabled] : [], state: .off
+                    attributes: item.isDisabled ? [.disabled] : [],
+                    state: VideoDetailQualityMenuPresentationPolicy.menuActionState(for: item)
                 ) { [weak self] _ in
                     guard let self, let found = self.store.qualityMenuItems.first(where: { $0.id == item.id }),
                         !found.isDisabled
@@ -663,10 +727,8 @@ struct VideoDetailQuickQualitySelectionSheet: View {
                     }.padding(.vertical, 6).listRowBackground(Color.clear)
                 }
                 ForEach(store.qualityMenuItems) { item in
-                    let isSelected = item.systemImage == "largecircle.fill.circle"
-                    let statusLeadingIcon: String? =
-                        (item.systemImage == "lock.fill" || item.systemImage == "arrow.triangle.2.circlepath")
-                        ? item.systemImage : nil
+                    let isSelected = VideoDetailQualityMenuPresentationPolicy.isSelected(item)
+                    let statusLeadingIcon = VideoDetailQualityMenuPresentationPolicy.statusSystemImage(for: item)
                     Button {
                         guard let found = store.qualityMenuItems.first(where: { $0.id == item.id }), !found.isDisabled
                         else { return }

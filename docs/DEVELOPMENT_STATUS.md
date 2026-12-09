@@ -8586,3 +8586,33 @@
 - **已验证结果**（按用户明确指令测试 iPhone Duo，复用共享 `Xcode-27` 缓存）：
   - `iPhone Duo (iOS 27.1)` 模拟器（UDID `04780036-FD65-4893-BEC1-1401DD821C06`）：编译 `Debug` Build `2.0.3 (648)` 成功（`** BUILD SUCCEEDED **`，`CFBundleVersion = 648`），已安装并拉起 `cc.bili`（PID `26195`）。
   - 当前模拟器内已同步包含 `1e5faa31`（Duo 展开内屏默认隐藏顶部信号与时间状态栏）、Part 6（全屏图片浏览器安全区修复、缓存三色占比条、原生滚动指示条）与 Part 7（全库 Duo 竖栏工具栏溢出中文标题、弹幕发送与设置、详情主题色进度条、消息中心左滑与设置子页宽屏边距）。
+
+
+
+### 本轮更新（2026-12-09：Apple HIG Part 8 播放器清晰度/字幕/设置面板、多账号管理与我的页反馈、评论互动弹窗及进度条/手势无障碍精修，Build 650 / 651）
+- **分支与工作区**：独立 worktree `/Users/rayc/Desktop/ccswift/build/worktrees/ui-hig-polish`，分支 `feat/apple-hig-ui-polish`（基于 `2f76b60d` / Build `648`，主仓 `/Users/rayc/Desktop/ccswift` 零改动）；先递增至 `649` / `650` 完成默认 `iPhone 18 Pro Max (iOS 27.0)` 模拟器回归验证，再递增至 `651` 完成真机 Release 编译与签名安装（6 处 `CURRENT_PROJECT_VERSION = 651`，`MARKETING_VERSION = 2.0.3`）。
+- **审批范围与设计取舍（均按推荐方案 1 落地）**：
+  - **取舍 #1（播放设置「快捷操作网格」列数与排版）**：采用方案 1 — 常规字号保持 4 列并升级瓷砖 `minHeight: 68pt` + `lineLimit(2)` 自动折行消除 `"应用外画中画"` / `"已加稍后再看"` 截断，AX 大字号下自动降为 2 列。
+  - **取舍 #2（多账号管理「已保存账号」副账号切主方式）**：采用方案 1 — 新增角色徽标（主账号主题色胶囊、副账号分担角色灰胶囊），主账号移除仅含单一禁用项的空菜单，副账号菜单新增「设为当前主账号」并补齐原生左滑删除（二次确认）。
+- **已实现改动**：
+  1. **模块 A（播放器清晰度、字幕弹窗与播放设置主面板）**（`VideoDetailSubtitleAndQualityControls.swift`、`VideoDetailView.swift`、`VideoDetailPlaybackSettingsMenu.swift`）：
+     - 新增 `VideoDetailQualityMenuPresentationPolicy`：横屏原生清晰度 `UIMenu` 改用标准 `state: .on` 勾选态并移除 `"largecircle.fill.circle"` / `"circle"` 假单选圆点（仅锁定/加载中保留状态图标），附带编码副标题，与竖屏及设置子页共用单一真相。
+     - 新增 `VideoDetailSubtitlePresentationPolicy`：移除字幕弹窗 `List` 行多余 `.padding(.horizontal, 16)` 消除 ~32pt 双重缩进，改用 `appThemeTintColor`、补齐 `.isSelected` 与 AI 字幕完整读屏标签；空轨不再渲染空白分段，加载中展示 `ProgressView`，加载失败提供「重新加载字幕」按钮（同时覆盖字幕轨与字幕内容重载）；字幕层底部避让动画接入 `accessibilityReduceMotion`。
+     - 新增 `PlaybackSettingsLayoutPolicy`：快捷瓷砖升级主题色、`minHeight: 68pt` + 2 行折行与 AX 2 列；倍速/顺序胶囊升至 `minHeight: 36pt` 且倍速在 AX 字号下改用折行流式布局；播放设置 Toast 在 VoiceOver/切换控制下延长至 5 秒、支持轻点关闭、播报无障碍通知并响应 `reduceMotion`。
+  2. **模块 B（多账号管理与「我的」页身份清晰度）**（`MineAuthAndAccountsView.swift`、`SessionStore.swift`、`MineView.swift`）：
+     - 彻底清零全库最后 5 处用户可见「取流」词（`MineAuthAndAccountsView` 与 `WatchHistoryAccountPolicy` 统一改称 `"视频播放账号"` / `"动态浏览账号"`，并在 `MineSearchCatalog` 同时保留新旧关键词兼容检索）；移除过时 `"首版暂不提供"` 口吻；新增 `AccountManagementCopyPolicy` 使单/多账号退出确认框文案准确匹配账号数量。
+     - 新增 `AccountRoleBadgePolicy` 在账号行渲染主账号主题色徽标与副账号分担角色徽标；主账号隐藏空菜单，副账号菜单提供「设为当前主账号」与「删除账号」，并新增原生 `.swipeActions` 左滑删除（二次确认对话框收敛到 `Form` 级）。
+     - 「我的」关于区长按复制项目地址新增 2 秒内联 `"已复制"` 对勾视觉回显与无障碍播报，外链箭头升至 `.secondary`；`MineSearchResultsSection` 改用 `MineOverlayNavigationButton` 补齐原生钻取右箭头与 `.isLink` 性状。
+  3. **模块 C（评论互动弹窗精修）**（`CommentSharedPresentation.swift`、`VideoDetailCommentSheets.swift`、`CompactDynamicImageMosaicGrid.swift`）：
+     - `CommentReportSheet` 原因行补齐 `.isSelected` 与全行热区，顶栏「提交」升级为 `.borderedProminent` 主操作并在提交中内联显示 `ProgressView`，错误提示移至表单顶部并触发无障碍播报。
+     - `CommentFreeCopySheet` 新增 `CommentFreeCopyLayoutPolicy` 复用 `KeywordFilterInputValidationPolicy` 拦截重复词与无效 `/正则/`；AX 大字号下输入框+按钮及底部复制按钮自动纵向堆叠并统一 `minHeight: 44pt`；评论操作 Toast 接入 `reduceMotion`、无障碍播报与辅助技术时长延长。
+     - `CommentDialogPageView` 聚焦滚动与 `CompactDynamicImageTile` 阴影恢复动画补齐 `reduceMotion`，`"查看更多对话"` 扩至 `minHeight: 44pt`。
+  4. **模块 D（播放器进度条 VoiceOver、手势 HUD 与首页长按动效）**（`PlayerNativeControls.swift`、`BiliPlayerSurfaceGestureLayer.swift`、`HomeFeedCards.swift`）：
+     - 新增 `PlayerProgressAccessibilityFormatter`：`PlayerNativeProgressSlider` 无障碍值在已知时长时朗读 `"04:12 / 10:00（42%）"`（`0s` 正确输出 `00:00`），未知时长回退 `"42%"`。
+     - `BiliPlayerSurfaceGestureLayerHost` 硬件音量 HUD 进出动画接入 `reduceMotion`；`PlayerSurfaceVerticalAdjustmentIndicator` 补齐 `.accessibilityElement(children: .ignore)` 聚合朗读。
+     - `HomeRecommendationFeedbackMenu` 长按缩放与过渡动画补齐 `reduceMotion`。
+- **已验证结果**（复用主仓共享 `Xcode-27` 缓存）：
+  - `iPhone 18 Pro Max (iOS 27.0)` 模拟器（UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，Build `2.0.3 (650)`）：13 组套件共 **82/82 全部通过**（退出码 `0`，0 失败、新增单测零编译警告）——含新增 `AppleHIGPartEightCraftTests`（**6/6**）、Part 1–7 全部 HIG 套件、`MineSearchCatalogTests`（4/4）、`VideoDetailSubtitleStoreTests`（13/13）、`MultiAccountSessionTests`（15/15）、`NativeFullscreenOrientationLeaseTests`（12/12）及 `AdaptiveLayoutAndPlayerIdentityTests/testInlineQualityAndSubtitleSheetsAvoidNestedNavigationStackAndPreservePushedRoute`（1/1）。根 TabBar 规则静态校验 0 违规。
+  - 真机 `RCe2027`（`iPhone 18 Pro Max`，UDID `00008160-001C311028434036`）：编译 `Release` Build `2.0.3 (651)` 成功（`** BUILD SUCCEEDED **`），通过 `make device-install` 完成签名校验（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `bc65e6f1ef4cbb46622e62b093fc9c4a5b9ed2ed29e4fd42e4e06b9c443deccf`）并已原位覆盖安装成功（真机当时锁屏，系统拒绝自动拉起，解锁后点桌面图标即可打开）。
+- **待真机验收**：
+  - 待用户在真机 `RCe2027`（Build `651`）解锁后复核：横屏清晰度菜单原生对勾与副标题、字幕选择弹窗对齐/空态/重试按钮、播放设置快捷瓷砖 2 行不截断与倍速/顺序胶囊高度；多账号管理「视频播放账号 / 动态浏览账号」文案、账号角色徽标、副账号菜单设为主账号与左滑删除、单账号退出确认框；「我的」页长按复制项目地址 `"已复制"` 回显与搜索结果右箭头；评论举报顶部错误与主按钮提交、自由选字正则校验；以及播放器进度条 VoiceOver 播报与减弱动态下的手势 HUD / 首页长按效果。

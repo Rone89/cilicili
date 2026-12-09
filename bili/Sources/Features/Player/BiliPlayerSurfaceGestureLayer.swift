@@ -263,6 +263,7 @@ final class PlayerSystemControlsHostView: UIView {
 
 struct BiliPlayerSurfaceGestureLayerHost<Content: View>: View {
     @EnvironmentObject private var libraryStore: LibraryStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let content: Content
     let visibilityActions: BiliPlayerPlaybackControlsVisibilityActions
     let speedBoostActions: BiliPlayerSpeedBoostActions
@@ -358,7 +359,8 @@ struct BiliPlayerSurfaceGestureLayerHost<Content: View>: View {
                     target: verticalAdjustmentTarget, value: verticalAdjustmentValue).allowsHitTesting(false)
             } else if let hardwareVolumeIndicatorValue {
                 PlayerSurfaceVerticalAdjustmentIndicator(target: .volume, value: hardwareVolumeIndicatorValue)
-                    .allowsHitTesting(false).transition(.opacity.combined(with: .scale(scale: 0.96)))
+                    .allowsHitTesting(false)
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.96)))
             }
         }.frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle())
             .onChange(of: systemControlsController.outputVolume) { prev, curr in
@@ -382,11 +384,19 @@ struct BiliPlayerSurfaceGestureLayerHost<Content: View>: View {
                 previousValue: previousValue, currentValue: currentValue, isVerticalAdjusting: isVerticalAdjusting)
         else { return }
         hardwareVolumeIndicatorDismissTask?.cancel()
-        withAnimation(.easeOut(duration: 0.14)) { hardwareVolumeIndicatorValue = currentValue }
+        if reduceMotion {
+            hardwareVolumeIndicatorValue = currentValue
+        } else {
+            withAnimation(.easeOut(duration: 0.14)) { hardwareVolumeIndicatorValue = currentValue }
+        }
         hardwareVolumeIndicatorDismissTask = Task { @MainActor in
             try? await Task.sleep(nanoseconds: 1_200_000_000)
             guard !Task.isCancelled else { return }
-            withAnimation(.easeIn(duration: 0.16)) { hardwareVolumeIndicatorValue = nil }
+            if reduceMotion {
+                hardwareVolumeIndicatorValue = nil
+            } else {
+                withAnimation(.easeIn(duration: 0.16)) { hardwareVolumeIndicatorValue = nil }
+            }
         }
     }
     private func dismissHardwareVolumeIndicator() {
@@ -886,8 +896,8 @@ struct PlayerSurfaceVerticalAdjustmentIndicator: View {
             ProgressView(value: Double(value), total: 1).tint(.white).frame(width: 86)
         }.biliLiquidGlassForeground(shadowOpacity: 0.20).padding(14).frame(minWidth: 112)
             .biliPlayerClearGlass(interactive: false, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .accessibilityLabel(target.accessibilityLabel).accessibilityValue(percentText)
-            .accessibilityAddTraits(.updatesFrequently)
+            .accessibilityElement(children: .ignore).accessibilityLabel(target.accessibilityLabel)
+            .accessibilityValue(percentText).accessibilityAddTraits(.updatesFrequently)
     }
     private var systemImage: String {
         switch target {

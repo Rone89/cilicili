@@ -43,13 +43,36 @@ enum PlaybackScreenshotSaver {
     }
 }
 
+nonisolated enum PlaybackSettingsLayoutPolicy {
+    static let quickTileMinHeight: CGFloat = 68
+    static let selectorPillMinHeight: CGFloat = 36
+    static func quickActionsColumnCount(isAccessibilitySize: Bool) -> Int {
+        isAccessibilitySize ? 2 : 4
+    }
+    static func usesWrappingSpeedLayout(isAccessibilitySize: Bool) -> Bool {
+        isAccessibilitySize
+    }
+    static func toastDurationSeconds(isVoiceOverRunning: Bool, isSwitchControlRunning: Bool) -> TimeInterval {
+        (isVoiceOverRunning || isSwitchControlRunning) ? 5.0 : 2.0
+    }
+}
+
 struct PlaybackSettingsToastBanner: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let message: String
+    var onDismiss: (() -> Void)? = nil
     var body: some View {
-        Text(message).font(.footnote.weight(.medium)).foregroundStyle(.white).padding(.horizontal, 14).padding(
-            .vertical, 8
-        ).background(Color.black.opacity(0.82), in: Capsule()).shadow(color: .black.opacity(0.18), radius: 10, y: 4)
-            .allowsHitTesting(false).transition(.move(edge: .top).combined(with: .opacity))
+        let content = Text(message).font(.footnote.weight(.medium)).foregroundStyle(.white).padding(.horizontal, 14)
+            .padding(.vertical, 8).background(Color.black.opacity(0.84), in: Capsule()).shadow(
+                color: .black.opacity(0.18), radius: 10, y: 4)
+        Group {
+            if let onDismiss {
+                Button(action: onDismiss) { content }.buttonStyle(.plain).accessibilityLabel(message)
+                    .accessibilityHint("轻点关闭提示")
+            } else {
+                content.allowsHitTesting(false)
+            }
+        }.transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
     }
 }
 
@@ -58,11 +81,14 @@ enum PlaybackSettingsSurfaceStyle {
     var cardBackground: Color { self == .sheet ? Color(.secondarySystemGroupedBackground) : .white.opacity(0.08) }
     var cardBorder: Color { self == .sheet ? .primary.opacity(0.04) : .white.opacity(0.09) }
     var pillBackground: Color { self == .sheet ? Color(.tertiarySystemFill) : .white.opacity(0.10) }
-    var activePillBackground: Color { .accentColor.opacity(self == .sheet ? 0.16 : 0.24) }
+    var activePillBackground: Color { activePillBackground(tint: .accentColor) }
     var tileBackground: Color { self == .sheet ? Color(.tertiarySystemFill) : .white.opacity(0.08) }
-    var activeTileBackground: Color { .accentColor.opacity(self == .sheet ? 0.14 : 0.22) }
-    var activeTileBorder: Color { .accentColor.opacity(self == .sheet ? 0.32 : 0.38) }
+    var activeTileBackground: Color { activeTileBackground(tint: .accentColor) }
+    var activeTileBorder: Color { activeTileBorder(tint: .accentColor) }
     var dividerColor: Color { self == .sheet ? Color(.separator).opacity(0.55) : .white.opacity(0.10) }
+    func activePillBackground(tint: Color) -> Color { tint.opacity(self == .sheet ? 0.16 : 0.24) }
+    func activeTileBackground(tint: Color) -> Color { tint.opacity(self == .sheet ? 0.14 : 0.22) }
+    func activeTileBorder(tint: Color) -> Color { tint.opacity(self == .sheet ? 0.32 : 0.38) }
 }
 
 struct PlaybackSettingsWrappingFlowLayout: Layout {
@@ -136,6 +162,7 @@ enum PlaybackSettingsSummaryFormatter {
 }
 
 private struct PlaybackSettingsTileButton: View {
+    @Environment(\.appThemeTintColor) private var appTintColor
     let title: String
     let systemImage: String
     let style: PlaybackSettingsSurfaceStyle
@@ -147,16 +174,21 @@ private struct PlaybackSettingsTileButton: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
         Button(action: action) {
-            VStack(spacing: 6) {
+            VStack(spacing: 5) {
                 if isLoading {
                     ProgressView().controlSize(.small).frame(height: 18)
                 } else {
                     Image(systemName: systemImage).font(.system(size: 18, weight: .medium)).frame(height: 18)
+                        .accessibilityHidden(true)
                 }
-                Text(title).font(.caption2.weight(.medium)).monospacedDigit().lineLimit(1)
-            }.foregroundStyle(isActive ? Color.accentColor : Color.primary).frame(maxWidth: .infinity).frame(height: 64)
-                .background(isActive ? style.activeTileBackground : style.tileBackground, in: shape).overlay {
-                    shape.strokeBorder(isActive ? style.activeTileBorder : style.cardBorder, lineWidth: 0.7)
+                Text(title).font(.caption2.weight(.medium)).monospacedDigit().multilineTextAlignment(.center)
+                    .lineLimit(2).minimumScaleFactor(0.85).fixedSize(horizontal: false, vertical: true)
+            }.foregroundStyle(isActive ? appTintColor : Color.primary).padding(.horizontal, 6).padding(.vertical, 8)
+                .frame(maxWidth: .infinity, minHeight: PlaybackSettingsLayoutPolicy.quickTileMinHeight, maxHeight: .infinity)
+                .background(isActive ? style.activeTileBackground(tint: appTintColor) : style.tileBackground, in: shape)
+                .overlay {
+                    shape.strokeBorder(
+                        isActive ? style.activeTileBorder(tint: appTintColor) : style.cardBorder, lineWidth: 0.7)
                 }.contentShape(shape)
         }.buttonStyle(.borderless).disabled(isDisabled).opacity(isDisabled && dimsWhenDisabled ? 0.45 : 1)
             .accessibilityAddTraits(isActive ? .isSelected : [])
@@ -184,6 +216,7 @@ private struct PlaybackSettingsRowLabel: View {
 }
 
 struct PlaybackSettingsQuickActionsGrid: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @ObservedObject var detailViewModel: VideoDetailViewModel
     @ObservedObject var viewModel: PlayerStateViewModel
     @ObservedObject var libraryStore: LibraryStore
@@ -195,7 +228,11 @@ struct PlaybackSettingsQuickActionsGrid: View {
     let onOpenAudio: () -> Void
     let onShowToast: (String) -> Void
     @State private var isCapturingScreenshot = false
-    private let columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: 4)
+    private var columns: [GridItem] {
+        let count = PlaybackSettingsLayoutPolicy.quickActionsColumnCount(
+            isAccessibilitySize: dynamicTypeSize.isAccessibilitySize)
+        return Array(repeating: GridItem(.flexible(), spacing: 8), count: count)
+    }
     var body: some View {
         LazyVGrid(columns: columns, spacing: 8) {
             if detailViewModel.isVideoListenModeEnabled {
@@ -432,6 +469,8 @@ private struct PlaybackSettingsWatchLaterTile: View {
 }
 
 struct PlaybackSettingsInlineSelectorsCard: View {
+    @Environment(\.appThemeTintColor) private var appTintColor
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @ObservedObject var detailViewModel: VideoDetailViewModel
     @ObservedObject var viewModel: PlayerStateViewModel
     @ObservedObject var libraryStore: LibraryStore
@@ -457,26 +496,46 @@ struct PlaybackSettingsInlineSelectorsCard: View {
                 Text("播放倍速").font(.caption.weight(.medium)).foregroundStyle(.secondary)
                 Spacer()
                 Text(viewModel.playbackRate.title).font(.caption.weight(.semibold)).monospacedDigit().foregroundStyle(
-                    Color.accentColor)
+                    appTintColor)
             }
-            HStack(spacing: 6) {
-                ForEach(BiliPlaybackRate.allCases) { rate in
-                    let isSelected = viewModel.playbackRate == rate
-                    Button {
-                        viewModel.setPlaybackRate(rate)
-                    } label: {
-                        Text(rate.title).font(.footnote.weight(isSelected ? .semibold : .regular)).monospacedDigit()
-                            .foregroundStyle(isSelected ? Color.accentColor : Color.primary).frame(maxWidth: .infinity)
-                            .frame(height: 32).background(
-                                isSelected ? style.activeTileBackground : style.pillBackground, in: Capsule()
-                            ).overlay {
-                                Capsule().strokeBorder(isSelected ? style.activeTileBorder : .clear, lineWidth: 0.7)
-                            }.contentShape(Capsule())
-                    }.buttonStyle(.plain).accessibilityLabel(rate.title).accessibilityAddTraits(
-                        isSelected ? .isSelected : [])
+            Group {
+                if PlaybackSettingsLayoutPolicy.usesWrappingSpeedLayout(
+                    isAccessibilitySize: dynamicTypeSize.isAccessibilitySize)
+                {
+                    PlaybackSettingsWrappingFlowLayout(spacing: 7, rowSpacing: 7) {
+                        ForEach(BiliPlaybackRate.allCases) { rate in
+                            speedPillButton(rate: rate, expandsHorizontally: false)
+                        }
+                    }
+                } else {
+                    HStack(spacing: 6) {
+                        ForEach(BiliPlaybackRate.allCases) { rate in
+                            speedPillButton(rate: rate, expandsHorizontally: true)
+                        }
+                    }
                 }
             }.sensoryFeedback(.selection, trigger: viewModel.playbackRate)
         }
+    }
+    private func speedPillButton(rate: BiliPlaybackRate, expandsHorizontally: Bool) -> some View {
+        let isSelected = viewModel.playbackRate == rate
+        return Button {
+            viewModel.setPlaybackRate(rate)
+        } label: {
+            Text(rate.title).font(.footnote.weight(isSelected ? .semibold : .regular)).monospacedDigit()
+                .foregroundStyle(isSelected ? appTintColor : Color.primary)
+                .padding(.horizontal, expandsHorizontally ? 4 : 12).padding(.vertical, 6)
+                .frame(
+                    maxWidth: expandsHorizontally ? .infinity : nil,
+                    minHeight: PlaybackSettingsLayoutPolicy.selectorPillMinHeight
+                )
+                .background(
+                    isSelected ? style.activeTileBackground(tint: appTintColor) : style.pillBackground, in: Capsule()
+                ).overlay {
+                    Capsule().strokeBorder(
+                        isSelected ? style.activeTileBorder(tint: appTintColor) : .clear, lineWidth: 0.7)
+                }.contentShape(Capsule())
+        }.buttonStyle(.plain).accessibilityLabel(rate.title).accessibilityAddTraits(isSelected ? .isSelected : [])
     }
     private func orderSection<Option: Identifiable & Equatable>(
         options: [Option], selected: Option, title: KeyPath<Option, String>, select: @escaping (Option) -> Void
@@ -495,12 +554,15 @@ struct PlaybackSettingsInlineSelectorsCard: View {
                         select(option)
                     } label: {
                         Text(label).font(.caption.weight(isSelected ? .semibold : .regular)).foregroundStyle(
-                            isSelected ? Color.accentColor : Color.primary
-                        ).padding(.horizontal, 12).frame(height: 30).background(
-                            isSelected ? style.activeTileBackground : style.pillBackground, in: Capsule()
-                        ).overlay {
-                            Capsule().strokeBorder(isSelected ? style.activeTileBorder : .clear, lineWidth: 0.7)
-                        }.contentShape(Capsule())
+                            isSelected ? appTintColor : Color.primary
+                        ).padding(.horizontal, 12).padding(.vertical, 6)
+                            .frame(minHeight: PlaybackSettingsLayoutPolicy.selectorPillMinHeight).background(
+                                isSelected ? style.activeTileBackground(tint: appTintColor) : style.pillBackground,
+                                in: Capsule()
+                            ).overlay {
+                                Capsule().strokeBorder(
+                                    isSelected ? style.activeTileBorder(tint: appTintColor) : .clear, lineWidth: 0.7)
+                            }.contentShape(Capsule())
                     }.buttonStyle(.plain).accessibilityLabel(label).accessibilityAddTraits(
                         isSelected ? .isSelected : [])
                 }
@@ -640,6 +702,36 @@ struct SurfaceOnlyPlaybackDiagnosticsAndInfoPage: View {
     private var mediaFormatSystemImage: String { detailViewModel.isVideoListenModeEnabled ? "waveform" : "film" }
 }
 
+private struct PlaybackSettingsToastOverlayModifier: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Binding var message: String?
+    let topPadding: CGFloat
+    func body(content: Content) -> some View {
+        content.overlay(alignment: .top) {
+            if let text = message {
+                PlaybackSettingsToastBanner(message: text) {
+                    dismissToast()
+                }.padding(.top, topPadding)
+            }
+        }.task(id: message) {
+            guard let text = message else { return }
+            AccessibilityNotification.Announcement(text).post()
+            let duration = PlaybackSettingsLayoutPolicy.toastDurationSeconds(
+                isVoiceOverRunning: UIAccessibility.isVoiceOverRunning,
+                isSwitchControlRunning: UIAccessibility.isSwitchControlRunning)
+            do { try await Task.sleep(for: .seconds(duration)) } catch { return }
+            dismissToast()
+        }
+    }
+    private func dismissToast() {
+        if reduceMotion {
+            message = nil
+        } else {
+            withAnimation(.easeInOut(duration: 0.2)) { message = nil }
+        }
+    }
+}
+
 extension View {
     @ViewBuilder func surfaceOnlyLandscapeGlassGroup() -> some View {
         let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
@@ -648,13 +740,7 @@ extension View {
         }
     }
     fileprivate func playbackSettingsToastOverlay(message: Binding<String?>, topPadding: CGFloat) -> some View {
-        self.overlay(alignment: .top) {
-            if let text = message.wrappedValue { PlaybackSettingsToastBanner(message: text).padding(.top, topPadding) }
-        }.task(id: message.wrappedValue) {
-            guard message.wrappedValue != nil else { return }
-            do { try await Task.sleep(for: .seconds(2)) } catch { return }
-            withAnimation(.easeInOut(duration: 0.2)) { message.wrappedValue = nil }
-        }
+        self.modifier(PlaybackSettingsToastOverlayModifier(message: message, topPadding: topPadding))
     }
 }
 
@@ -819,10 +905,8 @@ private struct SurfaceOnlyQualityChoicesPage: View {
         PlaybackSettingsAdaptiveMenuPage(
             navigationTitle: "清晰度", switchingMessage: qualityStore.isSwitchingPlayQuality ? "正在切换清晰度" : nil,
             items: qualityStore.qualityMenuItems.map { item in
-                let isSelected = item.systemImage == "largecircle.fill.circle"
-                let leadingIcon: String? =
-                    (item.systemImage == "lock.fill" || item.systemImage == "arrow.triangle.2.circlepath")
-                    ? item.systemImage : nil
+                let isSelected = VideoDetailQualityMenuPresentationPolicy.isSelected(item)
+                let leadingIcon = VideoDetailQualityMenuPresentationPolicy.statusSystemImage(for: item)
                 return PlaybackSettingsChoiceItem(
                     id: item.id, title: item.title, subtitle: item.subtitle, systemImage: leadingIcon,
                     isSelected: isSelected, isDisabled: item.isDisabled
@@ -1092,6 +1176,7 @@ private enum SurfaceOnlySettingsSubpage: Hashable, Identifiable {
 
 struct SurfaceOnlyMoreControlsSheet: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage(PlaybackRecoveryTestSettings.showsPlayerMenuEntryKey) private var showsRecoveryTestEntry = false
     @AppStorage(PlaybackDeveloperMenuPolicy.showsPlayerDebugEntriesKey) private var showsPlayerDebugEntries = false
     @ObservedObject var detailViewModel: VideoDetailViewModel
@@ -1128,7 +1213,13 @@ struct SurfaceOnlyMoreControlsSheet: View {
                         style: .sheet, danmakuEnabled: danmakuSettingsStore.isDanmakuEnabled,
                         onToggleDanmaku: onToggleDanmaku, onOpenSleepTimer: { destination = .sleepTimer },
                         onOpenQueue: { destination = .queue }, onOpenAudio: { destination = .audio },
-                        onShowToast: { message in withAnimation(.easeInOut(duration: 0.2)) { toastMessage = message } }
+                        onShowToast: { message in
+                            if reduceMotion {
+                                toastMessage = message
+                            } else {
+                                withAnimation(.easeInOut(duration: 0.2)) { toastMessage = message }
+                            }
+                        }
                     ).listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
                 }
                 Section {

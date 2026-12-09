@@ -3,8 +3,66 @@ import SwiftUI
 import UIKit
 import WebKit
 
+nonisolated struct AccountRoleBadge: Equatable, Identifiable, Sendable {
+    enum Emphasis: Equatable, Sendable { case primary, secondary }
+    let id: String
+    let title: String
+    let emphasis: Emphasis
+}
+
+nonisolated enum AccountRoleBadgePolicy {
+    static func badges(
+        forAccountMID mid: Int, mainMID: Int?, playbackMID: Int?, dynamicFeedMID: Int?, interactionMID: Int?,
+        accountCount: Int
+    ) -> [AccountRoleBadge] {
+        var result = [AccountRoleBadge]()
+        if mainMID == mid {
+            result.append(AccountRoleBadge(id: "main", title: "主账号", emphasis: .primary))
+            guard accountCount > 1 else { return result }
+        }
+        if let playbackMID, playbackMID == mid, playbackMID != mainMID {
+            result.append(AccountRoleBadge(id: "playback", title: "播放", emphasis: .secondary))
+        }
+        if let dynamicFeedMID, dynamicFeedMID == mid, dynamicFeedMID != mainMID {
+            result.append(AccountRoleBadge(id: "dynamic", title: "动态", emphasis: .secondary))
+        }
+        if let interactionMID, interactionMID == mid, interactionMID != mainMID {
+            result.append(AccountRoleBadge(id: "interaction", title: "互动", emphasis: .secondary))
+        }
+        return result
+    }
+    static func showsManagementMenu(forAccountMID mid: Int, mainMID: Int?) -> Bool {
+        mid != mainMID
+    }
+    static func accessibilityRolesSummary(badges: [AccountRoleBadge]) -> String? {
+        guard !badges.isEmpty else { return nil }
+        return badges.map(\.title).joined(separator: "、")
+    }
+}
+
+nonisolated struct AccountLogoutConfirmationCopy: Equatable, Sendable {
+    let title: String
+    let confirmButton: String
+    let message: String
+}
+
+nonisolated enum AccountManagementCopyPolicy {
+    static func logoutConfirmationCopy(accountCount: Int) -> AccountLogoutConfirmationCopy {
+        if accountCount > 1 {
+            return AccountLogoutConfirmationCopy(
+                title: "确认退出所有账号？", confirmButton: "退出所有账号",
+                message: "将清除所有已保存账号的本地登录凭据。")
+        }
+        return AccountLogoutConfirmationCopy(
+            title: "确认退出登录？", confirmButton: "退出登录",
+            message: "将清除当前账号的本地登录凭据。")
+    }
+}
+
 struct MineAccountManagementView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.appThemeTintColor) private var appTintColor
+    @Environment(\.appThemeSoftBadgeTextColor) private var softBadgeTextColor
     @ObservedObject var sessionStore: SessionStore
     @ObservedObject var libraryStore: LibraryStore
     let api: BiliAPIClient
@@ -13,6 +71,9 @@ struct MineAccountManagementView: View {
     @State private var isConfirmingLogoutAll = false
     @State private var pendingRemoveAccount: BiliAccountSummary?
     @State private var errorMessage: String?
+    private var logoutCopy: AccountLogoutConfirmationCopy {
+        AccountManagementCopyPolicy.logoutConfirmationCopy(accountCount: sessionStore.accounts.count)
+    }
     var body: some View {
         Form {
             Section("已保存账号") { ForEach(sessionStore.accounts) { account in accountRow(account) } }
@@ -30,7 +91,7 @@ struct MineAccountManagementView: View {
                     }
                 }
             } footer: {
-                Text("新增账号使用独立的临时网页登录环境，不会自动带入当前主账号的 Cookie。首版暂不提供第二账号的短信和扫码登录。")
+                Text("新增账号使用独立的临时网页登录环境，不会自动带入当前主账号的 Cookie；目前仅支持通过网页登录添加更多账号。")
             }
             if sessionStore.isLoggedIn || !sessionStore.accounts.isEmpty {
                 Section {
@@ -38,7 +99,7 @@ struct MineAccountManagementView: View {
                         isConfirmingLogoutAll = true
                     } label: {
                         Label(
-                            sessionStore.accounts.count > 1 ? "退出所有账号" : "退出登录",
+                            logoutCopy.confirmButton,
                             systemImage: "rectangle.portrait.and.arrow.right")
                     }.accessibilityIdentifier("mine.accountManagement.logoutAll")
                 }
@@ -52,8 +113,8 @@ struct MineAccountManagementView: View {
                 Button("好", role: .cancel) {}
             } message: {
                 Text(errorMessage ?? "未知错误")
-            }.confirmationDialog("确定退出所有账号？", isPresented: $isConfirmingLogoutAll, titleVisibility: .visible) {
-                Button("退出所有账号", role: .destructive) {
+            }.confirmationDialog(logoutCopy.title, isPresented: $isConfirmingLogoutAll, titleVisibility: .visible) {
+                Button(logoutCopy.confirmButton, role: .destructive) {
                     performAccountAction {
                         try sessionStore.logout()
                         BiliWebCookieStore.clearLoginCookies()
@@ -62,7 +123,24 @@ struct MineAccountManagementView: View {
                 }
                 Button("取消", role: .cancel) {}
             } message: {
-                Text("将清除所有已保存账号的本地登录凭据。")
+                Text(logoutCopy.message)
+            }.confirmationDialog(
+                "确认删除「\(pendingRemoveAccount?.displayName ?? "该账号")」？",
+                isPresented: Binding(
+                    get: { pendingRemoveAccount != nil },
+                    set: { if !$0 { pendingRemoveAccount = nil } }),
+                titleVisibility: .visible
+            ) {
+                if let targetAccount = pendingRemoveAccount {
+                    Button("删除账号", role: .destructive) {
+                        let targetMID = targetAccount.mid
+                        pendingRemoveAccount = nil
+                        performAccountAction { try sessionStore.removeAccount(mid: targetMID) }
+                    }
+                }
+                Button("取消", role: .cancel) { pendingRemoveAccount = nil }
+            } message: {
+                Text("仅从本机移除该账号的登录凭证，不影响 B 站账号本身。")
             }
     }
     private var purposeSection: some View {
@@ -76,10 +154,10 @@ struct MineAccountManagementView: View {
                     try sessionStore.selectMainAccount(mid: $0)
                 }
                 accountPicker(
-                    "视频取流账号", "play.rectangle.on.rectangle", selected: sessionStore.playbackAccountMID ?? fallbackMID
+                    "视频播放账号", "play.rectangle.on.rectangle", selected: sessionStore.playbackAccountMID ?? fallbackMID
                 ) { try sessionStore.selectPlaybackAccount(mid: $0) }
                 accountPicker(
-                    "动态页取流账号", "sparkles.rectangle.stack", selected: sessionStore.dynamicFeedAccountMID ?? fallbackMID
+                    "动态浏览账号", "sparkles.rectangle.stack", selected: sessionStore.dynamicFeedAccountMID ?? fallbackMID
                 ) { try sessionStore.selectDynamicFeedAccount(mid: $0) }
                 accountPicker("点赞、投币与收藏", "hand.thumbsup", selected: sessionStore.interactionAccountMID ?? fallbackMID)
                 { try sessionStore.selectInteractionAccount(mid: $0) }
@@ -97,7 +175,7 @@ struct MineAccountManagementView: View {
             MineSettingsSectionHeader(
                 "账号用途",
                 info:
-                    "主账号负责首页、消息、关注和评论。视频取流账号负责普通视频、番剧和画面预览；动态页取流账号负责动态列表和顶部关注 UP；互动账号负责点赞、投币、收藏及收藏夹。直播仍使用主账号。选择“不上传记录”后不会上传新进度，但仍可查看主账号已有历史。"
+                    "主账号负责首页、消息、关注和评论。视频播放账号负责普通视频、番剧和画面预览；动态浏览账号负责动态列表和顶部关注 UP；互动账号负责点赞、投币、收藏及收藏夹。直播仍使用主账号。选择“不上传记录”后不会上传新进度，但仍可查看主账号已有历史。"
             )
         }
     }
@@ -111,41 +189,67 @@ struct MineAccountManagementView: View {
         }.pickerStyle(.menu)
     }
     private func accountRow(_ account: BiliAccountSummary) -> some View {
-        HStack(spacing: 12) {
+        let badges = AccountRoleBadgePolicy.badges(
+            forAccountMID: account.mid, mainMID: sessionStore.mainAccountMID,
+            playbackMID: sessionStore.playbackAccountMID, dynamicFeedMID: sessionStore.dynamicFeedAccountMID,
+            interactionMID: sessionStore.interactionAccountMID, accountCount: sessionStore.accounts.count)
+        let showsMenu = AccountRoleBadgePolicy.showsManagementMenu(
+            forAccountMID: account.mid, mainMID: sessionStore.mainAccountMID)
+        let rolesSummary = AccountRoleBadgePolicy.accessibilityRolesSummary(badges: badges)
+        return HStack(spacing: 12) {
             AvatarRemoteImage(urlString: account.face, pixelSize: 96) {
                 Circle().fill(.quaternary).overlay { Image(systemName: "person.fill").foregroundStyle(.secondary) }
-            }.frame(width: 42, height: 42).clipShape(Circle())
-            VStack(alignment: .leading, spacing: 3) {
+            }.frame(width: 42, height: 42).clipShape(Circle()).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
                 Text(account.displayName).appTypography(.settingsRow, fallback: .body).lineLimit(1)
-                Text("UID \(account.mid)").appTypography(.settingsSubtitle, fallback: .caption).foregroundStyle(
-                    .secondary
-                ).lineLimit(1)
-            }
+                HStack(spacing: 6) {
+                    Text("UID \(account.mid)").appTypography(.settingsSubtitle, fallback: .caption).foregroundStyle(
+                        .secondary
+                    ).lineLimit(1)
+                    if !badges.isEmpty {
+                        HStack(spacing: 4) {
+                            ForEach(badges) { badge in
+                                Text(badge.title).font(.caption2.weight(.semibold))
+                                    .foregroundStyle(badge.emphasis == .primary ? softBadgeTextColor : .secondary)
+                                    .padding(.horizontal, 6).padding(.vertical, 2)
+                                    .background(
+                                        badge.emphasis == .primary
+                                            ? appTintColor.opacity(0.14) : Color(.tertiarySystemFill),
+                                        in: Capsule())
+                            }
+                        }
+                    }
+                }
+            }.accessibilityElement(children: .ignore).accessibilityLabel(
+                rolesSummary.map { "\(account.displayName)，UID \(account.mid)，\($0)" }
+                    ?? "\(account.displayName)，UID \(account.mid)")
             Spacer(minLength: 8)
-            Menu {
+            if showsMenu {
+                Menu {
+                    Button {
+                        performAccountAction { try sessionStore.selectMainAccount(mid: account.mid) }
+                    } label: {
+                        Label("设为当前主账号", systemImage: "person.crop.circle.badge.checkmark")
+                    }
+                    Divider()
+                    Button(role: .destructive) {
+                        pendingRemoveAccount = account
+                    } label: {
+                        Label("删除账号", systemImage: "trash")
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle").font(.title3).foregroundStyle(.secondary)
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }.accessibilityLabel("\(account.displayName)账号管理")
+            }
+        }.padding(.vertical, 2).swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            if showsMenu {
                 Button(role: .destructive) {
                     pendingRemoveAccount = account
                 } label: {
-                    Label("删除账号", systemImage: "trash")
-                }.disabled(sessionStore.mainAccountMID == account.mid)
-            } label: {
-                Image(systemName: "ellipsis.circle").font(.title3).frame(width: 44, height: 44).contentShape(Rectangle())
-            }.accessibilityLabel("\(account.displayName)账号管理")
-        }.padding(.vertical, 2).confirmationDialog(
-            "确认删除「\(pendingRemoveAccount?.displayName ?? "该账号")」？",
-            isPresented: Binding(
-                get: { pendingRemoveAccount?.mid == account.mid },
-                set: { if !$0 { pendingRemoveAccount = nil } }),
-            titleVisibility: .visible
-        ) {
-            Button("删除账号", role: .destructive) {
-                let targetMID = account.mid
-                pendingRemoveAccount = nil
-                performAccountAction { try sessionStore.removeAccount(mid: targetMID) }
+                    Label("删除", systemImage: "trash")
+                }
             }
-            Button("取消", role: .cancel) { pendingRemoveAccount = nil }
-        } message: {
-            Text("仅从本机移除该账号的登录凭证，不影响 B 站账号本身。")
         }
     }
     private func performAccountAction(_ action: () throws -> Void) {
