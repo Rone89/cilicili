@@ -8802,3 +8802,28 @@
   - 真机 `RCe2027`（`iPhone 18 Pro Max`，UDID `00008160-001C311028434036`）：编译 `Release` Build `2.0.3 (668)` 成功（`** BUILD SUCCEEDED **`），通过 `make device-install` 完成签名校验（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `220da3d43a58ead6c58568bc37dac352430a1e6472dce58958e466bd36f7ac8f`）并已原位覆盖安装成功（安装完成瞬间手机处于锁屏状态，解锁后点桌面图标即可打开）。
 - **待真机验收**：
   - 待用户在真机 `RCe2027`（Build `668`）解锁后复核：简介页默认 2 行无断层标题与弹幕数、展开详情后的 `BV` 号一键复制胶囊与简介章节 `▶︎` 时间戳空降、长按点赞触发「一键三连」及首屏胶囊骨架零跳变、合集/分P 入口卡的 `3 / 12` 进度胶囊，以及相关推荐视频封面的右下时长角标、播放量统计和长按「添加到稍后再看」快捷菜单。
+
+
+
+### 本轮更新（2026-12-09：Apple HIG Part 15 三大一级入口专项优化——首页全频道三级长按菜单与原生圆角抬起预览/单列 2 行标题/44pt 可关闭轻提示、动态评论抽屉「xx条评论，加入评论大军……」对齐与原位点赞语义、直播流「● 直播中」徽标/长按菜单及直播间关注加载/房间号复制/弹幕断线直连，Build 669 / 670）
+- **分支与工作区**：独立 worktree `/Users/rayc/Desktop/ccswift/build/worktrees/ui-hig-polish`，分支 `feat/apple-hig-ui-polish`（基于 `e4fe54bf` / Build `668`，主仓 `/Users/rayc/Desktop/ccswift` 零改动）；先递增至 `669` 完成默认 `iPhone 18 Pro Max (iOS 27.0)` 模拟器单测串行回归，再递增至 `670` 完成真机 Release 编译、签名校验、覆盖安装与自动拉起（6 处 `CURRENT_PROJECT_VERSION = 670`，`MARKETING_VERSION = 2.0.3`）。
+- **审批范围与设计取舍（按用户确认的预览与推荐方案落地）**：
+  - **取舍 #1（首页「单列大封面模式」与「动态视频投稿卡」标题显示行数）**：采用方案 A — 默认最多展示 `2` 行完整标题（`HomeSingleColumnTitlePolicy.defaultLineLimit = 2`），与双列卡片及简介页统一，解决 `16:9` 宽封面下长标题约 18 字即被截断的问题。
+  - **取舍 #2（直播推荐流卡片 `LiveRoomCard` 的「直播中」视觉区分方式）**：采用方案 A — 封面左上角显示 **`● 直播中`** 半透明暗衬底胶囊（`LiveFeedCardPresentationPolicy.showsTopLeadingLiveBadge = true`），高辨识度一眼区分直播与点播且纯静态零滚动开销。
+- **已实现改动**：
+  1. **模块 A（首页推荐与热门流长按菜单、原生圆角浮起预览、顶部轻提示与顶栏图标语义）**（`HomeView.swift`、`HomeTopBar.swift`、`HomeFeedCards.swift`、`HomeFeedScrollView.swift`、`HomeViewModel.swift`）：
+     - 新增 `HomeVideoCardContextMenuPolicy` 与 `HomeViewModel.addVideoToWatchLater(_:)`：将长按上下文菜单推广至「推荐」与「热门」双频道，按「添加到稍后再看 / 查看 UP 主空间」「复制视频链接 / 复制 BV 号」「不感兴趣 / 屏蔽该 UP（仅推荐流末尾破坏性项）」三组结构组织，并同步暴露 VoiceOver `.accessibilityActions`。
+     - 修复 `HomeRecommendationMenuInteraction.Coordinator.cardPreview`：替换原 `1×1pt` 空视图预览，按卡片布局模式匹配连续圆角（`20pt / 16pt / 15pt`）生成真实卡片图形化浮起预览。
+     - 新增 `HomeTopBannerPresentationPolicy`：顶部「有 N 条新推荐」横幅与推荐反馈提示胶囊统一补齐 `≥ 44pt` 热区、`Haptics.light()`、VoiceOver 到达播报与 `accessibilityReduceMotion` 纯淡入降级；支持轻点提示胶囊立即收起并注册无障碍关闭动作（消除 VoiceOver 下永久悬停问题），报错态升级为 `.orange` 警示图标；单列「上次看到这里」补齐 `44pt` 热区与按压缩放反馈；「热门」频道位于顶部重按底栏同步触发刷新；`HomeModeMenuButton` 菜单内补齐图标并在顶栏随「推荐 / 热门 / 直播」联动语义图标。
+  2. **模块 B（动态信息流互动与动态/专栏评论入口计数对齐）**（`DynamicComments.swift`、`DynamicFeedCard.swift`、`DynamicFeedScrollContent.swift`、`DynamicView.swift`、`ArticleDetailView.swift`）：
+     - `DynamicCommentsHeader` 将格式化后的 `commentCount` 注入 `CommentHeaderBar(replyCountText:)`，同时 `DetailBottomInteractionToolbar` 接入 `CommentComposerAccessPolicy.resolvedComposerPlaceholder`、非阻断 Toast 与 `appThemeTintColor`，使动态评论半屏抽屉、动态详情与专栏详情统一呈现 **`"328条评论，加入评论大军……"`**（`0` 条回退 `"加入评论大军……"`，禁评态显示锁头提示）。
+     - 新增 `DynamicActionBarAccessibilityPolicy`：动态卡片已赞态切换为实心 `hand.thumbsup.fill` + `.numericText()` 过渡 + `.isSelected` 无障碍特征，补齐带动作名的完整读屏标签（如 `"评论，328 条"`、`"已点赞，1.2万"`）；移除遮挡按钮的冗余 `"已点赞 / 已取消点赞"` 浮泡，仅对未登录/失败展示 `2.8s / 5.0s` 提示并遵循 `reduceMotion`。
+     - 动态视频投稿卡同步 `2` 行完整标题并挂载「添加到稍后再看 / 查看 UP 主空间 / 复制链接与 BV 号 / 分享视频」长按菜单；单 UP 主筛选栏升级为 `44pt` 圆角胶囊条，补齐动态与评论分页/错误重试按钮 `44pt` 热区及二级回复滚动 `reduceMotion` 判断。
+  3. **模块 C（直播推荐流「直播中」徽标/长按菜单与直播间互动精修）**（`LiveFeedView.swift`、`LiveRoomDetailView.swift`、`LiveRoomShellContentView.swift`）：
+     - 新增 `LiveFeedCardPresentationPolicy`：`LiveRoomCard` 补齐左上角 **`● 直播中`** 暗衬底胶囊、按压缩放反馈（遵守 `reduceMotion`）与原生 `.contextMenu`（`查看主播空间`、`复制直播间链接`、`复制房间号`、`分享直播间`），分区筛选「重置」扩至 `44pt` 热区。
+     - 新增/扩展 `LiveRoomLayoutPolicy`：直播间黑底失败占位升级为 `44pt` 胶囊重试主按钮 + 语音播报；主播栏补齐 `44pt` 热区、关注请求内联 `ProgressView` 与 AX 大字号下的在线人数次行保留；直播简介弹窗「房间号」升级为带 `2s` 绿勾内联回显的一键复制胶囊（`ui.live.info.copyRoomID`）；弹幕区断线灰字升级为 `44pt` 可点按一键重连状态条（`ui.live.danmaku.reconnect`）。
+- **已验证结果**（复用主仓共享 `Xcode-27` 缓存）：
+  - `iPhone 18 Pro Max (iOS 27.0)` 模拟器（UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，Build `2.0.3 (669)`，`-parallel-testing-enabled NO`）：21 组确定性套件共 **139/139 全部通过**（`** TEST EXECUTE SUCCEEDED **`，0 失败、本轮修改与新增源码 **0 新增编译警告**）——含新增 `AppleHIGPartFifteenCraftTests`（**4/4**）、Part 1–14 全部 HIG 套件（**64/64**，全 15 轮共 **68/68**）、`HomeRecommendationFeedbackTests`（5/5）、`HomeFeedModeSwitchTests`（3/3）、`DynamicInteractionAndDetailTests`（20/20）、`CommentSortControlTests`（2/2）、`LiveDanmakuRenderStoreTests`（16/16）与 `RootTabBarVisibilityTests`（25/25；整组执行时 1 项模态键盘时机用例受本机并发模拟器负载超时后通过 `test-without-building` 独立复测 5.16s 确定性通过；未触碰的旧 `DynamicDetailNavigationTests` 因预存 `URLProtocol` 桩未拦截新 gRPC 评论请求而保持原状）。根 TabBar 规则静态校验 0 违规。
+  - 真机 `RCe2027`（`iPhone 18 Pro Max`，UDID `00008160-001C311028434036`）：编译 `Release` Build `2.0.3 (670)` 成功（`** BUILD SUCCEEDED **`），通过 `make device-install` 完成签名校验（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `86516f35faefc5309d3f19b73bddc924bf3a2a93f90191a5ff8f7bb6fd92295b`），已原位覆盖安装并成功自动拉起应用。
+- **待真机验收**：
+  - 待用户在真机 `RCe2027`（Build `670`）复核：首页推荐与热门频道长按卡片的原生圆角图形化浮起预览与「添加到稍后再看 / 查看 UP 主空间 / 复制链接与 BV 号」菜单、顶部轻提示点击即收、单列大封面 2 行完整标题及顶栏频道联动图标；动态流视频卡 2 行标题与长按菜单、原位实心点赞动效、动态评论抽屉的「`xx条评论，加入评论大军……`」输入胶囊；以及直播卡片左上角「`● 直播中`」徽标与长按菜单、直播间关注内联加载、简介房间号一键复制和弹幕断线一键重连。

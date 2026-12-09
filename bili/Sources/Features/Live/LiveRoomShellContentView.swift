@@ -1,5 +1,6 @@
 import Combine
 import SwiftUI
+import UIKit
 
 private enum LiveRoomChatLayoutMetrics {
     static let chatOverlaySpacing: CGFloat = 12
@@ -164,6 +165,7 @@ struct LiveRoomChatFollowState {
 }
 
 private struct LiveRoomPlainDanmakuTimeline: View {
+    @Environment(\.appThemeTintColor) private var appTintColor
     @ObservedObject var renderState: LiveRoomChatTimelineState
     let isDanmakuEnabled: Bool
     let bottomSafeAreaInset: CGFloat
@@ -194,7 +196,27 @@ private struct LiveRoomPlainDanmakuTimeline: View {
                 ).frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 VStack(alignment: .leading, spacing: 0) {
-                    if let connectionNotice {
+                    if renderState.snapshot.connectionPhase == .failed, let onReconnect {
+                        Button {
+                            Haptics.light()
+                            onReconnect()
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: "exclamationmark.triangle.fill")
+                                    .foregroundStyle(.orange).accessibilityHidden(true)
+                                Text("直播弹幕连接中断").foregroundStyle(.primary)
+                                Spacer(minLength: 6)
+                                Label("点按重连", systemImage: "arrow.clockwise")
+                                    .foregroundStyle(appTintColor).fontWeight(.semibold)
+                            }.font(.caption).padding(.horizontal, 12).frame(minHeight: 44)
+                                .background(Color.orange.opacity(0.10), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                .overlay {
+                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                        .strokeBorder(Color.orange.opacity(0.28), lineWidth: 0.75)
+                                }.contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        }.buttonStyle(.plain).padding(.horizontal, 12).padding(.top, 8)
+                            .accessibilityIdentifier("ui.live.danmaku.reconnect")
+                    } else if let connectionNotice {
                         Text(connectionNotice).font(.caption).foregroundStyle(.secondary).padding(.horizontal, 14)
                             .padding(.top, 8)
                     }
@@ -232,6 +254,7 @@ private struct LiveRoomPlainDanmakuTimeline: View {
                 .overlay(alignment: .bottomTrailing) {
                     if !followState.followsLatest {
                         Button {
+                            Haptics.light()
                             followState.jumpToLatest()
                             scrollToLatest(using: proxy)
                         } label: {
@@ -324,9 +347,16 @@ private struct LiveRoomPortraitLayoutView: View {
 }
 
 nonisolated enum LiveRoomLayoutPolicy {
+    static let minimumInteractiveControlHeight: CGFloat = 44
     static func quickActionColumns(isAccessibilitySize: Bool) -> Int { isAccessibilitySize ? 2 : 4 }
     static func anchorStripTrailingPadding(trailingChromeClearance: CGFloat) -> CGFloat {
         16 + max(0, trailingChromeClearance)
+    }
+    static func showsOnlineCountBelowAnchorName(isAccessibilitySize: Bool) -> Bool {
+        isAccessibilitySize
+    }
+    static func roomIDCopyBadgeText(roomID: Int, didCopy: Bool) -> String {
+        didCopy ? "已复制 \(roomID)" : "\(roomID)"
     }
 }
 
@@ -341,6 +371,8 @@ private struct LiveRoomBelowPlayerAnchorStrip: View {
         viewModel.isLive && viewModel.onlineActionText != "-" ? viewModel.onlineText : nil
     }
     var body: some View {
+        let stacksOnlineBelow = LiveRoomLayoutPolicy.showsOnlineCountBelowAnchorName(
+            isAccessibilitySize: dynamicTypeSize.isAccessibilitySize)
         HStack(spacing: 10) {
             Button {
                 onOpenAnchorProfile(viewModel.anchorOwner)
@@ -354,29 +386,38 @@ private struct LiveRoomBelowPlayerAnchorStrip: View {
                             Text(viewModel.anchorName)
                                 .appTypography(.commentAuthor, fallback: .subheadline.weight(.semibold))
                                 .foregroundStyle(.primary).lineLimit(1)
-                            if let onlineCount, !dynamicTypeSize.isAccessibilitySize {
-                                Text(onlineCount).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
-                                    .fixedSize(horizontal: true, vertical: false)
+                            if let onlineCount, !stacksOnlineBelow {
+                                Text(onlineCount).font(.caption2).monospacedDigit().foregroundStyle(.secondary)
+                                    .lineLimit(1).fixedSize(horizontal: true, vertical: false)
                             }
+                        }
+                        if let onlineCount, stacksOnlineBelow {
+                            Text(onlineCount).font(.caption).monospacedDigit().foregroundStyle(.secondary).lineLimit(1)
                         }
                         if !viewModel.title.isEmpty {
                             Text(viewModel.title).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                         }
                     }
-                }.contentShape(Rectangle())
+                }.frame(minHeight: LiveRoomLayoutPolicy.minimumInteractiveControlHeight).contentShape(Rectangle())
             }.buttonStyle(.plain)
             Spacer(minLength: 8)
             if viewModel.anchorUIDForFollow != nil {
                 Button {
                     Task { await viewModel.toggleFollowAnchor() }
                 } label: {
-                    Text(viewModel.isFollowingAnchor ? "已关注" : "+ 关注").font(.caption.weight(.semibold))
-                        .foregroundStyle(viewModel.isFollowingAnchor ? Color.secondary : Color.white)
-                        .padding(.horizontal, 12).frame(minHeight: 38).background(
-                            viewModel.isFollowingAnchor ? Color(.tertiarySystemFill) : appTintFillColor, in: Capsule())
-                        .padding(.vertical, 3).contentShape(Rectangle()).padding(.vertical, -3)
-                }.buttonStyle(.plain).disabled(viewModel.isMutatingAnchorFollow)
-                    .opacity(viewModel.isMutatingAnchorFollow ? 0.65 : 1)
+                    HStack(spacing: 5) {
+                        if viewModel.isMutatingAnchorFollow {
+                            ProgressView().controlSize(.mini)
+                                .tint(viewModel.isFollowingAnchor ? .secondary : .white)
+                        }
+                        Text(viewModel.isFollowingAnchor ? "已关注" : "+ 关注").font(.caption.weight(.semibold))
+                    }
+                    .foregroundStyle(viewModel.isFollowingAnchor ? Color.secondary : Color.white)
+                    .padding(.horizontal, 12).frame(minHeight: 38).background(
+                        viewModel.isFollowingAnchor ? Color(.tertiarySystemFill) : appTintFillColor, in: Capsule())
+                    .padding(.vertical, 3).contentShape(Rectangle())
+                }.buttonStyle(.plain).frame(minHeight: LiveRoomLayoutPolicy.minimumInteractiveControlHeight)
+                    .disabled(viewModel.isMutatingAnchorFollow)
                     .sensoryFeedback(.selection, trigger: viewModel.isFollowingAnchor)
                     .accessibilityLabel(viewModel.isFollowingAnchor ? "已关注主播" : "关注主播")
                     .accessibilityIdentifier("ui.live.follow")
@@ -384,12 +425,13 @@ private struct LiveRoomBelowPlayerAnchorStrip: View {
             Button(action: onOpenRoomInfo) {
                 Label("简介", systemImage: "info.circle").font(.caption.weight(.medium)).foregroundStyle(.secondary)
                     .padding(.horizontal, 10).frame(minHeight: 38).background(Color(.tertiarySystemFill), in: Capsule())
-                    .padding(.vertical, 3).contentShape(Rectangle()).padding(.vertical, -3)
-            }.buttonStyle(.plain).accessibilityIdentifier("ui.live.roomInfo")
+                    .padding(.vertical, 3).contentShape(Rectangle())
+            }.buttonStyle(.plain).frame(minHeight: LiveRoomLayoutPolicy.minimumInteractiveControlHeight)
+                .accessibilityIdentifier("ui.live.roomInfo")
         }.padding(.leading, 16)
             .padding(
                 .trailing, LiveRoomLayoutPolicy.anchorStripTrailingPadding(trailingChromeClearance: trailingChromeClearance)
-            ).padding(.vertical, 8).background(Color(.secondarySystemGroupedBackground))
+            ).padding(.vertical, 6).background(Color(.secondarySystemGroupedBackground))
             .overlay(alignment: .bottom) { Divider() }
     }
 }
@@ -397,6 +439,8 @@ private struct LiveRoomBelowPlayerAnchorStrip: View {
 private struct LiveRoomInfoSheet: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject var viewModel: LiveRoomViewModel
+    @State private var didCopyRoomID = false
+    @State private var copyResetTask: Task<Void, Never>?
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -407,7 +451,39 @@ private struct LiveRoomInfoSheet: View {
                         Text(description).font(.body).fixedSize(horizontal: false, vertical: true)
                     }
                     Divider()
-                    detailRow("房间号", value: String(viewModel.roomID))
+                    LabeledContent("房间号") {
+                        Button {
+                            let roomIDString = String(viewModel.roomID)
+                            UIPasteboard.general.string = roomIDString
+                            Haptics.success()
+                            AccessibilityNotification.Announcement("已复制房间号 \(roomIDString)").post()
+                            didCopyRoomID = true
+                            copyResetTask?.cancel()
+                            copyResetTask = Task { @MainActor in
+                                try? await Task.sleep(for: .seconds(2))
+                                guard !Task.isCancelled else { return }
+                                didCopyRoomID = false
+                            }
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: didCopyRoomID ? "checkmark" : "doc.on.doc")
+                                    .font(.caption2.weight(.semibold))
+                                Text(
+                                    LiveRoomLayoutPolicy.roomIDCopyBadgeText(
+                                        roomID: viewModel.roomID, didCopy: didCopyRoomID)
+                                ).font(.subheadline.weight(.medium)).monospacedDigit()
+                            }.foregroundStyle(didCopyRoomID ? Color.green : Color.primary)
+                                .padding(.horizontal, 10).frame(minHeight: 34)
+                                .background(
+                                    (didCopyRoomID ? Color.green.opacity(0.12) : Color(.tertiarySystemFill)),
+                                    in: Capsule()
+                                ).padding(.vertical, 5).contentShape(Rectangle())
+                        }.buttonStyle(.plain)
+                            .frame(minHeight: LiveRoomLayoutPolicy.minimumInteractiveControlHeight)
+                            .accessibilityLabel("房间号 \(viewModel.roomID)")
+                            .accessibilityHint("轻点复制房间号")
+                            .accessibilityIdentifier("ui.live.info.copyRoomID")
+                    }
                     if viewModel.isLive, viewModel.onlineActionText != "-" {
                         detailRow("在线", value: viewModel.onlineActionText)
                     }
@@ -416,6 +492,9 @@ private struct LiveRoomInfoSheet: View {
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(16)
             }.appNativeSheetRootChrome(title: "直播简介") {
                 dismiss()
+            }.onDisappear {
+                copyResetTask?.cancel()
+                copyResetTask = nil
             }
         }
     }

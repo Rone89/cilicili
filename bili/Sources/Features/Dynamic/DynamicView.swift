@@ -11,6 +11,7 @@ struct DynamicView: View {
 }
 
 struct DynamicContentRoot: View {
+    @Environment(\.appThemeTintFillColor) private var appTintFillColor
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.isRootTabContent) private var isRootTabContent
     let api: BiliAPIClient
@@ -54,7 +55,13 @@ struct DynamicContentRoot: View {
                             } description: {
                                 Text(sessionStore.isLoggedIn ? "选择一个 UP 主，查看 TA 的动态。" : "登录后可选择 UP 主查看动态。")
                             } actions: {
-                                Button("选择 UP 主") { showsUPSelector = true }.disabled(!sessionStore.isLoggedIn)
+                                Button {
+                                    Haptics.light()
+                                    showsUPSelector = true
+                                } label: {
+                                    Label("选择 UP 主", systemImage: "person.crop.circle.badge.checkmark")
+                                }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule).tint(appTintFillColor)
+                                    .disabled(!sessionStore.isLoggedIn)
                             }
                         }.adaptiveCenteredFeedContainer(
                             maxWidth: nil, fixedWidth: metrics.contentWidth, horizontalInset: metrics.horizontalInset,

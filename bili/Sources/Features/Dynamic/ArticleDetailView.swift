@@ -246,6 +246,7 @@ private struct ArticleDetailView: View {
                         ).isEmpty || (detail.cvID ?? 0) > 0, syncsExternalLikeState: false, appliesHitArea: false,
                         openComment: { richCommentComposerTarget = .dynamic },
                         onLikeStateChange: { currentLikeCount = $0.likeCount },
+                        onShowToast: { commentActionCoordinator.showToast($0) },
                         performLike: { isLiked in
                             if let dynamicID = (detail.dynamicID ?? route.dynamicID)?.trimmingCharacters(
                                 in: .whitespacesAndNewlines), !dynamicID.isEmpty
@@ -590,6 +591,7 @@ struct DetailBottomInteractionToolbar: ToolbarContent {
     @EnvironmentObject private var libraryStore: LibraryStore
     @EnvironmentObject private var sessionStore: SessionStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.appThemeTintColor) private var appTintColor
     @Environment(\.usesDuoVerticalBar) private var usesDuoVerticalBar
     let idPrefix: String
     let initialIsLiked: Bool
@@ -597,6 +599,7 @@ struct DetailBottomInteractionToolbar: ToolbarContent {
     let canComment, canLike, syncsExternalLikeState, appliesHitArea: Bool
     let openComment: () -> Void
     var onLikeStateChange: ((DynamicLikeDisplayState) -> Void)?
+    var onShowToast: ((String) -> Void)?
     let performLike: (Bool) async throws -> Void
     @State private var likeState: DynamicLikeDisplayState
     @State private var isMutatingLike = false
@@ -605,6 +608,7 @@ struct DetailBottomInteractionToolbar: ToolbarContent {
         idPrefix: String, initialIsLiked: Bool, initialLikeCount: Int, commentCount: Int, canComment: Bool,
         canLike: Bool = true, syncsExternalLikeState: Bool = true, appliesHitArea: Bool = true,
         openComment: @escaping () -> Void, onLikeStateChange: ((DynamicLikeDisplayState) -> Void)? = nil,
+        onShowToast: ((String) -> Void)? = nil,
         performLike: @escaping (Bool) async throws -> Void
     ) {
         self.idPrefix = idPrefix
@@ -617,6 +621,7 @@ struct DetailBottomInteractionToolbar: ToolbarContent {
         self.appliesHitArea = appliesHitArea
         self.openComment = openComment
         self.onLikeStateChange = onLikeStateChange
+        self.onShowToast = onShowToast
         self.performLike = performLike
         _likeState = State(initialValue: DynamicLikeDisplayState(isLiked: initialIsLiked, likeCount: initialLikeCount))
     }
@@ -640,27 +645,32 @@ struct DetailBottomInteractionToolbar: ToolbarContent {
         }
     }
     @ViewBuilder private var commentButton: some View {
+        let placeholderText = CommentComposerAccessPolicy.resolvedComposerPlaceholder(
+            replyCountText: commentCount > 0 ? BiliFormatters.compactCount(commentCount) : nil,
+            isInputDisabled: !canComment)
         let base = Group {
             if usesDuoVerticalBar {
                 Button(action: openComment) {
-                    Label("评论", systemImage: "square.and.pencil").labelStyle(.iconOnly).font(.body)
+                    Label("评论", systemImage: canComment ? "square.and.pencil" : "lock.fill").labelStyle(.iconOnly)
+                        .font(.body)
                 }
             } else {
                 Button(action: openComment) {
                     HStack(alignment: .firstTextBaseline, spacing: 5) {
-                        Image(systemName: "square.and.pencil").font(.body)
-                        Text("发一条友善的电波…").font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                        Image(systemName: canComment ? "square.and.pencil" : "lock.fill").font(.body)
+                        Text(placeholderText).font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
+                            .contentTransition(reduceMotion ? .identity : .numericText()).lineLimit(1)
                     }.padding(.horizontal, 4)
                 }.buttonBorderShape(.capsule)
             }
         }.controlSize(.small).imageScale(.medium).foregroundStyle(.primary).tint(.primary)
-            .accessibilityLabel("评论").accessibilityValue("共 \(commentCount) 条").accessibilityIdentifier(
+            .accessibilityLabel(placeholderText).accessibilityValue("共 \(commentCount) 条").accessibilityIdentifier(
                 "\(idPrefix).comment"
             ).disabled(!canComment)
         if appliesHitArea { base.dynamicCommentHitArea(.control) } else { base }
     }
     @ViewBuilder private var likeButton: some View {
-        let likeTint: Color = likeState.isLiked ? .accentColor : .primary
+        let likeTint: Color = likeState.isLiked ? appTintColor : .primary
         let base = Button(action: toggleLike) {
             Label {
                 Text(likeState.isLiked ? "取消点赞" : "点赞")
@@ -684,13 +694,23 @@ struct DetailBottomInteractionToolbar: ToolbarContent {
             }
         if appliesHitArea { base.dynamicCommentHitArea(.control) } else { base }
     }
+    private func reportLikeIssue(_ message: String) {
+        UINotificationFeedbackGenerator().notificationOccurred(.warning)
+        AccessibilityNotification.Announcement(message).post()
+        if let onShowToast {
+            onShowToast(message)
+        } else {
+            errorMessage = message
+        }
+    }
     private func toggleLike() {
         let account = sessionStore.credentialSnapshot(
             for: .interaction, multiAccountEnabled: libraryStore.multiAccountEnabled)
-        guard account.isLoggedIn, !isMutatingLike else {
-            errorMessage = account.isLoggedIn ? nil : "请先登录账号"
+        guard account.isLoggedIn else {
+            reportLikeIssue("请先登录账号")
             return
         }
+        guard !isMutatingLike else { return }
         let previousState = likeState
         let targetState = previousState.toggled()
         isMutatingLike = true
@@ -701,7 +721,7 @@ struct DetailBottomInteractionToolbar: ToolbarContent {
                 Haptics.success()
             } catch {
                 likeState = previousState
-                errorMessage = error.localizedDescription
+                reportLikeIssue("操作失败：\(error.localizedDescription)")
             }
             isMutatingLike = false
         }

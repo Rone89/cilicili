@@ -122,6 +122,7 @@ struct DynamicFeedScrollContent: View {
 }
 
 private struct DynamicFeedBodyContent: View {
+    @Environment(\.appThemeTintColor) private var appTintColor
     let api: BiliAPIClient
     @ObservedObject var viewModel: DynamicViewModel
     @ObservedObject var topUploaderStripViewModel: DynamicViewModel
@@ -137,13 +138,27 @@ private struct DynamicFeedBodyContent: View {
                 items: topUploaderStripViewModel.topUploaderStripItems,
                 isLoading: isLoggedIn && topUploaderStripViewModel.isTopUploaderStripLoading)
             if let selectedUP, let onChooseUP {
-                Button(action: onChooseUP) {
-                    HStack {
-                        Text("正在查看：\(selectedUP.name)").lineLimit(1)
-                        Spacer()
-                        Label("更换", systemImage: "chevron.down")
-                    }.font(.subheadline).foregroundStyle(.primary).padding(.vertical, 10)
-                }.buttonStyle(.plain).accessibilityIdentifier("dynamic.up.change")
+                Button {
+                    Haptics.light()
+                    onChooseUP()
+                } label: {
+                    HStack(spacing: 8) {
+                        HStack(spacing: 5) {
+                            Text("正在查看：").foregroundStyle(.secondary)
+                            Text(selectedUP.name).fontWeight(.semibold).foregroundStyle(appTintColor).lineLimit(1)
+                        }
+                        Spacer(minLength: 8)
+                        HStack(spacing: 4) {
+                            Text("更换 UP 主")
+                            Image(systemName: "chevron.down").font(.caption.weight(.semibold))
+                        }.font(.footnote.weight(.medium)).foregroundStyle(.secondary)
+                    }.font(.subheadline).padding(.horizontal, 14).frame(minHeight: 44).background(
+                        Color(.secondarySystemFill), in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    ).overlay {
+                        RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(
+                            Color(.separator).opacity(0.20), lineWidth: 0.5)
+                    }.contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                }.buttonStyle(.plain).padding(.bottom, 10).accessibilityIdentifier("dynamic.up.change")
             }
             if !isLoggedIn {
                 DynamicLoginEmptyState().frame(maxWidth: .infinity).padding(.top, 110)
@@ -279,12 +294,13 @@ struct DynamicFeedFooter: View {
             InlineLoadingStateView(title: "正在加载更多").padding(.vertical, 10).allowsHitTesting(false)
         } else if viewModel.hasMoreItems {
             Button {
+                Haptics.light()
                 Task { await viewModel.loadMore() }
             } label: {
                 Label("加载更多", systemImage: "chevron.down").font(.subheadline.weight(.semibold)).frame(
-                    maxWidth: .infinity
-                ).padding(.vertical, 10).foregroundStyle(.primary)
-            }.buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.small).tint(appTintColor).padding(
+                    maxWidth: .infinity, minHeight: 36
+                ).foregroundStyle(.primary)
+            }.buttonStyle(.bordered).buttonBorderShape(.capsule).tint(appTintColor).frame(minHeight: 44).padding(
                 .top, 10)
         } else {
             Text("没有更多动态了").font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.vertical, 14)

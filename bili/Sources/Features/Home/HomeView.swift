@@ -11,6 +11,27 @@ nonisolated enum HomePageSelection: Equatable {
         case .live: "直播"
         }
     }
+    var menuSystemImage: String {
+        switch self {
+        case .feed(let mode): mode.systemImage
+        case .live: "dot.radiowaves.left.and.right"
+        }
+    }
+    var toolbarSystemImage: String {
+        switch self {
+        case .feed(.recommend): "square.grid.2x2"
+        case .feed(.popular): "chart.line.uptrend.xyaxis"
+        case .live: "dot.radiowaves.left.and.right"
+        }
+    }
+}
+
+nonisolated enum HomeTopBannerPresentationPolicy {
+    static let minimumHitHeight: CGFloat = 44
+    static func autoDismissSeconds(canUndo: Bool, isAssistiveTechnologyRunning: Bool) -> Double {
+        if isAssistiveTechnologyRunning { return 7.0 }
+        return canUndo ? 4.5 : 3.2
+    }
 }
 
 nonisolated enum HomeFeedMode: String, CaseIterable, Hashable, Identifiable, Sendable {
@@ -122,9 +143,11 @@ struct HomeView: View {
 
 struct HomeFeedScreenContent: View {
     @EnvironmentObject private var dependencies: AppDependencies
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.displayScale) private var displayScale
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.openVideoOwnerRouteAction) private var openVideoOwnerRoute
     @Environment(\.restrictsHomeFeedLayoutToAdaptiveGrid) private var restrictsHomeFeedLayoutToAdaptiveGrid
     @StateObject private var runtimeSettings = HomeRuntimeSettingsStore()
     @ObservedObject var viewModel: HomeViewModel
@@ -165,6 +188,21 @@ struct HomeFeedScreenContent: View {
             }, onCardDisappear: { video in actionStore.preload.recordCardDisappearance(video) },
             onLoadMore: { video in await viewModel.loadMoreIfNeeded(current: video) },
             onRefreshFromLastSeenMarker: { actionStore.scroll.requestProgrammaticRefresh() },
+            cardMenuActions: HomeVideoCardMenuActions(
+                canAddWatchLater: dependencies.sessionStore.isLoggedIn,
+                addToWatchLater: { video in await viewModel.addVideoToWatchLater(video) },
+                openOwnerSpace: { owner in
+                    if let openVideoOwnerRoute {
+                        openVideoOwnerRoute(owner)
+                    } else {
+                        detailPath.append(owner)
+                    }
+                },
+                onCopyText: { text, toast in
+                    UIPasteboard.general.string = text
+                    Haptics.success()
+                    viewModel.presentTransientSuccessNotice(toast)
+                }),
             recommendationFeedback: HomeRecommendationFeedbackPolicy.isAvailable(mode: viewModel.mode)
                 ? HomeRecommendationFeedbackActions(
                     canSubmit: viewModel.canSubmitRecommendationFeedback,
@@ -202,38 +240,55 @@ struct HomeFeedScreenContent: View {
         }
     }
     private var topBannerOverlay: some View {
-        Group {
+        let bannerTransition: AnyTransition =
+            reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity)
+        return Group {
             if let notice = viewModel.recommendationFeedbackNotice {
                 HomeRecommendationFeedbackNoticeView(
                     notice: notice, isUndoing: viewModel.isSubmittingRecommendationFeedback,
                     onUndo: viewModel.canUndoRecommendationFeedback
-                        ? { Task { await viewModel.undoLastRecommendationFeedback() } } : nil
-                ).transition(.move(edge: .top).combined(with: .opacity)).accessibilityIdentifier(
+                        ? { Task { await viewModel.undoLastRecommendationFeedback() } } : nil,
+                    onDismiss: {
+                        Haptics.light()
+                        viewModel.clearRecommendationFeedbackNotice()
+                    }
+                ).transition(bannerTransition).accessibilityIdentifier(
                     "home.recommendation.feedbackMessage")
             } else if viewModel.pendingColdStartFreshCount > 0 {
                 Button {
+                    Haptics.light()
                     viewModel.applyPendingColdStartFreshVideos()
-                    actionStore.scroll.requestScrollToTop(animated: true)
+                    actionStore.scroll.requestScrollToTop(animated: !reduceMotion)
                 } label: {
                     HStack(spacing: 6) {
                         Image(systemName: "arrow.up").font(.caption.weight(.bold))
-                        Text("有 \(viewModel.pendingColdStartFreshCount) 条新推荐").font(.subheadline.weight(.semibold))
-                    }.foregroundStyle(.primary).padding(.horizontal, 14).padding(.vertical, 9).biliGlassEffect(
-                        interactive: true, in: Capsule())
-                }.buttonStyle(.plain).padding(.top, 10).transition(.move(edge: .top).combined(with: .opacity))
+                        Text("有 \(viewModel.pendingColdStartFreshCount) 条新推荐")
+                            .font(.subheadline.weight(.semibold)).monospacedDigit()
+                    }.foregroundStyle(.primary).padding(.horizontal, 16)
+                        .frame(minHeight: HomeTopBannerPresentationPolicy.minimumHitHeight)
+                        .biliGlassEffect(interactive: true, in: Capsule())
+                        .contentShape(Capsule())
+                }.buttonStyle(.plain).padding(.top, 10).transition(bannerTransition)
                     .accessibilityIdentifier("home.coldStart.freshFeedBanner")
             }
-        }.animation(.smooth(duration: 0.24), value: viewModel.recommendationFeedbackNotice).animation(
-            .smooth(duration: 0.24), value: viewModel.pendingColdStartFreshCount > 0
-        ).task(id: viewModel.recommendationFeedbackNotice) {
-            guard viewModel.recommendationFeedbackNotice != nil else { return }
-            let delaySeconds = viewModel.canUndoRecommendationFeedback ? 4 : 3
-            if UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning { return }
-            try? await Task.sleep(for: .seconds(delaySeconds))
-            if !Task.isCancelled, !UIAccessibility.isVoiceOverRunning, !UIAccessibility.isSwitchControlRunning {
-                viewModel.clearRecommendationFeedbackNotice()
+        }.animation(reduceMotion ? nil : .smooth(duration: 0.24), value: viewModel.recommendationFeedbackNotice)
+            .animation(reduceMotion ? nil : .smooth(duration: 0.24), value: viewModel.pendingColdStartFreshCount > 0)
+            .onChange(of: viewModel.pendingColdStartFreshCount) { oldCount, newCount in
+                if oldCount == 0, newCount > 0 {
+                    AccessibilityNotification.Announcement("有 \(newCount) 条新推荐，可轻点查看").post()
+                }
             }
-        }
+            .task(id: viewModel.recommendationFeedbackNotice) {
+                guard let notice = viewModel.recommendationFeedbackNotice else { return }
+                AccessibilityNotification.Announcement(notice.message).post()
+                let isAssistive = UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning
+                let delaySeconds = HomeTopBannerPresentationPolicy.autoDismissSeconds(
+                    canUndo: viewModel.canUndoRecommendationFeedback, isAssistiveTechnologyRunning: isAssistive)
+                try? await Task.sleep(for: .seconds(delaySeconds))
+                if !Task.isCancelled {
+                    viewModel.clearRecommendationFeedbackNotice()
+                }
+            }
     }
 }
 
@@ -253,35 +308,49 @@ struct HomeRecommendationFeedbackNoticeView: View {
     let notice: HomeRecommendationFeedbackNotice
     var isUndoing = false
     var onUndo: (() -> Void)? = nil
+    var onDismiss: (() -> Void)? = nil
     var body: some View {
         Group {
             switch notice {
             case .success(let message):
                 HStack(spacing: 10) {
-                    Image(systemName: "checkmark.circle.fill").font(.subheadline.weight(.semibold)).foregroundStyle(
-                        appTintColor
-                    ).accessibilityHidden(true)
-                    Text(message).font(.subheadline.weight(.medium)).foregroundStyle(.primary).lineLimit(2)
+                    Button {
+                        onDismiss?()
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "checkmark.circle.fill").font(.subheadline.weight(.semibold))
+                                .foregroundStyle(appTintColor).accessibilityHidden(true)
+                            Text(message).font(.subheadline.weight(.medium)).foregroundStyle(.primary).lineLimit(2)
+                        }.frame(minHeight: HomeTopBannerPresentationPolicy.minimumHitHeight).contentShape(Rectangle())
+                    }.buttonStyle(.plain)
                     if let onUndo {
                         Divider().frame(height: 16)
                         Button(action: onUndo) {
                             Text("撤销").font(.subheadline.weight(.semibold)).foregroundStyle(softBadgeTextColor)
-                                .padding(.horizontal, 12).frame(minHeight: 38).background(
+                                .padding(.horizontal, 12).frame(minHeight: 36).background(
                                     appTintColor.opacity(0.12), in: Capsule()
-                                ).contentShape(Capsule())
+                                ).padding(.vertical, 4).contentShape(Rectangle())
                         }.buttonStyle(.plain).disabled(isUndoing).accessibilityIdentifier("home.recommendation.undo")
                     }
-                }.padding(.leading, 14).padding(.trailing, onUndo == nil ? 14 : 6).padding(.vertical, 5)
-                    .frame(minHeight: 44).biliGlassEffect(interactive: true, in: Capsule())
+                }.padding(.leading, 14).padding(.trailing, onUndo == nil ? 14 : 6)
+                    .frame(minHeight: HomeTopBannerPresentationPolicy.minimumHitHeight)
+                    .biliGlassEffect(interactive: true, in: Capsule())
                     .accessibilityElement(children: .contain).accessibilityLabel(message)
+                    .accessibilityAction(named: Text("关闭提示")) { onDismiss?() }
             case .failure(let message):
-                HStack(spacing: 8) {
-                    Image(systemName: "info.circle").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
-                        .accessibilityHidden(true)
-                    Text(message).font(.subheadline).foregroundStyle(.primary).lineLimit(2)
-                }.padding(.horizontal, 14).padding(.vertical, 10).frame(minHeight: 44).biliGlassEffect(
-                    interactive: false, in: Capsule()
-                ).allowsHitTesting(false)
+                Button {
+                    onDismiss?()
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "exclamationmark.triangle.fill").font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.orange).accessibilityHidden(true)
+                        Text(message).font(.subheadline.weight(.medium)).foregroundStyle(.primary).lineLimit(2)
+                    }.padding(.horizontal, 14).padding(.vertical, 10)
+                        .frame(minHeight: HomeTopBannerPresentationPolicy.minimumHitHeight)
+                        .biliGlassEffect(interactive: true, in: Capsule())
+                        .contentShape(Capsule())
+                }.buttonStyle(.plain).accessibilityLabel(message).accessibilityHint("轻点关闭提示")
+                    .accessibilityAction(named: Text("关闭提示")) { onDismiss?() }
             }
         }.padding(.top, 10).padding(.horizontal, 16)
     }

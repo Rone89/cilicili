@@ -65,6 +65,58 @@ struct HomeFeedCellStore {
     }
 }
 
+nonisolated enum HomeSingleColumnTitlePolicy {
+    static let defaultLineLimit: Int = 2
+}
+
+nonisolated enum HomeVideoCardContextMenuPolicy {
+    static func previewCornerRadius(for mode: HomeFeedLayout) -> CGFloat {
+        switch mode {
+        case .borderedSingleColumn: 20
+        case .singleColumn, .borderedDoubleColumn: 16
+        case .doubleColumn: 15
+        }
+    }
+
+    static func normalizedBVID(for video: VideoItem) -> String? {
+        let trimmed = video.bvid.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.hasPrefix("BV") ? trimmed : nil
+    }
+
+    static func shareURL(for video: VideoItem) -> URL? {
+        if let bvid = normalizedBVID(for: video) {
+            return URL(string: "https://www.bilibili.com/video/\(bvid)")
+        }
+        if let aid = video.aid, aid > 0 {
+            return URL(string: "https://www.bilibili.com/video/av\(aid)")
+        }
+        return nil
+    }
+
+    static func hasAnyMenuAction(
+        for video: VideoItem, cardMenuActions: HomeVideoCardMenuActions?,
+        recommendationFeedback: HomeRecommendationFeedbackActions?
+    ) -> Bool {
+        if let cardMenuActions {
+            if cardMenuActions.canAddWatchLater, (video.aid ?? 0) > 0 { return true }
+            if (video.owner?.mid ?? 0) > 0 { return true }
+            if shareURL(for: video) != nil || normalizedBVID(for: video) != nil { return true }
+        }
+        if let recommendationFeedback {
+            if (video.owner?.mid ?? 0) > 0 { return true }
+            if recommendationFeedback.canSubmit, video.recommendationFeedback?.hasReasons == true { return true }
+        }
+        return false
+    }
+}
+
+struct HomeVideoCardMenuActions {
+    let canAddWatchLater: Bool
+    let addToWatchLater: (VideoItem) async -> Void
+    let openOwnerSpace: (VideoOwner) -> Void
+    let onCopyText: (String, String) -> Void
+}
+
 struct HomeFeedContentActions {
     let onVideoSelect: ((VideoItem) -> Void)?
     let onVideoTap: (VideoItem) -> Void
@@ -73,6 +125,7 @@ struct HomeFeedContentActions {
     let onCardDisappear: (VideoItem) -> Void
     let onLoadMore: (VideoItem) async -> Void
     let onRefreshFromLastSeenMarker: () async -> Void
+    var cardMenuActions: HomeVideoCardMenuActions? = nil
     var recommendationFeedback: HomeRecommendationFeedbackActions? = nil
 }
 
@@ -200,6 +253,7 @@ private struct HomeFeedSingleColumnCard: View, Equatable {
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.metrics == rhs.metrics && lhs.cell == rhs.cell && lhs.isFirstCell == rhs.isFirstCell
             && (lhs.cell.id == lhs.loadMoreTriggerCellID) == (rhs.cell.id == rhs.loadMoreTriggerCellID)
+            && lhs.actions.cardMenuActions?.canAddWatchLater == rhs.actions.cardMenuActions?.canAddWatchLater
             && lhs.actions.recommendationFeedback?.isBusy == rhs.actions.recommendationFeedback?.isBusy
     }
     var body: some View {
@@ -218,6 +272,7 @@ private struct HomeFeedDoubleColumnCard: View, Equatable {
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.metrics == rhs.metrics && lhs.cell == rhs.cell
             && (lhs.cell.id == lhs.loadMoreTriggerCellID) == (rhs.cell.id == rhs.loadMoreTriggerCellID)
+            && lhs.actions.cardMenuActions?.canAddWatchLater == rhs.actions.cardMenuActions?.canAddWatchLater
             && lhs.actions.recommendationFeedback?.isBusy == rhs.actions.recommendationFeedback?.isBusy
     }
     var body: some View {
@@ -233,6 +288,7 @@ struct HomeFeedVideoCardButton: View, Equatable {
     let actions: HomeFeedContentActions
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.metrics == rhs.metrics && lhs.video == rhs.video && lhs.display == rhs.display
+            && lhs.actions.cardMenuActions?.canAddWatchLater == rhs.actions.cardMenuActions?.canAddWatchLater
             && lhs.actions.recommendationFeedback?.canSubmit == rhs.actions.recommendationFeedback?.canSubmit
             && lhs.actions.recommendationFeedback?.canSynchronizeBlock
                 == rhs.actions.recommendationFeedback?.canSynchronizeBlock
@@ -241,7 +297,8 @@ struct HomeFeedVideoCardButton: View, Equatable {
     var body: some View {
         cardButton.modifier(
             HomeRecommendationFeedbackMenu(
-                video: video, metrics: metrics, actions: actions.recommendationFeedback,
+                video: video, metrics: metrics, cardMenuActions: actions.cardMenuActions,
+                actions: actions.recommendationFeedback,
                 onTap: { (actions.onVideoSelect ?? actions.onVideoTap)(video) },
                 onPress: { actions.onVideoPress(video) }))
     }
@@ -277,7 +334,8 @@ struct HomeFeedVideoCardLabel: View, Equatable {
             YouTubeStyleVideoFeedCardView(
                 display: display, usesGenericAuthorIcon: usesGenericAuthorIcon, placesViewAndPublishTimeTrailing: true,
                 fixedCoverAspectRatio: 16 / 9, fixedCoverSize: metrics.singleColumnFixedCoverSize,
-                coverMaximumPixelLength: 720, usesHomeTypography: true, titleLineLimit: 1,
+                coverMaximumPixelLength: 720, usesHomeTypography: true,
+                titleLineLimit: HomeSingleColumnTitlePolicy.defaultLineLimit,
                 usesLightweightCoverDuration: true
             ).equatable()
         case .borderedSingleColumn:
@@ -359,6 +417,16 @@ struct HomeFeedSkeletonSection: View {
     }
 }
 
+private struct HomeLastSeenMarkerButtonStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(configuration.isPressed ? 0.88 : 1)
+            .scaleEffect((!reduceMotion && configuration.isPressed) ? 0.98 : 1)
+            .animation(reduceMotion ? nil : .smooth(duration: 0.14), value: configuration.isPressed)
+    }
+}
+
 struct HomeFeedLastSeenMarkerCard: View {
     @Environment(\.appThemeTintColor) private var appTintColor
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -366,6 +434,7 @@ struct HomeFeedLastSeenMarkerCard: View {
     let action: () async -> Void
     var body: some View {
         Button {
+            Haptics.light()
             Task { await action() }
         } label: {
             switch metrics.mode {
@@ -388,7 +457,7 @@ struct HomeFeedLastSeenMarkerCard: View {
                     maxWidth: .infinity, alignment: .topLeading
                 ).contentShape(Rectangle())
             }
-        }.buttonStyle(.plain).accessibilityLabel("上次看到这里，轻点刷新")
+        }.buttonStyle(HomeLastSeenMarkerButtonStyle()).accessibilityLabel("上次看到这里，轻点刷新")
     }
     private func singleColumnPillLabel(usesSystemSecondaryFill: Bool) -> some View {
         let fill =
@@ -402,13 +471,13 @@ struct HomeFeedLastSeenMarkerCard: View {
                     Text("轻点刷新")
                     Image(systemName: "arrow.clockwise").font(.system(size: 11, weight: .semibold))
                 }.foregroundStyle(appTintColor)
-            }.appTypography(.homeCardMeta, fallback: .caption).fontWeight(.medium).padding(.horizontal, 14).padding(
-                .vertical, 7
-            ).background(fill, in: Capsule()).overlay {
+            }.appTypography(.homeCardMeta, fallback: .caption).fontWeight(.medium).padding(.horizontal, 15).padding(
+                .vertical, 8
+            ).frame(minHeight: 36).background(fill, in: Capsule()).overlay {
                 Capsule().strokeBorder(Color(.separator).opacity(0.22), lineWidth: 0.5)
             }.fixedSize(horizontal: true, vertical: false)
             VStack(spacing: 0) { Divider() }.frame(maxWidth: .infinity)
-        }.padding(.vertical, 6).frame(maxWidth: .infinity).contentShape(Rectangle())
+        }.frame(minHeight: 44).frame(maxWidth: .infinity).contentShape(Rectangle())
     }
     private var doubleColumnTextStack: some View {
         VStack(alignment: .leading, spacing: 5) {
@@ -460,6 +529,7 @@ struct HomeRecommendationFeedbackMenu: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let video: VideoItem
     let metrics: HomeFeedLayoutMetrics
+    var cardMenuActions: HomeVideoCardMenuActions? = nil
     let actions: HomeRecommendationFeedbackActions?
     let onTap: () -> Void
     let onPress: () -> Void
@@ -467,35 +537,59 @@ struct HomeRecommendationFeedbackMenu: ViewModifier {
     @State private var showsBlockConfirmation = false
     @State private var showsFeedbackReasons = false
     func body(content: Content) -> some View {
-        if let actions,
-            (video.owner?.mid ?? 0) > 0 || (actions.canSubmit && video.recommendationFeedback?.hasReasons == true)
+        if HomeVideoCardContextMenuPolicy.hasAnyMenuAction(
+            for: video, cardMenuActions: cardMenuActions, recommendationFeedback: actions)
         {
-            content.scaleEffect(isMenuPresented && !reduceMotion ? 0.98 : 1.0).overlay {
+            content.scaleEffect(isMenuPresented && !reduceMotion ? 0.985 : 1.0).overlay {
                 HomeRecommendationMenuInteraction(
-                    menu: { nativeMenu(actions: actions) }, onTap: onTap, onPress: onPress,
+                    previewCornerRadius: HomeVideoCardContextMenuPolicy.previewCornerRadius(for: metrics.mode),
+                    menu: { nativeMenu() }, onTap: onTap, onPress: onPress,
                     onPresentationChange: { isMenuPresented = $0 }
                 ).accessibilityHidden(true)
             }.overlay { if isMenuPresented { selectionHighlight.allowsHitTesting(false).accessibilityHidden(true) } }
-                .animation(reduceMotion ? nil : .smooth(duration: 0.18), value: isMenuPresented).accessibilityElement(children: .combine)
+                .animation(reduceMotion ? nil : .smooth(duration: 0.18), value: isMenuPresented)
+                .accessibilityElement(children: .combine)
                 .accessibilityValue(isMenuPresented ? "菜单已打开" : "").accessibilityActions {
-                    if (video.owner?.mid ?? 0) > 0, !actions.isBusy {
-                        Button("屏蔽该 UP") { showsBlockConfirmation = true }
+                    if let cardMenuActions {
+                        if cardMenuActions.canAddWatchLater, (video.aid ?? 0) > 0 {
+                            Button("添加到稍后再看") { Task { await cardMenuActions.addToWatchLater(video) } }
+                        }
+                        if let owner = video.owner, owner.mid > 0 {
+                            Button("查看 UP 主空间") { cardMenuActions.openOwnerSpace(owner) }
+                        }
+                        if let shareURL = HomeVideoCardContextMenuPolicy.shareURL(for: video) {
+                            Button("复制视频链接") {
+                                cardMenuActions.onCopyText(shareURL.absoluteString, "已复制视频链接")
+                            }
+                        }
+                        if let bvid = HomeVideoCardContextMenuPolicy.normalizedBVID(for: video) {
+                            Button("复制 BV 号") {
+                                cardMenuActions.onCopyText(bvid, "已复制 \(bvid)")
+                            }
+                        }
                     }
-                    if actions.canSubmit, !actions.isBusy, video.recommendationFeedback?.hasReasons == true {
-                        Button("不感兴趣") { showsFeedbackReasons = true }
+                    if let actions {
+                        if actions.canSubmit, !actions.isBusy, video.recommendationFeedback?.hasReasons == true {
+                            Button("不感兴趣") { showsFeedbackReasons = true }
+                        }
+                        if (video.owner?.mid ?? 0) > 0, !actions.isBusy {
+                            Button("屏蔽该 UP") { showsBlockConfirmation = true }
+                        }
                     }
                 }.confirmationDialog(blockTitle, isPresented: $showsBlockConfirmation, titleVisibility: .visible) {
-                    if let owner = video.owner {
+                    if let actions, let owner = video.owner {
                         Button("仅在本机屏蔽", role: .destructive) { Task { await actions.block(owner, false) } }
                         if actions.canSynchronizeBlock {
-                            Button("拉黑并同步到 Bilibili", role: .destructive) { Task { await actions.block(owner, true) } }
+                            Button("拉黑并同步到 Bilibili", role: .destructive) {
+                                Task { await actions.block(owner, true) }
+                            }
                         }
                     }
                     Button("取消", role: .cancel) {}
                 } message: {
                     Text("之后首页推荐将不再显示该 UP 的内容。")
                 }.confirmationDialog("不感兴趣", isPresented: $showsFeedbackReasons, titleVisibility: .visible) {
-                    if let feedback = video.recommendationFeedback {
+                    if let actions, let feedback = video.recommendationFeedback {
                         ForEach([RecommendationFeedbackKind.dislike, .feedback], id: \.self) { kind in
                             ForEach(feedback.reasons(for: kind)) { reason in
                                 Button(reason.name!) { Task { await actions.submit(video, kind, reason) } }
@@ -531,46 +625,90 @@ struct HomeRecommendationFeedbackMenu: ViewModifier {
         let name = video.owner?.name.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return name.isEmpty || name == "Unknown" || name == "未知用户" ? "屏蔽该 UP？" : "屏蔽「\(name)」？"
     }
-    private func nativeMenu(actions: HomeRecommendationFeedbackActions) -> UIMenu {
-        var items = [UIMenuElement]()
-        let attributes: UIMenuElement.Attributes = actions.isBusy ? [.disabled] : []
-        if actions.canSubmit, let feedback = video.recommendationFeedback, feedback.hasReasons {
-            let groups = [RecommendationFeedbackKind.dislike, .feedback].compactMap { kind -> UIMenu? in
-                let reasons = feedback.reasons(for: kind).map { reason in
-                    UIAction(title: reason.name!, attributes: attributes) { _ in
-                        Task { await actions.submit(video, kind, reason) }
+    private func nativeMenu() -> UIMenu {
+        var sections = [UIMenuElement]()
+        if let cardMenuActions {
+            var primaryItems = [UIMenuElement]()
+            if cardMenuActions.canAddWatchLater, (video.aid ?? 0) > 0 {
+                primaryItems.append(
+                    UIAction(title: "添加到稍后再看", image: UIImage(systemName: "clock.badge.plus")) { _ in
+                        Task { await cardMenuActions.addToWatchLater(video) }
+                    })
+            }
+            if let owner = video.owner, owner.mid > 0 {
+                primaryItems.append(
+                    UIAction(title: "查看 UP 主空间", image: UIImage(systemName: "person.crop.rectangle")) { _ in
+                        cardMenuActions.openOwnerSpace(owner)
+                    })
+            }
+            if !primaryItems.isEmpty {
+                sections.append(UIMenu(options: .displayInline, children: primaryItems))
+            }
+
+            var copyItems = [UIMenuElement]()
+            if let shareURL = HomeVideoCardContextMenuPolicy.shareURL(for: video) {
+                copyItems.append(
+                    UIAction(title: "复制视频链接", image: UIImage(systemName: "link")) { _ in
+                        cardMenuActions.onCopyText(shareURL.absoluteString, "已复制视频链接")
+                    })
+            }
+            if let bvid = HomeVideoCardContextMenuPolicy.normalizedBVID(for: video) {
+                copyItems.append(
+                    UIAction(title: "复制 BV 号", image: UIImage(systemName: "number")) { _ in
+                        cardMenuActions.onCopyText(bvid, "已复制 \(bvid)")
+                    })
+            }
+            if !copyItems.isEmpty {
+                sections.append(UIMenu(options: .displayInline, children: copyItems))
+            }
+        }
+
+        if let actions {
+            var negativeItems = [UIMenuElement]()
+            let attributes: UIMenuElement.Attributes = actions.isBusy ? [.disabled] : []
+            if actions.canSubmit, let feedback = video.recommendationFeedback, feedback.hasReasons {
+                let groups = [RecommendationFeedbackKind.dislike, .feedback].compactMap { kind -> UIMenu? in
+                    let reasons = feedback.reasons(for: kind).map { reason in
+                        UIAction(title: reason.name!, attributes: attributes) { _ in
+                            Task { await actions.submit(video, kind, reason) }
+                        }
                     }
+                    guard !reasons.isEmpty else { return nil }
+                    return UIMenu(title: kind == .dislike ? "不想看" : "反馈", options: .displayInline, children: reasons)
                 }
-                guard !reasons.isEmpty else { return nil }
-                return UIMenu(title: kind == .dislike ? "不想看" : "反馈", options: .displayInline, children: reasons)
+                negativeItems.append(UIMenu(title: "不感兴趣", image: UIImage(systemName: "hand.thumbsdown"), children: groups))
             }
-            items.append(UIMenu(title: "不感兴趣", image: UIImage(systemName: "hand.thumbsdown"), children: groups))
-        }
-        if let owner = video.owner, owner.mid > 0 {
-            var blockActions: [UIMenuElement] = [
-                UIAction(
-                    title: "仅在本机屏蔽", image: UIImage(systemName: "iphone"), attributes: attributes.union(.destructive)
-                ) { _ in Task { await actions.block(owner, false) } }
-            ]
-            if actions.canSynchronizeBlock {
-                blockActions.append(
+            if let owner = video.owner, owner.mid > 0 {
+                var blockActions: [UIMenuElement] = [
                     UIAction(
-                        title: "拉黑并同步到 Bilibili", image: UIImage(systemName: "person.crop.circle.badge.xmark"),
+                        title: "仅在本机屏蔽", image: UIImage(systemName: "iphone"),
                         attributes: attributes.union(.destructive)
-                    ) { _ in Task { await actions.block(owner, true) } })
+                    ) { _ in Task { await actions.block(owner, false) } }
+                ]
+                if actions.canSynchronizeBlock {
+                    blockActions.append(
+                        UIAction(
+                            title: "拉黑并同步到 Bilibili", image: UIImage(systemName: "person.crop.circle.badge.xmark"),
+                            attributes: attributes.union(.destructive)
+                        ) { _ in Task { await actions.block(owner, true) } })
+                }
+                let blockSubmenu = UIMenu(
+                    title: blockTitle + "\n之后首页推荐将不再显示该 UP 的内容。", options: .displayInline, children: blockActions)
+                negativeItems.append(
+                    UIMenu(
+                        title: "屏蔽该 UP", image: UIImage(systemName: "person.crop.circle.badge.xmark"),
+                        children: [blockSubmenu]))
             }
-            let blockSubmenu = UIMenu(
-                title: blockTitle + "\n之后首页推荐将不再显示该 UP 的内容。", options: .displayInline, children: blockActions)
-            items.append(
-                UIMenu(
-                    title: "屏蔽该 UP", image: UIImage(systemName: "person.crop.circle.badge.xmark"),
-                    children: [blockSubmenu]))
+            if !negativeItems.isEmpty {
+                sections.append(UIMenu(options: .displayInline, children: negativeItems))
+            }
         }
-        return UIMenu(children: items)
+        return UIMenu(children: sections)
     }
 }
 
 private struct HomeRecommendationMenuInteraction: UIViewRepresentable {
+    let previewCornerRadius: CGFloat
     let menu: () -> UIMenu
     let onTap: () -> Void
     let onPress: () -> Void
@@ -592,7 +730,7 @@ private struct HomeRecommendationMenuInteraction: UIViewRepresentable {
     final class Coordinator: NSObject, UIContextMenuInteractionDelegate {
         var parent: HomeRecommendationMenuInteraction
         private var isPresentingMenu = false
-        private let emptyPreview = UIView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
+        private var cachedSnapshotView: UIView?
         init(_ parent: HomeRecommendationMenuInteraction) { self.parent = parent }
         @objc func tap() { if !isPresentingMenu { parent.onTap() } }
         @objc func press() { parent.onPress() }
@@ -600,6 +738,7 @@ private struct HomeRecommendationMenuInteraction: UIViewRepresentable {
             _ interaction: UIContextMenuInteraction, configurationForMenuAtLocation location: CGPoint
         ) -> UIContextMenuConfiguration? {
             isPresentingMenu = true
+            cachedSnapshotView = makeCardSnapshotView(for: interaction)
             return UIContextMenuConfiguration(identifier: "homeRecommendation" as NSString, previewProvider: nil) {
                 [weak self] _ in self?.parent.menu()
             }
@@ -612,15 +751,44 @@ private struct HomeRecommendationMenuInteraction: UIViewRepresentable {
             _ interaction: UIContextMenuInteraction, configuration: UIContextMenuConfiguration,
             dismissalPreviewForItemWithIdentifier identifier: NSCopying
         ) -> UITargetedPreview? { cardPreview(interaction) }
+        private func makeCardSnapshotView(for interaction: UIContextMenuInteraction) -> UIView? {
+            guard let source = interaction.view, let window = source.window,
+                source.bounds.width > 4, source.bounds.height > 4
+            else { return nil }
+            let rectInWindow = source.convert(source.bounds, to: window)
+            let format = UIGraphicsImageRendererFormat.default()
+            format.opaque = true
+            let renderer = UIGraphicsImageRenderer(size: source.bounds.size, format: format)
+            let image = renderer.image { ctx in
+                UIColor.systemBackground.setFill()
+                ctx.fill(CGRect(origin: .zero, size: source.bounds.size))
+                window.drawHierarchy(
+                    in: CGRect(
+                        x: -rectInWindow.minX, y: -rectInWindow.minY,
+                        width: window.bounds.width, height: window.bounds.height),
+                    afterScreenUpdates: false)
+            }
+            let imageView = UIImageView(image: image)
+            imageView.frame = CGRect(origin: .zero, size: source.bounds.size)
+            imageView.contentMode = .scaleAspectFill
+            imageView.clipsToBounds = true
+            imageView.layer.cornerCurve = .continuous
+            imageView.layer.cornerRadius = parent.previewCornerRadius
+            return imageView
+        }
         private func cardPreview(_ interaction: UIContextMenuInteraction) -> UITargetedPreview? {
             guard let source = interaction.view, let window = source.window else { return nil }
+            let previewView =
+                cachedSnapshotView
+                ?? makeCardSnapshotView(for: interaction)
+                ?? UIView(frame: CGRect(origin: .zero, size: CGSize(width: max(source.bounds.width, 1), height: max(source.bounds.height, 1))))
             let parameters = UIPreviewParameters()
             parameters.backgroundColor = .clear
-            parameters.visiblePath = UIBezierPath(rect: CGRect(x: 0, y: 0, width: 1, height: 1))
-            parameters.shadowPath = UIBezierPath()
+            parameters.visiblePath = UIBezierPath(
+                roundedRect: previewView.bounds, cornerRadius: parent.previewCornerRadius)
             let center = source.convert(CGPoint(x: source.bounds.midX, y: source.bounds.midY), to: window)
             return UITargetedPreview(
-                view: emptyPreview, parameters: parameters, target: UIPreviewTarget(container: window, center: center))
+                view: previewView, parameters: parameters, target: UIPreviewTarget(container: window, center: center))
         }
         func contextMenuInteraction(
             _ interaction: UIContextMenuInteraction, willDisplayMenuFor configuration: UIContextMenuConfiguration,
@@ -632,9 +800,13 @@ private struct HomeRecommendationMenuInteraction: UIViewRepresentable {
         ) {
             parent.onPresentationChange(false)
             if let animator {
-                animator.addCompletion { [weak self] in self?.isPresentingMenu = false }
+                animator.addCompletion { [weak self] in
+                    self?.isPresentingMenu = false
+                    self?.cachedSnapshotView = nil
+                }
             } else {
                 isPresentingMenu = false
+                cachedSnapshotView = nil
             }
         }
     }

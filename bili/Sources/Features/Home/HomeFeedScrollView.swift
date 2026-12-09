@@ -217,7 +217,7 @@ struct HomeFeedScrollView<FeedContent: View>: View {
                     isRefreshing: viewModel.isRefreshing || viewModel.isUserRefreshing)
             }.onChange(of: rootTabScrollRequest) { _, request in
                 guard request != nil else { return }
-                if isAtTop, viewModel.mode == .recommend {
+                if isAtTop {
                     if !viewModel.isRefreshing, !viewModel.isUserRefreshing {
                         scrollActions.requestProgrammaticRefresh()
                     }

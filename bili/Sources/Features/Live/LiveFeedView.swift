@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import UIKit
 
 extension String {
     var nilIfEmpty: String? {
@@ -30,6 +31,22 @@ nonisolated enum LiveFeedCategoryPresentation {
     }
     static func effectiveColumnCount(baseColumnCount: Int, isAccessibilitySize: Bool) -> Int {
         isAccessibilitySize ? 1 : max(1, baseColumnCount)
+    }
+}
+
+nonisolated enum LiveFeedCardPresentationPolicy {
+    static let showsTopLeadingLiveBadge = true
+    static let liveBadgeTitle = "直播中"
+    static let categoryResetMinHitHeight: CGFloat = 44
+
+    static func shareURL(roomID: Int) -> URL? {
+        guard roomID > 0 else { return nil }
+        return URL(string: "https://live.bilibili.com/\(roomID)")
+    }
+
+    static func roomIDText(roomID: Int) -> String? {
+        guard roomID > 0 else { return nil }
+        return String(roomID)
     }
 }
 
@@ -121,16 +138,19 @@ struct LiveFeedView: View {
                             .font(.subheadline.weight(.semibold)).foregroundStyle(softBadgeTextColor).lineLimit(1)
                         Spacer(minLength: 6)
                         Button {
+                            Haptics.light()
                             viewModel.selectCategory(nil)
                         } label: {
                             HStack(spacing: 4) {
                                 Text("重置")
                                 Image(systemName: "xmark.circle.fill")
                             }.font(.caption.weight(.semibold)).foregroundStyle(softBadgeTextColor)
-                                .padding(.horizontal, 10).frame(minHeight: 34)
+                                .padding(.horizontal, 12).frame(minHeight: 34)
                                 .background(appTintColor.opacity(0.14), in: Capsule())
-                                .contentShape(Capsule())
-                        }.buttonStyle(.plain).accessibilityLabel("重置直播分区为推荐")
+                                .padding(.vertical, 5).contentShape(Rectangle())
+                        }.buttonStyle(.plain)
+                            .frame(minHeight: LiveFeedCardPresentationPolicy.categoryResetMinHitHeight)
+                            .accessibilityLabel("重置直播分区为推荐")
                             .accessibilityIdentifier("live.feed.categoryReset")
                     }.padding(.horizontal, 12).padding(.vertical, 6).frame(minHeight: 44).background(
                         appTintColor.opacity(0.10), in: RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -288,6 +308,66 @@ private struct LiveRefreshToolbarButton: View {
     }
 }
 
+private struct LiveCardPressButtonStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .contentShape(Rectangle())
+            .opacity(configuration.isPressed ? 0.93 : 1)
+            .scaleEffect((!reduceMotion && configuration.isPressed) ? 0.985 : 1)
+            .animation(reduceMotion ? nil : .smooth(duration: 0.12), value: configuration.isPressed)
+    }
+}
+
+private struct LiveRoomCardContextMenu: ViewModifier {
+    @Environment(\.openVideoOwnerRouteAction) private var openVideoOwnerRoute
+    let room: LiveRoom
+    func body(content: Content) -> some View {
+        let shareURL = LiveFeedCardPresentationPolicy.shareURL(roomID: room.roomID)
+        let roomIDText = LiveFeedCardPresentationPolicy.roomIDText(roomID: room.roomID)
+        let anchorUID = room.uid ?? 0
+        let anchorName = room.uname.nilIfEmpty ?? "主播"
+        content.contextMenu {
+            if anchorUID > 0, let openVideoOwnerRoute {
+                Section {
+                    Button {
+                        openVideoOwnerRoute(VideoOwner(mid: anchorUID, name: anchorName, face: room.face))
+                    } label: {
+                        Label("查看主播空间", systemImage: "person.crop.rectangle")
+                    }
+                }
+            }
+            if shareURL != nil || roomIDText != nil {
+                Section {
+                    if let shareURL {
+                        Button {
+                            UIPasteboard.general.string = shareURL.absoluteString
+                            Haptics.success()
+                            AccessibilityNotification.Announcement("已复制直播间链接").post()
+                        } label: {
+                            Label("复制直播间链接", systemImage: "link")
+                        }
+                    }
+                    if let roomIDText {
+                        Button {
+                            UIPasteboard.general.string = roomIDText
+                            Haptics.success()
+                            AccessibilityNotification.Announcement("已复制房间号 \(roomIDText)").post()
+                        } label: {
+                            Label("复制房间号", systemImage: "number")
+                        }
+                    }
+                    if let shareURL {
+                        ShareLink(item: shareURL, subject: Text(room.title.nilIfEmpty ?? "\(anchorName) 的直播间")) {
+                            Label("分享直播间", systemImage: "square.and.arrow.up")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 private struct LiveFeedContent: View {
     @Environment(\.openLiveRoomAction) private var openLiveRoom
     @ObservedObject var viewModel: LiveViewModel
@@ -317,9 +397,13 @@ private struct LiveFeedContent: View {
                 openLiveRoom(room)
             } label: {
                 LiveRoomCard(room: room)
-            }.buttonStyle(.plain).accessibilityIdentifier("live.feed.card.\(room.id)")
+            }.buttonStyle(LiveCardPressButtonStyle())
+                .modifier(LiveRoomCardContextMenu(room: room))
+                .accessibilityIdentifier("live.feed.card.\(room.id)")
         } else {
-            NavigationLink(value: room) { LiveRoomCard(room: room) }.buttonStyle(.plain)
+            NavigationLink(value: room) { LiveRoomCard(room: room) }
+                .buttonStyle(LiveCardPressButtonStyle())
+                .modifier(LiveRoomCardContextMenu(room: room))
                 .accessibilityIdentifier("live.feed.card.\(room.id)")
         }
     }
@@ -374,6 +458,7 @@ struct LiveFeedFooter: View {
 }
 
 struct LiveRoomCard: View {
+    @Environment(\.appThemeTintFillColor) private var appTintFillColor
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let room: LiveRoom
     private var title: String { room.title.nilIfEmpty ?? "直播间" }
@@ -390,7 +475,10 @@ struct LiveRoomCard: View {
         room.face.flatMap { URL(string: $0.normalizedBiliURL().biliAvatarThumbnailURL(size: 240)) }
     }
     private var accessibilitySummary: String {
-        [title, anchorName, areaLabel, onlineLabel.map { "\($0) 人在线" }].compactMap { $0 }.joined(separator: "，")
+        [
+            LiveFeedCardPresentationPolicy.liveBadgeTitle, title, anchorName, areaLabel,
+            onlineLabel.map { "\($0) 人在线" },
+        ].compactMap { $0 }.joined(separator: "，")
     }
     var body: some View {
         let candidates = room.coverCandidates
@@ -403,6 +491,19 @@ struct LiveRoomCard: View {
                 } placeholder: {
                     coverFallbackPlaceholder
                 }.frame(maxWidth: .infinity, maxHeight: .infinity).clipped()
+            }.overlay(alignment: .topLeading) {
+                if LiveFeedCardPresentationPolicy.showsTopLeadingLiveBadge {
+                    HStack(spacing: 4.5) {
+                        Circle().fill(appTintFillColor).frame(width: 6, height: 6)
+                        Text(LiveFeedCardPresentationPolicy.liveBadgeTitle)
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(.white)
+                    }.padding(.horizontal, 7).padding(.vertical, 3)
+                        .background(Color.black.opacity(0.54), in: Capsule())
+                        .overlay { Capsule().strokeBorder(Color.white.opacity(0.22), lineWidth: 0.5) }
+                        .padding(7)
+                        .accessibilityHidden(true)
+                }
             }.overlay(alignment: .bottom) {
                 if areaLabel != nil || onlineLabel != nil {
                     VideoCoverBottomScrim()

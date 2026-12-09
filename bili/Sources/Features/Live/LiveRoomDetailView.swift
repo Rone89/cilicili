@@ -188,9 +188,9 @@ struct LivePlayerLoadingPlaceholder: View {
                 VStack(spacing: 10) {
                     ProgressView().tint(.white)
                     VStack(spacing: 4) {
-                        Text(title).font(.footnote.weight(.semibold)).foregroundStyle(.white.opacity(0.90))
+                        Text(title).font(.footnote.weight(.semibold)).foregroundStyle(.white.opacity(0.92))
                             .lineLimit(1).minimumScaleFactor(0.82)
-                        Text(subtitle).font(.caption2).foregroundStyle(.white.opacity(0.58))
+                        Text(subtitle).font(.caption).foregroundStyle(.white.opacity(0.72))
                             .lineLimit(1).minimumScaleFactor(0.78)
                     }.padding(.horizontal, 24)
                 }
@@ -208,13 +208,17 @@ struct LivePlayerFailurePlaceholder: View {
             Image(systemName: "exclamationmark.triangle.fill").font(.title3).foregroundStyle(.orange)
                 .accessibilityHidden(true)
             Text("直播加载失败").font(.subheadline.weight(.semibold)).foregroundStyle(.white.opacity(0.95))
-            Text(message).font(.footnote).foregroundStyle(.white.opacity(0.80)).multilineTextAlignment(.center)
+            Text(message).font(.footnote).foregroundStyle(.white.opacity(0.82)).multilineTextAlignment(.center)
                 .lineLimit(3).padding(.horizontal, 28)
-            Button(action: retry) {
+            Button {
+                Haptics.light()
+                retry()
+            } label: {
                 Label("重试", systemImage: "arrow.clockwise").font(.subheadline.weight(.semibold))
-                    .frame(minHeight: 28)
-            }.buttonStyle(.borderedProminent).controlSize(.regular).tint(appTintFillColor).frame(minHeight: 40)
-        }
+                    .padding(.horizontal, 16).frame(minHeight: 36)
+            }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule).controlSize(.regular).tint(appTintFillColor)
+                .frame(minHeight: 44).contentShape(Rectangle())
+        }.onAppear { AccessibilityNotification.Announcement("直播加载失败").post() }
     }
 }
 

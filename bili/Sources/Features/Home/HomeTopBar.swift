@@ -286,7 +286,9 @@ private struct HomeModeMenuButton: View {
             })
         Menu {
             Picker("切换首页页面", selection: binding) {
-                ForEach(HomePageSelection.menuOrder, id: \.title) { item in Text(item.title).tag(item.title) }
+                ForEach(HomePageSelection.menuOrder, id: \.title) { item in
+                    Label(item.title, systemImage: item.menuSystemImage).tag(item.title)
+                }
             }
             if !hiddenTabs.isEmpty {
                 Section {
@@ -300,7 +302,8 @@ private struct HomeModeMenuButton: View {
                 }
             }
         } label: {
-            Image(systemName: "square.grid.2x2").font(.system(size: 17, weight: .semibold)).foregroundStyle(.primary)
+            Image(systemName: selection.toolbarSystemImage).font(.system(size: 17, weight: .semibold)).foregroundStyle(
+                .primary)
         }.tint(.primary).accessibilityLabel("切换首页页面").accessibilityValue(selection.title).accessibilityIdentifier(
             "home.feed.modeMenu")
     }

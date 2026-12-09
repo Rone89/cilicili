@@ -79,15 +79,22 @@ struct DynamicCommentErrorView: View {
         let cardShape = RoundedRectangle(cornerRadius: 16, style: .continuous)
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                Image(systemName: "exclamationmark.circle").foregroundStyle(.orange)
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange).accessibilityHidden(true)
                 Text("评论加载失败").font(.subheadline.weight(.semibold))
             }
             Text(message).font(.caption).foregroundStyle(.secondary).lineLimit(2)
-            Button(action: retry) { Label("重试", systemImage: "arrow.clockwise").font(.caption.weight(.semibold)) }
-                .buttonStyle(.bordered).controlSize(.small).buttonBorderShape(.capsule).tint(appTintColor)
+            Button {
+                Haptics.light()
+                retry()
+            } label: {
+                Label("重试", systemImage: "arrow.clockwise").font(.caption.weight(.semibold))
+                    .padding(.horizontal, 12).frame(minHeight: 36)
+            }.buttonStyle(.bordered).buttonBorderShape(.capsule).tint(appTintColor)
+                .frame(minHeight: 44).contentShape(Rectangle())
         }.frame(maxWidth: .infinity, alignment: .leading).padding(13).background(
             Color(.secondarySystemGroupedBackground), in: cardShape
         ).overlay { cardShape.strokeBorder(Color(.separator).opacity(0.24), lineWidth: 0.6) }
+            .onAppear { AccessibilityNotification.Announcement("评论加载失败").post() }
     }
 }
 
@@ -273,10 +280,15 @@ struct DynamicCommentsHeader: View {
     var showsInlineComposer = true
     var commentCount: Int?
     var openCommentComposer: (() -> Void)?
+    private var formattedCountText: String? {
+        guard let commentCount, commentCount > 0 else { return nil }
+        return BiliFormatters.compactCount(commentCount)
+    }
     var body: some View {
         if showsInlineComposer {
             CommentHeaderBar(
-                selectedSort: selectedSort, canCompose: canCompose, onOpenCommentComposer: openCommentComposer,
+                selectedSort: selectedSort, replyCountText: formattedCountText, canCompose: canCompose,
+                isInputDisabled: !canCompose, onOpenCommentComposer: openCommentComposer,
                 selectSort: { selectedSort = $0 })
         } else {
             HStack(alignment: .center, spacing: 8) {
@@ -361,11 +373,13 @@ struct DynamicCommentsFooter: View {
             InlineLoadingStateView(title: "正在加载更多评论").padding(.vertical, 10)
         } else if case .failed(let message) = viewModel.loadMoreState {
             Button {
+                Haptics.light()
                 Task { await viewModel.loadMore() }
             } label: {
                 Label("评论加载失败，点按重试", systemImage: "arrow.clockwise").font(.caption.weight(.semibold)).foregroundStyle(
                     .secondary
-                ).lineLimit(1).minimumScaleFactor(0.82).frame(maxWidth: .infinity).padding(.vertical, 10)
+                ).lineLimit(1).minimumScaleFactor(0.82).frame(maxWidth: .infinity, minHeight: 44)
+                    .contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityHint(message)
         } else if viewModel.hasMoreComments {
             Color.clear.frame(height: 18).onAppear { Task { await viewModel.loadMore() } }.id(
@@ -375,10 +389,11 @@ struct DynamicCommentsFooter: View {
                 InlineLoadingStateView(title: "正在展开折叠评论").padding(.vertical, 10)
             } else {
                 Button {
+                    Haptics.light()
                     Task { await viewModel.loadFoldedComments() }
                 } label: {
                     Label(foldCard.bottomText, systemImage: "chevron.down").font(.caption.weight(.semibold))
-                        .frame(maxWidth: .infinity).padding(.vertical, 10)
+                        .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
                 }.buttonStyle(.plain).foregroundStyle(CommentPalette.replyAction)
                     .accessibilityIdentifier("comments.expandFolded")
             }
@@ -506,6 +521,7 @@ struct DynamicCommentRepliesSheetPresentation: Identifiable {
 }
 
 struct DynamicCommentRepliesSheet: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dismiss) private var dismiss
     let rootComment: Comment
     @ObservedObject var replyStore: DynamicCommentReplyStore
@@ -633,11 +649,21 @@ struct DynamicCommentRepliesSheet: View {
                             try? await Task.sleep(for: .milliseconds(isLoaded ? 180 : 120))
                             guard !Task.isCancelled else { return }
                             if isLoaded { didCompleteLoadedAnchorScroll = true }
-                            withAnimation(.easeInOut(duration: 0.25)) { proxy.scrollTo(targetID, anchor: .center) }
+                            if reduceMotion {
+                                proxy.scrollTo(targetID, anchor: .center)
+                            } else {
+                                withAnimation(.easeInOut(duration: 0.25)) { proxy.scrollTo(targetID, anchor: .center) }
+                            }
                         }.onChange(of: treeCoordinator.focusScrollRevision) { _, _ in
                             guard let targetID = treeCoordinator.focusedNodeID else { return }
                             DispatchQueue.main.async {
-                                withAnimation(.easeInOut(duration: 0.25)) { proxy.scrollTo(targetID, anchor: .center) }
+                                if reduceMotion {
+                                    proxy.scrollTo(targetID, anchor: .center)
+                                } else {
+                                    withAnimation(.easeInOut(duration: 0.25)) {
+                                        proxy.scrollTo(targetID, anchor: .center)
+                                    }
+                                }
                             }
                         }
                 }.environment(\.commentReplyChainProvider) { target in
@@ -689,6 +715,7 @@ struct DynamicCommentRepliesSheet: View {
 }
 
 private struct DynamicCommentDialogPageView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let rootComment, focusReply: Comment
     @ObservedObject var replyStore: DynamicCommentReplyStore
     let replyToComment: (Comment) -> Void
@@ -703,7 +730,10 @@ private struct DynamicCommentDialogPageView: View {
                     DynamicCommentReplyRootView(comment: rootComment, reply: { replyToComment(rootComment) }).padding(
                         .horizontal, horizontalPadding
                     ).padding(.vertical, 14)
-                    Divider()
+                    CommentSheetSectionBand()
+                    Text("对话上下文").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                        .padding(.horizontal, horizontalPadding).padding(.top, 10).padding(.bottom, 4)
+                        .accessibilityAddTraits(.isHeader)
                     DynamicCommentDialogContent(
                         rootComment: rootComment, focusReply: focusReply, replyToComment: replyToComment,
                         replyStore: replyStore)
@@ -726,7 +756,7 @@ private struct DynamicCommentDialogPageView: View {
     private func scrollToFocusedReply(using proxy: ScrollViewProxy, replyIDs: [Int], animated: Bool) {
         guard replyIDs.contains(focusReply.id) else { return }
         DispatchQueue.main.async {
-            if animated {
+            if animated && !reduceMotion {
                 withAnimation(.easeInOut(duration: 0.22)) { proxy.scrollTo(focusReply.id, anchor: .center) }
             } else {
                 proxy.scrollTo(focusReply.id, anchor: .center)

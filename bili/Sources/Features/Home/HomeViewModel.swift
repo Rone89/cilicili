@@ -1,6 +1,7 @@
 import Combine
 import Foundation
 import SwiftUI
+import UIKit
 
 private enum RecommendationUndoRecord {
     case feedback(
@@ -478,6 +479,29 @@ private enum RecommendationUndoRecord {
     func clearRecommendationFeedbackNotice() {
         recommendationFeedbackNotice = nil
         clearRecommendationUndo()
+    }
+    func presentTransientSuccessNotice(_ message: String) {
+        clearRecommendationUndo()
+        recommendationFeedbackNotice = .success(message)
+    }
+    func addVideoToWatchLater(_ video: VideoItem) async {
+        guard let aid = video.aid, aid > 0 else {
+            clearRecommendationUndo()
+            UINotificationFeedbackGenerator().notificationOccurred(.warning)
+            recommendationFeedbackNotice = .failure("当前视频暂不支持稍后再看")
+            return
+        }
+        do {
+            let context = try await pageCoordinator.api.libraryManagementContext(purpose: .historyRead)
+            try await pageCoordinator.api.setWatchLater(aid: aid, added: true, context: context)
+            clearRecommendationUndo()
+            Haptics.success()
+            recommendationFeedbackNotice = .success("已添加到稍后再看")
+        } catch {
+            clearRecommendationUndo()
+            UINotificationFeedbackGenerator().notificationOccurred(.warning)
+            recommendationFeedbackNotice = .failure("添加到稍后再看失败：\(error.localizedDescription)")
+        }
     }
     private func clearRecommendationUndo() {
         activeRecommendationUndo = nil

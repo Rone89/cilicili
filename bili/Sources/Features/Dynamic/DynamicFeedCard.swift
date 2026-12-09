@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 // MARK: - Display Model & Cell Store
 
@@ -60,6 +61,7 @@ struct DynamicFeedCardDisplayModel {
     let publishTimeText: String
     let usesHomeVideoCardStyle, usesSeparatedDynamicLayout, supportsDetailNavigation: Bool
     let initialLikeCount: Int
+    let rawReplyCount, rawRepostCount: Int?
     let commentTitle, repostTitle: String
     let shareURL: URL?
     let shareTitle, shareMessage: String
@@ -106,6 +108,8 @@ struct DynamicFeedCardDisplayModel {
             isForward: item.isForward || item.original != nil, hasVideo: video != nil || pgc != nil,
             hasLive: live != nil, hasPaidContent: paidContent != nil, hasArticle: item.article != nil)
         self.initialLikeCount = item.likeCount ?? 0
+        self.rawReplyCount = item.replyCount
+        self.rawRepostCount = item.repostCount
         self.commentTitle = Self.statTitle(count: item.replyCount, fallback: "评论")
         self.repostTitle = Self.statTitle(count: item.repostCount, fallback: "转发")
         self.shareURL = Self.shareURL(item: item, video: video, live: live, paidContent: paidContent) ?? pgc?.jumpURL
@@ -463,6 +467,7 @@ private struct DynamicDetailView: View {
                         canComment: commentsViewModel.canLoadComments,
                         openComment: { richCommentComposerTarget = .dynamic },
                         onLikeStateChange: { currentLikeCount = $0.likeCount },
+                        onShowToast: { commentActionCoordinator.showToast($0) },
                         performLike: { try await api.setDynamicLike(dynamicID: display.dynamicID, liked: $0) }
                     )
                 }
@@ -590,6 +595,76 @@ struct DynamicFeedAuthorHeader: View {
     }
 }
 
+private struct DynamicVideoPostContextMenu: ViewModifier {
+    @EnvironmentObject private var dependencies: AppDependencies
+    @Environment(\.openVideoOwnerRouteAction) private var openVideoOwnerRoute
+    let video: VideoItem
+    let onNotice: ((String) -> Void)?
+    func body(content: Content) -> some View {
+        let shareURL = HomeVideoCardContextMenuPolicy.shareURL(for: video)
+        let bvid = HomeVideoCardContextMenuPolicy.normalizedBVID(for: video)
+        content.contextMenu {
+            Section {
+                if let aid = video.aid, aid > 0, dependencies.sessionStore.isLoggedIn {
+                    Button {
+                        Task { @MainActor in
+                            do {
+                                let ctx = try await dependencies.api.libraryManagementContext(purpose: .historyRead)
+                                try await dependencies.api.setWatchLater(aid: aid, added: true, context: ctx)
+                                Haptics.success()
+                                AccessibilityNotification.Announcement("已添加到稍后再看").post()
+                                onNotice?("已添加到稍后再看")
+                            } catch {
+                                UINotificationFeedbackGenerator().notificationOccurred(.warning)
+                                AccessibilityNotification.Announcement("添加到稍后再看失败").post()
+                                onNotice?("添加到稍后再看失败")
+                            }
+                        }
+                    } label: {
+                        Label("添加到稍后再看", systemImage: "clock.badge.plus")
+                    }
+                }
+                if let owner = video.owner, owner.mid > 0, let openVideoOwnerRoute {
+                    Button {
+                        openVideoOwnerRoute(owner)
+                    } label: {
+                        Label("查看 UP 主空间", systemImage: "person.crop.rectangle")
+                    }
+                }
+            }
+            if shareURL != nil || bvid != nil {
+                Section {
+                    if let shareURL {
+                        Button {
+                            UIPasteboard.general.string = shareURL.absoluteString
+                            Haptics.success()
+                            AccessibilityNotification.Announcement("已复制视频链接").post()
+                            onNotice?("已复制视频链接")
+                        } label: {
+                            Label("复制视频链接", systemImage: "link")
+                        }
+                    }
+                    if let bvid {
+                        Button {
+                            UIPasteboard.general.string = bvid
+                            Haptics.success()
+                            AccessibilityNotification.Announcement("已复制 \(bvid)").post()
+                            onNotice?("已复制 \(bvid)")
+                        } label: {
+                            Label("复制 BV 号", systemImage: "number")
+                        }
+                    }
+                    if let shareURL {
+                        ShareLink(item: shareURL, subject: Text(video.title)) {
+                            Label("分享视频", systemImage: "square.and.arrow.up")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 struct DynamicHomeVideoFeedCard: View {
     let video: VideoItem
     let display: DynamicFeedCardDisplayModel
@@ -597,6 +672,7 @@ struct DynamicHomeVideoFeedCard: View {
     let contentWidth: CGFloat?
     let usesExternalHorizontalInsets: Bool
     let onShowComments: () -> Void
+    @State private var externalNotice: String?
     private var horizontalContentInset: CGFloat { usesExternalHorizontalInsets ? 0 : 12 }
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -604,15 +680,16 @@ struct DynamicHomeVideoFeedCard: View {
             VideoRouteLink(video) {
                 VStack(alignment: .leading, spacing: 9) {
                     VStack(alignment: .leading, spacing: 0) {
-                        DynamicVideoTitleText(video.title, style: .feed, lineLimit: 1)
+                        DynamicVideoTitleText(
+                            video.title, style: .feed, lineLimit: HomeSingleColumnTitlePolicy.defaultLineLimit)
                     }.padding(.horizontal, horizontalContentInset)
                     if let videoDisplay = display.videoDisplay { DynamicFeedVideoCover(display: videoDisplay) }
                 }.contentShape(Rectangle()).accessibilityElement(children: .combine).accessibilityLabel(
                     "视频 \(video.title)")
-            }
+            }.modifier(DynamicVideoPostContextMenu(video: video) { externalNotice = $0 })
             DynamicFeedActionBar(
                 display: display, initialIsLiked: initialIsLiked, initialLikeCount: display.initialLikeCount,
-                onShowComments: onShowComments)
+                externalNotice: $externalNotice, onShowComments: onShowComments)
         }.padding(.top, 5).padding(.bottom, 7).frame(maxWidth: .infinity, alignment: .leading)
     }
 }
@@ -758,13 +835,39 @@ nonisolated struct DynamicLikeDisplayState: Equatable, Sendable {
     }
 }
 
+nonisolated enum DynamicActionBarAccessibilityPolicy {
+    static func likeSystemImage(isLiked: Bool) -> String {
+        isLiked ? "hand.thumbsup.fill" : "hand.thumbsup"
+    }
+
+    static func shareAccessibilityLabel(count: Int?) -> String {
+        guard let count, count > 0 else { return "分享动态" }
+        return "分享动态，\(BiliFormatters.compactCount(count)) 次转发"
+    }
+
+    static func commentAccessibilityLabel(count: Int?) -> String {
+        guard let count, count > 0 else { return "评论" }
+        return "评论，\(BiliFormatters.compactCount(count)) 条"
+    }
+
+    static func likeAccessibilityLabel(isLiked: Bool, count: Int) -> String {
+        let verb = isLiked ? "已点赞" : "点赞"
+        return count > 0 ? "\(verb)，\(BiliFormatters.compactCount(count))" : verb
+    }
+
+    static func noticeDurationSeconds(isAssistiveTechnologyRunning: Bool) -> Double {
+        isAssistiveTechnologyRunning ? 5.0 : 2.8
+    }
+}
+
 struct DynamicActionPillLabel: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let title, systemImage: String
     var body: some View {
-        Label(title, systemImage: systemImage).font(.caption.weight(.semibold)).labelStyle(.titleAndIcon).lineLimit(1)
-            .minimumScaleFactor(0.78).allowsTightening(true).frame(maxWidth: .infinity, minHeight: 28).padding(
-                .horizontal, 3
-            ).dynamicActionHitTarget()
+        Label(title, systemImage: systemImage).font(.caption.weight(.semibold)).labelStyle(.titleAndIcon)
+            .monospacedDigit().contentTransition(reduceMotion ? .identity : .numericText())
+            .lineLimit(1).minimumScaleFactor(0.78).allowsTightening(true)
+            .frame(maxWidth: .infinity, minHeight: 32).padding(.horizontal, 3).dynamicActionHitTarget()
     }
 }
 
@@ -772,6 +875,7 @@ struct DynamicActionPill: View {
     @Environment(\.appThemeTintColor) private var appTintColor
     @Environment(\.videoDetailActionButtonStyle) private var actionButtonStyle
     let title, systemImage: String
+    var accessibilityTitle: String? = nil
     let isSelected: Bool
     var isDisabled = false
     let action: () -> Void
@@ -779,6 +883,8 @@ struct DynamicActionPill: View {
         Button(action: action) { DynamicActionPillLabel(title: title, systemImage: systemImage) }
             .dynamicActionButtonAppearance(usesPlainStyle: actionButtonStyle.usesPlainStyle, prominent: isSelected)
             .tint(isSelected ? appTintColor : .secondary).disabled(isDisabled)
+            .accessibilityLabel(accessibilityTitle ?? title)
+            .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 
@@ -797,10 +903,12 @@ extension View {
 
 struct DynamicFeedActionBar: View {
     @EnvironmentObject private var dependencies: AppDependencies
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.videoDetailActionButtonStyle) private var actionButtonStyle
     let display: DynamicFeedCardDisplayModel
     let initialIsLiked: Bool
     let initialLikeCount: Int
+    var externalNotice: Binding<String?>?
     let onShowComments: () -> Void
     @State private var likeState: DynamicLikeDisplayState
     @State private var isMutatingLike = false
@@ -808,11 +916,13 @@ struct DynamicFeedActionBar: View {
     @State private var actionMessageTask: Task<Void, Never>?
     init(
         display: DynamicFeedCardDisplayModel, initialIsLiked: Bool, initialLikeCount: Int,
+        externalNotice: Binding<String?>? = nil,
         onShowComments: @escaping () -> Void
     ) {
         self.display = display
         self.initialIsLiked = initialIsLiked
         self.initialLikeCount = initialLikeCount
+        self.externalNotice = externalNotice
         self.onShowComments = onShowComments
         _likeState = State(initialValue: DynamicLikeDisplayState(isLiked: initialIsLiked, likeCount: initialLikeCount))
     }
@@ -820,21 +930,28 @@ struct DynamicFeedActionBar: View {
         DynamicLikeDisplayState(isLiked: initialIsLiked, likeCount: initialLikeCount)
     }
     var body: some View {
+        let noticeTransition: AnyTransition =
+            reduceMotion
+            ? .opacity : .opacity.combined(with: .scale(scale: 0.94, anchor: .bottomTrailing))
         Group {
             if actionButtonStyle.usesPlainStyle { actionRow } else { GlassEffectContainer(spacing: 8) { actionRow } }
         }.frame(maxWidth: .infinity).padding(.top, 3).overlay(alignment: .bottomTrailing) {
             if let actionMessage {
                 Text(actionMessage).font(.caption.weight(.semibold)).foregroundStyle(.primary).lineLimit(1).padding(
                     .horizontal, 12
-                ).frame(height: 32).biliGlassEffect(interactive: false, in: Capsule())
-                    .accessibilityLabel(actionMessage).padding(.trailing, 12).padding(.bottom, 10).transition(
-                    .opacity.combined(with: .scale(scale: 0.94, anchor: .bottomTrailing))
-                ).allowsHitTesting(false)
+                ).frame(minHeight: 34).biliGlassEffect(interactive: false, in: Capsule())
+                    .accessibilityLabel(actionMessage).padding(.trailing, 12).padding(.bottom, 10)
+                    .transition(noticeTransition).allowsHitTesting(false)
             }
         }.onDisappear {
             actionMessageTask?.cancel()
             actionMessageTask = nil
         }.onChange(of: sourceLikeState) { _, state in if !isMutatingLike { likeState = state } }
+            .onChange(of: externalNotice?.wrappedValue) { _, incoming in
+                guard let incoming, !incoming.isEmpty else { return }
+                showActionMessage(incoming, playsFeedback: false)
+                externalNotice?.wrappedValue = nil
+            }
     }
     private var actionRow: some View {
         HStack(spacing: 8) {
@@ -844,19 +961,33 @@ struct DynamicFeedActionBar: View {
                 }.dynamicActionButtonAppearance(usesPlainStyle: actionButtonStyle.usesPlainStyle, prominent: false)
                     .tint(.secondary).frame(maxWidth: .infinity).simultaneousGesture(
                         TapGesture().onEnded { Haptics.light() }
-                    ).accessibilityLabel("分享动态")
+                    ).accessibilityLabel(
+                        DynamicActionBarAccessibilityPolicy.shareAccessibilityLabel(count: display.rawRepostCount))
             } else {
-                DynamicActionPill(title: display.repostTitle, systemImage: "square.and.arrow.up", isSelected: false) {
+                DynamicActionPill(
+                    title: display.repostTitle, systemImage: "square.and.arrow.up",
+                    accessibilityTitle: DynamicActionBarAccessibilityPolicy.shareAccessibilityLabel(
+                        count: display.rawRepostCount),
+                    isSelected: false
+                ) {
                     showActionMessage("暂无可分享链接")
                 }.frame(maxWidth: .infinity)
             }
-            DynamicActionPill(title: display.commentTitle, systemImage: "bubble.left", isSelected: false) {
+            DynamicActionPill(
+                title: display.commentTitle, systemImage: "bubble.left",
+                accessibilityTitle: DynamicActionBarAccessibilityPolicy.commentAccessibilityLabel(
+                    count: display.rawReplyCount),
+                isSelected: false
+            ) {
                 Haptics.light()
                 onShowComments()
             }.frame(maxWidth: .infinity)
             DynamicActionPill(
                 title: DynamicFeedCardDisplayModel.statTitle(count: likeState.likeCount, fallback: "点赞"),
-                systemImage: "hand.thumbsup", isSelected: likeState.isLiked, isDisabled: isMutatingLike,
+                systemImage: DynamicActionBarAccessibilityPolicy.likeSystemImage(isLiked: likeState.isLiked),
+                accessibilityTitle: DynamicActionBarAccessibilityPolicy.likeAccessibilityLabel(
+                    isLiked: likeState.isLiked, count: likeState.likeCount),
+                isSelected: likeState.isLiked, isDisabled: isMutatingLike,
                 action: toggleLike
             ).frame(maxWidth: .infinity)
         }.frame(maxWidth: .infinity)
@@ -866,6 +997,7 @@ struct DynamicFeedActionBar: View {
         let account = dependencies.sessionStore.credentialSnapshot(
             for: .interaction, multiAccountEnabled: dependencies.libraryStore.multiAccountEnabled)
         guard account.isLoggedIn else {
+            UINotificationFeedbackGenerator().notificationOccurred(.warning)
             showActionMessage("请先登录账号", playsFeedback: false)
             return
         }
@@ -873,13 +1005,21 @@ struct DynamicFeedActionBar: View {
         let previousState = likeState
         let targetState = previousState.toggled()
         isMutatingLike = true
-        withAnimation(.snappy(duration: 0.2)) { likeState = targetState }
+        if reduceMotion {
+            likeState = targetState
+        } else {
+            withAnimation(.snappy(duration: 0.2)) { likeState = targetState }
+        }
         Task { @MainActor in
             do {
                 try await dependencies.api.setDynamicLike(dynamicID: display.dynamicID, liked: targetState.isLiked)
-                showActionMessage(targetState.isLiked ? "已点赞" : "已取消点赞", playsFeedback: false)
             } catch {
-                withAnimation(.snappy(duration: 0.2)) { likeState = previousState }
+                if reduceMotion {
+                    likeState = previousState
+                } else {
+                    withAnimation(.snappy(duration: 0.2)) { likeState = previousState }
+                }
+                UINotificationFeedbackGenerator().notificationOccurred(.warning)
                 showActionMessage("操作失败：\(error.localizedDescription)", playsFeedback: false)
             }
             isMutatingLike = false
@@ -887,12 +1027,24 @@ struct DynamicFeedActionBar: View {
     }
     private func showActionMessage(_ message: String, playsFeedback: Bool = true) {
         if playsFeedback { Haptics.light() }
+        AccessibilityNotification.Announcement(message).post()
         actionMessageTask?.cancel()
-        withAnimation(.snappy(duration: 0.18)) { actionMessage = message }
+        if reduceMotion {
+            actionMessage = message
+        } else {
+            withAnimation(.snappy(duration: 0.18)) { actionMessage = message }
+        }
+        let isAssistive = UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning
+        let durationSeconds = DynamicActionBarAccessibilityPolicy.noticeDurationSeconds(
+            isAssistiveTechnologyRunning: isAssistive)
         actionMessageTask = Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 1_100_000_000)
+            try? await Task.sleep(for: .seconds(durationSeconds))
             guard !Task.isCancelled else { return }
-            withAnimation(.snappy(duration: 0.18)) { actionMessage = nil }
+            if reduceMotion {
+                actionMessage = nil
+            } else {
+                withAnimation(.snappy(duration: 0.18)) { actionMessage = nil }
+            }
         }
     }
 }
