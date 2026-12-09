@@ -9004,3 +9004,14 @@
   - 真机 `RCe2027`（`iPhone 18 Pro Max`，UDID `00008160-001C311028434036`）：编译 `Release` Build `2.0.3 (690)` 成功（`** BUILD SUCCEEDED **`），经 `SKIP_BUILD=1 ./scripts/install_device.sh` 签名校验通过（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `9ffd5c45605c1879a5213bac2581b95d5b878fb0172661e81755ff926fddf79c`），已原位覆盖安装并成功自动拉起应用。
 - **待真机验收**：
   - 待用户在真机 `RCe2027`（Build `690`）手动浅色模式下（即使系统处于深色模式）复核：视频播放页弹出的「播放设置」「收藏」「投币支持」「弹幕设置」「解码与播放信息」「清晰度」「播放队列」等全部弹窗均呈现清透浅色毛玻璃，且顶部播放器状态栏仍维持白色清晰可见；动态页单列/转发视频卡与视频详情页的中文标题不再在右侧留出大片空位而提前换行，同时英文单词保持完整不被切断。
+
+
+### 本轮更新（2026-12-09：合并并同步 PR #77 全屏跨窗口挂载闪退修复（#76）到真机测试分支，Build 691 / 692）
+- **分支与工作区**：远端 `Rone89/cilicili:main` 已通过 `--squash` 合并 PR #77（提交 `48288b5a`，关闭 #76）；当前真机测试 worktree `/Users/rayc/Desktop/ccswift/build/worktrees/ui-hig-polish`（分支 `feat/apple-hig-ui-polish`）已零冲突 `cherry-pick` 该修复（提交 `699fe43f`，本地未推送；主仓 `/Users/rayc/Desktop/ccswift` 保持干净）。
+- **已合入改动**（`VideoFullscreenPresentation.swift`、`VideoFullscreenPresentationTests.swift`）：
+  - `VideoFullscreenStageController.mountStageAndLoanContent` 校验 `hostView.window` 非空且与 `surfaceHost.window` 同窗；新增 `loanContentContainer(from:inside:)` 对滞留在窗口外的播放容器先 `reclaim` 回原父控制器窗口再同窗重新借出；挂载 `stageRootView` 前移除 `stageView` 内除本次借出容器以外的残留视图；附带 `testPhysicalRotationMountReturnsStrandedContentHomeBeforeItEntersTheWindow` 回归单测。
+- **已验证结果**（复用主仓共享 `Xcode-27` 缓存）：
+  - `iPhone 18 Pro Max (iOS 27.0)` 模拟器（UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，Build `2.0.3 (691)`，`-parallel-testing-enabled NO`）：`VideoFullscreenPresentationTests` **21/21 全部通过**（含新增滞留回归用例）且 `SheetAppearanceAndTitleWrapTests` **4/4 通过**，共 **25/25 通过**（`** TEST SUCCEEDED **`，0 失败）。
+  - 真机 `RCe2027`（`iPhone 18 Pro Max`，UDID `00008160-001C311028434036`）：编译 `Release` Build `2.0.3 (692)` 成功（`** BUILD SUCCEEDED **`），通过 `make device-install` 完成签名校验（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `bae4187abca60fd9f606595ffc5b2f84cc018596921df7a86dbe5ddbfc5c44bf`），已原位覆盖安装并成功自动拉起应用。
+- **待真机验收**：
+  - 待用户在真机 `RCe2027`（Build `692`）快速打开视频立即点全屏、反复进出横屏全屏与物理旋转横屏，确认全屏过渡流畅无闪退。
