@@ -848,7 +848,7 @@ struct LiveStreamQualityMenuItem: Identifiable, Hashable {
         liveDanmakuStartDate = Date()
         liveDanmakuRenderStore.updatePlaybackTime(0)
         let service = LiveDanmakuService(roomID: roomID, api: api,
-            onDiagnostics: { [weak self] event in self?.handleLiveDanmakuDiagnosticEvent(event) },
+            onDiagnosticBatch: { [weak self] events in self?.handleLiveDanmakuDiagnosticEvents(events) },
             onItems: { [weak self] items in self?.appendLiveDanmakuItems(items) })
         liveDanmakuService = service
         service.start()
@@ -893,15 +893,19 @@ struct LiveStreamQualityMenuItem: Identifiable, Hashable {
     }
     func startLiveDanmakuClock() {
         liveDanmakuClockTask?.cancel()
-        liveDanmakuClockTask = Task { [weak self] in
+        liveDanmakuClockTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 2_000_000_000)
-                guard !Task.isCancelled else { return }
-                await MainActor.run {
-                    guard let self, let liveDanmakuStartDate = self.liveDanmakuStartDate else { return }
-                    self.liveDanmakuRenderStore.updatePlaybackTime(
-                        max(0, Date().timeIntervalSince(liveDanmakuStartDate)))
-                }
+                guard let self else { return }
+                let isPlaying = (self.playerViewModel?.isPlaying ?? false) || (self.playerViewModel?.wantsAutoplay ?? true)
+                let env = PlaybackEnvironment.current
+                let interval = LivePlaybackPolicy.liveDanmakuClockIntervalNanoseconds(
+                    isPlaying: isPlaying, isPowerConstrained: env.isLowPowerModeEnabled || env.isThermallyConstrained)
+                try? await Task.sleep(nanoseconds: interval)
+                guard !Task.isCancelled, let liveDanmakuStartDate = self.liveDanmakuStartDate else { return }
+                let stillActive = (self.playerViewModel?.isPlaying ?? false) || (self.playerViewModel?.wantsAutoplay ?? true)
+                guard stillActive else { continue }
+                self.liveDanmakuRenderStore.updatePlaybackTime(
+                    max(0, Date().timeIntervalSince(liveDanmakuStartDate)))
             }
         }
     }
@@ -944,6 +948,12 @@ struct LiveStreamQualityMenuItem: Identifiable, Hashable {
     }
     func handleLiveDanmakuDiagnosticEvent(_ event: LiveDanmakuDiagnosticEvent) {
         liveDanmakuDiagnosticsDraft.apply(event)
+        liveDanmakuRenderStore.updateConnectionState(
+            phase: liveDanmakuDiagnosticsDraft.phase, error: liveDanmakuDiagnosticsDraft.lastError)
+    }
+    func handleLiveDanmakuDiagnosticEvents(_ events: [LiveDanmakuDiagnosticEvent]) {
+        guard !events.isEmpty else { return }
+        for event in events { liveDanmakuDiagnosticsDraft.apply(event) }
         liveDanmakuRenderStore.updateConnectionState(
             phase: liveDanmakuDiagnosticsDraft.phase, error: liveDanmakuDiagnosticsDraft.lastError)
     }

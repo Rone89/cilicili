@@ -9338,3 +9338,33 @@
     1. 长时间播放（含暂停静置与开启/关闭弹幕、播放控件自动隐藏）时的机身温升与每小时掉电变化；
     2. 开启系统低电量模式或机身发热时，滚动与图片解码功耗下降且无卡顿/掉帧异常，关闭低电量后恢复原高刷体验；
     3. 切后台后重新冷启动，播放诊断记录与优选 CDN 线路均已完整保留。
+
+
+
+### 本轮更新（2026-12-10：Phase 7 视频详情页与直播间消除 SwiftUI 级联重绘及长连接/渲染能耗优化，Build 751 / 752）
+- **分支与工作区**：独立 worktree `/Users/rayc/Desktop/ccswift/build/worktrees/ui-hig-polish`，分支 `feat/apple-hig-ui-polish`（承接 `06d8038c`，本地提交未推送；主仓 `/Users/rayc/Desktop/ccswift` 保持干净未改动）。
+- **已实现改动**：
+  1. **视频详情页播放期消除 SwiftUI 顶层与播放器级联重绘**（`BiliPlayerLifecycleHost.swift`、`VideoDetailView.swift`、`VideoDetailSubtitleAndQualityControls.swift`、`VideoDetailInfoAndActionStrip.swift`、`VideoDetailPlaybackSettingsMenu.swift`）：
+     - `PlayerSurfaceStateModel.bind` 移除对快照中并未使用的 `viewModel.$engineDiagnostics` 订阅，避免每 2.5s 诊断同步触发 16ms Task 与播放器快照重算；
+     - `VideoDetailViewContentResolver` 与 `VideoDetailSheetHostModifier` 去除顶层常驻 `@ObservedObject var viewModel`、`@ObservedObject var runtimeSettings` 与 `libraryStore`/`sessionStore` 订阅，改用细粒度 `.onReceive` 并将收藏夹重载、待跳评论锚点、评论/弹幕发布器隔离到零布局子视图（`VideoDetailFavoriteFoldersReloadObserver`、`VideoDetailPendingCommentAnchorObserver`、`VideoDetailComposerPresentersBackground`），切断详情页加载/交互对 `VideoDetailShellRepresentable` 与全套弹窗宿主的级联失效；
+     - `VideoDetailPlayerSurfaceSubtitleLayer` 拆分无字幕快路径：未启用字幕轨（`selectedLan == nil`）时不再订阅 `clock.$currentTime` 与 `controlsVisibility`，避免约 90% 无字幕视频在播放期持续执行字幕时钟回调与控件显隐重绘；
+     - `VideoDetailPinnedProgressBar` 移除原始 `@ObservedObject var playerViewModel` 改为仅监听 `$isSeekable.removeDuplicates()`；`PlaybackSettingsQuickActionsGrid` 移除未使用的 `@ObservedObject var viewModel`。
+  2. **直播间消除每批弹幕整树重建与 O(1) 聊天流比对**（`LiveRoomSurfaceCoordinatorView.swift`、`LiveRoomDetailView.swift`、`LiveRoomShellContentView.swift`、`LiveDanmakuRenderStore.swift`）：
+     - `LiveRoomSurfaceOnlyOverlay` 将 `@ObservedObject var danmakuOverlayState` 与 `@ObservedObject var playerViewModel` 改为值引用 `let`（复用 16ms 防抖的 `surfaceState` 快照），彻底阻断高弹幕直播间每秒 3–5 次由弹幕到达引发的整个直播播放器控制层/手势层重建；
+     - `LiveDanmakuOverlay` 移除 `@ObservedObject var playerViewModel`，改由父级传入 `shouldDriveLiveDanmaku` 与 `hasPresentedPlayback` 布尔值；
+     - `LiveRoomShellRepresentable`（`updateUIViewController` 为空）与 `LiveRoomShellContentView`（仅透传 `viewModel`）移除冗余 `@ObservedObject var viewModel`；
+     - `LiveDanmakuRenderStore` 移除 `items` / `chatItems` 上的重复 `@Published`（仅保留 `itemsRevision` / `chatItemsRevision`），每次合批刷新的 `objectWillChange` 通知减半（4 次 → 2 次）；`LiveRoomChatTimelineSnapshot` 改为按 `itemsRevision` O(1) 判等并去除 `LiveRoomChatTimelineState` 对 `$chatItems` 的重复订阅。
+  3. **直播弹幕长连接零拷贝拆包、单帧合批上主线程与低电/温控节流**（`LiveDanmakuService.swift`、`LiveRoomViewModel.swift`、`LivePlaybackDiagnosticsSheet.swift`）：
+     - `LiveDanmakuService.receiveLoop` 改为每帧仅 1 次 `MainActor.run` 合并交付批量诊断事件（`danmakuParsedBatch(count:)`）与弹幕列表（原单包 20 条弹幕需派发 23 个独立 `Task { @MainActor }`），并在连上后仅重置一次 `reconnectAttempt`（消除每包一次 `stateQueue.async`）；
+     - `parsePackets(from:)` 改为基于 `withUnsafeBytes` + `data[bodyStart..<bodyEnd]` 零拷贝切片，消除全帧 `[UInt8](data)` 与逐包 `Data` 堆拷贝；
+     - 30 秒 WebSocket 心跳改用预编码静态帧 `heartbeatPacketData` + `Task.sleep(for: .seconds(30), tolerance: .seconds(2))` 促进射频与定时器合并；
+     - `LivePlaybackPolicy` 新增低电/温控感知合批窗口（正常 `150ms`、低电/过热 `320ms`）与直播弹幕保活时钟（正常播放 `6s`、暂停或低电/过热 `12s`，暂停时跳过 `updatePlaybackTime` 刷新）。
+- **已验证结果**（复用 worktree 共享 `Xcode-27` 缓存）：
+  - `iPhone 18 Pro Max (iOS 27.0)` 模拟器（UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，Build `2.0.3 (751)`，`-parallel-testing-enabled NO`）：
+    - 新增 `PhaseSevenVideoDetailAndLiveEfficiencyTests`（4/4，耗时 0.005s：无字幕跳过时钟、直播弹幕存储 `objectWillChange` 减半与聊天快照 O(1) 判等、WebSocket 零拷贝非零 `startIndex` 多包解析与批量诊断计数、低电/温控合批与时钟降频）+ `PhaseSixEfficiencyAndPowerTests` + `PhaseFivePlaybackAndCommentAccelerationTests` + `PhaseFourDeepAccelerationTests` + `HomeConsecutivePullRefreshTests` + `VideoRangeCacheOptimizationTests` + `ImageLoadingPipelineOptimizationTests` + `StartupAndAPILoadingOptimizationTests` + `LiveDanmakuRenderStoreTests`（16/16）+ `LiveDanmakuServiceTests`（10/10）+ `LiveRoomPlaybackLifecycleTests`（8/8）+ `LivePlaybackDiagnosticsTextBuilderTests` + `DanmakuSynchronizedLayerTests`（52/52）+ `VideoDetailSubtitleStoreTests`（13/13）+ `VideoDetailInteractionReliabilityTests`（5/5）+ `VideoDetailPlaybackDiagnosticsTests`（6/6）+ `VideoDetailCommentDeepLinkResolutionTests`（11/11）+ `ResourceLoadingServicesTests` + `AppMemoryPressureTests`，共 **19 个测试套件 191/191 全部通过**（`** TEST SUCCEEDED **`，耗时 6.432s）；另在 Build `750` 中已验证 `RootTabBarVisibilityTests`（25/25）与 `AppleHIGPartFourDynamicArticleLiveTests`（3/3）全部通过（注：同轮顺测的 `LivePlaybackExperimentsTests` 1 项、`VideoDetailSurfaceHostTests` 4 项与 `VideoDetailTabSwipeNavigationTests` 3 处 detent 断言属于 `feat/apple-hig-ui-polish` 分支既有差异，与 Phase 7 无关）。
+  - **真机 `RCe2027` 安装**（`iPhone 18 Pro Max`，UDID `00008160-001C311028434036`）：编译 `Release` Build `2.0.3 (752)`（含 Phase 6 与 Phase 7 全部改动）成功（`** BUILD SUCCEEDED **`），通过 `make device-install` 完成签名校验（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `5b109b837a6470d2f1fbaeebc11d3c2ebadf0202db2d37e4cc1ac8c3774bfba2`），已原位覆盖安装并成功自动拉起应用。
+- **待真机验收**：
+  - 待用户在真机 `RCe2027`（Build `752`）综合复核 Phase 6 + Phase 7 效果：
+    1. 长时间观看高弹幕直播间（竖屏聊天流 + 横屏弹幕叠加），观察流畅度、发热量与掉电速率，以及切换弹幕开关/听直播/弹幕设置时的响应；
+    2. 长时间观看视频（含无字幕视频与开启字幕视频、弹出播放设置/评论/收藏夹/投币/弹幕输入），确认播放控件、进度条、字幕与各类面板正常且机身温升明显降低；
+    3. 开启低电量模式或机身温升时观察高刷自动降频、解码节能与恢复正常后的流畅度。

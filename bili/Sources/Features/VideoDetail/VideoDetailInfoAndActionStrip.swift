@@ -1273,22 +1273,24 @@ struct VideoDetailPinnedProgressBar: View {
     static let height: CGFloat = 28
     static let visibleHeight: CGFloat = 3
     static let expandedVisibleHeight: CGFloat = 7
-    @ObservedObject var playerViewModel: PlayerStateViewModel
+    let playerViewModel: PlayerStateViewModel
     @ObservedObject var playbackClock: PlayerPlaybackClock
     let onPrepareSeek: (Double) -> Void
+    @State private var isPlayerSeekable: Bool
     @State var isScrubbing = false
     @State var scrubProgress = 0.0
     @State var lastPreparedProgress = -1.0
     init(playerViewModel: PlayerStateViewModel, onPrepareSeek: @escaping (Double) -> Void) {
-        _playerViewModel = ObservedObject(wrappedValue: playerViewModel)
+        self.playerViewModel = playerViewModel
         _playbackClock = ObservedObject(wrappedValue: playerViewModel.playbackClock)
+        _isPlayerSeekable = State(initialValue: playerViewModel.canSeek)
         self.onPrepareSeek = onPrepareSeek
     }
     static func clamped(_ progress: Double) -> Double { min(max(progress, 0), 1) }
     var displayedProgress: Double { isScrubbing ? Self.clamped(scrubProgress) : playbackProgress }
     var playbackProgress: Double { Self.clamped(playbackClock.displayProgress) }
     var resolvedDuration: TimeInterval? { playbackClock.duration ?? playerViewModel.displayDuration }
-    var canSeek: Bool { playerViewModel.canSeek && (resolvedDuration ?? 0) > 0 }
+    var canSeek: Bool { (isPlayerSeekable || playerViewModel.canSeek) && (resolvedDuration ?? 0) > 0 }
     private var canInteract: Bool { canSeek && !playerViewModel.isTerminated }
     var displayedTime: TimeInterval {
         guard isScrubbing, let duration = resolvedDuration, duration > 0 else {
@@ -1365,6 +1367,10 @@ struct VideoDetailPinnedProgressBar: View {
                     }
                 }.allowsHitTesting(canSeek).disabled(!canSeek)
         }.frame(height: Self.height)
+        .onReceive(playerViewModel.$isSeekable.removeDuplicates()) { _ in
+            let nextSeekable = playerViewModel.canSeek
+            if isPlayerSeekable != nextSeekable { isPlayerSeekable = nextSeekable }
+        }
     }
     private func seek(to progress: Double, beginsInteraction: Bool = true) {
         guard canInteract else { return }

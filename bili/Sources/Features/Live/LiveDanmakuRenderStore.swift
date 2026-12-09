@@ -3,9 +3,9 @@ import Foundation
 import SwiftUI
 
 @MainActor final class LiveDanmakuRenderStore: ObservableObject {
-    @Published private(set) var items: [DanmakuItem] = []
+    private(set) var items: [DanmakuItem] = []
     @Published private(set) var itemsRevision = 0
-    @Published private(set) var chatItems: [DanmakuItem] = []
+    private(set) var chatItems: [DanmakuItem] = []
     @Published private(set) var chatItemsRevision = 0
     @Published private(set) var playbackTime: TimeInterval = 0
     @Published private(set) var isEnabled: Bool
@@ -106,8 +106,11 @@ import SwiftUI
     }
     private func schedulePendingLiveItemsFlush() {
         guard !defersRenderedUpdates, !pendingLiveItems.isEmpty, pendingLiveItemsFlushTask == nil else { return }
+        let env = PlaybackEnvironment.current
+        let delay = LivePlaybackPolicy.danmakuRenderBatchWindowNanoseconds(
+            isPowerConstrained: env.isLowPowerModeEnabled || env.isThermallyConstrained)
         pendingLiveItemsFlushTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: LivePlaybackPolicy.danmakuRenderBatchWindowNanoseconds)
+            try? await Task.sleep(nanoseconds: delay)
             guard let self, !Task.isCancelled else { return }
             self.pendingLiveItemsFlushTask = nil
             self.flushPendingLiveItems()
@@ -243,20 +246,20 @@ struct LiveDanmakuOverlaySnapshot: Equatable {
 
 struct LiveDanmakuOverlay: View {
     @ObservedObject var state: LiveDanmakuOverlayState
-    @ObservedObject var playerViewModel: PlayerStateViewModel
+    let shouldDriveLiveDanmaku: Bool
+    let hasPresentedPlayback: Bool
     let usesLandscapeChrome: Bool
     let isLayoutTransitioning: Bool
     let videoAspectRatio: CGFloat
     var body: some View {
         let snapshot = state.snapshot
-        let shouldDriveLiveDanmaku = playerViewModel.isPlaying || playerViewModel.wantsAutoplay
         let isVisibleInCurrentOrientation = usesLandscapeChrome || !snapshot.settings.hidesInPortrait
         GeometryReader { proxy in
             DanmakuOverlayView(
                 items: snapshot.items, itemsRevision: snapshot.itemsRevision, currentTime: snapshot.playbackTime,
                 isPlaying: shouldDriveLiveDanmaku, playbackRate: 1,
                 isEnabled: snapshot.isEnabled && isVisibleInCurrentOrientation,
-                hasPresentedPlayback: playerViewModel.hasPresentedPlayback || shouldDriveLiveDanmaku,
+                hasPresentedPlayback: hasPresentedPlayback || shouldDriveLiveDanmaku,
                 isLoadShedding: false, settings: snapshot.settings, topInset: usesLandscapeChrome ? 28 : 8,
                 bottomInset: usesLandscapeChrome ? 84 : 54, isLayoutTransitioning: isLayoutTransitioning,
                 playbackClock: nil, onPlaybackTime: nil, clockMode: .standalone

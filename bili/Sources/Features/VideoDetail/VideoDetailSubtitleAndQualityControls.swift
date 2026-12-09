@@ -253,10 +253,8 @@ extension VideoDetailViewModel {
 }
 
 struct VideoDetailPlayerSurfaceSubtitleLayer: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var store: VideoDetailSubtitleStore
-    @ObservedObject private var cueState: VideoDetailSubtitleStore.CueState
-    @ObservedObject var controlsVisibility: PlayerPlaybackControlsVisibilityModel
+    let controlsVisibility: PlayerPlaybackControlsVisibilityModel
     let clock: PlayerPlaybackClock
     let cid: Int?
     let isFullscreen: Bool
@@ -268,7 +266,6 @@ struct VideoDetailPlayerSurfaceSubtitleLayer: View {
         loadTracks: @escaping () async -> Void
     ) {
         self.store = store
-        self._cueState = ObservedObject(wrappedValue: store.cueState)
         self.controlsVisibility = controlsVisibility
         self.clock = clock
         self.cid = cid
@@ -276,7 +273,7 @@ struct VideoDetailPlayerSurfaceSubtitleLayer: View {
         self.contentInsets = contentInsets
         self.loadTracks = loadTracks
     }
-    private enum Layout {
+    fileprivate enum Layout {
         static let horizontalPadding: CGFloat = 24
         static let bottomPadding: CGFloat = 24
         static let portraitBottomPaddingWithControls: CGFloat = 48
@@ -284,6 +281,9 @@ struct VideoDetailPlayerSurfaceSubtitleLayer: View {
         static let portraitFontSize: CGFloat = 16
         static let fullscreenFontScale: CGFloat = 1.5
         static let backgroundOpacity: Double = 0.67
+    }
+    nonisolated static func shouldObservePlaybackClock(selectedLan: String?) -> Bool {
+        selectedLan?.isEmpty == false
     }
     static func resolvedBottomPadding(controlsVisible: Bool, isFullscreen: Bool, contentBottomInset: CGFloat) -> CGFloat
     {
@@ -300,19 +300,45 @@ struct VideoDetailPlayerSurfaceSubtitleLayer: View {
         let base = Layout.portraitFontSize * (isFullscreen ? Layout.fullscreenFontScale : 1)
         return (base * resolvedCaptionScale(for: relativeCharacterSize)).rounded()
     }
+    var body: some View {
+        Group {
+            if Self.shouldObservePlaybackClock(selectedLan: store.selectedLan) {
+                VideoDetailActiveSubtitleCueOverlay(
+                    store: store, cueState: store.cueState, controlsVisibility: controlsVisibility, clock: clock,
+                    isFullscreen: isFullscreen, contentInsets: contentInsets)
+            } else if let message = store.loadErrorMessage {
+                VideoDetailSubtitleLoadErrorOverlay(
+                    message: message, controlsVisibility: controlsVisibility, isFullscreen: isFullscreen,
+                    contentInsets: contentInsets)
+            } else {
+                Color.clear
+            }
+        }.allowsHitTesting(false).task(id: cid) { await loadTracks() }
+    }
+}
+
+private struct VideoDetailActiveSubtitleCueOverlay: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let store: VideoDetailSubtitleStore
+    @ObservedObject var cueState: VideoDetailSubtitleStore.CueState
+    @ObservedObject var controlsVisibility: PlayerPlaybackControlsVisibilityModel
+    let clock: PlayerPlaybackClock
+    let isFullscreen: Bool
+    let contentInsets: EdgeInsets
     private var fontSize: CGFloat {
-        Self.resolvedFontSize(
+        VideoDetailPlayerSurfaceSubtitleLayer.resolvedFontSize(
             isFullscreen: isFullscreen, relativeCharacterSize: MACaptionAppearanceGetRelativeCharacterSize(.user, nil))
     }
+    private var controlsVisibilityAreVisible: Bool { controlsVisibility.isVisible && controlsVisibility.opacity > 0.5 }
     private var bottomPadding: CGFloat {
-        Self.resolvedBottomPadding(
+        VideoDetailPlayerSurfaceSubtitleLayer.resolvedBottomPadding(
             controlsVisible: controlsVisibilityAreVisible, isFullscreen: isFullscreen,
             contentBottomInset: contentInsets.bottom)
     }
     private var horizontalPadding: CGFloat {
-        Layout.horizontalPadding + max(0, max(contentInsets.leading, contentInsets.trailing))
+        VideoDetailPlayerSurfaceSubtitleLayer.Layout.horizontalPadding
+            + max(0, max(contentInsets.leading, contentInsets.trailing))
     }
-    private var controlsVisibilityAreVisible: Bool { controlsVisibility.isVisible && controlsVisibility.opacity > 0.5 }
     var body: some View {
         VStack(spacing: 0) {
             Spacer(minLength: 0)
@@ -320,21 +346,40 @@ struct VideoDetailPlayerSurfaceSubtitleLayer: View {
                 Text(cue.content).font(.system(size: fontSize, weight: .semibold)).foregroundStyle(.white)
                     .multilineTextAlignment(.center).lineLimit(3).padding(.horizontal, 10).padding(.vertical, 5)
                     .background(
-                        Color.black.opacity(Layout.backgroundOpacity),
+                        Color.black.opacity(VideoDetailPlayerSurfaceSubtitleLayer.Layout.backgroundOpacity),
                         in: RoundedRectangle(cornerRadius: 6, style: .continuous)
                     ).padding(.horizontal, horizontalPadding).shadow(color: .black.opacity(0.55), radius: 3, x: 0, y: 1)
                     .padding(.bottom, bottomPadding).animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: bottomPadding)
-            } else if let message = store.loadErrorMessage {
-                Text(message).font(.system(size: 13, weight: .medium)).foregroundStyle(.white.opacity(0.9)).padding(
-                    .horizontal, 10
-                ).padding(.vertical, 5).background(
-                    Color.black.opacity(Layout.backgroundOpacity),
-                    in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-                ).padding(.horizontal, horizontalPadding).padding(.bottom, bottomPadding)
             }
-        }.allowsHitTesting(false).onReceive(clock.$currentTime) { time in store.updateCurrentCue(at: time) }.task(
-            id: cid
-        ) { await loadTracks() }
+        }.onReceive(clock.$currentTime) { time in store.updateCurrentCue(at: time) }
+    }
+}
+
+private struct VideoDetailSubtitleLoadErrorOverlay: View {
+    let message: String
+    @ObservedObject var controlsVisibility: PlayerPlaybackControlsVisibilityModel
+    let isFullscreen: Bool
+    let contentInsets: EdgeInsets
+    private var controlsVisibilityAreVisible: Bool { controlsVisibility.isVisible && controlsVisibility.opacity > 0.5 }
+    private var bottomPadding: CGFloat {
+        VideoDetailPlayerSurfaceSubtitleLayer.resolvedBottomPadding(
+            controlsVisible: controlsVisibilityAreVisible, isFullscreen: isFullscreen,
+            contentBottomInset: contentInsets.bottom)
+    }
+    private var horizontalPadding: CGFloat {
+        VideoDetailPlayerSurfaceSubtitleLayer.Layout.horizontalPadding
+            + max(0, max(contentInsets.leading, contentInsets.trailing))
+    }
+    var body: some View {
+        VStack(spacing: 0) {
+            Spacer(minLength: 0)
+            Text(message).font(.system(size: 13, weight: .medium)).foregroundStyle(.white.opacity(0.9)).padding(
+                .horizontal, 10
+            ).padding(.vertical, 5).background(
+                Color.black.opacity(VideoDetailPlayerSurfaceSubtitleLayer.Layout.backgroundOpacity),
+                in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+            ).padding(.horizontal, horizontalPadding).padding(.bottom, bottomPadding)
+        }
     }
 }
 

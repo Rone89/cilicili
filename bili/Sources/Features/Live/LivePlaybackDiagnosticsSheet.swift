@@ -301,6 +301,13 @@ nonisolated enum LivePlaybackPolicy {
     static let slowStartupThresholdMilliseconds = 2_200
     static let slowStartupRouteSwitchDelayMilliseconds = 2_200
     static let stalledFMP4StartupRouteSwitchDelayMilliseconds = 4_500
+    static func danmakuRenderBatchWindowNanoseconds(isPowerConstrained: Bool) -> UInt64 {
+        isPowerConstrained ? 320_000_000 : danmakuRenderBatchWindowNanoseconds
+    }
+    static func liveDanmakuClockIntervalNanoseconds(isPlaying: Bool, isPowerConstrained: Bool) -> UInt64 {
+        if !isPlaying || isPowerConstrained { return 12_000_000_000 }
+        return 6_000_000_000
+    }
 }
 
 nonisolated struct LiveRotationSurfaceStabilityPolicy: Equatable {

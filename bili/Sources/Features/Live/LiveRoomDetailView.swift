@@ -135,7 +135,7 @@ struct LiveRoomShellRepresentable: UIViewControllerRepresentable {
     @EnvironmentObject private var dependencies: AppDependencies
     @Environment(\.openVideoOwnerRouteAction) private var openVideoOwnerRoute
     @Environment(\.navigationHistoryContext) private var navigationHistory
-    @ObservedObject var viewModel: LiveRoomViewModel
+    let viewModel: LiveRoomViewModel
     let usesTransparentNavigationBar: Bool
     @Binding var hidesSystemChrome: Bool
     var onVideoSheetContextChange: (AppVideoSheetContext) -> Void = { _ in }

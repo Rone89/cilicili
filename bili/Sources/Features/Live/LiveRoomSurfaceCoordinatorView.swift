@@ -246,10 +246,10 @@ private struct LiveRoomSurfaceRoot: View {
 private struct LiveRoomSurfaceOnlyOverlay: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
-    @ObservedObject var playerViewModel: PlayerStateViewModel
+    let playerViewModel: PlayerStateViewModel
     @ObservedObject var state: LiveRoomSurfaceHost.State
     @ObservedObject var playbackControlsVisibility: PlayerPlaybackControlsVisibilityModel
-    @ObservedObject var danmakuOverlayState: LiveDanmakuOverlayState
+    let danmakuOverlayState: LiveDanmakuOverlayState
     @ObservedObject var viewModel: LiveRoomViewModel
     @ObservedObject private var libraryStore: LibraryStore
     let dependencies: AppDependencies
@@ -336,7 +336,10 @@ private struct LiveRoomSurfaceOnlyOverlay: View {
                         .allowsHitTesting(!state.isBareSurfaceTransitionActive)
                 }
                 if !viewModel.isLiveListenModeEnabled {
-                    LiveDanmakuOverlay(state: danmakuOverlayState, playerViewModel: playerViewModel,
+                    LiveDanmakuOverlay(
+                        state: danmakuOverlayState,
+                        shouldDriveLiveDanmaku: surfaceState.isPlaying || playerViewModel.wantsAutoplay,
+                        hasPresentedPlayback: surfaceState.hasPresentedPlayback,
                         usesLandscapeChrome: state.usesLandscapeChrome,
                         isLayoutTransitioning: state.isBareSurfaceTransitionActive,
                         videoAspectRatio: state.videoAspectRatio).allowsHitTesting(false).zIndex(2.5)

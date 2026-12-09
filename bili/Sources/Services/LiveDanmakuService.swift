@@ -34,6 +34,7 @@ nonisolated enum LiveDanmakuDiagnosticEvent: Sendable {
     case endpointAttempt(index: Int, total: Int, endpoint: String)
     case endpointFailed(endpoint: String, error: String)
     case danmakuParsed
+    case danmakuParsedBatch(count: Int)
     case itemsDelivered(count: Int)
     case reconnectScheduled(error: String)
     case stopped
@@ -80,6 +81,7 @@ nonisolated struct LiveDanmakuDiagnosticSnapshot: Equatable, Sendable {
         case .messageReceived: if phase != .rendering { phase = .receiving }
         case .authReply: if phase != .rendering { phase = .waitingForPackets }
         case .danmakuParsed: danmakuCommandCount += 1
+        case .danmakuParsedBatch(let count): danmakuCommandCount += max(0, count)
         case .itemsDelivered(let count):
             deliveredItemCount += count
             phase = .rendering
@@ -509,6 +511,7 @@ nonisolated final class LiveDanmakuRawWebSocket: LiveDanmakuTransport, @unchecke
 nonisolated final class LiveDanmakuService: @unchecked Sendable {
     typealias ItemHandler = @MainActor ([DanmakuItem]) -> Void
     typealias DiagnosticHandler = @MainActor (LiveDanmakuDiagnosticEvent) -> Void
+    typealias DiagnosticBatchHandler = @MainActor ([LiveDanmakuDiagnosticEvent]) -> Void
     private enum Operation {
         static let heartbeat = 2
         static let heartbeatReply = 3
@@ -572,10 +575,12 @@ nonisolated final class LiveDanmakuService: @unchecked Sendable {
     }
     private struct ParseResult {
         var items: [DanmakuItem] = []
-        var events: [LiveDanmakuDiagnosticEvent] = []
+        var danmakuParsedCount = 0
+        var sawAuthReply = false
         mutating func append(_ other: ParseResult) {
-            items.append(contentsOf: other.items)
-            events.append(contentsOf: other.events)
+            if !other.items.isEmpty { items.append(contentsOf: other.items) }
+            danmakuParsedCount += other.danmakuParsedCount
+            if other.sawAuthReply { sawAuthReply = true }
         }
     }
     private struct LiveMessagePayload {
@@ -590,7 +595,7 @@ nonisolated final class LiveDanmakuService: @unchecked Sendable {
     private let api: BiliAPIClient
     private let session: URLSession
     private let onItems: ItemHandler
-    private let onDiagnostics: DiagnosticHandler?
+    private let onDiagnosticBatch: DiagnosticBatchHandler?
     private let logger = Logger(subsystem: "cc.bili", category: "LiveDanmaku")
     private let stateQueue = DispatchQueue(label: "cc.bili.live-danmaku.state")
     private var activeTransport: (any LiveDanmakuTransport)?
@@ -599,10 +604,21 @@ nonisolated final class LiveDanmakuService: @unchecked Sendable {
     private var reconnectAttempt = 0
     private let startDate = Date()
     private static let authenticationTimeoutNanoseconds: UInt64 = 5_000_000_000
-    init(roomID: Int, api: BiliAPIClient, onDiagnostics: DiagnosticHandler? = nil, onItems: @escaping ItemHandler) {
+    init(
+        roomID: Int, api: BiliAPIClient, onDiagnostics: DiagnosticHandler? = nil,
+        onDiagnosticBatch: DiagnosticBatchHandler? = nil, onItems: @escaping ItemHandler
+    ) {
         self.roomID = roomID
         self.api = api
-        self.onDiagnostics = onDiagnostics
+        if let onDiagnosticBatch {
+            self.onDiagnosticBatch = onDiagnosticBatch
+        } else if let onDiagnostics {
+            self.onDiagnosticBatch = { events in
+                for event in events { onDiagnostics(event) }
+            }
+        } else {
+            self.onDiagnosticBatch = nil
+        }
         self.onItems = onItems
         self.session = URLSession(configuration: .default)
     }
@@ -664,8 +680,8 @@ nonisolated final class LiveDanmakuService: @unchecked Sendable {
         }
     }
     private func emitDiagnostic(_ event: LiveDanmakuDiagnosticEvent) {
-        guard let onDiagnostics else { return }
-        Task { @MainActor in onDiagnostics(event) }
+        guard let onDiagnosticBatch else { return }
+        Task { @MainActor in onDiagnosticBatch([event]) }
     }
     private func setActiveTransport(_ transport: any LiveDanmakuTransport) async -> Bool {
         await withCheckedContinuation { continuation in
@@ -827,22 +843,24 @@ nonisolated final class LiveDanmakuService: @unchecked Sendable {
             group.cancelAll()
         }
     }
+    private static let heartbeatPacketData = encodePacket(operation: Operation.heartbeat, body: Data())
     private func startHeartbeat(on transport: any LiveDanmakuTransport) async {
         heartbeatTask?.cancel()
         emitDiagnostic(.heartbeatStarted)
         heartbeatTask = Task { [weak self] in
             guard let self else { return }
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 30_000_000_000)
+                try? await Task.sleep(for: .seconds(30), tolerance: .seconds(2))
                 guard !Task.isCancelled, await self.isCurrentTransport(transport) else { return }
                 do {
-                    try await transport.send(Self.encodePacket(operation: Operation.heartbeat, body: Data()))
+                    try await transport.send(Self.heartbeatPacketData)
                 } catch { self.emitDiagnostic(.reconnectScheduled(error: error.localizedDescription)) }
             }
         }
     }
     private func receiveLoop(_ transport: any LiveDanmakuTransport, awaitsAuthentication: Bool) async throws {
         var awaitsAuthentication = awaitsAuthentication
+        var hasResetReconnectAttempt = false
         while !Task.isCancelled {
             let data: Data
             do {
@@ -857,20 +875,37 @@ nonisolated final class LiveDanmakuService: @unchecked Sendable {
                 switch authenticationReply {
                 case .accepted:
                     awaitsAuthentication = false
-                    stateQueue.async { [weak self] in self?.reconnectAttempt = 0 }
+                    if !hasResetReconnectAttempt {
+                        hasResetReconnectAttempt = true
+                        stateQueue.async { [weak self] in self?.reconnectAttempt = 0 }
+                    }
                     await startHeartbeat(on: transport)
                 case .rejected(let code): throw ConnectionError.authenticationRejected(code: code)
                 }
-            } else if !awaitsAuthentication {
+            } else if !awaitsAuthentication && !hasResetReconnectAttempt {
+                hasResetReconnectAttempt = true
                 stateQueue.async { [weak self] in self?.reconnectAttempt = 0 }
             }
-            emitDiagnostic(.messageReceived)
             let result = Self.parseItems(from: data, roomID: roomID, startDate: startDate)
-            result.events.forEach(emitDiagnostic)
-            guard !result.items.isEmpty else { continue }
-            emitDiagnostic(.itemsDelivered(count: result.items.count))
-            await onItems(result.items)
+            let batchEvents = Self.makeFrameDiagnosticEvents(for: result)
+            let items = result.items
+            if onDiagnosticBatch != nil || !items.isEmpty {
+                let diagBatch = onDiagnosticBatch
+                let itemsHandler = onItems
+                await MainActor.run {
+                    if let diagBatch, !batchEvents.isEmpty { diagBatch(batchEvents) }
+                    if !items.isEmpty { itemsHandler(items) }
+                }
+            }
         }
+    }
+    private static func makeFrameDiagnosticEvents(for result: ParseResult) -> [LiveDanmakuDiagnosticEvent] {
+        var events: [LiveDanmakuDiagnosticEvent] = [.messageReceived]
+        events.reserveCapacity(4)
+        if result.sawAuthReply { events.append(.authReply) }
+        if result.danmakuParsedCount > 0 { events.append(.danmakuParsedBatch(count: result.danmakuParsedCount)) }
+        if !result.items.isEmpty { events.append(.itemsDelivered(count: result.items.count)) }
+        return events
     }
     private func receiveMessage(on transport: any LiveDanmakuTransport, authenticationTimeout: Bool) async throws
         -> Data {
@@ -950,9 +985,25 @@ nonisolated final class LiveDanmakuService: @unchecked Sendable {
         for packet in parsePackets(from: data) {
             if packet.operation == Operation.command {
                 result.append(parseCommandPacket(packet, roomID: roomID, startDate: startDate))
-            } else if packet.operation == Operation.authReply { result.events.append(.authReply) }
+            } else if packet.operation == Operation.authReply { result.sawAuthReply = true }
         }
         return result
+    }
+    static func parseWebSocketFrame(
+        _ data: Data, roomID: Int, startDate: Date
+    ) -> (items: [DanmakuItem], danmakuParsedCount: Int, sawAuthReply: Bool) {
+        let parsed = parseItems(from: data, roomID: roomID, startDate: startDate)
+        return (parsed.items, parsed.danmakuParsedCount, parsed.sawAuthReply)
+    }
+    static func encodePacketForTesting(operation: Int, version: Int = 1, body: Data) -> Data {
+        var data = Data()
+        data.appendBE(UInt32(16 + body.count))
+        data.appendBE(UInt16(16))
+        data.appendBE(UInt16(version))
+        data.appendBE(UInt32(operation))
+        data.appendBE(UInt32(1))
+        data.append(body)
+        return data
     }
     private static func parseCommandPacket(_ packet: Packet, roomID: Int, startDate: Date) -> ParseResult {
         switch packet.version {
@@ -970,22 +1021,33 @@ nonisolated final class LiveDanmakuService: @unchecked Sendable {
         }
     }
     private static func parsePackets(from data: Data) -> [Packet] {
+        let totalCount = data.count
+        guard totalCount >= 16 else { return [] }
+        let baseIndex = data.startIndex
         var packets = [Packet]()
-        var offset = 0
-        let bytes = [UInt8](data)
-        while offset + 16 <= bytes.count {
-            let packetLength = Int(bytes.readBE(UInt32.self, at: offset))
-            let headerLength = Int(bytes.readBE(UInt16.self, at: offset + 4))
-            let version = Int(bytes.readBE(UInt16.self, at: offset + 6))
-            let operation = Int(bytes.readBE(UInt32.self, at: offset + 8))
-            guard packetLength >= headerLength, headerLength >= 16, offset + packetLength <= bytes.count else { break }
-            packets.append(
-                Packet(
-                    version: version, operation: operation,
-                    body: Data(bytes[(offset + headerLength)..<(offset + packetLength)])))
-            offset += packetLength
+        data.withUnsafeBytes { rawBuffer in
+            let bytes = rawBuffer.bindMemory(to: UInt8.self)
+            var offset = 0
+            while offset + 16 <= totalCount {
+                let packetLength = Int(readBE32(bytes, at: offset))
+                let headerLength = Int(readBE16(bytes, at: offset + 4))
+                let version = Int(readBE16(bytes, at: offset + 6))
+                let operation = Int(readBE32(bytes, at: offset + 8))
+                guard packetLength >= headerLength, headerLength >= 16, offset + packetLength <= totalCount else { break }
+                let bodyStart = baseIndex + offset + headerLength
+                let bodyEnd = baseIndex + offset + packetLength
+                packets.append(Packet(version: version, operation: operation, body: data[bodyStart..<bodyEnd]))
+                offset += packetLength
+            }
         }
         return packets
+    }
+    private static func readBE16(_ bytes: UnsafeBufferPointer<UInt8>, at index: Int) -> UInt16 {
+        (UInt16(bytes[index]) << 8) | UInt16(bytes[index + 1])
+    }
+    private static func readBE32(_ bytes: UnsafeBufferPointer<UInt8>, at index: Int) -> UInt32 {
+        (UInt32(bytes[index]) << 24) | (UInt32(bytes[index + 1]) << 16)
+            | (UInt32(bytes[index + 2]) << 8) | UInt32(bytes[index + 3])
     }
     private static func parseJSONCommands(_ data: Data, roomID: Int, startDate: Date) -> ParseResult {
         guard let object = try? JSONSerialization.jsonObject(with: data) else { return ParseResult() }
@@ -1036,7 +1098,7 @@ nonisolated final class LiveDanmakuService: @unchecked Sendable {
                     id: id, time: currentTime, mode: payload.mode, fontSize: payload.fontSize, color: payload.color,
                     text: trimmedText, senderName: payload.senderName, inlineEmotes: payload.inlineEmotes)
             ],
-            events: [.danmakuParsed])
+            danmakuParsedCount: 1, sawAuthReply: false)
     }
     static func parsedItems(for command: [String: Any], roomID: Int, startDate: Date) -> [DanmakuItem] {
         parseJSONCommand(command, roomID: roomID, startDate: startDate).items

@@ -26,6 +26,11 @@ struct LiveRoomChatTimelineSnapshot: Equatable {
         isLoadingHistory = store.isLoadingHistory
         historyError = store.historyError
     }
+    static func == (lhs: LiveRoomChatTimelineSnapshot, rhs: LiveRoomChatTimelineSnapshot) -> Bool {
+        lhs.itemsRevision == rhs.itemsRevision && lhs.isEnabled == rhs.isEnabled
+            && lhs.connectionPhase == rhs.connectionPhase && lhs.connectionError == rhs.connectionError
+            && lhs.isLoadingHistory == rhs.isLoadingHistory && lhs.historyError == rhs.historyError
+    }
 }
 
 @MainActor final class LiveRoomChatTimelineState: ObservableObject {
@@ -40,7 +45,7 @@ struct LiveRoomChatTimelineSnapshot: Equatable {
         self.store = store
         self.rotationState = rotationState
         self.snapshot = LiveRoomChatTimelineSnapshot(store: store)
-        Publishers.MergeMany(store.$chatItems.map { _ in () }.eraseToAnyPublisher(),
+        Publishers.MergeMany(
             store.$chatItemsRevision.map { _ in () }.eraseToAnyPublisher(),
             store.$isEnabled.map { _ in () }.eraseToAnyPublisher(),
             store.$connectionPhase.map { _ in () }.eraseToAnyPublisher(),
@@ -133,7 +138,7 @@ struct LiveRoomShellContentView: View {
             abs(current - candidate) > 0.5 ? candidate : current
         }
     }
-    @ObservedObject var viewModel: LiveRoomViewModel
+    let viewModel: LiveRoomViewModel
     @ObservedObject var state: State
     let onOpenAnchorProfile: (VideoOwner) -> Void
     var body: some View {

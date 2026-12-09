@@ -218,7 +218,7 @@ private struct PlaybackSettingsRowLabel: View {
 struct PlaybackSettingsQuickActionsGrid: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @ObservedObject var detailViewModel: VideoDetailViewModel
-    @ObservedObject var viewModel: PlayerStateViewModel
+    let viewModel: PlayerStateViewModel
     @ObservedObject var libraryStore: LibraryStore
     let style: PlaybackSettingsSurfaceStyle
     let danmakuEnabled: Bool
