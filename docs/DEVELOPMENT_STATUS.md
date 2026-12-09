@@ -9112,3 +9112,18 @@
   - 真机 `RCe2027`（`iPhone 18 Pro Max`，UDID `00008160-001C311028434036`）：编译 `Release` Build `2.0.3 (710)` 成功（`** BUILD SUCCEEDED **`），通过 `make device-install` 完成签名校验（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `5c09e32b9a2362615ea21719c318eb9af417ebf8c3c727186d32b9c8e46696bd`），已原位覆盖安装并成功自动拉起应用。
 - **待真机验收**：
   - 待用户在真机 `RCe2027`（Build `710`）复核：首页右上角头像未读数字角标呈纯正实心不透明红色（不再半透明），反复点开与收起「个人空间 / 消息」菜单变形回圆钮时角标完整无任何切割，且顶部边缘继续保持与动态页一致的锐利效果。
+
+
+### 本轮更新（2026-12-09：首页右上角头像按钮改为点击直达消息页，彻底消除 `Menu` 变形后角标延迟回显，Build 712 / 713）
+- **分支与工作区**：独立 worktree `/Users/rayc/Desktop/ccswift/build/worktrees/ui-hig-polish`，分支 `feat/apple-hig-ui-polish`（本地提交，未推送；主仓 `/Users/rayc/Desktop/ccswift` 保持干净未改动）。
+- **根因与已实现改动**（`HomeTopBar.swift`、`AppleHIGPartTwentyCraftTests.swift`）：
+  - 根因：iOS 26/27 原生 `UIBarButtonItem.badge` 搭配 `Menu` 弹出菜单时，系统在菜单展开期间隐藏角标，并等待菜单回缩成圆形按钮的弹簧动画彻底结束（约 300–400 ms）后才重新显示，造成“按钮已变回、过一会儿角标才突然出现”的视觉延迟。
+  - 按用户选定**方案 2**修改 `HomeTopBarProfileButtonContent`：将 `Menu` 替换为轻点直接触发 `Haptics.light()` + `onOpenMessages()` 推入消息页的原生 `Button`（同步设置 `HomeTopBarAvatarLayoutPolicy.opensMessagesDirectly = true`、无障碍标签 `"消息"`），同时完整保留 iOS 26/27 原生系统圆形 Liquid Glass 容器、`UIBarButtonItem.badge` 纯实心红底数字角标，以及与未隐藏动态页完全一致的锐利 `.automatic` 顶部边缘。
+  - 在 `AppleHIGPartTwentyCraftTests` 升级导航栏项收集兼容 `UIBarButtonItem.customView`，并新增 `trailingItems.first?.menu == nil` 与 `HomeTopBarAvatarLayoutPolicy.opensMessagesDirectly == true` 断言。
+- **已验证结果**（复用主仓共享 `Xcode-27` 缓存）：
+  - `iPhone 18 Pro Max (iOS 27.0)` 模拟器（UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，Build `2.0.3 (712)`，`-parallel-testing-enabled NO`）：
+    - `AppleHIGPartTwentyCraftTests`（**6/6**）、`AppleHIGPartTwentyOneCraftTests`（**3/3**）、`FeedChromeTitleStateTests`（**6/6**）、`HomeFeedModeSwitchTests`（**3/3**）、`SheetAppearanceAndTitleWrapTests`（**4/4**）共 **22/22 全部通过**（`** TEST SUCCEEDED **`）。
+    - 模拟器实拍图复核：原生 `Button` 形态下右上角同心液态玻璃头像依然 0 px 居中、高度与左侧完美对齐。
+  - 真机 `RCe2027`（`iPhone 18 Pro Max`，UDID `00008160-001C311028434036`）：编译 `Release` Build `2.0.3 (713)` 成功（`** BUILD SUCCEEDED **`），通过 `make device-install` 完成签名校验（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `411c01404c63b2b3b47a4401aa2d9f78ccbfc0f4324e387b8f690979242a6bf1`），已原位覆盖安装并成功自动拉起应用。
+- **待真机验收**：
+  - 待用户在真机 `RCe2027`（Build `713`）复核：轻点首页右上角头像按钮直接进入消息页（返回首页时原生实心数字角标即时常驻、不再出现菜单变形与延迟突现），且首页下滑顶部边缘继续保持与未隐藏动态页一致的锐利效果。

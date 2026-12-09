@@ -112,6 +112,7 @@ nonisolated enum HomeTopBarAvatarLayoutPolicy {
     static let avatarPixelSize: Int = 108
     static let usesSystemLiquidGlassPlatter = true
     static let usesNativeBarButtonItemBadge = true
+    static let opensMessagesDirectly = true
 
     static func normalizedUnreadBadgeText(_ rawText: String?, isLoggedIn: Bool) -> String? {
         guard isLoggedIn, let trimmed = rawText?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
@@ -554,11 +555,9 @@ struct HomeTopBarProfileButtonContent: View {
             unreadBadgeText, isLoggedIn: sessionStore.isLoggedIn)
         let increasedContrast = colorSchemeContrast == .increased
         let avatarSide = HomeTopBarAvatarLayoutPolicy.avatarDiameter
-        Menu {
-            Button("个人空间", systemImage: "person.crop.circle", action: action)
-            Button(
-                HomeTopBarUnreadPolicy.messagesMenuTitle(unreadBadgeText: activeBadgeText),
-                systemImage: "bubble.left.and.bubble.right", action: onOpenMessages)
+        Button {
+            Haptics.light()
+            onOpenMessages()
         } label: {
             AvatarRemoteImage(
                 urlString: sessionStore.isLoggedIn ? sessionStore.user?.face : nil,
@@ -582,10 +581,9 @@ struct HomeTopBarProfileButtonContent: View {
             .contentShape(Circle())
             .accessibilityHidden(true)
         }
-        .menuIndicator(.hidden)
         .tint(.primary)
         .badge(activeBadgeText.map(Text.init))
-        .accessibilityLabel("个人空间与消息")
+        .accessibilityLabel("消息")
         .accessibilityValue(
             HomeTopBarUnreadPolicy.avatarAccessibilityValue(
                 isLoggedIn: sessionStore.isLoggedIn, unreadBadgeText: activeBadgeText)

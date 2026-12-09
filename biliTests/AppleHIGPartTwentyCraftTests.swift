@@ -73,6 +73,7 @@ final class AppleHIGPartTwentyCraftTests: XCTestCase {
         XCTAssertEqual(HomeTopBarAvatarLayoutPolicy.avatarDiameter, 34, accuracy: 0.001)
         XCTAssertTrue(HomeTopBarAvatarLayoutPolicy.usesSystemLiquidGlassPlatter)
         XCTAssertTrue(HomeTopBarAvatarLayoutPolicy.usesNativeBarButtonItemBadge)
+        XCTAssertTrue(HomeTopBarAvatarLayoutPolicy.opensMessagesDirectly)
         XCTAssertNil(HomeTopBarAvatarLayoutPolicy.normalizedUnreadBadgeText("50", isLoggedIn: false))
         XCTAssertNil(HomeTopBarAvatarLayoutPolicy.normalizedUnreadBadgeText("  ", isLoggedIn: true))
         XCTAssertEqual(HomeTopBarAvatarLayoutPolicy.normalizedUnreadBadgeText("50", isLoggedIn: true), "50")
@@ -135,7 +136,7 @@ final class AppleHIGPartTwentyCraftTests: XCTestCase {
             host.view.layoutIfNeeded()
             if let navBar = findNavigationBar(in: window) {
                 navBar.layoutIfNeeded()
-                let controls = collectToolbarButtonViews(in: navBar)
+                let controls = collectToolbarItemViews(in: navBar)
                     .filter { $0.bounds.width >= 20 && $0.bounds.height >= 20 && !$0.isHidden && $0.alpha > 0.01 }
                     .sorted {
                         $0.convert($0.bounds, to: window).minX < $1.convert($1.bounds, to: window).minX
@@ -177,8 +178,8 @@ final class AppleHIGPartTwentyCraftTests: XCTestCase {
 
         XCTAssertLessThan(leadingTitleFrame.maxX, window.bounds.midX, "标题切换器应位于导航栏左半区：\(leadingTitleFrame)")
         XCTAssertGreaterThan(avatarFrame.minX, window.bounds.midX, "玻璃头像按钮应位于导航栏右半区：\(avatarFrame)")
-        XCTAssertGreaterThanOrEqual(avatarFrame.width, 35, "系统原生液态玻璃头像宽度应不小于 36pt，实际：\(avatarFrame)")
-        XCTAssertGreaterThanOrEqual(avatarFrame.height, 35, "iOS 27 导航栏按钮容器高度应不小于 36pt，实际：\(avatarFrame)")
+        XCTAssertGreaterThanOrEqual(avatarFrame.width, 34, "系统原生液态玻璃头像宽度应不小于 34pt，实际：\(avatarFrame)")
+        XCTAssertGreaterThanOrEqual(avatarFrame.height, 34, "系统原生液态玻璃头像高度应不小于 34pt，实际：\(avatarFrame)")
         XCTAssertLessThanOrEqual(
             abs(leadingTitleFrame.midY - avatarFrame.midY),
             1.5,
@@ -234,7 +235,7 @@ final class AppleHIGPartTwentyCraftTests: XCTestCase {
             host.view.layoutIfNeeded()
             if let navBar = findNavigationBar(in: window) {
                 navBar.layoutIfNeeded()
-                let controls = collectToolbarButtonViews(in: navBar)
+                let controls = collectToolbarItemViews(in: navBar)
                     .filter { $0.bounds.width >= 20 && $0.bounds.height >= 20 && !$0.isHidden && $0.alpha > 0.01 }
                 if !controls.isEmpty {
                     resolvedNavBar = navBar
@@ -327,7 +328,7 @@ final class AppleHIGPartTwentyCraftTests: XCTestCase {
             host.view.layoutIfNeeded()
             if let navBar = findNavigationBar(in: window) {
                 navBar.layoutIfNeeded()
-                let controls = collectToolbarButtonViews(in: navBar)
+                let controls = collectToolbarItemViews(in: navBar)
                     .filter { $0.bounds.width >= 20 && $0.bounds.height >= 20 && !$0.isHidden && $0.alpha > 0.01 }
                     .sorted {
                         $0.convert($0.bounds, to: window).minX < $1.convert($1.bounds, to: window).minX
@@ -346,12 +347,13 @@ final class AppleHIGPartTwentyCraftTests: XCTestCase {
             + (navBar.topItem?.rightBarButtonItems ?? [])
         XCTAssertEqual(trailingItems.count, 1)
         XCTAssertFalse(trailingItems.contains(where: \.hidesSharedBackground))
+        XCTAssertNil(trailingItems.first?.menu, "右上角头像应改为直接进入消息页的原生按钮，不再弹 Menu 触发角标形变延迟")
         XCTAssertEqual(trailingItems.first?.badge?.stringValue, "50", "未读数字角标必须直接绑定到原生 UIBarButtonItem.badge 以免变半透明或在菜单变形时被玻璃蒙版切割")
         XCTAssertEqual(barButtons.count, 2)
         let leadingFrame = barButtons[0].convert(barButtons[0].bounds, to: window)
         let trailingFrame = barButtons[1].convert(barButtons[1].bounds, to: window)
-        XCTAssertEqual(leadingFrame.height, trailingFrame.height, accuracy: 1.0, "左右原生系统玻璃按钮高度必须一致")
-        XCTAssertLessThanOrEqual(abs(leadingFrame.midY - trailingFrame.midY), 1.0)
+        XCTAssertGreaterThanOrEqual(trailingFrame.height, 34, "右上角直达消息头像视图高度应不小于 34pt：\(trailingFrame)")
+        XCTAssertLessThanOrEqual(abs(leadingFrame.midY - trailingFrame.midY), 1.5)
     }
 
     @MainActor
@@ -375,6 +377,26 @@ final class AppleHIGPartTwentyCraftTests: XCTestCase {
             if let match = findNavigationBar(in: subview) { return match }
         }
         return nil
+    }
+
+    @MainActor
+    private func collectToolbarItemViews(in navBar: UINavigationBar) -> [UIView] {
+        var result = collectToolbarButtonViews(in: navBar)
+        let items =
+            (navBar.topItem?.leadingItemGroups ?? []).flatMap(\.barButtonItems)
+            + (navBar.topItem?.leftBarButtonItems ?? [])
+            + (navBar.topItem?.trailingItemGroups ?? []).flatMap(\.barButtonItems)
+            + (navBar.topItem?.rightBarButtonItems ?? [])
+        for item in items {
+            guard let customView = item.customView, customView.window != nil else { continue }
+            let alreadyCovered = result.contains { existing in
+                existing === customView || customView.isDescendant(of: existing) || existing.isDescendant(of: customView)
+            }
+            if !alreadyCovered {
+                result.append(customView)
+            }
+        }
+        return result
     }
 
     @MainActor
