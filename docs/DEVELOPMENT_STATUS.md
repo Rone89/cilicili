@@ -9448,3 +9448,18 @@
   - 待用户在真机 `RCe2027`（Build `760`）实测：
     1. 首页、动态、评论与搜索页面在二次滑回/预热命中后的首帧出图跟手度与滚动帧率；
     2. 视频播放期间切换点赞/收藏/弹幕/字幕设置或后台 CDN 探测刷新时，视频画面与手势层零闪烁、高密弹幕段（含合并弹幕 ×N 与大会员渐变弹幕）流畅度与温控表现。
+
+
+
+### 本轮更新（2026-12-10：修复视频评论区加载偶发错位与上下裁切问题，Build 761 / 762 / 763）
+- **分支与工作区**：独立 worktree `/Users/rayc/Desktop/ccswift/build/worktrees/ui-hig-polish`，分支 `feat/apple-hig-ui-polish`（承接 `be983165`，本地提交未推送；主仓 `/Users/rayc/Desktop/ccswift` 保持干净未改动）。
+- **根因与已实现修复**（`VideoDetailCommentsTableViewHost.swift`）：
+  1. **防非激活态错高污染与切 Tab/横滑即时重排**：`VideoDetailCommentRowCell` 关闭 `intrinsicContentSize`（`sizingOptions = []`）完全依赖 `heightForRowAt` 返回精确测高；此前在“简介”Tab 非激活期间跳过测高时，UIKit 会给评论行赋予默认/残留高度并被 `willDisplay` 写入 `cachedRowHeights`，切回评论 Tab 时既未清除错高也未触发表格重排，导致 `UIHostingController` 居中排版引发过矮上下裁切或过高上下黑边。现要求 `willDisplay` 仅在 `props.isActive` 且已有 `seededHeights[item]` 时才写入 `cachedRowHeights`，新增 `needsRelayoutOnActivation` 与 `relayoutForVisibilityIfNeeded(forceEvenIfInactive:)` 在切 Tab 激活及横滑预览（`alignVirtualScrollOffsetForSwipe`）时先测高再 `beginUpdates()/endUpdates()` 无动画重排。
+  2. **防 `reconfigureItems` 行高变更未重算（子回复预览补全裁切）**：此前 `refreshSnapshot` 合并单次 `dataSource.apply` 时仅对 `.header`/`.footer` 置位 `needsHeightInvalidation`，漏掉了通过 `reconfigureItems` 更新的 `.comment(id)`（例如 `hydrateReplyPreviews` 补全 1–3 条预览子回复后行高由 ~72pt 增至 ~220pt）。现记录目标项变更前高度并与新测高比对，凡 `.comment` 行高变化 `> 0.5pt` 即置位 `needsHeightInvalidation` 触发 `beginUpdates()/endUpdates()` 同步撑开（纯点赞等高度不变场景仍保持零额外重排）。
+  3. **防快速滚动越过延迟测高窗退化为 `automaticDimension`**：`tableView(_:heightForRowAt:)` 在激活态或横滑过渡态遇到尚未预热测高的 `.comment`/`.header`/`.footer` 时按需同步调用 `measureSeedHeight` 并立即返回精确行高，保证即使快速跳滚越过 24 条延迟前瞻窗也绝不出现 `96pt` 裁切。
+- **已验证结果**（复用 worktree 共享 `Xcode-27` 缓存）：
+  - `iPhone 18 Pro Max (iOS 27.0)` 模拟器（UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，Build `2.0.3 (762)`，`-parallel-testing-enabled NO`）：
+    - 在 `PhaseNineCommentRenderingAndTableOptimizationTests` 新增 3 项真实 UIKit 评论表回归用例（共 9/9 通过）：`testInactiveLoadThenActivationRelayoutsEveryVisibleCommentToExactSeededHeight`、`testReplyPreviewHydrationResizesReconfiguredCommentCellInSingleApply`、`testFastJumpBeyondDeferredSeedWindowMeasuresOnDemandWithoutDefaultHeightClipping`，联合 `PhaseTenImagePipelinePlayerAndDanmakuOptimizationTests`、`CommentPhaseOne/TwoEnhancementTests`、`CommentSortControlTests`、`CommentTypographyTests`、`VideoDetailCommentAuthorIdentityTests`、`VideoDetailCommentDeepLinkResolutionTests`、`DynamicInteractionAndDetailTests`、`RootTabBarVisibilityTests` 共 **10 个测试套件 104/104 全部通过**（`** TEST SUCCEEDED **`，耗时 53.835s）。
+  - **真机 `RCe2027` 安装**（`iPhone 18 Pro Max`，UDID `00008160-001C311028434036`）：编译 `Release` Build `2.0.3 (763)` 成功（`** BUILD SUCCEEDED **`），通过 `make device-install` 完成签名校验（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `f714a811e4e9ee7db4ed284fcf290bba416cddab6ceb7cbf911772876d7dc2ef`），已原位无线安装并成功拉起应用。
+- **待真机验收**：
+  - 待用户在真机 `RCe2027`（Build `763`）复测原截图场景（打开视频先在“简介”Tab 等评论加载后再点击或横滑切入“评论”Tab、含多条内联回复预览与带图评论快速上下滑动），确认不再出现行高上下裁切或多余黑边空隙。

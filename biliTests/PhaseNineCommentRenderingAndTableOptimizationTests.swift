@@ -193,9 +193,12 @@ import XCTest
 
         hostController.rootView = makeHost(isActive: true)
         await settleLayout(nanoseconds: 120_000_000)
+        let visibleCount = max(tableView.indexPathsForVisibleRows?.count ?? 0, 8)
         XCTAssertGreaterThan(coordinator.seededHeightCountForTesting, 0)
+        XCTAssertLessThan(coordinator.seededHeightCountForTesting, comments.count + 2)
         XCTAssertLessThanOrEqual(
-            coordinator.seededHeightCountForTesting, 8 + VideoDetailCommentHeightSeedingPolicy.maxDeferredSeedCount)
+            coordinator.seededHeightCountForTesting,
+            visibleCount + VideoDetailCommentHeightSeedingPolicy.maxDeferredSeedCount)
     }
 
     func testTableViewHostMergesCommentMutationIntoSingleDiffableApply() async throws {
@@ -262,6 +265,245 @@ import XCTest
 
         XCTAssertEqual(coordinator.diffableApplyCountForTesting, applyCountBefore + 1)
         XCTAssertEqual(tableView.numberOfRows(inSection: 0), 8)  // header + 6 comments + footer
+    }
+
+    func testInactiveLoadThenActivationRelayoutsEveryVisibleCommentToExactSeededHeight() async throws {
+        let suiteName = "PhaseNineInactiveRelayoutTest.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let libraryStore = LibraryStore(userDefaults: defaults)
+        let dependencies = AppDependencies()
+        let store = VideoDetailCommentsRenderStore()
+        let tallReplies = [
+            Comment(
+                rpid: 901, rootID: 2, parentID: 2, member: CommentMember(mid: "21", uname: "回复甲", avatar: nil),
+                content: CommentContent(message: "第一条很长的内联预览回复，用于模拟真实评论区多行楼中楼高度展开效果")),
+            Comment(
+                rpid: 902, rootID: 2, parentID: 2, member: CommentMember(mid: "22", uname: "回复乙", avatar: nil),
+                content: CommentContent(message: "第二条很长的内联预览回复，确保切换评论 Tab 后绝不会被裁切在 96pt 内")),
+            Comment(
+                rpid: 903, rootID: 2, parentID: 2, member: CommentMember(mid: "23", uname: "回复丙", avatar: nil),
+                content: CommentContent(message: "第三条预览回复内容，附带足够多文字拉开行高差距")),
+        ]
+        let comments: [Comment] = [
+            Comment(rpid: 1, member: CommentMember(mid: "1", uname: "置顶作者", avatar: nil), content: CommentContent(message: "简短置顶评论"), isPinned: true),
+            Comment(
+                rpid: 2, member: CommentMember(mid: "2", uname: "热评作者", avatar: nil),
+                content: CommentContent(message: "这是一条包含多行正文与三条内联预览回复的长评论，检验非激活态加载后再激活的精确重排高度。"),
+                replies: tallReplies, replyCount: 10),
+            Comment(rpid: 3, member: CommentMember(mid: "3", uname: "普通观众", avatar: nil), content: CommentContent(message: "第三条普通短评")),
+        ]
+        store.setSnapshot(
+            VideoDetailCommentsRenderSnapshot(
+                comments: comments, state: .loaded, selectedSort: .hot, didCompleteInitialLoad: true,
+                hasMoreComments: false))
+        let actions = VideoDetailCommentsSectionActions(
+            beginInitialCommentsLoad: {}, selectCommentSort: { _ in }, retryComments: {}, loadMoreComments: {},
+            showReplies: { _ in }, replyToComment: nil, openCommentComposer: {}, showAllComments: nil)
+        let cellEnvironment = VideoDetailCommentsCellEnvironment(
+            dependencies: dependencies, libraryStore: libraryStore, appTintColor: .pink,
+            commentBodyCollapseLineLimit: 6, commentInlineReplyExpandThreshold: 3, commentLikeTarget: nil,
+            commentTimestampJumpContext: nil, commentModerationContext: nil, commentActionCoordinator: nil,
+            openAppURL: nil)
+
+        func makeHost(isActive: Bool) -> VideoDetailCommentsTableViewHost {
+            VideoDetailCommentsTableViewHost(
+                store: store, actions: actions, style: .plain, horizontalPadding: 20, ownerMID: nil,
+                diagnosticsMetricsID: "BV1phase9relayout", cellEnvironment: cellEnvironment,
+                context: VideoDetailCommentsPageContext(
+                    tab: .comments, topInset: 0, bottomInset: 96, minimumPlayerHeight: 56, standardHorizontalInset: 20,
+                    isActive: isActive, tabSwipeDriver: nil, sheetDriver: nil, showsBottomEdgeEffect: false,
+                    scrollAdjustment: nil, onScrollOffsetChange: nil, onScrollPhaseChange: nil))
+        }
+
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 414, height: 780))
+        let hostController = UIHostingController(rootView: makeHost(isActive: false))
+        window.rootViewController = hostController
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+
+        func settleLayout() async {
+            window.setNeedsLayout()
+            window.layoutIfNeeded()
+            await Task.yield()
+            try? await Task.sleep(nanoseconds: 60_000_000)
+            window.layoutIfNeeded()
+        }
+
+        await settleLayout()
+        let tableView = try XCTUnwrap(findTableView(in: hostController.view))
+        let coordinator = try XCTUnwrap(tableView.delegate as? VideoDetailCommentsTableViewHost.Coordinator)
+        XCTAssertEqual(coordinator.seededHeightCountForTesting, 0)
+        XCTAssertEqual(coordinator.cachedHeightCountForTesting, 0)
+
+        hostController.rootView = makeHost(isActive: true)
+        await settleLayout()
+        tableView.layoutIfNeeded()
+
+        let tallSeeded = try XCTUnwrap(coordinator.seededHeightForTesting(commentID: 2))
+        XCTAssertGreaterThan(tallSeeded, 160)
+        let row1Rect = tableView.rectForRow(at: IndexPath(row: 1, section: 0))
+        let row2Rect = tableView.rectForRow(at: IndexPath(row: 2, section: 0))
+        let row3Rect = tableView.rectForRow(at: IndexPath(row: 3, section: 0))
+        XCTAssertEqual(row2Rect.height, tallSeeded, accuracy: 1.0)
+        XCTAssertEqual(row2Rect.minY, row1Rect.maxY, accuracy: 1.0)
+        XCTAssertEqual(row3Rect.minY, row2Rect.maxY, accuracy: 1.0)
+        if let tallCell = tableView.cellForRow(at: IndexPath(row: 2, section: 0)) {
+            XCTAssertEqual(tallCell.frame.height, tallSeeded, accuracy: 1.0)
+        }
+    }
+
+    func testReplyPreviewHydrationResizesReconfiguredCommentCellInSingleApply() async throws {
+        let suiteName = "PhaseNineHydrationResizeTest.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let libraryStore = LibraryStore(userDefaults: defaults)
+        let dependencies = AppDependencies()
+        let store = VideoDetailCommentsRenderStore()
+        let initialComments = [
+            Comment(rpid: 1, member: CommentMember(mid: "1", uname: "作者1", avatar: nil), content: CommentContent(message: "短评一条"), replyCount: 8),
+            Comment(rpid: 2, member: CommentMember(mid: "2", uname: "作者2", avatar: nil), content: CommentContent(message: "紧随其后的第二条评论")),
+        ]
+        store.setSnapshot(
+            VideoDetailCommentsRenderSnapshot(
+                comments: initialComments, state: .loaded, selectedSort: .hot, didCompleteInitialLoad: true,
+                hasMoreComments: false))
+        let actions = VideoDetailCommentsSectionActions(
+            beginInitialCommentsLoad: {}, selectCommentSort: { _ in }, retryComments: {}, loadMoreComments: {},
+            showReplies: { _ in }, replyToComment: nil, openCommentComposer: {}, showAllComments: nil)
+        let hostView = VideoDetailCommentsTableViewHost(
+            store: store, actions: actions, style: .plain, horizontalPadding: 20, ownerMID: nil,
+            diagnosticsMetricsID: "BV1phase9hydrateResize",
+            cellEnvironment: VideoDetailCommentsCellEnvironment(
+                dependencies: dependencies, libraryStore: libraryStore, appTintColor: .pink,
+                commentBodyCollapseLineLimit: 6, commentInlineReplyExpandThreshold: 3, commentLikeTarget: nil,
+                commentTimestampJumpContext: nil, commentModerationContext: nil, commentActionCoordinator: nil,
+                openAppURL: nil),
+            context: VideoDetailCommentsPageContext(
+                tab: .comments, topInset: 0, bottomInset: 96, minimumPlayerHeight: 56, standardHorizontalInset: 20,
+                isActive: true, tabSwipeDriver: nil, sheetDriver: nil, showsBottomEdgeEffect: false,
+                scrollAdjustment: nil, onScrollOffsetChange: nil, onScrollPhaseChange: nil))
+
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 414, height: 780))
+        let hostController = UIHostingController(rootView: hostView)
+        window.rootViewController = hostController
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+
+        func settleLayout() async {
+            window.setNeedsLayout()
+            window.layoutIfNeeded()
+            await Task.yield()
+            try? await Task.sleep(nanoseconds: 60_000_000)
+            window.layoutIfNeeded()
+        }
+
+        await settleLayout()
+        let tableView = try XCTUnwrap(findTableView(in: hostController.view))
+        let coordinator = try XCTUnwrap(tableView.delegate as? VideoDetailCommentsTableViewHost.Coordinator)
+        let beforeRect = tableView.rectForRow(at: IndexPath(row: 1, section: 0))
+        let applyCountBefore = coordinator.diffableApplyCountForTesting
+
+        let hydratedReplies = [
+            Comment(rpid: 501, rootID: 1, parentID: 1, member: CommentMember(mid: "11", uname: "甲", avatar: nil), content: CommentContent(message: "子回复一：自信点，把太去掉")),
+            Comment(rpid: 502, rootID: 1, parentID: 1, member: CommentMember(mid: "12", uname: "乙", avatar: nil), content: CommentContent(message: "子回复二：为什么不可能，这么瞧不起马龙吗？")),
+            Comment(rpid: 503, rootID: 1, parentID: 1, member: CommentMember(mid: "13", uname: "丙", avatar: nil), content: CommentContent(message: "子回复三：这是一条较长的回复用于验证动态补全预览回复后单元格行高必须同步撑开")),
+        ]
+        var updatedComments = initialComments
+        updatedComments[0] = initialComments[0].withReplies(hydratedReplies)
+        store.setSnapshot(
+            VideoDetailCommentsRenderSnapshot(
+                comments: updatedComments, state: .loaded, selectedSort: .hot, didCompleteInitialLoad: true,
+                hasMoreComments: false))
+        await settleLayout()
+        tableView.layoutIfNeeded()
+
+        XCTAssertEqual(coordinator.diffableApplyCountForTesting, applyCountBefore + 1)
+        let afterRect = tableView.rectForRow(at: IndexPath(row: 1, section: 0))
+        let nextRowRect = tableView.rectForRow(at: IndexPath(row: 2, section: 0))
+        let seededAfter = try XCTUnwrap(coordinator.seededHeightForTesting(commentID: 1))
+        XCTAssertGreaterThan(afterRect.height, beforeRect.height + 60)
+        XCTAssertEqual(afterRect.height, seededAfter, accuracy: 1.0)
+        XCTAssertEqual(nextRowRect.minY, afterRect.maxY, accuracy: 1.0)
+        if let cell = tableView.cellForRow(at: IndexPath(row: 1, section: 0)) {
+            XCTAssertEqual(cell.frame.height, seededAfter, accuracy: 1.0)
+        }
+    }
+
+    func testFastJumpBeyondDeferredSeedWindowMeasuresOnDemandWithoutDefaultHeightClipping() async throws {
+        let suiteName = "PhaseNineFastJumpTest.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let libraryStore = LibraryStore(userDefaults: defaults)
+        let dependencies = AppDependencies()
+        let store = VideoDetailCommentsRenderStore()
+        let deepReplies = [
+            Comment(rpid: 801, rootID: 55, parentID: 55, member: CommentMember(mid: "81", uname: "深楼甲", avatar: nil), content: CommentContent(message: "深层评论回复第一行内容")),
+            Comment(rpid: 802, rootID: 55, parentID: 55, member: CommentMember(mid: "82", uname: "深楼乙", avatar: nil), content: CommentContent(message: "深层评论回复第二行内容，用于撑高第 55 条评论行高")),
+            Comment(rpid: 803, rootID: 55, parentID: 55, member: CommentMember(mid: "83", uname: "深楼丙", avatar: nil), content: CommentContent(message: "深层评论回复第三行内容，确保快速直跳绝不会退化为 96pt 裁切")),
+        ]
+        let comments: [Comment] = (1...60).map { idx in
+            if idx == 55 {
+                return Comment(
+                    rpid: 55, member: CommentMember(mid: "55", uname: "深楼层作者", avatar: nil),
+                    content: CommentContent(message: "第 55 条长评论，超过 24 条延迟测高窗口，快滑直跳必须按需精确测高。"),
+                    replies: deepReplies, replyCount: 12)
+            }
+            return Comment(rpid: idx, member: CommentMember(mid: "\(idx)", uname: "用户\(idx)", avatar: nil), content: CommentContent(message: "第 \(idx) 条评论"))
+        }
+        store.setSnapshot(
+            VideoDetailCommentsRenderSnapshot(
+                comments: comments, state: .loaded, selectedSort: .hot, didCompleteInitialLoad: true,
+                hasMoreComments: false))
+        let actions = VideoDetailCommentsSectionActions(
+            beginInitialCommentsLoad: {}, selectCommentSort: { _ in }, retryComments: {}, loadMoreComments: {},
+            showReplies: { _ in }, replyToComment: nil, openCommentComposer: {}, showAllComments: nil)
+        let hostView = VideoDetailCommentsTableViewHost(
+            store: store, actions: actions, style: .plain, horizontalPadding: 20, ownerMID: nil,
+            diagnosticsMetricsID: "BV1phase9fastJump",
+            cellEnvironment: VideoDetailCommentsCellEnvironment(
+                dependencies: dependencies, libraryStore: libraryStore, appTintColor: .pink,
+                commentBodyCollapseLineLimit: 6, commentInlineReplyExpandThreshold: 3, commentLikeTarget: nil,
+                commentTimestampJumpContext: nil, commentModerationContext: nil, commentActionCoordinator: nil,
+                openAppURL: nil),
+            context: VideoDetailCommentsPageContext(
+                tab: .comments, topInset: 0, bottomInset: 96, minimumPlayerHeight: 56, standardHorizontalInset: 20,
+                isActive: true, tabSwipeDriver: nil, sheetDriver: nil, showsBottomEdgeEffect: false,
+                scrollAdjustment: nil, onScrollOffsetChange: nil, onScrollPhaseChange: nil))
+
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 414, height: 700))
+        let hostController = UIHostingController(rootView: hostView)
+        window.rootViewController = hostController
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+
+        window.setNeedsLayout()
+        window.layoutIfNeeded()
+        await Task.yield()
+        try? await Task.sleep(nanoseconds: 30_000_000)
+        let tableView = try XCTUnwrap(findTableView(in: hostController.view))
+        let coordinator = try XCTUnwrap(tableView.delegate as? VideoDetailCommentsTableViewHost.Coordinator)
+
+        let targetIndexPath = IndexPath(row: 55, section: 0)  // header is row 0, comment 55 is row 55
+        tableView.scrollToRow(at: targetIndexPath, at: .top, animated: false)
+        tableView.layoutIfNeeded()
+
+        let seeded55 = try XCTUnwrap(coordinator.seededHeightForTesting(commentID: 55))
+        let rect55 = tableView.rectForRow(at: targetIndexPath)
+        XCTAssertGreaterThan(seeded55, 160)
+        XCTAssertEqual(rect55.height, seeded55, accuracy: 1.0)
+        if let cell55 = tableView.cellForRow(at: targetIndexPath) {
+            XCTAssertEqual(cell55.frame.height, seeded55, accuracy: 1.0)
+        }
     }
 
     private func findTableView(in root: UIView) -> UITableView? {

@@ -282,6 +282,7 @@ private struct VideoDetailCommentRowHostView: View {
         private var pendingDeferredSeedWidth: CGFloat = 0
         private var lastPrefetchBatchIDs: [Int] = []
         private var lastErrorItem: Item?
+        private var needsRelayoutOnActivation = false
         private var isAttached = false
         private var refreshScheduled = false
         private var layoutAdjustmentScheduled = false
@@ -310,6 +311,7 @@ private struct VideoDetailCommentRowHostView: View {
         private(set) var diffableApplyCountForTesting = 0
         var seededHeightCountForTesting: Int { seededHeights.count }
         var cachedHeightCountForTesting: Int { cachedRowHeights.count }
+        func seededHeightForTesting(commentID: Int) -> CGFloat? { seededHeights[.comment(commentID)] }
         init(props: Props) {
             self.props = props
             super.init()
@@ -453,6 +455,7 @@ private struct VideoDetailCommentRowHostView: View {
                 prefetchTask = nil
                 lastPrefetchBatchIDs = []
                 lastErrorItem = nil
+                needsRelayoutOnActivation = !props.isActive
                 cachedRowHeights.removeAll()
                 seededHeights.removeAll()
                 subscribeToStore()
@@ -464,6 +467,7 @@ private struct VideoDetailCommentRowHostView: View {
                 cachedRowHeights[.header] = nil
                 seededHeights[.header] = nil
                 lastHeaderSignature = nil
+                if !props.isActive { needsRelayoutOnActivation = true }
                 refreshSnapshot(reloadData: true)
             }
             if layoutChanged || headerPaddingChanged {
@@ -474,6 +478,7 @@ private struct VideoDetailCommentRowHostView: View {
                     pendingDeferredSeedWidth = 0
                     cachedRowHeights.removeAll()
                     seededHeights.removeAll()
+                    if !props.isActive { needsRelayoutOnActivation = true }
                     if let tableView, tableView.bounds.width > 10 {
                         let items = makeItems(store: props.store, itemsByID: itemsByID)
                         seedMissingItems(items: items, width: tableView.bounds.width)
@@ -481,6 +486,7 @@ private struct VideoDetailCommentRowHostView: View {
                 } else if headerPaddingChanged {
                     cachedRowHeights[.header] = nil
                     seededHeights[.header] = nil
+                    if !props.isActive { needsRelayoutOnActivation = true }
                     if let tableView, tableView.bounds.width > 10 {
                         seedMissingItems(items: [.header], width: tableView.bounds.width)
                     }
@@ -493,12 +499,7 @@ private struct VideoDetailCommentRowHostView: View {
             }
             if activeChanged {
                 if props.isActive {
-                    if !storeChanged && !showsInlineHeaderChanged && !layoutChanged,
-                        let tableView, tableView.bounds.width > 10
-                    {
-                        let items = dataSource?.snapshot().itemIdentifiers ?? makeItems(store: props.store, itemsByID: itemsByID)
-                        seedMissingItems(items: items, width: tableView.bounds.width)
-                    }
+                    relayoutForVisibilityIfNeeded(forceEvenIfInactive: false)
                 } else {
                     deferredSeedTask?.cancel()
                     deferredSeedTask = nil
@@ -623,6 +624,7 @@ private struct VideoDetailCommentRowHostView: View {
             }
             lastEmptyStateMinimumHeight = emptyStateMinimumHeight
             let reconfiguredTargets: [Item]
+            var previousTargetHeights: [Item: CGFloat] = [:]
             var needsHeightInvalidation = false
             if reloadData || sortChanged {
                 reconfiguredTargets = []
@@ -646,22 +648,40 @@ private struct VideoDetailCommentRowHostView: View {
                     targets.append(.footer)
                 }
                 for target in targets {
+                    if let previousHeight = cachedRowHeights[target] ?? seededHeights[target] {
+                        previousTargetHeights[target] = previousHeight
+                    }
                     cachedRowHeights.removeValue(forKey: target)
                     seededHeights.removeValue(forKey: target)
                     if target == .header || target == .footer { needsHeightInvalidation = true }
                 }
                 reconfiguredTargets = targets
             }
+            let canSeedNow = VideoDetailCommentHeightSeedingPolicy.shouldSeedOffscreen(
+                isActive: props.isActive || props.tabSwipeDriver?.isTransitionActive == true,
+                width: tableView?.bounds.width ?? 0)
+            if !canSeedNow {
+                needsRelayoutOnActivation = true
+            }
             if let tableView, tableView.bounds.width > 10 {
-                seedMissingItems(items: items, width: tableView.bounds.width)
-                if VideoDetailCommentHeightSeedingPolicy.shouldSeedOffscreen(
-                    isActive: props.isActive, width: tableView.bounds.width)
-                {
-                    for target in reconfiguredTargets where seededHeights[target] == nil {
-                        switch target {
-                        case .comment, .header, .footer:
-                            measureSeedHeight(for: target, width: tableView.bounds.width)
-                        default: break
+                seedMissingItems(
+                    items: items, width: tableView.bounds.width,
+                    forceEvenIfInactive: props.tabSwipeDriver?.isTransitionActive == true)
+                if canSeedNow {
+                    for target in reconfiguredTargets {
+                        if seededHeights[target] == nil {
+                            switch target {
+                            case .comment, .header, .footer:
+                                measureSeedHeight(for: target, width: tableView.bounds.width)
+                            default: break
+                            }
+                        }
+                        if case .comment = target {
+                            let oldHeight = previousTargetHeights[target]
+                            let newHeight = seededHeights[target]
+                            if oldHeight == nil || newHeight == nil || abs((oldHeight ?? 0) - (newHeight ?? 0)) > 0.5 {
+                                needsHeightInvalidation = true
+                            }
                         }
                     }
                 }
@@ -806,7 +826,32 @@ private struct VideoDetailCommentRowHostView: View {
         private func alignVirtualScrollOffsetForSwipe(_ offset: CGFloat) {
             isApplyingSwipeScrollOffset = true
             defer { isApplyingSwipeScrollOffset = false }
+            relayoutForVisibilityIfNeeded(forceEvenIfInactive: true)
             setVirtualOffset(offset)
+        }
+        private func relayoutForVisibilityIfNeeded(forceEvenIfInactive: Bool) {
+            guard let tableView, tableView.bounds.width > 10 else { return }
+            let items = dataSource?.snapshot().itemIdentifiers ?? makeItems(store: props.store, itemsByID: itemsByID)
+            guard !items.isEmpty else { return }
+            let hadUnseededVisibleRows = (tableView.indexPathsForVisibleRows ?? []).contains { indexPath in
+                guard let item = dataSource?.itemIdentifier(for: indexPath) else { return false }
+                return seededHeights[item] == nil
+            }
+            seedMissingItems(items: items, width: tableView.bounds.width, forceEvenIfInactive: forceEvenIfInactive)
+            let hasMismatchedVisibleCellHeight = (tableView.indexPathsForVisibleRows ?? []).contains { indexPath in
+                guard let item = dataSource?.itemIdentifier(for: indexPath),
+                    let targetHeight = cachedRowHeights[item] ?? seededHeights[item],
+                    let cell = tableView.cellForRow(at: indexPath)
+                else { return false }
+                return abs(cell.frame.height - targetHeight) > 0.5
+            }
+            guard needsRelayoutOnActivation || hadUnseededVisibleRows || hasMismatchedVisibleCellHeight else { return }
+            needsRelayoutOnActivation = false
+            UIView.performWithoutAnimation {
+                tableView.beginUpdates()
+                tableView.endUpdates()
+                tableView.layoutIfNeeded()
+            }
         }
         private func scheduleLayoutAdjustment() {
             guard !layoutAdjustmentScheduled else { return }
@@ -838,8 +883,12 @@ private struct VideoDetailCommentRowHostView: View {
             if Self.logsHeightDebug { NSLog("CILICILI-HEIGHT clearAll width=%.1f", width) }
             cachedRowHeights.removeAll()
             seededHeights.removeAll()
+            if !props.isActive && props.tabSwipeDriver?.isTransitionActive != true {
+                needsRelayoutOnActivation = true
+            }
             let items = makeItems(store: props.store, itemsByID: itemsByID)
-            seedMissingItems(items: items, width: width)
+            seedMissingItems(
+                items: items, width: width, forceEvenIfInactive: props.tabSwipeDriver?.isTransitionActive == true)
             tableView.reloadData()
         }
         private func handleEmptyStateHeightChangeIfAny(in tableView: UITableView) {
@@ -943,7 +992,16 @@ private struct VideoDetailCommentRowHostView: View {
         func tableView(_ tableView: UITableView, heightForRowAt indexPath: IndexPath) -> CGFloat {
             guard let item = dataSource?.itemIdentifier(for: indexPath) else { return UITableView.automaticDimension }
             if let cachedHeight = cachedRowHeights[item] { return cachedHeight }
-            return seededHeights[item] ?? UITableView.automaticDimension
+            if let seededHeight = seededHeights[item] { return seededHeight }
+            if tableView.bounds.width > 10, props.isActive || props.tabSwipeDriver?.isTransitionActive == true {
+                switch item {
+                case .comment, .header, .footer:
+                    measureSeedHeight(for: item, width: tableView.bounds.width)
+                    if let measured = seededHeights[item] { return measured }
+                default: break
+                }
+            }
+            return UITableView.automaticDimension
         }
         func tableView(_ tableView: UITableView, estimatedHeightForRowAt indexPath: IndexPath) -> CGFloat {
             guard let item = dataSource?.itemIdentifier(for: indexPath) else { return Self.defaultEstimatedRowHeight }
@@ -966,10 +1024,10 @@ private struct VideoDetailCommentRowHostView: View {
                     message: "commentsRow \(String(describing: item)) height=\(cell.frame.height)")
             }
             if case .footer = item { requestLoadMorePage() }
-            guard case .comment = item else { return }
+            guard case .comment = item, props.isActive, let seed = seededHeights[item] else { return }
             let height = cell.frame.height
             guard height > 1 else { return }
-            if let seed = seededHeights[item], abs(height - seed) > max(80, seed * 0.6) {
+            if abs(height - seed) > max(80, seed * 0.6) {
                 if Self.logsHeightDebug, case .comment(let id) = item {
                     NSLog("CILICILI-HEIGHT rejected id=%d frame=%.1f seed=%.1f", id, height, seed)
                 }
@@ -1020,12 +1078,13 @@ private struct VideoDetailCommentRowHostView: View {
             let fittingSize = sizingHostController.sizeThatFits(in: CGSize(width: width, height: 0))
             seededHeights[item] = max(fittingSize.height.rounded(.up), 1)
         }
-        private func seedMissingItems(items: [Item], width: CGFloat) {
+        private func seedMissingItems(items: [Item], width: CGFloat, forceEvenIfInactive: Bool = false) {
             deferredSeedTask?.cancel()
             deferredSeedTask = nil
             pendingDeferredSeedItems = []
             pendingDeferredSeedWidth = 0
-            guard VideoDetailCommentHeightSeedingPolicy.shouldSeedOffscreen(isActive: props.isActive, width: width)
+            guard VideoDetailCommentHeightSeedingPolicy.shouldSeedOffscreen(
+                isActive: props.isActive || forceEvenIfInactive, width: width)
             else { return }
             let visibleRows = tableView?.indexPathsForVisibleRows?.map(\.row) ?? []
             let visibleRange: ClosedRange<Int>? = {
@@ -1036,6 +1095,7 @@ private struct VideoDetailCommentRowHostView: View {
                 items: items, alreadySeeded: Set(seededHeights.keys), visibleIndices: visibleRange, immediateBudget: 8,
                 viewportBuffer: 4)
             for item in partition.immediate { measureSeedHeight(for: item, width: width) }
+            guard props.isActive else { return }
             let deferredWindow = VideoDetailCommentHeightSeedingPolicy.selectDeferredWindow(
                 items: items, alreadySeeded: Set(seededHeights.keys), visibleIndices: visibleRange)
             guard !deferredWindow.isEmpty else { return }
