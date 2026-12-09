@@ -65,6 +65,12 @@ final class AppleHIGPartTwentyCraftTests: XCTestCase {
             DynamicContentLayerBadgePolicy.strokeOpacity(forcesHighContrast: true),
             DynamicContentLayerBadgePolicy.strokeOpacity(forcesHighContrast: false))
         XCTAssertGreaterThanOrEqual(DynamicActionBarAccessibilityPolicy.noticeMinimumHitHeight, 44)
+        XCTAssertFalse(
+            VideoCoverPlayBadgeVisibilityPolicy.showsPlayBadge(showsDurationBadge: true),
+            "开启封面时长显示并展示时长徽标时，视频动态封面不应再显示冗余播放图标")
+        XCTAssertTrue(
+            VideoCoverPlayBadgeVisibilityPolicy.showsPlayBadge(showsDurationBadge: false),
+            "未显示封面时长时应保留播放图标以区分视频动态")
     }
 
     @MainActor

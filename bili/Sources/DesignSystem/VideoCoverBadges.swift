@@ -293,6 +293,12 @@ extension View {
 
 enum VideoCoverStatsSettings { static let storageKey = "cc.bili.display.videoCoverStatsEnabled.v1" }
 
+nonisolated enum VideoCoverPlayBadgeVisibilityPolicy {
+    static func showsPlayBadge(showsDurationBadge: Bool) -> Bool {
+        !showsDurationBadge
+    }
+}
+
 struct VideoCoverMetaOverlay: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
@@ -306,15 +312,22 @@ struct VideoCoverMetaOverlay: View {
     var playBadge: VideoCoverPlayBadge?
     private var showsViewCount: Bool { showsVideoCoverStats && !viewText.isEmpty && !viewText.hasPrefix("-") }
     private var showsDuration: Bool { showsVideoCoverDurationBadges && !durationText.isEmpty }
+    private var visiblePlayBadge: VideoCoverPlayBadge? {
+        guard let playBadge, VideoCoverPlayBadgeVisibilityPolicy.showsPlayBadge(showsDurationBadge: showsDuration) else {
+            return nil
+        }
+        return playBadge
+    }
     var body: some View {
         let forcesHighContrast = reduceTransparency || colorSchemeContrast == .increased
         let backing = VideoCoverLegibilityPolicy.resolvedCapsuleBackingOpacity(forcesHighContrast: forcesHighContrast)
         let stroke = VideoCoverLegibilityPolicy.resolvedCapsuleStrokeOpacity(forcesHighContrast: forcesHighContrast)
-        if showsViewCount || showsDuration || playBadge != nil {
+        let activePlayBadge = visiblePlayBadge
+        if showsViewCount || showsDuration || activePlayBadge != nil {
             ZStack(alignment: .bottom) {
                 VideoCoverBottomScrim(opacity: showsViewCount ? 0.64 : 0.58)
-                if let playBadge {
-                    playBadge.padding(horizontalPadding).frame(
+                if let activePlayBadge {
+                    activePlayBadge.padding(horizontalPadding).frame(
                         maxWidth: .infinity, maxHeight: .infinity, alignment: showsViewCount ? .center : .bottomLeading)
                 }
                 if showsViewCount || showsDuration {

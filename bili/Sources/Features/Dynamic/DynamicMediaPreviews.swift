@@ -289,6 +289,7 @@ struct DynamicPGCRouteLink: View {
 
 private struct DynamicPGCPreview: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.showsVideoCoverDurationBadges) private var showsVideoCoverDurationBadges
     let pgc: DynamicPGC
     let compact: Bool
     var body: some View {
@@ -321,7 +322,11 @@ private struct DynamicPGCPreview: View {
                     BiliMediaPlaceholder(style: .video, phase: phase, iconSize: 17)
                 }.frame(maxWidth: .infinity, maxHeight: .infinity).clipped()
                 VideoCoverBottomScrim()
-                if pgc.playbackRoute != nil || pgc.jumpURL != nil {
+                let hasDuration = !(pgc.durationText?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+                let showsDuration = showsVideoCoverDurationBadges && hasDuration
+                if (pgc.playbackRoute != nil || pgc.jumpURL != nil)
+                    && VideoCoverPlayBadgeVisibilityPolicy.showsPlayBadge(showsDurationBadge: showsDuration)
+                {
                     VideoCoverPlayBadge(size: 28, iconSize: 12).padding(8).frame(
                         maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
                 }

@@ -9127,3 +9127,17 @@
   - 真机 `RCe2027`（`iPhone 18 Pro Max`，UDID `00008160-001C311028434036`）：编译 `Release` Build `2.0.3 (713)` 成功（`** BUILD SUCCEEDED **`），通过 `make device-install` 完成签名校验（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `411c01404c63b2b3b47a4401aa2d9f78ccbfc0f4324e387b8f690979242a6bf1`），已原位覆盖安装并成功自动拉起应用。
 - **待真机验收**：
   - 待用户在真机 `RCe2027`（Build `713`）复核：轻点首页右上角头像按钮直接进入消息页（返回首页时原生实心数字角标即时常驻、不再出现菜单变形与延迟突现），且首页下滑顶部边缘继续保持与未隐藏动态页一致的锐利效果。
+
+
+### 本轮更新（2026-12-09：动态页视频封面在开启时长显示时隐藏冗余播放图标，Build 714 已安装至 iPhone Duo 模拟器）
+- **分支与工作区**：独立 worktree `/Users/rayc/Desktop/ccswift/build/worktrees/ui-hig-polish`，分支 `feat/apple-hig-ui-polish`（本地提交，未推送；主仓 `/Users/rayc/Desktop/ccswift` 保持干净未改动）。
+- **已实现改动**（`VideoCoverBadges.swift`、`DynamicMediaPreviews.swift`、`AppleHIGPartTwentyCraftTests.swift`）：
+  - 在 `VideoCoverBadges.swift` 新增 `VideoCoverPlayBadgeVisibilityPolicy`：`showsPlayBadge(showsDurationBadge:)` 在实际展示时长徽标时返回 `false`，未展示时长时返回 `true`。
+  - `VideoCoverMetaOverlay` 通过 `visiblePlayBadge` 统一收敛动态页全部视频封面（单列大图 `DynamicFeedVideoCover`、`DynamicArchivePreview` 大图 `YouTubeStyleVideoFeedCardView` 及转发紧凑图 `AdaptiveVideoCoverImage`）：开启「显示视频封面时长」且存在有效时长时不再叠加播放图标，关闭时长开关或无时长时自动保留播放图标以区分视频与图片。
+  - `DynamicPGCPreview`（番剧动态封面）同步接入 `@Environment(\.showsVideoCoverDurationBadges)` 与 `VideoCoverPlayBadgeVisibilityPolicy`，开启时长且存在时长文本时同样不显示左下角播放图标。
+  - 在 `AppleHIGPartTwentyCraftTests.testDynamicWaterfallCardAndContentLayerBadgePolicies` 补充 `VideoCoverPlayBadgeVisibilityPolicy` 正反断言。
+- **已验证结果**（复用主仓共享 `Xcode-27` 缓存）：
+  - **iPhone Duo（iOS 27.1，UDID `04780036-FD65-4893-BEC1-1401DD821C06`）**：已按用户要求编译 `2.0.3 (714)`（`Debug-iphonesimulator/bili.app`），安装并启动至 iPhone Duo 模拟器（`cc.bili`）；其中 `DynamicInteractionAndDetailTests` 19/20 通过（仅 `testActionCountCapsuleMaintainsHighContrastGlyphsWhenWindowUsesDarkStatusBarOverride` 因前轮纯阴影角标文字灰阶偏深导致像素最暗值 `0.192 < 0.24`，与本轮动态封面改动无关，待后续按需微调）。
+  - **iPhone 18 Pro Max（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`）**：`test-without-building` 复跑 `AppleHIGPartTwentyCraftTests` **6/6 全部通过**（`** TEST EXECUTE SUCCEEDED **`）。
+- **待设备/模拟器肉眼复核**：
+  - 待用户在 iPhone Duo 模拟器（Build `714`）动态页确认：开启「显示视频封面时长」时，单列视频动态、转发视频动态及番剧动态封面仅显示时长徽标、不再出现播放图标；关闭时长显示时播放图标正常恢复。
