@@ -572,9 +572,24 @@ nonisolated extension BiliAPIClient {
         "\(stableHexToken(seed: UUID().uuidString, length: 32)):\(stableHexToken(seed: UUID().uuidString, length: 16)):0:0"
     }
     static func stableHexToken(seed: String, length: Int) -> String {
-        let hex = seed.unicodeScalars.map { String(format: "%02x", $0.value & 0xff) }.joined()
-        var value = hex.isEmpty ? "0123456789abcdef" : hex
-        while value.count < length { value += value }
+        guard length > 0 else { return "" }
+        let hex: String
+        if seed.isEmpty {
+            hex = "0123456789abcdef"
+        } else {
+            var lowBytes: [UInt8] = []
+            lowBytes.reserveCapacity(min(seed.unicodeScalars.count, (length + 1) / 2))
+            let maxBytes = (length + 1) / 2
+            for scalar in seed.unicodeScalars {
+                lowBytes.append(UInt8(truncatingIfNeeded: scalar.value))
+                if lowBytes.count >= maxBytes { break }
+            }
+            hex = BiliFormatters.lowercaseHex(lowBytes)
+        }
+        if hex.count >= length { return String(hex.prefix(length)) }
+        var value = hex
+        value.reserveCapacity(length)
+        while value.count < length { value += hex }
         return String(value.prefix(length))
     }
     func prewarmStartupResources() async {

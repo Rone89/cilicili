@@ -145,7 +145,7 @@ nonisolated enum HomeFeedSnapshotCache {
         snapshot: HomeFeedSnapshot, mode: HomeFeedMode, guestModeEnabled: Bool,
         recommendSource: HomeRecommendFeedSourcePreference, accountIdentityKey: String
     ) {
-        guard let data = try? JSONEncoder().encode(snapshot) else { return }
+        guard let data = try? JSONEncoder.bili.encode(snapshot) else { return }
         try? FileManager.default.createDirectory(at: directoryURL, withIntermediateDirectories: true)
         try? data.write(
             to: snapshotURL(

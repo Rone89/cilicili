@@ -773,22 +773,26 @@ nonisolated struct BiliProtoWriter {
 }
 
 nonisolated struct BiliProtoReader {
-    fileprivate let storageBytes: [UInt8]
-    private var index: Int
-    private let endIndex: Int
+    private let storage: Data
+    private var index: Data.Index
+    private let endIndex: Data.Index
     init(data: Data) {
-        let buf = [UInt8](data)
-        self.storageBytes = buf
-        self.index = 0
-        self.endIndex = buf.count
+        self.storage = data
+        self.index = data.startIndex
+        self.endIndex = data.endIndex
     }
     init(bytes: [UInt8]) {
-        self.storageBytes = bytes
+        self.storage = Data(bytes)
         self.index = 0
         self.endIndex = bytes.count
     }
     init(bytes: [UInt8], range: Range<Int>) {
-        self.storageBytes = bytes
+        self.storage = Data(bytes[range])
+        self.index = 0
+        self.endIndex = range.count
+    }
+    private init(storage: Data, range: Range<Data.Index>) {
+        self.storage = storage
         self.index = range.lowerBound
         self.endIndex = range.upperBound
     }
@@ -805,7 +809,7 @@ nonisolated struct BiliProtoReader {
         var shift: UInt64 = 0
         while shift < 64 {
             guard index < endIndex else { throw BiliListenerPlaylistError.invalidResponse }
-            let byte = storageBytes[index]
+            let byte = storage[index]
             index += 1
             result |= UInt64(byte & 0x7F) << shift
             if byte & 0x80 == 0 { return result }
@@ -813,23 +817,25 @@ nonisolated struct BiliProtoReader {
         }
         throw BiliListenerPlaylistError.invalidResponse
     }
-    mutating func readLengthDelimitedRange() throws -> Range<Int> {
+    mutating func readLengthDelimitedRange() throws -> Range<Data.Index> {
         let rawLength = try readVarint()
-        guard rawLength <= UInt64(Int.max) else { throw BiliListenerPlaylistError.invalidResponse }
+        guard rawLength <= UInt64(endIndex - index) else { throw BiliListenerPlaylistError.invalidResponse }
         let length = Int(rawLength)
-        guard length >= 0, index + length <= endIndex else { throw BiliListenerPlaylistError.invalidResponse }
         let range = index..<(index + length)
         index += length
         return range
     }
-    mutating func readLengthDelimited() throws -> [UInt8] { Array(storageBytes[try readLengthDelimitedRange()]) }
+    mutating func readSubmessage() throws -> BiliProtoReader {
+        BiliProtoReader(storage: storage, range: try readLengthDelimitedRange())
+    }
+    mutating func readLengthDelimited() throws -> [UInt8] { Array(storage[try readLengthDelimitedRange()]) }
     mutating func readString() throws -> String {
-        String(decoding: storageBytes[try readLengthDelimitedRange()], as: UTF8.self)
+        String(decoding: storage[try readLengthDelimitedRange()], as: UTF8.self)
     }
     mutating func readFixed64() throws -> UInt64 {
-        guard index + 8 <= endIndex else { throw BiliListenerPlaylistError.invalidResponse }
+        guard endIndex - index >= 8 else { throw BiliListenerPlaylistError.invalidResponse }
         var result: UInt64 = 0
-        for offset in 0..<8 { result |= UInt64(storageBytes[index + offset]) << UInt64(offset * 8) }
+        for offset in 0..<8 { result |= UInt64(storage[index + offset]) << UInt64(offset * 8) }
         index += 8
         return result
     }
@@ -840,13 +846,13 @@ nonisolated struct BiliProtoReader {
         case .fixed64: try skip(8)
         case .lengthDelimited:
             let rawLength = try readVarint()
-            guard rawLength <= UInt64(Int.max) else { throw BiliListenerPlaylistError.invalidResponse }
+            guard rawLength <= UInt64(endIndex - index) else { throw BiliListenerPlaylistError.invalidResponse }
             try skip(Int(rawLength))
         case .fixed32: try skip(4)
         }
     }
     private mutating func skip(_ count: Int) throws {
-        guard count >= 0, index + count <= endIndex else { throw BiliListenerPlaylistError.invalidResponse }
+        guard count >= 0, count <= endIndex - index else { throw BiliListenerPlaylistError.invalidResponse }
         index += count
     }
 }
@@ -950,9 +956,9 @@ nonisolated enum BiliListenerPlaylistCodec {
             case (1, .varint): totalCount = Int(clamping: try reader.readVarint())
             case (2, .varint): reachedStart = try reader.readVarint() != 0
             case (3, .varint): reachedEnd = try reader.readVarint() != 0
-            case (4, .lengthDelimited): items.append(try decodeDetailItem(reader.readLengthDelimited()))
+            case (4, .lengthDelimited): items.append(try decodeDetailItem(reader.readSubmessage()))
             case (7, .lengthDelimited):
-                var pag = BiliProtoReader(bytes: try reader.readLengthDelimited())
+                var pag = try reader.readSubmessage()
                 while !pag.isAtEnd {
                     let pk = try pag.readKey()
                     switch (pk.field, pk.wire) {
@@ -976,27 +982,35 @@ nonisolated enum BiliListenerPlaylistCodec {
         return framed
     }
     static func unframe(_ data: Data) throws -> Data {
-        let bytes = [UInt8](data)
-        guard bytes.count >= 5 else { throw BiliListenerPlaylistError.invalidResponse }
-        var index = 0
-        while index + 5 <= bytes.count {
-            let compressed = bytes[index]
-            let length = Int(bytes[index + 1]) << 24 | Int(bytes[index + 2]) << 16 | Int(bytes[index + 3]) << 8
-                | Int(bytes[index + 4])
-            let payloadStart = index + 5
-            let payloadEnd = payloadStart + length
-            guard length >= 0, payloadEnd <= bytes.count else { throw BiliListenerPlaylistError.invalidResponse }
-            let payload = Data(bytes[payloadStart..<payloadEnd])
-            if !payload.isEmpty {
-                switch compressed {
-                case 0: return payload
-                case 1: return try inflateGZIP(payload)
-                default: throw BiliListenerPlaylistError.invalidResponse
+        let count = data.count
+        guard count >= 5 else { throw BiliListenerPlaylistError.invalidResponse }
+        let frameHeader: (compressed: UInt8, startOffset: Int, endOffset: Int)? = try data.withUnsafeBytes { rawBuffer in
+            let bytes = rawBuffer.bindMemory(to: UInt8.self)
+            var index = 0
+            while index + 5 <= count {
+                let compressed = bytes[index]
+                let length = Int(bytes[index + 1]) << 24 | Int(bytes[index + 2]) << 16 | Int(bytes[index + 3]) << 8
+                    | Int(bytes[index + 4])
+                let payloadStart = index + 5
+                guard length >= 0, length <= count - payloadStart else {
+                    throw BiliListenerPlaylistError.invalidResponse
                 }
+                let payloadEnd = payloadStart + length
+                if length > 0 { return (compressed, payloadStart, payloadEnd) }
+                index = payloadEnd
             }
-            index = payloadEnd
+            return nil
         }
-        throw BiliListenerPlaylistError.invalidResponse
+        guard let (compressed, startOffset, endOffset) = frameHeader else {
+            throw BiliListenerPlaylistError.invalidResponse
+        }
+        let base = data.startIndex
+        let payload = data[(base + startOffset)..<(base + endOffset)]
+        switch compressed {
+        case 0: return payload
+        case 1: return try inflateGZIP(payload)
+        default: throw BiliListenerPlaylistError.invalidResponse
+        }
     }
     static func grpcHeaders(accessKey: String, buvid: String, networkClass: PlaybackEnvironment.NetworkClass,
         traceID: String) -> [String: String] {
@@ -1046,27 +1060,27 @@ nonisolated enum BiliListenerPlaylistCodec {
         if !accessKey.isEmpty { headers["authorization"] = "identify_v1 \(accessKey)" }
         return headers
     }
-    private static func decodeDetailItem(_ bytes: [UInt8]) throws -> BiliListenerDetailItem {
-        var reader = BiliProtoReader(bytes: bytes)
+    private static func decodeDetailItem(_ initialReader: BiliProtoReader) throws -> BiliListenerDetailItem {
+        var reader = initialReader
         var result = BiliListenerDetailItem()
         while !reader.isAtEnd {
             let key = try reader.readKey()
             switch (key.field, key.wire) {
             case (1, .lengthDelimited):
-                var item = BiliProtoReader(bytes: try reader.readLengthDelimited())
+                var item = try reader.readSubmessage()
                 while !item.isAtEnd {
                     let ik = try item.readKey()
                     switch (ik.field, ik.wire) {
                     case (3, .varint): result.itemAID = try item.readVarint()
                     case (4, .varint): result.cids.append(try item.readVarint())
                     case (4, .lengthDelimited):
-                        var packed = BiliProtoReader(bytes: try item.readLengthDelimited())
+                        var packed = try item.readSubmessage()
                         while !packed.isAtEnd { result.cids.append(try packed.readVarint()) }
                     default: try item.skipField(wire: ik.wire)
                     }
                 }
             case (2, .lengthDelimited):
-                var arc = BiliProtoReader(bytes: try reader.readLengthDelimited())
+                var arc = try reader.readSubmessage()
                 while !arc.isAtEnd {
                     let ak = try arc.readKey()
                     switch (ak.field, ak.wire) {
@@ -1081,7 +1095,7 @@ nonisolated enum BiliListenerPlaylistCodec {
                     }
                 }
             case (3, .lengthDelimited):
-                var pr = BiliProtoReader(bytes: try reader.readLengthDelimited())
+                var pr = try reader.readSubmessage()
                 var cid: UInt64 = 0
                 var title = ""
                 var duration: UInt64 = 0
@@ -1098,7 +1112,7 @@ nonisolated enum BiliListenerPlaylistCodec {
                 }
                 result.parts.append((cid, title, duration, page))
             case (4, .lengthDelimited):
-                var ow = BiliProtoReader(bytes: try reader.readLengthDelimited())
+                var ow = try reader.readSubmessage()
                 while !ow.isAtEnd {
                     let ok = try ow.readKey()
                     switch (ok.field, ok.wire) {

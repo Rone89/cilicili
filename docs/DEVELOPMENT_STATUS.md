@@ -9516,3 +9516,36 @@
   - 待用户在真机 `RCe2027`（Build `770`）实测：
     1. 长时间播放 4K/HDR/杜比视界高码率视频并反复拖动进度条时的内存峰值、CPU 占用与发热表现；
     2. 评论页、动态评论弹窗、搜索页与瀑布流动态页在后台设置/收藏/历史变化时的掉帧与跟手表现。
+
+
+
+### 本轮更新（2026-12-10：Phase 13 gRPC 评论/播单 Protobuf 零拷贝切片、直播 WebSocket 游标缓冲、字幕 O(1) 游标查表与剩余高频视图 `LibraryStore` 彻底清零，Build 771–774）
+- **分支与工作区**：独立 worktree `/Users/rayc/Desktop/ccswift/build/worktrees/ui-hig-polish`，分支 `feat/apple-hig-ui-polish`（承接 `7ad2da8e`，本地提交未推送；主仓 `/Users/rayc/Desktop/ccswift` 保持干净未改动）。
+- **已实现改动**：
+  1. **gRPC 评论与听视频播单 Protobuf 全链路零拷贝解码**（`DanmakuService.swift`、`BiliAPIClient+Comments.swift`）：
+     - `BiliProtoReader` 底层存储改为直接持有 `Data` 并新增 `readSubmessage() throws -> BiliProtoReader`（零拷贝子切片，同时保留 `init(bytes:)`/`readLengthDelimited()` 兼容存量单测），补齐 `rawLength <= UInt64(endIndex - index)` 防溢出边界校验；
+     - `BiliListenerPlaylistCodec.unframe(_:)` 改为 `withUnsafeBytes` 读头与零拷贝 `Data` 切片直返（消除每次 gRPC 响应的两次整包 `[UInt8]` 堆拷贝）；
+     - `BiliReplyMainListCodec`、`BiliReplyDetailListCodec`、`BiliReplyDialogListCodec`、`BiliReplyFoldListCodec`、`BiliReplyTranslateCodec` 与 `BiliListenerPlaylistCodec` 全部分层子消息解码统一改用 `readSubmessage()`，单页评论加载消除约 500–1,000+ 次临时 `[UInt8]` 堆分配与拷贝。
+  2. **直播弹幕原始 WebSocket 帧缓冲游标化、原地解掩码与防误解析 JSON 守卫**（`LiveDanmakuService.swift`）：
+     - `LiveDanmakuRawWebSocketReceiveBuffer` 引入读游标 `readOffset` 与分摊压缩（`>= 8192` 且过半已消费时一次性 `removeSubrange`），`takeFrame()` 改用 `buffer.withUnsafeBytes` 解析帧头并在 4 字节展开循环中对 `payload` 原地 XOR 解掩码（消除每帧 `[UInt8](buffer)` 全缓冲拷贝与 `enumerated().map` 数组分配）；
+     - `LiveDanmakuRawWebSocketMessageAccumulator` 关闭帧状态码改用 `withUnsafeBytes` 读取；
+     - `parseCommandPacket` 压缩包嵌套解码为空时新增 `{`/`[` 首字节预检（跳过非弹幕二进制子包上的无效 `JSONSerialization` 抛错），`jsonDictionary(from:)` 新增 `utf8.count > 2` 与首非空白 `{` 快速短路（跳过绝大多数直播 `DANMU_MSG` 空 `"{}"` 表情元数据）。
+  3. **播放字幕 $O(1)$ 顺序查表快路径**（`VideoDetailSubtitleAndQualityControls.swift`）：
+     - `VideoDetailSubtitleStore` 缓存当前激活轨 `activeCues` 与游标 `lastCueIndex`，常规顺播、句间空隙与相邻下一句切换直接 $O(1)$ 命中（零字典哈希查找、零二分循环），仅拖动跳转时按方向缩小区间二分定位并更新游标。
+  4. **彻底清除剩余 5 处高频页面的 `LibraryStore` 90+ 项全局扇出**（`VideoDetailInfoAndActionStrip.swift`、`DynamicFeedCard.swift`、`ArticleDetailView.swift`、`AccountMessageCenterView.swift`）：
+     - `VideoDetailMoreMenu` 新增轻量 `WatchLaterRevisionObserver` 仅订阅 `api.libraryStore.$accountWatchLaterChangeRevision.removeDuplicates().dropFirst()`，移除 `@EnvironmentObject libraryStore`；
+     - `DynamicDetailView` 与 `ArticleDetailContentView` 移除 `@EnvironmentObject libraryStore`，复用首帧同步绑定的 `DynamicCommentsRuntimeSettingsStore(libraryStore: api.libraryStore)`；`ArticleDetailContentView` 统计数同步改用零桥接 `BiliFormatters.compactCount`；
+     - `DetailBottomInteractionToolbar` 改由调用方传入 `multiAccountEnabled: () -> Bool` 闭包（仅点赞点击时读取），移除 `@EnvironmentObject libraryStore`；
+     - `AccountMessageCenterView` 删除完全未使用的 `@EnvironmentObject private var libraryStore`，避免消息中心列表在无关设置变动时无效重绘。
+  5. **剩余热路径共享 JSON 编解码与零桥接十六进制工具**（`ThemeAndFormatters.swift`、`LibraryStore.swift`、`AVPlayerHLSBridgeEngine.swift`、`HomeFeedSnapshotStorage.swift`、`SessionStore.swift`、`ScopedCommentDraftCache.swift`、`BiliAPIClient.swift`、`BiliAPIClient+UploaderAccount.swift`、`DynamicViewModel.swift`、`PlaybackRecoveryTraceDiagnostics.swift`）：
+     - 新增 `BiliFormatters.lowercaseHex<B: ContiguousBytes>` 静态查表编码，替换 `BiliAPIClient.stableHexToken`（每次 App/gRPC 请求消除 72 次 `String(format: "%02x")` 桥接）、`DynamicViewModel` SHA256 文件键、`PlaybackRecoveryTraceDiagnostics` 与登录设备 ID 的 MD5 格式化；
+     - `LibraryStore`（冷启动解码、周期性播放进度保存、CDN 探测与弹幕设置持久化）、`AVPlayerHLSBridgeEngine`、`HomeFeedSnapshotStorage`、`SessionStore` 与 `ScopedCommentDraftCache` 统一切换为共享 `JSONDecoder.bili` / `JSONEncoder.bili`。
+- **已验证结果**（复用 worktree 共享 `Xcode-27` 缓存）：
+  - `iPhone 18 Pro Max (iOS 27.0)` 模拟器（UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，Build `2.0.3 (773)`，`-parallel-testing-enabled NO`）：
+    - 共运行 23 个测试套件 242 项用例，其中 **22 个套件（含新增 `PhaseThirteenProtobufLiveWebSocketAndSubtitleOptimizationTests` 5/5、`BiliReplyMainListCodecTests`、`LiveDanmakuServiceTests`、`LiveDanmakuRenderStoreTests`、`VideoDetailSubtitleStoreTests` 13/13、`ArticleDetailTests`、`ScopedCommentDraftCacheTests`、`AccountMessageModelsTests`、`PhaseFour`–`PhaseTwelve`、`DynamicInteractionAndDetailTests`、`DynamicPGCCardTests`、`ResourceLoadingServicesTests`、`AppMemoryPressureTests`、`RootTabBarVisibilityTests`）222/222 全部通过**；
+    - `CommentPhaseThreeEnhancementTests` 19/20 通过（含检验零拷贝 `BiliProtoReader` 的 `testDecodeMainListPhaseThreeFields...` 与 `testTranslateReplyCodecRoundTrip...`）；唯一失败用例 `testCommentReplyPreviewHydrationPolicyAndHydrator` 为存量夹具问题（无 Web Cookie 裸 `SessionStore()` 触发 `canUseCommentsGrpcChannel() == true`，Mock 返回 JSON 使 gRPC 回退 HTTP 计 2 次请求且二次调用去重为 0，与本轮改动无关）。
+  - **真机 `RCe2027` 安装**（`iPhone 18 Pro Max`，UDID `00008160-001C311028434036`）：编译 `Release` Build `2.0.3 (774)` 成功（`** BUILD SUCCEEDED **`），经 `make device-install` 完成签名校验（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `1f386be4fecac5f40985e26b9abc6d469b1ab9ccb7ebd91bd97df606572eeda3`）并已完成真机原位无线安装（`App installed`）；仅最后自动拉起一步因设备已锁屏返回 `CoreDeviceError 10002 (Locked)`，解锁后可直接打开 Build `774`。
+- **待真机验收**：
+  - 待用户在真机 `RCe2027` 解锁打开 Build `774` 实测：
+    1. 热门视频评论区翻页与长回复楼中楼加载速度、高并发直播间弹幕接收流畅度与温控功耗；
+    2. 含字幕长视频持续播放/频繁拖动时字幕切换跟手度，以及动态详情、专栏详情、消息中心与视频操作栏响应流畅度。

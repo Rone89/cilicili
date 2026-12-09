@@ -196,7 +196,7 @@ actor DynamicFeedDiskSnapshotStore {
     private func fileURL(for identityKey: String) -> URL? {
         let trimmedKey = identityKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedKey.isEmpty else { return nil }
-        let digest = SHA256.hash(data: Data(trimmedKey.utf8)).map { String(format: "%02x", $0) }.joined()
+        let digest = BiliFormatters.lowercaseHex(SHA256.hash(data: Data(trimmedKey.utf8)))
         return directory.appending(path: "\(digest).json")
     }
     private func elapsedMilliseconds(since startedAt: Date) -> Int {

@@ -9,7 +9,7 @@ import QuartzCore
 private nonisolated let recoveryTraceMaximumEventCount = 160
 
 private nonisolated func recoveryTraceSHA256Hex(_ value: String) -> String {
-    SHA256.hash(data: Data(value.utf8)).map { String(format: "%02x", Int($0)) }.joined()
+    BiliFormatters.lowercaseHex(SHA256.hash(data: Data(value.utf8)))
 }
 
 private nonisolated func recoveryTraceSanitizedKey(_ key: String) -> String {

@@ -368,8 +368,8 @@ private struct DynamicDetailView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @EnvironmentObject private var libraryStore: LibraryStore
     @StateObject private var commentsViewModel: DynamicCommentsViewModel
+    @StateObject private var runtimeSettings: DynamicCommentsRuntimeSettingsStore
     @State private var replySheetPresentation: DynamicCommentRepliesSheetPresentation?
     @State private var richCommentComposerTarget: DynamicCommentComposerTarget?
     @StateObject private var richCommentDrafts = RichCommentDraftStore()
@@ -389,9 +389,11 @@ private struct DynamicDetailView: View {
         self.display = displayModel
         _currentLikeCount = State(initialValue: displayModel.initialLikeCount)
         _commentsViewModel = StateObject(wrappedValue: DynamicCommentsViewModel(item: item, api: api))
+        _runtimeSettings = StateObject(
+            wrappedValue: DynamicCommentsRuntimeSettingsStore(libraryStore: api.libraryStore))
     }
     private var detailInset: CGFloat {
-        guard let viewportGeometry else { return libraryStore.standardPageHorizontalInset }
+        guard let viewportGeometry else { return api.libraryStore.standardPageHorizontalInset }
         return AdaptiveLayoutPolicy.horizontalInset(
             for: viewportGeometry.safeSize.width, horizontalSizeClass: horizontalSizeClass,
             containerHeight: viewportGeometry.safeSize.height, adaptiveEnabled: true)
@@ -465,6 +467,7 @@ private struct DynamicDetailView: View {
                         idPrefix: "dynamic.detail.composer", initialIsLiked: item.isLiked,
                         initialLikeCount: display.initialLikeCount,
                         commentCount: commentsViewModel.displayedReplyCount ?? 0,
+                        multiAccountEnabled: { api.libraryStore.multiAccountEnabled },
                         canComment: commentsViewModel.canLoadComments,
                         openComment: { richCommentComposerTarget = .dynamic },
                         onLikeStateChange: { currentLikeCount = $0.likeCount },
@@ -491,12 +494,12 @@ private struct DynamicDetailView: View {
             }.modifier(
                 DynamicCommentEnvironmentModifier(
                     item: item, viewModel: commentsViewModel, referer: referer,
-                    hitAreaEnabled: libraryStore.dynamicCommentHitAreaVisualizationExperimentEnabled,
+                    hitAreaEnabled: runtimeSettings.dynamicCommentHitAreaVisualizationExperimentEnabled,
                     onToast: { commentActionCoordinator.showToast($0) })
-            ).commentActionModals(coordinator: commentActionCoordinator, libraryStore: libraryStore).task {
-                commentsViewModel.setFilterPolicy(libraryStore.commentFilterPolicy)
+            ).commentActionModals(coordinator: commentActionCoordinator, libraryStore: api.libraryStore).task {
+                commentsViewModel.setFilterPolicy(runtimeSettings.filterPolicy)
                 await commentsViewModel.loadInitial()
-            }.onChange(of: libraryStore.commentFilterPolicy) { _, policy in commentsViewModel.setFilterPolicy(policy) }
+            }.onChange(of: runtimeSettings.filterPolicy) { _, policy in commentsViewModel.setFilterPolicy(policy) }
             .appFullWidthCommentSheet(item: $replySheetPresentation) { presentation in
                 DynamicCommentRepliesSheet(
                     rootComment: presentation.rootComment, replyStore: commentsViewModel.replyStore, api: api,
@@ -515,7 +518,7 @@ private struct DynamicDetailView: View {
                 ).modifier(
                     DynamicCommentEnvironmentModifier(
                         item: item, viewModel: commentsViewModel, referer: referer,
-                        hitAreaEnabled: libraryStore.dynamicCommentHitAreaVisualizationExperimentEnabled,
+                        hitAreaEnabled: runtimeSettings.dynamicCommentHitAreaVisualizationExperimentEnabled,
                         onToast: { commentActionCoordinator.showToast($0) }))
             }
     }

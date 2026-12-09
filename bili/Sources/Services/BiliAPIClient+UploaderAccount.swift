@@ -615,8 +615,8 @@ extension BiliAPIClient {
             while bytes.count < 25 { bytes.append(UInt8.random(in: 0...255)) }
         }
         let checksum = bytes.reduce(0) { ($0 + Int($1)) & 0xff }
-        let digest = Insecure.MD5.hash(data: Data(bytes)).map { String(format: "%02x", $0) }.joined()
-        let value = digest + String(format: "%02x", checksum)
+        let digest = BiliFormatters.lowercaseHex(Insecure.MD5.hash(data: Data(bytes)))
+        let value = digest + BiliFormatters.lowercaseHex([UInt8(checksum)])
         UserDefaults.standard.set(value, forKey: key)
         return value
     }

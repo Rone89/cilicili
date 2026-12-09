@@ -598,7 +598,7 @@ nonisolated struct StoredBiliAccountCredentials: Codable, Equatable, Sendable {
         let registry = StoredBiliAccountRegistry(accounts: accounts, mainAccountMID: mainAccountMID,
             playbackAccountMID: playbackAccountMID, dynamicFeedAccountMID: dynamicFeedAccountMID,
             interactionAccountMID: interactionAccountMID, historyPolicy: historyAccountPolicy)
-        if let value = String(data: try JSONEncoder().encode(registry), encoding: .utf8) {
+        if let value = String(data: try JSONEncoder.bili.encode(registry), encoding: .utf8) {
             try keychain.save(value, for: accountRegistryKey)
         }
     }
@@ -629,7 +629,7 @@ nonisolated struct StoredBiliAccountCredentials: Codable, Equatable, Sendable {
             try? keychain.delete(accountCredentialsBundleKey)
             return
         }
-        if let value = String(data: try JSONEncoder().encode(credentialsByMID), encoding: .utf8) {
+        if let value = String(data: try JSONEncoder.bili.encode(credentialsByMID), encoding: .utf8) {
             try keychain.save(value, for: accountCredentialsBundleKey)
         }
     }
@@ -637,11 +637,11 @@ nonisolated struct StoredBiliAccountCredentials: Codable, Equatable, Sendable {
         -> [Int: StoredBiliAccountCredentials]?
     {
         guard let raw = try? keychain.read(key), let data = raw.data(using: .utf8) else { return nil }
-        return try? JSONDecoder().decode([Int: StoredBiliAccountCredentials].self, from: data)
+        return try? JSONDecoder.bili.decode([Int: StoredBiliAccountCredentials].self, from: data)
     }
     private static func loadRegistry(from keychain: KeychainStore, key: String) -> StoredBiliAccountRegistry? {
         guard let raw = try? keychain.read(key), let data = raw.data(using: .utf8) else { return nil }
-        return try? JSONDecoder().decode(StoredBiliAccountRegistry.self, from: data)
+        return try? JSONDecoder.bili.decode(StoredBiliAccountRegistry.self, from: data)
     }
     private static func loadCredentials(for mid: Int, from keychain: KeychainStore) -> StoredBiliAccountCredentials? {
         guard let header = try? keychain.read("MULTI_ACCOUNT_\(mid)_COOKIE_HEADER"),

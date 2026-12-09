@@ -246,9 +246,29 @@ private func actionStripIconLabel(systemImage: String, foregroundStyle: AnyShape
         ).foregroundStyle(foregroundStyle).contentShape(Circle())
 }
 
+@MainActor final class WatchLaterRevisionObserver: ObservableObject {
+    @Published private(set) var revision: Int?
+    private weak var libraryStore: LibraryStore?
+    private var cancellable: AnyCancellable?
+    func currentRevision(in libraryStore: LibraryStore) -> Int {
+        revision ?? libraryStore.accountWatchLaterChangeRevision
+    }
+    func bind(_ libraryStore: LibraryStore) {
+        guard self.libraryStore !== libraryStore else { return }
+        self.libraryStore = libraryStore
+        if revision != nil, revision != libraryStore.accountWatchLaterChangeRevision {
+            revision = libraryStore.accountWatchLaterChangeRevision
+        }
+        cancellable = libraryStore.$accountWatchLaterChangeRevision.removeDuplicates().dropFirst().sink {
+            [weak self] value in
+            guard let self, self.revision != value else { return }
+            self.revision = value
+        }
+    }
+}
+
 struct VideoDetailMoreMenu: View {
     @EnvironmentObject private var sessionStore: SessionStore
-    @EnvironmentObject private var libraryStore: LibraryStore
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.appThemeTintColor) private var appTintColor
     let api: BiliAPIClient
@@ -261,6 +281,7 @@ struct VideoDetailMoreMenu: View {
     var capsuleCircleSide: CGFloat = VideoDetailActionStrip.Metrics.capsuleVisualHeight
     var onTripleAction: (() -> Void)? = nil
     var onErrorNotice: ((String) -> Void)? = nil
+    @StateObject private var watchLaterRevisionObserver = WatchLaterRevisionObserver()
     @State private var isAdded: Bool?
     @State private var isBusy = false
     @State private var isLoading = false
@@ -338,8 +359,10 @@ struct VideoDetailMoreMenu: View {
         }
         .modifier(VideoDetailMoreMenuChromeModifier(usesPlainStyle: usesPlainStyle, usesCapsuleChrome: usesCapsuleChrome))
         .menuIndicator(.hidden).accessibilityLabel("更多视频操作").accessibilityValue(completedMessage ?? "")
-            .accessibilityIdentifier("video.detail.more").task(
-                id: "\(identity)-\(libraryStore.accountWatchLaterChangeRevision)"
+            .accessibilityIdentifier("video.detail.more").onAppear {
+                watchLaterRevisionObserver.bind(api.libraryStore)
+            }.task(
+                id: "\(identity)-\(watchLaterRevisionObserver.currentRevision(in: api.libraryStore))"
             ) {
                 while isBusy || isLoading { do { try await Task.sleep(for: .milliseconds(100)) } catch { return } }
                 guard !Task.isCancelled else { return }

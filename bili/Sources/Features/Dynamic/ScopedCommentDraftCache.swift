@@ -44,7 +44,7 @@ actor CommentDraftDiskStore {
         guard let size = attributes[.size] as? NSNumber, size.intValue <= maximumBytes else {
             throw CocoaError(.fileReadTooLarge)
         }
-        let archive = try JSONDecoder().decode(Archive.self, from: Data(contentsOf: file))
+        let archive = try JSONDecoder.bili.decode(Archive.self, from: Data(contentsOf: file))
         guard archive.version == 1 else { throw CocoaError(.fileReadCorruptFile) }
         return archive.drafts
     }
@@ -62,7 +62,7 @@ actor CommentDraftDiskStore {
             if manager.fileExists(atPath: file.path) { try manager.removeItem(at: file) }
             return
         }
-        let data = try JSONEncoder().encode(Archive(version: 1, drafts: drafts))
+        let data = try JSONEncoder.bili.encode(Archive(version: 1, drafts: drafts))
         guard data.count <= maximumBytes else { throw CocoaError(.fileWriteOutOfSpace) }
         try data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }

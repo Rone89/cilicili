@@ -18,7 +18,9 @@ nonisolated final class PlaybackProgressStorage: @unchecked Sendable {
     private let encode: @Sendable ([String: StoredPlaybackProgress]) throws -> Data
     init(
         defaults: UserDefaults, key: String,
-        encode: @escaping @Sendable ([String: StoredPlaybackProgress]) throws -> Data = { try JSONEncoder().encode($0) }
+        encode: @escaping @Sendable ([String: StoredPlaybackProgress]) throws -> Data = {
+            try JSONEncoder.bili.encode($0)
+        }
     ) {
         self.defaults = defaults
         self.key = key
@@ -654,9 +656,9 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
             default: false)
         danmakuEnabled = readBool(Self.danmakuEnabledKey, default: true)
         danmakuSettings = userDefaults.data(forKey: Self.danmakuSettingsKey)
-            .flatMap { try? JSONDecoder().decode(DanmakuSettings.self, from: $0).normalized } ?? .default
+            .flatMap { try? JSONDecoder.bili.decode(DanmakuSettings.self, from: $0).normalized } ?? .default
         danmakuSendStyle = userDefaults.data(forKey: Self.danmakuSendStyleKey)
-            .flatMap { try? JSONDecoder().decode(DanmakuSendStylePreference.self, from: $0).normalized } ?? .default
+            .flatMap { try? JSONDecoder.bili.decode(DanmakuSendStylePreference.self, from: $0).normalized } ?? .default
         sponsorBlockEnabled = readBool(Self.sponsorBlockEnabledKey, default: Self.defaultSponsorBlockEnabled)
         sponsorBlockDataSourceMode = readRaw(Self.sponsorBlockDataSourceModeKey, default: .hybrid)
         let storedServerURL = userDefaults.string(forKey: Self.sponsorBlockServerURLKey) ?? ""
@@ -803,7 +805,7 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
         guard !hasLoadedPlaybackProgress else { return }
         hasLoadedPlaybackProgress = true
         if let data = userDefaults.data(forKey: Self.playbackProgressByBVIDKey),
-            let progress = try? JSONDecoder().decode([String: StoredPlaybackProgress].self, from: data)
+            let progress = try? JSONDecoder.bili.decode([String: StoredPlaybackProgress].self, from: data)
         { playbackProgressByBVID = progress }
     }
     func recordPlaybackProgress(video: VideoItem, cid: Int?, progress: TimeInterval, duration: TimeInterval?) {
@@ -936,11 +938,11 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
             : snapshot
         playbackCDNProbeSnapshot = stabilized
         playbackCDNProbeSnapshotsByContext[contextKey] = stabilized
-        if let stabilized, let data = try? JSONEncoder().encode(stabilized) {
+        if let stabilized, let data = try? JSONEncoder.bili.encode(stabilized) {
             userDefaults.set(data, forKey: Self.playbackCDNProbeSnapshotKey)
         } else if stabilized == nil { userDefaults.removeObject(forKey: Self.playbackCDNProbeSnapshotKey) }
         if !playbackCDNProbeSnapshotsByContext.isEmpty,
-            let data = try? JSONEncoder().encode(playbackCDNProbeSnapshotsByContext) {
+            let data = try? JSONEncoder.bili.encode(playbackCDNProbeSnapshotsByContext) {
             userDefaults.set(data, forKey: Self.playbackCDNProbeSnapshotsByContextKey)
         } else { userDefaults.removeObject(forKey: Self.playbackCDNProbeSnapshotsByContextKey) }
     }
@@ -1108,13 +1110,13 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
     func setDanmakuSettings(_ settings: DanmakuSettings) {
         let normalized = settings.normalized
         danmakuSettings = normalized
-        if let data = try? JSONEncoder().encode(normalized) { userDefaults.set(data, forKey: Self.danmakuSettingsKey) }
+        if let data = try? JSONEncoder.bili.encode(normalized) { userDefaults.set(data, forKey: Self.danmakuSettingsKey) }
     }
     func setDanmakuSendStyle(_ style: DanmakuSendStylePreference) {
         let normalized = style.normalized
         guard danmakuSendStyle != normalized else { return }
         danmakuSendStyle = normalized
-        if let data = try? JSONEncoder().encode(normalized) { userDefaults.set(data, forKey: Self.danmakuSendStyleKey) }
+        if let data = try? JSONEncoder.bili.encode(normalized) { userDefaults.set(data, forKey: Self.danmakuSendStyleKey) }
     }
     func setSponsorBlockEnabled(_ isEnabled: Bool) { store(\.sponsorBlockEnabled, isEnabled,
         key: Self.sponsorBlockEnabledKey) }

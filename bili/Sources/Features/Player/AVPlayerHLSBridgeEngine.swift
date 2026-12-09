@@ -4331,7 +4331,7 @@ private actor HLSRenditionCache {
             do {
                 try FileManager.default.createDirectory(
                     at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-                try JSONEncoder().encode(persisted).write(to: fileURL, options: .atomic)
+                try JSONEncoder.bili.encode(persisted).write(to: fileURL, options: .atomic)
             } catch {}
         }
         storeCountSinceDiskTrim += 1
@@ -4906,9 +4906,9 @@ actor HLSSourcePreferenceCache {
         do {
             try FileManager.default.createDirectory(
                 at: storeURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-            let data = try JSONEncoder().encode(entries)
+            let data = try JSONEncoder.bili.encode(entries)
             try data.write(to: storeURL, options: .atomic)
-            let scoreData = try JSONEncoder().encode(hostScores)
+            let scoreData = try JSONEncoder.bili.encode(hostScores)
             try scoreData.write(to: hostScoreStoreURL, options: .atomic)
         } catch {}
     }

@@ -250,7 +250,7 @@ private enum LiveDanmakuRawWebSocketError: LocalizedError, Sendable {
     }
 }
 
-private struct LiveDanmakuRawWebSocketFrame: Sendable {
+struct LiveDanmakuRawWebSocketFrame: Sendable {
     let isFinal: Bool
     let opcode: UInt8
     let payload: Data
@@ -263,51 +263,115 @@ private enum LiveDanmakuRawWebSocketMessageEvent: Sendable {
     case ignore
 }
 
-private actor LiveDanmakuRawWebSocketReceiveBuffer {
+actor LiveDanmakuRawWebSocketReceiveBuffer {
+    private static let crlfCRLF = Data([13, 10, 13, 10])
     private var buffer = Data()
-    func append(_ data: Data) { buffer.append(data) }
+    private var readOffset = 0
+    func append(_ data: Data) {
+        if readOffset >= buffer.count {
+            buffer.removeAll(keepingCapacity: true)
+            readOffset = 0
+        }
+        buffer.append(data)
+    }
     func takeHandshakeResponse() -> Data? {
-        guard let range = buffer.range(of: Data([13, 10, 13, 10])) else { return nil }
-        let response = Data(buffer[..<range.upperBound])
-        buffer.removeSubrange(..<range.upperBound)
+        let searchStart = buffer.startIndex + readOffset
+        guard searchStart < buffer.endIndex,
+            let range = buffer.range(of: Self.crlfCRLF, in: searchStart..<buffer.endIndex)
+        else { return nil }
+        let response = Data(buffer[searchStart..<range.upperBound])
+        readOffset = range.upperBound - buffer.startIndex
+        compactIfNeeded()
         return response
     }
     func takeFrame() -> LiveDanmakuRawWebSocketFrame? {
-        let bytes = [UInt8](buffer)
-        guard bytes.count >= 2 else { return nil }
-        let isFinal = (bytes[0] & 0x80) != 0
-        let opcode = bytes[0] & 0x0F
-        let isMasked = (bytes[1] & 0x80) != 0
-        let lengthMarker = Int(bytes[1] & 0x7F)
-        var offset = 2
-        let payloadLength: Int
-        switch lengthMarker {
-        case 0...125: payloadLength = lengthMarker
-        case 126:
-            guard bytes.count >= offset + 2 else { return nil }
-            payloadLength = Int(bytes.readBE(UInt16.self, at: offset))
-            offset += 2
-        case 127:
-            guard bytes.count >= offset + 8 else { return nil }
-            let value = bytes.readBE(UInt64.self, at: offset)
-            guard value <= UInt64(Int.max) else { return nil }
-            payloadLength = Int(value)
-            offset += 8
-        default: return nil
+        let available = buffer.count - readOffset
+        guard available >= 2 else { return nil }
+        let headerInfo: (
+            isFinal: Bool, opcode: UInt8, payloadOffset: Int, payloadLength: Int,
+            maskKey: (UInt8, UInt8, UInt8, UInt8)?
+        )? = buffer.withUnsafeBytes { rawBuffer in
+            let bytes = rawBuffer.bindMemory(to: UInt8.self)
+            let base = readOffset
+            let b0 = bytes[base]
+            let b1 = bytes[base + 1]
+            let isFinal = (b0 & 0x80) != 0
+            let opcode = b0 & 0x0F
+            let isMasked = (b1 & 0x80) != 0
+            let lengthMarker = Int(b1 & 0x7F)
+            var offset = 2
+            let payloadLength: Int
+            switch lengthMarker {
+            case 0...125:
+                payloadLength = lengthMarker
+            case 126:
+                guard available >= offset + 2 else { return nil }
+                payloadLength = (Int(bytes[base + offset]) << 8) | Int(bytes[base + offset + 1])
+                offset += 2
+            case 127:
+                guard available >= offset + 8 else { return nil }
+                var value: UInt64 = 0
+                for i in 0..<8 { value = (value << 8) | UInt64(bytes[base + offset + i]) }
+                guard value <= UInt64(Int.max) else { return nil }
+                payloadLength = Int(value)
+                offset += 8
+            default:
+                return nil
+            }
+            let maskKey: (UInt8, UInt8, UInt8, UInt8)?
+            if isMasked {
+                guard available >= offset + 4 else { return nil }
+                maskKey = (
+                    bytes[base + offset], bytes[base + offset + 1],
+                    bytes[base + offset + 2], bytes[base + offset + 3]
+                )
+                offset += 4
+            } else {
+                maskKey = nil
+            }
+            guard payloadLength <= 2 * 1024 * 1024, available >= offset + payloadLength else { return nil }
+            return (isFinal, opcode, offset, payloadLength, maskKey)
         }
-        let maskingKey: [UInt8]
-        if isMasked {
-            guard bytes.count >= offset + 4 else { return nil }
-            maskingKey = Array(bytes[offset..<(offset + 4)])
-            offset += 4
-        } else { maskingKey = [] }
-        guard payloadLength <= 2 * 1024 * 1024, bytes.count >= offset + payloadLength else { return nil }
-        var payload = Data(bytes[offset..<(offset + payloadLength)])
-        if !maskingKey.isEmpty {
-            payload = Data(payload.enumerated().map { $1 ^ maskingKey[$0 % maskingKey.count] })
+        guard let info = headerInfo else { return nil }
+        let payloadStart = buffer.startIndex + readOffset + info.payloadOffset
+        let payloadEnd = payloadStart + info.payloadLength
+        var payload = Data(buffer[payloadStart..<payloadEnd])
+        if let mask = info.maskKey, !payload.isEmpty {
+            payload.withUnsafeMutableBytes { rawBuffer in
+                let dst = rawBuffer.bindMemory(to: UInt8.self)
+                let m0 = mask.0, m1 = mask.1, m2 = mask.2, m3 = mask.3
+                let count = dst.count
+                var i = 0
+                while i + 4 <= count {
+                    dst[i] ^= m0
+                    dst[i + 1] ^= m1
+                    dst[i + 2] ^= m2
+                    dst[i + 3] ^= m3
+                    i += 4
+                }
+                while i < count {
+                    switch i & 3 {
+                    case 0: dst[i] ^= m0
+                    case 1: dst[i] ^= m1
+                    case 2: dst[i] ^= m2
+                    default: dst[i] ^= m3
+                    }
+                    i += 1
+                }
+            }
         }
-        buffer.removeSubrange(..<(offset + payloadLength))
-        return LiveDanmakuRawWebSocketFrame(isFinal: isFinal, opcode: opcode, payload: payload)
+        readOffset += info.payloadOffset + info.payloadLength
+        compactIfNeeded()
+        return LiveDanmakuRawWebSocketFrame(isFinal: info.isFinal, opcode: info.opcode, payload: payload)
+    }
+    private func compactIfNeeded() {
+        if readOffset >= buffer.count {
+            buffer.removeAll(keepingCapacity: true)
+            readOffset = 0
+        } else if readOffset >= 8_192 && readOffset * 2 >= buffer.count {
+            buffer.removeSubrange(buffer.startIndex..<(buffer.startIndex + readOffset))
+            readOffset = 0
+        }
     }
 }
 
@@ -318,8 +382,10 @@ private actor LiveDanmakuRawWebSocketMessageAccumulator {
         switch frame.opcode {
         case 0x8:
             guard frame.payload.count >= 2 else { return .closed(code: nil, reason: nil) }
-            let bytes = [UInt8](frame.payload)
-            let closeCode = Int(bytes.readBE(UInt16.self, at: 0))
+            let closeCode = frame.payload.withUnsafeBytes { rawBuffer -> Int in
+                let bytes = rawBuffer.bindMemory(to: UInt8.self)
+                return (Int(bytes[0]) << 8) | Int(bytes[1])
+            }
             let reason = frame.payload.count > 2 ? String(data: frame.payload.dropFirst(2), encoding: .utf8) : nil
             return .closed(code: closeCode, reason: reason)
         case 0x9: return .ping(frame.payload)
@@ -1015,7 +1081,9 @@ nonisolated final class LiveDanmakuService: @unchecked Sendable {
                 : inflate(packet.body, algorithm: COMPRESSION_ZLIB)
             guard let inflated else { return ParseResult() }
             var nested = parseItems(from: inflated, roomID: roomID, startDate: startDate)
-            if nested.items.isEmpty { nested.append(parseJSONCommands(inflated, roomID: roomID, startDate: startDate)) }
+            if nested.items.isEmpty, Self.looksLikeJSONContainer(inflated) {
+                nested.append(parseJSONCommands(inflated, roomID: roomID, startDate: startDate))
+            }
             return nested
         default: return ParseResult()
         }
@@ -1207,9 +1275,26 @@ nonisolated final class LiveDanmakuService: @unchecked Sendable {
         return BiliInlineEmote(token: token, url: url.normalizedBiliURL(), width: doubleValue(raw["width"]),
             height: doubleValue(raw["height"]))
     }
+    private static func looksLikeJSONContainer(_ data: Data) -> Bool {
+        data.withUnsafeBytes { rawBuffer in
+            let bytes = rawBuffer.bindMemory(to: UInt8.self)
+            for byte in bytes {
+                if byte == 0x20 || byte == 0x09 || byte == 0x0A || byte == 0x0D { continue }
+                return byte == 0x7B || byte == 0x5B
+            }
+            return false
+        }
+    }
     private static func jsonDictionary(from value: Any?) -> [String: Any]? {
         if let dictionary = value as? [String: Any] { return dictionary }
-        guard let json = value as? String, let data = json.data(using: .utf8) else { return nil }
+        guard let json = value as? String, json.utf8.count > 2 else { return nil }
+        var startsWithObject = false
+        for byte in json.utf8 {
+            if byte == 0x20 || byte == 0x09 || byte == 0x0A || byte == 0x0D { continue }
+            startsWithObject = (byte == 0x7B)
+            break
+        }
+        guard startsWithObject, let data = json.data(using: .utf8) else { return nil }
         return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
     }
     private static func doubleValue(_ value: Any?) -> Double? {

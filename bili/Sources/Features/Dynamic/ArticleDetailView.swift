@@ -125,8 +125,8 @@ private struct ArticleDetailView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.openURL) private var openURL
-    @EnvironmentObject private var libraryStore: LibraryStore
     @StateObject private var commentsViewModel: DynamicCommentsViewModel
+    @StateObject private var runtimeSettings: DynamicCommentsRuntimeSettingsStore
     @State private var replySheetPresentation: DynamicCommentRepliesSheetPresentation?
     @State private var richCommentComposerTarget: DynamicCommentComposerTarget?
     @StateObject private var richCommentDrafts = RichCommentDraftStore()
@@ -147,6 +147,8 @@ private struct ArticleDetailView: View {
             wrappedValue: DynamicCommentsViewModel(
                 commentOID: detail.commentOID ?? route.commentOID, commentType: detail.commentType ?? route.commentType,
                 replyCount: detail.stats?.replyCount, api: api))
+        _runtimeSettings = StateObject(
+            wrappedValue: DynamicCommentsRuntimeSettingsStore(libraryStore: api.libraryStore))
     }
     private var resolvedOID: String? { detail.commentOID ?? route.commentOID }
     private var resolvedType: Int? { detail.commentType ?? route.commentType }
@@ -174,7 +176,7 @@ private struct ArticleDetailView: View {
         }
     }
     private var articleInset: CGFloat {
-        guard let viewportGeometry else { return libraryStore.standardPageHorizontalInset }
+        guard let viewportGeometry else { return api.libraryStore.standardPageHorizontalInset }
         return AdaptiveLayoutPolicy.horizontalInset(
             for: viewportGeometry.safeSize.width, horizontalSizeClass: horizontalSizeClass,
             containerHeight: viewportGeometry.safeSize.height, adaptiveEnabled: true)
@@ -260,6 +262,7 @@ private struct ArticleDetailView: View {
                         idPrefix: "article.detail.composer", initialIsLiked: detail.isLiked,
                         initialLikeCount: detail.stats?.likeCount ?? route.initialLikeCount ?? 0,
                         commentCount: commentsViewModel.displayedReplyCount ?? 0,
+                        multiAccountEnabled: { api.libraryStore.multiAccountEnabled },
                         canComment: commentsViewModel.canLoadComments,
                         canLike: !(detail.dynamicID ?? route.dynamicID ?? "").trimmingCharacters(
                             in: .whitespacesAndNewlines
@@ -299,12 +302,12 @@ private struct ArticleDetailView: View {
                 commentsViewModel.makeCommentModerationContext(
                     contentOwnerMID: detail.authorMID, referer: resolvedReferer,
                     onToast: { commentActionCoordinator.showToast($0) })
-            ).commentActionModals(coordinator: commentActionCoordinator, libraryStore: libraryStore).commentLikeTarget(
+            ).commentActionModals(coordinator: commentActionCoordinator, libraryStore: api.libraryStore).commentLikeTarget(
                 oid: resolvedOID, type: resolvedType, referer: resolvedReferer
             ).task(id: resolvedOID) {
-                commentsViewModel.setFilterPolicy(libraryStore.commentFilterPolicy)
+                commentsViewModel.setFilterPolicy(runtimeSettings.filterPolicy)
                 await commentsViewModel.loadInitial()
-            }.onChange(of: libraryStore.commentFilterPolicy) { _, policy in commentsViewModel.setFilterPolicy(policy) }
+            }.onChange(of: runtimeSettings.filterPolicy) { _, policy in commentsViewModel.setFilterPolicy(policy) }
             .appFullWidthCommentSheet(item: $replySheetPresentation) { presentation in
                 DynamicCommentRepliesSheet(
                     rootComment: presentation.rootComment, replyStore: commentsViewModel.replyStore, api: api,
@@ -385,7 +388,7 @@ private struct ArticleDetailView: View {
         return PlaybackSettingsWrappingFlowLayout(spacing: 16, rowSpacing: 8) {
             ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                 if let value = item.value {
-                    let countText = value >= 10_000 ? String(format: "%.1f万", Double(value) / 10_000.0) : "\(value)"
+                    let countText = BiliFormatters.compactCount(value)
                     HStack(spacing: 4) {
                         Image(systemName: item.icon).accessibilityHidden(true)
                         Text(countText).monospacedDigit()
@@ -613,7 +616,6 @@ struct DetailMoreToolbarMenu: ToolbarContent {
 }
 
 struct DetailBottomInteractionToolbar: ToolbarContent {
-    @EnvironmentObject private var libraryStore: LibraryStore
     @EnvironmentObject private var sessionStore: SessionStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.appThemeTintColor) private var appTintColor
@@ -621,6 +623,7 @@ struct DetailBottomInteractionToolbar: ToolbarContent {
     let idPrefix: String
     let initialIsLiked: Bool
     let initialLikeCount, commentCount: Int
+    let multiAccountEnabled: () -> Bool
     let canComment, canLike, syncsExternalLikeState, appliesHitArea: Bool
     let openComment: () -> Void
     var onLikeStateChange: ((DynamicLikeDisplayState) -> Void)?
@@ -630,7 +633,8 @@ struct DetailBottomInteractionToolbar: ToolbarContent {
     @State private var isMutatingLike = false
     @State private var errorMessage: String?
     init(
-        idPrefix: String, initialIsLiked: Bool, initialLikeCount: Int, commentCount: Int, canComment: Bool,
+        idPrefix: String, initialIsLiked: Bool, initialLikeCount: Int, commentCount: Int,
+        multiAccountEnabled: @escaping () -> Bool, canComment: Bool,
         canLike: Bool = true, syncsExternalLikeState: Bool = true, appliesHitArea: Bool = true,
         openComment: @escaping () -> Void, onLikeStateChange: ((DynamicLikeDisplayState) -> Void)? = nil,
         onShowToast: ((String) -> Void)? = nil,
@@ -640,6 +644,7 @@ struct DetailBottomInteractionToolbar: ToolbarContent {
         self.initialIsLiked = initialIsLiked
         self.initialLikeCount = initialLikeCount
         self.commentCount = commentCount
+        self.multiAccountEnabled = multiAccountEnabled
         self.canComment = canComment
         self.canLike = canLike
         self.syncsExternalLikeState = syncsExternalLikeState
@@ -730,7 +735,7 @@ struct DetailBottomInteractionToolbar: ToolbarContent {
     }
     private func toggleLike() {
         let account = sessionStore.credentialSnapshot(
-            for: .interaction, multiAccountEnabled: libraryStore.multiAccountEnabled)
+            for: .interaction, multiAccountEnabled: multiAccountEnabled())
         guard account.isLoggedIn else {
             reportLikeIssue("请先登录账号")
             return

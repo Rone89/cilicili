@@ -53,7 +53,6 @@ private struct AccountMessageTitleScrollSample: Equatable { let sum, insetsTop: 
 struct AccountMessageCenterView: View {
     @ObservedObject var viewModel: AccountMessageCenterViewModel
     @EnvironmentObject private var sessionStore: SessionStore
-    @EnvironmentObject private var libraryStore: LibraryStore
     @Environment(\.isRootTabContent) private var isRootTabContent
     @StateObject private var titleState = FeedChromeTitleState()
     @State private var showsDiagnostics = false

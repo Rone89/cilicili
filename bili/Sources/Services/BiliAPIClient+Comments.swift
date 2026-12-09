@@ -253,17 +253,17 @@ nonisolated enum BiliReplyMainListCodec {
         while !reader.isAtEnd {
             let key = try reader.readKey()
             switch (key.field, key.wire) {
-            case (1, .lengthDelimited): (cursorNext, cursorIsEnd) = try decodeCursorReply(reader.readLengthDelimited())
+            case (1, .lengthDelimited): (cursorNext, cursorIsEnd) = try decodeCursorReply(reader.readSubmessage())
             case (2, .lengthDelimited):
-                replies.append(try decodeReply(reader.readLengthDelimited(), forcedPinned: false))
-            case (3, .lengthDelimited): subjectControl = try decodeSubjectControl(reader.readLengthDelimited())
+                replies.append(try decodeReply(reader.readSubmessage(), forcedPinned: false))
+            case (3, .lengthDelimited): subjectControl = try decodeSubjectControl(reader.readSubmessage())
             case (4, .lengthDelimited), (5, .lengthDelimited), (6, .lengthDelimited), (14, .lengthDelimited):
-                topReplies.append(try decodeReply(reader.readLengthDelimited(), forcedPinned: true))
-            case (20, .lengthDelimited): nextOffset = try decodeFeedPaginationReplyOffset(reader.readLengthDelimited())
+                topReplies.append(try decodeReply(reader.readSubmessage(), forcedPinned: true))
+            case (20, .lengthDelimited): nextOffset = try decodeFeedPaginationReplyOffset(reader.readSubmessage())
             case (27, .lengthDelimited):
                 if foldCard == nil {
-                    foldCard = try decodeFoldCardFromMixedCard(reader.readLengthDelimited())
-                } else { _ = try reader.readLengthDelimited() }
+                    foldCard = try decodeFoldCardFromMixedCard(reader.readSubmessage())
+                } else { try reader.skipField(wire: .lengthDelimited) }
             default: try reader.skipField(wire: key.wire)
             }
         }
@@ -274,8 +274,8 @@ nonisolated enum BiliReplyMainListCodec {
         return CommentPage(replies: replies, topReplies: topReplies, root: nil, cursor: cursor, page: pagination,
             subjectControl: subjectControl, foldCard: foldCard)
     }
-    static func decodeCursorReply(_ bytes: [UInt8]) throws -> (next: String, isEnd: Bool) {
-        var cursor = BiliProtoReader(bytes: bytes)
+    static func decodeCursorReply(_ initialCursor: BiliProtoReader) throws -> (next: String, isEnd: Bool) {
+        var cursor = initialCursor
         var cursorNext = ""
         var cursorIsEnd = false
         while !cursor.isAtEnd {
@@ -289,8 +289,8 @@ nonisolated enum BiliReplyMainListCodec {
         }
         return (cursorNext, cursorIsEnd)
     }
-    static func decodeFeedPaginationReplyOffset(_ bytes: [UInt8]) throws -> String {
-        var pagination = BiliProtoReader(bytes: bytes)
+    static func decodeFeedPaginationReplyOffset(_ initialPagination: BiliProtoReader) throws -> String {
+        var pagination = initialPagination
         var nextOffset = ""
         while !pagination.isAtEnd {
             let key = try pagination.readKey()
@@ -301,20 +301,19 @@ nonisolated enum BiliReplyMainListCodec {
         }
         return nextOffset
     }
-    static func decodeFoldCardFromMixedCard(_ bytes: [UInt8]) throws -> CommentFoldCard? {
-        var card = BiliProtoReader(bytes: bytes)
+    static func decodeFoldCardFromMixedCard(_ initialCard: BiliProtoReader) throws -> CommentFoldCard? {
+        var card = initialCard
         var cardType = 0
-        var foldBytes: [UInt8]?
+        var foldReader: BiliProtoReader?
         while !card.isAtEnd {
             let key = try card.readKey()
             switch (key.field, key.wire) {
             case (1, .varint): cardType = try card.readSignedInt()
-            case (5, .lengthDelimited): foldBytes = try card.readLengthDelimited()
+            case (5, .lengthDelimited): foldReader = try card.readSubmessage()
             default: try card.skipField(wire: key.wire)
             }
         }
-        guard cardType == 2, let foldBytes else { return nil }
-        var fold = BiliProtoReader(bytes: foldBytes)
+        guard cardType == 2, var fold = foldReader else { return nil }
         var bottomText = ""
         var pageSize: Int?
         var offset = ""
@@ -324,7 +323,7 @@ nonisolated enum BiliReplyMainListCodec {
             case (1, .lengthDelimited): bottomText =
                 try fold.readString().trimmingCharacters(in: .whitespacesAndNewlines)
             case (2, .lengthDelimited):
-                var pagination = BiliProtoReader(bytes: try fold.readLengthDelimited())
+                var pagination = try fold.readSubmessage()
                 while !pagination.isAtEnd {
                     let pk = try pagination.readKey()
                     switch (pk.field, pk.wire) {
@@ -341,8 +340,8 @@ nonisolated enum BiliReplyMainListCodec {
         return CommentFoldCard(
             bottomText: bottomText.isEmpty ? "展开被折叠的评论" : bottomText, pageSize: pageSize, offset: offset)
     }
-    static func decodeSubjectControl(_ bytes: [UInt8]) throws -> CommentSubjectControl {
-        var reader = BiliProtoReader(bytes: bytes)
+    static func decodeSubjectControl(_ initialReader: BiliProtoReader) throws -> CommentSubjectControl {
+        var reader = initialReader
         var upMid, count: Int?
         var inputDisable = false
         var rootText, title: String?
@@ -362,8 +361,8 @@ nonisolated enum BiliReplyMainListCodec {
         return CommentSubjectControl(
             upMid: upMid, inputDisable: inputDisable, rootText: rootText, title: title, count: count)
     }
-    static func decodeReply(_ bytes: [UInt8], forcedPinned: Bool) throws -> Comment {
-        var reader = BiliProtoReader(bytes: bytes)
+    static func decodeReply(_ initialReader: BiliProtoReader, forcedPinned: Bool) throws -> Comment {
+        var reader = initialReader
         var nested: [Comment] = []
         var rpid = 0
         var fallbackMID, rootID, parentID, dialogID, like, ctime, replyCount, likeState: Int?
@@ -382,7 +381,7 @@ nonisolated enum BiliReplyMainListCodec {
             let key = try reader.readKey()
             switch (key.field, key.wire) {
             case (1, .lengthDelimited):
-                nested.append(try decodeReply(reader.readLengthDelimited(), forcedPinned: false))
+                nested.append(try decodeReply(reader.readSubmessage(), forcedPinned: false))
             case (2, .varint): rpid = try reader.readSignedInt()
             case (5, .varint): fallbackMID = try reader.readPositiveInt() ?? fallbackMID
             case (6, .varint): rootID = try reader.readPositiveInt() ?? rootID
@@ -391,10 +390,10 @@ nonisolated enum BiliReplyMainListCodec {
             case (9, .varint): like = try reader.readSignedInt()
             case (10, .varint): ctime = try reader.readSignedInt()
             case (11, .varint): replyCount = try reader.readSignedInt()
-            case (12, .lengthDelimited): content = try decodeContent(reader.readLengthDelimited())
-            case (13, .lengthDelimited): member = try decodeMember(reader.readLengthDelimited())
+            case (12, .lengthDelimited): content = try decodeContent(reader.readSubmessage())
+            case (13, .lengthDelimited): member = try decodeMember(reader.readSubmessage())
             case (14, .lengthDelimited):
-                var control = BiliProtoReader(bytes: try reader.readLengthDelimited())
+                var control = try reader.readSubmessage()
                 while !control.isAtEnd {
                     let ck = try control.readKey()
                     switch (ck.field, ck.wire) {
@@ -408,8 +407,8 @@ nonisolated enum BiliReplyMainListCodec {
                     case (14, .varint): isVoteTop = try control.readVarint() != 0
                     case (18, .varint), (27, .varint): if try control.readVarint() != 0 { isNote = true }
                     case (19, .lengthDelimited):
-                        if let label = try decodeCardLabel(control.readLengthDelimited()) { cardLabels.append(label) }
-                    case (30, .lengthDelimited): voteOption = try decodeVoteOption(control.readLengthDelimited())
+                        if let label = try decodeCardLabel(control.readSubmessage()) { cardLabels.append(label) }
+                    case (30, .lengthDelimited): voteOption = try decodeVoteOption(control.readSubmessage())
                     case (37, .varint):
                         translationSwitch = CommentTranslationSwitch(rawValue: try control.readSignedInt())
                             ?? .unspecified
@@ -431,24 +430,26 @@ nonisolated enum BiliReplyMainListCodec {
             isPinned: forcedPinned || isUpTop || isAdminTop || isVoteTop, isUpLiked: upLike, isUpReplied: upReply,
             translationSwitch: translationSwitch, cardLabels: cardLabels, voteOption: voteOption, isNote: isNote)
     }
-    private static func decodeMapEntry(_ bytes: [UInt8]) throws -> (key: String, valueBytes: [UInt8]?, valueInt: Int?) {
-        var entry = BiliProtoReader(bytes: bytes)
+    private static func decodeMapEntry(_ initialEntry: BiliProtoReader) throws -> (
+        key: String, valueReader: BiliProtoReader?, valueInt: Int?
+    ) {
+        var entry = initialEntry
         var key = ""
-        var valueBytes: [UInt8]?
+        var valueReader: BiliProtoReader?
         var valueInt: Int?
         while !entry.isAtEnd {
             let ek = try entry.readKey()
             switch (ek.field, ek.wire) {
             case (1, .lengthDelimited): key = try entry.readString()
-            case (2, .lengthDelimited): valueBytes = try entry.readLengthDelimited()
+            case (2, .lengthDelimited): valueReader = try entry.readSubmessage()
             case (2, .varint): valueInt = try entry.readSignedInt()
             default: try entry.skipField(wire: ek.wire)
             }
         }
-        return (key, valueBytes, valueInt)
+        return (key, valueReader, valueInt)
     }
-    static func decodeContent(_ bytes: [UInt8]) throws -> CommentContent {
-        var reader = BiliProtoReader(bytes: bytes)
+    static func decodeContent(_ initialReader: BiliProtoReader) throws -> CommentContent {
+        var reader = initialReader
         var message: String?
         var emotes: [String: CommentEmote] = [:]
         var pictures: [DynamicImageItem] = []
@@ -470,24 +471,24 @@ nonisolated enum BiliReplyMainListCodec {
             switch (key.field, key.wire) {
             case (1, .lengthDelimited): message = try reader.readString()
             case (2, .lengthDelimited):
-                let (memberKey, valBytes, _) = try decodeMapEntry(reader.readLengthDelimited())
-                let memberValue = try valBytes.map(decodeMember)
+                let (memberKey, valReader, _) = try decodeMapEntry(reader.readSubmessage())
+                let memberValue = try valReader.map(decodeMember)
                 let name = memberValue?.uname ?? memberKey
                 if !name.isEmpty { appendMention(BiliMention(text: name, mid: memberValue?.mid.flatMap(Int.init))) }
             case (3, .lengthDelimited):
-                let (emoteKey, valBytes, _) = try decodeMapEntry(reader.readLengthDelimited())
-                if !emoteKey.isEmpty, let valBytes { emotes[emoteKey] = try decodeEmote(valBytes) }
+                let (emoteKey, valReader, _) = try decodeMapEntry(reader.readSubmessage())
+                if !emoteKey.isEmpty, let valReader { emotes[emoteKey] = try decodeEmote(valReader) }
             case (4, .lengthDelimited):
-                let (topicKey, valBytes, _) = try decodeMapEntry(reader.readLengthDelimited())
+                let (topicKey, valReader, _) = try decodeMapEntry(reader.readSubmessage())
                 if !topicKey.isEmpty {
                     topics[topicKey] =
-                        try valBytes.map { try decodeTopic(title: topicKey, bytes: $0) }
+                        try valReader.map { try decodeTopic(title: topicKey, reader: $0) }
                         ?? CommentTopic(title: topicKey, link: nil, id: nil)
                 }
             case (5, .lengthDelimited):
-                let (urlKey, valBytes, _) = try decodeMapEntry(reader.readLengthDelimited())
+                let (urlKey, valReader, _) = try decodeMapEntry(reader.readSubmessage())
                 if !urlKey.isEmpty {
-                    let decodedURL = try valBytes.map(decodeURL)
+                    let decodedURL = try valReader.map(decodeURL)
                     if decodedURL?.isGoods == true || BiliContentFilter.isGoodsText(urlKey)
                         || (decodedURL?.pcURL.map(BiliContentFilter.isGoodsText) == true)
                         || (decodedURL?.appURLSchema.map(BiliContentFilter.isGoodsText) == true)
@@ -501,13 +502,13 @@ nonisolated enum BiliReplyMainListCodec {
                     { hasLotteryMetadata = true }
                     if let decodedURL { urlEntries[urlKey] = decodedURL.asDynamicJSONValue() }
                 }
-            case (6, .lengthDelimited): vote = try decodeVote(bytes: reader.readLengthDelimited())
+            case (6, .lengthDelimited): vote = try decodeVote(reader: reader.readSubmessage())
             case (7, .lengthDelimited):
-                let (atName, _, atMID) = try decodeMapEntry(reader.readLengthDelimited())
+                let (atName, _, atMID) = try decodeMapEntry(reader.readSubmessage())
                 if !atName.isEmpty, let atMID, atMID > 0 { appendMention(BiliMention(text: atName, mid: atMID)) }
-            case (8, .lengthDelimited): richNote = try decodeRichNote(reader.readLengthDelimited())
+            case (8, .lengthDelimited): richNote = try decodeRichNote(reader.readSubmessage())
             case (9, .lengthDelimited):
-                if let picture = try decodePicture(reader.readLengthDelimited()) { pictures.append(picture) }
+                if let picture = try decodePicture(reader.readSubmessage()) { pictures.append(picture) }
             default: try reader.skipField(wire: key.wire)
             }
         }
@@ -515,8 +516,8 @@ nonisolated enum BiliReplyMainListCodec {
             jumpURLs: urlEntries.isEmpty ? nil : .object(urlEntries), mentions: mentions, topics: topics, vote: vote,
             richNote: richNote, hasGoodsMetadata: hasGoodsMetadata, hasLotteryMetadata: hasLotteryMetadata)
     }
-    private static func decodeTopic(title: String, bytes: [UInt8]) throws -> CommentTopic {
-        var reader = BiliProtoReader(bytes: bytes)
+    private static func decodeTopic(title: String, reader initialReader: BiliProtoReader) throws -> CommentTopic {
+        var reader = initialReader
         var link: String?
         var id: Int?
         while !reader.isAtEnd {
@@ -529,8 +530,8 @@ nonisolated enum BiliReplyMainListCodec {
         }
         return CommentTopic(title: title, link: link, id: id)
     }
-    private static func decodeVote(bytes: [UInt8]) throws -> CommentVoteRef? {
-        var reader = BiliProtoReader(bytes: bytes)
+    private static func decodeVote(reader initialReader: BiliProtoReader) throws -> CommentVoteRef? {
+        var reader = initialReader
         var id = 0
         var title = ""
         var count: Int?
@@ -545,15 +546,15 @@ nonisolated enum BiliReplyMainListCodec {
         }
         return (id > 0 || !title.isEmpty) ? CommentVoteRef(id: id, title: title, count: count) : nil
     }
-    private static func decodeRichNote(_ bytes: [UInt8]) throws -> CommentRichNote? {
-        var reader = BiliProtoReader(bytes: bytes)
+    private static func decodeRichNote(_ initialReader: BiliProtoReader) throws -> CommentRichNote? {
+        var reader = initialReader
         var summary, clickURL: String?
         var opusID: Int?
         while !reader.isAtEnd {
             let key = try reader.readKey()
             switch (key.field, key.wire) {
             case (1, .lengthDelimited):
-                var note = BiliProtoReader(bytes: try reader.readLengthDelimited())
+                var note = try reader.readSubmessage()
                 while !note.isAtEnd {
                     let nk = try note.readKey()
                     switch (nk.field, nk.wire) {
@@ -563,7 +564,7 @@ nonisolated enum BiliReplyMainListCodec {
                     }
                 }
             case (2, .lengthDelimited):
-                var opus = BiliProtoReader(bytes: try reader.readLengthDelimited())
+                var opus = try reader.readSubmessage()
                 while !opus.isAtEnd {
                     let ok = try opus.readKey()
                     switch (ok.field, ok.wire) {
@@ -577,8 +578,8 @@ nonisolated enum BiliReplyMainListCodec {
         return (summary != nil || clickURL != nil || opusID != nil)
             ? CommentRichNote(summary: summary, clickURL: clickURL, opusID: opusID) : nil
     }
-    private static func decodeCardLabel(_ bytes: [UInt8]) throws -> CommentCardLabel? {
-        var reader = BiliProtoReader(bytes: bytes)
+    private static func decodeCardLabel(_ initialReader: BiliProtoReader) throws -> CommentCardLabel? {
+        var reader = initialReader
         var textContent = ""
         var jumpURL: String?
         while !reader.isAtEnd {
@@ -591,8 +592,8 @@ nonisolated enum BiliReplyMainListCodec {
         }
         return textContent.isEmpty ? nil : CommentCardLabel(textContent: textContent, jumpURL: jumpURL)
     }
-    private static func decodeVoteOption(_ bytes: [UInt8]) throws -> CommentVoteOption? {
-        var reader = BiliProtoReader(bytes: bytes)
+    private static func decodeVoteOption(_ initialReader: BiliProtoReader) throws -> CommentVoteOption? {
+        var reader = initialReader
         var labelKind: CommentVoteOption.LabelKind = .unspecified
         var desc = ""
         var idx, voteID: Int?
@@ -623,8 +624,8 @@ nonisolated enum BiliReplyMainListCodec {
             return .object(object)
         }
     }
-    private static func decodeURL(_ bytes: [UInt8]) throws -> DecodedReplyURL {
-        var reader = BiliProtoReader(bytes: bytes)
+    private static func decodeURL(_ initialReader: BiliProtoReader) throws -> DecodedReplyURL {
+        var reader = initialReader
         var title, prefixIcon, appURLSchema, pcURL: String?
         var isGoods = false
         var isWordSearch = false
@@ -635,7 +636,7 @@ nonisolated enum BiliReplyMainListCodec {
             case (3, .lengthDelimited): prefixIcon = try reader.readString()
             case (4, .lengthDelimited): appURLSchema = try reader.readString()
             case (10, .lengthDelimited):
-                var extra = BiliProtoReader(bytes: try reader.readLengthDelimited())
+                var extra = try reader.readSubmessage()
                 while !extra.isAtEnd {
                     let ek = try extra.readKey()
                     switch (ek.field, ek.wire) {
@@ -654,8 +655,8 @@ nonisolated enum BiliReplyMainListCodec {
             title: title, prefixIcon: prefixIcon, appURLSchema: appURLSchema, pcURL: pcURL, isGoods: isGoods,
             isWordSearch: isWordSearch)
     }
-    private static func decodeEmote(_ bytes: [UInt8]) throws -> CommentEmote {
-        var reader = BiliProtoReader(bytes: bytes)
+    private static func decodeEmote(_ initialReader: BiliProtoReader) throws -> CommentEmote {
+        var reader = initialReader
         var size: Int?
         var url, jumpURL, jumpTitle, gifURL, text, webpURL: String?
         while !reader.isAtEnd {
@@ -674,8 +675,8 @@ nonisolated enum BiliReplyMainListCodec {
         return CommentEmote(text: text, url: url ?? webpURL, gifURL: gifURL, webpURL: webpURL, size: size,
             jumpURL: jumpURL, jumpTitle: jumpTitle)
     }
-    private static func decodePicture(_ bytes: [UInt8]) throws -> DynamicImageItem? {
-        var reader = BiliProtoReader(bytes: bytes)
+    private static func decodePicture(_ initialReader: BiliProtoReader) throws -> DynamicImageItem? {
+        var reader = initialReader
         var src = ""
         var width, height: Int?
         var size: Double?
@@ -702,8 +703,8 @@ nonisolated enum BiliReplyMainListCodec {
         }
         return src.isEmpty ? nil : DynamicImageItem(url: src, width: width, height: height, size: size)
     }
-    private static func decodeMember(_ bytes: [UInt8]) throws -> CommentMember {
-        var reader = BiliProtoReader(bytes: bytes)
+    private static func decodeMember(_ initialReader: BiliProtoReader) throws -> CommentMember {
+        var reader = initialReader
         var mid, uname, avatar: String?
         var level = 0
         var vipType = 0
@@ -756,17 +757,17 @@ nonisolated enum BiliReplyDetailListCodec {
             let key = try reader.readKey()
             switch (key.field, key.wire) {
             case (1, .lengthDelimited):
-                (_, cursorIsEnd) = try BiliReplyMainListCodec.decodeCursorReply(reader.readLengthDelimited())
+                (_, cursorIsEnd) = try BiliReplyMainListCodec.decodeCursorReply(reader.readSubmessage())
             case (2, .lengthDelimited):
-                subjectControl = try BiliReplyMainListCodec.decodeSubjectControl(reader.readLengthDelimited())
+                subjectControl = try BiliReplyMainListCodec.decodeSubjectControl(reader.readSubmessage())
             case (3, .lengthDelimited):
-                root = try BiliReplyMainListCodec.decodeReply(reader.readLengthDelimited(), forcedPinned: false)
+                root = try BiliReplyMainListCodec.decodeReply(reader.readSubmessage(), forcedPinned: false)
             case (8, .lengthDelimited):
-                nextOffset = try BiliReplyMainListCodec.decodeFeedPaginationReplyOffset(reader.readLengthDelimited())
+                nextOffset = try BiliReplyMainListCodec.decodeFeedPaginationReplyOffset(reader.readSubmessage())
             case (11, .lengthDelimited):
                 if foldCard == nil {
-                    foldCard = try BiliReplyMainListCodec.decodeFoldCardFromMixedCard(reader.readLengthDelimited())
-                } else { _ = try reader.readLengthDelimited() }
+                    foldCard = try BiliReplyMainListCodec.decodeFoldCardFromMixedCard(reader.readSubmessage())
+                } else { try reader.skipField(wire: .lengthDelimited) }
             default: try reader.skipField(wire: key.wire)
             }
         }
@@ -803,14 +804,14 @@ nonisolated enum BiliReplyDialogListCodec {
             let key = try reader.readKey()
             switch (key.field, key.wire) {
             case (1, .lengthDelimited):
-                (_, cursorIsEnd) = try BiliReplyMainListCodec.decodeCursorReply(reader.readLengthDelimited())
+                (_, cursorIsEnd) = try BiliReplyMainListCodec.decodeCursorReply(reader.readSubmessage())
             case (2, .lengthDelimited):
-                subjectControl = try BiliReplyMainListCodec.decodeSubjectControl(reader.readLengthDelimited())
+                subjectControl = try BiliReplyMainListCodec.decodeSubjectControl(reader.readSubmessage())
             case (3, .lengthDelimited):
                 replies.append(
-                    try BiliReplyMainListCodec.decodeReply(reader.readLengthDelimited(), forcedPinned: false))
+                    try BiliReplyMainListCodec.decodeReply(reader.readSubmessage(), forcedPinned: false))
             case (5, .lengthDelimited):
-                nextOffset = try BiliReplyMainListCodec.decodeFeedPaginationReplyOffset(reader.readLengthDelimited())
+                nextOffset = try BiliReplyMainListCodec.decodeFeedPaginationReplyOffset(reader.readSubmessage())
             default: try reader.skipField(wire: key.wire)
             }
         }
@@ -847,12 +848,12 @@ nonisolated enum BiliReplyFoldListCodec {
             switch (key.field, key.wire) {
             case (1, .lengthDelimited):
                 replies.append(
-                    try BiliReplyMainListCodec.decodeReply(reader.readLengthDelimited(), forcedPinned: false))
+                    try BiliReplyMainListCodec.decodeReply(reader.readSubmessage(), forcedPinned: false))
             case (2, .lengthDelimited):
-                nextOffset = try BiliReplyMainListCodec.decodeFeedPaginationReplyOffset(reader.readLengthDelimited())
+                nextOffset = try BiliReplyMainListCodec.decodeFeedPaginationReplyOffset(reader.readSubmessage())
             case (3, .lengthDelimited): title = try reader.readTrimmedNonEmpty() ?? title
             case (4, .lengthDelimited):
-                subjectControl = try BiliReplyMainListCodec.decodeSubjectControl(reader.readLengthDelimited())
+                subjectControl = try BiliReplyMainListCodec.decodeSubjectControl(reader.readSubmessage())
             default: try reader.skipField(wire: key.wire)
             }
         }
@@ -881,18 +882,18 @@ nonisolated enum BiliReplyTranslateCodec {
             let key = try reader.readKey()
             switch (key.field, key.wire) {
             case (1, .lengthDelimited):
-                var entry = BiliProtoReader(bytes: try reader.readLengthDelimited())
+                var entry = try reader.readSubmessage()
                 var rpid = 0
-                var replyBytes: [UInt8]?
+                var replyReader: BiliProtoReader?
                 while !entry.isAtEnd {
                     let ek = try entry.readKey()
                     switch (ek.field, ek.wire) {
                     case (1, .varint): rpid = try entry.readSignedInt()
-                    case (2, .lengthDelimited): replyBytes = try entry.readLengthDelimited()
+                    case (2, .lengthDelimited): replyReader = try entry.readSubmessage()
                     default: try entry.skipField(wire: ek.wire)
                     }
                 }
-                if rpid > 0, let replyBytes, let content = try decodeTranslatedContent(fromReplyBytes: replyBytes) {
+                if rpid > 0, let replyReader, let content = try decodeTranslatedContent(from: replyReader) {
                     translated[rpid] = content
                 }
             default: try reader.skipField(wire: key.wire)
@@ -900,19 +901,19 @@ nonisolated enum BiliReplyTranslateCodec {
         }
         return translated
     }
-    private static func decodeTranslatedContent(fromReplyBytes bytes: [UInt8]) throws -> CommentContent? {
-        var reader = BiliProtoReader(bytes: bytes)
-        var translatedBytes, fallbackContentBytes: [UInt8]?
+    private static func decodeTranslatedContent(from initialReader: BiliProtoReader) throws -> CommentContent? {
+        var reader = initialReader
+        var translatedReader, fallbackContentReader: BiliProtoReader?
         while !reader.isAtEnd {
             let key = try reader.readKey()
             switch (key.field, key.wire) {
-            case (12, .lengthDelimited): fallbackContentBytes = try reader.readLengthDelimited()
-            case (17, .lengthDelimited): translatedBytes = try reader.readLengthDelimited()
+            case (12, .lengthDelimited): fallbackContentReader = try reader.readSubmessage()
+            case (17, .lengthDelimited): translatedReader = try reader.readSubmessage()
             default: try reader.skipField(wire: key.wire)
             }
         }
-        guard let targetBytes = translatedBytes ?? fallbackContentBytes else { return nil }
-        return try BiliReplyMainListCodec.decodeContent(targetBytes)
+        guard let targetReader = translatedReader ?? fallbackContentReader else { return nil }
+        return try BiliReplyMainListCodec.decodeContent(targetReader)
     }
 }
 

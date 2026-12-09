@@ -62,6 +62,8 @@ enum VideoSubtitlePreference: String, CaseIterable, Identifiable, Sendable {
     let cueState = CueState()
     var currentCue: VideoSubtitleCue? { cueState.currentCue }
     private var cuesByLan: [String: [VideoSubtitleCue]] = [:]
+    private var activeCues: [VideoSubtitleCue] = []
+    private var lastCueIndex = 0
     var hasTracks: Bool { !tracks.isEmpty }
     func setTracks(_ tracks: [VideoSubtitleTrack], forCID cid: Int? = nil) {
         let sortedTracks = VideoSubtitlePreference.sortedTracks(tracks)
@@ -77,7 +79,7 @@ enum VideoSubtitlePreference: String, CaseIterable, Identifiable, Sendable {
     func setLoadErrorMessage(_ message: String?) { if loadErrorMessage != message { loadErrorMessage = message } }
     func cues(for lan: String) -> [VideoSubtitleCue]? { cuesByLan[lan] }
     var primaryLoadedCuesForSponsorBlock: [VideoSubtitleCue]? {
-        if let selectedLan, let cues = cuesByLan[selectedLan], !cues.isEmpty { return cues }
+        if !activeCues.isEmpty { return activeCues }
         return cuesByLan.values.first { !$0.isEmpty }
     }
     func storeCues(_ cues: [VideoSubtitleCue], for lan: String) {
@@ -87,28 +89,70 @@ enum VideoSubtitlePreference: String, CaseIterable, Identifiable, Sendable {
                 from: cue.from, to: cue.to, content: cue.content.replacingOccurrences(of: "\n", with: " "))
         }
         cuesByLan[lan] = normalizedCues
-        if selectedLan == lan, cueState.currentCue != nil { cueState.currentCue = nil }
+        if selectedLan == lan {
+            activeCues = normalizedCues
+            lastCueIndex = 0
+            if cueState.currentCue != nil { cueState.currentCue = nil }
+        }
     }
     func setSelectedLan(_ lan: String?) {
         if selectedLan != lan { selectedLan = lan }
+        activeCues = lan.flatMap { cuesByLan[$0] } ?? []
+        lastCueIndex = 0
         if cueState.currentCue != nil { cueState.currentCue = nil }
     }
     func updateCurrentCue(at time: TimeInterval) {
-        guard let lan = selectedLan, let cues = cues(for: lan), !cues.isEmpty else {
+        let cues = activeCues
+        guard !cues.isEmpty else {
             if cueState.currentCue != nil { cueState.currentCue = nil }
             return
         }
-        let match = Self.cue(at: time, in: cues)
+        let count = cues.count
+        let idx = lastCueIndex < count ? lastCueIndex : 0
+        let current = cues[idx]
+        let match: VideoSubtitleCue?
+        if time >= current.from && time < current.to {
+            match = current
+        } else if time >= current.to {
+            let nextIndex = idx + 1
+            if nextIndex < count {
+                let next = cues[nextIndex]
+                if time < next.from {
+                    match = nil
+                } else if time < next.to {
+                    lastCueIndex = nextIndex
+                    match = next
+                } else {
+                    match = binarySearchCue(at: time, in: cues, low: nextIndex + 1, high: count - 1)
+                }
+            } else {
+                match = nil
+            }
+        } else if idx == 0 {
+            match = nil
+        } else {
+            match = binarySearchCue(at: time, in: cues, low: 0, high: idx - 1)
+        }
         if match != cueState.currentCue { cueState.currentCue = match }
     }
-    private static func cue(at time: TimeInterval, in cues: [VideoSubtitleCue]) -> VideoSubtitleCue? {
-        var low = 0
-        var high = cues.count - 1
+    private func binarySearchCue(
+        at time: TimeInterval, in cues: [VideoSubtitleCue], low startLow: Int, high startHigh: Int
+    ) -> VideoSubtitleCue? {
+        var low = startLow
+        var high = startHigh
         while low <= high {
-            let mid = (low + high) / 2
+            let mid = (low + high) >> 1
             let cue = cues[mid]
-            if time < cue.from { high = mid - 1 } else if time >= cue.to { low = mid + 1 } else { return cue }
+            if time < cue.from {
+                high = mid - 1
+            } else if time >= cue.to {
+                low = mid + 1
+            } else {
+                lastCueIndex = mid
+                return cue
+            }
         }
+        if high >= 0 && high < cues.count { lastCueIndex = high }
         return nil
     }
 }

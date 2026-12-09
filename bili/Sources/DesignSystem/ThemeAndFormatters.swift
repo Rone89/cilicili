@@ -317,6 +317,24 @@ nonisolated enum BiliFormatters {
     private nonisolated(unsafe) static var cachedCurrentYear: Int?
     private nonisolated(unsafe) static var cachedCurrentYearTimestamp: TimeInterval = -.infinity
     private static let twoDigitTable: [String] = (0..<60).map { $0 < 10 ? "0\($0)" : "\($0)" }
+    private static let hexDigits: [UInt8] = Array("0123456789abcdef".utf8)
+    static func lowercaseHex<B: ContiguousBytes>(_ bytes: B) -> String {
+        bytes.withUnsafeBytes { rawBuffer in
+            let count = rawBuffer.count
+            guard count > 0 else { return "" }
+            let src = rawBuffer.bindMemory(to: UInt8.self)
+            return String(unsafeUninitializedCapacity: count * 2) { dst in
+                var writeIndex = 0
+                for i in 0..<count {
+                    let byte = src[i]
+                    dst[writeIndex] = hexDigits[Int(byte >> 4)]
+                    dst[writeIndex + 1] = hexDigits[Int(byte & 0x0F)]
+                    writeIndex += 2
+                }
+                return writeIndex
+            }
+        }
+    }
     @inline(__always) private static func twoDigits(_ value: Int) -> String {
         if value >= 0 && value < 60 { return twoDigitTable[value] }
         if value >= 0 && value < 10 { return "0\(value)" }
