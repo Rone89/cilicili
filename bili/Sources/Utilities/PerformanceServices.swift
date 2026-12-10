@@ -3173,6 +3173,7 @@ nonisolated final class RemoteImageFastDiskCache: @unchecked Sendable {
                         s.totalBytes = 0
                         s.isIndexed = true
                     }
+                    Self.fileKeyMemo.withLock { $0.removeAll(keepingCapacity: false) }
                 }
                 continuation.resume()
             }
@@ -3181,9 +3182,15 @@ nonisolated final class RemoteImageFastDiskCache: @unchecked Sendable {
     func waitForPendingWrites() async {
         await withCheckedContinuation { continuation in ioQueue.async { continuation.resume() } }
     }
+    private static let fileKeyMemo = OSAllocatedUnfairLock<[String: String]>(initialState: [:])
     static func fileKey(for identity: String) -> String {
-        let digest = SHA256.hash(data: Data(identity.utf8))
-        return BiliFastHexEncoder.lowercaseHex(digest.prefix(16))
+        if let cached = fileKeyMemo.withLock({ $0[identity] }) { return cached }
+        let computed = BiliFastHexEncoder.sha256LowercaseHex(identity, prefixBytes: 16)
+        fileKeyMemo.withLock { cache in
+            if cache.count >= 2_048 { cache.removeAll(keepingCapacity: true) }
+            cache[identity] = computed
+        }
+        return computed
     }
     private func ensureDirectoryOnIOQueue() {
         guard !hasPreparedDirectory.withLock({ $0 }) else { return }

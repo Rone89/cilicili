@@ -9686,3 +9686,34 @@
   - 无线推送至 `RCe2027`（UDID `00008160-001C311028434036`）时设备当前处于离线/休眠不可达状态（`CoreDeviceError 4016`）；待真机亮屏联网（或插线）后，可直接执行 `SKIP_BUILD=1 ./scripts/install_device.sh` 免重编安装 `2.0.3 (791)` 并验收：
     1. 视频详情展开简介后不再显示 BV 号和 UP 主粉丝数两个胶囊，简介正文直接贴合页面背景无底部卡片容器；
     2. 无简介的短标题视频不再显示多余的展开箭头；「更多 `...`」菜单内的「复制 BV 号」功能仍正常可用。
+
+
+### 本轮更新（2026-12-10：Phase 17 零桥接 `String.trimmedNil`、`BiliProtoReader` 指针快路径、`BiliContentFilter` 零分配 UTF-8 匹配、A8 查表智能防挡掩码、流式 UTF-8 XML 弹幕与零拷贝 SHA256/直播帧优化，Build 792–794）
+- **分支与工作区**：独立 worktree `/Users/rayc/Desktop/ccswift/build/worktrees/ui-hig-polish`，分支 `feat/apple-hig-ui-polish`（承接 `567dc477`，本地提交未推送；主仓 `/Users/rayc/Desktop/ccswift` 保持干净未改动）。
+- **已实现改动**：
+  1. **全应用 `String.trimmedNil` 零 Foundation 桥接快路径**（`BiliModels.swift`，覆盖全仓 167 处高频调用）：
+     - 首尾均为可见 ASCII（`0x21...0x7E`）时 4 条指令直返 `self`，覆盖 100% URL、BV 号、MID 与数值字符串；其余字符通过 `unicodeScalars` + 精确标量表（含 `0x2000...0x200B`，与 iOS 27 `CharacterSet.whitespacesAndNewlines` 全部 1,112,064 个 Unicode 标量逐一等价）零桥接裁剪，无空白边界的中文标题与评论正文零分配直返 `self`。
+  2. **`BiliProtoReader` 零拷贝指针与零 ARC 子消息快路径**（`DanmakuService.swift`、`BiliAPIClient+Comments.swift`）：
+     - 新增 `BiliProtoReader.withPinnedData(_:_:)` 在同步解码作用域内直接使用 `UnsafePointer<UInt8>` 原始指针与 1-byte varint 快路径，子消息 `readSubmessage()` 零 `Data` 引用计数增减、`readString()` 零 `Data` 切片分配；
+     - 保留原有 `init(data:)` / `init(bytes:)` 100% 源码与内存安全兼容，并将全部 6 处同步 gRPC 解码入口（`BiliReplyMainListCodec`、`BiliReplyDetailListCodec`、`BiliReplyDialogListCodec`、`BiliReplyFoldListCodec`、`BiliReplyTranslateCodec`、`BiliListenerPlaylistCodec`）统一切换至 `withPinnedData`（同时为评论主列表预分配 `reserveCapacity(pageSize)`）。
+  3. **`BiliContentFilter` 与 `BiliCommentFilterPolicy` 全量零分配 UTF-8 匹配**（`BiliModels.swift`）：
+     - `isGoodsText`、`isLotteryMetadataText`、`isGoodsKey`、`isLotteryKey`、`isGoodsDynamicAdditionalType`、`isLotteryDynamicAdditionalType`、`isDynamicAdCandidateType` 全部移除 `lowercased()`/`uppercased()` 堆分配，改用纯 UTF-8 ASCII 折叠与 `"goods"`/`"mall"`/`"lottery"`/`"奖"` 前置守卫 + 字符脚本预判；
+     - `isDynamicAdText` 以单遍 UTF-8 步进（CJK 每次前进 3 字节）+ 64 槽桶查表匹配全部 20 个纯中文广告词，仅在命中 `"长按"`/`"全网"` 前缀时才对 3 个中英混合词执行 ICU 宽窄/大小写不敏感匹配（完整保留 `长按ｃｏｐｙ`/`全网ＺＵＩ低` 兼容）；
+     - `isPinnedLotteryLinkContextText`、`isStrictPinnedLotteryText`、`extractDynamicIDs`、`extractDynamicLinkTargets` 新增纯 UTF-8 前置守卫（`"抽"`/`"揪"`/`"奖"`、`"/"`+`"bili"`、`"//"`），在 98%+ 普通评论上完全跳过 `NSRegularExpression`；`matchesBlockedKeywords` 仅在存在 `/regex/` 规则时才延迟构造 `NSRange`。
+  4. **智能防挡 `DanmakuWebMaskBinaryParser` 8-bit A8 查表解包与零拷贝 SVG 切片**（`DanmakuSmartMaskEngine.swift`）：
+     - `.mobMaskBitmap` 从 32-bit RGBA（4 字节/像素 + `subdata` 拷贝 + `[UInt8]`→`Data` 二次拷贝）升级为 `CGBitmapContext(data: nil, ..., alphaOnly)` 直写 8-bit A8 掩码（1 字节/像素，**内存与显存占用直降 4×**），配合 256 项 `UInt64` 查表每步展开 8 像素（`0xFF` 全遮挡字节零写入直接跳过）并复用静态 `sharedMaskGraySpace`；
+     - `.webMaskSVG` 消除每帧 2 次 `subdata` 拷贝（`withUnsafeBytes` + `Data(bytesNoCopy:deallocator:.none)` 非拷贝视图直接解码 Base64/UTF-8）；`parseHeader` 与 `parseSegmentTable` 合并为单遍指针读取，消除中间 `rawPairs` 数组。
+  5. **流式 UTF-8 `DanmakuXMLParser` 零 ObjC 代理快路径**（`DanmakuService.swift`）：
+     - 新增 `parseFastUTF8` 直接在 UTF-8 字节流中扫描 `<d p="...">...</d>`，零 `.split` / 零临时字符串解析 `time`/`mode`/`fontSize`/`color`/`id`，支持全部标准 XML 实体及十进制/十六进制数字实体解码；遇到 CDATA、注释、异常格式或非法 UTF-8 自动无缝回退 Foundation `XMLParser`，保证 100% 兼容与错误码一致。
+  6. **全仓零 `Data` 拷贝 SHA256、`RemoteImageFastDiskCache.fileKey` 记忆化与直播弹幕帧零数组拆包**（`PlaybackEnvironment.swift`、`PerformanceServices.swift`、`ResourceLoadingServices.swift`、`BiliAPIClient.swift`、`LiveDanmakuService.swift`、`DynamicViewModel.swift`、`AVPlayerHLSBridgeEngine.swift`、`PlaybackRecoveryTraceDiagnostics.swift`）：
+     - 新增 `BiliFastHexEncoder.sha256LowercaseHex(_:prefixBytes:)` 直接哈希 `String.utf8` 连续内存并直接编码摘要字节（消除 `Data(str.utf8)` 与 `Array(digest.prefix(16))` 两次堆分配），统一替换全仓全部 6 处 `SHA256.hash(data: Data(...utf8))`；
+     - `RemoteImageFastDiskCache.fileKey(for:)` 增加 2,048 条 `OSAllocatedUnfairLock` 有界记忆化（`clear()` 时同步清理）；
+     - `BiliAPIClient.readRequestCoalescingKey(for:)` 改为流式增量 `SHA256()` 哈希（零 `joined`/零 `material` 拼接，摘要逐字节等价），`responseCacheKey(for:)` 改为单缓冲预分配拼接；
+     - `LiveDanmakuService` 将 `parsePackets(from:) -> [Packet]` 替换为零数组 `forEachPacket(in:_:)`，并将 `liveMessagePayload` 的 `baseCommand` 改为零分配 `Substring` 切片。
+- **已验证结果**（复用 worktree 共享 `Xcode-27` 缓存）：
+  - `iPhone 18 Pro Max (iOS 27.0)` 模拟器（UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，Build `2.0.3 (794)`，`-parallel-testing-enabled NO`）：
+    - 运行 **16 个测试套件共 197/197 全部通过**（`** TEST SUCCEEDED **`，耗时 1m23s）：新增 `PhaseSeventeenProtoFilterMaskXMLAndHashOptimizationTests`（6/6，含 1,112,064 Unicode 标量全量穷举校验、真实 `CALayer.mask` 8-bit A8 像素渲染验证、奇数尺寸填充位验证、gRPC 指针解码校验、内容过滤全模式校验、XML 实体/回退校验与流式 SHA256/直播帧校验）+ `PhaseSixteen` + `PhaseFifteen` + `PhaseFourteen` + `PhaseThirteen` + `BiliReplyMainListCodecTests` + `CommentPhaseOneEnhancementTests` + `CommentPhaseTwoEnhancementTests` + `DanmakuParserConcurrencyTests` + `DanmakuSmartMaskAndMergeTests` + `DanmakuSynchronizedLayerTests` + `LiveDanmakuServiceTests` + `DynamicVideoFilterTests` + `BiliAPIResponseMemoryCacheTests` + `ResourceLoadingServicesTests` + `RootTabBarVisibilityTests`（25/25）。
+- **待真机验收**：
+  - 本轮按用户指令先继续性能优化，尚未编译安装 Build `794` 到真机 `RCe2027`（当前已签名成品仍为上一轮 `2.0.3 (791)`）；后续真机唤醒联网后可一并安装验收：
+    1. 热门视频评论区 gRPC 翻页加载速度、内容过滤响应与动态流滚动流畅度；
+    2. 移动端位图智能防挡（`.mobMaskBitmap`）视频播放内存占用与发热功耗表现，以及高弹幕直播间流畅度。

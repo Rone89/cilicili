@@ -537,6 +537,14 @@ nonisolated final class DanmakuXMLParser: NSObject, XMLParserDelegate {
         self.maxItems = maxItems
     }
     func parse(data: Data) throws -> [DanmakuItem] {
+        if let fastItems = Self.parseFastUTF8(data: data, cid: cid, maxItems: maxItems) {
+            return fastItems
+        }
+        items.removeAll(keepingCapacity: false)
+        currentAttributes = nil
+        currentText = ""
+        elementIndex = 0
+        parseError = nil
         let parser = XMLParser(data: data)
         parser.delegate = self
         guard parser.parse() else { throw parser.parserError ?? parseError ?? BiliAPIError.emptyData }
@@ -576,6 +584,409 @@ nonisolated final class DanmakuXMLParser: NSObject, XMLParserDelegate {
         let id = (parts.count > 7 && !parts[7].isEmpty) ? "\(cid)-\(parts[7])-\(elementIndex)" : "\(cid)-\(elementIndex)"
         return DanmakuItem(id: id, time: max(0, time), mode: mode, fontSize: Double(String(parts[2])) ?? 25,
             color: UInt32(String(parts[3])) ?? 0xFF_FF_FF, text: trimmedText)
+    }
+
+    @inline(__always) private static func isXMLWhitespace(_ b: UInt8) -> Bool {
+        b == 0x20 || b == 0x09 || b == 0x0A || b == 0x0D
+    }
+    @inline(__always) private static func isXMLNameChar(_ b: UInt8) -> Bool {
+        (b >= 0x61 && b <= 0x7A) || (b >= 0x41 && b <= 0x5A) || (b >= 0x30 && b <= 0x39)
+            || b == 0x5F || b == 0x2D || b == 0x3A || b == 0x2E
+    }
+    private static func parseFastUTF8(data: Data, cid: Int, maxItems: Int) -> [DanmakuItem]? {
+        guard !data.isEmpty, maxItems >= 0 else { return nil }
+        return data.withUnsafeBytes { rawBuffer -> [DanmakuItem]? in
+            guard let base = rawBuffer.bindMemory(to: UInt8.self).baseAddress else { return nil }
+            let count = rawBuffer.count
+            var i = 0
+            // Skip optional UTF-8 BOM
+            if count >= 3, base[0] == 0xEF, base[1] == 0xBB, base[2] == 0xBF { i = 3 }
+            while i < count, isXMLWhitespace(base[i]) { i += 1 }
+            // Skip optional <?xml ... ?> declaration
+            if i + 2 <= count, base[i] == 0x3C, base[i + 1] == 0x3F {
+                i += 2
+                var closedPI = false
+                while i + 1 < count {
+                    if base[i] == 0x3F && base[i + 1] == 0x3E {
+                        i += 2
+                        closedPI = true
+                        break
+                    }
+                    i += 1
+                }
+                guard closedPI else { return nil }
+                while i < count, isXMLWhitespace(base[i]) { i += 1 }
+            }
+            // Require standard Bilibili root <i> (or <i ...>)
+            guard i + 2 < count, base[i] == 0x3C, base[i + 1] == 0x69 else { return nil }
+            if base[i + 2] == 0x3E {
+                i += 3
+            } else if isXMLWhitespace(base[i + 2]) {
+                i += 3
+                while i < count, base[i] != 0x3E {
+                    if base[i] == 0x3C || base[i] == 0x2F { return nil }
+                    i += 1
+                }
+                guard i < count else { return nil }
+                i += 1
+            } else {
+                return nil
+            }
+
+            var items = [DanmakuItem]()
+            items.reserveCapacity(min(maxItems, 1_024))
+            var entityScratch = [UInt8]()
+            var elementIndex = 0
+            let cidPrefix = "\(cid)-"
+            var sawClosingRoot = false
+
+            while i < count {
+                while i < count, base[i] != 0x3C { i += 1 }
+                guard i < count else { break }
+                guard i + 1 < count else { return nil }
+                let next = base[i + 1]
+                // Any comment / DOCTYPE / CDATA / PI inside body -> fallback to Foundation XMLParser
+                if next == 0x21 || next == 0x3F { return nil }
+                // Closing tag </...>
+                if next == 0x2F {
+                    if i + 3 < count, base[i + 2] == 0x69 {
+                        var closePos = i + 3
+                        while closePos < count, isXMLWhitespace(base[closePos]) { closePos += 1 }
+                        if closePos < count, base[closePos] == 0x3E {
+                            i = closePos + 1
+                            while i < count, isXMLWhitespace(base[i]) { i += 1 }
+                            guard i == count else { return nil }
+                            sawClosingRoot = true
+                            break
+                        }
+                    }
+                    // Skip other metadata closing tags like </chatserver>, </source>
+                    i += 2
+                    while i < count, base[i] != 0x3E {
+                        if base[i] == 0x3C { return nil }
+                        i += 1
+                    }
+                    guard i < count else { return nil }
+                    i += 1
+                    continue
+                }
+                // Check for <d ...> or <d>
+                let isDTag = next == 0x64
+                    && (i + 2 < count)
+                    && (isXMLWhitespace(base[i + 2]) || base[i + 2] == 0x3E || base[i + 2] == 0x2F)
+                if !isDTag {
+                    // Metadata opening tag (e.g. <chatserver>, <maxlimit>, <source>)
+                    i += 1
+                    while i < count, base[i] != 0x3E {
+                        if base[i] == 0x3C { return nil }
+                        i += 1
+                    }
+                    guard i < count else { return nil }
+                    i += 1
+                    continue
+                }
+
+                // Parse <d ...> attributes
+                i += 2
+                var pRange: Range<Int>?
+                var isSelfClosing = false
+                while i < count {
+                    while i < count, isXMLWhitespace(base[i]) { i += 1 }
+                    guard i < count else { return nil }
+                    let ch = base[i]
+                    if ch == 0x3E {
+                        i += 1
+                        break
+                    }
+                    if ch == 0x2F {
+                        guard i + 1 < count, base[i + 1] == 0x3E else { return nil }
+                        isSelfClosing = true
+                        i += 2
+                        break
+                    }
+                    let attrStart = i
+                    while i < count, isXMLNameChar(base[i]) { i += 1 }
+                    let attrLen = i - attrStart
+                    guard attrLen > 0 else { return nil }
+                    let isPAttr = attrLen == 1 && base[attrStart] == 0x70 // 'p'
+                    while i < count, isXMLWhitespace(base[i]) { i += 1 }
+                    guard i < count, base[i] == 0x3D else { return nil } // '='
+                    i += 1
+                    while i < count, isXMLWhitespace(base[i]) { i += 1 }
+                    guard i < count, base[i] == 0x22 || base[i] == 0x27 else { return nil }
+                    let quote = base[i]
+                    i += 1
+                    let valStart = i
+                    while i < count, base[i] != quote {
+                        let vb = base[i]
+                        if vb == 0x3C || (isPAttr && vb == 0x26) { return nil }
+                        i += 1
+                    }
+                    guard i < count else { return nil }
+                    let valEnd = i
+                    i += 1
+                    if isPAttr { pRange = valStart..<valEnd }
+                }
+
+                if isSelfClosing {
+                    if items.count < maxItems { elementIndex += 1 }
+                    continue
+                }
+
+                // Scan <d> text content until </d>
+                let textStart = i
+                var hasAmpersand = false
+                while i < count, base[i] != 0x3C {
+                    if base[i] == 0x26 { hasAmpersand = true }
+                    i += 1
+                }
+                let textEnd = i
+                // Expect </d>
+                guard i + 3 < count, base[i] == 0x3C, base[i + 1] == 0x2F, base[i + 2] == 0x64 else {
+                    return nil
+                }
+                var endTagPos = i + 3
+                while endTagPos < count, isXMLWhitespace(base[endTagPos]) { endTagPos += 1 }
+                guard endTagPos < count, base[endTagPos] == 0x3E else { return nil }
+                i = endTagPos + 1
+
+                guard items.count < maxItems else { continue }
+                guard let pRange else {
+                    elementIndex += 1
+                    continue
+                }
+                let decodedText: String?
+                if hasAmpersand {
+                    guard let unescaped = decodeXMLEntitiesUTF8(
+                        base: base, start: textStart, end: textEnd, scratch: &entityScratch)
+                    else { return nil }
+                    decodedText = unescaped
+                } else if textStart == textEnd {
+                    decodedText = nil
+                } else {
+                    let rawTextData = Data(
+                        bytesNoCopy: UnsafeMutableRawPointer(mutating: base.advanced(by: textStart)),
+                        count: textEnd - textStart, deallocator: .none)
+                    guard let utf8Text = String(data: rawTextData, encoding: .utf8) else { return nil }
+                    decodedText = utf8Text
+                }
+                if let decodedText,
+                    let item = makeItemFromUTF8Bytes(
+                        cidPrefix: cidPrefix, elementIndex: elementIndex,
+                        base: base, pRange: pRange, text: decodedText)
+                {
+                    if item.isSupported { items.append(item) }
+                }
+                elementIndex += 1
+            }
+
+            return sawClosingRoot ? items : nil
+        }
+    }
+
+    private static func makeItemFromUTF8Bytes(
+        cidPrefix: String, elementIndex: Int, base: UnsafePointer<UInt8>, pRange: Range<Int>, text: String
+    ) -> DanmakuItem? {
+        guard let trimmedText = text.trimmedNil else { return nil }
+        let start = pRange.lowerBound
+        let end = pRange.upperBound
+        // Extract comma-separated ranges for indices 0, 1, 2, 3 and optional 7 without allocating [Substring]
+        var f0s = start, f0e = start
+        var f1s = start, f1e = start
+        var f2s = start, f2e = start
+        var f3s = start, f3e = start
+        var f7s = start, f7e = start
+        var fieldIdx = 0
+        var curStart = start
+        var pos = start
+        while pos <= end {
+            if pos == end || base[pos] == 0x2C {
+                switch fieldIdx {
+                case 0: f0s = curStart; f0e = pos
+                case 1: f1s = curStart; f1e = pos
+                case 2: f2s = curStart; f2e = pos
+                case 3: f3s = curStart; f3e = pos
+                case 7: f7s = curStart; f7e = pos
+                default: break
+                }
+                fieldIdx += 1
+                curStart = pos + 1
+                if fieldIdx > 7 { break }
+            }
+            pos += 1
+        }
+        guard fieldIdx >= 4,
+            let time = parseASCIIDouble(base: base, start: f0s, end: f0e),
+            let mode = parseASCIIInt(base: base, start: f1s, end: f1e)
+        else { return nil }
+        let fontSize = parseASCIIDouble(base: base, start: f2s, end: f2e) ?? 25
+        let color = parseASCIIUInt32(base: base, start: f3s, end: f3e) ?? 0xFF_FF_FF
+        let id: String
+        if fieldIdx > 7 && f7e > f7s {
+            let part7 = String(
+                decoding: UnsafeBufferPointer(start: base.advanced(by: f7s), count: f7e - f7s), as: UTF8.self)
+            id = "\(cidPrefix)\(part7)-\(elementIndex)"
+        } else {
+            id = "\(cidPrefix)\(elementIndex)"
+        }
+        return DanmakuItem(id: id, time: max(0, time), mode: mode, fontSize: fontSize, color: color, text: trimmedText)
+    }
+
+    private static func parseASCIIInt(base: UnsafePointer<UInt8>, start: Int, end: Int) -> Int? {
+        guard start < end else { return nil }
+        var i = start
+        var negative = false
+        if base[i] == 0x2D {
+            negative = true
+            i += 1
+        } else if base[i] == 0x2B {
+            i += 1
+        }
+        guard i < end else { return nil }
+        var value: Int = 0
+        while i < end {
+            let b = base[i]
+            guard b >= 0x30 && b <= 0x39 else { return nil }
+            let digit = Int(b - 0x30)
+            let (mul, overflow1) = value.multipliedReportingOverflow(by: 10)
+            let (next, overflow2) = negative ? mul.subtractingReportingOverflow(digit) : mul.addingReportingOverflow(digit)
+            if overflow1 || overflow2 { return nil }
+            value = next
+            i += 1
+        }
+        return value
+    }
+
+    private static func parseASCIIUInt32(base: UnsafePointer<UInt8>, start: Int, end: Int) -> UInt32? {
+        guard start < end else { return nil }
+        var i = start
+        if base[i] == 0x2B { i += 1 }
+        guard i < end else { return nil }
+        var value: UInt32 = 0
+        while i < end {
+            let b = base[i]
+            guard b >= 0x30 && b <= 0x39 else { return nil }
+            let (mul, overflow1) = value.multipliedReportingOverflow(by: 10)
+            let (next, overflow2) = mul.addingReportingOverflow(UInt32(b - 0x30))
+            if overflow1 || overflow2 { return nil }
+            value = next
+            i += 1
+        }
+        return value
+    }
+
+    private static let fastPow10: [Double] = [
+        1, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12,
+    ]
+    private static func parseASCIIDouble(base: UnsafePointer<UInt8>, start: Int, end: Int) -> Double? {
+        guard start < end else { return nil }
+        var i = start
+        var negative = false
+        if base[i] == 0x2D {
+            negative = true
+            i += 1
+        } else if base[i] == 0x2B {
+            i += 1
+        }
+        guard i < end else { return nil }
+        var mantissa: UInt64 = 0
+        var digits = 0
+        var fracDigits = 0
+        var sawDot = false
+        var needsFallback = false
+        while i < end {
+            let b = base[i]
+            if b >= 0x30 && b <= 0x39 {
+                digits += 1
+                if digits <= 15 {
+                    mantissa = mantissa * 10 + UInt64(b - 0x30)
+                    if sawDot { fracDigits += 1 }
+                } else {
+                    needsFallback = true
+                    break
+                }
+            } else if b == 0x2E && !sawDot {
+                sawDot = true
+            } else {
+                needsFallback = true
+                break
+            }
+            i += 1
+        }
+        if !needsFallback && digits > 0 && fracDigits < fastPow10.count {
+            let val = Double(mantissa) / fastPow10[fracDigits]
+            return negative ? -val : val
+        }
+        return Double(String(decoding: UnsafeBufferPointer(start: base.advanced(by: start), count: end - start), as: UTF8.self))
+    }
+
+    private static func decodeXMLEntitiesUTF8(
+        base: UnsafePointer<UInt8>, start: Int, end: Int, scratch: inout [UInt8]
+    ) -> String? {
+        scratch.removeAll(keepingCapacity: true)
+        scratch.reserveCapacity(end - start)
+        var i = start
+        while i < end {
+            let b = base[i]
+            if b != 0x26 {
+                scratch.append(b)
+                i += 1
+                continue
+            }
+            var semi = i + 1
+            let maxSemi = min(end, i + 12)
+            while semi < maxSemi, base[semi] != 0x3B { semi += 1 }
+            guard semi < maxSemi, base[semi] == 0x3B else { return nil }
+            let entityStart = i + 1
+            let entityLen = semi - entityStart
+            if entityLen == 3, base[entityStart] == 0x61, base[entityStart + 1] == 0x6D, base[entityStart + 2] == 0x70 {
+                scratch.append(0x26) // &amp;
+            } else if entityLen == 2, base[entityStart] == 0x6C, base[entityStart + 1] == 0x74 {
+                scratch.append(0x3C) // &lt;
+            } else if entityLen == 2, base[entityStart] == 0x67, base[entityStart + 1] == 0x74 {
+                scratch.append(0x3E) // &gt;
+            } else if entityLen == 4, base[entityStart] == 0x71, base[entityStart + 1] == 0x75,
+                base[entityStart + 2] == 0x6F, base[entityStart + 3] == 0x74
+            {
+                scratch.append(0x22) // &quot;
+            } else if entityLen == 4, base[entityStart] == 0x61, base[entityStart + 1] == 0x70,
+                base[entityStart + 2] == 0x6F, base[entityStart + 3] == 0x73
+            {
+                scratch.append(0x27) // &apos;
+            } else if entityLen >= 2, base[entityStart] == 0x23 { // &#...; or &#x...;
+                var codePoint: UInt32 = 0
+                if base[entityStart + 1] == 0x78 || base[entityStart + 1] == 0x58 {
+                    guard entityLen >= 3 else { return nil }
+                    for p in (entityStart + 2)..<semi {
+                        let hb = base[p]
+                        let nibble: UInt32
+                        if hb >= 0x30 && hb <= 0x39 { nibble = UInt32(hb - 0x30) }
+                        else if hb >= 0x41 && hb <= 0x46 { nibble = UInt32(hb - 0x41 + 10) }
+                        else if hb >= 0x61 && hb <= 0x66 { nibble = UInt32(hb - 0x61 + 10) }
+                        else { return nil }
+                        codePoint = (codePoint << 4) | nibble
+                        if codePoint > 0x10_FFFF { return nil }
+                    }
+                } else {
+                    for p in (entityStart + 1)..<semi {
+                        let db = base[p]
+                        guard db >= 0x30 && db <= 0x39 else { return nil }
+                        codePoint = codePoint * 10 + UInt32(db - 0x30)
+                        if codePoint > 0x10_FFFF { return nil }
+                    }
+                }
+                guard let scalar = Unicode.Scalar(codePoint) else { return nil }
+                for u8 in scalar.utf8 { scratch.append(u8) }
+            } else {
+                return nil
+            }
+            i = semi + 1
+        }
+        return scratch.withUnsafeBytes { raw in
+            guard let ptr = raw.baseAddress else { return "" }
+            let view = Data(bytesNoCopy: UnsafeMutableRawPointer(mutating: ptr), count: raw.count, deallocator: .none)
+            return String(data: view, encoding: .utf8)
+        }
     }
 }
 
@@ -773,25 +1184,47 @@ nonisolated struct BiliProtoWriter {
 }
 
 nonisolated struct BiliProtoReader {
-    private let storage: Data
-    private var index: Data.Index
-    private let endIndex: Data.Index
+    private let pinnedBase: UnsafePointer<UInt8>?
+    private let storage: Data?
+    private var index: Int
+    private let endIndex: Int
+
+    /// Zero-copy, zero-`Data`-subscript-dispatch, zero-ARC-submessage fast path for synchronous protobuf decoding.
+    /// Neither the reader nor any submessage readers derived from it may escape `body`.
+    static func withPinnedData<T>(_ data: Data, _ body: (inout BiliProtoReader) throws -> T) rethrows -> T {
+        try data.withUnsafeBytes { rawBuffer in
+            let base = rawBuffer.bindMemory(to: UInt8.self).baseAddress
+            var reader = BiliProtoReader(pinnedBase: base, index: 0, endIndex: rawBuffer.count)
+            return try body(&reader)
+        }
+    }
+
     init(data: Data) {
+        self.pinnedBase = nil
         self.storage = data
         self.index = data.startIndex
         self.endIndex = data.endIndex
     }
     init(bytes: [UInt8]) {
+        self.pinnedBase = nil
         self.storage = Data(bytes)
         self.index = 0
         self.endIndex = bytes.count
     }
     init(bytes: [UInt8], range: Range<Int>) {
+        self.pinnedBase = nil
         self.storage = Data(bytes[range])
         self.index = 0
         self.endIndex = range.count
     }
+    private init(pinnedBase: UnsafePointer<UInt8>?, index: Int, endIndex: Int) {
+        self.pinnedBase = pinnedBase
+        self.storage = nil
+        self.index = index
+        self.endIndex = endIndex
+    }
     private init(storage: Data, range: Range<Data.Index>) {
+        self.pinnedBase = nil
         self.storage = storage
         self.index = range.lowerBound
         self.endIndex = range.upperBound
@@ -805,6 +1238,24 @@ nonisolated struct BiliProtoReader {
         return (Int(rawKey >> 3), wire)
     }
     mutating func readVarint() throws -> UInt64 {
+        guard index < endIndex else { throw BiliListenerPlaylistError.invalidResponse }
+        if let base = pinnedBase {
+            let first = base[index]
+            index += 1
+            if first < 0x80 { return UInt64(first) }
+            var result = UInt64(first & 0x7F)
+            var shift: UInt64 = 7
+            while shift < 64 {
+                guard index < endIndex else { throw BiliListenerPlaylistError.invalidResponse }
+                let byte = base[index]
+                index += 1
+                result |= UInt64(byte & 0x7F) << shift
+                if byte & 0x80 == 0 { return result }
+                shift += 7
+            }
+            throw BiliListenerPlaylistError.invalidResponse
+        }
+        guard let storage else { throw BiliListenerPlaylistError.invalidResponse }
         var result: UInt64 = 0
         var shift: UInt64 = 0
         while shift < 64 {
@@ -826,16 +1277,43 @@ nonisolated struct BiliProtoReader {
         return range
     }
     mutating func readSubmessage() throws -> BiliProtoReader {
-        BiliProtoReader(storage: storage, range: try readLengthDelimitedRange())
+        let range = try readLengthDelimitedRange()
+        if let base = pinnedBase {
+            return BiliProtoReader(pinnedBase: base, index: range.lowerBound, endIndex: range.upperBound)
+        }
+        guard let storage else { throw BiliListenerPlaylistError.invalidResponse }
+        return BiliProtoReader(storage: storage, range: range)
     }
-    mutating func readLengthDelimited() throws -> [UInt8] { Array(storage[try readLengthDelimitedRange()]) }
+    mutating func readLengthDelimited() throws -> [UInt8] {
+        let range = try readLengthDelimitedRange()
+        if range.isEmpty { return [] }
+        if let base = pinnedBase {
+            return Array(UnsafeBufferPointer(start: base.advanced(by: range.lowerBound), count: range.count))
+        }
+        guard let storage else { throw BiliListenerPlaylistError.invalidResponse }
+        return Array(storage[range])
+    }
     mutating func readString() throws -> String {
-        String(decoding: storage[try readLengthDelimitedRange()], as: UTF8.self)
+        let range = try readLengthDelimitedRange()
+        if range.isEmpty { return "" }
+        if let base = pinnedBase {
+            return String(
+                decoding: UnsafeBufferPointer(start: base.advanced(by: range.lowerBound), count: range.count),
+                as: UTF8.self)
+        }
+        guard let storage else { throw BiliListenerPlaylistError.invalidResponse }
+        return String(decoding: storage[range], as: UTF8.self)
     }
     mutating func readFixed64() throws -> UInt64 {
         guard endIndex - index >= 8 else { throw BiliListenerPlaylistError.invalidResponse }
         var result: UInt64 = 0
-        for offset in 0..<8 { result |= UInt64(storage[index + offset]) << UInt64(offset * 8) }
+        if let base = pinnedBase {
+            for offset in 0..<8 { result |= UInt64(base[index + offset]) << UInt64(offset * 8) }
+        } else if let storage {
+            for offset in 0..<8 { result |= UInt64(storage[index + offset]) << UInt64(offset * 8) }
+        } else {
+            throw BiliListenerPlaylistError.invalidResponse
+        }
         index += 8
         return result
     }
@@ -943,36 +1421,37 @@ nonisolated enum BiliListenerPlaylistCodec {
         return request.data
     }
     static func decodeResponse(_ data: Data) throws -> BiliListenerPlaylistPage {
-        var reader = BiliProtoReader(data: data)
-        var totalCount: Int?
-        var reachedStart = false
-        var reachedEnd = false
-        var items = [BiliListenerDetailItem]()
-        var previous: String?
-        var next: String?
-        while !reader.isAtEnd {
-            let key = try reader.readKey()
-            switch (key.field, key.wire) {
-            case (1, .varint): totalCount = Int(clamping: try reader.readVarint())
-            case (2, .varint): reachedStart = try reader.readVarint() != 0
-            case (3, .varint): reachedEnd = try reader.readVarint() != 0
-            case (4, .lengthDelimited): items.append(try decodeDetailItem(reader.readSubmessage()))
-            case (7, .lengthDelimited):
-                var pag = try reader.readSubmessage()
-                while !pag.isAtEnd {
-                    let pk = try pag.readKey()
-                    switch (pk.field, pk.wire) {
-                    case (1, .lengthDelimited): next = try pag.readString()
-                    case (2, .lengthDelimited): previous = try pag.readString()
-                    default: try pag.skipField(wire: pk.wire)
+        try BiliProtoReader.withPinnedData(data) { reader in
+            var totalCount: Int?
+            var reachedStart = false
+            var reachedEnd = false
+            var items = [BiliListenerDetailItem]()
+            var previous: String?
+            var next: String?
+            while !reader.isAtEnd {
+                let key = try reader.readKey()
+                switch (key.field, key.wire) {
+                case (1, .varint): totalCount = Int(clamping: try reader.readVarint())
+                case (2, .varint): reachedStart = try reader.readVarint() != 0
+                case (3, .varint): reachedEnd = try reader.readVarint() != 0
+                case (4, .lengthDelimited): items.append(try decodeDetailItem(reader.readSubmessage()))
+                case (7, .lengthDelimited):
+                    var pag = try reader.readSubmessage()
+                    while !pag.isAtEnd {
+                        let pk = try pag.readKey()
+                        switch (pk.field, pk.wire) {
+                        case (1, .lengthDelimited): next = try pag.readString()
+                        case (2, .lengthDelimited): previous = try pag.readString()
+                        default: try pag.skipField(wire: pk.wire)
+                        }
                     }
+                default: try reader.skipField(wire: key.wire)
                 }
-            default: try reader.skipField(wire: key.wire)
             }
+            return BiliListenerPlaylistPage(videos: items.compactMap(\.videoItem), totalCount: totalCount,
+                previousToken: reachedStart ? nil : previous?.trimmedNil, nextToken: reachedEnd ? nil : next?.trimmedNil,
+                reachedStart: reachedStart, reachedEnd: reachedEnd)
         }
-        return BiliListenerPlaylistPage(videos: items.compactMap(\.videoItem), totalCount: totalCount,
-            previousToken: reachedStart ? nil : previous?.trimmedNil, nextToken: reachedEnd ? nil : next?.trimmedNil,
-            reachedStart: reachedStart, reachedEnd: reachedEnd)
     }
     static func frame(_ message: Data) -> Data {
         var framed = Data([0])

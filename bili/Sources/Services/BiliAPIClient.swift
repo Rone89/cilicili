@@ -1166,22 +1166,66 @@ nonisolated extension BiliAPIClient {
         components.queryItems = filtered.isEmpty ? nil : filtered
         return components.url?.absoluteString ?? absolute
     }
+    private static func updateSHA256(_ hasher: inout SHA256, with string: String) {
+        if string.utf8.withContiguousStorageIfAvailable({ buf in
+            hasher.update(bufferPointer: UnsafeRawBufferPointer(buf))
+        }) == nil {
+            var copy = string
+            copy.makeContiguousUTF8()
+            if copy.utf8.withContiguousStorageIfAvailable({ buf in
+                hasher.update(bufferPointer: UnsafeRawBufferPointer(buf))
+            }) == nil {
+                hasher.update(data: Data(string.utf8))
+            }
+        }
+    }
     static func readRequestCoalescingKey(for request: URLRequest) -> String? {
-        guard let url = request.url, (request.httpMethod ?? "GET").uppercased() == "GET" else { return nil }
-        let headers = (request.allHTTPHeaderFields ?? [:]).map { ($0.key.lowercased(), $0.value) }.sorted {
-            $0.0 < $1.0
-        }.map { "\($0.0)=\($0.1)" }.joined(separator: "\n")
-        let material = [canonicalCacheURLString(for: url), "cache=\(request.cachePolicy.rawValue)", headers].joined(
-            separator: "\n")
-        return BiliFastHexEncoder.lowercaseHex(SHA256.hash(data: Data(material.utf8)))
+        guard let url = request.url else { return nil }
+        if let method = request.httpMethod, method != "GET", method.caseInsensitiveCompare("GET") != .orderedSame {
+            return nil
+        }
+        var hasher = SHA256()
+        updateSHA256(&hasher, with: canonicalCacheURLString(for: url))
+        updateSHA256(&hasher, with: "\ncache=\(request.cachePolicy.rawValue)\n")
+        if let rawHeaders = request.allHTTPHeaderFields, !rawHeaders.isEmpty {
+            var sortedHeaders = [(String, String)]()
+            sortedHeaders.reserveCapacity(rawHeaders.count)
+            for (k, v) in rawHeaders { sortedHeaders.append((k.lowercased(), v)) }
+            if sortedHeaders.count > 1 { sortedHeaders.sort { $0.0 < $1.0 } }
+            var newline: UInt8 = 0x0A
+            var equals: UInt8 = 0x3D
+            for index in sortedHeaders.indices {
+                if index > 0 {
+                    withUnsafeBytes(of: &newline) { hasher.update(bufferPointer: $0) }
+                }
+                updateSHA256(&hasher, with: sortedHeaders[index].0)
+                withUnsafeBytes(of: &equals) { hasher.update(bufferPointer: $0) }
+                updateSHA256(&hasher, with: sortedHeaders[index].1)
+            }
+        }
+        return BiliFastHexEncoder.lowercaseHex(hasher.finalize())
     }
     static func responseCacheKey(for request: URLRequest) -> String? {
         guard let url = request.url else { return nil }
+        let canonical = canonicalCacheURLString(for: url)
+        let ua = request.value(forHTTPHeaderField: "User-Agent") ?? ""
+        let ref = request.value(forHTTPHeaderField: "Referer") ?? ""
         let cookie = request.value(forHTTPHeaderField: "Cookie") ?? ""
         let (mid, hasSession, buvid) = extractCacheKeyCookies(from: cookie)
-        let scope = "\(hasSession ? "auth" : "anon")|mid:\(mid)|buvid:\(buvid)"
-        return [canonicalCacheURLString(for: url), "ua:\(request.value(forHTTPHeaderField: "User-Agent") ?? "")",
-            "ref:\(request.value(forHTTPHeaderField: "Referer") ?? "")", "cookie:\(scope)"].joined(separator: "\n")
+        var result = String()
+        result.reserveCapacity(canonical.utf8.count + ua.utf8.count + ref.utf8.count + mid.utf8.count + buvid.utf8.count + 40)
+        result.append(canonical)
+        result.append("\nua:")
+        result.append(ua)
+        result.append("\nref:")
+        result.append(ref)
+        result.append("\ncookie:")
+        result.append(hasSession ? "auth" : "anon")
+        result.append("|mid:")
+        result.append(mid)
+        result.append("|buvid:")
+        result.append(buvid)
+        return result
     }
 }
 

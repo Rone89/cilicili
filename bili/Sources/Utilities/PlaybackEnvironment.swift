@@ -1,5 +1,6 @@
 import Combine
 import CoreMedia
+import CryptoKit
 import Foundation
 import Network
 import QuartzCore
@@ -318,6 +319,28 @@ nonisolated enum CellularBiliTrafficCompatibility {
 
 nonisolated enum BiliFastHexEncoder {
     private static let hexDigits: [UInt8] = Array("0123456789abcdef".utf8)
+    static func sha256LowercaseHex(_ string: String, prefixBytes: Int = 32) -> String {
+        let digest: SHA256Digest
+        if let contiguous = string.utf8.withContiguousStorageIfAvailable({ buf -> SHA256Digest in
+            SHA256.hash(data: UnsafeRawBufferPointer(buf))
+        }) {
+            digest = contiguous
+        } else {
+            var copy = string
+            copy.makeContiguousUTF8()
+            digest = copy.utf8.withContiguousStorageIfAvailable { buf in
+                SHA256.hash(data: UnsafeRawBufferPointer(buf))
+            } ?? SHA256.hash(data: Data(string.utf8))
+        }
+        return lowercaseHex(digest, prefixBytes: prefixBytes)
+    }
+    static func lowercaseHex(_ digest: SHA256Digest, prefixBytes: Int = 32) -> String {
+        digest.withUnsafeBytes { raw in
+            let clamped = max(0, min(prefixBytes, raw.count))
+            let ptr = raw.bindMemory(to: UInt8.self).baseAddress
+            return encodeBuffer(UnsafeBufferPointer(start: ptr, count: clamped))
+        }
+    }
     static func lowercaseHex<S: Sequence>(_ bytes: S) -> String where S.Element == UInt8 {
         if let result = bytes.withContiguousStorageIfAvailable({ encodeBuffer($0) }) {
             return result

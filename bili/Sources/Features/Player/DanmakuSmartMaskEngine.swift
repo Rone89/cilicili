@@ -518,44 +518,60 @@ nonisolated enum DanmakuSVGMaskParser {
 
 nonisolated enum DanmakuWebMaskBinaryParser {
     private static let magic: [UInt8] = [0x4D, 0x41, 0x53, 0x4B] // "MASK"
-    private static let dataURIBase64Prefix = Data("data:image/svg+xml;base64,".utf8)
+    private static let dataURIBase64Prefix: [UInt8] = Array("data:image/svg+xml;base64,".utf8)
+    private static let sharedMaskGraySpace: CGColorSpace = CGColorSpaceCreateDeviceGray()
+    /// 256-entry LUT expanding 1 packed 1bpp mask byte (MSB-first, bit=1 occluded -> alpha 0, bit=0 visible -> alpha 255)
+    /// into 8 contiguous 8-bit alpha bytes in little-endian `UInt64` order.
+    private static let bitByteToAlpha8: [UInt64] = (0..<256).map { byteVal in
+        var packedAlpha: UInt64 = 0
+        for bitIdx in 0..<8 {
+            if ((byteVal >> (7 - bitIdx)) & 1) == 0 {
+                packedAlpha |= UInt64(0xFF) << UInt64(bitIdx * 8)
+            }
+        }
+        return packedAlpha.littleEndian
+    }
 
     static func parseHeader(_ data: Data) throws -> DanmakuMaskFileHeader {
         guard data.count >= 16 else { throw DanmakuMaskParseError.truncatedData }
-        guard data[0] == magic[0], data[1] == magic[1], data[2] == magic[2], data[3] == magic[3] else {
-            throw DanmakuMaskParseError.invalidMagic
+        return try data.withUnsafeBytes { rawBuffer in
+            guard let base = rawBuffer.bindMemory(to: UInt8.self).baseAddress else {
+                throw DanmakuMaskParseError.truncatedData
+            }
+            guard base[0] == magic[0], base[1] == magic[1], base[2] == magic[2], base[3] == magic[3] else {
+                throw DanmakuMaskParseError.invalidMagic
+            }
+            let version = readUInt32BE(base, at: 4)
+            let rawEncoding = base[8]
+            guard let encoding = DanmakuMaskEncoding(rawValue: rawEncoding) else {
+                throw DanmakuMaskParseError.unsupportedEncoding(rawEncoding)
+            }
+            let segmentCount = Int(readUInt32BE(base, at: 12))
+            guard segmentCount > 0, segmentCount <= 10_000 else {
+                throw DanmakuMaskParseError.invalidSegmentCount
+            }
+            return DanmakuMaskFileHeader(version: version, encoding: encoding, segmentCount: segmentCount)
         }
-        let version = readUInt32BE(data, at: 4)
-        let rawEncoding = data[8]
-        guard let encoding = DanmakuMaskEncoding(rawValue: rawEncoding) else {
-            throw DanmakuMaskParseError.unsupportedEncoding(rawEncoding)
-        }
-        let segmentCount = Int(readUInt32BE(data, at: 12))
-        guard segmentCount > 0, segmentCount <= 10_000 else {
-            throw DanmakuMaskParseError.invalidSegmentCount
-        }
-        return DanmakuMaskFileHeader(version: version, encoding: encoding, segmentCount: segmentCount)
     }
 
     static func parseSegmentTable(_ data: Data, header: DanmakuMaskFileHeader) throws -> [DanmakuMaskSegmentEntry] {
         guard data.count >= header.headerTotalBytes else { throw DanmakuMaskParseError.truncatedData }
-        var entries: [DanmakuMaskSegmentEntry] = []
-        entries.reserveCapacity(header.segmentCount)
-        var rawPairs: [(timeMs: UInt64, offset: UInt64)] = []
-        rawPairs.reserveCapacity(header.segmentCount)
-        for index in 0..<header.segmentCount {
-            let base = 16 + index * 16
-            let timeMs = readUInt64BE(data, at: base)
-            let offset = readUInt64BE(data, at: base + 8)
-            rawPairs.append((timeMs, offset))
+        return data.withUnsafeBytes { rawBuffer in
+            guard let base = rawBuffer.bindMemory(to: UInt8.self).baseAddress else { return [] }
+            let count = header.segmentCount
+            var entries: [DanmakuMaskSegmentEntry] = []
+            entries.reserveCapacity(count)
+            for index in 0..<count {
+                let offsetBase = 16 + index * 16
+                let timeMs = readUInt64BE(base, at: offsetBase)
+                let byteOffset = readUInt64BE(base, at: offsetBase + 8)
+                let nextOffset: UInt64? = (index + 1 < count) ? readUInt64BE(base, at: offsetBase + 24) : nil
+                entries.append(DanmakuMaskSegmentEntry(
+                    index: index, startTimeMilliseconds: timeMs,
+                    byteOffset: byteOffset, byteEndOffset: nextOffset))
+            }
+            return entries
         }
-        for index in 0..<rawPairs.count {
-            let nextOffset: UInt64? = (index + 1 < rawPairs.count) ? rawPairs[index + 1].offset : nil
-            entries.append(DanmakuMaskSegmentEntry(
-                index: index, startTimeMilliseconds: rawPairs[index].timeMs,
-                byteOffset: rawPairs[index].offset, byteEndOffset: nextOffset))
-        }
-        return entries
     }
 
     static func gunzip(_ data: Data, maxOutputBytes: Int = 16 * 1024 * 1024) throws -> Data {
@@ -597,96 +613,156 @@ nonisolated enum DanmakuWebMaskBinaryParser {
 
     static func parseSegmentFrames(_ rawSegmentData: Data, encoding: DanmakuMaskEncoding) throws -> [DanmakuMaskDecodedFrame] {
         let decompressed: Data
-        if rawSegmentData.count >= 2, rawSegmentData[0] == 0x1F, rawSegmentData[1] == 0x8B {
+        if rawSegmentData.count >= 2, rawSegmentData[rawSegmentData.startIndex] == 0x1F,
+            rawSegmentData[rawSegmentData.startIndex + 1] == 0x8B
+        {
             decompressed = try gunzip(rawSegmentData)
         } else {
             decompressed = rawSegmentData
         }
 
-        var frames: [DanmakuMaskDecodedFrame] = []
-        var offset = 0
-        switch encoding {
-        case .webMaskSVG:
-            while offset + 12 <= decompressed.count {
-                let frameLen = Int(readUInt32BE(decompressed, at: offset))
-                let ptsMs = readUInt64BE(decompressed, at: offset + 4)
-                guard frameLen > 0, offset + 12 + frameLen <= decompressed.count else { break }
-                let payload = decompressed.subdata(in: (offset + 12)..<(offset + 12 + frameLen))
-                offset += 12 + frameLen
+        return decompressed.withUnsafeBytes { rawBuffer -> [DanmakuMaskDecodedFrame] in
+            guard let base = rawBuffer.bindMemory(to: UInt8.self).baseAddress else { return [] }
+            let totalCount = rawBuffer.count
+            var frames: [DanmakuMaskDecodedFrame] = []
+            var offset = 0
 
-                let svgString: String?
-                if payload.starts(with: dataURIBase64Prefix) {
-                    let b64Data = payload.subdata(in: dataURIBase64Prefix.count..<payload.count)
-                    svgString = Data(base64Encoded: b64Data, options: .ignoreUnknownCharacters)
-                        .flatMap { String(data: $0, encoding: .utf8) }
-                } else {
-                    svgString = String(data: payload, encoding: .utf8)
+            switch encoding {
+            case .webMaskSVG:
+                let prefixCount = dataURIBase64Prefix.count
+                while offset + 12 <= totalCount {
+                    let frameLen = Int(readUInt32BE(base, at: offset))
+                    let ptsMs = readUInt64BE(base, at: offset + 4)
+                    let payloadStart = offset + 12
+                    guard frameLen > 0, payloadStart + frameLen <= totalCount else { break }
+                    offset = payloadStart + frameLen
+
+                    let svgString: String?
+                    if hasPrefix(base: base, offset: payloadStart, length: frameLen, prefix: dataURIBase64Prefix) {
+                        let b64Start = payloadStart + prefixCount
+                        let b64Len = frameLen - prefixCount
+                        let b64View = Data(
+                            bytesNoCopy: UnsafeMutableRawPointer(mutating: base.advanced(by: b64Start)),
+                            count: b64Len, deallocator: .none)
+                        svgString = Data(base64Encoded: b64View, options: .ignoreUnknownCharacters)
+                            .flatMap { String(data: $0, encoding: .utf8) }
+                    } else {
+                        let rawView = Data(
+                            bytesNoCopy: UnsafeMutableRawPointer(mutating: base.advanced(by: payloadStart)),
+                            count: frameLen, deallocator: .none)
+                        svgString = String(data: rawView, encoding: .utf8)
+                    }
+                    if let svgString, let parsed = DanmakuSVGMaskParser.parse(svg: svgString) {
+                        frames.append(DanmakuMaskDecodedFrame(
+                            ptsMilliseconds: ptsMs,
+                            content: .vector(path: parsed.path, viewBox: parsed.viewBox, isFullOpaque: parsed.isFullOpaque)))
+                    }
                 }
-                if let svgString, let parsed = DanmakuSVGMaskParser.parse(svg: svgString) {
-                    frames.append(DanmakuMaskDecodedFrame(
-                        ptsMilliseconds: ptsMs,
-                        content: .vector(path: parsed.path, viewBox: parsed.viewBox, isFullOpaque: parsed.isFullOpaque)))
+
+            case .mobMaskBitmap:
+                while offset + 12 <= totalCount {
+                    let width = Int(readUInt16BE(base, at: offset))
+                    let height = Int(readUInt16BE(base, at: offset + 2))
+                    let ptsMs = readUInt64BE(base, at: offset + 4)
+                    let pixelCount = width * height
+                    let bitBytes = (pixelCount + 7) >> 3
+                    let packedStart = offset + 12
+                    guard width > 0, height > 0, width <= 2048, height <= 2048,
+                        packedStart + bitBytes <= totalCount else { break }
+                    offset = packedStart + bitBytes
+
+                    let packedPtr = base.advanced(by: packedStart)
+                    if let (image, isFullOpaque) = decodeMobMaskBitmapA8(
+                        packedPtr: packedPtr, width: width, height: height, pixelCount: pixelCount)
+                    {
+                        frames.append(DanmakuMaskDecodedFrame(
+                            ptsMilliseconds: ptsMs,
+                            content: .bitmap(
+                                image: image, size: CGSize(width: width, height: height), isFullOpaque: isFullOpaque)))
+                    }
                 }
             }
+            return frames
+        }
+    }
 
-        case .mobMaskBitmap:
-            while offset + 12 <= decompressed.count {
-                let width = Int(readUInt16BE(decompressed, at: offset))
-                let height = Int(readUInt16BE(decompressed, at: offset + 2))
-                let ptsMs = readUInt64BE(decompressed, at: offset + 4)
-                let bitBytes = (width * height + 7) / 8
-                guard width > 0, height > 0, width <= 2048, height <= 2048,
-                    offset + 12 + bitBytes <= decompressed.count else { break }
-                let packed = decompressed.subdata(in: (offset + 12)..<(offset + 12 + bitBytes))
-                offset += 12 + bitBytes
+    private static func decodeMobMaskBitmapA8(
+        packedPtr: UnsafePointer<UInt8>, width: Int, height: Int, pixelCount: Int
+    ) -> (image: CGImage, isFullOpaque: Bool)? {
+        guard let ctx = CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width,
+            space: sharedMaskGraySpace, bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue),
+            let rawDst = ctx.data
+        else { return nil }
 
-                let pixelCount = width * height
-                var rgbaBytes = [UInt8](repeating: 0, count: pixelCount * 4)
-                var hasOcclusion = false
-                for p in 0..<pixelCount {
-                    let byteVal = packed[p >> 3]
-                    let bit = (byteVal >> (7 - (p & 7))) & 1
+        let bytesPerRow = ctx.bytesPerRow
+        var hasOcclusion = false
+        if bytesPerRow == width {
+            // Fast linear path: 8 pixels per LUT lookup + single 8-byte store directly into zeroed A8 bitmap buffer.
+            let fullBytes = pixelCount >> 3
+            for byteIdx in 0..<fullBytes {
+                let byteVal = packedPtr[byteIdx]
+                if byteVal == 0xFF {
+                    hasOcclusion = true
+                    continue // Buffer is already zero-initialized (all 8 pixels occluded -> alpha 0)
+                }
+                if byteVal != 0 { hasOcclusion = true }
+                var packedAlpha = bitByteToAlpha8[Int(byteVal)]
+                rawDst.advanced(by: byteIdx << 3).copyMemory(from: &packedAlpha, byteCount: 8)
+            }
+            let tailStart = fullBytes << 3
+            if tailStart < pixelCount {
+                let tailByte = packedPtr[fullBytes]
+                let dstBytes = rawDst.assumingMemoryBound(to: UInt8.self)
+                for p in tailStart..<pixelCount {
+                    let bit = (tailByte >> (7 - (p & 7))) & 1
                     if bit != 0 {
                         hasOcclusion = true
                     } else {
-                        rgbaBytes[p * 4 + 3] = 255
+                        dstBytes[p] = 0xFF
                     }
                 }
-                let isFullOpaque = !hasOcclusion
-                let image: CGImage? = CGDataProvider(data: Data(rgbaBytes) as CFData).flatMap { provider in
-                    CGImage(
-                        width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
-                        space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
-                        bitmapInfo: CGBitmapInfo(
-                            rawValue: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue),
-                        provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
-                }
-                if let image {
-                    frames.append(DanmakuMaskDecodedFrame(
-                        ptsMilliseconds: ptsMs,
-                        content: .bitmap(
-                            image: image, size: CGSize(width: width, height: height), isFullOpaque: isFullOpaque)))
+            }
+        } else {
+            let dstBytes = rawDst.assumingMemoryBound(to: UInt8.self)
+            for y in 0..<height {
+                let rowDst = y * bytesPerRow
+                let rowPixelBase = y * width
+                for x in 0..<width {
+                    let p = rowPixelBase + x
+                    let bit = (packedPtr[p >> 3] >> (7 - (p & 7))) & 1
+                    if bit != 0 {
+                        hasOcclusion = true
+                    } else {
+                        dstBytes[rowDst + x] = 0xFF
+                    }
                 }
             }
         }
-        return frames
+        guard let image = ctx.makeImage() else { return nil }
+        return (image, !hasOcclusion)
     }
 
-    private static func readUInt16BE(_ data: Data, at index: Int) -> UInt16 {
-        (UInt16(data[index]) << 8) | UInt16(data[index + 1])
+    @inline(__always) private static func hasPrefix(
+        base: UnsafePointer<UInt8>, offset: Int, length: Int, prefix: [UInt8]
+    ) -> Bool {
+        let count = prefix.count
+        guard length >= count else { return false }
+        for i in 0..<count where base[offset + i] != prefix[i] { return false }
+        return true
     }
 
-    private static func readUInt32BE(_ data: Data, at index: Int) -> UInt32 {
-        (UInt32(data[index]) << 24) | (UInt32(data[index + 1]) << 16)
-            | (UInt32(data[index + 2]) << 8) | UInt32(data[index + 3])
+    @inline(__always) private static func readUInt16BE(_ base: UnsafePointer<UInt8>, at index: Int) -> UInt16 {
+        (UInt16(base[index]) << 8) | UInt16(base[index + 1])
     }
 
-    private static func readUInt64BE(_ data: Data, at index: Int) -> UInt64 {
-        var result: UInt64 = 0
-        for shift in 0..<8 {
-            result = (result << 8) | UInt64(data[index + shift])
-        }
-        return result
+    @inline(__always) private static func readUInt32BE(_ base: UnsafePointer<UInt8>, at index: Int) -> UInt32 {
+        (UInt32(base[index]) << 24) | (UInt32(base[index + 1]) << 16)
+            | (UInt32(base[index + 2]) << 8) | UInt32(base[index + 3])
+    }
+
+    @inline(__always) private static func readUInt64BE(_ base: UnsafePointer<UInt8>, at index: Int) -> UInt64 {
+        (UInt64(readUInt32BE(base, at: index)) << 32) | UInt64(readUInt32BE(base, at: index + 4))
     }
 }
 

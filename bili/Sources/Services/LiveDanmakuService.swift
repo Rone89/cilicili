@@ -1027,14 +1027,17 @@ nonisolated final class LiveDanmakuService: @unchecked Sendable {
             "roomid": roomID, "uid": uid, "protover": 3, "platform": "web", "type": 2, "key": token ?? "", ])
     }
     private static func authenticationReply(in data: Data) -> AuthenticationReply? {
-        for packet in parsePackets(from: data) where packet.operation == Operation.authReply {
+        var reply: AuthenticationReply?
+        forEachPacket(in: data) { packet in
+            guard reply == nil, packet.operation == Operation.authReply else { return }
             guard let payload = try? JSONSerialization.jsonObject(with: packet.body) as? [String: Any] else {
-                return .rejected(code: -1)
+                reply = .rejected(code: -1)
+                return
             }
             let code = intValue(payload["code"]) ?? -1
-            return code == 0 ? .accepted : .rejected(code: code)
+            reply = code == 0 ? .accepted : .rejected(code: code)
         }
-        return nil
+        return reply
     }
     private static func encodePacket(operation: Int, body: Data) -> Data {
         var data = Data()
@@ -1048,7 +1051,7 @@ nonisolated final class LiveDanmakuService: @unchecked Sendable {
     }
     private static func parseItems(from data: Data, roomID: Int, startDate: Date) -> ParseResult {
         var result = ParseResult()
-        for packet in parsePackets(from: data) {
+        forEachPacket(in: data) { packet in
             if packet.operation == Operation.command {
                 result.append(parseCommandPacket(packet, roomID: roomID, startDate: startDate))
             } else if packet.operation == Operation.authReply { result.sawAuthReply = true }
@@ -1088,11 +1091,10 @@ nonisolated final class LiveDanmakuService: @unchecked Sendable {
         default: return ParseResult()
         }
     }
-    private static func parsePackets(from data: Data) -> [Packet] {
+    private static func forEachPacket(in data: Data, _ body: (Packet) -> Void) {
         let totalCount = data.count
-        guard totalCount >= 16 else { return [] }
+        guard totalCount >= 16 else { return }
         let baseIndex = data.startIndex
-        var packets = [Packet]()
         data.withUnsafeBytes { rawBuffer in
             let bytes = rawBuffer.bindMemory(to: UInt8.self)
             var offset = 0
@@ -1104,11 +1106,10 @@ nonisolated final class LiveDanmakuService: @unchecked Sendable {
                 guard packetLength >= headerLength, headerLength >= 16, offset + packetLength <= totalCount else { break }
                 let bodyStart = baseIndex + offset + headerLength
                 let bodyEnd = baseIndex + offset + packetLength
-                packets.append(Packet(version: version, operation: operation, body: data[bodyStart..<bodyEnd]))
+                body(Packet(version: version, operation: operation, body: data[bodyStart..<bodyEnd]))
                 offset += packetLength
             }
         }
-        return packets
     }
     private static func readBE16(_ bytes: UnsafeBufferPointer<UInt8>, at index: Int) -> UInt16 {
         (UInt16(bytes[index]) << 8) | UInt16(bytes[index + 1])
@@ -1172,7 +1173,7 @@ nonisolated final class LiveDanmakuService: @unchecked Sendable {
         parseJSONCommand(command, roomID: roomID, startDate: startDate).items
     }
     private static func liveMessagePayload(for command: String, object: [String: Any]) -> LiveMessagePayload? {
-        let baseCommand = command.firstIndex(of: ":").map { String(command[..<$0]) } ?? command
+        let baseCommand: Substring = command.firstIndex(of: ":").map { command[..<$0] } ?? command[...]
         let data = object["data"] as? [String: Any]
         switch baseCommand {
         case "DANMU_MSG":

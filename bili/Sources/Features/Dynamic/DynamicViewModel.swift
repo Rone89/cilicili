@@ -194,9 +194,8 @@ actor DynamicFeedDiskSnapshotStore {
     }
     func clear() { try? fileManager.removeItem(at: directory) }
     private func fileURL(for identityKey: String) -> URL? {
-        let trimmedKey = identityKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedKey.isEmpty else { return nil }
-        let digest = BiliFormatters.lowercaseHex(SHA256.hash(data: Data(trimmedKey.utf8)))
+        guard let trimmedKey = identityKey.trimmedNil else { return nil }
+        let digest = BiliFastHexEncoder.sha256LowercaseHex(trimmedKey)
         return directory.appending(path: "\(digest).json")
     }
     private func elapsedMilliseconds(since startedAt: Date) -> Int {

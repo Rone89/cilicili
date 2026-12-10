@@ -1259,8 +1259,7 @@ nonisolated final class BiliAPIResponseDiskCache: @unchecked Sendable {
         for (key, _) in victims { try? FileManager.default.removeItem(at: directoryURL.appending(path: key)) }
     }
     private static func fileKey(for key: String) -> String {
-        let digest = SHA256.hash(data: Data(key.utf8))
-        return BiliFastHexEncoder.lowercaseHex(digest.prefix(16))
+        BiliFastHexEncoder.sha256LowercaseHex(key, prefixBytes: 16)
     }
     private static func appendDouble(_ value: Double, to data: inout Data) {
         var bits = value.bitPattern.littleEndian

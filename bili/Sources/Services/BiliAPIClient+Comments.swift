@@ -242,37 +242,39 @@ nonisolated enum BiliReplyMainListCodec {
         return request.data
     }
     static func decodePage(_ data: Data) throws -> CommentPage {
-        var reader = BiliProtoReader(data: data)
-        var replies: [Comment] = []
-        var topReplies: [Comment] = []
-        var cursorNext = ""
-        var cursorIsEnd = false
-        var subjectControl: CommentSubjectControl?
-        var nextOffset = ""
-        var foldCard: CommentFoldCard?
-        while !reader.isAtEnd {
-            let key = try reader.readKey()
-            switch (key.field, key.wire) {
-            case (1, .lengthDelimited): (cursorNext, cursorIsEnd) = try decodeCursorReply(reader.readSubmessage())
-            case (2, .lengthDelimited):
-                replies.append(try decodeReply(reader.readSubmessage(), forcedPinned: false))
-            case (3, .lengthDelimited): subjectControl = try decodeSubjectControl(reader.readSubmessage())
-            case (4, .lengthDelimited), (5, .lengthDelimited), (6, .lengthDelimited), (14, .lengthDelimited):
-                topReplies.append(try decodeReply(reader.readSubmessage(), forcedPinned: true))
-            case (20, .lengthDelimited): nextOffset = try decodeFeedPaginationReplyOffset(reader.readSubmessage())
-            case (27, .lengthDelimited):
-                if foldCard == nil {
-                    foldCard = try decodeFoldCardFromMixedCard(reader.readSubmessage())
-                } else { try reader.skipField(wire: .lengthDelimited) }
-            default: try reader.skipField(wire: key.wire)
+        try BiliProtoReader.withPinnedData(data) { reader in
+            var replies: [Comment] = []
+            replies.reserveCapacity(pageSize)
+            var topReplies: [Comment] = []
+            var cursorNext = ""
+            var cursorIsEnd = false
+            var subjectControl: CommentSubjectControl?
+            var nextOffset = ""
+            var foldCard: CommentFoldCard?
+            while !reader.isAtEnd {
+                let key = try reader.readKey()
+                switch (key.field, key.wire) {
+                case (1, .lengthDelimited): (cursorNext, cursorIsEnd) = try decodeCursorReply(reader.readSubmessage())
+                case (2, .lengthDelimited):
+                    replies.append(try decodeReply(reader.readSubmessage(), forcedPinned: false))
+                case (3, .lengthDelimited): subjectControl = try decodeSubjectControl(reader.readSubmessage())
+                case (4, .lengthDelimited), (5, .lengthDelimited), (6, .lengthDelimited), (14, .lengthDelimited):
+                    topReplies.append(try decodeReply(reader.readSubmessage(), forcedPinned: true))
+                case (20, .lengthDelimited): nextOffset = try decodeFeedPaginationReplyOffset(reader.readSubmessage())
+                case (27, .lengthDelimited):
+                    if foldCard == nil {
+                        foldCard = try decodeFoldCardFromMixedCard(reader.readSubmessage())
+                    } else { try reader.skipField(wire: .lengthDelimited) }
+                default: try reader.skipField(wire: key.wire)
+                }
             }
+            let cursor = CommentCursor(next: cursorNext, nextOffset: nextOffset, isEnd: cursorIsEnd)
+            let pagination = subjectControl?.count.flatMap {
+                $0 >= 0 ? CommentReplyPagination(num: nil, size: nil, count: $0) : nil
+            }
+            return CommentPage(replies: replies, topReplies: topReplies, root: nil, cursor: cursor, page: pagination,
+                subjectControl: subjectControl, foldCard: foldCard)
         }
-        let cursor = CommentCursor(next: cursorNext, nextOffset: nextOffset, isEnd: cursorIsEnd)
-        let pagination = subjectControl?.count.flatMap {
-            $0 >= 0 ? CommentReplyPagination(num: nil, size: nil, count: $0) : nil
-        }
-        return CommentPage(replies: replies, topReplies: topReplies, root: nil, cursor: cursor, page: pagination,
-            subjectControl: subjectControl, foldCard: foldCard)
     }
     static func decodeCursorReply(_ initialCursor: BiliProtoReader) throws -> (next: String, isEnd: Bool) {
         var cursor = initialCursor
@@ -747,37 +749,38 @@ nonisolated enum BiliReplyDetailListCodec {
         return request.data
     }
     static func decodePage(_ data: Data) throws -> CommentPage {
-        var reader = BiliProtoReader(data: data)
-        var cursorIsEnd = false
-        var subjectControl: CommentSubjectControl?
-        var root: Comment?
-        var nextOffset = ""
-        var foldCard: CommentFoldCard?
-        while !reader.isAtEnd {
-            let key = try reader.readKey()
-            switch (key.field, key.wire) {
-            case (1, .lengthDelimited):
-                (_, cursorIsEnd) = try BiliReplyMainListCodec.decodeCursorReply(reader.readSubmessage())
-            case (2, .lengthDelimited):
-                subjectControl = try BiliReplyMainListCodec.decodeSubjectControl(reader.readSubmessage())
-            case (3, .lengthDelimited):
-                root = try BiliReplyMainListCodec.decodeReply(reader.readSubmessage(), forcedPinned: false)
-            case (8, .lengthDelimited):
-                nextOffset = try BiliReplyMainListCodec.decodeFeedPaginationReplyOffset(reader.readSubmessage())
-            case (11, .lengthDelimited):
-                if foldCard == nil {
-                    foldCard = try BiliReplyMainListCodec.decodeFoldCardFromMixedCard(reader.readSubmessage())
-                } else { try reader.skipField(wire: .lengthDelimited) }
-            default: try reader.skipField(wire: key.wire)
+        try BiliProtoReader.withPinnedData(data) { reader in
+            var cursorIsEnd = false
+            var subjectControl: CommentSubjectControl?
+            var root: Comment?
+            var nextOffset = ""
+            var foldCard: CommentFoldCard?
+            while !reader.isAtEnd {
+                let key = try reader.readKey()
+                switch (key.field, key.wire) {
+                case (1, .lengthDelimited):
+                    (_, cursorIsEnd) = try BiliReplyMainListCodec.decodeCursorReply(reader.readSubmessage())
+                case (2, .lengthDelimited):
+                    subjectControl = try BiliReplyMainListCodec.decodeSubjectControl(reader.readSubmessage())
+                case (3, .lengthDelimited):
+                    root = try BiliReplyMainListCodec.decodeReply(reader.readSubmessage(), forcedPinned: false)
+                case (8, .lengthDelimited):
+                    nextOffset = try BiliReplyMainListCodec.decodeFeedPaginationReplyOffset(reader.readSubmessage())
+                case (11, .lengthDelimited):
+                    if foldCard == nil {
+                        foldCard = try BiliReplyMainListCodec.decodeFoldCardFromMixedCard(reader.readSubmessage())
+                    } else { try reader.skipField(wire: .lengthDelimited) }
+                default: try reader.skipField(wire: key.wire)
+                }
             }
+            let resolvedReplies = root?.replies ?? []
+            let trimmedNextOffset = nextOffset.trimmedNil ?? ""
+            let cursor = CommentCursor(next: nil, nextOffset: trimmedNextOffset,
+                isEnd: cursorIsEnd || trimmedNextOffset.isEmpty || resolvedReplies.isEmpty)
+            let pagination = root?.replyCount.map { CommentReplyPagination(num: nil, size: pageSize, count: $0) }
+            return CommentPage(replies: resolvedReplies, topReplies: [], root: root, cursor: cursor, page: pagination,
+                subjectControl: subjectControl, foldCard: foldCard)
         }
-        let resolvedReplies = root?.replies ?? []
-        let trimmedNextOffset = nextOffset.trimmingCharacters(in: .whitespacesAndNewlines)
-        let cursor = CommentCursor(next: nil, nextOffset: trimmedNextOffset,
-            isEnd: cursorIsEnd || trimmedNextOffset.isEmpty || resolvedReplies.isEmpty)
-        let pagination = root?.replyCount.map { CommentReplyPagination(num: nil, size: pageSize, count: $0) }
-        return CommentPage(replies: resolvedReplies, topReplies: [], root: root, cursor: cursor, page: pagination,
-            subjectControl: subjectControl, foldCard: foldCard)
     }
 }
 
@@ -795,31 +798,32 @@ nonisolated enum BiliReplyDialogListCodec {
         return request.data
     }
     static func decodePage(_ data: Data) throws -> CommentPage {
-        var reader = BiliProtoReader(data: data)
-        var cursorIsEnd = false
-        var subjectControl: CommentSubjectControl?
-        var replies: [Comment] = []
-        var nextOffset = ""
-        while !reader.isAtEnd {
-            let key = try reader.readKey()
-            switch (key.field, key.wire) {
-            case (1, .lengthDelimited):
-                (_, cursorIsEnd) = try BiliReplyMainListCodec.decodeCursorReply(reader.readSubmessage())
-            case (2, .lengthDelimited):
-                subjectControl = try BiliReplyMainListCodec.decodeSubjectControl(reader.readSubmessage())
-            case (3, .lengthDelimited):
-                replies.append(
-                    try BiliReplyMainListCodec.decodeReply(reader.readSubmessage(), forcedPinned: false))
-            case (5, .lengthDelimited):
-                nextOffset = try BiliReplyMainListCodec.decodeFeedPaginationReplyOffset(reader.readSubmessage())
-            default: try reader.skipField(wire: key.wire)
+        try BiliProtoReader.withPinnedData(data) { reader in
+            var cursorIsEnd = false
+            var subjectControl: CommentSubjectControl?
+            var replies: [Comment] = []
+            var nextOffset = ""
+            while !reader.isAtEnd {
+                let key = try reader.readKey()
+                switch (key.field, key.wire) {
+                case (1, .lengthDelimited):
+                    (_, cursorIsEnd) = try BiliReplyMainListCodec.decodeCursorReply(reader.readSubmessage())
+                case (2, .lengthDelimited):
+                    subjectControl = try BiliReplyMainListCodec.decodeSubjectControl(reader.readSubmessage())
+                case (3, .lengthDelimited):
+                    replies.append(
+                        try BiliReplyMainListCodec.decodeReply(reader.readSubmessage(), forcedPinned: false))
+                case (5, .lengthDelimited):
+                    nextOffset = try BiliReplyMainListCodec.decodeFeedPaginationReplyOffset(reader.readSubmessage())
+                default: try reader.skipField(wire: key.wire)
+                }
             }
+            let trimmedNextOffset = nextOffset.trimmedNil ?? ""
+            let cursor = CommentCursor(next: nil, nextOffset: trimmedNextOffset,
+                isEnd: cursorIsEnd || trimmedNextOffset.isEmpty || replies.isEmpty)
+            return CommentPage(
+                replies: replies, topReplies: [], root: nil, cursor: cursor, page: nil, subjectControl: subjectControl)
         }
-        let trimmedNextOffset = nextOffset.trimmingCharacters(in: .whitespacesAndNewlines)
-        let cursor = CommentCursor(next: nil, nextOffset: trimmedNextOffset,
-            isEnd: cursorIsEnd || trimmedNextOffset.isEmpty || replies.isEmpty)
-        return CommentPage(
-            replies: replies, topReplies: [], root: nil, cursor: cursor, page: nil, subjectControl: subjectControl)
     }
 }
 
@@ -838,31 +842,32 @@ nonisolated enum BiliReplyFoldListCodec {
         return request.data
     }
     static func decodePage(_ data: Data) throws -> CommentPage {
-        var reader = BiliProtoReader(data: data)
-        var replies: [Comment] = []
-        var nextOffset = ""
-        var title: String?
-        var subjectControl: CommentSubjectControl?
-        while !reader.isAtEnd {
-            let key = try reader.readKey()
-            switch (key.field, key.wire) {
-            case (1, .lengthDelimited):
-                replies.append(
-                    try BiliReplyMainListCodec.decodeReply(reader.readSubmessage(), forcedPinned: false))
-            case (2, .lengthDelimited):
-                nextOffset = try BiliReplyMainListCodec.decodeFeedPaginationReplyOffset(reader.readSubmessage())
-            case (3, .lengthDelimited): title = try reader.readTrimmedNonEmpty() ?? title
-            case (4, .lengthDelimited):
-                subjectControl = try BiliReplyMainListCodec.decodeSubjectControl(reader.readSubmessage())
-            default: try reader.skipField(wire: key.wire)
+        try BiliProtoReader.withPinnedData(data) { reader in
+            var replies: [Comment] = []
+            var nextOffset = ""
+            var title: String?
+            var subjectControl: CommentSubjectControl?
+            while !reader.isAtEnd {
+                let key = try reader.readKey()
+                switch (key.field, key.wire) {
+                case (1, .lengthDelimited):
+                    replies.append(
+                        try BiliReplyMainListCodec.decodeReply(reader.readSubmessage(), forcedPinned: false))
+                case (2, .lengthDelimited):
+                    nextOffset = try BiliReplyMainListCodec.decodeFeedPaginationReplyOffset(reader.readSubmessage())
+                case (3, .lengthDelimited): title = try reader.readTrimmedNonEmpty() ?? title
+                case (4, .lengthDelimited):
+                    subjectControl = try BiliReplyMainListCodec.decodeSubjectControl(reader.readSubmessage())
+                default: try reader.skipField(wire: key.wire)
+                }
             }
+            let resolvedControl: CommentSubjectControl? = (title != nil && subjectControl?.title == nil)
+                ? CommentSubjectControl(upMid: subjectControl?.upMid, inputDisable: subjectControl?.inputDisable ?? false,
+                    rootText: subjectControl?.rootText, title: title, count: subjectControl?.count) : subjectControl
+            return CommentPage(replies: replies, topReplies: [], root: nil,
+                cursor: CommentCursor(next: "", nextOffset: nextOffset, isEnd: nextOffset.isEmpty), page: nil,
+                subjectControl: resolvedControl)
         }
-        let resolvedControl: CommentSubjectControl? = (title != nil && subjectControl?.title == nil)
-            ? CommentSubjectControl(upMid: subjectControl?.upMid, inputDisable: subjectControl?.inputDisable ?? false,
-                rootText: subjectControl?.rootText, title: title, count: subjectControl?.count) : subjectControl
-        return CommentPage(replies: replies, topReplies: [], root: nil,
-            cursor: CommentCursor(next: "", nextOffset: nextOffset, isEnd: nextOffset.isEmpty), page: nil,
-            subjectControl: resolvedControl)
     }
 }
 
@@ -876,30 +881,31 @@ nonisolated enum BiliReplyTranslateCodec {
         return request.data
     }
     static func decodeResponse(_ data: Data) throws -> [Int: CommentContent] {
-        var reader = BiliProtoReader(data: data)
-        var translated: [Int: CommentContent] = [:]
-        while !reader.isAtEnd {
-            let key = try reader.readKey()
-            switch (key.field, key.wire) {
-            case (1, .lengthDelimited):
-                var entry = try reader.readSubmessage()
-                var rpid = 0
-                var replyReader: BiliProtoReader?
-                while !entry.isAtEnd {
-                    let ek = try entry.readKey()
-                    switch (ek.field, ek.wire) {
-                    case (1, .varint): rpid = try entry.readSignedInt()
-                    case (2, .lengthDelimited): replyReader = try entry.readSubmessage()
-                    default: try entry.skipField(wire: ek.wire)
+        try BiliProtoReader.withPinnedData(data) { reader in
+            var translated: [Int: CommentContent] = [:]
+            while !reader.isAtEnd {
+                let key = try reader.readKey()
+                switch (key.field, key.wire) {
+                case (1, .lengthDelimited):
+                    var entry = try reader.readSubmessage()
+                    var rpid = 0
+                    var replyReader: BiliProtoReader?
+                    while !entry.isAtEnd {
+                        let ek = try entry.readKey()
+                        switch (ek.field, ek.wire) {
+                        case (1, .varint): rpid = try entry.readSignedInt()
+                        case (2, .lengthDelimited): replyReader = try entry.readSubmessage()
+                        default: try entry.skipField(wire: ek.wire)
+                        }
                     }
+                    if rpid > 0, let replyReader, let content = try decodeTranslatedContent(from: replyReader) {
+                        translated[rpid] = content
+                    }
+                default: try reader.skipField(wire: key.wire)
                 }
-                if rpid > 0, let replyReader, let content = try decodeTranslatedContent(from: replyReader) {
-                    translated[rpid] = content
-                }
-            default: try reader.skipField(wire: key.wire)
             }
+            return translated
         }
-        return translated
     }
     private static func decodeTranslatedContent(from initialReader: BiliProtoReader) throws -> CommentContent? {
         var reader = initialReader

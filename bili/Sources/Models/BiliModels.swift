@@ -2748,56 +2748,272 @@ enum BiliContentFilter {
         pattern: #"(?i)(?:t\.bilibili\.com/|m\.bilibili\.com/dynamic/|(?:www\.)?bilibili\.com/opus/|bilibili://(?:opus/detail|following/detail|dynamic)/)(\d{6,})"#)
     private nonisolated static let shortBiliLinkRegex = try? NSRegularExpression(
         pattern: #"(?i)(?:https?:)?//(?:b23\.tv|bili2233\.cn|bili22\.cn|bili23\.cn|bili33\.cn)/[0-9A-Za-z_-]+"#)
+    private nonisolated static let goodsSubstringBytes = Array("goods".utf8)
+    private nonisolated static let mallSubstringBytes = Array("mall".utf8)
+    private nonisolated static let lotterySubstringBytes = Array("lottery".utf8)
+    private nonisolated static let biliSubstringBytes = Array("bili".utf8)
+    private nonisolated static let goodsWithGoodsKeywordBytes: [[UInt8]] = [
+        "additional_type_goods", "desc_type_goods", "goods_cm_control", "goods_item_id", "goods_prefetched_cache",
+    ].map { Array($0.utf8) }
+    private nonisolated static let goodsWithMallKeywordBytes: [[UInt8]] = [
+        "mall.bilibili.com", "b23.tv/mall", "bilibili.com/mall",
+    ].map { Array($0.utf8) }
+    private nonisolated static let goodsOtherASCIIBytes: [[UInt8]] = [
+        "gaoneng.bilibili.com/tetris", "small_shop",
+    ].map { Array($0.utf8) }
+    private nonisolated static let goodsCJKBytes: [[UInt8]] = ["会员购", "小黄车"].map { Array($0.utf8) }
+    private nonisolated static let lotteryASCIIBytes: [[UInt8]] = [
+        "rich_text_node_type_lottery", "richtext_node_type_lottery", "additional_type_lottery",
+        "additional_type_upower_lottery", "upower_lottery", "lottery_svr", "/lottery/", "lottery_id=",
+        "bilibili://lottery", "gift_lottery", "dynamic_lottery",
+    ].map { Array($0.utf8) }
+    private nonisolated static let jiangUTF8Bytes = Array("奖".utf8)
+    private nonisolated static let chouUTF8Bytes = Array("抽".utf8)
+    private nonisolated static let jiuUTF8Bytes = Array("揪".utf8)
+    private nonisolated static let yuYueYouLiUTF8Bytes = Array("预约有礼".utf8)
+    private nonisolated static let lotteryMetadataJiangCJKBytes: [[UInt8]] = [
+        "互动抽奖", "预约抽奖", "充电抽奖", "抽奖动态", "中奖名单", "抽奖结果", "转发抽奖", "评论抽奖", "评论区抽奖", "动态抽奖",
+    ].map { Array($0.utf8) }
+    private nonisolated static let pinnedLotteryLinkContextCJKBytes: [[UInt8]] = [
+        "抽奖", "开奖", "中奖", "奖品", "抽一位", "抽个", "转发抽", "评论抽", "关注抽", "三连抽", "预约抽", "大抽奖",
+    ].map { Array($0.utf8) }
+    private nonisolated static let strictPinnedLotteryCJKBytes: [[UInt8]] = [
+        "参与抽奖", "抽奖活动", "已开奖", "来抽奖", "去抽奖",
+    ].map { Array($0.utf8) }
+    private nonisolated static let goodsAdditionalTypeBytes = Array("additional_type_goods".utf8)
+    private nonisolated static let lotteryAdditionalTypeBytes = Array("additional_type_lottery".utf8)
+    private nonisolated static let upowerLotteryAdditionalTypeBytes = Array("additional_type_upower_lottery".utf8)
+    private nonisolated static let goodsKeyBytes: [[UInt8]] = [
+        "goods", "commodity", "commerce", "shop", "mall",
+    ].map { Array($0.utf8) }
+    private nonisolated static let dynamicAdCandidateDrawBytes = Array("dynamic_type_draw".utf8)
+    private nonisolated static let dynamicAdCandidateWordBytes = Array("dynamic_type_word".utf8)
+    private nonisolated static let dynamicAdCandidateArticleBytes = Array("dynamic_type_article".utf8)
+    private nonisolated static let pureCJKDynamicAdBytes: [[UInt8]] = [
+        "领券", "满减", "美团", "清仓", "热卖", "闪购", "神券", "手淘", "淘宝", "推广",
+        "下单", "转转", "按摩仪", "拼多多", "优惠券", "百亿补贴", "长按复制", "全网最低", "券后价格", "手机京东",
+    ].map { Array($0.utf8) }
+    private nonisolated static let mixedDynamicAdKeywords = ["长按copy", "长按Fu制", "全网zui低"]
+    private nonisolated static let mixedDynamicAdPrefixBytes: [[UInt8]] = ["长按", "全网"].map { Array($0.utf8) }
+    private nonisolated static let pureCJKDynamicAdBuckets: [[[UInt8]]] = {
+        var buckets = Array(repeating: [[UInt8]](), count: 64)
+        for pattern in pureCJKDynamicAdBytes { buckets[Int(pattern[1] & 0x3F)].append(pattern) }
+        return buckets
+    }()
+    private nonisolated static let mixedDynamicAdPrefixBuckets: [[[UInt8]]] = {
+        var buckets = Array(repeating: [[UInt8]](), count: 64)
+        for pattern in mixedDynamicAdPrefixBytes { buckets[Int(pattern[1] & 0x3F)].append(pattern) }
+        return buckets
+    }()
+
+    @inline(__always) private nonisolated static func foldASCII(_ byte: UInt8) -> UInt8 {
+        (byte >= 0x41 && byte <= 0x5A) ? (byte + 32) : byte
+    }
+    @inline(__always) private nonisolated static func withUTF8Bytes(
+        _ text: String, _ body: (UnsafeBufferPointer<UInt8>) -> Bool
+    ) -> Bool {
+        if let result = text.utf8.withContiguousStorageIfAvailable(body) { return result }
+        var copy = text
+        copy.makeContiguousUTF8()
+        return copy.utf8.withContiguousStorageIfAvailable(body) ?? false
+    }
+    private nonisolated static func equalsASCIIFolded(_ buf: UnsafeBufferPointer<UInt8>, _ lowerNeedle: [UInt8]) -> Bool {
+        let count = lowerNeedle.count
+        guard buf.count == count else { return false }
+        for i in 0..<count where foldASCII(buf[i]) != lowerNeedle[i] { return false }
+        return true
+    }
+    private nonisolated static func containsASCIIFolded(
+        _ buf: UnsafeBufferPointer<UInt8>, _ lowerNeedle: [UInt8]
+    ) -> Bool {
+        let needleCount = lowerNeedle.count
+        guard needleCount > 0, buf.count >= needleCount else { return false }
+        let first = lowerNeedle[0]
+        let limit = buf.count - needleCount
+        var i = 0
+        while i <= limit {
+            if foldASCII(buf[i]) == first {
+                var j = 1
+                while j < needleCount, foldASCII(buf[i + j]) == lowerNeedle[j] { j += 1 }
+                if j == needleCount { return true }
+            }
+            i += 1
+        }
+        return false
+    }
+    private nonisolated static func containsExactUTF8(_ buf: UnsafeBufferPointer<UInt8>, _ needle: [UInt8]) -> Bool {
+        let needleCount = needle.count
+        guard needleCount > 0, buf.count >= needleCount else { return false }
+        let first = needle[0]
+        let limit = buf.count - needleCount
+        var i = 0
+        while i <= limit {
+            if buf[i] == first {
+                var j = 1
+                while j < needleCount, buf[i + j] == needle[j] { j += 1 }
+                if j == needleCount { return true }
+            }
+            i += 1
+        }
+        return false
+    }
+    @inline(__always) private nonisolated static func matchesBytesAt(
+        _ buf: UnsafeBufferPointer<UInt8>, index: Int, pattern: [UInt8]
+    ) -> Bool {
+        let len = pattern.count
+        guard index + len <= buf.count else { return false }
+        for offset in 0..<len where buf[index + offset] != pattern[offset] { return false }
+        return true
+    }
+    private nonisolated static func scanScriptFlags(
+        _ buf: UnsafeBufferPointer<UInt8>
+    ) -> (hasASCIIAlpha: Bool, hasNonASCII: Bool) {
+        var hasASCIIAlpha = false
+        var hasNonASCII = false
+        for byte in buf {
+            if byte >= 0x80 {
+                hasNonASCII = true
+                if hasASCIIAlpha { return (true, true) }
+            } else if (byte >= 0x41 && byte <= 0x5A) || (byte >= 0x61 && byte <= 0x7A) {
+                hasASCIIAlpha = true
+                if hasNonASCII { return (true, true) }
+            }
+        }
+        return (hasASCIIAlpha, hasNonASCII)
+    }
+    private nonisolated static func containsSlash(_ buf: UnsafeBufferPointer<UInt8>) -> Bool {
+        for byte in buf where byte == 0x2F { return true }
+        return false
+    }
+    private nonisolated static func containsDoubleSlash(_ buf: UnsafeBufferPointer<UInt8>) -> Bool {
+        guard buf.count >= 2 else { return false }
+        var prev: UInt8 = 0
+        for byte in buf {
+            if byte == 0x2F && prev == 0x2F { return true }
+            prev = byte
+        }
+        return false
+    }
+
     nonisolated static func isGoodsDynamicAdditionalType(_ type: String?) -> Bool {
-        type?.uppercased().contains("ADDITIONAL_TYPE_GOODS") == true
+        guard let type, type.utf8.count >= goodsAdditionalTypeBytes.count else { return false }
+        return withUTF8Bytes(type) { containsASCIIFolded($0, goodsAdditionalTypeBytes) }
     }
     nonisolated static func isLotteryDynamicAdditionalType(_ type: String?) -> Bool {
-        guard let upper = type?.uppercased() else { return false }
-        return upper.contains("ADDITIONAL_TYPE_LOTTERY") || upper.contains("ADDITIONAL_TYPE_UPOWER_LOTTERY")
+        guard let type, type.utf8.count >= lotteryAdditionalTypeBytes.count else { return false }
+        return withUTF8Bytes(type) {
+            containsASCIIFolded($0, lotteryAdditionalTypeBytes)
+                || containsASCIIFolded($0, upowerLotteryAdditionalTypeBytes)
+        }
     }
     nonisolated static func isGoodsKey(_ key: String) -> Bool {
-        let lower = key.lowercased()
-        return ["goods", "commodity", "commerce", "shopping", "shop", "mall"].contains(where: lower.contains)
+        guard key.utf8.count >= 4 else { return false }
+        return withUTF8Bytes(key) { buf in
+            for pattern in goodsKeyBytes where containsASCIIFolded(buf, pattern) { return true }
+            return false
+        }
     }
     nonisolated static func isLotteryKey(_ key: String) -> Bool {
-        key.lowercased().contains("lottery")
+        guard key.utf8.count >= lotterySubstringBytes.count else { return false }
+        return withUTF8Bytes(key) { containsASCIIFolded($0, lotterySubstringBytes) }
     }
     nonisolated static func isGoodsText(_ text: String) -> Bool {
-        let lower = text.lowercased()
-        return [goodsURLPrefix, "additional_type_goods", "desc_type_goods", "goods_cm_control", "goods_item_id",
-            "goods_prefetched_cache", "gaoneng.bilibili.com/tetris", "mall.bilibili.com", "b23.tv/mall",
-            "bilibili.com/mall", "会员购", "小黄车", "small_shop"].contains(where: lower.contains)
+        guard text.utf8.count >= 9 else { return false } // min pattern length: "会员购"/"小黄车" = 9 UTF-8 bytes, "small_shop" = 10
+        return withUTF8Bytes(text) { buf in
+            let flags = scanScriptFlags(buf)
+            if flags.hasASCIIAlpha {
+                if containsASCIIFolded(buf, goodsSubstringBytes) {
+                    for pattern in goodsWithGoodsKeywordBytes where containsASCIIFolded(buf, pattern) { return true }
+                }
+                if containsASCIIFolded(buf, mallSubstringBytes) {
+                    for pattern in goodsWithMallKeywordBytes where containsASCIIFolded(buf, pattern) { return true }
+                }
+                for pattern in goodsOtherASCIIBytes where containsASCIIFolded(buf, pattern) { return true }
+            }
+            if flags.hasNonASCII {
+                for pattern in goodsCJKBytes where containsExactUTF8(buf, pattern) { return true }
+            }
+            return false
+        }
     }
     nonisolated static func isLotteryMetadataText(_ text: String) -> Bool {
-        let lower = text.lowercased()
-        return ["rich_text_node_type_lottery", "richtext_node_type_lottery", "additional_type_lottery",
-            "additional_type_upower_lottery", "upower_lottery", "lottery_svr", "/lottery/", "lottery_id=",
-            "bilibili://lottery", "gift_lottery", "dynamic_lottery", "互动抽奖", "预约抽奖", "充电抽奖",
-            "抽奖动态", "中奖名单", "抽奖结果", "预约有礼", "转发抽奖", "评论抽奖", "评论区抽奖", "动态抽奖"]
-            .contains(where: lower.contains)
+        guard text.utf8.count >= 9 else { return false } // min pattern length: "/lottery/" = 9 bytes, CJK 4-char = 12 bytes
+        return withUTF8Bytes(text) { buf in
+            let flags = scanScriptFlags(buf)
+            if flags.hasASCIIAlpha, containsASCIIFolded(buf, lotterySubstringBytes) {
+                for pattern in lotteryASCIIBytes where containsASCIIFolded(buf, pattern) { return true }
+            }
+            if flags.hasNonASCII {
+                if containsExactUTF8(buf, jiangUTF8Bytes) {
+                    for pattern in lotteryMetadataJiangCJKBytes where containsExactUTF8(buf, pattern) { return true }
+                }
+                if containsExactUTF8(buf, yuYueYouLiUTF8Bytes) { return true }
+            }
+            return false
+        }
     }
     nonisolated static func isPinnedLotteryLinkContextText(_ text: String) -> Bool {
+        guard !text.isEmpty else { return false }
         if isLotteryMetadataText(text) { return true }
-        let keywords = ["抽奖", "开奖", "中奖", "奖品", "抽一位", "抽个", "转发抽", "评论抽", "关注抽", "三连抽",
-            "预约抽", "大抽奖"]
-        if keywords.contains(where: { text.range(of: $0, options: [.caseInsensitive, .widthInsensitive]) != nil }) {
-            return true
-        }
+        let matchedOrNeedsRegex: (matched: Bool, needsRegex: Bool) = {
+            var matched = false
+            var needsRegex = false
+            _ = withUTF8Bytes(text) { buf in
+                let hasChou = containsExactUTF8(buf, chouUTF8Bytes)
+                let hasJiang = containsExactUTF8(buf, jiangUTF8Bytes)
+                if hasChou || hasJiang {
+                    for pattern in pinnedLotteryLinkContextCJKBytes where containsExactUTF8(buf, pattern) {
+                        matched = true
+                        return true
+                    }
+                    needsRegex = true
+                    return false
+                }
+                if containsExactUTF8(buf, jiuUTF8Bytes) {
+                    needsRegex = true
+                }
+                return false
+            }
+            return (matched, needsRegex)
+        }()
+        if matchedOrNeedsRegex.matched { return true }
+        guard matchedOrNeedsRegex.needsRegex else { return false }
         return matchesRegex(pinnedLotteryDrawCountRegex, in: text)
             || matchesRegex(pinnedLotteryActionContextRegex, in: text)
     }
     nonisolated static func isStrictPinnedLotteryText(_ text: String) -> Bool {
+        guard !text.isEmpty else { return false }
         if isLotteryMetadataText(text) { return true }
-        let keywords = ["参与抽奖", "抽奖活动", "已开奖", "来抽奖", "去抽奖"]
-        if keywords.contains(where: { text.range(of: $0, options: [.caseInsensitive, .widthInsensitive]) != nil }) {
-            return true
-        }
+        let matchedOrNeedsRegex: (matched: Bool, needsRegex: Bool) = {
+            var matched = false
+            var needsRegex = false
+            _ = withUTF8Bytes(text) { buf in
+                let hasJiang = containsExactUTF8(buf, jiangUTF8Bytes)
+                if hasJiang {
+                    for pattern in strictPinnedLotteryCJKBytes where containsExactUTF8(buf, pattern) {
+                        matched = true
+                        return true
+                    }
+                    needsRegex = true
+                    return false
+                }
+                if containsExactUTF8(buf, chouUTF8Bytes) || containsExactUTF8(buf, jiuUTF8Bytes) {
+                    needsRegex = true
+                }
+                return false
+            }
+            return (matched, needsRegex)
+        }()
+        if matchedOrNeedsRegex.matched { return true }
+        guard matchedOrNeedsRegex.needsRegex else { return false }
         return matchesRegex(pinnedLotteryDrawCountRegex, in: text)
             || matchesRegex(strictPinnedLotteryActionRegex, in: text)
             || matchesRegex(strictPinnedLotteryResultRegex, in: text)
     }
     nonisolated static func extractDynamicIDs(from text: String) -> [String] {
-        guard let regex = dynamicIDLinkRegex, !text.isEmpty else { return [] }
+        guard let regex = dynamicIDLinkRegex, text.utf8.count >= 20 else { return [] }
+        let mayContainLink = withUTF8Bytes(text) { containsSlash($0) && containsASCIIFolded($0, biliSubstringBytes) }
+        guard mayContainLink else { return [] }
         let range = NSRange(text.startIndex..<text.endIndex, in: text)
         var seen = Set<String>()
         var ids: [String] = []
@@ -2821,7 +3037,9 @@ enum BiliContentFilter {
             for id in extractDynamicIDs(from: text) where seenIDs.insert(id).inserted {
                 dynamicIDs.append(id)
             }
-            if let regex = shortBiliLinkRegex {
+            if let regex = shortBiliLinkRegex, text.utf8.count >= 10,
+                withUTF8Bytes(text, containsDoubleSlash)
+            {
                 let range = NSRange(text.startIndex..<text.endIndex, in: text)
                 for match in regex.matches(in: text, range: range) {
                     guard let matchRange = Range(match.range, in: text) else { continue }
@@ -2877,12 +3095,60 @@ enum BiliContentFilter {
         }
     }
     nonisolated static func isDynamicAdCandidateType(_ type: String?) -> Bool {
-        guard let upper = type?.uppercased() else { return false }
-        return upper == "DYNAMIC_TYPE_DRAW" || upper == "DYNAMIC_TYPE_WORD" || upper == "DYNAMIC_TYPE_ARTICLE"
+        guard let type else { return false }
+        let len = type.utf8.count
+        guard len == 17 || len == 20 else { return false }
+        return withUTF8Bytes(type) { buf in
+            if len == 17 {
+                return equalsASCIIFolded(buf, dynamicAdCandidateDrawBytes)
+                    || equalsASCIIFolded(buf, dynamicAdCandidateWordBytes)
+            }
+            return equalsASCIIFolded(buf, dynamicAdCandidateArticleBytes)
+        }
     }
     nonisolated static func isDynamicAdText(_ text: String?) -> Bool {
-        guard let text, !text.isEmpty else { return false }
-        return dynamicAdKeywords.contains { text.range(of: $0, options: [.caseInsensitive, .widthInsensitive]) != nil }
+        guard let text, text.utf8.count >= 6 else { return false }
+        var needsMixedCheck = false
+        let matchedPureCJK = withUTF8Bytes(text) { buf in
+            let count = buf.count
+            guard count >= 6 else { return false }
+            let limit = count - 5
+            var i = 0
+            while i < limit {
+                let b0 = buf[i]
+                if b0 >= 0xE4 && b0 <= 0xE9 {
+                    let slot = Int(buf[i + 1] & 0x3F)
+                    let candidates = pureCJKDynamicAdBuckets[slot]
+                    if !candidates.isEmpty {
+                        for pattern in candidates where matchesBytesAt(buf, index: i, pattern: pattern) {
+                            return true
+                        }
+                    }
+                    if !needsMixedCheck {
+                        let prefixCandidates = mixedDynamicAdPrefixBuckets[slot]
+                        if !prefixCandidates.isEmpty {
+                            for prefix in prefixCandidates where matchesBytesAt(buf, index: i, pattern: prefix) {
+                                needsMixedCheck = true
+                                break
+                            }
+                        }
+                    }
+                    i += 3
+                } else if b0 < 0x80 {
+                    i += 1
+                } else if b0 < 0xE0 {
+                    i += 2
+                } else if b0 < 0xF0 {
+                    i += 3
+                } else {
+                    i += 4
+                }
+            }
+            return false
+        }
+        if matchedPureCJK { return true }
+        guard needsMixedCheck else { return false }
+        return mixedDynamicAdKeywords.contains { text.range(of: $0, options: [.caseInsensitive, .widthInsensitive]) != nil }
     }
 }
 
@@ -2934,13 +3200,18 @@ nonisolated struct BiliCommentFilterPolicy: Equatable, Sendable {
         }
     }
     static func matchesBlockedKeywords(_ keywords: [String], in message: String) -> Bool {
-        let searchRange = NSRange(message.startIndex..<message.endIndex, in: message)
+        var cachedSearchRange: NSRange?
         for keyword in keywords {
             if keyword.count >= 2, keyword.hasPrefix("/"), keyword.hasSuffix("/") {
                 let pattern = String(keyword.dropFirst().dropLast())
-                if !pattern.isEmpty, let regex = cachedRegex(forPattern: pattern),
-                    regex.firstMatch(in: message, range: searchRange) != nil
-                { return true }
+                if !pattern.isEmpty, let regex = cachedRegex(forPattern: pattern) {
+                    let searchRange = cachedSearchRange ?? {
+                        let range = NSRange(message.startIndex..<message.endIndex, in: message)
+                        cachedSearchRange = range
+                        return range
+                    }()
+                    if regex.firstMatch(in: message, range: searchRange) != nil { return true }
+                }
             }
             if message.range(of: keyword, options: [.caseInsensitive, .widthInsensitive]) != nil { return true }
         }
@@ -4480,9 +4751,41 @@ nonisolated private enum BiliModelCompiledRegex {
 
 nonisolated extension String {
     var emptyToNil: String? { isEmpty ? nil : self }
+    @inline(__always) internal static func isWhitespaceOrNewlineScalar(_ scalar: Unicode.Scalar) -> Bool {
+        let v = scalar.value
+        if v < 0x80 { return v == 0x20 || (v >= 0x09 && v <= 0x0D) }
+        switch v {
+        case 0x0085, 0x00A0, 0x1680, 0x2000...0x200B, 0x2028, 0x2029, 0x202F, 0x205F, 0x3000:
+            return true
+        default:
+            return false
+        }
+    }
     var trimmedNil: String? {
-        let trimmed = trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? nil : trimmed
+        guard !isEmpty else { return nil }
+        let utf8View = self.utf8
+        let firstByte = utf8View[utf8View.startIndex]
+        let lastByte = utf8View[utf8View.index(before: utf8View.endIndex)]
+        if firstByte >= 0x21 && firstByte <= 0x7E && lastByte >= 0x21 && lastByte <= 0x7E {
+            return self
+        }
+        let scalars = self.unicodeScalars
+        var start = scalars.startIndex
+        var end = scalars.endIndex
+        while start < end, Self.isWhitespaceOrNewlineScalar(scalars[start]) {
+            start = scalars.index(after: start)
+        }
+        guard start < end else { return nil }
+        while end > start {
+            let prev = scalars.index(before: end)
+            if Self.isWhitespaceOrNewlineScalar(scalars[prev]) {
+                end = prev
+            } else {
+                break
+            }
+        }
+        if start == scalars.startIndex && end == scalars.endIndex { return self }
+        return String(scalars[start..<end])
     }
     func normalizedBiliURL() -> String {
         if hasPrefix("//") { return "https:" + self }

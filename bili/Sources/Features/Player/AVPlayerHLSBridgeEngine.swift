@@ -3814,7 +3814,7 @@ struct LocalHLSBridge: Sendable {
             }.sorted().joined(separator: "&")
     }
     private nonisolated static func sha256Hex(_ value: String) -> String {
-        BiliFastHexEncoder.lowercaseHex(SHA256.hash(data: Data(value.utf8)))
+        BiliFastHexEncoder.sha256LowercaseHex(value)
     }
     private nonisolated static func normalizedCodec(_ codec: String?, mediaType: HLSBridgeTrack.MediaType) -> String {
         guard let codec, !codec.isEmpty else {
