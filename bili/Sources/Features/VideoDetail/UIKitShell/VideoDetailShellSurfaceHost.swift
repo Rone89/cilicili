@@ -3320,27 +3320,25 @@ private struct VideoDetailFullscreenStatusBarView: View {
     let onOpenCast: () -> Void
     var body: some View {
         let capsuleHeight = max(metrics.controlHeight - 6, 30)
-        GlassEffectContainer(spacing: metrics.groupSpacing) {
-            HStack(spacing: 12) {
-                if !title.isEmpty {
-                    Text(title).font(.system(size: metrics.controlHeight >= 40 ? 14 : 13, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.98)).lineLimit(1).truncationMode(.tail).shadow(
-                            color: .black.opacity(0.40), radius: 2, y: 1
-                        ).padding(.horizontal, 12).frame(height: capsuleHeight).biliPlayerClearGlass(
-                            interactive: false, in: Capsule()
-                        ).allowsHitTesting(false)
-                }
-                Spacer(minLength: 8)
-                HStack(spacing: 8) {
-                    PlayerCastOverlayButton(diameter: capsuleHeight, action: onOpenCast)
-                    HStack(spacing: 8) {
-                        VideoDetailFullscreenClockStatus()
-                        Text("·").font(.system(size: 13, weight: .bold)).foregroundStyle(.white.opacity(0.55))
-                        VideoDetailFullscreenBatteryStatus()
-                    }.padding(.horizontal, 12).frame(height: capsuleHeight).biliPlayerClearGlass(
+        HStack(spacing: 12) {
+            if !title.isEmpty {
+                Text(title).font(.system(size: metrics.controlHeight >= 40 ? 14 : 13, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.98)).lineLimit(1).truncationMode(.tail).shadow(
+                        color: .black.opacity(0.40), radius: 2, y: 1
+                    ).padding(.horizontal, 12).frame(height: capsuleHeight).biliPlayerClearGlass(
                         interactive: false, in: Capsule()
                     ).allowsHitTesting(false)
-                }
+            }
+            Spacer(minLength: 8)
+            HStack(spacing: 10) {
+                PlayerCastOverlayButton(diameter: capsuleHeight, action: onOpenCast)
+                HStack(spacing: 8) {
+                    VideoDetailFullscreenClockStatus()
+                    Text("·").font(.system(size: 13, weight: .bold)).foregroundStyle(.white.opacity(0.55))
+                    VideoDetailFullscreenBatteryStatus()
+                }.padding(.horizontal, 12).frame(height: capsuleHeight).biliPlayerClearGlass(
+                    interactive: false, in: Capsule()
+                ).allowsHitTesting(false)
             }
         }.frame(maxWidth: metrics.maxChromeWidth ?? .infinity).frame(maxWidth: .infinity, alignment: .center)
             .biliLiquidGlassForeground(shadowOpacity: 0.20)

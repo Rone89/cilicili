@@ -1718,3 +1718,16 @@
   2. 横屏全屏锁屏按钮位于右侧居中、完全落在居中 16:9 视频画面内部不再被画面切半；
   3. 锁定后竖直旋转手机保持当前横屏不回落竖屏，解锁后恢复正常重力旋转；
   4. 投屏按钮已从播放菜单移除，竖屏未全屏时位于顶部右上角，横屏全屏后位于顶部时间与电池信息左侧，点按均可直接拉起投屏面板。
+
+### 本轮微调（2026-12-11：修复全屏顶栏投屏圆按钮与时间胶囊 Liquid Glass 吸合变形并优化 `airplayvideo` 图标光学居中，Build 804）
+- **分支与工作区**：`/Users/rayc/Desktop/ccswift/build/worktrees/2.1.1`，分支 `2.1.1`（承接 `04170768`，本地提交未推送；主仓 `/Users/rayc/Desktop/ccswift` 保持干净未改动）。6 处配置 `CURRENT_PROJECT_VERSION` 递增至 `804`（`MARKETING_VERSION = 2.1`）。
+- **根因**：
+  1. `VideoDetailFullscreenStatusBarView` 与 `LiveRoomFullscreenStatusBarView` 外层包裹 `GlassEffectContainer(spacing: 14)`，而内部投屏圆按钮与时间电量胶囊间距仅 `8pt`（小于融合阈值 `14pt`），导致 iOS Liquid Glass 对两者产生吸合形变（投屏圆按钮被横向拉成非正圆，时间胶囊左缘发紧）。
+  2. SF Symbol `airplayvideo` 字形本身存在约 `-0.5pt` 向上偏移且上方矩形视觉重量高于底部小三角，在 `34pt` 圆内按几何居中会明显偏高且四角略紧。
+- **已实现改动**：
+  1. [VideoDetailShellSurfaceHost.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellSurfaceHost.swift) 与 [LivePlayerAccessory.swift](bili/Sources/Features/Live/LivePlayerAccessory.swift)：移除全屏状态栏外层 `GlassEffectContainer`，使投屏圆按钮与时间电量胶囊各自渲染独立正圆/胶囊玻璃，并将两者间距由 `8pt` 调整为 `10pt`（与底栏控件间距一致）。
+  2. [PlayerCastSheet.swift](bili/Sources/Features/Player/PlayerCastSheet.swift)：`PlayerCastOverlayButton` 锁定 `.frame(width: resolvedDiameter, height: resolvedDiameter).fixedSize()` 正圆约束与真实 `44pt` 扩展热区；字号按 `diameter * 0.41`（`34pt` 容器对应 `14pt`）微调，并添加向下光学居中偏移 `opticalVerticalOffset = max(0.9, min(resolvedDiameter * 0.03, 1.25))`（横竖屏通用）。
+- **已验证装机结果**：
+  - 复用主仓共享 `Xcode-27` 缓存完成 Release 编译（`** BUILD SUCCEEDED **`，日志见 `build/logs/device-install-Release-build804.log`），签名校验通过（SHA-256 `25fe542fdbfb4ded10c25ada228402d8daa5df1d4507770cf5e9fb932ec706b0`），已原位安装并拉起至真机 `RCe2027`（`devicectl` 确认 `2.1 (804)`）。
+- **待真机实测确认**：
+  - 确认全屏顶栏投屏按钮恢复标准正圆、时间电量胶囊左缘无畸变，且竖屏与横屏下 `airplayvideo` 图标均处于视觉正中。

@@ -73,11 +73,18 @@ struct PlayerCastOverlayButton: View {
     }
 
     private var iconSize: CGFloat {
-        min(max(resolvedDiameter * 0.44, 13), metrics.iconSize)
+        min(max((resolvedDiameter * 0.41).rounded(.toNearestOrEven), 13), max(metrics.iconSize - 1, 13))
+    }
+
+    /// `airplayvideo` has ~0.5pt upward SF Symbol bounding-box shift plus top-heavy
+    /// screen rectangle mass over a small bottom triangle; nudging down optically centers it.
+    private var opticalVerticalOffset: CGFloat {
+        max(0.9, min(resolvedDiameter * 0.03, 1.25))
     }
 
     var body: some View {
         let isActive = castManager.isAnyCastActive
+        let hitInset = max((44 - resolvedDiameter) / 2, 0)
         Button {
             Haptics.light()
             action()
@@ -85,9 +92,15 @@ struct PlayerCastOverlayButton: View {
             Image(systemName: "airplayvideo")
                 .font(.system(size: iconSize, weight: .semibold))
                 .foregroundStyle(isActive ? appTintColor : Color.white)
+                .offset(y: opticalVerticalOffset)
                 .frame(width: resolvedDiameter, height: resolvedDiameter)
         }
-        .biliPlayerCompactGlassCircle(metrics: metrics)
+        .frame(width: resolvedDiameter, height: resolvedDiameter)
+        .fixedSize()
+        .buttonStyle(.plain)
+        .contentShape(Circle())
+        .biliPlayerClearGlass(interactive: true, in: Circle())
+        .biliPlayerExpandedHitTarget(horizontal: hitInset, vertical: hitInset)
         .disabled(isDisabled)
         .opacity(isDisabled ? 0.45 : 1)
         .accessibilityLabel(isActive ? "投屏中" : "投屏")

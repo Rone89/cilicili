@@ -176,26 +176,24 @@ struct LiveRoomFullscreenStatusBarView: View {
     }
     var body: some View {
         let capsuleHeight = max(metrics.controlHeight - 6, 30)
-        GlassEffectContainer(spacing: metrics.groupSpacing) {
-            HStack(spacing: 12) {
-                leadingTitlePill(height: capsuleHeight)
-                Spacer(minLength: 8)
-                HStack(spacing: 8) {
-                    if let onOpenCast, !viewModel.isLiveListenModeEnabled {
-                        PlayerCastOverlayButton(
-                            diameter: capsuleHeight,
-                            isDisabled: viewModel.streamCandidates.isEmpty,
-                            action: onOpenCast
-                        )
-                    }
-                    HStack(spacing: 8) {
-                        VideoDetailFullscreenClockStatus()
-                        Text("·").font(.system(size: 13, weight: .bold)).foregroundStyle(.white.opacity(0.55))
-                        VideoDetailFullscreenBatteryStatus()
-                    }.padding(.horizontal, 12).frame(height: capsuleHeight)
-                        .biliPlayerClearGlass(interactive: false, in: Capsule())
-                        .allowsHitTesting(false)
+        HStack(spacing: 12) {
+            leadingTitlePill(height: capsuleHeight)
+            Spacer(minLength: 8)
+            HStack(spacing: 10) {
+                if let onOpenCast, !viewModel.isLiveListenModeEnabled {
+                    PlayerCastOverlayButton(
+                        diameter: capsuleHeight,
+                        isDisabled: viewModel.streamCandidates.isEmpty,
+                        action: onOpenCast
+                    )
                 }
+                HStack(spacing: 8) {
+                    VideoDetailFullscreenClockStatus()
+                    Text("·").font(.system(size: 13, weight: .bold)).foregroundStyle(.white.opacity(0.55))
+                    VideoDetailFullscreenBatteryStatus()
+                }.padding(.horizontal, 12).frame(height: capsuleHeight)
+                    .biliPlayerClearGlass(interactive: false, in: Capsule())
+                    .allowsHitTesting(false)
             }
         }.frame(maxWidth: metrics.maxChromeWidth ?? .infinity).frame(maxWidth: .infinity, alignment: .center)
             .biliLiquidGlassForeground(shadowOpacity: 0.20)
