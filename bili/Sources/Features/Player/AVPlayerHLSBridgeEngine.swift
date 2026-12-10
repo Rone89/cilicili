@@ -183,8 +183,11 @@ import UIKit
         var debugPlaybackRate: Float { currentRate }
         var debugActualPlayerRate: Float { player.rate }
     #endif
+    var isExternalPlaybackActive: Bool { player.isExternalPlaybackActive }
     init(audioSession: PlaybackAudioSession = .shared) {
         self.audioSession = audioSession
+        player.allowsExternalPlayback = true
+        player.usesExternalPlaybackWhileExternalScreenIsActive = true
         observePlayerState()
     }
     deinit {
@@ -370,6 +373,44 @@ import UIKit
         recordPrepareStage(source: source, stage: "recovery-item", startedAt: startedAt,
             extra: "bridge=reused target=\(String(format: "%.2fs", restoredTime))")
         return restoredTime
+    }
+    @discardableResult func switchToExternalDirectStream(url: URL, headers: [String: String]) -> Bool {
+        guard !isStopped else { return false }
+        let rawSeconds = player.currentTime().seconds
+        let resumeTarget = rawSeconds.isFinite ? max(rawSeconds - mediaTimeOffset, 0) : 0
+        let shouldPlay = wantsPlayback || player.rate > 0
+        let options: [String: Any]? = headers.isEmpty ? nil : ["AVURLAssetHTTPHeaderFieldsKey": headers]
+        let asset = AVURLAsset(url: url, options: options)
+        let item = AVPlayerItem(asset: asset)
+        playbackGeneration &+= 1
+        let generation = playbackGeneration
+        itemReadinessTimeoutTask?.cancel()
+        itemReadinessTimeoutTask = nil
+        cancelFrameSeedTasks()
+        resetSeekProtectionAndWatchdogs()
+        removeCurrentItemObservers()
+        removePeriodicTimeObserver()
+        if let videoOutput, let oldItem = playerItem { oldItem.remove(videoOutput) }
+        videoOutput = nil
+        hlsBridge?.stop()
+        hlsBridge = nil
+        mediaTimeOffset = 0
+        playerItem = item
+        currentItemCreatedAt = CACurrentMediaTime()
+        didLogCurrentItemReady = false
+        retainedAssets = [asset]
+        player.allowsExternalPlayback = true
+        player.usesExternalPlaybackWhileExternalScreenIsActive = true
+        player.replaceCurrentItem(with: item)
+        ensurePeriodicTimeObserver()
+        observeCurrentItem(item)
+        scheduleItemReadinessTimeout(for: item, generation: generation)
+        if resumeTarget > 1, source?.isLiveStream != true {
+            _ = seek(toTime: resumeTarget)
+        }
+        wantsPlayback = shouldPlay
+        if shouldPlay { beginPlayback() }
+        return true
     }
     @discardableResult func warmPausedPlaybackForRecovery() -> Bool {
         guard !isStopped, !wantsPlayback, let item = playerItem, player.currentItem === item else { return false }

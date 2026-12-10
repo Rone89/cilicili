@@ -226,7 +226,9 @@ struct PlaybackSettingsQuickActionsGrid: View {
     let onOpenSleepTimer: () -> Void
     let onOpenQueue: () -> Void
     let onOpenAudio: () -> Void
+    let onOpenCast: () -> Void
     let onShowToast: (String) -> Void
+    @ObservedObject private var castManager = DLNACastSessionManager.shared
     @State private var isCapturingScreenshot = false
     private var columns: [GridItem] {
         let count = PlaybackSettingsLayoutPolicy.quickActionsColumnCount(
@@ -291,6 +293,12 @@ struct PlaybackSettingsQuickActionsGrid: View {
                 }.sensoryFeedback(.selection, trigger: libraryStore.backgroundPlaybackEnabled).accessibilityIdentifier(
                     "ui.player.backgroundPlayback")
                 sleepTimerTile
+                quickTile(
+                    title: castManager.isAnyCastActive ? "投屏中" : "投屏",
+                    systemImage: "airplayvideo",
+                    isActive: castManager.isAnyCastActive,
+                    action: onOpenCast
+                ).accessibilityIdentifier("ui.player.cast")
             }
         }
     }
@@ -487,6 +495,8 @@ struct PlaybackSettingsInlineSelectorsCard: View {
                 orderSection(
                     options: VideoPlaybackOrder.allCases, selected: libraryStore.videoPlaybackOrder, title: \.title,
                     select: libraryStore.setVideoPlaybackOrder)
+                Rectangle().fill(style.dividerColor).frame(height: 0.5)
+                PlayerVideoDisplaySelectorsSection(viewModel: viewModel, style: style)
             }
         }
     }
@@ -1226,7 +1236,7 @@ private struct SurfaceOnlyDanmakuSettingsPage: View {
 }
 
 private enum SurfaceOnlySettingsSubpage: Hashable, Identifiable {
-    case quality, audio, queue, sleepTimer, danmaku, danmakuStability, diagnosticsAndInfo, recoveryTest
+    case quality, audio, queue, sleepTimer, cast, danmaku, danmakuStability, diagnosticsAndInfo, recoveryTest
     var id: Self { self }
     var title: String {
         switch self {
@@ -1234,6 +1244,7 @@ private enum SurfaceOnlySettingsSubpage: Hashable, Identifiable {
         case .audio: "音质"
         case .queue: "播放列表"
         case .sleepTimer: "定时关闭"
+        case .cast: "投屏"
         case .danmaku: "弹幕设置"
         case .danmakuStability: "弹幕稳定性巡检"
         case .diagnosticsAndInfo: "解码与播放信息"
@@ -1262,6 +1273,36 @@ private enum SurfaceOnlySettingsSubpage: Hashable, Identifiable {
     case .sleepTimer:
         SurfaceOnlyVideoListenSleepTimerPage(
             detailViewModel: detailViewModel, usesLandscapePanel: usesLandscapePanel, closeSheet: closeSheet)
+    case .cast:
+        PlayerCastSheet(
+            request: PlayerCastMediaRequest(
+                title: detailViewModel.detail.title,
+                isLive: false,
+                currentPlaybackTime: { viewModel.playbackClock.currentTime },
+                usesLocalHLSBridge: { viewModel.usesLocalHLSBridgeForPlayback },
+                resolveMedia: {
+                    guard let cid = detailViewModel.selectedCID ?? detailViewModel.detail.cid, cid > 0 else {
+                        throw BiliAPIError.emptyPlayURL
+                    }
+                    return try await detailViewModel.api.fetchCastPlayURL(
+                        bvid: detailViewModel.detail.bvid,
+                        aid: detailViewModel.detail.aid,
+                        cid: cid,
+                        pgcEpisodeID: detailViewModel.detail.pgcEpisodeID,
+                        title: detailViewModel.detail.title,
+                        preferredQuality: detailViewModel.selectedPlayVariant?.quality,
+                        cdnPreference: detailViewModel.libraryStore.playbackCDNPreference
+                    )
+                },
+                pauseLocalPlayback: { viewModel.pause() },
+                switchToAirPlayDirectStream: { url, headers in
+                    viewModel.switchToExternalDirectStream(url: url, headers: headers)
+                }
+            ),
+            usesLandscapePanel: usesLandscapePanel,
+            embedsNavigationStack: false,
+            onClose: closeSheet
+        )
     case .danmaku:
         let page = SurfaceOnlyDanmakuSettingsPage(
             detailViewModel: detailViewModel, toggleDanmaku: onToggleDanmaku, usesLandscapePanel: usesLandscapePanel)
@@ -1317,6 +1358,7 @@ struct SurfaceOnlyMoreControlsSheet: View {
                         style: .sheet, danmakuEnabled: danmakuSettingsStore.isDanmakuEnabled,
                         onToggleDanmaku: onToggleDanmaku, onOpenSleepTimer: { destination = .sleepTimer },
                         onOpenQueue: { destination = .queue }, onOpenAudio: { destination = .audio },
+                        onOpenCast: { destination = .cast },
                         onShowToast: { message in
                             if reduceMotion {
                                 toastMessage = message
@@ -1541,6 +1583,7 @@ struct SurfaceOnlyLandscapeMoreControlsOverlay: View {
                     style: .landscapeGlass, danmakuEnabled: danmakuSettingsStore.isDanmakuEnabled,
                     onToggleDanmaku: onToggleDanmaku, onOpenSleepTimer: { subpage = .sleepTimer },
                     onOpenQueue: { subpage = .queue }, onOpenAudio: { subpage = .audio },
+                    onOpenCast: { subpage = .cast },
                     onShowToast: { message in
                         if reduceMotion {
                             toastMessage = message

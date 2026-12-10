@@ -38,6 +38,13 @@
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>用于发现并连接同一局域网内的 DLNA 与隔空播放投屏设备。</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>用于将动态图片保存到系统照片图库。</string>
 	<key>UIViewControllerBasedStatusBarAppearance</key>

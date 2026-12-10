@@ -1285,6 +1285,159 @@ extension BiliAPIClient {
         guard let data = response.payload else { throw BiliAPIError.emptyPlayURL }
         return data
     }
+    struct CastResolvedMedia: Equatable, Sendable {
+        let url: URL
+        let backupURLs: [URL]
+        let title: String
+        let mimeType: String
+        let headers: [String: String]
+        let requiresHeaderProxyByDefault: Bool
+        let isLive: Bool
+        let qualityTitle: String?
+    }
+    func fetchCastPlayURL(
+        bvid: String,
+        aid: Int?,
+        cid: Int,
+        pgcEpisodeID: Int?,
+        title: String,
+        preferredQuality: Int?,
+        cdnPreference: PlaybackCDNPreference
+    ) async throws -> CastResolvedMedia {
+        let snapshot = requestSnapshot(purpose: .playback)
+        let requestedQuality = preferredQuality ?? snapshot.effectivePreferredVideoQuality ?? 80
+        let referer: String = if !bvid.isEmpty {
+            "https://www.bilibili.com/video/\(bvid)"
+        } else if let aid, aid > 0 {
+            "https://www.bilibili.com/video/av\(aid)"
+        } else {
+            "https://www.bilibili.com"
+        }
+        let webHeaders = [
+            "Referer": referer,
+            "User-Agent": userAgent(for: .web),
+        ]
+        // 1. Primary: Bilibili TV projection playurl (/x/tv/playurl, is_proj=1), matching PiliPlus.
+        if let objectID = pgcEpisodeID ?? aid, objectID > 0 {
+            let profile = BiliAppSigner.Profile.androidLogin
+            var rawParams: [String: String] = [
+                "actionKey": "appkey",
+                "cid": String(cid),
+                "fourk": "1",
+                "is_proj": "1",
+                "object_id": String(objectID),
+                "mobi_app": "android",
+                "platform": "android",
+                "playurl_type": pgcEpisodeID != nil ? "2" : "1",
+                "protocol": "0",
+                "qn": String(requestedQuality),
+            ]
+            if let accessKey = snapshot.appAccessKey, !accessKey.isEmpty {
+                rawParams["access_key"] = accessKey
+                rawParams["mobile_access_key"] = accessKey
+            }
+            let signedQuery = BiliAppSigner.sign(rawParams, profile: profile)
+            if let response: BiliResponse<PlayURLData> = try? await get(
+                base: baseURL,
+                path: "/x/tv/playurl",
+                query: signedQuery,
+                userAgent: profile.userAgent,
+                cookieHeader: snapshot.cookieHeader,
+                cachePolicy: .reloadIgnoringLocalCacheData
+            ),
+               response.code == 0,
+               let data = response.payload,
+               let firstSegment = data.durl?.first,
+               let resolvedURLs = Self.resolvedCastURLs(from: firstSegment, cdnPreference: cdnPreference)
+            {
+                let qualityTitle = Self.castQualityTitle(for: data.quality ?? requestedQuality, data: data)
+                return CastResolvedMedia(
+                    url: resolvedURLs.primary,
+                    backupURLs: resolvedURLs.backups,
+                    title: title,
+                    mimeType: "video/mp4",
+                    headers: webHeaders,
+                    requiresHeaderProxyByDefault: false,
+                    isLive: false,
+                    qualityTitle: qualityTitle
+                )
+            }
+        }
+        // 2. Fallback: Web WBI single-stream MP4 (fnval=1) with optional LAN proxy for Referer header.
+        let idParam = BiliVideoID.playURLIdentifierQueryItem(for: bvid)
+        let rawQuery: [String: String] = [
+            idParam.key: idParam.value,
+            "cid": String(cid),
+            "qn": String(requestedQuality),
+            "fnval": "1",
+            "fnver": "0",
+            "fourk": "1",
+            "platform": "html5",
+            "high_quality": "1",
+        ]
+        let signedQuery: [String: String]
+        let path: String
+        if let keys = try? await fetchWBIKeys() {
+            signedQuery = WBISigner.sign(rawQuery, keys: keys)
+            path = "/x/player/wbi/playurl"
+        } else {
+            signedQuery = rawQuery
+            path = "/x/player/playurl"
+        }
+        let response: BiliResponse<PlayURLData> = try await get(
+            base: baseURL,
+            path: path,
+            query: signedQuery,
+            referer: referer,
+            userAgent: userAgent(for: .web),
+            cookieHeader: snapshot.cookieHeader,
+            cachePolicy: .reloadIgnoringLocalCacheData
+        )
+        try response.checkCode()
+        guard let data = response.payload,
+              let firstSegment = data.durl?.first,
+              let resolvedURLs = Self.resolvedCastURLs(from: firstSegment, cdnPreference: cdnPreference)
+        else {
+            throw BiliAPIError.emptyPlayURL
+        }
+        let qualityTitle = Self.castQualityTitle(for: data.quality ?? requestedQuality, data: data)
+        return CastResolvedMedia(
+            url: resolvedURLs.primary,
+            backupURLs: resolvedURLs.backups,
+            title: title,
+            mimeType: "video/mp4",
+            headers: webHeaders,
+            requiresHeaderProxyByDefault: true,
+            isLive: false,
+            qualityTitle: qualityTitle
+        )
+    }
+    private nonisolated static func resolvedCastURLs(
+        from segment: PlayDURL,
+        cdnPreference: PlaybackCDNPreference
+    ) -> (primary: URL, backups: [URL])? {
+        let primaryCandidate = URL(string: segment.url)
+        let backupCandidates = segment.backupURL?.compactMap(URL.init(string:)) ?? []
+        let resolved = cdnPreference.preferredURLs(primary: primaryCandidate, backups: backupCandidates)
+        guard let primary = resolved.primary ?? primaryCandidate ?? backupCandidates.first else { return nil }
+        return (primary, resolved.backups.filter { $0 != primary })
+    }
+    private nonisolated static func castQualityTitle(for quality: Int, data: PlayURLData) -> String? {
+        if let qualities = data.acceptQuality, let descriptions = data.acceptDescription,
+           let index = qualities.firstIndex(of: quality), descriptions.indices.contains(index)
+        {
+            return descriptions[index]
+        }
+        switch quality {
+        case 120: return "4K 超清"
+        case 116: return "1080P 60帧"
+        case 112: return "1080P 高码率"
+        case 80: return "1080P 高清"
+        case 64: return "720P 高清"
+        case 32: return "480P 清晰"
+        default: return nil
+        }
+    }
     private nonisolated static func appEndpointRescueMessage(
         result: String, requestedQuality: Int, elapsedMilliseconds: Double?, lastError: Error?, data: PlayURLData?
     ) -> String {

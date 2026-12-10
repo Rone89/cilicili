@@ -366,6 +366,9 @@ enum PlayerScrubInteractionSource: String, Sendable {
     @Published private(set) var isUserSeeking = false
     @Published private(set) var isAwaitingInitialManualPlayback = false
     @Published private(set) var isAwaitingRelatedVideoReturnPlayback = false
+    @Published private(set) var videoAspectMode: PlayerVideoAspectMode = .fit
+    @Published private(set) var videoMirrorTransform: PlayerVideoMirrorTransform = .identity
+    @Published private(set) var isFullscreenScreenLocked = false
     private(set) var surfaceLayoutGeneration = 0
     var isCurrentPlaybackSurfaceReady: Bool { isCurrentPlaybackSurfaceReadyForDisplay }
     var videoAspectRatio: CGFloat? {
@@ -895,6 +898,8 @@ enum PlayerScrubInteractionSource: String, Sendable {
                 shouldPreservePlaybackReadinessDuringSurfaceHandoff(preservesReadinessDuringSurfaceHandoff)
         }
         surfaceView = view
+        view.setVideoGravity(currentVideoGravity)
+        view.setMirrorTransform(videoMirrorTransform)
         view.setAutomaticPictureInPictureFromInlineAllowed(allowsAutomaticPictureInPictureFromInline)
         view.setNativePlaybackControllerEnabled(usesNativePlaybackControls)
         if usesNativePlaybackControls {
@@ -949,11 +954,52 @@ enum PlayerScrubInteractionSource: String, Sendable {
     }
     func setVideoGravity(_ gravity: AVLayerVideoGravity) {
         guard !isTerminated else { return }
-        guard currentVideoGravity != gravity else { return }
+        let nextMode = PlayerVideoAspectMode(videoGravity: gravity)
+        if videoAspectMode != nextMode { videoAspectMode = nextMode }
+        let changed = currentVideoGravity != gravity
         currentVideoGravity = gravity
+        surfaceView?.setVideoGravity(gravity)
+        guard changed else { return }
         engine.setVideoGravity(gravity)
         engine.refreshSurfaceLayout()
         markSurfaceLayoutRefreshed()
+    }
+    func setVideoAspectMode(_ mode: PlayerVideoAspectMode) {
+        guard !isTerminated else { return }
+        if videoAspectMode != mode { videoAspectMode = mode }
+        setVideoGravity(mode.videoGravity)
+    }
+    func setVideoMirrorTransform(_ transform: PlayerVideoMirrorTransform) {
+        guard !isTerminated else { return }
+        guard videoMirrorTransform != transform else { return }
+        videoMirrorTransform = transform
+        surfaceView?.setMirrorTransform(transform)
+    }
+    func toggleHorizontalMirror() {
+        var next = videoMirrorTransform
+        next.toggleHorizontal()
+        setVideoMirrorTransform(next)
+    }
+    func toggleVerticalMirror() {
+        var next = videoMirrorTransform
+        next.toggleVertical()
+        setVideoMirrorTransform(next)
+    }
+    func resetVideoMirrorTransform() {
+        setVideoMirrorTransform(.identity)
+    }
+    func setFullscreenScreenLocked(_ locked: Bool) {
+        guard isFullscreenScreenLocked != locked else { return }
+        isFullscreenScreenLocked = locked
+        VideoFullscreenOrientationLease.shared.setOrientationLocked(locked)
+    }
+    var isExternalPlaybackActive: Bool { engine.isExternalPlaybackActive }
+    var usesLocalHLSBridgeForPlayback: Bool { engineDiagnostics.usesLocalHLSBridge }
+    @discardableResult func switchToExternalDirectStream(url: URL, headers: [String: String]) -> Bool {
+        guard !isTerminated else { return false }
+        let switched = engine.switchToExternalDirectStream(url: url, headers: headers)
+        if switched { engineDiagnostics = engine.diagnostics }
+        return switched
     }
     func setContentOverlay(_ overlay: AnyView?) {
         guard !isTerminated else { return }
@@ -2226,6 +2272,7 @@ enum PlayerScrubInteractionSource: String, Sendable {
         pauseForNavigation()
     }
     func stop(reason: PlayerStopReason = .navigation) {
+        setFullscreenScreenLocked(false)
         recoveryTestRunnerStorage?.cancel(reason: "播放页面离开或播放器停止", pausePlayback: false)
         manualResumeRecoveryTiming = nil
         #if DEBUG

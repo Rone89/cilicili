@@ -505,7 +505,8 @@ import UIKit
     }
     private func currentSurfaceLayout(usesLandscapeChrome: Bool) -> PlayerSurfaceLayout {
         PlayerSurfaceLayout(
-            frame: playerContainer.bounds, videoAspectRatio: surfaceVideoAspectRatio, videoGravity: .resizeAspect,
+            frame: playerContainer.bounds, videoAspectRatio: surfaceVideoAspectRatio,
+            videoGravity: viewModel.playerViewModel?.videoAspectMode.videoGravity ?? .resizeAspect,
             usesLandscapeChrome: usesLandscapeChrome, usesPortraitFullscreen: isPortraitFullscreen,
             isTransitioning: isSystemRotationTransitioning)
     }

@@ -186,7 +186,7 @@ struct BiliPlayerView: View {
             seekPreviewModel: seekPreviewBox.model, playbackProgressCoordinator: playbackProgressCoordinator,
             progressReporter: progressReporter, historyVideo: historyVideo, historyCID: historyCID,
             historyDuration: historyDuration, configuration: configuration,
-            isPictureInPictureEnabled: isPictureInPictureEnabled, videoGravity: .resizeAspect,
+            isPictureInPictureEnabled: isPictureInPictureEnabled, videoGravity: viewModel.videoAspectMode.videoGravity,
             holdCurrentFrameForSeek: holdCurrentFrameForSeek, prepareUserSeekWarmup: prepareUserSeekWarmupIfNeeded,
             resetPreparedScrubProgress: { lastPreparedScrubProgress = -1 }).context
         let state = BiliPlayerViewRenderState(context: context.renderContext, verticalSizeClass: verticalSizeClass)
@@ -254,6 +254,8 @@ private struct BiliPlayerViewContent: View {
     let renderState: BiliPlayerViewRenderState
     @State private var isMoreControlsPresented = false
     @State private var showsRateChoices = false
+    @StateObject private var screenLockModel = PlayerFullscreenScreenLockModel()
+    @State private var isScreenLocked = false
     var body: some View {
         let state = surfaceChromeState
         ZStack(alignment: .bottom) {
@@ -264,7 +266,24 @@ private struct BiliPlayerViewContent: View {
                 onUnlockSpeedBoost: renderState.speedBoostActions.unlock)
             BiliPlayerControlsOverlayLayer(state: state, playbackControls: AnyView(playbackControls),
                 scrubState: context.seekPreviewModel.scrubState)
+            PlayerFullscreenScreenLockOverlay(
+                isFullscreenActive: context.configuration.isFullscreenActive,
+                isLocked: isScreenLocked,
+                isUnlockButtonVisible: screenLockModel.isUnlockButtonVisible,
+                showsPlaybackControls: renderState.showsActivePlaybackControls && !isScreenLocked,
+                playbackControlsOpacity: context.playbackControlsVisibility.opacity,
+                playbackControlsAllowsHitTesting: context.playbackControlsVisibility.acceptsHitTesting,
+                onToggleLock: toggleFullscreenScreenLock
+            ).zIndex(9)
         }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center).background(.black)
+            .onReceive(context.viewModel.$isFullscreenScreenLocked.removeDuplicates()) { locked in
+                if isScreenLocked != locked { isScreenLocked = locked }
+                if !locked { screenLockModel.reset() }
+            }
+            .onChange(of: context.configuration.isFullscreenActive) { _, active in
+                if !active { resetFullscreenScreenLock() }
+            }
+            .onDisappear { resetFullscreenScreenLock() }
             .playerOfflineNotice(isBuffering: state.isBuffering, bottomInset: state.contentInsets.bottom)
             .sheet(isPresented: $isMoreControlsPresented) {
                 let resolvedScheme = AppSheetAppearancePolicy.resolvedColorScheme(
@@ -293,7 +312,31 @@ private struct BiliPlayerViewContent: View {
             seekPreviewContext: context.seekPreviewContext, holdCurrentFrameForSeek: context.holdCurrentFrameForSeek,
             prepareUserSeekWarmup: context.prepareUserSeekWarmup,
             resetPreparedScrubProgress: context.resetPreparedScrubProgress,
-            isFullscreenActive: cfg.isFullscreenActive)
+            isFullscreenActive: cfg.isFullscreenActive,
+            isScreenLocked: isScreenLocked,
+            onLockedSingleTap: { screenLockModel.toggleUnlockButtonVisibility() })
+    }
+    private func toggleFullscreenScreenLock() {
+        Haptics.light()
+        if isScreenLocked {
+            isScreenLocked = false
+            context.viewModel.setFullscreenScreenLocked(false)
+            screenLockModel.hideUnlockButton(animated: true)
+            renderState.visibilityActions.showAndSchedule()
+            AccessibilityNotification.Announcement("已解除屏幕锁定").post()
+        } else {
+            isMoreControlsPresented = false
+            isScreenLocked = true
+            context.viewModel.setFullscreenScreenLocked(true)
+            context.playbackControlsVisibility.hide(animated: true)
+            screenLockModel.showUnlockButtonAndScheduleAutoHide(animated: true)
+            AccessibilityNotification.Announcement("已锁定屏幕").post()
+        }
+    }
+    private func resetFullscreenScreenLock() {
+        if isScreenLocked { isScreenLocked = false }
+        if context.viewModel.isFullscreenScreenLocked { context.viewModel.setFullscreenScreenLocked(false) }
+        screenLockModel.reset()
     }
     @ViewBuilder private var playbackControls: some View {
         if NativePlaybackControlsExperiment.usesCustomControlsOverlay() {
@@ -331,9 +374,9 @@ private struct BiliPlayerViewContent: View {
             hasPresentedPlayback: context.surfaceState.hasPresentedPlayback,
             showsInlineLoadingProgress: renderState.showsInlineLoadingProgress,
             isUserSeeking: context.surfaceState.isUserSeeking,
-            showsActivePlaybackControls: renderState.showsActivePlaybackControls,
-            playbackControlsOpacity: context.playbackControlsVisibility.opacity,
-            playbackControlsAllowsHitTesting: context.playbackControlsVisibility.acceptsHitTesting,
+            showsActivePlaybackControls: renderState.showsActivePlaybackControls && !isScreenLocked,
+            playbackControlsOpacity: isScreenLocked ? 0 : context.playbackControlsVisibility.opacity,
+            playbackControlsAllowsHitTesting: !isScreenLocked && context.playbackControlsVisibility.acceptsHitTesting,
             topLeadingControlsAccessory: cfg.topLeadingControlsAccessory, topCenterControlsAccessory: nil,
             topTrailingControlsAccessory: cfg.showsMoreControls ? AnyView(moreButton) : nil,
             isFullscreenActive: cfg.isFullscreenActive, controlsBottomLift: cfg.controlsBottomLift,
@@ -407,6 +450,10 @@ private struct BiliPlayerMoreControlsSheet: View {
                             Image(systemName: "chevron.right").font(.caption.weight(.semibold))
                                 .foregroundStyle(.tertiary)
                         }
+                    }
+                    Section {
+                        PlayerVideoDisplaySelectorsSection(viewModel: viewModel, style: .sheet)
+                            .listRowInsets(EdgeInsets(top: 12, leading: 14, bottom: 12, trailing: 14))
                     }
                     Label {
                         Text("视频格式：\(videoFormatTitle)").foregroundStyle(.secondary)

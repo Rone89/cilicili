@@ -116,6 +116,8 @@ final class VideoSurfaceContainerView: UIView {
     private var allowsAutomaticPictureInPictureFromInline = true
     private var nativeAllowsPictureInPicturePlaybackOverride: Bool?
     private var isNativePlaybackControllerEnabled = false
+    private var videoGravity: AVLayerVideoGravity = .resizeAspect
+    private var mirrorTransform: PlayerVideoMirrorTransform = .identity
     private var usesLiveSurfaceDuringLayoutTransition = false
     private var isLayoutTransitioningForSurfaceHandoff = false
     private var lastReportedBounds = CGRect.null
@@ -170,8 +172,39 @@ final class VideoSurfaceContainerView: UIView {
         isPendingSurfaceDetach = false
         playerViewModel = viewModel
         self.prefersNativePlaybackControls = prefersNativePlaybackControls
+        let nextGravity = viewModel.videoAspectMode.videoGravity
+        let nextMirror = viewModel.videoMirrorTransform
+        if videoGravity != nextGravity { videoGravity = nextGravity }
+        if mirrorTransform != nextMirror { mirrorTransform = nextMirror }
+        applyVideoDisplayConfiguration()
         if !prefersNativePlaybackControls { setNativePlaybackControllerEnabled(false) }
         if bindingChanged { configureNativeSurfaceGestures() }
+    }
+    func setVideoGravity(_ gravity: AVLayerVideoGravity) {
+        guard videoGravity != gravity else { return }
+        videoGravity = gravity
+        applyVideoDisplayConfiguration()
+    }
+    func setMirrorTransform(_ transform: PlayerVideoMirrorTransform) {
+        guard mirrorTransform != transform else { return }
+        mirrorTransform = transform
+        applyVideoDisplayConfiguration()
+    }
+    private func applyVideoDisplayConfiguration() {
+        if nativePlayerViewController.videoGravity != videoGravity {
+            nativePlayerViewController.videoGravity = videoGravity
+        }
+        if drawableView.transform != mirrorTransform.affineTransform {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            UIView.performWithoutAnimation {
+                drawableView.transform = mirrorTransform.affineTransform
+            }
+            CATransaction.commit()
+        }
+        if isNativePlaybackControllerEnabled {
+            applyNativePlayerLayout()
+        }
     }
     func setPictureInPictureEnabled(_ isEnabled: Bool) {
         guard isPictureInPictureEnabled != isEnabled else { return }
@@ -371,7 +404,13 @@ final class VideoSurfaceContainerView: UIView {
         scheduleDeferredBoundSurfaceLayoutRefresh()
     }
     private func applyVideoSurfaceLayout() {
-        drawableView.frame = bounds
+        let targetBounds = CGRect(origin: .zero, size: bounds.size)
+        let targetCenter = CGPoint(x: bounds.midX, y: bounds.midY)
+        if drawableView.bounds != targetBounds { drawableView.bounds = targetBounds }
+        if drawableView.center != targetCenter { drawableView.center = targetCenter }
+        if drawableView.transform != mirrorTransform.affineTransform {
+            drawableView.transform = mirrorTransform.affineTransform
+        }
         if isNativePlaybackControllerEnabled {
             installNativePlayerViewControllerIfPossible()
             applyNativePlayerLayout()
@@ -491,8 +530,8 @@ final class VideoSurfaceContainerView: UIView {
         if nativePlayerViewController.speeds.map(\.rate) != desiredSpeeds.map(\.rate) {
             nativePlayerViewController.speeds = desiredSpeeds
         }
-        if nativePlayerViewController.videoGravity != .resizeAspect {
-            nativePlayerViewController.videoGravity = .resizeAspect
+        if nativePlayerViewController.videoGravity != videoGravity {
+            nativePlayerViewController.videoGravity = videoGravity
         }
         let effectivePictureInPictureEnabled = nativeAllowsPictureInPicturePlaybackOverride ?? isPictureInPictureEnabled
         let isPictureInPictureAllowed =

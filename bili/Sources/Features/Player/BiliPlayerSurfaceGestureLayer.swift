@@ -276,6 +276,8 @@ struct BiliPlayerSurfaceGestureLayerHost<Content: View>: View {
     let prepareUserSeekWarmup: (Double, Bool) -> Void
     let resetPreparedScrubProgress: () -> Void
     var isFullscreenActive = false
+    var isScreenLocked = false
+    var onLockedSingleTap: (() -> Void)? = nil
     var onRequestFullscreen: (() -> Void)? = nil
     var onExitFullscreen: (() -> Void)? = nil
     @StateObject private var systemControlsController = PlayerSystemControlsController()
@@ -336,7 +338,8 @@ struct BiliPlayerSurfaceGestureLayerHost<Content: View>: View {
                     ?? dependencies.libraryStore.playerThreeZoneVerticalGestureEnabled,
                 pinchFullscreenGestureEnabled: pinchFullscreenGestureOverride
                     ?? dependencies.libraryStore.playerPinchFullscreenGestureEnabled,
-                isFullscreenActive: isFullscreenActive, onRequestFullscreen: onRequestFullscreen,
+                isFullscreenActive: isFullscreenActive, isScreenLocked: isScreenLocked,
+                onLockedSingleTap: onLockedSingleTap, onRequestFullscreen: onRequestFullscreen,
                 onExitFullscreen: onExitFullscreen, systemValueProvider: { target in
                     target == .brightness ? systemControlsController.displayBrightness
                         : systemControlsController.outputVolume
@@ -381,7 +384,11 @@ struct BiliPlayerSurfaceGestureLayerHost<Content: View>: View {
                 speedBoostActions.end(reason: .disappear)
             }.accessibilityElement().accessibilityLabel("播放器画面").accessibilityIdentifier("ui.player.surface")
             .accessibilityAddTraits(.isButton).accessibilityAction {
-                if !viewModel.isTerminated { visibilityActions.toggle() }
+                if isScreenLocked {
+                    onLockedSingleTap?()
+                } else if !viewModel.isTerminated {
+                    visibilityActions.toggle()
+                }
             }.id(ObjectIdentifier(viewModel))
     }
     private func handleOutputVolumeChange(previousValue: Float, currentValue: Float) {
@@ -430,6 +437,8 @@ struct BiliPlayerUIKitSurfaceGestureOverlay: UIViewRepresentable {
     let onHorizontalSeekCancelled: () -> Void
     let onHorizontalSeekCancelPendingChanged: (Bool) -> Void
     let threeZoneVerticalGestureEnabled, pinchFullscreenGestureEnabled, isFullscreenActive: Bool
+    var isScreenLocked = false
+    var onLockedSingleTap: (() -> Void)? = nil
     let onRequestFullscreen, onExitFullscreen: (() -> Void)?
     let systemValueProvider: (PlayerSurfaceVerticalAdjustmentTarget) -> Float?
     let onVerticalAdjustmentBegan, onVerticalAdjustmentChanged: (PlayerSurfaceVerticalAdjustmentTarget, Float) -> Void
@@ -471,6 +480,7 @@ struct BiliPlayerUIKitSurfaceGestureOverlay: UIViewRepresentable {
         private var speedBoostStartLocation: CGPoint = .zero
         private var isPinchInteractionActive = false
         private var didTriggerPinchFullscreen = false
+        private var wasScreenLocked = false
         private var resignActiveCancellable: AnyCancellable?
         init(parent: BiliPlayerUIKitSurfaceGestureOverlay) {
             self.parent = parent
@@ -518,9 +528,17 @@ struct BiliPlayerUIKitSurfaceGestureOverlay: UIViewRepresentable {
             syncGestureConfig()
         }
         private func syncGestureConfig() {
-            doubleTapGesture.isEnabled = parent.allowsDoubleTapPlaybackToggle
+            let locked = parent.isScreenLocked
+            if locked && !wasScreenLocked {
+                cancelActiveInteractions(speedBoostReason: .systemInterrupted, rollsBackVerticalAdjustment: false)
+            }
+            wasScreenLocked = locked
+            let allowsGestures = PlayerFullscreenScreenLockPolicy.allowsSurfaceControlGestures(isLocked: locked)
+            doubleTapGesture.isEnabled = allowsGestures && parent.allowsDoubleTapPlaybackToggle
             if parent.allowsDoubleTapPlaybackToggle { singleTapGesture.require(toFail: doubleTapGesture) }
-            pinchGesture.isEnabled = parent.pinchFullscreenGestureEnabled
+            panGesture.isEnabled = allowsGestures
+            longPressGesture.isEnabled = allowsGestures
+            pinchGesture.isEnabled = allowsGestures && parent.pinchFullscreenGestureEnabled
         }
         func cancelActiveInteractions(
             speedBoostReason: PlayerSpeedBoostEndReason,
@@ -544,8 +562,12 @@ struct BiliPlayerUIKitSurfaceGestureOverlay: UIViewRepresentable {
             }
         }
         @objc private func handleSingleTap(_ gesture: UITapGestureRecognizer) {
-            guard gesture.state == .ended, !isSpeedBoostActive, !isPanInteractionActive, !isPinchInteractionActive
-            else { return }
+            guard gesture.state == .ended else { return }
+            if parent.isScreenLocked {
+                parent.onLockedSingleTap?()
+                return
+            }
+            guard !isSpeedBoostActive, !isPanInteractionActive, !isPinchInteractionActive else { return }
             parent.onSingleTap()
         }
         @objc private func handleDoubleTap(_ gesture: UITapGestureRecognizer) {
@@ -859,6 +881,7 @@ struct BiliPlayerUIKitSurfaceGestureOverlay: UIViewRepresentable {
             }
         #endif
         func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            if parent.isScreenLocked, gestureRecognizer !== singleTapGesture { return false }
             if gestureRecognizer === panGesture, let view = gestureRecognizer.view {
                 let velocity = panGesture.velocity(in: view)
                 let startLocation = panTouchBeganLocation ?? panGesture.location(in: view)

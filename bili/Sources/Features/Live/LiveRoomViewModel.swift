@@ -156,6 +156,25 @@ struct LiveStreamQualityMenuItem: Identifiable, Hashable {
         guard streamCandidates.indices.contains(currentCandidateIndex) else { return nil }
         return Self.streamTitle(for: streamCandidates[currentCandidateIndex], index: currentCandidateIndex)
     }
+    func makeCastResolvedMedia() throws -> BiliAPIClient.CastResolvedMedia {
+        guard streamCandidates.indices.contains(currentCandidateIndex) else {
+            throw BiliAPIError.emptyPlayURL
+        }
+        let current = streamCandidates[currentCandidateIndex]
+        let backups = streamCandidates.enumerated().compactMap { index, candidate in
+            index == currentCandidateIndex ? nil : candidate.url
+        }
+        return BiliAPIClient.CastResolvedMedia(
+            url: current.url,
+            backupURLs: backups,
+            title: title.isEmpty ? "直播间 \(roomID)" : title,
+            mimeType: "application/x-mpegURL",
+            headers: streamHTTPHeaders,
+            requiresHeaderProxyByDefault: false,
+            isLive: true,
+            qualityTitle: currentQualityTitle
+        )
+    }
     var currentLoadGeneration: Int { loadGeneration }
     var isBackgroundPlaybackEnabled: Bool { libraryStore.backgroundPlaybackEnabled }
     func setBackgroundPlaybackEnabled(_ isEnabled: Bool) {

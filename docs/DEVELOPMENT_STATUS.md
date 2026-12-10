@@ -1654,3 +1654,26 @@
   - 已校验包内无 `_CodeSignature` 与 `embedded.mobileprovision`；
   - SHA-256：`0975e70e5a57a6d30d0a5896ec4cf99cb02346b0575eebd7fa119dc351f20e18`。
 - **合并与发布**：将 `feat/apple-hig-ui-polish` 合并至本地 `main`、同步远端 `origin/main`（含已 cherry-pick 的 PR #76/#77）后推送至 GitHub `main`，并创建 `v2.1` GitHub Release 上传未签名 IPA 与 `.sha256` 校验文件。
+
+### 本轮更新（2026-12-10：`2.1.1` 播放器画面尺寸、画面镜像、AirPlay/DLNA 投屏与全屏锁屏防误触，Build 801）
+- **分支与工作区**：独立 worktree `/Users/rayc/Desktop/ccswift/build/worktrees/2.1.1`，分支 `2.1.1`（基于 `origin/main` `82433365`，本地提交未推送；主仓 `/Users/rayc/Desktop/ccswift` 保持干净未改动）。版本 `MARKETING_VERSION = 2.1`，6 处配置 `CURRENT_PROJECT_VERSION` 递增至 `801`。
+- **已实现改动**：
+  1. **画面尺寸选择（适应 / 拉伸 / 填充）与播放画面镜像（左右 / 上下）**（`PlayerVideoDisplaySettings.swift`、`PlayerStateViewModel.swift`、`VideoSurfaceView.swift`、`VideoDetailPlaybackSettingsMenu.swift`、`LiveRoomShellContentView.swift`、`BiliPlayerView.swift`、`VideoDetailShellSurfaceHost.swift`、`LiveRoomSurfaceCoordinatorView.swift`、`LiveRoomShellViewController.swift`）：
+     - 新增 `PlayerVideoAspectMode`（`.fit`/`.stretch`/`.fill` 对应 `.resizeAspect`/`.resize`/`.resizeAspectFill`）与 `PlayerVideoMirrorTransform`（左右/上下独立镜像与还原）。
+     - `VideoSurfaceContainerView` 改用 `bounds` + `center` + `transform` 对 `drawableView` 施加镜像（仅翻转视频画面，不影响弹幕、字幕与控件），并移除多处布局/生命周期中对 `.resizeAspect` 的硬编码覆盖，确保横竖屏切换与全屏过渡保持用户所选比例。
+     - 视频详情与直播间的竖屏设置弹窗、横屏设置抽屉及独立播放器菜单均接入复用组件 `PlayerVideoDisplaySelectorsSection`（听视频/听直播模式自动隐藏）。
+  2. **全屏锁屏防误触按钮**（`PlayerVideoDisplaySettings.swift`、`BiliPlayerSurfaceGestureLayer.swift`、`VideoFullscreenPresentation.swift`、`VideoDetailShellSurfaceHost.swift`、`LiveRoomSurfaceCoordinatorView.swift`、`BiliPlayerView.swift`）：
+     - 全屏（横屏与竖屏全屏，视频与直播均支持）左侧居中悬浮 Liquid Glass 锁屏按钮（`PlayerFullscreenScreenLockOverlay`），锁定后隐藏所有常规控件并拦截双击、横滑进度、上下滑亮度/音量/全屏手势、长按倍速、捏合全屏、全屏下拉退出（`VideoFullscreenStageController`）及设备倾斜自动横屏翻转（`VideoFullscreenOrientationLease.setOrientationLocked`）；单击锁屏画面仅显隐解锁按钮（3 秒自动隐藏），退出全屏/切音频模式/停止播放自动解锁。
+  3. **投屏能力（原生 AirPlay + 局域网 DLNA）**（`Config/bili-Info.plist`、`BiliAPIClient+VideoPlayback.swift`、`DLNACastingService.swift`、`PlayerCastSheet.swift`、`AVPlayerHLSBridgeEngine.swift`、`PlayerRenderingEngine.swift`、`LiveRoomViewModel.swift`、`VideoDetailPlaybackSettingsMenu.swift`、`LiveRoomShellContentView.swift`）：
+     - `bili-Info.plist` 补充 `NSLocalNetworkUsageDescription` 与 `NSAppTransportSecurity.NSAllowsLocalNetworking = true`（未改动签名配置或新增受限 entitlements）。
+     - 原生 AirPlay：在 `AVPlayerHLSBridgeEngine` 显式开启 `allowsExternalPlayback` / `usesExternalPlaybackWhileExternalScreenIsActive`，接入 `AVRoutePickerView`（`prioritizesVideoDevices = true`）与音频路由实时状态监测，并提供 DASH 视频一键切换「AirPlay 直连视频流」能力。
+     - 局域网 DLNA：零第三方依赖原生 Swift 实现 SSDP 发现（组播 + 子网广播 + 最近设备探测 + 手动添加描述地址）、UPnP 设备 XML 解析（兼容乐播 `_urn:schemas-upnp-org:service:` 相对路径归一化）、AVTransport/RenderingControl SOAP 播控（投放、播/停、拖拽进度、±15s、音量调节、状态轮询）、B 站投屏取流（优先 `/x/tv/playurl` `is_proj=1`，Web 单流 MP4 `fnval=1` 兜底，直播间取当前 HLS 流）与局域网 HTTP Range 中转代理（解决电视端防盗链 403）。
+     - 视频详情与直播间的竖屏/横屏设置菜单均新增「投屏」快捷入口。
+  4. **新增单元测试**（`biliTests/PlayerDisplayLockAndCastingTests.swift`）：11 项单测覆盖画面比例往返映射、镜像矩阵与 `VideoSurfaceContainerView` 布局保持、锁屏策略/模型/方向租约、SSDP 报文与响应解析、乐播控制 URL 归一化、UPnP 设备 XML 解析与 SOAP 时间/状态/音量解析。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `2.1 (801)`，基线模拟器 `iPhone 18 Pro Max` / iOS `27.0` / `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，`-parallel-testing-enabled NO`）：
+  - 7 组测试共 **60/60 全部通过**（`** TEST SUCCEEDED **`）：`PlayerDisplayLockAndCastingTests`（11/11）+ `PlayerDoubleTapGesturePolicyTests`（3/3）+ `PlayerSurfaceVerticalAdjustmentPolicyTests`（14/14）+ `PlayerPlaybackControlsVisibilityModelTests`（7/7）+ `AppleHIGPartThreePlayerAndSheetsTests`（5/5）+ `LiveRoomPlaybackLifecycleTests`（8/8）+ `NativeFullscreenOrientationLeaseTests`（12/12）；全部 4 个新增 Swift 文件编译零告警。
+- **待真机实测确认**：
+  - 尚未安装 Build `801` 至真机 `RCe2027`；待真机装机后在真实 Wi-Fi 环境下实测：
+    1. 画面适应/拉伸/填充与左右/上下镜像在横竖屏切换及直播间的视觉表现；
+    2. 全屏锁屏后卧床倾斜、单手误触与解锁响应；
+    3. 真实 Apple TV / AirPlay 接收端及局域网 DLNA 电视（含直连与局域网中转代理切换）的设备发现与播控稳定性。

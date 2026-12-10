@@ -701,7 +701,8 @@ struct VideoDetailFullscreenBatteryStatus: View {
     private var nativeControlsVisibilitySynchronizer: NativeControlsVisibilitySynchronizer?
     private var playbackTransitionIsVideoFrame = true
     private var videoGravity: AVLayerVideoGravity = .resizeAspect
-    var currentVideoGravity: AVLayerVideoGravity { videoGravity }
+    var currentVideoGravity: AVLayerVideoGravity { state.playerViewModel.videoAspectMode.videoGravity }
+    var isScreenLocked: Bool { state.playerViewModel.isFullscreenScreenLocked }
     var currentVideoAspectRatio: CGFloat { state.videoAspectRatio }
     private(set) var isContentLoanedToFullscreenStage = false
     var onSurfaceHostDismantled: (() -> Void)?
@@ -2304,6 +2305,8 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
     @State private var isVideoListenQueuePresented = false
     @State private var isQualitySelectionPresented = false
     @State private var hasSelectableSubtitleTracks = false
+    @StateObject private var screenLockModel = PlayerFullscreenScreenLockModel()
+    @State private var isScreenLocked = false
     private var viewModel: PlayerStateViewModel { state.playerViewModel }
     private var overlaySnapshot: VideoDetailShellOverlaySnapshot { overlayState.snapshot }
     private var isBareSurfaceTransitionActive: Bool { state.isBareSurfaceTransitionActive }
@@ -2389,6 +2392,8 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
                             resetPreparedScrubProgress: { lastPreparedScrubProgress = -1 },
                             isFullscreenActive: isPortraitFullscreen
                                 ? true : renderContext.configuration.isFullscreenActive,
+                            isScreenLocked: isScreenLocked,
+                            onLockedSingleTap: { screenLockModel.toggleUnlockButtonVisibility() },
                             onRequestFullscreen: renderContext.configuration.onRequestFullscreen,
                             onExitFullscreen: renderContext.configuration.onExitFullscreen
                         ).zIndex(1)
@@ -2408,6 +2413,15 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
                             scrubState: renderContext.seekPreviewModel.scrubState,
                             allowsProgressOnlyOverlay: renderContext.configuration.showsPlaybackControls
                         ).environment(\.playerNativeControlMetrics, dynamicMetrics).zIndex(3)
+                        PlayerFullscreenScreenLockOverlay(
+                            isFullscreenActive: isFullscreenOverlayActive && !isAudioOnlyPlayback,
+                            isLocked: isScreenLocked,
+                            isUnlockButtonVisible: screenLockModel.isUnlockButtonVisible,
+                            showsPlaybackControls: renderState.showsActivePlaybackControls,
+                            playbackControlsOpacity: playbackControlsVisibility.opacity,
+                            playbackControlsAllowsHitTesting: playbackControlsVisibility.acceptsHitTesting,
+                            onToggleLock: toggleFullscreenScreenLock
+                        ).environment(\.playerNativeControlMetrics, dynamicMetrics).zIndex(4.5)
                         if isAudioOnlyPlayback { persistentMoreControlsButton(contentInsets: videoInsets) }
                         if runtimeSettings.playerPerformanceOverlayEnabled {
                             performanceOverlay(contentInsets: videoInsets, in: proxy.size).zIndex(8)
@@ -2461,6 +2475,10 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
             isPictureInPictureEnabled: effectivePictureInPictureEnabled, actions: context.lifecycleActions
         ).onAppear { if !isAudioOnlyPlayback { detailViewModel.scheduleDanmakuLoadIfNeeded() } }.onDisappear {
             setQualitySelectionPresented(false)
+            resetFullscreenScreenLockIfNeeded(force: true)
+        }.onReceive(viewModel.$isFullscreenScreenLocked.removeDuplicates()) { locked in
+            if isScreenLocked != locked { isScreenLocked = locked }
+            if !locked { screenLockModel.reset() }
         }.onReceive(detailViewModel.$isShowingQualitySelection.removeDuplicates()) { isShowing in
             guard isQualitySelectionPresented != isShowing else { return }
             isQualitySelectionPresented = isShowing
@@ -2481,14 +2499,17 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
                 detailViewModel.isShowingSubtitleSelection = false
             } else {
                 isMoreControlsPresented = false
+                resetFullscreenScreenLockIfNeeded()
             }
         }.onChange(of: isPortraitFullscreen) { _, _ in
             guard !isBareSurfaceTransitionActive else { return }
             setQualitySelectionPresented(false)
             playbackControlsVisibility.hideForRotation()
+            resetFullscreenScreenLockIfNeeded()
         }.onChange(of: overlaySnapshot.playbackContentMode) { _, mode in
             if mode != .audioOnly { isVideoListenQueuePresented = false }
             guard mode == .audioOnly else { return }
+            resetFullscreenScreenLockIfNeeded(force: true)
             isMoreControlsPresented = false
             setQualitySelectionPresented(false)
             portraitMoreControlsRequestID = nil
@@ -2571,8 +2592,37 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
         usesCustomControlsOverlay && (!isBareSurfaceTransitionActive || retainsChromeDuringBareSurfaceTransition)
     }
     private var showsCenterPlaybackControl: Bool {
-        keepsChromeMounted && !isCollapsedChromeActive && !isBareSurfaceTransitionActive
+        keepsChromeMounted && !isScreenLocked && !isCollapsedChromeActive && !isBareSurfaceTransitionActive
             && surfaceState.showsExplicitPlaybackStartControl && surfaceState.errorMessage == nil
+    }
+    private func toggleFullscreenScreenLock() {
+        Haptics.light()
+        if isScreenLocked {
+            isScreenLocked = false
+            viewModel.setFullscreenScreenLocked(false)
+            screenLockModel.hideUnlockButton(animated: true)
+            playbackControlsVisibility.showAndSchedule(
+                showsPlaybackControls: keepsChromeMounted, isLayoutTransitioning: isBareSurfaceTransitionActive)
+            AccessibilityNotification.Announcement("已解除屏幕锁定").post()
+        } else {
+            isMoreControlsPresented = false
+            setQualitySelectionPresented(false)
+            portraitMoreControlsRequestID = nil
+            onDismissMoreControls()
+            isScreenLocked = true
+            viewModel.setFullscreenScreenLocked(true)
+            playbackControlsVisibility.hide(animated: true)
+            screenLockModel.showUnlockButtonAndScheduleAutoHide(animated: true)
+            AccessibilityNotification.Announcement("已锁定屏幕").post()
+        }
+    }
+    private func resetFullscreenScreenLockIfNeeded(force: Bool = false) {
+        guard force || PlayerFullscreenScreenLockPolicy.shouldResetLock(
+            isFullscreenActive: isFullscreenOverlayActive, isAudioOnlyPlayback: isAudioOnlyPlayback
+        ) else { return }
+        if isScreenLocked { isScreenLocked = false }
+        if viewModel.isFullscreenScreenLocked { viewModel.setFullscreenScreenLocked(false) }
+        screenLockModel.reset()
     }
     private var centerPlaybackControl: some View {
         PlayerNativeGlassIconButton(
@@ -2587,7 +2637,7 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
     private var configuration: BiliPlayerViewConfiguration {
         BiliPlayerViewOptions(
             presentation: isLandscape ? .fullScreen : .embedded, showsNavigationChrome: false,
-            showsPlaybackControls: keepsChromeMounted, showsStartupLoadingIndicator: false, pausesOnDisappear: false,
+            showsPlaybackControls: keepsChromeMounted && !isScreenLocked, showsStartupLoadingIndicator: false, pausesOnDisappear: false,
             controlsLeadingAccessory: isAudioOnlyPlayback ? nil : AnyView(leadingQualityAndSubtitleControlsAccessory),
             controlsAccessory: isAudioOnlyPlayback
                 ? AnyView(videoListenQuickControls) : AnyView(trailingDanmakuAndMoreControlsAccessory),
@@ -2755,7 +2805,7 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
             historyVideo: overlaySnapshot.recordsPlaybackHistory ? overlaySnapshot.historyVideo : nil,
             historyCID: overlaySnapshot.historyCID, historyDuration: overlaySnapshot.historyDuration,
             configuration: configuration, isPictureInPictureEnabled: effectivePictureInPictureEnabled,
-            videoGravity: .resizeAspect, holdCurrentFrameForSeek: holdCurrentFrameForSeek,
+            videoGravity: viewModel.videoAspectMode.videoGravity, holdCurrentFrameForSeek: holdCurrentFrameForSeek,
             prepareUserSeekWarmup: prepareUserSeekWarmupIfNeeded,
             resetPreparedScrubProgress: { lastPreparedScrubProgress = -1 }
         ).context

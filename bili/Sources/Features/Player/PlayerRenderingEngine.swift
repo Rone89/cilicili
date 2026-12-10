@@ -280,6 +280,8 @@ struct PlayerQualityControlItem: Identifiable {
     func togglePictureInPicture()
     func stopPictureInPictureIfNeeded()
     func invalidatePictureInPicturePlaybackState()
+    var isExternalPlaybackActive: Bool { get }
+    @discardableResult func switchToExternalDirectStream(url: URL, headers: [String: String]) -> Bool
 }
 
 extension PlayerRenderingEngine {
@@ -330,6 +332,8 @@ extension PlayerRenderingEngine {
     func setDanmakuControls(isEnabled _: Bool, onToggle _: (() -> Void)?, onShowSettings _: (() -> Void)?) {}
     func setQualityControls(_: PlayerQualityControls?) {}
     func setTemporaryPlaybackRate(_ rate: Double) { setPlaybackRate(rate) }
+    var isExternalPlaybackActive: Bool { false }
+    @discardableResult func switchToExternalDirectStream(url _: URL, headers _: [String: String]) -> Bool { false }
 }
 
 extension UIImage {

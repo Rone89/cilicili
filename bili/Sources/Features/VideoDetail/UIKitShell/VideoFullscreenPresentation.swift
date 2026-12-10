@@ -149,8 +149,13 @@ nonisolated enum VideoFullscreenTransitionGeometry {
     private var releaseTimeoutTasks: [ObjectIdentifier: Task<Void, Never>] = [:]
     private var deviceOrientationObserver: NSObjectProtocol?
     private var lastObservedDeviceOrientation: UIDeviceOrientation?
+    private(set) var isOrientationLocked = false
 
     private init() {}
+
+    func setOrientationLocked(_ locked: Bool) {
+        isOrientationLocked = locked
+    }
 
     func supportedInterfaceOrientations(for scene: UIWindowScene?) -> UIInterfaceOrientationMask? {
         let lease: LeaseState?
@@ -459,6 +464,7 @@ nonisolated enum VideoFullscreenTransitionGeometry {
     }
 
     private func handleDeviceOrientationChange() {
+        guard PlayerFullscreenScreenLockPolicy.allowsAutoOrientationExit(isLocked: isOrientationLocked) else { return }
         let deviceOrientation = UIDevice.current.orientation
         guard deviceOrientation != lastObservedDeviceOrientation else { return }
         lastObservedDeviceOrientation = deviceOrientation
@@ -1416,6 +1422,9 @@ nonisolated enum VideoFullscreenTransitionGeometry {
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         guard gestureRecognizer === dismissPanGesture else { return true }
+        guard PlayerFullscreenScreenLockPolicy.allowsFullscreenInteractiveDismiss(
+            isLocked: surfaceHost?.isScreenLocked == true
+        ) else { return false }
         var cursor = touch.view
         while let current = cursor, current !== stageRootView {
             if current is UIControl || current is UIScrollView {
@@ -1439,6 +1448,9 @@ nonisolated enum VideoFullscreenTransitionGeometry {
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         guard gestureRecognizer === dismissPanGesture else { return true }
+        guard PlayerFullscreenScreenLockPolicy.allowsFullscreenInteractiveDismiss(
+            isLocked: surfaceHost?.isScreenLocked == true
+        ) else { return false }
         guard mode == .activeLandscape || mode == .activeInPlace(isPortraitVideo: true)
                 || mode == .activeInPlace(isPortraitVideo: false)
         else { return false }
@@ -1457,6 +1469,9 @@ nonisolated enum VideoFullscreenTransitionGeometry {
         shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer
     ) -> Bool {
         guard gestureRecognizer === dismissPanGesture else { return false }
+        guard PlayerFullscreenScreenLockPolicy.allowsFullscreenInteractiveDismiss(
+            isLocked: surfaceHost?.isScreenLocked == true
+        ) else { return false }
         guard otherGestureRecognizer is UIPanGestureRecognizer,
               !(otherGestureRecognizer.view is UIScrollView)
         else { return false }
