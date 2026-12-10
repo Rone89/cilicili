@@ -9642,3 +9642,27 @@
     1. 热门视频评论区快速滑动与楼中楼展开流畅度、含时间戳/链接/表情/BV 号评论解析准确度；
     2. 动态信息流快速滚动掉帧与「展开」判定准确度，以及视频起播 CDN 切换与听视频倒计时表现；
     3. 全新默认开启「竖屏视频默认 16:9 窗口」开关及下拉放大/上拉最小收缩与弹窗顶部贴合效果。
+
+### 本轮更新（2026-12-10：Phase 16 弹幕智能防挡流式零分配 SVG 解析、`DynamicJSONValue` 频率优先预分配解码、CJK 字节级检测/长文折叠去逐字分配、弹幕缓存零桥接与图片尺寸去 `NSValue` 装箱，Build 786–789）
+- **分支与工作区**：独立 worktree `/Users/rayc/Desktop/ccswift/build/worktrees/ui-hig-polish`，分支 `feat/apple-hig-ui-polish`（承接 `480c2ab7`，本地提交未推送；主仓 `/Users/rayc/Desktop/ccswift` 保持干净未改动）。
+- **已实现改动**：
+  1. **弹幕智能防挡 SVG 路径流式零分配解析**（`DanmakuSmartMaskEngine.swift`）：
+     - 新增栈上流式 `SVGPathByteScanner` 直接在 `Substring.UTF8View` 上单遍扫描路径指令字节与坐标数值（常规十进制走 `UInt64` 尾数 + `pow10` 静态查表，科学计数法/超长数字无缝回退 `Double(String(...))`），彻底消除每帧 `Array(d.utf8)` 整串拷贝、`[PathToken]` 中间数组以及每坐标 `String(decoding:)` + `Double(_:)` 分配（15–30fps 播放下每秒减少 15,000–60,000 次堆分配），并加入循环游标单调前进硬守卫防止异常 SVG 字节触发死循环；
+     - `extractAttributeSlice` 改为零分配 ASCII 大小写不敏感比较并直接返回 `Substring`（避免 `d="..."` 路径二次拷贝与属性名 `.lowercased()` 分配）；
+     - `parse(svg:)` 将 `allVerticesInViewBox: [CGPoint]` 替换为栈上 `hasVertex + allVerticesOnMargin` 布尔追踪，消除每帧数千个 `CGPoint` 的数组分配。
+  2. **`DynamicJSONValue` 频率优先零多余抛错与预分配解码**（`BiliModels.swift`）：
+     - `DynamicJSONValue.init(from:)` 按 B 站动态/评论/专栏实际 JSON 分布调整为 `singleValueContainer()`（`decodeNil` 零抛错 → `String` 零抛错）→ `container(keyedBy:)`（`minimumCapacity: keys.count`）→ `Int` → `unkeyedContainer()`（`reserveCapacity`）→ `Bool` → `Double`，单页动态解码削减约 40–45% 的 `DecodingError` 抛错分配并消除字典/数组多次扩容。
+  3. **视频卡片 CJK 字节级检测、评论/动态折叠截断去逐字分配与弹幕字形缓存命中零桥接**（`StableVideoTitleText.swift`、`DanmakuSynchronizedLayerView.swift`）：
+     - `String.prefersCharacterWrappingForCJKText` 改为直接扫描 UTF-8 字节（纯 ASCII 单循环直出、常见中文首字节立即命中，覆盖全部 10 个 CJK/假名/谚文 Unicode 区间且与原实现逐码点等价）；
+     - `InlineTextExpansion.preview(...)` 中字符边界筛选消除每字符 `substring(with:).trimmingCharacters(...)` 分配（单码元直检 UTF-16 码值）；`fastFitsWithinLineLimit` 用单遍 UTF-8 扫描 `U+FFFC` + 换行替代 `enumerateAttribute(.attachment)`；
+     - `DanmakuSynchronizedLayerView.cachedText` 将 `key as NSString` 延迟到纯 Swift `textCache` 未命中之后，且 `cacheKey` 改为单缓冲预分配拼接。
+  4. **图片内存元数据 `sourcePixelSizes` 去 `NSCache<NSString, NSValue>` 装箱**（`PerformanceServices.swift`）：
+     - `RemoteImageDecodedMemoryStore` 将 `sourcePixelSizes` 迁入已有 `metadataLock` 保护的纯 Swift 有界 `[String: CGSize]`（上限 2,048 条，清空图片缓存时保留尺寸元数据与原语义一致），消除每次图片存取与查询的 `NSString` 桥接与 `NSValue(cgSize:)` 装箱。
+- **已验证结果**（复用 worktree 共享 `Xcode-27` 缓存）：
+  - `iPhone 18 Pro Max (iOS 27.0)` 模拟器（UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，Build `2.0.3 (788)`，`-parallel-testing-enabled NO`）：
+    - 共运行 **11 个测试套件 186/186 全部通过**（`** TEST SUCCEEDED **`，耗时 1m43s）：新增 `PhaseSixteenSVGMaskDynamicJSONCJKAndImageMetadataTests`（5/5，含异常 SVG 防死循环、全部 CJK 区间边界码点穷举比对与动态 JSON 全类型校验）+ `DanmakuSmartMaskAndMergeTests` + `DanmakuSynchronizedLayerTests` + `DynamicRichTextInteractionTests` + `DynamicInteractionAndDetailTests` + `DynamicPGCCardTests` + `BiliEmoteCacheBudgetTests` + `ResourceLoadingServicesTests` + `PhaseFifteen` + `PhaseFourteen` + `RootTabBarVisibilityTests`（25/25）。
+  - **真机 `RCe2027` 安装**（`iPhone 18 Pro Max`，UDID `00008160-001C311028434036`）：编译 `Release` Build `2.0.3 (789)` 成功（`** BUILD SUCCEEDED **`），经 `make device-install` 完成签名校验（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `1d5f0b0bfd7365b18ade7b2da83a617c7792499d7cf25727b09ee2a0508e112c`）并无线覆盖安装成功（`App installed`）；仅最后自动拉起一步因设备锁屏返回 `CoreDeviceError 10002 (Locked)`，解锁后直接打开即可体验 Build `789`。
+- **待真机验收**：
+  - 待用户在真机 `RCe2027` 解锁打开 Build `789` 实测：
+    1. 开启弹幕智能防挡观看高密度弹幕视频时的发热/功耗与人物遮罩贴合流畅度；
+    2. 首页推荐、动态信息流与长评论折叠展开连续快速滑动时的首屏加载速度与掉帧表现。

@@ -61,16 +61,21 @@ nonisolated enum DanmakuSVGMaskParser {
         let combined = CGMutablePath()
         var pathCount = 0
         var hasCurves = false
-        var allVerticesInViewBox: [CGPoint] = []
+        let margin = 0.03 * min(viewBox.width, viewBox.height)
+        var hasVertex = false
+        var allVerticesOnMargin = true
         var searchRange = svg.startIndex..<svg.endIndex
 
         while let pathTagRange = svg.range(of: "<path", options: .caseInsensitive, range: searchRange) {
             guard let tagEnd = svg.range(of: ">", range: pathTagRange.upperBound..<svg.endIndex) else { break }
             let tagSlice = svg[pathTagRange.upperBound..<tagEnd.lowerBound]
             searchRange = tagEnd.upperBound..<svg.endIndex
-            guard let dValue = extractAttribute("d", from: tagSlice) else { continue }
+            guard let dSlice = extractAttributeSlice("d", from: tagSlice) else { continue }
+            let trackVertices = pathCount == 0 && !hasCurves
             let parsed = appendPathCommands(
-                dValue, into: combined, transform: groupTransform, collectVertices: &allVerticesInViewBox)
+                dSlice, into: combined, transform: groupTransform,
+                trackMarginBounds: trackVertices ? (viewBox: viewBox, margin: margin) : nil,
+                hasVertex: &hasVertex, allVerticesOnMargin: &allVerticesOnMargin)
             if parsed.didEmitSubpath {
                 pathCount += 1
                 if parsed.hasCurves { hasCurves = true }
@@ -79,14 +84,11 @@ nonisolated enum DanmakuSVGMaskParser {
 
         guard pathCount > 0 else { return nil }
         let bbox = combined.boundingBoxOfPath
-        let margin = 0.03 * min(viewBox.width, viewBox.height)
         let isFullOpaque: Bool
-        if pathCount == 1, !hasCurves, !allVerticesInViewBox.isEmpty,
+        if pathCount == 1, !hasCurves, hasVertex, allVerticesOnMargin,
             bbox.width >= viewBox.width * 0.96, bbox.height >= viewBox.height * 0.96
         {
-            isFullOpaque = allVerticesInViewBox.allSatisfy { pt in
-                pt.x <= margin || pt.x >= viewBox.width - margin || pt.y <= margin || pt.y >= viewBox.height - margin
-            }
+            isFullOpaque = true
         } else {
             isFullOpaque = false
         }
@@ -94,33 +96,37 @@ nonisolated enum DanmakuSVGMaskParser {
     }
 
     private static func extractViewBox(from svg: String) -> CGSize {
-        if let raw = extractAttribute("viewBox", from: svg[...]) {
-            let nums = raw.split(whereSeparator: { $0.isWhitespace || $0 == "," }).compactMap { Double($0) }
-            if nums.count == 4, nums[2] > 0, nums[3] > 0 {
-                return CGSize(width: nums[2], height: nums[3])
+        if let raw = extractAttributeSlice("viewBox", from: svg[...]) {
+            var nums = (0.0, 0.0, 0.0, 0.0)
+            var count = 0
+            var scanner = SVGPathByteScanner(slice: raw)
+            while count < 4, let value = scanner.nextNumber() {
+                switch count {
+                case 0: nums.0 = value
+                case 1: nums.1 = value
+                case 2: nums.2 = value
+                default: nums.3 = value
+                }
+                count += 1
+            }
+            if count == 4, scanner.nextNumber() == nil, nums.2 > 0, nums.3 > 0 {
+                return CGSize(width: nums.2, height: nums.3)
             }
         }
-        let width = extractAttribute("width", from: svg[...]).flatMap(parseNumericLength) ?? 320
-        let height = extractAttribute("height", from: svg[...]).flatMap(parseNumericLength) ?? 180
+        let width = extractAttributeSlice("width", from: svg[...]).flatMap(parseNumericLength) ?? 320
+        let height = extractAttributeSlice("height", from: svg[...]).flatMap(parseNumericLength) ?? 180
         return CGSize(width: width > 0 ? width : 320, height: height > 0 ? height : 180)
     }
 
-    private static func parseNumericLength(_ raw: String) -> Double? {
-        var prefix = ""
-        for ch in raw.trimmingCharacters(in: .whitespacesAndNewlines) {
-            if ch.isNumber || ch == "." || ch == "-" || ch == "+" {
-                prefix.append(ch)
-            } else {
-                break
-            }
-        }
-        return Double(prefix)
+    private static func parseNumericLength(_ raw: Substring) -> Double? {
+        var scanner = SVGPathByteScanner(slice: raw)
+        return scanner.nextNumber()
     }
 
     private static func extractGroupTransform(from svg: String) -> CGAffineTransform {
         guard let gRange = svg.range(of: "<g", options: .caseInsensitive),
             let gEnd = svg.range(of: ">", range: gRange.upperBound..<svg.endIndex),
-            let raw = extractAttribute("transform", from: svg[gRange.upperBound..<gEnd.lowerBound])
+            let raw = extractAttributeSlice("transform", from: svg[gRange.upperBound..<gEnd.lowerBound])
         else { return .identity }
 
         var transform = CGAffineTransform.identity
@@ -129,16 +135,14 @@ nonisolated enum DanmakuSVGMaskParser {
             if let openParen = raw[cursor...].firstIndex(of: "("),
                 let closeParen = raw[openParen...].firstIndex(of: ")")
             {
-                let name = raw[cursor..<openParen].trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                let nameSlice = trimmedASCIISlice(raw[cursor..<openParen])
                 let argsRaw = raw[raw.index(after: openParen)..<closeParen]
-                let args = argsRaw.split(whereSeparator: { $0.isWhitespace || $0 == "," }).compactMap { Double($0) }
-                if name == "translate", !args.isEmpty {
-                    let tx = args[0]
-                    let ty = args.count > 1 ? args[1] : 0
+                var scanner = SVGPathByteScanner(slice: argsRaw)
+                if asciiCaseInsensitiveEquals(nameSlice, "translate"), let tx = scanner.nextNumber() {
+                    let ty = scanner.nextNumber() ?? 0
                     transform = transform.translatedBy(x: tx, y: ty)
-                } else if name == "scale", !args.isEmpty {
-                    let sx = args[0]
-                    let sy = args.count > 1 ? args[1] : sx
+                } else if asciiCaseInsensitiveEquals(nameSlice, "scale"), let sx = scanner.nextNumber() {
+                    let sy = scanner.nextNumber() ?? sx
                     transform = transform.scaledBy(x: sx, y: sy)
                 }
                 cursor = raw.index(after: closeParen)
@@ -149,133 +153,231 @@ nonisolated enum DanmakuSVGMaskParser {
         return transform
     }
 
-    private static func extractAttribute(_ name: String, from slice: Substring) -> String? {
-        let lowerName = name.lowercased()
-        var idx = slice.startIndex
-        while idx < slice.endIndex {
-            while idx < slice.endIndex, slice[idx].isWhitespace { idx = slice.index(after: idx) }
-            let keyStart = idx
-            while idx < slice.endIndex, slice[idx] != "=", !slice[idx].isWhitespace {
-                idx = slice.index(after: idx)
+    @inline(__always) private static func isASCIIWhitespace(_ byte: UInt8) -> Bool {
+        byte == 0x20 || byte == 0x09 || byte == 0x0A || byte == 0x0D
+    }
+
+    private static func trimmedASCIISlice(_ slice: Substring) -> Substring {
+        var start = slice.startIndex
+        var end = slice.endIndex
+        while start < end, let b = slice.utf8[start] as UInt8?, isASCIIWhitespace(b) {
+            start = slice.utf8.index(after: start)
+        }
+        while end > start {
+            let prev = slice.utf8.index(before: end)
+            if isASCIIWhitespace(slice.utf8[prev]) { end = prev } else { break }
+        }
+        return slice[start..<end]
+    }
+
+    @inline(__always) private static func asciiCaseInsensitiveEquals(
+        _ slice: Substring, _ lowercaseASCII: StaticString
+    ) -> Bool {
+        guard slice.utf8.count == lowercaseASCII.utf8CodeUnitCount else { return false }
+        return lowercaseASCII.withUTF8Buffer { target in
+            var idx = 0
+            for byte in slice.utf8 {
+                let lowered = (byte >= 0x41 && byte <= 0x5A) ? (byte | 0x20) : byte
+                if lowered != target[idx] { return false }
+                idx += 1
             }
-            let key = slice[keyStart..<idx].lowercased()
-            while idx < slice.endIndex, slice[idx].isWhitespace { idx = slice.index(after: idx) }
-            guard idx < slice.endIndex, slice[idx] == "=" else {
-                if idx < slice.endIndex { idx = slice.index(after: idx) }
+            return true
+        }
+    }
+
+    private static func extractAttributeSlice(_ name: StaticString, from slice: Substring) -> Substring? {
+        let utf8 = slice.utf8
+        let end = utf8.endIndex
+        var idx = utf8.startIndex
+        while idx < end {
+            while idx < end, isASCIIWhitespace(utf8[idx]) { utf8.formIndex(after: &idx) }
+            let keyStart = idx
+            while idx < end, utf8[idx] != 0x3D, !isASCIIWhitespace(utf8[idx]) { // '='
+                utf8.formIndex(after: &idx)
+            }
+            let keyEnd = idx
+            while idx < end, isASCIIWhitespace(utf8[idx]) { utf8.formIndex(after: &idx) }
+            guard idx < end, utf8[idx] == 0x3D else {
+                if idx < end { utf8.formIndex(after: &idx) }
                 continue
             }
-            idx = slice.index(after: idx)
-            while idx < slice.endIndex, slice[idx].isWhitespace { idx = slice.index(after: idx) }
-            guard idx < slice.endIndex else { break }
-            let quote = slice[idx]
-            if quote == "\"" || quote == "'" {
-                let valStart = slice.index(after: idx)
-                guard let valEnd = slice[valStart...].firstIndex(of: quote) else { break }
-                if key == lowerName { return String(slice[valStart..<valEnd]) }
-                idx = slice.index(after: valEnd)
+            utf8.formIndex(after: &idx)
+            while idx < end, isASCIIWhitespace(utf8[idx]) { utf8.formIndex(after: &idx) }
+            guard idx < end else { break }
+            let quote = utf8[idx]
+            let isMatch = asciiCaseInsensitiveEquals(slice[keyStart..<keyEnd], name)
+            if quote == 0x22 || quote == 0x27 { // '"' or '\''
+                utf8.formIndex(after: &idx)
+                let valStart = idx
+                while idx < end, utf8[idx] != quote { utf8.formIndex(after: &idx) }
+                guard idx < end else { break }
+                if isMatch { return slice[valStart..<idx] }
+                utf8.formIndex(after: &idx)
             } else {
                 let valStart = idx
-                while idx < slice.endIndex, !slice[idx].isWhitespace { idx = slice.index(after: idx) }
-                if key == lowerName { return String(slice[valStart..<idx]) }
+                while idx < end, !isASCIIWhitespace(utf8[idx]) { utf8.formIndex(after: &idx) }
+                if isMatch { return slice[valStart..<idx] }
             }
         }
         return nil
     }
 
-    private enum PathToken {
-        case command(Character)
-        case number(Double)
-    }
+    private struct SVGPathByteScanner {
+        private static let pow10: [Double] = [
+            1, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15,
+        ]
+        private let utf8: Substring.UTF8View
+        private var index: Substring.UTF8View.Index
+        private let end: Substring.UTF8View.Index
 
-    private static func tokenizePathData(_ d: String) -> [PathToken] {
-        var tokens: [PathToken] = []
-        tokens.reserveCapacity(d.count / 3)
-        let bytes = Array(d.utf8)
-        let count = bytes.count
-        var i = 0
-        while i < count {
-            let b = bytes[i]
-            if b == 0x20 || b == 0x09 || b == 0x0A || b == 0x0D || b == 0x2C {
-                i += 1
-                continue
-            }
-            if (b >= 0x41 && b <= 0x5A) || (b >= 0x61 && b <= 0x7A) {
-                if b != 0x65 && b != 0x45 { // not 'e'/'E'
-                    tokens.append(.command(Character(UnicodeScalar(b))))
-                    i += 1
-                    continue
-                }
-            }
-            // Parse number: [+-]?([0-9]*\.[0-9]+|[0-9]+\.?)[eE[+-]?[0-9]+]?
-            let start = i
-            if b == 0x2B || b == 0x2D { i += 1 }
-            var hasDot = false
-            var hasDigit = false
-            while i < count {
-                let c = bytes[i]
-                if c >= 0x30 && c <= 0x39 {
-                    hasDigit = true
-                    i += 1
-                } else if c == 0x2E, !hasDot {
-                    hasDot = true
-                    i += 1
+        init(slice: Substring) {
+            self.utf8 = slice.utf8
+            self.index = slice.utf8.startIndex
+            self.end = slice.utf8.endIndex
+        }
+
+        var currentIndex: Substring.UTF8View.Index { index }
+
+        mutating func advanceOneByteIfPossible() {
+            guard index < end else { return }
+            utf8.formIndex(after: &index)
+        }
+
+        mutating func skipSeparators() {
+            while index < end {
+                let b = utf8[index]
+                if b == 0x20 || b == 0x09 || b == 0x0A || b == 0x0D || b == 0x2C {
+                    utf8.formIndex(after: &index)
                 } else {
                     break
                 }
             }
-            if hasDigit, i < count, bytes[i] == 0x65 || bytes[i] == 0x45 {
-                let expIdx = i
-                i += 1
-                if i < count, bytes[i] == 0x2B || bytes[i] == 0x2D { i += 1 }
-                var expDigits = false
-                while i < count, bytes[i] >= 0x30 && bytes[i] <= 0x39 {
-                    expDigits = true
-                    i += 1
-                }
-                if !expDigits { i = expIdx }
-            }
-            if hasDigit, let val = Double(String(decoding: bytes[start..<i], as: UTF8.self)) {
-                tokens.append(.number(val))
-            } else if i == start {
-                i += 1
+        }
+
+        var isAtEnd: Bool {
+            mutating get {
+                skipSeparators()
+                return index >= end
             }
         }
-        return tokens
+
+        mutating func consumeCommandIfPresent() -> UInt8? {
+            skipSeparators()
+            guard index < end else { return nil }
+            let b = utf8[index]
+            if ((b >= 0x41 && b <= 0x5A) || (b >= 0x61 && b <= 0x7A)) && b != 0x65 && b != 0x45 {
+                utf8.formIndex(after: &index)
+                return b
+            }
+            return nil
+        }
+
+        mutating func peekIsNumber() -> Bool {
+            skipSeparators()
+            guard index < end else { return false }
+            let b = utf8[index]
+            return (b >= 0x30 && b <= 0x39) || b == 0x2B || b == 0x2D || b == 0x2E
+        }
+
+        mutating func nextNumber() -> Double? {
+            skipSeparators()
+            guard index < end else { return nil }
+            let start = index
+            var b = utf8[index]
+            if ((b >= 0x41 && b <= 0x5A) || (b >= 0x61 && b <= 0x7A)) && b != 0x65 && b != 0x45 {
+                return nil
+            }
+            var isNegative = false
+            if b == 0x2B || b == 0x2D {
+                isNegative = (b == 0x2D)
+                utf8.formIndex(after: &index)
+            }
+            var hasDot = false
+            var hasDigit = false
+            var mantissa: UInt64 = 0
+            var significantDigits = 0
+            var fracDigits = 0
+            var overflowedFastPath = false
+            while index < end {
+                b = utf8[index]
+                if b >= 0x30 && b <= 0x39 {
+                    hasDigit = true
+                    if !overflowedFastPath {
+                        if mantissa != 0 || b != 0x30 { significantDigits += 1 }
+                        if significantDigits <= 15 && fracDigits < 15 {
+                            mantissa = mantissa * 10 + UInt64(b - 0x30)
+                            if hasDot { fracDigits += 1 }
+                        } else {
+                            overflowedFastPath = true
+                        }
+                    }
+                    utf8.formIndex(after: &index)
+                } else if b == 0x2E, !hasDot {
+                    hasDot = true
+                    utf8.formIndex(after: &index)
+                } else {
+                    break
+                }
+            }
+            var hasExponent = false
+            if hasDigit, index < end, utf8[index] == 0x65 || utf8[index] == 0x45 {
+                let expStart = index
+                utf8.formIndex(after: &index)
+                if index < end, utf8[index] == 0x2B || utf8[index] == 0x2D { utf8.formIndex(after: &index) }
+                var expDigits = false
+                while index < end, utf8[index] >= 0x30 && utf8[index] <= 0x39 {
+                    expDigits = true
+                    utf8.formIndex(after: &index)
+                }
+                if expDigits {
+                    hasExponent = true
+                } else {
+                    index = expStart
+                }
+            }
+            guard hasDigit else {
+                if index == start, index < end { utf8.formIndex(after: &index) }
+                return nil
+            }
+            if !hasExponent, !overflowedFastPath {
+                let magnitude = fracDigits == 0 ? Double(mantissa) : Double(mantissa) / Self.pow10[fracDigits]
+                return isNegative ? -magnitude : magnitude
+            }
+            return Double(String(decoding: utf8[start..<index], as: UTF8.self))
+        }
     }
 
     private static func appendPathCommands(
-        _ d: String, into path: CGMutablePath, transform: CGAffineTransform, collectVertices: inout [CGPoint]
+        _ d: Substring, into path: CGMutablePath, transform: CGAffineTransform,
+        trackMarginBounds: (viewBox: CGSize, margin: CGFloat)?,
+        hasVertex: inout Bool, allVerticesOnMargin: inout Bool
     ) -> (didEmitSubpath: Bool, hasCurves: Bool) {
-        let tokens = tokenizePathData(d)
-        guard !tokens.isEmpty else { return (false, false) }
+        var scanner = SVGPathByteScanner(slice: d)
+        guard !scanner.isAtEnd else { return (false, false) }
 
-        var idx = 0
         var current = CGPoint.zero
         var subpathStart = CGPoint.zero
         var lastCubicControl: CGPoint?
         var lastQuadControl: CGPoint?
-        var activeCommand: Character = "M"
+        var activeCommand: UInt8 = 0x4D // 'M'
         var didEmit = false
         var hasCurves = false
 
-        func nextNumber() -> Double? {
-            guard idx < tokens.count, case .number(let val) = tokens[idx] else { return nil }
-            idx += 1
-            return val
-        }
-        func peekIsNumber() -> Bool {
-            guard idx < tokens.count, case .number = tokens[idx] else { return false }
-            return true
-        }
-        func recordPoint(_ pt: CGPoint) {
-            collectVertices.append(pt.applying(transform))
+        @inline(__always) func recordPoint(_ pt: CGPoint) {
+            guard let bounds = trackMarginBounds else { return }
+            hasVertex = true
+            guard allVerticesOnMargin else { return }
+            let transformed = pt.applying(transform)
+            let onEdge = transformed.x <= bounds.margin || transformed.x >= bounds.viewBox.width - bounds.margin
+                || transformed.y <= bounds.margin || transformed.y >= bounds.viewBox.height - bounds.margin
+            if !onEdge { allVerticesOnMargin = false }
         }
 
-        while idx < tokens.count {
-            if case .command(let cmd) = tokens[idx] {
+        while !scanner.isAtEnd {
+            let iterationStart = scanner.currentIndex
+            if let cmd = scanner.consumeCommandIfPresent() {
                 activeCommand = cmd
-                idx += 1
-                if cmd == "Z" || cmd == "z" {
+                if cmd == 0x5A || cmd == 0x7A { // 'Z' or 'z'
                     path.closeSubpath()
                     current = subpathStart
                     lastCubicControl = nil
@@ -285,9 +387,9 @@ nonisolated enum DanmakuSVGMaskParser {
             }
 
             switch activeCommand {
-            case "M", "m":
-                guard let x = nextNumber(), let y = nextNumber() else { break }
-                let target = activeCommand == "m" ? CGPoint(x: current.x + x, y: current.y + y) : CGPoint(x: x, y: y)
+            case 0x4D, 0x6D: // 'M', 'm'
+                guard let x = scanner.nextNumber(), let y = scanner.nextNumber() else { break }
+                let target = activeCommand == 0x6D ? CGPoint(x: current.x + x, y: current.y + y) : CGPoint(x: x, y: y)
                 path.move(to: target, transform: transform)
                 current = target
                 subpathStart = target
@@ -295,12 +397,12 @@ nonisolated enum DanmakuSVGMaskParser {
                 recordPoint(target)
                 lastCubicControl = nil
                 lastQuadControl = nil
-                activeCommand = (activeCommand == "m") ? "l" : "L"
+                activeCommand = (activeCommand == 0x6D) ? 0x6C : 0x4C // 'l' : 'L'
 
-            case "L", "l":
-                while peekIsNumber() {
-                    guard let x = nextNumber(), let y = nextNumber() else { break }
-                    let target = activeCommand == "l" ? CGPoint(x: current.x + x, y: current.y + y) : CGPoint(x: x, y: y)
+            case 0x4C, 0x6C: // 'L', 'l'
+                while scanner.peekIsNumber() {
+                    guard let x = scanner.nextNumber(), let y = scanner.nextNumber() else { break }
+                    let target = activeCommand == 0x6C ? CGPoint(x: current.x + x, y: current.y + y) : CGPoint(x: x, y: y)
                     path.addLine(to: target, transform: transform)
                     current = target
                     didEmit = true
@@ -309,9 +411,9 @@ nonisolated enum DanmakuSVGMaskParser {
                 lastCubicControl = nil
                 lastQuadControl = nil
 
-            case "H", "h":
-                while let x = nextNumber() {
-                    let targetX = activeCommand == "h" ? current.x + x : x
+            case 0x48, 0x68: // 'H', 'h'
+                while let x = scanner.nextNumber() {
+                    let targetX = activeCommand == 0x68 ? current.x + x : x
                     let target = CGPoint(x: targetX, y: current.y)
                     path.addLine(to: target, transform: transform)
                     current = target
@@ -321,9 +423,9 @@ nonisolated enum DanmakuSVGMaskParser {
                 lastCubicControl = nil
                 lastQuadControl = nil
 
-            case "V", "v":
-                while let y = nextNumber() {
-                    let targetY = activeCommand == "v" ? current.y + y : y
+            case 0x56, 0x76: // 'V', 'v'
+                while let y = scanner.nextNumber() {
+                    let targetY = activeCommand == 0x76 ? current.y + y : y
                     let target = CGPoint(x: current.x, y: targetY)
                     path.addLine(to: target, transform: transform)
                     current = target
@@ -333,13 +435,13 @@ nonisolated enum DanmakuSVGMaskParser {
                 lastCubicControl = nil
                 lastQuadControl = nil
 
-            case "C", "c":
-                while peekIsNumber() {
-                    guard let x1 = nextNumber(), let y1 = nextNumber(),
-                        let x2 = nextNumber(), let y2 = nextNumber(),
-                        let x = nextNumber(), let y = nextNumber()
+            case 0x43, 0x63: // 'C', 'c'
+                while scanner.peekIsNumber() {
+                    guard let x1 = scanner.nextNumber(), let y1 = scanner.nextNumber(),
+                        let x2 = scanner.nextNumber(), let y2 = scanner.nextNumber(),
+                        let x = scanner.nextNumber(), let y = scanner.nextNumber()
                     else { break }
-                    let isRel = activeCommand == "c"
+                    let isRel = activeCommand == 0x63
                     let c1 = isRel ? CGPoint(x: current.x + x1, y: current.y + y1) : CGPoint(x: x1, y: y1)
                     let c2 = isRel ? CGPoint(x: current.x + x2, y: current.y + y2) : CGPoint(x: x2, y: y2)
                     let target = isRel ? CGPoint(x: current.x + x, y: current.y + y) : CGPoint(x: x, y: y)
@@ -351,12 +453,12 @@ nonisolated enum DanmakuSVGMaskParser {
                     hasCurves = true
                 }
 
-            case "S", "s":
-                while peekIsNumber() {
-                    guard let x2 = nextNumber(), let y2 = nextNumber(),
-                        let x = nextNumber(), let y = nextNumber()
+            case 0x53, 0x73: // 'S', 's'
+                while scanner.peekIsNumber() {
+                    guard let x2 = scanner.nextNumber(), let y2 = scanner.nextNumber(),
+                        let x = scanner.nextNumber(), let y = scanner.nextNumber()
                     else { break }
-                    let isRel = activeCommand == "s"
+                    let isRel = activeCommand == 0x73
                     let c1 = lastCubicControl.map {
                         CGPoint(x: 2 * current.x - $0.x, y: 2 * current.y - $0.y)
                     } ?? current
@@ -370,12 +472,12 @@ nonisolated enum DanmakuSVGMaskParser {
                     hasCurves = true
                 }
 
-            case "Q", "q":
-                while peekIsNumber() {
-                    guard let x1 = nextNumber(), let y1 = nextNumber(),
-                        let x = nextNumber(), let y = nextNumber()
+            case 0x51, 0x71: // 'Q', 'q'
+                while scanner.peekIsNumber() {
+                    guard let x1 = scanner.nextNumber(), let y1 = scanner.nextNumber(),
+                        let x = scanner.nextNumber(), let y = scanner.nextNumber()
                     else { break }
-                    let isRel = activeCommand == "q"
+                    let isRel = activeCommand == 0x71
                     let c1 = isRel ? CGPoint(x: current.x + x1, y: current.y + y1) : CGPoint(x: x1, y: y1)
                     let target = isRel ? CGPoint(x: current.x + x, y: current.y + y) : CGPoint(x: x, y: y)
                     path.addQuadCurve(to: target, control: c1, transform: transform)
@@ -386,13 +488,13 @@ nonisolated enum DanmakuSVGMaskParser {
                     hasCurves = true
                 }
 
-            case "T", "t":
-                while peekIsNumber() {
-                    guard let x = nextNumber(), let y = nextNumber() else { break }
+            case 0x54, 0x74: // 'T', 't'
+                while scanner.peekIsNumber() {
+                    guard let x = scanner.nextNumber(), let y = scanner.nextNumber() else { break }
                     let c1 = lastQuadControl.map {
                         CGPoint(x: 2 * current.x - $0.x, y: 2 * current.y - $0.y)
                     } ?? current
-                    let target = activeCommand == "t" ? CGPoint(x: current.x + x, y: current.y + y) : CGPoint(x: x, y: y)
+                    let target = activeCommand == 0x74 ? CGPoint(x: current.x + x, y: current.y + y) : CGPoint(x: x, y: y)
                     path.addQuadCurve(to: target, control: c1, transform: transform)
                     current = target
                     lastQuadControl = c1
@@ -402,7 +504,10 @@ nonisolated enum DanmakuSVGMaskParser {
                 }
 
             default:
-                while peekIsNumber() { _ = nextNumber() }
+                while scanner.peekIsNumber() { _ = scanner.nextNumber() }
+            }
+            if scanner.currentIndex == iterationStart {
+                scanner.advanceOneByteIfPossible()
             }
         }
         return (didEmit, hasCurves)

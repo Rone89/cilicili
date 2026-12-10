@@ -2858,13 +2858,12 @@ nonisolated final class RemoteImageDecodedMemoryStore: @unchecked Sendable {
     private struct MetadataState {
         var keys = Set<String>()
         var bucketsByIdentity: [String: [BucketEntry]] = [:]
+        var sourcePixelSizes: [String: CGSize] = [:]
     }
     private let cache = NSCache<NSString, UIImage>()
-    private let sourcePixelSizes = NSCache<NSString, NSValue>()
     private let metadataLock = OSAllocatedUnfairLock<MetadataState>(initialState: MetadataState())
     init() {
         let initialBudget = RemoteImageAdaptiveBudget.current
-        sourcePixelSizes.countLimit = 2_048
         cache.countLimit = initialBudget.memoryEntryLimit
         cache.totalCostLimit = initialBudget.memoryCostLimit
     }
@@ -2916,15 +2915,18 @@ nonisolated final class RemoteImageDecodedMemoryStore: @unchecked Sendable {
         return bestEntry?.image
     }
     func sourcePixelSize(forIdentity identity: String) -> CGSize? {
-        sourcePixelSizes.object(forKey: identity as NSString)?.cgSizeValue
+        metadataLock.withLock { $0.sourcePixelSizes[identity] }
     }
     func store(_ image: UIImage, forCacheKey key: String, identity: String, sourcePixelSize: CGSize?) {
-        if let sourcePixelSize {
-            sourcePixelSizes.setObject(NSValue(cgSize: sourcePixelSize), forKey: identity as NSString)
-        }
         let parsedPixelSize = Self.parsedPixelSize(fromCacheKey: key)
         cache.setObject(image, forKey: key as NSString, cost: image.memoryCost)
         metadataLock.withLock { state in
+            if let sourcePixelSize {
+                if state.sourcePixelSizes.count >= 2_048, state.sourcePixelSizes[identity] == nil {
+                    state.sourcePixelSizes.removeAll(keepingCapacity: true)
+                }
+                state.sourcePixelSizes[identity] = sourcePixelSize
+            }
             state.keys.insert(key)
             if let parsedPixelSize {
                 var list = state.bucketsByIdentity[identity] ?? []

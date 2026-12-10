@@ -393,14 +393,74 @@ private struct StableVideoTitleLabel: UIViewRepresentable {
 
 extension String {
     var prefersCharacterWrappingForCJKText: Bool {
-        unicodeScalars.contains { scalar in
-            switch scalar.value {
-            case 0x3400...0x4DBF, 0x4E00...0x9FFF, 0xF900...0xFAFF, 0x20000...0x2A6DF, 0x2A700...0x2B73F,
-                0x2B740...0x2B81F, 0x2B820...0x2CEAF, 0x3040...0x309F, 0x30A0...0x30FF, 0xAC00...0xD7AF:
-                true
-            default: false
+        let utf8 = self.utf8
+        let end = utf8.endIndex
+        var idx = utf8.startIndex
+        while idx < end {
+            let b0 = utf8[idx]
+            if b0 < 0x80 {
+                utf8.formIndex(after: &idx)
+                continue
             }
+            if b0 < 0xE0 {
+                // 2-byte UTF-8 (U+0080...U+07FF): never CJK
+                utf8.formIndex(after: &idx)
+                if idx < end { utf8.formIndex(after: &idx) }
+                continue
+            }
+            if b0 < 0xF0 {
+                // 3-byte UTF-8
+                if b0 >= 0xE5 && b0 <= 0xE9 { return true } // U+5000...U+9FFF (most CJK hits immediately)
+                if b0 == 0xEB || b0 == 0xEC { return true } // U+B000...U+CFFF (Hangul)
+                let i1 = utf8.index(after: idx)
+                guard i1 < end else { return false }
+                let b1 = utf8[i1]
+                let i2 = utf8.index(after: i1)
+                guard i2 < end else { return false }
+                let b2 = utf8[i2]
+                switch b0 {
+                case 0xE3:
+                    // U+3040...U+30FF (b1 in 0x81...0x83) or U+3400...U+3FFF (b1 >= 0x90)
+                    if (b1 >= 0x81 && b1 <= 0x83) || b1 >= 0x90 { return true }
+                case 0xE4:
+                    // U+4000...U+4DBF (b1 <= 0xB6) or U+4E00...U+4FFF (b1 >= 0xB8)
+                    if b1 <= 0xB6 || b1 >= 0xB8 { return true }
+                case 0xEA:
+                    // U+AC00...U+AFFF (b1 >= 0xB0)
+                    if b1 >= 0xB0 { return true }
+                case 0xED:
+                    // U+D000...U+D7AF
+                    if b1 < 0x9E || (b1 == 0x9E && b2 <= 0xAF) { return true }
+                case 0xEF:
+                    // U+F900...U+FAFF
+                    if b1 >= 0xA4 && b1 <= 0xAB { return true }
+                default:
+                    break
+                }
+                idx = utf8.index(after: i2)
+                continue
+            }
+            // 4-byte UTF-8 (U+10000...U+10FFFF)
+            let i1 = utf8.index(after: idx)
+            guard i1 < end else { return false }
+            let i2 = utf8.index(after: i1)
+            guard i2 < end else { return false }
+            let i3 = utf8.index(after: i2)
+            guard i3 < end else { return false }
+            if b0 == 0xF0 {
+                let scalar =
+                    (UInt32(b0 & 0x07) << 18) | (UInt32(utf8[i1] & 0x3F) << 12)
+                    | (UInt32(utf8[i2] & 0x3F) << 6) | UInt32(utf8[i3] & 0x3F)
+                switch scalar {
+                case 0x20000...0x2A6DF, 0x2A700...0x2B73F, 0x2B740...0x2B81F, 0x2B820...0x2CEAF:
+                    return true
+                default:
+                    break
+                }
+            }
+            idx = utf8.index(after: i3)
         }
+        return false
     }
 }
 
@@ -464,9 +524,7 @@ enum InlineTextExpansion {
         while cursor < initialEnd {
             let seq = characters.rangeOfComposedCharacterSequence(at: cursor)
             let next = NSMaxRange(seq)
-            if next <= initialEnd,
-                !characters.substring(with: seq).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            {
+            if next <= initialEnd, !isWhitespaceSequence(seq, in: characters) {
                 boundaries.append(next)
             }
             cursor = max(next, cursor + 1)
@@ -498,21 +556,37 @@ enum InlineTextExpansion {
         if let cacheKey { previewCache.setObject(PreviewCacheEntry(resolved), forKey: cacheKey as NSString) }
         return resolved
     }
-    private static func fastFitsWithinLineLimit(_ text: NSAttributedString, width: CGFloat, lineLimit: Int) -> Bool {
-        var hasAttachment = false
-        text.enumerateAttribute(
-            .attachment, in: NSRange(location: 0, length: text.length), options: .longestEffectiveRangeNotRequired
-        ) { value, _, stop in
-            if value != nil {
-                hasAttachment = true
-                stop.pointee = true
+    @inline(__always) private static func isWhitespaceSequence(_ seq: NSRange, in characters: NSString) -> Bool {
+        if seq.length == 1 {
+            let unit = characters.character(at: seq.location)
+            if (unit >= 0x21 && unit <= 0x7E) || (unit >= 0x4E00 && unit <= 0x9FFF) { return false }
+            if unit == 0x20 || unit == 0x09 || unit == 0x0A || unit == 0x0D || unit == 0x0B || unit == 0x0C
+                || unit == 0x00A0 || unit == 0x3000 || unit == 0x2028 || unit == 0x2029
+            {
+                return true
             }
+            if let scalar = UnicodeScalar(unit) {
+                return CharacterSet.whitespacesAndNewlines.contains(scalar)
+            }
+            return false
         }
-        guard !hasAttachment else { return false }
+        return characters.substring(with: seq).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+    private static func fastFitsWithinLineLimit(_ text: NSAttributedString, width: CGFloat, lineLimit: Int) -> Bool {
+        let rawString = text.string
         var newlineCount = 0
-        for scalar in text.string.unicodeScalars where scalar == "\n" || scalar == "\r" {
-            newlineCount += 1
-            if newlineCount >= lineLimit { return false }
+        var prev2: UInt8 = 0
+        var prev1: UInt8 = 0
+        for byte in rawString.utf8 {
+            if byte == 0x0A || byte == 0x0D {
+                newlineCount += 1
+                if newlineCount >= lineLimit { return false }
+            } else if byte == 0xBC, prev2 == 0xEF, prev1 == 0xBF {
+                // U+FFFC (NSAttachmentCharacter): defer to TextKit layout
+                return false
+            }
+            prev2 = prev1
+            prev1 = byte
         }
         let attrs = text.attributes(at: 0, effectiveRange: nil)
         let baseLineHeight = max(

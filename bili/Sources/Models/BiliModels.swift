@@ -2998,8 +2998,62 @@ nonisolated enum DynamicJSONValue: Codable, Hashable, Sendable {
     private static let textLookupKeys = ["text", "orig_text", "raw_text", "content", "summary", "desc", "title"]
     private static let majorFallbackKeys = ["common", "article", "pgc", "courses", "music", "medialist", "ugc_season"]
     init(from decoder: Decoder) throws {
+        if let single = try? decoder.singleValueContainer() {
+            if single.decodeNil() {
+                self = .null
+                return
+            }
+            if let value = try? single.decode(String.self) {
+                self = .string(value)
+                return
+            }
+            if let object = try? decoder.container(keyedBy: DynamicCodingKey.self) {
+                let keys = object.allKeys
+                var values = [String: DynamicJSONValue](minimumCapacity: keys.count)
+                for key in keys {
+                    values[key.stringValue] = try? object.decode(DynamicJSONValue.self, forKey: key)
+                }
+                self = .object(values)
+                return
+            }
+            if let value = try? single.decode(Int.self) {
+                self = .number(String(value))
+                return
+            }
+            if var array = try? decoder.unkeyedContainer() {
+                var values = [DynamicJSONValue]()
+                if let count = array.count { values.reserveCapacity(count) }
+                while !array.isAtEnd {
+                    if let value = try? array.decode(DynamicJSONValue.self) {
+                        values.append(value)
+                    } else { _ = try? array.decode(DynamicDiscardedValue.self) }
+                }
+                self = .array(values)
+                return
+            }
+            if let value = try? single.decode(Bool.self) {
+                self = .bool(value)
+                return
+            }
+            if let value = try? single.decode(Double.self) {
+                self = .number(BiliFormatters.fixedDecimal(value, fractionDigits: 3))
+                return
+            }
+            self = .null
+            return
+        }
+        if let object = try? decoder.container(keyedBy: DynamicCodingKey.self) {
+            let keys = object.allKeys
+            var values = [String: DynamicJSONValue](minimumCapacity: keys.count)
+            for key in keys {
+                values[key.stringValue] = try? object.decode(DynamicJSONValue.self, forKey: key)
+            }
+            self = .object(values)
+            return
+        }
         if var array = try? decoder.unkeyedContainer() {
             var values = [DynamicJSONValue]()
+            if let count = array.count { values.reserveCapacity(count) }
             while !array.isAtEnd {
                 if let value = try? array.decode(DynamicJSONValue.self) {
                     values.append(value)
@@ -3008,25 +3062,7 @@ nonisolated enum DynamicJSONValue: Codable, Hashable, Sendable {
             self = .array(values)
             return
         }
-        if let object = try? decoder.container(keyedBy: DynamicCodingKey.self) {
-            var values = [String: DynamicJSONValue]()
-            for key in object.allKeys { values[key.stringValue] = try? object.decode(DynamicJSONValue.self,
-                forKey: key) }
-            self = .object(values)
-            return
-        }
-        let single = try decoder.singleValueContainer()
-        if single.decodeNil() {
-            self = .null
-        } else if let value = try? single.decode(String.self) {
-            self = .string(value)
-        } else if let value = try? single.decode(Int.self) {
-            self = .number(String(value))
-        } else if let value = try? single.decode(Double.self) {
-            self = .number(BiliFormatters.fixedDecimal(value, fractionDigits: 3))
-        } else if let value = try? single.decode(Bool.self) {
-            self = .bool(value)
-        } else { self = .null }
+        self = .null
     }
     func encode(to encoder: Encoder) throws {
         switch self {

@@ -2202,13 +2202,41 @@ enum DanmakuSharedTextGlyphCache {
     ) -> String {
         let widthBucket = viewportWidth > 640 ? 1 : 0
         let scaleBucket = Int((max(scale, 1) * 100).rounded())
-        var base =
-            "\(item.text)|\(item.color)|\(Int(item.fontSize))|\(item.mode)|\(widthBucket)|\(settings.danmakuKit.fontWeight)|\(settings.danmakuKit.fontScale)|s\(scaleBucket)"
-        if item.colorful != 0 { base += "|c\(item.colorful)" }
-        if item.isSelfSent { base += "|self" }
-        if item.mergedCount > 1 { base += "|x\(item.mergedCount)" }
+        var base = String()
+        base.reserveCapacity(item.text.utf8.count + (item.inlineEmotes.isEmpty ? 48 : 96))
+        base.append(item.text)
+        base.append("|")
+        base.append(String(item.color))
+        base.append("|")
+        base.append(String(Int(item.fontSize)))
+        base.append("|")
+        base.append(String(item.mode))
+        base.append("|")
+        base.append(String(widthBucket))
+        base.append("|")
+        base.append(String(describing: settings.danmakuKit.fontWeight))
+        base.append("|")
+        base.append(String(Double(settings.danmakuKit.fontScale)))
+        base.append("|s")
+        base.append(String(scaleBucket))
+        if item.colorful != 0 {
+            base.append("|c")
+            base.append(String(item.colorful))
+        }
+        if item.isSelfSent { base.append("|self") }
+        if item.mergedCount > 1 {
+            base.append("|x")
+            base.append(String(item.mergedCount))
+        }
         if !item.inlineEmotes.isEmpty {
-            base += "|" + item.inlineEmotes.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value.url)" }.joined(separator: ",")
+            base.append("|")
+            let sorted = item.inlineEmotes.sorted { $0.key < $1.key }
+            for (index, entry) in sorted.enumerated() {
+                if index > 0 { base.append(",") }
+                base.append(entry.key)
+                base.append("=")
+                base.append(entry.value.url)
+            }
         }
         return base
     }
@@ -2237,7 +2265,6 @@ enum DanmakuSharedTextGlyphCache {
         let width = max(viewportWidth, 1)
         let key = Self.cacheKey(
             for: item, viewportWidth: width, settings: settings, scale: resolvedDisplayScale)
-        let nsKey = key as NSString
         if let cached = textCache.object(forKey: key) {
             if cached.missingEmoteURLs.isEmpty { return cached }
             if !cached.missingEmoteURLs.contains(where: { cachedEmoteImageProvider($0) != nil }) {
@@ -2246,7 +2273,8 @@ enum DanmakuSharedTextGlyphCache {
             }
             textCache.removeObject(forKey: key)
         }
-        if item.inlineEmotes.isEmpty,
+        let nsKey: NSString? = item.inlineEmotes.isEmpty ? (key as NSString) : nil
+        if let nsKey,
             let shared = DanmakuSharedTextGlyphCache.object(forKey: nsKey)
         {
             textCache.setObject(shared, forKey: key, cost: shared.image.bytesPerRow * shared.image.height)
@@ -2260,7 +2288,7 @@ enum DanmakuSharedTextGlyphCache {
         let result = built.cached
         let cost = result.image.bytesPerRow * result.image.height
         textCache.setObject(result, forKey: key, cost: cost)
-        if item.inlineEmotes.isEmpty {
+        if let nsKey {
             DanmakuSharedTextGlyphCache.setObject(result, forKey: nsKey, cost: cost)
         }
         if !built.missingImageURLs.isEmpty {
