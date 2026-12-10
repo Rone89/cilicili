@@ -2386,6 +2386,8 @@ private struct AppFullWidthVideoSheetPresentedModifier<SheetContent: View>: View
     let allowBackgroundInteraction: Bool
     let shortContentFraction: CGFloat
     let customDetents: Set<PresentationDetent>?
+    let selectedDetent: Binding<PresentationDetent>?
+    let overrideColorScheme: ColorScheme?
     let anchorsToSplitCommentsColumn: Bool
     let anchorsToSplitPlayerColumn: Bool
     let splitSelectionItemCount: Int?
@@ -2393,7 +2395,7 @@ private struct AppFullWidthVideoSheetPresentedModifier<SheetContent: View>: View
     let sheetContent: () -> SheetContent
 
     func body(content: Content) -> some View {
-        let resolvedSheetColorScheme = AppSheetAppearancePolicy.resolvedColorScheme(
+        let resolvedSheetColorScheme = overrideColorScheme ?? AppSheetAppearancePolicy.resolvedColorScheme(
             appContentColorScheme: appContentColorScheme,
             inheritedColorScheme: inheritedColorScheme
         )
@@ -2406,7 +2408,7 @@ private struct AppFullWidthVideoSheetPresentedModifier<SheetContent: View>: View
             && !context.usesFullscreenLayout
         let belowHeight = context.belowVideoDetentHeight
         let stackedBelowSpec: AppStackedBelowVideoSheetSpec? =
-            (!usesSplitCommentsSheet && !usesSplitPlayerSheet && customDetents == nil)
+            (!usesSplitCommentsSheet && !usesSplitPlayerSheet && customDetents == nil && selectedDetent == nil)
             ? belowHeight.map {
                 AppSheetSizingPolicy.stackedBelowVideoSheetSpec(
                     kind: kind,
@@ -2469,8 +2471,12 @@ private struct AppFullWidthVideoSheetPresentedModifier<SheetContent: View>: View
                         )
                     )
                 } else {
-                    let configured = baseSheet
-                        .presentationDetents(detents)
+                    let detentedBase: AnyView = if let selectedDetent {
+                        AnyView(baseSheet.presentationDetents(detents, selection: selectedDetent))
+                    } else {
+                        AnyView(baseSheet.presentationDetents(detents))
+                    }
+                    let configured = detentedBase
                         .presentationDragIndicator(.visible)
                         .modifier(
                             AppSheetBackgroundInteractionModifier(
@@ -2754,6 +2760,8 @@ extension View {
         allowBackgroundInteraction: Bool = true,
         shortContentFraction: CGFloat = 0.42,
         customDetents: Set<PresentationDetent>? = nil,
+        selectedDetent: Binding<PresentationDetent>? = nil,
+        overrideColorScheme: ColorScheme? = nil,
         anchorsToSplitCommentsColumn: Bool = false,
         anchorsToSplitPlayerColumn: Bool = false,
         splitSelectionItemCount: Int? = nil,
@@ -2768,6 +2776,8 @@ extension View {
                 allowBackgroundInteraction: allowBackgroundInteraction,
                 shortContentFraction: shortContentFraction,
                 customDetents: customDetents,
+                selectedDetent: selectedDetent,
+                overrideColorScheme: overrideColorScheme,
                 anchorsToSplitCommentsColumn: anchorsToSplitCommentsColumn,
                 anchorsToSplitPlayerColumn: anchorsToSplitPlayerColumn,
                 splitSelectionItemCount: splitSelectionItemCount,

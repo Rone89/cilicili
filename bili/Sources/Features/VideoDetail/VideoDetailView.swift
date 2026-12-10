@@ -722,17 +722,16 @@ private struct VideoDetailSheetHostModifier: ViewModifier {
                     isShowingCastSelection = isShowing
                 }
             }
-            .appFullWidthVideoSheet(
+            .appPlayerCastVideoSheet(
                 isPresented: $isShowingCastSelection,
                 context: sheetContext,
-                kind: .mediumOrLarge,
                 anchorsToSplitPlayerColumn: true
             ) {
                 if let player = viewModel.stablePlayerViewModel {
                     PlayerCastSheet(
                         request: .videoDetail(detailViewModel: viewModel, viewModel: player),
                         usesLandscapePanel: false,
-                        embedsNavigationStack: true,
+                        embedsNavigationStack: false,
                         usesBelowVideoSheetPresentation: true,
                         onClose: {
                             isShowingCastSelection = false

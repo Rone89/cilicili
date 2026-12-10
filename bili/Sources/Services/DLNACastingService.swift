@@ -83,7 +83,7 @@ nonisolated enum DLNACastError: LocalizedError, Equatable, Sendable {
                 "投屏设备返回错误（HTTP \(statusCode)）"
             }
         case .localNetworkRestricted:
-            "系统限制了局域网组播发现，请确认已开启「本地网络」权限，或点击右上角手动添加设备地址"
+            "系统限制了局域网组播发现，请前往系统设置确认已开启「本地网络」权限后重试"
         case .noLocalWiFiInterface:
             "未检测到可用 Wi-Fi 局域网连接，请先连接与电视相同的 Wi-Fi"
         case .proxyStartFailed(let message):

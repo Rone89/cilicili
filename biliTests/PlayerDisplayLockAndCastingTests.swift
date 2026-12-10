@@ -1,6 +1,7 @@
 import AVFoundation
 import AVKit
 import CoreGraphics
+import SwiftUI
 import UIKit
 import XCTest
 
@@ -297,5 +298,114 @@ final class PlayerDisplayLockAndCastingTests: XCTestCase {
 
         let escaped = DLNACastingProtocolHelpers.xmlEscape("A&B <1> \"test\" 'ok'")
         XCTAssertEqual(escaped, "A&amp;B &lt;1&gt; &quot;test&quot; &apos;ok&apos;")
+    }
+
+    // MARK: - 5. 音乐播放器风格投屏控台策略
+
+    func testCastConsoleActiveRoutePrecedence() {
+        let none = PlayerCastConsolePolicy.activeRoute(dlnaDeviceName: nil, airPlayRouteName: "   ")
+        XCTAssertEqual(none, .none)
+        XCTAssertFalse(none.isActive)
+        XCTAssertNil(none.protocolBadge)
+
+        let airPlay = PlayerCastConsolePolicy.activeRoute(dlnaDeviceName: nil, airPlayRouteName: "客厅 Apple TV")
+        XCTAssertEqual(airPlay, .airPlay(routeName: "客厅 Apple TV"))
+        XCTAssertTrue(airPlay.isActive)
+        XCTAssertTrue(airPlay.isAirPlay)
+        XCTAssertFalse(airPlay.isDLNA)
+        XCTAssertEqual(airPlay.protocolBadge, "AirPlay")
+
+        let dlnaPreferred = PlayerCastConsolePolicy.activeRoute(
+            dlnaDeviceName: "客厅小米电视",
+            airPlayRouteName: "客厅 Apple TV"
+        )
+        XCTAssertEqual(dlnaPreferred, .dlna(deviceName: "客厅小米电视"))
+        XCTAssertTrue(dlnaPreferred.isDLNA)
+        XCTAssertEqual(dlnaPreferred.protocolBadge, "DLNA")
+    }
+
+    func testCastConsolePortraitDynamicDetentExpansion() {
+        let pickerDetent = PlayerCastConsolePolicy.resolvedPickerDetent(
+            belowVideoHeight: 540.6,
+            portraitMaxFraction: nil
+        )
+        XCTAssertEqual(pickerDetent, .height(540))
+
+        let clampedPicker = PlayerCastConsolePolicy.resolvedPickerDetent(
+            belowVideoHeight: 180,
+            portraitMaxFraction: nil
+        )
+        XCTAssertEqual(clampedPicker, .height(PlayerCastConsolePolicy.minimumPickerDetentHeight))
+
+        let fractionPicker = PlayerCastConsolePolicy.resolvedPickerDetent(
+            belowVideoHeight: nil,
+            portraitMaxFraction: 0.68
+        )
+        XCTAssertEqual(fractionPicker, .fraction(0.68))
+
+        XCTAssertEqual(
+            PlayerCastConsolePolicy.preferredPortraitDetent(isAnyCastActive: false, pickerDetent: pickerDetent),
+            pickerDetent
+        )
+        XCTAssertEqual(
+            PlayerCastConsolePolicy.preferredPortraitDetent(isAnyCastActive: true, pickerDetent: pickerDetent),
+            .large
+        )
+    }
+
+    func testCastConsoleArtworkBreathingAndAccessibilityPolicy() {
+        XCTAssertEqual(PlayerCastConsolePolicy.artworkScale(isPlaying: true, reduceMotion: false), 1.0, accuracy: 0.0001)
+        XCTAssertEqual(
+            PlayerCastConsolePolicy.artworkScale(isPlaying: false, reduceMotion: false),
+            PlayerCastConsolePolicy.pausedArtworkScale,
+            accuracy: 0.0001
+        )
+        XCTAssertEqual(PlayerCastConsolePolicy.artworkScale(isPlaying: false, reduceMotion: true), 1.0, accuracy: 0.0001)
+
+        XCTAssertFalse(
+            PlayerCastConsolePolicy.prefersOpaqueAccessibilitySurface(
+                reduceTransparency: false,
+                colorSchemeContrast: .standard
+            )
+        )
+        XCTAssertTrue(
+            PlayerCastConsolePolicy.prefersOpaqueAccessibilitySurface(
+                reduceTransparency: true,
+                colorSchemeContrast: .standard
+            )
+        )
+        XCTAssertTrue(
+            PlayerCastConsolePolicy.prefersOpaqueAccessibilitySurface(
+                reduceTransparency: false,
+                colorSchemeContrast: .increased
+            )
+        )
+    }
+
+    func testCastConsoleMetadataAndTimestampFormatting() {
+        XCTAssertEqual(
+            PlayerCastConsolePolicy.formattedMetadataSubtitle(
+                authorName: "国球汇官方",
+                qualityTitle: "1080P+",
+                isLive: false
+            ),
+            "国球汇官方 · 1080P+"
+        )
+        XCTAssertEqual(
+            PlayerCastConsolePolicy.formattedMetadataSubtitle(authorName: "主播A", qualityTitle: nil, isLive: true),
+            "主播A · 直播中"
+        )
+        XCTAssertEqual(
+            PlayerCastConsolePolicy.formattedMetadataSubtitle(authorName: nil, qualityTitle: nil, isLive: false),
+            "哔哩哔哩视频"
+        )
+
+        let shortTimes = PlayerCastConsolePolicy.formattedElapsedAndRemaining(current: 134, duration: 325)
+        XCTAssertEqual(shortTimes.elapsed, "02:14")
+        XCTAssertEqual(shortTimes.remaining, "-03:11")
+
+        let longTimes = PlayerCastConsolePolicy.formattedElapsedAndRemaining(current: 3665, duration: 4000)
+        XCTAssertEqual(longTimes.elapsed, "1:01:05")
+        XCTAssertEqual(longTimes.remaining, "-05:35")
     }
 }

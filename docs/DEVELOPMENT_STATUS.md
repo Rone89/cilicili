@@ -1731,3 +1731,27 @@
   - 复用主仓共享 `Xcode-27` 缓存完成 Release 编译（`** BUILD SUCCEEDED **`，日志见 `build/logs/device-install-Release-build804.log`），签名校验通过（SHA-256 `25fe542fdbfb4ded10c25ada228402d8daa5df1d4507770cf5e9fb932ec706b0`），已原位安装并拉起至真机 `RCe2027`（`devicectl` 确认 `2.1 (804)`）。
 - **待真机实测确认**：
   - 确认全屏顶栏投屏按钮恢复标准正圆、时间电量胶囊左缘无畸变，且竖屏与横屏下 `airplayvideo` 图标均处于视觉正中。
+
+### 本轮重构（2026-12-11：将投屏弹窗升级为 Apple Music 风格「Now Casting」沉浸遥控台并统一 AirPlay / DLNA 播控，Build 806）
+- **分支与工作区**：`/Users/rayc/Desktop/ccswift/build/worktrees/2.1.1`，分支 `2.1.1`（承接 `24b5049d`，本地提交未推送；主仓 `/Users/rayc/Desktop/ccswift` 保持干净未改动）。6 处配置 `CURRENT_PROJECT_VERSION` 递增至 `806`（`MARKETING_VERSION = 2.1`）。
+- **已实现改动**：
+  1. **Apple Music 风格投屏控台与纯逻辑策略层**（[PlayerCastSheet.swift](bili/Sources/Features/Player/PlayerCastSheet.swift)）：
+     - 新增 `PlayerCastActiveRoute` 与 `PlayerCastConsolePolicy`（纯函数策略层）：统一协议优先级（DLNA > AirPlay > 未连接）、竖屏未连接/已连接动态高度档位、封面播放/暂停呼吸缩放（`1.0 ↔ 0.935`，`Reduce Motion` 自动关闭）、UP 主/清晰度副标题拼接、已播/剩余时间戳格式化及高对比/降低透明度纯底色降级判断。
+     - 视觉分层遵循 Apple HIG：以当前视频/直播 `16:9` 封面构建动态模糊氛围背景与双段暗色对比遮罩（`36% → 58% → 82%`），无障碍降级切 `#14151A` 纯色高对比底；仅状态胶囊、`64pt` 播放/暂停主钮、`···` 菜单钮及底部 Dock 激活态使用 Liquid Glass，封面卡片与设备列表留在内容层。
+     - 统一 **AirPlay 与 DLNA** 遥控台：DLNA 接入 `DLNACastSessionManager` 播控、自定义弹性进度条（`PlayerCastElasticSlider`）及电视端 `RenderingControl` 音量条；AirPlay 通过独立观察器（`PlayerCastLocalTransportBridge` / `PlayerCastLocalScrubberRow`）直连本地 `PlayerStateViewModel` 播/停/±15s/进度拖拽（避免 1Hz 刷新重绘模糊背景），音量栏采用 iOS 原生 `MPVolumeView`（`PlayerAirPlaySystemVolumeView`）。
+     - 竖屏支持三态流转：**未连接选设备**（视频下方半屏，不遮挡上方播放画面）→ **连接后自动平滑展开 `.large` 全高沉浸控台**（居中 16:9 封面、标题/UP 主/清晰度、`···` 渐进收纳菜单、点播弹性条/直播 `LIVE` 条、拇指区播控、音量条、底部 3 钮 Dock `AirPlay / 切换设备 / 退出投屏`）→ **原地切换设备**（大封面收折为顶部迷你播控头，下方展示 AirPlay + DLNA 列表，底部 Dock 常驻）。
+     - 横屏全屏 `PlayerCastLandscapeDrawerOverlay` 同步升级为氛围背景右侧抽屉（`344–396pt`），连接后顶部提供「遥控台 / 切换设备」分段切换与紧凑横向封面头，无纵高溢出。
+     - 按用户确认彻底**移除弹窗内手动添加设备功能**（移除 `+` 按钮、手动 XML 地址输入弹窗及相关提示文案），同步清理 [DLNACastingService.swift](bili/Sources/Services/DLNACastingService.swift) 中过时的「点击右上角手动添加设备地址」错误文案。
+  2. **竖屏动态展开 Sheet 支持**（[AppNativeSheetPresentation.swift](bili/Sources/DesignSystem/AppNativeSheetPresentation.swift)、[VideoDetailView.swift](bili/Sources/Features/VideoDetail/VideoDetailView.swift)、[LiveRoomDetailView.swift](bili/Sources/Features/Live/LiveRoomDetailView.swift)）：
+     - 为 `appFullWidthVideoSheet(isPresented:...)` 增加可选的 `selectedDetent` 与 `overrideColorScheme` 参数，并新增 `appPlayerCastVideoSheet(...)` 修饰符：未连接停靠在视频下方高度（允许与上方视频交互），连接 AirPlay 或 DLNA 后自动动画展开至 `.large`，断开后自动回缩至选设备档位，并锁定深色 Sheet 外观以确保浅色系统主题下顶部抓手与系统菜单视觉统一。
+  3. **新增单元测试**（[PlayerDisplayLockAndCastingTests.swift](biliTests/PlayerDisplayLockAndCastingTests.swift)）：
+     - 新增 4 组策略单测（`testCastConsoleActiveRoutePrecedence`、`testCastConsolePortraitDynamicDetentExpansion`、`testCastConsoleArtworkBreathingAndAccessibilityPolicy`、`testCastConsoleMetadataAndTimestampFormatting`），该测试类扩展至 17 项。
+- **已验证结果**（共享 `Xcode-27` 缓存，基线模拟器 `iPhone 18 Pro Max` / iOS `27.0` / `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，`-parallel-testing-enabled NO`）：
+  - Build `805`：4 组测试共 **35/35 全部通过**（`PlayerDisplayLockAndCastingTests` 17/17、`AppleHIGPartThreePlayerAndSheetsTests` 5/5、`SheetAppearanceAndTitleWrapTests` 5/5、`LiveRoomPlaybackLifecycleTests` 8/8，`** TEST SUCCEEDED **`）。
+  - Build `806`（将 `PlayerCastActiveRoute` 标为 `nonisolated` 消除新增测试 Swift 6 告警后复跑）：`PlayerDisplayLockAndCastingTests` **17/17 全部通过**（`** TEST SUCCEEDED **`），`PlayerCastSheet.swift` 与新增测试代码零编译告警。
+- **待真机实测确认**：
+  - 尚未安装 Build `806` 至物理真机 `RCe2027`；待用户发出装机指令后编译安装至真机，实测：
+    1. 未连接打开投屏保持视频下方半屏，连上 AirPlay 或 DLNA 后平滑展开为全高 Apple Music 沉浸控台，下拉/点右上角 `×` 可随时收起；
+    2. AirPlay 与 DLNA 均可在同一控台完成播放/暂停、±15s、进度拖拽、原生系统音量（AirPlay）/ 电视音量（DLNA）与原地切换设备；
+    3. 横屏全屏右侧抽屉的「遥控台 / 切换设备」切换及浅色系统主题下的深色沉浸外观一致性；
+    4. 弹窗各状态均不再出现任何手动添加设备入口。
