@@ -16,6 +16,11 @@ final class MineSearchCatalogTests: XCTestCase {
         XCTAssertEqual(MineSearchCatalog.search("视频简介").map(\.id), ["detail-comment-settings"])
         XCTAssertEqual(MineSearchCatalog.search("左右滑切换简介和评论").map(\.id), ["detail-comment-settings"])
         XCTAssertEqual(MineSearchCatalog.search("全局右滑返回").map(\.id), ["detail-comment-settings"])
+        XCTAssertEqual(MineSearchCatalog.search("竖屏视频默认 16:9 窗口").map(\.id), ["detail-comment-settings"])
+        XCTAssertEqual(MineSearchCatalog.search("竖屏视频").map(\.id), ["detail-comment-settings"])
+        XCTAssertEqual(MineSearchCatalog.search("下拉放大视频").map(\.id), ["detail-comment-settings"])
+        XCTAssertEqual(MineSearchCatalog.search("顶部16:9").map(\.id), ["detail-comment-settings"])
+        XCTAssertTrue(MineSearchCatalog.search("评论弹窗不展开到最大高度").isEmpty)
     }
     func testSearchReturnsNoResultsForEmptyOrUnknownQuery() {
         XCTAssertTrue(MineSearchCatalog.search("   ").isEmpty)

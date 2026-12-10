@@ -2508,8 +2508,6 @@ private struct CommentSheetPresentation: ViewModifier {
     @Environment(\.appVideoSheetContext) private var videoSheetContext
     @Environment(\.appAdaptiveVideoSheetManagedDetents) private var managedDetents
     @Environment(\.usesSplitCommentsTopBarChrome) private var usesSplitCommentsTopBarChrome
-    @AppStorage(CommentInteractionSettings.limitsSheetMaxHeightKey) private var limitsSheetMaxHeight =
-        CommentInteractionSettings.defaultLimitsSheetMaxHeight
     @State private var selectedDetent: PresentationDetent = .medium
     let sheetLevel: CommentSheetLevel
     let onDismiss: () -> Void
@@ -2517,14 +2515,17 @@ private struct CommentSheetPresentation: ViewModifier {
     func body(content: Content) -> some View {
         let contentColorScheme = appContentColorScheme ?? inheritedColorScheme
         let activeVideoSheetContext = splitColumnOverlay?.videoSheetContext ?? videoSheetContext
-        let resolvedVideoDetailMaxHeight = activeVideoSheetContext.isPortraitVideo
-            ? nil
-            : (videoDetailBelowPlayerSheetMaxHeight ?? splitColumnOverlay?.stackedBelowPlayerSheetMaxHeight)
+        let resolvedVideoDetailMaxHeight =
+            activeVideoSheetContext.belowVideoDetentHeight
+            ?? (activeVideoSheetContext.isPortraitVideo
+                ? nil
+                : (videoDetailBelowPlayerSheetMaxHeight ?? splitColumnOverlay?.stackedBelowPlayerSheetMaxHeight))
         let portraitVideoMaxFraction = activeVideoSheetContext.portraitVideoSheetMaxFraction
         let shouldLimitHeight =
             (resolvedVideoDetailMaxHeight != nil || horizontalSizeClass != .regular)
             && CommentSheetPresentationPolicy.shouldLimitHeight(
-                limitsMaxHeight: limitsSheetMaxHeight, verticalSizeClass: verticalSizeClass)
+                limitsMaxHeight: CommentInteractionSettings.defaultLimitsSheetMaxHeight,
+                verticalSizeClass: verticalSizeClass)
         if splitSheetDismiss != nil || managedDetents {
             content.softTopScrollEdgeContainer().nativeBottomScrollEdgeBlur(isEnabled: false)
                 .appSynchronizedSheetAppearance(colorScheme: contentColorScheme).environment(
@@ -2576,6 +2577,11 @@ private struct VideoDetailBelowPlayerSheetDetentsModifier: ViewModifier {
     let fallback: Set<PresentationDetent>
     func body(content: Content) -> some View {
         let activeVideoSheetContext = splitColumnOverlay?.videoSheetContext ?? videoSheetContext
+        let resolvedBelowVideoMaxHeight =
+            activeVideoSheetContext.belowVideoDetentHeight
+            ?? (activeVideoSheetContext.isPortraitVideo
+                ? nil
+                : (belowPlayerMaxHeight ?? splitColumnOverlay?.stackedBelowPlayerSheetMaxHeight))
         if managedDetents || activeVideoSheetContext.wideMode != .sheet {
             content.softTopScrollEdgeContainer().nativeBottomScrollEdgeBlur(isEnabled: false)
         } else if let portraitMaxFraction = activeVideoSheetContext.portraitVideoSheetMaxFraction {
@@ -2585,10 +2591,7 @@ private struct VideoDetailBelowPlayerSheetDetentsModifier: ViewModifier {
                 .presentationDetents(cappedDetents)
                 .presentationContentInteraction(.scrolls)
                 .presentationSizing(.form)
-        } else if !activeVideoSheetContext.isPortraitVideo,
-                  let maxHeight = belowPlayerMaxHeight ?? splitColumnOverlay?.stackedBelowPlayerSheetMaxHeight,
-                  maxHeight > 0
-        {
+        } else if let maxHeight = resolvedBelowVideoMaxHeight, maxHeight > 0 {
             let spec = AppSheetSizingPolicy.stackedBelowVideoSheetSpec(
                 kind: fallback == [.medium] ? .shortContent : .mediumOrLarge,
                 belowVideoHeight: maxHeight,

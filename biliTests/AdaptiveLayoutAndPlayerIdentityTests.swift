@@ -1774,4 +1774,110 @@ import XCTest
         XCTAssertEqual(entries[0].videoItem.cid, 987654321)
         XCTAssertEqual(LibraryVideoOrder.original.arrange(entries, query: "   "), entries)
     }
+
+    func testPortraitShrunkBelowVideoDetentEliminatesTopGapAcrossDevices() {
+        let phoneProMaxShrunk = AppVideoSheetContext(
+            adaptiveMode: .compactStacked,
+            horizontalSizeClassIsRegular: false,
+            usesDuoFoldedHorizontalBounds: false,
+            usesFullscreenLayout: false,
+            containerWidth: 440,
+            containerHeight: 956,
+            playerBottomY: 310,
+            playerCenterX: 220,
+            videoAspectRatio: 9.0 / 16.0
+        )
+        XCTAssertEqual(phoneProMaxShrunk.belowVideoDetentHeight, 620)
+        XCTAssertNil(phoneProMaxShrunk.portraitVideoSheetMaxFraction)
+
+        let phoneProShrunk = AppVideoSheetContext(
+            adaptiveMode: .compactStacked,
+            horizontalSizeClassIsRegular: false,
+            usesDuoFoldedHorizontalBounds: false,
+            usesFullscreenLayout: false,
+            containerWidth: 393,
+            containerHeight: 852,
+            playerBottomY: 280,
+            playerCenterX: 196.5,
+            videoAspectRatio: 9.0 / 16.0
+        )
+        XCTAssertEqual(phoneProShrunk.belowVideoDetentHeight, 546)
+        XCTAssertNil(phoneProShrunk.portraitVideoSheetMaxFraction)
+
+        let phoneSEShrunk = AppVideoSheetContext(
+            adaptiveMode: .compactStacked,
+            horizontalSizeClassIsRegular: false,
+            usesDuoFoldedHorizontalBounds: false,
+            usesFullscreenLayout: false,
+            containerWidth: 375,
+            containerHeight: 667,
+            playerBottomY: 231,
+            playerCenterX: 187.5,
+            videoAspectRatio: 9.0 / 16.0
+        )
+        XCTAssertEqual(phoneSEShrunk.belowVideoDetentHeight, 410)
+        XCTAssertNil(phoneSEShrunk.portraitVideoSheetMaxFraction)
+
+        let duoOuterShrunk = AppVideoSheetContext(
+            adaptiveMode: .compactStacked,
+            horizontalSizeClassIsRegular: false,
+            usesDuoFoldedHorizontalBounds: true,
+            usesFullscreenLayout: false,
+            containerWidth: 466,
+            containerHeight: 678,
+            playerBottomY: 262,
+            playerCenterX: 233,
+            videoAspectRatio: 9.0 / 16.0,
+            isDuoDisplay: true
+        )
+        XCTAssertEqual(duoOuterShrunk.belowVideoDetentHeight, 372)
+        XCTAssertNil(duoOuterShrunk.portraitVideoSheetMaxFraction)
+
+        let phoneExpanded = AppVideoSheetContext(
+            adaptiveMode: .compactStacked,
+            horizontalSizeClassIsRegular: false,
+            usesDuoFoldedHorizontalBounds: false,
+            usesFullscreenLayout: false,
+            containerWidth: 440,
+            containerHeight: 956,
+            playerBottomY: 683,
+            playerCenterX: 220,
+            videoAspectRatio: 9.0 / 16.0
+        )
+        XCTAssertNil(phoneExpanded.belowVideoDetentHeight)
+        XCTAssertEqual(phoneExpanded.portraitVideoSheetMaxFraction, 0.65)
+    }
+
+    @MainActor func testCommentSheetLimitsMaxHeightKeyIsRetiredAndPortraitDefault16x9SettingPersistsAndBacksUp() throws {
+        let suiteName = "cc.bili.tests.portraitAndCommentDefault.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        // Legacy saved false value for the retired comment sheet max height toggle must be purged on launch.
+        defaults.set(false, forKey: CommentInteractionSettings.limitsSheetMaxHeightKey)
+        let store = LibraryStore(userDefaults: defaults)
+        XCTAssertNil(defaults.object(forKey: CommentInteractionSettings.limitsSheetMaxHeightKey))
+        XCTAssertTrue(CommentInteractionSettings.defaultLimitsSheetMaxHeight)
+
+        // New portrait default 16:9 switch defaults to false, persists, propagates to runtime settings, and backs up.
+        XCTAssertFalse(store.videoDetailPortraitDefaultStandardAspectEnabled)
+        store.setVideoDetailPortraitDefaultStandardAspectEnabled(true)
+        XCTAssertTrue(store.videoDetailPortraitDefaultStandardAspectEnabled)
+
+        let reloaded = LibraryStore(userDefaults: defaults)
+        XCTAssertTrue(reloaded.videoDetailPortraitDefaultStandardAspectEnabled)
+
+        let runtimeSettings = VideoDetailRuntimeSettingsStore()
+        runtimeSettings.bind(reloaded)
+        XCTAssertTrue(runtimeSettings.portraitVideoDefaultStandardAspectEnabled)
+
+        let archive = SettingsBackupService.exportArchive(from: defaults)
+        XCTAssertNil(archive.entries[CommentInteractionSettings.limitsSheetMaxHeightKey])
+        let restoreSuite = "cc.bili.tests.portraitBackupRestore.\(UUID().uuidString)"
+        let restoreDefaults = try XCTUnwrap(UserDefaults(suiteName: restoreSuite))
+        defer { restoreDefaults.removePersistentDomain(forName: restoreSuite) }
+        try SettingsBackupService.importArchive(archive, into: restoreDefaults)
+        let restoredStore = LibraryStore(userDefaults: restoreDefaults)
+        XCTAssertTrue(restoredStore.videoDetailPortraitDefaultStandardAspectEnabled)
+    }
 }

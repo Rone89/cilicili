@@ -98,6 +98,7 @@ private struct VideoDetailInitialContent: View {
     let seedVideo: VideoItem
     @Binding var selectedContentTab: VideoDetailContentTab
     let runtimeSettings: VideoDetailRuntimeSettingsSnapshot
+    let portraitVideoDefaultStandardAspectEnabled: Bool
     var body: some View {
         GeometryReader { proxy in
             let aspectRatio =
@@ -111,6 +112,9 @@ private struct VideoDetailInitialContent: View {
                 if VideoDetailShellLayout.usesFullWidthAspectRatioVideo(videoAspectRatio: aspectRatio) {
                     return width / aspectRatio
                 } else if aspectRatio < 0.9 {
+                    if portraitVideoDefaultStandardAspectEnabled {
+                        return standardHeight
+                    }
                     return max(
                         standardHeight,
                         min(max(proxy.size.height * 0.65, width), max(standardHeight, proxy.size.height * 0.72)))
@@ -1232,7 +1236,10 @@ struct VideoDetailView: View {
             } initialContent: {
                 VideoDetailInitialContent(
                     seedVideo: seedVideo, selectedContentTab: $presentationState.selectedContentTab,
-                    runtimeSettings: runtimeSettings.snapshot
+                    runtimeSettings: runtimeSettings.snapshot,
+                    portraitVideoDefaultStandardAspectEnabled: runtimeSettings.isBound
+                        ? runtimeSettings.portraitVideoDefaultStandardAspectEnabled
+                        : dependencies.libraryStore.videoDetailPortraitDefaultStandardAspectEnabled
                 ).environment(
                     \.videoDetailStandardHorizontalInset, dependencies.libraryStore.standardPageHorizontalInset
                 ).environment(\.videoDetailActionButtonStyle, dependencies.libraryStore.videoDetailActionButtonStyle)

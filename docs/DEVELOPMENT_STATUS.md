@@ -9580,3 +9580,30 @@
   - 待用户在真机 `RCe2027`（Build `778`）实测：
     1. 首页/动态/搜索快速滑动加载大量高清封面与头像时的首帧出图速度与 CPU 温控；
     2. 开启本地 SponsorBlock 后打开高弹幕热门视频（3,000–6,000 条弹幕 + 字幕 + 评论）时的进页流畅度与广告/片头跳过识别准确度。
+
+
+
+### 本轮更新（2026-12-10：评论弹窗默认不展开最大高度、竖屏视频缩小时弹窗贴合视频下缘与竖屏默认 16:9 下拉放大开关，Build 779–781）
+- **分支与工作区**：独立 worktree `/Users/rayc/Desktop/ccswift/build/worktrees/ui-hig-polish`，分支 `feat/apple-hig-ui-polish`（承接 `2f762247`，本地提交未推送；主仓 `/Users/rayc/Desktop/ccswift` 保持干净未改动）。
+- **已实现改动**：
+  1. **评论弹窗不展开到最大高度转为内置默认能力**（`CommentSharedPresentation.swift`、`MineSettingsViews.swift`、`MineView.swift`、`LibraryStore.swift`）：
+     - `CommentSheetPresentation` 移除对 `@AppStorage(CommentInteractionSettings.limitsSheetMaxHeightKey)` 的读取，固定使用 `CommentInteractionSettings.defaultLimitsSheetMaxHeight`（`true`）；
+     - 从「我的 → 详情与评论」设置页与 `MineSearchCatalog` 搜索索引中移除「评论弹窗不展开到最大高度」开关；
+     - 将旧键 `cc.bili.commentSheetLimitsMaxHeight.v1` 加入 `LibraryStore.retiredExperimentKeys`，启动时自动清理历史保存的关闭状态且不再进入设置备份。
+  2. **修复竖屏视频缩小到最小画面时评论 / 分P / 设置弹窗顶部留白偏移**（`AppNativeSheetPresentation.swift`、`CommentSharedPresentation.swift`、`VideoDetailSwiftUIContainer.swift`）：
+     - `AppSheetSizingPolicy.belowVideoDetentHeight(...)` 新增 `portraitBelowVideoMinimumFraction = 0.52`：当竖屏视频（`aspectRatio < 0.9`）缩小至顶部 16:9 等较矮区域、下方空间充足时，直接按贴合视频下缘的 `belowVideoDetentHeight` 定位；未缩小时仍保持返回 `nil` 并由 `portraitVideoSheetMaxFraction = 0.65` 兜底；
+     - `AppVideoSheetContext.portraitVideoSheetMaxFraction` 在 `belowVideoDetentHeight != nil` 时返回 `nil`，同步更新 `AppFullWidthVideoSheetPresentedModifier`、`AppFullWidthVideoSheetItemModifier`、`CommentSheetPresentation` 与 `VideoDetailBelowPlayerSheetDetentsModifier`，统一消除评论、分P、播放设置等全部视频页弹窗的顶部留白；
+     - `VideoDetailSwiftUIContainerModel.interactivePlayerHeight(forOffset:bounds:)` 增加 `0.5pt` 端点像素吸附，消除 3x 屏下 `UIScrollView` 1/3pt 对齐导致的 `0.0667pt` 残留误差。
+  3. **新增「竖屏视频默认 16:9 窗口」开关，支持下拉放大、上拉最小收缩至顶部 16:9**（`LibraryStore.swift`、`SettingsBackupService.swift`、`MineSettingsViews.swift`、`MineView.swift`、`VideoDetailShellContentView.swift`、`VideoDetailView.swift`、`VideoDetailSwiftUIContainer.swift`）：
+     - 在 `LibraryStore` 新增持久化配置 `videoDetailPortraitDefaultStandardAspectEnabled`（键 `cc.bili.videoDetail.portraitDefaultStandardAspectEnabled.v1`，默认 `false`，自动支持设置备份/恢复），同步透传至 `VideoDetailRuntimeSettingsSnapshot` / `VideoDetailRuntimeSettingsStore`；
+     - 在「我的 → 详情与评论 → 视频详情页」新增「竖屏视频默认 16:9 窗口」开关并加入设置搜索索引；
+     - `VideoDetailInitialContent` 首帧加载骨架、`VideoDetailContentSheetDriver.configureInitialLayoutIfNeeded(_:initialOuterOffset:)` 与 `VideoDetailSwiftUIContainerModel` 全链路联动：开启后进入竖屏视频直接停靠顶部 16:9 区域（无高竖屏闪动），播放态 `outerOffset` 位于 `maxTravel`，顶部下拉流畅放大至完整竖屏窗口，上拉最小收缩停在顶部 16:9 区域，且暂停/恢复与退出全屏均保持高度一致。
+- **已验证结果**（复用 worktree 共享 `Xcode-27` 缓存）：
+  - `iPhone 18 Pro Max (iOS 27.0)` 模拟器（UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，Build `2.0.3 (780)`，`-parallel-testing-enabled NO`）：
+    - 运行 6 个相关测试套件共 **56/56 全部通过**（`** TEST SUCCEEDED **`）：`MineSearchCatalogTests`、`AdaptiveLayoutAndPlayerIdentityTests`（含新增 `testPortraitShrunkBelowVideoDetentEliminatesTopGapAcrossDevices` 与 `testCommentSheetLimitsMaxHeightKeyIsRetiredAndPortraitDefault16x9SettingPersistsAndBacksUp` 及原有竖屏/弹窗策略用例）、`PlaybackDetailSharedLayoutTests`（含新增真实窗口端到端测试 `testPortraitDefaultStandardAspectStartsAtTop16x9PullsDownToExpandAndPullsUpBackTo16x9` 及竖屏滚动与全屏退出用例）、`RootTabBarVisibilityTests`（25/25）、`CommentPhaseOneEnhancementTests`、`CommentPhaseTwoEnhancementTests`。
+  - **真机 `RCe2027` 安装**（`iPhone 18 Pro Max`，UDID `00008160-001C311028434036`）：编译 `Release` Build `2.0.3 (781)` 成功（`** BUILD SUCCEEDED **`），经 `make device-install` 签名校验通过（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `c40cc5da6d7d59e4eb59476a6ae864795db5d1f43dda68fb41edbf1a7d09c889`），已无线覆盖安装并自动拉起应用。
+- **待真机验收**：
+  - 待用户在真机 `RCe2027`（Build `781`）实测：
+    1. 「我的 → 详情与评论」中「评论弹窗不展开到最大高度」开关已移除，且评论弹窗默认保持限高；
+    2. 竖屏视频缩小至顶部 16:9 最小画面时，打开评论/评论回复、分P、播放设置弹窗，确认顶部紧贴视频下缘无额外留白；
+    3. 开启「我的 → 详情与评论 → 竖屏视频默认 16:9 窗口」后打开竖屏视频，确认首帧即停靠顶部 16:9、下拉可平滑放大视频窗口、上拉最小收缩回顶部 16:9 区域。

@@ -460,6 +460,7 @@ struct VideoRotationFrameReportFloatingWindow: View {
     private var lastSynchronizedLayout: VideoDetailShellLayout?
     private var lastEmbeddedContentSize: CGSize?
     private var lastCompactStageBoundsSize: CGSize?
+    private var needsInitialPortraitStandardAspectCollapse = false
     init(
         viewModel: VideoDetailViewModel, initialVideo: VideoItem, runtimeSettings: VideoDetailRuntimeSettingsStore,
         rotationCoordinator: PlaybackRotationCoordinator, initialContentTab: VideoDetailContentTab
@@ -479,10 +480,19 @@ struct VideoRotationFrameReportFloatingWindow: View {
         surfacePlayerViewModel = initialPlayerViewModel
         visitedContentTabs = [initialContentTab]
         activeContentTab = initialContentTab
+        needsInitialPortraitStandardAspectCollapse =
+            runtimeSettings.portraitVideoDefaultStandardAspectEnabled
+            && videoAspectRatio > 0
+            && videoAspectRatio < AppSheetSizingPolicy.portraitVideoAspectThreshold
         bind()
         bindVideoAspectRatio(to: initialPlayerViewModel)
         bindPlaybackState(to: initialPlayerViewModel)
         bindSheetDriver()
+    }
+    var prefersPortraitStandardAspectByDefault: Bool {
+        runtimeSettings.portraitVideoDefaultStandardAspectEnabled
+            && videoAspectRatio > 0
+            && videoAspectRatio < AppSheetSizingPolicy.portraitVideoAspectThreshold
     }
     func updateNavigationHistory(_ history: NavigationHistoryContext?) {
         guard navigationHistory?.controller !== history?.controller else { return }
@@ -547,6 +557,7 @@ struct VideoRotationFrameReportFloatingWindow: View {
         currentPlayerHeight = nil
         pausedPlayerHeight = nil
         interactiveScrollOffset = 0
+        needsInitialPortraitStandardAspectCollapse = prefersPortraitStandardAspectByDefault
         resetPausedContentCover(updatesLayout: false)
         if let lastEmbeddedSafeAreaInsets { applyRootSafeAreaInsetsWithoutAnimation(lastEmbeddedSafeAreaInsets) }
     }
@@ -639,16 +650,32 @@ struct VideoRotationFrameReportFloatingWindow: View {
         let isFullscreenLayoutActive = effectiveIsLandscape || effectiveIsPortraitFullscreen || isFullscreenStageActive
         if targetMode == .compactStacked, !isFullscreenLayoutActive { lastCompactStageBoundsSize = effectiveCompactBounds }
         let effectivePlayerHeight: CGFloat?
+        let appliesPendingInitialPortraitCollapse =
+            targetMode == .compactStacked && !isFullscreenLayoutActive
+            && needsInitialPortraitStandardAspectCollapse && prefersPortraitStandardAspectByDefault
         if targetMode == .compactStacked {
             if isPlaybackActiveForLayout {
-                effectivePlayerHeight =
-                    isInteractiveScrollCollapseActive
-                    ? interactivePlayerHeight(forOffset: interactiveScrollOffset, bounds: effectiveCompactBounds)
-                    : currentPlayerHeight
+                if isInteractiveScrollCollapseActive {
+                    let resolvedOffset: CGFloat
+                    if appliesPendingInitialPortraitCollapse {
+                        let expanded = expandedPlayerHeight(bounds: effectiveCompactBounds)
+                        let minimum = minimumPlayerHeight(forWidth: effectiveCompactBounds.width)
+                        resolvedOffset = max(interactiveScrollOffset, max(expanded - minimum, 0))
+                    } else {
+                        resolvedOffset = interactiveScrollOffset
+                    }
+                    effectivePlayerHeight = interactivePlayerHeight(
+                        forOffset: resolvedOffset, bounds: effectiveCompactBounds)
+                } else {
+                    effectivePlayerHeight = currentPlayerHeight
+                }
             } else {
                 let maxExpandedHeight = expandedPlayerHeight(bounds: effectiveCompactBounds)
+                let defaultHeight =
+                    appliesPendingInitialPortraitCollapse
+                    ? minimumPlayerHeight(forWidth: effectiveCompactBounds.width) : maxExpandedHeight
                 let clampedPausedHeight = pausedPlayerHeight.map { min($0, maxExpandedHeight) }
-                effectivePlayerHeight = clampedPausedHeight ?? currentPlayerHeight ?? maxExpandedHeight
+                effectivePlayerHeight = clampedPausedHeight ?? currentPlayerHeight ?? defaultHeight
             }
         } else {
             effectivePlayerHeight = currentPlayerHeight
@@ -662,7 +689,12 @@ struct VideoRotationFrameReportFloatingWindow: View {
             fullscreenContentFrameSize: lastEmbeddedContentSize, horizontalSizeClass: horizontalSizeClass)
         if !layout.usesFullscreenLayout {
             lastEmbeddedContentSize = layout.contentFrame.size
-            contentState.sheetDriver.configureInitialLayoutIfNeeded(sheetConfiguration(for: layout))
+            let initialSheetConfig = sheetConfiguration(for: layout)
+            let initialOuterOffset: CGFloat =
+                (appliesPendingInitialPortraitCollapse && !initialSheetConfig.isPausedCoverMode)
+                ? initialSheetConfig.maxTravel : 0
+            contentState.sheetDriver.configureInitialLayoutIfNeeded(
+                initialSheetConfig, initialOuterOffset: initialOuterOffset)
         }
         return layout
     }
@@ -686,7 +718,22 @@ struct VideoRotationFrameReportFloatingWindow: View {
         let visibleTopY = contentVisibleTopY(for: layout)
         if !contentState.sheetDriver.isAnimating {
             let nextConfig = sheetConfiguration(for: layout)
-            contentState.sheetDriver.updateConfiguration(nextConfig)
+            var targetOuterOffset: CGFloat?
+            if layout.adaptiveMode == .compactStacked, !layout.usesFullscreenLayout,
+                needsInitialPortraitStandardAspectCollapse, prefersPortraitStandardAspectByDefault
+            {
+                if isPlaybackActiveSnapshot, isInteractiveScrollCollapseActive, nextConfig.maxTravel > 0.5 {
+                    needsInitialPortraitStandardAspectCollapse = false
+                    targetOuterOffset = nextConfig.maxTravel
+                    if abs(interactiveScrollOffset - nextConfig.maxTravel) > 0.5 {
+                        interactiveScrollOffset = nextConfig.maxTravel
+                    }
+                    interactiveScrollOffsets[activeContentTab] = nextConfig.maxTravel
+                } else if !isPlaybackActiveSnapshot, layout.contentFrame.width > 0 {
+                    pausedPlayerHeight = minimumPlayerHeight(forWidth: layout.contentFrame.width)
+                }
+            }
+            contentState.sheetDriver.updateConfiguration(nextConfig, targetOuterOffset: targetOuterOffset)
             let nextCollapsed = nextConfig.usesCollapsedToolbar(
                 forOuterOffset: contentState.sheetDriver.outerOffset, currentlyVisible: isPausedCollapsedToolbarVisible)
             updateStatusBarCoveredBySheet(nextCollapsed)
@@ -977,11 +1024,12 @@ struct VideoRotationFrameReportFloatingWindow: View {
                 VideoDetailInitialVideoGeometry.metadataAspectRatio(for: detail)
                 ?? self.surfacePlayerViewModel?.videoAspectRatio
             guard let ratio, ratio.isFinite, ratio > 0.1, abs(self.videoAspectRatio - ratio) > 0.001 else { return }
-            self.videoAspectRatio = ratio
-            self.currentPlayerHeight = nil
-            self.pausedPlayerHeight = nil
-            self.refreshVideoSheetContextForAspectRatioChange()
+            self.applyResolvedVideoAspectRatio(ratio)
         }.store(in: &cancellables)
+        runtimeSettings.$snapshot.map(\.portraitVideoDefaultStandardAspectEnabled).removeDuplicates().dropFirst()
+            .receive(on: RunLoop.main).sink { [weak self] enabled in
+                self?.handlePortraitDefaultStandardAspectPreferenceChange(enabled)
+            }.store(in: &cancellables)
         viewModel.$selectedCID.dropFirst().receive(on: RunLoop.main).sink { [weak contentUpdateGate] _ in
             contentUpdateGate?.receiveUpdate()
         }.store(in: &cancellables)
@@ -1014,10 +1062,75 @@ struct VideoRotationFrameReportFloatingWindow: View {
         let hasMetadata = VideoDetailInitialVideoGeometry.metadataAspectRatio(for: viewModel.detail) != nil
         let orientationDisagrees = (ratio < 0.9) != (videoAspectRatio < 0.9)
         guard !hasMetadata || orientationDisagrees else { return }
+        applyResolvedVideoAspectRatio(ratio)
+    }
+
+    private func applyResolvedVideoAspectRatio(_ ratio: CGFloat) {
+        let wasPortrait = videoAspectRatio > 0 && videoAspectRatio < AppSheetSizingPolicy.portraitVideoAspectThreshold
         videoAspectRatio = ratio
-        currentPlayerHeight = nil
-        pausedPlayerHeight = nil
+        let isNowPortrait = ratio > 0 && ratio < AppSheetSizingPolicy.portraitVideoAspectThreshold
+        let isCompact = lastAdaptiveMode == .compactStacked && !lastUsesFullscreenLayout && !isFullscreenStageActive
+        if isNowPortrait, !wasPortrait, runtimeSettings.portraitVideoDefaultStandardAspectEnabled {
+            let bounds = compactStageBoundsSize
+            let minimum = bounds.width > 0 ? minimumPlayerHeight(forWidth: bounds.width) : nil
+            currentPlayerHeight = minimum
+            if isCompact, isPlaybackActiveSnapshot, bounds.width > 0, bounds.height > 0 {
+                let expanded = expandedPlayerHeight(bounds: bounds)
+                let minHeight = minimum ?? minimumPlayerHeight(forWidth: bounds.width)
+                let maxTravel = max(expanded - minHeight, 0)
+                needsInitialPortraitStandardAspectCollapse = maxTravel <= 0.5
+                pausedPlayerHeight = nil
+                let playingConfig = makeCompactSheetConfig(
+                    resting: expanded, minimum: minHeight, width: bounds.width, isPausedCoverMode: false,
+                    isCompact: true)
+                contentState.sheetDriver.updateConfiguration(playingConfig, targetOuterOffset: maxTravel)
+                setInteractiveScrollOffset(maxTravel, for: activeContentTab, updatesLayout: true)
+            } else {
+                needsInitialPortraitStandardAspectCollapse = true
+                pausedPlayerHeight = minimum
+            }
+        } else {
+            currentPlayerHeight = nil
+            pausedPlayerHeight = nil
+            if !isNowPortrait { needsInitialPortraitStandardAspectCollapse = false }
+        }
         refreshVideoSheetContextForAspectRatioChange()
+    }
+
+    private func handlePortraitDefaultStandardAspectPreferenceChange(_ enabled: Bool) {
+        guard enabled else {
+            needsInitialPortraitStandardAspectCollapse = false
+            return
+        }
+        guard videoAspectRatio > 0, videoAspectRatio < AppSheetSizingPolicy.portraitVideoAspectThreshold else { return }
+        guard contentState.sheetDriver.hasConfiguredLayout else {
+            needsInitialPortraitStandardAspectCollapse = true
+            return
+        }
+        let isCompact = lastAdaptiveMode == .compactStacked && !lastUsesFullscreenLayout && !isFullscreenStageActive
+        guard isCompact else { return }
+        let bounds = compactStageBoundsSize
+        guard bounds.width > 0, bounds.height > 0 else {
+            needsInitialPortraitStandardAspectCollapse = true
+            return
+        }
+        if isPlaybackActiveSnapshot {
+            guard contentState.sheetDriver.outerOffset <= 0.5, interactiveScrollOffset <= 0.5 else { return }
+            let expanded = expandedPlayerHeight(bounds: bounds)
+            let minimum = minimumPlayerHeight(forWidth: bounds.width)
+            let maxTravel = max(expanded - minimum, 0)
+            needsInitialPortraitStandardAspectCollapse = maxTravel <= 0.5
+            let playingConfig = makeCompactSheetConfig(
+                resting: expanded, minimum: minimum, width: bounds.width, isPausedCoverMode: false, isCompact: true)
+            contentState.sheetDriver.updateConfiguration(playingConfig, targetOuterOffset: maxTravel)
+            setInteractiveScrollOffset(maxTravel, for: activeContentTab, updatesLayout: true)
+        } else if contentState.sheetDriver.outerOffset <= 0.5 {
+            let minimum = minimumPlayerHeight(forWidth: bounds.width)
+            needsInitialPortraitStandardAspectCollapse = true
+            pausedPlayerHeight = minimum
+            currentPlayerHeight = minimum
+            objectWillChange.send()
+        }
     }
 
     private func refreshVideoSheetContextForAspectRatioChange() {
@@ -1131,6 +1244,9 @@ struct VideoRotationFrameReportFloatingWindow: View {
         updateStatusBarCoveredBySheet(false)
         updatePausedCollapsedToolbarVisible(false)
         if isInteractiveScrollCollapseActive {
+            if needsInitialPortraitStandardAspectCollapse, contentState.sheetDriver.isActivelyTransitioning {
+                needsInitialPortraitStandardAspectCollapse = false
+            }
             let bounds = compactStageBoundsSize
             let previousHeight = interactivePlayerHeight(forOffset: interactiveScrollOffset, bounds: bounds)
             let nextHeight = interactivePlayerHeight(forOffset: outerOffset, bounds: bounds)
@@ -1186,10 +1302,17 @@ struct VideoRotationFrameReportFloatingWindow: View {
         let isPausedCompact = !isPlaybackActiveSnapshot && isCompact
         let fallbackExpanded =
             compactStageBoundsSize.width > 0 ? expandedPlayerHeight(bounds: compactStageBoundsSize) : playerFrame.height
-        let baseResting =
-            fallbackExpanded > 0
-            ? min(playerFrame.height > 0 ? playerFrame.height : fallbackExpanded, fallbackExpanded)
-            : playerFrame.height
+        let prefersCollapsedResting =
+            isCompact && needsInitialPortraitStandardAspectCollapse && prefersPortraitStandardAspectByDefault
+            && compactStageBoundsSize.width > 0
+        let baseResting: CGFloat =
+            if prefersCollapsedResting {
+                minimumPlayerHeight(forWidth: compactStageBoundsSize.width)
+            } else if fallbackExpanded > 0 {
+                min(playerFrame.height > 0 ? playerFrame.height : fallbackExpanded, fallbackExpanded)
+            } else {
+                playerFrame.height
+            }
         let resting = pausedPlayerHeight.map { fallbackExpanded > 0 ? min($0, fallbackExpanded) : $0 } ?? baseResting
         let config = makeCompactSheetConfig(
             resting: resting,
@@ -1223,6 +1346,8 @@ struct VideoRotationFrameReportFloatingWindow: View {
         let expanded = expandedPlayerHeight(bounds: bounds)
         let minimum = minimumPlayerHeight(forWidth: bounds.width)
         let target = max(minimum, min(expanded, expanded - offset))
+        if target - minimum <= 0.5 { return minimum }
+        if expanded - target <= 0.5 { return expanded }
         return target
     }
     private func setInteractiveScrollOffset(
@@ -1272,6 +1397,7 @@ struct VideoRotationFrameReportFloatingWindow: View {
             return
         }
         let previousCoverOffset = pausedContentCoverState.handlePlaybackResumed()
+        let previousPausedHeight = pausedPlayerHeight
         pausedPlayerHeight = nil
         isPlaybackActiveSnapshot = true
         updateStatusBarCoveredBySheet(false)
@@ -1283,10 +1409,24 @@ struct VideoRotationFrameReportFloatingWindow: View {
             ? minimumPlayerHeight(forWidth: bounds.width) : expanded
         let playingConfig = makeCompactSheetConfig(
             resting: expanded, minimum: minimum, width: bounds.width, isPausedCoverMode: false, isCompact: isCompact)
-        let targetPlayingOuterOffset: CGFloat =
-            if isCompact, isInteractiveScrollCollapseActive { activeOffset > 0.5 ? playingConfig.maxTravel : 0 } else {
-                0
+        let targetPlayingOuterOffset: CGFloat
+        if isCompact, isInteractiveScrollCollapseActive {
+            if activeOffset > 0.5 {
+                targetPlayingOuterOffset = playingConfig.maxTravel
+                if playingConfig.maxTravel > 0.5 { needsInitialPortraitStandardAspectCollapse = false }
+            } else if needsInitialPortraitStandardAspectCollapse, prefersPortraitStandardAspectByDefault {
+                targetPlayingOuterOffset = playingConfig.maxTravel
+                if bounds.width > 0, playingConfig.maxTravel > 0.5 {
+                    needsInitialPortraitStandardAspectCollapse = false
+                }
+            } else if let previousPausedHeight, previousPausedHeight > 0, bounds.width > 0 {
+                targetPlayingOuterOffset = min(max(expanded - previousPausedHeight, 0), playingConfig.maxTravel)
+            } else {
+                targetPlayingOuterOffset = 0
             }
+        } else {
+            targetPlayingOuterOffset = 0
+        }
         if isCompact,
             contentState.sheetDriver.enqueuePostAnimationConfiguration(
                 playingConfig, targetOuterOffset: targetPlayingOuterOffset)

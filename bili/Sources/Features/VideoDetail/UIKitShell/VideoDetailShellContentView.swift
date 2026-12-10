@@ -55,13 +55,16 @@ import UIKit
         for chrome in chromes.values { chrome.refreshBottomEdgeEffectBinding(force: force) }
     }
     func flushPendingInactiveChromes() { for chrome in chromes.values { chrome.flushDeferredInactiveSyncIfNeeded() } }
-    func configureInitialLayoutIfNeeded(_ next: VideoDetailContentSheetConfiguration) {
+    func configureInitialLayoutIfNeeded(
+        _ next: VideoDetailContentSheetConfiguration, initialOuterOffset: CGFloat = 0
+    ) {
         guard !hasConfiguredLayout else { return }
         hasConfiguredLayout = true
+        let resolvedOffset = min(max(initialOuterOffset, 0), next.maxTravel)
         configuration = next
-        outerOffset = 0
-        for chrome in chromes.values { chrome.apply(configuration: next, outerOffset: 0) }
-        notifyHeaderObservers(outerOffset: 0, configuration: next, animatedStep: false)
+        outerOffset = resolvedOffset
+        for chrome in chromes.values { chrome.apply(configuration: next, outerOffset: resolvedOffset) }
+        notifyHeaderObservers(outerOffset: resolvedOffset, configuration: next, animatedStep: false)
     }
     func updateConfiguration(_ next: VideoDetailContentSheetConfiguration, targetOuterOffset: CGFloat? = nil) {
         hasConfiguredLayout = true

@@ -259,6 +259,8 @@ struct VideoDetailRuntimeSettingsSnapshot: Equatable {
     var defersVideoDetailSecondaryContent = true
     var defaultExpandDescriptionEnabled = LibraryStore.defaultVideoDetailDefaultExpandDescriptionEnabled
     var swipeTabSwitchEnabled = LibraryStore.defaultVideoDetailSwipeTabSwitchEnabled
+    var portraitVideoDefaultStandardAspectEnabled =
+        LibraryStore.defaultVideoDetailPortraitDefaultStandardAspectEnabled
     var showsActionCounts = LibraryStore.defaultShowsVideoDetailActionCounts
     var usesCustomPlaybackControlsOverlay = true
     var commentBodyCollapseLineLimit = LibraryStore.defaultCommentBodyCollapseLineLimit
@@ -287,6 +289,7 @@ struct VideoDetailRuntimeSettingsSnapshot: Equatable {
                 defersVideoDetailSecondaryContent: true,
                 defaultExpandDescriptionEnabled: store.videoDetailDefaultExpandDescriptionEnabled,
                 swipeTabSwitchEnabled: store.videoDetailSwipeTabSwitchEnabled,
+                portraitVideoDefaultStandardAspectEnabled: store.videoDetailPortraitDefaultStandardAspectEnabled,
                 showsActionCounts: store.showsVideoDetailActionCounts,
                 usesCustomPlaybackControlsOverlay: store.usesCustomPlaybackControlsOverlay,
                 commentBodyCollapseLineLimit: store.commentBodyCollapseLineLimit,

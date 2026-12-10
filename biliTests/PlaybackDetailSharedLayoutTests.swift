@@ -1451,6 +1451,96 @@ final class PlaybackDetailSharedLayoutTests: XCTestCase {
         XCTAssertEqual(model.contentState.sheetDriver.configuration.restingTopY, expectedInlineHeight, accuracy: 0.5)
         XCTAssertEqual(model.contentVisibleTopY(for: portraitPausedLayout), expectedInlineHeight, accuracy: 0.5)
     }
+    @MainActor func testPortraitDefaultStandardAspectStartsAtTop16x9PullsDownToExpandAndPullsUpBackTo16x9() async throws {
+        let dependencies = AppDependencies()
+        let previousPortraitDefault = dependencies.libraryStore.videoDetailPortraitDefaultStandardAspectEnabled
+        dependencies.libraryStore.setVideoDetailPortraitDefaultStandardAspectEnabled(true)
+        defer {
+            dependencies.libraryStore.setVideoDetailPortraitDefaultStandardAspectEnabled(previousPortraitDefault)
+        }
+        let model = try makeAspectRatioContainerModel(dependencies: dependencies, width: 1080, height: 1920)
+        defer { model.viewModel.stopPlaybackForNavigation() }
+        model.rootSafeAreaInsets = UIEdgeInsets(top: 62, left: 0, bottom: 34, right: 0)
+        let root = VideoDetailSwiftUIContainer(
+            viewModel: model.viewModel, model: model, runtimeSettings: model.runtimeSettings,
+            rotationCoordinator: model.rotationCoordinator, selectedContentTab: .constant(.detail),
+            sheetRoute: .constant(nil), splitColumnOverlay: VideoDetailSplitColumnOverlayController(),
+            submitReply: { _, _, _ in }, dependencies: dependencies, onShowNetworkDiagnostics: {},
+            onShowFavoriteFolders: {}, onShowCoinPicker: {}, onOpenCommentComposer: { _ in }, onReply: { _ in },
+            openVideoOwnerRoute: nil, onShowMoreControls: { _ in }, onDismissMoreControls: {}, onRequestFullscreen: {},
+            onExitFullscreen: {}, onToggleDanmaku: {}, onShowDanmakuSettings: {}, onNavigateBack: {})
+        let controller = UIHostingController(
+            rootView: root.environmentObject(dependencies).environmentObject(dependencies.libraryStore)
+                .environmentObject(dependencies.sessionStore))
+        controller.safeAreaRegions = []
+        let window = try makeWindow(frame: CGRect(x: 0, y: 0, width: 440, height: 956))
+        let previousWindow = window.windowScene?.windows.first { $0.isKeyWindow }
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        controller.view.setNeedsLayout()
+        controller.view.layoutIfNeeded()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+            previousWindow?.makeKey()
+        }
+        let expectedExpanded = VideoDetailShellLayout.expandedPlayerHeight(
+            bounds: CGSize(width: 440, height: 956), videoAspectRatio: 9.0 / 16.0)
+        let expectedStandard = VideoDetailShellLayout.standardPlayerHeight(forWidth: 440)
+        let expectedTravel = expectedExpanded - expectedStandard
+
+        // Initial paused frame must already sit at top 16:9 with zero tall-portrait flash.
+        try await waitUntil("portrait default 16:9 initial layout") {
+            model.playerFrame.width > 0 && abs(model.playerFrame.height - expectedStandard) < 0.5
+                && abs(model.contentState.sheetDriver.sheetTopY - expectedStandard) < 0.5
+                && model.videoSheetContext.belowVideoDetentHeight != nil
+        }
+        XCTAssertEqual(model.videoSheetContext.belowVideoDetentHeight, 620)
+        XCTAssertNil(model.videoSheetContext.portraitVideoSheetMaxFraction)
+
+        // Starting playback must keep the video at top 16:9 (outerOffset == maxTravel), ready for pull-down expansion.
+        model.updatePlaybackActivityForTesting(true)
+        controller.view.layoutIfNeeded()
+        try await waitUntil("portrait default 16:9 active playback") {
+            abs(model.playerFrame.height - expectedStandard) < 0.5
+                && abs(model.contentState.sheetDriver.outerOffset - expectedTravel) < 0.5
+        }
+        let outerScrollView = try XCTUnwrap(
+            detailScrollViews(in: controller.view).first { $0 is VideoDetailSheetOuterScrollView }
+                as? VideoDetailSheetOuterScrollView)
+        let sheetView = try XCTUnwrap(outerScrollView.sheetView)
+        XCTAssertEqual(outerScrollView.contentOffset.y, expectedTravel, accuracy: 0.5)
+        XCTAssertEqual(sheetView.convert(CGPoint.zero, to: window).y, model.playerFrame.maxY, accuracy: 0.5)
+        XCTAssertEqual(model.videoSheetContext.belowVideoDetentHeight, 620)
+
+        // Pull down at top (outerOffset: maxTravel -> 0) expands video window to full portrait height.
+        outerScrollView.delegate?.scrollViewWillBeginDragging?(outerScrollView)
+        outerScrollView.setContentOffset(.zero, animated: false)
+        outerScrollView.delegate?.scrollViewDidEndDragging?(outerScrollView, willDecelerate: false)
+        try await waitUntil("portrait pull-down expansion") {
+            abs(model.playerFrame.height - expectedExpanded) < 0.5
+                && model.videoSheetContext.belowVideoDetentHeight == nil
+        }
+        XCTAssertEqual(sheetView.convert(CGPoint.zero, to: window).y, model.playerFrame.maxY, accuracy: 0.5)
+        XCTAssertEqual(model.videoSheetContext.portraitVideoSheetMaxFraction, 0.65)
+
+        // Pause & resume while expanded must preserve expanded height.
+        model.updatePlaybackActivityForTesting(false)
+        model.updatePlaybackActivityForTesting(true)
+        controller.view.layoutIfNeeded()
+        XCTAssertEqual(model.playerFrame.height, expectedExpanded, accuracy: 0.5)
+
+        // Pull up (outerOffset: 0 -> maxTravel) collapses back to minimum top 16:9 area and restores flush sheet height.
+        outerScrollView.delegate?.scrollViewWillBeginDragging?(outerScrollView)
+        outerScrollView.setContentOffset(CGPoint(x: 0, y: expectedTravel), animated: false)
+        outerScrollView.delegate?.scrollViewDidEndDragging?(outerScrollView, willDecelerate: false)
+        try await waitUntil("portrait pull-up collapse back to 16:9") {
+            abs(model.playerFrame.height - expectedStandard) < 0.5
+                && model.videoSheetContext.belowVideoDetentHeight == 620
+        }
+        XCTAssertEqual(sheetView.convert(CGPoint.zero, to: window).y, model.playerFrame.maxY, accuracy: 0.5)
+        XCTAssertNil(model.videoSheetContext.portraitVideoSheetMaxFraction)
+    }
     private func makeVideo(bvid: String, seasonID: Int, episodeID: Int) -> VideoItem {
         VideoItem(
             bvid: bvid, aid: nil, title: "测试番剧", pic: nil, desc: nil, duration: nil, pubdate: nil, owner: nil,

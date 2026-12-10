@@ -68,9 +68,10 @@ nonisolated struct AppVideoSheetContext: Equatable, Sendable {
     }
 
     /// 竖屏视频以 bottom sheet 展示时的最大高度占比（不超过屏幕高度的 65%）。
-    /// 横屏双栏 `.inspector` 模式不受此限制。
+    /// 当竖屏视频已缩小至顶部区域、下方空间足够贴合视频下缘时（`belowVideoDetentHeight != nil`），
+    /// 优先按视频下缘精准定位以避免顶部留白；横屏双栏 `.inspector` 模式不受此限制。
     var portraitVideoSheetMaxFraction: CGFloat? {
-        guard isPortraitVideo, wideMode == .sheet else {
+        guard isPortraitVideo, wideMode == .sheet, belowVideoDetentHeight == nil else {
             return nil
         }
         return AppSheetSizingPolicy.portraitVideoSheetMaxFraction
@@ -218,6 +219,9 @@ nonisolated struct AppStackedBelowVideoSheetSpec: Equatable, Sendable {
 nonisolated enum AppSheetSizingPolicy {
     static let portraitVideoAspectThreshold: CGFloat = 0.9
     static let portraitVideoSheetMaxFraction: CGFloat = 0.65
+    /// 竖屏视频缩小至顶部（如 16:9 最小窗口）时，只要视频下方可用高度不少于容器高度的 52%，
+    /// 即启用精准 `belowVideoDetentHeight` 让弹窗顶缘贴紧视频下缘；未缩小时仍回退 `portraitVideoSheetMaxFraction`。
+    static let portraitBelowVideoMinimumFraction: CGFloat = 0.52
     static let minimumBelowVideoSheetHeight: CGFloat = 180
     static let minimumRemainingHeightAboveSheet: CGFloat = 200
     static let belowVideoGap: CGFloat = 26
@@ -234,8 +238,9 @@ nonisolated enum AppSheetSizingPolicy {
     static let stackedBelowVideoCompactMinHeight: CGFloat = 136
 
     /// 计算不遮挡视频画面的最大弹窗高度。
-    /// - Note: 当 `videoAspectRatio < 0.9`（竖屏视频）时返回 `nil`，豁免「不覆盖视频区域」限制，
-    ///   改由 `portraitVideoSheetMaxFraction` 限制最高不超过屏幕高度的 65%。
+    /// - Note: 当 `videoAspectRatio < 0.9`（竖屏视频）且视频尚未缩小（下方可用高度不足 `portraitBelowVideoMinimumFraction`）时
+    ///   返回 `nil`，改由 `portraitVideoSheetMaxFraction` 限制最高不超过屏幕高度的 65%；
+    ///   当竖屏视频已缩小至顶部 16:9 等较矮区域、下方空间充足时，直接返回贴合视频下缘的精确高度以消除顶部留白。
     ///   - 普通紧凑竖屏手机：`belowVideoGap (26pt)`；
     ///   - Duo 折叠外屏浮空贴底卡片：`duoOuterFloatingBelowVideoGap (44pt)`；
     ///   - `regular` 宽度（Duo 内屏竖屏 / iPad 竖屏）浮空贴底卡片：`regularFloatingBelowVideoGap (50pt)`。
@@ -246,9 +251,6 @@ nonisolated enum AppSheetSizingPolicy {
         usesRegularFloatingSheet: Bool = false,
         usesDuoOuterFloatingSheet: Bool = false
     ) -> CGFloat? {
-        if let videoAspectRatio, videoAspectRatio > 0, videoAspectRatio < portraitVideoAspectThreshold {
-            return nil
-        }
         guard containerHeight.isFinite,
               playerBottomY.isFinite,
               containerHeight > 0,
@@ -265,7 +267,12 @@ nonisolated enum AppSheetSizingPolicy {
                 belowVideoGap
             }
         let availableHeight = containerHeight - playerBottomY - effectiveGap
-        guard availableHeight >= minimumBelowVideoSheetHeight else {
+        let isPortraitVideo =
+            videoAspectRatio.map { $0 > 0 && $0 < portraitVideoAspectThreshold } ?? false
+        let minimumRequiredHeight = isPortraitVideo
+            ? max(minimumBelowVideoSheetHeight, (containerHeight * portraitBelowVideoMinimumFraction).rounded(.down))
+            : minimumBelowVideoSheetHeight
+        guard availableHeight >= minimumRequiredHeight else {
             return nil
         }
         let maxAllowedHeight = max(containerHeight - minimumRemainingHeightAboveSheet, minimumBelowVideoSheetHeight)
@@ -2409,8 +2416,8 @@ private struct AppFullWidthVideoSheetPresentedModifier<SheetContent: View>: View
                 )
             } : nil
         let portraitMaxFraction =
-            (!usesSplitCommentsSheet && !usesSplitPlayerSheet && context.isPortraitVideo)
-            ? AppSheetSizingPolicy.portraitVideoSheetMaxFraction : nil
+            (!usesSplitCommentsSheet && !usesSplitPlayerSheet)
+            ? context.portraitVideoSheetMaxFraction : nil
         let detents: Set<PresentationDetent> =
             if usesSplitCommentsSheet {
                 [.large]
@@ -2522,8 +2529,8 @@ private struct AppFullWidthVideoSheetItemModifier<Item: Identifiable, SheetConte
             && !context.usesFullscreenLayout
         let belowHeight = context.belowVideoDetentHeight
         let portraitMaxFraction =
-            (!usesSplitCommentsSheet && !usesSplitPlayerSheet && context.isPortraitVideo)
-            ? AppSheetSizingPolicy.portraitVideoSheetMaxFraction : nil
+            (!usesSplitCommentsSheet && !usesSplitPlayerSheet)
+            ? context.portraitVideoSheetMaxFraction : nil
         let detents: Set<PresentationDetent> =
             if usesSplitCommentsSheet {
                 [.large]

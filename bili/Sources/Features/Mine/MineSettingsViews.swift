@@ -470,8 +470,6 @@ struct MineDetailAndCommentSettingsSection: View {
     @ObservedObject var libraryStore: LibraryStore
     @AppStorage(CommentInteractionSettings.longPressActionsEnabledKey) private var commentLongPressActionsEnabled =
         false
-    @AppStorage(CommentInteractionSettings.limitsSheetMaxHeightKey) private var limitsCommentSheetMaxHeight =
-        CommentInteractionSettings.defaultLimitsSheetMaxHeight
     var body: some View {
         Section("视频详情页") {
             MineSettingsMenuPicker(
@@ -495,6 +493,12 @@ struct MineDetailAndCommentSettingsSection: View {
                 get: { libraryStore.videoDetailSwipeTabSwitchEnabled },
                 set: { libraryStore.setVideoDetailSwipeTabSwitchEnabled($0) }
             ).accessibilityIdentifier("settings.display.videoDetailSwipeTabSwitch")
+            MineSettingsToggle(
+                "竖屏视频默认 16:9 窗口",
+                info: "开启后，竖屏视频进入时默认仅显示顶部 16:9 画面区域；在顶部下拉可放大视频窗口，上拉最小收缩至顶部 16:9 区域。",
+                get: { libraryStore.videoDetailPortraitDefaultStandardAspectEnabled },
+                set: { libraryStore.setVideoDetailPortraitDefaultStandardAspectEnabled($0) }
+            ).accessibilityIdentifier("settings.display.videoDetailPortraitDefaultStandardAspect")
             MineSettingsMenuPicker(
                 "进入视频页默认打开", info: "选择进入视频播放页时默认展示简介页还是评论页，默认打开简介页。",
                 get: { libraryStore.videoDetailDefaultContentTab },
@@ -535,10 +539,6 @@ struct MineDetailAndCommentSettingsSection: View {
                 set: { libraryStore.setDefaultCommentReplySheetViewMode($0) }
             ) { ForEach(CommentReplySheetViewMode.allCases) { mode in Text(mode.title).tag(mode) } }
             .accessibilityIdentifier("settings.display.commentReplySheetDefaultViewMode")
-            MineSettingsToggle(
-                "评论弹窗不展开到最大高度", info: "开启后，视频页弹窗高度自动限制在视频区域下方不遮挡画面，动态页评论弹窗固定在 70% 高度并直接滚动内容。",
-                isOn: $limitsCommentSheetMaxHeight
-            ).accessibilityIdentifier("mine.display.commentSheetLimitsMaxHeight")
         }
     }
 }
