@@ -9735,3 +9735,11 @@
   - `iPhone 18 Pro Max (iOS 27.0)` 模拟器（UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，Build `2.0.3 (796)`，`-parallel-testing-enabled NO`）：`AppleHIGPartFiveFinalPolishTests`（5/5）+ `RootTabBarVisibilityTests`（25/25）共 **30/30 全部通过**（`** TEST EXECUTE SUCCEEDED **`）；
   - `iPhone Duo (iOS 27.1)` 模拟器（UDID `04780036-FD65-4893-BEC1-1401DD821C06`）：`AppleHIGPartFiveFinalPolishTests` 5/5 通过；已安装并拉起最新 Build `2.0.3 (796)`（`cc.bili`，PID `56580`）。
 - **待验收**：待用户在 `iPhone Duo` 模拟器折叠至外屏实测首页、动态、搜索、我的以及动态/视频详情页，确认顶部时间与信号状态栏已默认隐藏（常规非 Duo 机型不受影响）；真机 `RCe2027` 尚未重装 Build `796`。
+
+### 正式发版（2026-12-10：`v2.1` 版本发布，Build 797）
+- **版本升级**：将 `bili`、`biliTests`、`biliUITests`（Debug & Release 共 6 处配置）同步升级至 `MARKETING_VERSION = 2.1`、`CURRENT_PROJECT_VERSION = 797`。
+- **已验证产物**：
+  - 通过 `Scripts/build-release-unsigned-ipa.sh` 编译打包未签名 Release IPA：`bili-release-unsigned.ipa`（Bundle ID：`com.rayc.cilicili`，版本 `2.1` / Build `797`，最低系统 `iOS 26.1+`）；
+  - 已校验包内无 `_CodeSignature` 与 `embedded.mobileprovision`；
+  - SHA-256：`0975e70e5a57a6d30d0a5896ec4cf99cb02346b0575eebd7fa119dc351f20e18`。
+- **合并与发布**：将 `feat/apple-hig-ui-polish` 合并至本地 `main`、同步远端 `origin/main`（含已 cherry-pick 的 PR #76/#77）后推送至 GitHub `main`，并创建 `v2.1` GitHub Release 上传未签名 IPA 与 `.sha256` 校验文件。
