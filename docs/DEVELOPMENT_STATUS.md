@@ -9666,3 +9666,23 @@
   - 待用户在真机 `RCe2027` 解锁打开 Build `789` 实测：
     1. 开启弹幕智能防挡观看高密度弹幕视频时的发热/功耗与人物遮罩贴合流畅度；
     2. 首页推荐、动态信息流与长评论折叠展开连续快速滑动时的首屏加载速度与掉帧表现。
+
+
+### 本轮更新（2026-12-10：移除视频简介区 BV 号与粉丝数胶囊并去掉简介底部卡片容器，Build 790–791）
+- **分支与工作区**：独立 worktree `/Users/rayc/Desktop/ccswift/build/worktrees/ui-hig-polish`，分支 `feat/apple-hig-ui-polish`（承接 `d623924a`，本地提交未推送；主仓 `/Users/rayc/Desktop/ccswift` 保持干净未改动）。
+- **已实现改动**：
+  1. **移除简介区 BV 号与 UP 主粉丝数胶囊并去掉底部圆角容器**（`VideoDetailInfoAndActionStrip.swift`）：
+     - 从 `VideoDetailResolvedInfoContent` 展开简介区移除 `bvidCopyChip`（BV 号复制胶囊）、`copiedBVIDToken` 回显状态/定时器，以及 UP 主粉丝数徽章胶囊；清理 `VideoDetailOverviewMetadataPolicy` 中已无引用的 `bvidBadgeTitle`、`formattedFanBadge`、`copyFeedbackDurationSeconds`（保留 `copyableBVIDText(from:)` 供「更多 `...`」菜单内的「复制 BV 号」操作继续使用）；
+     - 去掉 `expandedDetailContent` 的圆角底色卡片容器（移除 `VideoDetailTheme.surface` 圆角背景与 `14pt / 12pt` 卡片内边距），让简介正文（及充电专属标签）直接自然铺排在页面背景上，与上方标题、统计行左右边缘对齐；
+     - `VideoDetailInfoPresentation` 将 `hasExpandedCardContent` 收敛为 `hasExpandedContent`（仅当存在正文简介或充电专属标识时为 `true`），并同步收敛 `canToggleExpansion` 条件，避免仅有短标题且无简介的视频因存在 BV 号而出现可点击却展开空白的箭头。
+  2. **同步更新关联单元测试**（`AppleHIGPartFourteenCraftTests.swift`）：
+     - 将 `testOverviewTitleTwoLineLimitDanmakuStatsAndBVIDCopyChipPolicy` 更新为 `testOverviewTitleTwoLineLimitDanmakuStatsAndContainerlessDescriptionPolicy`，覆盖：更多菜单 `copyableBVIDText` 仍正常生效；仅含 BV 号与粉丝数但无简介的视频 `hasExpandedContent == false` 且短标题不可展开；充电专属或有真实简介时可正常展开。
+- **已验证结果**（复用 worktree 共享 `Xcode-27` 缓存）：
+  - `iPhone 18 Pro Max (iOS 27.0)` 模拟器（UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，Build `2.0.3 (790)`，`-parallel-testing-enabled NO`）：
+    - 运行 `AppleHIGPartFourteenCraftTests`（4/4）、`VideoDetailOwnerMenuTests`（5/5）、`RootTabBarVisibilityTests`（25/25），共 **3 个测试套件 34/34 全部通过**（`** TEST SUCCEEDED **`，耗时 1m13s），改动文件零新增编译警告。
+  - **真机 Release 构建与签名校验**（Build `2.0.3 (791)`，Bundle ID `app.bamboo2779.brussels691`）：
+    - `make device-install` 完成 Release 编译（`** BUILD SUCCEEDED **`）与签名校验（SHA-256 `7eb780e4196c87705a252999454e20a945bbcbf5a7ed0090daab9f483dd0b478`），签名成品位于 `build/DerivedData/Xcode-27/Build/Products/Release-iphoneos/bili.app`。
+- **待真机验收**：
+  - 无线推送至 `RCe2027`（UDID `00008160-001C311028434036`）时设备当前处于离线/休眠不可达状态（`CoreDeviceError 4016`）；待真机亮屏联网（或插线）后，可直接执行 `SKIP_BUILD=1 ./scripts/install_device.sh` 免重编安装 `2.0.3 (791)` 并验收：
+    1. 视频详情展开简介后不再显示 BV 号和 UP 主粉丝数两个胶囊，简介正文直接贴合页面背景无底部卡片容器；
+    2. 无简介的短标题视频不再显示多余的展开箭头；「更多 `...`」菜单内的「复制 BV 号」功能仍正常可用。

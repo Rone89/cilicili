@@ -923,22 +923,11 @@ struct VideoDetailDescriptionRenderSnapshot: Equatable {
 
 nonisolated enum VideoDetailOverviewMetadataPolicy {
     static let collapsedTitleLineLimit = 2
-    static let copyFeedbackDurationSeconds: Double = 2.0
 
     static func copyableBVIDText(from rawBVID: String) -> String? {
         let trimmed = rawBVID.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.uppercased().hasPrefix("BV"), trimmed.count >= 10 else { return nil }
         return trimmed
-    }
-
-    static func bvidBadgeTitle(bvid: String, isCopied: Bool) -> String {
-        isCopied ? "已复制 \(bvid)" : bvid
-    }
-
-    static func formattedFanBadge(from fanCountText: String) -> String? {
-        let trimmed = fanCountText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, trimmed != "-", trimmed != "粉丝 -" else { return nil }
-        return trimmed.hasPrefix("UP主") ? trimmed : "UP主 \(trimmed)"
     }
 }
 
@@ -946,12 +935,10 @@ struct VideoDetailInfoPresentation {
     let titleText, descriptionText: String
     let hasDescriptionContent: Bool
     let ownerName: String?
-    let bvidText: String?
-    let fanBadgeText: String?
     let isChargingExclusive: Bool
     let detailMetadataText, metadataText: String
-    var hasExpandedCardContent: Bool {
-        hasDescriptionContent || bvidText != nil || fanBadgeText != nil || isChargingExclusive
+    var hasExpandedContent: Bool {
+        hasDescriptionContent || isChargingExclusive
     }
     init(store: VideoDetailDescriptionRenderStore, isExpanded: Bool) {
         _ = isExpanded
@@ -964,8 +951,6 @@ struct VideoDetailInfoPresentation {
             && !trimmed.unicodeScalars.allSatisfy { placeholders.contains($0) }
         let name = store.owner?.name.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         ownerName = name.isEmpty ? nil : name
-        bvidText = VideoDetailOverviewMetadataPolicy.copyableBVIDText(from: store.bvidText)
-        fanBadgeText = VideoDetailOverviewMetadataPolicy.formattedFanBadge(from: store.fanCountText)
         isChargingExclusive = store.isChargingExclusive
         var parts = [String]()
         if store.viewCountText != "-" { parts.append("\(store.viewCountText)观看") }
@@ -1018,11 +1003,10 @@ struct VideoDetailResolvedInfoContent: View {
     @ObservedObject var store: VideoDetailDescriptionRenderStore
     @Binding var isExpanded: Bool
     var allowsCollapse = true
-    @State private var copiedBVIDToken: String?
     private var effectiveIsExpanded: Bool { !allowsCollapse || isExpanded }
     static func canToggleExpansion(allowsCollapse: Bool, presentation: VideoDetailInfoPresentation) -> Bool {
         allowsCollapse
-            && (presentation.hasDescriptionContent || presentation.bvidText != nil
+            && (presentation.hasExpandedContent
                 || presentation.titleText.contains(where: \.isNewline) || presentation.titleText.count > 12)
     }
     var body: some View {
@@ -1031,23 +1015,15 @@ struct VideoDetailResolvedInfoContent: View {
             disclosureHeader(presentation: presentation)
                 .commentCopyContextMenu(text: store.titleText, title: "复制标题")
                 .zIndex(1)
-            if effectiveIsExpanded && presentation.hasExpandedCardContent {
-                expandedDetailCard(presentation: presentation)
+            if effectiveIsExpanded && presentation.hasExpandedContent {
+                expandedDetailContent(presentation: presentation)
                     .transition(.opacity)
-                    .padding(.top, 6)
+                    .padding(.top, 2)
                     .zIndex(0)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .animation(allowsCollapse && !reduceMotion ? .snappy(duration: 0.22) : nil, value: effectiveIsExpanded)
-        .onChange(of: store.videoIdentity) { _, _ in copiedBVIDToken = nil }
-        .task(id: copiedBVIDToken) {
-            guard let copiedBVIDToken else { return }
-            try? await Task.sleep(for: .seconds(VideoDetailOverviewMetadataPolicy.copyFeedbackDurationSeconds))
-            if !Task.isCancelled, self.copiedBVIDToken == copiedBVIDToken {
-                self.copiedBVIDToken = nil
-            }
-        }
     }
     @ViewBuilder private func disclosureHeader(presentation: VideoDetailInfoPresentation) -> some View {
         let canToggle = Self.canToggleExpansion(allowsCollapse: allowsCollapse, presentation: presentation)
@@ -1091,23 +1067,10 @@ struct VideoDetailResolvedInfoContent: View {
             headerBody
         }
     }
-    @ViewBuilder private func expandedDetailCard(presentation: VideoDetailInfoPresentation) -> some View {
-        let hasChips = presentation.bvidText != nil || presentation.fanBadgeText != nil || presentation.isChargingExclusive
-        VStack(alignment: .leading, spacing: 10) {
-            if hasChips {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        if let bvid = presentation.bvidText {
-                            bvidCopyChip(bvid: bvid)
-                        }
-                        if let fanBadge = presentation.fanBadgeText {
-                            supplementaryChip(text: fanBadge, systemImage: "person.2")
-                        }
-                        if presentation.isChargingExclusive {
-                            supplementaryChip(text: "充电专属", systemImage: "bolt.fill", tint: appTintColor)
-                        }
-                    }
-                }
+    @ViewBuilder private func expandedDetailContent(presentation: VideoDetailInfoPresentation) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if presentation.isChargingExclusive {
+                supplementaryChip(text: "充电专属", systemImage: "bolt.fill", tint: appTintColor)
             }
             if presentation.hasDescriptionContent {
                 BiliLinkedText(
@@ -1121,42 +1084,7 @@ struct VideoDetailResolvedInfoContent: View {
                 .commentCopyContextMenu(text: presentation.descriptionText, title: "复制简介")
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(VideoDetailTheme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-    }
-    private func bvidCopyChip(bvid: String) -> some View {
-        let isCopied = copiedBVIDToken == bvid
-        let labelText = VideoDetailOverviewMetadataPolicy.bvidBadgeTitle(bvid: bvid, isCopied: isCopied)
-        return Button {
-            UIPasteboard.general.string = bvid
-            Haptics.success()
-            copiedBVIDToken = bvid
-            AccessibilityNotification.Announcement("已复制 \(bvid)").post()
-        } label: {
-            HStack(spacing: 4) {
-                Image(systemName: isCopied ? "checkmark" : "doc.on.doc")
-                    .font(.caption2.weight(.semibold))
-                    .accessibilityHidden(true)
-                Text(labelText)
-                    .font(.caption.weight(.semibold))
-                    .monospacedDigit()
-            }
-            .foregroundStyle(isCopied ? Color.green : CommentPalette.authorName)
-            .padding(.horizontal, 9)
-            .padding(.vertical, 5)
-            .background(
-                (isCopied ? Color.green.opacity(0.14) : Color(uiColor: .secondarySystemFill)),
-                in: Capsule()
-            )
-            .padding(.vertical, 5)
-            .contentShape(Rectangle())
-            .padding(.vertical, -5)
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("ui.videoDetail.info.copyBVID")
-        .accessibilityLabel(isCopied ? "已复制 BV 号 \(bvid)" : "复制 BV 号 \(bvid)")
     }
     private func supplementaryChip(text: String, systemImage: String, tint: Color? = nil) -> some View {
         HStack(spacing: 4) {

@@ -4,7 +4,7 @@ import XCTest
 @testable import bili
 
 final class AppleHIGPartFourteenCraftTests: XCTestCase {
-    @MainActor func testOverviewTitleTwoLineLimitDanmakuStatsAndBVIDCopyChipPolicy() {
+    @MainActor func testOverviewTitleTwoLineLimitDanmakuStatsAndContainerlessDescriptionPolicy() {
         XCTAssertEqual(VideoDetailInfoTitleText.resolvedLineLimit(isExpanded: false), 2)
         XCTAssertNil(VideoDetailInfoTitleText.resolvedLineLimit(isExpanded: true))
 
@@ -13,18 +13,6 @@ final class AppleHIGPartFourteenCraftTests: XCTestCase {
             "BV1fK411W7hP")
         XCTAssertNil(VideoDetailOverviewMetadataPolicy.copyableBVIDText(from: "av170001"))
         XCTAssertNil(VideoDetailOverviewMetadataPolicy.copyableBVIDText(from: "   "))
-
-        XCTAssertEqual(
-            VideoDetailOverviewMetadataPolicy.bvidBadgeTitle(bvid: "BV1fK411W7hP", isCopied: false),
-            "BV1fK411W7hP")
-        XCTAssertEqual(
-            VideoDetailOverviewMetadataPolicy.bvidBadgeTitle(bvid: "BV1fK411W7hP", isCopied: true),
-            "已复制 BV1fK411W7hP")
-
-        XCTAssertNil(VideoDetailOverviewMetadataPolicy.formattedFanBadge(from: "粉丝 -"))
-        XCTAssertEqual(
-            VideoDetailOverviewMetadataPolicy.formattedFanBadge(from: "268.4万粉丝"),
-            "UP主 268.4万粉丝")
 
         let store = VideoDetailDescriptionRenderStore()
         var snapshot = VideoDetailDescriptionRenderSnapshot()
@@ -38,15 +26,36 @@ final class AppleHIGPartFourteenCraftTests: XCTestCase {
         snapshot.descriptionText = "这个视频暂时没有简介。"
         store.update(snapshot)
 
-        let presentation = VideoDetailInfoPresentation(store: store, isExpanded: false)
-        XCTAssertEqual(presentation.detailMetadataText, "42.8万观看 · 2618弹幕 · 2026-12-08")
-        XCTAssertEqual(presentation.metadataText, "硬件茶谈 · 42.8万观看 · 2618弹幕 · 2026-12-08")
-        XCTAssertEqual(presentation.bvidText, "BV1fK411W7hP")
-        XCTAssertEqual(presentation.fanBadgeText, "UP主 268.4万粉丝")
-        XCTAssertFalse(presentation.hasDescriptionContent)
-        XCTAssertTrue(presentation.hasExpandedCardContent)
+        let longTitleNoDesc = VideoDetailInfoPresentation(store: store, isExpanded: false)
+        XCTAssertEqual(longTitleNoDesc.detailMetadataText, "42.8万观看 · 2618弹幕 · 2026-12-08")
+        XCTAssertEqual(longTitleNoDesc.metadataText, "硬件茶谈 · 42.8万观看 · 2618弹幕 · 2026-12-08")
+        XCTAssertFalse(longTitleNoDesc.hasDescriptionContent)
+        XCTAssertFalse(longTitleNoDesc.hasExpandedContent)
         XCTAssertTrue(
-            VideoDetailResolvedInfoContent.canToggleExpansion(allowsCollapse: true, presentation: presentation))
+            VideoDetailResolvedInfoContent.canToggleExpansion(allowsCollapse: true, presentation: longTitleNoDesc))
+
+        snapshot.titleText = "简短标题"
+        store.update(snapshot)
+        let shortTitleNoDesc = VideoDetailInfoPresentation(store: store, isExpanded: false)
+        XCTAssertFalse(shortTitleNoDesc.hasExpandedContent)
+        XCTAssertFalse(
+            VideoDetailResolvedInfoContent.canToggleExpansion(allowsCollapse: true, presentation: shortTitleNoDesc))
+
+        snapshot.isChargingExclusive = true
+        store.update(snapshot)
+        let chargingOnly = VideoDetailInfoPresentation(store: store, isExpanded: false)
+        XCTAssertTrue(chargingOnly.hasExpandedContent)
+        XCTAssertTrue(
+            VideoDetailResolvedInfoContent.canToggleExpansion(allowsCollapse: true, presentation: chargingOnly))
+
+        snapshot.isChargingExclusive = false
+        snapshot.descriptionText = "包含完整评测参数与时间轴。"
+        store.update(snapshot)
+        let withDesc = VideoDetailInfoPresentation(store: store, isExpanded: false)
+        XCTAssertTrue(withDesc.hasDescriptionContent)
+        XCTAssertTrue(withDesc.hasExpandedContent)
+        XCTAssertTrue(
+            VideoDetailResolvedInfoContent.canToggleExpansion(allowsCollapse: true, presentation: withDesc))
     }
 
     func testTripleActionPolicyPositiveNoticeClassifierAndCapsuleSkeletonGeometry() {
