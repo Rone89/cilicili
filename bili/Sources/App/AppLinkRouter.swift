@@ -330,8 +330,23 @@ enum BiliTextLinkExtractor {
     )
     private static let trailingPunctuation = CharacterSet(charactersIn: ".,，。!！?？;；:：、)]}）】》\"'")
     private static let mediaHints = ["icon", "image", "img", "pic", "cover", "avatar", "face", "gif", "webp"]
+    private static func containsPotentialLinkPrefix(_ text: String) -> Bool {
+        var prev3: UInt8 = 0
+        var prev2: UInt8 = 0
+        var prev1: UInt8 = 0
+        for byte in text.utf8 {
+            if byte == 0x2F { return true } // '/' covers "//", "b23.tv/", "bilibili.com/", etc.
+            if byte == 0x2E, (prev3 | 0x20) == 0x77, (prev2 | 0x20) == 0x77, (prev1 | 0x20) == 0x77 {
+                return true // case-insensitive "www."
+            }
+            prev3 = prev2
+            prev2 = prev1
+            prev1 = byte
+        }
+        return false
+    }
     static func matches(in text: String?) -> [BiliTextLinkMatch] {
-        guard let text, !text.isEmpty, text.contains(".") || text.contains("//"), let regex = linkMatchRegex else {
+        guard let text, !text.isEmpty, containsPotentialLinkPrefix(text), let regex = linkMatchRegex else {
             return []
         }
         return regex.matches(in: text, range: NSRange(text.startIndex..<text.endIndex, in: text)).compactMap { match in

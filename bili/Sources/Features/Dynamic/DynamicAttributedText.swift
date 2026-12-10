@@ -1,3 +1,4 @@
+import os
 import SwiftUI
 import UIKit
 
@@ -77,18 +78,50 @@ struct DynamicAttributedTextInput: Equatable {
             && lhs.typographyRole == rhs.typographyRole && lhs.lineSpacing == rhs.lineSpacing
     }
     var cacheKey: String {
-        let segmentKey = segments.map { segment -> String in
+        let segSep = "\u{1f}"
+        let fieldSep = "\u{1e}"
+        var result = String()
+        result.reserveCapacity(segments.count * 24 + 96)
+        for (index, segment) in segments.enumerated() {
+            if index > 0 { result.append(segSep) }
             switch segment {
-            case .text(let text): "t:\(text)"
-            case .emoji(let text, let url): "e:\(text):\(url ?? "")"
-            case .link(let text, let url): "l:\(text):\(url)"
-            case .mention(let text, let mid, let url): "m:\(text):\(mid.map(String.init) ?? ""):\(url ?? "")"
+            case .text(let text):
+                result.append("t:")
+                result.append(text)
+            case .emoji(let text, let url):
+                result.append("e:")
+                result.append(text)
+                result.append(":")
+                if let url { result.append(url) }
+            case .link(let text, let url):
+                result.append("l:")
+                result.append(text)
+                result.append(":")
+                result.append(url)
+            case .mention(let text, let mid, let url):
+                result.append("m:")
+                result.append(text)
+                result.append(":")
+                if let mid { result.append(String(mid)) }
+                result.append(":")
+                if let url { result.append(url) }
             }
-        }.joined(separator: "\u{1f}")
-        return [
-            segmentKey, baseFont.fontName, "\(baseFont.pointSize)", textColor.rgbaCacheKey, "\(emoteSize)",
-            "\(maxLines ?? -1)", typographyRole?.rawValue ?? "", "\(lineSpacing)",
-        ].joined(separator: "\u{1e}")
+        }
+        result.append(fieldSep)
+        result.append(baseFont.fontName)
+        result.append(fieldSep)
+        result.append(String(Double(baseFont.pointSize)))
+        result.append(fieldSep)
+        result.append(textColor.rgbaCacheKey)
+        result.append(fieldSep)
+        result.append(String(Double(emoteSize)))
+        result.append(fieldSep)
+        result.append(String(maxLines ?? -1))
+        result.append(fieldSep)
+        if let typographyRole { result.append(typographyRole.rawValue) }
+        result.append(fieldSep)
+        result.append(String(Double(lineSpacing)))
+        return result
     }
     func resolvingTypography(contentSizeCategory: UIContentSizeCategory) -> DynamicAttributedTextInput {
         guard let typographyRole else { return self }
@@ -119,17 +152,25 @@ struct DynamicAttributedTextInput: Equatable {
     func nativeAttributedPlainText(_ text: String) -> AttributedString {
         DynamicTextLineBreakStyle.attributedString(for: text, lineLimit: maxLines, lineSpacing: lineSpacing)
     }
-    private static let lineOverflowCache: NSCache<NSString, NSNumber> = {
-        let cache = NSCache<NSString, NSNumber>()
-        cache.countLimit = 512
-        return cache
-    }()
-    static func clearLineOverflowCache() { lineOverflowCache.removeAllObjects() }
+    private static let lineOverflowStorage = OSAllocatedUnfairLock(initialState: [String: Bool]())
+    static func clearLineOverflowCache() {
+        lineOverflowStorage.withLock { $0.removeAll(keepingCapacity: false) }
+    }
+    private static func canSkipTextKitForSingleLine(_ attributed: NSAttributedString, fittingWidth width: CGFloat) -> Bool {
+        let rawString = attributed.string
+        for scalar in rawString.unicodeScalars {
+            let v = scalar.value
+            if v == 0x0A || v == 0x0D || v == 0x2028 || v == 0x2029 || v == 0xFFFC {
+                return false
+            }
+        }
+        return attributed.size().width <= width - 2
+    }
     func exceedsMaximumLineCount(fittingWidth width: CGFloat) -> Bool {
         guard let maxLines, maxLines > 0, width.isFinite, width > 1 else { return false }
         let inputKey = cacheKey
-        let overflowKey = "\(inputKey)|w=\(Int(width.rounded()))|m=\(maxLines)" as NSString
-        if let cached = Self.lineOverflowCache.object(forKey: overflowKey) { return cached.boolValue }
+        let overflowKey = "\(inputKey)|w=\(Int(width.rounded()))|m=\(maxLines)"
+        if let cached = Self.lineOverflowStorage.withLock({ $0[overflowKey] }) { return cached }
         let attributed: NSAttributedString
         let canCacheResult: Bool
         if let cachedRender = DynamicAttributedTextLabel.cachedRenderResult(for: inputKey) {
@@ -145,6 +186,15 @@ struct DynamicAttributedTextInput: Equatable {
                         key: inputKey + "|", attributedString: rendered.attributedString, missingImageURLs: []),
                     for: inputKey)
             }
+        }
+        if Self.canSkipTextKitForSingleLine(attributed, fittingWidth: width) {
+            if canCacheResult {
+                Self.lineOverflowStorage.withLock { storage in
+                    if storage.count >= 512 { storage.removeAll(keepingCapacity: true) }
+                    storage[overflowKey] = false
+                }
+            }
+            return false
         }
         let textStorage = NSTextStorage(attributedString: attributed)
         let layoutManager = NSLayoutManager()
@@ -172,7 +222,10 @@ struct DynamicAttributedTextInput: Equatable {
             glyphIndex = NSMaxRange(lineRange)
         }
         if canCacheResult {
-            Self.lineOverflowCache.setObject(NSNumber(value: exceeds), forKey: overflowKey)
+            Self.lineOverflowStorage.withLock { storage in
+                if storage.count >= 512 { storage.removeAll(keepingCapacity: true) }
+                storage[overflowKey] = exceeds
+            }
         }
         return exceeds
     }

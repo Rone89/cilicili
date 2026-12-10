@@ -1030,10 +1030,10 @@ extension BiliAPIClient {
             body["parent"] = String(parent)
         }
         if let validEntries = atNameToMid?.filter({ !$0.key.isEmpty && $0.value > 0 }), !validEntries.isEmpty {
-            body["at_name_to_mid"] = String(decoding: try JSONEncoder().encode(validEntries), as: UTF8.self)
+            body["at_name_to_mid"] = String(decoding: try JSONEncoder.bili.encode(validEntries), as: UTF8.self)
         }
         if let pictures, !pictures.isEmpty {
-            body["pictures"] = String(decoding: try JSONEncoder().encode(pictures), as: UTF8.self)
+            body["pictures"] = String(decoding: try JSONEncoder.bili.encode(pictures), as: UTF8.self)
         }
         if syncToDynamic { body["sync_to_dynamic"] = "1" }
         let response: BiliResponse<CommentSubmissionPayload> = try await postForm(
@@ -1157,8 +1157,10 @@ extension BiliAPIClient {
             }
             if isPagination, let lastGrpcError { throw lastGrpcError }
         }
-        let pagination = String(decoding: try JSONEncoder().encode(CommentPaginationRequest(offset: cursor)),
-            as: UTF8.self)
+        let pagination =
+            cursor.isEmpty
+            ? #"{"offset":""}"#
+            : String(decoding: try JSONEncoder.bili.encode(CommentPaginationRequest(offset: cursor)), as: UTF8.self)
         let resolvedCookieHeader = await resolvedCommentCookieHeader(cookieHeader)
         let response: BiliResponse<CommentPage> = try await get(
             base: baseURL, path: "/x/v2/reply/main", query: [

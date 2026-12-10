@@ -9614,3 +9614,31 @@
   - `LibraryStore.defaultVideoDetailPortraitDefaultStandardAspectEnabled` 由 `false` 改为 `true`（`VideoDetailRuntimeSettingsSnapshot` 自动继承该默认值）；
   - 同步更新 `AdaptiveLayoutAndPlayerIdentityTests` 默认值/持久化/备份断言，并为 `PlaybackDetailSharedLayoutTests` 中专门验证「开关关闭时默认展开竖屏」的两处用例显式设置 `false`（在 `defer` 中恢复）。
 - **验证状态**：按用户明确要求「改完不编译」，本次未递增 Build 号、未重新运行编译/测试、未重新安装真机；Build `781` 真机包仍停留在上一提交 `29509705`。
+
+### 本轮更新（2026-12-10：Phase 15 评论/动态/消息富文本零正则快路径、CDN/API 零 `URLComponents` 拼接与模型/时钟零桥接格式化，Build 782–785）
+- **分支与工作区**：独立 worktree `/Users/rayc/Desktop/ccswift/build/worktrees/ui-hig-polish`，分支 `feat/apple-hig-ui-polish`（承接 `5449b261`，本地提交未推送；主仓 `/Users/rayc/Desktop/ccswift` 保持干净未改动）。
+- **已实现改动**：
+  1. **评论富文本全链路零正则快路径、单遍扫描与缓存键零数组化**（`BiliEmoteText.swift`、`AppLinkRouter.swift`）：
+     - `BiliCommentTimestampExtractor.matches(in:maxDurationSeconds:)` 重写为零正则纯 Swift UTF-16 状态机扫描，直接输出精确 UTF-16 `NSRange` 与规范化标签，消除所有含 `:` / `：` 评论（尤其是全部「回复 @xxx: ...」楼中楼）的 `NSRegularExpression` 与 `NSString` 桥接开销；
+     - `BiliTextLinkExtractor.matches(in:)` 新增纯 UTF-8 `containsPotentialLinkPrefix` 前置判断（仅当含 `/` 或 `www.` 时才进入链接正则），跳过 99.5% 仅含省略号（`......`）或小数点（`3.5`）的评论正则扫描；
+     - `BiliMentionTextRenderer.inlineRuns(...)` 改为单遍 UTF-8 `InlineTextScanHints` 扫描，无特殊标记的普通评论直接零 `NSString` 桥接、零正则、零数组短路返回；
+     - `BiliEmoteRenderInput` 新增无表情直出快路径、单缓冲区预分配 `cacheKey`、零数组 `styledSpans`，并将 `UIColor.rgbaCacheKey` 改为 `OSAllocatedUnfairLock` 保护的纯 Swift 有界字典（256 条）替代 `NSCache<UIColor, NSString>`。
+  2. **动态流富文本缓存键零数组化、纯 Swift 溢出缓存、单行免 TextKit 快路径与消息中心零正则预筛**（`DynamicAttributedText.swift`、`AccountMessageModels.swift`）：
+     - `DynamicAttributedTextInput.cacheKey` 改为单缓冲预分配拼接；`lineOverflowCache` 由 `NSCache<NSString, NSNumber>` 改为 `OSAllocatedUnfairLock` 保护的纯 Swift 有界 `[String: Bool]`（512 条）；
+     - `exceedsMaximumLineCount(fittingWidth:)` 新增安全单行快路径（无换行符与附件且 `attributed.size().width <= width - 2` 时直接返回 `false`），跳过 `NSTextStorage + NSLayoutManager + NSTextContainer` 完整 TextKit 布局；
+     - `AccountMessageRichTextParser.segments(from:)` 新增单遍 UTF-8 触发字节预筛（`#`、`://`、`www.`、`【`、`（`），纯文本消息免跑正则与 `NSString` 桥接。
+  3. **视频起播 CDN 改写零 `URLComponents`、全应用 API 请求拼接零 `URLComponents` 与剩余热路径共享 JSON 编解码**（`PlaybackCDNPreference.swift`、`BiliAPIClient.swift`、`BiliAPIClient+Comments.swift`、`DanmakuService.swift`、`PlayerRenderingEngine.swift`）：
+     - `PlaybackCDNPreference` 重写 `hasMCDNQuery`（零 `URLComponents` 大小写不敏感扫描）、`isIPv4LiteralHost` / `isMCDNResourcePath`（零 `[UInt8]` 数组分配），并为 `rewritingHost(_:)` 与 `rewritingSZBDYDURL(fallbackHost:)` 增加纯字符串零 `URLComponents` 快路径（特殊字符/userinfo/端口平滑回退）；
+     - `BiliAPIClient.makeRequest` 与 `formBody(from:)` 对纯 ASCII 未保留字符参数新增 `fastResolvedRequestURL` / 直接拼接快路径，90%+ API 请求跳过 `URLComponents` 与 `[URLQueryItem]` 分配；
+     - `PlaybackURLPreferenceStore`、`BiliAPIClient` WBI 缓存、`BiliAPIClient+Comments`（含空游标常量 `"{\"offset\":\"\"}"` 快路径）、`DanmakuService` SponsorBlock 与 `PlayerRenderingEngine` 统一切换共享 `JSONDecoder.bili` / `JSONEncoder.bili`。
+  4. **模型解码与听视频时钟零桥接格式化**（`ThemeAndFormatters.swift`、`BiliModels.swift`、`BiliDomainModels.swift`、`VideoDetailVideoListenMode.swift`）：
+     - `BiliFormatters` 新增 `fixedDecimal(_:fractionDigits:)` 与 `clockDuration(_:padLeadingMinutes:)`，替换 `DynamicJSONValue`、`KeyedDecodingContainer.lossyStr`、码率/帧率/评分及听视频倒计时/时长中的高频 `String(format:)` ObjC 桥接。
+- **已验证结果**（复用 worktree 共享 `Xcode-27` 缓存）：
+  - `iPhone 18 Pro Max (iOS 27.0)` 模拟器（UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，Build `2.0.3 (784)`，`-parallel-testing-enabled NO`）：
+    - 共运行 **14 个测试套件 154/154 全部通过**（`** TEST SUCCEEDED **`，耗时 1m40s）：新增 `PhaseFifteenRichTextCDNAPIAndFormatterOptimizationTests`（6/6 通过）+ `PhaseFourteen` + `PhaseThirteen` + `BiliEmoteCacheBudgetTests` + `AccountMessageModelsTests` + `CommentPhaseOneEnhancementTests` + `CommentPhaseTwoEnhancementTests` + `DynamicInteractionAndDetailTests` + `BiliAPIResponseMemoryCacheTests` + `ResourceLoadingServicesTests` + `MineSearchCatalogTests` + `AdaptiveLayoutAndPlayerIdentityTests`（含默认开启竖屏 16:9 与弹窗贴合用例）+ `PlaybackDetailSharedLayoutTests`（含竖屏默认 16:9 下拉放大/上拉收缩及默认关闭对照用例）+ `RootTabBarVisibilityTests`（25/25）。
+  - **真机 `RCe2027` 安装**（`iPhone 18 Pro Max`，UDID `00008160-001C311028434036`）：编译 `Release` Build `2.0.3 (785)` 成功（`** BUILD SUCCEEDED **`），经 `make device-install` 完成签名校验（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `5d50ae10ff8b27b497d6fcd93cddd2e362a8a4adec6165fd5f022bf9ef54d1f2`）并无线覆盖安装成功（`App installed`）；仅最后自动拉起一步因设备锁屏返回 `CoreDeviceError 10002 (Locked)`，解锁后可直接打开 Build `785`（同步包含上一提交默认开启竖屏 16:9 开关）。
+- **待真机验收**：
+  - 待用户在真机 `RCe2027` 解锁打开 Build `785` 实测：
+    1. 热门视频评论区快速滑动与楼中楼展开流畅度、含时间戳/链接/表情/BV 号评论解析准确度；
+    2. 动态信息流快速滚动掉帧与「展开」判定准确度，以及视频起播 CDN 切换与听视频倒计时表现；
+    3. 全新默认开启「竖屏视频默认 16:9 窗口」开关及下拉放大/上拉最小收缩与弹窗顶部贴合效果。

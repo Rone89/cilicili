@@ -64,9 +64,7 @@ struct VideoListenAudioInterruptionState: Equatable {
 enum VideoListenSleepTimerCountdownFormatter {
     static func text(deadline: Date, now: Date = Date()) -> String {
         let s = max(Int(ceil(deadline.timeIntervalSince(now))), 0)
-        return s >= 3_600
-            ? String(format: "%d:%02d:%02d", s / 3_600, (s % 3_600) / 60, s % 60)
-            : String(format: "%02d:%02d", (s % 3_600) / 60, s % 60)
+        return BiliFormatters.clockDuration(s, padLeadingMinutes: true)
     }
 }
 
@@ -352,9 +350,7 @@ enum VideoListenQueueBuilder {
     }
     private static func durationText(_ duration: Int?) -> String? {
         guard let s = duration, s > 0 else { return nil }
-        return s >= 3_600
-            ? String(format: "%d:%02d:%02d", s / 3_600, (s % 3_600) / 60, s % 60)
-            : String(format: "%d:%02d", (s % 3_600) / 60, s % 60)
+        return BiliFormatters.clockDuration(s, padLeadingMinutes: false)
     }
 }
 

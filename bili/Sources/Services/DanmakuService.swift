@@ -1530,7 +1530,7 @@ nonisolated final class SponsorBlockService: @unchecked Sendable {
             throw BiliAPIError.api(code: httpResponse.statusCode,
                 message: HTTPURLResponse.localizedString(forStatusCode: httpResponse.statusCode))
         }
-        return try JSONDecoder().decode([SponsorBlockSegmentResponse].self, from: data).compactMap { r in
+        return try JSONDecoder.bili.decode([SponsorBlockSegmentResponse].self, from: data).compactMap { r in
             guard r.segment.count >= 2, r.segment[0].isFinite, r.segment[1].isFinite, r.segment[0] >= 0,
                 r.segment[1] > r.segment[0]
             else { return nil }
@@ -1583,7 +1583,7 @@ nonisolated final class SponsorBlockService: @unchecked Sendable {
         request.timeoutInterval = 8
         applySponsorBlockHeaders(to: &request)
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try? JSONEncoder().encode(["UUID": uuid])
+        request.httpBody = try? JSONEncoder.bili.encode(["UUID": uuid])
         _ = try? await session.data(for: request)
     }
     private func applySponsorBlockHeaders(to request: inout URLRequest) {

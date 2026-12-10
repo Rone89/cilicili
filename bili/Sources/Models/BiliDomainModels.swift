@@ -271,7 +271,7 @@ nonisolated struct PgcEpisode: Decodable, Hashable, Identifiable, Sendable {
 
 nonisolated struct PgcRating: Decodable, Hashable, Sendable {
     let score: Double?
-    var displayScore: String? { score.map { String(format: "%.1f", $0) } }
+    var displayScore: String? { score.map { BiliFormatters.fixedDecimal($0, fractionDigits: 1) } }
 }
 
 nonisolated struct PgcSeasonStat: Decodable, Hashable, Sendable {

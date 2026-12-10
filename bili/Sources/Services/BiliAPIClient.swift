@@ -214,7 +214,7 @@ actor BiliAPIClientState {
             return keys
         }
         guard let data = UserDefaults.standard.data(forKey: Self.persistedWBIKeysKey),
-            let persisted = try? JSONDecoder().decode(PersistedWBIKeys.self, from: data),
+            let persisted = try? JSONDecoder.bili.decode(PersistedWBIKeys.self, from: data),
             Date().timeIntervalSince(persisted.storedAt) < 12 * 60 * 60
         else { return nil }
         cachedWBIKeys = persisted.keys
@@ -225,7 +225,7 @@ actor BiliAPIClientState {
         cachedWBIKeys = keys
         cachedWBIKeysDate = Date()
         wbiKeysTask = nil
-        if let data = try? JSONEncoder().encode(PersistedWBIKeys(keys: keys, storedAt: Date())) {
+        if let data = try? JSONEncoder.bili.encode(PersistedWBIKeys(keys: keys, storedAt: Date())) {
             UserDefaults.standard.set(data, forKey: Self.persistedWBIKeysKey)
         }
     }
@@ -886,17 +886,69 @@ nonisolated extension BiliAPIClient {
         guard !data.isEmpty else { throw BiliAPIError.emptyData }
         return try await Self.decode(data, priority: URLSessionTask.highPriority)
     }
+    @inline(__always) private static func isUnreservedASCIIQueryToken(_ value: String) -> Bool {
+        for byte in value.utf8 {
+            let safe = (byte >= 0x30 && byte <= 0x39)
+                || (byte >= 0x41 && byte <= 0x5A)
+                || (byte >= 0x61 && byte <= 0x7A)
+                || byte == 0x2D || byte == 0x2E || byte == 0x5F || byte == 0x7E
+            if !safe { return false }
+        }
+        return true
+    }
+    @inline(__always) private static func isSafeASCIIPath(_ path: String) -> Bool {
+        guard path.utf8.first == 0x2F else { return false }
+        for byte in path.utf8 {
+            let safe = (byte >= 0x30 && byte <= 0x39)
+                || (byte >= 0x41 && byte <= 0x5A)
+                || (byte >= 0x61 && byte <= 0x7A)
+                || byte == 0x2F || byte == 0x2D || byte == 0x2E || byte == 0x5F || byte == 0x7E
+            if !safe { return false }
+        }
+        return true
+    }
+    static func fastResolvedRequestURL(base: URL, path: String, query: [String: String]) -> URL? {
+        let basePath = base.path
+        guard basePath.isEmpty || basePath == "/", isSafeASCIIPath(path) else { return nil }
+        let rawBase = base.absoluteString
+        guard !rawBase.utf8.contains(where: { $0 == 0x3F || $0 == 0x23 }) else { return nil }
+        for (key, value) in query {
+            guard isUnreservedASCIIQueryToken(key), isUnreservedASCIIQueryToken(value) else { return nil }
+        }
+        let trimmedBase = rawBase.utf8.last == 0x2F ? rawBase.dropLast() : Substring(rawBase)
+        var built = String()
+        built.reserveCapacity(trimmedBase.utf8.count + path.utf8.count + query.count * 20 + 2)
+        built.append(contentsOf: trimmedBase)
+        built.append(path)
+        if !query.isEmpty {
+            let sorted = query.sorted { $0.key < $1.key }
+            built.append("?")
+            for (index, item) in sorted.enumerated() {
+                if index > 0 { built.append("&") }
+                built.append(item.key)
+                built.append("=")
+                built.append(item.value)
+            }
+        }
+        return URL(string: built)
+    }
     func makeRequest(base: URL, path: String, query: [String: String], referer: String = "https://www.bilibili.com",
         userAgent: String? = nil, cookieHeader: String? = nil, additionalHeaders: [String: String] = [:],
         cachePolicy: URLRequest.CachePolicy = .useProtocolCachePolicy) async throws -> URLRequest {
-        guard var components = URLComponents(url: base, resolvingAgainstBaseURL: false) else {
-            throw BiliAPIError.invalidURL
+        let url: URL
+        if let fastURL = Self.fastResolvedRequestURL(base: base, path: path, query: query) {
+            url = fastURL
+        } else {
+            guard var components = URLComponents(url: base, resolvingAgainstBaseURL: false) else {
+                throw BiliAPIError.invalidURL
+            }
+            components.path = path
+            if !query.isEmpty {
+                components.queryItems = query.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
+            }
+            guard let resolved = components.url else { throw BiliAPIError.invalidURL }
+            url = resolved
         }
-        components.path = path
-        if !query.isEmpty {
-            components.queryItems = query.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
-        }
-        guard let url = components.url else { throw BiliAPIError.invalidURL }
         var request = URLRequest(url: url, cachePolicy: cachePolicy)
         let resolvedCookieHeader: String
         if let cookieHeader {
@@ -929,6 +981,27 @@ nonisolated extension BiliAPIClient {
         return csrf
     }
     static func formBody(from fields: [String: String]) -> Data {
+        guard !fields.isEmpty else { return Data() }
+        var allSafe = true
+        for (key, value) in fields {
+            if !isUnreservedASCIIQueryToken(key) || !isUnreservedASCIIQueryToken(value) {
+                allSafe = false
+                break
+            }
+        }
+        if allSafe {
+            var encoded = String()
+            encoded.reserveCapacity(fields.count * 20)
+            var isFirst = true
+            for (key, value) in fields {
+                if !isFirst { encoded.append("&") }
+                isFirst = false
+                encoded.append(key)
+                encoded.append("=")
+                encoded.append(value)
+            }
+            return Data(encoded.utf8)
+        }
         var components = URLComponents()
         components.queryItems = fields.map { URLQueryItem(name: $0.key, value: $0.value) }
         return Data((components.percentEncodedQuery ?? "").utf8)

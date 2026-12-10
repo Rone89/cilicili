@@ -312,18 +312,58 @@ extension URL {
     }
     fileprivate nonisolated var isSZBDYDURL: Bool { host?.localizedCaseInsensitiveContains("szbdyd.com") == true }
     fileprivate nonisolated var hasMCDNQuery: Bool {
-        guard let query = query, query.localizedCaseInsensitiveContains("mcdn") else { return false }
-        return URLComponents(url: self, resolvingAgainstBaseURL: false)?.queryItems?.contains {
-            $0.name.localizedCaseInsensitiveCompare("os") == .orderedSame
-                && $0.value?.localizedCaseInsensitiveCompare("mcdn") == .orderedSame
-        } == true
+        guard let rawQuery = query, !rawQuery.isEmpty else { return false }
+        var cursor = rawQuery.startIndex
+        while cursor < rawQuery.endIndex {
+            let nextAmp = rawQuery[cursor...].firstIndex(of: "&") ?? rawQuery.endIndex
+            let pair = rawQuery[cursor..<nextAmp]
+            if let eq = pair.firstIndex(of: "=") {
+                let name = pair[..<eq]
+                let value = pair[pair.index(after: eq)...]
+                if Self.asciiCaseInsensitiveEquals(name, "os") && Self.asciiCaseInsensitiveEquals(value, "mcdn") {
+                    return true
+                }
+            }
+            cursor = nextAmp < rawQuery.endIndex ? rawQuery.index(after: nextAmp) : rawQuery.endIndex
+        }
+        return false
+    }
+    @inline(__always) private nonisolated static func asciiCaseInsensitiveEquals(
+        _ substring: Substring, _ lowercaseASCII: StaticString
+    ) -> Bool {
+        let targetCount = lowercaseASCII.utf8CodeUnitCount
+        guard substring.utf8.count == targetCount else { return false }
+        return lowercaseASCII.withUTF8Buffer { target in
+            var index = 0
+            for byte in substring.utf8 {
+                let lowered = (byte >= 0x41 && byte <= 0x5A) ? (byte | 0x20) : byte
+                if lowered != target[index] { return false }
+                index += 1
+            }
+            return true
+        }
+    }
+    private nonisolated static func queryValueCaseInsensitive(_ name: StaticString, in query: String) -> Substring? {
+        var cursor = query.startIndex
+        while cursor < query.endIndex {
+            let nextAmp = query[cursor...].firstIndex(of: "&") ?? query.endIndex
+            let pair = query[cursor..<nextAmp]
+            if let eq = pair.firstIndex(of: "=") {
+                if asciiCaseInsensitiveEquals(pair[..<eq], name) {
+                    return pair[pair.index(after: eq)...]
+                }
+            }
+            cursor = nextAmp < query.endIndex ? query.index(after: nextAmp) : query.endIndex
+        }
+        return nil
     }
     nonisolated static func isIPv4LiteralHost(_ host: String) -> Bool {
-        let bytes = Array(host.utf8)
-        guard bytes.count >= 7, bytes.count <= 15 else { return false }
+        let utf8 = host.utf8
+        let count = utf8.count
+        guard count >= 7, count <= 15 else { return false }
         var parts = 0
         var digitsInPart = 0
-        for byte in bytes {
+        for byte in utf8 {
             if byte == 0x2E { // '.'
                 guard digitsInPart >= 1, digitsInPart <= 3 else { return false }
                 parts += 1
@@ -338,15 +378,27 @@ extension URL {
         return parts == 3 && digitsInPart >= 1 && digitsInPart <= 3
     }
     nonisolated static func isMCDNResourcePath(_ path: String) -> Bool {
-        let bytes = Array(path.utf8)
-        guard bytes.count >= 12, bytes[0] == 0x2F, bytes[1] == 0x76 else { return false } // "/v"
-        var index = 2
-        while index < bytes.count, bytes[index] >= 0x30, bytes[index] <= 0x39 { index += 1 }
-        guard index > 2 else { return false }
-        let suffix: [UInt8] = [0x2F, 0x72, 0x65, 0x73, 0x6F, 0x75, 0x72, 0x63, 0x65] // "/resource"
-        guard index + suffix.count <= bytes.count else { return false }
-        for offset in 0..<suffix.count where bytes[index + offset] != suffix[offset] { return false }
-        return true
+        let utf8 = path.utf8
+        guard utf8.count >= 12 else { return false }
+        var index = utf8.startIndex
+        guard utf8[index] == 0x2F else { return false } // '/'
+        utf8.formIndex(after: &index)
+        guard utf8[index] == 0x76 else { return false } // 'v'
+        utf8.formIndex(after: &index)
+        var digitCount = 0
+        while index < utf8.endIndex, utf8[index] >= 0x30, utf8[index] <= 0x39 {
+            digitCount += 1
+            utf8.formIndex(after: &index)
+        }
+        guard digitCount > 0 else { return false }
+        let suffix: StaticString = "/resource"
+        return suffix.withUTF8Buffer { expected in
+            for expectedByte in expected {
+                guard index < utf8.endIndex, utf8[index] == expectedByte else { return false }
+                utf8.formIndex(after: &index)
+            }
+            return true
+        }
     }
     fileprivate nonisolated var proxiedTFURL: URL? {
         var components = URLComponents()
@@ -355,12 +407,64 @@ extension URL {
         components.queryItems = [URLQueryItem(name: "url", value: absoluteString)]
         return components.url
     }
+    private nonisolated static func isCleanHostToken(_ host: String) -> Bool {
+        guard !host.isEmpty else { return false }
+        for byte in host.utf8 {
+            let ok = (byte >= 0x30 && byte <= 0x39)
+                || (byte >= 0x41 && byte <= 0x5A)
+                || (byte >= 0x61 && byte <= 0x7A)
+                || byte == 0x2D || byte == 0x2E // '-' '.'
+            if !ok { return false }
+        }
+        return true
+    }
     fileprivate nonisolated func rewritingHost(_ host: String) -> URL? {
+        if Self.isCleanHostToken(host) {
+            let raw = absoluteString
+            if let schemeSep = raw.range(of: "://") {
+                let authorityStart = schemeSep.upperBound
+                let authorityEnd = raw[authorityStart...].firstIndex(where: { $0 == "/" || $0 == "?" || $0 == "#" })
+                    ?? raw.endIndex
+                let existingAuthority = raw[authorityStart..<authorityEnd]
+                if !existingAuthority.isEmpty,
+                    !existingAuthority.utf8.contains(where: { $0 == 0x40 || $0 == 0x3A }) // no '@' or ':'
+                {
+                    var rebuilt = String()
+                    rebuilt.reserveCapacity(raw.utf8.count - existingAuthority.utf8.count + host.utf8.count)
+                    rebuilt.append(contentsOf: raw[..<authorityStart])
+                    rebuilt.append(host)
+                    rebuilt.append(contentsOf: raw[authorityEnd...])
+                    if let url = URL(string: rebuilt) { return url }
+                }
+            }
+        }
         guard var components = URLComponents(url: self, resolvingAgainstBaseURL: false) else { return nil }
         components.host = host
         return components.url
     }
     fileprivate nonisolated func rewritingSZBDYDURL(fallbackHost: String) -> URL? {
+        let raw = absoluteString
+        let rawQuery = query
+        let fastSourceHost = rawQuery.flatMap { Self.queryValueCaseInsensitive("xy_usource", in: $0) }
+        let canUseFastSourceHost =
+            fastSourceHost.map { !$0.utf8.contains(where: { $0 == 0x25 || $0 == 0x2B }) } ?? true
+        if canUseFastSourceHost, let schemeSep = raw.range(of: "://") {
+            let authorityStart = schemeSep.upperBound
+            let authorityEnd = raw[authorityStart...].firstIndex(where: { $0 == "/" || $0 == "?" || $0 == "#" })
+                ?? raw.endIndex
+            let existingAuthority = raw[authorityStart..<authorityEnd]
+            let resolvedHost =
+                (fastSourceHost.map(String.init).flatMap { $0.isEmpty ? nil : $0 }) ?? fallbackHost
+            if !existingAuthority.utf8.contains(0x40), Self.isCleanHostToken(resolvedHost) {
+                var rebuilt = String()
+                rebuilt.reserveCapacity(12 + resolvedHost.utf8.count + raw[authorityEnd...].utf8.count)
+                rebuilt.append("https://")
+                rebuilt.append(resolvedHost)
+                rebuilt.append(":443")
+                rebuilt.append(contentsOf: raw[authorityEnd...])
+                if let url = URL(string: rebuilt) { return url }
+            }
+        }
         guard var components = URLComponents(url: self, resolvingAgainstBaseURL: false) else { return nil }
         let sourceHost = components.queryItems?.first {
             $0.name.localizedCaseInsensitiveCompare("xy_usource") == .orderedSame
@@ -507,7 +611,7 @@ nonisolated final class PlaybackURLPreferenceStore: @unchecked Sendable {
         }
         guard shouldLoad else { return }
         let persisted = (try? Data(contentsOf: storeURL))
-            .flatMap { try? JSONDecoder().decode([String: HostScore].self, from: $0) } ?? [:]
+            .flatMap { try? JSONDecoder.bili.decode([String: HostScore].self, from: $0) } ?? [:]
         lock.withLock {
             scores = persisted
             trimExpiredLocked()
@@ -526,7 +630,7 @@ nonisolated final class PlaybackURLPreferenceStore: @unchecked Sendable {
             }
             try? FileManager.default.createDirectory(
                 at: storeURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try? JSONEncoder().encode(snapshot).write(to: storeURL, options: .atomic)
+            try? JSONEncoder.bili.encode(snapshot).write(to: storeURL, options: .atomic)
             let reschedule = store.lock.withLock { () -> Bool in
                 store.persistTask = nil
                 return store.persistDirty

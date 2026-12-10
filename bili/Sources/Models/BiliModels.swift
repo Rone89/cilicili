@@ -1224,7 +1224,8 @@ nonisolated struct VideoListenAudioVariant: Identifiable, Hashable, Sendable {
     private var bitrateTitle: String? {
         guard let bw = stream.bandwidth, bw > 0 else { return nil }
         return bw >= 1_000_000
-            ? String(format: "%.2f Mbps", Double(bw) / 1_000_000) : "\(Int((Double(bw) / 1_000).rounded())) kbps"
+            ? "\(BiliFormatters.fixedDecimal(Double(bw) / 1_000_000, fractionDigits: 2)) Mbps"
+            : "\(Int((Double(bw) / 1_000).rounded())) kbps"
     }
 }
 
@@ -1329,7 +1330,8 @@ nonisolated struct PlayVariant: Identifiable, Hashable, Sendable {
     nonisolated private var bitrateLabel: String? {
         guard let bw = bandwidth, bw > 0 else { return nil }
         return bw >= 1_000_000
-            ? String(format: "%.1f Mbps", Double(bw) / 1_000_000) : "\(Int((Double(bw) / 1_000).rounded())) kbps"
+            ? "\(BiliFormatters.fixedDecimal(Double(bw) / 1_000_000, fractionDigits: 1)) Mbps"
+            : "\(Int((Double(bw) / 1_000).rounded())) kbps"
     }
 }
 
@@ -1530,7 +1532,8 @@ nonisolated struct DASHStream: Decodable, Hashable, Sendable {
     nonisolated static func displayFrameRate(from rawValue: String?) -> String? {
         guard let value = numericFrameRate(from: rawValue) else { return rawValue?.trimmedNil }
         let rounded = value.rounded()
-        return abs(rounded - value) < 0.05 ? String(Int(rounded)) : String(format: "%.1f", value)
+        return abs(rounded - value) < 0.05
+            ? String(Int(rounded)) : BiliFormatters.fixedDecimal(value, fractionDigits: 1)
     }
     nonisolated static func numericFrameRate(from rawValue: String?) -> Double? {
         guard let trimmed = rawValue?.trimmedNil else { return nil }
@@ -2326,7 +2329,7 @@ nonisolated struct SearchMediaRating: Decodable, Hashable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         score = c.soft(.score) ?? c.lossyStr(.score).flatMap(Double.init)
     }
-    var displayScore: String? { score.map { String(format: "%.1f", $0) } }
+    var displayScore: String? { score.map { BiliFormatters.fixedDecimal($0, fractionDigits: 1) } }
 }
 
 nonisolated struct SearchArticleItem: Identifiable, Decodable, Hashable, Sendable {
@@ -3020,7 +3023,7 @@ nonisolated enum DynamicJSONValue: Codable, Hashable, Sendable {
         } else if let value = try? single.decode(Int.self) {
             self = .number(String(value))
         } else if let value = try? single.decode(Double.self) {
-            self = .number(String(format: "%.3f", value))
+            self = .number(BiliFormatters.fixedDecimal(value, fractionDigits: 3))
         } else if let value = try? single.decode(Bool.self) {
             self = .bool(value)
         } else { self = .null }
@@ -4767,7 +4770,9 @@ extension KeyedDecodingContainer {
         for key in keys {
             if let v = try? decodeIfPresent(String.self, forKey: key) { return v }
             if let v = try? decodeIfPresent(Int.self, forKey: key) { return String(v) }
-            if let v = try? decodeIfPresent(Double.self, forKey: key) { return String(format: "%.3f", v) }
+            if let v = try? decodeIfPresent(Double.self, forKey: key) {
+                return BiliFormatters.fixedDecimal(v, fractionDigits: 3)
+            }
         }
         return nil
     }

@@ -1,3 +1,4 @@
+import os
 import SwiftUI
 import UIKit
 
@@ -34,34 +35,144 @@ nonisolated enum BiliCommentTimestampExtractor {
         let normalizedLabel: String
     }
     static let linkScheme = "cilicili-comment-seek"
-    private static let timestampRegex = try? NSRegularExpression(
-        pattern: #"(?<![0-9A-Za-z:：])(?:(\d{1,2})[:：])?(\d{1,2})[:：](\d{2})(?![0-9A-Za-z:：])"#)
+    @inline(__always) private static func isTimestampBoundary(_ unit: UInt16) -> Bool {
+        (unit >= 0x30 && unit <= 0x39)
+            || (unit >= 0x41 && unit <= 0x5A)
+            || (unit >= 0x61 && unit <= 0x7A)
+            || unit == 0x3A
+            || unit == 0xFF1A
+    }
+    @inline(__always) private static func isASCIIDigit(_ unit: UInt16) -> Bool {
+        unit >= 0x30 && unit <= 0x39
+    }
+    @inline(__always) private static func isColon(_ unit: UInt16) -> Bool {
+        unit == 0x3A || unit == 0xFF1A
+    }
+    @inline(__always) private static func formatPart(_ value: Int, digitCount: Int) -> String {
+        if digitCount == 2, value < 10 { return "0\(value)" }
+        return String(value)
+    }
     static func matches(in text: String, maxDurationSeconds: Int) -> [Match] {
-        guard maxDurationSeconds > 0, !text.isEmpty, text.contains(":") || text.contains("："),
-            let regex = timestampRegex
-        else { return [] }
-        let nsText = text as NSString
-        return regex.matches(in: text, range: NSRange(location: 0, length: nsText.length)).compactMap { match in
-            guard match.numberOfRanges == 4, match.range(at: 2).location != NSNotFound,
-                match.range(at: 3).location != NSNotFound
-            else { return nil }
-            let hours =
-                match.range(at: 1).location != NSNotFound ? Int(nsText.substring(with: match.range(at: 1))) : nil
-            guard let minutes = Int(nsText.substring(with: match.range(at: 2))),
-                let seconds = Int(nsText.substring(with: match.range(at: 3))), seconds >= 0, seconds < 60, minutes >= 0
-            else { return nil }
-            let totalSeconds: Int
-            if let hours {
-                guard hours >= 0, minutes < 60 else { return nil }
-                totalSeconds = hours * 3600 + minutes * 60 + seconds
-            } else {
-                totalSeconds = minutes * 60 + seconds
+        guard maxDurationSeconds > 0, !text.isEmpty else { return [] }
+        // Fast UTF-8 check: must contain ':' (0x3A) or full-width '：' (EF BC 9A) and at least one digit.
+        var hasColonByte = false
+        var hasDigitByte = false
+        var prev2: UInt8 = 0
+        var prev1: UInt8 = 0
+        for byte in text.utf8 {
+            if byte == 0x3A || (prev2 == 0xEF && prev1 == 0xBC && byte == 0x9A) {
+                hasColonByte = true
+            } else if byte >= 0x30 && byte <= 0x39 {
+                hasDigitByte = true
             }
-            guard totalSeconds >= 0, totalSeconds <= maxDurationSeconds else { return nil }
-            return Match(
-                range: match.range, seconds: totalSeconds,
-                normalizedLabel: nsText.substring(with: match.range).replacingOccurrences(of: "：", with: ":"))
+            if hasColonByte && hasDigitByte { break }
+            prev2 = prev1
+            prev1 = byte
         }
+        guard hasColonByte && hasDigitByte else { return [] }
+
+        let units = text.utf16
+        let end = units.endIndex
+        var results: [Match] = []
+        var cursor = units.startIndex
+        var offset = 0
+        var prevUnit: UInt16?
+
+        while cursor < end {
+            let unit = units[cursor]
+            if isASCIIDigit(unit), prevUnit.map({ !isTimestampBoundary($0) }) ?? true {
+                let startOffset = offset
+                var probe = cursor
+                var probeOffset = offset
+
+                // Part 1: 1–2 digits
+                var part1 = Int(unit - 0x30)
+                var len1 = 1
+                probe = units.index(after: probe)
+                probeOffset += 1
+                if probe < end, isASCIIDigit(units[probe]) {
+                    part1 = part1 * 10 + Int(units[probe] - 0x30)
+                    len1 = 2
+                    probe = units.index(after: probe)
+                    probeOffset += 1
+                }
+
+                if probe < end, isColon(units[probe]) {
+                    probe = units.index(after: probe)
+                    probeOffset += 1
+                    if probe < end, isASCIIDigit(units[probe]) {
+                        // Part 2: 1–2 digits
+                        var part2 = Int(units[probe] - 0x30)
+                        var len2 = 1
+                        probe = units.index(after: probe)
+                        probeOffset += 1
+                        if probe < end, isASCIIDigit(units[probe]) {
+                            part2 = part2 * 10 + Int(units[probe] - 0x30)
+                            len2 = 2
+                            probe = units.index(after: probe)
+                            probeOffset += 1
+                        }
+
+                        if probe < end, isColon(units[probe]) {
+                            // 3-part H:MM:SS — part 3 must be exactly 2 digits followed by non-boundary
+                            probe = units.index(after: probe)
+                            probeOffset += 1
+                            if probe < end, isASCIIDigit(units[probe]) {
+                                let d3a = Int(units[probe] - 0x30)
+                                probe = units.index(after: probe)
+                                probeOffset += 1
+                                if probe < end, isASCIIDigit(units[probe]) {
+                                    let part3 = d3a * 10 + Int(units[probe] - 0x30)
+                                    let afterUnit = units[probe]
+                                    probe = units.index(after: probe)
+                                    probeOffset += 1
+                                    let boundaryOK = probe == end || !isTimestampBoundary(units[probe])
+                                    if boundaryOK, part2 < 60, part3 < 60 {
+                                        let totalSeconds = part1 * 3600 + part2 * 60 + part3
+                                        if totalSeconds >= 0, totalSeconds <= maxDurationSeconds {
+                                            let label =
+                                                "\(formatPart(part1, digitCount: len1)):\(formatPart(part2, digitCount: len2)):\(formatPart(part3, digitCount: 2))"
+                                            results.append(
+                                                Match(
+                                                    range: NSRange(
+                                                        location: startOffset, length: probeOffset - startOffset),
+                                                    seconds: totalSeconds, normalizedLabel: label))
+                                            cursor = probe
+                                            offset = probeOffset
+                                            prevUnit = afterUnit
+                                            continue
+                                        }
+                                    }
+                                }
+                            }
+                        } else if len2 == 2 {
+                            // 2-part M:SS — must be followed by non-boundary
+                            let boundaryOK = probe == end || !isTimestampBoundary(units[probe])
+                            if boundaryOK, part2 < 60 {
+                                let totalSeconds = part1 * 60 + part2
+                                if totalSeconds >= 0, totalSeconds <= maxDurationSeconds {
+                                    let label =
+                                        "\(formatPart(part1, digitCount: len1)):\(formatPart(part2, digitCount: 2))"
+                                    let lastMatchedUnit = units[units.index(before: probe)]
+                                    results.append(
+                                        Match(
+                                            range: NSRange(location: startOffset, length: probeOffset - startOffset),
+                                            seconds: totalSeconds, normalizedLabel: label))
+                                    cursor = probe
+                                    offset = probeOffset
+                                    prevUnit = lastMatchedUnit
+                                    continue
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            prevUnit = unit
+            cursor = units.index(after: cursor)
+            offset += 1
+        }
+        return results
     }
     static func linkURL(seconds: Int, label: String) -> URL? {
         guard seconds >= 0 else { return nil }
@@ -534,21 +645,93 @@ enum BiliMentionTextRenderer {
         if let url { attributes[.biliMentionURL] = url }
         return NSAttributedString(string: text, attributes: attributes)
     }
+    private struct InlineTextScanHints {
+        var hasAt = false
+        var hasHash = false
+        var hasOpenBrace = false
+        var hasColonWithDigit = false
+        var hasPotentialLink = false
+        var hasPotentialBiliID = false
+
+        static func scan(_ text: String) -> Self {
+            var hints = Self()
+            var hasColon = false
+            var hasDigit = false
+            var prev3: UInt8 = 0
+            var prev2: UInt8 = 0
+            var prev1: UInt8 = 0
+            for byte in text.utf8 {
+                switch byte {
+                case 0x40: // '@'
+                    hints.hasAt = true
+                case 0x23: // '#'
+                    hints.hasHash = true
+                case 0x7B: // '{'
+                    hints.hasOpenBrace = true
+                case 0x2F: // '/'
+                    hints.hasPotentialLink = true
+                case 0x3A: // ':'
+                    hasColon = true
+                case 0x2E: // '.' -> check case-insensitive "www."
+                    if (prev3 | 0x20) == 0x77, (prev2 | 0x20) == 0x77, (prev1 | 0x20) == 0x77 {
+                        hints.hasPotentialLink = true
+                    }
+                case 0x30...0x39: // '0'...'9'
+                    hasDigit = true
+                    if !hints.hasPotentialBiliID {
+                        if byte == 0x31, prev2 == 0x42, prev1 == 0x56 {
+                            // "BV1"
+                            hints.hasPotentialBiliID = true
+                        } else {
+                            let p2Lower = prev2 | 0x20
+                            let p1Lower = prev1 | 0x20
+                            if (p2Lower == 0x61 || p2Lower == 0x63) && p1Lower == 0x76 {
+                                // "av<digit>" or "cv<digit>"
+                                hints.hasPotentialBiliID = true
+                            }
+                        }
+                    }
+                case 0x9A: // full-width '：' (EF BC 9A)
+                    if prev2 == 0xEF && prev1 == 0xBC { hasColon = true }
+                default:
+                    break
+                }
+                prev3 = prev2
+                prev2 = prev1
+                prev1 = byte
+            }
+            hints.hasColonWithDigit = hasColon && hasDigit
+            return hints
+        }
+    }
     private static func inlineRuns(
         in text: String, mentions: [BiliMention], timestampDurationLimitSeconds: Int?, topics: [String: CommentTopic],
         vote: CommentVoteRef?
     ) -> [BiliInlineTextRun] {
+        let hints = InlineTextScanHints.scan(text)
+        let checksTopics = !topics.isEmpty && hints.hasHash
+        let checksTimestamp = (timestampDurationLimitSeconds ?? 0) > 0 && hints.hasColonWithDigit
+        let checksMentions = !mentions.isEmpty || hints.hasAt
+        guard checksMentions || hints.hasPotentialLink || checksTopics || hints.hasOpenBrace
+            || hints.hasPotentialBiliID || checksTimestamp
+        else { return [] }
+
         let nsText = text as NSString
         let fullRange = NSRange(location: 0, length: nsText.length)
-        var runs = mentionRanges(in: text, nsText: nsText, fullRange: fullRange, mentions: mentions).map {
-            BiliInlineTextRun(range: $0.range, kind: .mention($0.url))
-        }
+        var runs: [BiliInlineTextRun] =
+            checksMentions
+            ? mentionRanges(
+                in: text, nsText: nsText, fullRange: fullRange, mentions: mentions, hasAt: hints.hasAt
+            ).map { BiliInlineTextRun(range: $0.range, kind: .mention($0.url)) }
+            : []
         func appendIfDisjoint(_ range: NSRange, _ kind: BiliInlineTextRun.Kind) {
             guard !runs.contains(where: { NSIntersectionRange($0.range, range).length > 0 }) else { return }
             runs.append(BiliInlineTextRun(range: range, kind: kind))
         }
-        for match in BiliTextLinkExtractor.matches(in: text) { appendIfDisjoint(match.range, .link(match.url)) }
-        if !topics.isEmpty, text.contains("#") {
+        if hints.hasPotentialLink {
+            for match in BiliTextLinkExtractor.matches(in: text) { appendIfDisjoint(match.range, .link(match.url)) }
+        }
+        if checksTopics {
             for (title, topic) in topics where !title.isEmpty {
                 let tagToken = "#\(title)#"
                 let encoded = title.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? title
@@ -561,7 +744,7 @@ enum BiliMentionTextRenderer {
                 }
             }
         }
-        if let voteRegex = inlineVoteRegex, text.contains("{vote:") {
+        if hints.hasOpenBrace, let voteRegex = inlineVoteRegex, text.contains("{vote:") {
             for match in voteRegex.matches(in: text, range: fullRange) where match.range(at: 1).location != NSNotFound {
                 let voteIDText = nsText.substring(with: match.range(at: 1))
                 let targetVoteID = (vote?.id ?? 0) > 0 ? (vote?.id ?? 0) : (Int(voteIDText) ?? 0)
@@ -573,10 +756,7 @@ enum BiliMentionTextRenderer {
                 }
             }
         }
-        if let regex = bareBiliIdentifierRegex,
-            text.contains("BV") || text.contains("av") || text.contains("AV") || text.contains("cv")
-                || text.contains("CV")
-        {
+        if hints.hasPotentialBiliID, let regex = bareBiliIdentifierRegex {
             for match in regex.matches(in: text, range: fullRange) {
                 let rawToken = nsText.substring(with: match.range)
                 let urlString: String? =
@@ -592,7 +772,7 @@ enum BiliMentionTextRenderer {
                 }
             }
         }
-        if let maxDuration = timestampDurationLimitSeconds, maxDuration > 0 {
+        if checksTimestamp, let maxDuration = timestampDurationLimitSeconds {
             for match in BiliCommentTimestampExtractor.matches(in: text, maxDurationSeconds: maxDuration) {
                 if let url = BiliCommentTimestampExtractor.linkURL(seconds: match.seconds, label: match.normalizedLabel)
                 {
@@ -600,14 +780,15 @@ enum BiliMentionTextRenderer {
                 }
             }
         }
+        guard runs.count > 1 else { return runs }
         return runs.sorted {
             $0.range.location == $1.range.location
                 ? $0.range.length > $1.range.length : $0.range.location < $1.range.location
         }
     }
-    private static func mentionRanges(in text: String, nsText: NSString, fullRange: NSRange, mentions: [BiliMention])
-        -> [(range: NSRange, url: URL?)]
-    {
+    private static func mentionRanges(
+        in text: String, nsText: NSString, fullRange: NSRange, mentions: [BiliMention], hasAt: Bool
+    ) -> [(range: NSRange, url: URL?)] {
         var result = [(range: NSRange, url: URL?)]()
         func add(_ range: NSRange, _ url: URL?) {
             guard range.location != NSNotFound, range.length > 1,
@@ -618,9 +799,10 @@ enum BiliMentionTextRenderer {
         for mention in mentions {
             for range in literalRanges(of: mention.text, in: nsText) { add(range, mention.destinationURL) }
         }
-        if text.contains("@"), let regex = fallbackMentionRegex {
+        if hasAt, let regex = fallbackMentionRegex {
             for match in regex.matches(in: text, range: fullRange) { add(match.range, nil) }
         }
+        guard result.count > 1 else { return result }
         return result.sorted {
             $0.range.location == $1.range.location
                 ? $0.range.length > $1.range.length : $0.range.location < $1.range.location
@@ -742,34 +924,95 @@ struct BiliEmoteRenderInput {
     private var topics: [String: CommentTopic] { content?.topics ?? [:] }
     private var vote: CommentVoteRef? { content?.vote }
     var cacheKey: String {
-        let rawEmotes = content?.emotes
-        let commentEmoteKey: String =
-            if let rawEmotes, !rawEmotes.isEmpty {
-                rawEmotes.map {
-                    "\($0.key)=\($0.value.displayURL ?? ""):\($0.value.effectiveSizeScale)"
-                }.sorted().joined(separator: "|")
-            } else { "" }
-        let inlineEmoteKey: String =
-            inlineEmotes.isEmpty
-            ? ""
-            : inlineEmotes.map {
+        let sep = "\u{1f}"
+        var result = String()
+        result.reserveCapacity(trimmedMessage.utf8.count + 160)
+        result.append(trimmedMessage)
+        result.append(sep)
+        if let rawEmotes = content?.emotes, !rawEmotes.isEmpty {
+            let sorted = rawEmotes.map {
+                "\($0.key)=\($0.value.displayURL ?? ""):\($0.value.effectiveSizeScale)"
+            }.sorted()
+            for (index, entry) in sorted.enumerated() {
+                if index > 0 { result.append("|") }
+                result.append(entry)
+            }
+        }
+        result.append(sep)
+        if !inlineEmotes.isEmpty {
+            let sorted = inlineEmotes.map {
                 "\($0.key)=\($0.value.displayURL ?? ""):\($0.value.width ?? 0)x\($0.value.height ?? 0):\($0.value.effectiveSizeScale)"
-            }.sorted().joined(separator: "|")
-        let mentionKey: String =
-            mentions.isEmpty
-            ? ""
-            : mentions.map { "\($0.text)=\($0.mid.map(String.init) ?? ""):\($0.url ?? "")" }.sorted().joined(
-                separator: "|")
-        let topicKey: String =
-            topics.isEmpty ? "" : topics.map { "\($0.key)=\($0.value.link ?? "")" }.sorted().joined(separator: "|")
-        let voteKey = vote.map { "\($0.id):\($0.title)" } ?? ""
-        return [
-            trimmedMessage, commentEmoteKey, inlineEmoteKey, mentionKey, topicKey, voteKey, leadingName ?? "",
-            showsLeadingUPBadge ? "up:\(accentColor.rgbaCacheKey)" : "no-up", baseFont.fontName,
-            "\(baseFont.pointSize)", leadingNameFont?.fontName ?? "", "\(leadingNameFont?.pointSize ?? 0)",
-            textColor.rgbaCacheKey, linkColor.rgbaCacheKey, expandTintColor.rgbaCacheKey, leadingNameColor.rgbaCacheKey,
-            "\(emoteSize)", "\(lineLimit ?? -1)", "\(lineSpacing)", "\(timestampDurationLimitSeconds ?? -1)",
-        ].joined(separator: "\u{1f}")
+            }.sorted()
+            for (index, entry) in sorted.enumerated() {
+                if index > 0 { result.append("|") }
+                result.append(entry)
+            }
+        }
+        result.append(sep)
+        let currentMentions = mentions
+        if !currentMentions.isEmpty {
+            let sorted = currentMentions.map {
+                "\($0.text)=\($0.mid.map(String.init) ?? ""):\($0.url ?? "")"
+            }.sorted()
+            for (index, entry) in sorted.enumerated() {
+                if index > 0 { result.append("|") }
+                result.append(entry)
+            }
+        }
+        result.append(sep)
+        let currentTopics = topics
+        if !currentTopics.isEmpty {
+            let sorted = currentTopics.map { "\($0.key)=\($0.value.link ?? "")" }.sorted()
+            for (index, entry) in sorted.enumerated() {
+                if index > 0 { result.append("|") }
+                result.append(entry)
+            }
+        }
+        result.append(sep)
+        if let vote {
+            result.append(String(vote.id))
+            result.append(":")
+            result.append(vote.title)
+        }
+        result.append(sep)
+        if let leadingName { result.append(leadingName) }
+        result.append(sep)
+        if showsLeadingUPBadge {
+            result.append("up:")
+            result.append(accentColor.rgbaCacheKey)
+        } else {
+            result.append("no-up")
+        }
+        result.append(sep)
+        result.append(baseFont.fontName)
+        result.append(sep)
+        result.append(String(Double(baseFont.pointSize)))
+        result.append(sep)
+        if let leadingNameFont {
+            result.append(leadingNameFont.fontName)
+            result.append(sep)
+            result.append(String(Double(leadingNameFont.pointSize)))
+        } else {
+            result.append(sep)
+            result.append("0.0")
+        }
+        result.append(sep)
+        result.append(textColor.rgbaCacheKey)
+        result.append(sep)
+        result.append(linkColor.rgbaCacheKey)
+        result.append(sep)
+        result.append(expandTintColor.rgbaCacheKey)
+        result.append(sep)
+        result.append(leadingNameColor.rgbaCacheKey)
+        result.append(sep)
+        result.append(String(Double(emoteSize)))
+        result.append(sep)
+        result.append(String(lineLimit ?? -1))
+        result.append(sep)
+        result.append(String(Double(lineSpacing)))
+        result.append(sep)
+        result.append(String(timestampDurationLimitSeconds ?? -1))
+        return result
     }
     func render(baseCacheKey: String? = nil) -> BiliEmoteRenderResult {
         let result = NSMutableAttributedString(string: "")
@@ -866,13 +1109,20 @@ struct BiliEmoteRenderInput {
         containsBigEmote: inout Bool
     ) {
         guard !text.isEmpty else { return }
+        let hasCommentEmotes = content?.emotes.isEmpty == false
+        if !hasCommentEmotes && inlineEmotes.isEmpty {
+            result.append(attributedText(text, role: role))
+            return
+        }
         var cursor = text.startIndex
         while cursor < text.endIndex {
-            guard let tokenRange = nextEmoteTokenRange(in: text, from: cursor) else {
+            guard let tokenRange = nextEmoteTokenRange(in: text, from: cursor, hasCommentEmotes: hasCommentEmotes) else {
                 result.append(attributedText(String(text[cursor...]), role: role))
                 break
             }
-            result.append(attributedText(String(text[cursor..<tokenRange.lowerBound]), role: role))
+            if cursor < tokenRange.lowerBound {
+                result.append(attributedText(String(text[cursor..<tokenRange.lowerBound]), role: role))
+            }
             let token = String(text[tokenRange])
             if let resolved = resolvedEmote(for: token) {
                 result.append(
@@ -885,25 +1135,36 @@ struct BiliEmoteRenderInput {
             cursor = tokenRange.upperBound
         }
     }
-    private func nextEmoteTokenRange(in text: String, from start: String.Index) -> Range<String.Index>? {
-        let bracket: Range<String.Index>? = {
-            guard let open = text[start...].firstIndex(of: "["), let close = text[open...].firstIndex(of: "]") else {
-                return nil
+    private func nextEmoteTokenRange(
+        in text: String, from start: String.Index, hasCommentEmotes: Bool
+    ) -> Range<String.Index>? {
+        let bracket: Range<String.Index>? =
+            if hasCommentEmotes || !inlineEmotes.isEmpty,
+                let open = text[start...].firstIndex(of: "["),
+                let close = text[open...].firstIndex(of: "]")
+            {
+                open..<text.index(after: close)
+            } else {
+                nil
             }
-            return open..<text.index(after: close)
-        }()
-        let inline = inlineEmotes.keys.filter { !$0.isEmpty }.compactMap {
-            text.range(of: $0, options: .literal, range: start..<text.endIndex)
-        }.min { lhs, rhs in
-            lhs.lowerBound == rhs.lowerBound
-                ? text.distance(from: lhs.lowerBound, to: lhs.upperBound)
-                    > text.distance(from: rhs.lowerBound, to: rhs.upperBound) : lhs.lowerBound < rhs.lowerBound
+        guard !inlineEmotes.isEmpty else { return bracket }
+        var bestInline: Range<String.Index>?
+        for key in inlineEmotes.keys where !key.isEmpty {
+            guard let candidate = text.range(of: key, options: .literal, range: start..<text.endIndex) else { continue }
+            if let current = bestInline {
+                if candidate.lowerBound < current.lowerBound
+                    || (candidate.lowerBound == current.lowerBound && candidate.upperBound > current.upperBound)
+                {
+                    bestInline = candidate
+                }
+            } else {
+                bestInline = candidate
+            }
         }
-        switch (bracket, inline) {
+        switch (bracket, bestInline) {
         case (let b?, let i?):
             return b.lowerBound == i.lowerBound
-                ? (text.distance(from: b.lowerBound, to: b.upperBound)
-                    >= text.distance(from: i.lowerBound, to: i.upperBound) ? b : i)
+                ? (b.upperBound >= i.upperBound ? b : i)
                 : (b.lowerBound < i.lowerBound ? b : i)
         case (let b?, nil): return b
         case (nil, let i?): return i
@@ -978,8 +1239,14 @@ struct BiliEmoteRenderInput {
             jumpTitle: commentEmote?.jumpTitle ?? inlineEmote.jumpTitle, sizeScale: inlineEmote.effectiveSizeScale)
     }
     private func styledSpans(_ message: String) -> [(text: String, role: BiliEmoteTextRole)] {
-        guard let verb = ["回复", "回覆", "回復"].first(where: { message.hasPrefix($0) }) else { return [(message, .normal)] }
-        var cursor = message.index(message.startIndex, offsetBy: verb.count)
+        guard message.utf8.first == 0xE5 else { return [(message, .normal)] }
+        let verbCount: Int
+        if message.hasPrefix("回复") || message.hasPrefix("回覆") || message.hasPrefix("回復") {
+            verbCount = 2
+        } else {
+            return [(message, .normal)]
+        }
+        var cursor = message.index(message.startIndex, offsetBy: verbCount)
         while cursor < message.endIndex, message[cursor].isWhitespace { cursor = message.index(after: cursor) }
         guard cursor < message.endIndex, message[cursor] == "@",
             let colon = message[cursor...].firstIndex(where: { $0 == ":" || $0 == "：" })
@@ -989,7 +1256,9 @@ struct BiliEmoteRenderInput {
         guard !target.isEmpty else { return [(message, .normal)] }
         let separator = String(message[colon..<prefixEnd])
         let rest = String(message[prefixEnd...]).trimmingCharacters(in: .whitespacesAndNewlines)
-        return [("回复 ", .normal), (target, .accent), (separator, .normal), (rest, .normal)].filter { !$0.text.isEmpty }
+        var spans: [(text: String, role: BiliEmoteTextRole)] = [("回复 ", .normal), (target, .accent), (separator, .normal)]
+        if !rest.isEmpty { spans.append((rest, .normal)) }
+        return spans
     }
 }
 
@@ -1004,16 +1273,15 @@ private enum BiliEmoteTextRole { case normal, accent }
 extension UIColor {
     private static let biliLightTraits = UITraitCollection(userInterfaceStyle: .light)
     private static let biliDarkTraits = UITraitCollection(userInterfaceStyle: .dark)
-    private static let biliRGBAKeyCache: NSCache<UIColor, NSString> = {
-        let cache = NSCache<UIColor, NSString>()
-        cache.countLimit = 128
-        return cache
-    }()
+    private static let biliRGBAKeyStorage = OSAllocatedUnfairLock(initialState: [UIColor: String]())
     var rgbaCacheKey: String {
-        if let cached = Self.biliRGBAKeyCache.object(forKey: self) { return cached as String }
+        if let cached = Self.biliRGBAKeyStorage.withLock({ $0[self] }) { return cached }
         let computed =
             "\(resolvedColor(with: Self.biliLightTraits).singleResolvedRGBAKey)/\(resolvedColor(with: Self.biliDarkTraits).singleResolvedRGBAKey)"
-        Self.biliRGBAKeyCache.setObject(computed as NSString, forKey: self)
+        Self.biliRGBAKeyStorage.withLock { storage in
+            if storage.count >= 256 { storage.removeAll(keepingCapacity: true) }
+            storage[self] = computed
+        }
         return computed
     }
     private var singleResolvedRGBAKey: String {

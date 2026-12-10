@@ -1042,7 +1042,7 @@ private struct PlayerPerformanceSampleGroupAccumulator {
 private actor PlayerPerformanceSessionPersistenceWriter {
     static let shared = PlayerPerformanceSessionPersistenceWriter()
     nonisolated static func persistSynchronously(_ sessions: [PlayerPerformanceSession], forKey key: String) {
-        if let data = try? JSONEncoder().encode(sessions) { UserDefaults.standard.set(data, forKey: key) }
+        if let data = try? JSONEncoder.bili.encode(sessions) { UserDefaults.standard.set(data, forKey: key) }
     }
     func persist(_ sessions: [PlayerPerformanceSession], forKey key: String) {
         Self.persistSynchronously(sessions, forKey: key)
@@ -1745,7 +1745,7 @@ enum PlayerPerformanceCopyTextFormatter {
     }
     private func loadPersistedSessions() {
         guard let data = UserDefaults.standard.data(forKey: Self.persistedSessionsKey),
-            let persisted = try? JSONDecoder().decode([PlayerPerformanceSession].self, from: data) else { return }
+            let persisted = try? JSONDecoder.bili.decode([PlayerPerformanceSession].self, from: data) else { return }
         let cutoff = Date().addingTimeInterval(-Self.persistedSessionMaxAge)
         sessions = Array(persisted.filter { $0.lastUpdatedAt >= cutoff }
                 .sorted { $0.lastUpdatedAt > $1.lastUpdatedAt }.prefix(maxSessionCount))

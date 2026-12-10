@@ -368,8 +368,28 @@ nonisolated enum AccountMessageRichTextParser {
         pattern:
             #"#\{([^}]*)\}\{([^}]*)\}|https?://[^\s，。！？、；：【】（）]+|www\.[^\s，。！？、；：【】（）]+|【((?:BV[0-9A-Za-z]+)|(?:av)?[0-9]+)】|（([0-9]+)）"#,
         options: [.caseInsensitive])
+    private static func mayContainRichSegment(_ text: String) -> Bool {
+        var prev3: UInt8 = 0
+        var prev2: UInt8 = 0
+        var prev1: UInt8 = 0
+        for byte in text.utf8 {
+            if byte == 0x23 { return true } // '#' for #{...}{...}
+            if byte == 0x2F, prev2 == 0x3A, prev1 == 0x2F { return true } // "://"
+            if byte == 0x2E, (prev3 | 0x20) == 0x77, (prev2 | 0x20) == 0x77, (prev1 | 0x20) == 0x77 {
+                return true // case-insensitive "www."
+            }
+            if byte == 0x90, prev2 == 0xE3, prev1 == 0x80 { return true } // '【'
+            if byte == 0x88, prev2 == 0xEF, prev1 == 0xBC { return true } // '（'
+            prev3 = prev2
+            prev2 = prev1
+            prev1 = byte
+        }
+        return false
+    }
     static func segments(from text: String) -> [AccountMessageTextSegment] {
-        guard let expression = segmentRegex else { return [AccountMessageTextSegment(text: text, url: nil)] }
+        guard !text.isEmpty, mayContainRichSegment(text), let expression = segmentRegex else {
+            return [AccountMessageTextSegment(text: text, url: nil)]
+        }
         let source = text as NSString
         let matches = expression.matches(in: text, range: NSRange(location: 0, length: source.length))
         guard !matches.isEmpty else { return [AccountMessageTextSegment(text: text, url: nil)] }
