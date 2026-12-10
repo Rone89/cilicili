@@ -1677,3 +1677,11 @@
     1. 画面适应/拉伸/填充与左右/上下镜像在横竖屏切换及直播间的视觉表现；
     2. 全屏锁屏后卧床倾斜、单手误触与解锁响应；
     3. 真实 Apple TV / AirPlay 接收端及局域网 DLNA 电视（含直连与局域网中转代理切换）的设备发现与播控稳定性。
+
+### 补充记录（2026-12-10：编译并安装 `2.1.1` 分支 Build 802 到真机 RCe2027）
+- **分支与工作区**：`/Users/rayc/Desktop/ccswift/build/worktrees/2.1.1`，分支 `2.1.1`（承接 `e233a028`，本地提交未推送；主仓 `/Users/rayc/Desktop/ccswift` 保持干净未改动）。按构建号规范递增 6 处配置 `CURRENT_PROJECT_VERSION` 至 `802`（`MARKETING_VERSION = 2.1` 保持同步），无额外源码改动。
+- **已验证装机结果**：
+  - 复用主仓共享 `Xcode-27` 缓存完成 `Release` 真机编译（`** BUILD SUCCEEDED **`），经 `SKIP_BUILD=1 ./Scripts/install_device.sh` 完成本地签名与 `codesign --verify --deep --strict` 校验，二进制 SHA-256 为 `91d5a745f3a362ea6640005f6ae3d7c994338a6000a8b0bbfcaa348e44fc6a7d`，Bundle ID 为 `app.bamboo2779.brussels691`。
+  - 已原位安装至真机 `RCe2027`（`iPhone 18 Pro Max`，UDID `00008160-001C311028434036`）并成功拉起运行（`2.1 (802)`）。
+- **待真机实测确认**：
+  - 待用户在真机 `RCe2027` 实测画面尺寸（适应/拉伸/填充）、画面镜像（左右/上下）、全屏锁屏防误触，以及真实 Wi-Fi 下的原生 AirPlay 与局域网 DLNA 投屏体验。
