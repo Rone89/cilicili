@@ -1284,6 +1284,11 @@ final class PlaybackDetailSharedLayoutTests: XCTestCase {
     }
     @MainActor func testVerticalVideoPlayingAndPausedNestedSheetZeroOverlapAndInnerScrollPinning() throws {
         let dependencies = AppDependencies()
+        let previousPortraitDefault = dependencies.libraryStore.videoDetailPortraitDefaultStandardAspectEnabled
+        dependencies.libraryStore.setVideoDetailPortraitDefaultStandardAspectEnabled(false)
+        defer {
+            dependencies.libraryStore.setVideoDetailPortraitDefaultStandardAspectEnabled(previousPortraitDefault)
+        }
         let model = try makeAspectRatioContainerModel(dependencies: dependencies, width: 1080, height: 1920)
         let size = CGSize(width: 440, height: 956)
         let safeAreaTop: CGFloat = 62
@@ -1351,6 +1356,11 @@ final class PlaybackDetailSharedLayoutTests: XCTestCase {
     }
     @MainActor func testVerticalVideoContainerMaintainsZeroOverlapThroughActualScrollHost() async throws {
         let dependencies = AppDependencies()
+        let previousPortraitDefault = dependencies.libraryStore.videoDetailPortraitDefaultStandardAspectEnabled
+        dependencies.libraryStore.setVideoDetailPortraitDefaultStandardAspectEnabled(false)
+        defer {
+            dependencies.libraryStore.setVideoDetailPortraitDefaultStandardAspectEnabled(previousPortraitDefault)
+        }
         let model = try makeAspectRatioContainerModel(dependencies: dependencies, width: 1080, height: 1920)
         model.rootSafeAreaInsets = UIEdgeInsets(top: 62, left: 0, bottom: 34, right: 0)
         let root = VideoDetailSwiftUIContainer(

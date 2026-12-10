@@ -1859,17 +1859,17 @@ import XCTest
         XCTAssertNil(defaults.object(forKey: CommentInteractionSettings.limitsSheetMaxHeightKey))
         XCTAssertTrue(CommentInteractionSettings.defaultLimitsSheetMaxHeight)
 
-        // New portrait default 16:9 switch defaults to false, persists, propagates to runtime settings, and backs up.
-        XCTAssertFalse(store.videoDetailPortraitDefaultStandardAspectEnabled)
-        store.setVideoDetailPortraitDefaultStandardAspectEnabled(true)
+        // New portrait default 16:9 switch defaults to true, persists, propagates to runtime settings, and backs up.
         XCTAssertTrue(store.videoDetailPortraitDefaultStandardAspectEnabled)
+        store.setVideoDetailPortraitDefaultStandardAspectEnabled(false)
+        XCTAssertFalse(store.videoDetailPortraitDefaultStandardAspectEnabled)
 
         let reloaded = LibraryStore(userDefaults: defaults)
-        XCTAssertTrue(reloaded.videoDetailPortraitDefaultStandardAspectEnabled)
+        XCTAssertFalse(reloaded.videoDetailPortraitDefaultStandardAspectEnabled)
 
         let runtimeSettings = VideoDetailRuntimeSettingsStore()
         runtimeSettings.bind(reloaded)
-        XCTAssertTrue(runtimeSettings.portraitVideoDefaultStandardAspectEnabled)
+        XCTAssertFalse(runtimeSettings.portraitVideoDefaultStandardAspectEnabled)
 
         let archive = SettingsBackupService.exportArchive(from: defaults)
         XCTAssertNil(archive.entries[CommentInteractionSettings.limitsSheetMaxHeightKey])
@@ -1878,6 +1878,6 @@ import XCTest
         defer { restoreDefaults.removePersistentDomain(forName: restoreSuite) }
         try SettingsBackupService.importArchive(archive, into: restoreDefaults)
         let restoredStore = LibraryStore(userDefaults: restoreDefaults)
-        XCTAssertTrue(restoredStore.videoDetailPortraitDefaultStandardAspectEnabled)
+        XCTAssertFalse(restoredStore.videoDetailPortraitDefaultStandardAspectEnabled)
     }
 }

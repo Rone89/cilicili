@@ -442,7 +442,7 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
     nonisolated static let defaultVideoDetailLandscapeRotationAutoFullscreenEnabled = true
     nonisolated static let defaultVideoDetailDefaultExpandDescriptionEnabled = false
     nonisolated static let defaultVideoDetailSwipeTabSwitchEnabled = true
-    nonisolated static let defaultVideoDetailPortraitDefaultStandardAspectEnabled = false
+    nonisolated static let defaultVideoDetailPortraitDefaultStandardAspectEnabled = true
     nonisolated static let defaultVideoDetailDefaultContentTab: VideoDetailContentTab = .detail
     nonisolated static func storedVideoDetailDefaultContentTab(in userDefaults: UserDefaults = .standard)
         -> VideoDetailContentTab {

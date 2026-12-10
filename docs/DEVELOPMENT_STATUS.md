@@ -9607,3 +9607,10 @@
     1. 「我的 → 详情与评论」中「评论弹窗不展开到最大高度」开关已移除，且评论弹窗默认保持限高；
     2. 竖屏视频缩小至顶部 16:9 最小画面时，打开评论/评论回复、分P、播放设置弹窗，确认顶部紧贴视频下缘无额外留白；
     3. 开启「我的 → 详情与评论 → 竖屏视频默认 16:9 窗口」后打开竖屏视频，确认首帧即停靠顶部 16:9、下拉可平滑放大视频窗口、上拉最小收缩回顶部 16:9 区域。
+
+### 补充更新（2026-12-10：将「竖屏视频默认 16:9 窗口」开关默认值改为开启，按要求未编译）
+- **分支与工作区**：`/Users/rayc/Desktop/ccswift/build/worktrees/ui-hig-polish`，分支 `feat/apple-hig-ui-polish`（承接 `29509705`，本地提交未推送）。
+- **已实现改动**：
+  - `LibraryStore.defaultVideoDetailPortraitDefaultStandardAspectEnabled` 由 `false` 改为 `true`（`VideoDetailRuntimeSettingsSnapshot` 自动继承该默认值）；
+  - 同步更新 `AdaptiveLayoutAndPlayerIdentityTests` 默认值/持久化/备份断言，并为 `PlaybackDetailSharedLayoutTests` 中专门验证「开关关闭时默认展开竖屏」的两处用例显式设置 `false`（在 `defer` 中恢复）。
+- **验证状态**：按用户明确要求「改完不编译」，本次未递增 Build 号、未重新运行编译/测试、未重新安装真机；Build `781` 真机包仍停留在上一提交 `29509705`。
