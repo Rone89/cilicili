@@ -91,9 +91,11 @@ nonisolated enum AdaptiveLayoutPolicy {
         return columns - 1
     }
     static func shouldHideRootBrowsingStatusBar(
-        isDuoInnerDisplay: Bool, hidesPlaybackStatusBar: Bool
+        isDuoInnerDisplay: Bool,
+        isDuoFoldedCoverDisplay: Bool = false,
+        hidesPlaybackStatusBar: Bool
     ) -> Bool {
-        isDuoInnerDisplay || hidesPlaybackStatusBar
+        isDuoInnerDisplay || isDuoFoldedCoverDisplay || hidesPlaybackStatusBar
     }
     static func shouldHideRootBrowsingHomeIndicator(hidesPlaybackStatusBar: Bool) -> Bool {
         hidesPlaybackStatusBar

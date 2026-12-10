@@ -302,6 +302,9 @@ enum DynamicDetailTarget: Identifiable, Hashable {
 }
 
 private struct DynamicDetailDestination: View {
+    @Environment(\.isDuoUnfoldedInnerDisplay) private var isDuoInnerDisplay
+    @Environment(\.isDuoFoldedCoverDisplay) private var isDuoFoldedCoverDisplay
+    @Environment(\.disablesDuoVerticalBar) private var disablesDuoVerticalBar
     let target: DynamicDetailTarget
     let api: BiliAPIClient
     let navigationPath: Binding<NavigationPath>
@@ -355,8 +358,12 @@ private struct DynamicDetailDestination: View {
                 title: "动态详情", isNavigationTitleHidden: isNavigationTitleHidden, owner: activeDisplay?.authorOwner,
                 avatarURLString: activeDisplay?.authorAvatarURLString,
                 avatarAccessibilityLabel: activeDisplay?.authorName ?? "")
-        }.softTopScrollEdgeContainer().bottomBarBackButton(showsToolbar: activeItem == nil).navigationHistoryTitle(
-            "动态详情")
+        }.softTopScrollEdgeContainer().bottomBarBackButton(showsToolbar: activeItem == nil)
+            .adaptiveDuoFullscreenChrome(
+                isHidden: disablesDuoVerticalBar,
+                statusBarHidden: isDuoInnerDisplay || isDuoFoldedCoverDisplay,
+                persistentOverlaysHidden: false
+            ).navigationHistoryTitle("动态详情")
     }
 }
 

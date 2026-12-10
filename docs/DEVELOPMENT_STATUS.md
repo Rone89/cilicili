@@ -9722,3 +9722,16 @@
 - **分支与工作区**：`/Users/rayc/Desktop/ccswift/build/worktrees/ui-hig-polish`，分支 `feat/apple-hig-ui-polish`（承接 `238eda35`，本地提交未推送）。
 - **已验证结果**：按用户明确要求测试 iPhone Duo，将 6 处配置构建号递增至 `2.0.3 (795)`，复用共享 `Xcode-27` 缓存编译 `Debug-iphonesimulator/bili.app`（`** BUILD SUCCEEDED **`），并已通过 `simctl install` / `simctl launch` 安装且拉起至已启动的 `iPhone Duo (iOS 27.1)` 模拟器（UDID `04780036-FD65-4893-BEC1-1401DD821C06`，Bundle ID `cc.bili`，PID `54226`）。
 - **待体验验收**：待用户在 `iPhone Duo` 模拟器上实测展开简介无胶囊/无底部容器排版、竖屏视频 16:9 折叠与 Phase 17 性能优化体验；真机 `RCe2027` 尚未重新安装 Build `795`。
+
+### 本轮修复（2026-12-10：修复 iPhone Duo 外屏未隐藏顶部时间与信号状态栏，Build 796）
+- **分支与工作区**：独立 worktree `/Users/rayc/Desktop/ccswift/build/worktrees/ui-hig-polish`，分支 `feat/apple-hig-ui-polish`（承接 `03222645`，本地提交未推送；主仓 `/Users/rayc/Desktop/ccswift` 保持干净未改动）。
+- **根因**：此前 `74ff31a4` 抽取 `AdaptiveLayoutPolicy.shouldHideRootBrowsingStatusBar` 时移除了 Duo 内/外屏条件，后续 `1e5faa31` 仅补回了内屏（`isDuoInnerDisplay`）而遗漏了外屏（`isDuoFoldedCoverDisplay`），同时 `RootTabView` 在外屏时又将 `hidesPlaybackStatusBar` 归一为 `false`，导致外屏根浏览页与二级页面传出 `hidesGlobalStatusBar = false`。
+- **已实现改动**：
+  1. `AdaptiveLayoutPolicy.shouldHideRootBrowsingStatusBar`（`AdaptiveLayoutPolicy.swift`）新增 `isDuoFoldedCoverDisplay: Bool = false` 参数并返回 `isDuoInnerDisplay || isDuoFoldedCoverDisplay || hidesPlaybackStatusBar`；
+  2. `RootTabView.swift` 全部 3 处 `hidesGlobalStatusBar` 计算统一传入 `isDuoFoldedCoverDisplay: isDuoFoldedCoverActive`；
+  3. `DynamicDetailDestination`（`DynamicFeedCard.swift`）补齐 `.adaptiveDuoFullscreenChrome(isHidden: disablesDuoVerticalBar, statusBarHidden: isDuoInnerDisplay || isDuoFoldedCoverDisplay, persistentOverlaysHidden: false)`，防止推入动态详情页时状态栏恢复显示；
+  4. 同步更新 `AppleHIGPartFiveFinalPolishTests.swift`，覆盖 Duo 内屏与 Duo 外屏均默认隐藏状态栏、普通非 Duo 机型默认显示。
+- **已验证结果**：
+  - `iPhone 18 Pro Max (iOS 27.0)` 模拟器（UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，Build `2.0.3 (796)`，`-parallel-testing-enabled NO`）：`AppleHIGPartFiveFinalPolishTests`（5/5）+ `RootTabBarVisibilityTests`（25/25）共 **30/30 全部通过**（`** TEST EXECUTE SUCCEEDED **`）；
+  - `iPhone Duo (iOS 27.1)` 模拟器（UDID `04780036-FD65-4893-BEC1-1401DD821C06`）：`AppleHIGPartFiveFinalPolishTests` 5/5 通过；已安装并拉起最新 Build `2.0.3 (796)`（`cc.bili`，PID `56580`）。
+- **待验收**：待用户在 `iPhone Duo` 模拟器折叠至外屏实测首页、动态、搜索、我的以及动态/视频详情页，确认顶部时间与信号状态栏已默认隐藏（常规非 Duo 机型不受影响）；真机 `RCe2027` 尚未重装 Build `796`。
