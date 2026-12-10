@@ -4320,9 +4320,33 @@ nonisolated enum RemoteImageCDNFailoverPolicy {
     static let failureThreshold = 2
     static let interchangeableHosts = ["i0.hdslb.com", "i1.hdslb.com", "i2.hdslb.com"]
     static func isEligible(_ url: URL) -> Bool {
-        url.host.map { interchangeableHosts.contains($0.lowercased()) } ?? false
+        guard let host = url.host else { return false }
+        if host == "i0.hdslb.com" || host == "i1.hdslb.com" || host == "i2.hdslb.com" { return true }
+        return interchangeableHosts.contains(host.lowercased())
     }
     static func candidateURLs(for url: URL) -> [URL] {
+        let raw = url.absoluteString
+        if url.port == nil, url.user == nil, url.password == nil,
+            raw.hasPrefix("https://i"), raw.utf8.count >= 20
+        {
+            let restStart = raw.index(raw.startIndex, offsetBy: 20)
+            let hostSlice = raw[raw.index(raw.startIndex, offsetBy: 8)..<restStart]
+            if (hostSlice == "i0.hdslb.com" || hostSlice == "i1.hdslb.com" || hostSlice == "i2.hdslb.com"),
+                restStart == raw.endIndex || raw[restStart] == "/" || raw[restStart] == "?" || raw[restStart] == "#"
+            {
+                let rest = raw[restStart...]
+                var result: [URL] = []
+                result.reserveCapacity(3)
+                for host in interchangeableHosts {
+                    if host == hostSlice {
+                        result.append(url)
+                    } else if let candidate = URL(string: "https://\(host)\(rest)") {
+                        result.append(candidate)
+                    }
+                }
+                return result
+            }
+        }
         guard let sourceHost = url.host?.lowercased(), interchangeableHosts.contains(sourceHost) else { return [url] }
         return interchangeableHosts.compactMap { host in
             guard host != sourceHost else { return url }

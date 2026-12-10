@@ -65,6 +65,9 @@ nonisolated enum BiliCommentTimestampExtractor {
     }
     static func linkURL(seconds: Int, label: String) -> URL? {
         guard seconds >= 0 else { return nil }
+        if !label.isEmpty, label.utf8.allSatisfy({ ($0 >= 0x30 && $0 <= 0x39) || $0 == 0x3A }) {
+            return URL(string: "\(linkScheme)://jump?s=\(seconds)&label=\(label)")
+        }
         var components = URLComponents()
         components.scheme = linkScheme
         components.host = "jump"
@@ -74,8 +77,34 @@ nonisolated enum BiliCommentTimestampExtractor {
         return components.url
     }
     static func parseLinkURL(_ url: URL) -> (seconds: Int, label: String)? {
-        guard url.scheme?.lowercased() == linkScheme,
-            let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+        guard let scheme = url.scheme, scheme == linkScheme || scheme.lowercased() == linkScheme else { return nil }
+        let raw = url.absoluteString
+        if let qIndex = raw.firstIndex(of: "?") {
+            let query = raw[raw.index(after: qIndex)...]
+            if !query.utf8.contains(where: { $0 == 0x25 || $0 == 0x2B || $0 == 0x23 }) {
+                var seconds: Int?
+                var label: Substring?
+                var cursor = query.startIndex
+                while cursor < query.endIndex {
+                    let nextAmp = query[cursor...].firstIndex(of: "&") ?? query.endIndex
+                    let pair = query[cursor..<nextAmp]
+                    if let eq = pair.firstIndex(of: "=") {
+                        let key = pair[..<eq]
+                        let val = pair[pair.index(after: eq)...]
+                        if key == "s", seconds == nil {
+                            seconds = Int(val)
+                        } else if key == "label", label == nil {
+                            label = val
+                        }
+                    }
+                    cursor = nextAmp < query.endIndex ? query.index(after: nextAmp) : query.endIndex
+                }
+                guard let resolvedSeconds = seconds, resolvedSeconds >= 0 else { return nil }
+                let resolvedLabel = label.map(String.init) ?? formatSeconds(resolvedSeconds)
+                return (resolvedSeconds, resolvedLabel)
+            }
+        }
+        guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
             let secondsString = components.queryItems?.first(where: { $0.name == "s" })?.value,
             let seconds = Int(secondsString), seconds >= 0
         else { return nil }

@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import os
 
 enum BiliVideoQuality {
     nonisolated static let supportedQualities = [129, 127, 126, 125, 120, 116, 112, 80, 74, 64, 32, 16, 6]
@@ -4403,16 +4404,15 @@ nonisolated struct DynamicArchiveStat: Decodable, Hashable {
 }
 
 nonisolated private enum BiliImageCacheIdentityMemo {
-    private static let cache: NSCache<NSString, NSString> = {
-        let cache = NSCache<NSString, NSString>()
-        cache.countLimit = 4_096
-        return cache
-    }()
+    private static let limit = 4_096
+    private static let cacheLock = OSAllocatedUnfairLock(initialState: [String: String]())
     static func value(for key: String, compute: () -> String) -> String {
-        let nsKey = key as NSString
-        if let cached = cache.object(forKey: nsKey) { return cached as String }
+        if let cached = cacheLock.withLock({ $0[key] }) { return cached }
         let computed = compute()
-        cache.setObject(computed as NSString, forKey: nsKey)
+        cacheLock.withLock { storage in
+            if storage.count >= limit { storage.removeAll(keepingCapacity: true) }
+            storage[key] = computed
+        }
         return computed
     }
 }
@@ -4447,7 +4447,11 @@ nonisolated extension String {
     }
     func normalizedBiliURL() -> String {
         if hasPrefix("//") { return "https:" + self }
-        if hasPrefix("http://") { return replacingOccurrences(of: "http://", with: "https://") }
+        if hasPrefix("http://") {
+            let rest = dropFirst(7)
+            if !rest.contains("http://") { return "https://" + rest }
+            return replacingOccurrences(of: "http://", with: "https://")
+        }
         return self
     }
     func biliCoverThumbnailURL(width: Int = 672, height: Int = 378) -> String {
@@ -4487,14 +4491,22 @@ nonisolated extension String {
             let normalized = normalizedBiliURL()
             guard normalized.contains("hdslb.com") else { return normalized }
             let base = normalized.biliImageCanonicalIdentityBaseURL()
-            let fullRange = NSRange(normalized.startIndex..<normalized.endIndex, in: normalized)
-            if normalized.hasSuffix("_0e.webp"),
-                let match = BiliModelCompiledRegex.fit0eWebpSuffixRegex?.firstMatch(in: normalized, range: fullRange),
-                let suffix = Range(match.range, in: normalized)
-            { return "\(base)#fit\(normalized[suffix])" }
-            let hasAtWidthSuffix = normalized.contains("@")
-                && BiliModelCompiledRegex.atWidthResizeRegex?.firstMatch(in: normalized, range: fullRange) != nil
-            guard normalized.contains("imageView2") || hasAtWidthSuffix else { return base }
+            let hasImageView2 = normalized.contains("imageView2")
+            if let atIndex = normalized.firstIndex(of: "@") {
+                let parsed = Self.parseAtResizeSuffix(in: normalized, atIndex: atIndex)
+                if parsed.isFit0eWebp {
+                    return "\(base)#fit\(normalized[atIndex...])"
+                }
+                if !hasImageView2 {
+                    guard parsed.hasAtWidthSuffix else { return base }
+                    let bucketSuffix = parsed.pixelBucket.map { "#src-\($0)" } ?? ""
+                    if let ratio = parsed.aspectRatio {
+                        return "\(base)#crop-\(Int((ratio * 100).rounded()))\(bucketSuffix)"
+                    }
+                    return "\(base)#fit\(bucketSuffix)"
+                }
+            }
+            guard hasImageView2 else { return base }
             let sourcePixelBucket = normalized.biliImageURLPixelBucket.map { "#src-\($0)" } ?? ""
             if let ratio = normalized.biliImageURLAspectRatio {
                 return "\(base)#crop-\(Int((ratio * 100).rounded()))\(sourcePixelBucket)"
@@ -4510,8 +4522,107 @@ nonisolated extension String {
         Swift.max(biliThumbnailPixelLength(size.width, scale: scale, maximum: maximumPixelLength),
             biliThumbnailPixelLength(size.height, scale: scale, maximum: maximumPixelLength))
     }
+    private struct ParsedAtResizeSuffix {
+        var hasAtWidthSuffix = false
+        var isFit0eWebp = false
+        var width: Int?
+        var height: Int?
+        var aspectRatio: Double?
+        var pixelBucket: Int?
+    }
+    private static func parseAtResizeSuffix(in text: String, atIndex: String.Index) -> ParsedAtResizeSuffix {
+        var result = ParsedAtResizeSuffix()
+        let utf8 = text.utf8
+        let afterAt = utf8.index(after: atIndex)
+        guard afterAt < utf8.endIndex else { return result }
+
+        @inline(__always) func parseDigits(
+            from start: String.UTF8View.Index, limit: String.UTF8View.Index
+        ) -> (value: Int, count: Int, next: String.UTF8View.Index) {
+            var idx = start
+            var value = 0
+            var digits = 0
+            while idx < limit {
+                let b = utf8[idx]
+                if b >= 0x30 && b <= 0x39 {
+                    if digits < 9 { value = value * 10 + Int(b - 0x30) }
+                    digits += 1
+                    utf8.formIndex(after: &idx)
+                } else {
+                    break
+                }
+            }
+            return (value, digits, idx)
+        }
+
+        // Check leading @<digits>w[_<digits>h[_0e.webp]]
+        let firstNum = parseDigits(from: afterAt, limit: utf8.endIndex)
+        if firstNum.count >= 1, firstNum.next < utf8.endIndex {
+            let unitByte = utf8[firstNum.next]
+            if unitByte == 0x77 || unitByte == 0x57 {  // 'w' or 'W'
+                if unitByte == 0x77 { result.hasAtWidthSuffix = true }
+                if firstNum.count >= 2 && firstNum.count <= 5 && firstNum.value > 0 {
+                    result.width = firstNum.value
+                }
+                let afterW = utf8.index(after: firstNum.next)
+                if afterW < utf8.endIndex && utf8[afterW] == 0x5F {  // '_'
+                    let secondStart = utf8.index(after: afterW)
+                    let secondNum = parseDigits(from: secondStart, limit: utf8.endIndex)
+                    if secondNum.count >= 1, secondNum.next < utf8.endIndex {
+                        let secondUnit = utf8[secondNum.next]
+                        if secondUnit == 0x68 || secondUnit == 0x48 {  // 'h' or 'H'
+                            if secondNum.count >= 2 && secondNum.count <= 5 && secondNum.value > 0 {
+                                result.height = secondNum.value
+                                if let w = result.width {
+                                    let ratio = Double(w) / Double(secondNum.value)
+                                    if ratio >= 0.05 && ratio <= 20 { result.aspectRatio = ratio }
+                                }
+                            }
+                            if unitByte == 0x77 && secondUnit == 0x68 {
+                                let afterH = utf8.index(after: secondNum.next)
+                                if text[afterH...] == "_0e.webp" { result.isFit0eWebp = true }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Scan remaining tokens in suffix for any (\d{2,5})w / (\d{2,5})h if still missing
+        if result.width == nil || result.height == nil {
+            var cursor = afterAt
+            while cursor < utf8.endIndex {
+                let b = utf8[cursor]
+                if b == 0x3F || b == 0x23 { break }  // '?' or '#'
+                if b >= 0x30 && b <= 0x39 {
+                    let parsed = parseDigits(from: cursor, limit: utf8.endIndex)
+                    if parsed.count >= 2 && parsed.count <= 5 && parsed.value > 0 && parsed.next < utf8.endIndex {
+                        let u = utf8[parsed.next]
+                        if u == 0x77 && result.width == nil {
+                            result.width = parsed.value
+                        } else if u == 0x68 && result.height == nil {
+                            result.height = parsed.value
+                        }
+                        cursor = utf8.index(after: parsed.next)
+                        continue
+                    }
+                    cursor = parsed.next
+                    continue
+                }
+                utf8.formIndex(after: &cursor)
+            }
+        }
+
+        let maxSide = Swift.max(result.width ?? 0, result.height ?? 0)
+        if maxSide > 0 { result.pixelBucket = ((maxSide + 159) / 160) * 160 }
+        return result
+    }
     var biliImageURLAspectRatio: Double? {
         let normalized = normalizedBiliURL()
+        if let atIndex = normalized.firstIndex(of: "@") {
+            let parsed = Self.parseAtResizeSuffix(in: normalized, atIndex: atIndex)
+            if let ratio = parsed.aspectRatio { return ratio }
+        }
         let range = NSRange(normalized.startIndex..<normalized.endIndex, in: normalized)
         for (index, regex) in BiliModelCompiledRegex.aspectRatioCandidateRegexes.enumerated() {
             guard let match = regex.firstMatch(in: normalized, range: range), match.numberOfRanges >= 3,
@@ -4527,37 +4638,51 @@ nonisolated extension String {
     }
     var biliImageURLPixelBucket: Int? {
         let normalized = normalizedBiliURL()
-        var pixelLengths = [Int]()
+        var maxSide = 0
+        if let atIndex = normalized.firstIndex(of: "@") {
+            let parsed = Self.parseAtResizeSuffix(in: normalized, atIndex: atIndex)
+            if let w = parsed.width, w > maxSide { maxSide = w }
+            if let h = parsed.height, h > maxSide { maxSide = h }
+        }
         if normalized.range(of: "/w/", options: .caseInsensitive) != nil
-            || normalized.range(of: "/h/", options: .caseInsensitive) != nil {
+            || normalized.range(of: "/h/", options: .caseInsensitive) != nil
+        {
             let pieces = normalized.split(separator: "/")
             for index in pieces.indices {
-                let key = pieces[index].lowercased()
+                let piece = pieces[index]
+                let isDimensionKey =
+                    piece.utf8.count == 1
+                    && (piece.utf8.first == 0x77 || piece.utf8.first == 0x57 || piece.utf8.first == 0x68
+                        || piece.utf8.first == 0x48)
                 let nextIndex = pieces.index(after: index)
-                if (key == "w" || key == "h"), nextIndex < pieces.endIndex,
-                    let value = Int(pieces[nextIndex]), value > 0
-                { pixelLengths.append(value) }
+                if isDimensionKey, nextIndex < pieces.endIndex,
+                    let value = Int(pieces[nextIndex]), value > maxSide
+                {
+                    maxSide = value
+                }
             }
         }
-        if let suffixStart = normalized.firstIndex(of: "@") {
-            let suffix = String(normalized[normalized.index(after: suffixStart)...])
-            let suffixRange = NSRange(suffix.startIndex..<suffix.endIndex, in: suffix)
-            for regex in [BiliModelCompiledRegex.pixelBucketWidthRegex, BiliModelCompiledRegex.pixelBucketHeightRegex] {
-                if let match = regex?.firstMatch(in: suffix, range: suffixRange),
-                    let valueRange = Range(match.range(at: 1), in: suffix), let value = Int(suffix[valueRange]),
-                        value > 0
-                { pixelLengths.append(value) }
-            }
-        }
-        guard let maxSide = pixelLengths.max() else { return nil }
+        guard maxSide > 0 else { return nil }
         return ((maxSide + 159) / 160) * 160
     }
     private func biliResizeSuffixURL(dimensions: String) -> String {
         let base = biliImageBaseURL()
         let qualitySuffix = RemoteImageClarityPreset.stored().quality.map { "_\($0)q" } ?? ""
-        let lowerBase = base.lowercased()
-        let formatExtension = lowerBase.hasSuffix(".gif") ? "webp" : "avif"
+        let formatExtension = Self.asciiHasGIFSuffix(base) ? "webp" : "avif"
         return "\(base)@\(dimensions)\(qualitySuffix).\(formatExtension)"
+    }
+    @inline(__always) private static func asciiHasGIFSuffix(_ text: String) -> Bool {
+        let utf8 = text.utf8
+        guard utf8.count >= 4 else { return false }
+        let i3 = utf8.index(before: utf8.endIndex)
+        let i2 = utf8.index(before: i3)
+        let i1 = utf8.index(before: i2)
+        let i0 = utf8.index(before: i1)
+        let b0 = utf8[i0], b1 = utf8[i1], b2 = utf8[i2], b3 = utf8[i3]
+        return b0 == 0x2E
+            && (b1 == 0x67 || b1 == 0x47)
+            && (b2 == 0x69 || b2 == 0x49)
+            && (b3 == 0x66 || b3 == 0x46)
     }
     private static func biliThumbnailPixelLength(_ points: CGFloat, scale: CGFloat, minimum: Int = 96, maximum: Int)
         -> Int {
@@ -4565,10 +4690,13 @@ nonisolated extension String {
         return Swift.min(Swift.max(((scaled + 15) / 16) * 16, minimum), maximum)
     }
     private func biliImageBaseURL() -> String {
-        var base = String(self[..<(firstIndex(of: "?") ?? endIndex)])
-        let lastSlash = base.lastIndex(of: "/") ?? base.startIndex
-        if let suffixStart = base[lastSlash...].firstIndex(of: "@") { base = String(base[..<suffixStart]) }
-        return base
+        let queryBound = firstIndex(of: "?") ?? endIndex
+        let slice = self[..<queryBound]
+        let lastSlash = slice.lastIndex(of: "/") ?? slice.startIndex
+        if let suffixStart = slice[lastSlash...].firstIndex(of: "@") {
+            return String(slice[..<suffixStart])
+        }
+        return queryBound == endIndex ? self : String(slice)
     }
     private func biliImageCanonicalIdentityBaseURL() -> String {
         let base = biliImageBaseURL()
@@ -4581,9 +4709,34 @@ nonisolated extension String {
         return base
     }
     func removingHTMLTags() -> String {
-        guard contains("<"), let regex = BiliModelCompiledRegex.htmlTagRegex else { return self }
-        return regex.stringByReplacingMatches(
-            in: self, range: NSRange(startIndex..<endIndex, in: self), withTemplate: "")
+        guard contains("<") else { return self }
+        var output = ""
+        output.reserveCapacity(utf8.count)
+        var cursor = startIndex
+        var didStrip = false
+        while cursor < endIndex {
+            guard let open = self[cursor...].firstIndex(of: "<") else {
+                if !didStrip { return self }
+                output.append(contentsOf: self[cursor...])
+                return output
+            }
+            let afterOpen = index(after: open)
+            if afterOpen < endIndex, let close = self[afterOpen...].firstIndex(of: ">") {
+                if close > afterOpen {
+                    output.append(contentsOf: self[cursor..<open])
+                    cursor = index(after: close)
+                    didStrip = true
+                    continue
+                }
+                output.append(contentsOf: self[cursor...close])
+                cursor = index(after: close)
+            } else {
+                if !didStrip { return self }
+                output.append(contentsOf: self[cursor...])
+                return output
+            }
+        }
+        return didStrip ? output : self
     }
 }
 

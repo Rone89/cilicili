@@ -1632,12 +1632,9 @@ nonisolated enum LocalSponsorBlockDetector {
         pattern: #"(?i)(片头|片头动画|开场动画|开场白|前情提要|intro|opening|\bop\b)"#)
     private nonisolated static let outroLabelRegex = try? NSRegularExpression(
         pattern: #"(?i)(片尾|片尾动画|结束画面|鸣谢|致谢|尾声|outro|ending|\bed\b)"#)
-    private nonisolated static let interactionLabelRegex = try? NSRegularExpression(
-        pattern: #"(一键三连|求三连|求关注|求点赞|互动提醒|三连提示)"#)
-    private nonisolated static let previewLabelRegex = try? NSRegularExpression(
-        pattern: #"(下期预告|本集预告|前情回顾|内容回顾|精彩回顾)"#)
-    private nonisolated static let commentJumpKeywordRegex = try? NSRegularExpression(
-        pattern: #"(空降|指路|正片|跳过|恰饭|广告|商单|片头|片尾|回来)"#)
+    private nonisolated static let interactionLabelKeywords = ["一键三连", "求三连", "求关注", "求点赞", "互动提醒", "三连提示"]
+    private nonisolated static let previewLabelKeywords = ["下期预告", "本集预告", "前情回顾", "内容回顾", "精彩回顾"]
+    private nonisolated static let commentJumpKeywords = ["空降", "指路", "正片", "跳过", "恰饭", "广告", "商单", "片头", "片尾", "回来"]
     private nonisolated static let commentIntroContextRegex = try? NSRegularExpression(
         pattern: #"(?i)(片头|op|开场|前戏|正片|废话|片头曲)"#)
     private nonisolated static let commentSponsorContextRegex = try? NSRegularExpression(
@@ -1646,20 +1643,32 @@ nonisolated enum LocalSponsorBlockDetector {
         pattern: #"(?i)(片尾|ed|鸣谢|三连|结尾)"#)
     private nonisolated static let subtitleSponsorOpenerRegex = try? NSRegularExpression(
         pattern: #"(本期视频由|本视频由|感谢.{0,12}(赞助|支持|金主|爸爸)|本[期集].{0,5}(商业合作|品牌合作)|本[期集]的赞助商|本[期集].{0,8}(由|为).{0,12}(赞助|冠名)|插播一条|先给大家安利|先向大家推荐|分享一个好物|来聊聊.{0,8}这款)"#)
-    private nonisolated static let subtitleSponsorBodyRegex = try? NSRegularExpression(
-        pattern: #"(评论区置顶|置顶链接|下方链接|点击链接|小程序|领券|优惠券|专属优惠|优惠码|专属链接|活动链接|折扣|限时|下单|旗舰店|补贴|好物|性价比|官网|京东|淘宝|天猫|拼多多)"#)
+    private nonisolated static let subtitleSponsorBodyKeywords = [
+        "评论区置顶", "置顶链接", "下方链接", "点击链接", "小程序", "领券", "优惠券", "专属优惠", "优惠码",
+        "专属链接", "活动链接", "折扣", "限时", "下单", "旗舰店", "补贴", "好物", "性价比", "官网", "京东",
+        "淘宝", "天猫", "拼多多",
+    ]
     private nonisolated static let subtitleReturnRegex = try? NSRegularExpression(
         pattern: #"(言归正传|回到正题|回归正题|回到(视频|本期|这期)主题|话不多说|下面正式开始|进入正题|继续正片|我们继续|接着说|接着往下)"#)
     private nonisolated static let subtitleInteractionRegex = try? NSRegularExpression(
         pattern: #"(一键三连|点赞投币收藏|点赞收藏|关注.{0,6}不迷路|记得点个关注|长按点赞)"#)
     private nonisolated static let subtitleOutroRegex = try? NSRegularExpression(
         pattern: #"(下期再见|我们下期|感谢大家.{0,4}观看|谢谢观看|拜拜|下期见)"#)
-    private nonisolated static let danmakuAdStartRegex = try? NSRegularExpression(
-        pattern: #"(恰饭|硬广|软广|商单|金主|广告时间|防不胜防|猝不及防|来了来了|开始恰饭)"#)
-    private nonisolated static let danmakuAdEndRegex = try? NSRegularExpression(
-        pattern: #"(欢迎回来|空降成功|感谢指路|恰完了|正片开始|广告结束)"#)
-    private nonisolated static let danmakuJumpHintRegex = try? NSRegularExpression(
-        pattern: #"(空降|指路|正片|回来|跳过|恰完)"#)
+    private nonisolated static let danmakuAdStartKeywords = [
+        "恰饭", "硬广", "软广", "商单", "金主", "广告时间", "防不胜防", "猝不及防", "来了来了", "开始恰饭",
+    ]
+    private nonisolated static let danmakuAdEndKeywords = [
+        "欢迎回来", "空降成功", "感谢指路", "恰完了", "正片开始", "广告结束",
+    ]
+    private nonisolated static let danmakuJumpHintKeywords = ["空降", "指路", "正片", "回来", "跳过", "恰完"]
+
+    @inline(__always) private static func containsTimestampColon(_ text: String) -> Bool {
+        text.utf8.contains(0x3A) || text.contains("：")
+    }
+    @inline(__always) private static func containsAny(_ text: String, keywords: [String]) -> Bool {
+        for keyword in keywords where text.contains(keyword) { return true }
+        return false
+    }
 
     static func parseTimestampSeconds(first: String, second: String, third: String?) -> Double? {
         guard let a = Int(first), let b = Int(second) else { return nil }
@@ -1678,8 +1687,8 @@ nonisolated enum LocalSponsorBlockDetector {
         if matches(sponsorLabelRegex, in: normalized) { return .sponsor }
         if !strictShortKeywords, matches(shortSponsorLabelRegex, in: normalized) { return .sponsor }
         if strictShortKeywords, matches(shortSponsorLabelRegex, in: normalized), normalized.count <= 16 { return .sponsor }
-        if matches(interactionLabelRegex, in: normalized) { return .interaction }
-        if matches(previewLabelRegex, in: normalized) { return .preview }
+        if containsAny(normalized, keywords: interactionLabelKeywords) { return .interaction }
+        if containsAny(normalized, keywords: previewLabelKeywords) { return .preview }
         let nearStart = durationSec <= 0 || startSec <= max(240, durationSec * 0.35)
         if nearStart, matches(introLabelRegex, in: normalized) { return .intro }
         let nearEnd = durationSec <= 0 || startSec >= durationSec * 0.55
@@ -1715,15 +1724,13 @@ nonisolated enum LocalSponsorBlockDetector {
         var singleHints: [CommentJumpHint] = []
 
         for comment in uniqueComments {
-            guard let rawMessage = comment.content?.message?.trimmingCharacters(in: .whitespacesAndNewlines),
-                !rawMessage.isEmpty
-            else { continue }
+            guard let rawMessage = comment.content?.message, containsTimestampColon(rawMessage) else { continue }
             let isTop = comment.isPinned || comment.isUpLiked
             let likes = comment.like ?? 0
-            let lines = rawMessage.components(separatedBy: .newlines)
-                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
-            for line in lines {
-                let hasKeyword = matches(commentJumpKeywordRegex, in: line)
+            for rawLine in rawMessage.split(omittingEmptySubsequences: true, whereSeparator: \.isNewline) {
+                let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !line.isEmpty, containsTimestampColon(line) else { continue }
+                let hasKeyword = containsAny(line, keywords: commentJumpKeywords)
                 let rangeMatches = allMatches(rangeSeparatorRegex, in: line)
                 if !hasKeyword && rangeMatches.isEmpty { continue }
                 if !rangeMatches.isEmpty {
@@ -1806,30 +1813,41 @@ nonisolated enum LocalSponsorBlockDetector {
         _ items: [DanmakuItem], duration: Double = 0, commentJumpHints: [CommentJumpHint] = []
     ) -> [SponsorBlockSegment] {
         guard !items.isEmpty else { return [] }
-        let sorted = items.sorted { $0.time < $1.time }
         struct JumpCue { let postSec, targetSec: Double; let text: String }
         var jumpCues: [JumpCue] = []
-        for item in sorted {
-            guard matches(danmakuJumpHintRegex, in: item.text),
-                let m = firstMatch(timestampTokenRegex, in: item.text),
-                let targetSec = parseTimestampMatch(m, in: item.text, startGroup: 1)
-            else { continue }
-            let postSec = item.time
-            guard targetSec > postSec + 5 && targetSec - postSec <= 180 else { continue }
-            if duration > 0 && targetSec > duration + 1 { continue }
-            jumpCues.append(JumpCue(
-                postSec: postSec, targetSec: targetSec, text: item.text.trimmingCharacters(in: .whitespacesAndNewlines)))
+        var adStartTimes: [Double] = []
+        var adEndTimes: [Double] = []
+        // Single pass over all danmaku items without sorting/copying thousands of DanmakuItem structs
+        for item in items {
+            let text = item.text
+            guard !text.isEmpty else { continue }
+            if containsTimestampColon(text), containsAny(text, keywords: danmakuJumpHintKeywords),
+                let m = firstMatch(timestampTokenRegex, in: text),
+                let targetSec = parseTimestampMatch(m, in: text, startGroup: 1)
+            {
+                let postSec = item.time
+                if targetSec > postSec + 5 && targetSec - postSec <= 180
+                    && (duration <= 0 || targetSec <= duration + 1)
+                {
+                    jumpCues.append(JumpCue(
+                        postSec: postSec, targetSec: targetSec,
+                        text: text.trimmingCharacters(in: .whitespacesAndNewlines)))
+                }
+            }
+            if containsAny(text, keywords: danmakuAdStartKeywords) { adStartTimes.append(item.time) }
+            if containsAny(text, keywords: danmakuAdEndKeywords) { adEndTimes.append(item.time) }
         }
+        adStartTimes.sort()
+        adEndTimes.sort()
         var targetClusters: [[JumpCue]] = []
-        for jc in jumpCues.sorted(by: { $0.targetSec < $1.targetSec }) {
+        jumpCues.sort { $0.targetSec != $1.targetSec ? $0.targetSec < $1.targetSec : $0.postSec < $1.postSec }
+        for jc in jumpCues {
             if let idx = targetClusters.firstIndex(where: { abs($0[0].targetSec - jc.targetSec) <= 4 }) {
                 targetClusters[idx].append(jc)
             } else {
                 targetClusters.append([jc])
             }
         }
-        let adStartTimes = sorted.filter { matches(danmakuAdStartRegex, in: $0.text) }.map(\.time)
-        let adEndTimes = sorted.filter { matches(danmakuAdEndRegex, in: $0.text) }.map(\.time)
         var results: [SponsorBlockSegment] = []
 
         for cluster in targetClusters {
@@ -1879,14 +1897,29 @@ nonisolated enum LocalSponsorBlockDetector {
 
     static func detectFromSubtitles(_ cues: [VideoSubtitleCue], duration: Double = 0) -> [SponsorBlockSegment] {
         guard !cues.isEmpty else { return [] }
-        let sorted = cues.sorted { $0.from < $1.from }
+        var isAlreadySorted = true
+        for idx in 1..<cues.count where cues[idx - 1].from > cues[idx].from {
+            isAlreadySorted = false
+            break
+        }
+        let sorted = isAlreadySorted ? cues : cues.sorted { $0.from < $1.from }
         let effectiveDuration = duration > 0 ? duration : (sorted.last?.to ?? 0)
+        // Memoize per-cue promo classification (0=unknown, bit0=classified, bit1=opener, bit2=body)
+        var promoFlags = [UInt8](repeating: 0, count: sorted.count)
+        func classifyPromo(at index: Int) -> (opener: Bool, body: Bool) {
+            let cached = promoFlags[index]
+            if cached != 0 { return ((cached & 2) != 0, (cached & 4) != 0) }
+            let content = sorted[index].content
+            let opener = matches(subtitleSponsorOpenerRegex, in: content)
+            let body = containsAny(content, keywords: subtitleSponsorBodyKeywords)
+            promoFlags[index] = 1 | (opener ? 2 : 0) | (body ? 4 : 0)
+            return (opener, body)
+        }
         var results: [SponsorBlockSegment] = []
         var i = 0
         while i < sorted.count {
             let cue = sorted[i]
-            let hasOpener = matches(subtitleSponsorOpenerRegex, in: cue.content)
-            let hasBody = matches(subtitleSponsorBodyRegex, in: cue.content)
+            let (hasOpener, hasBody) = classifyPromo(at: i)
             if !hasOpener && !hasBody {
                 i += 1
                 continue
@@ -1910,8 +1943,7 @@ nonisolated enum LocalSponsorBlockDetector {
                     returnedToTopic = true
                     break
                 }
-                let nextOpener = matches(subtitleSponsorOpenerRegex, in: next.content)
-                let nextBody = matches(subtitleSponsorBodyRegex, in: next.content)
+                let (nextOpener, nextBody) = classifyPromo(at: j)
                 if nextOpener || nextBody {
                     if nextOpener { explicitOpener = true }
                     if nextBody { hasPromotionalFollowup = true }
@@ -1944,9 +1976,17 @@ nonisolated enum LocalSponsorBlockDetector {
         }
         if effectiveDuration > 30 {
             let tailThreshold = effectiveDuration * 0.75
-            let tailCues = sorted.filter { $0.from >= tailThreshold }
-            let interactionStart = tailCues.first { matches(subtitleInteractionRegex, in: $0.content) }
-            let outroStart = tailCues.first { matches(subtitleOutroRegex, in: $0.content) }
+            var interactionStart: VideoSubtitleCue?
+            var outroStart: VideoSubtitleCue?
+            for cue in sorted where cue.from >= tailThreshold {
+                if interactionStart == nil, matches(subtitleInteractionRegex, in: cue.content) {
+                    interactionStart = cue
+                }
+                if outroStart == nil, matches(subtitleOutroRegex, in: cue.content) {
+                    outroStart = cue
+                }
+                if interactionStart != nil && outroStart != nil { break }
+            }
             if let anchor = interactionStart ?? outroStart {
                 let startSec = anchor.from
                 let endSec = effectiveDuration

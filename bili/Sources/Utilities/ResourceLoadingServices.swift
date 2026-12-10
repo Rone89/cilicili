@@ -66,21 +66,75 @@ nonisolated enum PlayURLMediaExpiration {
         expirationDate.timeIntervalSince(now) > minimumReusableLifetime
     }
     private static func earliestMediaURLExpirationDate(in data: PlayURLData) -> Date? {
-        data.playbackMediaURLStrings.compactMap(URL.init(string:)).compactMap(expirationDate(in:)).min()
+        var earliest: TimeInterval?
+        for urlString in data.playbackMediaURLStrings {
+            guard let ts = expirationTimestamp(in: urlString) else { continue }
+            if let current = earliest {
+                if ts < current { earliest = ts }
+            } else {
+                earliest = ts
+            }
+        }
+        return earliest.map(Date.init(timeIntervalSince1970:))
     }
-    private static func expirationDate(in url: URL) -> Date? {
-        guard let queryItems = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems else { return nil }
-        for item in queryItems {
-            let key = item.name.lowercased()
-            guard ["deadline", "expires", "expire", "expiration", "wstime"].contains(key), let value = item.value,
-                let timestamp = timestamp(from: value, allowsHex: key == "wstime")
-            else { continue }
-            return Date(timeIntervalSince1970: timestamp)
+    private static func expirationTimestamp(in urlString: String) -> TimeInterval? {
+        guard let qIndex = urlString.firstIndex(of: "?") else { return nil }
+        let queryStart = urlString.index(after: qIndex)
+        let queryEnd = urlString[queryStart...].firstIndex(of: "#") ?? urlString.endIndex
+        let query = urlString[queryStart..<queryEnd]
+        var cursor = query.startIndex
+        while cursor < query.endIndex {
+            let nextAmp = query[cursor...].firstIndex(of: "&") ?? query.endIndex
+            let pair = query[cursor..<nextAmp]
+            if let eq = pair.firstIndex(of: "=") {
+                let rawKey = pair[..<eq]
+                let allowsHex: Bool
+                let isMatch: Bool
+                if asciiEqualsLowercase(rawKey, "deadline") || asciiEqualsLowercase(rawKey, "expires")
+                    || asciiEqualsLowercase(rawKey, "expire") || asciiEqualsLowercase(rawKey, "expiration")
+                {
+                    isMatch = true
+                    allowsHex = false
+                } else if asciiEqualsLowercase(rawKey, "wstime") {
+                    isMatch = true
+                    allowsHex = true
+                } else {
+                    isMatch = false
+                    allowsHex = false
+                }
+                if isMatch {
+                    let value = pair[pair.index(after: eq)...]
+                    if let ts = timestamp(from: value, allowsHex: allowsHex) { return ts }
+                }
+            }
+            cursor = nextAmp < query.endIndex ? query.index(after: nextAmp) : query.endIndex
         }
         return nil
     }
-    private static func timestamp(from rawValue: String, allowsHex: Bool) -> TimeInterval? {
-        guard let trimmed = rawValue.trimmedNil else { return nil }
+    @inline(__always) private static func asciiEqualsLowercase(_ lhs: Substring, _ target: StaticString) -> Bool {
+        let utf8 = lhs.utf8
+        guard utf8.count == target.utf8CodeUnitCount else { return false }
+        var idx = utf8.startIndex
+        return target.withUTF8Buffer { targetBytes in
+            for t in targetBytes {
+                var b = utf8[idx]
+                if b >= 0x41 && b <= 0x5A { b &+= 32 }
+                if b != t { return false }
+                utf8.formIndex(after: &idx)
+            }
+            return true
+        }
+    }
+    private static func timestamp(from rawValue: Substring, allowsHex: Bool) -> TimeInterval? {
+        var s = rawValue.startIndex
+        var e = rawValue.endIndex
+        while s < e && (rawValue[s] == " " || rawValue[s] == "\t") { s = rawValue.index(after: s) }
+        while e > s {
+            let p = rawValue.index(before: e)
+            if rawValue[p] == " " || rawValue[p] == "\t" { e = p } else { break }
+        }
+        guard s < e else { return nil }
+        let trimmed = rawValue[s..<e]
         guard let intVal = (allowsHex ? Int64(trimmed, radix: 16) : nil) ?? Int64(trimmed) else { return nil }
         let seconds = intVal > 10_000_000_000 ? TimeInterval(intVal) / 1000 : TimeInterval(intVal)
         return (seconds > 1_500_000_000 && seconds < 4_102_444_800) ? seconds : nil
@@ -1002,13 +1056,41 @@ nonisolated final class BiliAPIDecodedObjectCache: @unchecked Sendable {
     private static func compoundKey<T>(baseKey: String, type: T.Type) -> String {
         "\(baseKey)\n#T:\(ObjectIdentifier(type).hashValue)"
     }
-    private static func matchesBVID(_ key: String, bvid: String) -> Bool {
-        guard let requestURLString = key.split(separator: "\n", maxSplits: 1).first,
-            let components = URLComponents(string: String(requestURLString))
-        else { return false }
-        return components.queryItems?.contains {
-            $0.name.caseInsensitiveCompare("bvid") == .orderedSame && $0.value == bvid
-        } == true
+    fileprivate static func matchesBVID(_ key: String, bvid: String) -> Bool {
+        guard key.contains(bvid) else { return false }
+        let requestURLString = key.firstIndex(of: "\n").map { key[..<$0] } ?? key[...]
+        guard let qIndex = requestURLString.firstIndex(of: "?") else { return false }
+        let queryStart = requestURLString.index(after: qIndex)
+        let queryEnd = requestURLString[queryStart...].firstIndex(of: "#") ?? requestURLString.endIndex
+        let query = requestURLString[queryStart..<queryEnd]
+        var cursor = query.startIndex
+        while cursor < query.endIndex {
+            let nextAmp = query[cursor...].firstIndex(of: "&") ?? query.endIndex
+            let pair = query[cursor..<nextAmp]
+            if let eq = pair.firstIndex(of: "=") {
+                let name = pair[..<eq]
+                if name.utf8.count == 4 {
+                    var i = name.utf8.startIndex
+                    let b0 = name.utf8[i]; name.utf8.formIndex(after: &i)
+                    let b1 = name.utf8[i]; name.utf8.formIndex(after: &i)
+                    let b2 = name.utf8[i]; name.utf8.formIndex(after: &i)
+                    let b3 = name.utf8[i]
+                    if (b0 == 0x62 || b0 == 0x42) && (b1 == 0x76 || b1 == 0x56)
+                        && (b2 == 0x69 || b2 == 0x49) && (b3 == 0x64 || b3 == 0x44)
+                    {
+                        let rawValue = pair[pair.index(after: eq)...]
+                        if rawValue == bvid { return true }
+                        if rawValue.utf8.contains(0x25),
+                            let decoded = String(rawValue).removingPercentEncoding, decoded == bvid
+                        {
+                            return true
+                        }
+                    }
+                }
+            }
+            cursor = nextAmp < query.endIndex ? query.index(after: nextAmp) : query.endIndex
+        }
+        return false
     }
 }
 
@@ -1232,14 +1314,7 @@ actor BiliAPIResponseMemoryCache {
     func invalidate(bvid: String) {
         guard !bvid.isEmpty else { return }
         if self === Self.shared { BiliAPIDecodedObjectCache.shared.invalidate(bvid: bvid) }
-        let removedKeys = entries.keys.filter { key in
-            guard let requestURLString = key.split(separator: "\n", maxSplits: 1).first,
-                let components = URLComponents(string: String(requestURLString))
-            else { return false }
-            return components.queryItems?.contains {
-                $0.name.caseInsensitiveCompare("bvid") == .orderedSame && $0.value == bvid
-            } == true
-        }
+        let removedKeys = entries.keys.filter { BiliAPIDecodedObjectCache.matchesBVID($0, bvid: bvid) }
         for key in removedKeys {
             guard let entry = entries.removeValue(forKey: key) else { continue }
             estimatedBytes -= entry.data.count

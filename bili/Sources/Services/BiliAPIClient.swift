@@ -942,12 +942,61 @@ nonisolated extension BiliAPIClient {
         return String(bytes.map { characters[Int($0) % characters.count] })
     }
     static func cookieValue(named name: String, in header: String) -> String? {
-        header.split(separator: ";").compactMap { item -> String? in
-            let pair = item.split(separator: "=", maxSplits: 1).map {
-                $0.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !header.isEmpty, !name.isEmpty else { return nil }
+        var cursor = header.startIndex
+        while cursor < header.endIndex {
+            let nextSemi = header[cursor...].firstIndex(of: ";") ?? header.endIndex
+            let pair = header[cursor..<nextSemi]
+            if let eq = pair.firstIndex(of: "=") {
+                let key = trimmedASCIISubstring(pair[..<eq])
+                if key == name {
+                    let value = trimmedASCIISubstring(pair[pair.index(after: eq)...])
+                    if !value.isEmpty { return String(value) }
+                }
             }
-            return pair.count == 2 && pair[0] == name && !pair[1].isEmpty ? pair[1] : nil
-        }.first
+            cursor = nextSemi < header.endIndex ? header.index(after: nextSemi) : header.endIndex
+        }
+        return nil
+    }
+    @inline(__always) private static func trimmedASCIISubstring(_ slice: Substring) -> Substring {
+        var s = slice.startIndex
+        var e = slice.endIndex
+        while s < e && (slice[s] == " " || slice[s] == "\t" || slice[s] == "\r" || slice[s] == "\n") {
+            s = slice.index(after: s)
+        }
+        while e > s {
+            let prev = slice.index(before: e)
+            let ch = slice[prev]
+            if ch == " " || ch == "\t" || ch == "\r" || ch == "\n" { e = prev } else { break }
+        }
+        return slice[s..<e]
+    }
+    private static func extractCacheKeyCookies(from header: String) -> (mid: String, hasSession: Bool, buvid: String) {
+        guard !header.isEmpty else { return ("0", false, "-") }
+        var mid: String?
+        var hasSession = false
+        var buvid: String?
+        var cursor = header.startIndex
+        while cursor < header.endIndex {
+            let nextSemi = header[cursor...].firstIndex(of: ";") ?? header.endIndex
+            let pair = header[cursor..<nextSemi]
+            if let eq = pair.firstIndex(of: "=") {
+                let key = trimmedASCIISubstring(pair[..<eq])
+                if key == "DedeUserID", mid == nil {
+                    let value = trimmedASCIISubstring(pair[pair.index(after: eq)...])
+                    if !value.isEmpty { mid = String(value) }
+                } else if key == "SESSDATA", !hasSession {
+                    let value = trimmedASCIISubstring(pair[pair.index(after: eq)...])
+                    if !value.isEmpty { hasSession = true }
+                } else if key == "buvid3", buvid == nil {
+                    let value = trimmedASCIISubstring(pair[pair.index(after: eq)...])
+                    if !value.isEmpty { buvid = String(value) }
+                }
+                if mid != nil && hasSession && buvid != nil { break }
+            }
+            cursor = nextSemi < header.endIndex ? header.index(after: nextSemi) : header.endIndex
+        }
+        return (mid ?? "0", hasSession, buvid ?? "-")
     }
     static func decode<T: Decodable & Sendable>(_ type: T.Type = T.self, from data: Data, priority: Float)
         async throws -> T {
@@ -989,15 +1038,60 @@ nonisolated extension BiliAPIClient {
         }
     }
     static func canonicalCacheURLString(for url: URL) -> String {
-        guard let query = url.query, query.contains("wts=") || query.contains("w_rid="),
-            var components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+        let absolute = url.absoluteString
+        guard let qIndex = absolute.firstIndex(of: "?") else { return absolute }
+        let queryStart = absolute.index(after: qIndex)
+        let hashIndex = absolute[queryStart...].firstIndex(of: "#")
+        let queryEnd = hashIndex ?? absolute.endIndex
+        let rawQuery = absolute[queryStart..<queryEnd]
+        guard rawQuery.contains("wts=") || rawQuery.contains("w_rid=") else { return absolute }
+        // Pure-Swift fast path when query contains no percent-encoding ('%') or '+'
+        if !rawQuery.utf8.contains(where: { $0 == 0x25 || $0 == 0x2B }) {
+            var pairs: [(name: Substring, value: Substring, raw: Substring)] = []
+            pairs.reserveCapacity(12)
+            var cursor = rawQuery.startIndex
+            while cursor < rawQuery.endIndex {
+                let nextAmp = rawQuery[cursor...].firstIndex(of: "&") ?? rawQuery.endIndex
+                let item = rawQuery[cursor..<nextAmp]
+                if !item.isEmpty {
+                    let name: Substring
+                    let value: Substring
+                    if let eq = item.firstIndex(of: "=") {
+                        name = item[..<eq]
+                        value = item[item.index(after: eq)...]
+                    } else {
+                        name = item
+                        value = ""
+                    }
+                    if name != "wts" && name != "w_rid" {
+                        pairs.append((name, value, item))
+                    }
+                }
+                cursor = nextAmp < rawQuery.endIndex ? rawQuery.index(after: nextAmp) : rawQuery.endIndex
+            }
+            let prefix = absolute[..<qIndex]
+            let fragment = hashIndex.map { absolute[$0...] } ?? ""
+            guard !pairs.isEmpty else { return String(prefix) + String(fragment) }
+            pairs.sort { $0.name != $1.name ? $0.name < $1.name : $0.value < $1.value }
+            var output = String()
+            output.reserveCapacity(absolute.utf8.count)
+            output.append(contentsOf: prefix)
+            output.append("?")
+            for (idx, pair) in pairs.enumerated() {
+                if idx > 0 { output.append("&") }
+                output.append(contentsOf: pair.raw)
+            }
+            output.append(contentsOf: fragment)
+            return output
+        }
+        guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false),
             let items = components.queryItems
-        else { return url.absoluteString }
+        else { return absolute }
         let filtered = items.filter { $0.name != "wts" && $0.name != "w_rid" }.sorted {
             $0.name != $1.name ? $0.name < $1.name : ($0.value ?? "") < ($1.value ?? "")
         }
         components.queryItems = filtered.isEmpty ? nil : filtered
-        return components.url?.absoluteString ?? url.absoluteString
+        return components.url?.absoluteString ?? absolute
     }
     static func readRequestCoalescingKey(for request: URLRequest) -> String? {
         guard let url = request.url, (request.httpMethod ?? "GET").uppercased() == "GET" else { return nil }
@@ -1011,9 +1105,7 @@ nonisolated extension BiliAPIClient {
     static func responseCacheKey(for request: URLRequest) -> String? {
         guard let url = request.url else { return nil }
         let cookie = request.value(forHTTPHeaderField: "Cookie") ?? ""
-        let mid = cookieValue(named: "DedeUserID", in: cookie) ?? "0"
-        let hasSession = cookieValue(named: "SESSDATA", in: cookie) != nil
-        let buvid = cookieValue(named: "buvid3", in: cookie) ?? "-"
+        let (mid, hasSession, buvid) = extractCacheKeyCookies(from: cookie)
         let scope = "\(hasSession ? "auth" : "anon")|mid:\(mid)|buvid:\(buvid)"
         return [canonicalCacheURLString(for: url), "ua:\(request.value(forHTTPHeaderField: "User-Agent") ?? "")",
             "ref:\(request.value(forHTTPHeaderField: "Referer") ?? "")", "cookie:\(scope)"].joined(separator: "\n")

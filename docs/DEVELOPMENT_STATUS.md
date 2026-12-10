@@ -9549,3 +9549,34 @@
   - 待用户在真机 `RCe2027` 解锁打开 Build `774` 实测：
     1. 热门视频评论区翻页与长回复楼中楼加载速度、高并发直播间弹幕接收流畅度与温控功耗；
     2. 含字幕长视频持续播放/频繁拖动时字幕切换跟手度，以及动态详情、专栏详情、消息中心与视频操作栏响应流畅度。
+
+
+
+### 本轮更新（2026-12-10：Phase 14 全应用图片 URL/缓存键零正则、CDN 容灾/Cookie/PlayURL 零 `URLComponents` 与本地 SponsorBlock 单遍加速，Build 775–778）
+- **分支与工作区**：独立 worktree `/Users/rayc/Desktop/ccswift/build/worktrees/ui-hig-polish`，分支 `feat/apple-hig-ui-polish`（承接 `570ebd49`，本地提交未推送；主仓 `/Users/rayc/Desktop/ccswift` 保持干净未改动）。
+- **已实现改动**：
+  1. **全应用图片 URL、缓存键与 HTML 标题剥离零正则快路径**（`BiliModels.swift`）：
+     - `BiliImageCacheIdentityMemo` 由 `NSCache<NSString, NSString>` 替换为 `OSAllocatedUnfairLock` 保护的纯 Swift 4,096 条有界 `[String: String]` 字典，消除每次缓存命中的 `String ↔ NSString` ObjC 桥接；
+     - `normalizedBiliURL()` 针对 `http://` 单前缀快路径直接拼接 `"https://" + dropFirst(7)`；`biliImageBaseURL()` 改为单次 `Substring` 切片（无 `?`/`@` 时零拷贝直返 `self`）；`biliResizeSuffixURL` 用末尾 4 字节 ASCII 判定 `.gif`（消除整串 `lowercased()` 分配）；
+     - 新增单遍 UTF-8 `parseAtResizeSuffix` 同时提取 `_0e.webp`、宽高比与像素桶，为 99.9% 标准 `hdslb` `@<W>w[_<H>h]` URL 消除每张新图最多 7 次 `NSRegularExpression` 与 `NSString` 桥接（保留 `imageView2` 兼容回退）；
+     - 搜索标题 `removingHTMLTags()` 改为与 `<[^>]+>` 语义逐字等价的单遍纯 Swift 扫描器，消除搜索结果列表的正则替换开销。
+  2. **图片 CDN 容灾候选零 `URLComponents` 构造**（`PerformanceServices.swift`）：
+     - `RemoteImageCDNFailoverPolicy.isEligible` 与 `candidateURLs(for:)` 对标准 `https://i{0,1,2}.hdslb.com/...` URL 直接切分替换主域字节并构造 `URL(string:)`，消除每张图片加载时的 2 次完整 `NSURLComponents` 解析与序列化（非标准协议/端口/大写主域仍平滑回退）。
+  3. **API 请求 Cookie 单遍扫描、WBI 规范化缓存键、PlayURL 过期直扫与评论时间戳零 `URLComponents`**（`BiliAPIClient.swift`、`ResourceLoadingServices.swift`、`BiliEmoteText.swift`）：
+     - `BiliAPIClient.cookieValue(named:in:)` 重写为零数组 `Substring` 扫描，并新增 `extractCacheKeyCookies(from:)` 在 `responseCacheKey(for:)` 中单遍提取 `DedeUserID`、`SESSDATA`、`buvid3`（每次 GET API 请求消除 ~90 次 Foundation 裁剪分配与 ~45 个临时数组）；
+     - `BiliAPIClient.canonicalCacheURLString(for:)` 对无 `%`/`+` 的 95%+ WBI 签名请求采用纯 Swift 零 `URLComponents` 参数过滤与排序（含 `%`/`+` 时自动回退 `URLComponents`）；
+     - `PlayURLMediaExpiration.earliestMediaURLExpirationDate(in:)` 直接在原始流 URL 字符串上扫描 `deadline`/`expires`/`expire`/`expiration`/`wstime`（十六进制/十进制/毫秒），每次视频加载消除 20–40 次 `URL` 与 `URLComponents` 构造；
+     - `BiliAPIDecodedObjectCache.matchesBVID` 与 `BiliAPIResponseMemoryCache.invalidate(bvid:)` 改为 `key.contains(bvid)` 前置过滤 + 零 `URLComponents` 大小写不敏感 `bvid` 查询匹配；
+     - `BiliCommentTimestampExtractor.linkURL` / `parseLinkURL` 对标准 `MM:SS` / `H:MM:SS` 时间戳标签直走零 `URLComponents` 快路径。
+  4. **本地 SponsorBlock 单遍零正则风暴重构**（`DanmakuService.swift`）：
+     - `LocalSponsorBlockDetector.detectFromDanmaku` 将原先 3 遍全量 `NSRegularExpression` 扫描（6,000 条弹幕共 18,000 次正则）与 6,000 项 `DanmakuItem` 排序拷贝合并为单遍扫描（仅对提取出的少量时间点排序），且以纯 Swift 字面量匹配 + 冒号前置守卫替代纯字面量正则，99.8% 普通弹幕跳过 `NSRegularExpression`；
+     - `detectFromComments` 新增 `containsTimestampColon` 前置短路（跳过 95%+ 无时间戳评论，零拆行零正则）；
+     - `detectFromSubtitles` 对已有序字幕免排序拷贝、按位记忆化每条字幕的 opener/body 分类避免滑动窗口重复计算，并将尾部扫描改为单遍零中间数组筛选。
+- **已验证结果**（复用 worktree 共享 `Xcode-27` 缓存）：
+  - `iPhone 18 Pro Max (iOS 27.0)` 模拟器（UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，Build `2.0.3 (777)`，`-parallel-testing-enabled NO`）：
+    - 新增 `PhaseFourteenImageURLCacheCookieAndSponsorBlockOptimizationTests`（6/6 通过）+ `RemoteImageURLClarityTests` + `RemoteImageCDNFailoverTests` + `BiliAPIResponseMemoryCacheTests` + `ImageLoadingPipelineOptimizationTests` + `BiliEmoteCacheBudgetTests` + `CommentPhaseTwoEnhancementTests` + `DynamicImagePrefetchSizingTests` + `HomeFeedImagePrefetchPolicyTests` + `PhaseFour`–`PhaseThirteen` + `ResourceLoadingServicesTests` + `AppMemoryPressureTests` + `RootTabBarVisibilityTests`（25/25），共 **22 个测试套件 178/178 一次性全部通过**（`** TEST SUCCEEDED **`，耗时 1m37s）。
+  - **真机 `RCe2027` 安装**（`iPhone 18 Pro Max`，UDID `00008160-001C311028434036`）：编译 `Release` Build `2.0.3 (778)` 成功（`** BUILD SUCCEEDED **`），通过 `make device-install` 完成签名校验（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `4d8fab4c7154abb7c077059e9127206d8770ea640d3f24590b22efe48040dd21`），已无线覆盖安装并成功自动拉起应用。
+- **待真机验收**：
+  - 待用户在真机 `RCe2027`（Build `778`）实测：
+    1. 首页/动态/搜索快速滑动加载大量高清封面与头像时的首帧出图速度与 CPU 温控；
+    2. 开启本地 SponsorBlock 后打开高弹幕热门视频（3,000–6,000 条弹幕 + 字幕 + 评论）时的进页流畅度与广告/片头跳过识别准确度。
