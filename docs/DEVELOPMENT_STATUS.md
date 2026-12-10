@@ -1755,3 +1755,14 @@
     2. AirPlay 与 DLNA 均可在同一控台完成播放/暂停、±15s、进度拖拽、原生系统音量（AirPlay）/ 电视音量（DLNA）与原地切换设备；
     3. 横屏全屏右侧抽屉的「遥控台 / 切换设备」切换及浅色系统主题下的深色沉浸外观一致性；
     4. 弹窗各状态均不再出现任何手动添加设备入口。
+
+### 补充记录（2026-12-11：编译并安装 `2.1.1` 分支 Build 807 到真机 RCe2027）
+- **分支与工作区**：`/Users/rayc/Desktop/ccswift/build/worktrees/2.1.1`，分支 `2.1.1`（承接 `12cc90c1`，本地提交未推送；主仓 `/Users/rayc/Desktop/ccswift` 保持干净未改动）。按构建号规范递增 6 处配置 `CURRENT_PROJECT_VERSION` 至 `807`（`MARKETING_VERSION = 2.1` 保持同步），无额外源码改动。
+- **已验证装机结果**：
+  - 复用主仓共享 `Xcode-27` 缓存完成 `Release` 真机编译（`** BUILD SUCCEEDED **`，日志见 `build/logs/device-install-Release-build807.log`），经 `SKIP_BUILD=1 ./Scripts/install_device.sh` 完成本地签名与 `codesign --verify --deep --strict` 校验，二进制 SHA-256 为 `e50d51d496a01e59a62960fc35595142d671ed6c8a3641f39d3c74fda87f1206`，Bundle ID 为 `app.bamboo2779.brussels691`。
+  - 已原位安装并成功拉起至真机 `RCe2027`（`iPhone 18 Pro Max`，UDID `00008160-001C311028434036`），`devicectl` 核验已安装版本为 `2.1 (807)`。
+- **待真机实测确认**：
+  1. 未连接打开投屏弹窗停靠在视频下方（不遮挡视频），连上 AirPlay 或 DLNA 后自动平滑展开为全高 Apple Music 沉浸控台，下拉或点右上角 `×` 可随时收起；
+  2. AirPlay 与 DLNA 统一进入遥控台，封面呼吸缩放、点播进度拖拽/直播 `LIVE` 条、±15s、播放/暂停、原生系统音量（AirPlay）/ 电视音量（DLNA）及原地切换设备均流畅工作；
+  3. 横屏全屏右侧抽屉「遥控台 / 切换设备」分段切换与浅色系统主题下的深色沉浸视觉一致；
+  4. 弹窗各状态均无任何添加设备入口或过时提示文案。
