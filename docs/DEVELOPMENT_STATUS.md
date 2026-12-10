@@ -9717,3 +9717,8 @@
   - 本轮按用户指令先继续性能优化，尚未编译安装 Build `794` 到真机 `RCe2027`（当前已签名成品仍为上一轮 `2.0.3 (791)`）；后续真机唤醒联网后可一并安装验收：
     1. 热门视频评论区 gRPC 翻页加载速度、内容过滤响应与动态流滚动流畅度；
     2. 移动端位图智能防挡（`.mobMaskBitmap`）视频播放内存占用与发热功耗表现，以及高弹幕直播间流畅度。
+
+### 补充记录（2026-12-10：按需编译并安装至 `iPhone Duo` 模拟器，Build 795）
+- **分支与工作区**：`/Users/rayc/Desktop/ccswift/build/worktrees/ui-hig-polish`，分支 `feat/apple-hig-ui-polish`（承接 `238eda35`，本地提交未推送）。
+- **已验证结果**：按用户明确要求测试 iPhone Duo，将 6 处配置构建号递增至 `2.0.3 (795)`，复用共享 `Xcode-27` 缓存编译 `Debug-iphonesimulator/bili.app`（`** BUILD SUCCEEDED **`），并已通过 `simctl install` / `simctl launch` 安装且拉起至已启动的 `iPhone Duo (iOS 27.1)` 模拟器（UDID `04780036-FD65-4893-BEC1-1401DD821C06`，Bundle ID `cc.bili`，PID `54226`）。
+- **待体验验收**：待用户在 `iPhone Duo` 模拟器上实测展开简介无胶囊/无底部容器排版、竖屏视频 16:9 折叠与 Phase 17 性能优化体验；真机 `RCe2027` 尚未重新安装 Build `795`。
