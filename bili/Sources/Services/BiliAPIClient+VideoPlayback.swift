@@ -1318,7 +1318,7 @@ extension BiliAPIClient {
             "User-Agent": userAgent(for: .web),
         ]
         // 1. Primary: Bilibili TV projection playurl (/x/tv/playurl, is_proj=1), matching PiliPlus.
-        if let objectID = pgcEpisodeID ?? aid, objectID > 0 {
+        if let objectID = pgcEpisodeID ?? aid ?? BiliVideoID.bvToAV(bvid), objectID > 0 {
             let profile = BiliAppSigner.Profile.androidLogin
             var rawParams: [String: String] = [
                 "actionKey": "appkey",

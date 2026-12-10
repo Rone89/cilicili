@@ -34,6 +34,7 @@ struct LiveStreamQualityMenuItem: Identifiable, Hashable {
     @Published var isShowingLivePlaybackDiagnostics = false
     @Published var isShowingLiveDanmakuSettings = false
     @Published var isShowingPortraitPlaybackSettings = false
+    @Published var isShowingPortraitCast = false
     @Published var isRefreshingLiveEdge = false
     @Published var isLiveListenModeEnabled = false
     @Published var isSwitchingLiveListenMode = false
@@ -268,6 +269,7 @@ struct LiveStreamQualityMenuItem: Identifiable, Hashable {
         isShowingLivePlaybackDiagnostics = false
         isShowingLiveDanmakuSettings = false
         isShowingPortraitPlaybackSettings = false
+        isShowingPortraitCast = false
         needsAdoptedSessionRefresh = false
         stopLiveDanmaku(clearItems: false)
         surfaceWindowPlacementProvider = nil
@@ -596,6 +598,10 @@ struct LiveStreamQualityMenuItem: Identifiable, Hashable {
             playbackContentMode: playbackContentMode, engine: DefaultPlayerRenderingEngine.make())
         viewModel.onPlaybackFailure = { [weak self] message in
             self?.handlePlaybackFailure(message: message, generation: generation)
+        }
+        viewModel.resolveAirPlayDirectStream = { [weak self] in
+            guard let self else { throw BiliAPIError.emptyPlayURL }
+            return try self.makeCastResolvedMedia()
         }
         viewModel.onFirstFramePresented = { [weak self, weak viewModel] in
             guard let self, let viewModel, self.isCurrentLoad(generation), self.playerViewModel === viewModel else {

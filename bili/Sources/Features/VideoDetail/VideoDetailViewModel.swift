@@ -231,6 +231,7 @@ extension UIApplication {
     @Published var isSwitchingVideoListenMode = false { didSet { scheduleRenderStoreSync(.playback) } }
     @Published var isShowingSubtitleSelection = false
     @Published var isShowingQualitySelection = false
+    @Published var isShowingCastSelection = false
     @Published var videoListenAudioVariants: [VideoListenAudioVariant] = []
     @Published var selectedVideoListenAudioPreferenceKey: String?
     var automaticVideoListenAudioVariantID: String?

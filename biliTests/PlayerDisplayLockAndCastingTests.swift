@@ -115,8 +115,71 @@ final class PlayerDisplayLockAndCastingTests: XCTestCase {
         defer { VideoFullscreenOrientationLease.shared.setOrientationLocked(false) }
         VideoFullscreenOrientationLease.shared.setOrientationLocked(true)
         XCTAssertTrue(VideoFullscreenOrientationLease.shared.isOrientationLocked)
+        let lockedMask = VideoFullscreenOrientationLease.shared.supportedInterfaceOrientations(for: nil)
+        XCTAssertNotNil(lockedMask)
+        XCTAssertNotEqual(lockedMask, .allButUpsideDown)
         VideoFullscreenOrientationLease.shared.setOrientationLocked(false)
         XCTAssertFalse(VideoFullscreenOrientationLease.shared.isOrientationLocked)
+        XCTAssertNil(VideoFullscreenOrientationLease.shared.supportedInterfaceOrientations(for: nil))
+    }
+
+    func testFullscreenLockButtonTrailingInsetStaysInsideCentered16By9VideoArea() {
+        // iPhone 18 Pro Max landscape (~956x440): 16:9 video width = 782.22pt, side letterbox = 86.89pt.
+        let iPhoneLandscape = CGSize(width: 956, height: 440)
+        let videoSideInset = (iPhoneLandscape.width - iPhoneLandscape.height * (16.0 / 9.0)) / 2
+        let insetWithIslandRight = PlayerFullscreenScreenLockPolicy.trailingInset(
+            containerSize: iPhoneLandscape,
+            trailingSafeInset: 62,
+            isLandscape: true
+        )
+        let insetWithIslandLeft = PlayerFullscreenScreenLockPolicy.trailingInset(
+            containerSize: iPhoneLandscape,
+            trailingSafeInset: 0,
+            isLandscape: true
+        )
+        XCTAssertGreaterThan(insetWithIslandRight, videoSideInset)
+        XCTAssertEqual(insetWithIslandRight, insetWithIslandLeft, accuracy: 0.01)
+
+        // Portrait fullscreen keeps comfortable right-edge margin.
+        let portraitInset = PlayerFullscreenScreenLockPolicy.trailingInset(
+            containerSize: CGSize(width: 440, height: 956),
+            trailingSafeInset: 0,
+            isLandscape: false
+        )
+        XCTAssertEqual(portraitInset, 20, accuracy: 0.01)
+    }
+
+    func testBiliVideoIDBVToAVRoundTripAndDirectStreamSource() {
+        let sampleAID = 170001
+        let bv = BiliVideoID.avToBV(sampleAID)
+        XCTAssertNotNil(bv)
+        XCTAssertEqual(bv.flatMap(BiliVideoID.bvToAV), sampleAID)
+        XCTAssertNil(BiliVideoID.bvToAV("invalid"))
+
+        let directURL = URL(string: "https://cdn.example.com/direct.mp4")!
+        let dashSource = PlayerStreamSource(
+            metricsID: "BV1test",
+            videoURL: URL(string: "https://cdn.example.com/video.m4s"),
+            audioURL: URL(string: "https://cdn.example.com/audio.m4s"),
+            videoStream: nil,
+            audioStream: nil,
+            alternateVideoRenditions: [],
+            referer: "https://www.bilibili.com/video/BV1test",
+            httpHeaders: ["Referer": "https://www.bilibili.com/video/BV1test"],
+            title: "Test",
+            durationHint: 300,
+            isLiveStream: false,
+            isLiveHLS: false,
+            liveHLSFormat: nil,
+            resumeTime: 42,
+            dynamicRange: .sdr,
+            cdnPreference: .automatic
+        )
+        let directSource = dashSource.withDirectExternalStream(url: directURL, isLive: false)
+        XCTAssertEqual(directSource.videoURL, directURL)
+        XCTAssertNil(directSource.audioURL)
+        XCTAssertTrue(directSource.httpHeaders.isEmpty)
+        XCTAssertEqual(directSource.resumeTime, 42)
     }
 
     // MARK: - 4. DLNA 协议解析与 SOAP 构造

@@ -555,6 +555,7 @@ private struct VideoDetailSheetHostModifier: ViewModifier {
     @ObservedObject var splitColumnOverlay: VideoDetailSplitColumnOverlayController
     @State private var isShowingSubtitleSelection = false
     @State private var isShowingQualitySelection = false
+    @State private var isShowingCastSelection = false
     var route: Binding<VideoDetailSheetRoute?>
     var isShowingFavoriteFolders, isShowingCoinPicker, isShowingDanmakuSettings,
         isShowingNetworkDiagnostics: Binding<Bool>
@@ -715,6 +716,33 @@ private struct VideoDetailSheetHostModifier: ViewModifier {
             }
             .onChange(of: $isShowingQualitySelection.wrappedValue) { _, newValue in
                 if !newValue { viewModel.isShowingQualitySelection = false }
+            }
+            .onReceive(viewModel.$isShowingCastSelection.removeDuplicates()) { isShowing in
+                if isShowingCastSelection != isShowing {
+                    isShowingCastSelection = isShowing
+                }
+            }
+            .appFullWidthVideoSheet(
+                isPresented: $isShowingCastSelection,
+                context: sheetContext,
+                kind: .mediumOrLarge,
+                anchorsToSplitPlayerColumn: true
+            ) {
+                if let player = viewModel.stablePlayerViewModel {
+                    PlayerCastSheet(
+                        request: .videoDetail(detailViewModel: viewModel, viewModel: player),
+                        usesLandscapePanel: false,
+                        embedsNavigationStack: true,
+                        usesBelowVideoSheetPresentation: true,
+                        onClose: {
+                            isShowingCastSelection = false
+                            viewModel.isShowingCastSelection = false
+                        }
+                    ).environment(\.videoDetailBelowPlayerSheetMaxHeight, maxHeight)
+                }
+            }
+            .onChange(of: $isShowingCastSelection.wrappedValue) { _, newValue in
+                if !newValue { viewModel.isShowingCastSelection = false }
             }
     }
 

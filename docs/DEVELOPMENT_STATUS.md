@@ -1685,3 +1685,25 @@
   - 已原位安装至真机 `RCe2027`（`iPhone 18 Pro Max`，UDID `00008160-001C311028434036`）并成功拉起运行（`2.1 (802)`）。
 - **待真机实测确认**：
   - 待用户在真机 `RCe2027` 实测画面尺寸（适应/拉伸/填充）、画面镜像（左右/上下）、全屏锁屏防误触，以及真实 Wi-Fi 下的原生 AirPlay 与局域网 DLNA 投屏体验。
+
+### 本轮修复（2026-12-11：`2.1.1` 真机反馈四项优化——AirPlay 默认直连流、锁屏按钮右移至 16:9 画面内、重力旋转彻底锁定、投屏独立按钮入口，暂未编译安装）
+- **分支与工作区**：独立 worktree `/Users/rayc/Desktop/ccswift/build/worktrees/2.1.1`，分支 `2.1.1`（承接 `254c5f3e`，本地提交未推送；主仓 `/Users/rayc/Desktop/ccswift` 保持干净未改动）。按用户要求「改完先不编译安装」，本轮未递增构建号、未执行 `xcodebuild` 或真机装机。
+- **已实现改动**：
+  1. **AirPlay 默认直连视频流，移除本地 DASH 桥接选项**（`PlaybackEnvironment.swift`、`BiliAPIClient+VideoPlayback.swift`、`PlayerRenderingEngine.swift`、`AVPlayerHLSBridgeEngine.swift`、`PlayerStateViewModel.swift`、`VideoDetailPlayerLifecycleAndOrder.swift`、`LiveRoomViewModel.swift`、`PlayerCastSheet.swift`）：
+     - `AVPlayerHLSBridgeEngine` 仅在无本地桥接且无自定义请求头的直连视频流上启用 `allowsExternalPlayback` / `usesExternalPlaybackWhileExternalScreenIsActive`；本地 DASH 桥接期间禁止外部播放推送，彻底避免向 AirPlay 接收端推送不可播的 `127.0.0.1` 地址导致黑屏 `--:--`。
+     - `BiliVideoID` 新增 `bvToAV(_:)`，`BiliAPIClient.fetchCastPlayURL` 补齐 `bvid -> aid` 兜底以提升 `/x/tv/playurl`（`is_proj=1`）无请求头直连流命中率；加固 `AVPlayerHLSBridgeEngine.switchToExternalDirectStream`（延迟到 `readyToPlay` 精准续播、重置音频抑制与缓冲策略）。
+     - `PlayerStateViewModel` 监听 `DLNACastSessionManager.shared.$airPlayRouteName`：AirPlay 已连接时起播阶段直接跳过本地 DASH 桥接改用直连流，播放中连接 AirPlay 或唤起系统 `AVRoutePickerView`（通过 `AVRoutePickerViewDelegate.routePickerViewWillBeginPresentingRoutes`）时自动无缝切为直连流。
+     - `PlayerCastSheet` 彻底移除竖屏与横屏面板中的「切换为 AirPlay 直连视频流 / 本地 DASH 桥接」选项。
+  2. **横屏全屏锁屏按钮右移至居中 16:9 视频画面内部**（`PlayerVideoDisplaySettings.swift`）：
+     - 新增 `PlayerFullscreenScreenLockPolicy.trailingInset(containerSize:trailingSafeInset:isLandscape:edgePadding:)`，横屏下按居中 `16:9` 视频左右黑边与右侧安全区最大值叠加 `14pt` 内缩，将 `PlayerFullscreenScreenLockOverlay` 改至右侧居中且严格落在 `16:9` 视频画面边缘内侧，不再被视频边缘裁半。
+  3. **全屏锁屏彻底拦截重力旋转**（`VideoFullscreenPresentation.swift`、`PlayerStateViewModel.swift`、`VideoDetailSwiftUIContainer.swift`、`LiveRoomShellViewController.swift`、`VideoSurfaceView.swift`）：
+     - 修复 `VideoFullscreenOrientationLease` 在 `isOrientationLocked == true` 时仍返回 `.allButUpsideDown` 且未刷新视图控制器方向支持的缺陷：锁屏时捕获当前界面方向单向掩码 `lockedOrientationMask`，递归刷新窗口内全部 `UIViewController.setNeedsUpdateOfSupportedInterfaceOrientations()` 并通过 `requestGeometryUpdate` 锁定窗口几何，在 `enforceActiveOrientationIfNeeded` 与 `handleViewWillTransition` 增加防回落保护；解锁、退出全屏、停播或页面卸载时自动解除。
+     - 同步让 `VideoDetailSwiftUIContainer`、`LiveRoomShellViewController`、`NativeFullScreenPlayerViewController` 全部优先遵守方向锁掩码。
+  4. **投屏移出播放菜单，改为播放器独立按钮入口**（`PlayerCastSheet.swift`、`VideoDetailPlaybackSettingsMenu.swift`、`VideoDetailViewModel.swift`、`VideoDetailView.swift`、`VideoDetailShellSurfaceHost.swift`、`LiveRoomShellContentView.swift`、`LiveRoomViewModel.swift`、`LiveRoomDetailView.swift`、`LivePlayerAccessory.swift`、`LiveRoomSurfaceCoordinatorView.swift`）：
+     - 从视频详情与直播间的竖屏/横屏播放设置菜单中移除「投屏」磁贴与子页。
+     - 新增独立按钮 `PlayerCastOverlayButton` 与横屏独立投屏抽屉 `PlayerCastLandscapeDrawerOverlay`：竖屏未全屏时位于播放器顶部右上角（`topTrailingControlsAccessory`），全屏后移至顶部状态栏时间与电池信息胶囊的左侧（视频详情 `VideoDetailFullscreenStatusBarView` 与直播间 `LiveRoomFullscreenStatusBarView` 同步接入，并将外层非交互穿透细化至标题与时间电量胶囊，保证投屏按钮可正常点按）。
+  5. **补充单元测试**（`biliTests/PlayerDisplayLockAndCastingTests.swift`）：新增 `bvToAV` 往返与直连 `PlayerStreamSource` 构造测试、居中 `16:9` 锁屏按钮右侧安全边距测试、方向租约锁屏单向掩码测试。
+- **已核验结果（未编译）**：
+  - 全部 22 个改动 Swift 文件已通过 `xcrun swiftc -parse` 语法解析；全仓核查无旧投屏菜单/桥接参数残留；`BiliVideoID.bvToAV` 已通过真实 B 站 BV/AV 对验证。
+- **待编译与真机实测确认**：
+  - 尚未执行模拟器编译、单测运行与真机 `RCe2027` 编译安装；待用户发出编译/装机指令后先递增构建号并跑通相关单测与真机验收。

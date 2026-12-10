@@ -2389,6 +2389,12 @@ struct VideoRotationFrameReportFloatingWindow: View {
         DispatchQueue.main.async { [weak self] in self?.updateNavigationHistory(history) }
     }
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
+        if VideoFullscreenOrientationLease.shared.isOrientationLocked,
+           let lockedMask = VideoFullscreenOrientationLease.shared.supportedInterfaceOrientations(
+               for: view.window?.windowScene)
+        {
+            return lockedMask
+        }
         if contentController.isPortraitVideo, !AdaptiveLayoutPolicy.allowsUnrestrictedRootOrientation(for: view.window) {
             return .portrait
         }
@@ -2791,7 +2797,9 @@ struct VideoRotationFrameReportFloatingWindow: View {
     {
         super.viewWillTransition(to: size, with: transitionCoordinator)
         if fullscreenStage.isActive {
-            if size.width <= size.height {
+            if size.width <= size.height,
+               contentController.contentModel.activeSurfaceHost?.isScreenLocked != true
+            {
                 contentController.prepareForInPlaceFullscreenPortraitExit()
             }
             let wasHidden = prefersStatusBarHidden

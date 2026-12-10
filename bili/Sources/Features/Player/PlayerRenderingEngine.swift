@@ -41,6 +41,16 @@ struct PlayerStreamSource: Equatable, Sendable {
             isLiveHLS: isLiveHLS, liveHLSFormat: liveHLSFormat, resumeTime: max(resumeTime, 0),
             dynamicRange: dynamicRange, cdnPreference: cdnPreference, playbackContentMode: playbackContentMode)
     }
+    func withDirectExternalStream(url: URL, isLive: Bool) -> PlayerStreamSource {
+        let lowercasedPath = url.pathExtension.lowercased()
+        let isHLSURL = lowercasedPath == "m3u8" || url.absoluteString.lowercased().contains(".m3u8")
+        return PlayerStreamSource(metricsID: metricsID, videoURL: url, audioURL: nil, videoStream: nil,
+            audioStream: nil, alternateVideoRenditions: [], referer: referer,
+            httpHeaders: [:], title: title, durationHint: durationHint, isLiveStream: isLive,
+            isLiveHLS: isLive && (isLiveHLS || isHLSURL), liveHLSFormat: liveHLSFormat,
+            resumeTime: resumeTime, dynamicRange: .sdr, cdnPreference: cdnPreference,
+            playbackContentMode: playbackContentMode)
+    }
 }
 
 struct PlayerBufferedRange: Equatable, Sendable {

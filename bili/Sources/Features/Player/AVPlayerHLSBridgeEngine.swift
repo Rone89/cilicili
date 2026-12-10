@@ -59,6 +59,7 @@ import UIKit
     private var videoGravity: AVLayerVideoGravity = .resizeAspect
     private var isDirectLiveHLS = false
     private var didSeekDirectLiveHLS = false
+    private var pendingExternalDirectStreamResumeTime: TimeInterval?
     private var isPerformingSeek = false
     private var seekGeneration = 0
     private var isSeekProtectionActive = false
@@ -186,8 +187,8 @@ import UIKit
     var isExternalPlaybackActive: Bool { player.isExternalPlaybackActive }
     init(audioSession: PlaybackAudioSession = .shared) {
         self.audioSession = audioSession
-        player.allowsExternalPlayback = true
-        player.usesExternalPlaybackWhileExternalScreenIsActive = true
+        player.allowsExternalPlayback = false
+        player.usesExternalPlaybackWhileExternalScreenIsActive = false
         observePlayerState()
     }
     deinit {
@@ -378,38 +379,53 @@ import UIKit
         guard !isStopped else { return false }
         let rawSeconds = player.currentTime().seconds
         let resumeTarget = rawSeconds.isFinite ? max(rawSeconds - mediaTimeOffset, 0) : 0
-        let shouldPlay = wantsPlayback || player.rate > 0
+        let shouldPlay = wantsPlayback || player.rate > 0 || (viewModel?.wantsAutoplay == true)
         let options: [String: Any]? = headers.isEmpty ? nil : ["AVURLAssetHTTPHeaderFieldsKey": headers]
         let asset = AVURLAsset(url: url, options: options)
         let item = AVPlayerItem(asset: asset)
         playbackGeneration &+= 1
         let generation = playbackGeneration
+        let oldItem = playerItem
         itemReadinessTimeoutTask?.cancel()
         itemReadinessTimeoutTask = nil
         cancelFrameSeedTasks()
         resetSeekProtectionAndWatchdogs()
         removeCurrentItemObservers()
         removePeriodicTimeObserver()
-        if let videoOutput, let oldItem = playerItem { oldItem.remove(videoOutput) }
+        if let videoOutput, let oldItem { oldItem.remove(videoOutput) }
+        oldItem?.cancelPendingSeeks()
+        oldItem?.asset.cancelLoading()
         videoOutput = nil
         hlsBridge?.stop()
         hlsBridge = nil
         mediaTimeOffset = 0
+        didReportFirstFrame = false
+        lastPlaybackFailureReason = nil
+        isStartupFastStartActive = false
+        isDirectLiveHLS = (source?.isLiveStream == true) && (url.isLikelyHLSManifest || source?.isLiveHLS == true)
+        didSeekDirectLiveHLS = false
+        pendingExternalDirectStreamResumeTime = (resumeTarget > 1 && source?.isLiveStream != true) ? resumeTarget : nil
         playerItem = item
         currentItemCreatedAt = CACurrentMediaTime()
         didLogCurrentItemReady = false
         retainedAssets = [asset]
+        isTemporaryAudioSuppressed = false
+        wantsPlayback = shouldPlay
         player.allowsExternalPlayback = true
         player.usesExternalPlaybackWhileExternalScreenIsActive = true
+        player.automaticallyWaitsToMinimizeStalling = true
+        configureAudioSession()
+        applyTargetAudioState()
         player.replaceCurrentItem(with: item)
         ensurePeriodicTimeObserver()
         observeCurrentItem(item)
         scheduleItemReadinessTimeout(for: item, generation: generation)
-        if resumeTarget > 1, source?.isLiveStream != true {
-            _ = seek(toTime: resumeTarget)
+        publishPlaybackState(.buffering)
+        if item.status == .readyToPlay {
+            handleCurrentItemReadyToPlay(item)
+        } else if shouldPlay {
+            beginPlayback()
         }
-        wantsPlayback = shouldPlay
-        if shouldPlay { beginPlayback() }
         return true
     }
     @discardableResult func warmPausedPlaybackForRecovery() -> Bool {
@@ -541,6 +557,10 @@ import UIKit
         removeCurrentItemObservers()
         playerItem = prepared.item
         hlsBridge = prepared.bridge
+        pendingExternalDirectStreamResumeTime = nil
+        let allowsDirectAirPlay = prepared.bridge == nil && source.httpHeaders.isEmpty
+        player.allowsExternalPlayback = allowsDirectAirPlay
+        player.usesExternalPlaybackWhileExternalScreenIsActive = allowsDirectAirPlay
         currentItemCreatedAt = prepared.createdAt
         didLogCurrentItemReady = false
         mediaTimeOffset = prepared.bridge?.mediaTimeOffset ?? 0
@@ -1093,6 +1113,7 @@ import UIKit
         retainedAssets = []
         isDirectLiveHLS = false
         didSeekDirectLiveHLS = false
+        pendingExternalDirectStreamResumeTime = nil
         didReportFirstFrame = false
         cancelLiveScrubPreview()
         isPerformingSeek = false
@@ -1304,6 +1325,12 @@ import UIKit
         itemReadinessTimeoutTask = nil
         scheduleFirstFrameWatchdogIfNeeded(reason: "item-ready")
         seekDirectLiveHLSToLiveEdgeIfNeeded(item)
+        if let pendingResume = pendingExternalDirectStreamResumeTime {
+            pendingExternalDirectStreamResumeTime = nil
+            if pendingResume > 1 {
+                _ = seek(toTime: pendingResume)
+            }
+        }
         if wantsPlayback || player.rate > 0 || player.timeControlStatus == .waitingToPlayAtSpecifiedRate {
             if player.rate > 0 || player.timeControlStatus == .playing {
                 publishPlaybackState(.playing)
@@ -2633,8 +2660,9 @@ import UIKit
             }
             let isDirectLiveHLS = source.durationHint == nil
                 && (audioURL.isLikelyHLSManifest || (source.isLiveStream && source.isLiveHLS))
+            let directAudioOptions: [String: Any]? = headers.isEmpty ? nil : ["AVURLAssetHTTPHeaderFieldsKey": headers]
             return makePreparedItem(
-                url: audioURL, options: ["AVURLAssetHTTPHeaderFieldsKey": headers], isDirectLiveHLS: isDirectLiveHLS,
+                url: audioURL, options: directAudioOptions, isDirectLiveHLS: isDirectLiveHLS,
                 source: source, traceAsset: isDirectLiveHLS ? "directLiveHLS" : "direct", traceTrack: "audio",
                 appliesDolbyVision: false)
         }
@@ -2658,8 +2686,9 @@ import UIKit
         }
         let isDirectLiveHLS =
             source.durationHint == nil && (videoURL.isLikelyHLSManifest || (source.isLiveStream && source.isLiveHLS))
+        let directVideoOptions: [String: Any]? = headers.isEmpty ? nil : ["AVURLAssetHTTPHeaderFieldsKey": headers]
         return makePreparedItem(
-            url: videoURL, options: ["AVURLAssetHTTPHeaderFieldsKey": headers], isDirectLiveHLS: isDirectLiveHLS,
+            url: videoURL, options: directVideoOptions, isDirectLiveHLS: isDirectLiveHLS,
             source: source, traceAsset: isDirectLiveHLS ? "directLiveHLS" : "direct", traceTrack: "video",
             appliesDolbyVision: true)
     }

@@ -320,6 +320,23 @@ extension VideoDetailViewModel {
             self.isAwaitingInitialManualPlayback = false
             self.isAwaitingRelatedVideoReturnPlayback = false
         }
+        playerViewModel.resolveAirPlayDirectStream = { [weak self] in
+            guard let self,
+                  let cid = self.selectedCID ?? self.detail.cid,
+                  cid > 0
+            else {
+                throw BiliAPIError.emptyPlayURL
+            }
+            return try await self.api.fetchCastPlayURL(
+                bvid: self.detail.bvid,
+                aid: self.detail.aid,
+                cid: cid,
+                pgcEpisodeID: self.detail.pgcEpisodeID,
+                title: self.detail.title,
+                preferredQuality: self.selectedPlayVariant?.quality,
+                cdnPreference: self.libraryStore.effectivePlaybackCDNPreference
+            )
+        }
         playerViewModel.restoreUserInterfaceForPictureInPictureStop = { [weak self, weak playerViewModel] in
             guard let self, let playerViewModel, self.stablePlayerViewModel === playerViewModel else { return false }
             guard !self.canActivatePlaybackAfterNavigation else { return true }

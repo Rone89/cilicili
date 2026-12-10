@@ -425,6 +425,21 @@ nonisolated enum BiliVideoID {
         chars.swapAt(4, 7)
         return String(chars)
     }
+    static func bvToAV(_ identifier: String) -> Int? {
+        let trimmed = identifier.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count == 12, trimmed.hasPrefix("BV1") else { return nil }
+        var chars = Array(trimmed)
+        chars.swapAt(3, 9)
+        chars.swapAt(4, 7)
+        var value: UInt64 = 0
+        for index in 3..<12 {
+            guard let digit = alphabet.firstIndex(of: chars[index]) else { return nil }
+            value = value * base + UInt64(digit)
+        }
+        let decoded = (value & (maxAID - 1)) ^ xorCode
+        guard decoded > 0, decoded < maxAID else { return nil }
+        return Int(decoded)
+    }
     static func parseSyntheticAVID(_ identifier: String) -> Int? {
         let trimmed = identifier.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.count > 2, trimmed.prefix(2).caseInsensitiveCompare("av") == .orderedSame else { return nil }

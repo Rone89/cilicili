@@ -8,19 +8,92 @@ struct PlayerAirPlayRoutePickerView: UIViewRepresentable {
     var tintColor: UIColor = .label
     var activeTintColor: UIColor = .systemBlue
     var prioritizesVideoDevices = true
+    var onWillBeginPresentingRoutes: (() -> Void)? = nil
+    var onDidEndPresentingRoutes: (() -> Void)? = nil
 
-    func makeUIView(context _: Context) -> AVRoutePickerView {
+    func makeCoordinator() -> Coordinator {
+        Coordinator(
+            onWillBeginPresentingRoutes: onWillBeginPresentingRoutes,
+            onDidEndPresentingRoutes: onDidEndPresentingRoutes
+        )
+    }
+
+    func makeUIView(context: Context) -> AVRoutePickerView {
         let picker = AVRoutePickerView()
         picker.prioritizesVideoDevices = prioritizesVideoDevices
         picker.tintColor = tintColor
         picker.activeTintColor = activeTintColor
+        picker.delegate = context.coordinator
         return picker
     }
 
-    func updateUIView(_ uiView: AVRoutePickerView, context _: Context) {
+    func updateUIView(_ uiView: AVRoutePickerView, context: Context) {
+        context.coordinator.onWillBeginPresentingRoutes = onWillBeginPresentingRoutes
+        context.coordinator.onDidEndPresentingRoutes = onDidEndPresentingRoutes
         uiView.prioritizesVideoDevices = prioritizesVideoDevices
         uiView.tintColor = tintColor
         uiView.activeTintColor = activeTintColor
+        uiView.delegate = context.coordinator
+    }
+
+    @MainActor final class Coordinator: NSObject, AVRoutePickerViewDelegate {
+        var onWillBeginPresentingRoutes: (() -> Void)?
+        var onDidEndPresentingRoutes: (() -> Void)?
+
+        init(
+            onWillBeginPresentingRoutes: (() -> Void)?,
+            onDidEndPresentingRoutes: (() -> Void)?
+        ) {
+            self.onWillBeginPresentingRoutes = onWillBeginPresentingRoutes
+            self.onDidEndPresentingRoutes = onDidEndPresentingRoutes
+        }
+
+        func routePickerViewWillBeginPresentingRoutes(_: AVRoutePickerView) {
+            onWillBeginPresentingRoutes?()
+        }
+
+        func routePickerViewDidEndPresentingRoutes(_: AVRoutePickerView) {
+            onDidEndPresentingRoutes?()
+        }
+    }
+}
+
+// MARK: - Standalone Player Cast Overlay Button
+
+struct PlayerCastOverlayButton: View {
+    @Environment(\.playerNativeControlMetrics) private var metrics
+    @Environment(\.appThemeTintColor) private var appTintColor
+    @ObservedObject private var castManager = DLNACastSessionManager.shared
+    var diameter: CGFloat? = nil
+    var isDisabled = false
+    let action: () -> Void
+
+    private var resolvedDiameter: CGFloat {
+        diameter ?? metrics.controlHeight
+    }
+
+    private var iconSize: CGFloat {
+        min(max(resolvedDiameter * 0.44, 13), metrics.iconSize)
+    }
+
+    var body: some View {
+        let isActive = castManager.isAnyCastActive
+        Button {
+            Haptics.light()
+            action()
+        } label: {
+            Image(systemName: "airplayvideo")
+                .font(.system(size: iconSize, weight: .semibold))
+                .foregroundStyle(isActive ? appTintColor : Color.white)
+                .frame(width: resolvedDiameter, height: resolvedDiameter)
+        }
+        .biliPlayerCompactGlassCircle(metrics: metrics)
+        .disabled(isDisabled)
+        .opacity(isDisabled ? 0.45 : 1)
+        .accessibilityLabel(isActive ? "投屏中" : "投屏")
+        .accessibilityHint("轻点打开投屏面板，支持 AirPlay 与局域网 DLNA")
+        .accessibilityValue(isActive ? "已连接" : "未连接")
+        .accessibilityIdentifier("ui.player.cast.button")
     }
 }
 
@@ -30,10 +103,140 @@ struct PlayerCastMediaRequest {
     let title: String
     let isLive: Bool
     let currentPlaybackTime: () -> TimeInterval
-    let usesLocalHLSBridge: () -> Bool
     let resolveMedia: () async throws -> BiliAPIClient.CastResolvedMedia
     let pauseLocalPlayback: () -> Void
-    let switchToAirPlayDirectStream: ((URL, [String: String]) -> Bool)?
+    let ensureAirPlayDirectStream: (() async -> String?)?
+
+    @MainActor
+    static func videoDetail(
+        detailViewModel: VideoDetailViewModel,
+        viewModel: PlayerStateViewModel
+    ) -> PlayerCastMediaRequest {
+        PlayerCastMediaRequest(
+            title: detailViewModel.detail.title,
+            isLive: false,
+            currentPlaybackTime: { viewModel.playbackClock.currentTime },
+            resolveMedia: {
+                guard let cid = detailViewModel.selectedCID ?? detailViewModel.detail.cid, cid > 0 else {
+                    throw BiliAPIError.emptyPlayURL
+                }
+                return try await detailViewModel.api.fetchCastPlayURL(
+                    bvid: detailViewModel.detail.bvid,
+                    aid: detailViewModel.detail.aid,
+                    cid: cid,
+                    pgcEpisodeID: detailViewModel.detail.pgcEpisodeID,
+                    title: detailViewModel.detail.title,
+                    preferredQuality: detailViewModel.selectedPlayVariant?.quality,
+                    cdnPreference: detailViewModel.libraryStore.effectivePlaybackCDNPreference
+                )
+            },
+            pauseLocalPlayback: { viewModel.pause() },
+            ensureAirPlayDirectStream: {
+                await viewModel.ensureAirPlayDirectStreamIfNeeded()
+            }
+        )
+    }
+
+    @MainActor
+    static func liveRoom(viewModel: LiveRoomViewModel) -> PlayerCastMediaRequest {
+        PlayerCastMediaRequest(
+            title: viewModel.title.isEmpty ? "直播间 \(viewModel.roomID)" : viewModel.title,
+            isLive: true,
+            currentPlaybackTime: { 0 },
+            resolveMedia: { try viewModel.makeCastResolvedMedia() },
+            pauseLocalPlayback: { viewModel.playerViewModel?.pause() },
+            ensureAirPlayDirectStream: {
+                await viewModel.playerViewModel?.ensureAirPlayDirectStreamIfNeeded()
+            }
+        )
+    }
+}
+
+// MARK: - Landscape Standalone Cast Drawer Overlay
+
+struct PlayerCastLandscapeDrawerOverlay: View {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let request: PlayerCastMediaRequest
+    let close: () -> Void
+
+    var body: some View {
+        GeometryReader { proxy in
+            let panelWidth = min(max(proxy.size.width * 0.40, 320), 392)
+            let insets = UIApplication.shared.playbackDetailForegroundKeyWindow?.safeAreaInsets ?? .zero
+            ZStack(alignment: .trailing) {
+                Color.black.opacity(0.28)
+                    .ignoresSafeArea()
+                    .contentShape(Rectangle())
+                    .onTapGesture(perform: close)
+                panel(width: panelWidth)
+                    .padding(.top, max(insets.top, 10))
+                    .padding(.bottom, max(insets.bottom, 10))
+                    .padding(.trailing, max(insets.right, 10))
+                    .transition(reduceMotion ? .opacity : .move(edge: .trailing))
+            }
+        }
+    }
+
+    private func panel(width: CGFloat) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
+        let usesOpaqueSurface = reduceTransparency || colorSchemeContrast == .increased
+        return VStack(spacing: 0) {
+            ZStack {
+                Text("投屏")
+                    .font(.headline)
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                HStack {
+                    Spacer()
+                    Button(action: close) {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 12, weight: .semibold))
+                            .frame(width: 30, height: 30)
+                            .background(Color.white.opacity(0.12), in: Circle())
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel("关闭")
+                }
+            }
+            .frame(height: 48)
+            .padding(.horizontal, 7)
+            Rectangle()
+                .fill(Color.white.opacity(usesOpaqueSurface ? 0.22 : 0.10))
+                .frame(height: 0.6)
+            PlayerCastSheet(
+                request: request,
+                usesLandscapePanel: true,
+                embedsNavigationStack: false,
+                onClose: close
+            )
+        }
+        .frame(width: width)
+        .frame(maxHeight: .infinity)
+        .background {
+            if usesOpaqueSurface {
+                Color(white: 0.11)
+            } else {
+                ZStack {
+                    Rectangle().fill(.ultraThinMaterial)
+                    Color.black.opacity(0.56)
+                }
+            }
+        }
+        .clipShape(shape)
+        .overlay {
+            shape.strokeBorder(
+                Color.white.opacity(usesOpaqueSurface ? 0.28 : 0.14),
+                lineWidth: usesOpaqueSurface ? 1.1 : 0.8
+            )
+        }
+        .shadow(color: .black.opacity(0.42), radius: 22, x: 0, y: 10)
+        .environment(\.colorScheme, .dark)
+    }
 }
 
 // MARK: - Unified Cast Sheet (AirPlay + LAN DLNA)
@@ -41,14 +244,16 @@ struct PlayerCastMediaRequest {
 struct PlayerCastSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.appThemeTintColor) private var appTintColor
-    @Environment(\.appThemeTintFillColor) private var appTintFillColor
     @ObservedObject private var castManager = DLNACastSessionManager.shared
     let request: PlayerCastMediaRequest
     var usesLandscapePanel = false
     var embedsNavigationStack = true
+    var usesBelowVideoSheetPresentation = false
     var onClose: (() -> Void)? = nil
 
     @State private var isResolvingStream = false
+    @State private var isPreparingAirPlayStream = false
+    @State private var airPlayErrorMessage: String?
     @State private var localFeedbackMessage: String?
     @State private var isShowingManualDeviceAlert = false
     @State private var manualDeviceAddress = ""
@@ -56,7 +261,6 @@ struct PlayerCastSheet: View {
     @State private var isScrubbingDLNA = false
     @State private var scrubbingSeconds: Double = 0
     @State private var volumeSliderValue: Double = 50
-    @State private var didSwitchToAirPlayDirect = false
 
     private func closeSheet() {
         if let onClose { onClose() } else { dismiss() }
@@ -74,9 +278,19 @@ struct PlayerCastSheet: View {
             volumeSliderValue = Double(castManager.volume)
             castManager.refreshAirPlayRouteStatus()
             castManager.startDiscovery()
+            if castManager.isAirPlayRouteActive {
+                prepareAirPlayDirectStreamIfNeeded()
+            }
         }
         .onDisappear {
             castManager.stopDiscovery()
+        }
+        .onChange(of: castManager.isAirPlayRouteActive) { _, isActive in
+            if isActive {
+                prepareAirPlayDirectStreamIfNeeded()
+            } else {
+                airPlayErrorMessage = nil
+            }
         }
         .onChange(of: castManager.volume) { _, newValue in
             volumeSliderValue = Double(newValue)
@@ -94,7 +308,30 @@ struct PlayerCastSheet: View {
         }
     }
 
-    private var portraitListContent: some View {
+    private var trailingToolbarActions: some View {
+        HStack(spacing: 8) {
+            Button {
+                manualDeviceAddress = ""
+                isShowingManualDeviceAlert = true
+            } label: {
+                Image(systemName: "plus")
+            }
+            .accessibilityLabel("手动添加 DLNA 设备")
+            .accessibilityIdentifier("ui.player.cast.addManual")
+
+            Button {
+                Haptics.light()
+                castManager.startDiscovery()
+            } label: {
+                Image(systemName: "arrow.clockwise")
+            }
+            .disabled(castManager.isSearching)
+            .accessibilityLabel("重新搜索设备")
+            .accessibilityIdentifier("ui.player.cast.refresh")
+        }
+    }
+
+    private var portraitListBody: some View {
         List {
             airPlaySection
             if let activeDevice = castManager.activeDevice {
@@ -103,48 +340,30 @@ struct PlayerCastSheet: View {
             dlnaDevicesSection
         }
         .listStyle(.insetGrouped)
-        .navigationTitle("投屏")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            if embedsNavigationStack {
-                ToolbarItem(placement: .topBarLeading) {
-                    AppSheetCloseButton(action: closeSheet)
-                }
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                HStack(spacing: 8) {
-                    Button {
-                        manualDeviceAddress = ""
-                        isShowingManualDeviceAlert = true
-                    } label: {
-                        Image(systemName: "plus")
-                    }
-                    .accessibilityLabel("手动添加 DLNA 设备")
-                    .accessibilityIdentifier("ui.player.cast.addManual")
-
-                    Button {
-                        Haptics.light()
-                        castManager.startDiscovery()
-                    } label: {
-                        Image(systemName: "arrow.clockwise")
-                    }
-                    .disabled(castManager.isSearching)
-                    .accessibilityLabel("重新搜索设备")
-                    .accessibilityIdentifier("ui.player.cast.refresh")
-                }
-            }
-        }
     }
 
     @ViewBuilder private var portraitSheetContent: some View {
         if embedsNavigationStack {
-            NavigationStack {
-                portraitListContent
-                    .toolbarVisibility(.hidden, for: .bottomBar)
+            let root = NavigationStack {
+                portraitListBody
+                    .appNativeSheetRootChrome(title: "投屏", onClose: closeSheet) {
+                        trailingToolbarActions
+                    }
             }
-            .appNativeNonVideoSheetSizing(kind: .mediumOrLarge, wideSizing: .form)
+            if usesBelowVideoSheetPresentation {
+                root.softTopScrollEdgeContainer()
+            } else {
+                root.appNativeNonVideoSheetSizing(kind: .mediumOrLarge, wideSizing: .form)
+            }
         } else {
-            portraitListContent
+            portraitListBody
+                .navigationTitle("投屏")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        trailingToolbarActions
+                    }
+                }
         }
     }
 
@@ -166,51 +385,42 @@ struct PlayerCastSheet: View {
     private var airPlaySection: some View {
         Section {
             HStack(spacing: 12) {
-                Image(systemName: "airplayvideo")
-                    .font(.title3.weight(.semibold))
-                    .foregroundStyle(castManager.isAirPlayRouteActive ? appTintColor : .secondary)
-                    .frame(width: 28)
-                    .accessibilityHidden(true)
+                if isPreparingAirPlayStream {
+                    ProgressView()
+                        .controlSize(.small)
+                        .frame(width: 28)
+                } else {
+                    Image(systemName: "airplayvideo")
+                        .font(.title3.weight(.semibold))
+                        .foregroundStyle(castManager.isAirPlayRouteActive ? appTintColor : .secondary)
+                        .frame(width: 28)
+                        .accessibilityHidden(true)
+                }
                 VStack(alignment: .leading, spacing: 2) {
                     Text("隔空播放（AirPlay）")
                         .font(.body.weight(.medium))
                         .foregroundStyle(.primary)
                     Text(airPlayStatusSubtitle)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(airPlayErrorMessage != nil ? .orange : .secondary)
                 }
                 Spacer(minLength: 8)
                 PlayerAirPlayRoutePickerView(
                     tintColor: UIColor(appTintColor),
                     activeTintColor: UIColor(appTintColor),
-                    prioritizesVideoDevices: true
+                    prioritizesVideoDevices: true,
+                    onWillBeginPresentingRoutes: {
+                        prepareAirPlayDirectStreamIfNeeded()
+                    },
+                    onDidEndPresentingRoutes: {
+                        castManager.refreshAirPlayRouteStatus()
+                        if castManager.isAirPlayRouteActive {
+                            prepareAirPlayDirectStreamIfNeeded()
+                        }
+                    }
                 )
                 .frame(width: 44, height: 44)
                 .accessibilityIdentifier("ui.player.cast.airPlayPicker")
-            }
-            if !request.isLive, request.usesLocalHLSBridge(), request.switchToAirPlayDirectStream != nil {
-                Button {
-                    prepareAirPlayDirectStream()
-                } label: {
-                    HStack(spacing: 10) {
-                        if isResolvingStream {
-                            ProgressView().controlSize(.small)
-                        } else {
-                            Image(systemName: didSwitchToAirPlayDirect ? "checkmark.circle.fill" : "tv.and.mediabox")
-                                .foregroundStyle(didSwitchToAirPlayDirect ? appTintColor : .secondary)
-                        }
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(didSwitchToAirPlayDirect ? "已切换为 AirPlay 直连视频流" : "切换为 AirPlay 直连视频流")
-                                .font(.subheadline.weight(.medium))
-                                .foregroundStyle(.primary)
-                            Text("当前使用本地 DASH 桥接，切为单流后 Apple TV 可直接播放画面")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                }
-                .disabled(isResolvingStream)
-                .accessibilityIdentifier("ui.player.cast.airPlayDirect")
             }
         } header: {
             Text("Apple 隔空播放")
@@ -419,39 +629,38 @@ struct PlayerCastSheet: View {
     // MARK: - Landscape Panel Cards
 
     private var landscapeAirPlayCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 10) {
+        HStack(spacing: 10) {
+            if isPreparingAirPlayStream {
+                ProgressView()
+                    .controlSize(.small)
+                    .frame(width: 22)
+            } else {
                 Image(systemName: "airplayvideo")
                     .font(.body.weight(.semibold))
                     .foregroundStyle(castManager.isAirPlayRouteActive ? appTintColor : .secondary)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("隔空播放（AirPlay）").font(.subheadline.weight(.medium))
-                    Text(airPlayStatusSubtitle).font(.caption).foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 8)
-                PlayerAirPlayRoutePickerView(
-                    tintColor: .white,
-                    activeTintColor: UIColor(appTintColor),
-                    prioritizesVideoDevices: true
-                )
-                .frame(width: 36, height: 36)
             }
-            if !request.isLive, request.usesLocalHLSBridge(), request.switchToAirPlayDirectStream != nil {
-                Button {
-                    prepareAirPlayDirectStream()
-                } label: {
-                    HStack(spacing: 6) {
-                        if isResolvingStream { ProgressView().controlSize(.mini) }
-                        Text(didSwitchToAirPlayDirect ? "已切换 AirPlay 直连流" : "切换为 AirPlay 直连视频流")
-                            .font(.caption.weight(.semibold))
+            VStack(alignment: .leading, spacing: 2) {
+                Text("隔空播放（AirPlay）").font(.subheadline.weight(.medium))
+                Text(airPlayStatusSubtitle)
+                    .font(.caption)
+                    .foregroundStyle(airPlayErrorMessage != nil ? .orange : .secondary)
+            }
+            Spacer(minLength: 8)
+            PlayerAirPlayRoutePickerView(
+                tintColor: .white,
+                activeTintColor: UIColor(appTintColor),
+                prioritizesVideoDevices: true,
+                onWillBeginPresentingRoutes: {
+                    prepareAirPlayDirectStreamIfNeeded()
+                },
+                onDidEndPresentingRoutes: {
+                    castManager.refreshAirPlayRouteStatus()
+                    if castManager.isAirPlayRouteActive {
+                        prepareAirPlayDirectStreamIfNeeded()
                     }
-                    .frame(maxWidth: .infinity, minHeight: 34)
                 }
-                .buttonStyle(.bordered)
-                .buttonBorderShape(.capsule)
-                .tint(appTintColor)
-                .disabled(isResolvingStream)
-            }
+            )
+            .frame(width: 36, height: 36)
         }
         .padding(12)
         .surfaceOnlyLandscapeGlassGroup()
@@ -556,10 +765,26 @@ struct PlayerCastSheet: View {
     // MARK: - Helpers & Actions
 
     private var airPlayStatusSubtitle: String {
-        if let route = castManager.airPlayRouteName {
-            return "已连接：\(route)"
+        if isPreparingAirPlayStream {
+            return "正在切换为直连视频流…"
         }
-        return "轻点右侧图标选择 Apple TV 或隔空播放设备"
+        if let airPlayErrorMessage, !airPlayErrorMessage.isEmpty {
+            return "直连视频流获取失败：\(airPlayErrorMessage)"
+        }
+        if let route = castManager.airPlayRouteName {
+            return "已连接：\(route)（直连视频流）"
+        }
+        return "默认直连视频流，轻点右侧图标选择设备"
+    }
+
+    private func prepareAirPlayDirectStreamIfNeeded() {
+        guard !isPreparingAirPlayStream, let ensureDirect = request.ensureAirPlayDirectStream else { return }
+        isPreparingAirPlayStream = true
+        airPlayErrorMessage = nil
+        Task { @MainActor in
+            defer { isPreparingAirPlayStream = false }
+            airPlayErrorMessage = await ensureDirect()
+        }
     }
 
     private func castToDLNADevice(_ device: DLNADevice) {
@@ -575,28 +800,6 @@ struct PlayerCastSheet: View {
                 request.pauseLocalPlayback()
                 Haptics.success()
                 localFeedbackMessage = "已投屏至 \(device.friendlyName)"
-            } catch {
-                localFeedbackMessage = error.localizedDescription
-            }
-        }
-    }
-
-    private func prepareAirPlayDirectStream() {
-        guard !isResolvingStream, let switcher = request.switchToAirPlayDirectStream else { return }
-        isResolvingStream = true
-        localFeedbackMessage = "正在获取 AirPlay 直连流…"
-        Task { @MainActor in
-            defer { isResolvingStream = false }
-            do {
-                let media = try await request.resolveMedia()
-                let headers = media.requiresHeaderProxyByDefault ? media.headers : [:]
-                if switcher(media.url, headers) {
-                    didSwitchToAirPlayDirect = true
-                    Haptics.success()
-                    localFeedbackMessage = "已切换直连流，请点击上方隔空播放图标投屏"
-                } else {
-                    localFeedbackMessage = "当前播放器暂无法切换直连流"
-                }
             } catch {
                 localFeedbackMessage = error.localizedDescription
             }

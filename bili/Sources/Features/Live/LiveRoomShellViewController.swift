@@ -87,7 +87,9 @@ import UIKit
         super.init(nibName: nil, bundle: nil)
     }
     @available(*, unavailable) required init?(coder _: NSCoder) { fatalError("init(coder:) has not been implemented") }
-    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { AppOrientationLock.supportedOrientations }
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
+        AppOrientationLock.resolvedSupportedOrientations(for: view.window)
+    }
     private var isDuoFoldedCoverDisplay: Bool {
         AdaptiveLayoutPolicy.hidesPlaybackStatusBarOnDuoFoldedCover(
             containerSize: view.bounds.size,
@@ -191,6 +193,7 @@ import UIKit
     }
     private func teardownActivePresentationState() {
         isViewActive = false
+        VideoFullscreenOrientationLease.shared.setOrientationLocked(false, in: view.window?.windowScene)
         cancelPendingRotationRecovery()
         cancelActiveRotationPresentationIfNeeded()
         resumeDeferredLiveRenderUpdates()

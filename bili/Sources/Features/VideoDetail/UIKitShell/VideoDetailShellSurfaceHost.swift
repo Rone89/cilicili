@@ -2304,6 +2304,8 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
     @State private var isMoreControlsButtonPressed = false
     @State private var isVideoListenQueuePresented = false
     @State private var isQualitySelectionPresented = false
+    @State private var isLandscapeCastPresented = false
+    @State private var isPortraitCastPresented = false
     @State private var hasSelectableSubtitleTracks = false
     @StateObject private var screenLockModel = PlayerFullscreenScreenLockModel()
     @State private var isScreenLocked = false
@@ -2446,6 +2448,16 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
                                 }
                             ).zIndex(9)
                         }
+                        if isLandscape, isLandscapeCastPresented {
+                            PlayerCastLandscapeDrawerOverlay(
+                                request: .videoDetail(detailViewModel: detailViewModel, viewModel: viewModel),
+                                close: {
+                                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.28)) {
+                                        isLandscapeCastPresented = false
+                                    }
+                                }
+                            ).zIndex(9)
+                        }
                     }.opacity(isBareSurfaceTransitionActive ? 0 : 1).allowsHitTesting(!isBareSurfaceTransitionActive)
                 }
                 if showsCenterPlaybackControl { centerPlaybackControl.zIndex(5) }
@@ -2475,6 +2487,8 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
             isPictureInPictureEnabled: effectivePictureInPictureEnabled, actions: context.lifecycleActions
         ).onAppear { if !isAudioOnlyPlayback { detailViewModel.scheduleDanmakuLoadIfNeeded() } }.onDisappear {
             setQualitySelectionPresented(false)
+            setCastSelectionPresented(false)
+            isLandscapeCastPresented = false
             resetFullscreenScreenLockIfNeeded(force: true)
         }.onReceive(viewModel.$isFullscreenScreenLocked.removeDuplicates()) { locked in
             if isScreenLocked != locked { isScreenLocked = locked }
@@ -2482,9 +2496,14 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
         }.onReceive(detailViewModel.$isShowingQualitySelection.removeDuplicates()) { isShowing in
             guard isQualitySelectionPresented != isShowing else { return }
             isQualitySelectionPresented = isShowing
+        }.onReceive(detailViewModel.$isShowingCastSelection.removeDuplicates()) { isShowing in
+            guard isPortraitCastPresented != isShowing else { return }
+            isPortraitCastPresented = isShowing
         }.onChange(of: rotationCoordinator.isSystemRotationTransitioning) { _, isTransitioning in
             guard isTransitioning else { return }
             setQualitySelectionPresented(false)
+            setCastSelectionPresented(false)
+            isLandscapeCastPresented = false
         }.onChange(of: ObjectIdentifier(viewModel)) { _, _ in
             context.lifecycleActions.onPlayerChanged()
             experimentState.recordPlayerRebind()
@@ -2497,13 +2516,16 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
                 onDismissMoreControls()
                 isVideoListenQueuePresented = false
                 detailViewModel.isShowingSubtitleSelection = false
+                setCastSelectionPresented(false)
             } else {
                 isMoreControlsPresented = false
+                isLandscapeCastPresented = false
                 resetFullscreenScreenLockIfNeeded()
             }
         }.onChange(of: isPortraitFullscreen) { _, _ in
             guard !isBareSurfaceTransitionActive else { return }
             setQualitySelectionPresented(false)
+            setCastSelectionPresented(false)
             playbackControlsVisibility.hideForRotation()
             resetFullscreenScreenLockIfNeeded()
         }.onChange(of: overlaySnapshot.playbackContentMode) { _, mode in
@@ -2511,7 +2533,9 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
             guard mode == .audioOnly else { return }
             resetFullscreenScreenLockIfNeeded(force: true)
             isMoreControlsPresented = false
+            isLandscapeCastPresented = false
             setQualitySelectionPresented(false)
+            setCastSelectionPresented(false)
             portraitMoreControlsRequestID = nil
             onDismissMoreControls()
             if isLandscape { onExitFullscreen() }
@@ -2521,8 +2545,10 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
             transaction.disablesAnimations = true
             withTransaction(transaction) {
                 isMoreControlsPresented = false
+                isLandscapeCastPresented = false
                 isVideoListenQueuePresented = false
                 setQualitySelectionPresented(false)
+                setCastSelectionPresented(false)
                 isMoreControlsButtonPressed = false
                 portraitMoreControlsRequestID = nil
             }
@@ -2530,9 +2556,11 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
             playbackControlsVisibility.cancelAutoHide()
         }.onChange(of: state.playbackControlsHideRequestGeneration) { _, _ in
             isMoreControlsPresented = false
+            isLandscapeCastPresented = false
             isVideoListenQueuePresented = false
             portraitMoreControlsRequestID = nil
             setQualitySelectionPresented(false)
+            setCastSelectionPresented(false)
             playbackControlsVisibility.hideForRotation()
         }.onChange(of: state.playbackControlsRevealRequestGeneration) { _, _ in
             playbackControlsVisibility.markInteraction(
@@ -2544,6 +2572,8 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
                     showsPlaybackControls: keepsChromeMounted, isLayoutTransitioning: isBareSurfaceTransitionActive)
             } else {
                 setQualitySelectionPresented(false)
+                setCastSelectionPresented(false)
+                isLandscapeCastPresented = false
                 playbackControlsVisibility.hide(animated: false)
             }
         }.onChange(of: surfaceState.isUserSeeking) { _, isUserSeeking in
@@ -2606,7 +2636,9 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
             AccessibilityNotification.Announcement("已解除屏幕锁定").post()
         } else {
             isMoreControlsPresented = false
+            isLandscapeCastPresented = false
             setQualitySelectionPresented(false)
+            setCastSelectionPresented(false)
             portraitMoreControlsRequestID = nil
             onDismissMoreControls()
             isScreenLocked = true
@@ -2646,7 +2678,7 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
             onShowDanmakuSettings: isAudioOnlyPlayback ? nil : onShowDanmakuSettings,
             isSecondaryControlsPresented: keepsChromeMounted
                 && (isMoreControlsPresented || portraitMoreControlsRequestID != nil || isVideoListenQueuePresented
-                    || isQualitySelectionPresented),
+                    || isQualitySelectionPresented || isLandscapeCastPresented || isPortraitCastPresented),
             ignoresContainerSafeArea: true, keepsPlayerSurfaceStable: true, fullscreenMode: fullscreenMode,
             isLayoutTransitioning: isBareSurfaceTransitionActive || rotationCoordinator.isSystemRotationTransitioning,
             usesLiveSurfaceDuringLayoutTransition: true,
@@ -2793,6 +2825,23 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
             detailViewModel.isShowingQualitySelection = isPresented
         }
     }
+    private func setCastSelectionPresented(_ isPresented: Bool) {
+        if isPortraitCastPresented != isPresented { isPortraitCastPresented = isPresented }
+        if detailViewModel.isShowingCastSelection != isPresented {
+            detailViewModel.isShowingCastSelection = isPresented
+        }
+    }
+    private func presentCast() {
+        playbackControlsVisibility.cancelAutoHide()
+        if isLandscape {
+            isMoreControlsPresented = false
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.28)) {
+                isLandscapeCastPresented = true
+            }
+        } else {
+            setCastSelectionPresented(true)
+        }
+    }
     private var runtimeContext: BiliPlayerViewRuntimeContext {
         BiliPlayerViewRuntimeContextBuilder(
             dependencies: dependencies, libraryStore: libraryStore, viewModel: viewModel, surfaceState: surfaceState,
@@ -2915,8 +2964,12 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
             topLeadingControlsAccessory: context.configuration.topLeadingControlsAccessory,
             topCenterControlsAccessory: showsFullscreenStatusControls
                 ? AnyView(
-                    VideoDetailFullscreenStatusBarView(title: overlaySnapshot.historyVideo.title).allowsHitTesting(
-                        false)) : nil, topTrailingControlsAccessory: nil,
+                    VideoDetailFullscreenStatusBarView(
+                        title: overlaySnapshot.historyVideo.title,
+                        onOpenCast: presentCast
+                    )) : nil,
+            topTrailingControlsAccessory: (!showsFullscreenStatusControls && !isAudioOnlyPlayback)
+                ? AnyView(PlayerCastOverlayButton(action: presentCast)) : nil,
             isFullscreenActive: context.configuration.isFullscreenActive,
             controlsBottomLift: context.configuration.controlsBottomLift,
             controlsHorizontalInset: context.configuration.controlsHorizontalInset, contentInsets: contentInsets,
@@ -3264,6 +3317,7 @@ private struct VideoDetailTrailingDanmakuAndMoreControlsGroup: View {
 private struct VideoDetailFullscreenStatusBarView: View {
     @Environment(\.playerNativeControlMetrics) private var metrics
     let title: String
+    let onOpenCast: () -> Void
     var body: some View {
         let capsuleHeight = max(metrics.controlHeight - 6, 30)
         GlassEffectContainer(spacing: metrics.groupSpacing) {
@@ -3273,15 +3327,20 @@ private struct VideoDetailFullscreenStatusBarView: View {
                         .foregroundStyle(.white.opacity(0.98)).lineLimit(1).truncationMode(.tail).shadow(
                             color: .black.opacity(0.40), radius: 2, y: 1
                         ).padding(.horizontal, 12).frame(height: capsuleHeight).biliPlayerClearGlass(
-                            interactive: false, in: Capsule())
+                            interactive: false, in: Capsule()
+                        ).allowsHitTesting(false)
                 }
                 Spacer(minLength: 8)
                 HStack(spacing: 8) {
-                    VideoDetailFullscreenClockStatus()
-                    Text("·").font(.system(size: 13, weight: .bold)).foregroundStyle(.white.opacity(0.55))
-                    VideoDetailFullscreenBatteryStatus()
-                }.padding(.horizontal, 12).frame(height: capsuleHeight).biliPlayerClearGlass(
-                    interactive: false, in: Capsule())
+                    PlayerCastOverlayButton(diameter: capsuleHeight, action: onOpenCast)
+                    HStack(spacing: 8) {
+                        VideoDetailFullscreenClockStatus()
+                        Text("·").font(.system(size: 13, weight: .bold)).foregroundStyle(.white.opacity(0.55))
+                        VideoDetailFullscreenBatteryStatus()
+                    }.padding(.horizontal, 12).frame(height: capsuleHeight).biliPlayerClearGlass(
+                        interactive: false, in: Capsule()
+                    ).allowsHitTesting(false)
+                }
             }
         }.frame(maxWidth: metrics.maxChromeWidth ?? .infinity).frame(maxWidth: .infinity, alignment: .center)
             .biliLiquidGlassForeground(shadowOpacity: 0.20)

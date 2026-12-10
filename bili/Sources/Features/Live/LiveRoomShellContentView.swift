@@ -510,7 +510,7 @@ private struct LiveRoomInfoSheet: View {
     }
 }
 
-private enum LiveRoomPortraitMoreDestination: Hashable { case cast, danmaku, diagnostics }
+private enum LiveRoomPortraitMoreDestination: Hashable { case danmaku, diagnostics }
 
 private struct LiveSettingsToastHostModifier: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -555,7 +555,6 @@ struct LiveRoomPortraitPlaybackSettings: View {
                 Section {
                     LiveRoomQuickActionsGrid(viewModel: viewModel, libraryStore: viewModel.libraryStore, style: .sheet,
                         onDismiss: { dismiss() },
-                        onOpenCast: { destination = .cast },
                         onShowToast: { message in
                             if reduceMotion {
                                 toastMessage = message
@@ -622,29 +621,11 @@ struct LiveRoomPortraitPlaybackSettings: View {
     }
     @ViewBuilder private func liveRoomSubpage(_ target: LiveRoomPortraitMoreDestination) -> some View {
         switch target {
-        case .cast:
-            PlayerCastSheet(
-                request: Self.makeLiveCastRequest(viewModel: viewModel),
-                usesLandscapePanel: false,
-                embedsNavigationStack: false
-            )
-            .appNativeSheetSubpageChrome(title: "投屏") { destination = nil }
         case .danmaku:
             LiveRoomPortraitDanmakuSubpage(viewModel: viewModel)
         case .diagnostics:
             LivePlaybackDiagnosticsSheet(viewModel: viewModel, embedsNavigationStack: false)
         }
-    }
-    static func makeLiveCastRequest(viewModel: LiveRoomViewModel) -> PlayerCastMediaRequest {
-        PlayerCastMediaRequest(
-            title: viewModel.title.isEmpty ? "直播间 \(viewModel.roomID)" : viewModel.title,
-            isLive: true,
-            currentPlaybackTime: { 0 },
-            usesLocalHLSBridge: { false },
-            resolveMedia: { try viewModel.makeCastResolvedMedia() },
-            pauseLocalPlayback: { viewModel.playerViewModel?.pause() },
-            switchToAirPlayDirectStream: nil
-        )
     }
     private var danmakuSummary: String {
         viewModel.isDanmakuEnabled ? "\(viewModel.danmakuSettings.danmakuKit.displayArea.title) 区域" : "已关闭"
@@ -658,9 +639,7 @@ private struct LiveRoomQuickActionsGrid: View {
     @ObservedObject var libraryStore: LibraryStore
     let style: PlaybackSettingsSurfaceStyle
     let onDismiss: () -> Void
-    let onOpenCast: () -> Void
     let onShowToast: (String) -> Void
-    @ObservedObject private var castManager = DLNACastSessionManager.shared
     @State private var isCapturingScreenshot = false
     private var columns: [GridItem] {
         Array(
@@ -703,10 +682,6 @@ private struct LiveRoomQuickActionsGrid: View {
                 isActive: viewModel.isLiveListenModeEnabled, isToggle: true,
                 isLoading: viewModel.isSwitchingLiveListenMode, isDisabled: viewModel.isSwitchingLiveListenMode,
                 action: viewModel.toggleLiveListenMode)
-            quickTile(title: castManager.isAnyCastActive ? "投屏中" : "投屏", systemImage: "airplayvideo",
-                isActive: castManager.isAnyCastActive, isDisabled: viewModel.streamCandidates.isEmpty,
-                action: onOpenCast
-            ).accessibilityIdentifier("ui.live.cast")
         }
     }
     private func quickTile(
@@ -806,7 +781,6 @@ struct LiveRoomLandscapeSettingsDrawerOverlay: View {
     @ObservedObject var viewModel: LiveRoomViewModel
     let drawerWidth: CGFloat
     let close: () -> Void
-    @State private var showsCast = false
     @State private var showsDanmakuStyle = false
     @State private var showsDiagnostics = false
     @State private var toastMessage: String?
@@ -817,15 +791,7 @@ struct LiveRoomLandscapeSettingsDrawerOverlay: View {
             Color.black.opacity(0.32).ignoresSafeArea().onTapGesture(perform: close)
             VStack(spacing: 0) {
                 HStack {
-                    if showsCast {
-                        Button { showsCast = false } label: {
-                            Image(systemName: "chevron.left").font(.footnote.weight(.bold))
-                                .foregroundStyle(.white.opacity(0.92)).frame(width: 30, height: 30)
-                                .background(Color.white.opacity(0.16), in: Circle())
-                                .frame(width: 44, height: 44).contentShape(Rectangle())
-                        }.buttonStyle(.plain).accessibilityLabel("返回")
-                    }
-                    Text(showsCast ? "投屏" : "直播设置").font(.headline).foregroundStyle(.white)
+                    Text("直播设置").font(.headline).foregroundStyle(.white)
                     Spacer()
                     Button(action: close) {
                         Image(systemName: "xmark").font(.footnote.weight(.bold))
@@ -834,28 +800,18 @@ struct LiveRoomLandscapeSettingsDrawerOverlay: View {
                             .frame(width: 44, height: 44).contentShape(Rectangle())
                     }.buttonStyle(.plain).accessibilityLabel("关闭")
                 }.padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 8)
-                if showsCast {
-                    PlayerCastSheet(
-                        request: LiveRoomPortraitPlaybackSettings.makeLiveCastRequest(viewModel: viewModel),
-                        usesLandscapePanel: true,
-                        embedsNavigationStack: false,
-                        onClose: { showsCast = false }
-                    )
-                } else {
-                    ScrollView {
-                        LiveRoomPlaybackSettingsPanel(style: .landscapeGlass, viewModel: viewModel, onDismiss: close,
-                            onOpenCast: { showsCast = true },
-                            onOpenDanmakuStyle: { showsDanmakuStyle = true },
-                            onOpenDiagnostics: { showsDiagnostics = true },
-                            onShowToast: { message in
-                                if reduceMotion {
-                                    toastMessage = message
-                                } else {
-                                    withAnimation(.easeInOut(duration: 0.2)) { toastMessage = message }
-                                }
+                ScrollView {
+                    LiveRoomPlaybackSettingsPanel(style: .landscapeGlass, viewModel: viewModel, onDismiss: close,
+                        onOpenDanmakuStyle: { showsDanmakuStyle = true },
+                        onOpenDiagnostics: { showsDiagnostics = true },
+                        onShowToast: { message in
+                            if reduceMotion {
+                                toastMessage = message
+                            } else {
+                                withAnimation(.easeInOut(duration: 0.2)) { toastMessage = message }
                             }
-                        ).padding(.horizontal, 14).padding(.bottom, 16)
-                    }
+                        }
+                    ).padding(.horizontal, 14).padding(.bottom, 16)
                 }
             }.modifier(LiveSettingsToastHostModifier(toastMessage: $toastMessage, topPadding: 52))
                 .frame(width: drawerWidth).frame(maxHeight: .infinity).background {
@@ -908,7 +864,6 @@ struct LiveRoomPlaybackSettingsPanel: View {
     let style: PlaybackSettingsSurfaceStyle
     @ObservedObject var viewModel: LiveRoomViewModel
     let onDismiss: () -> Void
-    let onOpenCast: () -> Void
     let onOpenDanmakuStyle: () -> Void
     let onOpenDiagnostics: () -> Void
     var onShowToast: (String) -> Void = { _ in }
@@ -917,7 +872,7 @@ struct LiveRoomPlaybackSettingsPanel: View {
         VStack(alignment: .leading, spacing: 12) {
             LiveRoomQuickActionsGrid(
                 viewModel: viewModel, libraryStore: viewModel.libraryStore, style: style, onDismiss: onDismiss,
-                onOpenCast: onOpenCast, onShowToast: onShowToast)
+                onShowToast: onShowToast)
             if !viewModel.qualityMenuItems.isEmpty {
                 pillCard(title: "画质") {
                     ForEach(viewModel.qualityMenuItems) { item in

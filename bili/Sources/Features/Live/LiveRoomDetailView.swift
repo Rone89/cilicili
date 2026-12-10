@@ -12,6 +12,7 @@ struct LiveRoomDetailView: View {
     @StateObject private var holder = LiveRoomViewModelHolder()
     @State private var hidesSystemChrome = false
     @State private var isShowingPortraitPlaybackSettings = false
+    @State private var isShowingPortraitCast = false
     @State private var usesVerticalRightRail = false
     @State private var videoSheetContext: AppVideoSheetContext = .defaultCompact
     var body: some View {
@@ -89,6 +90,27 @@ struct LiveRoomDetailView: View {
             ) {
                 if let viewModel = holder.viewModel {
                     LiveRoomPortraitPlaybackSettings(viewModel: viewModel).softTopScrollEdgeContainer()
+                }
+            }.onChange(of: holder.viewModel?.isShowingPortraitCast ?? false, initial: true) { _, isShowing in
+                if isShowingPortraitCast != isShowing { isShowingPortraitCast = isShowing }
+            }.onChange(of: isShowingPortraitCast) { _, isShowing in
+                if let viewModel = holder.viewModel, viewModel.isShowingPortraitCast != isShowing {
+                    viewModel.isShowingPortraitCast = isShowing
+                }
+            }.appFullWidthVideoSheet(
+                isPresented: $isShowingPortraitCast,
+                context: videoSheetContext,
+                kind: .mediumOrLarge,
+                anchorsToSplitCommentsColumn: true
+            ) {
+                if let viewModel = holder.viewModel {
+                    PlayerCastSheet(
+                        request: .liveRoom(viewModel: viewModel),
+                        usesLandscapePanel: false,
+                        embedsNavigationStack: true,
+                        usesBelowVideoSheetPresentation: true,
+                        onClose: { isShowingPortraitCast = false }
+                    )
                 }
             }.background {
                 LiveRoomNavigationExitObserver(onConfirmedNavigationExit: {

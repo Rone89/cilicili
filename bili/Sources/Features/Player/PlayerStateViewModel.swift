@@ -318,6 +318,7 @@ enum PlayerScrubInteractionSource: String, Sendable {
     var onPictureInPictureDidStart: (@MainActor () -> Void)?
     var onPictureInPictureDidStop: (@MainActor () -> Void)?
     var onPictureInPictureFailedToStart: (@MainActor () -> Void)?
+    var resolveAirPlayDirectStream: (() async throws -> BiliAPIClient.CastResolvedMedia)?
     /// 弹幕同步层后端的媒体时钟宿主；引擎不支持（直播/测试桩）时为 nil。
     var danmakuSyncPlayer: AVPlayer? { engine.danmakuSyncPlayer }
     #if DEBUG
@@ -369,6 +370,9 @@ enum PlayerScrubInteractionSource: String, Sendable {
     @Published private(set) var videoAspectMode: PlayerVideoAspectMode = .fit
     @Published private(set) var videoMirrorTransform: PlayerVideoMirrorTransform = .identity
     @Published private(set) var isFullscreenScreenLocked = false
+    @Published private(set) var isSwitchingAirPlayDirectStream = false
+    @Published private(set) var isUsingAirPlayDirectStream = false
+    @Published private(set) var airPlayDirectStreamErrorMessage: String?
     private(set) var surfaceLayoutGeneration = 0
     var isCurrentPlaybackSurfaceReady: Bool { isCurrentPlaybackSurfaceReadyForDisplay }
     var videoAspectRatio: CGFloat? {
@@ -444,6 +448,9 @@ enum PlayerScrubInteractionSource: String, Sendable {
     private var didReceiveMiniPlayerPictureInPictureWillStart = false
     private var miniPlayerPictureInPictureIssueCount = 0
     private var audioSessionCancellables = Set<AnyCancellable>()
+    private var airPlayRouteCancellable: AnyCancellable?
+    private var airPlayDirectSwitchTask: Task<String?, Never>?
+    private var airPlayDirectStreamURL: URL?
     private var audioInterruptionState = VideoListenAudioInterruptionState()
     private var sponsorBlockSkipReportTasks: [UUID: Task<Void, Never>] = [:]
     private var sponsorBlockNoticeDismissTask: Task<Void, Never>?
@@ -547,6 +554,7 @@ enum PlayerScrubInteractionSource: String, Sendable {
         super.init()
         bindEngine(self.engine, restoreVolumeState: false)
         configureAudioSessionNotificationsIfNeeded()
+        configureAirPlayRouteObservation()
         PlayerMetricsLog.logger.info(
             "created id=\(self.metricsID, privacy: .public) title=\(PlayerMetricsLog.shortTitle(title), privacy: .public) hasAudio=\((audioURL != nil), privacy: .public) resume=\(resumeTime, privacy: .public)"
         )
@@ -588,6 +596,10 @@ enum PlayerScrubInteractionSource: String, Sendable {
         pictureInPictureInlineRecoveryTask?.cancel()
         pictureInPictureInlineRecoveryTask = nil
         audioSessionCancellables.removeAll()
+        airPlayRouteCancellable = nil
+        airPlayDirectSwitchTask?.cancel()
+        airPlayDirectSwitchTask = nil
+        resolveAirPlayDirectStream = nil
         sponsorBlockSkipReportTasks.values.forEach { $0.cancel() }
         sponsorBlockSkipReportTasks.removeAll()
         sponsorBlockNoticeDismissTask?.cancel()
@@ -991,15 +1003,87 @@ enum PlayerScrubInteractionSource: String, Sendable {
     func setFullscreenScreenLocked(_ locked: Bool) {
         guard isFullscreenScreenLocked != locked else { return }
         isFullscreenScreenLocked = locked
-        VideoFullscreenOrientationLease.shared.setOrientationLocked(locked)
+        let scene = surfaceHostWindowScene ?? UIApplication.shared.playbackDetailForegroundKeyWindow?.windowScene
+        VideoFullscreenOrientationLease.shared.setOrientationLocked(locked, in: scene)
     }
     var isExternalPlaybackActive: Bool { engine.isExternalPlaybackActive }
     var usesLocalHLSBridgeForPlayback: Bool { engineDiagnostics.usesLocalHLSBridge }
     @discardableResult func switchToExternalDirectStream(url: URL, headers: [String: String]) -> Bool {
         guard !isTerminated else { return false }
         let switched = engine.switchToExternalDirectStream(url: url, headers: headers)
-        if switched { engineDiagnostics = engine.diagnostics }
+        if switched {
+            airPlayDirectStreamURL = url
+            isUsingAirPlayDirectStream = true
+            airPlayDirectStreamErrorMessage = nil
+            engineDiagnostics = engine.diagnostics
+        }
         return switched
+    }
+    @discardableResult func ensureAirPlayDirectStreamIfNeeded() async -> String? {
+        guard !isTerminated, !isAudioOnlyPlayback else { return nil }
+        if isUsingAirPlayDirectStream && !usesLocalHLSBridgeForPlayback {
+            airPlayDirectStreamErrorMessage = nil
+            return nil
+        }
+        if let existingTask = airPlayDirectSwitchTask {
+            return await existingTask.value
+        }
+        guard let resolver = resolveAirPlayDirectStream else { return nil }
+        isSwitchingAirPlayDirectStream = true
+        airPlayDirectStreamErrorMessage = nil
+        let task = Task<String?, Never> { @MainActor [weak self] in
+            guard let self else { return nil }
+            defer {
+                self.isSwitchingAirPlayDirectStream = false
+                self.airPlayDirectSwitchTask = nil
+            }
+            do {
+                let media = try await resolver()
+                guard !Task.isCancelled, !self.isTerminated else { return nil }
+                self.airPlayDirectStreamURL = media.url
+                if self.engine.hasMedia {
+                    self.mediaPreparationTask?.cancel()
+                    self.mediaPreparationTask = nil
+                    let switched = self.switchToExternalDirectStream(url: media.url, headers: [:])
+                    if !switched {
+                        let message = "当前播放器暂无法切换直连视频流"
+                        self.airPlayDirectStreamErrorMessage = message
+                        return message
+                    }
+                    return nil
+                }
+                self.isUsingAirPlayDirectStream = true
+                if self.mediaPreparationTask != nil {
+                    self.mediaPreparationTask?.cancel()
+                    self.mediaPreparationTask = nil
+                    self.mediaPreparationGeneration &+= 1
+                    self.prepareMediaAndPlay()
+                }
+                return nil
+            } catch {
+                guard !Task.isCancelled, !self.isTerminated else { return nil }
+                let message = error.localizedDescription
+                self.airPlayDirectStreamErrorMessage = message
+                return message
+            }
+        }
+        airPlayDirectSwitchTask = task
+        return await task.value
+    }
+    private func configureAirPlayRouteObservation() {
+        airPlayRouteCancellable = DLNACastSessionManager.shared.$airPlayRouteName
+            .removeDuplicates()
+            .dropFirst()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] routeName in
+                guard let self, routeName != nil, !self.isTerminated, !self.isAudioOnlyPlayback else { return }
+                guard ActivePlaybackCoordinator.shared.isActive(self) || self.engine.hasMedia || self.wantsAutoplay else {
+                    return
+                }
+                Task { @MainActor [weak self] in
+                    _ = await self?.ensureAirPlayDirectStreamIfNeeded()
+                }
+            }
     }
     func setContentOverlay(_ overlay: AnyView?) {
         guard !isTerminated else { return }
@@ -2301,6 +2385,14 @@ enum PlayerScrubInteractionSource: String, Sendable {
         pictureInPictureInlineRecoveryTask?.cancel()
         pictureInPictureInlineRecoveryTask = nil
         audioSessionCancellables.removeAll()
+        airPlayRouteCancellable = nil
+        airPlayDirectSwitchTask?.cancel()
+        airPlayDirectSwitchTask = nil
+        airPlayDirectStreamURL = nil
+        isSwitchingAirPlayDirectStream = false
+        isUsingAirPlayDirectStream = false
+        airPlayDirectStreamErrorMessage = nil
+        resolveAirPlayDirectStream = nil
         audioInterruptionState.reset()
         sponsorBlockSkipReportTasks.values.forEach { $0.cancel() }
         sponsorBlockSkipReportTasks.removeAll()
@@ -3189,8 +3281,12 @@ enum PlayerScrubInteractionSource: String, Sendable {
         mediaPreparationGeneration &+= 1
         let preparationGeneration = mediaPreparationGeneration
         pendingEngineFirstFrameTime = nil
-        let preparationSource = streamSourceForPreparation()
-        startStartupMediaWarmup(for: preparationSource)
+        let initialPreparationSource = streamSourceForPreparation()
+        let prefersAirPlayDirectOnStartup = DLNACastSessionManager.shared.isAirPlayRouteActive
+            && !isAudioOnlyPlayback && airPlayDirectStreamURL == nil && resolveAirPlayDirectStream != nil
+        if !prefersAirPlayDirectOnStartup {
+            startStartupMediaWarmup(for: initialPreparationSource)
+        }
         mediaPreparationTask = Task(priority: .userInitiated) { [weak self] in
             guard let self else { return }
             let signpostState = PlayerMetricsLog.beginSignpostedInterval(
@@ -3198,7 +3294,21 @@ enum PlayerScrubInteractionSource: String, Sendable {
             var signpostMessage = "id=\(self.metricsID) preparing"
             defer { PlayerMetricsLog.endSignpostedInterval("PlayerPrepare", signpostState, message: signpostMessage) }
             do {
-                try await self.engine.prepare(source: preparationSource)
+                var effectivePreparationSource = initialPreparationSource
+                if prefersAirPlayDirectOnStartup, let resolver = self.resolveAirPlayDirectStream {
+                    self.isSwitchingAirPlayDirectStream = true
+                    defer { self.isSwitchingAirPlayDirectStream = false }
+                    if let media = try? await resolver(),
+                       !Task.isCancelled, !self.isTerminated,
+                       preparationGeneration == self.mediaPreparationGeneration
+                    {
+                        self.airPlayDirectStreamURL = media.url
+                        self.isUsingAirPlayDirectStream = true
+                        self.airPlayDirectStreamErrorMessage = nil
+                        effectivePreparationSource = self.streamSourceForPreparation()
+                    }
+                }
+                try await self.engine.prepare(source: effectivePreparationSource)
                 guard !Task.isCancelled, !self.isTerminated, preparationGeneration == self.mediaPreparationGeneration,
                     self.canActivatePlayback(generation: baselineSurfaceGeneration) else {
                     self.clearMediaPreparationTaskIfCurrent(preparationGeneration)
@@ -3276,6 +3386,11 @@ enum PlayerScrubInteractionSource: String, Sendable {
         }
     }
     private func streamSourceForPreparation() -> PlayerStreamSource {
+        let baseSource: PlayerStreamSource = if let directURL = airPlayDirectStreamURL, !isAudioOnlyPlayback {
+            streamSource.withDirectExternalStream(url: directURL, isLive: isLiveStream)
+        } else {
+            streamSource
+        }
         let pendingResumeTime = pendingStartupResume?.time ?? 0
         let currentResumeTime = currentTime.isFinite ? max(currentTime, 0) : 0
         let resumeTarget: TimeInterval
@@ -3283,9 +3398,9 @@ enum PlayerScrubInteractionSource: String, Sendable {
             resumeTarget = currentResumeTime
         } else if pendingResumeTime > 0.25 {
             resumeTarget = pendingResumeTime
-        } else { resumeTarget = streamSource.resumeTime }
-        guard resumeTarget.isFinite, resumeTarget > 0.25 else { return streamSource }
-        return streamSource.withResumeTime(resumeTarget)
+        } else { resumeTarget = baseSource.resumeTime }
+        guard resumeTarget.isFinite, resumeTarget > 0.25 else { return baseSource }
+        return baseSource.withResumeTime(resumeTarget)
     }
     private func seekRecoveryPreparationSource(targetTime: TimeInterval?) -> PlayerStreamSource {
         guard let targetTime, targetTime.isFinite, targetTime > 0.25 else { return streamSourceForPreparation() }

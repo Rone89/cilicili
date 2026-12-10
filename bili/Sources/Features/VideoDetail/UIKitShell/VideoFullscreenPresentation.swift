@@ -150,11 +150,54 @@ nonisolated enum VideoFullscreenTransitionGeometry {
     private var deviceOrientationObserver: NSObjectProtocol?
     private var lastObservedDeviceOrientation: UIDeviceOrientation?
     private(set) var isOrientationLocked = false
+    private(set) var lockedOrientationMask: UIInterfaceOrientationMask?
 
     private init() {}
 
-    func setOrientationLocked(_ locked: Bool) {
-        isOrientationLocked = locked
+    func setOrientationLocked(_ locked: Bool, in scene: UIWindowScene? = nil) {
+        let targetScenes: [UIWindowScene] = {
+            if let scene { return [scene] }
+            let leaseScenes = leases.values.compactMap(\.scene)
+            if !leaseScenes.isEmpty { return leaseScenes }
+            if let keyScene = UIApplication.shared.playbackDetailForegroundKeyWindow?.windowScene {
+                return [keyScene]
+            }
+            return UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        }()
+        let primaryScene = scene ?? targetScenes.first
+        if locked {
+            let resolvedMask: UIInterfaceOrientationMask = {
+                if let primaryScene,
+                   let current = currentInterfaceOrientation(in: primaryScene),
+                   let mask = Self.mask(for: current)
+                {
+                    return mask
+                }
+                if let lease = primaryScene.flatMap({ leases[ObjectIdentifier($0)] }) ?? leases.values.first {
+                    switch lease.phase {
+                    case .entering(let target), .interactive(let target), .restoring(let target):
+                        if let mask = Self.mask(for: target) { return mask }
+                    }
+                }
+                return .landscape
+            }()
+            let changed = !isOrientationLocked || lockedOrientationMask != resolvedMask
+            isOrientationLocked = true
+            lockedOrientationMask = resolvedMask
+            guard changed else { return }
+            for targetScene in targetScenes {
+                invalidateSupportedOrientations(in: targetScene)
+                targetScene.requestGeometryUpdate(.iOS(interfaceOrientations: resolvedMask)) { _ in }
+            }
+        } else {
+            let changed = isOrientationLocked || lockedOrientationMask != nil
+            isOrientationLocked = false
+            lockedOrientationMask = nil
+            guard changed else { return }
+            for targetScene in targetScenes {
+                invalidateSupportedOrientations(in: targetScene)
+            }
+        }
     }
 
     func supportedInterfaceOrientations(for scene: UIWindowScene?) -> UIInterfaceOrientationMask? {
@@ -163,6 +206,24 @@ nonisolated enum VideoFullscreenTransitionGeometry {
             lease = leases[ObjectIdentifier(scene)]
         } else {
             lease = leases.count == 1 ? leases.values.first : nil
+        }
+        if isOrientationLocked {
+            if let lockedOrientationMask {
+                return lockedOrientationMask
+            }
+            if let scene,
+               let current = currentInterfaceOrientation(in: scene),
+               let mask = Self.mask(for: current)
+            {
+                return mask
+            }
+            if let lease {
+                switch lease.phase {
+                case .entering(let target), .interactive(let target), .restoring(let target):
+                    return Self.mask(for: target) ?? .landscape
+                }
+            }
+            return .landscape
         }
         guard let lease else { return nil }
         switch lease.phase {
@@ -324,6 +385,16 @@ nonisolated enum VideoFullscreenTransitionGeometry {
     }
 
     func enforceActiveOrientationIfNeeded(in scene: UIWindowScene) {
+        if isOrientationLocked, let lockedMask = lockedOrientationMask {
+            if let current = currentInterfaceOrientation(in: scene),
+               let currentMask = Self.mask(for: current),
+               lockedMask.intersection(currentMask).isEmpty
+            {
+                invalidateSupportedOrientations(in: scene)
+                scene.requestGeometryUpdate(.iOS(interfaceOrientations: lockedMask)) { _ in }
+            }
+            return
+        }
         let sceneID = ObjectIdentifier(scene)
         guard var lease = leases[sceneID] else { return }
         let current = currentInterfaceOrientation(in: scene)
@@ -382,11 +453,19 @@ nonisolated enum VideoFullscreenTransitionGeometry {
 
     private func invalidateSupportedOrientations(in scene: UIWindowScene) {
         for window in scene.windows {
-            var cursor = window.rootViewController
-            while let current = cursor {
-                current.setNeedsUpdateOfSupportedInterfaceOrientations()
-                cursor = current.presentedViewController
+            if let root = window.rootViewController {
+                invalidateSupportedOrientationsRecursively(from: root)
             }
+        }
+    }
+
+    private func invalidateSupportedOrientationsRecursively(from controller: UIViewController) {
+        controller.setNeedsUpdateOfSupportedInterfaceOrientations()
+        for child in controller.children {
+            invalidateSupportedOrientationsRecursively(from: child)
+        }
+        if let presented = controller.presentedViewController {
+            invalidateSupportedOrientationsRecursively(from: presented)
         }
     }
 
@@ -802,6 +881,7 @@ nonisolated enum VideoFullscreenTransitionGeometry {
             surfaceHost?.requestPlaybackControlsHideForRotation()
             surfaceHost?.setTransitionChromeHidden(true, animated: true, duration: 0.10)
             let scene = mountedHostView?.window?.windowScene
+            VideoFullscreenOrientationLease.shared.setOrientationLocked(false, in: scene)
             let forcesPortrait = requiresPortraitExit
             let target = VideoFullscreenOrientationLease.shared.beginRestoringExitOrientation(
                 ownerID: leaseOwnerID,
@@ -909,6 +989,12 @@ nonisolated enum VideoFullscreenTransitionGeometry {
                     self.layoutLoanedContent(in: targetBounds)
                     self.stageView.layoutIfNeeded()
                 })
+            } else if !PlayerFullscreenScreenLockPolicy.allowsAutoOrientationExit(
+                isLocked: surfaceHost?.isScreenLocked == true
+            ) {
+                if let scene = mountedHostView?.window?.windowScene {
+                    VideoFullscreenOrientationLease.shared.enforceActiveOrientationIfNeeded(in: scene)
+                }
             } else {
                 mode = .exitingLandscape
                 surfaceHost?.setTransitionChromeHidden(true, animated: true, duration: 0.10)
@@ -927,6 +1013,7 @@ nonisolated enum VideoFullscreenTransitionGeometry {
         activePropertyAnimator?.stopAnimation(true)
         activePropertyAnimator = nil
         isInteractiveDragging = false
+        VideoFullscreenOrientationLease.shared.setOrientationLocked(false, in: mountedHostView?.window?.windowScene)
         VideoFullscreenOrientationLease.shared.release(ownerID: leaseOwnerID)
 
         if let surfaceHost {

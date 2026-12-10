@@ -95,6 +95,21 @@ nonisolated enum PlayerFullscreenScreenLockPolicy {
     static func shouldResetLock(isFullscreenActive: Bool, isAudioOnlyPlayback: Bool) -> Bool {
         !isFullscreenActive || isAudioOnlyPlayback
     }
+
+    static func trailingInset(
+        containerSize: CGSize,
+        trailingSafeInset: CGFloat,
+        isLandscape: Bool,
+        edgePadding: CGFloat = 14
+    ) -> CGFloat {
+        let safeTrailing = max(trailingSafeInset, 0)
+        guard isLandscape, containerSize.width > containerSize.height, containerSize.height > 1 else {
+            return max(safeTrailing, 12) + 8
+        }
+        let centered16By9Width = min(containerSize.width, containerSize.height * (16.0 / 9.0))
+        let videoSideInset = max(0, (containerSize.width - centered16By9Width) / 2)
+        return max(videoSideInset, safeTrailing) + edgePadding
+    }
 }
 
 @MainActor final class PlayerFullscreenScreenLockModel: ObservableObject {
@@ -340,11 +355,11 @@ struct PlayerFullscreenScreenLockOverlay: View {
     let playbackControlsAllowsHitTesting: Bool
     let onToggleLock: () -> Void
 
-    private var leadingSafeInset: CGFloat {
+    private var trailingSafeInset: CGFloat {
         guard isFullscreenActive,
               let insets = UIApplication.shared.playbackDetailForegroundKeyWindow?.safeAreaInsets
         else { return 0 }
-        return max(insets.left, 0)
+        return max(insets.right, 0)
     }
 
     private var shouldRenderButton: Bool {
@@ -366,26 +381,34 @@ struct PlayerFullscreenScreenLockOverlay: View {
     }
 
     var body: some View {
-        ZStack(alignment: .leading) {
-            if shouldRenderButton {
-                Button(action: onToggleLock) {
-                    Image(systemName: isLocked ? "lock.fill" : "lock.open")
-                        .font(.system(size: max(metrics.iconSize + 1, 15), weight: .semibold))
-                        .foregroundStyle(isLocked ? appTintColor : Color.white)
-                        .frame(width: max(metrics.controlHeight, 40), height: max(metrics.controlHeight, 40))
+        GeometryReader { proxy in
+            let isLandscape = proxy.size.width > proxy.size.height
+            let trailingPadding = PlayerFullscreenScreenLockPolicy.trailingInset(
+                containerSize: proxy.size,
+                trailingSafeInset: trailingSafeInset,
+                isLandscape: isLandscape
+            )
+            ZStack(alignment: .trailing) {
+                if shouldRenderButton {
+                    Button(action: onToggleLock) {
+                        Image(systemName: isLocked ? "lock.fill" : "lock.open")
+                            .font(.system(size: max(metrics.iconSize + 1, 15), weight: .semibold))
+                            .foregroundStyle(isLocked ? appTintColor : Color.white)
+                            .frame(width: max(metrics.controlHeight, 40), height: max(metrics.controlHeight, 40))
+                    }
+                    .biliPlayerCompactGlassCircle(metrics: metrics)
+                    .padding(.trailing, trailingPadding)
+                    .opacity(buttonOpacity)
+                    .allowsHitTesting(buttonAllowsHitTesting)
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.92)))
+                    .accessibilityLabel(isLocked ? "解除屏幕锁定" : "锁定屏幕")
+                    .accessibilityHint(isLocked ? "轻点恢复全屏控制与手势" : "轻点锁定全屏，防止误触")
+                    .accessibilityValue(isLocked ? "已锁定" : "未锁定")
+                    .accessibilityIdentifier("ui.player.fullscreenLock")
                 }
-                .biliPlayerCompactGlassCircle(metrics: metrics)
-                .padding(.leading, max(leadingSafeInset, 12) + 8)
-                .opacity(buttonOpacity)
-                .allowsHitTesting(buttonAllowsHitTesting)
-                .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.92)))
-                .accessibilityLabel(isLocked ? "解除屏幕锁定" : "锁定屏幕")
-                .accessibilityHint(isLocked ? "轻点恢复全屏控制与手势" : "轻点锁定全屏，防止误触")
-                .accessibilityValue(isLocked ? "已锁定" : "未锁定")
-                .accessibilityIdentifier("ui.player.fullscreenLock")
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: isLocked)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: shouldRenderButton)
     }

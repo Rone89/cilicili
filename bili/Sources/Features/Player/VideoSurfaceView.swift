@@ -97,7 +97,15 @@ final class NativeFullScreenPlayerViewController: AVPlayerViewController {
         overrideUserInterfaceStyle = .dark
         view.overrideUserInterfaceStyle = .dark
     }
-    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .allButUpsideDown }
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
+        if VideoFullscreenOrientationLease.shared.isOrientationLocked,
+           let lockedMask = VideoFullscreenOrientationLease.shared.supportedInterfaceOrientations(
+               for: view.window?.windowScene)
+        {
+            return lockedMask
+        }
+        return .allButUpsideDown
+    }
 }
 
 final class VideoSurfaceContainerView: UIView {
