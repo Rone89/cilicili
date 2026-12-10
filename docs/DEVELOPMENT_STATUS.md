@@ -1707,3 +1707,14 @@
   - 全部 22 个改动 Swift 文件已通过 `xcrun swiftc -parse` 语法解析；全仓核查无旧投屏菜单/桥接参数残留；`BiliVideoID.bvToAV` 已通过真实 B 站 BV/AV 对验证。
 - **待编译与真机实测确认**：
   - 尚未执行模拟器编译、单测运行与真机 `RCe2027` 编译安装；待用户发出编译/装机指令后先递增构建号并跑通相关单测与真机验收。
+
+### 补充记录（2026-12-11：编译并安装 `2.1.1` 分支 Build 803 到真机 RCe2027）
+- **分支与工作区**：`/Users/rayc/Desktop/ccswift/build/worktrees/2.1.1`，分支 `2.1.1`（承接 `d01528b7`，本地提交未推送；主仓 `/Users/rayc/Desktop/ccswift` 保持干净未改动）。按构建号规范递增 6 处配置 `CURRENT_PROJECT_VERSION` 至 `803`（`MARKETING_VERSION = 2.1` 保持同步），无额外源码改动。
+- **已验证装机结果**：
+  - 复用主仓共享 `Xcode-27` 缓存完成 `Release` 真机编译（`** BUILD SUCCEEDED **`，日志见 `build/logs/device-install-Release-build803.log`），经 `SKIP_BUILD=1 ./Scripts/install_device.sh` 完成本地签名与 `codesign --verify --deep --strict` 校验，二进制 SHA-256 为 `80b0854cda8fd78432c1eb68662a6a195993b86d592ad8acf8214e434becd03c`，Bundle ID 为 `app.bamboo2779.brussels691`。
+  - 已原位安装至真机 `RCe2027`（`iPhone 18 Pro Max`，UDID `00008160-001C311028434036`）并成功拉起运行（`2.1 (803)`）。
+- **待真机实测确认**：
+  1. AirPlay 连接后默认直接走直连视频流正常播放（不再黑屏 `--:--`），且投屏面板不再出现本地 DASH 桥接选项；
+  2. 横屏全屏锁屏按钮位于右侧居中、完全落在居中 16:9 视频画面内部不再被画面切半；
+  3. 锁定后竖直旋转手机保持当前横屏不回落竖屏，解锁后恢复正常重力旋转；
+  4. 投屏按钮已从播放菜单移除，竖屏未全屏时位于顶部右上角，横屏全屏后位于顶部时间与电池信息左侧，点按均可直接拉起投屏面板。
