@@ -266,7 +266,7 @@ private struct LiveRoomSurfaceOnlyOverlay: View {
     @StateObject private var progressReporter = PlayerPlaybackProgressReporter()
     @State private var lastPreparedScrubProgress = -1.0
     @State private var isLandscapeMoreControlsPresented = false
-    @State private var isLandscapeCastPresented = false
+    @State private var pendingPortraitCastAfterFullscreenExit = false
     @StateObject private var screenLockModel = PlayerFullscreenScreenLockModel()
     @State private var isScreenLocked = false
     init(playerViewModel: PlayerStateViewModel, state: LiveRoomSurfaceHost.State,
@@ -346,12 +346,6 @@ private struct LiveRoomSurfaceOnlyOverlay: View {
                                 viewModel: viewModel, drawerWidth: min(340, max(280, proxy.size.width * 0.42)),
                                 close: { isLandscapeMoreControlsPresented = false }).zIndex(9)
                         }
-                        if fullscreenMode?.isLandscape == true, isLandscapeCastPresented {
-                            PlayerCastLandscapeDrawerOverlay(
-                                request: .liveRoom(viewModel: viewModel),
-                                close: { isLandscapeCastPresented = false }
-                            ).zIndex(9)
-                        }
                     }.opacity(state.isBareSurfaceTransitionActive ? 0 : 1)
                         .allowsHitTesting(!state.isBareSurfaceTransitionActive)
                 }
@@ -379,24 +373,25 @@ private struct LiveRoomSurfaceOnlyOverlay: View {
             .onChange(of: state.isBareSurfaceTransitionActive) { _, isActive in
                 if isActive {
                     isLandscapeMoreControlsPresented = false
-                    isLandscapeCastPresented = false
                     playbackControlsVisibility.hideForRotation()
+                } else {
+                    presentPendingPortraitCastIfReady()
                 }
             }.onChange(of: state.usesLandscapeChrome) { _, _ in
                 guard !state.isBareSurfaceTransitionActive else { return }
-                isLandscapeCastPresented = false
                 viewModel.isShowingPortraitCast = false
                 playbackControlsVisibility.hideForRotation()
                 resetFullscreenScreenLockIfNeeded()
+                presentPendingPortraitCastIfReady()
             }.onChange(of: state.isPortraitFullscreen) { _, _ in
                 guard !state.isBareSurfaceTransitionActive else { return }
-                isLandscapeCastPresented = false
                 viewModel.isShowingPortraitCast = false
                 playbackControlsVisibility.hideForRotation()
                 resetFullscreenScreenLockIfNeeded()
+                presentPendingPortraitCastIfReady()
             }.onChange(of: viewModel.isLiveListenModeEnabled) { _, isListen in
                 if isListen {
-                    isLandscapeCastPresented = false
+                    pendingPortraitCastAfterFullscreenExit = false
                     viewModel.isShowingPortraitCast = false
                     resetFullscreenScreenLockIfNeeded(force: true)
                 }
@@ -404,13 +399,13 @@ private struct LiveRoomSurfaceOnlyOverlay: View {
                 if isScreenLocked != locked { isScreenLocked = locked }
                 if !locked { screenLockModel.reset() }
             }.onDisappear {
-                isLandscapeCastPresented = false
+                pendingPortraitCastAfterFullscreenExit = false
                 viewModel.isShowingPortraitCast = false
                 resetFullscreenScreenLockIfNeeded(force: true)
             }.onChange(of: fullscreenMode?.isLandscape != true) { _, isExited in
                 if isExited {
                     isLandscapeMoreControlsPresented = false
-                    isLandscapeCastPresented = false
+                    presentPendingPortraitCastIfReady()
                 }
             }.onChange(of: surfaceState.isUserSeeking) { _, isUserSeeking in
                 if isUserSeeking {
@@ -432,16 +427,33 @@ private struct LiveRoomSurfaceOnlyOverlay: View {
     private func openPlaybackSettings() {
         playbackControlsVisibility.cancelAutoHide()
         if fullscreenMode?.isLandscape == true {
-            isLandscapeCastPresented = false
             isLandscapeMoreControlsPresented = true
         } else { viewModel.isShowingPortraitPlaybackSettings = true }
     }
     private func openCast() {
         playbackControlsVisibility.cancelAutoHide()
-        if fullscreenMode?.isLandscape == true {
+        if fullscreenMode != nil {
             isLandscapeMoreControlsPresented = false
-            isLandscapeCastPresented = true
+            resetFullscreenScreenLockIfNeeded(force: true)
+            pendingPortraitCastAfterFullscreenExit = true
+            onExitFullscreen(playerViewModel)
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 450_000_000)
+                presentPendingPortraitCastIfReady()
+            }
         } else {
+            viewModel.isShowingPortraitCast = true
+        }
+    }
+    private func presentPendingPortraitCastIfReady() {
+        guard pendingPortraitCastAfterFullscreenExit,
+              fullscreenMode == nil,
+              !state.isBareSurfaceTransitionActive
+        else { return }
+        pendingPortraitCastAfterFullscreenExit = false
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 140_000_000)
+            guard fullscreenMode == nil else { return }
             viewModel.isShowingPortraitCast = true
         }
     }
@@ -456,7 +468,7 @@ private struct LiveRoomSurfaceOnlyOverlay: View {
             AccessibilityNotification.Announcement("已解除屏幕锁定").post()
         } else {
             isLandscapeMoreControlsPresented = false
-            isLandscapeCastPresented = false
+            pendingPortraitCastAfterFullscreenExit = false
             viewModel.isShowingPortraitPlaybackSettings = false
             viewModel.isShowingPortraitCast = false
             isScreenLocked = true
@@ -489,7 +501,6 @@ private struct LiveRoomSurfaceOnlyOverlay: View {
         let isSecondary = viewModel.isShowingPortraitPlaybackSettings
             || viewModel.isShowingPortraitCast
             || isLandscapeMoreControlsPresented
-            || isLandscapeCastPresented
         return BiliPlayerViewOptions(
             presentation: fullscreenMode == nil ? .embedded : .fullScreen, showsNavigationChrome: false,
             showsPlaybackControls: keepsChromeMounted && !isScreenLocked, allowsDoubleTapPlaybackToggle: true,

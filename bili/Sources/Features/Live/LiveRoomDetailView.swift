@@ -99,15 +99,11 @@ struct LiveRoomDetailView: View {
                 }
             }.appPlayerCastVideoSheet(
                 isPresented: $isShowingPortraitCast,
-                context: videoSheetContext,
-                anchorsToSplitCommentsColumn: true
+                context: videoSheetContext
             ) {
                 if let viewModel = holder.viewModel {
                     PlayerCastSheet(
                         request: .liveRoom(viewModel: viewModel),
-                        usesLandscapePanel: false,
-                        embedsNavigationStack: false,
-                        usesBelowVideoSheetPresentation: true,
                         onClose: { isShowingPortraitCast = false }
                     )
                 }

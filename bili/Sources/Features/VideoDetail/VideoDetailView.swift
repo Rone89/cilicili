@@ -724,20 +724,16 @@ private struct VideoDetailSheetHostModifier: ViewModifier {
             }
             .appPlayerCastVideoSheet(
                 isPresented: $isShowingCastSelection,
-                context: sheetContext,
-                anchorsToSplitPlayerColumn: true
+                context: sheetContext
             ) {
                 if let player = viewModel.stablePlayerViewModel {
                     PlayerCastSheet(
                         request: .videoDetail(detailViewModel: viewModel, viewModel: player),
-                        usesLandscapePanel: false,
-                        embedsNavigationStack: false,
-                        usesBelowVideoSheetPresentation: true,
                         onClose: {
                             isShowingCastSelection = false
                             viewModel.isShowingCastSelection = false
                         }
-                    ).environment(\.videoDetailBelowPlayerSheetMaxHeight, maxHeight)
+                    )
                 }
             }
             .onChange(of: $isShowingCastSelection.wrappedValue) { _, newValue in

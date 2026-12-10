@@ -2304,8 +2304,8 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
     @State private var isMoreControlsButtonPressed = false
     @State private var isVideoListenQueuePresented = false
     @State private var isQualitySelectionPresented = false
-    @State private var isLandscapeCastPresented = false
     @State private var isPortraitCastPresented = false
+    @State private var pendingPortraitCastAfterFullscreenExit = false
     @State private var hasSelectableSubtitleTracks = false
     @StateObject private var screenLockModel = PlayerFullscreenScreenLockModel()
     @State private var isScreenLocked = false
@@ -2448,16 +2448,6 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
                                 }
                             ).zIndex(9)
                         }
-                        if isLandscape, isLandscapeCastPresented {
-                            PlayerCastLandscapeDrawerOverlay(
-                                request: .videoDetail(detailViewModel: detailViewModel, viewModel: viewModel),
-                                close: {
-                                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.28)) {
-                                        isLandscapeCastPresented = false
-                                    }
-                                }
-                            ).zIndex(9)
-                        }
                     }.opacity(isBareSurfaceTransitionActive ? 0 : 1).allowsHitTesting(!isBareSurfaceTransitionActive)
                 }
                 if showsCenterPlaybackControl { centerPlaybackControl.zIndex(5) }
@@ -2488,7 +2478,7 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
         ).onAppear { if !isAudioOnlyPlayback { detailViewModel.scheduleDanmakuLoadIfNeeded() } }.onDisappear {
             setQualitySelectionPresented(false)
             setCastSelectionPresented(false)
-            isLandscapeCastPresented = false
+            pendingPortraitCastAfterFullscreenExit = false
             resetFullscreenScreenLockIfNeeded(force: true)
         }.onReceive(viewModel.$isFullscreenScreenLocked.removeDuplicates()) { locked in
             if isScreenLocked != locked { isScreenLocked = locked }
@@ -2500,10 +2490,12 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
             guard isPortraitCastPresented != isShowing else { return }
             isPortraitCastPresented = isShowing
         }.onChange(of: rotationCoordinator.isSystemRotationTransitioning) { _, isTransitioning in
-            guard isTransitioning else { return }
-            setQualitySelectionPresented(false)
-            setCastSelectionPresented(false)
-            isLandscapeCastPresented = false
+            if isTransitioning {
+                setQualitySelectionPresented(false)
+                setCastSelectionPresented(false)
+            } else {
+                presentPendingPortraitCastIfReady()
+            }
         }.onChange(of: ObjectIdentifier(viewModel)) { _, _ in
             context.lifecycleActions.onPlayerChanged()
             experimentState.recordPlayerRebind()
@@ -2519,8 +2511,8 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
                 setCastSelectionPresented(false)
             } else {
                 isMoreControlsPresented = false
-                isLandscapeCastPresented = false
                 resetFullscreenScreenLockIfNeeded()
+                presentPendingPortraitCastIfReady()
             }
         }.onChange(of: isPortraitFullscreen) { _, _ in
             guard !isBareSurfaceTransitionActive else { return }
@@ -2528,24 +2520,28 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
             setCastSelectionPresented(false)
             playbackControlsVisibility.hideForRotation()
             resetFullscreenScreenLockIfNeeded()
+            presentPendingPortraitCastIfReady()
         }.onChange(of: overlaySnapshot.playbackContentMode) { _, mode in
             if mode != .audioOnly { isVideoListenQueuePresented = false }
             guard mode == .audioOnly else { return }
             resetFullscreenScreenLockIfNeeded(force: true)
             isMoreControlsPresented = false
-            isLandscapeCastPresented = false
+            pendingPortraitCastAfterFullscreenExit = false
             setQualitySelectionPresented(false)
             setCastSelectionPresented(false)
             portraitMoreControlsRequestID = nil
             onDismissMoreControls()
             if isLandscape { onExitFullscreen() }
         }.onChange(of: isBareSurfaceTransitionActive) { _, isActive in
-            guard isActive, rotationCoordinator.prewarmLandscape == nil else { return }
+            if !isActive {
+                presentPendingPortraitCastIfReady()
+                return
+            }
+            guard rotationCoordinator.prewarmLandscape == nil else { return }
             var transaction = Transaction(animation: nil)
             transaction.disablesAnimations = true
             withTransaction(transaction) {
                 isMoreControlsPresented = false
-                isLandscapeCastPresented = false
                 isVideoListenQueuePresented = false
                 setQualitySelectionPresented(false)
                 setCastSelectionPresented(false)
@@ -2556,7 +2552,6 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
             playbackControlsVisibility.cancelAutoHide()
         }.onChange(of: state.playbackControlsHideRequestGeneration) { _, _ in
             isMoreControlsPresented = false
-            isLandscapeCastPresented = false
             isVideoListenQueuePresented = false
             portraitMoreControlsRequestID = nil
             setQualitySelectionPresented(false)
@@ -2573,7 +2568,6 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
             } else {
                 setQualitySelectionPresented(false)
                 setCastSelectionPresented(false)
-                isLandscapeCastPresented = false
                 playbackControlsVisibility.hide(animated: false)
             }
         }.onChange(of: surfaceState.isUserSeeking) { _, isUserSeeking in
@@ -2636,7 +2630,7 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
             AccessibilityNotification.Announcement("已解除屏幕锁定").post()
         } else {
             isMoreControlsPresented = false
-            isLandscapeCastPresented = false
+            pendingPortraitCastAfterFullscreenExit = false
             setQualitySelectionPresented(false)
             setCastSelectionPresented(false)
             portraitMoreControlsRequestID = nil
@@ -2678,7 +2672,7 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
             onShowDanmakuSettings: isAudioOnlyPlayback ? nil : onShowDanmakuSettings,
             isSecondaryControlsPresented: keepsChromeMounted
                 && (isMoreControlsPresented || portraitMoreControlsRequestID != nil || isVideoListenQueuePresented
-                    || isQualitySelectionPresented || isLandscapeCastPresented || isPortraitCastPresented),
+                    || isQualitySelectionPresented || isPortraitCastPresented),
             ignoresContainerSafeArea: true, keepsPlayerSurfaceStable: true, fullscreenMode: fullscreenMode,
             isLayoutTransitioning: isBareSurfaceTransitionActive || rotationCoordinator.isSystemRotationTransitioning,
             usesLiveSurfaceDuringLayoutTransition: true,
@@ -2833,12 +2827,30 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
     }
     private func presentCast() {
         playbackControlsVisibility.cancelAutoHide()
-        if isLandscape {
+        if isLandscape || isPortraitFullscreen {
             isMoreControlsPresented = false
-            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.28)) {
-                isLandscapeCastPresented = true
+            resetFullscreenScreenLockIfNeeded(force: true)
+            pendingPortraitCastAfterFullscreenExit = true
+            onExitFullscreen()
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 450_000_000)
+                presentPendingPortraitCastIfReady()
             }
         } else {
+            setCastSelectionPresented(true)
+        }
+    }
+    private func presentPendingPortraitCastIfReady() {
+        guard pendingPortraitCastAfterFullscreenExit,
+              !isLandscape,
+              !isPortraitFullscreen,
+              !isBareSurfaceTransitionActive,
+              !rotationCoordinator.isSystemRotationTransitioning
+        else { return }
+        pendingPortraitCastAfterFullscreenExit = false
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 140_000_000)
+            guard !isLandscape, !isPortraitFullscreen else { return }
             setCastSelectionPresented(true)
         }
     }

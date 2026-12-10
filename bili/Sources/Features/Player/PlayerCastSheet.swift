@@ -42,9 +42,19 @@ nonisolated enum PlayerCastActiveRoute: Equatable, Sendable {
     }
 }
 
+nonisolated struct PlayerCastRouteHeaderPresentation: Equatable, Sendable {
+    let iconSystemName: String
+    let title: String
+    let trailingBadge: String?
+}
+
 nonisolated enum PlayerCastConsolePolicy {
-    static let minimumPickerDetentHeight: CGFloat = 320
     static let pausedArtworkScale: CGFloat = 0.935
+
+    /// Portrait cast sheet uses a single full-height presentation covering the app below the status bar.
+    static var portraitSheetDetents: Set<PresentationDetent> {
+        [.large]
+    }
 
     static func activeRoute(
         dlnaDeviceName: String?,
@@ -59,24 +69,26 @@ nonisolated enum PlayerCastConsolePolicy {
         return .none
     }
 
-    static func resolvedPickerDetent(
-        belowVideoHeight: CGFloat?,
-        portraitMaxFraction: CGFloat?
-    ) -> PresentationDetent {
-        if let belowVideoHeight, belowVideoHeight.isFinite, belowVideoHeight > 0 {
-            return .height(max(belowVideoHeight.rounded(.down), minimumPickerDetentHeight))
+    /// Prevents redundant pills like "AirPlay AirPlay" when `AVAudioSession` reports portName == "AirPlay".
+    static func routeHeaderPresentation(for route: PlayerCastActiveRoute) -> PlayerCastRouteHeaderPresentation? {
+        switch route {
+        case .none:
+            return nil
+        case .airPlay(let name):
+            let badge = name.localizedCaseInsensitiveContains("airplay") ? nil : "AirPlay"
+            return PlayerCastRouteHeaderPresentation(
+                iconSystemName: "airplayvideo",
+                title: name,
+                trailingBadge: badge
+            )
+        case .dlna(let name):
+            let badge = name.localizedCaseInsensitiveContains("dlna") ? nil : "DLNA"
+            return PlayerCastRouteHeaderPresentation(
+                iconSystemName: "tv",
+                title: name,
+                trailingBadge: badge
+            )
         }
-        if let portraitMaxFraction, portraitMaxFraction.isFinite, portraitMaxFraction > 0.25, portraitMaxFraction < 0.95 {
-            return .fraction(portraitMaxFraction)
-        }
-        return .medium
-    }
-
-    static func preferredPortraitDetent(
-        isAnyCastActive: Bool,
-        pickerDetent: PresentationDetent
-    ) -> PresentationDetent {
-        isAnyCastActive ? .large : pickerDetent
     }
 
     static func artworkScale(isPlaying: Bool, reduceMotion: Bool) -> CGFloat {
@@ -137,12 +149,83 @@ nonisolated enum PlayerCastConsolePolicy {
     }
 }
 
-// MARK: - Native AirPlay Route Picker
+// MARK: - Full-Area Native AirPlay Trigger (Whole Card / Dock Button Tappable)
 
-struct PlayerAirPlayRoutePickerView: UIViewRepresentable {
-    var tintColor: UIColor = .label
-    var activeTintColor: UIColor = .systemBlue
+final class PlayerAirPlayFullAreaContainerView: UIView {
+    let routePickerView = AVRoutePickerView(frame: .zero)
+    private let fullAreaTapButton = UIButton(type: .custom)
+    var onHighlightChange: ((Bool) -> Void)?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        clipsToBounds = true
+
+        routePickerView.alpha = 0.02
+        routePickerView.tintColor = .clear
+        routePickerView.activeTintColor = .clear
+        routePickerView.isAccessibilityElement = false
+        addSubview(routePickerView)
+
+        fullAreaTapButton.backgroundColor = .clear
+        fullAreaTapButton.addTarget(self, action: #selector(handleTouchDown), for: [.touchDown, .touchDragEnter])
+        fullAreaTapButton.addTarget(
+            self,
+            action: #selector(handleTouchReset),
+            for: [.touchDragExit, .touchCancel, .touchUpOutside]
+        )
+        fullAreaTapButton.addTarget(self, action: #selector(handleTouchUpInside), for: .touchUpInside)
+        addSubview(fullAreaTapButton)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        routePickerView.frame = bounds
+        fullAreaTapButton.frame = bounds
+    }
+
+    @discardableResult
+    func triggerAirPlayRoutePicker() -> Bool {
+        guard let internalButton = Self.findRouteButton(in: routePickerView) else {
+            return false
+        }
+        internalButton.sendActions(for: .touchUpInside)
+        return true
+    }
+
+    static func findRouteButton(in root: UIView) -> UIButton? {
+        if let button = root as? UIButton {
+            return button
+        }
+        for subview in root.subviews {
+            if let found = findRouteButton(in: subview) {
+                return found
+            }
+        }
+        return nil
+    }
+
+    @objc private func handleTouchDown() {
+        onHighlightChange?(true)
+    }
+
+    @objc private func handleTouchReset() {
+        onHighlightChange?(false)
+    }
+
+    @objc private func handleTouchUpInside() {
+        onHighlightChange?(false)
+        Haptics.light()
+        _ = triggerAirPlayRoutePicker()
+    }
+}
+
+struct PlayerAirPlayFullAreaTriggerView: UIViewRepresentable {
     var prioritizesVideoDevices = true
+    var accessibilityLabelText: String = "隔空播放"
+    var onHighlightChange: ((Bool) -> Void)? = nil
     var onWillBeginPresentingRoutes: (() -> Void)? = nil
     var onDidEndPresentingRoutes: (() -> Void)? = nil
 
@@ -153,22 +236,23 @@ struct PlayerAirPlayRoutePickerView: UIViewRepresentable {
         )
     }
 
-    func makeUIView(context: Context) -> AVRoutePickerView {
-        let picker = AVRoutePickerView()
-        picker.prioritizesVideoDevices = prioritizesVideoDevices
-        picker.tintColor = tintColor
-        picker.activeTintColor = activeTintColor
-        picker.delegate = context.coordinator
-        return picker
+    func makeUIView(context: Context) -> PlayerAirPlayFullAreaContainerView {
+        let container = PlayerAirPlayFullAreaContainerView()
+        container.routePickerView.prioritizesVideoDevices = prioritizesVideoDevices
+        container.routePickerView.delegate = context.coordinator
+        container.onHighlightChange = onHighlightChange
+        container.accessibilityLabel = accessibilityLabelText
+        container.accessibilityTraits = .button
+        return container
     }
 
-    func updateUIView(_ uiView: AVRoutePickerView, context: Context) {
+    func updateUIView(_ uiView: PlayerAirPlayFullAreaContainerView, context: Context) {
         context.coordinator.onWillBeginPresentingRoutes = onWillBeginPresentingRoutes
         context.coordinator.onDidEndPresentingRoutes = onDidEndPresentingRoutes
-        uiView.prioritizesVideoDevices = prioritizesVideoDevices
-        uiView.tintColor = tintColor
-        uiView.activeTintColor = activeTintColor
-        uiView.delegate = context.coordinator
+        uiView.routePickerView.prioritizesVideoDevices = prioritizesVideoDevices
+        uiView.routePickerView.delegate = context.coordinator
+        uiView.onHighlightChange = onHighlightChange
+        uiView.accessibilityLabel = accessibilityLabelText
     }
 
     @MainActor final class Coordinator: NSObject, AVRoutePickerViewDelegate {
@@ -193,47 +277,77 @@ struct PlayerAirPlayRoutePickerView: UIViewRepresentable {
     }
 }
 
-// MARK: - Native System Volume View (AirPlay HIG `sliders.md`)
+// MARK: - Hidden System Volume Host (Syncs Sleek Hairline Bar with Hardware/AirPlay Volume)
 
-private struct PlayerAirPlaySystemVolumeView: UIViewRepresentable {
-    func makeUIView(context _: Context) -> CenteredVolumeContainerView {
-        CenteredVolumeContainerView()
-    }
+private struct PlayerCastHiddenVolumeBridge: UIViewRepresentable {
+    let controller: PlayerSystemControlsController
 
-    func updateUIView(_ uiView: CenteredVolumeContainerView, context _: Context) {
-        uiView.applyAppearance()
-    }
-
-    final class CenteredVolumeContainerView: UIView {
-        private let volumeView = MPVolumeView(frame: .zero)
-
-        override init(frame: CGRect) {
-            super.init(frame: frame)
-            backgroundColor = .clear
-            volumeView.showsVolumeSlider = true
-            volumeView.backgroundColor = .clear
-            volumeView.translatesAutoresizingMaskIntoConstraints = false
-            addSubview(volumeView)
-            NSLayoutConstraint.activate([
-                volumeView.leadingAnchor.constraint(equalTo: leadingAnchor),
-                volumeView.trailingAnchor.constraint(equalTo: trailingAnchor),
-                volumeView.centerYAnchor.constraint(equalTo: centerYAnchor, constant: 2),
-                volumeView.heightAnchor.constraint(equalToConstant: 28),
-            ])
-            applyAppearance()
+    func makeUIView(context _: Context) -> PlayerSystemControlsHostView {
+        let view = PlayerSystemControlsHostView()
+        view.onScreenChange = { [weak controller] volumeView, screen in
+            controller?.attach(volumeView: volumeView, screen: screen)
         }
+        controller.attach(volumeView: view.volumeView, screen: view.window?.windowScene?.screen)
+        return view
+    }
 
-        required init?(coder: NSCoder) { nil }
+    func updateUIView(_ uiView: PlayerSystemControlsHostView, context _: Context) {
+        controller.attach(volumeView: uiView.volumeView, screen: uiView.window?.windowScene?.screen)
+    }
+}
 
-        func applyAppearance() {
-            overrideUserInterfaceStyle = .dark
-            volumeView.overrideUserInterfaceStyle = .dark
-            volumeView.tintColor = .white
+private struct PlayerCastAirPlayVolumeRow: View {
+    @StateObject private var systemControls = PlayerSystemControlsController()
+    @State private var isDragging = false
+    @State private var draggingVolume: Double = 0.5
+
+    var body: some View {
+        let displayedVolume = isDragging ? draggingVolume : Double(systemControls.outputVolume)
+        let percentage = Int((displayedVolume * 100).rounded())
+
+        HStack(spacing: 12) {
+            Image(systemName: "speaker.fill")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(Color.white.opacity(0.62))
+                .accessibilityHidden(true)
+
+            PlayerCastElasticSlider(
+                value: Binding(
+                    get: { displayedVolume },
+                    set: { newValue in
+                        let clamped = min(max(newValue, 0), 1)
+                        draggingVolume = clamped
+                        systemControls.setOutputVolume(Float(clamped))
+                    }
+                ),
+                range: 0...1,
+                accessibilityLabelText: "隔空播放音量",
+                accessibilityValueText: "\(percentage)%",
+                accessibilityStep: 0.0625,
+                onEditingChanged: { editing in
+                    isDragging = editing
+                    if editing {
+                        draggingVolume = Double(systemControls.outputVolume)
+                    }
+                }
+            )
+
+            Image(systemName: "speaker.wave.3.fill")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(Color.white.opacity(0.62))
+                .accessibilityHidden(true)
+        }
+        .background {
+            PlayerCastHiddenVolumeBridge(controller: systemControls)
+                .frame(width: 1, height: 1)
+                .opacity(0.01)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
         }
     }
 }
 
-// MARK: - Apple Music Elastic Slider (VOD Scrub & DLNA TV Volume)
+// MARK: - Apple Music Elastic Slider (VOD Scrub & Volume)
 
 private struct PlayerCastElasticSlider: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -265,10 +379,10 @@ private struct PlayerCastElasticSlider: View {
             let fillWidth = max(min(width * normalizedValue, width), 0)
             ZStack(alignment: .leading) {
                 Capsule(style: .continuous)
-                    .fill(Color.white.opacity(highContrast ? 0.34 : 0.24))
+                    .fill(Color.white.opacity(highContrast ? 0.34 : 0.22))
                     .frame(height: trackHeight)
                 Capsule(style: .continuous)
-                    .fill(Color.white.opacity(isDisabled ? 0.45 : (isDragging ? 1.0 : 0.92)))
+                    .fill(Color.white.opacity(isDisabled ? 0.42 : (isDragging ? 1.0 : 0.92)))
                     .frame(width: fillWidth, height: trackHeight)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
@@ -304,7 +418,7 @@ private struct PlayerCastElasticSlider: View {
         .accessibilityAdjustableAction { direction in
             guard !isDisabled else { return }
             let span = range.upperBound - range.lowerBound
-            let delta = max(span * accessibilityStep, 1)
+            let delta = max(span * accessibilityStep, span > 1 ? 1 : 0.05)
             switch direction {
             case .increment:
                 value = min(range.upperBound, value + delta)
@@ -456,22 +570,18 @@ struct PlayerCastMediaRequest {
     }
 }
 
-// MARK: - Dynamic Portrait Sheet Presentation Helper
+// MARK: - Single-Size Full-Height Portrait Sheet Presentation Helper
 
 extension View {
     func appPlayerCastVideoSheet<SheetContent: View>(
         isPresented: Binding<Bool>,
         context: AppVideoSheetContext,
-        anchorsToSplitCommentsColumn: Bool = false,
-        anchorsToSplitPlayerColumn: Bool = false,
         @ViewBuilder content: @escaping () -> SheetContent
     ) -> some View {
         modifier(
             AppPlayerCastVideoSheetModifier(
                 isPresented: isPresented,
                 context: context,
-                anchorsToSplitCommentsColumn: anchorsToSplitCommentsColumn,
-                anchorsToSplitPlayerColumn: anchorsToSplitPlayerColumn,
                 sheetContent: content
             )
         )
@@ -479,134 +589,24 @@ extension View {
 }
 
 private struct AppPlayerCastVideoSheetModifier<SheetContent: View>: ViewModifier {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @ObservedObject private var castManager = DLNACastSessionManager.shared
     @Binding var isPresented: Bool
     let context: AppVideoSheetContext
-    let anchorsToSplitCommentsColumn: Bool
-    let anchorsToSplitPlayerColumn: Bool
     let sheetContent: () -> SheetContent
 
-    @State private var selectedDetent: PresentationDetent = .medium
-
-    private var pickerDetent: PresentationDetent {
-        PlayerCastConsolePolicy.resolvedPickerDetent(
-            belowVideoHeight: context.belowVideoDetentHeight,
-            portraitMaxFraction: context.portraitVideoSheetMaxFraction
-        )
-    }
-
-    private var availableDetents: Set<PresentationDetent> {
-        [pickerDetent, .large]
-    }
-
     func body(content: Content) -> some View {
-        let detentBinding = Binding<PresentationDetent>(
-            get: {
-                availableDetents.contains(selectedDetent)
-                    ? selectedDetent
-                    : PlayerCastConsolePolicy.preferredPortraitDetent(
-                        isAnyCastActive: castManager.isAnyCastActive,
-                        pickerDetent: pickerDetent
-                    )
-            },
-            set: { newValue in
-                selectedDetent = availableDetents.contains(newValue) ? newValue : pickerDetent
-            }
-        )
-
         content
-            .onChange(of: isPresented) { _, presented in
-                if presented {
-                    castManager.refreshAirPlayRouteStatus()
-                    selectedDetent = PlayerCastConsolePolicy.preferredPortraitDetent(
-                        isAnyCastActive: castManager.isAnyCastActive,
-                        pickerDetent: pickerDetent
-                    )
-                }
-            }
-            .onChange(of: castManager.isAnyCastActive) { _, isActive in
-                guard isPresented else { return }
-                let target = PlayerCastConsolePolicy.preferredPortraitDetent(
-                    isAnyCastActive: isActive,
-                    pickerDetent: pickerDetent
-                )
-                withAnimation(reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.88)) {
-                    selectedDetent = target
-                }
-            }
-            .onChange(of: pickerDetent) { _, newPicker in
-                guard isPresented else { return }
-                if !castManager.isAnyCastActive {
-                    selectedDetent = newPicker
-                }
-            }
             .appFullWidthVideoSheet(
                 isPresented: $isPresented,
                 context: context,
                 kind: .mediumOrLarge,
-                allowBackgroundInteraction: true,
-                customDetents: availableDetents,
-                selectedDetent: detentBinding,
+                allowBackgroundInteraction: false,
+                customDetents: PlayerCastConsolePolicy.portraitSheetDetents,
                 overrideColorScheme: .dark,
-                anchorsToSplitCommentsColumn: anchorsToSplitCommentsColumn,
-                anchorsToSplitPlayerColumn: anchorsToSplitPlayerColumn
+                anchorsToSplitCommentsColumn: false,
+                anchorsToSplitPlayerColumn: false
             ) {
                 sheetContent()
             }
-    }
-}
-
-// MARK: - Landscape Standalone Cast Drawer Overlay
-
-struct PlayerCastLandscapeDrawerOverlay: View {
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    let request: PlayerCastMediaRequest
-    let close: () -> Void
-
-    var body: some View {
-        GeometryReader { proxy in
-            let panelWidth = min(max(proxy.size.width * 0.42, 344), 396)
-            let insets = UIApplication.shared.playbackDetailForegroundKeyWindow?.safeAreaInsets ?? .zero
-            ZStack(alignment: .trailing) {
-                Color.black.opacity(0.32)
-                    .ignoresSafeArea()
-                    .contentShape(Rectangle())
-                    .onTapGesture(perform: close)
-                panel(width: panelWidth)
-                    .padding(.top, max(insets.top, 8))
-                    .padding(.bottom, max(insets.bottom, 8))
-                    .padding(.trailing, max(insets.right, 10))
-                    .transition(reduceMotion ? .opacity : .move(edge: .trailing))
-            }
-        }
-    }
-
-    private func panel(width: CGFloat) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
-        let usesOpaqueSurface = PlayerCastConsolePolicy.prefersOpaqueAccessibilitySurface(
-            reduceTransparency: reduceTransparency,
-            colorSchemeContrast: colorSchemeContrast
-        )
-        return PlayerCastSheet(
-            request: request,
-            usesLandscapePanel: true,
-            embedsNavigationStack: false,
-            onClose: close
-        )
-        .frame(width: width)
-        .frame(maxHeight: .infinity)
-        .clipShape(shape)
-        .overlay {
-            shape.strokeBorder(
-                Color.white.opacity(usesOpaqueSurface ? 0.30 : 0.16),
-                lineWidth: usesOpaqueSurface ? 1.1 : 0.75
-            )
-        }
-        .shadow(color: .black.opacity(0.46), radius: 24, x: 0, y: 10)
-        .environment(\.colorScheme, .dark)
     }
 }
 
@@ -625,7 +625,7 @@ private struct PlayerCastAmbientBackdrop: View {
             colorSchemeContrast: colorSchemeContrast
         )
         ZStack {
-            Color(red: 0.078, green: 0.082, blue: 0.102)
+            Color(red: 0.075, green: 0.078, blue: 0.095)
             if !usesOpaque {
                 ambientGradient
                 if let coverURL {
@@ -640,20 +640,20 @@ private struct PlayerCastAmbientBackdrop: View {
                                 .resizable()
                                 .scaledToFill()
                                 .frame(width: proxy.size.width, height: proxy.size.height)
-                                .scaleEffect(1.22)
-                                .blur(radius: 42)
-                                .saturation(1.38)
+                                .scaleEffect(1.24)
+                                .blur(radius: 46)
+                                .saturation(1.32)
                         } placeholder: {
                             Color.clear
                         }
                     }
-                    .opacity(0.76)
+                    .opacity(0.72)
                 }
                 LinearGradient(
                     colors: [
-                        Color.black.opacity(0.36),
-                        Color.black.opacity(0.58),
-                        Color.black.opacity(0.82),
+                        Color.black.opacity(0.40),
+                        Color.black.opacity(0.60),
+                        Color.black.opacity(0.84),
                     ],
                     startPoint: .top,
                     endPoint: .bottom
@@ -667,8 +667,8 @@ private struct PlayerCastAmbientBackdrop: View {
     private var ambientGradient: some View {
         LinearGradient(
             colors: isLive
-                ? [Color(red: 0.22, green: 0.09, blue: 0.18), Color(red: 0.06, green: 0.06, blue: 0.09)]
-                : [Color(red: 0.12, green: 0.14, blue: 0.24), Color(red: 0.05, green: 0.06, blue: 0.09)],
+                ? [Color(red: 0.20, green: 0.10, blue: 0.16), Color(red: 0.06, green: 0.06, blue: 0.08)]
+                : [Color(red: 0.12, green: 0.13, blue: 0.20), Color(red: 0.05, green: 0.06, blue: 0.08)],
             startPoint: .topLeading,
             endPoint: .bottomTrailing
         )
@@ -767,29 +767,24 @@ private struct PlayerCastLocalScrubberRow: View {
                 Text(duration > 0 ? times.remaining : "--:--")
             }
             .font(.caption2.weight(.medium).monospacedDigit())
-            .foregroundStyle(Color.white.opacity(0.66))
+            .foregroundStyle(Color.white.opacity(0.64))
         }
     }
 }
 
-// MARK: - Unified Apple Music-Style Cast Sheet (AirPlay + LAN DLNA)
+// MARK: - Unified Monochrome Apple Music-Style Portrait Cast Sheet
 
 struct PlayerCastSheet: View {
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.appThemeTintColor) private var appTintColor
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @ObservedObject private var castManager = DLNACastSessionManager.shared
 
     let request: PlayerCastMediaRequest
-    var usesLandscapePanel = false
-    var embedsNavigationStack = false
-    var usesBelowVideoSheetPresentation = false
     var onClose: (() -> Void)? = nil
 
     @State private var isShowingDeviceSwitcher = false
-    @State private var landscapeTab: LandscapeTab = .console
     @State private var isResolvingStream = false
     @State private var isPreparingAirPlayStream = false
     @State private var airPlayErrorMessage: String?
@@ -797,12 +792,8 @@ struct PlayerCastSheet: View {
     @State private var isScrubbingDLNA = false
     @State private var scrubbingDLNASeconds: Double = 0
     @State private var dlnaVolumeValue: Double = 50
-    @State private var highlightAirPlayDock = false
-
-    private enum LandscapeTab {
-        case console
-        case devices
-    }
+    @State private var isAirPlayCardPressed = false
+    @State private var isAirPlayDockPressed = false
 
     private var activeRoute: PlayerCastActiveRoute {
         PlayerCastConsolePolicy.activeRoute(
@@ -834,11 +825,7 @@ struct PlayerCastSheet: View {
                 isLive: isEffectivelyLive
             )
 
-            if usesLandscapePanel {
-                landscapeRoot
-            } else {
-                portraitRoot
-            }
+            portraitRoot
         }
         .environment(\.colorScheme, .dark)
         .onAppear {
@@ -850,9 +837,6 @@ struct PlayerCastSheet: View {
             }
             if !activeRoute.isActive {
                 isShowingDeviceSwitcher = false
-                landscapeTab = .devices
-            } else {
-                landscapeTab = .console
             }
         }
         .onDisappear {
@@ -863,14 +847,12 @@ struct PlayerCastSheet: View {
                 prepareAirPlayDirectStreamIfNeeded()
                 withAnimation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.86)) {
                     isShowingDeviceSwitcher = false
-                    landscapeTab = .console
                 }
             } else {
                 airPlayErrorMessage = nil
                 if !activeRoute.isActive {
                     withAnimation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.88)) {
                         isShowingDeviceSwitcher = false
-                        landscapeTab = .devices
                     }
                 }
             }
@@ -879,12 +861,10 @@ struct PlayerCastSheet: View {
             if newID != nil {
                 withAnimation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.86)) {
                     isShowingDeviceSwitcher = false
-                    landscapeTab = .console
                 }
             } else if !activeRoute.isActive {
                 withAnimation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.88)) {
                     isShowingDeviceSwitcher = false
-                    landscapeTab = .devices
                 }
             }
         }
@@ -893,14 +873,14 @@ struct PlayerCastSheet: View {
         }
     }
 
-    // MARK: - Portrait Root (3 States: Picker / Console / In-Place Switcher)
+    // MARK: - Portrait Root (Single `.large` Full-Height Sheet: Picker / Console / Switcher)
 
     private var portraitRoot: some View {
         VStack(spacing: 0) {
             portraitTopBar
-                .padding(.top, 16)
+                .padding(.top, 18)
                 .padding(.horizontal, 20)
-                .padding(.bottom, 8)
+                .padding(.bottom, 10)
 
             if !activeRoute.isActive {
                 portraitDisconnectedPickerBody
@@ -915,8 +895,10 @@ struct PlayerCastSheet: View {
 
     private var portraitTopBar: some View {
         HStack(spacing: 10) {
-            if activeRoute.isActive && !isShowingDeviceSwitcher {
-                activeRoutePill
+            if activeRoute.isActive && !isShowingDeviceSwitcher,
+               let header = PlayerCastConsolePolicy.routeHeaderPresentation(for: activeRoute)
+            {
+                activeRoutePill(header)
             } else {
                 Text(activeRoute.isActive ? "切换投屏设备" : "投屏到设备")
                     .font(.headline.weight(.semibold))
@@ -945,19 +927,22 @@ struct PlayerCastSheet: View {
         }
     }
 
-    private var activeRoutePill: some View {
+    private func activeRoutePill(_ header: PlayerCastRouteHeaderPresentation) -> some View {
         HStack(spacing: 7) {
-            Circle()
-                .fill(appTintColor)
-                .frame(width: 7, height: 7)
-            Text(activeRoute.deviceName ?? "正在投屏")
+            Image(systemName: header.iconSystemName)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.white)
+            Text(header.title)
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(.white)
                 .lineLimit(1)
-            if let badge = activeRoute.protocolBadge {
+            if let badge = header.trailingBadge {
+                Text("·")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Color.white.opacity(0.45))
                 Text(badge)
                     .font(.caption2.weight(.semibold))
-                    .foregroundStyle(Color.white.opacity(0.68))
+                    .foregroundStyle(Color.white.opacity(0.72))
                     .fixedSize()
             }
         }
@@ -965,7 +950,7 @@ struct PlayerCastSheet: View {
         .padding(.vertical, 7)
         .biliPlayerLegibleClearGlass(interactive: false, in: Capsule())
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("当前投屏设备 \(activeRoute.deviceName ?? "")，\(activeRoute.protocolBadge ?? "")")
+        .accessibilityLabel("当前投屏设备 \(header.title)")
     }
 
     private var refreshIconButton: some View {
@@ -1011,42 +996,45 @@ struct PlayerCastSheet: View {
         .accessibilityIdentifier("ui.player.cast.close")
     }
 
-    // MARK: - Portrait State 1: Disconnected Picker (Below Video)
+    // MARK: - State 1: Disconnected Device Picker (Full Height Below Status Bar)
 
     private var portraitDisconnectedPickerBody: some View {
         ScrollView(showsIndicators: false) {
-            VStack(spacing: 14) {
+            VStack(spacing: 16) {
                 compactMediaHeaderRow(showsPlayToggle: false)
                 statusNoticeBanner
                 airPlayDeviceGroup
                 dlnaDeviceGroup
             }
             .padding(.horizontal, 20)
-            .padding(.top, 4)
-            .padding(.bottom, 26)
+            .padding(.top, 6)
+            .padding(.bottom, 30)
         }
     }
 
-    // MARK: - Portrait State 2: Now Casting Console (Apple Music Immersive `.large`)
+    // MARK: - State 2: Now Casting Console (Monochrome Apple Music Layout)
 
     private var portraitNowCastingConsoleBody: some View {
         withCurrentPlayingState { isPlaying in
             GeometryReader { proxy in
                 let isTightHeight = proxy.size.height < 560
+                let topBreathing = min(max(proxy.size.height * 0.045, 10), 34)
                 let content = VStack(spacing: 0) {
                     statusNoticeBanner
+                        .padding(.horizontal, 20)
                         .padding(.bottom, activeStatusBannerText == nil ? 0 : 8)
 
-                    Spacer(minLength: isTightHeight ? 6 : 14)
+                    Spacer(minLength: topBreathing)
+                        .frame(maxHeight: isTightHeight ? 16 : 44)
 
-                    // Hero 16:9 Artwork with Apple Music play/pause breathing zoom
+                    // Hero 16:9 Artwork with Apple Music breathing scale
                     PlayerCastCoverArtwork(
                         coverURL: request.coverURL,
                         fallbackURL: request.coverFallbackURL,
                         cornerRadius: 18,
                         placeholderIconSize: 30
                     )
-                    .frame(maxWidth: min(proxy.size.width - 48, isTightHeight ? 320 : 380))
+                    .padding(.horizontal, 20)
                     .scaleEffect(
                         PlayerCastConsolePolicy.artworkScale(
                             isPlaying: isPlaying,
@@ -1055,7 +1043,7 @@ struct PlayerCastSheet: View {
                     )
                     .shadow(
                         color: .black.opacity(isPlaying ? 0.56 : 0.34),
-                        radius: isPlaying ? 26 : 12,
+                        radius: isPlaying ? 28 : 12,
                         x: 0,
                         y: isPlaying ? 16 : 6
                     )
@@ -1064,44 +1052,48 @@ struct PlayerCastSheet: View {
                         value: isPlaying
                     )
 
-                    Spacer(minLength: isTightHeight ? 14 : 24)
+                    Spacer(minLength: isTightHeight ? 18 : 28)
 
-                    // Title + UP主/Quality + Progressive Disclosure `···` Menu
-                    HStack(alignment: .top, spacing: 12) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(request.title)
-                                .font(.title3.weight(.semibold))
-                                .foregroundStyle(.white)
-                                .lineLimit(2)
-                                .multilineTextAlignment(.leading)
-                            Text(request.metadataSubtitle)
-                                .font(.subheadline)
-                                .foregroundStyle(Color.white.opacity(0.72))
-                                .lineLimit(1)
+                    // Lower Control Cluster (24pt horizontal inset)
+                    VStack(spacing: 0) {
+                        // Title + UP主/Quality + `···` Overflow Menu
+                        HStack(alignment: .center, spacing: 12) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(request.title)
+                                    .font(.title3.weight(.semibold))
+                                    .foregroundStyle(.white)
+                                    .lineLimit(2)
+                                    .multilineTextAlignment(.leading)
+                                Text(request.metadataSubtitle)
+                                    .font(.subheadline)
+                                    .foregroundStyle(Color.white.opacity(0.68))
+                                    .lineLimit(1)
+                            }
+                            Spacer(minLength: 4)
+                            consoleOverflowMenuButton
                         }
-                        Spacer(minLength: 4)
-                        consoleOverflowMenuButton
+
+                        // Progress Scrubber (VOD) or Live Status Pill
+                        scrubberSection
+                            .padding(.top, isTightHeight ? 18 : 24)
+
+                        // Thumb-Zone Transport Controls
+                        transportControlsRow(isPlaying: isPlaying)
+                            .padding(.top, isTightHeight ? 16 : 24)
+
+                        // Unified Sleek Hairline Volume Bar (No Box / No Giant Knob)
+                        volumeSection
+                            .padding(.top, isTightHeight ? 16 : 26)
                     }
+                    .padding(.horizontal, 24)
 
-                    // Progress Scrubber (VOD) or Live Status Pill
-                    scrubberSection(compact: false)
-                        .padding(.top, isTightHeight ? 16 : 22)
+                    Spacer(minLength: isTightHeight ? 14 : 26)
 
-                    // Thumb-Zone Transport Controls
-                    transportControlsRow(isPlaying: isPlaying, compact: false)
-                        .padding(.top, isTightHeight ? 14 : 20)
-
-                    // Volume Bar (MPVolumeView for AirPlay / Elastic Slider for DLNA)
-                    volumeSection(compact: false)
-                        .padding(.top, isTightHeight ? 14 : 20)
-
-                    Spacer(minLength: isTightHeight ? 10 : 18)
-
-                    // Persistent Apple Music-Style 3-Button Bottom Dock
+                    // Clean Symmetric Monochrome Bottom Dock
                     portraitBottomDock
-                        .padding(.bottom, 14)
+                        .padding(.horizontal, 24)
+                        .padding(.bottom, 16)
                 }
-                .padding(.horizontal, 24)
                 .frame(maxWidth: .infinity, minHeight: proxy.size.height)
 
                 if isTightHeight {
@@ -1113,24 +1105,24 @@ struct PlayerCastSheet: View {
         }
     }
 
-    // MARK: - Portrait State 3: In-Place Device Switcher (Collapsed Hero + Persistent Dock)
+    // MARK: - State 3: In-Place Device Switcher (Collapsed Hero + Persistent Dock)
 
     private var portraitInPlaceDeviceSwitcherBody: some View {
         VStack(spacing: 0) {
             compactMediaHeaderRow(showsPlayToggle: true)
                 .padding(.horizontal, 20)
                 .padding(.top, 2)
-                .padding(.bottom, 10)
+                .padding(.bottom, 12)
 
             ScrollView(showsIndicators: false) {
-                VStack(spacing: 14) {
+                VStack(spacing: 16) {
                     statusNoticeBanner
                     airPlayDeviceGroup
                     dlnaDeviceGroup
                 }
                 .padding(.horizontal, 20)
                 .padding(.top, 2)
-                .padding(.bottom, 16)
+                .padding(.bottom, 18)
             }
 
             Rectangle()
@@ -1140,20 +1132,41 @@ struct PlayerCastSheet: View {
             portraitBottomDock
                 .padding(.horizontal, 24)
                 .padding(.top, 10)
-                .padding(.bottom, 14)
+                .padding(.bottom, 16)
         }
     }
 
-    // MARK: - Portrait Bottom 3-Button Dock
+    // MARK: - Clean Symmetric Monochrome Bottom Dock
 
     private var portraitBottomDock: some View {
         HStack(spacing: 12) {
-            // Slot 1: Native AirPlay Route Picker
-            VStack(spacing: 4) {
-                PlayerAirPlayRoutePickerView(
-                    tintColor: .white,
-                    activeTintColor: UIColor(appTintColor),
+            // Slot 1: Full-area Native AirPlay Picker (Pure White Monochrome)
+            ZStack {
+                VStack(spacing: 5) {
+                    Image(systemName: "airplayvideo")
+                        .font(.system(size: 19, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 44, height: 26)
+                    Text("隔空播放")
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(Color.white.opacity(0.84))
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 8)
+                .background {
+                    if isAirPlayDockPressed {
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .fill(Color.white.opacity(0.16))
+                    }
+                }
+                .allowsHitTesting(false)
+
+                PlayerAirPlayFullAreaTriggerView(
                     prioritizesVideoDevices: true,
+                    accessibilityLabelText: "隔空播放，切换或断开 AirPlay 设备",
+                    onHighlightChange: { pressed in
+                        isAirPlayDockPressed = pressed
+                    },
                     onWillBeginPresentingRoutes: {
                         prepareAirPlayDirectStreamIfNeeded()
                     },
@@ -1164,26 +1177,10 @@ struct PlayerCastSheet: View {
                         }
                     }
                 )
-                .frame(width: 44, height: 28)
                 .accessibilityIdentifier("ui.player.cast.airPlayPicker")
-
-                Text("AirPlay")
-                    .font(.caption2.weight(.medium))
-                    .foregroundStyle(Color.white.opacity(0.86))
             }
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 8)
-            .background {
-                if (activeRoute.isAirPlay && !isShowingDeviceSwitcher) || highlightAirPlayDock {
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .fill(Color.white.opacity(highlightAirPlayDock ? 0.28 : 0.16))
-                        .overlay {
-                            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                .strokeBorder(Color.white.opacity(highlightAirPlayDock ? 0.46 : 0.24), lineWidth: 0.75)
-                        }
-                }
-            }
-            .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: highlightAirPlayDock)
+            .frame(height: 58)
 
             // Slot 2: In-Place Device Switcher
             Button {
@@ -1192,246 +1189,61 @@ struct PlayerCastSheet: View {
                     isShowingDeviceSwitcher.toggle()
                 }
             } label: {
-                VStack(spacing: 4) {
+                VStack(spacing: 5) {
                     Image(systemName: "tv")
                         .font(.system(size: 18, weight: .semibold))
                         .foregroundStyle(.white)
-                        .frame(width: 44, height: 28)
+                        .frame(width: 44, height: 26)
                     Text("切换设备")
                         .font(.caption2.weight(.medium))
-                        .foregroundStyle(Color.white.opacity(0.86))
+                        .foregroundStyle(Color.white.opacity(0.84))
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 8)
                 .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
             }
             .buttonStyle(.plain)
-            .biliPlayerLegibleClearGlass(
-                interactive: true,
-                in: RoundedRectangle(cornerRadius: 16, style: .continuous),
-                isEnabled: isShowingDeviceSwitcher
-            )
+            .background {
+                if isShowingDeviceSwitcher {
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .fill(Color.white.opacity(usesOpaqueSurface ? 0.24 : 0.16))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .strokeBorder(Color.white.opacity(0.24), lineWidth: 0.7)
+                        }
+                }
+            }
+            .frame(height: 58)
             .accessibilityLabel("切换投屏设备")
             .accessibilityIdentifier("ui.player.cast.switchDevice")
 
-            // Slot 3: Exit Casting
-            Button {
-                Haptics.light()
-                handleExitCasting()
-            } label: {
-                VStack(spacing: 4) {
-                    Image(systemName: "rectangle.portrait.and.arrow.right")
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.92))
-                        .frame(width: 44, height: 28)
-                    Text("退出投屏")
-                        .font(.caption2.weight(.medium))
-                        .foregroundStyle(Color.white.opacity(0.86))
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 8)
-                .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("退出投屏")
-            .accessibilityIdentifier("ui.player.cast.disconnect")
-        }
-    }
-
-    // MARK: - Landscape Fullscreen Right-Side Drawer
-
-    private var landscapeRoot: some View {
-        VStack(spacing: 0) {
-            landscapeHeaderBar
-                .padding(.horizontal, 14)
-                .padding(.top, 12)
-                .padding(.bottom, 8)
-
-            Rectangle()
-                .fill(Color.white.opacity(usesOpaqueSurface ? 0.22 : 0.10))
-                .frame(height: 0.6)
-
-            if activeRoute.isActive && landscapeTab == .console {
-                landscapeConsoleBody
-            } else {
-                landscapeDevicesBody
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-    }
-
-    private var landscapeHeaderBar: some View {
-        HStack(spacing: 8) {
-            if activeRoute.isActive {
-                HStack(spacing: 2) {
-                    landscapeSegmentButton(title: "遥控台", tab: .console)
-                    landscapeSegmentButton(title: "切换设备", tab: .devices)
-                }
-                .padding(3)
-                .background(Color.white.opacity(usesOpaqueSurface ? 0.18 : 0.12), in: Capsule())
-                .overlay {
-                    Capsule().strokeBorder(Color.white.opacity(0.16), lineWidth: 0.6)
-                }
-            } else {
-                Text("投屏到设备")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.white)
-            }
-
-            Spacer(minLength: 6)
-
-            if !activeRoute.isActive || landscapeTab == .devices {
-                refreshIconButton
-            }
-            closeIconButton(action: closeSheet, label: "关闭投屏抽屉")
-        }
-    }
-
-    private func landscapeSegmentButton(title: String, tab: LandscapeTab) -> some View {
-        let isSelected = landscapeTab == tab
-        return Button {
-            Haptics.light()
-            withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.88)) {
-                landscapeTab = tab
-            }
-        } label: {
-            Text(title)
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(isSelected ? .white : Color.white.opacity(0.68))
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .background {
-                    if isSelected {
-                        Capsule().fill(Color.white.opacity(0.24))
+            // Slot 3: Exit DLNA Casting (AirPlay exits directly via native AirPlay picker in Slot 1)
+            if activeRoute.isDLNA {
+                Button {
+                    Haptics.light()
+                    localFeedbackMessage = nil
+                    Task {
+                        await castManager.disconnect(stopRemote: true)
                     }
-                }
-                .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-    }
-
-    private var landscapeConsoleBody: some View {
-        withCurrentPlayingState { isPlaying in
-            ScrollView(showsIndicators: false) {
-                VStack(spacing: 12) {
-                    statusNoticeBanner
-
-                    // Compact horizontal hero
-                    HStack(alignment: .center, spacing: 10) {
-                        PlayerCastCoverArtwork(
-                            coverURL: request.coverURL,
-                            fallbackURL: request.coverFallbackURL,
-                            cornerRadius: 10,
-                            placeholderIconSize: 18
-                        )
-                        .frame(width: 86)
-
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(request.title)
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(.white)
-                                .lineLimit(2)
-                            HStack(spacing: 5) {
-                                Circle()
-                                    .fill(appTintColor)
-                                    .frame(width: 6, height: 6)
-                                Text("\(activeRoute.deviceName ?? "") · \(activeRoute.protocolBadge ?? "")")
-                                    .font(.caption)
-                                    .foregroundStyle(Color.white.opacity(0.72))
-                                    .lineLimit(1)
-                            }
-                        }
-                        Spacer(minLength: 2)
-                        consoleOverflowMenuButton
+                } label: {
+                    VStack(spacing: 5) {
+                        Image(systemName: "rectangle.portrait.and.arrow.right")
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.92))
+                            .frame(width: 44, height: 26)
+                        Text("退出投屏")
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(Color.white.opacity(0.84))
                     }
-
-                    scrubberSection(compact: true)
-
-                    transportControlsRow(isPlaying: isPlaying, compact: true)
-
-                    volumeSection(compact: true)
-
-                    // Compact footer actions
-                    HStack(spacing: 10) {
-                        if activeRoute.isDLNA {
-                            Button {
-                                Haptics.light()
-                                Task { await castManager.toggleLocalProxyAndRecast() }
-                            } label: {
-                                Label(
-                                    castManager.usesLocalProxy ? "代理已开" : "中转代理",
-                                    systemImage: castManager.usesLocalProxy ? "checkmark.shield.fill" : "shield"
-                                )
-                                .font(.caption.weight(.medium))
-                                .foregroundStyle(castManager.usesLocalProxy ? appTintColor : Color.white.opacity(0.86))
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 9)
-                                .background(contentCardBackground(cornerRadius: 12))
-                            }
-                            .buttonStyle(.plain)
-                        } else {
-                            HStack(spacing: 6) {
-                                PlayerAirPlayRoutePickerView(
-                                    tintColor: .white,
-                                    activeTintColor: UIColor(appTintColor),
-                                    prioritizesVideoDevices: true,
-                                    onWillBeginPresentingRoutes: {
-                                        prepareAirPlayDirectStreamIfNeeded()
-                                    },
-                                    onDidEndPresentingRoutes: {
-                                        castManager.refreshAirPlayRouteStatus()
-                                        if castManager.isAirPlayRouteActive {
-                                            prepareAirPlayDirectStreamIfNeeded()
-                                        }
-                                    }
-                                )
-                                .frame(width: 28, height: 28)
-                                Text("切换输出")
-                                    .font(.caption.weight(.medium))
-                                    .foregroundStyle(.white.opacity(0.88))
-                            }
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 5)
-                            .background(contentCardBackground(cornerRadius: 12))
-                        }
-
-                        Button {
-                            Haptics.light()
-                            handleExitCasting()
-                        } label: {
-                            Text("退出投屏")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.white)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 9)
-                        }
-                        .buttonStyle(.plain)
-                        .biliPlayerLegibleClearGlass(
-                            interactive: true,
-                            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        )
-                        .accessibilityIdentifier("ui.player.cast.disconnect")
-                    }
-                    .padding(.top, 2)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
+                    .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 12)
+                .buttonStyle(.plain)
+                .frame(height: 58)
+                .accessibilityLabel("退出投屏")
+                .accessibilityIdentifier("ui.player.cast.disconnect")
             }
-        }
-    }
-
-    private var landscapeDevicesBody: some View {
-        ScrollView(showsIndicators: false) {
-            VStack(spacing: 12) {
-                if !activeRoute.isActive {
-                    compactMediaHeaderRow(showsPlayToggle: false)
-                }
-                statusNoticeBanner
-                airPlayDeviceGroup
-                dlnaDeviceGroup
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
         }
     }
 
@@ -1480,35 +1292,39 @@ struct PlayerCastSheet: View {
                 Label("重新搜索局域网设备", systemImage: "arrow.clockwise")
             }
 
-            Divider()
-
-            Button(role: .destructive) {
-                Haptics.light()
-                handleExitCasting()
-            } label: {
-                Label("退出投屏", systemImage: "rectangle.portrait.and.arrow.right")
+            if activeRoute.isDLNA {
+                Divider()
+                Button(role: .destructive) {
+                    Haptics.light()
+                    localFeedbackMessage = nil
+                    Task {
+                        await castManager.disconnect(stopRemote: true)
+                    }
+                } label: {
+                    Label("退出投屏", systemImage: "rectangle.portrait.and.arrow.right")
+                }
             }
         } label: {
             Image(systemName: "ellipsis")
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(.white)
-                .frame(width: 32, height: 32)
+                .frame(width: 34, height: 34)
         }
         .biliPlayerLegibleClearGlass(interactive: true, in: Circle())
-        .biliPlayerExpandedHitTarget(horizontal: 6, vertical: 6)
+        .biliPlayerExpandedHitTarget(horizontal: 5, vertical: 5)
         .accessibilityLabel("更多投屏选项")
         .accessibilityIdentifier("ui.player.cast.moreMenu")
     }
 
     @ViewBuilder
-    private func scrubberSection(compact: Bool) -> some View {
+    private var scrubberSection: some View {
         if isEffectivelyLive {
             HStack(spacing: 8) {
                 Circle()
-                    .fill(Color.red)
-                    .frame(width: 8, height: 8)
-                Text("LIVE 直播中")
-                    .font((compact ? Font.caption : Font.footnote).weight(.semibold))
+                    .fill(Color.white)
+                    .frame(width: 7, height: 7)
+                Text("LIVE · 直播中")
+                    .font(.footnote.weight(.semibold))
                     .foregroundStyle(.white)
                 Spacer()
                 Text(request.qualityTitle ?? "实时流")
@@ -1516,7 +1332,7 @@ struct PlayerCastSheet: View {
                     .foregroundStyle(Color.white.opacity(0.68))
             }
             .padding(.horizontal, 14)
-            .padding(.vertical, compact ? 8 : 10)
+            .padding(.vertical, 10)
             .background(contentCardBackground(cornerRadius: 14))
         } else if activeRoute.isDLNA {
             dlnaScrubberRow
@@ -1564,24 +1380,20 @@ struct PlayerCastSheet: View {
                 Text(duration > 0 ? times.remaining : "--:--")
             }
             .font(.caption2.weight(.medium).monospacedDigit())
-            .foregroundStyle(Color.white.opacity(0.66))
+            .foregroundStyle(Color.white.opacity(0.64))
         }
     }
 
-    private func transportControlsRow(isPlaying: Bool, compact: Bool) -> some View {
-        let primarySize: CGFloat = compact ? 52 : 64
-        let secondarySize: CGFloat = compact ? 42 : 48
-        let spacing: CGFloat = compact ? 26 : 36
-
-        return HStack(spacing: spacing) {
+    private func transportControlsRow(isPlaying: Bool) -> some View {
+        HStack(spacing: 38) {
             Button {
                 Haptics.light()
                 seekCurrentCast(by: -15)
             } label: {
                 Image(systemName: "gobackward.15")
-                    .font(.system(size: compact ? 22 : 26, weight: .medium))
+                    .font(.system(size: 27, weight: .medium))
                     .foregroundStyle(.white)
-                    .frame(width: secondarySize, height: secondarySize)
+                    .frame(width: 48, height: 48)
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
@@ -1594,10 +1406,10 @@ struct PlayerCastSheet: View {
                 toggleCurrentCastPlayback()
             } label: {
                 Image(systemName: isPlaying ? "pause.fill" : "play.fill")
-                    .font(.system(size: compact ? 22 : 27, weight: .semibold))
+                    .font(.system(size: 28, weight: .semibold))
                     .foregroundStyle(.white)
                     .offset(x: isPlaying ? 0 : 1.5)
-                    .frame(width: primarySize, height: primarySize)
+                    .frame(width: 68, height: 68)
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
@@ -1610,9 +1422,9 @@ struct PlayerCastSheet: View {
                 seekCurrentCast(by: 15)
             } label: {
                 Image(systemName: "goforward.15")
-                    .font(.system(size: compact ? 22 : 26, weight: .medium))
+                    .font(.system(size: 27, weight: .medium))
                     .foregroundStyle(.white)
-                    .frame(width: secondarySize, height: secondarySize)
+                    .frame(width: 48, height: 48)
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
@@ -1624,13 +1436,13 @@ struct PlayerCastSheet: View {
     }
 
     @ViewBuilder
-    private func volumeSection(compact: Bool) -> some View {
+    private var volumeSection: some View {
         if activeRoute.isDLNA {
             if castManager.activeDevice?.renderingControlURL != nil {
-                HStack(spacing: 10) {
+                HStack(spacing: 12) {
                     Image(systemName: "speaker.fill")
-                        .font(.caption)
-                        .foregroundStyle(Color.white.opacity(0.66))
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(Color.white.opacity(0.62))
                         .accessibilityHidden(true)
 
                     PlayerCastElasticSlider(
@@ -1647,35 +1459,18 @@ struct PlayerCastSheet: View {
                     )
 
                     Image(systemName: "speaker.wave.3.fill")
-                        .font(.caption)
-                        .foregroundStyle(Color.white.opacity(0.66))
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(Color.white.opacity(0.62))
                         .accessibilityHidden(true)
 
                     Text("\(Int(dlnaVolumeValue.rounded()))%")
                         .font(.caption2.weight(.medium).monospacedDigit())
-                        .foregroundStyle(Color.white.opacity(0.66))
+                        .foregroundStyle(Color.white.opacity(0.64))
                         .frame(width: 34, alignment: .trailing)
                 }
             }
         } else if activeRoute.isAirPlay {
-            HStack(spacing: 10) {
-                Image(systemName: "speaker.fill")
-                    .font(.caption)
-                    .foregroundStyle(Color.white.opacity(0.66))
-                    .accessibilityHidden(true)
-
-                PlayerAirPlaySystemVolumeView()
-                    .frame(height: compact ? 28 : 32)
-                    .accessibilityLabel("隔空播放系统音量")
-
-                Image(systemName: "speaker.wave.3.fill")
-                    .font(.caption)
-                    .foregroundStyle(Color.white.opacity(0.66))
-                    .accessibilityHidden(true)
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, compact ? 4 : 6)
-            .background(contentCardBackground(cornerRadius: 14))
+            PlayerCastAirPlayVolumeRow()
         }
     }
 
@@ -1703,13 +1498,13 @@ struct PlayerCastSheet: View {
                         .lineLimit(1)
                     if let deviceName = activeRoute.deviceName {
                         Text("正在投屏 · \(deviceName)")
-                            .font(.caption)
-                            .foregroundStyle(appTintColor)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(Color.white.opacity(0.76))
                             .lineLimit(1)
                     } else {
                         Text(request.metadataSubtitle)
                             .font(.caption)
-                            .foregroundStyle(Color.white.opacity(0.68))
+                            .foregroundStyle(Color.white.opacity(0.66))
                             .lineLimit(1)
                     }
                 }
@@ -1745,7 +1540,7 @@ struct PlayerCastSheet: View {
         }
     }
 
-    // MARK: - Device Groups (Content Layer — Non-Glass Surfaces)
+    // MARK: - Device Groups (Monochrome High-Readability Cards, Whole AirPlay Card Tappable)
 
     private var airPlayDeviceGroup: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -1754,38 +1549,56 @@ struct PlayerCastSheet: View {
                 .foregroundStyle(Color.white.opacity(0.62))
                 .padding(.horizontal, 4)
 
-            HStack(spacing: 12) {
-                ZStack {
-                    Circle()
-                        .fill(Color.white.opacity(0.12))
-                        .frame(width: 34, height: 34)
-                    if isPreparingAirPlayStream {
-                        ProgressView()
-                            .controlSize(.small)
-                            .tint(.white)
+            ZStack {
+                HStack(spacing: 12) {
+                    ZStack {
+                        Circle()
+                            .fill(Color.white.opacity(activeRoute.isAirPlay ? 0.22 : 0.12))
+                            .frame(width: 36, height: 36)
+                        if isPreparingAirPlayStream {
+                            ProgressView()
+                                .controlSize(.small)
+                                .tint(.white)
+                        } else {
+                            Image(systemName: "airplayvideo")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(.white)
+                        }
+                    }
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("隔空播放（AirPlay）")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.white)
+                        Text(airPlayStatusSubtitle)
+                            .font(.caption)
+                            .foregroundStyle(Color.white.opacity(airPlayErrorMessage != nil ? 0.90 : 0.66))
+                            .lineLimit(2)
+                    }
+
+                    Spacer(minLength: 8)
+
+                    if activeRoute.isAirPlay {
+                        Image(systemName: "checkmark")
+                            .font(.footnote.weight(.bold))
+                            .foregroundStyle(.white)
                     } else {
-                        Image(systemName: "airplayvideo")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(activeRoute.isAirPlay ? appTintColor : .white)
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Color.white.opacity(0.48))
                     }
                 }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 13)
+                .background(contentCardBackground(cornerRadius: 16, isPressed: isAirPlayCardPressed))
+                .allowsHitTesting(false)
 
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("隔空播放（AirPlay）")
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(.white)
-                    Text(airPlayStatusSubtitle)
-                        .font(.caption)
-                        .foregroundStyle(airPlayErrorMessage != nil ? Color.orange : Color.white.opacity(0.66))
-                        .lineLimit(2)
-                }
-
-                Spacer(minLength: 6)
-
-                PlayerAirPlayRoutePickerView(
-                    tintColor: .white,
-                    activeTintColor: UIColor(appTintColor),
+                PlayerAirPlayFullAreaTriggerView(
                     prioritizesVideoDevices: true,
+                    accessibilityLabelText: "隔空播放，\(airPlayStatusSubtitle)",
+                    onHighlightChange: { pressed in
+                        isAirPlayCardPressed = pressed
+                    },
                     onWillBeginPresentingRoutes: {
                         prepareAirPlayDirectStreamIfNeeded()
                     },
@@ -1796,12 +1609,9 @@ struct PlayerCastSheet: View {
                         }
                     }
                 )
-                .frame(width: 44, height: 44)
-                .accessibilityIdentifier("ui.player.cast.airPlayPicker")
+                .accessibilityIdentifier("ui.player.cast.airPlayCard")
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .background(contentCardBackground(cornerRadius: 16))
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
     }
 
@@ -1834,15 +1644,15 @@ struct PlayerCastSheet: View {
                                     .tint(.white)
                                 Text("正在搜索同一 Wi-Fi 下的 DLNA 设备…")
                                     .font(.subheadline)
-                                    .foregroundStyle(Color.white.opacity(0.84))
+                                    .foregroundStyle(Color.white.opacity(0.86))
                             }
                         } else {
                             Text(castManager.searchErrorMessage ?? "未发现可用的局域网 DLNA 设备")
                                 .font(.subheadline.weight(.medium))
-                                .foregroundStyle(Color.white.opacity(0.86))
+                                .foregroundStyle(Color.white.opacity(0.88))
                             Text("请确保手机与电视或投影仪连接同一 Wi-Fi，并开启电视端的 DLNA / 投屏服务。")
                                 .font(.caption)
-                                .foregroundStyle(Color.white.opacity(0.58))
+                                .foregroundStyle(Color.white.opacity(0.60))
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     }
@@ -1858,21 +1668,21 @@ struct PlayerCastSheet: View {
                             HStack(spacing: 12) {
                                 ZStack {
                                     Circle()
-                                        .fill(Color.white.opacity(0.12))
-                                        .frame(width: 34, height: 34)
+                                        .fill(Color.white.opacity(isSelected ? 0.22 : 0.12))
+                                        .frame(width: 36, height: 36)
                                     Image(systemName: isSelected ? "tv.fill" : "tv")
                                         .font(.system(size: 14, weight: .semibold))
-                                        .foregroundStyle(isSelected ? appTintColor : .white)
+                                        .foregroundStyle(.white)
                                 }
 
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(device.friendlyName)
-                                        .font(.subheadline.weight(.medium))
+                                        .font(.subheadline.weight(.semibold))
                                         .foregroundStyle(.white)
                                         .lineLimit(1)
                                     Text(device.subtitleText)
                                         .font(.caption)
-                                        .foregroundStyle(Color.white.opacity(0.62))
+                                        .foregroundStyle(Color.white.opacity(0.64))
                                         .lineLimit(1)
                                 }
 
@@ -1881,11 +1691,11 @@ struct PlayerCastSheet: View {
                                 if isSelected {
                                     Image(systemName: "checkmark")
                                         .font(.footnote.weight(.bold))
-                                        .foregroundStyle(appTintColor)
+                                        .foregroundStyle(.white)
                                 }
                             }
                             .padding(.horizontal, 14)
-                            .padding(.vertical, 11)
+                            .padding(.vertical, 12)
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
@@ -1895,7 +1705,7 @@ struct PlayerCastSheet: View {
                             Rectangle()
                                 .fill(Color.white.opacity(0.10))
                                 .frame(height: 0.5)
-                                .padding(.leading, 60)
+                                .padding(.leading, 62)
                         }
                     }
                 }
@@ -1928,11 +1738,11 @@ struct PlayerCastSheet: View {
                 } else {
                     Image(systemName: "info.circle.fill")
                         .font(.caption)
-                        .foregroundStyle(Color.white.opacity(0.75))
+                        .foregroundStyle(Color.white.opacity(0.78))
                 }
                 Text(message)
                     .font(.caption)
-                    .foregroundStyle(Color.white.opacity(0.88))
+                    .foregroundStyle(Color.white.opacity(0.90))
                     .lineLimit(2)
                 Spacer(minLength: 0)
             }
@@ -1942,10 +1752,15 @@ struct PlayerCastSheet: View {
         }
     }
 
-    private func contentCardBackground(cornerRadius: CGFloat) -> some View {
+    private func contentCardBackground(cornerRadius: CGFloat, isPressed: Bool = false) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        let fillColor: Color = if usesOpaqueSurface {
+            isPressed ? Color(red: 0.20, green: 0.21, blue: 0.25) : Color(red: 0.135, green: 0.145, blue: 0.180)
+        } else {
+            Color.white.opacity(isPressed ? 0.17 : 0.09)
+        }
         return shape
-            .fill(usesOpaqueSurface ? Color(red: 0.135, green: 0.145, blue: 0.180) : Color.white.opacity(0.09))
+            .fill(fillColor)
             .overlay {
                 shape.strokeBorder(
                     Color.white.opacity(usesOpaqueSurface ? 0.24 : 0.11),
@@ -1964,9 +1779,9 @@ struct PlayerCastSheet: View {
             return "直连视频流获取失败：\(airPlayErrorMessage)"
         }
         if let route = castManager.airPlayRouteName {
-            return "已连接：\(route)（直连视频流）"
+            return "已连接：\(route) · 轻点切换或断开"
         }
-        return "默认直连视频流，轻点右侧图标选择设备"
+        return "轻点此处选择 Apple TV 或支持隔空播放的电视"
     }
 
     private func toggleCurrentCastPlayback() {
@@ -1983,23 +1798,6 @@ struct PlayerCastSheet: View {
             Task { await castManager.seek(by: delta) }
         } else {
             request.localPlayer?.seek(by: delta)
-        }
-    }
-
-    private func handleExitCasting() {
-        if activeRoute.isDLNA {
-            localFeedbackMessage = nil
-            Task {
-                await castManager.disconnect(stopRemote: true)
-            }
-        } else if activeRoute.isAirPlay {
-            request.pauseLocalPlayback()
-            localFeedbackMessage = "已暂停播放；轻点「AirPlay」选回 iPhone 即可断开隔空播放"
-            highlightAirPlayDock = true
-            Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 1_800_000_000)
-                highlightAirPlayDock = false
-            }
         }
     }
 

@@ -1766,3 +1766,28 @@
   2. AirPlay 与 DLNA 统一进入遥控台，封面呼吸缩放、点播进度拖拽/直播 `LIVE` 条、±15s、播放/暂停、原生系统音量（AirPlay）/ 电视音量（DLNA）及原地切换设备均流畅工作；
   3. 横屏全屏右侧抽屉「遥控台 / 切换设备」分段切换与浅色系统主题下的深色沉浸视觉一致；
   4. 弹窗各状态均无任何添加设备入口或过时提示文案。
+
+### 本轮优化与装机（2026-12-11：移除横屏投屏抽屉改回竖屏唤起、单尺寸无主题色满屏控台、优化 AirPlay 视觉与全卡片点击触发，Build 809）
+- **分支与工作区**：`/Users/rayc/Desktop/ccswift/build/worktrees/2.1.1`，分支 `2.1.1`（承接 `330301e6`，本地提交未推送；主仓 `/Users/rayc/Desktop/ccswift` 保持干净未改动）。6 处配置 `CURRENT_PROJECT_VERSION` 递增至 `809`（`MARKETING_VERSION = 2.1`）。
+- **已实现改动**：
+  1. **移除横屏投屏抽屉，横屏点投屏自动回到竖屏并唤起竖屏弹窗**（[PlayerCastSheet.swift](bili/Sources/Features/Player/PlayerCastSheet.swift)、[VideoDetailShellSurfaceHost.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellSurfaceHost.swift)、[LiveRoomSurfaceCoordinatorView.swift](bili/Sources/Features/Live/LiveRoomSurfaceCoordinatorView.swift)）：
+     - 删除 `PlayerCastLandscapeDrawerOverlay` 与横屏投屏状态；视频详情页与直播间在横屏/全屏态点投屏按钮时自动解锁防误触、退出全屏回到竖屏，待旋转过渡稳定后自动拉起竖屏投屏弹窗。
+  2. **竖屏弹窗锁定单一全高尺寸（除状态栏区域）并去除主题色**（[PlayerCastSheet.swift](bili/Sources/Features/Player/PlayerCastSheet.swift)、[VideoDetailView.swift](bili/Sources/Features/VideoDetail/VideoDetailView.swift)、[LiveRoomDetailView.swift](bili/Sources/Features/Live/LiveRoomDetailView.swift)）：
+     - `AppPlayerCastVideoSheetModifier` 固定为单档 `[.large]` 且关闭背景穿透，无论未连接还是已连接均只有一种覆盖除状态栏外全屏的大小。
+     - 弹窗内移除 `@Environment(\.appThemeTintColor)`，全部图标、状态指示、勾选、滑块与按钮改用纯白/中性灰高对比单色，避免在红/粉/暖色视频封面上发闷。
+  3. **优化 AirPlay 控台 UI 细节**（[PlayerCastSheet.swift](bili/Sources/Features/Player/PlayerCastSheet.swift)）：
+     - 新增 `PlayerCastConsolePolicy.routeHeaderPresentation(for:)` 去重顶部设备胶囊文案（`AVAudioSession` 返回 `"AirPlay"` 时不再重复显示 `AirPlay AirPlay`），并用纯白 `airplayvideo` / `tv` 图标替代红点。
+     - 去除突兀的外框大白滑块 `MPVolumeView`，改用复用于 `PlayerSystemControlsController` + 隐藏 `PlayerSystemControlsHostView` 的 Apple Music 细条弹性音量栏（`PlayerCastAirPlayVolumeRow`），与上方进度条视觉完全统一并实时双向同步物理音量键。
+     - 收紧顶部空白并平衡封面、元信息与 `68pt` 播放主钮纵距；底部 Dock 移除左侧异形方框与 AirPlay 下无法断开的冗余按钮，AirPlay 态为纯白对称双钮（`隔空播放 / 切换设备`），DLNA 态为纯白对称三钮（`隔空播放 / 切换设备 / 退出投屏`）。
+  4. **切换设备与未连接页 AirPlay 组件整张卡片全区域可点**（[PlayerCastSheet.swift](bili/Sources/Features/Player/PlayerCastSheet.swift)）：
+     - 新增 `PlayerAirPlayFullAreaContainerView` / `PlayerAirPlayFullAreaTriggerView` 覆盖整个 AirPlay 卡片与底部「隔空播放」按钮区域，点击卡片任意位置均触发系统原生 `AVRoutePickerView` 并带按压反馈。
+  5. **更新单元测试**（[PlayerDisplayLockAndCastingTests.swift](biliTests/PlayerDisplayLockAndCastingTests.swift)）：
+     - 新增单档 `.large` 与去重顶部胶囊单测 `testCastConsoleSingleFullHeightDetentAndDeduplicatedRouteHeader`，以及在 iOS 27 模拟器实测整张 `340×64` AirPlay 卡片左/中/右全热区命中并定位内部按钮的 `testAirPlayFullAreaContainerCoversEntireCardAndFindsRouteButton`。
+- **已验证结果**：
+  - 模拟器回归（Build `808`，`iPhone 18 Pro Max` / iOS `27.0` / `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`）：`PlayerDisplayLockAndCastingTests` **18/18 全部通过**（`** TEST SUCCEEDED **`），`PlayerCastSheet.swift` 与新增测试代码零编译告警。
+  - 真机编译与装机（Build `809`，共享 `Xcode-27` 缓存，`Release`）：`** BUILD SUCCEEDED **`（日志见 `build/logs/device-install-Release-build809.log`），签名校验通过（SHA-256 `d8771414c14ea2c36ae3d378bb06db11f6eae25eb38f854e967e0d2294bb7517`，Bundle ID `app.bamboo2779.brussels691`），已原位安装并拉起至真机 `RCe2027`（`devicectl` 核验 `2.1 (809)`）。
+- **待真机实测确认**：
+  1. 横屏全屏（视频详情与直播间）点击投屏按钮自动退回竖屏并自动弹出竖屏投屏页；
+  2. 竖屏投屏页在未连接/已连接/切换设备态均只有单一覆盖除状态栏外全屏的大小，且无主题色干扰、文字图标高对比清晰；
+  3. AirPlay 控台顶部不再出现 `AirPlay AirPlay`，细条音量栏视觉统一且与侧边音量键同步，底部按钮对称清爽；
+  4. 在选设备/切换设备页点击 AirPlay 卡片任意位置均可直接唤起系统隔空播放选择弹窗。

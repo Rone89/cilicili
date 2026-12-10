@@ -324,33 +324,55 @@ final class PlayerDisplayLockAndCastingTests: XCTestCase {
         XCTAssertEqual(dlnaPreferred.protocolBadge, "DLNA")
     }
 
-    func testCastConsolePortraitDynamicDetentExpansion() {
-        let pickerDetent = PlayerCastConsolePolicy.resolvedPickerDetent(
-            belowVideoHeight: 540.6,
-            portraitMaxFraction: nil
-        )
-        XCTAssertEqual(pickerDetent, .height(540))
+    func testCastConsoleSingleFullHeightDetentAndDeduplicatedRouteHeader() {
+        XCTAssertEqual(PlayerCastConsolePolicy.portraitSheetDetents, [.large])
 
-        let clampedPicker = PlayerCastConsolePolicy.resolvedPickerDetent(
-            belowVideoHeight: 180,
-            portraitMaxFraction: nil
-        )
-        XCTAssertEqual(clampedPicker, .height(PlayerCastConsolePolicy.minimumPickerDetentHeight))
-
-        let fractionPicker = PlayerCastConsolePolicy.resolvedPickerDetent(
-            belowVideoHeight: nil,
-            portraitMaxFraction: 0.68
-        )
-        XCTAssertEqual(fractionPicker, .fraction(0.68))
-
-        XCTAssertEqual(
-            PlayerCastConsolePolicy.preferredPortraitDetent(isAnyCastActive: false, pickerDetent: pickerDetent),
-            pickerDetent
+        let duplicateAirPlay = PlayerCastConsolePolicy.routeHeaderPresentation(
+            for: .airPlay(routeName: "AirPlay")
         )
         XCTAssertEqual(
-            PlayerCastConsolePolicy.preferredPortraitDetent(isAnyCastActive: true, pickerDetent: pickerDetent),
-            .large
+            duplicateAirPlay,
+            PlayerCastRouteHeaderPresentation(
+                iconSystemName: "airplayvideo",
+                title: "AirPlay",
+                trailingBadge: nil
+            )
         )
+
+        let namedAirPlay = PlayerCastConsolePolicy.routeHeaderPresentation(
+            for: .airPlay(routeName: "客厅 Apple TV")
+        )
+        XCTAssertEqual(
+            namedAirPlay,
+            PlayerCastRouteHeaderPresentation(
+                iconSystemName: "airplayvideo",
+                title: "客厅 Apple TV",
+                trailingBadge: "AirPlay"
+            )
+        )
+
+        let dlnaHeader = PlayerCastConsolePolicy.routeHeaderPresentation(
+            for: .dlna(deviceName: "客厅小米电视")
+        )
+        XCTAssertEqual(
+            dlnaHeader,
+            PlayerCastRouteHeaderPresentation(
+                iconSystemName: "tv",
+                title: "客厅小米电视",
+                trailingBadge: "DLNA"
+            )
+        )
+        XCTAssertNil(PlayerCastConsolePolicy.routeHeaderPresentation(for: .none))
+    }
+
+    @MainActor func testAirPlayFullAreaContainerCoversEntireCardAndFindsRouteButton() {
+        let container = PlayerAirPlayFullAreaContainerView(frame: CGRect(x: 0, y: 0, width: 340, height: 64))
+        container.layoutIfNeeded()
+
+        XCTAssertNotNil(container.hitTest(CGPoint(x: 18, y: 32), with: nil))
+        XCTAssertNotNil(container.hitTest(CGPoint(x: 170, y: 32), with: nil))
+        XCTAssertNotNil(container.hitTest(CGPoint(x: 322, y: 32), with: nil))
+        XCTAssertNotNil(PlayerAirPlayFullAreaContainerView.findRouteButton(in: container.routePickerView))
     }
 
     func testCastConsoleArtworkBreathingAndAccessibilityPolicy() {
