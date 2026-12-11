@@ -1,12 +1,12 @@
 # 开发接续状态
 
-更新于 2026-12-10（Asia/Shanghai）。本文件记录 `v2.0.3` 以来的活跃开发里程碑、测试结论与发布状态；`v2.0.3` 之前的早期历史记录已完整归档至 [DEVELOPMENT_STATUS_ARCHIVE.md](archive/DEVELOPMENT_STATUS_ARCHIVE.md)，历史专项排障/实验文档归档在 [docs/archive/](archive/)。
+更新于 2026-12-12（Asia/Shanghai）。本文件记录 `v2.0.3` 以来的活跃开发里程碑、测试结论与发布状态；`v2.0.3` 之前的早期历史记录已完整归档至 [DEVELOPMENT_STATUS_ARCHIVE.md](archive/DEVELOPMENT_STATUS_ARCHIVE.md)，历史专项排障/实验文档归档在 [docs/archive/](archive/)。
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 与 `origin/main` 同步于 `v2.1`（`110e687c`，标签 `v2.1`）
-- **当前最新版本**：`2.1`（Build `797`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.1
-- **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（Bundle ID：`com.rayc.cilicili`，SHA-256：`0975e70e5a57a6d30d0a5896ec4cf99cb02346b0575eebd7fa119dc351f20e18`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 与 `origin/main` 同步于 `v2.1.1`（Build `823`，标签 `v2.1.1`）
+- **当前最新版本**：`2.1.1`（Build `823`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.1.1
+- **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`21.80 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`ffcdabf5d3b1b0b319f343ffffb97dc4761e33d617c6059bf49e883f8aed34ec`）
 - **开发环境与约束**：
   - Xcode `27.1`，共享缓存 `build/DerivedData/Xcode-27`（通过 `python3 Scripts/build-cache.py run -- ...` 持锁复用）
   - 默认本地测试模拟器：`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`）；`iPhone Duo`（iOS 27.1，UDID `04780036-FD65-4893-BEC1-1401DD821C06`）仅在明确要求测试 Duo 时使用
@@ -2059,3 +2059,22 @@
 - **待真机实测确认**：
   1. 进入「我的」页滚到底部「关于」区域，确认 4 项 `28×28` 圆角图标徽章在浅色、深色与增加对比度模式下清晰克制，且与上方「存储与高级」「账号内容」标题左缘像素对齐；
   2. 分别验证检查更新点击/加载态、有更新时版本号徽章色彩不变、自动检查更新开关切换，以及项目地址单击打开与长按复制 2s 反馈均正常。
+
+### 本轮瘦身与正式发版（2026-12-12：方案 A 四套应用图标调色板去噪瘦身 + `actool --optimization space` 空间优化，并发布 GitHub Latest Release `v2.1.1`，Build 823）
+- **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（承接 `8a714b67`）。同步递增 [project.pbxproj](bili.xcodeproj/project.pbxproj) 全部 6 处目标配置 `CURRENT_PROJECT_VERSION`：`822` → **`823`**（保持 `MARKETING_VERSION = 2.1.1` 不变），并在 `bili` Debug 与 Release 构建配置中新增 `ASSETCATALOG_COMPILER_OPTIMIZATION = space;`。
+- **已实现改动**：
+  1. **12 张 1024×1024 应用图标 PNG 保边去噪与自适应调色板优化**（[bili/Assets.xcassets/](bili/Assets.xcassets/)：`AppIcon` / `AppIconPlay` / `AppIconKawaii` / `AppIconLegacy` 全部 4 套自动深浅/着色图标家族）：
+     - 实测对比 `MEDIANCUT` / `FASTOCTREE`、`Dither.NONE` vs `Dither.FLOYDSTEINBERG` 及阈值保边中值去噪在 `actool --optimization space` 下的真实 `Assets.car` 体积、PSNR 与 180px / 1024px 局部视觉对比图，选定 **5×5 阈值-8 保边中值去噪 + `Image.Quantize.MEDIANCUT`（浅/深色 256 色、灰度 Tinted 48 色、`kmeans=1`、`Dither.NONE`）**：在完整保留锐利文字与高光边缘、渐变无色带与噪点的前提下，12 张源 PNG 合计由 `7.94 MiB` 压缩至 `1.79 MiB`，PSNR 最低 **`39.41 dB`**、均值 **`40.90 dB`**（最高 `44.13 dB`）；`sips` 逐一复核全部 12 张均为 `1024×1024`、`hasAlpha: no`、`profile: sRGB built-in`。
+  2. **开启 Xcode 官方资产空间优化**（[project.pbxproj](bili.xcodeproj/project.pbxproj)）：
+     - 在 `bili` target 的 Debug 与 Release 配置启用 `ASSETCATALOG_COMPILER_OPTIMIZATION = space;`（令 `actool` 使用 `--optimization space` 的 `zip` 压缩模式替代高膨胀 `lzfse`）。
+- **已验证结果**：
+  - `actool` 资产编译校验：独立执行及模拟器/真机/未签名 IPA 构建日志均确认传入 `--optimization space` 且**零告警、零错误**。
+  - 模拟器单测（共享 `Xcode-27` 缓存，Build `2.1.1 (823)`，`iPhone 18 Pro Max` / iOS `27.0` / `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，`-parallel-testing-enabled NO`）：
+    - 全部 5 组指定回归套件 **44/44 全部通过**（`** TEST SUCCEEDED **`：`PlayerFormalPlaybackConfigurationTests` 3 项图标专项 3/3、`MineSearchCatalogTests` 6/6、`RootTabBarVisibilityTests` 25/25、`SettingsBackupTests` 5/5、`AppleHIGPartThreePlayerAndSheetsTests` 5/5），零新增告警。
+  - 真机编译与装机（`make device-install`，Build `2.1.1 (823)`，`Release`，日志 `build/logs/device-install-Release-20261212-022122.log`）：`** BUILD SUCCEEDED **`，签名校验通过（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `ca7bc8957ea7c474f5b37f03e37b0972f36411c011f78bc61392681ef1ab339f`），已原位安装并成功拉起至真机 `RCe2027`（`00008160-001C311028434036`）。
+  - 未签名 Release IPA 严验（`zsh Scripts/build-release-unsigned-ipa.sh`，日志 `build/logs/release-unsigned-ipa.log`）：
+    - **整包体积**：`41,681,512` B（`39.75 MiB`）→ **`22,859,361` B（`21.80 MiB`）**（缩减 **`17.95 MiB` / -45.2%**，比 `v2.1` 的 `28.21 MiB` 还小 `6.41 MiB`）。
+    - **`Assets.car` 体积**：未压缩 `22.15 MiB` → **`4.10 MiB`**（`4,294,600` B）；zip 压缩后 `21.89 MiB` → **`3.95 MiB`**（`4,137,390` B）。
+    - **包内元信息与签名校验**：`Info.plist` 精确校验 `CFBundleShortVersionString == 2.1.1`、`CFBundleVersion == 823`、`CFBundleIdentifier == com.rayc.cilicili`、`MinimumOSVersion == 26.1`、iPhone/iPad `CFBundleAlternateIcons` 精确包含 `AppIconPlay` / `AppIconKawaii` / `AppIconLegacy`；包内零 `_CodeSignature`、零 `embedded.mobileprovision`；SHA-256 为 `ffcdabf5d3b1b0b319f343ffffb97dc4761e33d617c6059bf49e883f8aed34ec`。
+- **发版状态**：
+  - 已推送 `origin/main`、在最新 `HEAD` 打附注标签 `v2.1.1` 并推送远端，同步在 GitHub 发布 Latest Release `v2.1.1`（附 `bili-release-unsigned.ipa` 与 `bili-release-unsigned.ipa.sha256`）。
