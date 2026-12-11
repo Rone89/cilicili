@@ -551,30 +551,30 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
         XCTAssertTrue(libraryStore.sponsorBlockEnabled)
         XCTAssertTrue(LibraryStore(userDefaults: defaults).sponsorBlockEnabled)
     }
-    @MainActor func testLibraryStoreDefaultsAppIconStyleToPlayGlassAndPersistsSelection() throws {
+    @MainActor func testLibraryStoreDefaultsAppIconStyleToClassicRefinedAndPersistsSelection() throws {
         let defaults = makeUserDefaults()
         let store = LibraryStore(userDefaults: defaults)
-        XCTAssertEqual(AppIconStyle.allCases, [.playGlass, .classicRefined, .kawaii, .legacy])
-        XCTAssertEqual(AppIconStyle.defaultStyle, .playGlass)
-        XCTAssertEqual(store.appIconStyle, .playGlass)
+        XCTAssertEqual(AppIconStyle.allCases, [.classicRefined, .playGlass, .kawaii, .legacy])
+        XCTAssertEqual(AppIconStyle.defaultStyle, .classicRefined)
+        XCTAssertEqual(store.appIconStyle, .classicRefined)
 
-        for style in [AppIconStyle.classicRefined, .kawaii, .legacy, .playGlass] {
+        for style in [AppIconStyle.playGlass, .kawaii, .legacy, .classicRefined] {
             store.setAppIconStyle(style)
             XCTAssertEqual(LibraryStore(userDefaults: defaults).appIconStyle, style)
         }
 
-        store.setAppIconStyle(.kawaii)
+        store.setAppIconStyle(.playGlass)
         let archive = SettingsBackupService.exportArchive(from: defaults)
         let restoredDefaults = makeUserDefaults()
         try SettingsBackupService.importArchive(archive, into: restoredDefaults)
-        XCTAssertEqual(LibraryStore(userDefaults: restoredDefaults).appIconStyle, .kawaii)
+        XCTAssertEqual(LibraryStore(userDefaults: restoredDefaults).appIconStyle, .playGlass)
     }
     @MainActor func testLibraryStoreHandlesLegacyAppIconPreferenceAndReconcilesRemovedAlternateIcons() {
         for legacyValue in ["light", "dark", "system", "unexpected"] {
             let defaults = makeUserDefaults()
             defaults.set(legacyValue, forKey: "cc.bili.appearance.appIconPreference.v1")
             let store = LibraryStore(userDefaults: defaults)
-            XCTAssertEqual(store.appIconStyle, .playGlass)
+            XCTAssertEqual(store.appIconStyle, .classicRefined)
             XCTAssertEqual(defaults.string(forKey: "cc.bili.appearance.appIconPreference.v1"), "system")
         }
 
@@ -584,16 +584,21 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
         aliasDefaults.set("legacyClassic", forKey: "cc.bili.appearance.appIconStyle.v1")
         XCTAssertEqual(LibraryStore(userDefaults: aliasDefaults).appIconStyle, .legacy)
 
+        XCTAssertEqual(AppIconController.reconciledStyle(forRemovedAlternateIconName: "AppIconClassic"), .classicRefined)
+        XCTAssertEqual(AppIconController.reconciledStyle(forRemovedAlternateIconName: "AppIconLight"), .classicRefined)
+        XCTAssertEqual(AppIconController.reconciledStyle(forRemovedAlternateIconName: "AppIconDark"), .classicRefined)
+        XCTAssertNil(AppIconController.reconciledStyle(forRemovedAlternateIconName: "AppIconPlay"))
+
         XCTAssertTrue(
             AppIconController.shouldUpdateAlternateIcon(
-                currentAlternateIconName: "AppIconLight",
-                targetStyle: .playGlass
+                currentAlternateIconName: "AppIconClassic",
+                targetStyle: .classicRefined
             )
         )
         XCTAssertTrue(
             AppIconController.shouldUpdateAlternateIcon(
-                currentAlternateIconName: "AppIconDark",
-                targetStyle: .playGlass
+                currentAlternateIconName: "AppIconLight",
+                targetStyle: .classicRefined
             )
         )
         XCTAssertTrue(
@@ -602,7 +607,7 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
                 targetStyle: .classicRefined
             )
         )
-        XCTAssertFalse(
+        XCTAssertTrue(
             AppIconController.shouldUpdateAlternateIcon(
                 currentAlternateIconName: nil,
                 targetStyle: .playGlass
@@ -610,19 +615,25 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
         )
         XCTAssertFalse(
             AppIconController.shouldUpdateAlternateIcon(
-                currentAlternateIconName: "AppIconClassic",
+                currentAlternateIconName: nil,
                 targetStyle: .classicRefined
+            )
+        )
+        XCTAssertFalse(
+            AppIconController.shouldUpdateAlternateIcon(
+                currentAlternateIconName: "AppIconPlay",
+                targetStyle: .playGlass
             )
         )
     }
     @MainActor func testAppIconStylesMapAllAlternateIconsPreviewAssetsAndBundleDeclarations() {
-        XCTAssertNil(AppIconStyle.playGlass.alternateIconName)
-        XCTAssertEqual(AppIconStyle.classicRefined.alternateIconName, "AppIconClassic")
+        XCTAssertNil(AppIconStyle.classicRefined.alternateIconName)
+        XCTAssertEqual(AppIconStyle.playGlass.alternateIconName, "AppIconPlay")
         XCTAssertEqual(AppIconStyle.kawaii.alternateIconName, "AppIconKawaii")
         XCTAssertEqual(AppIconStyle.legacy.alternateIconName, "AppIconLegacy")
         XCTAssertEqual(
             AppIconStyle.declaredAlternateIconNames,
-            ["AppIconClassic", "AppIconKawaii", "AppIconLegacy"]
+            ["AppIconPlay", "AppIconKawaii", "AppIconLegacy"]
         )
 
         for style in AppIconStyle.allCases {
@@ -641,7 +652,7 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
         XCTAssertNotNil(declaredAlternates, "Expected CFBundleAlternateIcons in compiled Info.plist")
         XCTAssertEqual(
             Set(declaredAlternates?.keys ?? [:].keys),
-            Set(["AppIconClassic", "AppIconKawaii", "AppIconLegacy"])
+            Set(["AppIconPlay", "AppIconKawaii", "AppIconLegacy"])
         )
     }
     @MainActor func testLibraryStoreDefaultsThemeTintToBilibiliPink() {

@@ -1,21 +1,21 @@
 import UIKit
 
 nonisolated enum AppIconStyle: String, CaseIterable, Identifiable, Sendable {
-    case playGlass
     case classicRefined
+    case playGlass
     case kawaii
     case legacy
 
-    static let defaultStyle: AppIconStyle = .playGlass
+    static let defaultStyle: AppIconStyle = .classicRefined
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
-        case .playGlass:
-            "液态播放"
         case .classicRefined:
             "经典精修"
+        case .playGlass:
+            "液态播放"
         case .kawaii:
             "灵动萌颜"
         case .legacy:
@@ -25,10 +25,10 @@ nonisolated enum AppIconStyle: String, CaseIterable, Identifiable, Sendable {
 
     var alternateIconName: String? {
         switch self {
-        case .playGlass:
-            nil
         case .classicRefined:
-            "AppIconClassic"
+            nil
+        case .playGlass:
+            "AppIconPlay"
         case .kawaii:
             "AppIconKawaii"
         case .legacy:
@@ -42,14 +42,14 @@ nonisolated enum AppIconStyle: String, CaseIterable, Identifiable, Sendable {
 
     func previewAssetName(isDark: Bool) -> String {
         switch (self, isDark) {
-        case (.playGlass, false):
-            "AppIconPreviewPlayLight"
-        case (.playGlass, true):
-            "AppIconPreviewPlayDark"
         case (.classicRefined, false):
             "AppIconPreviewClassicLight"
         case (.classicRefined, true):
             "AppIconPreviewClassicDark"
+        case (.playGlass, false):
+            "AppIconPreviewPlayLight"
+        case (.playGlass, true):
+            "AppIconPreviewPlayDark"
         case (.kawaii, false):
             "AppIconPreviewKawaiiLight"
         case (.kawaii, true):
@@ -80,6 +80,17 @@ nonisolated enum AppIconStyle: String, CaseIterable, Identifiable, Sendable {
 @MainActor enum AppIconController {
     static func resolvedTargetIconName(for style: AppIconStyle) -> String? {
         style.alternateIconName
+    }
+
+    static func reconciledStyle(forRemovedAlternateIconName iconName: String?) -> AppIconStyle? {
+        switch iconName {
+        case "AppIconClassic":
+            .classicRefined
+        case "AppIconLight", "AppIconDark":
+            .defaultStyle
+        default:
+            nil
+        }
     }
 
     static func shouldUpdateAlternateIcon(

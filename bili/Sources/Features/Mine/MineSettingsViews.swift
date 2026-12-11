@@ -559,14 +559,8 @@ nonisolated enum ThemeColorSettingsPolicy {
 private struct MineAppIconControl: View {
     @ObservedObject var libraryStore: LibraryStore
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
-    private var styleColumns: [GridItem] {
-        Array(
-            repeating: GridItem(.flexible(), spacing: 12),
-            count: dynamicTypeSize.isAccessibilitySize ? 2 : 4
-        )
-    }
+    private let styleColumns = Array(repeating: GridItem(.flexible(), spacing: 12), count: 4)
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -592,43 +586,34 @@ private struct MineAppIconControl: View {
         return Button {
             libraryStore.setAppIconStyle(style)
         } label: {
-            VStack(spacing: 6) {
-                Image(style.previewAssetName(isDark: colorScheme == .dark))
-                    .resizable()
-                    .scaledToFill()
-                    .frame(width: 56, height: 56)
-                    .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 13, style: .continuous)
-                            .stroke(Color(.separator).opacity(0.32), lineWidth: 0.75)
+            Image(style.previewAssetName(isDark: colorScheme == .dark))
+                .resizable()
+                .scaledToFill()
+                .frame(width: 56, height: 56)
+                .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 13, style: .continuous)
+                        .stroke(Color(.separator).opacity(0.32), lineWidth: 0.75)
+                }
+                .padding(3)
+                .overlay {
+                    if isSelected {
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .stroke(libraryStore.appTintColor, lineWidth: 2.2)
                     }
-                    .padding(3)
-                    .overlay {
-                        if isSelected {
-                            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                .stroke(libraryStore.appTintColor, lineWidth: 2.2)
-                        }
+                }
+                .overlay(alignment: .bottomTrailing) {
+                    if isSelected {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 16, weight: .semibold))
+                            .symbolRenderingMode(.palette)
+                            .foregroundStyle(.white, libraryStore.appTintColor)
+                            .offset(x: 2, y: 2)
+                            .accessibilityHidden(true)
                     }
-                    .overlay(alignment: .bottomTrailing) {
-                        if isSelected {
-                            Image(systemName: "checkmark.circle.fill")
-                                .font(.system(size: 16, weight: .semibold))
-                                .symbolRenderingMode(.palette)
-                                .foregroundStyle(.white, libraryStore.appTintColor)
-                                .offset(x: 2, y: 2)
-                                .accessibilityHidden(true)
-                        }
-                    }
-
-                Text(style.title)
-                    .font(.caption2.weight(isSelected ? .semibold : .regular))
-                    .foregroundStyle(isSelected ? .primary : .secondary)
-                    .multilineTextAlignment(.center)
-                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
-                    .minimumScaleFactor(0.8)
-            }
-            .frame(maxWidth: .infinity, minHeight: 80)
-            .contentShape(Rectangle())
+                }
+                .frame(maxWidth: .infinity, minHeight: 68)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel("\(style.title)应用图标")

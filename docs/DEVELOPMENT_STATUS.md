@@ -2019,3 +2019,22 @@
   1. 回到桌面确认默认主图标已更新为「液态播放（方案 A V2）」，切换系统浅色、深色与主屏着色（Tinted）模式时图标自动平滑切换；
   2. 进入「我的 → 显示与界面 → 应用图标」，确认 4 格预览按「液态播放 / 经典精修 / 灵动萌颜 / 怀旧原版」排列，随系统/App 浅深色实时更新预览图，依次切换 4 套图标均可在桌面正常生效且同样自动适配浅色、深色与着色模式；
   3. 重启 App 后已选图标风格保持持久不回跳。
+
+### 本轮微调与装机（2026-12-12：默认主图标改为「经典精修」并移除设置页图标下方视觉文字，Build 821）
+- **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（承接 `f8ca40e2`，本地提交未推送远端）。同步递增 [project.pbxproj](bili.xcodeproj/project.pbxproj) 全部 6 处目标配置 `CURRENT_PROJECT_VERSION`：`820` → **`821`**（保持 `MARKETING_VERSION = 2.1.1` 不变），并将 `bili` Debug / Release 的 `ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES` 精确更新为 `"AppIconPlay AppIconKawaii AppIconLegacy"`。
+- **已实现改动**：
+  1. **默认主图标调整为「经典精修」**（[bili/Assets.xcassets/](bili/Assets.xcassets/)、[AppIconStyle.swift](bili/Sources/App/AppIconStyle.swift)）：
+     - `AppIcon.appiconset` 改为存放经典精修三张 1024×1024 无 Alpha sRGB PNG（浅色 / 深色 / Tinted）；移除 `AppIconClassic.appiconset`，新增 `AppIconPlay.appiconset` 存放液态播放三张自动深浅/着色 PNG；`AppIconKawaii.appiconset` 与 `AppIconLegacy.appiconset` 保持不变。
+     - `AppIconStyle.defaultStyle` 切换为 `.classicRefined`（`alternateIconName == nil`），`allCases` 与展示顺序调整为 `.classicRefined`（默认）、`.playGlass`（`"AppIconPlay"`）、`.kawaii`（`"AppIconKawaii"`）、`.legacy`（`"AppIconLegacy"`）；兼容 Build 820 过渡（旧系统图标名 `"AppIconClassic"` 及旧 `"AppIconLight"`/`"AppIconDark"` 在启动时自动平滑归正至 `.classicRefined` / `nil`）。
+  2. **设置页图标选择器去除视觉文字、保留无障碍语义**（[MineSettingsViews.swift](bili/Sources/Features/Mine/MineSettingsViews.swift)）：
+     - `MineAppIconControl` 移除 4 枚图标缩略图各自下方的文字标题，仅保留干净的 4 枚圆角图标缩略图（随 `@Environment(\.colorScheme)` 实时切换浅/深色预览）、选中外圈高亮与勾选角标；完整保留每枚按钮的 `.accessibilityLabel`、`.accessibilityAddTraits(.isSelected)`、`.accessibilityIdentifier` 与 44pt+（`68pt`）舒适触控热区。
+  3. **单元测试同步更新**（[PlayerFormalPlaybackConfigurationTests.swift](biliTests/PlayerFormalPlaybackConfigurationTests.swift)）：
+     - 更新 3 项图标专项单测，校验默认 `.classicRefined` 与新顺序、持久化与备份往返、Build 820 `"AppIconClassic"` 及旧 `"AppIconLight"`/`"AppIconDark"` 归正、8 张预览图加载及编译产物 `Info.plist` 中 `CFBundleAlternateIcons` 精确集合 `{"AppIconPlay", "AppIconKawaii", "AppIconLegacy"}`。
+- **已验证结果**：
+  - 资产校验：`sips` 确认 12 张图标均为 1024×1024 无 Alpha sRGB；`xcrun actool` 独立编译及 Debug / Release 构建零资产警告、零错误；Debug 与 Release 产物 `Info.plist` 均精确声明主图标 `AppIcon` 与 3 组备选图标 `AppIconPlay` / `AppIconKawaii` / `AppIconLegacy`。
+  - 模拟器单测（共享 `Xcode-27` 缓存，Build `2.1.1 (821)`，`iPhone 18 Pro Max` / iOS `27.0` / `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，`-parallel-testing-enabled NO`）：
+    - 相关回归 **33/33 全部通过**（`** TEST SUCCEEDED **`：3 项应用图标专项 3/3、`RootTabBarVisibilityTests` 25/25、`SettingsBackupTests` 5/5），本次改动代码零新增编译告警。
+  - 真机编译与装机（`make device-install`，Build `2.1.1 (821)`，`Release`，日志 `build/logs/device-install-Release-20261212-012445.log`）：`** BUILD SUCCEEDED **`，签名校验通过（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `09df75de14534be968cf1407fc78b9453dc82ce1e7c0fba4b1bf87c7e84acb19`），已原位安装并成功拉起至真机 `RCe2027`（`00008160-001C311028434036`）。
+- **待真机实测确认**：
+  1. 回到桌面确认默认主图标为「经典精修」并随系统浅色/深色/着色模式自动切换；
+  2. 进入「我的 → 显示与界面 → 应用图标」，确认 4 枚图标下方无视觉文字、依次为经典精修/液态播放/灵动萌颜/怀旧原版且随浅深色实时刷新，依次切换均可生效并持久保存。

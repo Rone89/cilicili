@@ -1,7 +1,7 @@
 {
   "images": [
     {
-      "filename": "cilicili-play.png",
+      "filename": "cilicili-classic.png",
       "idiom": "universal",
       "platform": "ios",
       "size": "1024x1024"
@@ -13,7 +13,7 @@
           "value": "dark"
         }
       ],
-      "filename": "cilicili-play-dark.png",
+      "filename": "cilicili-classic-dark.png",
       "idiom": "universal",
       "platform": "ios",
       "size": "1024x1024"
@@ -25,7 +25,7 @@
           "value": "tinted"
         }
       ],
-      "filename": "cilicili-play-tinted.png",
+      "filename": "cilicili-classic-tinted.png",
       "idiom": "universal",
       "platform": "ios",
       "size": "1024x1024"
