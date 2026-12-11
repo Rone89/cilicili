@@ -1844,9 +1844,9 @@
      - 新增 4 组单测覆盖进页暂停/AirPlay 接管自动续播/未投屏退出续播/DLNA 返回维持暂停、16:9 占位状态与 `<` 逐级返回及 DLNA 中转提示条件、`overFullScreen` 容器与左缘手势配置、以及 `PlayerStateViewModel.pauseForAppBackground()` 在 `isExternalPlaybackActive == true` 下的真实豁免（该测试类增至 24 项）。
 - **已验证结果**：
   - 模拟器回归（共享 `Xcode-27` 缓存，Build `2.1 (811)`，`iPhone 18 Pro Max` / iOS `27.0` / `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，`-parallel-testing-enabled NO`）：5 组套件共 **67/67 全部通过**（`PlayerDisplayLockAndCastingTests` 24/24、`AppleHIGPartThreePlayerAndSheetsTests` 5/5、`LiveRoomPlaybackLifecycleTests` 8/8、`SheetAppearanceAndTitleWrapTests` 5/5、`RootTabBarVisibilityTests` 25/25），`PlayerCastSheet.swift`、`LiveRoomSurfaceCoordinatorView.swift` 及本次新增单测零编译告警。
-  - 真机 Release 编译与签名（Build `2.1 (811)`，日志 `build/logs/device-install-Release-20261211-154435.log`）：`** BUILD SUCCEEDED **`，签名校验通过（Bundle ID `app.bamboo2779.brussels691`，已签名产物 SHA-256 `b4e8726bac988250836a495b6d6f64779314ef41ff58ecfe6cc8d55f452ed390`）；安装传输阶段因真机 `RCe2027` 处于休眠/离线未建立可信连接失败（首次 `CoreDeviceError 4000 / NWError 60` 超时，`make device-resign` 复试返回 `CoreDeviceError 4016 / CurrentlyAssertableStates = ()`）。
-- **待真机装机与实测确认**：
-  - 待唤醒/连接真机 `RCe2027` 后执行 `make device-resign`（复用已编译的 Build 811 `.app`，无需重编）完成安装，并核验：
+  - 真机编译与装机（Build `2.1 (811)`，`Release`，日志 `build/logs/device-install-Release-20261211-154435.log` + `make device-resign`）：`** BUILD SUCCEEDED **`，签名校验通过（Bundle ID `app.bamboo2779.brussels691`，最终装机产物 SHA-256 `c5d10366d6783c0f3bbf5ad679f2d64b917bb1956572f069f61b4d0d0ee90382`），已原位安装并成功拉起至真机 `RCe2027`（`00008160-001C311028434036`）。
+- **待真机实测确认**：
+  - 已在真机 `RCe2027` 拉起 Build `2.1 (811)`，待实测核验：
     1. 独立全屏投屏页右推入/左缘右滑跟手返回（含切换设备态先回遥控台、遥控台态回播放器）及顶部 `<` / `×` 交互；
     2. 进投屏页本机立即暂停、未投屏返回自动续播、进页后选隔空播放自动恢复不卡帧、AirPlay 锁屏电视不断播；
     3. DLNA 与隔空播放中返回详情页/直播间时 16:9 占位覆盖层的「回到投屏页 / 结束投屏回本机」及 DLNA 开启本机中转后的前台亮屏提示。
