@@ -1381,6 +1381,15 @@ enum PlayerScrubInteractionSource: String, Sendable {
         guard ActivePlaybackCoordinator.shared.isActive(self) else { return false }
         syncPictureInPictureState()
         if isPictureInPictureActive, !pausesActivePictureInPicture { return false }
+        if isExternalPlaybackActive {
+            engine.setBackgroundPlaybackEnabled(true)
+            let now = CACurrentMediaTime()
+            if now - lastBackgroundPlaybackNowPlayingSyncAt > 0.2 {
+                lastBackgroundPlaybackNowPlayingSyncAt = now
+                syncRemotePlaybackControls(forceNowPlayingTimeUpdate: true)
+            }
+            return false
+        }
         if continuesPlaybackInBackground {
             // Audio-only playback and opted-in recorded-video playback stay active.
             // Detach video presentation sinks immediately unless auto-inline PiP will

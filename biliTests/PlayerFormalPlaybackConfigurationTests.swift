@@ -1785,6 +1785,7 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
     var lastFailureReason: HLSBridgeFailureReason?
     var supportsPictureInPicture = false
     var isPictureInPictureActive = false
+    var isExternalPlaybackActive = false
     var usesNativePlaybackControls = false
     var diagnostics = PlayerEngineDiagnostics.empty
     var presentationSize = CGSize(width: 1920, height: 1080)
@@ -1830,6 +1831,7 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
     private(set) var lastSeekTime: TimeInterval?
     private(set) var temporaryAudioSuppressionValues: [Bool] = []
     private(set) var pictureInPictureEnabledValues: [Bool] = []
+    private(set) var backgroundPlaybackEnabledValues: [Bool] = []
     private(set) var stopPictureInPictureCallCount = 0
     init(isPlaying: Bool) { self.isPlaying = isPlaying }
     func attachSurface(_: UIView) {}
@@ -1904,6 +1906,7 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
     func setMuted(_ isMuted: Bool) { self.isMuted = isMuted }
     func setTemporaryAudioSuppressed(_ isSuppressed: Bool) { temporaryAudioSuppressionValues.append(isSuppressed) }
     func setPictureInPictureEnabled(_ isEnabled: Bool) { pictureInPictureEnabledValues.append(isEnabled) }
+    func setBackgroundPlaybackEnabled(_ isEnabled: Bool) { backgroundPlaybackEnabledValues.append(isEnabled) }
     func seek(toTime time: TimeInterval) -> TimeInterval? {
         seekCallCount += 1
         lastSeekTime = time

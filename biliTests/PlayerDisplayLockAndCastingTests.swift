@@ -573,4 +573,213 @@ final class PlayerDisplayLockAndCastingTests: XCTestCase {
         XCTAssertEqual(longTimes.elapsed, "1:01:05")
         XCTAssertEqual(longTimes.remaining, "-05:35")
     }
+
+    // MARK: - 6. 独立全屏投屏页、本机暂停与 16:9 占位策略 (Build 811)
+
+    func testCastEntryPauseAirPlayTakeoverAutoResumeAndExitResumePolicies() {
+        // 1. 正常本地播放中进入投屏页（未连任何设备）-> 自动暂停本机并标记进页暂停
+        let entryPlaying = PlayerCastLocalPlaybackSessionPolicy.shouldPauseOnCastEntry(
+            wasLocallyPlaying: true,
+            isExternalPlaybackActive: false,
+            isDLNAActive: false
+        )
+        XCTAssertTrue(entryPlaying.shouldPauseLocalPlayer)
+        XCTAssertTrue(entryPlaying.pausedLocallyForCastEntry)
+
+        // 2. 进页前原本就是暂停态 -> 不额外暂停，退出也不自动播放
+        let entryPaused = PlayerCastLocalPlaybackSessionPolicy.shouldPauseOnCastEntry(
+            wasLocallyPlaying: false,
+            isExternalPlaybackActive: false,
+            isDLNAActive: false
+        )
+        XCTAssertFalse(entryPaused.shouldPauseLocalPlayer)
+        XCTAssertFalse(entryPaused.pausedLocallyForCastEntry)
+
+        // 3. AirPlay 外部播放激活中进入投屏页 -> 绝不调用 player.pause()，防止把电视停掉
+        let entryAirPlay = PlayerCastLocalPlaybackSessionPolicy.shouldPauseOnCastEntry(
+            wasLocallyPlaying: true,
+            isExternalPlaybackActive: true,
+            isDLNAActive: false
+        )
+        XCTAssertFalse(entryAirPlay.shouldPauseLocalPlayer)
+        XCTAssertFalse(entryAirPlay.pausedLocallyForCastEntry)
+
+        // 4. 进页暂停后用户选择了 AirPlay -> 自动恢复 AVPlayer 防止电视定格
+        XCTAssertTrue(
+            PlayerCastLocalPlaybackSessionPolicy.shouldResumeLocalPlayerOnAirPlayTakeover(
+                pausedLocallyForCastEntry: true,
+                userManuallyPausedInCastPage: false,
+                isAirPlayActive: true,
+                isDLNAActive: false
+            )
+        )
+        XCTAssertFalse(
+            PlayerCastLocalPlaybackSessionPolicy.shouldResumeLocalPlayerOnAirPlayTakeover(
+                pausedLocallyForCastEntry: true,
+                userManuallyPausedInCastPage: true,
+                isAirPlayActive: true,
+                isDLNAActive: false
+            )
+        )
+
+        // 5. 未连接任何设备退出投屏页 -> 恢复本机播放
+        XCTAssertTrue(
+            PlayerCastLocalPlaybackSessionPolicy.shouldResumeLocalPlayerOnCastExit(
+                pausedLocallyForCastEntry: true,
+                userManuallyPausedInCastPage: false,
+                isDLNAActive: false,
+                isAirPlayActive: false
+            )
+        )
+
+        // 6. DLNA 投屏中退出投屏页 -> 本机保持暂停（避免双端出声）
+        XCTAssertFalse(
+            PlayerCastLocalPlaybackSessionPolicy.shouldResumeLocalPlayerOnCastExit(
+                pausedLocallyForCastEntry: true,
+                userManuallyPausedInCastPage: false,
+                isDLNAActive: true,
+                isAirPlayActive: false
+            )
+        )
+
+        // 7. AirPlay 外部播放期间切后台/锁屏豁免停播
+        XCTAssertFalse(PlayerCastLocalPlaybackSessionPolicy.shouldAllowAppBackgroundPause(isExternalPlaybackActive: true))
+        XCTAssertTrue(PlayerCastLocalPlaybackSessionPolicy.shouldAllowAppBackgroundPause(isExternalPlaybackActive: false))
+    }
+
+    func testCastPlaceholderOverlayBackNavigationAndLocalProxyNoticePolicies() {
+        let dlnaRoute = PlayerCastActiveRoute.dlna(deviceName: "客厅电视")
+        let airPlayNamed = PlayerCastActiveRoute.airPlay(routeName: "客厅 Apple TV")
+        let airPlayGeneric = PlayerCastActiveRoute.airPlay(routeName: "AirPlay")
+
+        let dlnaPlaying = PlayerCastPlaceholderOverlayPolicy.resolve(
+            activeRoute: dlnaRoute,
+            dlnaTransportState: .playing,
+            isFullscreen: false,
+            isAudioOnly: false,
+            isCastPagePresented: false
+        )
+        XCTAssertEqual(dlnaPlaying?.statusHeadline, "正在 客厅电视 投屏")
+        XCTAssertEqual(dlnaPlaying?.statusSubtitle, "播放中")
+        XCTAssertEqual(dlnaPlaying?.showsAirPlayRoutePickerForExit, false)
+
+        let dlnaBuffering = PlayerCastPlaceholderOverlayPolicy.resolve(
+            activeRoute: dlnaRoute,
+            dlnaTransportState: .transitioning,
+            isFullscreen: false,
+            isAudioOnly: false,
+            isCastPagePresented: false
+        )
+        XCTAssertEqual(dlnaBuffering?.statusSubtitle, "设备缓冲中…")
+
+        let airPlayGenericPlaceholder = PlayerCastPlaceholderOverlayPolicy.resolve(
+            activeRoute: airPlayGeneric,
+            dlnaTransportState: .unknown,
+            isFullscreen: false,
+            isAudioOnly: false,
+            isCastPagePresented: false
+        )
+        XCTAssertEqual(airPlayGenericPlaceholder?.statusHeadline, "正在通过隔空播放投屏")
+        XCTAssertEqual(airPlayGenericPlaceholder?.showsAirPlayRoutePickerForExit, true)
+
+        let airPlayNamedPlaceholder = PlayerCastPlaceholderOverlayPolicy.resolve(
+            activeRoute: airPlayNamed,
+            dlnaTransportState: .unknown,
+            isFullscreen: false,
+            isAudioOnly: false,
+            isCastPagePresented: false
+        )
+        XCTAssertEqual(airPlayNamedPlaceholder?.statusHeadline, "正在 客厅 Apple TV 投屏")
+
+        // 全屏 / 音频模式 / 投屏页已打开 / 未投屏 -> 不显示 16:9 占位层
+        XCTAssertNil(
+            PlayerCastPlaceholderOverlayPolicy.resolve(
+                activeRoute: dlnaRoute, dlnaTransportState: .playing,
+                isFullscreen: true, isAudioOnly: false, isCastPagePresented: false
+            )
+        )
+        XCTAssertNil(
+            PlayerCastPlaceholderOverlayPolicy.resolve(
+                activeRoute: dlnaRoute, dlnaTransportState: .playing,
+                isFullscreen: false, isAudioOnly: true, isCastPagePresented: false
+            )
+        )
+        XCTAssertNil(
+            PlayerCastPlaceholderOverlayPolicy.resolve(
+                activeRoute: dlnaRoute, dlnaTransportState: .playing,
+                isFullscreen: false, isAudioOnly: false, isCastPagePresented: true
+            )
+        )
+        XCTAssertNil(
+            PlayerCastPlaceholderOverlayPolicy.resolve(
+                activeRoute: .none, dlnaTransportState: .unknown,
+                isFullscreen: false, isAudioOnly: false, isCastPagePresented: false
+            )
+        )
+
+        // 左上角 < 逐级返回策略
+        XCTAssertEqual(
+            PlayerCastConsolePolicy.backNavigationAction(isShowingDeviceSwitcher: true, isRouteActive: true),
+            .returnToConsole
+        )
+        XCTAssertEqual(
+            PlayerCastConsolePolicy.backNavigationAction(isShowingDeviceSwitcher: false, isRouteActive: true),
+            .dismissCastPage
+        )
+        XCTAssertEqual(
+            PlayerCastConsolePolicy.backNavigationAction(isShowingDeviceSwitcher: true, isRouteActive: false),
+            .dismissCastPage
+        )
+
+        // DLNA 本机中转前台亮屏提示仅在 DLNA + usesLocalProxy 时展示
+        XCTAssertTrue(PlayerCastConsolePolicy.showsLocalProxyForegroundNotice(activeRoute: dlnaRoute, usesLocalProxy: true))
+        XCTAssertFalse(PlayerCastConsolePolicy.showsLocalProxyForegroundNotice(activeRoute: dlnaRoute, usesLocalProxy: false))
+        XCTAssertFalse(PlayerCastConsolePolicy.showsLocalProxyForegroundNotice(activeRoute: airPlayNamed, usesLocalProxy: true))
+    }
+
+    @MainActor func testOverFullScreenCastContainerConfiguresPresentationStyleAndEdgeSwipe() {
+        let bridge = PlayerCastNavigationBridge()
+        let container = PlayerCastFullScreenContainerViewController(
+            rootView: AnyView(Color.black),
+            navigationBridge: bridge,
+            onDismissed: {}
+        )
+        container.loadViewIfNeeded()
+
+        XCTAssertEqual(container.modalPresentationStyle, .overFullScreen)
+        XCTAssertTrue(container.modalPresentationCapturesStatusBarAppearance)
+        XCTAssertEqual(container.preferredStatusBarStyle, .lightContent)
+        XCTAssertEqual(container.overrideUserInterfaceStyle, .dark)
+
+        let edgePan = container.view.gestureRecognizers?.compactMap { $0 as? UIScreenEdgePanGestureRecognizer }.first
+        XCTAssertNotNil(edgePan)
+        XCTAssertEqual(edgePan?.edges, .left)
+
+        bridge.isRouteActive = true
+        bridge.isShowingDeviceSwitcher = true
+        XCTAssertTrue(bridge.canPopToConsole)
+        bridge.isShowingDeviceSwitcher = false
+        XCTAssertFalse(bridge.canPopToConsole)
+    }
+
+    @MainActor func testPlayerStateViewModelSkipsAppBackgroundPauseWhenExternalPlaybackIsActive() {
+        let engine = PlayerLifecycleEngineSpy(isPlaying: true)
+        engine.isExternalPlaybackActive = true
+        let viewModel = PlayerStateViewModel(
+            videoURL: nil,
+            audioURL: nil,
+            title: "AirPlay 锁屏保护测试",
+            referer: "https://www.bilibili.com",
+            engine: engine
+        )
+        viewModel.setBackgroundPlaybackEnabled(false)
+        ActivePlaybackCoordinator.shared.activate(viewModel)
+        defer { viewModel.stop() }
+
+        let didPause = viewModel.pauseForAppBackground()
+        XCTAssertFalse(didPause)
+        XCTAssertEqual(engine.backgroundPauseCallCount, 0)
+        XCTAssertEqual(engine.pauseCallCount, 0)
+        XCTAssertEqual(engine.backgroundPlaybackEnabledValues.last, true)
+    }
 }

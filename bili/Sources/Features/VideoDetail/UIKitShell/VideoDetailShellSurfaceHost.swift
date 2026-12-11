@@ -2452,6 +2452,22 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
                     }.opacity(isBareSurfaceTransitionActive ? 0 : 1).allowsHitTesting(!isBareSurfaceTransitionActive)
                 }
                 if showsCenterPlaybackControl { centerPlaybackControl.zIndex(5) }
+                PlayerActiveCastPlaceholderOverlay(
+                    isFullscreen: isFullscreenOverlayActive || isBareSurfaceTransitionActive,
+                    isAudioOnly: isAudioOnlyPlayback,
+                    isCastPagePresented: isPortraitCastPresented,
+                    onReturnToCastPage: presentCast,
+                    onExitCastToLocal: { resumeTime in
+                        if let resumeTime, resumeTime > 1 {
+                            let duration = viewModel.playbackClock.duration ?? viewModel.displayDuration ?? 0
+                            if duration > 0 {
+                                let progress = min(max(resumeTime / duration, 0), 1)
+                                viewModel.seek(to: progress)
+                            }
+                        }
+                        viewModel.play()
+                    }
+                ).zIndex(6.5)
                 if !isAudioOnlyPlayback {
                     VideoDetailPlayerSurfaceSubtitleLayer(
                         store: detailViewModel.subtitleRenderStore, controlsVisibility: playbackControlsVisibility,

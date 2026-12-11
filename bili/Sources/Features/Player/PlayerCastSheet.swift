@@ -1,4 +1,5 @@
 import AVKit
+import Combine
 import MediaPlayer
 import SwiftUI
 import UIKit
@@ -66,6 +67,121 @@ nonisolated struct PlayerCastDisplayedMedia: Equatable, Sendable {
     }
 }
 
+nonisolated enum PlayerCastBackNavigationAction: Equatable, Sendable {
+    case returnToConsole
+    case dismissCastPage
+}
+
+nonisolated struct PlayerCastEntryPauseDecision: Equatable, Sendable {
+    let shouldPauseLocalPlayer: Bool
+    let pausedLocallyForCastEntry: Bool
+}
+
+nonisolated enum PlayerCastLocalPlaybackSessionPolicy {
+    static func shouldPauseOnCastEntry(
+        wasLocallyPlaying: Bool,
+        isExternalPlaybackActive: Bool,
+        isDLNAActive: Bool
+    ) -> PlayerCastEntryPauseDecision {
+        // Never pause AVPlayer when AirPlay external playback owns the screen.
+        if isExternalPlaybackActive {
+            return PlayerCastEntryPauseDecision(
+                shouldPauseLocalPlayer: false,
+                pausedLocallyForCastEntry: false
+            )
+        }
+        if isDLNAActive {
+            return PlayerCastEntryPauseDecision(
+                shouldPauseLocalPlayer: wasLocallyPlaying,
+                pausedLocallyForCastEntry: false
+            )
+        }
+        if wasLocallyPlaying {
+            return PlayerCastEntryPauseDecision(
+                shouldPauseLocalPlayer: true,
+                pausedLocallyForCastEntry: true
+            )
+        }
+        return PlayerCastEntryPauseDecision(
+            shouldPauseLocalPlayer: false,
+            pausedLocallyForCastEntry: false
+        )
+    }
+
+    static func shouldResumeLocalPlayerOnAirPlayTakeover(
+        pausedLocallyForCastEntry: Bool,
+        userManuallyPausedInCastPage: Bool,
+        isAirPlayActive: Bool,
+        isDLNAActive: Bool
+    ) -> Bool {
+        pausedLocallyForCastEntry && !userManuallyPausedInCastPage && isAirPlayActive && !isDLNAActive
+    }
+
+    static func shouldResumeLocalPlayerOnCastExit(
+        pausedLocallyForCastEntry: Bool,
+        userManuallyPausedInCastPage: Bool,
+        isDLNAActive: Bool,
+        isAirPlayActive: Bool
+    ) -> Bool {
+        pausedLocallyForCastEntry && !userManuallyPausedInCastPage && !isDLNAActive && !isAirPlayActive
+    }
+
+    static func shouldAllowAppBackgroundPause(isExternalPlaybackActive: Bool) -> Bool {
+        !isExternalPlaybackActive
+    }
+}
+
+nonisolated struct PlayerCastPlaceholderPresentation: Equatable, Sendable {
+    let route: PlayerCastActiveRoute
+    let deviceName: String
+    let statusHeadline: String
+    let statusSubtitle: String
+    let showsAirPlayRoutePickerForExit: Bool
+}
+
+nonisolated enum PlayerCastPlaceholderOverlayPolicy {
+    static func resolve(
+        activeRoute: PlayerCastActiveRoute,
+        dlnaTransportState: DLNATransportState,
+        isFullscreen: Bool,
+        isAudioOnly: Bool,
+        isCastPagePresented: Bool
+    ) -> PlayerCastPlaceholderPresentation? {
+        guard !isFullscreen, !isAudioOnly, !isCastPagePresented else { return nil }
+        switch activeRoute {
+        case .none:
+            return nil
+        case .dlna(let name):
+            let stateText: String = switch dlnaTransportState {
+            case .playing: "播放中"
+            case .paused: "已暂停"
+            case .transitioning: "设备缓冲中…"
+            case .stopped: "已停止"
+            case .noMedia: "等待播放"
+            case .unknown: "已连接"
+            }
+            return PlayerCastPlaceholderPresentation(
+                route: activeRoute,
+                deviceName: name,
+                statusHeadline: "正在 \(name) 投屏",
+                statusSubtitle: stateText,
+                showsAirPlayRoutePickerForExit: false
+            )
+        case .airPlay(let name):
+            let headline = name.localizedCaseInsensitiveContains("airplay")
+                ? "正在通过隔空播放投屏"
+                : "正在 \(name) 投屏"
+            return PlayerCastPlaceholderPresentation(
+                route: activeRoute,
+                deviceName: name,
+                statusHeadline: headline,
+                statusSubtitle: "隔空播放进行中",
+                showsAirPlayRoutePickerForExit: true
+            )
+        }
+    }
+}
+
 nonisolated enum PlayerCastConsolePolicy {
     static let pausedArtworkScale: CGFloat = 0.935
     static let maxConsoleContentWidth: CGFloat = 460
@@ -81,6 +197,20 @@ nonisolated enum PlayerCastConsolePolicy {
     /// Single-detent non-resizable sheet hides the grabber per HIG (`sheets.md`).
     static var portraitDragIndicatorVisibility: Visibility {
         portraitSheetDetents.count > 1 ? .visible : .hidden
+    }
+
+    static func backNavigationAction(
+        isShowingDeviceSwitcher: Bool,
+        isRouteActive: Bool
+    ) -> PlayerCastBackNavigationAction {
+        (isShowingDeviceSwitcher && isRouteActive) ? .returnToConsole : .dismissCastPage
+    }
+
+    static func showsLocalProxyForegroundNotice(
+        activeRoute: PlayerCastActiveRoute,
+        usesLocalProxy: Bool
+    ) -> Bool {
+        activeRoute.isDLNA && usesLocalProxy
     }
 
     static func isMismatchedDLNAMedia(
@@ -700,9 +830,13 @@ struct PlayerCastMediaRequest {
     let coverFallbackURL: URL?
     let isLive: Bool
     let localPlayer: PlayerStateViewModel?
+    let isLocalPlaying: () -> Bool
+    let isExternalPlaybackActive: () -> Bool
     let currentPlaybackTime: () -> TimeInterval
     let resolveMedia: () async throws -> BiliAPIClient.CastResolvedMedia
     let pauseLocalPlayback: () -> Void
+    let resumeLocalPlayback: () -> Void
+    let seekLocalPlayback: (TimeInterval) -> Void
     let ensureAirPlayDirectStream: (() async -> String?)?
 
     var metadataSubtitle: String {
@@ -749,6 +883,8 @@ struct PlayerCastMediaRequest {
             coverFallbackURL: fallbackURL,
             isLive: false,
             localPlayer: viewModel,
+            isLocalPlaying: { viewModel.isPlaying || viewModel.wantsAutoplay },
+            isExternalPlaybackActive: { viewModel.isExternalPlaybackActive },
             currentPlaybackTime: { viewModel.playbackClock.currentTime },
             resolveMedia: {
                 guard let cid = detailViewModel.selectedCID ?? detailViewModel.detail.cid, cid > 0 else {
@@ -765,6 +901,14 @@ struct PlayerCastMediaRequest {
                 )
             },
             pauseLocalPlayback: { viewModel.pause() },
+            resumeLocalPlayback: { viewModel.play() },
+            seekLocalPlayback: { seconds in
+                let duration = viewModel.playbackClock.duration ?? viewModel.displayDuration ?? 0
+                if duration > 0, seconds > 1 {
+                    let progress = min(max(seconds / duration, 0), 1)
+                    viewModel.seek(to: progress)
+                }
+            },
             ensureAirPlayDirectStream: {
                 await viewModel.ensureAirPlayDirectStreamIfNeeded()
             }
@@ -782,9 +926,16 @@ struct PlayerCastMediaRequest {
             coverFallbackURL: nil,
             isLive: true,
             localPlayer: viewModel.playerViewModel,
+            isLocalPlaying: {
+                guard let player = viewModel.playerViewModel else { return false }
+                return player.isPlaying || player.wantsAutoplay
+            },
+            isExternalPlaybackActive: { viewModel.playerViewModel?.isExternalPlaybackActive ?? false },
             currentPlaybackTime: { 0 },
             resolveMedia: { try viewModel.makeCastResolvedMedia() },
             pauseLocalPlayback: { viewModel.playerViewModel?.pause() },
+            resumeLocalPlayback: { viewModel.playerViewModel?.play() },
+            seekLocalPlayback: { _ in },
             ensureAirPlayDirectStream: {
                 await viewModel.playerViewModel?.ensureAirPlayDirectStreamIfNeeded()
             }
@@ -792,45 +943,646 @@ struct PlayerCastMediaRequest {
     }
 }
 
-// MARK: - Single-Size Full-Height Portrait Sheet Presentation Helper
+// MARK: - Independent Full-Screen Cast Page (`overFullScreen` + Native-Style Push & Left-Edge Swipe)
+
+@MainActor
+final class PlayerCastNavigationBridge: ObservableObject {
+    var isShowingDeviceSwitcher = false
+    var isRouteActive = false
+    var onRequestReturnToConsole: (() -> Void)?
+
+    var canPopToConsole: Bool {
+        PlayerCastConsolePolicy.backNavigationAction(
+            isShowingDeviceSwitcher: isShowingDeviceSwitcher,
+            isRouteActive: isRouteActive
+        ) == .returnToConsole
+    }
+}
+
+private final class PlayerCastPushTransitionAnimator: NSObject, UIViewControllerAnimatedTransitioning {
+    let isPresenting: Bool
+
+    init(isPresenting: Bool) {
+        self.isPresenting = isPresenting
+        super.init()
+    }
+
+    func transitionDuration(using _: UIViewControllerContextTransitioning?) -> TimeInterval {
+        if UIAccessibility.isReduceMotionEnabled {
+            return isPresenting ? 0.22 : 0.20
+        }
+        return isPresenting ? 0.34 : 0.30
+    }
+
+    func animateTransition(using transitionContext: UIViewControllerContextTransitioning) {
+        let containerView = transitionContext.containerView
+        let duration = transitionDuration(using: transitionContext)
+        let reduceMotion = UIAccessibility.isReduceMotionEnabled
+
+        if isPresenting {
+            guard let toView = transitionContext.view(forKey: .to) else {
+                transitionContext.completeTransition(false)
+                return
+            }
+            let finalFrame = transitionContext.viewController(forKey: .to).map {
+                transitionContext.finalFrame(for: $0)
+            } ?? containerView.bounds
+            let resolvedFrame = finalFrame.isEmpty ? containerView.bounds : finalFrame
+            toView.frame = resolvedFrame
+
+            if reduceMotion {
+                toView.alpha = 0
+                containerView.addSubview(toView)
+                UIView.animate(withDuration: duration, delay: 0, options: [.curveEaseOut]) {
+                    toView.alpha = 1
+                } completion: { _ in
+                    transitionContext.completeTransition(!transitionContext.transitionWasCancelled)
+                }
+            } else {
+                let dimView = UIView(frame: containerView.bounds)
+                dimView.backgroundColor = UIColor.black.withAlphaComponent(0.32)
+                dimView.alpha = 0
+                dimView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+                containerView.addSubview(dimView)
+
+                toView.transform = CGAffineTransform(translationX: resolvedFrame.width, y: 0)
+                containerView.addSubview(toView)
+
+                UIView.animate(
+                    withDuration: duration,
+                    delay: 0,
+                    usingSpringWithDamping: 0.96,
+                    initialSpringVelocity: 0.2,
+                    options: [.curveEaseOut, .allowUserInteraction]
+                ) {
+                    dimView.alpha = 1
+                    toView.transform = .identity
+                } completion: { _ in
+                    dimView.removeFromSuperview()
+                    let completed = !transitionContext.transitionWasCancelled
+                    if !completed {
+                        toView.removeFromSuperview()
+                    }
+                    toView.transform = .identity
+                    transitionContext.completeTransition(completed)
+                }
+            }
+        } else {
+            guard let fromView = transitionContext.view(forKey: .from) else {
+                transitionContext.completeTransition(false)
+                return
+            }
+            if reduceMotion {
+                UIView.animate(withDuration: duration, delay: 0, options: [.curveEaseIn]) {
+                    fromView.alpha = 0
+                } completion: { _ in
+                    let completed = !transitionContext.transitionWasCancelled
+                    if !completed {
+                        fromView.alpha = 1
+                    }
+                    transitionContext.completeTransition(completed)
+                }
+            } else {
+                let dimView = UIView(frame: containerView.bounds)
+                dimView.backgroundColor = UIColor.black.withAlphaComponent(0.28)
+                dimView.alpha = 1
+                dimView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+                containerView.insertSubview(dimView, belowSubview: fromView)
+
+                let width = max(containerView.bounds.width, fromView.bounds.width)
+                let curveOptions: UIView.AnimationOptions = transitionContext.isInteractive
+                    ? [.curveLinear, .allowUserInteraction]
+                    : [.curveEaseInOut, .allowUserInteraction]
+
+                UIView.animate(withDuration: duration, delay: 0, options: curveOptions) {
+                    dimView.alpha = 0
+                    fromView.transform = CGAffineTransform(translationX: width, y: 0)
+                } completion: { _ in
+                    dimView.removeFromSuperview()
+                    let completed = !transitionContext.transitionWasCancelled
+                    if !completed {
+                        fromView.transform = .identity
+                    }
+                    transitionContext.completeTransition(completed)
+                }
+            }
+        }
+    }
+}
+
+private final class PlayerCastPushTransitionDelegate: NSObject, UIViewControllerTransitioningDelegate {
+    var interactiveDismissController: UIPercentDrivenInteractiveTransition?
+
+    func animationController(
+        forPresented _: UIViewController,
+        presenting _: UIViewController,
+        source _: UIViewController
+    ) -> UIViewControllerAnimatedTransitioning? {
+        PlayerCastPushTransitionAnimator(isPresenting: true)
+    }
+
+    func animationController(forDismissed _: UIViewController) -> UIViewControllerAnimatedTransitioning? {
+        PlayerCastPushTransitionAnimator(isPresenting: false)
+    }
+
+    func interactionControllerForDismissal(
+        using _: UIViewControllerAnimatedTransitioning
+    ) -> UIViewControllerInteractiveTransitioning? {
+        interactiveDismissController
+    }
+}
+
+final class PlayerCastFullScreenContainerViewController: UIViewController, UIGestureRecognizerDelegate {
+    private let hostingController: UIHostingController<AnyView>
+    private let transitionDelegate = PlayerCastPushTransitionDelegate()
+    private let navigationBridge: PlayerCastNavigationBridge
+    private let onDismissed: () -> Void
+    private var edgePanGesture: UIScreenEdgePanGestureRecognizer?
+    private var activeInteractiveTransition: UIPercentDrivenInteractiveTransition?
+    private var isPoppingSwitcherByGesture = false
+    private var didNotifyDismiss = false
+
+    init(
+        rootView: AnyView,
+        navigationBridge: PlayerCastNavigationBridge,
+        onDismissed: @escaping () -> Void
+    ) {
+        self.hostingController = UIHostingController(rootView: rootView)
+        self.navigationBridge = navigationBridge
+        self.onDismissed = onDismissed
+        super.init(nibName: nil, bundle: nil)
+        modalPresentationStyle = .overFullScreen
+        modalPresentationCapturesStatusBarAppearance = true
+        overrideUserInterfaceStyle = .dark
+        transitioningDelegate = transitionDelegate
+    }
+
+    @available(*, unavailable)
+    required init?(coder _: NSCoder) { nil }
+
+    override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
+    override var prefersStatusBarHidden: Bool { false }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .clear
+        overrideUserInterfaceStyle = .dark
+
+        addChild(hostingController)
+        hostingController.view.backgroundColor = .clear
+        hostingController.view.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(hostingController.view)
+        NSLayoutConstraint.activate([
+            hostingController.view.topAnchor.constraint(equalTo: view.topAnchor),
+            hostingController.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            hostingController.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            hostingController.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+        ])
+        hostingController.didMove(toParent: self)
+
+        let edgePan = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(handleLeftEdgePan(_:)))
+        edgePan.edges = .left
+        edgePan.delegate = self
+        view.addGestureRecognizer(edgePan)
+        edgePanGesture = edgePan
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        if isBeingDismissed || presentingViewController == nil {
+            notifyDismissedIfNeeded()
+        }
+    }
+
+    func updateRootView(_ rootView: AnyView) {
+        hostingController.rootView = rootView
+    }
+
+    func dismissProgrammatically() {
+        guard presentingViewController != nil, !isBeingDismissed else {
+            notifyDismissedIfNeeded()
+            return
+        }
+        dismiss(animated: true) { [weak self] in
+            self?.notifyDismissedIfNeeded()
+        }
+    }
+
+    private func notifyDismissedIfNeeded() {
+        guard !didNotifyDismiss else { return }
+        didNotifyDismiss = true
+        onDismissed()
+    }
+
+    // Only recognize left-edge swipe when starting cleanly at screen edge (never collides with sliders).
+    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard gestureRecognizer === edgePanGesture, let pan = gestureRecognizer as? UIScreenEdgePanGestureRecognizer else {
+            return true
+        }
+        let velocity = pan.velocity(in: view)
+        return velocity.x >= 0 && abs(velocity.x) >= abs(velocity.y)
+    }
+
+    @objc private func handleLeftEdgePan(_ gesture: UIScreenEdgePanGestureRecognizer) {
+        let width = max(view.bounds.width, 1)
+        let translationX = max(gesture.translation(in: view).x, 0)
+        let velocityX = gesture.velocity(in: view).x
+        let progress = min(max(translationX / width, 0), 1)
+
+        switch gesture.state {
+        case .began:
+            if navigationBridge.canPopToConsole {
+                isPoppingSwitcherByGesture = true
+            } else {
+                isPoppingSwitcherByGesture = false
+                let interactive = UIPercentDrivenInteractiveTransition()
+                interactive.completionCurve = .easeOut
+                activeInteractiveTransition = interactive
+                transitionDelegate.interactiveDismissController = interactive
+                dismiss(animated: true) { [weak self] in
+                    guard let self else { return }
+                    self.transitionDelegate.interactiveDismissController = nil
+                    self.activeInteractiveTransition = nil
+                    if self.presentingViewController == nil {
+                        self.notifyDismissedIfNeeded()
+                    }
+                }
+            }
+        case .changed:
+            if isPoppingSwitcherByGesture {
+                let dampened = min(translationX * 0.25, 36)
+                hostingController.view.transform = CGAffineTransform(translationX: dampened, y: 0)
+            } else {
+                activeInteractiveTransition?.update(progress)
+            }
+        case .ended, .cancelled, .failed:
+            if isPoppingSwitcherByGesture {
+                let shouldPop = gesture.state == .ended && (translationX > 60 || velocityX > 420)
+                isPoppingSwitcherByGesture = false
+                UIView.animate(withDuration: 0.20, delay: 0, options: [.curveEaseOut]) {
+                    self.hostingController.view.transform = .identity
+                }
+                if shouldPop {
+                    Haptics.light()
+                    navigationBridge.onRequestReturnToConsole?()
+                }
+            } else {
+                let shouldFinish = gesture.state == .ended && (progress > 0.30 || velocityX > 520)
+                if shouldFinish {
+                    activeInteractiveTransition?.finish()
+                } else {
+                    activeInteractiveTransition?.cancel()
+                }
+                transitionDelegate.interactiveDismissController = nil
+                activeInteractiveTransition = nil
+            }
+        default:
+            break
+        }
+    }
+}
+
+private struct PlayerCastFullScreenPresenter<PageContent: View>: UIViewControllerRepresentable {
+    @Binding var isPresented: Bool
+    let navigationBridge: PlayerCastNavigationBridge
+    let pageContent: () -> PageContent
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
+    func makeUIViewController(context _: Context) -> AnchorViewController {
+        AnchorViewController()
+    }
+
+    func updateUIViewController(_ anchor: AnchorViewController, context: Context) {
+        let coordinator = context.coordinator
+        if isPresented {
+            let content = AnyView(pageContent())
+            if let presented = coordinator.presentedController {
+                presented.updateRootView(content)
+                return
+            }
+            guard !coordinator.isPresentationQueued else { return }
+            coordinator.isPresentationQueued = true
+            DispatchQueue.main.async {
+                coordinator.isPresentationQueued = false
+                guard isPresented, coordinator.presentedController == nil else { return }
+                guard let host = Self.resolvePresentingController(from: anchor) else { return }
+                let container = PlayerCastFullScreenContainerViewController(
+                    rootView: AnyView(pageContent()),
+                    navigationBridge: navigationBridge,
+                    onDismissed: {
+                        coordinator.presentedController = nil
+                        if isPresented {
+                            isPresented = false
+                        }
+                    }
+                )
+                coordinator.presentedController = container
+                host.present(container, animated: true)
+            }
+        } else {
+            coordinator.isPresentationQueued = false
+            if let presented = coordinator.presentedController {
+                coordinator.presentedController = nil
+                presented.dismissProgrammatically()
+            }
+        }
+    }
+
+    static func dismantleUIViewController(_: AnchorViewController, coordinator: Coordinator) {
+        coordinator.isPresentationQueued = false
+        if let presented = coordinator.presentedController {
+            coordinator.presentedController = nil
+            presented.dismissProgrammatically()
+        }
+    }
+
+    private static func resolvePresentingController(from anchor: UIViewController) -> UIViewController? {
+        var candidate: UIViewController? = anchor.view.window?.rootViewController ?? anchor
+        while let next = candidate?.presentedViewController, !next.isBeingDismissed {
+            candidate = next
+        }
+        if candidate?.isBeingDismissed == true {
+            return anchor.view.window?.rootViewController
+        }
+        return candidate
+    }
+
+    final class AnchorViewController: UIViewController {
+        override func loadView() {
+            let v = UIView(frame: .zero)
+            v.backgroundColor = .clear
+            v.isUserInteractionEnabled = false
+            view = v
+        }
+    }
+
+    @MainActor final class Coordinator {
+        weak var presentedController: PlayerCastFullScreenContainerViewController?
+        var isPresentationQueued = false
+    }
+}
 
 extension View {
+    func appPlayerCastFullScreenPage<PageContent: View>(
+        isPresented: Binding<Bool>,
+        navigationBridge: PlayerCastNavigationBridge,
+        @ViewBuilder content: @escaping () -> PageContent
+    ) -> some View {
+        background {
+            PlayerCastFullScreenPresenter(
+                isPresented: isPresented,
+                navigationBridge: navigationBridge,
+                pageContent: content
+            )
+            .frame(width: 0, height: 0)
+            .allowsHitTesting(false)
+        }
+    }
+
     func appPlayerCastVideoSheet<SheetContent: View>(
         isPresented: Binding<Bool>,
-        context: AppVideoSheetContext,
+        context _: AppVideoSheetContext,
         @ViewBuilder content: @escaping () -> SheetContent
     ) -> some View {
         modifier(
             AppPlayerCastVideoSheetModifier(
                 isPresented: isPresented,
-                context: context,
                 sheetContent: content
             )
         )
     }
 }
 
+private struct PlayerCastNavigationBridgeKey: EnvironmentKey {
+    static let defaultValue: PlayerCastNavigationBridge? = nil
+}
+
+extension EnvironmentValues {
+    var playerCastNavigationBridge: PlayerCastNavigationBridge? {
+        get { self[PlayerCastNavigationBridgeKey.self] }
+        set { self[PlayerCastNavigationBridgeKey.self] = newValue }
+    }
+}
+
 private struct AppPlayerCastVideoSheetModifier<SheetContent: View>: ViewModifier {
     @Binding var isPresented: Bool
-    let context: AppVideoSheetContext
     let sheetContent: () -> SheetContent
+    @StateObject private var navigationBridge = PlayerCastNavigationBridge()
 
     func body(content: Content) -> some View {
         content
-            .appFullWidthVideoSheet(
+            .appPlayerCastFullScreenPage(
                 isPresented: $isPresented,
-                context: context,
-                kind: .mediumOrLarge,
-                allowBackgroundInteraction: false,
-                customDetents: PlayerCastConsolePolicy.portraitSheetDetents,
-                overrideColorScheme: .dark,
-                dragIndicatorVisibility: PlayerCastConsolePolicy.portraitDragIndicatorVisibility,
-                prefersSystemPageSizingOnIPad: true,
-                anchorsToSplitCommentsColumn: false,
-                anchorsToSplitPlayerColumn: false
+                navigationBridge: navigationBridge
             ) {
                 sheetContent()
+                    .environment(\.playerCastNavigationBridge, navigationBridge)
             }
+    }
+}
+
+// MARK: - 16:9 In-Player Active Cast Placeholder Overlay (Video Detail & Live Room)
+
+struct PlayerActiveCastPlaceholderOverlay: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @ObservedObject private var castManager = DLNACastSessionManager.shared
+
+    let isFullscreen: Bool
+    let isAudioOnly: Bool
+    let isCastPagePresented: Bool
+    let onReturnToCastPage: () -> Void
+    let onExitCastToLocal: (_ resumeTime: TimeInterval?) -> Void
+
+    @State private var isExitingDLNA = false
+    @State private var isAirPlayExitPressed = false
+
+    private var activeRoute: PlayerCastActiveRoute {
+        PlayerCastConsolePolicy.activeRoute(
+            dlnaDeviceName: castManager.activeDevice?.friendlyName,
+            airPlayRouteName: castManager.airPlayRouteName
+        )
+    }
+
+    private var presentation: PlayerCastPlaceholderPresentation? {
+        PlayerCastPlaceholderOverlayPolicy.resolve(
+            activeRoute: activeRoute,
+            dlnaTransportState: castManager.transportState,
+            isFullscreen: isFullscreen,
+            isAudioOnly: isAudioOnly,
+            isCastPagePresented: isCastPagePresented
+        )
+    }
+
+    private var usesOpaqueSurface: Bool {
+        PlayerCastConsolePolicy.prefersOpaqueAccessibilitySurface(
+            reduceTransparency: reduceTransparency,
+            colorSchemeContrast: colorSchemeContrast
+        )
+    }
+
+    var body: some View {
+        if let presentation {
+            ZStack {
+                if usesOpaqueSurface {
+                    Color(red: 0.075, green: 0.078, blue: 0.095)
+                } else {
+                    Color(red: 0.065, green: 0.070, blue: 0.088).opacity(0.92)
+                }
+
+                let innerContent = VStack(spacing: 10) {
+                    Image(systemName: presentation.route.isAirPlay ? "airplayvideo" : "tv.badge.wifi")
+                        .font(.system(size: 22, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .accessibilityHidden(true)
+
+                    VStack(spacing: 3) {
+                        Text(presentation.statusHeadline)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .multilineTextAlignment(.center)
+                            .lineLimit(2)
+                        Text(presentation.statusSubtitle)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(Color.white.opacity(0.80))
+                            .multilineTextAlignment(.center)
+                            .lineLimit(1)
+                    }
+                    .accessibilityElement(children: .combine)
+
+                    actionButtonsRow(for: presentation)
+                        .padding(.top, 2)
+                }
+                .padding(.horizontal, 18)
+                .padding(.vertical, 12)
+                .frame(maxWidth: 420)
+
+                if dynamicTypeSize.isAccessibilitySize {
+                    ScrollView(showsIndicators: false) {
+                        innerContent
+                            .frame(maxWidth: .infinity)
+                    }
+                } else {
+                    innerContent
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .environment(\.colorScheme, .dark)
+            .accessibilityIdentifier("ui.player.cast.activePlaceholder")
+        }
+    }
+
+    @ViewBuilder
+    private func actionButtonsRow(for presentation: PlayerCastPlaceholderPresentation) -> some View {
+        let primaryButton = Button {
+            Haptics.light()
+            onReturnToCastPage()
+        } label: {
+            Text("回到投屏页")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.black)
+                .padding(.horizontal, 14)
+                .frame(minHeight: 34)
+                .background(Capsule().fill(Color.white))
+        }
+        .buttonStyle(.plain)
+        .biliPlayerExpandedHitTarget(horizontal: 4, vertical: 5)
+        .accessibilityLabel("回到投屏页")
+        .accessibilityIdentifier("ui.player.cast.placeholderReturn")
+
+        let secondaryButton: AnyView = if presentation.showsAirPlayRoutePickerForExit {
+            AnyView(
+                ZStack {
+                    Text("结束投屏回本机")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: 34)
+                        .background(
+                            Capsule()
+                                .fill(Color.white.opacity(isAirPlayExitPressed ? 0.28 : 0.16))
+                                .overlay {
+                                    Capsule().strokeBorder(Color.white.opacity(0.32), lineWidth: 0.75)
+                                }
+                        )
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+
+                    PlayerAirPlayFullAreaTriggerView(
+                        prioritizesVideoDevices: true,
+                        showsTrailingNativePicker: false,
+                        accessibilityLabelText: "结束投屏回本机，打开隔空播放列表切回此设备",
+                        accessibilityValueText: "已连接",
+                        onHighlightChange: { pressed in
+                            isAirPlayExitPressed = pressed
+                        },
+                        onDidEndPresentingRoutes: {
+                            castManager.refreshAirPlayRouteStatus()
+                        }
+                    )
+                }
+                .fixedSize(horizontal: true, vertical: true)
+                .biliPlayerExpandedHitTarget(horizontal: 4, vertical: 5)
+                .accessibilityIdentifier("ui.player.cast.placeholderExitAirPlay")
+            )
+        } else {
+            AnyView(
+                Button {
+                    guard !isExitingDLNA else { return }
+                    Haptics.light()
+                    isExitingDLNA = true
+                    let resumeTime = castManager.isCastLive ? nil : castManager.positionInfo?.relativeTime
+                    Task { @MainActor in
+                        defer { isExitingDLNA = false }
+                        await castManager.disconnect(stopRemote: true)
+                        onExitCastToLocal(resumeTime)
+                    }
+                } label: {
+                    Group {
+                        if isExitingDLNA {
+                            ProgressView()
+                                .controlSize(.small)
+                                .tint(.white)
+                        } else {
+                            Text("结束投屏回本机")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.white)
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: 34)
+                    .background(
+                        Capsule()
+                            .fill(Color.white.opacity(0.16))
+                            .overlay {
+                                Capsule().strokeBorder(Color.white.opacity(0.32), lineWidth: 0.75)
+                            }
+                    )
+                }
+                .buttonStyle(.plain)
+                .disabled(isExitingDLNA)
+                .biliPlayerExpandedHitTarget(horizontal: 4, vertical: 5)
+                .accessibilityLabel("结束投屏回本机")
+                .accessibilityIdentifier("ui.player.cast.placeholderExitDLNA")
+            )
+        }
+
+        if dynamicTypeSize.isAccessibilitySize {
+            VStack(spacing: 8) {
+                primaryButton
+                secondaryButton
+            }
+        } else {
+            HStack(spacing: 10) {
+                primaryButton
+                secondaryButton
+            }
+        }
     }
 }
 
@@ -1002,6 +1754,7 @@ struct PlayerCastSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.playerCastNavigationBridge) private var navigationBridge
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
@@ -1021,6 +1774,9 @@ struct PlayerCastSheet: View {
     @State private var dlnaVolumeValue: Double = 50
     @State private var isAirPlayCardPressed = false
     @State private var isAirPlayDockPressed = false
+    @State private var didApplyEntryPause = false
+    @State private var pausedLocallyForCastEntry = false
+    @State private var userManuallyPausedInCastPage = false
 
     private var activeRoute: PlayerCastActiveRoute {
         PlayerCastConsolePolicy.activeRoute(
@@ -1054,6 +1810,13 @@ struct PlayerCastSheet: View {
         )
     }
 
+    private var showsLocalProxyForegroundNotice: Bool {
+        PlayerCastConsolePolicy.showsLocalProxyForegroundNotice(
+            activeRoute: activeRoute,
+            usesLocalProxy: castManager.usesLocalProxy
+        )
+    }
+
     private var usesOpaqueSurface: Bool {
         PlayerCastConsolePolicy.prefersOpaqueAccessibilitySurface(
             reduceTransparency: reduceTransparency,
@@ -1061,8 +1824,39 @@ struct PlayerCastSheet: View {
         )
     }
 
+    private var currentBackAction: PlayerCastBackNavigationAction {
+        PlayerCastConsolePolicy.backNavigationAction(
+            isShowingDeviceSwitcher: isShowingDeviceSwitcher,
+            isRouteActive: activeRoute.isActive
+        )
+    }
+
     private func closeSheet() {
         if let onClose { onClose() } else { dismiss() }
+    }
+
+    private func syncNavigationBridge() {
+        navigationBridge?.isShowingDeviceSwitcher = isShowingDeviceSwitcher
+        navigationBridge?.isRouteActive = activeRoute.isActive
+        navigationBridge?.onRequestReturnToConsole = {
+            withAnimation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.88)) {
+                isShowingDeviceSwitcher = false
+            }
+        }
+    }
+
+    private func resumeLocalPlayerIfAirPlayTookOver() {
+        let isAirPlayActive = castManager.isAirPlayRouteActive || request.isExternalPlaybackActive()
+        guard PlayerCastLocalPlaybackSessionPolicy.shouldResumeLocalPlayerOnAirPlayTakeover(
+            pausedLocallyForCastEntry: pausedLocallyForCastEntry,
+            userManuallyPausedInCastPage: userManuallyPausedInCastPage,
+            isAirPlayActive: isAirPlayActive,
+            isDLNAActive: castManager.activeDevice != nil
+        ) else {
+            return
+        }
+        pausedLocallyForCastEntry = false
+        request.resumeLocalPlayback()
     }
 
     var body: some View {
@@ -1080,16 +1874,43 @@ struct PlayerCastSheet: View {
             dlnaVolumeValue = Double(castManager.volume)
             castManager.refreshAirPlayRouteStatus()
             castManager.startDiscovery()
+            if !didApplyEntryPause {
+                didApplyEntryPause = true
+                let entryDecision = PlayerCastLocalPlaybackSessionPolicy.shouldPauseOnCastEntry(
+                    wasLocallyPlaying: request.isLocalPlaying(),
+                    isExternalPlaybackActive: request.isExternalPlaybackActive() || castManager.isAirPlayRouteActive,
+                    isDLNAActive: castManager.activeDevice != nil
+                )
+                pausedLocallyForCastEntry = entryDecision.pausedLocallyForCastEntry
+                if entryDecision.shouldPauseLocalPlayer {
+                    request.pauseLocalPlayback()
+                }
+            }
             if castManager.isAirPlayRouteActive {
                 prepareAirPlayDirectStreamIfNeeded()
             }
             if !activeRoute.isActive {
                 isShowingDeviceSwitcher = false
             }
+            syncNavigationBridge()
         }
         .onDisappear {
             showsSearchStatusBanner = false
             castManager.stopDiscovery()
+            let shouldResume = PlayerCastLocalPlaybackSessionPolicy.shouldResumeLocalPlayerOnCastExit(
+                pausedLocallyForCastEntry: pausedLocallyForCastEntry,
+                userManuallyPausedInCastPage: userManuallyPausedInCastPage,
+                isDLNAActive: castManager.activeDevice != nil,
+                isAirPlayActive: castManager.isAirPlayRouteActive || request.isExternalPlaybackActive()
+            )
+            pausedLocallyForCastEntry = false
+            didApplyEntryPause = false
+            if shouldResume {
+                request.resumeLocalPlayback()
+            }
+        }
+        .onChange(of: isShowingDeviceSwitcher) { _, _ in
+            syncNavigationBridge()
         }
         .onChange(of: castManager.isSearching) { _, isSearching in
             if !isSearching {
@@ -1099,6 +1920,7 @@ struct PlayerCastSheet: View {
         .onChange(of: castManager.isAirPlayRouteActive) { _, isActive in
             if isActive {
                 prepareAirPlayDirectStreamIfNeeded()
+                resumeLocalPlayerIfAirPlayTookOver()
                 withAnimation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.86)) {
                     isShowingDeviceSwitcher = false
                 }
@@ -1110,9 +1932,11 @@ struct PlayerCastSheet: View {
                     }
                 }
             }
+            syncNavigationBridge()
         }
         .onChange(of: castManager.activeDevice?.id) { _, newID in
             if newID != nil {
+                pausedLocallyForCastEntry = false
                 withAnimation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.86)) {
                     isShowingDeviceSwitcher = false
                 }
@@ -1121,19 +1945,20 @@ struct PlayerCastSheet: View {
                     isShowingDeviceSwitcher = false
                 }
             }
+            syncNavigationBridge()
         }
         .onChange(of: castManager.volume) { _, newValue in
             dlnaVolumeValue = Double(newValue)
         }
     }
 
-    // MARK: - Portrait Root (Single `.large` Full-Height Sheet: Picker / Console / Switcher)
+    // MARK: - Portrait Root (Independent Full-Screen Cast Page: Picker / Console / Switcher)
 
     private var portraitRoot: some View {
         VStack(spacing: 0) {
             portraitTopBar
                 .frame(maxWidth: PlayerCastConsolePolicy.maxConsoleContentWidth)
-                .padding(.top, 18)
+                .padding(.top, 12)
                 .padding(.horizontal, 20)
                 .padding(.bottom, 10)
 
@@ -1149,9 +1974,10 @@ struct PlayerCastSheet: View {
     }
 
     private var portraitTopBar: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 10) {
+            backIconButton
+
             if activeRoute.isActive && isShowingDeviceSwitcher {
-                backToConsoleIconButton
                 Text("切换投屏设备")
                     .font(.headline.weight(.semibold))
                     .foregroundStyle(.white)
@@ -1176,17 +2002,22 @@ struct PlayerCastSheet: View {
 
                 closeIconButton(
                     action: closeSheet,
-                    label: "关闭投屏面板"
+                    label: "关闭投屏页面"
                 )
             }
         }
     }
 
-    private var backToConsoleIconButton: some View {
-        Button {
+    private var backIconButton: some View {
+        let returnsToConsole = currentBackAction == .returnToConsole
+        return Button {
             Haptics.light()
-            withAnimation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.88)) {
-                isShowingDeviceSwitcher = false
+            if returnsToConsole {
+                withAnimation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.88)) {
+                    isShowingDeviceSwitcher = false
+                }
+            } else {
+                closeSheet()
             }
         } label: {
             Image(systemName: "chevron.left")
@@ -1197,7 +2028,7 @@ struct PlayerCastSheet: View {
         .buttonStyle(.plain)
         .biliPlayerLegibleClearGlass(interactive: true, in: Circle())
         .biliPlayerExpandedHitTarget(horizontal: 5, vertical: 5)
-        .accessibilityLabel("返回遥控台")
+        .accessibilityLabel(returnsToConsole ? "返回遥控台" : "返回播放器")
         .accessibilityIdentifier("ui.player.cast.back")
     }
 
@@ -1325,6 +2156,12 @@ struct PlayerCastSheet: View {
                         .padding(.horizontal, 20)
                         .padding(.bottom, activeStatusBannerText == nil ? 0 : 8)
 
+                    if showsLocalProxyForegroundNotice {
+                        localProxyForegroundNoticeBanner
+                            .padding(.horizontal, 20)
+                            .padding(.bottom, 8)
+                    }
+
                     Spacer(minLength: topBreathing)
                         .frame(maxHeight: shouldScroll ? 16 : 40)
 
@@ -1406,6 +2243,28 @@ struct PlayerCastSheet: View {
                 }
             }
         }
+    }
+
+    private var localProxyForegroundNoticeBanner: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "sun.max.fill")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(Color.white.opacity(0.84))
+                .accessibilityHidden(true)
+
+            Text("已开启本机中转播放，请保持应用前台亮屏以免中断")
+                .font(.caption)
+                .foregroundStyle(Color.white.opacity(0.90))
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .background(contentCardBackground(cornerRadius: 12))
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("ui.player.cast.localProxyForegroundNotice")
     }
 
     private func mismatchedMediaNoticeBanner(targetDevice: DLNADevice) -> some View {
@@ -1510,8 +2369,9 @@ struct PlayerCastSheet: View {
                     },
                     onDidEndPresentingRoutes: {
                         castManager.refreshAirPlayRouteStatus()
-                        if castManager.isAirPlayRouteActive {
+                        if castManager.isAirPlayRouteActive || request.isExternalPlaybackActive() {
                             prepareAirPlayDirectStreamIfNeeded()
+                            resumeLocalPlayerIfAirPlayTookOver()
                         }
                     }
                 )
@@ -1973,8 +2833,9 @@ struct PlayerCastSheet: View {
                     },
                     onDidEndPresentingRoutes: {
                         castManager.refreshAirPlayRouteStatus()
-                        if castManager.isAirPlayRouteActive {
+                        if castManager.isAirPlayRouteActive || request.isExternalPlaybackActive() {
                             prepareAirPlayDirectStreamIfNeeded()
+                            resumeLocalPlayerIfAirPlayTookOver()
                         }
                     }
                 )
@@ -2212,7 +3073,12 @@ struct PlayerCastSheet: View {
         if activeRoute.isDLNA {
             Task { await castManager.togglePlayPause() }
         } else {
+            let wasPlaying = request.isLocalPlaying()
             _ = request.localPlayer?.togglePlayback()
+            userManuallyPausedInCastPage = wasPlaying
+            if !wasPlaying {
+                pausedLocallyForCastEntry = false
+            }
         }
     }
 
@@ -2232,6 +3098,7 @@ struct PlayerCastSheet: View {
         Task { @MainActor in
             defer { isPreparingAirPlayStream = false }
             airPlayErrorMessage = await ensureDirect()
+            resumeLocalPlayerIfAirPlayTookOver()
         }
     }
 
@@ -2250,6 +3117,7 @@ struct PlayerCastSheet: View {
                     to: device,
                     metadata: request.activeCastMetadata
                 )
+                pausedLocallyForCastEntry = false
                 request.pauseLocalPlayback()
                 Haptics.success()
                 localFeedbackMessage = nil

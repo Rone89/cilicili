@@ -359,6 +359,15 @@ private struct LiveRoomSurfaceOnlyOverlay: View {
                         isLayoutTransitioning: state.isBareSurfaceTransitionActive,
                         videoAspectRatio: state.videoAspectRatio).allowsHitTesting(false).zIndex(2.5)
                 }
+                PlayerActiveCastPlaceholderOverlay(
+                    isFullscreen: fullscreenMode != nil || state.isBareSurfaceTransitionActive,
+                    isAudioOnly: viewModel.isLiveListenModeEnabled,
+                    isCastPagePresented: viewModel.isShowingPortraitCast,
+                    onReturnToCastPage: openCast,
+                    onExitCastToLocal: { _ in
+                        playerViewModel.play()
+                    }
+                ).zIndex(6.5)
             }
         }.frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.clear).background {
             PlaybackDetailPlayerReadinessProbe(

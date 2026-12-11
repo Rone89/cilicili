@@ -1824,3 +1824,29 @@
   1. 播放器顶栏中性投屏按钮（`tv.badge.wifi`）及激活态浅色玻璃底 + 白色状态点在横竖屏与亮/暖画面上的清晰度，以及全屏点投屏退回竖屏拉起速度是否顺滑无盲等；
   2. 亮白封面下投屏页小字对比度与暗托底卡片质感、单档无 Grabber 外观、顶栏可点设备胶囊 / 左上 `<` 返回 / 右上 `×` 关闭与切换态隐藏 Dock 体验；
   3. 隔空播放卡片整卡点击与尾部原生 Picker、DLNA 与隔空播放对称细条音量及物理键同步、搜索空态「重新搜索 / 打开系统设置」、DLNA 缓冲指示与跨视频「改投当前视频」一键切换。
+
+### 本轮重构与构建（2026-12-11：独立全屏投屏页 `overFullScreen`、进页暂停本机播放、16:9 投屏占位覆盖层、AirPlay 锁屏保护与 DLNA 中转亮屏提示，Build 811）
+- **分支与工作区**：`/Users/rayc/Desktop/ccswift/build/worktrees/2.1.1`，分支 `2.1.1`（承接 `e2afeae8`，本地提交未推送；主仓 `/Users/rayc/Desktop/ccswift` 保持干净未改动）。6 处目标配置 `CURRENT_PROJECT_VERSION` 递增至 `811`（`MARKETING_VERSION = 2.1` 保持不变）。
+- **已实现改动**：
+  1. **`overFullScreen` 独立全屏投屏页 + 类二级页右推入与左缘右滑交互式返回**（[PlayerCastSheet.swift](bili/Sources/Features/Player/PlayerCastSheet.swift)）：
+     - 新增 `PlayerCastNavigationBridge`、`PlayerCastPushTransitionAnimator`、`PlayerCastPushTransitionDelegate`、`PlayerCastFullScreenContainerViewController` 与 `PlayerCastFullScreenPresenter`：通过 `UIModalPresentationStyle.overFullScreen` 整屏呈现（含状态栏与底栏区域，且不触发底层详情页/直播间 `viewWillDisappear`/`onDisappear`，零播放器销毁、零小窗/PiP 误触、AirPlay 零断连、不触碰 `NativeRootTabBarTransitionSource`）。
+     - 支持右缘推入/向右滑出转场（`accessibilityReduceMotion` 降级为淡入淡出）以及 `UIScreenEdgePanGestureRecognizer(edges: .left)` 交互式左缘右滑返回（切换设备态优先回遥控台，遥控台/选设备态 1:1 跟手退回播放器，与进度条/音量条水平拖拽零冲突）。
+     - 顶栏左上角常驻 `<` 返回按钮（按状态逐级返回并区分 VoiceOver 标签 `"返回遥控台"` / `"返回播放器"`），右上角保留 `×` 直接退出投屏页，保留可点 `activeRoutePill` 胶囊与全部 Build 810 无障碍/对比度/iPad `maxWidth: 460` 限宽限高成果。
+  2. **进页暂停 iPhone 本地播放与协议边界策略**（[PlayerCastSheet.swift](bili/Sources/Features/Player/PlayerCastSheet.swift)）：
+     - 新增纯函数策略层 `PlayerCastLocalPlaybackSessionPolicy`：未连设备进投屏页立即暂停本机并记录 `pausedLocallyForCastEntry`；未投屏退出自动续播（原本暂停则维持暂停）；DLNA 投屏中保持本机暂停；AirPlay 外部播放激活（`isExternalPlaybackActive`）时绝不暂停 `AVPlayer`，且若进页自动暂停后用户刚切入 AirPlay，则在路由生效及直连流切完后自动恢复播放防电视定格。
+  3. **视频详情与直播间 16:9 播放器投屏占位覆盖层**（[PlayerCastSheet.swift](bili/Sources/Features/Player/PlayerCastSheet.swift)、[VideoDetailShellSurfaceHost.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellSurfaceHost.swift)、[LiveRoomSurfaceCoordinatorView.swift](bili/Sources/Features/Live/LiveRoomSurfaceCoordinatorView.swift)）：
+     - 新增 `PlayerCastPlaceholderOverlayPolicy` 与 `PlayerActiveCastPlaceholderOverlay`，挂载于视频详情与直播间 16:9 播放器 `zIndex(6.5)`（全屏/旋转过渡/听视频听直播/投屏页打开时自动隐藏，不阻挡下方评论滚动、切集与返回导航）。
+     - 展示设备名与状态及两个按钮：**「回到投屏页」** 与 **「结束投屏回本机」**（DLNA 断开并按远端进度续播本机；AirPlay 覆盖原生 `AVRoutePickerView` 触发器一键唤起系统路由切回本机）。
+  4. **AirPlay 锁屏断播修复 + DLNA 本机中转前台亮屏提示**（[PlayerStateViewModel.swift](bili/Sources/Features/Player/PlayerStateViewModel.swift)、[PlayerCastSheet.swift](bili/Sources/Features/Player/PlayerCastSheet.swift)）：
+     - `PlayerStateViewModel.pauseForAppBackground()` 新增 `isExternalPlaybackActive` 豁免分支（确保关闭「后台播放」时，视频详情与直播间隔空播放期间锁屏/切后台均不暂停电视播放，也不解绑渲染表面）。
+     - DLNA 处于 `usesLocalProxy == true` 时在投屏控台展示轻量高对比提示「已开启本机中转播放，请保持应用前台亮屏以免中断」；直连流与隔空播放不显示。
+  5. **单元测试补充**（[PlayerDisplayLockAndCastingTests.swift](biliTests/PlayerDisplayLockAndCastingTests.swift)、[PlayerFormalPlaybackConfigurationTests.swift](biliTests/PlayerFormalPlaybackConfigurationTests.swift)）：
+     - 新增 4 组单测覆盖进页暂停/AirPlay 接管自动续播/未投屏退出续播/DLNA 返回维持暂停、16:9 占位状态与 `<` 逐级返回及 DLNA 中转提示条件、`overFullScreen` 容器与左缘手势配置、以及 `PlayerStateViewModel.pauseForAppBackground()` 在 `isExternalPlaybackActive == true` 下的真实豁免（该测试类增至 24 项）。
+- **已验证结果**：
+  - 模拟器回归（共享 `Xcode-27` 缓存，Build `2.1 (811)`，`iPhone 18 Pro Max` / iOS `27.0` / `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，`-parallel-testing-enabled NO`）：5 组套件共 **67/67 全部通过**（`PlayerDisplayLockAndCastingTests` 24/24、`AppleHIGPartThreePlayerAndSheetsTests` 5/5、`LiveRoomPlaybackLifecycleTests` 8/8、`SheetAppearanceAndTitleWrapTests` 5/5、`RootTabBarVisibilityTests` 25/25），`PlayerCastSheet.swift`、`LiveRoomSurfaceCoordinatorView.swift` 及本次新增单测零编译告警。
+  - 真机 Release 编译与签名（Build `2.1 (811)`，日志 `build/logs/device-install-Release-20261211-154435.log`）：`** BUILD SUCCEEDED **`，签名校验通过（Bundle ID `app.bamboo2779.brussels691`，已签名产物 SHA-256 `b4e8726bac988250836a495b6d6f64779314ef41ff58ecfe6cc8d55f452ed390`）；安装传输阶段因真机 `RCe2027` 处于休眠/离线未建立可信连接失败（首次 `CoreDeviceError 4000 / NWError 60` 超时，`make device-resign` 复试返回 `CoreDeviceError 4016 / CurrentlyAssertableStates = ()`）。
+- **待真机装机与实测确认**：
+  - 待唤醒/连接真机 `RCe2027` 后执行 `make device-resign`（复用已编译的 Build 811 `.app`，无需重编）完成安装，并核验：
+    1. 独立全屏投屏页右推入/左缘右滑跟手返回（含切换设备态先回遥控台、遥控台态回播放器）及顶部 `<` / `×` 交互；
+    2. 进投屏页本机立即暂停、未投屏返回自动续播、进页后选隔空播放自动恢复不卡帧、AirPlay 锁屏电视不断播；
+    3. DLNA 与隔空播放中返回详情页/直播间时 16:9 占位覆盖层的「回到投屏页 / 结束投屏回本机」及 DLNA 开启本机中转后的前台亮屏提示。
