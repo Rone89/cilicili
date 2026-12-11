@@ -1,33 +1,6 @@
 import SwiftUI
 import UIKit
 
-enum AppIconPreference: String, CaseIterable, Identifiable {
-    case system, light, dark
-    var id: String { rawValue }
-    var title: String {
-        switch self {
-        case .system: "跟随系统"
-        case .light: "浅色图标"
-        case .dark: "深色图标"
-        }
-    }
-    fileprivate var alternateIconName: String? {
-        switch self {
-        case .system: nil
-        case .light: "AppIconLight"
-        case .dark: "AppIconDark"
-        }
-    }
-}
-
-@MainActor enum AppIconController {
-    static func apply(_ preference: AppIconPreference) {
-        let app = UIApplication.shared
-        guard app.supportsAlternateIcons, app.alternateIconName != preference.alternateIconName else { return }
-        app.setAlternateIconName(preference.alternateIconName)
-    }
-}
-
 @main @MainActor struct JKBiliApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     init() {

@@ -192,7 +192,7 @@ struct RootTabView: View {
                 await Task.yield()
                 guard !Task.isCancelled else { return }
                 runtimeSettings.bind(dependencies.libraryStore)
-                AppIconController.apply(runtimeSettings.appIconPreference)
+                AppIconController.apply(runtimeSettings.appIconStyle)
                 PictureInPictureRestoreCoordinator.shared.restoreHandler = {
                     await restoreVideoPlaybackUIForPictureInPicture($0)
                 }
@@ -230,7 +230,7 @@ struct RootTabView: View {
             .onChange(of: mineNavigationPath.count) { _, count in if count > 0 { isMineSearchFocused = false } }
             .onChange(of: isRootSearchFocused) { _, isFocused in searchBottomAccessoryStore.isSearchFocused = isFocused
             }.onChange(of: searchViewModelHolder.viewModel?.query) { _, query in rootSearchQueryBuffer = query ?? "" }
-            .onChange(of: runtimeSettings.appIconPreference) { _, preference in AppIconController.apply(preference) }
+            .onChange(of: runtimeSettings.appIconStyle) { _, style in AppIconController.apply(style) }
             .onChange(of: scenePhase) { _, phase in
                 switch phase {
                 case .active: Task { await refreshHomeMessageUnreadIfNeeded() }

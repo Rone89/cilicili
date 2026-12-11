@@ -76,7 +76,7 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
 
 @MainActor final class LibraryStore: ObservableObject {
     @Published private(set) var appearanceMode: AppAppearanceMode = .system
-    @Published private(set) var appIconPreference: AppIconPreference = .system
+    @Published private(set) var appIconStyle: AppIconStyle = .defaultStyle
     @Published private(set) var appTintColorHex: String = defaultAppTintColorHex
     @Published private(set) var followsSystemFontSize = true
     @Published private(set) var manualFontSize: AppManualFontSize = .defaultValue
@@ -243,7 +243,8 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
     private let userDefaults: UserDefaults
     let playbackProgressStorage: PlaybackProgressStorage
     private static let appearanceModeKey = "cc.bili.appearance.mode.v1"
-    private static let appIconPreferenceKey = "cc.bili.appearance.appIconPreference.v1"
+    private static let appIconStyleKey = "cc.bili.appearance.appIconStyle.v1"
+    private static let legacyAppIconPreferenceKey = "cc.bili.appearance.appIconPreference.v1"
     private static let appTintColorHexKey = "cc.bili.appearance.tintColorHex.v1"
     private static let followsSystemFontSizeKey = "cc.bili.appearance.followsSystemFontSize.v1"
     private static let manualFontSizeKey = "cc.bili.appearance.manualFontSize.v1"
@@ -592,7 +593,12 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
     }
     private func loadPreferencesFromDefaults(settleClarityMigration: Bool, skipCodecPreferenceRead: Bool = false) {
         appearanceMode = readRaw(Self.appearanceModeKey, default: .system)
-        appIconPreference = readRaw(Self.appIconPreferenceKey, default: .system)
+        appIconStyle = AppIconStyle.resolved(fromStoredRawValue: userDefaults.string(forKey: Self.appIconStyleKey))
+        if let legacyPreference = userDefaults.string(forKey: Self.legacyAppIconPreferenceKey),
+            legacyPreference != "system"
+        {
+            userDefaults.set("system", forKey: Self.legacyAppIconPreferenceKey)
+        }
         followsSystemFontSize = readBool(Self.followsSystemFontSizeKey, default: true)
         manualFontSize = (userDefaults.object(forKey: Self.manualFontSizeKey) as? Int)
             .flatMap(AppManualFontSize.init(rawValue:)) ?? .defaultValue
@@ -790,8 +796,7 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
         userDefaults.set(value.rawValue, forKey: key)
     }
     func setAppearanceMode(_ mode: AppAppearanceMode) { storeRaw(\.appearanceMode, mode, key: Self.appearanceModeKey) }
-    func setAppIconPreference(_ pref: AppIconPreference) { storeRaw(\.appIconPreference, pref,
-        key: Self.appIconPreferenceKey) }
+    func setAppIconStyle(_ style: AppIconStyle) { storeRaw(\.appIconStyle, style, key: Self.appIconStyleKey) }
     func setFollowsSystemFontSize(_ v: Bool) { store(\.followsSystemFontSize, v, key: Self.followsSystemFontSizeKey) }
     func setManualFontSize(_ size: AppManualFontSize) { storeRaw(\.manualFontSize, size, key: Self.manualFontSizeKey) }
     @discardableResult func setAppTintColorHex(_ hex: String) -> Bool {

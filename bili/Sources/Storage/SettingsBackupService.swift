@@ -157,7 +157,7 @@ struct RootRuntimeSettingsSnapshot: Equatable {
     var duoInnerBarAxis: DuoBarAxisPreference { duoBarAxis }
     var visibleRootTabs: [AppTab] = AppTab.defaultVisibleTabs
     var appTintColorHex: String = LibraryStore.defaultAppTintColorHex
-    var appIconPreference: AppIconPreference = .system
+    var appIconStyle: AppIconStyle = .defaultStyle
     var videoDetailActionButtonStyle: VideoDetailActionButtonStyle = .plain
     var showsVideoDetailActionCounts: Bool = LibraryStore.defaultShowsVideoDetailActionCounts
     var showsVideoCoverDurationBadges: Bool = VideoCoverDurationBadgeSettings.defaultIsEnabled
@@ -177,7 +177,7 @@ extension RootRuntimeSettingsSnapshot {
             appearanceMode: libraryStore.appearanceMode, minimizesTabBarOnScroll: libraryStore.minimizesTabBarOnScroll,
             duoBarAxis: libraryStore.duoBarAxis,
             visibleRootTabs: libraryStore.visibleRootTabs, appTintColorHex: libraryStore.appTintColorHex,
-            appIconPreference: libraryStore.appIconPreference,
+            appIconStyle: libraryStore.appIconStyle,
             videoDetailActionButtonStyle: libraryStore.videoDetailActionButtonStyle,
             showsVideoDetailActionCounts: libraryStore.showsVideoDetailActionCounts,
             showsVideoCoverDurationBadges: libraryStore.showsVideoCoverDurationBadges,

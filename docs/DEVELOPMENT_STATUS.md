@@ -1995,3 +1995,27 @@
   - 真机编译与装机（`cd /Users/rayc/Desktop/ccswift && make device-install`，Build `2.1.1 (819)`，`Release`，日志 `build/logs/device-install-Release-20261212-005610.log`）：`** BUILD SUCCEEDED **`，签名校验通过（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `ce7f9d21afe63ff44ef95be5545adef0f8bc89b488133906f98bc01a11a0de0c`），已原位安装并成功拉起至真机 `RCe2027`（`00008160-001C311028434036`）。
 - **待后续决策**：
   - 本地 `main` 已包含完整 `2.1.1` 迭代并升级至 `2.1.1 (819)`，尚未推送至 `origin/main`，待 Owner 明确指示后再执行推送或发布。
+
+### 本轮移植与装机（2026-12-12：移植四套自动深浅/着色应用图标家族，默认主图标设为「液态播放」并在设置页提供四格预览选择器，Build 820）
+- **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（基于 `95fc165e`，本地提交未推送远端）。同步递增 [project.pbxproj](bili.xcodeproj/project.pbxproj) 全部 6 处目标配置 `CURRENT_PROJECT_VERSION`：`819` → **`820`**（保持 `MARKETING_VERSION = 2.1.1` 不变），并将 `bili` Debug / Release 的 `ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES` 精确更新为 `"AppIconClassic AppIconKawaii AppIconLegacy"`（未修改任何签名、Bundle ID 或发布配置）。
+- **已实现改动**：
+  1. **Asset Catalog 四套自动深浅/着色图标与 8 组预览缩略图移植**（[bili/Assets.xcassets/](bili/Assets.xcassets/)）：
+     - 将「液态播放（Play Glass · 方案 A V2）」的浅色 / 深色 / Tinted 三张 1024×1024 无损 sRGB PNG（无 Alpha）放入主图标 `AppIcon.appiconset` 作为默认应用图标。
+     - 新增 3 套自动适配浅色 / 深色 / Tinted 的备选图标集：`AppIconClassic.appiconset`（经典精修）、`AppIconKawaii.appiconset`（灵动萌颜）、`AppIconLegacy.appiconset`（怀旧原版）。
+     - 同步导入 8 组 180×180 浅/深色预览图集（`AppIconPreview{Play,Classic,Kawaii,Legacy}{Light,Dark}.imageset`），并清理不再使用的固定浅/深图标集 `AppIconLight.appiconset` 与 `AppIconDark.appiconset`。
+  2. **多图标风格模型、自动深浅切换与旧偏好兼容**（[AppIconStyle.swift](bili/Sources/App/AppIconStyle.swift)、[JKBiliApp.swift](bili/Sources/App/JKBiliApp.swift)、[LibraryStore.swift](bili/Sources/Storage/LibraryStore.swift)、[SettingsBackupService.swift](bili/Sources/Storage/SettingsBackupService.swift)、[RootTabView.swift](bili/Sources/App/RootTabView.swift)）：
+     - 新增 `AppIconStyle`（默认 `.playGlass` 映射主图标 `nil`，其余依次为 `.classicRefined` / `.kawaii` / `.legacy`），移除手动固定浅色/深色图标选项，全部 4 套图标均由系统自动跟随浅色、深色与着色模式切换；持久化键 `cc.bili.appearance.appIconStyle.v1` 自动纳入 `SettingsBackupService` 导入/导出。
+     - 保持对旧键 `cc.bili.appearance.appIconPreference.v1`（`light`/`dark`/`system`）及历史别名（`kawaiiTV` / `legacyClassic`）的向后兼容读取与平滑归正；启动同步时若旧用户停留在已移除的 `AppIconLight`/`AppIconDark`，`AppIconController` 自动平滑恢复到默认或已选风格对应的自动深浅图标。
+  3. **设置页四格圆角缩略图选择器**（[MineSettingsViews.swift](bili/Sources/Features/Mine/MineSettingsViews.swift)）：
+     - 在「我的 → 显示与界面 → 外观与主题」中以 `MineAppIconControl` 替代原下拉菜单，按「液态播放 / 经典精修 / 灵动萌颜 / 怀旧原版」展示 4 格圆角预览（大字号辅助模式自适应 2 列、44pt+ 热区、实时跟随 `@Environment(\.colorScheme)` 切换浅/深色预览图、选中态兼具主题色外圈与勾选角标、完整 VoiceOver 标签与 `.isSelected` 语义、触感反馈与底部深浅自动切换说明）。
+  4. **单元测试更新与补充**（[PlayerFormalPlaybackConfigurationTests.swift](biliTests/PlayerFormalPlaybackConfigurationTests.swift)）：
+     - 新增 3 项专项单测，完整校验默认风格为 `.playGlass` 与排序、持久化及备份往返、旧 `appIconPreference` 与移除图标的升级归正、8 张预览资源加载，以及编译产物 `Info.plist` 中 `CFBundleAlternateIcons` 精确包含且仅包含 `AppIconClassic` / `AppIconKawaii` / `AppIconLegacy`。
+- **已验证结果**：
+  - 资产规格与编译校验：`sips` 确认全部 4 套 12 张图标 PNG 均为 1024×1024、sRGB、无 Alpha（8 张预览图均为 180×180）；`xcrun actool` 独立编译与 Debug/Release 构建均零资产警告、零错误，产物 `Info.plist` 精确声明主图标 `AppIcon` 与 3 组备选图标。
+  - 模拟器单测（共享 `Xcode-27` 缓存，Build `2.1.1 (820)`，`iPhone 18 Pro Max` / iOS `27.0` / `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，`-parallel-testing-enabled NO`）：
+    - 相关回归共 **33/33 全部通过**（`** TEST EXECUTE SUCCEEDED **`：3 项应用图标专项单测 3/3、`RootTabBarVisibilityTests` 25/25、`SettingsBackupTests` 5/5）；本次新增与修改文件零新增编译告警。（注：全量跑 `PlayerFormalPlaybackConfigurationTests` 时有 1 项与图标无关的既有失败 `testAudioOnlyPlaybackPublishesNowPlayingWhileActivelyPlaying`，84/85 通过。）
+  - 真机编译与装机（`make device-install`，Build `2.1.1 (820)`，`Release`，日志 `build/logs/device-install-Release-20261212-011535.log`）：`** BUILD SUCCEEDED **`，签名校验通过（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `46f0e777e5659b58ed125988e8e2d1122d77ff91915735c1a4ff8fca472f13a1`），已原位安装并成功拉起至真机 `RCe2027`（`00008160-001C311028434036`）。
+- **待真机实测确认**：
+  1. 回到桌面确认默认主图标已更新为「液态播放（方案 A V2）」，切换系统浅色、深色与主屏着色（Tinted）模式时图标自动平滑切换；
+  2. 进入「我的 → 显示与界面 → 应用图标」，确认 4 格预览按「液态播放 / 经典精修 / 灵动萌颜 / 怀旧原版」排列，随系统/App 浅深色实时更新预览图，依次切换 4 套图标均可在桌面正常生效且同样自动适配浅色、深色与着色模式；
+  3. 重启 App 后已选图标风格保持持久不回跳。

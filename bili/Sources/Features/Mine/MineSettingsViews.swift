@@ -251,9 +251,7 @@ struct MineDisplaySettingsSection: View {
                 "外观", get: { libraryStore.appearanceMode }, set: { libraryStore.setAppearanceMode($0) }
             ) { ForEach(AppAppearanceMode.allCases) { mode in Text(mode.title).tag(mode) } }.tint(
                 libraryStore.appTintColor)
-            MineSettingsMenuPicker(
-                "应用图标", get: { libraryStore.appIconPreference }, set: { libraryStore.setAppIconPreference($0) }
-            ) { ForEach(AppIconPreference.allCases) { preference in Text(preference.title).tag(preference) } }
+            MineAppIconControl(libraryStore: libraryStore)
             MineThemeColorControl(libraryStore: libraryStore)
         }
         Section("文字与画质") {
@@ -555,6 +553,87 @@ nonisolated enum ThemeColorSettingsPolicy {
     }
     static func isDefaultColor(currentHex: String) -> Bool {
         currentHex.caseInsensitiveCompare(AppThemeTintColor.defaultHex) == .orderedSame
+    }
+}
+
+private struct MineAppIconControl: View {
+    @ObservedObject var libraryStore: LibraryStore
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    private var styleColumns: [GridItem] {
+        Array(
+            repeating: GridItem(.flexible(), spacing: 12),
+            count: dynamicTypeSize.isAccessibilitySize ? 2 : 4
+        )
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            MineSettingsLabel("应用图标")
+
+            LazyVGrid(columns: styleColumns, alignment: .center, spacing: 12) {
+                ForEach(AppIconStyle.allCases) { style in
+                    iconStyleOption(style)
+                }
+            }
+            .sensoryFeedback(.selection, trigger: libraryStore.appIconStyle)
+
+            Text("图标将自动跟随系统浅色、深色与着色模式切换。")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.vertical, 2)
+    }
+
+    private func iconStyleOption(_ style: AppIconStyle) -> some View {
+        let isSelected = libraryStore.appIconStyle == style
+        return Button {
+            libraryStore.setAppIconStyle(style)
+        } label: {
+            VStack(spacing: 6) {
+                Image(style.previewAssetName(isDark: colorScheme == .dark))
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: 56, height: 56)
+                    .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 13, style: .continuous)
+                            .stroke(Color(.separator).opacity(0.32), lineWidth: 0.75)
+                    }
+                    .padding(3)
+                    .overlay {
+                        if isSelected {
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .stroke(libraryStore.appTintColor, lineWidth: 2.2)
+                        }
+                    }
+                    .overlay(alignment: .bottomTrailing) {
+                        if isSelected {
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.system(size: 16, weight: .semibold))
+                                .symbolRenderingMode(.palette)
+                                .foregroundStyle(.white, libraryStore.appTintColor)
+                                .offset(x: 2, y: 2)
+                                .accessibilityHidden(true)
+                        }
+                    }
+
+                Text(style.title)
+                    .font(.caption2.weight(isSelected ? .semibold : .regular))
+                    .foregroundStyle(isSelected ? .primary : .secondary)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+                    .minimumScaleFactor(0.8)
+            }
+            .frame(maxWidth: .infinity, minHeight: 80)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(style.title)应用图标")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityIdentifier("settings.appIcon.style.\(style.rawValue)")
     }
 }
 

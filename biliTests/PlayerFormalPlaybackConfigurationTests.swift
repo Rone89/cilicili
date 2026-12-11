@@ -551,12 +551,98 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
         XCTAssertTrue(libraryStore.sponsorBlockEnabled)
         XCTAssertTrue(LibraryStore(userDefaults: defaults).sponsorBlockEnabled)
     }
-    @MainActor func testLibraryStoreDefaultsAppIconPreferenceToSystemAndPersistsSelection() {
+    @MainActor func testLibraryStoreDefaultsAppIconStyleToPlayGlassAndPersistsSelection() throws {
         let defaults = makeUserDefaults()
         let store = LibraryStore(userDefaults: defaults)
-        XCTAssertEqual(store.appIconPreference, .system)
-        store.setAppIconPreference(.dark)
-        XCTAssertEqual(LibraryStore(userDefaults: defaults).appIconPreference, .dark)
+        XCTAssertEqual(AppIconStyle.allCases, [.playGlass, .classicRefined, .kawaii, .legacy])
+        XCTAssertEqual(AppIconStyle.defaultStyle, .playGlass)
+        XCTAssertEqual(store.appIconStyle, .playGlass)
+
+        for style in [AppIconStyle.classicRefined, .kawaii, .legacy, .playGlass] {
+            store.setAppIconStyle(style)
+            XCTAssertEqual(LibraryStore(userDefaults: defaults).appIconStyle, style)
+        }
+
+        store.setAppIconStyle(.kawaii)
+        let archive = SettingsBackupService.exportArchive(from: defaults)
+        let restoredDefaults = makeUserDefaults()
+        try SettingsBackupService.importArchive(archive, into: restoredDefaults)
+        XCTAssertEqual(LibraryStore(userDefaults: restoredDefaults).appIconStyle, .kawaii)
+    }
+    @MainActor func testLibraryStoreHandlesLegacyAppIconPreferenceAndReconcilesRemovedAlternateIcons() {
+        for legacyValue in ["light", "dark", "system", "unexpected"] {
+            let defaults = makeUserDefaults()
+            defaults.set(legacyValue, forKey: "cc.bili.appearance.appIconPreference.v1")
+            let store = LibraryStore(userDefaults: defaults)
+            XCTAssertEqual(store.appIconStyle, .playGlass)
+            XCTAssertEqual(defaults.string(forKey: "cc.bili.appearance.appIconPreference.v1"), "system")
+        }
+
+        let aliasDefaults = makeUserDefaults()
+        aliasDefaults.set("kawaiiTV", forKey: "cc.bili.appearance.appIconStyle.v1")
+        XCTAssertEqual(LibraryStore(userDefaults: aliasDefaults).appIconStyle, .kawaii)
+        aliasDefaults.set("legacyClassic", forKey: "cc.bili.appearance.appIconStyle.v1")
+        XCTAssertEqual(LibraryStore(userDefaults: aliasDefaults).appIconStyle, .legacy)
+
+        XCTAssertTrue(
+            AppIconController.shouldUpdateAlternateIcon(
+                currentAlternateIconName: "AppIconLight",
+                targetStyle: .playGlass
+            )
+        )
+        XCTAssertTrue(
+            AppIconController.shouldUpdateAlternateIcon(
+                currentAlternateIconName: "AppIconDark",
+                targetStyle: .playGlass
+            )
+        )
+        XCTAssertTrue(
+            AppIconController.shouldUpdateAlternateIcon(
+                currentAlternateIconName: "AppIconDark",
+                targetStyle: .classicRefined
+            )
+        )
+        XCTAssertFalse(
+            AppIconController.shouldUpdateAlternateIcon(
+                currentAlternateIconName: nil,
+                targetStyle: .playGlass
+            )
+        )
+        XCTAssertFalse(
+            AppIconController.shouldUpdateAlternateIcon(
+                currentAlternateIconName: "AppIconClassic",
+                targetStyle: .classicRefined
+            )
+        )
+    }
+    @MainActor func testAppIconStylesMapAllAlternateIconsPreviewAssetsAndBundleDeclarations() {
+        XCTAssertNil(AppIconStyle.playGlass.alternateIconName)
+        XCTAssertEqual(AppIconStyle.classicRefined.alternateIconName, "AppIconClassic")
+        XCTAssertEqual(AppIconStyle.kawaii.alternateIconName, "AppIconKawaii")
+        XCTAssertEqual(AppIconStyle.legacy.alternateIconName, "AppIconLegacy")
+        XCTAssertEqual(
+            AppIconStyle.declaredAlternateIconNames,
+            ["AppIconClassic", "AppIconKawaii", "AppIconLegacy"]
+        )
+
+        for style in AppIconStyle.allCases {
+            XCTAssertNotNil(
+                UIImage(named: style.previewAssetName(isDark: false), in: .main, compatibleWith: nil),
+                "Missing light preview asset for \(style.rawValue)"
+            )
+            XCTAssertNotNil(
+                UIImage(named: style.previewAssetName(isDark: true), in: .main, compatibleWith: nil),
+                "Missing dark preview asset for \(style.rawValue)"
+            )
+        }
+
+        let bundleIcons = Bundle.main.infoDictionary?["CFBundleIcons"] as? [String: Any]
+        let declaredAlternates = bundleIcons?["CFBundleAlternateIcons"] as? [String: Any]
+        XCTAssertNotNil(declaredAlternates, "Expected CFBundleAlternateIcons in compiled Info.plist")
+        XCTAssertEqual(
+            Set(declaredAlternates?.keys ?? [:].keys),
+            Set(["AppIconClassic", "AppIconKawaii", "AppIconLegacy"])
+        )
     }
     @MainActor func testLibraryStoreDefaultsThemeTintToBilibiliPink() {
         let store = LibraryStore(userDefaults: makeUserDefaults())
