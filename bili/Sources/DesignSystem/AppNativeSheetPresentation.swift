@@ -2388,6 +2388,8 @@ private struct AppFullWidthVideoSheetPresentedModifier<SheetContent: View>: View
     let customDetents: Set<PresentationDetent>?
     let selectedDetent: Binding<PresentationDetent>?
     let overrideColorScheme: ColorScheme?
+    let dragIndicatorVisibility: Visibility
+    let prefersSystemPageSizingOnIPad: Bool
     let anchorsToSplitCommentsColumn: Bool
     let anchorsToSplitPlayerColumn: Bool
     let splitSelectionItemCount: Int?
@@ -2477,7 +2479,7 @@ private struct AppFullWidthVideoSheetPresentedModifier<SheetContent: View>: View
                         AnyView(baseSheet.presentationDetents(detents))
                     }
                     let configured = detentedBase
-                        .presentationDragIndicator(.visible)
+                        .presentationDragIndicator(dragIndicatorVisibility)
                         .modifier(
                             AppSheetBackgroundInteractionModifier(
                                 enabled: allowBackgroundInteraction || usesSplitCommentsSheet,
@@ -2494,6 +2496,12 @@ private struct AppFullWidthVideoSheetPresentedModifier<SheetContent: View>: View
                                 anchorView: splitCommentsAnchorView
                             )
                         )
+                    } else if prefersSystemPageSizingOnIPad
+                        && !context.isDuoDisplay
+                        && UIDevice.current.userInterfaceIdiom == .pad
+                    {
+                        configured
+                            .presentationSizing(.page)
                     } else {
                         configured
                             .environment(\.usesSplitCommentsTopBarChrome, context.isDuoDisplay)
@@ -2762,6 +2770,8 @@ extension View {
         customDetents: Set<PresentationDetent>? = nil,
         selectedDetent: Binding<PresentationDetent>? = nil,
         overrideColorScheme: ColorScheme? = nil,
+        dragIndicatorVisibility: Visibility = .visible,
+        prefersSystemPageSizingOnIPad: Bool = false,
         anchorsToSplitCommentsColumn: Bool = false,
         anchorsToSplitPlayerColumn: Bool = false,
         splitSelectionItemCount: Int? = nil,
@@ -2778,6 +2788,8 @@ extension View {
                 customDetents: customDetents,
                 selectedDetent: selectedDetent,
                 overrideColorScheme: overrideColorScheme,
+                dragIndicatorVisibility: dragIndicatorVisibility,
+                prefersSystemPageSizingOnIPad: prefersSystemPageSizingOnIPad,
                 anchorsToSplitCommentsColumn: anchorsToSplitCommentsColumn,
                 anchorsToSplitPlayerColumn: anchorsToSplitPlayerColumn,
                 splitSelectionItemCount: splitSelectionItemCount,

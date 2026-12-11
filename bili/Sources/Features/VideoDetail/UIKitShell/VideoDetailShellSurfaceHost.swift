@@ -2306,6 +2306,7 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
     @State private var isQualitySelectionPresented = false
     @State private var isPortraitCastPresented = false
     @State private var pendingPortraitCastAfterFullscreenExit = false
+    @State private var pendingPortraitCastTask: Task<Void, Never>?
     @State private var hasSelectableSubtitleTracks = false
     @StateObject private var screenLockModel = PlayerFullscreenScreenLockModel()
     @State private var isScreenLocked = false
@@ -2479,6 +2480,8 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
             setQualitySelectionPresented(false)
             setCastSelectionPresented(false)
             pendingPortraitCastAfterFullscreenExit = false
+            pendingPortraitCastTask?.cancel()
+            pendingPortraitCastTask = nil
             resetFullscreenScreenLockIfNeeded(force: true)
         }.onReceive(viewModel.$isFullscreenScreenLocked.removeDuplicates()) { locked in
             if isScreenLocked != locked { isScreenLocked = locked }
@@ -2527,6 +2530,8 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
             resetFullscreenScreenLockIfNeeded(force: true)
             isMoreControlsPresented = false
             pendingPortraitCastAfterFullscreenExit = false
+            pendingPortraitCastTask?.cancel()
+            pendingPortraitCastTask = nil
             setQualitySelectionPresented(false)
             setCastSelectionPresented(false)
             portraitMoreControlsRequestID = nil
@@ -2631,6 +2636,8 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
         } else {
             isMoreControlsPresented = false
             pendingPortraitCastAfterFullscreenExit = false
+            pendingPortraitCastTask?.cancel()
+            pendingPortraitCastTask = nil
             setQualitySelectionPresented(false)
             setCastSelectionPresented(false)
             portraitMoreControlsRequestID = nil
@@ -2831,9 +2838,11 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
             isMoreControlsPresented = false
             resetFullscreenScreenLockIfNeeded(force: true)
             pendingPortraitCastAfterFullscreenExit = true
+            pendingPortraitCastTask?.cancel()
             onExitFullscreen()
-            Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 450_000_000)
+            pendingPortraitCastTask = Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 250_000_000)
+                guard !Task.isCancelled else { return }
                 presentPendingPortraitCastIfReady()
             }
         } else {
@@ -2848,9 +2857,10 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
               !rotationCoordinator.isSystemRotationTransitioning
         else { return }
         pendingPortraitCastAfterFullscreenExit = false
-        Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 140_000_000)
-            guard !isLandscape, !isPortraitFullscreen else { return }
+        pendingPortraitCastTask?.cancel()
+        pendingPortraitCastTask = Task { @MainActor in
+            await Task.yield()
+            guard !Task.isCancelled, !isLandscape, !isPortraitFullscreen else { return }
             setCastSelectionPresented(true)
         }
     }

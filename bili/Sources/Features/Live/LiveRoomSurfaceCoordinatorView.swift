@@ -267,6 +267,7 @@ private struct LiveRoomSurfaceOnlyOverlay: View {
     @State private var lastPreparedScrubProgress = -1.0
     @State private var isLandscapeMoreControlsPresented = false
     @State private var pendingPortraitCastAfterFullscreenExit = false
+    @State private var pendingPortraitCastTask: Task<Void, Never>?
     @StateObject private var screenLockModel = PlayerFullscreenScreenLockModel()
     @State private var isScreenLocked = false
     init(playerViewModel: PlayerStateViewModel, state: LiveRoomSurfaceHost.State,
@@ -392,6 +393,8 @@ private struct LiveRoomSurfaceOnlyOverlay: View {
             }.onChange(of: viewModel.isLiveListenModeEnabled) { _, isListen in
                 if isListen {
                     pendingPortraitCastAfterFullscreenExit = false
+                    pendingPortraitCastTask?.cancel()
+                    pendingPortraitCastTask = nil
                     viewModel.isShowingPortraitCast = false
                     resetFullscreenScreenLockIfNeeded(force: true)
                 }
@@ -400,6 +403,8 @@ private struct LiveRoomSurfaceOnlyOverlay: View {
                 if !locked { screenLockModel.reset() }
             }.onDisappear {
                 pendingPortraitCastAfterFullscreenExit = false
+                pendingPortraitCastTask?.cancel()
+                pendingPortraitCastTask = nil
                 viewModel.isShowingPortraitCast = false
                 resetFullscreenScreenLockIfNeeded(force: true)
             }.onChange(of: fullscreenMode?.isLandscape != true) { _, isExited in
@@ -436,9 +441,11 @@ private struct LiveRoomSurfaceOnlyOverlay: View {
             isLandscapeMoreControlsPresented = false
             resetFullscreenScreenLockIfNeeded(force: true)
             pendingPortraitCastAfterFullscreenExit = true
+            pendingPortraitCastTask?.cancel()
             onExitFullscreen(playerViewModel)
-            Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 450_000_000)
+            pendingPortraitCastTask = Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 250_000_000)
+                guard !Task.isCancelled else { return }
                 presentPendingPortraitCastIfReady()
             }
         } else {
@@ -451,9 +458,10 @@ private struct LiveRoomSurfaceOnlyOverlay: View {
               !state.isBareSurfaceTransitionActive
         else { return }
         pendingPortraitCastAfterFullscreenExit = false
-        Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 140_000_000)
-            guard fullscreenMode == nil else { return }
+        pendingPortraitCastTask?.cancel()
+        pendingPortraitCastTask = Task { @MainActor in
+            await Task.yield()
+            guard !Task.isCancelled, fullscreenMode == nil else { return }
             viewModel.isShowingPortraitCast = true
         }
     }
@@ -469,6 +477,8 @@ private struct LiveRoomSurfaceOnlyOverlay: View {
         } else {
             isLandscapeMoreControlsPresented = false
             pendingPortraitCastAfterFullscreenExit = false
+            pendingPortraitCastTask?.cancel()
+            pendingPortraitCastTask = nil
             viewModel.isShowingPortraitPlaybackSettings = false
             viewModel.isShowingPortraitCast = false
             isScreenLocked = true

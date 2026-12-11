@@ -1046,7 +1046,7 @@ enum PlayerScrubInteractionSource: String, Sendable {
                     self.mediaPreparationTask = nil
                     let switched = self.switchToExternalDirectStream(url: media.url, headers: [:])
                     if !switched {
-                        let message = "当前播放器暂无法切换直连视频流"
+                        let message = "当前画面暂无法准备隔空播放，请稍后重试"
                         self.airPlayDirectStreamErrorMessage = message
                         return message
                     }

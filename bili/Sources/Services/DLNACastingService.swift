@@ -62,8 +62,17 @@ nonisolated struct DLNAPositionInfo: Equatable, Sendable {
     }
 }
 
+nonisolated struct DLNAActiveCastMedia: Equatable, Sendable {
+    let mediaKey: String
+    let title: String
+    let authorName: String?
+    let qualityTitle: String?
+    let coverURL: URL?
+    let coverFallbackURL: URL?
+    let isLive: Bool
+}
+
 nonisolated enum DLNACastError: LocalizedError, Equatable, Sendable {
-    case invalidAddress
     case unsupportedDevice
     case soapFault(statusCode: Int, detail: String?)
     case localNetworkRestricted
@@ -72,22 +81,16 @@ nonisolated enum DLNACastError: LocalizedError, Equatable, Sendable {
 
     var errorDescription: String? {
         switch self {
-        case .invalidAddress:
-            "设备地址格式无效，请输入完整的 http://IP:端口/描述路径"
         case .unsupportedDevice:
-            "该设备未声明支持 DLNA 视频投屏（AVTransport）服务"
-        case .soapFault(let statusCode, let detail):
-            if let detail, !detail.isEmpty {
-                "投屏设备返回错误（HTTP \(statusCode)：\(detail)）"
-            } else {
-                "投屏设备返回错误（HTTP \(statusCode)）"
-            }
+            "这台设备暂不支持视频投屏"
+        case .soapFault:
+            "电视暂时无法播放此视频，可在右上角「···」开启「本机中转播放」后重试"
         case .localNetworkRestricted:
-            "系统限制了局域网组播发现，请前往系统设置确认已开启「本地网络」权限后重试"
+            "未获得本地网络权限，请在系统设置中开启后重试"
         case .noLocalWiFiInterface:
-            "未检测到可用 Wi-Fi 局域网连接，请先连接与电视相同的 Wi-Fi"
-        case .proxyStartFailed(let message):
-            "局域网中转服务启动失败：\(message)"
+            "未连接到 Wi-Fi，请将手机与电视连接至同一 Wi-Fi 后重试"
+        case .proxyStartFailed:
+            "本机中转播放启动失败，请检查 Wi-Fi 连接后重试"
         }
     }
 }
@@ -1047,9 +1050,11 @@ private nonisolated final class DLNASSDPDiscoveryEngine: @unchecked Sendable {
 
     @Published private(set) var isSearching = false
     @Published private(set) var devices: [DLNADevice] = []
+    @Published private(set) var searchError: DLNACastError?
     @Published private(set) var searchErrorMessage: String?
 
     @Published private(set) var activeDevice: DLNADevice?
+    @Published private(set) var activeCastMedia: DLNAActiveCastMedia?
     @Published private(set) var transportState: DLNATransportState = .unknown
     @Published private(set) var positionInfo: DLNAPositionInfo?
     @Published private(set) var volume: Int = 50
@@ -1093,6 +1098,7 @@ private nonisolated final class DLNASSDPDiscoveryEngine: @unchecked Sendable {
 
     func startDiscovery() {
         stopDiscovery()
+        searchError = nil
         searchErrorMessage = nil
         isSearching = true
         if let activeDevice, !devices.contains(where: { $0.id == activeDevice.id }) {
@@ -1115,6 +1121,7 @@ private nonisolated final class DLNASSDPDiscoveryEngine: @unchecked Sendable {
                 Task { @MainActor [weak self] in
                     guard let self else { return }
                     if self.devices.isEmpty {
+                        self.searchError = error
                         self.searchErrorMessage = error.localizedDescription
                     }
                 }
@@ -1135,25 +1142,11 @@ private nonisolated final class DLNASSDPDiscoveryEngine: @unchecked Sendable {
         isSearching = false
     }
 
-    func addManualDevice(address: String) async throws -> DLNADevice {
-        let trimmed = address.trimmingCharacters(in: .whitespacesAndNewlines)
-        let candidateString = trimmed.lowercased().hasPrefix("http://") || trimmed.lowercased().hasPrefix("https://")
-            ? trimmed
-            : "http://\(trimmed)"
-        guard let url = URL(string: candidateString), url.host != nil else {
-            throw DLNACastError.invalidAddress
-        }
-        let device = try await soapClient.fetchDeviceDescription(from: url)
-        insertOrUpdateDevice(device)
-        rememberRecentLocation(device.locationURL)
-        searchErrorMessage = nil
-        return device
-    }
-
     func cast(
         media: BiliAPIClient.CastResolvedMedia,
         startTime: TimeInterval,
         to device: DLNADevice,
+        metadata: DLNAActiveCastMedia? = nil,
         overrideLocalProxy: Bool? = nil
     ) async throws {
         isConnecting = true
@@ -1198,6 +1191,28 @@ private nonisolated final class DLNASSDPDiscoveryEngine: @unchecked Sendable {
 
         activeDevice = device
         activeMedia = media
+        let resolvedQuality = media.qualityTitle ?? metadata?.qualityTitle
+        if let metadata {
+            activeCastMedia = DLNAActiveCastMedia(
+                mediaKey: metadata.mediaKey,
+                title: metadata.title.isEmpty ? media.title : metadata.title,
+                authorName: metadata.authorName,
+                qualityTitle: resolvedQuality,
+                coverURL: metadata.coverURL,
+                coverFallbackURL: metadata.coverFallbackURL,
+                isLive: media.isLive
+            )
+        } else {
+            activeCastMedia = DLNAActiveCastMedia(
+                mediaKey: media.url.absoluteString,
+                title: media.title,
+                authorName: nil,
+                qualityTitle: resolvedQuality,
+                coverURL: nil,
+                coverFallbackURL: nil,
+                isLive: media.isLive
+            )
+        }
         castTitle = media.title
         isCastLive = media.isLive
         transportState = .playing
@@ -1214,8 +1229,15 @@ private nonisolated final class DLNASSDPDiscoveryEngine: @unchecked Sendable {
         guard let device = activeDevice, let media = activeMedia else { return }
         let resumeTime = positionInfo?.relativeTime ?? 0
         let nextProxyState = !usesLocalProxy
+        let existingMetadata = activeCastMedia
         do {
-            try await cast(media: media, startTime: resumeTime, to: device, overrideLocalProxy: nextProxyState)
+            try await cast(
+                media: media,
+                startTime: resumeTime,
+                to: device,
+                metadata: existingMetadata,
+                overrideLocalProxy: nextProxyState
+            )
         } catch {
             statusMessage = error.localizedDescription
         }
@@ -1258,14 +1280,23 @@ private nonisolated final class DLNASSDPDiscoveryEngine: @unchecked Sendable {
         await seek(to: target)
     }
 
-    func setVolume(_ newVolume: Int) async {
-        guard let device = activeDevice else { return }
+    @discardableResult
+    func setVolume(_ newVolume: Int) async -> Bool {
+        guard let device = activeDevice else { return false }
+        let previousVolume = volume
         let clamped = min(max(newVolume, 0), 100)
         volume = clamped
         do {
             try await soapClient.setVolume(on: device, volume: clamped)
+            if statusMessage == "当前电视暂不支持远程调节音量" {
+                statusMessage = nil
+            }
+            return true
         } catch {
+            volume = previousVolume
+            statusMessage = "当前电视暂不支持远程调节音量"
             Self.logger.error("dlnaSetVolume failed error=\(error.localizedDescription, privacy: .public)")
+            return false
         }
     }
 
@@ -1273,6 +1304,7 @@ private nonisolated final class DLNASSDPDiscoveryEngine: @unchecked Sendable {
         stopStatusPolling()
         let deviceToStop = activeDevice
         activeDevice = nil
+        activeCastMedia = nil
         activeMedia = nil
         transportState = .unknown
         positionInfo = nil
@@ -1292,6 +1324,7 @@ private nonisolated final class DLNASSDPDiscoveryEngine: @unchecked Sendable {
                 let device = try await soapClient.fetchDeviceDescription(from: locationURL)
                 await MainActor.run {
                     self.insertOrUpdateDevice(device)
+                    self.searchError = nil
                     self.searchErrorMessage = nil
                 }
             } catch {

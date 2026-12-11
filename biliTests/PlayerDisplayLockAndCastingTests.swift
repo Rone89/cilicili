@@ -326,6 +326,10 @@ final class PlayerDisplayLockAndCastingTests: XCTestCase {
 
     func testCastConsoleSingleFullHeightDetentAndDeduplicatedRouteHeader() {
         XCTAssertEqual(PlayerCastConsolePolicy.portraitSheetDetents, [.large])
+        XCTAssertEqual(PlayerCastConsolePolicy.portraitDragIndicatorVisibility, .hidden)
+        XCTAssertEqual(PlayerCastConsolePolicy.maxConsoleContentWidth, 460)
+        XCTAssertEqual(PlayerCastConsolePolicy.sliderTouchHeight, 40)
+        XCTAssertEqual(PlayerCastConsolePolicy.topBarTrailingSpacing, 16)
 
         let duplicateAirPlay = PlayerCastConsolePolicy.routeHeaderPresentation(
             for: .airPlay(routeName: "AirPlay")
@@ -367,12 +371,151 @@ final class PlayerDisplayLockAndCastingTests: XCTestCase {
 
     @MainActor func testAirPlayFullAreaContainerCoversEntireCardAndFindsRouteButton() {
         let container = PlayerAirPlayFullAreaContainerView(frame: CGRect(x: 0, y: 0, width: 340, height: 64))
+        container.showsTrailingNativePicker = true
+        container.accessibilityLabel = "隔空播放，未连接"
+        container.accessibilityValue = "未连接"
         container.layoutIfNeeded()
 
+        XCTAssertTrue(container.isAccessibilityElement)
+        XCTAssertEqual(container.accessibilityTraits, .button)
+        XCTAssertFalse(container.routePickerView.isAccessibilityElement)
+        XCTAssertTrue(container.routePickerView.accessibilityElementsHidden)
+        XCTAssertEqual(container.routePickerView.alpha, 1.0, accuracy: 0.001)
+        XCTAssertGreaterThan(container.routePickerView.frame.minX, 250)
         XCTAssertNotNil(container.hitTest(CGPoint(x: 18, y: 32), with: nil))
         XCTAssertNotNil(container.hitTest(CGPoint(x: 170, y: 32), with: nil))
         XCTAssertNotNil(container.hitTest(CGPoint(x: 322, y: 32), with: nil))
         XCTAssertNotNil(PlayerAirPlayFullAreaContainerView.findRouteButton(in: container.routePickerView))
+    }
+
+    func testDLNAMismatchedMediaBufferingAndSearchBannerLifecyclePolicies() {
+        let dlnaRoute = PlayerCastActiveRoute.dlna(deviceName: "客厅小米电视")
+        let airPlayRoute = PlayerCastActiveRoute.airPlay(routeName: "客厅 Apple TV")
+
+        // 1. 跨视频 DLNA 防错配判断与真实在投元数据保留
+        XCTAssertTrue(
+            PlayerCastConsolePolicy.isMismatchedDLNAMedia(
+                activeRoute: dlnaRoute,
+                activeMediaKey: "video:BV1old:1001",
+                currentRequestMediaKey: "video:BV1new:2002"
+            )
+        )
+        XCTAssertFalse(
+            PlayerCastConsolePolicy.isMismatchedDLNAMedia(
+                activeRoute: dlnaRoute,
+                activeMediaKey: "video:BV1new:2002",
+                currentRequestMediaKey: "video:BV1new:2002"
+            )
+        )
+        XCTAssertFalse(
+            PlayerCastConsolePolicy.isMismatchedDLNAMedia(
+                activeRoute: airPlayRoute,
+                activeMediaKey: "video:BV1old:1001",
+                currentRequestMediaKey: "video:BV1new:2002"
+            )
+        )
+
+        let activeMedia = DLNAActiveCastMedia(
+            mediaKey: "video:BV1old:1001",
+            title: "旧视频标题",
+            authorName: "旧UP主",
+            qualityTitle: "1080P 高清",
+            coverURL: URL(string: "https://example.com/old.jpg"),
+            coverFallbackURL: nil,
+            isLive: false
+        )
+        let displayed = PlayerCastConsolePolicy.resolvedConsoleMedia(
+            activeRoute: dlnaRoute,
+            activeCastMedia: activeMedia,
+            currentMediaKey: "video:BV1new:2002",
+            currentTitle: "新视频标题",
+            currentAuthorName: "新UP主",
+            currentQualityTitle: "4K 超清",
+            currentCoverURL: URL(string: "https://example.com/new.jpg"),
+            currentCoverFallbackURL: nil,
+            currentIsLive: false
+        )
+        XCTAssertTrue(displayed.isDifferentFromCurrentPage)
+        XCTAssertEqual(displayed.title, "旧视频标题")
+        XCTAssertEqual(displayed.metadataSubtitle, "旧UP主 · 1080P 高清")
+        XCTAssertEqual(displayed.coverURL?.absoluteString, "https://example.com/old.jpg")
+
+        // 2. DLNA 缓冲态映射
+        XCTAssertTrue(
+            PlayerCastConsolePolicy.dlnaShowsBufferingIndicator(
+                activeRoute: dlnaRoute,
+                transportState: .transitioning
+            )
+        )
+        XCTAssertFalse(
+            PlayerCastConsolePolicy.dlnaShowsBufferingIndicator(
+                activeRoute: dlnaRoute,
+                transportState: .playing
+            )
+        )
+        XCTAssertFalse(
+            PlayerCastConsolePolicy.dlnaShowsBufferingIndicator(
+                activeRoute: airPlayRoute,
+                transportState: .transitioning
+            )
+        )
+
+        // 3. 搜索状态条在搜索结束后自动清零（不再永久滞留）
+        let searchingBanner = PlayerCastConsolePolicy.resolvedStatusBannerText(
+            isResolvingStream: false,
+            isPreparingAirPlayStream: false,
+            airPlayErrorMessage: nil,
+            isSearchingDLNA: true,
+            showsSearchBanner: true,
+            localFeedbackMessage: nil,
+            managerStatusMessage: nil,
+            transportState: .playing,
+            activeRoute: dlnaRoute
+        )
+        XCTAssertEqual(searchingBanner, "正在搜索局域网投屏设备…")
+
+        let finishedSearchBanner = PlayerCastConsolePolicy.resolvedStatusBannerText(
+            isResolvingStream: false,
+            isPreparingAirPlayStream: false,
+            airPlayErrorMessage: nil,
+            isSearchingDLNA: false,
+            showsSearchBanner: true,
+            localFeedbackMessage: nil,
+            managerStatusMessage: nil,
+            transportState: .playing,
+            activeRoute: dlnaRoute
+        )
+        XCTAssertNil(finishedSearchBanner)
+
+        let bufferingBanner = PlayerCastConsolePolicy.resolvedStatusBannerText(
+            isResolvingStream: false,
+            isPreparingAirPlayStream: false,
+            airPlayErrorMessage: nil,
+            isSearchingDLNA: false,
+            showsSearchBanner: false,
+            localFeedbackMessage: nil,
+            managerStatusMessage: nil,
+            transportState: .transitioning,
+            activeRoute: dlnaRoute
+        )
+        XCTAssertEqual(bufferingBanner, "电视缓冲中…")
+    }
+
+    func testDLNACastErrorCopyIsUserFacingAndFreeOfProtocolJargon() {
+        let errors: [DLNACastError] = [
+            .unsupportedDevice,
+            .soapFault(statusCode: 500, detail: "Action Failed"),
+            .localNetworkRestricted,
+            .noLocalWiFiInterface,
+            .proxyStartFailed("bind failed"),
+        ]
+        for error in errors {
+            let text = error.errorDescription ?? ""
+            XCTAssertFalse(text.isEmpty)
+            XCTAssertFalse(text.contains("AVTransport"))
+            XCTAssertFalse(text.contains("HTTP 500"))
+            XCTAssertFalse(text.contains("组播"))
+        }
     }
 
     func testCastConsoleArtworkBreathingAndAccessibilityPolicy() {

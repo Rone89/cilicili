@@ -198,10 +198,11 @@ nonisolated enum PlayerSurfacePinchFullscreenPolicy {
         self.volumeView = volumeView
         self.screen = screen
     }
-    func setOutputVolume(_ value: Float) {
-        guard let volumeView, let slider = Self.findVolumeSlider(in: volumeView) else { return }
+    @discardableResult func setOutputVolume(_ value: Float) -> Bool {
+        guard let volumeView, let slider = Self.findVolumeSlider(in: volumeView) else { return false }
         slider.setValue(min(max(value, 0), 1), animated: false)
         slider.sendActions(for: .valueChanged)
+        return true
     }
     private static func findVolumeSlider(in view: UIView) -> UISlider? {
         if let slider = view as? UISlider { return slider }

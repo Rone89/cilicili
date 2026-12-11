@@ -1791,3 +1791,36 @@
   2. 竖屏投屏页在未连接/已连接/切换设备态均只有单一覆盖除状态栏外全屏的大小，且无主题色干扰、文字图标高对比清晰；
   3. AirPlay 控台顶部不再出现 `AirPlay AirPlay`，细条音量栏视觉统一且与侧边音量键同步，底部按钮对称清爽；
   4. 在选设备/切换设备页点击 AirPlay 卡片任意位置均可直接唤起系统隔空播放选择弹窗。
+
+### 本轮改造与装机（2026-12-11：投屏功能 Apple Design 评审全量 UI/UX 与无障碍重构、iPad 适配、DLNA 状态闭环与文案去黑话，Build 810）
+- **分支与工作区**：`/Users/rayc/Desktop/ccswift/build/worktrees/2.1.1`，分支 `2.1.1`（承接 `c6138642`，本地提交未推送；主仓 `/Users/rayc/Desktop/ccswift` 保持干净未改动）。6 处目标配置 `CURRENT_PROJECT_VERSION` 同步递增至 `810`（`MARKETING_VERSION = 2.1` 保持不变）。
+- **已实现改动**：
+  1. **无障碍底线与触控热区**（[PlayerCastSheet.swift](bili/Sources/Features/Player/PlayerCastSheet.swift)）：
+     - Dynamic Type（AX1–AX5）：`portraitNowCastingConsoleBody` 在 `isTightHeight || dynamicTypeSize.isAccessibilitySize` 时自动启用 `ScrollView`；`portraitBottomDock` 三槽位由固定 `.frame(height: 58)` 改为 `.frame(minHeight: 58)` 且标签支持 `.lineLimit(2)`；设备行与迷你播控头在辅助大字号下放宽至 2 行。
+     - VoiceOver：`PlayerAirPlayFullAreaContainerView` 补齐 `isAccessibilityElement = true` / `accessibilityTraits = .button` / `accessibilityActivate()` 并隐藏下层纯视觉卡片及 Dock 文本层；切换态顶部 `compactMediaHeaderRow` 改用标准 `Button` 替代分散 `.onTapGesture`；DLNA 设备行补充 `.accessibilityElement(children: .combine)`、`.isSelected` 与连接状态值；`LIVE · 直播中` 合并朗读并隐藏装饰圆点。
+     - 触控容错：`PlayerCastElasticSlider` 交互热区高度从 `28pt` 增至 `40pt`（保持 `5pt ↔ 8pt` 纤细轨道）；顶栏刷新与关闭按钮间距扩至 `16pt`，消除扩展热区相切。
+  2. **亮色封面对比度与暗托底**（[PlayerCastSheet.swift](bili/Sources/Features/Player/PlayerCastSheet.swift)）：
+     - `PlayerCastAmbientBackdrop` 暗色梯度遮罩抬升至 `[0.54, 0.72, 0.88]`，`contentCardBackground` 改为暗底托衬（`black@0.28` + 细白描边，不透明降级保留 `#22252E`），全部 `caption`/`caption2` 次要文案不透明度统一抬升至 `0.76–0.84`。
+  3. **iPadOS 居中弹窗、大屏防爆版与横转竖提速**（[AppNativeSheetPresentation.swift](bili/Sources/DesignSystem/AppNativeSheetPresentation.swift)、[PlayerCastSheet.swift](bili/Sources/Features/Player/PlayerCastSheet.swift)、[VideoDetailShellSurfaceHost.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellSurfaceHost.swift)、[LiveRoomSurfaceCoordinatorView.swift](bili/Sources/Features/Live/LiveRoomSurfaceCoordinatorView.swift)）：
+     - `AppPlayerCastVideoSheetModifier` 启用 `prefersSystemPageSizingOnIPad: true`（iPad 非 Duo 保留系统居中 `.presentationSizing(.page)`，iPhone 与 Duo 保持既有适配），并隐藏单档 `[.large]` Sheet 的 Grabber（`dragIndicatorVisibility: .hidden`）。
+     - 投屏弹窗内统一施加 `.frame(maxWidth: 460)` 居中约束，封面追加 `min(proxy.size.height * 0.34, 240)` 高度上限。
+     - 全屏点投屏退回竖屏取消 `450ms + 140ms` 双段盲等，改为在退出全屏/旋转状态落稳后 `Task.yield()` 立即拉起（配可取消的 `250ms` 兜底定时器）。
+  4. **顶栏职责拆分、可点设备胶囊、切换态去重与中性入口图标**（[PlayerCastSheet.swift](bili/Sources/Features/Player/PlayerCastSheet.swift)）：
+     - 顶栏关闭按钮 `×` 固定右上角且始终只关闭弹窗；切换设备态左上角提供独立返回 `<` 按钮并隐藏底部 3 槽 Dock 消除「隔空播放」重复入口；当前设备胶囊 `activeRoutePill` 改为可点击直达「切换设备」（`interactive: true` + `chevron.up.chevron.down` 视觉提示）。
+     - `PlayerCastOverlayButton` 图标改为中性 `tv.badge.wifi`，激活态改为轻着色玻璃底 + 白色细环 + 右上角高对比白色状态点 + 纯白图标，兼具非颜色形态区分与抗暖色画面融底能力。
+  5. **AirPlay 原生尾部兜底、音量条对称与 `MPVolumeView` SDK 验证**（[PlayerCastSheet.swift](bili/Sources/Features/Player/PlayerCastSheet.swift)、[BiliPlayerSurfaceGestureLayer.swift](bili/Sources/Features/Player/BiliPlayerSurfaceGestureLayer.swift)）：
+     - AirPlay 卡片保持全区域点击并于卡片尾部保留可见原生可点 `AVRoutePickerView` 作为主/备兜底，圆标内 `airplayvideo` 增加向下 `1pt` 光学居中。
+     - 核查 Xcode 27.1 SDK `MPVolumeView.h`：其公开定制 API 仅剩 iOS 6.0 静态三图替换，无拖动状态回调与 `5pt ↔ 8pt` 弹性增厚动画接口；因此保留统一的细条弹性音量条并让 `PlayerSystemControlsController.setOutputVolume(_:) -> Bool` 在找不到内部滑块时显式展示「请使用侧边音量键」安全提示。
+     - 移除 DLNA 音量条右侧 `11pt` 视觉百分比数字（保留 VoiceOver `accessibilityValue`），使 AirPlay 与 DLNA 两条音量轨道完全视觉对称。
+  6. **DLNA 交互闭环、跨视频防错配与文案去黑话**（[DLNACastingService.swift](bili/Sources/Services/DLNACastingService.swift)、[PlayerCastSheet.swift](bili/Sources/Features/Player/PlayerCastSheet.swift)、[PlayerStateViewModel.swift](bili/Sources/Features/Player/PlayerStateViewModel.swift)）：
+     - 新增 `DLNAActiveCastMedia` 追踪电视端真实在投媒体与清晰度；切到新视频打开控台时真实展示旧视频播控，并在顶部提供「改投当前视频 / 改投当前直播」一键切换条。
+     - 修复 `localFeedbackMessage` 永久滞留问题（改由 `castManager.isSearching` 派生状态）；搜索空态补齐「重新搜索」及 `localNetworkRestricted` 下的「打开系统设置」直达按钮；`.transitioning` 缓冲态在主控按钮与状态条清晰展示缓冲进度；`setVolume` 失败时回滚音量并轻量提示。
+     - 全链路主称统一为「隔空播放」（协议副标 `AirPlay` / `DLNA`），菜单改称「本机中转播放（电视无法加载时开启）」/「重试隔空播放」，退出投屏图标改为 `tv.slash`，`DLNACastError` 全面去除 `AVTransport`/`HTTP 500`/`组播` 等技术黑话并清理废弃 `invalidAddress`/`addManualDevice`。
+  7. **单元测试补充**（[PlayerDisplayLockAndCastingTests.swift](biliTests/PlayerDisplayLockAndCastingTests.swift)）：新增跨视频 DLNA 错配与真实元数据解析、缓冲态映射、搜索提示条自动清零、无协议黑话报错校验、单档隐藏 Grabber 及 `PlayerAirPlayFullAreaContainerView` 无障碍与尾部原生 Picker 断言（测试数增至 20 项）。
+- **已验证结果**：
+  - 模拟器回归（共享 `Xcode-27` 缓存，Build `2.1 (810)`，`iPhone 18 Pro Max` / iOS `27.0` / `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，`-parallel-testing-enabled NO`）：5 组套件共 **63/63 全部通过**（`PlayerDisplayLockAndCastingTests` 20/20、`AppleHIGPartThreePlayerAndSheetsTests` 5/5、`LiveRoomPlaybackLifecycleTests` 8/8、`SheetAppearanceAndTitleWrapTests` 5/5、`RootTabBarVisibilityTests` 25/25），所有改动文件零编译告警。
+  - 真机编译与装机（`make device-install`，Build `2.1 (810)`，`Release`，日志 `build/logs/device-install-Release-20261211-145415.log`）：`** BUILD SUCCEEDED **`，签名校验通过（SHA-256 `1fa041da8e5ddd7d600d8397ad6bcd360f5955b4abd631aabcc2c3197484c78a`，Bundle ID `app.bamboo2779.brussels691`），已原位安装并成功拉起至真机 `RCe2027`（`00008160-001C311028434036`）。
+- **待真机实测确认**：
+  1. 播放器顶栏中性投屏按钮（`tv.badge.wifi`）及激活态浅色玻璃底 + 白色状态点在横竖屏与亮/暖画面上的清晰度，以及全屏点投屏退回竖屏拉起速度是否顺滑无盲等；
+  2. 亮白封面下投屏页小字对比度与暗托底卡片质感、单档无 Grabber 外观、顶栏可点设备胶囊 / 左上 `<` 返回 / 右上 `×` 关闭与切换态隐藏 Dock 体验；
+  3. 隔空播放卡片整卡点击与尾部原生 Picker、DLNA 与隔空播放对称细条音量及物理键同步、搜索空态「重新搜索 / 打开系统设置」、DLNA 缓冲指示与跨视频「改投当前视频」一键切换。
