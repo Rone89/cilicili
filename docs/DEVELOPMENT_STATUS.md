@@ -1863,3 +1863,26 @@
   - 真机编译与装机（`make device-install`，Build `2.1 (812)`，`Release`，日志 `build/logs/device-install-Release-20261211-170604.log`）：`** BUILD SUCCEEDED **`，签名校验通过（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `83646238174283b74a403ef54677d42fc383c155dec479a7f5f614f778b35ac7`），已原位安装并成功拉起至真机 `RCe2027`（`00008160-001C311028434036`）。
 - **待真机实测确认**：
   - 在真机 `RCe2027` 左缘右滑返回投屏页，确认左半屏露出的视频详情页/直播间完全清晰无任何模糊封面溢出光效，且推入/右滑过程中投屏页左缘带有自然克制的原生级轻投影。
+
+### 本轮改造与装机（2026-12-11：投屏页纯色深浅色语义化适配与全链路页内分辨率选择，Build 813）
+- **分支与工作区**：`/Users/rayc/Desktop/ccswift/build/worktrees/2.1.1`，分支 `2.1.1`（承接 `502f3e5d`，本地提交未推送；主仓 `/Users/rayc/Desktop/ccswift` 保持干净未改动）。6 处目标配置 `CURRENT_PROJECT_VERSION` 递增至 `813`（`MARKETING_VERSION = 2.1` 保持不变）。
+- **已实现改动**：
+  1. **纯色页面底与跟随系统浅色/深色语义化改造**（[PlayerCastSheet.swift](bili/Sources/Features/Player/PlayerCastSheet.swift)）：
+     - 移除 `PlayerCastAmbientBackdrop` 模糊封面背景，解除 `PlayerCastFullScreenContainerViewController` 的 `overrideUserInterfaceStyle = .dark`、`preferredStatusBarStyle = .lightContent`（改回 `.default`）以及 `PlayerCastSheet` 的 `.environment(\.colorScheme, .dark)` 强制深色锁定；页面底色改用 `Color(.systemGroupedBackground)` / `.systemGroupedBackground`，卡片/设备行/迷你头采用 `Color(.secondarySystemGroupedBackground)` + 语义 `Color(.separator)` 描边，与全仓 `VideoDetailTheme` 完全对齐。
+     - 独立投屏页内 7 处 `.biliPlayerLegibleClearGlass` 替换为自适应 `.playerCastAdaptiveGlass`（iOS 26/27 使用 `.glassEffect(.regular.interactive(...))`，Reduce Transparency / Increased Contrast 降级为高对比语义实底）；全部文字、图标、弹性滑块与原生 `AVRoutePickerView`（`.label` / `.tintColor`）重构为系统语义色；视频上方 `PlayerActiveCastPlaceholderOverlay` 与 `PlayerCastOverlayButton` 保持深色/亮白压底不变。
+     - 完整保留 `overFullScreen` 独立页、`hostingController.view.clipsToBounds = true`、转场左缘极轻投影、左缘右滑手势与 AX1–AX5 自动滚动。
+  2. **三路全链路清晰度模型与无缝切换**（[BiliAPIClient+VideoPlayback.swift](bili/Sources/Services/BiliAPIClient+VideoPlayback.swift)、[DLNACastingService.swift](bili/Sources/Services/DLNACastingService.swift)、[PlayerStateViewModel.swift](bili/Sources/Features/Player/PlayerStateViewModel.swift)、[VideoDetailPlayerLifecycleAndOrder.swift](bili/Sources/Features/VideoDetail/VideoDetailPlayerLifecycleAndOrder.swift)、[LiveRoomViewModel.swift](bili/Sources/Features/Live/LiveRoomViewModel.swift)、[PlayerCastSheet.swift](bili/Sources/Features/Player/PlayerCastSheet.swift)）：
+     - 新增 `CastQualityOption` 并扩展 `BiliAPIClient.CastResolvedMedia`、`DLNAActiveCastMedia` 透出 `actualQuality` 与去重降序的 `availableQualities`；进页静默预拉取点播投屏档位列表，未连接设备即可预选清晰度。
+     - **DLNA 切清晰度**：`DLNACastSessionManager.switchQuality(to:resolveMedia:)` 记录当前播放秒数 → 解析新清晰度流 → 原位重投并自动 `seek` 续播，保留本机中转设置且不唤醒已暂停的本机播放器；跨视频错配态仅只读展示旧视频清晰度防误套档位。
+     - **AirPlay 切清晰度**：`PlayerStateViewModel.switchAirPlayDirectStreamQuality(preferredQuality:resolveMedia:)` 原地调用 `engine.switchToExternalDirectStream(url:headers:[:])`（严禁重建 DASH 播放器），保持外部播放不断连且自动续播原进度。
+     - **直播切清晰度**：`LiveRoomViewModel.fetchCastLiveStream(quality:)` 仅拉取新直播流并同步候选与菜单状态，绝不调用 `installPlayer` 或 `play()`，同时服务 DLNA 重投与 AirPlay 原地切流。
+     - **页内清晰度胶囊与服务端降档反馈**：遥控台点播副标题行、直播 `LIVE` 状态条及选设备/切换页迷你媒体卡独立子行均升级为原生 SwiftUI `Menu` 清晰度胶囊（44pt 热区、切流中内嵌 `ProgressView`）；新增纯函数策略 `PlayerCastQualityPolicy`，当服务端实际返回 `actualQN != requestedQN` 时自动同步胶囊勾选并展示直白提示「当前片源/账号实际已切换为 <实际清晰度>」。
+  3. **单元测试补充**（[PlayerDisplayLockAndCastingTests.swift](biliTests/PlayerDisplayLockAndCastingTests.swift)、[PlayerFormalPlaybackConfigurationTests.swift](biliTests/PlayerFormalPlaybackConfigurationTests.swift)）：
+     - 更新独立容器断言（`.default` 状态栏、`.unspecified` 外观、`.systemGroupedBackground` 背景色），新增 5 组单测覆盖 `AVRoutePickerView` 语义着色、`CastQualityOption` 去重排序与兜底、`PlayerCastQualityPolicy` 降档反馈与横幅状态、`switchAirPlayDirectStreamQuality` 原地切流不销毁播放器、`DLNAActiveCastMedia` 清晰度透传及 `LiveRoomViewModel.fetchCastLiveStream` 不替换/不唤醒已暂停本机播放器（该套件增至 30 项）。
+- **已验证结果**：
+  - 模拟器回归（共享 `Xcode-27` 缓存，Build `2.1 (813)`，`iPhone 18 Pro Max` / iOS `27.0` / `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，`-parallel-testing-enabled NO`）：4 组套件共 **48/48 全部通过**（`PlayerDisplayLockAndCastingTests` 30/30、`LiveRoomPlaybackLifecycleTests` 8/8、`AppleHIGPartThreePlayerAndSheetsTests` 5/5、`SheetAppearanceAndTitleWrapTests` 5/5），本次改动文件零新增编译告警。
+  - 真机编译与装机（`make device-install`，Build `2.1 (813)`，`Release`，日志 `build/logs/device-install-Release-20261211-174040.log`）：`** BUILD SUCCEEDED **`，签名校验通过（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `a110d940c092c091e019defa87fdc55f695ef14b5d1cbe48015ff820ad3d18e0`），已原位安装并成功拉起至真机 `RCe2027`（`00008160-001C311028434036`）。
+- **待真机实测确认**：
+  1. 浅色与深色系统模式下打开独立投屏页，确认纯色背景、卡片、Liquid Glass 按钮、状态栏文字、滑块与原生隔空播放按钮对比度清晰且无白字白底；
+  2. 未连设备页预选清晰度后投屏，以及 DLNA 点播 / AirPlay 点播 / 直播投屏中点击清晰度胶囊切档，确认续播不断连、不误唤醒本机播放，且触发账号/片源降档时清晰展示实际生效档位提示；
+  3. 左缘右滑返回与 16:9 黑色播放器上方的深色投屏占位覆盖层观感正常无退化。

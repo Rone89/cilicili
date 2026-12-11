@@ -1294,6 +1294,34 @@ extension BiliAPIClient {
         let requiresHeaderProxyByDefault: Bool
         let isLive: Bool
         let qualityTitle: String?
+        let actualQuality: Int?
+        let availableQualities: [CastQualityOption]
+
+        var actualQualityDescription: String? { qualityTitle }
+
+        init(
+            url: URL,
+            backupURLs: [URL],
+            title: String,
+            mimeType: String,
+            headers: [String: String],
+            requiresHeaderProxyByDefault: Bool,
+            isLive: Bool,
+            qualityTitle: String?,
+            actualQuality: Int? = nil,
+            availableQualities: [CastQualityOption] = []
+        ) {
+            self.url = url
+            self.backupURLs = backupURLs
+            self.title = title
+            self.mimeType = mimeType
+            self.headers = headers
+            self.requiresHeaderProxyByDefault = requiresHeaderProxyByDefault
+            self.isLive = isLive
+            self.qualityTitle = qualityTitle
+            self.actualQuality = actualQuality
+            self.availableQualities = availableQualities
+        }
     }
     func fetchCastPlayURL(
         bvid: String,
@@ -1350,7 +1378,13 @@ extension BiliAPIClient {
                let firstSegment = data.durl?.first,
                let resolvedURLs = Self.resolvedCastURLs(from: firstSegment, cdnPreference: cdnPreference)
             {
-                let qualityTitle = Self.castQualityTitle(for: data.quality ?? requestedQuality, data: data)
+                let actualQuality = data.quality ?? requestedQuality
+                let qualityTitle = Self.castQualityTitle(for: actualQuality, data: data)
+                let availableQualities = CastQualityOption.vodOptions(
+                    from: data,
+                    fallbackQuality: actualQuality,
+                    fallbackTitle: qualityTitle
+                )
                 return CastResolvedMedia(
                     url: resolvedURLs.primary,
                     backupURLs: resolvedURLs.backups,
@@ -1359,7 +1393,9 @@ extension BiliAPIClient {
                     headers: webHeaders,
                     requiresHeaderProxyByDefault: false,
                     isLive: false,
-                    qualityTitle: qualityTitle
+                    qualityTitle: qualityTitle,
+                    actualQuality: actualQuality,
+                    availableQualities: availableQualities
                 )
             }
         }
@@ -1400,7 +1436,13 @@ extension BiliAPIClient {
         else {
             throw BiliAPIError.emptyPlayURL
         }
-        let qualityTitle = Self.castQualityTitle(for: data.quality ?? requestedQuality, data: data)
+        let actualQuality = data.quality ?? requestedQuality
+        let qualityTitle = Self.castQualityTitle(for: actualQuality, data: data)
+        let availableQualities = CastQualityOption.vodOptions(
+            from: data,
+            fallbackQuality: actualQuality,
+            fallbackTitle: qualityTitle
+        )
         return CastResolvedMedia(
             url: resolvedURLs.primary,
             backupURLs: resolvedURLs.backups,
@@ -1409,7 +1451,9 @@ extension BiliAPIClient {
             headers: webHeaders,
             requiresHeaderProxyByDefault: true,
             isLive: false,
-            qualityTitle: qualityTitle
+            qualityTitle: qualityTitle,
+            actualQuality: actualQuality,
+            availableQualities: availableQualities
         )
     }
     private nonisolated static func resolvedCastURLs(
@@ -1422,21 +1466,17 @@ extension BiliAPIClient {
         guard let primary = resolved.primary ?? primaryCandidate ?? backupCandidates.first else { return nil }
         return (primary, resolved.backups.filter { $0 != primary })
     }
-    private nonisolated static func castQualityTitle(for quality: Int, data: PlayURLData) -> String? {
+    nonisolated static func castQualityTitle(for quality: Int, data: PlayURLData) -> String? {
         if let qualities = data.acceptQuality, let descriptions = data.acceptDescription,
            let index = qualities.firstIndex(of: quality), descriptions.indices.contains(index)
         {
-            return descriptions[index]
+            let cleaned = descriptions[index].trimmingCharacters(in: .whitespacesAndNewlines)
+            if !cleaned.isEmpty { return cleaned }
         }
-        switch quality {
-        case 120: return "4K 超清"
-        case 116: return "1080P 60帧"
-        case 112: return "1080P 高码率"
-        case 80: return "1080P 高清"
-        case 64: return "720P 高清"
-        case 32: return "480P 清晰"
-        default: return nil
+        if let matched = data.supportFormats?.first(where: { $0.quality == quality })?.title {
+            return matched
         }
+        return quality > 0 ? CastQualityOption.defaultVODTitle(for: quality) : nil
     }
     private nonisolated static func appEndpointRescueMessage(
         result: String, requestedQuality: Int, elapsedMilliseconds: Double?, lastError: Error?, data: PlayURLData?

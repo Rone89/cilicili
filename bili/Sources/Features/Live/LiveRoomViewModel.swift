@@ -157,6 +157,26 @@ struct LiveStreamQualityMenuItem: Identifiable, Hashable {
         guard streamCandidates.indices.contains(currentCandidateIndex) else { return nil }
         return Self.streamTitle(for: streamCandidates[currentCandidateIndex], index: currentCandidateIndex)
     }
+    var castAvailableQualities: [CastQualityOption] {
+        let source: [LiveStreamQuality] = availableQualities.isEmpty
+            ? LiveStreamQuality.merged(streamCandidates.compactMap { candidate in
+                guard let qn = candidate.currentQN, qn > 0 else { return nil }
+                return LiveStreamQuality(qn: qn, description: candidate.qualityTitle)
+            })
+            : availableQualities
+        return CastQualityOption.normalized(
+            source.map { CastQualityOption(qn: $0.qn, title: $0.title) }
+        )
+    }
+    var currentCastQualityQN: Int? {
+        if streamCandidates.indices.contains(currentCandidateIndex),
+           let candidateQN = streamCandidates[currentCandidateIndex].currentQN,
+           candidateQN > 0
+        {
+            return candidateQN
+        }
+        return selectedQualityQN
+    }
     func makeCastResolvedMedia() throws -> BiliAPIClient.CastResolvedMedia {
         guard streamCandidates.indices.contains(currentCandidateIndex) else {
             throw BiliAPIError.emptyPlayURL
@@ -165,6 +185,8 @@ struct LiveStreamQualityMenuItem: Identifiable, Hashable {
         let backups = streamCandidates.enumerated().compactMap { index, candidate in
             index == currentCandidateIndex ? nil : candidate.url
         }
+        let actualQN = current.currentQN ?? selectedQualityQN
+        let resolvedQualityTitle = currentQualityTitle ?? actualQN.map { LiveStreamQuality.defaultTitle(for: $0) }
         return BiliAPIClient.CastResolvedMedia(
             url: current.url,
             backupURLs: backups,
@@ -173,8 +195,37 @@ struct LiveStreamQualityMenuItem: Identifiable, Hashable {
             headers: streamHTTPHeaders,
             requiresHeaderProxyByDefault: false,
             isLive: true,
-            qualityTitle: currentQualityTitle
+            qualityTitle: resolvedQualityTitle,
+            actualQuality: actualQN,
+            availableQualities: castAvailableQualities
         )
+    }
+    /// Lightweight cast-only quality fetch: updates candidates & quality metadata WITHOUT calling
+    /// `installPlayer` or `playerViewModel?.play()`, preventing local wake during DLNA and AVPlayer teardown during AirPlay.
+    func fetchCastLiveStream(quality qn: Int) async throws -> BiliAPIClient.CastResolvedMedia {
+        guard roomID > 0, qn > 0 else { throw BiliAPIError.emptyPlayURL }
+        let previousCandidate = streamCandidates.indices.contains(currentCandidateIndex)
+            ? streamCandidates[currentCandidateIndex]
+            : nil
+        let streamResult = try await api.fetchLiveStreamInfo(roomID: roomID, quality: qn)
+        guard !streamResult.candidates.isEmpty else {
+            throw BiliAPIError.emptyPlayURL
+        }
+        let candidates = LiveStreamStartupHealthMemory.shared.orderedStartupCandidates(streamResult.candidates)
+        streamCandidates = candidates
+        if !streamResult.playableQualities.isEmpty {
+            availableQualities = streamResult.playableQualities
+        }
+        currentCandidateIndex = Self.preferredCandidateIndex(
+            in: candidates,
+            preferredQuality: qn,
+            preferredSource: previousCandidate
+        )
+        let selectedCandidate = streamCandidates[currentCandidateIndex]
+        selectedQualityQN = selectedCandidate.currentQN ?? qn
+        updateStreamMenuItems()
+        updateQualityMenuItems()
+        return try makeCastResolvedMedia()
     }
     var currentLoadGeneration: Int { loadGeneration }
     var isBackgroundPlaybackEnabled: Bool { libraryStore.backgroundPlaybackEnabled }
@@ -599,8 +650,11 @@ struct LiveStreamQualityMenuItem: Identifiable, Hashable {
         viewModel.onPlaybackFailure = { [weak self] message in
             self?.handlePlaybackFailure(message: message, generation: generation)
         }
-        viewModel.resolveAirPlayDirectStream = { [weak self] in
+        viewModel.resolveAirPlayDirectStream = { [weak self] preferredQuality in
             guard let self else { throw BiliAPIError.emptyPlayURL }
+            if let preferredQuality, preferredQuality > 0, self.currentCastQualityQN != preferredQuality {
+                return try await self.fetchCastLiveStream(quality: preferredQuality)
+            }
             return try self.makeCastResolvedMedia()
         }
         viewModel.onFirstFramePresented = { [weak self, weak viewModel] in

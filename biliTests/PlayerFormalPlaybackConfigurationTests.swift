@@ -1833,6 +1833,9 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
     private(set) var pictureInPictureEnabledValues: [Bool] = []
     private(set) var backgroundPlaybackEnabledValues: [Bool] = []
     private(set) var stopPictureInPictureCallCount = 0
+    var switchToExternalDirectStreamResult = true
+    private(set) var switchedExternalDirectStreamURLs: [URL] = []
+    private(set) var switchedExternalDirectStreamHeaders: [[String: String]] = []
     init(isPlaying: Bool) { self.isPlaying = isPlaying }
     func attachSurface(_: UIView) {}
     func detachSurface(_: UIView) {}
@@ -1865,6 +1868,11 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
     func setContentOverlay(_: AnyView?) {}
     func setDanmakuControls(isEnabled _: Bool, onToggle _: (() -> Void)?, onShowSettings _: (() -> Void)?) {}
     func setQualityControls(_: PlayerQualityControls?) {}
+    @discardableResult func switchToExternalDirectStream(url: URL, headers: [String: String]) -> Bool {
+        switchedExternalDirectStreamURLs.append(url)
+        switchedExternalDirectStreamHeaders.append(headers)
+        return switchToExternalDirectStreamResult
+    }
     func attachNativePlaybackController(_: AVPlayerViewController) {}
     func detachNativePlaybackController(_: AVPlayerViewController) {}
     func prepare(source _: PlayerStreamSource) async throws {

@@ -49,14 +49,108 @@ nonisolated struct PlayerCastRouteHeaderPresentation: Equatable, Sendable {
     let trailingBadge: String?
 }
 
+nonisolated struct PlayerCastQualityResolutionResult: Equatable, Sendable {
+    let effectiveQuality: Int?
+    let effectiveTitle: String?
+    let wasDowngraded: Bool
+    let feedbackMessage: String?
+}
+
+nonisolated enum PlayerCastQualityPolicy {
+    static func evaluateSwitchResult(
+        requestedQuality: Int?,
+        actualQuality: Int?,
+        actualTitle: String?,
+        availableQualities: [CastQualityOption],
+        isLive: Bool
+    ) -> PlayerCastQualityResolutionResult {
+        let resolvedQN = (actualQuality ?? 0) > 0 ? actualQuality : ((requestedQuality ?? 0) > 0 ? requestedQuality : nil)
+        let matchedTitle = resolvedQN.flatMap { qn in
+            availableQualities.first(where: { $0.qn == qn })?.title
+        }
+        let cleanedActual = actualTitle?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveTitle: String? = if let cleanedActual, !cleanedActual.isEmpty {
+            cleanedActual
+        } else if let matchedTitle, !matchedTitle.isEmpty {
+            matchedTitle
+        } else if let resolvedQN, resolvedQN > 0 {
+            isLive ? LiveStreamQuality.defaultTitle(for: resolvedQN) : CastQualityOption.defaultVODTitle(for: resolvedQN)
+        } else {
+            nil
+        }
+
+        let wasDowngraded: Bool = if let requestedQuality, requestedQuality > 0,
+                                     let actualQuality, actualQuality > 0
+        {
+            requestedQuality != actualQuality
+        } else {
+            false
+        }
+
+        let feedback: String? = if wasDowngraded, let effectiveTitle, !effectiveTitle.isEmpty {
+            "当前片源/账号实际已切换为 \(effectiveTitle)"
+        } else {
+            nil
+        }
+
+        return PlayerCastQualityResolutionResult(
+            effectiveQuality: resolvedQN,
+            effectiveTitle: effectiveTitle,
+            wasDowngraded: wasDowngraded,
+            feedbackMessage: feedback
+        )
+    }
+
+    static func mergedAvailableQualities(
+        preferred: [CastQualityOption],
+        fallback: [CastQualityOption],
+        currentQuality: Int?,
+        currentTitle: String?,
+        isLive: Bool
+    ) -> [CastQualityOption] {
+        var base = preferred.isEmpty ? fallback : preferred
+        if let qn = currentQuality, qn > 0, !base.contains(where: { $0.qn == qn }) {
+            let cleaned = currentTitle?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let resolvedTitle = (cleaned?.isEmpty == false ? cleaned : nil)
+                ?? (isLive ? LiveStreamQuality.defaultTitle(for: qn) : CastQualityOption.defaultVODTitle(for: qn))
+            base.append(CastQualityOption(qn: qn, title: resolvedTitle))
+        }
+        return CastQualityOption.normalized(base)
+    }
+}
+
 nonisolated struct PlayerCastDisplayedMedia: Equatable, Sendable {
     let title: String
     let authorName: String?
     let qualityTitle: String?
+    let actualQuality: Int?
+    let availableQualities: [CastQualityOption]
     let coverURL: URL?
     let coverFallbackURL: URL?
     let isLive: Bool
     let isDifferentFromCurrentPage: Bool
+
+    init(
+        title: String,
+        authorName: String?,
+        qualityTitle: String?,
+        actualQuality: Int? = nil,
+        availableQualities: [CastQualityOption] = [],
+        coverURL: URL?,
+        coverFallbackURL: URL?,
+        isLive: Bool,
+        isDifferentFromCurrentPage: Bool
+    ) {
+        self.title = title
+        self.authorName = authorName
+        self.qualityTitle = qualityTitle
+        self.actualQuality = actualQuality
+        self.availableQualities = availableQualities
+        self.coverURL = coverURL
+        self.coverFallbackURL = coverFallbackURL
+        self.isLive = isLive
+        self.isDifferentFromCurrentPage = isDifferentFromCurrentPage
+    }
 
     var metadataSubtitle: String {
         PlayerCastConsolePolicy.formattedMetadataSubtitle(
@@ -241,6 +335,8 @@ nonisolated enum PlayerCastConsolePolicy {
         currentTitle: String,
         currentAuthorName: String?,
         currentQualityTitle: String?,
+        currentActualQuality: Int? = nil,
+        currentAvailableQualities: [CastQualityOption] = [],
         currentCoverURL: URL?,
         currentCoverFallbackURL: URL?,
         currentIsLive: Bool
@@ -250,6 +346,8 @@ nonisolated enum PlayerCastConsolePolicy {
                 title: activeCastMedia.title,
                 authorName: activeCastMedia.authorName,
                 qualityTitle: activeCastMedia.qualityTitle,
+                actualQuality: activeCastMedia.actualQuality,
+                availableQualities: activeCastMedia.availableQualities,
                 coverURL: activeCastMedia.coverURL ?? currentCoverURL,
                 coverFallbackURL: activeCastMedia.coverFallbackURL,
                 isLive: activeCastMedia.isLive,
@@ -264,6 +362,8 @@ nonisolated enum PlayerCastConsolePolicy {
             title: currentTitle,
             authorName: currentAuthorName,
             qualityTitle: currentQualityTitle,
+            actualQuality: currentActualQuality,
+            availableQualities: currentAvailableQualities,
             coverURL: currentCoverURL,
             coverFallbackURL: currentCoverFallbackURL,
             isLive: currentIsLive,
@@ -273,10 +373,12 @@ nonisolated enum PlayerCastConsolePolicy {
 
     static func resolvedStatusBannerText(
         isResolvingStream: Bool,
+        isSwitchingQuality: Bool = false,
         isPreparingAirPlayStream: Bool,
         airPlayErrorMessage: String?,
         isSearchingDLNA: Bool,
         showsSearchBanner: Bool,
+        qualityFeedbackMessage: String? = nil,
         localFeedbackMessage: String?,
         managerStatusMessage: String?,
         transportState: DLNATransportState,
@@ -284,6 +386,9 @@ nonisolated enum PlayerCastConsolePolicy {
     ) -> String? {
         if isResolvingStream {
             return "正在准备投屏画面…"
+        }
+        if isSwitchingQuality {
+            return "正在切换清晰度…"
         }
         if isPreparingAirPlayStream {
             return "正在准备隔空播放…"
@@ -296,6 +401,9 @@ nonisolated enum PlayerCastConsolePolicy {
         }
         if let localFeedbackMessage, !localFeedbackMessage.isEmpty {
             return localFeedbackMessage
+        }
+        if let qualityFeedbackMessage, !qualityFeedbackMessage.isEmpty {
+            return qualityFeedbackMessage
         }
         if let managerStatusMessage, !managerStatusMessage.isEmpty {
             return managerStatusMessage
@@ -445,8 +553,8 @@ final class PlayerAirPlayFullAreaContainerView: UIView {
     private func updatePickerAppearanceAndOrdering() {
         if showsTrailingNativePicker {
             routePickerView.alpha = 1.0
-            routePickerView.tintColor = UIColor.white.withAlphaComponent(0.84)
-            routePickerView.activeTintColor = .white
+            routePickerView.tintColor = .label
+            routePickerView.activeTintColor = .tintColor
             bringSubviewToFront(routePickerView)
         } else {
             routePickerView.alpha = 0.02
@@ -608,7 +716,7 @@ private struct PlayerCastAirPlayVolumeRow: View {
             HStack(spacing: 12) {
                 Image(systemName: "speaker.fill")
                     .font(.caption.weight(.medium))
-                    .foregroundStyle(Color.white.opacity(0.78))
+                    .foregroundStyle(.secondary)
                     .accessibilityHidden(true)
 
                 PlayerCastElasticSlider(
@@ -639,14 +747,14 @@ private struct PlayerCastAirPlayVolumeRow: View {
 
                 Image(systemName: "speaker.wave.3.fill")
                     .font(.caption.weight(.medium))
-                    .foregroundStyle(Color.white.opacity(0.78))
+                    .foregroundStyle(.secondary)
                     .accessibilityHidden(true)
             }
 
             if showsHardwareVolumeHint {
                 Text("当前系统环境请使用侧边音量键调节隔空播放音量")
                     .font(.caption2)
-                    .foregroundStyle(Color.white.opacity(0.76))
+                    .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
             }
         }
@@ -692,10 +800,10 @@ private struct PlayerCastElasticSlider: View {
             let fillWidth = max(min(width * normalizedValue, width), 0)
             ZStack(alignment: .leading) {
                 Capsule(style: .continuous)
-                    .fill(Color.white.opacity(highContrast ? 0.34 : 0.22))
+                    .fill(highContrast ? Color.primary.opacity(0.32) : Color(.systemFill))
                     .frame(height: trackHeight)
                 Capsule(style: .continuous)
-                    .fill(Color.white.opacity(isDisabled ? 0.42 : (isDragging ? 1.0 : 0.92)))
+                    .fill(Color.primary.opacity(isDisabled ? 0.36 : (isDragging ? 1.0 : 0.88)))
                     .frame(width: fillWidth, height: trackHeight)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
@@ -826,6 +934,8 @@ struct PlayerCastMediaRequest {
     let title: String
     let authorName: String?
     let qualityTitle: String?
+    let initialQuality: Int?
+    let initialAvailableQualities: [CastQualityOption]
     let coverURL: URL?
     let coverFallbackURL: URL?
     let isLive: Bool
@@ -833,11 +943,12 @@ struct PlayerCastMediaRequest {
     let isLocalPlaying: () -> Bool
     let isExternalPlaybackActive: () -> Bool
     let currentPlaybackTime: () -> TimeInterval
-    let resolveMedia: () async throws -> BiliAPIClient.CastResolvedMedia
+    let resolveMedia: (_ preferredQuality: Int?) async throws -> BiliAPIClient.CastResolvedMedia
     let pauseLocalPlayback: () -> Void
     let resumeLocalPlayback: () -> Void
     let seekLocalPlayback: (TimeInterval) -> Void
-    let ensureAirPlayDirectStream: (() async -> String?)?
+    let ensureAirPlayDirectStream: ((_ preferredQuality: Int?) async -> String?)?
+    let switchAirPlayQuality: ((_ preferredQuality: Int) async throws -> BiliAPIClient.CastResolvedMedia)?
 
     var metadataSubtitle: String {
         PlayerCastConsolePolicy.formattedMetadataSubtitle(
@@ -853,6 +964,8 @@ struct PlayerCastMediaRequest {
             title: title,
             authorName: authorName,
             qualityTitle: qualityTitle,
+            actualQuality: initialQuality,
+            availableQualities: initialAvailableQualities,
             coverURL: coverURL,
             coverFallbackURL: coverFallbackURL,
             isLive: isLive
@@ -874,11 +987,51 @@ struct PlayerCastMediaRequest {
         let fallbackURL = rawURL != thumbURL ? rawURL : nil
         let resolvedCID = detailViewModel.selectedCID ?? detailViewModel.detail.cid ?? 0
         let mediaKey = "video:\(detailViewModel.detail.bvid):\(resolvedCID)"
+
+        let initialQuality = viewModel.airPlayDirectStreamQuality
+            ?? detailViewModel.selectedPlayVariant?.quality
+            ?? detailViewModel.currentPlayURLData?.quality
+        let initialQualityTitle = viewModel.airPlayDirectStreamQualityTitle
+            ?? detailViewModel.selectedPlayVariant?.title
+        let initialQualities: [CastQualityOption] = {
+            if !viewModel.airPlayAvailableQualities.isEmpty {
+                return viewModel.airPlayAvailableQualities
+            }
+            if let playURLData = detailViewModel.currentPlayURLData {
+                let fromData = CastQualityOption.vodOptions(
+                    from: playURLData,
+                    fallbackQuality: initialQuality,
+                    fallbackTitle: initialQualityTitle
+                )
+                if !fromData.isEmpty { return fromData }
+            }
+            return CastQualityOption.normalized(detailViewModel.playVariants.map {
+                CastQualityOption(qn: $0.quality, title: $0.title, badge: $0.badge)
+            })
+        }()
+
+        let resolveVOD: (_ preferredQuality: Int?) async throws -> BiliAPIClient.CastResolvedMedia = { preferredQuality in
+            guard let cid = detailViewModel.selectedCID ?? detailViewModel.detail.cid, cid > 0 else {
+                throw BiliAPIError.emptyPlayURL
+            }
+            return try await detailViewModel.api.fetchCastPlayURL(
+                bvid: detailViewModel.detail.bvid,
+                aid: detailViewModel.detail.aid,
+                cid: cid,
+                pgcEpisodeID: detailViewModel.detail.pgcEpisodeID,
+                title: detailViewModel.detail.title,
+                preferredQuality: preferredQuality ?? detailViewModel.selectedPlayVariant?.quality,
+                cdnPreference: detailViewModel.libraryStore.effectivePlaybackCDNPreference
+            )
+        }
+
         return PlayerCastMediaRequest(
             mediaKey: mediaKey,
             title: detailViewModel.detail.title,
             authorName: detailViewModel.detail.owner?.name.trimmingCharacters(in: .whitespacesAndNewlines),
-            qualityTitle: detailViewModel.selectedPlayVariant?.title,
+            qualityTitle: initialQualityTitle,
+            initialQuality: initialQuality,
+            initialAvailableQualities: initialQualities,
             coverURL: thumbURL,
             coverFallbackURL: fallbackURL,
             isLive: false,
@@ -886,20 +1039,7 @@ struct PlayerCastMediaRequest {
             isLocalPlaying: { viewModel.isPlaying || viewModel.wantsAutoplay },
             isExternalPlaybackActive: { viewModel.isExternalPlaybackActive },
             currentPlaybackTime: { viewModel.playbackClock.currentTime },
-            resolveMedia: {
-                guard let cid = detailViewModel.selectedCID ?? detailViewModel.detail.cid, cid > 0 else {
-                    throw BiliAPIError.emptyPlayURL
-                }
-                return try await detailViewModel.api.fetchCastPlayURL(
-                    bvid: detailViewModel.detail.bvid,
-                    aid: detailViewModel.detail.aid,
-                    cid: cid,
-                    pgcEpisodeID: detailViewModel.detail.pgcEpisodeID,
-                    title: detailViewModel.detail.title,
-                    preferredQuality: detailViewModel.selectedPlayVariant?.quality,
-                    cdnPreference: detailViewModel.libraryStore.effectivePlaybackCDNPreference
-                )
-            },
+            resolveMedia: resolveVOD,
             pauseLocalPlayback: { viewModel.pause() },
             resumeLocalPlayback: { viewModel.play() },
             seekLocalPlayback: { seconds in
@@ -909,19 +1049,35 @@ struct PlayerCastMediaRequest {
                     viewModel.seek(to: progress)
                 }
             },
-            ensureAirPlayDirectStream: {
-                await viewModel.ensureAirPlayDirectStreamIfNeeded()
+            ensureAirPlayDirectStream: { preferredQuality in
+                await viewModel.ensureAirPlayDirectStreamIfNeeded(preferredQuality: preferredQuality)
+            },
+            switchAirPlayQuality: { preferredQuality in
+                try await viewModel.switchAirPlayDirectStreamQuality(
+                    preferredQuality: preferredQuality,
+                    resolveMedia: { qn in try await resolveVOD(qn) }
+                )
             }
         )
     }
 
     @MainActor
     static func liveRoom(viewModel: LiveRoomViewModel) -> PlayerCastMediaRequest {
-        PlayerCastMediaRequest(
+        let initialQuality = viewModel.playerViewModel?.airPlayDirectStreamQuality ?? viewModel.currentCastQualityQN
+        let initialQualityTitle = viewModel.playerViewModel?.airPlayDirectStreamQualityTitle ?? viewModel.currentQualityTitle
+        let resolveLive: (_ preferredQuality: Int?) async throws -> BiliAPIClient.CastResolvedMedia = { preferredQuality in
+            if let preferredQuality, preferredQuality > 0, viewModel.currentCastQualityQN != preferredQuality {
+                return try await viewModel.fetchCastLiveStream(quality: preferredQuality)
+            }
+            return try viewModel.makeCastResolvedMedia()
+        }
+        return PlayerCastMediaRequest(
             mediaKey: "live:\(viewModel.roomID)",
             title: viewModel.title.isEmpty ? "直播间 \(viewModel.roomID)" : viewModel.title,
             authorName: viewModel.anchorName,
-            qualityTitle: viewModel.currentQualityTitle,
+            qualityTitle: initialQualityTitle,
+            initialQuality: initialQuality,
+            initialAvailableQualities: viewModel.castAvailableQualities,
             coverURL: viewModel.displayCoverImageURL,
             coverFallbackURL: nil,
             isLive: true,
@@ -932,12 +1088,21 @@ struct PlayerCastMediaRequest {
             },
             isExternalPlaybackActive: { viewModel.playerViewModel?.isExternalPlaybackActive ?? false },
             currentPlaybackTime: { 0 },
-            resolveMedia: { try viewModel.makeCastResolvedMedia() },
+            resolveMedia: resolveLive,
             pauseLocalPlayback: { viewModel.playerViewModel?.pause() },
             resumeLocalPlayback: { viewModel.playerViewModel?.play() },
             seekLocalPlayback: { _ in },
-            ensureAirPlayDirectStream: {
-                await viewModel.playerViewModel?.ensureAirPlayDirectStreamIfNeeded()
+            ensureAirPlayDirectStream: { preferredQuality in
+                await viewModel.playerViewModel?.ensureAirPlayDirectStreamIfNeeded(preferredQuality: preferredQuality)
+            },
+            switchAirPlayQuality: { preferredQuality in
+                guard let player = viewModel.playerViewModel else {
+                    return try await viewModel.fetchCastLiveStream(quality: preferredQuality)
+                }
+                return try await player.switchAirPlayDirectStreamQuality(
+                    preferredQuality: preferredQuality,
+                    resolveMedia: { qn in try await viewModel.fetchCastLiveStream(quality: qn) }
+                )
             }
         )
     }
@@ -1119,7 +1284,6 @@ final class PlayerCastFullScreenContainerViewController: UIViewController, UIGes
         super.init(nibName: nil, bundle: nil)
         modalPresentationStyle = .overFullScreen
         modalPresentationCapturesStatusBarAppearance = true
-        overrideUserInterfaceStyle = .dark
         transitioningDelegate = transitionDelegate
     }
 
@@ -1128,19 +1292,18 @@ final class PlayerCastFullScreenContainerViewController: UIViewController, UIGes
 
     var contentHostingView: UIView { hostingController.view }
 
-    override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
+    override var preferredStatusBarStyle: UIStatusBarStyle { .default }
     override var prefersStatusBarHidden: Bool { false }
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .clear
+        view.backgroundColor = .systemGroupedBackground
         // Outer container stays unclipped solely for the transient leading-edge shadow during slide transitions;
         // inner `hostingController.view` strictly clips all SwiftUI content to container bounds.
         view.clipsToBounds = false
-        overrideUserInterfaceStyle = .dark
 
         addChild(hostingController)
-        hostingController.view.backgroundColor = .clear
+        hostingController.view.backgroundColor = .systemGroupedBackground
         hostingController.view.clipsToBounds = true
         hostingController.view.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(hostingController.view)
@@ -1618,75 +1781,44 @@ struct PlayerActiveCastPlaceholderOverlay: View {
     }
 }
 
-// MARK: - Shared Ambient Backdrop & Artwork Surfaces (Content Layer)
+// MARK: - Adaptive Surface Glass & Artwork Surfaces (Solid Light/Dark System Appearance)
 
-private struct PlayerCastAmbientBackdrop: View {
+private struct PlayerCastAdaptiveGlassModifier<GlassShape: InsettableShape>: ViewModifier {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
-    let coverURL: URL?
-    let fallbackURL: URL?
-    let isLive: Bool
+    let interactive: Bool
+    let shape: GlassShape
 
-    var body: some View {
-        let usesOpaque = PlayerCastConsolePolicy.prefersOpaqueAccessibilitySurface(
+    @ViewBuilder func body(content: Content) -> some View {
+        if PlayerCastConsolePolicy.prefersOpaqueAccessibilitySurface(
             reduceTransparency: reduceTransparency,
             colorSchemeContrast: colorSchemeContrast
-        )
-        ZStack {
-            Color(red: 0.075, green: 0.078, blue: 0.095)
-            if !usesOpaque {
-                ambientGradient
-                if let coverURL {
-                    GeometryReader { proxy in
-                        CachedRemoteImage(
-                            url: coverURL,
-                            fallbackURL: fallbackURL,
-                            targetPixelSize: 240,
-                            animatesAppearance: false
-                        ) { image in
-                            image
-                                .resizable()
-                                .scaledToFill()
-                                .frame(width: proxy.size.width, height: proxy.size.height)
-                                .scaleEffect(1.24)
-                                .blur(radius: 46)
-                                .saturation(1.32)
-                                .clipped()
-                        } placeholder: {
-                            Color.clear
-                        }
-                    }
-                    .clipped()
-                    .opacity(0.72)
+        ) {
+            content
+                .background(Color(.secondarySystemGroupedBackground), in: shape)
+                .overlay {
+                    shape.strokeBorder(Color(.separator), lineWidth: 1.0)
                 }
-                LinearGradient(
-                    colors: [
-                        Color.black.opacity(0.54),
-                        Color.black.opacity(0.72),
-                        Color.black.opacity(0.88),
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-            }
+        } else if #available(iOS 26, *) {
+            content.glassEffect(.regular.interactive(interactive), in: shape)
+        } else {
+            content
+                .background(Color(.secondarySystemGroupedBackground), in: shape)
+                .overlay {
+                    shape.strokeBorder(Color(.separator).opacity(0.45), lineWidth: 0.5)
+                }
         }
-        .ignoresSafeArea()
-        .clipped()
-        .allowsHitTesting(false)
     }
+}
 
-    private var ambientGradient: some View {
-        LinearGradient(
-            colors: isLive
-                ? [Color(red: 0.20, green: 0.10, blue: 0.16), Color(red: 0.06, green: 0.06, blue: 0.08)]
-                : [Color(red: 0.12, green: 0.13, blue: 0.20), Color(red: 0.05, green: 0.06, blue: 0.08)],
-            startPoint: .topLeading,
-            endPoint: .bottomTrailing
-        )
+private extension View {
+    func playerCastAdaptiveGlass<S: InsettableShape>(interactive: Bool, in shape: S) -> some View {
+        modifier(PlayerCastAdaptiveGlassModifier(interactive: interactive, shape: shape))
     }
 }
 
 private struct PlayerCastCoverArtwork: View {
+    @Environment(\.colorScheme) private var colorScheme
     let coverURL: URL?
     let fallbackURL: URL?
     let cornerRadius: CGFloat
@@ -1694,7 +1826,7 @@ private struct PlayerCastCoverArtwork: View {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        Color.black.opacity(0.28)
+        Color(.tertiarySystemFill)
             .aspectRatio(16.0 / 9.0, contentMode: .fit)
             .overlay {
                 if let coverURL {
@@ -1716,7 +1848,10 @@ private struct PlayerCastCoverArtwork: View {
             }
             .clipShape(shape)
             .overlay {
-                shape.strokeBorder(Color.white.opacity(0.16), lineWidth: 0.75)
+                shape.strokeBorder(
+                    Color(.separator).opacity(colorScheme == .dark ? 0.38 : 0.24),
+                    lineWidth: 0.75
+                )
             }
     }
 }
@@ -1778,16 +1913,17 @@ private struct PlayerCastLocalScrubberRow: View {
                 Text(duration > 0 ? times.remaining : "--:--")
             }
             .font(.caption2.weight(.medium).monospacedDigit())
-            .foregroundStyle(Color.white.opacity(0.78))
+            .foregroundStyle(.secondary)
         }
     }
 }
 
-// MARK: - Unified Monochrome Apple Music-Style Portrait Cast Sheet
+// MARK: - Unified Adaptive System-Surface Portrait Cast Page
 
 struct PlayerCastSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.playerCastNavigationBridge) private var navigationBridge
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -1800,9 +1936,11 @@ struct PlayerCastSheet: View {
 
     @State private var isShowingDeviceSwitcher = false
     @State private var isResolvingStream = false
+    @State private var isSwitchingQuality = false
     @State private var isPreparingAirPlayStream = false
     @State private var showsSearchStatusBanner = false
     @State private var airPlayErrorMessage: String?
+    @State private var qualityFeedbackMessage: String?
     @State private var localFeedbackMessage: String?
     @State private var isScrubbingDLNA = false
     @State private var scrubbingDLNASeconds: Double = 0
@@ -1812,6 +1950,10 @@ struct PlayerCastSheet: View {
     @State private var didApplyEntryPause = false
     @State private var pausedLocallyForCastEntry = false
     @State private var userManuallyPausedInCastPage = false
+    @State private var preferredQualityQN: Int?
+    @State private var selectedQualityTitleOverride: String?
+    @State private var resolvedAvailableQualities: [CastQualityOption] = []
+    @State private var qualityPrefetchTask: Task<Void, Never>?
 
     private var activeRoute: PlayerCastActiveRoute {
         PlayerCastConsolePolicy.activeRoute(
@@ -1827,7 +1969,11 @@ struct PlayerCastSheet: View {
             currentMediaKey: request.mediaKey,
             currentTitle: request.title,
             currentAuthorName: request.authorName,
-            currentQualityTitle: request.qualityTitle,
+            currentQualityTitle: selectedQualityTitleOverride ?? request.qualityTitle,
+            currentActualQuality: preferredQualityQN ?? request.initialQuality,
+            currentAvailableQualities: resolvedAvailableQualities.isEmpty
+                ? request.initialAvailableQualities
+                : resolvedAvailableQualities,
             currentCoverURL: request.coverURL,
             currentCoverFallbackURL: request.coverFallbackURL,
             currentIsLive: request.isLive
@@ -1836,6 +1982,55 @@ struct PlayerCastSheet: View {
 
     private var isEffectivelyLive: Bool {
         displayedMedia.isLive
+    }
+
+    private var effectiveQualityQN: Int? {
+        if activeRoute.isDLNA, let activeQN = displayedMedia.actualQuality, activeQN > 0 {
+            return activeQN
+        }
+        return preferredQualityQN ?? displayedMedia.actualQuality ?? request.initialQuality
+    }
+
+    private var effectiveQualityTitle: String? {
+        if activeRoute.isDLNA, let activeTitle = displayedMedia.qualityTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !activeTitle.isEmpty {
+            return activeTitle
+        }
+        if let override = selectedQualityTitleOverride?.trimmingCharacters(in: .whitespacesAndNewlines), !override.isEmpty {
+            return override
+        }
+        if let mediaTitle = displayedMedia.qualityTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !mediaTitle.isEmpty {
+            return mediaTitle
+        }
+        if let qn = effectiveQualityQN, qn > 0 {
+            if let matched = effectiveAvailableQualities.first(where: { $0.qn == qn })?.title {
+                return matched
+            }
+            return isEffectivelyLive
+                ? LiveStreamQuality.defaultTitle(for: qn)
+                : CastQualityOption.defaultVODTitle(for: qn)
+        }
+        return nil
+    }
+
+    private var effectiveAvailableQualities: [CastQualityOption] {
+        let preferredList: [CastQualityOption] = if activeRoute.isDLNA && !displayedMedia.availableQualities.isEmpty {
+            displayedMedia.availableQualities
+        } else if !resolvedAvailableQualities.isEmpty {
+            resolvedAvailableQualities
+        } else {
+            displayedMedia.availableQualities
+        }
+        return PlayerCastQualityPolicy.mergedAvailableQualities(
+            preferred: preferredList,
+            fallback: request.initialAvailableQualities,
+            currentQuality: effectiveQualityQN,
+            currentTitle: effectiveQualityTitle,
+            isLive: isEffectivelyLive
+        )
+    }
+
+    private var canSwitchQuality: Bool {
+        !displayedMedia.isDifferentFromCurrentPage && !effectiveAvailableQualities.isEmpty
     }
 
     private var isDLNABuffering: Bool {
@@ -1894,19 +2089,39 @@ struct PlayerCastSheet: View {
         request.resumeLocalPlayback()
     }
 
+    private func prefetchCastQualitiesIfNeeded() {
+        guard !request.isLive, resolvedAvailableQualities.isEmpty else { return }
+        qualityPrefetchTask?.cancel()
+        let targetQuality = preferredQualityQN ?? request.initialQuality
+        qualityPrefetchTask = Task { @MainActor in
+            guard let media = try? await request.resolveMedia(targetQuality), !Task.isCancelled else { return }
+            if !media.availableQualities.isEmpty {
+                resolvedAvailableQualities = media.availableQualities
+            }
+            if !activeRoute.isDLNA, preferredQualityQN == nil {
+                preferredQualityQN = media.actualQuality ?? targetQuality
+                if selectedQualityTitleOverride == nil {
+                    selectedQualityTitleOverride = media.qualityTitle
+                }
+            }
+        }
+    }
+
     var body: some View {
         ZStack {
-            PlayerCastAmbientBackdrop(
-                coverURL: displayedMedia.coverURL,
-                fallbackURL: displayedMedia.coverFallbackURL,
-                isLive: isEffectivelyLive
-            )
+            Color(.systemGroupedBackground)
+                .ignoresSafeArea()
 
             portraitRoot
         }
-        .environment(\.colorScheme, .dark)
         .onAppear {
             dlnaVolumeValue = Double(castManager.volume)
+            if preferredQualityQN == nil {
+                preferredQualityQN = request.initialQuality
+            }
+            if selectedQualityTitleOverride == nil {
+                selectedQualityTitleOverride = request.qualityTitle
+            }
             castManager.refreshAirPlayRouteStatus()
             castManager.startDiscovery()
             if !didApplyEntryPause {
@@ -1923,6 +2138,8 @@ struct PlayerCastSheet: View {
             }
             if castManager.isAirPlayRouteActive {
                 prepareAirPlayDirectStreamIfNeeded()
+            } else {
+                prefetchCastQualitiesIfNeeded()
             }
             if !activeRoute.isActive {
                 isShowingDeviceSwitcher = false
@@ -1930,6 +2147,8 @@ struct PlayerCastSheet: View {
             syncNavigationBridge()
         }
         .onDisappear {
+            qualityPrefetchTask?.cancel()
+            qualityPrefetchTask = nil
             showsSearchStatusBanner = false
             castManager.stopDiscovery()
             let shouldResume = PlayerCastLocalPlaybackSessionPolicy.shouldResumeLocalPlayerOnCastExit(
@@ -2015,7 +2234,7 @@ struct PlayerCastSheet: View {
             if activeRoute.isActive && isShowingDeviceSwitcher {
                 Text("切换投屏设备")
                     .font(.headline.weight(.semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(.primary)
                     .lineLimit(1)
             } else if activeRoute.isActive,
                       let header = PlayerCastConsolePolicy.routeHeaderPresentation(for: activeRoute)
@@ -2024,7 +2243,7 @@ struct PlayerCastSheet: View {
             } else {
                 Text("投屏到设备")
                     .font(.headline.weight(.semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(.primary)
                     .lineLimit(1)
             }
 
@@ -2057,11 +2276,11 @@ struct PlayerCastSheet: View {
         } label: {
             Image(systemName: "chevron.left")
                 .font(.system(size: 13.5, weight: .semibold))
-                .foregroundStyle(.white)
+                .foregroundStyle(.primary)
                 .frame(width: 34, height: 34)
         }
         .buttonStyle(.plain)
-        .biliPlayerLegibleClearGlass(interactive: true, in: Circle())
+        .playerCastAdaptiveGlass(interactive: true, in: Circle())
         .biliPlayerExpandedHitTarget(horizontal: 5, vertical: 5)
         .accessibilityLabel(returnsToConsole ? "返回遥控台" : "返回播放器")
         .accessibilityIdentifier("ui.player.cast.back")
@@ -2077,25 +2296,25 @@ struct PlayerCastSheet: View {
             HStack(spacing: 7) {
                 Image(systemName: header.iconSystemName)
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(.primary)
                     .accessibilityHidden(true)
                 Text(header.title)
                     .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(.primary)
                     .lineLimit(1)
                 if let badge = header.trailingBadge {
                     Text("·")
                         .font(.footnote.weight(.semibold))
-                        .foregroundStyle(Color.white.opacity(0.65))
+                        .foregroundStyle(.secondary)
                         .accessibilityHidden(true)
                     Text(badge)
                         .font(.caption2.weight(.semibold))
-                        .foregroundStyle(Color.white.opacity(0.82))
+                        .foregroundStyle(.secondary)
                         .fixedSize()
                 }
                 Image(systemName: "chevron.up.chevron.down")
                     .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(Color.white.opacity(0.76))
+                    .foregroundStyle(.secondary)
                     .accessibilityHidden(true)
             }
             .padding(.horizontal, 12)
@@ -2103,7 +2322,7 @@ struct PlayerCastSheet: View {
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .biliPlayerLegibleClearGlass(interactive: true, in: Capsule())
+        .playerCastAdaptiveGlass(interactive: true, in: Capsule())
         .biliPlayerExpandedHitTarget(horizontal: 2, vertical: 5)
         .accessibilityLabel("当前投屏设备 \(header.title)")
         .accessibilityHint("轻点切换投屏设备")
@@ -2119,17 +2338,16 @@ struct PlayerCastSheet: View {
                 if castManager.isSearching {
                     ProgressView()
                         .controlSize(.small)
-                        .tint(.white)
                 } else {
                     Image(systemName: "arrow.clockwise")
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(.primary)
                 }
             }
             .frame(width: 34, height: 34)
         }
         .buttonStyle(.plain)
-        .biliPlayerLegibleClearGlass(interactive: true, in: Circle())
+        .playerCastAdaptiveGlass(interactive: true, in: Circle())
         .biliPlayerExpandedHitTarget(horizontal: 5, vertical: 5)
         .disabled(castManager.isSearching)
         .accessibilityLabel("重新搜索设备")
@@ -2143,17 +2361,86 @@ struct PlayerCastSheet: View {
         } label: {
             Image(systemName: "xmark")
                 .font(.system(size: 12.5, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.92))
+                .foregroundStyle(.primary)
                 .frame(width: 34, height: 34)
         }
         .buttonStyle(.plain)
-        .biliPlayerLegibleClearGlass(interactive: true, in: Circle())
+        .playerCastAdaptiveGlass(interactive: true, in: Circle())
         .biliPlayerExpandedHitTarget(horizontal: 5, vertical: 5)
         .accessibilityLabel(label)
         .accessibilityIdentifier("ui.player.cast.close")
     }
 
-    // MARK: - State 1: Disconnected Device Picker (Full Height Below Status Bar)
+    // MARK: - Quality Selection Menu Capsule
+
+    @ViewBuilder
+    private var castQualityMenuCapsule: some View {
+        let displayTitle = effectiveQualityTitle ?? (isEffectivelyLive ? "实时流" : "清晰度")
+        if canSwitchQuality {
+            Menu {
+                ForEach(effectiveAvailableQualities) { option in
+                    Button {
+                        Haptics.light()
+                        selectCastQuality(option)
+                    } label: {
+                        HStack {
+                            Text(option.badge.map { "\(option.title) · \($0)" } ?? option.title)
+                            if option.qn == effectiveQualityQN {
+                                Image(systemName: "checkmark")
+                            }
+                        }
+                    }
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    if isSwitchingQuality {
+                        ProgressView()
+                            .controlSize(.mini)
+                    }
+                    Text(displayTitle)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    if !isSwitchingQuality {
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .accessibilityHidden(true)
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5.5)
+                .background(
+                    Capsule()
+                        .fill(Color(.tertiarySystemFill))
+                        .overlay {
+                            Capsule().strokeBorder(
+                                Color(.separator).opacity(usesOpaqueSurface ? 0.85 : 0.42),
+                                lineWidth: usesOpaqueSurface ? 0.9 : 0.5
+                            )
+                        }
+                )
+                .contentShape(Capsule())
+            }
+            .fixedSize(horizontal: true, vertical: false)
+            .biliPlayerExpandedHitTarget(horizontal: 6, vertical: 8)
+            .disabled(isSwitchingQuality || isResolvingStream || castManager.isConnecting)
+            .accessibilityLabel("投屏清晰度")
+            .accessibilityValue(isSwitchingQuality ? "正在切换" : displayTitle)
+            .accessibilityHint("轻点选择投屏分辨率")
+            .accessibilityIdentifier("ui.player.cast.qualityMenu")
+        } else if let readonlyTitle = effectiveQualityTitle, !readonlyTitle.isEmpty {
+            Text(readonlyTitle)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(Capsule().fill(Color(.tertiarySystemFill)))
+                .fixedSize(horizontal: true, vertical: false)
+        }
+    }
+
+    // MARK: - State 1: Disconnected Device Picker
 
     private var portraitDisconnectedPickerBody: some View {
         ScrollView(showsIndicators: false) {
@@ -2171,7 +2458,7 @@ struct PlayerCastSheet: View {
         }
     }
 
-    // MARK: - State 2: Now Casting Console (Monochrome Apple Music Layout)
+    // MARK: - State 2: Now Casting Console (Adaptive Solid Light/Dark Apple HIG Layout)
 
     private var portraitNowCastingConsoleBody: some View {
         withCurrentPlayingState { isPlaying in
@@ -2180,6 +2467,9 @@ struct PlayerCastSheet: View {
                 let shouldScroll = isTightHeight || dynamicTypeSize.isAccessibilitySize
                 let topBreathing = min(max(proxy.size.height * 0.04, 8), 32)
                 let artworkMaxHeight = max(min(proxy.size.height * PlayerCastConsolePolicy.artworkMaxHeightRatio, 240), 140)
+                let artworkShadowOpacity: Double = colorScheme == .dark
+                    ? (isPlaying ? 0.46 : 0.26)
+                    : (isPlaying ? 0.18 : 0.09)
                 let content = VStack(spacing: 0) {
                     if displayedMedia.isDifferentFromCurrentPage, let device = castManager.activeDevice {
                         mismatchedMediaNoticeBanner(targetDevice: device)
@@ -2216,10 +2506,10 @@ struct PlayerCastSheet: View {
                         )
                     )
                     .shadow(
-                        color: .black.opacity(isPlaying ? 0.56 : 0.34),
-                        radius: isPlaying ? 28 : 12,
+                        color: Color.black.opacity(artworkShadowOpacity),
+                        radius: isPlaying ? 24 : 10,
                         x: 0,
-                        y: isPlaying ? 16 : 6
+                        y: isPlaying ? 12 : 5
                     )
                     .animation(
                         reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.80),
@@ -2230,18 +2520,16 @@ struct PlayerCastSheet: View {
 
                     // Lower Control Cluster (24pt horizontal inset)
                     VStack(spacing: 0) {
-                        // Title + UP主/Quality + `···` Overflow Menu
+                        // Title + UP主/Quality Menu Capsule + `···` Overflow Menu
                         HStack(alignment: .center, spacing: 12) {
-                            VStack(alignment: .leading, spacing: 4) {
+                            VStack(alignment: .leading, spacing: 5) {
                                 Text(displayedMedia.title)
                                     .font(.title3.weight(.semibold))
-                                    .foregroundStyle(.white)
+                                    .foregroundStyle(.primary)
                                     .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 2)
                                     .multilineTextAlignment(.leading)
-                                Text(displayedMedia.metadataSubtitle)
-                                    .font(.subheadline)
-                                    .foregroundStyle(Color.white.opacity(0.80))
-                                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+
+                                consoleSubtitleRow
                             }
                             Spacer(minLength: 4)
                             consoleOverflowMenuButton
@@ -2263,7 +2551,7 @@ struct PlayerCastSheet: View {
 
                     Spacer(minLength: shouldScroll ? 14 : 22)
 
-                    // Clean Symmetric Monochrome Bottom Dock
+                    // Clean Symmetric Adaptive Bottom Dock
                     portraitBottomDock
                         .padding(.horizontal, 24)
                         .padding(.bottom, 16)
@@ -2280,16 +2568,49 @@ struct PlayerCastSheet: View {
         }
     }
 
+    @ViewBuilder
+    private var consoleSubtitleRow: some View {
+        let authorText = displayedMedia.authorName?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let primarySubtitle = (authorText?.isEmpty == false ? authorText : nil)
+            ?? (isEffectivelyLive ? "正在直播" : "哔哩哔哩视频")
+
+        if isEffectivelyLive {
+            Text(primarySubtitle)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+        } else if dynamicTypeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(primarySubtitle)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                castQualityMenuCapsule
+            }
+        } else {
+            HStack(spacing: 8) {
+                Text(primarySubtitle)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .layoutPriority(0)
+
+                castQualityMenuCapsule
+                    .layoutPriority(1)
+            }
+        }
+    }
+
     private var localProxyForegroundNoticeBanner: some View {
         HStack(spacing: 8) {
             Image(systemName: "sun.max.fill")
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(Color.white.opacity(0.84))
+                .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
 
             Text("已开启本机中转播放，请保持应用前台亮屏以免中断")
                 .font(.caption)
-                .foregroundStyle(Color.white.opacity(0.90))
+                .foregroundStyle(.primary)
                 .lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
 
@@ -2306,12 +2627,12 @@ struct PlayerCastSheet: View {
         HStack(spacing: 10) {
             Image(systemName: "tv")
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(.white)
+                .foregroundStyle(.primary)
                 .accessibilityHidden(true)
 
             Text("电视正在播放其他内容")
                 .font(.caption.weight(.medium))
-                .foregroundStyle(Color.white.opacity(0.92))
+                .foregroundStyle(.primary)
                 .lineLimit(2)
 
             Spacer(minLength: 4)
@@ -2322,13 +2643,13 @@ struct PlayerCastSheet: View {
             } label: {
                 Text(request.isLive ? "改投当前直播" : "改投当前视频")
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(.black)
+                    .foregroundStyle(Color(.systemBackground))
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)
-                    .background(Capsule().fill(Color.white))
+                    .background(Capsule().fill(Color.primary))
             }
             .buttonStyle(.plain)
-            .disabled(isResolvingStream || castManager.isConnecting)
+            .disabled(isResolvingStream || isSwitchingQuality || castManager.isConnecting)
             .accessibilityIdentifier("ui.player.cast.recastCurrent")
         }
         .padding(.horizontal, 12)
@@ -2361,21 +2682,21 @@ struct PlayerCastSheet: View {
         }
     }
 
-    // MARK: - Clean Symmetric Monochrome Bottom Dock
+    // MARK: - Clean Symmetric Adaptive Bottom Dock
 
     private var portraitBottomDock: some View {
         HStack(spacing: 12) {
-            // Slot 1: Full-area Native AirPlay Picker (Pure White Monochrome)
+            // Slot 1: Full-area Native AirPlay Picker
             ZStack {
                 VStack(spacing: 5) {
                     Image(systemName: "airplayvideo")
                         .font(.system(size: 19, weight: .semibold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(.primary)
                         .offset(y: 0.8)
                         .frame(width: 44, height: 26)
                     Text("隔空播放")
                         .font(.caption2.weight(.medium))
-                        .foregroundStyle(Color.white.opacity(0.88))
+                        .foregroundStyle(.secondary)
                         .lineLimit(2)
                         .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
@@ -2385,7 +2706,7 @@ struct PlayerCastSheet: View {
                 .background {
                     if isAirPlayDockPressed {
                         RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            .fill(Color.white.opacity(0.16))
+                            .fill(Color(.tertiarySystemFill))
                     }
                 }
                 .allowsHitTesting(false)
@@ -2425,11 +2746,11 @@ struct PlayerCastSheet: View {
                 VStack(spacing: 5) {
                     Image(systemName: "tv")
                         .font(.system(size: 18, weight: .semibold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(.primary)
                         .frame(width: 44, height: 26)
                     Text("切换设备")
                         .font(.caption2.weight(.medium))
-                        .foregroundStyle(Color.white.opacity(0.88))
+                        .foregroundStyle(.secondary)
                         .lineLimit(2)
                         .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
@@ -2448,6 +2769,7 @@ struct PlayerCastSheet: View {
                 Button {
                     Haptics.light()
                     localFeedbackMessage = nil
+                    qualityFeedbackMessage = nil
                     Task {
                         await castManager.disconnect(stopRemote: true)
                     }
@@ -2455,11 +2777,11 @@ struct PlayerCastSheet: View {
                     VStack(spacing: 5) {
                         Image(systemName: "tv.slash")
                             .font(.system(size: 17, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.94))
+                            .foregroundStyle(.primary)
                             .frame(width: 44, height: 26)
                         Text("退出投屏")
                             .font(.caption2.weight(.medium))
-                            .foregroundStyle(Color.white.opacity(0.88))
+                            .foregroundStyle(.secondary)
                             .lineLimit(2)
                             .multilineTextAlignment(.center)
                             .fixedSize(horizontal: false, vertical: true)
@@ -2526,6 +2848,7 @@ struct PlayerCastSheet: View {
                 Button(role: .destructive) {
                     Haptics.light()
                     localFeedbackMessage = nil
+                    qualityFeedbackMessage = nil
                     Task {
                         await castManager.disconnect(stopRemote: true)
                     }
@@ -2536,10 +2859,10 @@ struct PlayerCastSheet: View {
         } label: {
             Image(systemName: "ellipsis")
                 .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(.white)
+                .foregroundStyle(.primary)
                 .frame(width: 34, height: 34)
         }
-        .biliPlayerLegibleClearGlass(interactive: true, in: Circle())
+        .playerCastAdaptiveGlass(interactive: true, in: Circle())
         .biliPlayerExpandedHitTarget(horizontal: 5, vertical: 5)
         .accessibilityLabel("更多投屏选项")
         .accessibilityIdentifier("ui.player.cast.moreMenu")
@@ -2549,22 +2872,24 @@ struct PlayerCastSheet: View {
     private var scrubberSection: some View {
         if isEffectivelyLive {
             HStack(spacing: 8) {
-                Circle()
-                    .fill(Color.white)
-                    .frame(width: 7, height: 7)
-                    .accessibilityHidden(true)
-                Text("LIVE · 直播中")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.white)
-                Spacer()
-                Text(displayedMedia.qualityTitle ?? "实时流")
-                    .font(.caption)
-                    .foregroundStyle(Color.white.opacity(0.80))
+                HStack(spacing: 8) {
+                    Circle()
+                        .fill(Color.red)
+                        .frame(width: 7, height: 7)
+                        .accessibilityHidden(true)
+                    Text("LIVE · 直播中")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.primary)
+                }
+                .accessibilityElement(children: .combine)
+
+                Spacer(minLength: 8)
+
+                castQualityMenuCapsule
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
             .background(contentCardBackground(cornerRadius: 14))
-            .accessibilityElement(children: .combine)
         } else if activeRoute.isDLNA {
             dlnaScrubberRow
         } else if let localPlayer = request.localPlayer {
@@ -2611,7 +2936,7 @@ struct PlayerCastSheet: View {
                 Text(duration > 0 ? times.remaining : "--:--")
             }
             .font(.caption2.weight(.medium).monospacedDigit())
-            .foregroundStyle(Color.white.opacity(0.78))
+            .foregroundStyle(.secondary)
         }
     }
 
@@ -2623,7 +2948,7 @@ struct PlayerCastSheet: View {
             } label: {
                 Image(systemName: "gobackward.15")
                     .font(.system(size: 27, weight: .medium))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(.primary)
                     .frame(width: 48, height: 48)
                     .contentShape(Circle())
             }
@@ -2640,11 +2965,10 @@ struct PlayerCastSheet: View {
                     if isDLNABuffering {
                         ProgressView()
                             .controlSize(.regular)
-                            .tint(.white)
                     } else {
                         Image(systemName: isPlaying ? "pause.fill" : "play.fill")
                             .font(.system(size: 28, weight: .semibold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(.primary)
                             .offset(x: isPlaying ? 0 : 1.5)
                     }
                 }
@@ -2652,7 +2976,7 @@ struct PlayerCastSheet: View {
                 .contentShape(Circle())
             }
             .buttonStyle(.plain)
-            .biliPlayerLegibleClearGlass(interactive: true, in: Circle())
+            .playerCastAdaptiveGlass(interactive: true, in: Circle())
             .accessibilityLabel(isDLNABuffering ? "设备缓冲中" : (isPlaying ? "暂停投屏" : "继续播放"))
             .accessibilityIdentifier("ui.player.cast.playPause")
 
@@ -2662,7 +2986,7 @@ struct PlayerCastSheet: View {
             } label: {
                 Image(systemName: "goforward.15")
                     .font(.system(size: 27, weight: .medium))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(.primary)
                     .frame(width: 48, height: 48)
                     .contentShape(Circle())
             }
@@ -2681,7 +3005,7 @@ struct PlayerCastSheet: View {
                 HStack(spacing: 12) {
                     Image(systemName: "speaker.fill")
                         .font(.caption.weight(.medium))
-                        .foregroundStyle(Color.white.opacity(0.78))
+                        .foregroundStyle(.secondary)
                         .accessibilityHidden(true)
 
                     PlayerCastElasticSlider(
@@ -2705,7 +3029,7 @@ struct PlayerCastSheet: View {
 
                     Image(systemName: "speaker.wave.3.fill")
                         .font(.caption.weight(.medium))
-                        .foregroundStyle(Color.white.opacity(0.78))
+                        .foregroundStyle(.secondary)
                         .accessibilityHidden(true)
                 }
             }
@@ -2717,111 +3041,133 @@ struct PlayerCastSheet: View {
     private func compactMediaHeaderRow(showsPlayToggle: Bool) -> some View {
         let headerLineLimit = dynamicTypeSize.isAccessibilitySize ? 2 : 1
         return withCurrentPlayingState { isPlaying in
-            HStack(spacing: 12) {
-                let mediaInfoContent = HStack(spacing: 12) {
-                    PlayerCastCoverArtwork(
-                        coverURL: displayedMedia.coverURL,
-                        fallbackURL: displayedMedia.coverFallbackURL,
-                        cornerRadius: 10,
-                        placeholderIconSize: 16
-                    )
-                    .frame(width: 72)
+            VStack(spacing: 0) {
+                HStack(spacing: 12) {
+                    let mediaInfoContent = HStack(spacing: 12) {
+                        PlayerCastCoverArtwork(
+                            coverURL: displayedMedia.coverURL,
+                            fallbackURL: displayedMedia.coverFallbackURL,
+                            cornerRadius: 10,
+                            placeholderIconSize: 16
+                        )
+                        .frame(width: 72)
 
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(displayedMedia.title)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.white)
-                            .lineLimit(headerLineLimit)
-                            .multilineTextAlignment(.leading)
-                        if let deviceName = activeRoute.deviceName {
-                            Text("正在投屏 · \(deviceName)")
-                                .font(.caption.weight(.medium))
-                                .foregroundStyle(Color.white.opacity(0.82))
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(displayedMedia.title)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.primary)
                                 .lineLimit(headerLineLimit)
                                 .multilineTextAlignment(.leading)
-                        } else {
-                            Text(displayedMedia.metadataSubtitle)
-                                .font(.caption)
-                                .foregroundStyle(Color.white.opacity(0.78))
-                                .lineLimit(headerLineLimit)
-                                .multilineTextAlignment(.leading)
-                        }
-                    }
-
-                    Spacer(minLength: 4)
-                }
-                .contentShape(Rectangle())
-
-                if activeRoute.isActive && isShowingDeviceSwitcher {
-                    Button {
-                        Haptics.light()
-                        withAnimation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.88)) {
-                            isShowingDeviceSwitcher = false
-                        }
-                    } label: {
-                        mediaInfoContent
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("返回遥控台，\(displayedMedia.title)")
-                    .accessibilityHint("轻点返回投屏遥控台")
-                    .accessibilityIdentifier("ui.player.cast.compactHeaderReturn")
-                } else {
-                    mediaInfoContent
-                }
-
-                if showsPlayToggle && activeRoute.isActive {
-                    Button {
-                        Haptics.light()
-                        toggleCurrentCastPlayback()
-                    } label: {
-                        Group {
-                            if isDLNABuffering {
-                                ProgressView()
-                                    .controlSize(.small)
-                                    .tint(.white)
+                            if let deviceName = activeRoute.deviceName {
+                                Text("正在投屏 · \(deviceName)")
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(headerLineLimit)
+                                    .multilineTextAlignment(.leading)
                             } else {
-                                Image(systemName: isPlaying ? "pause.fill" : "play.fill")
-                                    .font(.system(size: 14, weight: .semibold))
-                                    .foregroundStyle(.white)
-                                    .offset(x: isPlaying ? 0 : 1)
+                                let authorText = displayedMedia.authorName?.trimmingCharacters(in: .whitespacesAndNewlines)
+                                Text(
+                                    (authorText?.isEmpty == false ? authorText : nil)
+                                        ?? (isEffectivelyLive ? "正在直播" : "哔哩哔哩视频")
+                                )
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(headerLineLimit)
+                                .multilineTextAlignment(.leading)
                             }
                         }
-                        .frame(width: 36, height: 36)
+
+                        Spacer(minLength: 4)
                     }
-                    .buttonStyle(.plain)
-                    .biliPlayerLegibleClearGlass(interactive: true, in: Circle())
-                    .biliPlayerExpandedHitTarget(horizontal: 4, vertical: 4)
-                    .accessibilityLabel(isDLNABuffering ? "设备缓冲中" : (isPlaying ? "暂停投屏" : "继续播放"))
+                    .contentShape(Rectangle())
+
+                    if activeRoute.isActive && isShowingDeviceSwitcher {
+                        Button {
+                            Haptics.light()
+                            withAnimation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.88)) {
+                                isShowingDeviceSwitcher = false
+                            }
+                        } label: {
+                            mediaInfoContent
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("返回遥控台，\(displayedMedia.title)")
+                        .accessibilityHint("轻点返回投屏遥控台")
+                        .accessibilityIdentifier("ui.player.cast.compactHeaderReturn")
+                    } else {
+                        mediaInfoContent
+                    }
+
+                    if showsPlayToggle && activeRoute.isActive {
+                        Button {
+                            Haptics.light()
+                            toggleCurrentCastPlayback()
+                        } label: {
+                            Group {
+                                if isDLNABuffering {
+                                    ProgressView()
+                                        .controlSize(.small)
+                                } else {
+                                    Image(systemName: isPlaying ? "pause.fill" : "play.fill")
+                                        .font(.system(size: 14, weight: .semibold))
+                                        .foregroundStyle(.primary)
+                                        .offset(x: isPlaying ? 0 : 1)
+                                }
+                            }
+                            .frame(width: 36, height: 36)
+                        }
+                        .buttonStyle(.plain)
+                        .playerCastAdaptiveGlass(interactive: true, in: Circle())
+                        .biliPlayerExpandedHitTarget(horizontal: 4, vertical: 4)
+                        .accessibilityLabel(isDLNABuffering ? "设备缓冲中" : (isPlaying ? "暂停投屏" : "继续播放"))
+                    }
+                }
+                .padding(10)
+
+                if canSwitchQuality {
+                    Rectangle()
+                        .fill(Color(.separator).opacity(0.45))
+                        .frame(height: 0.5)
+                        .padding(.horizontal, 12)
+
+                    HStack(spacing: 8) {
+                        Text("投屏清晰度")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.secondary)
+                        Spacer(minLength: 8)
+                        castQualityMenuCapsule
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
                 }
             }
-            .padding(10)
             .background(contentCardBackground(cornerRadius: 16))
         }
     }
 
-    // MARK: - Device Groups (Monochrome High-Readability Cards, Whole AirPlay Card Tappable)
+    // MARK: - Device Groups (Adaptive High-Readability Cards, Whole AirPlay Card Tappable)
 
     private var airPlayDeviceGroup: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("隔空播放")
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(Color.white.opacity(0.78))
+                .foregroundStyle(.secondary)
                 .padding(.horizontal, 4)
 
             ZStack {
                 HStack(spacing: 12) {
                     ZStack {
                         Circle()
-                            .fill(Color.white.opacity(activeRoute.isAirPlay ? 0.24 : 0.14))
+                            .fill(activeRoute.isAirPlay ? Color.primary : Color(.tertiarySystemFill))
                             .frame(width: 36, height: 36)
                         if isPreparingAirPlayStream {
                             ProgressView()
                                 .controlSize(.small)
-                                .tint(.white)
+                                .tint(activeRoute.isAirPlay ? Color(.systemBackground) : .primary)
                         } else {
                             Image(systemName: "airplayvideo")
                                 .font(.system(size: 15, weight: .semibold))
-                                .foregroundStyle(.white)
+                                .foregroundStyle(activeRoute.isAirPlay ? Color(.systemBackground) : .primary)
                                 .offset(y: 1.0)
                         }
                     }
@@ -2829,11 +3175,11 @@ struct PlayerCastSheet: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("隔空播放")
                             .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(.primary)
                             .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
                         Text(airPlayStatusSubtitle)
                             .font(.caption)
-                            .foregroundStyle(Color.white.opacity(airPlayErrorMessage != nil ? 0.94 : 0.78))
+                            .foregroundStyle(airPlayErrorMessage != nil ? Color.primary : Color.secondary)
                             .lineLimit(2)
                     }
 
@@ -2842,7 +3188,7 @@ struct PlayerCastSheet: View {
                     if activeRoute.isAirPlay {
                         Image(systemName: "checkmark")
                             .font(.footnote.weight(.bold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(.primary)
                     }
 
                     // Reserve trailing space for the visible native AVRoutePickerView fallback.
@@ -2886,16 +3232,15 @@ struct PlayerCastSheet: View {
             HStack {
                 Text("局域网投屏设备")
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(Color.white.opacity(0.78))
+                    .foregroundStyle(.secondary)
                 Spacer()
                 if castManager.isSearching && !castManager.devices.isEmpty {
                     ProgressView()
                         .controlSize(.mini)
-                        .tint(.white)
                 } else if !castManager.devices.isEmpty {
                     Text("已发现 \(castManager.devices.count) 台")
                         .font(.caption2.weight(.medium))
-                        .foregroundStyle(Color.white.opacity(0.76))
+                        .foregroundStyle(.secondary)
                 }
             }
             .padding(.horizontal, 4)
@@ -2907,18 +3252,17 @@ struct PlayerCastSheet: View {
                             HStack(spacing: 10) {
                                 ProgressView()
                                     .controlSize(.small)
-                                    .tint(.white)
                                 Text("正在搜索同一 Wi-Fi 下的投屏设备…")
                                     .font(.subheadline)
-                                    .foregroundStyle(Color.white.opacity(0.90))
+                                    .foregroundStyle(.primary)
                             }
                         } else {
                             Text(castManager.searchErrorMessage ?? "未发现可用的局域网投屏设备")
                                 .font(.subheadline.weight(.medium))
-                                .foregroundStyle(Color.white.opacity(0.94))
+                                .foregroundStyle(.primary)
                             Text("请确保手机与电视或投影仪连接同一 Wi-Fi，并开启电视端的投屏服务。")
                                 .font(.caption)
-                                .foregroundStyle(Color.white.opacity(0.78))
+                                .foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
 
                             HStack(spacing: 10) {
@@ -2928,14 +3272,14 @@ struct PlayerCastSheet: View {
                                 } label: {
                                     Label("重新搜索", systemImage: "arrow.clockwise")
                                         .font(.caption.weight(.semibold))
-                                        .foregroundStyle(.white)
+                                        .foregroundStyle(.primary)
                                         .padding(.horizontal, 12)
                                         .padding(.vertical, 8)
                                         .background(
                                             Capsule()
-                                                .fill(Color.white.opacity(0.16))
+                                                .fill(Color(.tertiarySystemFill))
                                                 .overlay {
-                                                    Capsule().strokeBorder(Color.white.opacity(0.24), lineWidth: 0.7)
+                                                    Capsule().strokeBorder(Color(.separator).opacity(0.45), lineWidth: 0.7)
                                                 }
                                         )
                                 }
@@ -2951,10 +3295,10 @@ struct PlayerCastSheet: View {
                                     } label: {
                                         Label("打开系统设置", systemImage: "gearshape")
                                             .font(.caption.weight(.semibold))
-                                            .foregroundStyle(.black)
+                                            .foregroundStyle(Color(.systemBackground))
                                             .padding(.horizontal, 12)
                                             .padding(.vertical, 8)
-                                            .background(Capsule().fill(Color.white))
+                                            .background(Capsule().fill(Color.primary))
                                     }
                                     .buttonStyle(.plain)
                                     .accessibilityIdentifier("ui.player.cast.openSettings")
@@ -2975,22 +3319,22 @@ struct PlayerCastSheet: View {
                             HStack(spacing: 12) {
                                 ZStack {
                                     Circle()
-                                        .fill(Color.white.opacity(isSelected ? 0.24 : 0.14))
+                                        .fill(isSelected ? Color.primary : Color(.tertiarySystemFill))
                                         .frame(width: 36, height: 36)
                                     Image(systemName: isSelected ? "tv.fill" : "tv")
                                         .font(.system(size: 14, weight: .semibold))
-                                        .foregroundStyle(.white)
+                                        .foregroundStyle(isSelected ? Color(.systemBackground) : .primary)
                                 }
                                 .accessibilityHidden(true)
 
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(device.friendlyName)
                                         .font(.subheadline.weight(.semibold))
-                                        .foregroundStyle(.white)
+                                        .foregroundStyle(.primary)
                                         .lineLimit(rowLineLimit)
                                     Text(device.subtitleText)
                                         .font(.caption)
-                                        .foregroundStyle(Color.white.opacity(0.78))
+                                        .foregroundStyle(.secondary)
                                         .lineLimit(rowLineLimit)
                                 }
 
@@ -2999,7 +3343,7 @@ struct PlayerCastSheet: View {
                                 if isSelected {
                                     Image(systemName: "checkmark")
                                         .font(.footnote.weight(.bold))
-                                        .foregroundStyle(.white)
+                                        .foregroundStyle(.primary)
                                         .accessibilityHidden(true)
                                 }
                             }
@@ -3008,14 +3352,14 @@ struct PlayerCastSheet: View {
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .disabled(isResolvingStream || castManager.isConnecting)
+                        .disabled(isResolvingStream || isSwitchingQuality || castManager.isConnecting)
                         .accessibilityElement(children: .combine)
                         .accessibilityAddTraits(isSelected ? .isSelected : [])
                         .accessibilityValue(isSelected ? "已连接" : "未连接")
 
                         if index < castManager.devices.count - 1 {
                             Rectangle()
-                                .fill(Color.white.opacity(0.12))
+                                .fill(Color(.separator).opacity(0.45))
                                 .frame(height: 0.5)
                                 .padding(.leading, 62)
                         }
@@ -3029,10 +3373,12 @@ struct PlayerCastSheet: View {
     private var activeStatusBannerText: String? {
         PlayerCastConsolePolicy.resolvedStatusBannerText(
             isResolvingStream: isResolvingStream,
+            isSwitchingQuality: isSwitchingQuality,
             isPreparingAirPlayStream: isPreparingAirPlayStream,
             airPlayErrorMessage: airPlayErrorMessage,
             isSearchingDLNA: castManager.isSearching,
             showsSearchBanner: showsSearchStatusBanner,
+            qualityFeedbackMessage: qualityFeedbackMessage,
             localFeedbackMessage: localFeedbackMessage,
             managerStatusMessage: castManager.statusMessage,
             transportState: castManager.transportState,
@@ -3045,6 +3391,7 @@ struct PlayerCastSheet: View {
         if let message = activeStatusBannerText, !message.isEmpty {
             HStack(spacing: 8) {
                 if isResolvingStream
+                    || isSwitchingQuality
                     || isPreparingAirPlayStream
                     || castManager.isConnecting
                     || (showsSearchStatusBanner && castManager.isSearching)
@@ -3052,16 +3399,15 @@ struct PlayerCastSheet: View {
                 {
                     ProgressView()
                         .controlSize(.small)
-                        .tint(.white)
                 } else {
                     Image(systemName: "info.circle.fill")
                         .font(.caption)
-                        .foregroundStyle(Color.white.opacity(0.84))
+                        .foregroundStyle(.secondary)
                         .accessibilityHidden(true)
                 }
                 Text(message)
                     .font(.caption)
-                    .foregroundStyle(Color.white.opacity(0.92))
+                    .foregroundStyle(.primary)
                     .lineLimit(2)
                 Spacer(minLength: 0)
             }
@@ -3074,17 +3420,17 @@ struct PlayerCastSheet: View {
 
     private func contentCardBackground(cornerRadius: CGFloat, isPressed: Bool = false) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        let fillColor: Color = if usesOpaqueSurface {
-            isPressed ? Color(red: 0.20, green: 0.21, blue: 0.25) : Color(red: 0.135, green: 0.145, blue: 0.180)
-        } else {
-            Color.black.opacity(isPressed ? 0.42 : 0.28)
-        }
         return shape
-            .fill(fillColor)
+            .fill(Color(.secondarySystemGroupedBackground))
+            .overlay {
+                if isPressed {
+                    shape.fill(Color(.quaternarySystemFill))
+                }
+            }
             .overlay {
                 shape.strokeBorder(
-                    Color.white.opacity(usesOpaqueSurface ? 0.28 : (isPressed ? 0.22 : 0.14)),
-                    lineWidth: usesOpaqueSurface ? 0.9 : 0.6
+                    Color(.separator).opacity(usesOpaqueSurface ? 0.85 : (colorScheme == .dark ? 0.36 : 0.26)),
+                    lineWidth: usesOpaqueSurface ? 1.0 : 0.5
                 )
             }
     }
@@ -3126,25 +3472,135 @@ struct PlayerCastSheet: View {
         }
     }
 
+    private func applyResolvedQualityMetadata(
+        from media: BiliAPIClient.CastResolvedMedia,
+        requestedQuality: Int?
+    ) {
+        if !media.availableQualities.isEmpty {
+            resolvedAvailableQualities = media.availableQualities
+        }
+        let evaluation = PlayerCastQualityPolicy.evaluateSwitchResult(
+            requestedQuality: requestedQuality,
+            actualQuality: media.actualQuality,
+            actualTitle: media.qualityTitle,
+            availableQualities: effectiveAvailableQualities,
+            isLive: media.isLive
+        )
+        preferredQualityQN = evaluation.effectiveQuality
+        selectedQualityTitleOverride = evaluation.effectiveTitle
+        qualityFeedbackMessage = evaluation.feedbackMessage
+    }
+
+    private func selectCastQuality(_ option: CastQualityOption) {
+        guard !isSwitchingQuality, !isResolvingStream, !castManager.isConnecting else { return }
+        guard option.qn != effectiveQualityQN else { return }
+
+        qualityPrefetchTask?.cancel()
+        qualityPrefetchTask = nil
+        localFeedbackMessage = nil
+        qualityFeedbackMessage = nil
+
+        let previousQN = preferredQualityQN
+        let previousTitle = selectedQualityTitleOverride
+
+        preferredQualityQN = option.qn
+        selectedQualityTitleOverride = option.title
+
+        switch activeRoute {
+        case .none:
+            // Disconnected pre-selection: will be applied when user picks a DLNA or AirPlay device.
+            break
+
+        case .dlna:
+            guard !displayedMedia.isDifferentFromCurrentPage else {
+                preferredQualityQN = previousQN
+                selectedQualityTitleOverride = previousTitle
+                return
+            }
+            isSwitchingQuality = true
+            Task { @MainActor in
+                defer { isSwitchingQuality = false }
+                do {
+                    let media = try await castManager.switchQuality(to: option.qn) { qn in
+                        try await request.resolveMedia(qn)
+                    }
+                    applyResolvedQualityMetadata(from: media, requestedQuality: option.qn)
+                    Haptics.success()
+                } catch {
+                    preferredQualityQN = previousQN
+                    selectedQualityTitleOverride = previousTitle
+                    localFeedbackMessage = "切换清晰度失败：\(error.localizedDescription)"
+                }
+            }
+
+        case .airPlay:
+            guard let switchAirPlay = request.switchAirPlayQuality else {
+                preferredQualityQN = previousQN
+                selectedQualityTitleOverride = previousTitle
+                return
+            }
+            isSwitchingQuality = true
+            airPlayErrorMessage = nil
+            Task { @MainActor in
+                defer { isSwitchingQuality = false }
+                do {
+                    let media = try await switchAirPlay(option.qn)
+                    applyResolvedQualityMetadata(from: media, requestedQuality: option.qn)
+                    Haptics.success()
+                } catch {
+                    preferredQualityQN = previousQN
+                    selectedQualityTitleOverride = previousTitle
+                    localFeedbackMessage = "切换清晰度失败：\(error.localizedDescription)"
+                }
+            }
+        }
+    }
+
     private func prepareAirPlayDirectStreamIfNeeded() {
         guard !isPreparingAirPlayStream, let ensureDirect = request.ensureAirPlayDirectStream else { return }
+        qualityPrefetchTask?.cancel()
+        qualityPrefetchTask = nil
         isPreparingAirPlayStream = true
         airPlayErrorMessage = nil
+        let targetQuality = preferredQualityQN
         Task { @MainActor in
             defer { isPreparingAirPlayStream = false }
-            airPlayErrorMessage = await ensureDirect()
+            airPlayErrorMessage = await ensureDirect(targetQuality)
+            if let player = request.localPlayer {
+                if !player.airPlayAvailableQualities.isEmpty {
+                    resolvedAvailableQualities = player.airPlayAvailableQualities
+                }
+                if let actualQN = player.airPlayDirectStreamQuality {
+                    let evaluation = PlayerCastQualityPolicy.evaluateSwitchResult(
+                        requestedQuality: targetQuality,
+                        actualQuality: actualQN,
+                        actualTitle: player.airPlayDirectStreamQualityTitle,
+                        availableQualities: effectiveAvailableQualities,
+                        isLive: request.isLive
+                    )
+                    preferredQualityQN = evaluation.effectiveQuality
+                    selectedQualityTitleOverride = evaluation.effectiveTitle
+                    if let feedback = evaluation.feedbackMessage {
+                        qualityFeedbackMessage = feedback
+                    }
+                }
+            }
             resumeLocalPlayerIfAirPlayTookOver()
         }
     }
 
     private func castToDLNADevice(_ device: DLNADevice) {
-        guard !isResolvingStream, !castManager.isConnecting else { return }
+        guard !isResolvingStream, !isSwitchingQuality, !castManager.isConnecting else { return }
+        qualityPrefetchTask?.cancel()
+        qualityPrefetchTask = nil
         isResolvingStream = true
         localFeedbackMessage = "正在准备投屏画面…"
+        qualityFeedbackMessage = nil
+        let targetQuality = preferredQualityQN
         Task { @MainActor in
             defer { isResolvingStream = false }
             do {
-                let media = try await request.resolveMedia()
+                let media = try await request.resolveMedia(targetQuality)
                 let currentTime = request.currentPlaybackTime()
                 try await castManager.cast(
                     media: media,
@@ -3152,6 +3608,7 @@ struct PlayerCastSheet: View {
                     to: device,
                     metadata: request.activeCastMetadata
                 )
+                applyResolvedQualityMetadata(from: media, requestedQuality: targetQuality)
                 pausedLocallyForCastEntry = false
                 request.pauseLocalPlayback()
                 Haptics.success()

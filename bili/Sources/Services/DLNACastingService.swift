@@ -62,14 +62,135 @@ nonisolated struct DLNAPositionInfo: Equatable, Sendable {
     }
 }
 
+nonisolated struct CastQualityOption: Identifiable, Equatable, Hashable, Sendable {
+    let qn: Int
+    let title: String
+    let badge: String?
+
+    var id: Int { qn }
+
+    init(qn: Int, title: String, badge: String? = nil) {
+        self.qn = qn
+        self.title = title
+        self.badge = badge
+    }
+
+    static func defaultVODTitle(for quality: Int) -> String {
+        switch quality {
+        case 127: return "8K 超高清"
+        case 126: return "杜比视界"
+        case 125: return "HDR 真彩"
+        case 120: return "4K 超清"
+        case 116: return "1080P 60帧"
+        case 112: return "1080P 高码率"
+        case 80: return "1080P 高清"
+        case 74: return "720P 60帧"
+        case 64: return "720P 高清"
+        case 32: return "480P 清晰"
+        case 16: return "360P 流畅"
+        default: return "清晰度 \(quality)"
+        }
+    }
+
+    static func normalized(_ options: [CastQualityOption]) -> [CastQualityOption] {
+        var byQN: [Int: CastQualityOption] = [:]
+        for option in options where option.qn > 0 {
+            let trimmedTitle = option.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            let resolvedTitle = trimmedTitle.isEmpty ? defaultVODTitle(for: option.qn) : trimmedTitle
+            let trimmedBadge = option.badge?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let resolvedBadge = (trimmedBadge?.isEmpty == false) ? trimmedBadge : nil
+            if let existing = byQN[option.qn] {
+                if existing.badge == nil, resolvedBadge != nil {
+                    byQN[option.qn] = CastQualityOption(qn: option.qn, title: existing.title, badge: resolvedBadge)
+                }
+            } else {
+                byQN[option.qn] = CastQualityOption(qn: option.qn, title: resolvedTitle, badge: resolvedBadge)
+            }
+        }
+        return byQN.values.sorted { $0.qn > $1.qn }
+    }
+
+    static func vodOptions(
+        from data: PlayURLData,
+        fallbackQuality: Int? = nil,
+        fallbackTitle: String? = nil
+    ) -> [CastQualityOption] {
+        var collected: [CastQualityOption] = []
+        var supportMap: [Int: PlaySupportFormat] = [:]
+        if let formats = data.supportFormats {
+            for format in formats {
+                if let qn = format.quality, qn > 0, supportMap[qn] == nil {
+                    supportMap[qn] = format
+                }
+            }
+        }
+
+        if let qualities = data.acceptQuality {
+            let descriptions = data.acceptDescription ?? []
+            for (index, qn) in qualities.enumerated() where qn > 0 {
+                let rawDesc = descriptions.indices.contains(index)
+                    ? descriptions[index].trimmingCharacters(in: .whitespacesAndNewlines)
+                    : ""
+                let support = supportMap[qn]
+                let title = !rawDesc.isEmpty ? rawDesc : (support?.title ?? defaultVODTitle(for: qn))
+                collected.append(CastQualityOption(qn: qn, title: title, badge: support?.badge))
+            }
+        } else if let formats = data.supportFormats {
+            for format in formats {
+                if let qn = format.quality, qn > 0 {
+                    collected.append(
+                        CastQualityOption(qn: qn, title: format.title ?? defaultVODTitle(for: qn), badge: format.badge)
+                    )
+                }
+            }
+        }
+
+        let effectiveFallbackQN = data.quality ?? fallbackQuality
+        if let qn = effectiveFallbackQN, qn > 0, !collected.contains(where: { $0.qn == qn }) {
+            let support = supportMap[qn]
+            let cleanedFallbackTitle = fallbackTitle?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let resolvedTitle = (cleanedFallbackTitle?.isEmpty == false ? cleanedFallbackTitle : nil)
+                ?? support?.title
+                ?? defaultVODTitle(for: qn)
+            collected.append(CastQualityOption(qn: qn, title: resolvedTitle, badge: support?.badge))
+        }
+
+        return normalized(collected)
+    }
+}
+
 nonisolated struct DLNAActiveCastMedia: Equatable, Sendable {
     let mediaKey: String
     let title: String
     let authorName: String?
     let qualityTitle: String?
+    let actualQuality: Int?
+    let availableQualities: [CastQualityOption]
     let coverURL: URL?
     let coverFallbackURL: URL?
     let isLive: Bool
+
+    init(
+        mediaKey: String,
+        title: String,
+        authorName: String?,
+        qualityTitle: String?,
+        actualQuality: Int? = nil,
+        availableQualities: [CastQualityOption] = [],
+        coverURL: URL?,
+        coverFallbackURL: URL?,
+        isLive: Bool
+    ) {
+        self.mediaKey = mediaKey
+        self.title = title
+        self.authorName = authorName
+        self.qualityTitle = qualityTitle
+        self.actualQuality = actualQuality
+        self.availableQualities = availableQualities
+        self.coverURL = coverURL
+        self.coverFallbackURL = coverFallbackURL
+        self.isLive = isLive
+    }
 }
 
 nonisolated enum DLNACastError: LocalizedError, Equatable, Sendable {
@@ -1191,13 +1312,19 @@ private nonisolated final class DLNASSDPDiscoveryEngine: @unchecked Sendable {
 
         activeDevice = device
         activeMedia = media
-        let resolvedQuality = media.qualityTitle ?? metadata?.qualityTitle
+        let resolvedQualityTitle = media.qualityTitle ?? metadata?.qualityTitle
+        let resolvedActualQuality = media.actualQuality ?? metadata?.actualQuality
+        let resolvedAvailableQualities = media.availableQualities.isEmpty
+            ? (metadata?.availableQualities ?? [])
+            : media.availableQualities
         if let metadata {
             activeCastMedia = DLNAActiveCastMedia(
                 mediaKey: metadata.mediaKey,
                 title: metadata.title.isEmpty ? media.title : metadata.title,
                 authorName: metadata.authorName,
-                qualityTitle: resolvedQuality,
+                qualityTitle: resolvedQualityTitle,
+                actualQuality: resolvedActualQuality,
+                availableQualities: resolvedAvailableQualities,
                 coverURL: metadata.coverURL,
                 coverFallbackURL: metadata.coverFallbackURL,
                 isLive: media.isLive
@@ -1207,7 +1334,9 @@ private nonisolated final class DLNASSDPDiscoveryEngine: @unchecked Sendable {
                 mediaKey: media.url.absoluteString,
                 title: media.title,
                 authorName: nil,
-                qualityTitle: resolvedQuality,
+                qualityTitle: resolvedQualityTitle,
+                actualQuality: resolvedActualQuality,
+                availableQualities: resolvedAvailableQualities,
                 coverURL: nil,
                 coverFallbackURL: nil,
                 isLive: media.isLive
@@ -1223,6 +1352,28 @@ private nonisolated final class DLNASSDPDiscoveryEngine: @unchecked Sendable {
             volume = currentVol
         }
         startStatusPolling()
+    }
+
+    func switchQuality(
+        to preferredQuality: Int,
+        resolveMedia: @escaping (_ preferredQuality: Int) async throws -> BiliAPIClient.CastResolvedMedia
+    ) async throws -> BiliAPIClient.CastResolvedMedia {
+        guard let device = activeDevice else {
+            throw DLNACastError.unsupportedDevice
+        }
+        let resumeTime = isCastLive ? 0 : (positionInfo?.relativeTime ?? 0)
+        let existingMetadata = activeCastMedia
+        let preservedLocalProxy = usesLocalProxy
+        let media = try await resolveMedia(preferredQuality)
+        let shouldProxy = preservedLocalProxy || media.requiresHeaderProxyByDefault
+        try await cast(
+            media: media,
+            startTime: resumeTime,
+            to: device,
+            metadata: existingMetadata,
+            overrideLocalProxy: shouldProxy
+        )
+        return media
     }
 
     func toggleLocalProxyAndRecast() async {

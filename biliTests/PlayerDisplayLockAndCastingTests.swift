@@ -748,8 +748,10 @@ final class PlayerDisplayLockAndCastingTests: XCTestCase {
 
         XCTAssertEqual(container.modalPresentationStyle, .overFullScreen)
         XCTAssertTrue(container.modalPresentationCapturesStatusBarAppearance)
-        XCTAssertEqual(container.preferredStatusBarStyle, .lightContent)
-        XCTAssertEqual(container.overrideUserInterfaceStyle, .dark)
+        XCTAssertEqual(container.preferredStatusBarStyle, .default)
+        XCTAssertEqual(container.overrideUserInterfaceStyle, .unspecified)
+        XCTAssertEqual(container.view.backgroundColor, .systemGroupedBackground)
+        XCTAssertEqual(container.contentHostingView.backgroundColor, .systemGroupedBackground)
         XCTAssertFalse(container.view.clipsToBounds)
         XCTAssertTrue(container.contentHostingView.clipsToBounds)
 
@@ -798,4 +800,316 @@ final class PlayerDisplayLockAndCastingTests: XCTestCase {
         XCTAssertEqual(engine.pauseCallCount, 0)
         XCTAssertEqual(engine.backgroundPlaybackEnabledValues.last, true)
     }
+
+    // MARK: - 7. 跟随系统深浅色纯色底 & 全链路清晰度选择策略 (Build 813)
+
+    @MainActor func testAirPlayFullAreaContainerUsesAdaptiveSemanticTintColors() {
+        let container = PlayerAirPlayFullAreaContainerView(frame: CGRect(x: 0, y: 0, width: 320, height: 64))
+        container.showsTrailingNativePicker = true
+        container.layoutIfNeeded()
+
+        XCTAssertEqual(container.routePickerView.tintColor, .label)
+        XCTAssertEqual(container.routePickerView.activeTintColor, .tintColor)
+    }
+
+    func testCastQualityOptionVODParsingDeduplicatesSortsAndFallsBack() throws {
+        let json = """
+        {
+            "quality": 80,
+            "accept_quality": [64, 120, 80, 80, 32, 16],
+            "accept_description": ["720P 高清", "4K 超清", "1080P 高清", "1080P 高清", "480P 清晰", "360P 流畅"],
+            "support_formats": [
+                { "quality": 120, "new_description": "4K 超清", "superscript": "VIP" },
+                { "quality": 80, "new_description": "1080P 高清" }
+            ]
+        }
+        """
+        let data = try JSONDecoder().decode(PlayURLData.self, from: Data(json.utf8))
+        let options = CastQualityOption.vodOptions(from: data, fallbackQuality: 80, fallbackTitle: "1080P 高清")
+
+        XCTAssertEqual(options.map(\.qn), [120, 80, 64, 32, 16])
+        XCTAssertEqual(options.first?.title, "4K 超清")
+        XCTAssertEqual(options.first?.badge, "VIP")
+        XCTAssertEqual(BiliAPIClient.castQualityTitle(for: 80, data: data), "1080P 高清")
+
+        // Fallback when accept_quality is absent
+        let minimalJSON = """
+        { "quality": 64 }
+        """
+        let minimalData = try JSONDecoder().decode(PlayURLData.self, from: Data(minimalJSON.utf8))
+        let fallbackOptions = CastQualityOption.vodOptions(from: minimalData, fallbackQuality: 64, fallbackTitle: nil)
+        XCTAssertEqual(fallbackOptions, [CastQualityOption(qn: 64, title: "720P 高清")])
+    }
+
+    func testCastQualityPolicyEvaluatesDowngradeFeedbackAndBannerStates() {
+        let vodOptions = [
+            CastQualityOption(qn: 120, title: "4K 超清", badge: "VIP"),
+            CastQualityOption(qn: 80, title: "1080P 高清"),
+            CastQualityOption(qn: 64, title: "720P 高清"),
+        ]
+
+        // 1. Server downgraded 4K -> 1080P
+        let downgraded = PlayerCastQualityPolicy.evaluateSwitchResult(
+            requestedQuality: 120,
+            actualQuality: 80,
+            actualTitle: "1080P 高清",
+            availableQualities: vodOptions,
+            isLive: false
+        )
+        XCTAssertTrue(downgraded.wasDowngraded)
+        XCTAssertEqual(downgraded.effectiveQuality, 80)
+        XCTAssertEqual(downgraded.effectiveTitle, "1080P 高清")
+        XCTAssertEqual(downgraded.feedbackMessage, "当前片源/账号实际已切换为 1080P 高清")
+
+        // 2. Exact match produces no downgrade notice
+        let matched = PlayerCastQualityPolicy.evaluateSwitchResult(
+            requestedQuality: 80,
+            actualQuality: 80,
+            actualTitle: "1080P 高清",
+            availableQualities: vodOptions,
+            isLive: false
+        )
+        XCTAssertFalse(matched.wasDowngraded)
+        XCTAssertNil(matched.feedbackMessage)
+
+        // 3. Live stream downgrade fallback title lookup
+        let liveDowngraded = PlayerCastQualityPolicy.evaluateSwitchResult(
+            requestedQuality: 10000,
+            actualQuality: 400,
+            actualTitle: nil,
+            availableQualities: [],
+            isLive: true
+        )
+        XCTAssertTrue(liveDowngraded.wasDowngraded)
+        XCTAssertEqual(liveDowngraded.effectiveTitle, "蓝光")
+        XCTAssertEqual(liveDowngraded.feedbackMessage, "当前片源/账号实际已切换为 蓝光")
+
+        // 4. Banner shows switching state and downgrade notice cleanly
+        let dlnaRoute = PlayerCastActiveRoute.dlna(deviceName: "客厅电视")
+        let switchingBanner = PlayerCastConsolePolicy.resolvedStatusBannerText(
+            isResolvingStream: false,
+            isSwitchingQuality: true,
+            isPreparingAirPlayStream: false,
+            airPlayErrorMessage: nil,
+            isSearchingDLNA: false,
+            showsSearchBanner: false,
+            qualityFeedbackMessage: nil,
+            localFeedbackMessage: nil,
+            managerStatusMessage: nil,
+            transportState: .playing,
+            activeRoute: dlnaRoute
+        )
+        XCTAssertEqual(switchingBanner, "正在切换清晰度…")
+
+        let downgradeBanner = PlayerCastConsolePolicy.resolvedStatusBannerText(
+            isResolvingStream: false,
+            isSwitchingQuality: false,
+            isPreparingAirPlayStream: false,
+            airPlayErrorMessage: nil,
+            isSearchingDLNA: false,
+            showsSearchBanner: false,
+            qualityFeedbackMessage: downgraded.feedbackMessage,
+            localFeedbackMessage: nil,
+            managerStatusMessage: nil,
+            transportState: .playing,
+            activeRoute: dlnaRoute
+        )
+        XCTAssertEqual(downgradeBanner, "当前片源/账号实际已切换为 1080P 高清")
+    }
+
+    @MainActor func testAirPlayInPlaceQualitySwitchUpdatesStateWithoutStoppingPlayer() async throws {
+        let engine = PlayerLifecycleEngineSpy(isPlaying: true)
+        engine.hasMedia = true
+        engine.isExternalPlaybackActive = true
+        let viewModel = PlayerStateViewModel(
+            videoURL: nil,
+            audioURL: nil,
+            title: "AirPlay 切画质测试",
+            referer: "https://www.bilibili.com",
+            engine: engine
+        )
+        defer { viewModel.stop() }
+
+        let targetURL = URL(string: "https://example.com/cast-80.mp4")!
+        let options = [
+            CastQualityOption(qn: 120, title: "4K 超清", badge: "VIP"),
+            CastQualityOption(qn: 80, title: "1080P 高清"),
+        ]
+        var receivedRequestedQuality: Int?
+        let resolved = try await viewModel.switchAirPlayDirectStreamQuality(preferredQuality: 120) { qn in
+            receivedRequestedQuality = qn
+            return BiliAPIClient.CastResolvedMedia(
+                url: targetURL,
+                backupURLs: [],
+                title: "AirPlay 切画质测试",
+                mimeType: "video/mp4",
+                headers: ["Referer": "https://www.bilibili.com"],
+                requiresHeaderProxyByDefault: false,
+                isLive: false,
+                qualityTitle: "1080P 高清",
+                actualQuality: 80,
+                availableQualities: options
+            )
+        }
+
+        XCTAssertEqual(receivedRequestedQuality, 120)
+        XCTAssertEqual(resolved.actualQuality, 80)
+        XCTAssertEqual(engine.switchedExternalDirectStreamURLs, [targetURL])
+        XCTAssertEqual(engine.switchedExternalDirectStreamHeaders, [[:]])
+        XCTAssertEqual(engine.stopCallCount, 0)
+        XCTAssertEqual(engine.pauseCallCount, 0)
+        XCTAssertTrue(viewModel.isUsingAirPlayDirectStream)
+        XCTAssertEqual(viewModel.airPlayDirectStreamQuality, 80)
+        XCTAssertEqual(viewModel.airPlayDirectStreamQualityTitle, "1080P 高清")
+        XCTAssertEqual(viewModel.airPlayAvailableQualities, options)
+    }
+
+    func testDLNAActiveCastMediaPreservesActualQualityAndAvailableQualities() {
+        let options = [
+            CastQualityOption(qn: 10000, title: "原画"),
+            CastQualityOption(qn: 400, title: "蓝光"),
+            CastQualityOption(qn: 150, title: "高清"),
+        ]
+        let activeMedia = DLNAActiveCastMedia(
+            mediaKey: "live:12345",
+            title: "直播间测试",
+            authorName: "主播A",
+            qualityTitle: "蓝光",
+            actualQuality: 400,
+            availableQualities: options,
+            coverURL: nil,
+            coverFallbackURL: nil,
+            isLive: true
+        )
+        let displayed = PlayerCastConsolePolicy.resolvedConsoleMedia(
+            activeRoute: .dlna(deviceName: "客厅电视"),
+            activeCastMedia: activeMedia,
+            currentMediaKey: "live:12345",
+            currentTitle: "直播间测试",
+            currentAuthorName: "主播A",
+            currentQualityTitle: "原画",
+            currentActualQuality: 10000,
+            currentAvailableQualities: options,
+            currentCoverURL: nil,
+            currentCoverFallbackURL: nil,
+            currentIsLive: true
+        )
+        XCTAssertFalse(displayed.isDifferentFromCurrentPage)
+        XCTAssertEqual(displayed.actualQuality, 400)
+        XCTAssertEqual(displayed.qualityTitle, "蓝光")
+        XCTAssertEqual(displayed.availableQualities, options)
+    }
+
+    @MainActor func testLiveRoomFetchCastLiveStreamDoesNotReplaceOrWakePausedLocalPlayer() async throws {
+        let defaultsName = "PlayerCastLiveQualityTest.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: defaultsName)!
+        defer { defaults.removePersistentDomain(forName: defaultsName) }
+
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [CastLiveStreamStubURLProtocol.self]
+        CastLiveStreamStubURLProtocol.requestHandler = { request in
+            let url = request.url ?? URL(string: "https://api.live.bilibili.com")!
+            let payload = """
+            {
+                "code": 0,
+                "message": "0",
+                "data": {
+                    "playurl_info": {
+                        "playurl": {
+                            "g_qn_desc": [
+                                { "qn": 10000, "desc": "原画" },
+                                { "qn": 400, "desc": "蓝光" },
+                                { "qn": 150, "desc": "高清" }
+                            ],
+                            "stream": [
+                                {
+                                    "protocol_name": "http_hls",
+                                    "format": [
+                                        {
+                                            "format_name": "fmp4",
+                                            "codec": [
+                                                {
+                                                    "codec_name": "avc",
+                                                    "current_qn": 400,
+                                                    "accept_qn": [10000, 400, 150],
+                                                    "base_url": "/live-bvc/cast_400.m3u8",
+                                                    "url_info": [
+                                                        { "host": "https://d1--cn-gotcha01.bilivideo.com", "extra": "?token=ok" }
+                                                    ]
+                                                }
+                                            ]
+                                        }
+                                    ]
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+            """
+            let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (response, Data(payload.utf8))
+        }
+        defer { CastLiveStreamStubURLProtocol.requestHandler = nil }
+
+        let libraryStore = LibraryStore(userDefaults: defaults)
+        let sessionStore = SessionStore(keychain: KeychainStore.inMemory(service: defaultsName))
+        let api = BiliAPIClient(
+            session: URLSession(configuration: config),
+            sessionStore: sessionStore,
+            libraryStore: libraryStore,
+            homeRecommendDiagnosticsStore: .shared
+        )
+        let liveViewModel = LiveRoomViewModel(
+            seedRoom: LiveRoom(
+                roomID: 9988, title: "投屏直播间", uname: "主播B", uid: 2,
+                face: nil, cover: nil, keyframe: nil, online: nil,
+                areaName: nil, parentAreaName: nil, liveStatus: 1
+            ),
+            api: api,
+            libraryStore: libraryStore
+        )
+        let engine = PlayerLifecycleEngineSpy(isPlaying: false)
+        let localPlayer = PlayerStateViewModel(
+            videoURL: nil,
+            audioURL: nil,
+            title: "投屏直播间",
+            referer: "https://live.bilibili.com/9988",
+            isLiveStream: true,
+            engine: engine
+        )
+        defer { localPlayer.stop() }
+        liveViewModel.playerViewModel = localPlayer
+
+        let resolved = try await liveViewModel.fetchCastLiveStream(quality: 10000)
+
+        XCTAssertTrue(resolved.isLive)
+        XCTAssertEqual(resolved.actualQuality, 400)
+        XCTAssertEqual(resolved.qualityTitle, "蓝光")
+        XCTAssertEqual(resolved.availableQualities.map(\.qn), [10000, 400, 150])
+        XCTAssertTrue(liveViewModel.playerViewModel === localPlayer)
+        XCTAssertEqual(engine.playCallCount, 0)
+        XCTAssertEqual(engine.stopCallCount, 0)
+    }
+}
+
+private final class CastLiveStreamStubURLProtocol: URLProtocol {
+    nonisolated(unsafe) static var requestHandler: ((URLRequest) throws -> (HTTPURLResponse, Data))?
+    override class func canInit(with _: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        guard let handler = Self.requestHandler else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badURL))
+            return
+        }
+        do {
+            let (response, data) = try handler(request)
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: data)
+            client?.urlProtocolDidFinishLoading(self)
+        } catch {
+            client?.urlProtocol(self, didFailWithError: error)
+        }
+    }
+    override func stopLoading() {}
 }

@@ -320,7 +320,7 @@ extension VideoDetailViewModel {
             self.isAwaitingInitialManualPlayback = false
             self.isAwaitingRelatedVideoReturnPlayback = false
         }
-        playerViewModel.resolveAirPlayDirectStream = { [weak self] in
+        playerViewModel.resolveAirPlayDirectStream = { [weak self] preferredQuality in
             guard let self,
                   let cid = self.selectedCID ?? self.detail.cid,
                   cid > 0
@@ -333,7 +333,7 @@ extension VideoDetailViewModel {
                 cid: cid,
                 pgcEpisodeID: self.detail.pgcEpisodeID,
                 title: self.detail.title,
-                preferredQuality: self.selectedPlayVariant?.quality,
+                preferredQuality: preferredQuality ?? self.selectedPlayVariant?.quality,
                 cdnPreference: self.libraryStore.effectivePlaybackCDNPreference
             )
         }

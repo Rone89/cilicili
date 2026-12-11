@@ -318,7 +318,7 @@ enum PlayerScrubInteractionSource: String, Sendable {
     var onPictureInPictureDidStart: (@MainActor () -> Void)?
     var onPictureInPictureDidStop: (@MainActor () -> Void)?
     var onPictureInPictureFailedToStart: (@MainActor () -> Void)?
-    var resolveAirPlayDirectStream: (() async throws -> BiliAPIClient.CastResolvedMedia)?
+    var resolveAirPlayDirectStream: ((_ preferredQuality: Int?) async throws -> BiliAPIClient.CastResolvedMedia)?
     /// 弹幕同步层后端的媒体时钟宿主；引擎不支持（直播/测试桩）时为 nil。
     var danmakuSyncPlayer: AVPlayer? { engine.danmakuSyncPlayer }
     #if DEBUG
@@ -373,6 +373,9 @@ enum PlayerScrubInteractionSource: String, Sendable {
     @Published private(set) var isSwitchingAirPlayDirectStream = false
     @Published private(set) var isUsingAirPlayDirectStream = false
     @Published private(set) var airPlayDirectStreamErrorMessage: String?
+    @Published private(set) var airPlayDirectStreamQuality: Int?
+    @Published private(set) var airPlayDirectStreamQualityTitle: String?
+    @Published private(set) var airPlayAvailableQualities: [CastQualityOption] = []
     private(set) var surfaceLayoutGeneration = 0
     var isCurrentPlaybackSurfaceReady: Bool { isCurrentPlaybackSurfaceReadyForDisplay }
     var videoAspectRatio: CGFloat? {
@@ -1019,11 +1022,23 @@ enum PlayerScrubInteractionSource: String, Sendable {
         }
         return switched
     }
-    @discardableResult func ensureAirPlayDirectStreamIfNeeded() async -> String? {
+    private func recordAirPlayResolvedQualityMetadata(
+        from media: BiliAPIClient.CastResolvedMedia,
+        requestedQuality: Int?
+    ) {
+        airPlayDirectStreamQuality = media.actualQuality ?? requestedQuality
+        airPlayDirectStreamQualityTitle = media.qualityTitle
+        if !media.availableQualities.isEmpty {
+            airPlayAvailableQualities = media.availableQualities
+        }
+    }
+    @discardableResult func ensureAirPlayDirectStreamIfNeeded(preferredQuality: Int? = nil) async -> String? {
         guard !isTerminated, !isAudioOnlyPlayback else { return nil }
         if isUsingAirPlayDirectStream && !usesLocalHLSBridgeForPlayback {
-            airPlayDirectStreamErrorMessage = nil
-            return nil
+            if preferredQuality == nil || airPlayDirectStreamQuality == preferredQuality {
+                airPlayDirectStreamErrorMessage = nil
+                return nil
+            }
         }
         if let existingTask = airPlayDirectSwitchTask {
             return await existingTask.value
@@ -1038,9 +1053,10 @@ enum PlayerScrubInteractionSource: String, Sendable {
                 self.airPlayDirectSwitchTask = nil
             }
             do {
-                let media = try await resolver()
+                let media = try await resolver(preferredQuality)
                 guard !Task.isCancelled, !self.isTerminated else { return nil }
                 self.airPlayDirectStreamURL = media.url
+                self.recordAirPlayResolvedQualityMetadata(from: media, requestedQuality: preferredQuality)
                 if self.engine.hasMedia {
                     self.mediaPreparationTask?.cancel()
                     self.mediaPreparationTask = nil
@@ -1069,6 +1085,57 @@ enum PlayerScrubInteractionSource: String, Sendable {
         }
         airPlayDirectSwitchTask = task
         return await task.value
+    }
+    func switchAirPlayDirectStreamQuality(
+        preferredQuality: Int,
+        resolveMedia: ((_ preferredQuality: Int) async throws -> BiliAPIClient.CastResolvedMedia)? = nil
+    ) async throws -> BiliAPIClient.CastResolvedMedia {
+        guard !isTerminated, !isAudioOnlyPlayback else {
+            throw BiliAPIError.emptyPlayURL
+        }
+        airPlayDirectSwitchTask?.cancel()
+        airPlayDirectSwitchTask = nil
+        isSwitchingAirPlayDirectStream = true
+        airPlayDirectStreamErrorMessage = nil
+        defer { isSwitchingAirPlayDirectStream = false }
+
+        let media: BiliAPIClient.CastResolvedMedia
+        if let resolveMedia {
+            media = try await resolveMedia(preferredQuality)
+        } else if let resolver = resolveAirPlayDirectStream {
+            media = try await resolver(preferredQuality)
+        } else {
+            throw BiliAPIError.emptyPlayURL
+        }
+        guard !Task.isCancelled, !isTerminated else {
+            throw CancellationError()
+        }
+
+        airPlayDirectStreamURL = media.url
+        recordAirPlayResolvedQualityMetadata(from: media, requestedQuality: preferredQuality)
+        if engine.hasMedia {
+            mediaPreparationTask?.cancel()
+            mediaPreparationTask = nil
+            let switched = switchToExternalDirectStream(url: media.url, headers: [:])
+            if !switched {
+                let message = "当前画面暂无法切换清晰度，请稍后重试"
+                airPlayDirectStreamErrorMessage = message
+                throw NSError(
+                    domain: "cc.bili.cast.airplay",
+                    code: -1,
+                    userInfo: [NSLocalizedDescriptionKey: message]
+                )
+            }
+        } else {
+            isUsingAirPlayDirectStream = true
+            if mediaPreparationTask != nil {
+                mediaPreparationTask?.cancel()
+                mediaPreparationTask = nil
+                mediaPreparationGeneration &+= 1
+                prepareMediaAndPlay()
+            }
+        }
+        return media
     }
     private func configureAirPlayRouteObservation() {
         airPlayRouteCancellable = DLNACastSessionManager.shared.$airPlayRouteName
@@ -2401,6 +2468,9 @@ enum PlayerScrubInteractionSource: String, Sendable {
         isSwitchingAirPlayDirectStream = false
         isUsingAirPlayDirectStream = false
         airPlayDirectStreamErrorMessage = nil
+        airPlayDirectStreamQuality = nil
+        airPlayDirectStreamQualityTitle = nil
+        airPlayAvailableQualities = []
         resolveAirPlayDirectStream = nil
         audioInterruptionState.reset()
         sponsorBlockSkipReportTasks.values.forEach { $0.cancel() }
@@ -3307,11 +3377,12 @@ enum PlayerScrubInteractionSource: String, Sendable {
                 if prefersAirPlayDirectOnStartup, let resolver = self.resolveAirPlayDirectStream {
                     self.isSwitchingAirPlayDirectStream = true
                     defer { self.isSwitchingAirPlayDirectStream = false }
-                    if let media = try? await resolver(),
+                    if let media = try? await resolver(nil),
                        !Task.isCancelled, !self.isTerminated,
                        preparationGeneration == self.mediaPreparationGeneration
                     {
                         self.airPlayDirectStreamURL = media.url
+                        self.recordAirPlayResolvedQualityMetadata(from: media, requestedQuality: nil)
                         self.isUsingAirPlayDirectStream = true
                         self.airPlayDirectStreamErrorMessage = nil
                         effectivePreparationSource = self.streamSourceForPreparation()
