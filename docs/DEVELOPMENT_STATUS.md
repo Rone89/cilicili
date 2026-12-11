@@ -1984,3 +1984,14 @@
   - 真机编译与装机（`make device-install`，Build `2.1 (818)`，`Release`，日志 `build/logs/device-install-Release-20261212-004442.log`）：`** BUILD SUCCEEDED **`，签名校验通过（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `a06c552b1c9cee9f77bce6b7b3e886ebb5b6ec02c5893bb8d5624f541a7173c3`），已原位安装并成功拉起至真机 `RCe2027`（`00008160-001C311028434036`）。
 - **待真机实测确认**：
   1. 浅色与深色模式下暂停收起视频页并滚动简介/评论列表，确认顶部恢复清晰利落的原生 `.hard` 边缘效果且玻璃按钮、标题与状态栏文字清晰无黑块。
+
+### 本轮合入与升级（2026-12-12：`2.1.1` 快进合入本地 `main`、版本号升级至 `2.1.1` / Build `819` 并装机真机 `RCe2027`）
+- **分支与工作区**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（通过 `git merge --ff-only 2.1.1` 由 `82433365` 快进推进至 `87a636fa`，并保留 `build/worktrees/2.1.1` worktree 与 `2.1.1` 分支；本地提交未推送远端）。
+- **版本升级**：
+  - 同步更新主仓 [project.pbxproj](bili.xcodeproj/project.pbxproj) 全部 6 处目标配置（`bili` / `biliTests` / `biliUITests` Debug & Release）：`MARKETING_VERSION` `2.1` → **`2.1.1`**，`CURRENT_PROJECT_VERSION` `818` → **`819`**。
+- **已验证结果**（均在主仓 `/Users/rayc/Desktop/ccswift` `main` 上执行）：
+  - 模拟器回归（共享 `Xcode-27` 缓存，Build `2.1.1 (819)`，`iPhone 18 Pro Max` / iOS `27.0` / `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，`-parallel-testing-enabled NO`）：
+    - 5 组核心回归套件共 **75/75 全部通过**（`AppleHIGPartThreePlayerAndSheetsTests` 5/5、`PlaybackDetailSharedLayoutTests` 暂停折叠/`.hard`/无缝接力专项 6/6、`PlayerDisplayLockAndCastingTests` 34/34、`RootTabBarVisibilityTests` 25/25、`SheetAppearanceAndTitleWrapTests` 5/5）。
+  - 真机编译与装机（`cd /Users/rayc/Desktop/ccswift && make device-install`，Build `2.1.1 (819)`，`Release`，日志 `build/logs/device-install-Release-20261212-005610.log`）：`** BUILD SUCCEEDED **`，签名校验通过（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `ce7f9d21afe63ff44ef95be5545adef0f8bc89b488133906f98bc01a11a0de0c`），已原位安装并成功拉起至真机 `RCe2027`（`00008160-001C311028434036`）。
+- **待后续决策**：
+  - 本地 `main` 已包含完整 `2.1.1` 迭代并升级至 `2.1.1 (819)`，尚未推送至 `origin/main`，待 Owner 明确指示后再执行推送或发布。
