@@ -1909,3 +1909,28 @@
   1. DLNA 点播/直播投屏中，遥控台主态左缘右滑不再误退，点 `<` / `×` / 「退出投屏」均立刻停电视并回到本机续播（点播精准接续电视进度、直播恢复拉流）；
   2. AirPlay 隔空播放视频中，点 `<` / `×` / 「退出投屏」立即撤回电视画面到 iPhone 且本机保持暂停不音画分离；若系统音频路由仍在电视则顶部显示轻提示且 16:9 播放器不被占位层遮挡；再次进入投屏页可顺畅重新隔空播放；
   3. 投屏中进入「切换设备」子态仍可左缘右滑回遥控台且不断开投屏，未连接态左缘右滑退出自动恢复本机播放。
+
+### 本轮改造与装机（2026-12-11：视频播放页暂停态上滑收起与下滑展开无缝接力、纯 UIKit 120Hz 顶栏与速度投影弹簧优化，Build 815）
+- **分支与工作区**：`/Users/rayc/Desktop/ccswift/build/worktrees/2.1.1`，分支 `2.1.1`（承接 `c4c8574f`，本地提交未推送；主仓 `/Users/rayc/Desktop/ccswift` 保持干净未改动）。6 处目标配置 `CURRENT_PROJECT_VERSION` 递增至 `815`（`MARKETING_VERSION = 2.1` 保持不变）。
+- **已实现改动**：
+  1. **[P0] 嵌套滚动单手势无缝接力（消除撞墙断触与二次抬手）**（[VideoDetailShellContentView.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellContentView.swift)）：
+     - `VideoDetailSheetOuterScrollView` 移除与内层垂直 `panGestureRecognizer` 的绝对互斥，改为仅在暂停可折叠态（`maxTravel > 0.5`）对活跃内层 `UIScrollView` / `UITableView` 启用同时识别（水平切 Tab 手势与播放态锁屏保持严格隔离）。
+     - `VideoDetailNestedSheetChrome` 在 `scrollViewDidScroll` 与 `coordinateInnerDidScroll` 中建立严格单一活跃位移归属：上滑至 `maxTravel` 立即解锁内层列表无抬手接力（保留拖拽与松手惯性），下滑拖拽回到列表顶部（`innerVirtualY < -0.01 && isDragging`）立即无缝接力展开播放器，同时保持非拖拽惯性顶回弹不误展开播放器。
+  2. **[P0] 消除 98%/94% 临界帧整页 SwiftUI 重建、SafeArea 与 RootTabView 震荡**（[VideoDetailShellContentView.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellContentView.swift)、[VideoDetailSwiftUIContainer.swift](bili/Sources/Features/VideoDetail/VideoDetailSwiftUIContainer.swift)、[VideoDetailView.swift](bili/Sources/Features/VideoDetail/VideoDetailView.swift)）：
+     - 新增纯 UIKit / CALayer 120Hz 合成的收起顶栏 `VideoDetailPausedCollapsedBarView` + `VideoDetailPausedCollapsedBarRepresentable`（`zIndex(3.1)`），在 `ratio 0.72...0.98` 平滑渐入（尊重 `accessibilityReduceMotion`），完整保留 `play.fill`（`video.detail.collapsedBar.resume`）、可点击标题+实时进度副标题（`video.detail.collapsedBar.title`）、`chevron.down`（`video.detail.collapsedBar.expand`）及顶部向下拖拽展开手势（含 iOS 26 `.glass()` 按钮与显式深浅色 trait 同步）。
+     - 移除 `VideoDetailView` 暂停折叠时对 `.toolbarVisibility(.visible/.hidden, for: .navigationBar)` 与 `.scrollEdgeEffectStyle(.hard/nil, for: .top)` 的滚动态动态切换；滚动交互期间跳过 `updateStatusBarCoveredBySheet` 与 `updatePausedCollapsedToolbarVisible` 的 SwiftUI 状态写入（延迟到 `onInteractionSettled` 静止帧一次性提交），不再 mid-scroll 翻转 `RootTabView.preferredColorScheme` 或改写 `navHost.additionalSafeAreaInsets.top` 引发整树布局重排；严格保持不触碰根 `TabBar` 所有权。
+  3. **[P1] 二态速度投影吸附 + 真实初速弹簧动画**（[VideoDetailTabSwipeNavigation.swift](bili/Sources/Features/VideoDetail/VideoDetailTabSwipeNavigation.swift)、[VideoDetailShellContentView.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellContentView.swift)）：
+     - `VideoDetailContentSheetPolicy.snapTargetOffset` 升级为速度投影二态吸附（`|velocityY| >= 0.25` 顺势直达，否则按 `clamped + velocityY * 140` 相对 `50%` 判定吸至 `0` 或 `maxTravel`，杜绝慢速松手半收卡住）；新增 `normalizedSpringInitialVelocity` 与 `usesNativeDecelerationForMidTravelFlick`。
+     - `VideoDetailContentSheetDriver.animate(to:initialVelocity:)` 与 `endHeaderDrag` 接入 `UISpringTimingParameters(dampingRatio: 0.94, initialVelocity:)`（Reduce Motion 降级为 `<= 0.16s` `.easeOut`）；`scrollViewWillEndDragging` / `scrollViewDidEndDragging` 对快甩沿用原生惯性减速、对慢速/反向松手无缝切入初速弹簧接管。
+  4. **[P1] 滚动热路径瘦身**（[VideoDetailShellContentView.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellContentView.swift)、[VideoDetailSwiftUIContainer.swift](bili/Sources/Features/VideoDetail/VideoDetailSwiftUIContainer.swift)、[VideoDetailShellSurfaceHost.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellSurfaceHost.swift)）：
+     - 移除 `finishOuterScrollInteraction` / `handleInnerDidEndScroll` / `endHeaderDrag` 对隐藏 Tab 的同步 `flushPendingInactiveChromes()`（仅在切换 Tab 或水平划入前按需同步），隐藏 Tab 在 `apply(configuration:)` 延迟同步 `contentInset`；`syncInnerTopInset` 包裹 `UIView.performWithoutAnimation`；去除每帧多余 `CATransaction` 与 `updatePausedHeaderClipLayout` 临时数组分配；滚动中节流 DEBUG `publishContentCoverUpdate`。
+  5. **单元测试更新与补充**（[PlaybackDetailSharedLayoutTests.swift](biliTests/PlaybackDetailSharedLayoutTests.swift)）：
+     - 更新 `testPausedContentCoverSheetMetricsAndSnapPolicy` 校验二态速度投影吸附，新增 3 组单测覆盖同时垂直手势识别与无缝上下接力（含非拖拽回弹防护及播放态禁用）、`normalizedSpringInitialVelocity` 裁剪与原生惯性门控、以及 `VideoDetailPausedCollapsedBarView` 120Hz 渐入与隐藏 Tab 延迟同步（该套件增至 60 项）。
+- **已验证结果**：
+  - 模拟器回归（共享 `Xcode-27` 缓存，Build `2.1 (815)`，`iPhone 18 Pro Max` / iOS `27.0` / `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，`-parallel-testing-enabled NO`）：
+    - 全部 6 组套件：**144/145 通过**，其中 `AppleHIGPartThreePlayerAndSheetsTests` 5/5、`FormalStartupFeatureTests` 16/16、`PlayerDisplayLockAndCastingTests` 34/34、`RootTabBarVisibilityTests` 25/25、`SheetAppearanceAndTitleWrapTests` 5/5 全部通过；`PlaybackDetailSharedLayoutTests` 59/60 通过（5 项暂停折叠/接力/顶栏专项全通过；唯一失败项 `testSystemRotationNotifiesOuterToolbarWithoutFullscreenButton` 为早期提交 `6a2829322` 将 `prepareForDismantle` 的 `setImmersivePlayback(false)` 放入 `DispatchQueue.main.async` 导致的既有失败，与本次改动无关）；本次改动文件零新增编译告警。
+  - 真机编译与装机（`make device-install`，Build `2.1 (815)`，`Release`，日志 `build/logs/device-install-Release-20261211-235849.log`）：`** BUILD SUCCEEDED **`，签名校验通过（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `c690b11b3a9c9d0ef22d37edb93a7823f7480725029093946f466d2017dd9942`），已原位安装并成功拉起至真机 `RCe2027`（`00008160-001C311028434036`）。
+- **待真机实测确认**：
+  1. 暂停态单指连续上滑收起播放器后无需抬手直接继续刷简介/评论（快甩连贯过渡），以及评论/简介列表连续下拉到顶无需抬手直接展开播放器；
+  2. 跨越收起临界点时无整页闪烁、卡顿或安全区跳动，纯 UIKit 收起顶栏在浅/深色下平滑渐入且播放/展开/向下拖拽手势均灵敏；
+  3. 任意位置慢速松手均由初速弹簧顺滑吸附至完全展开或完全收起，不卡半屏；水平左右滑切 Tab 与播放态固定播放器无回归。

@@ -1230,14 +1230,23 @@ struct VideoRotationFrameReportFloatingWindow: View {
         if configuration.isPausedCoverMode {
             let coverOffset = configuration.coverOffset(forOuterOffset: outerOffset)
             pausedContentCoverState.updateCoverOffset(coverOffset, maxCoverDistance: configuration.maxTravel)
-            let nextCollapsed = configuration.usesCollapsedToolbar(
-                forOuterOffset: outerOffset, currentlyVisible: isPausedCollapsedToolbarVisible)
-            updateStatusBarCoveredBySheet(nextCollapsed)
-            updatePausedCollapsedToolbarVisible(nextCollapsed)
+            // Never trigger heavy status bar / navigation bar / RootTabView colorScheme updates mid-120Hz scroll.
+            // VideoDetailPausedStatusBarScrimView and VideoDetailPausedCollapsedBarView drive continuous GPU crossfades;
+            // status bar style commits cleanly once interaction settles (or synchronously on non-interactive config updates).
+            if !contentState.sheetDriver.isActivelyTransitioning {
+                let nextCollapsed = configuration.usesCollapsedToolbar(
+                    forOuterOffset: outerOffset, currentlyVisible: isPausedCollapsedToolbarVisible)
+                updateStatusBarCoveredBySheet(nextCollapsed)
+                updatePausedCollapsedToolbarVisible(nextCollapsed)
+            }
             #if DEBUG
-                let logicalVisibleTopY = configuration.sheetTopY(forOuterOffset: outerOffset)
-                publishContentCoverUpdate(
-                    contentFrame: contentFrame, coverOffset: coverOffset, visibleTopY: logicalVisibleTopY)
+                if !contentState.sheetDriver.isScrollInteracting
+                    || ProcessInfo.processInfo.arguments.contains("--ui-test-video-detail")
+                {
+                    let logicalVisibleTopY = configuration.sheetTopY(forOuterOffset: outerOffset)
+                    publishContentCoverUpdate(
+                        contentFrame: contentFrame, coverOffset: coverOffset, visibleTopY: logicalVisibleTopY)
+                }
             #endif
             return
         }
@@ -1711,16 +1720,32 @@ struct VideoRotationFrameReportFloatingWindow: View {
                 ).zIndex(2)
                 if isCompactStacked {
                     let topSafeArea = max(model.rootSafeAreaInsets.top, 0)
+                    let pageScheme = appContentColorScheme ?? inheritedColorScheme
                     if topSafeArea > 0.5 {
                         VideoDetailPausedStatusBarScrimRepresentable(
                             sheetDriver: model.contentState.sheetDriver,
-                            pageColorScheme: appContentColorScheme ?? inheritedColorScheme
+                            pageColorScheme: pageScheme
                         ).frame(width: layout.contentFrame.width, height: topSafeArea).position(
                             x: layout.contentFrame.midX, y: topSafeArea / 2
                         ).allowsHitTesting(false).disablingRotationTransaction(
                             rotationCoordinator.isTransitioning || layout.usesFullscreenLayout
                         ).zIndex(3)
                     }
+                    let collapsedBarHeight = topSafeArea + VideoDetailShellLayout.pausedCollapsedBarHeight
+                    VideoDetailPausedCollapsedBarRepresentable(
+                        sheetDriver: model.contentState.sheetDriver,
+                        pageColorScheme: pageScheme,
+                        topSafeArea: topSafeArea,
+                        titleStore: viewModel.descriptionRenderStore,
+                        fallbackTitle: viewModel.detail.title,
+                        playbackClock: model.activePlayerViewModel?.playbackClock ?? model.surfacePlayerViewModel?.playbackClock,
+                        onResumePlayback: { model.resumePlaybackFromCollapsedHeader() },
+                        onExpandPausedPlayer: { model.expandPausedPlayerFromCollapsedHeader() }
+                    ).frame(width: layout.contentFrame.width, height: collapsedBarHeight).position(
+                        x: layout.contentFrame.midX, y: collapsedBarHeight / 2
+                    ).disablingRotationTransaction(
+                        rotationCoordinator.isTransitioning || layout.usesFullscreenLayout
+                    ).zIndex(3.1)
                 }
                 if isTwoColumnSplit, !usesVerticalRailInSplit, !model.contentState.hidesBottomToolbar {
                     VideoDetailSplitColumnBottomToolbar(
@@ -2014,7 +2039,9 @@ struct VideoRotationFrameReportFloatingWindow: View {
     }
     private var playerSafeAreaInsets: UIEdgeInsets {
         view.playbackSafeAreaInsets(
-            underTransparentNavigationBar: usesTransparentNavigationBar || contentModel.isPausedCollapsedToolbarVisible)
+            underTransparentNavigationBar: usesTransparentNavigationBar || contentModel.isPausedCollapsedToolbarVisible
+                || contentModel.contentState.sheetDriver.configuration.isPausedCoverMode
+                || contentModel.contentState.sheetDriver.isActivelyTransitioning)
     }
     var activePlayerViewModel: PlayerStateViewModel? { contentModel.activePlayerViewModel }
     var playerFrame: CGRect { contentModel.playerFrame }
@@ -2430,33 +2457,9 @@ struct VideoRotationFrameReportFloatingWindow: View {
     private func updatePausedCollapsedToolbarVisible(_ isVisible: Bool) {
         guard isPausedCollapsedToolbarVisible != isVisible else { return }
         isPausedCollapsedToolbarVisible = isVisible
-        view.backgroundColor = isVisible ? UIColor(VideoDetailTheme.background) : .black
-        navigationController?.navigationBar.alpha = 1
-        let sheetDriver = contentController.contentModel.contentState.sheetDriver
-        if isVisible {
-            navigationBarTouchPassthrough.end()
-            if isViewActive {
-                collapsedBarDragController.attach(to: navigationController?.navigationBar, driver: sheetDriver)
-            }
-        } else {
-            collapsedBarDragController.detach()
-            if usesTransparentNavigationBar, isViewActive {
-                navigationBarTouchPassthrough.begin(in: navigationController)
-            }
-        }
+        // Collapsed header chrome is rendered at 120Hz in pure UIKit (`VideoDetailPausedCollapsedBarView`),
+        // so we intentionally avoid toggling UINavigationBar visibility or mutating additionalSafeAreaInsets.top here.
         onPausedCollapsedToolbarVisibilityChange(isVisible)
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            self.reconcileTransparentNavigationBarSafeAreaIfNeeded()
-            self.syncCollapsedNavigationBarMetricsIfNeeded()
-            if self.isPausedCollapsedToolbarVisible, self.isViewActive {
-                self.navigationBarTouchPassthrough.end()
-                self.collapsedBarDragController.attach(
-                    to: self.navigationController?.navigationBar,
-                    driver: self.contentController.contentModel.contentState.sheetDriver)
-            }
-            self.contentController.contentModel.contentState.sheetDriver.refreshTopEdgeBindings(force: true)
-        }
     }
     private func syncCollapsedNavigationBarMetricsIfNeeded() {
         guard let bar = navigationController?.navigationBar, !bar.isHidden, bar.bounds.height >= 40,
@@ -2523,14 +2526,11 @@ struct VideoRotationFrameReportFloatingWindow: View {
         reconcileTransparentNavigationBarSafeAreaIfNeeded()
         syncCollapsedNavigationBarMetricsIfNeeded()
         if isViewActive {
-            if isPausedCollapsedToolbarVisible {
-                navigationBarTouchPassthrough.end()
-                collapsedBarDragController.attach(
-                    to: navigationController?.navigationBar,
-                    driver: contentController.contentModel.contentState.sheetDriver)
-                contentController.contentModel.contentState.sheetDriver.refreshTopEdgeBindings(force: false)
-            } else if usesTransparentNavigationBar {
+            if usesTransparentNavigationBar {
                 navigationBarTouchPassthrough.reapplyIfNeeded()
+            }
+            if isPausedCollapsedToolbarVisible {
+                contentController.contentModel.contentState.sheetDriver.refreshTopEdgeBindings(force: false)
             }
             contentController.contentModel.contentState.sheetDriver.refreshBottomEdgeBindings(force: false)
         }
@@ -2586,14 +2586,11 @@ struct VideoRotationFrameReportFloatingWindow: View {
         awaitsSystemBackTransitionCompletion = false
         contentController.setSystemBackGestureActive(false)
         restoreSystemBackGestures()
-        if isPausedCollapsedToolbarVisible {
-            navigationBarTouchPassthrough.end()
-            collapsedBarDragController.attach(
-                to: navigationController?.navigationBar, driver: contentController.contentModel.contentState.sheetDriver
-            )
-            contentController.contentModel.contentState.sheetDriver.refreshTopEdgeBindings(force: true)
-        } else if usesTransparentNavigationBar {
+        if usesTransparentNavigationBar {
             navigationBarTouchPassthrough.begin(in: navigationController)
+        }
+        if isPausedCollapsedToolbarVisible {
+            contentController.contentModel.contentState.sheetDriver.refreshTopEdgeBindings(force: true)
         }
         contentController.contentModel.contentState.sheetDriver.refreshBottomEdgeBindings(force: true)
         contentController.setBackgroundRenderFreezeActive(false)
@@ -2603,7 +2600,7 @@ struct VideoRotationFrameReportFloatingWindow: View {
             let navController = navHost.parent as? UINavigationController,
             navController.viewControllers.first !== navHost, let window = view.window
         else { return }
-        if usesTransparentNavigationBar || isPausedCollapsedToolbarVisible {
+        if usesTransparentNavigationBar {
             let baseTopInset = navHost.view.safeAreaInsets.top - navHost.additionalSafeAreaInsets.top
             let windowTopInset =
                 AdaptiveLayoutPolicy.isDuoFoldedCoverDisplay(for: window) ? 0 : window.safeAreaInsets.top

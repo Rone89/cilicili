@@ -1823,9 +1823,16 @@ struct VideoDetailFullscreenBatteryStatus: View {
             let targetTy: CGFloat = clampedSlide <= 0.5 ? 0 : -clampedSlide
             let targetTransform: CGAffineTransform =
                 targetTy == 0 ? .identity : CGAffineTransform(translationX: 0, y: targetTy)
-            for container in [playerContentContainerView, playerFadeCoverView]
-            where abs(container.transform.ty - targetTy) > 0.01 || container.transform.a != 1 || container.transform.d != 1
-            { container.transform = targetTransform }
+            if abs(playerContentContainerView.transform.ty - targetTy) > 0.01
+                || playerContentContainerView.transform.a != 1 || playerContentContainerView.transform.d != 1
+            {
+                playerContentContainerView.transform = targetTransform
+            }
+            if abs(playerFadeCoverView.transform.ty - targetTy) > 0.01
+                || playerFadeCoverView.transform.a != 1 || playerFadeCoverView.transform.d != 1
+            {
+                playerFadeCoverView.transform = targetTransform
+            }
         }
     }
     func loanContentContainerForFullscreenStage() -> UIView? {

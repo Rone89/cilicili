@@ -175,18 +175,40 @@ import UIKit
 }
 
 @MainActor enum VideoDetailContentSheetPolicy {
+    static let snapFlickVelocityThreshold: CGFloat = 0.25
+    static let nativeFastFlickVelocityThreshold: CGFloat = 0.45
+    static let snapProjectionMilliseconds: CGFloat = 140
+    static let maxNormalizedSpringVelocity: CGFloat = 18
+
     static func snapTargetOffset(
         currentOffset: CGFloat, velocityY: CGFloat, maxTravel: CGFloat, isPausedCoverMode: Bool
     ) -> CGFloat {
         guard maxTravel > 0.5 else { return 0 }
         let clamped = min(max(currentOffset, 0), maxTravel)
         guard isPausedCoverMode else { return clamped }
-        if velocityY > 0.25 { return maxTravel }
-        if velocityY < -0.25 { return 0 }
-        if clamped < 12 { return 0 }
-        if maxTravel - clamped < 12 { return maxTravel }
-        return clamped
+        if velocityY >= snapFlickVelocityThreshold { return maxTravel }
+        if velocityY <= -snapFlickVelocityThreshold { return 0 }
+        let projected = clamped + velocityY * snapProjectionMilliseconds
+        return projected >= maxTravel * 0.5 ? maxTravel : 0
     }
+
+    static func normalizedSpringInitialVelocity(
+        velocityPointsPerSecond: CGFloat, remainingDistance: CGFloat
+    ) -> CGFloat {
+        guard abs(remainingDistance) > 0.5 else { return 0 }
+        let raw = velocityPointsPerSecond / remainingDistance
+        return min(max(raw, 0), maxNormalizedSpringVelocity)
+    }
+
+    static func usesNativeDecelerationForMidTravelFlick(
+        currentOffset: CGFloat, targetOffset: CGFloat, velocityY: CGFloat
+    ) -> Bool {
+        let delta = targetOffset - currentOffset
+        if delta > 0.5 { return velocityY >= nativeFastFlickVelocityThreshold }
+        if delta < -0.5 { return velocityY <= -nativeFastFlickVelocityThreshold }
+        return false
+    }
+
     static func shouldBeginVerticalPan(velocity: CGPoint, translation: CGPoint) -> Bool {
         if abs(velocity.x) > abs(velocity.y), abs(velocity.x) > 1 { return false }
         if abs(translation.x) > abs(translation.y), abs(translation.x) > 1 { return false }

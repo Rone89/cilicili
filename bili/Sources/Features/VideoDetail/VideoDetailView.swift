@@ -1234,10 +1234,9 @@ struct VideoDetailView: View {
         _pendingCommentAnchor = State(initialValue: initialCommentAnchor)
     }
     var body: some View {
-        let showCollapsedBar = isPausedCollapsedToolbarVisible && !hidesSystemChrome
         PlaybackDetailPageHost(
-            hidesSystemChrome: $hidesSystemChrome, background: showCollapsedBar ? VideoDetailTheme.background : .black,
-            navigationBarBackgroundVisibility: showCollapsedBar ? .automatic : .hidden, hidesBackButton: true,
+            hidesSystemChrome: $hidesSystemChrome, background: .black,
+            navigationBarBackgroundVisibility: .hidden, hidesBackButton: true,
             statusBarStyle: (usesAdaptiveStatusBarStyle && !hidesSystemChrome) ? .default : .lightContent,
             performanceContext: .video(seedVideo),
             lifecycleActions: PlaybackDetailPageLifecycleActions(
@@ -1283,7 +1282,7 @@ struct VideoDetailView: View {
             }.environment(\.videoDetailHasOuterBottomBar, true).modifier(
                 VideoDetailBottomToolbarModifier(
                     isHidden: hidesSystemChrome || hidesBottomToolbarForInlineOverlay,
-                    isPausedCollapsedToolbarVisible: showCollapsedBar, selection: $presentationState.selectedContentTab,
+                    isPausedCollapsedToolbarVisible: false, selection: $presentationState.selectedContentTab,
                     onOpenCommentComposer: { commentComposerRequestID += 1 },
                     onOpenDanmakuComposer: { danmakuComposerRequestID += 1 },
                     hidesVerticalRailDanmakuButton: runtimeSettings.isBound
@@ -1302,9 +1301,8 @@ struct VideoDetailView: View {
                 holder.viewModel?.markRelatedVideoNavigation()
             }
         }.toolbarVisibility(
-            (usesTransparentNavigationBar || isPausedCollapsedToolbarVisible) && !hidesSystemChrome
-                ? .visible : .hidden, for: .navigationBar
-        ).scrollEdgeEffectStyle(showCollapsedBar ? .hard : nil, for: .top).navigationHistoryTitle(seedVideo.title)
+            usesTransparentNavigationBar && !hidesSystemChrome ? .visible : .hidden, for: .navigationBar
+        ).navigationHistoryTitle(seedVideo.title)
             .environment(\.navigationHistoryBackAction, popOneVideoLevel)
     }
     private func configureInitial() {

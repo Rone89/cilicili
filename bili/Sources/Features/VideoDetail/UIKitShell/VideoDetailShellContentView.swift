@@ -109,16 +109,16 @@ import UIKit
     func endHeaderDrag(translationY: CGFloat, velocityY: CGFloat) {
         guard configuration.isPausedCoverMode, configuration.maxTravel > 0.5 else {
             for chrome in chromes.values { chrome.setSheetHeightPinnedToMaxTravel(false) }
-            flushPendingInactiveChromes()
             setScrollInteracting(false)
             return
         }
         let current = min(max(headerDragStartOffset - translationY, 0), configuration.maxTravel)
         outerOffset = current
+        let outerVelocityPtsPerSec = -velocityY
         let target = VideoDetailContentSheetPolicy.snapTargetOffset(
-            currentOffset: current, velocityY: -velocityY / 1000, maxTravel: configuration.maxTravel,
+            currentOffset: current, velocityY: outerVelocityPtsPerSec / 1000, maxTravel: configuration.maxTravel,
             isPausedCoverMode: true)
-        animate(to: target, duration: 0.24)
+        animate(to: target, duration: 0.28, initialVelocity: outerVelocityPtsPerSec)
     }
     func enqueuePostAnimationConfiguration(
         _ nextConfiguration: VideoDetailContentSheetConfiguration, targetOuterOffset: CGFloat
@@ -138,7 +138,8 @@ import UIKit
     }
     func animate(
         to targetOffset: CGFloat, nextConfiguration: VideoDetailContentSheetConfiguration? = nil,
-        nextConfigurationOffset: CGFloat? = nil, duration: TimeInterval = 0.24, onCompletion: (() -> Void)? = nil
+        nextConfigurationOffset: CGFloat? = nil, duration: TimeInterval = 0.26,
+        initialVelocity: CGFloat = 0, onCompletion: (() -> Void)? = nil
     ) {
         cancelActiveAnimation()
         let clampedTarget = min(max(targetOffset, 0), configuration.maxTravel)
@@ -149,22 +150,20 @@ import UIKit
                 outerOffset = clampedTarget
                 for chrome in chromes.values {
                     chrome.setSheetHeightPinnedToMaxTravel(false)
-                    chrome.syncExternalOuterOffset(clampedTarget)
+                    chrome.syncExternalOuterOffset(clampedTarget, deferInactiveLayout: true)
                 }
                 notifyHeaderObservers(outerOffset: clampedTarget, configuration: configuration, animatedStep: false)
                 onOuterOffsetChange?(clampedTarget, configuration)
             }
+            isScrollInteracting = false
+            onInteractionSettled?(outerOffset, configuration)
             onCompletion?()
             return
         }
         isAnimating = true
-        if configuration.isPausedCoverMode,
-            !configuration.usesCollapsedToolbar(forOuterOffset: clampedTarget, currentlyVisible: true)
-        {
-            onOuterOffsetChange?(clampedTarget, configuration)
-        }
         for chrome in chromes.values { chrome.setSheetHeightPinnedToMaxTravel(true) }
         pendingPostAnimationConfiguration = nextConfiguration.map { ($0, nextConfigurationOffset ?? clampedTarget) }
+        let remainingDistance = clampedTarget - outerOffset
         let finish: () -> Void = { [weak self] in
             guard let self else {
                 onCompletion?()
@@ -189,7 +188,7 @@ import UIKit
             } else {
                 for chrome in self.chromes.values {
                     chrome.setSheetHeightPinnedToMaxTravel(false)
-                    chrome.syncExternalOuterOffset(clampedTarget)
+                    chrome.syncExternalOuterOffset(clampedTarget, deferInactiveLayout: true)
                 }
                 self.notifyHeaderObservers(
                     outerOffset: clampedTarget, configuration: self.configuration, animatedStep: false)
@@ -199,13 +198,30 @@ import UIKit
             onCompletion?()
         }
         activeAnimationCompletion = finish
-        let animator = UIViewPropertyAnimator(duration: duration, dampingRatio: 0.92) { [weak self] in
-            guard let self else { return }
-            self.outerOffset = clampedTarget
-            for chrome in self.chromes.values { chrome.animateOuterOffsetStep(clampedTarget) }
-            self.notifyHeaderObservers(
-                outerOffset: clampedTarget, configuration: self.configuration, animatedStep: true)
+        let animator: UIViewPropertyAnimator
+        if UIAccessibility.isReduceMotionEnabled {
+            animator = UIViewPropertyAnimator(duration: min(duration, 0.16), curve: .easeOut) { [weak self] in
+                guard let self else { return }
+                self.outerOffset = clampedTarget
+                for chrome in self.chromes.values { chrome.animateOuterOffsetStep(clampedTarget) }
+                self.notifyHeaderObservers(
+                    outerOffset: clampedTarget, configuration: self.configuration, animatedStep: true)
+            }
+        } else {
+            let unitVelocity = VideoDetailContentSheetPolicy.normalizedSpringInitialVelocity(
+                velocityPointsPerSecond: initialVelocity, remainingDistance: remainingDistance)
+            let timing = UISpringTimingParameters(
+                dampingRatio: 0.94, initialVelocity: CGVector(dx: 0, dy: unitVelocity))
+            animator = UIViewPropertyAnimator(duration: duration, timingParameters: timing)
+            animator.addAnimations { [weak self] in
+                guard let self else { return }
+                self.outerOffset = clampedTarget
+                for chrome in self.chromes.values { chrome.animateOuterOffsetStep(clampedTarget) }
+                self.notifyHeaderObservers(
+                    outerOffset: clampedTarget, configuration: self.configuration, animatedStep: true)
+            }
         }
+        animator.isInterruptible = true
         animator.addCompletion { [weak self] position in
             guard let self else { return }
             self.activeAnimator = nil
@@ -240,7 +256,7 @@ import UIKit
     weak var innerScrollView: UIScrollView?
     var interactiveTopInset: CGFloat = 0
     var isSheetInteractive: (() -> Bool)?
-    var shouldClaimVerticalPan: ((CGFloat) -> Bool)?
+    var allowsSimultaneousNestedScroll: (() -> Bool)?
     var onDidMoveToWindowOrLayout: (() -> Void)?
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -277,26 +293,29 @@ import UIKit
     }
     override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         if gestureRecognizer === panGestureRecognizer {
+            guard allowsSimultaneousNestedScroll?() == true else { return false }
             let velocity = panGestureRecognizer.velocity(in: self)
             let translation = panGestureRecognizer.translation(in: self)
             guard VideoDetailContentSheetPolicy.shouldBeginVerticalPan(velocity: velocity, translation: translation)
             else { return false }
-            let dy = abs(velocity.y) > 1 ? velocity.y : translation.y
-            if let shouldClaimVerticalPan, !shouldClaimVerticalPan(dy) { return false }
         }
         return super.gestureRecognizerShouldBegin(gestureRecognizer)
     }
     func gestureRecognizer(
         _ gestureRecognizer: UIGestureRecognizer,
         shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
-    ) -> Bool { false }
+    ) -> Bool {
+        guard gestureRecognizer === panGestureRecognizer,
+              allowsSimultaneousNestedScroll?() == true,
+              let innerScrollView,
+              otherGestureRecognizer === innerScrollView.panGestureRecognizer
+        else { return false }
+        return true
+    }
     func gestureRecognizer(
         _ gestureRecognizer: UIGestureRecognizer, shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer
     ) -> Bool {
-        guard gestureRecognizer === panGestureRecognizer, let innerScrollView,
-            otherGestureRecognizer === innerScrollView.panGestureRecognizer
-        else { return false }
-        return true
+        false
     }
 }
 
@@ -393,6 +412,370 @@ import UIKit
     static func dismantleUIView(_ uiView: VideoDetailPausedStatusBarScrimView, coordinator _: ()) { uiView.detach() }
 }
 
+@MainActor final class VideoDetailPausedCollapsedBarView: UIView, VideoDetailPausedHeaderSyncing, UIGestureRecognizerDelegate {
+    private let backgroundView = UIView()
+    private let bottomHairline = UIView()
+    private let contentContainer = UIView()
+    private let resumeButton = UIButton(type: .system)
+    private let expandButton = UIButton(type: .system)
+    private let titleButton = UIButton(type: .custom)
+    private let titleLabel = UILabel()
+    private let subtitleLabel = UILabel()
+    private let titleStack = UIStackView()
+    private var downwardPanGesture: UIPanGestureRecognizer?
+
+    weak var driver: VideoDetailContentSheetDriver?
+    private weak var titleStore: VideoDetailDescriptionRenderStore?
+    private weak var playbackClock: PlayerPlaybackClock?
+    private var titleCancellable: AnyCancellable?
+    private var clockCancellables = Set<AnyCancellable>()
+
+    private var fallbackTitle = ""
+    private var pageColorScheme: ColorScheme?
+    private var topSafeArea: CGFloat = 0
+    private var currentRatio: CGFloat = -1
+    private var lastSubtitleText: String?
+
+    var onResumePlayback: (() -> Void)?
+    var onExpandPausedPlayer: (() -> Void)?
+
+    var contentAlphaForTesting: CGFloat { alpha }
+    var isBarInteractiveForTesting: Bool { isUserInteractionEnabled }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        isOpaque = false
+        clipsToBounds = false
+
+        backgroundView.isUserInteractionEnabled = false
+        addSubview(backgroundView)
+
+        bottomHairline.isUserInteractionEnabled = false
+        backgroundView.addSubview(bottomHairline)
+
+        contentContainer.backgroundColor = .clear
+        addSubview(contentContainer)
+
+        resumeButton.accessibilityLabel = "继续播放"
+        resumeButton.accessibilityIdentifier = "video.detail.collapsedBar.resume"
+        resumeButton.addTarget(self, action: #selector(handleResumeTap), for: .touchUpInside)
+        contentContainer.addSubview(resumeButton)
+
+        expandButton.accessibilityLabel = "展开视频"
+        expandButton.accessibilityIdentifier = "video.detail.collapsedBar.expand"
+        expandButton.addTarget(self, action: #selector(handleExpandTap), for: .touchUpInside)
+        contentContainer.addSubview(expandButton)
+
+        titleLabel.font = .systemFont(ofSize: 15, weight: .semibold)
+        titleLabel.textAlignment = .center
+        titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.numberOfLines = 1
+        titleLabel.isUserInteractionEnabled = false
+
+        subtitleLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+        subtitleLabel.textAlignment = .center
+        subtitleLabel.lineBreakMode = .byTruncatingTail
+        subtitleLabel.numberOfLines = 1
+        subtitleLabel.isHidden = true
+        subtitleLabel.isUserInteractionEnabled = false
+
+        titleStack.axis = .vertical
+        titleStack.alignment = .center
+        titleStack.spacing = 1.5
+        titleStack.isUserInteractionEnabled = false
+        titleStack.addArrangedSubview(titleLabel)
+        titleStack.addArrangedSubview(subtitleLabel)
+
+        titleButton.accessibilityIdentifier = "video.detail.collapsedBar.title"
+        titleButton.accessibilityHint = "轻点展开视频画面"
+        titleButton.addTarget(self, action: #selector(handleExpandTap), for: .touchUpInside)
+        titleButton.addSubview(titleStack)
+        contentContainer.addSubview(titleButton)
+
+        let pan = UIPanGestureRecognizer(target: self, action: #selector(handleDownwardPan(_:)))
+        pan.maximumNumberOfTouches = 1
+        pan.delegate = self
+        addGestureRecognizer(pan)
+        downwardPanGesture = pan
+
+        updateResolvedColors()
+        applyRatioAppearance(0, isAnimatedStep: false)
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func configure(
+        driver: VideoDetailContentSheetDriver,
+        pageColorScheme: ColorScheme,
+        topSafeArea: CGFloat,
+        titleStore: VideoDetailDescriptionRenderStore?,
+        fallbackTitle: String,
+        playbackClock: PlayerPlaybackClock?,
+        onResumePlayback: @escaping () -> Void,
+        onExpandPausedPlayer: @escaping () -> Void
+    ) {
+        self.onResumePlayback = onResumePlayback
+        self.onExpandPausedPlayer = onExpandPausedPlayer
+        if self.fallbackTitle != fallbackTitle {
+            self.fallbackTitle = fallbackTitle
+            syncTitleText()
+        }
+        if abs(self.topSafeArea - topSafeArea) > 0.25 {
+            self.topSafeArea = topSafeArea
+            setNeedsLayout()
+        }
+        if self.pageColorScheme != pageColorScheme {
+            self.pageColorScheme = pageColorScheme
+            updateResolvedColors()
+        }
+        if self.titleStore !== titleStore {
+            titleCancellable?.cancel()
+            titleCancellable = nil
+            self.titleStore = titleStore
+            syncTitleText()
+            if let titleStore {
+                titleCancellable = titleStore.objectWillChange
+                    .receive(on: RunLoop.main)
+                    .sink { [weak self] _ in self?.syncTitleText() }
+            }
+        }
+        if self.playbackClock !== playbackClock {
+            clockCancellables.removeAll()
+            self.playbackClock = playbackClock
+            syncSubtitleText()
+            if let playbackClock {
+                playbackClock.$currentTime
+                    .combineLatest(playbackClock.$duration)
+                    .receive(on: RunLoop.main)
+                    .sink { [weak self] _, _ in
+                        guard let self, self.currentRatio > 0.5 else { return }
+                        self.syncSubtitleText()
+                    }
+                    .store(in: &clockCancellables)
+            }
+        }
+        attach(to: driver)
+    }
+
+    func attach(to driver: VideoDetailContentSheetDriver?) {
+        guard self.driver !== driver else { return }
+        self.driver?.unregisterHeaderObserver(self)
+        self.driver = driver
+        driver?.registerHeaderObserver(self)
+    }
+
+    func detach() {
+        driver?.unregisterHeaderObserver(self)
+        driver = nil
+        titleCancellable?.cancel()
+        titleCancellable = nil
+        clockCancellables.removeAll()
+    }
+
+    private func resolvedTraits() -> UITraitCollection {
+        let style: UIUserInterfaceStyle =
+            pageColorScheme.map { $0 == .dark ? .dark : .light } ?? traitCollection.userInterfaceStyle
+        return UITraitCollection(userInterfaceStyle: style)
+    }
+
+    private func updateResolvedColors() {
+        let traits = resolvedTraits()
+        let bg = UIColor(VideoDetailTheme.background).resolvedColor(with: traits)
+        let labelColor = UIColor.label.resolvedColor(with: traits)
+        let secondaryColor = UIColor.secondaryLabel.resolvedColor(with: traits)
+        let separatorColor = UIColor.separator.resolvedColor(with: traits)
+        let buttonFill = UIColor.secondarySystemFill.resolvedColor(with: traits)
+
+        backgroundView.backgroundColor = bg
+        bottomHairline.backgroundColor = separatorColor.withAlphaComponent(0.42)
+        titleLabel.textColor = labelColor
+        subtitleLabel.textColor = secondaryColor
+
+        applyButtonAppearance(resumeButton, symbolName: "play.fill", foreground: labelColor, fill: buttonFill)
+        applyButtonAppearance(expandButton, symbolName: "chevron.down", foreground: labelColor, fill: buttonFill)
+    }
+
+    private func applyButtonAppearance(_ button: UIButton, symbolName: String, foreground: UIColor, fill: UIColor) {
+        let symbolConfig = UIImage.SymbolConfiguration(pointSize: 13.5, weight: .semibold)
+        let image = UIImage(systemName: symbolName, withConfiguration: symbolConfig)
+        if #available(iOS 26.0, *) {
+            var config = UIButton.Configuration.glass()
+            config.image = image
+            config.baseForegroundColor = foreground
+            config.cornerStyle = .capsule
+            config.contentInsets = .zero
+            button.configuration = config
+        } else {
+            var config = UIButton.Configuration.filled()
+            config.image = image
+            config.baseForegroundColor = foreground
+            config.baseBackgroundColor = fill
+            config.cornerStyle = .capsule
+            config.contentInsets = .zero
+            button.configuration = config
+        }
+    }
+
+    private func syncTitleText() {
+        let raw = titleStore?.titleText ?? fallbackTitle
+        let cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolved = cleaned.isEmpty ? fallbackTitle : cleaned
+        if titleLabel.text != resolved {
+            titleLabel.text = resolved
+            titleButton.accessibilityLabel = resolved
+        }
+    }
+
+    private func syncSubtitleText() {
+        let subtitle: String? = if let clock = playbackClock {
+            VideoDetailCollapsedHeaderFormatter.progressSubtitle(
+                currentTime: clock.displayCurrentTime, duration: clock.duration)
+        } else {
+            nil
+        }
+        guard subtitle != lastSubtitleText else { return }
+        lastSubtitleText = subtitle
+        if let subtitle {
+            subtitleLabel.text = subtitle
+            subtitleLabel.isHidden = false
+            titleButton.accessibilityValue = subtitle
+        } else {
+            subtitleLabel.text = nil
+            subtitleLabel.isHidden = true
+            titleButton.accessibilityValue = nil
+        }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let scale = window?.screen.scale ?? 3
+        let hairlineHeight = 1.0 / max(scale, 1)
+        backgroundView.frame = bounds
+        bottomHairline.frame = CGRect(
+            x: 0, y: max(bounds.height - hairlineHeight, 0), width: bounds.width, height: hairlineHeight)
+
+        let barTop = min(max(topSafeArea, 0), bounds.height)
+        let barHeight = max(bounds.height - barTop, 0)
+        let savedTransform = contentContainer.transform
+        contentContainer.transform = .identity
+        contentContainer.frame = CGRect(x: 0, y: barTop, width: bounds.width, height: barHeight)
+
+        let sideMargin: CGFloat = 14
+        let buttonDiameter: CGFloat = 40
+        let buttonY = max((barHeight - buttonDiameter) / 2, 0)
+        resumeButton.frame = CGRect(x: sideMargin, y: buttonY, width: buttonDiameter, height: buttonDiameter)
+        expandButton.frame = CGRect(
+            x: max(bounds.width - sideMargin - buttonDiameter, sideMargin + buttonDiameter + 12),
+            y: buttonY, width: buttonDiameter, height: buttonDiameter)
+
+        let titleMinX = resumeButton.frame.maxX + 12
+        let titleMaxX = expandButton.frame.minX - 12
+        let titleWidth = max(titleMaxX - titleMinX, 40)
+        titleButton.frame = CGRect(x: titleMinX, y: 0, width: titleWidth, height: barHeight)
+        titleStack.frame = CGRect(x: 0, y: max((barHeight - 36) / 2, 0), width: titleWidth, height: min(36, barHeight))
+        contentContainer.transform = savedTransform
+    }
+
+    func applyPausedHeaderState(outerOffset: CGFloat, configuration: VideoDetailContentSheetConfiguration) {
+        applyRatioAppearance(configuration.collapsedHeaderRatio(forOuterOffset: outerOffset), isAnimatedStep: false)
+    }
+
+    func animatePausedHeaderStep(outerOffset: CGFloat, configuration: VideoDetailContentSheetConfiguration) {
+        applyRatioAppearance(configuration.collapsedHeaderRatio(forOuterOffset: outerOffset), isAnimatedStep: true)
+    }
+
+    private func applyRatioAppearance(_ ratio: CGFloat, isAnimatedStep: Bool) {
+        let clamped = min(max(ratio, 0), 1)
+        let raw = min(max((clamped - 0.72) / 0.26, 0), 1)
+        let targetAlpha = raw * raw * (3 - 2 * raw)
+        let interactive = !isAnimatedStep && clamped >= 0.94
+        let shouldHide = !isAnimatedStep && targetAlpha <= 0.002
+        let boundaryChanged =
+            shouldHide != isHidden || interactive != isUserInteractionEnabled
+            || (clamped >= 1 && currentRatio < 1) || (clamped <= 0 && currentRatio > 0)
+        guard isAnimatedStep || boundaryChanged || abs(clamped - currentRatio) > 0.002 else { return }
+        let becameVisible = currentRatio <= 0.5 && clamped > 0.5
+        currentRatio = clamped
+        if becameVisible { syncSubtitleText() }
+        if isHidden != shouldHide { isHidden = shouldHide }
+        if abs(alpha - targetAlpha) > 0.002 || (targetAlpha == 0 && alpha != 0) || (targetAlpha >= 1 && alpha != 1) {
+            alpha = targetAlpha
+        }
+        let targetTy = UIAccessibility.isReduceMotionEnabled ? 0 : (1 - targetAlpha) * -6
+        let targetTransform = abs(targetTy) <= 0.05 ? CGAffineTransform.identity : CGAffineTransform(translationX: 0, y: targetTy)
+        if abs(contentContainer.transform.ty - targetTy) > 0.05 {
+            contentContainer.transform = targetTransform
+        }
+        if isUserInteractionEnabled != interactive { isUserInteractionEnabled = interactive }
+        if accessibilityElementsHidden != !interactive { accessibilityElementsHidden = !interactive }
+    }
+
+    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard gestureRecognizer === downwardPanGesture, let pan = gestureRecognizer as? UIPanGestureRecognizer else {
+            return super.gestureRecognizerShouldBegin(gestureRecognizer)
+        }
+        let velocity = pan.velocity(in: self)
+        return velocity.y > 0 && abs(velocity.y) > abs(velocity.x)
+    }
+
+    @objc private func handleDownwardPan(_ gesture: UIPanGestureRecognizer) {
+        guard let driver else { return }
+        let translationY = gesture.translation(in: self).y
+        switch gesture.state {
+        case .began:
+            driver.beginHeaderDrag()
+            driver.updateHeaderDrag(translationY: translationY)
+        case .changed:
+            driver.updateHeaderDrag(translationY: translationY)
+        case .ended, .cancelled, .failed:
+            let velocityY = gesture.state == .ended ? gesture.velocity(in: self).y : 0
+            driver.endHeaderDrag(translationY: translationY, velocityY: velocityY)
+        default:
+            break
+        }
+    }
+
+    @objc private func handleResumeTap() {
+        Haptics.light()
+        onResumePlayback?()
+    }
+
+    @objc private func handleExpandTap() {
+        Haptics.light()
+        onExpandPausedPlayer?()
+    }
+}
+
+@MainActor struct VideoDetailPausedCollapsedBarRepresentable: UIViewRepresentable {
+    let sheetDriver: VideoDetailContentSheetDriver
+    let pageColorScheme: ColorScheme
+    let topSafeArea: CGFloat
+    let titleStore: VideoDetailDescriptionRenderStore?
+    let fallbackTitle: String
+    let playbackClock: PlayerPlaybackClock?
+    let onResumePlayback: () -> Void
+    let onExpandPausedPlayer: () -> Void
+
+    func makeUIView(context _: Context) -> VideoDetailPausedCollapsedBarView {
+        let view = VideoDetailPausedCollapsedBarView(frame: .zero)
+        view.configure(
+            driver: sheetDriver, pageColorScheme: pageColorScheme, topSafeArea: topSafeArea,
+            titleStore: titleStore, fallbackTitle: fallbackTitle, playbackClock: playbackClock,
+            onResumePlayback: onResumePlayback, onExpandPausedPlayer: onExpandPausedPlayer)
+        return view
+    }
+
+    func updateUIView(_ uiView: VideoDetailPausedCollapsedBarView, context _: Context) {
+        uiView.configure(
+            driver: sheetDriver, pageColorScheme: pageColorScheme, topSafeArea: topSafeArea,
+            titleStore: titleStore, fallbackTitle: fallbackTitle, playbackClock: playbackClock,
+            onResumePlayback: onResumePlayback, onExpandPausedPlayer: onExpandPausedPlayer)
+    }
+
+    static func dismantleUIView(_ uiView: VideoDetailPausedCollapsedBarView, coordinator _: ()) { uiView.detach() }
+}
+
 @MainActor final class VideoDetailNestedSheetChrome: NSObject, UIScrollViewDelegate {
     let outerScrollView = VideoDetailSheetOuterScrollView(frame: .zero)
     let sheetView = UIView()
@@ -434,7 +817,9 @@ import UIKit
             guard let slideView else { return false }
             return !slideView.isHidden && slideView.isUserInteractionEnabled
         }
-        outerScrollView.shouldClaimVerticalPan = { [weak self] dy in self?.shouldOuterClaimVerticalPan(dy: dy) ?? false
+        outerScrollView.allowsSimultaneousNestedScroll = { [weak self] in
+            guard let self else { return false }
+            return self.configuration.maxTravel > 0.5
         }
         outerScrollView.onDidMoveToWindowOrLayout = { [weak self] in self?.refreshBottomEdgeEffectBinding(force: false)
         }
@@ -557,9 +942,13 @@ import UIKit
         let clamped = min(max(outerOffset, 0), next.maxTravel)
         configuration = next
         currentOuterOffset = clamped
-        needsDeferredInactiveSync = false
         if next.maxTravel <= 0.5 { isSheetHeightPinnedToMaxTravel = false }
         resetGestureTracking()
+        if !isActiveTab, lastBoundsSize != .zero {
+            needsDeferredInactiveSync = true
+            return
+        }
+        needsDeferredInactiveSync = false
         syncInnerTopInset(next.pausedTopBarContentInset)
         applyLayout(outerOffset: clamped, forceContentOffsetSync: true)
         refreshTopEdgeEffectBinding(force: false)
@@ -616,23 +1005,22 @@ import UIKit
         topEdgeBinding.update(
             scrollView: outerScrollView, navigationBar: navBar, enabled: shouldEnable, isActiveContent: isActiveTab)
     }
-    private func shouldOuterClaimVerticalPan(dy: CGFloat) -> Bool {
-        let maxTravel = configuration.maxTravel
-        guard maxTravel > 0.5 else { return false }
-        let outerO = outerScrollView.contentOffset.y
-        let innerVirtualY = max(0, (innerScrollView?.contentOffset.y ?? 0) + (innerScrollView?.contentInset.top ?? 0))
-        if outerO <= 0.5 { return dy < 0 }
-        if outerO >= maxTravel - 0.5 { return dy > 0 && innerVirtualY <= 0.5 }
-        return true
-    }
+    var isOuterPinnedAtTopForInnerScrollForTesting: Bool { outerPinnedAtTopForInnerScroll }
     @discardableResult func coordinateInnerDidScroll(_ scrollView: UIScrollView) -> Bool {
         guard !isSyncingInner else { return true }
         let maxTravel = configuration.maxTravel
         guard maxTravel > 0.5 else { return false }
+        if driver?.isAnimating == true {
+            let target = lockedInnerVirtualOffsetY ?? max(0, scrollView.contentOffset.y + scrollView.contentInset.top)
+            lockedInnerVirtualOffsetY = target
+            let innerVirtualY = scrollView.contentOffset.y + scrollView.contentInset.top
+            if abs(innerVirtualY - target) > 0.01 { pinInner(scrollView, toVirtualY: target) }
+            return true
+        }
         let outerO = outerScrollView.contentOffset.y
         let innerVirtualY = scrollView.contentOffset.y + scrollView.contentInset.top
         if outerPinnedAtTopForInnerScroll {
-            if innerVirtualY < 0, scrollView.isDragging || outerScrollView.isDragging {
+            if innerVirtualY < -0.01, scrollView.isDragging || outerScrollView.isDragging {
                 pinInner(scrollView, toVirtualY: 0)
                 outerPinnedAtTopForInnerScroll = false
                 lockedInnerVirtualOffsetY = 0
@@ -663,6 +1051,8 @@ import UIKit
             if abs(innerVirtualY - target) > 0.01 { pinInner(scrollView, toVirtualY: target) }
             return true
         }
+        outerPinnedAtTopForInnerScroll = true
+        lockedInnerVirtualOffsetY = nil
         return false
     }
     private func beginScrollTracking(outerOffsetY: CGFloat, innerScrollView: UIScrollView?) {
@@ -686,10 +1076,11 @@ import UIKit
         beginScrollTracking(outerOffsetY: outerScrollView.contentOffset.y, innerScrollView: scrollView)
     }
     func handleInnerDidEndScroll() {
-        guard !outerScrollView.isDragging, !outerScrollView.isDecelerating else { return }
+        guard !outerScrollView.isDragging, !outerScrollView.isDecelerating, driver?.isAnimating != true else { return }
         resetGestureTracking()
         setSheetHeightPinnedToMaxTravel(false)
-        driver?.flushPendingInactiveChromes()
+        refreshTopEdgeEffectBinding(force: false)
+        driver?.setScrollInteracting(false)
     }
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         driver?.cancelActiveAnimation()
@@ -718,18 +1109,23 @@ import UIKit
         let clampedO = min(max(scrollView.contentOffset.y, 0), maxTravel)
         currentOuterOffset = clampedO
         if clampedO >= maxTravel - 0.5 {
+            // Seamless single-gesture UP handoff: release inner scroll immediately with zero finger lift!
+            outerPinnedAtTopForInnerScroll = true
             lockedInnerVirtualOffsetY = nil
+            if abs(scrollView.contentOffset.y - maxTravel) > 0.01 {
+                isSyncingOuter = true
+                scrollView.contentOffset.y = maxTravel
+                isSyncingOuter = false
+            }
+            currentOuterOffset = maxTravel
         } else if clampedO > 0.5, clampedO < maxTravel - 0.5, let innerScrollView,
             let locked = lockedInnerVirtualOffsetY
         {
             let innerVirtualY = innerScrollView.contentOffset.y + innerScrollView.contentInset.top
             if abs(innerVirtualY - locked) > 0.01 { pinInner(innerScrollView, toVirtualY: locked) }
         }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        if !isSheetHeightPinnedToMaxTravel { updateSheetGeometry(forOuterOffset: clampedO) }
-        driver?.outerDidScroll(from: self, offset: clampedO)
-        CATransaction.commit()
+        if !isSheetHeightPinnedToMaxTravel { updateSheetGeometry(forOuterOffset: currentOuterOffset) }
+        driver?.outerDidScroll(from: self, offset: currentOuterOffset)
     }
     func scrollViewWillEndDragging(
         _ scrollView: UIScrollView, withVelocity velocity: CGPoint, targetContentOffset: UnsafeMutablePointer<CGPoint>
@@ -740,20 +1136,70 @@ import UIKit
             targetContentOffset.pointee.y = maxTravel
             return
         }
-        targetContentOffset.pointee.y = VideoDetailContentSheetPolicy.snapTargetOffset(
-            currentOffset: scrollView.contentOffset.y, velocityY: velocity.y, maxTravel: maxTravel,
+        let currentO = min(max(scrollView.contentOffset.y, 0), maxTravel)
+        if currentO <= 0.5, velocity.y <= 0 {
+            targetContentOffset.pointee.y = 0
+            return
+        }
+        if currentO >= maxTravel - 0.5, velocity.y >= 0 {
+            targetContentOffset.pointee.y = maxTravel
+            return
+        }
+        let target = VideoDetailContentSheetPolicy.snapTargetOffset(
+            currentOffset: currentO, velocityY: velocity.y, maxTravel: maxTravel,
             isPausedCoverMode: configuration.isPausedCoverMode)
+        if VideoDetailContentSheetPolicy.usesNativeDecelerationForMidTravelFlick(
+            currentOffset: currentO, targetOffset: target, velocityY: velocity.y)
+        {
+            targetContentOffset.pointee.y = target
+        } else {
+            // Take over with a velocity-inherited spring instead of sluggish or impossible UIScrollView deceleration.
+            targetContentOffset.pointee.y = currentO
+            let velocityPtsPerSec = velocity.y * 1000
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.driver?.isAnimating != true else { return }
+                let latestO = min(max(self.outerScrollView.contentOffset.y, 0), self.configuration.maxTravel)
+                guard abs(latestO - target) > 0.5 else {
+                    self.finishOuterScrollInteraction()
+                    return
+                }
+                self.driver?.animate(to: target, duration: 0.28, initialVelocity: velocityPtsPerSec)
+            }
+        }
     }
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
         guard !decelerate else { return }
+        if driver?.isAnimating == true { return }
+        let maxTravel = configuration.maxTravel
+        let currentO = min(max(scrollView.contentOffset.y, 0), maxTravel)
+        if configuration.isPausedCoverMode, maxTravel > 0.5, currentO > 0.5, currentO < maxTravel - 0.5 {
+            let target = VideoDetailContentSheetPolicy.snapTargetOffset(
+                currentOffset: currentO, velocityY: 0, maxTravel: maxTravel, isPausedCoverMode: true)
+            driver?.animate(to: target, duration: 0.28, initialVelocity: 0)
+            return
+        }
         finishOuterScrollInteraction()
     }
-    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { finishOuterScrollInteraction() }
+    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+        if driver?.isAnimating == true { return }
+        let maxTravel = configuration.maxTravel
+        let currentO = min(max(scrollView.contentOffset.y, 0), maxTravel)
+        if configuration.isPausedCoverMode, maxTravel > 0.5, currentO > 0.5, currentO < maxTravel - 0.5 {
+            let target = VideoDetailContentSheetPolicy.snapTargetOffset(
+                currentOffset: currentO, velocityY: 0, maxTravel: maxTravel, isPausedCoverMode: true)
+            driver?.animate(to: target, duration: 0.28, initialVelocity: 0)
+            return
+        }
+        finishOuterScrollInteraction()
+    }
     private func finishOuterScrollInteraction() {
+        if let innerScrollView, innerScrollView.isDragging || innerScrollView.isDecelerating {
+            driver?.setScrollInteracting(false)
+            return
+        }
         resetGestureTracking()
         setSheetHeightPinnedToMaxTravel(false)
         refreshTopEdgeEffectBinding(force: false)
-        driver?.flushPendingInactiveChromes()
         driver?.setScrollInteracting(false)
     }
     private func resetGestureTracking() {
@@ -766,9 +1212,11 @@ import UIKit
         guard abs(currentTopInset - targetTopInset) > 0.25 else { return }
         let preservedVirtualY = max(0, innerScrollView.contentOffset.y + currentTopInset)
         isSyncingInner = true
-        innerScrollView.contentInset.top = targetTopInset
-        innerScrollView.verticalScrollIndicatorInsets.top = targetTopInset
-        innerScrollView.contentOffset.y = preservedVirtualY - targetTopInset
+        UIView.performWithoutAnimation {
+            innerScrollView.contentInset.top = targetTopInset
+            innerScrollView.verticalScrollIndicatorInsets.top = targetTopInset
+            innerScrollView.contentOffset.y = preservedVirtualY - targetTopInset
+        }
         isSyncingInner = false
     }
     private func pinInner(_ scrollView: UIScrollView, toVirtualY virtualY: CGFloat) {

@@ -525,7 +525,7 @@ final class PlaybackDetailSharedLayoutTests: XCTestCase {
             isCompactStacked: false)
         XCTAssertEqual(splitConfig.collapsedHeaderRatio(forOuterOffset: 0), 0)
         XCTAssertEqual(splitConfig.pausedTopBarContentInset, 0)
-        // Snap policy verification: flick down/up vs deliberate mid-stop vs edge magnet.
+        // Snap policy verification: binary velocity-projected snap (never stranded half-collapsed).
         XCTAssertEqual(
             VideoDetailContentSheetPolicy.snapTargetOffset(
                 currentOffset: 140, velocityY: -0.5, maxTravel: 186, isPausedCoverMode: true), 0)
@@ -534,12 +534,24 @@ final class PlaybackDetailSharedLayoutTests: XCTestCase {
                 currentOffset: 60, velocityY: 0.5, maxTravel: 186, isPausedCoverMode: true), 186)
         XCTAssertEqual(
             VideoDetailContentSheetPolicy.snapTargetOffset(
-                currentOffset: 110, velocityY: 0, maxTravel: 186, isPausedCoverMode: true), 110,
-            "deliberate mid-content stop preserves partial peek position")
+                currentOffset: 110, velocityY: 0, maxTravel: 186, isPausedCoverMode: true), 186,
+            "releasing past 50% snaps cleanly to full collapse")
+        XCTAssertEqual(
+            VideoDetailContentSheetPolicy.snapTargetOffset(
+                currentOffset: 70, velocityY: 0, maxTravel: 186, isPausedCoverMode: true), 0,
+            "releasing before 50% snaps cleanly back to full expand")
+        XCTAssertEqual(
+            VideoDetailContentSheetPolicy.snapTargetOffset(
+                currentOffset: 80, velocityY: 0.15, maxTravel: 186, isPausedCoverMode: true), 186,
+            "gentle upward velocity projects past midpoint and snaps to collapse")
+        XCTAssertEqual(
+            VideoDetailContentSheetPolicy.snapTargetOffset(
+                currentOffset: 110, velocityY: -0.15, maxTravel: 186, isPausedCoverMode: true), 0,
+            "gentle downward velocity projects below midpoint and snaps to expand")
         XCTAssertEqual(
             VideoDetailContentSheetPolicy.snapTargetOffset(
                 currentOffset: 8, velocityY: 0, maxTravel: 186, isPausedCoverMode: true), 0,
-            "within 12pt of resting edge snaps flush")
+            "within edge magnet snaps flush to 0")
         // Live UIKit nested sheet + system `.hard` top edge effect + status bar scrim geometry:
         // moving outerScrollView from 0 -> 186 -> 120 -> 40 -> 0 extends sheetView to y=0 under
         // the navigation bar while preserving 0.00pt relative sliding for every row on screen.
@@ -1551,6 +1563,193 @@ final class PlaybackDetailSharedLayoutTests: XCTestCase {
         XCTAssertEqual(sheetView.convert(CGPoint.zero, to: window).y, model.playerFrame.maxY, accuracy: 0.5)
         XCTAssertNil(model.videoSheetContext.portraitVideoSheetMaxFraction)
     }
+    @MainActor func testPausedNestedSheetSimultaneousPanAndSeamlessUpDownRelay() {
+        final class SimulatedDragScrollView: UIScrollView {
+            var simulatedDragging = false
+            override var isDragging: Bool { simulatedDragging || super.isDragging }
+            override var isTracking: Bool { simulatedDragging || super.isTracking }
+        }
+        let container = UIView(frame: CGRect(x: 0, y: 0, width: 400, height: 862))
+        let slideView = UIView()
+        let innerScroll = SimulatedDragScrollView()
+        innerScroll.contentSize = CGSize(width: 400, height: 2400)
+        slideView.addSubview(innerScroll)
+        innerScroll.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            innerScroll.leadingAnchor.constraint(equalTo: slideView.leadingAnchor),
+            innerScroll.trailingAnchor.constraint(equalTo: slideView.trailingAnchor),
+            innerScroll.topAnchor.constraint(equalTo: slideView.topAnchor),
+            innerScroll.bottomAnchor.constraint(equalTo: slideView.bottomAnchor),
+        ])
+        let chrome = VideoDetailNestedSheetChrome()
+        let driver = VideoDetailContentSheetDriver()
+        chrome.install(in: container, wrapping: slideView, innerScrollView: innerScroll)
+        chrome.attach(to: driver)
+        chrome.layoutDidChange(bounds: container.bounds)
+        defer { chrome.detach() }
+
+        let pausedConfig = VideoDetailContentSheetConfiguration(
+            restingTopY: 240, minimumTopY: 54, standardPlayerHeight: 240, topSafeArea: 62, isPausedCoverMode: true,
+            isCompactStacked: true)
+        driver.updateConfiguration(pausedConfig, targetOuterOffset: 0)
+        container.layoutIfNeeded()
+
+        let unrelatedPan = UIPanGestureRecognizer()
+        XCTAssertEqual(chrome.outerScrollView.allowsSimultaneousNestedScroll?(), true)
+        XCTAssertTrue(
+            chrome.outerScrollView.gestureRecognizer(
+                chrome.outerScrollView.panGestureRecognizer,
+                shouldRecognizeSimultaneouslyWith: innerScroll.panGestureRecognizer),
+            "paused cover mode must allow simultaneous vertical pan with the active inner scroll view for seamless relay"
+        )
+        XCTAssertFalse(
+            chrome.outerScrollView.gestureRecognizer(
+                chrome.outerScrollView.panGestureRecognizer, shouldRecognizeSimultaneouslyWith: unrelatedPan),
+            "horizontal/external pan gestures must remain mutually exclusive")
+
+        // Seamless UP relay: scrolling outer to maxTravel unlocks inner scroll without lifting finger.
+        chrome.outerScrollView.contentOffset.y = pausedConfig.maxTravel
+        chrome.scrollViewDidScroll(chrome.outerScrollView)
+        XCTAssertTrue(chrome.isOuterPinnedAtTopForInnerScrollForTesting)
+
+        // While outer is pinned at maxTravel, inner can advance downward freely.
+        innerScroll.simulatedDragging = true
+        innerScroll.contentOffset.y = -innerScroll.contentInset.top + 120
+        chrome.coordinateInnerDidScroll(innerScroll)
+        XCTAssertTrue(chrome.isOuterPinnedAtTopForInnerScrollForTesting)
+        XCTAssertEqual(innerScroll.contentOffset.y + innerScroll.contentInset.top, 120, accuracy: 0.5)
+
+        // Non-dragging top bounce (e.g. fast flick to top of comments) must NOT accidentally expand player.
+        innerScroll.simulatedDragging = false
+        innerScroll.contentOffset.y = -innerScroll.contentInset.top - 12
+        chrome.coordinateInnerDidScroll(innerScroll)
+        XCTAssertTrue(chrome.isOuterPinnedAtTopForInnerScrollForTesting)
+
+        // Seamless DOWN relay: active finger drag past top hands off back to outer expansion immediately.
+        innerScroll.simulatedDragging = true
+        innerScroll.contentOffset.y = -innerScroll.contentInset.top - 12
+        chrome.coordinateInnerDidScroll(innerScroll)
+        XCTAssertFalse(chrome.isOuterPinnedAtTopForInnerScrollForTesting)
+        XCTAssertEqual(innerScroll.contentOffset.y + innerScroll.contentInset.top, 0, accuracy: 0.5)
+        innerScroll.simulatedDragging = false
+
+        // Playing mode (maxTravel == 0) disables simultaneous nested pan so player remains locked.
+        let playingConfig = VideoDetailContentSheetConfiguration(
+            restingTopY: 240, minimumTopY: 240, standardPlayerHeight: 240, topSafeArea: 62, isPausedCoverMode: false,
+            isCompactStacked: true)
+        driver.updateConfiguration(playingConfig, targetOuterOffset: 0)
+        XCTAssertEqual(chrome.outerScrollView.allowsSimultaneousNestedScroll?(), false)
+        XCTAssertFalse(
+            chrome.outerScrollView.gestureRecognizer(
+                chrome.outerScrollView.panGestureRecognizer,
+                shouldRecognizeSimultaneouslyWith: innerScroll.panGestureRecognizer))
+    }
+
+    @MainActor func testPausedSnapNormalizedSpringVelocityAndNativeDecelerationGate() {
+        XCTAssertEqual(
+            VideoDetailContentSheetPolicy.normalizedSpringInitialVelocity(
+                velocityPointsPerSecond: 600, remainingDistance: 100), 6, accuracy: 0.001)
+        XCTAssertEqual(
+            VideoDetailContentSheetPolicy.normalizedSpringInitialVelocity(
+                velocityPointsPerSecond: 4000, remainingDistance: 50), 18, accuracy: 0.001,
+            "extreme flick velocity clamps to 18 to avoid overshoot")
+        XCTAssertEqual(
+            VideoDetailContentSheetPolicy.normalizedSpringInitialVelocity(
+                velocityPointsPerSecond: -500, remainingDistance: 100), 0, accuracy: 0.001,
+            "opposite-direction velocity zeros out instead of launching away from target")
+        XCTAssertEqual(
+            VideoDetailContentSheetPolicy.normalizedSpringInitialVelocity(
+                velocityPointsPerSecond: 500, remainingDistance: 0.1), 0, accuracy: 0.001)
+
+        XCTAssertTrue(
+            VideoDetailContentSheetPolicy.usesNativeDecelerationForMidTravelFlick(
+                currentOffset: 60, targetOffset: 186, velocityY: 0.8))
+        XCTAssertTrue(
+            VideoDetailContentSheetPolicy.usesNativeDecelerationForMidTravelFlick(
+                currentOffset: 120, targetOffset: 0, velocityY: -0.7))
+        XCTAssertFalse(
+            VideoDetailContentSheetPolicy.usesNativeDecelerationForMidTravelFlick(
+                currentOffset: 110, targetOffset: 186, velocityY: 0.12),
+            "slow release should use spring takeover instead of sluggish native deceleration")
+        XCTAssertFalse(
+            VideoDetailContentSheetPolicy.usesNativeDecelerationForMidTravelFlick(
+                currentOffset: 110, targetOffset: 186, velocityY: -0.1),
+            "opposite-direction velocity should use spring takeover")
+    }
+
+    @MainActor func testPausedCollapsedBarCrossfadeColorsAndDeferredInactiveFlush() {
+        let config = VideoDetailContentSheetConfiguration(
+            restingTopY: 248, minimumTopY: 54, standardPlayerHeight: 248, topSafeArea: 62, isPausedCoverMode: true,
+            isCompactStacked: true)
+        let driver = VideoDetailContentSheetDriver()
+        let bar = VideoDetailPausedCollapsedBarView(frame: CGRect(x: 0, y: 0, width: 400, height: 116))
+        bar.overrideUserInterfaceStyle = .dark
+        bar.configure(
+            driver: driver, pageColorScheme: .light, topSafeArea: 62, titleStore: nil, fallbackTitle: "测试标题",
+            playbackClock: nil, onResumePlayback: {}, onExpandPausedPlayer: {})
+        bar.layoutIfNeeded()
+        defer { bar.detach() }
+
+        // Expanded (ratio == 0): hidden & non-interactive.
+        bar.applyPausedHeaderState(outerOffset: 0, configuration: config)
+        XCTAssertTrue(bar.isHidden)
+        XCTAssertEqual(bar.alpha, 0, accuracy: 0.001)
+        XCTAssertFalse(bar.isUserInteractionEnabled)
+        XCTAssertTrue(bar.accessibilityElementsHidden)
+
+        // Mid-crossfade (ratio == 0.85): smoothly fading in, still non-interactive until >= 0.94.
+        bar.applyPausedHeaderState(outerOffset: config.maxTravel * 0.85, configuration: config)
+        XCTAssertFalse(bar.isHidden)
+        XCTAssertGreaterThan(bar.alpha, 0.1)
+        XCTAssertLessThan(bar.alpha, 0.95)
+        XCTAssertFalse(bar.isUserInteractionEnabled)
+
+        // Fully collapsed (ratio == 1.0): opaque & interactive.
+        bar.applyPausedHeaderState(outerOffset: config.maxTravel, configuration: config)
+        XCTAssertFalse(bar.isHidden)
+        XCTAssertEqual(bar.alpha, 1, accuracy: 0.001)
+        XCTAssertTrue(bar.isUserInteractionEnabled)
+        XCTAssertFalse(bar.accessibilityElementsHidden)
+
+        // Hidden inactive tab must not eagerly sync on scroll end; only syncs on explicit flush or tab activation.
+        let activeContainer = UIView(frame: CGRect(x: 0, y: 0, width: 400, height: 862))
+        let activeSlide = UIView()
+        let activeInner = UIScrollView()
+        activeSlide.addSubview(activeInner)
+        let activeChrome = VideoDetailNestedSheetChrome()
+        activeChrome.install(in: activeContainer, wrapping: activeSlide, innerScrollView: activeInner)
+        activeChrome.setActiveTab(true)
+        activeChrome.attach(to: driver)
+        activeChrome.layoutDidChange(bounds: activeContainer.bounds)
+
+        let inactiveContainer = UIView(frame: CGRect(x: 0, y: 0, width: 400, height: 862))
+        let inactiveSlide = UIView()
+        let inactiveInner = UIScrollView()
+        inactiveSlide.addSubview(inactiveInner)
+        let inactiveChrome = VideoDetailNestedSheetChrome()
+        inactiveChrome.install(in: inactiveContainer, wrapping: inactiveSlide, innerScrollView: inactiveInner)
+        inactiveChrome.setActiveTab(false)
+        inactiveChrome.attach(to: driver)
+        inactiveChrome.layoutDidChange(bounds: inactiveContainer.bounds)
+        defer {
+            activeChrome.detach()
+            inactiveChrome.detach()
+        }
+
+        driver.updateConfiguration(config, targetOuterOffset: 0)
+        // Inactive tab with non-zero bounds defers inset sync until flush or activation.
+        XCTAssertEqual(inactiveInner.contentInset.top, 0, accuracy: 0.01)
+        activeChrome.outerScrollView.contentOffset.y = config.maxTravel
+        driver.outerDidScroll(from: activeChrome, offset: config.maxTravel)
+        activeChrome.scrollViewDidEndDecelerating(activeChrome.outerScrollView)
+        XCTAssertEqual(
+            inactiveChrome.outerScrollView.contentOffset.y, 0, accuracy: 0.5,
+            "scroll end must not eagerly flush hidden inactive tab on the settling frame")
+        driver.flushPendingInactiveChromes()
+        XCTAssertEqual(inactiveChrome.outerScrollView.contentOffset.y, config.maxTravel, accuracy: 0.5)
+        XCTAssertEqual(inactiveInner.contentInset.top, config.pausedTopBarContentInset, accuracy: 0.5)
+    }
+
     private func makeVideo(bvid: String, seasonID: Int, episodeID: Int) -> VideoItem {
         VideoItem(
             bvid: bvid, aid: nil, title: "测试番剧", pic: nil, desc: nil, duration: nil, pubdate: nil, owner: nil,
