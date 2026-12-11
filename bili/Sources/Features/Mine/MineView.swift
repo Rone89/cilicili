@@ -761,6 +761,61 @@ private struct MineSettingsSection: View {
     }
 }
 
+nonisolated enum MineAboutRowKind: String, CaseIterable, Equatable, Sendable {
+    case version
+    case checkUpdate
+    case autoCheckUpdate
+    case projectAddress
+}
+
+nonisolated enum MineAboutRowIconTone: String, Equatable, Sendable {
+    case secondary
+    case blue
+    case indigo
+
+    var color: Color {
+        switch self {
+        case .secondary: .secondary
+        case .blue: .blue
+        case .indigo: .indigo
+        }
+    }
+}
+
+nonisolated struct MineAboutRowIconSpec: Equatable, Sendable {
+    let kind: MineAboutRowKind
+    let title: String
+    let systemImage: String
+    let tone: MineAboutRowIconTone
+
+    static let version = Self(
+        kind: .version,
+        title: "版本",
+        systemImage: "info.circle.fill",
+        tone: .secondary
+    )
+    static let checkUpdate = Self(
+        kind: .checkUpdate,
+        title: "检查更新",
+        systemImage: "arrow.down.circle.fill",
+        tone: .blue
+    )
+    static let autoCheckUpdate = Self(
+        kind: .autoCheckUpdate,
+        title: "启动时自动检查更新",
+        systemImage: "arrow.clockwise.circle.fill",
+        tone: .indigo
+    )
+    static let projectAddress = Self(
+        kind: .projectAddress,
+        title: "项目地址",
+        systemImage: "chevron.left.forwardslash.chevron.right",
+        tone: .secondary
+    )
+
+    static let allRows: [Self] = [.version, .checkUpdate, .autoCheckUpdate, .projectAddress]
+}
+
 private struct MineAboutSection: View {
     @EnvironmentObject private var dependencies: AppDependencies
     var body: some View {
@@ -782,12 +837,12 @@ private struct MineAboutSectionContent: View {
             versionRow
             checkUpdateRow
             Toggle(isOn: $updateStore.autoCheckEnabled) {
-                Label("启动时自动检查更新", systemImage: "sparkles")
+                rowLeading(.autoCheckUpdate)
             }
             .tint(appTintColor)
             .accessibilityIdentifier("mine.about.autoCheckUpdate")
             HStack(spacing: 6) {
-                Label("项目地址", systemImage: "arrow.up.right.square")
+                rowLeading(.projectAddress)
                 Spacer(minLength: 12)
                 if copiedProjectAddress {
                     Label("已复制", systemImage: "checkmark.circle.fill").font(.subheadline.weight(.semibold))
@@ -801,6 +856,7 @@ private struct MineAboutSectionContent: View {
                 LongPressGesture(minimumDuration: 0.45).onEnded { _ in copyProjectAddress() }.exclusively(
                     before: TapGesture().onEnded { openURL(Self.projectURL) })
             ).accessibilityElement(children: .combine)
+                .accessibilityLabel(MineAboutRowIconSpec.projectAddress.title)
                 .accessibilityValue(copiedProjectAddress ? "已复制" : "Rone89/cilicili")
                 .accessibilityAddTraits(.isButton).accessibilityHint("轻点打开项目地址，长按复制")
                 .accessibilityAction(named: "复制项目地址") { copyProjectAddress() }
@@ -813,13 +869,21 @@ private struct MineAboutSectionContent: View {
             }
         }
     }
+    private func rowLeading(_ spec: MineAboutRowIconSpec) -> some View {
+        HStack(spacing: SettingsRowIconBadge.titleSpacing) {
+            SettingsRowIconBadge(systemImage: spec.systemImage, color: spec.tone.color)
+            Text(spec.title)
+                .appTypography(.settingsRow, fallback: .body)
+                .foregroundStyle(.primary)
+        }
+    }
     @ViewBuilder private var versionRow: some View {
         if let update = updateStore.availableUpdate {
             Button {
                 updateStore.presentAvailableUpdate()
             } label: {
                 HStack(spacing: 8) {
-                    Label("版本", systemImage: "info.circle").foregroundStyle(.primary)
+                    rowLeading(.version)
                     Spacer(minLength: 8)
                     Text(versionText).foregroundStyle(.secondary).monospacedDigit()
                     HStack(spacing: 4) {
@@ -831,17 +895,22 @@ private struct MineAboutSectionContent: View {
                     .padding(.vertical, 3)
                     .background(appTintColor.opacity(0.12), in: Capsule())
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("mine.about.versionWithUpdate")
             .accessibilityLabel("版本 \(versionText)，发现新版本 v\(update.version)")
             .accessibilityHint("轻点查看新版本更新说明")
         } else {
-            HStack {
-                Label("版本", systemImage: "info.circle")
+            HStack(spacing: 8) {
+                rowLeading(.version)
                 Spacer(minLength: 12)
                 Text(versionText).foregroundStyle(.secondary).monospacedDigit()
             }
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(MineAboutRowIconSpec.version.title)
+            .accessibilityValue(versionText)
         }
     }
     private var checkUpdateRow: some View {
@@ -850,7 +919,7 @@ private struct MineAboutSectionContent: View {
             Task { await updateStore.checkForUpdatesManually() }
         } label: {
             HStack(spacing: 10) {
-                Label("检查更新", systemImage: "arrow.triangle.2.circlepath").foregroundStyle(.primary)
+                rowLeading(.checkUpdate)
                 Spacer(minLength: 12)
                 if updateStore.isChecking {
                     ProgressView().controlSize(.small)
@@ -868,6 +937,8 @@ private struct MineAboutSectionContent: View {
                     }
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(updateStore.isChecking)

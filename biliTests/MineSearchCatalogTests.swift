@@ -59,6 +59,43 @@ final class MineSearchCatalogTests: XCTestCase {
             }
         }
     }
+    func testMineAboutRowIconSpecsUseUnifiedRestrainedBadgesAndAvoidLegacySymbols() {
+        let rows = MineAboutRowIconSpec.allRows
+        XCTAssertEqual(rows.map(\.kind), [.version, .checkUpdate, .autoCheckUpdate, .projectAddress])
+        XCTAssertEqual(
+            rows.map(\.systemImage),
+            [
+                "info.circle.fill",
+                "arrow.down.circle.fill",
+                "arrow.clockwise.circle.fill",
+                "chevron.left.forwardslash.chevron.right",
+            ]
+        )
+        XCTAssertEqual(rows.map(\.tone), [.secondary, .blue, .indigo, .secondary])
+
+        let forbiddenSymbols: Set<String> = ["sparkles", "arrow.up.right.square"]
+        for row in rows {
+            XCTAssertFalse(forbiddenSymbols.contains(row.systemImage), "Unexpected legacy symbol: \(row.systemImage)")
+            XCTAssertNotNil(UIImage(systemName: row.systemImage), "Missing SF Symbol: \(row.systemImage)")
+        }
+
+        XCTAssertEqual(SettingsRowIconBadge.sideLength, 28)
+        XCTAssertEqual(SettingsRowIconBadge.cornerRadius, 7)
+        XCTAssertEqual(SettingsRowIconBadge.symbolPointSize, 14)
+        XCTAssertEqual(SettingsRowIconBadge.backgroundOpacity, 0.13, accuracy: 0.0001)
+        XCTAssertEqual(SettingsRowIconBadge.titleSpacing, 13)
+    }
+    @MainActor func testSettingsRowIconBadgeRendersExact28x28FrameAcrossColorSchemes() throws {
+        for row in MineAboutRowIconSpec.allRows {
+            for scheme in [ColorScheme.light, ColorScheme.dark] {
+                let badge = SettingsRowIconBadge(systemImage: row.systemImage, color: row.tone.color)
+                    .environment(\.colorScheme, scheme)
+                let size = try idealSize(badge)
+                XCTAssertEqual(size.width, SettingsRowIconBadge.sideLength, accuracy: 0.5)
+                XCTAssertEqual(size.height, SettingsRowIconBadge.sideLength, accuracy: 0.5)
+            }
+        }
+    }
     @MainActor private func idealSize<Content: View>(_ view: Content) throws -> CGSize {
         let renderer = ImageRenderer(content: view)
         renderer.scale = 1

@@ -2,22 +2,42 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
+struct SettingsRowIconBadge: View {
+    nonisolated static let sideLength: CGFloat = 28
+    nonisolated static let cornerRadius: CGFloat = 7
+    nonisolated static let symbolPointSize: CGFloat = 14
+    nonisolated static let backgroundOpacity: Double = 0.13
+    nonisolated static let titleSpacing: CGFloat = 13
+
+    let systemImage: String
+    let color: Color
+
+    var body: some View {
+        Image(systemName: systemImage)
+            .font(.system(size: Self.symbolPointSize, weight: .semibold))
+            .foregroundStyle(color)
+            .frame(width: Self.sideLength, height: Self.sideLength)
+            .background(
+                color.opacity(Self.backgroundOpacity),
+                in: RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
+            )
+            .accessibilityHidden(true)
+    }
+}
+
 struct SettingsNavigationRow: View {
     @Environment(\.appThemeTintColor) private var appTintColor
     let title: String
     let subtitle, systemImage: String
     var iconBackgroundColor: Color? = nil
     var body: some View {
-        HStack(spacing: 13) {
+        HStack(spacing: SettingsRowIconBadge.titleSpacing) {
             if let iconBackgroundColor {
-                Image(systemName: systemImage).font(.system(size: 14, weight: .semibold)).foregroundStyle(
-                    iconBackgroundColor
-                ).frame(width: 28, height: 28).background(
-                    iconBackgroundColor.opacity(0.13), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                SettingsRowIconBadge(systemImage: systemImage, color: iconBackgroundColor)
             } else {
                 Image(systemName: systemImage).font(.system(size: 19, weight: .regular)).symbolRenderingMode(
                     .monochrome
-                ).foregroundStyle(appTintColor).frame(width: 30, height: 30)
+                ).foregroundStyle(appTintColor).frame(width: 30, height: 30).accessibilityHidden(true)
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).appTypography(.settingsRow, fallback: .subheadline.weight(.semibold)).foregroundStyle(

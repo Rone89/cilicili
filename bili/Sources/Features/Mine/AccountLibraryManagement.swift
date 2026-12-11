@@ -67,15 +67,13 @@ struct AccountLibraryButtonRow: View {
         self.iconBackgroundColor = iconBackgroundColor
     }
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: SettingsRowIconBadge.titleSpacing) {
             if let iconBackgroundColor {
-                Image(systemName: systemImage).font(.system(size: 14, weight: .semibold)).foregroundStyle(
-                    iconBackgroundColor
-                ).frame(width: 28, height: 28).background(
-                    iconBackgroundColor.opacity(0.13), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                SettingsRowIconBadge(systemImage: systemImage, color: iconBackgroundColor)
             } else {
                 Image(systemName: systemImage).font(.system(size: 16, weight: .semibold)).foregroundStyle(appTintColor)
-                    .frame(width: 28, height: 28)
+                    .frame(width: SettingsRowIconBadge.sideLength, height: SettingsRowIconBadge.sideLength)
+                    .accessibilityHidden(true)
             }
             Text(title).appTypography(.settingsRow, fallback: .subheadline).foregroundStyle(.primary)
             Spacer(minLength: 8)

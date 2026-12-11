@@ -2038,3 +2038,24 @@
 - **待真机实测确认**：
   1. 回到桌面确认默认主图标为「经典精修」并随系统浅色/深色/着色模式自动切换；
   2. 进入「我的 → 显示与界面 → 应用图标」，确认 4 枚图标下方无视觉文字、依次为经典精修/液态播放/灵动萌颜/怀旧原版且随浅深色实时刷新，依次切换均可生效并持久保存。
+
+### 本轮优化与装机（2026-12-12：按方案 A 统一「我的」页「关于」区域 4 项圆角图标徽章与克制语义配色，Build 822）
+- **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（承接 `e8df1b34`，本地提交未推送远端）。同步递增 [project.pbxproj](bili.xcodeproj/project.pbxproj) 全部 6 处目标配置 `CURRENT_PROJECT_VERSION`：`821` → **`822`**（保持 `MARKETING_VERSION = 2.1.1` 不变）。
+- **已实现改动**：
+  1. **抽离全页统一图标徽章组件**（[MineSettingsViews.swift](bili/Sources/Features/Mine/MineSettingsViews.swift)、[AccountLibraryManagement.swift](bili/Sources/Features/Mine/AccountLibraryManagement.swift)）：
+     - 抽离公共 `SettingsRowIconBadge`（`28×28 pt`、`RoundedRectangle(cornerRadius: 7, style: .continuous)`、`14pt .semibold`、底色 `color.opacity(0.13)`、无描边、`.accessibilityHidden(true)`、`titleSpacing = 13pt`），在 `SettingsNavigationRow`、`AccountLibraryButtonRow` 与「关于」区域 4 行统一复用，使全页标题起始列精确对齐 `28 + 13 = 41pt`。
+  2. **改造「关于」区域 4 项图标与无障碍语义**（[MineView.swift](bili/Sources/Features/Mine/MineView.swift)）：
+     - 新增可测试静态规格 `MineAboutRowIconSpec`，将「关于」4 行左侧由裸 `Label` 统一升级为 `SettingsRowIconBadge` + 标题文本：
+       - **版本**：`info.circle.fill` · `.secondary`（无更新态与有更新可点态保持完全一致的徽章与色彩，不再在有更新时变白）
+       - **检查更新**：`arrow.down.circle.fill` · `.blue`（完整保留检查中 `ProgressView`、状态文案、失败图标、触感与禁用态）
+       - **启动时自动检查更新**：`arrow.clockwise.circle.fill` · `.indigo`（移除易误导为 AI 的 `sparkles`，保留 `.tint(appTintColor)` 原生 `Toggle`）
+       - **项目地址**：`chevron.left.forwardslash.chevron.right` · `.secondary`（消除与右侧 `Rone89/cilicili ↗` 重复的 `arrow.up.right.square`，完整保留单击打开 URL + 长按复制 2s 反馈手势与无障碍操作）
+  3. **补充单元测试**（[MineSearchCatalogTests.swift](biliTests/MineSearchCatalogTests.swift)）：
+     - 新增 `testMineAboutRowIconSpecsUseUnifiedRestrainedBadgesAndAvoidLegacySymbols` 与 `testSettingsRowIconBadgeRendersExact28x28FrameAcrossColorSchemes`，校验 4 项顺序/符号/色调、不含 `sparkles` / `arrow.up.right.square`、SF Symbol 存在性、统一尺寸常量以及浅/深色 `28×28` 渲染尺寸。
+- **已验证结果**：
+  - 模拟器单测（共享 `Xcode-27` 缓存，Build `2.1.1 (822)`，`iPhone 18 Pro Max` / iOS `27.0` / `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，`-parallel-testing-enabled NO`）：
+    - 4 组指定套件共 **41/41 全部通过**（`MineSearchCatalogTests` 6/6、`RootTabBarVisibilityTests` 25/25、`SettingsBackupTests` 5/5、`AppleHIGPartThreePlayerAndSheetsTests` 5/5），本次改动代码零新增编译告警。
+  - 真机编译与装机（`make device-install`，Build `2.1.1 (822)`，`Release`，日志 `build/logs/device-install-Release-20261212-014322.log`）：`** BUILD SUCCEEDED **`，签名校验通过（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `bb575e64a1b8c414ade72b5ffbbd0d7157dea12cedfa2796e6ccb4b0968649d6`），已原位安装并成功拉起至真机 `RCe2027`（`00008160-001C311028434036`）。
+- **待真机实测确认**：
+  1. 进入「我的」页滚到底部「关于」区域，确认 4 项 `28×28` 圆角图标徽章在浅色、深色与增加对比度模式下清晰克制，且与上方「存储与高级」「账号内容」标题左缘像素对齐；
+  2. 分别验证检查更新点击/加载态、有更新时版本号徽章色彩不变、自动检查更新开关切换，以及项目地址单击打开与长按复制 2s 反馈均正常。
