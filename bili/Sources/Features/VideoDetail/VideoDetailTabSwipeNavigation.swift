@@ -328,7 +328,7 @@ struct VideoDetailScrollAdjustment: Equatable {
             if !scrollView.topEdgeEffect.isHidden { scrollView.topEdgeEffect.isHidden = true }
             return
         }
-        if scrollView.topEdgeEffect.style != .soft { scrollView.topEdgeEffect.style = .soft }
+        if scrollView.topEdgeEffect.style != .hard { scrollView.topEdgeEffect.style = .hard }
         if scrollView.topEdgeEffect.isHidden { scrollView.topEdgeEffect.isHidden = false }
         guard isActiveContent, let container else {
             detachScrollEdgeInteraction(&interaction)

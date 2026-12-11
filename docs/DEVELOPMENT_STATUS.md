@@ -1970,3 +1970,17 @@
   - 真机编译与装机（`make device-install`，Build `2.1 (817)`，`Release`，日志 `build/logs/device-install-Release-20261212-003817.log`）：`** BUILD SUCCEEDED **`，签名校验通过（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `25b6296245f4551e4c4972dcb605ff26fad7063e7d504c9890621546461869db`），已原位安装并成功拉起至真机 `RCe2027`（`00008160-001C311028434036`）。
 - **待真机实测确认**：
   1. 浅色与深色模式下暂停收起视频页并滚动简介/评论列表，确认顶部呈现柔和渐变的原生 `.soft` 边缘效果且玻璃按钮、标题与状态栏文字清晰无黑块。
+
+### 本轮改造与装机（2026-12-12：将视频播放页暂停收起态顶部滚动边缘效果由 `.soft` 改回 `.hard`，Build 818）
+- **分支与工作区**：`/Users/rayc/Desktop/ccswift/build/worktrees/2.1.1`，分支 `2.1.1`（承接 `fab29507`，本地提交未推送；主仓 `/Users/rayc/Desktop/ccswift` 保持干净未改动）。6 处目标配置 `CURRENT_PROJECT_VERSION` 递增至 `818`（`MARKETING_VERSION = 2.1` 保持不变）。
+- **已实现改动**：
+  1. **精确改回暂停态顶部边缘效果为 `.hard`**（[VideoDetailTabSwipeNavigation.swift](bili/Sources/Features/VideoDetail/VideoDetailTabSwipeNavigation.swift)）：
+     - 将 `VideoDetailTopEdgeEffectBinding.update(scrollView:container:enabled:isActiveContent:)` 中 `scrollView.topEdgeEffect.style` 从 `.soft` 改回 `.hard`（仅改该处，完整保留 Build `815`–`816` 的 120Hz 零掉帧滑动、透明纯 UIKit 折叠顶栏与浅/深色外观隔离）。
+  2. **同步更新单测**（[PlaybackDetailSharedLayoutTests.swift](biliTests/PlaybackDetailSharedLayoutTests.swift)）：
+     - 同步将两处暂停收起态顶部边缘断言改回 `.hard`。
+- **已验证结果**：
+  - 模拟器回归（共享 `Xcode-27` 缓存，Build `2.1 (818)`，`iPhone 18 Pro Max` / iOS `27.0` / `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，`-parallel-testing-enabled NO`）：
+    - 5 组套件共 **75/75 全部通过**（`** TEST SUCCEEDED **`：`AppleHIGPartThreePlayerAndSheetsTests` 5/5、`PlaybackDetailSharedLayoutTests` 6 项暂停折叠/`.hard`/无缝接力专项 6/6、`PlayerDisplayLockAndCastingTests` 34/34、`RootTabBarVisibilityTests` 25/25、`SheetAppearanceAndTitleWrapTests` 5/5），改动代码零新增编译告警。
+  - 真机编译与装机（`make device-install`，Build `2.1 (818)`，`Release`，日志 `build/logs/device-install-Release-20261212-004442.log`）：`** BUILD SUCCEEDED **`，签名校验通过（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `a06c552b1c9cee9f77bce6b7b3e886ebb5b6ec02c5893bb8d5624f541a7173c3`），已原位安装并成功拉起至真机 `RCe2027`（`00008160-001C311028434036`）。
+- **待真机实测确认**：
+  1. 浅色与深色模式下暂停收起视频页并滚动简介/评论列表，确认顶部恢复清晰利落的原生 `.hard` 边缘效果且玻璃按钮、标题与状态栏文字清晰无黑块。

@@ -552,7 +552,7 @@ final class PlaybackDetailSharedLayoutTests: XCTestCase {
             VideoDetailContentSheetPolicy.snapTargetOffset(
                 currentOffset: 8, velocityY: 0, maxTravel: 186, isPausedCoverMode: true), 0,
             "within edge magnet snaps flush to 0")
-        // Live UIKit nested sheet + system `.soft` top edge effect + status bar scrim geometry:
+        // Live UIKit nested sheet + system `.hard` top edge effect + status bar scrim geometry:
         // moving outerScrollView from 0 -> 186 -> 120 -> 40 -> 0 extends sheetView to y=0 under
         // the navigation bar while preserving 0.00pt relative sliding for every row on screen.
         let container = UIView(frame: CGRect(x: 0, y: 0, width: 400, height: 862))
@@ -587,7 +587,7 @@ final class PlaybackDetailSharedLayoutTests: XCTestCase {
             chrome.sheetView.subviews.count, 1, "sheetView keeps only slideView with no custom bar or grabber")
         XCTAssertTrue(
             innerScroll.topEdgeEffect.isHidden,
-            "inner topEdgeEffect stays hidden so outerScrollView owns top .soft effect")
+            "inner topEdgeEffect stays hidden so outerScrollView owns top .hard effect")
         XCTAssertTrue(
             chrome.outerScrollView.topEdgeEffect.isHidden, "outer topEdgeEffect stays hidden at resting offset 0")
         XCTAssertEqual(innerScroll.contentInset.top, 116, accuracy: 0.01)
@@ -616,14 +616,14 @@ final class PlaybackDetailSharedLayoutTests: XCTestCase {
                 XCTAssertFalse(
                     chrome.outerScrollView.topEdgeEffect.isHidden,
                     "collapsed paused sheet activates system topEdgeEffect on outerScrollView")
-                XCTAssertEqual(chrome.outerScrollView.topEdgeEffect.style, .soft)
+                XCTAssertEqual(chrome.outerScrollView.topEdgeEffect.style, .hard)
                 XCTAssertEqual(
                     chrome.outerScrollView.backgroundColor, .clear,
                     "outerScrollView must stay transparent at full collapse so horizontal tab swipes never occlude the incoming page"
                 )
                 XCTAssertTrue(innerScroll.topEdgeEffect.isHidden)
                 XCTAssertTrue(
-                    scrimView.statusBarBackgroundView.isHidden, "scrim hides at full collapse so .soft owns status bar")
+                    scrimView.statusBarBackgroundView.isHidden, "scrim hides at full collapse so .hard owns status bar")
             } else if testOffset == 0 {
                 XCTAssertTrue(chrome.outerScrollView.topEdgeEffect.isHidden)
                 XCTAssertFalse(scrimView.statusBarBackgroundView.isHidden)
@@ -1750,7 +1750,7 @@ final class PlaybackDetailSharedLayoutTests: XCTestCase {
         XCTAssertEqual(inactiveInner.contentInset.top, config.pausedTopBarContentInset, accuracy: 0.5)
     }
 
-    @MainActor func testPausedCollapsedBarTransparentAndBindsNativeSoftTopEdgeEffectWithTrueColorScheme() {
+    @MainActor func testPausedCollapsedBarTransparentAndBindsNativeHardTopEdgeEffectWithTrueColorScheme() {
         let config = VideoDetailContentSheetConfiguration(
             restingTopY: 248, minimumTopY: 54, standardPlayerHeight: 248, topSafeArea: 62, isPausedCoverMode: true,
             isCompactStacked: true)
@@ -1781,32 +1781,32 @@ final class PlaybackDetailSharedLayoutTests: XCTestCase {
             chrome.detach()
         }
 
-        // Transparent bar (no opaque background slab blocking `.soft` blur) + Light appearance isolation.
+        // Transparent bar (no opaque background slab blocking `.hard` blur) + Light appearance isolation.
         XCTAssertEqual(bar.backgroundColor, .clear)
         XCTAssertFalse(bar.isOpaque)
         XCTAssertEqual(bar.overrideUserInterfaceStyle, .light)
         XCTAssertEqual(chrome.outerScrollView.overrideUserInterfaceStyle, .light)
 
-        // Expanded state: `.soft` top edge stays hidden and no interaction is attached.
+        // Expanded state: `.hard` top edge stays hidden and no interaction is attached.
         driver.updateConfiguration(config, targetOuterOffset: 0)
         XCTAssertTrue(chrome.outerScrollView.topEdgeEffect.isHidden)
         XCTAssertNil(chrome.boundTopEdgeContainerViewForTesting)
         XCTAssertFalse(bar.interactions.contains { $0 is UIScrollEdgeElementContainerInteraction })
 
-        // Collapsed state via live outer scroll: `.soft` activates immediately and binds directly to `bar`.
+        // Collapsed state via live outer scroll: `.hard` activates immediately and binds directly to `bar`.
         chrome.outerScrollView.contentOffset.y = config.maxTravel
         chrome.scrollViewDidScroll(chrome.outerScrollView)
         XCTAssertFalse(bar.isHidden)
         XCTAssertEqual(bar.alpha, 1, accuracy: 0.001)
         XCTAssertFalse(chrome.outerScrollView.topEdgeEffect.isHidden)
-        XCTAssertEqual(chrome.outerScrollView.topEdgeEffect.style, .soft)
+        XCTAssertEqual(chrome.outerScrollView.topEdgeEffect.style, .hard)
         XCTAssertTrue(chrome.boundTopEdgeContainerViewForTesting === bar)
         XCTAssertTrue(
             bar.interactions.contains { interaction in
                 guard let edge = interaction as? UIScrollEdgeElementContainerInteraction else { return false }
                 return edge.scrollView === chrome.outerScrollView && edge.edge == .top
             },
-            "collapsed bar must host UIScrollEdgeElementContainerInteraction for native .soft topEdgeEffect")
+            "collapsed bar must host UIScrollEdgeElementContainerInteraction for native .hard topEdgeEffect")
 
         // Switching page color scheme to Dark propagates cleanly to both bar and outerScrollView.
         driver.setPageColorScheme(.dark)
