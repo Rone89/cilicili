@@ -1934,3 +1934,25 @@
   1. 暂停态单指连续上滑收起播放器后无需抬手直接继续刷简介/评论（快甩连贯过渡），以及评论/简介列表连续下拉到顶无需抬手直接展开播放器；
   2. 跨越收起临界点时无整页闪烁、卡顿或安全区跳动，纯 UIKit 收起顶栏在浅/深色下平滑渐入且播放/展开/向下拖拽手势均灵敏；
   3. 任意位置慢速松手均由初速弹簧顺滑吸附至完全展开或完全收起，不卡半屏；水平左右滑切 Tab 与播放态固定播放器无回归。
+
+### 本轮改造与装机（2026-12-12：修复暂停态顶部 `.hard` 边缘效果变纯黑，透明化纯 UIKit 顶栏、恢复原生 `UIScrollEdgeElementContainerInteraction` 与浅色外观透传，Build 816）
+- **分支与工作区**：`/Users/rayc/Desktop/ccswift/build/worktrees/2.1.1`，分支 `2.1.1`（承接 `bb4b4334`，本地提交未推送；主仓 `/Users/rayc/Desktop/ccswift` 保持干净未改动）。6 处目标配置 `CURRENT_PROJECT_VERSION` 递增至 `816`（`MARKETING_VERSION = 2.1` 保持不变）。
+- **已实现改动**：
+  1. **透明化纯 UIKit 收起顶栏**（[VideoDetailShellContentView.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellContentView.swift)）：
+     - 移除 `VideoDetailPausedCollapsedBarView` 的不透明纯色 `backgroundView` 与底部实底分割线，保持 `backgroundColor = .clear` / `isOpaque = false`，使其仅承载透明浮层 `.glass()` 按钮、标题与下拉展开手势，不再以 `#000000` 实底遮盖滚动内容与系统 `.hard` 模糊；同步核对 `VideoDetailPausedStatusBarScrimView` 在 `ratio >= 0.99` 隐藏不叠黑条。
+  2. **以原生 `UIScrollEdgeElementContainerInteraction` 100% 恢复 `.hard` 顶部边缘效果（零掉帧红线不变）**（[VideoDetailTabSwipeNavigation.swift](bili/Sources/Features/VideoDetail/VideoDetailTabSwipeNavigation.swift)、[VideoDetailShellContentView.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellContentView.swift)）：
+     - 参照底部 `VideoDetailBottomEdgeEffectBinding` 将 `VideoDetailTopEdgeEffectBinding.update(scrollView:container:enabled:isActiveContent:)` 泛化为支持任意 `UIView` 容器，并通过 `VideoDetailContentSheetDriver.registerTopEdgeContainerView(_:)` 将 `UIScrollEdgeElementContainerInteraction(scrollView: outerScrollView, edge: .top)` 直接挂载至 `VideoDetailPausedCollapsedBarView`（高度 `topSafeArea + 54pt`）。
+     - 暂停收起态由 `outerScrollView.topEdgeEffect`（`.hard`、`isHidden = false`，并在 `scrollViewDidScroll` 到达折叠临界帧即时刷新）在 `sheetView -> slideView -> innerScrollView` 上方原生渲染系统动态 `.hard` 边缘模糊，展开态即时隐藏并解绑交互；全程不触碰 `UINavigationBar` 显隐、不改写 `additionalSafeAreaInsets.top`、不触发整页 SwiftUI 重建。
+  3. **修复浅色模式下被 `RootTabView` 状态栏 `.preferredColorScheme(.dark)` 染黑**（[VideoDetailShellContentView.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellContentView.swift)、[VideoDetailSwiftUIContainer.swift](bili/Sources/Features/VideoDetail/VideoDetailSwiftUIContainer.swift)）：
+     - 在 `VideoDetailShellRepresentable` 读取并显式透传 `appContentColorScheme ?? inheritedColorScheme` 至 `VideoDetailRotationBridgeViewController` → `VideoDetailSwiftUIContainerViewController` → `VideoDetailSwiftUIContainer`（注入 `.environment(\.appContentColorScheme, effectivePageColorScheme)` 并设 `hostingController.overrideUserInterfaceStyle`）。
+     - `VideoDetailContentSheetDriver.setPageColorScheme(_:)` 同步将 `outerScrollView.overrideUserInterfaceStyle`、`sheetView.overrideUserInterfaceStyle` 与 `VideoDetailPausedCollapsedBarView.overrideUserInterfaceStyle` 锁定为真实页面外观（浅色 `.light` / 深色 `.dark`），确保浅色模式下原生 `.hard` 边缘与 `.glass()` 按钮明亮通透、深色模式下呈现自然半透明 `.hard` 模糊，且展开态白色状态栏与收起态自适应状态栏文字可读性均正常。
+  4. **单元测试补充**（[PlaybackDetailSharedLayoutTests.swift](biliTests/PlaybackDetailSharedLayoutTests.swift)）：
+     - 新增 `testPausedCollapsedBarTransparentAndBindsNativeHardTopEdgeEffectWithTrueColorScheme`，验证顶栏透明无实底、暂停收起态即时启用 `outerScrollView.topEdgeEffect = .hard` 并将 `UIScrollEdgeElementContainerInteraction` 绑定至 `VideoDetailPausedCollapsedBarView`、展开态自动隐藏并解绑、以及浅/深色 `pageColorScheme` 正确隔离 `overrideUserInterfaceStyle` 不再被 `.dark` 染黑（该套件增至 61 项）。
+- **已验证结果**：
+  - 模拟器回归（共享 `Xcode-27` 缓存，Build `2.1 (816)`，`iPhone 18 Pro Max` / iOS `27.0` / `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，`-parallel-testing-enabled NO`）：
+    - 全部 6 组套件：**145/146 通过**，其中 `AppleHIGPartThreePlayerAndSheetsTests` 5/5、`FormalStartupFeatureTests` 16/16、`PlayerDisplayLockAndCastingTests` 34/34、`RootTabBarVisibilityTests` 25/25、`SheetAppearanceAndTitleWrapTests` 5/5 全通过；`PlaybackDetailSharedLayoutTests` 60/61 通过（含新增透明顶栏与原生 `.hard` 绑定用例在内的全部 60 项布局/滚动用例通过；唯一失败项仍为早期提交 `6a2829322` 引入的既有失败 `testSystemRotationNotifiesOuterToolbarWithoutFullscreenButton`）；本次改动代码零新增编译告警。
+  - 真机编译与装机（`make device-install`，Build `2.1 (816)`，`Release`，日志 `build/logs/device-install-Release-20261212-002023.log`）：`** BUILD SUCCEEDED **`，签名校验通过（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `6af20aa03208b3cc5087977b38a763f8b2657712644fb564c9513b798b9ce47d`），已原位安装并成功拉起至真机 `RCe2027`（`00008160-001C311028434036`）。
+- **待真机实测确认**：
+  1. **浅色模式**：暂停收起播放器并上下滚动简介/评论列表，确认顶部呈现明亮通透的原生 `.hard` 模糊边缘效果（不再出现纯黑条）、玻璃按钮与状态栏黑色文字清晰，展开回视频时状态栏切回白色文字且播放器无黑边干扰；
+  2. **深色模式**：暂停收起并滚动列表，确认顶部呈现自然深色半透明 `.hard` 边缘模糊而非 `#000000` 实黑遮块；
+  3. 确认 Build `815` 的单指无缝接力、120Hz 零掉帧与初速二态弹簧手感完全保留无回退。

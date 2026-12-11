@@ -311,13 +311,14 @@ struct VideoDetailScrollAdjustment: Equatable {
 @MainActor final class VideoDetailTopEdgeEffectBinding {
     private var interaction: UIScrollEdgeElementContainerInteraction?
     private weak var scrollView: UIScrollView?
+    var boundContainerView: UIView? { interaction?.view }
     static func navigationBarTarget(from view: UIView) -> UINavigationBar? {
         guard let navigation = enclosingNavigationController(from: view), !navigation.isNavigationBarHidden,
             !navigation.navigationBar.isHidden
         else { return nil }
         return navigation.navigationBar
     }
-    func update(scrollView: UIScrollView, navigationBar: UINavigationBar?, enabled: Bool, isActiveContent: Bool) {
+    func update(scrollView: UIScrollView, container: UIView?, enabled: Bool, isActiveContent: Bool) {
         if self.scrollView !== scrollView {
             detach()
             self.scrollView = scrollView
@@ -329,16 +330,16 @@ struct VideoDetailScrollAdjustment: Equatable {
         }
         if scrollView.topEdgeEffect.style != .hard { scrollView.topEdgeEffect.style = .hard }
         if scrollView.topEdgeEffect.isHidden { scrollView.topEdgeEffect.isHidden = false }
-        guard isActiveContent, let navigationBar else {
+        guard isActiveContent, let container else {
             detachScrollEdgeInteraction(&interaction)
             return
         }
-        if interaction?.view === navigationBar, interaction?.scrollView === scrollView { return }
+        if interaction?.view === container, interaction?.scrollView === scrollView { return }
         detachScrollEdgeInteraction(&interaction)
         let next = UIScrollEdgeElementContainerInteraction()
         next.scrollView = scrollView
         next.edge = .top
-        navigationBar.addInteraction(next)
+        container.addInteraction(next)
         interaction = next
     }
     func detach() {

@@ -20,6 +20,8 @@ import UIKit
     var isActivelyTransitioning: Bool { isScrollInteracting || isAnimating }
     private var chromes: [ObjectIdentifier: VideoDetailNestedSheetChrome] = [:]
     private var headerObservers: [ObjectIdentifier: WeakHeaderObserver] = [:]
+    private(set) weak var topEdgeContainerView: UIView?
+    private(set) var pageColorScheme: ColorScheme?
     private var activeAnimator: UIViewPropertyAnimator?
     private var activeAnimationCompletion: (() -> Void)?
     private var pendingPostAnimationConfiguration: (config: VideoDetailContentSheetConfiguration, offset: CGFloat)?
@@ -38,9 +40,25 @@ import UIKit
     var coverOffset: CGFloat { configuration.coverOffset(forOuterOffset: outerOffset) }
     func register(chrome: VideoDetailNestedSheetChrome) {
         chromes[ObjectIdentifier(chrome)] = chrome
+        chrome.setPageColorScheme(pageColorScheme)
         chrome.apply(configuration: configuration, outerOffset: outerOffset)
     }
     func unregister(chrome: VideoDetailNestedSheetChrome) { chromes.removeValue(forKey: ObjectIdentifier(chrome)) }
+    func registerTopEdgeContainerView(_ view: UIView) {
+        guard topEdgeContainerView !== view else { return }
+        topEdgeContainerView = view
+        refreshTopEdgeBindings(force: true)
+    }
+    func unregisterTopEdgeContainerView(_ view: UIView) {
+        guard topEdgeContainerView === view else { return }
+        topEdgeContainerView = nil
+        refreshTopEdgeBindings(force: true)
+    }
+    func setPageColorScheme(_ colorScheme: ColorScheme?) {
+        guard pageColorScheme != colorScheme else { return }
+        pageColorScheme = colorScheme
+        for chrome in chromes.values { chrome.setPageColorScheme(colorScheme) }
+    }
     func registerHeaderObserver(_ observer: any VideoDetailPausedHeaderSyncing) {
         headerObservers[ObjectIdentifier(observer)] = WeakHeaderObserver(observer)
         observer.applyPausedHeaderState(outerOffset: outerOffset, configuration: configuration)
@@ -413,8 +431,6 @@ import UIKit
 }
 
 @MainActor final class VideoDetailPausedCollapsedBarView: UIView, VideoDetailPausedHeaderSyncing, UIGestureRecognizerDelegate {
-    private let backgroundView = UIView()
-    private let bottomHairline = UIView()
     private let contentContainer = UIView()
     private let resumeButton = UIButton(type: .system)
     private let expandButton = UIButton(type: .system)
@@ -448,13 +464,8 @@ import UIKit
         isOpaque = false
         clipsToBounds = false
 
-        backgroundView.isUserInteractionEnabled = false
-        addSubview(backgroundView)
-
-        bottomHairline.isUserInteractionEnabled = false
-        backgroundView.addSubview(bottomHairline)
-
         contentContainer.backgroundColor = .clear
+        contentContainer.isOpaque = false
         addSubview(contentContainer)
 
         resumeButton.accessibilityLabel = "继续播放"
@@ -561,34 +572,47 @@ import UIKit
     func attach(to driver: VideoDetailContentSheetDriver?) {
         guard self.driver !== driver else { return }
         self.driver?.unregisterHeaderObserver(self)
+        self.driver?.unregisterTopEdgeContainerView(self)
         self.driver = driver
         driver?.registerHeaderObserver(self)
+        driver?.registerTopEdgeContainerView(self)
     }
 
     func detach() {
         driver?.unregisterHeaderObserver(self)
+        driver?.unregisterTopEdgeContainerView(self)
         driver = nil
         titleCancellable?.cancel()
         titleCancellable = nil
         clockCancellables.removeAll()
     }
 
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil {
+            driver?.refreshTopEdgeBindings(force: true)
+        }
+    }
+
+    private func resolvedUserInterfaceStyle() -> UIUserInterfaceStyle {
+        pageColorScheme.map { $0 == .dark ? .dark : .light } ?? traitCollection.userInterfaceStyle
+    }
+
     private func resolvedTraits() -> UITraitCollection {
-        let style: UIUserInterfaceStyle =
-            pageColorScheme.map { $0 == .dark ? .dark : .light } ?? traitCollection.userInterfaceStyle
-        return UITraitCollection(userInterfaceStyle: style)
+        UITraitCollection(userInterfaceStyle: resolvedUserInterfaceStyle())
     }
 
     private func updateResolvedColors() {
-        let traits = resolvedTraits()
-        let bg = UIColor(VideoDetailTheme.background).resolvedColor(with: traits)
+        let style = resolvedUserInterfaceStyle()
+        if overrideUserInterfaceStyle != style {
+            overrideUserInterfaceStyle = style
+        }
+        let traits = UITraitCollection(userInterfaceStyle: style)
         let labelColor = UIColor.label.resolvedColor(with: traits)
         let secondaryColor = UIColor.secondaryLabel.resolvedColor(with: traits)
-        let separatorColor = UIColor.separator.resolvedColor(with: traits)
         let buttonFill = UIColor.secondarySystemFill.resolvedColor(with: traits)
 
-        backgroundView.backgroundColor = bg
-        bottomHairline.backgroundColor = separatorColor.withAlphaComponent(0.42)
+        backgroundColor = .clear
         titleLabel.textColor = labelColor
         subtitleLabel.textColor = secondaryColor
 
@@ -649,12 +673,6 @@ import UIKit
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        let scale = window?.screen.scale ?? 3
-        let hairlineHeight = 1.0 / max(scale, 1)
-        backgroundView.frame = bounds
-        bottomHairline.frame = CGRect(
-            x: 0, y: max(bounds.height - hairlineHeight, 0), width: bounds.width, height: hairlineHeight)
-
         let barTop = min(max(topSafeArea, 0), bounds.height)
         let barHeight = max(bounds.height - barTop, 0)
         let savedTransform = contentContainer.transform
@@ -696,9 +714,10 @@ import UIKit
             || (clamped >= 1 && currentRatio < 1) || (clamped <= 0 && currentRatio > 0)
         guard isAnimatedStep || boundaryChanged || abs(clamped - currentRatio) > 0.002 else { return }
         let becameVisible = currentRatio <= 0.5 && clamped > 0.5
+        let hiddenChanged = isHidden != shouldHide
         currentRatio = clamped
         if becameVisible { syncSubtitleText() }
-        if isHidden != shouldHide { isHidden = shouldHide }
+        if hiddenChanged { isHidden = shouldHide }
         if abs(alpha - targetAlpha) > 0.002 || (targetAlpha == 0 && alpha != 0) || (targetAlpha >= 1 && alpha != 1) {
             alpha = targetAlpha
         }
@@ -709,6 +728,9 @@ import UIKit
         }
         if isUserInteractionEnabled != interactive { isUserInteractionEnabled = interactive }
         if accessibilityElementsHidden != !interactive { accessibilityElementsHidden = !interactive }
+        if hiddenChanged, !shouldHide {
+            driver?.refreshTopEdgeBindings(force: false)
+        }
     }
 
     override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
@@ -797,13 +819,26 @@ import UIKit
     private var lastTopEdgeActiveTab = false
     private var lastBottomEdgeEnabled = false
     private var lastBottomEdgeActiveTab = false
-    private weak var cachedNavigationBar: UINavigationBar?
+    private weak var cachedTopEdgeContainer: UIView?
     private weak var cachedToolbar: UIToolbar?
+    private var pageColorScheme: ColorScheme?
     private var isSyncingOuter = false
     private var isSyncingInner = false
     private var outerPinnedAtTopForInnerScroll = false
     private var lockedInnerVirtualOffsetY: CGFloat?
     var isSyncingInnerScroll: Bool { isSyncingInner }
+    var boundTopEdgeContainerViewForTesting: UIView? { topEdgeBinding.boundContainerView }
+    func setPageColorScheme(_ colorScheme: ColorScheme?) {
+        pageColorScheme = colorScheme
+        let style: UIUserInterfaceStyle =
+            colorScheme.map { $0 == .dark ? .dark : .light } ?? .unspecified
+        if outerScrollView.overrideUserInterfaceStyle != style {
+            outerScrollView.overrideUserInterfaceStyle = style
+        }
+        if sheetView.overrideUserInterfaceStyle != style {
+            sheetView.overrideUserInterfaceStyle = style
+        }
+    }
     func install(in container: UIView, wrapping slideView: UIView, innerScrollView: UIScrollView) {
         self.containerView = container
         self.slideView = slideView
@@ -918,7 +953,7 @@ import UIKit
     func detach() {
         topEdgeBinding.detach()
         bottomEdgeBinding.detach()
-        cachedNavigationBar = nil
+        cachedTopEdgeContainer = nil
         cachedToolbar = nil
         lastTopEdgeEnabled = false
         lastTopEdgeActiveTab = false
@@ -982,28 +1017,28 @@ import UIKit
             configuration.isCompactStacked && configuration.isPausedCoverMode
             && (lastTopEdgeEnabled ? ratio >= 0.85 : ratio >= 0.98)
         if outerScrollView.backgroundColor != .clear { outerScrollView.backgroundColor = .clear }
-        let needsNavBarRefresh =
-            shouldEnable && isActiveTab
-            && (cachedNavigationBar == nil || cachedNavigationBar?.isHidden == true
-                || cachedNavigationBar?.window == nil)
-        guard force || shouldEnable != lastTopEdgeEnabled || isActiveTab != lastTopEdgeActiveTab || needsNavBarRefresh
+        let preferredContainer: UIView?
+        if shouldEnable, isActiveTab {
+            if let customBar = driver?.topEdgeContainerView, !customBar.isHidden {
+                preferredContainer = customBar
+            } else if !force, let cached = cachedTopEdgeContainer, cached.window != nil, !cached.isHidden {
+                preferredContainer = cached
+            } else {
+                preferredContainer = VideoDetailTopEdgeEffectBinding.navigationBarTarget(from: outerScrollView)
+            }
+        } else {
+            preferredContainer = nil
+        }
+        let containerChanged =
+            shouldEnable && isActiveTab && topEdgeBinding.boundContainerView !== preferredContainer
+        guard force || shouldEnable != lastTopEdgeEnabled || isActiveTab != lastTopEdgeActiveTab || containerChanged
         else { return }
         lastTopEdgeEnabled = shouldEnable
         lastTopEdgeActiveTab = isActiveTab
-        let navBar: UINavigationBar?
-        if shouldEnable, isActiveTab {
-            if !force, let cached = cachedNavigationBar, cached.window != nil, !cached.isHidden {
-                navBar = cached
-            } else {
-                let resolved = VideoDetailTopEdgeEffectBinding.navigationBarTarget(from: outerScrollView)
-                cachedNavigationBar = resolved
-                navBar = resolved
-            }
-        } else {
-            navBar = nil
-        }
+        cachedTopEdgeContainer = preferredContainer
         topEdgeBinding.update(
-            scrollView: outerScrollView, navigationBar: navBar, enabled: shouldEnable, isActiveContent: isActiveTab)
+            scrollView: outerScrollView, container: preferredContainer, enabled: shouldEnable,
+            isActiveContent: isActiveTab)
     }
     var isOuterPinnedAtTopForInnerScrollForTesting: Bool { outerPinnedAtTopForInnerScroll }
     @discardableResult func coordinateInnerDidScroll(_ scrollView: UIScrollView) -> Bool {
@@ -1126,6 +1161,7 @@ import UIKit
         }
         if !isSheetHeightPinnedToMaxTravel { updateSheetGeometry(forOuterOffset: currentOuterOffset) }
         driver?.outerDidScroll(from: self, offset: currentOuterOffset)
+        refreshTopEdgeEffectBinding(force: false)
     }
     func scrollViewWillEndDragging(
         _ scrollView: UIScrollView, withVelocity velocity: CGPoint, targetContentOffset: UnsafeMutablePointer<CGPoint>
@@ -1386,6 +1422,8 @@ struct VideoDetailShellContentView: View {
 
 struct VideoDetailShellRepresentable: UIViewControllerRepresentable {
     @EnvironmentObject private var dependencies: AppDependencies
+    @Environment(\.appContentColorScheme) private var appContentColorScheme
+    @Environment(\.colorScheme) private var inheritedColorScheme
     @Environment(\.openVideoOwnerRouteAction) private var openVideoOwnerRoute
     @Environment(\.navigationHistoryContext) private var navigationHistory
     @Environment(\.videoDetailUsesTransparentNavigationBar) private var usesTransparentNavigationBar
@@ -1459,10 +1497,12 @@ struct VideoDetailShellRepresentable: UIViewControllerRepresentable {
             onPausedCollapsedToolbarVisibilityChange: { syncAsync(pausedCollapsedToolbarVisible, $0) },
             collapsedHeaderBridge: collapsedHeaderBridge, usesTransparentNavigationBar: usesTransparentNavigationBar,
             onNavigateBack: onNavigateBack)
+        controller.updatePageColorScheme(appContentColorScheme ?? inheritedColorScheme)
         controller.scheduleNavigationHistoryUpdate(navigationHistory)
         return controller
     }
     func updateUIViewController(_ controller: VideoDetailRotationBridgeViewController, context _: Context) {
+        controller.updatePageColorScheme(appContentColorScheme ?? inheritedColorScheme)
         controller.updateNavigateBackAction(onNavigateBack)
         controller.updateSelectedContentTab($selectedContentTab)
         controller.updateSheetRoute($sheetRoute)

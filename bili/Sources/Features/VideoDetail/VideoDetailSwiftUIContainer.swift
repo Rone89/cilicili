@@ -408,6 +408,7 @@ struct VideoRotationFrameReportFloatingWindow: View {
     @Published private(set) var isBareSurfaceTransitionActive = false
     @Published private(set) var retainsChromeDuringBareSurfaceTransition = false
     @Published private(set) var isFullscreenStageActive = false
+    @Published private(set) var pageColorScheme: ColorScheme?
     weak var activeSurfaceHost: VideoDetailShellSurfaceHost?
     var onActiveSurfaceHostDismantled: ((VideoDetailShellSurfaceHost) -> Void)?
     private(set) var pausedContentCoverState = VideoDetailPausedContentCoverState()
@@ -493,6 +494,10 @@ struct VideoRotationFrameReportFloatingWindow: View {
         runtimeSettings.portraitVideoDefaultStandardAspectEnabled
             && videoAspectRatio > 0
             && videoAspectRatio < AppSheetSizingPolicy.portraitVideoAspectThreshold
+    }
+    func updatePageColorScheme(_ colorScheme: ColorScheme) {
+        contentState.sheetDriver.setPageColorScheme(colorScheme)
+        if pageColorScheme != colorScheme { pageColorScheme = colorScheme }
     }
     func updateNavigationHistory(_ history: NavigationHistoryContext?) {
         guard navigationHistory?.controller !== history?.controller else { return }
@@ -1601,6 +1606,7 @@ struct VideoRotationFrameReportFloatingWindow: View {
     var onOpenDanmakuComposer: () -> Void = {}
     let onNavigateBack: () -> Void
     var body: some View {
+        let effectivePageColorScheme = model.pageColorScheme ?? appContentColorScheme ?? inheritedColorScheme
         GeometryReader { proxy in
             let layout = model.layout(
                 in: proxy.size, safeAreaTop: model.rootSafeAreaInsets.top,
@@ -1720,7 +1726,7 @@ struct VideoRotationFrameReportFloatingWindow: View {
                 ).zIndex(2)
                 if isCompactStacked {
                     let topSafeArea = max(model.rootSafeAreaInsets.top, 0)
-                    let pageScheme = appContentColorScheme ?? inheritedColorScheme
+                    let pageScheme = effectivePageColorScheme
                     if topSafeArea > 0.5 {
                         VideoDetailPausedStatusBarScrimRepresentable(
                             sheetDriver: model.contentState.sheetDriver,
@@ -1765,7 +1771,8 @@ struct VideoRotationFrameReportFloatingWindow: View {
                     model.updateCollapsedChrome(bounds: stageBounds)
                 }
             }
-        }.environment(\.videoDetailSplitColumnOverlay, splitColumnOverlay).environment(
+        }.environment(\.appContentColorScheme, effectivePageColorScheme)
+            .environment(\.videoDetailSplitColumnOverlay, splitColumnOverlay).environment(
             \.appVideoSheetContext, splitColumnOverlay.videoSheetContext
         ).environment(
             \.navigationHistoryContext, model.navigationHistory
@@ -1908,6 +1915,9 @@ struct VideoRotationFrameReportFloatingWindow: View {
         super.viewDidLoad()
         view.backgroundColor = .clear
         addChild(hostingController)
+        if let pageScheme = contentModel.pageColorScheme {
+            hostingController.overrideUserInterfaceStyle = pageScheme == .dark ? .dark : .light
+        }
         hostingController.safeAreaRegions = []
         hostingController.view.backgroundColor = .clear
         hostingController.view.translatesAutoresizingMaskIntoConstraints = false
@@ -2079,6 +2089,21 @@ struct VideoRotationFrameReportFloatingWindow: View {
         onPresentPlayerMoreControls(player, onDismiss)
     }
     func updateNavigateBackAction(_ action: @escaping () -> Void) { onNavigateBack = action }
+    func updatePageColorScheme(_ colorScheme: ColorScheme) {
+        let style: UIUserInterfaceStyle = colorScheme == .dark ? .dark : .light
+        if isViewLoaded, hostingController.overrideUserInterfaceStyle != style {
+            hostingController.overrideUserInterfaceStyle = style
+        }
+        contentModel.contentState.sheetDriver.setPageColorScheme(colorScheme)
+        guard contentModel.pageColorScheme != colorScheme else { return }
+        if isViewLoaded {
+            DispatchQueue.main.async { [weak self] in
+                self?.contentModel.updatePageColorScheme(colorScheme)
+            }
+        } else {
+            contentModel.updatePageColorScheme(colorScheme)
+        }
+    }
     var hasActiveSplitColumnOverlay: Bool {
         splitSheetContainer.hasVisibleOverlay || splitColumnOverlay.hasActiveOverlay
     }
@@ -2408,6 +2433,7 @@ struct VideoRotationFrameReportFloatingWindow: View {
     }
     func updateSheetRoute(_ binding: Binding<VideoDetailSheetRoute?>) { contentController.updateSheetRoute(binding) }
     func updateNavigateBackAction(_ action: @escaping () -> Void) { contentController.updateNavigateBackAction(action) }
+    func updatePageColorScheme(_ colorScheme: ColorScheme) { contentController.updatePageColorScheme(colorScheme) }
     func updateNavigationHistory(_ history: NavigationHistoryContext?) {
         contentController.contentModel.updateNavigationHistory(history)
     }
