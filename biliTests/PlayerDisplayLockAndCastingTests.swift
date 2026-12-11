@@ -750,6 +750,22 @@ final class PlayerDisplayLockAndCastingTests: XCTestCase {
         XCTAssertTrue(container.modalPresentationCapturesStatusBarAppearance)
         XCTAssertEqual(container.preferredStatusBarStyle, .lightContent)
         XCTAssertEqual(container.overrideUserInterfaceStyle, .dark)
+        XCTAssertFalse(container.view.clipsToBounds)
+        XCTAssertTrue(container.contentHostingView.clipsToBounds)
+
+        container.view.frame = CGRect(x: 0, y: 0, width: 440, height: 956)
+        container.view.layoutIfNeeded()
+        XCTAssertEqual(container.view.layer.shadowOpacity, 0, accuracy: 0.001)
+        XCTAssertNil(container.view.layer.shadowPath)
+
+        container.setTransitionLeadingShadowVisible(true)
+        XCTAssertTrue(container.contentHostingView.clipsToBounds)
+        XCTAssertGreaterThan(container.view.layer.shadowOpacity, 0)
+        XCTAssertNotNil(container.view.layer.shadowPath)
+
+        container.setTransitionLeadingShadowVisible(false)
+        XCTAssertEqual(container.view.layer.shadowOpacity, 0, accuracy: 0.001)
+        XCTAssertNil(container.view.layer.shadowPath)
 
         let edgePan = container.view.gestureRecognizers?.compactMap { $0 as? UIScreenEdgePanGestureRecognizer }.first
         XCTAssertNotNil(edgePan)

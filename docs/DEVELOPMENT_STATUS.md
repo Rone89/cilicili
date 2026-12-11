@@ -1850,3 +1850,16 @@
     1. 独立全屏投屏页右推入/左缘右滑跟手返回（含切换设备态先回遥控台、遥控台态回播放器）及顶部 `<` / `×` 交互；
     2. 进投屏页本机立即暂停、未投屏返回自动续播、进页后选隔空播放自动恢复不卡帧、AirPlay 锁屏电视不断播；
     3. DLNA 与隔空播放中返回详情页/直播间时 16:9 占位覆盖层的「回到投屏页 / 结束投屏回本机」及 DLNA 开启本机中转后的前台亮屏提示。
+
+### 本轮修复与装机（2026-12-11：修复左缘右滑返回投屏页时左半屏模糊封面溢出光效并补充转场左缘极轻投影，Build 812）
+- **分支与工作区**：`/Users/rayc/Desktop/ccswift/build/worktrees/2.1.1`，分支 `2.1.1`（承接 `74db9f45`，本地提交未推送；主仓 `/Users/rayc/Desktop/ccswift` 保持干净未改动）。6 处目标配置 `CURRENT_PROJECT_VERSION` 递增至 `812`（`MARKETING_VERSION = 2.1` 保持不变）。
+- **根因**：`PlayerCastAmbientBackdrop` 中 16:9 封面经 `.scaledToFill()` + `.scaleEffect(1.24)` + `.blur(radius: 46)` 后宽度远超屏幕（向左越界约 `834 pt`），但封面层与外层 `ZStack` 均未 `.clipped()`，且 `overFullScreen` 容器内层 `hostingController.view` 默认 `clipsToBounds = false`，导致右滑平移 `fromView` 时把左屏外未被暗遮罩压暗的高饱和半透明封面拉入左半屏。
+- **已实现改动**：
+  1. **SwiftUI 源头裁切**（[PlayerCastSheet.swift](bili/Sources/Features/Player/PlayerCastSheet.swift)）：为 `PlayerCastAmbientBackdrop` 封面图像链、`GeometryReader` 与外层 `ZStack`（`.ignoresSafeArea().clipped()`）补齐裁切，保持 `[0.54, 0.72, 0.88]` 暗遮罩与氛围观感不变。
+  2. **UIKit 裁切与转场左缘极轻投影分层**（[PlayerCastSheet.swift](bili/Sources/Features/Player/PlayerCastSheet.swift)）：`PlayerCastFullScreenContainerViewController` 强制设置内层 `hostingController.view.clipsToBounds = true` 严格裁切内容；外层 `view.clipsToBounds = false` 仅在非 Reduce Motion 的推入/右滑退出转场期间挂载左缘投影（`shadowOpacity = 0.22`、`shadowRadius = 12`、`shadowOffset = (-4, 0)` + 显式 `shadowPath`），转场结束或取消立即清除（`shadowOpacity = 0`、`shadowPath = nil`）。
+  3. **单测防回归**（[PlayerDisplayLockAndCastingTests.swift](biliTests/PlayerDisplayLockAndCastingTests.swift)）：在 `testOverFullScreenCastContainerConfiguresPresentationStyleAndEdgeSwipe` 补充 `contentHostingView.clipsToBounds == true`、`view.clipsToBounds == false` 及转场投影启停/清理断言。
+- **已验证结果**：
+  - 模拟器回归（共享 `Xcode-27` 缓存，Build `2.1 (812)`，`iPhone 18 Pro Max` / iOS `27.0` / `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，`-parallel-testing-enabled NO`）：4 组套件共 **42/42 全部通过**（`PlayerDisplayLockAndCastingTests` 24/24、`LiveRoomPlaybackLifecycleTests` 8/8、`SheetAppearanceAndTitleWrapTests` 5/5、`AppleHIGPartThreePlayerAndSheetsTests` 5/5），`PlayerCastSheet.swift` 零编译告警。
+  - 真机编译与装机（`make device-install`，Build `2.1 (812)`，`Release`，日志 `build/logs/device-install-Release-20261211-170604.log`）：`** BUILD SUCCEEDED **`，签名校验通过（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `83646238174283b74a403ef54677d42fc383c155dec479a7f5f614f778b35ac7`），已原位安装并成功拉起至真机 `RCe2027`（`00008160-001C311028434036`）。
+- **待真机实测确认**：
+  - 在真机 `RCe2027` 左缘右滑返回投屏页，确认左半屏露出的视频详情页/直播间完全清晰无任何模糊封面溢出光效，且推入/右滑过程中投屏页左缘带有自然克制的原生级轻投影。

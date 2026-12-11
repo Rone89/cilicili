@@ -999,6 +999,7 @@ private final class PlayerCastPushTransitionAnimator: NSObject, UIViewController
                     transitionContext.completeTransition(!transitionContext.transitionWasCancelled)
                 }
             } else {
+                let toContainer = transitionContext.viewController(forKey: .to) as? PlayerCastFullScreenContainerViewController
                 let dimView = UIView(frame: containerView.bounds)
                 dimView.backgroundColor = UIColor.black.withAlphaComponent(0.32)
                 dimView.alpha = 0
@@ -1007,6 +1008,7 @@ private final class PlayerCastPushTransitionAnimator: NSObject, UIViewController
 
                 toView.transform = CGAffineTransform(translationX: resolvedFrame.width, y: 0)
                 containerView.addSubview(toView)
+                toContainer?.setTransitionLeadingShadowVisible(true)
 
                 UIView.animate(
                     withDuration: duration,
@@ -1019,6 +1021,7 @@ private final class PlayerCastPushTransitionAnimator: NSObject, UIViewController
                     toView.transform = .identity
                 } completion: { _ in
                     dimView.removeFromSuperview()
+                    toContainer?.setTransitionLeadingShadowVisible(false)
                     let completed = !transitionContext.transitionWasCancelled
                     if !completed {
                         toView.removeFromSuperview()
@@ -1043,11 +1046,13 @@ private final class PlayerCastPushTransitionAnimator: NSObject, UIViewController
                     transitionContext.completeTransition(completed)
                 }
             } else {
+                let fromContainer = transitionContext.viewController(forKey: .from) as? PlayerCastFullScreenContainerViewController
                 let dimView = UIView(frame: containerView.bounds)
                 dimView.backgroundColor = UIColor.black.withAlphaComponent(0.28)
                 dimView.alpha = 1
                 dimView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
                 containerView.insertSubview(dimView, belowSubview: fromView)
+                fromContainer?.setTransitionLeadingShadowVisible(true)
 
                 let width = max(containerView.bounds.width, fromView.bounds.width)
                 let curveOptions: UIView.AnimationOptions = transitionContext.isInteractive
@@ -1059,6 +1064,7 @@ private final class PlayerCastPushTransitionAnimator: NSObject, UIViewController
                     fromView.transform = CGAffineTransform(translationX: width, y: 0)
                 } completion: { _ in
                     dimView.removeFromSuperview()
+                    fromContainer?.setTransitionLeadingShadowVisible(false)
                     let completed = !transitionContext.transitionWasCancelled
                     if !completed {
                         fromView.transform = .identity
@@ -1120,16 +1126,22 @@ final class PlayerCastFullScreenContainerViewController: UIViewController, UIGes
     @available(*, unavailable)
     required init?(coder _: NSCoder) { nil }
 
+    var contentHostingView: UIView { hostingController.view }
+
     override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
     override var prefersStatusBarHidden: Bool { false }
 
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .clear
+        // Outer container stays unclipped solely for the transient leading-edge shadow during slide transitions;
+        // inner `hostingController.view` strictly clips all SwiftUI content to container bounds.
+        view.clipsToBounds = false
         overrideUserInterfaceStyle = .dark
 
         addChild(hostingController)
         hostingController.view.backgroundColor = .clear
+        hostingController.view.clipsToBounds = true
         hostingController.view.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(hostingController.view)
         NSLayoutConstraint.activate([
@@ -1145,6 +1157,26 @@ final class PlayerCastFullScreenContainerViewController: UIViewController, UIGes
         edgePan.delegate = self
         view.addGestureRecognizer(edgePan)
         edgePanGesture = edgePan
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        if view.layer.shadowOpacity > 0 {
+            view.layer.shadowPath = UIBezierPath(rect: view.bounds).cgPath
+        }
+    }
+
+    func setTransitionLeadingShadowVisible(_ isVisible: Bool) {
+        if isVisible {
+            view.layer.shadowColor = UIColor.black.cgColor
+            view.layer.shadowOpacity = 0.22
+            view.layer.shadowRadius = 12
+            view.layer.shadowOffset = CGSize(width: -4, height: 0)
+            view.layer.shadowPath = UIBezierPath(rect: view.bounds).cgPath
+        } else {
+            view.layer.shadowOpacity = 0
+            view.layer.shadowPath = nil
+        }
     }
 
     override func viewDidDisappear(_ animated: Bool) {
@@ -1619,10 +1651,12 @@ private struct PlayerCastAmbientBackdrop: View {
                                 .scaleEffect(1.24)
                                 .blur(radius: 46)
                                 .saturation(1.32)
+                                .clipped()
                         } placeholder: {
                             Color.clear
                         }
                     }
+                    .clipped()
                     .opacity(0.72)
                 }
                 LinearGradient(
@@ -1637,6 +1671,7 @@ private struct PlayerCastAmbientBackdrop: View {
             }
         }
         .ignoresSafeArea()
+        .clipped()
         .allowsHitTesting(false)
     }
 
