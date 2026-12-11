@@ -376,6 +376,8 @@ enum PlayerScrubInteractionSource: String, Sendable {
     @Published private(set) var airPlayDirectStreamQuality: Int?
     @Published private(set) var airPlayDirectStreamQualityTitle: String?
     @Published private(set) var airPlayAvailableQualities: [CastQualityOption] = []
+    @Published private(set) var isExternalPlaybackActivePublished = false
+    @Published private(set) var suppressesAutomaticAirPlayExternalPlayback = false
     private(set) var surfaceLayoutGeneration = 0
     var isCurrentPlaybackSurfaceReady: Bool { isCurrentPlaybackSurfaceReadyForDisplay }
     var videoAspectRatio: CGFloat? {
@@ -623,6 +625,7 @@ enum PlayerScrubInteractionSource: String, Sendable {
             engine.onPlaybackIntentChange = nil
             engine.onLoadingProgressChange = nil
             engine.onFirstFrame = nil
+            engine.onExternalPlaybackActiveChange = nil
             engine.stop()
             engine.setViewModel(nil)
         }
@@ -1011,14 +1014,38 @@ enum PlayerScrubInteractionSource: String, Sendable {
     }
     var isExternalPlaybackActive: Bool { engine.isExternalPlaybackActive }
     var usesLocalHLSBridgeForPlayback: Bool { engineDiagnostics.usesLocalHLSBridge }
+    /// Recalls external AirPlay video to local display in-place (preserving direct MP4 with zero rebuffer),
+    /// pauses local playback to avoid audio/video split if system audio route lingers on TV,
+    /// and suppresses automatic re-engagement until user re-enters the cast page or connects a new AirPlay route.
+    func exitAirPlayExternalPlaybackToLocal() {
+        guard !isTerminated else { return }
+        suppressesAutomaticAirPlayExternalPlayback = true
+        airPlayDirectSwitchTask?.cancel()
+        airPlayDirectSwitchTask = nil
+        isSwitchingAirPlayDirectStream = false
+        engine.setExternalPlaybackAllowed(false)
+        isExternalPlaybackActivePublished = engine.isExternalPlaybackActive
+        pause()
+    }
+    /// Re-enables AirPlay external playback eligibility when user explicitly re-enters the cast page or chooses AirPlay.
+    func resumeAirPlayExternalPlaybackEligibility() {
+        guard !isTerminated else { return }
+        suppressesAutomaticAirPlayExternalPlayback = false
+        if isUsingAirPlayDirectStream && !usesLocalHLSBridgeForPlayback {
+            engine.setExternalPlaybackAllowed(true)
+            isExternalPlaybackActivePublished = engine.isExternalPlaybackActive
+        }
+    }
     @discardableResult func switchToExternalDirectStream(url: URL, headers: [String: String]) -> Bool {
         guard !isTerminated else { return false }
+        suppressesAutomaticAirPlayExternalPlayback = false
         let switched = engine.switchToExternalDirectStream(url: url, headers: headers)
         if switched {
             airPlayDirectStreamURL = url
             isUsingAirPlayDirectStream = true
             airPlayDirectStreamErrorMessage = nil
             engineDiagnostics = engine.diagnostics
+            isExternalPlaybackActivePublished = engine.isExternalPlaybackActive
         }
         return switched
     }
@@ -1034,8 +1061,11 @@ enum PlayerScrubInteractionSource: String, Sendable {
     }
     @discardableResult func ensureAirPlayDirectStreamIfNeeded(preferredQuality: Int? = nil) async -> String? {
         guard !isTerminated, !isAudioOnlyPlayback else { return nil }
+        suppressesAutomaticAirPlayExternalPlayback = false
         if isUsingAirPlayDirectStream && !usesLocalHLSBridgeForPlayback {
             if preferredQuality == nil || airPlayDirectStreamQuality == preferredQuality {
+                engine.setExternalPlaybackAllowed(true)
+                isExternalPlaybackActivePublished = engine.isExternalPlaybackActive
                 airPlayDirectStreamErrorMessage = nil
                 return nil
             }
@@ -1143,7 +1173,13 @@ enum PlayerScrubInteractionSource: String, Sendable {
             .dropFirst()
             .receive(on: RunLoop.main)
             .sink { [weak self] routeName in
-                guard let self, routeName != nil, !self.isTerminated, !self.isAudioOnlyPlayback else { return }
+                guard let self, !self.isTerminated else { return }
+                guard routeName != nil else {
+                    // System AirPlay route cleared: lift suppression so future Control Center AirPlay works normally.
+                    self.suppressesAutomaticAirPlayExternalPlayback = false
+                    return
+                }
+                guard !self.isAudioOnlyPlayback, !self.suppressesAutomaticAirPlayExternalPlayback else { return }
                 guard ActivePlaybackCoordinator.shared.isActive(self) || self.engine.hasMedia || self.wantsAutoplay else {
                     return
                 }
@@ -2471,6 +2507,8 @@ enum PlayerScrubInteractionSource: String, Sendable {
         airPlayDirectStreamQuality = nil
         airPlayDirectStreamQualityTitle = nil
         airPlayAvailableQualities = []
+        isExternalPlaybackActivePublished = false
+        suppressesAutomaticAirPlayExternalPlayback = false
         resolveAirPlayDirectStream = nil
         audioInterruptionState.reset()
         sponsorBlockSkipReportTasks.values.forEach { $0.cancel() }
@@ -2495,6 +2533,7 @@ enum PlayerScrubInteractionSource: String, Sendable {
         engine.onPlaybackIntentChange = nil
         engine.onLoadingProgressChange = nil
         engine.onFirstFrame = nil
+        engine.onExternalPlaybackActiveChange = nil
         engine.stop()
         engine.setViewModel(nil)
         ActivePlaybackCoordinator.shared.unregister(self)
@@ -3362,6 +3401,7 @@ enum PlayerScrubInteractionSource: String, Sendable {
         pendingEngineFirstFrameTime = nil
         let initialPreparationSource = streamSourceForPreparation()
         let prefersAirPlayDirectOnStartup = DLNACastSessionManager.shared.isAirPlayRouteActive
+            && !suppressesAutomaticAirPlayExternalPlayback
             && !isAudioOnlyPlayback && airPlayDirectStreamURL == nil && resolveAirPlayDirectStream != nil
         if !prefersAirPlayDirectOnStartup {
             startStartupMediaWarmup(for: initialPreparationSource)
@@ -3697,6 +3737,13 @@ enum PlayerScrubInteractionSource: String, Sendable {
             guard let self, self.isCurrentEngineCallbackGeneration(callbackGeneration) else { return }
             self.handleEngineFirstFrame(currentTime)
         }
+        engine.onExternalPlaybackActiveChange = { [weak self] isActive in
+            guard let self, self.isCurrentEngineCallbackGeneration(callbackGeneration) else { return }
+            if self.isExternalPlaybackActivePublished != isActive {
+                self.isExternalPlaybackActivePublished = isActive
+            }
+        }
+        isExternalPlaybackActivePublished = engine.isExternalPlaybackActive
         engine.setViewModel(self)
         syncEngineDiagnostics(force: true)
     }

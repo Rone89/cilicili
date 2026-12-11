@@ -174,6 +174,7 @@ import UIKit
     var onPlaybackIntentChange: (@MainActor (Bool) -> Void)?
     var onLoadingProgressChange: (@MainActor (Double) -> Void)?
     var onFirstFrame: (@MainActor (TimeInterval) -> Void)?
+    var onExternalPlaybackActiveChange: (@MainActor (Bool) -> Void)?
     var danmakuSyncPlayer: AVPlayer? { player }
     #if DEBUG
         var debugPlayerIdentity: ObjectIdentifier? { ObjectIdentifier(player) }
@@ -185,6 +186,10 @@ import UIKit
         var debugActualPlayerRate: Float { player.rate }
     #endif
     var isExternalPlaybackActive: Bool { player.isExternalPlaybackActive }
+    func setExternalPlaybackAllowed(_ allowed: Bool) {
+        player.allowsExternalPlayback = allowed
+        player.usesExternalPlaybackWhileExternalScreenIsActive = allowed
+    }
     init(audioSession: PlaybackAudioSession = .shared) {
         self.audioSession = audioSession
         player.allowsExternalPlayback = false
@@ -1654,6 +1659,11 @@ import UIKit
                         self.publishPlaybackState(.buffering)
                         self.scheduleTerminalStallWatchdog(reason: "rate-waiting")
                     }
+                }
+            }, player.observe(\.isExternalPlaybackActive, options: [.initial, .new]) { [weak self] player, _ in
+                Task { @MainActor [weak self] in
+                    guard let self, !self.isStopped else { return }
+                    self.onExternalPlaybackActiveChange?(player.isExternalPlaybackActive)
                 }
             }, ]
         #if DEBUG

@@ -2456,6 +2456,7 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
                     isFullscreen: isFullscreenOverlayActive || isBareSurfaceTransitionActive,
                     isAudioOnly: isAudioOnlyPlayback,
                     isCastPagePresented: isPortraitCastPresented,
+                    localPlayer: viewModel,
                     onReturnToCastPage: presentCast,
                     onExitCastToLocal: { resumeTime in
                         if let resumeTime, resumeTime > 1 {

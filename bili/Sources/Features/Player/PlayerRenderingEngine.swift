@@ -291,6 +291,8 @@ struct PlayerQualityControlItem: Identifiable {
     func stopPictureInPictureIfNeeded()
     func invalidatePictureInPicturePlaybackState()
     var isExternalPlaybackActive: Bool { get }
+    var onExternalPlaybackActiveChange: (@MainActor (Bool) -> Void)? { get set }
+    func setExternalPlaybackAllowed(_ allowed: Bool)
     @discardableResult func switchToExternalDirectStream(url: URL, headers: [String: String]) -> Bool
 }
 
@@ -343,6 +345,11 @@ extension PlayerRenderingEngine {
     func setQualityControls(_: PlayerQualityControls?) {}
     func setTemporaryPlaybackRate(_ rate: Double) { setPlaybackRate(rate) }
     var isExternalPlaybackActive: Bool { false }
+    var onExternalPlaybackActiveChange: (@MainActor (Bool) -> Void)? {
+        get { nil }
+        set {}
+    }
+    func setExternalPlaybackAllowed(_: Bool) {}
     @discardableResult func switchToExternalDirectStream(url _: URL, headers _: [String: String]) -> Bool { false }
 }
 

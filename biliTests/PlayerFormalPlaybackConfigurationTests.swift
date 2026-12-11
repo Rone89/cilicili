@@ -1795,6 +1795,7 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
     var onPlaybackIntentChange: (@MainActor (Bool) -> Void)?
     var onLoadingProgressChange: (@MainActor (Double) -> Void)?
     var onFirstFrame: (@MainActor (TimeInterval) -> Void)?
+    var onExternalPlaybackActiveChange: (@MainActor (Bool) -> Void)?
     #if DEBUG
         private(set) var recoveryEvents: [String] = []
         func debugRecoveryEvent(_ name: String, fields: [String: String]) { recoveryEvents.append(name) }
@@ -1836,6 +1837,7 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
     var switchToExternalDirectStreamResult = true
     private(set) var switchedExternalDirectStreamURLs: [URL] = []
     private(set) var switchedExternalDirectStreamHeaders: [[String: String]] = []
+    private(set) var externalPlaybackAllowedValues: [Bool] = []
     init(isPlaying: Bool) { self.isPlaying = isPlaying }
     func attachSurface(_: UIView) {}
     func detachSurface(_: UIView) {}
@@ -1868,6 +1870,13 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
     func setContentOverlay(_: AnyView?) {}
     func setDanmakuControls(isEnabled _: Bool, onToggle _: (() -> Void)?, onShowSettings _: (() -> Void)?) {}
     func setQualityControls(_: PlayerQualityControls?) {}
+    func setExternalPlaybackAllowed(_ allowed: Bool) {
+        externalPlaybackAllowedValues.append(allowed)
+        if !allowed {
+            isExternalPlaybackActive = false
+            onExternalPlaybackActiveChange?(false)
+        }
+    }
     @discardableResult func switchToExternalDirectStream(url: URL, headers: [String: String]) -> Bool {
         switchedExternalDirectStreamURLs.append(url)
         switchedExternalDirectStreamHeaders.append(headers)

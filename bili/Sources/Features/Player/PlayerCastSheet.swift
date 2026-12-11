@@ -171,7 +171,15 @@ nonisolated struct PlayerCastEntryPauseDecision: Equatable, Sendable {
     let pausedLocallyForCastEntry: Bool
 }
 
+nonisolated enum PlayerCastExitAction: Equatable, Sendable {
+    case disconnectDLNAAndResumeLocal(resumeTime: TimeInterval?)
+    case recallAirPlayToLocalPaused(showsResidualAudioNotice: Bool)
+    case keepLocalState(shouldResumeLocalPlayer: Bool)
+}
+
 nonisolated enum PlayerCastLocalPlaybackSessionPolicy {
+    static let airPlayResidualAudioRouteNotice = "已撤回画面到本机；如声音仍在电视，请在隔空播放或控制中心切回 iPhone"
+
     static func shouldPauseOnCastEntry(
         wasLocallyPlaying: Bool,
         isExternalPlaybackActive: Bool,
@@ -220,6 +228,35 @@ nonisolated enum PlayerCastLocalPlaybackSessionPolicy {
         pausedLocallyForCastEntry && !userManuallyPausedInCastPage && !isDLNAActive && !isAirPlayActive
     }
 
+    static func resolveCastPageExitAction(
+        isDLNAActive: Bool,
+        isDLNALive: Bool,
+        dlnaPositionSeconds: TimeInterval?,
+        isAirPlayVideoExternalActive: Bool,
+        isAirPlayRouteActive: Bool,
+        pausedLocallyForCastEntry: Bool,
+        userManuallyPausedInCastPage: Bool
+    ) -> PlayerCastExitAction {
+        if isDLNAActive {
+            let resumeTime: TimeInterval? = if !isDLNALive, let seconds = dlnaPositionSeconds, seconds.isFinite, seconds > 0 {
+                seconds
+            } else {
+                nil
+            }
+            return .disconnectDLNAAndResumeLocal(resumeTime: resumeTime)
+        }
+        if isAirPlayVideoExternalActive || isAirPlayRouteActive {
+            return .recallAirPlayToLocalPaused(showsResidualAudioNotice: isAirPlayRouteActive)
+        }
+        let shouldResume = shouldResumeLocalPlayerOnCastExit(
+            pausedLocallyForCastEntry: pausedLocallyForCastEntry,
+            userManuallyPausedInCastPage: userManuallyPausedInCastPage,
+            isDLNAActive: false,
+            isAirPlayActive: false
+        )
+        return .keepLocalState(shouldResumeLocalPlayer: shouldResume)
+    }
+
     static func shouldAllowAppBackgroundPause(isExternalPlaybackActive: Bool) -> Bool {
         !isExternalPlaybackActive
     }
@@ -237,6 +274,7 @@ nonisolated enum PlayerCastPlaceholderOverlayPolicy {
     static func resolve(
         activeRoute: PlayerCastActiveRoute,
         dlnaTransportState: DLNATransportState,
+        isExternalPlaybackActive: Bool = true,
         isFullscreen: Bool,
         isAudioOnly: Bool,
         isCastPagePresented: Bool
@@ -262,6 +300,9 @@ nonisolated enum PlayerCastPlaceholderOverlayPolicy {
                 showsAirPlayRoutePickerForExit: false
             )
         case .airPlay(let name):
+            // Only show the 16:9 placeholder when external AirPlay video is genuinely active;
+            // never obscure local playback due to a lingering audio-only AirPlay route.
+            guard isExternalPlaybackActive else { return nil }
             let headline = name.localizedCaseInsensitiveContains("airplay")
                 ? "正在通过隔空播放投屏"
                 : "正在 \(name) 投屏"
@@ -298,6 +339,19 @@ nonisolated enum PlayerCastConsolePolicy {
         isRouteActive: Bool
     ) -> PlayerCastBackNavigationAction {
         (isShowingDeviceSwitcher && isRouteActive) ? .returnToConsole : .dismissCastPage
+    }
+
+    /// Blocks accidental left-edge swipe dismissal while actively casting on the main console,
+    /// while still allowing left-edge swipe from the device switcher back to console and when disconnected.
+    static func allowsLeftEdgeSwipeDismiss(
+        isShowingDeviceSwitcher: Bool,
+        isDLNAActive: Bool,
+        isAirPlayVideoExternalActive: Bool
+    ) -> Bool {
+        if isShowingDeviceSwitcher {
+            return true
+        }
+        return !isDLNAActive && !isAirPlayVideoExternalActive
     }
 
     static func showsLocalProxyForegroundNotice(
@@ -947,8 +1001,11 @@ struct PlayerCastMediaRequest {
     let pauseLocalPlayback: () -> Void
     let resumeLocalPlayback: () -> Void
     let seekLocalPlayback: (TimeInterval) -> Void
+    let exitAirPlayExternalPlayback: () -> Void
+    let resumeAirPlayExternalPlaybackEligibility: () -> Void
     let ensureAirPlayDirectStream: ((_ preferredQuality: Int?) async -> String?)?
     let switchAirPlayQuality: ((_ preferredQuality: Int) async throws -> BiliAPIClient.CastResolvedMedia)?
+    let onHostCastExitNotice: ((String) -> Void)?
 
     var metadataSubtitle: String {
         PlayerCastConsolePolicy.formattedMetadataSubtitle(
@@ -975,7 +1032,8 @@ struct PlayerCastMediaRequest {
     @MainActor
     static func videoDetail(
         detailViewModel: VideoDetailViewModel,
-        viewModel: PlayerStateViewModel
+        viewModel: PlayerStateViewModel,
+        onHostCastExitNotice: ((String) -> Void)? = nil
     ) -> PlayerCastMediaRequest {
         let rawPicture = detailViewModel.detail.pic?.normalizedBiliURL()
         let rawURL = rawPicture.flatMap { URL(string: $0) }
@@ -1049,6 +1107,8 @@ struct PlayerCastMediaRequest {
                     viewModel.seek(to: progress)
                 }
             },
+            exitAirPlayExternalPlayback: { viewModel.exitAirPlayExternalPlaybackToLocal() },
+            resumeAirPlayExternalPlaybackEligibility: { viewModel.resumeAirPlayExternalPlaybackEligibility() },
             ensureAirPlayDirectStream: { preferredQuality in
                 await viewModel.ensureAirPlayDirectStreamIfNeeded(preferredQuality: preferredQuality)
             },
@@ -1057,12 +1117,18 @@ struct PlayerCastMediaRequest {
                     preferredQuality: preferredQuality,
                     resolveMedia: { qn in try await resolveVOD(qn) }
                 )
+            },
+            onHostCastExitNotice: onHostCastExitNotice ?? { message in
+                detailViewModel.transientFeedbackToast = VideoDetailTransientToast(message: message)
             }
         )
     }
 
     @MainActor
-    static func liveRoom(viewModel: LiveRoomViewModel) -> PlayerCastMediaRequest {
+    static func liveRoom(
+        viewModel: LiveRoomViewModel,
+        onHostCastExitNotice: ((String) -> Void)? = nil
+    ) -> PlayerCastMediaRequest {
         let initialQuality = viewModel.playerViewModel?.airPlayDirectStreamQuality ?? viewModel.currentCastQualityQN
         let initialQualityTitle = viewModel.playerViewModel?.airPlayDirectStreamQualityTitle ?? viewModel.currentQualityTitle
         let resolveLive: (_ preferredQuality: Int?) async throws -> BiliAPIClient.CastResolvedMedia = { preferredQuality in
@@ -1092,6 +1158,8 @@ struct PlayerCastMediaRequest {
             pauseLocalPlayback: { viewModel.playerViewModel?.pause() },
             resumeLocalPlayback: { viewModel.playerViewModel?.play() },
             seekLocalPlayback: { _ in },
+            exitAirPlayExternalPlayback: { viewModel.playerViewModel?.exitAirPlayExternalPlaybackToLocal() },
+            resumeAirPlayExternalPlaybackEligibility: { viewModel.playerViewModel?.resumeAirPlayExternalPlaybackEligibility() },
             ensureAirPlayDirectStream: { preferredQuality in
                 await viewModel.playerViewModel?.ensureAirPlayDirectStreamIfNeeded(preferredQuality: preferredQuality)
             },
@@ -1103,7 +1171,8 @@ struct PlayerCastMediaRequest {
                     preferredQuality: preferredQuality,
                     resolveMedia: { qn in try await viewModel.fetchCastLiveStream(quality: qn) }
                 )
-            }
+            },
+            onHostCastExitNotice: onHostCastExitNotice
         )
     }
 }
@@ -1114,6 +1183,8 @@ struct PlayerCastMediaRequest {
 final class PlayerCastNavigationBridge: ObservableObject {
     var isShowingDeviceSwitcher = false
     var isRouteActive = false
+    var isDLNAActive = false
+    var isAirPlayVideoExternalActive = false
     var onRequestReturnToConsole: (() -> Void)?
 
     var canPopToConsole: Bool {
@@ -1121,6 +1192,14 @@ final class PlayerCastNavigationBridge: ObservableObject {
             isShowingDeviceSwitcher: isShowingDeviceSwitcher,
             isRouteActive: isRouteActive
         ) == .returnToConsole
+    }
+
+    var allowsLeftEdgeSwipe: Bool {
+        PlayerCastConsolePolicy.allowsLeftEdgeSwipeDismiss(
+            isShowingDeviceSwitcher: isShowingDeviceSwitcher,
+            isDLNAActive: isDLNAActive,
+            isAirPlayVideoExternalActive: isAirPlayVideoExternalActive
+        )
     }
 }
 
@@ -1369,11 +1448,12 @@ final class PlayerCastFullScreenContainerViewController: UIViewController, UIGes
         onDismissed()
     }
 
-    // Only recognize left-edge swipe when starting cleanly at screen edge (never collides with sliders).
+    // Only recognize left-edge swipe when permitted by cast state and starting cleanly at screen edge.
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         guard gestureRecognizer === edgePanGesture, let pan = gestureRecognizer as? UIScreenEdgePanGestureRecognizer else {
             return true
         }
+        guard navigationBridge.allowsLeftEdgeSwipe else { return false }
         let velocity = pan.velocity(in: view)
         return velocity.x >= 0 && abs(velocity.x) >= abs(velocity.y)
     }
@@ -1581,6 +1661,16 @@ private struct AppPlayerCastVideoSheetModifier<SheetContent: View>: ViewModifier
 
 // MARK: - 16:9 In-Player Active Cast Placeholder Overlay (Video Detail & Live Room)
 
+private struct PlayerCastExternalPlaybackStateBridge<Content: View>: View {
+    @ObservedObject var player: PlayerStateViewModel
+    let content: (Bool) -> Content
+
+    var body: some View {
+        let _ = player.isExternalPlaybackActivePublished
+        content(player.isExternalPlaybackActive)
+    }
+}
+
 struct PlayerActiveCastPlaceholderOverlay: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -1590,6 +1680,7 @@ struct PlayerActiveCastPlaceholderOverlay: View {
     let isFullscreen: Bool
     let isAudioOnly: Bool
     let isCastPagePresented: Bool
+    var localPlayer: PlayerStateViewModel? = nil
     let onReturnToCastPage: () -> Void
     let onExitCastToLocal: (_ resumeTime: TimeInterval?) -> Void
 
@@ -1603,10 +1694,11 @@ struct PlayerActiveCastPlaceholderOverlay: View {
         )
     }
 
-    private var presentation: PlayerCastPlaceholderPresentation? {
+    private func resolvedPresentation(isExternalPlaybackActive: Bool) -> PlayerCastPlaceholderPresentation? {
         PlayerCastPlaceholderOverlayPolicy.resolve(
             activeRoute: activeRoute,
             dlnaTransportState: castManager.transportState,
+            isExternalPlaybackActive: isExternalPlaybackActive,
             isFullscreen: isFullscreen,
             isAudioOnly: isAudioOnly,
             isCastPagePresented: isCastPagePresented
@@ -1621,6 +1713,17 @@ struct PlayerActiveCastPlaceholderOverlay: View {
     }
 
     var body: some View {
+        if let localPlayer {
+            PlayerCastExternalPlaybackStateBridge(player: localPlayer) { isExternalActive in
+                placeholderContent(for: resolvedPresentation(isExternalPlaybackActive: isExternalActive))
+            }
+        } else {
+            placeholderContent(for: resolvedPresentation(isExternalPlaybackActive: false))
+        }
+    }
+
+    @ViewBuilder
+    private func placeholderContent(for presentation: PlayerCastPlaceholderPresentation?) -> some View {
         if let presentation {
             ZStack {
                 if usesOpaqueSurface {
@@ -1948,6 +2051,7 @@ struct PlayerCastSheet: View {
     @State private var isAirPlayCardPressed = false
     @State private var isAirPlayDockPressed = false
     @State private var didApplyEntryPause = false
+    @State private var didPerformUnifiedCastExit = false
     @State private var pausedLocallyForCastEntry = false
     @State private var userManuallyPausedInCastPage = false
     @State private var preferredQualityQN: Int?
@@ -2061,13 +2165,76 @@ struct PlayerCastSheet: View {
         )
     }
 
+    private var isActivelyCastingOnPage: Bool {
+        activeRoute.isDLNA || activeRoute.isAirPlay || request.isExternalPlaybackActive()
+    }
+
     private func closeSheet() {
         if let onClose { onClose() } else { dismiss() }
+    }
+
+    /// Unified exit convergence: disconnects DLNA (snapshot position -> Stop -> seek & resume local),
+    /// recalls AirPlay external video to local paused (suppresses auto-reconnect & emits residual audio notice if needed),
+    /// or restores local playback when exiting without any active cast.
+    private func executeUnifiedExitSideEffects() {
+        guard !didPerformUnifiedCastExit else { return }
+        didPerformUnifiedCastExit = true
+
+        qualityPrefetchTask?.cancel()
+        qualityPrefetchTask = nil
+        showsSearchStatusBanner = false
+        castManager.stopDiscovery()
+
+        let exitAction = PlayerCastLocalPlaybackSessionPolicy.resolveCastPageExitAction(
+            isDLNAActive: castManager.activeDevice != nil,
+            isDLNALive: castManager.isCastLive,
+            dlnaPositionSeconds: castManager.positionInfo?.relativeTime,
+            isAirPlayVideoExternalActive: request.isExternalPlaybackActive(),
+            isAirPlayRouteActive: castManager.isAirPlayRouteActive,
+            pausedLocallyForCastEntry: pausedLocallyForCastEntry,
+            userManuallyPausedInCastPage: userManuallyPausedInCastPage
+        )
+        pausedLocallyForCastEntry = false
+        didApplyEntryPause = false
+
+        switch exitAction {
+        case .disconnectDLNAAndResumeLocal(let resumeTime):
+            let manager = castManager
+            let seekLocal = request.seekLocalPlayback
+            let resumeLocal = request.resumeLocalPlayback
+            Task { @MainActor in
+                await manager.disconnect(stopRemote: true)
+                if let resumeTime, resumeTime > 1 {
+                    seekLocal(resumeTime)
+                }
+                resumeLocal()
+            }
+
+        case .recallAirPlayToLocalPaused(let showsResidualAudioNotice):
+            request.exitAirPlayExternalPlayback()
+            if showsResidualAudioNotice {
+                request.onHostCastExitNotice?(PlayerCastLocalPlaybackSessionPolicy.airPlayResidualAudioRouteNotice)
+            }
+
+        case .keepLocalState(let shouldResumeLocalPlayer):
+            if shouldResumeLocalPlayer {
+                request.resumeLocalPlayback()
+            }
+        }
+    }
+
+    private func exitCastAndClosePage() {
+        localFeedbackMessage = nil
+        qualityFeedbackMessage = nil
+        executeUnifiedExitSideEffects()
+        closeSheet()
     }
 
     private func syncNavigationBridge() {
         navigationBridge?.isShowingDeviceSwitcher = isShowingDeviceSwitcher
         navigationBridge?.isRouteActive = activeRoute.isActive
+        navigationBridge?.isDLNAActive = activeRoute.isDLNA
+        navigationBridge?.isAirPlayVideoExternalActive = request.isExternalPlaybackActive()
         navigationBridge?.onRequestReturnToConsole = {
             withAnimation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.88)) {
                 isShowingDeviceSwitcher = false
@@ -2115,6 +2282,7 @@ struct PlayerCastSheet: View {
             portraitRoot
         }
         .onAppear {
+            didPerformUnifiedCastExit = false
             dlnaVolumeValue = Double(castManager.volume)
             if preferredQualityQN == nil {
                 preferredQualityQN = request.initialQuality
@@ -2122,6 +2290,7 @@ struct PlayerCastSheet: View {
             if selectedQualityTitleOverride == nil {
                 selectedQualityTitleOverride = request.qualityTitle
             }
+            request.resumeAirPlayExternalPlaybackEligibility()
             castManager.refreshAirPlayRouteStatus()
             castManager.startDiscovery()
             if !didApplyEntryPause {
@@ -2147,21 +2316,13 @@ struct PlayerCastSheet: View {
             syncNavigationBridge()
         }
         .onDisappear {
-            qualityPrefetchTask?.cancel()
-            qualityPrefetchTask = nil
-            showsSearchStatusBanner = false
-            castManager.stopDiscovery()
-            let shouldResume = PlayerCastLocalPlaybackSessionPolicy.shouldResumeLocalPlayerOnCastExit(
-                pausedLocallyForCastEntry: pausedLocallyForCastEntry,
-                userManuallyPausedInCastPage: userManuallyPausedInCastPage,
-                isDLNAActive: castManager.activeDevice != nil,
-                isAirPlayActive: castManager.isAirPlayRouteActive || request.isExternalPlaybackActive()
-            )
-            pausedLocallyForCastEntry = false
-            didApplyEntryPause = false
-            if shouldResume {
-                request.resumeLocalPlayback()
-            }
+            executeUnifiedExitSideEffects()
+        }
+        .onReceive(
+            (request.localPlayer?.$isExternalPlaybackActivePublished.eraseToAnyPublisher())
+                ?? Empty<Bool, Never>().eraseToAnyPublisher()
+        ) { _ in
+            syncNavigationBridge()
         }
         .onChange(of: isShowingDeviceSwitcher) { _, _ in
             syncNavigationBridge()
@@ -2255,8 +2416,8 @@ struct PlayerCastSheet: View {
                 }
 
                 closeIconButton(
-                    action: closeSheet,
-                    label: "关闭投屏页面"
+                    action: exitCastAndClosePage,
+                    label: isActivelyCastingOnPage ? "结束投屏" : "关闭投屏页面"
                 )
             }
         }
@@ -2264,6 +2425,13 @@ struct PlayerCastSheet: View {
 
     private var backIconButton: some View {
         let returnsToConsole = currentBackAction == .returnToConsole
+        let accessibilityLabelText: String = if returnsToConsole {
+            "返回遥控台"
+        } else if isActivelyCastingOnPage {
+            "结束投屏并返回播放器"
+        } else {
+            "返回播放器"
+        }
         return Button {
             Haptics.light()
             if returnsToConsole {
@@ -2271,7 +2439,7 @@ struct PlayerCastSheet: View {
                     isShowingDeviceSwitcher = false
                 }
             } else {
-                closeSheet()
+                exitCastAndClosePage()
             }
         } label: {
             Image(systemName: "chevron.left")
@@ -2282,7 +2450,7 @@ struct PlayerCastSheet: View {
         .buttonStyle(.plain)
         .playerCastAdaptiveGlass(interactive: true, in: Circle())
         .biliPlayerExpandedHitTarget(horizontal: 5, vertical: 5)
-        .accessibilityLabel(returnsToConsole ? "返回遥控台" : "返回播放器")
+        .accessibilityLabel(accessibilityLabelText)
         .accessibilityIdentifier("ui.player.cast.back")
     }
 
@@ -2764,15 +2932,11 @@ struct PlayerCastSheet: View {
             .accessibilityLabel("切换投屏设备")
             .accessibilityIdentifier("ui.player.cast.switchDevice")
 
-            // Slot 3: Exit DLNA Casting (AirPlay exits directly via native AirPlay picker in Slot 1)
-            if activeRoute.isDLNA {
+            // Slot 3: Unified Exit Casting (covers both DLNA & AirPlay and closes cast page)
+            if activeRoute.isActive {
                 Button {
                     Haptics.light()
-                    localFeedbackMessage = nil
-                    qualityFeedbackMessage = nil
-                    Task {
-                        await castManager.disconnect(stopRemote: true)
-                    }
+                    exitCastAndClosePage()
                 } label: {
                     VStack(spacing: 5) {
                         Image(systemName: "tv.slash")
@@ -2843,15 +3007,11 @@ struct PlayerCastSheet: View {
                 Label("重新搜索局域网设备", systemImage: "arrow.clockwise")
             }
 
-            if activeRoute.isDLNA {
+            if activeRoute.isActive {
                 Divider()
                 Button(role: .destructive) {
                     Haptics.light()
-                    localFeedbackMessage = nil
-                    qualityFeedbackMessage = nil
-                    Task {
-                        await castManager.disconnect(stopRemote: true)
-                    }
+                    exitCastAndClosePage()
                 } label: {
                     Label("退出投屏", systemImage: "tv.slash")
                 }

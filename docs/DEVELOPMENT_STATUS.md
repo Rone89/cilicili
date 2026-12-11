@@ -1886,3 +1886,26 @@
   1. 浅色与深色系统模式下打开独立投屏页，确认纯色背景、卡片、Liquid Glass 按钮、状态栏文字、滑块与原生隔空播放按钮对比度清晰且无白字白底；
   2. 未连设备页预选清晰度后投屏，以及 DLNA 点播 / AirPlay 点播 / 直播投屏中点击清晰度胶囊切档，确认续播不断连、不误唤醒本机播放，且触发账号/片源降档时清晰展示实际生效档位提示；
   3. 左缘右滑返回与 16:9 黑色播放器上方的深色投屏占位覆盖层观感正常无退化。
+
+### 本轮改造与装机（2026-12-11：退出投屏页即断开 DLNA / 撤回 AirPlay 视频投屏、投屏主态禁左缘误滑与收紧 16:9 占位覆盖层，Build 814）
+- **分支与工作区**：`/Users/rayc/Desktop/ccswift/build/worktrees/2.1.1`，分支 `2.1.1`（承接 `c9a1699b`，本地提交未推送；主仓 `/Users/rayc/Desktop/ccswift` 保持干净未改动）。6 处目标配置 `CURRENT_PROJECT_VERSION` 递增至 `814`（`MARKETING_VERSION = 2.1` 保持不变）。
+- **已实现改动**：
+  1. **统一退出投屏页收敛链路（DLNA 断开续播 + AirPlay 撤回本机暂停）**（[PlayerRenderingEngine.swift](bili/Sources/Features/Player/PlayerRenderingEngine.swift)、[AVPlayerHLSBridgeEngine.swift](bili/Sources/Features/Player/AVPlayerHLSBridgeEngine.swift)、[PlayerStateViewModel.swift](bili/Sources/Features/Player/PlayerStateViewModel.swift)、[PlayerCastSheet.swift](bili/Sources/Features/Player/PlayerCastSheet.swift)、[VideoDetailView.swift](bili/Sources/Features/VideoDetail/VideoDetailView.swift)、[LiveRoomDetailView.swift](bili/Sources/Features/Live/LiveRoomDetailView.swift)）：
+     - 新增 `PlayerCastExitAction` 与 `PlayerCastLocalPlaybackSessionPolicy.resolveCastPageExitAction(...)`，将遥控台左上 `<`、任意态右上 `×`、底栏 Dock / `···` 菜单「退出投屏」（同时覆盖 DLNA 与 AirPlay）及 `.onDisappear` 收敛到唯一退出链路 `executeUnifiedExitSideEffects()`。
+     - **DLNA 态**：退出前先快照远端 `positionInfo?.relativeTime`，再 `await castManager.disconnect(stopRemote: true)` 停止电视播放，随后自动按快照秒数 `seek + play` 恢复本机点播（直播直接恢复拉流）。
+     - **AirPlay 态**：在 `AVPlayerHLSBridgeEngine` / `PlayerStateViewModel` 新增 `setExternalPlaybackAllowed(_:)`、`exitAirPlayExternalPlaybackToLocal()` 与 `resumeAirPlayExternalPlaybackEligibility()`，退出投屏页立即将 `allowsExternalPlayback` / `usesExternalPlaybackWhileExternalScreenIsActive` 置为 `false` 撤回电视画面、原地保留直连 MP4 零重缓冲、保持本机暂停防音画分离，并设置 `suppressesAutomaticAirPlayExternalPlayback` 防止 `configureAirPlayRouteObservation` 自动重连；再次进投屏页或系统路由变更时自动解除抑制。若退出时系统音频路由仍留在 AirPlay，则在视频详情页/直播间顶部弹出克制的轻提示「已撤回画面到本机；如声音仍在电视，请在隔空播放或控制中心切回 iPhone」。
+     - **未连设备态**：保持进页自动暂停、未投屏退出自动恢复本机播放语义不变。
+  2. **投屏进行中遥控台禁左缘误滑 + 明确无障碍标签**（[PlayerCastSheet.swift](bili/Sources/Features/Player/PlayerCastSheet.swift)）：
+     - 新增 `PlayerCastConsolePolicy.allowsLeftEdgeSwipeDismiss(...)` 并接入 `PlayerCastNavigationBridge` 与 `PlayerCastFullScreenContainerViewController.gestureRecognizerShouldBegin(_:)`：DLNA 已连或 AirPlay 视频外部播放激活时，在遥控台主态禁用左缘右滑退出整页防误触断投；切换设备子态仍支持左缘右滑回遥控台，未连接态保留左缘右滑退出。
+     - 投屏主态下左上 `<` 与右上 `×` 的 VoiceOver 标签区分标示为「结束投屏并返回播放器」/「结束投屏」。
+  3. **收紧 16:9 投屏占位覆盖层条件与响应式 KVO**（[AVPlayerHLSBridgeEngine.swift](bili/Sources/Features/Player/AVPlayerHLSBridgeEngine.swift)、[PlayerStateViewModel.swift](bili/Sources/Features/Player/PlayerStateViewModel.swift)、[PlayerCastSheet.swift](bili/Sources/Features/Player/PlayerCastSheet.swift)、[VideoDetailShellSurfaceHost.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellSurfaceHost.swift)、[LiveRoomSurfaceCoordinatorView.swift](bili/Sources/Features/Live/LiveRoomSurfaceCoordinatorView.swift)）：
+     - 为 `AVPlayer.isExternalPlaybackActive` 接入 KVO 回调至 `PlayerStateViewModel.isExternalPlaybackActivePublished`；`PlayerCastPlaceholderOverlayPolicy` 收紧为仅在 DLNA 已连或 AirPlay `isExternalPlaybackActive == true` 时展示 16:9 占位覆盖层，杜绝仅音频路由残留遮挡本地视频。
+  4. **单元测试补充**（[PlayerDisplayLockAndCastingTests.swift](biliTests/PlayerDisplayLockAndCastingTests.swift)、[PlayerFormalPlaybackConfigurationTests.swift](biliTests/PlayerFormalPlaybackConfigurationTests.swift)）：
+     - 新增 4 组单测覆盖统一退出决策（DLNA 点播/直播快照续播、AirPlay 撤回与残留音频提示判定、未连接恢复）、`exitAirPlayExternalPlaybackToLocal` / `resumeAirPlayExternalPlaybackEligibility` 抑制与重连、投屏态左缘手势拦截与切换子态放行、以及 16:9 占位层忽略纯音频残留路由（该套件增至 34 项）。
+- **已验证结果**：
+  - 模拟器回归（共享 `Xcode-27` 缓存，Build `2.1 (814)`，`iPhone 18 Pro Max` / iOS `27.0` / `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，`-parallel-testing-enabled NO`）：4 组套件共 **52/52 全部通过**（`PlayerDisplayLockAndCastingTests` 34/34、`LiveRoomPlaybackLifecycleTests` 8/8、`AppleHIGPartThreePlayerAndSheetsTests` 5/5、`SheetAppearanceAndTitleWrapTests` 5/5），本次改动文件零新增编译告警。
+  - 真机编译与装机（`make device-install`，Build `2.1 (814)`，`Release`，日志 `build/logs/device-install-Release-20261211-233308.log`）：`** BUILD SUCCEEDED **`，签名校验通过（Bundle ID `app.bamboo2779.brussels691`，SHA-256 `e450eab2fdfa5d4dd746cbe004b4b7165aabfd1fa3861322e0aec02ef34514e3`），已原位安装并成功拉起至真机 `RCe2027`（`00008160-001C311028434036`）。
+- **待真机实测确认**：
+  1. DLNA 点播/直播投屏中，遥控台主态左缘右滑不再误退，点 `<` / `×` / 「退出投屏」均立刻停电视并回到本机续播（点播精准接续电视进度、直播恢复拉流）；
+  2. AirPlay 隔空播放视频中，点 `<` / `×` / 「退出投屏」立即撤回电视画面到 iPhone 且本机保持暂停不音画分离；若系统音频路由仍在电视则顶部显示轻提示且 16:9 播放器不被占位层遮挡；再次进入投屏页可顺畅重新隔空播放；
+  3. 投屏中进入「切换设备」子态仍可左缘右滑回遥控台且不断开投屏，未连接态左缘右滑退出自动恢复本机播放。

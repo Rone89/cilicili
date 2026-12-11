@@ -1091,6 +1091,218 @@ final class PlayerDisplayLockAndCastingTests: XCTestCase {
         XCTAssertEqual(engine.playCallCount, 0)
         XCTAssertEqual(engine.stopCallCount, 0)
     }
+
+    // MARK: - 8. 退出投屏页即断投、投屏态防左缘误滑与占位层收紧 (Build 814)
+
+    func testUnifiedCastPageExitPolicyHandlesDLNAAirPlayAndDisconnectedStates() {
+        // 1. DLNA VOD snapshots current remote position before disconnect -> resume local at position
+        let dlnaVOD = PlayerCastLocalPlaybackSessionPolicy.resolveCastPageExitAction(
+            isDLNAActive: true,
+            isDLNALive: false,
+            dlnaPositionSeconds: 185.5,
+            isAirPlayVideoExternalActive: false,
+            isAirPlayRouteActive: false,
+            pausedLocallyForCastEntry: false,
+            userManuallyPausedInCastPage: false
+        )
+        XCTAssertEqual(dlnaVOD, .disconnectDLNAAndResumeLocal(resumeTime: 185.5))
+
+        // 2. DLNA Live disconnects and resumes local without VOD seek time
+        let dlnaLive = PlayerCastLocalPlaybackSessionPolicy.resolveCastPageExitAction(
+            isDLNAActive: true,
+            isDLNALive: true,
+            dlnaPositionSeconds: 42,
+            isAirPlayVideoExternalActive: false,
+            isAirPlayRouteActive: false,
+            pausedLocallyForCastEntry: false,
+            userManuallyPausedInCastPage: false
+        )
+        XCTAssertEqual(dlnaLive, .disconnectDLNAAndResumeLocal(resumeTime: nil))
+
+        // 3. AirPlay external video with lingering system audio route -> recall paused + show notice
+        let airPlayWithResidualAudio = PlayerCastLocalPlaybackSessionPolicy.resolveCastPageExitAction(
+            isDLNAActive: false,
+            isDLNALive: false,
+            dlnaPositionSeconds: nil,
+            isAirPlayVideoExternalActive: true,
+            isAirPlayRouteActive: true,
+            pausedLocallyForCastEntry: false,
+            userManuallyPausedInCastPage: false
+        )
+        XCTAssertEqual(airPlayWithResidualAudio, .recallAirPlayToLocalPaused(showsResidualAudioNotice: true))
+
+        // 4. AirPlay external video when audio route already back on phone -> recall paused without redundant notice
+        let airPlayNoResidualAudio = PlayerCastLocalPlaybackSessionPolicy.resolveCastPageExitAction(
+            isDLNAActive: false,
+            isDLNALive: false,
+            dlnaPositionSeconds: nil,
+            isAirPlayVideoExternalActive: true,
+            isAirPlayRouteActive: false,
+            pausedLocallyForCastEntry: false,
+            userManuallyPausedInCastPage: false
+        )
+        XCTAssertEqual(airPlayNoResidualAudio, .recallAirPlayToLocalPaused(showsResidualAudioNotice: false))
+
+        // 5. Disconnected exit resumes local playback if auto-paused on entry and not manually paused
+        let disconnectedResume = PlayerCastLocalPlaybackSessionPolicy.resolveCastPageExitAction(
+            isDLNAActive: false,
+            isDLNALive: false,
+            dlnaPositionSeconds: nil,
+            isAirPlayVideoExternalActive: false,
+            isAirPlayRouteActive: false,
+            pausedLocallyForCastEntry: true,
+            userManuallyPausedInCastPage: false
+        )
+        XCTAssertEqual(disconnectedResume, .keepLocalState(shouldResumeLocalPlayer: true))
+
+        let disconnectedStayPaused = PlayerCastLocalPlaybackSessionPolicy.resolveCastPageExitAction(
+            isDLNAActive: false,
+            isDLNALive: false,
+            dlnaPositionSeconds: nil,
+            isAirPlayVideoExternalActive: false,
+            isAirPlayRouteActive: false,
+            pausedLocallyForCastEntry: true,
+            userManuallyPausedInCastPage: true
+        )
+        XCTAssertEqual(disconnectedStayPaused, .keepLocalState(shouldResumeLocalPlayer: false))
+    }
+
+    @MainActor func testAirPlayExitToLocalDisablesExternalPlaybackPausesSuppressesAutoReconnectAndReenablesOnReentry() async throws {
+        let engine = PlayerLifecycleEngineSpy(isPlaying: true)
+        engine.hasMedia = true
+        engine.isExternalPlaybackActive = true
+        let viewModel = PlayerStateViewModel(
+            videoURL: nil,
+            audioURL: nil,
+            title: "AirPlay 退出撤回测试",
+            referer: "https://www.bilibili.com",
+            engine: engine
+        )
+        defer { viewModel.stop() }
+
+        let directURL = URL(string: "https://example.com/airplay-80.mp4")!
+        XCTAssertTrue(viewModel.switchToExternalDirectStream(url: directURL, headers: [:]))
+        XCTAssertTrue(viewModel.isUsingAirPlayDirectStream)
+        XCTAssertFalse(viewModel.suppressesAutomaticAirPlayExternalPlayback)
+
+        // Exit cast page -> recall AirPlay video in-place, pause local playback, suppress auto-reconnect
+        viewModel.exitAirPlayExternalPlaybackToLocal()
+        XCTAssertEqual(engine.externalPlaybackAllowedValues.last, false)
+        XCTAssertEqual(engine.pauseCallCount, 1)
+        XCTAssertEqual(engine.stopCallCount, 0)
+        XCTAssertTrue(viewModel.isUsingAirPlayDirectStream)
+        XCTAssertTrue(viewModel.suppressesAutomaticAirPlayExternalPlayback)
+        XCTAssertFalse(viewModel.isExternalPlaybackActive)
+        XCTAssertFalse(viewModel.isExternalPlaybackActivePublished)
+
+        // Re-entering cast page lifts suppression and re-enables external playback in-place on direct MP4
+        viewModel.resumeAirPlayExternalPlaybackEligibility()
+        XCTAssertFalse(viewModel.suppressesAutomaticAirPlayExternalPlayback)
+        XCTAssertEqual(engine.externalPlaybackAllowedValues.last, true)
+    }
+
+    @MainActor func testLeftEdgeSwipeBlockedWhileCastingOnConsoleButAllowedOnSwitcherAndDisconnected() {
+        XCTAssertTrue(
+            PlayerCastConsolePolicy.allowsLeftEdgeSwipeDismiss(
+                isShowingDeviceSwitcher: false,
+                isDLNAActive: false,
+                isAirPlayVideoExternalActive: false
+            )
+        )
+        XCTAssertFalse(
+            PlayerCastConsolePolicy.allowsLeftEdgeSwipeDismiss(
+                isShowingDeviceSwitcher: false,
+                isDLNAActive: true,
+                isAirPlayVideoExternalActive: false
+            )
+        )
+        XCTAssertFalse(
+            PlayerCastConsolePolicy.allowsLeftEdgeSwipeDismiss(
+                isShowingDeviceSwitcher: false,
+                isDLNAActive: false,
+                isAirPlayVideoExternalActive: true
+            )
+        )
+        XCTAssertTrue(
+            PlayerCastConsolePolicy.allowsLeftEdgeSwipeDismiss(
+                isShowingDeviceSwitcher: true,
+                isDLNAActive: true,
+                isAirPlayVideoExternalActive: false
+            )
+        )
+        XCTAssertTrue(
+            PlayerCastConsolePolicy.allowsLeftEdgeSwipeDismiss(
+                isShowingDeviceSwitcher: true,
+                isDLNAActive: false,
+                isAirPlayVideoExternalActive: true
+            )
+        )
+
+        let bridge = PlayerCastNavigationBridge()
+        let container = PlayerCastFullScreenContainerViewController(
+            rootView: AnyView(Color.clear),
+            navigationBridge: bridge,
+            onDismissed: {}
+        )
+        container.loadViewIfNeeded()
+        let edgePan = try? XCTUnwrap(
+            container.view.gestureRecognizers?.compactMap { $0 as? UIScreenEdgePanGestureRecognizer }.first
+        )
+        XCTAssertNotNil(edgePan)
+
+        bridge.isRouteActive = true
+        bridge.isDLNAActive = true
+        bridge.isShowingDeviceSwitcher = false
+        XCTAssertFalse(bridge.allowsLeftEdgeSwipe)
+        if let edgePan {
+            XCTAssertFalse(container.gestureRecognizerShouldBegin(edgePan))
+        }
+
+        bridge.isShowingDeviceSwitcher = true
+        XCTAssertTrue(bridge.allowsLeftEdgeSwipe)
+        XCTAssertTrue(bridge.canPopToConsole)
+    }
+
+    func testPlaceholderOverlayIgnoresResidualAudioOnlyAirPlayRoute() {
+        let airPlayRoute = PlayerCastActiveRoute.airPlay(routeName: "客厅 Apple TV")
+        let dlnaRoute = PlayerCastActiveRoute.dlna(deviceName: "客厅电视")
+
+        // Audio-only AirPlay route lingering after video recall (isExternalPlaybackActive == false) -> MUST be nil
+        XCTAssertNil(
+            PlayerCastPlaceholderOverlayPolicy.resolve(
+                activeRoute: airPlayRoute,
+                dlnaTransportState: .unknown,
+                isExternalPlaybackActive: false,
+                isFullscreen: false,
+                isAudioOnly: false,
+                isCastPagePresented: false
+            )
+        )
+
+        // Genuine AirPlay external video active -> shows placeholder
+        XCTAssertNotNil(
+            PlayerCastPlaceholderOverlayPolicy.resolve(
+                activeRoute: airPlayRoute,
+                dlnaTransportState: .unknown,
+                isExternalPlaybackActive: true,
+                isFullscreen: false,
+                isAudioOnly: false,
+                isCastPagePresented: false
+            )
+        )
+
+        // DLNA active does not depend on AVPlayer.isExternalPlaybackActive
+        XCTAssertNotNil(
+            PlayerCastPlaceholderOverlayPolicy.resolve(
+                activeRoute: dlnaRoute,
+                dlnaTransportState: .playing,
+                isExternalPlaybackActive: false,
+                isFullscreen: false,
+                isAudioOnly: false,
+                isCastPagePresented: false
+            )
+        )
+    }
 }
 
 private final class CastLiveStreamStubURLProtocol: URLProtocol {

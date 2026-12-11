@@ -5,6 +5,7 @@ import UIKit
 struct LiveRoomDetailView: View {
     @EnvironmentObject private var dependencies: AppDependencies
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.disablesDuoVerticalBar) private var disablesDuoVerticalBar
     @Environment(\.usesDuoVerticalBar) private var envUsesDuoVerticalBar
     let seedRoom: LiveRoom
@@ -15,6 +16,8 @@ struct LiveRoomDetailView: View {
     @State private var isShowingPortraitCast = false
     @State private var usesVerticalRightRail = false
     @State private var videoSheetContext: AppVideoSheetContext = .defaultCompact
+    @State private var castExitNoticeMessage: String?
+    @State private var castExitNoticeTask: Task<Void, Never>?
     var body: some View {
         let isVerticalRightRail = !disablesDuoVerticalBar && (envUsesDuoVerticalBar || usesVerticalRightRail)
         PlaybackDetailPageHost(
@@ -103,15 +106,49 @@ struct LiveRoomDetailView: View {
             ) {
                 if let viewModel = holder.viewModel {
                     PlayerCastSheet(
-                        request: .liveRoom(viewModel: viewModel),
+                        request: .liveRoom(
+                            viewModel: viewModel,
+                            onHostCastExitNotice: { message in
+                                showCastExitNotice(message)
+                            }
+                        ),
                         onClose: { isShowingPortraitCast = false }
                     )
                 }
-            }.background {
+            }.overlay(alignment: .top) {
+                if let castExitNoticeMessage {
+                    Text(castExitNoticeMessage)
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(.primary)
+                        .multilineTextAlignment(.center)
+                        .lineLimit(3)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 9)
+                        .biliGlassEffect(interactive: false, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        .padding(.horizontal, 20)
+                        .padding(.top, 58)
+                        .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
+                        .allowsHitTesting(false)
+                        .accessibilityIdentifier("live.room.cast.exitNotice")
+                }
+            }.animation(reduceMotion ? nil : .snappy(duration: 0.22), value: castExitNoticeMessage).background {
                 LiveRoomNavigationExitObserver(onConfirmedNavigationExit: {
+                    castExitNoticeTask?.cancel()
+                    castExitNoticeTask = nil
                     _ = performMiniPlayerHandoffIfNeeded(force: false)
                 }).frame(width: 0, height: 0).allowsHitTesting(false)
             }
+    }
+    private func showCastExitNotice(_ message: String) {
+        castExitNoticeTask?.cancel()
+        castExitNoticeMessage = message
+        AccessibilityNotification.Announcement(message).post()
+        castExitNoticeTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(4_000))
+            guard !Task.isCancelled else { return }
+            castExitNoticeMessage = nil
+            castExitNoticeTask = nil
+        }
     }
     private var pageLifecycleActions: PlaybackDetailPageLifecycleActions {
         PlaybackDetailPageLifecycleActions(

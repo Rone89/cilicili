@@ -994,11 +994,21 @@ private struct VideoDetailViewContentResolver: View {
             viewModel.$transientFeedbackToast.removeDuplicates()
         ) { toast in if let toast { showDanmakuToast(toast.message) } }.overlay(alignment: .top) {
             if let danmakuToastMessage {
-                Text(danmakuToastMessage).font(.footnote.weight(.medium)).foregroundStyle(.primary).padding(
-                    .horizontal, 14
-                ).padding(.vertical, 8).biliGlassEffect(interactive: false, in: Capsule()).padding(.top, 58).transition(
-                    reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity)
-                ).allowsHitTesting(false).accessibilityIdentifier("video.detail.danmaku.toast")
+                Text(danmakuToastMessage)
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(.primary)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(3)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 9)
+                    .biliGlassEffect(interactive: false, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .padding(.horizontal, 20)
+                    .padding(.top, 58)
+                    .transition(
+                        reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity)
+                    )
+                    .allowsHitTesting(false)
+                    .accessibilityIdentifier("video.detail.danmaku.toast")
             }
         }.animation(reduceMotion ? nil : .snappy(duration: 0.22), value: danmakuToastMessage).alert(
             "无法发送弹幕",
@@ -1075,7 +1085,8 @@ private struct VideoDetailViewContentResolver: View {
         danmakuToastMessage = message
         AccessibilityNotification.Announcement(message).post()
         danmakuToastTask = Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(2_200))
+            let durationMs = message.count > 18 ? 4_000 : 2_200
+            try? await Task.sleep(for: .milliseconds(durationMs))
             guard !Task.isCancelled else { return }
             danmakuToastMessage = nil
             danmakuToastTask = nil

@@ -363,6 +363,7 @@ private struct LiveRoomSurfaceOnlyOverlay: View {
                     isFullscreen: fullscreenMode != nil || state.isBareSurfaceTransitionActive,
                     isAudioOnly: viewModel.isLiveListenModeEnabled,
                     isCastPagePresented: viewModel.isShowingPortraitCast,
+                    localPlayer: playerViewModel,
                     onReturnToCastPage: openCast,
                     onExitCastToLocal: { _ in
                         playerViewModel.play()
