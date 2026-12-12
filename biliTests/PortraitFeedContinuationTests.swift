@@ -9,6 +9,13 @@ import XCTest
 final class PortraitFeedContinuationTests: XCTestCase {
     // MARK: - Fixtures
 
+    /// The session holds its host and paging presenter weakly, as the detail page does; the test keeps them alive.
+    private var retainedFakes: [AnyObject] = []
+    override func tearDown() {
+        retainedFakes.removeAll()
+        super.tearDown()
+    }
+
     private func video(_ bvid: String, pgcEpisodeID: Int? = nil) -> VideoItem {
         VideoItem(
             bvid: bvid, aid: 1, title: "title-\(bvid)", pic: nil, desc: nil, duration: 60, pubdate: nil, owner: nil,
@@ -26,6 +33,7 @@ final class PortraitFeedContinuationTests: XCTestCase {
         let presenter = FakePagingPresenter()
         session.host = host
         session.pagingPresenter = presenter
+        retainedFakes += [host, presenter]
         return (session, host, presenter)
     }
     @MainActor private func waitUntil(
