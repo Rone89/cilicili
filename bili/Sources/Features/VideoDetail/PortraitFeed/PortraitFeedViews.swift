@@ -217,7 +217,7 @@ struct PortraitFeedExpandableTitle: View {
     private enum DragMode { case undecided, paging, ignored }
     private var isScrollable: Bool { expansion.isExpanded && fullHeight > maximumExpandedHeight }
     var body: some View {
-        let isScrollable = isScrollable
+        let isScrollable = self.isScrollable
         titleContent(isScrollable: isScrollable)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(alignment: .topLeading) { measurement }
