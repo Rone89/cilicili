@@ -1977,16 +1977,6 @@ struct VideoRotationFrameReportFloatingWindow: View {
         if let pageScheme = contentModel.pageColorScheme {
             hostingController.overrideUserInterfaceStyle = pageScheme == .dark ? .dark : .light
         }
-        // This view keeps the window's appearance (only the hosted page is overridden). The paused top edge effect
-        // waits for the window to match the page appearance (#79), so re-check it when the window drops its dark
-        // status-bar contrast override.
-        _ = registerForTraitChanges([UITraitUserInterfaceStyle.self]) {
-            (controller: VideoDetailSwiftUIContainerViewController, _: UITraitCollection) in
-            // Re-check on the next turn, once the new appearance has reached the whole window.
-            DispatchQueue.main.async { [weak controller] in
-                controller?.contentModel.contentState.sheetDriver.refreshTopEdgeBindings(force: false)
-            }
-        }
         hostingController.safeAreaRegions = []
         hostingController.view.backgroundColor = .clear
         hostingController.view.translatesAutoresizingMaskIntoConstraints = false

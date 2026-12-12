@@ -146,6 +146,8 @@ struct PlayerSurfaceSnapshot: Equatable {
 }
 
 @MainActor final class PlayerPlaybackControlsVisibilityModel: ObservableObject {
+    enum Mode: Equatable { case automatic, pinned, tapToReveal }
+    private var mode: Mode = .automatic
     nonisolated static let showAnimation: Animation = .smooth(duration: 0.26)
     nonisolated static let hideAnimation: Animation = .smooth(duration: 0.28)
     private static let hideRemovalDelayNanoseconds: UInt64 = 320_000_000
@@ -154,6 +156,18 @@ struct PlayerSurfaceSnapshot: Equatable {
     @Published private(set) var acceptsHitTesting = true
     private var isAutoHideSuspended = false
     private var autoHideTask, hideCompletionTask: Task<Void, Never>?
+    /// The portrait feed reuses the same player surface when entering and leaving fullscreen.
+    /// Set all three groups together, including their hit targets, and cancel work from the previous mode.
+    func setMode(_ next: Mode) {
+        guard mode != next else { return }
+        mode = next
+        if next == .pinned {
+            cancelAutoHide()
+            show(scheduleAutoHide: false, animated: false, showsPlaybackControls: true)
+        } else {
+            hide(animated: false)
+        }
+    }
     func syncSecondaryControlsPresentation(_ isPresented: Bool, showsPlaybackControls: Bool, isLayoutTransitioning: Bool
     ) {
         isAutoHideSuspended = isPresented
@@ -175,14 +189,16 @@ struct PlayerSurfaceSnapshot: Equatable {
     }
     func hideForRotation() { hide(animated: false) }
     func toggle(showsPlaybackControls: Bool, isLayoutTransitioning: Bool) {
-        guard showsPlaybackControls else { return }
+        guard showsPlaybackControls, mode != .pinned else { return }
         if isVisible, opacity > 0.5 {
             hide(animated: true)
         } else {
-            showAndSchedule(showsPlaybackControls: showsPlaybackControls, isLayoutTransitioning: isLayoutTransitioning)
+            show(scheduleAutoHide: true, animated: !isLayoutTransitioning, showsPlaybackControls: showsPlaybackControls,
+                isLayoutTransitioning: isLayoutTransitioning, fromTap: true)
         }
     }
     func hide(animated: Bool) {
+        guard mode != .pinned else { return }
         cancelAutoHide()
         hideCompletionTask?.cancel()
         hideCompletionTask = nil
@@ -222,9 +238,11 @@ struct PlayerSurfaceSnapshot: Equatable {
         }
     }
     func show(
-        scheduleAutoHide: Bool, animated: Bool = true, showsPlaybackControls: Bool, isLayoutTransitioning: Bool = false
+        scheduleAutoHide: Bool, animated: Bool = true, showsPlaybackControls: Bool, isLayoutTransitioning: Bool = false,
+        fromTap: Bool = false
     ) {
-        guard showsPlaybackControls else { return }
+        // Other gestures and sheet callbacks may prolong a visible row, but must not reveal hidden controls.
+        guard showsPlaybackControls, mode != .tapToReveal || fromTap || acceptsHitTesting else { return }
         hideCompletionTask?.cancel()
         hideCompletionTask = nil
         if animated && !UIAccessibility.isReduceMotionEnabled {
@@ -248,7 +266,8 @@ struct PlayerSurfaceSnapshot: Equatable {
         }
     }
     func scheduleAutoHide(showsPlaybackControls: Bool, isLayoutTransitioning: Bool) {
-        guard showsPlaybackControls, isVisible, !isLayoutTransitioning, !isAutoHideSuspended else { return }
+        guard mode != .pinned, showsPlaybackControls, isVisible, !isLayoutTransitioning, !isAutoHideSuspended
+        else { return }
         cancelAutoHide()
         if UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning { return }
         #if DEBUG
@@ -260,7 +279,7 @@ struct PlayerSurfaceSnapshot: Equatable {
         #endif
         autoHideTask = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 3_000_000_000)
-            guard let self, !Task.isCancelled, !self.isAutoHideSuspended,
+            guard let self, !Task.isCancelled, self.mode != .pinned, !self.isAutoHideSuspended,
                 !UIAccessibility.isVoiceOverRunning, !UIAccessibility.isSwitchControlRunning
             else { return }
             self.autoHideTask = nil

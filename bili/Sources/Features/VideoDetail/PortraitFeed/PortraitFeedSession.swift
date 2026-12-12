@@ -322,11 +322,10 @@ nonisolated enum PortraitFeedPagingPolicy {
         let coverURLs = [next, previous, video(atOffset: 2)].compactMap { $0?.portraitFeedCoverURL }
         neighborPreloadTask?.cancel()
         neighborPreloadTask = Task(priority: .utility) { [weak owner] in
-            guard !Task.isCancelled, owner?.detail.bvid == current.bvid else { return }
+            guard owner?.canPreloadPortraitNeighbors(for: current.bvid) == true else { return }
             await VideoPreloadCenter.shared.prioritizePlayback(for: current)
             guard !Task.isCancelled, await owner?.waitForFirstFrameOrFailure() == true,
-                !Task.isCancelled, owner?.detail.bvid == current.bvid,
-                owner?.isPortraitFeedPresentationActive == true
+                owner?.canPreloadPortraitNeighbors(for: current.bvid) == true
             else { return }
             let warmsPlayback = !PlaybackEnvironment.current.shouldPreferConservativePlayback
             if warmsPlayback, let next {
@@ -335,13 +334,13 @@ nonisolated enum PortraitFeedPagingPolicy {
                     priority: .userInitiated, warmsMedia: true, mediaWarmupMode: .full, mediaWarmupDelay: 1.2,
                     preloadSource: "portraitFeed")
             }
-            guard !Task.isCancelled else { return }
+            guard owner?.canPreloadPortraitNeighbors(for: current.bvid) == true else { return }
             if warmsPlayback, let previous {
                 await VideoPreloadCenter.shared.preloadPlayInfo(
                     previous, api: api, preferredQuality: preferredQuality, cdnPreference: cdnPreference,
                     priority: .userInitiated, warmsMedia: false, preloadSource: "portraitFeed")
             }
-            guard !Task.isCancelled, !coverURLs.isEmpty else { return }
+            guard !coverURLs.isEmpty, owner?.canPreloadPortraitNeighbors(for: current.bvid) == true else { return }
             await RemoteImageCache.shared.prefetch(
                 coverURLs, targetPixelSize: PortraitFeedCoverImage.targetPixelSize, maximumConcurrentLoads: 2)
         }

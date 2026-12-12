@@ -1362,6 +1362,15 @@ struct SurfaceOnlyMoreControlsSheet: View {
                                 Text(summary).font(.subheadline).foregroundStyle(.secondary)
                             }
                         }.accessibilityLabel("弹幕设置").accessibilityValue(summary)
+                        if detailViewModel.isPortraitFeedPresentationActive {
+                            Toggle(isOn: Binding(
+                                get: { libraryStore.portraitFeedControlsPinned },
+                                set: { libraryStore.setPortraitFeedControlsPinned($0) }
+                            )) {
+                                PlaybackSettingsRowLabel(
+                                    title: "竖屏控件常驻", subtitle: "关闭后轻点画面可短暂显示控件", systemImage: "pin")
+                            }.accessibilityIdentifier("ui.player.portraitFeed.controlsPinned")
+                        }
                     }
                 }
                 Section {

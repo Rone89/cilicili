@@ -178,6 +178,7 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
     @Published private(set) var playerControlEdgeScrimEnabled = true
     @Published private(set) var showsVideoDetailNetworkDiagnosticsButton = false
     @Published private(set) var showsVideoDetailPinnedProgressBar = false
+    @Published private(set) var portraitFeedControlsPinned = defaultPortraitFeedControlsPinned
     @Published private(set) var videoDetailAutoplayEnabled = true
     @Published private(set) var videoDetailLandscapeRotationAutoFullscreenEnabled =
         defaultVideoDetailLandscapeRotationAutoFullscreenEnabled
@@ -314,6 +315,7 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
     nonisolated static let playerControlEdgeScrimEnabledKey = "cc.bili.playback.controlEdgeScrimEnabled.v1"
     private static let showsVideoDetailNetworkDiagnosticsButtonKey = "cc.bili.videoDetail.showsNetworkDiagnosticsButton.v1"
     private static let showsVideoDetailPinnedProgressBarKey = "cc.bili.videoDetail.showsPinnedProgressBar.v1"
+    private static let portraitFeedControlsPinnedKey = "cc.bili.videoDetail.portraitFeedControlsPinned.v1"
     private static let videoDetailAutoplayEnabledKey = "cc.bili.videoDetail.autoplayEnabled.v1"
     private static let videoDetailLandscapeRotationAutoFullscreenEnabledKey = "cc.bili.videoDetail.landscapeRotationAutoFullscreenEnabled.v1"
     private static let videoDetailDefaultExpandDescriptionEnabledKey = "cc.bili.videoDetail.defaultExpandDescriptionEnabled.v1"
@@ -442,6 +444,7 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
     nonisolated static let defaultDynamicFeedLayoutMode: DynamicFeedLayoutMode = .uniformGrid
     nonisolated static let defaultHomeFeedLayout: HomeFeedLayout = .doubleColumn
     nonisolated static let defaultHomeVideoPlaybackMode: HomeVideoPlaybackMode = .classic
+    nonisolated static let defaultPortraitFeedControlsPinned = true
     nonisolated static let defaultSponsorBlockEnabled = true
     nonisolated static let defaultVideoDetailLandscapeRotationAutoFullscreenEnabled = true
     nonisolated static let defaultVideoDetailDefaultExpandDescriptionEnabled = false
@@ -711,6 +714,8 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
         showsVideoDetailNetworkDiagnosticsButton = readBool(
             Self.showsVideoDetailNetworkDiagnosticsButtonKey, default: false)
         showsVideoDetailPinnedProgressBar = readBool(Self.showsVideoDetailPinnedProgressBarKey, default: false)
+        portraitFeedControlsPinned = readBool(
+            Self.portraitFeedControlsPinnedKey, default: Self.defaultPortraitFeedControlsPinned)
         videoDetailAutoplayEnabled = Self.boolValue(forKey: Self.videoDetailAutoplayEnabledKey,
             in: userDefaults) ?? true
         videoDetailLandscapeRotationAutoFullscreenEnabled = Self.boolValue(
@@ -1234,6 +1239,9 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
     }
     func setShowsVideoDetailPinnedProgressBar(_ isEnabled: Bool) {
         store(\.showsVideoDetailPinnedProgressBar, isEnabled, key: Self.showsVideoDetailPinnedProgressBarKey)
+    }
+    func setPortraitFeedControlsPinned(_ isPinned: Bool) {
+        store(\.portraitFeedControlsPinned, isPinned, key: Self.portraitFeedControlsPinnedKey)
     }
     func setVideoDetailAutoplayEnabled(_ isEnabled: Bool) {
         store(\.videoDetailAutoplayEnabled, isEnabled, key: Self.videoDetailAutoplayEnabledKey)

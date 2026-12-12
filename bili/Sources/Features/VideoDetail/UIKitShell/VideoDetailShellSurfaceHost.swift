@@ -2340,6 +2340,14 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
     private var isPortraitFeedChromeActive: Bool {
         isPortraitFullscreen && !isLandscape && !isAudioOnlyPlayback && detailViewModel.isPortraitFeedPresentationActive
     }
+    private var controlsVisibilityMode: PlayerPlaybackControlsVisibilityModel.Mode {
+        guard isPortraitFeedChromeActive, keepsChromeMounted, !isBareSurfaceTransitionActive,
+            !rotationCoordinator.isSystemRotationTransitioning, !isCollapsedChromeActive
+        else { return .automatic }
+        let pinned = runtimeSettings.isBound
+            ? runtimeSettings.portraitFeedControlsPinned : libraryStore.portraitFeedControlsPinned
+        return pinned ? .pinned : .tapToReveal
+    }
     /// Landscape sources get a rotate button and a top-leading collapse chevron instead of the collapse button.
     private var portraitFeedShowsRotateControl: Bool {
         isPortraitFeedChromeActive && videoAspectRatio > PortraitFeedChromePolicy.landscapeAspectRatioThreshold
@@ -2361,11 +2369,11 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
             onLike: { detailViewModel.togglePortraitFeedLike() },
             onComment: { detailViewModel.showPortraitFeedComments() },
             onCoin: {
-                playbackControlsVisibility.cancelAutoHide()
+                playbackControlsVisibility.scheduleAutoHide(showsPlaybackControls: true, isLayoutTransitioning: false)
                 actions?.showCoinPicker()
             },
             onFavorite: {
-                playbackControlsVisibility.cancelAutoHide()
+                playbackControlsVisibility.scheduleAutoHide(showsPlaybackControls: true, isLayoutTransitioning: false)
                 actions?.showFavoriteFolders()
             })
     }
@@ -2401,7 +2409,7 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
             PortraitFeedUploaderRow(
                 store: detailViewModel.descriptionRenderStore, interactionStore: detailViewModel.interactionRenderStore,
                 onFollow: {
-                    playbackControlsVisibility.cancelAutoHide()
+                    playbackControlsVisibility.scheduleAutoHide(showsPlaybackControls: true, isLayoutTransitioning: false)
                     detailViewModel.followFromPortraitFeed()
                 },
                 onOpenSpace: { owner in detailViewModel.portraitFeedDetailActions?.openUploaderSpace(owner) }))
@@ -2611,6 +2619,8 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
             pendingPortraitCastTask?.cancel()
             pendingPortraitCastTask = nil
             resetFullscreenScreenLockIfNeeded(force: true)
+        }.onChange(of: controlsVisibilityMode, initial: true) { _, mode in
+            playbackControlsVisibility.setMode(mode)
         }.onChange(of: isPortraitFeedChromeActive) { _, isActive in
             // A lock set in landscape fullscreen must not carry into the portrait player, which has no unlock.
             if isActive { resetFullscreenScreenLockIfNeeded(force: true) }

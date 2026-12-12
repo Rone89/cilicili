@@ -4,6 +4,11 @@ import Foundation
 /// that 合集 episodes use, so the page, its player session, danmaku, history and settings stay the same objects.
 extension VideoDetailViewModel {
     var isPortraitFeedPresentationActive: Bool { portraitFeed?.isPresentationActive == true }
+    /// Late pagination can outlive the visible page. Never let it take focus from a newly opened player.
+    func canPreloadPortraitNeighbors(for bvid: String) -> Bool {
+        isPortraitFeedPresentationActive && !isExitingVideoDetailRoute && !isPlaybackTerminatedForNavigation
+            && !isPlaybackStopPending && isCurrentVideoContext(bvid: bvid)
+    }
     var allowsPortraitFeedPaging: Bool {
         isPortraitFeedPresentationActive && playbackContentMode == .video && !isPlaybackInvalidatedForNavigation
             && !isPlaybackTerminatedForNavigation && stablePlayerViewModel?.isFullscreenScreenLocked != true
