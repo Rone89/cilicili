@@ -866,7 +866,7 @@ final class PlaybackDetailSharedLayoutTests: XCTestCase {
         XCTAssertFalse(coordinator.layoutLandscape)
         XCTAssertFalse(coordinator.chromeLandscape)
     }
-    @MainActor func testSystemRotationNotifiesOuterToolbarWithoutFullscreenButton() throws {
+    @MainActor func testSystemRotationNotifiesOuterToolbarWithoutFullscreenButton() async throws {
         let dependencies = AppDependencies()
         let video = try JSONDecoder.bili.decode(
             VideoItem.self,
@@ -902,6 +902,9 @@ final class PlaybackDetailSharedLayoutTests: XCTestCase {
         bridge.viewWillTransition(to: CGSize(width: 844, height: 390), with: transition)
         XCTAssertEqual(visibilityChanges, [true, false, true])
         bridge.prepareForDismantle()
+        // Dismantling defers published state changes to avoid mutating the SwiftUI view graph during teardown.
+        await withCheckedContinuation { continuation in DispatchQueue.main.async { continuation.resume() } }
+        withExtendedLifetime(bridge) {}
         XCTAssertEqual(
             visibilityChanges, [true, false, true, false], "Exiting mid-rotation must release hidden chrome")
     }
@@ -1821,6 +1824,224 @@ final class PlaybackDetailSharedLayoutTests: XCTestCase {
         XCTAssertTrue(chrome.outerScrollView.topEdgeEffect.isHidden)
         XCTAssertNil(chrome.boundTopEdgeContainerViewForTesting)
         XCTAssertFalse(bar.interactions.contains { $0 is UIScrollEdgeElementContainerInteraction })
+    }
+
+    @MainActor func testBottomEdgeEffectToolbarFollowsHostAppearanceAcrossTabsAndRestoresOnDetach() throws {
+        let window = try makeWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 862))
+        // Light-mode playback: RootTabView darkens the whole window so the status bar text stays white over the video.
+        window.overrideUserInterfaceStyle = .dark
+        let rootController = UIViewController()
+        let previousWindow = window.windowScene?.windows.first { $0.isKeyWindow }
+        window.rootViewController = rootController
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+            previousWindow?.makeKey()
+        }
+        let toolbar = UIToolbar(frame: CGRect(x: 0, y: 813, width: 400, height: 49))
+        let detailHost = UIScrollView(frame: CGRect(x: 0, y: 0, width: 400, height: 862))
+        let commentsHost = UIScrollView(frame: CGRect(x: 0, y: 0, width: 400, height: 862))
+        // Build 816 keeps the light page appearance on the scroll views that host the bottom edge effect.
+        detailHost.overrideUserInterfaceStyle = .light
+        commentsHost.overrideUserInterfaceStyle = .light
+        for view in [detailHost, commentsHost, toolbar] { rootController.view.addSubview(view) }
+        XCTAssertEqual(toolbar.traitCollection.userInterfaceStyle, .dark)
+
+        // #79: the toolbar that contains the effect takes the host's light appearance instead of the dark window's.
+        let detailBinding = VideoDetailBottomEdgeEffectBinding()
+        let commentsBinding = VideoDetailBottomEdgeEffectBinding()
+        detailBinding.update(scrollView: detailHost, container: toolbar, enabled: true, isActiveContent: true)
+        XCTAssertTrue(detailBinding.isBoundToVisibleContainer)
+        XCTAssertEqual(toolbar.overrideUserInterfaceStyle, .light)
+        toolbar.updateTraitsIfNeeded()
+        XCTAssertEqual(toolbar.traitCollection.userInterfaceStyle, .light)
+
+        // Switching tabs hands the toolbar over without dropping back to the dark window appearance.
+        commentsBinding.update(scrollView: commentsHost, container: toolbar, enabled: true, isActiveContent: true)
+        detailBinding.update(scrollView: detailHost, container: toolbar, enabled: true, isActiveContent: false)
+        XCTAssertFalse(detailBinding.isBoundToVisibleContainer)
+        XCTAssertTrue(commentsBinding.isBoundToVisibleContainer)
+        XCTAssertEqual(toolbar.overrideUserInterfaceStyle, .light)
+
+        // A page appearance change follows the active host.
+        commentsHost.overrideUserInterfaceStyle = .dark
+        commentsBinding.update(scrollView: commentsHost, container: toolbar, enabled: true, isActiveContent: true)
+        XCTAssertEqual(toolbar.overrideUserInterfaceStyle, .dark)
+
+        // Leaving the page restores the toolbar's own appearance setting.
+        commentsBinding.detach()
+        detailBinding.detach()
+        XCTAssertEqual(toolbar.overrideUserInterfaceStyle, .unspecified)
+        toolbar.updateTraitsIfNeeded()
+        XCTAssertEqual(toolbar.traitCollection.userInterfaceStyle, .dark)
+    }
+
+    @MainActor func testBottomEdgeEffectRestoresPreviousOwnerAfterCancelledNavigation() {
+        let toolbar = UIToolbar()
+        let firstHost = UIScrollView()
+        firstHost.overrideUserInterfaceStyle = .light
+        let secondHost = UIScrollView()
+        secondHost.overrideUserInterfaceStyle = .dark
+        let first = VideoDetailBottomEdgeEffectBinding()
+        first.update(scrollView: firstHost, container: toolbar, enabled: true)
+        var second: VideoDetailBottomEdgeEffectBinding? = VideoDetailBottomEdgeEffectBinding()
+        second?.update(scrollView: secondHost, container: toolbar, enabled: true)
+        XCTAssertEqual(toolbar.overrideUserInterfaceStyle, .dark)
+        second = nil
+        XCTAssertEqual(toolbar.overrideUserInterfaceStyle, .light)
+        XCTAssertFalse(toolbar.interactions.contains {
+            ($0 as? UIScrollEdgeElementContainerInteraction)?.scrollView === secondHost
+        })
+        first.detach()
+        XCTAssertEqual(toolbar.overrideUserInterfaceStyle, .unspecified)
+
+        // Leaving the page must not overwrite a style explicitly set by a subsequent destination.
+        first.update(scrollView: firstHost, container: toolbar, enabled: true)
+        toolbar.overrideUserInterfaceStyle = .dark
+        first.detach()
+        XCTAssertEqual(toolbar.overrideUserInterfaceStyle, .dark)
+    }
+
+    @MainActor func testBottomEdgeEffectToolbarAppearanceIsReleasedWhileVideoPageIsOffScreen() throws {
+        let hostBounds = CGRect(x: 0, y: 0, width: 400, height: 862)
+        let window = try makeWindow(frame: hostBounds)
+        window.overrideUserInterfaceStyle = .dark
+        let pageController = UIViewController()
+        let navigation = UINavigationController(rootViewController: pageController)
+        navigation.setToolbarHidden(false, animated: false)
+        let previousWindow = window.windowScene?.windows.first { $0.isKeyWindow }
+        window.rootViewController = navigation
+        window.makeKeyAndVisible()
+        navigation.view.layoutIfNeeded()
+        let container = UIView(frame: hostBounds)
+        pageController.view.addSubview(container)
+        let slideView = UIView()
+        let innerScroll = UIScrollView()
+        slideView.addSubview(innerScroll)
+        let driver = VideoDetailContentSheetDriver()
+        let chrome = VideoDetailNestedSheetChrome()
+        chrome.install(in: container, wrapping: slideView, innerScrollView: innerScroll)
+        chrome.setActiveTab(true)
+        chrome.attach(to: driver)
+        driver.setPageColorScheme(.light)
+        chrome.layoutDidChange(bounds: hostBounds)
+        defer {
+            chrome.configureBottomEdgeEffect(enabled: false, isActiveContent: false)
+            chrome.detach()
+            window.isHidden = true
+            window.rootViewController = nil
+            previousWindow?.makeKey()
+        }
+        let toolbar = try XCTUnwrap(navigation.toolbar)
+        XCTAssertEqual(toolbar.overrideUserInterfaceStyle, .unspecified)
+        func boundInteractionCount() -> Int {
+            toolbar.interactions.filter {
+                ($0 as? UIScrollEdgeElementContainerInteraction)?.scrollView === chrome.outerScrollView
+            }.count
+        }
+
+        // On screen: the navigation toolbar holding the bottom edge effect takes the light page appearance.
+        chrome.configureBottomEdgeEffect(enabled: true, isActiveContent: true)
+        XCTAssertEqual(toolbar.overrideUserInterfaceStyle, .light)
+        XCTAssertEqual(boundInteractionCount(), 1)
+
+        // Off screen (another page pushed over the video page): the shared toolbar gets its own setting back.
+        container.removeFromSuperview()
+        XCTAssertEqual(toolbar.overrideUserInterfaceStyle, .unspecified)
+        XCTAssertEqual(boundInteractionCount(), 0)
+
+        // Back on screen: the page holds the toolbar again.
+        pageController.view.addSubview(container)
+        XCTAssertEqual(toolbar.overrideUserInterfaceStyle, .light)
+        XCTAssertEqual(boundInteractionCount(), 1)
+
+        // Leaving the page for good restores the toolbar.
+        chrome.configureBottomEdgeEffect(enabled: false, isActiveContent: false)
+        XCTAssertEqual(toolbar.overrideUserInterfaceStyle, .unspecified)
+    }
+
+    @MainActor func testPausedCollapsedTopEdgeEffectWaitsUntilWindowMatchesPageAppearance() async throws {
+        let config = VideoDetailContentSheetConfiguration(
+            restingTopY: 248, minimumTopY: 54, standardPlayerHeight: 248, topSafeArea: 62, isPausedCoverMode: true,
+            isCompactStacked: true)
+        let hostBounds = CGRect(x: 0, y: 0, width: 400, height: 862)
+        let window = try makeWindow(frame: hostBounds)
+        // The page is light, but the window is still dark for status-bar contrast while the paused sheet collapses.
+        window.overrideUserInterfaceStyle = .dark
+        let rootController = UIViewController()
+        let previousWindow = window.windowScene?.windows.first { $0.isKeyWindow }
+        window.rootViewController = rootController
+        window.makeKeyAndVisible()
+        let container = UIView(frame: hostBounds)
+        rootController.view.addSubview(container)
+        let slideView = UIView()
+        let innerScroll = UIScrollView()
+        slideView.addSubview(innerScroll)
+        let driver = VideoDetailContentSheetDriver()
+        let chrome = VideoDetailNestedSheetChrome()
+        chrome.install(in: container, wrapping: slideView, innerScrollView: innerScroll)
+        chrome.setActiveTab(true)
+        chrome.attach(to: driver)
+        chrome.layoutDidChange(bounds: hostBounds)
+        let bar = VideoDetailPausedCollapsedBarView(frame: CGRect(x: 0, y: 0, width: 400, height: 116))
+        rootController.view.addSubview(bar)
+        driver.setPageColorScheme(.light)
+        bar.configure(
+            driver: driver, pageColorScheme: .light, topSafeArea: 62, titleStore: nil, fallbackTitle: "测试标题",
+            playbackClock: nil, onResumePlayback: {}, onExpandPausedPlayer: {})
+        bar.layoutIfNeeded()
+        defer {
+            bar.detach()
+            chrome.detach()
+            window.isHidden = true
+            window.rootViewController = nil
+            previousWindow?.makeKey()
+        }
+        driver.updateConfiguration(config, targetOuterOffset: 0)
+
+        // Keep dragging after the outer sheet reaches its limit. The list can now scroll behind the title.
+        chrome.scrollViewWillBeginDragging(chrome.outerScrollView)
+        chrome.outerScrollView.contentOffset.y = config.maxTravel
+        chrome.scrollViewDidScroll(chrome.outerScrollView)
+        innerScroll.contentOffset.y = -innerScroll.contentInset.top + 120
+        XCTAssertTrue(driver.isScrollInteracting)
+        XCTAssertFalse(bar.isHidden)
+        XCTAssertTrue(chrome.outerScrollView.topEdgeEffect.isHidden)
+        XCTAssertNil(chrome.boundTopEdgeContainerViewForTesting)
+        XCTAssertEqual(bar.backgroundColor, .black, "White status bar text needs a dark backdrop until handoff")
+        let lightTraits = UITraitCollection(userInterfaceStyle: .light)
+        XCTAssertEqual(
+            bar.titleBackdropForTesting?.resolvedColor(with: lightTraits),
+            UIColor(VideoDetailTheme.background).resolvedColor(with: lightTraits))
+
+        // Once the paused sheet has settled over the status bar the window turns light, and the `.hard` effect binds.
+        chrome.scrollViewDidEndDragging(chrome.outerScrollView, willDecelerate: false)
+        window.overrideUserInterfaceStyle = .light
+        // The actual root observer must rebind without manual driver refreshes or another scroll event.
+        try await waitUntil("light presentation propagated") {
+            rootController.view.traitCollection.userInterfaceStyle == .light
+        }
+        try await waitUntil("native top edge automatically rebound") {
+            chrome.boundTopEdgeContainerViewForTesting === bar
+        }
+        XCTAssertEqual(bar.backgroundColor, .clear)
+        XCTAssertEqual(bar.titleBackdropForTesting, .clear)
+        XCTAssertFalse(chrome.outerScrollView.topEdgeEffect.isHidden)
+        XCTAssertEqual(chrome.outerScrollView.topEdgeEffect.style, .hard)
+        XCTAssertTrue(chrome.boundTopEdgeContainerViewForTesting === bar)
+        container.removeFromSuperview()
+        XCTAssertNil(chrome.boundTopEdgeContainerViewForTesting)
+        rootController.view.addSubview(container)
+        XCTAssertTrue(chrome.boundTopEdgeContainerViewForTesting === bar)
+        rootController.overrideUserInterfaceStyle = .dark
+        try await waitUntil("root-only override pauses the effect") {
+            chrome.outerScrollView.topEdgeEffect.isHidden && bar.backgroundColor == .black
+        }
+        rootController.overrideUserInterfaceStyle = .unspecified
+        try await waitUntil("restoring root inheritance restores the native effect") {
+            chrome.boundTopEdgeContainerViewForTesting === bar && bar.backgroundColor == .clear
+        }
     }
 
     private func makeVideo(bvid: String, seasonID: Int, episodeID: Int) -> VideoItem {
