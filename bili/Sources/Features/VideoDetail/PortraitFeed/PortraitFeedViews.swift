@@ -13,15 +13,23 @@ nonisolated enum PortraitFeedChromePolicy {
     /// 42 pt on the narrowest and at most 48 pt on Pro Max sizes. Symbols and gaps scale with it.
     nonisolated struct InteractionMetrics: Equatable, Sendable {
         let side, iconSize, spacing: CGFloat
+        let countHeight: CGFloat
+        var columnHeight: CGFloat { 4 * (side + countHeight) + 3 * spacing }
     }
-    static func interactionMetrics(containerWidth: CGFloat) -> InteractionMetrics {
+    static func interactionMetrics(containerWidth: CGFloat, showsCounts: Bool = false) -> InteractionMetrics {
         let side = min(max((containerWidth * 0.113).rounded(), 40), 48)
-        return InteractionMetrics(side: side, iconSize: (side * 0.44).rounded(), spacing: (side * 0.36).rounded())
+        return InteractionMetrics(
+            side: side, iconSize: (side * 0.44).rounded(),
+            spacing: showsCounts ? 8 : (side * 0.36).rounded(), countHeight: showsCounts ? 17 : 0)
     }
     /// The uploader row and title stop short of the interaction column on the right.
     static let uploaderTrailingClearance: CGFloat = 60
-    static func columnCenterOffset(containerHeight: CGFloat) -> CGFloat {
-        containerHeight * (columnCenterFraction - 0.5)
+    static func columnCenterOffset(containerHeight: CGFloat, sizing: InteractionMetrics) -> CGFloat {
+        let usual = containerHeight * (columnCenterFraction - 0.5)
+        guard sizing.countHeight > 0 else { return usual }
+        // On short screens leave space for the bottom controls, including the seek bar.
+        let availableOffset = (containerHeight - sizing.columnHeight) / 2 - 128
+        return min(usual, max(0, availableOffset))
     }
     /// Official client: a landscape picture's center sits at about 41% of the screen height, not the middle.
     static let landscapePictureCenterFraction: CGFloat = 0.41
@@ -56,11 +64,8 @@ nonisolated enum PortraitFeedChromePolicy {
         guard let size = image?.size, size.width > 0, size.height > 0 else { return 0 }
         return size.width / size.height
     }
-    /// Same trailing inset as the fullscreen lock button in portrait, so both line up.
-    static func trailingInset(containerSize: CGSize) -> CGFloat {
-        PlayerFullscreenScreenLockPolicy.trailingInset(
-            containerSize: containerSize, trailingSafeInset: 0, isLandscape: false)
-    }
+    /// Leave room for the glass rim and expanded touch targets without moving other player controls.
+    static let interactionTrailingInset: CGFloat = 10
 }
 
 /// Top-leading button of the portrait player for landscape sources: collapses to the regular detail page.
@@ -169,10 +174,27 @@ nonisolated struct PortraitFeedUploaderRowContent: Equatable {
     var isVisible: Bool { uploader != nil || title != nil || notice != nil }
 }
 
+/// Use the video's aggregate statistics, not the signed-in user's interaction state.
+nonisolated struct PortraitFeedInteractionCounts: Equatable {
+    let likes, replies, coins, favorites: String
+
+    init?(enabled: Bool, stat: VideoStat?) {
+        guard enabled else { return nil }
+        func display(_ total: Int?) -> String {
+            guard let total, total >= 0 else { return "–" }
+            return BiliFormatters.compactCount(total)
+        }
+        likes = display(stat?.like)
+        replies = display(stat?.reply)
+        coins = display(stat?.coin)
+        favorites = display(stat?.favorite)
+    }
+}
+
 /// Right-side column of the portrait player. Each button uses its detail-page action.
 struct PortraitFeedInteractionColumn: View {
-    @Environment(\.playerNativeControlMetrics) private var metrics
     @ObservedObject var store: VideoDetailInteractionRenderStore
+    let counts: PortraitFeedInteractionCounts?
     let onLike: () -> Void
     let onComment: () -> Void
     let onCoin: () -> Void
@@ -180,31 +202,35 @@ struct PortraitFeedInteractionColumn: View {
     var body: some View {
         let state = store.interactionState
         GeometryReader { proxy in
-            let sizing = PortraitFeedChromePolicy.interactionMetrics(containerWidth: proxy.size.width)
+            let sizing = PortraitFeedChromePolicy.interactionMetrics(
+                containerWidth: proxy.size.width, showsCounts: counts != nil)
             VStack(spacing: sizing.spacing) {
                 PortraitFeedInteractionButton(
-                    sizing: sizing,
+                    sizing: sizing, count: counts?.likes,
                     systemName: state.isLiked ? "hand.thumbsup.fill" : "hand.thumbsup", isActive: state.isLiked,
                     accessibilityLabel: state.isLiked ? "取消点赞" : "点赞",
                     accessibilityIdentifier: "ui.player.portraitFeed.like", isDisabled: store.isMutatingLike,
                     action: onLike)
                 PortraitFeedInteractionButton(
-                    sizing: sizing, systemName: "ellipsis.bubble", isActive: false, accessibilityLabel: "评论",
+                    sizing: sizing, count: counts?.replies, systemName: "ellipsis.bubble",
+                    isActive: false, accessibilityLabel: "评论",
                     accessibilityIdentifier: "ui.player.portraitFeed.comments", isDisabled: false, action: onComment)
                 PortraitFeedInteractionButton(
-                    sizing: sizing, systemName: state.isCoined ? BiliCoinSymbol.filled : BiliCoinSymbol.outline,
+                    sizing: sizing, count: counts?.coins,
+                    systemName: state.isCoined ? BiliCoinSymbol.filled : BiliCoinSymbol.outline,
                     isActive: state.isCoined, accessibilityLabel: state.isCoined ? "已投币" : "投币",
                     accessibilityIdentifier: "ui.player.portraitFeed.coin", isDisabled: store.isMutatingCoin,
                     action: onCoin)
                 PortraitFeedInteractionButton(
-                    sizing: sizing, systemName: state.isFavorited ? "star.fill" : "star", isActive: state.isFavorited,
+                    sizing: sizing, count: counts?.favorites,
+                    systemName: state.isFavorited ? "star.fill" : "star", isActive: state.isFavorited,
                     accessibilityLabel: state.isFavorited ? "已收藏" : "收藏",
                     accessibilityIdentifier: "ui.player.portraitFeed.favorite", isDisabled: store.isMutatingFavorite,
                     action: onFavorite)
             }
-            .padding(.trailing, PortraitFeedChromePolicy.trailingInset(containerSize: proxy.size))
+            .padding(.trailing, PortraitFeedChromePolicy.interactionTrailingInset)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
-            .offset(y: PortraitFeedChromePolicy.columnCenterOffset(containerHeight: proxy.size.height))
+            .offset(y: PortraitFeedChromePolicy.columnCenterOffset(containerHeight: proxy.size.height, sizing: sizing))
         }
     }
 }
@@ -214,16 +240,32 @@ struct PortraitFeedInteractionButton: View {
     @Environment(\.appThemeTintColor) private var appTintColor
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let sizing: PortraitFeedChromePolicy.InteractionMetrics
+    let count: String?
     let systemName: String
     let isActive: Bool
     let accessibilityLabel, accessibilityIdentifier: String
     let isDisabled: Bool
     let action: () -> Void
     var body: some View {
+        if let count {
+            VStack(spacing: 0) {
+                button.accessibilityValue(Text(count == "–" ? "数量暂不可用" : count))
+                Text(verbatim: count)
+                    .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                    .lineLimit(1).minimumScaleFactor(0.7)
+                    .frame(width: sizing.side, height: sizing.countHeight, alignment: .bottom)
+                    .biliLiquidGlassForeground(shadowOpacity: 0.85)
+                    .allowsHitTesting(false).accessibilityHidden(true)
+            }
+        } else {
+            button
+        }
+    }
+    private var button: some View {
         let icon = Image(systemName: systemName)
             .font(.system(size: sizing.iconSize, weight: .semibold))
             .frame(width: sizing.side, height: sizing.side)
-        Button {
+        return Button {
             Haptics.light()
             action()
         } label: {

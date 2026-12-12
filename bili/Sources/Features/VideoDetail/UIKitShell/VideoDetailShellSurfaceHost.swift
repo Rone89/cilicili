@@ -2364,8 +2364,11 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
     private var portraitFeedInteractionColumn: some View {
         let detailViewModel = detailViewModel
         let actions = detailViewModel.portraitFeedDetailActions
+        let showsCounts = runtimeSettings.isBound
+            ? runtimeSettings.showsPortraitInteractionCounts : libraryStore.showsPortraitInteractionCounts
         return PortraitFeedInteractionColumn(
             store: detailViewModel.interactionRenderStore,
+            counts: PortraitFeedInteractionCounts(enabled: showsCounts, stat: overlaySnapshot.historyVideo.stat),
             onLike: { detailViewModel.togglePortraitFeedLike() },
             onComment: { detailViewModel.showPortraitFeedComments() },
             onCoin: {

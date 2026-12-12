@@ -71,6 +71,49 @@ final class PortraitPlaybackModeTests: XCTestCase {
             XCTAssertEqual(runtime.portraitFeedControlsPinned, pinned)
         }
     }
+    @MainActor func testPortraitInteractionCountsDefaultOffAndPersistIndependently() throws {
+        let suite = "PortraitPlaybackModeTests.counts.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = LibraryStore(userDefaults: defaults)
+        XCTAssertFalse(store.showsPortraitInteractionCounts)
+        store.setPortraitFeedControlsPinned(false)
+        store.setShowsPortraitInteractionCounts(true)
+        let restored = LibraryStore(userDefaults: defaults)
+        XCTAssertTrue(restored.showsPortraitInteractionCounts)
+        XCTAssertFalse(restored.portraitFeedControlsPinned)
+        XCTAssertFalse(restored.showsVideoDetailActionCounts)
+        let archive = SettingsBackupService.exportArchive(from: defaults)
+        XCTAssertEqual(archive.entries["cc.bili.videoDetail.showsPortraitInteractionCounts.v1"], .bool(true))
+        restored.setShowsVideoDetailActionCounts(true)
+        restored.setPortraitFeedControlsPinned(true)
+        restored.setShowsPortraitInteractionCounts(false)
+        let reopened = LibraryStore(userDefaults: defaults)
+        XCTAssertFalse(reopened.showsPortraitInteractionCounts)
+        XCTAssertTrue(reopened.portraitFeedControlsPinned)
+        XCTAssertTrue(reopened.showsVideoDetailActionCounts)
+    }
+    @MainActor func testPortraitInteractionCountsUpdateBoundRuntimeSettingsIndependently() async throws {
+        let suite = "PortraitPlaybackModeTests.countsRuntime.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = LibraryStore(userDefaults: defaults)
+        let runtime = VideoDetailRuntimeSettingsStore()
+        XCTAssertFalse(runtime.showsPortraitInteractionCounts)
+        store.setShowsVideoDetailActionCounts(true)
+        runtime.bind(store)
+        XCTAssertFalse(runtime.showsPortraitInteractionCounts)
+        XCTAssertTrue(runtime.showsActionCounts)
+        for enabled in [true, false] {
+            store.setShowsPortraitInteractionCounts(enabled)
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                DispatchQueue.main.async { continuation.resume() }
+            }
+            XCTAssertEqual(runtime.showsPortraitInteractionCounts, enabled)
+            XCTAssertTrue(runtime.portraitFeedControlsPinned)
+            XCTAssertTrue(runtime.showsActionCounts)
+        }
+    }
     func testUploaderRowShowsUploaderFollowersAndTitle() {
         let owner = VideoOwner(mid: 7, name: "UP", face: nil)
         let full = PortraitFeedUploaderRowContent(owner: owner, fanCountText: "粉丝 1.2万", title: "  标题  ")
@@ -462,18 +505,56 @@ final class PortraitPlaybackModeTests: XCTestCase {
                 containerSize: CGSize(width: 375, height: 667), aspectRatio: 1.06, topSafeInset: 20))
     }
     func testInteractionColumnSitsBelowTheMiddleAndClearOfTheBottomControls() {
+        let inset = PortraitFeedChromePolicy.interactionTrailingInset
+        XCTAssertEqual(inset, 10)
         for size in iPhonePortraitSizes {
             let sizing = PortraitFeedChromePolicy.interactionMetrics(containerWidth: size.width)
             XCTAssertTrue((40...48).contains(sizing.side), "\(size)")
+            XCTAssertLessThanOrEqual(inset + sizing.side, PortraitFeedChromePolicy.uploaderTrailingClearance)
             // Like, comments, coin and favorite.
             let height = sizing.side * 4 + sizing.spacing * 3
-            let center = size.height / 2 + PortraitFeedChromePolicy.columnCenterOffset(containerHeight: size.height)
+            let center = size.height / 2 + PortraitFeedChromePolicy.columnCenterOffset(
+                containerHeight: size.height, sizing: sizing)
             XCTAssertGreaterThan(center, size.height / 2, "\(size)")
             // Above the bottom controls: progress bar and buttons, about 116 pt, plus the home indicator.
             let bottomControls: CGFloat = size.height >= 812 ? 150 : 116
             XCTAssertLessThan(center + height / 2, size.height - bottomControls, "\(size)")
         }
     }
+    func testPortraitStatsUseVideoTotalsAndDoNotCarryValuesBetweenVideos() throws {
+        let stat = VideoStat(view: 999, reply: 73, like: 12_000, coin: 421, favorite: 340_000_000)
+        XCTAssertNil(PortraitFeedInteractionCounts(enabled: false, stat: stat))
+        let totals = try XCTUnwrap(PortraitFeedInteractionCounts(enabled: true, stat: stat))
+        XCTAssertEqual(totals.likes, "1.2万")
+        XCTAssertEqual(totals.replies, "73")
+        XCTAssertEqual(totals.coins, "421")
+        XCTAssertEqual(totals.favorites, "3.4亿")
+        let changed = stat.updatingInteractionCounts(coinDelta: 2)
+        XCTAssertEqual(PortraitFeedInteractionCounts(enabled: true, stat: changed)?.coins, "423")
+
+        let pending = try XCTUnwrap(PortraitFeedInteractionCounts(enabled: true, stat: nil))
+        XCTAssertEqual([pending.likes, pending.replies, pending.coins, pending.favorites], Array(repeating: "–", count: 4))
+        let partial = VideoStat(view: nil, reply: 0, like: nil, coin: -1, favorite: 1)
+        let next = try XCTUnwrap(PortraitFeedInteractionCounts(enabled: true, stat: partial))
+        XCTAssertEqual([next.likes, next.replies, next.coins, next.favorites], ["–", "0", "–", "1"])
+    }
+
+    func testInteractionLabelsFitShortScreensWithoutResizingTheButtons() {
+        for size in iPhonePortraitSizes + [CGSize(width: 320, height: 568)] {
+            let plain = PortraitFeedChromePolicy.interactionMetrics(containerWidth: size.width)
+            let counted = PortraitFeedChromePolicy.interactionMetrics(containerWidth: size.width, showsCounts: true)
+            XCTAssertEqual(plain.countHeight, 0)
+            XCTAssertEqual(plain.side, counted.side)
+            XCTAssertEqual(plain.iconSize, counted.iconSize)
+            XCTAssertGreaterThan(counted.countHeight, 0)
+            let center = size.height / 2 + PortraitFeedChromePolicy.columnCenterOffset(
+                containerHeight: size.height, sizing: counted)
+            let bottomControls: CGFloat = size.height >= 812 ? 150 : 116
+            XCTAssertGreaterThan(center - counted.columnHeight / 2, 120, "\(size)")
+            XCTAssertLessThan(center + counted.columnHeight / 2, size.height - bottomControls, "\(size)")
+        }
+    }
+
     func testInteractionButtonsScaleWithTheScreenWidth() {
         XCTAssertEqual(PortraitFeedChromePolicy.interactionMetrics(containerWidth: 390).side, 44)
         XCTAssertEqual(PortraitFeedChromePolicy.interactionMetrics(containerWidth: 375).side, 42)
