@@ -6,12 +6,94 @@ nonisolated private struct RootDisplayLayoutTraits: Equatable, Sendable {
         restrictsHomeFeedLayoutToAdaptiveGrid, isLandscape: Bool
 }
 
+/// Light/dark decisions for the root window. On a video page in light appearance the window is forced dark, so the
+/// status bar draws white over the black player, while pages keep rendering in light appearance.
+enum RootAppearancePolicy {
+    /// The appearance pages render in: the choice in settings, else the device setting.
+    static func contentColorScheme(appearanceMode: AppAppearanceMode, systemColorScheme: ColorScheme) -> ColorScheme {
+        appearanceMode.preferredColorScheme ?? systemColorScheme
+    }
+    static func usesVideoStatusBarContrast(
+        isRequested: Bool, contentColorScheme: ColorScheme, isDuoInnerDisplay: Bool, isDuoFoldedCoverDisplay: Bool
+    ) -> Bool {
+        isRequested && contentColorScheme != .dark && !isDuoInnerDisplay && !isDuoFoldedCoverDisplay
+    }
+    /// The color scheme the root asks of its window; `nil` lets the window follow the device.
+    static func windowColorScheme(usesVideoStatusBarContrast: Bool, appearanceMode: AppAppearanceMode) -> ColorScheme? {
+        usesVideoStatusBarContrast ? .dark : appearanceMode.preferredColorScheme
+    }
+}
+
+/// Reads the device's light/dark setting from the screen, which window and view overrides do not reach. The root view's
+/// own `@Environment(\.colorScheme)` cannot serve: its `.preferredColorScheme(.dark)` on video pages turns that value
+/// dark as well, and taking it for the device setting switched pages to dark appearance.
+enum RootSystemAppearance {
+    static func colorScheme(for style: UIUserInterfaceStyle) -> ColorScheme? {
+        switch style {
+        case .dark: .dark
+        case .light: .light
+        default: nil
+        }
+    }
+    static func colorScheme(in windowScene: UIWindowScene?) -> ColorScheme? {
+        guard let windowScene else { return nil }
+        return colorScheme(for: windowScene.screen.traitCollection.userInterfaceStyle)
+            ?? colorScheme(for: windowScene.traitCollection.userInterfaceStyle)
+    }
+}
+
+/// Reports the device's light/dark setting when the view joins a window and whenever the window scene's style changes,
+/// which still happens while the window itself is overridden.
+private struct RootSystemAppearanceObserver: UIViewRepresentable {
+    let onChange: (ColorScheme) -> Void
+    func makeUIView(context _: Context) -> ObserverView { ObserverView(onChange: onChange) }
+    func updateUIView(_ uiView: ObserverView, context _: Context) { uiView.onChange = onChange }
+    final class ObserverView: UIView {
+        var onChange: (ColorScheme) -> Void
+        private weak var observedScene: UIWindowScene?
+        private var sceneTraitRegistration: (any UITraitChangeRegistration)?
+        init(onChange: @escaping (ColorScheme) -> Void) {
+            self.onChange = onChange
+            super.init(frame: .zero)
+            backgroundColor = .clear
+            isUserInteractionEnabled = false
+        }
+        @available(*, unavailable) required init?(coder _: NSCoder) {
+            fatalError("init(coder:) has not been implemented")
+        }
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            observe(window?.windowScene)
+            scheduleReport()
+        }
+        private func observe(_ scene: UIWindowScene?) {
+            guard observedScene !== scene else { return }
+            if let sceneTraitRegistration {
+                observedScene?.unregisterForTraitChanges(sceneTraitRegistration)
+                self.sceneTraitRegistration = nil
+            }
+            observedScene = scene
+            sceneTraitRegistration = scene?.registerForTraitChanges([UITraitUserInterfaceStyle.self]) {
+                [weak self] (_: UIWindowScene, _: UITraitCollection) in self?.scheduleReport()
+            }
+        }
+        /// Reports on the next turn of the main queue so SwiftUI state never changes inside a view update.
+        private func scheduleReport() {
+            DispatchQueue.main.async { [weak self] in
+                guard let self, let scheme = RootSystemAppearance.colorScheme(in: self.window?.windowScene)
+                else { return }
+                self.onChange(scheme)
+            }
+        }
+    }
+}
+
 struct RootTabView: View {
     @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.colorScheme) private var systemColorScheme
-    @State private var usesVideoStatusBarContrast = false
+    @Environment(\.colorScheme) private var environmentColorScheme
+    @State private var isVideoStatusBarContrastRequested = false
     @State private var hidesPlaybackStatusBar = false
-    @State private var videoContentColorScheme: ColorScheme?
+    @State private var observedSystemColorScheme: ColorScheme?
     @State private var isDuoInnerFullscreenActive = RootTabView.initialDuoDisplayState().isInner
     @State private var isDuoFoldedCoverActive = RootTabView.initialDuoDisplayState().isCover
     @State private var isDuoVerticalBarSupported = RootTabView.initialDuoDisplayState().isVerticalBarSupported
@@ -64,10 +146,23 @@ struct RootTabView: View {
             containerSize: size, userInterfaceIdiom: idiom)
         return (isInner, isCover, isVerticalBarSupported)
     }
+    /// The device's light/dark setting. `environmentColorScheme` is only a fallback until the observer reports: on
+    /// video pages it carries this view's own dark window override.
+    private var systemColorScheme: ColorScheme { observedSystemColorScheme ?? environmentColorScheme }
+    private func refreshSystemColorScheme() {
+        guard
+            let scheme = RootSystemAppearance.colorScheme(
+                in: UIApplication.shared.playbackDetailForegroundKeyWindow?.windowScene)
+        else { return }
+        if observedSystemColorScheme != scheme { observedSystemColorScheme = scheme }
+    }
     var body: some View {
         let rootSettings = runtimeSettings.currentSnapshot(fallback: dependencies.libraryStore)
-        let resolvedContentScheme =
-            rootSettings.appearanceMode.preferredColorScheme ?? videoContentColorScheme ?? systemColorScheme
+        let resolvedContentScheme = RootAppearancePolicy.contentColorScheme(
+            appearanceMode: rootSettings.appearanceMode, systemColorScheme: systemColorScheme)
+        let usesVideoStatusBarContrast = RootAppearancePolicy.usesVideoStatusBarContrast(
+            isRequested: isVideoStatusBarContrastRequested, contentColorScheme: resolvedContentScheme,
+            isDuoInnerDisplay: isDuoInnerFullscreenActive, isDuoFoldedCoverDisplay: isDuoFoldedCoverActive)
         let disablesDuoVerticalBar =
             (isDuoInnerFullscreenActive || isDuoFoldedCoverActive)
             ? rootSettings.duoBarAxis.disablesVerticalBar : false
@@ -158,24 +253,18 @@ struct RootTabView: View {
                     return .handled
                 }
             ).environment(\.colorScheme, resolvedContentScheme).preferredColorScheme(
-                usesVideoStatusBarContrast ? .dark : rootSettings.appearanceMode.preferredColorScheme
-            ).onPreferenceChange(VideoDetailStatusBarContrastPreferenceKey.self) { active in
-                let resolvedAppearance = runtimeSettings.appearanceMode.preferredColorScheme ?? systemColorScheme
-                let effectiveActive =
-                    active && resolvedAppearance != .dark && !isDuoInnerFullscreenActive && !isDuoFoldedCoverActive
-                guard usesVideoStatusBarContrast != effectiveActive else { return }
-                videoContentColorScheme = effectiveActive ? systemColorScheme : nil
-                usesVideoStatusBarContrast = effectiveActive
+                RootAppearancePolicy.windowColorScheme(
+                    usesVideoStatusBarContrast: usesVideoStatusBarContrast,
+                    appearanceMode: rootSettings.appearanceMode)
+            ).onPreferenceChange(VideoDetailStatusBarContrastPreferenceKey.self) { requested in
+                if isVideoStatusBarContrastRequested != requested { isVideoStatusBarContrastRequested = requested }
             }.onPreferenceChange(PlaybackDetailStatusBarHiddenPreferenceKey.self) { hidden in
                 let effectiveHidden = (isDuoInnerFullscreenActive || isDuoFoldedCoverActive) ? false : hidden
                 if hidesPlaybackStatusBar != effectiveHidden { hidesPlaybackStatusBar = effectiveHidden }
-            }.onChange(of: systemColorScheme) { _, newScheme in
-                if (runtimeSettings.appearanceMode.preferredColorScheme ?? newScheme) == .dark,
-                    usesVideoStatusBarContrast
-                {
-                    videoContentColorScheme = nil
-                    usesVideoStatusBarContrast = false
-                }
+            }.onChange(of: environmentColorScheme) { _, _ in refreshSystemColorScheme() }.background {
+                RootSystemAppearanceObserver { scheme in
+                    if observedSystemColorScheme != scheme { observedSystemColorScheme = scheme }
+                }.frame(width: 0, height: 0).allowsHitTesting(false).accessibilityHidden(true)
             }.environment(
                 \.appContentColorScheme,
                 resolvedContentScheme
@@ -183,6 +272,7 @@ struct RootTabView: View {
                 InAppBrowserView(url: item.url).ignoresSafeArea().presentationSizing(.page)
                     .appSynchronizedSheetAppearance(colorScheme: resolvedContentScheme)
             }.presentsAppUpdateSheet(updateStore: dependencies.appUpdateStore).onAppear {
+                refreshSystemColorScheme()
                 runtimeSettings.bind(dependencies.libraryStore)
                 if AppOrientationLock.supportedOrientations == .portrait {
                     AppOrientationLock.reconcileDisplayOrientation(
@@ -233,7 +323,9 @@ struct RootTabView: View {
             .onChange(of: runtimeSettings.appIconStyle) { _, style in AppIconController.apply(style) }
             .onChange(of: scenePhase) { _, phase in
                 switch phase {
-                case .active: Task { await refreshHomeMessageUnreadIfNeeded() }
+                case .active:
+                    refreshSystemColorScheme()
+                    Task { await refreshHomeMessageUnreadIfNeeded() }
                 case .background: Task { await VideoPreloadCenter.shared.cancelMediaWarmups(clearCache: false) }
                 default: break
                 }
@@ -348,8 +440,8 @@ struct RootTabView: View {
             || (tab == .dynamic
                 && (rootSettings.visibleDynamicFeedKinds.count > 1
                     || rootSettings.visibleDynamicFeedLayoutModes.count > 1 || showsPageSwitcher))
-        let navigationBarColorScheme =
-            rootSettings.appearanceMode.preferredColorScheme ?? videoContentColorScheme ?? systemColorScheme
+        let navigationBarColorScheme = RootAppearancePolicy.contentColorScheme(
+            appearanceMode: rootSettings.appearanceMode, systemColorScheme: systemColorScheme)
         NavigationStack(path: detailPath) {
             attachRootDestinations(
                 to: rootTabContentWithChrome(for: tab, detailPath: detailPath).adaptiveDuoFullscreenChrome(
@@ -383,8 +475,8 @@ struct RootTabView: View {
         let hidesGlobalStatusBar = AdaptiveLayoutPolicy.shouldHideRootBrowsingStatusBar(
             isDuoInnerDisplay: isDuoInnerFullscreenActive, isDuoFoldedCoverDisplay: isDuoFoldedCoverActive,
             hidesPlaybackStatusBar: hidesPlaybackStatusBar)
-        let navigationBarColorScheme =
-            rootSettings.appearanceMode.preferredColorScheme ?? videoContentColorScheme ?? systemColorScheme
+        let navigationBarColorScheme = RootAppearancePolicy.contentColorScheme(
+            appearanceMode: rootSettings.appearanceMode, systemColorScheme: systemColorScheme)
         return NavigationStack(path: detailPath) {
             attachRootDestinations(
                 to: SearchView(
