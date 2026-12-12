@@ -488,7 +488,9 @@ nonisolated enum PortraitFeedPagingPolicy {
             do {
                 page = try await provider.nextPortraitFeedPage(excluding: Set(items.map(\.bvid)))
             } catch {
-                if Task.isCancelled || error is CancellationError { return .cancelled }
+                // Only this load being abandoned is a cancellation. A request cancelled elsewhere is a failure, so
+                // a user waiting at the end hears about it and can retry.
+                if Task.isCancelled { return .cancelled }
                 lastError = error
                 requests += 1
                 // An earlier provider (the related list) gives way to the recommendation stream.
@@ -594,17 +596,20 @@ nonisolated enum PortraitFeedPagingPolicy {
     private let anchorBVID: String
     private let api: BiliAPIClient
     private let libraryStore: LibraryStore
-    private var didRequest = false
+    private var didDeliver = false
     init(anchorBVID: String, api: BiliAPIClient, libraryStore: LibraryStore) {
         self.anchorBVID = anchorBVID
         self.api = api
         self.libraryStore = libraryStore
     }
     func nextPortraitFeedPage(excluding knownBVIDs: Set<String>) async throws -> PortraitFeedPage {
-        guard !didRequest else { return .exhausted }
-        didRequest = true
+        guard !didDeliver else { return .exhausted }
         let related = try await VideoPreloadCenter.shared.relatedVideos(
             for: anchorBVID, api: api, priority: .userInitiated)
+        // An abandoned load (collapsing to the detail page) drops this page, so it is offered again next time,
+        // from the related cache, instead of being skipped.
+        try Task.checkCancellation()
+        didDeliver = true
         let unblocked = HomeRecommendationFeedbackPolicy.filtered(
             related, blockedMIDs: libraryStore.blockedHomeRecommendationUPMIDs)
         return .videos(

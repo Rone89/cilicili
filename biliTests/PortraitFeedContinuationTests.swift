@@ -96,6 +96,28 @@ final class PortraitFeedContinuationTests: XCTestCase {
         XCTAssertEqual(related.requestCount, 1)
         XCTAssertEqual(recommend.requestCount, 2)
     }
+    @MainActor func testRelatedListIsOfferedAgainAfterAnAbandonedLoad() async throws {
+        let anchor = "BVportraitRelated\(UUID().uuidString.prefix(8))"
+        await VideoPreloadCenter.shared.storeRelatedVideos(videos(["RA", "RB", "RC"]), for: anchor)
+        let suite = "PortraitFeedContinuationTests.related.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let provider = PortraitFeedRelatedProvider(
+            anchorBVID: anchor, api: AppDependencies().api, libraryStore: LibraryStore(userDefaults: defaults))
+        // Collapsing to the detail page abandons the load that was asking for the related list.
+        let abandoned = Task { @MainActor in try await provider.nextPortraitFeedPage(excluding: []) }
+        abandoned.cancel()
+        switch await abandoned.result {
+        case .success(let page): XCTFail("an abandoned load must not use up the related list: \(page)")
+        case .failure(let error): XCTAssertTrue(error is CancellationError, "\(error)")
+        }
+        // Coming back to the portrait player still continues with the whole related list, then hands over.
+        let page = try await provider.nextPortraitFeedPage(excluding: [])
+        guard case .videos(let related) = page else { return XCTFail("expected the related list, got \(page)") }
+        XCTAssertEqual(related.map(\.bvid), ["RA", "RB", "RC"])
+        let after = try await provider.nextPortraitFeedPage(excluding: [])
+        XCTAssertEqual(after, .exhausted)
+    }
 
     // MARK: - Home entry
 
@@ -189,6 +211,24 @@ final class PortraitFeedContinuationTests: XCTestCase {
         session.page(.next)
         XCTAssertEqual(session.currentVideo?.bvid, "N1")
         await waitForLoad(session)
+    }
+    @MainActor func testARequestCancelledElsewhereIsAFailureNotASilentStop() async {
+        let recommend = ScriptedPortraitFeedProvider(responses: [.cancelledElsewhere, .videos(["N1"])])
+        var now = Date(timeIntervalSince1970: 1_800_000_000)
+        let (session, host, _) = makeSession(start: "A", candidates: [], providers: [recommend])
+        session.clock = { now }
+        session.advanceAfterPlaybackEnded(bvid: "A")
+        await waitForLoad(session)
+        // The load itself was not abandoned: the user waiting at the end hears about it and can swipe to retry.
+        XCTAssertNotNil(session.loadMoreErrorMessage)
+        XCTAssertEqual(host.notices.last, "加载失败，上滑重试")
+        XCTAssertNil(session.pendingAutoAdvanceBVID)
+        XCTAssertEqual(session.currentVideo?.bvid, "A")
+        now += PortraitFeedLoadPolicy.manualRetryInterval + 0.1
+        session.page(.next)
+        await waitForLoad(session)
+        XCTAssertEqual(session.items.map(\.bvid), ["A", "N1"])
+        XCTAssertEqual(session.currentVideo?.bvid, "A")
     }
     @MainActor func testOnlyOneLoadRunsAtATime() async {
         let recommend = ScriptedPortraitFeedProvider(responses: [.videos(["N1"]), .videos(["N2"])])
@@ -537,7 +577,7 @@ final class PortraitFeedContinuationTests: XCTestCase {
 }
 
 @MainActor private final class ScriptedPortraitFeedProvider: PortraitFeedPageProvider {
-    enum Response { case videos([String]), failure, exhausted }
+    enum Response { case videos([String]), failure, cancelledElsewhere, exhausted }
     private var responses: [Response]
     var holdsResponses = false
     var pgcIDs: Set<String> = []
@@ -562,6 +602,7 @@ final class PortraitFeedContinuationTests: XCTestCase {
                         pgcEpisodeID: pgcIDs.contains(id) ? 9 : nil)
                 })
         case .failure: throw URLError(.notConnectedToInternet)
+        case .cancelledElsewhere: throw CancellationError()
         case .exhausted: return .exhausted
         }
     }
