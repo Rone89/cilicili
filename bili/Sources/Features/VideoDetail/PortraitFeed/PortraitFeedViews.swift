@@ -81,7 +81,7 @@ struct PortraitFeedCollapseButton: View {
 
 /// Uploader and title above the portrait player's progress bar, as in the official client: avatar with a follow
 /// badge, name and follower count, then the title. The avatar opens the uploader's space and its badge follows;
-/// the rest lets swipes and taps reach the player underneath.
+/// a title longer than two lines expands on a tap. The rest lets swipes and taps reach the player underneath.
 struct PortraitFeedUploaderRow: View {
     @Environment(\.appThemeTintColor) private var appTintColor
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -89,6 +89,10 @@ struct PortraitFeedUploaderRow: View {
     @ObservedObject var interactionStore: VideoDetailInteractionRenderStore
     let onFollow: () -> Void
     let onOpenSpace: (VideoOwner) -> Void
+    /// Swipes that start on an expandable title still page between videos.
+    var pagingGestures: PlayerSurfacePortraitFeedGestures?
+    var maximumExpandedTitleHeight: CGFloat = PortraitFeedTitleExpansion.maximumExpandedHeight(containerHeight: 844)
+    var onTitleExpansionChanged: (Bool) -> Void = { _ in }
     var body: some View {
         let content = PortraitFeedUploaderRowContent(
             owner: store.owner, fanCountText: store.fanCountText, title: store.titleText,
@@ -107,8 +111,10 @@ struct PortraitFeedUploaderRow: View {
                     }
                 }
                 if let title = content.title {
-                    Text(title).font(.body).lineLimit(2).multilineTextAlignment(.leading)
-                        .fixedSize(horizontal: false, vertical: true).allowsHitTesting(false)
+                    PortraitFeedExpandableTitle(
+                        title: title, videoIdentity: store.videoIdentity,
+                        maximumExpandedHeight: maximumExpandedTitleHeight, pagingGestures: pagingGestures,
+                        onExpansionChanged: onTitleExpansionChanged)
                 }
                 if let notice = content.notice {
                     // As in the official client: an info mark and the notice, e.g. 含AI生成内容.
@@ -151,6 +157,154 @@ struct PortraitFeedUploaderRow: View {
                         .accessibilityLabel("关注 \(owner.name)").accessibilityIdentifier("ui.player.portraitFeed.follow")
                 }
             }
+    }
+}
+
+/// Expansion of the portrait player's title. It shows two lines; a longer title expands on a tap and collapses on
+/// another tap or when the player moves to another video. A title that fits stays plain text.
+nonisolated struct PortraitFeedTitleExpansion: Equatable, Sendable {
+    static let collapsedLineLimit = 2
+    private(set) var videoIdentity: String?
+    private(set) var isExpanded = false
+    /// The whole title needs more than two lines at the current width.
+    private(set) var isTruncated = false
+    /// Only a long or expanded title takes touches; any other title leaves them to the player.
+    var isInteractive: Bool { isTruncated || isExpanded }
+    /// Another video always starts collapsed. Returns true when an expanded title collapsed.
+    @discardableResult mutating func sync(videoIdentity: String) -> Bool {
+        guard self.videoIdentity != videoIdentity else { return false }
+        self.videoIdentity = videoIdentity
+        let wasExpanded = isExpanded
+        isExpanded = false
+        isTruncated = false
+        return wasExpanded
+    }
+    /// Heights of the whole title and of its two-line form at the same width.
+    mutating func updateMeasurement(fullHeight: CGFloat, collapsedHeight: CGFloat) {
+        isTruncated = Self.isTruncated(fullHeight: fullHeight, collapsedHeight: collapsedHeight)
+    }
+    static func isTruncated(fullHeight: CGFloat, collapsedHeight: CGFloat) -> Bool {
+        fullHeight.isFinite && collapsedHeight > 0 && fullHeight - collapsedHeight > 1
+    }
+    /// Returns true when the state changed. A title that fits in two lines never expands.
+    @discardableResult mutating func toggle() -> Bool {
+        guard isInteractive else { return false }
+        isExpanded.toggle()
+        return true
+    }
+    /// Tallest an expanded title grows before it scrolls: a quarter of the screen, kept between 120 and 260 pt so
+    /// it stays clear of the interaction column and leaves the progress bar where it is.
+    static func maximumExpandedHeight(containerHeight: CGFloat) -> CGFloat {
+        guard containerHeight.isFinite, containerHeight > 0 else { return 120 }
+        return min(max((containerHeight * 0.25).rounded(), 120), 260)
+    }
+}
+
+/// The portrait player's title. Taps on a long title expand or collapse it; a vertical swipe on it still pages,
+/// unless the expanded title is tall enough to scroll.
+struct PortraitFeedExpandableTitle: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let title: String
+    let videoIdentity: String
+    let maximumExpandedHeight: CGFloat
+    let pagingGestures: PlayerSurfacePortraitFeedGestures?
+    let onExpansionChanged: (Bool) -> Void
+    @State private var expansion = PortraitFeedTitleExpansion()
+    @State private var fullHeight: CGFloat = 0
+    @State private var collapsedHeight: CGFloat = 0
+    @State private var dragMode = DragMode.undecided
+    @GestureState private var isDragging = false
+    private enum DragMode { case undecided, paging, ignored }
+    private var isScrollable: Bool { expansion.isExpanded && fullHeight > maximumExpandedHeight }
+    var body: some View {
+        let isScrollable = isScrollable
+        titleContent(isScrollable: isScrollable)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(alignment: .topLeading) { measurement }
+            .contentShape(Rectangle())
+            .onTapGesture { toggle() }
+            .simultaneousGesture(pagingDrag, including: isScrollable || pagingGestures == nil ? .subviews : .all)
+            .allowsHitTesting(expansion.isInteractive)
+            .onAppear { syncVideo() }
+            .onChange(of: videoIdentity) { _, _ in syncVideo() }
+            .onChange(of: isDragging) { _, dragging in
+                guard !dragging else { return }
+                // A drag that ends normally resets `dragMode` in `onEnded`; one cancelled by the system does not.
+                Task { @MainActor in
+                    await Task.yield()
+                    guard !isDragging, dragMode != .undecided else { return }
+                    if dragMode == .paging { pagingGestures?.onPagingEnded(0, 0, true) }
+                    dragMode = .undecided
+                }
+            }
+            .onDisappear {
+                if expansion.isExpanded { onExpansionChanged(false) }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(title)
+            .accessibilityAddTraits(expansion.isInteractive ? .isButton : [])
+            .accessibilityHint(expansion.isInteractive ? (expansion.isExpanded ? "收起标题" : "展开完整标题") : "")
+            .accessibilityAction { toggle() }
+            .accessibilityIdentifier("ui.player.portraitFeed.title")
+    }
+    @ViewBuilder private func titleContent(isScrollable: Bool) -> some View {
+        if isScrollable {
+            ScrollView(.vertical) {
+                titleText(lineLimit: nil)
+            }.frame(height: maximumExpandedHeight).scrollBounceBehavior(.basedOnSize)
+                .accessibilityIdentifier("ui.player.portraitFeed.titleScroll")
+        } else {
+            titleText(lineLimit: expansion.isExpanded ? nil : PortraitFeedTitleExpansion.collapsedLineLimit)
+        }
+    }
+    private func titleText(lineLimit: Int?) -> some View {
+        Text(title).font(.body).lineLimit(lineLimit).multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+    }
+    /// The whole title and its two-line form, measured at the row's width without being drawn.
+    private var measurement: some View {
+        ZStack(alignment: .topLeading) {
+            titleText(lineLimit: nil).onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                fullHeight = height
+                expansion.updateMeasurement(fullHeight: fullHeight, collapsedHeight: collapsedHeight)
+            }
+            titleText(lineLimit: PortraitFeedTitleExpansion.collapsedLineLimit)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                    collapsedHeight = height
+                    expansion.updateMeasurement(fullHeight: fullHeight, collapsedHeight: collapsedHeight)
+                }
+        }.hidden().allowsHitTesting(false).accessibilityHidden(true)
+    }
+    private var pagingDrag: some Gesture {
+        DragGesture(minimumDistance: 10, coordinateSpace: .global)
+            .updating($isDragging) { _, state, _ in state = true }
+            .onChanged { value in
+                guard let pagingGestures else { return }
+                if dragMode == .undecided {
+                    let translation = value.translation
+                    dragMode =
+                        abs(translation.height) > abs(translation.width) && pagingGestures.onPagingBegan()
+                        ? .paging : .ignored
+                }
+                if dragMode == .paging { pagingGestures.onPagingChanged(value.translation.height) }
+            }
+            .onEnded { value in
+                if dragMode == .paging {
+                    pagingGestures?.onPagingEnded(value.translation.height, value.velocity.height, false)
+                }
+                dragMode = .undecided
+            }
+    }
+    private func syncVideo() {
+        let wasExpanded = expansion.isExpanded
+        expansion.sync(videoIdentity: videoIdentity)
+        expansion.updateMeasurement(fullHeight: fullHeight, collapsedHeight: collapsedHeight)
+        if wasExpanded, !expansion.isExpanded { onExpansionChanged(false) }
+    }
+    private func toggle() {
+        var didChange = false
+        withAnimation(reduceMotion ? nil : .smooth(duration: 0.28)) { didChange = expansion.toggle() }
+        if didChange { onExpansionChanged(expansion.isExpanded) }
     }
 }
 

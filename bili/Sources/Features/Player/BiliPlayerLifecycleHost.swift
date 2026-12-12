@@ -155,6 +155,8 @@ struct PlayerSurfaceSnapshot: Equatable {
     @Published private(set) var opacity = 1.0
     @Published private(set) var acceptsHitTesting = true
     private var isAutoHideSuspended = false
+    /// The portrait player's expanded title: the controls stay while it is being read.
+    private var isReadingHoldActive = false
     private var autoHideTask, hideCompletionTask: Task<Void, Never>?
     /// The portrait feed reuses the same player surface when entering and leaving fullscreen.
     /// Set all three groups together, including their hit targets, and cancel work from the previous mode.
@@ -178,6 +180,17 @@ struct PlayerSurfaceSnapshot: Equatable {
             scheduleAutoHide(showsPlaybackControls: showsPlaybackControls, isLayoutTransitioning: isLayoutTransitioning)
         }
     }
+    /// Holds the controls while an expanded title is read; releasing it restarts the usual timer.
+    func setReadingHold(_ isHeld: Bool, showsPlaybackControls: Bool) {
+        guard isReadingHoldActive != isHeld else { return }
+        isReadingHoldActive = isHeld
+        if isHeld {
+            cancelAutoHide()
+        } else {
+            scheduleAutoHide(showsPlaybackControls: showsPlaybackControls, isLayoutTransitioning: false)
+        }
+    }
+    var isReadingHeld: Bool { isReadingHoldActive }
     func showAndSchedule(showsPlaybackControls: Bool, isLayoutTransitioning: Bool) {
         show(scheduleAutoHide: true, animated: !isLayoutTransitioning, showsPlaybackControls: showsPlaybackControls,
             isLayoutTransitioning: isLayoutTransitioning)
@@ -266,7 +279,8 @@ struct PlayerSurfaceSnapshot: Equatable {
         }
     }
     func scheduleAutoHide(showsPlaybackControls: Bool, isLayoutTransitioning: Bool) {
-        guard mode != .pinned, showsPlaybackControls, isVisible, !isLayoutTransitioning, !isAutoHideSuspended
+        guard mode != .pinned, showsPlaybackControls, isVisible, !isLayoutTransitioning, !isAutoHideSuspended,
+            !isReadingHoldActive
         else { return }
         cancelAutoHide()
         if UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning { return }
@@ -280,7 +294,7 @@ struct PlayerSurfaceSnapshot: Equatable {
         autoHideTask = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 3_000_000_000)
             guard let self, !Task.isCancelled, self.mode != .pinned, !self.isAutoHideSuspended,
-                !UIAccessibility.isVoiceOverRunning, !UIAccessibility.isSwitchControlRunning
+                !self.isReadingHoldActive, !UIAccessibility.isVoiceOverRunning, !UIAccessibility.isSwitchControlRunning
             else { return }
             self.autoHideTask = nil
             self.hide(animated: true)

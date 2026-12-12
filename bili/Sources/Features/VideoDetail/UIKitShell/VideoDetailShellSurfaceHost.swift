@@ -2415,7 +2415,13 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
                     playbackControlsVisibility.scheduleAutoHide(showsPlaybackControls: true, isLayoutTransitioning: false)
                     detailViewModel.followFromPortraitFeed()
                 },
-                onOpenSpace: { owner in detailViewModel.portraitFeedDetailActions?.openUploaderSpace(owner) }))
+                onOpenSpace: { owner in detailViewModel.portraitFeedDetailActions?.openUploaderSpace(owner) },
+                pagingGestures: portraitFeedGestures,
+                maximumExpandedTitleHeight: PortraitFeedTitleExpansion.maximumExpandedHeight(
+                    containerHeight: UIApplication.shared.playbackDetailForegroundKeyWindow?.bounds.height ?? 0),
+                onTitleExpansionChanged: { isExpanded in
+                    playbackControlsVisibility.setReadingHold(isExpanded, showsPlaybackControls: true)
+                }))
     }
     private var portraitFeedFullscreenToggleOverride: PlayerFullscreenToggleOverride? {
         guard portraitFeedShowsRotateControl else { return nil }
