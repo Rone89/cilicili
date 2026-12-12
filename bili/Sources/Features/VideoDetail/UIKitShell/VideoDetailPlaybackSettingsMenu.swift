@@ -1377,6 +1377,13 @@ struct SurfaceOnlyMoreControlsSheet: View {
                                 PlaybackSettingsRowLabel(
                                     title: "显示互动数量", subtitle: "在按钮下方显示点赞、评论、投币和收藏数", systemImage: "number")
                             }.accessibilityIdentifier("ui.player.portraitFeed.interactionCounts")
+                            Toggle(isOn: Binding(
+                                get: { libraryStore.portraitFeedAutoAdvanceEnabled },
+                                set: { libraryStore.setPortraitFeedAutoAdvanceEnabled($0) }
+                            )) {
+                                PlaybackSettingsRowLabel(
+                                    title: "播完自动切到下一条", subtitle: "关闭时按原播放顺序播放", systemImage: "forward.end.fill")
+                            }.accessibilityIdentifier("ui.player.portraitFeed.autoAdvance")
                         }
                     }
                 }

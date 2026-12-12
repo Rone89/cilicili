@@ -48,13 +48,16 @@ nonisolated enum HomeFeedVisibleChangeDetector {
 @MainActor final class HomeFeedPageCoordinator {
     let api: BiliAPIClient
     let libraryStore: LibraryStore
+    /// The home feed uses `.home`; the portrait player's own stream pages a separate cursor (Issue #78).
+    let recommendCursorScope: RecommendFeedCursorScope
     var freshIndex = 0
     var popularPage = 1
     private var appDuplicatePullOffset = 0
     private var lastAppDuplicatePullAt: Date?
-    init(api: BiliAPIClient, libraryStore: LibraryStore) {
+    init(api: BiliAPIClient, libraryStore: LibraryStore, recommendCursorScope: RecommendFeedCursorScope = .home) {
         self.api = api
         self.libraryStore = libraryStore
+        self.recommendCursorScope = recommendCursorScope
     }
     func usesGuestRecommendDiversity(for mode: HomeFeedMode) -> Bool {
         mode == .recommend && libraryStore.guestModeEnabled
@@ -117,7 +120,8 @@ nonisolated enum HomeFeedVisibleChangeDetector {
                     try await fetchGuestRecommendPage(excluding: existingIDs, minimumFreshCount: 10, maximumAttempts: 4)
                 )
             }
-            return filterFeedRecommendations(try await api.fetchRecommendFeed(freshIndex: freshIndex))
+            return filterFeedRecommendations(
+                try await api.fetchRecommendFeed(freshIndex: freshIndex, cursorScope: recommendCursorScope))
         case .popular: return try await api.fetchPopularVideos(page: popularPage)
         }
     }
@@ -151,7 +155,8 @@ nonisolated enum HomeFeedVisibleChangeDetector {
                         lastAppDuplicatePullAt = Date()
                     }
                     let filtered = filterFeedRecommendations(
-                        try await api.fetchRecommendFeed(freshIndex: freshIndex, limit: maximumFreshCount))
+                        try await api.fetchRecommendFeed(
+                            freshIndex: freshIndex, limit: maximumFreshCount, cursorScope: recommendCursorScope))
                     lastFiltered = filtered
                     guard !excluded.isEmpty else { return filtered }
                     for video in filtered where !video.id.isEmpty && !excluded.contains(video.id) {
@@ -192,7 +197,8 @@ nonisolated enum HomeFeedVisibleChangeDetector {
             for attempt in 0..<5 {
                 if attempt > 0 { freshIndex += 1 }
                 let filtered = filterFeedRecommendations(
-                    try await api.fetchRecommendFeed(freshIndex: freshIndex, limit: maximumFreshCount))
+                    try await api.fetchRecommendFeed(
+                        freshIndex: freshIndex, limit: maximumFreshCount, cursorScope: recommendCursorScope))
                 lastPage = filtered
                 if HomeFeedVisibleChangeDetector.hasVisibleChange(in: filtered, comparedTo: previousIDs) {
                     return filtered
@@ -210,12 +216,14 @@ nonisolated enum HomeFeedVisibleChangeDetector {
         var lastRawPage = [VideoItem]()
         for attempt in 0..<maximumAttempts {
             if attempt > 0 { freshIndex += 1 }
-            let page = try await api.fetchRecommendFeed(freshIndex: freshIndex, limit: maximumFreshCount)
+            let page = try await api.fetchRecommendFeed(
+                freshIndex: freshIndex, limit: maximumFreshCount, cursorScope: recommendCursorScope)
             lastRawPage = page
             accumulator.append(page)
             if accumulator.hasEnoughFreshVideos { break }
         }
-        HomeGuestRecommendState.storeNextFreshIndex(after: freshIndex)
+        // Only the home feed advances the shared guest cursor; another stream reads it but never moves it.
+        if recommendCursorScope == .home { HomeGuestRecommendState.storeNextFreshIndex(after: freshIndex) }
         return accumulator.resolvedPage(lastRawPage: lastRawPage)
     }
     func fetchUniqueRecommendRefreshPage(
@@ -227,7 +235,8 @@ nonisolated enum HomeFeedVisibleChangeDetector {
         var lastRawPage = [VideoItem]()
         for attempt in 0..<maximumAttempts {
             if attempt > 0 { freshIndex += 1 }
-            let page = try await api.fetchRecommendFeed(freshIndex: freshIndex, limit: maximumFreshCount)
+            let page = try await api.fetchRecommendFeed(
+                freshIndex: freshIndex, limit: maximumFreshCount, cursorScope: recommendCursorScope)
             lastRawPage = page
             for video in page where !video.id.isEmpty && !excludedIDs.contains(video.id) {
                 if freshIDs.insert(video.id).inserted {

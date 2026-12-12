@@ -128,15 +128,8 @@ nonisolated enum HomePortraitPlaybackPolicy {
     func cancel() { pending = nil }
 }
 
+/// The portrait player reads the loaded recommendations and never pages the home feed: its own stream continues
+/// after them (`PortraitFeedRecommendProvider`).
 extension HomeViewModel: PortraitFeedSource {
     var portraitFeedVideos: [VideoItem] { mode == .recommend ? videos : [] }
-    var portraitFeedLoadMoreErrorMessage: String? { loadMoreErrorMessage }
-    func loadMorePortraitFeed() async {
-        guard mode == .recommend, !videos.isEmpty else { return }
-        if loadMoreErrorMessage != nil {
-            await retryLoadMore()
-        } else {
-            await loadMoreIfNeeded(current: videos.last)
-        }
-    }
 }

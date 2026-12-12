@@ -1,4 +1,32 @@
 import Foundation
+import UIKit
+
+/// 播完自动切到下一条 (Issue #78): what a natural end of the current video does in the portrait player.
+nonisolated enum PortraitFeedAutoAdvancePolicy {
+    enum Decision: Equatable, Sendable {
+        /// The setting is off or the portrait player is not on screen: the playback order applies as before.
+        case keepPlaybackOrder
+        /// Page to the next video of the portrait feed instead of the playback order.
+        case advance
+        /// Neither pages nor runs the playback order (in the background, or after a drag to the end).
+        case stayAtEnd
+    }
+    /// A seek this close before the end means the user's drag, not the video, reached the end.
+    static let recentUserSeekInterval: TimeInterval = 1.5
+    static func decision(
+        isEnabled: Bool, isPresentationActive: Bool, isApplicationActive: Bool, isPortraitPlayerOnScreen: Bool,
+        isUserSeeking: Bool, secondsSinceUserSeek: TimeInterval?
+    ) -> Decision {
+        guard isEnabled, isPresentationActive else { return .keepPlaybackOrder }
+        guard isApplicationActive else { return .stayAtEnd }
+        guard isPortraitPlayerOnScreen else { return .keepPlaybackOrder }
+        if isUserSeeking { return .stayAtEnd }
+        if let secondsSinceUserSeek, secondsSinceUserSeek >= 0, secondsSinceUserSeek < recentUserSeekInterval {
+            return .stayAtEnd
+        }
+        return .advance
+    }
+}
 
 /// Portrait player behavior of the detail view model (Issue #78). Swiping reuses the in-place content switch
 /// that 合集 episodes use, so the page, its player session, danmaku, history and settings stay the same objects.
@@ -15,16 +43,17 @@ extension VideoDetailViewModel {
     }
     /// Switches the page to `video` without leaving it. Only the current video plays, outputs audio and
     /// reports history; every pending request of the previous video is cancelled or ignored on arrival.
-    func switchToPortraitFeedVideo(_ video: VideoItem) {
+    /// `startsPlayback` is 播完自动切到下一条: the next video plays although the one before has stopped at its end.
+    func switchToPortraitFeedVideo(_ video: VideoItem, startsPlayback: Bool = false) {
         guard allowsPortraitFeedPaging, !VideoListenQueueBuilder.representsSameVideo(video, detail) else { return }
         playbackCompletionTask?.cancel()
         playbackCompletionTask = nil
         playbackCompletionTaskToken = nil
         cancelSupplementalWork()
         cancelRelatedLoadingTask()
-        isAwaitingInitialManualPlayback = !libraryStore.videoDetailAutoplayEnabled
+        isAwaitingInitialManualPlayback = !startsPlayback && !libraryStore.videoDetailAutoplayEnabled
         isAwaitingRelatedVideoReturnPlayback = false
-        pendingAutomaticPlaybackIntent = nil
+        pendingAutomaticPlaybackIntent = startsPlayback ? true : nil
         if playbackOptions.recordsPlaybackHistory { libraryStore.recordSessionWatchedVideo(bvid: video.bvid) }
         let targetCID = Self.portraitPlaybackCID(for: video)
         applySwitchedVideoContent(
@@ -53,7 +82,7 @@ extension VideoDetailViewModel {
         }
         PlayerMetricsLog.record(
             .playbackRecovery, metricsID: video.bvid, title: video.title,
-            message: "portraitFeed action=switch target=\(video.bvid)")
+            message: "portraitFeed action=switch target=\(video.bvid) auto=\(startsPlayback ? 1 : 0)")
     }
     nonisolated static func portraitPlaybackCID(for video: VideoItem) -> Int? {
         if let cid = video.cid, cid > 0 { return cid }
@@ -106,7 +135,8 @@ extension VideoDetailViewModel {
             && !isPlaybackTerminatedForNavigation
     }
     /// A page that came from the portrait player goes back to it. Any other page starts one with its own video
-    /// first and its related videos after it; swiping past the last one shows a notice.
+    /// first and its related videos after it; past those the session loads the whole related list, then
+    /// recommendations of its own, so swiping keeps going.
     func enterPortraitFeedPresentation() {
         guard canEnterPortraitFeedPresentation else { return }
         if let portraitFeed {
@@ -167,6 +197,34 @@ extension VideoDetailViewModel {
             }
         }
     }
+    /// 播完自动切到下一条: on a natural end in the portrait player, page to the next video instead of running the
+    /// playback order. Returns true when the portrait feed handled the end, so the order never runs as well.
+    func handlePortraitFeedPlaybackEndIfNeeded() -> Bool {
+        guard let portraitFeed else { return false }
+        let player = stablePlayerViewModel
+        let window = UIApplication.shared.playbackDetailForegroundKeyWindow
+        let decision = PortraitFeedAutoAdvancePolicy.decision(
+            isEnabled: libraryStore.portraitFeedAutoAdvanceEnabled,
+            isPresentationActive: portraitFeed.isPresentationActive,
+            isApplicationActive: UIApplication.shared.applicationState == .active,
+            isPortraitPlayerOnScreen: window.map { $0.bounds.height > $0.bounds.width } ?? false,
+            isUserSeeking: player?.isUserSeeking == true,
+            secondsSinceUserSeek: player?.lastUserSeekAt.map { Date().timeIntervalSince($0) })
+        switch decision {
+        case .keepPlaybackOrder: return false
+        case .stayAtEnd:
+            PlayerMetricsLog.record(
+                .playbackRecovery, metricsID: detail.bvid, title: detail.title,
+                message: "portraitFeed action=autoAdvanceHeld")
+            return true
+        case .advance:
+            PlayerMetricsLog.record(
+                .playbackRecovery, metricsID: detail.bvid, title: detail.title,
+                message: "portraitFeed action=autoAdvance")
+            portraitFeed.advanceAfterPlaybackEnded(bvid: detail.bvid)
+            return true
+        }
+    }
     /// Collapsing to the regular detail page: paging stops and the inline content skipped while swiping loads.
     func endPortraitFeedPresentation() {
         guard let portraitFeed, portraitFeed.isPresentationActive else { return }
@@ -175,5 +233,20 @@ extension VideoDetailViewModel {
         portraitFeedNeedsInlineContentReload = false
         scheduleRelatedLoadIfNeeded()
         beginInitialCommentsLoadIfNeeded(waitForPlaybackStart: false)
+    }
+}
+
+extension VideoDetailViewModel: PortraitFeedSessionHost {
+    func showPortraitFeedNotice(_ message: String) {
+        transientFeedbackToast = VideoDetailTransientToast(message: message)
+    }
+    func portraitFeedWatchedBVIDs() -> Set<String> { libraryStore.watchedVideoBVIDs() }
+    /// A next page that arrives late only advances while the ended video is still shown, still at its end, the
+    /// app is in front and the setting is still on. Replaying, leaving or swiping cancels it.
+    func canFinishPortraitFeedAutoAdvance(from bvid: String) -> Bool {
+        libraryStore.portraitFeedAutoAdvanceEnabled && isPortraitFeedPresentationActive
+            && isCurrentVideoContext(bvid: bvid) && !isPlaybackInvalidatedForNavigation
+            && !isPlaybackTerminatedForNavigation && stablePlayerViewModel?.playbackPhase == .ended
+            && UIApplication.shared.applicationState == .active
     }
 }

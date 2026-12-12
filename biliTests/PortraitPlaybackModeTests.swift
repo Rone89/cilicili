@@ -370,29 +370,30 @@ final class PortraitPlaybackModeTests: XCTestCase {
         XCTAssertNil(VideoDetailViewModel.portraitPlaybackCID(for: video("A")))
     }
 
-    @MainActor func testSessionMergesSourcePagesWithoutMovingCurrentVideo() async {
+    @MainActor func testSessionMergesWhatTheHomeFeedGainedWithoutMovingCurrentVideo() async {
         let source = FakePortraitFeedSource(videos: [video("A"), video("B"), video("C")])
-        source.nextPage = [video("D"), video("E")]
         let session = PortraitFeedSession(
-            startVideo: video("B"), candidates: source.portraitFeedVideos, source: source)
+            startVideo: video("B"), candidates: source.portraitFeedVideos, source: source, providers: [])
         XCTAssertEqual(session.currentVideo?.bvid, "B")
         XCTAssertEqual(session.neighbor(.previous)?.bvid, "A")
         XCTAssertEqual(session.neighbor(.next)?.bvid, "C")
+        // The home feed loaded a page on its own; the portrait player picks it up without paging the home feed.
+        source.append([video("D"), video("E")])
         session.loadMoreIfNeeded()
-        for _ in 0..<50 where session.isLoadingMore { await Task.yield() }
         XCTAssertEqual(session.items.map(\.bvid), ["A", "B", "C", "D", "E"])
         XCTAssertEqual(session.currentVideo?.bvid, "B")
-        XCTAssertEqual(source.loadMoreCount, 1)
+        XCTAssertFalse(session.isLoadingMore)
     }
     @MainActor func testEndedSessionStopsPaginationAndPaging() {
         let source = FakePortraitFeedSource(videos: [video("A")])
+        let provider = CountingPortraitFeedProvider()
         let session = PortraitFeedSession(
-            startVideo: video("A"), candidates: source.portraitFeedVideos, source: source)
+            startVideo: video("A"), candidates: source.portraitFeedVideos, source: source, providers: [provider])
         session.endPresentation()
         XCTAssertFalse(session.isPresentationActive)
         session.loadMoreIfNeeded(force: true)
         XCTAssertFalse(session.isLoadingMore)
-        XCTAssertEqual(source.loadMoreCount, 0)
+        XCTAssertEqual(provider.requestCount, 0)
         XCTAssertFalse(session.beginPagingGesture())
     }
     @MainActor func testResumedSessionContinuesFromTheVideoOnScreen() {
@@ -575,13 +576,14 @@ final class PortraitPlaybackModeTests: XCTestCase {
 
 @MainActor private final class FakePortraitFeedSource: PortraitFeedSource {
     private(set) var portraitFeedVideos: [VideoItem]
-    var portraitFeedLoadMoreErrorMessage: String?
-    var nextPage: [VideoItem] = []
-    private(set) var loadMoreCount = 0
     init(videos: [VideoItem]) { portraitFeedVideos = videos }
-    func loadMorePortraitFeed() async {
-        loadMoreCount += 1
-        portraitFeedVideos += nextPage
-        nextPage = []
+    func append(_ videos: [VideoItem]) { portraitFeedVideos += videos }
+}
+
+@MainActor private final class CountingPortraitFeedProvider: PortraitFeedPageProvider {
+    private(set) var requestCount = 0
+    func nextPortraitFeedPage(excluding knownBVIDs: Set<String>) async throws -> PortraitFeedPage {
+        requestCount += 1
+        return .videos([])
     }
 }

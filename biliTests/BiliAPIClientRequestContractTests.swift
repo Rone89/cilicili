@@ -3743,6 +3743,30 @@ final class BiliAPIClientRequestContractTests: H264PlaybackTestCase {
         XCTAssertEqual(results.map(\.count), [0, 0])
         XCTAssertEqual(recorder.requests.filter { $0.url?.path == "/x/web-interface/wbi/index/top/feed/rcmd" }.count, 1)
     }
+    /// Issue #78: the portrait player's stream never joins (or hands its result to) a home request in flight.
+    @MainActor func testPortraitRecommendStreamDoesNotShareTheHomeRequest() async throws {
+        await BiliAPIResponseMemoryCache.shared.clear()
+        let recorder = RequestContractRecorder()
+        RequestContractURLProtocol.install { request in
+            recorder.record(request)
+            if request.url?.path == "/x/web-interface/nav" {
+                return Self.response(
+                    for: request,
+                    body:
+                        #"{"code":0,"data":{"wbi_img":{"img_url":"https://i.example.com/abc.png","sub_url":"https://i.example.com/def.png"}}}"#
+                )
+            }
+            Thread.sleep(forTimeInterval: 0.15)
+            return Self.response(for: request, body: #"{"code":0,"data":{"item":[]}}"#)
+        }
+        defer { RequestContractURLProtocol.reset() }
+        let api = try makeAPI(cookieHeader: "SESSDATA=session-value; DedeUserID=1001", recommendSource: .web)
+        async let home = api.fetchRecommendFeed(freshIndex: 6, limit: 8)
+        async let portrait = api.fetchRecommendFeed(freshIndex: 6, limit: 8, cursorScope: .portraitFeed)
+        let results = try await [home, portrait]
+        XCTAssertEqual(results.map(\.count), [0, 0])
+        XCTAssertEqual(recorder.requests.filter { $0.url?.path == "/x/web-interface/wbi/index/top/feed/rcmd" }.count, 2)
+    }
     @MainActor func testVideoHistoryReportsWebHeartbeatBodyAndReferer() async throws {
         let requestExpectation = expectation(description: "history heartbeat request captured")
         let recorder = RequestContractRecorder()

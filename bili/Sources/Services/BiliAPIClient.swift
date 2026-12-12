@@ -204,6 +204,9 @@ actor BiliAPIClientState {
     private var uploaderProfileTasks: [Int: Task<UploaderProfile, Error>] = [:]
     private var appRecommendFeedIndex: Int?
     private var appFallbackWebFreshIndex = 0
+    /// The portrait player's own recommendation cursor (Issue #78), kept apart from the home feed's.
+    private var portraitAppRecommendFeedIndex: Int?
+    private var portraitAppFallbackWebFreshIndex = 0
     private let startupWBIHealth = StartupWBIHealthStore()
     private let startupWBIRouteHints = StartupWBIRouteHintStore()
     private var playURLFailureCache: [String: CachedPlayURLFailure] = [:]
@@ -247,6 +250,8 @@ actor BiliAPIClientState {
     func clearHomeRecommendState() {
         appRecommendFeedIndex = nil
         appFallbackWebFreshIndex = 0
+        portraitAppRecommendFeedIndex = nil
+        portraitAppFallbackWebFreshIndex = 0
         prewarmedHomeRecommend = nil
         foregroundClaimedPrewarmKeys.removeAll()
         videoListTasks = videoListTasks.filter { !$0.key.hasPrefix("recommend|") }
@@ -275,13 +280,31 @@ actor BiliAPIClientState {
         videoListTasks[key] = nil
         foregroundClaimedPrewarmKeys.remove(key)
     }
-    func appRecommendFeedIndex(defaulting defaultIndex: Int) -> Int { appRecommendFeedIndex ?? defaultIndex }
-    func setAppRecommendFeedIndex(_ index: Int?) { appRecommendFeedIndex = (index ?? 0) > 0 ? index : nil }
-    func nextAppFallbackWebFreshIndex(for requestedFreshIndex: Int) -> Int {
+    func appRecommendFeedIndex(defaulting defaultIndex: Int, scope: RecommendFeedCursorScope = .home) -> Int {
+        switch scope {
+        case .home: appRecommendFeedIndex ?? defaultIndex
+        case .portraitFeed: portraitAppRecommendFeedIndex ?? defaultIndex
+        }
+    }
+    func setAppRecommendFeedIndex(_ index: Int?, scope: RecommendFeedCursorScope = .home) {
+        let stored = (index ?? 0) > 0 ? index : nil
+        switch scope {
+        case .home: appRecommendFeedIndex = stored
+        case .portraitFeed: portraitAppRecommendFeedIndex = stored
+        }
+    }
+    func nextAppFallbackWebFreshIndex(for requestedFreshIndex: Int, scope: RecommendFeedCursorScope = .home) -> Int {
         guard requestedFreshIndex == 0 else { return requestedFreshIndex }
-        let current = appFallbackWebFreshIndex
-        appFallbackWebFreshIndex += 1
-        return current
+        switch scope {
+        case .home:
+            let current = appFallbackWebFreshIndex
+            appFallbackWebFreshIndex += 1
+            return current
+        case .portraitFeed:
+            let current = portraitAppFallbackWebFreshIndex
+            portraitAppFallbackWebFreshIndex += 1
+            return current
+        }
     }
     func videoDetailTask(for bvid: String) -> Task<VideoItem, Error>? { videoDetailTasks[bvid] }
     func setVideoDetailTask(_ task: Task<VideoItem, Error>, for bvid: String) { videoDetailTasks[bvid] = task }
