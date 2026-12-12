@@ -646,7 +646,11 @@ struct VideoRotationFrameReportFloatingWindow: View {
             (isFullscreenStageActive && rotationCoordinator.isInPlaceFullscreen)
             ? false
             : rotationCoordinator.layoutLandscape
-        let effectiveIsPortraitFullscreen = isFullscreenStageActive ? false : rotationCoordinator.isPortraitFullscreen
+        // The portrait player keeps the page laid out fullscreen even while the rotation stage borrows the
+        // surface or a pop gesture runs, so it returns to the same frame it left.
+        let effectiveIsPortraitFullscreen =
+            viewModel.isPortraitFeedPresentationActive
+            || (isFullscreenStageActive ? false : rotationCoordinator.isPortraitFullscreen)
         let targetMode = AdaptiveLayoutPolicy.videoDetailMode(
             containerSize: size, horizontalSizeClass: horizontalSizeClass,
             isFullscreenActive: effectiveIsLandscape || effectiveIsPortraitFullscreen,
@@ -1466,6 +1470,52 @@ struct VideoRotationFrameReportFloatingWindow: View {
     }
 }
 
+/// Keep recovery reachable before a surface exists and while the last video's surface is retained.
+@MainActor private struct PortraitFeedRecoveryOverlay: View {
+    @ObservedObject var store: VideoDetailPlayerPlaceholderRenderStore
+    @ObservedObject var session: PortraitFeedSession
+    let viewModel: VideoDetailViewModel
+    let collapse: () -> Void
+    @State private var retrying = false
+
+    private var failure: String? {
+        if let message = store.failedMessage { return message }
+        guard store.selectedPlayVariant == nil else { return nil }
+        if case .failed(let message) = store.playURLState { return message }
+        return nil
+    }
+
+    var body: some View {
+        if let failure, session.isPresentationActive {
+            VStack(spacing: 16) {
+                Label("视频加载失败", systemImage: "exclamationmark.triangle")
+                    .font(.headline)
+                Text(failure).font(.footnote).lineLimit(4).multilineTextAlignment(.center)
+                HStack(spacing: 16) {
+                    Button(retrying ? "重试中…" : "重试") {
+                        guard !retrying else { return }
+                        retrying = true
+                        let bvid = viewModel.detail.bvid
+                        Task { @MainActor in
+                            defer { retrying = false }
+                            guard session.isPresentationActive, viewModel.detail.bvid == bvid else { return }
+                            await viewModel.retryPortraitFeedPlayback()
+                        }
+                    }.disabled(retrying).accessibilityIdentifier("video.portrait.retry")
+                    if session.neighbor(.next) != nil {
+                        Button("下一条") { session.pageWithoutPlayer(.next) }
+                            .accessibilityIdentifier("video.portrait.skip")
+                    }
+                }.buttonStyle(.bordered)
+                Button("收起到视频详情", action: collapse)
+                    .accessibilityIdentifier("video.portrait.collapseAfterFailure")
+            }
+            .foregroundStyle(.white).tint(.white).padding(24)
+            .frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.black)
+        }
+    }
+}
+
 @MainActor private struct VideoDetailInteractivePlayerLayer: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.appContentColorScheme) private var appContentColorScheme
@@ -1555,6 +1605,15 @@ struct VideoRotationFrameReportFloatingWindow: View {
                 }.frame(width: layout.playerFrame.width, height: layout.playerFrame.height).position(
                     x: layout.playerFrame.midX, y: layout.playerFrame.midY
                 ).disablingRotationTransaction(suppressesRotationAnimation).zIndex(2)
+            }
+            if let session = viewModel.portraitFeed, viewModel.isPortraitFeedPresentationActive,
+                !isMiniPlayerTransferred, !rotationCoordinator.layoutLandscape
+            {
+                PortraitFeedRecoveryOverlay(
+                    store: viewModel.playbackRenderStore.placeholderStore, session: session,
+                    viewModel: viewModel, collapse: onExitFullscreen
+                ).frame(width: layout.playerFrame.width, height: layout.playerFrame.height)
+                    .position(x: layout.playerFrame.midX, y: layout.playerFrame.midY).zIndex(3)
             }
         }.frame(width: size.width, height: size.height, alignment: .topLeading).onChange(of: layout, initial: true) {
             _, newLayout in
@@ -1917,6 +1976,16 @@ struct VideoRotationFrameReportFloatingWindow: View {
         addChild(hostingController)
         if let pageScheme = contentModel.pageColorScheme {
             hostingController.overrideUserInterfaceStyle = pageScheme == .dark ? .dark : .light
+        }
+        // This view keeps the window's appearance (only the hosted page is overridden). The paused top edge effect
+        // waits for the window to match the page appearance (#79), so re-check it when the window drops its dark
+        // status-bar contrast override.
+        _ = registerForTraitChanges([UITraitUserInterfaceStyle.self]) {
+            (controller: VideoDetailSwiftUIContainerViewController, _: UITraitCollection) in
+            // Re-check on the next turn, once the new appearance has reached the whole window.
+            DispatchQueue.main.async { [weak controller] in
+                controller?.contentModel.contentState.sheetDriver.refreshTopEdgeBindings(force: false)
+            }
         }
         hostingController.safeAreaRegions = []
         hostingController.view.backgroundColor = .clear
@@ -2338,10 +2407,13 @@ struct VideoRotationFrameReportFloatingWindow: View {
         rotationCoordinator: rotationCoordinator,
         libraryStore: libraryStore,
         onImmersiveChanged: { [weak self] active in
-            self?.setImmersivePlayback(active)
+            guard let self else { return }
+            self.setImmersivePlayback(active || self.isPortraitFeedPresentationActive)
         },
         onStageActiveChanged: { [weak self] active in
-            self?.contentController.contentModel.setFullscreenStageActive(active)
+            guard let self else { return }
+            if !active { self.reassertPortraitFeedPresentationIfNeeded() }
+            self.contentController.contentModel.setFullscreenStageActive(active)
         },
         expectedPortraitInlineFrameProvider: { [weak self] portraitSize, hostView in
             self?.expectedPortraitInlinePlayerFrame(in: portraitSize, in: hostView) ?? .zero
@@ -2390,6 +2462,17 @@ struct VideoRotationFrameReportFloatingWindow: View {
             usesTransparentNavigationBar: usesTransparentNavigationBar, onNavigateBack: onNavigateBack)
         super.init(nibName: nil, bundle: nil)
         contentController.rotationDelegate = self
+        if viewModel.isPortraitFeedPresentationActive {
+            // The portrait player starts fullscreen before the first layout, so the detail page never flashes.
+            rotationCoordinator.setPortraitFullscreen(true)
+        }
+        viewModel.portraitFeedDetailActions = PortraitFeedDetailActions(
+            showCoinPicker: onShowCoinPicker, showFavoriteFolders: onShowFavoriteFolders,
+            openUploaderSpace: { owner in openVideoOwnerRoute?(owner) },
+            enterPortraitFeed: { [weak self] in self?.enterPortraitFeedPresentationIfPossible() })
+        fullscreenStage.keepsPortraitFullscreenAfterExit = { [weak self] in
+            self?.isPortraitFeedPresentationActive == true
+        }
         contentController.contentModel.onActiveSurfaceHostDismantled = { [weak self] host in
             self?.fullscreenStage.handleSurfaceHostDismantled(host)
         }
@@ -2538,6 +2621,7 @@ struct VideoRotationFrameReportFloatingWindow: View {
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         isViewActive = true
+        reassertPortraitFeedPresentationIfNeeded()
         updateOrientationLock()
         reconcileTransparentNavigationBarSafeAreaIfNeeded()
         contentController.contentModel.updateUsesVerticalRailInTwoColumnSplit(
@@ -2593,6 +2677,7 @@ struct VideoRotationFrameReportFloatingWindow: View {
         }
         didRegisterNavigationStopCompletion = false
         contentController.viewModel.clearExitingVideoDetailRoute()
+        reassertPortraitFeedPresentationIfNeeded()
         rotationCoordinator.activate(
             isLandscape: resolvedLandscapeForRecovery, isPortraitFullscreen: rotationCoordinator.isPortraitFullscreen)
         contentController.contentModel.updateUsesVerticalRailInTwoColumnSplit(
@@ -2783,6 +2868,7 @@ struct VideoRotationFrameReportFloatingWindow: View {
         didPrepareForDismantle = true
         NativeFullscreenOrientationLease.shared.cancel()
         let viewModel = contentController.viewModel
+        viewModel.portraitFeedDetailActions = nil
         viewModel.isRouteRemovedFromNavigationStack = nil
         viewModel.playerWindowFrameProvider = nil
         let shouldStopPlayback = !viewModel.isAwaitingRelatedVideoReturnPlayback
@@ -3006,6 +3092,12 @@ struct VideoRotationFrameReportFloatingWindow: View {
             fullscreenStage.exitFullscreen()
             return
         }
+        if isPortraitFeedPresentationActive {
+            // Collapsing the portrait player ends it for good; the page continues as a regular detail page
+            // showing the video that was on screen, without interrupting playback.
+            contentController.viewModel.endPortraitFeedPresentation()
+            if !rotationCoordinator.isPortraitFullscreen { rotationCoordinator.setPortraitFullscreen(true) }
+        }
         if rotationCoordinator.isPortraitFullscreen || rotationCoordinator.isInPlaceFullscreen {
             contentController.contentModel.activeSurfaceHost?.requestPlaybackControlsHideForRotation()
             if rotationCoordinator.isPortraitFullscreen {
@@ -3093,6 +3185,7 @@ struct VideoRotationFrameReportFloatingWindow: View {
     }
     private func shouldUseImmersiveChrome(for containerSize: CGSize, isLandscapeFullscreen: Bool) -> Bool {
         if isLandscapeFullscreen || rotationCoordinator.isPortraitFullscreen || rotationCoordinator.isInPlaceFullscreen
+            || isPortraitFeedPresentationActive
         {
             return true
         }
@@ -3234,7 +3327,7 @@ struct VideoRotationFrameReportFloatingWindow: View {
             currentPlayerHeight: nil,
             isPlaybackActive: true,
             isLandscape: false,
-            isPortraitFullscreen: false,
+            isPortraitFullscreen: isPortraitFeedPresentationActive,
             fullscreenContentFrameSize: portraitSize,
             horizontalSizeClass: .compact
         )
@@ -3296,6 +3389,49 @@ struct VideoRotationFrameReportFloatingWindow: View {
     }
 }
 
+// MARK: - Home portrait player (Issue #78)
+
+extension VideoDetailRotationBridgeViewController {
+    fileprivate var isPortraitFeedPresentationActive: Bool {
+        contentController.viewModel.isPortraitFeedPresentationActive
+    }
+    /// Portrait fullscreen is the portrait player's resting state. Leaving it for landscape, or a cancelled pop
+    /// gesture that deactivated the rotation state, brings it back.
+    fileprivate func reassertPortraitFeedPresentationIfNeeded() {
+        guard isPortraitFeedPresentationActive, !rotationCoordinator.isPortraitFullscreen else { return }
+        rotationCoordinator.setPortraitFullscreen(true)
+    }
+    /// The detail player's 竖屏 button, phone upright: back to the portrait player this page came from, or a
+    /// new one starting with this video.
+    fileprivate func enterPortraitFeedPresentationIfPossible() {
+        let viewModel = contentController.viewModel
+        guard viewModel.canEnterPortraitFeedPresentation, !fullscreenStage.isActive,
+            !rotationCoordinator.isAnyFullscreen, !rotationCoordinator.isTransitioning,
+            HomePortraitPlaybackPolicy.isEligibleEnvironment(window: view.window)
+        else { return }
+        viewModel.enterPortraitFeedPresentation()
+        guard isPortraitFeedPresentationActive else { return }
+        let surfaceHost = contentController.contentModel.activeSurfaceHost
+        surfaceHost?.attachPortraitFeedPagingIfNeeded()
+        surfaceHost?.requestPlaybackControlsHideForRotation()
+        setImmersivePlayback(true)
+        rotationCoordinator.setPortraitFullscreen(true)
+        contentController.recoverStableLayout()
+        updateOrientationLock()
+        setNeedsStatusBarAppearanceUpdate()
+        setNeedsUpdateOfHomeIndicatorAutoHidden()
+    }
+    /// Only the left-edge pop returns to the home feed; the full-width content pop would fight with seeking.
+    fileprivate func portraitFeedAllowsSystemBackGesture(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard let navigationController, gestureRecognizer === navigationController.interactivePopGestureRecognizer,
+            !fullscreenStage.isActive, !rotationCoordinator.isSystemRotationTransitioning,
+            navigationController.viewControllers.count > 1, navigationController.transitionCoordinator == nil,
+            contentController.contentModel.activeSurfaceHost?.isScreenLocked != true
+        else { return false }
+        return true
+    }
+}
+
 extension VideoDetailRotationBridgeViewController: VideoDetailRotationBridgeDelegate {
     func requestVideoDetailFullscreen() { requestFullscreen() }
     func requestVideoDetailExitFullscreen() { requestExitFullscreen() }
@@ -3308,6 +3444,11 @@ extension VideoDetailRotationBridgeViewController: UIGestureRecognizerDelegate {
     }
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         guard isSystemBackGesture(gestureRecognizer) else { return true }
+        if isPortraitFeedPresentationActive {
+            let allows = portraitFeedAllowsSystemBackGesture(gestureRecognizer)
+            if allows { contentController.markSystemBackGestureShouldBegin() }
+            return allows
+        }
         guard !rotationCoordinator.isAnyFullscreen else { return false }
         guard !contentController.hasActiveSplitColumnOverlay else { return false }
         guard let navigationController, navigationController.viewControllers.count > 1,
@@ -3329,6 +3470,7 @@ extension VideoDetailRotationBridgeViewController: UIGestureRecognizerDelegate {
     }
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         guard isSystemBackGesture(gestureRecognizer) else { return true }
+        if isPortraitFeedPresentationActive { return portraitFeedAllowsSystemBackGesture(gestureRecognizer) }
         guard !rotationCoordinator.isAnyFullscreen else { return false }
         guard !contentController.hasActiveSplitColumnOverlay else { return false }
         guard

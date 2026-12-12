@@ -664,6 +664,10 @@ nonisolated enum VideoFullscreenTransitionGeometry {
 
     private var leaseOwnerID: ObjectIdentifier { ObjectIdentifier(self) }
 
+    /// True while the page should return to its portrait fullscreen presentation after the stage exits
+    /// (the home portrait player, Issue #78). Defaults to the regular return to the inline player.
+    var keepsPortraitFullscreenAfterExit: () -> Bool = { false }
+
     private var requiresPortraitExit: Bool {
         !AdaptiveLayoutPolicy.allowsUnrestrictedRootOrientation(
             for: mountedHostView?.window ?? bridgeController?.view.window
@@ -1028,7 +1032,7 @@ nonisolated enum VideoFullscreenTransitionGeometry {
         surfaceHost = nil
         mode = .inactive
         onImmersiveChanged(false)
-        rotationCoordinator.setPortraitFullscreen(false)
+        if !keepsPortraitFullscreenAfterExit() { rotationCoordinator.setPortraitFullscreen(false) }
         rotationCoordinator.setInPlaceFullscreen(false)
     }
 
@@ -1278,7 +1282,8 @@ nonisolated enum VideoFullscreenTransitionGeometry {
             else { return }
             self.activePropertyAnimator = nil
             VideoFullscreenOrientationLease.shared.finishRestoringExitOrientation(ownerID: self.leaseOwnerID)
-            self.rotationCoordinator.reconcileStableState(isLandscape: false, isPortraitFullscreen: false)
+            self.rotationCoordinator.reconcileStableState(isLandscape: false,
+                isPortraitFullscreen: keepsPortraitFullscreenAfterExit())
             self.completeExitToInline()
         }
         activePropertyAnimator = animator
@@ -1357,7 +1362,8 @@ nonisolated enum VideoFullscreenTransitionGeometry {
         let current = scene?.effectiveGeometry.interfaceOrientation
         if current?.isPortrait == true || (!requiresPortraitExit && current != nil) {
             VideoFullscreenOrientationLease.shared.finishRestoringExitOrientation(ownerID: leaseOwnerID)
-            rotationCoordinator.reconcileStableState(isLandscape: false, isPortraitFullscreen: false)
+            rotationCoordinator.reconcileStableState(isLandscape: false,
+                isPortraitFullscreen: keepsPortraitFullscreenAfterExit())
             completeExitToInline()
             return
         }
@@ -1429,7 +1435,8 @@ nonisolated enum VideoFullscreenTransitionGeometry {
             let current = scene?.effectiveGeometry.interfaceOrientation
             if current?.isPortrait == true || !self.requiresPortraitExit {
                 VideoFullscreenOrientationLease.shared.finishRestoringExitOrientation(ownerID: self.leaseOwnerID)
-                self.rotationCoordinator.reconcileStableState(isLandscape: false, isPortraitFullscreen: false)
+                self.rotationCoordinator.reconcileStableState(isLandscape: false,
+                    isPortraitFullscreen: keepsPortraitFullscreenAfterExit())
                 self.completeExitToInline()
                 return
             }

@@ -159,8 +159,71 @@ enum DynamicCommentTextBuilder {
 
 // MARK: - Top-Level Comments Sheet, Header, List, Row & Footer
 
+/// Whose comments a comment sheet shows: a dynamic post, or a video in the portrait player (Issue #78).
+struct CommentsSheetSubject: Identifiable {
+    let id: String
+    let commentOID: String?
+    let commentType: Int?
+    let replyCount: Int?
+    let ownerMID: Int?
+    let ownerName, ownerFace: String?
+    let referer: String
+    init(
+        id: String, commentOID: String?, commentType: Int?, replyCount: Int?, ownerMID: Int?, ownerName: String?,
+        ownerFace: String?, referer: String
+    ) {
+        self.id = id
+        self.commentOID = commentOID
+        self.commentType = commentType
+        self.replyCount = replyCount
+        self.ownerMID = ownerMID
+        self.ownerName = ownerName
+        self.ownerFace = ownerFace
+        self.referer = referer
+    }
+    init(item: DynamicFeedItem) {
+        self.init(
+            id: item.idStr, commentOID: item.commentOID, commentType: item.commentType, replyCount: item.replyCount,
+            ownerMID: item.author?.mid, ownerName: item.author?.name, ownerFace: item.author?.face,
+            referer: "https://t.bilibili.com/\(item.idStr)")
+    }
+}
+
+/// Mirror successful moderation in the already-loaded detail list, without issuing a second mutation.
+private struct PortraitCommentModeration: ViewModifier {
+    @Environment(\.commentModerationContext) private var sheet
+    let video: VideoDetailViewModel?
+    let subject: CommentsSheetSubject
+
+    func body(content: Content) -> some View {
+        if let video, let sheet {
+            let currentVideo = { [weak video, subject] () -> VideoDetailViewModel? in
+                guard let video, let target = video.commentTarget,
+                    target.oid == subject.commentOID, target.type == subject.commentType
+                else { return nil }
+                return video
+            }
+            content.environment(\.commentModerationContext, CommentModerationContext(
+                target: sheet.target, api: sheet.api, contentOwnerMID: sheet.contentOwnerMID,
+                onDeleteLocal: { comment in
+                    sheet.onDeleteLocal(comment)
+                    currentVideo()?.removeCommentLocally(rpid: comment.rpid)
+                }, onPinLocal: { comment, pinned in
+                    sheet.onPinLocal(comment, pinned)
+                    currentVideo()?.updatePinnedCommentLocally(rpid: comment.rpid, pinned: pinned)
+                }, onBlockAuthorLocal: { mid in
+                    sheet.onBlockAuthorLocal(mid)
+                    currentVideo()?.removeCommentsByAuthorLocally(mid: mid)
+                }, onToast: sheet.onToast))
+        } else {
+            content
+        }
+    }
+}
+
 struct DynamicCommentsSheet: View {
-    let item: DynamicFeedItem
+    let subject: CommentsSheetSubject
+    private let video: VideoDetailViewModel?
     @EnvironmentObject private var dependencies: AppDependencies
     @Environment(\.dismiss) private var dismiss
     @StateObject private var viewModel: DynamicCommentsViewModel
@@ -169,15 +232,45 @@ struct DynamicCommentsSheet: View {
     @State private var composerTarget: DynamicCommentComposerTarget?
     @StateObject private var richCommentDrafts = RichCommentDraftStore()
     @StateObject private var commentActionCoordinator = CommentActionCoordinator()
-    init(item: DynamicFeedItem, api: BiliAPIClient) {
-        self.item = item
-        _viewModel = StateObject(wrappedValue: DynamicCommentsViewModel(item: item, api: api))
+    init(subject: CommentsSheetSubject, api: BiliAPIClient, video: VideoDetailViewModel? = nil) {
+        self.subject = subject
+        self.video = video
+        _viewModel = StateObject(
+            wrappedValue: DynamicCommentsViewModel(
+                commentOID: subject.commentOID, commentType: subject.commentType, replyCount: subject.replyCount,
+                api: api))
         _runtimeSettings = StateObject(
             wrappedValue: DynamicCommentsRuntimeSettingsStore(libraryStore: api.libraryStore))
     }
-    private var referer: String { "https://t.bilibili.com/\(item.idStr)" }
+    init(item: DynamicFeedItem, api: BiliAPIClient) {
+        self.init(subject: CommentsSheetSubject(item: item), api: api)
+    }
+    private var referer: String { subject.referer }
     private var composerExtras: RichCommentComposerExtras {
-        .suggestedAuthor(mid: item.author?.mid, name: item.author?.name, face: item.author?.face)
+        video?.makeRichCommentComposerExtras()
+            ?? .suggestedAuthor(mid: subject.ownerMID, name: subject.ownerName, face: subject.ownerFace)
+    }
+    private func submit(
+        _ target: DynamicCommentComposerTarget, _ message: String, _ pictures: [DynamicCommentImage]?,
+        _ metadata: RichCommentSubmissionMetadata = .empty
+    ) async throws {
+        if let video {
+            guard !video.isPlaybackInvalidatedForNavigation,
+                video.portraitComments.matches(subject, target: video.commentTarget)
+            else { throw BiliAPIError.api(code: -1, message: "当前视频已切换，请重新打开评论") }
+        }
+        try await submitDynamicComment(
+            api: dependencies.api, oid: subject.commentOID, type: subject.commentType, viewModel: viewModel,
+            target: target, message: message, pictures: pictures, metadata: metadata)
+        // A video detail list can already have a different sort, cursor and loaded thread set.
+        guard let video, video.didCompleteInitialCommentLoad || !video.comments.isEmpty || video.commentState.isLoading
+        else { return }
+        Task { @MainActor [weak video, subject] in
+            guard let video, !video.isPlaybackInvalidatedForNavigation, let current = video.commentTarget,
+                current.oid == subject.commentOID, current.type == subject.commentType
+            else { return }
+            await video.retryComments()
+        }
     }
     var body: some View {
         CommentOwnerProfileNavigationContainer(title: "评论") {
@@ -199,9 +292,9 @@ struct DynamicCommentsSheet: View {
                     viewModel.setFilterPolicy(runtimeSettings.filterPolicy)
                     await viewModel.loadInitial()
                 }
-        }.modifier(
+        }.modifier(PortraitCommentModeration(video: video, subject: subject)).modifier(
             DynamicCommentEnvironmentModifier(
-                item: item, viewModel: viewModel, referer: referer,
+                subject: subject, viewModel: viewModel, referer: referer,
                 hitAreaEnabled: runtimeSettings.dynamicCommentHitAreaVisualizationExperimentEnabled,
                 onToast: { commentActionCoordinator.showToast($0) })
         ).commentActionModals(coordinator: commentActionCoordinator, libraryStore: dependencies.libraryStore).onChange(
@@ -213,36 +306,20 @@ struct DynamicCommentsSheet: View {
                 rootComment: presentation.rootComment, replyStore: viewModel.replyStore, api: dependencies.api,
                 initialReplyID: presentation.initialReplyID, initialDialogReply: presentation.initialDialogReply,
                 composerExtras: composerExtras,
-                submitReply: { target, message, pictures in
-                    try await submitDynamicComment(
-                        api: dependencies.api, oid: item.commentOID, type: item.commentType, viewModel: viewModel,
-                        target: target, message: message, pictures: pictures)
-                },
-                submitReplyWithMetadata: { target, message, pictures, metadata in
-                    try await submitDynamicComment(
-                        api: dependencies.api, oid: item.commentOID, type: item.commentType, viewModel: viewModel,
-                        target: target, message: message, pictures: pictures, metadata: metadata)
-                }
-            ).modifier(
+                submitReply: { try await submit($0, $1, $2) },
+                submitReplyWithMetadata: { try await submit($0, $1, $2, $3) }
+            ).modifier(PortraitCommentModeration(video: video, subject: subject)).modifier(
                 DynamicCommentEnvironmentModifier(
-                    item: item, viewModel: viewModel, referer: referer,
+                    subject: subject, viewModel: viewModel, referer: referer,
                     hitAreaEnabled: runtimeSettings.dynamicCommentHitAreaVisualizationExperimentEnabled,
                     onToast: { commentActionCoordinator.showToast($0) }))
         }.background {
             RichCommentComposerPresenter(
                 target: $composerTarget, draft: { richCommentDrafts.binding(for: $0) }, api: dependencies.api,
-                contentTarget: CommentLikeTarget(oid: item.commentOID, type: item.commentType, referer: ""),
+                contentTarget: CommentLikeTarget(oid: subject.commentOID, type: subject.commentType, referer: ""),
                 extras: composerExtras,
-                submit: { target, message, pictures in
-                    try await submitDynamicComment(
-                        api: dependencies.api, oid: item.commentOID, type: item.commentType, viewModel: viewModel,
-                        target: target, message: message, pictures: pictures)
-                },
-                submitWithMetadata: { target, message, pictures, metadata in
-                    try await submitDynamicComment(
-                        api: dependencies.api, oid: item.commentOID, type: item.commentType, viewModel: viewModel,
-                        target: target, message: message, pictures: pictures, metadata: metadata)
-                }
+                submit: { try await submit($0, $1, $2) },
+                submitWithMetadata: { try await submit($0, $1, $2, $3) }
             ).allowsHitTesting(false)
         }
     }

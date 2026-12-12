@@ -282,6 +282,10 @@ extension View {
         navigationDestination(for: VideoItem.self) { video in
             VideoDetailView(seedVideo: video).id(video.id).environment(
                 \.videoDetailUsesTransparentNavigationBar, usesTransparentNavigationBar)
+        }.navigationDestination(for: PortraitFeedRoute.self) { route in
+            VideoDetailView(seedVideo: route.startVideo, portraitFeed: route.session)
+                .id(ObjectIdentifier(route.session)).environment(
+                    \.videoDetailUsesTransparentNavigationBar, usesTransparentNavigationBar)
         }.navigationDestination(for: VideoCommentRoute.self) { route in
             VideoDetailView(seedVideo: route.video, initialCommentAnchor: route.anchor).id(route).environment(
                 \.videoDetailUsesTransparentNavigationBar, usesTransparentNavigationBar)

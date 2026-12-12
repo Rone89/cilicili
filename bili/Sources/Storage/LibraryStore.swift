@@ -225,6 +225,7 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
     @Published private(set) var dynamicFeedDefaultLayoutMode: DynamicFeedLayoutMode = defaultDynamicFeedLayoutMode
     @Published private(set) var dynamicFeedLayoutMode: DynamicFeedLayoutMode = defaultDynamicFeedLayoutMode
     @Published private(set) var homeFeedLayout: HomeFeedLayout = defaultHomeFeedLayout
+    @Published private(set) var homeVideoPlaybackMode: HomeVideoPlaybackMode = defaultHomeVideoPlaybackMode
     @Published private(set) var homeRecommendFeedSourcePreference: HomeRecommendFeedSourcePreference =
         defaultHomeRecommendFeedSourcePreference
     {
@@ -349,6 +350,7 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
     private static let visibleDynamicFeedLayoutModesKey = "cc.bili.display.visibleDynamicFeedLayoutModes.v1"
     private static let dynamicFeedDefaultLayoutModeKey = "cc.bili.dynamic.feedLayoutMode.v1"
     private static let homeFeedLayoutKey = "cc.bili.home.feedLayout.v1"
+    private static let homeVideoPlaybackModeKey = "cc.bili.home.videoPlaybackMode.v1"
     private static let homeRecommendFeedSourcePreferenceKey = "cc.bili.home.recommendFeedSourcePreference.v1"
     private static let showsHotSearchesKey = "cc.bili.search.showsHotSearches.v1"
     private static let retiredExperimentKeys = [
@@ -439,6 +441,7 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
     nonisolated static let defaultHomeRecommendFeedSourcePreference: HomeRecommendFeedSourcePreference = .app
     nonisolated static let defaultDynamicFeedLayoutMode: DynamicFeedLayoutMode = .uniformGrid
     nonisolated static let defaultHomeFeedLayout: HomeFeedLayout = .doubleColumn
+    nonisolated static let defaultHomeVideoPlaybackMode: HomeVideoPlaybackMode = .classic
     nonisolated static let defaultSponsorBlockEnabled = true
     nonisolated static let defaultVideoDetailLandscapeRotationAutoFullscreenEnabled = true
     nonisolated static let defaultVideoDetailDefaultExpandDescriptionEnabled = false
@@ -782,6 +785,7 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
         dynamicFeedDefaultLayoutMode = defaultDynamicLayoutMode
         dynamicFeedLayoutMode = defaultDynamicLayoutMode
         homeFeedLayout = readRaw(Self.homeFeedLayoutKey, default: Self.defaultHomeFeedLayout)
+        homeVideoPlaybackMode = readRaw(Self.homeVideoPlaybackModeKey, default: Self.defaultHomeVideoPlaybackMode)
         homeRecommendFeedSourcePreference = readRaw(
             Self.homeRecommendFeedSourcePreferenceKey, default: Self.defaultHomeRecommendFeedSourcePreference)
         showsHotSearches = readBool(Self.showsHotSearchesKey, default: true)
@@ -1523,6 +1527,9 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
             !isDynamicDetailPresented { resetDynamicFeedLayoutModeToDefault() }
     }
     func setHomeFeedLayout(_ layout: HomeFeedLayout) { storeRaw(\.homeFeedLayout, layout, key: Self.homeFeedLayoutKey) }
+    func setHomeVideoPlaybackMode(_ mode: HomeVideoPlaybackMode) {
+        storeRaw(\.homeVideoPlaybackMode, mode, key: Self.homeVideoPlaybackModeKey)
+    }
     func setShowsHotSearches(_ isEnabled: Bool) { store(\.showsHotSearches, isEnabled, key: Self.showsHotSearchesKey) }
     private static func normalizedPlaybackRate(_ rate: Double) -> Double {
         supportedPlaybackRates.contains(rate) ? rate : 1.0

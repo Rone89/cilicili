@@ -946,6 +946,18 @@ struct VideoDetailViewPresentationState {
     ) -> VideoDetailContentTab { initialCommentAnchor != nil ? .comments : (explicitTab ?? defaultTab) }
 }
 
+private struct PortraitCommentsModifier: ViewModifier {
+    @ObservedObject var presentation: PortraitCommentPresentation
+    let viewModel: VideoDetailViewModel
+
+    func body(content: Content) -> some View {
+        content.appFullWidthCommentSheet(item: $presentation.subject) { subject in
+            DynamicCommentsSheet(subject: subject, api: viewModel.api, video: viewModel)
+                .environment(\.commentTimestampJumpContext, viewModel.commentTimestampJumpContext)
+        }
+    }
+}
+
 private struct VideoDetailViewContentResolver: View {
     @EnvironmentObject private var dependencies: AppDependencies
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -992,7 +1004,9 @@ private struct VideoDetailViewContentResolver: View {
             of: danmakuComposerRequestID
         ) { _, _ in openDanmakuComposer() }.onReceive(
             viewModel.$transientFeedbackToast.removeDuplicates()
-        ) { toast in if let toast { showDanmakuToast(toast.message) } }.overlay(alignment: .top) {
+        ) { toast in if let toast { showDanmakuToast(toast.message) } }.modifier(
+            PortraitCommentsModifier(presentation: viewModel.portraitComments, viewModel: viewModel)
+        ).overlay(alignment: .top) {
             if let danmakuToastMessage {
                 Text(danmakuToastMessage)
                     .font(.footnote.weight(.medium))
@@ -1204,6 +1218,8 @@ struct VideoDetailView: View {
     private let explicitInitialContentTab: VideoDetailContentTab?
     private let onRequestClose: (() -> Void)?
     private let onPopOne: (() -> Void)?
+    /// Opens the page in the portrait player with swipe paging (Issue #78).
+    private let portraitFeed: PortraitFeedSession?
     @StateObject private var holder = VideoDetailViewModelHolder()
     @StateObject private var runtimeSettings = VideoDetailRuntimeSettingsStore()
     @State private var presentationState: VideoDetailViewPresentationState
@@ -1219,9 +1235,12 @@ struct VideoDetailView: View {
     init(
         seedVideo: VideoItem, playbackOptions: VideoDetailPlaybackOptions = VideoDetailPlaybackOptions(),
         initialCommentAnchor: VideoCommentAnchor? = nil, initialContentTab: VideoDetailContentTab? = nil,
-        onRequestClose: (() -> Void)? = nil, onPopOne: (() -> Void)? = nil
+        onRequestClose: (() -> Void)? = nil, onPopOne: (() -> Void)? = nil,
+        portraitFeed: PortraitFeedSession? = nil
     ) {
         self.seedVideo = seedVideo
+        self.portraitFeed = portraitFeed
+        _hidesSystemChrome = State(initialValue: portraitFeed != nil)
         self.playbackOptions = playbackOptions
         self.explicitInitialContentTab = initialContentTab
         self.onRequestClose = onRequestClose
@@ -1267,18 +1286,24 @@ struct VideoDetailView: View {
                     collapsedHeaderBridge: collapsedHeaderBridge, commentComposerRequestID: commentComposerRequestID,
                     danmakuComposerRequestID: danmakuComposerRequestID, onNavigateBack: popOneVideoLevel)
             } initialContent: {
-                VideoDetailInitialContent(
-                    seedVideo: seedVideo, selectedContentTab: $presentationState.selectedContentTab,
-                    runtimeSettings: runtimeSettings.snapshot,
-                    portraitVideoDefaultStandardAspectEnabled: runtimeSettings.isBound
-                        ? runtimeSettings.portraitVideoDefaultStandardAspectEnabled
-                        : dependencies.libraryStore.videoDetailPortraitDefaultStandardAspectEnabled
-                ).environment(
-                    \.videoDetailStandardHorizontalInset, dependencies.libraryStore.standardPageHorizontalInset
-                ).environment(\.videoDetailActionButtonStyle, dependencies.libraryStore.videoDetailActionButtonStyle)
+                if portraitFeed != nil {
+                    PortraitFeedInitialContent(video: seedVideo).task { configureInitial() }
+                } else {
+                    VideoDetailInitialContent(
+                        seedVideo: seedVideo, selectedContentTab: $presentationState.selectedContentTab,
+                        runtimeSettings: runtimeSettings.snapshot,
+                        portraitVideoDefaultStandardAspectEnabled: runtimeSettings.isBound
+                            ? runtimeSettings.portraitVideoDefaultStandardAspectEnabled
+                            : dependencies.libraryStore.videoDetailPortraitDefaultStandardAspectEnabled
+                    ).environment(
+                        \.videoDetailStandardHorizontalInset, dependencies.libraryStore.standardPageHorizontalInset
+                    ).environment(
+                        \.videoDetailActionButtonStyle, dependencies.libraryStore.videoDetailActionButtonStyle
+                    )
                     .environment(\.showsVideoDetailActionCounts, runtimeSettings.showsActionCounts)
                     .ignoresSafeArea(.container, edges: .trailing)
                     .playbackUnderTransparentNavigationBar(usesTransparentNavigationBar).task { configureInitial() }
+                }
             }.environment(\.videoDetailHasOuterBottomBar, true).modifier(
                 VideoDetailBottomToolbarModifier(
                     isHidden: hidesSystemChrome || hidesBottomToolbarForInlineOverlay,
@@ -1319,7 +1344,7 @@ struct VideoDetailView: View {
         holder.configure(
             seedVideo: seedVideo, api: dependencies.api, libraryStore: dependencies.libraryStore,
             sessionStore: dependencies.sessionStore, sponsorBlockService: dependencies.sponsorBlockService,
-            playbackOptions: playbackOptions)
+            playbackOptions: playbackOptions, portraitFeed: portraitFeed)
     }
     private func clearPerformanceTestCache(bvid: String, mediaURLs: Set<String>) {
         let app = UIApplication.shared
