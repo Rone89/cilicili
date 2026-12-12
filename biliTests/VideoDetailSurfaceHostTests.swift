@@ -1,4 +1,5 @@
 import AVFoundation
+import AVKit
 import QuartzCore
 import SwiftUI
 import UIKit
@@ -102,6 +103,92 @@ import XCTest
         XCTAssertTrue(parent.children.isEmpty)
         player.stop()
     }
+    func testPortraitSwipeKeepsTheNextVideoBoundAfterOldPlayerCleanup() async throws {
+        let url = try await makeLocalVideo()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let oldEngine = AVPlayerHLSBridgeEngine()
+        let old = PlayerStateViewModel(
+            videoURL: nil, audioURL: nil, title: "A", referer: "https://www.bilibili.com", engine: oldEngine)
+        let nextEngine = AVPlayerHLSBridgeEngine()
+        let next = PlayerStateViewModel(
+            videoURL: url, audioURL: nil, title: "B", referer: "https://www.bilibili.com", engine: nextEngine)
+        let host = DirectUIKitPlayerSurfaceHostView(
+            viewModel: old, isPictureInPictureEnabled: false, prefersNativePlaybackSurface: true)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previousWindow = scene.windows.first { $0.isKeyWindow }
+        let window = UIWindow(windowScene: scene)
+        let parent = UIViewController()
+        window.rootViewController = parent
+        window.makeKeyAndVisible()
+        parent.view.addSubview(host)
+        host.frame = parent.view.bounds
+        host.layoutIfNeeded()
+        defer {
+            host.tearDown()
+            old.stop()
+            next.stop()
+            window.isHidden = true
+            window.rootViewController = nil
+            previousWindow?.makeKey()
+        }
+        let controller = host.nativePlayerViewController
+        let previous = try XCTUnwrap(controller.player)
+        // A portrait switch stops the old model before the new stream finishes loading.
+        old.stop()
+        XCTAssertNil(controller.player)
+        try await nextEngine.prepare(
+            source: PlayerStreamSource(
+                metricsID: UUID().uuidString, videoURL: url, audioURL: nil, videoStream: nil, audioStream: nil,
+                alternateVideoRenditions: [], referer: "https://www.bilibili.com", httpHeaders: [:],
+                title: "B", durationHint: 20, isLiveStream: false, isLiveHLS: false, liveHLSFormat: nil,
+                resumeTime: 0, dynamicRange: .sdr, cdnPreference: .automatic))
+        host.setPlayerViewModel(next)
+        XCTAssertTrue(controller === host.nativePlayerViewController)
+        let replacement = try XCTUnwrap(controller.player)
+        let item = try XCTUnwrap(replacement.currentItem)
+        XCTAssertFalse(previous === replacement)
+        // Deterministically replay the main-actor stop queued by PlayerStateViewModel.deinit.
+        await Task { @MainActor in oldEngine.stop() }.value
+        XCTAssertTrue(controller.player === replacement)
+        XCTAssertTrue(controller.player?.currentItem === item)
+        let surface = try XCTUnwrap(findSurface(in: host))
+        XCTAssertTrue(surface.isBound(to: next))
+        let deadline = ContinuousClock.now + .seconds(15)
+        while !controller.isReadyForDisplay && controller.player === replacement && item.status != .failed
+            && ContinuousClock.now < deadline
+        {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertTrue(controller.view.window === window)
+        XCTAssertTrue(controller.player === replacement)
+        XCTAssertTrue(controller.isReadyForDisplay, "AVKit should have a frame ready from the new local video")
+        next.stop()
+        XCTAssertNil(controller.player)
+    }
+
+    func testNativeSurfaceIgnoresStaleDetachStopAndMigration() throws {
+        let controller = AVPlayerViewController()
+        let active = AVPlayerHLSBridgeEngine()
+        defer { active.stop() }
+        enum Cleanup: CaseIterable { case detach, stop, move }
+        for phase in Cleanup.allCases {
+            let old = AVPlayerHLSBridgeEngine()
+            old.attachNativePlaybackController(controller)
+            active.attachNativePlaybackController(controller)
+            let expected = try XCTUnwrap(controller.player)
+            switch phase {
+            case .detach: old.detachNativePlaybackController(controller)
+            case .stop: old.stop()
+            case .move: old.attachNativePlaybackController(AVPlayerViewController())
+            }
+            XCTAssertTrue(controller.player === expected, "Stale cleanup phase \(phase)")
+            old.stop()
+            XCTAssertTrue(controller.player === expected)
+        }
+        active.detachNativePlaybackController(controller)
+        XCTAssertNil(controller.player)
+    }
+
     func testDirectSurfaceRebindAndIdempotentTeardown() throws {
         let first = makePlayer()
         let second = makePlayer()
