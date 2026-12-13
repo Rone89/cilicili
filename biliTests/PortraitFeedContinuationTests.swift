@@ -4,8 +4,8 @@ import XCTest
 
 @testable import bili
 
-/// Issue #78 follow-up: the portrait player keeps loading videos from every entry, 播完自动切到下一条 and the
-/// expandable title.
+/// Issue #78 follow-up: the portrait player keeps loading videos from every entry, a natural end keeps the playback
+/// order, and the expandable title.
 final class PortraitFeedContinuationTests: XCTestCase {
     // MARK: - Fixtures
 
@@ -217,12 +217,12 @@ final class PortraitFeedContinuationTests: XCTestCase {
         var now = Date(timeIntervalSince1970: 1_800_000_000)
         let (session, host, _) = makeSession(start: "A", candidates: [], providers: [recommend])
         session.clock = { now }
-        session.advanceAfterPlaybackEnded(bvid: "A")
+        // A swipe past the end asks for the next page.
+        session.page(.next)
         await waitForLoad(session)
         // The load itself was not abandoned: the user waiting at the end hears about it and can swipe to retry.
         XCTAssertNotNil(session.loadMoreErrorMessage)
         XCTAssertEqual(host.notices.last, "加载失败，上滑重试")
-        XCTAssertNil(session.pendingAutoAdvanceBVID)
         XCTAssertEqual(session.currentVideo?.bvid, "A")
         now += PortraitFeedLoadPolicy.manualRetryInterval + 0.1
         session.page(.next)
@@ -286,149 +286,22 @@ final class PortraitFeedContinuationTests: XCTestCase {
         await waitForLoad(session)
     }
 
-    // MARK: - 播完自动切到下一条
+    // MARK: - Removed 播完自动切到下一条 setting
 
-    @MainActor func testAutoAdvanceSettingDefaultsOffAndPersists() throws {
-        let suite = "PortraitFeedContinuationTests.autoAdvance.\(UUID().uuidString)"
+    /// 播完自动切到下一条 was removed before any release: a natural end always follows the playback order, so a value
+    /// stored by a development build is cleared on launch and never reaches a settings backup.
+    @MainActor func testRemovedAutoAdvanceSettingIsClearedOnLaunch() throws {
+        let suite = "PortraitFeedContinuationTests.retiredAutoAdvance.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
+        let retiredKey = "cc.bili.videoDetail.portraitFeedAutoAdvanceEnabled.v1"
+        defaults.set(true, forKey: retiredKey)
         let store = LibraryStore(userDefaults: defaults)
-        XCTAssertFalse(store.portraitFeedAutoAdvanceEnabled)
-        store.setPortraitFeedAutoAdvanceEnabled(true)
-        let restored = LibraryStore(userDefaults: defaults)
-        XCTAssertTrue(restored.portraitFeedAutoAdvanceEnabled)
-        XCTAssertTrue(restored.portraitFeedControlsPinned)
-        XCTAssertFalse(restored.showsPortraitInteractionCounts)
-        let archive = SettingsBackupService.exportArchive(from: defaults)
-        XCTAssertEqual(archive.entries["cc.bili.videoDetail.portraitFeedAutoAdvanceEnabled.v1"], .bool(true))
-        restored.setPortraitFeedAutoAdvanceEnabled(false)
-        XCTAssertFalse(LibraryStore(userDefaults: defaults).portraitFeedAutoAdvanceEnabled)
-    }
-    func testAutoAdvanceOnlyReplacesTheOrderForANaturalEndInThePortraitPlayer() {
-        func decide(
-            enabled: Bool = true, active: Bool = true, foreground: Bool = true, upright: Bool = true,
-            seeking: Bool = false, sinceSeek: TimeInterval? = nil
-        ) -> PortraitFeedAutoAdvancePolicy.Decision {
-            PortraitFeedAutoAdvancePolicy.decision(
-                isEnabled: enabled, isPresentationActive: active, isApplicationActive: foreground,
-                isPortraitPlayerOnScreen: upright, isUserSeeking: seeking, secondsSinceUserSeek: sinceSeek)
-        }
-        XCTAssertEqual(decide(), .advance)
-        XCTAssertEqual(decide(sinceSeek: 120), .advance)
-        // Off, or out of the portrait player: the user's playback order (loop, pause, autoplay) applies.
-        XCTAssertEqual(decide(enabled: false), .keepPlaybackOrder)
-        XCTAssertEqual(decide(active: false), .keepPlaybackOrder)
-        XCTAssertEqual(decide(upright: false), .keepPlaybackOrder)
-        XCTAssertEqual(decide(enabled: false, foreground: false), .keepPlaybackOrder)
-        // In the background or right after dragging to the end, nothing switches.
-        XCTAssertEqual(decide(foreground: false), .stayAtEnd)
-        XCTAssertEqual(decide(seeking: true), .stayAtEnd)
-        XCTAssertEqual(decide(sinceSeek: 0.4), .stayAtEnd)
-    }
-    @MainActor func testAutoAdvancePagesToTheNextVideoAndStartsIt() async {
-        let (session, host, _) = makeSession(
-            start: "A", candidates: ["B", "C", "D", "E"], providers: [ScriptedPortraitFeedProvider(responses: [])])
-        session.advanceAfterPlaybackEnded(bvid: "A")
-        XCTAssertEqual(session.currentVideo?.bvid, "B")
-        XCTAssertEqual(host.switched.last?.bvid, "B")
-        XCTAssertEqual(host.switched.last?.startsPlayback, true)
-        // A stale end of a video no longer on screen does nothing.
-        session.advanceAfterPlaybackEnded(bvid: "A")
-        XCTAssertEqual(session.currentVideo?.bvid, "B")
-        // A manual swipe afterwards follows the regular autoplay setting.
-        session.page(.next)
-        XCTAssertEqual(host.switched.last?.bvid, "C")
-        XCTAssertEqual(host.switched.last?.startsPlayback, false)
-        await waitForLoad(session)
-    }
-    @MainActor func testAutoAdvanceWaitsForTheNextPageThenContinues() async {
-        let recommend = ScriptedPortraitFeedProvider(responses: [.videos(["N1", "N2"])])
-        recommend.holdsResponses = true
-        let (session, host, _) = makeSession(start: "A", candidates: [], providers: [recommend])
-        session.advanceAfterPlaybackEnded(bvid: "A")
-        XCTAssertEqual(session.pendingAutoAdvanceBVID, "A")
-        XCTAssertEqual(host.notices.last, "正在加载下一个视频")
-        await waitUntil { recommend.requestCount == 1 }
-        recommend.release()
-        await waitUntil { session.currentVideo?.bvid == "N1" }
-        XCTAssertEqual(host.switched.map(\.bvid), ["N1"])
-        XCTAssertEqual(host.switched.last?.startsPlayback, true)
-        XCTAssertNil(session.pendingAutoAdvanceBVID)
-        recommend.holdsResponses = false
-        recommend.release()
-        await waitForLoad(session)
-        XCTAssertEqual(session.currentVideo?.bvid, "N1")
-    }
-    @MainActor func testWaitingAutoAdvanceIsCancelledByLeavingSwipingOrReplaying() async {
-        // Leaving the portrait player while the next page loads.
-        do {
-            let provider = ScriptedPortraitFeedProvider(responses: [.videos(["N1"])])
-            provider.holdsResponses = true
-            let (session, host, _) = makeSession(start: "A", candidates: [], providers: [provider])
-            session.advanceAfterPlaybackEnded(bvid: "A")
-            await waitUntil { provider.requestCount == 1 }
-            session.endPresentation()
-            provider.release()
-            for _ in 0..<50 { await Task.yield() }
-            XCTAssertTrue(host.switched.isEmpty)
-            XCTAssertEqual(session.currentVideo?.bvid, "A")
-            XCTAssertNil(session.pendingAutoAdvanceBVID)
-        }
-        // Swiping back by hand while the next page loads.
-        do {
-            let provider = ScriptedPortraitFeedProvider(responses: [.videos(["N1"])])
-            provider.holdsResponses = true
-            let (session, host, _) = makeSession(start: "A", candidates: ["Z", "A"], providers: [provider])
-            XCTAssertEqual(session.currentVideo?.bvid, "A")
-            session.advanceAfterPlaybackEnded(bvid: "A")
-            await waitUntil { provider.requestCount == 1 }
-            session.page(.previous)
-            XCTAssertEqual(session.currentVideo?.bvid, "Z")
-            XCTAssertNil(session.pendingAutoAdvanceBVID)
-            provider.holdsResponses = false
-            provider.release()
-            await waitForLoad(session)
-            XCTAssertEqual(session.currentVideo?.bvid, "Z")
-            XCTAssertEqual(host.switched.map(\.bvid), ["Z"])
-            XCTAssertEqual(host.switched.last?.startsPlayback, false)
-        }
-        // Replaying (or turning the setting off) before the page arrives.
-        do {
-            let provider = ScriptedPortraitFeedProvider(responses: [.videos(["N1"])])
-            provider.holdsResponses = true
-            let (session, host, _) = makeSession(start: "A", candidates: [], providers: [provider])
-            host.canFinishAutoAdvance = false
-            session.advanceAfterPlaybackEnded(bvid: "A")
-            await waitUntil { provider.requestCount == 1 }
-            provider.holdsResponses = false
-            provider.release()
-            await waitForLoad(session)
-            XCTAssertEqual(session.items.map(\.bvid), ["A", "N1"])
-            XCTAssertEqual(session.currentVideo?.bvid, "A")
-            XCTAssertTrue(host.switched.isEmpty)
-            XCTAssertNil(session.pendingAutoAdvanceBVID)
-        }
-        // A failed page ends the wait with a notice and keeps the current video.
-        do {
-            let provider = ScriptedPortraitFeedProvider(responses: [.failure])
-            let (session, host, _) = makeSession(start: "A", candidates: [], providers: [provider])
-            session.advanceAfterPlaybackEnded(bvid: "A")
-            await waitForLoad(session)
-            XCTAssertNil(session.pendingAutoAdvanceBVID)
-            XCTAssertEqual(host.notices.last, "加载失败，上滑重试")
-            XCTAssertEqual(session.currentVideo?.bvid, "A")
-            XCTAssertTrue(host.switched.isEmpty)
-        }
-    }
-    @MainActor func testAutoAdvanceDoesNothingDuringASwipe() {
-        let (session, host, _) = makeSession(
-            start: "A", candidates: ["B"], providers: [ScriptedPortraitFeedProvider(responses: [])])
-        XCTAssertTrue(session.beginPagingGesture())
-        session.advanceAfterPlaybackEnded(bvid: "A")
-        XCTAssertTrue(host.switched.isEmpty)
-        session.endPagingGesture(translationY: 0, velocityY: 0, cancelled: true)
-        XCTAssertEqual(session.currentVideo?.bvid, "A")
-        XCTAssertTrue(host.switched.isEmpty)
+        XCTAssertNil(defaults.object(forKey: retiredKey))
+        XCTAssertNil(SettingsBackupService.exportArchive(from: defaults).entries[retiredKey])
+        // The other portrait settings keep their own defaults.
+        XCTAssertTrue(store.portraitFeedControlsPinned)
+        XCTAssertFalse(store.showsPortraitInteractionCounts)
     }
 
     // MARK: - Separate recommendation cursor
@@ -539,16 +412,12 @@ final class PortraitFeedContinuationTests: XCTestCase {
 
 @MainActor private final class FakeSessionHost: PortraitFeedSessionHost {
     var allowsPortraitFeedPaging = true
-    private(set) var switched: [(bvid: String, startsPlayback: Bool)] = []
+    private(set) var switched: [VideoItem] = []
     private(set) var notices: [String] = []
     var watched: Set<String> = []
-    var canFinishAutoAdvance = true
-    func switchToPortraitFeedVideo(_ video: VideoItem, startsPlayback: Bool) {
-        switched.append((bvid: video.bvid, startsPlayback: startsPlayback))
-    }
+    func switchToPortraitFeedVideo(_ video: VideoItem) { switched.append(video) }
     func showPortraitFeedNotice(_ message: String) { notices.append(message) }
     func portraitFeedWatchedBVIDs() -> Set<String> { watched }
-    func canFinishPortraitFeedAutoAdvance(from bvid: String) -> Bool { canFinishAutoAdvance }
 }
 
 @MainActor private final class FakePagingPresenter: PortraitFeedPagingPresenting {

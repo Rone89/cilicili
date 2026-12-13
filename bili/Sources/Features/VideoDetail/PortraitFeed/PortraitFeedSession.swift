@@ -27,13 +27,11 @@ nonisolated enum PortraitFeedPage: Equatable, Sendable {
 /// What the portrait feed needs from the detail page that shows it.
 @MainActor protocol PortraitFeedSessionHost: AnyObject {
     var allowsPortraitFeedPaging: Bool { get }
-    /// Switches the page to `video` in place. `startsPlayback` plays it although the previous video had ended.
-    func switchToPortraitFeedVideo(_ video: VideoItem, startsPlayback: Bool)
+    /// Switches the page to `video` in place.
+    func switchToPortraitFeedVideo(_ video: VideoItem)
     func showPortraitFeedNotice(_ message: String)
     /// Watched videos are left out of new pages.
     func portraitFeedWatchedBVIDs() -> Set<String>
-    /// The video that ended is still on screen and still at its end, so a delayed automatic advance may run.
-    func canFinishPortraitFeedAutoAdvance(from bvid: String) -> Bool
 }
 
 nonisolated enum PortraitFeedLoadPolicy {
@@ -165,10 +163,6 @@ nonisolated enum PortraitFeedPagingPolicy {
     private var automaticEmptyLoads = 0
     private var lastFailureAt: Date?
     private var lastManualLoadAt: Date?
-    /// The video whose natural end waits for the next page (播完自动切到下一条).
-    private(set) var pendingAutoAdvanceBVID: String?
-    /// The video an automatic advance is paging to; it starts playing once switched.
-    private var autoAdvanceTargetBVID: String?
     private var neighborPreloadTask: Task<Void, Never>?
     private var isPagingGestureActive = false
     private var isPagingAnimationInFlight = false
@@ -241,7 +235,6 @@ nonisolated enum PortraitFeedPagingPolicy {
         guard isPresentationActive, currentVideo?.bvid != video.bvid,
             HomePortraitPlaybackPolicy.isEligible(video)
         else { return }
-        pendingAutoAdvanceBVID = nil
         alignCurrentIndex(with: video)
         preloadNeighbors()
         loadMoreIfNeeded()
@@ -268,8 +261,6 @@ nonisolated enum PortraitFeedPagingPolicy {
         guard isPresentationActive else { return }
         isPresentationActive = false
         isPagingGestureActive = false
-        pendingAutoAdvanceBVID = nil
-        autoAdvanceTargetBVID = nil
         cancelLoad()
         neighborPreloadTask?.cancel()
         neighborPreloadTask = nil
@@ -281,12 +272,11 @@ nonisolated enum PortraitFeedPagingPolicy {
         guard isPresentationActive, !isPagingAnimationInFlight, host?.allowsPortraitFeedPaging == true,
             let pagingPresenter
         else { return false }
-        pendingAutoAdvanceBVID = nil
         isPagingGestureActive = true
         pagingPresenter.portraitFeedPagingDidBegin(previous: neighbor(.previous), next: neighbor(.next))
         return true
     }
-    /// Pages without a drag (VoiceOver actions, 播完自动切到下一条).
+    /// Pages without a drag (VoiceOver actions).
     func page(_ direction: PortraitFeedDirection) {
         guard isPresentationActive, !isPagingGestureActive, !isPagingAnimationInFlight,
             host?.allowsPortraitFeedPaging == true, let pagingPresenter
@@ -350,15 +340,11 @@ nonisolated enum PortraitFeedPagingPolicy {
         guard isPresentationActive, let host, host.allowsPortraitFeedPaging, items.indices.contains(index),
             items[index].bvid == video.bvid
         else {
-            autoAdvanceTargetBVID = nil
             pagingPresenter?.portraitFeedPagingDidSettle(switchedTo: nil)
             return
         }
-        let startsPlayback = autoAdvanceTargetBVID == video.bvid
-        autoAdvanceTargetBVID = nil
-        pendingAutoAdvanceBVID = nil
         currentIndex = index
-        host.switchToPortraitFeedVideo(video, startsPlayback: startsPlayback)
+        host.switchToPortraitFeedVideo(video)
         pagingPresenter?.portraitFeedPagingDidSettle(switchedTo: video)
         preloadNeighbors()
         loadMoreIfNeeded()
@@ -379,50 +365,6 @@ nonisolated enum PortraitFeedPagingPolicy {
             message = "正在加载更多推荐"
         }
         host?.showPortraitFeedNotice(message)
-    }
-    // MARK: - 播完自动切到下一条
-
-    /// The current video ended on its own with 播完自动切到下一条 on. Pages to the next video, or waits for the
-    /// next page and pages once it arrives. Does nothing while the user is already swiping.
-    func advanceAfterPlaybackEnded(bvid: String) {
-        guard isPresentationActive, currentVideo?.bvid == bvid, !isPagingGestureActive, !isPagingAnimationInFlight
-        else { return }
-        if neighbor(.next) != nil {
-            pendingAutoAdvanceBVID = nil
-            pageToNextAutomatically()
-            return
-        }
-        pendingAutoAdvanceBVID = bvid
-        mergeSourceVideos()
-        if neighbor(.next) != nil {
-            finishPendingAutoAdvanceIfNeeded()
-            return
-        }
-        startLoad(isManual: true, at: clock())
-        guard isLoadingMore else {
-            pendingAutoAdvanceBVID = nil
-            host?.showPortraitFeedNotice("已经是最后一个视频了")
-            return
-        }
-        host?.showPortraitFeedNotice("正在加载下一个视频")
-    }
-    private func pageToNextAutomatically() {
-        autoAdvanceTargetBVID = neighbor(.next)?.bvid
-        if pagingPresenter != nil {
-            page(.next)
-        } else {
-            pageWithoutPlayer(.next)
-        }
-        // A page that did not start (the player is leaving, a lock) must not make a later swipe autoplay.
-        if !isPagingAnimationInFlight { autoAdvanceTargetBVID = nil }
-    }
-    private func finishPendingAutoAdvanceIfNeeded() {
-        guard let bvid = pendingAutoAdvanceBVID else { return }
-        pendingAutoAdvanceBVID = nil
-        guard isPresentationActive, currentVideo?.bvid == bvid, neighbor(.next) != nil, !isPagingGestureActive,
-            !isPagingAnimationInFlight, host?.canFinishPortraitFeedAutoAdvance(from: bvid) == true
-        else { return }
-        pageToNextAutomatically()
     }
     // MARK: - Pagination
 
@@ -517,7 +459,7 @@ nonisolated enum PortraitFeedPagingPolicy {
         isLoadingMore = false
         switch outcome {
         case .cancelled:
-            pendingAutoAdvanceBVID = nil
+            break
         case .appended(let videos):
             automaticEmptyLoads = 0
             lastFailureAt = nil
@@ -525,7 +467,6 @@ nonisolated enum PortraitFeedPagingPolicy {
             let hadNext = neighbor(.next) != nil
             items.append(contentsOf: videos)
             if !hadNext { preloadNeighbors() }
-            finishPendingAutoAdvanceIfNeeded()
             loadMoreIfNeeded()
         case .empty:
             automaticEmptyLoads += 1
@@ -538,7 +479,6 @@ nonisolated enum PortraitFeedPagingPolicy {
     }
     /// Only a user waiting at the end hears about a load that added nothing; the current video stays.
     private func reportNoNextVideo(_ message: String) {
-        pendingAutoAdvanceBVID = nil
         guard neighbor(.next) == nil else { return }
         host?.showPortraitFeedNotice(message)
     }

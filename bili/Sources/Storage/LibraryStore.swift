@@ -180,7 +180,6 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
     @Published private(set) var showsVideoDetailPinnedProgressBar = false
     @Published private(set) var portraitFeedControlsPinned = defaultPortraitFeedControlsPinned
     @Published private(set) var showsPortraitInteractionCounts = defaultShowsPortraitInteractionCounts
-    @Published private(set) var portraitFeedAutoAdvanceEnabled = defaultPortraitFeedAutoAdvanceEnabled
     @Published private(set) var videoDetailAutoplayEnabled = true
     @Published private(set) var videoDetailLandscapeRotationAutoFullscreenEnabled =
         defaultVideoDetailLandscapeRotationAutoFullscreenEnabled
@@ -319,7 +318,6 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
     private static let showsVideoDetailPinnedProgressBarKey = "cc.bili.videoDetail.showsPinnedProgressBar.v1"
     private static let portraitFeedControlsPinnedKey = "cc.bili.videoDetail.portraitFeedControlsPinned.v1"
     private static let showsPortraitInteractionCountsKey = "cc.bili.videoDetail.showsPortraitInteractionCounts.v1"
-    private static let portraitFeedAutoAdvanceEnabledKey = "cc.bili.videoDetail.portraitFeedAutoAdvanceEnabled.v1"
     private static let videoDetailAutoplayEnabledKey = "cc.bili.videoDetail.autoplayEnabled.v1"
     private static let videoDetailLandscapeRotationAutoFullscreenEnabledKey = "cc.bili.videoDetail.landscapeRotationAutoFullscreenEnabled.v1"
     private static let videoDetailDefaultExpandDescriptionEnabledKey = "cc.bili.videoDetail.defaultExpandDescriptionEnabled.v1"
@@ -432,6 +430,8 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
         "cc.bili.experimental.aiSubtitle.v1",
         "cc.bili.playback.iconOnlyControlsExperimentEnabled.v1", "cc.bili.playback.fullscreenStatusExperimentEnabled.v1",
         CommentInteractionSettings.limitsSheetMaxHeightKey,
+        // The portrait player's 播完自动切到下一条 setting, removed before any release; the playback order applies.
+        "cc.bili.videoDetail.portraitFeedAutoAdvanceEnabled.v1",
     ]
     static let supportedBlockedCommentAtLimits = [0, 1, 2, 3, 5, 10]
     static let defaultCommentBodyCollapseLineLimit = 6
@@ -450,7 +450,6 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
     nonisolated static let defaultHomeVideoPlaybackMode: HomeVideoPlaybackMode = .classic
     nonisolated static let defaultPortraitFeedControlsPinned = true
     nonisolated static let defaultShowsPortraitInteractionCounts = false
-    nonisolated static let defaultPortraitFeedAutoAdvanceEnabled = false
     nonisolated static let defaultSponsorBlockEnabled = true
     nonisolated static let defaultVideoDetailLandscapeRotationAutoFullscreenEnabled = true
     nonisolated static let defaultVideoDetailDefaultExpandDescriptionEnabled = false
@@ -724,8 +723,6 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
             Self.portraitFeedControlsPinnedKey, default: Self.defaultPortraitFeedControlsPinned)
         showsPortraitInteractionCounts = readBool(
             Self.showsPortraitInteractionCountsKey, default: Self.defaultShowsPortraitInteractionCounts)
-        portraitFeedAutoAdvanceEnabled = readBool(
-            Self.portraitFeedAutoAdvanceEnabledKey, default: Self.defaultPortraitFeedAutoAdvanceEnabled)
         videoDetailAutoplayEnabled = Self.boolValue(forKey: Self.videoDetailAutoplayEnabledKey,
             in: userDefaults) ?? true
         videoDetailLandscapeRotationAutoFullscreenEnabled = Self.boolValue(
@@ -1255,9 +1252,6 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
     }
     func setShowsPortraitInteractionCounts(_ isEnabled: Bool) {
         store(\.showsPortraitInteractionCounts, isEnabled, key: Self.showsPortraitInteractionCountsKey)
-    }
-    func setPortraitFeedAutoAdvanceEnabled(_ isEnabled: Bool) {
-        store(\.portraitFeedAutoAdvanceEnabled, isEnabled, key: Self.portraitFeedAutoAdvanceEnabledKey)
     }
     func setVideoDetailAutoplayEnabled(_ isEnabled: Bool) {
         store(\.videoDetailAutoplayEnabled, isEnabled, key: Self.videoDetailAutoplayEnabledKey)
