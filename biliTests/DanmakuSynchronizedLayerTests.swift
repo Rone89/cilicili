@@ -7,6 +7,14 @@ import XCTest
 /// 时间轴驱动的动画由 Core Animation 呈现，这里只断言排程与结构状态。
 @MainActor final class DanmakuSynchronizedLayerTests: XCTestCase {
     // MARK: Lane allocator
+    func testNarrowPortraitBandDoesNotAllocateAnOutOfBoundsStaticLane() {
+        var single = DanmakuSyncLaneAllocator(laneCount: 1, staticLaneCount: 1)
+        XCTAssertEqual(single.reserveTopLane(at: 0, duration: 4, allowsOverlap: false), 0)
+        XCTAssertNil(single.reserveTopLane(at: 1, duration: 4, allowsOverlap: false))
+        XCTAssertEqual(single.reserveBottomLane(at: 0, duration: 4, allowsOverlap: false), 0)
+        XCTAssertNil(single.reserveBottomLane(at: 1, duration: 4, allowsOverlap: false))
+        XCTAssertEqual(DanmakuSyncLaneAllocator(laneCount: 1).topFreeAt.count, 2)
+    }
     func testScrollingLaneReusesOnlyAfterEntrySweepPassesTail() {
         // 单泳道：精确验证“尾端被进场点扫过”这一复用门控。
         var allocator = DanmakuSyncLaneAllocator(laneCount: 1)

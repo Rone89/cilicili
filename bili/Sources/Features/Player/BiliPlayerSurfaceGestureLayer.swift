@@ -171,6 +171,23 @@ nonisolated enum PlayerSurfaceVerticalAdjustmentPolicy {
     }
 }
 
+/// Gestures of the home portrait player (Issue #78). Present only while that player is shown; every other
+/// player keeps the regular tap, double tap and vertical swipe behavior.
+struct PlayerSurfacePortraitFeedGestures {
+    /// Returns false when paging is not possible right now (locked, switching, no feed).
+    let onPagingBegan: () -> Bool
+    let onPagingChanged: (_ translationY: CGFloat) -> Void
+    let onPagingEnded: (_ translationY: CGFloat, _ velocityY: CGFloat, _ cancelled: Bool) -> Void
+    let onAccessibilityPage: (PortraitFeedDirection) -> Void
+}
+
+/// In the portrait player every vertical swipe pages between videos; there is no brightness or volume swipe.
+nonisolated enum PlayerSurfacePortraitFeedZonePolicy {
+    /// Touches starting this close to the left edge are left to the navigation back gesture.
+    static let systemBackEdgeWidth: CGFloat = 24
+    static func reservesSystemBackEdge(touchX: CGFloat) -> Bool { touchX <= systemBackEdgeWidth }
+}
+
 nonisolated enum PlayerSurfacePinchFullscreenPolicy {
     static let enterFullscreenScaleThreshold: CGFloat = 1.22
     static let exitFullscreenScaleThreshold: CGFloat = 0.80
@@ -281,6 +298,7 @@ struct BiliPlayerSurfaceGestureLayerHost<Content: View>: View {
     var onLockedSingleTap: (() -> Void)? = nil
     var onRequestFullscreen: (() -> Void)? = nil
     var onExitFullscreen: (() -> Void)? = nil
+    var portraitFeedGestures: PlayerSurfacePortraitFeedGestures? = nil
     @StateObject private var systemControlsController = PlayerSystemControlsController()
     @State private var verticalAdjustmentTarget: PlayerSurfaceVerticalAdjustmentTarget?
     @State private var verticalAdjustmentValue: Float?
@@ -361,7 +379,8 @@ struct BiliPlayerSurfaceGestureLayerHost<Content: View>: View {
                     isVerticalAdjusting = false
                     verticalAdjustmentTarget = nil
                     verticalAdjustmentValue = nil
-                }).frame(maxWidth: .infinity, maxHeight: .infinity).accessibilityHidden(true)
+                }, portraitFeedPaging: portraitFeedGestures
+            ).frame(maxWidth: .infinity, maxHeight: .infinity).accessibilityHidden(true)
             if isVerticalAdjusting, let verticalAdjustmentTarget, let verticalAdjustmentValue {
                 PlayerSurfaceVerticalAdjustmentIndicator(
                     target: verticalAdjustmentTarget, value: verticalAdjustmentValue).allowsHitTesting(false)
@@ -389,6 +408,11 @@ struct BiliPlayerSurfaceGestureLayerHost<Content: View>: View {
                     onLockedSingleTap?()
                 } else if !viewModel.isTerminated {
                     visibilityActions.toggle()
+                }
+            }.accessibilityActions {
+                if let portraitFeedGestures, !isScreenLocked {
+                    Button("下一个视频") { portraitFeedGestures.onAccessibilityPage(.next) }
+                    Button("上一个视频") { portraitFeedGestures.onAccessibilityPage(.previous) }
                 }
             }.id(ObjectIdentifier(viewModel))
     }
@@ -444,6 +468,8 @@ struct BiliPlayerUIKitSurfaceGestureOverlay: UIViewRepresentable {
     let systemValueProvider: (PlayerSurfaceVerticalAdjustmentTarget) -> Float?
     let onVerticalAdjustmentBegan, onVerticalAdjustmentChanged: (PlayerSurfaceVerticalAdjustmentTarget, Float) -> Void
     let onVerticalAdjustmentEnded: () -> Void
+    /// Portrait player only: vertical swipes page between videos.
+    var portraitFeedPaging: PlayerSurfacePortraitFeedGestures? = nil
     func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
     func makeUIView(context: Context) -> UIView {
         let view = UIView(frame: .zero)
@@ -463,6 +489,7 @@ struct BiliPlayerUIKitSurfaceGestureOverlay: UIViewRepresentable {
             case seeking(duration: TimeInterval)
             case adjusting(target: PlayerSurfaceVerticalAdjustmentTarget, initialValue: Float, didApplyValue: Bool)
             case fullscreenToggle(didTrigger: Bool)
+            case paging
         }
         private var parent: BiliPlayerUIKitSurfaceGestureOverlay
         private lazy var singleTapGesture = UITapGestureRecognizer(target: self, action: #selector(handleSingleTap(_:)))
@@ -553,6 +580,8 @@ struct BiliPlayerUIKitSurfaceGestureOverlay: UIViewRepresentable {
                     parent.onVerticalAdjustmentChanged(target, initialValue)
                 }
                 parent.onVerticalAdjustmentEnded()
+            } else if case .paging = panMode {
+                parent.portraitFeedPaging?.onPagingEnded(0, 0, true)
             }
             resetPanState()
             isPinchInteractionActive = false
@@ -626,6 +655,11 @@ struct BiliPlayerUIKitSurfaceGestureOverlay: UIViewRepresentable {
                         protectsBottomEdge: isTouchingWindowBottomEdge(for: view)
                     )
                 }
+                if case .paging = panMode {
+                    // The paging transition moves this view, so the drag is measured in window space.
+                    parent.portraitFeedPaging?.onPagingChanged(gesture.translation(in: nil).y)
+                    return
+                }
                 updatePan(translation: translation, location: location, velocity: velocity, size: size)
             case .ended:
                 finishPan(
@@ -646,7 +680,7 @@ struct BiliPlayerUIKitSurfaceGestureOverlay: UIViewRepresentable {
         }
         private var isPanInteractionActive: Bool {
             switch panMode {
-            case .seeking, .adjusting, .fullscreenToggle: true
+            case .seeking, .adjusting, .fullscreenToggle, .paging: true
             case .undecided, .ignored: false
             }
         }
@@ -699,6 +733,10 @@ struct BiliPlayerUIKitSurfaceGestureOverlay: UIViewRepresentable {
                     panMode = .ignored
                     return
                 }
+                if let portraitFeedPaging = parent.portraitFeedPaging {
+                    panMode = portraitFeedPaging.onPagingBegan() ? .paging : .ignored
+                    return
+                }
                 guard let action = PlayerSurfaceVerticalAdjustmentPolicy.zoneAction(
                         startLocationX: panStartLocation.x, width: size.width,
                         threeZoneEnabled: parent.threeZoneVerticalGestureEnabled) else {
@@ -748,6 +786,7 @@ struct BiliPlayerUIKitSurfaceGestureOverlay: UIViewRepresentable {
                 panMode = .fullscreenToggle(didTrigger: true)
                 Haptics.light()
                 if direction == .enterFullscreen { parent.onRequestFullscreen?() } else { parent.onExitFullscreen?() }
+            case .paging: parent.portraitFeedPaging?.onPagingChanged(translation.y)
             case .undecided, .ignored: break
             }
         }
@@ -773,6 +812,9 @@ struct BiliPlayerUIKitSurfaceGestureOverlay: UIViewRepresentable {
                     parent.onVerticalAdjustmentChanged(target, initialValue)
                 }
                 parent.onVerticalAdjustmentEnded()
+            case .paging:
+                parent.portraitFeedPaging?.onPagingEnded(
+                    gesture.translation(in: nil).y, gesture.velocity(in: nil).y, rollsBackVerticalAdjustment)
             case .fullscreenToggle, .undecided, .ignored: break
             }
             resetPanState()
@@ -813,7 +855,13 @@ struct BiliPlayerUIKitSurfaceGestureOverlay: UIViewRepresentable {
         }
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
             if gestureRecognizer === panGesture, let view = gestureRecognizer.view {
-                panTouchBeganLocation = touch.location(in: view)
+                let location = touch.location(in: view)
+                if parent.portraitFeedPaging != nil,
+                    PlayerSurfacePortraitFeedZonePolicy.reservesSystemBackEdge(touchX: location.x)
+                {
+                    return false
+                }
+                panTouchBeganLocation = location
             }
             return true
         }

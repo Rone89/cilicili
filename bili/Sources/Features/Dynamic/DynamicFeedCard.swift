@@ -562,19 +562,41 @@ private struct DynamicDetailView: View {
 }
 
 struct DynamicCommentEnvironmentModifier: ViewModifier {
-    let item: DynamicFeedItem
+    let ownerMID: Int?
+    let commentOID: String?
+    let commentType: Int?
     let viewModel: DynamicCommentsViewModel
     let referer: String
     let hitAreaEnabled: Bool
     let onToast: @MainActor (String) -> Void
+    init(
+        subject: CommentsSheetSubject, viewModel: DynamicCommentsViewModel, referer: String, hitAreaEnabled: Bool,
+        onToast: @escaping @MainActor (String) -> Void
+    ) {
+        ownerMID = subject.ownerMID
+        commentOID = subject.commentOID
+        commentType = subject.commentType
+        self.viewModel = viewModel
+        self.referer = referer
+        self.hitAreaEnabled = hitAreaEnabled
+        self.onToast = onToast
+    }
+    init(
+        item: DynamicFeedItem, viewModel: DynamicCommentsViewModel, referer: String, hitAreaEnabled: Bool,
+        onToast: @escaping @MainActor (String) -> Void
+    ) {
+        self.init(
+            subject: CommentsSheetSubject(item: item), viewModel: viewModel, referer: referer,
+            hitAreaEnabled: hitAreaEnabled, onToast: onToast)
+    }
     func body(content: Content) -> some View {
         content.environment(\.dynamicCommentHitAreaVisualizationEnabled, hitAreaEnabled).environment(
-            \.commentContentOwnerMID, item.author?.mid
+            \.commentContentOwnerMID, ownerMID
         ).environment(
             \.commentModerationContext,
             viewModel.makeCommentModerationContext(
-                contentOwnerMID: item.author?.mid, referer: referer, onToast: onToast)
-        ).commentLikeTarget(oid: item.commentOID, type: item.commentType, referer: referer)
+                contentOwnerMID: ownerMID, referer: referer, onToast: onToast)
+        ).commentLikeTarget(oid: commentOID, type: commentType, referer: referer)
     }
 }
 

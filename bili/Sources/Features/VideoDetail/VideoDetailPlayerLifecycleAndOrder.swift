@@ -747,6 +747,8 @@ extension VideoDetailViewModel {
                 message: "sleepTimer action=pauseAtEndOfCurrent mode=video")
             return
         }
+        // 播完自动切到下一条 replaces the playback order in the portrait player; never both.
+        if handlePortraitFeedPlaybackEndIfNeeded() { return }
         let order = libraryStore.videoPlaybackOrder
         switch order {
         case .pause: return

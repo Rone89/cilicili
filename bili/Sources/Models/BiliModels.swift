@@ -111,8 +111,11 @@ nonisolated struct VideoItem: Identifiable, Decodable, Hashable, Sendable {
     let pgcSeasonID, pgcEpisodeID: Int?
     let ugcSeason: UgcSeason?
     let isChargingExclusive: Bool
+    /// The platform's notice under the title, such as 含AI生成内容 (`argue_info.argue_msg` of the view API).
+    let contentNotice: String?
     enum CodingKeys: String, CodingKey {
         case bvid, aid, title, pic, desc, duration, pubdate, owner, stat, cid, pages, dimension, historyResumeTime
+        case argueInfo = "argue_info"
         case historyCID, recommendReason, recommendationFeedback, pgcSeasonID, pgcEpisodeID, ugcSeason = "ugc_season"
         case isChargingExclusive, isUpowerExclusive = "is_upower_exclusive", isUpowerPlay = "is_upower_play"
         case isUpowerPreview = "is_upower_preview", isChargeVideo = "is_charge_video"
@@ -142,12 +145,15 @@ nonisolated struct VideoItem: Identifiable, Decodable, Hashable, Sendable {
         isChargingExclusive = c.anyTruthy(.isChargingExclusive, .isUpowerExclusive, .isUpowerPlay, .isUpowerPreview,
             .isChargeVideo, .isChargingArc, .chargingPay) || (c.lossyInt(.elecArcType) ?? 0) > 0
             || Self.isChargingBadgeText(recommendReason)
+        contentNotice = (try? c.decodeIfPresent(VideoArgueInfo.self, forKey: .argueInfo))?.message?.trimmedNil
     }
     init(bvid: String, aid: Int?, title: String, pic: String?, desc: String?, duration: Int?, pubdate: Int?,
         owner: VideoOwner?, stat: VideoStat?, cid: Int?, pages: [VideoPage]?, dimension: VideoDimension?,
         historyResumeTime: TimeInterval? = nil, historyCID: Int? = nil, recommendReason: String? = nil,
         recommendationFeedback: HomeRecommendationFeedbackMetadata? = nil, pgcSeasonID: Int? = nil,
-        pgcEpisodeID: Int? = nil, ugcSeason: UgcSeason? = nil, isChargingExclusive: Bool = false) {
+        pgcEpisodeID: Int? = nil, ugcSeason: UgcSeason? = nil, isChargingExclusive: Bool = false,
+        contentNotice: String? = nil) {
+        self.contentNotice = contentNotice
         self.bvid = bvid
         self.aid = aid
         self.title = title
@@ -188,7 +194,8 @@ nonisolated struct VideoItem: Identifiable, Decodable, Hashable, Sendable {
             recommendationFeedback: recommendationFeedback ?? fullDetail.recommendationFeedback,
             pgcSeasonID: pgcSeasonID ?? fullDetail.pgcSeasonID, pgcEpisodeID: pgcEpisodeID ?? fullDetail.pgcEpisodeID,
             ugcSeason: fullDetail.ugcSeason ?? ugcSeason,
-            isChargingExclusive: isChargingExclusive || fullDetail.isChargingExclusive)
+            isChargingExclusive: isChargingExclusive || fullDetail.isChargingExclusive,
+            contentNotice: fullDetail.contentNotice ?? contentNotice)
     }
     nonisolated var isPGCEpisode: Bool {
         if (pgcEpisodeID ?? 0) > 0 || (pgcSeasonID ?? 0) > 0 { return true }
@@ -207,7 +214,17 @@ nonisolated struct VideoItem: Identifiable, Decodable, Hashable, Sendable {
             owner: owner, stat: updatedStat, cid: cid, pages: pages, dimension: dimension,
             historyResumeTime: historyResumeTime, historyCID: historyCID, recommendReason: recommendReason,
             recommendationFeedback: recommendationFeedback, pgcSeasonID: pgcSeasonID, pgcEpisodeID: pgcEpisodeID,
-            ugcSeason: ugcSeason, isChargingExclusive: isChargingExclusive)
+            ugcSeason: ugcSeason, isChargingExclusive: isChargingExclusive, contentNotice: contentNotice)
+    }
+}
+
+/// `argue_info` of the view API: the notice shown under the title (含AI生成内容, 作者声明, risk warnings).
+nonisolated struct VideoArgueInfo: Decodable, Sendable {
+    let message: String?
+    enum CodingKeys: String, CodingKey { case message = "argue_msg" }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        message = try? c.decodeIfPresent(String.self, forKey: .message)
     }
 }
 

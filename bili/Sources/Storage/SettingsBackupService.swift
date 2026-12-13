@@ -251,6 +251,8 @@ struct VideoDetailRuntimeSettingsSnapshot: Equatable {
     var defaultPlaybackRate = 1.0
     var showsNetworkDiagnosticsButton = false
     var showsPinnedProgressBar = false
+    var portraitFeedControlsPinned = LibraryStore.defaultPortraitFeedControlsPinned
+    var showsPortraitInteractionCounts = LibraryStore.defaultShowsPortraitInteractionCounts
     var preferredVideoQuality: Int? = LibraryStore.defaultPreferredVideoQuality
     var effectivePlaybackCDNPreference: PlaybackCDNPreference = .automatic
     var minimizesTabBarOnScroll = true
@@ -281,6 +283,8 @@ struct VideoDetailRuntimeSettingsSnapshot: Equatable {
                 appTintColorHex: store.appTintColorHex, defaultPlaybackRate: store.defaultPlaybackRate,
                 showsNetworkDiagnosticsButton: store.showsVideoDetailNetworkDiagnosticsButton,
                 showsPinnedProgressBar: store.showsVideoDetailPinnedProgressBar,
+                portraitFeedControlsPinned: store.portraitFeedControlsPinned,
+                showsPortraitInteractionCounts: store.showsPortraitInteractionCounts,
                 preferredVideoQuality: store.effectivePreferredVideoQuality,
                 effectivePlaybackCDNPreference: store.effectivePlaybackCDNPreference,
                 minimizesTabBarOnScroll: store.minimizesTabBarOnScroll,

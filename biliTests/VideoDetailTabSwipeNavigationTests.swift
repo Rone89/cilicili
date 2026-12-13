@@ -64,10 +64,12 @@ final class VideoDetailTabSwipeNavigationTests: XCTestCase {
         XCTAssertEqual(secondary.initial, .fraction(0.80))
         let videoStandard = CommentSheetPresentationPolicy.detents(
             limitsMaxHeight: true, verticalSizeClass: .regular, videoDetailMaxHeight: 540, containerHeight: 956)
-        XCTAssertEqual(videoStandard.detents, [.height(540), .large])
+        // Below-player sheets remain below the video even when their contents scroll.
+        XCTAssertEqual(videoStandard.detents, [.height(540)])
+        XCTAssertEqual(videoStandard.initial, .height(540))
         let videoNarrow = CommentSheetPresentationPolicy.detents(
             limitsMaxHeight: true, verticalSizeClass: .regular, videoDetailMaxHeight: 240, containerHeight: 956)
-        XCTAssertEqual(videoNarrow.detents, [.fraction(0.56), .large])
+        XCTAssertEqual(videoNarrow.detents, [.fraction(0.56)])
         XCTAssertEqual(videoNarrow.initial, .fraction(0.56))
         let videoUltraWide = CommentSheetPresentationPolicy.detents(
             limitsMaxHeight: true, verticalSizeClass: .regular, videoDetailMaxHeight: 900, containerHeight: 956)
@@ -79,7 +81,11 @@ final class VideoDetailTabSwipeNavigationTests: XCTestCase {
         XCTAssertEqual(shortParts.detents, [.height(240)])
         let longParts = VideoDetailSheetHeightPolicy.compactSelectionDetents(
             itemCount: 20, belowVideoMaxHeight: 580, containerHeight: 956)
-        XCTAssertEqual(longParts.detents, [.height(580), .large])
+        XCTAssertEqual(longParts.detents, [.height(580)])
+        XCTAssertEqual(longParts.initial, .height(580))
+        let unconstrained = VideoDetailSheetHeightPolicy.compactSelectionDetents(
+            itemCount: 20, belowVideoMaxHeight: nil, containerHeight: 956)
+        XCTAssertTrue(unconstrained.detents.contains(.large))
     }
     func testSystemBackGesturePolicyGatesGlobalSwipeBackToDetailTabOnlyWhenEnabled() {
         // Feature OFF: existing behavior preserved on both tabs for rightward drags,

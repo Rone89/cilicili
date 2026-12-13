@@ -3743,6 +3743,31 @@ final class BiliAPIClientRequestContractTests: H264PlaybackTestCase {
         XCTAssertEqual(results.map(\.count), [0, 0])
         XCTAssertEqual(recorder.requests.filter { $0.url?.path == "/x/web-interface/wbi/index/top/feed/rcmd" }.count, 1)
     }
+    /// Issue #78: the portrait player's own stream (a fresh first page included) never resets or advances the home
+    /// feed's app cursor.
+    @MainActor func testPortraitRecommendStreamKeepsTheHomeAppCursor() async throws {
+        await BiliAPIResponseMemoryCache.shared.clear()
+        let recorder = RequestContractRecorder()
+        RequestContractURLProtocol.install { request in
+            recorder.record(request)
+            return Self.response(
+                for: request,
+                body:
+                    #"{"code":0,"data":{"item":[{"id":123,"bvid":"BV1PortraitFeedTest","title":"推荐视频","goto":"av","idx":12}]}}"#
+            )
+        }
+        defer { RequestContractURLProtocol.reset() }
+        let api = try makeAPI(
+            cookieHeader: "SESSDATA=session-value; DedeUserID=1001", accessKey: "app-access-key", recommendSource: .app)
+        await api.setHomeRecommendAppFeedIndex(42)
+        let videos = try await api.fetchRecommendFeed(freshIndex: 0, limit: 1, cursorScope: .portraitFeed)
+        XCTAssertEqual(videos.map(\.bvid), ["BV1PortraitFeedTest"])
+        XCTAssertEqual(recorder.requests.filter { $0.url?.path == "/x/v2/feed/index" }.count, 1)
+        let homeCursor = await api.homeRecommendAppFeedIndex(defaulting: -1)
+        XCTAssertEqual(homeCursor, 42, "the portrait stream must not reset or advance the home cursor")
+        let portraitCursor = await api.homeRecommendAppFeedIndex(defaulting: -1, scope: .portraitFeed)
+        XCTAssertNotEqual(portraitCursor, 42)
+    }
     @MainActor func testVideoHistoryReportsWebHeartbeatBodyAndReferer() async throws {
         let requestExpectation = expectation(description: "history heartbeat request captured")
         let recorder = RequestContractRecorder()

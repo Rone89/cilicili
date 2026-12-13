@@ -1362,6 +1362,29 @@ struct SurfaceOnlyMoreControlsSheet: View {
                                 Text(summary).font(.subheadline).foregroundStyle(.secondary)
                             }
                         }.accessibilityLabel("弹幕设置").accessibilityValue(summary)
+                        if detailViewModel.isPortraitFeedPresentationActive {
+                            Toggle(isOn: Binding(
+                                get: { libraryStore.portraitFeedControlsPinned },
+                                set: { libraryStore.setPortraitFeedControlsPinned($0) }
+                            )) {
+                                PlaybackSettingsRowLabel(
+                                    title: "竖屏控件常驻", subtitle: "关闭后轻点画面可短暂显示控件", systemImage: "pin")
+                            }.accessibilityIdentifier("ui.player.portraitFeed.controlsPinned")
+                            Toggle(isOn: Binding(
+                                get: { libraryStore.showsPortraitInteractionCounts },
+                                set: { libraryStore.setShowsPortraitInteractionCounts($0) }
+                            )) {
+                                PlaybackSettingsRowLabel(
+                                    title: "显示互动数量", subtitle: "在按钮下方显示点赞、评论、投币和收藏数", systemImage: "number")
+                            }.accessibilityIdentifier("ui.player.portraitFeed.interactionCounts")
+                            Toggle(isOn: Binding(
+                                get: { libraryStore.portraitFeedAutoAdvanceEnabled },
+                                set: { libraryStore.setPortraitFeedAutoAdvanceEnabled($0) }
+                            )) {
+                                PlaybackSettingsRowLabel(
+                                    title: "播完自动切到下一条", subtitle: "关闭时按原播放顺序播放", systemImage: "forward.end.fill")
+                            }.accessibilityIdentifier("ui.player.portraitFeed.autoAdvance")
+                        }
                     }
                 }
                 Section {

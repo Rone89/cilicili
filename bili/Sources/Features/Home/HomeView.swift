@@ -48,6 +48,9 @@ struct HomeFeedLaunchConfiguration {
     let autoOpenDetail: Bool
     let startVideo: VideoItem?
     let onVideoSelect: ((VideoItem) -> Void)?
+    /// Card taps only: lets the root honor the home video playback mode for the current feed (Issue #78).
+    /// Startup auto-open keeps `onVideoSelect`.
+    var onFeedVideoSelect: ((VideoItem, HomeFeedMode) -> Void)? = nil
 }
 
 @MainActor final class HomeFeedModeSwitcher {
@@ -181,8 +184,11 @@ struct HomeFeedScreenContent: View {
     }
     private var contentActions: HomeFeedContentActions {
         let context = preloadContext
+        let feedVideoSelect: ((VideoItem) -> Void)? = launchConfiguration.onFeedVideoSelect.map { select in
+            { [viewModel] video in select(video, viewModel.mode) }
+        }
         return HomeFeedContentActions(
-            onVideoSelect: launchConfiguration.onVideoSelect,
+            onVideoSelect: feedVideoSelect ?? launchConfiguration.onVideoSelect,
             onVideoTap: { video in
                 actionStore.preload.beginPressedPreloadIfNeeded(for: video, context: context)
                 viewModel.recordRecommendClick(video)

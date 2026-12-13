@@ -806,6 +806,11 @@ struct MineHomeSettingsSection: View {
                 "首页推荐内容来源", info: recommendSourceHint, get: { libraryStore.homeRecommendFeedSourcePreference },
                 set: { libraryStore.setHomeRecommendFeedSourcePreference($0) }
             ) { ForEach(HomeRecommendFeedSourcePreference.allCases) { source in Text(source.title).tag(source) } }
+            MineSettingsMenuPicker(
+                "首页视频播放模式", info: HomeVideoPlaybackMode.settingsInfo,
+                get: { libraryStore.homeVideoPlaybackMode }, set: { libraryStore.setHomeVideoPlaybackMode($0) }
+            ) { ForEach(HomeVideoPlaybackMode.allCases) { mode in Text(mode.title).tag(mode) } }
+                .accessibilityIdentifier("settings.home.videoPlaybackMode")
             MineSettingsToggle(
                 "显示视频封面时长", get: { libraryStore.showsVideoCoverDurationBadges },
                 set: { libraryStore.setShowsVideoCoverDurationBadges($0) })

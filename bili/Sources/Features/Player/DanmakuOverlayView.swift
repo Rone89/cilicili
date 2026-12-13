@@ -19,6 +19,9 @@ struct DanmakuOverlayConfiguration {
     var videoAspectRatio: CGFloat? = nil
     var itemsAreSortedUnique = false
     var danmakuMaskInfo: VideoPlayerDanmakuMaskInfo? = nil
+    /// Draws every lane inside this rect of the renderer instead of over the picture, e.g. the band above a
+    /// landscape picture in the portrait player. The display-area setting does not shrink it further.
+    var contentFrameOverride: CGRect? = nil
 }
 
 struct DanmakuOverlayView: UIViewRepresentable {

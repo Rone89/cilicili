@@ -256,11 +256,68 @@ struct VideoDetailScrollAdjustment: Equatable {
     interaction = nil
 }
 
+/// Keeps the container of a native scroll edge effect in the appearance of the scroll view that hosts the effect.
+/// Light-mode playback darkens the whole window for status-bar contrast, so the navigation toolbar turns dark while the
+/// page and its scroll views stay light; with that mix iOS 26 draws stripes along the bottom edge (#79). Each binding
+/// holds the toolbar while it is attached, and the toolbar's own override comes back when the last holder lets go.
+@MainActor final class VideoDetailEdgeEffectContainerAppearance {
+    static let shared = VideoDetailEdgeEffectContainerAppearance()
+    private struct Holder {
+        weak var value: AnyObject?
+        let style: UIUserInterfaceStyle
+    }
+    private struct Hold {
+        weak var container: UIView?
+        var originalStyle: UIUserInterfaceStyle
+        var holders: [Holder]
+    }
+    private var holds: [ObjectIdentifier: Hold] = [:]
+    func hold(_ container: UIView, style: UIUserInterfaceStyle, for holder: AnyObject) {
+        guard style != .unspecified else {
+            release(container, for: holder)
+            return
+        }
+        let key = ObjectIdentifier(container)
+        holds = holds.filter { $0.value.container != nil }
+        var hold: Hold
+        if let existing = holds[key], existing.container === container {
+            hold = existing
+            if container.overrideUserInterfaceStyle != existing.holders.last?.style {
+                // Another page changed the shared toolbar while our binding was still alive.
+                hold.originalStyle = container.overrideUserInterfaceStyle
+            }
+        } else {
+            hold = Hold(container: container, originalStyle: container.overrideUserInterfaceStyle, holders: [])
+        }
+        // Holders are weak so a binding that went away without detaching cannot pin the container forever.
+        hold.holders.removeAll { $0.value == nil || $0.value === holder }
+        hold.holders.append(Holder(value: holder, style: style))
+        holds[key] = hold
+        if container.overrideUserInterfaceStyle != style {
+            container.overrideUserInterfaceStyle = style
+        }
+    }
+    func release(_ container: UIView, for holder: AnyObject) {
+        let key = ObjectIdentifier(container)
+        guard var hold = holds[key], hold.container === container else { return }
+        let previousStyle = hold.holders.last?.style
+        hold.holders.removeAll { $0.value == nil || $0.value === holder }
+        holds[key] = hold.holders.isEmpty ? nil : hold
+        // A cancelled push can uncover a still-active binding with a different appearance.
+        let nextStyle = hold.holders.last?.style ?? hold.originalStyle
+        if container.overrideUserInterfaceStyle == previousStyle, container.overrideUserInterfaceStyle != nextStyle {
+            container.overrideUserInterfaceStyle = nextStyle
+        }
+    }
+}
+
 @MainActor final class VideoDetailBottomEdgeEffectBinding {
     private var interaction: UIScrollEdgeElementContainerInteraction?
     private weak var scrollView: UIScrollView?
+    private weak var appearanceHeldContainer: UIView?
     private var originalStyle: UIScrollEdgeEffect.Style?
     private var originalHidden = false
+    isolated deinit { detach() }
     static func toolbarTarget(from view: UIView) -> (navigation: UINavigationController, toolbar: UIToolbar)? {
         guard let navigation = enclosingNavigationController(from: view), !navigation.isToolbarHidden,
             let toolbar = navigation.toolbar, !toolbar.isHidden
@@ -287,8 +344,10 @@ struct VideoDetailScrollAdjustment: Equatable {
         if scrollView.bottomEdgeEffect.isHidden { scrollView.bottomEdgeEffect.isHidden = false }
         guard isActiveContent else {
             detachScrollEdgeInteraction(&interaction)
+            releaseContainerAppearance()
             return
         }
+        holdContainerAppearance(container, matching: scrollView)
         if interaction?.view === container { return }
         detachScrollEdgeInteraction(&interaction)
         let next = UIScrollEdgeElementContainerInteraction()
@@ -297,8 +356,24 @@ struct VideoDetailScrollAdjustment: Equatable {
         container.addInteraction(next)
         interaction = next
     }
+    private func holdContainerAppearance(_ container: UIView, matching scrollView: UIScrollView) {
+        if let appearanceHeldContainer, appearanceHeldContainer !== container {
+            VideoDetailEdgeEffectContainerAppearance.shared.release(appearanceHeldContainer, for: self)
+        }
+        appearanceHeldContainer = container
+        let hostStyle =
+            scrollView.overrideUserInterfaceStyle != .unspecified
+            ? scrollView.overrideUserInterfaceStyle : scrollView.traitCollection.userInterfaceStyle
+        VideoDetailEdgeEffectContainerAppearance.shared.hold(container, style: hostStyle, for: self)
+    }
+    private func releaseContainerAppearance() {
+        guard let appearanceHeldContainer else { return }
+        VideoDetailEdgeEffectContainerAppearance.shared.release(appearanceHeldContainer, for: self)
+        self.appearanceHeldContainer = nil
+    }
     func detach() {
         detachScrollEdgeInteraction(&interaction)
+        releaseContainerAppearance()
         if let scrollView, let originalStyle {
             scrollView.bottomEdgeEffect.style = originalStyle
             scrollView.bottomEdgeEffect.isHidden = originalHidden

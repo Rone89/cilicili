@@ -453,10 +453,7 @@ import UIKit
     }
     func attachNativePlaybackController(_ controller: AVPlayerViewController) {
         isVideoSurfaceSuspendedForBackgroundPlayback = false
-        if let playerViewController, playerViewController !== controller {
-            playerViewController.player = nil
-            controllerReadyForDisplayObserver = nil
-        }
+        if playerViewController !== controller { releaseNativePlaybackController() }
         playerViewController = controller
         configureNativePlaybackController(controller)
         installContentOverlayIfPossible()
@@ -501,10 +498,16 @@ import UIKit
     }
     func detachNativePlaybackController(_ controller: AVPlayerViewController) {
         guard playerViewController === controller else { return }
-        removeContentOverlayHostingController()
-        controller.player = nil
+        releaseNativePlaybackController()
+    }
+    /// Portrait paging reuses one AVKit controller. The previous model's deferred stop can run
+    /// after the next engine has already attached its player to that same controller.
+    private func releaseNativePlaybackController() {
+        let controller = playerViewController
         controllerReadyForDisplayObserver = nil
         playerViewController = nil
+        removeContentOverlayHostingController()
+        if let controller, controller.player === player { controller.player = nil }
     }
     func prepare(source: PlayerStreamSource) async throws {
         let prepareStart = CACurrentMediaTime()
@@ -734,8 +737,8 @@ import UIKit
         tearDownCurrentItemForReplacement()
         source = nil
         removePlayerLayer()
-        playerViewController?.player = nil
-        setContentOverlay(nil)
+        releaseNativePlaybackController()
+        contentOverlay = nil
         layerReadyForDisplayObserver = nil
         deactivateAudioSessionIfPossible()
         publishPlaybackState(.idle)

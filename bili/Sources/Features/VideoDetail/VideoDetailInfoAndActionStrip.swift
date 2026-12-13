@@ -854,6 +854,7 @@ struct VideoDetailDescriptionRenderSnapshot: Equatable {
     var hasResolvedDetailMetadata = false
     var canFavorite = false
     var isChargingExclusive = false
+    var contentNoticeText: String?
     var shareURL: URL?
     var shareSubject = ""
     var shareMessage = "来自哔哩哔哩的视频"
@@ -881,6 +882,7 @@ struct VideoDetailDescriptionRenderSnapshot: Equatable {
         hasResolvedDetailMetadata = viewModel.hasResolvedDetailMetadata
         canFavorite = viewModel.detailDisplayMetrics.canFavorite
         isChargingExclusive = detail.isChargingExclusive
+        contentNoticeText = detail.contentNotice
         shareURL = bvid.isEmpty ? nil : URL(string: "https://www.bilibili.com/video/\(bvid)")
         shareSubject = trimmedTitle
         shareMessage = trimmedTitle.isEmpty ? "来自哔哩哔哩的视频" : trimmedTitle
@@ -913,6 +915,7 @@ struct VideoDetailDescriptionRenderSnapshot: Equatable {
     var shareMessage: String { snapshot.shareMessage }
     var isFollowing: Bool { snapshot.isFollowing }
     var isMutatingInteraction: Bool { snapshot.isMutatingInteraction }
+    var contentNoticeText: String? { snapshot.contentNoticeText }
     func update(_ next: VideoDetailDescriptionRenderSnapshot) {
         if let next = deferredSnapshot.submit(next, current: snapshot, isEquivalent: ==) { snapshot = next }
     }

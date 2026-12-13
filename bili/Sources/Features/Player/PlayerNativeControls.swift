@@ -302,7 +302,78 @@ struct PlayerNativeEdgeTimestampLabel: View {
     }
 }
 
+/// Replaces the bottom-right fullscreen button, e.g. the portrait player's rotate button for landscape videos.
+struct PlayerFullscreenToggleOverride {
+    let systemName, accessibilityLabel, accessibilityIdentifier: String
+    let action: () -> Void
+}
+
+extension EnvironmentValues {
+    @Entry var playerFullscreenToggleOverride: PlayerFullscreenToggleOverride? = nil
+    @Entry var playerPortraitFeedEntry: PlayerPortraitFeedEntry? = nil
+    /// Shown above the progress bar with the other controls, e.g. the portrait player's uploader row.
+    @Entry var playerControlsTopAccessory: AnyView? = nil
+}
+
+/// The detail player's 竖屏 button next to fullscreen (Issue #78).
+struct PlayerPortraitFeedEntry {
+    let action: () -> Void
+}
+
+/// Same size as the other round buttons, so the row keeps its width on every iPhone. The symbol is the
+/// official client's: four corner brackets around a portrait rectangle.
+struct PlayerPortraitFeedEntryButton: View {
+    let metrics: PlayerNativeControlMetrics
+    let action: () -> Void
+    var body: some View {
+        Button {
+            Haptics.light()
+            action()
+        } label: {
+            PlayerPortraitFeedEntrySymbol(
+                width: (metrics.iconSize * 0.92).rounded(), height: (metrics.iconSize * 1.2).rounded()
+            ).frame(width: metrics.controlHeight, height: metrics.controlHeight)
+                .biliLiquidGlassForeground(shadowOpacity: 0.20)
+        }.biliPlayerCompactGlassCircle(metrics: metrics)
+            .accessibilityLabel("竖屏播放").accessibilityHint("全屏竖着播放，上下滑动切换视频")
+            .accessibilityIdentifier("ui.player.portraitFeed.enter")
+    }
+}
+
+struct PlayerPortraitFeedEntrySymbol: View {
+    let width, height: CGFloat
+    var body: some View {
+        let arm = min(width, height) * 0.4
+        Path { path in
+            path.move(to: CGPoint(x: 0, y: arm))
+            path.addLine(to: .zero)
+            path.addLine(to: CGPoint(x: arm, y: 0))
+            path.move(to: CGPoint(x: width - arm, y: 0))
+            path.addLine(to: CGPoint(x: width, y: 0))
+            path.addLine(to: CGPoint(x: width, y: arm))
+            path.move(to: CGPoint(x: width, y: height - arm))
+            path.addLine(to: CGPoint(x: width, y: height))
+            path.addLine(to: CGPoint(x: width - arm, y: height))
+            path.move(to: CGPoint(x: arm, y: height))
+            path.addLine(to: CGPoint(x: 0, y: height))
+            path.addLine(to: CGPoint(x: 0, y: height - arm))
+        }.stroke(style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round))
+            .frame(width: width, height: height).accessibilityHidden(true)
+    }
+}
+
+nonisolated enum PlayerPortraitFeedEntryLayoutPolicy {
+    /// With the extra button the row tightens its gaps, so it fits a 375 pt wide iPhone with the quality and
+    /// subtitle controls showing.
+    static let maximumRowSpacing: CGFloat = 8
+    static func rowSpacing(controlSpacing: CGFloat, showsEntry: Bool) -> CGFloat {
+        showsEntry ? min(controlSpacing, maximumRowSpacing) : controlSpacing
+    }
+}
+
 struct PlayerNativeControlButtonRow: View {
+    @Environment(\.playerFullscreenToggleOverride) private var fullscreenToggleOverride
+    @Environment(\.playerPortraitFeedEntry) private var portraitFeedEntry
     let clock: PlayerPlaybackClock
     let metrics: PlayerNativeControlMetrics
     let layout: BiliPlayerControlLayout
@@ -311,9 +382,15 @@ struct PlayerNativeControlButtonRow: View {
     let controlsAccessory, controlsCenterAccessory: AnyView?
     var hidesTimeLabel = false
     let actions: PlayerNativePlaybackControlsActions
+    private var showsPortraitFeedEntry: Bool {
+        canToggleFullscreen && !isFullscreenActive && portraitFeedEntry != nil
+    }
     var body: some View {
         ZStack {
-            HStack(spacing: metrics.controlSpacing) {
+            HStack(
+                spacing: PlayerPortraitFeedEntryLayoutPolicy.rowSpacing(
+                    controlSpacing: metrics.controlSpacing, showsEntry: showsPortraitFeedEntry)
+            ) {
                 if layout.showsPlaybackToggle {
                     PlayerNativeGlassIconButton(systemName: isPlaying ? "pause.fill" : "play.fill",
                         accessibilityLabel: isPlaying ? "暂停" : "播放",
@@ -338,7 +415,16 @@ struct PlayerNativeControlButtonRow: View {
                         accessibilityIdentifier: "ui.player.danmaku.toggle", metrics: metrics,
                         action: actions.onToggleDanmaku)
                 }
-                if canToggleFullscreen {
+                if showsPortraitFeedEntry, let portraitFeedEntry {
+                    PlayerPortraitFeedEntryButton(metrics: metrics, action: portraitFeedEntry.action)
+                }
+                if canToggleFullscreen, let fullscreenToggleOverride {
+                    PlayerNativeGlassIconButton(
+                        systemName: fullscreenToggleOverride.systemName,
+                        accessibilityLabel: fullscreenToggleOverride.accessibilityLabel,
+                        accessibilityIdentifier: fullscreenToggleOverride.accessibilityIdentifier, metrics: metrics,
+                        action: fullscreenToggleOverride.action)
+                } else if canToggleFullscreen {
                     PlayerNativeGlassIconButton(systemName: isFullscreenActive
                             ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
                         accessibilityLabel: isFullscreenActive ? "退出全屏" : "全屏",
@@ -352,6 +438,7 @@ struct PlayerNativeControlButtonRow: View {
 }
 
 struct PlayerNativePlaybackControls: View {
+    @Environment(\.playerControlsTopAccessory) private var topAccessory
     @Environment(\.playerBottomEdgeButtonRowInsets) private var bottomEdgeButtonRowInsets
     @Environment(\.playerScrubProgressOnlyActive) private var isScrubProgressOnlyActive
     @Environment(\.playerShowsControlButtonRow) private var showsControlButtonRowEnvironment
@@ -390,6 +477,9 @@ struct PlayerNativePlaybackControls: View {
         Group {
             if progressStyle.usesEdgeToEdgeBottomAlignment {
                 VStack(spacing: 2) {
+                    if let topAccessory, !isScrubProgressOnlyActive {
+                        topAccessory.frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 8)
+                    }
                     if layout.showsProgress {
                         HStack(spacing: 10) {
                             PlayerNativeEdgeTimestampLabel(
@@ -416,6 +506,9 @@ struct PlayerNativePlaybackControls: View {
             } else {
                 GlassEffectContainer(spacing: metrics.groupSpacing) {
                     VStack(spacing: metrics.stackSpacing) {
+                        if let topAccessory, !isScrubProgressOnlyActive {
+                            topAccessory.frame(maxWidth: .infinity, alignment: .leading)
+                        }
                         if layout.showsProgress { progressSection }
                         if showsControlButtonRow { buttonRow(hidesTimeLabel: false) } else { placeholderRow }
                     }.frame(maxWidth: metrics.maxChromeWidth ?? .infinity).frame(maxWidth: .infinity,
