@@ -17,8 +17,8 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.2）
 
-### 本轮更新（2026-12-15：仿微信改造根 TabBar 图标为「未选中空心 / 选中 `.fill` 实心」与中性单色选中态（方案 A），Build 989–992）
-- **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（本地提交检查点，未推送）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2`、`CURRENT_PROJECT_VERSION = 992`。
+### 本轮更新（2026-12-15：仿微信改造根 TabBar 图标为「未选中空心 / 选中 `.fill` 实心」与中性单色选中态（方案 A），Build 989–993）
+- **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（本地提交检查点，未推送）；Build `992` 完成 `iPhone Duo` 模拟器验证，Build `993` 完成真机 Release 构建安装，当前全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2`、`CURRENT_PROJECT_VERSION = 993`。
 - **iOS 27 实测发现的关键坑点与根治方案**：
   1. 实测 iOS 27.1 `UITabBar` 即使 SwiftUI 传入空心 SF Symbol（并设 `.environment(\.symbolVariants, .none)`），UIKit 仍会自动对所有 `isSymbolImage == true` 的符号套用 `.fill` 变体，导致未选中 Tab 被强行填实。
   2. 实测 SwiftUI `.tint(.primary)` 桥接到 `UITabBar.tintColor` 时会被固化为当前浅色环境的静态黑色，在深色 trait 下不会自动变白。
@@ -31,10 +31,11 @@
      - `NativeRootTabBarTransitionSource.syncTabBarInterfaceStyle(on:)` 同步锁定 `tabBar.tintColor = .label`，并为每个非搜索 `UITab` 写入官方 iOS 26.1+ `uiTab.image`（空心）与 `uiTab.selectedImage`（实心），滑动液态玻璃放大镜时也能实时平滑切换空心↔实心。
   3. **像素级与在窗实测回归单测**（`biliTests/AppleHIGPartTwoNavigationAndGlassTests.swift`）：
      - 更新 `testAppTabSymbolsAreValidAndPairOutlineUnselectedWithFilledSelected`，新增 `testLiveTabViewUsesMonochromePrimaryTintAndDistinctOutlineVsFillImages`，在真实 `UIWindowScene` 的 `UITabBarController` 上验证像素级空心/实心面积差、`UITabBarItem` 零自动填实以及 `tabBar.tintColor` 在浅色黑/深色白下的动态解析。
-- **已验证结果**（共享 `Xcode-27` 缓存，`iPhone Duo` 模拟器，Build `992`）：
-  - `AppleHIGPartTwoNavigationAndGlassTests`（4/4）与 `PortraitPlaybackModeTests/testRootTabBarStaysLightUnderDarkVideoWindowAndPopReveal` 全部 **PASSED**（`** TEST SUCCEEDED **`）。
-- **待真机/模拟器安装与目视实测**：
-  - 真机 `RCe2027` 当前仍运行 `2.1.1 (985)`，待编译安装至真机验收深浅色液态玻璃底栏观感与滑动放大镜切图表现。
+- **已验证与已安装结果**（共享 `Xcode-27` 缓存）：
+  - `AppleHIGPartTwoNavigationAndGlassTests`（4/4）与 `PortraitPlaybackModeTests/testRootTabBarStaysLightUnderDarkVideoWindowAndPopReveal` 全部 **PASSED**（`** TEST SUCCEEDED **`，Build `992`）。
+  - **真机**：Build `2.2 (993)`（Release，Bundle ID `nsk-1695.v-team.cn`，含 Build `988` 检查更新网页限流降级 + Build `992` 仿微信 TabBar 方案 A）已完成无签名编译、重签校验、无线安装并在 `RCe2027`（UDID `00008160-001C311028434036`）拉起运行。
+- **待真机/模拟器目视实测确认**：
+  - 待用户在真机 `RCe2027` 验收深浅色液态玻璃底栏空心↔实心切换、中性单色无主题色、滑动放大镜即时切换以及共享代理下「检查更新」网页降级表现；`iPhone Duo` 模拟器当前仍运行 Build `959`。
 
 ### 本轮更新（2026-12-15：为应用内「检查更新」新增 GitHub 网页端限流自动降级解析，解决共享代理/NAT 出口触发 `api.github.com` 60 次/小时限流的问题，Build 987–988）
 - **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（本地提交检查点，未推送）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2`、`CURRENT_PROJECT_VERSION = 988`。
