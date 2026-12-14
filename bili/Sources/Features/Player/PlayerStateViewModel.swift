@@ -102,24 +102,35 @@ enum PlayerSystemMediaPresentationPolicy {
 enum PlayerNowPlayingPublicationPolicy {
     static func shouldPublish(
         isActive: Bool, wantsAutoplay: Bool, isPlaying: Bool, isTerminated: Bool, hasPlaybackFailure: Bool,
-        playbackContentMode: PlayerPlaybackContentMode = .video, isLiveStream: Bool = false) -> Bool {
-        guard playbackContentMode == .audioOnly || PlayerSystemMediaPresentationPolicy.publishesNowPlayingInfo else {
+        playbackContentMode: PlayerPlaybackContentMode = .video, isLiveStream: Bool = false,
+        backgroundPlaybackEnabled: Bool = false, isAppInBackground: Bool = false,
+        retainsPausedSessionInBackground: Bool = false
+    ) -> Bool {
+        guard PlayerSystemMediaPresentationPolicy.publishesNowPlayingInfo else { return false }
+        guard isAppInBackground else { return false }
+        guard PlayerSystemMediaPresentationPolicy.continuesPlaybackInBackground(
+            playbackContentMode: playbackContentMode, isLiveStream: isLiveStream,
+            backgroundPlaybackEnabled: backgroundPlaybackEnabled
+        ) else {
             return false
         }
-        return !isTerminated && !hasPlaybackFailure && isActive && (wantsAutoplay || isPlaying)
+        return !isTerminated && !hasPlaybackFailure && isActive
+            && (wantsAutoplay || isPlaying || retainsPausedSessionInBackground)
     }
 }
 
 @MainActor private final class PlayerRemoteControlSession {
     static let shared = PlayerRemoteControlSession()
     private var currentPlayerID: ObjectIdentifier?
-    private var remoteCommandTargets: [Any] = []
+    private var remoteCommandRegistrations: [(command: MPRemoteCommand, target: Any)] = []
     private var currentArtworkURL: URL?
     private var currentArtwork: MPMediaItemArtwork?
     private var artworkTask: Task<Void, Never>?
     private var lastMetadataFingerprint: PlayerNowPlayingMetadataFingerprint?
     private var isReceivingRemoteControlEvents = false
     private var lastNextTrackEnabled, lastPreviousTrackEnabled: Bool?
+    var hasActiveSession: Bool { currentPlayerID != nil }
+    var hasRegisteredRemoteCommands: Bool { !remoteCommandRegistrations.isEmpty }
     private init() {}
     func activate(for player: PlayerStateViewModel, forceNowPlayingTimeUpdate: Bool = false) {
         guard ActivePlaybackCoordinator.shared.isActive(player) else { return }
@@ -144,8 +155,19 @@ enum PlayerNowPlayingPublicationPolicy {
         currentPlayerID = nil
         resetDetailedMetadataCache()
         let center = MPRemoteCommandCenter.shared()
+        for registration in remoteCommandRegistrations {
+            registration.command.removeTarget(registration.target)
+            registration.command.isEnabled = false
+        }
+        remoteCommandRegistrations.removeAll()
+        center.playCommand.isEnabled = false
+        center.pauseCommand.isEnabled = false
+        center.togglePlayPauseCommand.isEnabled = false
+        center.skipForwardCommand.isEnabled = false
+        center.skipBackwardCommand.isEnabled = false
         center.nextTrackCommand.isEnabled = false
         center.previousTrackCommand.isEnabled = false
+        center.changePlaybackPositionCommand.isEnabled = false
         lastNextTrackEnabled = nil
         lastPreviousTrackEnabled = nil
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
@@ -226,15 +248,16 @@ enum PlayerNowPlayingPublicationPolicy {
     private func registerCommand(_ command: MPRemoteCommand, isEnabled: Bool = true,
         action: @escaping @MainActor (PlayerStateViewModel) -> Void) {
         command.isEnabled = isEnabled
-        remoteCommandTargets.append(command.addTarget { _ in
+        let target = command.addTarget { _ in
                 Task { @MainActor in
                     if let player = ActivePlaybackCoordinator.shared.currentActivePlayer() { action(player) }
                 }
                 return .success
-            })
+            }
+        remoteCommandRegistrations.append((command: command, target: target))
     }
     private func configureRemoteCommandsIfNeeded() {
-        guard remoteCommandTargets.isEmpty else { return }
+        guard remoteCommandRegistrations.isEmpty else { return }
         let center = MPRemoteCommandCenter.shared()
         center.skipForwardCommand.preferredIntervals = [15]
         center.skipBackwardCommand.preferredIntervals = [15]
@@ -246,7 +269,7 @@ enum PlayerNowPlayingPublicationPolicy {
         registerCommand(center.nextTrackCommand, isEnabled: false) { $0.requestNextTrack() }
         registerCommand(center.previousTrackCommand, isEnabled: false) { $0.requestPreviousTrack() }
         center.changePlaybackPositionCommand.isEnabled = true
-        remoteCommandTargets.append(center.changePlaybackPositionCommand.addTarget { event in
+        let seekTarget = center.changePlaybackPositionCommand.addTarget { event in
                 guard let event = event as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
                 Task { @MainActor in
                     guard let player = ActivePlaybackCoordinator.shared.currentActivePlayer(),
@@ -254,11 +277,16 @@ enum PlayerNowPlayingPublicationPolicy {
                     player.seek(to: min(max(event.positionTime / duration, 0), 1))
                 }
                 return .success
-            })
+            }
+        remoteCommandRegistrations.append((command: center.changePlaybackPositionCommand, target: seekTarget))
     }
 }
 
-@MainActor enum PlayerSystemMediaControls { static func clear() { PlayerRemoteControlSession.shared.clear() } }
+@MainActor enum PlayerSystemMediaControls {
+    static func clear() { PlayerRemoteControlSession.shared.clear() }
+    static var hasActiveNowPlayingSession: Bool { PlayerRemoteControlSession.shared.hasActiveSession }
+    static var hasRegisteredRemoteCommands: Bool { PlayerRemoteControlSession.shared.hasRegisteredRemoteCommands }
+}
 
 enum PlayerScrubInteractionSource: String, Sendable {
     case nativeProgress = "native"
@@ -391,7 +419,7 @@ enum PlayerScrubInteractionSource: String, Sendable {
     #if DEBUG
         private var debugManualPauseStartedAt: Double?
     #endif
-    private let metricsID: String
+    let metricsID: String
     private let metricsStartTime = CACurrentMediaTime()
     private let streamSource: PlayerStreamSource
     var surfaceHostWindowScene: UIWindowScene? { surfaceView?.window?.windowScene }
@@ -453,6 +481,9 @@ enum PlayerScrubInteractionSource: String, Sendable {
     private var didReceiveMiniPlayerPictureInPictureWillStart = false
     private var miniPlayerPictureInPictureIssueCount = 0
     private var audioSessionCancellables = Set<AnyCancellable>()
+    private var appLifecycleCancellables = Set<AnyCancellable>()
+    private var isAppInBackgroundForNowPlaying = false
+    private var hasPublishedNowPlayingInCurrentBackgroundSession = false
     private var airPlayRouteCancellable: AnyCancellable?
     private var airPlayDirectSwitchTask: Task<String?, Never>?
     private var airPlayDirectStreamURL: URL?
@@ -494,6 +525,9 @@ enum PlayerScrubInteractionSource: String, Sendable {
     #endif
     private var navigationAudioSuspension: NavigationAudioSuspension?
     private weak var seamlessPlaybackHandoffSource: PlayerStateViewModel?
+    private(set) var isStandbyPrewarm = false
+    private(set) var isStandbyReady = false
+    private(set) var didFailStandbyPrewarm = false
     private var lastUsablePlaybackSnapshotImage: UIImage?
     private var currentSurfaceRevealHoldUntilNanoseconds: UInt64 = 0
     private var sponsorBlockEnabled = false
@@ -556,9 +590,11 @@ enum PlayerScrubInteractionSource: String, Sendable {
         self.resumeTime = resumeTime
         self.startupResumePolicy = startupResumePolicy
         self.engine = engine ?? DefaultPlayerRenderingEngine.make()
+        self.isAppInBackgroundForNowPlaying = UIApplication.shared.applicationState == .background
         super.init()
         bindEngine(self.engine, restoreVolumeState: false)
         configureAudioSessionNotificationsIfNeeded()
+        configureAppLifecycleNowPlayingNotifications()
         configureAirPlayRouteObservation()
         PlayerMetricsLog.logger.info(
             "created id=\(self.metricsID, privacy: .public) title=\(PlayerMetricsLog.shortTitle(title), privacy: .public) hasAudio=\((audioURL != nil), privacy: .public) resume=\(resumeTime, privacy: .public)"
@@ -601,6 +637,7 @@ enum PlayerScrubInteractionSource: String, Sendable {
         pictureInPictureInlineRecoveryTask?.cancel()
         pictureInPictureInlineRecoveryTask = nil
         audioSessionCancellables.removeAll()
+        appLifecycleCancellables.removeAll()
         airPlayRouteCancellable = nil
         airPlayDirectSwitchTask?.cancel()
         airPlayDirectSwitchTask = nil
@@ -656,6 +693,30 @@ enum PlayerScrubInteractionSource: String, Sendable {
         observe(AVAudioSession.routeChangeNotification) { $0.handleAudioRouteChange($1) }
         observe(AVAudioSession.mediaServicesWereResetNotification) { player, _ in
             player.handleAudioMediaServicesReset()
+        }
+    }
+    private func configureAppLifecycleNowPlayingNotifications() {
+        func observe(_ name: Notification.Name, _ action: @escaping @MainActor (PlayerStateViewModel) -> Void) {
+            NotificationCenter.default.publisher(for: name).receive(on: RunLoop.main)
+                .sink { [weak self] _ in
+                    guard let self else { return }
+                    action(self)
+                }
+                .store(in: &appLifecycleCancellables)
+        }
+        observe(UIApplication.didEnterBackgroundNotification) { $0.setAppInBackgroundForNowPlaying(true) }
+        observe(UIApplication.willEnterForegroundNotification) { $0.setAppInBackgroundForNowPlaying(false) }
+        observe(UIApplication.didBecomeActiveNotification) { $0.setAppInBackgroundForNowPlaying(false) }
+    }
+    func setAppInBackgroundForNowPlaying(_ isInBackground: Bool) {
+        guard !isTerminated else { return }
+        if !isInBackground {
+            hasPublishedNowPlayingInCurrentBackgroundSession = false
+        }
+        let didChange = isAppInBackgroundForNowPlaying != isInBackground
+        isAppInBackgroundForNowPlaying = isInBackground
+        if didChange || !isInBackground {
+            syncRemotePlaybackControls(forceNowPlayingTimeUpdate: isInBackground)
         }
     }
     private func handleAudioSessionInterruption(_ notification: Notification) {
@@ -751,7 +812,11 @@ enum PlayerScrubInteractionSource: String, Sendable {
         PlayerNowPlayingPublicationPolicy.shouldPublish(
             isActive: ActivePlaybackCoordinator.shared.isActive(self), wantsAutoplay: wantsAutoplay,
             isPlaying: isPlaying, isTerminated: isTerminated, hasPlaybackFailure: errorMessage != nil,
-            playbackContentMode: playbackContentMode, isLiveStream: isLiveStream)
+            playbackContentMode: playbackContentMode, isLiveStream: isLiveStream,
+            backgroundPlaybackEnabled: isBackgroundPlaybackEnabled,
+            isAppInBackground: isAppInBackgroundForNowPlaying,
+            retainsPausedSessionInBackground: hasPublishedNowPlayingInCurrentBackgroundSession
+                && playbackPhase != .ended)
     }
     func setTrackNavigationAvailability(hasPrevious: Bool, hasNext: Bool) {
         guard canRequestPreviousTrack != hasPrevious || canRequestNextTrack != hasNext else { return }
@@ -762,6 +827,7 @@ enum PlayerScrubInteractionSource: String, Sendable {
     func setBackgroundPlaybackEnabled(_ isEnabled: Bool) {
         isBackgroundPlaybackEnabled = isEnabled
         engine.setBackgroundPlaybackEnabled(continuesPlaybackInBackground)
+        syncRemotePlaybackControls()
     }
     private var continuesPlaybackInBackground: Bool {
         PlayerSystemMediaPresentationPolicy.continuesPlaybackInBackground(
@@ -1452,6 +1518,7 @@ enum PlayerScrubInteractionSource: String, Sendable {
 
     func recoverPlaybackAfterAppResume() {
         guard !isTerminated else { return }
+        setAppInBackgroundForNowPlaying(false)
         guard ActivePlaybackCoordinator.shared.isActive(self) else { return }
         let baselineSurfaceGeneration = surfaceAttachmentGeneration
         if timeObserver == nil { startTimeObserver() }
@@ -1482,8 +1549,12 @@ enum PlayerScrubInteractionSource: String, Sendable {
         // 应用退后台并暂停/回收渲染表面（真机黑屏根因）；全屏期间不响应。
         guard !isNativeFullScreenPresented else { return false }
         guard ActivePlaybackCoordinator.shared.isActive(self) else { return false }
+        isAppInBackgroundForNowPlaying = true
         syncPictureInPictureState()
-        if isPictureInPictureActive, !pausesActivePictureInPicture { return false }
+        if isPictureInPictureActive, !pausesActivePictureInPicture {
+            syncRemotePlaybackControls(forceNowPlayingTimeUpdate: true)
+            return false
+        }
         if isExternalPlaybackActive {
             engine.setBackgroundPlaybackEnabled(true)
             let now = CACurrentMediaTime()
@@ -1557,6 +1628,7 @@ enum PlayerScrubInteractionSource: String, Sendable {
     }
     func restoreVideoSurfaceForAppForegroundIfNeeded() {
         guard !isTerminated else { return }
+        setAppInBackgroundForNowPlaying(false)
         guard continuesPlaybackInBackground else { return }
         engine.restoreVideoSurfaceAfterBackgroundPlayback()
         if surfaceView != nil { refreshSurfaceLayout() }
@@ -2098,6 +2170,106 @@ enum PlayerScrubInteractionSource: String, Sendable {
             scheduleStoppedAppBackgroundResumeRecovery(from: stoppedBackgroundResumeTime)
         }
     }
+    var standbyPreviewAVPlayer: AVPlayer? { engine.danmakuSyncPlayer }
+    /// Silently preloads and decodes the standby next video offscreen without activating audio focus or NowPlaying.
+    func prepareForStandbyPrewarm() {
+        guard !isTerminated, !engine.hasMedia, mediaPreparationTask == nil else { return }
+        let hasPlayableSource =
+            playbackContentMode == .audioOnly ? streamSource.audioURL != nil : streamSource.videoURL != nil
+        guard hasPlayableSource else {
+            didFailStandbyPrewarm = true
+            return
+        }
+        isStandbyPrewarm = true
+        isStandbyReady = false
+        didFailStandbyPrewarm = false
+        wantsAutoplay = false
+        engine.setStandbyPrewarmMode(true)
+        engine.setTemporaryAudioSuppressed(true)
+        mediaPreparationGeneration &+= 1
+        let preparationGeneration = mediaPreparationGeneration
+        let preparationSource = streamSourceForPreparation()
+        mediaPreparationTask = Task(priority: .utility) { [weak self] in
+            guard let self else { return }
+            do {
+                try await self.engine.prepare(source: preparationSource)
+                guard !Task.isCancelled, !self.isTerminated, preparationGeneration == self.mediaPreparationGeneration
+                else {
+                    self.clearMediaPreparationTaskIfCurrent(preparationGeneration)
+                    return
+                }
+                self.clearMediaPreparationTaskIfCurrent(preparationGeneration)
+                if self.isStandbyPrewarm {
+                    self.isStandbyReady = true
+                    self.isPreparing = false
+                } else if ActivePlaybackCoordinator.shared.isActive(self) {
+                    if self.wantsAutoplay {
+                        self.startPreparedPlayback()
+                    } else {
+                        self.engine.setTemporaryAudioSuppressed(false)
+                        self.isPreparing = false
+                        self.refreshPlaybackState()
+                    }
+                }
+            } catch {
+                guard !Task.isCancelled, !self.isTerminated, preparationGeneration == self.mediaPreparationGeneration
+                else {
+                    self.clearMediaPreparationTaskIfCurrent(preparationGeneration)
+                    return
+                }
+                self.clearMediaPreparationTaskIfCurrent(preparationGeneration)
+                if self.isStandbyPrewarm {
+                    self.didFailStandbyPrewarm = true
+                    self.isPreparing = false
+                } else {
+                    self.recordPlaybackFailure(message: error.localizedDescription, reason: self.engine.lastFailureReason)
+                    self.isPreparing = false
+                    self.onPlaybackFailureWithReason?(self.errorMessage, self.lastFailureReason)
+                    self.onPlaybackFailure?(self.errorMessage)
+                }
+            }
+        }
+    }
+    /// Promotes a standby pre-decoded player to the active foreground video and restores audio/playback cleanly.
+    func promoteFromStandbyPrewarm(shouldAutoplay: Bool, playbackRate: BiliPlaybackRate) {
+        guard !isTerminated else { return }
+        isStandbyPrewarm = false
+        engine.setStandbyPrewarmMode(false)
+        setPlaybackRate(playbackRate)
+        setPlaybackIntent(shouldAutoplay)
+        restoreAudioAfterCancelledNavigation()
+        ActivePlaybackCoordinator.shared.activate(self)
+        errorMessage = nil
+        lastFailureReason = nil
+        syncRemotePlaybackControls()
+        if engine.hasMedia {
+            if shouldAutoplay {
+                if surfaceView != nil {
+                    startPreparedPlayback()
+                } else {
+                    wantsAutoplay = true
+                    isPreparing = false
+                    isBuffering = false
+                    isPlaying = true
+                    playbackPhase = .waitingForFirstFrame
+                    loadingProgress = max(loadingProgress, 0.78)
+                    engine.setTemporaryAudioSuppressed(false)
+                    engine.play()
+                    engine.setPlaybackRate(playbackRate.rawValue)
+                    refreshPlaybackState()
+                }
+            } else {
+                engine.setTemporaryAudioSuppressed(false)
+                isPreparing = false
+                refreshPlaybackState()
+            }
+        } else if mediaPreparationTask != nil {
+            isPreparing = true
+            playbackPhase = .preparing
+        } else if shouldAutoplay {
+            play()
+        }
+    }
     func startSeamlessPlaybackHandoff(from source: PlayerStateViewModel) {
         guard !isTerminated, source !== self, !source.isTerminated, ActivePlaybackCoordinator.shared.isActive(source)
         else {
@@ -2364,6 +2536,7 @@ enum PlayerScrubInteractionSource: String, Sendable {
             engine.debugRecoveryEvent("sessionEnded", fields: ["reason": "systemTransition"])
         #endif
         guard !isTerminated else { return }
+        hasPublishedNowPlayingInCurrentBackgroundSession = false
         isPlaybackStoppedForAppBackground = false
         didPrepareStoppedAppBackgroundPlayback = false
         shouldResumePlaybackAfterAppBackground = false
@@ -2391,6 +2564,7 @@ enum PlayerScrubInteractionSource: String, Sendable {
     }
     func prepareForVisualPlaybackTransition() {
         guard !isTerminated else { return }
+        hasPublishedNowPlayingInCurrentBackgroundSession = false
         shouldResumePlaybackAfterAppBackground = false
         appBackgroundPlaybackRestoreTime = nil
         cancelAppBackgroundSurfaceRecovery()
@@ -2497,6 +2671,8 @@ enum PlayerScrubInteractionSource: String, Sendable {
         pictureInPictureInlineRecoveryTask?.cancel()
         pictureInPictureInlineRecoveryTask = nil
         audioSessionCancellables.removeAll()
+        appLifecycleCancellables.removeAll()
+        hasPublishedNowPlayingInCurrentBackgroundSession = false
         airPlayRouteCancellable = nil
         airPlayDirectSwitchTask?.cancel()
         airPlayDirectSwitchTask = nil
@@ -3537,7 +3713,7 @@ enum PlayerScrubInteractionSource: String, Sendable {
             ? .playing : (hasPresentedPlayback ? .buffering : .waitingForFirstFrame)
         loadingProgress = max(loadingProgress, 0.78)
         isPlaying = true
-        if !hasPresentedPlayback { engine.setTemporaryAudioSuppressed(true) }
+        if !hasPresentedPlayback && !isStandbyReady { engine.setTemporaryAudioSuppressed(true) }
         PlayerMetricsLog.signpostEvent(
             "PlayerPlayback", message: "id=\(metricsID) start hasPresented=\(hasPresentedPlayback)")
         PlayerMetricsLog.logger.info(
@@ -4136,8 +4312,11 @@ enum PlayerScrubInteractionSource: String, Sendable {
     }
     private func syncRemotePlaybackControls(forceNowPlayingTimeUpdate: Bool = false) {
         guard shouldPublishNowPlayingMetadata else {
+            hasPublishedNowPlayingInCurrentBackgroundSession = false
             PlayerRemoteControlSession.shared.clearIfCurrent(self)
-            return }
+            return
+        }
+        hasPublishedNowPlayingInCurrentBackgroundSession = true
         PlayerRemoteControlSession.shared.activate(for: self, forceNowPlayingTimeUpdate: forceNowPlayingTimeUpdate)
     }
     private func handleEnginePlaybackState(_ state: PlayerEnginePlaybackState) {

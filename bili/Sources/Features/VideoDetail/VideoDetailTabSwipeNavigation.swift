@@ -294,7 +294,14 @@ struct VideoDetailScrollAdjustment: Equatable {
         hold.holders.append(Holder(value: holder, style: style))
         holds[key] = hold
         if container.overrideUserInterfaceStyle != style {
-            container.overrideUserInterfaceStyle = style
+            UIView.performWithoutAnimation {
+                container.overrideUserInterfaceStyle = style
+                container.updateTraitsIfNeeded()
+            }
+        } else if container.traitCollection.userInterfaceStyle != style {
+            UIView.performWithoutAnimation {
+                container.updateTraitsIfNeeded()
+            }
         }
     }
     func release(_ container: UIView, for holder: AnyObject) {
@@ -306,7 +313,10 @@ struct VideoDetailScrollAdjustment: Equatable {
         // A cancelled push can uncover a still-active binding with a different appearance.
         let nextStyle = hold.holders.last?.style ?? hold.originalStyle
         if container.overrideUserInterfaceStyle == previousStyle, container.overrideUserInterfaceStyle != nextStyle {
-            container.overrideUserInterfaceStyle = nextStyle
+            UIView.performWithoutAnimation {
+                container.overrideUserInterfaceStyle = nextStyle
+                container.updateTraitsIfNeeded()
+            }
         }
     }
 }
@@ -1533,6 +1543,7 @@ struct VideoDetailBottomToolbarModifier: ViewModifier {
     @State private var isTwoColumnSplit = false
     var isEnabled = true
     let isHidden: Bool
+    var preservesExternalBottomBar = false
     var isPausedCollapsedToolbarVisible = false
     @Binding var selection: VideoDetailContentTab
     var onOpenCommentComposer: (() -> Void)? = nil
@@ -1543,11 +1554,19 @@ struct VideoDetailBottomToolbarModifier: ViewModifier {
     var collapsedToolbarPlaybackClock: PlayerPlaybackClock? = nil
     var onResumeFromCollapsedToolbar: (() -> Void)? = nil
     var onExpandFromCollapsedToolbar: (() -> Void)? = nil
+    var returnToPortraitSwipeFeedAction: (() -> Void)? = nil
     nonisolated static func showsToolbarDanmakuButton(
         hasHandler: Bool, isVerticalRightRail: Bool, hidesVerticalRailDanmakuButton: Bool
     ) -> Bool {
         guard hasHandler else { return false }
         return !isVerticalRightRail || !hidesVerticalRailDanmakuButton
+    }
+    /// Two-column split pages host their own inline split bottom bar when horizontal; they must never flash
+    /// the compact native `.bottomBar` (Back + 简介/评论 switcher) during fullscreen exit or layout transitions.
+    nonisolated static func suppressesBottomToolbar(
+        isHidden: Bool, isTwoColumnSplit: Bool, isVerticalRightRail: Bool
+    ) -> Bool {
+        isHidden || (isTwoColumnSplit && !isVerticalRightRail)
     }
     private nonisolated struct ToolbarGeometry: Equatable, Sendable {
         let usesVerticalRightRail: Bool
@@ -1579,6 +1598,20 @@ struct VideoDetailBottomToolbarModifier: ViewModifier {
     }
     @ViewBuilder func body(content: Content) -> some View {
         if isEnabled {
+            let isVerticalRightRail = !disablesDuoVerticalBar && (envUsesDuoVerticalBar || usesVerticalRightRail)
+            let effectiveTwoColumnSplit: Bool = {
+                if isTwoColumnSplit { return true }
+                guard let windowSize = UIApplication.shared.playbackDetailForegroundKeyWindow?.bounds.size,
+                    windowSize.width > 0, windowSize.height > 0
+                else { return false }
+                return AdaptiveLayoutPolicy.videoDetailMode(
+                    containerSize: windowSize, horizontalSizeClass: horizontalSizeClass,
+                    isFullscreenActive: false, adaptiveEnabled: true) == .twoColumnSplit
+            }()
+            let effectiveBottomBarHidden = Self.suppressesBottomToolbar(
+                isHidden: isHidden,
+                isTwoColumnSplit: effectiveTwoColumnSplit,
+                isVerticalRightRail: isVerticalRightRail)
             content.onGeometryChange(for: ToolbarGeometry.self) { proxy in
                 resolveToolbarGeometry(proxy: proxy)
             } action: { nextValue in
@@ -1612,19 +1645,28 @@ struct VideoDetailBottomToolbarModifier: ViewModifier {
                         }
                     }
                 }
-                if !isHidden {
+                if !effectiveBottomBarHidden {
+                    let backSymbol =
+                        returnToPortraitSwipeFeedAction != nil
+                        ? HomePageOption.portraitStream.systemImage : "chevron.backward"
+                    let backLabel = returnToPortraitSwipeFeedAction != nil ? "返回视频流" : "返回"
                     if let navigationHistory {
-                        ToolbarItem(placement: .bottomBar) { VideoDetailHistoryBackMenu(history: navigationHistory) }
-                    } else if let navigationHistoryBackAction {
                         ToolbarItem(placement: .bottomBar) {
-                            Button(action: navigationHistoryBackAction) {
-                                Image(systemName: "chevron.backward").frame(width: 38, height: 38).contentShape(
+                            VideoDetailHistoryBackMenu(
+                                history: navigationHistory,
+                                onBack: returnToPortraitSwipeFeedAction,
+                                systemImage: backSymbol,
+                                accessibilityLabel: backLabel)
+                        }
+                    } else if let backAction = returnToPortraitSwipeFeedAction ?? navigationHistoryBackAction {
+                        ToolbarItem(placement: .bottomBar) {
+                            Button(action: backAction) {
+                                Image(systemName: backSymbol).frame(width: 38, height: 38).contentShape(
                                     Circle())
-                            }.tint(.primary).foregroundStyle(.primary).accessibilityLabel("返回").accessibilityIdentifier(
-                                "video.detail.history-back")
+                            }.tint(.primary).foregroundStyle(.primary).accessibilityLabel(backLabel)
+                                .accessibilityIdentifier("video.detail.history-back")
                         }
                     }
-                    let isVerticalRightRail = !disablesDuoVerticalBar && (envUsesDuoVerticalBar || usesVerticalRightRail)
                     let showsDanmakuAction = Self.showsToolbarDanmakuButton(
                         hasHandler: onOpenDanmakuComposer != nil,
                         isVerticalRightRail: isVerticalRightRail,
@@ -1632,7 +1674,7 @@ struct VideoDetailBottomToolbarModifier: ViewModifier {
                     )
                     if isVerticalRightRail {
                         ToolbarSpacer(.flexible, placement: .bottomBar)
-                        if isTwoColumnSplit {
+                        if effectiveTwoColumnSplit {
                             if let onOpenCommentComposer {
                                 ToolbarItem(placement: .bottomBar) {
                                     VideoDetailToolbarCommentAction(onComment: onOpenCommentComposer)
@@ -1680,8 +1722,10 @@ struct VideoDetailBottomToolbarModifier: ViewModifier {
                         }.sharedBackgroundVisibility(.hidden)
                     }
                 }
-            }.toolbarBackground(.automatic, for: .bottomBar).toolbarVisibility(
-                isHidden ? .hidden : .automatic, for: .bottomBar)
+            }.toolbarBackground(
+                preservesExternalBottomBar ? .hidden : .automatic, for: .bottomBar
+            ).toolbarVisibility(
+                preservesExternalBottomBar ? .visible : (effectiveBottomBarHidden ? .hidden : .automatic), for: .bottomBar)
         } else {
             content
         }

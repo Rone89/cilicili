@@ -347,7 +347,14 @@ struct MineDisplaySettingsSection: View {
                 RootTabSettingsView(libraryStore: libraryStore).bottomBarBackButton()
             } label: {
                 let tabs = libraryStore.visibleRootTabs
-                let summary = "\(tabs.map(\.title).joined(separator: "、"))（\(tabs.count)/\(AppTab.maxVisibleTabCount)）"
+                let hiddenByPortraitStream = RootDefaultPortraitStreamTabPolicy.hidesRootTabBar(
+                    defaultHomePage: libraryStore.defaultHomePageOption,
+                    visibleHomeOptions: libraryStore.visibleHomePageOptions,
+                    isPhoneIdiom: UIDevice.current.userInterfaceIdiom == .phone)
+                let summary =
+                    hiddenByPortraitStream
+                    ? "默认页为「视频流」时已自动隐藏（左上角菜单切换）"
+                    : "\(tabs.map(\.title).joined(separator: "、"))（\(tabs.count)/\(AppTab.maxVisibleTabCount)）"
                 PlainSettingsNavigationRow(title: "底部 Tab 显示", subtitle: summary)
             }.accessibilityIdentifier("settings.rootTabs.entry")
             MineSettingsToggle(
@@ -399,6 +406,14 @@ nonisolated enum SettingsResetStatePolicy {
     }
     static func canReorderDynamicFeedTabs(_ visibleKinds: [DynamicFeedKind]) -> Bool {
         visibleKinds.count >= 2
+    }
+    static func canResetHomePageCustomization(
+        visibleOptions: [HomePageOption], defaultPage: HomePageOption
+    ) -> Bool {
+        visibleOptions != HomePageOption.defaultOrder || defaultPage != HomePageOption.defaultDefaultPage
+    }
+    static func canReorderHomePageOptions(_ visibleOptions: [HomePageOption]) -> Bool {
+        visibleOptions.count >= 2
     }
 }
 
@@ -496,8 +511,8 @@ struct MineDetailAndCommentSettingsSection: View {
                 set: { libraryStore.setVideoDetailActionButtonStyle($0) }
             ) { ForEach(VideoDetailActionButtonStyle.allCases) { style in Text(style.title).tag(style) } }
             MineSettingsToggle(
-                "显示操作按钮数量",
-                info: "开启后，视频播放页的点赞、投币与收藏按钮右上角以简洁角标展示互动数量（1000 以下显示具体数值，1000 以上按 1k、100k、1m 格式展示；数量为 0 时不显示角标）。",
+                "显示互动数量",
+                info: "开启后，视频播放页的点赞、投币、收藏按钮与视频流底栏的点赞、评论、投币、收藏按钮均展示互动数量（1000 以下显示具体数值，1000 以上按 1k、100k、1m 格式展示；视频流中数据为 0 时也会显示 0）。",
                 get: { libraryStore.showsVideoDetailActionCounts },
                 set: { libraryStore.setShowsVideoDetailActionCounts($0) }
             ).accessibilityIdentifier("settings.display.showsVideoDetailActionCounts")
@@ -799,6 +814,14 @@ struct MineHomeSettingsSection: View {
         let displayedLayout = AdaptiveLayoutPolicy.effectiveHomeFeedLayout(
             libraryStore.homeFeedLayout, restrictsToAdaptiveGrid: restrictsHomeFeedLayoutToAdaptiveGrid)
         Section("首页") {
+            NavigationLink {
+                HomeCustomizationSettingsView(libraryStore: libraryStore).bottomBarBackButton()
+            } label: {
+                let options = libraryStore.visibleHomePageOptions
+                let defaultOption = libraryStore.defaultHomePageOption
+                let summary = "\(options.map(\.title).joined(separator: "、")) · 默认\(defaultOption.title)"
+                PlainSettingsNavigationRow(title: "首页自定义", subtitle: summary)
+            }.accessibilityIdentifier("settings.home.customization.entry")
             MineSettingsMenuPicker("首页布局", get: { displayedLayout }, set: { libraryStore.setHomeFeedLayout($0) }) {
                 ForEach(availableLayouts) { layout in Text(layout.title).tag(layout) }
             }
@@ -806,6 +829,12 @@ struct MineHomeSettingsSection: View {
                 "首页推荐内容来源", info: recommendSourceHint, get: { libraryStore.homeRecommendFeedSourcePreference },
                 set: { libraryStore.setHomeRecommendFeedSourcePreference($0) }
             ) { ForEach(HomeRecommendFeedSourcePreference.allCases) { source in Text(source.title).tag(source) } }
+            MineSettingsMenuPicker(
+                "视频流推荐来源", info: portraitFeedStreamSourceHint,
+                get: { libraryStore.portraitFeedStreamSourcePreference },
+                set: { libraryStore.setPortraitFeedStreamSourcePreference($0) }
+            ) { ForEach(PortraitFeedStreamSourcePreference.allCases) { source in Text(source.title).tag(source) } }
+                .accessibilityIdentifier("settings.home.portraitFeedStreamSource")
             MineSettingsMenuPicker(
                 "首页视频播放模式", info: HomeVideoPlaybackMode.settingsInfo,
                 get: { libraryStore.homeVideoPlaybackMode }, set: { libraryStore.setHomeVideoPlaybackMode($0) }
@@ -869,6 +898,105 @@ struct MineHomeSettingsSection: View {
             case .unknown: "当前是 App 端账号推荐；如推荐不像官方，建议用 App 短信验证码重新登录。"
             }
         }
+    }
+    private var portraitFeedStreamSourceHint: String {
+        if !sessionStore.isLoggedIn {
+            return "未登录时视频流默认使用普通推荐内容；登录后将按此处选项切换为官方 Story 流或普通推荐。"
+        }
+        if libraryStore.guestModeEnabled {
+            return "隐私中的游客推荐模式已开启，当前默认使用普通推荐内容；关闭游客推荐后将按此处选项生效。"
+        }
+        switch libraryStore.portraitFeedStreamSourcePreference {
+        case .story:
+            return "已登录时视频流优先使用官方 Story 推荐流（/x/v2/feed/index/story），接口异常时自动回退至普通推荐。"
+        case .recommend:
+            return "已登录时视频流使用与首页一致的普通推荐内容，不再请求 Story 推荐流。"
+        }
+    }
+}
+
+struct HomeCustomizationSettingsView: View {
+    @ObservedObject var libraryStore: LibraryStore
+    @Environment(\.editMode) private var editMode
+    private var visibleOptions: [HomePageOption] { libraryStore.visibleHomePageOptions }
+    private var hiddenOptions: [HomePageOption] {
+        HomePageOption.defaultOrder.filter { !visibleOptions.contains($0) }
+    }
+    private var visibleBaseCount: Int { visibleOptions.filter(\.isBaseFeedPage).count }
+    private var isEditing: Bool { editMode?.wrappedValue.isEditing == true }
+    var body: some View {
+        Form {
+            Section {
+                MineSettingsMenuPicker(
+                    "默认打开页面",
+                    get: { libraryStore.defaultHomePageOption },
+                    set: { libraryStore.setDefaultHomePageOption($0) }
+                ) {
+                    ForEach(visibleOptions) { option in
+                        SwiftUI.Label(option.title, systemImage: option.systemImage).tag(option)
+                    }
+                }.accessibilityIdentifier("settings.homeCustomization.defaultPage")
+            } header: {
+                MineSettingsSectionHeader(
+                    "启动默认页",
+                    info: "控制应用启动进入首页时默认打开的页面；若设为「视频流」，竖屏 iPhone 启动后将直接进入视频流，并自动隐藏所有一级页面的底部 TabBar，统一通过左上角菜单切换推荐、热门、直播、视频流以及动态、我的、搜索等页面。"
+                )
+            }
+            Section {
+                ForEach(visibleOptions) { option in
+                    if isEditing {
+                        SwiftUI.Label(option.title, systemImage: option.systemImage)
+                            .accessibilityIdentifier("settings.homeCustomization.row.\(option.rawValue)")
+                    } else {
+                        Toggle(isOn: visibilityBinding(option)) {
+                            SwiftUI.Label(option.title, systemImage: option.systemImage)
+                        }
+                        .disabled(option.isBaseFeedPage && visibleBaseCount <= 1)
+                        .accessibilityIdentifier("settings.homeCustomization.toggle.\(option.rawValue)")
+                    }
+                }.onMove(perform: libraryStore.moveVisibleHomePageOptions)
+            } header: {
+                MineSettingsSectionHeader(
+                    "显示的页面选项",
+                    info: "控制首页左上角菜单显示的页面及其顺序。推荐、热门、直播中至少保留一项；点右上角「编辑」可拖动调整显示顺序。"
+                )
+            }
+            if !hiddenOptions.isEmpty {
+                Section {
+                    ForEach(hiddenOptions) { option in
+                        Toggle(isOn: visibilityBinding(option)) {
+                            SwiftUI.Label(option.title, systemImage: option.systemImage)
+                        }.accessibilityIdentifier("settings.homeCustomization.toggle.\(option.rawValue)")
+                    }
+                } header: {
+                    MineSettingsSectionHeader("已隐藏", info: "重新开启后，该页面会按默认顺序回到首页菜单中。")
+                }
+            }
+            Section {
+                Button("恢复默认") {
+                    libraryStore.resetHomePageCustomization()
+                    Haptics.light()
+                    AccessibilityNotification.Announcement("已恢复默认首页自定义设置").post()
+                }.disabled(
+                    !SettingsResetStatePolicy.canResetHomePageCustomization(
+                        visibleOptions: visibleOptions, defaultPage: libraryStore.defaultHomePageOption)
+                ).accessibilityIdentifier("settings.homeCustomization.reset")
+            }
+        }.labelStyle(.titleAndIcon)
+            .mineSettingsFormChrome(title: "首页自定义", tint: libraryStore.appTintColor)
+            .navigationHistoryTitle("首页自定义")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    EditButton().tint(.primary).foregroundStyle(.primary)
+                        .disabled(!SettingsResetStatePolicy.canReorderHomePageOptions(visibleOptions))
+                        .accessibilityIdentifier("settings.homeCustomization.edit")
+                }
+            }
+    }
+    private func visibilityBinding(_ option: HomePageOption) -> Binding<Bool> {
+        Binding(
+            get: { visibleOptions.contains(option) },
+            set: { libraryStore.setHomePageOption(option, isVisible: $0) })
     }
 }
 

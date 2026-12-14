@@ -76,6 +76,8 @@ import UIKit
     private var terminalStallTask: Task<Void, Never>?
     private var terminalStallGeneration = 0
     private var isStartupFastStartActive = false
+    private var isStandbyPrewarmMode = false
+    nonisolated static let standbyForwardBufferDuration: TimeInterval = 2.0
     private var manualPreferredPeakBitRate: Double?
     private var lastRecordedAccessLogStallCount = 0
     private var lastPlaybackFailureReason: HLSBridgeFailureReason?
@@ -1145,7 +1147,12 @@ import UIKit
         if let existing = videoOutput, item.outputs.contains(where: { $0 === existing }) { return }
         attachVideoOutput(to: item)
     }
+    /// Keeping `AVPlayerItemVideoOutput` attached for the lifetime of its `AVPlayerItem` avoids forcing
+    /// AVFoundation / FigVideoQueue to rebuild the active display pipeline (which causes a 2–6 frame black flash
+    /// ~16–50ms after first frame presentation on iOS 26/27). Cleanup still occurs on item replacement / stop.
+    nonisolated static let shouldDetachVideoOutputDuringActivePlayback = false
     private func detachVideoOutputIfIdle(reason: String) {
+        guard Self.shouldDetachVideoOutputDuringActivePlayback else { return }
         guard didReportFirstFrame, !shouldReportRenderedVideoTimeForSeekRecovery,
             recoveryFrameCacheTask == nil, asyncFirstFrameSeedTask == nil,
             lastVideoFrameImage != nil || didAttemptInitialRecoveryFrameSeed
@@ -1349,7 +1356,12 @@ import UIKit
                 publishPlaybackState(.buffering)
                 scheduleTerminalStallWatchdog(reason: "item-ready-waiting")
             }
-        } else { publishPlaybackState(.ready) }
+        } else {
+            publishPlaybackState(.ready)
+            if isStandbyPrewarmMode && !wantsPlayback && !isStopped {
+                player.preroll(atRate: 1.0) { _ in }
+            }
+        }
     }
     private func isCurrentPlayerLayer(_ identity: ObjectIdentifier) -> Bool {
         guard let playerLayer else { return false }
@@ -1562,9 +1574,24 @@ import UIKit
                 milliseconds: milliseconds, succeeded: succeeded, sampleID: sampleID)
         }
     }
+    func setStandbyPrewarmMode(_ enabled: Bool) {
+        guard isStandbyPrewarmMode != enabled else { return }
+        isStandbyPrewarmMode = enabled
+        guard let item = playerItem else { return }
+        if enabled {
+            player.automaticallyWaitsToMinimizeStalling = true
+            item.preferredForwardBufferDuration = Self.standbyForwardBufferDuration
+        } else if let source {
+            configureStartupBuffering(for: item, source: source)
+        }
+    }
     private func configureStartupBuffering(for item: AVPlayerItem, source: PlayerStreamSource) {
         let environment = PlaybackEnvironment.current
-        item.preferredForwardBufferDuration = preferredForwardBufferDuration(for: source, environment: environment)
+        if isStandbyPrewarmMode {
+            item.preferredForwardBufferDuration = Self.standbyForwardBufferDuration
+        } else {
+            item.preferredForwardBufferDuration = preferredForwardBufferDuration(for: source, environment: environment)
+        }
         applyRateAwareAudioPitchAlgorithm(to: item)
         item.canUseNetworkResourcesForLiveStreamingWhilePaused = isDirectLiveHLS
         if let manualPreferredPeakBitRate {

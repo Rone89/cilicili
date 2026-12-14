@@ -29,6 +29,20 @@ nonisolated enum VideoFullscreenTransitionGeometry {
         return AVMakeRect(aspectRatio: CGSize(width: safeAspect, height: 1.0), insideRect: bounds)
     }
 
+    /// Resting visual center of the video inside `inlineBounds`. Portrait feed lifts landscape videos to 41% height
+    /// (`PortraitFeedChromePolicy.videoLift`), so landscape fullscreen entry/exit must start and end at that exact
+    /// lifted center to prevent a vertical jump when `videoLift` is reset/reapplied.
+    static func portraitInlineVideoCenter(
+        in inlineBounds: CGRect,
+        aspectRatio: CGFloat,
+        appliesPortraitFeedLift: Bool
+    ) -> CGPoint {
+        let lift = appliesPortraitFeedLift
+            ? PortraitFeedChromePolicy.videoLift(containerSize: inlineBounds.size, aspectRatio: aspectRatio)
+            : 0
+        return CGPoint(x: inlineBounds.midX, y: inlineBounds.midY - lift)
+    }
+
     static func scaleFactor(
         inlineBounds: CGRect,
         fullscreenBounds: CGRect,
@@ -1055,6 +1069,13 @@ nonisolated enum VideoFullscreenTransitionGeometry {
         savedInlineFrameInHostView = surfaceHost.convert(surfaceHost.bounds, to: hostView)
         savedInlineSize = surfaceHost.bounds.size
 
+        let keepsPortraitFeedBackdrop = keepsPortraitFullscreenAfterExit()
+        let initialCenter = VideoFullscreenTransitionGeometry.portraitInlineVideoCenter(
+            in: CGRect(origin: .zero, size: savedInlineFrameInHostView.size),
+            aspectRatio: surfaceHost.currentVideoAspectRatio,
+            appliesPortraitFeedLift: keepsPortraitFeedBackdrop
+        )
+
         UIView.performWithoutAnimation {
             // Content stranded by an earlier session must not ride into the window along with the stage.
             for leftover in stageView.subviews where leftover !== loaned {
@@ -1062,12 +1083,13 @@ nonisolated enum VideoFullscreenTransitionGeometry {
             }
             stageRootView.frame = hostView.bounds
             backdropView.frame = stageRootView.bounds
-            backdropView.alpha = 0
+            backdropView.alpha = keepsPortraitFeedBackdrop ? 1 : 0
             stageClipView.transform = .identity
             stageClipView.layer.cornerRadius = 0
             stageClipView.frame = savedInlineFrameInHostView
             stageView.transform = .identity
-            stageView.frame = stageClipView.bounds
+            stageView.bounds = stageClipView.bounds
+            stageView.center = initialCenter
             if stageRootView.superview !== hostView {
                 hostView.addSubview(stageRootView)
             }
@@ -1116,9 +1138,14 @@ nonisolated enum VideoFullscreenTransitionGeometry {
             videoGravity: surfaceHost.currentVideoGravity
         )
 
+        let initialCenter = VideoFullscreenTransitionGeometry.portraitInlineVideoCenter(
+            in: stageClipView.bounds,
+            aspectRatio: surfaceHost.currentVideoAspectRatio,
+            appliesPortraitFeedLift: keepsPortraitFullscreenAfterExit()
+        )
         UIView.performWithoutAnimation {
             stageView.bounds = CGRect(origin: .zero, size: targetBounds.size)
-            stageView.center = CGPoint(x: stageClipView.bounds.midX, y: stageClipView.bounds.midY)
+            stageView.center = initialCenter
             stageView.transform = CGAffineTransform(scaleX: scale, y: scale)
             layoutLoanedContent(in: stageView.bounds)
             stageView.layoutIfNeeded()
@@ -1165,9 +1192,14 @@ nonisolated enum VideoFullscreenTransitionGeometry {
                 videoAspectRatio: surfaceHost.currentVideoAspectRatio,
                 videoGravity: surfaceHost.currentVideoGravity
             )
+            let initialCenter = VideoFullscreenTransitionGeometry.portraitInlineVideoCenter(
+                in: stageClipView.bounds,
+                aspectRatio: surfaceHost.currentVideoAspectRatio,
+                appliesPortraitFeedLift: keepsPortraitFullscreenAfterExit()
+            )
             UIView.performWithoutAnimation {
                 stageView.bounds = targetBounds
-                stageView.center = CGPoint(x: stageClipView.bounds.midX, y: stageClipView.bounds.midY)
+                stageView.center = initialCenter
                 stageView.transform = CGAffineTransform(scaleX: scale, y: scale)
                 layoutLoanedContent(in: targetBounds)
                 stageView.layoutIfNeeded()
@@ -1214,18 +1246,21 @@ nonisolated enum VideoFullscreenTransitionGeometry {
                 videoAspectRatio: surfaceHost.currentVideoAspectRatio,
                 videoGravity: surfaceHost.currentVideoGravity
             )
+            let keepsPortraitFeed = keepsPortraitFullscreenAfterExit()
+            let targetInlineCenter = VideoFullscreenTransitionGeometry.portraitInlineVideoCenter(
+                in: CGRect(origin: .zero, size: targetInlineRect.size),
+                aspectRatio: surfaceHost.currentVideoAspectRatio,
+                appliesPortraitFeedLift: keepsPortraitFeed
+            )
             coordinator.animate(alongsideTransition: { [weak self] _ in
                 guard let self else { return }
                 self.stageRootView.frame = targetBounds
                 self.backdropView.frame = targetBounds
-                self.backdropView.alpha = 0
+                self.backdropView.alpha = keepsPortraitFeed ? 1 : 0
                 self.stageClipView.transform = .identity
                 self.stageClipView.layer.cornerRadius = 0
                 self.stageClipView.frame = targetInlineRect
-                self.stageView.center = CGPoint(
-                    x: targetInlineRect.width / 2,
-                    y: targetInlineRect.height / 2
-                )
+                self.stageView.center = targetInlineCenter
                 self.stageView.transform = CGAffineTransform(scaleX: scale, y: scale)
             }, completion: { [weak self] context in
                 guard let self else { return }
@@ -1243,6 +1278,9 @@ nonisolated enum VideoFullscreenTransitionGeometry {
                 }
                 guard self.mode == .exitingLandscape else { return }
                 VideoFullscreenOrientationLease.shared.finishRestoringExitOrientation(ownerID: self.leaseOwnerID)
+                if self.keepsPortraitFullscreenAfterExit() {
+                    self.rotationCoordinator.reconcileStableState(isLandscape: false, isPortraitFullscreen: true)
+                }
                 self.completeExitToInline()
             })
         }
@@ -1264,14 +1302,21 @@ nonisolated enum VideoFullscreenTransitionGeometry {
             videoGravity: surfaceHost.currentVideoGravity
         )
 
+        let keepsPortraitFeed = keepsPortraitFullscreenAfterExit()
+        let targetInlineCenter = VideoFullscreenTransitionGeometry.portraitInlineVideoCenter(
+            in: CGRect(origin: .zero, size: targetInlineRect.size),
+            aspectRatio: surfaceHost.currentVideoAspectRatio,
+            appliesPortraitFeedLift: keepsPortraitFeed
+        )
+
         activePropertyAnimator?.stopAnimation(true)
         let animator = UIViewPropertyAnimator(duration: 0.34, dampingRatio: 0.92) { [weak self] in
             guard let self else { return }
-            self.backdropView.alpha = 0
+            self.backdropView.alpha = keepsPortraitFeed ? 1 : 0
             self.stageClipView.transform = .identity
             self.stageClipView.layer.cornerRadius = 0
             self.stageClipView.frame = targetInlineRect
-            self.stageView.center = CGPoint(x: targetInlineRect.width / 2, y: targetInlineRect.height / 2)
+            self.stageView.center = targetInlineCenter
             self.stageView.transform = CGAffineTransform(scaleX: scale, y: scale)
         }
         animator.addCompletion { [weak self, weak animator] position in
@@ -1342,6 +1387,9 @@ nonisolated enum VideoFullscreenTransitionGeometry {
         entryWatchdogTask = nil
         exitWatchdogTask?.cancel()
         exitWatchdogTask = nil
+        if keepsPortraitFullscreenAfterExit() {
+            rotationCoordinator.reconcileStableState(isLandscape: false, isPortraitFullscreen: true)
+        }
         surfaceHost?.reclaimContentContainerFromFullscreenStage()
         surfaceHost?.setTransitionChromeHidden(false, animated: true, duration: 0.16)
         stageClipView.transform = .identity

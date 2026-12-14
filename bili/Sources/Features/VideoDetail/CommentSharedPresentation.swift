@@ -662,9 +662,10 @@ private struct CommentActionModalsModifier: ViewModifier {
     @Environment(\.colorScheme) private var inheritedColorScheme
     @ObservedObject var coordinator: CommentActionCoordinator
     let libraryStore: LibraryStore
+    var forcedColorScheme: ColorScheme? = nil
     let onToast: ((String) -> Void)?
     func body(content: Content) -> some View {
-        let resolvedScheme = AppSheetAppearancePolicy.resolvedColorScheme(
+        let resolvedScheme = forcedColorScheme ?? AppSheetAppearancePolicy.resolvedColorScheme(
             appearanceMode: libraryStore.appearanceMode,
             appContentColorScheme: appContentColorScheme,
             inheritedColorScheme: inheritedColorScheme
@@ -2663,9 +2664,13 @@ extension View {
         environment(\.commentLikeTarget, CommentLikeTarget(oid: oid, type: type, referer: referer))
     }
     func commentActionModals(
-        coordinator: CommentActionCoordinator, libraryStore: LibraryStore, onToast: ((String) -> Void)? = nil
+        coordinator: CommentActionCoordinator, libraryStore: LibraryStore,
+        forcedColorScheme: ColorScheme? = nil, onToast: ((String) -> Void)? = nil
     ) -> some View {
-        modifier(CommentActionModalsModifier(coordinator: coordinator, libraryStore: libraryStore, onToast: onToast))
+        modifier(
+            CommentActionModalsModifier(
+                coordinator: coordinator, libraryStore: libraryStore,
+                forcedColorScheme: forcedColorScheme, onToast: onToast))
     }
     func commentTreeLoadConfirmation(
         coordinator: CommentReplyTreeCoordinator, onConfirm: @escaping @MainActor () -> Void

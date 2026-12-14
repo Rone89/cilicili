@@ -82,6 +82,7 @@ struct MineHomeRecommendDiagnosticsView: View {
     @ObservedObject private var feedbackStore = HomeRecommendFeedbackCenter.shared
     @ObservedObject private var baselineMetricsStore = StageOneBaselineMetricsStore.shared
     private var snapshot: HomeRecommendDiagnosticsSnapshot { diagnosticsStore.snapshot }
+    private var storySnapshot: StoryFeedDiagnosticsSnapshot { diagnosticsStore.storySnapshot }
     var body: some View {
         let netSummary = baselineMetricsStore.history.networkSummary(
             excludingLaunchStartedAt: baselineMetricsStore.snapshot.launchStartedAt)
@@ -95,6 +96,37 @@ struct MineHomeRecommendDiagnosticsView: View {
                 LabeledContent("完成时间", value: formattedDate(snapshot.responseFinishedAt))
                 LabeledContent(
                     "请求耗时", value: formattedDuration(from: snapshot.requestStartedAt, to: snapshot.responseFinishedAt))
+            }
+            Section("视频流（Story 推荐）") {
+                LabeledContent("状态", value: storySnapshot.status.title)
+                LabeledContent(
+                    "当前模式",
+                    value: storySnapshot.fallbackTriggered
+                        ? "已回退普通推荐" : (storySnapshot.status == .succeeded ? "官方 Story 推荐流" : "-"))
+                LabeledContent("接口", value: storySnapshot.endpoint.isEmpty ? "/x/v2/feed/index/story" : storySnapshot.endpoint)
+                LabeledContent("Profile", value: storySnapshot.profile.isEmpty ? "-" : storySnapshot.profile)
+                LabeledContent("身份", value: storySnapshot.authMode.isEmpty ? "-" : storySnapshot.authMode)
+                LabeledContent(
+                    "access_key / buvid",
+                    value: "\(yesNo(storySnapshot.hasAccessKey)) / \(yesNo(storySnapshot.hasBuvid))")
+                LabeledContent("display_id", value: formattedInt(storySnapshot.displayID))
+                LabeledContent(
+                    "原始 / 有效 / 过滤广告",
+                    value:
+                        "\(formattedInt(storySnapshot.rawCount)) / \(formattedInt(storySnapshot.organicCount)) / \(formattedInt(storySnapshot.filteredAdCount))")
+                LabeledContent(
+                    "累计请求 / 成功 / 失败",
+                    value: "\(storySnapshot.requestCount) / \(storySnapshot.successCount) / \(storySnapshot.failureCount)")
+                LabeledContent("最近完成", value: formattedDate(storySnapshot.responseFinishedAt))
+                LabeledContent(
+                    "耗时", value: formattedDuration(from: storySnapshot.requestStartedAt, to: storySnapshot.responseFinishedAt))
+                if storySnapshot.fallbackTriggered {
+                    LabeledContent("回退原因", value: storySnapshot.fallbackReason ?? "-")
+                    LabeledContent("回退时间", value: formattedDate(storySnapshot.fallbackAt))
+                }
+                if let errorMessage = storySnapshot.errorMessage, !errorMessage.isEmpty {
+                    Text(errorMessage).font(.footnote).foregroundStyle(.secondary).textSelection(.enabled)
+                }
             }
             if let keyCounts = snapshot.keyCounts, !keyCounts.isEmpty {
                 Section("请求计数") {
@@ -196,9 +228,13 @@ struct MineHomeRecommendDiagnosticsView: View {
             }
             Section("诊断文件") {
                 LabeledContent("推荐", value: HomeRecommendDiagnosticsStore.latestSnapshotURL.lastPathComponent)
+                LabeledContent("Story", value: HomeRecommendDiagnosticsStore.latestStorySnapshotURL.lastPathComponent)
                 LabeledContent("反馈", value: HomeRecommendFeedbackCenter.latestSnapshotURL.lastPathComponent)
                 LabeledContent("基线", value: StageOneBaselineMetricsStore.latestSnapshotURL.lastPathComponent)
                 LabeledContent("历史", value: StageOneBaselineMetricsStore.historyURL.lastPathComponent)
+                ShareLink(item: HomeRecommendDiagnosticsStore.latestStorySnapshotURL) {
+                    Label("导出 Story 诊断", systemImage: "square.and.arrow.up")
+                }
                 ShareLink(item: StageOneBaselineMetricsStore.historyURL) {
                     Label("导出性能历史", systemImage: "square.and.arrow.up")
                 }

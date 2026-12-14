@@ -18,15 +18,20 @@ private nonisolated func readJSONSnapshot<T: Decodable>(_ type: T.Type, from fil
 @MainActor final class HomeRecommendDiagnosticsStore: ObservableObject {
     static let shared = HomeRecommendDiagnosticsStore()
     @Published private(set) var snapshot: HomeRecommendDiagnosticsSnapshot
+    @Published private(set) var storySnapshot: StoryFeedDiagnosticsSnapshot
     private var mutationGeneration: UInt64 = 0
+    private var storyMutationGeneration: UInt64 = 0
     private let persistenceQueue = CoalescedDiskPersistenceQueue(
         label: "cc.bili.home-recommend-diagnostics", delay: 0.3)
     private static let directoryURL = URL.cachesDirectory.appending(
         path: "HomeRecommendDiagnostics", directoryHint: .isDirectory)
     static let latestSnapshotURL = directoryURL.appending(path: "latest.json")
+    static let latestStorySnapshotURL = directoryURL.appending(path: "story_latest.json")
     private init() {
         snapshot = .empty
+        storySnapshot = .empty
         let latestURL = Self.latestSnapshotURL
+        let latestStoryURL = Self.latestStorySnapshotURL
         persistenceQueue.enqueueRead(
             { readJSONSnapshot(HomeRecommendDiagnosticsSnapshot.self, from: latestURL) },
             completion: { [weak self] persisted in
@@ -34,6 +39,15 @@ private nonisolated func readJSONSnapshot<T: Decodable>(_ type: T.Type, from fil
                 Task { @MainActor [weak self] in
                     guard let self, self.mutationGeneration == 0 else { return }
                     self.snapshot = persisted
+                }
+            })
+        persistenceQueue.enqueueRead(
+            { readJSONSnapshot(StoryFeedDiagnosticsSnapshot.self, from: latestStoryURL) },
+            completion: { [weak self] persisted in
+                guard let persisted else { return }
+                Task { @MainActor [weak self] in
+                    guard let self, self.storyMutationGeneration == 0 else { return }
+                    self.storySnapshot = persisted
                 }
             })
     }
@@ -63,10 +77,74 @@ private nonisolated func readJSONSnapshot<T: Decodable>(_ type: T.Type, from fil
         snapshot = updated
         schedulePersist()
     }
+    func recordStoryRequest(
+        endpoint: String, profile: String, authMode: String, isLoggedIn: Bool, guestModeEnabled: Bool,
+        hasAccessKey: Bool, hasBuvid: Bool, displayID: Int, requestID: UUID
+    ) {
+        storyMutationGeneration &+= 1
+        var updated = storySnapshot
+        updated.status = .requesting
+        updated.endpoint = endpoint
+        updated.profile = profile
+        updated.authMode = authMode
+        updated.isLoggedIn = isLoggedIn
+        updated.guestModeEnabled = guestModeEnabled
+        updated.hasAccessKey = hasAccessKey
+        updated.hasBuvid = hasBuvid
+        updated.displayID = displayID
+        updated.requestStartedAt = Date()
+        updated.responseFinishedAt = nil
+        updated.errorMessage = nil
+        updated.requestCount += 1
+        updated.requestID = requestID
+        storySnapshot = updated
+        scheduleStoryPersist()
+    }
+    func recordStoryResponse(
+        status: HomeRecommendDiagnosticsStatus, profile: String, displayID: Int, rawCount: Int?, organicCount: Int?,
+        errorMessage: String? = nil, requestID: UUID? = nil
+    ) {
+        guard
+            HomeRecommendDiagnosticsRequestPolicy.acceptsResponse(
+                currentRequestID: storySnapshot.requestID, responseRequestID: requestID)
+        else { return }
+        storyMutationGeneration &+= 1
+        var updated = storySnapshot
+        updated.status = status
+        updated.profile = profile
+        updated.displayID = displayID
+        updated.rawCount = rawCount
+        updated.organicCount = organicCount
+        updated.filteredAdCount = rawCount.map { max(0, $0 - (organicCount ?? 0)) }
+        updated.responseFinishedAt = Date()
+        updated.errorMessage = errorMessage
+        if status == .succeeded {
+            updated.successCount += 1
+            updated.fallbackTriggered = false
+            updated.fallbackReason = nil
+            updated.fallbackAt = nil
+        } else if status == .failed {
+            updated.failureCount += 1
+        }
+        storySnapshot = updated
+        scheduleStoryPersist()
+    }
+    func recordStoryFallback(reason: String, at date: Date = Date()) {
+        storyMutationGeneration &+= 1
+        var updated = storySnapshot
+        updated.fallbackTriggered = true
+        updated.fallbackReason = reason
+        updated.fallbackAt = date
+        storySnapshot = updated
+        scheduleStoryPersist()
+    }
     func reset() {
         mutationGeneration &+= 1
+        storyMutationGeneration &+= 1
         snapshot = .empty
+        storySnapshot = .empty
         schedulePersist()
+        scheduleStoryPersist()
     }
     func flushPendingSaves() { persistenceQueue.flush() }
     private func schedulePersist() {
@@ -75,6 +153,35 @@ private nonisolated func readJSONSnapshot<T: Decodable>(_ type: T.Type, from fil
         let fileURL = Self.latestSnapshotURL
         persistenceQueue.scheduleWrite { writePrettyJSONSnapshot(toWrite, directoryURL: dirURL, fileURL: fileURL) }
     }
+    private func scheduleStoryPersist() {
+        let toWrite = storySnapshot
+        let dirURL = Self.directoryURL
+        let fileURL = Self.latestStorySnapshotURL
+        persistenceQueue.scheduleWrite { writePrettyJSONSnapshot(toWrite, directoryURL: dirURL, fileURL: fileURL) }
+    }
+}
+
+nonisolated struct StoryFeedDiagnosticsSnapshot: Codable, Equatable, Sendable {
+    var status: HomeRecommendDiagnosticsStatus
+    var endpoint: String
+    var profile: String
+    var authMode: String
+    var isLoggedIn, guestModeEnabled, hasAccessKey, hasBuvid: Bool
+    var displayID: Int?
+    var rawCount, organicCount, filteredAdCount: Int?
+    var requestStartedAt, responseFinishedAt: Date?
+    var errorMessage: String?
+    var fallbackTriggered: Bool
+    var fallbackReason: String?
+    var fallbackAt: Date?
+    var requestCount, successCount, failureCount: Int
+    var requestID: UUID?
+    static let empty = StoryFeedDiagnosticsSnapshot(
+        status: .idle, endpoint: "/x/v2/feed/index/story", profile: "", authMode: "unknown", isLoggedIn: false,
+        guestModeEnabled: false, hasAccessKey: false, hasBuvid: false, displayID: nil, rawCount: nil,
+        organicCount: nil, filteredAdCount: nil, requestStartedAt: nil, responseFinishedAt: nil, errorMessage: nil,
+        fallbackTriggered: false, fallbackReason: nil, fallbackAt: nil, requestCount: 0, successCount: 0,
+        failureCount: 0, requestID: nil)
 }
 
 nonisolated enum HomeRecommendDiagnosticsStatus: String, Codable, Sendable {

@@ -25,8 +25,9 @@ struct VideoDetailActionStripLayout {
 }
 
 nonisolated enum VideoDetailActionCountFormatter {
-    static func badgeText(for count: Int?) -> String? {
-        guard let count, count > 0 else { return nil }
+    static func badgeText(for count: Int?, includesZero: Bool = false) -> String? {
+        guard let count, count >= 0 else { return nil }
+        if count == 0 { return includesZero ? "0" : nil }
         if count < 1_000 { return "\(count)" }
         if count < 10_000 {
             let tenths = count / 100
@@ -1150,15 +1151,21 @@ struct VideoDetailHistoryBackMenu: View {
     @Environment(\.navigationHistoryBackAction) private var envOnBack
     private let explicitBackAction: (() -> Void)?
     private let circularControlSize: CGFloat?
+    private let systemImage: String
+    private let accessibilityLabelText: String
     private let accessibilityID: String
     init(
         history: NavigationHistoryContext, onBack: (() -> Void)? = nil, circularControlSize: CGFloat? = nil,
+        systemImage: String = "chevron.backward",
+        accessibilityLabel: String = "返回",
         accessibilityIdentifier: String = "video.detail.history-back"
     ) {
         self.history = history
         controller = history.controller
         explicitBackAction = onBack
         self.circularControlSize = circularControlSize
+        self.systemImage = systemImage
+        accessibilityLabelText = accessibilityLabel
         accessibilityID = accessibilityIdentifier
     }
     private func performBack() {
@@ -1172,7 +1179,7 @@ struct VideoDetailHistoryBackMenu: View {
     }
     private var iconLabel: some View {
         let side = circularControlSize ?? 38
-        let image = Image(systemName: "chevron.backward")
+        let image = Image(systemName: systemImage)
         return Group { if circularControlSize != nil { image.font(.system(size: 17, weight: .medium)) } else { image } }
             .frame(width: side, height: side).contentShape(Circle())
     }
@@ -1195,9 +1202,8 @@ struct VideoDetailHistoryBackMenu: View {
     var body: some View {
         Group { if circularControlSize != nil { menuOrButton.buttonStyle(.plain) } else { menuOrButton } }.tint(
             .primary
-        ).foregroundStyle(.primary).accessibilityLabel("返回").accessibilityHint("长按查看导航历史").accessibilityIdentifier(
-            accessibilityID
-        ).onAppear { history.refresh() }
+        ).foregroundStyle(.primary).accessibilityLabel(accessibilityLabelText).accessibilityHint("长按查看导航历史")
+            .accessibilityIdentifier(accessibilityID).onAppear { history.refresh() }
     }
 }
 

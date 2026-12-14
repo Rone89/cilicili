@@ -1290,6 +1290,7 @@ struct SurfaceOnlyMoreControlsSheet: View {
     @ObservedObject private var libraryStore: LibraryStore
     @ObservedObject var qualityStore: VideoDetailQualityControlRenderStore
     @ObservedObject private var danmakuSettingsStore: VideoDetailDanmakuSettingsRenderStore
+    @ObservedObject private var subtitleStore: VideoDetailSubtitleStore
     let selectPlayVariant: (PlayVariant) -> Void
     let onToggleDanmaku: () -> Void
     let closeAction: (() -> Void)?
@@ -1305,6 +1306,7 @@ struct SurfaceOnlyMoreControlsSheet: View {
         self._libraryStore = ObservedObject(wrappedValue: detailViewModel.libraryStore)
         self.qualityStore = qualityStore
         self._danmakuSettingsStore = ObservedObject(wrappedValue: detailViewModel.danmakuSettingsRenderStore)
+        self._subtitleStore = ObservedObject(wrappedValue: detailViewModel.subtitleRenderStore)
         self.selectPlayVariant = selectPlayVariant
         self.onToggleDanmaku = onToggleDanmaku
         self.closeAction = close
@@ -1348,11 +1350,58 @@ struct SurfaceOnlyMoreControlsSheet: View {
                             .sleepTimer, title: "定时关闭", systemImage: "timer",
                             value: detailViewModel.videoListenSleepTimerAccessoryTitle)
                     } else {
+                        Button {
+                            Haptics.light()
+                            closeSheet()
+                            Task { @MainActor in
+                                try? await Task.sleep(nanoseconds: 220_000_000)
+                                if let onCast = detailViewModel.portraitFeedTopToolbarModel.onCast {
+                                    onCast()
+                                } else {
+                                    detailViewModel.isShowingCastSelection = true
+                                }
+                            }
+                        } label: {
+                            HStack {
+                                PlaybackSettingsRowLabel(title: "投屏", systemImage: "tv.badge.wifi")
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.tertiary)
+                            }
+                        }
+                        .tint(.primary)
+                        .accessibilityLabel("投屏")
+                        .accessibilityIdentifier("ui.player.cast")
                         if qualityStore.hasQualityMenu {
                             portraitRow(
                                 .quality, title: "清晰度", systemImage: qualityStore.qualityButtonSystemImage,
                                 value: qualityStore.qualityAccessoryButtonTitle
                             ).accessibilityIdentifier("ui.player.quality")
+                        }
+                        if subtitleStore.selectableTracksCID == detailViewModel.selectedCID, !subtitleStore.tracks.isEmpty {
+                            let activeSubtitleTitle = subtitleStore.tracks.first(where: { $0.lan == subtitleStore.selectedLan })?.lanDoc ?? "关闭"
+                            Button {
+                                Haptics.light()
+                                closeSheet()
+                                Task { @MainActor in
+                                    try? await Task.sleep(nanoseconds: 220_000_000)
+                                    detailViewModel.isShowingSubtitleSelection = true
+                                }
+                            } label: {
+                                HStack {
+                                    PlaybackSettingsRowLabel(title: "字幕", systemImage: "captions.bubble")
+                                    Spacer()
+                                    Text(activeSubtitleTitle).font(.subheadline).foregroundStyle(.secondary)
+                                    Image(systemName: "chevron.right")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(.tertiary)
+                                }
+                            }
+                            .tint(.primary)
+                            .accessibilityLabel("字幕")
+                            .accessibilityValue(activeSubtitleTitle)
+                            .accessibilityIdentifier("ui.player.subtitle")
                         }
                         let summary = PlaybackSettingsSummaryFormatter.danmakuSummary(store: danmakuSettingsStore)
                         NavigationLink(value: SurfaceOnlySettingsSubpage.danmaku) {
@@ -1362,28 +1411,32 @@ struct SurfaceOnlyMoreControlsSheet: View {
                                 Text(summary).font(.subheadline).foregroundStyle(.secondary)
                             }
                         }.accessibilityLabel("弹幕设置").accessibilityValue(summary)
-                        if detailViewModel.isPortraitFeedPresentationActive {
-                            Toggle(isOn: Binding(
-                                get: { libraryStore.portraitFeedControlsPinned },
-                                set: { libraryStore.setPortraitFeedControlsPinned($0) }
+                        if detailViewModel.isPortraitFeedPresentationActive,
+                           let portraitFeed = detailViewModel.portraitFeed,
+                           portraitFeed.allowsVerticalPaging
+                        {
+                            Picker(selection: Binding(
+                                get: { libraryStore.portraitFeedVerticalOnlyEnabled },
+                                set: { detailViewModel.setPortraitFeedVerticalOnly($0) }
                             )) {
+                                Text("全部推荐").tag(false)
+                                Text("仅竖屏视频").tag(true)
+                            } label: {
                                 PlaybackSettingsRowLabel(
-                                    title: "竖屏控件常驻", subtitle: "关闭后轻点画面可短暂显示控件", systemImage: "pin")
-                            }.accessibilityIdentifier("ui.player.portraitFeed.controlsPinned")
-                            Toggle(isOn: Binding(
-                                get: { libraryStore.showsPortraitInteractionCounts },
-                                set: { libraryStore.setShowsPortraitInteractionCounts($0) }
-                            )) {
-                                PlaybackSettingsRowLabel(
-                                    title: "显示互动数量", subtitle: "在按钮下方显示点赞、评论、投币和收藏数", systemImage: "number")
-                            }.accessibilityIdentifier("ui.player.portraitFeed.interactionCounts")
+                                    title: "视频流内容", subtitle: "切换全部推荐或仅看竖屏视频",
+                                    systemImage: "rectangle.portrait")
+                            }
+                            .pickerStyle(.menu)
+                            .accessibilityIdentifier("ui.player.portraitFeed.verticalOnly")
                             Toggle(isOn: Binding(
                                 get: { libraryStore.portraitFeedAutoAdvanceEnabled },
                                 set: { libraryStore.setPortraitFeedAutoAdvanceEnabled($0) }
                             )) {
                                 PlaybackSettingsRowLabel(
-                                    title: "播完自动切到下一条", subtitle: "关闭时按原播放顺序播放", systemImage: "forward.end.fill")
+                                    title: "播完自动切到下一条", subtitle: "关闭时按原播放顺序播放",
+                                    systemImage: "forward.end.fill")
                             }.accessibilityIdentifier("ui.player.portraitFeed.autoAdvance")
+                            PortraitFeedStreamSourceRow(session: portraitFeed)
                         }
                     }
                 }
@@ -1631,5 +1684,24 @@ struct SurfaceOnlyLandscapeMoreControlsOverlay: View {
                 }.surfaceOnlyLandscapeGlassGroup()
             }.padding(12)
         }
+    }
+}
+
+private struct PortraitFeedStreamSourceRow: View {
+    @ObservedObject var session: PortraitFeedSession
+    var body: some View {
+        HStack {
+            PlaybackSettingsRowLabel(
+                title: "推荐来源",
+                subtitle: session.activeStreamSource.detailSubtitle,
+                systemImage: "sparkles.tv")
+            Spacer()
+            Text(session.activeStreamSource.displayTitle)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.trailing)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("ui.player.portraitFeed.streamSource")
     }
 }

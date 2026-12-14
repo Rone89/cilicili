@@ -1597,6 +1597,65 @@ import XCTest
             controller.debugAppliedItemsRevision, controller.debugOverlaySnapshot.itemsRevision,
             "nativeController 必须在跨过 16s 桶的同一次发射立即应用新窗口")
     }
+    func testNativeDanmakuControllerResetForContentSwitchClearsActiveItemsAndRebindsCleanly() {
+        let store = VideoDetailDanmakuRenderStore()
+        var snapshotA = VideoDetailDanmakuRenderSnapshot()
+        snapshotA.items = [
+            DanmakuItem(id: "videoA-1", time: 1.0, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "旧视频弹幕"),
+        ]
+        snapshotA.itemsRevision = 1
+        snapshotA.isDanmakuEnabled = true
+        snapshotA.effectiveSettings = DanmakuSettings(hidesInPortrait: false)
+        store.update(snapshotA)
+
+        let playerA = PlayerStateViewModel(
+            videoURL: nil, audioURL: nil, title: "Video A", referer: "https://www.bilibili.com/video/BV1A",
+            metricsID: "BV1A", engine: AVPlayerHLSBridgeEngine())
+        let controller = VideoDetailNativeDanmakuController()
+        defer { controller.stop() }
+
+        controller.bind(store: store, playerViewModel: playerA) { _, _ in }
+        controller.updateLayoutContext(
+            usesLandscapePlaybackChrome: true, isPortraitFullscreen: false, isFullscreenActive: true,
+            logicalCanvasSize: CGSize(width: 430, height: 932), videoAspectRatio: 16.0 / 9.0,
+            isLayoutTransitioning: false, isAudioOnlyPlayback: false)
+        XCTAssertEqual(controller.debugOverlaySnapshot.items.map(\.id), ["videoA-1"])
+        XCTAssertNotNil(controller.debugAppliedItemsRevision)
+
+        // Switching videos in place must immediately wipe Video A's items and reset applied state.
+        controller.resetForContentSwitch()
+        XCTAssertTrue(controller.debugOverlaySnapshot.items.isEmpty)
+        XCTAssertFalse(controller.debugOverlaySnapshot.hasPresentedPlayback)
+        XCTAssertNil(controller.debugAppliedItemsRevision)
+
+        // Binding Video B must cleanly reactivate the same controller with only Video B's danmaku.
+        var snapshotB = VideoDetailDanmakuRenderSnapshot()
+        snapshotB.items = [
+            DanmakuItem(id: "videoB-1", time: 0.5, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "新视频弹幕"),
+        ]
+        snapshotB.itemsRevision = 2
+        snapshotB.isDanmakuEnabled = true
+        snapshotB.effectiveSettings = DanmakuSettings(hidesInPortrait: false)
+        store.update(snapshotB)
+
+        let playerB = PlayerStateViewModel(
+            videoURL: nil, audioURL: nil, title: "Video B", referer: "https://www.bilibili.com/video/BV1B",
+            metricsID: "BV1B", engine: AVPlayerHLSBridgeEngine())
+        controller.bind(store: store, playerViewModel: playerB) { _, _ in }
+        XCTAssertEqual(controller.debugOverlaySnapshot.items.map(\.id), ["videoB-1"])
+        XCTAssertEqual(controller.debugAppliedItemsRevision, controller.debugOverlaySnapshot.itemsRevision)
+
+        // Terminating the bound player must unbind rather than freezing stale danmaku on screen.
+        playerB.stop(reason: .replacedByAnotherPlayer)
+        var emptySnapshot = VideoDetailDanmakuRenderSnapshot()
+        emptySnapshot.items = []
+        emptySnapshot.itemsRevision = 3
+        emptySnapshot.isDanmakuEnabled = true
+        emptySnapshot.effectiveSettings = DanmakuSettings(hidesInPortrait: false)
+        store.update(emptySnapshot)
+        XCTAssertTrue(controller.debugOverlaySnapshot.items.isEmpty)
+        XCTAssertFalse(controller.debugOverlaySnapshot.hasPresentedPlayback)
+    }
     func testDenseBurstPrewarmPreservesImminentCacheHitsAndCapsUrgentSyncRasterizationPerTick() async throws {
         DanmakuSharedTextGlyphCache.removeAll()
         defer { DanmakuSharedTextGlyphCache.removeAll() }
@@ -1742,6 +1801,133 @@ import XCTest
         XCTAssertEqual(
             view.debugDispatchedPrewarmBatchCount, dispatchedBatchesBeforeSlide,
             "16 秒滑窗仅追加远端尾段时不应重置预热游标导致重复派发预热")
+    }
+    func testDuoInPlaceAndFullscreenStageLoanClearLogicalCanvasSizeAndResizeRendererToFullscreenBounds() throws {
+        let splitSize = CGSize(width: 570, height: 320)
+        let duoFullscreenSize = CGSize(width: 951, height: 669)
+
+        let inlineResolved = VideoDetailNativeDanmakuLayoutPolicy.resolve(
+            VideoDetailNativeDanmakuLayoutContextInput(
+                prewarmLandscape: nil, isLandscape: false, layoutLandscape: false, isPortraitFullscreen: false,
+                isInPlaceFullscreen: false, isFullscreenStageLoaned: false, isNativeFullScreenPresented: false,
+                storedLogicalCanvasSize: splitSize))
+        XCTAssertFalse(inlineResolved.isFullscreenActive)
+        XCTAssertFalse(inlineResolved.usesLandscapePlaybackChrome)
+        XCTAssertEqual(inlineResolved.logicalCanvasSize, splitSize)
+
+        let inPlaceStageResolved = VideoDetailNativeDanmakuLayoutPolicy.resolve(
+            VideoDetailNativeDanmakuLayoutContextInput(
+                prewarmLandscape: nil, isLandscape: false, layoutLandscape: false, isPortraitFullscreen: false,
+                isInPlaceFullscreen: true, isFullscreenStageLoaned: true, isNativeFullScreenPresented: false,
+                storedLogicalCanvasSize: splitSize))
+        XCTAssertTrue(inPlaceStageResolved.isFullscreenActive)
+        XCTAssertTrue(inPlaceStageResolved.usesLandscapePlaybackChrome)
+        XCTAssertNil(
+            inPlaceStageResolved.logicalCanvasSize,
+            "Duo in-place fullscreen must clear inline logicalCanvasSize so danmaku expands to fullscreen bounds")
+
+        let stageLoanOnlyResolved = VideoDetailNativeDanmakuLayoutPolicy.resolve(
+            VideoDetailNativeDanmakuLayoutContextInput(
+                prewarmLandscape: nil, isLandscape: false, layoutLandscape: false, isPortraitFullscreen: false,
+                isInPlaceFullscreen: false, isFullscreenStageLoaned: true, isNativeFullScreenPresented: false,
+                storedLogicalCanvasSize: splitSize))
+        XCTAssertTrue(stageLoanOnlyResolved.isFullscreenActive)
+        XCTAssertTrue(stageLoanOnlyResolved.usesLandscapePlaybackChrome)
+        XCTAssertNil(stageLoanOnlyResolved.logicalCanvasSize)
+
+        // End-to-end check on VideoDetailNativeDanmakuController + DanmakuRendererHostView frame resizing.
+        let controller = VideoDetailNativeDanmakuController()
+        let hostContainer = controller.containerView
+        hostContainer.frame = CGRect(origin: .zero, size: splitSize)
+        hostContainer.layoutIfNeeded()
+        controller.updateLayoutContext(
+            usesLandscapePlaybackChrome: inlineResolved.usesLandscapePlaybackChrome,
+            isPortraitFullscreen: false,
+            isFullscreenActive: inlineResolved.isFullscreenActive,
+            logicalCanvasSize: inlineResolved.logicalCanvasSize,
+            videoAspectRatio: 16.0 / 9.0,
+            isLayoutTransitioning: false,
+            isAudioOnlyPlayback: false)
+        let rendererView = try XCTUnwrap(hostContainer.rendererHostView.subviews.first)
+        XCTAssertEqual(rendererView.frame, CGRect(origin: .zero, size: splitSize))
+
+        // Enter Duo 951x669 fullscreen stage while inline storedLogicalCanvasSize is still 570x320.
+        controller.updateLayoutContext(
+            usesLandscapePlaybackChrome: inPlaceStageResolved.usesLandscapePlaybackChrome,
+            isPortraitFullscreen: false,
+            isFullscreenActive: inPlaceStageResolved.isFullscreenActive,
+            logicalCanvasSize: inPlaceStageResolved.logicalCanvasSize,
+            videoAspectRatio: 16.0 / 9.0,
+            isLayoutTransitioning: false,
+            isAudioOnlyPlayback: false)
+        hostContainer.frame = CGRect(origin: .zero, size: duoFullscreenSize)
+        hostContainer.layoutIfNeeded()
+        XCTAssertEqual(
+            rendererView.frame, CGRect(origin: .zero, size: duoFullscreenSize),
+            "Danmaku renderer must expand to full 951x669 fullscreen canvas instead of staying at 570x320")
+
+        // Exit fullscreen back to split 570x320.
+        hostContainer.frame = CGRect(origin: .zero, size: splitSize)
+        hostContainer.layoutIfNeeded()
+        controller.updateLayoutContext(
+            usesLandscapePlaybackChrome: inlineResolved.usesLandscapePlaybackChrome,
+            isPortraitFullscreen: false,
+            isFullscreenActive: inlineResolved.isFullscreenActive,
+            logicalCanvasSize: inlineResolved.logicalCanvasSize,
+            videoAspectRatio: 16.0 / 9.0,
+            isLayoutTransitioning: false,
+            isAudioOnlyPlayback: false)
+        XCTAssertEqual(rendererView.frame, CGRect(origin: .zero, size: splitSize))
+    }
+
+    func testPortraitFeedLandscapeDanmakuHonorsDisplayAreaPresetsAcrossFullVisibleCanvas() throws {
+        let viewport = CGSize(width: 440, height: 956)
+        let band = try XCTUnwrap(
+            PortraitFeedChromePolicy.danmakuBand(
+                containerSize: viewport, aspectRatio: 16.0 / 9.0, topSafeInset: 59, bottomSafeInset: 34))
+        let pictureFrame = PortraitFeedChromePolicy.coverFrame(in: viewport, aspectRatio: 16.0 / 9.0)
+        let items = (0..<24).map { idx in
+            DanmakuItem(
+                id: "pf-area-\(idx)", time: 0.05 + Double(idx) * 0.01, mode: 1, fontSize: 25, color: 0xFFFFFF,
+                text: "测试弹幕行\(idx)这是一条较长的弹幕内容")
+        }
+
+        func maxBulletMetrics(for area: DanmakuDisplayArea) throws -> (maxY: CGFloat, laneCount: Int) {
+            let (view, window) = try makeAttachedView(width: viewport.width, height: viewport.height)
+            defer {
+                view.stop()
+                window.isHidden = true
+                window.rootViewController = nil
+            }
+            let settings = DanmakuSettings(
+                danmakuKit: DanmakuKitRenderSettings(displayArea: area, allowsDanmakuOverlap: false))
+            view.apply(configuration: DanmakuOverlayConfiguration(
+                items: items, itemsRevision: 1, currentTime: 0, isPlaying: false, playbackRate: 1, isEnabled: true,
+                hasPresentedPlayback: true, isLoadShedding: false, settings: settings, topInset: 0, bottomInset: 0,
+                videoAspectRatio: 16.0 / 9.0, itemsAreSortedUnique: true,
+                contentFrameOverride: band, pictureFrameOverride: pictureFrame))
+            view.debugScheduleForTesting(at: 0.5)
+            let frames = items.compactMap { view.debugActiveBulletFrame(for: $0.id) }
+            XCTAssertFalse(frames.isEmpty, "Expected scheduled danmaku bullets for area \(area.title)")
+            return (maxY: frames.map(\.maxY).max() ?? 0, laneCount: view.debugScrollLaneCount)
+        }
+
+        let quarter = try maxBulletMetrics(for: .topQuarter)
+        let half = try maxBulletMetrics(for: .topHalf)
+        let full = try maxBulletMetrics(for: .full)
+
+        XCTAssertLessThan(quarter.laneCount, half.laneCount)
+        XCTAssertLessThan(half.laneCount, full.laneCount)
+        XCTAssertLessThanOrEqual(
+            quarter.maxY, pictureFrame.minY + 24,
+            "1/4 area should remain concentrated near the top letterbox band above the 16:9 video")
+        XCTAssertGreaterThan(half.maxY, quarter.maxY + 80, "1/2 area must expand well past 1/4")
+        XCTAssertGreaterThan(
+            full.maxY, pictureFrame.maxY + 40,
+            "Full area must span across and below the 16:9 video instead of being trapped in top 4 lanes")
+        XCTAssertLessThanOrEqual(
+            full.maxY, band.maxY + 2,
+            "Full area must stop cleanly above the bottom uploader/progress/toolbar controls")
     }
     private static func rgbaBytes(for image: CGImage) throws -> [UInt8] {
         let width = image.width

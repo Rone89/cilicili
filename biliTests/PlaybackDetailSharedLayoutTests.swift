@@ -2000,31 +2000,22 @@ final class PlaybackDetailSharedLayoutTests: XCTestCase {
         }
         driver.updateConfiguration(config, targetOuterOffset: 0)
 
-        // Keep dragging after the outer sheet reaches its limit. The list can now scroll behind the title.
+        // Keep dragging after the outer sheet reaches its limit. The native `.hard` topEdgeEffect stays bound
+        // immediately on the transparent collapsed bar regardless of the window's status-bar appearance override.
         chrome.scrollViewWillBeginDragging(chrome.outerScrollView)
         chrome.outerScrollView.contentOffset.y = config.maxTravel
         chrome.scrollViewDidScroll(chrome.outerScrollView)
         innerScroll.contentOffset.y = -innerScroll.contentInset.top + 120
         XCTAssertTrue(driver.isScrollInteracting)
         XCTAssertFalse(bar.isHidden)
-        XCTAssertTrue(chrome.outerScrollView.topEdgeEffect.isHidden)
-        XCTAssertNil(chrome.boundTopEdgeContainerViewForTesting)
-        XCTAssertEqual(bar.backgroundColor, .black, "White status bar text needs a dark backdrop until handoff")
-        let lightTraits = UITraitCollection(userInterfaceStyle: .light)
-        XCTAssertEqual(
-            bar.titleBackdropForTesting?.resolvedColor(with: lightTraits),
-            UIColor(VideoDetailTheme.background).resolvedColor(with: lightTraits))
+        XCTAssertEqual(bar.backgroundColor, .clear)
+        XCTAssertEqual(bar.titleBackdropForTesting, .clear)
+        XCTAssertFalse(chrome.outerScrollView.topEdgeEffect.isHidden)
+        XCTAssertEqual(chrome.outerScrollView.topEdgeEffect.style, .hard)
+        XCTAssertTrue(chrome.boundTopEdgeContainerViewForTesting === bar)
 
-        // Once the paused sheet has settled over the status bar the window turns light, and the `.hard` effect binds.
         chrome.scrollViewDidEndDragging(chrome.outerScrollView, willDecelerate: false)
         window.overrideUserInterfaceStyle = .light
-        // The actual root observer must rebind without manual driver refreshes or another scroll event.
-        try await waitUntil("light presentation propagated") {
-            rootController.view.traitCollection.userInterfaceStyle == .light
-        }
-        try await waitUntil("native top edge automatically rebound") {
-            chrome.boundTopEdgeContainerViewForTesting === bar
-        }
         XCTAssertEqual(bar.backgroundColor, .clear)
         XCTAssertEqual(bar.titleBackdropForTesting, .clear)
         XCTAssertFalse(chrome.outerScrollView.topEdgeEffect.isHidden)
@@ -2035,13 +2026,11 @@ final class PlaybackDetailSharedLayoutTests: XCTestCase {
         rootController.view.addSubview(container)
         XCTAssertTrue(chrome.boundTopEdgeContainerViewForTesting === bar)
         rootController.overrideUserInterfaceStyle = .dark
-        try await waitUntil("root-only override pauses the effect") {
-            chrome.outerScrollView.topEdgeEffect.isHidden && bar.backgroundColor == .black
-        }
+        XCTAssertEqual(bar.backgroundColor, .clear)
+        XCTAssertFalse(chrome.outerScrollView.topEdgeEffect.isHidden)
+        XCTAssertEqual(chrome.outerScrollView.topEdgeEffect.style, .hard)
+        XCTAssertTrue(chrome.boundTopEdgeContainerViewForTesting === bar)
         rootController.overrideUserInterfaceStyle = .unspecified
-        try await waitUntil("restoring root inheritance restores the native effect") {
-            chrome.boundTopEdgeContainerViewForTesting === bar && bar.backgroundColor == .clear
-        }
     }
 
     private func makeVideo(bvid: String, seasonID: Int, episodeID: Int) -> VideoItem {

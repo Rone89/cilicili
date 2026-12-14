@@ -724,10 +724,11 @@ import XCTest
         XCTAssertTrue(MineSearchCatalog.search("动态页默认样式").contains { $0.route == .homeAndSearchSettings })
         XCTAssertTrue(MineSearchCatalog.search("经典列表").contains { $0.route == .homeAndSearchSettings })
         XCTAssertTrue(MineSearchCatalog.search("等高网格").contains { $0.route == .homeAndSearchSettings })
-        // Uniform grid locks preview media to 16:9 and matches text-only card height
-        // exactly to video card media + 2-line headline area.
+        // Uniform grid locks preview media to 16:9 (matching Home's bordered adaptive card) and matches
+        // text-only card height exactly to video card media + 2-line headline area.
         let cardWidth: CGFloat = 240
         let mediaHeight = DynamicGridCardMetrics.mediaHeight(forCardWidth: cardWidth)
+        XCTAssertEqual(DynamicGridCardMetrics.videoAspectRatio, 16.0 / 9.0, accuracy: 0.0001)
         XCTAssertEqual(mediaHeight, 135)
         XCTAssertEqual(
             DynamicGridCardMetrics.textOnlyBodyHeight(forCardWidth: cardWidth, dynamicTypeSize: .large),
@@ -958,6 +959,60 @@ import XCTest
         XCTAssertEqual(portraitSplit.wideMode, .inspector)
         XCTAssertNil(portraitSplit.portraitVideoSheetMaxFraction)
         XCTAssertNil(AppVideoSheetContext.defaultCompact.portraitVideoSheetMaxFraction)
+
+        // 视频流模式下横屏视频（竖屏容器）也统一锁定 65% 单档高度，不展开至 .large
+        let portraitFeedLandscape = AppVideoSheetContext(
+            adaptiveMode: .fullscreen,
+            horizontalSizeClassIsRegular: false,
+            usesDuoFoldedHorizontalBounds: false,
+            usesFullscreenLayout: true,
+            containerWidth: 440,
+            containerHeight: 956,
+            playerBottomY: 956,
+            playerCenterX: 220,
+            videoAspectRatio: 16.0 / 9.0,
+            isPortraitFeedPresentationActive: true
+        )
+        XCTAssertNil(portraitFeedLandscape.belowVideoDetentHeight)
+        XCTAssertEqual(portraitFeedLandscape.portraitVideoSheetMaxFraction, 0.65)
+        XCTAssertEqual(
+            CommentSheetPresentationPolicy.detents(
+                limitsMaxHeight: true,
+                verticalSizeClass: .regular,
+                videoDetailMaxHeight: nil,
+                portraitVideoMaxFraction: portraitFeedLandscape.portraitVideoSheetMaxFraction
+            ).detents,
+            [.fraction(0.65)]
+        )
+
+        // 视频流切入横屏全屏（containerWidth > containerHeight）或非视频流横屏全屏不受 65% 限制
+        let rotatedLandscapeFullscreen = AppVideoSheetContext(
+            adaptiveMode: .fullscreen,
+            horizontalSizeClassIsRegular: false,
+            usesDuoFoldedHorizontalBounds: false,
+            usesFullscreenLayout: true,
+            containerWidth: 956,
+            containerHeight: 440,
+            playerBottomY: 440,
+            playerCenterX: 478,
+            videoAspectRatio: 16.0 / 9.0,
+            isPortraitFeedPresentationActive: true
+        )
+        XCTAssertNil(rotatedLandscapeFullscreen.portraitVideoSheetMaxFraction)
+
+        let regularLandscapeFullscreen = AppVideoSheetContext(
+            adaptiveMode: .fullscreen,
+            horizontalSizeClassIsRegular: false,
+            usesDuoFoldedHorizontalBounds: false,
+            usesFullscreenLayout: true,
+            containerWidth: 440,
+            containerHeight: 956,
+            playerBottomY: 956,
+            playerCenterX: 220,
+            videoAspectRatio: 16.0 / 9.0,
+            isPortraitFeedPresentationActive: false
+        )
+        XCTAssertNil(regularLandscapeFullscreen.portraitVideoSheetMaxFraction)
 
         XCTAssertEqual(
             AppSheetSizingPolicy.resolveDetents(kind: .mediumOrLarge, belowVideoHeight: nil, maxFraction: 0.65),
@@ -1379,6 +1434,38 @@ import XCTest
         XCTAssertFalse(model.contentState.hidesBottomToolbar)
         XCTAssertEqual(outerToolbarEvents, [true, false])
     }
+    func testBorderedDoubleColumnAndDynamicUniformGridShare16By9CoverRatio() throws {
+        for mode in [HomeFeedLayout.doubleColumn, .borderedDoubleColumn] {
+            let metrics = HomeFeedLayoutMetrics(
+                mode: mode, containerWidth: 440, viewportHeight: 956, horizontalSizeClass: .compact)
+            let cover = try XCTUnwrap(metrics.doubleColumnFixedCoverSize)
+            XCTAssertEqual(cover.height / cover.width, 9.0 / 16.0, accuracy: 0.001)
+        }
+        XCTAssertEqual(DynamicGridCardMetrics.videoAspectRatio, 16.0 / 9.0, accuracy: 0.0001)
+        XCTAssertEqual(DynamicGridCardMetrics.mediaHeight(forCardWidth: 240), 135)
+
+        let videoDynamicJSON = """
+        {
+          "id_str": "dyn-video-16x9",
+          "type": "DYNAMIC_TYPE_AV",
+          "modules": {
+            "module_author": { "mid": 1, "name": "UP" },
+            "module_dynamic": {
+              "major": {
+                "type": "MAJOR_TYPE_ARCHIVE",
+                "archive": { "aid": "10", "bvid": "BV1test16x9", "title": "横屏测试", "cover": "https://i0.hdslb.com/bfs/archive/test.jpg" }
+              }
+            }
+          }
+        }
+        """
+        let videoDynamic = try JSONDecoder.bili.decode(DynamicFeedItem.self, from: Data(videoDynamicJSON.utf8))
+        let videoDisplay = DynamicFeedCardDisplayModel(item: videoDynamic)
+        XCTAssertEqual(
+            DynamicWaterfallLayoutPlanner.visualAspectRatio(for: videoDynamic, display: videoDisplay) ?? 0,
+            16.0 / 9.0, accuracy: 0.0001)
+    }
+
     func testDynamicGridPreviewAdaptsToHomeTitleTypography() {
         let large = DynamicGridCardMetrics.headlineLineAreaHeight(for: .large)
         let accessibility = DynamicGridCardMetrics.headlineLineAreaHeight(for: .accessibility2)

@@ -1,3 +1,5 @@
+import AVFoundation
+import Combine
 import CoreGraphics
 import Foundation
 import XCTest
@@ -298,7 +300,7 @@ final class PortraitFeedContinuationTests: XCTestCase {
         let restored = LibraryStore(userDefaults: defaults)
         XCTAssertTrue(restored.portraitFeedAutoAdvanceEnabled)
         XCTAssertTrue(restored.portraitFeedControlsPinned)
-        XCTAssertFalse(restored.showsPortraitInteractionCounts)
+        XCTAssertFalse(restored.showsVideoDetailActionCounts)
         let archive = SettingsBackupService.exportArchive(from: defaults)
         XCTAssertEqual(archive.entries["cc.bili.videoDetail.portraitFeedAutoAdvanceEnabled.v1"], .bool(true))
         restored.setPortraitFeedAutoAdvanceEnabled(false)
@@ -462,6 +464,136 @@ final class PortraitFeedContinuationTests: XCTestCase {
             startBVID: "H", opensFromSourceList: true, api: dependencies.api, libraryStore: dependencies.libraryStore)
         XCTAssertEqual(home.count, 1)
         XCTAssertTrue(home.first is PortraitFeedRecommendProvider)
+        let story = PortraitFeedSession.defaultProviders(
+            startBVID: "S", opensFromSourceList: false, streamKind: .story(initialDisplayID: 2, seedAID: nil),
+            api: dependencies.api, libraryStore: dependencies.libraryStore)
+        XCTAssertEqual(story.count, 1)
+        XCTAssertTrue(story.first is PortraitFeedStoryProvider)
+    }
+
+    func testStoryFeedDataDecodesOrganicVerticalVideoAndFiltersAdsAndNonVideoItems() throws {
+        let json = """
+        {
+          "items": [
+            {
+              "bvid": "BV16KCLziEEq",
+              "param": "117760420028087",
+              "goto": "vertical_av",
+              "card_goto": "vertical_av",
+              "title": "竖屏有机视频",
+              "cover": "http://i0.hdslb.com/bfs/archive/organic.jpg",
+              "desc": "视频简介内容",
+              "duration": 42,
+              "pubdate": 1765600000,
+              "display_id": 1,
+              "dimension": {"width": 1080, "height": 1920, "rotate": 0},
+              "player_args": {"aid": 117760420028087, "cid": 44327767658, "type": "av"},
+              "owner": {"mid": 1543008588, "name": "测试UP主", "face": "http://i0.hdslb.com/bfs/face/up.jpg"},
+              "stat": {"aid": 117760420028087, "view": 1588508, "danmaku": 600, "reply": 3671, "favorite": 18307, "coin": 11728, "like": 92413}
+            },
+            {
+              "bvid": "BV1cfCdzpE6H",
+              "param": "999999",
+              "goto": "vertical_ad_av",
+              "card_goto": "vertical_ad_av",
+              "title": "商业推广视频",
+              "player_args": {"aid": 999999, "cid": 888888, "type": "av"}
+            },
+            {
+              "bvid": "BV1adinfo0001",
+              "param": "777777",
+              "goto": "vertical_av",
+              "card_goto": "vertical_av",
+              "title": "携带广告信息的条目",
+              "ad_info": {"creative_id": 12345},
+              "player_args": {"aid": 777777, "cid": 666666, "type": "av"}
+            },
+            {
+              "bvid": "BV1live000001",
+              "goto": "vertical_live",
+              "card_goto": "vertical_live",
+              "title": "竖屏直播推广",
+              "player_args": {"aid": 555555, "cid": 444444, "type": "live"}
+            }
+          ]
+        }
+        """.data(using: .utf8)!
+
+        let decoded = try JSONDecoder().decode(StoryFeedData.self, from: json)
+        let items = decoded.items ?? []
+        XCTAssertEqual(items.count, 4)
+        let videos = items.compactMap { $0.asVideoItem() }
+        XCTAssertEqual(videos.count, 1)
+        let first = try XCTUnwrap(videos.first)
+        XCTAssertEqual(first.bvid, "BV16KCLziEEq")
+        XCTAssertEqual(first.aid, 117760420028087)
+        XCTAssertEqual(first.cid, 44327767658)
+        XCTAssertEqual(first.title, "竖屏有机视频")
+        XCTAssertEqual(first.pic, "https://i0.hdslb.com/bfs/archive/organic.jpg")
+        XCTAssertEqual(first.desc, "视频简介内容")
+        XCTAssertEqual(first.duration, 42)
+        XCTAssertEqual(first.pubdate, 1765600000)
+        XCTAssertEqual(first.dimension?.width, 1080)
+        XCTAssertEqual(first.dimension?.height, 1920)
+        XCTAssertEqual(first.owner?.mid, 1543008588)
+        XCTAssertEqual(first.owner?.name, "测试UP主")
+        XCTAssertEqual(first.stat?.like, 92413)
+        XCTAssertEqual(first.stat?.coin, 11728)
+        XCTAssertEqual(first.stat?.favorite, 18307)
+        XCTAssertEqual(first.stat?.reply, 3671)
+        XCTAssertEqual(first.stat?.view, 1588508)
+        XCTAssertEqual(first.stat?.danmaku, 600)
+    }
+
+    @MainActor func testStoryProviderAdvancesDisplayIDFiltersBlockedUploadersAndFallsBackOnError() async throws {
+        let suiteName = "PortraitFeedStoryProviderTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let libraryStore = LibraryStore(userDefaults: defaults)
+        libraryStore.blockHomeRecommendationUP(mid: 202, name: "BlockedUP")
+
+        let fallback = ScriptedPortraitFeedProvider(responses: [.videos(["BV_FALLBACK_1"])])
+        var recordedDisplayIDs: [Int] = []
+        var shouldFail = false
+        let provider = PortraitFeedStoryProvider(
+            libraryStore: libraryStore,
+            initialDisplayID: 2,
+            seedAID: nil,
+            fallbackProvider: fallback,
+            fetchPage: { displayID, _ in
+                recordedDisplayIDs.append(displayID)
+                if shouldFail { throw URLError(.timedOut) }
+                return [
+                    VideoItem(
+                        bvid: "BV_BLOCKED", aid: 1, title: "blocked", pic: nil, desc: nil, duration: 20,
+                        pubdate: nil, owner: VideoOwner(mid: 202, name: "BlockedUP", face: nil),
+                        stat: nil, cid: 1, pages: nil, dimension: nil),
+                    VideoItem(
+                        bvid: "BV_STORY_2", aid: 2, title: "organic", pic: nil, desc: nil, duration: 20,
+                        pubdate: nil, owner: VideoOwner(mid: 303, name: "GoodUP", face: nil),
+                        stat: nil, cid: 2, pages: nil, dimension: nil),
+                ]
+            })
+
+        let page1 = try await provider.nextPortraitFeedPage(excluding: [])
+        XCTAssertEqual(recordedDisplayIDs, [2])
+        XCTAssertEqual(provider.nextDisplayID, 3)
+        if case .videos(let videos) = page1 {
+            XCTAssertEqual(videos.map(\.bvid), ["BV_STORY_2"])
+        } else {
+            XCTFail("Expected .videos")
+        }
+
+        shouldFail = true
+        let page2 = try await provider.nextPortraitFeedPage(excluding: ["BV_STORY_2"])
+        XCTAssertEqual(recordedDisplayIDs, [2, 3])
+        XCTAssertEqual(provider.nextDisplayID, 3, "Failed Story fetch must not advance display_id")
+        XCTAssertEqual(fallback.requestCount, 1)
+        if case .videos(let fallbackVideos) = page2 {
+            XCTAssertEqual(fallbackVideos.map(\.bvid), ["BV_FALLBACK_1"])
+        } else {
+            XCTFail("Expected fallback .videos")
+        }
     }
     func testFreshItemsDropRepeatsWatchedAndBangumi() {
         let page = [video("A"), video("N1"), video("N1"), video("W"), video("EP", pgcEpisodeID: 3), video("N2")]
@@ -533,6 +665,458 @@ final class PortraitFeedContinuationTests: XCTestCase {
         while model.isVisible, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(100)) }
         XCTAssertFalse(model.isVisible)
     }
+
+    // MARK: - Overlay Fade Policy & Story Stream Confirmation
+
+    func testPagingOverlayFadePolicyTracksDragAndInitialAlpha() {
+        XCTAssertEqual(PortraitFeedPagingOverlayFadePolicy.interactiveOverlayAlpha(forOffset: 0), 1, accuracy: 0.001)
+        XCTAssertEqual(
+            PortraitFeedPagingOverlayFadePolicy.interactiveOverlayAlpha(
+                forOffset: -PortraitFeedPagingOverlayFadePolicy.fadeOutDistance / 2),
+            0.5, accuracy: 0.001)
+        XCTAssertEqual(
+            PortraitFeedPagingOverlayFadePolicy.interactiveOverlayAlpha(
+                forOffset: PortraitFeedPagingOverlayFadePolicy.fadeOutDistance),
+            0, accuracy: 0.001)
+        XCTAssertEqual(
+            PortraitFeedPagingOverlayFadePolicy.interactiveOverlayAlpha(
+                forOffset: PortraitFeedPagingOverlayFadePolicy.fadeOutDistance * 3),
+            0, accuracy: 0.001)
+        // Rapid swipe interrupting an in-flight fade preserves the captured initial alpha.
+        XCTAssertEqual(
+            PortraitFeedPagingOverlayFadePolicy.interactiveOverlayAlpha(forOffset: 0, initialAlpha: 0.4),
+            0.4, accuracy: 0.001)
+        XCTAssertEqual(
+            PortraitFeedPagingOverlayFadePolicy.interactiveOverlayAlpha(
+                forOffset: -PortraitFeedPagingOverlayFadePolicy.fadeOutDistance / 2, initialAlpha: 0.4),
+            0.2, accuracy: 0.001)
+        XCTAssertEqual(
+            PortraitFeedPagingOverlayFadePolicy.effectiveOverlayAlpha(
+                isTransitionChromeHidden: true, pagingOverlayAlpha: 0.9),
+            0, accuracy: 0.001)
+        XCTAssertEqual(
+            PortraitFeedPagingOverlayFadePolicy.effectiveOverlayAlpha(
+                isTransitionChromeHidden: false, pagingOverlayAlpha: 0.75),
+            0.75, accuracy: 0.001)
+        XCTAssertLessThan(
+            PortraitFeedPagingOverlayFadePolicy.fadeInDuration(reducesMotion: true),
+            PortraitFeedPagingOverlayFadePolicy.fadeInDuration(reducesMotion: false))
+    }
+
+    @MainActor func testPortraitFeedSessionTracksStoryAndFallbackStreamSource() async throws {
+        let start = video("BV1STORYSTART")
+        let storySession = PortraitFeedSession(
+            startVideo: start, candidates: [start], source: nil,
+            allowsVerticalPaging: true, streamKind: .story(initialDisplayID: 2, seedAID: nil))
+        XCTAssertEqual(storySession.activeStreamSource, PortraitFeedActiveStreamSource.story)
+        XCTAssertEqual(storySession.activeStreamSource.displayTitle, "官方 Story 推荐流")
+
+        let fallbackSession = PortraitFeedSession(
+            startVideo: start, candidates: [start], source: nil,
+            allowsVerticalPaging: true, streamKind: .recommend, didFallbackFromStory: true)
+        XCTAssertEqual(fallbackSession.activeStreamSource, PortraitFeedActiveStreamSource.storyFallbackToRecommend)
+        XCTAssertEqual(fallbackSession.activeStreamSource.displayTitle, "普通推荐流（Story 回退）")
+
+        let libraryStore = LibraryStore()
+        var reportedSources: [PortraitFeedActiveStreamSource] = []
+        var shouldFailFetch = true
+        let provider = PortraitFeedStoryProvider(
+            libraryStore: libraryStore,
+            initialDisplayID: 1,
+            onSourceStateChange: { reportedSources.append($0) },
+            fallbackProvider: ScriptedPortraitFeedProvider(responses: [.videos(["BV1FALLBACK1"])]),
+            fetchPage: { _, _ in
+                if shouldFailFetch { throw URLError(.timedOut) }
+                return [self.video("BV1STORYOK")]
+            })
+        let firstPage = try await provider.nextPortraitFeedPage(excluding: [])
+        guard case .videos(let fallbackVideos) = firstPage else {
+            return XCTFail("Expected fallback videos when Story fetch fails")
+        }
+        XCTAssertEqual(fallbackVideos.map(\.bvid), ["BV1FALLBACK1"])
+        XCTAssertEqual(reportedSources, [.storyFallbackToRecommend])
+
+        shouldFailFetch = false
+        let secondPage = try await provider.nextPortraitFeedPage(excluding: [])
+        guard case .videos(let storyVideos) = secondPage else {
+            return XCTFail("Expected Story videos after recovery")
+        }
+        XCTAssertEqual(storyVideos.map(\.bvid), ["BV1STORYOK"])
+        XCTAssertEqual(reportedSources, [.storyFallbackToRecommend, .story])
+    }
+
+    @MainActor func testHomeRecommendDiagnosticsStoreRecordsStoryMetricsAndFallback() {
+        let store = HomeRecommendDiagnosticsStore.shared
+        let previousSnapshot = store.storySnapshot
+        defer {
+            store.reset()
+            _ = previousSnapshot
+        }
+        store.reset()
+        let requestID = UUID()
+        store.recordStoryRequest(
+            endpoint: "/x/v2/feed/index/story", profile: "android-phone", authMode: "app-access-key",
+            isLoggedIn: true, guestModeEnabled: false, hasAccessKey: true, hasBuvid: true,
+            displayID: 3, requestID: requestID)
+        XCTAssertEqual(store.storySnapshot.status, .requesting)
+        XCTAssertEqual(store.storySnapshot.displayID, 3)
+        XCTAssertEqual(store.storySnapshot.requestCount, 1)
+
+        store.recordStoryResponse(
+            status: .succeeded, profile: "android-phone", displayID: 3,
+            rawCount: 12, organicCount: 10, requestID: requestID)
+        XCTAssertEqual(store.storySnapshot.status, .succeeded)
+        XCTAssertEqual(store.storySnapshot.rawCount, 12)
+        XCTAssertEqual(store.storySnapshot.organicCount, 10)
+        XCTAssertEqual(store.storySnapshot.filteredAdCount, 2)
+        XCTAssertEqual(store.storySnapshot.successCount, 1)
+        XCTAssertFalse(store.storySnapshot.fallbackTriggered)
+
+        store.recordStoryFallback(reason: "Story 接口异常")
+        XCTAssertTrue(store.storySnapshot.fallbackTriggered)
+        XCTAssertEqual(store.storySnapshot.fallbackReason, "Story 接口异常")
+        XCTAssertNotNil(store.storySnapshot.fallbackAt)
+    }
+
+    func testStoryRecommendQueryUsesIntegerPullFlagAndClampsDisplayID() {
+        let firstPage = BiliAPIClient.storyRecommendQuery(
+            displayID: 0, seedAID: 12345, accessKey: "token_abc", profile: .androidPhone)
+        XCTAssertEqual(firstPage["display_id"], "1")
+        XCTAssertEqual(firstPage["pull"], "1")
+        XCTAssertNotEqual(firstPage["pull"], "true")
+        XCTAssertEqual(firstPage["aid"], "12345")
+        XCTAssertEqual(firstPage["access_key"], "token_abc")
+
+        let secondPage = BiliAPIClient.storyRecommendQuery(
+            displayID: 2, seedAID: nil, accessKey: "", profile: .androidHD)
+        XCTAssertEqual(secondPage["display_id"], "2")
+        XCTAssertEqual(secondPage["pull"], "0")
+        XCTAssertNotEqual(secondPage["pull"], "false")
+        XCTAssertNil(secondPage["aid"])
+        XCTAssertNil(secondPage["access_key"])
+    }
+
+    func testResolvedCoverAspectRatioPrefersVideoDimensionOverMismatchedCoverImage() {
+        let portraitVideo = VideoItem(
+            bvid: "BV1PORTRAIT", aid: 1, title: "Portrait", pic: nil, desc: nil, duration: 30, pubdate: nil,
+            owner: nil, stat: nil, cid: 1, pages: nil,
+            dimension: VideoDimension(width: 1080, height: 1920, rotate: 0))
+        let landscapeCover = UIGraphicsImageRenderer(size: CGSize(width: 160, height: 90)).image { _ in }
+        let resolvedPortraitRatio = PortraitFeedChromePolicy.resolvedCoverAspectRatio(
+            for: portraitVideo, image: landscapeCover)
+        XCTAssertEqual(resolvedPortraitRatio, 1080.0 / 1920.0, accuracy: 0.001)
+
+        let container = CGSize(width: 440, height: 956)
+        let portraitFrame = PortraitFeedChromePolicy.coverFrame(in: container, aspectRatio: resolvedPortraitRatio)
+        XCTAssertEqual(portraitFrame.height, container.height, accuracy: 0.5)
+        XCTAssertEqual(portraitFrame.minY, 0, accuracy: 0.5)
+
+        let landscapeVideo = VideoItem(
+            bvid: "BV1LANDSCAPE", aid: 2, title: "Landscape", pic: nil, desc: nil, duration: 30, pubdate: nil,
+            owner: nil, stat: nil, cid: 2, pages: nil,
+            dimension: VideoDimension(width: 1920, height: 1080, rotate: 0))
+        let resolvedLandscapeRatio = PortraitFeedChromePolicy.resolvedCoverAspectRatio(
+            for: landscapeVideo, image: landscapeCover)
+        let landscapeFrame = PortraitFeedChromePolicy.coverFrame(in: container, aspectRatio: resolvedLandscapeRatio)
+        let expectedLift = PortraitFeedChromePolicy.videoLift(containerSize: container, aspectRatio: 16.0 / 9.0)
+        XCTAssertEqual(landscapeFrame.width, container.width, accuracy: 0.5)
+        XCTAssertEqual(
+            landscapeFrame.midY, container.height / 2 - expectedLift, accuracy: 0.5,
+            "Landscape cover rect must align identically with lifted player layer")
+    }
+
+    func testPortraitFeedStandbyPolicyGuardsLowPowerConservativeAudioAndSelf() {
+        XCTAssertTrue(
+            PortraitFeedStandbyPolicy.shouldPrewarmStandby(
+                allowsVerticalPaging: true, isPresentationActive: true, isAudioOnly: false,
+                isConservativeNetwork: false, isLowPowerModeEnabled: false,
+                currentBVID: "BV1A", nextBVID: "BV1B", nextCID: 99))
+        XCTAssertFalse(
+            PortraitFeedStandbyPolicy.shouldPrewarmStandby(
+                allowsVerticalPaging: true, isPresentationActive: true, isAudioOnly: false,
+                isConservativeNetwork: false, isLowPowerModeEnabled: true,
+                currentBVID: "BV1A", nextBVID: "BV1B", nextCID: 99))
+        XCTAssertFalse(
+            PortraitFeedStandbyPolicy.shouldPrewarmStandby(
+                allowsVerticalPaging: true, isPresentationActive: true, isAudioOnly: false,
+                isConservativeNetwork: true, isLowPowerModeEnabled: false,
+                currentBVID: "BV1A", nextBVID: "BV1B", nextCID: 99))
+        XCTAssertFalse(
+            PortraitFeedStandbyPolicy.shouldPrewarmStandby(
+                allowsVerticalPaging: true, isPresentationActive: true, isAudioOnly: true,
+                isConservativeNetwork: false, isLowPowerModeEnabled: false,
+                currentBVID: "BV1A", nextBVID: "BV1B", nextCID: 99))
+        XCTAssertFalse(
+            PortraitFeedStandbyPolicy.shouldPrewarmStandby(
+                allowsVerticalPaging: true, isPresentationActive: true, isAudioOnly: false,
+                isConservativeNetwork: false, isLowPowerModeEnabled: false,
+                currentBVID: "BV1A", nextBVID: "BV1A", nextCID: 99))
+        XCTAssertFalse(
+            PortraitFeedStandbyPolicy.shouldPrewarmStandby(
+                allowsVerticalPaging: true, isPresentationActive: true, isAudioOnly: false,
+                isConservativeNetwork: false, isLowPowerModeEnabled: false,
+                currentBVID: "BV1A", nextBVID: "BV1B", nextCID: nil))
+    }
+
+    @MainActor func testPortraitFeedPagingCommitFiresHeadStartBeforeAnimationCompletion() {
+        let (session, host, presenter) = makeSession(start: "BV1A", candidates: ["BV1A", "BV1B"], providers: [])
+        presenter.completesImmediately = false
+        XCTAssertTrue(session.beginPagingGesture())
+        session.updatePagingGesture(translationY: -300)
+        session.endPagingGesture(translationY: -300, velocityY: -1200, cancelled: false)
+        XCTAssertEqual(host.preparedCommits, ["BV1B"], "Commit head-start must fire before spring animation finishes")
+        XCTAssertTrue(host.switched.isEmpty)
+        presenter.finishPending()
+        XCTAssertEqual(host.switched.map(\.bvid), ["BV1B"])
+    }
+
+    @MainActor func testPortraitFeedPagingSurfaceHidesCoverImagesAndUsesPureBlackCanvas() {
+        XCTAssertFalse(PortraitFeedChromePolicy.showsCoverPlaceholderDuringPaging)
+        let views = PortraitFeedSurfacePagingViews()
+        let nextVideo = VideoItem(
+            bvid: "BV1NOCOVER", aid: 1, title: "NoCover", pic: "https://example.com/cover.jpg", desc: nil,
+            duration: 30, pubdate: nil, owner: nil, stat: nil, cid: 1, pages: nil,
+            dimension: VideoDimension(width: 1080, height: 1920, rotate: 0))
+        views.showNeighbor(nextVideo, direction: .next)
+        XCTAssertEqual(views.neighborImageView.backgroundColor, .black)
+        XCTAssertNil(views.neighborImageView.image)
+        views.showPlaceholder(for: nextVideo)
+        XCTAssertEqual(views.placeholderImageView.backgroundColor, .black)
+        XCTAssertNil(views.placeholderImageView.image)
+    }
+
+    @MainActor func testPortraitFeedPlaceholderRunsBeforeRevealSyncHookOnFirstFrame() async {
+        let views = PortraitFeedSurfacePagingViews()
+        let video = VideoItem(
+            bvid: "BV1LANDFLASH", aid: 1, title: "Land", pic: nil, desc: nil, duration: 30, pubdate: nil,
+            owner: nil, stat: nil, cid: 1, pages: nil,
+            dimension: VideoDimension(width: 1920, height: 1080, rotate: 0))
+        views.showPlaceholder(for: video)
+        XCTAssertFalse(views.placeholderImageView.isHidden)
+
+        let player = PlayerStateViewModel(
+            videoURL: nil, audioURL: nil, title: "Land",
+            referer: "https://www.bilibili.com/video/BV1LANDFLASH", metricsID: "BV1LANDFLASH")
+        var didRunBeforeReveal = false
+        let subject = PassthroughSubject<PlayerStateViewModel, Never>()
+        views.hidePlaceholderOnFirstFrameSignal(subject.eraseToAnyPublisher()) { revealedPlayer in
+            XCTAssertTrue(revealedPlayer === player)
+            didRunBeforeReveal = true
+        }
+        subject.send(player)
+        let deadline = ContinuousClock.now + .seconds(2)
+        while !didRunBeforeReveal, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertTrue(didRunBeforeReveal)
+    }
+
+    func testAVPlayerHLSBridgeEngineKeepsVideoOutputAttachedDuringActivePlayback() {
+        XCTAssertFalse(AVPlayerHLSBridgeEngine.shouldDetachVideoOutputDuringActivePlayback)
+    }
+
+    @MainActor func testStandbyPreviewBindsToNeighborAndClearsOnPreviousOrTeardown() {
+        let views = PortraitFeedSurfacePagingViews()
+        let nextVideo = VideoItem(
+            bvid: "BV1STANDBY", aid: 1, title: "Next", pic: nil, desc: nil, duration: 30, pubdate: nil,
+            owner: nil, stat: nil, cid: 1, pages: nil,
+            dimension: VideoDimension(width: 1920, height: 1080, rotate: 0))
+        let prevVideo = VideoItem(
+            bvid: "BV1PREV", aid: 2, title: "Prev", pic: nil, desc: nil, duration: 30, pubdate: nil,
+            owner: nil, stat: nil, cid: 2, pages: nil,
+            dimension: VideoDimension(width: 1080, height: 1920, rotate: 0))
+        let avPlayer = AVPlayer()
+
+        views.bindStandbyPreview(for: nextVideo, player: avPlayer)
+        XCTAssertTrue(views.hasStandbyPreview)
+        XCTAssertTrue(views.neighborImageView.previewPlayer === avPlayer)
+        XCTAssertFalse(views.neighborImageView.isHidden)
+
+        // Swiping down to previous must never flash the standby next video's layer.
+        views.showNeighbor(prevVideo, direction: .previous)
+        XCTAssertNil(views.neighborImageView.previewPlayer)
+
+        // Cancelling swipe restores the standby preview parked for the next upward drag.
+        views.hideNeighbor(keepsStandbyPreview: true)
+        XCTAssertTrue(views.neighborImageView.previewPlayer === avPlayer)
+        XCTAssertFalse(views.neighborImageView.isHidden)
+
+        views.clearStandbyPreview()
+        XCTAssertFalse(views.hasStandbyPreview)
+        XCTAssertNil(views.neighborImageView.previewPlayer)
+        XCTAssertNil(views.placeholderImageView.previewPlayer)
+    }
+
+    func testAVPlayerHLSBridgeEngineStandbyForwardBufferDurationIsBounded() {
+        XCTAssertGreaterThan(AVPlayerHLSBridgeEngine.standbyForwardBufferDuration, 0)
+        XCTAssertLessThanOrEqual(AVPlayerHLSBridgeEngine.standbyForwardBufferDuration, 2.5)
+        XCTAssertGreaterThanOrEqual(PortraitFeedChromePolicy.liveStandbyHandoffSettleDelay, 0.25)
+        XCTAssertGreaterThanOrEqual(PortraitFeedChromePolicy.blackMaskRevealSettleDelay, 0.16)
+    }
+
+    @MainActor func testHidePlaceholderOnFirstFrameIgnoresMismatchedOutgoingPlayerBVID() async {
+        let views = PortraitFeedSurfacePagingViews()
+        let nextVideo = VideoItem(
+            bvid: "BV1NEWVIDEO", aid: 2, title: "New", pic: nil, desc: nil, duration: 30, pubdate: nil,
+            owner: nil, stat: nil, cid: 2, pages: nil,
+            dimension: VideoDimension(width: 1920, height: 1080, rotate: 0))
+        views.showPlaceholder(for: nextVideo)
+
+        let outgoingPlayer = PlayerStateViewModel(
+            videoURL: nil, audioURL: nil, title: "Old",
+            referer: "https://www.bilibili.com/video/BV1OLDVIDEO", metricsID: "BV1OLDVIDEO")
+        let incomingPlayer = PlayerStateViewModel(
+            videoURL: nil, audioURL: nil, title: "New",
+            referer: "https://www.bilibili.com/video/BV1NEWVIDEO", metricsID: "BV1NEWVIDEO")
+
+        var revealedBVIDs: [String] = []
+        let subject = PassthroughSubject<PlayerStateViewModel, Never>()
+        views.hidePlaceholderOnFirstFrameSignal(
+            subject.eraseToAnyPublisher(), expectedBVID: nextVideo.bvid
+        ) { revealedPlayer in
+            revealedBVIDs.append(revealedPlayer.metricsID)
+        }
+
+        subject.send(outgoingPlayer)
+        try? await Task.sleep(for: .milliseconds(50))
+        XCTAssertTrue(revealedBVIDs.isEmpty, "Outgoing player must never reveal the incoming video's placeholder")
+        XCTAssertFalse(views.placeholderImageView.isHidden)
+
+        subject.send(incomingPlayer)
+        let deadline = ContinuousClock.now + .seconds(2)
+        while revealedBVIDs.isEmpty, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertEqual(revealedBVIDs, ["BV1NEWVIDEO"])
+    }
+
+    @MainActor func testLiveStandbyHandoffPreservesSameNeighborLayerAndDefersQueuedNextStandby() {
+        let views = PortraitFeedSurfacePagingViews()
+        let videoB = VideoItem(
+            bvid: "BV1B", aid: 2, title: "B", pic: nil, desc: nil, duration: 30, pubdate: nil,
+            owner: nil, stat: nil, cid: 2, pages: nil,
+            dimension: VideoDimension(width: 1920, height: 1080, rotate: 0))
+        let videoC = VideoItem(
+            bvid: "BV1C", aid: 3, title: "C", pic: nil, desc: nil, duration: 30, pubdate: nil,
+            owner: nil, stat: nil, cid: 3, pages: nil,
+            dimension: VideoDimension(width: 1080, height: 1920, rotate: 0))
+        let playerB = AVPlayer()
+        let playerC = AVPlayer()
+
+        var restoreCount = 0
+        views.onRestoreNeighborContainer = { restoreCount += 1 }
+
+        views.bindStandbyPreview(for: videoB, player: playerB)
+        views.beginLiveStandbyHandoff(for: videoB)
+        XCTAssertTrue(views.isLiveStandbyHandoffActive)
+        XCTAssertTrue(views.neighborImageView.previewPlayer === playerB)
+        XCTAssertFalse(views.neighborImageView.isHidden)
+        XCTAssertNil(views.placeholderImageView.previewPlayer)
+        XCTAssertTrue(views.placeholderImageView.isHidden)
+
+        // Clearing or binding the *next* standby during the 280ms handoff must not disturb the live layer.
+        views.bindStandbyPreview(for: nil, player: nil)
+        XCTAssertTrue(views.neighborImageView.previewPlayer === playerB)
+        XCTAssertFalse(views.neighborImageView.isHidden)
+
+        views.bindStandbyPreview(for: videoC, player: playerC)
+        XCTAssertTrue(views.neighborImageView.previewPlayer === playerB)
+        XCTAssertTrue(views.hasStandbyPreview)
+
+        // Ending the live handoff restores the container and immediately promotes queued Video C standby.
+        views.hidePlaceholder(animated: true)
+        XCTAssertFalse(views.isLiveStandbyHandoffActive)
+        XCTAssertEqual(restoreCount, 1)
+        XCTAssertTrue(views.neighborImageView.previewPlayer === playerC)
+        XCTAssertFalse(views.neighborImageView.isHidden)
+
+        // When no next standby is queued, ending live handoff detaches and hides neighborImageView.
+        views.beginLiveStandbyHandoff(for: videoC)
+        views.hidePlaceholder(animated: true)
+        XCTAssertEqual(restoreCount, 2)
+        XCTAssertNil(views.neighborImageView.previewPlayer)
+        XCTAssertTrue(views.neighborImageView.isHidden)
+    }
+
+    @MainActor func testPortraitFeedTopToolbarModelRebindsAllBottomBarActionsAfterReset() {
+        let model = PortraitFeedTopToolbarModel()
+        var fired: [String] = []
+        func bindActions() {
+            model.onBack = { fired.append("back") }
+            model.onShowMoreControls = { fired.append("more") }
+            model.onLike = { fired.append("like") }
+            model.onComment = { fired.append("comment") }
+            model.onCoin = { fired.append("coin") }
+            model.onFavorite = { fired.append("favorite") }
+            model.onOpenDanmakuComposer = { fired.append("danmaku") }
+        }
+
+        bindActions()
+        model.update(isPortraitFeedActive: true, isSwipeFeedMode: true, isVisible: true)
+        XCTAssertTrue(model.isBottomBarVisible)
+        XCTAssertTrue(model.hasBoundBottomBarActions)
+
+        model.reset()
+        XCTAssertFalse(model.isBottomBarVisible)
+        XCTAssertFalse(model.hasBoundBottomBarActions)
+
+        // After a disappear/reappear cycle, rebinding + updating restores every bottom bar callback.
+        bindActions()
+        model.update(isPortraitFeedActive: true, isSwipeFeedMode: true, isVisible: true)
+        XCTAssertTrue(model.isBottomBarVisible)
+        XCTAssertTrue(model.hasBoundBottomBarActions)
+        model.onBack?()
+        model.onShowMoreControls?()
+        model.onLike?()
+        model.onComment?()
+        model.onCoin?()
+        model.onFavorite?()
+        model.onOpenDanmakuComposer?()
+        XCTAssertEqual(fired, ["back", "more", "like", "comment", "coin", "favorite", "danmaku"])
+    }
+
+    @MainActor func testPortraitFeedStreamSourcePreferenceDefaultsToRecommendWhenLoggedOutAndPersistsChoice() throws {
+        // Logged-out and guest-mode sessions always default to regular recommendation content.
+        XCTAssertFalse(
+            PortraitFeedStreamSourcePreference.usesStoryStream(
+                preference: .story, isLoggedIn: false, guestModeEnabled: false))
+        XCTAssertFalse(
+            PortraitFeedStreamSourcePreference.usesStoryStream(
+                preference: .recommend, isLoggedIn: false, guestModeEnabled: false))
+        XCTAssertFalse(
+            PortraitFeedStreamSourcePreference.usesStoryStream(
+                preference: .story, isLoggedIn: true, guestModeEnabled: true))
+
+        // Logged-in non-guest sessions follow the user's selected preference.
+        XCTAssertTrue(
+            PortraitFeedStreamSourcePreference.usesStoryStream(
+                preference: .story, isLoggedIn: true, guestModeEnabled: false))
+        XCTAssertFalse(
+            PortraitFeedStreamSourcePreference.usesStoryStream(
+                preference: .recommend, isLoggedIn: true, guestModeEnabled: false))
+
+        let suiteName = "PortraitFeedStreamSourceTests.\(UUID().uuidString)"
+        let restoreSuite = "PortraitFeedStreamSourceTests.Restore.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        let restoreDefaults = try XCTUnwrap(UserDefaults(suiteName: restoreSuite))
+        defer {
+            defaults.removePersistentDomain(forName: suiteName)
+            restoreDefaults.removePersistentDomain(forName: restoreSuite)
+        }
+
+        let store = LibraryStore(userDefaults: defaults)
+        XCTAssertEqual(store.portraitFeedStreamSourcePreference, .story)
+        store.setPortraitFeedStreamSourcePreference(.recommend)
+        XCTAssertEqual(store.portraitFeedStreamSourcePreference, .recommend)
+
+        let reloaded = LibraryStore(userDefaults: defaults)
+        XCTAssertEqual(reloaded.portraitFeedStreamSourcePreference, .recommend)
+
+        let archive = SettingsBackupService.exportArchive(from: defaults, appVersion: "2.1.1", buildNumber: "938")
+        _ = try SettingsBackupService.importArchive(archive, into: restoreDefaults)
+        let restored = LibraryStore(userDefaults: restoreDefaults)
+        XCTAssertEqual(restored.portraitFeedStreamSourcePreference, .recommend)
+    }
 }
 
 // MARK: - Fakes
@@ -540,9 +1124,13 @@ final class PortraitFeedContinuationTests: XCTestCase {
 @MainActor private final class FakeSessionHost: PortraitFeedSessionHost {
     var allowsPortraitFeedPaging = true
     private(set) var switched: [(bvid: String, startsPlayback: Bool)] = []
+    private(set) var preparedCommits: [String] = []
     private(set) var notices: [String] = []
     var watched: Set<String> = []
     var canFinishAutoAdvance = true
+    func preparePortraitFeedCommit(to video: VideoItem) {
+        preparedCommits.append(video.bvid)
+    }
     func switchToPortraitFeedVideo(_ video: VideoItem, startsPlayback: Bool) {
         switched.append((bvid: video.bvid, startsPlayback: startsPlayback))
     }

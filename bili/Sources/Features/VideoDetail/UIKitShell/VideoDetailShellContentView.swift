@@ -454,7 +454,6 @@ import UIKit
     private var topSafeArea: CGFloat = 0
     private var currentRatio: CGFloat = -1
     private var lastSubtitleText: String?
-    private var pendingWindowStyle: UIUserInterfaceStyle?
 
     var onResumePlayback: (() -> Void)?
     var onExpandPausedPlayer: (() -> Void)?
@@ -605,15 +604,6 @@ import UIKit
 
     private func resolvedTraits() -> UITraitCollection {
         UITraitCollection(userInterfaceStyle: resolvedUserInterfaceStyle())
-    }
-
-    /// During a continuous drag the title is already visible and the list can scroll underneath it, but the
-    /// status bar still uses the old window appearance. Cover each region until the native effect can take over.
-    func setPendingWindowStyle(_ style: UIUserInterfaceStyle?) {
-        guard pendingWindowStyle != style else { return }
-        pendingWindowStyle = style
-        backgroundColor = style.map { $0 == .dark ? UIColor.black : UIColor.white } ?? .clear
-        contentContainer.backgroundColor = style == nil ? .clear : UIColor(VideoDetailTheme.background)
     }
 
     private func updateResolvedColors() {
@@ -834,8 +824,6 @@ import UIKit
     private var lastBottomEdgeActiveTab = false
     private weak var cachedTopEdgeContainer: UIView?
     private weak var cachedToolbar: UIToolbar?
-    private weak var appearanceRoot: UIView?
-    private var appearanceRegistration: (any UITraitChangeRegistration)?
     private var pageColorScheme: ColorScheme?
     private var isSyncingOuter = false
     private var isSyncingInner = false
@@ -855,29 +843,8 @@ import UIKit
             sheetView.overrideUserInterfaceStyle = style
         }
         guard changed else { return }
-        // Both edge effects depend on the page appearance: the bottom toolbar follows it, and the top effect waits
-        // for the window to match it (#79).
         refreshTopEdgeEffectBinding(force: false)
         refreshBottomEdgeEffectBinding(force: true)
-    }
-    /// Observe the same presentation root that gates the top effect. A child controller can have its own
-    /// appearance, and a window override does not necessarily reach the root view synchronously.
-    private func observeAppearance(of root: UIView?) {
-        guard appearanceRoot !== root else { return }
-        if let appearanceRegistration { appearanceRoot?.unregisterForTraitChanges(appearanceRegistration) }
-        appearanceRoot = root
-        appearanceRegistration = root?.registerForTraitChanges([UITraitUserInterfaceStyle.self]) {
-            [weak self] (_: UIView, _: UITraitCollection) in
-            DispatchQueue.main.async { [weak self] in
-                self?.refreshTopEdgeEffectBinding(force: false)
-            }
-        }
-    }
-    private var mismatchedWindowStyle: UIUserInterfaceStyle? {
-        guard let pageColorScheme, let windowStyle = appearanceRoot?.traitCollection.userInterfaceStyle,
-            windowStyle != .unspecified, windowStyle != (pageColorScheme == .dark ? .dark : .light)
-        else { return nil }
-        return windowStyle
     }
     func install(in container: UIView, wrapping slideView: UIView, innerScrollView: UIScrollView) {
         self.containerView = container
@@ -993,7 +960,6 @@ import UIKit
         }
     }
     func detach() {
-        observeAppearance(of: nil)
         topEdgeBinding.detach()
         bottomEdgeBinding.detach()
         cachedTopEdgeContainer = nil
@@ -1056,16 +1022,9 @@ import UIKit
     }
     func refreshTopEdgeEffectBinding(force: Bool = false) {
         let ratio = configuration.collapsedHeaderRatio(forOuterOffset: currentOuterOffset)
-        let wantsEffect =
+        let shouldEnable =
             !outerScrollView.hasLeftWindow && configuration.isCompactStacked && configuration.isPausedCoverMode
             && (lastTopEdgeEnabled ? ratio >= 0.85 : ratio >= 0.98)
-        let window = wantsEffect ? outerScrollView.window : nil
-        observeAppearance(of: window?.rootViewController?.viewIfLoaded ?? window)
-        let pendingStyle = wantsEffect ? mismatchedWindowStyle : nil
-        if isActiveTab {
-            (driver?.topEdgeContainerView as? VideoDetailPausedCollapsedBarView)?.setPendingWindowStyle(pendingStyle)
-        }
-        let shouldEnable = wantsEffect && pendingStyle == nil
         if outerScrollView.backgroundColor != .clear { outerScrollView.backgroundColor = .clear }
         let preferredContainer: UIView?
         if shouldEnable, isActiveTab {
@@ -1480,12 +1439,14 @@ struct VideoDetailShellRepresentable: UIViewControllerRepresentable {
     let seedVideo: VideoItem
     let viewModel: VideoDetailViewModel
     let runtimeSettings: VideoDetailRuntimeSettingsStore
+    var explicitPageColorScheme: ColorScheme? = nil
     @Binding var selectedContentTab: VideoDetailContentTab
     @Binding var sheetRoute: VideoDetailSheetRoute?
     @Binding var hidesSystemChrome: Bool
     @Binding var hidesBottomToolbarForInlineOverlay: Bool
     @Binding var usesAdaptiveStatusBarStyle: Bool
     @Binding var isPausedCollapsedToolbarVisible: Bool
+    @Binding var isPortraitFeedDarkChromeActive: Bool
     @Binding var isShowingDanmakuSettings: Bool
     @Binding var isShowingFavoriteFolders: Bool
     @Binding var isShowingCoinPicker: Bool
@@ -1504,6 +1465,7 @@ struct VideoDetailShellRepresentable: UIViewControllerRepresentable {
         let inlineOverlayBottomToolbarHidden = $hidesBottomToolbarForInlineOverlay
         let adaptiveStatusBarStyle = $usesAdaptiveStatusBarStyle
         let pausedCollapsedToolbarVisible = $isPausedCollapsedToolbarVisible
+        let portraitFeedDarkChromeActive = $isPortraitFeedDarkChromeActive
         let favoriteFolders = $isShowingFavoriteFolders
         let coinPicker = $isShowingCoinPicker
         func syncAsync(_ binding: Binding<Bool>, _ value: Bool) {
@@ -1547,14 +1509,15 @@ struct VideoDetailShellRepresentable: UIViewControllerRepresentable {
             onInlineOverlayBottomToolbarHiddenChange: { syncAsync(inlineOverlayBottomToolbarHidden, $0) },
             onStatusBarCoveredBySheetChange: { syncAsync(adaptiveStatusBarStyle, $0) },
             onPausedCollapsedToolbarVisibilityChange: { syncAsync(pausedCollapsedToolbarVisible, $0) },
+            onPortraitFeedDarkChromeActiveChange: { syncAsync(portraitFeedDarkChromeActive, $0) },
             collapsedHeaderBridge: collapsedHeaderBridge, usesTransparentNavigationBar: usesTransparentNavigationBar,
             onNavigateBack: onNavigateBack)
-        controller.updatePageColorScheme(appContentColorScheme ?? inheritedColorScheme)
+        controller.updatePageColorScheme(explicitPageColorScheme ?? appContentColorScheme ?? inheritedColorScheme)
         controller.scheduleNavigationHistoryUpdate(navigationHistory)
         return controller
     }
     func updateUIViewController(_ controller: VideoDetailRotationBridgeViewController, context _: Context) {
-        controller.updatePageColorScheme(appContentColorScheme ?? inheritedColorScheme)
+        controller.updatePageColorScheme(explicitPageColorScheme ?? appContentColorScheme ?? inheritedColorScheme)
         controller.updateNavigateBackAction(onNavigateBack)
         controller.updateSelectedContentTab($selectedContentTab)
         controller.updateSheetRoute($sheetRoute)
@@ -1937,6 +1900,7 @@ struct VideoDetailSplitUtilitySheetPayload: Identifiable {
             || current.usesFullscreenLayout != context.usesFullscreenLayout
             || current.isPortraitVideo != context.isPortraitVideo
             || current.isDuoDisplay != context.isDuoDisplay
+            || current.isPortraitFeedPresentationActive != context.isPortraitFeedPresentationActive
         let geometryChanged =
             abs((current.belowVideoDetentHeight ?? -1) - (context.belowVideoDetentHeight ?? -1)) > 1
             || abs(current.containerWidth - context.containerWidth) > 1

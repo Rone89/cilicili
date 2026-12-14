@@ -14,9 +14,11 @@ enum RootAppearancePolicy {
         appearanceMode.preferredColorScheme ?? systemColorScheme
     }
     static func usesVideoStatusBarContrast(
-        isRequested: Bool, contentColorScheme: ColorScheme, isDuoInnerDisplay: Bool, isDuoFoldedCoverDisplay: Bool
+        isRequested: Bool, contentColorScheme: ColorScheme, isDuoInnerDisplay: Bool, isDuoFoldedCoverDisplay: Bool,
+        hasKnownSystemAppearance: Bool = true
     ) -> Bool {
-        isRequested && contentColorScheme != .dark && !isDuoInnerDisplay && !isDuoFoldedCoverDisplay
+        hasKnownSystemAppearance && isRequested && contentColorScheme != .dark && !isDuoInnerDisplay
+            && !isDuoFoldedCoverDisplay
     }
     /// The color scheme the root asks of its window; `nil` lets the window follow the device.
     static func windowColorScheme(usesVideoStatusBarContrast: Bool, appearanceMode: AppAppearanceMode) -> ColorScheme? {
@@ -92,8 +94,9 @@ struct RootTabView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.colorScheme) private var environmentColorScheme
     @State private var isVideoStatusBarContrastRequested = false
+    @State private var isPortraitFeedDarkChromeRequested = false
     @State private var hidesPlaybackStatusBar = false
-    @State private var observedSystemColorScheme: ColorScheme?
+    @State private var observedSystemColorScheme: ColorScheme? = RootTabView.initialObservedSystemColorScheme()
     @State private var isDuoInnerFullscreenActive = RootTabView.initialDuoDisplayState().isInner
     @State private var isDuoFoldedCoverActive = RootTabView.initialDuoDisplayState().isCover
     @State private var isDuoVerticalBarSupported = RootTabView.initialDuoDisplayState().isVerticalBarSupported
@@ -107,7 +110,8 @@ struct RootTabView: View {
     @State var hostedRootTabs: [AppTab]?
     @State var openedHiddenRootPage = false
     @State var selectedTab = Self.initialTab == .live ? .home : Self.initialTab.appTab
-    @State var showsHomeLiveFeed = Self.initialTab == .live
+    @State var showsHomeLiveFeed =
+        Self.initialTab == .live || (Self.initialTab.appTab == .home && Self.initialBaseHomeSelection() == .live)
     @State var rootTabScrollRequests: [AppTab: RootTabScrollRequest] = [:]
     @State var homeNavigationPath = NavigationPath()
     @State var searchNavigationPath = NavigationPath()
@@ -127,6 +131,9 @@ struct RootTabView: View {
     @State var didConsumeStartupVideo = false
     @State var didConsumeStartupLiveRoom = false
     @State var didConsumeStartupUploader = false
+    @State var didConsumeDefaultPortraitStreamLaunch = false
+    @State private var showsColdLaunchPortraitCurtain = Self.shouldShowColdLaunchPortraitCurtain()
+    @State private var defaultPortraitStreamRetryTask: Task<Void, Never>?
     @State var inAppBrowserItem: InAppBrowserItem?
     @State var recentPlaybackPreloadGate = RecentPlaybackPreloadGate()
     @State var homePortraitFeedOpenGate = HomePortraitFeedOpenGate()
@@ -134,6 +141,34 @@ struct RootTabView: View {
     let startBVID = Self.argumentValue(after: "--start-bvid")
     let startLiveRoomID = Self.argumentInt(after: "--start-live-room")
     let startUploaderMID = Self.argumentInt(after: "--start-uploader-mid")
+    private static func initialBaseHomeSelection() -> HomePageSelection {
+        HomePageOption.fallbackBaseFeedPage(
+            for: LibraryStore.storedVisibleHomePageOptions(),
+            defaultPage: LibraryStore.storedDefaultHomePageOption())
+    }
+    private static func shouldShowColdLaunchPortraitCurtain() -> Bool {
+        let args = ProcessInfo.processInfo.arguments
+        let hasLaunchOverride =
+            args.contains("--start-detail")
+            || argumentValue(after: "--start-bvid") != nil
+            || argumentInt(after: "--start-live-room") != nil
+            || argumentInt(after: "--start-uploader-mid") != nil
+            || initialTab == .live || initialTab.appTab != .home
+        return DefaultPortraitStreamLaunchPolicy.shouldShowColdLaunchCurtain(
+            hasLaunchOverride: hasLaunchOverride,
+            isPhoneIdiom: UIDevice.current.userInterfaceIdiom == .phone,
+            defaultPage: LibraryStore.storedDefaultHomePageOption(),
+            visibleOptions: LibraryStore.storedVisibleHomePageOptions())
+    }
+    private static func initialObservedSystemColorScheme() -> ColorScheme? {
+        for scene in UIApplication.shared.connectedScenes {
+            guard let windowScene = scene as? UIWindowScene else { continue }
+            if let scheme = RootSystemAppearance.colorScheme(in: windowScene) {
+                return scheme
+            }
+        }
+        return nil
+    }
     private static func initialDuoDisplayState() -> (isInner: Bool, isCover: Bool, isVerticalBarSupported: Bool) {
         let window = UIApplication.shared.playbackDetailForegroundKeyWindow
         let size =
@@ -161,9 +196,15 @@ struct RootTabView: View {
         let rootSettings = runtimeSettings.currentSnapshot(fallback: dependencies.libraryStore)
         let resolvedContentScheme = RootAppearancePolicy.contentColorScheme(
             appearanceMode: rootSettings.appearanceMode, systemColorScheme: systemColorScheme)
+        let hasKnownSystemAppearance =
+            rootSettings.appearanceMode != .system || observedSystemColorScheme != nil
+        let hasActiveDetailRoute = !activeRootNavigationPathIsEmpty
+        let effectivePortraitFeedDarkChrome = hasActiveDetailRoute && isPortraitFeedDarkChromeRequested
         let usesVideoStatusBarContrast = RootAppearancePolicy.usesVideoStatusBarContrast(
-            isRequested: isVideoStatusBarContrastRequested, contentColorScheme: resolvedContentScheme,
-            isDuoInnerDisplay: isDuoInnerFullscreenActive, isDuoFoldedCoverDisplay: isDuoFoldedCoverActive)
+            isRequested: (hasActiveDetailRoute && isVideoStatusBarContrastRequested) || showsColdLaunchPortraitCurtain,
+            contentColorScheme: resolvedContentScheme,
+            isDuoInnerDisplay: isDuoInnerFullscreenActive, isDuoFoldedCoverDisplay: isDuoFoldedCoverActive,
+            hasKnownSystemAppearance: hasKnownSystemAppearance)
         let disablesDuoVerticalBar =
             (isDuoInnerFullscreenActive || isDuoFoldedCoverActive)
             ? rootSettings.duoBarAxis.disablesVerticalBar : false
@@ -172,7 +213,11 @@ struct RootTabView: View {
             hidesPlaybackStatusBar: hidesPlaybackStatusBar)
         let hidesGlobalHomeIndicator = AdaptiveLayoutPolicy.shouldHideRootBrowsingHomeIndicator(
             hidesPlaybackStatusBar: hidesPlaybackStatusBar)
-        return rootTabBar.onGeometryChange(for: RootDisplayLayoutTraits.self) { proxy in
+        return rootTabBar.overlay {
+            if showsColdLaunchPortraitCurtain {
+                PortraitFeedColdLaunchCurtain()
+            }
+        }.onGeometryChange(for: RootDisplayLayoutTraits.self) { proxy in
             let idiom = UIDevice.current.userInterfaceIdiom
             let window = UIApplication.shared.playbackDetailForegroundKeyWindow
             let isDuoUnfolded =
@@ -245,7 +290,19 @@ struct RootTabView: View {
             ).environment(
                 \.showsVideoCoverDurationBadges, rootSettings.showsVideoCoverDurationBadges
             ).environment(\.showsVideoCoverStats, rootSettings.showsVideoCoverStats).environment(
-                \.visibleRootTabs, rootSettings.visibleRootTabs
+                \.visibleRootTabs, visibleRootTabs
+            ).environment(\.hiddenRootMenuPages, hiddenRootPages).environment(
+                \.visibleHomePageOptions, rootSettings.visibleHomePageOptions
+            ).environment(
+                \.defaultHomePageOption, rootSettings.defaultHomePageOption
+            ).environment(
+                \.homeTopBarActions, resolvedHomeTopBarActions
+            ).environment(
+                \.portraitFeedHomeSwitcherActions,
+                PortraitFeedHomeSwitcherActions(
+                    onSelectHomePage: selectHomePageFromPortraitFeed,
+                    onOpenRootPage: selectRootPageFromPortraitFeed,
+                    onOpenVideoDetail: openVideoDetailFromPortraitFeed)
             ).environment(
                 \.openURL,
                 OpenURLAction { url in
@@ -253,12 +310,16 @@ struct RootTabView: View {
                     openAppURL(url)
                     return .handled
                 }
-            ).environment(\.colorScheme, resolvedContentScheme).preferredColorScheme(
+            ).environment(
+                \.colorScheme, effectivePortraitFeedDarkChrome ? .dark : resolvedContentScheme
+            ).preferredColorScheme(
                 RootAppearancePolicy.windowColorScheme(
                     usesVideoStatusBarContrast: usesVideoStatusBarContrast,
                     appearanceMode: rootSettings.appearanceMode)
             ).onPreferenceChange(VideoDetailStatusBarContrastPreferenceKey.self) { requested in
                 if isVideoStatusBarContrastRequested != requested { isVideoStatusBarContrastRequested = requested }
+            }.onPreferenceChange(PortraitFeedDarkNavigationChromePreferenceKey.self) { requested in
+                if isPortraitFeedDarkChromeRequested != requested { isPortraitFeedDarkChromeRequested = requested }
             }.onPreferenceChange(PlaybackDetailStatusBarHiddenPreferenceKey.self) { hidden in
                 let effectiveHidden = (isDuoInnerFullscreenActive || isDuoFoldedCoverActive) ? false : hidden
                 if hidesPlaybackStatusBar != effectiveHidden { hidesPlaybackStatusBar = effectiveHidden }
@@ -290,18 +351,19 @@ struct RootTabView: View {
                 PictureInPictureRestoreCoordinator.shared.restoreLiveRoomHandler = {
                     await restoreLiveRoomPlaybackUIForPictureInPicture($0)
                 }
-                hostedRootTabs = runtimeSettings.visibleRootTabs
+                hostedRootTabs = visibleRootTabs
                 mineViewModelHolder.configure(
                     api: dependencies.api, sessionStore: dependencies.sessionStore,
                     accountMessageService: dependencies.accountMessageService)
                 configureSearchViewModelIfNeeded()
-                repairSelectedTabIfNeeded(visibleTabs: runtimeSettings.visibleRootTabs)
+                repairSelectedTabIfNeeded(visibleTabs: visibleRootTabs)
                 openStartupVideoIfNeeded()
                 openStartupLiveRoomIfNeeded()
                 openStartupUploaderIfNeeded()
+                openDefaultPortraitStreamIfNeeded()
                 dependencies.scheduleStartupWorkIfNeeded()
             }.task(id: dependencies.sessionStore.playbackCredentialVersion) { await refreshHomeMessageUnreadIfNeeded() }
-            .onChange(of: runtimeSettings.visibleRootTabs) { _, tabs in
+            .onChange(of: visibleRootTabs) { _, tabs in
                 guard activeRootNavigationPathIsEmpty else { return }
                 repairSelectedTabIfNeeded(visibleTabs: tabs)
                 hostedRootTabs = tabs
@@ -329,6 +391,7 @@ struct RootTabView: View {
                 switch phase {
                 case .active:
                     refreshSystemColorScheme()
+                    openDefaultPortraitStreamIfNeeded()
                     Task { await refreshHomeMessageUnreadIfNeeded() }
                 case .background: Task { await VideoPreloadCenter.shared.cancelMediaWarmups(clearCache: false) }
                 default: break
@@ -457,7 +520,12 @@ struct RootTabView: View {
                     \.rootHiddenPageSwitcher,
                     showsPageSwitcher
                         ? RootHiddenPageSwitcher(
-                            currentPage: tab, pages: [.home] + hiddenRootPages, onSelect: { selectRootPageFromMenu($0) }
+                            currentPage: tab,
+                            pages: [.home] + hiddenRootPages,
+                            homeOptions: HomePageOption.homeMenuOptions(
+                                from: rootSettings.visibleHomePageOptions, allowsPortraitStream: true),
+                            onSelect: { selectRootPageFromMenu($0) },
+                            onSelectHomeOption: { selectHomeOptionFromHiddenPage($0) }
                         ) : nil
                 ).toolbarBackground(.hidden, for: .navigationBar).toolbarColorScheme(
                     navigationBarColorScheme, for: .navigationBar
@@ -467,6 +535,7 @@ struct RootTabView: View {
                 hidesGlobalStatusBar: hidesGlobalStatusBar)
         }.coordinatesRootTabBarTransitions(
             isDetailPresented: !detailPath.wrappedValue.isEmpty, hidesRootTabBar: visibleRootTabs.count == 1,
+            tabBarColorScheme: navigationBarColorScheme,
             onRootTabTap: selectedTab == tab ? { tabSelection.wrappedValue = showsPageSwitcher ? .home : tab } : nil,
             capturesSelectedTabTap: showsPageSwitcher, isSearchTab: false
         ).navigationHistoryStack(path: detailPath, rootTitle: tab.title).nativeBottomScrollEdgeBlur()
@@ -506,9 +575,25 @@ struct RootTabView: View {
                 hidesGlobalStatusBar: hidesGlobalStatusBar
             ).coordinatesRootTabBarTransitions(
                 isDetailPresented: !detailPath.wrappedValue.isEmpty, hidesRootTabBar: visibleRootTabs.count == 1,
+                tabBarColorScheme: navigationBarColorScheme,
                 onRootTabTap: selectedTab == .search ? { tabSelection.wrappedValue = .search } : nil,
                 capturesSelectedTabTap: false, isSearchTab: false)
         }.navigationHistoryStack(path: detailPath, rootTitle: AppTab.search.title).nativeBottomScrollEdgeBlur()
+    }
+    private var resolvedHomeTopBarActions: HomeTopBarActions {
+        HomeTopBarActions(
+            accountMessageViewModel: mineViewModelHolder.accountMessageViewModel,
+            onOpenProfile: {
+                if dependencies.sessionStore.isLoggedIn, let user = dependencies.sessionStore.user,
+                    let mid = user.mid, mid > 0
+                {
+                    openVideoOwnerRoute(VideoOwner(mid: mid, name: user.uname ?? "", face: user.face))
+                } else {
+                    openMineOverlayRoute(.accountManagement)
+                }
+            },
+            onOpenMessages: { openMineOverlayRoute(.accountMessages) },
+            onOpenRootPage: selectRootPageFromMenu)
     }
     @ViewBuilder private func rootTabContentWithChrome(for tab: AppTab, detailPath: Binding<NavigationPath>)
         -> some View
@@ -516,19 +601,7 @@ struct RootTabView: View {
         Group {
             if tab == .home {
                 rootTabContent(for: tab, detailPath: detailPath).environment(
-                    \.homeTopBarActions,
-                    HomeTopBarActions(
-                        accountMessageViewModel: mineViewModelHolder.accountMessageViewModel,
-                        onOpenProfile: {
-                            if dependencies.sessionStore.isLoggedIn, let user = dependencies.sessionStore.user,
-                                let mid = user.mid, mid > 0
-                            {
-                                openVideoOwnerRoute(VideoOwner(mid: mid, name: user.uname ?? "", face: user.face))
-                            } else {
-                                openMineOverlayRoute(.accountManagement)
-                            }
-                        }, onOpenMessages: { openMineOverlayRoute(.accountMessages) },
-                        onOpenRootPage: selectRootPageFromMenu))
+                    \.homeTopBarActions, resolvedHomeTopBarActions)
             } else {
                 rootTabContent(for: tab, detailPath: detailPath)
             }
@@ -543,13 +616,16 @@ struct RootTabView: View {
                     actionStore: homeActionStore,
                     launchConfiguration: HomeFeedLaunchConfiguration(
                         autoOpenDetail: shouldAutoOpenDetail, startVideo: startBVID.map(Self.seedVideo),
-                        onVideoSelect: openVideo, onFeedVideoSelect: openHomeFeedVideo))
+                        onVideoSelect: openVideo, onFeedVideoSelect: openHomeFeedVideo,
+                        onOpenPortraitStream: { openPortraitSwipeFeed() }))
             } else {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity).background(Color(.systemBackground))
                     .task {
+                        let initialMode: HomeFeedMode =
+                            Self.initialBaseHomeSelection() == .feed(.popular) ? .popular : .recommend
                         homeViewModelHolder.configure(
                             api: dependencies.api, libraryStore: dependencies.libraryStore,
-                            sessionStore: dependencies.sessionStore, initialMode: .recommend)
+                            sessionStore: dependencies.sessionStore, initialMode: initialMode)
                     }
             }
         case .dynamic: DynamicView()
@@ -665,6 +741,119 @@ struct RootTabView: View {
         selectAvailableRootTab(.home)
         DispatchQueue.main.async { openVideoOwnerRoute(Self.seedUploader(mid: startUploaderMID)) }
     }
+    func openDefaultPortraitStreamIfNeeded() {
+        let hasLaunchOverride =
+            shouldStartDetail || startBVID != nil || startLiveRoomID != nil || startUploaderMID != nil
+            || Self.initialTab == .live || Self.initialTab.appTab != .home
+        let isOnHomeRoot = selectedTab == .home && homeNavigationPath.isEmpty && activeRootNavigationPathIsEmpty
+        let decision = DefaultPortraitStreamLaunchPolicy.decision(
+            didConsume: didConsumeDefaultPortraitStreamLaunch,
+            hasLaunchOverride: hasLaunchOverride,
+            isOnHomeRoot: isOnHomeRoot,
+            defaultPage: dependencies.libraryStore.defaultHomePageOption,
+            visibleOptions: dependencies.libraryStore.visibleHomePageOptions,
+            isSceneActive: scenePhase == .active,
+            hasForegroundKeyWindow: UIApplication.shared.playbackDetailForegroundKeyWindow != nil)
+        switch decision {
+        case .skipAndConsume:
+            defaultPortraitStreamRetryTask?.cancel()
+            defaultPortraitStreamRetryTask = nil
+            didConsumeDefaultPortraitStreamLaunch = true
+            dismissColdLaunchPortraitCurtain(afterNextFrame: false)
+        case .waitForActiveWindow:
+            guard defaultPortraitStreamRetryTask == nil else { return }
+            defaultPortraitStreamRetryTask = Task { @MainActor in
+                defer { defaultPortraitStreamRetryTask = nil }
+                for _ in 0..<20 {
+                    try? await Task.sleep(for: .milliseconds(50))
+                    guard !Task.isCancelled, !didConsumeDefaultPortraitStreamLaunch else { return }
+                    if scenePhase == .active, UIApplication.shared.playbackDetailForegroundKeyWindow != nil {
+                        openDefaultPortraitStreamIfNeeded()
+                        return
+                    }
+                }
+                dismissColdLaunchPortraitCurtain(afterNextFrame: false)
+            }
+        case .launchNow:
+            defaultPortraitStreamRetryTask?.cancel()
+            defaultPortraitStreamRetryTask = nil
+            didConsumeDefaultPortraitStreamLaunch = true
+            openPortraitSwipeFeed(suppressPushAnimation: true) {
+                dismissColdLaunchPortraitCurtain(afterNextFrame: true)
+            }
+        }
+    }
+    private func dismissColdLaunchPortraitCurtain(afterNextFrame: Bool) {
+        guard showsColdLaunchPortraitCurtain else { return }
+        if afterNextFrame {
+            DispatchQueue.main.async {
+                if showsColdLaunchPortraitCurtain {
+                    showsColdLaunchPortraitCurtain = false
+                }
+            }
+        } else {
+            showsColdLaunchPortraitCurtain = false
+        }
+    }
+    func selectHomePageFromPortraitFeed(_ selection: HomePageSelection) {
+        switch selection {
+        case .feed(let mode):
+            showsHomeLiveFeed = false
+            if let viewModel = homeViewModelHolder.viewModel {
+                homeActionStore.mode.switchMode(
+                    mode, viewModel: viewModel, scrollActions: homeActionStore.scroll,
+                    nativeRefreshActionStore: homeActionStore.nativeRefresh)
+            } else {
+                homeViewModelHolder.configure(
+                    api: dependencies.api, libraryStore: dependencies.libraryStore,
+                    sessionStore: dependencies.sessionStore, initialMode: mode)
+            }
+        case .live:
+            showsHomeLiveFeed = true
+        }
+        if selectedTab != .home {
+            selectAvailableRootTab(.home)
+        }
+    }
+    func selectRootPageFromPortraitFeed(_ tab: AppTab) {
+        homePortraitFeedOpenGate.cancel()
+        AppOrientationLock.restorePortrait()
+        ActivePlaybackCoordinator.shared.stopActivePlayback()
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            if !homeNavigationPath.isEmpty {
+                homeNavigationPath.removeLast(homeNavigationPath.count)
+            }
+            selectRootPageFromMenu(tab)
+        }
+    }
+    func selectHomeOptionFromHiddenPage(_ option: HomePageOption) {
+        if option == .portraitStream {
+            showsColdLaunchPortraitCurtain = true
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                openedHiddenRootPage = false
+                selectedTab = .home
+            }
+            DispatchQueue.main.async {
+                openPortraitSwipeFeed(suppressPushAnimation: true) {
+                    dismissColdLaunchPortraitCurtain(afterNextFrame: true)
+                }
+            }
+            return
+        }
+        if let selection = option.asPageSelection {
+            selectHomePageFromPortraitFeed(selection)
+        }
+        selectRootPageFromMenu(.home)
+    }
+    func openVideoDetailFromPortraitFeed(_ video: VideoItem, resumeTime: TimeInterval?) {
+        openVideoPayload(
+            video: video, route: PortraitFeedDetailRoute(video: video, initialResumeTime: resumeTime),
+            traceSource: "openVideoDetailFromPortraitFeed")
+    }
     func openAppURL(_ url: URL) {
         guard AppLinkRouter.canHandle(url) else { return }
         Task { @MainActor in routeAppLinkDestination(await AppLinkRouter.destination(for: url, api: dependencies.api)) }
@@ -720,7 +909,7 @@ struct RootTabView: View {
         let metadataRatio = HomePortraitPlaybackPolicy.metadataAspectRatio(for: video)
         if playbackMode == .portrait || metadataRatio != nil {
             if HomePortraitPlaybackPolicy.opensPortraitFeed(mode: playbackMode, aspectRatio: metadataRatio) {
-                openPortraitFeed(startingAt: video, source: homeViewModel)
+                openPortraitFeed(startingAt: video, source: homeViewModel, allowsVerticalPaging: false)
             } else {
                 openVideo(video)
             }
@@ -740,22 +929,135 @@ struct RootTabView: View {
                 HomePortraitPlaybackPolicy.isEligibleEnvironment(
                     window: UIApplication.shared.playbackDetailForegroundKeyWindow)
             {
-                openPortraitFeed(startingAt: video, source: homeViewModel)
+                openPortraitFeed(startingAt: video, source: homeViewModel, allowsVerticalPaging: false)
             } else {
                 openVideo(video)
             }
         }
     }
-    private func openPortraitFeed(startingAt video: VideoItem, source: HomeViewModel) {
-        let session = PortraitFeedSession(startVideo: video, candidates: source.portraitFeedVideos, source: source)
+    /// Opens the dedicated 「视频流」 mode from the Home switcher menu: plays Bilibili's official Story
+    /// recommendation stream (`/x/v2/feed/index/story`) with continuous up/down swiping and falls back to the
+    /// portrait recommend stream if Story fails or returns empty.
+    func openPortraitSwipeFeed(suppressPushAnimation: Bool = false, onComplete: (() -> Void)? = nil) {
+        guard HomePortraitPlaybackPolicy.isEligibleEnvironment(
+            window: UIApplication.shared.playbackDetailForegroundKeyWindow)
+        else {
+            onComplete?()
+            return
+        }
+        let homeViewModel = homeViewModelHolder.viewModel
+        let libraryStore = dependencies.libraryStore
+        let verticalOnly = libraryStore.portraitFeedVerticalOnlyEnabled
+        let gate = homePortraitFeedOpenGate
+        guard let token = gate.begin("__portrait_swipe_feed__") else {
+            onComplete?()
+            return
+        }
+        let blockedMIDs = libraryStore.blockedHomeRecommendationUPMIDs
+        let filterConfiguration = libraryStore.videoRecommendationFilterConfiguration
+        let api = dependencies.api
+        Task { @MainActor in
+            defer { onComplete?() }
+            func filterStoryPage(_ raw: [VideoItem]) -> [VideoItem] {
+                let filtered = VideoRecommendationFilter.filtered(
+                    HomeRecommendationFeedbackPolicy.filtered(raw, blockedMIDs: blockedMIDs),
+                    configuration: filterConfiguration, context: .feed)
+                return PortraitFeedPagingPolicy.eligibleItems(filtered, verticalOnly: verticalOnly)
+            }
+
+            let usesStoryStream = PortraitFeedStreamSourcePreference.usesStoryStream(
+                preference: libraryStore.portraitFeedStreamSourcePreference,
+                isLoggedIn: dependencies.sessionStore.isLoggedIn,
+                guestModeEnabled: libraryStore.guestModeEnabled)
+            var storyPool: [VideoItem] = []
+            var nextStoryDisplayID = 2
+            var didFetchStorySuccessfully = false
+            if usesStoryStream {
+                if let page1 = try? await api.fetchStoryRecommendFeed(displayID: 1) {
+                    didFetchStorySuccessfully = true
+                    storyPool = filterStoryPage(page1)
+                }
+                if didFetchStorySuccessfully, storyPool.isEmpty,
+                    let page2 = try? await api.fetchStoryRecommendFeed(displayID: 2)
+                {
+                    storyPool = filterStoryPage(page2)
+                    nextStoryDisplayID = 3
+                }
+            }
+
+            var pool = storyPool
+            var streamKind: PortraitFeedStreamKind = .story(initialDisplayID: nextStoryDisplayID, seedAID: nil)
+            var didFallbackFromStory = false
+            var candidateSource: HomeViewModel? = nil
+            if pool.isEmpty {
+                if usesStoryStream {
+                    didFallbackFromStory = true
+                    dependencies.homeRecommendDiagnosticsStore.recordStoryFallback(
+                        reason: didFetchStorySuccessfully ? "过滤后无可用视频（已切换普通推荐）" : "Story 接口请求失败（已切换普通推荐）")
+                }
+                var existingCandidates = PortraitFeedPagingPolicy.eligibleItems(homeViewModel?.portraitFeedVideos ?? [])
+                if existingCandidates.isEmpty,
+                    let cachedSnapshot = HomeFeedSnapshotCache.load(
+                        mode: .recommend,
+                        guestModeEnabled: libraryStore.guestModeEnabled,
+                        recommendSource: libraryStore.homeRecommendFeedSourcePreference,
+                        accountIdentityKey: dependencies.sessionStore.recommendCacheIdentityKey(
+                            guestModeEnabled: libraryStore.guestModeEnabled))
+                {
+                    existingCandidates = PortraitFeedPagingPolicy.eligibleItems(cachedSnapshot.videos)
+                }
+                pool = existingCandidates
+                if pool.isEmpty {
+                    let coordinator = HomeFeedPageCoordinator(
+                        api: api, libraryStore: libraryStore, recommendCursorScope: .portraitFeed)
+                    coordinator.resetCursor(for: .recommend)
+                    pool = (try? await coordinator.fetchCurrentPage(for: .recommend, existingIDs: [])) ?? []
+                    pool = PortraitFeedPagingPolicy.eligibleItems(pool)
+                }
+                if verticalOnly {
+                    pool = await PortraitFeedRecommendProvider.hydrateMissingDimensionsIfNeeded(pool, api: api)
+                    let verticalPool = pool.filter { PortraitFeedPagingPolicy.isVerticalVideo($0) }
+                    if !verticalPool.isEmpty { pool = verticalPool }
+                }
+                streamKind = .recommend
+                candidateSource = homeViewModelHolder.viewModel ?? homeViewModel
+            }
+
+            guard gate.consume(token), selectedTab == .home, homeNavigationPath.isEmpty,
+                HomePortraitPlaybackPolicy.isEligibleEnvironment(
+                    window: UIApplication.shared.playbackDetailForegroundKeyWindow),
+                let first = pool.first
+            else { return }
+            openPortraitFeed(
+                startingAt: first, candidates: pool, source: candidateSource,
+                allowsVerticalPaging: true, verticalOnlyFilter: verticalOnly,
+                streamKind: streamKind, didFallbackFromStory: didFallbackFromStory,
+                suppressTransitionAnimation: suppressPushAnimation)
+        }
+    }
+    private func openPortraitFeed(
+        startingAt video: VideoItem, candidates: [VideoItem]? = nil, source: HomeViewModel?,
+        allowsVerticalPaging: Bool, verticalOnlyFilter: Bool = false,
+        streamKind: PortraitFeedStreamKind = .recommend,
+        didFallbackFromStory: Bool = false,
+        suppressTransitionAnimation: Bool = false
+    ) {
+        let initialCandidates = allowsVerticalPaging ? (candidates ?? source?.portraitFeedVideos ?? [video]) : [video]
+        let session = PortraitFeedSession(
+            startVideo: video, candidates: initialCandidates, source: allowsVerticalPaging ? source : nil,
+            allowsVerticalPaging: allowsVerticalPaging, verticalOnlyFilter: verticalOnlyFilter,
+            streamKind: streamKind, didFallbackFromStory: didFallbackFromStory)
         openVideoPayload(
             video: video, route: PortraitFeedRoute(startVideo: video, session: session),
-            traceSource: "openPortraitFeed")
+            traceSource: allowsVerticalPaging ? "openPortraitSwipeFeed" : "openPortraitSingleVideo",
+            suppressTransitionAnimation: suppressTransitionAnimation)
     }
     func openVideoComment(_ route: VideoCommentRoute) {
         openVideoPayload(video: route.video, route: route, traceSource: "openVideoComment")
     }
-    private func openVideoPayload<Route: Hashable>(video: VideoItem, route: Route, traceSource: String) {
+    private func openVideoPayload<Route: Hashable>(
+        video: VideoItem, route: Route, traceSource: String, suppressTransitionAnimation: Bool = false
+    ) {
         homePortraitFeedOpenGate.cancel()
         AppOrientationLock.restorePortrait()
         SystemMiniPlayerCoordinator.shared.prepareForOpeningVideo(video)
@@ -772,7 +1074,7 @@ struct RootTabView: View {
             if !didConsumeStartupVideo { didConsumeStartupVideo = true }
             appendActiveRootRoute(route)
         }
-        if opensFromStartup {
+        if opensFromStartup || suppressTransitionAnimation {
             var transaction = Transaction()
             transaction.disablesAnimations = true
             withTransaction(transaction, push)

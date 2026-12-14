@@ -90,6 +90,7 @@ final class NativeFullScreenPlayerViewController: AVPlayerViewController {
     override init(nibName nibNameOrNil: String?, bundle nibBundleOrNil: Bundle?) {
         super.init(nibName: nibNameOrNil, bundle: nibBundleOrNil)
         overrideUserInterfaceStyle = .dark
+        updatesNowPlayingInfoCenter = false
     }
     @available(*, unavailable) required init?(coder _: NSCoder) { fatalError("init(coder:) has not been implemented") }
     override func viewDidLoad() {

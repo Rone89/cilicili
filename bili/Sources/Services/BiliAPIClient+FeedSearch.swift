@@ -73,6 +73,7 @@ nonisolated private struct LiveStreamAttemptOutcome {
 
 extension BiliAPIClient {
     private static let appRecommendProfiles: [BiliAppSigner.Profile] = [.androidHD, .androidPhone]
+    private static let appStoryRecommendProfiles: [BiliAppSigner.Profile] = [.androidPhone, .androidHD]
     private static let primaryAppRecommendProfile: BiliAppSigner.Profile = .androidHD
     private static let recommendLogger = Logger(subsystem: "cc.bili", category: "HomeRecommend")
     private struct RecommendFallbackContext {
@@ -363,6 +364,92 @@ extension BiliAPIClient {
             "source=app response endpoint=/x/v2/feed/index auth=\(authDiagnostics.mode, privacy: .public) profile=\(profile.displayName, privacy: .public) idx=\(requestedIndex, privacy: .public) nextIdx=\(nextIndex ?? -1, privacy: .public) nextIdxSource=\(nextIndexResult.source ?? "-", privacy: .public) rawCount=\(payload.feedItems.count, privacy: .public) videoCardCount=\(videoCardCount, privacy: .public) videoCount=\(videos.count, privacy: .public) liveCardCount=\(liveCardCount, privacy: .public) droppedCardCount=\(droppedCardCount, privacy: .public) recommendReasonCount=\(recommendReasonCount, privacy: .public)"
         )
         return videos
+    }
+    static func storyRecommendQuery(
+        displayID: Int, seedAID: Int?, accessKey: String?, profile: BiliAppSigner.Profile
+    ) -> [String: String] {
+        let resolvedDisplayID = max(1, displayID)
+        var query: [String: String] = [
+            "display_id": String(resolvedDisplayID),
+            "mobi_app": profile.mobiApp,
+            "platform": profile.platform,
+            "build": profile.build,
+            "device": profile.device,
+            "c_locale": "zh_CN",
+            "s_locale": "zh_CN",
+            "statistics": profile.statistics,
+            "qn": "32",
+            "fnval": "976",
+            "fnver": "0",
+            "fourk": "1",
+            "pull": resolvedDisplayID <= 1 ? "1" : "0",
+        ]
+        if let seedAID, seedAID > 0 { query["aid"] = String(seedAID) }
+        if let accessKey, !accessKey.isEmpty { query["access_key"] = accessKey }
+        return query
+    }
+    func fetchStoryRecommendFeed(displayID: Int = 1, seedAID: Int? = nil) async throws -> [VideoItem] {
+        let context = await homeRecommendRequestContext()
+        let cookieHeader = context.guestModeEnabled ? context.anonymousCookieHeader : context.cookieHeader
+        let accessKey = context.guestModeEnabled ? nil : context.appAccessKey
+        let authDiagnostics = Self.recommendAuthDiagnostics(
+            cookieHeader: cookieHeader, accessKey: accessKey, isLoggedIn: context.isLoggedIn,
+            guestModeEnabled: context.guestModeEnabled)
+        let resolvedDisplayID = max(1, displayID)
+        let diagnosticsRequestID = UUID()
+        let initialProfileName = Self.appStoryRecommendProfiles.first?.displayName ?? "android-phone"
+        homeRecommendDiagnosticsStore.recordStoryRequest(
+            endpoint: "/x/v2/feed/index/story", profile: initialProfileName, authMode: authDiagnostics.mode,
+            isLoggedIn: authDiagnostics.isLoggedIn, guestModeEnabled: context.guestModeEnabled,
+            hasAccessKey: authDiagnostics.hasAccessKey, hasBuvid: authDiagnostics.hasBuvid,
+            displayID: resolvedDisplayID, requestID: diagnosticsRequestID)
+        var lastError: Error?
+        var lastProfileName = initialProfileName
+        var lastRawCount: Int?
+        for profile in Self.appStoryRecommendProfiles {
+            lastProfileName = profile.displayName
+            let query = Self.storyRecommendQuery(
+                displayID: resolvedDisplayID, seedAID: seedAID, accessKey: accessKey, profile: profile)
+            let headerContext = Self.piliPodStyleAppRecommendHeaders(cookieHeader: cookieHeader, profile: profile)
+            do {
+                let response: BiliResponse<StoryFeedData> = try await get(
+                    base: appURL, path: "/x/v2/feed/index/story",
+                    query: BiliAppSigner.sign(query, profile: profile),
+                    referer: "https://www.bilibili.com",
+                    userAgent: profile.userAgent,
+                    cookieHeader: cookieHeader,
+                    additionalHeaders: headerContext.headers,
+                    cachePolicy: .reloadIgnoringLocalCacheData,
+                    priority: URLSessionTask.highPriority)
+                guard response.code == 0 else {
+                    throw BiliAPIError.api(code: response.code, message: response.displayMessage)
+                }
+                let rawItems = response.payload?.items ?? []
+                lastRawCount = rawItems.count
+                let videos = rawItems.compactMap { $0.asVideoItem() }
+                Self.recommendLogger.info(
+                    "source=story endpoint=/x/v2/feed/index/story profile=\(profile.displayName, privacy: .public) displayID=\(resolvedDisplayID, privacy: .public) rawCount=\(rawItems.count, privacy: .public) organicCount=\(videos.count, privacy: .public)"
+                )
+                if !videos.isEmpty {
+                    homeRecommendDiagnosticsStore.recordStoryResponse(
+                        status: .succeeded, profile: profile.displayName, displayID: resolvedDisplayID,
+                        rawCount: rawItems.count, organicCount: videos.count, requestID: diagnosticsRequestID)
+                    return videos
+                }
+            } catch {
+                lastError = error
+                Self.recommendLogger.error(
+                    "source=story endpoint=/x/v2/feed/index/story profile=\(profile.displayName, privacy: .public) displayID=\(resolvedDisplayID, privacy: .public) error=\(error.localizedDescription, privacy: .public)"
+                )
+            }
+        }
+        homeRecommendDiagnosticsStore.recordStoryResponse(
+            status: .failed, profile: lastProfileName, displayID: resolvedDisplayID,
+            rawCount: lastRawCount, organicCount: 0,
+            errorMessage: lastError?.localizedDescription ?? "Story 接口返回为空",
+            requestID: diagnosticsRequestID)
+        if let lastError { throw lastError }
+        return []
     }
     private static func piliPlusStyleAppRecommendQuery(
         freshIndex: Int, accessKey: String?, limit: Int?, profile: BiliAppSigner.Profile) -> [String: String] {

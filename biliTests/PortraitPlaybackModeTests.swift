@@ -1,4 +1,6 @@
+import Combine
 import CoreGraphics
+import SwiftUI
 import UIKit
 import XCTest
 
@@ -24,16 +26,16 @@ final class PortraitPlaybackModeTests: XCTestCase {
 
     // MARK: - Setting
 
-    @MainActor func testPlaybackModeDefaultsToClassicAndPersists() {
+    @MainActor func testPlaybackModeDefaultsToAutomaticAndPersists() {
         let suite = "PortraitPlaybackModeTests.mode.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let store = LibraryStore(userDefaults: defaults)
-        XCTAssertEqual(store.homeVideoPlaybackMode, .classic)
+        XCTAssertEqual(store.homeVideoPlaybackMode, .automatic)
         store.setHomeVideoPlaybackMode(.portrait)
         XCTAssertEqual(LibraryStore(userDefaults: defaults).homeVideoPlaybackMode, .portrait)
         defaults.set("unknown", forKey: "cc.bili.home.videoPlaybackMode.v1")
-        XCTAssertEqual(LibraryStore(userDefaults: defaults).homeVideoPlaybackMode, .classic)
+        XCTAssertEqual(LibraryStore(userDefaults: defaults).homeVideoPlaybackMode, .automatic)
     }
     @MainActor func testPortraitFeedControlsDefaultToPinnedAndPersistIndependentlyOfProgressBar() throws {
         let suite = "PortraitPlaybackModeTests.pinning.\(UUID().uuidString)"
@@ -50,7 +52,7 @@ final class PortraitPlaybackModeTests: XCTestCase {
         let reopened = LibraryStore(userDefaults: defaults)
         XCTAssertTrue(reopened.portraitFeedControlsPinned)
         XCTAssertTrue(reopened.showsVideoDetailPinnedProgressBar)
-        XCTAssertEqual(reopened.homeVideoPlaybackMode, .classic)
+        XCTAssertEqual(reopened.homeVideoPlaybackMode, .automatic)
     }
     @MainActor func testPortraitFeedControlsUpdateBoundRuntimeSettings() async throws {
         let suite = "PortraitPlaybackModeTests.runtime.\(UUID().uuidString)"
@@ -71,59 +73,65 @@ final class PortraitPlaybackModeTests: XCTestCase {
             XCTAssertEqual(runtime.portraitFeedControlsPinned, pinned)
         }
     }
-    @MainActor func testPortraitInteractionCountsDefaultOffAndPersistIndependently() throws {
+    @MainActor func testPortraitInteractionCountsShareUnifiedVideoDetailActionCountsWithLegacyMigration() throws {
         let suite = "PortraitPlaybackModeTests.counts.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let store = LibraryStore(userDefaults: defaults)
-        XCTAssertFalse(store.showsPortraitInteractionCounts)
+        XCTAssertFalse(store.showsVideoDetailActionCounts)
         store.setPortraitFeedControlsPinned(false)
-        store.setShowsPortraitInteractionCounts(true)
+        store.setShowsVideoDetailActionCounts(true)
         let restored = LibraryStore(userDefaults: defaults)
-        XCTAssertTrue(restored.showsPortraitInteractionCounts)
+        XCTAssertTrue(restored.showsVideoDetailActionCounts)
         XCTAssertFalse(restored.portraitFeedControlsPinned)
-        XCTAssertFalse(restored.showsVideoDetailActionCounts)
         let archive = SettingsBackupService.exportArchive(from: defaults)
-        XCTAssertEqual(archive.entries["cc.bili.videoDetail.showsPortraitInteractionCounts.v1"], .bool(true))
-        restored.setShowsVideoDetailActionCounts(true)
+        XCTAssertEqual(archive.entries["cc.bili.videoDetail.showsActionCounts.v1"], .bool(true))
         restored.setPortraitFeedControlsPinned(true)
-        restored.setShowsPortraitInteractionCounts(false)
+        restored.setShowsVideoDetailActionCounts(false)
         let reopened = LibraryStore(userDefaults: defaults)
-        XCTAssertFalse(reopened.showsPortraitInteractionCounts)
+        XCTAssertFalse(reopened.showsVideoDetailActionCounts)
         XCTAssertTrue(reopened.portraitFeedControlsPinned)
-        XCTAssertTrue(reopened.showsVideoDetailActionCounts)
+
+        // Legacy portrait-only key migrates cleanly when unified key has not been written yet.
+        let legacySuite = "PortraitPlaybackModeTests.legacyCounts.\(UUID().uuidString)"
+        let legacyDefaults = try XCTUnwrap(UserDefaults(suiteName: legacySuite))
+        defer { legacyDefaults.removePersistentDomain(forName: legacySuite) }
+        legacyDefaults.set(true, forKey: "cc.bili.videoDetail.showsPortraitInteractionCounts.v1")
+        XCTAssertTrue(LibraryStore(userDefaults: legacyDefaults).showsVideoDetailActionCounts)
     }
-    @MainActor func testPortraitInteractionCountsUpdateBoundRuntimeSettingsIndependently() async throws {
+    @MainActor func testUnifiedInteractionCountsUpdatesBoundRuntimeSettings() async throws {
         let suite = "PortraitPlaybackModeTests.countsRuntime.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let store = LibraryStore(userDefaults: defaults)
         let runtime = VideoDetailRuntimeSettingsStore()
-        XCTAssertFalse(runtime.showsPortraitInteractionCounts)
-        store.setShowsVideoDetailActionCounts(true)
+        XCTAssertFalse(runtime.showsActionCounts)
         runtime.bind(store)
-        XCTAssertFalse(runtime.showsPortraitInteractionCounts)
-        XCTAssertTrue(runtime.showsActionCounts)
+        XCTAssertFalse(runtime.showsActionCounts)
         for enabled in [true, false] {
-            store.setShowsPortraitInteractionCounts(enabled)
+            store.setShowsVideoDetailActionCounts(enabled)
             await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
                 DispatchQueue.main.async { continuation.resume() }
             }
-            XCTAssertEqual(runtime.showsPortraitInteractionCounts, enabled)
+            XCTAssertEqual(runtime.showsActionCounts, enabled)
             XCTAssertTrue(runtime.portraitFeedControlsPinned)
-            XCTAssertTrue(runtime.showsActionCounts)
         }
     }
     func testUploaderRowShowsUploaderFollowersAndTitle() {
         let owner = VideoOwner(mid: 7, name: "UP", face: nil)
         let full = PortraitFeedUploaderRowContent(owner: owner, fanCountText: "粉丝 1.2万", title: "  标题  ")
         XCTAssertEqual(full.uploader, owner)
-        XCTAssertEqual(full.followerText, "粉丝 1.2万")
+        XCTAssertNil(full.followerText, "Portrait playback must not display UP follower counts")
         XCTAssertEqual(full.title, "标题")
-        // Before the profile loads the count is unknown and stays hidden.
-        let loading = PortraitFeedUploaderRowContent(owner: owner, fanCountText: "粉丝 -", title: "标题")
-        XCTAssertNil(loading.followerText)
-        XCTAssertTrue(loading.isVisible)
+        XCTAssertFalse(
+            PortraitFeedUploaderRowContent.showsStandaloneFollowButton,
+            "Portrait feed must host follow inside the avatar menu instead of a standalone follow button")
+        XCTAssertEqual(PortraitFeedUploaderRowContent.avatarFollowBadgeSymbol(isFollowing: false), "plus")
+        XCTAssertEqual(PortraitFeedUploaderRowContent.avatarFollowBadgeSymbol(isFollowing: true), "checkmark")
+        XCTAssertEqual(PortraitFeedUploaderRowContent.ownerMenuFollowTitle(isFollowing: false), "关注")
+        XCTAssertEqual(PortraitFeedUploaderRowContent.ownerMenuFollowTitle(isFollowing: true), "已关注")
+        XCTAssertEqual(PortraitFeedUploaderRowContent.ownerMenuFollowSymbol(isFollowing: false), "person.badge.plus")
+        XCTAssertEqual(PortraitFeedUploaderRowContent.ownerMenuFollowSymbol(isFollowing: true), "checkmark")
         // Without an uploader the title still shows; without both the row is hidden.
         let titleOnly = PortraitFeedUploaderRowContent(owner: nil, fanCountText: "粉丝 1.2万", title: "标题")
         XCTAssertNil(titleOnly.uploader)
@@ -223,15 +231,32 @@ final class PortraitPlaybackModeTests: XCTestCase {
             HomePortraitPlaybackPolicy.isEligibleEnvironment(
                 userInterfaceIdiom: .phone, windowSize: CGSize(width: 956, height: 440), isDeviceLandscape: false,
                 allowsUnrestrictedRootOrientation: false))
-        // iPhone Duo folded cover and unfolded inner screen keep the classic flow.
-        XCTAssertFalse(
+        // iPhone Duo folded cover (portrait only) and unfolded inner displays (both portrait and landscape)
+        // support portrait feed / 「视频流」, while folded cover landscape and standard-phone / iPad landscape stay classic.
+        XCTAssertTrue(
             HomePortraitPlaybackPolicy.isEligibleEnvironment(
-                userInterfaceIdiom: .phone, windowSize: CGSize(width: 500, height: 900), isDeviceLandscape: false,
+                userInterfaceIdiom: .phone, windowSize: CGSize(width: 466, height: 678), isDeviceLandscape: false,
                 allowsUnrestrictedRootOrientation: false))
-        XCTAssertFalse(
+        XCTAssertTrue(
             HomePortraitPlaybackPolicy.isEligibleEnvironment(
                 userInterfaceIdiom: .phone, windowSize: CGSize(width: 669, height: 951), isDeviceLandscape: false,
+                allowsUnrestrictedRootOrientation: true))
+        XCTAssertFalse(
+            HomePortraitPlaybackPolicy.isEligibleEnvironment(
+                userInterfaceIdiom: .phone, windowSize: CGSize(width: 678, height: 466), isDeviceLandscape: false,
                 allowsUnrestrictedRootOrientation: false))
+        XCTAssertTrue(
+            HomePortraitPlaybackPolicy.isEligibleEnvironment(
+                userInterfaceIdiom: .phone, windowSize: CGSize(width: 951, height: 669), isDeviceLandscape: false,
+                allowsUnrestrictedRootOrientation: true))
+        XCTAssertTrue(
+            HomePortraitPlaybackPolicy.isEligibleEnvironment(
+                userInterfaceIdiom: .phone, windowSize: CGSize(width: 951, height: 669), isDeviceLandscape: true,
+                allowsUnrestrictedRootOrientation: true))
+        XCTAssertFalse(
+            HomePortraitPlaybackPolicy.isEligibleEnvironment(
+                userInterfaceIdiom: .pad, windowSize: CGSize(width: 1180, height: 820), isDeviceLandscape: true,
+                allowsUnrestrictedRootOrientation: true))
     }
 
     // MARK: - Paging policy
@@ -478,21 +503,25 @@ final class PortraitPlaybackModeTests: XCTestCase {
         XCTAssertEqual(PlayerPortraitFeedEntryLayoutPolicy.rowSpacing(controlSpacing: 12, showsEntry: false), 12)
     }
     func testDanmakuRunsInTheBandAboveALandscapePicture() {
-        for size in iPhonePortraitSizes {
+        for size in iPhonePortraitSizes + [CGSize(width: 440, height: 956)] {
             let topSafeInset: CGFloat = size.height >= 812 ? 59 : 20
+            let bottomSafeInset: CGFloat = size.height >= 812 ? 34 : 0
             let ratio: CGFloat = 16.0 / 9.0
             guard
                 let band = PortraitFeedChromePolicy.danmakuBand(
-                    containerSize: size, aspectRatio: ratio, topSafeInset: topSafeInset)
+                    containerSize: size, aspectRatio: ratio, topSafeInset: topSafeInset,
+                    bottomSafeInset: bottomSafeInset)
             else {
                 XCTFail("no band on \(size)")
                 continue
             }
-            let lift = PortraitFeedChromePolicy.videoLift(containerSize: size, aspectRatio: ratio)
-            let pictureTop = (size.height - size.width / ratio) / 2 - lift
-            XCTAssertLessThanOrEqual(band.maxY, pictureTop, "\(size)")
+            let pictureRect = PortraitFeedChromePolicy.coverFrame(in: size, aspectRatio: ratio)
+            let bottomControlsTop =
+                size.height - bottomSafeInset - PortraitFeedChromePolicy.swipeFeedBottomBarClearance
+                - PortraitFeedChromePolicy.danmakuBandBottomControlsHeight
             XCTAssertGreaterThanOrEqual(band.minY, topSafeInset + PortraitFeedChromePolicy.danmakuBandTopChromeHeight)
-            XCTAssertGreaterThanOrEqual(band.height, 56, "at least two lanes on \(size)")
+            XCTAssertLessThanOrEqual(band.maxY, bottomControlsTop + 0.5, "must stay clear of bottom uploader/progress on \(size)")
+            XCTAssertGreaterThan(band.maxY, pictureRect.maxY, "full visible canvas must extend across and below 16:9 video on \(size)")
             XCTAssertEqual(band.width, size.width)
         }
     }
@@ -500,77 +529,1523 @@ final class PortraitPlaybackModeTests: XCTestCase {
         let size = CGSize(width: 390, height: 844)
         XCTAssertNil(PortraitFeedChromePolicy.danmakuBand(containerSize: size, aspectRatio: 9.0 / 16.0, topSafeInset: 59))
         XCTAssertNil(PortraitFeedChromePolicy.danmakuBand(containerSize: size, aspectRatio: 1, topSafeInset: 59))
-        // Too thin for a lane: a near-square picture on a short screen.
+        // Too thin for a lane when bottom clearance leaves less than minimum height.
         XCTAssertNil(
             PortraitFeedChromePolicy.danmakuBand(
-                containerSize: CGSize(width: 375, height: 667), aspectRatio: 1.06, topSafeInset: 20))
+                containerSize: CGSize(width: 375, height: 240), aspectRatio: 16.0 / 9.0, topSafeInset: 20,
+                bottomSafeInset: 34))
     }
-    func testInteractionColumnSitsBelowTheMiddleAndClearOfTheBottomControls() {
-        let inset = PortraitFeedChromePolicy.interactionTrailingInset
-        XCTAssertEqual(inset, 10)
-        for size in iPhonePortraitSizes {
-            let sizing = PortraitFeedChromePolicy.interactionMetrics(containerWidth: size.width)
-            XCTAssertTrue((40...48).contains(sizing.side), "\(size)")
-            XCTAssertLessThanOrEqual(inset + sizing.side, PortraitFeedChromePolicy.uploaderTrailingClearance)
-            // Like, comments, coin and favorite.
-            let height = sizing.side * 4 + sizing.spacing * 3
-            let center = size.height / 2 + PortraitFeedChromePolicy.columnCenterOffset(
-                containerHeight: size.height, sizing: sizing)
-            XCTAssertGreaterThan(center, size.height / 2, "\(size)")
-            // Above the bottom controls: progress bar and buttons, about 116 pt, plus the home indicator.
-            let bottomControls: CGFloat = size.height >= 812 ? 150 : 116
-            XCTAssertLessThan(center + height / 2, size.height - bottomControls, "\(size)")
-        }
+    func testBottomToolbarMeetsMinimumTouchTargetAndRemovesRightColumnClearance() {
+        XCTAssertEqual(PortraitFeedChromePolicy.uploaderTrailingClearance, 0)
+        XCTAssertEqual(PortraitFeedChromePolicy.bottomToolbarMinimumHeight, 44)
+        XCTAssertEqual(PortraitFeedChromePolicy.bottomToolbarHeight(controlHeight: 38), 44)
+        XCTAssertEqual(PortraitFeedChromePolicy.bottomToolbarHeight(controlHeight: 44), 44)
+        XCTAssertEqual(PortraitFeedChromePolicy.bottomToolbarHeight(controlHeight: 48), 48)
+        XCTAssertGreaterThanOrEqual(PortraitFeedChromePolicy.bottomToolbarBackSpacing, 8)
     }
     func testPortraitStatsUseVideoTotalsAndDoNotCarryValuesBetweenVideos() throws {
         let stat = VideoStat(view: 999, reply: 73, like: 12_000, coin: 421, favorite: 340_000_000)
         XCTAssertNil(PortraitFeedInteractionCounts(enabled: false, stat: stat))
         let totals = try XCTUnwrap(PortraitFeedInteractionCounts(enabled: true, stat: stat))
-        XCTAssertEqual(totals.likes, "1.2万")
+        XCTAssertEqual(totals.likes, "12k")
         XCTAssertEqual(totals.replies, "73")
         XCTAssertEqual(totals.coins, "421")
-        XCTAssertEqual(totals.favorites, "3.4亿")
+        XCTAssertEqual(totals.favorites, "340m")
+        XCTAssertEqual(totals.likeAccessibilityValue, "1.2万 次点赞")
+        XCTAssertEqual(totals.replyAccessibilityValue, "73 条评论")
+        XCTAssertEqual(totals.coinAccessibilityValue(userCoinCount: 1), "421 枚投币")
+        XCTAssertEqual(totals.coinAccessibilityValue(userCoinCount: 2), "421 枚投币，已投满 2 枚")
+        XCTAssertEqual(totals.favoriteAccessibilityValue, "3.4亿 次收藏")
         let changed = stat.updatingInteractionCounts(coinDelta: 2)
         XCTAssertEqual(PortraitFeedInteractionCounts(enabled: true, stat: changed)?.coins, "423")
 
         let pending = try XCTUnwrap(PortraitFeedInteractionCounts(enabled: true, stat: nil))
-        XCTAssertEqual([pending.likes, pending.replies, pending.coins, pending.favorites], Array(repeating: "–", count: 4))
+        XCTAssertEqual([pending.likes, pending.replies, pending.coins, pending.favorites], Array(repeating: nil, count: 4))
         let partial = VideoStat(view: nil, reply: 0, like: nil, coin: -1, favorite: 1)
         let next = try XCTUnwrap(PortraitFeedInteractionCounts(enabled: true, stat: partial))
-        XCTAssertEqual([next.likes, next.replies, next.coins, next.favorites], ["–", "0", "–", "1"])
+        XCTAssertEqual([next.likes, next.replies, next.coins, next.favorites], [nil, "0", nil, "1"])
+        XCTAssertEqual(next.replyAccessibilityValue, "0 条评论")
+
+        let allZero = try XCTUnwrap(
+            PortraitFeedInteractionCounts(enabled: true, stat: VideoStat(view: 0, reply: 0, like: 0, coin: 0, favorite: 0)))
+        XCTAssertEqual([allZero.likes, allZero.replies, allZero.coins, allZero.favorites], ["0", "0", "0", "0"])
+        XCTAssertEqual(allZero.likeAccessibilityValue, "0 次点赞")
+        XCTAssertEqual(allZero.coinAccessibilityValue(userCoinCount: 0), "0 枚投币")
+        XCTAssertEqual(allZero.favoriteAccessibilityValue, "0 次收藏")
+        // Regular video detail corner badge still hides 0 by default.
+        XCTAssertNil(VideoDetailActionCountFormatter.badgeText(for: 0))
+        XCTAssertEqual(VideoDetailActionCountFormatter.badgeText(for: 0, includesZero: true), "0")
     }
 
-    func testInteractionLabelsFitShortScreensWithoutResizingTheButtons() {
-        for size in iPhonePortraitSizes + [CGSize(width: 320, height: 568)] {
-            let plain = PortraitFeedChromePolicy.interactionMetrics(containerWidth: size.width)
-            let counted = PortraitFeedChromePolicy.interactionMetrics(containerWidth: size.width, showsCounts: true)
-            XCTAssertEqual(plain.countHeight, 0)
-            XCTAssertEqual(plain.side, counted.side)
-            XCTAssertEqual(plain.iconSize, counted.iconSize)
-            XCTAssertGreaterThan(counted.countHeight, 0)
-            let center = size.height / 2 + PortraitFeedChromePolicy.columnCenterOffset(
-                containerHeight: size.height, sizing: counted)
-            let bottomControls: CGFloat = size.height >= 812 ? 150 : 116
-            XCTAssertGreaterThan(center - counted.columnHeight / 2, 120, "\(size)")
-            XCTAssertLessThan(center + counted.columnHeight / 2, size.height - bottomControls, "\(size)")
+    func testSwipeFeedBottomActionPillFitsEveryIPhoneWidthAndEnforcesStackedCountTypographyFloor() {
+        XCTAssertTrue(PortraitFeedSwipeBottomActionPillLayout.usesInlineStackedCounts)
+        XCTAssertEqual(PortraitFeedSwipeBottomActionPillLayout.pillHeight, 44)
+        XCTAssertGreaterThanOrEqual(PortraitFeedSwipeBottomActionPillLayout.slotWidth, 44)
+        XCTAssertGreaterThanOrEqual(PortraitFeedSwipeBottomActionPillLayout.stackedCountSpacing, 2.5)
+        XCTAssertEqual(PortraitFeedSwipeBottomActionPillLayout.stackedIconSize, 15.0, accuracy: 0.001)
+        XCTAssertEqual(PortraitFeedSwipeBottomActionPillLayout.inactiveCountOpacity, 0.68, accuracy: 0.001)
+        XCTAssertGreaterThanOrEqual(PortraitFeedSwipeBottomActionPillLayout.countFontBaseSize, 11)
+        XCTAssertEqual(PortraitFeedSwipeBottomActionPillLayout.clampedCountFontSize(scaledSize: 9), 11, accuracy: 0.001)
+        XCTAssertEqual(PortraitFeedSwipeBottomActionPillLayout.clampedCountFontSize(scaledSize: 11.5), 11.5, accuracy: 0.001)
+        XCTAssertEqual(
+            PortraitFeedSwipeBottomActionPillLayout.clampedCountFontSize(scaledSize: 22),
+            PortraitFeedSwipeBottomActionPillLayout.countFontMaxSize, accuracy: 0.001)
+
+        // Adaptive capsule expands safely across screen widths using real measured Face ID UIToolbar margins
+        // (28 pt outer edge + >=12 pt inter-group floor) without ever collapsing into a UIKit "..." overflow button.
+        let compact = PortraitFeedSwipeBottomActionPillLayout.metrics(forScreenWidth: 375)
+        let standard = PortraitFeedSwipeBottomActionPillLayout.metrics(forScreenWidth: 393)
+        let pro = PortraitFeedSwipeBottomActionPillLayout.metrics(forScreenWidth: 402)
+        let proMax = PortraitFeedSwipeBottomActionPillLayout.metrics(forScreenWidth: 440)
+        let duoInner = PortraitFeedSwipeBottomActionPillLayout.metrics(forScreenWidth: 669)
+        XCTAssertEqual(compact.totalWidth, 192)
+        XCTAssertEqual(standard.totalWidth, 200)
+        XCTAssertEqual(pro.totalWidth, 208)
+        XCTAssertEqual(proMax.totalWidth, 232)
+        XCTAssertEqual(duoInner.totalWidth, 240)
+        XCTAssertLessThan(compact.slotWidth, standard.slotWidth)
+        XCTAssertLessThan(standard.slotWidth, pro.slotWidth)
+        XCTAssertLessThan(pro.slotWidth, proMax.slotWidth)
+        XCTAssertLessThanOrEqual(proMax.totalWidth, 240, "Must stay well below real 440 pt iOS UIToolbar overflow cliff (~253 pt)")
+        XCTAssertEqual(duoInner.slotWidth, PortraitFeedSwipeBottomActionPillLayout.maximumSlotWidth)
+        XCTAssertGreaterThan(proMax.pressHighlightWidth, compact.pressHighlightWidth)
+
+        for size in iPhonePortraitSizes + [CGSize(width: 440, height: 956), CGSize(width: 466, height: 678), CGSize(width: 669, height: 951), CGSize(width: 951, height: 669)] {
+            XCTAssertTrue(
+                PortraitFeedSwipeBottomActionPillLayout.fitsInToolbar(screenWidth: size.width),
+                "Bottom toolbar with back + 4-action pill + danmaku must fit without overflow on \(size)")
         }
     }
 
-    func testInteractionButtonsScaleWithTheScreenWidth() {
-        XCTAssertEqual(PortraitFeedChromePolicy.interactionMetrics(containerWidth: 390).side, 44)
-        XCTAssertEqual(PortraitFeedChromePolicy.interactionMetrics(containerWidth: 375).side, 42)
-        XCTAssertEqual(PortraitFeedChromePolicy.interactionMetrics(containerWidth: 440).side, 48)
-        XCTAssertEqual(PortraitFeedChromePolicy.interactionMetrics(containerWidth: 320).side, 40)
-        let widths = iPhonePortraitSizes.map(\.width)
-        let sides = widths.map { PortraitFeedChromePolicy.interactionMetrics(containerWidth: $0).side }
-        XCTAssertEqual(sides, sides.sorted(), "never smaller on a wider screen")
+    @MainActor
+    func testSwipeFeedBottomToolbarRendersAllThreeGroupsWithoutOverflowWhenCountsAreVisible() async throws {
+        final class HorizontalContainerVC: UIViewController {
+            @available(iOS 27.1, *) override var preferredVerticalBarBehavior: UIVerticalBarBehavior { .disabled }
+        }
+        final class HorizontalHostingVC<Content: View>: UIHostingController<Content> {
+            @available(iOS 27.1, *) override var preferredVerticalBarBehavior: UIVerticalBarBehavior { .disabled }
+        }
+        func findNavigationController(in vc: UIViewController) -> UINavigationController? {
+            if let nav = vc as? UINavigationController { return nav }
+            for child in vc.children {
+                if let found = findNavigationController(in: child) { return found }
+            }
+            return nil
+        }
+
+        let toolbarModel = PortraitFeedTopToolbarModel()
+        let counts = try XCTUnwrap(
+            PortraitFeedInteractionCounts(
+                enabled: true,
+                stat: VideoStat(view: 20_000, reply: 55, like: 1_240, coin: 39, favorite: 558)))
+        toolbarModel.update(
+            isPortraitFeedActive: true, isSwipeFeedMode: true, isVisible: true, interactionCounts: counts)
+        let interactionStore = VideoDetailInteractionRenderStore()
+        interactionStore.update(
+            interactionState: VideoInteractionState(isLiked: true, coinCount: 0, isFavorited: true, isFollowing: false),
+            interactionMessage: nil, isMutatingInteraction: false, isMutatingLike: false,
+            isMutatingCoin: false, isMutatingFavorite: false, isMutatingFollow: false, playbackFallbackMessage: nil)
+
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        let window = scene.map { UIWindow(windowScene: $0) } ?? UIWindow(frame: CGRect(x: 0, y: 0, width: 466, height: 678))
+        let container = HorizontalContainerVC()
+        window.overrideUserInterfaceStyle = .dark
+        window.rootViewController = container
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+
+        for testWidth in [CGFloat(375), 390, 393, 402, 414, 428, 440] {
+            let root = NavigationStack {
+                Color.black
+                    .ignoresSafeArea()
+                    .modifier(PortraitFeedTopToolbarModifier(model: toolbarModel, interactionStore: interactionStore))
+                    .toolbarBackground(.hidden, for: .bottomBar)
+                    .toolbarColorScheme(.dark, for: .bottomBar)
+            }
+            .environment(\.disablesDuoVerticalBar, true)
+
+            let host = HorizontalHostingVC(rootView: root)
+            container.addChild(host)
+            host.view.frame = CGRect(x: 0, y: 0, width: testWidth, height: 678)
+            container.view.addSubview(host.view)
+            host.didMove(toParent: container)
+            host.view.setNeedsLayout()
+            host.view.layoutIfNeeded()
+            try? await Task.sleep(for: .milliseconds(220))
+            defer {
+                host.willMove(toParent: nil)
+                host.view.removeFromSuperview()
+                host.removeFromParent()
+            }
+
+            let nav = try XCTUnwrap(findNavigationController(in: host))
+            let toolbar = try XCTUnwrap(nav.toolbar)
+            XCTAssertFalse(toolbar.isHidden, "Swipe-feed bottom toolbar must remain visible at \(testWidth) pt")
+
+            let toolbarItems: [UIBarButtonItem] =
+                (toolbar.items?.isEmpty == false ? toolbar.items : nav.topViewController?.toolbarItems) ?? []
+            XCTAssertTrue(PortraitFeedSwipeBottomActionPillLayout.usesClearGlassToolbarChrome)
+            XCTAssertFalse(PortraitFeedSwipeBottomActionPillLayout.usesNativeToolbarSharedBackground)
+            XCTAssertFalse(
+                toolbarItems.contains { $0.menu != nil },
+                "No bottom toolbar button should overflow into a More menu at \(testWidth) pt")
+            let interactiveToolbarItems = toolbarItems.filter { $0.customView != nil }
+            XCTAssertEqual(
+                interactiveToolbarItems.count, 3,
+                "Expected 3 clear-glass bottom toolbar groups (Back, 4-action pill, Danmaku) at \(testWidth) pt")
+            for item in interactiveToolbarItems {
+                XCTAssertTrue(
+                    item.hidesSharedBackground,
+                    "Horizontal swipe-feed bottom bar must hide .regular shared background in favor of pure .clear glass at \(testWidth) pt")
+            }
+
+            let visibleCustomViews = toolbarItems.compactMap { $0.customView }.filter {
+                $0.window != nil && !$0.isHidden && $0.alpha > 0.01 && $0.bounds.width >= 20 && $0.bounds.height >= 20
+            }
+            let visibleFrames = visibleCustomViews
+                .map { $0.convert($0.bounds, to: host.view) }
+                .sorted { $0.minX < $1.minX }
+
+            XCTAssertEqual(
+                visibleFrames.count, 3,
+                "Bottom toolbar must render all 3 groups (Back, 4-action pill, Danmaku) without collapsing into '...' at \(testWidth) pt, got \(visibleFrames)")
+            guard visibleFrames.count == 3 else { continue }
+            let backFrame = visibleFrames[0]
+            let pillFrame = visibleFrames[1]
+            let danmakuFrame = visibleFrames[2]
+            let expectedPillWidth = PortraitFeedSwipeBottomActionPillLayout.metrics(forScreenWidth: testWidth).totalWidth
+            XCTAssertGreaterThanOrEqual(backFrame.minX, 0)
+            XCTAssertLessThan(backFrame.maxX, pillFrame.minX, "Back button must not overlap action pill at \(testWidth) pt")
+            XCTAssertEqual(
+                pillFrame.width, expectedPillWidth, accuracy: 24,
+                "Action pill should match adaptive width (\(expectedPillWidth) pt) at \(testWidth) pt, got \(pillFrame.width)")
+            XCTAssertLessThan(pillFrame.maxX, danmakuFrame.minX, "Action pill must not overlap Danmaku at \(testWidth) pt")
+            XCTAssertLessThanOrEqual(danmakuFrame.maxX, testWidth + 1, "Danmaku must stay inside \(testWidth) pt bounds")
+            XCTAssertLessThanOrEqual(abs(backFrame.midY - pillFrame.midY), 2.5, "Back and pill should align vertically at \(testWidth) pt")
+            XCTAssertLessThanOrEqual(abs(danmakuFrame.midY - pillFrame.midY), 2.5, "Danmaku and pill should align vertically at \(testWidth) pt")
+        }
     }
+
     func testLiftNeverMovesThePicturePastTheTop() {
         let size = CGSize(width: 390, height: 420)
         let ratio: CGFloat = 1.06
         let lift = PortraitFeedChromePolicy.videoLift(containerSize: size, aspectRatio: ratio)
         XCTAssertEqual(lift, (size.height - size.width / ratio) / 2, accuracy: 0.001)
         XCTAssertEqual(PortraitFeedChromePolicy.videoLift(containerSize: CGSize(width: 844, height: 390), aspectRatio: 16.0 / 9.0), 0)
+    }
+    @MainActor func testSingleVideoPortraitSessionDisablesVerticalPagingAndContinuation() {
+        let first = video("BV1singleA", dimension: VideoDimension(width: 1080, height: 1920, rotate: 0))
+        let second = video("BV1singleB", dimension: VideoDimension(width: 1080, height: 1920, rotate: 0))
+        let source = FakePortraitFeedSource(videos: [first, second])
+        let session = PortraitFeedSession(
+            startVideo: first, candidates: [first, second], source: source, allowsVerticalPaging: false)
+        XCTAssertFalse(session.allowsVerticalPaging)
+        XCTAssertEqual(session.items.map(\.bvid), ["BV1singleA"])
+        XCTAssertNil(session.neighbor(.next))
+        XCTAssertNil(session.neighbor(.previous))
+        XCTAssertFalse(session.canLoadMore)
+        XCTAssertFalse(session.beginPagingGesture())
+    }
+    @MainActor func testVerticalOnlyFilterTrimsNonVerticalUpcomingItemsAndFiltersIncomingPages() {
+        let current = video("BV1curr", dimension: VideoDimension(width: 1920, height: 1080, rotate: 0))
+        let nextHorizontal = video("BV1horiz", dimension: VideoDimension(width: 1920, height: 1080, rotate: 0))
+        let nextVertical = video("BV1vert", dimension: VideoDimension(width: 1080, height: 1920, rotate: 0))
+        let session = PortraitFeedSession(
+            startVideo: current, candidates: [current, nextHorizontal, nextVertical], source: nil,
+            providers: [], allowsVerticalPaging: true, verticalOnlyFilter: false)
+        XCTAssertEqual(session.items.map(\.bvid), ["BV1curr", "BV1horiz", "BV1vert"])
+        session.setVerticalOnlyFilter(true)
+        XCTAssertTrue(session.verticalOnlyFilter)
+        XCTAssertEqual(session.items.map(\.bvid), ["BV1curr", "BV1vert"])
+
+        let incoming = PortraitFeedPagingPolicy.freshItems(
+            [
+                video("BV1inH", dimension: VideoDimension(width: 1920, height: 1080, rotate: 0)),
+                video("BV1inV", dimension: VideoDimension(width: 720, height: 1280, rotate: 0)),
+                video("BV1inUnknown", dimension: nil),
+            ], knownBVIDs: Set(session.items.map(\.bvid)), watchedBVIDs: [], verticalOnly: true)
+        XCTAssertEqual(incoming.map(\.bvid), ["BV1inV"])
+    }
+    @MainActor func testPortraitVerticalOnlyPreferenceDefaultsOffAndPersists() throws {
+        let suite = "cc.bili.tests.portraitVerticalOnly.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = LibraryStore(userDefaults: defaults)
+        XCTAssertFalse(store.portraitFeedVerticalOnlyEnabled)
+        store.setPortraitFeedVerticalOnlyEnabled(true)
+        let restored = LibraryStore(userDefaults: defaults)
+        XCTAssertTrue(restored.portraitFeedVerticalOnlyEnabled)
+    }
+    func testLandscapeFullscreenButtonTopSitsBelowLandscapeFrameAndHidesForVertical() throws {
+        let screen = CGSize(width: 430, height: 932)
+        // Vertical 9:16 and square 1:1 videos never show the landscape fullscreen button.
+        XCTAssertNil(
+            PortraitFeedChromePolicy.landscapeFullscreenButtonTop(
+                containerSize: screen, aspectRatio: 9.0 / 16.0, bottomOverlayReserve: 240))
+        XCTAssertNil(
+            PortraitFeedChromePolicy.landscapeFullscreenButtonTop(
+                containerSize: screen, aspectRatio: 1.0, bottomOverlayReserve: 240))
+
+        // 16:9 landscape video places the button 16 pt below the lifted picture frame.
+        let ratio: CGFloat = 16.0 / 9.0
+        let lift = PortraitFeedChromePolicy.videoLift(containerSize: screen, aspectRatio: ratio)
+        let pictureBottom = (screen.height + screen.width / ratio) / 2 - lift
+        let top = try XCTUnwrap(
+            PortraitFeedChromePolicy.landscapeFullscreenButtonTop(
+                containerSize: screen, aspectRatio: ratio, bottomOverlayReserve: 240))
+        XCTAssertEqual(top, pictureBottom + PortraitFeedChromePolicy.landscapeFullscreenButtonPictureGap, accuracy: 0.5)
+
+        // Compact screen clamps above the bottom overlay reserve.
+        let clamped = try XCTUnwrap(
+            PortraitFeedChromePolicy.landscapeFullscreenButtonTop(
+                containerSize: CGSize(width: 375, height: 667), aspectRatio: ratio, bottomOverlayReserve: 300))
+        XCTAssertLessThanOrEqual(
+            clamped + PortraitFeedChromePolicy.landscapeFullscreenButtonHeight, 667 - 300 - 12 + 0.5)
+    }
+    func testPortraitFeedSkipsRotationChromePrewarmAndUnifiesLayoutAcrossAutomaticAndSwipeModes() {
+        XCTAssertFalse(
+            PortraitFeedChromePolicy.shouldPrewarmRotationChrome(isPortraitFeedActive: true),
+            "Portrait feed must skip rotation chrome prewarm so pinned UI and native toolbars never flash 0.25s after first frame")
+        XCTAssertTrue(PortraitFeedChromePolicy.shouldPrewarmRotationChrome(isPortraitFeedActive: false))
+        XCTAssertTrue(
+            PortraitFeedChromePolicy.usesUnifiedPortraitToolbarLayout(
+                isPortraitFeedActive: true, allowsVerticalPaging: true),
+            "Swipe-feed mode uses the unified portrait dual-toolbar layout")
+        XCTAssertTrue(
+            PortraitFeedChromePolicy.usesUnifiedPortraitToolbarLayout(
+                isPortraitFeedActive: true, allowsVerticalPaging: false),
+            "Home automatic portrait videos and portrait single-video mode must share the exact same UI layout while disabling vertical paging")
+        XCTAssertFalse(
+            PortraitFeedChromePolicy.usesUnifiedPortraitToolbarLayout(
+                isPortraitFeedActive: false, allowsVerticalPaging: false))
+    }
+    @MainActor func testViewModelHolderPreseedsPortraitToolbarSynchronouslyForSingleAndSwipeModes() throws {
+        let suite = "cc.bili.tests.portraitToolbarPreseed.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        XCTAssertTrue(LibraryStore.storedPortraitFeedControlsPinned(userDefaults: defaults))
+
+        let store = LibraryStore(userDefaults: defaults)
+        store.setShowsVideoDetailActionCounts(true)
+        let deps = AppDependencies()
+        let seed = VideoItem(
+            bvid: "BV1seed123", aid: 42, title: "Seed Portrait Video", pic: nil, desc: nil, duration: 90,
+            pubdate: nil, owner: nil, stat: VideoStat(view: 1000, reply: 12, like: 520, coin: 18, favorite: 99),
+            cid: 77, pages: nil, dimension: VideoDimension(width: 1080, height: 1920, rotate: 0))
+
+        // Automatic / single-video portrait mode: same UI layout, paging disabled.
+        let singleSession = PortraitFeedSession(
+            startVideo: seed, candidates: [seed], source: nil, allowsVerticalPaging: false)
+        let singleHolder = VideoDetailViewModelHolder()
+        singleHolder.configure(
+            seedVideo: seed, api: deps.api, libraryStore: store, sessionStore: deps.sessionStore,
+            sponsorBlockService: deps.sponsorBlockService, portraitFeed: singleSession)
+        let singleVM = try XCTUnwrap(singleHolder.viewModel)
+        XCTAssertTrue(singleVM.portraitFeedTopToolbarModel.isPortraitFeedActive)
+        XCTAssertTrue(singleVM.portraitFeedTopToolbarModel.isSwipeFeedMode)
+        XCTAssertFalse(singleVM.portraitFeedTopToolbarModel.showsHomePageSwitcher)
+        XCTAssertTrue(singleVM.portraitFeedTopToolbarModel.isBottomBarVisible)
+        XCTAssertEqual(singleVM.portraitFeedTopToolbarModel.interactionCounts?.likes, "520")
+        XCTAssertFalse(singleVM.allowsPortraitFeedPaging, "Single-video portrait mode must keep vertical paging disabled")
+
+        // Portrait playback always starts with controls visible (single tap toggles hide/show) without a pinned toggle.
+        store.setPortraitFeedControlsPinned(false)
+        let swipeSession = PortraitFeedSession(
+            startVideo: seed, candidates: [seed], source: nil, allowsVerticalPaging: true)
+        let swipeHolder = VideoDetailViewModelHolder()
+        swipeHolder.configure(
+            seedVideo: seed, api: deps.api, libraryStore: store, sessionStore: deps.sessionStore,
+            sponsorBlockService: deps.sponsorBlockService, portraitFeed: swipeSession)
+        let swipeVM = try XCTUnwrap(swipeHolder.viewModel)
+        XCTAssertTrue(swipeVM.portraitFeedTopToolbarModel.isPortraitFeedActive)
+        XCTAssertTrue(swipeVM.portraitFeedTopToolbarModel.isSwipeFeedMode)
+        XCTAssertTrue(swipeVM.portraitFeedTopToolbarModel.showsHomePageSwitcher)
+        XCTAssertTrue(swipeVM.portraitFeedTopToolbarModel.isBottomBarVisible)
+        XCTAssertTrue(swipeVM.allowsPortraitFeedPaging)
+    }
+    @MainActor func testLightModeDarkBarAppearanceHoldOverridesAndRestoresNavigationAndToolbar() {
+        let nav = UINavigationController(rootViewController: UIViewController())
+        nav.setToolbarHidden(false, animated: false)
+        nav.navigationBar.overrideUserInterfaceStyle = .light
+        nav.toolbar.overrideUserInterfaceStyle = .light
+        let holder = NSObject()
+
+        VideoDetailEdgeEffectContainerAppearance.shared.hold(nav.navigationBar, style: .dark, for: holder)
+        VideoDetailEdgeEffectContainerAppearance.shared.hold(nav.toolbar, style: .dark, for: holder)
+        XCTAssertEqual(nav.navigationBar.overrideUserInterfaceStyle, .dark)
+        XCTAssertEqual(nav.toolbar.overrideUserInterfaceStyle, .dark)
+
+        VideoDetailEdgeEffectContainerAppearance.shared.release(nav.navigationBar, for: holder)
+        VideoDetailEdgeEffectContainerAppearance.shared.release(nav.toolbar, for: holder)
+        XCTAssertEqual(nav.navigationBar.overrideUserInterfaceStyle, .light)
+        XCTAssertEqual(nav.toolbar.overrideUserInterfaceStyle, .light)
+    }
+    func testDetailPortraitEntryShowsOnlyForClassicPortraitVideoOrCollapsedPortraitSession() {
+        let portraitRatio: CGFloat = 9.0 / 16.0
+        let landscapeRatio: CGFloat = 16.0 / 9.0
+        let squareRatio: CGFloat = 1.0
+
+        // Classic mode: only portrait videos show the entry button.
+        XCTAssertTrue(
+            PortraitFeedChromePolicy.showsDetailPortraitEntry(
+                mode: .classic, hasExistingPortraitSession: false, videoAspectRatio: portraitRatio))
+        XCTAssertFalse(
+            PortraitFeedChromePolicy.showsDetailPortraitEntry(
+                mode: .classic, hasExistingPortraitSession: false, videoAspectRatio: landscapeRatio))
+        XCTAssertFalse(
+            PortraitFeedChromePolicy.showsDetailPortraitEntry(
+                mode: .classic, hasExistingPortraitSession: false, videoAspectRatio: squareRatio))
+        XCTAssertFalse(
+            PortraitFeedChromePolicy.showsDetailPortraitEntry(
+                mode: .classic, hasExistingPortraitSession: false, videoAspectRatio: 0))
+
+        // Automatic / Portrait modes without an existing portrait session: never show.
+        XCTAssertFalse(
+            PortraitFeedChromePolicy.showsDetailPortraitEntry(
+                mode: .automatic, hasExistingPortraitSession: false, videoAspectRatio: landscapeRatio))
+        XCTAssertFalse(
+            PortraitFeedChromePolicy.showsDetailPortraitEntry(
+                mode: .automatic, hasExistingPortraitSession: false, videoAspectRatio: portraitRatio))
+        XCTAssertFalse(
+            PortraitFeedChromePolicy.showsDetailPortraitEntry(
+                mode: .portrait, hasExistingPortraitSession: false, videoAspectRatio: landscapeRatio))
+        XCTAssertFalse(
+            PortraitFeedChromePolicy.showsDetailPortraitEntry(
+                mode: .portrait, hasExistingPortraitSession: false, videoAspectRatio: portraitRatio))
+
+        // Returning from portrait fullscreen back to detail page: always show across modes and aspect ratios.
+        for mode in HomeVideoPlaybackMode.allCases {
+            XCTAssertTrue(
+                PortraitFeedChromePolicy.showsDetailPortraitEntry(
+                    mode: mode, hasExistingPortraitSession: true, videoAspectRatio: landscapeRatio))
+            XCTAssertTrue(
+                PortraitFeedChromePolicy.showsDetailPortraitEntry(
+                    mode: mode, hasExistingPortraitSession: true, videoAspectRatio: portraitRatio))
+        }
+    }
+    func testPortraitFeedHomeSwitcherPolicyShowsOnlyInSwipeFeedAndPreservesCustomMenuOrder() {
+        XCTAssertTrue(
+            PortraitFeedChromePolicy.showsHomePageSwitcher(isPortraitFeedActive: true, allowsVerticalPaging: true))
+        XCTAssertFalse(
+            PortraitFeedChromePolicy.showsHomePageSwitcher(isPortraitFeedActive: true, allowsVerticalPaging: false))
+        XCTAssertFalse(
+            PortraitFeedChromePolicy.showsHomePageSwitcher(isPortraitFeedActive: false, allowsVerticalPaging: true))
+
+        XCTAssertEqual(
+            PortraitFeedChromePolicy.homeSwitcherMenuOptions(for: [.live, .portraitStream, .recommend]),
+            [.live, .portraitStream, .recommend])
+        XCTAssertEqual(
+            PortraitFeedChromePolicy.homeSwitcherMenuOptions(for: [.popular, .live]),
+            [.popular, .live, .portraitStream])
+        XCTAssertEqual(PortraitFeedChromePolicy.collapseToDetailSymbolName, "rectangle.topthird.inset.filled")
+        XCTAssertNotNil(UIImage(systemName: PortraitFeedChromePolicy.collapseToDetailSymbolName))
+        XCTAssertEqual(HomePageOption.portraitStream.systemImage, "play.square.stack")
+        XCTAssertNotNil(UIImage(systemName: HomePageOption.portraitStream.systemImage))
+
+        // Dedicated 「刷视频」 pushes a real PortraitFeedDetailRoute onto NavigationStack so iOS's official
+        // interactive/content global swipe-back returns smoothly to 「刷视频」.
+        XCTAssertTrue(PortraitFeedChromePolicy.opensDetailViaNavigationPush(allowsVerticalPaging: true))
+        XCTAssertFalse(PortraitFeedChromePolicy.opensDetailViaNavigationPush(allowsVerticalPaging: false))
+        XCTAssertTrue(PortraitFeedChromePolicy.showsPortraitSwipeFeedReturnButton(returnsToPortraitSwipeFeedOnPop: true))
+        XCTAssertFalse(
+            PortraitFeedChromePolicy.showsPortraitSwipeFeedReturnButton(returnsToPortraitSwipeFeedOnPop: false))
+
+        // When Home default page is 「视频流」, dedicated 「视频流」 replaces bottom-left Back with Settings and
+        // top-right Settings with Home-style Messages avatar button.
+        let allOptions = HomePageOption.defaultOrder
+        XCTAssertTrue(
+            PortraitFeedChromePolicy.usesDefaultHomeStreamChrome(
+                showsHomePageSwitcher: true, defaultHomePage: .portraitStream, visibleHomeOptions: allOptions))
+        XCTAssertFalse(
+            PortraitFeedChromePolicy.usesDefaultHomeStreamChrome(
+                showsHomePageSwitcher: false, defaultHomePage: .portraitStream, visibleHomeOptions: allOptions))
+        XCTAssertFalse(
+            PortraitFeedChromePolicy.usesDefaultHomeStreamChrome(
+                showsHomePageSwitcher: true, defaultHomePage: .recommend, visibleHomeOptions: allOptions))
+        XCTAssertFalse(
+            PortraitFeedChromePolicy.usesDefaultHomeStreamChrome(
+                showsHomePageSwitcher: true, defaultHomePage: .portraitStream,
+                visibleHomeOptions: [.recommend, .popular]))
+
+        // Top-leading Home switcher pill (`视频流 ⌄`) shows ONLY when Home default page is `.portraitStream`.
+        XCTAssertTrue(
+            PortraitFeedChromePolicy.showsTopBarHomeSwitcherPill(
+                isPortraitFeedActive: true, allowsVerticalPaging: true,
+                defaultHomePage: .portraitStream, visibleHomeOptions: allOptions))
+        for nonStreamDefault in [HomePageOption.recommend, .popular, .live] {
+            XCTAssertFalse(
+                PortraitFeedChromePolicy.showsTopBarHomeSwitcherPill(
+                    isPortraitFeedActive: true, allowsVerticalPaging: true,
+                    defaultHomePage: nonStreamDefault, visibleHomeOptions: allOptions),
+                "Home switcher pill must stay hidden when default Home page is \(nonStreamDefault.title)")
+        }
+        XCTAssertFalse(
+            PortraitFeedChromePolicy.showsTopBarHomeSwitcherPill(
+                isPortraitFeedActive: true, allowsVerticalPaging: false,
+                defaultHomePage: .portraitStream, visibleHomeOptions: allOptions))
+        XCTAssertFalse(
+            PortraitFeedChromePolicy.showsTopBarHomeSwitcherPill(
+                isPortraitFeedActive: true, allowsVerticalPaging: true,
+                defaultHomePage: .portraitStream, visibleHomeOptions: [.recommend, .popular]))
+        let seed = video("BV1routeA")
+        let route1 = PortraitFeedDetailRoute(video: seed, initialResumeTime: 18.5)
+        let route2 = PortraitFeedDetailRoute(video: seed, initialResumeTime: 18.5)
+        XCTAssertNotEqual(route1, route2)
+        XCTAssertEqual(route1.initialResumeTime, 18.5)
+
+        // Landscape fullscreen transition center matches PortraitFeedChromePolicy.videoLift (41% screen height)
+        // when returning to / entering from portrait feed, and stays at midY for regular detail pages.
+        let portraitBounds = CGRect(x: 0, y: 0, width: 393, height: 852)
+        let expectedLift = PortraitFeedChromePolicy.videoLift(containerSize: portraitBounds.size, aspectRatio: 16.0 / 9.0)
+        XCTAssertGreaterThan(expectedLift, 70)
+        let liftedCenter = VideoFullscreenTransitionGeometry.portraitInlineVideoCenter(
+            in: portraitBounds, aspectRatio: 16.0 / 9.0, appliesPortraitFeedLift: true)
+        XCTAssertEqual(liftedCenter.x, portraitBounds.midX, accuracy: 0.01)
+        XCTAssertEqual(liftedCenter.y, portraitBounds.midY - expectedLift, accuracy: 0.01)
+
+        let regularCenter = VideoFullscreenTransitionGeometry.portraitInlineVideoCenter(
+            in: portraitBounds, aspectRatio: 16.0 / 9.0, appliesPortraitFeedLift: false)
+        XCTAssertEqual(regularCenter, CGPoint(x: portraitBounds.midX, y: portraitBounds.midY))
+
+        let verticalCenter = VideoFullscreenTransitionGeometry.portraitInlineVideoCenter(
+            in: portraitBounds, aspectRatio: 9.0 / 16.0, appliesPortraitFeedLift: true)
+        XCTAssertEqual(verticalCenter, CGPoint(x: portraitBounds.midX, y: portraitBounds.midY))
+    }
+    @MainActor func testSwipeFeedTopBarRendersLeadingHomeSwitcherPillAndCollapseButtonWithoutOverlap() async throws {
+        let toolbarModel = PortraitFeedTopToolbarModel()
+        toolbarModel.update(
+            isPortraitFeedActive: true, isSwipeFeedMode: true, showsHomePageSwitcher: true, isVisible: true,
+            interactionCounts: nil)
+        let interactionStore = VideoDetailInteractionRenderStore()
+
+        let deps = AppDependencies()
+        let root = NavigationStack {
+            Color.black
+                .ignoresSafeArea()
+                .modifier(PortraitFeedTopToolbarModifier(model: toolbarModel, interactionStore: interactionStore))
+                .toolbarBackground(.hidden, for: .navigationBar)
+                .toolbarColorScheme(.dark, for: .navigationBar)
+                .environmentObject(deps.sessionStore)
+                .environment(\.visibleHomePageOptions, [.recommend, .popular, .live, .portraitStream])
+                .environment(\.defaultHomePageOption, .portraitStream)
+        }
+        let host = UIHostingController(rootView: root)
+        let frame = CGRect(x: 0, y: 0, width: 393, height: 852)
+        let window: UIWindow
+        if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first {
+            window = UIWindow(windowScene: scene)
+            window.frame = frame
+        } else {
+            window = UIWindow(frame: frame)
+        }
+        window.overrideUserInterfaceStyle = .dark
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+
+        host.view.layoutIfNeeded()
+        try? await Task.sleep(for: .milliseconds(300))
+
+        func findNavigationController(in vc: UIViewController) -> UINavigationController? {
+            if let nav = vc as? UINavigationController { return nav }
+            for child in vc.children {
+                if let found = findNavigationController(in: child) { return found }
+            }
+            return nil
+        }
+
+        let nav = try XCTUnwrap(findNavigationController(in: host))
+        let topItem = try XCTUnwrap(nav.topViewController?.navigationItem)
+        let leadingItems = (topItem.leadingItemGroups.flatMap(\.barButtonItems)) + (topItem.leftBarButtonItems ?? [])
+        let trailingItems = (topItem.trailingItemGroups.flatMap(\.barButtonItems)) + (topItem.rightBarButtonItems ?? [])
+        let nonSpacerLeadingItems = leadingItems.filter { $0.customView != nil || $0.image != nil || $0.menu != nil }
+        let nonSpacerTrailingItems = trailingItems.filter { $0.customView != nil || $0.image != nil || $0.menu != nil }
+        XCTAssertGreaterThanOrEqual(
+            nonSpacerLeadingItems.count, 2,
+            "Swipe-feed top-leading bar must mount both Home switcher pill and collapse button with clear glass; leadingGroups=\(topItem.leadingItemGroups.count), leadingItems=\(leadingItems.map { ($0.hidesSharedBackground, $0.customView != nil, $0.image != nil, $0.menu != nil) })")
+        XCTAssertGreaterThanOrEqual(
+            nonSpacerTrailingItems.count, 1,
+            "Swipe-feed top-trailing bar must mount settings button with clear glass")
+        for item in nonSpacerLeadingItems + nonSpacerTrailingItems {
+            XCTAssertTrue(
+                item.hidesSharedBackground,
+                "Top bar items must hide .regular shared background to render pure .clear Liquid Glass")
+        }
+
+        let navBar = nav.navigationBar
+        func collectInteractiveFrames(in view: UIView) -> [CGRect] {
+            var result: [CGRect] = []
+            if view is UIControl || view.accessibilityIdentifier?.hasPrefix("ui.player.") == true {
+                let rect = view.convert(view.bounds, to: window)
+                if rect.width >= 20, rect.height >= 20, !view.isHidden, view.alpha > 0.01 {
+                    result.append(rect)
+                }
+                return result
+            }
+            for sub in view.subviews {
+                result.append(contentsOf: collectInteractiveFrames(in: sub))
+            }
+            return result
+        }
+        var visibleFrames = collectInteractiveFrames(in: navBar)
+        for item in nonSpacerLeadingItems + nonSpacerTrailingItems {
+            guard let customView = item.customView, customView.window != nil else { continue }
+            let rect = customView.convert(customView.bounds, to: window)
+            if rect.width >= 20, rect.height >= 20, !visibleFrames.contains(where: { abs($0.minX - rect.minX) < 6 }) {
+                visibleFrames.append(rect)
+            }
+        }
+        visibleFrames.sort { $0.minX < $1.minX }
+
+        XCTAssertGreaterThanOrEqual(
+            visibleFrames.count, 3,
+            "Top bar must render Home switcher pill, collapse button, and trailing settings button, got \(visibleFrames)")
+        guard visibleFrames.count >= 3 else { return }
+        let switcherFrame = visibleFrames[0]
+        let collapseFrame = visibleFrames[1]
+        let settingsFrame = visibleFrames[visibleFrames.count - 1]
+        XCTAssertGreaterThan(switcherFrame.width, 55, "Home switcher pill should be wider than a circular icon button")
+        XCTAssertLessThan(switcherFrame.maxX, collapseFrame.minX, "Home switcher pill must not overlap collapse button")
+        XCTAssertLessThan(collapseFrame.maxX, settingsFrame.minX, "Collapse button must not overlap settings button")
+    }
+
+    @MainActor func testSwipeFeedTopBarHidesHomeSwitcherPillWhenDefaultHomePageIsNotPortraitStream() async throws {
+        let toolbarModel = PortraitFeedTopToolbarModel()
+        toolbarModel.update(
+            isPortraitFeedActive: true, isSwipeFeedMode: true, showsHomePageSwitcher: true, isVisible: true,
+            interactionCounts: nil)
+        let interactionStore = VideoDetailInteractionRenderStore()
+
+        let root = NavigationStack {
+            Color.black
+                .ignoresSafeArea()
+                .modifier(PortraitFeedTopToolbarModifier(model: toolbarModel, interactionStore: interactionStore))
+                .toolbarBackground(.hidden, for: .navigationBar)
+                .toolbarColorScheme(.dark, for: .navigationBar)
+                .environment(\.visibleHomePageOptions, [.recommend, .popular, .live, .portraitStream])
+                .environment(\.defaultHomePageOption, .recommend)
+        }
+        let host = UIHostingController(rootView: root)
+        let frame = CGRect(x: 0, y: 0, width: 393, height: 852)
+        let window: UIWindow
+        if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first {
+            window = UIWindow(windowScene: scene)
+            window.frame = frame
+        } else {
+            window = UIWindow(frame: frame)
+        }
+        window.overrideUserInterfaceStyle = .dark
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+
+        host.view.layoutIfNeeded()
+        try? await Task.sleep(for: .milliseconds(300))
+
+        func findNavigationController(in vc: UIViewController) -> UINavigationController? {
+            if let nav = vc as? UINavigationController { return nav }
+            for child in vc.children {
+                if let found = findNavigationController(in: child) { return found }
+            }
+            return nil
+        }
+
+        let nav = try XCTUnwrap(findNavigationController(in: host))
+        let topItem = try XCTUnwrap(nav.topViewController?.navigationItem)
+        let leadingItems = (topItem.leadingItemGroups.flatMap(\.barButtonItems)) + (topItem.leftBarButtonItems ?? [])
+        let trailingItems = (topItem.trailingItemGroups.flatMap(\.barButtonItems)) + (topItem.rightBarButtonItems ?? [])
+        let nonSpacerLeadingItems = leadingItems.filter { $0.customView != nil || $0.image != nil || $0.menu != nil }
+        let nonSpacerTrailingItems = trailingItems.filter { $0.customView != nil || $0.image != nil || $0.menu != nil }
+        XCTAssertEqual(
+            nonSpacerLeadingItems.count, 1,
+            "When Home default page is not 视频流, top-leading bar must render only the collapse button without the Home switcher pill")
+        XCTAssertGreaterThanOrEqual(
+            nonSpacerTrailingItems.count, 1,
+            "Top-trailing bar must still render the settings button")
+        for item in nonSpacerLeadingItems + nonSpacerTrailingItems {
+            XCTAssertTrue(
+                item.hidesSharedBackground,
+                "Top bar items must hide .regular shared background to render pure .clear Liquid Glass")
+        }
+    }
+
+    @MainActor func testPortraitFeedLandscapePlaybackSettingsAndCommentSheetsLockToSingleDetent() async throws {
+        struct SettingsItem: Identifiable { let id = "settings" }
+        struct CommentItem: Identifiable { let id = "comments" }
+        final class Driver: ObservableObject {
+            @Published var settingsItem: SettingsItem?
+            @Published var commentItem: CommentItem?
+            @Published var settingsPath: [Int] = []
+        }
+        struct Host: View {
+            @ObservedObject var driver: Driver
+            let context: AppVideoSheetContext
+            var body: some View {
+                Color.black
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .appFullWidthVideoSheet(
+                        item: $driver.settingsItem,
+                        context: context,
+                        kind: .mediumOrLarge,
+                        anchorsToSplitPlayerColumn: true
+                    ) { _ in
+                        NavigationStack(path: $driver.settingsPath) {
+                            List {
+                                Text("播放设置内容")
+                            }
+                            .appNativeSheetRootChrome(title: "播放设置") {
+                                driver.settingsItem = nil
+                            }
+                            .navigationDestination(for: Int.self) { _ in
+                                Text("清晰度子页")
+                                    .applyManagedStackedBelowVideoDetents()
+                            }
+                        }
+                    }
+                    .appFullWidthCommentSheet(item: $driver.commentItem) { _ in
+                        CommentOwnerProfileNavigationContainer(title: "评论") {
+                            ScrollView {
+                                Text("评论内容")
+                            }
+                        }
+                        .commentSheetPresentation(onDismiss: { driver.commentItem = nil }, onRefresh: {})
+                    }
+                    .environment(\.appVideoSheetContext, context)
+            }
+        }
+
+        let windowScene = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .first
+        let bounds = windowScene?.screen.bounds ?? CGRect(x: 0, y: 0, width: 440, height: 956)
+        let context = AppVideoSheetContext(
+            adaptiveMode: .fullscreen,
+            horizontalSizeClassIsRegular: false,
+            usesDuoFoldedHorizontalBounds: false,
+            usesFullscreenLayout: true,
+            containerWidth: bounds.width,
+            containerHeight: bounds.height,
+            playerBottomY: bounds.height,
+            playerCenterX: bounds.width / 2,
+            videoAspectRatio: 16.0 / 9.0,
+            isPortraitFeedPresentationActive: true
+        )
+        let driver = Driver()
+        let hostVC = UIHostingController(rootView: Host(driver: driver, context: context))
+        let window = windowScene.map(UIWindow.init(windowScene:)) ?? UIWindow(frame: bounds)
+        window.frame = bounds
+        window.rootViewController = hostVC
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        try await Task.sleep(for: .milliseconds(250))
+
+        // 1) 验证视频流横屏视频的「播放设置」弹窗锁定为单一 65% 高度档位，且推入子页不退化为多档
+        driver.settingsItem = SettingsItem()
+        for _ in 0..<25 where hostVC.presentedViewController == nil {
+            try await Task.sleep(for: .milliseconds(80))
+        }
+        let settingsVC = try XCTUnwrap(hostVC.presentedViewController)
+        try await Task.sleep(for: .milliseconds(450))
+        let settingsSheet = try XCTUnwrap(settingsVC.sheetPresentationController)
+        let settingsHeight = settingsVC.view.bounds.height
+        XCTAssertEqual(
+            settingsSheet.detents.count, 1,
+            "视频流横屏视频播放设置弹窗应仅保留 1 个固定高度档位，实测 \(settingsSheet.detents.map(\.identifier.rawValue))")
+        XCTAssertFalse(
+            settingsSheet.detents.contains { $0.identifier == .large || $0.identifier == .medium },
+            "视频流横屏视频播放设置弹窗不得退化为系统 .medium/.large 档位")
+
+        driver.settingsPath = [1]
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertEqual(
+            settingsSheet.detents.count, 1,
+            "视频流播放设置推入二级子页后仍应保持单一固定高度档位")
+
+        driver.settingsPath = []
+        driver.settingsItem = nil
+        for _ in 0..<25 where hostVC.presentedViewController != nil {
+            try await Task.sleep(for: .milliseconds(80))
+        }
+
+        // 2) 验证同一视频流横屏视频的「评论」弹窗同样锁定为单一 65% 高度档位，且高度与播放设置一致
+        driver.commentItem = CommentItem()
+        for _ in 0..<25 where hostVC.presentedViewController == nil {
+            try await Task.sleep(for: .milliseconds(80))
+        }
+        let commentVC = try XCTUnwrap(hostVC.presentedViewController)
+        try await Task.sleep(for: .milliseconds(450))
+        let commentSheet = try XCTUnwrap(commentVC.sheetPresentationController)
+        let commentHeight = commentVC.view.bounds.height
+        XCTAssertEqual(
+            commentSheet.detents.count, 1,
+            "视频流横屏视频评论弹窗应仅保留 1 个固定高度档位，实测 \(commentSheet.detents.map(\.identifier.rawValue))")
+        XCTAssertFalse(
+            commentSheet.detents.contains { $0.identifier == .large || $0.identifier == .medium },
+            "视频流横屏视频评论弹窗不得包含系统 .medium/.large 展开档位")
+        XCTAssertEqual(
+            settingsHeight, commentHeight, accuracy: 8,
+            "视频流横屏视频播放设置高度(\(settingsHeight))应与评论弹窗高度(\(commentHeight))一致")
+    }
+
+    @MainActor func testPortraitFeedNativeGlassBarsResolveDarkTraitAndStayDarkInLightMode() async throws {
+        final class StateDriver: ObservableObject {
+            @Published var path: [Int] = [1]
+            @Published var isPortraitDarkChromeActive = true
+            var observedRootScheme: ColorScheme?
+            var observedSheetContentScheme: ColorScheme?
+        }
+        struct RootSchemeProbe: View {
+            @Environment(\.colorScheme) private var colorScheme
+            let onReport: (ColorScheme) -> Void
+            var body: some View {
+                Color.white
+                    .onAppear { onReport(colorScheme) }
+                    .onChange(of: colorScheme) { _, next in onReport(next) }
+            }
+        }
+        struct SheetSchemeProbe: View {
+            @Environment(\.appContentColorScheme) private var appContentColorScheme
+            let onReport: (ColorScheme?) -> Void
+            var body: some View {
+                Color.black
+                    .ignoresSafeArea()
+                    .onAppear { onReport(appContentColorScheme) }
+                    .onChange(of: appContentColorScheme) { _, next in onReport(next) }
+            }
+        }
+        struct RealRootHost: View {
+            @ObservedObject var driver: StateDriver
+            let toolbarModel: PortraitFeedTopToolbarModel
+            let interactionStore: VideoDetailInteractionRenderStore
+            @State private var isPortraitFeedDarkChromeRequested = false
+            var body: some View {
+                TabView(selection: .constant(0)) {
+                    Tab("首页", systemImage: "house", value: 0) {
+                        NavigationStack(path: $driver.path) {
+                            RootSchemeProbe { driver.observedRootScheme = $0 }
+                                .toolbarBackground(.hidden, for: .navigationBar)
+                                .toolbarColorScheme(.light, for: .navigationBar)
+                                .navigationDestination(for: Int.self) { _ in
+                                    SheetSchemeProbe { driver.observedSheetContentScheme = $0 }
+                                        .modifier(
+                                            PortraitFeedTopToolbarModifier(
+                                                model: toolbarModel, interactionStore: interactionStore)
+                                        )
+                                        .toolbarBackground(.hidden, for: .navigationBar)
+                                        .toolbarBackground(.hidden, for: .bottomBar)
+                                        .toolbarVisibility(.visible, for: .navigationBar)
+                                        .toolbarVisibility(.visible, for: .bottomBar)
+                                        .toolbarColorScheme(.dark, for: .navigationBar)
+                                        .toolbarColorScheme(.dark, for: .bottomBar)
+                                        .environment(\.colorScheme, driver.isPortraitDarkChromeActive ? .dark : .light)
+                                        .preference(
+                                            key: PortraitFeedDarkNavigationChromePreferenceKey.self,
+                                            value: driver.isPortraitDarkChromeActive)
+                                }
+                        }
+                    }
+                }
+                .environment(\.visibleHomePageOptions, [.recommend, .popular, .live, .portraitStream])
+                .environment(\.defaultHomePageOption, .recommend)
+                .environment(\.colorScheme, isPortraitFeedDarkChromeRequested ? .dark : .light)
+                .preferredColorScheme(.dark)
+                .onPreferenceChange(PortraitFeedDarkNavigationChromePreferenceKey.self) { requested in
+                    if isPortraitFeedDarkChromeRequested != requested {
+                        isPortraitFeedDarkChromeRequested = requested
+                    }
+                }
+                .environment(\.appContentColorScheme, .light)
+            }
+        }
+
+        let toolbarModel = PortraitFeedTopToolbarModel()
+        toolbarModel.update(
+            isPortraitFeedActive: true, isSwipeFeedMode: true, showsHomePageSwitcher: false, isVisible: true,
+            interactionCounts: nil)
+        let interactionStore = VideoDetailInteractionRenderStore()
+        let driver = StateDriver()
+
+        let host = UIHostingController(
+            rootView: RealRootHost(driver: driver, toolbarModel: toolbarModel, interactionStore: interactionStore))
+        let frame = CGRect(x: 0, y: 0, width: 393, height: 852)
+        let window: UIWindow
+        if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first {
+            window = UIWindow(windowScene: scene)
+            window.frame = frame
+        } else {
+            window = UIWindow(frame: frame)
+        }
+        window.overrideUserInterfaceStyle = .light
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+
+        func findNavigationController(in vc: UIViewController) -> UINavigationController? {
+            if let nav = vc as? UINavigationController { return nav }
+            for child in vc.children {
+                if let found = findNavigationController(in: child) { return found }
+            }
+            return nil
+        }
+
+        func collectPlatformGlassViews(in view: UIView, into result: inout [UIView]) {
+            if String(describing: type(of: view)).contains("UIPlatformGlassInteractionView") {
+                result.append(view)
+            }
+            for sub in view.subviews { collectPlatformGlassViews(in: sub, into: &result) }
+        }
+
+        func sampleGlassMedianRGB(in window: UIWindow, rect: CGRect) -> (r: Int, g: Int, b: Int, luma: Double, count: Int) {
+            let renderer = UIGraphicsImageRenderer(bounds: window.bounds)
+            let snapshot = renderer.image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+            guard let cgImage = snapshot.cgImage else { return (0, 0, 0, 0, 0) }
+            let width = cgImage.width
+            let height = cgImage.height
+            let bytesPerRow = width * 4
+            var rgba = [UInt8](repeating: 0, count: height * bytesPerRow)
+            guard let ctx = CGContext(
+                data: &rgba, width: width, height: height, bitsPerComponent: 8, bytesPerRow: bytesPerRow,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else { return (0, 0, 0, 0, 0) }
+            ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
+
+            let scale = snapshot.scale
+            let minX = max(0, Int((rect.minX * scale).rounded()))
+            let maxX = min(width - 1, Int((rect.maxX * scale).rounded()))
+            let minY = max(0, Int((rect.minY * scale).rounded()))
+            let maxY = min(height - 1, Int((rect.maxY * scale).rounded()))
+            var samples: [(Int, Int, Int, Double)] = []
+            for y in stride(from: minY, through: maxY, by: 2) {
+                for x in stride(from: minX, through: maxX, by: 2) {
+                    let offset = y * bytesPerRow + x * 4
+                    let r = Int(rgba[offset])
+                    let g = Int(rgba[offset + 1])
+                    let b = Int(rgba[offset + 2])
+                    let luma = (0.2126 * Double(r) + 0.7152 * Double(g) + 0.0722 * Double(b)) / 255.0
+                    if luma > 0.06 && luma < 0.75 {
+                        samples.append((r, g, b, luma))
+                    }
+                }
+            }
+            guard !samples.isEmpty else { return (0, 0, 0, 0, 0) }
+            samples.sort { $0.3 < $1.3 }
+            let m = samples[samples.count / 2]
+            return (m.0, m.1, m.2, m.3, samples.count)
+        }
+
+        host.view.layoutIfNeeded()
+        try? await Task.sleep(for: .milliseconds(350))
+        let nav = try XCTUnwrap(findNavigationController(in: host))
+
+        var glassViews: [UIView] = []
+        collectPlatformGlassViews(in: nav.view, into: &glassViews)
+        XCTAssertGreaterThanOrEqual(glassViews.count, 5, "Expected top & bottom UIPlatformGlassInteractionView platters")
+        for gv in glassViews {
+            XCTAssertEqual(
+                gv.overrideUserInterfaceStyle, .dark,
+                "Expected UIPlatformGlassInteractionView at \(gv.frame) to override to .dark in Light Mode")
+            XCTAssertEqual(
+                gv.traitCollection.userInterfaceStyle, .dark,
+                "Expected UIPlatformGlassInteractionView at \(gv.frame) to resolve .dark trait in Light Mode")
+        }
+
+        let navRect = nav.navigationBar.convert(nav.navigationBar.bounds, to: window)
+        let botRect = CGRect(x: 0, y: window.bounds.height - 95, width: window.bounds.width, height: 95)
+        let topSample = sampleGlassMedianRGB(in: window, rect: navRect)
+        let botSample = sampleGlassMedianRGB(in: window, rect: botRect)
+        XCTAssertGreaterThan(topSample.count, 500)
+        XCTAssertGreaterThan(botSample.count, 1000)
+        XCTAssertLessThan(
+            topSample.luma, 0.25,
+            "Top glass rendered milky in Light Mode: RGB(\(topSample.r),\(topSample.g),\(topSample.b)) luma=\(topSample.luma)")
+        XCTAssertLessThan(
+            botSample.luma, 0.25,
+            "Bottom glass rendered milky in Light Mode: RGB(\(botSample.r),\(botSample.g),\(botSample.b)) luma=\(botSample.luma)")
+
+        // appContentColorScheme (used by comments & playback settings sheets) must stay .light.
+        XCTAssertEqual(driver.observedSheetContentScheme, .light)
+
+        // When leaving portrait feed dark chrome, outer TabView/NavigationStack must immediately restore Light Mode.
+        driver.isPortraitDarkChromeActive = false
+        try? await Task.sleep(for: .milliseconds(350))
+        var restoredGlassViews: [UIView] = []
+        collectPlatformGlassViews(in: nav.view, into: &restoredGlassViews)
+        XCTAssertFalse(restoredGlassViews.isEmpty)
+        for gv in restoredGlassViews {
+            XCTAssertEqual(
+                gv.traitCollection.userInterfaceStyle, .light,
+                "Expected glass platters to restore to .light after exiting portrait feed dark chrome")
+        }
+    }
+
+    func testPortraitFeedHasCompleteMetadataSkipsRedundantDetailRefetchForStoryItems() {
+        let completeStoryItem = VideoItem(
+            bvid: "BV1story12345",
+            aid: 117760420028087,
+            title: "Story 视频",
+            pic: nil,
+            desc: "简介",
+            duration: 45,
+            pubdate: 1765600000,
+            owner: VideoOwner(mid: 1543008588, name: "测试UP", face: nil),
+            stat: VideoStat(view: 1000, danmaku: 10, reply: 20, like: 300, coin: 40, favorite: 50),
+            cid: 44327767658,
+            pages: nil,
+            dimension: VideoDimension(width: 1080, height: 1920, rotate: 0))
+        XCTAssertTrue(VideoDetailViewModel.hasCompletePortraitFeedMetadata(completeStoryItem))
+
+        let missingStatItem = VideoItem(
+            bvid: "BV1app1234567",
+            aid: 123456,
+            title: "常规推荐",
+            pic: nil,
+            desc: nil,
+            duration: 60,
+            pubdate: nil,
+            owner: VideoOwner(mid: 100, name: "UP", face: nil),
+            stat: nil,
+            cid: 654321,
+            pages: nil,
+            dimension: nil)
+        XCTAssertFalse(VideoDetailViewModel.hasCompletePortraitFeedMetadata(missingStatItem))
+    }
+
+    func testPortraitFeedSheetsForceDarkAppearanceEvenInLightMode() {
+        XCTAssertEqual(
+            AppSheetAppearancePolicy.resolvedColorScheme(
+                appearanceMode: .light, appContentColorScheme: .dark, inheritedColorScheme: .dark),
+            .light,
+            "CommentActionModalsModifier needs explicit forcedColorScheme when AppAppearanceMode is pinned to .light")
+        let forcedDark: ColorScheme? = .dark
+        let resolvedForPortraitFeed = forcedDark ?? AppSheetAppearancePolicy.resolvedColorScheme(
+            appearanceMode: .light, appContentColorScheme: .dark, inheritedColorScheme: .light)
+        XCTAssertEqual(resolvedForPortraitFeed, .dark)
+        let resolvedOutsidePortraitFeed = (nil as ColorScheme?) ?? AppSheetAppearancePolicy.resolvedColorScheme(
+            appearanceMode: .light, appContentColorScheme: .light, inheritedColorScheme: .light)
+        XCTAssertEqual(resolvedOutsidePortraitFeed, .light)
+    }
+
+    func testRootAppearancePolicyPreventsColdLaunchStatusBarContrastOscillationWhenSystemAppearanceUnknown() {
+        XCTAssertFalse(
+            RootAppearancePolicy.usesVideoStatusBarContrast(
+                isRequested: true,
+                contentColorScheme: .light,
+                isDuoInnerDisplay: false,
+                isDuoFoldedCoverDisplay: false,
+                hasKnownSystemAppearance: false
+            )
+        )
+        XCTAssertTrue(
+            RootAppearancePolicy.usesVideoStatusBarContrast(
+                isRequested: true,
+                contentColorScheme: .light,
+                isDuoInnerDisplay: false,
+                isDuoFoldedCoverDisplay: false,
+                hasKnownSystemAppearance: true
+            )
+        )
+        XCTAssertFalse(
+            RootAppearancePolicy.usesVideoStatusBarContrast(
+                isRequested: true,
+                contentColorScheme: .dark,
+                isDuoInnerDisplay: false,
+                isDuoFoldedCoverDisplay: false,
+                hasKnownSystemAppearance: true
+            )
+        )
+    }
+
+    func testPortraitFeedDuoVerticalBarPolicyAndClearanceAlignWithBarAxis() {
+        XCTAssertTrue(
+            PortraitFeedChromePolicy.allowsDuoVerticalBar(
+                isPortraitFeedPresentationActive: true,
+                isLayoutLandscape: false,
+                isFullscreenStageActive: false,
+                isBottomBarVisible: true))
+        XCTAssertFalse(
+            PortraitFeedChromePolicy.allowsDuoVerticalBar(
+                isPortraitFeedPresentationActive: true,
+                isLayoutLandscape: true,
+                isFullscreenStageActive: false,
+                isBottomBarVisible: true))
+        XCTAssertFalse(
+            PortraitFeedChromePolicy.allowsDuoVerticalBar(
+                isPortraitFeedPresentationActive: true,
+                isLayoutLandscape: false,
+                isFullscreenStageActive: true,
+                isBottomBarVisible: true))
+        XCTAssertFalse(
+            PortraitFeedChromePolicy.allowsDuoVerticalBar(
+                isPortraitFeedPresentationActive: true,
+                isLayoutLandscape: false,
+                isFullscreenStageActive: false,
+                isBottomBarVisible: false))
+        XCTAssertFalse(
+            PortraitFeedChromePolicy.allowsDuoVerticalBar(
+                isPortraitFeedPresentationActive: false,
+                isLayoutLandscape: false,
+                isFullscreenStageActive: false,
+                isBottomBarVisible: true))
+
+        XCTAssertFalse(
+            PortraitFeedChromePolicy.usesVerticalRightRail(
+                disablesDuoVerticalBar: true,
+                envUsesDuoVerticalBar: true,
+                detectedVerticalTrailingRail: true))
+        XCTAssertTrue(
+            PortraitFeedChromePolicy.usesVerticalRightRail(
+                disablesDuoVerticalBar: false,
+                envUsesDuoVerticalBar: true,
+                detectedVerticalTrailingRail: false))
+        XCTAssertTrue(
+            PortraitFeedChromePolicy.usesVerticalRightRail(
+                disablesDuoVerticalBar: false,
+                envUsesDuoVerticalBar: false,
+                detectedVerticalTrailingRail: true))
+        XCTAssertFalse(
+            PortraitFeedChromePolicy.usesVerticalRightRail(
+                disablesDuoVerticalBar: false,
+                envUsesDuoVerticalBar: false,
+                detectedVerticalTrailingRail: false))
+
+        XCTAssertEqual(PortraitFeedChromePolicy.swipeFeedBottomClearance(usesVerticalRightRail: true), 10)
+        XCTAssertEqual(PortraitFeedChromePolicy.swipeFeedBottomClearance(usesVerticalRightRail: false), 62)
+        XCTAssertEqual(
+            PortraitFeedChromePolicy.swipeFeedTrailingClearance(usesVerticalRightRail: false, detectedTrailingSafeInset: 84),
+            0)
+        XCTAssertEqual(
+            PortraitFeedChromePolicy.swipeFeedTrailingClearance(usesVerticalRightRail: true, detectedTrailingSafeInset: 0),
+            PortraitFeedChromePolicy.swipeFeedVerticalRailMinimumTrailingClearance)
+        XCTAssertEqual(
+            PortraitFeedChromePolicy.swipeFeedTrailingClearance(usesVerticalRightRail: true, detectedTrailingSafeInset: 84),
+            84)
+
+        // Duo unfolded inner landscape (951x669) natively supports vertical rail and honors duoBarAxis, while
+        // rotating between inner portrait (669x951) and inner landscape (951x669) keeps portrait feed active.
+        let duoInnerPortrait = CGSize(width: 669, height: 951)
+        let duoInnerLandscape = CGSize(width: 951, height: 669)
+        XCTAssertTrue(
+            AdaptiveLayoutPolicy.supportsDuoNativeVerticalBar(
+                containerSize: duoInnerLandscape, userInterfaceIdiom: .phone))
+        XCTAssertFalse(
+            AdaptiveLayoutPolicy.supportsDuoNativeVerticalBar(
+                containerSize: duoInnerPortrait, userInterfaceIdiom: .phone))
+        XCTAssertFalse(
+            AdaptiveLayoutPolicy.disablesDuoVerticalBar(
+                containerSize: duoInnerLandscape, userInterfaceIdiom: .phone, outerAxis: .vertical, innerAxis: .vertical))
+        XCTAssertTrue(
+            AdaptiveLayoutPolicy.disablesDuoVerticalBar(
+                containerSize: duoInnerLandscape, userInterfaceIdiom: .phone,
+                outerAxis: .horizontal, innerAxis: .horizontal))
+        XCTAssertEqual(
+            AdaptiveLayoutPolicy.splitDetailRotationFullscreenAction(
+                from: duoInnerPortrait, to: duoInnerLandscape,
+                isCurrentlyInPlaceFullscreen: false, isCurrentlyPortraitFullscreen: true,
+                targetTreatsLandscapeAsSplitDetail: true, autoFullscreenEnabled: true),
+            .keepCurrent)
+    }
+
+    func testDuoInnerLandscapeFullscreenExitKeepsImmersiveChromeAndNeverFlashesCompactBottomBar() {
+        // Duo unfolded inner landscape (951x669) in horizontal-bar mode (or iPad split): exiting in-place fullscreen
+        // must keep immersive chrome true so the native compact bottom bar (Back + 简介/评论) never flashes over Intro.
+        XCTAssertTrue(
+            VideoDetailImmersiveChromePolicy.shouldUseImmersiveChrome(
+                isLandscapeFullscreen: false,
+                isPortraitFullscreen: false,
+                isInPlaceFullscreen: true,
+                isPortraitFeedPresentationActive: false,
+                ignoresTemporaryStageFullscreen: true,
+                isTwoColumnSplit: true,
+                usesDuoVerticalRailInTwoColumnSplit: false))
+        // Duo unfolded inner landscape (951x669) in vertical-rail mode: exiting in-place fullscreen restores the
+        // right vertical rail (Back + Comment + Danmaku, no 简介/评论 switcher).
+        XCTAssertFalse(
+            VideoDetailImmersiveChromePolicy.shouldUseImmersiveChrome(
+                isLandscapeFullscreen: false,
+                isPortraitFullscreen: false,
+                isInPlaceFullscreen: true,
+                isPortraitFeedPresentationActive: false,
+                ignoresTemporaryStageFullscreen: true,
+                isTwoColumnSplit: true,
+                usesDuoVerticalRailInTwoColumnSplit: true))
+        // Compact phone portrait: exiting fullscreen restores the compact native bottom bar.
+        XCTAssertFalse(
+            VideoDetailImmersiveChromePolicy.shouldUseImmersiveChrome(
+                isLandscapeFullscreen: false,
+                isPortraitFullscreen: true,
+                isInPlaceFullscreen: false,
+                isPortraitFeedPresentationActive: false,
+                ignoresTemporaryStageFullscreen: true,
+                isTwoColumnSplit: false,
+                usesDuoVerticalRailInTwoColumnSplit: false))
+        // PortraitFeed remains immersive when exiting a temporary landscape fullscreen stage.
+        XCTAssertTrue(
+            VideoDetailImmersiveChromePolicy.shouldUseImmersiveChrome(
+                isLandscapeFullscreen: false,
+                isPortraitFullscreen: true,
+                isInPlaceFullscreen: false,
+                isPortraitFeedPresentationActive: true,
+                ignoresTemporaryStageFullscreen: true,
+                isTwoColumnSplit: false,
+                usesDuoVerticalRailInTwoColumnSplit: false))
+
+        // Defense-in-depth: VideoDetailBottomToolbarModifier must always suppress the horizontal compact bottom bar
+        // on two-column split layouts whenever vertical right rail is inactive.
+        XCTAssertTrue(
+            VideoDetailBottomToolbarModifier.suppressesBottomToolbar(
+                isHidden: false, isTwoColumnSplit: true, isVerticalRightRail: false))
+        XCTAssertFalse(
+            VideoDetailBottomToolbarModifier.suppressesBottomToolbar(
+                isHidden: false, isTwoColumnSplit: true, isVerticalRightRail: true))
+        XCTAssertTrue(
+            VideoDetailBottomToolbarModifier.suppressesBottomToolbar(
+                isHidden: true, isTwoColumnSplit: true, isVerticalRightRail: true))
+        XCTAssertFalse(
+            VideoDetailBottomToolbarModifier.suppressesBottomToolbar(
+                isHidden: false, isTwoColumnSplit: false, isVerticalRightRail: false))
+    }
+
+    @MainActor
+    func testDuoVerticalRailSwipeFeedToolbarKeepsVerticalLayoutAndTitlelessItemsWhenCountsAreVisible() async throws {
+        func findNav(in vc: UIViewController) -> UINavigationController? {
+            if let nav = vc as? UINavigationController { return nav }
+            for child in vc.children {
+                if let found = findNav(in: child) { return found }
+            }
+            return nil
+        }
+
+        let toolbarModel = PortraitFeedTopToolbarModel()
+        let counts = try XCTUnwrap(
+            PortraitFeedInteractionCounts(
+                enabled: true,
+                stat: VideoStat(view: 20_000, reply: 55, like: 12_400, coin: 39, favorite: 558)))
+        toolbarModel.update(
+            isPortraitFeedActive: true, isSwipeFeedMode: true, isVisible: true, interactionCounts: counts)
+        let interactionStore = VideoDetailInteractionRenderStore()
+        interactionStore.update(
+            interactionState: VideoInteractionState(isLiked: true, coinCount: 1, isFavorited: true, isFollowing: false),
+            interactionMessage: nil, isMutatingInteraction: false, isMutatingLike: false,
+            isMutatingCoin: false, isMutatingFavorite: false, isMutatingFollow: false, playbackFallbackMessage: nil)
+
+        let root = NavigationStack {
+            Color.black.ignoresSafeArea()
+                .modifier(PortraitFeedTopToolbarModifier(model: toolbarModel, interactionStore: interactionStore))
+                .toolbarBackground(.hidden, for: .bottomBar)
+                .toolbarColorScheme(.dark, for: .bottomBar)
+        }
+        .environment(\.isDuoVerticalBarSupported, true)
+        .environment(\.disablesDuoVerticalBar, false)
+
+        let host = UIHostingController(rootView: root)
+        let window: UIWindow
+        if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first {
+            window = UIWindow(windowScene: scene)
+        } else {
+            window = UIWindow(frame: CGRect(x: 0, y: 0, width: 466, height: 678))
+        }
+        window.overrideUserInterfaceStyle = .dark
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+
+        host.view.layoutIfNeeded()
+        try? await Task.sleep(for: .milliseconds(350))
+
+        let nav = try XCTUnwrap(findNav(in: host))
+        let toolbar = try XCTUnwrap(nav.toolbar)
+        let items = (toolbar.items?.isEmpty == false ? toolbar.items : nav.topViewController?.toolbarItems) ?? []
+        XCTAssertEqual(items.count, 8, "Expected Back + flexible + 4 actions + flexible + Danmaku")
+        for (idx, item) in items.enumerated() {
+            XCTAssertNil(
+                item.title,
+                "Vertical-rail toolbar item [\(idx)] must keep title == nil so iOS 27.1 Duo never demotes the vertical rail to horizontal")
+        }
+
+        // Verify the rendered stacked image is non-empty and fits iOS 27.1 Duo's 42x36 vertical-rail cell 1:1.
+        let rendered = PortraitFeedVerticalRailIconRenderer.image(
+            symbolName: "hand.thumbsup.fill", count: "12.3k", isActive: true,
+            tintColor: .pink, increasedContrast: false, countFontSize: 11, displayScale: 3)
+        XCTAssertEqual(rendered.size, PortraitFeedVerticalRailIconRenderer.canvasSize)
+        XCTAssertEqual(rendered.size, CGSize(width: 40, height: 34))
+        XCTAssertGreaterThanOrEqual(PortraitFeedVerticalRailIconRenderer.verticalSpacing, 2.5)
+        XCTAssertGreaterThanOrEqual(PortraitFeedVerticalRailIconRenderer.minimumCountFontSize, 10.0)
+        XCTAssertEqual(rendered.renderingMode, .alwaysOriginal)
+
+        // When executed on a Duo vertical-rail display (e.g., folded cover 466x678), verify actual button geometry
+        // stacks vertically along the trailing rail rather than collapsing to a horizontal bottom bar.
+        if AdaptiveLayoutPolicy.usesVerticalTrailingChromeRail(for: window) {
+            let itemFrames = items.compactMap { item -> CGRect? in
+                guard let customView = item.customView, customView.window != nil else { return nil }
+                return customView.convert(customView.bounds, to: window)
+            }
+            print("[VERIFY_VRAIL] win=\(window.bounds.size) safe=\(window.safeAreaInsets) frames=\(itemFrames)")
+            XCTAssertEqual(itemFrames.count, 6, "Expected 6 interactive vertical-rail toolbar items")
+            guard let first = itemFrames.first else { return }
+            for frame in itemFrames {
+                XCTAssertGreaterThan(
+                    frame.minX, window.bounds.width * 0.7,
+                    "Vertical-rail button \(frame) fell back off the trailing rail on Duo")
+                XCTAssertLessThanOrEqual(
+                    abs(frame.midX - first.midX), 10,
+                    "All vertical-rail buttons should share the same trailing vertical column: \(itemFrames)")
+            }
+            for pair in zip(itemFrames, itemFrames.dropFirst()) {
+                XCTAssertLessThan(
+                    pair.0.midY, pair.1.midY,
+                    "Vertical-rail buttons must stack top-to-bottom rather than horizontally: \(itemFrames)")
+            }
+        }
+    }
+
+    @MainActor
+    func testLightModePushToPortraitFeedLocksToolbarDarkBeforeLoadedContentAndRestoresOnPop() async throws {
+        final class HorizontalContainerVC: UIViewController {
+            @available(iOS 27.1, *) override var preferredVerticalBarBehavior: UIVerticalBarBehavior { .disabled }
+        }
+        final class HorizontalHostingVC<Content: View>: UIHostingController<Content> {
+            @available(iOS 27.1, *) override var preferredVerticalBarBehavior: UIVerticalBarBehavior { .disabled }
+        }
+        final class PushDriver: ObservableObject {
+            @Published var path: [Int] = []
+            @Published var forcesDarkToolbar = true
+        }
+        struct DestinationView: View {
+            @ObservedObject var driver: PushDriver
+            @ObservedObject var toolbarModel: PortraitFeedTopToolbarModel
+            let interactionStore: VideoDetailInteractionRenderStore
+            var body: some View {
+                PlaybackDetailPageHost(
+                    hidesSystemChrome: .constant(true),
+                    allowsDuoVerticalBarWhileChromeHidden: false,
+                    forcesDarkToolbarAppearance: driver.forcesDarkToolbar,
+                    background: .black,
+                    navigationBarBackgroundVisibility: .hidden,
+                    hidesBackButton: true,
+                    statusBarStyle: .lightContent
+                ) {
+                    Color.black
+                        .ignoresSafeArea()
+                        .modifier(PortraitFeedTopToolbarModifier(model: toolbarModel, interactionStore: interactionStore))
+                }
+                .toolbarBackground(.hidden, for: .bottomBar)
+                .toolbarVisibility(toolbarModel.isBottomBarVisible ? .visible : .hidden, for: .bottomBar)
+                .toolbarColorScheme(driver.forcesDarkToolbar ? .dark : nil, for: .bottomBar)
+            }
+        }
+        struct LightDetailDestinationView: View {
+            var body: some View {
+                Color.white
+                    .ignoresSafeArea()
+                    .toolbar {
+                        ToolbarItem(placement: .bottomBar) {
+                            Button {} label: { Image(systemName: "chevron.backward") }
+                        }
+                    }
+                    .toolbarVisibility(.visible, for: .bottomBar)
+            }
+        }
+        struct InitialPortraitHost: View {
+            @ObservedObject var driver: PushDriver
+            let toolbarModel: PortraitFeedTopToolbarModel
+            let interactionStore: VideoDetailInteractionRenderStore
+            var body: some View {
+                NavigationStack(path: $driver.path) {
+                    Color.white
+                        .ignoresSafeArea()
+                        .navigationDestination(for: Int.self) { route in
+                            if route == 1 {
+                                DestinationView(
+                                    driver: driver,
+                                    toolbarModel: toolbarModel,
+                                    interactionStore: interactionStore)
+                            } else {
+                                LightDetailDestinationView()
+                            }
+                        }
+                }
+                .environment(\.disablesDuoVerticalBar, true)
+            }
+        }
+        func findNav(in vc: UIViewController) -> UINavigationController? {
+            if let nav = vc as? UINavigationController { return nav }
+            for child in vc.children {
+                if let found = findNav(in: child) { return found }
+            }
+            return nil
+        }
+
+        let driver = PushDriver()
+        let toolbarModel = PortraitFeedTopToolbarModel()
+        let interactionStore = VideoDetailInteractionRenderStore()
+        let container = HorizontalContainerVC()
+        let host = HorizontalHostingVC(
+            rootView: InitialPortraitHost(
+                driver: driver, toolbarModel: toolbarModel, interactionStore: interactionStore))
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        let window = scene.map { UIWindow(windowScene: $0) } ?? UIWindow(frame: CGRect(x: 0, y: 0, width: 440, height: 678))
+        window.overrideUserInterfaceStyle = .light
+        window.rootViewController = container
+        window.makeKeyAndVisible()
+        container.addChild(host)
+        host.view.frame = CGRect(x: 0, y: 0, width: 440, height: 678)
+        container.view.addSubview(host.view)
+        host.didMove(toParent: container)
+        defer {
+            host.willMove(toParent: nil)
+            host.view.removeFromSuperview()
+            host.removeFromParent()
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+
+        host.view.layoutIfNeeded()
+        try? await Task.sleep(for: .milliseconds(150))
+        let nav = try XCTUnwrap(findNav(in: host))
+        let toolbar = try XCTUnwrap(nav.toolbar)
+        XCTAssertEqual(toolbar.traitCollection.userInterfaceStyle, .light, "Root Light Mode toolbar must start light")
+
+        // Frame 0: Push portrait route BEFORE PortraitFeedTopToolbarModel mounts bottom bar items.
+        // StatusBarStyleBridge must already lock shared UIToolbar override + traitCollection to .dark.
+        driver.path = [1]
+        try? await Task.sleep(for: .milliseconds(350))
+        XCTAssertEqual(
+            toolbar.overrideUserInterfaceStyle, .dark,
+            "Entering portrait feed in Light Mode must lock shared UIToolbar to .dark immediately on initial push frame")
+        XCTAssertEqual(toolbar.traitCollection.userInterfaceStyle, .dark)
+        XCTAssertEqual(nav.navigationBar.overrideUserInterfaceStyle, .dark)
+
+        // Frame 1: Real PortraitFeedTopToolbarModifier populates .bottomBar; toolbar stays locked dark.
+        toolbarModel.update(
+            isPortraitFeedActive: true, isSwipeFeedMode: true, isVisible: true, interactionCounts: nil)
+        try? await Task.sleep(for: .milliseconds(250))
+        XCTAssertEqual(toolbar.overrideUserInterfaceStyle, .dark)
+        XCTAssertEqual(toolbar.traitCollection.userInterfaceStyle, .dark)
+
+        // Collapsing in-place to light video detail releases dark toolbar hold immediately.
+        driver.forcesDarkToolbar = false
+        try? await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(toolbar.overrideUserInterfaceStyle, .unspecified)
+
+        // Re-entering portrait feed locks dark again, and popping back to Light Mode Home releases override cleanly.
+        driver.forcesDarkToolbar = true
+        try? await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(toolbar.overrideUserInterfaceStyle, .dark)
+        XCTAssertEqual(toolbar.traitCollection.userInterfaceStyle, .dark)
+
+        driver.path = []
+        try? await Task.sleep(for: .milliseconds(400))
+        XCTAssertEqual(
+            toolbar.overrideUserInterfaceStyle, .unspecified,
+            "Popping portrait feed back to Light Mode root must release dark toolbar override")
+
+        // Verify VideoDetailEdgeEffectContainerAppearance synchronously updates traitCollection on a window-attached
+        // UIToolbar in Light Mode (no stale .light frame on hold, immediate .light restoration on release).
+        let liveToolbar = UIToolbar(frame: CGRect(x: 0, y: 0, width: 440, height: 48))
+        window.addSubview(liveToolbar)
+        defer { liveToolbar.removeFromSuperview() }
+        liveToolbar.updateTraitsIfNeeded()
+        XCTAssertEqual(liveToolbar.traitCollection.userInterfaceStyle, .light)
+
+        let holder = NSObject()
+        VideoDetailEdgeEffectContainerAppearance.shared.hold(liveToolbar, style: .dark, for: holder)
+        XCTAssertEqual(liveToolbar.overrideUserInterfaceStyle, .dark)
+        XCTAssertEqual(liveToolbar.traitCollection.userInterfaceStyle, .dark)
+
+        VideoDetailEdgeEffectContainerAppearance.shared.release(liveToolbar, for: holder)
+        XCTAssertEqual(liveToolbar.overrideUserInterfaceStyle, .unspecified)
+        XCTAssertEqual(liveToolbar.traitCollection.userInterfaceStyle, .light)
+    }
+
+    @MainActor
+    func testRootTabBarStaysLightUnderDarkVideoWindowAndPopReveal() async throws {
+        final class TabDriver: ObservableObject {
+            @Published var isDetailPresented = true
+            @Published var tabBarScheme: ColorScheme = .light
+        }
+        struct TabHost: View {
+            @ObservedObject var driver: TabDriver
+            var body: some View {
+                TabView {
+                    Tab("首页", systemImage: "house") {
+                        NavigationStack {
+                            Color.white
+                                .ignoresSafeArea()
+                        }
+                        .coordinatesRootTabBarTransitions(
+                            isDetailPresented: driver.isDetailPresented,
+                            hidesRootTabBar: false,
+                            tabBarColorScheme: driver.tabBarScheme)
+                    }
+                    Tab("动态", systemImage: "sparkles") {
+                        Color.white.ignoresSafeArea()
+                    }
+                }
+            }
+        }
+        func findTabBarController(in vc: UIViewController) -> UITabBarController? {
+            if let tab = vc as? UITabBarController { return tab }
+            for child in vc.children {
+                if let found = findTabBarController(in: child) { return found }
+            }
+            return nil
+        }
+
+        let driver = TabDriver()
+        let host = UIHostingController(rootView: TabHost(driver: driver))
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        let window = scene.map { UIWindow(windowScene: $0) } ?? UIWindow(frame: CGRect(x: 0, y: 0, width: 440, height: 956))
+        // Simulate RootTabView forcing window dark while a video/portrait-feed page is active in Light Mode.
+        window.overrideUserInterfaceStyle = .dark
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+
+        host.view.layoutIfNeeded()
+        try? await Task.sleep(for: .milliseconds(250))
+        let tabBarController = try XCTUnwrap(findTabBarController(in: host))
+        let tabBar = tabBarController.tabBar
+        XCTAssertEqual(
+            tabBar.overrideUserInterfaceStyle, .light,
+            "Root UITabBar must stay pinned to .light in Light Mode even while window is temporarily .dark for video playback")
+        XCTAssertEqual(tabBar.traitCollection.userInterfaceStyle, .light)
+
+        // Popping back from portrait feed to Home reveals TabBar while window may still be transitioning from dark;
+        // TabBar must already resolve .light with zero black-to-white flash.
+        driver.isDetailPresented = false
+        try? await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(tabBar.overrideUserInterfaceStyle, .light)
+        XCTAssertEqual(tabBar.traitCollection.userInterfaceStyle, .light)
+
+        // Switching user appearance to Dark Mode immediately updates TabBar to .dark.
+        driver.tabBarScheme = .dark
+        try? await Task.sleep(for: .milliseconds(150))
+        XCTAssertEqual(tabBar.overrideUserInterfaceStyle, .dark)
+        XCTAssertEqual(tabBar.traitCollection.userInterfaceStyle, .dark)
     }
 }
 

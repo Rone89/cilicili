@@ -437,6 +437,7 @@ enum DanmakuSharedTextGlyphCache {
     private var lastAppliedMaskFramePTS: UInt64?
     private var lastAppliedMaskBounds: CGRect = .zero
     private var lastAppliedMaskAspectRatio: CGFloat?
+    private var lastAppliedMaskPictureRect: CGRect?
     private var cursor = 0
     private var laneAllocator = DanmakuSyncLaneAllocator(laneCount: 14)
     private var activeEntries: [SyncActiveEntry] = []
@@ -971,6 +972,30 @@ enum DanmakuSharedTextGlyphCache {
         teardownRendering()
         maskLoader.reset()
         layerPool.removeAll(keepingCapacity: false)
+    }
+    /// Synchronously removes all rendered danmaku layers, cached item lists, and player clock observers on an
+    /// in-place content switch while keeping the renderer registered and layer pool warm for the incoming video.
+    func resetForContentSwitch() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        lastAppliedItemsRevision = nil
+        hasStandaloneTimeAnchor = false
+        rawSortedItems = []
+        sortedItems = []
+        materializedAheadIds.removeAll()
+        cursor = 0
+        cancelEmoteLoads()
+        teardownRendering()
+        currentItemObservation?.invalidate()
+        currentItemObservation = nil
+        playerTimeControlObservation?.invalidate()
+        playerTimeControlObservation = nil
+        playerRateObservation?.invalidate()
+        playerRateObservation = nil
+        playbackPlayer = nil
+        maskLoader.reset()
+        configuration = nil
+        CATransaction.commit()
     }
     func attachPlaybackPlayer(_ player: AVPlayer?) {
         guard playbackPlayer !== player else { return }
@@ -2025,11 +2050,13 @@ enum DanmakuSharedTextGlyphCache {
     }
     private func applySmartMaskFrameIfNeeded(_ frame: DanmakuMaskDecodedFrame) {
         let currentAspect = configuration?.videoAspectRatio
+        let currentPictureRect = configuration?.pictureFrameOverride
         let expectedMaskApplied = !frame.isFullOpaque
         let currentMaskApplied = containerLayer?.mask === maskHostLayer && maskHostLayer != nil
         let needsUpdate = lastAppliedMaskFramePTS != frame.ptsMilliseconds
             || lastAppliedMaskBounds != bounds
             || lastAppliedMaskAspectRatio != currentAspect
+            || lastAppliedMaskPictureRect != currentPictureRect
             || expectedMaskApplied != currentMaskApplied
         guard needsUpdate else { return }
         applySmartMaskFrame(frame)
@@ -2041,6 +2068,7 @@ enum DanmakuSharedTextGlyphCache {
             lastAppliedMaskFramePTS = frame.ptsMilliseconds
             lastAppliedMaskBounds = bounds
             lastAppliedMaskAspectRatio = configuration?.videoAspectRatio
+            lastAppliedMaskPictureRect = configuration?.pictureFrameOverride
             return
         }
         let host: CALayer
@@ -2092,7 +2120,8 @@ enum DanmakuSharedTextGlyphCache {
         shape.contentsScale = maskContentsScale
         bitmap.contentsScale = maskContentsScale
 
-        let pictureRect = DanmakuVideoViewport.aspectFit(in: bounds, aspectRatio: configuration?.videoAspectRatio)
+        let pictureRect = configuration?.pictureFrameOverride
+            ?? DanmakuVideoViewport.aspectFit(in: bounds, aspectRatio: configuration?.videoAspectRatio)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         host.frame = bounds
@@ -2127,6 +2156,7 @@ enum DanmakuSharedTextGlyphCache {
         lastAppliedMaskFramePTS = frame.ptsMilliseconds
         lastAppliedMaskBounds = bounds
         lastAppliedMaskAspectRatio = configuration?.videoAspectRatio
+        lastAppliedMaskPictureRect = configuration?.pictureFrameOverride
     }
     private func detachSmartMaskLayer() {
         if let containerLayer, containerLayer.mask != nil {
@@ -2137,6 +2167,7 @@ enum DanmakuSharedTextGlyphCache {
         }
         lastAppliedMaskFramePTS = nil
         lastAppliedMaskBounds = .zero
+        lastAppliedMaskPictureRect = nil
     }
     private func resolveLayoutParameters(for configuration: DanmakuOverlayConfiguration) -> SyncLayoutParameters {
         let settings = configuration.settings.normalized
@@ -2145,7 +2176,7 @@ enum DanmakuSharedTextGlyphCache {
         let contentFrame = overrideFrame ?? DanmakuVideoViewport.insetContentFrame(
             in: bounds, aspectRatio: configuration.videoAspectRatio, topInset: configuration.topInset,
             bottomInset: configuration.bottomInset, settings: settings.danmakuKit)
-        let displayAreaFraction = overrideFrame == nil ? CGFloat(settings.danmakuKit.displayArea.fraction) : 1
+        let displayAreaFraction = CGFloat(settings.danmakuKit.displayArea.fraction)
         let font = DanmakuRenderPolicy.font(
             for: DanmakuItem(id: "probe", time: 0, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "0"),
             viewportWidth: max(viewportWidth, 1), scale: settings.danmakuKit.fontScale, weight: .regular)

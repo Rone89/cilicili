@@ -435,7 +435,7 @@ extension VideoDetailViewModel {
             cancelPlaybackTransitionReleaseTask()
         }
         let snapshot = player.makePlaybackTransitionSnapshot()
-        let fallbackCoverURL = playbackTransitionCoverURL()
+        let fallbackCoverURL = isPortraitFeedPresentationActive ? nil : playbackTransitionCoverURL()
         if !keepsPlaybackActive { player.prepareForVisualPlaybackTransition() }
         playbackTransitionPlayerViewModel = player
         playbackTransitionSnapshot = snapshot

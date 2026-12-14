@@ -1,12 +1,12 @@
 # 开发接续状态
 
-更新于 2026-12-12（Asia/Shanghai）。本文件记录 `v2.0.3` 以来的活跃开发里程碑、测试结论与发布状态；`v2.0.3` 之前的早期历史记录已完整归档至 [DEVELOPMENT_STATUS_ARCHIVE.md](archive/DEVELOPMENT_STATUS_ARCHIVE.md)，历史专项排障/实验文档归档在 [docs/archive/](archive/)。
+更新于 2026-12-15（Asia/Shanghai）。本文件记录 `v2.0.3` 以来的活跃开发里程碑、测试结论与发布状态；`v2.0.3` 之前的早期历史记录已完整归档至 [DEVELOPMENT_STATUS_ARCHIVE.md](archive/DEVELOPMENT_STATUS_ARCHIVE.md)，历史专项排障/实验文档归档在 [docs/archive/](archive/)。
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 与 `origin/main` 同步于 `v2.1.1`（Build `823`，标签 `v2.1.1`）
-- **当前最新版本**：`2.1.1`（Build `823`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.1.1
-- **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`21.80 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`ffcdabf5d3b1b0b319f343ffffb97dc4761e33d617c6059bf49e883f8aed34ec`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 与 `origin/main` 同步于 `v2.2`（Build `986`，标签 `v2.2`）
+- **当前最新版本**：`2.2`（Build `986`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2
+- **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`22.35 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`57b94a9106525243a0a06396c7f72d0c7aab8d1ac3981a9c35832d4d026fb9be`）
 - **开发环境与约束**：
   - Xcode `27.1`，共享缓存 `build/DerivedData/Xcode-27`（通过 `python3 Scripts/build-cache.py run -- ...` 持锁复用）
   - 默认本地测试模拟器：`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`）；`iPhone Duo`（iOS 27.1，UDID `04780036-FD65-4893-BEC1-1401DD821C06`）仅在明确要求测试 Duo 时使用
@@ -15,7 +15,522 @@
 
 ---
 
-## 近期开发与发版记录（v2.0.3 – v2.1）
+## 近期开发与发版记录（v2.0.3 – v2.2）
+
+### 本轮更新（2026-12-15：升级版本至 2.2、推送至 main 并发布 GitHub Release v2.2，Build 986）
+- **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`，标签 `v2.2`；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2`、`CURRENT_PROJECT_VERSION = 986`。
+- **发布产物与校验**：
+  - 未签名 Release IPA：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`22.35 MiB` / `23,431,682` bytes，Bundle ID `com.rayc.cilicili`，最低系统 `iOS 26.1+`，已校验无 `_CodeSignature` 与 `embedded.mobileprovision`，SHA-256：`57b94a9106525243a0a06396c7f72d0c7aab8d1ac3981a9c35832d4d026fb9be`）。
+  - 完整源码归档：`build/release-unsigned-ipa/cilicili-v2.2-source.zip`（基于 `v2.2` 标签由 `git archive` 生成，不含 `.git`、签名凭据与构建缓存）及 `.sha256` 校验文件一并上传至 GitHub Release `v2.2`。
+- **核心汇总（对比 `v2.1.1` / Build `823`）**：
+  - 竖屏连续刷视频流（`PortraitFeed`）全面成熟：支持官方 Story 推荐流与普通推荐流切换、未登录自动走普通推荐、双渲染层零黑闪切换与静音 Standby 预解码、纯清透液态玻璃（`.glassEffect(.clear)`）上下操作栏与防闪白/防 TabBar 闪黑、全屏宽零溢出自适应胶囊与 HIG 轻量化互动数字层级、UP 主头像复用详情页角标与菜单、横屏视频全可视区四档弹幕与智能防挡脸。
+  - 全播放器统一纯清透液态玻璃进度条与克制半透已播放段，并收口灵动岛「正在播放」策略为仅退出后台且听视频模式或开启后台播放时显示、返回前台彻底注销远程控制目标。
+  - iPhone Duo 深度适配：放开折叠外屏与展开内屏竖/横屏（`951×669`）视频流入口，操作栏与「TabBar 与工具栏方向」严格对齐，修复 Duo 横屏全屏弹幕画布偏移与退出全屏简介区按钮闪现。
+  - 动态页 16:9 卡片底部空白优化、首页视频播放模式默认「自动」、全应用统一「显示互动数量」设置开关（含视频流 0 计数显示）。
+
+### 本轮更新（2026-12-15：修复前台看视频/视频流时灵动岛常驻「正在播放」的问题，改为仅退出后台且听视频模式或开启后台播放时展示，Build 984–985）
+- **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（基于 `0e39d12b`，因改动文件与本会话前期未提交改动重叠，暂未混合提交）；Build `984` 完成 `iPhone Duo` 模拟器 6 项回归单测验证，Build `985` 完成真机 Release 构建安装，当前全部 6 处 `CURRENT_PROJECT_VERSION = 985`（`MARKETING_VERSION = 2.1.1`）。
+- **根因定位**：
+  1. `PlayerNowPlayingPublicationPolicy.shouldPublish(...)` 此前只要播放器在播放就无条件返回 `true`，既不检查应用是否已退至后台，也不检查是否处于「听视频模式（`.audioOnly`）」或开启「后台播放（`backgroundPlaybackEnabled`）」，导致前台看普通视频与视频流一开播就向 `MPNowPlayingInfoCenter` 推送封面/播放态并注册 `MPRemoteCommandCenter`，从而触发系统灵动岛「正在播放」常驻（尤其是真机重签环境下 `CFBundleIdentifier` 与描述文件 `application-identifier` 不一致，系统前台不会自动隐藏本应用自己的灵动岛）。
+  2. `PlayerRemoteControlSession.clear()` 此前只禁用了上一曲/下一曲命令，遗留 `play/pause/togglePlayPause/skip/seek` 命令仍保持注册且启用，返回前台后仍可能让 `mediaremoted` 维持残留播放会话。
+- **已实现改动**：
+  1. **NowPlaying 发布双重门控与前后台自动同步**（`bili/Sources/Features/Player/PlayerStateViewModel.swift`）：
+     - `PlayerNowPlayingPublicationPolicy.shouldPublish(...)` 新增 `backgroundPlaybackEnabled`、`isAppInBackground` 与 `retainsPausedSessionInBackground` 参数，严格要求 **应用已退至后台（`isAppInBackground == true`）且满足 `continuesPlaybackInBackground`（听视频模式 `.audioOnly` 或开启后台播放 `backgroundPlaybackEnabled == true`）** 时才发布 Now Playing。
+     - `PlayerStateViewModel` 初始化同步读取 `UIApplication.shared.applicationState == .background`（确保后台自动连播下一首仍正常续显），并监听 `UIApplication.didEnterBackgroundNotification` / `willEnterForegroundNotification` / `didBecomeActiveNotification`，同步联动 `pauseForAppBackground()`、`restoreVideoSurfaceForAppForegroundIfNeeded()`、`recoverPlaybackAfterAppResume()` 与 `setBackgroundPlaybackEnabled(_:)`。
+     - 后台播放期间在锁屏/灵动岛/耳机手动暂停时保留 `.paused` 会话便于续播；一旦播完（`.ended`）、切页/停止或返回前台即立即清空。
+  2. **返回前台彻底注销远程控制目标**（`bili/Sources/Features/Player/PlayerStateViewModel.swift`、`bili/Sources/Features/Player/VideoSurfaceView.swift`）：
+     - `PlayerRemoteControlSession.clear()` 改为逐一 `removeTarget` 并禁用全部 8 个 `MPRemoteCommandCenter` 命令，清空 `nowPlayingInfo`、置 `playbackState = .stopped` 并调用 `endReceivingRemoteControlEvents()`，返回前台零残留。
+     - `NativeFullScreenPlayerViewController.init` 补齐默认 `updatesNowPlayingInfoCenter = false`。
+  3. **更新并新增回归单测**（`biliTests/PlayerFormalPlaybackConfigurationTests.swift`）：
+     - 更新 `testSystemNowPlayingPublicationRequiresBackgroundAndListenOrBackgroundPlaybackMode`、`testAudioOnlyPlaybackPublishesNowPlayingOnlyWhenActiveInBackground`，并新增端到端用例 `testPlayerRemoteControlSessionPublishesOnlyInBackgroundAndUnregistersOnForeground`。
+- **已验证与已安装结果**（共享 `Xcode-27` 缓存）：
+  - `testSystemNowPlayingPublicationRequiresBackgroundAndListenOrBackgroundPlaybackMode`、`testBackgroundPlaybackPreferenceDefaultsOffAndPersists`、`testAudioOnlyPlaybackPublishesNowPlayingOnlyWhenActiveInBackground`、`testPlayerRemoteControlSessionPublishesOnlyInBackgroundAndUnregistersOnForeground`、`testNowPlayingMetadataUsesVideoAuthorWhenAvailable`、`testSystemBackgroundKeepsRecordedVideoPlayingWhenBackgroundPlaybackIsEnabledAndPictureInPictureIsInactive` 全部 **PASSED**（`** TEST SUCCEEDED **`，Build `984`）。
+  - **真机**：Build `2.1.1 (985)`（Release，Bundle ID `nsk-1695.v-team.cn`）已完成无签名编译、重签校验、无线安装并在 `RCe2027`（UDID `00008160-001C311028434036`）拉起运行。
+- **待真机/模拟器目视实测确认**：
+  - 待用户在真机 `RCe2027` 实测前台看普通视频与视频流时灵动岛保持静默，以及在听视频模式或开启后台播放后退后台显示灵动岛、切回前台即时消失的效果；`iPhone Duo` 模拟器当前仍运行 Build `959`。
+
+### 本轮更新（2026-12-15：修复视频流横屏视频弹幕被硬锁在顶部黑边且忽略「全屏 / 3/4 / 半屏 / 1/4」弹幕区域设置的问题，Build 981–983）
+- **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（基于 `0e39d12b`，因改动文件与本会话前期未提交改动重叠，暂未混合提交）；Build `982` 完成 `iPhone Duo` 模拟器 4 项回归单测验证，Build `983` 完成真机 Release 构建安装，当前全部 6 处 `CURRENT_PROJECT_VERSION = 983`（`MARKETING_VERSION = 2.1.1`）。
+- **根因定位**：
+  1. `PortraitFeedChromePolicy.danmakuBand(...)` 原先针对视频流中的横屏视频（`aspectRatio > 1.15`）将弹幕区硬截断在视频画框上方的黑色留白带（`topSafeInset + 58` 至 `pictureTop - 10`，在 `RCe2027` 上仅 ~`141 pt` / 约 4 行）。
+  2. `DanmakuSynchronizedLayerView.resolveLayoutParameters(...)` 原先在存在 `contentFrameOverride` 时直接将 `displayAreaFraction` 强写为 `1`，完全忽略用户在弹幕设置中选择的 `1/4 / 半屏 / 3/4 / 全屏` 比例。
+- **已实现改动**：
+  1. **将视频流横屏弹幕区域扩展为整个安全可视区**（`bili/Sources/Features/VideoDetail/PortraitFeed/PortraitFeedViews.swift`、`bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellSurfaceHost.swift`）：
+     - `PortraitFeedChromePolicy.danmakuBand(containerSize:aspectRatio:topSafeInset:bottomSafeInset:bottomBarClearance:)` 改为从顶栏下方（`topSafeInset + 58 pt`）延伸到底部 UP 主信息/进度条/底栏上方（`containerSize.height - bottomSafeInset - bottomBarClearance - 140 pt`），自动适配普通 iPhone 底栏与 iPhone Duo 右侧竖栏。
+     - `VideoDetailShellSurfaceHost.applyPortraitFeedVideoLift()` 传入真实底部安全区、Duo 竖栏自适应 `bottomBarClearance` 以及上移后横屏视频画框 `PortraitFeedChromePolicy.coverFrame(in:aspectRatio:)`。
+  2. **恢复 `displayArea` 四档比例响应并保留智能防挡脸蒙版精准对齐**（`bili/Sources/Features/Player/DanmakuSynchronizedLayerView.swift`、`bili/Sources/Features/Player/DanmakuOverlayView.swift`、`bili/Sources/Features/VideoDetail/VideoDetailDanmakuOverlayAndSettings.swift`）：
+     - 移除 `overrideFrame == nil ? ... : 1` 绕过逻辑，`resolveLayoutParameters` 始终按 `settings.danmakuKit.displayArea.fraction` 计算轨道数：`1/4` 自然落在上方黑边带（`~151 pt`），`半屏 / 3/4 / 全屏` 逐级下延覆盖画面与下方黑边且不压底栏与底部控件。
+     - `DanmakuOverlayConfiguration` 新增 `pictureFrameOverride: CGRect?`，`VideoDetailDanmakuOverlayAndSettings` 放开视频流横屏下的 `effectiveMaskInfo`，智能人像蒙版按 `pictureFrameOverride` 精准对齐上移后的 16:9 画面。
+  3. **更新与新增回归单测**（`biliTests/PortraitPlaybackModeTests.swift`、`biliTests/DanmakuSynchronizedLayerTests.swift`）：
+     - 更新 `testDanmakuRunsInTheBandAboveALandscapePicture`、`testTallAndSquarePicturesKeepDanmakuOverThePicture`。
+     - 新增 `testPortraitFeedLandscapeDanmakuHonorsDisplayAreaPresetsAcrossFullVisibleCanvas`，在 `440 × 956 pt` 视口下实测验证 `1/4` 集中于上方黑边、`半屏` 明显下延、`全屏` 跨越 16:9 画面并整齐停在底部控件上方且滚动轨道数逐档递增。
+- **已验证与已安装结果**（共享 `Xcode-27` 缓存）：
+  - `testPortraitFeedLandscapeDanmakuHonorsDisplayAreaPresetsAcrossFullVisibleCanvas`、`testDuoInPlaceAndFullscreenStageLoanClearLogicalCanvasSizeAndResizeRendererToFullscreenBounds`、`testDanmakuRunsInTheBandAboveALandscapePicture`、`testTallAndSquarePicturesKeepDanmakuOverThePicture` 全部 **PASSED**（`** TEST SUCCEEDED **`，Build `982`）。
+  - **真机**：Build `2.1.1 (983)`（Release，Bundle ID `nsk-1695.v-team.cn`）已完成无签名编译、重签校验、无线安装并在 `RCe2027`（UDID `00008160-001C311028434036`）拉起运行。
+- **待真机/模拟器目视实测确认**：
+  - 待用户在真机 `RCe2027` 实测视频流横屏视频切换 `1/4 / 半屏 / 3/4 / 全屏` 弹幕区域与智能防挡脸的观感；`iPhone Duo` 模拟器当前仍运行 Build `959`。
+
+### 本轮更新（2026-12-15：统一所有播放器底部进度条为官方纯清透液态玻璃 `.glassEffect(.clear)`，已播放段更通透克制，Build 978–979）
+- **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（基于 `0e39d12b`，因改动文件与本会话前期未提交改动重叠，暂未混合提交）；Build `978` 完成模拟器 3 项单测验证，Build `979` 完成真机 Release 构建安装，当前全部 6 处 `CURRENT_PROJECT_VERSION = 979`（`MARKETING_VERSION = 2.1.1`）。
+- **已实现改动**：
+  1. **全播放器底部进度条去白漆并统一纯清透玻璃**（`bili/Sources/Features/Player/PlayerNativeControls.swift`）：
+     - 新增 `PlayerNativeProgressTrackStylePolicy` 统一管理 `.bottomEdgeHairline`（普通竖屏详情页、横屏全屏、视频流共用）与 `.telegram`（纯音频）的轨道清透策略：
+       - 启用清透玻璃时，未播放底轨由 `Color.white.opacity(0.28 / 0.36)` 改为 **`Color.clear`**，并移除手动叠加的 `Capsule().stroke(Color.white.opacity(0.24 / 0.48))` 白描边，把光学折射与镜面边缘完全交由官方 `.biliPlayerClearGlass`（`.glassEffect(.clear.interactive(isEditing), in: Capsule())`）渲染，且显式锁定 `.environment(\.colorScheme, .dark)` 防止浅色模式详情页内嵌播放器串入浅色外观。
+       - 已播放进度段由 `0.96 / 1.0` 实心纯白收敛为通透克制的半透白（静止 **`0.56`** / 拖动 **`0.84`**）；系统开启「降低透明度」或「增强对比度」时自动提升至 `0.86 / 0.98` 并配合高对比度深色描边底。
+       - 仅单视频竖屏静止态 `3.5 pt` 极细线保留 `0.22` 轻量底轨保证可见度，拖动扩高到 `8 pt` 后立即切入纯清透玻璃。
+  2. **补充回归单测**（`biliTests/PlayerFormalPlaybackConfigurationTests.swift`）：
+     - 扩展 `testBottomEdgeHairlineProgressStyleUsesSlimTrackAndExpandsWhileEditing`，验证 `.bottomEdgeHairline` 与 `.telegram` 透明底轨、无手动白描边、克制半透已播放段、无障碍高对比度提升以及 `3.5 pt` 紧凑细线回退行为。
+- **已验证与已安装结果**（共享 `Xcode-27` 缓存）：
+  - `testBottomEdgeHairlineProgressStyleUsesSlimTrackAndExpandsWhileEditing`、`testControlsOverlayUnmountsButtonRowAndUIKitAccessoriesWhileScrubbing`、`testTelegramProgressThumbTracksPlaybackPosition` 全部 **PASSED**（`** TEST SUCCEEDED **`，Build `978`）。
+  - **真机**：Build `2.1.1 (979)`（Release，Bundle ID `nsk-1695.v-team.cn`）已完成无签名编译、重签校验、无线安装并在 `RCe2027`（UDID `00008160-001C311028434036`）拉起运行。
+- **待真机/模拟器目视实测确认**：
+  - 待用户在真机 `RCe2027` 实测普通竖屏详情页、横屏全屏与视频流中纯清透进度条的静止/拖动观感；`iPhone Duo` 模拟器当前仍运行 Build `959`。
+
+### 本轮更新（2026-12-15：修复浅色模式下视频流返回首页时底部 TabBar 先黑后白闪烁，Build 976–977）
+- **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（基于 `0e39d12b`，因改动文件与本会话前期未提交改动重叠，暂未混合提交）；Build `976` 完成模拟器 6 项单测验证，Build `977` 完成真机 Release 构建安装，当前全部 6 处 `CURRENT_PROJECT_VERSION = 977`（`MARKETING_VERSION = 2.1.1`）。
+- **根因定位**：
+  1. 此前 `VideoDetailView` 将 `PortraitFeedDarkNavigationChromePreferenceKey` 绑成 `isPortraitFeedTopToolbarActive || isPortraitFeedDarkChromeActive`（且并入 `usesVideoStatusBarContrast`），导致退出视频流的整个 0.35s 退场转场期间，`isPortraitFeedTopToolbarActive` 保持 `true`，令 `TabView` 与 `UIWindow` 一直锁在 `.dark` 直到退场结束后才翻回 `.light`。
+  2. 播放页为保持顶部白色状态栏会把 `UIWindow` 临时设为 `.dark`，而根 `UITabBar` 未独立锁定跟随应用内容外观（`resolvedContentScheme`），导致隐藏态的 `UITabBar` 被窗口污染为 `.dark`，退场滑出时先黑再白。
+- **已实现改动**：
+  1. **锁定根 `UITabBar` 始终跟随应用内容外观**（`bili/Sources/App/NativeBottomBarVisibility.swift`、`bili/Sources/App/RootTabView.swift`）：
+     - `coordinatesRootTabBarTransitions(...)` 与 `NativeRootTabBarTransitionSource` 新增 `tabBarColorScheme: ColorScheme?`（由 `RootTabView` 传入 `navigationBarColorScheme`，即 `resolvedContentScheme`）。
+     - 在初始化、状态更新、`viewWillAppear` 及每次 `setRootTabBarHidden` 前，于 `UIView.performWithoutAnimation` 内同步 `tabBarController.tabBar.overrideUserInterfaceStyle` 并调用 `updateTraitsIfNeeded()`，确保浅色模式下即使窗口临时为 `.dark`，根 `UITabBar` 始终保持 `.light`（切暗色模式时即时切 `.dark`）。
+  2. **解除退场期全局暗色滞留并同步按路由栈门控**（`bili/Sources/Features/VideoDetail/VideoDetailView.swift`、`bili/Sources/App/RootTabView.swift`）：
+     - `PortraitFeedDarkNavigationChromePreferenceKey` 恢复绑定 `isPortraitFeedDarkChromeActive`（`viewWillDisappear` 首帧即释放）。
+     - `RootTabView` 对 `isPortraitFeedDarkChromeRequested` 与 `isVideoStatusBarContrastRequested` 增加 `hasActiveDetailRoute = !activeRootNavigationPathIsEmpty` 同步门控，点击返回清空路由栈的同一帧即恢复窗口与 `TabView` 浅色（保留冷启动 `showsColdLaunchPortraitCurtain` 独立生效）。
+  3. **新增回归单测**（`biliTests/PortraitPlaybackModeTests.swift`）：
+     - 新增 `testRootTabBarStaysLightUnderDarkVideoWindowAndPopReveal`，验证 `UIWindow` 为 `.dark` 且执行退场显示 `UITabBar` 时，浅色模式下 `tabBar.overrideUserInterfaceStyle` 与 `traitCollection.userInterfaceStyle` 始终保持 `.light`，切换暗色模式立即更新为 `.dark`。
+- **已验证与已安装结果**（共享 `Xcode-27` 缓存）：
+  - `testRootTabBarStaysLightUnderDarkVideoWindowAndPopReveal`、`testLightModePushToPortraitFeedLocksToolbarDarkBeforeLoadedContentAndRestoresOnPop`、`testSwipeFeedBottomToolbarRendersAllThreeGroupsWithoutOverflowWhenCountsAreVisible`、`testSwipeFeedTopBarRendersLeadingHomeSwitcherPillAndCollapseButtonWithoutOverlap`、`testSwipeFeedTopBarHidesHomeSwitcherPillWhenDefaultHomePageIsNotPortraitStream`、`testDuoVerticalRailSwipeFeedToolbarKeepsVerticalLayoutAndTitlelessItemsWhenCountsAreVisible` 全部 **PASSED**（`** TEST SUCCEEDED **`，Build `976`）。
+  - **真机**：Build `2.1.1 (977)`（Release，Bundle ID `nsk-1695.v-team.cn`）已完成无签名编译、重签校验、无线安装并在 `RCe2027`（UDID `00008160-001C311028434036`）拉起运行。
+- **待真机/模拟器目视实测确认**：
+  - 待用户在真机 `RCe2027` 浅色模式下测试从视频流点返回与右滑返回首页，确认底部 `TabBar` 零黑变白；`iPhone Duo` 模拟器当前仍运行 Build `959`。
+
+### 本轮更新（2026-12-15：视频流顶部与底部横栏全部统一改为纯清透液态玻璃 `.glassEffect(.clear.interactive())`，根治浅色模式进入时 `.regular` 玻璃采样白底先白后黑，Build 973–975）
+- **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（基于 `0e39d12b`，因改动文件与本会话前期未提交改动重叠，暂未混合提交）；Build `973` 完成模拟器 5 项单测验证，Build `975` 完成真机 Release 构建安装，当前全部 6 处 `CURRENT_PROJECT_VERSION = 975`（`MARKETING_VERSION = 2.1.1`）。
+- **根因与架构说明**：
+  - 原生 `UIToolbar` / `UINavigationBar` 的共享底壳固定使用 `.regular` 液态玻璃，即使 `overrideUserInterfaceStyle` 与窗口已在 Frame 0 设为 `.dark`，在浅色模式首页 push 转场前半段，`.regular` 的实时亮度采样器仍会采到背后正在滑出的白底而先显白再切暗。
+  - 按 Apple HIG（`liquid-glass.md`）对视频/媒体浮层的建议，使用官方 `ToolbarItem.sharedBackgroundVisibility(.hidden)` 隐藏 `.regular` 共享磨砂底壳，并为上下横栏所有按钮统一挂载纯清透 `.biliPlayerClearGlass(interactive: true, in: Circle()/Capsule())`（底层即 `Glass.clear.interactive()`，无浅/深磨砂底色，高对比度/降低透明度模式自动回退深色不透明描边底）。
+- **已实现改动**：
+  1. **顶栏与底部横栏统一纯清透液态玻璃**（`bili/Sources/Features/VideoDetail/PortraitFeed/PortraitFeedViews.swift`）：
+     - 新增 `PortraitFeedClearGlassCircleButton`（`44×44 pt`、`.buttonStyle(.plain)` + `.biliPlayerClearGlass(interactive: true, in: Circle())`）。
+     - 顶栏全部按钮（`PortraitFeedHomeSwitcherMenu` `44 pt` 清透胶囊、进入详情页折叠圆钮、设置/投屏圆钮、默认首页视频流态的右上角头像消息圆钮）与底部横栏 3 组控件（返回/设置圆钮、4 动作自适应清透胶囊、发弹幕圆钮）均设为 `.sharedBackgroundVisibility(.hidden)` + 纯清透 `.clear` 玻璃。
+     - iPhone Duo 右侧竖栏分支（`isVerticalRightRail == true`）保持系统原生共享背景，确保 4 枚计数按钮继续无缝合并为一条竖胶囊且不回退横栏。
+     - 同步校准 `375 pt` 下 `44 pt` 清透圆钮的宽度预算：`minimumSlotWidth = 48 pt`（`375 pt` 为 `192 pt`），`390 / 393 / 402 / 414 / 428 / 440 / 466+ pt` 保持 `200 / 200 / 208 / 216 / 224 / 232 / 240 pt`。
+  2. **更新 5 项回归单测**（`biliTests/PortraitPlaybackModeTests.swift`）：
+     - 断言顶栏与 7 档横栏（`375 / 390 / 393 / 402 / 414 / 428 / 440 pt`）全部 `ToolbarItem` 的 `hidesSharedBackground == true`、无溢出、无重叠，同时 Duo 右侧竖栏测试保持通过。
+- **已验证与已安装结果**（共享 `Xcode-27` 缓存）：
+  - `testSwipeFeedBottomActionPillFitsEveryIPhoneWidthAndEnforcesStackedCountTypographyFloor`、`testSwipeFeedBottomToolbarRendersAllThreeGroupsWithoutOverflowWhenCountsAreVisible`、`testSwipeFeedTopBarRendersLeadingHomeSwitcherPillAndCollapseButtonWithoutOverlap`、`testSwipeFeedTopBarHidesHomeSwitcherPillWhenDefaultHomePageIsNotPortraitStream`、`testDuoVerticalRailSwipeFeedToolbarKeepsVerticalLayoutAndTitlelessItemsWhenCountsAreVisible` 全部 **PASSED**（`** TEST SUCCEEDED **`，Build `973`）。
+  - **真机**：Build `2.1.1 (975)`（Release，Bundle ID `nsk-1695.v-team.cn`）已完成无签名编译、重签校验、无线安装并在 `RCe2027`（UDID `00008160-001C311028434036`）拉起运行。
+- **待真机/模拟器目视实测确认**：
+  - 待用户在真机 `RCe2027` 浅色/深色模式下进入视频流，目视验收顶部与底部纯清透液态玻璃观感及零闪白表现；`iPhone Duo` 模拟器当前仍运行 Build `959`。
+
+### 本轮更新（2026-12-15：修复浅色模式下进入视频流时底部液态玻璃按钮首帧先白后黑的问题，Build 970–971）
+- **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（基于 `0e39d12b`，因改动文件与本会话前期未提交改动重叠，暂未混合提交）；Build `970` 完成模拟器回归验证，Build `971` 完成真机 Release 构建安装，当前全部 6 处 `CURRENT_PROJECT_VERSION = 971`（`MARKETING_VERSION = 2.1.1`）。
+- **根因定位**：
+  1. `VideoDetailView.init` 漏将 `@State private var isPortraitFeedDarkChromeActive` 初始化为 `portraitFeed != nil`，导致推入视频流首帧发给 `RootTabView` 的 `PortraitFeedDarkNavigationChromePreferenceKey` 仍为 `false`，`NavigationStack` 与 `UIWindow` 首帧停留在浅色。
+  2. 原先只有延迟异步挂载的 `VideoDetailRotationBridgeViewController` 会在 `viewWillAppear` / `viewDidLayoutSubviews` 锁定 `nav.toolbar` 为 `.dark`，而首帧即挂载的 `StatusBarStyleBridge.Controller` 仅锁了 `navigationBar` 未锁 `toolbar`，导致底栏按钮首帧在浅色 `UIToolbar` 上渲染出白玻璃后再渐变为暗玻璃。
+  3. 在 iOS 17–27 上，对隐藏态 `UIToolbar` 仅改 `overrideUserInterfaceStyle` 不会立即刷新 `traitCollection`，需同步调用 `updateTraitsIfNeeded()` 并包裹在 `UIView.performWithoutAnimation` 内避免材质慢速过渡。
+- **已实现改动**：
+  1. **补齐首帧暗色状态与窗口联动**（`bili/Sources/Features/VideoDetail/VideoDetailView.swift`、`bili/Sources/App/RootTabView.swift`）：
+     - `VideoDetailView.init` 补齐 `_isPortraitFeedDarkChromeActive = State(initialValue: portraitFeed != nil)`；`PortraitFeedDarkNavigationChromePreferenceKey` 与 `PlaybackDetailPageHost.forcesDarkToolbarAppearance` 统一取 `isPortraitFeedTopToolbarActive || isPortraitFeedDarkChromeActive`。
+     - `RootTabView` 的 `usesVideoStatusBarContrast` 纳入 `isPortraitFeedDarkChromeRequested`，使 `UIWindow` 级别在推入 Frame 0 同步切暗。
+  2. **把 `UIToolbar` 暗色锁定前移至首帧 `StatusBarStyleBridge.Controller` 并同步刷新 trait**（`bili/Sources/Features/Player/PlaybackDetailShell.swift`、`bili/Sources/Features/VideoDetail/VideoDetailTabSwipeNavigation.swift`）：
+     - `PlaybackDetailPageHost` / `PlaybackDetailSystemChrome` / `StatusBarStyleBridge` 新增 `forcesDarkToolbarAppearance`，在 `didMove(toParent:)`（限 `isStillTopOfNavigationStack`）、`setChromeActive(true)` 与 `update` 中通过 `VideoDetailEdgeEffectContainerAppearance` 立即持有 `nav.toolbar` 与目标宿主视图的 `.dark` 外观，退出/退回普通详情页或压入新页时对称释放。
+     - `VideoDetailEdgeEffectContainerAppearance.hold/release` 与 `PlaybackNavigationBarStyleCoordinator.acquire/release` 在切换 `overrideUserInterfaceStyle` 时均包在 `UIView.performWithoutAnimation` 内并立即调用 `updateTraitsIfNeeded()`。
+  3. **新增回归单测**（`biliTests/PortraitPlaybackModeTests.swift`）：
+     - 新增 `testLightModePushToPortraitFeedLocksToolbarDarkBeforeLoadedContentAndRestoresOnPop`，覆盖浅色模式首帧推入（底栏未挂载前即锁 `.dark` 与 `.dark` trait）、原地退回普通详情页立即释放、退出回浅色根页零残留，以及在窗 `UIToolbar` 上 `hold/release` 的同步 `light ↔ dark` trait 切换。
+- **已验证与已安装结果**（共享 `Xcode-27` 缓存）：
+  - `testLightModePushToPortraitFeedLocksToolbarDarkBeforeLoadedContentAndRestoresOnPop`、`testSwipeFeedBottomToolbarRendersAllThreeGroupsWithoutOverflowWhenCountsAreVisible`、`testDuoVerticalRailSwipeFeedToolbarKeepsVerticalLayoutAndTitlelessItemsWhenCountsAreVisible` 全部 **PASSED**（`** TEST SUCCEEDED **`，Build `970`）。
+  - **真机**：Build `2.1.1 (971)`（Release，Bundle ID `nsk-1695.v-team.cn`）已完成无签名编译、重签校验、无线安装并在 `RCe2027`（UDID `00008160-001C311028434036`）拉起运行。
+- **待真机/模拟器目视实测确认**：
+  - 待用户在真机 `RCe2027` 浅色模式下进入视频流验收底部液态玻璃零闪白，以及退出回首页/普通详情页的外观恢复；`iPhone Duo` 模拟器当前仍运行 Build `959`。
+
+### 本轮更新（2026-12-15：修复真机视频流底栏触发系统 `...` 溢出折叠导致点赞/评论/投币/收藏与弹幕消失的问题，Build 957–958）
+- **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（基于 `0e39d12b`，因改动文件与本会话前期未提交改动重叠，暂未混合提交）；经 Build `954–956` 多屏宽真机/模拟器 `UIToolbar` 溢出红线实测后，于 Build `957`（Duo 模拟器校验与安装）及 Build `958`（真机 Release 编译安装）落盘修复，当前全部 6 处 `CURRENT_PROJECT_VERSION = 958`（`MARKETING_VERSION = 2.1.1`）。
+- **根因定位**：
+  1. 实测真机 `RCe2027`（`440 pt` 大圆角屏幕）底栏像素：左侧 `<` 占 `[28.0..74.7]`（外边距 `28 pt`、宽 `47.6 pt`），右侧 `弹+` 占 `[364.3..411.0]`（外边距 `29 pt`、宽 `47.6 pt`），两组之间净空间仅 `289.6 pt`。
+  2. 在真实 iOS 27 横向 `UIToolbar` 中实测 `375–440 pt` 7 档屏宽，确认系统液态玻璃组间最小间隔红线为 **`>= 12 pt/侧`**；Build `953` 在 `440 pt` 上将中间 4 动作胶囊扩到 `260 pt`（含玻璃壳约 `269.3 pt`），仅余 `10.15 pt/侧 < 12 pt`，触发 UIKit `UIToolbar` 将中间胶囊与右侧弹幕整组折叠进 `...` 溢出按钮；由于中间胶囊是自定义 SwiftUI `customView`，系统溢出菜单无法为其生成菜单项，导致点击 `...` 无响应。
+- **已实现改动**：
+  1. **按真实测得的 Face ID 外边距与 `>= 12 pt` 溢出红线校准胶囊宽度**（`bili/Sources/Features/VideoDetail/PortraitFeed/PortraitFeedViews.swift`）：
+     - `PortraitFeedSwipeBottomActionPillLayout` 显式区分 `faceIDToolbarEdgeInset = 28 pt`（`>= 390 pt`）与 `minimumToolbarEdgeInset = 20 pt`（`375 pt`），按屏宽分级留足 `12–22 pt/侧` 组间安全裕量，全局槽宽上限收敛为 `58 pt`（上限 `240 pt`）：
+       - `375 / 390 / 393 pt`：`200 pt`（`50 pt/槽`，保持零溢出同时保留 `15 pt` 图标 + `2.5 pt` 间距 + `0.68` Medium 轻量化数字层次）
+       - `402 pt`：`208 pt`（`52 pt/槽`）· `414 pt`：`216 pt`（`54 pt/槽`）· `428 pt`：`220 pt`（`53 pt/槽`，内边距 `4 pt`）
+       - `440 pt`（`RCe2027`）：**`232 pt`**（`56 pt/槽`，内边距 `4 pt`，较旧版 `200 pt` 扩宽 `+32 pt`，两侧各留约 **`24 pt`** 间隙，远高于 `12 pt` 溢出红线）
+       - `>= 466 pt`（Duo 横栏）：`240 pt`（`58 pt/槽`，内边距 `4 pt`，即便横竖屏切换首帧也不会越过 `440 pt` 红线）
+  2. **固化真实横栏 7 档屏宽零溢出回归单测**（`biliTests/PortraitPlaybackModeTests.swift`）：
+     - 更新 `testSwipeFeedBottomActionPillFitsEveryIPhoneWidthAndEnforcesStackedCountTypographyFloor` 与 `testSwipeFeedBottomToolbarRendersAllThreeGroupsWithoutOverflowWhenCountsAreVisible`：在禁用 Duo 竖栏（`preferredVerticalBarBehavior = .disabled`）的固定宽度容器内，逐档验证 `375 / 390 / 393 / 402 / 414 / 428 / 440 pt` 真实 `UIToolbar` 必须完整渲染全部 3 组按钮（返回、4 动作胶囊、发弹幕）且零溢出、零重叠。
+- **已验证与已安装结果**（共享 `Xcode-27` 缓存）：
+  - `testSwipeFeedBottomActionPillFitsEveryIPhoneWidthAndEnforcesStackedCountTypographyFloor`、`testSwipeFeedBottomToolbarRendersAllThreeGroupsWithoutOverflowWhenCountsAreVisible`（7 档真实横栏全过）、`testDuoVerticalRailSwipeFeedToolbarKeepsVerticalLayoutAndTitlelessItemsWhenCountsAreVisible`、`testPortraitFeedDuoVerticalBarPolicyAndClearanceAlignWithBarAxis` 全部 **PASSED**（`** TEST SUCCEEDED **`，Build `957`）。
+  - **Duo 模拟器**：Build `2.1.1 (959)`（Debug，Bundle ID `cc.bili`，全部 6 处构建号已递增为 `959`）已重新增量编译、安装并在 `iPhone Duo`（UDID `04780036-FD65-4893-BEC1-1401DD821C06`）拉起运行（PID `52158`）。
+  - **真机**：Build `2.1.1 (958)`（Release，Bundle ID `nsk-1695.v-team.cn`）已完成无签名编译、重签校验、无线安装并在 `RCe2027`（UDID `00008160-001C311028434036`）拉起运行。
+- **待真机/模拟器目视实测确认**：
+  - 待用户在真机 `RCe2027` 进入视频流确认底部返回、`232 pt` 4 动作胶囊与发弹幕三组完整显示、不再出现 `...` 溢出按钮，以及数字与间距观感。
+
+### 本轮更新（2026-12-15：按 Apple HIG 优化视频流互动数量显示拥挤问题（方案 A：自适应舒展胶囊 + 轻量化数字层级 + Duo 竖栏 40×34 pt 扩距降噪），Build 952–953）
+- **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（基于 `0e39d12b`，因改动文件与本会话前期未提交改动重叠，暂未混合提交）；`CURRENT_PROJECT_VERSION` 经 Build `951`（验证出 iOS 27.1 Duo 竖栏 `UIKitBarItemHost` 高度上限 `36 pt`）→ Build `952`（Duo 模拟器校验与安装）→ Build `953`（真机 Release 编译安装），当前全部 6 处目标配置一致为 `953`（`MARKETING_VERSION = 2.1.1`）。
+- **已实现改动**：
+  1. **横栏 4 动作胶囊按屏宽自适应舒展与轻量化层级**（`bili/Sources/Features/VideoDetail/PortraitFeed/PortraitFeedViews.swift`）：
+     - `PortraitFeedSwipeBottomActionPillLayout` 新增 `Metrics` 与 `metrics(forScreenWidth:)`，放弃固定 `200 pt`（每槽 `50 pt`），按容器实测宽度平滑扩宽：`375 pt` → `212 pt`（每槽 `53 pt`）、`393 pt` → `228 pt`（每槽 `55 pt`，内边距 `4 pt`）、`440 pt`（Pro Max / `RCe2027`）→ `260 pt`（每槽 `62 pt`，内边距 `6 pt`）、`>= 460 pt`（Duo 展开内屏横栏）→ `264 pt`（每槽 `62 pt`，内边距 `8 pt`），按压高亮宽度同步随 `slotWidth` 缩放（`max(slotWidth - 8, 42)`），并保证全部 iPhone/Duo 宽度满足 `fitsInToolbar`。
+     - `PortraitFeedTopToolbarModifier` 在现有 `onGeometryChange` 中捕获实时 `toolbarContainerWidth` 并传入 `PortraitFeedSwipeBottomActionPill`。
+     - 同步优化横栏（及单视频竖屏 `PortraitFeedBottomToolbarButton`）垂直呼吸与视觉层次：`stackedIconSize = 15.0 pt`、`stackedCountSpacing = 2.5 pt`（由 `1.5 pt` 提升），未激活态计数降为 `.medium` + `0.68` 不透明度（高对比度无障碍模式保持 `0.94`），激活态维持主题色 + `.semibold`。
+  2. **iPhone Duo 右侧竖栏 1:1 无缩放扩距降噪**（`bili/Sources/Features/VideoDetail/PortraitFeed/PortraitFeedViews.swift`）：
+     - `PortraitFeedVerticalRailIconRenderer` 离屏画布由 `36×34 pt` 扩宽至 **`40×34 pt`**（与 iOS 27.1 Duo 右侧竖栏实测 `42×36 pt` `UIKitBarItemHost` 1:1 严丝合缝，零缩放零裁切且不回退横栏），调优为 `symbolPointSize = 13.5 pt`、`symbolBoxHeight = 16.0 pt`、`verticalSpacing = 2.5 pt`（原 `1.0 pt`）、计数字号范围 `10.0–10.5 pt`（原下限 `8.5 pt`）、未激活态 `.medium` + `0.70` 不透明度，超长数字先轻收 `-0.3` 字距再半点步进缩放。
+  3. **更新单元测试**（`biliTests/PortraitPlaybackModeTests.swift`）：
+     - 扩展 `testSwipeFeedBottomActionPillFitsEveryIPhoneWidthAndEnforcesStackedCountTypographyFloor` 断言 `375 / 393 / 440 / 669 pt` 自适应宽度递增与排版下限；更新 `testDuoVerticalRailSwipeFeedToolbarKeepsVerticalLayoutAndTitlelessItemsWhenCountsAreVisible` 校验 `40×34 pt` 离屏尺寸、间距与字号下限，以及 Duo 右侧竖栏真实几何坐标。
+- **已验证与已安装结果**（共享 `Xcode-27` 缓存）：
+  - `testSwipeFeedBottomActionPillFitsEveryIPhoneWidthAndEnforcesStackedCountTypographyFloor`、`testDuoVerticalRailSwipeFeedToolbarKeepsVerticalLayoutAndTitlelessItemsWhenCountsAreVisible`、`testPortraitFeedDuoVerticalBarPolicyAndClearanceAlignWithBarAxis` 全部 **PASSED**（`** TEST SUCCEEDED **`，Build `952`，`iPhone Duo` iOS 27.1）。
+  - `[VERIFY_VRAIL]` 实测 `iPhone Duo`（`466×678`）：6 枚按钮居中对齐 `midX = 418 pt`（4 枚计数按钮 `42×36 pt`，`y = 396 / 448 / 500 / 552`，完全保持右侧竖栏且 1:1 无裁切）。
+  - **Duo 模拟器**：Build `2.1.1 (952)`（Debug，Bundle ID `cc.bili`）已启动安装并在 `iPhone Duo`（UDID `04780036-FD65-4893-BEC1-1401DD821C06`）拉起运行（PID `48309`）。
+  - **真机**：Build `2.1.1 (953)`（Release，Bundle ID `nsk-1695.v-team.cn`）已完成无签名编译、重签校验、无线安装并在 `RCe2027`（UDID `00008160-001C311028434036`）拉起运行。
+- **待真机/模拟器目视实测确认**：
+  - 待用户在 `RCe2027`（`440 pt` 宽度下 `260 pt` 自适应横栏胶囊）与 `iPhone Duo`（外屏/展开内屏横屏右侧竖栏 `40×34 pt` 按钮及横向底栏）目视验收实际观感。
+
+### 本轮更新（2026-12-15：修复 iPhone Duo 展开内屏横屏退出全屏时简介区闪现返回按钮与简介/评论切换栏，Build 949）
+- **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（基于 `0e39d12b`，因改动文件与本会话前期未提交改动重叠，暂未混合提交）；`CURRENT_PROJECT_VERSION` 递增为 `949`（全部 6 处目标配置一致，`MARKETING_VERSION = 2.1.1`）。
+- **根因定位**：
+  1. `VideoFullscreenPresentation.animateInPlaceExitToInline` 退出全屏瞬间会调用 `onImmersiveChanged(false)`，但 `VideoDetailSwiftUIContainer` 中该回调此前直接写死 `self.setImmersivePlayback(active || self.isPortraitFeedPresentationActive)`，绕过了 `shouldUseImmersiveChrome(...)`。
+  2. 在 Duo 展开内屏横屏（`951×669`）双栏横向底栏态（及 iPad 横屏双栏）下，常态本来就要求 `shouldUseImmersiveChrome == true`（隐藏原生 `.bottomBar`，改用右栏内联底栏 `VideoDetailSplitColumnBottomToolbar`）。上述回调把 `hidesSystemChrome` 错置为 `false` 约 0.34s，触发 `VideoDetailBottomToolbarModifier` 的紧凑横栏分支在简介区底部闪出「返回按钮 + 简介/评论切换器」，随后 `viewDidLayoutSubviews` 重新按 `shouldUseImmersiveChrome` 改回 `true` 使其瞬间消失。
+  3. 同时 `VideoDetailBottomToolbarModifier` 在 `isTwoColumnSplit && !isVerticalRightRail` 时未对原生紧凑底栏做兜底抑制。
+- **已实现改动**：
+  1. **退出全屏沉浸态回调统一走 `shouldUseImmersiveChrome`**（`bili/Sources/Features/VideoDetail/VideoDetailSwiftUIContainer.swift`）：
+     - 新增 `VideoDetailImmersiveChromePolicy.shouldUseImmersiveChrome(...)`（支持 `ignoresTemporaryStageFullscreen`），`onImmersiveChanged(false)` 改按当前容器尺寸与分栏/竖栏状态计算目标沉浸态：Duo 内屏横屏横向底栏与 iPad 双栏保持 `true`（杜绝 `hidesSystemChrome` 闪变），Duo 内屏横屏右侧竖栏则平稳恢复右侧竖栏。
+  2. **双栏非竖栏态底栏兜底隐藏**（`bili/Sources/Features/VideoDetail/VideoDetailTabSwipeNavigation.swift`）：
+     - `VideoDetailBottomToolbarModifier` 新增 `suppressesBottomToolbar(isHidden:isTwoColumnSplit:isVerticalRightRail:)` 并在首帧结合窗口尺寸兜底解析 `effectiveTwoColumnSplit`，确保双栏非竖栏态在任何过渡帧都不会挂载或显示紧凑底栏的「返回 + 简介/评论」切换器。
+  3. **新增回归单测**（`biliTests/PortraitPlaybackModeTests.swift`）：
+     - 新增 `testDuoInnerLandscapeFullscreenExitKeepsImmersiveChromeAndNeverFlashesCompactBottomBar`，覆盖 Duo 横向/竖栏、iPad 双栏、紧凑竖屏与视频流的退全屏沉浸态与底栏抑制断言。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `2.1.1 (949)`，`iPhone Duo` iOS 27.1）：
+  - `testDuoInnerLandscapeFullscreenExitKeepsImmersiveChromeAndNeverFlashesCompactBottomBar`、`testDuoVerticalRailSwipeFeedToolbarKeepsVerticalLayoutAndTitlelessItemsWhenCountsAreVisible`、`testPortraitFeedDuoVerticalBarPolicyAndClearanceAlignWithBarAxis` 全部 **PASSED**（`** TEST SUCCEEDED **`）。
+  - Build `949`（Debug，Bundle ID `cc.bili`）已安装并在 `iPhone Duo`（UDID `04780036-FD65-4893-BEC1-1401DD821C06`）模拟器重启拉起（PID `42762`）。
+- **待真机/模拟器目视实测确认**：
+  - `Build 2.1.1 (950)`（Release，Bundle ID `nsk-1695.v-team.cn`，全部 6 处构建号已递增为 `950`，包含 Build `936–949` 全部改动）已完成无签名构建、重签校验、无线安装并在真机 `RCe2027`（UDID `00008160-001C311028434036`）拉起运行；真机目视与交互验收待用户确认。
+
+### 本轮更新（2026-12-15：修复 iPhone Duo 横屏全屏播放时弹幕仍停留在未全屏位置，Build 948）
+- **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（基于 `0e39d12b`，因改动文件与本会话前期未提交改动重叠，暂未混合提交）；`CURRENT_PROJECT_VERSION` 递增为 `948`（全部 6 处目标配置一致，`MARKETING_VERSION = 2.1.1`）。
+- **根因定位**：
+  - `DanmakuRendererHostView.layoutRenderer()` 按 `logicalCanvasSize ?? bounds.size` 决定 `DanmakuSynchronizedLayerView.frame`。
+  - iPhone Duo 展开内屏横屏（`951×669`）从双栏播放点全屏走 `fullscreenStage.enterInPlaceZoomFullscreen`（或外屏走 `fullscreenStage` 借用全屏）时，底层 `VideoDetailSwiftUIContainer` 为了维持背后的分栏布局稳定，刻意令 `layout.usesFullscreenLayout == false`，因此传入的 `danmakuCanvasSize` 一直锁死在未全屏的分栏尺寸（如 `570×320`）。
+  - 同时 `VideoDetailShellSurfaceHost.syncNativeDanmakuLayoutContext()` 在借用/归还全屏舞台及 `rotationCoordinator.isInPlaceFullscreen` 期间未清空 `logicalCanvasSize`，也未将 `usesLandscapePlaybackChrome` / `isFullscreenActive` 同步为横屏全屏态，导致即使外层容器已扩到 `951×669`，弹幕渲染视图仍被固定在左上角未全屏矩形中。
+- **已实现改动**：
+  1. **统一原生弹幕全屏上下文解析策略**（`bili/Sources/Features/VideoDetail/VideoDetailDanmakuOverlayAndSettings.swift`）：
+     - 新增 `VideoDetailNativeDanmakuLayoutPolicy.resolve(_:)`：只要处于 `isInPlaceFullscreen`、`isFullscreenStageLoaned` 或常规全屏态，统一输出 `isFullscreenActive = true`、`usesLandscapePlaybackChrome = true` 且 `logicalCanvasSize = nil`（让弹幕渲染视图直接跟随全屏容器 `bounds`）；退出全屏后立即恢复 `storedLogicalCanvasSize`。
+  2. **全屏舞台借用/归还即时同步弹幕画布**（`bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellSurfaceHost.swift`、`bili/Sources/Features/VideoDetail/VideoDetailSwiftUIContainer.swift`）：
+     - `VideoDetailShellSurfaceHost` 订阅 `state.$isFullscreenStageLoaned`，并在 `loanContentContainerForFullscreenStage()` 与 `reclaimContentContainerFromFullscreenStage()` 中立即调用 `syncNativeDanmakuLayoutContext()`；接入 `VideoDetailNativeDanmakuLayoutPolicy`。
+     - `VideoDetailSwiftUIContainer` 在 `model.isFullscreenStageActive || rotationCoordinator.isInPlaceFullscreen` 时同样传 `danmakuCanvasSize: nil`。
+  3. **新增回归单测**（`biliTests/DanmakuSynchronizedLayerTests.swift`）：
+     - 新增 `testDuoInPlaceAndFullscreenStageLoanClearLogicalCanvasSizeAndResizeRendererToFullscreenBounds`，覆盖策略判定及 `VideoDetailNativeDanmakuController` 从 `570×320 -> 951×669 -> 570×320` 的真实 UIKit 渲染视图 `frame` 伸缩。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `2.1.1 (948)`，`iPhone Duo` iOS 27.1）：
+  - `testDuoInPlaceAndFullscreenStageLoanClearLogicalCanvasSizeAndResizeRendererToFullscreenBounds` 与 `testOrientationGeometryChangePreservesInFlightDanmaku` 全部 **PASSED**（`** TEST SUCCEEDED **`）。
+  - Build `948`（Debug，Bundle ID `cc.bili`）已安装并在 `iPhone Duo`（UDID `04780036-FD65-4893-BEC1-1401DD821C06`）模拟器重启拉起（PID `40196`）。
+- **待真机/模拟器目视实测确认**：
+  - 可在 `iPhone Duo` 展开内屏横屏（`951×669`）双栏视频页点全屏及退出全屏，验证弹幕铺满全屏视频区域、上下边距正常且退出后准确回到分栏播放器区域；真机 `RCe2027` 暂未安装 Build `948`。
+
+### 本轮更新（2026-12-15：支持 iPhone Duo 展开内屏横屏（951×669）打开并刷「视频流」，操作栏方向对齐「TabBar 与工具栏方向」，Build 947）
+- **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（基于 `0e39d12b`，因改动文件与本会话前期未提交改动重叠，暂未混合提交）；`CURRENT_PROJECT_VERSION` 递增为 `947`（全部 6 处目标配置一致，`MARKETING_VERSION = 2.1.1`）。
+- **已实现改动**：
+  1. **放开 Duo 展开内屏横屏的视频流入口**（`bili/Sources/Features/Home/HomeVideoPlaybackMode.swift`）：
+     - `HomePortraitPlaybackPolicy.isEligibleEnvironment(...)` 对 `AdaptiveLayoutPolicy.isDuoUnfoldedInnerDisplay` 同时放行竖屏（`669×951`）与横屏（`951×669`，不受 `isDeviceLandscape` 拦截）；折叠外屏横屏（`678×466`）、普通 iPhone 横屏与 iPad 仍保持常规视频详情页。
+  2. **视频流在内屏横竖屏切换与横屏直进时保持稳定**（`bili/Sources/DesignSystem/AdaptiveLayoutPolicy.swift`、`bili/Sources/Features/VideoDetail/VideoDetailSwiftUIContainer.swift`）：
+     - `AdaptiveLayoutPolicy.splitDetailRotationFullscreenAction` 在 `isCurrentlyPortraitFullscreen == true` 时固定返回 `.keepCurrent`，避免从 Duo 内屏竖屏旋到内屏横屏时误触发 `.enterInPlaceFullscreen` 冲掉视频流。
+     - `VideoDetailSwiftUIContainer` 在 Duo 展开内屏横屏呈现视频流时，于 `resolvedLandscapeForRecovery` 与 `viewWillTransition` 中明确保持非横屏全屏态（`toLandscape = false`），杜绝误拉起横屏全屏过渡层或隐藏视频流浮层；同时在 `viewWillAppear`、`viewDidAppear` 与 `viewWillTransition` 中刷新 `setNeedsUpdateOfVerticalBarConfiguration()`。
+  3. **底部工具栏方向与安全区避让实时对齐 `duoBarAxis`**（`bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellSurfaceHost.swift`）：
+     - `isPortraitFeedVerticalRailActive(for:)` 与 `portraitFeedControlsTrailingInset(for:)` 改为按实时容器尺寸 `proxy.size` 结合 `duoBarAxis` 与 `supportsDuoNativeVerticalBar` 判定：Duo 展开内屏横屏（`951×669`）选「右侧竖栏」时操作栏自动竖排贴右（含计数态离屏 `UIImage` 按钮）并实时避让右侧竖栏、底部留白收窄为 `10pt`；选「横向底栏」或旋回内屏竖屏（`669×951`）时自动切回底部横栏（底部留白 `62pt`、右侧避让归零）。
+  4. **补充单元测试**（`biliTests/PortraitPlaybackModeTests.swift`）：
+     - 更新 `testEnvironmentOnlyAllowsUprightPhones` 覆盖 Duo 展开内屏横屏（`951×669`）放行与折叠外屏横屏/iPad 拦截；扩展 `testPortraitFeedDuoVerticalBarPolicyAndClearanceAlignWithBarAxis` 验证 `951×669` 竖栏支持、`duoBarAxis` 开关与内屏旋横屏 `.keepCurrent` 行为。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `2.1.1 (947)`，`iPhone Duo` iOS 27.1）：
+  - 5 项定向单测（`testEnvironmentOnlyAllowsUprightPhones`、`testPortraitFeedDuoVerticalBarPolicyAndClearanceAlignWithBarAxis`、`testDuoVerticalRailSwipeFeedToolbarKeepsVerticalLayoutAndTitlelessItemsWhenCountsAreVisible`、`testPlaybackModeDefaultsToAutomaticAndPersists`、`testPortraitFeedControlsDefaultToPinnedAndPersistIndependentlyOfProgressBar`）全部 **PASSED**（`** TEST SUCCEEDED **`）。
+  - Build `947`（Debug，Bundle ID `cc.bili`）已安装并在 `iPhone Duo`（UDID `04780036-FD65-4893-BEC1-1401DD821C06`）模拟器重启拉起（PID `38480`）。
+- **待真机/模拟器目视实测确认**：
+  - 可在 `iPhone Duo` 展开内屏横屏（`951×669`）下直接打开并上下滑刷「视频流」，验证「右侧竖栏 / 横向底栏」切换（含开启互动数量）、内屏竖屏与横屏互转时的平滑过渡及右侧避让效果；真机 `RCe2027` 暂未安装 Build `947`。
+
+### 本轮更新（2026-12-15：首页视频播放模式默认改为「自动」，Build 946）
+- **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（基于 `0e39d12b`，因改动文件与本会话前期未提交改动重叠，暂未混合提交）；`CURRENT_PROJECT_VERSION` 递增为 `946`（全部 6 处目标配置一致，`MARKETING_VERSION = 2.1.1`）。
+- **已实现改动**：
+  1. **首页视频播放模式默认值调整为 `.automatic`**（`bili/Sources/Storage/LibraryStore.swift`）：
+     - `LibraryStore.defaultHomeVideoPlaybackMode` 由 `.classic` 改为 `.automatic`；首次安装、重置或读到未知键值时默认进入「自动」模式（竖版视频竖屏单条播放、横版视频进入常规详情页），已手动保存过偏好的用户仍保留原选择。
+  2. **同步更新默认值单测**（`biliTests/PortraitPlaybackModeTests.swift`）：
+     - 将 `testPlaybackModeDefaultsToClassicAndPersists` 更新为 `testPlaybackModeDefaultsToAutomaticAndPersists`，并更新 `testPortraitFeedControlsDefaultToPinnedAndPersistIndependentlyOfProgressBar` 中的默认播放模式断言。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `2.1.1 (946)`）：
+  - `generic/platform=iOS Simulator` 下 `xcodebuild build-for-testing` **编译通过**（`** TEST BUILD SUCCEEDED **`）；因本轮未要求在模拟器安装运行且本地默认 `iPhone 18 Pro Max`（iOS 27.0）运行时不可用，未主动操作模拟器。
+- **待真机/模拟器实测确认**：
+  - 尚未编译安装 Build `946` 至真机 `RCe2027` 或 `iPhone Duo` 模拟器。
+
+### 本轮更新（2026-12-15：修复 Duo 右侧竖栏开启「显示互动数量」后工具栏退回横栏，Build 945）
+- **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（基于 `0e39d12b`，因改动文件与本会话前期未提交改动重叠，暂未混合提交）；`CURRENT_PROJECT_VERSION` 递增为 `945`（全部 6 处目标配置一致，`MARKETING_VERSION = 2.1.1`）。
+- **根因定位（`iPhone Duo` 实机模拟器 `UIToolbar` / `UIBarButtonItem` 诊断实测）**：
+  - 在 SwiftUI `.toolbar` 的 `.bottomBar` 中，即便把 `Text(verbatim: count)` 放进 `VStack` 并加 `.buttonStyle(.plain)`，SwiftUI 仍会自动提取其中的 `Text` 并写到 `UIBarButtonItem.title`（实测 `title = Optional("12k")`，单按钮被撑宽至 `54×36pt`）。
+  - iOS 27.1 的 Duo 右侧竖栏引擎检测到 `.bottomBar` 存在非空 `title` / 超宽文字按钮后，会将整条工具栏自动回退成横向底栏；而关闭互动数量时 `UIBarButtonItem.title == nil`，因此能保持右侧竖栏。
+- **已实现改动**：
+  1. **竖栏计数按钮改用离屏 `@3x` 原图 `UIImage` 渲染**（`bili/Sources/Features/VideoDetail/PortraitFeed/PortraitFeedViews.swift`）：
+     - 新增 `@MainActor enum PortraitFeedVerticalRailIconRenderer`（带 `NSCache` 缓存，画布 `36×34pt`，按屏幕 `displayScale` 绘制 SF Symbol + 圆角等宽计数，超宽数字自动缩放避免裁切，支持主题色高亮与高对比度，返回 `.withRenderingMode(.alwaysOriginal)`）。
+     - `PortraitFeedVerticalRailActionButton` 在带计数时仅输出纯 `Image(uiImage:)`，无计数时仅输出纯 `Image(systemName:)`，保证 `UIBarButtonItem.title` 始终为 `nil` 且 `frame` 稳定在 `38×36pt`（与返回/发弹幕一致），无障碍标签与数值保持完整。
+  2. **新增 Duo 竖栏带计数几何回归单测**（`biliTests/PortraitPlaybackModeTests.swift`）：
+     - 新增 `testDuoVerticalRailSwipeFeedToolbarKeepsVerticalLayoutAndTitlelessItemsWhenCountsAreVisible`，校验全部 8 个 `UIBarButtonItem` 均为 `title == nil`，并在 Duo 外屏竖屏（`466×678`，`safe.right = 84`）上断言 6 枚按钮全部纵向对齐在右侧竖栏。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `2.1.1 (945)`，`iPhone Duo` iOS 27.1）：
+  - `testDuoVerticalRailSwipeFeedToolbarKeepsVerticalLayoutAndTitlelessItemsWhenCountsAreVisible` 与 `testPortraitFeedDuoVerticalBarPolicyAndClearanceAlignWithBarAxis` 全部 **PASSED**（`** TEST SUCCEEDED **`）；实测开启互动数量（`12k / 55 / 39 / 558`）时 6 枚按钮窗口坐标为 `x = 399.0`（`38×36pt`）、`y = 336 / 396 / 448 / 500 / 552 / 612`，完美纵向对齐在右侧竖栏。
+  - Build `945`（Debug，Bundle ID `cc.bili`）已安装并在 `iPhone Duo`（UDID `04780036-FD65-4893-BEC1-1401DD821C06`）模拟器重启拉起（PID `36536`）。
+- **待真机/模拟器目视实测确认**：
+  - 可在 `iPhone Duo` 折叠外屏竖屏下直接复核开启「显示互动数量」后右侧竖栏的纵向胶囊样式与计数清晰度；尚未编译安装 Build `945` 至真机 `RCe2027`。
+
+### 本轮更新（2026-12-15：视频流底栏点赞/评论/投币/收藏与返回/发弹幕方向对齐 iPhone Duo「TabBar 与工具栏方向」，Build 943）
+- **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（基于 `0e39d12b`，因改动文件与本会话前期未提交改动重叠，暂未混合提交）；`CURRENT_PROJECT_VERSION` 递增为 `943`（全部 6 处目标配置一致，`MARKETING_VERSION = 2.1.1`）。
+- **已实现改动**：
+  1. **放行视频流竖屏控件可见态的 Duo 原生右侧竖栏**（`bili/Sources/Features/Player/PlaybackDetailShell.swift`、`bili/Sources/Features/VideoDetail/VideoDetailView.swift`、`bili/Sources/Features/VideoDetail/VideoDetailSwiftUIContainer.swift`）：
+     - `PlaybackDetailSystemChrome` / `PlaybackDetailPageHost` 新增 `allowsDuoVerticalBarWhileHidden` / `allowsDuoVerticalBarWhileChromeHidden`（默认 `false`），在视频流工具栏可见时不再因为全屏隐藏状态栏而一刀切禁用系统右侧竖栏。
+     - `VideoDetailSwiftUIContainer.preferredVerticalBarBehavior` 接入 `PortraitFeedChromePolicy.allowsDuoVerticalBar(...)`：竖屏视频流工具栏显示且非横屏全屏时遵循用户「TabBar 与工具栏方向」（`libraryStore.duoBarAxis`），横屏全屏、隐藏控件或用户选择「横向底栏」时自动返回 `.disabled`；同时在 `portraitFeedTopToolbarModel.$isVisible` / `$isPortraitFeedActive` 变化时触发 `setNeedsUpdateOfVerticalBarConfiguration()`。
+  2. **视频流 `.bottomBar` 竖栏自适应布局与底部/右侧防遮挡**（`bili/Sources/Features/VideoDetail/PortraitFeed/PortraitFeedViews.swift`、`bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellSurfaceHost.swift`）：
+     - `PortraitFeedChromePolicy` 新增 `allowsDuoVerticalBar`、`usesVerticalRightRail`、`swipeFeedBottomClearance(usesVerticalRightRail:)`（右侧竖栏下底部留白由 `62pt` 收窄为 `10pt`）与 `swipeFeedTrailingClearance(usesVerticalRightRail:detectedTrailingSafeInset:)`（按导航容器与窗口右侧安全区避让右侧竖栏，兜底最小 `64pt`）。
+     - `PortraitFeedTopToolbarModifier` 在竖栏生效时将中间 4 项互动（点赞/评论/投币/收藏）切换为 4 个连续 `ToolbarItem(placement: .bottomBar)`（`PortraitFeedVerticalRailActionButton`），由 iOS 27.1 原生合成为单个纵向 Liquid Glass 胶囊，上下两端仍为返回/设置与发弹幕；横向底栏（及常规 iPhone、Duo 展开内屏竖屏）保持原有横向胶囊 `PortraitFeedSwipeBottomActionPill`。
+     - `SurfaceOnlyPlayerOverlayRoot` 订阅 `libraryStore.$duoBarAxis` 与 `portraitFeedTopToolbarModel.$verticalRailTrailingInset`，使进度条、UP 信息区和横屏视频「全屏观看」按钮在横栏/竖栏切换时实时避让。
+  3. **新增策略单测**（`biliTests/PortraitPlaybackModeTests.swift`）：
+     - 新增 `testPortraitFeedDuoVerticalBarPolicyAndClearanceAlignWithBarAxis`，验证 `allowsDuoVerticalBar`、`usesVerticalRightRail`、底部留白与右侧避让策略。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `2.1.1 (943)`，按当前 Duo 适配任务在 `iPhone Duo` iOS 27.1 验证）：
+  - 定向单测 `testPortraitFeedDuoVerticalBarPolicyAndClearanceAlignWithBarAxis`、`testEnvironmentOnlyAllowsUprightPhones`、`testUploaderRowShowsUploaderFollowersAndTitle` 全部 **PASSED**（`** TEST SUCCEEDED **`）。
+  - Build `943`（Debug，Bundle ID `cc.bili`）已安装并在 `iPhone Duo`（UDID `04780036-FD65-4893-BEC1-1401DD821C06`）模拟器重启拉起（PID `34364`）。
+- **待真机/模拟器目视实测确认**：
+  - 尚未编译安装 Build `943` 至真机 `RCe2027`；可在 `iPhone Duo` 折叠外屏竖屏下分别切换设置中「TabBar 与工具栏方向」的「右侧竖栏 / 横向底栏」，验证视频流操作栏自动纵向贴右或贴底横排、点击与计数展示正常、底部进度条/标题不被右侧竖栏遮挡，以及切入横屏全屏或展开内屏竖屏时自动回到正确形态。
+
+### 本轮更新（2026-12-15：视频流去掉独立关注按钮，UP 主头像改为复用视频详情页角标与菜单交互，Build 941）
+- **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（基于 `0e39d12b`，含本会话前期未提交改动，暂未混合提交）；`CURRENT_PROJECT_VERSION` 递增为 `941`（全部 6 处目标配置一致，`MARKETING_VERSION = 2.1.1`）。
+- **已实现改动**：
+  1. **视频流 UP 头像对齐视频详情页设计与交互**（`bili/Sources/Features/VideoDetail/PortraitFeed/PortraitFeedViews.swift`）：
+     - `PortraitFeedUploaderRow` 移除右侧独立「+ 关注 / ✓ 已关注」胶囊按钮。
+     - UP 主头像改为与 `VideoDetailActionStrip.ownerMenu` 一致的圆形头像 + 右下角 16pt 关注状态角标（未关注为主题色 `+`，已关注为半透白 `✓`，带深色描边与平滑 `.symbolEffect(.replace)` 切换）。
+     - 点击 UP 主头像弹出原生暗色 `Menu`（已加 `.tint(.primary)` 与 `.environment(\.colorScheme, .dark)` 避免浅色发白及图标被主题色染色），提供「个人空间」与「关注 / 已关注」两项操作；点击头像旁的 UP 主名称保留一键直达个人空间，右侧留白区域完全透传点击与滑切手势。
+  2. **补充单测**（`biliTests/PortraitPlaybackModeTests.swift`）：
+     - 扩展 `testUploaderRowShowsUploaderFollowersAndTitle` 校验 `showsStandaloneFollowButton == false` 以及角标/菜单符号与文案。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `2.1.1 (941)`）：
+  - `generic/platform=iOS Simulator` 下 `xcodebuild build-for-testing` **编译通过**（`** TEST BUILD SUCCEEDED **`）。
+- **待真机实测确认**：
+  - 尚未编译安装 Build `941`+ 至真机 `RCe2027`；Build `942`（`2.1.1`，Debug，Bundle ID `cc.bili`）已按用户明确要求编译、安装并在 `iPhone Duo`（iOS 27.1，UDID `04780036-FD65-4893-BEC1-1401DD821C06`）模拟器重启拉起（PID `32106`）。
+
+### 本轮更新（2026-12-15：放开 iPhone Duo 折叠外屏与展开内屏竖屏的视频流入口支持，Build 940）
+- **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（基于 `0e39d12b`，含本会话前期未提交改动，暂未混合提交）；`CURRENT_PROJECT_VERSION` 递增为 `940`（全部 6 处目标配置一致，`MARKETING_VERSION = 2.1.1`）。
+- **根因定位**：
+  - `HomePortraitPlaybackPolicy.isEligibleEnvironment`（`bili/Sources/Features/Home/HomeVideoPlaybackMode.swift`）此前一刀切排除了所有 `AdaptiveLayoutPolicy.isDuoDisplay(...)`（外屏 `466×678` 与内屏 `669×951`），同时内屏还会被 `!allowsUnrestrictedRootOrientation` 拦住，导致在 Duo 模拟器点顶部「视频流」入口后静默返回。
+- **已实现改动**：
+  1. **支持 iPhone Duo 外屏与内屏竖屏进入视频流**（`bili/Sources/Features/Home/HomeVideoPlaybackMode.swift`）：
+     - `HomePortraitPlaybackPolicy.isEligibleEnvironment` 放开 `.phone` 竖屏下 Duo 折叠外屏与 Duo 展开内屏（当 `allowsUnrestrictedRootOrientation == true` 时仅允许 `AdaptiveLayoutPolicy.isDuoDisplay` 竖屏进入；iPad 及所有横屏形态仍维持常规详情流）。
+  2. **更新环境策略单测**（`biliTests/PortraitPlaybackModeTests.swift`）：
+     - 更新 `testEnvironmentOnlyAllowsUprightPhones`，覆盖 Duo 折叠外屏竖屏/横屏与 Duo 展开内屏竖屏/横屏的 4 组判定。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `2.1.1 (940)`，按用户明确要求在 `iPhone Duo` 模拟器验证）：
+  - 在 `iPhone Duo`（iOS 27.1）执行 `PortraitPlaybackModeTests` + `PortraitFeedContinuationTests`：`testEnvironmentOnlyAllowsUprightPhones`、`testPortraitFeedStreamSourcePreferenceDefaultsToRecommendWhenLoggedOutAndPersistsChoice`、`testPortraitFeedTopToolbarModelRebindsAllBottomBarActionsAfterReset`、`testLiveStandbyHandoffPreservesSameNeighborLayerAndDefersQueuedNextStandby`、`testHidePlaceholderOnFirstFrameIgnoresMismatchedOutgoingPlayerBVID` 等全部核心与新增单测均 **PASSED**；另有 4 项既有用例在 Duo 克隆模拟器失败（1 项 Build 917 封面高度断言数学偏差 + 3 项按常规 iPhone 窗口尺寸编写的 UI 托管测试，待后续按常规 iPhone 模拟器统一修复）。
+  - Build `940`（Debug，Bundle ID `cc.bili`）已安装并在 `iPhone Duo` 模拟器重启拉起。
+- **待真机实测确认**：
+  - 尚未编译并安装 Build `940`+ 至真机 `RCe2027`；可在 Duo 模拟器立即验证折叠外屏与展开内屏竖屏进入视频流及未登录默认普通推荐流。
+
+### 本轮更新（2026-12-14：未登录视频流默认使用普通推荐，设置新增「视频流推荐来源」可选 Story 流 / 普通推荐，Build 938）
+- **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（基于 `0e39d12b`，含本会话前期未提交改动，暂未混合提交）；`CURRENT_PROJECT_VERSION` 递增为 `938`（全部 6 处目标配置一致，`MARKETING_VERSION = 2.1.1`）。
+- **已实现改动**：
+  1. **视频流来源枚举与登录态分流策略**（`bili/Sources/Features/Home/HomeVideoPlaybackMode.swift`、`bili/Sources/Storage/LibraryStore.swift`）：
+     - 新增 `PortraitFeedStreamSourcePreference`（`.story`「Story 流」 / `.recommend`「普通推荐」），提供 `usesStoryStream(preference:isLoggedIn:guestModeEnabled:)`：未登录或开启游客推荐模式时固定返回 `false`（默认使用普通推荐内容）；已登录且非游客模式时按用户所选偏好决定是否请求 Story 流（默认 `.story`）。
+     - `LibraryStore` 新增 `portraitFeedStreamSourcePreference` 持久化（键名 `cc.bili.home.portraitFeedStreamSourcePreference.v1`，自动纳入 `SettingsBackupService` 导入导出）。
+  2. **设置界面、搜索索引与视频流入口接入**（`bili/Sources/Features/Mine/MineSettingsViews.swift`、`bili/Sources/Features/Mine/MineView.swift`、`bili/Sources/App/RootTabView.swift`）：
+     - 在「我的 → 设置 → 首页、动态与搜索 → 首页」区块（「首页推荐内容来源」下方）新增「视频流推荐来源」菜单选择器与按登录态/游客态动态展示的说明文案，并在设置搜索目录补充关键词。
+     - `RootTabView.openPortraitSwipeFeed` 按 `PortraitFeedStreamSourcePreference.usesStoryStream(...)` 分流：未登录、游客模式或已登录选「普通推荐」时跳过 `/x/v2/feed/index/story` 直接使用普通推荐流，不记录 Story 回退诊断、`activeStreamSource` 正常展示为「首页推荐流」。
+  3. **新增回归单测**（`biliTests/PortraitFeedContinuationTests.swift`）：
+     - 新增 `testPortraitFeedStreamSourcePreferenceDefaultsToRecommendWhenLoggedOutAndPersistsChoice`，覆盖未登录、游客模式、已登录双选项分流、`LibraryStore` 持久化及 `SettingsBackupService` 备份还原。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `2.1.1 (938)`）：
+  - `generic/platform=iOS Simulator` 下 `xcodebuild build-for-testing` **编译通过**（`** TEST BUILD SUCCEEDED **`）；因本机 `iOS 27.0` SimRuntime 暂不可用且规范禁止擅自切换 `iPhone Duo`，未在模拟器执行单测。
+- **待真机实测确认**：
+  - 尚未编译并安装 Build `938`+ 至真机 `RCe2027`；Build `939`（`2.1.1`，Debug，Bundle ID `cc.bili`）已按用户明确要求编译、安装并在 `iPhone Duo`（iOS 27.1，UDID `04780036-FD65-4893-BEC1-1401DD821C06`）模拟器重启拉起（PID `29177`）。
+
+### 本轮更新（2026-12-14：视频流左上角切换菜单图标改用中性主色，不再继承主题色，Build 936）
+- **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（基于 `0e39d12b`，含本会话前期未提交改动，暂未混合提交）；`CURRENT_PROJECT_VERSION` 递增为 `936`（全部 6 处目标配置一致，`MARKETING_VERSION = 2.1.1`）。
+- **已实现改动**：
+  - `PortraitFeedHomeSwitcherMenu`（`bili/Sources/Features/VideoDetail/PortraitFeed/PortraitFeedViews.swift`）补充 `.tint(.primary)`，与首页 `HomeFeedTitleSwitcherMenu` 及 `RootHiddenPageTitleSwitcherMenu` 保持一致，避免菜单项图标继承全局粉色主题色。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `2.1.1 (936)`）：
+  - `generic/platform=iOS Simulator` 下 `xcodebuild build-for-testing` **编译通过**（`** TEST BUILD SUCCEEDED **`）。
+- **待真机实测确认**：
+  - 尚未编译并安装 Build `936`+ 至真机 `RCe2027`；Build `937`（`2.1.1`，Debug，Bundle ID `cc.bili`）已按用户明确要求编译、安装并在 `iPhone Duo`（iOS 27.1，UDID `04780036-FD65-4893-BEC1-1401DD821C06`）模拟器拉起。
+
+### 本轮更新（2026-12-14：修复视频流底部 BottomBar 全部按钮回调在 `.onDisappear` 后被置空且永不重绑，Build 934）
+- **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（基于 `0e39d12b`，含本会话前期未提交改动，暂未混合提交）；`CURRENT_PROJECT_VERSION` 递增为 `934`（全部 6 处目标配置一致，`MARKETING_VERSION = 2.1.1`）。
+- **根因定位**：
+  1. `VideoDetailShellSurfaceHost` 的 `SurfaceOnlyPlayerOverlayRoot` 此前使用一次性状态 `@State private var didBindPortraitFeedToolbarActions = false` 守门绑定 `PortraitFeedTopToolbarModel` 的全部 12 个回调，同时 `.onDisappear` 调用了 `detailViewModel.portraitFeedTopToolbarModel.reset()` 将这 12 个回调全部置为 `nil`。一旦触发过任意 `.onDisappear`（进入/退出横屏全屏借用窗口、跳转详情/空间/消息页返回、切换 Tab 返回或子控制器迁移），返回时 `didBindPortraitFeedToolbarActions` 仍为 `true` 且 `.onAppear` 未重新同步，导致底栏重新显示但所有按钮（返回/设置、点赞、评论、投币、收藏、发弹幕）点击只有震动、回调全为 `nil`。
+  2. 首条视频尚未挂载 `VideoDetailShellSurfaceHost` 前，底栏已按 `VideoDetailViewModelHolder.configure` 显示，此时底栏回调尚未预绑定。
+- **已实现改动**：
+  1. **移除一次性绑定守门 + `.onAppear` 同步重绑 + 弱引用防循环**（`bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellSurfaceHost.swift`）：
+     - 删除 `didBindPortraitFeedToolbarActions`，新增 `bindPortraitFeedToolbarActions(to:)` 在 `syncPortraitFeedTopToolbar(_:)` 每次同步及 `.onAppear` 时无条件刷新全部 12 个回调（纯闭包属性赋值、零 SwiftUI 重绘开销，全部改为 `[weak detailViewModel]` 避免强引用环）。
+     - `.onDisappear` 仅隐藏可见态而不清空回调，永久销毁时的 `reset()` 仍由 `VideoDetailSwiftUIContainer.prepareForDismantle()` 统一执行。
+  2. **第 0 帧预绑定基础底栏回调**（`bili/Sources/Features/VideoDetail/VideoDetailSwiftUIContainer.swift`）：
+     - 在 `init` 装配 `portraitFeedDetailActions` 时同步预绑定基础底栏操作（返回、设置、点赞、评论、投币、收藏、发弹幕及路由准备），首条视频加载中即可响应点击。
+  3. **新增回归单测**（`bili/Sources/Features/VideoDetail/PortraitFeed/PortraitFeedViews.swift`、`biliTests/PortraitFeedContinuationTests.swift`）：
+     - `PortraitFeedTopToolbarModel` 新增只读检查 `hasBoundBottomBarActions`，并在 `PortraitFeedContinuationTests` 新增 `testPortraitFeedTopToolbarModelRebindsAllBottomBarActionsAfterReset`。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `2.1.1 (934)`）：
+  - `generic/platform=iOS Simulator` 下 `xcodebuild build-for-testing` **编译通过**（`** TEST BUILD SUCCEEDED **`）；因本机 `iOS 27.0` SimRuntime 暂不可用且规范禁止擅自切换 `iPhone Duo`，未在模拟器运行单测。
+- **待真机实测确认**：
+  - Build `935`（`2.1.1`，Bundle ID `nsk-1695.v-team.cn`）已完成 Release 编译、重签、无线安装并在真机 `RCe2027` 拉起；可在真机复核视频流首进、切条、横屏全屏进出以及跳转详情/消息页返回后，底栏所有按钮均保持正常响应。
+
+### 本轮更新（2026-12-14：修复视频流切条后上一条视频弹幕残留并突然闪灭，Build 932）
+- **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（基于 `0e39d12b`，含本会话前期未提交改动，暂未混合提交）；`CURRENT_PROJECT_VERSION` 递增为 `932`（全部 6 处目标配置一致，`MARKETING_VERSION = 2.1.1`）。
+- **根因定位**：
+  1. **翻页动画结束复位容器时未同步清弹幕**：`portraitFeedPagingFinish` 在把 `playerContentContainerView` 从屏外复位回 `y = 0` 的同帧内没有先清空 `nativeDanmakuController`，导致旧视频已渲染的弹幕 `CALayer` 直接闪回到新视频画面上方。
+  2. **旧播放器 `stop()` 后状态订阅拦截清层**：切条执行 `stopAndClearStablePlayer()` 将旧播放器置为 `isTerminated = true` 后，`VideoDetailDanmakuOverlayState` 的 `guard playerViewModel?.isTerminated != true` 直接拦截了后续清理通知，且 `DanmakuSynchronizedLayerView` 在空列表合并时不会主动清掉旧缓存，使旧弹幕一直挂到新 `PlayerStateViewModel` 异步绑定 `nativeDanmakuController.bind(...)` 触发 `teardownRendering()` 时才突然闪现消失。
+- **已实现改动**：
+  1. **原生弹幕同步切条清层与复用复位**（`bili/Sources/Features/Player/DanmakuSynchronizedLayerView.swift`、`bili/Sources/Features/Player/DanmakuOverlayView.swift`、`bili/Sources/Features/VideoDetail/VideoDetailDanmakuOverlayAndSettings.swift`）：
+     - 新增 `resetForContentSwitch()`：在单次无动画 `CATransaction` 内立刻移除所有活跃弹幕图层、清空 `rawSortedItems` / `sortedItems`、解绑旧播放器时钟与 KVO（保留渲染器注册与复用池供新视频秒复）。
+     - `VideoDetailDanmakuOverlayState` 在收到已终止（`isTerminated == true`）旧播放器的状态或弹幕仓库通知时改为立即 `unbind()`，杜绝非视频流切集/切分P 等原地切条场景冻结残留旧弹幕。
+  2. **翻页提交同帧清弹幕 + 中止回退保护**（`bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellSurfaceHost.swift`）：
+     - `portraitFeedPagingFinish` 提交新视频时，在同一无动画 `CATransaction` 最前面先调用 `nativeDanmakuController.resetForContentSwitch()`，再把 `playerContentContainerView` 复位回 `y = 0`（取消拖拽回弹不清空）；若极罕见出现 `portraitFeedPagingDidSettle(switchedTo: nil)` 切条中止，自动将弹幕控制器重新绑定回当前播放器。
+  3. **新增回归单测**（`biliTests/DanmakuSynchronizedLayerTests.swift`）：
+     - 新增 `testNativeDanmakuControllerResetForContentSwitchClearsActiveItemsAndRebindsCleanly`。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `2.1.1 (932)`）：
+  - `generic/platform=iOS Simulator` 下 `xcodebuild build-for-testing` **编译通过**（`** TEST BUILD SUCCEEDED **`）；因本机 `iOS 27.0` SimRuntime 暂不可用且规范禁止擅自切换 `iPhone Duo`，未在模拟器运行单测。
+- **待真机实测确认**：
+  - Build `933`（`2.1.1`，Bundle ID `nsk-1695.v-team.cn`）已完成 Release 编译、重签、无线安装并在真机 `RCe2027` 拉起；可在真机实测连续上下滑切换视频时不再出现上一条视频弹幕残留闪现，且新视频自身弹幕正常加载滚动。
+
+### 本轮更新（2026-12-14：视频流同层 Standby 无缝接力、防裁剪停靠与非 Standby 旧帧/黑闪屏蔽，Build 930）
+- **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（基于 `0e39d12b`，含本会话前期未提交改动，暂未混合提交）；`CURRENT_PROJECT_VERSION` 递增为 `930`（全部 6 处目标配置一致，`MARKETING_VERSION = 2.1.1`）。
+- **根因定位（60fps 逐帧像素相关性审计 + 完整代码链路核查）**：
+  1. **Standby 接管换新 `AVPlayerLayer` 必黑 2–3 帧**：此前 `showPlaceholder(for:)` 将 `AVPlayer` 重新赋给 `placeholderImageView` 的新 `AVPlayerLayer`（初始 `isReadyForDisplay == false` 呈纯黑），同时隐藏了唯一已出帧的 `neighborImageView.previewPlayerLayer`。
+  2. **离屏停靠被 CoreAnimation 裁剪**：此前 `neighborImageView` 停在 `y = +bounds.height`（被 `playerClipContainerView.clipsToBounds` 裁在屏外），导致 `AVPlayerLayer` 延迟绘制直到开滑才出帧。
+  3. **`promoteFromStandbyPrewarm` 被 `surfaceView == nil` 拦住**：提交切条瞬间 SwiftUI 尚未把新 `PlayerStateViewModel` 绑定到 `surfaceHostView`，`startPreparedPlayback()` 因 `canActivatePlayback()` 失败直接返回，视频在接力层里卡住不动。
+  4. **非 Standby 切条露出旧视频残影 + `AVPlayerViewController` 100–166ms 黑闪**：`$stablePlayerViewModel` 订阅瞬间先重放了上一个视频（已 `hasPresentedPlayback == true`），35ms 即提前掀开纯黑遮罩，暴露旧视频冻结帧及远程 `CALayerHost` 刷新黑窗。
+  5. **提交后 50ms 预热下一条会误清接力层**：`PortraitFeedSession` 在切条 50ms 后触发 `preloadNeighbors()` → `clearPortraitFeedStandby()`，若不保护正在接力的 `neighborImageView` 会在接力中途把它清空。
+- **已实现改动**：
+  1. **Standby 立即启播与无音频断续**（`bili/Sources/Features/Player/PlayerStateViewModel.swift`）：
+     - `promoteFromStandbyPrewarm` 在 `engine.hasMedia && shouldAutoplay && surfaceView == nil` 时不再被 `canActivatePlayback()` 拦截，立刻解除静音并调用 `engine.play()` + 恢复倍速，让视频在屏幕上的 `neighborImageView` 接力层直接 60fps 起播；`startPreparedPlayback` 对 `isStandbyReady` 不再二次临时静音；开放只读 `metricsID` 供首帧归属校验。
+  2. **同层 `AVPlayerLayer` 无缝接力、防裁剪停靠与 `expectedBVID` 过滤**（`bili/Sources/Features/VideoDetail/PortraitFeed/PortraitFeedViews.swift`、`bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellSurfaceHost.swift`）：
+     - Standby 就绪停靠时将 `neighborImageView` 放在 `frame = bounds`（位于不透明全屏 `playerContentContainerView` 正下方），屏幕不可见但全程在视口内不被 CoreAnimation 裁剪；程序化翻页（自动连播）起手前无动画归位至屏幕外起滑点。
+     - 提交切条且命中 Standby 时不再把 `AVPlayer` 换给 `placeholderImageView`，而是在单次无动画 `CATransaction` 内直接把已渲染的 `neighborImageView` 原位挪入 `playerContentContainerView`（位于弹幕/控件之下、底层 `surfaceHostView` 之上）继续 60fps 播放；接力期间 `bindStandbyPreview` 仅暂存下一条 Standby 信息而不打断当前接力层，待底层 `AVPlayerViewController` 稳定 `280ms`（`liveStandbyHandoffSettleDelay = 0.28`）后 1 帧无动画归位回 `playerClipContainerView` 并立刻接上已排队的下一条 Standby。
+     - `hidePlaceholderOnFirstFrame` / `hidePlaceholderOnFirstFrameSignal` 新增 `expectedBVID` 过滤，彻底拦截旧视频重放；非 Standby 纯黑遮罩护航增至 `180ms`（`blackMaskRevealSettleDelay = 0.18`）后再 `0.12s` 缓出，完整遮盖 `AVPlayerViewController` 100–166ms 远程层刷新。
+     - 连续快滑、横屏全屏借用、退后台与内存警告路径均自动调用 `restoreNeighborToClipContainerIfNeeded()` 保障视图层级不残留。
+  3. **补充单元测试**（`biliTests/PortraitFeedContinuationTests.swift`）：
+     - 更新护航时延断言，新增 `testHidePlaceholderOnFirstFrameIgnoresMismatchedOutgoingPlayerBVID` 与 `testLiveStandbyHandoffPreservesSameNeighborLayerAndDefersQueuedNextStandby`。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `2.1.1 (930)`）：
+  - `generic/platform=iOS Simulator` 下 `xcodebuild build-for-testing` **编译通过**（`** TEST BUILD SUCCEEDED **`）；因本机 `iOS 27.0` SimRuntime 暂不可用且规范禁止擅自切换 `iPhone Duo`，未在模拟器执行测试。
+- **待真机实测确认**：
+  - Build `931`（`2.1.1`，Bundle ID `nsk-1695.v-team.cn`）已完成 Release 编译、重签、无线安装并在真机 `RCe2027` 拉起；可在真机直接复核视频流 Standby 命中切条（拖拽现真实首帧 + 0ms 黑闪同层接力）以及快滑/回滑非 Standby 切条（无旧帧残影与黑闪）。
+
+### 本轮更新（2026-12-14：修复双渲染层交接时序倒置与 `AVPlayerViewController` 合成延迟导致的残留黑闪，Build 927）
+- **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（基于 `0e39d12b`，未提交）；`CURRENT_PROJECT_VERSION` 递增为 `927`（全部 6 处目标配置一致，`MARKETING_VERSION = 2.1.1`）。
+- **根因定位**：
+  1. `portraitFeedPagingFinish` 回调先隐藏了屏幕中央的 `neighborImageView`，才在 `completion()` 之后把 `placeholderImageView` 从屏幕外复位回 `y = 0`，造成交接空窗。
+  2. `AVPlayerViewController.player` 切换到 `standbyAVPlayer` 同帧即触发 `hasPresentedPlayback = true`，而远程视频合成层还需 `33–66ms` 才实际绘出，立即撤掉顶层 `placeholderImageView` 会露出底层未画完的黑底。
+  3. `syncPortraitFeedVideoGeometryBeforeReveal` 多余调用 `surfaceHostView.refreshLayoutImmediately()` 在首帧瞬间触碰 `AVPlayerViewController` 布局。
+- **已实现改动**：
+  1. **原子同帧交接与合成护航窗口**（`bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellSurfaceHost.swift`、`bili/Sources/Features/VideoDetail/PortraitFeed/PortraitFeedViews.swift`）：
+     - 提交切条时在同一无动画事务内先同步宽高比、将实时 `AVPlayer` 交给 `placeholderImageView` 并立刻复位到 `y = 0`，随后才隐藏 `neighborImageView` 与执行 `completion()`。
+     - `hidePlaceholderOnFirstFrameSignal` 在实时交接下保持顶层 `AVPlayerLayer` 护航 `140ms`（待底层 `AVPlayerViewController` 合成稳定后再 1 帧无动画卸载），纯黑兜底路径保持 `35ms` 稳定揭幕；移除 `syncPortraitFeedVideoGeometryBeforeReveal` 的冗余 `refreshLayoutImmediately()`。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `2.1.1 (927)`）：
+  - `generic/platform=iOS Simulator` 下 `xcodebuild build-for-testing` **编译通过**（`** TEST BUILD SUCCEEDED **`）。
+- **待真机实测确认**：
+  - Build `928`（`2.1.1`，Bundle ID `nsk-1695.v-team.cn`）已完成 Release 编译、重签并无线安装至真机 `RCe2027`（`App installed` 成功，末步拉起因设备锁屏返回 `Locked`）；解锁后即可在真机复核视频流上滑切条零黑闪交接。
+
+### 本轮更新（2026-12-14：视频流双渲染层真首帧滑入 + 零黑屏接管，Build 925）
+- **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（基于 `0e39d12b`，未提交）；`CURRENT_PROJECT_VERSION` 递增为 `925`（全部 6 处目标配置一致，`MARKETING_VERSION = 2.1.1`）。
+- **已实现改动**：
+  1. **Standby 2 秒缓冲上限与静音首帧 `preroll`**（`bili/Sources/Features/Player/PlayerRenderingEngine.swift`、`bili/Sources/Features/Player/AVPlayerHLSBridgeEngine.swift`、`bili/Sources/Features/Player/PlayerStateViewModel.swift`）：
+     - `AVPlayerHLSBridgeEngine` 新增 `setStandbyPrewarmMode(_:)`（缓冲上限 `2.0s`），`readyToPlay` 时执行静音 `player.preroll(atRate: 1.0)` 推动 VideoToolbox 提前把第 1 帧绘入显存。
+     - `PlayerStateViewModel` 暴露 `standbyPreviewAVPlayer` 并在 `prepareForStandbyPrewarm` / `promoteFromStandbyPrewarm` 间自动切换待命与正常缓冲策略。
+  2. **双渲染层滑入与同 `AVPlayer` 无缝交接**（`bili/Sources/Features/VideoDetail/PortraitFeed/PortraitFeedViews.swift`、`bili/Sources/Features/VideoDetail/PortraitFeed/PortraitFeedSession.swift`、`bili/Sources/Features/VideoDetail/PortraitFeed/VideoDetailViewModel+PortraitFeed.swift`、`bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellSurfaceHost.swift`）：
+     - `PortraitFeedAlignedCoverView` 嵌入与主播放器同款 `videoLift` 对齐的 `AVPlayerLayer`；Standby 就绪后直接将下一条视频的 `AVPlayer` 绑定并停靠在屏幕正下方（`y = +bounds.height`），上滑拖拽直接拉出真实视频第 1 帧。
+     - 松手提交翻页时，先把 `AVPlayerLayer` 交接给顶层 `placeholderImageView` 保持渲染，待主 `surfaceHostView` 绑定同一个 `AVPlayer` 并就绪后立即无动画卸下预览层，做到零黑屏、零跳动、且 PiP/AirPlay/HDR 始终单主控。
+     - 补充了取消拖拽回弹保留、向下回看上一条隔离、以及退后台/内存警告/横屏全屏借用时的及时回收。
+  3. **新增回归单测**（`biliTests/PortraitFeedContinuationTests.swift`）：
+     - 新增 `testStandbyPreviewBindsToNeighborAndClearsOnPreviousOrTeardown` 与 `testAVPlayerHLSBridgeEngineStandbyForwardBufferDurationIsBounded`。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `2.1.1 (925)`）：
+  - `generic/platform=iOS Simulator` 下 `xcodebuild build-for-testing` **编译通过**（`** TEST BUILD SUCCEEDED **`）。
+- **待真机实测确认**：
+  - Build `926`（`2.1.1`，Bundle ID `nsk-1695.v-team.cn`）已完成 Release 编译、重签并无线安装至真机 `RCe2027`（`App installed` 成功，末步拉起因设备锁屏返回 `Locked`）；解锁后即可在真机复核视频流上滑拖拽直接拉出下一条真实视频第 1 帧及零黑屏接管。
+
+### 本轮更新（2026-12-14：修复首帧显现 16–50ms 后因移除 `AVPlayerItemVideoOutput` 导致的 2–6 帧黑屏闪烁，Build 923）
+- **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（基于 `0e39d12b`，未提交）；`CURRENT_PROJECT_VERSION` 递增为 `923`（全部 6 处目标配置一致，`MARKETING_VERSION = 2.1.1`）。
+- **根因定位（基于 `ScreenRecording_12-14-2026 17-05-43_1.MP4` 60fps 逐帧亮度/区域分析）**：
+  - 录屏中 6 次滑切有 5 次（横屏与竖屏均存在）在视频淡入 `2–4` 帧（`16–50ms`）后，视频区域突然掉黑 `2–6` 帧（`33–100ms`），而上方的「全屏观看」按钮纹丝不动，随后画面再恢复。
+  - 根因在 `AVPlayerHLSBridgeEngine.swift:1287`：`seedRecoveryFrameImageAsynchronously` 在首帧后约 `16–50ms` 完成时调用 `detachVideoOutputIfIdle(reason: "asyncFirstFrameSeedFinished")`，对正在播放的 `AVPlayerItem` 执行了 `playerItem?.remove(output)`；在 iOS 26/27 上动态移除 `AVPlayerItemVideoOutput` 会强制 AVFoundation 重建视频显示管线并掉黑数帧。
+- **已实现改动**：
+  1. **播放期保持 `AVPlayerItemVideoOutput` 挂载**（`bili/Sources/Features/Player/AVPlayerHLSBridgeEngine.swift`）：
+     - 新增 `shouldDetachVideoOutputDuringActivePlayback = false`，`detachVideoOutputIfIdle` 在播放期不再移除 `videoOutput`（仍会在换片/停止/重建时随旧 `AVPlayerItem` 一并清理）。
+  2. **新增回归单测**（`biliTests/PortraitFeedContinuationTests.swift`）：
+     - 新增 `testAVPlayerHLSBridgeEngineKeepsVideoOutputAttachedDuringActivePlayback`。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `2.1.1 (923)`）：
+  - `generic/platform=iOS Simulator` 下 `xcodebuild build-for-testing` **编译通过**（`** TEST BUILD SUCCEEDED **`）。
+- **待真机实测确认**：
+  - Build `924`（`2.1.1`，Bundle ID `nsk-1695.v-team.cn`）已完成 Release 编译、重签、无线安装并在真机 `RCe2027` 拉起；可在真机复核视频流切条首帧后不再出现 2–6 帧掉黑闪烁。
+
+### 本轮更新（2026-12-14：修复视频流横屏视频加载完成时因抬升滞后与隐式动画导致的闪动，Build 921）
+- **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（基于 `0e39d12b`，未提交）；`CURRENT_PROJECT_VERSION` 递增为 `921`（全部 6 处目标配置一致，`MARKETING_VERSION = 2.1.1`）。
+- **根因定位**：
+  - 视频流中横屏视频需向上抬升至屏高 41%（`videoLift` 约 `86pt`）。此前切条后 `VideoDetailShellSurfaceHost.state.videoAspectRatio` 需经 SwiftUI 异步回传更新，且 `applyPortraitFeedVideoLift()` 未关闭隐式动画，导致横屏视频首帧揭幕瞬间发生居中→抬升的垂直跳闪。
+- **已实现改动**：
+  1. **黑幕揭开前同步锁定横屏抬升与图层帧**（`bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellSurfaceHost.swift`、`bili/Sources/Features/VideoDetail/PortraitFeed/PortraitFeedViews.swift`）：
+     - `portraitFeedPagingDidSettle(switchedTo:)` 在落位当下即刻按 `video.dimension` 同步 `setVideoAspectRatio(...)`，`setVideoAspectRatio` 同步触发 `applyPortraitFeedVideoLift()`。
+     - `applyPortraitFeedVideoLift()` 内包裹 `CATransaction.setDisableActions(true)` 与 `UIView.performWithoutAnimation`，彻底屏蔽 CoreAnimation 隐式位移过渡。
+     - `PortraitFeedSurfacePagingViews.hidePlaceholderOnFirstFrame` 新增 `onBeforeReveal` 同步回调，在淡出纯黑遮罩前强制调用 `syncPortraitFeedVideoGeometryBeforeReveal` 对齐最终宽高比、`videoLift` 与 `surfaceHostView.refreshLayoutImmediately()`。
+  2. **新增回归单测**（`biliTests/PortraitFeedContinuationTests.swift`）：
+     - 新增 `testPortraitFeedPlaceholderRunsBeforeRevealSyncHookOnFirstFrame`。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `2.1.1 (921)`）：
+  - `generic/platform=iOS Simulator` 下 `xcodebuild build-for-testing` **编译通过**（`** TEST BUILD SUCCEEDED **`）。
+- **待真机实测确认**：
+  - Build `922`（`2.1.1`，Bundle ID `nsk-1695.v-team.cn`）已完成 Release 编译、重签并无线安装至真机 `RCe2027`（末步自动拉起因设备处于锁屏态返回 `Locked`）；解锁后即可在真机复核视频流横屏视频加载完成不再闪烁。
+
+### 本轮更新（2026-12-14：视频流加载与翻页去掉封面占位，改为纯黑底直接起播首帧，Build 919）
+- **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（基于 `0e39d12b`，未提交）；`CURRENT_PROJECT_VERSION` 递增为 `919`（全部 6 处目标配置一致，`MARKETING_VERSION = 2.1.1`）。
+- **已实现改动**：
+  1. **视频流翻页与首次进流不显示封面**（`bili/Sources/Features/VideoDetail/PortraitFeed/PortraitFeedViews.swift`、`bili/Sources/Features/VideoDetail/PortraitFeed/PortraitFeedSession.swift`、`bili/Sources/Features/VideoDetail/VideoDetailPlayerLifecycleAndOrder.swift`）：
+     - `PortraitFeedChromePolicy` 新增 `showsCoverPlaceholderDuringPaging = false`。
+     - `PortraitFeedInitialContent` 与 `PortraitFeedSurfacePagingViews` 在进流、上下滑翻页及等待首帧期间全程保持纯黑画布，不再加载或渲染视频封面图，跳过邻近封面图片预拉取；`beginPlaybackTransition` 在竖屏流下也禁用兜底封面图（仅保留锁屏 NowPlaying / 听视频用的 `artworkURL`）。
+     - 首帧渲染完成后的遮罩淡出缩短为 `0.12s` `curveEaseOut`，彻底消除“先闪封面再切视频画面”。
+  2. **新增回归单测**（`biliTests/PortraitFeedContinuationTests.swift`）：
+     - 新增 `testPortraitFeedPagingSurfaceHidesCoverImagesAndUsesPureBlackCanvas`。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `2.1.1 (919)`）：
+  - `generic/platform=iOS Simulator` 下 `xcodebuild build-for-testing` **编译通过**（`** TEST BUILD SUCCEEDED **`）。
+- **待真机实测确认**：
+  - Build `920`（`2.1.1`，Bundle ID `nsk-1695.v-team.cn`）已完成 Release 编译、重签、无线安装并在真机 `RCe2027` 拉起；可在真机直接复核视频流全程纯黑底直接起播首帧，不再闪烁封面。
+
+### 本轮更新（2026-12-14：视频流加载优化 P0+P1——封面像素级对齐防跳动 + 预热抢跑 + 下一条视频静音待命预解码，Build 917）
+- **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（基于 `0e39d12b`，未提交）；`CURRENT_PROJECT_VERSION` 递增为 `917`（全部 6 处目标配置一致，`MARKETING_VERSION = 2.1.1`）。
+- **已实现改动**：
+  1. **P0-1：封面与视频首帧像素级对齐，消除切条跳动**（`bili/Sources/Features/VideoDetail/PortraitFeed/PortraitFeedViews.swift`、`bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellSurfaceHost.swift`）：
+     - `PortraitFeedChromePolicy` 新增 `resolvedCoverAspectRatio(for:image:)` 与 `coverFrame(in:aspectRatio:)`：严格以视频元数据 `dimension` 宽高比定位封面（横屏含同款 `videoLift` 抬升），新增 `PortraitFeedAlignedCoverView` 以 `.scaleAspectFill` 裁剪匹配真实视频区域，彻底消除竖屏视频挂横屏封面导致的缩放/位移跳变；移除 `VideoDetailShellSurfaceHost` 上的重复 `lift` 偏移，并将首帧揭幕淡出缩短为 `0.16s` `curveEaseOut`。
+  2. **P0-2：去掉人为预热延迟并抢跑切条**（`bili/Sources/Features/VideoDetail/PortraitFeed/PortraitFeedSession.swift`、`bili/Sources/Features/VideoDetail/PortraitFeed/VideoDetailViewModel+PortraitFeed.swift`）：
+     - 切条判定提交（`endPagingGesture` / `page`）即刻触发 `preparePortraitFeedCommit(to:)` 在 `320ms` 回弹动画期并发抢跑 `prioritizePlayback` + `preloadPlayInfo`。
+     - `commit` 预热防抖由 `120ms` 降至 `50ms`，`next` 媒体预热延迟由 `1.2s` 降至 `0.15s`，并新增 `offset + 2` 轻量 `playInfo` 预拉取；Story 流跳过阻塞起播的云端历史进度查询。
+  3. **P1：1 槽位静音待命预解码播放器（Standby Pre-Decode）**（`bili/Sources/Features/Player/PlayerStateViewModel.swift`、`bili/Sources/Features/VideoDetail/VideoDetailViewModel.swift`、`bili/Sources/Features/VideoDetail/PortraitFeed/VideoDetailViewModel+PortraitFeed.swift`）：
+     - `PlayerStateViewModel` 新增 `prepareForStandbyPrewarm()` 与 `promoteFromStandbyPrewarm(shouldAutoplay:playbackRate:)`：仅在离屏静音下预先 `engine.prepare`，不激活 `ActivePlaybackCoordinator`、不抢占音频/NowPlaying、不打断当前播放。
+     - `VideoDetailViewModel` 新增受 `PortraitFeedStandbyPolicy`（弱网/省电/纯听模式自动降级）保护的 1 槽位 `portraitFeedStandbyEntry`，切条命中时直接接管已就绪播放器并恢复音画与弹幕加载；退流/切筛选/销毁时完整回收。
+  4. **新增单元测试**（`biliTests/PortraitFeedContinuationTests.swift`）：
+     - 新增 `testResolvedCoverAspectRatioPrefersVideoDimensionOverMismatchedCoverImage`、`testPortraitFeedStandbyPolicyGuardsLowPowerConservativeAudioAndSelf`、`testPortraitFeedPagingCommitFiresHeadStartBeforeAnimationCompletion`。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `2.1.1 (917)`）：
+  - `generic/platform=iOS Simulator` 下 `xcodebuild build-for-testing` **编译通过**（`** TEST BUILD SUCCEEDED **`）；因本机 `iOS 27.0` SimRuntime 暂不可用且规则禁止擅自切换 `iPhone Duo`，未在模拟器运行测试。
+- **待真机实测确认**：
+  - Build `918`（`2.1.1`，Bundle ID `nsk-1695.v-team.cn`）已完成 Release 编译、重签、无线安装并在真机 `RCe2027` 拉起；可在真机直接复核视频流上下滑封面无跳变与下一条视频静音待命预解码秒开体验。
+
+### 本轮更新（2026-12-14：修复官方 Story 推荐流 `API -400: 请求错误` 并新增 Story 诊断导出，Build 915）
+- **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（基于 `0e39d12b`，未提交）；`CURRENT_PROJECT_VERSION` 递增为 `915`（全部 6 处目标配置一致，`MARKETING_VERSION = 2.1.1`）。
+- **根因定位（基于真机诊断截图 + 线上参数复现）**：
+  - `BiliAPIClient.fetchStoryRecommendFeed(displayID:seedAID:)` 从普通推荐 `/x/v2/feed/index` 复用参数时将 `pull` 设为 `"true"` / `"false"`；实测确认 `/x/v2/feed/index/story` 将 `pull` 严格按整型解析（仅接受 `"1"` / `"0"`），传 `"true"` 会导致 `android-phone` 与 `android-hd` 两个 Profile 均稳定返回 `API -400: 请求错误` 并触发普通推荐兜底回退。
+- **已实现改动**：
+  1. **修复 Story 接口 `pull` 参数**（`bili/Sources/Services/BiliAPIClient+FeedSearch.swift`）：
+     - 抽取 `BiliAPIClient.storyRecommendQuery(displayID:seedAID:accessKey:profile:)`，将 `pull` 修正为 `resolvedDisplayID <= 1 ? "1" : "0"`；线上直接复现 `display_id=1 (pull=1)`、`display_id=2/3 (pull=0)` 均返回 `code=0` 且与 `URLComponents` 编码完全兼容。
+  2. **增加 Story 诊断文件导出**（`bili/Sources/Features/Mine/MineDeveloperDiagnosticsViews.swift`）：
+     - 在「推荐诊断 → 诊断文件」分区新增 `story_latest.json` 条目及「导出 Story 诊断」`ShareLink`。
+  3. **新增回归单测**（`biliTests/PortraitFeedContinuationTests.swift`）：
+     - 新增 `testStoryRecommendQueryUsesIntegerPullFlagAndClampsDisplayID`。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `2.1.1 (915)`）：
+  - `generic/platform=iOS Simulator` 下 `xcodebuild build-for-testing` **编译通过**（`** TEST BUILD SUCCEEDED **`）。
+  - 注：当前本机 `iOS 27.0` SimRuntime 显示为 `Unavailable`（规则限制未擅自切换至 `iPhone Duo`），故未执行模拟器运行阶段，待真机安装或模拟器运行时恢复后补跑。
+- **待真机实测确认**：
+  - Build `916`（`2.1.1`，Bundle ID `nsk-1695.v-team.cn`）已完成 Release 编译、重签并无线安装至真机 `RCe2027`（末步自动拉起因设备处于锁屏态返回 `Locked`）；解锁后打开视频流即可在「⚙️ 播放设置 → 推荐来源」与「我的 → 开发者诊断 → 首页推荐诊断 → 视频流（Story 推荐）」确认 `状态 = 成功`、`当前模式 = 官方 Story 推荐流`。
+
+### 本轮更新（2026-12-14：视频流上下滑底部信息/进度条淡入淡出动画与 Story 推荐流诊断可见性，Build 913）
+- **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（基于 `0e39d12b`，未提交）；`CURRENT_PROJECT_VERSION` 递增为 `913`（全部 6 处目标配置一致，`MARKETING_VERSION = 2.1.1`）。
+- **已实现改动**：
+  1. **视频流上下滑底部信息与进度条平滑淡入淡出动画**（`bili/Sources/Features/VideoDetail/PortraitFeed/PortraitFeedSession.swift`、`bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellSurfaceHost.swift`）：
+     - 新增 `PortraitFeedPagingOverlayFadePolicy`：跟手上下拖拽前 `64pt` 内按距离平滑淡出（`1 -> 0`），连续快速滑切时捕获 `layer.presentation()?.opacity` 作为起点避免透明度突变，并统一与 `setTransitionChromeHidden` 合成 `effectiveOverlayAlpha`。
+     - 松手取消回弹时随弹簧动画平滑淡回 `alpha = 1`；确认切条时保持 `alpha = 0` 直到 `portraitFeedPagingOffset` 归零及新视频元数据落位，再以纯 UIKit 图层透明度动画（`0.24s` `curveEaseOut`，无障碍减弱动态效果下 `0.14s`）淡入，不触发 SwiftUI 视图树重建也不拆卸原生顶部/底部液态玻璃 `ToolbarItem`。
+     - 在 `tearDownPortraitFeedPaging`、`loanContentContainerForFullscreenStage`、`portraitFeedPagingFinish` 早退及 `portraitFeedPagingDidSettle(switchedTo: nil)` 路径补充显隐兜底复位，防止浮层卡隐。
+  2. **Story 推荐流实时来源确认与持久化诊断**（`bili/Sources/Features/Home/HomeRecommendDiagnostics.swift`、`bili/Sources/Services/BiliAPIClient+FeedSearch.swift`、`bili/Sources/App/RootTabView.swift`、`bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailPlaybackSettingsMenu.swift`、`bili/Sources/Features/Mine/MineDeveloperDiagnosticsViews.swift`）：
+     - `HomeRecommendDiagnosticsStore` 新增 `StoryFeedDiagnosticsSnapshot`（持久化至 `story_latest.json`），记录 `/x/v2/feed/index/story` 请求状态、Profile、`display_id`、原始/有效/过滤广告条数、请求/成功/失败计数、耗时及回退原因。
+     - `PortraitFeedSession` 新增 `@Published activeStreamSource`（`官方 Story 推荐流` / `普通推荐流（Story 回退）` / `首页推荐流`），在「视频流 → 播放设置」中直接展示实时`推荐来源`行，同时在「我的 → 开发者诊断 → 首页推荐诊断」新增「视频流（Story 推荐）」分区。
+  3. **新增单元测试**（`biliTests/PortraitFeedContinuationTests.swift`）：
+     - 新增 `testPagingOverlayFadePolicyTracksDragAndInitialAlpha`、`testPortraitFeedSessionTracksStoryAndFallbackStreamSource`、`testHomeRecommendDiagnosticsStoreRecordsStoryMetricsAndFallback`。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `2.1.1 (913)`，基线模拟器 `iPhone 18 Pro Max` / iOS `27.0` / `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`）：
+  - `FormalStartupFeatureTests`（16/16）与 `PortraitFeedContinuationTests`（29/29）共 **45/45** 用例全部通过（`** TEST SUCCEEDED **`）。
+- **待真机实测确认**：
+  - Build `914`（`2.1.1`，Bundle ID `nsk-1695.v-team.cn`）已完成 Release 编译、重签并无线安装至真机 `RCe2027`（末步自动拉起因设备处于锁屏态返回 `Locked`）；解锁后即可在真机复核视频流上下滑底部信息/进度条淡入淡出过渡，以及「播放设置 → 推荐来源」和「我的 → 开发者诊断 → 首页推荐诊断 → 视频流（Story 推荐）」展示。
 
 ### 本轮更新（2026-12-08：合并 2.0.3 至本地与 GitHub main 并发布 v2.0.3 正式 Release，Build 569）
 - **分支与版本**：版本 `MARKETING_VERSION = 2.0.3`、`CURRENT_PROJECT_VERSION = 569`（全部 6 处目标配置一致）；`2.0.3` 分支完整快进合并至本地 `/Users/rayc/Desktop/ccswift` `main` 并推送至 `origin/main`。
@@ -2078,3 +2593,434 @@
     - **包内元信息与签名校验**：`Info.plist` 精确校验 `CFBundleShortVersionString == 2.1.1`、`CFBundleVersion == 823`、`CFBundleIdentifier == com.rayc.cilicili`、`MinimumOSVersion == 26.1`、iPhone/iPad `CFBundleAlternateIcons` 精确包含 `AppIconPlay` / `AppIconKawaii` / `AppIconLegacy`；包内零 `_CodeSignature`、零 `embedded.mobileprovision`；SHA-256 为 `ffcdabf5d3b1b0b319f343ffffb97dc4761e33d617c6059bf49e883f8aed34ec`。
 - **发版状态**：
   - 已推送 `origin/main`、在最新 `HEAD` 打附注标签 `v2.1.1` 并推送远端，同步在 GitHub 发布 Latest Release `v2.1.1`（附 `bili-release-unsigned.ipa` 与 `bili-release-unsigned.ipa.sha256`）。
+
+### 本轮修复与精修（2026-12-13：承接 `aba52a1e`，竖屏底栏定稿「方案 B：原生 48pt 液态玻璃双行」、消除进页与滑切闪烁、统一自动/竖屏布局、隐藏粉丝数与双态关注、移除常驻开关、修复浅色液态玻璃发白并收紧详情页竖屏全屏入口按钮条件，Build 849 / 850）
+- **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（基于 `0e39d12b`，工作区含上一会话 `aba52a1e` 的竖屏刷视频原生工具栏联动改动，暂未提交以待确认是否整批建立本地检查点）；同步递增 [project.pbxproj](bili.xcodeproj/project.pbxproj) 全部 6 处目标配置 `CURRENT_PROJECT_VERSION` 至 **`850`**（`MARKETING_VERSION = 2.1.1`）。
+- **根因**：
+  - 竖屏刷视频底栏 `PortraitFeedTopToolbarModifier` 原先将点赞、评论、投币、收藏 4 个按钮以 `HStack { Image; Text(count) }` 水平拼接并放入同一个 `ToolbarItemGroup(placement: .bottomBar)`；开启「显示互动数量」后 4 枚按钮总宽超出屏幕可用空间，触发 iOS 26/27 `UIToolbar` 布局溢出，收藏被挤入溢出/重叠胶囊，右侧弹幕按钮消失。
+- **已实现改动**（经 Apple HIG 评审与交互预览对比，按用户选定落地**方案 B**）：
+  1. **竖屏刷视频与单视频底栏统一为「胶囊内双行微排版」**（[PortraitFeedViews.swift](bili/Sources/Features/VideoDetail/PortraitFeed/PortraitFeedViews.swift)、[VideoDetailPlaybackSettingsMenu.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailPlaybackSettingsMenu.swift)）：
+     - `PortraitFeedSwipeBottomActionPillLayout` 与 `PortraitFeedSwipeBottomActionPill` 采用固定紧凑内容宽（`200pt`，4 × `50pt` 槽位），移除 `.sharedBackgroundVisibility(.hidden)` 与自绘 `.biliGlassEffect`，直接交还 iOS 原生 `.bottomBar` 液态玻璃容器托管（`usesNativeToolbarSharedBackground = true`），使中间胶囊与左右 `<`、`弹+` 原生圆钮共享 100% 同源的 **`48pt`** 高度、圆角半径与折射高光，彻底消除此前自绘 `44pt` 胶囊上下各矮 `2pt` 的高度落差。
+     - 开启「显示互动数量」时，每个槽位内以 `VStack(spacing: 1.5)` 展示 `15.5pt` 符号 + 下方 `11pt`（`@ScaledMetric` 限幅至 `12.5pt`，满足 Apple HIG 11pt 最低字号）圆角等宽数字（复用 `VideoDetailActionCountFormatter.badgeText(for:)`，`0` 或未知隐藏数字）；已选态图标与数字同步柔和主题色，未选态数字 `white 0.82`（增强对比 `0.96`）；`PortraitFeedBottomToolbar`（单视频竖屏模式）同步切至同款双行布局与设置项副标题文案。
+     - 新增 `PortraitFeedActionSlotButtonStyle` 为胶囊内单格按钮补齐即时按压反馈（`Color.white.opacity(0.16)` 局部胶囊高光 + 减动效感知 `0.90` 轻缩放）；`PortraitFeedInteractionCounts` 补充自然中文 VoiceOver 读数（如 `1.2万 次点赞`、`421 枚投币，已投满 2 枚`）。
+     - 保持 `VideoDetailInfoAndActionStrip.swift` 零改动。
+  2. **彻底消除进页与上下滑切视频 UI 闪烁**（[VideoDetailShellSurfaceHost.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellSurfaceHost.swift)、[VideoDetailViewModel.swift](bili/Sources/Features/VideoDetail/VideoDetailViewModel.swift)、[VideoDetailView.swift](bili/Sources/Features/VideoDetail/VideoDetailView.swift)、[LibraryStore.swift](bili/Sources/Storage/LibraryStore.swift)）：
+     - 竖屏播放期间跳过 `prewarmRotationChrome()`（`PortraitFeedChromePolicy.shouldPrewarmRotationChrome`），并阻止对已预热宿主的重复触发，消除进页及每次滑切新视频起播 0.25s 后因 `setBareSurfaceTransitionActive(true)` 引发的 2 帧全局 UI 与顶/底工具栏闪黑。
+     - 在 `VideoDetailViewModelHolder.configure` 挂载前即同步预置 `portraitFeedTopToolbarModel`（含持久化常驻状态与初始统计），配合 `LibraryStore.storedPortraitFeedControlsPinned()` 消除进页瞬间顶/底栏 `true → false → true` 闪断；`onChange(of: isPortraitFullscreen)` 切入常驻态时不再误调 `hideForRotation()`。
+     - `portraitFeedPagingFinish` 调整为先执行 `completion()` 切换新视频元数据，再于无动画块内归位 `portraitFeedPagingOffset = 0`，避免归位瞬间闪现旧视频标题/进度条。
+  3. **统一自动/竖屏单条与竖屏刷视频 UI 布局**（[PortraitFeedViews.swift](bili/Sources/Features/VideoDetail/PortraitFeed/PortraitFeedViews.swift)、[VideoDetailShellSurfaceHost.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellSurfaceHost.swift)）：
+     - 通过 `PortraitFeedChromePolicy.usesUnifiedPortraitToolbarLayout` 将所有竖屏播放形态（首页「自动」模式下的竖屏视频、首页「竖屏」模式、详情页竖屏入口及「竖屏刷视频」）统一为刷视频同款极简双工具栏布局（顶栏 `⌄`/`⚙️`、底栏原生 48pt `<` + 4 按钮双行胶囊 + `弹+`、隐藏行内播放按钮行、普通进度条、居中「全屏观看」与暂停恢复按钮）；`allowsVerticalPaging` 仅严格门控上下滑切手势、队列续播及分页专属设置项。
+  4. **隐藏 UP 粉丝数、关注按钮双态化、去掉常驻开关与修复浅色液态玻璃发白**（[PortraitFeedViews.swift](bili/Sources/Features/VideoDetail/PortraitFeed/PortraitFeedViews.swift)、[VideoDetailViewModel+PortraitFeed.swift](bili/Sources/Features/VideoDetail/PortraitFeed/VideoDetailViewModel+PortraitFeed.swift)、[VideoDetailPlaybackSettingsMenu.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailPlaybackSettingsMenu.swift)、[VideoDetailView.swift](bili/Sources/Features/VideoDetail/VideoDetailView.swift)、[VideoDetailSwiftUIContainer.swift](bili/Sources/Features/VideoDetail/VideoDetailSwiftUIContainer.swift)）：
+     - `PortraitFeedUploaderRow` / `PortraitFeedUploaderRowContent` 移除 UP 粉丝数展示；关注按钮常驻显示「`+ 关注`（主题粉）」与「`✓ 已关注`（半透明深底细描边）」双态，且 `followFromPortraitFeed()` 支持点击切换关注/取消关注。
+     - 设置菜单移除「竖屏控件常驻」开关；竖屏播放统一采用默认展示、不自动隐藏、单击视频自由切换显示/隐藏控件的 `.pinned` 交互模式。
+     - 修复浅色模式下顶/底液态玻璃发白：在 `VideoDetailView` 同时对 `.navigationBar` 与 `.bottomBar` 施加 `.toolbarColorScheme(.dark)`，并在 `VideoDetailRotationBridgeViewController` 竖屏播放期间通过引用计数的 `VideoDetailEdgeEffectContainerAppearance.shared` 对 `navigationController.navigationBar` 与 `toolbar` 持有 `.dark` 外观（同时屏蔽隐藏详情页的 `refreshBottomEdgeBindings` 覆写），收起到详情页或返回首页时自动释放恢复浅色外观。
+  5. **收紧详情页播放器「竖屏全屏」入口按钮显示条件**（[PortraitFeedViews.swift](bili/Sources/Features/VideoDetail/PortraitFeed/PortraitFeedViews.swift)、[VideoDetailShellSurfaceHost.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellSurfaceHost.swift)）：
+     - 新增 `PortraitFeedChromePolicy.showsDetailPortraitEntry(mode:hasExistingPortraitSession:videoAspectRatio:)`：仅在「从竖屏全屏播放页收起返回正常详情页（`detailViewModel.portraitFeed != nil`）」或「首页播放模式为经典（`.classic`）且当前视频为竖屏视频（`aspectRatio < 0.9`）」时显示该按钮，其余情况一律不显示。
+  6. **回归单测更新**（[PortraitPlaybackModeTests.swift](biliTests/PortraitPlaybackModeTests.swift)）：
+     - 新增 `testDetailPortraitEntryShowsOnlyForClassicPortraitVideoOrCollapsedPortraitSession` 覆盖全部模式与宽高比组合，连同前序无粉丝数、去常驻开关、浅色模式深色顶/底栏持有恢复、双行胶囊无溢出及预热跳过等全量断言。
+- **已验证结果**（共享 `Xcode-27` 缓存）：
+  - 模拟器单测（Build `2.1.1 (849)`，`iPhone 18 Pro Max` / iOS `27.0` / `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，`-parallel-testing-enabled NO`）：
+    - `PortraitPlaybackModeTests`（51/51）与 `PlayerPlaybackControlsVisibilityModelTests`（10/10）共 **61/61 全部通过**（`** TEST SUCCEEDED **`）。
+  - 真机编译与装机（`ios-18pm-install` 无签名 Release 构建 + 原包名保留重签，Build `2.1.1 (850)`，复用共享 `Xcode-27` 缓存）：签名校验通过（`CFBundleIdentifier: nsk-1695.v-team.cn`，Profile App ID `G933USCY46.app.bamboo2779.brussels691`），已无线安装并成功拉起至真机 `RCe2027`（`00008160-001C311028434036`）。
+- **待真机实测确认**：
+  - 待用户在真机 `RCe2027`（Build `850`）复核：经典模式下仅竖屏视频显示详情页竖屏全屏按钮、自动/竖屏模式普通详情页不显示、从竖屏全屏页收起到详情页时保留该按钮以便一键返回。
+
+### 本轮功能新增（2026-12-13：新增「首页自定义」——自定义首页显示页面选项、排序与启动默认打开页面，并将「竖屏刷视频」改名为「刷视频」，Build 852 / 853）
+- **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（基于 `0e39d12b`，工作区承接上一会话 `aba52a1e` 及本会话前序未提交改动，暂未提交以待用户确认是否合并为本地检查点）；同步递增 [project.pbxproj](bili.xcodeproj/project.pbxproj) 全部 6 处目标配置 `CURRENT_PROJECT_VERSION` 至 **`853`**（`MARKETING_VERSION = 2.1.1`）。
+- **已实现改动**：
+  1. **「竖屏刷视频」改名「刷视频」与模型规范化**（[HomeView.swift](bili/Sources/Features/Home/HomeView.swift)、[HomeVideoPlaybackMode.swift](bili/Sources/Features/Home/HomeVideoPlaybackMode.swift)）：
+     - 新增 `HomePageOption`（`.recommend`「推荐」、`.popular`「热门」、`.live`「直播」、`.portraitStream`「刷视频」），统一维护默认顺序、菜单标题/图标、基础内容页判定（`isBaseFeedPage`）、归一化规则（推荐/热门/直播至少保留一项，「刷视频」可自由开关）与默认页回落策略（`normalizedDefaultPage`、`fallbackBaseFeedPage`）。
+     - 同步更新 `HomeVideoPlaybackMode.settingsInfo` 文案中的「竖屏刷视频」为「刷视频」。
+  2. **持久化存储、备份与实时环境同步**（[LibraryStore.swift](bili/Sources/Storage/LibraryStore.swift)、[SettingsBackupService.swift](bili/Sources/Storage/SettingsBackupService.swift)）：
+     - 新增 `visibleHomePageOptions`（`cc.bili.home.visiblePageOptions.v1`）与 `defaultHomePageOption`（`cc.bili.home.defaultPageOption.v1`），提供开关显隐、拖拽排序、设置默认页、重置默认及冷启动同步读取；已自动纳入 `SettingsBackupService` 导出/导入与恢复后重载。
+     - 通过 `RootRuntimeSettingsSnapshot` 与 `EnvironmentValues`（`\.visibleHomePageOptions`、`\.defaultHomePageOption`）将最新配置实时广播到首页。
+  3. **首页顶栏菜单与启动默认打开页面接入**（[HomeTopBar.swift](bili/Sources/Features/Home/HomeTopBar.swift)、[HomeView.swift](bili/Sources/Features/Home/HomeView.swift)、[RootTabView.swift](bili/Sources/App/RootTabView.swift)）：
+     - `HomeTopBar` / `HomeTitleSwitcherMenu` 按自定义顺序与显隐渲染「推荐 / 热门 / 直播 / 刷视频」；当仅剩 1 个基础页且关闭「刷视频」、无隐藏底栏入口时自动退化为简洁静态大标题（支持滚动收缩态）；在设置中隐藏当前停留页面时自动切回首个可用基础页。
+     - `RootTabView` 启动时按 `defaultHomePageOption` 初始化首页默认页面（推荐 / 热门 / 直播），若设为「刷视频」则在冷启动进入首页且无深链/启动参数时自动拉起刷视频页面（竖屏 iPhone 生效，返回时回到首个已开启的基础页）。
+  4. **设置页「首页自定义」与设置搜索目录**（[MineSettingsViews.swift](bili/Sources/Features/Mine/MineSettingsViews.swift)、[MineView.swift](bili/Sources/Features/Mine/MineView.swift)）：
+     - 在「我的 → 首页、动态与搜索 → 首页」顶部新增「首页自定义」入口与独立页面 `HomeCustomizationSettingsView`：支持从当前已开启页面中选择「默认打开页面」、开关各页面显隐（最后 1 个基础页自动禁用关闭防误删）、点右上角「编辑」拖拽排序、查看「已隐藏」快捷恢复以及「恢复默认」。
+     - 在 `MineSearchCatalog` 中为「首页、动态与搜索」补充「首页自定义」「刷视频」「默认打开页面」「默认首页」等搜索关键词。
+  5. **单元测试补充**（[HomeFeedModeSwitchTests.swift](biliTests/HomeFeedModeSwitchTests.swift)、[MineSearchCatalogTests.swift](biliTests/MineSearchCatalogTests.swift)）：
+     - 新增 `testHomePageOptionDefaultsRenameAndNormalization`、`testLibraryStoreHomePageCustomizationPersistsReordersGuardsAndBacksUp` 及设置搜索关键词断言，覆盖改名、显隐保底、拖拽持久化、隐藏默认页自动回落、重置与设置备份往返。
+- **已验证结果**（共享 `Xcode-27` 缓存）：
+  - 模拟器单测（Build `2.1.1 (852)`，`iPhone 18 Pro Max` / iOS `27.0` / `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，`-parallel-testing-enabled NO`）：
+    - `HomeFeedModeSwitchTests`（6/6）、`MineSearchCatalogTests`（6/6）、`PortraitPlaybackModeTests`（51/51）、`SettingsBackupTests`（5/5）共 **68/68 全部通过**（`** TEST SUCCEEDED **`）。
+  - 真机编译与装机（`ios-18pm-install` 无签名 Release 构建 + 原包名保留重签，Build `2.1.1 (853)`，复用共享 `Xcode-27` 缓存）：签名校验通过（`CFBundleIdentifier: nsk-1695.v-team.cn`，Profile App ID `G933USCY46.app.bamboo2779.brussels691`），已无线安装并成功拉起至真机 `RCe2027`（`00008160-001C311028434036`）。
+- **待真机实测确认**：
+  - 待用户在真机 `RCe2027`（Build `853`）验证：
+    1. 「我的 → 首页、动态与搜索 → 首页自定义」的开关显隐、右上角「编辑」拖拽排序、仅剩 1 个基础页时的防误关保护与「恢复默认」；
+    2. 首页左上角菜单已改名为「刷视频」，且显隐/顺序实时生效（仅保留单页且关闭刷视频时显示简洁静态标题）；
+    3. 将「默认打开页面」分别设为热门、直播或刷视频后，杀进程冷启动直接进入对应默认页（设为刷视频时退出能平稳回到首个可用首页内容页）。
+
+### 本轮增强（2026-12-13：刷视频左上角 TopBar 新增首页收缩态同款「刷视频 ⌄」页面切换胶囊，Build 855 / 856）
+- **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（基于 `0e39d12b`，承接前序未提交改动）；同步递增 [project.pbxproj](bili.xcodeproj/project.pbxproj) 全部 6 处目标配置 `CURRENT_PROJECT_VERSION` 至 **`856`**（`MARKETING_VERSION = 2.1.1`）。
+- **已实现改动**：
+  1. **刷视频左上角同款液态玻璃切换胶囊**（[PortraitFeedViews.swift](bili/Sources/Features/VideoDetail/PortraitFeed/PortraitFeedViews.swift)、[VideoDetailViewModel.swift](bili/Sources/Features/VideoDetail/VideoDetailViewModel.swift)、[VideoDetailShellSurfaceHost.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellSurfaceHost.swift)）：
+     - 新增 `PortraitFeedChromePolicy.showsHomePageSwitcher(isPortraitFeedActive:allowsVerticalPaging:)` 与 `PortraitFeedChromePolicy.homeSwitcherMenuOptions(for:)`，严格仅在专用「刷视频」模式（`allowsVerticalPaging == true`）显示该切换控件，单视频竖屏播放继续保持简洁单一收起按钮。
+     - 新增 `PortraitFeedHomeSwitcherMenu`，1:1 复刻首页下滑收缩态切换控件 `RootTitleSwitcherLabel` 排版参数（`16.5pt semibold` 标题 + `12pt bold chevron.down`，间距 `4pt`，水平内边距 `RootTitleSwitcherPolicy.compactPillHorizontalPadding`，托管于原生 `.topBarLeading` 液态玻璃胶囊），并与旁侧收起按钮（`chevron.down`）通过 `ToolbarSpacer(.fixed, placement: .topBarLeading)` 独立分隔，深浅色模式下统一保持深色液态玻璃高对比白字。
+     - 菜单项实时同步「首页自定义」的显隐与顺序，自动勾选当前「刷视频」并附带隐藏底栏一级页面快捷入口；`VideoDetailViewModelHolder.configure` 挂载前即同步预置 `showsHomePageSwitcher`，确保进页首帧无闪入。
+  2. **跨页切换路由回调**（[HomeTopBar.swift](bili/Sources/Features/Home/HomeTopBar.swift)、[RootTabView.swift](bili/Sources/App/RootTabView.swift)）：
+     - 新增 `PortraitFeedHomeSwitcherActions` 环境回调并由 `RootTabView` 注入 `selectHomePageFromPortraitFeed` / `selectRootPageFromPortraitFeed`：在刷视频内切到「推荐」「热门」或「直播」时，先同步更新首页目标页状态再调用 `onBack()` 平滑退出刷视频，返回瞬间直接呈现目标页无闪烁；切到隐藏底栏页面时先退出刷视频再切换至对应一级页。
+  3. **回归单测补充**（[PortraitPlaybackModeTests.swift](biliTests/PortraitPlaybackModeTests.swift)）：
+     - 新增 `testPortraitFeedHomeSwitcherPolicyShowsOnlyInSwipeFeedAndPreservesCustomMenuOrder` 与 `testSwipeFeedTopBarRendersLeadingHomeSwitcherPillAndCollapseButtonWithoutOverlap`，并在 `testViewModelHolderPreseedsPortraitToolbarSynchronouslyForSingleAndSwipeModes` 中补充首帧 `showsHomePageSwitcher` 断言。
+- **已验证结果**（共享 `Xcode-27` 缓存）：
+  - 模拟器单测（Build `2.1.1 (855)`，`iPhone 18 Pro Max` / iOS `27.0` / `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，`-parallel-testing-enabled NO`）：
+    - `PortraitPlaybackModeTests`（53/53）与 `HomeFeedModeSwitchTests`（6/6）共 **59/59 全部通过**（`** TEST SUCCEEDED **`），真实 `UINavigationBar` 渲染确认左上角「刷视频 ⌄」胶囊、收起圆钮与右上角设置圆钮全部以原生液态玻璃挂载且零重叠。
+  - 真机编译与装机（`ios-18pm-install` 无签名 Release 构建 + 原包名保留重签，Build `2.1.1 (856)`，复用共享 `Xcode-27` 缓存）：签名校验通过（`CFBundleIdentifier: nsk-1695.v-team.cn`，Profile App ID `G933USCY46.app.bamboo2779.brussels691`），已无线安装并成功拉起至真机 `RCe2027`（`00008160-001C311028434036`）。
+- **待真机实测确认**：
+  - 待用户在真机 `RCe2027`（Build `856`）实测：刷视频左上角「刷视频 ⌄」胶囊外观是否与首页下滑时的「推荐 ⌄」胶囊一致、浅色/深色模式下均清晰不发白、点击切换「推荐 / 热门 / 直播」后平滑直达目标首页、单视频竖屏播放时不出现该切换胶囊。
+
+### 本轮修复（2026-12-13：修复默认首页选「刷视频」冷启动仍落回推荐页的窗口激活竞态，并支持快照秒开直达，Build 857 / 858）
+- **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（基于 `0e39d12b`，承接前序未提交改动）；同步递增 [project.pbxproj](bili.xcodeproj/project.pbxproj) 全部 6 处目标配置 `CURRENT_PROJECT_VERSION` 至 **`858`**（`MARKETING_VERSION = 2.1.1`）。
+- **根因**：
+  - 冷启动时 `RootTabView.task` 与 `DispatchQueue.main.async` 在 `UIWindowScene` 仍处于 `.foregroundInactive` 阶段即提前执行，`UIApplication.shared.playbackDetailForegroundKeyWindow`（仅匹配 `.foregroundActive` 场景的 key window）返回 `nil` 导致 `openPortraitSwipeFeed()` 直接早退；同时 `didConsumeDefaultPortraitStreamLaunch` 已被提前置为 `true`，导致场景真正激活后不再重试。
+- **已实现改动**：
+  1. **冷启动激活门控与重试策略**（[HomeView.swift](bili/Sources/Features/Home/HomeView.swift)、[RootTabView.swift](bili/Sources/App/RootTabView.swift)）：
+     - 新增 `DefaultPortraitStreamLaunchPolicy`（`.skipAndConsume` / `.waitForActiveWindow` / `.launchNow`）：仅在 `scenePhase == .active` 且 `playbackDetailForegroundKeyWindow != nil` 时才消费冷启动标记并拉起刷视频；未就绪时保持未消费状态，配合 `.onChange(of: scenePhase)` 的 `.active` 回调与有界 50ms 轮询等待窗口就绪；若默认页非「刷视频」、存在启动参数覆写或用户已提前切页，则立即消费且永不误劫持。
+  2. **冷启动推荐快照秒开与无动画直达**（[RootTabView.swift](bili/Sources/App/RootTabView.swift)）：
+     - `openPortraitSwipeFeed(suppressPushAnimation:)` 在冷启动 `homeViewModel?.portraitFeedVideos` 尚未填充时，优先同步读取 `HomeFeedSnapshotCache.load(...)` 本地推荐快照直接进入刷视频（避免先停留在推荐页等网络），并以 `disablesAnimations = true` 无动画直达，不再出现推入过渡闪烁；若无缓存快照或开启「仅看竖屏」则平滑回落至异步拉取/补全宽高后进入。
+  3. **回归单测补充**（[HomeFeedModeSwitchTests.swift](biliTests/HomeFeedModeSwitchTests.swift)）：
+     - 新增 `testDefaultPortraitStreamLaunchPolicyWaitsForActiveWindowAndNeverHijacksAfterConsuming`，覆盖未激活/无 key window 等待、激活后立即拉起、已消费/非刷视频/启动参数/用户切页跳过全部分支。
+- **已验证结果**（共享 `Xcode-27` 缓存）：
+  - 模拟器单测（Build `2.1.1 (857)`，`iPhone 18 Pro Max` / iOS `27.0` / `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，`-parallel-testing-enabled NO`）：
+    - `HomeFeedModeSwitchTests`（7/7）与 `PortraitPlaybackModeTests`（53/53）共 **60/60 全部通过**（`** TEST SUCCEEDED **`）。
+  - 真机编译与装机（`ios-18pm-install` 无签名 Release 构建 + 原包名保留重签，Build `2.1.1 (858)`，复用共享 `Xcode-27` 缓存）：签名校验通过（`CFBundleIdentifier: nsk-1695.v-team.cn`，Profile App ID `G933USCY46.app.bamboo2779.brussels691`），已无线安装并成功拉起至真机 `RCe2027`（`00008160-001C311028434036`）。
+- **待真机实测确认**：
+  - 待用户在真机 `RCe2027`（Build `858`）复核：默认打开页面设为「刷视频」后杀进程冷启动可直接秒开进入刷视频页面；退出刷视频或切至推荐/热门/直播后再切后台回前台不会重复强跳回刷视频。
+
+### 本轮精修（2026-12-13：冷启动默认刷视频增加首帧纯黑幕布消除普通首页占位闪现，并按方案 A 将退回正常播放页图标替换为 `rectangle.topthird.inset.filled`，Build 859 / 860）
+- **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（基于 `0e39d12b`，承接前序未提交改动）；同步递增 [project.pbxproj](bili.xcodeproj/project.pbxproj) 全部 6 处目标配置 `CURRENT_PROJECT_VERSION` 至 **`860`**（`MARKETING_VERSION = 2.1.1`）。
+- **已实现改动**：
+  1. **冷启动默认刷视频纯黑过渡幕布**（[HomeView.swift](bili/Sources/Features/Home/HomeView.swift)、[PortraitFeedViews.swift](bili/Sources/Features/VideoDetail/PortraitFeed/PortraitFeedViews.swift)、[RootTabView.swift](bili/Sources/App/RootTabView.swift)）：
+     - 新增 `DefaultPortraitStreamLaunchPolicy.shouldShowColdLaunchCurtain(...)` 与 `PortraitFeedColdLaunchCurtain`（与 `PortraitFeedInitialContent` 同源的纯黑全屏背景 + 居中白色 `NativeLoadingIndicator`）。
+     - 当默认首页为「刷视频」且在 iPhone 上无启动参数冷启动时，从第 0 帧即覆盖于 `rootTabBar` 之上（同时驱动 `usesVideoStatusBarContrast` 保证浅色模式下状态栏仍为白色反差），直到 `openPortraitSwipeFeed` 推入 `PortraitFeedRoute` 并在下一帧无缝撤幕（环境不满足、无内容或等待超时也会安全撤幕），彻底消除冷启动瞬间露出普通首页占位骨架与底栏的问题。
+  2. **退回正常视频播放页图标落地「方案 A」**（[PortraitFeedViews.swift](bili/Sources/Features/VideoDetail/PortraitFeed/PortraitFeedViews.swift)）：
+     - 经交互预览确认，保持按钮在左上角「刷视频 ⌄」胶囊右侧，新增 `PortraitFeedChromePolicy.collapseToDetailSymbolName = "rectangle.topthird.inset.filled"` 替换原 `chevron.down`，以「上方视频窗 + 下方详情区」的直观图形清晰区分下拉切换菜单与切回详情播放页语义。
+  3. **回归单测更新**（[HomeFeedModeSwitchTests.swift](biliTests/HomeFeedModeSwitchTests.swift)、[PortraitPlaybackModeTests.swift](biliTests/PortraitPlaybackModeTests.swift)）：
+     - 补充 `shouldShowColdLaunchCurtain` 全分支断言及 `collapseToDetailSymbolName` 系统符号存在性校验。
+- **已验证结果**（共享 `Xcode-27` 缓存）：
+  - 模拟器单测（Build `2.1.1 (859)`，`iPhone 18 Pro Max` / iOS `27.0` / `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，`-parallel-testing-enabled NO`）：
+    - `HomeFeedModeSwitchTests`（7/7）与 `PortraitPlaybackModeTests`（53/53）共 **60/60 全部通过**（`** TEST SUCCEEDED **`）。
+  - 真机编译与装机（`ios-18pm-install` 无签名 Release 构建 + 原包名保留重签，Build `2.1.1 (860)`，复用共享 `Xcode-27` 缓存）：签名校验通过（`CFBundleIdentifier: nsk-1695.v-team.cn`，Profile App ID `G933USCY46.app.bamboo2779.brussels691`），已无线安装并成功拉起至真机 `RCe2027`（`00008160-001C311028434036`）。
+- **待真机实测确认**：
+  - 待用户在真机 `RCe2027`（Build `860`）复核：默认打开刷视频时冷启动全程黑底无缝衔接、不再露出普通首页骨架/底栏；左上角「刷视频 ⌄」右侧已切换为 `rectangle.topthird.inset.filled` 详情布局圆钮且点击收起到详情页正常。
+
+### 本轮增强（2026-12-13：升级「刷视频」图标为 `play.square.stack`，并在从刷视频收起到正常播放页时支持点左下角「刷视频」圆钮与右滑返回无缝无断流回到刷视频，Build 861 / 862）
+- **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（基于 `0e39d12b`，承接前序未提交改动）；同步递增 [project.pbxproj](bili.xcodeproj/project.pbxproj) 全部 6 处目标配置 `CURRENT_PROJECT_VERSION` 至 **`862`**（`MARKETING_VERSION = 2.1.1`）。
+- **已实现改动**：
+  1. **「刷视频」图标统一升级为方案 1（`play.square.stack`）**（[HomeView.swift](bili/Sources/Features/Home/HomeView.swift)）：
+     - `HomePageOption.portraitStream.systemImage` 更新为 `"play.square.stack"`，首页左上角菜单、刷视频顶栏菜单、「首页自定义」设置页与详情页左下角返回键同步生效。
+  2. **详情页左下角返回键落地形态 A（48pt 纯「刷视频」图标圆钮）**（[VideoDetailInfoAndActionStrip.swift](bili/Sources/Features/VideoDetail/VideoDetailInfoAndActionStrip.swift)、[VideoDetailTabSwipeNavigation.swift](bili/Sources/Features/VideoDetail/VideoDetailTabSwipeNavigation.swift)、[VideoDetailView.swift](bili/Sources/Features/VideoDetail/VideoDetailView.swift)、[PortraitFeedViews.swift](bili/Sources/Features/VideoDetail/PortraitFeed/PortraitFeedViews.swift)）：
+     - 新增 `PortraitFeedChromePolicy.returnsToPortraitSwipeFeedFromCollapsedDetail(hasSwipeFeedSession:isPortraitFeedPresentationActive:)`；当正常视频详情页是从「刷视频」收起进入时，底部左下角圆钮自动切换为 `play.square.stack`（与右侧 `弹+` 保持 48pt 原生液态玻璃圆形对称，无障碍标签「返回刷视频」），点按无缝恢复回刷视频，长按仍保留导航历史菜单可直跳首页；普通详情页与单视频竖屏收起继续保持原 `<` 返回首页。
+  3. **右滑返回手势无缝无断流回刷视频**（[VideoDetailSwiftUIContainer.swift](bili/Sources/Features/VideoDetail/VideoDetailSwiftUIContainer.swift)）：
+     - 在 `VideoDetailRotationBridgeViewController` 中针对收起自「刷视频」的详情态屏蔽系统 pop 手势（避免直接退出到首页），并挂载专用 `portraitSwipeFeedReturnGesture`（复用 `VideoDetailTabSwipeNavigationPolicy` 保持与「简介/评论」滑动切换完全一致的触发手感，避开播放器进度条与横向滚动条），右滑松手即触发 `enterPortraitFeedPresentationIfPossible()` 零重载回到刷视频；同步移除 `enterPortraitFeedPresentationIfPossible()` 中过时的 `requestPlaybackControlsHideForRotation()` 并即时持有深色顶/底栏外观，消除切回时的工具栏闪烁。
+  4. **回归单测更新**（[PortraitPlaybackModeTests.swift](biliTests/PortraitPlaybackModeTests.swift)）：
+     - 补充 `HomePageOption.portraitStream.systemImage == "play.square.stack"` 系统符号校验、`returnsToPortraitSwipeFeedFromCollapsedDetail` 全状态分支及 `completesReturnToPortraitSwipeFeedSwipe` 滑动距离/速度阈值断言。
+- **已验证结果**（共享 `Xcode-27` 缓存）：
+  - 模拟器单测（Build `2.1.1 (861)`，`iPhone 18 Pro Max` / iOS `27.0` / `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，`-parallel-testing-enabled NO`）：
+    - `HomeFeedModeSwitchTests`（7/7）与 `PortraitPlaybackModeTests`（53/53）共 **60/60 全部通过**（`** TEST SUCCEEDED **`）。
+  - 真机编译与装机（`ios-18pm-install` 无签名 Release 构建 + 原包名保留重签，Build `2.1.1 (862)`，复用共享 `Xcode-27` 缓存）：签名校验通过（`CFBundleIdentifier: nsk-1695.v-team.cn`，Profile App ID `G933USCY46.app.bamboo2779.brussels691`），已无线安装并成功拉起至真机 `RCe2027`（`00008160-001C311028434036`）。
+- **待真机实测确认**：
+  - 待用户在真机 `RCe2027`（Build `862`）实测：刷视频收起到正常视频播放页后，左下角显示 `play.square.stack` 纯图标液态玻璃圆钮，点击或右滑返回均不断流无缝回到刷视频当前视频与队列，长按可查看导航历史，回到刷视频后再按返回或顶部「刷视频 ⌄」可正常返回首页。
+
+### 本轮重构（2026-12-13：移除手写右滑手势，改为从刷视频真正 `NavigationStack` 入栈正常视频详情页以 100% 复用官方全局右滑返回手势，Build 864 / 865）
+- **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（基于 `0e39d12b`，承接前序未提交改动）；同步递增 [project.pbxproj](bili.xcodeproj/project.pbxproj) 全部 6 处目标配置 `CURRENT_PROJECT_VERSION` 至 **`865`**（`MARKETING_VERSION = 2.1.1`）。
+- **根因**：
+  - 此前刷视频与收起后的正常视频播放页共用同一个 `UIViewController`，手写 `UIPanGestureRecognizer` 无法替代 iOS 26/27 官方 `UINavigationController.interactiveContentPopGestureRecognizer` 的全局跟手右滑转场体验，且会与内容区滚动/标签切换手势竞争。
+- **已实现改动**：
+  1. **真正 `NavigationStack` 入栈 `PortraitFeedDetailRoute`**（[PortraitFeedSession.swift](bili/Sources/Features/VideoDetail/PortraitFeed/PortraitFeedSession.swift)、[HomeTopBar.swift](bili/Sources/Features/Home/HomeTopBar.swift)、[RootTabSupport.swift](bili/Sources/App/RootTabSupport.swift)、[RootTabView.swift](bili/Sources/App/RootTabView.swift)、[PortraitFeedViews.swift](bili/Sources/Features/VideoDetail/PortraitFeed/PortraitFeedViews.swift)、[VideoDetailShellSurfaceHost.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellSurfaceHost.swift)）：
+     - 在「刷视频」（`allowsVerticalPaging == true`）点击左上角详情布局按钮（`rectangle.topthird.inset.filled`）时，先调用 `detailViewModel.markRelatedVideoNavigation()` 保持底层刷视频会话与播放器存活、并携带当前播放时间 `initialResumeTime` 向导航栈推入真实 `PortraitFeedDetailRoute`（导航栈层级：`首页 → 刷视频 → 正常视频详情页`）；单视频竖屏模式继续保持原位收起。
+  2. **彻底移除手写右滑手势，100% 交还 iOS 官方全局右滑返回**（[VideoDetailSwiftUIContainer.swift](bili/Sources/Features/VideoDetail/VideoDetailSwiftUIContainer.swift)、[VideoDetailView.swift](bili/Sources/Features/VideoDetail/VideoDetailView.swift)、[VideoDetailViewModel.swift](bili/Sources/Features/VideoDetail/VideoDetailViewModel.swift)）：
+     - 删除全部手写 `portraitSwipeFeedReturnGesture` 代码；推入的正常视频详情页天然享有系统官方 `interactiveContentPopGestureRecognizer` 与 `interactivePopGestureRecognizer` 实时跟手右滑返回转场，滑回时直接回到下层「刷视频」并由 `resumePlaybackAfterCoveredNavigationIfNeeded()` + `reassertPortraitFeedPresentationIfNeeded()` 自动恢复播放与深色液态玻璃顶/底栏。
+     - 详情页左下角保持 `play.square.stack` 48pt 原生圆钮（形态 A），点按与播放器竖屏按钮均直接调用官方 `popOneVideoLevel()` 回到刷视频；刷视频页 `navigationHistoryTitle` 设为「刷视频」，长按左下角圆钮可查看「刷视频 / 首页」真实导航历史。
+  3. **回归单测更新**（[PortraitPlaybackModeTests.swift](biliTests/PortraitPlaybackModeTests.swift)）：
+     - 更新 `PortraitFeedChromePolicy.opensDetailViaNavigationPush`、`showsPortraitSwipeFeedReturnButton` 与 `PortraitFeedDetailRoute` 路由唯一性及 `initialResumeTime` 传递断言。
+- **已验证结果**（共享 `Xcode-27` 缓存）：
+  - 模拟器单测（Build `2.1.1 (864)`，`iPhone 18 Pro Max` / iOS `27.0` / `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，`-parallel-testing-enabled NO`）：
+    - `HomeFeedModeSwitchTests`（7/7）与 `PortraitPlaybackModeTests`（53/53）共 **60/60 全部通过**（`** TEST SUCCEEDED **`）。
+  - 真机编译与装机（`ios-18pm-install` 无签名 Release 构建 + 原包名保留重签，Build `2.1.1 (865)`，复用共享 `Xcode-27` 缓存）：签名校验通过（`CFBundleIdentifier: nsk-1695.v-team.cn`，Profile App ID `G933USCY46.app.bamboo2779.brussels691`），已无线安装并成功拉起至真机 `RCe2027`（`00008160-001C311028434036`）。
+- **待真机实测确认**：
+  - 待用户在真机 `RCe2027`（Build `865`）实测：刷视频点左上角进入正常视频播放页后，可直接使用 iOS 官方全局右滑跟手转场返回刷视频页（含滑一半取消回弹），且点左下角 `play.square.stack` 圆钮或长按导航历史（「刷视频」「首页」）均流畅恢复播放与队列。
+
+### 本轮优化（2026-12-13：优化刷视频模式下横屏视频进入/退出横屏全屏过渡——消除 77pt 垂直跳变、旋转四角露白、退出非全屏闪帧与顶底栏滞留，Build 866 / 867）
+- **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（基于 `0e39d12b`，承接前序未提交改动）；同步递增 [project.pbxproj](bili.xcodeproj/project.pbxproj) 全部 6 处目标配置 `CURRENT_PROJECT_VERSION` 至 **`867`**（`MARKETING_VERSION = 2.1.1`）。
+- **根因**：
+  1. 刷视频模式下横屏视频位于屏幕 41% 上移位置（`PortraitFeedChromePolicy.videoLift`，约 `-77pt`）；`loanContentContainerForFullscreenStage()` 归零 `videoLift` 后，`mountStageAndLoanContent()` 与 `animateRotationTransition()` 均按 50% 屏幕中心定位 `stageView`，导致进入全屏前画面先下坠 77pt、退出全屏归还容器时画面再突然上跳 77pt。
+  2. `animateRotationTransition(isEntering: false)` 完成回调漏在 `completeExitToInline()` 归还容器前恢复 `isPortraitFullscreen = true`，导致归还瞬间先按普通非全屏布局排版一次再跳回刷视频布局。
+  3. 旋转过渡期间 `backdropView.alpha` 淡出至 `0`，浅色模式下旋转四角短暂露出底色；且 `portraitFeedTopToolbarSyncState` 与 `controlsVisibilityMode` 未门控 `isContentLoanedToFullscreenStage`，导致点击「全屏观看」后的前 50–150ms 原生顶/底液态玻璃栏仍停留在画面上且 `.pinned` 阻挡 `hideForRotation()`。
+- **已实现改动**：
+  1. **精确对齐 41% 上移中心、保黑底幕与归还前恢复全屏态**（[VideoFullscreenPresentation.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoFullscreenPresentation.swift)）：
+     - 新增 `VideoFullscreenTransitionGeometry.portraitInlineVideoCenter(in:aspectRatio:appliesPortraitFeedLift:)`，在 `mountStageAndLoanContent`、`animateDirectIntoLandscape`、`animateRotationTransition(isEntering: true/false)` 与 `animateDirectExitToInline` 中严格对齐 `videoLift`，实现进出全屏首尾 `0.00 pt` 无跳变连续滑移（同时覆盖按键旋转与物理横持旋转）。
+     - 在 `animateRotationTransition(isEntering: false)` 结束回调与 `completeExitToInline()` 归还容器前即调用 `rotationCoordinator.reconcileStableState(isLandscape: false, isPortraitFullscreen: true)`，并针对刷视频会话全程保持 `backdropView.alpha = 1` 纯黑底幕直到无缝交还刷视频黑底。
+  2. **同步门控全屏借出期顶/底原生工具栏与控件模式**（[VideoDetailShellSurfaceHost.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellSurfaceHost.swift)）：
+     - 在 `VideoDetailShellSurfaceHost.State` 新增 `isFullscreenStageLoaned`，于 `loanContentContainerForFullscreenStage()` 同步收起 `portraitFeedTopToolbarModel` 并切离 `.pinned` 模式，在 `reclaimContentContainerFromFullscreenStage()` 后平滑恢复刷视频控件与顶/底液态玻璃栏。
+  3. **回归单测更新**（[PortraitPlaybackModeTests.swift](biliTests/PortraitPlaybackModeTests.swift)）：
+     - 新增 `VideoFullscreenTransitionGeometry.portraitInlineVideoCenter` 单元测试，校验刷视频横屏 41% 上移中心、普通详情页 50% 中心与竖屏视频零偏移均精确一致。
+- **已验证结果**（共享 `Xcode-27` 缓存）：
+  - 模拟器单测（Build `2.1.1 (866)`，`iPhone 18 Pro Max` / iOS `27.0` / `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，`-parallel-testing-enabled NO`）：
+    - `HomeFeedModeSwitchTests`（7/7）与 `PortraitPlaybackModeTests`（53/53）共 **60/60 全部通过**（`** TEST SUCCEEDED **`）。
+  - 真机编译与装机（`ios-18pm-install` 无签名 Release 构建 + 原包名保留重签，Build `2.1.1 (867)`，复用共享 `Xcode-27` 缓存）：签名校验通过（`CFBundleIdentifier: nsk-1695.v-team.cn`，Profile App ID `G933USCY46.app.bamboo2779.brussels691`），已无线安装并成功拉起至真机 `RCe2027`（`00008160-001C311028434036`）。
+- **待真机实测确认**：
+  - 待用户在真机 `RCe2027`（Build `867`）实测：刷视频内横屏视频点「全屏观看」（或物理横持）转横屏全屏以及退出全屏回到刷视频时，画面从 41% 上移位与横屏全屏居中位之间平滑连贯无上下跳变、浅色模式四角无露白、原生顶/底栏起手即隐且退回后平滑恢复。
+
+### 本轮更名与修复（2026-12-13：全量更名「刷视频」→「视频流」，并修复视频流左上角切换至动态/我的/搜索等一级页面的动画腰斩与半帧闪现，Build 868 / 869）
+- **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（基于 `0e39d12b`，承接前序未提交改动）；同步递增 [project.pbxproj](bili.xcodeproj/project.pbxproj) 全部 6 处目标配置 `CURRENT_PROJECT_VERSION` 至 **`869`**（`MARKETING_VERSION = 2.1.1`）。
+- **已实现改动**：
+  1. **统一更名为「视频流」**（[HomeView.swift](bili/Sources/Features/Home/HomeView.swift)、[HomeVideoPlaybackMode.swift](bili/Sources/Features/Home/HomeVideoPlaybackMode.swift)、[MineSettingsViews.swift](bili/Sources/Features/Mine/MineSettingsViews.swift)、[MineView.swift](bili/Sources/Features/Mine/MineView.swift)、[VideoDetailPlaybackSettingsMenu.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailPlaybackSettingsMenu.swift)、[PortraitFeedViews.swift](bili/Sources/Features/VideoDetail/PortraitFeed/PortraitFeedViews.swift)、[VideoDetailTabSwipeNavigation.swift](bili/Sources/Features/VideoDetail/VideoDetailTabSwipeNavigation.swift)）：
+     - `HomePageOption.portraitStream.title` 改为 `"视频流"`，同步更新顶栏菜单、播放设置「视频流内容」、冷启动无障碍提示与返回标签，搜索目录新增「视频流」并保留「刷视频」别名。
+  2. **修复视频流切换其他一级页面过渡割裂**（[PortraitFeedViews.swift](bili/Sources/Features/VideoDetail/PortraitFeed/PortraitFeedViews.swift)、[VideoDetailShellSurfaceHost.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellSurfaceHost.swift)、[RootTabView.swift](bili/Sources/App/RootTabView.swift)）：
+     - 根因：此前先触发 `model.onBack()` 跑 0.35s 导航弹出动画、1 帧后又因 `.id(page)` 变更直接销毁整个首页 `NavigationStack`，造成半帧露出推荐页后动画硬切截断。
+     - 修复：新增 `PortraitFeedTopToolbarModel.onPrepareExitToRootPage` 先行标记退栈并停播落盘进度，`RootTabView.selectRootPageFromPortraitFeed(_:)` 在单次 `disablesAnimations = true` 事务内原子清空 `homeNavigationPath` 并调用 `selectRootPageFromMenu(tab)`，一步到位干净直切目标一级页。
+- **已验证结果**（共享 `Xcode-27` 缓存）：
+  - 模拟器单测（Build `2.1.1 (868)`，`iPhone 18 Pro Max` / iOS `27.0` / `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，`-parallel-testing-enabled NO`）：
+    - `HomeFeedModeSwitchTests`（7/7）、`MineSearchCatalogTests`（6/6）与 `PortraitPlaybackModeTests`（53/53）共 **66/66 全部通过**（`** TEST SUCCEEDED **`）。
+  - 真机编译与装机（`ios-18pm-install` 无签名 Release 构建 + 原包名保留重签，Build `2.1.1 (869)`，复用共享 `Xcode-27` 缓存）：签名校验通过（`CFBundleIdentifier: nsk-1695.v-team.cn`，Profile App ID `G933USCY46.app.bamboo2779.brussels691`），已无线安装并成功拉起至真机 `RCe2027`（`00008160-001C311028434036`）。
+- **待真机实测确认**：
+  - 待用户在真机 `RCe2027`（Build `869`）实测：各处已统一显示「视频流」；在视频流左上角菜单直接切换「动态 / 我的 / 搜索」等其他一级页面时干脆直切、不再先闪半帧推荐页或出现动画截断，随后再切回首页时正常停在首页根部。
+
+### 本轮统一精修（2026-12-13：统一首页与视频流左上角菜单为同一分组 `Picker`，严格遵守「首页自定义」拖拽排序，Build 870 / 871）
+- **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（基于 `0e39d12b`，承接前序未提交改动）；同步递增 [project.pbxproj](bili.xcodeproj/project.pbxproj) 全部 6 处目标配置 `CURRENT_PROJECT_VERSION` 至 **`871`**（`MARKETING_VERSION = 2.1.1`）。
+- **已实现改动**：
+  - [HomeView.swift](bili/Sources/Features/Home/HomeView.swift) & [HomeTopBar.swift](bili/Sources/Features/Home/HomeTopBar.swift)：新增 `HomePageOption.homeMenuOptions(from:allowsPortraitStream:)` 与 `HomePageOption(pageSelection:)`，将 `HomeTitleSwitcherMenu` 改造为与 `PortraitFeedHomeSwitcherMenu` 完全一致的单组 `Picker` 结构（推荐 / 热门 / 直播 / 视频流合并为同一组、取消中间多余分隔线，严格按「首页自定义」拖拽顺序呈现，仅与下方「我的 / 搜索」等隐藏底栏一级页面分隔）。
+  - [HomeFeedModeSwitchTests.swift](biliTests/HomeFeedModeSwitchTests.swift)：补充 `homeMenuOptions` 自定义顺序与可用性过滤单测。
+- **已验证结果**（共享 `Xcode-27` 缓存）：
+  - 模拟器单测（Build `2.1.1 (870)`，`iPhone 18 Pro Max` / iOS `27.0` / `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，`-parallel-testing-enabled NO`）：
+    - `HomeFeedModeSwitchTests`（7/7）与 `PortraitPlaybackModeTests`（53/53）共 **60/60 全部通过**（`** TEST SUCCEEDED **`）。
+  - 真机编译与装机（`ios-18pm-install` 无签名 Release 构建 + 原包名保留重签，Build `2.1.1 (871)`，复用共享 `Xcode-27` 缓存）：签名校验通过（`CFBundleIdentifier: nsk-1695.v-team.cn`，Profile App ID `G933USCY46.app.bamboo2779.brussels691`），已无线安装并成功拉起至真机 `RCe2027`（`00008160-001C311028434036`）。
+- **待真机实测确认**：
+  - 待用户在真机 `RCe2027`（Build `871`）复核：首页与视频流左上角菜单分组与排序完全一致（4 个首页选项同组、仅与「我的 / 搜索」分隔），在「首页自定义」拖动「视频流」顺序后两端同步生效。
+
+### 本轮增强（2026-12-13：默认首页设为「视频流」时自动隐藏全一级页底部 TabBar，所有一级页统一通过左上角双分组菜单互切，Build 872 / 873）
+- **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（基于 `0e39d12b`，承接前序未提交改动）；同步递增 [project.pbxproj](bili.xcodeproj/project.pbxproj) 全部 6 处目标配置 `CURRENT_PROJECT_VERSION` 至 **`873`**（`MARKETING_VERSION = 2.1.1`）。
+- **已实现改动**：
+  1. **默认视频流自动隐藏全一级页底部 TabBar 策略**（[HomeView.swift](bili/Sources/Features/Home/HomeView.swift)、[RootTabSupport.swift](bili/Sources/App/RootTabSupport.swift)、[RootTabView.swift](bili/Sources/App/RootTabView.swift)）：
+     - 新增 `RootDefaultPortraitStreamTabPolicy`（`hidesRootTabBar`、`effectiveVisibleRootTabs`、`menuRootPages`）：当默认首页设为「视频流」且在 iPhone 上启用时，所有一级页面的有效底栏收敛为无 TabBar 模式（`[.home]`），同时保留用户原有的「底部 Tab 显示」配置不丢失（改回非视频流默认页后自动恢复），且用户原先额外开启的自定义 Tab（如收藏、消息等）也会自动并入左上角菜单。
+     - `repairSelectedTabIfNeeded` 在设置页切回「我的」根页时自动保留当前页面为隐藏一级页状态，不会在修改设置时中断导航栈或强行弹回首页。
+  2. **全一级页左上角统一双分组切换菜单**（[RootTabSupport.swift](bili/Sources/App/RootTabSupport.swift)、[HomeTopBar.swift](bili/Sources/Features/Home/HomeTopBar.swift)、[PortraitFeedViews.swift](bili/Sources/Features/VideoDetail/PortraitFeed/PortraitFeedViews.swift)、[RootTabView.swift](bili/Sources/App/RootTabView.swift)）：
+     - 升级 `RootHiddenPageSwitcher` 与 `RootHiddenPageTitleSwitcherMenu`，使「动态 / 我的 / 搜索 / 收藏 / 消息 / 稍后再看 / 观看记录」与首页、视频流呈现完全一致的双分组菜单（第 1 组：按「首页自定义」排序的 `推荐 / 热门 / 直播 / 视频流`；第 2 组：`动态 / 我的 / 搜索` 等其他一级页面）。
+     - 新增 `RootTabView.selectHomeOptionFromHiddenPage(_:)`：从任意非首页一级页点击菜单中的「视频流」时，通过纯黑幕布 + 单次无动画事务直达视频流，不再闪现推荐页。
+  3. **设置提示同步与回归单测**（[MineSettingsViews.swift](bili/Sources/Features/Mine/MineSettingsViews.swift)、[HomeFeedModeSwitchTests.swift](biliTests/HomeFeedModeSwitchTests.swift)）：
+     - 更新「首页自定义 → 启动默认页」说明与「外观与显示 → 底部 Tab 显示」副标题提示；补充 `testRootDefaultPortraitStreamTabPolicyHidesTabBarAndBuildsUnifiedMenuPages` 覆盖全分支。
+- **已验证结果**（共享 `Xcode-27` 缓存）：
+  - 模拟器单测（Build `2.1.1 (872)`，`iPhone 18 Pro Max` / iOS `27.0` / `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，`-parallel-testing-enabled NO`）：
+    - `HomeFeedModeSwitchTests`（8/8）、`MineSearchCatalogTests`（6/6）与 `PortraitPlaybackModeTests`（53/53）共 **67/67 全部通过**（`** TEST SUCCEEDED **`）。
+  - 真机编译与装机（`ios-18pm-install` 无签名 Release 构建 + 原包名保留重签，Build `2.1.1 (873)`，复用共享 `Xcode-27` 缓存）：签名校验通过（`CFBundleIdentifier: nsk-1695.v-team.cn`，Profile App ID `G933USCY46.app.bamboo2779.brussels691`），已无线安装并成功拉起至真机 `RCe2027`（`00008160-001C311028434036`）。
+- **待真机实测确认**：
+  - 待用户在真机 `RCe2027`（Build `873`）实测：默认首页设为「视频流」时，视频流、推荐、热门、直播、动态、我的、搜索等所有一级页面均隐藏底部 TabBar，左上角菜单完全一致，从「我的 / 动态 / 搜索」点选「视频流」黑底无缝直达，改回推荐默认页后原底部 TabBar 自动恢复。
+
+### 本轮精修（2026-12-14：默认首页设为「视频流」时，视频流底栏左侧返回改为设置按钮、顶栏右上角改为首页同款消息头像按钮，Build 874 / 875）
+- **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（基于 `0e39d12b`，承接前序未提交改动）；同步递增 [project.pbxproj](bili.xcodeproj/project.pbxproj) 全部 6 处目标配置 `CURRENT_PROJECT_VERSION` 至 **`875`**（`MARKETING_VERSION = 2.1.1`）。
+- **已实现改动**：
+  1. **复用首页推荐右上角头像消息按钮与未读角标**（[HomeTopBar.swift](bili/Sources/Features/Home/HomeTopBar.swift)、[RootTabView.swift](bili/Sources/App/RootTabView.swift)）：
+     - 开放 `HomeTopBarProfileButtonWithUnread` 并新增 `isDarkOverlaySurface` 参数（深色视频流顶栏下未登录占位图标与描边保持高对比白色），将 `homeTopBarActions` 提升至 `RootTabView.body` 根级注入使 `PortraitFeedRoute` 共享实时未读消息视图模型与消息页跳转。
+  2. **默认视频流顶/底栏功能重排与返回续播**（[PortraitFeedViews.swift](bili/Sources/Features/VideoDetail/PortraitFeed/PortraitFeedViews.swift)、[VideoDetailShellSurfaceHost.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellSurfaceHost.swift)）：
+     - 新增 `PortraitFeedChromePolicy.usesDefaultHomeStreamChrome(showsHomePageSwitcher:defaultHomePage:visibleHomeOptions:)`：仅当默认首页为「视频流」且当前处于「视频流」模式时，底部左下角 `<` 替换为播放设置按钮（`gear`，`ui.player.more`），顶部右上角替换为首页同款头像消息按钮（`HomeTopBarProfileButtonWithUnread` / `HomeTopBarProfileButtonContent`，带系统未读红点角标）；点击进入消息页前通过 `onPreparePushOverlayRoute` 暂留视频流会话，从消息页右滑返回直接续播原视频流。
+     - 非视频流默认页与单视频竖屏模式维持原布局不变。
+  3. **回归单测补充**（[PortraitPlaybackModeTests.swift](biliTests/PortraitPlaybackModeTests.swift)）：
+     - 补充 `PortraitFeedChromePolicy.usesDefaultHomeStreamChrome` 全部模式与显隐组合断言。
+- **已验证结果**（共享 `Xcode-27` 缓存）：
+  - 模拟器单测（Build `2.1.1 (874)`，`iPhone 18 Pro Max` / iOS `27.0` / `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，`-parallel-testing-enabled NO`）：
+    - `HomeFeedModeSwitchTests`（8/8）与 `PortraitPlaybackModeTests`（53/53）共 **61/61 全部通过**（`** TEST SUCCEEDED **`）。
+  - 真机编译与装机（`ios-18pm-install` 无签名 Release 构建 + 原包名保留重签，Build `2.1.1 (875)`，复用共享 `Xcode-27` 缓存）：签名校验通过（`CFBundleIdentifier: nsk-1695.v-team.cn`，Profile App ID `G933USCY46.app.bamboo2779.brussels691`），已无线安装并成功拉起至真机 `RCe2027`（`00008160-001C311028434036`）。
+- **待真机实测确认**：
+  - 待用户在真机 `RCe2027`（Build `875`）实测：默认首页为「视频流」时，视频流底栏左侧为设置按钮（点击弹播放设置）、顶栏右上角为与首页同款的头像消息按钮（带实时未读红点，点击进消息页、右滑返回继续播放原视频流）；默认页切回「推荐」后恢复原顶栏设置 + 底栏返回布局。
+
+### 本轮精修（2026-12-14：视频流模式播放设置与评论弹窗统一锁定 65% 单档高度，Build 879 / 880）
+- **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（基于 `0e39d12b`，承接前序未提交改动）；同步递增 [project.pbxproj](bili.xcodeproj/project.pbxproj) 全部 6 处目标配置 `CURRENT_PROJECT_VERSION` 至 **`880`**（`MARKETING_VERSION = 2.1.1`）。
+- **已实现改动**：
+  1. **视频流弹窗上下文标记与 65% 单档高度统一**（[AppNativeSheetPresentation.swift](bili/Sources/DesignSystem/AppNativeSheetPresentation.swift)、[VideoDetailSwiftUIContainer.swift](bili/Sources/Features/VideoDetail/VideoDetailSwiftUIContainer.swift)、[VideoDetailShellContentView.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellContentView.swift)）：
+     - `AppVideoSheetContext` 新增 `isPortraitFeedPresentationActive: Bool = false`，由 `VideoDetailSwiftUIContainer.synchronize(layout:)` 按 `viewModel.isPortraitFeedPresentationActive && !isFullscreenStageActive && containerHeight > containerWidth` 同步，并在 `refreshVideoSheetContextForAspectRatioChange()`、`.onChange(of: layout)` 与 `VideoDetailSplitColumnOverlayController.updateVideoSheetContext` 中完整保活。
+     - 当处于竖屏视频流容器（`isPortraitFeedPresentationActive && containerHeight > containerWidth`）且 `wideMode == .sheet && belowVideoDetentHeight == nil` 时，无论当前为横屏视频还是竖屏视频，`portraitVideoSheetMaxFraction` 均统一返回 `0.65`，使播放设置弹窗（`AppFullWidthVideoSheetItemModifier` / `AppFullWidthVideoSheetPresentedModifier`）与评论弹窗（`CommentSheetPresentation`）全部锁定单一 `[.fraction(0.65)]` 固定高度档位，不再出现 `[.medium, .large]` 两档或展开全屏。
+     - 在 `AppFullWidthVideoSheetItemModifier` / `AppFullWidthVideoSheetPresentedModifier` 中新增 `AppSheetScrollInteractionModifier`，当命中单档限高（`portraitMaxFraction != nil`）时同步挂载 `.presentationContentInteraction(.scrolls)`，与评论弹窗滚动手感一致；切入横屏全屏（`containerWidth >= containerHeight`）或普通详情页不受影响。
+  2. **回归单测与真实弹窗校验**（[AdaptiveLayoutAndPlayerIdentityTests.swift](biliTests/AdaptiveLayoutAndPlayerIdentityTests.swift)、[PortraitPlaybackModeTests.swift](biliTests/PortraitPlaybackModeTests.swift)）：
+     - 在 `testAppSheetSizingPolicyPortraitExemptionAndWideModes` 中补充视频流横屏单档 `0.65`、视频流旋转横屏全屏豁免及非视频流横屏全屏豁免断言。
+     - 新增 `testPortraitFeedLandscapePlaybackSettingsAndCommentSheetsLockToSingleDetent`，在真实 `UIWindow` + `UISheetPresentationController` 上验证视频流横屏视频的播放设置（含推入二级子页）与评论弹窗均为 1 档高度（不含 `.medium`/`.large`）且高度一致。
+- **已验证结果**（共享 `Xcode-27` 缓存）：
+  - 模拟器单测（Build `2.1.1 (879)`，`iPhone 18 Pro Max` / iOS `27.0` / `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，`-parallel-testing-enabled NO`）：
+    - `AdaptiveLayoutAndPlayerIdentityTests/testAppSheetSizingPolicyPortraitExemptionAndWideModes`（1/1）与 `PortraitPlaybackModeTests`（54/54）共 **55/55 全部通过**（`** TEST SUCCEEDED **`）。
+  - 真机编译与装机（`ios-18pm-install` 无签名 Release 构建 + 原包名保留重签，Build `2.1.1 (880)`，复用共享 `Xcode-27` 缓存）：签名校验通过（`CFBundleIdentifier: nsk-1695.v-team.cn`，Profile App ID `G933USCY46.app.bamboo2779.brussels691`），已无线安装并成功拉起至真机 `RCe2027`（`00008160-001C311028434036`）。
+- **待真机实测确认**：
+  - 待用户在真机 `RCe2027`（Build `880`）实测：视频流模式下分别播放横屏视频和竖屏视频，播放设置弹窗（含推入清晰度/弹幕设置等二级子页）与评论弹窗均固定为统一 65% 单档高度；点击「全屏观看」进入横屏全屏后播放设置仍正常展示。
+
+### 本轮精修（2026-12-14：首页非首选「视频流」时隐藏视频流左上角推荐/热门切换控件，Build 882 / 883）
+- **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（基于 `0e39d12b`，承接前序未提交改动）；同步递增 [project.pbxproj](bili.xcodeproj/project.pbxproj) 全部 6 处目标配置 `CURRENT_PROJECT_VERSION` 至 **`883`**（`MARKETING_VERSION = 2.1.1`）。
+- **已实现改动**：
+  1. **视频流左上角切换胶囊按首页默认页条件显示**（[PortraitFeedViews.swift](bili/Sources/Features/VideoDetail/PortraitFeed/PortraitFeedViews.swift)）：
+     - 在 `PortraitFeedChromePolicy` 中新增 `showsTopBarHomeSwitcherPill(isPortraitFeedActive:allowsVerticalPaging:defaultHomePage:visibleHomeOptions:)`：仅当首页默认页设为 `.portraitStream` 且可见选项包含 `.portraitStream` 时，视频流左上角才显示「视频流 ⌄」推荐/热门切换控件；当首页默认页为推荐/热门/直播时隐藏该切换控件，左上角仅保留进入详情页按钮。
+     - 保留点击详情按钮通过 `NavigationStack` 推入 `PortraitFeedDetailRoute` 的逻辑，不影响非首选视频流入口下退回详情页后的官方全局右滑返回体验。
+  2. **回归单测补充**（[PortraitPlaybackModeTests.swift](biliTests/PortraitPlaybackModeTests.swift)）：
+     - 补充 `showsTopBarHomeSwitcherPill` 策略全组合断言，并新增 `testSwipeFeedTopBarHidesHomeSwitcherPillWhenDefaultHomePageIsNotPortraitStream` 真实 `UINavigationBar` 渲染测试，验证默认页为 `.recommend` 时左上角仅挂载 1 个详情按钮、不出现首页切换胶囊。
+- **已验证结果**（共享 `Xcode-27` 缓存）：
+  - 模拟器单测（Build `2.1.1 (882)`，`iPhone 18 Pro Max` / iOS `27.0` / `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，`-parallel-testing-enabled NO`）：
+    - `HomeFeedModeSwitchTests`（8/8）与 `PortraitPlaybackModeTests`（55/55）共 **63/63 全部通过**（`** TEST SUCCEEDED **`）。
+  - 真机编译与装机（`ios-18pm-install` 无签名 Release 构建 + 原包名保留重签，Build `2.1.1 (883)`，复用共享 `Xcode-27` 缓存）：签名校验通过（`CFBundleIdentifier: nsk-1695.v-team.cn`，Profile App ID `G933USCY46.app.bamboo2779.brussels691`），已无线安装并成功拉起至真机 `RCe2027`（`00008160-001C311028434036`）。
+- **待真机实测确认**：
+  - 待用户在真机 `RCe2027`（Build `883`）实测：首页默认页设为「推荐 / 热门 / 直播」时进入视频流，左上角不再显示推荐/热门切换控件（仅保留进入详情页按钮）；默认页设为「视频流」时恢复显示「视频流 ⌄」切换控件。
+
+### 本轮精修（2026-12-14：动态页等高网格与瀑布流卡片方案 B 优化，对齐首页有边框卡片紧凑底栏与 16:10 封面，Build 884 / 885）
+- **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（基于 `0e39d12b`，承接前序未提交改动）；同步递增 [project.pbxproj](bili.xcodeproj/project.pbxproj) 全部 6 处目标配置 `CURRENT_PROJECT_VERSION` 至 **`885`**（`MARKETING_VERSION = 2.1.1`）。
+- **已实现改动**：
+  1. **消除底栏 44pt 撑高空洞并对齐首页有边框卡片留白与 16:10 比例**（[DynamicWaterfallFeedView.swift](bili/Sources/Features/Dynamic/DynamicWaterfallFeedView.swift)）：
+     - 将 `DynamicGridCardMetrics.videoAspectRatio` 从 `16:9` 调整为与首页有边框自适应卡片一致的 **`16:10`**（等高网格与对应骨架屏同步生效，瀑布流图文/视频仍保持各自原比例自适应）。
+     - 收敛 `DynamicGridCardMetrics.metadataRowHeight` 为自然单行高度 `ceil(max(authorHeight, countHeight, authorBadgeSize))`，并将卡片底栏底部内边距统一为与左右等距的 `10pt`（`DynamicGridCardMetrics.contentInset`），消除原先因 `footerControlMinimumSize = 44pt` 直接撑高布局导致的标题下方约 `20pt` 与底边约 `19pt` 空洞，且使 `DynamicWaterfallLayoutPlanner.estimatedCardHeight` 与实际渲染高度一致。
+     - 新增 `DynamicWaterfallCardPresentationPolicy.footerTapVerticalExpansion = 10`，通过 `.padding(.vertical, 10).contentShape(Rectangle()).padding(.vertical, -10)` 为 UP 主与点赞按钮保留舒适的透明扩展点击热区（点赞按钮同时保持 `44pt` 最小热区宽），在不增加视觉高度的前提下保证易点性。
+  2. **回归单测更新**（[AdaptiveLayoutAndPlayerIdentityTests.swift](biliTests/AdaptiveLayoutAndPlayerIdentityTests.swift)、[AppleHIGPartTwentyCraftTests.swift](biliTests/AppleHIGPartTwentyCraftTests.swift)）：
+     - 更新 `testDynamicFeedLayoutModeDefaultsToListAndPersistsToggle` 校验等高网格 `16:10` 封面高度契约（`240 → 150`）；
+     - 补充 `testDynamicWaterfallCardAndContentLayerBadgePolicies` 对 `footerTapVerticalExpansion >= 10`、`videoAspectRatio == 16/10` 及底栏自然单行高度 `<= 20pt` 的断言。
+- **已验证结果**（共享 `Xcode-27` 缓存）：
+  - 模拟器单测（Build `2.1.1 (884)`，`iPhone 18 Pro Max` / iOS `27.0` / `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，`-parallel-testing-enabled NO`）：
+    - `AdaptiveLayoutAndPlayerIdentityTests`（`testDynamicFeedLayoutModeDefaultsToListAndPersistsToggle`、`testDynamicGridPreviewAdaptsToHomeTitleTypography`、`testDynamicWaterfallLayoutPlannerPreservesColumnAssignmentsAcrossLoadMore`）、`AppleHIGPartFourDynamicArticleLiveTests`（3/3）、`AppleHIGPartTwentyCraftTests/testDynamicWaterfallCardAndContentLayerBadgePolicies` 与 `ResourceLoadingExperimentTests/testDynamicWaterfallCoverThumbnailSizingUsesWebpAndAlignsWithPrefetchBucket` 共 **8/8 全部通过**（`** TEST SUCCEEDED **`）。
+  - 真机编译与装机（`ios-18pm-install` 无签名 Release 构建 + 原包名保留重签，Build `2.1.1 (885)`，复用共享 `Xcode-27` 缓存）：签名校验通过（`CFBundleIdentifier: nsk-1695.v-team.cn`，Profile App ID `G933USCY46.app.bamboo2779.brussels691`），已无线安装并成功拉起至真机 `RCe2027`（`00008160-001C311028434036`）。
+- **待真机实测确认**：
+  - 待用户在真机 `RCe2027`（Build `885`）实测：动态页切换「等高网格」与「瀑布流」时卡片底部与标题下方不再出现空洞，等高网格呈现与首页有边框自适应布局一致的 `16:10` 封面与对称 `10pt` 留白，且点击 UP 主与点赞按钮依然顺手。
+
+### 本轮精修（2026-12-14：首页有边框自适应布局与动态页等高网格统一改为 16:9 封面，消除横向裁边，Build 887 / 888）
+- **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（基于 `0e39d12b`，承接前序未提交改动）；同步递增 [project.pbxproj](bili.xcodeproj/project.pbxproj) 全部 6 处目标配置 `CURRENT_PROJECT_VERSION` 至 **`888`**（`MARKETING_VERSION = 2.1.1`）。
+- **已实现改动**：
+  1. **全站双列有边框视频卡片统一 `16:9`（0 裁切）**（[HomeFeedCards.swift](bili/Sources/Features/Home/HomeFeedCards.swift)、[HomeFeedScrollView.swift](bili/Sources/Features/Home/HomeFeedScrollView.swift)、[DynamicWaterfallFeedView.swift](bili/Sources/Features/Dynamic/DynamicWaterfallFeedView.swift)）：
+     - 首页 `.borderedDoubleColumn`（视频卡片、「上次看到这里」刷新卡片、`HomeFeedLayoutMetrics.doubleColumnFixedCoverSize` 预加载与布局尺寸）统一从 `16:10` 调整为 `16:9`；
+     - 动态页等高网格 `DynamicGridCardMetrics.videoAspectRatio` 同步回 `16:9`（保留 Build `885` 的紧凑单行底栏、四周 `10pt` 对称留白与不可见热区外延；瀑布流图文/视频仍保持各自原比例自适应）。
+  2. **回归单测更新**（[AdaptiveLayoutAndPlayerIdentityTests.swift](biliTests/AdaptiveLayoutAndPlayerIdentityTests.swift)、[AppleHIGPartTwentyCraftTests.swift](biliTests/AppleHIGPartTwentyCraftTests.swift)）：
+     - 新增 `testBorderedDoubleColumnAndDynamicUniformGridShare16By9CoverRatio` 校验首页有边框双栏与动态页等高网格共享 `16:9` 封面契约，并更新相关断言。
+- **已验证结果**（共享 `Xcode-27` 缓存）：
+  - 模拟器单测（Build `2.1.1 (887)`，`iPhone 18 Pro Max` / iOS `27.0` / `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，`-parallel-testing-enabled NO`）：
+    - `AdaptiveLayoutAndPlayerIdentityTests` 相关 4 项、`AppleHIGPartFourDynamicArticleLiveTests`（3/3）、`AppleHIGPartTwentyCraftTests/testDynamicWaterfallCardAndContentLayerBadgePolicies`（1/1）与 `HomeFeedModeSwitchTests`（8/8）共 **16/16 全部通过**（`** TEST SUCCEEDED **`）。
+  - 真机编译与装机（`ios-18pm-install` 无签名 Release 构建 + 原包名保留重签，Build `2.1.1 (888)`，复用共享 `Xcode-27` 缓存）：签名校验通过（`CFBundleIdentifier: nsk-1695.v-team.cn`，Profile App ID `G933USCY46.app.bamboo2779.brussels691`），已无线安装并成功拉起至真机 `RCe2027`（`00008160-001C311028434036`）。
+- **待真机实测确认**：
+  - 待用户在真机 `RCe2027`（Build `888`）实测：首页「有边框自适应布局」与动态页「等高网格」均呈完整 `16:9` 封面无两侧文字裁切，同时底部保持紧凑 `10pt` 对称留白。
+
+### 本轮精修（2026-12-14：动态页瀑布流视频/番剧/直播/转发视频封面同步改为 16:9，Build 889 / 890）
+- **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（基于 `0e39d12b`，承接前序未提交改动）；同步递增 [project.pbxproj](bili.xcodeproj/project.pbxproj) 全部 6 处目标配置 `CURRENT_PROJECT_VERSION` 至 **`890`**（`MARKETING_VERSION = 2.1.1`）。
+- **已实现改动**：
+  1. **动态瀑布流视频封面 0 裁切对齐 `16:9`**（[DynamicWaterfallFeedView.swift](bili/Sources/Features/Dynamic/DynamicWaterfallFeedView.swift)）：
+     - 将 `DynamicWaterfallLayoutPlanner.visualAspectRatio` 中视频、番剧、直播与转发视频封面的固定比例从 `1.55` 统一调整为 `DynamicGridCardMetrics.videoAspectRatio`（`16:9`），图文动态配图仍按原图实际比例自适应（`0.72 ~ 1.42`），专栏封面保持 `1.33`。
+  2. **回归单测补充**（[AdaptiveLayoutAndPlayerIdentityTests.swift](biliTests/AdaptiveLayoutAndPlayerIdentityTests.swift)）：
+     - 在 `testBorderedDoubleColumnAndDynamicUniformGridShare16By9CoverRatio` 中补充解码视频动态校验 `DynamicWaterfallLayoutPlanner.visualAspectRatio == 16 / 9`。
+- **已验证结果**（共享 `Xcode-27` 缓存）：
+  - 模拟器单测（Build `2.1.1 (889)`，`iPhone 18 Pro Max` / iOS `27.0` / `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，`-parallel-testing-enabled NO`）：
+    - `AdaptiveLayoutAndPlayerIdentityTests` 相关 2 项、`AppleHIGPartFourDynamicArticleLiveTests`（3/3）、`AppleHIGPartTwentyCraftTests/testDynamicWaterfallCardAndContentLayerBadgePolicies`（1/1）与 `ResourceLoadingExperimentTests/testDynamicWaterfallCoverThumbnailSizingUsesWebpAndAlignsWithPrefetchBucket`（1/1）共 **7/7 全部通过**（`** TEST SUCCEEDED **`）。
+  - 真机编译与装机（`ios-18pm-install` 无签名 Release 构建 + 原包名保留重签，Build `2.1.1 (890)`，复用共享 `Xcode-27` 缓存）：签名校验通过（`CFBundleIdentifier: nsk-1695.v-team.cn`，Profile App ID `G933USCY46.app.bamboo2779.brussels691`），已无线安装并成功拉起至真机 `RCe2027`（`00008160-001C311028434036`）。
+- **待真机实测确认**：
+  - 待用户在真机 `RCe2027`（Build `890`）实测：动态页「瀑布流」中的视频/直播/番剧卡片以完整 `16:9` 封面无裁切展示，同时图文动态卡片仍保持各自原图自适应错落比例。
+
+### 本轮精修（2026-12-14：统一普通视频播放页与视频流「显示互动数量」开关至我的页设置，视频流支持显示 0，Build 891 / 892）
+- **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（基于 `0e39d12b`，承接前序未提交改动）；同步递增 [project.pbxproj](bili.xcodeproj/project.pbxproj) 全部 6 处目标配置 `CURRENT_PROJECT_VERSION` 至 **`892`**（`MARKETING_VERSION = 2.1.1`）。
+- **已实现改动**：
+  1. **合并普通视频播放页与视频流互动数量开关并迁移至「我的 → 详情与评论」**（[LibraryStore.swift](bili/Sources/Storage/LibraryStore.swift)、[SettingsBackupService.swift](bili/Sources/Storage/SettingsBackupService.swift)、[MineSettingsViews.swift](bili/Sources/Features/Mine/MineSettingsViews.swift)、[MineView.swift](bili/Sources/Features/Mine/MineView.swift)、[VideoDetailPlaybackSettingsMenu.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailPlaybackSettingsMenu.swift)、[VideoDetailShellSurfaceHost.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellSurfaceHost.swift)、[VideoDetailViewModel.swift](bili/Sources/Features/VideoDetail/VideoDetailViewModel.swift)）：
+     - 取消独立的 `showsPortraitInteractionCounts` 状态与播放设置菜单里的「显示互动数量」开关，统一复用 `showsVideoDetailActionCounts`（`cc.bili.videoDetail.showsActionCounts.v1`），并在新键未写入时平滑兼容迁移旧键 `cc.bili.videoDetail.showsPortraitInteractionCounts.v1`。
+     - 在「我的 → 详情与评论 → 视频详情页」中将开关标题更新为「显示互动数量」并同步补充 `MineSearchCatalog` 搜索关键词（`显示互动数量`、`互动数量`、`显示操作按钮数量`）。
+  2. **视频流数据为 0 时正常显示 `"0"`**（[VideoDetailInfoAndActionStrip.swift](bili/Sources/Features/VideoDetail/VideoDetailInfoAndActionStrip.swift)、[PortraitFeedViews.swift](bili/Sources/Features/VideoDetail/PortraitFeed/PortraitFeedViews.swift)）：
+     - `VideoDetailActionCountFormatter.badgeText(for:includesZero:)` 新增 `includesZero: Bool = false`（普通视频详情页角标默认维持 0 不显示）；
+     - `PortraitFeedInteractionCounts` 放开 `>= 0` 并传入 `includesZero: true`，使视频流底栏点赞/评论/投币/收藏在数据为 `0` 时正常显示 `"0"` 且四格对齐（VoiceOver 同步朗读 `0 次点赞` / `0 条评论` / `0 枚投币` / `0 次收藏`）。
+  3. **回归单测更新**（[PortraitPlaybackModeTests.swift](biliTests/PortraitPlaybackModeTests.swift)、[PortraitFeedContinuationTests.swift](biliTests/PortraitFeedContinuationTests.swift)、[MineSearchCatalogTests.swift](biliTests/MineSearchCatalogTests.swift)）：
+     - 更新统一开关持久化、旧键迁移、运行时同步、视频流全 `0` 显示与设置搜索索引断言。
+- **已验证结果**（共享 `Xcode-27` 缓存）：
+  - 模拟器单测（Build `2.1.1 (891)`，`iPhone 18 Pro Max` / iOS `27.0` / `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，`-parallel-testing-enabled NO`）：
+    - `PortraitPlaybackModeTests`（55/55）、`PortraitFeedContinuationTests`（24/24）与 `MineSearchCatalogTests`（6/6）共 **85/85 全部通过**（`** TEST SUCCEEDED **`）。
+  - 真机编译与装机（`ios-18pm-install` 无签名 Release 构建 + 原包名保留重签，Build `2.1.1 (892)`，复用共享 `Xcode-27` 缓存）：签名校验通过（`CFBundleIdentifier: nsk-1695.v-team.cn`，Profile App ID `G933USCY46.app.bamboo2779.brussels691`），已无线安装并成功拉起至真机 `RCe2027`（`00008160-001C311028434036`）。
+- **待真机实测确认**：
+  - 待用户在真机 `RCe2027`（Build `892`）实测：在「我的 → 详情与评论」切换「显示互动数量」后，普通视频播放页与视频流同步生效，播放设置菜单不再展示该开关，且视频流中为 0 的互动项正常显示 `0`。
+
+### 本轮精修（2026-12-14：修复浅色模式下视频流顶/底栏原生液态玻璃按钮发白问题，Build 896 / 897）
+- **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（基于 `0e39d12b`，承接前序未提交改动）；同步递增 [project.pbxproj](bili.xcodeproj/project.pbxproj) 全部 6 处目标配置 `CURRENT_PROJECT_VERSION` 至 **`897`**（`MARKETING_VERSION = 2.1.1`）。
+- **已实现改动**：
+  1. **修复视频流 SwiftUI 环境与宿主 VC 深色外观**（[VideoDetailView.swift](bili/Sources/Features/VideoDetail/VideoDetailView.swift)、[PortraitFeedViews.swift](bili/Sources/Features/VideoDetail/PortraitFeed/PortraitFeedViews.swift)、[VideoDetailSwiftUIContainer.swift](bili/Sources/Features/VideoDetail/VideoDetailSwiftUIContainer.swift)）：
+     - 在 `VideoDetailView` 视频流激活时显式覆写 `.environment(\.colorScheme, .dark)`（`appContentColorScheme` 保持浅色，确保评论/播放设置等弹窗仍遵循浅色模式），并为 `PortraitFeedTopToolbarModifier` 各 `ToolbarItem` 内容显式注入 `.environment(\.colorScheme, .dark)`、移除顶/底栏原生玻璃按钮上冗余的 `.tint(.white)`（保留 `.foregroundStyle(.white)`）。
+     - 在 `VideoDetailSwiftUIContainer` 的 `syncPortraitFeedDarkBarAppearance()` 中同步 hold 导航目的地宿主视图 `resolveDestinationHostingController(in: nav)?.view` 为 `.dark`，并让 `updatePageColorScheme(_:)` 在视频流激活期保持 `hostingController.overrideUserInterfaceStyle = .dark`（退出视频流时自动 release 并恢复页面原浅/深色）。
+  2. **浅色模式像素亮度与 trait 回归测试**（[PortraitPlaybackModeTests.swift](biliTests/PortraitPlaybackModeTests.swift)）：
+     - 新增 `testPortraitFeedNativeGlassBarsResolveDarkTraitAndStayDarkInLightMode`，在 `.light` 窗口 + `.environment(\.colorScheme, .light)` 祖先下真实渲染 `PortraitFeedTopToolbarModifier`，校验顶/底栏交互子视图不回漏 `.light` 且玻璃像素亮度维持在深色区间（实测顶栏 `~0.22`、底栏 `~0.21`，远低于发白的 `~0.44`）。
+- **已验证结果**（共享 `Xcode-27` 缓存）：
+  - 模拟器单测（Build `2.1.1 (896)`，`iPhone 18 Pro Max` / iOS `27.0` / `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，`-parallel-testing-enabled NO`）：
+    - `PortraitPlaybackModeTests`（56/56）与 `SheetAppearanceAndTitleWrapTests`（5/5）共 **61/61 全部通过**（`** TEST SUCCEEDED **`）。
+  - 真机编译与装机（`ios-18pm-install` 无签名 Release 构建 + 原包名保留重签，Build `2.1.1 (897)`，复用共享 `Xcode-27` 缓存）：签名校验通过（`CFBundleIdentifier: nsk-1695.v-team.cn`，Profile App ID `G933USCY46.app.bamboo2779.brussels691`），已无线安装并成功拉起至真机 `RCe2027`（`00008160-001C311028434036`）。
+- **待真机实测确认**：
+  - Build `897` 真机复测（浅色模式）仍发白（按钮内部实测 `RGB(114,114,114)` / 亮度 `0.447`，与 Build `892` 完全一致，而深色模式为 `RGB(32,32,32)` / 亮度 `0.125`），已于下轮（Build `900`）查明真实根因并修复。
+
+### 本轮精修（2026-12-14：彻底修复 iOS 26/27 浅色模式下 `NavigationStack` 顶/底栏 `UIPlatformGlassInteractionView` 玻璃发白，Build 900 / 901）
+- **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（基于 `0e39d12b`，承接前序未提交改动）；同步递增 [project.pbxproj](bili.xcodeproj/project.pbxproj) 全部 6 处目标配置 `CURRENT_PROJECT_VERSION` 至 **`901`**（`MARKETING_VERSION = 2.1.1`）。
+- **根因定位（真机截图 + 模拟器视图树 & RGBA8 像素实测）**：
+  - iOS 26/27 `NavigationStack` 的底栏并非 `nav.toolbar`（`window == nil`），而是 `nav.view` 下的 `_UIFloatingBarContainerView → FloatingBarHostingView<FloatingBarContainer> → UIPlatformGlassInteractionView`；顶栏玻璃同样由 `NavigationBarPlatterContainer_v2 → PlatterContainerHostingView<NavigationBarPlatterContent> → UIPlatformGlassInteractionView` 渲染。
+  - 这两处玻璃宿主继承的是 **`NavigationStack` 自身外层的 `.environment(\.colorScheme)`**（来自 `RootTabView` 的 `.light`），并非子页面或 `navBar.overrideUserInterfaceStyle`；SwiftUI 直接给每个 `UIPlatformGlassInteractionView` 打上了 `overrideUserInterfaceStyle = .light`（`ov=1`），压过了父级 `.dark`，导致浅色模式下按钮内部渲染为 `RGB(114,114,114)` / 模拟器 `RGB(132,133,132)`。
+  - 当且仅当 `NavigationStack` 自身环境切为 `.dark` 时（即便 `UIWindow` 仍为 `.light`），顶/底全部 `UIPlatformGlassInteractionView` 立即切为 `ov=2, tr=2`，实测像素降回 **`RGB(32,32,32)`（亮度 `0.125`）**，与真深色模式基线逐像素一致。
+- **已实现改动**：
+  1. **视频流活跃态深色栈偏好键**（[VideoDetailView.swift](bili/Sources/Features/VideoDetail/VideoDetailView.swift)、[VideoDetailSwiftUIContainer.swift](bili/Sources/Features/VideoDetail/VideoDetailSwiftUIContainer.swift)、[VideoDetailShellContentView.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellContentView.swift)）：
+     - 新增 `PortraitFeedDarkNavigationChromePreferenceKey`，由 `VideoDetailRotationBridgeViewController` 通过 `onPortraitFeedDarkChromeActiveChange` 在 `syncPortraitFeedDarkBarAppearance()` / `releasePortraitFeedDarkBarAppearance()` 中按活跃状态（`isViewActive && isPortraitFeedActive`）精准同步，并在 `VideoDetailView` 初始带 `portraitFeed` 进入时首帧即置 `true`（避免首帧闪白）。
+     - 非视频流页面（含从视频流推入普通详情页 `PortraitFeedDetailRoute`）在 `VideoDetailView` 中使用 `appContentColorScheme ?? inheritedColorScheme`，防止过渡帧继承临时 `.dark`。
+  2. **根路由栈按需切暗且隔离根页与非视频流页面**（[RootTabView.swift](bili/Sources/App/RootTabView.swift)、[RootTabSupport.swift](bili/Sources/App/RootTabSupport.swift)）：
+     - 新增 `RootNavigationStackChromeAppearanceHost` 包裹 `rootTabNavigationStack` 与 `searchRootTabNavigationStack`，仅当 `isDetailPresented && prefersDarkNavigationChrome` 时将 `NavigationStack` 环境切为 `.dark`。
+     - 在首页/搜索根视图及 `attachRootDestinations` / `videoDestinations` 的所有非视频流目的地固定 `.environment(\.colorScheme, navigationBarColorScheme)`，同时 `appContentColorScheme` 全程保持浅色，确保底层首页、侧滑返回过程、推入的普通详情/UP 主页/消息页以及评论与播放设置弹窗在浅色模式下均严格保持浅色不闪烁。
+  3. **端到端像素与恢复回归单测**（[PortraitPlaybackModeTests.swift](biliTests/PortraitPlaybackModeTests.swift)）：
+     - 升级 `testPortraitFeedNativeGlassBarsResolveDarkTraitAndStayDarkInLightMode` 接入真实的 `RootNavigationStackChromeAppearanceHost` + `PortraitFeedDarkNavigationChromePreferenceKey`，验证浅色模式下顶/底全部 `UIPlatformGlassInteractionView` 均为 `overrideUserInterfaceStyle == .dark` & `traitCollection.userInterfaceStyle == .dark`、RGBA8 按钮内部中位亮度 `< 0.25`（实测 `RGB(32,32,32)` / `0.125`）、根页面与 `appContentColorScheme` 保持 `.light`，且退出视频流后立即恢复 `.light`。
+- **已验证结果**（共享 `Xcode-27` 缓存）：
+  - 模拟器单测（Build `2.1.1 (900)`，`iPhone 18 Pro Max` / iOS `27.0` / `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，`-parallel-testing-enabled NO`）：
+    - `HomeFeedModeSwitchTests`（8/8）、`PortraitPlaybackModeTests`（56/56）、`SheetAppearanceAndTitleWrapTests`（5/5）共 **69/69 全部通过**（`** TEST SUCCEEDED **`）。
+  - 真机编译与装机（`ios-18pm-install` 无签名 Release 构建 + 原包名保留重签，Build `2.1.1 (901)`，复用共享 `Xcode-27` 缓存）：签名校验通过（`CFBundleIdentifier: nsk-1695.v-team.cn`，Profile App ID `G933USCY46.app.bamboo2779.brussels691`），已无线安装并成功拉起至真机 `RCe2027`（`00008160-001C311028434036`）。
+- **待真机实测确认**：
+  - Build `901` 在真机（iPhone OS 27.3 `24C5037i`）冷启动白屏并触发 `0x8BADF00D` 看门狗强杀，已于下轮（Build `906 / 907`）查明完整根因并修复。
+
+### 本轮修复（2026-12-14：彻底修复浅色模式下冷启动白屏看门狗死锁，同时保持视频流顶/底栏深色原生液态玻璃，Build 906 / 907）
+- **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（基于 `0e39d12b`，承接前序未提交改动）；同步递增 [project.pbxproj](bili.xcodeproj/project.pbxproj) 全部 6 处目标配置 `CURRENT_PROJECT_VERSION` 至 **`907`**（`MARKETING_VERSION = 2.1.1`）。
+- **根因定位（真机 `.ips` 崩溃日志 + 模拟器复现）**：
+  - Build `901` 与 `905` 在真机（iPhone OS 27.3 `24C5037i`）均卡死在首次渲染提交 `__34-[UIApplication _firstCommitBlock]` 的 `UIView._wrappedProcessTraitChanges:withBehavior:` ↔ `SwiftUI` 循环中并被 `0x8BADF00D`（5s / 10s 看门狗）强杀，表现为白屏。
+  - 触发链为：**系统浅色模式 + 首页默认「视频流」冷启动**（`showsColdLaunchPortraitCurtain == true`）时，`RootTabView` 首帧尚未收到 `RootSystemAppearanceObserver` 的异步回调（`observedSystemColorScheme == nil`），`systemColorScheme` 回退读取 `@Environment(\.colorScheme)`，于是：
+    `environmentColorScheme == .light` → `usesVideoStatusBarContrast == true` → `.preferredColorScheme(.dark)` → 同步翻转窗口 trait → `environmentColorScheme` 变 `.dark` → `usesVideoStatusBarContrast` 变 `false` → `.preferredColorScheme(nil)` → 同步翻回 `.light`，在首帧提交阶段形成死循环振荡。
+- **已实现改动**：
+  1. **切断冷启动外观负反馈死循环**（[RootTabView.swift](bili/Sources/App/RootTabView.swift)）：
+     - 新增 `RootTabView.initialObservedSystemColorScheme()`，启动时即从 `UIApplication.shared.connectedScenes`（`UIWindowScene.screen.traitCollection`）同步初始化 `observedSystemColorScheme`。
+     - 在 `RootAppearancePolicy.usesVideoStatusBarContrast(...)` 增加 `hasKnownSystemAppearance: Bool = true` 保护条件，当 `appearanceMode == .system` 且系统真实外观尚未确认时禁止请求 `.preferredColorScheme(.dark)`。
+  2. **极简外层深色液态玻璃方案（零内层 `NavigationStack` 包装）**（[RootTabView.swift](bili/Sources/App/RootTabView.swift)、[VideoDetailView.swift](bili/Sources/Features/VideoDetail/VideoDetailView.swift)、[VideoDetailSwiftUIContainer.swift](bili/Sources/Features/VideoDetail/VideoDetailSwiftUIContainer.swift)、[VideoDetailShellContentView.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellContentView.swift)）：
+     - 移除 `TabView` 内部的 `RootNavigationStackChromeAppearanceHost` 与多层 `.environment(\.colorScheme)` 嵌套，改为在 `RootTabView` 最外层（与 `VideoDetailStatusBarContrastPreferenceKey` 同级）监听 `PortraitFeedDarkNavigationChromePreferenceKey`，启动初值 `false`，仅在视频流处于前台活跃态时切 `.dark`（`appContentColorScheme` 始终保持浅色，弹窗不变暗）。
+  3. **回归单测更新**（[PortraitPlaybackModeTests.swift](biliTests/PortraitPlaybackModeTests.swift)）：
+     - 新增 `testRootAppearancePolicyPreventsColdLaunchStatusBarContrastOscillationWhenSystemAppearanceUnknown` 覆盖未知系统外观防振荡逻辑；`testPortraitFeedNativeGlassBarsResolveDarkTraitAndStayDarkInLightMode` 同步按 `TabView + NavigationStack` 外层模型校验。
+- **已验证结果**（共享 `Xcode-27` 缓存）：
+  - 模拟器单测（Build `2.1.1 (906)`，`iPhone 18 Pro Max` / iOS `27.0` / `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，`-parallel-testing-enabled NO`）：
+    - `HomeFeedModeSwitchTests`（8/8）、`PortraitPlaybackModeTests`（57/57）、`SheetAppearanceAndTitleWrapTests`（5/5）共 **70/70 全部通过**（`** TEST SUCCEEDED **`）。
+  - 真机编译与装机（`ios-18pm-install` 无签名 Release 构建 + 原包名保留重签，Build `2.1.1 (907)`，复用共享 `Xcode-27` 缓存）：编译与签名校验通过（`CFBundleIdentifier: nsk-1695.v-team.cn`，Profile App ID `G933USCY46.app.bamboo2779.brussels691`），已无线安装到真机 `RCe2027`（`00008160-001C311028434036`）；安装结束时因设备处于锁屏状态，系统返回 `Locked` 未自动拉起。
+- **待真机实测确认**：
+  - 请用户解锁 `RCe2027` 并手动打开 `bili`（Build `907`）实测：
+    1. 冷启动正常进入（不再白屏或被看门狗强杀）；
+    2. 系统浅色模式下视频流顶/底 5 个原生液态玻璃按钮呈现深色烟熏玻璃，评论/播放设置弹窗与退回首页/详情页保持浅色外观。
+
+### 本轮更新（2026-12-14：将「视频流」接入官方 Story 推荐流 `/x/v2/feed/index/story`，Build 909 / 910）
+- **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（基于 `0e39d12b`，承接前序未提交改动）；同步递增 [project.pbxproj](bili.xcodeproj/project.pbxproj) 全部 6 处目标配置 `CURRENT_PROJECT_VERSION` 至 **`910`**（`MARKETING_VERSION = 2.1.1`）。
+- **已实现改动**：
+  1. **官方 Story 接口模型与广告过滤**（[BiliModels.swift](bili/Sources/Models/BiliModels.swift)）：
+     - 新增 `StoryFeedData`、`StoryFeedPlayerArgs`、`StoryFeedItem`，完整解析 `bvid`、`param`/`player_args.aid`、`player_args.cid`、`dimension`、`stat`（含赞/币/藏/评/播/弹）、`owner`、`duration`、`pubdate`、`desc`、`isChargingExclusive`。
+     - 在 `StoryFeedItem.isOrganicVideoCard` 严格过滤 `vertical_ad_av`、含 `ad_info` 商业推广及直播/番剧/非 `av` 卡片。
+  2. **Story 推荐流网络请求**（[BiliAPIClient+FeedSearch.swift](bili/Sources/Services/BiliAPIClient+FeedSearch.swift)）：
+     - 新增 `fetchStoryRecommendFeed(displayID:seedAID:)`，复用现有 `piliPodStyleAppRecommendHeaders`（`buvid`、`fp_local`/`fp_remote`、`session_id`）、`access_key`（支持访客匿名模式）与 `BiliAppSigner.sign`，优先 `.androidPhone` 并在失败或为空时回退 `.androidHD`。
+  3. **视频流独立 Story 分页与无感回退**（[PortraitFeedSession.swift](bili/Sources/Features/VideoDetail/PortraitFeed/PortraitFeedSession.swift)、[RootTabView.swift](bili/Sources/App/RootTabView.swift)）：
+     - 新增 `PortraitFeedStreamKind`（`.recommend` / `.story(initialDisplayID:seedAID:)`）与 `PortraitFeedStoryProvider`，按 `display_id` 递增翻页并套用屏蔽 UP 主与推荐过滤规则；当 Story 翻页失败时 `nextDisplayID` 不前移并平滑回退到 `PortraitFeedRecommendProvider`。
+     - 更新 `RootTabView.openPortraitSwipeFeed` 优先请求官方 Story 第 1 页（若全被过滤再尝试第 2 页）启动独立 Story 视频流；若接口不可用则平滑回退到原推荐流，互不污染首页推荐游标。首页推荐页单视频点击（自动/竖屏模式）仍保持单视频模式不变。
+  4. **单测更新**（[PortraitFeedContinuationTests.swift](biliTests/PortraitFeedContinuationTests.swift)）：
+     - 新增 `testStoryFeedDataDecodesOrganicVerticalVideoAndFiltersAdsAndNonVideoItems`、`testStoryProviderAdvancesDisplayIDFiltersBlockedUploadersAndFallsBackOnError`，并扩展 `testDefaultProvidersFollowTheEntry` 校验 `.story` 路由。
+- **已验证结果**（共享 `Xcode-27` 缓存）：
+  - 模拟器单测（Build `2.1.1 (909)`，`iPhone 18 Pro Max` / iOS `27.0` / `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，`-parallel-testing-enabled NO`）：
+    - `HomeFeedModeSwitchTests`（8/8）、`PortraitFeedContinuationTests`（26/26）、`PortraitPlaybackModeTests`（57/57）共 **91/91 全部通过**（`** TEST SUCCEEDED **`）。
+  - 真机编译与装机（`ios-18pm-install` 无签名 Release 构建 + 原包名保留重签，Build `2.1.1 (910)`，复用共享 `Xcode-27` 缓存）：签名校验通过（`CFBundleIdentifier: nsk-1695.v-team.cn`，Profile App ID `G933USCY46.app.bamboo2779.brussels691`），已无线安装并成功拉起至真机 `RCe2027`（`00008160-001C311028434036`）。
+- **待真机实测确认**：
+  - 待用户在真机 `RCe2027`（Build `910`）实测：
+    1. 冷启动正常进入（无白屏）；
+    2. 系统浅色模式下视频流顶/底 5 个原生液态玻璃按钮呈现深色烟熏玻璃，评论/播放设置弹窗与退回首页/详情页保持浅色；
+    3. 进入「视频流」时内容为官方 Story 推荐流（偏竖屏短视频且连续翻页无广告卡片）。
+
+### 本轮更新（2026-12-14：视频流全弹窗强制官方暗色 + 上下滑切视频全套去卡顿优化，Build 911 / 912）
+- **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（基于 `0e39d12b`，承接前序未提交改动）；同步递增 [project.pbxproj](bili.xcodeproj/project.pbxproj) 全部 6 处目标配置 `CURRENT_PROJECT_VERSION` 至 **`912`**（`MARKETING_VERSION = 2.1.1`）。
+- **已实现改动**：
+  1. **视频流全弹窗强制官方暗色**（[VideoDetailView.swift](bili/Sources/Features/VideoDetail/VideoDetailView.swift)、[CommentSharedPresentation.swift](bili/Sources/Features/VideoDetail/CommentSharedPresentation.swift)、[VideoDetailShellContentView.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellContentView.swift)、[VideoDetailSwiftUIContainer.swift](bili/Sources/Features/VideoDetail/VideoDetailSwiftUIContainer.swift)）：
+     - 在 `VideoDetailViewContentResolver` 与 `VideoDetailSwiftUIContainer` 视频流激活态注入 `.environment(\.appContentColorScheme, .dark)`，并为 `CommentActionModalsModifier` 增加 `forcedColorScheme` 参数覆盖手动「浅色模式」设定；同时将原始 `baseContentColorScheme` 通过 `explicitPageColorScheme` 传给 `VideoDetailShellRepresentable`，确保单视频模式收起或推入普通详情页时立即恢复原浅/深色，不残留暗色。
+  2. **P0：消除每次滑页的无效 UI 重建与无用网络请求**：
+     - [VideoDetailShellSurfaceHost.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellSurfaceHost.swift)：移除 `portraitFeedPagingDidBegin` 中的 `requestPlaybackControlsHideForRotation()`，切视频期间顶/底 5 个原生液态玻璃 `ToolbarItem` 保持常驻不拆装重建。
+     - [VideoDetailSwiftUIContainer.swift](bili/Sources/Features/VideoDetail/VideoDetailSwiftUIContainer.swift)、[VideoDetailEpisodeAndPageSelection.swift](bili/Sources/Features/VideoDetail/VideoDetailEpisodeAndPageSelection.swift)、[VideoDetailViewModel.swift](bili/Sources/Features/VideoDetail/VideoDetailViewModel.swift)：纯刷流模式（`allowsVerticalPaging == true && layout.usesFullscreenLayout`）跳过挂载隐藏的 `VideoDetailShellContentView` 与折叠顶栏、跳过 `$detail`/`$selectedCID` 的 `contentUpdateGate` 触发、冻结竖屏视频流下无效的 `videoSheetContext` 宽高比刷新（8 个弹窗不再随视频比例重算），并跳过评论/相关推荐/网络诊断 RenderStore 同步。
+     - [VideoDetailView.swift](bili/Sources/Features/VideoDetail/VideoDetailView.swift)、[VideoDetailViewModel+PortraitFeed.swift](bili/Sources/Features/VideoDetail/PortraitFeed/VideoDetailViewModel+PortraitFeed.swift)、[VideoDetailInteractionActions.swift](bili/Sources/Features/VideoDetail/VideoDetailInteractionActions.swift)：视频流期间暂停每条自动强刷收藏夹接口（点开收藏弹窗时按需加载）；对已带齐 `aid`/`cid`/`owner`/`stat`/`dimension` 的官方 Story 条目跳过二次 `fetchVideoDetail` 覆写 `detail` 与无用的 UP 粉丝请求，仅轻量拉取赞/币/藏/关注互动状态，并增加 150ms 连滑防抖。
+  3. **P1 & P2：落地帧去拥堵、防闭包重复分配与 120Hz 零布局快速拖动**：
+     - [PortraitFeedSession.swift](bili/Sources/Features/VideoDetail/PortraitFeed/PortraitFeedSession.swift)：`commit` 落地帧只保留关键切播，将 `loadMoreIfNeeded` 顺延到下一主线程 runloop tick（末尾兜底除外），将 `preloadNeighbors()` 防抖 120ms 执行。
+     - [VideoDetailShellSurfaceHost.swift](bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellSurfaceHost.swift)：`SurfaceOnlyPlayerOverlayRoot.syncPortraitFeedTopToolbar` 改为仅首次绑定 12 个工具栏回调闭包；拖动过程引入 `applyPortraitFeedPagingTransformsFastPath()` 缓存邻接封面 `lift` 并纯用 `CGAffineTransform` 驱动 120Hz 位移，跳过完整 `updatePausedHeaderClipLayout()`。
+  4. **新增回归单测**（[PortraitPlaybackModeTests.swift](biliTests/PortraitPlaybackModeTests.swift)）：
+     - 新增 `testPortraitFeedHasCompleteMetadataSkipsRedundantDetailRefetchForStoryItems` 与 `testPortraitFeedSheetsForceDarkAppearanceEvenInLightMode`。
+- **已验证结果**（共享 `Xcode-27` 缓存）：
+  - 模拟器单测（Build `2.1.1 (911)`，`iPhone 18 Pro Max` / iOS `27.0` / `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`，`-parallel-testing-enabled NO`）：
+    - `HomeFeedModeSwitchTests`（8/8）、`PortraitFeedContinuationTests`（26/26）、`PortraitPlaybackModeTests`（59/59）、`SheetAppearanceAndTitleWrapTests`（5/5）共 **98/98 全部通过**（`** TEST SUCCEEDED **`）。
+  - 真机编译与装机（`ios-18pm-install` 无签名 Release 构建 + 原包名保留重签，Build `2.1.1 (912)`，复用共享 `Xcode-27` 缓存）：签名校验通过（`CFBundleIdentifier: nsk-1695.v-team.cn`，Profile App ID `G933USCY46.app.bamboo2779.brussels691`），已无线安装并成功拉起至真机 `RCe2027`（`00008160-001C311028434036`）。
+- **待真机实测确认**：
+  - 待用户在真机 `RCe2027`（Build `912`）实测：系统浅色模式下视频流内的评论、播放设置、收藏夹、投币、弹幕设置、发评论/发弹幕弹窗全部为官方暗色（退出后恢复浅色），且上下滑切换视频跟手顺滑、到帧不顿、顶/底栏不闪烁。

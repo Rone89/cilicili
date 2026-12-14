@@ -3,7 +3,11 @@ import SwiftUI
 import UIKit
 
 nonisolated enum DynamicWaterfallCardPresentationPolicy {
+    /// Minimum horizontal tap width for footer action controls (expanded hit area without inflating card height).
     static let footerControlMinimumSize: CGFloat = 44
+    /// Invisible vertical hit-area expansion around compact footer controls so tapping remains effortless
+    /// while keeping visual spacing identical to Home's bordered adaptive card (`5pt` gap + `10pt` bottom inset).
+    static let footerTapVerticalExpansion: CGFloat = 10
     static let usesMicroCapsuleCoverBadges = true
     static let usesDotAndTextLiveBadge = true
 
@@ -139,13 +143,15 @@ private struct DynamicWaterfallCardPressStyle: ButtonStyle {
             }
             return 0.85
         }
-        if display.video != nil || display.pgc != nil || display.live != nil || display.paidVideo != nil { return 1.55 }
+        if display.video != nil || display.pgc != nil || display.live != nil || display.paidVideo != nil {
+            return DynamicGridCardMetrics.videoAspectRatio
+        }
         if item.article?.cover != nil || item.opusArticle?.cover != nil { return 1.33 }
         if let original = item.original,
             original.archive?.cover != nil || original.live?.cover != nil
                 || original.modules?.moduleDynamic?.major?.article?.cover != nil
         {
-            return 1.55
+            return DynamicGridCardMetrics.videoAspectRatio
         }
         return nil
     }
@@ -205,6 +211,7 @@ private struct DynamicWaterfallCardPressStyle: ButtonStyle {
 }
 
 enum DynamicGridCardMetrics {
+    /// Matches Home's bordered adaptive double-column card (`16:9`) so video thumbnails render with zero side cropping.
     static let videoAspectRatio: CGFloat = 16.0 / 9.0
     static let columnSpacing: CGFloat = 12
     static let rowSpacing: CGFloat = 18
@@ -225,7 +232,7 @@ enum DynamicGridCardMetrics {
         let category = dynamicTypeSize.uiContentSizeCategory
         let authorHeight = AppTypography.Role.homeCardAuthor.uiFont(contentSizeCategory: category).lineHeight
         let countHeight = AppTypography.Role.homeCardMeta.uiFont(contentSizeCategory: category).lineHeight
-        return ceil(max(authorHeight, countHeight) + 8)
+        return ceil(max(authorHeight, countHeight, authorBadgeSize))
     }
     static func mediaHeight(forCardWidth cardWidth: CGFloat) -> CGFloat {
         (max(cardWidth, 1) / videoAspectRatio).rounded()
@@ -423,7 +430,7 @@ private struct DynamicWaterfallCard: View {
                         durationText: bottomRightDurationText))
             footerRow.padding(.horizontal, DynamicGridCardMetrics.contentInset).padding(
                 .top, DynamicGridCardMetrics.titleToMetadataSpacing
-            ).padding(.bottom, max(DynamicGridCardMetrics.contentInset - 6, 4))
+            ).padding(.bottom, DynamicGridCardMetrics.contentInset)
         }.frame(width: cardWidth, alignment: .leading).videoCardBorderedSurface(
             cornerRadius: cardCornerRadius, showsShadow: false, usesGroupedSurface: true
         ).overlay(alignment: .bottom) {
@@ -613,9 +620,8 @@ private struct DynamicWaterfallCard: View {
         ).clipped().background(Color(.tertiarySystemFill).opacity(0.4))
     }
     private var footerRow: some View {
-        let targetHeight = max(
-            DynamicGridCardMetrics.metadataRowHeight(for: dynamicTypeSize),
-            DynamicWaterfallCardPresentationPolicy.footerControlMinimumSize)
+        let rowHeight = DynamicGridCardMetrics.metadataRowHeight(for: dynamicTypeSize)
+        let tapExpansion = DynamicWaterfallCardPresentationPolicy.footerTapVerticalExpansion
         return HStack(spacing: 8) {
             Button {
                 Haptics.light()
@@ -625,7 +631,11 @@ private struct DynamicWaterfallCard: View {
                     BilibiliUPBadge(size: DynamicGridCardMetrics.authorBadgeSize, color: CommentPalette.secondaryMeta)
                     Text(display.authorName).appTypography(.homeCardAuthor, fallback: .caption.weight(.medium))
                         .foregroundStyle(CommentPalette.authorName).lineLimit(1)
-                }.frame(minHeight: targetHeight, alignment: .leading).contentShape(Rectangle())
+                }
+                .frame(minHeight: rowHeight, alignment: .leading)
+                .padding(.vertical, tapExpansion)
+                .contentShape(Rectangle())
+                .padding(.vertical, -tapExpansion)
             }.buttonStyle(.plain).disabled(display.authorOwner == nil)
                 .accessibilityLabel("查看 \(display.authorName) 的个人空间")
             Spacer(minLength: 8)
@@ -641,12 +651,15 @@ private struct DynamicWaterfallCard: View {
                             likeState.isLiked ? appTintColor : CommentPalette.secondaryMeta
                         ).lineLimit(1)
                     }
-                }.padding(.horizontal, 4)
-                    .frame(
-                        minWidth: DynamicWaterfallCardPresentationPolicy.footerControlMinimumSize,
-                        minHeight: targetHeight, alignment: .trailing
-                    )
-                    .contentShape(Rectangle())
+                }
+                .padding(.leading, 4)
+                .frame(
+                    minWidth: DynamicWaterfallCardPresentationPolicy.footerControlMinimumSize,
+                    minHeight: rowHeight, alignment: .trailing
+                )
+                .padding(.vertical, tapExpansion)
+                .contentShape(Rectangle())
+                .padding(.vertical, -tapExpansion)
             }.buttonStyle(.plain).disabled(isMutatingLike)
                 .accessibilityLabel(likeState.isLiked ? "取消点赞" : "点赞")
                 .accessibilityValue(likeState.likeCount > 0 ? "\(likeState.likeCount) 赞" : "")

@@ -400,7 +400,7 @@ struct HomeFeedVideoCardLabel: View, Equatable {
         case .borderedDoubleColumn:
             VideoCardView(
                 display: display, showsPublishTimeInAuthorRow: true, showsAuthorIdentity: showsAuthorIdentity,
-                usesGenericAuthorIcon: usesGenericAuthorIcon, surfaceStyle: .bordered, coverAspectRatio: 16 / 10,
+                usesGenericAuthorIcon: usesGenericAuthorIcon, surfaceStyle: .bordered, coverAspectRatio: 16 / 9,
                 fixedCoverSize: metrics.doubleColumnFixedCoverSize, coverMaximumPixelLength: 480,
                 usesLightweightCoverDuration: true
             ).equatable()
@@ -529,7 +529,7 @@ struct HomeFeedLastSeenMarkerCard: View {
                 VStack(alignment: .leading, spacing: 8) {
                     coverArtwork(
                         in: UnevenRoundedRectangle(topLeadingRadius: 16, topTrailingRadius: 16, style: .continuous),
-                        aspectRatio: 16.0 / 10.0
+                        aspectRatio: 16.0 / 9.0
                     ).videoCardBorderedCover(cornerRadius: 16)
                     doubleColumnTextStack.padding(.horizontal, 10).padding(.bottom, 10)
                 }.videoCardBorderedSurface(cornerRadius: 16, showsShadow: false, usesGroupedSurface: true).frame(

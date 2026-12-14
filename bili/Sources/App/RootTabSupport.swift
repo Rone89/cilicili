@@ -78,6 +78,7 @@ extension EnvironmentValues {
     @Entry var rootTabScrollRequest: RootTabScrollRequest? = nil
     @Entry var showsHiddenRootPageSwitcher = false
     @Entry var rootHiddenPageSwitcher: RootHiddenPageSwitcher? = nil
+    @Entry var hiddenRootMenuPages: [AppTab]? = nil
 }
 
 extension View {
@@ -147,7 +148,9 @@ private struct RootFormScrollToTopSource: UIViewRepresentable {
 struct RootHiddenPageSwitcher {
     let currentPage: AppTab
     let pages: [AppTab]
+    var homeOptions: [HomePageOption] = []
     let onSelect: (AppTab) -> Void
+    var onSelectHomeOption: ((HomePageOption) -> Void)? = nil
 }
 
 struct BottomBarBackButton: View {
@@ -286,6 +289,12 @@ extension View {
             VideoDetailView(seedVideo: route.startVideo, portraitFeed: route.session)
                 .id(ObjectIdentifier(route.session)).environment(
                     \.videoDetailUsesTransparentNavigationBar, usesTransparentNavigationBar)
+        }.navigationDestination(for: PortraitFeedDetailRoute.self) { route in
+            VideoDetailView(
+                seedVideo: route.video, returnsToPortraitSwipeFeedOnPop: true,
+                initialPortraitDetailResumeTime: route.initialResumeTime
+            ).id(route.id).environment(
+                \.videoDetailUsesTransparentNavigationBar, usesTransparentNavigationBar)
         }.navigationDestination(for: VideoCommentRoute.self) { route in
             VideoDetailView(seedVideo: route.video, initialCommentAnchor: route.anchor).id(route).environment(
                 \.videoDetailUsesTransparentNavigationBar, usesTransparentNavigationBar)
@@ -402,10 +411,27 @@ extension RootTabView {
         selectedTab = tab
     }
     var isShowingHiddenRootPage: Bool { openedHiddenRootPage && !displayedRootTabs.contains(selectedTab) }
-    var hiddenRootPages: [AppTab] {
-        AppTab.hiddenDefaultRootPages(visibleTabs: visibleRootTabs)
+    var hidesRootTabBarForDefaultPortraitStream: Bool {
+        let snapshot = runtimeSettings.currentSnapshot(fallback: dependencies.libraryStore)
+        return RootDefaultPortraitStreamTabPolicy.hidesRootTabBar(
+            defaultHomePage: snapshot.defaultHomePageOption,
+            visibleHomeOptions: snapshot.visibleHomePageOptions,
+            isPhoneIdiom: UIDevice.current.userInterfaceIdiom == .phone)
     }
-    var visibleRootTabs: [AppTab] { runtimeSettings.visibleRootTabs }
+    var hiddenRootPages: [AppTab] {
+        let snapshot = runtimeSettings.currentSnapshot(fallback: dependencies.libraryStore)
+        return RootDefaultPortraitStreamTabPolicy.menuRootPages(
+            storedVisibleTabs: snapshot.visibleRootTabs,
+            effectiveVisibleTabs: visibleRootTabs)
+    }
+    var visibleRootTabs: [AppTab] {
+        let snapshot = runtimeSettings.currentSnapshot(fallback: dependencies.libraryStore)
+        return RootDefaultPortraitStreamTabPolicy.effectiveVisibleRootTabs(
+            storedVisibleTabs: snapshot.visibleRootTabs,
+            defaultHomePage: snapshot.defaultHomePageOption,
+            visibleHomeOptions: snapshot.visibleHomePageOptions,
+            isPhoneIdiom: UIDevice.current.userInterfaceIdiom == .phone)
+    }
     var displayedRootTabs: [AppTab] {
         if let hostedRootTabs { return hostedRootTabs }
         guard !openedHiddenRootPage, !visibleRootTabs.contains(selectedTab), !activeRootNavigationPathIsEmpty else {
@@ -416,6 +442,10 @@ extension RootTabView {
     func repairSelectedTabIfNeeded(visibleTabs: [AppTab]) {
         if visibleTabs.contains(selectedTab) {
             openedHiddenRootPage = false
+            return
+        }
+        if hidesRootTabBarForDefaultPortraitStream, selectedTab.canHideFromRootTabBar {
+            openedHiddenRootPage = true
             return
         }
         guard !openedHiddenRootPage, activeRootNavigationPathIsEmpty else { return }

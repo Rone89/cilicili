@@ -313,6 +313,14 @@ extension EnvironmentValues {
     @Entry var playerPortraitFeedEntry: PlayerPortraitFeedEntry? = nil
     /// Shown above the progress bar with the other controls, e.g. the portrait player's uploader row.
     @Entry var playerControlsTopAccessory: AnyView? = nil
+    /// Shown below the playback button row with the other controls, e.g. the portrait player's bottom toolbar.
+    @Entry var playerControlsBottomAccessory: AnyView? = nil
+    /// Hides the trailing fullscreen/collapse button when collapse already lives in the top-leading bar.
+    @Entry var playerHidesFullscreenToggle = false
+    /// Hides the entire playback button row (e.g. portrait swipe-feed mode where actions live in top/bottom toolbars).
+    @Entry var playerHidesControlButtonRow = false
+    /// Uses a refined 3.5 pt idle hairline track (expanding to 8 pt while scrubbing) in portrait feed playback.
+    @Entry var playerProgressCompactTrack = false
 }
 
 /// The detail player's 竖屏 button next to fullscreen (Issue #78).
@@ -374,6 +382,7 @@ nonisolated enum PlayerPortraitFeedEntryLayoutPolicy {
 struct PlayerNativeControlButtonRow: View {
     @Environment(\.playerFullscreenToggleOverride) private var fullscreenToggleOverride
     @Environment(\.playerPortraitFeedEntry) private var portraitFeedEntry
+    @Environment(\.playerHidesFullscreenToggle) private var hidesFullscreenToggle
     let clock: PlayerPlaybackClock
     let metrics: PlayerNativeControlMetrics
     let layout: BiliPlayerControlLayout
@@ -418,13 +427,14 @@ struct PlayerNativeControlButtonRow: View {
                 if showsPortraitFeedEntry, let portraitFeedEntry {
                     PlayerPortraitFeedEntryButton(metrics: metrics, action: portraitFeedEntry.action)
                 }
-                if canToggleFullscreen, let fullscreenToggleOverride {
+                let effectiveCanToggleFullscreen = canToggleFullscreen && !hidesFullscreenToggle
+                if effectiveCanToggleFullscreen, let fullscreenToggleOverride {
                     PlayerNativeGlassIconButton(
                         systemName: fullscreenToggleOverride.systemName,
                         accessibilityLabel: fullscreenToggleOverride.accessibilityLabel,
                         accessibilityIdentifier: fullscreenToggleOverride.accessibilityIdentifier, metrics: metrics,
                         action: fullscreenToggleOverride.action)
-                } else if canToggleFullscreen {
+                } else if effectiveCanToggleFullscreen {
                     PlayerNativeGlassIconButton(systemName: isFullscreenActive
                             ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
                         accessibilityLabel: isFullscreenActive ? "退出全屏" : "全屏",
@@ -439,9 +449,11 @@ struct PlayerNativeControlButtonRow: View {
 
 struct PlayerNativePlaybackControls: View {
     @Environment(\.playerControlsTopAccessory) private var topAccessory
+    @Environment(\.playerControlsBottomAccessory) private var bottomAccessory
     @Environment(\.playerBottomEdgeButtonRowInsets) private var bottomEdgeButtonRowInsets
     @Environment(\.playerScrubProgressOnlyActive) private var isScrubProgressOnlyActive
     @Environment(\.playerShowsControlButtonRow) private var showsControlButtonRowEnvironment
+    @Environment(\.playerHidesControlButtonRow) private var hidesControlButtonRow
     let clock: PlayerPlaybackClock
     let metrics: PlayerNativeControlMetrics
     let layout: BiliPlayerControlLayout
@@ -490,15 +502,20 @@ struct PlayerNativePlaybackControls: View {
                                     isEmphasized: isScrubProgressOnlyActive)
                         }.frame(maxWidth: .infinity)
                     }
-                    if showsControlButtonRow {
-                        let container = GlassEffectContainer(spacing: metrics.groupSpacing) {
-                            buttonRow(hidesTimeLabel: layout.showsProgress)
-                        }
-                        if !layout.showsProgress {
-                            container.anchorPreference(key: PlayerProgressBoundsPreferenceKey.self,
-                                value: .bounds) { $0 }
-                        } else { container }
-                    } else { placeholderRow }
+                    if !hidesControlButtonRow {
+                        if showsControlButtonRow {
+                            let container = GlassEffectContainer(spacing: metrics.groupSpacing) {
+                                buttonRow(hidesTimeLabel: layout.showsProgress)
+                            }
+                            if !layout.showsProgress {
+                                container.anchorPreference(key: PlayerProgressBoundsPreferenceKey.self,
+                                    value: .bounds) { $0 }
+                            } else { container }
+                        } else { placeholderRow }
+                    }
+                    if let bottomAccessory, !isScrubProgressOnlyActive {
+                        bottomAccessory.frame(maxWidth: .infinity).padding(.top, 10)
+                    }
                 }.frame(maxWidth: metrics.maxChromeWidth ?? .infinity).frame(maxWidth: .infinity, alignment: .center)
                     .padding(.leading, bottomEdgeButtonRowInsets.leading)
                     .padding(.trailing, bottomEdgeButtonRowInsets.trailing)
@@ -510,7 +527,12 @@ struct PlayerNativePlaybackControls: View {
                             topAccessory.frame(maxWidth: .infinity, alignment: .leading)
                         }
                         if layout.showsProgress { progressSection }
-                        if showsControlButtonRow { buttonRow(hidesTimeLabel: false) } else { placeholderRow }
+                        if !hidesControlButtonRow {
+                            if showsControlButtonRow { buttonRow(hidesTimeLabel: false) } else { placeholderRow }
+                        }
+                        if let bottomAccessory, !isScrubProgressOnlyActive {
+                            bottomAccessory.frame(maxWidth: .infinity).padding(.top, 6)
+                        }
                     }.frame(maxWidth: metrics.maxChromeWidth ?? .infinity).frame(maxWidth: .infinity,
                         alignment: .center)
                 }
@@ -674,13 +696,52 @@ nonisolated enum PlayerProgressAccessibilityFormatter {
     }
 }
 
+nonisolated enum PlayerNativeProgressTrackStylePolicy {
+    static let idlePlayedOpacity: Double = 0.56
+    static let editingPlayedOpacity: Double = 0.84
+    static let highContrastIdlePlayedOpacity: Double = 0.86
+    static let highContrastEditingPlayedOpacity: Double = 0.98
+    static let compactHairlineUnplayedOpacity: Double = 0.22
+
+    static func usesClearGlassTrack(style: PlayerNativeProgressStyle, usesCompactTrack: Bool, isEditing: Bool) -> Bool {
+        switch style {
+        case .bottomEdgeHairline: !usesCompactTrack || isEditing
+        case .telegram: true
+        case .standard: false
+        }
+    }
+
+    static func unplayedTrackOpacity(style: PlayerNativeProgressStyle, usesCompactTrack: Bool, isEditing: Bool) -> Double {
+        if usesClearGlassTrack(style: style, usesCompactTrack: usesCompactTrack, isEditing: isEditing) {
+            return 0
+        }
+        return style == .bottomEdgeHairline ? compactHairlineUnplayedOpacity : 0.28
+    }
+
+    static func playedTrackOpacity(isEditing: Bool, highContrast: Bool) -> Double {
+        if highContrast {
+            return isEditing ? highContrastEditingPlayedOpacity : highContrastIdlePlayedOpacity
+        }
+        return isEditing ? editingPlayedOpacity : idlePlayedOpacity
+    }
+
+    static func drawsManualStroke(style: PlayerNativeProgressStyle, usesCompactTrack: Bool, isEditing: Bool) -> Bool {
+        // Pure `.glassEffect(.clear)` renders its own optical specular rim; extra white strokes cloud the glass.
+        let _ = (style, usesCompactTrack, isEditing)
+        return false
+    }
+}
+
 struct PlayerNativeProgressSlider: View {
     static let bottomEdgeIdleTrackHeight: CGFloat = 8.0
     static let bottomEdgeEditingTrackHeight: CGFloat = 13.0
     static let bottomEdgeLayoutHeight: CGFloat = 28.0
     static let bottomEdgeHitHeight: CGFloat = 44.0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @Environment(\.playerScrubProgressOnlyActive) private var isExternallyScrubbing
+    @Environment(\.playerProgressCompactTrack) private var usesCompactTrack
     @ObservedObject var clock: PlayerPlaybackClock
     let canSeek: Bool
     let sliderVisualScale: CGFloat
@@ -698,7 +759,10 @@ struct PlayerNativeProgressSlider: View {
         min(max(scrubbingState.isEditing ? scrubbingState.editingProgress : clock.displayProgress, 0), 1)
     }
     private var trackHeight: CGFloat {
-        Self.resolvedTrackHeight(for: style, isEditing: isVisuallyEditing, sliderVisualScale: sliderVisualScale)
+        if usesCompactTrack, style == .bottomEdgeHairline {
+            return isVisuallyEditing ? 8.0 : 3.5
+        }
+        return Self.resolvedTrackHeight(for: style, isEditing: isVisuallyEditing, sliderVisualScale: sliderVisualScale)
     }
     private var thumbDiameter: CGFloat { 16 * min(max(sliderVisualScale / 0.82, 1), 1.15) }
     var body: some View {
@@ -742,32 +806,42 @@ struct PlayerNativeProgressSlider: View {
             }
     }
     @ViewBuilder private func progressTrack(width: CGFloat) -> some View {
+        let isEditing = isVisuallyEditing
+        let highContrast = reduceTransparency || colorSchemeContrast == .increased
+        let usesClearGlass = PlayerNativeProgressTrackStylePolicy.usesClearGlassTrack(
+            style: style, usesCompactTrack: usesCompactTrack, isEditing: isEditing)
+        let unplayedOpacity = PlayerNativeProgressTrackStylePolicy.unplayedTrackOpacity(
+            style: style, usesCompactTrack: usesCompactTrack, isEditing: isEditing)
+        let playedOpacity = PlayerNativeProgressTrackStylePolicy.playedTrackOpacity(
+            isEditing: isEditing, highContrast: highContrast)
         if style == .bottomEdgeHairline {
-            let isEditing = isVisuallyEditing
             let height = trackHeight
             ZStack(alignment: .leading) {
-                Capsule().fill(Color.white.opacity(isEditing ? 0.34 : 0.28))
-                Capsule().fill(Color.white.opacity(isEditing ? 1.0 : 0.96))
+                Capsule().fill(unplayedOpacity > 0 ? Color.white.opacity(unplayedOpacity) : Color.clear)
+                Capsule().fill(Color.white.opacity(playedOpacity))
                     .frame(width: max(0, width * CGFloat(displayProgress)), height: height)
                     .animation(nil, value: displayProgress)
             }.frame(width: width, height: height, alignment: .leading).clipShape(Capsule())
-                .biliPlayerClearGlass(interactive: isEditing, in: Capsule())
-                .overlay { Capsule().stroke(Color.white.opacity(isEditing ? 0.48 : 0.24), lineWidth: 0.5) }
-                .shadow(color: Color.black.opacity(isEditing ? 0.30 : 0.20), radius: isEditing ? 6 : 2, y: isEditing ? 2
-                    : 1)
+                .biliPlayerClearGlass(interactive: isEditing, in: Capsule(), isEnabled: usesClearGlass)
+                .environment(\.colorScheme, .dark)
+                .shadow(
+                    color: Color.black.opacity(isEditing ? 0.22 : 0.12),
+                    radius: isEditing ? 5 : 2, y: isEditing ? 1.5 : 0.5)
                 .animation(reduceMotion ? nil : .snappy(duration: 0.18), value: isEditing).allowsHitTesting(false)
         } else {
             ZStack(alignment: .leading) {
-                Capsule().fill(style == .telegram ? Color.clear : Color.white.opacity(0.28))
+                Capsule().fill(unplayedOpacity > 0 ? Color.white.opacity(unplayedOpacity) : Color.clear)
                     .frame(width: width, height: trackHeight)
                 if style == .telegram {
-                    Rectangle().fill(.white).frame(width: width * CGFloat(displayProgress), height: trackHeight)
+                    Capsule().fill(Color.white.opacity(playedOpacity))
+                        .frame(width: max(0, width * CGFloat(displayProgress)), height: trackHeight)
                 } else {
-                    Capsule().fill(.white.opacity(0.96))
-                        .frame(width: width * CGFloat(displayProgress), height: trackHeight)
+                    Capsule().fill(Color.white.opacity(highContrast ? 0.96 : playedOpacity))
+                        .frame(width: max(0, width * CGFloat(displayProgress)), height: trackHeight)
                 }
             }.frame(width: width, height: trackHeight).clipShape(Capsule())
-                .biliPlayerClearGlass(interactive: isVisuallyEditing, in: Capsule(), isEnabled: style == .telegram)
+                .biliPlayerClearGlass(interactive: isEditing, in: Capsule(), isEnabled: usesClearGlass)
+                .environment(\.colorScheme, .dark)
                 .allowsHitTesting(false)
         }
     }

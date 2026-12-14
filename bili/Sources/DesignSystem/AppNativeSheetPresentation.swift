@@ -33,6 +33,7 @@ nonisolated struct AppVideoSheetContext: Equatable, Sendable {
     var splitPlayerColumnWidth: CGFloat = 0
     var bottomSafeAreaInset: CGFloat = 0
     var isDuoDisplay: Bool = false
+    var isPortraitFeedPresentationActive: Bool = false
 
     static let defaultCompact = AppVideoSheetContext(
         adaptiveMode: .compactStacked,
@@ -67,14 +68,20 @@ nonisolated struct AppVideoSheetContext: Equatable, Sendable {
         )
     }
 
-    /// 竖屏视频以 bottom sheet 展示时的最大高度占比（不超过屏幕高度的 65%）。
+    /// 竖屏视频（以及竖屏「视频流」模式下的横/竖屏视频）以 bottom sheet 展示时的单一固定高度占比（屏幕高度的 65%）。
     /// 当竖屏视频已缩小至顶部区域、下方空间足够贴合视频下缘时（`belowVideoDetentHeight != nil`），
-    /// 优先按视频下缘精准定位以避免顶部留白；横屏双栏 `.inspector` 模式不受此限制。
+    /// 优先按视频下缘精准定位以避免顶部留白；横屏全屏（`containerWidth >= containerHeight`）与横屏双栏 `.inspector` 模式不受此限制。
     var portraitVideoSheetMaxFraction: CGFloat? {
-        guard isPortraitVideo, wideMode == .sheet, belowVideoDetentHeight == nil else {
+        guard wideMode == .sheet, belowVideoDetentHeight == nil else {
             return nil
         }
-        return AppSheetSizingPolicy.portraitVideoSheetMaxFraction
+        if isPortraitVideo {
+            return AppSheetSizingPolicy.portraitVideoSheetMaxFraction
+        }
+        if isPortraitFeedPresentationActive, containerHeight > containerWidth {
+            return AppSheetSizingPolicy.portraitVideoSheetMaxFraction
+        }
+        return nil
     }
 
     var wideMode: AppSheetWideMode {
@@ -2479,6 +2486,7 @@ private struct AppFullWidthVideoSheetPresentedModifier<SheetContent: View>: View
                         AnyView(baseSheet.presentationDetents(detents))
                     }
                     let configured = detentedBase
+                        .modifier(AppSheetScrollInteractionModifier(prefersScrolls: portraitMaxFraction != nil))
                         .presentationDragIndicator(dragIndicatorVisibility)
                         .modifier(
                             AppSheetBackgroundInteractionModifier(
@@ -2604,6 +2612,7 @@ private struct AppFullWidthVideoSheetItemModifier<Item: Identifiable, SheetConte
                 } else {
                     let baseSheet = rawSheet
                         .presentationDetents(detents)
+                        .modifier(AppSheetScrollInteractionModifier(prefersScrolls: portraitMaxFraction != nil))
                         .presentationDragIndicator(.visible)
                         .modifier(
                             AppSheetBackgroundInteractionModifier(
@@ -2652,6 +2661,18 @@ private struct AppFullWidthCommentSheetItemModifier<Item: Identifiable, SheetCon
                     .environment(\.videoDetailSplitSheetDismiss, nil)
                     .appFullWidthSheetPresentation()
             }
+    }
+}
+
+private struct AppSheetScrollInteractionModifier: ViewModifier {
+    let prefersScrolls: Bool
+
+    func body(content: Content) -> some View {
+        if prefersScrolls {
+            content.presentationContentInteraction(.scrolls)
+        } else {
+            content
+        }
     }
 }
 

@@ -3,14 +3,31 @@ import XCTest
 @testable import bili
 
 final class PlayerPlaybackControlsVisibilityModelTests: XCTestCase {
-    @MainActor func testPortraitPinCancelsAnExistingFadeAndSurvivesPagingAndSheetDismissal() async throws {
+    @MainActor func testPortraitPinCancelsAnExistingFadeAndAllowsManualSingleTapToggle() async throws {
         let model = PlayerPlaybackControlsVisibilityModel()
         model.hide(animated: true)
         model.setMode(.pinned)
-        model.toggle(showsPlaybackControls: true, isLayoutTransitioning: false)
         model.hideForRotation()
         model.syncSecondaryControlsPresentation(true, showsPlaybackControls: true, isLayoutTransitioning: false)
         model.syncSecondaryControlsPresentation(false, showsPlaybackControls: true, isLayoutTransitioning: false)
+        try await Task.sleep(for: .milliseconds(3500))
+        XCTAssertTrue(model.isVisible)
+        XCTAssertEqual(model.opacity, 1)
+        XCTAssertTrue(model.acceptsHitTesting)
+
+        // Single tap manually hides controls even in pinned mode, and passive callbacks keep them hidden.
+        model.toggle(showsPlaybackControls: true, isLayoutTransitioning: false)
+        XCTAssertEqual(model.opacity, 0)
+        XCTAssertFalse(model.acceptsHitTesting)
+        model.showAndSchedule(showsPlaybackControls: true, isLayoutTransitioning: false)
+        XCTAssertEqual(model.opacity, 0)
+        XCTAssertFalse(model.acceptsHitTesting)
+
+        // Another single tap restores them and keeps them pinned (no 3s auto-hide).
+        model.toggle(showsPlaybackControls: true, isLayoutTransitioning: false)
+        XCTAssertTrue(model.isVisible)
+        XCTAssertEqual(model.opacity, 1)
+        XCTAssertTrue(model.acceptsHitTesting)
         try await Task.sleep(for: .milliseconds(3500))
         XCTAssertTrue(model.isVisible)
         XCTAssertEqual(model.opacity, 1)

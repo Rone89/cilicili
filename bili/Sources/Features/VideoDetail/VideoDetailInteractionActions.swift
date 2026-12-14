@@ -388,8 +388,10 @@ extension VideoDetailViewModel {
             if selectedCID == nil { selectedCID = updated.pages?.first?.cid ?? updated.cid }
         } catch {}
         guard isCurrentVideoContext(aid: aid, bvid: bvid) else { return }
-        await loadUploaderProfile(bvid: bvid, aid: aid)
-        guard isCurrentVideoContext(aid: aid, bvid: bvid) else { return }
+        if !isPortraitFeedPresentationActive {
+            await loadUploaderProfile(bvid: bvid, aid: aid)
+            guard isCurrentVideoContext(aid: aid, bvid: bvid) else { return }
+        }
         await loadInteractionState(aid: aid, bvid: bvid, preserving: confirmation)
     }
     func loadInteractionState(

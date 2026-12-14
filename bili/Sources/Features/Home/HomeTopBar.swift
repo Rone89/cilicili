@@ -60,6 +60,9 @@ final class FeedChromeTitleState: ObservableObject {
 private struct FeedChromeTitleStateKey: EnvironmentKey { static let defaultValue: FeedChromeTitleState? = nil }
 private struct IsRootTabContentKey: EnvironmentKey { static let defaultValue = false }
 private struct HomeTopBarActionsKey: EnvironmentKey { static let defaultValue = HomeTopBarActions.none }
+private struct PortraitFeedHomeSwitcherActionsKey: EnvironmentKey {
+    static let defaultValue = PortraitFeedHomeSwitcherActions.none
+}
 
 extension EnvironmentValues {
     var feedChromeTitleState: FeedChromeTitleState? {
@@ -74,6 +77,18 @@ extension EnvironmentValues {
         get { self[HomeTopBarActionsKey.self] }
         set { self[HomeTopBarActionsKey.self] = newValue }
     }
+    var portraitFeedHomeSwitcherActions: PortraitFeedHomeSwitcherActions {
+        get { self[PortraitFeedHomeSwitcherActionsKey.self] }
+        set { self[PortraitFeedHomeSwitcherActionsKey.self] = newValue }
+    }
+}
+
+struct PortraitFeedHomeSwitcherActions {
+    let onSelectHomePage: (HomePageSelection) -> Void
+    let onOpenRootPage: (AppTab) -> Void
+    let onOpenVideoDetail: (VideoItem, TimeInterval?) -> Void
+    static let none = PortraitFeedHomeSwitcherActions(
+        onSelectHomePage: { _ in }, onOpenRootPage: { _ in }, onOpenVideoDetail: { _, _ in })
 }
 
 struct HomeTopBarActions {
@@ -159,19 +174,23 @@ struct HomeTopBar: ToolbarContent {
     let selection: HomePageSelection
     @ObservedObject var titleState: FeedChromeTitleState
     let hiddenTabs: [AppTab]
+    var visibleOptions: [HomePageOption] = HomePageOption.defaultOrder
     let actions: HomeTopBarActions
     let liveViewModel: LiveViewModel?
     var usesDuoVerticalBar = false
     let onRefreshLive: () -> Void
     let onSelect: (HomePageSelection) -> Void
+    var onOpenPortraitStream: (() -> Void)? = nil
     var body: some ToolbarContent {
         if !usesDuoVerticalBar {
             let usesSystemGlass = titleState.isCompactPillActive
             ToolbarItem(placement: .topBarLeading) {
                 HomeTitleSwitcherMenu(
                     selection: selection, titleState: titleState, hiddenTabs: hiddenTabs,
+                    visibleOptions: visibleOptions,
                     usesToolbarOpticalLeadingInset: !usesSystemGlass,
                     usesSystemGlassCompactPill: usesSystemGlass, onSelect: onSelect,
+                    onOpenPortraitStream: onOpenPortraitStream,
                     onOpenRootPage: actions.onOpenRootPage)
             }
             .sharedBackgroundVisibility(usesSystemGlass ? .automatic : .hidden)
@@ -267,48 +286,86 @@ struct HomeTitleSwitcherMenu: View {
     let selection: HomePageSelection
     @ObservedObject var titleState: FeedChromeTitleState
     let hiddenTabs: [AppTab]
+    var visibleOptions: [HomePageOption] = HomePageOption.defaultOrder
     var usesToolbarOpticalLeadingInset = false
     var usesSystemGlassCompactPill = false
     let onSelect: (HomePageSelection) -> Void
+    var onOpenPortraitStream: (() -> Void)? = nil
     let onOpenRootPage: (AppTab) -> Void
     var body: some View {
-        let binding = Binding(
-            get: { selection.title },
-            set: { title in
-                if let item = HomePageSelection.menuOrder.first(where: { $0.title == title }), item != selection {
+        let menuOptions = HomePageOption.homeMenuOptions(
+            from: visibleOptions, allowsPortraitStream: onOpenPortraitStream != nil)
+        let activeOption = HomePageOption(pageSelection: selection)
+        let showsInteractiveMenu = menuOptions.count > 1 || !hiddenTabs.isEmpty
+        let optionBinding = Binding<HomePageOption>(
+            get: { activeOption },
+            set: { option in
+                if option == .portraitStream {
+                    Haptics.light()
+                    onOpenPortraitStream?()
+                } else if let item = option.asPageSelection, item != selection {
                     Haptics.light()
                     onSelect(item)
                 }
             })
-        Menu {
-            Picker("切换首页页面", selection: binding) {
-                ForEach(HomePageSelection.menuOrder, id: \.title) { item in
-                    Label(item.title, systemImage: item.menuSystemImage).tag(item.title)
-                }
-            }
-            if !hiddenTabs.isEmpty {
-                Section {
-                    ForEach(hiddenTabs, id: \.self) { tab in
-                        Button {
-                            Haptics.light()
-                            onOpenRootPage(tab)
-                        } label: {
-                            Label(tab.title, systemImage: tab == .mine ? "slider.horizontal.3" : tab.systemImage)
+        if showsInteractiveMenu {
+            Menu {
+                if menuOptions.count > 1 {
+                    Picker("切换首页页面", selection: optionBinding) {
+                        ForEach(menuOptions) { option in
+                            Label(option.title, systemImage: option.systemImage)
+                                .tag(option)
+                                .accessibilityIdentifier(
+                                    option == .portraitStream
+                                        ? "home.feed.portraitStream" : "home.feed.\(option.rawValue)")
                         }
                     }
                 }
+                if !hiddenTabs.isEmpty {
+                    Section {
+                        ForEach(hiddenTabs, id: \.self) { tab in
+                            Button {
+                                Haptics.light()
+                                onOpenRootPage(tab)
+                            } label: {
+                                Label(tab.title, systemImage: tab == .mine ? "slider.horizontal.3" : tab.systemImage)
+                            }
+                        }
+                    }
+                }
+            } label: {
+                RootTitleSwitcherLabel(
+                    title: selection.title, state: titleState,
+                    usesToolbarOpticalLeadingInset: usesToolbarOpticalLeadingInset,
+                    usesSystemGlassCompactPill: usesSystemGlassCompactPill)
             }
-        } label: {
-            RootTitleSwitcherLabel(
-                title: selection.title, state: titleState,
-                usesToolbarOpticalLeadingInset: usesToolbarOpticalLeadingInset,
-                usesSystemGlassCompactPill: usesSystemGlassCompactPill)
+            .menuIndicator(.hidden)
+            .tint(.primary)
+            .accessibilityLabel("切换首页页面")
+            .accessibilityValue(selection.title)
+            .accessibilityIdentifier("home.feed.modeMenu")
+        } else if usesSystemGlassCompactPill {
+            Text(selection.title)
+                .font(.system(size: 16.5, weight: .semibold))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+                .padding(.horizontal, RootTitleSwitcherPolicy.compactPillHorizontalPadding)
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier("home.feed.modeTitle")
+        } else {
+            let leadingOpticalOffsetX: CGFloat =
+                usesToolbarOpticalLeadingInset ? RootTitleSwitcherPolicy.toolbarOpticalLeadingOffsetX : 0
+            Text(selection.title)
+                .appTypography(.pageTitle, fallback: .largeTitle.bold())
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+                .offset(x: leadingOpticalOffsetX)
+                .frame(minHeight: RootTitleSwitcherPolicy.minimumHitHeight, alignment: .leading)
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier("home.feed.modeTitle")
         }
-        .menuIndicator(.hidden)
-        .tint(.primary)
-        .accessibilityLabel("切换首页页面")
-        .accessibilityValue(selection.title)
-        .accessibilityIdentifier("home.feed.modeMenu")
     }
 }
 
@@ -320,14 +377,45 @@ struct RootHiddenPageTitleSwitcherMenu: View {
     var usesSystemGlassCompactPill = false
     var body: some View {
         Menu {
-            ForEach(switcher.pages) { page in
-                Button {
-                    if page != switcher.currentPage {
-                        Haptics.light()
+            if let onSelectHomeOption = switcher.onSelectHomeOption, !switcher.homeOptions.isEmpty {
+                Section {
+                    ForEach(switcher.homeOptions) { option in
+                        Button {
+                            Haptics.light()
+                            onSelectHomeOption(option)
+                        } label: {
+                            Label(option.title, systemImage: option.systemImage)
+                        }
                     }
-                    switcher.onSelect(page)
-                } label: {
-                    Label(page.title, systemImage: page == switcher.currentPage ? "checkmark" : page.systemImage)
+                }
+                let rootPages = switcher.pages.filter { $0 != .home }
+                if !rootPages.isEmpty {
+                    Section {
+                        ForEach(rootPages) { page in
+                            Button {
+                                if page != switcher.currentPage {
+                                    Haptics.light()
+                                }
+                                switcher.onSelect(page)
+                            } label: {
+                                Label(
+                                    page.title,
+                                    systemImage: page == switcher.currentPage
+                                        ? "checkmark" : (page == .mine ? "slider.horizontal.3" : page.systemImage))
+                            }
+                        }
+                    }
+                }
+            } else {
+                ForEach(switcher.pages) { page in
+                    Button {
+                        if page != switcher.currentPage {
+                            Haptics.light()
+                        }
+                        switcher.onSelect(page)
+                    } label: {
+                        Label(page.title, systemImage: page == switcher.currentPage ? "checkmark" : page.systemImage)
+                    }
                 }
             }
         } label: {
@@ -530,15 +618,16 @@ extension View {
     }
 }
 
-private struct HomeTopBarProfileButtonWithUnread: View {
+struct HomeTopBarProfileButtonWithUnread: View {
     @ObservedObject var viewModel: AccountMessageCenterViewModel
     var usesVerticalBar = false
+    var isDarkOverlaySurface = false
     let action: () -> Void
     let onOpenMessages: () -> Void
     var body: some View {
         HomeTopBarProfileButtonContent(
             unreadBadgeText: viewModel.hasUnreadMessages ? (viewModel.totalUnreadBadgeText ?? "1") : nil,
-            usesVerticalBar: usesVerticalBar, action: action,
+            usesVerticalBar: usesVerticalBar, isDarkOverlaySurface: isDarkOverlaySurface, action: action,
             onOpenMessages: onOpenMessages)
     }
 }
@@ -548,6 +637,7 @@ struct HomeTopBarProfileButtonContent: View {
     @EnvironmentObject private var sessionStore: SessionStore
     let unreadBadgeText: String?
     var usesVerticalBar = false
+    var isDarkOverlaySurface = false
     let action: () -> Void
     let onOpenMessages: () -> Void
     var body: some View {
@@ -555,6 +645,9 @@ struct HomeTopBarProfileButtonContent: View {
             unreadBadgeText, isLoggedIn: sessionStore.isLoggedIn)
         let increasedContrast = colorSchemeContrast == .increased
         let avatarSide = HomeTopBarAvatarLayoutPolicy.avatarDiameter
+        let borderColor: Color = isDarkOverlaySurface ? .white : .primary
+        let fallbackForeground: Color = isDarkOverlaySurface ? Color.white.opacity(0.78) : Color(.secondaryLabel)
+        let buttonTint: Color = isDarkOverlaySurface ? .white : .primary
         Button {
             Haptics.light()
             onOpenMessages()
@@ -567,13 +660,13 @@ struct HomeTopBarProfileButtonContent: View {
                     .resizable()
                     .scaledToFit()
                     .symbolRenderingMode(.monochrome)
-                    .foregroundStyle(Color(.secondaryLabel))
+                    .foregroundStyle(fallbackForeground)
             }
             .frame(width: avatarSide, height: avatarSide)
             .clipShape(Circle())
             .overlay {
                 Circle().strokeBorder(
-                    Color.primary.opacity(
+                    borderColor.opacity(
                         HomeTopBarAvatarLayoutPolicy.borderOpacity(increasedContrast: increasedContrast)),
                     lineWidth: HomeTopBarAvatarLayoutPolicy.borderLineWidth(increasedContrast: increasedContrast)
                 )
@@ -581,7 +674,7 @@ struct HomeTopBarProfileButtonContent: View {
             .contentShape(Circle())
             .accessibilityHidden(true)
         }
-        .tint(.primary)
+        .tint(buttonTint)
         .badge(activeBadgeText.map(Text.init))
         .accessibilityLabel("消息")
         .accessibilityValue(

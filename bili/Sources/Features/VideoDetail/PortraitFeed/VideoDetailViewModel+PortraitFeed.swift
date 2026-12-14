@@ -28,6 +28,15 @@ nonisolated enum PortraitFeedAutoAdvancePolicy {
     }
 }
 
+@MainActor struct PortraitFeedStandbyEntry {
+    let bvid: String
+    let cid: Int
+    let playURLData: PlayURLData
+    let playVariants: [PlayVariant]
+    let selectedVariant: PlayVariant
+    let playerViewModel: PlayerStateViewModel
+}
+
 /// Portrait player behavior of the detail view model (Issue #78). Swiping reuses the in-place content switch
 /// that 合集 episodes use, so the page, its player session, danmaku, history and settings stay the same objects.
 extension VideoDetailViewModel {
@@ -38,8 +47,108 @@ extension VideoDetailViewModel {
             && !isPlaybackStopPending && isCurrentVideoContext(bvid: bvid)
     }
     var allowsPortraitFeedPaging: Bool {
-        isPortraitFeedPresentationActive && playbackContentMode == .video && !isPlaybackInvalidatedForNavigation
+        isPortraitFeedPresentationActive && portraitFeed?.allowsVerticalPaging == true
+            && playbackContentMode == .video && !isPlaybackInvalidatedForNavigation
             && !isPlaybackTerminatedForNavigation && stablePlayerViewModel?.isFullscreenScreenLocked != true
+    }
+    func clearPortraitFeedStandby() {
+        portraitFeedStandbyTask?.cancel()
+        portraitFeedStandbyTask = nil
+        portraitFeed?.pagingPresenter?.portraitFeedUpdateStandbyPreview(for: nil, player: nil)
+        if let entry = portraitFeedStandbyEntry {
+            portraitFeedStandbyEntry = nil
+            entry.playerViewModel.stop(reason: .replacedByAnotherPlayer)
+        }
+    }
+    private func consumePortraitFeedStandby(for bvid: String, cid: Int) -> PortraitFeedStandbyEntry? {
+        guard let entry = portraitFeedStandbyEntry, entry.bvid == bvid, entry.cid == cid,
+            !entry.playerViewModel.isTerminated, !entry.playerViewModel.didFailStandbyPrewarm
+        else {
+            clearPortraitFeedStandby()
+            return nil
+        }
+        portraitFeedStandbyTask?.cancel()
+        portraitFeedStandbyTask = nil
+        portraitFeedStandbyEntry = nil
+        return entry
+    }
+    func preparePortraitFeedCommit(to video: VideoItem) {
+        guard allowsPortraitFeedPaging, video.bvid != detail.bvid else { return }
+        let api = self.api
+        let preferredQuality = libraryStore.effectivePreferredVideoQuality
+        let cdnPreference = libraryStore.effectivePlaybackCDNPreference
+        let hasStandby =
+            portraitFeedStandbyEntry?.bvid == video.bvid
+            && portraitFeedStandbyEntry?.playerViewModel.didFailStandbyPrewarm == false
+        Task(priority: .userInitiated) {
+            await VideoPreloadCenter.shared.prioritizePlayback(for: video)
+            guard !hasStandby else { return }
+            await VideoPreloadCenter.shared.preloadPlayInfo(
+                video, api: api, preferredQuality: preferredQuality, cdnPreference: cdnPreference,
+                priority: .userInitiated, warmsMedia: true, mediaWarmupMode: .full, mediaWarmupDelay: 0,
+                preloadSource: "portraitFeedCommit")
+        }
+    }
+    func preparePortraitFeedStandby(for nextVideo: VideoItem) {
+        let nextCID = Self.portraitPlaybackCID(for: nextVideo)
+        guard PortraitFeedStandbyPolicy.shouldPrewarmStandby(
+            allowsVerticalPaging: portraitFeed?.allowsVerticalPaging == true,
+            isPresentationActive: isPortraitFeedPresentationActive,
+            isAudioOnly: playbackContentMode == .audioOnly,
+            isConservativeNetwork: PlaybackEnvironment.current.shouldPreferConservativePlayback,
+            isLowPowerModeEnabled: ProcessInfo.processInfo.isLowPowerModeEnabled,
+            currentBVID: detail.bvid, nextBVID: nextVideo.bvid, nextCID: nextCID),
+            let nextCID
+        else { return }
+        if let existing = portraitFeedStandbyEntry, existing.bvid == nextVideo.bvid, existing.cid == nextCID,
+            !existing.playerViewModel.didFailStandbyPrewarm, !existing.playerViewModel.isTerminated
+        {
+            portraitFeed?.pagingPresenter?.portraitFeedUpdateStandbyPreview(
+                for: nextVideo, player: existing.playerViewModel.standbyPreviewAVPlayer)
+            return
+        }
+        clearPortraitFeedStandby()
+        let targetBVID = nextVideo.bvid
+        let preferredQuality = adaptiveStartupPreferredQuality
+        let cookieHeader = sessionStore.cookieHeader()
+        let cdnPreference = libraryStore.effectivePlaybackCDNPreference
+        portraitFeedStandbyTask = Task(priority: .utility) { [weak self] in
+            guard let self else { return }
+            guard let data = await VideoPreloadCenter.shared.cachedOrPendingPlayURL(
+                for: targetBVID, cid: nextCID, page: nil, waitsForPending: true,
+                preferredQuality: preferredQuality, maximumPendingWait: 2_500_000_000)
+            else { return }
+            guard !Task.isCancelled, self.allowsPortraitFeedPaging,
+                self.portraitFeed?.neighbor(.next)?.bvid == targetBVID, self.detail.bvid != targetBVID
+            else { return }
+            let variants = self.playVariants(from: data)
+            guard let variant = self.preferredDefaultVariant(in: variants, preferredQuality: preferredQuality),
+                variant.isPlayable
+            else { return }
+            #if DEBUG
+                let fixtureEngine: PlayerRenderingEngine? =
+                    UITestVideoDetailNetworkFixture.isEnabled ? UITestPlayerRenderingEngine() : nil
+            #else
+                let fixtureEngine: PlayerRenderingEngine? = nil
+            #endif
+            let standbyPlayer = PlayerStateViewModel(
+                videoURL: variant.videoURL, audioURL: variant.audioURL,
+                videoStream: variant.videoStream, audioStream: variant.audioStream,
+                alternateVideoRenditions: [], title: nextVideo.title,
+                authorName: nextVideo.owner?.name, referer: "https://www.bilibili.com/video/\(targetBVID)",
+                durationHint: nextVideo.duration.map(TimeInterval.init), resumeTime: 0,
+                startupResumePolicy: .deferred, dynamicRange: variant.dynamicRange,
+                cdnPreference: cdnPreference, metricsID: targetBVID,
+                httpHeaders: BiliHLSManifestBuilder.httpHeaders(
+                    referer: "https://www.bilibili.com/video/\(targetBVID)", cookieHeader: cookieHeader),
+                artworkURL: nextVideo.portraitFeedCoverURL, playbackContentMode: .video, engine: fixtureEngine)
+            standbyPlayer.prepareForStandbyPrewarm()
+            self.portraitFeedStandbyEntry = PortraitFeedStandbyEntry(
+                bvid: targetBVID, cid: nextCID, playURLData: data, playVariants: variants,
+                selectedVariant: variant, playerViewModel: standbyPlayer)
+            self.portraitFeed?.pagingPresenter?.portraitFeedUpdateStandbyPreview(
+                for: nextVideo, player: standbyPlayer.standbyPreviewAVPlayer)
+        }
     }
     /// Switches the page to `video` without leaving it. Only the current video plays, outputs audio and
     /// reports history; every pending request of the previous video is cancelled or ignored on arrival.
@@ -55,24 +164,63 @@ extension VideoDetailViewModel {
         isAwaitingRelatedVideoReturnPlayback = false
         pendingAutomaticPlaybackIntent = startsPlayback ? true : nil
         if playbackOptions.recordsPlaybackHistory { libraryStore.recordSessionWatchedVideo(bvid: video.bvid) }
+        let previousPlaybackRate = stablePlayerViewModel?.playbackRate ?? .x10
         let targetCID = Self.portraitPlaybackCID(for: video)
+        let standbyHit = targetCID.flatMap { consumePortraitFeedStandby(for: video.bvid, cid: $0) }
         applySwitchedVideoContent(
             video, targetCID: targetCID, didResolveResume: !playbackOptions.resumesPlaybackHistory,
             reloadsInlineContent: false, setsLoadedState: true)
         portraitFeedNeedsInlineContentReload = true
-        beginCloudHistoryResumeFetchIfNeeded()
+        if portraitFeed?.activeStreamSource != .story {
+            beginCloudHistoryResumeFetchIfNeeded()
+        }
         let switchedBVID = video.bvid
         if let targetCID {
-            startPagePlayURLLoadTask { vm, token in
-                vm.pageLoadingToken == token && vm.detail.bvid == switchedBVID && vm.selectedCID == targetCID
+            if let standby = standbyHit {
+                currentPlayURLData = standby.playURLData
+                playVariants = standby.playVariants
+                selectedPlayVariant = standby.selectedVariant
+                playURLState = .loaded
+                lastPlayURLSource = "portraitStandby"
+                stablePlayerIdentity = playerIdentity(for: standby.selectedVariant)
+                stablePlayerErrorCancellable = nil
+                stablePlayerFirstFrameCancellable = nil
+                configureStablePlayerStartupCallbacks(standby.playerViewModel)
+                let shouldAutoplay = startsPlayback || libraryStore.videoDetailAutoplayEnabled
+                standby.playerViewModel.setInitialManualPlaybackPrompt(
+                    isAwaitingInitialManualPlayback && !shouldAutoplay)
+                standby.playerViewModel.setRelatedVideoReturnPlaybackPrompt(false)
+                stablePlayerViewModel = standby.playerViewModel
+                syncPlayerIdentityRenderStore()
+                observePlaybackErrors(standby.playerViewModel, variant: standby.selectedVariant)
+                observeFirstFrameMetrics(
+                    standby.playerViewModel, variant: standby.selectedVariant,
+                    resumeCandidate: PlaybackResumeCandidate(
+                        time: 0, sourceTitle: "视频流预解码", reason: "Standby 接管", cid: targetCID))
+                applySponsorBlockSegmentsToPlayer()
+                scheduleSponsorBlockSegmentsAfterFirstFrame()
+                standby.playerViewModel.promoteFromStandbyPrewarm(
+                    shouldAutoplay: shouldAutoplay, playbackRate: previousPlaybackRate)
+                scheduleDanmakuLoadIfNeeded()
+            } else {
+                startPagePlayURLLoadTask { vm, token in
+                    vm.pageLoadingToken == token && vm.detail.bvid == switchedBVID && vm.selectedCID == targetCID
+                }
             }
             trackBackgroundTask(Task(priority: .utility) { [weak self] in
                 guard let self, self.isCurrentVideoContext(bvid: switchedBVID) else { return }
+                // Rapid multi-swipes cancel intermediate auxiliary requests before hitting network.
+                try? await Task.sleep(for: .milliseconds(150))
+                guard !Task.isCancelled, self.isCurrentVideoContext(bvid: switchedBVID) else { return }
                 if self.libraryStore.videoDetailAutoplayEnabled {
                     _ = await self.waitForPlaybackStartupRelease(acceptsFailure: true)
                 }
-                guard self.isCurrentVideoContext(bvid: switchedBVID) else { return }
-                await self.refreshDetailMetadata()
+                guard !Task.isCancelled, self.isCurrentVideoContext(bvid: switchedBVID) else { return }
+                if Self.hasCompletePortraitFeedMetadata(video) {
+                    await self.loadInteractionState(aid: video.aid, bvid: switchedBVID)
+                } else {
+                    await self.refreshDetailMetadata()
+                }
             })
         } else {
             playURLState = .loading
@@ -82,11 +230,23 @@ extension VideoDetailViewModel {
         }
         PlayerMetricsLog.record(
             .playbackRecovery, metricsID: video.bvid, title: video.title,
-            message: "portraitFeed action=switch target=\(video.bvid) auto=\(startsPlayback ? 1 : 0)")
+            message:
+                "portraitFeed action=switch target=\(video.bvid) auto=\(startsPlayback ? 1 : 0) standby=\(standbyHit != nil ? 1 : 0)")
     }
     nonisolated static func portraitPlaybackCID(for video: VideoItem) -> Int? {
         if let cid = video.cid, cid > 0 { return cid }
         return video.pages?.first(where: { $0.cid > 0 })?.cid
+    }
+    /// Official Story feed items already include `aid`, `cid`, `owner`, `stat`, and `dimension`, so swiping
+    /// can skip `fetchVideoDetail` (avoiding a second full-tree `detail` overwrite) and only load interaction state.
+    nonisolated static func hasCompletePortraitFeedMetadata(_ video: VideoItem) -> Bool {
+        guard portraitPlaybackCID(for: video) != nil,
+            let aid = video.aid, aid > 0,
+            let owner = video.owner, owner.mid > 0, owner.name.trimmedNil != nil,
+            video.stat?.like != nil,
+            video.dimension?.aspectRatio != nil
+        else { return false }
+        return true
     }
     /// Resolve missing playback metadata separately. A profile or interaction request must never block the stream.
     private func resolvePortraitFeedPlayback(for bvid: String) async {
@@ -134,18 +294,26 @@ extension VideoDetailViewModel {
             && HomePortraitPlaybackPolicy.isEligible(detail) && !isPlaybackInvalidatedForNavigation
             && !isPlaybackTerminatedForNavigation
     }
-    /// A page that came from the portrait player goes back to it. Any other page starts one with its own video
-    /// first and its related videos after it; past those the session loads the whole related list, then
-    /// recommendations of its own, so swiping keeps going.
+    /// A page that came from the portrait player goes back to it. Any other detail page opens single-video portrait
+    /// playback (vertical swipe paging is exclusive to the home 「竖屏刷视频」 mode).
     func enterPortraitFeedPresentation() {
         guard canEnterPortraitFeedPresentation else { return }
         if let portraitFeed {
             portraitFeed.resumePresentation(showing: detail)
             return
         }
-        let session = PortraitFeedSession(startVideo: detail, candidates: related, source: nil)
+        let session = PortraitFeedSession(
+            startVideo: detail, candidates: [detail], source: nil, allowsVerticalPaging: false)
         portraitFeed = session
         session.activate(owner: self)
+    }
+    /// Toggles vertical-only filtering inside 「竖屏刷视频」 mode, persisting preference and updating the live queue.
+    func setPortraitFeedVerticalOnly(_ enabled: Bool) {
+        libraryStore.setPortraitFeedVerticalOnlyEnabled(enabled)
+        clearPortraitFeedStandby()
+        portraitFeed?.setVerticalOnlyFilter(enabled)
+        transientFeedbackToast = VideoDetailTransientToast(
+            message: enabled ? "已开启：仅刷竖屏视频" : "已切换：全部推荐视频")
     }
     /// Like button of the portrait player: same toggle as the detail page, with feedback shown as a toast because
     /// the detail page's interaction message is hidden there.
@@ -178,20 +346,21 @@ extension VideoDetailViewModel {
             replyCount: detail.stat?.reply, ownerMID: detail.owner?.mid, ownerName: detail.owner?.name,
             ownerFace: detail.owner?.face, referer: "https://www.bilibili.com/video/\(detail.bvid)")
     }
-    /// Follow badge on the portrait player's avatar. It only follows; unfollowing stays on the detail page.
+    /// Follow button on the portrait player's uploader row: toggles between following and unfollowing.
     func followFromPortraitFeed() {
-        guard !isPlaybackInvalidatedForNavigation, !isMutatingFollow, !interactionState.isFollowing else { return }
+        guard !isPlaybackInvalidatedForNavigation, !isMutatingFollow else { return }
         guard sessionStore.isLoggedIn else {
             transientFeedbackToast = VideoDetailTransientToast(message: "登录后才能关注")
             return
         }
         let bvid = detail.bvid
+        let wasFollowing = interactionState.isFollowing
         Task { @MainActor [weak self] in
             guard let self, self.isCurrentVideoContext(bvid: bvid), !self.isMutatingInteraction,
-                !self.interactionState.isFollowing, self.sessionStore.isLoggedIn
+                self.sessionStore.isLoggedIn
             else { return }
             if await self.toggleFollow() {
-                Haptics.success()
+                if !wasFollowing { Haptics.success() } else { Haptics.light() }
             } else if self.detail.bvid == bvid, let message = self.interactionMessage, !message.isEmpty {
                 self.transientFeedbackToast = VideoDetailTransientToast(message: message)
             }
@@ -200,7 +369,7 @@ extension VideoDetailViewModel {
     /// 播完自动切到下一条: on a natural end in the portrait player, page to the next video instead of running the
     /// playback order. Returns true when the portrait feed handled the end, so the order never runs as well.
     func handlePortraitFeedPlaybackEndIfNeeded() -> Bool {
-        guard let portraitFeed else { return false }
+        guard let portraitFeed, portraitFeed.allowsVerticalPaging else { return false }
         let player = stablePlayerViewModel
         let window = UIApplication.shared.playbackDetailForegroundKeyWindow
         let decision = PortraitFeedAutoAdvancePolicy.decision(
@@ -227,6 +396,7 @@ extension VideoDetailViewModel {
     }
     /// Collapsing to the regular detail page: paging stops and the inline content skipped while swiping loads.
     func endPortraitFeedPresentation() {
+        clearPortraitFeedStandby()
         guard let portraitFeed, portraitFeed.isPresentationActive else { return }
         portraitFeed.endPresentation()
         guard portraitFeedNeedsInlineContentReload, !isPlaybackInvalidatedForNavigation else { return }
@@ -245,6 +415,7 @@ extension VideoDetailViewModel: PortraitFeedSessionHost {
     /// app is in front and the setting is still on. Replaying, leaving or swiping cancels it.
     func canFinishPortraitFeedAutoAdvance(from bvid: String) -> Bool {
         libraryStore.portraitFeedAutoAdvanceEnabled && isPortraitFeedPresentationActive
+            && portraitFeed?.allowsVerticalPaging == true
             && isCurrentVideoContext(bvid: bvid) && !isPlaybackInvalidatedForNavigation
             && !isPlaybackTerminatedForNavigation && stablePlayerViewModel?.playbackPhase == .ended
             && UIApplication.shared.applicationState == .active

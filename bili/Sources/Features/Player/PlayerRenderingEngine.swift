@@ -269,6 +269,7 @@ struct PlayerQualityControlItem: Identifiable {
     func setVolume(_ volume: Float)
     func setMuted(_ isMuted: Bool)
     func setTemporaryAudioSuppressed(_ isSuppressed: Bool)
+    func setStandbyPrewarmMode(_ enabled: Bool)
     func setPictureInPictureEnabled(_ isEnabled: Bool)
     func setAutomaticPictureInPictureFromInlineAllowed(_ isAllowed: Bool)
     func setBackgroundPlaybackEnabled(_ isEnabled: Bool)
@@ -312,6 +313,7 @@ extension PlayerRenderingEngine {
     func scrubLivePreview(toProgress _: Double, duration _: TimeInterval?) {}
     func isTimeBuffered(_: TimeInterval) -> Bool { false }
     func pauseForAppBackground() { pause() }
+    func setStandbyPrewarmMode(_ enabled: Bool) {}
     @discardableResult func refreshVideoOutputForPlaybackRecovery() -> Bool {
         recoverSurface()
         return false

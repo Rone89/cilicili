@@ -204,7 +204,11 @@ struct VideoDetailDanmakuOverlaySnapshot: Equatable {
     }
     private func bindRenderStoreUpdates(store: VideoDetailDanmakuRenderStore, playerViewModel: PlayerStateViewModel) {
         store.$snapshot.dropFirst().sink { [weak self, weak playerViewModel] renderSnapshot in
-            guard let self, playerViewModel?.isTerminated != true else { return }
+            guard let self else { return }
+            if playerViewModel?.isTerminated == true {
+                self.unbind()
+                return
+            }
             let wasVisible = self.isEffectivelyVisible
             self.updateSnapshot {
                 $0.isEnabled = renderSnapshot.isDanmakuEnabled
@@ -264,7 +268,11 @@ struct VideoDetailDanmakuOverlaySnapshot: Equatable {
             playerViewModel.$hasPresentedPlayback, playerViewModel.$isCurrentPlaybackSurfaceReadyForDisplay
         ).removeDuplicates { $0.0 == $1.0 && $0.1 == $1.1 }.sink {
             [weak self, weak playerViewModel] hasPresented, ready in
-            guard let self, playerViewModel?.isTerminated != true else { return }
+            guard let self else { return }
+            if playerViewModel?.isTerminated == true {
+                self.unbind()
+                return
+            }
             self.updateSnapshot {
                 $0.hasPresentedPlayback = hasPresented && ready && !self.snapshot.isPictureInPictureActive
             }
@@ -390,6 +398,52 @@ final class VideoDetailNativeDanmakuContainerView: UIView {
     }
 }
 
+nonisolated struct VideoDetailNativeDanmakuLayoutContextInput: Equatable, Sendable {
+    let prewarmLandscape: Bool?
+    let isLandscape: Bool
+    let layoutLandscape: Bool
+    let isPortraitFullscreen: Bool
+    let isInPlaceFullscreen: Bool
+    let isFullscreenStageLoaned: Bool
+    let isNativeFullScreenPresented: Bool
+    let storedLogicalCanvasSize: CGSize?
+}
+
+nonisolated struct VideoDetailNativeDanmakuLayoutResolution: Equatable, Sendable {
+    let usesLandscapePlaybackChrome: Bool
+    let isFullscreenActive: Bool
+    let logicalCanvasSize: CGSize?
+}
+
+/// Resolves native danmaku fullscreen flags and logical canvas override so fullscreen-stage loans
+/// (such as iPhone Duo / iPad in-place zoom fullscreen and landscape rotation fullscreen) never keep
+/// the renderer pinned to the non-fullscreen inline player dimensions.
+nonisolated enum VideoDetailNativeDanmakuLayoutPolicy {
+    static func resolve(_ input: VideoDetailNativeDanmakuLayoutContextInput) -> VideoDetailNativeDanmakuLayoutResolution {
+        let isFullscreenActive =
+            input.isNativeFullScreenPresented
+            || input.layoutLandscape
+            || input.isLandscape
+            || input.isPortraitFullscreen
+            || input.isInPlaceFullscreen
+            || input.isFullscreenStageLoaned
+        let usesLandscapePlaybackChrome: Bool = {
+            if input.isInPlaceFullscreen || input.isFullscreenStageLoaned {
+                return true
+            }
+            if input.prewarmLandscape != nil {
+                return input.isLandscape || input.isPortraitFullscreen
+            }
+            return input.layoutLandscape || input.isPortraitFullscreen
+        }()
+        let logicalCanvasSize: CGSize? = isFullscreenActive ? nil : input.storedLogicalCanvasSize
+        return VideoDetailNativeDanmakuLayoutResolution(
+            usesLandscapePlaybackChrome: usesLandscapePlaybackChrome,
+            isFullscreenActive: isFullscreenActive,
+            logicalCanvasSize: logicalCanvasSize)
+    }
+}
+
 @MainActor final class VideoDetailNativeDanmakuController {
     private struct AppliedConfigurationSignature: Equatable {
         let itemsRevision: Int
@@ -404,11 +458,14 @@ final class VideoDetailNativeDanmakuContainerView: UIView {
         let bottomInsetTenths: Int
         let maskURLString: String?
         let contentFrameOverride: CGRect?
+        let pictureFrameOverride: CGRect?
 
         init(itemsRevision: Int, videoAspectRatio: CGFloat?, isPlaying: Bool, playbackRate: Double,
             isEnabled: Bool, hasPresentedPlayback: Bool, isLoadShedding: Bool, settings: DanmakuSettings,
-            topInset: CGFloat, bottomInset: CGFloat, maskURLString: String?, contentFrameOverride: CGRect? = nil) {
+            topInset: CGFloat, bottomInset: CGFloat, maskURLString: String?,
+            contentFrameOverride: CGRect? = nil, pictureFrameOverride: CGRect? = nil) {
             self.contentFrameOverride = contentFrameOverride
+            self.pictureFrameOverride = pictureFrameOverride
             self.itemsRevision = itemsRevision
             self.videoAspectRatioMilli = videoAspectRatio.flatMap { $0.isFinite ? Int(($0 * 1_000).rounded()) : nil }
             self.isPlaying = isPlaying
@@ -444,6 +501,7 @@ final class VideoDetailNativeDanmakuContainerView: UIView {
     private(set) var isAudioOnlyPlayback = false
     /// Portrait player (Issue #78): danmaku runs in the band above a landscape picture instead of over it.
     private var portraitFeedBand: CGRect?
+    private var portraitFeedPictureFrame: CGRect?
     var debugOverlaySnapshot: VideoDetailDanmakuOverlaySnapshot { overlayState.snapshot }
     var debugAppliedItemsRevision: Int? { lastAppliedSignature?.itemsRevision }
     var debugAppliedLoadShedding: Bool? { lastAppliedSignature?.isLoadShedding }
@@ -511,9 +569,10 @@ final class VideoDetailNativeDanmakuContainerView: UIView {
         if !isLayoutTransitioning { containerView.rendererHostView.setLayoutTransitioning(false) }
     }
 
-    func setPortraitFeedBand(_ band: CGRect?) {
-        guard portraitFeedBand != band else { return }
+    func setPortraitFeedBand(_ band: CGRect?, pictureFrame: CGRect? = nil) {
+        guard portraitFeedBand != band || portraitFeedPictureFrame != pictureFrame else { return }
         portraitFeedBand = band
+        portraitFeedPictureFrame = pictureFrame
         applyCurrentConfigurationIfNeeded()
     }
 
@@ -526,6 +585,16 @@ final class VideoDetailNativeDanmakuContainerView: UIView {
         lastAppliedSignature = nil
         lastReportedHitchContext = nil
         containerView.rendererHostView.stop()
+    }
+
+    /// Synchronously clears active danmaku layers and detaches the outgoing player clock before switching
+    /// videos in place (e.g. PortraitFeed paging commit), while keeping controller subscriptions intact.
+    func resetForContentSwitch() {
+        unbindPlayerClock()
+        overlayState.unbind()
+        lastAppliedSignature = nil
+        lastReportedHitchContext = nil
+        containerView.rendererHostView.resetForContentSwitch()
     }
 
     private func bindPlaybackClock(playerViewModel: PlayerStateViewModel) {
@@ -595,14 +664,14 @@ final class VideoDetailNativeDanmakuContainerView: UIView {
         let topInset = (usesLandscapePlaybackChrome ? 0 : 8) + extraInsets.top
         let bottomInset = (usesLandscapePlaybackChrome ? 84 : 54) + extraInsets.bottom
         let isLoadShedding = snapshot.isLoadShedding || PlaybackDiagnosticsExperiment.forceDanmakuLoadShedding
-        // The band lies outside the picture, so the person mask (picture coordinates) does not apply there.
-        let effectiveMaskInfo = stressOverlay == nil && portraitFeedBand == nil ? snapshot.danmakuMaskInfo : nil
+        let effectiveMaskInfo = stressOverlay == nil ? snapshot.danmakuMaskInfo : nil
 
         let signature = AppliedConfigurationSignature(
             itemsRevision: effectiveRevision, videoAspectRatio: videoAspectRatio, isPlaying: snapshot.isPlaying,
             playbackRate: snapshot.playbackRate, isEnabled: visible, hasPresentedPlayback: snapshot.hasPresentedPlayback,
             isLoadShedding: isLoadShedding, settings: effectiveSettings, topInset: topInset, bottomInset: bottomInset,
-            maskURLString: effectiveMaskInfo?.maskURL, contentFrameOverride: portraitFeedBand)
+            maskURLString: effectiveMaskInfo?.maskURL, contentFrameOverride: portraitFeedBand,
+            pictureFrameOverride: portraitFeedPictureFrame)
         guard lastAppliedSignature != signature else { return }
         lastAppliedSignature = signature
 
@@ -616,7 +685,8 @@ final class VideoDetailNativeDanmakuContainerView: UIView {
             hasPresentedPlayback: snapshot.hasPresentedPlayback, isLoadShedding: isLoadShedding,
             settings: effectiveSettings, topInset: topInset, bottomInset: bottomInset,
             videoAspectRatio: videoAspectRatio, itemsAreSortedUnique: true,
-            danmakuMaskInfo: effectiveMaskInfo, contentFrameOverride: portraitFeedBand))
+            danmakuMaskInfo: effectiveMaskInfo, contentFrameOverride: portraitFeedBand,
+            pictureFrameOverride: portraitFeedPictureFrame))
     }
 
     private func reportPlaybackTime(_ playbackTime: TimeInterval, force: Bool = false) {

@@ -47,6 +47,11 @@ final class AppleHIGPartTwentyCraftTests: XCTestCase {
 
     func testDynamicWaterfallCardAndContentLayerBadgePolicies() {
         XCTAssertGreaterThanOrEqual(DynamicWaterfallCardPresentationPolicy.footerControlMinimumSize, 44)
+        XCTAssertGreaterThanOrEqual(DynamicWaterfallCardPresentationPolicy.footerTapVerticalExpansion, 10)
+        XCTAssertEqual(DynamicGridCardMetrics.videoAspectRatio, 16.0 / 9.0, accuracy: 0.0001)
+        XCTAssertLessThanOrEqual(
+            DynamicGridCardMetrics.metadataRowHeight(for: .large), 20,
+            "动态页网格/瀑布流底栏应采用紧凑单行高度对齐首页有边框卡片，避免 44pt 硬撑导致底部大块空白")
         XCTAssertTrue(DynamicWaterfallCardPresentationPolicy.usesMicroCapsuleCoverBadges)
         XCTAssertTrue(DynamicWaterfallCardPresentationPolicy.usesDotAndTextLiveBadge)
         XCTAssertEqual(

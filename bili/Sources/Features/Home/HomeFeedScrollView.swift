@@ -60,7 +60,7 @@ struct HomeFeedLayoutMetrics: Equatable {
             for: containerWidth, horizontalSizeClass: horizontalSizeClass, containerHeight: viewportHeight,
             adaptiveEnabled: true)
         let doubleSpacing: CGFloat = mode == .borderedDoubleColumn ? 12 : 14
-        let doubleRatio: CGFloat = mode == .borderedDoubleColumn ? 10 / 16 : 9 / 16
+        let doubleRatio: CGFloat = 9 / 16
         let doubleCount = AdaptiveLayoutPolicy.feedGridColumnCount(
             containerWidth: containerWidth, containerHeight: viewportHeight, horizontalSizeClass: horizontalSizeClass,
             horizontalInset: effectiveInset, columnSpacing: doubleSpacing, adaptiveEnabled: true)

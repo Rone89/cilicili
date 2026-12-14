@@ -906,8 +906,10 @@ extension VideoDetailViewModel {
         resetPlaybackStateForSelectedPage()
         resetInlineStateForContentSwitch()
         if setsLoadedState { state = .loaded }
-        syncCommentsRenderStore()
-        syncRelatedRenderStore()
+        if reloadsInlineContent || !isPortraitFeedPresentationActive {
+            syncCommentsRenderStore()
+            syncRelatedRenderStore()
+        }
         if reloadsInlineContent {
             scheduleRelatedLoadIfNeeded()
             scheduleUploaderAndInteractionLoadIfNeeded()

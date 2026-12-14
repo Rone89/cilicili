@@ -44,11 +44,13 @@ private struct PlaybackDetailSystemChrome: ViewModifier {
     @Environment(\.isDuoFoldedCoverDisplay) private var envIsDuoFoldedCover
     @Environment(\.disablesDuoVerticalBar) private var envDisablesDuoVerticalBar
     let isHidden: Bool
+    var allowsDuoVerticalBarWhileHidden = false
+    var forcesDarkToolbarAppearance = false
     let statusBarStyle: UIStatusBarStyle
     var onContrastActiveChange: ((Bool) -> Void)? = nil
     @State private var isDuoFoldedCover = false
     func body(content: Content) -> some View {
-        let disablesVerticalBar = isHidden || envDisablesDuoVerticalBar
+        let disablesVerticalBar = (isHidden && !allowsDuoVerticalBarWhileHidden) || envDisablesDuoVerticalBar
         let hidesOverlays = isHidden || isDuoInnerDisplay
         let effectiveStatusBarHidden = hidesOverlays || envIsDuoFoldedCover || isDuoFoldedCover
         let propagatesStatusBarHiddenToRoot = PlaybackDetailSystemChromePolicy.propagatesStatusBarHiddenToRoot(
@@ -69,7 +71,8 @@ private struct PlaybackDetailSystemChrome: ViewModifier {
             .background {
                 StatusBarStyleBridge(
                     style: statusBarStyle, isHidden: effectiveStatusBarHidden, disablesVerticalBar: disablesVerticalBar,
-                    hidesHomeIndicator: hidesOverlays, onContrastActiveChange: onContrastActiveChange
+                    hidesHomeIndicator: hidesOverlays, forcesDarkToolbarAppearance: forcesDarkToolbarAppearance,
+                    onContrastActiveChange: onContrastActiveChange
                 ).frame(width: 0, height: 0).allowsHitTesting(false)
             }
     }
@@ -94,12 +97,15 @@ extension View {
                 navigationBarBackgroundVisibility: navigationBarBackgroundVisibility))
     }
     func playbackDetailSystemChrome(
-        isHidden: Bool, statusBarStyle: UIStatusBarStyle = .lightContent,
+        isHidden: Bool, allowsDuoVerticalBarWhileHidden: Bool = false, forcesDarkToolbarAppearance: Bool = false,
+        statusBarStyle: UIStatusBarStyle = .lightContent,
         onContrastActiveChange: ((Bool) -> Void)? = nil
     ) -> some View {
         modifier(
             PlaybackDetailSystemChrome(
-                isHidden: isHidden, statusBarStyle: statusBarStyle, onContrastActiveChange: onContrastActiveChange))
+                isHidden: isHidden, allowsDuoVerticalBarWhileHidden: allowsDuoVerticalBarWhileHidden,
+                forcesDarkToolbarAppearance: forcesDarkToolbarAppearance, statusBarStyle: statusBarStyle,
+                onContrastActiveChange: onContrastActiveChange))
     }
 }
 
@@ -185,7 +191,12 @@ extension UIWindow {
             savedBarInterfaceStyle: savedBarInterfaceStyle
         )
         if bar.barStyle != .black { bar.barStyle = .black }
-        if bar.overrideUserInterfaceStyle != .dark { bar.overrideUserInterfaceStyle = .dark }
+        if bar.overrideUserInterfaceStyle != .dark {
+            UIView.performWithoutAnimation {
+                bar.overrideUserInterfaceStyle = .dark
+                bar.updateTraitsIfNeeded()
+            }
+        }
     }
 
     func release(bar: UINavigationBar, owner: StatusBarStyleBridge.Controller) {
@@ -194,7 +205,10 @@ extension UIWindow {
         guard existing.owner === owner || existing.owner == nil else { return }
         if bar.barStyle != existing.savedBarStyle { bar.barStyle = existing.savedBarStyle }
         if bar.overrideUserInterfaceStyle != existing.savedBarInterfaceStyle {
-            bar.overrideUserInterfaceStyle = existing.savedBarInterfaceStyle
+            UIView.performWithoutAnimation {
+                bar.overrideUserInterfaceStyle = existing.savedBarInterfaceStyle
+                bar.updateTraitsIfNeeded()
+            }
         }
         entries.removeValue(forKey: id)
     }
@@ -205,20 +219,24 @@ struct StatusBarStyleBridge: UIViewControllerRepresentable {
     let isHidden: Bool
     var disablesVerticalBar: Bool? = nil
     var hidesHomeIndicator: Bool? = nil
+    var forcesDarkToolbarAppearance = false
     var onContrastActiveChange: ((Bool) -> Void)? = nil
     private var effectiveDisablesVerticalBar: Bool { disablesVerticalBar ?? isHidden }
     private var effectiveHidesHomeIndicator: Bool { hidesHomeIndicator ?? isHidden }
     func makeUIViewController(context _: Context) -> Controller {
         Controller(
             style: style, isHidden: isHidden, disablesVerticalBar: effectiveDisablesVerticalBar,
-            hidesHomeIndicator: effectiveHidesHomeIndicator, onContrastActiveChange: onContrastActiveChange)
+            hidesHomeIndicator: effectiveHidesHomeIndicator,
+            forcesDarkToolbarAppearance: forcesDarkToolbarAppearance,
+            onContrastActiveChange: onContrastActiveChange)
     }
     func updateUIViewController(_ uiViewController: Controller, context _: Context) {
         uiViewController.onContrastActiveChange = onContrastActiveChange
         uiViewController.performSwiftUIUpdate {
             uiViewController.update(
                 style: style, isHidden: isHidden, disablesVerticalBar: effectiveDisablesVerticalBar,
-                hidesHomeIndicator: effectiveHidesHomeIndicator)
+                hidesHomeIndicator: effectiveHidesHomeIndicator,
+                forcesDarkToolbarAppearance: forcesDarkToolbarAppearance)
         }
     }
     final class Controller: UIViewController {
@@ -226,19 +244,24 @@ struct StatusBarStyleBridge: UIViewControllerRepresentable {
         private(set) var isHidden: Bool
         private(set) var disablesVerticalBar: Bool
         private(set) var hidesHomeIndicator: Bool
+        private(set) var forcesDarkToolbarAppearance: Bool
         var onContrastActiveChange: ((Bool) -> Void)?
         private var isChromeActive = false
         private var isUpdatingFromSwiftUI = false
         private var lastReportedContrastActive: Bool?
         private weak var styledNavigationBar: UINavigationBar?
+        private weak var darkHeldToolbar: UIToolbar?
+        private weak var darkHeldDestinationView: UIView?
         init(
             style: UIStatusBarStyle, isHidden: Bool, disablesVerticalBar: Bool, hidesHomeIndicator: Bool,
+            forcesDarkToolbarAppearance: Bool = false,
             onContrastActiveChange: ((Bool) -> Void)? = nil
         ) {
             self.style = style
             self.isHidden = isHidden
             self.disablesVerticalBar = disablesVerticalBar
             self.hidesHomeIndicator = hidesHomeIndicator
+            self.forcesDarkToolbarAppearance = forcesDarkToolbarAppearance
             self.onContrastActiveChange = onContrastActiveChange
             super.init(nibName: nil, bundle: nil)
             view.backgroundColor = .clear
@@ -312,15 +335,23 @@ struct StatusBarStyleBridge: UIViewControllerRepresentable {
             super.didMove(toParent: parent)
             if parent == nil {
                 setChromeActive(false, coordinator: nil)
-            } else if isChromeActive {
-                if style == .lightContent {
-                    applyNavigationBarStyleIfNeeded()
-                } else {
-                    restoreNavigationBarStyle()
+            } else {
+                if forcesDarkToolbarAppearance && isStillTopOfNavigationStack {
+                    applyDarkToolbarStyleIfNeeded(requireActiveChrome: false)
+                }
+                if isChromeActive {
+                    if style == .lightContent {
+                        applyNavigationBarStyleIfNeeded()
+                    } else {
+                        restoreNavigationBarStyle()
+                    }
                 }
             }
         }
-        func update(style: UIStatusBarStyle, isHidden: Bool, disablesVerticalBar: Bool, hidesHomeIndicator: Bool) {
+        func update(
+            style: UIStatusBarStyle, isHidden: Bool, disablesVerticalBar: Bool, hidesHomeIndicator: Bool,
+            forcesDarkToolbarAppearance: Bool = false
+        ) {
             let styleChanged = self.style != style
             let hiddenChanged = self.isHidden != isHidden
             let homeIndicatorChanged = self.hidesHomeIndicator != hidesHomeIndicator
@@ -329,11 +360,17 @@ struct StatusBarStyleBridge: UIViewControllerRepresentable {
             self.isHidden = isHidden
             self.disablesVerticalBar = disablesVerticalBar
             self.hidesHomeIndicator = hidesHomeIndicator
+            self.forcesDarkToolbarAppearance = forcesDarkToolbarAppearance
             reportContrastIfNeeded()
             if isChromeActive && style == .lightContent {
                 applyNavigationBarStyleIfNeeded()
             } else {
                 restoreNavigationBarStyle()
+            }
+            if forcesDarkToolbarAppearance && (isChromeActive || isStillTopOfNavigationStack) {
+                applyDarkToolbarStyleIfNeeded(requireActiveChrome: false)
+            } else {
+                releaseDarkToolbarStyle()
             }
             let coordinator = activeTransitionCoordinator
             if styleChanged {
@@ -398,6 +435,11 @@ struct StatusBarStyleBridge: UIViewControllerRepresentable {
             } else {
                 restoreNavigationBarStyle()
             }
+            if active && forcesDarkToolbarAppearance {
+                applyDarkToolbarStyleIfNeeded(requireActiveChrome: true)
+            } else {
+                releaseDarkToolbarStyle()
+            }
             requestChromeUpdate(
                 statusBar: true,
                 homeIndicator: true,
@@ -418,6 +460,47 @@ struct StatusBarStyleBridge: UIViewControllerRepresentable {
             guard let bar = styledNavigationBar else { return }
             PlaybackNavigationBarStyleCoordinator.shared.release(bar: bar, owner: self)
             styledNavigationBar = nil
+        }
+        /// Locks the shared `UIToolbar` and destination hosting view to `.dark` from the very first push frame
+        /// (before `PortraitFeedTopToolbarModifier` mounts bottom-bar items), preventing Light Mode Liquid Glass
+        /// from flashing white before `VideoDetailRotationBridgeViewController` loads asynchronously.
+        private func applyDarkToolbarStyleIfNeeded(requireActiveChrome: Bool) {
+            guard forcesDarkToolbarAppearance,
+                requireActiveChrome ? isChromeActive : (isChromeActive || isStillTopOfNavigationStack),
+                let nav = navigationController
+            else { return }
+            if let toolbar = nav.toolbar {
+                if let old = darkHeldToolbar, old !== toolbar {
+                    VideoDetailEdgeEffectContainerAppearance.shared.release(old, for: self)
+                }
+                darkHeldToolbar = toolbar
+                VideoDetailEdgeEffectContainerAppearance.shared.hold(toolbar, style: .dark, for: self)
+            }
+            if let destinationView = resolveDestinationHostView(in: nav) {
+                if let old = darkHeldDestinationView, old !== destinationView {
+                    VideoDetailEdgeEffectContainerAppearance.shared.release(old, for: self)
+                }
+                darkHeldDestinationView = destinationView
+                VideoDetailEdgeEffectContainerAppearance.shared.hold(destinationView, style: .dark, for: self)
+            }
+        }
+        private func releaseDarkToolbarStyle() {
+            if let toolbar = darkHeldToolbar {
+                VideoDetailEdgeEffectContainerAppearance.shared.release(toolbar, for: self)
+                darkHeldToolbar = nil
+            }
+            if let destinationView = darkHeldDestinationView {
+                VideoDetailEdgeEffectContainerAppearance.shared.release(destinationView, for: self)
+                darkHeldDestinationView = nil
+            }
+        }
+        private func resolveDestinationHostView(in nav: UINavigationController) -> UIView? {
+            var cursor: UIViewController? = self
+            while let controller = cursor {
+                if controller.parent === nav { return controller.viewIfLoaded }
+                cursor = controller.parent
+            }
+            return nav.topViewController?.viewIfLoaded
         }
         private func requestChromeUpdate(
             statusBar: Bool,
@@ -606,6 +689,8 @@ struct PlaybackDetailPageHost<Content: View>: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.colorScheme) private var colorScheme
     @Binding var hidesSystemChrome: Bool
+    var allowsDuoVerticalBarWhileChromeHidden = false
+    var forcesDarkToolbarAppearance = false
     var background: Color = Color(.systemGroupedBackground)
     var navigationBarVisibility: Visibility? = nil
     var navigationBarBackgroundVisibility: Visibility = .hidden
@@ -622,6 +707,8 @@ struct PlaybackDetailPageHost<Content: View>: View {
             navigationBarBackgroundVisibility: navigationBarBackgroundVisibility).background(background)
             .playbackDetailSystemChrome(
                 isHidden: hidesSystemChrome,
+                allowsDuoVerticalBarWhileHidden: allowsDuoVerticalBarWhileChromeHidden,
+                forcesDarkToolbarAppearance: forcesDarkToolbarAppearance,
                 statusBarStyle: statusBarStyle,
                 onContrastActiveChange: { active in
                     if isStatusBarContrastActive != active { isStatusBarContrastActive = active }

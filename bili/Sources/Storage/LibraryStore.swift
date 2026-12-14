@@ -179,8 +179,8 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
     @Published private(set) var showsVideoDetailNetworkDiagnosticsButton = false
     @Published private(set) var showsVideoDetailPinnedProgressBar = false
     @Published private(set) var portraitFeedControlsPinned = defaultPortraitFeedControlsPinned
-    @Published private(set) var showsPortraitInteractionCounts = defaultShowsPortraitInteractionCounts
     @Published private(set) var portraitFeedAutoAdvanceEnabled = defaultPortraitFeedAutoAdvanceEnabled
+    @Published private(set) var portraitFeedVerticalOnlyEnabled = defaultPortraitFeedVerticalOnlyEnabled
     @Published private(set) var videoDetailAutoplayEnabled = true
     @Published private(set) var videoDetailLandscapeRotationAutoFullscreenEnabled =
         defaultVideoDetailLandscapeRotationAutoFullscreenEnabled
@@ -222,6 +222,8 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
     @Published private(set) var remoteImageDiagnosticsEnabled = RemoteImageDiagnosticsSettings.defaultIsEnabled
     @Published private(set) var force120HzScrollingEnabled = false
     @Published private(set) var visibleRootTabs: [AppTab] = AppTab.defaultVisibleTabs
+    @Published private(set) var visibleHomePageOptions: [HomePageOption] = HomePageOption.defaultOrder
+    @Published private(set) var defaultHomePageOption: HomePageOption = HomePageOption.defaultDefaultPage
     @Published private(set) var visibleDynamicFeedKinds: [DynamicFeedKind] = DynamicFeedKind.defaultOrder
     @Published private(set) var visibleDynamicFeedLayoutModes: [DynamicFeedLayoutMode] =
         DynamicFeedLayoutMode.defaultOrder
@@ -234,6 +236,8 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
     {
         didSet { syncThreadSafeRequestSettings() }
     }
+    @Published private(set) var portraitFeedStreamSourcePreference: PortraitFeedStreamSourcePreference =
+        defaultPortraitFeedStreamSourcePreference
     @Published private(set) var showsHotSearches = true
     private struct WatchLaterMembershipCache {
         let accountMID: Int?
@@ -318,8 +322,9 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
     private static let showsVideoDetailNetworkDiagnosticsButtonKey = "cc.bili.videoDetail.showsNetworkDiagnosticsButton.v1"
     private static let showsVideoDetailPinnedProgressBarKey = "cc.bili.videoDetail.showsPinnedProgressBar.v1"
     private static let portraitFeedControlsPinnedKey = "cc.bili.videoDetail.portraitFeedControlsPinned.v1"
-    private static let showsPortraitInteractionCountsKey = "cc.bili.videoDetail.showsPortraitInteractionCounts.v1"
+    private static let legacyShowsPortraitInteractionCountsKey = "cc.bili.videoDetail.showsPortraitInteractionCounts.v1"
     private static let portraitFeedAutoAdvanceEnabledKey = "cc.bili.videoDetail.portraitFeedAutoAdvanceEnabled.v1"
+    private static let portraitFeedVerticalOnlyEnabledKey = "cc.bili.videoDetail.portraitFeedVerticalOnlyEnabled.v1"
     private static let videoDetailAutoplayEnabledKey = "cc.bili.videoDetail.autoplayEnabled.v1"
     private static let videoDetailLandscapeRotationAutoFullscreenEnabledKey = "cc.bili.videoDetail.landscapeRotationAutoFullscreenEnabled.v1"
     private static let videoDetailDefaultExpandDescriptionEnabledKey = "cc.bili.videoDetail.defaultExpandDescriptionEnabled.v1"
@@ -352,12 +357,15 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
     private static let remoteImageDiagnosticsEnabledKey = RemoteImageDiagnosticsSettings.storageKey
     private static let force120HzScrollingEnabledKey = RefreshRateManager.isEnabledKey
     private static let visibleRootTabsKey = "cc.bili.display.visibleRootTabs.v1"
+    private static let visibleHomePageOptionsKey = "cc.bili.home.visiblePageOptions.v1"
+    private static let defaultHomePageOptionKey = "cc.bili.home.defaultPageOption.v1"
     private static let visibleDynamicFeedKindsKey = "cc.bili.display.visibleDynamicFeedKinds.v1"
     private static let visibleDynamicFeedLayoutModesKey = "cc.bili.display.visibleDynamicFeedLayoutModes.v1"
     private static let dynamicFeedDefaultLayoutModeKey = "cc.bili.dynamic.feedLayoutMode.v1"
     private static let homeFeedLayoutKey = "cc.bili.home.feedLayout.v1"
     private static let homeVideoPlaybackModeKey = "cc.bili.home.videoPlaybackMode.v1"
     private static let homeRecommendFeedSourcePreferenceKey = "cc.bili.home.recommendFeedSourcePreference.v1"
+    private static let portraitFeedStreamSourcePreferenceKey = "cc.bili.home.portraitFeedStreamSourcePreference.v1"
     private static let showsHotSearchesKey = "cc.bili.search.showsHotSearches.v1"
     private static let retiredExperimentKeys = [
         "cc.bili.experimental.dynamicFeedCategories.v1", "cc.bili.dynamic.videoFilterExperimentEnabled.v1",
@@ -445,12 +453,13 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
     nonisolated static let defaultAppTintColorHex = AppThemeTintColor.defaultHex
     nonisolated static let defaultPlaybackStreamSourcePreference: PlaybackStreamSourcePreference = .app
     nonisolated static let defaultHomeRecommendFeedSourcePreference: HomeRecommendFeedSourcePreference = .app
+    nonisolated static let defaultPortraitFeedStreamSourcePreference: PortraitFeedStreamSourcePreference = .story
     nonisolated static let defaultDynamicFeedLayoutMode: DynamicFeedLayoutMode = .uniformGrid
     nonisolated static let defaultHomeFeedLayout: HomeFeedLayout = .doubleColumn
-    nonisolated static let defaultHomeVideoPlaybackMode: HomeVideoPlaybackMode = .classic
+    nonisolated static let defaultHomeVideoPlaybackMode: HomeVideoPlaybackMode = .automatic
     nonisolated static let defaultPortraitFeedControlsPinned = true
-    nonisolated static let defaultShowsPortraitInteractionCounts = false
     nonisolated static let defaultPortraitFeedAutoAdvanceEnabled = false
+    nonisolated static let defaultPortraitFeedVerticalOnlyEnabled = false
     nonisolated static let defaultSponsorBlockEnabled = true
     nonisolated static let defaultVideoDetailLandscapeRotationAutoFullscreenEnabled = true
     nonisolated static let defaultVideoDetailDefaultExpandDescriptionEnabled = false
@@ -722,10 +731,10 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
         showsVideoDetailPinnedProgressBar = readBool(Self.showsVideoDetailPinnedProgressBarKey, default: false)
         portraitFeedControlsPinned = readBool(
             Self.portraitFeedControlsPinnedKey, default: Self.defaultPortraitFeedControlsPinned)
-        showsPortraitInteractionCounts = readBool(
-            Self.showsPortraitInteractionCountsKey, default: Self.defaultShowsPortraitInteractionCounts)
         portraitFeedAutoAdvanceEnabled = readBool(
             Self.portraitFeedAutoAdvanceEnabledKey, default: Self.defaultPortraitFeedAutoAdvanceEnabled)
+        portraitFeedVerticalOnlyEnabled = readBool(
+            Self.portraitFeedVerticalOnlyEnabledKey, default: Self.defaultPortraitFeedVerticalOnlyEnabled)
         videoDetailAutoplayEnabled = Self.boolValue(forKey: Self.videoDetailAutoplayEnabledKey,
             in: userDefaults) ?? true
         videoDetailLandscapeRotationAutoFullscreenEnabled = Self.boolValue(
@@ -753,8 +762,13 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
             userDefaults.dictionary(forKey: Self.blockedHomeRecommendationUPNamesKey) as? [String: String] ?? [:]
         blockedHomeRecommendationUPMIDs = readMIDSet(Self.blockedHomeRecommendationUPMIDsKey)
         videoDetailActionButtonStyle = readRaw(Self.videoDetailActionButtonStyleKey, default: .plain)
-        showsVideoDetailActionCounts = readBool(
-            Self.showsVideoDetailActionCountsKey, default: Self.defaultShowsVideoDetailActionCounts)
+        if userDefaults.object(forKey: Self.showsVideoDetailActionCountsKey) != nil {
+            showsVideoDetailActionCounts = readBool(
+                Self.showsVideoDetailActionCountsKey, default: Self.defaultShowsVideoDetailActionCounts)
+        } else {
+            showsVideoDetailActionCounts = readBool(
+                Self.legacyShowsPortraitInteractionCountsKey, default: Self.defaultShowsVideoDetailActionCounts)
+        }
         minimizesTabBarOnScroll = readBool(Self.minimizesTabBarOnScrollKey, default: true)
         if let storedAxisRaw = userDefaults.string(forKey: Self.duoBarAxisKey),
            let unifiedAxis = DuoBarAxisPreference(rawValue: storedAxisRaw)
@@ -786,6 +800,11 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
             Self.remoteImageDiagnosticsEnabledKey, default: RemoteImageDiagnosticsSettings.defaultIsEnabled)
         force120HzScrollingEnabled = readBool(Self.force120HzScrollingEnabledKey, default: false)
         visibleRootTabs = Self.normalizedVisibleRootTabs(userDefaults.stringArray(forKey: Self.visibleRootTabsKey))
+        let loadedHomeOptions = HomePageOption.normalizedVisibleOptions(
+            userDefaults.stringArray(forKey: Self.visibleHomePageOptionsKey))
+        visibleHomePageOptions = loadedHomeOptions
+        defaultHomePageOption = HomePageOption.normalizedDefaultPage(
+            userDefaults.string(forKey: Self.defaultHomePageOptionKey), visibleOptions: loadedHomeOptions)
         visibleDynamicFeedKinds = DynamicFeedKind.normalizedVisibleKinds(
             userDefaults.stringArray(forKey: Self.visibleDynamicFeedKindsKey))
         let loadedVisibleLayoutModes = DynamicFeedLayoutMode.normalizedVisibleModes(
@@ -803,6 +822,8 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
         homeVideoPlaybackMode = readRaw(Self.homeVideoPlaybackModeKey, default: Self.defaultHomeVideoPlaybackMode)
         homeRecommendFeedSourcePreference = readRaw(
             Self.homeRecommendFeedSourcePreferenceKey, default: Self.defaultHomeRecommendFeedSourcePreference)
+        portraitFeedStreamSourcePreference = readRaw(
+            Self.portraitFeedStreamSourcePreferenceKey, default: Self.defaultPortraitFeedStreamSourcePreference)
         showsHotSearches = readBool(Self.showsHotSearchesKey, default: true)
     }
     private func store<T>(_ keyPath: ReferenceWritableKeyPath<LibraryStore, T>, _ value: T, key: String) {
@@ -1250,14 +1271,21 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
     func setShowsVideoDetailPinnedProgressBar(_ isEnabled: Bool) {
         store(\.showsVideoDetailPinnedProgressBar, isEnabled, key: Self.showsVideoDetailPinnedProgressBarKey)
     }
+    static func storedPortraitFeedControlsPinned(userDefaults: UserDefaults = .standard) -> Bool {
+        guard userDefaults.object(forKey: Self.portraitFeedControlsPinnedKey) != nil else {
+            return Self.defaultPortraitFeedControlsPinned
+        }
+        return userDefaults.bool(forKey: Self.portraitFeedControlsPinnedKey)
+    }
+
     func setPortraitFeedControlsPinned(_ isPinned: Bool) {
         store(\.portraitFeedControlsPinned, isPinned, key: Self.portraitFeedControlsPinnedKey)
     }
-    func setShowsPortraitInteractionCounts(_ isEnabled: Bool) {
-        store(\.showsPortraitInteractionCounts, isEnabled, key: Self.showsPortraitInteractionCountsKey)
-    }
     func setPortraitFeedAutoAdvanceEnabled(_ isEnabled: Bool) {
         store(\.portraitFeedAutoAdvanceEnabled, isEnabled, key: Self.portraitFeedAutoAdvanceEnabledKey)
+    }
+    func setPortraitFeedVerticalOnlyEnabled(_ isEnabled: Bool) {
+        store(\.portraitFeedVerticalOnlyEnabled, isEnabled, key: Self.portraitFeedVerticalOnlyEnabledKey)
     }
     func setVideoDetailAutoplayEnabled(_ isEnabled: Bool) {
         store(\.videoDetailAutoplayEnabled, isEnabled, key: Self.videoDetailAutoplayEnabledKey)
@@ -1469,6 +1497,58 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
         visibleRootTabs = normalized
         userDefaults.set(normalized.map(\.rawValue), forKey: Self.visibleRootTabsKey)
     }
+    static func storedVisibleHomePageOptions(userDefaults: UserDefaults = .standard) -> [HomePageOption] {
+        HomePageOption.normalizedVisibleOptions(userDefaults.stringArray(forKey: Self.visibleHomePageOptionsKey))
+    }
+    static func storedDefaultHomePageOption(userDefaults: UserDefaults = .standard) -> HomePageOption {
+        let visible = storedVisibleHomePageOptions(userDefaults: userDefaults)
+        return HomePageOption.normalizedDefaultPage(
+            userDefaults.string(forKey: Self.defaultHomePageOptionKey), visibleOptions: visible)
+    }
+    func setHomePageOption(_ option: HomePageOption, isVisible: Bool) {
+        var options = visibleHomePageOptions
+        if isVisible {
+            guard !options.contains(option) else { return }
+            let defaultIndex = HomePageOption.defaultOrder.firstIndex(of: option) ?? options.count
+            let insertionIndex = options.firstIndex {
+                (HomePageOption.defaultOrder.firstIndex(of: $0) ?? .max) > defaultIndex
+            } ?? options.count
+            options.insert(option, at: insertionIndex)
+        } else {
+            guard options.contains(option) else { return }
+            if option.isBaseFeedPage, options.filter(\.isBaseFeedPage).count <= 1 { return }
+            options.removeAll { $0 == option }
+        }
+        setVisibleHomePageOptions(options)
+    }
+    func moveVisibleHomePageOptions(fromOffsets: IndexSet, toOffset: Int) {
+        var options = visibleHomePageOptions
+        options.move(fromOffsets: fromOffsets, toOffset: toOffset)
+        setVisibleHomePageOptions(options)
+    }
+    func setDefaultHomePageOption(_ option: HomePageOption) {
+        let normalized = HomePageOption.normalizedDefaultPage(option.rawValue, visibleOptions: visibleHomePageOptions)
+        guard normalized != defaultHomePageOption else { return }
+        defaultHomePageOption = normalized
+        userDefaults.set(normalized.rawValue, forKey: Self.defaultHomePageOptionKey)
+    }
+    func resetHomePageCustomization() {
+        setVisibleHomePageOptions(HomePageOption.defaultOrder)
+        setDefaultHomePageOption(HomePageOption.defaultDefaultPage)
+    }
+    private func setVisibleHomePageOptions(_ options: [HomePageOption]) {
+        let normalized = HomePageOption.normalizedVisibleOptions(options.map(\.rawValue))
+        if normalized != visibleHomePageOptions {
+            visibleHomePageOptions = normalized
+            userDefaults.set(normalized.map(\.rawValue), forKey: Self.visibleHomePageOptionsKey)
+        }
+        let normalizedDefault = HomePageOption.normalizedDefaultPage(
+            defaultHomePageOption.rawValue, visibleOptions: normalized)
+        if normalizedDefault != defaultHomePageOption {
+            defaultHomePageOption = normalizedDefault
+            userDefaults.set(normalizedDefault.rawValue, forKey: Self.defaultHomePageOptionKey)
+        }
+    }
     func setDynamicFeedTab(_ kind: DynamicFeedKind, isVisible: Bool) {
         var kinds = visibleDynamicFeedKinds
         if isVisible {
@@ -1553,6 +1633,9 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
     func setHomeFeedLayout(_ layout: HomeFeedLayout) { storeRaw(\.homeFeedLayout, layout, key: Self.homeFeedLayoutKey) }
     func setHomeVideoPlaybackMode(_ mode: HomeVideoPlaybackMode) {
         storeRaw(\.homeVideoPlaybackMode, mode, key: Self.homeVideoPlaybackModeKey)
+    }
+    func setPortraitFeedStreamSourcePreference(_ preference: PortraitFeedStreamSourcePreference) {
+        storeRaw(\.portraitFeedStreamSourcePreference, preference, key: Self.portraitFeedStreamSourcePreferenceKey)
     }
     func setShowsHotSearches(_ isEnabled: Bool) { store(\.showsHotSearches, isEnabled, key: Self.showsHotSearchesKey) }
     private static func normalizedPlaybackRate(_ rate: Double) -> Double {

@@ -19,9 +19,12 @@ struct DanmakuOverlayConfiguration {
     var videoAspectRatio: CGFloat? = nil
     var itemsAreSortedUnique = false
     var danmakuMaskInfo: VideoPlayerDanmakuMaskInfo? = nil
-    /// Draws every lane inside this rect of the renderer instead of over the picture, e.g. the band above a
-    /// landscape picture in the portrait player. The display-area setting does not shrink it further.
+    /// Draws lanes inside this visible rect of the renderer (e.g. the full visible portrait-feed canvas between
+    /// top controls and bottom uploader/progress controls), honoring `settings.danmakuKit.displayArea`.
     var contentFrameOverride: CGRect? = nil
+    /// Explicit video picture rect in renderer coordinates (e.g. a lifted landscape video in the portrait player)
+    /// so smart person-mask layers align accurately with the shifted picture.
+    var pictureFrameOverride: CGRect? = nil
 }
 
 struct DanmakuOverlayView: UIViewRepresentable {
@@ -322,6 +325,10 @@ final class DanmakuRendererHostView: UIView {
         renderer?.removeFromSuperview()
         renderer = nil
         usesSynchronizedLayer = false
+    }
+    func resetForContentSwitch() {
+        playbackPlayer = nil
+        renderer?.resetForContentSwitch()
     }
 }
 

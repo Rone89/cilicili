@@ -130,18 +130,35 @@ extension UIApplication {
         seedVideo: VideoItem, api: BiliAPIClient, libraryStore: LibraryStore, sessionStore: SessionStore,
         sponsorBlockService: SponsorBlockService,
         playbackOptions: VideoDetailPlaybackOptions = VideoDetailPlaybackOptions(),
-        portraitFeed: PortraitFeedSession? = nil
+        portraitFeed: PortraitFeedSession? = nil,
+        returnsToPortraitSwipeFeedOnPop: Bool = false,
+        initialPortraitDetailResumeTime: TimeInterval? = nil
     ) {
         guard viewModel == nil else { return }
         let vm = VideoDetailViewModel(
             seedVideo: seedVideo, api: api, libraryStore: libraryStore, sessionStore: sessionStore,
             sponsorBlockService: sponsorBlockService, playbackOptions: playbackOptions)
+        vm.returnsToPortraitSwipeFeedOnPop = returnsToPortraitSwipeFeedOnPop
+        if let initialPortraitDetailResumeTime, initialPortraitDetailResumeTime > 0.25 {
+            vm.pendingPlaybackHistoryResumeTime = initialPortraitDetailResumeTime
+            vm.pendingPlaybackHistoryResumeCID = seedVideo.cid
+        }
         if let retainedSession = SystemMiniPlayerCoordinator.shared.claimSessionIfMatching(for: seedVideo) {
             vm.adoptRetainedMiniPlayerSession(retainedSession)
         }
         if let portraitFeed {
             vm.portraitFeed = portraitFeed
             portraitFeed.activate(owner: vm)
+            let unifiedLayout = PortraitFeedChromePolicy.usesUnifiedPortraitToolbarLayout(
+                isPortraitFeedActive: true, allowsVerticalPaging: portraitFeed.allowsVerticalPaging)
+            vm.portraitFeedTopToolbarModel.update(
+                isPortraitFeedActive: true,
+                isSwipeFeedMode: unifiedLayout,
+                showsHomePageSwitcher: PortraitFeedChromePolicy.showsHomePageSwitcher(
+                    isPortraitFeedActive: true, allowsVerticalPaging: portraitFeed.allowsVerticalPaging),
+                isVisible: true,
+                interactionCounts: PortraitFeedInteractionCounts(
+                    enabled: libraryStore.showsVideoDetailActionCounts, stat: seedVideo.stat))
         }
         viewModel = vm
         VideoDetailPlaybackLocator.currentViewModel = vm
@@ -184,7 +201,11 @@ extension UIApplication {
                 portraitComments.subject = nil
             }
             refreshDetailDisplayMetrics()
-            scheduleRenderStoreSync([.description, .playback, .networkDiagnostics, .danmaku])
+            if isPortraitFeedPresentationActive {
+                scheduleRenderStoreSync([.description, .playback, .danmaku])
+            } else {
+                scheduleRenderStoreSync([.description, .playback, .networkDiagnostics, .danmaku])
+            }
         }
     }
     @Published var playVariants: [PlayVariant] = [] { didSet { scheduleRenderStoreSync(.playback) } }
@@ -422,9 +443,15 @@ extension UIApplication {
     /// Set when the page was opened in the portrait player from the home feed, or entered it from its 竖屏
     /// button (Issue #78).
     var portraitFeed: PortraitFeedSession?
+    /// True when this standard video detail page was pushed on top of 「刷视频」 (`PortraitFeedDetailRoute`), so
+    /// popping via official swipe-back or bottom-left button returns directly to 「刷视频」.
+    var returnsToPortraitSwipeFeedOnPop = false
     var portraitFeedDetailActions: PortraitFeedDetailActions?
+    let portraitFeedTopToolbarModel = PortraitFeedTopToolbarModel()
     /// Comments and related videos are not reloaded while swiping; collapsing to the detail page loads them.
     var portraitFeedNeedsInlineContentReload = false
+    var portraitFeedStandbyEntry: PortraitFeedStandbyEntry?
+    var portraitFeedStandbyTask: Task<Void, Never>?
     var manuallySelectedPageCID: Int?
     var uploaderInteractionTask: Task<Void, Never>?
     var uploaderInteractionLoadIdentity: String?
@@ -470,6 +497,10 @@ extension UIApplication {
         playbackCompletionTask?.cancel()
         cleanupStablePlaybackBeforeDeinit?()
         playbackTransitionReleaseTask?.cancel()
+        portraitFeedStandbyTask?.cancel()
+        if let standbyEntry = portraitFeedStandbyEntry {
+            Task { @MainActor [player = standbyEntry.playerViewModel] in player.stop(reason: .deallocated) }
+        }
         if let transitionPlayer = playbackTransitionPlayerViewModel {
             Task { @MainActor [transitionPlayer] in transitionPlayer.stop(reason: .deallocated) }
         }

@@ -935,6 +935,101 @@ nonisolated struct RecommendFeedItemArgs: Decodable, Hashable, Sendable {
     }
 }
 
+nonisolated struct StoryFeedData: Decodable, Sendable {
+    let items: [StoryFeedItem]?
+}
+
+nonisolated struct StoryFeedPlayerArgs: Decodable, Hashable, Sendable {
+    let aid, cid: Int?
+    let type: String?
+    enum CodingKeys: String, CodingKey { case aid, cid, type }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        aid = c.lossyInt(.aid)
+        cid = c.lossyInt(.cid)
+        type = c.lossyStr(.type)
+    }
+}
+
+nonisolated struct StoryFeedItem: Decodable, Hashable, Sendable {
+    let bvid, param, goto, cardGoto, title, cover, desc: String?
+    let duration, pubdate, idx, displayID: Int?
+    let owner: VideoOwner?
+    let stat: VideoStat?
+    let dimension: VideoDimension?
+    let playerArgs: StoryFeedPlayerArgs?
+    let hasAdInfo: Bool
+    let isChargingExclusive: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case bvid, param, goto, title, cover, desc, duration, pubdate, idx, owner, stat, dimension
+        case cardGoto = "card_goto", displayID = "display_id", playerArgs = "player_args", adInfo = "ad_info"
+        case isUpowerExclusive = "is_upower_exclusive", isUpowerPlay = "is_upower_play"
+        case isUpowerPreview = "is_upower_preview", isChargeVideo = "is_charge_video"
+        case isChargingArc = "is_charging_arc", chargingPay = "charging_pay", elecArcType = "elec_arc_type"
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        bvid = c.lossyStr(.bvid)
+        param = c.lossyStr(.param)
+        goto = c.lossyStr(.goto)
+        cardGoto = c.lossyStr(.cardGoto)
+        title = c.lossyStr(.title)
+        cover = c.lossyStr(.cover)
+        desc = c.lossyStr(.desc)
+        duration = c.lossyInt(.duration)
+        pubdate = c.lossyInt(.pubdate)
+        idx = c.lossyInt(.idx)
+        displayID = c.lossyInt(.displayID)
+        owner = try c.opt(.owner)
+        stat = try c.opt(.stat)
+        dimension = try c.opt(.dimension)
+        playerArgs = try c.opt(.playerArgs)
+        if c.contains(.adInfo) {
+            hasAdInfo = (try? c.decodeNil(forKey: .adInfo)) == false
+        } else {
+            hasAdInfo = false
+        }
+        isChargingExclusive = c.anyTruthy(
+            .isUpowerExclusive, .isUpowerPlay, .isUpowerPreview, .isChargeVideo, .isChargingArc, .chargingPay)
+            || (c.lossyInt(.elecArcType) ?? 0) > 0
+    }
+
+    nonisolated var resolvedCardKind: String {
+        (cardGoto ?? goto ?? "").lowercased()
+    }
+
+    nonisolated var isOrganicVideoCard: Bool {
+        guard !hasAdInfo else { return false }
+        let blockedTokens = ["ad", "live", "ogv", "pgc", "bangumi", "web", "game", "cm"]
+        for rawKind in [goto?.lowercased(), cardGoto?.lowercased()].compactMap({ $0 }) {
+            if blockedTokens.contains(where: { rawKind == $0 || rawKind.contains("_\($0)") || rawKind.contains("\($0)_") }) {
+                return false
+            }
+        }
+        let kind = resolvedCardKind
+        guard kind == "vertical_av" || kind == "av" || kind == "video" else { return false }
+        if let playerType = playerArgs?.type?.lowercased(), !playerType.isEmpty, playerType != "av" {
+            return false
+        }
+        return true
+    }
+
+    nonisolated func asVideoItem() -> VideoItem? {
+        guard isOrganicVideoCard,
+            let rawBVID = bvid?.trimmedNil, !rawBVID.isEmpty,
+            let bvid = BiliVideoID.canonicalPlayableID(rawBVID) ?? (!rawBVID.isEmpty ? rawBVID : nil),
+            let title = title?.trimmedNil, !title.isEmpty
+        else { return nil }
+        let resolvedAID = playerArgs?.aid ?? param.flatMap { Int($0) }
+        return VideoItem(
+            bvid: bvid, aid: resolvedAID, title: title, pic: cover?.trimmedNil?.normalizedBiliURL(),
+            desc: desc?.trimmedNil, duration: duration, pubdate: pubdate, owner: owner, stat: stat,
+            cid: playerArgs?.cid, pages: nil, dimension: dimension, isChargingExclusive: isChargingExclusive)
+    }
+}
+
 nonisolated struct RecommendFeedDescButton: Decodable, Hashable, Sendable {
     let text, uri: String?
     enum CodingKeys: String, CodingKey { case text, uri }

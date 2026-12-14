@@ -1,6 +1,167 @@
 import Foundation
 import SwiftUI
 
+/// Customizable options shown in the Home top-left switcher menu and selectable as the default launch page.
+nonisolated enum HomePageOption: String, CaseIterable, Hashable, Identifiable, Codable, Sendable {
+    case recommend
+    case popular
+    case live
+    case portraitStream
+
+    static let defaultOrder: [Self] = [.recommend, .popular, .live, .portraitStream]
+    static let defaultDefaultPage: Self = .recommend
+
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .recommend: "推荐"
+        case .popular: "热门"
+        case .live: "直播"
+        case .portraitStream: "视频流"
+        }
+    }
+    var systemImage: String {
+        switch self {
+        case .recommend: "wand.and.stars.inverse"
+        case .popular: "chart.line.uptrend.xyaxis"
+        case .live: "dot.radiowaves.left.and.right"
+        case .portraitStream: "play.square.stack"
+        }
+    }
+    /// Base inline feed pages that back the Home tab itself; at least one must remain enabled.
+    var isBaseFeedPage: Bool { self != .portraitStream }
+    var asPageSelection: HomePageSelection? {
+        switch self {
+        case .recommend: .feed(.recommend)
+        case .popular: .feed(.popular)
+        case .live: .live
+        case .portraitStream: nil
+        }
+    }
+
+    static func normalizedVisibleOptions(_ rawValues: [String]?) -> [Self] {
+        guard let rawValues else { return defaultOrder }
+        var seen = Set<Self>()
+        var result: [Self] = []
+        for raw in rawValues {
+            guard let option = Self(rawValue: raw), seen.insert(option).inserted else { continue }
+            result.append(option)
+        }
+        if !result.contains(where: \.isBaseFeedPage) {
+            result.insert(.recommend, at: 0)
+        }
+        return result
+    }
+
+    static func normalizedDefaultPage(_ rawValue: String?, visibleOptions: [Self]) -> Self {
+        let normalizedVisible = normalizedVisibleOptions(visibleOptions.map(\.rawValue))
+        if let rawValue, let option = Self(rawValue: rawValue), normalizedVisible.contains(option) {
+            return option
+        }
+        return normalizedVisible.first(where: \.isBaseFeedPage) ?? normalizedVisible.first ?? defaultDefaultPage
+    }
+
+    static func fallbackBaseFeedPage(for visibleOptions: [Self], defaultPage: Self) -> HomePageSelection {
+        if visibleOptions.contains(defaultPage), let selection = defaultPage.asPageSelection {
+            return selection
+        }
+        return visibleOptions.compactMap(\.asPageSelection).first ?? .feed(.recommend)
+    }
+
+    static func homeMenuOptions(from visibleOptions: [Self], allowsPortraitStream: Bool) -> [Self] {
+        let normalized = normalizedVisibleOptions(visibleOptions.map(\.rawValue))
+        return allowsPortraitStream ? normalized : normalized.filter { $0 != .portraitStream }
+    }
+
+    init(pageSelection: HomePageSelection) {
+        switch pageSelection {
+        case .feed(.recommend): self = .recommend
+        case .feed(.popular): self = .popular
+        case .live: self = .live
+        }
+    }
+}
+
+nonisolated enum DefaultPortraitStreamLaunchDecision: Equatable, Sendable {
+    case skipAndConsume
+    case waitForActiveWindow
+    case launchNow
+}
+
+nonisolated enum DefaultPortraitStreamLaunchPolicy {
+    static func shouldShowColdLaunchCurtain(
+        hasLaunchOverride: Bool,
+        isPhoneIdiom: Bool,
+        defaultPage: HomePageOption,
+        visibleOptions: [HomePageOption]
+    ) -> Bool {
+        guard !hasLaunchOverride, isPhoneIdiom else { return false }
+        return defaultPage == .portraitStream && visibleOptions.contains(.portraitStream)
+    }
+
+    static func decision(
+        didConsume: Bool,
+        hasLaunchOverride: Bool,
+        isOnHomeRoot: Bool,
+        defaultPage: HomePageOption,
+        visibleOptions: [HomePageOption],
+        isSceneActive: Bool,
+        hasForegroundKeyWindow: Bool
+    ) -> DefaultPortraitStreamLaunchDecision {
+        guard !didConsume else { return .skipAndConsume }
+        guard !hasLaunchOverride,
+            defaultPage == .portraitStream,
+            visibleOptions.contains(.portraitStream)
+        else { return .skipAndConsume }
+        guard isOnHomeRoot else { return .skipAndConsume }
+        guard isSceneActive, hasForegroundKeyWindow else { return .waitForActiveWindow }
+        return .launchNow
+    }
+}
+
+nonisolated enum RootDefaultPortraitStreamTabPolicy {
+    /// When the Home default page is set to 「视频流」 on iPhone, hide the bottom TabBar across all root pages
+    /// and surface all root pages in the unified top-left switcher menu.
+    static func hidesRootTabBar(
+        defaultHomePage: HomePageOption,
+        visibleHomeOptions: [HomePageOption],
+        isPhoneIdiom: Bool
+    ) -> Bool {
+        isPhoneIdiom && defaultHomePage == .portraitStream && visibleHomeOptions.contains(.portraitStream)
+    }
+
+    static func effectiveVisibleRootTabs(
+        storedVisibleTabs: [AppTab],
+        defaultHomePage: HomePageOption,
+        visibleHomeOptions: [HomePageOption],
+        isPhoneIdiom: Bool
+    ) -> [AppTab] {
+        if hidesRootTabBar(
+            defaultHomePage: defaultHomePage, visibleHomeOptions: visibleHomeOptions, isPhoneIdiom: isPhoneIdiom)
+        {
+            return [.home]
+        }
+        return storedVisibleTabs
+    }
+
+    /// Non-home root pages displayed in the top-left switcher menu (all default hidden root pages plus any extra
+    /// tabs the user previously enabled on the bottom TabBar when suppressed).
+    static func menuRootPages(storedVisibleTabs: [AppTab], effectiveVisibleTabs: [AppTab]) -> [AppTab] {
+        var result = AppTab.hiddenDefaultRootPages(visibleTabs: effectiveVisibleTabs)
+        if effectiveVisibleTabs == [.home] {
+            for tab in AppTab.normalizedVisibleTabs(storedVisibleTabs)
+            where tab.canHideFromRootTabBar && !effectiveVisibleTabs.contains(tab) && !result.contains(tab) {
+                if let mineIndex = result.firstIndex(of: .mine) {
+                    result.insert(tab, at: mineIndex)
+                } else {
+                    result.append(tab)
+                }
+            }
+        }
+        return result
+    }
+}
+
 nonisolated enum HomePageSelection: Equatable {
     case feed(HomeFeedMode)
     case live
@@ -51,6 +212,8 @@ struct HomeFeedLaunchConfiguration {
     /// Card taps only: lets the root honor the home video playback mode for the current feed (Issue #78).
     /// Startup auto-open keeps `onVideoSelect`.
     var onFeedVideoSelect: ((VideoItem, HomeFeedMode) -> Void)? = nil
+    /// Opens the dedicated 「视频流」 vertical swipe-feed mode from the Home switcher menu.
+    var onOpenPortraitStream: (() -> Void)? = nil
 }
 
 @MainActor final class HomeFeedModeSwitcher {
@@ -91,6 +254,9 @@ struct HomeFeedLaunchConfiguration {
 struct HomeView: View {
     @Environment(\.homeTopBarActions) private var topBarActions
     @Environment(\.visibleRootTabs) private var visibleRootTabs
+    @Environment(\.hiddenRootMenuPages) private var hiddenRootMenuPages
+    @Environment(\.visibleHomePageOptions) private var visibleHomePageOptions
+    @Environment(\.defaultHomePageOption) private var defaultHomePageOption
     @Environment(\.usesDuoVerticalBar) private var usesDuoVerticalBar
     let launchConfiguration: HomeFeedLaunchConfiguration
     let actionStore: HomeFeedScreenActionStore
@@ -111,7 +277,7 @@ struct HomeView: View {
     }
     var body: some View {
         let activeSelection: HomePageSelection = showsLiveFeed ? .live : .feed(viewModel.mode)
-        let hiddenTabs = AppTab.hiddenDefaultRootPages(visibleTabs: visibleRootTabs)
+        let hiddenTabs = hiddenRootMenuPages ?? AppTab.hiddenDefaultRootPages(visibleTabs: visibleRootTabs)
         Group {
             if showsLiveFeed {
                 LiveFeedScreenContent(holder: liveFeedHolder)
@@ -126,18 +292,26 @@ struct HomeView: View {
                 if usesDuoVerticalBar {
                     HomeTitleSwitcherMenu(
                         selection: activeSelection, titleState: titleState, hiddenTabs: hiddenTabs,
-                        onSelect: selectPage, onOpenRootPage: topBarActions.onOpenRootPage
+                        visibleOptions: visibleHomePageOptions,
+                        onSelect: selectPage, onOpenPortraitStream: launchConfiguration.onOpenPortraitStream,
+                        onOpenRootPage: topBarActions.onOpenRootPage
                     )
                     .padding(.leading, 20)
                 }
             }.toolbar {
                 HomeTopBar(
                     selection: activeSelection, titleState: titleState,
-                    hiddenTabs: hiddenTabs,
+                    hiddenTabs: hiddenTabs, visibleOptions: visibleHomePageOptions,
                     actions: topBarActions, liveViewModel: showsLiveFeed ? liveFeedHolder.viewModel : nil,
                     usesDuoVerticalBar: usesDuoVerticalBar,
-                    onRefreshLive: { Task { await liveFeedHolder.refresh() } }, onSelect: selectPage)
+                    onRefreshLive: { Task { await liveFeedHolder.refresh() } }, onSelect: selectPage,
+                    onOpenPortraitStream: launchConfiguration.onOpenPortraitStream)
             }.toolbarVisibility(.visible, for: .navigationBar).onChange(of: showsLiveFeed) { _, _ in titleState.reset()
+            }.onChange(of: visibleHomePageOptions) { _, nextOptions in
+                let allowedSelections = nextOptions.compactMap(\.asPageSelection)
+                if !allowedSelections.contains(activeSelection) {
+                    selectPage(HomePageOption.fallbackBaseFeedPage(for: nextOptions, defaultPage: defaultHomePageOption))
+                }
             }
     }
     private func selectPage(_ selection: HomePageSelection) {

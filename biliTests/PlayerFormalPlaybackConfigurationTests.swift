@@ -36,6 +36,44 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
         XCTAssertEqual(
             PlayerNativeProgressSlider.resolvedTrackHeight(for: .telegram, isEditing: true, sliderVisualScale: 0.92),
             10.0, accuracy: 0.001)
+
+        // All full-height bottom progress bars (portrait/landscape/swipe-feed/audio) use pure clear glass with a
+        // transparent unplayed track, no redundant manual white border, and restrained translucent played fill.
+        XCTAssertTrue(
+            PlayerNativeProgressTrackStylePolicy.usesClearGlassTrack(
+                style: .bottomEdgeHairline, usesCompactTrack: false, isEditing: false))
+        XCTAssertEqual(
+            PlayerNativeProgressTrackStylePolicy.unplayedTrackOpacity(
+                style: .bottomEdgeHairline, usesCompactTrack: false, isEditing: false), 0, accuracy: 0.001)
+        XCTAssertEqual(
+            PlayerNativeProgressTrackStylePolicy.unplayedTrackOpacity(
+                style: .bottomEdgeHairline, usesCompactTrack: false, isEditing: true), 0, accuracy: 0.001)
+        XCTAssertEqual(
+            PlayerNativeProgressTrackStylePolicy.unplayedTrackOpacity(
+                style: .telegram, usesCompactTrack: false, isEditing: false), 0, accuracy: 0.001)
+        XCTAssertFalse(
+            PlayerNativeProgressTrackStylePolicy.drawsManualStroke(
+                style: .bottomEdgeHairline, usesCompactTrack: false, isEditing: false))
+        XCTAssertLessThanOrEqual(
+            PlayerNativeProgressTrackStylePolicy.playedTrackOpacity(isEditing: false, highContrast: false), 0.60)
+        XCTAssertGreaterThan(
+            PlayerNativeProgressTrackStylePolicy.playedTrackOpacity(isEditing: true, highContrast: false),
+            PlayerNativeProgressTrackStylePolicy.playedTrackOpacity(isEditing: false, highContrast: false))
+        XCTAssertGreaterThan(
+            PlayerNativeProgressTrackStylePolicy.playedTrackOpacity(isEditing: false, highContrast: true), 0.80)
+        // Compact 3.5 pt idle hairline retains subtle unplayed visibility, switching to clear glass when expanded.
+        XCTAssertFalse(
+            PlayerNativeProgressTrackStylePolicy.usesClearGlassTrack(
+                style: .bottomEdgeHairline, usesCompactTrack: true, isEditing: false))
+        XCTAssertGreaterThan(
+            PlayerNativeProgressTrackStylePolicy.unplayedTrackOpacity(
+                style: .bottomEdgeHairline, usesCompactTrack: true, isEditing: false), 0)
+        XCTAssertTrue(
+            PlayerNativeProgressTrackStylePolicy.usesClearGlassTrack(
+                style: .bottomEdgeHairline, usesCompactTrack: true, isEditing: true))
+        XCTAssertEqual(
+            PlayerNativeProgressTrackStylePolicy.unplayedTrackOpacity(
+                style: .bottomEdgeHairline, usesCompactTrack: true, isEditing: true), 0, accuracy: 0.001)
     }
     @MainActor func testAdaptivePlayerControlMetricsScaleAcrossPhoneDuoAndIPad() {
         let duoCover = PlayerNativeControlMetrics.adaptive(
@@ -323,7 +361,7 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
         XCTAssertTrue(BiliPlayerControlLayout.standard.showsPlaybackToggle)
         XCTAssertTrue(BiliPlayerControlLayout.standard.showsTimeLabel)
     }
-    @MainActor func testSystemNowPlayingPublicationIncludesEligibleVideoPlayback() {
+    @MainActor func testSystemNowPlayingPublicationRequiresBackgroundAndListenOrBackgroundPlaybackMode() {
         XCTAssertTrue(PlayerSystemMediaPresentationPolicy.publishesNowPlayingInfo)
         XCTAssertFalse(
             PlayerSystemMediaPresentationPolicy.continuesPlaybackInBackground(
@@ -339,21 +377,59 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
                 playbackContentMode: .audioOnly, isLiveStream: false, backgroundPlaybackEnabled: false))
         XCTAssertEqual(PlayerSystemMediaPresentationPolicy.mediaType(for: .video), .video)
         XCTAssertEqual(PlayerSystemMediaPresentationPolicy.mediaType(for: .audioOnly), .audio)
+
+        // Foreground playback must never publish Now Playing / Dynamic Island, even in listen or background-playback mode.
+        XCTAssertFalse(
+            PlayerNowPlayingPublicationPolicy.shouldPublish(
+                isActive: true, wantsAutoplay: true, isPlaying: true, isTerminated: false, hasPlaybackFailure: false,
+                playbackContentMode: .video, isLiveStream: false, backgroundPlaybackEnabled: false,
+                isAppInBackground: false))
+        XCTAssertFalse(
+            PlayerNowPlayingPublicationPolicy.shouldPublish(
+                isActive: true, wantsAutoplay: true, isPlaying: true, isTerminated: false, hasPlaybackFailure: false,
+                playbackContentMode: .video, isLiveStream: false, backgroundPlaybackEnabled: true,
+                isAppInBackground: false))
+        XCTAssertFalse(
+            PlayerNowPlayingPublicationPolicy.shouldPublish(
+                isActive: true, wantsAutoplay: true, isPlaying: true, isTerminated: false, hasPlaybackFailure: false,
+                playbackContentMode: .audioOnly, isLiveStream: false, backgroundPlaybackEnabled: false,
+                isAppInBackground: false))
+
+        // Background playback without listen mode or background-playback toggle must not publish.
+        XCTAssertFalse(
+            PlayerNowPlayingPublicationPolicy.shouldPublish(
+                isActive: true, wantsAutoplay: true, isPlaying: true, isTerminated: false, hasPlaybackFailure: false,
+                playbackContentMode: .video, isLiveStream: false, backgroundPlaybackEnabled: false,
+                isAppInBackground: true))
+        XCTAssertFalse(
+            PlayerNowPlayingPublicationPolicy.shouldPublish(
+                isActive: true, wantsAutoplay: true, isPlaying: true, isTerminated: false, hasPlaybackFailure: false,
+                playbackContentMode: .video, isLiveStream: true, backgroundPlaybackEnabled: false,
+                isAppInBackground: true))
+
+        // Background playback with background-playback enabled publishes only when active, healthy, and playing (or retained pause).
         let playbackStates = [
-            (true, true, false, false, false, true), (true, false, true, false, false, true),
-            (true, false, false, false, false, false), (false, true, true, false, false, false),
-            (true, true, true, true, false, false), (true, true, true, false, true, false),
+            (true, true, false, false, false, false, true),
+            (true, false, true, false, false, false, true),
+            (true, false, false, false, false, false, false),
+            (true, false, false, false, false, true, true),
+            (false, true, true, false, false, false, false),
+            (true, true, true, true, false, false, false),
+            (true, true, true, false, true, false, false),
         ]
         for state in playbackStates {
             XCTAssertEqual(
                 PlayerNowPlayingPublicationPolicy.shouldPublish(
                     isActive: state.0, wantsAutoplay: state.1, isPlaying: state.2, isTerminated: state.3,
-                    hasPlaybackFailure: state.4), state.5)
+                    hasPlaybackFailure: state.4, playbackContentMode: .video, isLiveStream: false,
+                    backgroundPlaybackEnabled: true, isAppInBackground: true,
+                    retainsPausedSessionInBackground: state.5), state.6)
         }
         XCTAssertTrue(
             PlayerNowPlayingPublicationPolicy.shouldPublish(
                 isActive: true, wantsAutoplay: true, isPlaying: true, isTerminated: false, hasPlaybackFailure: false,
-                playbackContentMode: .video, isLiveStream: true))
+                playbackContentMode: .video, isLiveStream: true, backgroundPlaybackEnabled: true,
+                isAppInBackground: true))
     }
     @MainActor func testBackgroundPlaybackPreferenceDefaultsOffAndPersists() {
         let suite = "PlayerFormalPlaybackConfigurationTests.backgroundPlayback.\(UUID().uuidString)"
@@ -366,15 +442,90 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
         store.setBackgroundPlaybackEnabled(false)
         XCTAssertFalse(LibraryStore(userDefaults: defaults).backgroundPlaybackEnabled)
     }
-    @MainActor func testAudioOnlyPlaybackPublishesNowPlayingWhileActivelyPlaying() {
+    @MainActor func testAudioOnlyPlaybackPublishesNowPlayingOnlyWhenActiveInBackground() {
+        XCTAssertFalse(
+            PlayerNowPlayingPublicationPolicy.shouldPublish(
+                isActive: true, wantsAutoplay: true, isPlaying: true, isTerminated: false, hasPlaybackFailure: false,
+                playbackContentMode: .audioOnly, isAppInBackground: false))
         XCTAssertTrue(
             PlayerNowPlayingPublicationPolicy.shouldPublish(
                 isActive: true, wantsAutoplay: true, isPlaying: true, isTerminated: false, hasPlaybackFailure: false,
-                playbackContentMode: .audioOnly))
-        XCTAssertTrue(
+                playbackContentMode: .audioOnly, isAppInBackground: true))
+        XCTAssertFalse(
             PlayerNowPlayingPublicationPolicy.shouldPublish(
                 isActive: false, wantsAutoplay: true, isPlaying: true, isTerminated: false, hasPlaybackFailure: false,
-                playbackContentMode: .audioOnly))
+                playbackContentMode: .audioOnly, isAppInBackground: true))
+    }
+    @MainActor func testPlayerRemoteControlSessionPublishesOnlyInBackgroundAndUnregistersOnForeground() {
+        let coordinator = ActivePlaybackCoordinator.shared
+        coordinator.stopActivePlayback()
+        PlayerSystemMediaControls.clear()
+        defer {
+            coordinator.stopActivePlayback()
+            PlayerSystemMediaControls.clear()
+        }
+
+        let standardEngine = PlayerLifecycleEngineSpy(isPlaying: true)
+        let standardPlayer = PlayerStateViewModel(
+            videoURL: URL(string: "https://example.com/video.mp4"), audioURL: nil, title: "普通视频",
+            authorName: "UP主A", referer: "https://www.bilibili.com", playbackContentMode: .video,
+            engine: standardEngine)
+        defer { standardPlayer.stop() }
+        coordinator.activate(standardPlayer)
+        standardPlayer.setBackgroundPlaybackEnabled(false)
+        standardPlayer.setPlaybackIntent(true)
+        standardEngine.onPlaybackStateChange?(.playing)
+        XCTAssertFalse(PlayerSystemMediaControls.hasActiveNowPlayingSession)
+        XCTAssertFalse(PlayerSystemMediaControls.hasRegisteredRemoteCommands)
+        XCTAssertNil(MPNowPlayingInfoCenter.default().nowPlayingInfo)
+
+        // Exiting to background with backgroundPlaybackEnabled == false must not publish Now Playing.
+        standardPlayer.setAppInBackgroundForNowPlaying(true)
+        XCTAssertFalse(PlayerSystemMediaControls.hasActiveNowPlayingSession)
+        XCTAssertFalse(PlayerSystemMediaControls.hasRegisteredRemoteCommands)
+        XCTAssertNil(MPNowPlayingInfoCenter.default().nowPlayingInfo)
+
+        // Enabling background playback while in background publishes Now Playing & registers remote controls.
+        standardPlayer.setBackgroundPlaybackEnabled(true)
+        XCTAssertTrue(PlayerSystemMediaControls.hasActiveNowPlayingSession)
+        XCTAssertTrue(PlayerSystemMediaControls.hasRegisteredRemoteCommands)
+        XCTAssertNotNil(MPNowPlayingInfoCenter.default().nowPlayingInfo)
+
+        // Pausing while in background retains paused Now Playing session so Lock Screen / Dynamic Island resume works.
+        standardPlayer.pause()
+        XCTAssertTrue(PlayerSystemMediaControls.hasActiveNowPlayingSession)
+        XCTAssertEqual(MPNowPlayingInfoCenter.default().playbackState, .paused)
+
+        // Returning to foreground clears Now Playing and unregisters all remote commands cleanly.
+        standardPlayer.setAppInBackgroundForNowPlaying(false)
+        XCTAssertFalse(PlayerSystemMediaControls.hasActiveNowPlayingSession)
+        XCTAssertFalse(PlayerSystemMediaControls.hasRegisteredRemoteCommands)
+        XCTAssertNil(MPNowPlayingInfoCenter.default().nowPlayingInfo)
+        XCTAssertEqual(MPNowPlayingInfoCenter.default().playbackState, .stopped)
+
+        // Listen mode (audioOnly) stays silent in foreground and publishes upon entering background.
+        let listenEngine = PlayerLifecycleEngineSpy(isPlaying: true)
+        let listenPlayer = PlayerStateViewModel(
+            videoURL: nil, audioURL: URL(string: "https://example.com/audio.m4a"), title: "听视频内容",
+            authorName: "UP主B", referer: "https://www.bilibili.com", playbackContentMode: .audioOnly,
+            engine: listenEngine)
+        defer { listenPlayer.stop() }
+        coordinator.activate(listenPlayer)
+        listenPlayer.setPlaybackIntent(true)
+        listenEngine.onPlaybackStateChange?(.playing)
+        XCTAssertFalse(PlayerSystemMediaControls.hasActiveNowPlayingSession)
+        XCTAssertNil(MPNowPlayingInfoCenter.default().nowPlayingInfo)
+
+        listenPlayer.setAppInBackgroundForNowPlaying(true)
+        XCTAssertTrue(PlayerSystemMediaControls.hasActiveNowPlayingSession)
+        XCTAssertTrue(PlayerSystemMediaControls.hasRegisteredRemoteCommands)
+        XCTAssertEqual(
+            MPNowPlayingInfoCenter.default().nowPlayingInfo?[MPMediaItemPropertyTitle] as? String, "听视频内容")
+
+        listenPlayer.restoreVideoSurfaceForAppForegroundIfNeeded()
+        XCTAssertFalse(PlayerSystemMediaControls.hasActiveNowPlayingSession)
+        XCTAssertFalse(PlayerSystemMediaControls.hasRegisteredRemoteCommands)
+        XCTAssertNil(MPNowPlayingInfoCenter.default().nowPlayingInfo)
     }
     @MainActor func testNowPlayingMetadataUsesVideoAuthorWhenAvailable() {
         let player = PlayerStateViewModel(

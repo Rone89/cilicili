@@ -30,6 +30,53 @@ final class BiliAPIClientRequestContractTests: H264PlaybackTestCase {
         XCTAssertEqual(model.videos.first?.pubdate, 1_700_000_000)
         XCTAssertTrue(model.recommendMetadataHydrationTasks.isEmpty)
     }
+    @MainActor func testRecommendMetadataLookaheadHydratesTailCardsBeyondInitialLimitWithoutDuplicates() async throws {
+        await BiliAPIResponseMemoryCache.shared.clear()
+        let recorder = RequestContractRecorder()
+        RequestContractURLProtocol.install { request in
+            recorder.record(request)
+            let aid =
+                URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems?.first {
+                    $0.name == "aid"
+                }?.value ?? "0"
+            let pubdate = 1_700_000_000 + (Int(aid) ?? 0) * 60
+            return Self.response(
+                for: request,
+                body:
+                    #"{"code":0,"data":{"bvid":"BVTail\#(aid)","aid":\#(aid),"title":"标题\#(aid)","pubdate":\#(pubdate),"owner":{"mid":9,"name":"UP","face":"https://fixture.invalid/face.png"}}}"#
+            )
+        }
+        defer { RequestContractURLProtocol.reset() }
+        let api = try makeAPI(cookieHeader: "", recommendSource: .app)
+        let seeds: [VideoItem] = try (1...18).map { index in
+            try JSONDecoder.bili.decode(
+                VideoItem.self, from: Data(#"{"bvid":"BVTail\#(index)","aid":\#(index),"title":"标题\#(index)"}"#.utf8))
+        }
+        let model = HomeViewModel(api: api, libraryStore: api.libraryStore, sessionStore: api.sessionStore)
+        model.updateFeed(seeds)
+        model.scheduleRecommendMetadataHydration(for: seeds, revision: model.requestRevision, reason: "refresh")
+        for task in Array(model.recommendMetadataHydrationTasks.values) { await task.value }
+        let hydratedAfterRefresh = model.videos.filter { $0.pubdate != nil }.count
+        XCTAssertGreaterThan(hydratedAfterRefresh, 0)
+        XCTAssertLessThan(hydratedAfterRefresh, seeds.count)
+
+        model.scheduleImageLookahead(visibleIndex: hydratedAfterRefresh)
+        for task in Array(model.recommendMetadataHydrationTasks.values) { await task.value }
+        if model.videos.contains(where: { $0.pubdate == nil }) {
+            model.scheduleImageLookahead(visibleIndex: seeds.count - 1)
+            for task in Array(model.recommendMetadataHydrationTasks.values) { await task.value }
+        }
+
+        XCTAssertTrue(model.videos.allSatisfy { $0.pubdate != nil })
+        XCTAssertTrue(model.recommendMetadataHydrationTasks.isEmpty)
+        let requestedAIDs = recorder.requests.compactMap { request in
+            URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems?.first {
+                $0.name == "aid"
+            }?.value
+        }
+        XCTAssertEqual(requestedAIDs.count, seeds.count)
+        XCTAssertEqual(Set(requestedAIDs).count, seeds.count)
+    }
     @MainActor func testPgcSummaryLeavesSkeletonAfterSeedResolvesWithoutReplacingViewModel() async throws {
         await BiliAPIResponseMemoryCache.shared.clear()
         let recorder = RequestContractRecorder()

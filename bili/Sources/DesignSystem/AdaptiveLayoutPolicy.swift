@@ -470,13 +470,16 @@ nonisolated enum AdaptiveLayoutPolicy {
         guard currentSize.width > 0, currentSize.height > 0, targetSize.width > 0, targetSize.height > 0 else {
             return .keepCurrent
         }
+        // Keep the portrait feed / 「视频流」 active when rotating between Duo inner portrait and landscape.
+        if isCurrentlyPortraitFullscreen {
+            return .keepCurrent
+        }
         let wasLandscape = currentSize.width > currentSize.height
         let isTargetLandscape = targetSize.width > targetSize.height
         if !wasLandscape, isTargetLandscape, autoFullscreenEnabled, targetTreatsLandscapeAsSplitDetail {
             return isCurrentlyInPlaceFullscreen ? .keepCurrent : .enterInPlaceFullscreen
         }
         if wasLandscape, !isTargetLandscape, isCurrentlyInPlaceFullscreen { return .exitInPlaceFullscreen }
-        _ = isCurrentlyPortraitFullscreen
         return .keepCurrent
     }
     static func restrictsHomeFeedLayoutToAdaptiveGrid(

@@ -11,12 +11,14 @@ extension View {
     /// after the pop transition completes.
     @ViewBuilder func coordinatesRootTabBarTransitions(
         isDetailPresented: Bool, isEnabled: Bool = true, hidesRootTabBar: Bool = false,
+        tabBarColorScheme: ColorScheme? = nil,
         onRootTabTap: (() -> Void)? = nil, capturesSelectedTabTap: Bool = false, isSearchTab: Bool = false
     ) -> some View {
         if isEnabled {
             background(
                 NativeRootTabBarTransitionSource(
-                    isDetailPresented: isDetailPresented, hidesRootTabBar: hidesRootTabBar, onRootTabTap: onRootTabTap,
+                    isDetailPresented: isDetailPresented, hidesRootTabBar: hidesRootTabBar,
+                    tabBarColorScheme: tabBarColorScheme, onRootTabTap: onRootTabTap,
                     capturesSelectedTabTap: capturesSelectedTabTap, isSearchTab: isSearchTab))
         } else { self }
     }
@@ -24,11 +26,13 @@ extension View {
 
 private struct NativeRootTabBarTransitionSource: UIViewControllerRepresentable {
     let isDetailPresented, hidesRootTabBar: Bool
+    let tabBarColorScheme: ColorScheme?
     let onRootTabTap: (() -> Void)?
     let capturesSelectedTabTap, isSearchTab: Bool
     func makeUIViewController(context _: Context) -> Controller {
         Controller(
-            isDetailPresented: isDetailPresented, hidesRootTabBar: hidesRootTabBar, onRootTabTap: onRootTabTap,
+            isDetailPresented: isDetailPresented, hidesRootTabBar: hidesRootTabBar,
+            tabBarColorScheme: tabBarColorScheme, onRootTabTap: onRootTabTap,
             capturesSelectedTabTap: capturesSelectedTabTap, isSearchTab: isSearchTab)
     }
     func updateUIViewController(_ controller: Controller, context _: Context) {
@@ -36,7 +40,9 @@ private struct NativeRootTabBarTransitionSource: UIViewControllerRepresentable {
         controller.capturesSelectedTabTap = capturesSelectedTabTap
         controller.isSearchTab = isSearchTab
         controller.installRootTabTap()
-        controller.update(isDetailPresented: isDetailPresented, hidesRootTabBar: hidesRootTabBar)
+        controller.update(
+            isDetailPresented: isDetailPresented, hidesRootTabBar: hidesRootTabBar,
+            tabBarColorScheme: tabBarColorScheme)
     }
     static func dismantleUIViewController(_ controller: Controller, coordinator: ()) { controller.cleanup() }
     final class Controller: UIViewController, UIGestureRecognizerDelegate {
@@ -51,16 +57,18 @@ private struct NativeRootTabBarTransitionSource: UIViewControllerRepresentable {
             return recognizer
         }()
         private var hidesRootTabBar, isDetailPresented: Bool
+        private var tabBarColorScheme: ColorScheme?
         private var isRevealingForPopTransition = false
         private var reconcileTask: Task<Void, Never>?
         private var settleCheckTask: Task<Void, Never>?
         private var traitChangeRegistration: (any UITraitChangeRegistration)?
         init(
-            isDetailPresented: Bool, hidesRootTabBar: Bool, onRootTabTap: (() -> Void)?, capturesSelectedTabTap: Bool,
-            isSearchTab: Bool
+            isDetailPresented: Bool, hidesRootTabBar: Bool, tabBarColorScheme: ColorScheme?,
+            onRootTabTap: (() -> Void)?, capturesSelectedTabTap: Bool, isSearchTab: Bool
         ) {
             self.isDetailPresented = isDetailPresented
             self.hidesRootTabBar = hidesRootTabBar
+            self.tabBarColorScheme = tabBarColorScheme
             self.onRootTabTap = onRootTabTap
             self.capturesSelectedTabTap = capturesSelectedTabTap
             self.isSearchTab = isSearchTab
@@ -88,6 +96,9 @@ private struct NativeRootTabBarTransitionSource: UIViewControllerRepresentable {
         }
         override func viewWillAppear(_ animated: Bool) {
             super.viewWillAppear(animated)
+            if let tabBarController = enclosingTabBarController() {
+                syncTabBarInterfaceStyle(on: tabBarController)
+            }
             // Reveal the root TabBar inside `transitionCoordinator.animate(alongsideTransition:)`
             // rather than directly inside `viewWillAppear` (where UIKit suppresses animations
             // during pre-transition layout) so `UISearchTab` keeps its search bar docked in the
@@ -139,8 +150,18 @@ private struct NativeRootTabBarTransitionSource: UIViewControllerRepresentable {
             let tabBar = controller.tabBar
             if rootTabTap.view !== tabBar { tabBar.addGestureRecognizer(rootTabTap) }
         }
-        func update(isDetailPresented: Bool, hidesRootTabBar: Bool) {
-            guard self.isDetailPresented != isDetailPresented || self.hidesRootTabBar != hidesRootTabBar else { return }
+        func update(isDetailPresented: Bool, hidesRootTabBar: Bool, tabBarColorScheme: ColorScheme?) {
+            let colorSchemeChanged = self.tabBarColorScheme != tabBarColorScheme
+            self.tabBarColorScheme = tabBarColorScheme
+            if let tabBarController = enclosingTabBarController() {
+                syncTabBarInterfaceStyle(on: tabBarController)
+            }
+            guard self.isDetailPresented != isDetailPresented || self.hidesRootTabBar != hidesRootTabBar else {
+                if colorSchemeChanged, let tabBarController = enclosingTabBarController() {
+                    syncTabBarInterfaceStyle(on: tabBarController)
+                }
+                return
+            }
             self.isDetailPresented = isDetailPresented
             self.hidesRootTabBar = hidesRootTabBar
             let shouldHide = isDetailPresented || hidesRootTabBar
@@ -279,8 +300,32 @@ private struct NativeRootTabBarTransitionSource: UIViewControllerRepresentable {
         }
         private func setRootTabBarHidden(_ hidden: Bool, animated: Bool) {
             guard let tabBarController = enclosingTabBarController() else { return }
+            syncTabBarInterfaceStyle(on: tabBarController)
             if tabBarController.isTabBarHidden != hidden {
                 tabBarController.setTabBarHidden(hidden, animated: animated)
+            }
+        }
+        /// Pins the root `UITabBar`'s interface style to the app's resolved content appearance so temporary dark
+        /// window overrides on video/portrait-feed routes never turn the hidden `UITabBar` dark and cause a
+        /// black-to-white flash when popping back to Light Mode Home.
+        private func syncTabBarInterfaceStyle(on tabBarController: UITabBarController) {
+            let targetStyle: UIUserInterfaceStyle
+            switch tabBarColorScheme {
+            case .dark: targetStyle = .dark
+            case .light: targetStyle = .light
+            case nil: targetStyle = .unspecified
+            @unknown default: targetStyle = .unspecified
+            }
+            let tabBar = tabBarController.tabBar
+            if tabBar.overrideUserInterfaceStyle != targetStyle {
+                UIView.performWithoutAnimation {
+                    tabBar.overrideUserInterfaceStyle = targetStyle
+                    tabBar.updateTraitsIfNeeded()
+                }
+            } else if targetStyle != .unspecified, tabBar.traitCollection.userInterfaceStyle != targetStyle {
+                UIView.performWithoutAnimation {
+                    tabBar.updateTraitsIfNeeded()
+                }
             }
         }
         private func enforceHiddenTabBarIfNeeded() {
