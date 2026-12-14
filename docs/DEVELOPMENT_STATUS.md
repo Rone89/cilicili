@@ -17,6 +17,20 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.2）
 
+### 本轮更新（2026-12-15：为应用内「检查更新」新增 GitHub 网页端限流自动降级解析，解决共享代理/NAT 出口触发 `api.github.com` 60 次/小时限流的问题，Build 987–988）
+- **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（本地提交检查点，未推送）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2`、`CURRENT_PROJECT_VERSION = 988`。
+- **已实现改动**：
+  1. **`api.github.com` 限流（`403 / 429`）自动无缝降级 GitHub 网页端**（`bili/Sources/Services/AppUpdateService.swift`）：
+     - 新增 `GitHubWebReleaseParser` 与 `GitHubReleaseUpdateFetcher.fetchLatestReleaseFromWebFallback()`：当 `api.github.com` 返回 `403` 或 `429` 时，自动回退请求不计入 REST API 60 次/小时限额的 `https://github.com/Rone89/cilicili/releases/latest`（带 `Accept: application/json`，并兼容 302 跳转 URL `/releases/tag/<tag>` 双重提取最新标签）。
+     - 并行拉取 `releases/expanded_assets/<tag>` 与 `releases.atom`（均做可选容错降级）：解析 `.ipa` 下载链接与文件大小（沿用优先 `release` IPA 规则），通过 `XMLParser` 提取标题、发布时间并将 HTML 更新说明还原为 `AppUpdateReleaseNotesView` 兼容的 Markdown；仅当 API 与网页端均失败/受限时才向用户报错。
+     - 降级结果写入 `eTag: nil`，避免混用失效 API ETag；同时修复 `URL.deletingLastPathComponent()` 尾斜杠导致 `expanded_assets` 与 `.atom` 路径拼接异常的问题。
+  2. **补充 3 项端到端降级单测**（`biliTests/AppUpdateServiceTests.swift`）：
+     - 新增 `testFetcherFallsBackToGitHubWebWhenAPIIsRateLimited`、`testFetcherWebFallbackStillSucceedsFromRedirectURLWhenOptionalMetadataFails`、`testFetcherThrowsRateLimitedWhenBothAPIAndWebFallbackFail`。
+- **已验证结果**（共享 `Xcode-27` 缓存，`iPhone Duo` 模拟器，Build `988`）：
+  - `AppUpdateServiceTests` 全部 **9/9 PASSED**（`** TEST SUCCEEDED **`）。
+- **待真机安装与实测**：
+  - 真机 `RCe2027` 当前仍运行 Build `985`（`2.1.1`），本轮 Build `988`（`2.2`）待确认后编译安装真机（或按需更新到远端/Release）。
+
 ### 本轮更新（2026-12-15：升级版本至 2.2、推送至 main 并发布 GitHub Release v2.2，Build 986）
 - **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`，标签 `v2.2`；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2`、`CURRENT_PROJECT_VERSION = 986`。
 - **发布产物与校验**：

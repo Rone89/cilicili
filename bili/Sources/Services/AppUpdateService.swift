@@ -204,12 +204,19 @@ nonisolated struct GitHubReleaseAPIResponse: Decodable, Sendable {
         )
     }
 
-    private static func preferredIPAAsset(from assets: [Asset]) -> Asset? {
+    static func preferredIPAAsset(from assets: [Asset]) -> Asset? {
         let ipaAssets = assets.filter { $0.name.lowercased().hasSuffix(".ipa") }
         if let preferred = ipaAssets.first(where: { $0.name.lowercased().contains("release") }) {
             return preferred
         }
         return ipaAssets.first
+    }
+
+    static func parseISO8601Date(_ raw: String) -> Date? {
+        isoFormatterLock.withLock {
+            if let date = fractionalISOFormatter.date(from: raw) { return date }
+            return standardISOFormatter.date(from: raw)
+        }
     }
 
     private static let isoFormatterLock = NSLock()
@@ -223,11 +230,271 @@ nonisolated struct GitHubReleaseAPIResponse: Decodable, Sendable {
         formatter.formatOptions = [.withInternetDateTime]
         return formatter
     }()
+}
 
-    private static func parseISO8601Date(_ raw: String) -> Date? {
-        isoFormatterLock.withLock {
-            if let date = fractionalISOFormatter.date(from: raw) { return date }
-            return standardISOFormatter.date(from: raw)
+nonisolated enum GitHubWebReleaseParser {
+    private struct LatestJSONResponse: Decodable {
+        let tagName: String?
+
+        enum CodingKeys: String, CodingKey {
+            case tagName = "tag_name"
+        }
+    }
+
+    struct AtomEntry: Equatable, Sendable {
+        let tagName: String
+        let title: String
+        let updatedAt: Date?
+        let releaseNotesMarkdown: String
+    }
+
+    static func extractTagName(fromLatestResponseData data: Data, finalURL: URL?) -> String? {
+        if let decoded = try? JSONDecoder().decode(LatestJSONResponse.self, from: data),
+           let rawTag = decoded.tagName?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !rawTag.isEmpty
+        {
+            return rawTag
+        }
+        return extractTagName(fromReleaseTagURL: finalURL)
+    }
+
+    static func extractTagName(fromReleaseTagURL url: URL?) -> String? {
+        guard let url else { return nil }
+        let components = url.pathComponents
+        guard let releasesIndex = components.firstIndex(of: "releases"),
+              releasesIndex + 2 < components.count,
+              components[releasesIndex + 1] == "tag"
+        else {
+            return nil
+        }
+        let raw = components[(releasesIndex + 2)...].joined(separator: "/")
+        let trimmed = (raw.removingPercentEncoding ?? raw).trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    static func parseExpandedAssets(_ html: String, baseURL: URL) -> [GitHubReleaseAPIResponse.Asset] {
+        var assets: [GitHubReleaseAPIResponse.Asset] = []
+        var seenURLs = Set<String>()
+        let itemRegex = try? NSRegularExpression(pattern: "<li\\b[^>]*>[\\s\\S]*?</li>", options: [.caseInsensitive])
+        let hrefRegex = try? NSRegularExpression(
+            pattern: #"href="((?:https://[^"\s]+)?/[^"\s]+/releases/download/[^"\s]+)""#,
+            options: [.caseInsensitive]
+        )
+        let sizeRegex = try? NSRegularExpression(
+            pattern: #">(\d+(?:\.\d+)?)\s*(Bytes?|B|KB|KiB|MB|MiB|GB|GiB)<"#,
+            options: [.caseInsensitive]
+        )
+        guard let hrefRegex else { return [] }
+
+        let nsHTML = html as NSString
+        let blocks: [NSRange]
+        if let itemRegex {
+            let liMatches = itemRegex.matches(in: html, range: NSRange(location: 0, length: nsHTML.length))
+            blocks = liMatches.isEmpty ? [NSRange(location: 0, length: nsHTML.length)] : liMatches.map(\.range)
+        } else {
+            blocks = [NSRange(location: 0, length: nsHTML.length)]
+        }
+
+        for blockRange in blocks {
+            let linkMatches = hrefRegex.matches(in: html, range: blockRange)
+            guard !linkMatches.isEmpty else { continue }
+            let blockSizeBytes: Int64?
+            if linkMatches.count == 1, let sizeRegex,
+               let sizeMatch = sizeRegex.firstMatch(in: html, range: blockRange),
+               sizeMatch.numberOfRanges >= 3
+            {
+                let valueStr = nsHTML.substring(with: sizeMatch.range(at: 1))
+                let unitStr = nsHTML.substring(with: sizeMatch.range(at: 2))
+                blockSizeBytes = parseHumanFileSize(value: valueStr, unit: unitStr)
+            } else {
+                blockSizeBytes = nil
+            }
+
+            for match in linkMatches where match.numberOfRanges >= 2 {
+                let rawHref = decodeHTMLEntities(nsHTML.substring(with: match.range(at: 1)))
+                guard let resolvedURL = URL(string: rawHref, relativeTo: baseURL)?.absoluteURL else { continue }
+                let absolute = resolvedURL.absoluteString
+                guard seenURLs.insert(absolute).inserted else { continue }
+                let fileName = resolvedURL.lastPathComponent.removingPercentEncoding ?? resolvedURL.lastPathComponent
+                guard !fileName.isEmpty else { continue }
+                assets.append(
+                    GitHubReleaseAPIResponse.Asset(
+                        name: fileName,
+                        size: blockSizeBytes,
+                        browserDownloadURL: absolute
+                    )
+                )
+            }
+        }
+        return assets
+    }
+
+    static func parseAtomFeed(_ data: Data, matchingTag targetTag: String) -> AtomEntry? {
+        let delegate = AtomFeedXMLDelegate()
+        let parser = XMLParser(data: data)
+        parser.delegate = delegate
+        guard parser.parse() else { return nil }
+        return delegate.entries.first { $0.tagName == targetTag }
+    }
+
+    static func convertReleaseHTMLToMarkdown(_ html: String) -> String {
+        var text = html.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+        let replacements: [(String, String)] = [
+            (#"<pre[^>]*>\s*<code[^>]*>"#, "\n"),
+            (#"</code>\s*</pre>"#, "\n"),
+            (#"<h1[^>]*>"#, "\n# "),
+            (#"<h2[^>]*>"#, "\n## "),
+            (#"<h3[^>]*>"#, "\n### "),
+            (#"<h[4-6][^>]*>"#, "\n#### "),
+            (#"</h[1-6]>"#, "\n"),
+            (#"<li[^>]*>"#, "\n- "),
+            (#"</li>"#, "\n"),
+            (#"<br\s*/?>"#, "\n"),
+            (#"<hr\s*/?>"#, "\n"),
+            (#"</p>|</div>|</ul>|</ol>"#, "\n"),
+            (#"<(?:strong|b)(?:\s+[^>]*)?>"#, "**"),
+            (#"</(?:strong|b)>"#, "**"),
+            (#"<code(?:\s+[^>]*)?>"#, "`"),
+            (#"</code>"#, "`"),
+            (#"<[^>]+>"#, ""),
+        ]
+        for (pattern, template) in replacements {
+            if let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) {
+                text = regex.stringByReplacingMatches(
+                    in: text,
+                    range: NSRange(location: 0, length: (text as NSString).length),
+                    withTemplate: template
+                )
+            }
+        }
+        text = decodeHTMLEntities(text)
+        let lines = text.components(separatedBy: "\n").map { rawLine -> String in
+            let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
+            if trimmed == "-" || trimmed == "*" { return "" }
+            return trimmed
+        }
+        var cleaned: [String] = []
+        cleaned.reserveCapacity(lines.count)
+        for line in lines where !line.isEmpty {
+            cleaned.append(line)
+        }
+        return cleaned.joined(separator: "\n")
+    }
+
+    private static func parseHumanFileSize(value: String, unit: String) -> Int64? {
+        guard let numeric = Double(value), numeric > 0 else { return nil }
+        let multiplier: Double
+        switch unit.lowercased() {
+        case "b", "byte", "bytes": multiplier = 1
+        case "kb", "kib": multiplier = 1_024
+        case "mb", "mib": multiplier = 1_024 * 1_024
+        case "gb", "gib": multiplier = 1_024 * 1_024 * 1_024
+        default: return nil
+        }
+        return Int64((numeric * multiplier).rounded())
+    }
+
+    private static func decodeHTMLEntities(_ input: String) -> String {
+        var output = input
+            .replacingOccurrences(of: "&nbsp;", with: " ")
+            .replacingOccurrences(of: "&quot;", with: "\"")
+            .replacingOccurrences(of: "&#39;", with: "'")
+            .replacingOccurrences(of: "&apos;", with: "'")
+            .replacingOccurrences(of: "&lt;", with: "<")
+            .replacingOccurrences(of: "&gt;", with: ">")
+        if let numericRegex = try? NSRegularExpression(pattern: #"&#(x?[0-9a-fA-F]+);"#) {
+            let matches = numericRegex.matches(in: output, range: NSRange(location: 0, length: (output as NSString).length))
+            for match in matches.reversed() where match.numberOfRanges >= 2 {
+                let ns = output as NSString
+                let token = ns.substring(with: match.range(at: 1))
+                let scalarValue: UInt32?
+                if token.hasPrefix("x") || token.hasPrefix("X") {
+                    scalarValue = UInt32(token.dropFirst(), radix: 16)
+                } else {
+                    scalarValue = UInt32(token, radix: 10)
+                }
+                if let scalarValue, let scalar = UnicodeScalar(scalarValue),
+                   let range = Range(match.range, in: output)
+                {
+                    output.replaceSubrange(range, with: String(scalar))
+                }
+            }
+        }
+        return output.replacingOccurrences(of: "&amp;", with: "&")
+    }
+
+    private final class AtomFeedXMLDelegate: NSObject, XMLParserDelegate {
+        private(set) var entries: [AtomEntry] = []
+        private var inEntry = false
+        private var currentElement = ""
+        private var currentID = ""
+        private var currentTitle = ""
+        private var currentUpdated = ""
+        private var currentContent = ""
+        private var currentLinkHref: String?
+
+        func parser(
+            _ parser: XMLParser,
+            didStartElement elementName: String,
+            namespaceURI: String?,
+            qualifiedName qName: String?,
+            attributes attributeDict: [String: String] = [:]
+        ) {
+            currentElement = elementName
+            if elementName == "entry" {
+                inEntry = true
+                currentID = ""
+                currentTitle = ""
+                currentUpdated = ""
+                currentContent = ""
+                currentLinkHref = nil
+            } else if inEntry, elementName == "link", let href = attributeDict["href"], !href.isEmpty {
+                currentLinkHref = href
+            }
+        }
+
+        func parser(_ parser: XMLParser, foundCharacters string: String) {
+            guard inEntry else { return }
+            switch currentElement {
+            case "id": currentID += string
+            case "title": currentTitle += string
+            case "updated": currentUpdated += string
+            case "content": currentContent += string
+            default: break
+            }
+        }
+
+        func parser(
+            _ parser: XMLParser,
+            didEndElement elementName: String,
+            namespaceURI: String?,
+            qualifiedName qName: String?
+        ) {
+            if elementName == "entry", inEntry {
+                inEntry = false
+                let tagFromLink = currentLinkHref.flatMap { URL(string: $0) }
+                    .flatMap { GitHubWebReleaseParser.extractTagName(fromReleaseTagURL: $0) }
+                let tagFromID = currentID.trimmingCharacters(in: .whitespacesAndNewlines)
+                    .split(separator: "/").last.map(String.init)
+                if let tagName = tagFromLink ?? tagFromID, !tagName.isEmpty {
+                    let trimmedTitle = currentTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let parsedDate = GitHubReleaseAPIResponse.parseISO8601Date(
+                        currentUpdated.trimmingCharacters(in: .whitespacesAndNewlines)
+                    )
+                    let markdown = GitHubWebReleaseParser.convertReleaseHTMLToMarkdown(currentContent)
+                    entries.append(
+                        AtomEntry(
+                            tagName: tagName,
+                            title: trimmedTitle.isEmpty ? tagName : trimmedTitle,
+                            updatedAt: parsedDate,
+                            releaseNotesMarkdown: markdown
+                        )
+                    )
+                }
+            }
+            if currentElement == elementName {
+                currentElement = ""
+            }
         }
     }
 }
@@ -347,7 +614,7 @@ nonisolated final class GitHubReleaseUpdateFetcher: AppUpdateFetching, Sendable 
         case 404:
             return .noPublishedRelease
         case 403, 429:
-            throw AppUpdateFetchError.rateLimited
+            return try await fetchLatestReleaseFromWebFallback()
         case 200...299:
             let payload: GitHubReleaseAPIResponse
             do {
@@ -363,6 +630,116 @@ nonisolated final class GitHubReleaseUpdateFetcher: AppUpdateFetching, Sendable 
         default:
             throw AppUpdateFetchError.invalidResponse(statusCode: http.statusCode)
         }
+    }
+
+    private func fetchLatestReleaseFromWebFallback() async throws -> AppUpdateFetchOutcome {
+        var latestRequest = URLRequest(url: fallbackPageURL)
+        latestRequest.httpMethod = "GET"
+        latestRequest.timeoutInterval = 12
+        latestRequest.cachePolicy = .reloadIgnoringLocalCacheData
+        latestRequest.setValue("application/json", forHTTPHeaderField: "Accept")
+        latestRequest.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.data(for: latestRequest)
+        } catch let error as CancellationError {
+            throw error
+        } catch {
+            throw AppUpdateFetchError.rateLimited
+        }
+
+        guard let http = response as? HTTPURLResponse else {
+            throw AppUpdateFetchError.rateLimited
+        }
+
+        switch http.statusCode {
+        case 404:
+            return .noPublishedRelease
+        case 403, 429:
+            throw AppUpdateFetchError.rateLimited
+        case 200...299:
+            break
+        default:
+            throw AppUpdateFetchError.rateLimited
+        }
+
+        guard let tagName = GitHubWebReleaseParser.extractTagName(
+            fromLatestResponseData: data,
+            finalURL: http.url
+        ) else {
+            return .noPublishedRelease
+        }
+        guard let semantic = AppSemanticVersion(tagName) else {
+            return .noPublishedRelease
+        }
+
+        let releasesBaseString = fallbackPageURL
+            .deletingLastPathComponent()
+            .absoluteString
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let encodedTag = tagName.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? tagName
+        let releasePageURL = URL(string: "\(releasesBaseString)/tag/\(encodedTag)") ?? fallbackPageURL
+        let expandedAssetsURL = URL(string: "\(releasesBaseString)/expanded_assets/\(encodedTag)")
+        let atomFeedURL = URL(string: "\(releasesBaseString).atom")
+        let webOriginURL = URL(string: "\(fallbackPageURL.scheme ?? "https")://\(fallbackPageURL.host ?? "github.com")")
+            ?? fallbackPageURL
+
+        async let assetsResult = fetchOptionalWebAssets(url: expandedAssetsURL, baseURL: webOriginURL)
+        async let atomEntryResult = fetchOptionalAtomEntry(url: atomFeedURL, matchingTag: tagName)
+        let (assets, atomEntry) = await (assetsResult, atomEntryResult)
+
+        let preferredIPA = GitHubReleaseAPIResponse.preferredIPAAsset(from: assets)
+        let ipaURL = preferredIPA.flatMap { URL(string: $0.browserDownloadURL) }
+        let release = AppUpdateRelease(
+            tagName: tagName,
+            version: semantic.displayString,
+            title: atomEntry?.title ?? tagName,
+            releaseNotes: atomEntry?.releaseNotesMarkdown ?? "",
+            releasePageURL: releasePageURL,
+            ipaAssetName: ipaURL == nil ? nil : preferredIPA?.name,
+            ipaDownloadURL: ipaURL,
+            ipaFileSizeBytes: ipaURL == nil ? nil : preferredIPA?.size,
+            publishedAt: atomEntry?.updatedAt,
+            isPrerelease: false
+        )
+        return .updated(release: release, eTag: nil)
+    }
+
+    private func fetchOptionalWebAssets(url: URL?, baseURL: URL) async -> [GitHubReleaseAPIResponse.Asset] {
+        guard let url else { return [] }
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.timeoutInterval = 10
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        request.setValue("text/html", forHTTPHeaderField: "Accept")
+        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        guard let (data, response) = try? await session.data(for: request),
+              let http = response as? HTTPURLResponse,
+              (200...299).contains(http.statusCode),
+              let html = String(data: data, encoding: .utf8)
+        else {
+            return []
+        }
+        return GitHubWebReleaseParser.parseExpandedAssets(html, baseURL: baseURL)
+    }
+
+    private func fetchOptionalAtomEntry(url: URL?, matchingTag tagName: String) async -> GitHubWebReleaseParser.AtomEntry? {
+        guard let url else { return nil }
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.timeoutInterval = 10
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        request.setValue("application/atom+xml, application/xml;q=0.9", forHTTPHeaderField: "Accept")
+        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        guard let (data, response) = try? await session.data(for: request),
+              let http = response as? HTTPURLResponse,
+              (200...299).contains(http.statusCode)
+        else {
+            return nil
+        }
+        return GitHubWebReleaseParser.parseAtomFeed(data, matchingTag: tagName)
     }
 }
 
