@@ -405,29 +405,48 @@ struct RootTabView: View {
             }
     }
     private var rootTabBar: some View {
-        Group {
+        let appTintColor = runtimeSettings.currentSnapshot(fallback: dependencies.libraryStore).appTintColor
+        return Group {
             if displayedRootTabs == [.home] {
-                rootTabSlot(.home)
+                rootTabSlot(.home).tint(appTintColor)
             } else {
                 TabView(selection: tabSelection) {
                     ForEach(displayedRootTabs.filter { $0 != .search }) { tab in
+                        let tabIcon = tab.tabBarIconImage(isSelected: selectedTab == tab)
                         if tab == .messages {
-                            Tab(tab.title, systemImage: tab.systemImage, value: tab) { rootTabSlot(tab) }.badge(
+                            Tab(value: tab) {
+                                rootTabSlot(tab).tint(appTintColor)
+                            } label: {
+                                Label {
+                                    Text(tab.title)
+                                } icon: {
+                                    Image(uiImage: tabIcon)
+                                }
+                            }.badge(
                                 dependencies.sessionStore.isLoggedIn ? mineViewModelHolder.totalUnreadMessageCount : 0)
                         } else {
-                            Tab(tab.title, systemImage: tab.systemImage, value: tab) { rootTabSlot(tab) }
+                            Tab(value: tab) {
+                                rootTabSlot(tab).tint(appTintColor)
+                            } label: {
+                                Label {
+                                    Text(tab.title)
+                                } icon: {
+                                    Image(uiImage: tabIcon)
+                                }
+                            }
                         }
                     }
                     if displayedRootTabs.contains(.search) {
                         Tab(value: AppTab.search, role: .search) {
                             searchRootTabNavigationStack(detailPath: rootNavigationPathBinding(for: .search))
+                                .tint(appTintColor)
                         }
                     }
                 }.tabViewSearchActivation(.searchTabSelection).adaptiveRootTabViewStyle()
+                    .tint(Color(uiColor: .label))
             }
-        }.toolbarVisibility(visibleRootTabs.count == 1 ? .hidden : .automatic, for: .tabBar).tint(
-            runtimeSettings.currentSnapshot(fallback: dependencies.libraryStore).appTintColor
-        ).tabBarMinimizeBehavior(runtimeSettings.minimizesTabBarOnScroll ? .onScrollDown : .never)
+        }.toolbarVisibility(visibleRootTabs.count == 1 ? .hidden : .automatic, for: .tabBar)
+            .tabBarMinimizeBehavior(runtimeSettings.minimizesTabBarOnScroll ? .onScrollDown : .never)
     }
     private func rootTabSlot(_ tab: AppTab) -> some View {
         let page = tab == .home && isShowingHiddenRootPage ? selectedTab : tab

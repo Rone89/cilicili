@@ -17,6 +17,25 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.2）
 
+### 本轮更新（2026-12-15：仿微信改造根 TabBar 图标为「未选中空心 / 选中 `.fill` 实心」与中性单色选中态（方案 A），Build 989–992）
+- **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（本地提交检查点，未推送）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2`、`CURRENT_PROJECT_VERSION = 992`。
+- **iOS 27 实测发现的关键坑点与根治方案**：
+  1. 实测 iOS 27.1 `UITabBar` 即使 SwiftUI 传入空心 SF Symbol（并设 `.environment(\.symbolVariants, .none)`），UIKit 仍会自动对所有 `isSymbolImage == true` 的符号套用 `.fill` 变体，导致未选中 Tab 被强行填实。
+  2. 实测 SwiftUI `.tint(.primary)` 桥接到 `UITabBar.tintColor` 时会被固化为当前浅色环境的静态黑色，在深色 trait 下不会自动变白。
+- **已实现改动**：
+  1. **方案 A 成对空心/实心图标与 `3x` 模板渲染器**（`bili/Sources/App/RootTabSupport.swift`）：
+     - 为 `AppTab` 拆分 `unselectedSystemImage`（空心）与 `selectedSystemImage`（实心 `.fill`）：`首页`（`house` / `house.fill`）、`动态`（`safari` / `safari.fill`）、`我的`（`person` / `person.fill`）、`收藏`（`star` / `star.fill`）、`消息`（`bell` / `bell.fill`）、`稍后再看`（`clock.badge.checkmark` / `clock.badge.checkmark.fill`）、`历史`（`clock` / `clock.fill`）、`直播`（`play.tv` / `play.tv.fill`）、`搜索` 独立搜索位维持 `magnifyingglass`。
+     - 新增 `AppTabBarIconRenderer`，将各符号以统一 `25 × 23 pt` 光学画布缓存渲染为 `3x` `.alwaysTemplate` 非符号模板图（`isSymbolImage == false`），彻底免疫 UIKit 自动填实并消除选中/未选中尺寸抖动。
+  2. **底栏中性单色与页面主题色严格隔离 + 官方 `UITab.selectedImage` 同步**（`bili/Sources/App/RootTabView.swift`、`bili/Sources/App/NativeBottomBarVisibility.swift`）：
+     - `RootTabView` 外层 `TabView` 改用动态 `.tint(Color(uiColor: .label))`，并在每个 `rootTabSlot` 与 `searchRootTabNavigationStack` 内部重新注入 `.tint(appTintColor)`，确保页面内按钮/开关/链接保留主题色，仅底栏采用深色纯白/浅色纯黑的中性单色。
+     - `NativeRootTabBarTransitionSource.syncTabBarInterfaceStyle(on:)` 同步锁定 `tabBar.tintColor = .label`，并为每个非搜索 `UITab` 写入官方 iOS 26.1+ `uiTab.image`（空心）与 `uiTab.selectedImage`（实心），滑动液态玻璃放大镜时也能实时平滑切换空心↔实心。
+  3. **像素级与在窗实测回归单测**（`biliTests/AppleHIGPartTwoNavigationAndGlassTests.swift`）：
+     - 更新 `testAppTabSymbolsAreValidAndPairOutlineUnselectedWithFilledSelected`，新增 `testLiveTabViewUsesMonochromePrimaryTintAndDistinctOutlineVsFillImages`，在真实 `UIWindowScene` 的 `UITabBarController` 上验证像素级空心/实心面积差、`UITabBarItem` 零自动填实以及 `tabBar.tintColor` 在浅色黑/深色白下的动态解析。
+- **已验证结果**（共享 `Xcode-27` 缓存，`iPhone Duo` 模拟器，Build `992`）：
+  - `AppleHIGPartTwoNavigationAndGlassTests`（4/4）与 `PortraitPlaybackModeTests/testRootTabBarStaysLightUnderDarkVideoWindowAndPopReveal` 全部 **PASSED**（`** TEST SUCCEEDED **`）。
+- **待真机/模拟器安装与目视实测**：
+  - 真机 `RCe2027` 当前仍运行 `2.1.1 (985)`，待编译安装至真机验收深浅色液态玻璃底栏观感与滑动放大镜切图表现。
+
 ### 本轮更新（2026-12-15：为应用内「检查更新」新增 GitHub 网页端限流自动降级解析，解决共享代理/NAT 出口触发 `api.github.com` 60 次/小时限流的问题，Build 987–988）
 - **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（本地提交检查点，未推送）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2`、`CURRENT_PROJECT_VERSION = 988`。
 - **已实现改动**：

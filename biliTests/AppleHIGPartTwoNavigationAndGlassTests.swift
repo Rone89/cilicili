@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 import UIKit
 import XCTest
@@ -35,17 +36,161 @@ final class AppleHIGPartTwoNavigationAndGlassTests: XCTestCase {
             .opaqueHighContrast)
     }
 
-    func testAppTabSymbolsAreValidAndUseFilledVariantsForPrimaryTabs() {
+    func testAppTabSymbolsAreValidAndPairOutlineUnselectedWithFilledSelected() {
         for tab in AppTab.allCases {
             XCTAssertNotNil(
-                UIImage(systemName: tab.systemImage),
-                "AppTab.\(tab.rawValue) symbol '\(tab.systemImage)' must exist in SF Symbols")
+                UIImage(systemName: tab.unselectedSystemImage),
+                "AppTab.\(tab.rawValue) unselected symbol '\(tab.unselectedSystemImage)' must exist in SF Symbols")
+            XCTAssertNotNil(
+                UIImage(systemName: tab.selectedSystemImage),
+                "AppTab.\(tab.rawValue) selected symbol '\(tab.selectedSystemImage)' must exist in SF Symbols")
+            XCTAssertEqual(tab.systemImage, tab.unselectedSystemImage)
+            XCTAssertEqual(tab.tabBarSystemImage(isSelected: false), tab.unselectedSystemImage)
+            XCTAssertEqual(tab.tabBarSystemImage(isSelected: true), tab.selectedSystemImage)
+            XCTAssertFalse(
+                tab.unselectedSystemImage.hasSuffix(".fill"),
+                "AppTab.\(tab.rawValue) unselected symbol must be outline, got '\(tab.unselectedSystemImage)'")
         }
-        let filledTabs: [AppTab] = [.home, .favorites, .messages, .watchLater, .live, .mine]
-        for tab in filledTabs {
+        let pairedTabs = AppTab.allCases.filter { $0 != .search }
+        for tab in pairedTabs {
             XCTAssertTrue(
-                tab.systemImage.hasSuffix(".fill"),
-                "AppTab.\(tab.rawValue) should use filled SF Symbol per Apple HIG tab-bars.md, got '\(tab.systemImage)'")
+                tab.selectedSystemImage.hasSuffix(".fill"),
+                "AppTab.\(tab.rawValue) selected symbol must use .fill variant, got '\(tab.selectedSystemImage)'")
+            XCTAssertNotEqual(tab.unselectedSystemImage, tab.selectedSystemImage)
         }
+        XCTAssertEqual(AppTab.home.unselectedSystemImage, "house")
+        XCTAssertEqual(AppTab.home.selectedSystemImage, "house.fill")
+        XCTAssertEqual(AppTab.dynamic.unselectedSystemImage, "safari")
+        XCTAssertEqual(AppTab.dynamic.selectedSystemImage, "safari.fill")
+        XCTAssertEqual(AppTab.mine.unselectedSystemImage, "person")
+        XCTAssertEqual(AppTab.mine.selectedSystemImage, "person.fill")
+        XCTAssertEqual(AppTab.history.unselectedSystemImage, "clock")
+        XCTAssertEqual(AppTab.history.selectedSystemImage, "clock.fill")
+    }
+
+    @MainActor func testLiveTabViewUsesMonochromePrimaryTintAndDistinctOutlineVsFillImages() async throws {
+        func opaquePixelCount(of image: UIImage) throws -> Int {
+            let cgImage = try XCTUnwrap(image.cgImage)
+            let width = cgImage.width
+            let height = cgImage.height
+            var pixels = [UInt8](repeating: 0, count: width * height * 4)
+            let context = try XCTUnwrap(CGContext(
+                data: &pixels, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            context.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
+            var count = 0
+            for idx in stride(from: 3, to: pixels.count, by: 4) where pixels[idx] > 32 {
+                count += 1
+            }
+            return count
+        }
+
+        // Verify template bitmaps are non-symbol (.alwaysTemplate) and filled variants have distinctly more inked pixels.
+        for tab in [AppTab.home, .dynamic, .mine, .favorites, .messages, .watchLater, .history, .live] {
+            let outline = tab.tabBarIconImage(isSelected: false)
+            let filled = tab.tabBarIconImage(isSelected: true)
+            XCTAssertFalse(outline.isSymbolImage, "Outline icon for \(tab) must not be a raw SF Symbol")
+            XCTAssertFalse(filled.isSymbolImage, "Filled icon for \(tab) must not be a raw SF Symbol")
+            XCTAssertEqual(outline.renderingMode, .alwaysTemplate)
+            XCTAssertEqual(filled.renderingMode, .alwaysTemplate)
+            XCTAssertEqual(outline.size, AppTabBarIconRenderer.canvasSize)
+            XCTAssertEqual(filled.size, AppTabBarIconRenderer.canvasSize)
+            let outlinePixels = try opaquePixelCount(of: outline)
+            let filledPixels = try opaquePixelCount(of: filled)
+            XCTAssertGreaterThan(outlinePixels, 100)
+            XCTAssertGreaterThan(
+                Double(filledPixels), Double(outlinePixels) * 1.2,
+                "Filled \(tab.selectedSystemImage) (\(filledPixels)px) must be clearly fuller than outline \(tab.unselectedSystemImage) (\(outlinePixels)px)")
+        }
+
+        final class Driver: ObservableObject {
+            @Published var selected: AppTab = .home
+        }
+        struct Harness: View {
+            @ObservedObject var driver: Driver
+            var body: some View {
+                TabView(selection: $driver.selected) {
+                    ForEach([AppTab.home, .dynamic, .mine]) { tab in
+                        Tab(value: tab) {
+                            NavigationStack {
+                                Color.clear
+                            }.tint(.pink).coordinatesRootTabBarTransitions(
+                                isDetailPresented: false, hidesRootTabBar: false, tabBarColorScheme: nil)
+                        } label: {
+                            Label {
+                                Text(tab.title)
+                            } icon: {
+                                Image(uiImage: tab.tabBarIconImage(isSelected: driver.selected == tab))
+                            }
+                        }
+                    }
+                }.tint(Color(uiColor: .label))
+            }
+        }
+
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let driver = Driver()
+        let window = UIWindow(windowScene: scene)
+        let host = UIHostingController(rootView: Harness(driver: driver))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+
+        func findTabBarController(from vc: UIViewController?) -> UITabBarController? {
+            if let tbc = vc as? UITabBarController { return tbc }
+            for child in vc?.children ?? [] {
+                if let found = findTabBarController(from: child) { return found }
+            }
+            return nil
+        }
+
+        for _ in 0..<20 where findTabBarController(from: host) == nil {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        let tabBarController = try XCTUnwrap(findTabBarController(from: host))
+        try await Task.sleep(for: .milliseconds(200))
+
+        let tabs = tabBarController.tabs
+        XCTAssertEqual(tabs.count, 3)
+
+        // Verify UIKit UITabBar keeps distinct outline image and filled selectedImage without auto-filling unselected tabs.
+        let homeUnselected = try XCTUnwrap(tabs[0].image)
+        let homeSelected = try XCTUnwrap(tabs[0].selectedImage)
+        let dynamicUnselected = try XCTUnwrap(tabs[1].image)
+        let dynamicSelected = try XCTUnwrap(tabs[1].selectedImage)
+        let mineUnselected = try XCTUnwrap(tabs[2].image)
+        let mineSelected = try XCTUnwrap(tabs[2].selectedImage)
+        XCTAssertFalse(homeUnselected.isSymbolImage)
+        XCTAssertFalse(dynamicUnselected.isSymbolImage)
+        XCTAssertFalse(mineUnselected.isSymbolImage)
+        XCTAssertGreaterThan(try opaquePixelCount(of: homeSelected), try opaquePixelCount(of: homeUnselected))
+        XCTAssertGreaterThan(try opaquePixelCount(of: dynamicSelected), try opaquePixelCount(of: dynamicUnselected))
+        XCTAssertGreaterThan(try opaquePixelCount(of: mineSelected), try opaquePixelCount(of: mineUnselected))
+
+        if let items = tabBarController.tabBar.items, items.count >= 3 {
+            let dynamicItemImg = try XCTUnwrap(items[1].image)
+            let dynamicItemSelImg = try XCTUnwrap(items[1].selectedImage)
+            XCTAssertFalse(dynamicItemImg.isSymbolImage, "UITabBarItem.image must not be mutated to SF Symbol .fill")
+            XCTAssertGreaterThan(
+                try opaquePixelCount(of: dynamicItemSelImg), try opaquePixelCount(of: dynamicItemImg),
+                "UITabBarItem must preserve distinct outline image vs filled selectedImage")
+        }
+
+        // Verify dynamic monochrome UIColor.label resolves to black in Light Mode and white in Dark Mode.
+        let lightTint = tabBarController.tabBar.tintColor.resolvedColor(
+            with: UITraitCollection(userInterfaceStyle: .light))
+        let darkTint = tabBarController.tabBar.tintColor.resolvedColor(
+            with: UITraitCollection(userInterfaceStyle: .dark))
+        var lr: CGFloat = 0, lg: CGFloat = 0, lb: CGFloat = 0, la: CGFloat = 0
+        var dr: CGFloat = 0, dg: CGFloat = 0, db: CGFloat = 0, da: CGFloat = 0
+        lightTint.getRed(&lr, green: &lg, blue: &lb, alpha: &la)
+        darkTint.getRed(&dr, green: &dg, blue: &db, alpha: &da)
+        XCTAssertLessThan(max(abs(lr - lg), abs(lg - lb)), 0.05, "Light tabBar tint must be neutral monochrome")
+        XCTAssertLessThan(max(abs(dr - dg), abs(dg - db)), 0.05, "Dark tabBar tint must be neutral monochrome")
+        XCTAssertLessThan(lr, 0.2, "Light tabBar tint should be near black, got \(lr)")
+        XCTAssertGreaterThan(dr, 0.85, "Dark tabBar tint should be near white, got \(dr)")
     }
 }

@@ -26,18 +26,38 @@ enum AppTab: String, CaseIterable, Codable, Identifiable, Hashable {
         default: title
         }
     }
-    var systemImage: String {
+    var unselectedSystemImage: String {
+        switch self {
+        case .home: "house"
+        case .dynamic: "safari"
+        case .favorites: "star"
+        case .messages: "bell"
+        case .watchLater: "clock.badge.checkmark"
+        case .history: "clock"
+        case .live: "play.tv"
+        case .mine: "person"
+        case .search: "magnifyingglass"
+        }
+    }
+    var selectedSystemImage: String {
         switch self {
         case .home: "house.fill"
-        case .dynamic: "sparkles"
+        case .dynamic: "safari.fill"
         case .favorites: "star.fill"
         case .messages: "bell.fill"
         case .watchLater: "clock.badge.checkmark.fill"
-        case .history: "clock.arrow.circlepath"
+        case .history: "clock.fill"
         case .live: "play.tv.fill"
-        case .mine: "person.crop.circle.fill"
+        case .mine: "person.fill"
         case .search: "magnifyingglass"
         }
+    }
+    var systemImage: String { unselectedSystemImage }
+    func tabBarSystemImage(isSelected: Bool) -> String {
+        isSelected ? selectedSystemImage : unselectedSystemImage
+    }
+    @MainActor func tabBarIconImage(isSelected: Bool) -> UIImage {
+        AppTabBarIconRenderer.image(for: self, isSelected: isSelected)
     }
     static let maxVisibleTabCount = 5
     var canHideFromRootTabBar: Bool { self != .home && participatesInRootTabVisibilitySettings }
@@ -69,6 +89,52 @@ enum AppTab: String, CaseIterable, Codable, Identifiable, Hashable {
         result.append(contentsOf: middle.prefix(maxMiddleCount))
         if includesSearch { result.append(.search) }
         return result
+    }
+}
+
+/// Renders SF Symbols into cached 3x template bitmaps (`isSymbolImage == false`)
+/// so iOS 26/27 `UITabBar` cannot auto-mutate unselected outline icons into `.fill`
+/// while preserving native Liquid Glass tinting and matched optical bounds.
+@MainActor enum AppTabBarIconRenderer {
+    private struct CacheKey: Hashable {
+        let tab: AppTab
+        let isSelected: Bool
+    }
+    private static var cache: [CacheKey: UIImage] = [:]
+    static let canvasSize = CGSize(width: 25, height: 23)
+    private static let symbolConfiguration = UIImage.SymbolConfiguration(
+        pointSize: 18.5, weight: .medium, scale: .medium)
+
+    static func image(for tab: AppTab, isSelected: Bool) -> UIImage {
+        let key = CacheKey(tab: tab, isSelected: isSelected)
+        if let cached = cache[key] { return cached }
+        let symbolName = tab.tabBarSystemImage(isSelected: isSelected)
+        let rendered = renderTemplateSymbol(named: symbolName)
+        cache[key] = rendered
+        return rendered
+    }
+
+    static func renderTemplateSymbol(named symbolName: String) -> UIImage {
+        guard let source = UIImage(systemName: symbolName, withConfiguration: symbolConfiguration) else {
+            return UIImage()
+        }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 3
+        format.opaque = false
+        let tintedSource = source.withTintColor(.black, renderingMode: .alwaysOriginal)
+        let rendered = UIGraphicsImageRenderer(size: canvasSize, format: format).image { _ in
+            let maxW = canvasSize.width - 1
+            let maxH = canvasSize.height - 1
+            let scaleRatio = min(1, min(maxW / max(tintedSource.size.width, 1), maxH / max(tintedSource.size.height, 1)))
+            let drawSize = CGSize(
+                width: tintedSource.size.width * scaleRatio,
+                height: tintedSource.size.height * scaleRatio)
+            let origin = CGPoint(
+                x: ((canvasSize.width - drawSize.width) * 0.5 * format.scale).rounded() / format.scale,
+                y: ((canvasSize.height - drawSize.height) * 0.5 * format.scale).rounded() / format.scale)
+            tintedSource.draw(in: CGRect(origin: origin, size: drawSize))
+        }
+        return rendered.withRenderingMode(.alwaysTemplate)
     }
 }
 

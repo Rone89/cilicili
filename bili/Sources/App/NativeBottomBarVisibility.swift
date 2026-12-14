@@ -317,6 +317,22 @@ private struct NativeRootTabBarTransitionSource: UIViewControllerRepresentable {
             @unknown default: targetStyle = .unspecified
             }
             let tabBar = tabBarController.tabBar
+            if tabBar.tintColor != UIColor.label {
+                tabBar.tintColor = .label
+            }
+            for uiTab in tabBarController.tabs {
+                guard let appTab = AppTab.allCases.first(where: { $0 != .search && $0.title == uiTab.title }) else {
+                    continue
+                }
+                let unselected = appTab.tabBarIconImage(isSelected: false)
+                let selected = appTab.tabBarIconImage(isSelected: true)
+                if uiTab.image !== unselected {
+                    uiTab.image = unselected
+                }
+                if uiTab.selectedImage !== selected {
+                    uiTab.selectedImage = selected
+                }
+            }
             if tabBar.overrideUserInterfaceStyle != targetStyle {
                 UIView.performWithoutAnimation {
                     tabBar.overrideUserInterfaceStyle = targetStyle
