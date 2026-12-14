@@ -101,9 +101,11 @@ enum AppTab: String, CaseIterable, Codable, Identifiable, Hashable {
         let isSelected: Bool
     }
     private static var cache: [CacheKey: UIImage] = [:]
-    static let canvasSize = CGSize(width: 25, height: 23)
+    static let canvasSize = CGSize(width: 27, height: 24)
+    static let symbolPointSize: CGFloat = 22
     private static let symbolConfiguration = UIImage.SymbolConfiguration(
-        pointSize: 18.5, weight: .medium, scale: .medium)
+        pointSize: symbolPointSize, weight: .semibold, scale: .medium)
+    private static let bottomBaselineInset: CGFloat = 0.5
 
     static func image(for tab: AppTab, isSelected: Bool) -> UIImage {
         let key = CacheKey(tab: tab, isSelected: isSelected)
@@ -123,15 +125,15 @@ enum AppTab: String, CaseIterable, Codable, Identifiable, Hashable {
         format.opaque = false
         let tintedSource = source.withTintColor(.black, renderingMode: .alwaysOriginal)
         let rendered = UIGraphicsImageRenderer(size: canvasSize, format: format).image { _ in
-            let maxW = canvasSize.width - 1
-            let maxH = canvasSize.height - 1
+            let maxW = canvasSize.width
+            let maxH = canvasSize.height - bottomBaselineInset
             let scaleRatio = min(1, min(maxW / max(tintedSource.size.width, 1), maxH / max(tintedSource.size.height, 1)))
             let drawSize = CGSize(
                 width: tintedSource.size.width * scaleRatio,
                 height: tintedSource.size.height * scaleRatio)
             let origin = CGPoint(
                 x: ((canvasSize.width - drawSize.width) * 0.5 * format.scale).rounded() / format.scale,
-                y: ((canvasSize.height - drawSize.height) * 0.5 * format.scale).rounded() / format.scale)
+                y: ((canvasSize.height - bottomBaselineInset - drawSize.height) * format.scale).rounded() / format.scale)
             tintedSource.draw(in: CGRect(origin: origin, size: drawSize))
         }
         return rendered.withRenderingMode(.alwaysTemplate)

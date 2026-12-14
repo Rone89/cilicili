@@ -308,6 +308,11 @@ private struct NativeRootTabBarTransitionSource: UIViewControllerRepresentable {
         /// Pins the root `UITabBar`'s interface style to the app's resolved content appearance so temporary dark
         /// window overrides on video/portrait-feed routes never turn the hidden `UITabBar` dark and cause a
         /// black-to-white flash when popping back to Light Mode Home.
+        private static let highContrastUnselectedTabTintColor = UIColor { traitCollection in
+            traitCollection.userInterfaceStyle == .dark
+                ? UIColor(white: 1.0, alpha: 0.88)
+                : UIColor(white: 0.0, alpha: 0.86)
+        }
         private func syncTabBarInterfaceStyle(on tabBarController: UITabBarController) {
             let targetStyle: UIUserInterfaceStyle
             switch tabBarColorScheme {
@@ -319,6 +324,9 @@ private struct NativeRootTabBarTransitionSource: UIViewControllerRepresentable {
             let tabBar = tabBarController.tabBar
             if tabBar.tintColor != UIColor.label {
                 tabBar.tintColor = .label
+            }
+            if tabBar.unselectedItemTintColor !== Self.highContrastUnselectedTabTintColor {
+                tabBar.unselectedItemTintColor = Self.highContrastUnselectedTabTintColor
             }
             for uiTab in tabBarController.tabs {
                 guard let appTab = AppTab.allCases.first(where: { $0 != .search && $0.title == uiTab.title }) else {

@@ -17,6 +17,21 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.2）
 
+### 本轮更新（2026-12-15：升级根 TabBar 图标至 22pt `.semibold` 粗线、紧贴底边基线对齐与微信同款高对比未选中墨色（方案 1），Build 994–995）
+- **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（本地提交检查点，未推送）；Build `994` 完成 `iPhone Duo` 模拟器 5 项单测验证，Build `995` 完成真机 Release 构建安装，当前全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2`、`CURRENT_PROJECT_VERSION = 995`。
+- **已实现改动**：
+  1. **原生 SF Symbols 光学尺寸与基线升级**（`bili/Sources/App/RootTabSupport.swift`）：
+     - `AppTabBarIconRenderer` 由 `18.5 pt / .medium`（`25 × 23 pt` 居中）升级为 **`22 pt / .semibold`**（`27 × 24 pt` 底部基线对齐，`bottomBaselineInset = 0.5 pt`），图标更饱满厚实且紧贴中文标签，保持 `3x` `.alwaysTemplate` 非符号模板图特性防 UIKit 自动填实。
+  2. **微信同款高对比度未选中墨色**（`bili/Sources/App/NativeBottomBarVisibility.swift`）：
+     - `NativeRootTabBarTransitionSource.syncTabBarInterfaceStyle(on:)` 在保持 `tabBar.tintColor = .label` 与原生液态玻璃材质不变的前提下，设置动态 `tabBar.unselectedItemTintColor`（浅色模式 `rgba(0,0,0,0.86)` 锐利炭黑、深色模式 `rgba(1,1,1,0.88)` 亮白），消除系统默认 `~52%` 淡灰在半透玻璃上的发虚发灰感。
+  3. **更新回归单测**（`biliTests/AppleHIGPartTwoNavigationAndGlassTests.swift`）：
+     - 扩展 `testLiveTabViewUsesMonochromePrimaryTintAndDistinctOutlineVsFillImages`，新增对 `unselectedItemTintColor` 浅色/深色动态高对比解析与 `22 pt` / `27 × 24 pt` 规格的断言。
+- **已验证与已安装结果**（共享 `Xcode-27` 缓存）：
+  - `AppleHIGPartTwoNavigationAndGlassTests`（4/4）与 `PortraitPlaybackModeTests/testRootTabBarStaysLightUnderDarkVideoWindowAndPopReveal` 全部 **PASSED**（`** TEST SUCCEEDED **`，Build `994`）。
+  - **真机**：Build `2.2 (995)`（Release，Bundle ID `nsk-1695.v-team.cn`）已完成无签名编译、重签校验、无线安装并在 `RCe2027`（UDID `00008160-001C311028434036`）拉起运行。
+- **待真机目视验收**：
+  - 待用户在真机 `RCe2027` 深浅色模式下验收升级后的 22pt `.semibold` 粗线与高对比未选中墨色观感；`iPhone Duo` 模拟器当前仍运行 Build `959`。
+
 ### 本轮更新（2026-12-15：仿微信改造根 TabBar 图标为「未选中空心 / 选中 `.fill` 实心」与中性单色选中态（方案 A），Build 989–993）
 - **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（本地提交检查点，未推送）；Build `992` 完成 `iPhone Duo` 模拟器验证，Build `993` 完成真机 Release 构建安装，当前全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2`、`CURRENT_PROJECT_VERSION = 993`。
 - **iOS 27 实测发现的关键坑点与根治方案**：

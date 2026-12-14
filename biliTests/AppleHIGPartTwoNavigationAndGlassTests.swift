@@ -192,5 +192,20 @@ final class AppleHIGPartTwoNavigationAndGlassTests: XCTestCase {
         XCTAssertLessThan(max(abs(dr - dg), abs(dg - db)), 0.05, "Dark tabBar tint must be neutral monochrome")
         XCTAssertLessThan(lr, 0.2, "Light tabBar tint should be near black, got \(lr)")
         XCTAssertGreaterThan(dr, 0.85, "Dark tabBar tint should be near white, got \(dr)")
+
+        // Verify unselectedItemTintColor uses high-contrast monochrome (matching WeChat crisp ink, not muddy 50% gray).
+        let unselectedTint = try XCTUnwrap(tabBarController.tabBar.unselectedItemTintColor)
+        let lightUnselected = unselectedTint.resolvedColor(with: UITraitCollection(userInterfaceStyle: .light))
+        let darkUnselected = unselectedTint.resolvedColor(with: UITraitCollection(userInterfaceStyle: .dark))
+        var ulr: CGFloat = 0, ulg: CGFloat = 0, ulb: CGFloat = 0, ula: CGFloat = 0
+        var udr: CGFloat = 0, udg: CGFloat = 0, udb: CGFloat = 0, uda: CGFloat = 0
+        lightUnselected.getRed(&ulr, green: &ulg, blue: &ulb, alpha: &ula)
+        darkUnselected.getRed(&udr, green: &udg, blue: &udb, alpha: &uda)
+        XCTAssertLessThan(ulr, 0.15)
+        XCTAssertGreaterThanOrEqual(ula, 0.84)
+        XCTAssertGreaterThan(udr, 0.90)
+        XCTAssertGreaterThanOrEqual(uda, 0.84)
+        XCTAssertEqual(AppTabBarIconRenderer.symbolPointSize, 22)
+        XCTAssertEqual(AppTabBarIconRenderer.canvasSize, CGSize(width: 27, height: 24))
     }
 }
