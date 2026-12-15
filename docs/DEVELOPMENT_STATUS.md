@@ -4,9 +4,9 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 与 `origin/main` 同步于 `v2.2`（Build `986`，标签 `v2.2`）
-- **当前最新版本**：`2.2`（Build `986`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2
-- **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`22.35 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`57b94a9106525243a0a06396c7f72d0c7aab8d1ac3981a9c35832d4d026fb9be`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 与 `origin/main` 同步于 `v2.2.1`（Build `1008`，标签 `v2.2.1`）
+- **当前最新版本**：`2.2.1`（Build `1008`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.1
+- **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`22.51 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`7f551c00f3f7fa5ac17bf11d489d9b94780ec35b4c922f37b9990ca7818d1122`）
 - **开发环境与约束**：
   - Xcode `27.1`，共享缓存 `build/DerivedData/Xcode-27`（通过 `python3 Scripts/build-cache.py run -- ...` 持锁复用）
   - 默认本地测试模拟器：`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`）；`iPhone Duo`（iOS 27.1，UDID `04780036-FD65-4893-BEC1-1401DD821C06`）仅在明确要求测试 Duo 时使用
@@ -15,7 +15,24 @@
 
 ---
 
-## 近期开发与发版记录（v2.0.3 – v2.2）
+## 近期开发与发版记录（v2.0.3 – v2.2.1）
+
+### 本轮更新（2026-12-15：升级版本至 2.2.1、推送至 main 并发布 GitHub Release v2.2.1，Build 1008）
+- **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`，标签 `v2.2.1`；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.1`、`CURRENT_PROJECT_VERSION = 1008`。
+- **发布产物与校验**：
+  - 未签名 Release IPA：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`22.51 MiB` / `23,607,783` bytes，Bundle ID `com.rayc.cilicili`，最低系统 `iOS 26.1+`，已清理共享产物残留并校验无 `_CodeSignature` 与 `embedded.mobileprovision`、`codesign -dv` 确认未签名，SHA-256：`7f551c00f3f7fa5ac17bf11d489d9b94780ec35b4c922f37b9990ca7818d1122`）。
+  - 完整源码归档：`build/release-unsigned-ipa/cilicili-v2.2.1-source.zip`（基于 `v2.2.1` 标签由 `git archive` 生成，不含 `.git`、签名凭据与构建缓存）及 `.sha256` 校验文件一并上传至 GitHub Release `v2.2.1`。
+- **核心汇总（对比 `v2.2` / Build `986`）**：
+  - **检查更新防限流**：`api.github.com` 遭遇 `403 / 429` 限流时自动无缝降级解析 GitHub 网页端 Releases / Assets / Atom Feed，彻底解决共享代理/NAT 出口检查更新受限问题。
+  - **底部 TabBar 质感升级**：采用「未选中空心 / 选中 `.fill` 实心」中性单色图标（免疫 iOS 27 自动填实，保留页面内主题色），升级至 `22 pt .semibold` 粗线与底部基线对齐，并采用高对比度未选中墨色提升液态玻璃底栏清晰度。
+  - **直播详情页全面重构与起播全链路提速**：
+    - 视觉与交互：按 Apple HIG 统一顶部安全区反馈胶囊、离线未开播柔和封面舞台、底栏去重与聊天流沉浸延展、iPhone Duo / iPad 横屏左右双栏与单层横屏设置抽屉；移除正常开播时的「直播中」徽标；直播弹幕列表改为「上新下旧」并配顶部未读回新胶囊；主播头像对齐视频详情页角标菜单并移除独立关注按钮；底栏新增「发弹幕」入口及完整发送/风控提示/2 秒冷却闭环；修复直播画面弹幕被黑边裁切的问题，覆盖整个视频播放器区域。
+    - 竖屏窗口与画质管理：新增「竖屏直播默认 16:9 窗口」开关（默认开启，排除 Duo/iPad 横屏双栏），限制仅视频区域外拖动才缩放窗口并彻底消除弹幕区拖动相对滚动；我的页播放设置新增「直播默认画质」（分 Wi-Fi / 蜂窝网络）并将视频/直播画质行统一改为标题后内联单色 `wifi` / `cellularbars` 符号。
+    - 起播提速：取消包含 fMP4 在内的首帧前强行 seek 与首帧停顿等待、新增同规格多 CDN `.m3u8` 并发极速测优与死节点降权、缩短慢启动换线阈值并改按真实媒体缓冲判定、首帧前延后辅助请求、进房点击即预拉流并支持无表面提前建流。
+  - **可自定义视频封面比例（同步占位骨架屏）**：我的页首页设置新增「视频封面比例」（`16:9` 默认 / `16:10` / `4:3`），全应用首页四套布局、搜索、动态（列表/瀑布流/等高网格）、UP 主空间/收藏夹预览、视频详情相关推荐、历史/收藏/稍后再看列表及全部对应加载骨架屏/占位组件同步按比例缩放。
+- **已验证与待确认项**：
+  - 上述各项改动已在 Build `988`–`1007` 分别通过对应单元测试套件验证，本次 Build `1008` 仅做版本号升版与未签名 Release IPA 干净打包并校验产物完整无签名。
+  - 真机 `RCe2027` 当前已安装 Build `2.2 (1007)`（全部功能代码与 `v2.2.1` 一致，仅版本号相差 `2.2.1 / 1008`），`iPhone Duo` 模拟器当前运行 Build `1002`。
 
 ### 本轮更新（2026-12-15：新增「视频封面比例」设置项（支持 `16:9` 默认 / `16:10` / `4:3`），全应用视频封面卡片与对应骨架屏/占位组件同步联动，Build 1007）
 - **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（本地提交检查点，未推送）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2`、`CURRENT_PROJECT_VERSION = 1007`。
