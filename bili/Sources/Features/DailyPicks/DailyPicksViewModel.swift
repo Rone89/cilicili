@@ -14,7 +14,44 @@ nonisolated struct DailyPicksPipelineResult: Sendable {
     let poolCache: DailyPicksDailyPoolCache
 }
 
+nonisolated struct DailyPicksSignalFetchOutcome: Sendable {
+    let label: String
+    let items: [DailyPicksSignalEntry]
+    let didFail: Bool
+}
+
+nonisolated struct DailyPicksCandidateFetchOutcome: Sendable {
+    let label: String
+    let items: [DailyPicksCandidate]
+    let didFail: Bool
+}
+
 nonisolated enum DailyPicksPipeline {
+    /// Executes independent async operations concurrently using detached `Task`s instead of `withTaskGroup`,
+    /// avoiding an Xcode 27 / iOS 27.1 Release WMO `swift::TaskGroup::offer` crash under default `@MainActor` isolation.
+    private static func runConcurrently<Result: Sendable>(
+        _ operations: [@Sendable () async -> Result]
+    ) async -> [Result] {
+        guard !operations.isEmpty else { return [] }
+        let tasks: [Task<Result, Never>] = operations.map { operation in
+            Task.detached(priority: .userInitiated) {
+                await operation()
+            }
+        }
+        return await withTaskCancellationHandler {
+            var results: [Result] = []
+            results.reserveCapacity(tasks.count)
+            for task in tasks {
+                results.append(await task.value)
+            }
+            return results
+        } onCancel: {
+            for task in tasks {
+                task.cancel()
+            }
+        }
+    }
+
     static func fetchAndGenerate(
         api: any DailyPicksAPIClientProtocol,
         dayKey: String,
@@ -32,27 +69,45 @@ nonisolated enum DailyPicksPipeline {
 
         // Stage 1: Collect read-only personal signals concurrently when signed in.
         if isSignedIn {
-            await withTaskGroup(of: (String, [DailyPicksSignalEntry], Bool).self) { group in
-                group.addTask {
-                    do { return ("观看历史", try await api.fetchDailyPicksHistorySignals(maxPages: 3, pageSize: 30), false) }
-                    catch { return ("观看历史", [], true) }
-                }
-                group.addTask {
-                    do { return ("收藏夹", try await api.fetchDailyPicksFavoriteSignals(limit: 40), false) }
-                    catch { return ("收藏夹", [], true) }
-                }
-                group.addTask {
-                    do { return ("稍后再看", try await api.fetchDailyPicksWatchLaterSignals(), false) }
-                    catch { return ("稍后再看", [], true) }
-                }
-                group.addTask {
-                    do { return ("关注列表", try await api.fetchDailyPicksFollowingSignals(), false) }
-                    catch { return ("关注列表", [], true) }
-                }
-                for await (label, items, didFail) in group {
-                    signals.append(contentsOf: items)
-                    if didFail { degradedSources.append(label) }
-                }
+            let signalOperations: [@Sendable () async -> DailyPicksSignalFetchOutcome] = [
+                {
+                    do {
+                        let items = try await api.fetchDailyPicksHistorySignals(maxPages: 3, pageSize: 30)
+                        return DailyPicksSignalFetchOutcome(label: "观看历史", items: items, didFail: false)
+                    } catch {
+                        return DailyPicksSignalFetchOutcome(label: "观看历史", items: [], didFail: true)
+                    }
+                },
+                {
+                    do {
+                        let items = try await api.fetchDailyPicksFavoriteSignals(limit: 40)
+                        return DailyPicksSignalFetchOutcome(label: "收藏夹", items: items, didFail: false)
+                    } catch {
+                        return DailyPicksSignalFetchOutcome(label: "收藏夹", items: [], didFail: true)
+                    }
+                },
+                {
+                    do {
+                        let items = try await api.fetchDailyPicksWatchLaterSignals()
+                        return DailyPicksSignalFetchOutcome(label: "稍后再看", items: items, didFail: false)
+                    } catch {
+                        return DailyPicksSignalFetchOutcome(label: "稍后再看", items: [], didFail: true)
+                    }
+                },
+                {
+                    do {
+                        let items = try await api.fetchDailyPicksFollowingSignals()
+                        return DailyPicksSignalFetchOutcome(label: "关注列表", items: items, didFail: false)
+                    } catch {
+                        return DailyPicksSignalFetchOutcome(label: "关注列表", items: [], didFail: true)
+                    }
+                },
+            ]
+            let outcomes = await runConcurrently(signalOperations)
+            try Task.checkCancellation()
+            for outcome in outcomes {
+                signals.append(contentsOf: outcome.items)
+                if outcome.didFail { degradedSources.append(outcome.label) }
             }
         }
 
@@ -64,48 +119,71 @@ nonisolated enum DailyPicksPipeline {
         })?.bvid
 
         // Stage 2: Fetch multi-source candidate pool concurrently with graceful per-source degradation.
-        var allCandidates: [DailyPicksCandidate] = []
-        await withTaskGroup(of: (String, [DailyPicksCandidate], Bool).self) { group in
-            group.addTask {
-                do { return ("热门", try await api.fetchDailyPicksPopularCandidates(pages: 2), false) }
-                catch { return ("热门", [], true) }
-            }
-            group.addTask {
-                do { return ("全站榜", try await api.fetchDailyPicksRankingCandidates(regionID: 0, limit: 40), false) }
-                catch { return ("全站榜", [], true) }
-            }
-            group.addTask {
-                do { return ("每周必看", try await api.fetchDailyPicksWeeklyMustWatchCandidates(), false) }
-                catch { return ("每周必看", [], true) }
-            }
-            group.addTask {
-                do { return ("个性化推荐", try await api.fetchDailyPicksRecommendCandidates(limit: 20), false) }
-                catch { return ("个性化推荐", [], true) }
-            }
-            for regionID in topRegionIDs {
-                let label = "\(DailyPicksRegion.primary(for: regionID)?.title ?? "分区")榜"
-                group.addTask {
-                    do {
-                        return (label, try await api.fetchDailyPicksRankingCandidates(regionID: regionID, limit: 25), false)
-                    } catch {
-                        return (label, [], true)
-                    }
+        var candidateOperations: [@Sendable () async -> DailyPicksCandidateFetchOutcome] = [
+            {
+                do {
+                    let items = try await api.fetchDailyPicksPopularCandidates(pages: 2)
+                    return DailyPicksCandidateFetchOutcome(label: "热门", items: items, didFail: false)
+                } catch {
+                    return DailyPicksCandidateFetchOutcome(label: "热门", items: [], didFail: true)
                 }
-            }
-            if let seedBVID = relatedSeedBVID {
-                group.addTask {
-                    do {
-                        return ("相关延伸", try await api.fetchDailyPicksRelatedCandidates(seedBVID: seedBVID, limit: 16), false)
-                    } catch {
-                        return ("相关延伸", [], true)
-                    }
+            },
+            {
+                do {
+                    let items = try await api.fetchDailyPicksRankingCandidates(regionID: 0, limit: 40)
+                    return DailyPicksCandidateFetchOutcome(label: "全站榜", items: items, didFail: false)
+                } catch {
+                    return DailyPicksCandidateFetchOutcome(label: "全站榜", items: [], didFail: true)
                 }
-            }
+            },
+            {
+                do {
+                    let items = try await api.fetchDailyPicksWeeklyMustWatchCandidates()
+                    return DailyPicksCandidateFetchOutcome(label: "每周必看", items: items, didFail: false)
+                } catch {
+                    return DailyPicksCandidateFetchOutcome(label: "每周必看", items: [], didFail: true)
+                }
+            },
+            {
+                do {
+                    let items = try await api.fetchDailyPicksRecommendCandidates(limit: 20)
+                    return DailyPicksCandidateFetchOutcome(label: "个性化推荐", items: items, didFail: false)
+                } catch {
+                    return DailyPicksCandidateFetchOutcome(label: "个性化推荐", items: [], didFail: true)
+                }
+            },
+        ]
 
-            for await (label, items, didFail) in group {
-                allCandidates.append(contentsOf: items)
-                if didFail { degradedSources.append(label) }
+        for regionID in topRegionIDs {
+            let label = "\(DailyPicksRegion.primary(for: regionID)?.title ?? "分区")榜"
+            candidateOperations.append {
+                do {
+                    let items = try await api.fetchDailyPicksRankingCandidates(regionID: regionID, limit: 25)
+                    return DailyPicksCandidateFetchOutcome(label: label, items: items, didFail: false)
+                } catch {
+                    return DailyPicksCandidateFetchOutcome(label: label, items: [], didFail: true)
+                }
             }
+        }
+
+        if let seedBVID = relatedSeedBVID {
+            candidateOperations.append {
+                do {
+                    let items = try await api.fetchDailyPicksRelatedCandidates(seedBVID: seedBVID, limit: 16)
+                    return DailyPicksCandidateFetchOutcome(label: "相关延伸", items: items, didFail: false)
+                } catch {
+                    return DailyPicksCandidateFetchOutcome(label: "相关延伸", items: [], didFail: true)
+                }
+            }
+        }
+
+        let candidateOutcomes = await runConcurrently(candidateOperations)
+        try Task.checkCancellation()
+
+        var allCandidates: [DailyPicksCandidate] = []
+        for outcome in candidateOutcomes {
+            allCandidates.append(contentsOf: outcome.items)
+            if outcome.didFail { degradedSources.append(outcome.label) }
         }
 
         let dedupedCandidates = DailyPicksScoringEngine.deduplicate(allCandidates)
@@ -153,7 +231,8 @@ nonisolated enum DailyPicksPipeline {
     private let nowProvider: @Sendable () -> Date
 
     private var cachedPool: DailyPicksDailyPoolCache?
-    private var activeTask: Task<Void, Never>?
+    private var activeFetchTask: Task<DailyPicksPipelineResult, Error>?
+    private var activeRequestToken = UUID()
     private var noticeDismissTask: Task<Void, Never>?
     private var cancellables: Set<AnyCancellable> = []
     private var lastObservedAccountKey: String = ""
@@ -176,7 +255,7 @@ nonisolated enum DailyPicksPipeline {
     }
 
     deinit {
-        activeTask?.cancel()
+        activeFetchTask?.cancel()
         noticeDismissTask?.cancel()
     }
 
@@ -275,11 +354,15 @@ nonisolated enum DailyPicksPipeline {
     }
 
     func clearLocalCache() {
-        activeTask?.cancel()
+        activeFetchTask?.cancel()
+        activeFetchTask = nil
+        activeRequestToken = UUID()
         diskStore.clearAll()
         cachedPool = nil
         snapshot = nil
         errorMessage = nil
+        isLoading = false
+        isRefreshing = false
         Haptics.light()
         presentNotice(.info, "已清空本地每日必看缓存")
     }
@@ -312,7 +395,10 @@ nonisolated enum DailyPicksPipeline {
         isPullRefresh: Bool,
         rotateExcluded: Set<String>? = nil
     ) async {
-        activeTask?.cancel()
+        activeFetchTask?.cancel()
+        let requestToken = UUID()
+        activeRequestToken = requestToken
+
         let now = nowProvider()
         let dayKey = DailyPicksDayKey.string(for: now)
         let isSignedIn = sessionStore.isLoggedIn
@@ -345,7 +431,7 @@ nonisolated enum DailyPicksPipeline {
         errorMessage = nil
 
         let api = self.api
-        let task = Task<DailyPicksPipelineResult, Error> {
+        let fetchTask = Task.detached(priority: .userInitiated) {
             try await DailyPicksPipeline.fetchAndGenerate(
                 api: api,
                 dayKey: dayKey,
@@ -358,10 +444,15 @@ nonisolated enum DailyPicksPipeline {
                 configuration: configuration,
                 now: now)
         }
+        activeFetchTask = fetchTask
 
         do {
-            let result = try await task.value
-            try Task.checkCancellation()
+            let result = try await withTaskCancellationHandler {
+                try await fetchTask.value
+            } onCancel: {
+                fetchTask.cancel()
+            }
+            guard activeRequestToken == requestToken else { return }
             if result.snapshot.isEmpty, !excluded.isEmpty {
                 presentNotice(.info, "今日新鲜候选已看完，可在右上角菜单重置今日批次")
             } else {
@@ -377,6 +468,7 @@ nonisolated enum DailyPicksPipeline {
         } catch is CancellationError {
             // Preserve current UI state when superseded.
         } catch {
+            guard activeRequestToken == requestToken else { return }
             if snapshot == nil {
                 errorMessage = "生成每日必看失败：\(error.localizedDescription)"
             } else {
@@ -384,8 +476,11 @@ nonisolated enum DailyPicksPipeline {
             }
         }
 
-        isLoading = false
-        isRefreshing = false
+        if activeRequestToken == requestToken {
+            activeFetchTask = nil
+            isLoading = false
+            isRefreshing = false
+        }
     }
 
     private func resolvedPoolCache(dayKey: String, accountMID: Int?, isSignedIn: Bool) -> DailyPicksDailyPoolCache? {

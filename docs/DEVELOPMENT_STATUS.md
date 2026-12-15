@@ -17,6 +17,24 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.1）
 
+### 本轮更新（2026-12-15：修复真机打开「每日必看」时 `swift::TaskGroup::offer` 空指针闪退并部署 Build 1010 至真机 RCe2027）
+- **分支与版本**：独立 worktree `/Users/rayc/Desktop/ccswift/.worktrees/daily-picks`，分支 `feat/daily-picks-mvp`（本地提交检查点，未推送、未合入 `main`）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.1`、`CURRENT_PROJECT_VERSION = 1010`。
+- **根因定位（来自 `RCe2027` 崩溃日志 `bili-2026-12-15-233548.ips` + dSYM `atos` 符号化）**：
+  - 崩溃发生在 `com.apple.root.user-initiated-qos.cooperative` 队列的 `libswift_Concurrency.dylib` `swift::TaskGroup::offer`（`EXC_BAD_ACCESS / KERN_INVALID_ADDRESS at 0x20`），同时其他协作线程正在解码 `DailyPicksRawVideoDTO`。
+  - 在 `SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor` + `SWIFT_APPROACHABLE_CONCURRENCY = YES` + Release WMO（`-O`）下，`DailyPicksPipeline.fetchAndGenerate` 使用 3 元组 `withTaskGroup` 且从 `@MainActor` `Task` 继承调用方隔离，触发了 Xcode 27 / iOS 27.1 运行时 `TaskGroup::offer` 崩溃；同时 `DailyPicksViewModel.generateFromNetwork` 此前未将请求任务绑定至 `activeFetchTask` 取消令牌。
+- **已实现改动**：
+  1. **彻底移除 `DailyPicksPipeline` 中的两处 `withTaskGroup`**（`bili/Sources/Features/DailyPicks/DailyPicksViewModel.swift`）：
+     - 新增具名 `Sendable` 结果结构体 `DailyPicksSignalFetchOutcome` / `DailyPicksCandidateFetchOutcome` 与 `runConcurrently` 辅助函数，改用独立 `Task.detached(priority: .userInitiated)` 数组并发执行 + `withTaskCancellationHandler` 协同取消。
+     - `DailyPicksViewModel.generateFromNetwork` 改由 `Task.detached(priority: .userInitiated)` 在后台线程执行全管线，并补齐 `activeFetchTask` 与 `activeRequestToken` 防止并发刷新竞态覆盖 loading 状态。
+  2. **补充已登录双阶段并发回归单测**（`biliTests/DailyPicksTests.swift`）：
+     - 新增 `testSignedInPipelineRunsBothStagesConcurrentlyWithoutTaskGroupAndDegradesPartialSignalFailures`，验证无 `TaskGroup` 下的两阶段并发采样、部分接口降级与本地已看过滤。
+- **已验证与已安装结果**（共享 `Xcode-27` 缓存，Build `1010`）：
+  - **单元测试**（`iPhone Duo` 模拟器）：`DailyPicksTests`（6/6）与 `HomeFeedModeSwitchTests`（8/8）共 **14/14 PASSED**（`** TEST SUCCEEDED **`）。
+  - **Release 二进制校验**：`nm` 核验 `DailyPicksPipeline` 中 `TaskGroup` 符号数为 `0`。
+  - **真机 `RCe2027`**：已完成 Build `2.2.1 (1010)` 无签名 Release 编译，经临时副本使用 `~/Desktop/18pm证书` 保留原包名 `nsk-1695.v-team.cn` 重签校验、无线安装并拉起运行（UDID `00008160-001C311028434036`）。
+- **待真机实测确认**：
+  - 待用户在真机 `RCe2027` 切换至首页「每日必看」确认零闪退并顺利渲染今日必看与分区精选。
+
 ### 本轮更新（2026-12-15：独立 worktree 开发首页「每日必看」一期 MVP——纯原生本地画像打分引擎、全站/分区榜与每周必看接口、当日防重复秒级换一批，Build 1009）
 - **分支与版本**：独立 worktree `/Users/rayc/Desktop/ccswift/.worktrees/daily-picks`，分支 `feat/daily-picks-mvp`（基于 `a4b2df87` / `v2.2.1`，本地提交检查点，未推送、未合入 `main`）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.1`、`CURRENT_PROJECT_VERSION = 1009`。
 - **已实现改动（独立原创原生 Swift 设计，纯本地只读信号）**：

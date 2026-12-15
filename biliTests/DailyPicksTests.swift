@@ -240,6 +240,31 @@ final class DailyPicksTests: XCTestCase {
         XCTAssertTrue(MineSearchCatalog.search("每日必看").contains(where: { $0.route == .homeAndSearchSettings }))
     }
 
+    func testSignedInPipelineRunsBothStagesConcurrentlyWithoutTaskGroupAndDegradesPartialSignalFailures() async throws {
+        let mockAPI = MockDailyPicksAPIClient(failWeekly: true, failFavorites: true, includeSignedInSignals: true)
+        let result = try await DailyPicksPipeline.fetchAndGenerate(
+            api: mockAPI,
+            dayKey: "2025-12-15",
+            isSignedIn: true,
+            accountMID: 88,
+            localWatchedBVIDs: ["BV1pop1"],
+            blockedOwnerMIDs: [],
+            excludedBVIDs: [],
+            previousBatchIndex: 0,
+            configuration: DailyPicksScoringConfiguration(),
+            now: Self.fixedNow)
+
+        XCTAssertEqual(result.snapshot.todayPicks.count, 6)
+        XCTAssertFalse(result.snapshot.regionSections.isEmpty)
+        XCTAssertEqual(result.snapshot.profileSummary.historySampleCount, 1)
+        XCTAssertEqual(result.snapshot.profileSummary.followingCount, 1)
+        XCTAssertTrue(result.snapshot.degradedSources.contains("收藏夹"))
+        XCTAssertTrue(result.snapshot.degradedSources.contains("每周必看"))
+        XCTAssertFalse(result.snapshot.allDisplayedVideos.contains(where: { $0.video.bvid == "BV1pop1" }))
+        let relatedCount = await mockAPI.relatedFetchCount
+        XCTAssertEqual(relatedCount, 1)
+    }
+
     private static func makeCandidate(
         bvid: String,
         tid: Int,
@@ -264,16 +289,40 @@ final class DailyPicksTests: XCTestCase {
 
 private actor MockDailyPicksAPIClient: DailyPicksAPIClientProtocol {
     private(set) var popularFetchCount = 0
+    private(set) var relatedFetchCount = 0
     let failWeekly: Bool
+    let failFavorites: Bool
+    let includeSignedInSignals: Bool
 
-    init(failWeekly: Bool) {
+    init(failWeekly: Bool, failFavorites: Bool = false, includeSignedInSignals: Bool = false) {
         self.failWeekly = failWeekly
+        self.failFavorites = failFavorites
+        self.includeSignedInSignals = includeSignedInSignals
     }
 
-    func fetchDailyPicksHistorySignals(maxPages: Int, pageSize: Int) async throws -> [DailyPicksSignalEntry] { [] }
-    func fetchDailyPicksFavoriteSignals(limit: Int) async throws -> [DailyPicksSignalEntry] { [] }
+    func fetchDailyPicksHistorySignals(maxPages: Int, pageSize: Int) async throws -> [DailyPicksSignalEntry] {
+        guard includeSignedInSignals else { return [] }
+        return [
+            DailyPicksSignalEntry(
+                bvid: "BV1seedHist", aid: 77, title: "Swift 架构设计实战",
+                ownerMID: 8188, ownerName: "科技导师", tid: 188, tname: "科技", duration: 600,
+                timestamp: Date(timeIntervalSince1970: 1_765_750_000), completionRatio: 0.85, kind: .history)
+        ]
+    }
+    func fetchDailyPicksFavoriteSignals(limit: Int) async throws -> [DailyPicksSignalEntry] {
+        if failFavorites { throw BiliAPIError.missingPayload }
+        return []
+    }
     func fetchDailyPicksWatchLaterSignals() async throws -> [DailyPicksSignalEntry] { [] }
-    func fetchDailyPicksFollowingSignals() async throws -> [DailyPicksSignalEntry] { [] }
+    func fetchDailyPicksFollowingSignals() async throws -> [DailyPicksSignalEntry] {
+        guard includeSignedInSignals else { return [] }
+        return [
+            DailyPicksSignalEntry(
+                bvid: nil, aid: nil, title: "榜UP 1",
+                ownerMID: 8000 + 188 * 100 + 1, ownerName: "榜UP 1", tid: nil, tname: nil, duration: nil,
+                timestamp: Date(timeIntervalSince1970: 1_765_800_000), completionRatio: nil, kind: .following)
+        ]
+    }
 
     func fetchDailyPicksPopularCandidates(pages: Int) async throws -> [DailyPicksCandidate] {
         popularFetchCount += 1
@@ -320,6 +369,9 @@ private actor MockDailyPicksAPIClient: DailyPicksAPIClientProtocol {
     }
 
     func fetchDailyPicksRecommendCandidates(limit: Int) async throws -> [DailyPicksCandidate] { [] }
-    func fetchDailyPicksRelatedCandidates(seedBVID: String, limit: Int) async throws -> [DailyPicksCandidate] { [] }
+    func fetchDailyPicksRelatedCandidates(seedBVID: String, limit: Int) async throws -> [DailyPicksCandidate] {
+        relatedFetchCount += 1
+        return []
+    }
     func addDailyPickToWatchLater(aid: Int) async throws {}
 }
