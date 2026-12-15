@@ -4,20 +4,25 @@ import XCTest
 @testable import bili
 
 @MainActor final class LiveDanmakuRenderStoreTests: XCTestCase {
-    func testChatFollowsLatestOnlyAfterUserReturnsToBottom() {
+    func testChatFollowsLatestOnlyAfterUserReturnsToTop() {
         var state = LiveRoomChatFollowState()
         XCTAssertTrue(state.shouldScrollToLatest)
-        state.update(phase: .interacting, distanceToBottom: 140)
-        state.update(phase: .decelerating, distanceToBottom: 90)
+        state.update(phase: .interacting, distanceFromLatest: 140)
+        state.update(phase: .decelerating, distanceFromLatest: 90)
         XCTAssertFalse(state.shouldScrollToLatest)
-        state.update(phase: .idle, distanceToBottom: 90)
+        state.update(phase: .idle, distanceFromLatest: 90)
         XCTAssertFalse(state.followsLatest)
-        state.update(phase: .animating, distanceToBottom: 0)
-        state.update(phase: .idle, distanceToBottom: 0)
+        state.update(phase: .animating, distanceFromLatest: 0)
+        state.update(phase: .idle, distanceFromLatest: 0)
         XCTAssertFalse(state.followsLatest)
-        state.update(phase: .interacting, distanceToBottom: 40)
-        state.update(phase: .idle, distanceToBottom: 8)
+        state.update(phase: .interacting, distanceFromLatest: 40)
+        state.update(phase: .idle, distanceFromLatest: 8)
         XCTAssertTrue(state.shouldScrollToLatest)
+    }
+    func testChatDisplayOrderPlacesNewestDanmakuAtTopAndOlderBelow() {
+        let chronological = [makeItem(id: "old-1"), makeItem(id: "mid-2"), makeItem(id: "new-3")]
+        let displayed = LiveRoomChatDisplayOrder.newestFirst(ArraySlice(chronological))
+        XCTAssertEqual(displayed.map(\.id), ["new-3", "mid-2", "old-1"])
     }
     func testChatFollowStateTracksUnreadCountWhileScrolledAwayAndResetsOnJumpOrReturn() {
         var state = LiveRoomChatFollowState()
@@ -26,8 +31,8 @@ import XCTest
         XCTAssertEqual(state.unreadCount, 0)
         XCTAssertEqual(state.jumpToLatestTitle, "最新弹幕")
 
-        state.update(phase: .interacting, distanceToBottom: 120)
-        state.update(phase: .idle, distanceToBottom: 120)
+        state.update(phase: .interacting, distanceFromLatest: 120)
+        state.update(phase: .idle, distanceFromLatest: 120)
         XCTAssertFalse(state.followsLatest)
 
         let burst = initial + [makeItem(id: "m3"), makeItem(id: "m4"), makeItem(id: "m5")]
@@ -45,15 +50,15 @@ import XCTest
         XCTAssertEqual(state.unreadCount, 0)
         XCTAssertEqual(state.jumpToLatestTitle, "最新弹幕")
 
-        state.update(phase: .interacting, distanceToBottom: 100)
-        state.update(phase: .idle, distanceToBottom: 100)
+        state.update(phase: .interacting, distanceFromLatest: 100)
+        state.update(phase: .idle, distanceFromLatest: 100)
         let overflow = (1...105).map { makeItem(id: "o-\($0)") }
         state.recordVisibleItems(ArraySlice(overflow))
         XCTAssertGreaterThan(state.unreadCount, 99)
         XCTAssertEqual(state.jumpToLatestTitle, "99+ 条新弹幕")
 
-        state.update(phase: .interacting, distanceToBottom: 10)
-        state.update(phase: .idle, distanceToBottom: 10)
+        state.update(phase: .interacting, distanceFromLatest: 10)
+        state.update(phase: .idle, distanceFromLatest: 10)
         XCTAssertTrue(state.followsLatest)
         XCTAssertEqual(state.unreadCount, 0)
     }

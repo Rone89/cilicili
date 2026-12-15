@@ -282,9 +282,11 @@ struct LiveRoomFullscreenStatusBarView: View {
             .biliLiquidGlassForeground(shadowOpacity: 0.20)
     }
     @ViewBuilder private func leadingTitlePill(height: CGFloat) -> some View {
-        let statusLabel = viewModel.isLive ? "直播中" : "未开播"
+        let accessibilityText = viewModel.isLive ? headerText : "未开播，\(headerText)"
         let content = HStack(spacing: 7) {
-            LiveRoomStatusBadge(isLive: viewModel.isLive, style: .onMedia)
+            if !viewModel.isLive {
+                LiveRoomStatusBadge(isLive: false, style: .onMedia)
+            }
             Text(headerText)
                 .font(.footnote.weight(.semibold))
                 .dynamicTypeSize(...DynamicTypeSize.accessibility1)
@@ -292,7 +294,7 @@ struct LiveRoomFullscreenStatusBarView: View {
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .shadow(color: .black.opacity(0.40), radius: 2, y: 1)
-        }.padding(.leading, 8).padding(.trailing, 12).frame(height: height)
+        }.padding(.leading, viewModel.isLive ? 12 : 8).padding(.trailing, 12).frame(height: height)
         if let onOpenAnchorProfile {
             Button {
                 onOpenAnchorProfile(viewModel.anchorOwner)
@@ -301,12 +303,12 @@ struct LiveRoomFullscreenStatusBarView: View {
             }.buttonStyle(.plain)
                 .biliPlayerClearGlass(interactive: true, in: Capsule())
                 .biliPlayerExpandedHitTarget(metrics: metrics)
-                .accessibilityLabel("\(statusLabel)，\(headerText)")
+                .accessibilityLabel(accessibilityText)
                 .accessibilityHint("打开主播主页")
         } else {
             content.biliPlayerClearGlass(interactive: false, in: Capsule())
                 .accessibilityElement(children: .combine)
-                .accessibilityLabel("\(statusLabel)，\(headerText)")
+                .accessibilityLabel(accessibilityText)
         }
     }
 }

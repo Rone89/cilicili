@@ -17,6 +17,22 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.2）
 
+### 本轮更新（2026-12-15：直播间移除「直播中」状态标识、弹幕改为「上新下旧」，并完成 iPhone Duo 模拟器与真机 RCe2027 双端部署，Build 997–1000）
+- **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（本地提交检查点，未推送）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2`、`CURRENT_PROJECT_VERSION = 1000`。
+- **已实现改动**：
+  1. **移除直播间「直播中」状态标识**（`bili/Sources/Features/Live/LivePlayerAccessory.swift`、`LiveRoomShellContentView.swift`）：
+     - 竖屏主播条（`LiveRoomBelowPlayerAnchorStrip`）、宽屏双栏主播卡（`LiveRoomSplitLayoutView`）与全屏顶部标题胶囊（`LiveRoomFullscreenStatusBarView`）在正常开播（`viewModel.isLive == true`）时不再渲染 `LiveRoomStatusBadge` 或「直播中」提示，界面更克制清爽；仅在 `!viewModel.isLive` 时保留「未开播」标识。
+  2. **直播弹幕列表改为「上面是新的、下面是旧的」**（`bili/Sources/Features/Live/LiveRoomShellContentView.swift`、`biliTests/LiveDanmakuRenderStoreTests.swift`）：
+     - 新增 `LiveRoomChatDisplayOrder.newestFirst(_:)`，在保留 `LiveDanmakuRenderStore.chatItems` 时序存储不变的前提下，列表按倒序渲染（最新实时弹幕置顶显示，旧弹幕与历史弹幕向下延伸）。
+     - 切换初始锚点与自动跟随目标至顶部 `topAnchorID`（`.defaultScrollAnchor(.top, for: .initialOffset)` + `contentOffset.y + contentInsets.top` 距顶判定），下翻旧弹幕暂停跟随时，顶部弹出 Liquid Glass 回新胶囊（`arrow.up.to.line` + 动态未读条数 `N 条新弹幕` / `99+ 条新弹幕`），点击平滑跳回顶部最新弹幕。
+     - 同步更新 `LiveDanmakuRenderStoreTests` 并新增 `testChatDisplayOrderPlacesNewestDanmakuAtTopAndOlderBelow`。
+- **已验证与已安装结果**（共享 `Xcode-27` 缓存）：
+  - **单元测试**（`iPhone Duo` 模拟器，Build `999`）：`AppleHIGPartFourDynamicArticleLiveTests`（4/4）、`AppleHIGPartFifteenCraftTests`（4/4）、`LiveDanmakuRenderStoreTests`（18/18）、`LiveRoomPlaybackLifecycleTests`（9/9）共 **35/35 PASSED**（`** TEST SUCCEEDED **`）。
+  - **`iPhone Duo` 模拟器**：已安装并拉起 **Build `2.2 (999)`**（Debug，Bundle ID `cc.bili`，UDID `04780036-FD65-4893-BEC1-1401DD821C06`）。
+  - **真机 `RCe2027`**：已完成无签名 Release 构建并通过 `sign_and_install_ios.sh` 保留原包名 `nsk-1695.v-team.cn` 重签校验、无线安装并拉起 **Build `2.2 (1000)`**（UDID `00008160-001C311028434036`）。
+- **待双端目视验收**：
+  - 待用户在真机 `RCe2027` 与 `iPhone Duo` 模拟器验收直播间去「直播中」状态、上新下旧弹幕列表与顶部回新胶囊、去重底栏沉浸滚动、反馈胶囊及 Duo 展开左右分栏效果。
+
 ### 本轮更新（2026-12-15：按 Apple HIG 全面优化直播详情页：反馈闭环、直播/未开播标识、底栏去重与聊天沉浸滚动、iPhone Duo/iPad 宽屏左右双栏、横屏单层设置与无障碍精修，Build 996）
 - **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（本地提交检查点，未推送）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2`、`CURRENT_PROJECT_VERSION = 996`。
 - **已实现改动**：
