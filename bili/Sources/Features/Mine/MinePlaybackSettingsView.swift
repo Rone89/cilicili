@@ -6,6 +6,29 @@ nonisolated enum PlaybackDiagnosticsPresentationPolicy {
     static let usesInlineAV1HardwareProbeDetail = true
 }
 
+nonisolated enum MinePlaybackQualityNetworkKind: String, Equatable, Sendable {
+    case wifi
+    case cellular
+
+    var symbolName: String {
+        switch self {
+        case .wifi: "wifi"
+        case .cellular: "cellularbars"
+        }
+    }
+
+    var accessibilityNetworkTitle: String {
+        switch self {
+        case .wifi: "Wi-Fi"
+        case .cellular: "蜂窝网络"
+        }
+    }
+
+    func accessibilityLabel(for title: String) -> String {
+        "\(title)（\(accessibilityNetworkTitle)）"
+    }
+}
+
 struct MinePlaybackSettingsView: View {
     enum Mode: Equatable { case user, developer }
     @Environment(\.restrictsHomeFeedLayoutToAdaptiveGrid) private var showsLargeScreenRotationSettings
@@ -96,17 +119,24 @@ struct MinePlaybackSettingsView: View {
         }
         Section("画质与解码") {
             videoQualityPicker(
-                "默认画质", get: { libraryStore.preferredVideoQuality }, set: { libraryStore.setPreferredVideoQuality($0) })
+                "视频默认画质", network: .wifi, get: { libraryStore.preferredVideoQuality },
+                set: { libraryStore.setPreferredVideoQuality($0) }
+            )
+            .accessibilityIdentifier("mine.settings.playback.videoWifiQuality")
             videoQualityPicker(
-                "蜂窝网络画质", get: { libraryStore.cellularPreferredVideoQuality },
-                set: { libraryStore.setCellularPreferredVideoQuality($0) })
+                "视频默认画质", network: .cellular, get: { libraryStore.cellularPreferredVideoQuality },
+                set: { libraryStore.setCellularPreferredVideoQuality($0) }
+            )
+            .accessibilityIdentifier("mine.settings.playback.videoCellularQuality")
             liveQualityPicker(
-                "直播默认画质（Wi-Fi）", get: { libraryStore.preferredLiveQuality },
-                set: { libraryStore.setPreferredLiveQuality($0) })
+                "直播默认画质", network: .wifi, get: { libraryStore.preferredLiveQuality },
+                set: { libraryStore.setPreferredLiveQuality($0) }
+            )
             .accessibilityIdentifier("mine.settings.playback.liveWifiQuality")
             liveQualityPicker(
-                "直播默认画质（蜂窝网络）", get: { libraryStore.cellularPreferredLiveQuality },
-                set: { libraryStore.setCellularPreferredLiveQuality($0) })
+                "直播默认画质", network: .cellular, get: { libraryStore.cellularPreferredLiveQuality },
+                set: { libraryStore.setCellularPreferredLiveQuality($0) }
+            )
             .accessibilityIdentifier("mine.settings.playback.liveCellularQuality")
             NavigationLink {
                 VideoCodecSelectionSettingsView(libraryStore: libraryStore).bottomBarBackButton()
@@ -143,25 +173,46 @@ struct MinePlaybackSettingsView: View {
             .accessibilityIdentifier("mine.settings.playback.subtitlePreference")
         }
     }
-    private func videoQualityPicker(_ title: String, get: @escaping () -> Int?, set: @escaping (Int?) -> Void)
-        -> some View
-    {
-        MineSettingsMenuPicker(title, get: { get() ?? 0 }, set: { set($0 == 0 ? nil : $0) }) {
+    private func videoQualityPicker(
+        _ title: String, network: MinePlaybackQualityNetworkKind, get: @escaping () -> Int?,
+        set: @escaping (Int?) -> Void
+    ) -> some View {
+        Picker(selection: Binding(get: { get() ?? 0 }, set: { set($0 == 0 ? nil : $0) })) {
             Text(LibraryStore.videoQualityTitle(nil)).tag(0)
             ForEach(LibraryStore.supportedVideoQualities, id: \.self) { quality in
                 Text(LibraryStore.videoQualityTitle(quality)).tag(quality)
             }
+        } label: {
+            qualityPickerLabel(title, network: network)
         }
+        .pickerStyle(.menu)
     }
-    private func liveQualityPicker(_ title: String, get: @escaping () -> Int?, set: @escaping (Int?) -> Void)
-        -> some View
-    {
-        MineSettingsMenuPicker(title, get: { get() ?? 0 }, set: { set($0 == 0 ? nil : $0) }) {
+    private func liveQualityPicker(
+        _ title: String, network: MinePlaybackQualityNetworkKind, get: @escaping () -> Int?,
+        set: @escaping (Int?) -> Void
+    ) -> some View {
+        Picker(selection: Binding(get: { get() ?? 0 }, set: { set($0 == 0 ? nil : $0) })) {
             Text(LibraryStore.liveQualityTitle(nil)).tag(0)
             ForEach(LibraryStore.supportedLiveQualities, id: \.self) { quality in
                 Text(LibraryStore.liveQualityTitle(quality)).tag(quality)
             }
+        } label: {
+            qualityPickerLabel(title, network: network)
         }
+        .pickerStyle(.menu)
+    }
+    private func qualityPickerLabel(_ title: String, network: MinePlaybackQualityNetworkKind) -> some View {
+        HStack(spacing: 6) {
+            Text(title)
+            Image(systemName: network.symbolName)
+                .font(.footnote.weight(.medium))
+                .symbolRenderingMode(.monochrome)
+                .foregroundStyle(.secondary)
+                .frame(minWidth: 16, alignment: .center)
+                .accessibilityHidden(true)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(network.accessibilityLabel(for: title))
     }
     private var playbackCDNLink: some View {
         NavigationLink {

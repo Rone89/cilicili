@@ -472,8 +472,25 @@ import XCTest
         XCTAssertNil(reloadedAuto.preferredLiveQuality)
 
         XCTAssertTrue(
+            MineSearchCatalog.search("视频默认画质").contains(where: { $0.route == .playbackSettings }),
+            "Mine search should surface playback settings for video default quality queries")
+        XCTAssertTrue(
             MineSearchCatalog.search("直播默认画质").contains(where: { $0.route == .playbackSettings }),
             "Mine search should surface playback settings for live default quality queries")
+        XCTAssertEqual(MinePlaybackQualityNetworkKind.wifi.symbolName, "wifi")
+        XCTAssertEqual(MinePlaybackQualityNetworkKind.cellular.symbolName, "cellularbars")
+        XCTAssertEqual(
+            MinePlaybackQualityNetworkKind.wifi.accessibilityLabel(for: "视频默认画质"),
+            "视频默认画质（Wi-Fi）")
+        XCTAssertEqual(
+            MinePlaybackQualityNetworkKind.cellular.accessibilityLabel(for: "视频默认画质"),
+            "视频默认画质（蜂窝网络）")
+        XCTAssertEqual(
+            MinePlaybackQualityNetworkKind.wifi.accessibilityLabel(for: "直播默认画质"),
+            "直播默认画质（Wi-Fi）")
+        XCTAssertEqual(
+            MinePlaybackQualityNetworkKind.cellular.accessibilityLabel(for: "直播默认画质"),
+            "直播默认画质（蜂窝网络）")
     }
     private func makeViewModel(defaults: UserDefaults, keychainService: String) -> LiveRoomViewModel {
         let libraryStore = LibraryStore(userDefaults: defaults)

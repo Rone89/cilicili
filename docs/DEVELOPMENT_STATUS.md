@@ -17,6 +17,19 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.2）
 
+### 本轮更新（2026-12-15：播放设置默认画质行统一改为「视频默认画质 / 直播默认画质」并采用标题后内联单色 SF Symbol（`wifi` / `cellularbars`）区分网络，暂未编译）
+- **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（本地提交检查点，未推送）；按用户要求本轮仅改代码不编译，暂保持 `CURRENT_PROJECT_VERSION = 1004`（下次编译前再按规则统一升至 `1005`）。
+- **已实现改动**：
+  1. **视频/直播默认画质标题统一与内联网络符号**（`bili/Sources/Features/Mine/MinePlaybackSettingsView.swift`）：
+     - 新增 `MinePlaybackQualityNetworkKind`（`.wifi` → `wifi` / `"Wi-Fi"`，`.cellular` → `cellularbars` / `"蜂窝网络"`）。
+     - 将「默认画质」「蜂窝网络画质」「直播默认画质（Wi-Fi）」「直播默认画质（蜂窝网络）」四行统一精简为「视频默认画质」「直播默认画质」紧跟内联纯单色 `.secondary` SF Symbol（`wifi` / `cellularbars`，最小槽宽 `16pt` 居中对齐、支持 Dynamic Type 缩放），保持全页左侧纯文字对齐基线并释放约 80pt 横向空间避免长画质选值挤压。
+     - 为四行保留完整 VoiceOver 语义标签（`视频默认画质（Wi-Fi）`、`视频默认画质（蜂窝网络）`、`直播默认画质（Wi-Fi）`、`直播默认画质（蜂窝网络）`）并补齐 `videoWifiQuality` / `videoCellularQuality` 无障碍标识符。
+  2. **搜索关键词与单元测试补充**（`bili/Sources/Features/Mine/MineView.swift`、`biliTests/LiveRoomPlaybackLifecycleTests.swift`）：
+     - `MineSearchCatalog` 增补 `"视频默认画质"`、`"视频默认画质（Wi-Fi）"`、`"视频默认画质（蜂窝网络）"`、`"Wi-Fi视频画质"`、`"蜂窝视频画质"` 等关键词并兼容旧词搜索。
+     - 补充单测校验 `MinePlaybackQualityNetworkKind` 符号映射、四项 VoiceOver 语义标签及设置搜索命中。
+- **未验证 / 待编译与设备验收**：
+  - 按用户指令本轮未执行 `xcodebuild` 编译、单元测试或设备安装；下次编译前需将 `CURRENT_PROJECT_VERSION` 统一递增至 `1005` 并运行 `LiveRoomPlaybackLifecycleTests` 验证后部署真机 `RCe2027` 与模拟器。
+
 ### 本轮更新（2026-12-15：新增「竖屏直播默认 16:9 窗口」开关（默认开启，排除 Duo 内屏横屏与 iPad 横屏分栏）并彻底消除拖动弹幕区缩放竖屏直播窗口时的相对滚动，Build 1004）
 - **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（本地提交检查点，未推送）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2`、`CURRENT_PROJECT_VERSION = 1004`。
 - **已实现改动**：
