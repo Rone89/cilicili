@@ -25,10 +25,12 @@
      - 新增 `LiveDanmakuCanvasPolicy`，将横屏全屏 `topInset` 对齐点播页的 `0`（原为 `28`）、竖屏 `8`，`bottomInset` 保持横屏 `84` / 竖屏 `54`，让 `DanmakuOverlayView` 直接铺满整个播放器容器（无论 19.5:9 横屏黑边、Duo 展开全屏、竖屏直播或铺满填充模式，均由用户弹幕显示区域预设统一控制范围）。
   2. **补充回归单测**（`biliTests/LiveDanmakuRenderStoreTests.swift`）：
      - 新增 `testLiveDanmakuCanvasUsesFullPlayerAreaWithoutLetterboxCropping`，断言 19.5:9 横屏、iPhone Duo 展开态与 9:16 竖屏流外边距均为 `EdgeInsets()`，且横竖屏 `topInset`/`bottomInset` 对齐点播标准。
-- **已验证结果**（共享 `Xcode-27` 缓存，`iPhone Duo` 模拟器，Build `1002`）：
-  - `LiveDanmakuRenderStoreTests`（19/19）与 `LiveRoomPlaybackLifecycleTests`（10/10）共 **29/29 PASSED**（`** TEST SUCCEEDED **`）。
-- **待真机 / 模拟器安装验收**：
-  - 本轮 Build `1002` 尚未安装至真机 `RCe2027` 或 `iPhone Duo` 模拟器（双端当前均运行 Build `1001`），待用户需要安装时按规则保持构建号部署验收。
+- **已验证与已安装结果**（共享 `Xcode-27` 缓存，Build `1002`）：
+  - **单元测试**（`iPhone Duo` 模拟器）：`LiveDanmakuRenderStoreTests`（19/19）与 `LiveRoomPlaybackLifecycleTests`（10/10）共 **29/29 PASSED**（`** TEST SUCCEEDED **`）。
+  - **`iPhone Duo` 模拟器**：已保持 Build `2.2 (1002)` 完成 Debug 构建、安装并拉起运行（`cc.bili`，UDID `04780036-FD65-4893-BEC1-1401DD821C06`）。
+  - **真机 `RCe2027`**：已保持 Build `2.2 (1002)` 完成无签名 Release 编译，使用 `~/Desktop/18pm证书` 保留原包名 `nsk-1695.v-team.cn` 重签校验、无线安装并拉起运行（UDID `00008160-001C311028434036`）。
+- **待双端目视验收**：
+  - 待用户在真机 `RCe2027` 与 `iPhone Duo` 模拟器验收直播间弹幕覆盖完整视频容器（含横屏左右/上下黑边与竖屏流）效果。
 
 ### 本轮更新（2026-12-15：直播间主播头像对齐视频详情页角标菜单并移除独立关注按钮，底部工具栏新增「发弹幕」入口与完整直播发弹幕闭环，Build 1001）
 - **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（本地提交检查点，未推送）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2`、`CURRENT_PROJECT_VERSION = 1001`。
