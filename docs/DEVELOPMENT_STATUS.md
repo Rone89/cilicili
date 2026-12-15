@@ -35,10 +35,12 @@
      - `PlayerStateViewModel` 新增 `prepareForImmediateLiveStartup()`，直播拿到流地址后不等 `LiveRoomSurfaceHost` SwiftUI 树挂载完即可先行 `engine.prepare` 建流拉首段，且 `attachSurface` 命中已就绪媒体时零 `Task.yield()` 立即 `startPreparedPlayback()`（AirPlay 路由下自动让回常规路径）。
   6. **补齐单元测试**（`biliTests/LivePlaybackExperimentsTests.swift`）：
      - 更新并新增 `testLiveHLSFastStartDisablesStallWaitOnlyDuringDirectLiveStartup`、`testDirectLiveHLSDefersInitialLiveEdgeSeekForBothFMP4AndTS`、`testSlowStartupRouteSwitchFindsEquivalentFMP4OnADistinctHostAndAllowsSwitchWithoutBufferedMedia`、`testFastProberPromotesFastestValidHLSHostAndMarksDeadNodeFailed` 与 `testLiveRoomPreloadCenterDeduplicatesFetchAndPromotesFastestNode`。
-- **已验证结果**（共享 `Xcode-27` 缓存，`iPhone Duo` 模拟器，Build `1006`）：
-  - `AppleHIGPartFourDynamicArticleLiveTests`（5/5）、`LiveDanmakuRenderStoreTests`（19/19）、`LivePlaybackExperimentsTests`（20/20，跳过 `main` 既有无关失败用例 `testLiveRoomAutomaticallyEntersFullscreenOnlyForTheFirstPortraitSource`）与 `LiveRoomPlaybackLifecycleTests`（11/11）共 **55/55 PASSED**（`** TEST SUCCEEDED **`）。
-- **待真机 / 模拟器安装验收**：
-  - Build `1006`（累积包含 Build `1005` 画质图标/手势边界优化 + Build `1006` 直播起播全链路提速）尚未安装至设备（真机 `RCe2027` 当前运行 Build `1004`，`iPhone Duo` 模拟器运行 Build `1002`），待用户需要安装时按规则保持构建号部署并实测弱网/常规 Wi-Fi 直播首帧速度。
+- **已验证与已安装结果**（共享 `Xcode-27` 缓存，Build `1006`）：
+  - **单元测试**（`iPhone Duo` 模拟器）：`AppleHIGPartFourDynamicArticleLiveTests`（5/5）、`LiveDanmakuRenderStoreTests`（19/19）、`LivePlaybackExperimentsTests`（20/20，跳过 `main` 既有无关失败用例 `testLiveRoomAutomaticallyEntersFullscreenOnlyForTheFirstPortraitSource`）与 `LiveRoomPlaybackLifecycleTests`（11/11）共 **55/55 PASSED**（`** TEST SUCCEEDED **`）。
+  - **真机 `RCe2027`**：已保持 Build `2.2 (1006)` 完成无签名 Release 编译，使用 `~/Desktop/18pm证书` 保留原包名 `nsk-1695.v-team.cn` 重签校验、无线安装并拉起运行（UDID `00008160-001C311028434036`）。
+- **待验收与未安装项**：
+  - 待用户在真机 `RCe2027` 实测验收 Build `1005`（设置页视频/直播默认画质内联 `wifi` / `cellularbars` 符号 + 直播仅视频区域外拖动缩放竖屏窗口）与 Build `1006`（直播起播全链路提速：Wi-Fi / 蜂窝首帧耗时与慢节点切线表现）。
+  - `iPhone Duo` 模拟器当前仍运行 Build `1002`，待需要时按规则保持构建号部署。
 
 ### 本轮更新（2026-12-15：直播竖屏窗口缩放限制为仅拖动视频区域以外触发，并与画质内联网络符号改动合并编译验证，Build 1005）
 - **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（本地提交检查点，未推送）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2`、`CURRENT_PROJECT_VERSION = 1005`。
