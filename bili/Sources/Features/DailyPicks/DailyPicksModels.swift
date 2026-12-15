@@ -164,6 +164,57 @@ nonisolated struct DailyPicksSignalEntry: Codable, Hashable, Sendable {
     let timestamp: Date
     let completionRatio: Double?
     let kind: DailyPicksSignalKind
+    let tags: [String]
+
+    init(
+        bvid: String?,
+        aid: Int?,
+        title: String,
+        ownerMID: Int?,
+        ownerName: String?,
+        tid: Int?,
+        tname: String?,
+        duration: Int?,
+        timestamp: Date,
+        completionRatio: Double?,
+        kind: DailyPicksSignalKind,
+        tags: [String] = []
+    ) {
+        self.bvid = bvid
+        self.aid = aid
+        self.title = title
+        self.ownerMID = ownerMID
+        self.ownerName = ownerName
+        self.tid = tid
+        self.tname = tname
+        self.duration = duration
+        self.timestamp = timestamp
+        self.completionRatio = completionRatio
+        self.kind = kind
+        self.tags = tags
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        bvid = try c.decodeIfPresent(String.self, forKey: .bvid)
+        aid = try c.decodeIfPresent(Int.self, forKey: .aid)
+        title = try c.decode(String.self, forKey: .title)
+        ownerMID = try c.decodeIfPresent(Int.self, forKey: .ownerMID)
+        ownerName = try c.decodeIfPresent(String.self, forKey: .ownerName)
+        tid = try c.decodeIfPresent(Int.self, forKey: .tid)
+        tname = try c.decodeIfPresent(String.self, forKey: .tname)
+        duration = try c.decodeIfPresent(Int.self, forKey: .duration)
+        timestamp = try c.decode(Date.self, forKey: .timestamp)
+        completionRatio = try c.decodeIfPresent(Double.self, forKey: .completionRatio)
+        kind = try c.decode(DailyPicksSignalKind.self, forKey: .kind)
+        tags = (try? c.decodeIfPresent([String].self, forKey: .tags)) ?? []
+    }
+
+    func withTags(_ nextTags: [String]) -> DailyPicksSignalEntry {
+        DailyPicksSignalEntry(
+            bvid: bvid, aid: aid, title: title, ownerMID: ownerMID, ownerName: ownerName, tid: tid, tname: tname,
+            duration: duration, timestamp: timestamp, completionRatio: completionRatio, kind: kind, tags: nextTags)
+    }
 }
 
 /// Compact Codable video representation stored inside Daily Picks snapshots and daily candidate caches.
@@ -229,13 +280,53 @@ nonisolated struct DailyPicksCandidate: Codable, Hashable, Sendable {
     let sources: [DailyPicksSourceKind]
     let rankPosition: Int?
     let weeklyIssueTitle: String?
+    let tags: [String]
 
     var bvid: String { video.bvid }
+
+    init(
+        video: DailyPicksStoredVideo,
+        tid: Int?,
+        tname: String?,
+        sources: [DailyPicksSourceKind],
+        rankPosition: Int?,
+        weeklyIssueTitle: String?,
+        tags: [String] = []
+    ) {
+        self.video = video
+        self.tid = tid
+        self.tname = tname
+        self.sources = sources
+        self.rankPosition = rankPosition
+        self.weeklyIssueTitle = weeklyIssueTitle
+        self.tags = tags
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        video = try c.decode(DailyPicksStoredVideo.self, forKey: .video)
+        tid = try c.decodeIfPresent(Int.self, forKey: .tid)
+        tname = try c.decodeIfPresent(String.self, forKey: .tname)
+        sources = try c.decode([DailyPicksSourceKind].self, forKey: .sources)
+        rankPosition = try c.decodeIfPresent(Int.self, forKey: .rankPosition)
+        weeklyIssueTitle = try c.decodeIfPresent(String.self, forKey: .weeklyIssueTitle)
+        tags = (try? c.decodeIfPresent([String].self, forKey: .tags)) ?? []
+    }
+
+    func withTags(_ nextTags: [String]) -> DailyPicksCandidate {
+        DailyPicksCandidate(
+            video: video, tid: tid, tname: tname, sources: sources, rankPosition: rankPosition,
+            weeklyIssueTitle: weeklyIssueTitle, tags: nextTags)
+    }
 
     func merged(with other: DailyPicksCandidate) -> DailyPicksCandidate {
         var combinedSources = sources
         for source in other.sources where !combinedSources.contains(source) {
             combinedSources.append(source)
+        }
+        var combinedTags = tags
+        for tag in other.tags where !combinedTags.contains(tag) {
+            combinedTags.append(tag)
         }
         let bestRank: Int? = switch (rankPosition, other.rankPosition) {
         case (let lhs?, let rhs?): min(lhs, rhs)
@@ -272,7 +363,8 @@ nonisolated struct DailyPicksCandidate: Codable, Hashable, Sendable {
             tname: (tname?.isEmpty == false) ? tname : other.tname,
             sources: combinedSources,
             rankPosition: bestRank,
-            weeklyIssueTitle: weeklyIssueTitle ?? other.weeklyIssueTitle)
+            weeklyIssueTitle: weeklyIssueTitle ?? other.weeklyIssueTitle,
+            tags: combinedTags)
     }
 
     private func maxOptional(_ lhs: Int?, _ rhs: Int?) -> Int? {
@@ -285,6 +377,87 @@ nonisolated struct DailyPicksCandidate: Codable, Hashable, Sendable {
     }
 }
 
+/// Point-in-time engagement snapshot stored locally per BVID to measure real 24-hour growth velocity.
+nonisolated struct DailyPicksStatSample: Codable, Equatable, Sendable {
+    let bvid: String
+    let capturedAt: Date
+    let view: Int
+    let favorite: Int
+    let reply: Int
+    let coin: Int
+    let like: Int
+}
+
+nonisolated struct DailyPicksGrowthMetric: Codable, Hashable, Sendable {
+    let viewDeltaPer24h: Double
+    let favoriteDeltaPer24h: Double
+    let replyDeltaPer24h: Double
+    let velocityScore: Double
+    let isEstimated: Bool
+    let badgeText: String
+}
+
+nonisolated struct DailyPicksWeightedTag: Identifiable, Codable, Hashable, Sendable {
+    var id: String { name }
+    let name: String
+    let weight: Double
+    let isRealTag: Bool
+}
+
+nonisolated struct DailyPicksRegionStat: Identifiable, Codable, Hashable, Sendable {
+    var id: Int { regionID }
+    let regionID: Int
+    let title: String
+    let systemImage: String
+    let share: Double
+    let sampleCount: Int
+}
+
+nonisolated struct DailyPicksOwnerStat: Identifiable, Codable, Hashable, Sendable {
+    var id: Int { mid }
+    let mid: Int
+    let name: String
+    let sampleCount: Int
+    let isFollowed: Bool
+}
+
+nonisolated enum DailyPicksProfileWindow: String, CaseIterable, Identifiable, Sendable {
+    case week
+    case month
+    case all
+
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .week: "近一周"
+        case .month: "近一月"
+        case .all: "全部"
+        }
+    }
+    var lookbackDays: Double {
+        switch self {
+        case .week: 7
+        case .month: 30
+        case .all: 90
+        }
+    }
+}
+
+nonisolated struct DailyPicksProfileInsights: Codable, Equatable, Sendable {
+    let topTags: [DailyPicksWeightedTag]
+    let regionBreakdown: [DailyPicksRegionStat]
+    let topOwners: [DailyPicksOwnerStat]
+    /// 24-bucket local-hour viewing histogram (`0...23`).
+    let hourlyDistribution: [Int]
+    let peakHourRangeLabel: String?
+    let averageCompletionRate: Double?
+    let realTagSampledCount: Int
+
+    static let empty = DailyPicksProfileInsights(
+        topTags: [], regionBreakdown: [], topOwners: [], hourlyDistribution: Array(repeating: 0, count: 24),
+        peakHourRangeLabel: nil, averageCompletionRate: nil, realTagSampledCount: 0)
+}
+
 nonisolated struct DailyPicksScoredVideo: Identifiable, Codable, Hashable, Sendable {
     var id: String { video.bvid }
     let video: DailyPicksStoredVideo
@@ -293,9 +466,45 @@ nonisolated struct DailyPicksScoredVideo: Identifiable, Codable, Hashable, Senda
     let score: Double
     let reasonText: String
     let sourceLabels: [String]
+    let growthMetric: DailyPicksGrowthMetric?
+
+    init(
+        video: DailyPicksStoredVideo,
+        primaryRegionID: Int,
+        primaryRegionTitle: String,
+        score: Double,
+        reasonText: String,
+        sourceLabels: [String],
+        growthMetric: DailyPicksGrowthMetric? = nil
+    ) {
+        self.video = video
+        self.primaryRegionID = primaryRegionID
+        self.primaryRegionTitle = primaryRegionTitle
+        self.score = score
+        self.reasonText = reasonText
+        self.sourceLabels = sourceLabels
+        self.growthMetric = growthMetric
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        video = try c.decode(DailyPicksStoredVideo.self, forKey: .video)
+        primaryRegionID = try c.decode(Int.self, forKey: .primaryRegionID)
+        primaryRegionTitle = try c.decode(String.self, forKey: .primaryRegionTitle)
+        score = try c.decode(Double.self, forKey: .score)
+        reasonText = try c.decode(String.self, forKey: .reasonText)
+        sourceLabels = try c.decode([String].self, forKey: .sourceLabels)
+        growthMetric = try? c.decodeIfPresent(DailyPicksGrowthMetric.self, forKey: .growthMetric)
+    }
 
     var videoItem: VideoItem {
         video.toVideoItem(recommendReasonOverride: reasonText)
+    }
+
+    func withReasonText(_ nextReason: String) -> DailyPicksScoredVideo {
+        DailyPicksScoredVideo(
+            video: video, primaryRegionID: primaryRegionID, primaryRegionTitle: primaryRegionTitle,
+            score: score, reasonText: nextReason, sourceLabels: sourceLabels, growthMetric: growthMetric)
     }
 }
 
@@ -315,6 +524,36 @@ nonisolated struct DailyPicksProfileSummary: Codable, Equatable, Sendable {
     let followingCount: Int
     let topRegionTitles: [String]
     let preferredDurationSeconds: Int?
+    let insights: DailyPicksProfileInsights?
+
+    init(
+        historySampleCount: Int,
+        favoriteCount: Int,
+        watchLaterCount: Int,
+        followingCount: Int,
+        topRegionTitles: [String],
+        preferredDurationSeconds: Int?,
+        insights: DailyPicksProfileInsights? = nil
+    ) {
+        self.historySampleCount = historySampleCount
+        self.favoriteCount = favoriteCount
+        self.watchLaterCount = watchLaterCount
+        self.followingCount = followingCount
+        self.topRegionTitles = topRegionTitles
+        self.preferredDurationSeconds = preferredDurationSeconds
+        self.insights = insights
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        historySampleCount = try c.decode(Int.self, forKey: .historySampleCount)
+        favoriteCount = try c.decode(Int.self, forKey: .favoriteCount)
+        watchLaterCount = try c.decode(Int.self, forKey: .watchLaterCount)
+        followingCount = try c.decode(Int.self, forKey: .followingCount)
+        topRegionTitles = try c.decode([String].self, forKey: .topRegionTitles)
+        preferredDurationSeconds = try c.decodeIfPresent(Int.self, forKey: .preferredDurationSeconds)
+        insights = try? c.decodeIfPresent(DailyPicksProfileInsights.self, forKey: .insights)
+    }
 
     var totalSignalCount: Int {
         historySampleCount + favoriteCount + watchLaterCount + followingCount
@@ -329,17 +568,67 @@ nonisolated struct DailyPicksSnapshot: Codable, Equatable, Sendable {
     let accountMID: Int?
     let profileSummary: DailyPicksProfileSummary
     let todayPicks: [DailyPicksScoredVideo]
+    let growthPicks: [DailyPicksScoredVideo]
+    let hasMeasuredGrowthSnapshots: Bool
     let regionSections: [DailyPicksSection]
     let degradedSources: [String]
     let shownBVIDsToday: [String]
     let hasRemainingCandidates: Bool
 
+    init(
+        dayKey: String,
+        generatedAt: Date,
+        batchIndex: Int,
+        isSignedIn: Bool,
+        accountMID: Int?,
+        profileSummary: DailyPicksProfileSummary,
+        todayPicks: [DailyPicksScoredVideo],
+        growthPicks: [DailyPicksScoredVideo] = [],
+        hasMeasuredGrowthSnapshots: Bool = false,
+        regionSections: [DailyPicksSection],
+        degradedSources: [String],
+        shownBVIDsToday: [String],
+        hasRemainingCandidates: Bool
+    ) {
+        self.dayKey = dayKey
+        self.generatedAt = generatedAt
+        self.batchIndex = batchIndex
+        self.isSignedIn = isSignedIn
+        self.accountMID = accountMID
+        self.profileSummary = profileSummary
+        self.todayPicks = todayPicks
+        self.growthPicks = growthPicks
+        self.hasMeasuredGrowthSnapshots = hasMeasuredGrowthSnapshots
+        self.regionSections = regionSections
+        self.degradedSources = degradedSources
+        self.shownBVIDsToday = shownBVIDsToday
+        self.hasRemainingCandidates = hasRemainingCandidates
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        dayKey = try c.decode(String.self, forKey: .dayKey)
+        generatedAt = try c.decode(Date.self, forKey: .generatedAt)
+        batchIndex = try c.decode(Int.self, forKey: .batchIndex)
+        isSignedIn = try c.decode(Bool.self, forKey: .isSignedIn)
+        accountMID = try c.decodeIfPresent(Int.self, forKey: .accountMID)
+        profileSummary = try c.decode(DailyPicksProfileSummary.self, forKey: .profileSummary)
+        todayPicks = try c.decode([DailyPicksScoredVideo].self, forKey: .todayPicks)
+        growthPicks = (try? c.decodeIfPresent([DailyPicksScoredVideo].self, forKey: .growthPicks)) ?? []
+        hasMeasuredGrowthSnapshots =
+            (try? c.decodeIfPresent(Bool.self, forKey: .hasMeasuredGrowthSnapshots)) ?? false
+        regionSections = try c.decode([DailyPicksSection].self, forKey: .regionSections)
+        degradedSources = try c.decode([String].self, forKey: .degradedSources)
+        shownBVIDsToday = try c.decode([String].self, forKey: .shownBVIDsToday)
+        hasRemainingCandidates = try c.decode(Bool.self, forKey: .hasRemainingCandidates)
+    }
+
     var allDisplayedVideos: [DailyPicksScoredVideo] {
-        todayPicks + regionSections.flatMap(\.items)
+        todayPicks + growthPicks + regionSections.flatMap(\.items)
     }
 
     var isEmpty: Bool {
-        todayPicks.isEmpty && regionSections.isEmpty
+        todayPicks.isEmpty && growthPicks.isEmpty && regionSections.isEmpty
     }
 }
 
@@ -402,6 +691,39 @@ nonisolated struct DailyPicksNegativeFeedback: Codable, Equatable, Sendable {
 
     var totalAdjustmentCount: Int {
         dislikedBVIDs.count + penalizedRegionWeights.count
+            + penalizedKeywordWeights.values.filter { $0 >= 0.99 }.count
+    }
+
+    func isRegionPenalized(_ regionID: Int) -> Bool {
+        (penalizedRegionWeights[regionID] ?? 0) >= 0.5
+    }
+
+    func isTagMuted(_ tag: String) -> Bool {
+        let key = tag.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (penalizedKeywordWeights[key] ?? penalizedKeywordWeights[key.lowercased()] ?? 0) >= 0.99
+    }
+
+    mutating func toggleRegionPenalty(regionID: Int) -> Bool {
+        guard regionID > 0 else { return false }
+        if isRegionPenalized(regionID) {
+            penalizedRegionWeights.removeValue(forKey: regionID)
+            return false
+        }
+        penalizedRegionWeights[regionID] = 1.3
+        return true
+    }
+
+    mutating func toggleTagMute(_ tag: String) -> Bool {
+        let trimmed = tag.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        let normalized = trimmed.allSatisfy(\.isASCII) ? trimmed.lowercased() : trimmed
+        if isTagMuted(normalized) {
+            penalizedKeywordWeights.removeValue(forKey: normalized)
+            penalizedKeywordWeights.removeValue(forKey: trimmed)
+            return false
+        }
+        penalizedKeywordWeights[normalized] = 1.2
+        return true
     }
 
     mutating func recordDislike(bvid: String, ownerMID: Int?, keywords: [String]) {

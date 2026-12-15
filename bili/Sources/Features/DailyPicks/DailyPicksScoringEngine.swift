@@ -5,6 +5,7 @@ nonisolated struct DailyPicksScoringConfiguration: Equatable, Sendable {
     static let validItemsPerRegionRange = 2...5
 
     let todayPickCount: Int
+    let growthPickCount: Int
     let maxRegionSections: Int
     let itemsPerRegion: Int
     let maxTodayPerRegion: Int
@@ -13,6 +14,7 @@ nonisolated struct DailyPicksScoringConfiguration: Equatable, Sendable {
 
     init(
         todayPickCount: Int = 6,
+        growthPickCount: Int = 6,
         maxRegionSections: Int = 5,
         itemsPerRegion: Int = Self.defaultItemsPerRegion,
         maxTodayPerRegion: Int = 2,
@@ -20,6 +22,7 @@ nonisolated struct DailyPicksScoringConfiguration: Equatable, Sendable {
         maxSectionPerOwner: Int = 1
     ) {
         self.todayPickCount = max(1, todayPickCount)
+        self.growthPickCount = max(0, growthPickCount)
         self.maxRegionSections = max(1, maxRegionSections)
         self.itemsPerRegion = Self.clampedItemsPerRegion(itemsPerRegion)
         self.maxTodayPerRegion = max(1, maxTodayPerRegion)
@@ -39,21 +42,25 @@ nonisolated struct DailyPicksInterestProfile: Equatable, Sendable {
     let ownerWeights: [Int: Double]
     /// Explicitly followed UP mids.
     let followedOwnerMIDs: Set<Int>
-    /// Normalized 0...1 affinity per extracted keyword token.
+    /// Normalized 0...1 affinity per real Bilibili tag (lowercased ASCII / exact CJK key).
+    let realTagWeights: [String: Double]
+    /// Canonical display name for each real tag key.
+    let realTagDisplayNames: [String: String]
+    /// Normalized 0...1 affinity per extracted keyword token (title + tags).
     let keywordWeights: [String: Double]
     /// Videos already watched/seen by the user (excluded from recommendations).
     let watchedBVIDs: Set<String>
     /// Median preferred video duration (seconds) derived from engaged history/favorites.
     let preferredDurationSeconds: Int?
-    /// Summary surfaced in the Daily Picks header.
+    /// Summary & detailed visualization insights surfaced in the Daily Picks header and Profile sheet.
     let summary: DailyPicksProfileSummary
 
     static let empty = DailyPicksInterestProfile(
-        regionWeights: [:], ownerWeights: [:], followedOwnerMIDs: [], keywordWeights: [:], watchedBVIDs: [],
-        preferredDurationSeconds: nil,
+        regionWeights: [:], ownerWeights: [:], followedOwnerMIDs: [], realTagWeights: [:], realTagDisplayNames: [:],
+        keywordWeights: [:], watchedBVIDs: [], preferredDurationSeconds: nil,
         summary: DailyPicksProfileSummary(
             historySampleCount: 0, favoriteCount: 0, watchLaterCount: 0, followingCount: 0, topRegionTitles: [],
-            preferredDurationSeconds: nil))
+            preferredDurationSeconds: nil, insights: .empty))
 
     /// Top primary region IDs suitable for fetching regional charts, falling back to cold-start regions.
     func topRankingRegionIDs(limit: Int = 4) -> [Int] {
@@ -75,8 +82,109 @@ nonisolated struct DailyPicksInterestProfile: Equatable, Sendable {
     }
 }
 
+nonisolated enum DailyPicksGrowthCalculator {
+    static let minimumMeasuredIntervalSeconds: TimeInterval = 12 * 3600
+    static let maximumMeasuredIntervalSeconds: TimeInterval = 7 * 86_400
+    static let maximumEstimatedAgeDays: Double = 30.0
+
+    static func compute(
+        for candidate: DailyPicksCandidate,
+        samples: [DailyPicksStatSample]?,
+        now: Date = Date()
+    ) -> DailyPicksGrowthMetric? {
+        let currentView = max(candidate.video.view ?? 0, 0)
+        let currentFav = max(candidate.video.favorite ?? 0, 0)
+        let currentReply = max(candidate.video.reply ?? 0, 0)
+        guard currentView > 0 else { return nil }
+
+        // 1. Try real 24h measured delta from retained local snapshot (>= 12h old, <= 7d old).
+        if let samples, !samples.isEmpty {
+            let eligibleBaselines = samples.filter { sample in
+                let elapsed = now.timeIntervalSince(sample.capturedAt)
+                return elapsed >= minimumMeasuredIntervalSeconds && elapsed <= maximumMeasuredIntervalSeconds
+            }
+            // Prefer the baseline closest to 24 hours ago.
+            if let baseline = eligibleBaselines.min(by: { lhs, rhs in
+                abs(now.timeIntervalSince(lhs.capturedAt) - 86_400)
+                    < abs(now.timeIntervalSince(rhs.capturedAt) - 86_400)
+            }) {
+                let elapsed = max(now.timeIntervalSince(baseline.capturedAt), minimumMeasuredIntervalSeconds)
+                let scale = 86_400.0 / elapsed
+                let viewDelta24h = Double(max(0, currentView - baseline.view)) * scale
+                let favDelta24h = Double(max(0, currentFav - baseline.favorite)) * scale
+                let replyDelta24h = Double(max(0, currentReply - baseline.reply)) * scale
+                if viewDelta24h >= 500 || favDelta24h >= 20 {
+                    let score = velocityScore(
+                        viewPer24h: viewDelta24h, favPer24h: favDelta24h, replyPer24h: replyDelta24h, isEstimated: false)
+                    let badge = formattedBadge(viewPer24h: viewDelta24h, favPer24h: favDelta24h, isEstimated: false)
+                    return DailyPicksGrowthMetric(
+                        viewDeltaPer24h: viewDelta24h,
+                        favoriteDeltaPer24h: favDelta24h,
+                        replyDeltaPer24h: replyDelta24h,
+                        velocityScore: score,
+                        isEstimated: false,
+                        badgeText: badge)
+                }
+            }
+        }
+
+        // 2. Fallback to estimated daily velocity for recently uploaded videos (<= 30 days old).
+        guard let pubdate = candidate.video.pubdate, pubdate > 0 else { return nil }
+        let ageDays = max(0.25, now.timeIntervalSince1970 - Double(pubdate)) / 86_400.0
+        guard ageDays <= maximumEstimatedAgeDays else { return nil }
+
+        let viewPer24h = Double(currentView) / ageDays
+        let favPer24h = Double(currentFav) / ageDays
+        let replyPer24h = Double(currentReply) / ageDays
+        guard viewPer24h >= 1_500 || favPer24h >= 40 else { return nil }
+
+        let score = velocityScore(
+            viewPer24h: viewPer24h, favPer24h: favPer24h, replyPer24h: replyPer24h, isEstimated: true)
+        let badge = formattedBadge(viewPer24h: viewPer24h, favPer24h: favPer24h, isEstimated: true)
+        return DailyPicksGrowthMetric(
+            viewDeltaPer24h: viewPer24h,
+            favoriteDeltaPer24h: favPer24h,
+            replyDeltaPer24h: replyPer24h,
+            velocityScore: score,
+            isEstimated: true,
+            badgeText: badge)
+    }
+
+    private static func velocityScore(
+        viewPer24h: Double,
+        favPer24h: Double,
+        replyPer24h: Double,
+        isEstimated: Bool
+    ) -> Double {
+        let viewPart = min(1.0, log10(max(viewPer24h, 1) + 1) / 6.0) * 48.0
+        let favPart = min(1.0, log10(max(favPer24h, 1) + 1) / 4.5) * 32.0
+        let replyPart = min(1.0, log10(max(replyPer24h, 1) + 1) / 3.5) * 12.0
+        let measuredBonus = isEstimated ? 0.0 : 8.0
+        return ((min(100.0, viewPart + favPart + replyPart + measuredBonus)) * 10).rounded() / 10
+    }
+
+    static func formattedBadge(viewPer24h: Double, favPer24h: Double, isEstimated: Bool) -> String {
+        let prefix = isEstimated ? "日均" : "24h"
+        let suffix = isEstimated ? " · 估算" : ""
+        if favPer24h >= 500, favPer24h / max(viewPer24h, 1) >= 0.045 {
+            return "\(prefix) +\(compactNumber(favPer24h))收藏\(suffix)"
+        }
+        return "\(prefix) +\(compactNumber(viewPer24h))播放\(suffix)"
+    }
+
+    private static func compactNumber(_ value: Double) -> String {
+        if value >= 10_000 {
+            let wan = value / 10_000.0
+            return wan >= 100 ? String(format: "%.0f万", wan) : String(format: "%.1f万", wan)
+        }
+        if value >= 1_000 {
+            return String(format: "%.1fk", value / 1_000.0)
+        }
+        return "\(Int(value.rounded()))"
+    }
+}
+
 nonisolated enum DailyPicksProfileBuilder {
-    private static let historyLookbackSeconds: TimeInterval = 90 * 24 * 3600
     private static let historyHalfLifeDays: Double = 14.0
     private static let stopWords: Set<String> = [
         "的", "了", "是", "在", "我", "有", "和", "就", "不", "人", "都", "一", "一个", "上", "也", "很", "到",
@@ -84,17 +192,33 @@ nonisolated enum DailyPicksProfileBuilder {
         "视频", "合集", "完整版", "官方", "最新", "第", "集", "期", "篇", "全", "超", "大", "小", "新",
     ]
 
+    static func normalizedTagKey(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.allSatisfy(\.isASCII) ? trimmed.lowercased() : trimmed
+    }
+
     static func build(
         from signals: [DailyPicksSignalEntry],
         extraWatchedBVIDs: Set<String> = [],
+        lookbackDays: Double = 90.0,
+        calendar: Calendar = .current,
         now: Date = Date()
     ) -> DailyPicksInterestProfile {
+        let lookbackSeconds = max(1.0, lookbackDays) * 86_400.0
         var rawRegionScores: [Int: Double] = [:]
+        var regionSampleCounts: [Int: Int] = [:]
         var rawOwnerScores: [Int: Double] = [:]
+        var ownerSampleCounts: [Int: Int] = [:]
+        var ownerNames: [Int: String] = [:]
+        var rawRealTagScores: [String: Double] = [:]
+        var realTagDisplayNames: [String: String] = [:]
         var rawKeywordScores: [String: Double] = [:]
         var followedOwnerMIDs: Set<Int> = []
         var watchedBVIDs = extraWatchedBVIDs
         var engagedDurations: [Int] = []
+        var completionRates: [Double] = []
+        var hourlyHistogram = Array(repeating: 0, count: 24)
+        var realTagSampledCount = 0
 
         var historyCount = 0
         var favoriteCount = 0
@@ -111,18 +235,26 @@ nonisolated enum DailyPicksProfileBuilder {
                 if let bvid = normalizedBVID(signal.bvid) {
                     watchedBVIDs.insert(bvid)
                 }
-                guard ageSeconds <= historyLookbackSeconds else { continue }
+                guard ageSeconds <= lookbackSeconds else { continue }
                 historyCount += 1
                 let recencyDecay = pow(0.5, ageDays / historyHalfLifeDays)
                 let recentWeekBoost = ageDays <= 7.0 ? 1.35 : 1.0
                 let completionFactor = completionWeight(for: signal.completionRatio)
                 weight = 1.0 * recencyDecay * recentWeekBoost * completionFactor
+                if let ratio = signal.completionRatio {
+                    completionRates.append(min(max(ratio, 0), 1))
+                }
+                let hour = calendar.component(.hour, from: signal.timestamp)
+                if (0..<24).contains(hour) {
+                    hourlyHistogram[hour] += 1
+                }
                 if let duration = signal.duration, duration >= 30, duration <= 7200,
                     (signal.completionRatio ?? 0.5) >= 0.35
                 {
                     engagedDurations.append(duration)
                 }
             case .favorite:
+                guard lookbackDays >= 89 || ageSeconds <= lookbackSeconds else { continue }
                 favoriteCount += 1
                 let favDecay = pow(0.5, min(ageDays, 180) / 45.0)
                 weight = 1.45 * max(favDecay, 0.35)
@@ -130,6 +262,7 @@ nonisolated enum DailyPicksProfileBuilder {
                     engagedDurations.append(duration)
                 }
             case .watchLater:
+                guard lookbackDays >= 89 || ageSeconds <= lookbackSeconds else { continue }
                 watchLaterCount += 1
                 weight = 1.15
                 if let duration = signal.duration, duration >= 30, duration <= 7200 {
@@ -146,9 +279,29 @@ nonisolated enum DailyPicksProfileBuilder {
             let region = DailyPicksRegion.resolve(tid: signal.tid, tname: signal.tname)
             if region.id > 0 {
                 rawRegionScores[region.id, default: 0] += weight
+                regionSampleCounts[region.id, default: 0] += 1
             }
             if let mid = signal.ownerMID, mid > 0 {
                 rawOwnerScores[mid, default: 0] += weight * (signal.kind == .following ? 1.2 : 1.0)
+                if signal.kind != .following {
+                    ownerSampleCounts[mid, default: 0] += 1
+                }
+                if let name = signal.ownerName?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
+                    ownerNames[mid] = name
+                }
+            }
+            if !signal.tags.isEmpty {
+                realTagSampledCount += 1
+                for rawTag in signal.tags {
+                    let trimmed = rawTag.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard trimmed.count >= 2, trimmed.count <= 14, !stopWords.contains(trimmed) else { continue }
+                    let key = normalizedTagKey(trimmed)
+                    rawRealTagScores[key, default: 0] += weight * 1.05
+                    if realTagDisplayNames[key] == nil {
+                        realTagDisplayNames[key] = trimmed
+                    }
+                    rawKeywordScores[key, default: 0] += weight * 0.90
+                }
             }
             if signal.kind != .following {
                 for token in extractKeywords(from: signal.title) {
@@ -159,7 +312,8 @@ nonisolated enum DailyPicksProfileBuilder {
 
         let normalizedRegions = normalize(rawRegionScores)
         let normalizedOwners = normalize(rawOwnerScores)
-        let normalizedKeywords = normalize(topEntries(rawKeywordScores, limit: 80))
+        let normalizedRealTags = normalize(topEntries(rawRealTagScores, limit: 60))
+        let normalizedKeywords = normalize(topEntries(rawKeywordScores, limit: 100))
 
         let preferredDuration: Int?
         if engagedDurations.count >= 3 {
@@ -169,13 +323,78 @@ nonisolated enum DailyPicksProfileBuilder {
             preferredDuration = nil
         }
 
-        let topRegionTitles = normalizedRegions
+        let averageCompletion: Double? =
+            completionRates.isEmpty ? nil : (completionRates.reduce(0, +) / Double(completionRates.count))
+
+        let totalRegionRaw = rawRegionScores.values.reduce(0, +)
+        let regionBreakdown: [DailyPicksRegionStat] = rawRegionScores
             .sorted { lhs, rhs in
                 if abs(lhs.value - rhs.value) > 0.0001 { return lhs.value > rhs.value }
                 return lhs.key < rhs.key
             }
-            .prefix(3)
-            .compactMap { DailyPicksRegion.primary(for: $0.key)?.title }
+            .prefix(8)
+            .compactMap { regionID, score in
+                guard let region = DailyPicksRegion.primary(for: regionID), totalRegionRaw > 0 else { return nil }
+                return DailyPicksRegionStat(
+                    regionID: regionID,
+                    title: region.title,
+                    systemImage: region.systemImage,
+                    share: min(max(score / totalRegionRaw, 0), 1),
+                    sampleCount: regionSampleCounts[regionID] ?? 1)
+            }
+
+        let topRegionTitles = regionBreakdown.prefix(3).map(\.title)
+
+        // Merge real tags (priority) + extracted topic keywords into up to 20 displayable weighted tags.
+        var combinedTags: [DailyPicksWeightedTag] = []
+        var seenTagKeys = Set<String>()
+        for (key, weight) in normalizedRealTags.sorted(by: { lhs, rhs in
+            if abs(lhs.value - rhs.value) > 0.0001 { return lhs.value > rhs.value }
+            return lhs.key < rhs.key
+        }) {
+            guard combinedTags.count < 16 else { break }
+            if seenTagKeys.insert(key).inserted {
+                combinedTags.append(
+                    DailyPicksWeightedTag(
+                        name: realTagDisplayNames[key] ?? key, weight: weight, isRealTag: true))
+            }
+        }
+        for (key, weight) in normalizedKeywords.sorted(by: { lhs, rhs in
+            if abs(lhs.value - rhs.value) > 0.0001 { return lhs.value > rhs.value }
+            return lhs.key < rhs.key
+        }) {
+            guard combinedTags.count < 20 else { break }
+            if seenTagKeys.insert(key).inserted {
+                combinedTags.append(DailyPicksWeightedTag(name: key, weight: weight, isRealTag: false))
+            }
+        }
+
+        let topOwners: [DailyPicksOwnerStat] = rawOwnerScores
+            .filter { (ownerSampleCounts[$0.key] ?? 0) > 0 || followedOwnerMIDs.contains($0.key) }
+            .sorted { lhs, rhs in
+                if abs(lhs.value - rhs.value) > 0.0001 { return lhs.value > rhs.value }
+                return lhs.key < rhs.key
+            }
+            .prefix(10)
+            .compactMap { mid, _ in
+                guard let name = ownerNames[mid], !name.isEmpty else { return nil }
+                return DailyPicksOwnerStat(
+                    mid: mid,
+                    name: name,
+                    sampleCount: max(ownerSampleCounts[mid] ?? 0, followedOwnerMIDs.contains(mid) ? 1 : 0),
+                    isFollowed: followedOwnerMIDs.contains(mid))
+            }
+
+        let peakHourRangeLabel = Self.peakHourLabel(from: hourlyHistogram)
+
+        let insights = DailyPicksProfileInsights(
+            topTags: combinedTags,
+            regionBreakdown: regionBreakdown,
+            topOwners: topOwners,
+            hourlyDistribution: hourlyHistogram,
+            peakHourRangeLabel: peakHourRangeLabel,
+            averageCompletionRate: averageCompletion,
+            realTagSampledCount: realTagSampledCount)
 
         let summary = DailyPicksProfileSummary(
             historySampleCount: historyCount,
@@ -183,16 +402,45 @@ nonisolated enum DailyPicksProfileBuilder {
             watchLaterCount: watchLaterCount,
             followingCount: followingCount,
             topRegionTitles: topRegionTitles,
-            preferredDurationSeconds: preferredDuration)
+            preferredDurationSeconds: preferredDuration,
+            insights: insights)
 
         return DailyPicksInterestProfile(
             regionWeights: normalizedRegions,
             ownerWeights: normalizedOwners,
             followedOwnerMIDs: followedOwnerMIDs,
+            realTagWeights: normalizedRealTags,
+            realTagDisplayNames: realTagDisplayNames,
             keywordWeights: normalizedKeywords,
             watchedBVIDs: watchedBVIDs,
             preferredDurationSeconds: preferredDuration,
             summary: summary)
+    }
+
+    static func peakHourLabel(from histogram: [Int]) -> String? {
+        guard histogram.count == 24, histogram.reduce(0, +) >= 3 else { return nil }
+        var bestStart = 0
+        var bestSum = -1
+        for start in 0..<24 {
+            let sum = histogram[start] + histogram[(start + 1) % 24]
+            if sum > bestSum {
+                bestSum = sum
+                bestStart = start
+            }
+        }
+        guard bestSum > 0 else { return nil }
+        let end = (bestStart + 2) % 24
+        let period: String
+        switch bestStart {
+        case 0..<5: period = "深夜"
+        case 5..<9: period = "清晨"
+        case 9..<12: period = "上午"
+        case 12..<14: period = "午间"
+        case 14..<18: period = "下午"
+        case 18..<22: period = "晚间"
+        default: period = "夜间"
+        }
+        return String(format: "%@ %02d:00–%02d:00", period, bestStart, end)
     }
 
     static func extractKeywords(from title: String) -> [String] {
@@ -203,7 +451,6 @@ nonisolated enum DailyPicksProfileBuilder {
         var tokens: [String] = []
         var seen = Set<String>()
 
-        // Capture bracketed topic markers and Latin/numeric tokens (e.g. iOS, Swift, GTA6, 4K) plus CJK phrases.
         for rawPart in cleaned.split(whereSeparator: \.isWhitespace) {
             let part = String(rawPart).trimmingCharacters(in: .whitespacesAndNewlines)
             guard part.count >= 2 else { continue }
@@ -215,7 +462,6 @@ nonisolated enum DailyPicksProfileBuilder {
                     tokens.append(lower)
                 }
             } else {
-                // Keep concise CJK segments (2...6 chars) as topic hints without over-splitting.
                 if part.count <= 6, !stopWords.contains(part), seen.insert(part).inserted {
                     tokens.append(part)
                 } else {
@@ -286,6 +532,7 @@ nonisolated enum DailyPicksScoringEngine {
         profile: DailyPicksInterestProfile,
         blockedOwnerMIDs: Set<Int64> = [],
         negativeFeedback: DailyPicksNegativeFeedback = .empty,
+        statSnapshots: [String: [DailyPicksStatSample]] = [:],
         excludedBVIDs: Set<String> = [],
         previousBatchIndex: Int = 0,
         degradedSources: [String] = [],
@@ -307,7 +554,12 @@ nonisolated enum DailyPicksScoringEngine {
         }
 
         let scored: [DailyPicksScoredVideo] = eligible
-            .map { scoreCandidate($0, profile: profile, negativeFeedback: negativeFeedback, now: now) }
+            .map { candidate in
+                let growth = DailyPicksGrowthCalculator.compute(
+                    for: candidate, samples: statSnapshots[candidate.bvid], now: now)
+                return scoreCandidate(
+                    candidate, profile: profile, negativeFeedback: negativeFeedback, growthMetric: growth, now: now)
+            }
             .sorted { lhs, rhs in
                 if abs(lhs.score - rhs.score) > 0.0001 { return lhs.score > rhs.score }
                 return lhs.video.bvid < rhs.video.bvid
@@ -315,7 +567,7 @@ nonisolated enum DailyPicksScoringEngine {
 
         // 1. Select global 「今日必看」 with cross-region & per-owner diversity constraints.
         var todayPicks: [DailyPicksScoredVideo] = []
-        var todayBVIDs: Set<String> = []
+        var usedBVIDs: Set<String> = []
         var todayRegionCounts: [Int: Int] = [:]
         var todayOwnerCounts: [Int: Int] = [:]
 
@@ -332,7 +584,7 @@ nonisolated enum DailyPicksScoringEngine {
                 continue
             }
             todayPicks.append(item)
-            todayBVIDs.insert(item.video.bvid)
+            usedBVIDs.insert(item.video.bvid)
             if item.primaryRegionID > 0 {
                 todayRegionCounts[item.primaryRegionID, default: 0] += 1
             }
@@ -341,18 +593,56 @@ nonisolated enum DailyPicksScoringEngine {
             }
         }
 
-        // Relax diversity slightly if very few candidates remain so the hero board stays populated.
         if todayPicks.count < configuration.todayPickCount {
-            for item in scored where !todayBVIDs.contains(item.video.bvid) {
+            for item in scored where !usedBVIDs.contains(item.video.bvid) {
                 guard todayPicks.count < configuration.todayPickCount else { break }
                 todayPicks.append(item)
-                todayBVIDs.insert(item.video.bvid)
+                usedBVIDs.insert(item.video.bvid)
             }
         }
 
-        // 2. Group remaining candidates into primary region sections ranked by user affinity.
-        let remainingAfterToday = scored.filter { !todayBVIDs.contains($0.video.bvid) && $0.primaryRegionID > 0 }
-        let groupedByRegion = Dictionary(grouping: remainingAfterToday, by: \.primaryRegionID)
+        // 2. Select dedicated 「增长榜」 from remaining candidates with growth velocity metrics.
+        var growthPicks: [DailyPicksScoredVideo] = []
+        if configuration.growthPickCount > 0 {
+            let growthPool = scored
+                .filter { !usedBVIDs.contains($0.video.bvid) && $0.growthMetric != nil }
+                .sorted { lhs, rhs in
+                    let lMeasured = (lhs.growthMetric?.isEstimated == false) ? 1 : 0
+                    let rMeasured = (rhs.growthMetric?.isEstimated == false) ? 1 : 0
+                    if lMeasured != rMeasured { return lMeasured > rMeasured }
+                    let lVel = (lhs.growthMetric?.velocityScore ?? 0) + lhs.score * 0.18
+                    let rVel = (rhs.growthMetric?.velocityScore ?? 0) + rhs.score * 0.18
+                    if abs(lVel - rVel) > 0.0001 { return lVel > rVel }
+                    return lhs.video.bvid < rhs.video.bvid
+                }
+
+            var growthRegionCounts: [Int: Int] = [:]
+            var growthOwnerCounts: [Int: Int] = [:]
+            for item in growthPool {
+                guard growthPicks.count < configuration.growthPickCount else { break }
+                if item.primaryRegionID > 0, growthRegionCounts[item.primaryRegionID, default: 0] >= 2 {
+                    continue
+                }
+                if let mid = item.video.ownerMID, mid > 0, growthOwnerCounts[mid, default: 0] >= 1 {
+                    continue
+                }
+                let displayItem =
+                    item.growthMetric.map { item.withReasonText($0.badgeText) } ?? item
+                growthPicks.append(displayItem)
+                usedBVIDs.insert(item.video.bvid)
+                if item.primaryRegionID > 0 {
+                    growthRegionCounts[item.primaryRegionID, default: 0] += 1
+                }
+                if let mid = item.video.ownerMID, mid > 0 {
+                    growthOwnerCounts[mid, default: 0] += 1
+                }
+            }
+        }
+        let hasMeasuredGrowthSnapshots = growthPicks.contains(where: { $0.growthMetric?.isEstimated == false })
+
+        // 3. Group remaining candidates into primary region sections ranked by user affinity.
+        let remainingAfterBoards = scored.filter { !usedBVIDs.contains($0.video.bvid) && $0.primaryRegionID > 0 }
+        let groupedByRegion = Dictionary(grouping: remainingAfterBoards, by: \.primaryRegionID)
 
         let sortedRegionIDs = groupedByRegion.keys.sorted { lhs, rhs in
             let lhsAffinity = (profile.regionWeights[lhs] ?? 0) - (negativeFeedback.penalizedRegionWeights[lhs] ?? 0)
@@ -365,7 +655,6 @@ nonisolated enum DailyPicksScoringEngine {
         }
 
         var sections: [DailyPicksSection] = []
-        var sectionUsedBVIDs: Set<String> = []
         let nonSuppressedRegionIDs = sortedRegionIDs.filter { (negativeFeedback.penalizedRegionWeights[$0] ?? 0) < 1.25 }
         let orderedSectionCandidates =
             nonSuppressedRegionIDs.count >= 2 ? nonSuppressedRegionIDs : sortedRegionIDs
@@ -387,13 +676,13 @@ nonisolated enum DailyPicksScoringEngine {
                     continue
                 }
                 chosen.append(item)
-                sectionUsedBVIDs.insert(item.video.bvid)
                 if let mid = item.video.ownerMID, mid > 0 {
                     ownerCounts[mid, default: 0] += 1
                 }
             }
             guard chosen.count >= 2 else { continue }
-            let effectiveAffinity = max(0, (profile.regionWeights[regionID] ?? 0) - (negativeFeedback.penalizedRegionWeights[regionID] ?? 0))
+            let effectiveAffinity = max(
+                0, (profile.regionWeights[regionID] ?? 0) - (negativeFeedback.penalizedRegionWeights[regionID] ?? 0))
             sections.append(
                 DailyPicksSection(
                     regionID: regionID,
@@ -403,7 +692,10 @@ nonisolated enum DailyPicksScoringEngine {
                     items: chosen))
         }
 
-        let newlyDisplayed = todayPicks.map(\.video.bvid) + sections.flatMap { $0.items.map(\.video.bvid) }
+        let newlyDisplayed =
+            todayPicks.map(\.video.bvid)
+            + growthPicks.map(\.video.bvid)
+            + sections.flatMap { $0.items.map(\.video.bvid) }
         var shownOrdered = Array(excludedBVIDs)
         var shownSet = excludedBVIDs
         for bvid in newlyDisplayed where shownSet.insert(bvid).inserted {
@@ -421,6 +713,8 @@ nonisolated enum DailyPicksScoringEngine {
             accountMID: accountMID,
             profileSummary: profile.summary,
             todayPicks: todayPicks,
+            growthPicks: growthPicks,
+            hasMeasuredGrowthSnapshots: hasMeasuredGrowthSnapshots,
             regionSections: sections,
             degradedSources: degradedSources,
             shownBVIDsToday: shownOrdered,
@@ -431,6 +725,7 @@ nonisolated enum DailyPicksScoringEngine {
         _ candidate: DailyPicksCandidate,
         profile: DailyPicksInterestProfile,
         negativeFeedback: DailyPicksNegativeFeedback,
+        growthMetric: DailyPicksGrowthMetric?,
         now: Date
     ) -> DailyPicksScoredVideo {
         let region = DailyPicksRegion.resolve(tid: candidate.tid, tname: candidate.tname)
@@ -440,9 +735,34 @@ nonisolated enum DailyPicksScoringEngine {
         let isFollowedOwner = ownerMID > 0 && profile.followedOwnerMIDs.contains(ownerMID)
 
         let titleTokens = DailyPicksProfileBuilder.extractKeywords(from: candidate.video.title)
+        let candidateTagKeys = candidate.tags.map(DailyPicksProfileBuilder.normalizedTagKey)
+        let allSemanticTokens = Array(Set(titleTokens + candidateTagKeys))
+
+        // Real Bilibili tag match against candidate tags, title, or tname.
+        var bestMatchedRealTag: (name: String, weight: Double)?
+        var realTagAffinity = 0.0
+        if !profile.realTagWeights.isEmpty {
+            let lowerTitle = candidate.video.title.lowercased()
+            let lowerTName = (candidate.tname ?? "").lowercased()
+            var matchedWeights: [Double] = []
+            for (tagKey, tagWeight) in profile.realTagWeights {
+                let hitTag = candidateTagKeys.contains(tagKey)
+                let hitText = lowerTitle.contains(tagKey.lowercased()) || lowerTName.contains(tagKey.lowercased())
+                guard hitTag || hitText else { continue }
+                let effective = tagWeight * (hitTag ? 1.0 : 0.78)
+                matchedWeights.append(effective)
+                if bestMatchedRealTag == nil || effective > (bestMatchedRealTag?.weight ?? 0) {
+                    bestMatchedRealTag = (profile.realTagDisplayNames[tagKey] ?? tagKey, effective)
+                }
+            }
+            if !matchedWeights.isEmpty {
+                realTagAffinity = min(1.0, matchedWeights.sorted(by: >).prefix(3).reduce(0, +) / 1.5)
+            }
+        }
+
         let keywordAffinity: Double
-        if !titleTokens.isEmpty, !profile.keywordWeights.isEmpty {
-            let matched = titleTokens.compactMap { profile.keywordWeights[$0] }
+        if !allSemanticTokens.isEmpty, !profile.keywordWeights.isEmpty {
+            let matched = allSemanticTokens.compactMap { profile.keywordWeights[$0] }
             keywordAffinity = matched.isEmpty ? 0 : min(1.0, matched.reduce(0, +) / 1.8)
         } else {
             keywordAffinity = 0
@@ -453,10 +773,11 @@ nonisolated enum DailyPicksScoringEngine {
         if hasPersonalSignals {
             let blended = min(
                 1.0,
-                regionAffinity * 0.50 + ownerAffinity * 0.35 + keywordAffinity * 0.25 + (isFollowedOwner ? 0.15 : 0))
-            interestComponent = blended * 40.0
+                regionAffinity * 0.42 + ownerAffinity * 0.30 + max(realTagAffinity, keywordAffinity * 0.75) * 0.34
+                    + (isFollowedOwner ? 0.14 : 0))
+            interestComponent = blended * 38.0
         } else {
-            interestComponent = 16.0
+            interestComponent = 15.0
         }
 
         // Engagement quality (Bayesian smoothed ratios against view count)
@@ -474,7 +795,10 @@ nonisolated enum DailyPicksScoringEngine {
                 + min(likeRate / 0.10, 1.0) * 0.24
                 + min(replyRate / 0.008, 1.0) * 0.10)
         let popularityFloor = views > 0 ? min(1.0, log10(views + 10) / 6.5) * 0.20 : 0.0
-        let qualityComponent = min(1.0, normalizedEngagement * 0.85 + popularityFloor) * 28.0
+        let qualityComponent = min(1.0, normalizedEngagement * 0.85 + popularityFloor) * 24.0
+
+        // Growth momentum component (measured 24h velocity or estimated daily velocity)
+        let growthComponent = ((growthMetric?.velocityScore ?? 0) / 100.0) * 14.0
 
         // Authority & multi-source convergence
         var authorityRatio = 0.0
@@ -494,7 +818,7 @@ nonisolated enum DailyPicksScoringEngine {
             authorityRatio = max(authorityRatio, 0.50)
         }
         let multiSourceBonus = min(0.25, Double(max(0, candidate.sources.count - 1)) * 0.12)
-        let authorityComponent = min(1.0, authorityRatio + multiSourceBonus) * 18.0
+        let authorityComponent = min(1.0, authorityRatio + multiSourceBonus) * 14.0
 
         // Freshness
         let freshnessRatio: Double
@@ -512,7 +836,7 @@ nonisolated enum DailyPicksScoringEngine {
         } else {
             freshnessRatio = 0.60
         }
-        let freshnessComponent = freshnessRatio * 14.0
+        let freshnessComponent = freshnessRatio * 10.0
 
         // Duration fit penalty / slight bonus
         var durationAdjustment = 0.0
@@ -527,7 +851,7 @@ nonisolated enum DailyPicksScoringEngine {
             }
         }
 
-        // Local negative feedback penalties (demote penalized regions, UPs, and disliked topics).
+        // Local negative feedback penalties (demote penalized regions, UPs, and disliked topics/tags).
         var negativePenalty = 0.0
         if region.id > 0, let regionPenalty = negativeFeedback.penalizedRegionWeights[region.id], regionPenalty > 0 {
             negativePenalty += regionPenalty * 18.0
@@ -535,17 +859,23 @@ nonisolated enum DailyPicksScoringEngine {
         if ownerMID > 0, let ownerPenalty = negativeFeedback.penalizedOwnerWeights[ownerMID], ownerPenalty > 0 {
             negativePenalty += ownerPenalty * 12.0
         }
-        if !titleTokens.isEmpty, !negativeFeedback.penalizedKeywordWeights.isEmpty {
-            let matchedPenalty = titleTokens.compactMap { negativeFeedback.penalizedKeywordWeights[$0] }.reduce(0, +)
-            negativePenalty += min(1.5, matchedPenalty) * 10.0
+        if !negativeFeedback.penalizedKeywordWeights.isEmpty {
+            let lowerTitle = candidate.video.title.lowercased()
+            var matchedPenalty = 0.0
+            for (keyword, penaltyWeight) in negativeFeedback.penalizedKeywordWeights {
+                if allSemanticTokens.contains(keyword) || lowerTitle.contains(keyword.lowercased()) {
+                    matchedPenalty += penaltyWeight
+                }
+            }
+            negativePenalty += min(1.8, matchedPenalty) * 12.0
         }
 
         let finalScore = max(
             0,
             min(
                 100,
-                interestComponent + qualityComponent + authorityComponent + freshnessComponent + durationAdjustment
-                    - negativePenalty))
+                interestComponent + qualityComponent + growthComponent + authorityComponent + freshnessComponent
+                    + durationAdjustment - negativePenalty))
 
         let reason = resolveReason(
             candidate: candidate,
@@ -553,6 +883,8 @@ nonisolated enum DailyPicksScoringEngine {
             regionAffinity: regionAffinity,
             ownerAffinity: ownerAffinity,
             isFollowedOwner: isFollowedOwner,
+            matchedRealTag: bestMatchedRealTag,
+            growthMetric: growthMetric,
             favRate: favRate,
             coinRate: coinRate)
 
@@ -562,7 +894,8 @@ nonisolated enum DailyPicksScoringEngine {
             primaryRegionTitle: region.title,
             score: (finalScore * 10).rounded() / 10,
             reasonText: reason,
-            sourceLabels: candidate.sources.map(\.shortLabel))
+            sourceLabels: candidate.sources.map(\.shortLabel),
+            growthMetric: growthMetric)
     }
 
     private static func resolveReason(
@@ -571,6 +904,8 @@ nonisolated enum DailyPicksScoringEngine {
         regionAffinity: Double,
         ownerAffinity: Double,
         isFollowedOwner: Bool,
+        matchedRealTag: (name: String, weight: Double)?,
+        growthMetric: DailyPicksGrowthMetric?,
         favRate: Double,
         coinRate: Double
     ) -> String {
@@ -580,8 +915,14 @@ nonisolated enum DailyPicksScoringEngine {
         if ownerAffinity >= 0.45 {
             return "常看 UP"
         }
+        if let matchedRealTag, matchedRealTag.weight >= 0.45 {
+            return "常看标签 · \(matchedRealTag.name)"
+        }
         if candidate.sources.contains(.weekly) {
             return "每周必看"
+        }
+        if let growthMetric, !growthMetric.isEstimated, growthMetric.velocityScore >= 68 {
+            return growthMetric.badgeText
         }
         if let rank = candidate.rankPosition, rank > 0, rank <= 15 {
             if candidate.sources.contains(.ranking(regionID: 0)) {

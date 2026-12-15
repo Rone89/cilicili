@@ -10,6 +10,7 @@ nonisolated protocol DailyPicksAPIClientProtocol: Sendable {
     func fetchDailyPicksWeeklyMustWatchCandidates() async throws -> [DailyPicksCandidate]
     func fetchDailyPicksRecommendCandidates(limit: Int) async throws -> [DailyPicksCandidate]
     func fetchDailyPicksRelatedCandidates(seedBVID: String, limit: Int) async throws -> [DailyPicksCandidate]
+    func fetchDailyPicksVideoTags(aid: Int?, bvid: String?) async throws -> [String]
     func addDailyPickToWatchLater(aid: Int) async throws
 }
 
@@ -117,6 +118,15 @@ nonisolated private struct DailyPicksWeeklyOnePayload: Decodable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         subject = try c.decodeIfPresent(String.self, forKey: .subject)
         list = try c.decodeIfPresent([DailyPicksRawVideoDTO].self, forKey: .list) ?? []
+    }
+}
+
+nonisolated private struct DailyPicksVideoTagDTO: Decodable, Sendable {
+    let tagName: String?
+    enum CodingKeys: String, CodingKey { case tagName = "tag_name" }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        tagName = try c.decodeIfPresent(String.self, forKey: .tagName)?.trimmedNil
     }
 }
 
@@ -399,6 +409,38 @@ extension BiliAPIClient: DailyPicksAPIClientProtocol {
                 rankPosition: nil,
                 weeklyIssueTitle: nil)
         }
+    }
+
+    func fetchDailyPicksVideoTags(aid: Int?, bvid: String?) async throws -> [String] {
+        var query: [String: String] = [:]
+        if let aid, aid > 0 {
+            query["aid"] = String(aid)
+        } else if let bvid = bvid?.trimmedNil, !bvid.isEmpty {
+            query["bvid"] = bvid
+        } else {
+            return []
+        }
+        let response: BiliResponse<[DailyPicksVideoTagDTO]> = try await get(
+            base: baseURL,
+            path: "/x/tag/archive/tags",
+            query: query,
+            referer: "https://www.bilibili.com/",
+            userAgent: Self.webUserAgent,
+            responseCachePolicy: .long)
+        try response.checkCode()
+        var seen = Set<String>()
+        var tags: [String] = []
+        for dto in response.payload ?? [] {
+            guard let raw = dto.tagName?.trimmingCharacters(in: .whitespacesAndNewlines),
+                raw.count >= 2, raw.count <= 14
+            else { continue }
+            let dedupKey = raw.lowercased()
+            if seen.insert(dedupKey).inserted {
+                tags.append(raw)
+                if tags.count >= 10 { break }
+            }
+        }
+        return tags
     }
 
     func addDailyPickToWatchLater(aid: Int) async throws {

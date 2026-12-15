@@ -91,7 +91,7 @@ final class DailyPicksTests: XCTestCase {
                 bvid: "BV1techB", tid: 188, ownerMID: 10, views: 280_000, fav: 16_000, sources: [.popular]),
         ]
         // Add plenty of distinct-owner candidates across 科技 (188), 知识 (36), 游戏 (4)
-        for index in 1...6 {
+        for index in 1...8 {
             candidates.append(
                 Self.makeCandidate(
                     bvid: "BV1tech_\(index)", tid: 188, ownerMID: 100 + index, views: 200_000 + index * 5000,
@@ -361,7 +361,12 @@ final class DailyPicksTests: XCTestCase {
         let firstPick = try XCTUnwrap(initial.todayPicks.first)
         let anchors = DailyPicksAnchorItem.items(for: initial)
         XCTAssertEqual(anchors.first?.id, DailyPicksAnchorItem.todayID)
-        XCTAssertEqual(anchors.count, 1 + initial.regionSections.count)
+        let expectedAnchorCount =
+            (initial.todayPicks.isEmpty ? 0 : 1) + (initial.growthPicks.isEmpty ? 0 : 1) + initial.regionSections.count
+        XCTAssertEqual(anchors.count, expectedAnchorCount)
+        if !initial.growthPicks.isEmpty {
+            XCTAssertTrue(anchors.contains(where: { $0.id == DailyPicksAnchorItem.growthID }))
+        }
 
         // 1. Dislike removes the video in-place without advancing batchIndex and persists to disk.
         vm.dislikeVideo(firstPick.videoItem)
@@ -404,6 +409,184 @@ final class DailyPicksTests: XCTestCase {
                 for: firstPick.videoItem, cardMenuActions: menuActions, recommendationFeedback: nil))
     }
 
+    func testGrowthCalculatorMeasures24hDeltaWhenBaselineExistsAndFallsBackToEstimate() throws {
+        let now = Self.fixedNow
+        let candidate = Self.makeCandidate(
+            bvid: "BV1grow1", tid: 188, ownerMID: 10, views: 58_000, fav: 2_500, sources: [.popular])
+
+        // 18 hours ago baseline (+18,000 views -> annualized 24,000 / 24h)
+        let measuredSamples = [
+            DailyPicksStatSample(
+                bvid: "BV1grow1", capturedAt: now.addingTimeInterval(-18 * 3600),
+                view: 40_000, favorite: 1_900, reply: 40, coin: 800, like: 3_000)
+        ]
+        let measured = try XCTUnwrap(
+            DailyPicksGrowthCalculator.compute(for: candidate, samples: measuredSamples, now: now))
+        XCTAssertFalse(measured.isEstimated)
+        XCTAssertEqual(measured.viewDeltaPer24h, 24_000, accuracy: 1.0)
+        XCTAssertTrue(measured.badgeText.hasPrefix("24h +2.4万"))
+
+        // Only 2 hours old (< 12h): falls back to estimated daily velocity.
+        let tooRecentSamples = [
+            DailyPicksStatSample(
+                bvid: "BV1grow1", capturedAt: now.addingTimeInterval(-2 * 3600),
+                view: 55_000, favorite: 2_400, reply: 75, coin: 2_000, like: 4_800)
+        ]
+        let estimated = try XCTUnwrap(
+            DailyPicksGrowthCalculator.compute(for: candidate, samples: tooRecentSamples, now: now))
+        XCTAssertTrue(estimated.isEstimated)
+        XCTAssertTrue(estimated.badgeText.contains("估算"))
+    }
+
+    func testStatSnapshotRecordingRetainsBaselineAndSeparatesGrowthBoardWithoutDuplicates() {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(
+            "DailyPicksGrowthStoreTests-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = DailyPicksDiskStore(directoryURL: tempDir)
+        let baselineTime = Self.fixedNow.addingTimeInterval(-24 * 3600)
+        let baselineCandidates = (1...24).map { idx in
+            Self.makeCandidate(
+                bvid: "BV1gb\(idx)", tid: [188, 36, 4, 160][idx % 4], ownerMID: 100 + idx,
+                views: 50_000, fav: 2_000, sources: [.popular])
+        }
+        _ = store.recordStatSnapshots(from: baselineCandidates, now: baselineTime)
+
+        let currentCandidates = (1...24).map { idx in
+            Self.makeCandidate(
+                bvid: "BV1gb\(idx)", tid: [188, 36, 4, 160][idx % 4], ownerMID: 100 + idx,
+                views: 50_000 + idx * 4_000, fav: 2_000 + idx * 250, sources: [.popular])
+        }
+        let snapshots = store.recordStatSnapshots(from: currentCandidates, now: Self.fixedNow)
+        XCTAssertEqual(snapshots["BV1gb24"]?.count, 2)
+
+        let result = DailyPicksScoringEngine.generateSnapshot(
+            dayKey: "2025-12-15",
+            accountMID: nil,
+            isSignedIn: false,
+            candidates: currentCandidates,
+            profile: .empty,
+            statSnapshots: snapshots,
+            configuration: DailyPicksScoringConfiguration(todayPickCount: 6, growthPickCount: 6, itemsPerRegion: 3),
+            now: Self.fixedNow)
+
+        XCTAssertEqual(result.todayPicks.count, 6)
+        XCTAssertEqual(result.growthPicks.count, 6)
+        XCTAssertTrue(result.hasMeasuredGrowthSnapshots)
+        XCTAssertTrue(result.growthPicks.allSatisfy { $0.growthMetric?.isEstimated == false })
+
+        let todayIDs = Set(result.todayPicks.map(\.video.bvid))
+        let growthIDs = Set(result.growthPicks.map(\.video.bvid))
+        let sectionIDs = Set(result.regionSections.flatMap { $0.items.map(\.video.bvid) })
+        XCTAssertTrue(todayIDs.isDisjoint(with: growthIDs))
+        XCTAssertTrue(todayIDs.isDisjoint(with: sectionIDs))
+        XCTAssertTrue(growthIDs.isDisjoint(with: sectionIDs))
+    }
+
+    func testRealTagSamplingEnrichesProfileInsightsAndDrivesTagMatchReason() async throws {
+        let mockAPI = MockDailyPicksAPIClient(
+            failWeekly: false, includeSignedInSignals: true,
+            videoTagsByBVID: [
+                "BV1seedHist": ["SwiftUI", "iOS开发"],
+                "BV1pop1": ["SwiftUI", "性能优化"],
+            ])
+
+        let result = try await DailyPicksPipeline.fetchAndGenerate(
+            api: mockAPI,
+            dayKey: "2025-12-15",
+            isSignedIn: true,
+            accountMID: 88,
+            localWatchedBVIDs: [],
+            blockedOwnerMIDs: [],
+            excludedBVIDs: [],
+            previousBatchIndex: 0,
+            configuration: DailyPicksScoringConfiguration(),
+            now: Self.fixedNow)
+
+        let insights = try XCTUnwrap(result.snapshot.profileSummary.insights)
+        XCTAssertGreaterThanOrEqual(insights.realTagSampledCount, 1)
+        XCTAssertTrue(insights.topTags.contains(where: { $0.name == "SwiftUI" && $0.isRealTag }))
+        XCTAssertEqual(insights.hourlyDistribution.count, 24)
+        XCTAssertEqual(insights.hourlyDistribution.reduce(0, +), 1)
+        XCTAssertEqual(insights.averageCompletionRate ?? 0, 0.85, accuracy: 0.01)
+        XCTAssertFalse(insights.regionBreakdown.isEmpty)
+        XCTAssertFalse(insights.topOwners.isEmpty)
+        XCTAssertEqual(result.newlyFetchedTags["BV1seedHist"], ["SwiftUI", "iOS开发"])
+
+        let tagCallsAfterFirst = await mockAPI.tagFetchCount
+        XCTAssertGreaterThan(tagCallsAfterFirst, 0)
+
+        // When tags are already cached in videoTagCache, re-running skips already-cached BVIDs.
+        let cachedTags = Dictionary(
+            uniqueKeysWithValues: (["BV1seedHist"] + result.poolCache.candidates.map(\.bvid)).map { ($0, ["SwiftUI"]) })
+        _ = try await DailyPicksPipeline.fetchAndGenerate(
+            api: mockAPI,
+            dayKey: "2025-12-16",
+            isSignedIn: true,
+            accountMID: 88,
+            localWatchedBVIDs: [],
+            blockedOwnerMIDs: [],
+            cachedVideoTags: cachedTags,
+            excludedBVIDs: [],
+            previousBatchIndex: 0,
+            configuration: DailyPicksScoringConfiguration(),
+            now: Self.fixedNow)
+        let tagCallsAfterCached = await mockAPI.tagFetchCount
+        XCTAssertEqual(tagCallsAfterCached, tagCallsAfterFirst)
+    }
+
+    @MainActor func testProfileWindowFilteringAndTagOrRegionMuteTogglesRescoreInPlace() async throws {
+        let suiteName = "cc.bili.tests.dailyPicks.profileSheet.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defaults.removePersistentDomain(forName: suiteName)
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(
+            "DailyPicksProfileSheetTests-\(UUID().uuidString)", isDirectory: true)
+        defer {
+            defaults.removePersistentDomain(forName: suiteName)
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        let libraryStore = LibraryStore(userDefaults: defaults)
+        let sessionStore = SessionStore(
+            keychain: KeychainStore(service: "cc.bili.tests.dp.ps.\(UUID().uuidString)", defaults: defaults))
+        let diskStore = DailyPicksDiskStore(directoryURL: tempDir)
+        let mockAPI = MockDailyPicksAPIClient(failWeekly: false, includeSignedInSignals: true)
+
+        let vm = DailyPicksViewModel(
+            api: mockAPI, libraryStore: libraryStore, sessionStore: sessionStore, diskStore: diskStore,
+            nowProvider: { Self.fixedNow })
+        await vm.loadIfNeeded()
+
+        // Toggle tag mute on & off and verify persistence
+        vm.toggleTagMute("SwiftUI")
+        XCTAssertTrue(vm.negativeFeedback.isTagMuted("SwiftUI"))
+        XCTAssertTrue(diskStore.loadNegativeFeedback().isTagMuted("SwiftUI"))
+        vm.toggleTagMute("SwiftUI")
+        XCTAssertFalse(vm.negativeFeedback.isTagMuted("SwiftUI"))
+
+        // Toggle region penalty on & off
+        vm.toggleRegionPenalty(regionID: 188, title: "科技")
+        XCTAssertTrue(vm.negativeFeedback.isRegionPenalized(188))
+        vm.toggleRegionPenalty(regionID: 188, title: "科技")
+        XCTAssertFalse(vm.negativeFeedback.isRegionPenalized(188))
+
+        // Verify window filtering respects 7d vs 90d lookback cleanly.
+        let recentSignal = DailyPicksSignalEntry(
+            bvid: "BV1w1", aid: 1, title: "本周科技", ownerMID: 1, ownerName: "UP1", tid: 188, tname: "科技",
+            duration: 300, timestamp: Self.fixedNow.addingTimeInterval(-2 * 86_400), completionRatio: 0.9,
+            kind: .history, tags: ["SwiftUI"])
+        let oldSignal = DailyPicksSignalEntry(
+            bvid: "BV1w2", aid: 2, title: "上月游戏", ownerMID: 2, ownerName: "UP2", tid: 4, tname: "游戏",
+            duration: 500, timestamp: Self.fixedNow.addingTimeInterval(-45 * 86_400), completionRatio: 0.8,
+            kind: .history, tags: ["单机游戏"])
+        let weekProfile = DailyPicksProfileBuilder.build(
+            from: [recentSignal, oldSignal], lookbackDays: DailyPicksProfileWindow.week.lookbackDays, now: Self.fixedNow)
+        let allProfile = DailyPicksProfileBuilder.build(
+            from: [recentSignal, oldSignal], lookbackDays: DailyPicksProfileWindow.all.lookbackDays, now: Self.fixedNow)
+        XCTAssertEqual(weekProfile.summary.historySampleCount, 1)
+        XCTAssertEqual(allProfile.summary.historySampleCount, 2)
+    }
+
     private static func makeCandidate(
         bvid: String,
         tid: Int,
@@ -430,21 +613,25 @@ private actor MockDailyPicksAPIClient: DailyPicksAPIClientProtocol {
     private(set) var popularFetchCount = 0
     private(set) var historyFetchCount = 0
     private(set) var relatedFetchCount = 0
+    private(set) var tagFetchCount = 0
     let failWeekly: Bool
     let failFavorites: Bool
     let includeSignedInSignals: Bool
     let weeklyDelayNanoseconds: UInt64
+    let videoTagsByBVID: [String: [String]]
 
     init(
         failWeekly: Bool,
         failFavorites: Bool = false,
         includeSignedInSignals: Bool = false,
-        weeklyDelayNanoseconds: UInt64 = 0
+        weeklyDelayNanoseconds: UInt64 = 0,
+        videoTagsByBVID: [String: [String]] = [:]
     ) {
         self.failWeekly = failWeekly
         self.failFavorites = failFavorites
         self.includeSignedInSignals = includeSignedInSignals
         self.weeklyDelayNanoseconds = weeklyDelayNanoseconds
+        self.videoTagsByBVID = videoTagsByBVID
     }
 
     func fetchDailyPicksHistorySignals(maxPages: Int, pageSize: Int) async throws -> [DailyPicksSignalEntry] {
@@ -522,6 +709,13 @@ private actor MockDailyPicksAPIClient: DailyPicksAPIClientProtocol {
     func fetchDailyPicksRecommendCandidates(limit: Int) async throws -> [DailyPicksCandidate] { [] }
     func fetchDailyPicksRelatedCandidates(seedBVID: String, limit: Int) async throws -> [DailyPicksCandidate] {
         relatedFetchCount += 1
+        return []
+    }
+    func fetchDailyPicksVideoTags(aid: Int?, bvid: String?) async throws -> [String] {
+        tagFetchCount += 1
+        if let bvid, let tags = videoTagsByBVID[bvid] {
+            return tags
+        }
         return []
     }
     func addDailyPickToWatchLater(aid: Int) async throws {}

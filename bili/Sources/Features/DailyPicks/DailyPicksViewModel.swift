@@ -13,12 +13,25 @@ nonisolated struct DailyPicksPipelineResult: Sendable {
     let snapshot: DailyPicksSnapshot
     let poolCache: DailyPicksDailyPoolCache
     let signalCache: DailyPicksSignalCache?
+    let newlyFetchedTags: [String: [String]]
 }
 
 nonisolated struct DailyPicksPipelineTimeouts: Equatable, Sendable {
-    static let standard = DailyPicksPipelineTimeouts(signalSourceSeconds: 4.0, candidateSourceSeconds: 5.0)
+    static let standard = DailyPicksPipelineTimeouts(
+        signalSourceSeconds: 4.0, candidateSourceSeconds: 5.0, tagSampleSeconds: 2.5)
     let signalSourceSeconds: TimeInterval
     let candidateSourceSeconds: TimeInterval
+    let tagSampleSeconds: TimeInterval
+
+    init(
+        signalSourceSeconds: TimeInterval = 4.0,
+        candidateSourceSeconds: TimeInterval = 5.0,
+        tagSampleSeconds: TimeInterval = 2.5
+    ) {
+        self.signalSourceSeconds = signalSourceSeconds
+        self.candidateSourceSeconds = candidateSourceSeconds
+        self.tagSampleSeconds = tagSampleSeconds
+    }
 }
 
 nonisolated private final class DailyPicksSingleResumeBox<Value: Sendable>: @unchecked Sendable {
@@ -73,6 +86,11 @@ nonisolated struct DailyPicksCandidateFetchOutcome: Sendable {
     let label: String
     let items: [DailyPicksCandidate]
     let didFail: Bool
+}
+
+nonisolated struct DailyPicksTagFetchOutcome: Sendable {
+    let bvid: String
+    let tags: [String]
 }
 
 nonisolated enum DailyPicksPipeline {
@@ -143,6 +161,8 @@ nonisolated enum DailyPicksPipeline {
         blockedOwnerMIDs: Set<Int64>,
         negativeFeedback: DailyPicksNegativeFeedback = .empty,
         cachedSignalCache: DailyPicksSignalCache? = nil,
+        cachedStatSnapshots: [String: [DailyPicksStatSample]] = [:],
+        cachedVideoTags: [String: [String]] = [:],
         excludedBVIDs: Set<String>,
         previousBatchIndex: Int,
         configuration: DailyPicksScoringConfiguration,
@@ -152,6 +172,8 @@ nonisolated enum DailyPicksPipeline {
         var signals: [DailyPicksSignalEntry] = []
         var degradedSources: [String] = []
         var resolvedSignalCache: DailyPicksSignalCache? = cachedSignalCache
+        var mergedVideoTags = cachedVideoTags
+        var newlyFetchedTags: [String: [String]] = [:]
 
         // Stage 1: Reuse fresh 6h personal signal cache if available, otherwise collect concurrently with per-source timeouts.
         if isSignedIn {
@@ -228,6 +250,36 @@ nonisolated enum DailyPicksPipeline {
                         signalDegraded.append(outcome.label)
                     }
                 }
+
+                // Lightweight risk-control-safe real tag sampling for up to 6 top uncached engaged signals.
+                let tagTargets = Self.selectSignalTagTargets(signals: signals, existingCache: mergedVideoTags, limit: 6)
+                if !tagTargets.isEmpty {
+                    let tagTimeout = timeouts.tagSampleSeconds
+                    let tagOps: [@Sendable () async -> DailyPicksTagFetchOutcome] = tagTargets.map { target in
+                        {
+                            await runWithTimeout(
+                                seconds: tagTimeout,
+                                timeoutFallback: DailyPicksTagFetchOutcome(bvid: target.bvid, tags: [])
+                            ) {
+                                let tags = (try? await api.fetchDailyPicksVideoTags(aid: target.aid, bvid: target.bvid)) ?? []
+                                return DailyPicksTagFetchOutcome(bvid: target.bvid, tags: tags)
+                            }
+                        }
+                    }
+                    let tagResults = await runConcurrently(tagOps)
+                    try Task.checkCancellation()
+                    for outcome in tagResults where !outcome.tags.isEmpty {
+                        mergedVideoTags[outcome.bvid] = outcome.tags
+                        newlyFetchedTags[outcome.bvid] = outcome.tags
+                    }
+                }
+
+                signals = signals.map { entry in
+                    guard entry.tags.isEmpty, let bvid = entry.bvid, let tags = mergedVideoTags[bvid], !tags.isEmpty
+                    else { return entry }
+                    return entry.withTags(tags)
+                }
+
                 if !signals.isEmpty {
                     resolvedSignalCache = DailyPicksSignalCache(
                         fetchedAt: now,
@@ -236,6 +288,15 @@ nonisolated enum DailyPicksPipeline {
                         signals: signals,
                         degradedSources: signalDegraded)
                 }
+            }
+        }
+
+        // Attach cached real tags even when signal cache was reused.
+        if !mergedVideoTags.isEmpty {
+            signals = signals.map { entry in
+                guard entry.tags.isEmpty, let bvid = entry.bvid, let tags = mergedVideoTags[bvid], !tags.isEmpty
+                else { return entry }
+                return entry.withTags(tags)
             }
         }
 
@@ -345,9 +406,43 @@ nonisolated enum DailyPicksPipeline {
             if outcome.didFail { degradedSources.append(outcome.label) }
         }
 
-        let dedupedCandidates = DailyPicksScoringEngine.deduplicate(allCandidates)
+        var dedupedCandidates = DailyPicksScoringEngine.deduplicate(allCandidates)
         guard !dedupedCandidates.isEmpty else {
             throw BiliAPIError.missingPayload
+        }
+
+        // Enrich top uncached candidates (up to 6) with real Bilibili tags for finer topic matching.
+        if !profile.realTagWeights.isEmpty {
+            let candidateTagTargets = Self.selectCandidateTagTargets(
+                candidates: dedupedCandidates, existingCache: mergedVideoTags, limit: 6)
+            if !candidateTagTargets.isEmpty {
+                let tagTimeout = timeouts.tagSampleSeconds
+                let tagOps: [@Sendable () async -> DailyPicksTagFetchOutcome] = candidateTagTargets.map { target in
+                    {
+                        await runWithTimeout(
+                            seconds: tagTimeout,
+                            timeoutFallback: DailyPicksTagFetchOutcome(bvid: target.bvid, tags: [])
+                        ) {
+                            let tags = (try? await api.fetchDailyPicksVideoTags(aid: target.aid, bvid: target.bvid)) ?? []
+                            return DailyPicksTagFetchOutcome(bvid: target.bvid, tags: tags)
+                        }
+                    }
+                }
+                let tagResults = await runConcurrently(tagOps)
+                try Task.checkCancellation()
+                for outcome in tagResults where !outcome.tags.isEmpty {
+                    mergedVideoTags[outcome.bvid] = outcome.tags
+                    newlyFetchedTags[outcome.bvid] = outcome.tags
+                }
+            }
+        }
+        if !mergedVideoTags.isEmpty {
+            dedupedCandidates = dedupedCandidates.map { candidate in
+                guard candidate.tags.isEmpty, let tags = mergedVideoTags[candidate.bvid], !tags.isEmpty else {
+                    return candidate
+                }
+                return candidate.withTags(tags)
+            }
         }
 
         let poolCache = DailyPicksDailyPoolCache(
@@ -367,13 +462,62 @@ nonisolated enum DailyPicksPipeline {
             profile: profile,
             blockedOwnerMIDs: blockedOwnerMIDs,
             negativeFeedback: negativeFeedback,
+            statSnapshots: cachedStatSnapshots,
             excludedBVIDs: excludedBVIDs,
             previousBatchIndex: previousBatchIndex,
             degradedSources: degradedSources,
             configuration: configuration,
             now: now)
 
-        return DailyPicksPipelineResult(snapshot: snapshot, poolCache: poolCache, signalCache: resolvedSignalCache)
+        return DailyPicksPipelineResult(
+            snapshot: snapshot,
+            poolCache: poolCache,
+            signalCache: resolvedSignalCache,
+            newlyFetchedTags: newlyFetchedTags)
+    }
+
+    private static func selectSignalTagTargets(
+        signals: [DailyPicksSignalEntry],
+        existingCache: [String: [String]],
+        limit: Int
+    ) -> [(bvid: String, aid: Int?)] {
+        var targets: [(bvid: String, aid: Int?)] = []
+        var seen = Set<String>()
+        let prioritized = signals
+            .filter { ($0.kind == .history && ($0.completionRatio ?? 0.5) >= 0.35) || $0.kind == .favorite }
+            .sorted { lhs, rhs in
+                let lFav = lhs.kind == .favorite ? 1 : 0
+                let rFav = rhs.kind == .favorite ? 1 : 0
+                if lFav != rFav { return lFav > rFav }
+                return lhs.timestamp > rhs.timestamp
+            }
+        for entry in prioritized {
+            guard targets.count < limit else { break }
+            guard let bvid = entry.bvid?.trimmingCharacters(in: .whitespacesAndNewlines),
+                !bvid.isEmpty, existingCache[bvid] == nil, seen.insert(bvid).inserted
+            else { continue }
+            targets.append((bvid, entry.aid))
+        }
+        return targets
+    }
+
+    private static func selectCandidateTagTargets(
+        candidates: [DailyPicksCandidate],
+        existingCache: [String: [String]],
+        limit: Int
+    ) -> [(bvid: String, aid: Int?)] {
+        var targets: [(bvid: String, aid: Int?)] = []
+        var seen = Set<String>()
+        let prioritized = candidates.sorted { lhs, rhs in
+            if lhs.sources.count != rhs.sources.count { return lhs.sources.count > rhs.sources.count }
+            return (lhs.video.favorite ?? 0) > (rhs.video.favorite ?? 0)
+        }
+        for candidate in prioritized {
+            guard targets.count < limit else { break }
+            guard existingCache[candidate.bvid] == nil, seen.insert(candidate.bvid).inserted else { continue }
+            targets.append((candidate.bvid, candidate.video.aid))
+        }
+        return targets
     }
 }
 
@@ -384,6 +528,7 @@ nonisolated enum DailyPicksPipeline {
     @Published private(set) var errorMessage: String?
     @Published private(set) var notice: DailyPicksNotice?
     @Published private(set) var negativeFeedback: DailyPicksNegativeFeedback
+    @Published var isProfileSheetPresented = false
 
     let api: any DailyPicksAPIClientProtocol
     let libraryStore: LibraryStore
@@ -583,6 +728,62 @@ nonisolated enum DailyPicksPipeline {
         presentNotice(.info, "已重置本地不感兴趣偏好")
     }
 
+    func toggleRegionPenalty(regionID: Int, title: String) {
+        var updated = negativeFeedback
+        let isNowMuted = updated.toggleRegionPenalty(regionID: regionID)
+        negativeFeedback = updated
+        diskStore.saveNegativeFeedback(updated)
+        Haptics.light()
+        recomputeOrFilterAfterFeedback()
+        presentNotice(.info, isNowMuted ? "已减少推荐「\(title)」分区" : "已恢复推荐「\(title)」分区")
+    }
+
+    func toggleTagMute(_ tag: String) {
+        var updated = negativeFeedback
+        let isNowMuted = updated.toggleTagMute(tag)
+        negativeFeedback = updated
+        diskStore.saveNegativeFeedback(updated)
+        Haptics.light()
+        recomputeOrFilterAfterFeedback()
+        presentNotice(.info, isNowMuted ? "已减少推荐标签「\(tag)」" : "已恢复标签「\(tag)」")
+    }
+
+    func profileSummary(for window: DailyPicksProfileWindow) -> DailyPicksProfileSummary {
+        let now = nowProvider()
+        let dayKey = DailyPicksDayKey.string(for: now)
+        let isSignedIn = sessionStore.isLoggedIn
+        let accountMID = sessionStore.user?.mid
+        if let pool = resolvedPoolCache(dayKey: dayKey, accountMID: accountMID, isSignedIn: isSignedIn),
+            !pool.signals.isEmpty
+        {
+            return DailyPicksProfileBuilder.build(
+                from: pool.signals,
+                extraWatchedBVIDs: libraryStore.watchedVideoBVIDs(),
+                lookbackDays: window.lookbackDays,
+                now: now
+            ).summary
+        }
+        if let cachedSignals = diskStore.loadFreshSignalCache(
+            accountMID: accountMID, isSignedIn: isSignedIn, now: now, ttl: 7 * 86_400),
+            !cachedSignals.signals.isEmpty
+        {
+            return DailyPicksProfileBuilder.build(
+                from: cachedSignals.signals,
+                extraWatchedBVIDs: libraryStore.watchedVideoBVIDs(),
+                lookbackDays: window.lookbackDays,
+                now: now
+            ).summary
+        }
+        return snapshot?.profileSummary
+            ?? DailyPicksProfileSummary(
+                historySampleCount: 0, favoriteCount: 0, watchLaterCount: 0, followingCount: 0,
+                topRegionTitles: [], preferredDurationSeconds: nil, insights: .empty)
+    }
+
+    var trackedGrowthSnapshotCount: Int {
+        diskStore.loadStatSnapshots().count
+    }
+
     func addVideoToWatchLater(_ video: VideoItem) async {
         guard let aid = video.aid, aid > 0 else {
             presentNotice(.failure, "当前视频暂不支持稍后再看")
@@ -628,6 +829,8 @@ nonisolated enum DailyPicksPipeline {
         let cachedSignals: DailyPicksSignalCache? =
             bypassSignalCache
             ? nil : diskStore.loadFreshSignalCache(accountMID: accountMID, isSignedIn: isSignedIn, now: now)
+        let existingStatSnapshots = diskStore.loadStatSnapshots()
+        let existingVideoTags = diskStore.loadVideoTagCache()
 
         let previousBatchIndex: Int
         let excluded: Set<String>
@@ -663,6 +866,8 @@ nonisolated enum DailyPicksPipeline {
                 blockedOwnerMIDs: blocked,
                 negativeFeedback: feedback,
                 cachedSignalCache: cachedSignals,
+                cachedStatSnapshots: existingStatSnapshots,
+                cachedVideoTags: existingVideoTags,
                 excludedBVIDs: excluded,
                 previousBatchIndex: previousBatchIndex,
                 configuration: configuration,
@@ -678,6 +883,8 @@ nonisolated enum DailyPicksPipeline {
                 fetchTask.cancel()
             }
             guard activeRequestToken == requestToken else { return }
+            let updatedSnapshots = diskStore.recordStatSnapshots(from: result.poolCache.candidates, now: now)
+            let updatedTagCache = diskStore.mergeVideoTags(result.newlyFetchedTags)
             if result.snapshot.isEmpty, !excluded.isEmpty {
                 presentNotice(.info, "今日新鲜候选已看完，可在右上角菜单重置今日批次")
             } else {
@@ -687,7 +894,9 @@ nonisolated enum DailyPicksPipeline {
                     snapshot: result.snapshot,
                     poolCache: result.poolCache,
                     signalCache: result.signalCache,
-                    negativeFeedback: feedback)
+                    negativeFeedback: feedback,
+                    statSnapshots: updatedSnapshots,
+                    videoTagCache: updatedTagCache)
                 if rotateExcluded != nil {
                     Haptics.light()
                     presentNotice(.info, "已刷新并换至第 \(result.snapshot.batchIndex) 批")
@@ -741,6 +950,7 @@ nonisolated enum DailyPicksPipeline {
             profile: profile,
             blockedOwnerMIDs: libraryStore.blockedHomeRecommendationUPMIDs,
             negativeFeedback: negativeFeedback,
+            statSnapshots: diskStore.loadStatSnapshots(),
             excludedBVIDs: excludedBVIDs,
             previousBatchIndex: previousBatchIndex,
             degradedSources: pool.degradedSources,
@@ -792,6 +1002,7 @@ nonisolated enum DailyPicksPipeline {
             return true
         }
         let filteredToday = snapshot.todayPicks.filter(keeps)
+        let filteredGrowth = snapshot.growthPicks.filter(keeps)
         let filteredSections = snapshot.regionSections.compactMap { section -> DailyPicksSection? in
             let items = section.items.filter(keeps)
             guard !items.isEmpty else { return nil }
@@ -802,7 +1013,9 @@ nonisolated enum DailyPicksPipeline {
         return DailyPicksSnapshot(
             dayKey: snapshot.dayKey, generatedAt: snapshot.generatedAt, batchIndex: snapshot.batchIndex,
             isSignedIn: snapshot.isSignedIn, accountMID: snapshot.accountMID,
-            profileSummary: snapshot.profileSummary, todayPicks: filteredToday, regionSections: filteredSections,
+            profileSummary: snapshot.profileSummary, todayPicks: filteredToday, growthPicks: filteredGrowth,
+            hasMeasuredGrowthSnapshots: filteredGrowth.contains(where: { $0.growthMetric?.isEstimated == false }),
+            regionSections: filteredSections,
             degradedSources: snapshot.degradedSources, shownBVIDsToday: snapshot.shownBVIDsToday,
             hasRemainingCandidates: snapshot.hasRemainingCandidates)
     }

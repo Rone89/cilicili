@@ -17,6 +17,26 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.1）
 
+### 本轮更新（2026-12-16：「每日必看」二期完整版——本地快照「24h 增长榜」、真实视频 Tag 轻量采样与「我的标签画像」交互弹窗页，Build 1013）
+- **分支与版本**：独立 worktree `/Users/rayc/Desktop/ccswift/.worktrees/daily-picks`，分支 `feat/daily-picks-mvp`（本地提交检查点，未推送、未合入 `main`）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.1`、`CURRENT_PROJECT_VERSION = 1013`。
+- **已实现改动**：
+  1. **7 天本地互动快照与「24h 增长榜」**（`bili/Sources/Features/DailyPicks/DailyPicksModels.swift`、`DailyPicksStore.swift`、`DailyPicksScoringEngine.swift`、`DailyPicksView.swift`）：
+     - 磁盘存储无缝升级至兼容 v1/v2 的 schema v3，新增 `statSnapshots`（每 BVID 保留 7 天内基线与最新采样，最多 600 条，清空今日缓存时保留基线）与 `DailyPicksGrowthCalculator`。
+     - 具备 ≥12 小时本地快照时按 24 小时折算实测播放/收藏/评论增量（如 `24h +2.4万播放`）；首日不足 12 小时自动回退为 30 天内「发布以来日均增速」估算并明确标注 `日均 +... · 估算`。
+     - 增长动能并入综合打分，并在「每日必看」中新增独立「增长榜」板块（6 条，与「今日必看」及「分区精选」严格零重复，同步挂载至顶部横滑快捷胶囊第 2 项）。
+  2. **真实视频 Tag 轻量采样与本地缓存**（`bili/Sources/Services/BiliAPIClient+DailyPicks.swift`、`bili/Sources/Features/DailyPicks/DailyPicksViewModel.swift`、`DailyPicksScoringEngine.swift`、`DailyPicksStore.swift`）：
+     - 新增 `/x/tag/archive/tags` 只读接口（`.long` 缓存）与本地 `videoTagCache`（上限 400 条）；每次信号/候选生成仅对未缓存的高互动头部视频采样最多 6 条（独立 `2.5s` 超时，零 `TaskGroup` 防风控）。
+     - 真实标签以更高权重写入兴趣向量，参与候选标签/标题/子分区匹配，可生成精准推荐理由（如「常看标签 · SwiftUI」）。
+  3. **「我的标签画像」原生交互弹窗页**（`bili/Sources/Features/DailyPicks/DailyPicksProfileSheet.swift`、`DailyPicksView.swift`、`DailyPicksViewModel.swift`）：
+     - 在「每日必看」顶栏新增画像按钮并在摘要卡右侧新增「画像 ›」入口；页面支持「近一周 / 近一月 / 全部」分段即时切换（零网络请求本地重算）。
+     - 展示平均完播率、偏好时长、活跃高峰时段、数据源与已追踪快照统计、原生流式 `DailyPicksTagFlowLayout` 主题标签云（点击标签即时静音/恢复推荐）、分区偏好占比条（逐分区单独静音/恢复）、24 小时观看时段柱状图与常看 UP 主 Top 10（点击直达 UP 主空间）。
+  4. **补充二期单元测试**（`biliTests/DailyPicksTests.swift`）：
+     - 新增 `testGrowthCalculatorMeasures24hDeltaWhenBaselineExistsAndFallsBackToEstimate`、`testStatSnapshotRecordingRetainsBaselineAndSeparatesGrowthBoardWithoutDuplicates`、`testRealTagSamplingEnrichesProfileInsightsAndDrivesTagMatchReason` 与 `testProfileWindowFilteringAndTagOrRegionMuteTogglesRescoreInPlace`。
+- **已验证结果**（共享 `Xcode-27` 缓存，`iPhone Duo` 模拟器，Build `1013`）：
+  - `DailyPicksTests`（13/13）、`HomeFeedModeSwitchTests`（8/8）、`HomeFeedImagePrefetchPolicyTests`（4/4）与 `AppleHIGPartFifteenCraftTests`（4/4）共 **29/29 PASSED**（`** TEST SUCCEEDED **`）。
+- **待设备安装与目视验收**：
+  - 本轮 Build `1013` 尚未安装至真机 `RCe2027`（当前运行 Build `1011`）或 `iPhone Duo` 模拟器（当前运行 Build `1002`），待用户需要安装时按规则保持构建号部署验收。
+
 ### 本轮更新（2026-12-15：「每日必看」一期体验与速度精修——顶部分区快捷胶囊、单源独立超时保护、6 小时个人信号缓存、全 4 套布局推荐理由展示与长按本地负反馈降权，Build 1011）
 - **分支与版本**：独立 worktree `/Users/rayc/Desktop/ccswift/.worktrees/daily-picks`，分支 `feat/daily-picks-mvp`（本地提交检查点，未推送、未合入 `main`）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.1`、`CURRENT_PROJECT_VERSION = 1011`。
 - **已实现改动**：

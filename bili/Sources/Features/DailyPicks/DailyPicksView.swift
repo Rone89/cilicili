@@ -36,6 +36,15 @@ struct DailyPicksToolbar: ToolbarContent {
     var body: some ToolbarContent {
         ToolbarItemGroup(placement: .topBarTrailing) {
             Button {
+                Haptics.light()
+                viewModel.isProfileSheetPresented = true
+            } label: {
+                Image(systemName: "person.text.rectangle")
+            }
+            .accessibilityLabel("查看我的标签画像")
+            .accessibilityIdentifier("dailyPicks.toolbar.profile")
+
+            Button {
                 Task { await viewModel.rotateBatch() }
             } label: {
                 if viewModel.isRefreshing {
@@ -217,6 +226,17 @@ struct DailyPicksView: View {
                     }
                 }
                 .animation(reduceMotion ? nil : .smooth(duration: 0.24), value: viewModel.notice?.id)
+                .sheet(isPresented: $viewModel.isProfileSheetPresented) {
+                    DailyPicksProfileSheet(viewModel: viewModel) { owner in
+                        if let openVideoOwnerRoute {
+                            openVideoOwnerRoute(owner)
+                        } else {
+                            detailPath.append(owner)
+                        }
+                    }
+                    .presentationDetents([.large])
+                    .presentationDragIndicator(.visible)
+                }
         }
     }
 
@@ -253,6 +273,10 @@ struct DailyPicksView: View {
                         snapshot: snapshot,
                         isRefreshing: viewModel.isRefreshing,
                         accentColor: appTintColor,
+                        onOpenProfile: {
+                            Haptics.light()
+                            viewModel.isProfileSheetPresented = true
+                        },
                         onRotate: {
                             Task {
                                 await viewModel.rotateBatch()
@@ -312,6 +336,36 @@ struct DailyPicksView: View {
 
                         DailyPicksVideoGroupGrid(
                             items: snapshot.todayPicks,
+                            metrics: metrics,
+                            trailingChromeClearance: trailingChromeClearance,
+                            actions: cardActions)
+                            .padding(.bottom, 24)
+                    }
+
+                    if !snapshot.growthPicks.isEmpty {
+                        VStack(alignment: .leading, spacing: 4) {
+                            DailyPicksSectionHeader(
+                                title: "增长榜",
+                                systemImage: "chart.line.uptrend.xyaxis",
+                                badgeText: snapshot.hasMeasuredGrowthSnapshots
+                                    ? "24h 实测 · \(snapshot.growthPicks.count) 条"
+                                    : "日均估算 · \(snapshot.growthPicks.count) 条",
+                                accentColor: appTintColor)
+                            if !snapshot.hasMeasuredGrowthSnapshots {
+                                Text("首日按发布日均增速估算，本机积累 ≥12 小时快照后自动升级为 24h 实测增长")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .id(DailyPicksAnchorItem.growthScrollTargetID)
+                        .adaptiveCenteredFeedContainer(
+                            maxWidth: metrics.maxContentWidth ?? AdaptiveLayoutPolicy.multiColumnFeedMaxWidth,
+                            horizontalInset: metrics.singleColumnHorizontalPadding,
+                            trailingChromeClearance: trailingChromeClearance)
+                        .padding(.bottom, 10)
+
+                        DailyPicksVideoGroupGrid(
+                            items: snapshot.growthPicks,
                             metrics: metrics,
                             trailingChromeClearance: trailingChromeClearance,
                             actions: cardActions)
@@ -417,6 +471,7 @@ private struct DailyPicksSummaryCard: View {
     let snapshot: DailyPicksSnapshot
     let isRefreshing: Bool
     let accentColor: Color
+    let onOpenProfile: () -> Void
     let onRotate: () -> Void
 
     private var summarySubtitle: String {
@@ -468,10 +523,28 @@ private struct DailyPicksSummaryCard: View {
                 .accessibilityIdentifier("dailyPicks.header.rotate")
             }
 
-            Text(summarySubtitle)
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+            HStack(alignment: .center, spacing: 8) {
+                Text(summarySubtitle)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 4)
+                Button(action: onOpenProfile) {
+                    HStack(spacing: 3) {
+                        Text("画像")
+                            .font(.caption.weight(.medium))
+                        Image(systemName: "chevron.right")
+                            .font(.caption2.weight(.semibold))
+                    }
+                    .foregroundStyle(accentColor)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(accentColor.opacity(0.11), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("查看我的标签画像")
+                .accessibilityIdentifier("dailyPicks.summary.profile")
+            }
 
             if !snapshot.degradedSources.isEmpty {
                 Label(
@@ -603,7 +676,9 @@ private struct DailyPicksVideoGroupGrid: View {
 
 nonisolated struct DailyPicksAnchorItem: Identifiable, Equatable, Sendable {
     static let todayID = "today"
+    static let growthID = "growth"
     static let todayScrollTargetID = "dailyPicks.section.today"
+    static let growthScrollTargetID = "dailyPicks.section.growth"
 
     let id: String
     let title: String
@@ -620,6 +695,12 @@ nonisolated struct DailyPicksAnchorItem: Identifiable, Equatable, Sendable {
             result.append(
                 DailyPicksAnchorItem(
                     id: todayID, title: "今日必看", systemImage: "sparkles", scrollTargetID: todayScrollTargetID))
+        }
+        if !snapshot.growthPicks.isEmpty {
+            result.append(
+                DailyPicksAnchorItem(
+                    id: growthID, title: "增长榜", systemImage: "chart.line.uptrend.xyaxis",
+                    scrollTargetID: growthScrollTargetID))
         }
         for section in snapshot.regionSections {
             result.append(
