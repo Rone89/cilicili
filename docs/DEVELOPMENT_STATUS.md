@@ -30,10 +30,12 @@
      - 修复：新增 `LiveRoomPortraitCollapsePolicy.shouldCaptureVerticalPan(...)`，按触摸区域、拖动方向、弹幕是否已在顶部及当前展开度精准裁决接管时机；通过 `gestureRecognizer(_:shouldBeRequiredToFailBy:)` 优先让缩放手势先判，且禁止与 `contentHost` 内 `UIScrollView.panGestureRecognizer` 同时识别，拖动时同步刷新 `contentHost.view.layoutIfNeeded()` 并将 `playerHeight` 变化阈值收细至 `0.1 pt`，实现 1:1 贴手无相对滚动缩放。
   4. **补充单元测试**（`biliTests/AppleHIGPartFourDynamicArticleLiveTests.swift`）：
      - 新增 `testLivePortraitDefaultStandardAspectToggleAndExclusivePanResizePolicy`，校验开关默认值与持久化、设置搜索命中、`.compactStacked` vs `.twoColumnSplit` 初始收敛规则，以及 16:9 / 展开态 / 弹幕在顶 / 历史弹幕滚动 / 横滑返回等全场景互斥接管判定。
-- **已验证结果**（共享 `Xcode-27` 缓存，`iPhone Duo` 模拟器，Build `1004`）：
-  - `AppleHIGPartFourDynamicArticleLiveTests`（5/5）、`LiveDanmakuRenderStoreTests`（19/19）与 `LiveRoomPlaybackLifecycleTests`（11/11）共 **35/35 PASSED**（`** TEST SUCCEEDED **`）。
-- **待真机 / 模拟器安装验收**：
-  - 本轮 Build `1004`（含 Build `1003` 直播 Wi-Fi/蜂窝默认画质 + Build `1004` 竖屏直播默认 16:9 窗口与防相对滚动）尚未安装至真机 `RCe2027` 或 `iPhone Duo` 模拟器（双端当前运行 Build `1002`），待用户需要安装时按规则保持构建号部署验收。
+- **已验证与已安装结果**（共享 `Xcode-27` 缓存，Build `1004`）：
+  - **单元测试**（`iPhone Duo` 模拟器）：`AppleHIGPartFourDynamicArticleLiveTests`（5/5）、`LiveDanmakuRenderStoreTests`（19/19）与 `LiveRoomPlaybackLifecycleTests`（11/11）共 **35/35 PASSED**（`** TEST SUCCEEDED **`）。
+  - **真机 `RCe2027`**：已保持 Build `2.2 (1004)` 完成无签名 Release 编译，使用 `~/Desktop/18pm证书` 保留原包名 `nsk-1695.v-team.cn` 重签校验、无线安装并拉起运行（UDID `00008160-001C311028434036`）。
+- **待验收与未安装项**：
+  - 待用户在真机 `RCe2027` 目视与手势验收 Build `1003`（Wi-Fi/蜂窝直播默认画质）与 Build `1004`（竖屏直播默认 16:9 窗口开关、下拉扩大/上拉收缩及无相对滚动）。
+  - `iPhone Duo` 模拟器当前仍运行 Build `1002`，待需要时按规则保持构建号部署。
 
 ### 本轮更新（2026-12-15：我的页「播放设置」新增直播默认画质选项，区分 Wi-Fi 与蜂窝网络并接入直播选质链路，Build 1003）
 - **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（本地提交检查点，未推送）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2`、`CURRENT_PROJECT_VERSION = 1003`。
