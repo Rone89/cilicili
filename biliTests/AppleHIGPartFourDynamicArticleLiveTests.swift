@@ -178,40 +178,81 @@ final class AppleHIGPartFourDynamicArticleLiveTests: XCTestCase {
                 defaultStandardAspectEnabled: true),
             0)
 
+        // Touch inside video player area must never resize the portrait live window (neither expand nor shrink).
+        XCTAssertFalse(
+            LiveRoomPortraitCollapsePolicy.shouldCaptureVerticalPan(
+                adaptiveMode: .compactStacked, maxCollapse: 310, currentCollapseDelta: 310,
+                velocity: CGPoint(x: 0, y: 180), isTouchInsidePlayerArea: true, isTouchInsideScrollView: false,
+                isScrollViewAtTop: true))
+        XCTAssertFalse(
+            LiveRoomPortraitCollapsePolicy.shouldCaptureVerticalPan(
+                adaptiveMode: .compactStacked, maxCollapse: 310, currentCollapseDelta: 0,
+                velocity: CGPoint(x: 0, y: -220), isTouchInsidePlayerArea: true, isTouchInsideScrollView: false,
+                isScrollViewAtTop: true))
+
+        // Touch outside player area on anchor strip (non-scroll area): drag down expands from 16:9; drag up shrinks from expanded.
+        XCTAssertTrue(
+            LiveRoomPortraitCollapsePolicy.shouldCaptureVerticalPan(
+                adaptiveMode: .compactStacked, maxCollapse: 310, currentCollapseDelta: 310,
+                velocity: CGPoint(x: 0, y: 180), isTouchInsidePlayerArea: false, isTouchInsideScrollView: false,
+                isScrollViewAtTop: true))
+        XCTAssertFalse(
+            LiveRoomPortraitCollapsePolicy.shouldCaptureVerticalPan(
+                adaptiveMode: .compactStacked, maxCollapse: 310, currentCollapseDelta: 310,
+                velocity: CGPoint(x: 0, y: -180), isTouchInsidePlayerArea: false, isTouchInsideScrollView: false,
+                isScrollViewAtTop: true))
+        XCTAssertTrue(
+            LiveRoomPortraitCollapsePolicy.shouldCaptureVerticalPan(
+                adaptiveMode: .compactStacked, maxCollapse: 310, currentCollapseDelta: 0,
+                velocity: CGPoint(x: 0, y: -220), isTouchInsidePlayerArea: false, isTouchInsideScrollView: false,
+                isScrollViewAtTop: true))
+        XCTAssertFalse(
+            LiveRoomPortraitCollapsePolicy.shouldCaptureVerticalPan(
+                adaptiveMode: .compactStacked, maxCollapse: 310, currentCollapseDelta: 0,
+                velocity: CGPoint(x: 0, y: 220), isTouchInsidePlayerArea: false, isTouchInsideScrollView: false,
+                isScrollViewAtTop: true))
+
         // Collapsed at 16:9 + chat at top: drag down expands player exclusively; drag up scrolls older danmaku.
         XCTAssertTrue(
             LiveRoomPortraitCollapsePolicy.shouldCaptureVerticalPan(
                 adaptiveMode: .compactStacked, maxCollapse: 310, currentCollapseDelta: 310,
-                velocity: CGPoint(x: 0, y: 180), isTouchInsideScrollView: true, isScrollViewAtTop: true))
+                velocity: CGPoint(x: 0, y: 180), isTouchInsidePlayerArea: false, isTouchInsideScrollView: true,
+                isScrollViewAtTop: true))
         XCTAssertFalse(
             LiveRoomPortraitCollapsePolicy.shouldCaptureVerticalPan(
                 adaptiveMode: .compactStacked, maxCollapse: 310, currentCollapseDelta: 310,
-                velocity: CGPoint(x: 0, y: -180), isTouchInsideScrollView: true, isScrollViewAtTop: true))
+                velocity: CGPoint(x: 0, y: -180), isTouchInsidePlayerArea: false, isTouchInsideScrollView: true,
+                isScrollViewAtTop: true))
 
         // Chat scrolled down in history: drag down should scroll chat back up first, not expand player.
         XCTAssertFalse(
             LiveRoomPortraitCollapsePolicy.shouldCaptureVerticalPan(
                 adaptiveMode: .compactStacked, maxCollapse: 310, currentCollapseDelta: 310,
-                velocity: CGPoint(x: 0, y: 180), isTouchInsideScrollView: true, isScrollViewAtTop: false))
+                velocity: CGPoint(x: 0, y: 180), isTouchInsidePlayerArea: false, isTouchInsideScrollView: true,
+                isScrollViewAtTop: false))
 
         // Expanded portrait player: drag up on chat shrinks player back to 16:9 exclusively; drag down does not capture.
         XCTAssertTrue(
             LiveRoomPortraitCollapsePolicy.shouldCaptureVerticalPan(
                 adaptiveMode: .compactStacked, maxCollapse: 310, currentCollapseDelta: 0,
-                velocity: CGPoint(x: 0, y: -220), isTouchInsideScrollView: true, isScrollViewAtTop: true))
+                velocity: CGPoint(x: 0, y: -220), isTouchInsidePlayerArea: false, isTouchInsideScrollView: true,
+                isScrollViewAtTop: true))
         XCTAssertFalse(
             LiveRoomPortraitCollapsePolicy.shouldCaptureVerticalPan(
                 adaptiveMode: .compactStacked, maxCollapse: 310, currentCollapseDelta: 0,
-                velocity: CGPoint(x: 0, y: 220), isTouchInsideScrollView: true, isScrollViewAtTop: true))
+                velocity: CGPoint(x: 0, y: 220), isTouchInsidePlayerArea: false, isTouchInsideScrollView: true,
+                isScrollViewAtTop: true))
 
         // Horizontal swipe yields to interactive pop; split layout never captures collapse pan.
         XCTAssertFalse(
             LiveRoomPortraitCollapsePolicy.shouldCaptureVerticalPan(
                 adaptiveMode: .compactStacked, maxCollapse: 310, currentCollapseDelta: 310,
-                velocity: CGPoint(x: 260, y: 40), isTouchInsideScrollView: true, isScrollViewAtTop: true))
+                velocity: CGPoint(x: 260, y: 40), isTouchInsidePlayerArea: false, isTouchInsideScrollView: true,
+                isScrollViewAtTop: true))
         XCTAssertFalse(
             LiveRoomPortraitCollapsePolicy.shouldCaptureVerticalPan(
                 adaptiveMode: .twoColumnSplit, maxCollapse: 310, currentCollapseDelta: 0,
-                velocity: CGPoint(x: 0, y: -220), isTouchInsideScrollView: false, isScrollViewAtTop: true))
+                velocity: CGPoint(x: 0, y: -220), isTouchInsidePlayerArea: false, isTouchInsideScrollView: false,
+                isScrollViewAtTop: true))
     }
 }

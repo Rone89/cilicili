@@ -437,18 +437,18 @@ nonisolated enum LiveRoomPortraitCollapsePolicy {
         maxCollapse: CGFloat,
         currentCollapseDelta: CGFloat,
         velocity: CGPoint,
+        isTouchInsidePlayerArea: Bool,
         isTouchInsideScrollView: Bool,
         isScrollViewAtTop: Bool
     ) -> Bool {
-        guard adaptiveMode == .compactStacked, maxCollapse > 1 else { return false }
+        guard adaptiveMode == .compactStacked, maxCollapse > 1, !isTouchInsidePlayerArea else { return false }
         guard abs(velocity.y) > abs(velocity.x), abs(velocity.y) > 0.01 else { return false }
-        guard isTouchInsideScrollView else { return true }
         if velocity.y < 0 {
-            // Dragging upward: consume to shrink player back toward 16:9 before scrolling older danmaku.
+            // Dragging upward outside the player area: consume to shrink player back toward 16:9 before scrolling older danmaku.
             return currentCollapseDelta < maxCollapse - 0.5
         }
-        // Dragging downward: only expand player once the newest-first chat list is already at the top.
-        return isScrollViewAtTop && currentCollapseDelta > 0.5
+        // Dragging downward outside the player area: expand player (when inside chat list, only once already at top).
+        return currentCollapseDelta > 0.5 && (!isTouchInsideScrollView || isScrollViewAtTop)
     }
 }
 

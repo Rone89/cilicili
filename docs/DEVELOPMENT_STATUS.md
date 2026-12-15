@@ -17,7 +17,21 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.2）
 
-### 本轮更新（2026-12-15：播放设置默认画质行统一改为「视频默认画质 / 直播默认画质」并采用标题后内联单色 SF Symbol（`wifi` / `cellularbars`）区分网络，暂未编译）
+### 本轮更新（2026-12-15：直播竖屏窗口缩放限制为仅拖动视频区域以外触发，并与画质内联网络符号改动合并编译验证，Build 1005）
+- **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（本地提交检查点，未推送）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2`、`CURRENT_PROJECT_VERSION = 1005`。
+- **已实现改动**：
+  1. **限制直播竖屏窗口缩放仅在视频区域外生效**（`bili/Sources/Features/Live/LivePlaybackDiagnosticsSheet.swift`、`bili/Sources/Features/Live/LiveRoomShellViewController.swift`）：
+     - `LiveRoomShellViewController` 新增 `isPointInsidePlayerArea(_:touchView:)`，覆盖 `playerContainer` 子视图树、播放器 `frame` 及上方状态栏背景区（`pointInView.y <= playerContainer.frame.maxY`）。
+     - 在 `gestureRecognizer(_:shouldReceive:)` 阶段即对落点位于视频区域内（或非 `.compactStacked` 模式）的触摸直接拒绝 `verticalCollapsePanGesture`，确保播放器内三分区亮度/音量手势、双击、双指缩放与点击控件零延迟、零竞争，且从视频区内滑出边界也不会误触发窗口缩放。
+     - `LiveRoomPortraitCollapsePolicy.shouldCaptureVerticalPan(...)` 新增 `isTouchInsidePlayerArea` 双重兜底参数，并在视频区外（主播条与弹幕列表）仅在当前方向仍有可缩放空间时接管拖动（弹幕列表向下展开仍需先滚回顶部，保持无相对滚动）。
+  2. **补充回归单测**（`biliTests/AppleHIGPartFourDynamicArticleLiveTests.swift`）：
+     - 扩展 `testLivePortraitDefaultStandardAspectToggleAndExclusivePanResizePolicy`，覆盖视频区域内上下拖动永不触发缩放、视频区外主播条按方向精准缩放，以及弹幕列表防相对滚动全场景。
+- **已验证结果**（共享 `Xcode-27` 缓存，`iPhone Duo` 模拟器，Build `1005`）：
+  - `AppleHIGPartFourDynamicArticleLiveTests`（5/5）、`LiveDanmakuRenderStoreTests`（19/19）与 `LiveRoomPlaybackLifecycleTests`（11/11，含 `0e618bdb` 的画质内联网络图标与无障碍标签校验）共 **35/35 PASSED**（`** TEST SUCCEEDED **`）。
+- **待真机 / 模拟器安装验收**：
+  - Build `1005`（含 `0e618bdb` 设置页视频/直播默认画质内联 `wifi` / `cellularbars` 图标 + 本轮直播仅视频区域外拖动缩放竖屏窗口）尚未安装至设备（真机 `RCe2027` 当前运行 Build `1004`，`iPhone Duo` 模拟器运行 Build `1002`），待用户需要安装时按规则保持构建号部署验收。
+
+### 本轮更新（2026-12-15：播放设置默认画质行统一改为「视频默认画质 / 直播默认画质」并采用标题后内联单色 SF Symbol（`wifi` / `cellularbars`）区分网络，已并入 Build 1005 跑测通过）
 - **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（本地提交检查点，未推送）；按用户要求本轮仅改代码不编译，暂保持 `CURRENT_PROJECT_VERSION = 1004`（下次编译前再按规则统一升至 `1005`）。
 - **已实现改动**：
   1. **视频/直播默认画质标题统一与内联网络符号**（`bili/Sources/Features/Mine/MinePlaybackSettingsView.swift`）：

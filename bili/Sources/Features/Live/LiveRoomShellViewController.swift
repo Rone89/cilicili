@@ -920,6 +920,13 @@ import UIKit
         }
         return nil
     }
+    private func isPointInsidePlayerArea(_ pointInView: CGPoint, touchView: UIView? = nil) -> Bool {
+        if let touchView, touchView.isDescendant(of: playerContainer) {
+            return true
+        }
+        guard !playerContainer.frame.isEmpty else { return false }
+        return playerContainer.frame.contains(pointInView) || pointInView.y <= playerContainer.frame.maxY
+    }
     private func isContentScrollViewPanGesture(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         guard let scrollView = gestureRecognizer.view as? UIScrollView,
               gestureRecognizer === scrollView.panGestureRecognizer
@@ -936,6 +943,7 @@ extension LiveRoomShellViewController: UIGestureRecognizerDelegate {
                 safeTop: isDuoFoldedCoverDisplay ? 0 : view.safeAreaInsets.top,
                 safeBottom: view.safeAreaInsets.bottom)
             let location = verticalCollapsePanGesture.location(in: view)
+            let isInPlayerArea = isPointInsidePlayerArea(location)
             let chatScrollView = touchedChatScrollView(at: location)
             let isAtTop: Bool = if let chatScrollView {
                 chatScrollView.contentOffset.y <= -chatScrollView.adjustedContentInset.top + 2.0
@@ -947,6 +955,7 @@ extension LiveRoomShellViewController: UIGestureRecognizerDelegate {
                 maxCollapse: metrics.maxCollapse,
                 currentCollapseDelta: verticalPlayerCollapseDelta,
                 velocity: verticalCollapsePanGesture.velocity(in: view),
+                isTouchInsidePlayerArea: isInPlayerArea,
                 isTouchInsideScrollView: chatScrollView != nil,
                 isScrollViewAtTop: isAtTop
             )
@@ -960,8 +969,12 @@ extension LiveRoomShellViewController: UIGestureRecognizerDelegate {
         let velocity = panGesture.velocity(in: navigationController.view)
         return velocity.x > 0 && abs(velocity.x) > abs(velocity.y)
     }
-    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive _: UITouch) -> Bool {
-        isSystemBackGesture(gestureRecognizer) ? !isLiveFullscreenActive : true
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        if gestureRecognizer === verticalCollapsePanGesture {
+            guard currentAdaptiveMode == .compactStacked else { return false }
+            return !isPointInsidePlayerArea(touch.location(in: view), touchView: touch.view)
+        }
+        return isSystemBackGesture(gestureRecognizer) ? !isLiveFullscreenActive : true
     }
     func gestureRecognizer(
         _ gestureRecognizer: UIGestureRecognizer,
