@@ -275,21 +275,24 @@ private enum LibraryVideoDateFormatter {
 struct LibraryVideoRow: View {
     @Environment(\.appThemeTintColor) private var appTintColor
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.videoCoverAspectRatio) private var videoCoverAspectRatio
     let item: AccountVideoEntry
     let timestampTitle: String
     var body: some View {
         let urlString = item.pic?.normalizedBiliURL()
         let totalDuration = item.duration ?? item.playbackDuration.map(Int.init)
         let coverDurationText = (totalDuration ?? 0) > 0 ? BiliFormatters.duration(totalDuration) : ""
+        let coverSize = videoCoverAspectRatio.libraryRowCoverSize
+        let thumbnailHeight = Int(videoCoverAspectRatio.height(forWidth: 288))
         HStack(spacing: 10) {
             CachedRemoteImage(
-                url: urlString.flatMap { URL(string: $0.biliCoverThumbnailURL(width: 288, height: 180)) },
+                url: urlString.flatMap { URL(string: $0.biliCoverThumbnailURL(width: 288, height: thumbnailHeight)) },
                 fallbackURL: urlString.flatMap(URL.init(string:)), targetPixelSize: 288
             ) { image in
-                image.resizable().scaledToFill().frame(width: 92, height: 58).clipped()
+                image.resizable().scaledToFill().frame(width: coverSize.width, height: coverSize.height).clipped()
             } placeholder: {
                 BiliMediaPlaceholder(style: .video, phase: .loading, iconSize: 16)
-            }.frame(width: 92, height: 58).overlay(alignment: .bottomTrailing) {
+            }.frame(width: coverSize.width, height: coverSize.height).overlay(alignment: .bottomTrailing) {
                 if AccountLibraryPresentationPolicy.showsCoverDurationMicroCapsule, !coverDurationText.isEmpty {
                     VideoCoverDurationBadge(coverDurationText, maxWidth: 74, style: .lightweight)
                         .padding(4)

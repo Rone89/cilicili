@@ -379,14 +379,15 @@ struct HomeFeedVideoCardLabel: View, Equatable {
         case .singleColumn:
             YouTubeStyleVideoFeedCardView(
                 display: display, usesGenericAuthorIcon: usesGenericAuthorIcon, placesViewAndPublishTimeTrailing: true,
-                fixedCoverAspectRatio: 16 / 9, fixedCoverSize: metrics.singleColumnFixedCoverSize,
-                coverMaximumPixelLength: 720, usesHomeTypography: true,
-                titleLineLimit: HomeSingleColumnTitlePolicy.defaultLineLimit,
+                fixedCoverAspectRatio: metrics.coverAspectRatio.ratio,
+                fixedCoverSize: metrics.singleColumnFixedCoverSize, coverMaximumPixelLength: 720,
+                usesHomeTypography: true, titleLineLimit: HomeSingleColumnTitlePolicy.defaultLineLimit,
                 usesLightweightCoverDuration: true
             ).equatable()
         case .borderedSingleColumn:
             VideoCardBorderedCompactBody(
-                display: display, coverSize: metrics.borderedSingleColumnCoverSize ?? CGSize(width: 140, height: 88),
+                display: display,
+                coverSize: metrics.borderedSingleColumnCoverSize ?? metrics.coverAspectRatio.compactRowCoverSize,
                 usesGenericAuthorIcon: usesGenericAuthorIcon, showsRecommendReason: false, usesHomeTypography: true,
                 usesLightweightCoverDuration: true
             ).equatable()
@@ -394,15 +395,15 @@ struct HomeFeedVideoCardLabel: View, Equatable {
             VideoCardView(
                 display: display, showsPublishTimeInAuthorRow: true, showsAuthorIdentity: showsAuthorIdentity,
                 usesGenericAuthorIcon: usesGenericAuthorIcon, surfaceStyle: .blended,
-                fixedCoverSize: metrics.doubleColumnFixedCoverSize, coverMaximumPixelLength: 480,
-                usesLightweightCoverDuration: true
+                coverAspectRatio: metrics.coverAspectRatio.ratio, fixedCoverSize: metrics.doubleColumnFixedCoverSize,
+                coverMaximumPixelLength: 480, usesLightweightCoverDuration: true
             ).equatable()
         case .borderedDoubleColumn:
             VideoCardView(
                 display: display, showsPublishTimeInAuthorRow: true, showsAuthorIdentity: showsAuthorIdentity,
-                usesGenericAuthorIcon: usesGenericAuthorIcon, surfaceStyle: .bordered, coverAspectRatio: 16 / 9,
-                fixedCoverSize: metrics.doubleColumnFixedCoverSize, coverMaximumPixelLength: 480,
-                usesLightweightCoverDuration: true
+                usesGenericAuthorIcon: usesGenericAuthorIcon, surfaceStyle: .bordered,
+                coverAspectRatio: metrics.coverAspectRatio.ratio, fixedCoverSize: metrics.doubleColumnFixedCoverSize,
+                coverMaximumPixelLength: 480, usesLightweightCoverDuration: true
             ).equatable()
         }
     }
@@ -412,25 +413,33 @@ struct HomeFeedSkeletonSection: View {
     let metrics: HomeFeedLayoutMetrics
     var viewportHeight: CGFloat? = nil
     var body: some View {
+        let coverRatio = metrics.coverAspectRatio.ratio
         let singleStyle: VideoFeedSkeletonCard.Style =
             metrics.mode == .borderedSingleColumn
-            ? .borderedSingleColumn(coverSize: metrics.borderedSingleColumnCoverSize ?? CGSize(width: 140, height: 88))
+            ? .borderedSingleColumn(
+                coverSize: metrics.borderedSingleColumnCoverSize ?? metrics.coverAspectRatio.compactRowCoverSize)
             : .singleColumn
         SkeletonLoadingContainer {
             if metrics.mode.isDoubleColumn {
                 LazyVGrid(columns: metrics.feedColumns, spacing: metrics.feedSpacing) {
-                    ForEach(0..<itemCount, id: \.self) { _ in VideoFeedSkeletonCard(style: .grid) }
+                    ForEach(0..<itemCount, id: \.self) { _ in
+                        VideoFeedSkeletonCard(style: .grid, coverAspectRatio: coverRatio)
+                    }
                 }.adaptiveCenteredFeedContainer(
                     maxWidth: metrics.maxContentWidth, horizontalInset: metrics.feedHorizontalPadding)
             } else {
                 Group {
                     if metrics.singleColumnColumns.count > 1 {
                         LazyVGrid(columns: metrics.singleColumnColumns, spacing: metrics.singleColumnGridSpacing) {
-                            ForEach(0..<itemCount, id: \.self) { _ in VideoFeedSkeletonCard(style: singleStyle) }
+                            ForEach(0..<itemCount, id: \.self) { _ in
+                                VideoFeedSkeletonCard(style: singleStyle, coverAspectRatio: coverRatio)
+                            }
                         }
                     } else {
                         LazyVStack(spacing: 0) {
-                            ForEach(0..<itemCount, id: \.self) { _ in VideoFeedSkeletonCard(style: singleStyle) }
+                            ForEach(0..<itemCount, id: \.self) { _ in
+                                VideoFeedSkeletonCard(style: singleStyle, coverAspectRatio: coverRatio)
+                            }
                         }
                     }
                 }.adaptiveCenteredFeedContainer(
@@ -448,10 +457,12 @@ struct HomeFeedSkeletonSection: View {
         let rowHeight: CGFloat
         let fallbackCount: Int
         if metrics.mode.isDoubleColumn {
-            rowHeight = (metrics.doubleColumnFixedCoverSize?.width ?? 0) * 9 / 16 + 62
+            rowHeight = (metrics.doubleColumnFixedCoverSize?.height ?? 0) + 62
             fallbackCount = columns * 6
         } else if metrics.mode == .borderedSingleColumn {
-            rowHeight = max((metrics.borderedSingleColumnCoverSize?.height ?? 88) + 20, 108) + 12
+            rowHeight =
+                max((metrics.borderedSingleColumnCoverSize?.height ?? metrics.coverAspectRatio.compactRowCoverSize.height) + 20, 108)
+                + 12
             fallbackCount = columns * 5
         } else {
             rowHeight = (metrics.singleColumnFixedCoverSize?.height ?? 0) + 65
@@ -521,7 +532,10 @@ struct HomeFeedLastSeenMarkerCard: View {
                 singleColumnPillLabel(usesSystemSecondaryFill: metrics.mode == .singleColumn)
             case .doubleColumn:
                 VStack(alignment: .leading, spacing: 8) {
-                    coverArtwork(in: RoundedRectangle(cornerRadius: 15, style: .continuous), aspectRatio: 16.0 / 9.0)
+                    coverArtwork(
+                        in: RoundedRectangle(cornerRadius: 15, style: .continuous),
+                        aspectRatio: metrics.coverAspectRatio.ratio
+                    )
                         .videoCoverSurface(cornerRadius: 15, shadowLevel: .control)
                     doubleColumnTextStack.padding(.horizontal, 2)
                 }.frame(maxWidth: .infinity, alignment: .topLeading).contentShape(Rectangle())
@@ -529,7 +543,7 @@ struct HomeFeedLastSeenMarkerCard: View {
                 VStack(alignment: .leading, spacing: 8) {
                     coverArtwork(
                         in: UnevenRoundedRectangle(topLeadingRadius: 16, topTrailingRadius: 16, style: .continuous),
-                        aspectRatio: 16.0 / 9.0
+                        aspectRatio: metrics.coverAspectRatio.ratio
                     ).videoCardBorderedCover(cornerRadius: 16)
                     doubleColumnTextStack.padding(.horizontal, 10).padding(.bottom, 10)
                 }.videoCardBorderedSurface(cornerRadius: 16, showsShadow: false, usesGroupedSurface: true).frame(

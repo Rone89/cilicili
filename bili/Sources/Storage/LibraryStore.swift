@@ -231,6 +231,7 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
     @Published private(set) var videoCoverBottomScrimEnabled = VideoCoverBottomScrimSettings.defaultIsEnabled
     @Published private(set) var showsVideoCoverDurationBadges = VideoCoverDurationBadgeSettings.defaultIsEnabled
     @Published private(set) var showsVideoCoverStats = false
+    @Published private(set) var videoCoverAspectRatio: VideoCoverAspectRatio = .defaultValue
     @Published private(set) var remoteImageDiagnosticsEnabled = RemoteImageDiagnosticsSettings.defaultIsEnabled
     @Published private(set) var force120HzScrollingEnabled = false
     @Published private(set) var visibleRootTabs: [AppTab] = AppTab.defaultVisibleTabs
@@ -830,6 +831,8 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
         showsVideoCoverDurationBadges = readBool(
             Self.videoCoverDurationBadgesEnabledKey, default: VideoCoverDurationBadgeSettings.defaultIsEnabled)
         showsVideoCoverStats = userDefaults.bool(forKey: VideoCoverStatsSettings.storageKey)
+        videoCoverAspectRatio = VideoCoverAspectRatio.normalized(
+            userDefaults.string(forKey: VideoCoverAspectRatio.storageKey))
         remoteImageDiagnosticsEnabled = readBool(
             Self.remoteImageDiagnosticsEnabledKey, default: RemoteImageDiagnosticsSettings.defaultIsEnabled)
         force120HzScrollingEnabled = readBool(Self.force120HzScrollingEnabledKey, default: false)
@@ -1502,6 +1505,9 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
     }
     func setShowsVideoCoverStats(_ isEnabled: Bool) {
         store(\.showsVideoCoverStats, isEnabled, key: VideoCoverStatsSettings.storageKey)
+    }
+    func setVideoCoverAspectRatio(_ aspectRatio: VideoCoverAspectRatio) {
+        storeRaw(\.videoCoverAspectRatio, aspectRatio, key: VideoCoverAspectRatio.storageKey)
     }
     func setRemoteImageDiagnosticsEnabled(_ isEnabled: Bool) {
         remoteImageDiagnosticsEnabled = isEnabled

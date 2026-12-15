@@ -1657,6 +1657,7 @@ struct VideoDetailSplitDetailPane: View {
             .environment(\.markRelatedVideoNavigation, markRelatedVideoNavigation)
             .environment(\.openAppURLAction, openAppURL)
             .environment(\.videoDetailStandardHorizontalInset, standardHorizontalInset)
+            .environment(\.videoCoverAspectRatio, dependencies.libraryStore.videoCoverAspectRatio)
             .environment(\.shouldAllowVideoRouteTap, { allowsContentTap })
             .environment(\.openVideoOwnerRouteAction, openVideoOwnerRoute)
             .environment(\.commentContentOwnerMID, viewModel.detail.owner?.mid)
@@ -2093,6 +2094,7 @@ extension EnvironmentValues {
             ).environment(
                 \.videoDetailSplitSheetDismiss, onDismiss
             ).environment(\.videoDetailStandardHorizontalInset, dependencies.libraryStore.standardPageHorizontalInset)
+                .environment(\.videoCoverAspectRatio, dependencies.libraryStore.videoCoverAspectRatio)
                 .environment(\.commentContentOwnerMID, viewModel.detail.owner?.mid).commentLikeTarget(
                     oid: viewModel.commentTarget?.oid, type: viewModel.commentTarget?.type, referer: videoReferer
                 ).environment(\.commentTimestampJumpContext, viewModel.commentTimestampJumpContext).environment(

@@ -92,6 +92,7 @@ struct UploaderSpaceContentView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.appThemeTintColor) private var appTintColor
+    @Environment(\.videoCoverAspectRatio) private var videoCoverAspectRatio
     @EnvironmentObject private var dependencies: AppDependencies
     let owner: VideoOwner
     @ObservedObject var viewModel: UploaderViewModel
@@ -115,7 +116,7 @@ struct UploaderSpaceContentView: View {
     private var metrics: HomeFeedLayoutMetrics {
         HomeFeedLayoutMetrics(
             mode: .doubleColumn, containerWidth: contentWidth, viewportHeight: viewportHeight,
-            horizontalSizeClass: horizontalSizeClass)
+            horizontalSizeClass: horizontalSizeClass, coverAspectRatio: videoCoverAspectRatio)
     }
     private var dynamicsContentWidth: CGFloat {
         AdaptiveLayoutPolicy.centeredContentWidth(

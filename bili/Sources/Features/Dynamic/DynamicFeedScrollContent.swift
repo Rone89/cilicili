@@ -423,8 +423,9 @@ struct DynamicFeedSkeletonScrollContent: View {
 }
 
 struct DynamicFeedSkeletonContent: View {
-    private static let aspectPatterns: [[CGFloat]] = [
-        [0.85, 1.35, 1.05], [1.30, 0.90, 1.20], [1.05, 1.40, 0.88], [1.20, 0.95, 1.30],
+    @Environment(\.videoCoverAspectRatio) private var videoCoverAspectRatio
+    private static let aspectPatterns: [[CGFloat?]] = [
+        [0.85, nil, 1.05], [nil, 0.90, 1.20], [1.05, nil, 0.88], [1.20, 0.95, nil],
     ]
     let layoutMode: DynamicFeedLayoutMode
     let contentWidth: CGFloat
@@ -446,7 +447,8 @@ struct DynamicFeedSkeletonContent: View {
                     ForEach(0..<(safeColumns * 3), id: \.self) { _ in
                         DynamicGridSkeletonCard(
                             cardWidth: cardWidth,
-                            mediaHeight: DynamicGridCardMetrics.mediaHeight(forCardWidth: cardWidth))
+                            mediaHeight: DynamicGridCardMetrics.mediaHeight(
+                                forCardWidth: cardWidth, videoAspectRatio: videoCoverAspectRatio.ratio))
                     }
                 }.padding(.top, 8)
             }.allowsHitTesting(false).accessibilityIdentifier("dynamic.skeleton.uniformGrid")
@@ -457,8 +459,9 @@ struct DynamicFeedSkeletonContent: View {
                         let ratios = Self.aspectPatterns[columnIndex % Self.aspectPatterns.count]
                         LazyVStack(spacing: DynamicGridCardMetrics.rowSpacing) {
                             ForEach(0..<ratios.count, id: \.self) { rowIndex in
+                                let resolvedRatio = ratios[rowIndex] ?? videoCoverAspectRatio.ratio
                                 DynamicGridSkeletonCard(
-                                    cardWidth: cardWidth, mediaHeight: (cardWidth / ratios[rowIndex]).rounded())
+                                    cardWidth: cardWidth, mediaHeight: (cardWidth / resolvedRatio).rounded())
                             }
                         }.frame(width: cardWidth)
                     }

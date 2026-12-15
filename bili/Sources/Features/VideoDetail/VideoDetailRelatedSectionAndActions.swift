@@ -30,14 +30,16 @@ enum VideoDetailRelatedStyle {
 struct VideoDetailRelatedListLayout {
     let layoutWidth, horizontalPadding: CGFloat
     let columnCount: Int
+    let coverAspectRatio: VideoCoverAspectRatio
     init(
         layoutWidth: CGFloat, horizontalPadding: CGFloat = VideoDetailRelatedStyle.horizontalPadding,
-        isAccessibilityDynamicType: Bool = false
+        isAccessibilityDynamicType: Bool = false, coverAspectRatio: VideoCoverAspectRatio = .defaultValue
     ) {
         self.layoutWidth = layoutWidth
         self.horizontalPadding = horizontalPadding
         self.columnCount = AdaptiveLayoutPolicy.videoDetailRelatedColumnCount(
             for: layoutWidth, isAccessibilityDynamicType: isAccessibilityDynamicType)
+        self.coverAspectRatio = coverAspectRatio
     }
     var contentWidth: CGFloat { max(layoutWidth - horizontalPadding * 2, 1) }
     var itemWidth: CGFloat {
@@ -55,7 +57,7 @@ struct VideoDetailRelatedListLayout {
             max(contentWidth * VideoDetailRelatedStyle.coverWidthRatio, VideoDetailRelatedStyle.minimumCoverWidth),
             VideoDetailRelatedStyle.maximumCoverWidth)
     }
-    var coverSize: CGSize { CGSize(width: coverWidth, height: coverWidth * VideoDetailRelatedStyle.coverAspectRatio) }
+    var coverSize: CGSize { coverAspectRatio.size(forWidth: coverWidth) }
     var dividerLeadingPadding: CGFloat { coverWidth + VideoDetailRelatedStyle.dividerSpacingAfterCover }
 }
 
@@ -435,6 +437,7 @@ struct VideoDetailRelatedSection: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.appThemeTintColor) private var appTintColor
     @Environment(\.videoDetailStandardHorizontalInset) private var standardHorizontalInset
+    @Environment(\.videoCoverAspectRatio) private var videoCoverAspectRatio
     @Environment(\.markRelatedVideoNavigation) private var markRelatedVideoNavigation
     @ObservedObject var store: VideoDetailRelatedRenderStore
     let layoutWidth: CGFloat
@@ -444,7 +447,8 @@ struct VideoDetailRelatedSection: View {
     var body: some View {
         let layout = VideoDetailRelatedListLayout(
             layoutWidth: layoutWidth, horizontalPadding: standardHorizontalInset,
-            isAccessibilityDynamicType: dynamicTypeSize.isAccessibilitySize)
+            isAccessibilityDynamicType: dynamicTypeSize.isAccessibilitySize,
+            coverAspectRatio: videoCoverAspectRatio)
         let items = store.relatedItems
         let showsLoading = items.isEmpty && (store.state == .idle || store.state.isLoading)
         VStack(alignment: .leading, spacing: VideoDetailRelatedStyle.sectionSpacing) {
@@ -574,9 +578,12 @@ extension VideoDetailViewModel {
         return true
     }
     static func relatedArtworkPrefetchSpec(
-        layoutWidth: CGFloat, displayScale: CGFloat, prefersConservativePlayback: Bool
+        layoutWidth: CGFloat, displayScale: CGFloat, prefersConservativePlayback: Bool,
+        coverAspectRatio: VideoCoverAspectRatio = .defaultValue
     ) -> (coverSize: CGSize, maximumPixelLength: Int, targetPixelSize: Int) {
-        let coverSize = VideoDetailRelatedListLayout(layoutWidth: layoutWidth).coverSize
+        let coverSize = VideoDetailRelatedListLayout(
+            layoutWidth: layoutWidth, coverAspectRatio: coverAspectRatio
+        ).coverSize
         let maximumPixelLength =
             prefersConservativePlayback
             ? VideoDetailRelatedStyle.conservativeCoverMaximumPixelLength
@@ -597,7 +604,8 @@ extension VideoDetailViewModel {
         let displayScale = activeScene?.screen.scale ?? 3
         let spec = Self.relatedArtworkPrefetchSpec(
             layoutWidth: screenWidth, displayScale: displayScale,
-            prefersConservativePlayback: PlaybackEnvironment.current.shouldPreferConservativePlayback)
+            prefersConservativePlayback: PlaybackEnvironment.current.shouldPreferConservativePlayback,
+            coverAspectRatio: libraryStore.videoCoverAspectRatio)
         let sources = videos.prefix(prefetchLimit).compactMap { video -> RemoteImageSource? in
             let display = VideoCardDisplayModel(video: video)
             guard

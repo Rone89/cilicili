@@ -138,6 +138,7 @@ struct UploaderFavoriteFolderPreviewCard: View {
     @Environment(\.isDuoUnfoldedInnerDisplay) private var isDuoUnfoldedInnerDisplay
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.appThemeTintColor) private var appTintColor
+    @Environment(\.videoCoverAspectRatio) private var videoCoverAspectRatio
     let item: UploaderSpaceFavoritePreview
     @ObservedObject var viewModel: UploaderViewModel
     var containerWidth: CGFloat = 390
@@ -173,7 +174,7 @@ struct UploaderFavoriteFolderPreviewCard: View {
                         let entry = entries[index]
                         VideoRouteLink(entry.videoItem) {
                             VStack(alignment: .leading, spacing: 8) {
-                                uploaderAspectCover(entry.pic, aspectRatio: 16.0 / 9.0, cornerRadius: 8)
+                                uploaderAspectCover(entry.pic, aspectRatio: videoCoverAspectRatio.ratio, cornerRadius: 8)
                                 Text(entry.title).font(.caption).foregroundStyle(.primary).lineLimit(
                                     2, reservesSpace: true
                                 ).frame(maxWidth: .infinity, alignment: .leading)
@@ -183,7 +184,7 @@ struct UploaderFavoriteFolderPreviewCard: View {
                         VStack(spacing: 8) {
                             RoundedRectangle(cornerRadius: 8, style: .continuous).fill(
                                 Color(uiColor: .tertiarySystemFill)
-                            ).aspectRatio(16.0 / 9.0, contentMode: .fit).overlay {
+                            ).aspectRatio(videoCoverAspectRatio.ratio, contentMode: .fit).overlay {
                                 if index == 0, state == .idle || state.isLoading {
                                     ProgressView().accessibilityLabel("正在加载收藏预览")
                                 }

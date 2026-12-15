@@ -18,9 +18,10 @@ struct FixedAspectPreview<Content: View>: View {
 }
 
 struct DynamicFeedVideoCover: View {
+    @Environment(\.videoCoverAspectRatio) private var videoCoverAspectRatio
     let display: VideoCardDisplayModel
     var body: some View {
-        FixedAspectPreview(aspectRatio: 16 / 9) {
+        FixedAspectPreview(aspectRatio: videoCoverAspectRatio.ratio) {
             AdaptiveVideoCoverImage(
                 display: display, style: .maxSide, playBadge: VideoCoverPlayBadge(size: 34, iconSize: 14))
         }.videoCoverSurface(cornerRadius: DynamicFeedMediaMetrics.coverCornerRadius, shadowLevel: nil)
@@ -182,7 +183,7 @@ struct DynamicOriginalPreview: View {
 
 struct DynamicArchivePreview: View {
     enum Style { case large, compact }
-    private static let compactCoverSize = CGSize(width: 118, height: 66)
+    @Environment(\.videoCoverAspectRatio) private var videoCoverAspectRatio
     let video: VideoItem
     let display: VideoCardDisplayModel
     var style: Style = .large
@@ -199,19 +200,20 @@ struct DynamicArchivePreview: View {
         switch style {
         case .large:
             YouTubeStyleVideoFeedCardView(
-                display: display, showsMetadataSummary: false, showsPlayBadge: true, fixedCoverAspectRatio: 16 / 9,
-                usesHomeTypography: true, titleLineLimit: 2
+                display: display, showsMetadataSummary: false, showsPlayBadge: true,
+                fixedCoverAspectRatio: videoCoverAspectRatio.ratio, usesHomeTypography: true, titleLineLimit: 2
             ).accessibilityElement(children: .combine).accessibilityLabel("视频 \(video.title)")
         case .compact:
+            let compactCoverSize = videoCoverAspectRatio.dynamicCompactCoverSize
             HStack(spacing: 10) {
-                FixedAspectPreview(aspectRatio: 16 / 9) {
+                FixedAspectPreview(aspectRatio: videoCoverAspectRatio.ratio) {
                     AdaptiveVideoCoverImage(
-                        display: display, style: .exactCrop, fixedSize: Self.compactCoverSize,
+                        display: display, style: .exactCrop, fixedSize: compactCoverSize,
                         showsDurationBadge: showsCoverBadges,
                         playBadge: showsCoverBadges ? VideoCoverPlayBadge(size: 28, iconSize: 12) : nil)
                 }.background(BiliMediaPlaceholder(style: .video, iconSize: 16)).videoCoverSurface(
                     cornerRadius: 16, shadowLevel: nil
-                ).frame(width: Self.compactCoverSize.width, height: Self.compactCoverSize.height)
+                ).frame(width: compactCoverSize.width, height: compactCoverSize.height)
                 VStack(alignment: .leading, spacing: 7) {
                     DynamicVideoTitleText(video.title, style: .compact, lineLimit: 2)
                     HStack(spacing: 10) {

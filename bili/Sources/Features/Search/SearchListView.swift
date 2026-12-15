@@ -569,7 +569,8 @@ struct SearchLoadingContent: View {
         case .user: SearchNonVideoResultSkeletonRow(style: .user)
         case .bangumi, .movie: SearchNonVideoResultSkeletonRow(style: .media)
         case .article: SearchNonVideoResultSkeletonRow(style: .article)
-        case .video, .live: SearchVideoResultSkeletonRow()
+        case .video: SearchVideoResultSkeletonRow()
+        case .live: SearchVideoResultSkeletonRow(fixedCoverSize: CGSize(width: 140, height: 88))
         }
     }
 }

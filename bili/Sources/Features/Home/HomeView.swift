@@ -335,6 +335,7 @@ struct HomeFeedScreenContent: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.openVideoOwnerRouteAction) private var openVideoOwnerRoute
     @Environment(\.restrictsHomeFeedLayoutToAdaptiveGrid) private var restrictsHomeFeedLayoutToAdaptiveGrid
+    @Environment(\.videoCoverAspectRatio) private var videoCoverAspectRatio
     @StateObject private var runtimeSettings = HomeRuntimeSettingsStore()
     @ObservedObject var viewModel: HomeViewModel
     @Binding var detailPath: NavigationPath
@@ -402,7 +403,8 @@ struct HomeFeedScreenContent: View {
     }
     var body: some View {
         let layout = effectiveLayout
-        let metrics = viewportState.layoutMetrics(for: layout, horizontalSizeClass: horizontalSizeClass)
+        let metrics = viewportState.layoutMetrics(
+            for: layout, horizontalSizeClass: horizontalSizeClass, coverAspectRatio: videoCoverAspectRatio)
         let prefetchProfile = HomeFeedCoverPrefetchProfile.make(
             layout: layout, metrics: metrics, displayScale: displayScale)
         HomeFeedScrollView(

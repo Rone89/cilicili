@@ -846,6 +846,14 @@ struct MineHomeSettingsSection: View {
                 get: { libraryStore.homeVideoPlaybackMode }, set: { libraryStore.setHomeVideoPlaybackMode($0) }
             ) { ForEach(HomeVideoPlaybackMode.allCases) { mode in Text(mode.title).tag(mode) } }
                 .accessibilityIdentifier("settings.home.videoPlaybackMode")
+            MineSettingsMenuPicker(
+                "视频封面比例",
+                info: "调整首页、搜索、动态、UP 主空间、相关推荐与个人列表的视频封面和加载占位比例。",
+                get: { libraryStore.videoCoverAspectRatio },
+                set: { libraryStore.setVideoCoverAspectRatio($0) }
+            ) {
+                ForEach(VideoCoverAspectRatio.allCases) { ratio in Text(ratio.title).tag(ratio) }
+            }.accessibilityIdentifier("settings.display.videoCoverAspectRatio")
             MineSettingsToggle(
                 "显示视频封面时长", get: { libraryStore.showsVideoCoverDurationBadges },
                 set: { libraryStore.setShowsVideoCoverDurationBadges($0) })

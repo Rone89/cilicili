@@ -127,9 +127,51 @@ enum VideoCoverDurationBadgeSettings {
     static let defaultIsEnabled = false
 }
 
+nonisolated enum VideoCoverAspectRatio: String, CaseIterable, Hashable, Identifiable, Codable, Sendable {
+    case sixteenByNine = "16:9"
+    case sixteenByTen = "16:10"
+    case fourByThree = "4:3"
+
+    static let storageKey = "cc.bili.display.videoCoverAspectRatio.v1"
+    static let defaultValue: Self = .sixteenByNine
+
+    var id: String { rawValue }
+    var title: String { rawValue }
+
+    /// Width-to-height ratio (e.g. `16/9`, `16/10`, `4/3`).
+    var ratio: CGFloat {
+        switch self {
+        case .sixteenByNine: 16.0 / 9.0
+        case .sixteenByTen: 16.0 / 10.0
+        case .fourByThree: 4.0 / 3.0
+        }
+    }
+
+    var heightToWidthRatio: CGFloat { 1.0 / ratio }
+
+    func height(forWidth width: CGFloat) -> CGFloat {
+        (max(width, 0) * heightToWidthRatio).rounded()
+    }
+
+    func size(forWidth width: CGFloat) -> CGSize {
+        let clampedWidth = max(width, 0)
+        return CGSize(width: clampedWidth, height: height(forWidth: clampedWidth))
+    }
+
+    var compactRowCoverSize: CGSize { size(forWidth: 140) }
+    var libraryRowCoverSize: CGSize { size(forWidth: 92) }
+    var dynamicCompactCoverSize: CGSize { size(forWidth: 118) }
+
+    static func normalized(_ rawValue: String?) -> Self {
+        guard let rawValue, let value = Self(rawValue: rawValue) else { return defaultValue }
+        return value
+    }
+}
+
 extension EnvironmentValues {
     @Entry var showsVideoCoverDurationBadges = VideoCoverDurationBadgeSettings.defaultIsEnabled
     @Entry var showsVideoCoverStats = false
+    @Entry var videoCoverAspectRatio: VideoCoverAspectRatio = .defaultValue
 }
 
 enum VideoCoverBadgeContrastBacking {

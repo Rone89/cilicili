@@ -82,9 +82,12 @@ enum VideoDetailInitialVideoGeometry {
 
 private struct InitialRelatedSection: View {
     @Environment(\.videoDetailStandardHorizontalInset) private var standardHorizontalInset
+    @Environment(\.videoCoverAspectRatio) private var videoCoverAspectRatio
     let layoutWidth: CGFloat
     var body: some View {
-        let layout = VideoDetailRelatedListLayout(layoutWidth: layoutWidth, horizontalPadding: standardHorizontalInset)
+        let layout = VideoDetailRelatedListLayout(
+            layoutWidth: layoutWidth, horizontalPadding: standardHorizontalInset,
+            coverAspectRatio: videoCoverAspectRatio)
         VStack(alignment: .leading, spacing: VideoDetailRelatedStyle.sectionSpacing) {
             VideoDetailRelatedHeader(isLoading: true).padding(.horizontal, layout.horizontalPadding)
             VideoDetailRelatedPlaceholderList(layout: layout).padding(.horizontal, layout.horizontalPadding)
@@ -1368,6 +1371,8 @@ struct VideoDetailView: View {
                             : dependencies.libraryStore.videoDetailPortraitDefaultStandardAspectEnabled
                     ).environment(
                         \.videoDetailStandardHorizontalInset, dependencies.libraryStore.standardPageHorizontalInset
+                    ).environment(
+                        \.videoCoverAspectRatio, dependencies.libraryStore.videoCoverAspectRatio
                     ).environment(
                         \.videoDetailActionButtonStyle, dependencies.libraryStore.videoDetailActionButtonStyle
                     )

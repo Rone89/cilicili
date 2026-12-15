@@ -164,6 +164,7 @@ struct RootRuntimeSettingsSnapshot: Equatable {
     var showsVideoDetailActionCounts: Bool = LibraryStore.defaultShowsVideoDetailActionCounts
     var showsVideoCoverDurationBadges: Bool = VideoCoverDurationBadgeSettings.defaultIsEnabled
     var showsVideoCoverStats = false
+    var videoCoverAspectRatio: VideoCoverAspectRatio = .defaultValue
     var visibleDynamicFeedKinds: [DynamicFeedKind] = DynamicFeedKind.defaultOrder
     var visibleDynamicFeedLayoutModes: [DynamicFeedLayoutMode] = DynamicFeedLayoutMode.defaultOrder
     var commentBodyCollapseLineLimit: Int = LibraryStore.defaultCommentBodyCollapseLineLimit
@@ -187,6 +188,7 @@ extension RootRuntimeSettingsSnapshot {
             showsVideoDetailActionCounts: libraryStore.showsVideoDetailActionCounts,
             showsVideoCoverDurationBadges: libraryStore.showsVideoCoverDurationBadges,
             showsVideoCoverStats: libraryStore.showsVideoCoverStats,
+            videoCoverAspectRatio: libraryStore.videoCoverAspectRatio,
             visibleDynamicFeedKinds: libraryStore.visibleDynamicFeedKinds,
             visibleDynamicFeedLayoutModes: libraryStore.visibleDynamicFeedLayoutModes,
             commentBodyCollapseLineLimit: libraryStore.commentBodyCollapseLineLimit,

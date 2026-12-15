@@ -290,6 +290,8 @@ struct RootTabView: View {
             ).environment(
                 \.showsVideoCoverDurationBadges, rootSettings.showsVideoCoverDurationBadges
             ).environment(\.showsVideoCoverStats, rootSettings.showsVideoCoverStats).environment(
+                \.videoCoverAspectRatio, rootSettings.videoCoverAspectRatio
+            ).environment(
                 \.visibleRootTabs, visibleRootTabs
             ).environment(\.hiddenRootMenuPages, hiddenRootPages).environment(
                 \.visibleHomePageOptions, rootSettings.visibleHomePageOptions

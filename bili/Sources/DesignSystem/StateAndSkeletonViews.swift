@@ -247,11 +247,12 @@ struct VideoFeedSkeletonCard: View {
         case grid
     }
     let style: Style
+    var coverAspectRatio: CGFloat = VideoCoverAspectRatio.defaultValue.ratio
     var body: some View {
         switch style {
         case .singleColumn:
             VStack(alignment: .leading, spacing: 8) {
-                SkeletonAspectBlock(cornerRadius: 16)
+                SkeletonAspectBlock(aspectRatio: coverAspectRatio, cornerRadius: 16)
                 VStack(alignment: .leading, spacing: 5) {
                     SkeletonBlock(height: 17, shape: .rounded(5))
                     HStack(spacing: 6) {
@@ -265,7 +266,7 @@ struct VideoFeedSkeletonCard: View {
                 .accessibilityLabel("正在加载视频")
         case .grid:
             VStack(alignment: .leading, spacing: 8) {
-                SkeletonAspectBlock(cornerRadius: 15)
+                SkeletonAspectBlock(aspectRatio: coverAspectRatio, cornerRadius: 15)
                 VStack(alignment: .leading, spacing: 5) {
                     twoLineTitleSkeleton(trailingWidth: 104)
                     HStack(spacing: 5) {
@@ -308,6 +309,7 @@ struct VideoFeedSkeletonCard: View {
 }
 
 struct DynamicFeedSkeletonCard: View {
+    @Environment(\.videoCoverAspectRatio) private var videoCoverAspectRatio
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
@@ -320,7 +322,7 @@ struct DynamicFeedSkeletonCard: View {
                 SkeletonBlock(height: 17, shape: .rounded(5))
                 SkeletonBlock(width: 260, height: 17, shape: .rounded(5))
             }
-            SkeletonAspectBlock(cornerRadius: 20)
+            SkeletonAspectBlock(aspectRatio: videoCoverAspectRatio.ratio, cornerRadius: 20)
             HStack(spacing: 10) {
                 SkeletonBlock(height: 44, shape: .capsule)
                 SkeletonBlock(height: 44, shape: .capsule)

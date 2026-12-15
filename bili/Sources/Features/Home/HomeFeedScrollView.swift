@@ -25,18 +25,20 @@ struct HomeFeedViewportState: Equatable {
         viewportHeight = rounded
         return rounded
     }
-    func layoutMetrics(for mode: HomeFeedLayout, horizontalSizeClass: UserInterfaceSizeClass? = nil)
-        -> HomeFeedLayoutMetrics
-    {
+    func layoutMetrics(
+        for mode: HomeFeedLayout, horizontalSizeClass: UserInterfaceSizeClass? = nil,
+        coverAspectRatio: VideoCoverAspectRatio = .defaultValue
+    ) -> HomeFeedLayoutMetrics {
         HomeFeedLayoutMetrics(
             mode: mode, containerWidth: feedContainerWidth, viewportHeight: viewportHeight > 0 ? viewportHeight : 900,
-            horizontalSizeClass: horizontalSizeClass)
+            horizontalSizeClass: horizontalSizeClass, coverAspectRatio: coverAspectRatio)
     }
 }
 
 struct HomeFeedLayoutMetrics: Equatable {
     static func == (lhs: HomeFeedLayoutMetrics, rhs: HomeFeedLayoutMetrics) -> Bool {
-        lhs.mode == rhs.mode && lhs.doubleColumns.count == rhs.doubleColumns.count
+        lhs.mode == rhs.mode && lhs.coverAspectRatio == rhs.coverAspectRatio
+            && lhs.doubleColumns.count == rhs.doubleColumns.count
             && lhs.singleColumnColumns.count == rhs.singleColumnColumns.count
             && lhs.singleColumnGridSpacing == rhs.singleColumnGridSpacing && lhs.feedSpacing == rhs.feedSpacing
             && lhs.feedHorizontalPadding == rhs.feedHorizontalPadding
@@ -47,20 +49,22 @@ struct HomeFeedLayoutMetrics: Equatable {
             && lhs.borderedSingleColumnCoverSize == rhs.borderedSingleColumnCoverSize
     }
     let mode: HomeFeedLayout
+    let coverAspectRatio: VideoCoverAspectRatio
     let doubleColumns, feedColumns, singleColumnColumns: [GridItem]
     let singleColumnGridSpacing, feedSpacing, feedHorizontalPadding, singleColumnHorizontalPadding: CGFloat
     let maxContentWidth: CGFloat?
     let singleColumnFixedCoverSize, doubleColumnFixedCoverSize, borderedSingleColumnCoverSize: CGSize?
     init(
         mode: HomeFeedLayout, containerWidth: CGFloat, viewportHeight: CGFloat = 900,
-        horizontalSizeClass: UserInterfaceSizeClass? = nil
+        horizontalSizeClass: UserInterfaceSizeClass? = nil, coverAspectRatio: VideoCoverAspectRatio = .defaultValue
     ) {
         self.mode = mode
+        self.coverAspectRatio = coverAspectRatio
         let effectiveInset = AdaptiveLayoutPolicy.horizontalInset(
             for: containerWidth, horizontalSizeClass: horizontalSizeClass, containerHeight: viewportHeight,
             adaptiveEnabled: true)
         let doubleSpacing: CGFloat = mode == .borderedDoubleColumn ? 12 : 14
-        let doubleRatio: CGFloat = 9 / 16
+        let coverHeightRatio = coverAspectRatio.heightToWidthRatio
         let doubleCount = AdaptiveLayoutPolicy.feedGridColumnCount(
             containerWidth: containerWidth, containerHeight: viewportHeight, horizontalSizeClass: horizontalSizeClass,
             horizontalInset: effectiveInset, columnSpacing: doubleSpacing, adaptiveEnabled: true)
@@ -109,13 +113,14 @@ struct HomeFeedLayoutMetrics: Equatable {
             singleCount > 1
             ? (effectiveWidth - singleColumnHorizontalPadding * 2 - singleSpacing * CGFloat(singleCount - 1))
                 / CGFloat(singleCount) : effectiveWidth - singleColumnHorizontalPadding * 2
-        singleColumnFixedCoverSize = singleWidth > 0 ? CGSize(width: singleWidth, height: singleWidth * 9 / 16) : nil
-        borderedSingleColumnCoverSize = singleWidth > 0 ? CGSize(width: 140, height: 88) : nil
+        singleColumnFixedCoverSize =
+            singleWidth > 0 ? CGSize(width: singleWidth, height: singleWidth * coverHeightRatio) : nil
+        borderedSingleColumnCoverSize = singleWidth > 0 ? coverAspectRatio.compactRowCoverSize : nil
         let doubleWidth =
             (effectiveWidth - feedHorizontalPadding * 2 - doubleSpacing * CGFloat(max(doubleCount - 1, 0)))
             / CGFloat(max(doubleCount, 1))
         doubleColumnFixedCoverSize =
-            doubleWidth > 0 ? CGSize(width: doubleWidth, height: doubleWidth * doubleRatio) : nil
+            doubleWidth > 0 ? CGSize(width: doubleWidth, height: doubleWidth * coverHeightRatio) : nil
     }
 }
 

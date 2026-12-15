@@ -17,6 +17,28 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.2）
 
+### 本轮更新（2026-12-15：新增「视频封面比例」设置项（支持 `16:9` 默认 / `16:10` / `4:3`），全应用视频封面卡片与对应骨架屏/占位组件同步联动，Build 1007）
+- **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（本地提交检查点，未推送）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2`、`CURRENT_PROJECT_VERSION = 1007`。
+- **已实现改动**：
+  1. **统一封面比例模型、持久化、全局环境与设置入口**（`bili/Sources/DesignSystem/VideoCoverBadges.swift`、`bili/Sources/Storage/LibraryStore.swift`、`SettingsBackupService.swift`、`bili/Sources/App/RootTabView.swift`、`bili/Sources/Features/Mine/MineSettingsViews.swift`、`MineView.swift`）：
+     - 新增 `VideoCoverAspectRatio` 枚举（`16:9` 默认、`16:10`、`4:3`，存储键 `cc.bili.display.videoCoverAspectRatio.v1`，自动纳入设置备份/恢复），提供统一比例与横向小图/列表尺寸计算（`compactRowCoverSize`、`libraryRowCoverSize`、`dynamicCompactCoverSize`）及 `@Environment(\.videoCoverAspectRatio)` 根部透传。
+     - 在「我的 → 首页与搜索 → 首页」分组中新增「视频封面比例」菜单选择器（紧邻封面时长/播放量开关），并补充 `MineSearchCatalog` 搜索关键词（`"视频封面比例"` / `"封面比例"` / `"16:9"` / `"16:10"` / `"4:3"`）。
+  2. **首页、UP 主空间与通用骨架屏联动**（`bili/Sources/DesignSystem/StateAndSkeletonViews.swift`、`bili/Sources/Features/Home/HomeFeedScrollView.swift`、`HomeFeedCards.swift`、`HomeView.swift`、`bili/Sources/Features/Uploader/UploaderView.swift`、`UploaderSpaceSections.swift`）：
+     - `HomeFeedLayoutMetrics` 接入 `coverAspectRatio`，单列大图、带框单列、双列无框、带框双列四套布局的封面、预取图尺寸、`HomeFeedLastSeenMarkerCard`（双列「上次看到这里」卡片）以及 `HomeFeedSkeletonSection` / `VideoFeedSkeletonCard` 骨架屏与行数估算同步按所选比例缩放。
+     - UP 主空间投稿列表、加载骨架屏与收藏夹 3 槽预览（含空槽/加载中占位块）同步跟随所选比例。
+  3. **搜索、个人列表与视频详情页相关推荐（含 UIKit 容器透传）联动**（`bili/Sources/Features/Search/SearchResultRows.swift`、`SearchListView.swift`、`bili/Sources/Features/Mine/AccountLibraryManagement.swift`、`bili/Sources/Features/VideoDetail/VideoDetailRelatedSectionAndActions.swift`、`VideoDetailView.swift`、`UIKitShell/VideoDetailShellContentView.swift`）：
+     - 搜索视频行与 `SearchVideoResultSkeletonRow` 同步采用 `videoCoverAspectRatio.compactRowCoverSize`（直播搜索骨架仍保持 `140×88` 与直播行一致）。
+     - 历史/收藏/稍后再看 `LibraryVideoRow` 封面、缩略图裁剪尺寸与加载占位 `BiliMediaPlaceholder` 同步采用 `libraryRowCoverSize`。
+     - `VideoDetailRelatedListLayout` 接入 `coverAspectRatio`，同时驱动相关推荐真实行、`VideoDetailRelatedPlaceholderList`、详情首屏 `InitialRelatedSection` 占位以及相关推荐预取尺寸，并在 `VideoDetailShellContentView` 跨 `UIHostingController` 边界显式注入环境变量。
+  4. **动态页全部布局（经典列表 / 瀑布流 / 等高网格）及骨架屏联动**（`bili/Sources/Features/Dynamic/DynamicMediaPreviews.swift`、`DynamicWaterfallFeedView.swift`、`DynamicFeedScrollContent.swift`）：
+     - 经典列表视频封面与转发视频预览（`.large` / `.compact` 含占位容器）、`DynamicFeedSkeletonCard`、瀑布流 `DynamicWaterfallLayoutPlanner` 高度估算与缓存失效、等高网格封面及纯文字卡片对齐高度、缩略图裁剪尺寸，以及 `DynamicFeedSkeletonContent` 等高网格/瀑布流占位卡全部按所选比例联动。
+  5. **补充单元测试**（`biliTests/HomeFeedImagePrefetchPolicyTests.swift`）：
+     - 扩展 `testBorderedSingleColumnProfileMatchesRenderedCoverDimensions` 覆盖 `16:9` / `16:10` / `4:3` 裁剪尺寸，并新增 `testVideoCoverAspectRatioPreferencePersistsAndDrivesLayoutsAndPlaceholders` 校验默认值、持久化、非法值回退、设置备份过滤、搜索命中及首页/相关推荐/动态/个人列表尺寸一致性。
+- **已验证结果**（共享 `Xcode-27` 缓存，`iPhone Duo` 模拟器，Build `1007`）：
+  - `AppleHIGPartFourDynamicArticleLiveTests`（5/5）、`DynamicInteractionAndDetailTests`（20/20）、`HomeFeedImagePrefetchPolicyTests`（4/4）、`ResourceLoadingExperimentTests/testDynamicWaterfallCoverThumbnailSizingUsesWebpAndAlignsWithPrefetchBucket`（1/1）与 `VideoDetailOwnerMenuTests`（5/5）共 **35/35 PASSED**（`** TEST SUCCEEDED **`）。
+- **待真机 / 模拟器安装验收**：
+  - Build `1007` 尚未安装至设备（真机 `RCe2027` 当前运行 Build `1006`，`iPhone Duo` 模拟器运行 Build `1002`），待用户需要安装时按规则保持构建号部署并目视验收切换 `16:9` / `16:10` / `4:3` 后全应用视频封面与占位骨架屏效果。
+
 ### 本轮更新（2026-12-15：直播起播全链路提速——去掉 fMP4 首帧前强行 seek、关闭首帧等待、同规格 CDN `.m3u8` 极速测优选线、重构慢启动换线、延后非首帧辅助请求、进房预拉流与无表面提前建流，Build 1006）
 - **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（本地提交检查点，未推送）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2`、`CURRENT_PROJECT_VERSION = 1006`。
 - **已实现改动**：

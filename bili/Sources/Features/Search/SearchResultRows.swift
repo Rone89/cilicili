@@ -78,11 +78,13 @@ struct SearchPosterCover: View {
 }
 
 struct SearchVideoResultRow: View, Equatable {
+    @Environment(\.videoCoverAspectRatio) private var videoCoverAspectRatio
     private let display: VideoCardDisplayModel
     init(video: VideoItem) { self.display = VideoCardDisplayModel(video: video) }
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.display == rhs.display }
     var body: some View {
         VideoCardBorderedCompactBody(
-            display: display, coverSize: CGSize(width: 140, height: 88),
+            display: display, coverSize: videoCoverAspectRatio.compactRowCoverSize,
             leadingMetadata: SearchPresentationPolicy.showsVideoCoverDurationBadge ? .viewCount : .duration,
             showsRecommendReason: false,
             showsCoverDurationBadge: SearchPresentationPolicy.showsVideoCoverDurationBadge,
@@ -92,9 +94,12 @@ struct SearchVideoResultRow: View, Equatable {
 }
 
 struct SearchVideoResultSkeletonRow: View {
+    @Environment(\.videoCoverAspectRatio) private var videoCoverAspectRatio
+    var fixedCoverSize: CGSize? = nil
     var body: some View {
+        let coverSize = fixedCoverSize ?? videoCoverAspectRatio.compactRowCoverSize
         HStack(alignment: .top, spacing: 12) {
-            SkeletonBlock(width: 140, height: 88, shape: .rounded(12))
+            SkeletonBlock(width: coverSize.width, height: coverSize.height, shape: .rounded(12))
             VStack(alignment: .leading, spacing: 8) {
                 VStack(alignment: .leading, spacing: 5) {
                     SkeletonBlock(height: 15, shape: .rounded(5))
@@ -109,9 +114,10 @@ struct SearchVideoResultSkeletonRow: View {
                         SkeletonBlock(width: 46, height: 11, shape: .capsule)
                     }
                 }
-            }.frame(maxWidth: .infinity, minHeight: 88, alignment: .topLeading)
-        }.padding(10).frame(maxWidth: .infinity, alignment: .topLeading).frame(minHeight: 108, alignment: .topLeading)
-            .compactVideoResultSurface(cornerRadius: 18).allowsHitTesting(false).accessibilityLabel("正在加载搜索结果")
+            }.frame(maxWidth: .infinity, minHeight: coverSize.height, alignment: .topLeading)
+        }.padding(10).frame(maxWidth: .infinity, alignment: .topLeading).frame(
+            minHeight: max(coverSize.height + 20, 108), alignment: .topLeading
+        ).compactVideoResultSurface(cornerRadius: 18).allowsHitTesting(false).accessibilityLabel("正在加载搜索结果")
     }
 }
 
