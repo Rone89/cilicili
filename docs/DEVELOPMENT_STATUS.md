@@ -31,10 +31,13 @@
      - 为 `VideoCardTextStack` / `VideoCardView` / `HomeFeedVideoCardButton` / `HomeFeedVideoCardLabel` 增加默认关闭的 opt-in `showsRecommendReason` 参数（首页原有推荐/热门卡片视觉零改动），仅在「每日必看」开启，使单列、带框单列、双列、带框双列 4 套布局均清晰呈现推荐理由胶囊。
   4. **补充单元测试**（`biliTests/DailyPicksTests.swift`）：
      - 新增 `testPerSourceTimeoutDegradesSlowSourceWithoutStallingFastSources`、`testSignalCacheReusesFreshSignalsAndRefreshesWhenExpiredOrBypassed` 与 `testNegativeFeedbackDislikeReduceRegionAndResetPersistAndRescoreInPlace`。
-- **已验证结果**（共享 `Xcode-27` 缓存，`iPhone Duo` 模拟器，Build `1011`）：
-  - `DailyPicksTests`（9/9）、`HomeFeedModeSwitchTests`（8/8）、`HomeFeedImagePrefetchPolicyTests`（4/4）与 `AppleHIGPartFifteenCraftTests`（4/4）共 **25/25 PASSED**（`** TEST SUCCEEDED **`）。
-- **待设备安装与目视验收**：
-  - 本轮 Build `1011` 尚未安装至真机 `RCe2027`（当前运行 Build `1010`）或 `iPhone Duo` 模拟器（当前运行 Build `1002`），待用户需要安装时按规则保持构建号部署验收。
+- **已验证与已安装结果**（共享 `Xcode-27` 缓存，Build `1011`）：
+  - **单元测试**（`iPhone Duo` 模拟器）：`DailyPicksTests`（9/9）、`HomeFeedModeSwitchTests`（8/8）、`HomeFeedImagePrefetchPolicyTests`（4/4）与 `AppleHIGPartFifteenCraftTests`（4/4）共 **25/25 PASSED**（`** TEST SUCCEEDED **`）。
+  - **Release 二进制校验**：`nm` 核验 `DailyPicksPipeline` 中 `TaskGroup` 符号数为 `0`。
+  - **真机 `RCe2027`**：已保持 Build `2.2.1 (1011)` 完成无签名 Release 编译，经临时副本使用 `~/Desktop/18pm证书` 保留原包名 `nsk-1695.v-team.cn` 重签校验、无线安装并拉起运行（UDID `00008160-001C311028434036`）。
+- **待设备目视验收**：
+  - 待用户在真机 `RCe2027` 验收「每日必看」顶部分区快捷胶囊跳转、全 4 套布局推荐理由展示、长按「不感兴趣 / 减少推荐某分区 / 仅在本机屏蔽该 UP」即时降权替换以及右上角重置偏好与 6 小时信号缓存刷新速度。
+  - `iPhone Duo` 模拟器当前仍运行 Build `1002`，待需要时按规则保持构建号部署。
 
 ### 本轮更新（2026-12-15：修复真机打开「每日必看」时 `swift::TaskGroup::offer` 空指针闪退并部署 Build 1010 至真机 RCe2027）
 - **分支与版本**：独立 worktree `/Users/rayc/Desktop/ccswift/.worktrees/daily-picks`，分支 `feat/daily-picks-mvp`（本地提交检查点，未推送、未合入 `main`）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.1`、`CURRENT_PROJECT_VERSION = 1010`。
