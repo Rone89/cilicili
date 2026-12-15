@@ -32,10 +32,13 @@
      - 展示平均完播率、偏好时长、活跃高峰时段、数据源与已追踪快照统计、原生流式 `DailyPicksTagFlowLayout` 主题标签云（点击标签即时静音/恢复推荐）、分区偏好占比条（逐分区单独静音/恢复）、24 小时观看时段柱状图与常看 UP 主 Top 10（点击直达 UP 主空间）。
   4. **补充二期单元测试**（`biliTests/DailyPicksTests.swift`）：
      - 新增 `testGrowthCalculatorMeasures24hDeltaWhenBaselineExistsAndFallsBackToEstimate`、`testStatSnapshotRecordingRetainsBaselineAndSeparatesGrowthBoardWithoutDuplicates`、`testRealTagSamplingEnrichesProfileInsightsAndDrivesTagMatchReason` 与 `testProfileWindowFilteringAndTagOrRegionMuteTogglesRescoreInPlace`。
-- **已验证结果**（共享 `Xcode-27` 缓存，`iPhone Duo` 模拟器，Build `1013`）：
-  - `DailyPicksTests`（13/13）、`HomeFeedModeSwitchTests`（8/8）、`HomeFeedImagePrefetchPolicyTests`（4/4）与 `AppleHIGPartFifteenCraftTests`（4/4）共 **29/29 PASSED**（`** TEST SUCCEEDED **`）。
-- **待设备安装与目视验收**：
-  - 本轮 Build `1013` 尚未安装至真机 `RCe2027`（当前运行 Build `1011`）或 `iPhone Duo` 模拟器（当前运行 Build `1002`），待用户需要安装时按规则保持构建号部署验收。
+- **已验证与已安装结果**（共享 `Xcode-27` 缓存，Build `1013`）：
+  - **单元测试**（`iPhone Duo` 模拟器）：`DailyPicksTests`（13/13）、`HomeFeedModeSwitchTests`（8/8）、`HomeFeedImagePrefetchPolicyTests`（4/4）与 `AppleHIGPartFifteenCraftTests`（4/4）共 **29/29 PASSED**（`** TEST SUCCEEDED **`）。
+  - **Release 二进制校验**：`nm` 核验 `DailyPicksPipeline` 中 `TaskGroup` 符号数为 `0`。
+  - **真机 `RCe2027`**：已保持 Build `2.2.1 (1013)` 完成无签名 Release 编译，经临时副本使用 `~/Desktop/18pm证书` 保留原包名 `nsk-1695.v-team.cn` 重签校验、无线安装并拉起运行（UDID `00008160-001C311028434036`）。
+- **待设备目视验收**：
+  - 待用户在真机 `RCe2027` 验收二期完整版：「每日必看」中的「增长榜」板块（首日日均估算 / 12h 后实测切换）与顶部快捷胶囊、真实视频 Tag 采样推荐理由，以及顶栏/摘要卡进入「我的标签画像」弹窗（近一周/近一月/全部切换、流式标签云点击静音、分区占比静音、24 小时时段柱状图与常看 UP 主 Top 10 直达空间）。
+  - `iPhone Duo` 模拟器当前仍运行 Build `1002`，待需要时按规则保持构建号部署。
 
 ### 本轮更新（2026-12-15：「每日必看」一期体验与速度精修——顶部分区快捷胶囊、单源独立超时保护、6 小时个人信号缓存、全 4 套布局推荐理由展示与长按本地负反馈降权，Build 1011）
 - **分支与版本**：独立 worktree `/Users/rayc/Desktop/ccswift/.worktrees/daily-picks`，分支 `feat/daily-picks-mvp`（本地提交检查点，未推送、未合入 `main`）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.1`、`CURRENT_PROJECT_VERSION = 1011`。
