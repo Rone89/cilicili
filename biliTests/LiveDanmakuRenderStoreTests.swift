@@ -242,6 +242,27 @@ import XCTest
         XCTAssertTrue(store.items.isEmpty)
         XCTAssertEqual(store.chatItems.map(\.id), ["history", "live"])
     }
+    func testLiveDanmakuCanvasUsesFullPlayerAreaWithoutLetterboxCropping() {
+        let landscapePadding = LiveDanmakuCanvasPolicy.outerPadding(
+            in: CGSize(width: 852, height: 393), videoAspectRatio: 16.0 / 9.0)
+        XCTAssertEqual(landscapePadding, EdgeInsets())
+
+        let duoPadding = LiveDanmakuCanvasPolicy.outerPadding(
+            in: CGSize(width: 951, height: 669), videoAspectRatio: 16.0 / 9.0)
+        XCTAssertEqual(duoPadding, EdgeInsets())
+
+        let portraitStreamPadding = LiveDanmakuCanvasPolicy.outerPadding(
+            in: CGSize(width: 852, height: 393), videoAspectRatio: 9.0 / 16.0)
+        XCTAssertEqual(portraitStreamPadding, EdgeInsets())
+
+        let landscapeInsets = LiveDanmakuCanvasPolicy.insets(usesLandscapeChrome: true)
+        XCTAssertEqual(landscapeInsets.top, 0)
+        XCTAssertEqual(landscapeInsets.bottom, 84)
+
+        let portraitInsets = LiveDanmakuCanvasPolicy.insets(usesLandscapeChrome: false)
+        XCTAssertEqual(portraitInsets.top, 8)
+        XCTAssertEqual(portraitInsets.bottom, 54)
+    }
     private func makeStore() -> LiveDanmakuRenderStore {
         LiveDanmakuRenderStore(
             isEnabled: true, settings: .default, diagnostics: LiveDanmakuDiagnosticSnapshot(roomID: 1))

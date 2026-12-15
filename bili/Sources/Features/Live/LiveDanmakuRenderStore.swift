@@ -244,36 +244,35 @@ struct LiveDanmakuOverlaySnapshot: Equatable {
     }
 }
 
+nonisolated enum LiveDanmakuCanvasPolicy {
+    static func insets(usesLandscapeChrome: Bool) -> (top: CGFloat, bottom: CGFloat) {
+        (top: usesLandscapeChrome ? 0 : 8, bottom: usesLandscapeChrome ? 84 : 54)
+    }
+    static func outerPadding(in _: CGSize, videoAspectRatio _: CGFloat) -> EdgeInsets {
+        EdgeInsets()
+    }
+}
+
 struct LiveDanmakuOverlay: View {
     @ObservedObject var state: LiveDanmakuOverlayState
     let shouldDriveLiveDanmaku: Bool
     let hasPresentedPlayback: Bool
     let usesLandscapeChrome: Bool
     let isLayoutTransitioning: Bool
-    let videoAspectRatio: CGFloat
+    var videoAspectRatio: CGFloat = 16.0 / 9.0
     var body: some View {
         let snapshot = state.snapshot
         let isVisibleInCurrentOrientation = usesLandscapeChrome || !snapshot.settings.hidesInPortrait
-        GeometryReader { proxy in
-            DanmakuOverlayView(
-                items: snapshot.items, itemsRevision: snapshot.itemsRevision, currentTime: snapshot.playbackTime,
-                isPlaying: shouldDriveLiveDanmaku, playbackRate: 1,
-                isEnabled: snapshot.isEnabled && isVisibleInCurrentOrientation,
-                hasPresentedPlayback: hasPresentedPlayback || shouldDriveLiveDanmaku,
-                isLoadShedding: false, settings: snapshot.settings, topInset: usesLandscapeChrome ? 28 : 8,
-                bottomInset: usesLandscapeChrome ? 84 : 54, isLayoutTransitioning: isLayoutTransitioning,
-                playbackClock: nil, onPlaybackTime: nil, clockMode: .standalone
-            ).padding(videoContentInsets(in: proxy.size)).padding(.horizontal, usesLandscapeChrome ? 18 : 4)
-        }.frame(maxWidth: .infinity, maxHeight: .infinity).clipped()
-    }
-    private func videoContentInsets(in size: CGSize) -> EdgeInsets {
-        guard size.width > 1, size.height > 1, videoAspectRatio > 0.1 else { return EdgeInsets() }
-        if videoAspectRatio > size.width / size.height {
-            let verticalInset = max(0, (size.height - size.width / videoAspectRatio) / 2)
-            return EdgeInsets(top: verticalInset, leading: 0, bottom: verticalInset, trailing: 0)
-        }
-        let horizontalInset = max(0, (size.width - size.height * videoAspectRatio) / 2)
-        return EdgeInsets(top: 0, leading: horizontalInset, bottom: 0, trailing: horizontalInset)
+        let insets = LiveDanmakuCanvasPolicy.insets(usesLandscapeChrome: usesLandscapeChrome)
+        DanmakuOverlayView(
+            items: snapshot.items, itemsRevision: snapshot.itemsRevision, currentTime: snapshot.playbackTime,
+            isPlaying: shouldDriveLiveDanmaku, playbackRate: 1,
+            isEnabled: snapshot.isEnabled && isVisibleInCurrentOrientation,
+            hasPresentedPlayback: hasPresentedPlayback || shouldDriveLiveDanmaku,
+            isLoadShedding: false, settings: snapshot.settings, topInset: insets.top,
+            bottomInset: insets.bottom, isLayoutTransitioning: isLayoutTransitioning,
+            playbackClock: nil, onPlaybackTime: nil, clockMode: .standalone
+        ).frame(maxWidth: .infinity, maxHeight: .infinity).clipped()
     }
 }
 
