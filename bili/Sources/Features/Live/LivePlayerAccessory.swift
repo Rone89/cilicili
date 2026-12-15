@@ -1,47 +1,134 @@
 import SwiftUI
 
+struct LiveRoomStatusBadge: View {
+    enum Style {
+        case standard
+        case onMedia
+    }
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let isLive: Bool
+    var style: Style = .standard
+    @State private var isPulsing = false
+
+    var body: some View {
+        HStack(spacing: 4) {
+            indicatorDot
+            Text(isLive ? "直播中" : "未开播")
+                .font(.caption2.weight(.semibold))
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+        }
+        .foregroundStyle(foregroundColor)
+        .padding(.horizontal, style == .onMedia ? 7 : 6)
+        .padding(.vertical, 2)
+        .background(backgroundColor, in: Capsule())
+        .overlay {
+            Capsule().strokeBorder(borderColor, lineWidth: 0.7)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(isLive ? "直播中" : "未开播")
+        .onAppear { updatePulseIfNeeded() }
+        .onChange(of: isLive) { _, _ in updatePulseIfNeeded() }
+        .onChange(of: reduceMotion) { _, _ in updatePulseIfNeeded() }
+    }
+
+    @ViewBuilder private var indicatorDot: some View {
+        if isLive {
+            Circle()
+                .fill(dotColor)
+                .frame(width: 6, height: 6)
+                .scaleEffect(isPulsing ? 1.22 : 0.92)
+                .opacity(isPulsing ? 0.72 : 1)
+                .accessibilityHidden(true)
+        } else {
+            Circle()
+                .strokeBorder(dotColor, lineWidth: 1.25)
+                .frame(width: 6, height: 6)
+                .accessibilityHidden(true)
+        }
+    }
+
+    private var foregroundColor: Color {
+        switch (style, isLive) {
+        case (.standard, true): Color(uiColor: .systemRed)
+        case (.standard, false): .secondary
+        case (.onMedia, true): Color(red: 1.0, green: 0.86, blue: 0.86)
+        case (.onMedia, false): Color.white.opacity(0.84)
+        }
+    }
+
+    private var dotColor: Color {
+        switch (style, isLive) {
+        case (.standard, true): Color(uiColor: .systemRed)
+        case (.standard, false): .secondary
+        case (.onMedia, true): Color(red: 1.0, green: 0.36, blue: 0.36)
+        case (.onMedia, false): Color.white.opacity(0.72)
+        }
+    }
+
+    private var backgroundColor: Color {
+        switch (style, isLive) {
+        case (.standard, true): Color(uiColor: .systemRed).opacity(0.14)
+        case (.standard, false): Color(.tertiarySystemFill)
+        case (.onMedia, true): Color.red.opacity(0.32)
+        case (.onMedia, false): Color.white.opacity(0.16)
+        }
+    }
+
+    private var borderColor: Color {
+        switch (style, isLive) {
+        case (.standard, true): Color(uiColor: .systemRed).opacity(0.30)
+        case (.standard, false): Color.primary.opacity(0.08)
+        case (.onMedia, true): Color.red.opacity(0.52)
+        case (.onMedia, false): Color.white.opacity(0.24)
+        }
+    }
+
+    private func updatePulseIfNeeded() {
+        guard isLive, !reduceMotion else {
+            isPulsing = false
+            return
+        }
+        withAnimation(.easeInOut(duration: 1.4).repeatForever(autoreverses: true)) {
+            isPulsing = true
+        }
+    }
+}
+
 struct LiveRoomToolbarQuickActions: ToolbarContent {
     @ObservedObject var viewModel: LiveRoomViewModel
     var body: some ToolbarContent {
-        ToolbarItem(placement: .bottomBar) {
+        ToolbarItemGroup(placement: .bottomBar) {
             Button {
                 viewModel.toggleDanmaku()
             } label: {
                 Label(
                     viewModel.isDanmakuEnabled ? "关闭弹幕" : "开启弹幕",
                     systemImage: viewModel.isDanmakuEnabled ? "text.bubble.fill" : "text.bubble")
-            }.tint(.primary).accessibilityLabel(viewModel.isDanmakuEnabled ? "关闭弹幕" : "开启弹幕")
-                .accessibilityIdentifier("ui.live.danmaku")
-        }
-        if viewModel.isLive {
-            ToolbarItem(placement: .bottomBar) {
-                Button(action: viewModel.refreshLiveToLatest) {
-                    if viewModel.isRefreshingLiveEdge {
-                        ProgressView().controlSize(.small)
-                    } else {
-                        Label("回到直播", systemImage: "arrow.clockwise")
-                    }
-                }.tint(.primary).disabled(viewModel.isRefreshingLiveEdge)
-                    .accessibilityLabel(viewModel.isRefreshingLiveEdge ? "正在同步直播" : "回到直播")
-                    .accessibilityIdentifier("ui.live.liveEdge")
             }
-        }
-    }
-}
+            .tint(.primary)
+            .accessibilityLabel(viewModel.isDanmakuEnabled ? "关闭弹幕" : "开启弹幕")
+            .accessibilityIdentifier("ui.live.danmaku")
 
-struct LiveRoomMoreMenu: View {
-    @ObservedObject var viewModel: LiveRoomViewModel
-    var body: some View {
-        Menu {
-            Button("播放设置", systemImage: "gear") { viewModel.isShowingPortraitPlaybackSettings = true }
             if viewModel.roomID > 0, let url = URL(string: "https://live.bilibili.com/\(viewModel.roomID)") {
                 ShareLink(item: url, subject: Text(viewModel.title)) {
                     Label("分享直播间", systemImage: "square.and.arrow.up")
                 }
+                .tint(.primary)
+                .accessibilityLabel("分享直播间")
+                .accessibilityIdentifier("ui.live.share")
             }
-        } label: {
-            Label("直播间更多操作", systemImage: "ellipsis")
-        }.tint(.primary).accessibilityLabel("直播间更多操作").accessibilityIdentifier("ui.live.more")
+
+            Button {
+                viewModel.isShowingPortraitPlaybackSettings = true
+            } label: {
+                Label("播放设置", systemImage: "gearshape")
+            }
+            .tint(.primary)
+            .accessibilityLabel("播放设置")
+            .accessibilityIdentifier("ui.live.playbackSettings.button")
+        }
     }
 }
 
@@ -152,14 +239,10 @@ struct LiveRoomTrailingControlsGroup: View {
                             .foregroundStyle(.white)
                     }
                 }.frame(width: metrics.controlHeight, height: metrics.controlHeight).contentShape(Rectangle())
-            }.buttonStyle(.plain).accessibilityLabel("刷新到直播最新进度")
-            if !isFullscreen {
-                capsuleDivider
-                Button(action: onOpenMoreControls) {
-                    iconSlot("gear")
-                }.buttonStyle(.plain).accessibilityLabel("直播播放设置")
-                    .accessibilityIdentifier("ui.live.playbackSettings.button")
-            }
+            }.buttonStyle(.plain)
+                .disabled(viewModel.isRefreshingLiveEdge)
+                .accessibilityLabel(viewModel.isLive ? "刷新到直播最新进度" : "刷新直播状态")
+                .accessibilityIdentifier("ui.live.liveEdge")
         }.padding(.horizontal, 2).biliPlayerClearGlass(interactive: true, in: Capsule())
             .biliPlayerExpandedHitTarget(metrics: metrics)
     }
@@ -201,19 +284,25 @@ struct LiveRoomFullscreenStatusBarView: View {
     @ViewBuilder private func leadingTitlePill(height: CGFloat) -> some View {
         let statusLabel = viewModel.isLive ? "直播中" : "未开播"
         let content = HStack(spacing: 7) {
-            Circle().fill(viewModel.isLive ? appTintColor : Color.secondary).frame(width: 7, height: 7)
-                .accessibilityHidden(true)
-            Text(headerText).font(.system(size: metrics.controlHeight >= 40 ? 14 : 13, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.98)).lineLimit(1).truncationMode(.tail)
+            LiveRoomStatusBadge(isLive: viewModel.isLive, style: .onMedia)
+            Text(headerText)
+                .font(.footnote.weight(.semibold))
+                .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+                .foregroundStyle(.white.opacity(0.98))
+                .lineLimit(1)
+                .truncationMode(.tail)
                 .shadow(color: .black.opacity(0.40), radius: 2, y: 1)
-        }.padding(.horizontal, 12).frame(height: height)
+        }.padding(.leading, 8).padding(.trailing, 12).frame(height: height)
         if let onOpenAnchorProfile {
             Button {
                 onOpenAnchorProfile(viewModel.anchorOwner)
             } label: {
                 content
-            }.buttonStyle(.plain).biliPlayerClearGlass(interactive: true, in: Capsule())
+            }.buttonStyle(.plain)
+                .biliPlayerClearGlass(interactive: true, in: Capsule())
+                .biliPlayerExpandedHitTarget(metrics: metrics)
                 .accessibilityLabel("\(statusLabel)，\(headerText)")
+                .accessibilityHint("打开主播主页")
         } else {
             content.biliPlayerClearGlass(interactive: false, in: Capsule())
                 .accessibilityElement(children: .combine)

@@ -360,6 +360,58 @@ nonisolated enum LiveRoomVideoDetailLayoutPolicy {
     static func supportsLandscapeFullscreen(videoAspectRatio: CGFloat?) -> Bool {
         fullscreenMode(videoAspectRatio: videoAspectRatio) == .landscape
     }
+    static func adaptiveMode(
+        containerSize: CGSize,
+        horizontalSizeClass: UserInterfaceSizeClass?,
+        isUserLandscapeFullscreen: Bool,
+        isPortraitFullscreen: Bool,
+        videoAspectRatio: CGFloat?
+    ) -> VideoDetailAdaptiveMode {
+        if isPortraitFullscreen { return .fullscreen }
+        let baseMode = AdaptiveLayoutPolicy.videoDetailMode(
+            containerSize: containerSize,
+            horizontalSizeClass: horizontalSizeClass,
+            isFullscreenActive: false,
+            adaptiveEnabled: true
+        )
+        if baseMode == .twoColumnSplit {
+            return isUserLandscapeFullscreen ? .fullscreen : .twoColumnSplit
+        }
+        let isLandscape = containerSize.width > containerSize.height
+        if isUserLandscapeFullscreen || usesLandscapeFullscreen(isLandscape: isLandscape, videoAspectRatio: videoAspectRatio) {
+            return .fullscreen
+        }
+        return .compactStacked
+    }
+    static func usesTwoColumnSplit(
+        containerSize: CGSize,
+        horizontalSizeClass: UserInterfaceSizeClass?,
+        isUserLandscapeFullscreen: Bool,
+        isPortraitFullscreen: Bool,
+        videoAspectRatio: CGFloat?
+    ) -> Bool {
+        adaptiveMode(
+            containerSize: containerSize,
+            horizontalSizeClass: horizontalSizeClass,
+            isUserLandscapeFullscreen: isUserLandscapeFullscreen,
+            isPortraitFullscreen: isPortraitFullscreen,
+            videoAspectRatio: videoAspectRatio
+        ) == .twoColumnSplit
+    }
+    static func splitPlayerHeight(
+        playerColumnWidth: CGFloat,
+        containerHeight: CGFloat,
+        safeAreaTop: CGFloat
+    ) -> CGFloat {
+        let effectiveTopSafeArea = max(safeAreaTop, 0)
+        let availableStageHeight = max(containerHeight - effectiveTopSafeArea, 220)
+        let standard169Height = (max(playerColumnWidth, 1) * 9.0 / 16.0).rounded()
+        let maxStageHeight = max(
+            min((availableStageHeight * 0.62).rounded(), availableStageHeight - 170),
+            min(availableStageHeight, 220)
+        )
+        return min(availableStageHeight, max(min(standard169Height, maxStageHeight), 220))
+    }
 }
 
 nonisolated struct LiveRoomInitialFullscreenPolicy {

@@ -19,6 +19,44 @@ import XCTest
         state.update(phase: .idle, distanceToBottom: 8)
         XCTAssertTrue(state.shouldScrollToLatest)
     }
+    func testChatFollowStateTracksUnreadCountWhileScrolledAwayAndResetsOnJumpOrReturn() {
+        var state = LiveRoomChatFollowState()
+        let initial = [makeItem(id: "m1"), makeItem(id: "m2")]
+        state.recordVisibleItems(ArraySlice(initial))
+        XCTAssertEqual(state.unreadCount, 0)
+        XCTAssertEqual(state.jumpToLatestTitle, "最新弹幕")
+
+        state.update(phase: .interacting, distanceToBottom: 120)
+        state.update(phase: .idle, distanceToBottom: 120)
+        XCTAssertFalse(state.followsLatest)
+
+        let burst = initial + [makeItem(id: "m3"), makeItem(id: "m4"), makeItem(id: "m5")]
+        state.recordVisibleItems(ArraySlice(burst))
+        XCTAssertEqual(state.unreadCount, 3)
+        XCTAssertEqual(state.jumpToLatestTitle, "3 条新弹幕")
+
+        let burst2 = burst + [makeItem(id: "m6")]
+        state.recordVisibleItems(ArraySlice(burst2))
+        XCTAssertEqual(state.unreadCount, 4)
+        XCTAssertEqual(state.jumpToLatestTitle, "4 条新弹幕")
+
+        state.jumpToLatest()
+        XCTAssertTrue(state.followsLatest)
+        XCTAssertEqual(state.unreadCount, 0)
+        XCTAssertEqual(state.jumpToLatestTitle, "最新弹幕")
+
+        state.update(phase: .interacting, distanceToBottom: 100)
+        state.update(phase: .idle, distanceToBottom: 100)
+        let overflow = (1...105).map { makeItem(id: "o-\($0)") }
+        state.recordVisibleItems(ArraySlice(overflow))
+        XCTAssertGreaterThan(state.unreadCount, 99)
+        XCTAssertEqual(state.jumpToLatestTitle, "99+ 条新弹幕")
+
+        state.update(phase: .interacting, distanceToBottom: 10)
+        state.update(phase: .idle, distanceToBottom: 10)
+        XCTAssertTrue(state.followsLatest)
+        XCTAssertEqual(state.unreadCount, 0)
+    }
     func testConnectionStatePublishesWaitingWithoutRenderedItems() {
         let store = makeStore()
         store.updateConnectionState(phase: .waitingForPackets, error: nil)

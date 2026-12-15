@@ -17,6 +17,29 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.2）
 
+### 本轮更新（2026-12-15：按 Apple HIG 全面优化直播详情页：反馈闭环、直播/未开播标识、底栏去重与聊天沉浸滚动、iPhone Duo/iPad 宽屏左右双栏、横屏单层设置与无障碍精修，Build 996）
+- **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（本地提交检查点，未推送）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2`、`CURRENT_PROJECT_VERSION = 996`。
+- **已实现改动**：
+  1. **核心体验四件套**（`bili/Sources/Features/Live/LiveRoomViewModel.swift`、`LiveRoomDetailView.swift`、`LivePlayerAccessory.swift`、`LiveRoomShellContentView.swift`）：
+     - **交互与线路回退反馈闭环**：新增 `LiveRoomFeedbackNotice` 递增通知模型，`interactionMessage`（未登录关注、关注成功/失败等）与 `streamFallbackMessage`（慢启动换线、画质切换、刷新进度）均通过 `LiveRoomDetailView` 顶部统一安全区玻璃胶囊展示（移除硬编码 `.padding(.top, 58)`，复用投屏退出通知通道、支持点击关闭、播报 VoiceOver 并按辅助功能延长停留时长），同步在 `LiveRoomToolbarSnapshot` 中补齐 `isShowingPortraitCast` 与 `feedbackNoticeID`。
+     - **直播中 / 未开播视觉区分与离线舞台**：新增可复用 `LiveRoomStatusBadge`（语义圆点 + `"直播中"`/`"未开播"` 文字，支持 `.standard` / `.onMedia` 并遵循 `accessibilityReduceMotion`），覆盖竖屏主播条、双栏主播卡与全屏状态胶囊；新增 `LivePlayerOfflinePlaceholder` 与 `LiveRoomViewModel.isConfirmedOffline`，确认未开播时呈现柔和模糊封面离线舞台（含「刷新状态」「访问主页」44pt 按钮），不再落入通用错误态。
+     - **底栏与画面浮层去重**：竖屏/双栏底栏改用 `ToolbarItemGroup` 收束为 `返回 | [弹幕开关 · 分享直播间 · 播放设置]`，移除仅含 2 项的 `LiveRoomMoreMenu`（`...`）与重复底栏刷新按钮，移除手动 `isVerticalRightRail` Spacer 分支与全局 `keyWindow` 探测；嵌入式画面浮层 `LiveRoomTrailingControlsGroup` 移除重复齿轮，仅保留播放传输控制。
+     - **聊天流沉浸延展至 Liquid Glass 底栏下**：`LiveRoomPortraitLayoutView` 将 `state.bottomSafeAreaInset` 传入 `LiveRoomPlainDanmakuTimeline` 内部留白并移除外部 `.padding(.bottom, ...)`，`ScrollView` 启用 `.nativeBottomScrollEdgeBlur(isEnabled: true)`。
+  2. **iPhone Duo 展开屏 / iPad 宽屏左右双栏**（`bili/Sources/Features/Live/LivePlaybackDiagnosticsSheet.swift`、`LiveRoomShellViewController.swift`、`LiveRoomShellContentView.swift`）：
+     - `LiveRoomVideoDetailLayoutPolicy` 新增容器尺寸 + `horizontalSizeClass` 感知的 `adaptiveMode(...)`、`usesTwoColumnSplit(...)` 与 `splitPlayerHeight(...)`（保留旧 2 参 `usesLandscapeFullscreen` 兼容）。
+     - `LiveRoomShellViewController` 在 Duo 展开横屏（`951×669`）及 iPad 横屏默认进入 `.twoColumnSplit`（复用 `AdaptiveLayoutPolicy.videoDetailSplitColumnWidths` 左 66% 播放+主播卡 / 右 34% 实时弹幕），支持原地进出 `isUserLandscapeFullscreen` 而非强制旋转，并将 `splitCommentsWidth` / `splitPlayerColumnWidth` 写入 `AppVideoSheetContext` 使「播放设置」「直播简介」自动锚定右侧聊天栏。
+  3. **横竖屏设置统一与无障碍/未读弹幕精修**（`bili/Sources/Features/Live/LiveRoomShellContentView.swift`、`LivePlayerAccessory.swift`、`LiveRoomShellViewController.swift`）：
+     - `LiveRoomQuickActionsGrid` 移除重复「刷新最新」磁贴，`LiveRoomLayoutPolicy.quickActionColumns(isAccessibilitySize:)` 调整为 `3` / `2`，常规与无障碍字号下分别呈对称 `3×2` / `2×3` 六宫格。
+     - `LiveRoomLandscapeSettingsDrawerOverlay` 改为面板内嵌单层 `NavigationStack`（统一标题 `"播放设置"`，站内推入弹幕设置与直播播放诊断，消除抽屉上再弹 `.sheet` 的叠层），并新增右滑关闭手势。
+     - `LiveRoomChatFollowState` 新增未读弹幕计数（`unreadCount` / `jumpToLatestTitle`），上滑翻看历史弹幕时动态显示 `N 条新弹幕` / `99+ 条新弹幕`，回底自动清零。
+     - 全屏顶部 `leadingTitlePill` 补齐 `.biliPlayerExpandedHitTarget(metrics:)`（≥44pt 热区）与 Dynamic Type 缩放字体；主播按钮补齐 VoiceOver 标签与提示；行内表情弹幕改用 `@ScaledMetric` 动态缩放；竖屏播放器下拉回弹遵循 `UIAccessibility.isReduceMotionEnabled`。
+  4. **补充与更新回归单测**（`biliTests/AppleHIGPartFourDynamicArticleLiveTests.swift`、`LiveDanmakuRenderStoreTests.swift`、`LiveRoomPlaybackLifecycleTests.swift`）：
+     - 更新 `testLiveRoomLayoutPolicyAdaptsQuickGridAndDuoAnchorStripClearance`，新增 `testLiveRoomAdaptiveModeUsesTwoColumnSplitOnDuoAndIPadLandscapeUntilFullscreenRequested`、`testChatFollowStateTracksUnreadCountWhileScrolledAwayAndResetsOnJumpOrReturn` 与 `testFeedbackNoticePublishesOnStreamFallbackAndOfflineStateIsConfirmedOnlyWhenNotLive`。
+- **已验证结果**（共享 `Xcode-27` 缓存，`iPhone Duo` 模拟器，Build `996`）：
+  - `AppleHIGPartFourDynamicArticleLiveTests`（4/4）、`AppleHIGPartFifteenCraftTests`（4/4）、`LiveDanmakuRenderStoreTests`（17/17）、`LiveRoomPlaybackLifecycleTests`（9/9）全部 **PASSED**（34/34 全绿）；`LivePlaybackExperimentsTests` 17/18 通过（1 项既有失败 `testLiveRoomAutomaticallyEntersFullscreenOnlyForTheFirstPortraitSource` 为 `main` 上原有 `LiveRoomInitialFullscreenPolicy` 恒返回 `false` 导致的旧测试，本轮未改动该策略）。
+- **待真机/模拟器安装与目视验收**：
+  - 本轮 Build `996` 尚未安装至真机 `RCe2027`（当前运行 Build `995`）或 `iPhone Duo` 模拟器（当前运行 Build `959`），待用户确认安装后实地验收竖屏沉浸滚动、反馈胶囊、Duo 展开分栏与横屏单层设置抽屉。
+
 ### 本轮更新（2026-12-15：升级根 TabBar 图标至 22pt `.semibold` 粗线、紧贴底边基线对齐与微信同款高对比未选中墨色（方案 1），Build 994–995）
 - **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（本地提交检查点，未推送）；Build `994` 完成 `iPhone Duo` 模拟器 5 项单测验证，Build `995` 完成真机 Release 构建安装，当前全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2`、`CURRENT_PROJECT_VERSION = 995`。
 - **已实现改动**：

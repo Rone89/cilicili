@@ -9,6 +9,12 @@ struct LiveStreamMenuItem: Identifiable, Hashable {
     let isSelected: Bool
 }
 
+struct LiveRoomFeedbackNotice: Equatable, Identifiable, Sendable {
+    let id: Int
+    let message: String
+    let systemImage: String
+}
+
 struct LiveStreamQualityMenuItem: Identifiable, Hashable {
     var id: Int { qn }
     let qn: Int
@@ -25,7 +31,12 @@ struct LiveStreamQualityMenuItem: Identifiable, Hashable {
     }
     let playbackSession = PlaybackSession()
     @Published var state: LoadingState = .idle
-    @Published var streamFallbackMessage: String?
+    @Published var streamFallbackMessage: String? {
+        didSet {
+            guard let text = streamFallbackMessage?.nilIfEmpty else { return }
+            publishFeedbackNotice(text, systemImage: Self.streamFeedbackSymbol(for: text))
+        }
+    }
     @Published var streamMenuItems: [LiveStreamMenuItem] = []
     @Published var qualityMenuItems: [LiveStreamQualityMenuItem] = []
     @Published var currentQualityTitle: String?
@@ -41,7 +52,14 @@ struct LiveStreamQualityMenuItem: Identifiable, Hashable {
     @Published var slowStartupRouteSwitchStatus = "未运行"
     @Published private(set) var isFollowingAnchor = false
     @Published private(set) var isMutatingAnchorFollow = false
-    @Published private(set) var interactionMessage: String?
+    @Published private(set) var interactionMessage: String? {
+        didSet {
+            guard let text = interactionMessage?.nilIfEmpty else { return }
+            publishFeedbackNotice(text, systemImage: Self.interactionFeedbackSymbol(for: text))
+        }
+    }
+    @Published private(set) var feedbackNotice: LiveRoomFeedbackNotice?
+    private var feedbackNoticeSequence = 0
     let seedRoom: LiveRoom
     let liveDanmakuRenderStore: LiveDanmakuRenderStore
     let liveRotationSurfaceAlignmentState = LiveRotationSurfaceAlignmentState()
@@ -145,6 +163,37 @@ struct LiveStreamQualityMenuItem: Identifiable, Hashable {
         if let roomInfo { return roomInfo.isLive }
         if let liveStatus = roomSummary?.liveStatus { return liveStatus == 1 }
         return seedRoom.isLive
+    }
+    var isConfirmedOffline: Bool {
+        guard !isLive else { return false }
+        if roomInfo != nil || roomSummary?.liveStatus != nil { return true }
+        if case .failed = state { return true }
+        return false
+    }
+    func publishFeedbackNotice(_ message: String, systemImage: String = "info.circle") {
+        let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        feedbackNoticeSequence &+= 1
+        feedbackNotice = LiveRoomFeedbackNotice(
+            id: feedbackNoticeSequence,
+            message: trimmed,
+            systemImage: systemImage
+        )
+    }
+    private static func interactionFeedbackSymbol(for message: String) -> String {
+        if message.contains("请先登录") { return "person.crop.circle.badge.exclamationmark" }
+        if message.contains("已关注") { return "checkmark.circle.fill" }
+        if message.contains("取消关注") { return "person.badge.minus" }
+        if message.contains("失败") || message.contains("无法") { return "exclamationmark.triangle.fill" }
+        return "info.circle"
+    }
+    private static func streamFeedbackSymbol(for message: String) -> String {
+        if message.contains("失败") || message.contains("不可用") || message.contains("无法") {
+            return "exclamationmark.triangle.fill"
+        }
+        if message.contains("刷新") { return "arrow.clockwise" }
+        if message.contains("备用") || message.contains("线路") { return "bolt.horizontal.circle" }
+        return "sparkles"
     }
     var hasMultipleStreamCandidates: Bool { streamMenuItems.count > 1 }
     var hasMultipleQualities: Bool { qualityMenuItems.count > 1 }

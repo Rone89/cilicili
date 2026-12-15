@@ -298,6 +298,38 @@ import XCTest
         }
         return result
     }
+    func testFeedbackNoticePublishesOnStreamFallbackAndOfflineStateIsConfirmedOnlyWhenNotLive() async {
+        let defaultsName = "LiveRoomFeedbackNoticeTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: defaultsName)!
+        defer { defaults.removePersistentDomain(forName: defaultsName) }
+        let viewModel = makeViewModel(defaults: defaults, keychainService: defaultsName)
+
+        XCTAssertNil(viewModel.feedbackNotice)
+        XCTAssertFalse(viewModel.isConfirmedOffline)
+
+        viewModel.streamFallbackMessage = "首帧较慢，正在切换到备用直播线路"
+        let firstNotice = viewModel.feedbackNotice
+        XCTAssertEqual(firstNotice?.message, "首帧较慢，正在切换到备用直播线路")
+        XCTAssertEqual(firstNotice?.systemImage, "bolt.horizontal.circle")
+
+        await viewModel.toggleFollowAnchor()
+        let secondNotice = viewModel.feedbackNotice
+        XCTAssertEqual(secondNotice?.message, "请先登录后再关注主播")
+        XCTAssertNotEqual(firstNotice?.id, secondNotice?.id)
+
+        let offlineLibraryStore = LibraryStore(userDefaults: defaults)
+        let offlineSessionStore = SessionStore(keychain: KeychainStore.inMemory(service: defaultsName + ".off"))
+        let offlineAPI = BiliAPIClient(
+            session: URLSession(configuration: .ephemeral), sessionStore: offlineSessionStore,
+            libraryStore: offlineLibraryStore, homeRecommendDiagnosticsStore: .shared)
+        let offlineViewModel = LiveRoomViewModel(
+            seedRoom: LiveRoom(
+                roomID: 2, title: "离线房间", uname: "离线主播", uid: 2, face: nil, cover: nil, keyframe: nil, online: nil,
+                areaName: nil, parentAreaName: nil, liveStatus: 0), api: offlineAPI, libraryStore: offlineLibraryStore)
+        XCTAssertFalse(offlineViewModel.isConfirmedOffline, "Initial loading seed state should not preemptively show offline screen")
+        offlineViewModel.state = .failed("这个直播间当前未开播")
+        XCTAssertTrue(offlineViewModel.isConfirmedOffline)
+    }
     private func makeViewModel(defaults: UserDefaults, keychainService: String) -> LiveRoomViewModel {
         let libraryStore = LibraryStore(userDefaults: defaults)
         let sessionStore = SessionStore(keychain: KeychainStore.inMemory(service: keychainService))

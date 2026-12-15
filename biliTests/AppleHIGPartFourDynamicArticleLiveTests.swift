@@ -59,10 +59,88 @@ final class AppleHIGPartFourDynamicArticleLiveTests: XCTestCase {
     }
 
     func testLiveRoomLayoutPolicyAdaptsQuickGridAndDuoAnchorStripClearance() {
-        XCTAssertEqual(LiveRoomLayoutPolicy.quickActionColumns(isAccessibilitySize: false), 4)
+        XCTAssertEqual(LiveRoomLayoutPolicy.quickActionColumns(isAccessibilitySize: false), 3)
         XCTAssertEqual(LiveRoomLayoutPolicy.quickActionColumns(isAccessibilitySize: true), 2)
         XCTAssertEqual(LiveRoomLayoutPolicy.anchorStripTrailingPadding(trailingChromeClearance: 0), 16)
         XCTAssertEqual(LiveRoomLayoutPolicy.anchorStripTrailingPadding(trailingChromeClearance: 68), 84)
         XCTAssertEqual(LiveRoomLayoutPolicy.anchorStripTrailingPadding(trailingChromeClearance: -10), 16)
+    }
+
+    func testLiveRoomAdaptiveModeUsesTwoColumnSplitOnDuoAndIPadLandscapeUntilFullscreenRequested() {
+        let duoLandscape = CGSize(width: 951, height: 669)
+        XCTAssertEqual(
+            LiveRoomVideoDetailLayoutPolicy.adaptiveMode(
+                containerSize: duoLandscape,
+                horizontalSizeClass: .regular,
+                isUserLandscapeFullscreen: false,
+                isPortraitFullscreen: false,
+                videoAspectRatio: 16.0 / 9.0
+            ),
+            .twoColumnSplit
+        )
+        XCTAssertEqual(
+            LiveRoomVideoDetailLayoutPolicy.adaptiveMode(
+                containerSize: duoLandscape,
+                horizontalSizeClass: .regular,
+                isUserLandscapeFullscreen: true,
+                isPortraitFullscreen: false,
+                videoAspectRatio: 16.0 / 9.0
+            ),
+            .fullscreen
+        )
+
+        let ipadLandscape = CGSize(width: 1194, height: 834)
+        XCTAssertTrue(
+            LiveRoomVideoDetailLayoutPolicy.usesTwoColumnSplit(
+                containerSize: ipadLandscape,
+                horizontalSizeClass: .regular,
+                isUserLandscapeFullscreen: false,
+                isPortraitFullscreen: false,
+                videoAspectRatio: 16.0 / 9.0
+            )
+        )
+
+        let compactPhoneLandscape = CGSize(width: 852, height: 393)
+        XCTAssertEqual(
+            LiveRoomVideoDetailLayoutPolicy.adaptiveMode(
+                containerSize: compactPhoneLandscape,
+                horizontalSizeClass: .compact,
+                isUserLandscapeFullscreen: false,
+                isPortraitFullscreen: false,
+                videoAspectRatio: 16.0 / 9.0
+            ),
+            .fullscreen
+        )
+
+        let compactPhonePortrait = CGSize(width: 393, height: 852)
+        XCTAssertEqual(
+            LiveRoomVideoDetailLayoutPolicy.adaptiveMode(
+                containerSize: compactPhonePortrait,
+                horizontalSizeClass: .compact,
+                isUserLandscapeFullscreen: false,
+                isPortraitFullscreen: false,
+                videoAspectRatio: 16.0 / 9.0
+            ),
+            .compactStacked
+        )
+        XCTAssertEqual(
+            LiveRoomVideoDetailLayoutPolicy.adaptiveMode(
+                containerSize: compactPhonePortrait,
+                horizontalSizeClass: .compact,
+                isUserLandscapeFullscreen: false,
+                isPortraitFullscreen: true,
+                videoAspectRatio: 9.0 / 16.0
+            ),
+            .fullscreen
+        )
+
+        let split = AdaptiveLayoutPolicy.videoDetailSplitColumnWidths(totalWidth: duoLandscape.width)
+        let playerHeight = LiveRoomVideoDetailLayoutPolicy.splitPlayerHeight(
+            playerColumnWidth: split.playerColumnWidth,
+            containerHeight: duoLandscape.height,
+            safeAreaTop: 0
+        )
+        XCTAssertGreaterThanOrEqual(playerHeight, 220)
+        XCTAssertLessThanOrEqual(playerHeight, duoLandscape.height - 170)
     }
 }
