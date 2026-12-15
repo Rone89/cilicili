@@ -34,10 +34,12 @@
      - 经典列表视频封面与转发视频预览（`.large` / `.compact` 含占位容器）、`DynamicFeedSkeletonCard`、瀑布流 `DynamicWaterfallLayoutPlanner` 高度估算与缓存失效、等高网格封面及纯文字卡片对齐高度、缩略图裁剪尺寸，以及 `DynamicFeedSkeletonContent` 等高网格/瀑布流占位卡全部按所选比例联动。
   5. **补充单元测试**（`biliTests/HomeFeedImagePrefetchPolicyTests.swift`）：
      - 扩展 `testBorderedSingleColumnProfileMatchesRenderedCoverDimensions` 覆盖 `16:9` / `16:10` / `4:3` 裁剪尺寸，并新增 `testVideoCoverAspectRatioPreferencePersistsAndDrivesLayoutsAndPlaceholders` 校验默认值、持久化、非法值回退、设置备份过滤、搜索命中及首页/相关推荐/动态/个人列表尺寸一致性。
-- **已验证结果**（共享 `Xcode-27` 缓存，`iPhone Duo` 模拟器，Build `1007`）：
-  - `AppleHIGPartFourDynamicArticleLiveTests`（5/5）、`DynamicInteractionAndDetailTests`（20/20）、`HomeFeedImagePrefetchPolicyTests`（4/4）、`ResourceLoadingExperimentTests/testDynamicWaterfallCoverThumbnailSizingUsesWebpAndAlignsWithPrefetchBucket`（1/1）与 `VideoDetailOwnerMenuTests`（5/5）共 **35/35 PASSED**（`** TEST SUCCEEDED **`）。
-- **待真机 / 模拟器安装验收**：
-  - Build `1007` 尚未安装至设备（真机 `RCe2027` 当前运行 Build `1006`，`iPhone Duo` 模拟器运行 Build `1002`），待用户需要安装时按规则保持构建号部署并目视验收切换 `16:9` / `16:10` / `4:3` 后全应用视频封面与占位骨架屏效果。
+- **已验证与已安装结果**（共享 `Xcode-27` 缓存，Build `1007`）：
+  - **单元测试**（`iPhone Duo` 模拟器）：`AppleHIGPartFourDynamicArticleLiveTests`（5/5）、`DynamicInteractionAndDetailTests`（20/20）、`HomeFeedImagePrefetchPolicyTests`（4/4）、`ResourceLoadingExperimentTests/testDynamicWaterfallCoverThumbnailSizingUsesWebpAndAlignsWithPrefetchBucket`（1/1）与 `VideoDetailOwnerMenuTests`（5/5）共 **35/35 PASSED**（`** TEST SUCCEEDED **`）。
+  - **真机 `RCe2027`**：已保持 Build `2.2 (1007)` 完成无签名 Release 编译，使用 `~/Desktop/18pm证书` 保留原包名 `nsk-1695.v-team.cn` 重签校验、无线安装并拉起运行（UDID `00008160-001C311028434036`）。
+- **待验收与未安装项**：
+  - 待用户在真机 `RCe2027` 目视验收在「我的 → 首页与搜索 → 首页 → 视频封面比例」切换 `16:9` / `16:10` / `4:3` 后，首页、搜索、动态、UP 主空间、相关推荐与个人列表的视频封面及加载占位组件是否完全同步。
+  - `iPhone Duo` 模拟器当前仍运行 Build `1002`，待需要时按规则保持构建号部署。
 
 ### 本轮更新（2026-12-15：直播起播全链路提速——去掉 fMP4 首帧前强行 seek、关闭首帧等待、同规格 CDN `.m3u8` 极速测优选线、重构慢启动换线、延后非首帧辅助请求、进房预拉流与无表面提前建流，Build 1006）
 - **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（本地提交检查点，未推送）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2`、`CURRENT_PROJECT_VERSION = 1006`。
