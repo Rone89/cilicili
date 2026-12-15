@@ -585,7 +585,11 @@ import UIKit
         recordPrepareStage(source: source, stage: "installed", startedAt: prepareStart, extra:
                 "buffer=\(String(format: "%.2f", item.preferredForwardBufferDuration))s peak=\(Int(item.preferredPeakBitRate.rounded())) fastStart=\(isStartupFastStartActive)"
         )
-        player.automaticallyWaitsToMinimizeStalling = NativePlaybackControlsExperiment.stored()
+        player.automaticallyWaitsToMinimizeStalling =
+            LiveHLSFastStartPolicy.waitsToMinimizeStallingDuringStartup(
+                isDirectLiveHLS: isDirectLiveHLS, isLiveStream: source.isLiveStream,
+                isStartupFastStartActive: isStartupFastStartActive,
+                fallback: NativePlaybackControlsExperiment.stored())
         ensurePeriodicTimeObserver()
         if let playerViewController {
             configureNativePlaybackController(playerViewController)

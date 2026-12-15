@@ -17,6 +17,29 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.2）
 
+### 本轮更新（2026-12-15：直播起播全链路提速——去掉 fMP4 首帧前强行 seek、关闭首帧等待、同规格 CDN `.m3u8` 极速测优选线、重构慢启动换线、延后非首帧辅助请求、进房预拉流与无表面提前建流，Build 1006）
+- **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（本地提交检查点，未推送）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2`、`CURRENT_PROJECT_VERSION = 1006`。
+- **已实现改动**：
+  1. **消除 AVPlayer 首帧前冗余等待与重拉**（`bili/Sources/Features/Live/LivePlaybackDiagnosticsSheet.swift`、`bili/Sources/Features/Player/AVPlayerHLSBridgeEngine.swift`）：
+     - `LiveHLSFastStartPolicy.defersInitialLiveEdgeSeek` 覆盖包含 `fmp4` 在内的全部直播 HLS 格式，避免 `.readyToPlay` 后强制精确 `seek(to: liveEdge, toleranceAfter: .zero)` 丢弃首段管线并多卡 1.5–4s。
+     - 新增 `LiveHLSFastStartPolicy.waitsToMinimizeStallingDuringStartup`，直播首帧前明确关闭 `player.automaticallyWaitsToMinimizeStalling = false`，首帧出画后再由 `restoreSteadyStateBufferingAfterFirstFrame()` 恢复为 `true`（不影响点播行为）。
+  2. **同规格多 CDN 节点 `.m3u8` 极速测优与死节点秒剔**（`bili/Sources/Features/Live/LivePlaybackDiagnosticsSheet.swift`）：
+     - 新增 `LiveStreamCandidateFastProber`：对同规格前 3 个不同 CDN 节点并发拉取轻量 `.m3u8`（`550ms` 总预算、`1.2s` 单请求超时、校验 HTTP 2xx + `#EXTM3U`），最快有效节点返回即立刻 `cancelAll()` 置顶并完成 DNS/TLS 预热；返回 403/502 等失败节点立即写入 `LiveStreamStartupHealthMemory` 降权。
+  3. **重构慢启动换线与超时看门狗**（`bili/Sources/Features/Live/LivePlaybackDiagnosticsSheet.swift`、`bili/Sources/Features/Live/LiveRoomViewModel.swift`）：
+     - `fmp4` 慢启动换线阈值由 `4.5s` 缩至 `2.4s`，`ts` 缩至 `2.0s`，默认超时看门狗由 `10s` 缩至 `7.0s`（已知不健康节点 `3.5s`）。
+     - 修复 `LiveSlowStartupRouteSwitchPlan.canSwitch` 不再因收到少量 `.m3u8` 字节（`hasReceivedBytes == true`）而放弃换线，改为仅在 `loadedTimeRanges` 已有 >0.1s 真实媒体缓冲时继续等待；并支持最多 2 跳跨不同主机换线（记录 `triedSlowStartupHosts` 防止回跳）。
+  4. **首帧前延后辅助请求，释放网络与主线程竞争**（`bili/Sources/Features/Live/LivePlaybackDiagnosticsSheet.swift`、`bili/Sources/Features/Live/LiveRoomViewModel.swift`）：
+     - `LiveStartupAuxiliaryPolicy.defersUntilFirstFrame` 对全部直播格式（含 `fmp4`）生效，并将进房前抢发的主播关注状态查询也合并至首帧后执行，同时为房间元数据与弹幕均挂 `2.5s` 兜底定时器（流获取失败时立即补拉元数据，确保未开播状态仍可及时确认）。
+  5. **进房点击瞬间预拉流 + 无表面提前建流**（`bili/Sources/Features/Live/LivePlaybackDiagnosticsSheet.swift`、`bili/Sources/App/RootTabView.swift`、`bili/Sources/Features/Live/LiveRoomDetailView.swift`、`bili/Sources/Features/Player/PlayerStateViewModel.swift`）：
+     - 新增 `LiveRoomPreloadCenter`，在 `RootTabView.openLiveRoom` / `openLiveRoomFromLink` 推入动画开始前即并发启动 `getRoomPlayInfo` + `headers` + CDN 测优（12s TTL，刷新/换画质自动跳过缓存），与 300ms 导航动画并行重叠；`LiveRoomDetailView` 在 `onAppear` 即同步触发配置与拉流。
+     - `PlayerStateViewModel` 新增 `prepareForImmediateLiveStartup()`，直播拿到流地址后不等 `LiveRoomSurfaceHost` SwiftUI 树挂载完即可先行 `engine.prepare` 建流拉首段，且 `attachSurface` 命中已就绪媒体时零 `Task.yield()` 立即 `startPreparedPlayback()`（AirPlay 路由下自动让回常规路径）。
+  6. **补齐单元测试**（`biliTests/LivePlaybackExperimentsTests.swift`）：
+     - 更新并新增 `testLiveHLSFastStartDisablesStallWaitOnlyDuringDirectLiveStartup`、`testDirectLiveHLSDefersInitialLiveEdgeSeekForBothFMP4AndTS`、`testSlowStartupRouteSwitchFindsEquivalentFMP4OnADistinctHostAndAllowsSwitchWithoutBufferedMedia`、`testFastProberPromotesFastestValidHLSHostAndMarksDeadNodeFailed` 与 `testLiveRoomPreloadCenterDeduplicatesFetchAndPromotesFastestNode`。
+- **已验证结果**（共享 `Xcode-27` 缓存，`iPhone Duo` 模拟器，Build `1006`）：
+  - `AppleHIGPartFourDynamicArticleLiveTests`（5/5）、`LiveDanmakuRenderStoreTests`（19/19）、`LivePlaybackExperimentsTests`（20/20，跳过 `main` 既有无关失败用例 `testLiveRoomAutomaticallyEntersFullscreenOnlyForTheFirstPortraitSource`）与 `LiveRoomPlaybackLifecycleTests`（11/11）共 **55/55 PASSED**（`** TEST SUCCEEDED **`）。
+- **待真机 / 模拟器安装验收**：
+  - Build `1006`（累积包含 Build `1005` 画质图标/手势边界优化 + Build `1006` 直播起播全链路提速）尚未安装至设备（真机 `RCe2027` 当前运行 Build `1004`，`iPhone Duo` 模拟器运行 Build `1002`），待用户需要安装时按规则保持构建号部署并实测弱网/常规 Wi-Fi 直播首帧速度。
+
 ### 本轮更新（2026-12-15：直播竖屏窗口缩放限制为仅拖动视频区域以外触发，并与画质内联网络符号改动合并编译验证，Build 1005）
 - **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（本地提交检查点，未推送）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2`、`CURRENT_PROJECT_VERSION = 1005`。
 - **已实现改动**：

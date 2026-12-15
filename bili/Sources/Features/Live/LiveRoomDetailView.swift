@@ -208,7 +208,7 @@ struct LiveRoomDetailView: View {
     }
     private var pageLifecycleActions: PlaybackDetailPageLifecycleActions {
         PlaybackDetailPageLifecycleActions(
-            onAppear: { holder.viewModel?.resumePlaybackAfterCoveredNavigationIfNeeded() },
+            onAppear: { configureAndStartPlaybackIfNeeded() },
             onScenePhaseChanged: { phase in
                 guard let viewModel = holder.viewModel else { return }
                 switch phase {

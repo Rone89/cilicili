@@ -296,11 +296,18 @@ extension LoadingState {
 
 nonisolated enum LivePlaybackPolicy {
     static let auxiliaryLoadDelayNanoseconds: UInt64 = 180_000_000
+    static let auxiliaryFallbackDelayNanoseconds: UInt64 = 2_500_000_000
     static let danmakuRenderBatchWindowNanoseconds: UInt64 = 150_000_000
-    static let knownUnhealthyHostWatchdogSeconds: TimeInterval = 4.5
-    static let slowStartupThresholdMilliseconds = 2_200
-    static let slowStartupRouteSwitchDelayMilliseconds = 2_200
-    static let stalledFMP4StartupRouteSwitchDelayMilliseconds = 4_500
+    static let defaultStartupWatchdogSeconds: TimeInterval = 7.0
+    static let knownUnhealthyHostWatchdogSeconds: TimeInterval = 3.5
+    static let slowStartupThresholdMilliseconds = 2_000
+    static let slowStartupRouteSwitchDelayMilliseconds = 2_000
+    static let stalledFMP4StartupRouteSwitchDelayMilliseconds = 2_400
+    static let maxSlowStartupRouteSwitches = 2
+    static let fastProbeMaxCandidates = 3
+    static let fastProbeBudgetNanoseconds: UInt64 = 550_000_000
+    static let fastProbeRequestTimeoutSeconds: TimeInterval = 1.2
+    static let preloadCacheLifetimeSeconds: TimeInterval = 12.0
     static func danmakuRenderBatchWindowNanoseconds(isPowerConstrained: Bool) -> UInt64 {
         isPowerConstrained ? 320_000_000 : danmakuRenderBatchWindowNanoseconds
     }
@@ -325,14 +332,22 @@ nonisolated enum LiveHLSFastStartPolicy {
         isStartupFastStartActive
             && activatesForDirectLiveHLS(isDirectLiveHLS: isDirectLiveHLS, isLiveStream: isLiveStream)
     }
-    static func defersInitialLiveEdgeSeek(streamFormat: String?) -> Bool {
-        streamFormat?.localizedCaseInsensitiveContains("ts") == true
+    static func waitsToMinimizeStallingDuringStartup(
+        isDirectLiveHLS: Bool, isLiveStream: Bool, isStartupFastStartActive: Bool, fallback: Bool
+    ) -> Bool {
+        usesImmediatePlayback(
+            isDirectLiveHLS: isDirectLiveHLS, isLiveStream: isLiveStream,
+            isStartupFastStartActive: isStartupFastStartActive)
+            ? false : fallback
+    }
+    static func defersInitialLiveEdgeSeek(streamFormat _: String?) -> Bool {
+        true
     }
 }
 
 nonisolated enum LiveStartupAuxiliaryPolicy {
-    static func defersUntilFirstFrame(streamFormat: String?) -> Bool {
-        streamFormat?.localizedCaseInsensitiveContains("ts") == true
+    static func defersUntilFirstFrame(streamFormat _: String?) -> Bool {
+        true
     }
 }
 
@@ -559,10 +574,14 @@ nonisolated struct LiveSlowStartupRouteSwitchPlan: Equatable {
         requiresNoMediaProgress ? LivePlaybackPolicy.stalledFMP4StartupRouteSwitchDelayMilliseconds
             : LivePlaybackPolicy.slowStartupRouteSwitchDelayMilliseconds
     }
-    func canSwitch(hasReadyItem: Bool, hasBufferedMedia: Bool, hasReceivedBytes: Bool) -> Bool {
-        !requiresNoMediaProgress || (!hasReadyItem && !hasBufferedMedia && !hasReceivedBytes)
+    func canSwitch(hasReadyItem: Bool, hasBufferedMedia: Bool, hasReceivedBytes _: Bool) -> Bool {
+        // For fMP4 HLS, receiving a tiny .m3u8 manifest alone (bytes > 0) does not prove
+        // media segments are flowing; only hold the route once real buffered media exists.
+        !requiresNoMediaProgress || !hasBufferedMedia
     }
-    static func make(candidates: [LiveStreamURLCandidate], primaryIndex: Int) -> LiveSlowStartupRouteSwitchPlan? {
+    static func make(
+        candidates: [LiveStreamURLCandidate], primaryIndex: Int, excludedHosts: Set<String> = []
+    ) -> LiveSlowStartupRouteSwitchPlan? {
         guard candidates.indices.contains(primaryIndex) else { return nil }
         let primary = candidates[primaryIndex]
         let isFMP4 = primary.isLikelyHLS && primary.formatName?.lowercased() == "fmp4"
@@ -570,10 +589,11 @@ nonisolated struct LiveSlowStartupRouteSwitchPlan: Equatable {
             return nil
         }
         let profile = LiveStreamStartupProfile(primary)
-        guard let fallbackIndex = candidates.indices.first(where: { index in
-                guard index != primaryIndex, !isFMP4 || index == primaryIndex + 1 else { return false }
+        let blockedHosts = excludedHosts.union([primaryHost])
+        let searchIndices = Array((primaryIndex + 1)..<candidates.count) + Array(0..<primaryIndex)
+        guard let fallbackIndex = searchIndices.first(where: { index in
                 let candidate = candidates[index]
-                guard let host = candidate.normalizedStartupHost, host != primaryHost else { return false }
+                guard let host = candidate.normalizedStartupHost, !blockedHosts.contains(host) else { return false }
                 return candidate.isLikelyHLS && LiveStreamStartupProfile(candidate) == profile
             }) else { return nil }
         return LiveSlowStartupRouteSwitchPlan(
@@ -702,10 +722,281 @@ nonisolated struct LiveStreamStartupProfile: Hashable {
 }
 
 nonisolated extension LiveStreamURLCandidate {
-    fileprivate var normalizedStartupHost: String? {
+    var normalizedStartupHost: String? {
         url.host?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().nilIfEmpty
     }
     fileprivate var isTransportStreamHLS: Bool {
         isLikelyHLS && formatName?.localizedCaseInsensitiveContains("ts") == true
+    }
+}
+
+nonisolated struct LiveStreamFastProbeOutcome: Equatable, Sendable {
+    let candidates: [LiveStreamURLCandidate]
+    let winnerHost: String?
+    let probedCount: Int
+    let elapsedMilliseconds: Int
+    let failedCandidates: [LiveStreamURLCandidate]
+}
+
+nonisolated enum LiveStreamCandidateFastProber {
+    private enum RaceEvent: Sendable {
+        case probeSuccess(index: Int, host: String)
+        case probeFailure(index: Int)
+        case budgetExpired
+    }
+
+    static func candidateIndicesToProbe(
+        in candidates: [LiveStreamURLCandidate], maxCount: Int = LivePlaybackPolicy.fastProbeMaxCandidates
+    ) -> [Int] {
+        guard maxCount > 1,
+              let primaryIndex = candidates.firstIndex(where: { $0.isLikelyHLS && $0.normalizedStartupHost != nil })
+        else { return [] }
+        let primaryProfile = LiveStreamStartupProfile(candidates[primaryIndex])
+        var seenHosts = Set<String>()
+        var result: [Int] = []
+        for index in primaryIndex..<candidates.count {
+            let candidate = candidates[index]
+            guard candidate.isLikelyHLS,
+                  LiveStreamStartupProfile(candidate) == primaryProfile,
+                  let host = candidate.normalizedStartupHost,
+                  seenHosts.insert(host).inserted
+            else { continue }
+            result.append(index)
+            if result.count >= maxCount { break }
+        }
+        return result.count >= 2 ? result : []
+    }
+
+    static func isValidHLSPlaylistData(_ data: Data) -> Bool {
+        guard !data.isEmpty else { return false }
+        let prefix = data.prefix(256)
+        guard let text = String(data: prefix, encoding: .utf8) ?? String(data: prefix, encoding: .ascii) else {
+            return false
+        }
+        return text.contains("#EXTM3U")
+    }
+
+    static func selectFastestCandidates(
+        _ candidates: [LiveStreamURLCandidate],
+        headers: [String: String],
+        session: URLSession,
+        budgetNanoseconds: UInt64 = LivePlaybackPolicy.fastProbeBudgetNanoseconds,
+        requestTimeout: TimeInterval = LivePlaybackPolicy.fastProbeRequestTimeoutSeconds
+    ) async -> LiveStreamFastProbeOutcome {
+        let indices = candidateIndicesToProbe(in: candidates)
+        guard indices.count >= 2 else {
+            return LiveStreamFastProbeOutcome(
+                candidates: candidates, winnerHost: nil, probedCount: 0, elapsedMilliseconds: 0, failedCandidates: [])
+        }
+        let startedAt = CACurrentMediaTime()
+        let race = await withTaskGroup(of: RaceEvent.self, returning: (winnerIndex: Int?, failedIndices: Set<Int>).self) { group in
+            for index in indices {
+                let candidate = candidates[index]
+                let host = candidate.normalizedStartupHost ?? "-"
+                group.addTask(priority: .userInitiated) {
+                    var request = URLRequest(url: candidate.url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: requestTimeout)
+                    request.httpMethod = "GET"
+                    request.networkServiceType = .responsiveData
+                    for (key, value) in headers { request.setValue(value, forHTTPHeaderField: key) }
+                    do {
+                        let (data, response) = try await session.data(for: request)
+                        guard let http = response as? HTTPURLResponse,
+                              (200...299).contains(http.statusCode),
+                              isValidHLSPlaylistData(data)
+                        else { return .probeFailure(index: index) }
+                        return .probeSuccess(index: index, host: host)
+                    } catch {
+                        return .probeFailure(index: index)
+                    }
+                }
+            }
+            group.addTask {
+                try? await Task.sleep(nanoseconds: budgetNanoseconds)
+                return .budgetExpired
+            }
+
+            var failed = Set<Int>()
+            var remainingProbes = indices.count
+            while let event = await group.next() {
+                switch event {
+                case .probeSuccess(let index, _):
+                    group.cancelAll()
+                    return (index, failed)
+                case .probeFailure(let index):
+                    failed.insert(index)
+                    remainingProbes -= 1
+                    if remainingProbes <= 0 {
+                        group.cancelAll()
+                        return (nil, failed)
+                    }
+                case .budgetExpired:
+                    group.cancelAll()
+                    return (nil, failed)
+                }
+            }
+            return (nil, failed)
+        }
+
+        let elapsedMs = max(0, Int(PlayerMetricsLog.elapsedMilliseconds(since: startedAt).rounded()))
+        let reordered = reorder(candidates, probedIndices: indices, winnerIndex: race.winnerIndex, failedIndices: race.failedIndices)
+        let winnerHost = race.winnerIndex.flatMap { candidates[$0].normalizedStartupHost }
+        let failedCandidates = indices.filter { race.failedIndices.contains($0) }.map { candidates[$0] }
+        return LiveStreamFastProbeOutcome(
+            candidates: reordered, winnerHost: winnerHost, probedCount: indices.count,
+            elapsedMilliseconds: elapsedMs, failedCandidates: failedCandidates)
+    }
+
+    static func reorder(
+        _ candidates: [LiveStreamURLCandidate],
+        probedIndices: [Int],
+        winnerIndex: Int?,
+        failedIndices: Set<Int>
+    ) -> [LiveStreamURLCandidate] {
+        guard !probedIndices.isEmpty else { return candidates }
+        var ordered = candidates
+        var prioritized: [LiveStreamURLCandidate] = []
+        if let winnerIndex, probedIndices.contains(winnerIndex) {
+            prioritized.append(candidates[winnerIndex])
+        }
+        for index in probedIndices where index != winnerIndex && !failedIndices.contains(index) {
+            prioritized.append(candidates[index])
+        }
+        for index in probedIndices where index != winnerIndex && failedIndices.contains(index) {
+            prioritized.append(candidates[index])
+        }
+        for (slot, candidate) in zip(probedIndices, prioritized) {
+            ordered[slot] = candidate
+        }
+        return ordered
+    }
+}
+
+struct PreloadedLiveStreamResult {
+    let candidates: [LiveStreamURLCandidate]
+    let playableQualities: [LiveStreamQuality]
+    let headers: [String: String]
+    let probedWinnerHost: String?
+    let probedCount: Int
+    let probeElapsedMilliseconds: Int
+}
+
+@MainActor final class LiveRoomPreloadCenter {
+    static let shared = LiveRoomPreloadCenter()
+    private struct Key: Hashable {
+        let roomID: Int
+        let quality: Int?
+    }
+    private struct Entry {
+        let startedAt: Date
+        let task: Task<PreloadedLiveStreamResult, Error>
+    }
+    private var entries: [Key: Entry] = [:]
+    private let maxEntries = 6
+
+    func beginPreload(roomID: Int, quality: Int?, api: BiliAPIClient) {
+        guard roomID > 0 else { return }
+        let now = Date()
+        purgeExpired(now: now)
+        let key = Key(roomID: roomID, quality: quality)
+        if let existing = entries[key], now.timeIntervalSince(existing.startedAt) < LivePlaybackPolicy.preloadCacheLifetimeSeconds {
+            return
+        }
+        let task = makeFetchAndProbeTask(roomID: roomID, quality: quality, api: api)
+        entries[key] = Entry(startedAt: now, task: task)
+        trimOverflow()
+    }
+
+    func claimOrFetch(
+        roomID: Int, quality: Int?, api: BiliAPIClient, ignoreCache: Bool = false
+    ) async throws -> PreloadedLiveStreamResult {
+        let now = Date()
+        purgeExpired(now: now)
+        let key = Key(roomID: roomID, quality: quality)
+        if ignoreCache {
+            entries.removeValue(forKey: key)?.task.cancel()
+        } else if let entry = entries.removeValue(forKey: key),
+                  now.timeIntervalSince(entry.startedAt) < LivePlaybackPolicy.preloadCacheLifetimeSeconds
+        {
+            do {
+                let value = try await entry.task.value
+                if !value.candidates.isEmpty { return value }
+            } catch {
+                // Fall through to a fresh fetch if the preloaded task was cancelled or stale.
+                if !Task.isCancelled, !(error is CancellationError), now.timeIntervalSince(entry.startedAt) < 2.5 {
+                    throw error
+                }
+            }
+        }
+        let task = makeFetchAndProbeTask(roomID: roomID, quality: quality, api: api)
+        return try await withTaskCancellationHandler {
+            try await task.value
+        } onCancel: {
+            task.cancel()
+        }
+    }
+
+    func invalidate(roomID: Int) {
+        let matchingKeys = entries.keys.filter { $0.roomID == roomID }
+        for key in matchingKeys {
+            entries.removeValue(forKey: key)?.task.cancel()
+        }
+    }
+
+    func reset() {
+        for entry in entries.values { entry.task.cancel() }
+        entries.removeAll()
+    }
+
+    private func makeFetchAndProbeTask(
+        roomID: Int, quality: Int?, api: BiliAPIClient
+    ) -> Task<PreloadedLiveStreamResult, Error> {
+        Task(priority: .userInitiated) { [api] in
+            async let streamResultTask = api.fetchLiveStreamInfo(roomID: roomID, quality: quality)
+            async let streamHTTPHeadersTask = api.livePlaybackHTTPHeaders(roomID: roomID)
+            let (streamResult, headers) = try await (streamResultTask, streamHTTPHeadersTask)
+            try Task.checkCancellation()
+            let healthOrdered = await MainActor.run {
+                LiveStreamStartupHealthMemory.shared.orderedStartupCandidates(streamResult.candidates)
+            }
+            guard !healthOrdered.isEmpty else {
+                return PreloadedLiveStreamResult(
+                    candidates: [], playableQualities: streamResult.playableQualities, headers: headers,
+                    probedWinnerHost: nil, probedCount: 0, probeElapsedMilliseconds: 0)
+            }
+            let probeOutcome = await LiveStreamCandidateFastProber.selectFastestCandidates(
+                healthOrdered, headers: headers, session: api.transportSession())
+            try Task.checkCancellation()
+            if !probeOutcome.failedCandidates.isEmpty {
+                await MainActor.run {
+                    for failed in probeOutcome.failedCandidates {
+                        LiveStreamStartupHealthMemory.shared.recordStartupFailure(for: failed)
+                    }
+                }
+            }
+            return PreloadedLiveStreamResult(
+                candidates: probeOutcome.candidates,
+                playableQualities: streamResult.playableQualities,
+                headers: headers,
+                probedWinnerHost: probeOutcome.winnerHost,
+                probedCount: probeOutcome.probedCount,
+                probeElapsedMilliseconds: probeOutcome.elapsedMilliseconds)
+        }
+    }
+
+    private func purgeExpired(now: Date) {
+        let expiredKeys = entries.compactMap { key, entry in
+            now.timeIntervalSince(entry.startedAt) >= LivePlaybackPolicy.preloadCacheLifetimeSeconds ? key : nil
+        }
+        for key in expiredKeys {
+            entries.removeValue(forKey: key)?.task.cancel()
+        }
+    }
+
+    private func trimOverflow() {
+        guard entries.count > maxEntries else { return }
+        let sortedKeys = entries.sorted { $0.value.startedAt < $1.value.startedAt }.map(\.key)
+        for key in sortedKeys.prefix(entries.count - maxEntries) {
+            entries.removeValue(forKey: key)?.task.cancel()
+        }
     }
 }

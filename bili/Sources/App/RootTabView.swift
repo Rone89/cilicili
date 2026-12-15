@@ -896,6 +896,13 @@ struct RootTabView: View {
     func openLiveRoomFromLink(_ room: LiveRoom) {
         AppOrientationLock.restorePortrait()
         SystemMiniPlayerCoordinator.shared.prepareForOpeningLiveRoom(room)
+        if room.roomID > 0, !SystemMiniPlayerCoordinator.shared.hasRetainedLiveSession(for: room.roomID) {
+            LiveRoomPreloadCenter.shared.beginPreload(
+                roomID: room.roomID,
+                quality: dependencies.libraryStore.effectivePreferredLiveQuality,
+                api: dependencies.api
+            )
+        }
         if !activeRootNavigationPathIsEmpty { ActivePlaybackCoordinator.shared.stopActivePlayback() }
         withAnimation(.smooth(duration: 0.30)) {
             if !showsHomeLiveFeed { showsHomeLiveFeed = true }
@@ -906,6 +913,13 @@ struct RootTabView: View {
     func openLiveRoom(_ room: LiveRoom) {
         AppOrientationLock.restorePortrait()
         SystemMiniPlayerCoordinator.shared.prepareForOpeningLiveRoom(room)
+        if room.roomID > 0, !SystemMiniPlayerCoordinator.shared.hasRetainedLiveSession(for: room.roomID) {
+            LiveRoomPreloadCenter.shared.beginPreload(
+                roomID: room.roomID,
+                quality: dependencies.libraryStore.effectivePreferredLiveQuality,
+                api: dependencies.api
+            )
+        }
         if !activeRootNavigationPathIsEmpty { ActivePlaybackCoordinator.shared.stopActivePlayback() }
         withAnimation(.smooth(duration: 0.30)) { appendActiveRootRoute(room) }
     }

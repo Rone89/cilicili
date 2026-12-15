@@ -2230,6 +2230,63 @@ enum PlayerScrubInteractionSource: String, Sendable {
             }
         }
     }
+    /// Starts preparing a direct live stream immediately before the UIKit/SwiftUI player surface finishes mounting,
+    /// shaving off surface-construction latency while keeping audio muted until the first frame presents.
+    func prepareForImmediateLiveStartup() {
+        guard !isTerminated, isLiveStream, playbackContentMode == .video, !engine.hasMedia,
+            mediaPreparationTask == nil, allowsPlaybackInCurrentApplicationState,
+            !DLNACastSessionManager.shared.isAirPlayRouteActive
+        else { return }
+        guard streamSource.videoURL != nil else { return }
+        ActivePlaybackCoordinator.shared.activate(self)
+        wantsAutoplay = true
+        isPreparing = true
+        loadingProgress = max(loadingProgress, 0.12)
+        playbackPhase = .preparing
+        recoveryAttemptCount = 0
+        errorMessage = nil
+        lastFailureReason = nil
+        engine.setTemporaryAudioSuppressed(true)
+        mediaPreparationGeneration &+= 1
+        let preparationGeneration = mediaPreparationGeneration
+        pendingEngineFirstFrameTime = nil
+        let preparationSource = streamSourceForPreparation()
+        mediaPreparationTask = Task(priority: .userInitiated) { [weak self] in
+            guard let self else { return }
+            do {
+                try await self.engine.prepare(source: preparationSource)
+                guard !Task.isCancelled, !self.isTerminated,
+                    preparationGeneration == self.mediaPreparationGeneration,
+                    ActivePlaybackCoordinator.shared.isActive(self)
+                else {
+                    self.clearMediaPreparationTaskIfCurrent(preparationGeneration)
+                    return
+                }
+                self.prepareElapsedMilliseconds = self.elapsedMilliseconds()
+                self.clearMediaPreparationTaskIfCurrent(preparationGeneration)
+                self.loadingProgress = max(self.loadingProgress, 0.72)
+                if self.wantsAutoplay, self.canActivatePlayback() {
+                    self.startPreparedPlayback()
+                } else {
+                    self.refreshPlaybackState()
+                }
+            } catch {
+                guard !Task.isCancelled, !self.isTerminated,
+                    preparationGeneration == self.mediaPreparationGeneration,
+                    ActivePlaybackCoordinator.shared.isActive(self)
+                else {
+                    self.clearMediaPreparationTaskIfCurrent(preparationGeneration)
+                    return
+                }
+                self.prepareElapsedMilliseconds = self.elapsedMilliseconds()
+                self.clearMediaPreparationTaskIfCurrent(preparationGeneration)
+                self.recordPlaybackFailure(message: error.localizedDescription, reason: self.engine.lastFailureReason)
+                self.isPreparing = false
+                self.onPlaybackFailureWithReason?(self.errorMessage, self.lastFailureReason)
+                self.onPlaybackFailure?(self.errorMessage)
+            }
+        }
+    }
     /// Promotes a standby pre-decoded player to the active foreground video and restores audio/playback cleanly.
     func promoteFromStandbyPrewarm(shouldAutoplay: Bool, playbackRate: BiliPlaybackRate) {
         guard !isTerminated else { return }
@@ -4173,6 +4230,12 @@ enum PlayerScrubInteractionSource: String, Sendable {
     }
     private func schedulePlaybackActivationAfterSurfaceAttachIfNeeded(generation: Int) {
         guard wantsAutoplay else { return }
+        if isLiveStream, engine.hasMedia, hasCurrentSurface(generation: generation),
+            errorMessage == nil, ActivePlaybackCoordinator.shared.isActive(self)
+        {
+            startPreparedPlayback()
+            return
+        }
         Task { @MainActor [weak self] in
             await Task.yield()
             guard let self, !self.isTerminated, self.hasCurrentSurface(generation: generation), self.wantsAutoplay,
