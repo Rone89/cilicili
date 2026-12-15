@@ -34,10 +34,12 @@
      - `DailyPicksView` 完整复用首页 4 套布局、`VideoCoverAspectRatio` 自定义封面比例、按压预加载、右键菜单（稍后再看/UP 空间/复制/分享）、滚动顶栏胶囊联动与骨架屏；顶栏提供「换一批」与设置菜单（每区 2–5 条、重新拉取、重置今日批次、清空本地缓存）；`MineSearchCatalog` 增补「每日必看」「每日推荐」搜索关键词。
   5. **单元测试覆盖**（`biliTests/DailyPicksTests.swift`、`HomeFeedModeSwitchTests.swift`、`AppleHIGPartFifteenCraftTests.swift`）：
      - 新增 5 组端到端单测覆盖分区映射、画像权重、去重屏蔽与多样化打分、磁盘隔离存储及 Mock 管线（含单源降级、同日零请求还原、不重复换一批、每区条数调整与重置清理）。
-- **已验证结果**（共享 `Xcode-27` 缓存，`iPhone Duo` 模拟器，Build `1009`）：
-  - `DailyPicksTests`（5/5）、`HomeFeedModeSwitchTests`（8/8）、`AppleHIGPartFifteenCraftTests`（4/4）与 `MineSearchCatalogTests` 全部通过（`** TEST EXECUTE SUCCEEDED **`）。
-- **待设备安装与目视验收**：
-  - 本轮仅在独立 worktree `feat/daily-picks-mvp` 完成实现、编译与模拟器单元测试，尚未安装至真机 `RCe2027` 或 `iPhone Duo` 模拟器实机预览，待用户确认后可部署体验或按需继续开发二期（24h 增长榜 / 我的标签画像）。
+- **已验证与已安装结果**（共享 `Xcode-27` 缓存，Build `1009`）：
+  - **单元测试**（`iPhone Duo` 模拟器）：`DailyPicksTests`（5/5）、`HomeFeedModeSwitchTests`（8/8）、`AppleHIGPartFifteenCraftTests`（4/4）与 `MineSearchCatalogTests` 全部通过（`** TEST EXECUTE SUCCEEDED **`）。
+  - **真机 `RCe2027`**：已保持 Build `2.2.1 (1009)` 完成无签名 Release 编译，经临时副本使用 `~/Desktop/18pm证书` 保留原包名 `nsk-1695.v-team.cn` 重签校验、无线安装并拉起运行（UDID `00008160-001C311028434036`）。
+- **待设备目视验收**：
+  - 待用户在真机 `RCe2027` 从首页左上角菜单切换至「每日必看」，实地验收首次拉取骨架屏与生成速度、今日必看与兴趣分区精选排序、推荐理由展示、顶栏/底部「换一批」无重复切换、每区 `2–5` 条切换及「首页自定义」排序设置。
+  - `iPhone Duo` 模拟器当前仍运行 Build `1002`，待需要时按规则保持构建号部署。
 
 ### 本轮更新（2026-12-15：升级版本至 2.2.1、推送至 main 并发布 GitHub Release v2.2.1，Build 1008）
 - **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`，标签 `v2.2.1`；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.1`、`CURRENT_PROJECT_VERSION = 1008`。
