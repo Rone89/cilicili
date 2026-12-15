@@ -17,6 +17,23 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.2）
 
+### 本轮更新（2026-12-15：直播间主播头像对齐视频详情页角标菜单并移除独立关注按钮，底部工具栏新增「发弹幕」入口与完整直播发弹幕闭环，Build 1001）
+- **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（本地提交检查点，未推送）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2`、`CURRENT_PROJECT_VERSION = 1001`。
+- **已实现改动**：
+  1. **移除直播间独立关注按钮，头像按钮对齐视频详情页 UI 与菜单交互**（`bili/Sources/Features/Live/LiveRoomShellContentView.swift`）：
+     - 新增 `LiveRoomAnchorAvatarMenu`，像素级对齐视频详情页 `VideoDetailActionStrip.ownerMenu`：头像右下角 `16×16` 圆形角标随关注状态切换主题色 `+` / 中性 `✓`（含 2pt 背景描边、`symbolEffect(.replace)` 与 Reduce Motion 适配），点击弹出原生菜单（「个人空间」+「关注 / 已关注」），并保留 44×44pt 最小触控热区与触感反馈。
+     - 同步替换竖屏 `LiveRoomBelowPlayerAnchorStrip` 与宽屏双栏 `LiveRoomSplitLayoutView` 的头像入口，移除独立 `+ 关注` 按钮，右侧仅保留「简介」按钮，给主播名与直播标题留出更宽敞的排版空间。
+  2. **直播间底部 Toolbar 新增「发弹幕」按钮与端到端发送闭环**（`bili/Sources/Services/BiliAPIClient+FeedSearch.swift`、`bili/Sources/Features/Live/LiveRoomViewModel.swift`、`LivePlayerAccessory.swift`、`LiveRoomDetailView.swift`）：
+     - `BiliAPIClient` 新增 `LiveDanmakuPostRequest` 与 `sendLiveDanmaku(_:)`，对接 `POST https://api.live.bilibili.com/msg/send`（表单字段含 `roomid`、`msg`、`rnd`、`fontsize`、`color`、`mode`、`bubble`、`csrf`、`csrf_token`，禁用自动重试防重发），同时映射 B 站错误码与 `code == 0` 下的风控/屏蔽词软拒绝消息（`f`/`fire`/`k`/`msg in 1s`/`msg repeat`/`max limit exceeded`/`room_mute`）。
+     - `LiveRoomViewModel` 新增草稿保存、2 秒发送冷却、成功后自动开弹幕并弹出统一反馈胶囊「弹幕已发送」，在弹幕长连接离线时本地乐观回显己方弹幕。
+     - `LivePlayerAccessory` 新增与视频详情页同款的 `LiveRoomToolbarSendDanmakuAction`（`Image("DanmakuCompose")`）；`LiveRoomDetailView` 底栏排布升级为 `返回 | [弹幕开关 · 分享 · 播放设置] | 发弹幕`，挂载复用原生 `VideoDetailDanmakuComposerPresenter` 悬浮玻璃输入器（含字号/位置/颜色样式选择与未登录提示）。
+  3. **补充端到端单测**（`biliTests/LiveRoomPlaybackLifecycleTests.swift`）：
+     - 新增 `testSendLiveDanmakuPostsFormEnforcesCooldownHandlesSoftRejectAndEchoesOffline`，校验表单编码、CSRF 提交、草稿清空、反馈胶囊、2 秒冷却拦截、离线本地回显及 `msg == "f"` 风控软拒异常。
+- **已验证结果**（共享 `Xcode-27` 缓存，`iPhone Duo` 模拟器，Build `1001`）：
+  - `AppleHIGPartFourDynamicArticleLiveTests`（4/4）、`AppleHIGPartFifteenCraftTests`（4/4）、`LiveDanmakuRenderStoreTests`（18/18）、`LiveRoomPlaybackLifecycleTests`（10/10）共 **36/36 PASSED**（`** TEST SUCCEEDED **`）。
+- **待真机 / 模拟器安装验收**：
+  - 本轮 Build `1001` 尚未安装到真机 `RCe2027`（当前运行 Build `1000`）或 `iPhone Duo` 模拟器（当前运行 Build `999`），待用户确认后部署验收。
+
 ### 本轮更新（2026-12-15：直播间移除「直播中」状态标识、弹幕改为「上新下旧」，并完成 iPhone Duo 模拟器与真机 RCe2027 双端部署，Build 997–1000）
 - **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（本地提交检查点，未推送）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2`、`CURRENT_PROJECT_VERSION = 1000`。
 - **已实现改动**：

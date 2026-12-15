@@ -12,6 +12,7 @@ struct LiveRoomDetailView: View {
     @State private var hidesSystemChrome = false
     @State private var isShowingPortraitPlaybackSettings = false
     @State private var isShowingPortraitCast = false
+    @State private var danmakuComposerTarget: VideoDetailDanmakuComposerTarget?
     @State private var videoSheetContext: AppVideoSheetContext = .defaultCompact
     @State private var activeFeedbackNotice: LiveRoomFeedbackNotice?
     @State private var feedbackNoticeTask: Task<Void, Never>?
@@ -45,6 +46,12 @@ struct LiveRoomDetailView: View {
             ToolbarSpacer(.flexible, placement: .bottomBar)
             if let viewModel = holder.viewModel {
                 LiveRoomToolbarQuickActions(viewModel: viewModel)
+                ToolbarSpacer(.flexible, placement: .bottomBar)
+                ToolbarItem(placement: .bottomBar) {
+                    LiveRoomToolbarSendDanmakuAction {
+                        openDanmakuComposer(for: viewModel)
+                    }
+                }.sharedBackgroundVisibility(.automatic)
             }
         }.environment(\.appVideoSheetContext, videoSheetContext)
             .toolbarBackground(.automatic, for: .bottomBar)
@@ -128,12 +135,44 @@ struct LiveRoomDetailView: View {
                     .accessibilityIdentifier("live.room.feedbackNotice")
                 }
             }.animation(reduceMotion ? nil : .snappy(duration: 0.22), value: activeFeedbackNotice).background {
-                LiveRoomNavigationExitObserver(onConfirmedNavigationExit: {
-                    feedbackNoticeTask?.cancel()
-                    feedbackNoticeTask = nil
-                    _ = performMiniPlayerHandoffIfNeeded(force: false)
-                }).frame(width: 0, height: 0).allowsHitTesting(false)
+                ZStack {
+                    LiveRoomNavigationExitObserver(onConfirmedNavigationExit: {
+                        feedbackNoticeTask?.cancel()
+                        feedbackNoticeTask = nil
+                        danmakuComposerTarget = nil
+                        _ = performMiniPlayerHandoffIfNeeded(force: false)
+                    }).frame(width: 0, height: 0).allowsHitTesting(false)
+                    if let viewModel = holder.viewModel {
+                        VideoDetailDanmakuComposerPresenter(
+                            target: $danmakuComposerTarget,
+                            style: Binding(
+                                get: { dependencies.libraryStore.danmakuSendStyle },
+                                set: { dependencies.libraryStore.setDanmakuSendStyle($0) }
+                            ),
+                            initialDraft: viewModel.liveDanmakuDraft,
+                            isVIPAccount: dependencies.sessionStore.isInteractionAccountVIP,
+                            isLoggedIn: dependencies.sessionStore.isLoggedIn,
+                            horizontalPadding: dependencies.libraryStore.standardPageHorizontalInset,
+                            onDraftChange: { viewModel.liveDanmakuDraft = $0 },
+                            onSubmit: { message, style in
+                                try await viewModel.sendLiveDanmaku(message: message, style: style)
+                            },
+                            onDismiss: { _, _ in }
+                        )
+                        .frame(width: 0, height: 0)
+                        .allowsHitTesting(false)
+                    }
+                }
             }
+    }
+    private func openDanmakuComposer(for viewModel: LiveRoomViewModel) {
+        let resolvedRoomID = max(viewModel.roomID, seedRoom.roomID)
+        danmakuComposerTarget = VideoDetailDanmakuComposerTarget(
+            cid: resolvedRoomID,
+            bvid: "LIVE-\(resolvedRoomID)",
+            progressMilliseconds: Int(Date().timeIntervalSince1970) % 10_000,
+            wasPlayingBeforeOpen: false
+        )
     }
     private func showCastExitNotice(_ message: String) {
         localNoticeSequence -= 1

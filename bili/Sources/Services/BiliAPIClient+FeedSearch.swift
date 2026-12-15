@@ -58,6 +58,47 @@ nonisolated enum DynamicFeedKind: String, CaseIterable, Hashable, Sendable {
     }
 }
 
+nonisolated struct LiveDanmakuPostRequest: Equatable, Sendable {
+    let roomID: Int
+    let message: String
+    let mode: DanmakuSendMode
+    let fontSize: DanmakuSendFontSize
+    let colorRGB: UInt32
+    let bubble: Int
+
+    init(
+        roomID: Int,
+        message: String,
+        mode: DanmakuSendMode = .scroll,
+        fontSize: DanmakuSendFontSize = .standard,
+        colorRGB: UInt32 = DanmakuSendStylePreference.defaultColorRGB,
+        bubble: Int = 0
+    ) {
+        self.roomID = roomID
+        self.message = message
+        self.mode = mode
+        self.fontSize = fontSize
+        self.colorRGB = colorRGB & 0xFF_FF_FF
+        self.bubble = bubble
+    }
+
+    func formFields(csrf: String, rndSeconds: Int64) -> [String: String] {
+        [
+            "roomid": String(roomID),
+            "msg": message,
+            "rnd": String(rndSeconds),
+            "fontsize": String(fontSize.rawValue),
+            "color": String(colorRGB & 0xFF_FF_FF),
+            "mode": String(mode.rawValue),
+            "bubble": String(bubble),
+            "csrf": csrf,
+            "csrf_token": csrf,
+        ]
+    }
+}
+
+nonisolated struct LiveDanmakuPostResponse: Decodable, Sendable {}
+
 nonisolated struct LiveDanmakuClientContext: Sendable {
     let uid: Int
     let buvid, cookieHeader: String
@@ -1133,6 +1174,66 @@ extension BiliAPIClient {
         var headers = ["Referer": "https://live.bilibili.com/\(roomID)", "Origin": "https://live.bilibili.com"]
         if !cookieHeader.isEmpty { headers["Cookie"] = cookieHeader }
         return LiveDanmakuClientContext(uid: uid, buvid: buvid, cookieHeader: cookieHeader, headers: headers)
+    }
+    private nonisolated static let liveDanmakuErrorMessages: [Int: String] = [
+        -101: "请先登录账号后再发送弹幕",
+        -102: "账号已被封禁，暂无法发送弹幕",
+        -111: "登录校验已失效，请重新登录",
+        -400: "弹幕参数无效",
+        10_030: "发送弹幕过于频繁，请稍后再试",
+        10_031: "发送弹幕过于频繁，请稍后再试",
+        1_003_212: "弹幕字数超出当前直播间限制",
+        1_990_000: "弹幕包含敏感词，无法发送",
+    ]
+    nonisolated static func liveDanmakuPostErrorMessage(code: Int, fallback: String) -> String {
+        if let mapped = liveDanmakuErrorMessages[code] { return mapped }
+        if let soft = liveDanmakuSoftRejectMessage(for: fallback) { return soft }
+        return fallback.isEmpty ? "发送弹幕失败（错误码 \(code)）" : fallback
+    }
+    nonisolated static func liveDanmakuSoftRejectMessage(for rawMessage: String?) -> String? {
+        guard let trimmed = rawMessage?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return nil
+        }
+        switch trimmed.lowercased() {
+        case "f", "fire": return "弹幕触发风控，暂无法发送"
+        case "k": return "弹幕包含房间屏蔽词，无法发送"
+        case "msg in 1s": return "发送过于频繁，请稍后再试"
+        case "msg repeat": return "请勿重复发送相同弹幕"
+        case "max limit exceeded": return "弹幕字数超出当前直播间限制"
+        case "room_mute", "you are banned msg": return "当前直播间已开启禁言，暂无法发送弹幕"
+        default: return nil
+        }
+    }
+    func sendLiveDanmaku(_ request: LiveDanmakuPostRequest) async throws {
+        let trimmed = request.message.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { throw BiliAPIError.api(code: -400, message: "请输入弹幕内容") }
+        guard trimmed.count <= DanmakuSendStylePreference.maxMessageLength else {
+            throw BiliAPIError.api(code: 1_003_212, message: Self.liveDanmakuPostErrorMessage(code: 1_003_212, fallback: ""))
+        }
+        guard request.roomID > 0 else { throw BiliAPIError.missingPayload }
+        let normalizedRequest = LiveDanmakuPostRequest(
+            roomID: request.roomID, message: trimmed, mode: request.mode,
+            fontSize: request.fontSize, colorRGB: request.colorRGB, bubble: request.bubble)
+        let (csrf, context) = try await requireInteractionCSRF()
+        let body = normalizedRequest.formFields(
+            csrf: csrf, rndSeconds: Int64(Date().timeIntervalSince1970))
+        let response: BiliResponse<LiveDanmakuPostResponse> = try await postForm(
+            base: liveAPIURL, path: "/msg/send", body: body,
+            referer: "https://live.bilibili.com/\(normalizedRequest.roomID)",
+            userAgent: Self.webUserAgent, cookieHeader: context.cookieHeader,
+            retryPolicy: BiliNetworkRetryPolicy(
+                label: "liveDanmakuPost", attempts: 1, baseDelayNanoseconds: 0, maxDelayNanoseconds: 0,
+                jitterNanoseconds: 0, retryMethods: []))
+        guard response.code == 0 else {
+            throw BiliAPIError.api(
+                code: response.code,
+                message: Self.liveDanmakuPostErrorMessage(code: response.code, fallback: response.displayMessage ?? ""))
+        }
+        if let softReject = Self.liveDanmakuSoftRejectMessage(for: response.msg)
+            ?? Self.liveDanmakuSoftRejectMessage(for: response.message)
+        {
+            throw BiliAPIError.api(code: 1_990_000, message: softReject)
+        }
     }
     func fetchFollowedLiveRooms(page: Int, pageSize: Int) async throws -> FollowedLiveRoomsData {
         let identity = requestSnapshot(purpose: .main)

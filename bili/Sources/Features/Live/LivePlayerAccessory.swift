@@ -132,6 +132,18 @@ struct LiveRoomToolbarQuickActions: ToolbarContent {
     }
 }
 
+struct LiveRoomToolbarSendDanmakuAction: View {
+    let onOpenDanmaku: () -> Void
+    var body: some View {
+        Button(action: onOpenDanmaku) {
+            Image("DanmakuCompose").frame(width: 38, height: 38)
+        }
+        .accessibilityLabel("发弹幕")
+        .accessibilityIdentifier("ui.live.sendDanmaku")
+        .tint(.primary)
+    }
+}
+
 struct LiveRoomLeadingMediaControlsGroup: View {
     @Environment(\.playerNativeControlMetrics) private var metrics
     @ObservedObject var viewModel: LiveRoomViewModel

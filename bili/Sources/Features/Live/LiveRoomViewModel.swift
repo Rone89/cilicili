@@ -84,6 +84,9 @@ struct LiveStreamQualityMenuItem: Identifiable, Hashable {
     var liveDanmakuStartDate: Date?
     var liveDanmakuDiagnosticsDraft = LiveDanmakuDiagnosticSnapshot(roomID: 0)
     var liveDanmakuHistoryLoadedRoomID: Int?
+    var liveDanmakuDraft = ""
+    private var lastLiveDanmakuSentAt: Date?
+    static let liveDanmakuSendCooldownSeconds: TimeInterval = 2
     private var cancellables = Set<AnyCancellable>()
     private var loadGeneration = 0
     var onRequestInAppMiniPlayer: (() -> Void)?
@@ -1042,6 +1045,56 @@ struct LiveStreamQualityMenuItem: Identifiable, Hashable {
         liveDanmakuRenderStore.appendItems(items, retainingLimit: 240)
         if let liveDanmakuStartDate {
             liveDanmakuRenderStore.updatePlaybackTime(max(0, Date().timeIntervalSince(liveDanmakuStartDate)))
+        }
+    }
+    func remainingLiveDanmakuCooldownSeconds(now: Date = Date()) -> Int {
+        guard let lastSentAt = lastLiveDanmakuSentAt else { return 0 }
+        let elapsed = now.timeIntervalSince(lastSentAt)
+        guard elapsed >= 0, elapsed < Self.liveDanmakuSendCooldownSeconds else { return 0 }
+        return Int(ceil(Self.liveDanmakuSendCooldownSeconds - elapsed))
+    }
+    func sendLiveDanmaku(message: String, style: DanmakuSendStylePreference) async throws {
+        guard roomID > 0 else { throw BiliAPIError.missingPayload }
+        let remainingCooldown = remainingLiveDanmakuCooldownSeconds()
+        if remainingCooldown > 0 {
+            throw BiliAPIError.api(code: 10_031, message: "发送弹幕过于频繁，请 \(remainingCooldown) 秒后再试")
+        }
+        let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { throw BiliAPIError.api(code: -400, message: "请输入弹幕内容") }
+        let normalizedStyle = style.normalized
+        libraryStore.setDanmakuSendStyle(normalizedStyle)
+        let request = LiveDanmakuPostRequest(
+            roomID: roomID,
+            message: trimmed,
+            mode: normalizedStyle.mode,
+            fontSize: normalizedStyle.fontSize,
+            colorRGB: normalizedStyle.colorRGB
+        )
+        try await api.sendLiveDanmaku(request)
+        lastLiveDanmakuSentAt = Date()
+        liveDanmakuDraft = ""
+        if !isDanmakuEnabled { setDanmakuEnabled(true) }
+        publishFeedbackNotice("弹幕已发送", systemImage: "checkmark.circle.fill")
+        switch liveDanmakuRenderStore.connectionPhase {
+        case .idle, .failed, .stopped:
+            let targetMID = api.sessionStore.interactionAccountMID ?? api.sessionStore.mainAccountMID
+            let senderName = api.sessionStore.accounts.first(where: { $0.mid == targetMID })?.name?.nilIfEmpty
+                ?? api.sessionStore.user?.uname?.nilIfEmpty
+                ?? "我"
+            let localTime = liveDanmakuStartDate.map { max(0, Date().timeIntervalSince($0)) } ?? 0
+            let echoItem = DanmakuItem(
+                id: "live-self-\(roomID)-\(UUID().uuidString)",
+                time: localTime,
+                mode: normalizedStyle.mode.rawValue,
+                fontSize: Double(normalizedStyle.fontSize.rawValue),
+                color: normalizedStyle.colorRGB,
+                text: trimmed,
+                senderName: senderName,
+                isSelfSent: true
+            )
+            appendLiveDanmakuItems([echoItem])
+        default:
+            break
         }
     }
     func prefetchLiveDanmakuHistoryIfNeeded(roomID: Int) {

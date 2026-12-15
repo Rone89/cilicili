@@ -419,8 +419,79 @@ private struct LiveRoomPortraitLayoutView: View {
     }
 }
 
+private struct LiveRoomAnchorAvatarMenu: View {
+    @Environment(\.appThemeTintColor) private var appTintColor
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ObservedObject var viewModel: LiveRoomViewModel
+    let side: CGFloat
+    let badgeBackdropColor: Color
+    let onOpenAnchorProfile: (VideoOwner) -> Void
+
+    private var canFollow: Bool { viewModel.anchorUIDForFollow != nil }
+    private var isFollowing: Bool { viewModel.isFollowingAnchor }
+
+    var body: some View {
+        Menu {
+            Button {
+                onOpenAnchorProfile(viewModel.anchorOwner)
+            } label: {
+                Label("个人空间", systemImage: "person.crop.rectangle")
+            }
+            .accessibilityIdentifier("ui.live.ownerMenu.space")
+
+            if canFollow {
+                Button {
+                    Task { await viewModel.toggleFollowAnchor() }
+                } label: {
+                    Label(
+                        isFollowing ? "已关注" : "关注",
+                        systemImage: isFollowing ? "checkmark" : "person.badge.plus"
+                    )
+                }
+                .disabled(viewModel.isMutatingAnchorFollow)
+                .accessibilityHint(isFollowing ? "取消关注这位主播" : "关注这位主播")
+                .accessibilityIdentifier("ui.live.ownerMenu.follow")
+            }
+        } label: {
+            PlaybackDetailOwnerAvatarImage(
+                urlString: viewModel.anchorFace,
+                side: side,
+                pixelSize: 120,
+                showsShadow: false,
+                showsBorder: false
+            )
+            .overlay(alignment: .bottomTrailing) {
+                if canFollow {
+                    ZStack {
+                        Circle().fill(badgeBackdropColor)
+                        Circle().fill(isFollowing ? Color.primary.opacity(0.16) : appTintColor)
+                        Image(systemName: isFollowing ? "checkmark" : "plus")
+                            .font(.system(size: 8.5, weight: .bold))
+                            .foregroundStyle(isFollowing ? Color.primary.opacity(0.82) : Color.white)
+                            .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
+                    }
+                    .frame(width: 16, height: 16)
+                    .overlay { Circle().stroke(badgeBackdropColor, lineWidth: 2) }
+                    .animation(reduceMotion ? nil : .smooth(duration: 0.2), value: isFollowing)
+                    .accessibilityHidden(true)
+                    .offset(x: 2, y: 2)
+                }
+            }
+            .frame(minWidth: LiveRoomLayoutPolicy.minimumInteractiveControlHeight,
+                   minHeight: LiveRoomLayoutPolicy.minimumInteractiveControlHeight)
+            .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .sensoryFeedback(.selection, trigger: isFollowing)
+        .accessibilityLabel("\(viewModel.anchorName)，主播菜单")
+        .accessibilityValue(canFollow ? (isFollowing ? "已关注" : "未关注") : "")
+        .accessibilityHint("查看个人空间或更改关注状态")
+        .accessibilityIdentifier("ui.live.ownerMenu")
+    }
+}
+
 private struct LiveRoomSplitLayoutView: View {
-    @Environment(\.appThemeTintFillColor) private var appTintFillColor
     @ObservedObject var viewModel: LiveRoomViewModel
     @ObservedObject var state: LiveRoomShellContentView.State
     let onOpenAnchorProfile: (VideoOwner) -> Void
@@ -437,43 +508,43 @@ private struct LiveRoomSplitLayoutView: View {
                 Color.clear.frame(height: state.playerHeight).accessibilityHidden(true)
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
-                        HStack(alignment: .top, spacing: 12) {
+                        HStack(alignment: .top, spacing: 10) {
+                            LiveRoomAnchorAvatarMenu(
+                                viewModel: viewModel,
+                                side: 40,
+                                badgeBackdropColor: Color(.secondarySystemGroupedBackground),
+                                onOpenAnchorProfile: onOpenAnchorProfile
+                            )
                             Button {
                                 onOpenAnchorProfile(viewModel.anchorOwner)
                             } label: {
-                                HStack(alignment: .top, spacing: 10) {
-                                    PlaybackDetailOwnerAvatarImage(
-                                        urlString: viewModel.anchorFace, side: 40, pixelSize: 120, showsShadow: false,
-                                        showsBorder: false
-                                    ).accessibilityHidden(true)
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        HStack(spacing: 6) {
-                                            Text(viewModel.anchorName)
-                                                .appTypography(.commentAuthor, fallback: .subheadline.weight(.semibold))
-                                                .foregroundStyle(.primary)
-                                                .lineLimit(1)
-                                            if !viewModel.isLive {
-                                                LiveRoomStatusBadge(isLive: false, style: .standard)
-                                            }
-                                            if let onlineCount {
-                                                Text(onlineCount)
-                                                    .font(.caption)
-                                                    .monospacedDigit()
-                                                    .foregroundStyle(.secondary)
-                                                    .lineLimit(1)
-                                                    .fixedSize(horizontal: true, vertical: false)
-                                            }
+                                VStack(alignment: .leading, spacing: 4) {
+                                    HStack(spacing: 6) {
+                                        Text(viewModel.anchorName)
+                                            .appTypography(.commentAuthor, fallback: .subheadline.weight(.semibold))
+                                            .foregroundStyle(.primary)
+                                            .lineLimit(1)
+                                        if !viewModel.isLive {
+                                            LiveRoomStatusBadge(isLive: false, style: .standard)
                                         }
-                                        if !viewModel.title.isEmpty {
-                                            Text(viewModel.title)
-                                                .font(.subheadline.weight(.medium))
-                                                .foregroundStyle(.primary)
-                                                .lineLimit(2)
-                                                .multilineTextAlignment(.leading)
+                                        if let onlineCount {
+                                            Text(onlineCount)
+                                                .font(.caption)
+                                                .monospacedDigit()
+                                                .foregroundStyle(.secondary)
+                                                .lineLimit(1)
+                                                .fixedSize(horizontal: true, vertical: false)
                                         }
                                     }
+                                    if !viewModel.title.isEmpty {
+                                        Text(viewModel.title)
+                                            .font(.subheadline.weight(.medium))
+                                            .foregroundStyle(.primary)
+                                            .lineLimit(2)
+                                            .multilineTextAlignment(.leading)
+                                    }
                                 }
-                                .frame(minHeight: LiveRoomLayoutPolicy.minimumInteractiveControlHeight, alignment: .top)
+                                .frame(minHeight: LiveRoomLayoutPolicy.minimumInteractiveControlHeight, alignment: .leading)
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
@@ -483,46 +554,19 @@ private struct LiveRoomSplitLayoutView: View {
 
                             Spacer(minLength: 8)
 
-                            HStack(spacing: 8) {
-                                if viewModel.anchorUIDForFollow != nil {
-                                    Button {
-                                        Task { await viewModel.toggleFollowAnchor() }
-                                    } label: {
-                                        HStack(spacing: 5) {
-                                            if viewModel.isMutatingAnchorFollow {
-                                                ProgressView().controlSize(.mini)
-                                                    .tint(viewModel.isFollowingAnchor ? .secondary : .white)
-                                            }
-                                            Text(viewModel.isFollowingAnchor ? "已关注" : "+ 关注")
-                                                .font(.caption.weight(.semibold))
-                                        }
-                                        .foregroundStyle(viewModel.isFollowingAnchor ? Color.secondary : Color.white)
-                                        .padding(.horizontal, 12).frame(minHeight: 38).background(
-                                            viewModel.isFollowingAnchor ? Color(.tertiarySystemFill) : appTintFillColor,
-                                            in: Capsule())
-                                        .padding(.vertical, 3).contentShape(Rectangle())
-                                    }
-                                    .buttonStyle(.plain)
-                                    .frame(minHeight: LiveRoomLayoutPolicy.minimumInteractiveControlHeight)
-                                    .disabled(viewModel.isMutatingAnchorFollow)
-                                    .sensoryFeedback(.selection, trigger: viewModel.isFollowingAnchor)
-                                    .accessibilityLabel(viewModel.isFollowingAnchor ? "已关注主播" : "关注主播")
-                                    .accessibilityIdentifier("ui.live.follow")
-                                }
-                                Button {
-                                    showsRoomInfo = true
-                                } label: {
-                                    Label("简介", systemImage: "info.circle")
-                                        .font(.caption.weight(.medium))
-                                        .foregroundStyle(.secondary)
-                                        .padding(.horizontal, 10).frame(minHeight: 38)
-                                        .background(Color(.tertiarySystemFill), in: Capsule())
-                                        .padding(.vertical, 3).contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                                .frame(minHeight: LiveRoomLayoutPolicy.minimumInteractiveControlHeight)
-                                .accessibilityIdentifier("ui.live.roomInfo")
+                            Button {
+                                showsRoomInfo = true
+                            } label: {
+                                Label("简介", systemImage: "info.circle")
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(.secondary)
+                                    .padding(.horizontal, 10).frame(minHeight: 38)
+                                    .background(Color(.tertiarySystemFill), in: Capsule())
+                                    .padding(.vertical, 3).contentShape(Rectangle())
                             }
+                            .buttonStyle(.plain)
+                            .frame(minHeight: LiveRoomLayoutPolicy.minimumInteractiveControlHeight)
+                            .accessibilityIdentifier("ui.live.roomInfo")
                         }
 
                         if viewModel.areaText != nil || viewModel.roomID > 0 || viewModel.liveTimeText != nil {
@@ -627,7 +671,6 @@ nonisolated enum LiveRoomLayoutPolicy {
 
 private struct LiveRoomBelowPlayerAnchorStrip: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @Environment(\.appThemeTintFillColor) private var appTintFillColor
     @ObservedObject var viewModel: LiveRoomViewModel
     var trailingChromeClearance: CGFloat = 0
     let onOpenAnchorProfile: (VideoOwner) -> Void
@@ -638,68 +681,49 @@ private struct LiveRoomBelowPlayerAnchorStrip: View {
     var body: some View {
         let stacksOnlineBelow = LiveRoomLayoutPolicy.showsOnlineCountBelowAnchorName(
             isAccessibilitySize: dynamicTypeSize.isAccessibilitySize)
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
+            LiveRoomAnchorAvatarMenu(
+                viewModel: viewModel,
+                side: 36,
+                badgeBackdropColor: Color(.secondarySystemGroupedBackground),
+                onOpenAnchorProfile: onOpenAnchorProfile
+            )
             Button {
                 onOpenAnchorProfile(viewModel.anchorOwner)
             } label: {
-                HStack(spacing: 9) {
-                    PlaybackDetailOwnerAvatarImage(
-                        urlString: viewModel.anchorFace, side: 34, pixelSize: 96, showsShadow: false, showsBorder: false
-                    ).accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 6) {
-                            Text(viewModel.anchorName)
-                                .appTypography(.commentAuthor, fallback: .subheadline.weight(.semibold))
-                                .foregroundStyle(.primary).lineLimit(1)
-                            if !viewModel.isLive {
-                                LiveRoomStatusBadge(isLive: false, style: .standard)
-                            }
-                            if let onlineCount, !stacksOnlineBelow {
-                                Text(onlineCount).font(.caption2).monospacedDigit().foregroundStyle(.secondary)
-                                    .lineLimit(1).fixedSize(horizontal: true, vertical: false)
-                            }
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text(viewModel.anchorName)
+                            .appTypography(.commentAuthor, fallback: .subheadline.weight(.semibold))
+                            .foregroundStyle(.primary).lineLimit(1)
+                        if !viewModel.isLive {
+                            LiveRoomStatusBadge(isLive: false, style: .standard)
                         }
-                        if let onlineCount, stacksOnlineBelow {
-                            Text(onlineCount).font(.caption).monospacedDigit().foregroundStyle(.secondary).lineLimit(1)
-                        }
-                        if !viewModel.title.isEmpty {
-                            Text(viewModel.title).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        if let onlineCount, !stacksOnlineBelow {
+                            Text(onlineCount).font(.caption2).monospacedDigit().foregroundStyle(.secondary)
+                                .lineLimit(1).fixedSize(horizontal: true, vertical: false)
                         }
                     }
-                }.frame(minHeight: LiveRoomLayoutPolicy.minimumInteractiveControlHeight).contentShape(Rectangle())
+                    if let onlineCount, stacksOnlineBelow {
+                        Text(onlineCount).font(.caption).monospacedDigit().foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    if !viewModel.title.isEmpty {
+                        Text(viewModel.title).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                }.frame(minHeight: LiveRoomLayoutPolicy.minimumInteractiveControlHeight, alignment: .leading)
+                    .contentShape(Rectangle())
             }.buttonStyle(.plain)
                 .accessibilityLabel(
                     "主播 \(viewModel.anchorName)\(viewModel.isLive ? "" : "，未开播")\(viewModel.title.isEmpty ? "" : "，\(viewModel.title)")")
                 .accessibilityHint("打开主播主页")
             Spacer(minLength: 8)
-            if viewModel.anchorUIDForFollow != nil {
-                Button {
-                    Task { await viewModel.toggleFollowAnchor() }
-                } label: {
-                    HStack(spacing: 5) {
-                        if viewModel.isMutatingAnchorFollow {
-                            ProgressView().controlSize(.mini)
-                                .tint(viewModel.isFollowingAnchor ? .secondary : .white)
-                        }
-                        Text(viewModel.isFollowingAnchor ? "已关注" : "+ 关注").font(.caption.weight(.semibold))
-                    }
-                    .foregroundStyle(viewModel.isFollowingAnchor ? Color.secondary : Color.white)
-                    .padding(.horizontal, 12).frame(minHeight: 38).background(
-                        viewModel.isFollowingAnchor ? Color(.tertiarySystemFill) : appTintFillColor, in: Capsule())
-                    .padding(.vertical, 3).contentShape(Rectangle())
-                }.buttonStyle(.plain).frame(minHeight: LiveRoomLayoutPolicy.minimumInteractiveControlHeight)
-                    .disabled(viewModel.isMutatingAnchorFollow)
-                    .sensoryFeedback(.selection, trigger: viewModel.isFollowingAnchor)
-                    .accessibilityLabel(viewModel.isFollowingAnchor ? "已关注主播" : "关注主播")
-                    .accessibilityIdentifier("ui.live.follow")
-            }
             Button(action: onOpenRoomInfo) {
                 Label("简介", systemImage: "info.circle").font(.caption.weight(.medium)).foregroundStyle(.secondary)
                     .padding(.horizontal, 10).frame(minHeight: 38).background(Color(.tertiarySystemFill), in: Capsule())
                     .padding(.vertical, 3).contentShape(Rectangle())
             }.buttonStyle(.plain).frame(minHeight: LiveRoomLayoutPolicy.minimumInteractiveControlHeight)
                 .accessibilityIdentifier("ui.live.roomInfo")
-        }.padding(.leading, 16)
+        }.padding(.leading, 12)
             .padding(
                 .trailing, LiveRoomLayoutPolicy.anchorStripTrailingPadding(trailingChromeClearance: trailingChromeClearance)
             ).padding(.vertical, 6).background(Color(.secondarySystemGroupedBackground))
