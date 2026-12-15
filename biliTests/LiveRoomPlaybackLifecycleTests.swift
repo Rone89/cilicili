@@ -424,6 +424,57 @@ import XCTest
             XCTAssertTrue(error.localizedDescription.contains("风控"))
         }
     }
+    func testLiveDefaultQualityPreferencesSeparateWifiAndCellularPersistAndDriveViewModel() {
+        let defaultsName = "LiveDefaultQualityPreferenceTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: defaultsName)!
+        defer { defaults.removePersistentDomain(forName: defaultsName) }
+
+        let store = LibraryStore(userDefaults: defaults)
+        XCTAssertEqual(store.preferredLiveQuality, LiveStreamQuality.defaultPreferredQN)
+        XCTAssertEqual(store.cellularPreferredLiveQuality, LiveStreamQuality.defaultCellularPreferredQN)
+        XCTAssertEqual(store.effectivePreferredLiveQuality(for: .wifi), 400)
+        XCTAssertEqual(store.effectivePreferredLiveQuality(for: .unknown), 400)
+        XCTAssertEqual(store.effectivePreferredLiveQuality(for: .cellular), 250)
+        XCTAssertEqual(store.effectivePreferredLiveQuality(for: .constrained), 250)
+        XCTAssertEqual(LibraryStore.liveQualityTitle(nil), "自动（最高画质）")
+        XCTAssertEqual(LibraryStore.liveQualityTitle(10000), "原画")
+        XCTAssertEqual(LibraryStore.liveQualityTitle(150), "高清")
+
+        store.setPreferredLiveQuality(10000)
+        store.setCellularPreferredLiveQuality(150)
+        XCTAssertEqual(store.effectivePreferredLiveQuality(for: .wifi), 10000)
+        XCTAssertEqual(store.effectivePreferredLiveQuality(for: .cellular), 150)
+
+        let reloaded = LibraryStore(userDefaults: defaults)
+        XCTAssertEqual(reloaded.preferredLiveQuality, 10000)
+        XCTAssertEqual(reloaded.cellularPreferredLiveQuality, 150)
+
+        let sessionStore = SessionStore(keychain: KeychainStore.inMemory(service: defaultsName))
+        let api = BiliAPIClient(
+            session: URLSession(configuration: .ephemeral), sessionStore: sessionStore, libraryStore: reloaded,
+            homeRecommendDiagnosticsStore: .shared)
+        let viewModel = LiveRoomViewModel(
+            seedRoom: LiveRoom(
+                roomID: 101, title: "画质测试", uname: "主播", uid: 10, face: nil, cover: nil, keyframe: nil, online: 10,
+                areaName: nil, parentAreaName: nil, liveStatus: 1),
+            api: api, libraryStore: reloaded)
+        XCTAssertEqual(viewModel.selectedQualityQN, reloaded.effectivePreferredLiveQuality)
+
+        reloaded.setPreferredLiveQuality(nil)
+        reloaded.setCellularPreferredLiveQuality(nil)
+        let reloadedAuto = LibraryStore(userDefaults: defaults)
+        XCTAssertNil(reloadedAuto.preferredLiveQuality)
+        XCTAssertNil(reloadedAuto.cellularPreferredLiveQuality)
+        XCTAssertNil(reloadedAuto.effectivePreferredLiveQuality(for: .wifi))
+        XCTAssertNil(reloadedAuto.effectivePreferredLiveQuality(for: .cellular))
+
+        reloadedAuto.setPreferredLiveQuality(999_999)
+        XCTAssertNil(reloadedAuto.preferredLiveQuality)
+
+        XCTAssertTrue(
+            MineSearchCatalog.search("直播默认画质").contains(where: { $0.route == .playbackSettings }),
+            "Mine search should surface playback settings for live default quality queries")
+    }
     private func makeViewModel(defaults: UserDefaults, keychainService: String) -> LiveRoomViewModel {
         let libraryStore = LibraryStore(userDefaults: defaults)
         let sessionStore = SessionStore(keychain: KeychainStore.inMemory(service: keychainService))

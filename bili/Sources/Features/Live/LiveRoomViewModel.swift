@@ -97,6 +97,7 @@ struct LiveStreamQualityMenuItem: Identifiable, Hashable {
         self.seedRoom = seedRoom
         self.api = api
         self.libraryStore = libraryStore
+        self.selectedQualityQN = libraryStore.effectivePreferredLiveQuality
         self.isDanmakuEnabled = libraryStore.danmakuEnabled
         self.danmakuSettings = libraryStore.danmakuSettings
         let initialDiagnostics = LiveDanmakuDiagnosticSnapshot(roomID: seedRoom.roomID)
@@ -325,7 +326,7 @@ struct LiveStreamQualityMenuItem: Identifiable, Hashable {
         availableQualities = []
         streamHTTPHeaders = [:]
         currentCandidateIndex = 0
-        selectedQualityQN = LiveStreamQuality.defaultPreferredQN
+        selectedQualityQN = libraryStore.effectivePreferredLiveQuality
         updateStreamMenuItems()
         updateQualityMenuItems()
         streamFallbackMessage = nil
@@ -1180,7 +1181,7 @@ struct LiveStreamQualityMenuItem: Identifiable, Hashable {
         resumeLiveDanmakuIfNeeded()
         Task { @MainActor [weak self] in
             guard let self else { return }
-            let qualityRequest = selectedQualityQN == LiveStreamQuality.defaultPreferredQN ? nil : selectedQualityQN
+            let qualityRequest = selectedQualityQN
             guard let fetched = try? await api.fetchLiveStreamInfo(roomID: roomID, quality: qualityRequest),
                 !Task.isCancelled, isCurrentLoad(generation) else { return }
             let headers = await api.livePlaybackHTTPHeaders(roomID: roomID)
@@ -1205,7 +1206,7 @@ struct LiveStreamQualityMenuItem: Identifiable, Hashable {
         }
         let currentFallbackCandidate = resolvedFallbackLiveCandidate(preferringHLS: true)
         var targetCandidate: LiveStreamURLCandidate?
-        let qualityRequest = selectedQualityQN == LiveStreamQuality.defaultPreferredQN ? nil : selectedQualityQN
+        let qualityRequest = selectedQualityQN
         if let audioResult = try? await api.fetchLiveStreamInfo(
             roomID: roomID, quality: qualityRequest, onlyAudio: true), !Task.isCancelled, isCurrentLoad(generation) {
             targetCandidate = audioResult.candidates.first(where: \.isLikelyHLS)
@@ -1230,7 +1231,7 @@ struct LiveStreamQualityMenuItem: Identifiable, Hashable {
     private func switchToLiveVideoStream(generation: Int) async {
         let roomID = roomID
         let wantsVideoPlayback = playerViewModel?.wantsAutoplay != false
-        let qualityRequest = selectedQualityQN == LiveStreamQuality.defaultPreferredQN ? nil : selectedQualityQN
+        let qualityRequest = selectedQualityQN
         var videoCandidates = cachedVideoStreamCandidates
         var qualities = availableQualities
         if let fetched = try? await api.fetchLiveStreamInfo(roomID: roomID, quality: qualityRequest, onlyAudio: false),

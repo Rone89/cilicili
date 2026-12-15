@@ -17,6 +17,23 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.2）
 
+### 本轮更新（2026-12-15：我的页「播放设置」新增直播默认画质选项，区分 Wi-Fi 与蜂窝网络并接入直播选质链路，Build 1003）
+- **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（本地提交检查点，未推送）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2`、`CURRENT_PROJECT_VERSION = 1003`。
+- **已实现改动**：
+  1. **直播画质模型与持久化存储**（`bili/Sources/Models/LiveModels.swift`、`bili/Sources/Storage/LibraryStore.swift`）：
+     - `LiveStreamQuality` 新增 `defaultCellularPreferredQN = 250`（超清）、`supportedQualities = [10000, 400, 250, 150, 80]`（原画 / 蓝光 / 超清 / 高清 / 流畅）与 `preferenceTitle(for:)`（`nil` 显示「自动（最高画质）」）。
+     - `LibraryStore` 新增 `preferredLiveQuality`（默认 `400` 蓝光，`cc.bili.playback.preferredLiveQuality.v1`）与 `cellularPreferredLiveQuality`（默认 `250` 超清，`cc.bili.playback.cellularPreferredLiveQuality.v1`），同步至 `ThreadSafeRequestSettings` 与设置备份命名空间，并提供 `effectivePreferredLiveQuality` / `effectivePreferredLiveQuality(for:)` 按 `PlaybackEnvironment.NetworkClass` 自动区分 Wi-Fi（`.wifi` / `.unknown`）与蜂窝（`.cellular` / `.constrained`）。
+  2. **直播播放选质接入**（`bili/Sources/Features/Live/LiveRoomViewModel.swift`）：
+     - `LiveRoomViewModel` 初始化、重载（`reload()`）以及小窗恢复/听直播切回视频流均改用 `libraryStore.effectivePreferredLiveQuality`，按当前网络自动请求对应画质并在不支持目标清晰度时自动回退至房间可用档位。
+  3. **我的页 UI 与设置搜索索引**（`bili/Sources/Features/Mine/MinePlaybackSettingsView.swift`、`bili/Sources/Features/Mine/MineView.swift`）：
+     - 在「我的 → 播放设置 → 画质与解码」分组中新增「直播默认画质（Wi-Fi）」与「直播默认画质（蜂窝网络）」下拉选择器（均支持自动（最高画质）、原画、蓝光、超清、高清、流畅），并同步补充「直播默认画质 / 直播画质 / Wi-Fi 直播画质 / 蜂窝直播画质」至 `MineSearchCatalog`。
+  4. **补充单元测试**（`biliTests/LiveRoomPlaybackLifecycleTests.swift`）：
+     - 新增 `testLiveDefaultQualityPreferencesSeparateWifiAndCellularPersistAndDriveViewModel`，验证默认值、Wi-Fi/蜂窝网络路由、持久化重启读取、`nil`（自动）与非法值归一化、`LiveRoomViewModel` 初始选质及 `MineSearchCatalog` 搜索命中。
+- **已验证结果**（共享 `Xcode-27` 缓存，`iPhone Duo` 模拟器，Build `1003`）：
+  - `LiveDanmakuRenderStoreTests`（19/19）与 `LiveRoomPlaybackLifecycleTests`（11/11）共 **30/30 PASSED**（`** TEST SUCCEEDED **`）。
+- **待真机 / 模拟器安装验收**：
+  - 本轮 Build `1003` 尚未安装至真机 `RCe2027` 或 `iPhone Duo` 模拟器（双端当前均运行 Build `1002`），待用户需要安装时按规则保持构建号部署验收。
+
 ### 本轮更新（2026-12-15：修复直播画面弹幕被裁切在纯画面矩形内的问题，改为覆盖整个视频播放器区域，Build 1002）
 - **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（本地提交检查点，未推送）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2`、`CURRENT_PROJECT_VERSION = 1002`。
 - **已实现改动**：

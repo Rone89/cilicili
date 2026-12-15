@@ -100,6 +100,14 @@ struct MinePlaybackSettingsView: View {
             videoQualityPicker(
                 "蜂窝网络画质", get: { libraryStore.cellularPreferredVideoQuality },
                 set: { libraryStore.setCellularPreferredVideoQuality($0) })
+            liveQualityPicker(
+                "直播默认画质（Wi-Fi）", get: { libraryStore.preferredLiveQuality },
+                set: { libraryStore.setPreferredLiveQuality($0) })
+            .accessibilityIdentifier("mine.settings.playback.liveWifiQuality")
+            liveQualityPicker(
+                "直播默认画质（蜂窝网络）", get: { libraryStore.cellularPreferredLiveQuality },
+                set: { libraryStore.setCellularPreferredLiveQuality($0) })
+            .accessibilityIdentifier("mine.settings.playback.liveCellularQuality")
             NavigationLink {
                 VideoCodecSelectionSettingsView(libraryStore: libraryStore).bottomBarBackButton()
             } label: {
@@ -142,6 +150,16 @@ struct MinePlaybackSettingsView: View {
             Text(LibraryStore.videoQualityTitle(nil)).tag(0)
             ForEach(LibraryStore.supportedVideoQualities, id: \.self) { quality in
                 Text(LibraryStore.videoQualityTitle(quality)).tag(quality)
+            }
+        }
+    }
+    private func liveQualityPicker(_ title: String, get: @escaping () -> Int?, set: @escaping (Int?) -> Void)
+        -> some View
+    {
+        MineSettingsMenuPicker(title, get: { get() ?? 0 }, set: { set($0 == 0 ? nil : $0) }) {
+            Text(LibraryStore.liveQualityTitle(nil)).tag(0)
+            ForEach(LibraryStore.supportedLiveQualities, id: \.self) { quality in
+                Text(LibraryStore.liveQualityTitle(quality)).tag(quality)
             }
         }
     }

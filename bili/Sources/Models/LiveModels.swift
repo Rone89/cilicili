@@ -181,12 +181,18 @@ nonisolated struct LiveStreamFetchResult: Equatable, Hashable {
 
 nonisolated struct LiveStreamQuality: Identifiable, Equatable, Hashable {
     static let defaultPreferredQN = 400
+    static let defaultCellularPreferredQN = 250
+    static let supportedQualities = [10000, 400, 250, 150, 80]
     let qn: Int
     let description: String?
     var id: Int { qn }
     var title: String { description?.emptyToNil ?? Self.defaultTitle(for: qn) }
     static func defaultTitle(for qn: Int) -> String {
         [10000: "原画", 400: "蓝光", 250: "超清", 150: "高清", 80: "流畅"][qn] ?? "清晰度 \(qn)"
+    }
+    static func preferenceTitle(for qn: Int?) -> String {
+        guard let qn else { return "自动（最高画质）" }
+        return defaultTitle(for: qn)
     }
     static func merged(_ values: [LiveStreamQuality]) -> [LiveStreamQuality] {
         var seen = Set<Int>()

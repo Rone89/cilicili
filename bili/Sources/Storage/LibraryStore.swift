@@ -85,6 +85,8 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
     nonisolated struct ThreadSafeRequestSettings: Sendable {
         var preferredVideoQuality: Int? = LibraryStore.defaultPreferredVideoQuality
         var cellularPreferredVideoQuality: Int? = LibraryStore.defaultCellularPreferredVideoQuality
+        var preferredLiveQuality: Int? = LibraryStore.defaultPreferredLiveQuality
+        var cellularPreferredLiveQuality: Int? = LibraryStore.defaultCellularPreferredLiveQuality
         var playbackStreamSourcePreference: PlaybackStreamSourcePreference =
             LibraryStore.defaultPlaybackStreamSourcePreference
         var homeRecommendFeedSourcePreference: HomeRecommendFeedSourcePreference =
@@ -101,6 +103,8 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
         let next = ThreadSafeRequestSettings(
             preferredVideoQuality: preferredVideoQuality,
             cellularPreferredVideoQuality: cellularPreferredVideoQuality,
+            preferredLiveQuality: preferredLiveQuality,
+            cellularPreferredLiveQuality: cellularPreferredLiveQuality,
             playbackStreamSourcePreference: playbackStreamSourcePreference,
             homeRecommendFeedSourcePreference: homeRecommendFeedSourcePreference,
             guestModeEnabled: guestModeEnabled, multiAccountEnabled: multiAccountEnabled,
@@ -111,6 +115,12 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
         didSet { syncThreadSafeRequestSettings() }
     }
     @Published private(set) var cellularPreferredVideoQuality: Int? = defaultCellularPreferredVideoQuality {
+        didSet { syncThreadSafeRequestSettings() }
+    }
+    @Published private(set) var preferredLiveQuality: Int? = defaultPreferredLiveQuality {
+        didSet { syncThreadSafeRequestSettings() }
+    }
+    @Published private(set) var cellularPreferredLiveQuality: Int? = defaultCellularPreferredLiveQuality {
         didSet { syncThreadSafeRequestSettings() }
     }
     @Published private(set) var playbackStreamSourcePreference: PlaybackStreamSourcePreference =
@@ -263,6 +273,8 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
     private static let playbackHistorySyncThresholdSecondsKey = "cc.bili.playback.historySyncThresholdSeconds.v1"
     private static let preferredVideoQualityKey = "cc.bili.playback.preferredVideoQuality.v1"
     private static let cellularPreferredVideoQualityKey = "cc.bili.playback.cellularPreferredVideoQuality.v1"
+    private static let preferredLiveQualityKey = "cc.bili.playback.preferredLiveQuality.v1"
+    private static let cellularPreferredLiveQualityKey = "cc.bili.playback.cellularPreferredLiveQuality.v1"
     private static let playbackStreamSourcePreferenceKey = "cc.bili.playback.streamSourcePreference.v1"
     private static let videoCodecPreferenceKey = VideoCodecPreference.storageKey
     private static let forceHardwareDecodeKey = PlaybackHardwareDecodePolicy.storageKey
@@ -450,6 +462,8 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
     private static let supportedPlaybackRates = [0.75, 1.0, 1.25, 1.5, 2.0]
     nonisolated static let defaultPreferredVideoQuality = 112
     nonisolated static let defaultCellularPreferredVideoQuality = 64
+    nonisolated static let defaultPreferredLiveQuality = LiveStreamQuality.defaultPreferredQN
+    nonisolated static let defaultCellularPreferredLiveQuality = LiveStreamQuality.defaultCellularPreferredQN
     nonisolated static let defaultAppTintColorHex = AppThemeTintColor.defaultHex
     nonisolated static let defaultPlaybackStreamSourcePreference: PlaybackStreamSourcePreference = .app
     nonisolated static let defaultHomeRecommendFeedSourcePreference: HomeRecommendFeedSourcePreference = .app
@@ -474,6 +488,7 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
     nonisolated static let defaultPlaybackHistorySyncThresholdSeconds = 5
     nonisolated static let supportedPlaybackHistorySyncThresholdSeconds = [5, 10, 30]
     nonisolated static let supportedVideoQualities = BiliVideoQuality.supportedQualities
+    nonisolated static let supportedLiveQualities = LiveStreamQuality.supportedQualities
     nonisolated static let playbackCDNProbeRefreshIntervalRange: ClosedRange<Int> = 15...1440
     nonisolated static let defaultPlaybackCDNProbeRefreshIntervalMinutes = 1440
     nonisolated static let supportedRecommendMinimumDurations = [0, 30, 60, 90, 120]
@@ -491,6 +506,9 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
     }
     var effectivePreferredVideoQuality: Int? {
         effectivePreferredVideoQuality(for: PlaybackEnvironment.current.networkClass)
+    }
+    var effectivePreferredLiveQuality: Int? {
+        effectivePreferredLiveQuality(for: PlaybackEnvironment.current.networkClass)
     }
     var automaticPlaybackCDNRecommendation: PlaybackCDNPreference? { playbackCDNRecommendation(allowExpired: true) }
     var activePlaybackCDNAvoidanceDescription: String? {
@@ -609,6 +627,10 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
         guard let stored = userDefaults.object(forKey: key) as? Int else { return fallback }
         return stored == 0 ? nil : Self.normalizedVideoQuality(stored)
     }
+    private func readLiveQuality(_ key: String, default fallback: Int?) -> Int? {
+        guard let stored = userDefaults.object(forKey: key) as? Int else { return fallback }
+        return stored == 0 ? nil : Self.normalizedLiveQuality(stored)
+    }
     private func readMIDSet(_ key: String) -> Set<Int64> {
         Set((userDefaults.stringArray(forKey: key) ?? []).compactMap(Int64.init).filter { $0 > 0 })
     }
@@ -634,6 +656,10 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
             default: Self.defaultPreferredVideoQuality)
         cellularPreferredVideoQuality = readVideoQuality(
             Self.cellularPreferredVideoQualityKey, default: Self.defaultCellularPreferredVideoQuality)
+        preferredLiveQuality = readLiveQuality(Self.preferredLiveQualityKey,
+            default: Self.defaultPreferredLiveQuality)
+        cellularPreferredLiveQuality = readLiveQuality(
+            Self.cellularPreferredLiveQualityKey, default: Self.defaultCellularPreferredLiveQuality)
         playbackStreamSourcePreference = readRaw(
             Self.playbackStreamSourcePreferenceKey, default: Self.defaultPlaybackStreamSourcePreference)
         if !skipCodecPreferenceRead {
@@ -905,6 +931,16 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
         cellularPreferredVideoQuality = normalized
         userDefaults.set(normalized ?? 0, forKey: Self.cellularPreferredVideoQualityKey)
     }
+    func setPreferredLiveQuality(_ quality: Int?) {
+        let normalized = Self.normalizedLiveQuality(quality)
+        preferredLiveQuality = normalized
+        userDefaults.set(normalized ?? 0, forKey: Self.preferredLiveQualityKey)
+    }
+    func setCellularPreferredLiveQuality(_ quality: Int?) {
+        let normalized = Self.normalizedLiveQuality(quality)
+        cellularPreferredLiveQuality = normalized
+        userDefaults.set(normalized ?? 0, forKey: Self.cellularPreferredLiveQualityKey)
+    }
     func setPlaybackStreamSourcePreference(_ preference: PlaybackStreamSourcePreference) {
         storeRaw(\.playbackStreamSourcePreference, preference, key: Self.playbackStreamSourcePreferenceKey)
     }
@@ -966,6 +1002,17 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
         preferred: Int?, cellular: Int?, networkClass: PlaybackEnvironment.NetworkClass) -> Int? {
         switch networkClass {
         case .cellular, .constrained: cellular ?? preferred
+        case .wifi, .unknown: preferred
+        }
+    }
+    func effectivePreferredLiveQuality(for networkClass: PlaybackEnvironment.NetworkClass) -> Int? {
+        Self.effectivePreferredLiveQuality(
+            preferred: preferredLiveQuality, cellular: cellularPreferredLiveQuality, networkClass: networkClass)
+    }
+    nonisolated static func effectivePreferredLiveQuality(
+        preferred: Int?, cellular: Int?, networkClass: PlaybackEnvironment.NetworkClass) -> Int? {
+        switch networkClass {
+        case .cellular, .constrained: cellular
         case .wifi, .unknown: preferred
         }
     }
@@ -1649,6 +1696,10 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
         guard let quality, supportedVideoQualities.contains(quality) else { return nil }
         return quality
     }
+    private static func normalizedLiveQuality(_ quality: Int?) -> Int? {
+        guard let quality, supportedLiveQualities.contains(quality) else { return nil }
+        return quality
+    }
     private static func normalizedPlaybackCDNProbeRefreshIntervalMinutes(_ minutes: Int) -> Int {
         min(max(minutes, playbackCDNProbeRefreshIntervalRange.lowerBound),
             playbackCDNProbeRefreshIntervalRange.upperBound)
@@ -1658,6 +1709,7 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
         return AppTab.normalizedVisibleTabs(rawValues.compactMap(AppTab.init(rawValue:)))
     }
     static func videoQualityTitle(_ quality: Int?) -> String { BiliVideoQuality.title(for: quality) }
+    static func liveQualityTitle(_ quality: Int?) -> String { LiveStreamQuality.preferenceTitle(for: quality) }
     private static func persistStringArray(_ values: [String], forKey key: String, in userDefaults: UserDefaults) {
         if values.isEmpty { userDefaults.removeObject(forKey: key) } else { userDefaults.set(values, forKey: key) }
     }
