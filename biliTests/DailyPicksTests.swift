@@ -587,6 +587,261 @@ final class DailyPicksTests: XCTestCase {
         XCTAssertEqual(allProfile.summary.historySampleCount, 2)
     }
 
+    func testWeekIntervalUsesMondayToSundayAndComputesISOWeekKeys() throws {
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+
+        // 2025-12-17 is Wednesday in ISO week 2025-W51 (Mon Dec 15 – Sun Dec 21)
+        let wednesday = try XCTUnwrap(utc.date(from: DateComponents(year: 2025, month: 12, day: 17, hour: 15)))
+        let monday = try XCTUnwrap(utc.date(from: DateComponents(year: 2025, month: 12, day: 15, hour: 0)))
+        let sundayNight = try XCTUnwrap(utc.date(from: DateComponents(year: 2025, month: 12, day: 21, hour: 23, minute: 30)))
+        let nextMonday = try XCTUnwrap(utc.date(from: DateComponents(year: 2025, month: 12, day: 22, hour: 0)))
+
+        let week = DailyPicksWeekInterval.currentWeek(for: wednesday, calendar: utc)
+        XCTAssertEqual(week.weekKey, "2025-W51")
+        XCTAssertEqual(week.startDate, monday)
+        XCTAssertEqual(week.endDate, nextMonday)
+        XCTAssertEqual(week.displayRange, "12月15日 – 12月21日")
+        XCTAssertTrue(week.contains(monday))
+        XCTAssertTrue(week.contains(sundayNight))
+        XCTAssertFalse(week.contains(nextMonday))
+
+        let sundayWeek = DailyPicksWeekInterval.currentWeek(for: sundayNight, calendar: utc)
+        XCTAssertEqual(sundayWeek, week)
+
+        let prev = DailyPicksWeekInterval.previousCompleteWeek(relativeTo: wednesday, calendar: utc)
+        XCTAssertEqual(prev.weekKey, "2025-W50")
+        XCTAssertEqual(prev.displayRange, "12月8日 – 12月14日")
+
+        let recentThree = DailyPicksWeekInterval.recentCompleteWeeks(count: 3, relativeTo: wednesday, calendar: utc)
+        XCTAssertEqual(recentThree.map(\.weekKey), ["2025-W48", "2025-W49", "2025-W50"])
+    }
+
+    func testWeeklyReportBuilderBackfillsComputesDeltasNewTagsAndRetainsMax12Weeks() throws {
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+        let anchorNow = try XCTUnwrap(utc.date(from: DateComponents(year: 2025, month: 12, day: 17, hour: 12)))
+
+        // Build 14 consecutive completed weeks of history signals for account 88
+        let fourteenWeeks = DailyPicksWeekInterval.recentCompleteWeeks(count: 14, relativeTo: anchorNow, calendar: utc)
+        var signals: [DailyPicksSignalEntry] = [
+            DailyPicksSignalEntry(
+                bvid: nil, aid: nil, title: "常看UP", ownerMID: 1001, ownerName: "常看UP",
+                tid: nil, tname: nil, duration: nil, timestamp: anchorNow, completionRatio: nil, kind: .following)
+        ]
+
+        for (weekIdx, interval) in fourteenWeeks.enumerated() {
+            let isLatestComplete = weekIdx == fourteenWeeks.count - 1
+            let isPriorComplete = weekIdx == fourteenWeeks.count - 2
+            let videoCount = isLatestComplete ? 4 : (isPriorComplete ? 2 : 1)
+            for itemIdx in 0..<videoCount {
+                let dayOffset = itemIdx % 7
+                let ts = interval.startDate.addingTimeInterval(TimeInterval(dayOffset * 86_400 + 20 * 3600))
+                let tid = isLatestComplete ? 188 : (isPriorComplete ? 36 : 4)
+                let tname = isLatestComplete ? "科技" : (isPriorComplete ? "知识" : "游戏")
+                let tags = isLatestComplete ? ["SwiftUI", "AI工程"] : (isPriorComplete ? ["经济学"] : ["单机游戏"])
+                signals.append(
+                    DailyPicksSignalEntry(
+                        bvid: "BV1wk\(weekIdx)_\(itemIdx)",
+                        aid: weekIdx * 100 + itemIdx + 1,
+                        title: "第\(weekIdx)周视频\(itemIdx)",
+                        ownerMID: itemIdx == 0 ? 1001 : 2000 + itemIdx,
+                        ownerName: itemIdx == 0 ? "常看UP" : "UP\(itemIdx)",
+                        tid: tid,
+                        tname: tname,
+                        duration: 600,
+                        timestamp: ts,
+                        completionRatio: isLatestComplete ? 0.90 : 0.60,
+                        kind: .history,
+                        tags: tags))
+            }
+        }
+
+        // Include an archived report belonging to another account (99) to verify cross-account preservation.
+        let otherAccountReport = try XCTUnwrap(
+            DailyPicksWeeklyReportBuilder.buildReport(
+                for: fourteenWeeks[13], signals: signals, previousReport: nil, accountMID: 99,
+                isInProgressPreview: false, calendar: utc, now: anchorNow))
+
+        let reconciled = DailyPicksWeeklyReportBuilder.reconcileArchivedReports(
+            existingReports: [otherAccountReport],
+            signals: signals,
+            accountMID: 88,
+            maxWeeks: 12,
+            backfillWeeks: 12,
+            calendar: utc,
+            now: anchorNow)
+
+        let account88Reports = reconciled.filter { $0.accountMID == 88 }
+        XCTAssertEqual(account88Reports.count, 12)
+        XCTAssertTrue(reconciled.contains(where: { $0.accountMID == 99 }))
+
+        // Newest report is W50 with 4 videos vs W49's 2 videos (+2 delta, +30% completion delta)
+        let latest = try XCTUnwrap(account88Reports.first)
+        XCTAssertEqual(latest.weekKey, "2025-W50")
+        XCTAssertEqual(latest.watchedVideoCount, 4)
+        XCTAssertEqual(latest.watchedCountDelta, 2)
+        XCTAssertEqual(latest.completionRateDelta ?? 0, 0.30, accuracy: 0.01)
+        XCTAssertEqual(latest.activeDaysCount, 4)
+        XCTAssertEqual(latest.dailyCounts.reduce(0, +), 4)
+        XCTAssertEqual(latest.topRegions.first?.regionID, 188)
+        XCTAssertGreaterThan(latest.topRegions.first?.shareDelta ?? 0, 0.5)
+        XCTAssertTrue(latest.topTags.contains(where: { $0.name == "SwiftUI" && $0.isNew && $0.isRealTag }))
+        XCTAssertEqual(latest.topOwners.first?.mid, 1001)
+        XCTAssertEqual(latest.topOwners.first?.isFollowed, true)
+    }
+
+    func testDiskStoreMerges90DayHistoryTracksUnreadWeeklyReportAndRoundTripsBackupJSON() throws {
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+        let anchorNow = try XCTUnwrap(utc.date(from: DateComponents(year: 2025, month: 12, day: 17, hour: 12)))
+        let prevWeek = DailyPicksWeekInterval.previousCompleteWeek(relativeTo: anchorNow, calendar: utc)
+
+        let dirA = FileManager.default.temporaryDirectory.appendingPathComponent(
+            "DailyPicksBackupA-\(UUID().uuidString)", isDirectory: true)
+        let dirB = FileManager.default.temporaryDirectory.appendingPathComponent(
+            "DailyPicksBackupB-\(UUID().uuidString)", isDirectory: true)
+        defer {
+            try? FileManager.default.removeItem(at: dirA)
+            try? FileManager.default.removeItem(at: dirB)
+        }
+
+        let storeA = DailyPicksDiskStore(directoryURL: dirA)
+        _ = storeA.mergeVideoTags(["BV1histPrev": ["SwiftUI", "并发"]])
+        var feedback = DailyPicksNegativeFeedback.empty
+        feedback.recordDislike(bvid: "BV1skipMe", ownerMID: 555, keywords: ["标题党"])
+        storeA.saveNegativeFeedback(feedback)
+        _ = storeA.recordStatSnapshots(
+            from: [Self.makeCandidate(bvid: "BV1snap1", tid: 188, ownerMID: 1, views: 12_000, fav: 400, sources: [.popular])],
+            now: anchorNow)
+
+        let prevSignal = DailyPicksSignalEntry(
+            bvid: "BV1histPrev", aid: 101, title: "上周精选", ownerMID: 10, ownerName: "UP10",
+            tid: 188, tname: "科技", duration: 600,
+            timestamp: prevWeek.startDate.addingTimeInterval(2 * 86_400 + 3600),
+            completionRatio: 0.88, kind: .history)
+        let expiredSignal = DailyPicksSignalEntry(
+            bvid: "BV1expired", aid: 102, title: "超期历史", ownerMID: 11, ownerName: "UP11",
+            tid: 4, tname: "游戏", duration: 400,
+            timestamp: anchorNow.addingTimeInterval(-120 * 86_400),
+            completionRatio: 0.7, kind: .history)
+
+        let reports = storeA.mergeHistoryAndReconcileWeeklyReports(
+            incomingSignals: [prevSignal, expiredSignal], accountMID: 88, calendar: utc, now: anchorNow)
+        XCTAssertEqual(reports.count, 1)
+        XCTAssertEqual(reports.first?.weekKey, prevWeek.weekKey)
+        // Expired >90d signal is pruned; retained signal is enriched from local videoTagCache
+        let archivedHistory = storeA.loadArchivedHistorySignals()
+        XCTAssertEqual(archivedHistory.count, 1)
+        XCTAssertEqual(archivedHistory.first?.tags, ["SwiftUI", "并发"])
+
+        // Unread indicator flips false after viewing latest week
+        XCTAssertTrue(storeA.hasUnreadWeeklyReport(accountMID: 88))
+        storeA.markWeeklyReportViewed(weekKey: prevWeek.weekKey)
+        XCTAssertFalse(storeA.hasUnreadWeeklyReport(accountMID: 88))
+
+        // Export JSON backup and restore into a brand-new disk store
+        let archive = storeA.exportBackupArchive(appVersion: "2.2.1", now: anchorNow)
+        let jsonData = try archive.encodeJSONData()
+        let decoded = try DailyPicksBackupArchive.decodeJSONData(jsonData)
+        XCTAssertEqual(decoded.formatVersion, DailyPicksBackupArchive.currentFormatVersion)
+        XCTAssertEqual(decoded.weeklyReports.count, 1)
+
+        let storeB = DailyPicksDiskStore(directoryURL: dirB)
+        let summary = storeB.importBackupArchive(decoded, now: anchorNow)
+        XCTAssertEqual(summary.weeklyReportCount, 1)
+        XCTAssertEqual(summary.historySignalCount, 1)
+        XCTAssertEqual(summary.snapshotBVIDCount, 1)
+        XCTAssertEqual(summary.tagBVIDCount, 1)
+        XCTAssertGreaterThanOrEqual(summary.negativeAdjustmentCount, 1)
+        XCTAssertEqual(storeB.loadWeeklyReports(accountMID: 88).first?.weekKey, prevWeek.weekKey)
+        XCTAssertTrue(storeB.loadNegativeFeedback().dislikedBVIDSet.contains("BV1skipMe"))
+    }
+
+    @MainActor func testViewModelWeeklyPreviewMarksViewedImportsBackupAndClearsAllLocalData() async throws {
+        let suiteA = "cc.bili.tests.dailyPicks.wkA.\(UUID().uuidString)"
+        let suiteB = "cc.bili.tests.dailyPicks.wkB.\(UUID().uuidString)"
+        let defaultsA = UserDefaults(suiteName: suiteA)!
+        let defaultsB = UserDefaults(suiteName: suiteB)!
+        defaultsA.removePersistentDomain(forName: suiteA)
+        defaultsB.removePersistentDomain(forName: suiteB)
+        let dirA = FileManager.default.temporaryDirectory.appendingPathComponent(
+            "DailyPicksVMWkA-\(UUID().uuidString)", isDirectory: true)
+        let dirB = FileManager.default.temporaryDirectory.appendingPathComponent(
+            "DailyPicksVMWkB-\(UUID().uuidString)", isDirectory: true)
+        defer {
+            defaultsA.removePersistentDomain(forName: suiteA)
+            defaultsB.removePersistentDomain(forName: suiteB)
+            try? FileManager.default.removeItem(at: dirA)
+            try? FileManager.default.removeItem(at: dirB)
+        }
+
+        let now = Self.fixedNow
+        let currentWeek = DailyPicksWeekInterval.currentWeek(for: now)
+        let prevWeek = DailyPicksWeekInterval.previousCompleteWeek(relativeTo: now)
+
+        let keychainA = KeychainStore.inMemory(service: "cc.bili.tests.dp.wkA.\(UUID().uuidString)")
+        try keychainA.save("mock-sess-88", for: "SESSDATA")
+        try keychainA.save("DedeUserID=88; SESSDATA=mock-sess-88", for: "LOGIN_COOKIE_HEADER")
+        let sessionA = SessionStore(keychain: keychainA)
+
+        let keychainB = KeychainStore.inMemory(service: "cc.bili.tests.dp.wkB.\(UUID().uuidString)")
+        try keychainB.save("mock-sess-88", for: "SESSDATA")
+        try keychainB.save("DedeUserID=88; SESSDATA=mock-sess-88", for: "LOGIN_COOKIE_HEADER")
+        let sessionB = SessionStore(keychain: keychainB)
+
+        let extraHistory: [DailyPicksSignalEntry] = [
+            DailyPicksSignalEntry(
+                bvid: "BV1currWk1", aid: 901, title: "本周前沿科技", ownerMID: 1001, ownerName: "科技导师",
+                tid: 188, tname: "科技", duration: 600,
+                timestamp: currentWeek.startDate.addingTimeInterval(3600 * 6),
+                completionRatio: 0.92, kind: .history, tags: ["SwiftUI"]),
+            DailyPicksSignalEntry(
+                bvid: "BV1prevWk1", aid: 902, title: "上周深度科普", ownerMID: 2002, ownerName: "科普作者",
+                tid: 36, tname: "知识", duration: 900,
+                timestamp: prevWeek.startDate.addingTimeInterval(86_400 * 2 + 3600 * 10),
+                completionRatio: 0.80, kind: .history, tags: ["物理"]),
+        ]
+
+        let mockAPI = MockDailyPicksAPIClient(
+            failWeekly: false, includeSignedInSignals: true, extraHistorySignals: extraHistory)
+        let vmA = DailyPicksViewModel(
+            api: mockAPI, libraryStore: LibraryStore(userDefaults: defaultsA), sessionStore: sessionA,
+            diskStore: DailyPicksDiskStore(directoryURL: dirA), nowProvider: { now })
+
+        await vmA.loadIfNeeded()
+
+        XCTAssertEqual(vmA.archivedWeeklyReports.count, 1)
+        XCTAssertEqual(vmA.archivedWeeklyReports.first?.weekKey, prevWeek.weekKey)
+        XCTAssertTrue(vmA.hasUnreadWeeklyReport)
+
+        let preview = try XCTUnwrap(vmA.currentWeekPreviewReport())
+        XCTAssertTrue(preview.isInProgressPreview)
+        XCTAssertEqual(preview.weekKey, currentWeek.weekKey)
+        XCTAssertGreaterThanOrEqual(vmA.allWeeklyReportsForDisplay.count, 2)
+
+        vmA.markLatestWeeklyReportViewed()
+        XCTAssertFalse(vmA.hasUnreadWeeklyReport)
+
+        // Export JSON from vmA and import into empty vmB
+        let exported = try vmA.exportBackupJSONData()
+        let vmB = DailyPicksViewModel(
+            api: mockAPI, libraryStore: LibraryStore(userDefaults: defaultsB), sessionStore: sessionB,
+            diskStore: DailyPicksDiskStore(directoryURL: dirB), nowProvider: { now })
+        XCTAssertTrue(vmB.archivedWeeklyReports.isEmpty)
+
+        let importSummary = try vmB.importBackupJSONData(exported)
+        XCTAssertEqual(importSummary.weeklyReportCount, 1)
+        XCTAssertEqual(vmB.archivedWeeklyReports.first?.weekKey, prevWeek.weekKey)
+        XCTAssertNotNil(vmB.currentWeekPreviewReport())
+
+        // Clearing all local data removes snapshots, weekly reports, and unread flag
+        vmB.clearAllLocalData()
+        XCTAssertNil(vmB.snapshot)
+        XCTAssertTrue(vmB.archivedWeeklyReports.isEmpty)
+        XCTAssertFalse(vmB.hasUnreadWeeklyReport)
+    }
+
     private static func makeCandidate(
         bvid: String,
         tid: Int,
@@ -619,19 +874,22 @@ private actor MockDailyPicksAPIClient: DailyPicksAPIClientProtocol {
     let includeSignedInSignals: Bool
     let weeklyDelayNanoseconds: UInt64
     let videoTagsByBVID: [String: [String]]
+    let extraHistorySignals: [DailyPicksSignalEntry]
 
     init(
         failWeekly: Bool,
         failFavorites: Bool = false,
         includeSignedInSignals: Bool = false,
         weeklyDelayNanoseconds: UInt64 = 0,
-        videoTagsByBVID: [String: [String]] = [:]
+        videoTagsByBVID: [String: [String]] = [:],
+        extraHistorySignals: [DailyPicksSignalEntry] = []
     ) {
         self.failWeekly = failWeekly
         self.failFavorites = failFavorites
         self.includeSignedInSignals = includeSignedInSignals
         self.weeklyDelayNanoseconds = weeklyDelayNanoseconds
         self.videoTagsByBVID = videoTagsByBVID
+        self.extraHistorySignals = extraHistorySignals
     }
 
     func fetchDailyPicksHistorySignals(maxPages: Int, pageSize: Int) async throws -> [DailyPicksSignalEntry] {
@@ -642,7 +900,7 @@ private actor MockDailyPicksAPIClient: DailyPicksAPIClientProtocol {
                 bvid: "BV1seedHist", aid: 77, title: "Swift 架构设计实战",
                 ownerMID: 8188, ownerName: "科技导师", tid: 188, tname: "科技", duration: 600,
                 timestamp: Date(timeIntervalSince1970: 1_765_750_000), completionRatio: 0.85, kind: .history)
-        ]
+        ] + extraHistorySignals
     }
     func fetchDailyPicksFavoriteSignals(limit: Int) async throws -> [DailyPicksSignalEntry] {
         if failFavorites { throw BiliAPIError.missingPayload }

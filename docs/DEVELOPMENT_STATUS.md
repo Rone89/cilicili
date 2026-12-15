@@ -1,6 +1,6 @@
 # 开发接续状态
 
-更新于 2026-12-15（Asia/Shanghai）。本文件记录 `v2.0.3` 以来的活跃开发里程碑、测试结论与发布状态；`v2.0.3` 之前的早期历史记录已完整归档至 [DEVELOPMENT_STATUS_ARCHIVE.md](archive/DEVELOPMENT_STATUS_ARCHIVE.md)，历史专项排障/实验文档归档在 [docs/archive/](archive/)。
+更新于 2026-12-16（Asia/Shanghai）。本文件记录 `v2.0.3` 以来的活跃开发里程碑、测试结论与发布状态；`v2.0.3` 之前的早期历史记录已完整归档至 [DEVELOPMENT_STATUS_ARCHIVE.md](archive/DEVELOPMENT_STATUS_ARCHIVE.md)，历史专项排障/实验文档归档在 [docs/archive/](archive/)。
 
 ## 当前基线与环境
 
@@ -16,6 +16,28 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.1）
+
+### 本轮更新（2026-12-16：「每日必看」三期——「每周观看周报」自然周自动归档与周环比趋势、12 周历史回填与本地纯 JSON 备份导入/导出，Build 1014）
+- **分支与版本**：独立 worktree `/Users/rayc/Desktop/ccswift/.worktrees/daily-picks`，分支 `feat/daily-picks-mvp`（本地提交检查点，未推送、未合入 `main`）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.1`、`CURRENT_PROJECT_VERSION = 1014`。
+- **已实现改动**：
+  1. **自然周周报归档与趋势对比模型**（`bili/Sources/Features/DailyPicks/DailyPicksWeeklyReport.swift`）：
+     - 新增 `DailyPicksWeekInterval`（周一至周日自然周 + ISO 8601 `YYYY-Www` 周标识）、`DailyPicksWeeklyReport` 与 `DailyPicksWeeklyReportBuilder`。
+     - 支持新的一周首次打开时自动归档上一完整自然周，并基于本地 90 天历史滚动回填最近完整自然周（每账号最多保留最近 12 周，多账号隔离），同时提供「本周预览」实时视图。
+     - 自动计算较前一周的观看条数与平均完播率环比变化、周一至周日每日观看节奏、分区占比涨跌、新晋与升降权标签以及本周常看 UP 主 Top 5。
+  2. **本地存储升级至 Schema v4 与纯 JSON 备份协议**（`bili/Sources/Features/DailyPicks/DailyPicksStore.swift`、`DailyPicksWeeklyReport.swift`）：
+     - 无缝兼容 v1–v3 旧文件，新增 `archivedHistorySignals`（近 90 天最多 600 条去重历史，并复用本地 `videoTagCache` 补齐标签）、`weeklyReports` 与 `lastViewedWeeklyReportKey`（未读周报红点状态）。
+     - 新增 `DailyPicksBackupArchive` / `exportBackupArchive` / `importBackupArchive`，支持纯本地未加密 JSON 一键导出与合并导入（保留负反馈、7 天增长快照、真实标签缓存、90 天本地历史与全部归档周报）。
+  3. **ViewModel 账号冷启动兜底与原生周报/备份界面**（`bili/Sources/Features/DailyPicks/DailyPicksViewModel.swift`、`DailyPicksWeeklyReportSheet.swift`、`DailyPicksView.swift`、`DailyPicksProfileSheet.swift`）：
+     - `DailyPicksViewModel` 统一通过 `sessionStore.user?.mid ?? sessionStore.mainAccountMID` 解析登录账号 MID，消除冷启动 `/nav` 返回前的空 MID 抖动；接入周报归档/已读标记/本周预览、JSON 导出导入（导入后自动触发历史周报补齐）及「彻底清空全部本地数据」。
+     - 新增符合 Apple HIG 的 `DailyPicksWeeklyReportSheet`：支持横滑周次胶囊切换（含「本周预览」）、头部摘要与亮点洞察、2×2 KPI 指标卡（带环比涨跌）、周一至周日观看节奏柱状图、分区占比涨跌条、流式标签变化云、Top 5 常看 UP 主直达空间，以及原生 `.fileExporter` / `.fileImporter` JSON 备份导出导入与二次确认清空入口。
+     - 在「每日必看」摘要卡（带未读红点的「周报」胶囊）、顶栏 `...` 菜单与「我的标签画像」弹窗内均接入周报入口。
+  4. **补充三期单元测试**（`biliTests/DailyPicksTests.swift`）：
+     - 新增 `testWeekIntervalUsesMondayToSundayAndComputesISOWeekKeys`、`testWeeklyReportBuilderBackfillsComputesDeltasNewTagsAndRetainsMax12Weeks`、`testDiskStoreMerges90DayHistoryTracksUnreadWeeklyReportAndRoundTripsBackupJSON` 与 `testViewModelWeeklyPreviewMarksViewedImportsBackupAndClearsAllLocalData`。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1014`）：
+  - **单元测试**（`iPhone Duo` 模拟器）：`DailyPicksTests`（17/17）、`HomeFeedModeSwitchTests`（8/8）、`HomeFeedImagePrefetchPolicyTests`（4/4）与 `AppleHIGPartFifteenCraftTests`（4/4）共 **33/33 PASSED**（`** TEST SUCCEEDED **`）。
+- **待设备部署与目视验收**：
+  - 真机 `RCe2027` 当前仍运行 Build `2.2.1 (1013)`；Build `1014` 待用户明确指令后编译部署至真机验收「每周观看周报」红点提醒、多周切换与本周预览、周一至周日节奏图、分区/标签涨跌展示以及系统文件 App 导出/导入 JSON 备份。
+  - `iPhone Duo` 模拟器当前仍运行 Build `1002`，待需要时按规则保持构建号部署。
 
 ### 本轮更新（2026-12-16：「每日必看」二期完整版——本地快照「24h 增长榜」、真实视频 Tag 轻量采样与「我的标签画像」交互弹窗页，Build 1013）
 - **分支与版本**：独立 worktree `/Users/rayc/Desktop/ccswift/.worktrees/daily-picks`，分支 `feat/daily-picks-mvp`（本地提交检查点，未推送、未合入 `main`）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.1`、`CURRENT_PROJECT_VERSION = 1013`。

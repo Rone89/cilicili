@@ -380,6 +380,44 @@ struct DailyPicksProfileSheet: View {
 
     private var privacyAndResetFooter: some View {
         VStack(spacing: 10) {
+            Button {
+                Haptics.light()
+                dismiss()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                    viewModel.isWeeklyReportSheetPresented = true
+                }
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "calendar.badge.clock")
+                        .foregroundStyle(appTintColor)
+                    Text("查看每周观看周报与数据备份")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.primary)
+                    Spacer()
+                    if viewModel.hasUnreadWeeklyReport {
+                        Text("新")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(appTintColor, in: Capsule())
+                    } else if !viewModel.archivedWeeklyReports.isEmpty {
+                        Text("\(viewModel.archivedWeeklyReports.count) 周")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Image(systemName: "chevron.right")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                }
+                .padding(.horizontal, 14)
+                .frame(minHeight: 46)
+                .background(
+                    Color(.secondarySystemGroupedBackground),
+                    in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            }
+            .buttonStyle(.plain)
+
             if !viewModel.negativeFeedback.isEmpty {
                 Button {
                     viewModel.resetNegativeFeedback()

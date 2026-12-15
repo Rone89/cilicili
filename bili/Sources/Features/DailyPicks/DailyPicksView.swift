@@ -71,6 +71,14 @@ struct DailyPicksToolbar: ToolbarContent {
                 }
                 Section {
                     Button {
+                        Haptics.light()
+                        viewModel.isWeeklyReportSheetPresented = true
+                    } label: {
+                        Label(
+                            viewModel.hasUnreadWeeklyReport ? "每周观看周报（新）" : "每周观看周报",
+                            systemImage: "calendar.badge.clock")
+                    }
+                    Button {
                         Task { await viewModel.forceRefresh(bypassSignalCache: true) }
                     } label: {
                         Label("重新拉取并生成", systemImage: "arrow.clockwise")
@@ -237,6 +245,17 @@ struct DailyPicksView: View {
                     .presentationDetents([.large])
                     .presentationDragIndicator(.visible)
                 }
+                .sheet(isPresented: $viewModel.isWeeklyReportSheetPresented) {
+                    DailyPicksWeeklyReportSheet(viewModel: viewModel) { owner in
+                        if let openVideoOwnerRoute {
+                            openVideoOwnerRoute(owner)
+                        } else {
+                            detailPath.append(owner)
+                        }
+                    }
+                    .presentationDetents([.large])
+                    .presentationDragIndicator(.visible)
+                }
         }
     }
 
@@ -272,10 +291,15 @@ struct DailyPicksView: View {
                     DailyPicksSummaryCard(
                         snapshot: snapshot,
                         isRefreshing: viewModel.isRefreshing,
+                        hasUnreadWeeklyReport: viewModel.hasUnreadWeeklyReport,
                         accentColor: appTintColor,
                         onOpenProfile: {
                             Haptics.light()
                             viewModel.isProfileSheetPresented = true
+                        },
+                        onOpenWeeklyReport: {
+                            Haptics.light()
+                            viewModel.isWeeklyReportSheetPresented = true
                         },
                         onRotate: {
                             Task {
@@ -470,8 +494,10 @@ struct DailyPicksView: View {
 private struct DailyPicksSummaryCard: View {
     let snapshot: DailyPicksSnapshot
     let isRefreshing: Bool
+    let hasUnreadWeeklyReport: Bool
     let accentColor: Color
     let onOpenProfile: () -> Void
+    let onOpenWeeklyReport: () -> Void
     let onRotate: () -> Void
 
     private var summarySubtitle: String {
@@ -523,12 +549,31 @@ private struct DailyPicksSummaryCard: View {
                 .accessibilityIdentifier("dailyPicks.header.rotate")
             }
 
-            HStack(alignment: .center, spacing: 8) {
+            HStack(alignment: .center, spacing: 6) {
                 Text(summarySubtitle)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 4)
+                Button(action: onOpenWeeklyReport) {
+                    HStack(spacing: 3) {
+                        if hasUnreadWeeklyReport {
+                            Circle()
+                                .fill(accentColor)
+                                .frame(width: 6, height: 6)
+                        }
+                        Text("周报")
+                            .font(.caption.weight(.medium))
+                    }
+                    .foregroundStyle(accentColor)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(accentColor.opacity(0.11), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(hasUnreadWeeklyReport ? "查看每周观看周报，有新归档周报" : "查看每周观看周报")
+                .accessibilityIdentifier("dailyPicks.summary.weekly")
+
                 Button(action: onOpenProfile) {
                     HStack(spacing: 3) {
                         Text("画像")

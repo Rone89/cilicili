@@ -529,6 +529,9 @@ nonisolated enum DailyPicksPipeline {
     @Published private(set) var notice: DailyPicksNotice?
     @Published private(set) var negativeFeedback: DailyPicksNegativeFeedback
     @Published var isProfileSheetPresented = false
+    @Published var isWeeklyReportSheetPresented = false
+    @Published private(set) var archivedWeeklyReports: [DailyPicksWeeklyReport] = []
+    @Published private(set) var hasUnreadWeeklyReport = false
 
     let api: any DailyPicksAPIClientProtocol
     let libraryStore: LibraryStore
@@ -560,8 +563,15 @@ nonisolated enum DailyPicksPipeline {
         self.nowProvider = nowProvider
         self.negativeFeedback = diskStore.loadNegativeFeedback()
         self.lastObservedAccountKey = Self.accountKey(sessionStore: sessionStore)
+        let resolvedMID = Self.resolvedAccountMID(sessionStore: sessionStore)
+        self.archivedWeeklyReports = diskStore.loadWeeklyReports(accountMID: resolvedMID)
+        self.hasUnreadWeeklyReport = diskStore.hasUnreadWeeklyReport(accountMID: resolvedMID)
 
         observeStoreChanges()
+    }
+
+    private var currentAccountMID: Int? {
+        Self.resolvedAccountMID(sessionStore: sessionStore)
     }
 
     deinit {
@@ -581,7 +591,7 @@ nonisolated enum DailyPicksPipeline {
         let now = nowProvider()
         let dayKey = DailyPicksDayKey.string(for: now)
         let isSignedIn = sessionStore.isLoggedIn
-        let accountMID = sessionStore.user?.mid
+        let accountMID = currentAccountMID
 
         if let current = snapshot,
             current.dayKey == dayKey,
@@ -598,6 +608,11 @@ nonisolated enum DailyPicksPipeline {
             cachedPool = diskStore.loadPoolCache(forDayKey: dayKey, accountMID: accountMID, isSignedIn: isSignedIn)
             snapshot = applyCurrentFilters(to: stored)
             errorMessage = nil
+            if isSignedIn {
+                reconcileWeeklyReports(from: cachedPool?.signals ?? [], accountMID: accountMID, now: now)
+            } else {
+                refreshWeeklyReportState(accountMID: accountMID)
+            }
             return
         }
 
@@ -612,7 +627,7 @@ nonisolated enum DailyPicksPipeline {
         let now = nowProvider()
         let dayKey = DailyPicksDayKey.string(for: now)
         let isSignedIn = sessionStore.isLoggedIn
-        let accountMID = sessionStore.user?.mid
+        let accountMID = currentAccountMID
 
         guard let currentSnapshot = snapshot, currentSnapshot.dayKey == dayKey else {
             await generateFromNetwork(forceResetShown: false, isPullRefresh: false)
@@ -643,7 +658,7 @@ nonisolated enum DailyPicksPipeline {
         let now = nowProvider()
         let dayKey = DailyPicksDayKey.string(for: now)
         let isSignedIn = sessionStore.isLoggedIn
-        let accountMID = sessionStore.user?.mid
+        let accountMID = currentAccountMID
         guard let pool = resolvedPoolCache(dayKey: dayKey, accountMID: accountMID, isSignedIn: isSignedIn) else {
             Task { await generateFromNetwork(forceResetShown: true, isPullRefresh: true) }
             return
@@ -752,7 +767,7 @@ nonisolated enum DailyPicksPipeline {
         let now = nowProvider()
         let dayKey = DailyPicksDayKey.string(for: now)
         let isSignedIn = sessionStore.isLoggedIn
-        let accountMID = sessionStore.user?.mid
+        let accountMID = currentAccountMID
         if let pool = resolvedPoolCache(dayKey: dayKey, accountMID: accountMID, isSignedIn: isSignedIn),
             !pool.signals.isEmpty
         {
@@ -782,6 +797,82 @@ nonisolated enum DailyPicksPipeline {
 
     var trackedGrowthSnapshotCount: Int {
         diskStore.loadStatSnapshots().count
+    }
+
+    var allWeeklyReportsForDisplay: [DailyPicksWeeklyReport] {
+        var list: [DailyPicksWeeklyReport] = []
+        if let preview = currentWeekPreviewReport() {
+            list.append(preview)
+        }
+        list.append(contentsOf: archivedWeeklyReports)
+        return list
+    }
+
+    func currentWeekPreviewReport() -> DailyPicksWeeklyReport? {
+        guard sessionStore.isLoggedIn else { return nil }
+        let now = nowProvider()
+        let accountMID = currentAccountMID
+        let currentInterval = DailyPicksWeekInterval.currentWeek(for: now)
+        let archivedHistory = diskStore.loadArchivedHistorySignals()
+        let liveSignals = cachedPool?.signals ?? []
+        let combined = archivedHistory + liveSignals
+        let latestArchived = archivedWeeklyReports.first(where: { $0.weekKey != currentInterval.weekKey })
+        return DailyPicksWeeklyReportBuilder.buildReport(
+            for: currentInterval,
+            signals: combined,
+            previousReport: latestArchived,
+            accountMID: accountMID,
+            isInProgressPreview: true,
+            now: now)
+    }
+
+    func markLatestWeeklyReportViewed() {
+        guard let latest = archivedWeeklyReports.first else { return }
+        diskStore.markWeeklyReportViewed(weekKey: latest.weekKey)
+        hasUnreadWeeklyReport = false
+    }
+
+    func exportBackupJSONData() throws -> Data {
+        let appVersion =
+            (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "2.2.1"
+        let archive = diskStore.exportBackupArchive(appVersion: appVersion, now: nowProvider())
+        return try archive.encodeJSONData()
+    }
+
+    @discardableResult
+    func importBackupJSONData(_ data: Data) throws -> DailyPicksBackupImportSummary {
+        let archive = try DailyPicksBackupArchive.decodeJSONData(data)
+        let now = nowProvider()
+        let summary = diskStore.importBackupArchive(archive, now: now)
+        negativeFeedback = diskStore.loadNegativeFeedback()
+        if sessionStore.isLoggedIn {
+            reconcileWeeklyReports(from: cachedPool?.signals ?? [], accountMID: currentAccountMID, now: now)
+        } else {
+            refreshWeeklyReportState(accountMID: currentAccountMID)
+        }
+        recomputeOrFilterAfterFeedback()
+        Haptics.success()
+        presentNotice(
+            .success,
+            "已导入 \(summary.weeklyReportCount) 份周报与 \(summary.historySignalCount) 条本地历史")
+        return summary
+    }
+
+    func clearAllLocalData() {
+        activeFetchTask?.cancel()
+        activeFetchTask = nil
+        activeRequestToken = UUID()
+        diskStore.clearAll()
+        cachedPool = nil
+        snapshot = nil
+        negativeFeedback = .empty
+        archivedWeeklyReports = []
+        hasUnreadWeeklyReport = false
+        errorMessage = nil
+        isLoading = false
+        isRefreshing = false
+        Haptics.light()
+        presentNotice(.info, "已彻底清空全部本地每日必看数据")
     }
 
     func addVideoToWatchLater(_ video: VideoItem) async {
@@ -820,7 +911,7 @@ nonisolated enum DailyPicksPipeline {
         let now = nowProvider()
         let dayKey = DailyPicksDayKey.string(for: now)
         let isSignedIn = sessionStore.isLoggedIn
-        let accountMID = sessionStore.user?.mid
+        let accountMID = currentAccountMID
         let watched = libraryStore.watchedVideoBVIDs()
         let blocked = libraryStore.blockedHomeRecommendationUPMIDs
         let feedback = negativeFeedback
@@ -885,6 +976,11 @@ nonisolated enum DailyPicksPipeline {
             guard activeRequestToken == requestToken else { return }
             let updatedSnapshots = diskStore.recordStatSnapshots(from: result.poolCache.candidates, now: now)
             let updatedTagCache = diskStore.mergeVideoTags(result.newlyFetchedTags)
+            if isSignedIn {
+                reconcileWeeklyReports(from: result.poolCache.signals, accountMID: accountMID, now: now)
+            } else {
+                refreshWeeklyReportState(accountMID: accountMID)
+            }
             if result.snapshot.isEmpty, !excluded.isEmpty {
                 presentNotice(.info, "今日新鲜候选已看完，可在右上角菜单重置今日批次")
             } else {
@@ -1033,7 +1129,25 @@ nonisolated enum DailyPicksPipeline {
             self.lastObservedAccountKey = nextKey
             self.cachedPool = nil
             self.snapshot = nil
+            self.refreshWeeklyReportState(accountMID: self.currentAccountMID)
         }.store(in: &cancellables)
+    }
+
+    private func reconcileWeeklyReports(
+        from incomingSignals: [DailyPicksSignalEntry],
+        accountMID: Int?,
+        now: Date
+    ) {
+        archivedWeeklyReports = diskStore.mergeHistoryAndReconcileWeeklyReports(
+            incomingSignals: incomingSignals,
+            accountMID: accountMID,
+            now: now)
+        hasUnreadWeeklyReport = diskStore.hasUnreadWeeklyReport(accountMID: accountMID)
+    }
+
+    private func refreshWeeklyReportState(accountMID: Int?) {
+        archivedWeeklyReports = diskStore.loadWeeklyReports(accountMID: accountMID)
+        hasUnreadWeeklyReport = diskStore.hasUnreadWeeklyReport(accountMID: accountMID)
     }
 
     private func presentNotice(_ tone: DailyPicksNotice.Tone, _ message: String) {
@@ -1047,8 +1161,13 @@ nonisolated enum DailyPicksPipeline {
         }
     }
 
+    private static func resolvedAccountMID(sessionStore: SessionStore) -> Int? {
+        guard sessionStore.isLoggedIn else { return nil }
+        return sessionStore.user?.mid ?? sessionStore.mainAccountMID
+    }
+
     private static func accountKey(sessionStore: SessionStore) -> String {
-        "\(sessionStore.isLoggedIn)|\(sessionStore.user?.mid ?? 0)"
+        "\(sessionStore.isLoggedIn)|\(resolvedAccountMID(sessionStore: sessionStore) ?? 0)"
     }
 }
 
