@@ -29,10 +29,11 @@
      - `LivePlayerAccessory` 新增与视频详情页同款的 `LiveRoomToolbarSendDanmakuAction`（`Image("DanmakuCompose")`）；`LiveRoomDetailView` 底栏排布升级为 `返回 | [弹幕开关 · 分享 · 播放设置] | 发弹幕`，挂载复用原生 `VideoDetailDanmakuComposerPresenter` 悬浮玻璃输入器（含字号/位置/颜色样式选择与未登录提示）。
   3. **补充端到端单测**（`biliTests/LiveRoomPlaybackLifecycleTests.swift`）：
      - 新增 `testSendLiveDanmakuPostsFormEnforcesCooldownHandlesSoftRejectAndEchoesOffline`，校验表单编码、CSRF 提交、草稿清空、反馈胶囊、2 秒冷却拦截、离线本地回显及 `msg == "f"` 风控软拒异常。
-- **已验证结果**（共享 `Xcode-27` 缓存，`iPhone Duo` 模拟器，Build `1001`）：
-  - `AppleHIGPartFourDynamicArticleLiveTests`（4/4）、`AppleHIGPartFifteenCraftTests`（4/4）、`LiveDanmakuRenderStoreTests`（18/18）、`LiveRoomPlaybackLifecycleTests`（10/10）共 **36/36 PASSED**（`** TEST SUCCEEDED **`）。
-- **待真机 / 模拟器安装验收**：
-  - 本轮 Build `1001` 尚未安装到真机 `RCe2027`（当前运行 Build `1000`）或 `iPhone Duo` 模拟器（当前运行 Build `999`），待用户确认后部署验收。
+- **已验证与已安装结果**（共享 `Xcode-27` 缓存，Build `1001`）：
+  - **单元测试**（`iPhone Duo` 模拟器）：`AppleHIGPartFourDynamicArticleLiveTests`（4/4）、`AppleHIGPartFifteenCraftTests`（4/4）、`LiveDanmakuRenderStoreTests`（18/18）、`LiveRoomPlaybackLifecycleTests`（10/10）共 **36/36 PASSED**（`** TEST SUCCEEDED **`）。
+  - **真机 `RCe2027`**：已保持 Build `2.2 (1001)`（不额外递增构建号）完成无签名 Release 编译，使用 `~/Desktop/18pm证书` 保留原包名 `nsk-1695.v-team.cn` 重签校验、无线安装并拉起运行（UDID `00008160-001C311028434036`）。
+- **待真机目视验收**：
+  - 待用户在真机 `RCe2027` 验收直播间角标头像菜单、去独立关注按钮及底栏发弹幕按钮/输入器发送闭环；`iPhone Duo` 模拟器当前仍运行 Build `999`。
 
 ### 本轮更新（2026-12-15：直播间移除「直播中」状态标识、弹幕改为「上新下旧」，并完成 iPhone Duo 模拟器与真机 RCe2027 双端部署，Build 997–1000）
 - **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（本地提交检查点，未推送）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2`、`CURRENT_PROJECT_VERSION = 1000`。
