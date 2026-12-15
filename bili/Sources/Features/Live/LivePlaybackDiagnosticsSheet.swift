@@ -414,6 +414,44 @@ nonisolated enum LiveRoomVideoDetailLayoutPolicy {
     }
 }
 
+nonisolated enum LiveRoomPortraitCollapsePolicy {
+    static func initialCollapseDelta(
+        adaptiveMode: VideoDetailAdaptiveMode,
+        videoAspectRatio: CGFloat?,
+        maxCollapse: CGFloat,
+        defaultStandardAspectEnabled: Bool
+    ) -> CGFloat {
+        guard adaptiveMode == .compactStacked,
+              defaultStandardAspectEnabled,
+              maxCollapse > 0.5,
+              let videoAspectRatio,
+              videoAspectRatio.isFinite,
+              videoAspectRatio > 0.1,
+              videoAspectRatio < LiveRoomVideoDetailLayoutPolicy.portraitAspectRatioThreshold
+        else { return 0 }
+        return maxCollapse
+    }
+
+    static func shouldCaptureVerticalPan(
+        adaptiveMode: VideoDetailAdaptiveMode,
+        maxCollapse: CGFloat,
+        currentCollapseDelta: CGFloat,
+        velocity: CGPoint,
+        isTouchInsideScrollView: Bool,
+        isScrollViewAtTop: Bool
+    ) -> Bool {
+        guard adaptiveMode == .compactStacked, maxCollapse > 1 else { return false }
+        guard abs(velocity.y) > abs(velocity.x), abs(velocity.y) > 0.01 else { return false }
+        guard isTouchInsideScrollView else { return true }
+        if velocity.y < 0 {
+            // Dragging upward: consume to shrink player back toward 16:9 before scrolling older danmaku.
+            return currentCollapseDelta < maxCollapse - 0.5
+        }
+        // Dragging downward: only expand player once the newest-first chat list is already at the top.
+        return isScrollViewAtTop && currentCollapseDelta > 0.5
+    }
+}
+
 nonisolated struct LiveRoomInitialFullscreenPolicy {
     private var hasResolvedInitialMode = false
     mutating func shouldEnterPortraitFullscreen(videoAspectRatio: CGFloat?) -> Bool {

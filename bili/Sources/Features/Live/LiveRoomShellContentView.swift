@@ -140,7 +140,7 @@ struct LiveRoomShellContentView: View {
                 topSafeAreaInset: resolved(layout.topSafeAreaInset, topSafeAreaInset),
                 bottomSafeAreaInset: resolved(layout.bottomSafeAreaInset, bottomSafeAreaInset),
                 trailingChromeClearance: resolved(layout.trailingChromeClearance, trailingChromeClearance),
-                playerHeight: resolved(layout.playerHeight, playerHeight),
+                playerHeight: abs(layout.playerHeight - playerHeight) > 0.1 ? playerHeight : layout.playerHeight,
                 adaptiveMode: adaptiveMode,
                 playerColumnWidth: resolved(layout.playerColumnWidth, playerColumnWidth),
                 contentColumnWidth: resolved(layout.contentColumnWidth, contentColumnWidth))

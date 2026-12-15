@@ -46,6 +46,7 @@ import UIKit
     private var isUserLandscapeFullscreen = false
     private var verticalPlayerCollapseDelta: CGFloat = 0
     private var panStartCollapseDelta: CGFloat = 0
+    private var needsInitialPortraitStandardAspectCollapse = false
     private lazy var verticalCollapsePanGesture: UIPanGestureRecognizer = {
         let gesture = UIPanGestureRecognizer(target: self, action: #selector(handleVerticalCollapsePan(_:)))
         gesture.delegate = self
@@ -156,6 +157,13 @@ import UIKit
             self.setNeedsStatusBarAppearanceUpdate()
             if #available(iOS 27.1, *) { self.setNeedsUpdateOfVerticalBarConfiguration() }
         }.store(in: &cancellables)
+        dependencies.libraryStore.$liveRoomPortraitDefaultStandardAspectEnabled
+            .removeDuplicates()
+            .dropFirst()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] isEnabled in
+                self?.handlePortraitDefaultStandardAspectPreferenceChange(isEnabled)
+            }.store(in: &cancellables)
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (vc: LiveRoomShellViewController, _) in
             vc.updatePlaybackSystemChrome()
         }
@@ -377,6 +385,8 @@ import UIKit
         guard size.width > 0, size.height > 0 else {
             if isPortraitFullscreen, viewModel.playerViewModel != nil { return }
             actualVideoAspectRatio = nil
+            needsInitialPortraitStandardAspectCollapse = false
+            verticalPlayerCollapseDelta = 0
             viewModel.liveRotationSurfaceAlignmentState.updatePresentationSize(.zero)
             surfaceVideoAspectRatio = 16.0 / 9.0
             if isPortraitFullscreen { setPortraitFullscreen(false) }
@@ -385,14 +395,46 @@ import UIKit
             return }
         let nextAspectRatio = size.width / size.height
         guard nextAspectRatio.isFinite, nextAspectRatio > 0.1 else { return }
+        let wasPortrait = actualVideoAspectRatio.map {
+            $0 < LiveRoomVideoDetailLayoutPolicy.portraitAspectRatioThreshold
+        } ?? false
+        let isNowPortrait = nextAspectRatio < LiveRoomVideoDetailLayoutPolicy.portraitAspectRatioThreshold
         actualVideoAspectRatio = nextAspectRatio
         viewModel.liveRotationSurfaceAlignmentState.updatePresentationSize(size)
         surfaceVideoAspectRatio = nextAspectRatio
+        if isNowPortrait, !wasPortrait {
+            needsInitialPortraitStandardAspectCollapse =
+                dependencies.libraryStore.liveRoomPortraitDefaultStandardAspectEnabled
+            if !needsInitialPortraitStandardAspectCollapse { verticalPlayerCollapseDelta = 0 }
+        } else if !isNowPortrait {
+            needsInitialPortraitStandardAspectCollapse = false
+            verticalPlayerCollapseDelta = 0
+        }
         if isPortraitFullscreen, !isPortraitLiveVideo { setPortraitFullscreen(false) }
         updateOrientationLock()
         guard isViewLoaded else { return }
         refreshLivePresentationLayout()
         enterInitialPortraitFullscreenIfNeeded()
+    }
+    private func handlePortraitDefaultStandardAspectPreferenceChange(_ isEnabled: Bool) {
+        guard isPortraitLiveVideo else {
+            needsInitialPortraitStandardAspectCollapse = false
+            return
+        }
+        if !isEnabled {
+            needsInitialPortraitStandardAspectCollapse = false
+            return
+        }
+        guard isViewLoaded else {
+            needsInitialPortraitStandardAspectCollapse = true
+            return
+        }
+        if currentAdaptiveMode == .compactStacked, verticalPlayerCollapseDelta <= 0.5 {
+            needsInitialPortraitStandardAspectCollapse = true
+            applyLayout()
+        } else if currentAdaptiveMode != .compactStacked {
+            needsInitialPortraitStandardAspectCollapse = true
+        }
     }
     private func enterInitialPortraitFullscreenIfNeeded() {
         guard isViewActive, !isSystemRotationTransitioning,
@@ -521,6 +563,20 @@ import UIKit
     }
     private func liveRoomPlayerFrame(in bounds: CGRect, safeAreaTop: CGFloat, safeAreaBottom: CGFloat) -> CGRect {
         let metrics = collapsedPlayerMetrics(in: bounds, safeTop: safeAreaTop, safeBottom: safeAreaBottom)
+        if needsInitialPortraitStandardAspectCollapse {
+            let initialDelta = LiveRoomPortraitCollapsePolicy.initialCollapseDelta(
+                adaptiveMode: .compactStacked,
+                videoAspectRatio: actualVideoAspectRatio,
+                maxCollapse: metrics.maxCollapse,
+                defaultStandardAspectEnabled: dependencies.libraryStore.liveRoomPortraitDefaultStandardAspectEnabled
+            )
+            if initialDelta > 0.5 {
+                verticalPlayerCollapseDelta = initialDelta
+                needsInitialPortraitStandardAspectCollapse = false
+            } else if !dependencies.libraryStore.liveRoomPortraitDefaultStandardAspectEnabled || !isPortraitLiveVideo {
+                needsInitialPortraitStandardAspectCollapse = false
+            }
+        }
         verticalPlayerCollapseDelta = min(max(verticalPlayerCollapseDelta, 0), metrics.maxCollapse)
         let height = max(metrics.minimumHeight, metrics.expandedHeight - verticalPlayerCollapseDelta)
         return CGRect(x: bounds.minX, y: bounds.minY + safeAreaTop, width: bounds.width, height: height)
@@ -534,10 +590,13 @@ import UIKit
         let translationY = gesture.translation(in: view).y
         let velocityY = gesture.velocity(in: view).y
         switch gesture.state {
-        case .began: panStartCollapseDelta = verticalPlayerCollapseDelta
+        case .began:
+            needsInitialPortraitStandardAspectCollapse = false
+            panStartCollapseDelta = verticalPlayerCollapseDelta
         case .changed:
             verticalPlayerCollapseDelta = min(max(panStartCollapseDelta - translationY, 0), metrics.maxCollapse)
             applyLayout(forBoundsSize: view.bounds.size, publishesContentLayout: true)
+            contentHost.view.layoutIfNeeded()
         case .ended, .cancelled:
             let shouldCollapse =
                 abs(velocityY) > 250 ? velocityY < 0 : verticalPlayerCollapseDelta >= metrics.maxCollapse * 0.5
@@ -852,14 +911,45 @@ import UIKit
         }
         return result
     }
+    private func touchedChatScrollView(at pointInView: CGPoint) -> UIScrollView? {
+        for scrollView in scrollViews(in: contentHost.view) where !scrollView.isHidden && scrollView.alpha > 0.01 {
+            let frameInView = scrollView.convert(scrollView.bounds, to: view)
+            if frameInView.contains(pointInView) {
+                return scrollView
+            }
+        }
+        return nil
+    }
+    private func isContentScrollViewPanGesture(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard let scrollView = gestureRecognizer.view as? UIScrollView,
+              gestureRecognizer === scrollView.panGestureRecognizer
+        else { return false }
+        return scrollView.isDescendant(of: contentHost.view)
+    }
 }
 
 extension LiveRoomShellViewController: UIGestureRecognizerDelegate {
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         if gestureRecognizer === verticalCollapsePanGesture {
-            guard currentAdaptiveMode == .compactStacked else { return false }
-            let velocity = verticalCollapsePanGesture.velocity(in: view)
-            return abs(velocity.y) > abs(velocity.x)
+            let metrics = collapsedPlayerMetrics(
+                in: view.bounds,
+                safeTop: isDuoFoldedCoverDisplay ? 0 : view.safeAreaInsets.top,
+                safeBottom: view.safeAreaInsets.bottom)
+            let location = verticalCollapsePanGesture.location(in: view)
+            let chatScrollView = touchedChatScrollView(at: location)
+            let isAtTop: Bool = if let chatScrollView {
+                chatScrollView.contentOffset.y <= -chatScrollView.adjustedContentInset.top + 2.0
+            } else {
+                true
+            }
+            return LiveRoomPortraitCollapsePolicy.shouldCaptureVerticalPan(
+                adaptiveMode: currentAdaptiveMode,
+                maxCollapse: metrics.maxCollapse,
+                currentCollapseDelta: verticalPlayerCollapseDelta,
+                velocity: verticalCollapsePanGesture.velocity(in: view),
+                isTouchInsideScrollView: chatScrollView != nil,
+                isScrollViewAtTop: isAtTop
+            )
         }
         guard isSystemBackGesture(gestureRecognizer) else { return true }
         guard !isLiveFullscreenActive,
@@ -873,8 +963,19 @@ extension LiveRoomShellViewController: UIGestureRecognizerDelegate {
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive _: UITouch) -> Bool {
         isSystemBackGesture(gestureRecognizer) ? !isLiveFullscreenActive : true
     }
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer
+    ) -> Bool {
+        gestureRecognizer === verticalCollapsePanGesture && isContentScrollViewPanGesture(otherGestureRecognizer)
+    }
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
         shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+        if (gestureRecognizer === verticalCollapsePanGesture && isContentScrollViewPanGesture(otherGestureRecognizer))
+            || (otherGestureRecognizer === verticalCollapsePanGesture && isContentScrollViewPanGesture(gestureRecognizer))
+        {
+            return false
+        }
         guard isSystemBackGesture(gestureRecognizer) || isSystemBackGesture(otherGestureRecognizer) else { return true }
         return !(gestureRecognizer is UITapGestureRecognizer || otherGestureRecognizer is UITapGestureRecognizer)
     }

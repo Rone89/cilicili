@@ -199,6 +199,8 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
     @Published private(set) var videoDetailSwipeTabSwitchEnabled = defaultVideoDetailSwipeTabSwitchEnabled
     @Published private(set) var videoDetailPortraitDefaultStandardAspectEnabled =
         defaultVideoDetailPortraitDefaultStandardAspectEnabled
+    @Published private(set) var liveRoomPortraitDefaultStandardAspectEnabled =
+        defaultLiveRoomPortraitDefaultStandardAspectEnabled
     @Published private(set) var videoDetailDefaultContentTab: VideoDetailContentTab =
         defaultVideoDetailDefaultContentTab
     @Published private(set) var videoPlaybackOrder: VideoPlaybackOrder = .pause
@@ -343,6 +345,8 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
     private static let videoDetailSwipeTabSwitchEnabledKey = "cc.bili.videoDetail.swipeTabSwitchEnabled.v1"
     private static let videoDetailPortraitDefaultStandardAspectEnabledKey =
         "cc.bili.videoDetail.portraitDefaultStandardAspectEnabled.v1"
+    private static let liveRoomPortraitDefaultStandardAspectEnabledKey =
+        "cc.bili.live.portraitDefaultStandardAspectEnabled.v1"
     private static let videoDetailDefaultContentTabKey = "cc.bili.videoDetail.defaultContentTab.v1"
     private static let videoPlaybackOrderKey = "cc.bili.playback.videoPlaybackOrder.v1"
     private static let videoListenPlaybackOrderKey = "cc.bili.playback.videoListenPlaybackOrder.v1"
@@ -479,6 +483,7 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
     nonisolated static let defaultVideoDetailDefaultExpandDescriptionEnabled = false
     nonisolated static let defaultVideoDetailSwipeTabSwitchEnabled = true
     nonisolated static let defaultVideoDetailPortraitDefaultStandardAspectEnabled = true
+    nonisolated static let defaultLiveRoomPortraitDefaultStandardAspectEnabled = true
     nonisolated static let defaultVideoDetailDefaultContentTab: VideoDetailContentTab = .detail
     nonisolated static func storedVideoDetailDefaultContentTab(in userDefaults: UserDefaults = .standard)
         -> VideoDetailContentTab {
@@ -775,6 +780,9 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
         videoDetailPortraitDefaultStandardAspectEnabled = Self.boolValue(
             forKey: Self.videoDetailPortraitDefaultStandardAspectEnabledKey, in: userDefaults)
             ?? Self.defaultVideoDetailPortraitDefaultStandardAspectEnabled
+        liveRoomPortraitDefaultStandardAspectEnabled = Self.boolValue(
+            forKey: Self.liveRoomPortraitDefaultStandardAspectEnabledKey, in: userDefaults)
+            ?? Self.defaultLiveRoomPortraitDefaultStandardAspectEnabled
         videoDetailDefaultContentTab = Self.storedVideoDetailDefaultContentTab(in: userDefaults)
         videoPlaybackOrder = readRaw(Self.videoPlaybackOrderKey, default: .pause)
         videoListenPlaybackOrder = readRaw(Self.videoListenPlaybackOrderKey, default: .sequential)
@@ -1351,6 +1359,10 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
     func setVideoDetailPortraitDefaultStandardAspectEnabled(_ isEnabled: Bool) {
         store(\.videoDetailPortraitDefaultStandardAspectEnabled, isEnabled,
             key: Self.videoDetailPortraitDefaultStandardAspectEnabledKey)
+    }
+    func setLiveRoomPortraitDefaultStandardAspectEnabled(_ isEnabled: Bool) {
+        store(\.liveRoomPortraitDefaultStandardAspectEnabled, isEnabled,
+            key: Self.liveRoomPortraitDefaultStandardAspectEnabledKey)
     }
     func setVideoDetailDefaultContentTab(_ tab: VideoDetailContentTab) {
         storeRaw(\.videoDetailDefaultContentTab, tab, key: Self.videoDetailDefaultContentTabKey)

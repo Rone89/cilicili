@@ -17,6 +17,24 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.2）
 
+### 本轮更新（2026-12-15：新增「竖屏直播默认 16:9 窗口」开关（默认开启，排除 Duo 内屏横屏与 iPad 横屏分栏）并彻底消除拖动弹幕区缩放竖屏直播窗口时的相对滚动，Build 1004）
+- **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（本地提交检查点，未推送）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2`、`CURRENT_PROJECT_VERSION = 1004`。
+- **已实现改动**：
+  1. **「竖屏直播默认 16:9 窗口」开关与我的页入口**（`bili/Sources/Storage/LibraryStore.swift`、`bili/Sources/Features/Mine/MineSettingsViews.swift`、`bili/Sources/Features/Mine/MineView.swift`）：
+     - `LibraryStore` 新增 `liveRoomPortraitDefaultStandardAspectEnabled`（默认 `true`，存储键 `cc.bili.live.portraitDefaultStandardAspectEnabled.v1`）。
+     - 在「我的 → 详情与评论」中紧邻「竖屏视频默认 16:9 窗口」添加「竖屏直播默认 16:9 窗口」开关，并同步加入 `MineSearchCatalog` 搜索关键词。
+  2. **竖屏直播默认顶部 16:9 与下拉扩大/上拉收缩**（`bili/Sources/Features/Live/LivePlaybackDiagnosticsSheet.swift`、`LiveRoomShellViewController.swift`）：
+     - 新增 `LiveRoomPortraitCollapsePolicy.initialCollapseDelta(...)`：除 Duo 内屏横屏与 iPad 横屏的 `.twoColumnSplit` 分栏及全屏外，仅在 `.compactStacked` 模式下，当竖屏直播流分辨率就绪且开关开启时默认收敛为顶部 16:9（`verticalPlayerCollapseDelta = maxCollapse`）；下拉可平滑放大视频区域，上拉最小收回到顶部 16:9，并实时响应开关变化。
+  3. **消除拖动弹幕区缩放竖屏窗口时的相对滚动**（`bili/Sources/Features/Live/LivePlaybackDiagnosticsSheet.swift`、`LiveRoomShellViewController.swift`、`LiveRoomShellContentView.swift`）：
+     - 根因：`LiveRoomShellViewController` 原 `shouldRecognizeSimultaneouslyWith` 对非返回手势一律返回 `true`，导致 `verticalCollapsePanGesture` 与弹幕 `UIScrollView.panGestureRecognizer` 同时响应并产生相对位移与松手惯性滚动。
+     - 修复：新增 `LiveRoomPortraitCollapsePolicy.shouldCaptureVerticalPan(...)`，按触摸区域、拖动方向、弹幕是否已在顶部及当前展开度精准裁决接管时机；通过 `gestureRecognizer(_:shouldBeRequiredToFailBy:)` 优先让缩放手势先判，且禁止与 `contentHost` 内 `UIScrollView.panGestureRecognizer` 同时识别，拖动时同步刷新 `contentHost.view.layoutIfNeeded()` 并将 `playerHeight` 变化阈值收细至 `0.1 pt`，实现 1:1 贴手无相对滚动缩放。
+  4. **补充单元测试**（`biliTests/AppleHIGPartFourDynamicArticleLiveTests.swift`）：
+     - 新增 `testLivePortraitDefaultStandardAspectToggleAndExclusivePanResizePolicy`，校验开关默认值与持久化、设置搜索命中、`.compactStacked` vs `.twoColumnSplit` 初始收敛规则，以及 16:9 / 展开态 / 弹幕在顶 / 历史弹幕滚动 / 横滑返回等全场景互斥接管判定。
+- **已验证结果**（共享 `Xcode-27` 缓存，`iPhone Duo` 模拟器，Build `1004`）：
+  - `AppleHIGPartFourDynamicArticleLiveTests`（5/5）、`LiveDanmakuRenderStoreTests`（19/19）与 `LiveRoomPlaybackLifecycleTests`（11/11）共 **35/35 PASSED**（`** TEST SUCCEEDED **`）。
+- **待真机 / 模拟器安装验收**：
+  - 本轮 Build `1004`（含 Build `1003` 直播 Wi-Fi/蜂窝默认画质 + Build `1004` 竖屏直播默认 16:9 窗口与防相对滚动）尚未安装至真机 `RCe2027` 或 `iPhone Duo` 模拟器（双端当前运行 Build `1002`），待用户需要安装时按规则保持构建号部署验收。
+
 ### 本轮更新（2026-12-15：我的页「播放设置」新增直播默认画质选项，区分 Wi-Fi 与蜂窝网络并接入直播选质链路，Build 1003）
 - **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`（本地提交检查点，未推送）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2`、`CURRENT_PROJECT_VERSION = 1003`。
 - **已实现改动**：

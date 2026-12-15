@@ -532,6 +532,12 @@ struct MineDetailAndCommentSettingsSection: View {
                 get: { libraryStore.videoDetailPortraitDefaultStandardAspectEnabled },
                 set: { libraryStore.setVideoDetailPortraitDefaultStandardAspectEnabled($0) }
             ).accessibilityIdentifier("settings.display.videoDetailPortraitDefaultStandardAspect")
+            MineSettingsToggle(
+                "竖屏直播默认 16:9 窗口",
+                info: "开启后，除 iPhone Duo 内屏横屏与 iPad 横屏分栏外，竖屏直播进入时默认仅显示顶部 16:9 画面区域；下拉可扩大视频窗口，上拉最小收缩至顶部 16:9 区域。",
+                get: { libraryStore.liveRoomPortraitDefaultStandardAspectEnabled },
+                set: { libraryStore.setLiveRoomPortraitDefaultStandardAspectEnabled($0) }
+            ).accessibilityIdentifier("settings.display.liveRoomPortraitDefaultStandardAspect")
             MineSettingsMenuPicker(
                 "进入视频页默认打开", info: "选择进入视频播放页时默认展示简介页还是评论页，默认打开简介页。",
                 get: { libraryStore.videoDetailDefaultContentTab },
