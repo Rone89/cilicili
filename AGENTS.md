@@ -9,7 +9,7 @@ Follow [the local device workflow](docs/local-device-development.md): daily code
 # Version & build number rules
 
 - Before building/compiling new code changes (simulator/device `xcodebuild` or release IPA build), increment `CURRENT_PROJECT_VERSION` by 1 across all 6 target build configurations in `bili.xcodeproj/project.pbxproj`.
-- **Do NOT increment `CURRENT_PROJECT_VERSION` when a request only installs to the physical device** (e.g., `安装真机` with no new code changes in that turn, even if a fresh device compile is required) or when re-signing an existing `.app` without recompiling (`SKIP_BUILD=1`).
+- **Do NOT increment `CURRENT_PROJECT_VERSION` when a request only installs to the physical device or simulator without code changes** (e.g., `安装真机`, `安装模拟器`, `安装 duo`, even if a fresh compile is required) or when re-signing an existing `.app` without recompiling (`SKIP_BUILD=1`).
 - Keep `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` synchronized across `bili`, `biliTests`, and `biliUITests` (both Debug and Release).
 
 # Xcode build cache rules
