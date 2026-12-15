@@ -17,6 +17,28 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.1）
 
+### 本轮更新（2026-12-15：独立 worktree 开发首页「每日必看」一期 MVP——纯原生本地画像打分引擎、全站/分区榜与每周必看接口、当日防重复秒级换一批，Build 1009）
+- **分支与版本**：独立 worktree `/Users/rayc/Desktop/ccswift/.worktrees/daily-picks`，分支 `feat/daily-picks-mvp`（基于 `a4b2df87` / `v2.2.1`，本地提交检查点，未推送、未合入 `main`）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.1`、`CURRENT_PROJECT_VERSION = 1009`。
+- **已实现改动（独立原创原生 Swift 设计，纯本地只读信号）**：
+  1. **分区映射、核心模型与本地磁盘存储**（`bili/Sources/Features/DailyPicks/DailyPicksModels.swift`、`DailyPicksStore.swift`）：
+     - 建立覆盖 B 站主要一级/叶子分区的 `DailyPicksRegion` 映射表（支持 `tid` 与 `tname` 兜底识别）及 `DailyPicksSignalEntry` / `DailyPicksCandidate` / `DailyPicksSnapshot` / `DailyPicksDailyPoolCache` 编解码模型。
+     - `DailyPicksDiskStore` 将当日清单与候选池原子持久化到 `Application Support/DailyPicks/daily-picks-state-v1.json`（与 `UserDefaults` 隔离，按自然日 `dayKey` 与登录账号隔离，支持一键清空）。
+  2. **纯原生多因子画像与打分引擎**（`bili/Sources/Features/DailyPicks/DailyPicksScoringEngine.swift`）：
+     - `DailyPicksProfileBuilder` 融合近 90 天观看历史（14 天半衰期时间衰减 + 近 7 天加权 + 完播率加权 + 时长偏好）、收藏夹、稍后再看与关注列表，生成分区、UP 主、标题关键词偏好向量。
+     - `DailyPicksScoringEngine` 排除本机与远端已看视频、已屏蔽推荐 UP、充电专属视频及当日已展示批次；综合「个人兴趣 + 贝叶斯平滑互动质量 + 榜单/每周必看/多源收敛权重 + 新鲜度 + 时长贴合度」打分，生成简洁中文推荐理由，并按跨区/同 UP 多样化约束输出 6 条「今日必看」与最多 5 个按兴趣排序的「分区精选」（每区 `2–5` 条，默认 `3` 条）。
+  3. **只读榜单接口与两阶段容错管线**（`bili/Sources/Services/BiliAPIClient+DailyPicks.swift`、`bili/Sources/Features/DailyPicks/DailyPicksViewModel.swift`、`bili/Sources/Storage/LibraryStore.swift`）：
+     - 新增 `/x/web-interface/ranking/v2`（WBI 签名全站/分区榜）、`/x/web-interface/popular/series/{list,one}`（每周必看）、带 `tid/tname` 的热门/历史采样以及不干扰首页游标的轻量推荐采样，并接入 `DailyPicksAPIClientProtocol` 便于单测 Mock。
+     - `DailyPicksPipeline` 分两阶段并发拉取并支持任意单源失败优雅降级；`DailyPicksViewModel` 同日重进零请求秒级还原、点「换一批」基于当日候选池零请求去重切批，并实时响应屏蔽 UP 列表与账号切换；`LibraryStore` 新增 `dailyPicksPerRegionCount`（`cc.bili.dailyPicks.itemsPerRegion.v1`）。
+  4. **首页页签体系与原生界面集成**（`bili/Sources/Features/DailyPicks/DailyPicksView.swift`、`bili/Sources/Features/Home/HomeView.swift`、`HomeTopBar.swift`、`bili/Sources/App/RootTabView.swift`、`bili/Sources/Features/Mine/MineSettingsViews.swift`、`MineView.swift`）：
+     - 在 `HomePageOption` / `HomePageSelection` 新增 `.dailyPicks`（「每日必看」，`sparkles` 图标，默认排在「推荐」之后，可在「首页自定义」调整顺序、隐藏或设为默认页），并将 `RootTabView` / `HomeView` 原 `showsLiveFeed` 布尔值升级为统一 `HomePageSelection` 绑定。
+     - `DailyPicksView` 完整复用首页 4 套布局、`VideoCoverAspectRatio` 自定义封面比例、按压预加载、右键菜单（稍后再看/UP 空间/复制/分享）、滚动顶栏胶囊联动与骨架屏；顶栏提供「换一批」与设置菜单（每区 2–5 条、重新拉取、重置今日批次、清空本地缓存）；`MineSearchCatalog` 增补「每日必看」「每日推荐」搜索关键词。
+  5. **单元测试覆盖**（`biliTests/DailyPicksTests.swift`、`HomeFeedModeSwitchTests.swift`、`AppleHIGPartFifteenCraftTests.swift`）：
+     - 新增 5 组端到端单测覆盖分区映射、画像权重、去重屏蔽与多样化打分、磁盘隔离存储及 Mock 管线（含单源降级、同日零请求还原、不重复换一批、每区条数调整与重置清理）。
+- **已验证结果**（共享 `Xcode-27` 缓存，`iPhone Duo` 模拟器，Build `1009`）：
+  - `DailyPicksTests`（5/5）、`HomeFeedModeSwitchTests`（8/8）、`AppleHIGPartFifteenCraftTests`（4/4）与 `MineSearchCatalogTests` 全部通过（`** TEST EXECUTE SUCCEEDED **`）。
+- **待设备安装与目视验收**：
+  - 本轮仅在独立 worktree `feat/daily-picks-mvp` 完成实现、编译与模拟器单元测试，尚未安装至真机 `RCe2027` 或 `iPhone Duo` 模拟器实机预览，待用户确认后可部署体验或按需继续开发二期（24h 增长榜 / 我的标签画像）。
+
 ### 本轮更新（2026-12-15：升级版本至 2.2.1、推送至 main 并发布 GitHub Release v2.2.1，Build 1008）
 - **分支与版本**：主仓 `/Users/rayc/Desktop/ccswift`，分支 `main`，标签 `v2.2.1`；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.1`、`CURRENT_PROJECT_VERSION = 1008`。
 - **发布产物与校验**：

@@ -1,0 +1,371 @@
+import Foundation
+
+/// Native Bilibili primary region catalog used by Daily Picks for affinity grouping and regional chart fetching.
+nonisolated struct DailyPicksRegion: Identifiable, Hashable, Codable, Sendable {
+    let id: Int
+    let title: String
+    let systemImage: String
+    let supportsRankingChart: Bool
+
+    static let other = DailyPicksRegion(
+        id: 0, title: "精选", systemImage: "sparkles", supportsRankingChart: false)
+
+    static let allPrimary: [DailyPicksRegion] = [
+        DailyPicksRegion(id: 1, title: "动画", systemImage: "sparkles.tv", supportsRankingChart: true),
+        DailyPicksRegion(id: 3, title: "音乐", systemImage: "music.note", supportsRankingChart: true),
+        DailyPicksRegion(id: 129, title: "舞蹈", systemImage: "figure.dance", supportsRankingChart: true),
+        DailyPicksRegion(id: 4, title: "游戏", systemImage: "gamecontroller", supportsRankingChart: true),
+        DailyPicksRegion(id: 36, title: "知识", systemImage: "book.closed", supportsRankingChart: true),
+        DailyPicksRegion(id: 188, title: "科技", systemImage: "cpu", supportsRankingChart: true),
+        DailyPicksRegion(id: 234, title: "运动", systemImage: "figure.run", supportsRankingChart: true),
+        DailyPicksRegion(id: 223, title: "汽车", systemImage: "car", supportsRankingChart: true),
+        DailyPicksRegion(id: 160, title: "生活", systemImage: "cup.and.saucer", supportsRankingChart: true),
+        DailyPicksRegion(id: 211, title: "美食", systemImage: "fork.knife", supportsRankingChart: true),
+        DailyPicksRegion(id: 217, title: "动物圈", systemImage: "pawprint", supportsRankingChart: true),
+        DailyPicksRegion(id: 119, title: "鬼畜", systemImage: "waveform.path.ecg", supportsRankingChart: true),
+        DailyPicksRegion(id: 155, title: "时尚", systemImage: "tshirt", supportsRankingChart: true),
+        DailyPicksRegion(id: 5, title: "娱乐", systemImage: "star", supportsRankingChart: true),
+        DailyPicksRegion(id: 181, title: "影视", systemImage: "film", supportsRankingChart: true),
+        DailyPicksRegion(id: 177, title: "纪录片", systemImage: "video", supportsRankingChart: false),
+        DailyPicksRegion(id: 13, title: "番剧", systemImage: "play.tv", supportsRankingChart: false),
+        DailyPicksRegion(id: 167, title: "国创", systemImage: "sparkles.rectangle.stack", supportsRankingChart: false),
+    ]
+
+    /// Balanced default primary regions used when a user is signed out or has sparse local history.
+    static let coldStartRankingRegionIDs: [Int] = [36, 188, 4, 160, 181]
+
+    private static let byID: [Int: DailyPicksRegion] = Dictionary(
+        uniqueKeysWithValues: allPrimary.map { ($0.id, $0) })
+
+    /// Maps common Bilibili leaf region IDs (`tid`) to their primary region ID.
+    private static let leafToPrimaryID: [Int: Int] = [
+        // 动画 (1)
+        24: 1, 25: 1, 47: 1, 210: 1, 86: 1, 253: 1, 257: 1, 27: 1,
+        // 番剧 (13)
+        32: 13, 33: 13, 51: 13, 152: 13,
+        // 国创 (167)
+        153: 167, 168: 167, 169: 167, 195: 167, 170: 167,
+        // 音乐 (3)
+        28: 3, 31: 3, 30: 3, 194: 3, 59: 3, 193: 3, 29: 3, 130: 3, 243: 3, 244: 3, 265: 3, 266: 3, 267: 3,
+        // 舞蹈 (129)
+        20: 129, 198: 129, 199: 129, 200: 129, 255: 129, 154: 129, 156: 129,
+        // 游戏 (4)
+        17: 4, 171: 4, 172: 4, 65: 4, 173: 4, 121: 4, 136: 4, 19: 4,
+        // 知识 (36)
+        201: 36, 124: 36, 228: 36, 207: 36, 208: 36, 209: 36, 229: 36, 122: 36,
+        // 科技 (188)
+        95: 188, 230: 188, 231: 188, 232: 188, 233: 188, 189: 188, 190: 188, 191: 188,
+        // 运动 (234)
+        235: 234, 249: 234, 164: 234, 236: 234, 237: 234, 238: 234,
+        // 汽车 (223)
+        258: 223, 245: 223, 246: 223, 247: 223, 248: 223, 240: 223, 227: 223, 176: 223,
+        // 生活 (160)
+        138: 160, 250: 160, 251: 160, 239: 160, 161: 160, 162: 160, 21: 160, 254: 160,
+        // 美食 (211)
+        76: 211, 212: 211, 213: 211, 214: 211, 215: 211,
+        // 动物圈 (217)
+        218: 217, 219: 217, 220: 217, 221: 217, 222: 217, 75: 217,
+        // 鬼畜 (119)
+        22: 119, 26: 119, 126: 119, 216: 119, 127: 119,
+        // 时尚 (155)
+        157: 155, 252: 155, 158: 155, 159: 155,
+        // 娱乐 (5)
+        71: 5, 241: 5, 242: 5, 137: 5, 262: 5, 263: 5, 264: 5,
+        // 影视 (181)
+        182: 181, 183: 181, 85: 181, 184: 181, 256: 181, 259: 181, 260: 181,
+        // 纪录片 (177)
+        37: 177, 178: 177, 179: 177, 180: 177,
+    ]
+
+    /// Fallback matching from Bilibili `tname` / history `tag_name` strings when `tid` is absent or newly added.
+    private static let nameKeywordToPrimaryID: [(keywords: [String], id: Int)] = [
+        (["数码", "电脑", "软件", "硬件", "极客", "科技", "AI", "人工智能", "编程", "开发", "手机", "装机"], 188),
+        (["科学", "科普", "人文", "历史", "财经", "商业", "校园", "职业", "职场", "野生技术", "知识", "社科", "设计"], 36),
+        (["单机", "电竞", "手机游戏", "网络游戏", "桌游", "音游", "游戏", "Mugen", "GMV"], 4),
+        (["搞笑", "日常", "家居", "手工", "绘画", "出行", "生活", "VLOG", "vlog", "亲子"], 160),
+        (["美食", "探店", "测评", "做饭", "烘焙", "厨艺", "田园美食"], 211),
+        (["影视", "电影", "剧集", "预告", "影评", "短片", "配音"], 181),
+        (["音乐", "翻唱", "演奏", "MV", "乐评", "原创音乐", "VOCALOID", "电音", "说唱"], 3),
+        (["动画", "MAD", "AMV", "MMD", "手书", "动漫", "二次元", "特摄", "手办"], 1),
+        (["番剧", "连载动画", "完结动画"], 13),
+        (["国创", "国产动画", "国产原创", "布袋戏"], 167),
+        (["舞蹈", "宅舞", "街舞", "翻跳", "中国舞"], 129),
+        (["汽车", "赛车", "机车", "摩托", "改装", "新能源"], 223),
+        (["运动", "篮球", "足球", "健身", "竞技", "田径", "羽毛球", "乒乓球", "滑雪"], 234),
+        (["喵星人", "汪星人", "动物", "萌宠", "宠物", "猫", "狗", "爬宠"], 217),
+        (["鬼畜", "音MAD", "人力VOCALOID"], 119),
+        (["美妆", "穿搭", "仿妆", "时尚", "潮流", "护肤"], 155),
+        (["综艺", "明星", "娱乐", "八卦", "粉丝创作"], 5),
+        (["纪录片", "自然", "人文历史", "探险"], 177),
+    ]
+
+    static func primary(for id: Int) -> DailyPicksRegion? {
+        if let direct = byID[id] { return direct }
+        if let mapped = leafToPrimaryID[id] { return byID[mapped] }
+        return nil
+    }
+
+    static func resolve(tid: Int?, tname: String?) -> DailyPicksRegion {
+        if let tid, tid > 0, let matched = primary(for: tid) {
+            return matched
+        }
+        if let rawName = tname?.trimmingCharacters(in: .whitespacesAndNewlines), !rawName.isEmpty {
+            if let exact = allPrimary.first(where: { $0.title == rawName }) {
+                return exact
+            }
+            let lower = rawName.lowercased()
+            for entry in nameKeywordToPrimaryID {
+                if entry.keywords.contains(where: { lower.contains($0.lowercased()) }),
+                    let matched = byID[entry.id]
+                {
+                    return matched
+                }
+            }
+        }
+        return .other
+    }
+}
+
+nonisolated enum DailyPicksSourceKind: Hashable, Codable, Sendable {
+    case popular
+    case ranking(regionID: Int)
+    case weekly
+    case recommend
+    case related
+
+    var shortLabel: String {
+        switch self {
+        case .popular: "热门"
+        case .ranking(let regionID):
+            regionID == 0 ? "全站榜" : "\(DailyPicksRegion.primary(for: regionID)?.title ?? "分区")榜"
+        case .weekly: "每周必看"
+        case .recommend: "推荐"
+        case .related: "延伸"
+        }
+    }
+}
+
+nonisolated enum DailyPicksSignalKind: String, Codable, Hashable, Sendable {
+    case history
+    case favorite
+    case watchLater
+    case following
+}
+
+nonisolated struct DailyPicksSignalEntry: Codable, Hashable, Sendable {
+    let bvid: String?
+    let aid: Int?
+    let title: String
+    let ownerMID: Int?
+    let ownerName: String?
+    let tid: Int?
+    let tname: String?
+    let duration: Int?
+    let timestamp: Date
+    let completionRatio: Double?
+    let kind: DailyPicksSignalKind
+}
+
+/// Compact Codable video representation stored inside Daily Picks snapshots and daily candidate caches.
+nonisolated struct DailyPicksStoredVideo: Codable, Hashable, Sendable {
+    let bvid: String
+    let aid: Int?
+    let title: String
+    let pic: String?
+    let desc: String?
+    let duration: Int?
+    let pubdate: Int?
+    let ownerMID: Int?
+    let ownerName: String?
+    let ownerFace: String?
+    let view: Int?
+    let danmaku: Int?
+    let reply: Int?
+    let like: Int?
+    let coin: Int?
+    let favorite: Int?
+    let cid: Int?
+    let isChargingExclusive: Bool
+
+    init(video: VideoItem) {
+        self.bvid = video.bvid
+        self.aid = video.aid
+        self.title = video.title
+        self.pic = video.pic
+        self.desc = video.desc
+        self.duration = video.duration
+        self.pubdate = video.pubdate
+        self.ownerMID = video.owner?.mid
+        self.ownerName = video.owner?.name
+        self.ownerFace = video.owner?.face
+        self.view = video.stat?.view
+        self.danmaku = video.stat?.danmaku
+        self.reply = video.stat?.reply
+        self.like = video.stat?.like
+        self.coin = video.stat?.coin
+        self.favorite = video.stat?.favorite
+        self.cid = video.cid
+        self.isChargingExclusive = video.isChargingExclusive
+    }
+
+    func toVideoItem(recommendReasonOverride: String? = nil) -> VideoItem {
+        let owner: VideoOwner? =
+            (ownerMID != nil || ownerName != nil || ownerFace != nil)
+            ? VideoOwner(mid: ownerMID ?? 0, name: ownerName ?? "", face: ownerFace) : nil
+        let stat: VideoStat? =
+            (view != nil || danmaku != nil || reply != nil || like != nil || coin != nil || favorite != nil)
+            ? VideoStat(view: view, danmaku: danmaku, reply: reply, like: like, coin: coin, favorite: favorite) : nil
+        return VideoItem(
+            bvid: bvid, aid: aid, title: title, pic: pic, desc: desc, duration: duration, pubdate: pubdate,
+            owner: owner, stat: stat, cid: cid, pages: nil, dimension: nil,
+            recommendReason: recommendReasonOverride, isChargingExclusive: isChargingExclusive)
+    }
+}
+
+nonisolated struct DailyPicksCandidate: Codable, Hashable, Sendable {
+    let video: DailyPicksStoredVideo
+    let tid: Int?
+    let tname: String?
+    let sources: [DailyPicksSourceKind]
+    let rankPosition: Int?
+    let weeklyIssueTitle: String?
+
+    var bvid: String { video.bvid }
+
+    func merged(with other: DailyPicksCandidate) -> DailyPicksCandidate {
+        var combinedSources = sources
+        for source in other.sources where !combinedSources.contains(source) {
+            combinedSources.append(source)
+        }
+        let bestRank: Int? = switch (rankPosition, other.rankPosition) {
+        case (let lhs?, let rhs?): min(lhs, rhs)
+        case (let lhs?, nil): lhs
+        case (nil, let rhs?): rhs
+        case (nil, nil): nil
+        }
+        let richerVideo = DailyPicksStoredVideo(
+            video: VideoItem(
+                bvid: video.bvid, aid: video.aid ?? other.video.aid,
+                title: video.title.isEmpty ? other.video.title : video.title,
+                pic: video.pic ?? other.video.pic,
+                desc: video.desc ?? other.video.desc,
+                duration: video.duration ?? other.video.duration,
+                pubdate: video.pubdate ?? other.video.pubdate,
+                owner: (video.ownerMID ?? 0) > 0
+                    ? VideoOwner(
+                        mid: video.ownerMID ?? 0,
+                        name: video.ownerName ?? other.video.ownerName ?? "",
+                        face: video.ownerFace ?? other.video.ownerFace)
+                    : other.video.toVideoItem().owner,
+                stat: VideoStat(
+                    view: maxOptional(video.view, other.video.view),
+                    danmaku: maxOptional(video.danmaku, other.video.danmaku),
+                    reply: maxOptional(video.reply, other.video.reply),
+                    like: maxOptional(video.like, other.video.like),
+                    coin: maxOptional(video.coin, other.video.coin),
+                    favorite: maxOptional(video.favorite, other.video.favorite)),
+                cid: video.cid ?? other.video.cid, pages: nil, dimension: nil,
+                isChargingExclusive: video.isChargingExclusive || other.video.isChargingExclusive))
+        return DailyPicksCandidate(
+            video: richerVideo,
+            tid: (tid ?? 0) > 0 ? tid : other.tid,
+            tname: (tname?.isEmpty == false) ? tname : other.tname,
+            sources: combinedSources,
+            rankPosition: bestRank,
+            weeklyIssueTitle: weeklyIssueTitle ?? other.weeklyIssueTitle)
+    }
+
+    private func maxOptional(_ lhs: Int?, _ rhs: Int?) -> Int? {
+        switch (lhs, rhs) {
+        case (let a?, let b?): max(a, b)
+        case (let a?, nil): a
+        case (nil, let b?): b
+        case (nil, nil): nil
+        }
+    }
+}
+
+nonisolated struct DailyPicksScoredVideo: Identifiable, Codable, Hashable, Sendable {
+    var id: String { video.bvid }
+    let video: DailyPicksStoredVideo
+    let primaryRegionID: Int
+    let primaryRegionTitle: String
+    let score: Double
+    let reasonText: String
+    let sourceLabels: [String]
+
+    var videoItem: VideoItem {
+        video.toVideoItem(recommendReasonOverride: reasonText)
+    }
+}
+
+nonisolated struct DailyPicksSection: Identifiable, Codable, Hashable, Sendable {
+    var id: Int { regionID }
+    let regionID: Int
+    let title: String
+    let systemImage: String
+    let affinityScore: Double
+    let items: [DailyPicksScoredVideo]
+}
+
+nonisolated struct DailyPicksProfileSummary: Codable, Equatable, Sendable {
+    let historySampleCount: Int
+    let favoriteCount: Int
+    let watchLaterCount: Int
+    let followingCount: Int
+    let topRegionTitles: [String]
+    let preferredDurationSeconds: Int?
+
+    var totalSignalCount: Int {
+        historySampleCount + favoriteCount + watchLaterCount + followingCount
+    }
+}
+
+nonisolated struct DailyPicksSnapshot: Codable, Equatable, Sendable {
+    let dayKey: String
+    let generatedAt: Date
+    let batchIndex: Int
+    let isSignedIn: Bool
+    let accountMID: Int?
+    let profileSummary: DailyPicksProfileSummary
+    let todayPicks: [DailyPicksScoredVideo]
+    let regionSections: [DailyPicksSection]
+    let degradedSources: [String]
+    let shownBVIDsToday: [String]
+    let hasRemainingCandidates: Bool
+
+    var allDisplayedVideos: [DailyPicksScoredVideo] {
+        todayPicks + regionSections.flatMap(\.items)
+    }
+
+    var isEmpty: Bool {
+        todayPicks.isEmpty && regionSections.isEmpty
+    }
+}
+
+nonisolated struct DailyPicksDailyPoolCache: Codable, Equatable, Sendable {
+    let dayKey: String
+    let fetchedAt: Date
+    let isSignedIn: Bool
+    let accountMID: Int?
+    let signals: [DailyPicksSignalEntry]
+    let candidates: [DailyPicksCandidate]
+    let degradedSources: [String]
+}
+
+nonisolated enum DailyPicksDayKey {
+    static func string(for date: Date = Date(), calendar: Calendar = .current) -> String {
+        let components = calendar.dateComponents([.year, .month, .day], from: date)
+        let year = components.year ?? 1970
+        let month = components.month ?? 1
+        let day = components.day ?? 1
+        return String(format: "%04d-%02d-%02d", year, month, day)
+    }
+
+    static func displayTitle(for date: Date = Date(), calendar: Calendar = .current) -> String {
+        let components = calendar.dateComponents([.month, .day], from: date)
+        let month = components.month ?? 1
+        let day = components.day ?? 1
+        return "\(month)月\(day)日"
+    }
+}

@@ -110,8 +110,10 @@ struct RootTabView: View {
     @State var hostedRootTabs: [AppTab]?
     @State var openedHiddenRootPage = false
     @State var selectedTab = Self.initialTab == .live ? .home : Self.initialTab.appTab
-    @State var showsHomeLiveFeed =
-        Self.initialTab == .live || (Self.initialTab.appTab == .home && Self.initialBaseHomeSelection() == .live)
+    @State var homePageSelection: HomePageSelection =
+        Self.initialTab == .live
+        ? .live
+        : (Self.initialTab.appTab == .home ? Self.initialBaseHomeSelection() : .feed(.recommend))
     @State var rootTabScrollRequests: [AppTab: RootTabScrollRequest] = [:]
     @State var homeNavigationPath = NavigationPath()
     @State var searchNavigationPath = NavigationPath()
@@ -633,7 +635,7 @@ struct RootTabView: View {
         case .home:
             if let viewModel = homeViewModelHolder.viewModel {
                 HomeView(
-                    viewModel: viewModel, detailPath: detailPath, showsLiveFeed: $showsHomeLiveFeed,
+                    viewModel: viewModel, detailPath: detailPath, pageSelection: $homePageSelection,
                     actionStore: homeActionStore,
                     launchConfiguration: HomeFeedLaunchConfiguration(
                         autoOpenDetail: shouldAutoOpenDetail, startVideo: startBVID.map(Self.seedVideo),
@@ -817,9 +819,8 @@ struct RootTabView: View {
         }
     }
     func selectHomePageFromPortraitFeed(_ selection: HomePageSelection) {
-        switch selection {
-        case .feed(let mode):
-            showsHomeLiveFeed = false
+        homePageSelection = selection
+        if case .feed(let mode) = selection {
             if let viewModel = homeViewModelHolder.viewModel {
                 homeActionStore.mode.switchMode(
                     mode, viewModel: viewModel, scrollActions: homeActionStore.scroll,
@@ -829,8 +830,6 @@ struct RootTabView: View {
                     api: dependencies.api, libraryStore: dependencies.libraryStore,
                     sessionStore: dependencies.sessionStore, initialMode: mode)
             }
-        case .live:
-            showsHomeLiveFeed = true
         }
         if selectedTab != .home {
             selectAvailableRootTab(.home)
@@ -907,7 +906,7 @@ struct RootTabView: View {
         }
         if !activeRootNavigationPathIsEmpty { ActivePlaybackCoordinator.shared.stopActivePlayback() }
         withAnimation(.smooth(duration: 0.30)) {
-            if !showsHomeLiveFeed { showsHomeLiveFeed = true }
+            if homePageSelection != .live { homePageSelection = .live }
             selectAvailableRootTab(.home)
             appendActiveRootRoute(room)
         }
@@ -957,7 +956,7 @@ struct RootTabView: View {
             let ratio = await HomePortraitPlaybackPolicy.resolvedAspectRatio(
                 for: video, preferredQuality: preferredQuality)
             guard gate.consume(token), selectedTab == .home, homeNavigationPath.isEmpty,
-                !showsHomeLiveFeed, homeViewModelHolder.viewModel === homeViewModel,
+                homePageSelection == .feed(.recommend), homeViewModelHolder.viewModel === homeViewModel,
                 homeViewModel.mode == .recommend, dependencies.libraryStore.homeVideoPlaybackMode == .automatic
             else { return }
             if HomePortraitPlaybackPolicy.opensPortraitFeed(mode: .automatic, aspectRatio: ratio),

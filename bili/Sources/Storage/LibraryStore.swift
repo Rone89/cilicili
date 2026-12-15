@@ -237,6 +237,7 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
     @Published private(set) var visibleRootTabs: [AppTab] = AppTab.defaultVisibleTabs
     @Published private(set) var visibleHomePageOptions: [HomePageOption] = HomePageOption.defaultOrder
     @Published private(set) var defaultHomePageOption: HomePageOption = HomePageOption.defaultDefaultPage
+    @Published private(set) var dailyPicksPerRegionCount: Int = DailyPicksScoringConfiguration.defaultItemsPerRegion
     @Published private(set) var visibleDynamicFeedKinds: [DynamicFeedKind] = DynamicFeedKind.defaultOrder
     @Published private(set) var visibleDynamicFeedLayoutModes: [DynamicFeedLayoutMode] =
         DynamicFeedLayoutMode.defaultOrder
@@ -376,6 +377,7 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
     private static let visibleRootTabsKey = "cc.bili.display.visibleRootTabs.v1"
     private static let visibleHomePageOptionsKey = "cc.bili.home.visiblePageOptions.v1"
     private static let defaultHomePageOptionKey = "cc.bili.home.defaultPageOption.v1"
+    private static let dailyPicksPerRegionCountKey = "cc.bili.dailyPicks.itemsPerRegion.v1"
     private static let visibleDynamicFeedKindsKey = "cc.bili.display.visibleDynamicFeedKinds.v1"
     private static let visibleDynamicFeedLayoutModesKey = "cc.bili.display.visibleDynamicFeedLayoutModes.v1"
     private static let dynamicFeedDefaultLayoutModeKey = "cc.bili.dynamic.feedLayoutMode.v1"
@@ -842,6 +844,9 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
         visibleHomePageOptions = loadedHomeOptions
         defaultHomePageOption = HomePageOption.normalizedDefaultPage(
             userDefaults.string(forKey: Self.defaultHomePageOptionKey), visibleOptions: loadedHomeOptions)
+        let storedDailyPicksCount = userDefaults.object(forKey: Self.dailyPicksPerRegionCountKey) as? Int
+        dailyPicksPerRegionCount = DailyPicksScoringConfiguration.clampedItemsPerRegion(
+            storedDailyPicksCount ?? DailyPicksScoringConfiguration.defaultItemsPerRegion)
         visibleDynamicFeedKinds = DynamicFeedKind.normalizedVisibleKinds(
             userDefaults.stringArray(forKey: Self.visibleDynamicFeedKindsKey))
         let loadedVisibleLayoutModes = DynamicFeedLayoutMode.normalizedVisibleModes(
@@ -1596,6 +1601,12 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
         guard normalized != defaultHomePageOption else { return }
         defaultHomePageOption = normalized
         userDefaults.set(normalized.rawValue, forKey: Self.defaultHomePageOptionKey)
+    }
+    func setDailyPicksPerRegionCount(_ count: Int) {
+        let clamped = DailyPicksScoringConfiguration.clampedItemsPerRegion(count)
+        guard clamped != dailyPicksPerRegionCount else { return }
+        dailyPicksPerRegionCount = clamped
+        userDefaults.set(clamped, forKey: Self.dailyPicksPerRegionCountKey)
     }
     func resetHomePageCustomization() {
         setVisibleHomePageOptions(HomePageOption.defaultOrder)

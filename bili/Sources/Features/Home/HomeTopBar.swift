@@ -177,6 +177,7 @@ struct HomeTopBar: ToolbarContent {
     var visibleOptions: [HomePageOption] = HomePageOption.defaultOrder
     let actions: HomeTopBarActions
     let liveViewModel: LiveViewModel?
+    var dailyPicksViewModel: DailyPicksViewModel? = nil
     var usesDuoVerticalBar = false
     let onRefreshLive: () -> Void
     let onSelect: (HomePageSelection) -> Void
@@ -197,6 +198,9 @@ struct HomeTopBar: ToolbarContent {
         }
         if let liveViewModel {
             LiveFeedToolbar(viewModel: liveViewModel, onRefresh: onRefreshLive)
+            ToolbarSpacer(.fixed, placement: .topBarTrailing)
+        } else if let dailyPicksViewModel {
+            DailyPicksToolbar(viewModel: dailyPicksViewModel)
             ToolbarSpacer(.fixed, placement: .topBarTrailing)
         }
         ToolbarItem(placement: .topBarTrailing) {

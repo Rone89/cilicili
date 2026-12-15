@@ -953,7 +953,7 @@ struct HomeCustomizationSettingsView: View {
             } header: {
                 MineSettingsSectionHeader(
                     "启动默认页",
-                    info: "控制应用启动进入首页时默认打开的页面；若设为「视频流」，竖屏 iPhone 启动后将直接进入视频流，并自动隐藏所有一级页面的底部 TabBar，统一通过左上角菜单切换推荐、热门、直播、视频流以及动态、我的、搜索等页面。"
+                    info: "控制应用启动进入首页时默认打开的页面；若设为「视频流」，竖屏 iPhone 启动后将直接进入视频流，并自动隐藏所有一级页面的底部 TabBar，统一通过左上角菜单切换推荐、每日必看、热门、直播、视频流以及动态、我的、搜索等页面。"
                 )
             }
             Section {
@@ -972,7 +972,7 @@ struct HomeCustomizationSettingsView: View {
             } header: {
                 MineSettingsSectionHeader(
                     "显示的页面选项",
-                    info: "控制首页左上角菜单显示的页面及其顺序。推荐、热门、直播中至少保留一项；点右上角「编辑」可拖动调整显示顺序。"
+                    info: "控制首页左上角菜单显示的页面及其顺序。推荐、每日必看、热门、直播中至少保留一项；点右上角「编辑」可拖动调整显示顺序。"
                 )
             }
             if !hiddenOptions.isEmpty {

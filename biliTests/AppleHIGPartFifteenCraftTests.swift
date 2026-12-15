@@ -21,9 +21,11 @@ final class AppleHIGPartFifteenCraftTests: XCTestCase {
             7.0, accuracy: 0.01)
 
         XCTAssertEqual(HomePageSelection.feed(.recommend).toolbarSystemImage, "square.grid.2x2")
+        XCTAssertEqual(HomePageSelection.dailyPicks.toolbarSystemImage, "sparkles")
         XCTAssertEqual(HomePageSelection.feed(.popular).toolbarSystemImage, "chart.line.uptrend.xyaxis")
         XCTAssertEqual(HomePageSelection.live.toolbarSystemImage, "dot.radiowaves.left.and.right")
         XCTAssertEqual(HomePageSelection.feed(.recommend).menuSystemImage, "wand.and.stars.inverse")
+        XCTAssertEqual(HomePageSelection.dailyPicks.menuSystemImage, "sparkles")
         XCTAssertEqual(HomePageSelection.feed(.popular).menuSystemImage, "chart.line.uptrend.xyaxis")
         XCTAssertEqual(HomePageSelection.live.menuSystemImage, "dot.radiowaves.left.and.right")
     }

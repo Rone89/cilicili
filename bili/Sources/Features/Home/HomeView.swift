@@ -4,17 +4,19 @@ import SwiftUI
 /// Customizable options shown in the Home top-left switcher menu and selectable as the default launch page.
 nonisolated enum HomePageOption: String, CaseIterable, Hashable, Identifiable, Codable, Sendable {
     case recommend
+    case dailyPicks
     case popular
     case live
     case portraitStream
 
-    static let defaultOrder: [Self] = [.recommend, .popular, .live, .portraitStream]
+    static let defaultOrder: [Self] = [.recommend, .dailyPicks, .popular, .live, .portraitStream]
     static let defaultDefaultPage: Self = .recommend
 
     var id: String { rawValue }
     var title: String {
         switch self {
         case .recommend: "推荐"
+        case .dailyPicks: "每日必看"
         case .popular: "热门"
         case .live: "直播"
         case .portraitStream: "视频流"
@@ -23,6 +25,7 @@ nonisolated enum HomePageOption: String, CaseIterable, Hashable, Identifiable, C
     var systemImage: String {
         switch self {
         case .recommend: "wand.and.stars.inverse"
+        case .dailyPicks: "sparkles"
         case .popular: "chart.line.uptrend.xyaxis"
         case .live: "dot.radiowaves.left.and.right"
         case .portraitStream: "play.square.stack"
@@ -33,6 +36,7 @@ nonisolated enum HomePageOption: String, CaseIterable, Hashable, Identifiable, C
     var asPageSelection: HomePageSelection? {
         switch self {
         case .recommend: .feed(.recommend)
+        case .dailyPicks: .dailyPicks
         case .popular: .feed(.popular)
         case .live: .live
         case .portraitStream: nil
@@ -76,6 +80,7 @@ nonisolated enum HomePageOption: String, CaseIterable, Hashable, Identifiable, C
     init(pageSelection: HomePageSelection) {
         switch pageSelection {
         case .feed(.recommend): self = .recommend
+        case .dailyPicks: self = .dailyPicks
         case .feed(.popular): self = .popular
         case .live: self = .live
         }
@@ -164,23 +169,27 @@ nonisolated enum RootDefaultPortraitStreamTabPolicy {
 
 nonisolated enum HomePageSelection: Equatable {
     case feed(HomeFeedMode)
+    case dailyPicks
     case live
-    static var menuOrder: [Self] { HomeFeedMode.allCases.map(Self.feed) + [.live] }
+    static var menuOrder: [Self] { [.feed(.recommend), .dailyPicks, .feed(.popular), .live] }
     var title: String {
         switch self {
         case .feed(let mode): mode.title
+        case .dailyPicks: "每日必看"
         case .live: "直播"
         }
     }
     var menuSystemImage: String {
         switch self {
         case .feed(let mode): mode.systemImage
+        case .dailyPicks: "sparkles"
         case .live: "dot.radiowaves.left.and.right"
         }
     }
     var toolbarSystemImage: String {
         switch self {
         case .feed(.recommend): "square.grid.2x2"
+        case .dailyPicks: "sparkles"
         case .feed(.popular): "chart.line.uptrend.xyaxis"
         case .live: "dot.radiowaves.left.and.right"
         }
@@ -262,26 +271,37 @@ struct HomeView: View {
     let actionStore: HomeFeedScreenActionStore
     @ObservedObject private var viewModel: HomeViewModel
     @Binding var detailPath: NavigationPath
-    @Binding var showsLiveFeed: Bool
+    @Binding var pageSelection: HomePageSelection
     @StateObject private var titleState = FeedChromeTitleState()
     @StateObject private var liveFeedHolder = LiveViewModelHolder()
+    @StateObject private var dailyPicksHolder = DailyPicksViewModelHolder()
     init(
-        viewModel: HomeViewModel, detailPath: Binding<NavigationPath>, showsLiveFeed: Binding<Bool>,
+        viewModel: HomeViewModel, detailPath: Binding<NavigationPath>, pageSelection: Binding<HomePageSelection>,
         actionStore: HomeFeedScreenActionStore, launchConfiguration: HomeFeedLaunchConfiguration
     ) {
         self.viewModel = viewModel
         _detailPath = detailPath
-        _showsLiveFeed = showsLiveFeed
+        _pageSelection = pageSelection
         self.actionStore = actionStore
         self.launchConfiguration = launchConfiguration
     }
     var body: some View {
-        let activeSelection: HomePageSelection = showsLiveFeed ? .live : .feed(viewModel.mode)
+        let activeSelection: HomePageSelection =
+            switch pageSelection {
+            case .live: .live
+            case .dailyPicks: .dailyPicks
+            case .feed: .feed(viewModel.mode)
+            }
         let hiddenTabs = hiddenRootMenuPages ?? AppTab.hiddenDefaultRootPages(visibleTabs: visibleRootTabs)
         Group {
-            if showsLiveFeed {
+            switch pageSelection {
+            case .live:
                 LiveFeedScreenContent(holder: liveFeedHolder)
-            } else {
+            case .dailyPicks:
+                DailyPicksScreenContent(
+                    holder: dailyPicksHolder, detailPath: $detailPath, actionStore: actionStore,
+                    launchConfiguration: launchConfiguration)
+            case .feed:
                 HomeFeedScreenContent(
                     viewModel: viewModel, detailPath: $detailPath, actionStore: actionStore,
                     launchConfiguration: launchConfiguration)
@@ -302,11 +322,12 @@ struct HomeView: View {
                 HomeTopBar(
                     selection: activeSelection, titleState: titleState,
                     hiddenTabs: hiddenTabs, visibleOptions: visibleHomePageOptions,
-                    actions: topBarActions, liveViewModel: showsLiveFeed ? liveFeedHolder.viewModel : nil,
+                    actions: topBarActions, liveViewModel: pageSelection == .live ? liveFeedHolder.viewModel : nil,
+                    dailyPicksViewModel: pageSelection == .dailyPicks ? dailyPicksHolder.viewModel : nil,
                     usesDuoVerticalBar: usesDuoVerticalBar,
                     onRefreshLive: { Task { await liveFeedHolder.refresh() } }, onSelect: selectPage,
                     onOpenPortraitStream: launchConfiguration.onOpenPortraitStream)
-            }.toolbarVisibility(.visible, for: .navigationBar).onChange(of: showsLiveFeed) { _, _ in titleState.reset()
+            }.toolbarVisibility(.visible, for: .navigationBar).onChange(of: pageSelection) { _, _ in titleState.reset()
             }.onChange(of: visibleHomePageOptions) { _, nextOptions in
                 let allowedSelections = nextOptions.compactMap(\.asPageSelection)
                 if !allowedSelections.contains(activeSelection) {
@@ -315,14 +336,12 @@ struct HomeView: View {
             }
     }
     private func selectPage(_ selection: HomePageSelection) {
-        guard case .feed(let mode) = selection else {
-            showsLiveFeed = true
-            return
+        pageSelection = selection
+        if case .feed(let mode) = selection {
+            actionStore.mode.switchMode(
+                mode, viewModel: viewModel, scrollActions: actionStore.scroll,
+                nativeRefreshActionStore: actionStore.nativeRefresh)
         }
-        showsLiveFeed = false
-        actionStore.mode.switchMode(
-            mode, viewModel: viewModel, scrollActions: actionStore.scroll,
-            nativeRefreshActionStore: actionStore.nativeRefresh)
     }
 }
 

@@ -1,0 +1,648 @@
+import Foundation
+import SwiftUI
+import UIKit
+
+struct DailyPicksScreenContent: View {
+    @EnvironmentObject private var dependencies: AppDependencies
+    @ObservedObject var holder: DailyPicksViewModelHolder
+    @Binding var detailPath: NavigationPath
+    let actionStore: HomeFeedScreenActionStore
+    let launchConfiguration: HomeFeedLaunchConfiguration
+
+    var body: some View {
+        if let viewModel = holder.viewModel {
+            DailyPicksView(
+                viewModel: viewModel,
+                detailPath: $detailPath,
+                actionStore: actionStore,
+                launchConfiguration: launchConfiguration)
+        } else {
+            ProgressView()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color(.systemGroupedBackground))
+                .task {
+                    holder.configure(
+                        api: dependencies.api,
+                        libraryStore: dependencies.libraryStore,
+                        sessionStore: dependencies.sessionStore)
+                }
+        }
+    }
+}
+
+struct DailyPicksToolbar: ToolbarContent {
+    @ObservedObject var viewModel: DailyPicksViewModel
+
+    var body: some ToolbarContent {
+        ToolbarItemGroup(placement: .topBarTrailing) {
+            Button {
+                Task { await viewModel.rotateBatch() }
+            } label: {
+                if viewModel.isRefreshing {
+                    ProgressView()
+                } else {
+                    Image(systemName: "arrow.triangle.2.circlepath")
+                }
+            }
+            .disabled(viewModel.isLoading || viewModel.isRefreshing)
+            .accessibilityLabel("换一批每日推荐")
+            .accessibilityIdentifier("dailyPicks.toolbar.rotate")
+
+            Menu {
+                Picker(
+                    "每个分区推荐条数",
+                    selection: Binding(
+                        get: { viewModel.itemsPerRegion },
+                        set: { viewModel.updateItemsPerRegion($0) }
+                    )
+                ) {
+                    ForEach(DailyPicksScoringConfiguration.validItemsPerRegionRange, id: \.self) { count in
+                        Text("每区 \(count) 条").tag(count)
+                    }
+                }
+                Section {
+                    Button {
+                        Task { await viewModel.forceRefresh() }
+                    } label: {
+                        Label("重新拉取并生成", systemImage: "arrow.clockwise")
+                    }
+                    .disabled(viewModel.isLoading || viewModel.isRefreshing)
+
+                    if let snapshot = viewModel.snapshot, snapshot.batchIndex > 1 || !snapshot.hasRemainingCandidates {
+                        Button {
+                            viewModel.resetTodayBatch()
+                        } label: {
+                            Label("重置今日批次", systemImage: "arrow.uturn.backward")
+                        }
+                    }
+                }
+                Section {
+                    Button(role: .destructive) {
+                        viewModel.clearLocalCache()
+                    } label: {
+                        Label("清空本地推荐缓存", systemImage: "trash")
+                    }
+                }
+            } label: {
+                Image(systemName: "ellipsis.circle")
+            }
+            .accessibilityLabel("每日必看设置")
+            .accessibilityIdentifier("dailyPicks.toolbar.menu")
+        }
+    }
+}
+
+nonisolated private struct DailyPicksViewportGeometry: Equatable, Sendable {
+    let safeWidth: CGFloat
+    let viewportHeight: CGFloat
+    let trailingChromeClearance: CGFloat
+}
+
+private struct DailyPicksTitleScrollSample: Equatable {
+    let offset: CGFloat
+    let topInset: CGFloat
+}
+
+struct DailyPicksView: View {
+    @EnvironmentObject private var dependencies: AppDependencies
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.appThemeTintColor) private var appTintColor
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.feedChromeTitleState) private var titleState
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.openVideoOwnerRouteAction) private var openVideoOwnerRoute
+    @Environment(\.restrictsHomeFeedLayoutToAdaptiveGrid) private var restrictsHomeFeedLayoutToAdaptiveGrid
+    @Environment(\.videoCoverAspectRatio) private var videoCoverAspectRatio
+    @StateObject private var runtimeSettings = HomeRuntimeSettingsStore()
+    @ObservedObject var viewModel: DailyPicksViewModel
+    @Binding var detailPath: NavigationPath
+    let actionStore: HomeFeedScreenActionStore
+    let launchConfiguration: HomeFeedLaunchConfiguration
+
+    @State private var viewportState = HomeFeedViewportState()
+    @State private var trailingChromeClearance: CGFloat = 0
+
+    private var effectiveLayout: HomeFeedLayout {
+        let base = AdaptiveLayoutPolicy.effectiveHomeFeedLayout(
+            runtimeSettings.homeFeedLayout, restrictsToAdaptiveGrid: restrictsHomeFeedLayoutToAdaptiveGrid)
+        guard dynamicTypeSize.isAccessibilitySize else { return base }
+        switch base {
+        case .doubleColumn, .borderedDoubleColumn: return .singleColumn
+        case .singleColumn, .borderedSingleColumn: return base
+        }
+    }
+
+    private var layoutMetrics: HomeFeedLayoutMetrics {
+        viewportState.layoutMetrics(
+            for: effectiveLayout,
+            horizontalSizeClass: horizontalSizeClass,
+            coverAspectRatio: videoCoverAspectRatio)
+    }
+
+    private var preloadContext: HomeFeedPreloadContext {
+        let store = dependencies.libraryStore
+        return HomeFeedPreloadContext(
+            api: dependencies.api,
+            preferredQuality: store.effectivePreferredVideoQuality,
+            cdnPreference: store.effectivePlaybackCDNPreference)
+    }
+
+    private var cardActions: HomeFeedContentActions {
+        let context = preloadContext
+        return HomeFeedContentActions(
+            onVideoSelect: launchConfiguration.onVideoSelect,
+            onVideoTap: { video in
+                actionStore.preload.beginPressedPreloadIfNeeded(for: video, context: context)
+                actionStore.mode.openDetail(
+                    for: video,
+                    onVideoSelect: launchConfiguration.onVideoSelect,
+                    appendDetailPath: { detailPath.append($0) })
+            },
+            onVideoPress: { video in
+                actionStore.preload.beginPressedPreloadIfNeeded(for: video, context: context)
+            },
+            onCardAppear: { video, index in
+                actionStore.preload.recordVisibleCard(video, index: index, context: context)
+            },
+            onCardDisappear: { video in
+                actionStore.preload.recordCardDisappearance(video)
+            },
+            onLoadMore: { _ in },
+            onRefreshFromLastSeenMarker: {},
+            cardMenuActions: HomeVideoCardMenuActions(
+                canAddWatchLater: dependencies.sessionStore.isLoggedIn,
+                addToWatchLater: { video in await viewModel.addVideoToWatchLater(video) },
+                openOwnerSpace: { owner in
+                    if let openVideoOwnerRoute {
+                        openVideoOwnerRoute(owner)
+                    } else {
+                        detailPath.append(owner)
+                    }
+                },
+                onCopyText: { text, toast in
+                    UIPasteboard.general.string = text
+                    Haptics.success()
+                    viewModel.presentTransientSuccessNotice(toast)
+                }),
+            recommendationFeedback: nil)
+    }
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            scrollContent(scrollProxy: proxy)
+                .overlay(alignment: .top) {
+                    if let notice = viewModel.notice {
+                        DailyPicksNoticeBanner(notice: notice) {
+                            viewModel.clearNotice()
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.top, 8)
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                    }
+                }
+                .animation(reduceMotion ? nil : .smooth(duration: 0.24), value: viewModel.notice?.id)
+        }
+    }
+
+    private func scrollContent(scrollProxy: ScrollViewProxy) -> some View {
+        let metrics = layoutMetrics
+        return ScrollView {
+            LazyVStack(spacing: 0) {
+                Color.clear.frame(height: 0).id("dailyPicks.top")
+
+                if viewModel.isLoading, viewModel.snapshot == nil {
+                    DailyPicksSummarySkeletonCard()
+                        .adaptiveCenteredFeedContainer(
+                            maxWidth: metrics.maxContentWidth ?? AdaptiveLayoutPolicy.multiColumnFeedMaxWidth,
+                            horizontalInset: metrics.singleColumnHorizontalPadding,
+                            trailingChromeClearance: trailingChromeClearance)
+                        .padding(.bottom, 16)
+                    HomeFeedSkeletonSection(metrics: metrics, viewportHeight: viewportState.viewportHeight)
+                        .padding(.trailing, trailingChromeClearance)
+                } else if let errorMessage = viewModel.errorMessage, viewModel.snapshot == nil {
+                    DailyPicksEmptyOrErrorCard(
+                        title: "未能生成今日推荐",
+                        message: errorMessage,
+                        buttonTitle: "重新生成"
+                    ) {
+                        Task { await viewModel.forceRefresh() }
+                    }
+                    .adaptiveCenteredFeedContainer(
+                        maxWidth: AdaptiveLayoutPolicy.singleColumnFeedMaxWidth,
+                        horizontalInset: metrics.singleColumnHorizontalPadding,
+                        trailingChromeClearance: trailingChromeClearance)
+                    .padding(.top, 24)
+                } else if let snapshot = viewModel.snapshot, !snapshot.isEmpty {
+                    DailyPicksSummaryCard(
+                        snapshot: snapshot,
+                        isRefreshing: viewModel.isRefreshing,
+                        accentColor: appTintColor,
+                        onRotate: {
+                            Task {
+                                await viewModel.rotateBatch()
+                                if !reduceMotion {
+                                    withAnimation(.smooth(duration: 0.25)) {
+                                        scrollProxy.scrollTo("dailyPicks.top", anchor: .top)
+                                    }
+                                } else {
+                                    scrollProxy.scrollTo("dailyPicks.top", anchor: .top)
+                                }
+                            }
+                        }
+                    )
+                    .adaptiveCenteredFeedContainer(
+                        maxWidth: metrics.maxContentWidth ?? AdaptiveLayoutPolicy.multiColumnFeedMaxWidth,
+                        horizontalInset: metrics.singleColumnHorizontalPadding,
+                        trailingChromeClearance: trailingChromeClearance)
+                    .padding(.bottom, 18)
+
+                    if !snapshot.todayPicks.isEmpty {
+                        DailyPicksSectionHeader(
+                            title: "今日必看",
+                            systemImage: "sparkles",
+                            badgeText: "精选 \(snapshot.todayPicks.count) 条",
+                            accentColor: appTintColor)
+                            .adaptiveCenteredFeedContainer(
+                                maxWidth: metrics.maxContentWidth ?? AdaptiveLayoutPolicy.multiColumnFeedMaxWidth,
+                                horizontalInset: metrics.singleColumnHorizontalPadding,
+                                trailingChromeClearance: trailingChromeClearance)
+                            .padding(.bottom, 10)
+
+                        DailyPicksVideoGroupGrid(
+                            items: snapshot.todayPicks,
+                            metrics: metrics,
+                            trailingChromeClearance: trailingChromeClearance,
+                            actions: cardActions)
+                            .padding(.bottom, 24)
+                    }
+
+                    ForEach(snapshot.regionSections) { section in
+                        DailyPicksSectionHeader(
+                            title: section.title,
+                            systemImage: section.systemImage,
+                            badgeText: section.affinityScore >= 0.45 ? "常看分区 · \(section.items.count) 条" : "\(section.items.count) 条",
+                            accentColor: appTintColor)
+                            .adaptiveCenteredFeedContainer(
+                                maxWidth: metrics.maxContentWidth ?? AdaptiveLayoutPolicy.multiColumnFeedMaxWidth,
+                                horizontalInset: metrics.singleColumnHorizontalPadding,
+                                trailingChromeClearance: trailingChromeClearance)
+                            .padding(.bottom, 10)
+
+                        DailyPicksVideoGroupGrid(
+                            items: section.items,
+                            metrics: metrics,
+                            trailingChromeClearance: trailingChromeClearance,
+                            actions: cardActions)
+                            .padding(.bottom, 24)
+                    }
+
+                    DailyPicksFooterActionView(
+                        snapshot: snapshot,
+                        isBusy: viewModel.isRefreshing || viewModel.isLoading,
+                        onRotate: {
+                            Task {
+                                await viewModel.rotateBatch()
+                                scrollProxy.scrollTo("dailyPicks.top", anchor: .top)
+                            }
+                        },
+                        onResetToday: {
+                            viewModel.resetTodayBatch()
+                            scrollProxy.scrollTo("dailyPicks.top", anchor: .top)
+                        }
+                    )
+                    .adaptiveCenteredFeedContainer(
+                        maxWidth: metrics.maxContentWidth ?? AdaptiveLayoutPolicy.multiColumnFeedMaxWidth,
+                        horizontalInset: metrics.singleColumnHorizontalPadding,
+                        trailingChromeClearance: trailingChromeClearance)
+                    .padding(.bottom, 28)
+                } else {
+                    DailyPicksEmptyOrErrorCard(
+                        title: "今日必看准备就绪",
+                        message: "结合你的观看记录、收藏、热门与分区榜单，在本地生成每日视频清单。",
+                        buttonTitle: "立即生成今日推荐"
+                    ) {
+                        Task { await viewModel.forceRefresh() }
+                    }
+                    .adaptiveCenteredFeedContainer(
+                        maxWidth: AdaptiveLayoutPolicy.singleColumnFeedMaxWidth,
+                        horizontalInset: metrics.singleColumnHorizontalPadding,
+                        trailingChromeClearance: trailingChromeClearance)
+                    .padding(.top, 24)
+                }
+            }
+        }
+        .onGeometryChange(for: DailyPicksViewportGeometry.self) { geometry in
+            let safeSize = AdaptiveLayoutPolicy.safeContentSize(for: geometry)
+            return DailyPicksViewportGeometry(
+                safeWidth: safeSize.width,
+                viewportHeight: safeSize.height,
+                trailingChromeClearance: AdaptiveLayoutPolicy.duoFoldedTrailingChromeClearance(for: geometry))
+        } action: { _, geometry in
+            viewportState.updateFeedContainerWidth(geometry.safeWidth)
+            _ = viewportState.updateViewportHeight(geometry.viewportHeight)
+            if abs(trailingChromeClearance - geometry.trailingChromeClearance) > 0.5 {
+                trailingChromeClearance = geometry.trailingChromeClearance
+            }
+        }
+        .rootFloatingTabBarContentPadding()
+        .contentMargins(.top, 0, for: .scrollContent)
+        .onScrollGeometryChange(for: DailyPicksTitleScrollSample.self) { geometry in
+            DailyPicksTitleScrollSample(
+                offset: geometry.contentOffset.y + geometry.contentInsets.top,
+                topInset: geometry.contentInsets.top)
+        } action: { _, sample in
+            titleState?.update(
+                scrollSum: sample.offset,
+                insetsTop: sample.topInset,
+                isRefreshing: viewModel.isRefreshing)
+        }
+        .scrollsToTopOnRootTabReselection()
+        .duoCoverFullWidthContainer()
+        .nativeTopScrollEdgeEffect(hidesRootNavigationTitle: titleState == nil)
+        .scrollBounceBehavior(.always, axes: .vertical)
+        .background(effectiveLayout.homeFeedBackground)
+        .task(id: "\(dependencies.sessionStore.isLoggedIn)|\(dependencies.sessionStore.user?.mid ?? 0)") {
+            await viewModel.loadIfNeeded()
+        }
+        .refreshable {
+            await viewModel.forceRefresh()
+        }
+    }
+}
+
+private struct DailyPicksSummaryCard: View {
+    let snapshot: DailyPicksSnapshot
+    let isRefreshing: Bool
+    let accentColor: Color
+    let onRotate: () -> Void
+
+    private var summarySubtitle: String {
+        if snapshot.isSignedIn, snapshot.profileSummary.totalSignalCount > 0 {
+            let regions = snapshot.profileSummary.topRegionTitles
+            if !regions.isEmpty {
+                return "基于本机 \(snapshot.profileSummary.totalSignalCount) 条偏好信号 · 偏好 \(regions.joined(separator: " / "))"
+            }
+            return "基于本机 \(snapshot.profileSummary.totalSignalCount) 条观看与收藏信号生成"
+        }
+        if snapshot.isSignedIn {
+            return "结合热门、全站与分区榜单在本地为你精选"
+        }
+        return "访客精选 · 登录后结合历史、收藏与关注生成专属清单"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .center, spacing: 8) {
+                Label("\(DailyPicksDayKey.displayTitle(for: snapshot.generatedAt))清单", systemImage: "sparkles")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                Text("第 \(snapshot.batchIndex) 批")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(accentColor)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(accentColor.opacity(0.12), in: Capsule())
+                Spacer(minLength: 4)
+                Button(action: onRotate) {
+                    HStack(spacing: 4) {
+                        if isRefreshing {
+                            ProgressView().controlSize(.mini)
+                        } else {
+                            Image(systemName: "arrow.triangle.2.circlepath")
+                                .font(.caption.weight(.semibold))
+                        }
+                        Text("换一批")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .foregroundStyle(.primary)
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 32)
+                    .background(Color(.tertiarySystemFill), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .disabled(isRefreshing)
+                .accessibilityLabel("换一批今日推荐")
+                .accessibilityIdentifier("dailyPicks.header.rotate")
+            }
+
+            Text(summarySubtitle)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if !snapshot.degradedSources.isEmpty {
+                Label(
+                    "部分数据源（\(snapshot.degradedSources.prefix(3).joined(separator: "、"))）暂不可用，已自动降级补全",
+                    systemImage: "info.circle"
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("dailyPicks.summaryCard")
+    }
+}
+
+private struct DailyPicksSummarySkeletonCard: View {
+    var body: some View {
+        SkeletonLoadingContainer {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(Color.secondary.opacity(0.18))
+                        .frame(width: 140, height: 18)
+                    Spacer()
+                    Capsule()
+                        .fill(Color.secondary.opacity(0.16))
+                        .frame(width: 72, height: 28)
+                }
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .fill(Color.secondary.opacity(0.14))
+                    .frame(height: 14)
+                    .frame(maxWidth: 260)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        }
+    }
+}
+
+private struct DailyPicksSectionHeader: View {
+    let title: String
+    let systemImage: String
+    let badgeText: String
+    let accentColor: Color
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: systemImage)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(accentColor)
+            Text(title)
+                .font(.title3.weight(.bold))
+                .foregroundStyle(.primary)
+            Spacer(minLength: 6)
+            Text(badgeText)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+    }
+}
+
+private struct DailyPicksVideoGroupGrid: View {
+    let items: [DailyPicksScoredVideo]
+    let metrics: HomeFeedLayoutMetrics
+    let trailingChromeClearance: CGFloat
+    let actions: HomeFeedContentActions
+
+    var body: some View {
+        let cells = items.enumerated().map { index, scored in
+            HomeVideoCellModel(video: scored.videoItem, index: index)
+        }
+        if metrics.mode.isDoubleColumn {
+            LazyVGrid(columns: metrics.feedColumns, spacing: metrics.feedSpacing) {
+                ForEach(cells) { cell in
+                    HomeFeedVideoCardButton(metrics: metrics, video: cell.video, display: cell.display, actions: actions)
+                        .equatable()
+                }
+            }
+            .adaptiveCenteredFeedContainer(
+                maxWidth: metrics.maxContentWidth,
+                horizontalInset: metrics.feedHorizontalPadding,
+                trailingChromeClearance: trailingChromeClearance)
+        } else if metrics.singleColumnColumns.count > 1 {
+            LazyVGrid(columns: metrics.singleColumnColumns, spacing: metrics.singleColumnGridSpacing) {
+                ForEach(cells) { cell in
+                    HomeFeedVideoCardButton(metrics: metrics, video: cell.video, display: cell.display, actions: actions)
+                        .equatable()
+                }
+            }
+            .adaptiveCenteredFeedContainer(
+                maxWidth: metrics.maxContentWidth,
+                horizontalInset: metrics.singleColumnHorizontalPadding,
+                trailingChromeClearance: trailingChromeClearance)
+        } else {
+            LazyVStack(spacing: 0) {
+                ForEach(cells) { cell in
+                    HomeFeedVideoCardButton(metrics: metrics, video: cell.video, display: cell.display, actions: actions)
+                        .equatable()
+                        .padding(.top, metrics.mode == .borderedSingleColumn ? 6 : (cell.index == 0 ? 0 : 9))
+                        .padding(.bottom, metrics.mode == .borderedSingleColumn ? 6 : 14)
+                }
+            }
+            .adaptiveCenteredFeedContainer(
+                maxWidth: metrics.maxContentWidth,
+                horizontalInset: metrics.singleColumnHorizontalPadding,
+                trailingChromeClearance: trailingChromeClearance)
+        }
+    }
+}
+
+private struct DailyPicksFooterActionView: View {
+    let snapshot: DailyPicksSnapshot
+    let isBusy: Bool
+    let onRotate: () -> Void
+    let onResetToday: () -> Void
+
+    var body: some View {
+        VStack(spacing: 10) {
+            Button(action: snapshot.hasRemainingCandidates ? onRotate : onResetToday) {
+                HStack(spacing: 6) {
+                    if isBusy {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Image(
+                            systemName: snapshot.hasRemainingCandidates
+                                ? "arrow.triangle.2.circlepath" : "arrow.uturn.backward")
+                    }
+                    Text(snapshot.hasRemainingCandidates ? "换一批今日推荐" : "重置今日批次")
+                        .font(.subheadline.weight(.semibold))
+                }
+                .foregroundStyle(.primary)
+                .frame(maxWidth: .infinity)
+                .frame(minHeight: 46)
+                .background(Color(.secondarySystemGroupedBackground), in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .disabled(isBusy)
+            .accessibilityIdentifier("dailyPicks.footer.action")
+
+            Text("已排除本机已看内容与今日已展示的 \(snapshot.shownBVIDsToday.count) 条视频 · 所有画像仅保存在本机")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+        }
+    }
+}
+
+private struct DailyPicksEmptyOrErrorCard: View {
+    let title: String
+    let message: String
+    let buttonTitle: String
+    let action: () -> Void
+
+    var body: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "sparkles")
+                .font(.system(size: 30, weight: .semibold))
+                .foregroundStyle(.secondary)
+            Text(title)
+                .font(.headline)
+                .foregroundStyle(.primary)
+            Text(message)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+            Button(buttonTitle, action: action)
+                .buttonStyle(.borderedProminent)
+                .frame(minHeight: 44)
+                .padding(.top, 4)
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 24)
+        .frame(maxWidth: .infinity)
+        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+    }
+}
+
+private struct DailyPicksNoticeBanner: View {
+    let notice: DailyPicksNotice
+    let onDismiss: () -> Void
+
+    private var iconName: String {
+        switch notice.tone {
+        case .success: "checkmark.circle.fill"
+        case .failure: "exclamationmark.triangle.fill"
+        case .info: "sparkles"
+        }
+    }
+
+    var body: some View {
+        Button(action: onDismiss) {
+            HStack(spacing: 8) {
+                Image(systemName: iconName)
+                    .font(.subheadline.weight(.semibold))
+                Text(notice.message)
+                    .font(.subheadline.weight(.medium))
+                    .lineLimit(2)
+            }
+            .foregroundStyle(.primary)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .frame(minHeight: HomeTopBannerPresentationPolicy.minimumHitHeight)
+            .biliGlassEffect(interactive: true, in: Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+}
