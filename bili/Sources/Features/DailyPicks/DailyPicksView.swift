@@ -62,7 +62,7 @@ struct DailyPicksToolbar: ToolbarContent {
                 }
                 Section {
                     Button {
-                        Task { await viewModel.forceRefresh() }
+                        Task { await viewModel.forceRefresh(bypassSignalCache: true) }
                     } label: {
                         Label("重新拉取并生成", systemImage: "arrow.clockwise")
                     }
@@ -77,10 +77,19 @@ struct DailyPicksToolbar: ToolbarContent {
                     }
                 }
                 Section {
+                    if !viewModel.negativeFeedback.isEmpty {
+                        Button {
+                            viewModel.resetNegativeFeedback()
+                        } label: {
+                            Label(
+                                "重置不感兴趣偏好（\(viewModel.negativeFeedback.totalAdjustmentCount)）",
+                                systemImage: "arrow.counterclockwise")
+                        }
+                    }
                     Button(role: .destructive) {
                         viewModel.clearLocalCache()
                     } label: {
-                        Label("清空本地推荐缓存", systemImage: "trash")
+                        Label("清空今日推荐缓存", systemImage: "trash")
                     }
                 }
             } label: {
@@ -121,6 +130,7 @@ struct DailyPicksView: View {
 
     @State private var viewportState = HomeFeedViewportState()
     @State private var trailingChromeClearance: CGFloat = 0
+    @State private var selectedAnchorID: String = DailyPicksAnchorItem.todayID
 
     private var effectiveLayout: HomeFeedLayout {
         let base = AdaptiveLayoutPolicy.effectiveHomeFeedLayout(
@@ -183,7 +193,13 @@ struct DailyPicksView: View {
                     UIPasteboard.general.string = text
                     Haptics.success()
                     viewModel.presentTransientSuccessNotice(toast)
-                }),
+                },
+                localNegativeFeedback: HomeVideoCardLocalFeedbackActions(
+                    dislikeVideo: { video in viewModel.dislikeVideo(video) },
+                    reduceRegionTitle: { video in viewModel.regionTitle(for: video) },
+                    reduceRegion: { video in viewModel.reduceRegion(for: video) },
+                    blockOwnerLocally: { owner in viewModel.blockOwnerLocally(owner) }
+                )),
             recommendationFeedback: nil)
     }
 
@@ -240,6 +256,7 @@ struct DailyPicksView: View {
                         onRotate: {
                             Task {
                                 await viewModel.rotateBatch()
+                                selectedAnchorID = DailyPicksAnchorItem.todayID
                                 if !reduceMotion {
                                     withAnimation(.smooth(duration: 0.25)) {
                                         scrollProxy.scrollTo("dailyPicks.top", anchor: .top)
@@ -254,7 +271,31 @@ struct DailyPicksView: View {
                         maxWidth: metrics.maxContentWidth ?? AdaptiveLayoutPolicy.multiColumnFeedMaxWidth,
                         horizontalInset: metrics.singleColumnHorizontalPadding,
                         trailingChromeClearance: trailingChromeClearance)
-                    .padding(.bottom, 18)
+                    .padding(.bottom, 10)
+
+                    let anchorItems = DailyPicksAnchorItem.items(for: snapshot)
+                    if anchorItems.count > 1 {
+                        DailyPicksAnchorChipBar(
+                            items: anchorItems,
+                            selectedID: selectedAnchorID,
+                            horizontalInset: metrics.singleColumnHorizontalPadding,
+                            trailingChromeClearance: trailingChromeClearance,
+                            accentColor: appTintColor
+                        ) { item in
+                            selectedAnchorID = item.id
+                            Haptics.light()
+                            if reduceMotion {
+                                scrollProxy.scrollTo(item.scrollTargetID, anchor: .top)
+                            } else {
+                                withAnimation(.smooth(duration: 0.28)) {
+                                    scrollProxy.scrollTo(item.scrollTargetID, anchor: .top)
+                                }
+                            }
+                        }
+                        .padding(.bottom, 14)
+                    } else {
+                        Spacer().frame(height: 8)
+                    }
 
                     if !snapshot.todayPicks.isEmpty {
                         DailyPicksSectionHeader(
@@ -262,6 +303,7 @@ struct DailyPicksView: View {
                             systemImage: "sparkles",
                             badgeText: "精选 \(snapshot.todayPicks.count) 条",
                             accentColor: appTintColor)
+                            .id(DailyPicksAnchorItem.todayScrollTargetID)
                             .adaptiveCenteredFeedContainer(
                                 maxWidth: metrics.maxContentWidth ?? AdaptiveLayoutPolicy.multiColumnFeedMaxWidth,
                                 horizontalInset: metrics.singleColumnHorizontalPadding,
@@ -282,6 +324,7 @@ struct DailyPicksView: View {
                             systemImage: section.systemImage,
                             badgeText: section.affinityScore >= 0.45 ? "常看分区 · \(section.items.count) 条" : "\(section.items.count) 条",
                             accentColor: appTintColor)
+                            .id(DailyPicksAnchorItem.sectionScrollTargetID(regionID: section.regionID))
                             .adaptiveCenteredFeedContainer(
                                 maxWidth: metrics.maxContentWidth ?? AdaptiveLayoutPolicy.multiColumnFeedMaxWidth,
                                 horizontalInset: metrics.singleColumnHorizontalPadding,
@@ -513,8 +556,11 @@ private struct DailyPicksVideoGroupGrid: View {
         if metrics.mode.isDoubleColumn {
             LazyVGrid(columns: metrics.feedColumns, spacing: metrics.feedSpacing) {
                 ForEach(cells) { cell in
-                    HomeFeedVideoCardButton(metrics: metrics, video: cell.video, display: cell.display, actions: actions)
-                        .equatable()
+                    HomeFeedVideoCardButton(
+                        metrics: metrics, video: cell.video, display: cell.display, actions: actions,
+                        showsRecommendReason: true
+                    )
+                    .equatable()
                 }
             }
             .adaptiveCenteredFeedContainer(
@@ -524,8 +570,11 @@ private struct DailyPicksVideoGroupGrid: View {
         } else if metrics.singleColumnColumns.count > 1 {
             LazyVGrid(columns: metrics.singleColumnColumns, spacing: metrics.singleColumnGridSpacing) {
                 ForEach(cells) { cell in
-                    HomeFeedVideoCardButton(metrics: metrics, video: cell.video, display: cell.display, actions: actions)
-                        .equatable()
+                    HomeFeedVideoCardButton(
+                        metrics: metrics, video: cell.video, display: cell.display, actions: actions,
+                        showsRecommendReason: true
+                    )
+                    .equatable()
                 }
             }
             .adaptiveCenteredFeedContainer(
@@ -535,10 +584,13 @@ private struct DailyPicksVideoGroupGrid: View {
         } else {
             LazyVStack(spacing: 0) {
                 ForEach(cells) { cell in
-                    HomeFeedVideoCardButton(metrics: metrics, video: cell.video, display: cell.display, actions: actions)
-                        .equatable()
-                        .padding(.top, metrics.mode == .borderedSingleColumn ? 6 : (cell.index == 0 ? 0 : 9))
-                        .padding(.bottom, metrics.mode == .borderedSingleColumn ? 6 : 14)
+                    HomeFeedVideoCardButton(
+                        metrics: metrics, video: cell.video, display: cell.display, actions: actions,
+                        showsRecommendReason: true
+                    )
+                    .equatable()
+                    .padding(.top, metrics.mode == .borderedSingleColumn ? 6 : (cell.index == 0 ? 0 : 9))
+                    .padding(.bottom, metrics.mode == .borderedSingleColumn ? 6 : 14)
                 }
             }
             .adaptiveCenteredFeedContainer(
@@ -546,6 +598,92 @@ private struct DailyPicksVideoGroupGrid: View {
                 horizontalInset: metrics.singleColumnHorizontalPadding,
                 trailingChromeClearance: trailingChromeClearance)
         }
+    }
+}
+
+nonisolated struct DailyPicksAnchorItem: Identifiable, Equatable, Sendable {
+    static let todayID = "today"
+    static let todayScrollTargetID = "dailyPicks.section.today"
+
+    let id: String
+    let title: String
+    let systemImage: String
+    let scrollTargetID: String
+
+    static func sectionScrollTargetID(regionID: Int) -> String {
+        "dailyPicks.section.\(regionID)"
+    }
+
+    static func items(for snapshot: DailyPicksSnapshot) -> [Self] {
+        var result: [Self] = []
+        if !snapshot.todayPicks.isEmpty {
+            result.append(
+                DailyPicksAnchorItem(
+                    id: todayID, title: "今日必看", systemImage: "sparkles", scrollTargetID: todayScrollTargetID))
+        }
+        for section in snapshot.regionSections {
+            result.append(
+                DailyPicksAnchorItem(
+                    id: "region-\(section.regionID)",
+                    title: section.title,
+                    systemImage: section.systemImage,
+                    scrollTargetID: sectionScrollTargetID(regionID: section.regionID)))
+        }
+        return result
+    }
+}
+
+private struct DailyPicksAnchorChipBar: View {
+    @Environment(\.appThemeSoftBadgeTextColor) private var softBadgeTextColor
+    let items: [DailyPicksAnchorItem]
+    let selectedID: String
+    let horizontalInset: CGFloat
+    let trailingChromeClearance: CGFloat
+    let accentColor: Color
+    let onSelect: (DailyPicksAnchorItem) -> Void
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(items) { item in
+                    let isSelected = item.id == selectedID
+                    Button {
+                        onSelect(item)
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: item.systemImage)
+                                .font(.caption.weight(.semibold))
+                            Text(item.title)
+                                .font(.footnote.weight(isSelected ? .semibold : .medium))
+                                .lineLimit(1)
+                        }
+                        .foregroundStyle(isSelected ? softBadgeTextColor : .primary)
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 34)
+                        .background(
+                            isSelected ? accentColor.opacity(0.14) : Color(.secondarySystemGroupedBackground),
+                            in: Capsule()
+                        )
+                        .overlay {
+                            if isSelected {
+                                Capsule()
+                                    .strokeBorder(accentColor.opacity(0.32), lineWidth: 0.75)
+                            }
+                        }
+                        .padding(.vertical, 5)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .frame(minHeight: 44)
+                    .accessibilityLabel("跳转到\(item.title)")
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+                    .accessibilityIdentifier("dailyPicks.anchor.\(item.id)")
+                }
+            }
+            .padding(.leading, horizontalInset)
+            .padding(.trailing, horizontalInset + trailingChromeClearance)
+        }
+        .accessibilityIdentifier("dailyPicks.anchorBar")
     }
 }
 

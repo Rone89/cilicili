@@ -50,9 +50,12 @@ nonisolated struct VideoCardDisplayModel: Identifiable, Equatable {
 }
 
 struct VideoCardTextStack: View {
+    @Environment(\.appThemeTintColor) private var appThemeTintColor
+    @Environment(\.appThemeSoftBadgeTextColor) private var appThemeSoftBadgeTextColor
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let display: VideoCardDisplayModel
     let showsPublishTimeInAuthorRow, showsAuthorIdentity, usesGenericAuthorIcon: Bool
+    var showsRecommendReason = false
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             StableVideoTitleText(display.title, style: .homeCompact).frame(
@@ -90,6 +93,15 @@ struct VideoCardTextStack: View {
                     }
                 }
             }.frame(maxWidth: .infinity, alignment: .leading)
+            if showsRecommendReason, !display.recommendReasonText.isEmpty {
+                Text(display.recommendReasonText)
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(appThemeSoftBadgeTextColor)
+                    .lineLimit(1)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2.5)
+                    .background(appThemeTintColor.opacity(0.11), in: Capsule())
+            }
         }
     }
     @ViewBuilder private var authorLeadingGlyph: some View {
@@ -115,6 +127,7 @@ struct VideoCardView: View, Equatable {
     var fixedCoverSize: CGSize? = nil
     var coverMaximumPixelLength = 1280
     var usesLightweightCoverDuration = false
+    var showsRecommendReason = false
     var body: some View {
         Group {
             switch surfaceStyle {
@@ -143,7 +156,8 @@ struct VideoCardView: View, Equatable {
     private var textStack: some View {
         VideoCardTextStack(
             display: display, showsPublishTimeInAuthorRow: showsPublishTimeInAuthorRow,
-            showsAuthorIdentity: showsAuthorIdentity, usesGenericAuthorIcon: usesGenericAuthorIcon)
+            showsAuthorIdentity: showsAuthorIdentity, usesGenericAuthorIcon: usesGenericAuthorIcon,
+            showsRecommendReason: showsRecommendReason)
     }
     private var cover: some View {
         Color.clear.aspectRatio(coverAspectRatio, contentMode: .fit).overlay {

@@ -17,6 +17,25 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.1）
 
+### 本轮更新（2026-12-15：「每日必看」一期体验与速度精修——顶部分区快捷胶囊、单源独立超时保护、6 小时个人信号缓存、全 4 套布局推荐理由展示与长按本地负反馈降权，Build 1011）
+- **分支与版本**：独立 worktree `/Users/rayc/Desktop/ccswift/.worktrees/daily-picks`，分支 `feat/daily-picks-mvp`（本地提交检查点，未推送、未合入 `main`）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.1`、`CURRENT_PROJECT_VERSION = 1011`。
+- **已实现改动**：
+  1. **单源独立超时隔离与 6 小时个人信号缓存**（`bili/Sources/Features/DailyPicks/DailyPicksModels.swift`、`DailyPicksStore.swift`、`DailyPicksViewModel.swift`）：
+     - 新增零 `TaskGroup` 的 `DailyPicksSingleResumeBox`（带 `pendingValue` 竞态缓冲）与 `runWithTimeout`：个人偏好信号单源超时 `4.0s`、候选榜单单源超时 `5.0s`，任一慢接口超时立即单源降级取消、绝不拖慢整页首屏。
+     - 新增 `DailyPicksSignalCache`（默认 6 小时 TTL，磁盘存储升级为兼容 v1 的 schema v2）：下拉刷新或跨日重进复用新鲜信号缓存，仅在右上角菜单「重新拉取并生成」、缓存过期或切号时重新抓取账号信号。
+  2. **本地负反馈持久化与即时降权闭环**（`bili/Sources/Features/DailyPicks/DailyPicksModels.swift`、`DailyPicksStore.swift`、`DailyPicksScoringEngine.swift`、`DailyPicksViewModel.swift`、`bili/Sources/Features/Home/HomeFeedCards.swift`、`DailyPicksView.swift`）：
+     - 新增 `DailyPicksNegativeFeedback`（本地记录不感兴趣 BVID、分区降权、UP 轻度降权与标题关键词降权），接入 `DailyPicksScoringEngine` 打分扣减与分区排序重排（重度降权分区自动退居末位）。
+     - 在 `HomeVideoCardMenuActions` 无侵入扩展可选 `HomeVideoCardLocalFeedbackActions`，长按「每日必看」任意卡片新增「不感兴趣」「减少推荐「某分区」」「仅在本机屏蔽该 UP」（同步 `LibraryStore` 首页屏蔽 UP 列表），点选后就地重算替换卡片且保持当前批次；右上角菜单支持一键「重置不感兴趣偏好」，清空今日缓存时保留用户负反馈。
+  3. **顶部分区快捷跳转胶囊与全 4 套布局推荐理由展示**（`bili/Sources/Features/DailyPicks/DailyPicksView.swift`、`bili/Sources/DesignSystem/VideoCardView.swift`、`bili/Sources/Features/Home/HomeFeedCards.swift`）：
+     - 摘要卡下方新增横滑胶囊栏 `DailyPicksAnchorChipBar`（`今日必看` + 各兴趣分区，44pt 触控热区，支持 Reduce Motion 平滑跳转对应分区标题）。
+     - 为 `VideoCardTextStack` / `VideoCardView` / `HomeFeedVideoCardButton` / `HomeFeedVideoCardLabel` 增加默认关闭的 opt-in `showsRecommendReason` 参数（首页原有推荐/热门卡片视觉零改动），仅在「每日必看」开启，使单列、带框单列、双列、带框双列 4 套布局均清晰呈现推荐理由胶囊。
+  4. **补充单元测试**（`biliTests/DailyPicksTests.swift`）：
+     - 新增 `testPerSourceTimeoutDegradesSlowSourceWithoutStallingFastSources`、`testSignalCacheReusesFreshSignalsAndRefreshesWhenExpiredOrBypassed` 与 `testNegativeFeedbackDislikeReduceRegionAndResetPersistAndRescoreInPlace`。
+- **已验证结果**（共享 `Xcode-27` 缓存，`iPhone Duo` 模拟器，Build `1011`）：
+  - `DailyPicksTests`（9/9）、`HomeFeedModeSwitchTests`（8/8）、`HomeFeedImagePrefetchPolicyTests`（4/4）与 `AppleHIGPartFifteenCraftTests`（4/4）共 **25/25 PASSED**（`** TEST SUCCEEDED **`）。
+- **待设备安装与目视验收**：
+  - 本轮 Build `1011` 尚未安装至真机 `RCe2027`（当前运行 Build `1010`）或 `iPhone Duo` 模拟器（当前运行 Build `1002`），待用户需要安装时按规则保持构建号部署验收。
+
 ### 本轮更新（2026-12-15：修复真机打开「每日必看」时 `swift::TaskGroup::offer` 空指针闪退并部署 Build 1010 至真机 RCe2027）
 - **分支与版本**：独立 worktree `/Users/rayc/Desktop/ccswift/.worktrees/daily-picks`，分支 `feat/daily-picks-mvp`（本地提交检查点，未推送、未合入 `main`）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.1`、`CURRENT_PROJECT_VERSION = 1010`。
 - **根因定位（来自 `RCe2027` 崩溃日志 `bili-2026-12-15-233548.ips` + dSYM `atos` 符号化）**：

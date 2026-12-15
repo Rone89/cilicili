@@ -265,6 +265,145 @@ final class DailyPicksTests: XCTestCase {
         XCTAssertEqual(relatedCount, 1)
     }
 
+    func testPerSourceTimeoutDegradesSlowSourceWithoutStallingFastSources() async throws {
+        let mockAPI = MockDailyPicksAPIClient(failWeekly: false, weeklyDelayNanoseconds: 3_000_000_000)
+        let startedAt = Date()
+        let result = try await DailyPicksPipeline.fetchAndGenerate(
+            api: mockAPI,
+            dayKey: "2025-12-15",
+            isSignedIn: false,
+            accountMID: nil,
+            localWatchedBVIDs: [],
+            blockedOwnerMIDs: [],
+            excludedBVIDs: [],
+            previousBatchIndex: 0,
+            configuration: DailyPicksScoringConfiguration(),
+            timeouts: DailyPicksPipelineTimeouts(signalSourceSeconds: 0.15, candidateSourceSeconds: 0.15),
+            now: Self.fixedNow)
+        let elapsed = Date().timeIntervalSince(startedAt)
+
+        XCTAssertLessThan(elapsed, 1.5)
+        XCTAssertEqual(result.snapshot.todayPicks.count, 6)
+        XCTAssertTrue(result.snapshot.degradedSources.contains("每周必看"))
+    }
+
+    func testSignalCacheReusesFreshSignalsAndRefreshesWhenExpiredOrBypassed() async throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(
+            "DailyPicksSignalCacheTests-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let diskStore = DailyPicksDiskStore(directoryURL: tempDir)
+        let mockAPI = MockDailyPicksAPIClient(failWeekly: false, includeSignedInSignals: true)
+
+        let first = try await DailyPicksPipeline.fetchAndGenerate(
+            api: mockAPI,
+            dayKey: "2025-12-15",
+            isSignedIn: true,
+            accountMID: 88,
+            localWatchedBVIDs: [],
+            blockedOwnerMIDs: [],
+            excludedBVIDs: [],
+            previousBatchIndex: 0,
+            configuration: DailyPicksScoringConfiguration(),
+            now: Self.fixedNow)
+        let signalCache = try XCTUnwrap(first.signalCache)
+        diskStore.save(snapshot: first.snapshot, poolCache: first.poolCache, signalCache: signalCache)
+        let historyAfterFirst = await mockAPI.historyFetchCount
+        XCTAssertEqual(historyAfterFirst, 1)
+
+        // 2 hours later: fresh 6h signal cache is loaded and reused without calling history API again.
+        let twoHoursLater = Self.fixedNow.addingTimeInterval(2 * 3600)
+        let loadedFresh = diskStore.loadFreshSignalCache(accountMID: 88, isSignedIn: true, now: twoHoursLater)
+        XCTAssertNotNil(loadedFresh)
+        _ = try await DailyPicksPipeline.fetchAndGenerate(
+            api: mockAPI,
+            dayKey: "2025-12-16",
+            isSignedIn: true,
+            accountMID: 88,
+            localWatchedBVIDs: [],
+            blockedOwnerMIDs: [],
+            cachedSignalCache: loadedFresh,
+            excludedBVIDs: [],
+            previousBatchIndex: 0,
+            configuration: DailyPicksScoringConfiguration(),
+            now: twoHoursLater)
+        let historyAfterCachedReuse = await mockAPI.historyFetchCount
+        XCTAssertEqual(historyAfterCachedReuse, 1)
+
+        // 7 hours later: signal cache expired -> loadFreshSignalCache returns nil.
+        let sevenHoursLater = Self.fixedNow.addingTimeInterval(7 * 3600)
+        XCTAssertNil(diskStore.loadFreshSignalCache(accountMID: 88, isSignedIn: true, now: sevenHoursLater))
+    }
+
+    @MainActor func testNegativeFeedbackDislikeReduceRegionAndResetPersistAndRescoreInPlace() async throws {
+        let suiteName = "cc.bili.tests.dailyPicks.feedback.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defaults.removePersistentDomain(forName: suiteName)
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(
+            "DailyPicksFeedbackTests-\(UUID().uuidString)", isDirectory: true)
+        defer {
+            defaults.removePersistentDomain(forName: suiteName)
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        let libraryStore = LibraryStore(userDefaults: defaults)
+        let sessionStore = SessionStore(
+            keychain: KeychainStore(service: "cc.bili.tests.dp.fb.\(UUID().uuidString)", defaults: defaults))
+        let diskStore = DailyPicksDiskStore(directoryURL: tempDir)
+        let mockAPI = MockDailyPicksAPIClient(failWeekly: false)
+
+        let vm = DailyPicksViewModel(
+            api: mockAPI, libraryStore: libraryStore, sessionStore: sessionStore, diskStore: diskStore,
+            nowProvider: { Self.fixedNow })
+        await vm.loadIfNeeded()
+
+        let initial = try XCTUnwrap(vm.snapshot)
+        let firstPick = try XCTUnwrap(initial.todayPicks.first)
+        let anchors = DailyPicksAnchorItem.items(for: initial)
+        XCTAssertEqual(anchors.first?.id, DailyPicksAnchorItem.todayID)
+        XCTAssertEqual(anchors.count, 1 + initial.regionSections.count)
+
+        // 1. Dislike removes the video in-place without advancing batchIndex and persists to disk.
+        vm.dislikeVideo(firstPick.videoItem)
+        let afterDislike = try XCTUnwrap(vm.snapshot)
+        XCTAssertEqual(afterDislike.batchIndex, initial.batchIndex)
+        XCTAssertFalse(afterDislike.allDisplayedVideos.contains(where: { $0.video.bvid == firstPick.video.bvid }))
+        XCTAssertTrue(diskStore.loadNegativeFeedback().dislikedBVIDSet.contains(firstPick.video.bvid))
+
+        // 2. Penalizing the top region twice suppresses it from leading region sections.
+        let topRegionSection = try XCTUnwrap(afterDislike.regionSections.first)
+        let sampleInTopRegion = try XCTUnwrap(topRegionSection.items.first)
+        XCTAssertEqual(vm.regionTitle(for: sampleInTopRegion.videoItem), topRegionSection.title)
+        vm.reduceRegion(for: sampleInTopRegion.videoItem)
+        vm.reduceRegion(for: sampleInTopRegion.videoItem)
+        let afterRegionPenalty = try XCTUnwrap(vm.snapshot)
+        XCTAssertNotEqual(afterRegionPenalty.regionSections.first?.regionID, topRegionSection.regionID)
+
+        // 3. Local UP block syncs with LibraryStore and removes that UP immediately.
+        let targetVideo = try XCTUnwrap(afterRegionPenalty.todayPicks.first)
+        let owner = try XCTUnwrap(targetVideo.videoItem.owner)
+        vm.blockOwnerLocally(owner)
+        XCTAssertTrue(libraryStore.blockedHomeRecommendationUPMIDs.contains(Int64(owner.mid)))
+        XCTAssertFalse(
+            vm.snapshot?.allDisplayedVideos.contains(where: { $0.video.ownerMID == owner.mid }) ?? true)
+
+        // 4. Clearing daily cache preserves user negative feedback; resetting feedback clears it.
+        vm.clearLocalCache()
+        XCTAssertNil(vm.snapshot)
+        XCTAssertFalse(diskStore.loadNegativeFeedback().isEmpty)
+        vm.resetNegativeFeedback()
+        XCTAssertTrue(vm.negativeFeedback.isEmpty)
+        XCTAssertTrue(diskStore.loadNegativeFeedback().isEmpty)
+
+        // 5. Context menu policy recognizes localNegativeFeedback.
+        let menuActions = HomeVideoCardMenuActions(
+            canAddWatchLater: false, addToWatchLater: { _ in }, openOwnerSpace: { _ in }, onCopyText: { _, _ in },
+            localNegativeFeedback: HomeVideoCardLocalFeedbackActions(dislikeVideo: { _ in }))
+        XCTAssertTrue(
+            HomeVideoCardContextMenuPolicy.hasAnyMenuAction(
+                for: firstPick.videoItem, cardMenuActions: menuActions, recommendationFeedback: nil))
+    }
+
     private static func makeCandidate(
         bvid: String,
         tid: Int,
@@ -289,18 +428,27 @@ final class DailyPicksTests: XCTestCase {
 
 private actor MockDailyPicksAPIClient: DailyPicksAPIClientProtocol {
     private(set) var popularFetchCount = 0
+    private(set) var historyFetchCount = 0
     private(set) var relatedFetchCount = 0
     let failWeekly: Bool
     let failFavorites: Bool
     let includeSignedInSignals: Bool
+    let weeklyDelayNanoseconds: UInt64
 
-    init(failWeekly: Bool, failFavorites: Bool = false, includeSignedInSignals: Bool = false) {
+    init(
+        failWeekly: Bool,
+        failFavorites: Bool = false,
+        includeSignedInSignals: Bool = false,
+        weeklyDelayNanoseconds: UInt64 = 0
+    ) {
         self.failWeekly = failWeekly
         self.failFavorites = failFavorites
         self.includeSignedInSignals = includeSignedInSignals
+        self.weeklyDelayNanoseconds = weeklyDelayNanoseconds
     }
 
     func fetchDailyPicksHistorySignals(maxPages: Int, pageSize: Int) async throws -> [DailyPicksSignalEntry] {
+        historyFetchCount += 1
         guard includeSignedInSignals else { return [] }
         return [
             DailyPicksSignalEntry(
@@ -364,6 +512,9 @@ private actor MockDailyPicksAPIClient: DailyPicksAPIClientProtocol {
     }
 
     func fetchDailyPicksWeeklyMustWatchCandidates() async throws -> [DailyPicksCandidate] {
+        if weeklyDelayNanoseconds > 0 {
+            try await Task.sleep(nanoseconds: weeklyDelayNanoseconds)
+        }
         if failWeekly { throw BiliAPIError.missingPayload }
         return []
     }

@@ -1,25 +1,41 @@
 import Foundation
 
 nonisolated struct DailyPicksPersistedState: Codable, Equatable, Sendable {
-    static let currentSchemaVersion = 1
+    static let currentSchemaVersion = 2
 
     let schemaVersion: Int
     var snapshot: DailyPicksSnapshot?
     var poolCache: DailyPicksDailyPoolCache?
+    var signalCache: DailyPicksSignalCache?
+    var negativeFeedback: DailyPicksNegativeFeedback
 
     init(
         schemaVersion: Int = Self.currentSchemaVersion,
         snapshot: DailyPicksSnapshot? = nil,
-        poolCache: DailyPicksDailyPoolCache? = nil
+        poolCache: DailyPicksDailyPoolCache? = nil,
+        signalCache: DailyPicksSignalCache? = nil,
+        negativeFeedback: DailyPicksNegativeFeedback = .empty
     ) {
         self.schemaVersion = schemaVersion
         self.snapshot = snapshot
         self.poolCache = poolCache
+        self.signalCache = signalCache
+        self.negativeFeedback = negativeFeedback
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        schemaVersion = (try? c.decode(Int.self, forKey: .schemaVersion)) ?? 1
+        snapshot = try? c.decodeIfPresent(DailyPicksSnapshot.self, forKey: .snapshot)
+        poolCache = try? c.decodeIfPresent(DailyPicksDailyPoolCache.self, forKey: .poolCache)
+        signalCache = try? c.decodeIfPresent(DailyPicksSignalCache.self, forKey: .signalCache)
+        negativeFeedback =
+            (try? c.decodeIfPresent(DailyPicksNegativeFeedback.self, forKey: .negativeFeedback)) ?? .empty
     }
 }
 
-/// Pure local JSON persistence for Daily Picks snapshots and same-day candidate pools.
-/// Stored under Application Support (isolated from UserDefaults) and never leaves the device.
+/// Pure local JSON persistence for Daily Picks snapshots, same-day candidate pools, 6h personal signal cache,
+/// and on-device negative feedback. Stored under Application Support and never leaves the device.
 nonisolated final class DailyPicksDiskStore: @unchecked Sendable {
     static let shared = DailyPicksDiskStore()
 
@@ -45,17 +61,7 @@ nonisolated final class DailyPicksDiskStore: @unchecked Sendable {
     func loadState() -> DailyPicksPersistedState {
         lock.lock()
         defer { lock.unlock() }
-        guard let data = try? Data(contentsOf: stateFileURL) else {
-            return DailyPicksPersistedState()
-        }
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .secondsSince1970
-        guard let decoded = try? decoder.decode(DailyPicksPersistedState.self, from: data),
-            decoded.schemaVersion == DailyPicksPersistedState.currentSchemaVersion
-        else {
-            return DailyPicksPersistedState()
-        }
-        return decoded
+        return loadStateUnlocked()
     }
 
     func loadSnapshot(forDayKey dayKey: String, accountMID: Int?, isSignedIn: Bool) -> DailyPicksSnapshot? {
@@ -82,24 +88,89 @@ nonisolated final class DailyPicksDiskStore: @unchecked Sendable {
         return cache
     }
 
-    func save(snapshot: DailyPicksSnapshot?, poolCache: DailyPicksDailyPoolCache?) {
+    func loadFreshSignalCache(
+        accountMID: Int?,
+        isSignedIn: Bool,
+        now: Date = Date(),
+        ttl: TimeInterval = DailyPicksSignalCache.defaultTTLSeconds
+    ) -> DailyPicksSignalCache? {
+        let state = loadState()
+        guard let cache = state.signalCache,
+            cache.isSignedIn == isSignedIn,
+            cache.accountMID == accountMID,
+            cache.isFresh(now: now, ttl: ttl)
+        else {
+            return nil
+        }
+        return cache
+    }
+
+    func loadNegativeFeedback() -> DailyPicksNegativeFeedback {
+        loadState().negativeFeedback
+    }
+
+    func save(
+        snapshot: DailyPicksSnapshot?,
+        poolCache: DailyPicksDailyPoolCache?,
+        signalCache: DailyPicksSignalCache? = nil,
+        negativeFeedback: DailyPicksNegativeFeedback? = nil
+    ) {
         lock.lock()
         defer { lock.unlock() }
-        do {
-            try FileManager.default.createDirectory(at: directoryURL, withIntermediateDirectories: true)
-            let encoder = JSONEncoder()
-            encoder.dateEncodingStrategy = .secondsSince1970
-            let payload = DailyPicksPersistedState(snapshot: snapshot, poolCache: poolCache)
-            let data = try encoder.encode(payload)
-            try data.write(to: stateFileURL, options: [.atomic])
-        } catch {
-            // Best-effort local cache write; never crash UI on disk errors.
-        }
+        let existing = loadStateUnlocked()
+        let next = DailyPicksPersistedState(
+            snapshot: snapshot,
+            poolCache: poolCache,
+            signalCache: signalCache ?? existing.signalCache,
+            negativeFeedback: negativeFeedback ?? existing.negativeFeedback)
+        writeStateUnlocked(next)
+    }
+
+    func saveNegativeFeedback(_ feedback: DailyPicksNegativeFeedback) {
+        lock.lock()
+        defer { lock.unlock() }
+        var existing = loadStateUnlocked()
+        existing.negativeFeedback = feedback
+        writeStateUnlocked(existing)
+    }
+
+    func clearDailyCachesPreservingFeedback() {
+        lock.lock()
+        defer { lock.unlock() }
+        let feedback = loadStateUnlocked().negativeFeedback
+        writeStateUnlocked(DailyPicksPersistedState(negativeFeedback: feedback))
     }
 
     func clearAll() {
         lock.lock()
         defer { lock.unlock() }
         try? FileManager.default.removeItem(at: stateFileURL)
+    }
+
+    private func loadStateUnlocked() -> DailyPicksPersistedState {
+        guard let data = try? Data(contentsOf: stateFileURL) else {
+            return DailyPicksPersistedState()
+        }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .secondsSince1970
+        guard let decoded = try? decoder.decode(DailyPicksPersistedState.self, from: data),
+            decoded.schemaVersion >= 1,
+            decoded.schemaVersion <= DailyPicksPersistedState.currentSchemaVersion
+        else {
+            return DailyPicksPersistedState()
+        }
+        return decoded
+    }
+
+    private func writeStateUnlocked(_ payload: DailyPicksPersistedState) {
+        do {
+            try FileManager.default.createDirectory(at: directoryURL, withIntermediateDirectories: true)
+            let encoder = JSONEncoder()
+            encoder.dateEncodingStrategy = .secondsSince1970
+            let data = try encoder.encode(payload)
+            try data.write(to: stateFileURL, options: [.atomic])
+        } catch {
+            // Best-effort local cache write; never crash UI on disk errors.
+        }
     }
 }

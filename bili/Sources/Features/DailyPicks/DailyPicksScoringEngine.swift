@@ -285,6 +285,7 @@ nonisolated enum DailyPicksScoringEngine {
         candidates: [DailyPicksCandidate],
         profile: DailyPicksInterestProfile,
         blockedOwnerMIDs: Set<Int64> = [],
+        negativeFeedback: DailyPicksNegativeFeedback = .empty,
         excludedBVIDs: Set<String> = [],
         previousBatchIndex: Int = 0,
         degradedSources: [String] = [],
@@ -292,10 +293,12 @@ nonisolated enum DailyPicksScoringEngine {
         now: Date = Date()
     ) -> DailyPicksSnapshot {
         let deduped = deduplicate(candidates)
+        let dislikedBVIDs = negativeFeedback.dislikedBVIDSet
         let eligible = deduped.filter { candidate in
             let bvid = candidate.bvid
             guard !bvid.isEmpty, !candidate.video.isChargingExclusive else { return false }
             if profile.watchedBVIDs.contains(bvid) { return false }
+            if dislikedBVIDs.contains(bvid) { return false }
             if excludedBVIDs.contains(bvid) { return false }
             if let mid = candidate.video.ownerMID, mid > 0, blockedOwnerMIDs.contains(Int64(mid)) {
                 return false
@@ -304,7 +307,7 @@ nonisolated enum DailyPicksScoringEngine {
         }
 
         let scored: [DailyPicksScoredVideo] = eligible
-            .map { scoreCandidate($0, profile: profile, now: now) }
+            .map { scoreCandidate($0, profile: profile, negativeFeedback: negativeFeedback, now: now) }
             .sorted { lhs, rhs in
                 if abs(lhs.score - rhs.score) > 0.0001 { return lhs.score > rhs.score }
                 return lhs.video.bvid < rhs.video.bvid
@@ -352,8 +355,8 @@ nonisolated enum DailyPicksScoringEngine {
         let groupedByRegion = Dictionary(grouping: remainingAfterToday, by: \.primaryRegionID)
 
         let sortedRegionIDs = groupedByRegion.keys.sorted { lhs, rhs in
-            let lhsAffinity = profile.regionWeights[lhs] ?? 0
-            let rhsAffinity = profile.regionWeights[rhs] ?? 0
+            let lhsAffinity = (profile.regionWeights[lhs] ?? 0) - (negativeFeedback.penalizedRegionWeights[lhs] ?? 0)
+            let rhsAffinity = (profile.regionWeights[rhs] ?? 0) - (negativeFeedback.penalizedRegionWeights[rhs] ?? 0)
             if abs(lhsAffinity - rhsAffinity) > 0.0001 { return lhsAffinity > rhsAffinity }
             let lhsTopScore = groupedByRegion[lhs]?.first?.score ?? 0
             let rhsTopScore = groupedByRegion[rhs]?.first?.score ?? 0
@@ -363,7 +366,11 @@ nonisolated enum DailyPicksScoringEngine {
 
         var sections: [DailyPicksSection] = []
         var sectionUsedBVIDs: Set<String> = []
-        for regionID in sortedRegionIDs {
+        let nonSuppressedRegionIDs = sortedRegionIDs.filter { (negativeFeedback.penalizedRegionWeights[$0] ?? 0) < 1.25 }
+        let orderedSectionCandidates =
+            nonSuppressedRegionIDs.count >= 2 ? nonSuppressedRegionIDs : sortedRegionIDs
+
+        for regionID in orderedSectionCandidates {
             guard sections.count < configuration.maxRegionSections else { break }
             guard let region = DailyPicksRegion.primary(for: regionID),
                 let pool = groupedByRegion[regionID],
@@ -386,12 +393,13 @@ nonisolated enum DailyPicksScoringEngine {
                 }
             }
             guard chosen.count >= 2 else { continue }
+            let effectiveAffinity = max(0, (profile.regionWeights[regionID] ?? 0) - (negativeFeedback.penalizedRegionWeights[regionID] ?? 0))
             sections.append(
                 DailyPicksSection(
                     regionID: regionID,
                     title: region.title,
                     systemImage: region.systemImage,
-                    affinityScore: profile.regionWeights[regionID] ?? 0,
+                    affinityScore: effectiveAffinity,
                     items: chosen))
         }
 
@@ -422,6 +430,7 @@ nonisolated enum DailyPicksScoringEngine {
     private static func scoreCandidate(
         _ candidate: DailyPicksCandidate,
         profile: DailyPicksInterestProfile,
+        negativeFeedback: DailyPicksNegativeFeedback,
         now: Date
     ) -> DailyPicksScoredVideo {
         let region = DailyPicksRegion.resolve(tid: candidate.tid, tname: candidate.tname)
@@ -518,8 +527,25 @@ nonisolated enum DailyPicksScoringEngine {
             }
         }
 
+        // Local negative feedback penalties (demote penalized regions, UPs, and disliked topics).
+        var negativePenalty = 0.0
+        if region.id > 0, let regionPenalty = negativeFeedback.penalizedRegionWeights[region.id], regionPenalty > 0 {
+            negativePenalty += regionPenalty * 18.0
+        }
+        if ownerMID > 0, let ownerPenalty = negativeFeedback.penalizedOwnerWeights[ownerMID], ownerPenalty > 0 {
+            negativePenalty += ownerPenalty * 12.0
+        }
+        if !titleTokens.isEmpty, !negativeFeedback.penalizedKeywordWeights.isEmpty {
+            let matchedPenalty = titleTokens.compactMap { negativeFeedback.penalizedKeywordWeights[$0] }.reduce(0, +)
+            negativePenalty += min(1.5, matchedPenalty) * 10.0
+        }
+
         let finalScore = max(
-            0, min(100, interestComponent + qualityComponent + authorityComponent + freshnessComponent + durationAdjustment))
+            0,
+            min(
+                100,
+                interestComponent + qualityComponent + authorityComponent + freshnessComponent + durationAdjustment
+                    - negativePenalty))
 
         let reason = resolveReason(
             candidate: candidate,

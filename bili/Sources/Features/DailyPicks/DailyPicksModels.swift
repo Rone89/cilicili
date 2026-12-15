@@ -353,6 +353,92 @@ nonisolated struct DailyPicksDailyPoolCache: Codable, Equatable, Sendable {
     let degradedSources: [String]
 }
 
+/// Reusable local cache of read-only personal signals (default 6h TTL) so refreshes and midnight rollovers
+/// skip redundant history/favorites/following fetches.
+nonisolated struct DailyPicksSignalCache: Codable, Equatable, Sendable {
+    static let defaultTTLSeconds: TimeInterval = 6 * 3600
+
+    let fetchedAt: Date
+    let isSignedIn: Bool
+    let accountMID: Int?
+    let signals: [DailyPicksSignalEntry]
+    let degradedSources: [String]
+
+    func isFresh(now: Date = Date(), ttl: TimeInterval = Self.defaultTTLSeconds) -> Bool {
+        let age = now.timeIntervalSince(fetchedAt)
+        return age >= 0 && age <= ttl
+    }
+}
+
+/// Pure local negative feedback persisted on-device to exclude disliked videos and gently demote regions/UPs/topics.
+nonisolated struct DailyPicksNegativeFeedback: Codable, Equatable, Sendable {
+    static let maxDislikedBVIDs = 300
+    static let maxPenalizedKeywords = 120
+    static let empty = DailyPicksNegativeFeedback()
+
+    var dislikedBVIDs: [String]
+    var penalizedRegionWeights: [Int: Double]
+    var penalizedOwnerWeights: [Int: Double]
+    var penalizedKeywordWeights: [String: Double]
+
+    init(
+        dislikedBVIDs: [String] = [],
+        penalizedRegionWeights: [Int: Double] = [:],
+        penalizedOwnerWeights: [Int: Double] = [:],
+        penalizedKeywordWeights: [String: Double] = [:]
+    ) {
+        self.dislikedBVIDs = dislikedBVIDs
+        self.penalizedRegionWeights = penalizedRegionWeights
+        self.penalizedOwnerWeights = penalizedOwnerWeights
+        self.penalizedKeywordWeights = penalizedKeywordWeights
+    }
+
+    var dislikedBVIDSet: Set<String> { Set(dislikedBVIDs) }
+
+    var isEmpty: Bool {
+        dislikedBVIDs.isEmpty && penalizedRegionWeights.isEmpty
+            && penalizedOwnerWeights.isEmpty && penalizedKeywordWeights.isEmpty
+    }
+
+    var totalAdjustmentCount: Int {
+        dislikedBVIDs.count + penalizedRegionWeights.count
+    }
+
+    mutating func recordDislike(bvid: String, ownerMID: Int?, keywords: [String]) {
+        let normalized = bvid.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !normalized.isEmpty {
+            dislikedBVIDs.removeAll { $0 == normalized }
+            dislikedBVIDs.insert(normalized, at: 0)
+            if dislikedBVIDs.count > Self.maxDislikedBVIDs {
+                dislikedBVIDs.removeLast(dislikedBVIDs.count - Self.maxDislikedBVIDs)
+            }
+        }
+        if let ownerMID, ownerMID > 0 {
+            let next = min(1.5, (penalizedOwnerWeights[ownerMID] ?? 0) + 0.35)
+            penalizedOwnerWeights[ownerMID] = next
+        }
+        for keyword in keywords.prefix(4) {
+            let next = min(1.5, (penalizedKeywordWeights[keyword] ?? 0) + 0.30)
+            penalizedKeywordWeights[keyword] = next
+        }
+        if penalizedKeywordWeights.count > Self.maxPenalizedKeywords {
+            let kept = penalizedKeywordWeights
+                .sorted { lhs, rhs in
+                    if abs(lhs.value - rhs.value) > 0.0001 { return lhs.value > rhs.value }
+                    return lhs.key < rhs.key
+                }
+                .prefix(Self.maxPenalizedKeywords)
+            penalizedKeywordWeights = Dictionary(uniqueKeysWithValues: kept.map { ($0.key, $0.value) })
+        }
+    }
+
+    mutating func recordReduceRegion(regionID: Int) {
+        guard regionID > 0 else { return }
+        let next = min(2.0, (penalizedRegionWeights[regionID] ?? 0) + 0.65)
+        penalizedRegionWeights[regionID] = next
+    }
+}
+
 nonisolated enum DailyPicksDayKey {
     static func string(for date: Date = Date(), calendar: Calendar = .current) -> String {
         let components = calendar.dateComponents([.year, .month, .day], from: date)

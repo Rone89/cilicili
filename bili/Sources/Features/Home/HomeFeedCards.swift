@@ -131,6 +131,7 @@ nonisolated enum HomeVideoCardContextMenuPolicy {
             if cardMenuActions.canAddWatchLater, (video.aid ?? 0) > 0 { return true }
             if (video.owner?.mid ?? 0) > 0 { return true }
             if shareURL(for: video) != nil || normalizedBVID(for: video) != nil { return true }
+            if cardMenuActions.localNegativeFeedback != nil { return true }
         }
         if let recommendationFeedback {
             if (video.owner?.mid ?? 0) > 0 { return true }
@@ -140,12 +141,20 @@ nonisolated enum HomeVideoCardContextMenuPolicy {
     }
 }
 
+struct HomeVideoCardLocalFeedbackActions {
+    let dislikeVideo: (VideoItem) -> Void
+    var reduceRegionTitle: ((VideoItem) -> String?)? = nil
+    var reduceRegion: ((VideoItem) -> Void)? = nil
+    var blockOwnerLocally: ((VideoOwner) -> Void)? = nil
+}
+
 struct HomeVideoCardMenuActions {
     let canAddWatchLater: Bool
     let addToWatchLater: (VideoItem) async -> Void
     let openOwnerSpace: (VideoOwner) -> Void
     let onCopyText: (String, String) -> Void
     var onShareVideo: ((URL, String) -> Void)? = nil
+    var localNegativeFeedback: HomeVideoCardLocalFeedbackActions? = nil
 }
 
 struct HomeFeedContentActions {
@@ -332,8 +341,10 @@ struct HomeFeedVideoCardButton: View, Equatable {
     let video: VideoItem
     let display: VideoCardDisplayModel
     let actions: HomeFeedContentActions
+    var showsRecommendReason = false
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.metrics == rhs.metrics && lhs.video == rhs.video && lhs.display == rhs.display
+            && lhs.showsRecommendReason == rhs.showsRecommendReason
             && lhs.actions.cardMenuActions?.canAddWatchLater == rhs.actions.cardMenuActions?.canAddWatchLater
             && lhs.actions.recommendationFeedback?.canSubmit == rhs.actions.recommendationFeedback?.canSubmit
             && lhs.actions.recommendationFeedback?.canSynchronizeBlock
@@ -353,13 +364,13 @@ struct HomeFeedVideoCardButton: View, Equatable {
             Button {
                 onVideoSelect(video)
             } label: {
-                HomeFeedVideoCardLabel(metrics: metrics, display: display)
+                HomeFeedVideoCardLabel(metrics: metrics, display: display, showsRecommendReason: showsRecommendReason)
             }.buttonStyle(PressPreloadButtonStyle { actions.onVideoPress(video) })
         } else {
             Button {
                 actions.onVideoTap(video)
             } label: {
-                HomeFeedVideoCardLabel(metrics: metrics, display: display)
+                HomeFeedVideoCardLabel(metrics: metrics, display: display, showsRecommendReason: showsRecommendReason)
             }.buttonStyle(PressPreloadButtonStyle { actions.onVideoPress(video) })
         }
     }
@@ -370,9 +381,11 @@ struct HomeFeedVideoCardLabel: View, Equatable {
     let display: VideoCardDisplayModel
     var showsAuthorIdentity = true
     var usesGenericAuthorIcon = true
+    var showsRecommendReason = false
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.metrics == rhs.metrics && lhs.display == rhs.display && lhs.showsAuthorIdentity == rhs.showsAuthorIdentity
             && lhs.usesGenericAuthorIcon == rhs.usesGenericAuthorIcon
+            && lhs.showsRecommendReason == rhs.showsRecommendReason
     }
     var body: some View {
         switch metrics.mode {
@@ -388,7 +401,8 @@ struct HomeFeedVideoCardLabel: View, Equatable {
             VideoCardBorderedCompactBody(
                 display: display,
                 coverSize: metrics.borderedSingleColumnCoverSize ?? metrics.coverAspectRatio.compactRowCoverSize,
-                usesGenericAuthorIcon: usesGenericAuthorIcon, showsRecommendReason: false, usesHomeTypography: true,
+                usesGenericAuthorIcon: usesGenericAuthorIcon, showsRecommendReason: showsRecommendReason,
+                usesHomeTypography: true,
                 usesLightweightCoverDuration: true
             ).equatable()
         case .doubleColumn:
@@ -396,14 +410,16 @@ struct HomeFeedVideoCardLabel: View, Equatable {
                 display: display, showsPublishTimeInAuthorRow: true, showsAuthorIdentity: showsAuthorIdentity,
                 usesGenericAuthorIcon: usesGenericAuthorIcon, surfaceStyle: .blended,
                 coverAspectRatio: metrics.coverAspectRatio.ratio, fixedCoverSize: metrics.doubleColumnFixedCoverSize,
-                coverMaximumPixelLength: 480, usesLightweightCoverDuration: true
+                coverMaximumPixelLength: 480, usesLightweightCoverDuration: true,
+                showsRecommendReason: showsRecommendReason
             ).equatable()
         case .borderedDoubleColumn:
             VideoCardView(
                 display: display, showsPublishTimeInAuthorRow: true, showsAuthorIdentity: showsAuthorIdentity,
                 usesGenericAuthorIcon: usesGenericAuthorIcon, surfaceStyle: .bordered,
                 coverAspectRatio: metrics.coverAspectRatio.ratio, fixedCoverSize: metrics.doubleColumnFixedCoverSize,
-                coverMaximumPixelLength: 480, usesLightweightCoverDuration: true
+                coverMaximumPixelLength: 480, usesLightweightCoverDuration: true,
+                showsRecommendReason: showsRecommendReason
             ).equatable()
         }
     }
@@ -686,6 +702,19 @@ struct HomeRecommendationFeedbackMenu: ViewModifier {
                                 }
                             }
                         }
+                        if let localFeedback = cardMenuActions.localNegativeFeedback {
+                            Button("不感兴趣") { localFeedback.dislikeVideo(video) }
+                            if let regionTitle = localFeedback.reduceRegionTitle?(video),
+                                let reduceRegion = localFeedback.reduceRegion
+                            {
+                                Button("减少推荐「\(regionTitle)」分区") { reduceRegion(video) }
+                            }
+                            if let owner = video.owner, owner.mid > 0,
+                                let blockOwner = localFeedback.blockOwnerLocally
+                            {
+                                Button("仅在本机屏蔽该 UP") { blockOwner(owner) }
+                            }
+                        }
                     }
                     if let actions {
                         if actions.canSubmit, !actions.isBusy, video.recommendationFeedback?.hasReasons == true {
@@ -790,6 +819,34 @@ struct HomeRecommendationFeedbackMenu: ViewModifier {
             }
             if !copyItems.isEmpty {
                 sections.append(UIMenu(options: .displayInline, children: copyItems))
+            }
+            if actions == nil, let localFeedback = cardMenuActions.localNegativeFeedback {
+                var localItems = [UIMenuElement]()
+                localItems.append(
+                    UIAction(title: "不感兴趣", image: UIImage(systemName: "hand.thumbsdown")) { _ in
+                        localFeedback.dislikeVideo(video)
+                    })
+                if let regionTitle = localFeedback.reduceRegionTitle?(video),
+                    let reduceRegion = localFeedback.reduceRegion
+                {
+                    localItems.append(
+                        UIAction(title: "减少推荐「\(regionTitle)」分区", image: UIImage(systemName: "minus.circle")) { _ in
+                            reduceRegion(video)
+                        })
+                }
+                if let owner = video.owner, owner.mid > 0, let blockOwner = localFeedback.blockOwnerLocally {
+                    localItems.append(
+                        UIAction(
+                            title: "仅在本机屏蔽该 UP",
+                            image: UIImage(systemName: "person.crop.circle.badge.xmark"),
+                            attributes: [.destructive]
+                        ) { _ in
+                            blockOwner(owner)
+                        })
+                }
+                if !localItems.isEmpty {
+                    sections.append(UIMenu(options: .displayInline, children: localItems))
+                }
             }
         }
 
