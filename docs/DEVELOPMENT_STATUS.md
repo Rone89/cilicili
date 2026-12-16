@@ -17,6 +17,27 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.1）
 
+### 本轮更新（2026-12-16：「每日必看」Apple HIG 方案 A 精修——切换播放设置同款 `gear` 齿轮图标、日报刊头重构、浅色二级表面分离、全员 44pt 触控热区与 WCAG 对比度达标，Build 1020）
+- **分支与版本**：独立 worktree `/Users/rayc/Desktop/ccswift/.worktrees/daily-picks`，分支 `feat/daily-picks-mvp`（本地提交检查点，未推送、未合入 `main`）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.1`、`CURRENT_PROJECT_VERSION = 1020`。
+- **已实现改动**：
+  1. **顶栏设置齿轮对齐播放设置**（`bili/Sources/Features/DailyPicks/DailyPicksView.swift`）：
+     - `DailyPicksToolbar` 将设置图标由 `gearshape` 替换为与播放器设置一致的 **`gear`**（经 `DailyPicksPresentationPolicy.settingsToolbarSymbolName` 统一收敛），继续保持无主题色单色 `.primary` 样式、无头像按钮、无刷新按钮。
+  2. **Apple HIG 无障碍与基础可见性修复**（`bili/Sources/Features/DailyPicks/DailyPicksView.swift`）：
+     - 新增 `DailyPicksPresentationPolicy.cardBackgroundColor(for:)` 与 `DailyPicksCardSurfaceModifier`：无边框布局（`systemBackground`）改用 `Color(.secondarySystemBackground)`，有边框分组布局（`systemGroupedBackground`）沿用 `Color(.secondarySystemGroupedBackground)`，并叠加随 `colorSchemeContrast` 自适应的 `Color(.separator)` 细描边，彻底修复浅色无边框下卡片与白底 `1.0:1` 融合隐身问题。
+     - 柔和强调色胶囊与徽标统一切换为 `@Environment(\.appThemeSoftBadgeTextColor)`（浅色对比度由 `2.96:1` 提升至 `5.25:1`，满足 WCAG AA `4.5:1`），空态/错误态主按钮切换为 `appThemeTintFillColor`。
+     - 全页交互控件（日期归档菜单、换一批、返回今日、周报、画像、隐去并补齐、连刷、稍后再看、快搜清空/取消）统一保障 `≥44pt` 触控热区，并接入 `DailyPicksTactileButtonStyle` 按压态（响应 `accessibilityReduceMotion`）及 `DailyPicksNoticeBanner` 的 `accessibilityReduceTransparency` 不透明降级。
+  3. **方案 A · 日报刊头卡片与视觉克制打磨**（`bili/Sources/Features/DailyPicks/DailyPicksView.swift`）：
+     - 重构 `DailyPicksSummaryCard` 为「日期下拉 + `第 N 批 · 每日精选`」刊头上层 + 去技术化人话摘要（如「常看 科技 · 知识 · 本机 128 条记录」）+ 细分隔线 + 等宽等高 44pt 三格操作条（`换一批 / 周报 / 画像`，AX 大字号自动纵向堆叠），同步更新骨架屏匹配刊头结构。
+     - 主题色收束至「连刷」唯一主动作与「未读周报圆点 / 本批已看清理条」状态信号；「今日必看」标题行重构为 `DailyPicksTodayHeaderRow`（左标题 + `monospacedDigit` 计数，右 `连刷` + 圆形 `稍后再看` 图标按钮，`ViewThatFits` 防窄屏与大字号挤压），其余分区标题图标改单色 `.secondary`，区块间距统一为 `18pt / 12pt / 28pt`；视频卡片「已看」角标底色加深至 `0.74` 不透明度并加细白描边。
+  4. **补充单元测试**（`biliTests/DailyPicksTests.swift`）：
+     - 新增 `testPresentationPolicyAlignsPlayerGearIconSurfaceSeparationAndHumanCopy`，覆盖 `gear` 图标名、44pt 热区下限、有/无边框表面映射及去技术化文案断言。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1020`）：
+  - **单元测试**（`iPhone Duo` 模拟器）：`DailyPicksTests`（33/33）、`HomeFeedModeSwitchTests`（8/8）、`HomeFeedImagePrefetchPolicyTests`（4/4）与 `AppleHIGPartFifteenCraftTests`（4/4）共 **49/49 PASSED**（`xcresulttool` 核验 `totalTestCount = 49, passedTests = 49, failedTests = 0`）。
+  - **二进制符号校验**：`nm` 核验 `DAILY_PICKS_TASKGROUP_SYMBOLS=0`。
+- **待设备部署与目视验收**：
+  - 真机 `RCe2027` 当前仍运行 Build `2.2.1 (1019)`；Build `1020` 待用户明确指令后再编译部署至真机验收。
+  - `iPhone Duo` 模拟器当前仍运行 Build `1002`，待需要时按规则保持构建号部署。
+
 ### 本轮更新（2026-12-16：「每日必看」界面极简精修——顶栏改单色齿轮设置且去头像/去刷新、收起页面内风格/时长/快搜按钮、移除分区横滑胶囊条，Build 1019）
 - **分支与版本**：独立 worktree `/Users/rayc/Desktop/ccswift/.worktrees/daily-picks`，分支 `feat/daily-picks-mvp`（本地提交检查点，未推送、未合入 `main`）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.1`、`CURRENT_PROJECT_VERSION = 1019`。
 - **已实现改动**：

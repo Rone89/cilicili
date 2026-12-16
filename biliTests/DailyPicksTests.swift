@@ -1557,6 +1557,31 @@ final class DailyPicksTests: XCTestCase {
         XCTAssertTrue(MineSearchCatalog.search("破圈探索").contains(where: { $0.route == .homeAndSearchSettings }))
     }
 
+    func testPresentationPolicyAlignsPlayerGearIconSurfaceSeparationAndHumanCopy() {
+        XCTAssertEqual(DailyPicksPresentationPolicy.settingsToolbarSymbolName, "gear")
+        XCTAssertGreaterThanOrEqual(DailyPicksPresentationPolicy.minimumTapTargetHeight, 44)
+        XCTAssertFalse(DailyPicksPresentationPolicy.usesGroupedCardSurface(for: .singleColumn))
+        XCTAssertFalse(DailyPicksPresentationPolicy.usesGroupedCardSurface(for: .doubleColumn))
+        XCTAssertTrue(DailyPicksPresentationPolicy.usesGroupedCardSurface(for: .borderedSingleColumn))
+        XCTAssertTrue(DailyPicksPresentationPolicy.usesGroupedCardSurface(for: .borderedDoubleColumn))
+
+        let signedInSnapshot = DailyPicksSnapshot(
+            dayKey: "2026-12-16", generatedAt: Self.fixedNow, batchIndex: 1, isSignedIn: true, accountMID: 42,
+            profileSummary: DailyPicksProfileSummary(
+                historySampleCount: 80, favoriteCount: 30, watchLaterCount: 10, followingCount: 8,
+                topRegionTitles: ["科技", "知识"], preferredDurationSeconds: 600),
+            todayPicks: [], regionSections: [], degradedSources: [], shownBVIDsToday: [],
+            hasRemainingCandidates: true)
+        let subtitle = DailyPicksPresentationPolicy.mastheadSubtitle(
+            snapshot: signedInSnapshot, isViewingArchive: false)
+        XCTAssertEqual(subtitle, "常看 科技 · 知识 · 本机 128 条记录")
+        XCTAssertFalse(subtitle.contains("偏好信号"))
+
+        let archiveSubtitle = DailyPicksPresentationPolicy.mastheadSubtitle(
+            snapshot: signedInSnapshot, isViewingArchive: true)
+        XCTAssertTrue(archiveSubtitle.contains("历史清单"))
+    }
+
     private static func makeCandidate(
         bvid: String,
         tid: Int,
