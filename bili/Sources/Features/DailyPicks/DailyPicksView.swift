@@ -34,29 +34,7 @@ struct DailyPicksToolbar: ToolbarContent {
     @ObservedObject var viewModel: DailyPicksViewModel
 
     var body: some ToolbarContent {
-        ToolbarItemGroup(placement: .topBarTrailing) {
-            Button {
-                Haptics.light()
-                viewModel.isProfileSheetPresented = true
-            } label: {
-                Image(systemName: "person.text.rectangle")
-            }
-            .accessibilityLabel("查看我的标签画像")
-            .accessibilityIdentifier("dailyPicks.toolbar.profile")
-
-            Button {
-                Task { await viewModel.rotateBatch() }
-            } label: {
-                if viewModel.isRefreshing {
-                    ProgressView()
-                } else {
-                    Image(systemName: "arrow.triangle.2.circlepath")
-                }
-            }
-            .disabled(viewModel.isLoading || viewModel.isRefreshing)
-            .accessibilityLabel("换一批每日推荐")
-            .accessibilityIdentifier("dailyPicks.toolbar.rotate")
-
+        ToolbarItem(placement: .topBarTrailing) {
             Menu {
                 Picker(
                     "推荐风格",
@@ -129,6 +107,12 @@ struct DailyPicksToolbar: ToolbarContent {
                     }
                     Button {
                         Haptics.light()
+                        viewModel.isProfileSheetPresented = true
+                    } label: {
+                        Label("我的标签画像", systemImage: "person.text.rectangle")
+                    }
+                    Button {
+                        Haptics.light()
                         viewModel.isWeeklyReportSheetPresented = true
                     } label: {
                         Label(
@@ -167,10 +151,15 @@ struct DailyPicksToolbar: ToolbarContent {
                     }
                 }
             } label: {
-                Image(systemName: "ellipsis.circle")
+                Label("设置", systemImage: "gearshape")
+                    .labelStyle(.iconOnly)
+                    .foregroundStyle(.primary)
             }
-            .accessibilityLabel("每日必看设置")
-            .accessibilityIdentifier("dailyPicks.toolbar.menu")
+            .tint(.primary)
+            .foregroundStyle(.primary)
+            .menuOrder(.fixed)
+            .accessibilityLabel("设置")
+            .accessibilityIdentifier("dailyPicks.toolbar.settings")
         }
     }
 }
@@ -204,9 +193,6 @@ struct DailyPicksView: View {
 
     @State private var viewportState = HomeFeedViewportState()
     @State private var trailingChromeClearance: CGFloat = 0
-    @State private var selectedAnchorID: String = DailyPicksAnchorItem.todayID
-    @State private var visibleAnchorIDs: Set<String> = []
-    @State private var suppressScrollAnchorSyncUntil: Date = .distantPast
 
     private var effectiveLayout: HomeFeedLayout {
         let base = AdaptiveLayoutPolicy.effectiveHomeFeedLayout(
@@ -325,24 +311,10 @@ struct DailyPicksView: View {
         }
     }
 
-    private func updateScrollAnchorVisibility(id: String, isVisible: Bool, anchorItems: [DailyPicksAnchorItem]) {
-        if isVisible {
-            visibleAnchorIDs.insert(id)
-        } else {
-            visibleAnchorIDs.remove(id)
-        }
-        guard Date() >= suppressScrollAnchorSyncUntil else { return }
-        if let firstVisible = anchorItems.first(where: { visibleAnchorIDs.contains($0.id) }),
-            firstVisible.id != selectedAnchorID
-        {
-            selectedAnchorID = firstVisible.id
-        }
-    }
-
     private func scrollContent(scrollProxy: ScrollViewProxy) -> some View {
         let metrics = layoutMetrics
         return ScrollView {
-            LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
+            LazyVStack(spacing: 0) {
                 Color.clear.frame(height: 0).id("dailyPicks.top")
 
                 if viewModel.isLoading, viewModel.snapshot == nil {
@@ -374,24 +346,10 @@ struct DailyPicksView: View {
                         isViewingArchive: viewModel.isViewingArchive,
                         availableArchives: viewModel.archivedDailySnapshots,
                         hasUnreadWeeklyReport: viewModel.hasUnreadWeeklyReport,
-                        recommendationStyle: viewModel.recommendationStyle,
-                        durationFilter: viewModel.durationFilter,
-                        isPoolSearchPresented: viewModel.isPoolSearchPresented,
                         watchedDisplayedCount: viewModel.watchedDisplayedCount,
                         accentColor: appTintColor,
                         onSelectArchiveDay: { dayKey in
                             viewModel.selectArchiveDay(dayKey)
-                            selectedAnchorID = DailyPicksAnchorItem.todayID
-                            suppressScrollAnchorSyncUntil = Date().addingTimeInterval(0.45)
-                        },
-                        onSelectStyle: { style in
-                            viewModel.updateRecommendationStyle(style)
-                        },
-                        onSelectDuration: { filter in
-                            viewModel.updateDurationFilter(filter)
-                        },
-                        onTogglePoolSearch: {
-                            viewModel.togglePoolSearch()
                         },
                         onOpenProfile: {
                             Haptics.light()
@@ -407,8 +365,6 @@ struct DailyPicksView: View {
                         onRotate: {
                             Task {
                                 await viewModel.rotateBatch()
-                                selectedAnchorID = DailyPicksAnchorItem.todayID
-                                suppressScrollAnchorSyncUntil = Date().addingTimeInterval(0.45)
                                 if !reduceMotion {
                                     withAnimation(.smooth(duration: 0.25)) {
                                         scrollProxy.scrollTo("dailyPicks.top", anchor: .top)
@@ -423,7 +379,7 @@ struct DailyPicksView: View {
                         maxWidth: metrics.maxContentWidth ?? AdaptiveLayoutPolicy.multiColumnFeedMaxWidth,
                         horizontalInset: metrics.singleColumnHorizontalPadding,
                         trailingChromeClearance: trailingChromeClearance)
-                    .padding(.bottom, 6)
+                    .padding(.bottom, 14)
 
                     if viewModel.isPoolSearchPresented {
                         DailyPicksPoolSearchBar(
@@ -498,172 +454,123 @@ struct DailyPicksView: View {
                                 .padding(.bottom, 28)
                         }
                     } else {
-                    let anchorItems = DailyPicksAnchorItem.items(for: snapshot)
-                    Section {
                         if !snapshot.todayPicks.isEmpty {
-                            VStack(spacing: 0) {
-                                HStack(alignment: .center, spacing: 8) {
-                                    DailyPicksSectionHeader(
-                                        title: "今日必看",
-                                        systemImage: "sparkles",
-                                        badgeText: "精选 \(snapshot.todayPicks.count) 条",
-                                        accentColor: appTintColor)
+                            HStack(alignment: .center, spacing: 8) {
+                                DailyPicksSectionHeader(
+                                    title: "今日必看",
+                                    systemImage: "sparkles",
+                                    badgeText: "精选 \(snapshot.todayPicks.count) 条",
+                                    accentColor: appTintColor)
+                                Button {
+                                    openPortraitSwipeSession()
+                                } label: {
+                                    HStack(spacing: 4) {
+                                        Image(systemName: "play.fill")
+                                            .font(.caption2.weight(.semibold))
+                                        Text("连刷")
+                                            .font(.caption2.weight(.semibold))
+                                    }
+                                    .foregroundStyle(appTintColor)
+                                    .padding(.horizontal, 9)
+                                    .padding(.vertical, 4)
+                                    .background(appTintColor.opacity(0.11), in: Capsule())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("连刷今日必看视频")
+                                .accessibilityIdentifier("dailyPicks.today.binge")
+
+                                if dependencies.sessionStore.isLoggedIn {
                                     Button {
-                                        openPortraitSwipeSession()
+                                        Task { await viewModel.addTodayPicksToWatchLater() }
                                     } label: {
                                         HStack(spacing: 4) {
-                                            Image(systemName: "play.fill")
-                                                .font(.caption2.weight(.semibold))
-                                            Text("连刷")
-                                                .font(.caption2.weight(.semibold))
+                                            if viewModel.isBatchAddingWatchLater {
+                                                ProgressView().controlSize(.mini)
+                                            } else {
+                                                Image(systemName: "plus.rectangle.on.rectangle")
+                                                    .font(.caption2.weight(.semibold))
+                                            }
+                                            Text("全部稍后再看")
+                                                .font(.caption2.weight(.medium))
                                         }
                                         .foregroundStyle(appTintColor)
-                                        .padding(.horizontal, 9)
+                                        .padding(.horizontal, 8)
                                         .padding(.vertical, 4)
                                         .background(appTintColor.opacity(0.11), in: Capsule())
                                     }
                                     .buttonStyle(.plain)
-                                    .accessibilityLabel("连刷今日必看视频")
-                                    .accessibilityIdentifier("dailyPicks.today.binge")
-
-                                    if dependencies.sessionStore.isLoggedIn {
-                                        Button {
-                                            Task { await viewModel.addTodayPicksToWatchLater() }
-                                        } label: {
-                                            HStack(spacing: 4) {
-                                                if viewModel.isBatchAddingWatchLater {
-                                                    ProgressView().controlSize(.mini)
-                                                } else {
-                                                    Image(systemName: "plus.rectangle.on.rectangle")
-                                                        .font(.caption2.weight(.semibold))
-                                                }
-                                                Text("全部稍后再看")
-                                                    .font(.caption2.weight(.medium))
-                                            }
-                                            .foregroundStyle(appTintColor)
-                                            .padding(.horizontal, 8)
-                                            .padding(.vertical, 4)
-                                            .background(appTintColor.opacity(0.11), in: Capsule())
-                                        }
-                                        .buttonStyle(.plain)
-                                        .disabled(viewModel.isBatchAddingWatchLater)
-                                        .accessibilityIdentifier("dailyPicks.today.batchWatchLater")
-                                    }
+                                    .disabled(viewModel.isBatchAddingWatchLater)
+                                    .accessibilityIdentifier("dailyPicks.today.batchWatchLater")
                                 }
-                                    .id(DailyPicksAnchorItem.todayScrollTargetID)
-                                    .adaptiveCenteredFeedContainer(
-                                        maxWidth: metrics.maxContentWidth ?? AdaptiveLayoutPolicy.multiColumnFeedMaxWidth,
-                                        horizontalInset: metrics.singleColumnHorizontalPadding,
-                                        trailingChromeClearance: trailingChromeClearance)
-                                    .padding(.top, 10)
-                                    .padding(.bottom, 10)
+                            }
+                            .adaptiveCenteredFeedContainer(
+                                maxWidth: metrics.maxContentWidth ?? AdaptiveLayoutPolicy.multiColumnFeedMaxWidth,
+                                horizontalInset: metrics.singleColumnHorizontalPadding,
+                                trailingChromeClearance: trailingChromeClearance)
+                            .padding(.bottom, 10)
 
-                                DailyPicksVideoGroupGrid(
-                                    items: snapshot.todayPicks,
-                                    watchedBVIDs: viewModel.locallyWatchedBVIDs,
-                                    metrics: metrics,
-                                    trailingChromeClearance: trailingChromeClearance,
-                                    actions: cardActions)
-                                    .padding(.bottom, 24)
-                            }
-                            .onScrollVisibilityChange(threshold: 0.05) { isVisible in
-                                updateScrollAnchorVisibility(
-                                    id: DailyPicksAnchorItem.todayID, isVisible: isVisible, anchorItems: anchorItems)
-                            }
+                            DailyPicksVideoGroupGrid(
+                                items: snapshot.todayPicks,
+                                watchedBVIDs: viewModel.locallyWatchedBVIDs,
+                                metrics: metrics,
+                                trailingChromeClearance: trailingChromeClearance,
+                                actions: cardActions)
+                                .padding(.bottom, 24)
                         }
 
                         if !snapshot.growthPicks.isEmpty {
-                            VStack(spacing: 0) {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    DailyPicksSectionHeader(
-                                        title: "增长榜",
-                                        systemImage: "chart.line.uptrend.xyaxis",
-                                        badgeText: snapshot.hasMeasuredGrowthSnapshots
-                                            ? "24h 实测 · \(snapshot.growthPicks.count) 条"
-                                            : "日均估算 · \(snapshot.growthPicks.count) 条",
-                                        accentColor: appTintColor)
-                                    if !snapshot.hasMeasuredGrowthSnapshots {
-                                        Text("首日按发布日均增速估算，本机积累 ≥12 小时快照后自动升级为 24h 实测增长")
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
-                                    }
+                            VStack(alignment: .leading, spacing: 4) {
+                                DailyPicksSectionHeader(
+                                    title: "增长榜",
+                                    systemImage: "chart.line.uptrend.xyaxis",
+                                    badgeText: snapshot.hasMeasuredGrowthSnapshots
+                                        ? "24h 实测 · \(snapshot.growthPicks.count) 条"
+                                        : "日均估算 · \(snapshot.growthPicks.count) 条",
+                                    accentColor: appTintColor)
+                                if !snapshot.hasMeasuredGrowthSnapshots {
+                                    Text("首日按发布日均增速估算，本机积累 ≥12 小时快照后自动升级为 24h 实测增长")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
                                 }
-                                .id(DailyPicksAnchorItem.growthScrollTargetID)
+                            }
+                            .adaptiveCenteredFeedContainer(
+                                maxWidth: metrics.maxContentWidth ?? AdaptiveLayoutPolicy.multiColumnFeedMaxWidth,
+                                horizontalInset: metrics.singleColumnHorizontalPadding,
+                                trailingChromeClearance: trailingChromeClearance)
+                            .padding(.bottom, 10)
+
+                            DailyPicksVideoGroupGrid(
+                                items: snapshot.growthPicks,
+                                watchedBVIDs: viewModel.locallyWatchedBVIDs,
+                                metrics: metrics,
+                                trailingChromeClearance: trailingChromeClearance,
+                                actions: cardActions)
+                                .padding(.bottom, 24)
+                        }
+
+                        ForEach(snapshot.regionSections) { section in
+                            DailyPicksSectionHeader(
+                                title: section.title,
+                                systemImage: section.systemImage,
+                                badgeText: section.isPinned
+                                    ? "已置顶 · \(section.items.count) 条"
+                                    : (section.affinityScore >= 0.45
+                                        ? "常看分区 · \(section.items.count) 条" : "\(section.items.count) 条"),
+                                accentColor: appTintColor)
                                 .adaptiveCenteredFeedContainer(
                                     maxWidth: metrics.maxContentWidth ?? AdaptiveLayoutPolicy.multiColumnFeedMaxWidth,
                                     horizontalInset: metrics.singleColumnHorizontalPadding,
                                     trailingChromeClearance: trailingChromeClearance)
                                 .padding(.bottom, 10)
 
-                                DailyPicksVideoGroupGrid(
-                                    items: snapshot.growthPicks,
-                                    watchedBVIDs: viewModel.locallyWatchedBVIDs,
-                                    metrics: metrics,
-                                    trailingChromeClearance: trailingChromeClearance,
-                                    actions: cardActions)
-                                    .padding(.bottom, 24)
-                            }
-                            .onScrollVisibilityChange(threshold: 0.05) { isVisible in
-                                updateScrollAnchorVisibility(
-                                    id: DailyPicksAnchorItem.growthID, isVisible: isVisible, anchorItems: anchorItems)
-                            }
-                        }
-
-                        ForEach(snapshot.regionSections) { section in
-                            let anchorID = "region-\(section.regionID)"
-                            VStack(spacing: 0) {
-                                DailyPicksSectionHeader(
-                                    title: section.title,
-                                    systemImage: section.systemImage,
-                                    badgeText: section.isPinned
-                                        ? "已置顶 · \(section.items.count) 条"
-                                        : (section.affinityScore >= 0.45
-                                            ? "常看分区 · \(section.items.count) 条" : "\(section.items.count) 条"),
-                                    accentColor: appTintColor)
-                                    .id(DailyPicksAnchorItem.sectionScrollTargetID(regionID: section.regionID))
-                                    .adaptiveCenteredFeedContainer(
-                                        maxWidth: metrics.maxContentWidth ?? AdaptiveLayoutPolicy.multiColumnFeedMaxWidth,
-                                        horizontalInset: metrics.singleColumnHorizontalPadding,
-                                        trailingChromeClearance: trailingChromeClearance)
-                                    .padding(.bottom, 10)
-
-                                DailyPicksVideoGroupGrid(
-                                    items: section.items,
-                                    watchedBVIDs: viewModel.locallyWatchedBVIDs,
-                                    metrics: metrics,
-                                    trailingChromeClearance: trailingChromeClearance,
-                                    actions: cardActions)
-                                    .padding(.bottom, 24)
-                            }
-                            .onScrollVisibilityChange(threshold: 0.05) { isVisible in
-                                updateScrollAnchorVisibility(
-                                    id: anchorID, isVisible: isVisible, anchorItems: anchorItems)
-                            }
-                        }
-                    } header: {
-                        if anchorItems.count > 1 {
-                            DailyPicksAnchorChipBar(
-                                items: anchorItems,
-                                selectedID: selectedAnchorID,
-                                horizontalInset: metrics.singleColumnHorizontalPadding,
+                            DailyPicksVideoGroupGrid(
+                                items: section.items,
+                                watchedBVIDs: viewModel.locallyWatchedBVIDs,
+                                metrics: metrics,
                                 trailingChromeClearance: trailingChromeClearance,
-                                accentColor: appTintColor,
-                                pinnedBackground: effectiveLayout.homeFeedBackground
-                            ) { item in
-                                selectedAnchorID = item.id
-                                suppressScrollAnchorSyncUntil = Date().addingTimeInterval(0.45)
-                                Haptics.light()
-                                let anchor = UnitPoint(x: 0.5, y: 0.08)
-                                if reduceMotion {
-                                    scrollProxy.scrollTo(item.scrollTargetID, anchor: anchor)
-                                } else {
-                                    withAnimation(.smooth(duration: 0.28)) {
-                                        scrollProxy.scrollTo(item.scrollTargetID, anchor: anchor)
-                                    }
-                                }
-                            }
+                                actions: cardActions)
+                                .padding(.bottom, 24)
                         }
-                    }
 
                     DailyPicksFooterActionView(
                         snapshot: snapshot,
@@ -765,15 +672,9 @@ private struct DailyPicksSummaryCard: View {
     let isViewingArchive: Bool
     let availableArchives: [DailyPicksSnapshot]
     let hasUnreadWeeklyReport: Bool
-    let recommendationStyle: DailyPicksRecommendationStyle
-    let durationFilter: DailyPicksDurationFilter
-    let isPoolSearchPresented: Bool
     let watchedDisplayedCount: Int
     let accentColor: Color
     let onSelectArchiveDay: (String?) -> Void
-    let onSelectStyle: (DailyPicksRecommendationStyle) -> Void
-    let onSelectDuration: (DailyPicksDurationFilter) -> Void
-    let onTogglePoolSearch: () -> Void
     let onOpenProfile: () -> Void
     let onOpenWeeklyReport: () -> Void
     let onDismissWatched: () -> Void
@@ -924,90 +825,6 @@ private struct DailyPicksSummaryCard: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("查看我的标签画像")
                 .accessibilityIdentifier("dailyPicks.summary.profile")
-            }
-
-            if !isViewingArchive {
-                HStack(spacing: 8) {
-                    Menu {
-                        ForEach(DailyPicksRecommendationStyle.allCases) { style in
-                            Button {
-                                onSelectStyle(style)
-                            } label: {
-                                if style == recommendationStyle {
-                                    Label(style.title, systemImage: "checkmark")
-                                } else {
-                                    Text(style.title)
-                                }
-                            }
-                        }
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: recommendationStyle.systemImage)
-                                .font(.caption2.weight(.semibold))
-                            Text("风格 · \(recommendationStyle.shortTitle)")
-                                .font(.caption.weight(.medium))
-                            Image(systemName: "chevron.down")
-                                .font(.system(size: 9, weight: .semibold))
-                        }
-                        .foregroundStyle(recommendationStyle == .balanced ? .secondary : accentColor)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(
-                            recommendationStyle == .balanced ? Color(.tertiarySystemFill) : accentColor.opacity(0.12),
-                            in: Capsule())
-                    }
-                    .accessibilityIdentifier("dailyPicks.summary.styleFilter")
-
-                    Menu {
-                        ForEach(DailyPicksDurationFilter.allCases) { filter in
-                            Button {
-                                onSelectDuration(filter)
-                            } label: {
-                                if filter == durationFilter {
-                                    Label(filter.title, systemImage: "checkmark")
-                                } else {
-                                    Text(filter.title)
-                                }
-                            }
-                        }
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "clock")
-                                .font(.caption2.weight(.semibold))
-                            Text(durationFilter == .all ? "时长 · 不限" : durationFilter.shortTitle)
-                                .font(.caption.weight(.medium))
-                            Image(systemName: "chevron.down")
-                                .font(.system(size: 9, weight: .semibold))
-                        }
-                        .foregroundStyle(durationFilter == .all ? .secondary : accentColor)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(
-                            durationFilter == .all ? Color(.tertiarySystemFill) : accentColor.opacity(0.12),
-                            in: Capsule())
-                    }
-                    .accessibilityIdentifier("dailyPicks.summary.durationFilter")
-
-                    Spacer(minLength: 0)
-
-                    Button(action: onTogglePoolSearch) {
-                        HStack(spacing: 4) {
-                            Image(systemName: "magnifyingglass")
-                                .font(.caption2.weight(.semibold))
-                            Text(isPoolSearchPresented ? "收起" : "快搜")
-                                .font(.caption.weight(.medium))
-                        }
-                        .foregroundStyle(isPoolSearchPresented ? accentColor : .secondary)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(
-                            isPoolSearchPresented ? accentColor.opacity(0.12) : Color(.tertiarySystemFill),
-                            in: Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(isPoolSearchPresented ? "收起池内快搜" : "在今日候选池中快搜")
-                    .accessibilityIdentifier("dailyPicks.summary.searchToggle")
-                }
             }
 
             if !isViewingArchive, watchedDisplayedCount > 0 {
@@ -1171,119 +988,6 @@ private struct DailyPicksVideoGroupGrid: View {
                     .allowsHitTesting(false)
             }
         }
-    }
-}
-
-nonisolated struct DailyPicksAnchorItem: Identifiable, Equatable, Sendable {
-    static let todayID = "today"
-    static let growthID = "growth"
-    static let todayScrollTargetID = "dailyPicks.section.today"
-    static let growthScrollTargetID = "dailyPicks.section.growth"
-
-    let id: String
-    let title: String
-    let systemImage: String
-    let scrollTargetID: String
-
-    static func sectionScrollTargetID(regionID: Int) -> String {
-        "dailyPicks.section.\(regionID)"
-    }
-
-    static func items(for snapshot: DailyPicksSnapshot) -> [Self] {
-        var result: [Self] = []
-        if !snapshot.todayPicks.isEmpty {
-            result.append(
-                DailyPicksAnchorItem(
-                    id: todayID, title: "今日必看", systemImage: "sparkles", scrollTargetID: todayScrollTargetID))
-        }
-        if !snapshot.growthPicks.isEmpty {
-            result.append(
-                DailyPicksAnchorItem(
-                    id: growthID, title: "增长榜", systemImage: "chart.line.uptrend.xyaxis",
-                    scrollTargetID: growthScrollTargetID))
-        }
-        for section in snapshot.regionSections {
-            result.append(
-                DailyPicksAnchorItem(
-                    id: "region-\(section.regionID)",
-                    title: section.title,
-                    systemImage: section.systemImage,
-                    scrollTargetID: sectionScrollTargetID(regionID: section.regionID)))
-        }
-        return result
-    }
-}
-
-private struct DailyPicksAnchorChipBar: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.appThemeSoftBadgeTextColor) private var softBadgeTextColor
-    let items: [DailyPicksAnchorItem]
-    let selectedID: String
-    let horizontalInset: CGFloat
-    let trailingChromeClearance: CGFloat
-    let accentColor: Color
-    let pinnedBackground: Color
-    let onSelect: (DailyPicksAnchorItem) -> Void
-
-    var body: some View {
-        ScrollViewReader { chipProxy in
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(items) { item in
-                        let isSelected = item.id == selectedID
-                        Button {
-                            onSelect(item)
-                        } label: {
-                            HStack(spacing: 5) {
-                                Image(systemName: item.systemImage)
-                                    .font(.caption.weight(.semibold))
-                                Text(item.title)
-                                    .font(.footnote.weight(isSelected ? .semibold : .medium))
-                                    .lineLimit(1)
-                            }
-                            .foregroundStyle(isSelected ? softBadgeTextColor : .primary)
-                            .padding(.horizontal, 12)
-                            .frame(minHeight: 34)
-                            .background(
-                                isSelected ? accentColor.opacity(0.14) : Color(.secondarySystemGroupedBackground),
-                                in: Capsule()
-                            )
-                            .overlay {
-                                if isSelected {
-                                    Capsule()
-                                        .strokeBorder(accentColor.opacity(0.32), lineWidth: 0.75)
-                                }
-                            }
-                            .padding(.vertical, 5)
-                            .contentShape(Rectangle())
-                        }
-                        .id(item.id)
-                        .buttonStyle(.plain)
-                        .frame(minHeight: 44)
-                        .accessibilityLabel("跳转到\(item.title)")
-                        .accessibilityAddTraits(isSelected ? .isSelected : [])
-                        .accessibilityIdentifier("dailyPicks.anchor.\(item.id)")
-                    }
-                }
-                .padding(.leading, horizontalInset)
-                .padding(.trailing, horizontalInset + trailingChromeClearance)
-            }
-            .padding(.vertical, 2)
-            .background(pinnedBackground.opacity(0.95))
-            .overlay(alignment: .bottom) {
-                Divider().opacity(0.35)
-            }
-            .onChange(of: selectedID) { _, nextID in
-                if reduceMotion {
-                    chipProxy.scrollTo(nextID, anchor: .center)
-                } else {
-                    withAnimation(.smooth(duration: 0.22)) {
-                        chipProxy.scrollTo(nextID, anchor: .center)
-                    }
-                }
-            }
-        }
-        .accessibilityIdentifier("dailyPicks.anchorBar")
     }
 }
 

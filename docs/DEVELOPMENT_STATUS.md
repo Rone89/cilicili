@@ -17,6 +17,22 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.1）
 
+### 本轮更新（2026-12-16：「每日必看」界面极简精修——顶栏改单色齿轮设置且去头像/去刷新、收起页面内风格/时长/快搜按钮、移除分区横滑胶囊条，Build 1019）
+- **分支与版本**：独立 worktree `/Users/rayc/Desktop/ccswift/.worktrees/daily-picks`，分支 `feat/daily-picks-mvp`（本地提交检查点，未推送、未合入 `main`）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.1`、`CURRENT_PROJECT_VERSION = 1019`。
+- **已实现改动**：
+  1. **顶栏工具栏极简化与单色化**（`bili/Sources/Features/Home/HomeTopBar.swift`、`bili/Sources/Features/DailyPicks/DailyPicksView.swift`）：
+     - `HomeTopBar` 在 `selection == .dailyPicks` 时隐藏右侧全局用户头像按钮（不影响推荐/热门/直播页）。
+     - `DailyPicksToolbar` 移除顶栏画像按钮与刷新/换一批按钮，将原「更多（`ellipsis.circle`）」改为单色中性（`.primary`，不使用主题色）的齿轮图标（`gearshape`，无障碍标签「设置」）；「我的标签画像」「推荐风格」「时长筛选」「池内快搜」「往期日报」「每周观看周报」等能力统一收拢进该设置菜单。
+  2. **移除摘要卡内直接展示的「风格 / 时长 / 快搜」按钮行**（`bili/Sources/Features/DailyPicks/DailyPicksView.swift`）：
+     - 清理 `DailyPicksSummaryCard` 底部双筛与快搜胶囊，页面默认保持清爽极简；从齿轮设置菜单触发「在今日候选池中快搜」时仍可按需展开搜索栏。
+  3. **移除「今日必看 / 增长榜 / 各分区」横滑跳转胶囊条**（`bili/Sources/Features/DailyPicks/DailyPicksView.swift`、`biliTests/DailyPicksTests.swift`）：
+     - 删除 `DailyPicksAnchorChipBar`、吸顶 section header 及相关滚动可见性监听代码（净减约 300 行），摘要卡下方直接衔接「今日必看」清单。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1019`）：
+  - **单元测试**（`iPhone Duo` 模拟器）：`DailyPicksTests`（32/32）、`HomeFeedModeSwitchTests`（8/8）、`HomeFeedImagePrefetchPolicyTests`（4/4）与 `AppleHIGPartFifteenCraftTests`（4/4）共 **48/48 PASSED**（`** TEST SUCCEEDED **`）。
+- **待设备部署与目视验收**：
+  - 真机 `RCe2027` 当前仍运行 Build `2.2.1 (1018)`；Build `1019` 待用户明确指令后编译部署至真机验收极简顶栏与干净首屏视觉。
+  - `iPhone Duo` 模拟器当前仍运行 Build `1002`，待需要时按规则保持构建号部署。
+
 ### 本轮更新（2026-12-16：「每日必看」七期——全应用播放完播率节流回流、今日必看一键沉浸连刷（`PortraitFeedSession`）、当日候选池零网络多词快搜与纯本机每日定时提醒通知，Build 1018）
 - **分支与版本**：独立 worktree `/Users/rayc/Desktop/ccswift/.worktrees/daily-picks`，分支 `feat/daily-picks-mvp`（本地提交检查点，未推送、未合入 `main`）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.1`、`CURRENT_PROJECT_VERSION = 1018`。
 - **已实现改动**：

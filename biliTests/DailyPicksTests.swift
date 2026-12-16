@@ -360,14 +360,8 @@ final class DailyPicksTests: XCTestCase {
 
         let initial = try XCTUnwrap(vm.snapshot)
         let firstPick = try XCTUnwrap(initial.todayPicks.first)
-        let anchors = DailyPicksAnchorItem.items(for: initial)
-        XCTAssertEqual(anchors.first?.id, DailyPicksAnchorItem.todayID)
-        let expectedAnchorCount =
-            (initial.todayPicks.isEmpty ? 0 : 1) + (initial.growthPicks.isEmpty ? 0 : 1) + initial.regionSections.count
-        XCTAssertEqual(anchors.count, expectedAnchorCount)
-        if !initial.growthPicks.isEmpty {
-            XCTAssertTrue(anchors.contains(where: { $0.id == DailyPicksAnchorItem.growthID }))
-        }
+        XCTAssertFalse(initial.todayPicks.isEmpty)
+        XCTAssertFalse(initial.regionSections.isEmpty)
 
         // 1. Dislike removes the video in-place without advancing batchIndex and persists to disk.
         vm.dislikeVideo(firstPick.videoItem)
