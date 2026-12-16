@@ -372,11 +372,19 @@ extension VideoDetailViewModel {
         guard let portraitFeed, portraitFeed.allowsVerticalPaging else { return false }
         let player = stablePlayerViewModel
         let window = UIApplication.shared.playbackDetailForegroundKeyWindow
+        let isPortraitPlayerOnScreen: Bool = {
+            guard let window else { return false }
+            if window.bounds.height > window.bounds.width { return true }
+            let idiom = window.traitCollection.userInterfaceIdiom
+            return idiom == .pad
+                || AdaptiveLayoutPolicy.isDuoUnfoldedInnerDisplay(
+                    containerSize: window.bounds.size, userInterfaceIdiom: idiom)
+        }()
         let decision = PortraitFeedAutoAdvancePolicy.decision(
             isEnabled: libraryStore.portraitFeedAutoAdvanceEnabled,
             isPresentationActive: portraitFeed.isPresentationActive,
             isApplicationActive: UIApplication.shared.applicationState == .active,
-            isPortraitPlayerOnScreen: window.map { $0.bounds.height > $0.bounds.width } ?? false,
+            isPortraitPlayerOnScreen: isPortraitPlayerOnScreen,
             isUserSeeking: player?.isUserSeeking == true,
             secondsSinceUserSeek: player?.lastUserSeekAt.map { Date().timeIntervalSince($0) })
         switch decision {

@@ -2594,8 +2594,12 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
                 videoAspectRatio: videoAspectRatio),
             detailViewModel.canEnterPortraitFeedPresentation,
             let enter = detailViewModel.portraitFeedDetailActions?.enterPortraitFeed,
-            HomePortraitPlaybackPolicy.isEligibleEnvironment(
-                window: UIApplication.shared.playbackDetailForegroundKeyWindow)
+            (detailViewModel.portraitFeed?.allowsVerticalPaging == true
+                || detailViewModel.returnsToPortraitSwipeFeedOnPop)
+                ? HomePortraitPlaybackPolicy.isPortraitSwipeFeedEligibleEnvironment(
+                    window: UIApplication.shared.playbackDetailForegroundKeyWindow)
+                : HomePortraitPlaybackPolicy.isEligibleEnvironment(
+                    window: UIApplication.shared.playbackDetailForegroundKeyWindow)
         else { return nil }
         return PlayerPortraitFeedEntry(action: enter)
     }

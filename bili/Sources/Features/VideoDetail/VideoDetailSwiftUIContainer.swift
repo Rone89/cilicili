@@ -3135,12 +3135,13 @@ struct VideoRotationFrameReportFloatingWindow: View {
             })
             return
         }
-        let keepsPortraitFeedOnDuoInnerLandscape =
+        let keepsPortraitFeedAcrossResize =
             isPortraitFeedPresentationActive
-            && AdaptiveLayoutPolicy.isDuoUnfoldedInnerDisplay(
-                containerSize: size, userInterfaceIdiom: traitCollection.userInterfaceIdiom)
+            && (traitCollection.userInterfaceIdiom == .pad
+                || AdaptiveLayoutPolicy.isDuoUnfoldedInnerDisplay(
+                    containerSize: size, userInterfaceIdiom: traitCollection.userInterfaceIdiom))
         let targetTreatsLandscapeAsSplitDetail =
-            keepsPortraitFeedOnDuoInnerLandscape
+            keepsPortraitFeedAcrossResize
             || AdaptiveLayoutPolicy.treatsLandscapeRotationAsSplitDetail(
                 containerSize: size, traitCollection: traitCollection, adaptiveEnabled: true)
         let toLandscape: Bool
@@ -3638,9 +3639,13 @@ extension VideoDetailRotationBridgeViewController {
     /// new one starting with this video.
     fileprivate func enterPortraitFeedPresentationIfPossible() {
         let viewModel = contentController.viewModel
+        let isEligibleForPortraitEntry =
+            (viewModel.portraitFeed?.allowsVerticalPaging == true || viewModel.returnsToPortraitSwipeFeedOnPop)
+            ? HomePortraitPlaybackPolicy.isPortraitSwipeFeedEligibleEnvironment(window: view.window)
+            : HomePortraitPlaybackPolicy.isEligibleEnvironment(window: view.window)
         guard viewModel.canEnterPortraitFeedPresentation, !fullscreenStage.isActive,
             !rotationCoordinator.isAnyFullscreen, !rotationCoordinator.isTransitioning,
-            HomePortraitPlaybackPolicy.isEligibleEnvironment(window: view.window)
+            isEligibleForPortraitEntry
         else { return }
         viewModel.enterPortraitFeedPresentation()
         guard isPortraitFeedPresentationActive else { return }

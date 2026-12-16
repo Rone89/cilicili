@@ -981,7 +981,7 @@ struct RootTabView: View {
     /// recommendation stream (`/x/v2/feed/index/story`) with continuous up/down swiping and falls back to the
     /// portrait recommend stream if Story fails or returns empty.
     func openPortraitSwipeFeed(suppressPushAnimation: Bool = false, onComplete: (() -> Void)? = nil) {
-        guard HomePortraitPlaybackPolicy.isEligibleEnvironment(
+        guard HomePortraitPlaybackPolicy.isPortraitSwipeFeedEligibleEnvironment(
             window: UIApplication.shared.playbackDetailForegroundKeyWindow)
         else {
             onComplete?()
@@ -1066,7 +1066,7 @@ struct RootTabView: View {
             }
 
             guard gate.consume(token), selectedTab == .home, homeNavigationPath.isEmpty,
-                HomePortraitPlaybackPolicy.isEligibleEnvironment(
+                HomePortraitPlaybackPolicy.isPortraitSwipeFeedEligibleEnvironment(
                     window: UIApplication.shared.playbackDetailForegroundKeyWindow),
                 let first = pool.first
             else { return }

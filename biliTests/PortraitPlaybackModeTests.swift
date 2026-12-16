@@ -259,6 +259,38 @@ final class PortraitPlaybackModeTests: XCTestCase {
                 allowsUnrestrictedRootOrientation: true))
     }
 
+    func testPortraitSwipeFeedSupportsIPadInAllOrientationsAndWindowSizes() {
+        XCTAssertTrue(
+            HomePortraitPlaybackPolicy.isPortraitSwipeFeedEligibleEnvironment(
+                userInterfaceIdiom: .pad, windowSize: CGSize(width: 820, height: 1180), isDeviceLandscape: false,
+                allowsUnrestrictedRootOrientation: true))
+        XCTAssertTrue(
+            HomePortraitPlaybackPolicy.isPortraitSwipeFeedEligibleEnvironment(
+                userInterfaceIdiom: .pad, windowSize: CGSize(width: 1180, height: 820), isDeviceLandscape: true,
+                allowsUnrestrictedRootOrientation: true))
+        XCTAssertTrue(
+            HomePortraitPlaybackPolicy.isPortraitSwipeFeedEligibleEnvironment(
+                userInterfaceIdiom: .pad, windowSize: CGSize(width: 500, height: 400), isDeviceLandscape: true,
+                allowsUnrestrictedRootOrientation: true))
+        XCTAssertFalse(
+            HomePortraitPlaybackPolicy.isPortraitSwipeFeedEligibleEnvironment(
+                userInterfaceIdiom: .pad, windowSize: .zero, isDeviceLandscape: false,
+                allowsUnrestrictedRootOrientation: true))
+        // Upright phone & Duo inner display stay allowed; standard phone landscape stays classic.
+        XCTAssertTrue(
+            HomePortraitPlaybackPolicy.isPortraitSwipeFeedEligibleEnvironment(
+                userInterfaceIdiom: .phone, windowSize: CGSize(width: 440, height: 956), isDeviceLandscape: false,
+                allowsUnrestrictedRootOrientation: false))
+        XCTAssertTrue(
+            HomePortraitPlaybackPolicy.isPortraitSwipeFeedEligibleEnvironment(
+                userInterfaceIdiom: .phone, windowSize: CGSize(width: 951, height: 669), isDeviceLandscape: true,
+                allowsUnrestrictedRootOrientation: true))
+        XCTAssertFalse(
+            HomePortraitPlaybackPolicy.isPortraitSwipeFeedEligibleEnvironment(
+                userInterfaceIdiom: .phone, windowSize: CGSize(width: 956, height: 440), isDeviceLandscape: true,
+                allowsUnrestrictedRootOrientation: false))
+    }
+
     // MARK: - Paging policy
 
     func testPagingDirectionFollowsFinger() {

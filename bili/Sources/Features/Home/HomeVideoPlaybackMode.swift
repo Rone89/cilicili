@@ -109,6 +109,25 @@ nonisolated enum HomePortraitPlaybackPolicy {
             isDeviceLandscape: UIDevice.current.orientation.isLandscape,
             allowsUnrestrictedRootOrientation: AdaptiveLayoutPolicy.allowsUnrestrictedRootOrientation(for: window))
     }
+    /// Dedicated 「视频流」 (`openPortraitSwipeFeed`) supports iPad in all orientations and window sizes
+    /// (portrait, landscape, Split View, Stage Manager) in addition to upright iPhones and iPhone Duo inner displays.
+    static func isPortraitSwipeFeedEligibleEnvironment(
+        userInterfaceIdiom: UIUserInterfaceIdiom, windowSize: CGSize, isDeviceLandscape: Bool,
+        allowsUnrestrictedRootOrientation: Bool
+    ) -> Bool {
+        guard windowSize.width > 0, windowSize.height > 0 else { return false }
+        if userInterfaceIdiom == .pad { return true }
+        return isEligibleEnvironment(
+            userInterfaceIdiom: userInterfaceIdiom, windowSize: windowSize, isDeviceLandscape: isDeviceLandscape,
+            allowsUnrestrictedRootOrientation: allowsUnrestrictedRootOrientation)
+    }
+    @MainActor static func isPortraitSwipeFeedEligibleEnvironment(window: UIWindow?) -> Bool {
+        guard let window else { return UIDevice.current.userInterfaceIdiom == .pad }
+        return isPortraitSwipeFeedEligibleEnvironment(
+            userInterfaceIdiom: window.traitCollection.userInterfaceIdiom, windowSize: window.bounds.size,
+            isDeviceLandscape: UIDevice.current.orientation.isLandscape,
+            allowsUnrestrictedRootOrientation: AdaptiveLayoutPolicy.allowsUnrestrictedRootOrientation(for: window))
+    }
     /// Longest wait for the playinfo request that pressing the card started, when automatic mode has no
     /// dimension metadata. Only spent while that request is still in flight.
     static let automaticModeStreamWaitNanoseconds: UInt64 = 350_000_000

@@ -17,6 +17,25 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.1）
 
+### 本轮更新（2026-12-16：修复 iPad 点击进入「视频流」无反应，并同步补齐 iPad 横竖屏/分屏保活与播完自动切下一条适配，Build 1022）
+- **分支与版本**：独立 worktree `/Users/rayc/Desktop/ccswift/.worktrees/daily-picks`，分支 `feat/daily-picks-mvp`（本地提交检查点，未推送、未合入 `main`）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.1`、`CURRENT_PROJECT_VERSION = 1022`。
+- **根因定位**：
+  - `HomeTopBar` 在 iPad 顶部菜单展示了「视频流」入口，但点击后执行的 `RootTabView.openPortraitSwipeFeed` 复用了面向 iPhone 单条竖屏播放（Issue #78）的 `HomePortraitPlaybackPolicy.isEligibleEnvironment(window:)`；该方法在 `HomeVideoPlaybackMode.swift:95` 硬编码 `guard userInterfaceIdiom == .phone else { return false }`，导致 iPad 上点击直接静默 `return` 无任何反应。
+  - 连带发现两处 iPad 横屏/分屏隐患：`VideoDetailRotationBridgeViewController.viewWillTransition` 仅对 Duo 内屏保活「视频流」态（iPad 窄分屏横比缩放可能误跳横屏全屏）；`VideoDetailViewModel+PortraitFeed.handlePortraitFeedPlaybackEndIfNeeded` 以 `window.bounds.height > window.bounds.width` 判定在屏，导致 iPad / Duo 展开横屏下「播完自动切到下一条」不触发。
+- **已实现改动**：
+  1. **分离专用「视频流」环境策略**（`bili/Sources/Features/Home/HomeVideoPlaybackMode.swift`、`bili/Sources/App/RootTabView.swift`）：
+     - 新增 `HomePortraitPlaybackPolicy.isPortraitSwipeFeedEligibleEnvironment(...)`，放行 iPad 全方向与任意窗口尺寸（竖屏、横屏、分屏、台前调度，并在菜单收起瞬态 `window == nil` 时按 `.pad` 兜底），同时保留原有 `isEligibleEnvironment` 对 iPad 首页普通推荐卡片维持经典双栏详情页的逻辑。
+     - `RootTabView.openPortraitSwipeFeed` 入口与推页前校验统一切换至 `isPortraitSwipeFeedEligibleEnvironment(window:)`。
+  2. **iPad 旋转/分屏保活、详情返回与自动切下一条适配**（`bili/Sources/Features/VideoDetail/VideoDetailSwiftUIContainer.swift`、`bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellSurfaceHost.swift`、`bili/Sources/Features/VideoDetail/PortraitFeed/VideoDetailViewModel+PortraitFeed.swift`）：
+     - `viewWillTransition` 将「视频流」态保活扩展至 `.pad`；详情页返回「视频流」入口（`portraitFeedEntry` 与 `enterPortraitFeedPresentationIfPossible`）在 `allowsVerticalPaging` / `returnsToPortraitSwipeFeedOnPop` 场景下同步放行 iPad；`handlePortraitFeedPlaybackEndIfNeeded` 在 iPad 与 Duo 展开横屏下正确判定 `isPortraitPlayerOnScreen = true`。
+  3. **补充单元测试**（`biliTests/PortraitPlaybackModeTests.swift`）：
+     - 新增 `testPortraitSwipeFeedSupportsIPadInAllOrientationsAndWindowSizes`，覆盖 iPad 竖屏、横屏、窄分屏、零尺寸保护、iPhone 竖屏、Duo 展开横屏及普通 iPhone 横屏场景。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1022`）：
+  - **单元测试**（`iPhone Duo` 模拟器）：`PortraitPlaybackModeTests`、`HomeFeedModeSwitchTests`（8/8）与 `DailyPicksTests`（34/34）共 **106/107 PASSED**，新增 `testPortraitSwipeFeedSupportsIPadInAllOrientationsAndWindowSizes` 与既有 `testEnvironmentOnlyAllowsUprightPhones` 均通过（仅 1 例既有暗色模拟器外观断言 `testPortraitFeedNativeGlassBarsResolveDarkTraitAndStayDarkInLightMode` 报 `rawValue: 2 != 1`，与本轮改动无关）。
+- **待设备验收与分支同步说明**：
+  - 待在 iPad 真机/模拟器（竖屏、横屏与分屏）目视验收「视频流」进入、上下滑切集、详情互跳及播完自动切下一条。
+  - 真机 `RCe2027` 当前运行 Build `2.2.1 (1021)`；本缺陷同样存在于主分支 `main` 的 `v2.2.1` 基线，待用户指令决定是否独立 cherry-pick 回 `main` 发布热修版本。
+
 ### 本轮更新（2026-12-16：全应用液态玻璃通用按钮去主题色、每日必看布局实时同步首页布局、下拉/再点首页回顶刷新换一批，以及顶栏改回头像按钮 + 每日必看设置，Build 1021）
 - **分支与版本**：独立 worktree `/Users/rayc/Desktop/ccswift/.worktrees/daily-picks`，分支 `feat/daily-picks-mvp`（本地提交检查点，未推送、未合入 `main`）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.1`、`CURRENT_PROJECT_VERSION = 1021`。
 - **已实现改动**：
