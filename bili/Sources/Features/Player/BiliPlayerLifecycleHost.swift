@@ -406,6 +406,18 @@ struct PlayerPlaybackProgressContext {
         let cid = context.historyCID ?? historyVideo.cid
         context.libraryStore.recordPlaybackProgress(video: historyVideo, cid: cid, progress: time, duration: duration)
         HomeRecommendFeedbackCenter.shared.recordPlayProgress(video: historyVideo, progress: time, duration: duration)
+        let storedForDailyPicks = DailyPicksStoredVideo(video: historyVideo)
+        let dailyPicksMID =
+            context.dependencies.sessionStore.isLoggedIn
+            ? (context.dependencies.sessionStore.user?.mid ?? context.dependencies.sessionStore.mainAccountMID)
+            : nil
+        Task.detached(priority: .utility) {
+            DailyPicksDiskStore.shared.recordGlobalPlaybackProgress(
+                video: storedForDailyPicks,
+                progress: time,
+                duration: duration,
+                accountMID: dailyPicksMID)
+        }
         let api = context.dependencies.api
         let logger = self.logger
         progressSaveTask?.cancel()

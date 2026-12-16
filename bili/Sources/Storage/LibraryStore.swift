@@ -239,6 +239,9 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
     @Published private(set) var defaultHomePageOption: HomePageOption = HomePageOption.defaultDefaultPage
     @Published private(set) var dailyPicksPerRegionCount: Int = DailyPicksScoringConfiguration.defaultItemsPerRegion
     @Published private(set) var dailyPicksRecommendationStyle: DailyPicksRecommendationStyle = .balanced
+    @Published private(set) var dailyPicksReminderEnabled = false
+    @Published private(set) var dailyPicksReminderHour = 20
+    @Published private(set) var dailyPicksReminderMinute = 0
     @Published private(set) var visibleDynamicFeedKinds: [DynamicFeedKind] = DynamicFeedKind.defaultOrder
     @Published private(set) var visibleDynamicFeedLayoutModes: [DynamicFeedLayoutMode] =
         DynamicFeedLayoutMode.defaultOrder
@@ -380,6 +383,9 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
     private static let defaultHomePageOptionKey = "cc.bili.home.defaultPageOption.v1"
     private static let dailyPicksPerRegionCountKey = "cc.bili.dailyPicks.itemsPerRegion.v1"
     private static let dailyPicksRecommendationStyleKey = "cc.bili.dailyPicks.recommendationStyle.v1"
+    private static let dailyPicksReminderEnabledKey = "cc.bili.dailyPicks.reminderEnabled.v1"
+    private static let dailyPicksReminderHourKey = "cc.bili.dailyPicks.reminderHour.v1"
+    private static let dailyPicksReminderMinuteKey = "cc.bili.dailyPicks.reminderMinute.v1"
     private static let visibleDynamicFeedKindsKey = "cc.bili.display.visibleDynamicFeedKinds.v1"
     private static let visibleDynamicFeedLayoutModesKey = "cc.bili.display.visibleDynamicFeedLayoutModes.v1"
     private static let dynamicFeedDefaultLayoutModeKey = "cc.bili.dynamic.feedLayoutMode.v1"
@@ -852,6 +858,11 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
         dailyPicksRecommendationStyle =
             userDefaults.string(forKey: Self.dailyPicksRecommendationStyleKey)
             .flatMap(DailyPicksRecommendationStyle.init(rawValue:)) ?? .balanced
+        dailyPicksReminderEnabled = readBool(Self.dailyPicksReminderEnabledKey, default: false)
+        let storedReminderHour = userDefaults.object(forKey: Self.dailyPicksReminderHourKey) as? Int
+        dailyPicksReminderHour = min(max(storedReminderHour ?? 20, 0), 23)
+        let storedReminderMinute = userDefaults.object(forKey: Self.dailyPicksReminderMinuteKey) as? Int
+        dailyPicksReminderMinute = min(max(storedReminderMinute ?? 0, 0), 59)
         visibleDynamicFeedKinds = DynamicFeedKind.normalizedVisibleKinds(
             userDefaults.stringArray(forKey: Self.visibleDynamicFeedKindsKey))
         let loadedVisibleLayoutModes = DynamicFeedLayoutMode.normalizedVisibleModes(
@@ -1626,6 +1637,28 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
         guard style != dailyPicksRecommendationStyle else { return }
         dailyPicksRecommendationStyle = style
         userDefaults.set(style.rawValue, forKey: Self.dailyPicksRecommendationStyleKey)
+    }
+    func setDailyPicksReminderEnabled(_ isEnabled: Bool) {
+        guard isEnabled != dailyPicksReminderEnabled else { return }
+        dailyPicksReminderEnabled = isEnabled
+        userDefaults.set(isEnabled, forKey: Self.dailyPicksReminderEnabledKey)
+    }
+    func setDailyPicksReminderTime(hour: Int, minute: Int) {
+        let clampedHour = min(max(hour, 0), 23)
+        let clampedMinute = min(max(minute, 0), 59)
+        if clampedHour != dailyPicksReminderHour {
+            dailyPicksReminderHour = clampedHour
+            userDefaults.set(clampedHour, forKey: Self.dailyPicksReminderHourKey)
+        }
+        if clampedMinute != dailyPicksReminderMinute {
+            dailyPicksReminderMinute = clampedMinute
+            userDefaults.set(clampedMinute, forKey: Self.dailyPicksReminderMinuteKey)
+        }
+    }
+    var dailyPicksReminderDate: Date {
+        Calendar.current.date(
+            from: DateComponents(hour: dailyPicksReminderHour, minute: dailyPicksReminderMinute))
+            ?? Date()
     }
     func resetHomePageCustomization() {
         setVisibleHomePageOptions(HomePageOption.defaultOrder)

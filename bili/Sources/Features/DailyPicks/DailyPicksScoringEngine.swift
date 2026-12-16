@@ -858,6 +858,68 @@ nonisolated enum DailyPicksScoringEngine {
             hasRemainingCandidates: remainingFreshCount >= 3)
     }
 
+    /// Instant zero-network local multi-term search across the entire cached daily candidate pool,
+    /// ranked by the user's active recommendation style and taste profile.
+    static func searchPool(
+        query: String,
+        candidates: [DailyPicksCandidate],
+        profile: DailyPicksInterestProfile,
+        blockedOwnerMIDs: Set<Int64> = [],
+        negativeFeedback: DailyPicksNegativeFeedback = .empty,
+        userPreferences: DailyPicksUserPreferences = .empty,
+        statSnapshots: [String: [DailyPicksStatSample]] = [:],
+        configuration: DailyPicksScoringConfiguration = DailyPicksScoringConfiguration(),
+        limit: Int = 24,
+        now: Date = Date()
+    ) -> [DailyPicksScoredVideo] {
+        let terms = query
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+            .split(whereSeparator: \.isWhitespace)
+            .map(String.init)
+        guard !terms.isEmpty else { return [] }
+
+        let deduped = deduplicate(candidates)
+        let dislikedBVIDs = negativeFeedback.dislikedBVIDSet
+        let matched = deduped.filter { candidate in
+            guard !candidate.bvid.isEmpty, !candidate.video.isChargingExclusive else { return false }
+            if dislikedBVIDs.contains(candidate.bvid) { return false }
+            if let mid = candidate.video.ownerMID, mid > 0, blockedOwnerMIDs.contains(Int64(mid)) { return false }
+            if !configuration.durationFilter.matches(durationSeconds: candidate.video.duration) { return false }
+
+            let region = DailyPicksRegion.resolve(tid: candidate.tid, tname: candidate.tname)
+            let haystack = [
+                candidate.video.title,
+                candidate.video.ownerName ?? "",
+                candidate.tname ?? "",
+                region.id > 0 ? region.title : "",
+                candidate.tags.joined(separator: " "),
+            ]
+            .joined(separator: " ")
+            .lowercased()
+            return terms.allSatisfy { haystack.contains($0) }
+        }
+
+        return Array(
+            matched.map { candidate in
+                let growth = DailyPicksGrowthCalculator.compute(
+                    for: candidate, samples: statSnapshots[candidate.bvid], now: now)
+                return scoreCandidate(
+                    candidate,
+                    profile: profile,
+                    negativeFeedback: negativeFeedback,
+                    userPreferences: userPreferences,
+                    style: configuration.recommendationStyle,
+                    growthMetric: growth,
+                    now: now)
+            }
+            .sorted { lhs, rhs in
+                if abs(lhs.score - rhs.score) > 0.0001 { return lhs.score > rhs.score }
+                return lhs.video.bvid < rhs.video.bvid
+            }
+            .prefix(max(1, limit)))
+    }
+
     private static func styleBudgets(
         for style: DailyPicksRecommendationStyle
     ) -> (interest: Double, quality: Double, growth: Double, authority: Double, freshness: Double) {

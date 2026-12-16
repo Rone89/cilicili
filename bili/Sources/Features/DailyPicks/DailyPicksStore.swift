@@ -91,6 +91,7 @@ nonisolated final class DailyPicksDiskStore: @unchecked Sendable {
     private let directoryURL: URL
     private let fileName = "daily-picks-state-v1.json"
     private let lock = NSLock()
+    private var lastGlobalPlaybackByBVID: [String: (recordedAt: Date, completionRatio: Double)] = [:]
 
     init(directoryURL: URL? = nil) {
         if let directoryURL {
@@ -190,6 +191,57 @@ nonisolated final class DailyPicksDiskStore: @unchecked Sendable {
         guard !entries.isEmpty else { return loadWeeklyReports(accountMID: accountMID) }
         return mergeHistoryAndReconcileWeeklyReports(
             incomingSignals: entries, accountMID: accountMID, calendar: calendar, now: now)
+    }
+
+    /// Throttled global playback reflow called whenever any video plays in the app (outside incognito mode),
+    /// keeping local 90-day history, weekly viewing digests, and profile insights fresh in real time.
+    func recordGlobalPlaybackProgress(
+        video: DailyPicksStoredVideo,
+        progress: TimeInterval,
+        duration: TimeInterval?,
+        accountMID: Int?,
+        calendar: Calendar = .current,
+        now: Date = Date()
+    ) {
+        let bvid = video.bvid.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !bvid.isEmpty, progress.isFinite, progress >= 3 else { return }
+        let effectiveDuration = duration ?? video.duration.map(TimeInterval.init)
+        let completionRatio: Double? = {
+            guard let total = effectiveDuration, total > 0 else { return nil }
+            return min(max(progress / total, 0), 1)
+        }()
+        let trackedRatio = completionRatio ?? 0.35
+
+        lock.lock()
+        if let prev = lastGlobalPlaybackByBVID[bvid],
+            now.timeIntervalSince(prev.recordedAt) < 20,
+            trackedRatio - prev.completionRatio < 0.15
+        {
+            lock.unlock()
+            return
+        }
+        lastGlobalPlaybackByBVID[bvid] = (now, trackedRatio)
+        if lastGlobalPlaybackByBVID.count > 200 {
+            let cutoff = now.addingTimeInterval(-3600)
+            lastGlobalPlaybackByBVID = lastGlobalPlaybackByBVID.filter { $0.value.recordedAt >= cutoff }
+        }
+        lock.unlock()
+
+        let inferredRegion = DailyPicksRegion.resolve(tid: nil, tname: video.title)
+        let entry = DailyPicksSignalEntry(
+            bvid: bvid,
+            aid: video.aid,
+            title: video.title,
+            ownerMID: video.ownerMID,
+            ownerName: video.ownerName,
+            tid: inferredRegion.id > 0 ? inferredRegion.id : nil,
+            tname: inferredRegion.id > 0 ? inferredRegion.title : nil,
+            duration: effectiveDuration.map { Int($0.rounded()) } ?? video.duration,
+            timestamp: now,
+            completionRatio: completionRatio,
+            kind: .history)
+        _ = mergeHistoryAndReconcileWeeklyReports(
+            incomingSignals: [entry], accountMID: accountMID, calendar: calendar, now: now)
     }
 
     func loadWeeklyReports(accountMID: Int?) -> [DailyPicksWeeklyReport] {

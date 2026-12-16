@@ -1,4 +1,5 @@
 import Foundation
+import UserNotifications
 import XCTest
 
 @testable import bili
@@ -1393,6 +1394,175 @@ final class DailyPicksTests: XCTestCase {
         XCTAssertEqual(vm.notice?.tone, .success)
     }
 
+    func testGlobalPlaybackReflowThrottlesDuplicateSavesAndRecordsCompletionRatio() {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(
+            "DPGlobalReflow-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = DailyPicksDiskStore(directoryURL: tempDir)
+        let video = DailyPicksStoredVideo(
+            video: VideoItem(
+                bvid: "BV1global01", aid: 5001, title: "AI 编程开发实战分享", pic: nil, desc: nil,
+                duration: 600, pubdate: Int(Self.fixedNow.timeIntervalSince1970) - 3600,
+                owner: VideoOwner(mid: 7001, name: "全球UP", face: nil),
+                stat: nil, cid: 1, pages: nil, dimension: nil))
+
+        // First progress report at 30% (180/600)
+        store.recordGlobalPlaybackProgress(
+            video: video, progress: 180, duration: 600, accountMID: 88, now: Self.fixedNow)
+        let firstEntry = store.loadArchivedHistorySignals().first(where: { $0.bvid == "BV1global01" })
+        XCTAssertNotNil(firstEntry)
+        XCTAssertEqual(firstEntry?.tid, 188)
+        XCTAssertEqual(firstEntry?.completionRatio ?? 0, 0.30, accuracy: 0.01)
+
+        // 5s later with only +0.05 progress jump -> throttled (no overwrite)
+        store.recordGlobalPlaybackProgress(
+            video: video, progress: 210, duration: 600, accountMID: 88, now: Self.fixedNow.addingTimeInterval(5))
+        let afterThrottled = store.loadArchivedHistorySignals().first(where: { $0.bvid == "BV1global01" })
+        XCTAssertEqual(afterThrottled?.completionRatio ?? 0, 0.30, accuracy: 0.01)
+
+        // 8s later with +0.50 progress jump -> bypasses throttle and records 0.80 completion
+        store.recordGlobalPlaybackProgress(
+            video: video, progress: 480, duration: 600, accountMID: 88, now: Self.fixedNow.addingTimeInterval(8))
+        let afterJump = store.loadArchivedHistorySignals().first(where: { $0.bvid == "BV1global01" })
+        XCTAssertEqual(afterJump?.completionRatio ?? 0, 0.80, accuracy: 0.01)
+    }
+
+    @MainActor func testPoolSearchMatchesMultiTermTitleOwnerTagAndRespectsDurationFilter() async throws {
+        let now = Self.fixedNow
+        let taggedCandidate = DailyPicksCandidate(
+            video: DailyPicksStoredVideo(
+                video: VideoItem(
+                    bvid: "BV1srch1", aid: 1, title: "Xcode 27 性能调优实录", pic: nil, desc: nil,
+                    duration: 240, pubdate: Int(now.timeIntervalSince1970) - 3600,
+                    owner: VideoOwner(mid: 101, name: "极客阿伟", face: nil),
+                    stat: VideoStat(view: 80_000, danmaku: 100, reply: 50, like: 4_000, coin: 1_200, favorite: 2_000),
+                    cid: 1, pages: nil, dimension: nil)),
+            tid: 188, tname: "科技", sources: [.popular], rankPosition: nil, weeklyIssueTitle: nil,
+            tags: ["SwiftUI", "性能分析"])
+        let otherCandidate = Self.makeCandidate(
+            bvid: "BV1srch2", tid: 4, ownerMID: 102, views: 90_000, fav: 3_000, sources: [.popular])
+
+        let hits = DailyPicksScoringEngine.searchPool(
+            query: "swiftui 极客阿伟",
+            candidates: [taggedCandidate, otherCandidate],
+            profile: .empty,
+            configuration: DailyPicksScoringConfiguration(durationFilter: .short),
+            now: now)
+        XCTAssertEqual(hits.map(\.video.bvid), ["BV1srch1"])
+
+        let longFilterHits = DailyPicksScoringEngine.searchPool(
+            query: "swiftui",
+            candidates: [taggedCandidate, otherCandidate],
+            profile: .empty,
+            configuration: DailyPicksScoringConfiguration(durationFilter: .long),
+            now: now)
+        XCTAssertTrue(longFilterHits.isEmpty)
+
+        let suiteName = "cc.bili.tests.dp.search.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defaults.removePersistentDomain(forName: suiteName)
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("DPSearch-\(UUID().uuidString)", isDirectory: true)
+        defer {
+            defaults.removePersistentDomain(forName: suiteName)
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+        let vm = DailyPicksViewModel(
+            api: MockDailyPicksAPIClient(failWeekly: false), libraryStore: LibraryStore(userDefaults: defaults),
+            sessionStore: SessionStore(keychain: KeychainStore.inMemory(service: suiteName)),
+            diskStore: DailyPicksDiskStore(directoryURL: tempDir), nowProvider: { now })
+        await vm.loadIfNeeded()
+        vm.togglePoolSearch()
+        XCTAssertTrue(vm.isPoolSearchPresented)
+        vm.poolSearchQuery = "热门精选"
+        XCTAssertTrue(vm.isPoolSearchActive)
+        XCTAssertFalse(vm.poolSearchResults.isEmpty)
+        vm.togglePoolSearch()
+        XCTAssertFalse(vm.isPoolSearchPresented)
+        XCTAssertEqual(vm.poolSearchQuery, "")
+    }
+
+    @MainActor func testPortraitFeedSourcePrioritizesUnwatchedVideosAndBuildsSwipeRoute() async throws {
+        let suiteName = "cc.bili.tests.dp.binge.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defaults.removePersistentDomain(forName: suiteName)
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("DPBinge-\(UUID().uuidString)", isDirectory: true)
+        defer {
+            defaults.removePersistentDomain(forName: suiteName)
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+        let vm = DailyPicksViewModel(
+            api: MockDailyPicksAPIClient(failWeekly: false), libraryStore: LibraryStore(userDefaults: defaults),
+            sessionStore: SessionStore(keychain: KeychainStore.inMemory(service: suiteName)),
+            diskStore: DailyPicksDiskStore(directoryURL: tempDir), nowProvider: { Self.fixedNow })
+        await vm.loadIfNeeded()
+
+        let firstPick = try XCTUnwrap(vm.snapshot?.todayPicks.first)
+        vm.markVideoOpened(firstPick.videoItem)
+
+        let queue = vm.portraitFeedVideos
+        XCTAssertGreaterThanOrEqual(queue.count, 6)
+        // Watched video is moved behind unwatched videos so binge-swipe starts fresh
+        XCTAssertNotEqual(queue.first?.bvid, firstPick.video.bvid)
+        XCTAssertEqual(queue.last?.bvid, firstPick.video.bvid)
+
+        let route = try XCTUnwrap(vm.makePortraitFeedRoute())
+        XCTAssertEqual(route.startVideo.bvid, queue.first?.bvid)
+        XCTAssertTrue(route.session.allowsVerticalPaging)
+        XCTAssertFalse(route.session.verticalOnlyFilter)
+        XCTAssertGreaterThanOrEqual(route.session.items.count, 6)
+    }
+
+    @MainActor func testDailyReminderSchedulerHandlesAuthorizationSchedulingCancellationAndSettingsPersistence() async throws {
+        let suiteName = "cc.bili.tests.dp.reminder.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defaults.removePersistentDomain(forName: suiteName)
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("DPRem-\(UUID().uuidString)", isDirectory: true)
+        defer {
+            defaults.removePersistentDomain(forName: suiteName)
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        let libraryStore = LibraryStore(userDefaults: defaults)
+        let vm = DailyPicksViewModel(
+            api: MockDailyPicksAPIClient(failWeekly: false), libraryStore: libraryStore,
+            sessionStore: SessionStore(keychain: KeychainStore.inMemory(service: suiteName)),
+            diskStore: DailyPicksDiskStore(directoryURL: tempDir), nowProvider: { Self.fixedNow })
+
+        // 1. Denied authorization leaves toggle off and flags permissionDenied
+        let deniedCenter = MockDailyPicksNotificationCenter(status: .denied, grantResult: false)
+        await vm.setDailyReminderEnabled(true, center: deniedCenter)
+        XCTAssertFalse(libraryStore.dailyPicksReminderEnabled)
+        XCTAssertTrue(vm.reminderPermissionDenied)
+
+        // 2. Authorized scheduling adds repeating calendar request at 09:30 with dailyPicks route
+        let grantedCenter = MockDailyPicksNotificationCenter(status: .notDetermined, grantResult: true)
+        await vm.updateDailyReminderTime(hour: 9, minute: 30, center: grantedCenter)
+        await vm.setDailyReminderEnabled(true, center: grantedCenter)
+        XCTAssertTrue(libraryStore.dailyPicksReminderEnabled)
+        XCTAssertFalse(vm.reminderPermissionDenied)
+        let scheduled = grantedCenter.addedRequests
+        XCTAssertEqual(scheduled.count, 1)
+        XCTAssertEqual(scheduled.first?.identifier, DailyPicksReminderScheduler.requestIdentifier)
+        XCTAssertEqual(
+            scheduled.first?.content.userInfo[DailyPicksReminderScheduler.routeKey] as? String,
+            DailyPicksReminderScheduler.routeValue)
+        let trigger = try XCTUnwrap(scheduled.first?.trigger as? UNCalendarNotificationTrigger)
+        XCTAssertEqual(trigger.dateComponents.hour, 9)
+        XCTAssertEqual(trigger.dateComponents.minute, 30)
+        XCTAssertTrue(trigger.repeats)
+
+        // 3. Disabling cancels pending notification cleanly
+        await vm.setDailyReminderEnabled(false, center: grantedCenter)
+        XCTAssertFalse(libraryStore.dailyPicksReminderEnabled)
+        let removedIDs = grantedCenter.removedIdentifiers
+        XCTAssertTrue(removedIDs.contains(DailyPicksReminderScheduler.requestIdentifier))
+
+        // 4. MineSearchCatalog indexes reminder & style keywords
+        XCTAssertTrue(MineSearchCatalog.search("定时提醒").contains(where: { $0.route == .homeAndSearchSettings }))
+        XCTAssertTrue(MineSearchCatalog.search("破圈探索").contains(where: { $0.route == .homeAndSearchSettings }))
+    }
+
     private static func makeCandidate(
         bvid: String,
         tid: Int,
@@ -1538,5 +1708,43 @@ private actor MockDailyPicksAPIClient: DailyPicksAPIClientProtocol {
     }
     func addDailyPickToWatchLater(aid: Int) async throws {
         watchLaterAddedAIDs.append(aid)
+    }
+}
+
+nonisolated private final class MockDailyPicksNotificationCenter: DailyPicksNotificationCenterProtocol, @unchecked Sendable {
+    let status: UNAuthorizationStatus
+    let grantResult: Bool
+    private let lock = NSLock()
+    private var _addedRequests: [UNNotificationRequest] = []
+    private var _removedIdentifiers: [String] = []
+
+    var addedRequests: [UNNotificationRequest] {
+        lock.lock()
+        defer { lock.unlock() }
+        return _addedRequests
+    }
+
+    var removedIdentifiers: [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return _removedIdentifiers
+    }
+
+    init(status: UNAuthorizationStatus, grantResult: Bool) {
+        self.status = status
+        self.grantResult = grantResult
+    }
+
+    func authorizationStatus() async -> UNAuthorizationStatus { status }
+    func requestAlertAuthorization() async throws -> Bool { grantResult }
+    func add(_ request: UNNotificationRequest) async throws {
+        lock.lock()
+        _addedRequests.append(request)
+        lock.unlock()
+    }
+    func removePendingRequests(withIdentifiers identifiers: [String]) {
+        lock.lock()
+        _removedIdentifiers.append(contentsOf: identifiers)
+        lock.unlock()
     }
 }

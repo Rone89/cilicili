@@ -111,6 +111,13 @@ struct DailyPicksToolbar: ToolbarContent {
                     }
                 }
                 Section {
+                    Button {
+                        viewModel.togglePoolSearch()
+                    } label: {
+                        Label(
+                            viewModel.isPoolSearchPresented ? "收起池内快搜" : "在今日候选池中快搜",
+                            systemImage: "magnifyingglass")
+                    }
                     if viewModel.watchedDisplayedCount > 0 {
                         Button {
                             viewModel.dismissWatchedDisplayedVideos()
@@ -369,6 +376,7 @@ struct DailyPicksView: View {
                         hasUnreadWeeklyReport: viewModel.hasUnreadWeeklyReport,
                         recommendationStyle: viewModel.recommendationStyle,
                         durationFilter: viewModel.durationFilter,
+                        isPoolSearchPresented: viewModel.isPoolSearchPresented,
                         watchedDisplayedCount: viewModel.watchedDisplayedCount,
                         accentColor: appTintColor,
                         onSelectArchiveDay: { dayKey in
@@ -381,6 +389,9 @@ struct DailyPicksView: View {
                         },
                         onSelectDuration: { filter in
                             viewModel.updateDurationFilter(filter)
+                        },
+                        onTogglePoolSearch: {
+                            viewModel.togglePoolSearch()
                         },
                         onOpenProfile: {
                             Haptics.light()
@@ -414,6 +425,79 @@ struct DailyPicksView: View {
                         trailingChromeClearance: trailingChromeClearance)
                     .padding(.bottom, 6)
 
+                    if viewModel.isPoolSearchPresented {
+                        DailyPicksPoolSearchBar(
+                            query: $viewModel.poolSearchQuery,
+                            poolCount: viewModel.cachedPoolCandidateCount,
+                            accentColor: appTintColor
+                        ) {
+                            viewModel.togglePoolSearch()
+                        }
+                        .adaptiveCenteredFeedContainer(
+                            maxWidth: metrics.maxContentWidth ?? AdaptiveLayoutPolicy.multiColumnFeedMaxWidth,
+                            horizontalInset: metrics.singleColumnHorizontalPadding,
+                            trailingChromeClearance: trailingChromeClearance)
+                        .padding(.bottom, 10)
+                    }
+
+                    if viewModel.isPoolSearchActive {
+                        let searchResults = viewModel.poolSearchResults
+                        HStack(alignment: .center, spacing: 8) {
+                            DailyPicksSectionHeader(
+                                title: "池内快搜结果",
+                                systemImage: "magnifyingglass",
+                                badgeText: "命中 \(searchResults.count) 条",
+                                accentColor: appTintColor)
+                            if !searchResults.isEmpty {
+                                Button {
+                                    openPortraitSwipeSession()
+                                } label: {
+                                    HStack(spacing: 4) {
+                                        Image(systemName: "play.fill")
+                                            .font(.caption2.weight(.semibold))
+                                        Text("连刷")
+                                            .font(.caption2.weight(.semibold))
+                                    }
+                                    .foregroundStyle(appTintColor)
+                                    .padding(.horizontal, 9)
+                                    .padding(.vertical, 4)
+                                    .background(appTintColor.opacity(0.11), in: Capsule())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityIdentifier("dailyPicks.search.binge")
+                            }
+                        }
+                        .adaptiveCenteredFeedContainer(
+                            maxWidth: metrics.maxContentWidth ?? AdaptiveLayoutPolicy.multiColumnFeedMaxWidth,
+                            horizontalInset: metrics.singleColumnHorizontalPadding,
+                            trailingChromeClearance: trailingChromeClearance)
+                        .padding(.top, 4)
+                        .padding(.bottom, 10)
+
+                        if searchResults.isEmpty {
+                            DailyPicksEmptyOrErrorCard(
+                                title: "今日候选池暂未匹配到相关视频",
+                                message: "试试换一个更短的关键词、UP 主名或分区名称。",
+                                buttonTitle: "清空搜索词"
+                            ) {
+                                viewModel.poolSearchQuery = ""
+                            }
+                            .adaptiveCenteredFeedContainer(
+                                maxWidth: AdaptiveLayoutPolicy.singleColumnFeedMaxWidth,
+                                horizontalInset: metrics.singleColumnHorizontalPadding,
+                                trailingChromeClearance: trailingChromeClearance)
+                            .padding(.top, 8)
+                            .padding(.bottom, 28)
+                        } else {
+                            DailyPicksVideoGroupGrid(
+                                items: searchResults,
+                                watchedBVIDs: viewModel.locallyWatchedBVIDs,
+                                metrics: metrics,
+                                trailingChromeClearance: trailingChromeClearance,
+                                actions: cardActions)
+                                .padding(.bottom, 28)
+                        }
+                    } else {
                     let anchorItems = DailyPicksAnchorItem.items(for: snapshot)
                     Section {
                         if !snapshot.todayPicks.isEmpty {
@@ -424,6 +508,24 @@ struct DailyPicksView: View {
                                         systemImage: "sparkles",
                                         badgeText: "精选 \(snapshot.todayPicks.count) 条",
                                         accentColor: appTintColor)
+                                    Button {
+                                        openPortraitSwipeSession()
+                                    } label: {
+                                        HStack(spacing: 4) {
+                                            Image(systemName: "play.fill")
+                                                .font(.caption2.weight(.semibold))
+                                            Text("连刷")
+                                                .font(.caption2.weight(.semibold))
+                                        }
+                                        .foregroundStyle(appTintColor)
+                                        .padding(.horizontal, 9)
+                                        .padding(.vertical, 4)
+                                        .background(appTintColor.opacity(0.11), in: Capsule())
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityLabel("连刷今日必看视频")
+                                    .accessibilityIdentifier("dailyPicks.today.binge")
+
                                     if dependencies.sessionStore.isLoggedIn {
                                         Button {
                                             Task { await viewModel.addTodayPicksToWatchLater() }
@@ -587,6 +689,7 @@ struct DailyPicksView: View {
                         horizontalInset: metrics.singleColumnHorizontalPadding,
                         trailingChromeClearance: trailingChromeClearance)
                     .padding(.bottom, 28)
+                    }
                 } else {
                     DailyPicksEmptyOrErrorCard(
                         title: "今日必看准备就绪",
@@ -646,6 +749,14 @@ struct DailyPicksView: View {
             await viewModel.forceRefresh()
         }
     }
+
+    private func openPortraitSwipeSession() {
+        guard let route = viewModel.makePortraitFeedRoute() else { return }
+        Haptics.light()
+        viewModel.markVideoOpened(route.startVideo)
+        actionStore.preload.beginPressedPreloadIfNeeded(for: route.startVideo, context: preloadContext)
+        detailPath.append(route)
+    }
 }
 
 private struct DailyPicksSummaryCard: View {
@@ -656,11 +767,13 @@ private struct DailyPicksSummaryCard: View {
     let hasUnreadWeeklyReport: Bool
     let recommendationStyle: DailyPicksRecommendationStyle
     let durationFilter: DailyPicksDurationFilter
+    let isPoolSearchPresented: Bool
     let watchedDisplayedCount: Int
     let accentColor: Color
     let onSelectArchiveDay: (String?) -> Void
     let onSelectStyle: (DailyPicksRecommendationStyle) -> Void
     let onSelectDuration: (DailyPicksDurationFilter) -> Void
+    let onTogglePoolSearch: () -> Void
     let onOpenProfile: () -> Void
     let onOpenWeeklyReport: () -> Void
     let onDismissWatched: () -> Void
@@ -876,6 +989,24 @@ private struct DailyPicksSummaryCard: View {
                     .accessibilityIdentifier("dailyPicks.summary.durationFilter")
 
                     Spacer(minLength: 0)
+
+                    Button(action: onTogglePoolSearch) {
+                        HStack(spacing: 4) {
+                            Image(systemName: "magnifyingglass")
+                                .font(.caption2.weight(.semibold))
+                            Text(isPoolSearchPresented ? "收起" : "快搜")
+                                .font(.caption.weight(.medium))
+                        }
+                        .foregroundStyle(isPoolSearchPresented ? accentColor : .secondary)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(
+                            isPoolSearchPresented ? accentColor.opacity(0.12) : Color(.tertiarySystemFill),
+                            in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(isPoolSearchPresented ? "收起池内快搜" : "在今日候选池中快搜")
+                    .accessibilityIdentifier("dailyPicks.summary.searchToggle")
                 }
             }
 
@@ -1242,6 +1373,48 @@ private struct DailyPicksEmptyOrErrorCard: View {
         .padding(.vertical, 24)
         .frame(maxWidth: .infinity)
         .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+    }
+}
+
+private struct DailyPicksPoolSearchBar: View {
+    @Binding var query: String
+    let poolCount: Int
+    let accentColor: Color
+    let onClose: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(.secondary)
+                TextField("在今日 \(poolCount) 条候选池中快搜（标题 / UP / 标签）", text: $query)
+                    .textFieldStyle(.plain)
+                    .font(.subheadline)
+                    .submitLabel(.search)
+                    .accessibilityIdentifier("dailyPicks.search.field")
+                if !query.isEmpty {
+                    Button {
+                        query = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("清空搜索词")
+                }
+            }
+            .padding(.horizontal, 12)
+            .frame(minHeight: 38)
+            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+            Button("取消", action: onClose)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(accentColor)
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("dailyPicks.search.cancel")
+        }
     }
 }
 

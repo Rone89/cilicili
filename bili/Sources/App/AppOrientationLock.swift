@@ -174,6 +174,7 @@ extension UIWindow {
                 name: UIScene.willEnterForegroundNotification, object: nil)
         }
         AppMemoryPressureMonitor.shared.start()
+        DailyPicksReminderScheduler.installDelegateIfNeeded()
         return true
     }
     @objc private func handleSceneDidEnterBackgroundNotification(_ notification: Notification) {

@@ -562,7 +562,7 @@ nonisolated enum DailyPicksPipeline {
     }
 }
 
-@MainActor final class DailyPicksViewModel: ObservableObject {
+@MainActor final class DailyPicksViewModel: ObservableObject, PortraitFeedSource {
     @Published private(set) var snapshot: DailyPicksSnapshot?
     @Published private(set) var isLoading = false
     @Published private(set) var isRefreshing = false
@@ -580,6 +580,9 @@ nonisolated enum DailyPicksPipeline {
     @Published private(set) var archivedDailySnapshots: [DailyPicksSnapshot] = []
     @Published private(set) var viewingArchiveDayKey: String?
     @Published private(set) var isBatchAddingWatchLater = false
+    @Published var isPoolSearchPresented = false
+    @Published var poolSearchQuery = ""
+    @Published private(set) var reminderPermissionDenied = false
 
     let api: any DailyPicksAPIClientProtocol
     let libraryStore: LibraryStore
@@ -672,6 +675,135 @@ nonisolated enum DailyPicksPipeline {
     var watchedDisplayedCount: Int {
         guard let active = displayedSnapshot, !locallyWatchedBVIDs.isEmpty else { return 0 }
         return active.allDisplayedVideos.filter { locallyWatchedBVIDs.contains($0.video.bvid) }.count
+    }
+
+    var cachedPoolCandidateCount: Int {
+        if !isViewingArchive, let pool = cachedPool {
+            return pool.candidates.count
+        }
+        return displayedSnapshot?.allDisplayedVideos.count ?? 0
+    }
+
+    var isPoolSearchActive: Bool {
+        isPoolSearchPresented && !poolSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    var poolSearchResults: [DailyPicksScoredVideo] {
+        let trimmed = poolSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        let now = nowProvider()
+        if !isViewingArchive,
+            let current = snapshot,
+            let pool = resolvedPoolCache(
+                dayKey: current.dayKey, accountMID: current.accountMID, isSignedIn: current.isSignedIn)
+        {
+            let watched = libraryStore.watchedVideoBVIDs().union(locallyWatchedBVIDs)
+            let profile = DailyPicksProfileBuilder.build(
+                from: pool.signals, extraWatchedBVIDs: watched, now: now)
+            return DailyPicksScoringEngine.searchPool(
+                query: trimmed,
+                candidates: pool.candidates,
+                profile: profile,
+                blockedOwnerMIDs: libraryStore.blockedHomeRecommendationUPMIDs,
+                negativeFeedback: negativeFeedback,
+                userPreferences: userPreferences,
+                statSnapshots: diskStore.loadStatSnapshots(),
+                configuration: currentConfiguration,
+                limit: 24,
+                now: now)
+        }
+        let terms = trimmed.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
+        return (displayedSnapshot?.allDisplayedVideos ?? []).filter { item in
+            let haystack = "\(item.video.title) \(item.video.ownerName ?? "") \(item.primaryRegionTitle) \(item.reasonText)"
+                .lowercased()
+            return terms.allSatisfy { haystack.contains($0) }
+        }
+    }
+
+    var portraitFeedVideos: [VideoItem] {
+        let sourceScored = isPoolSearchActive ? poolSearchResults : (displayedSnapshot?.allDisplayedVideos ?? [])
+        var seen = Set<String>()
+        var unwatched: [VideoItem] = []
+        var watched: [VideoItem] = []
+        for item in sourceScored where seen.insert(item.video.bvid).inserted {
+            let video = item.videoItem
+            if locallyWatchedBVIDs.contains(item.video.bvid) {
+                watched.append(video)
+            } else {
+                unwatched.append(video)
+            }
+        }
+        return unwatched + watched
+    }
+
+    func makePortraitFeedRoute(startingAt preferredVideo: VideoItem? = nil) -> PortraitFeedRoute? {
+        let queue = portraitFeedVideos
+        guard let start = preferredVideo ?? queue.first else { return nil }
+        let session = PortraitFeedSession(
+            startVideo: start,
+            candidates: queue,
+            source: self,
+            allowsVerticalPaging: true,
+            verticalOnlyFilter: false,
+            streamKind: .recommend)
+        return PortraitFeedRoute(startVideo: start, session: session)
+    }
+
+    func togglePoolSearch() {
+        Haptics.light()
+        if isPoolSearchPresented {
+            poolSearchQuery = ""
+            isPoolSearchPresented = false
+        } else {
+            isPoolSearchPresented = true
+        }
+    }
+
+    func setDailyReminderEnabled(
+        _ enabled: Bool,
+        center: any DailyPicksNotificationCenterProtocol = SystemDailyPicksNotificationCenter()
+    ) async {
+        let outcome = await DailyPicksReminderScheduler.sync(
+            enabled: enabled,
+            hour: libraryStore.dailyPicksReminderHour,
+            minute: libraryStore.dailyPicksReminderMinute,
+            center: center)
+        switch outcome {
+        case .scheduled(let hour, let minute):
+            reminderPermissionDenied = false
+            libraryStore.setDailyPicksReminderEnabled(true)
+            Haptics.success()
+            presentNotice(.success, String(format: "已开启每日 %02d:%02d 本地提醒", hour, minute))
+        case .cancelled:
+            reminderPermissionDenied = false
+            libraryStore.setDailyPicksReminderEnabled(false)
+            presentNotice(.info, "已关闭每日必看定时提醒")
+        case .permissionDenied:
+            reminderPermissionDenied = true
+            libraryStore.setDailyPicksReminderEnabled(false)
+            presentNotice(.failure, "未获得系统通知权限，请在系统设置中开启通知")
+        case .failed(let message):
+            libraryStore.setDailyPicksReminderEnabled(false)
+            presentNotice(.failure, "设置提醒失败：\(message)")
+        }
+    }
+
+    func updateDailyReminderTime(
+        hour: Int,
+        minute: Int,
+        center: any DailyPicksNotificationCenterProtocol = SystemDailyPicksNotificationCenter()
+    ) async {
+        libraryStore.setDailyPicksReminderTime(hour: hour, minute: minute)
+        guard libraryStore.dailyPicksReminderEnabled else { return }
+        let outcome = await DailyPicksReminderScheduler.sync(
+            enabled: true, hour: hour, minute: minute, center: center)
+        if case .scheduled(let h, let m) = outcome {
+            reminderPermissionDenied = false
+            presentNotice(.info, String(format: "每日提醒时间已更新为 %02d:%02d", h, m))
+        } else if case .permissionDenied = outcome {
+            reminderPermissionDenied = true
+            libraryStore.setDailyPicksReminderEnabled(false)
+        }
     }
 
     func loadIfNeeded() async {
@@ -853,9 +985,10 @@ nonisolated enum DailyPicksPipeline {
     }
 
     func explainRecommendation(for video: VideoItem) {
-        guard let matched = displayedSnapshot?.allDisplayedVideos.first(where: { $0.video.bvid == video.bvid }) else {
-            return
-        }
+        let matched =
+            displayedSnapshot?.allDisplayedVideos.first(where: { $0.video.bvid == video.bvid })
+            ?? poolSearchResults.first(where: { $0.video.bvid == video.bvid })
+        guard let matched else { return }
         Haptics.light()
         explainingVideo = matched
     }
