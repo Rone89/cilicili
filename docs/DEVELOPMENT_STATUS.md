@@ -17,6 +17,29 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.1）
 
+### 本轮更新（2026-12-16：「每日必看」四期——推荐风格与主动置顶分区、吸顶滚动联动导航、长按「推荐依据」透明拆解弹窗、返回即感知「已看」一键补齐与周报摘要分享，Build 1015）
+- **分支与版本**：独立 worktree `/Users/rayc/Desktop/ccswift/.worktrees/daily-picks`，分支 `feat/daily-picks-mvp`（本地提交检查点，未推送、未合入 `main`）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.1`、`CURRENT_PROJECT_VERSION = 1015`。
+- **已实现改动**：
+  1. **推荐风格与主动置顶分区调校**（`bili/Sources/Features/DailyPicks/DailyPicksModels.swift`、`DailyPicksScoringEngine.swift`、`DailyPicksStore.swift`、`bili/Sources/Storage/LibraryStore.swift`）：
+     - 新增 `DailyPicksRecommendationStyle`（`精准贴合` / `均衡精选` / `破圈探索`），存入 `LibraryStore`（`cc.bili.dailyPicks.recommendationStyle.v1`，自动被 `SettingsBackupService` 整机设置备份收录）；三档动态调节 5 维打分预算，且「破圈探索」模式会在「今日必看」中主动引入 1–2 条常看 Top-2 分区之外的高口碑/高增长「破圈发现」内容。
+     - 新增 `DailyPicksUserPreferences`（支持最多置顶 4 个一级分区，本地磁盘升级至兼容 v1–v4 的 Schema v5、备份归档升级至兼容 v1 的格式 v2）；置顶分区在拉榜时优先拉取分区榜单、打分温和加权并在「分区精选」中置顶展示（标记 `已置顶`），且与分区降权自动互斥。
+  2. **透明「推荐依据」拆解弹窗**（`bili/Sources/Features/DailyPicks/DailyPicksExplainSheet.swift`、`DailyPicksScoringEngine.swift`、`bili/Sources/Features/Home/HomeFeedCards.swift`）：
+     - 为每条打分视频生成 `DailyPicksScoreBreakdown`（个人兴趣、互动口碑、增长动能、榜单多源、新鲜度 5 维得分与偏好微调及自然语言命中依据）。
+     - 在 `HomeVideoCardLocalFeedbackActions` 无侵入新增可选 `explainRecommendation`，长按「每日必看」卡片点击「查看推荐依据」弹出原生弹窗，展示 5 维进度条、来源与命中理由，并支持一键置顶/减少该分区、不感兴趣或本机屏蔽 UP 主。
+  3. **吸顶联动分区胶囊栏与「已看」闭环**（`bili/Sources/Features/DailyPicks/DailyPicksView.swift`、`DailyPicksViewModel.swift`、`DailyPicksProfileSheet.swift`）：
+     - 将 `DailyPicksAnchorChipBar` 升级为 `LazyVStack(pinnedViews: [.sectionHeaders])` 吸顶栏，结合 `onScrollVisibilityChange` 与内置 `ScrollViewReader` 实现下滑自动高亮并横向居中对应板块胶囊；点击胶囊跳转使用 `UnitPoint(x: 0.5, y: 0.08)` 精准落位至吸顶栏正下方，同时修正 `.task(id:)` 冷启动账号 MID 回退。
+     - 卡片点开及返回 `onAppear` 时实时同步本机已看集合，在已看卡片左上角呈现克制的 `已看` 胶囊而不突兀跳动；摘要卡与右上角菜单同步出现「本批已看 N 条 · 隐去并补齐」入口，零网络就地替换为新鲜候选并保持批次号不变。
+     - 「我的标签画像」弹窗顶部新增「推荐风格」分段选择器与「主动置顶想看分区」横滑目录，分区偏好行新增一键置顶/取消置顶图标。
+  4. **周报纯文本摘要分享**（`bili/Sources/Features/DailyPicks/DailyPicksWeeklyReport.swift`、`DailyPicksWeeklyReportSheet.swift`）：
+     - 新增 `DailyPicksWeeklyReport.shareSummaryText()` 与周报页顶栏原生 `ShareLink`，一键分享不含原始 BVID 的隐私安全中文周报摘要。
+  5. **补充四期单元测试**（`biliTests/DailyPicksTests.swift`）：
+     - 新增 `testRecommendationStyleDiscoveryInjectsSerendipityPicksAndPopulatesScoreBreakdown`、`testPinnedRegionsPrioritizeChartFetchOrderLeadRegionSectionsAndMutuallyExcludeMute`、`testWatchedStateTrackingDismissWatchedBackfillsInPlaceAndExplainActionResolvesScoredVideo` 与 `testWeeklyReportShareSummaryTextAndBackupArchiveV2PreservesPinnedRegionsAndSettingsBackup`。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1015`）：
+  - **单元测试**（`iPhone Duo` 模拟器）：`DailyPicksTests`（21/21）、`HomeFeedModeSwitchTests`（8/8）、`HomeFeedImagePrefetchPolicyTests`（4/4）与 `AppleHIGPartFifteenCraftTests`（4/4）共 **37/37 PASSED**（`** TEST SUCCEEDED **`）。
+- **待设备部署与目视验收**：
+  - 真机 `RCe2027` 当前仍运行 Build `2.2.1 (1014)`；Build `1015` 待用户明确指令后编译部署至真机验收吸顶滚动联动胶囊栏、推荐风格/破圈发现、置顶分区、长按「查看推荐依据」弹窗、已看标识与一键补齐以及周报摘要分享。
+  - `iPhone Duo` 模拟器当前仍运行 Build `1002`，待需要时按规则保持构建号部署。
+
 ### 本轮更新（2026-12-16：「每日必看」三期——「每周观看周报」自然周自动归档与周环比趋势、12 周历史回填与本地纯 JSON 备份导入/导出，Build 1014）
 - **分支与版本**：独立 worktree `/Users/rayc/Desktop/ccswift/.worktrees/daily-picks`，分支 `feat/daily-picks-mvp`（本地提交检查点，未推送、未合入 `main`）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.1`、`CURRENT_PROJECT_VERSION = 1014`。
 - **已实现改动**：

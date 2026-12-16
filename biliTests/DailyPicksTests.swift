@@ -842,6 +842,229 @@ final class DailyPicksTests: XCTestCase {
         XCTAssertFalse(vmB.hasUnreadWeeklyReport)
     }
 
+    func testRecommendationStyleDiscoveryInjectsSerendipityPicksAndPopulatesScoreBreakdown() throws {
+        let now = Self.fixedNow
+        // Heavy affinity in 科技 (188) and 知识 (36); zero history in 音乐 (3) and 美食 (211)
+        let profile = DailyPicksProfileBuilder.build(
+            from: [
+                DailyPicksSignalEntry(
+                    bvid: "BV1affTech", aid: 1, title: "SwiftUI 实战", ownerMID: 10, ownerName: "科技UP",
+                    tid: 188, tname: "科技", duration: 600,
+                    timestamp: now.addingTimeInterval(-86_400), completionRatio: 0.92, kind: .history,
+                    tags: ["SwiftUI"]),
+                DailyPicksSignalEntry(
+                    bvid: "BV1affKnow", aid: 2, title: "物理前沿", ownerMID: 11, ownerName: "知识UP",
+                    tid: 36, tname: "知识", duration: 600,
+                    timestamp: now.addingTimeInterval(-2 * 86_400), completionRatio: 0.88, kind: .history),
+            ],
+            now: now)
+
+        var candidates: [DailyPicksCandidate] = []
+        for idx in 1...6 {
+            candidates.append(
+                Self.makeCandidate(
+                    bvid: "BV1t_\(idx)", tid: 188, ownerMID: 100 + idx, views: 350_000, fav: 20_000,
+                    sources: [.ranking(regionID: 188), .popular], rank: idx))
+            candidates.append(
+                Self.makeCandidate(
+                    bvid: "BV1k_\(idx)", tid: 36, ownerMID: 200 + idx, views: 320_000, fav: 18_000,
+                    sources: [.ranking(regionID: 36)], rank: idx))
+            candidates.append(
+                Self.makeCandidate(
+                    bvid: "BV1m_\(idx)", tid: 3, ownerMID: 300 + idx, views: 260_000, fav: 16_000,
+                    sources: [.weekly, .popular], rank: idx))
+            candidates.append(
+                Self.makeCandidate(
+                    bvid: "BV1f_\(idx)", tid: 211, ownerMID: 400 + idx, views: 240_000, fav: 15_000,
+                    sources: [.popular]))
+        }
+
+        let focused = DailyPicksScoringEngine.generateSnapshot(
+            dayKey: "2025-12-15", accountMID: 88, isSignedIn: true, candidates: candidates, profile: profile,
+            configuration: DailyPicksScoringConfiguration(todayPickCount: 6, growthPickCount: 0, recommendationStyle: .focused),
+            now: now)
+        let discovery = DailyPicksScoringEngine.generateSnapshot(
+            dayKey: "2025-12-15", accountMID: 88, isSignedIn: true, candidates: candidates, profile: profile,
+            configuration: DailyPicksScoringConfiguration(todayPickCount: 6, growthPickCount: 0, recommendationStyle: .discovery),
+            now: now)
+
+        let focusedFirstBreakdown = try XCTUnwrap(focused.todayPicks.first?.scoreBreakdown)
+        XCTAssertEqual(focusedFirstBreakdown.interestMax, 46.0)
+        XCTAssertFalse(focusedFirstBreakdown.highlights.isEmpty)
+
+        let discoveryPicks = discovery.todayPicks.filter { $0.scoreBreakdown?.isDiscoveryPick == true }
+        XCTAssertEqual(discoveryPicks.count, 2)
+        for item in discoveryPicks {
+            XCTAssertFalse([188, 36].contains(item.primaryRegionID))
+            XCTAssertTrue(item.reasonText.hasPrefix("破圈发现 · "))
+            XCTAssertEqual(item.scoreBreakdown?.interestMax, 24.0)
+        }
+    }
+
+    @MainActor func testPinnedRegionsPrioritizeChartFetchOrderLeadRegionSectionsAndMutuallyExcludeMute() async throws {
+        var prefs = DailyPicksUserPreferences.empty
+        for rid in [1, 3, 4, 36, 188] {
+            prefs.togglePinRegion(rid)
+        }
+        // Capped at maxPinnedRegions (4), retaining most recent 4
+        XCTAssertEqual(prefs.pinnedRegionIDs, [3, 4, 36, 188])
+
+        let profile = DailyPicksProfileBuilder.build(from: [], now: Self.fixedNow)
+        let chartIDs = profile.topRankingRegionIDs(limit: 4, pinnedRegionIDs: [211, 3])
+        XCTAssertEqual(Array(chartIDs.prefix(2)), [211, 3])
+
+        let suiteName = "cc.bili.tests.dailyPicks.pins.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defaults.removePersistentDomain(forName: suiteName)
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(
+            "DailyPicksPinTests-\(UUID().uuidString)", isDirectory: true)
+        defer {
+            defaults.removePersistentDomain(forName: suiteName)
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        let libraryStore = LibraryStore(userDefaults: defaults)
+        let sessionStore = SessionStore(keychain: KeychainStore.inMemory(service: suiteName))
+        let diskStore = DailyPicksDiskStore(directoryURL: tempDir)
+        let mockAPI = MockDailyPicksAPIClient(failWeekly: false)
+
+        let vm = DailyPicksViewModel(
+            api: mockAPI, libraryStore: libraryStore, sessionStore: sessionStore, diskStore: diskStore,
+            nowProvider: { Self.fixedNow })
+        await vm.loadIfNeeded()
+
+        // Mute 影视 (181), then pin 影视 (181) -> pinning clears mute and lifts 影视 to the first section
+        vm.toggleRegionPenalty(regionID: 181, title: "影视")
+        XCTAssertTrue(vm.negativeFeedback.isRegionPenalized(181))
+        vm.togglePinRegion(regionID: 181, title: "影视")
+        XCTAssertTrue(vm.userPreferences.isRegionPinned(181))
+        XCTAssertFalse(vm.negativeFeedback.isRegionPenalized(181))
+        XCTAssertEqual(vm.snapshot?.regionSections.first?.regionID, 181)
+        XCTAssertEqual(vm.snapshot?.regionSections.first?.isPinned, true)
+
+        // Switching recommendation style persists to LibraryStore and rescores in-place without changing batchIndex
+        let prevBatch = vm.snapshot?.batchIndex
+        vm.updateRecommendationStyle(.discovery)
+        XCTAssertEqual(libraryStore.dailyPicksRecommendationStyle, .discovery)
+        XCTAssertEqual(vm.snapshot?.batchIndex, prevBatch)
+
+        // Muting a pinned region unpins it automatically
+        vm.toggleRegionPenalty(regionID: 181, title: "影视")
+        XCTAssertFalse(vm.userPreferences.isRegionPinned(181))
+        XCTAssertTrue(vm.negativeFeedback.isRegionPenalized(181))
+    }
+
+    @MainActor func testWatchedStateTrackingDismissWatchedBackfillsInPlaceAndExplainActionResolvesScoredVideo() async throws {
+        let suiteName = "cc.bili.tests.dailyPicks.watched.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defaults.removePersistentDomain(forName: suiteName)
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(
+            "DailyPicksWatchedTests-\(UUID().uuidString)", isDirectory: true)
+        defer {
+            defaults.removePersistentDomain(forName: suiteName)
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        let libraryStore = LibraryStore(userDefaults: defaults)
+        let sessionStore = SessionStore(keychain: KeychainStore.inMemory(service: suiteName))
+        let diskStore = DailyPicksDiskStore(directoryURL: tempDir)
+        let mockAPI = MockDailyPicksAPIClient(failWeekly: false)
+
+        let vm = DailyPicksViewModel(
+            api: mockAPI, libraryStore: libraryStore, sessionStore: sessionStore, diskStore: diskStore,
+            nowProvider: { Self.fixedNow })
+        await vm.loadIfNeeded()
+
+        let initial = try XCTUnwrap(vm.snapshot)
+        let firstPick = try XCTUnwrap(initial.todayPicks.first)
+        XCTAssertEqual(vm.watchedDisplayedCount, 0)
+
+        // Explain action resolves the matching DailyPicksScoredVideo with populated scoreBreakdown
+        vm.explainRecommendation(for: firstPick.videoItem)
+        XCTAssertEqual(vm.explainingVideo?.video.bvid, firstPick.video.bvid)
+        XCTAssertNotNil(vm.explainingVideo?.scoreBreakdown)
+
+        // Marking opened & recording session watch updates watchedDisplayedCount without abruptly removing the card
+        vm.markVideoOpened(firstPick.videoItem)
+        libraryStore.recordSessionWatchedVideo(bvid: firstPick.video.bvid)
+        vm.syncLocalWatchedState()
+        XCTAssertEqual(vm.watchedDisplayedCount, 1)
+        XCTAssertTrue(vm.snapshot?.allDisplayedVideos.contains(where: { $0.video.bvid == firstPick.video.bvid }) == true)
+
+        // Explicit dismiss replaces watched video in-place while keeping batchIndex unchanged
+        vm.dismissWatchedDisplayedVideos()
+        XCTAssertEqual(vm.snapshot?.batchIndex, initial.batchIndex)
+        XCTAssertFalse(vm.snapshot?.allDisplayedVideos.contains(where: { $0.video.bvid == firstPick.video.bvid }) == true)
+        XCTAssertEqual(vm.watchedDisplayedCount, 0)
+    }
+
+    @MainActor func testWeeklyReportShareSummaryTextAndBackupArchiveV2PreservesPinnedRegionsAndSettingsBackup() throws {
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+        let anchorNow = try XCTUnwrap(utc.date(from: DateComponents(year: 2025, month: 12, day: 17, hour: 12)))
+        let prevWeek = DailyPicksWeekInterval.previousCompleteWeek(relativeTo: anchorNow, calendar: utc)
+
+        let report = try XCTUnwrap(
+            DailyPicksWeeklyReportBuilder.buildReport(
+                for: prevWeek,
+                signals: [
+                    DailyPicksSignalEntry(
+                        bvid: "BV1secretBVID", aid: 1, title: "深度评测", ownerMID: 1001, ownerName: "评测君",
+                        tid: 188, tname: "科技", duration: 600,
+                        timestamp: prevWeek.startDate.addingTimeInterval(3600 * 12),
+                        completionRatio: 0.90, kind: .history, tags: ["SwiftUI"])
+                ],
+                previousReport: nil,
+                accountMID: 88,
+                isInProgressPreview: false,
+                calendar: utc,
+                now: anchorNow))
+
+        let shareText = report.shareSummaryText()
+        XCTAssertTrue(shareText.contains(prevWeek.weekKey))
+        XCTAssertTrue(shareText.contains("科技"))
+        XCTAssertTrue(shareText.contains("SwiftUI"))
+        XCTAssertFalse(shareText.contains("BV1secretBVID"))
+
+        // Backup v2 preserves pinned regions cleanly
+        let dirA = FileManager.default.temporaryDirectory.appendingPathComponent(
+            "DailyPicksV2A-\(UUID().uuidString)", isDirectory: true)
+        let dirB = FileManager.default.temporaryDirectory.appendingPathComponent(
+            "DailyPicksV2B-\(UUID().uuidString)", isDirectory: true)
+        defer {
+            try? FileManager.default.removeItem(at: dirA)
+            try? FileManager.default.removeItem(at: dirB)
+        }
+        let storeA = DailyPicksDiskStore(directoryURL: dirA)
+        storeA.saveUserPreferences(DailyPicksUserPreferences(pinnedRegionIDs: [188, 211]))
+        let data = try storeA.exportBackupArchive(appVersion: "2.2.1", now: anchorNow).encodeJSONData()
+        let decoded = try DailyPicksBackupArchive.decodeJSONData(data)
+        XCTAssertEqual(decoded.formatVersion, 2)
+        let storeB = DailyPicksDiskStore(directoryURL: dirB)
+        _ = storeB.importBackupArchive(decoded, now: anchorNow)
+        XCTAssertEqual(storeB.loadUserPreferences().pinnedRegionIDs, [188, 211])
+
+        // Full-app SettingsBackupService automatically exports & restores Daily Picks UserDefaults settings
+        let suiteA = "cc.bili.tests.dp.settingsA.\(UUID().uuidString)"
+        let suiteB = "cc.bili.tests.dp.settingsB.\(UUID().uuidString)"
+        let defaultsA = UserDefaults(suiteName: suiteA)!
+        let defaultsB = UserDefaults(suiteName: suiteB)!
+        defaultsA.removePersistentDomain(forName: suiteA)
+        defaultsB.removePersistentDomain(forName: suiteB)
+        defer {
+            defaultsA.removePersistentDomain(forName: suiteA)
+            defaultsB.removePersistentDomain(forName: suiteB)
+        }
+        let libA = LibraryStore(userDefaults: defaultsA)
+        libA.setDailyPicksPerRegionCount(4)
+        libA.setDailyPicksRecommendationStyle(.discovery)
+        let settingsArchive = SettingsBackupService.exportArchive(from: defaultsA)
+        _ = try SettingsBackupService.importArchive(settingsArchive, into: defaultsB)
+        let libB = LibraryStore(userDefaults: defaultsB)
+        XCTAssertEqual(libB.dailyPicksPerRegionCount, 4)
+        XCTAssertEqual(libB.dailyPicksRecommendationStyle, .discovery)
+    }
+
     private static func makeCandidate(
         bvid: String,
         tid: Int,

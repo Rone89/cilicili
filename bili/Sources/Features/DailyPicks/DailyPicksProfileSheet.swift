@@ -30,6 +30,9 @@ struct DailyPicksProfileSheet: View {
                     .pickerStyle(.segmented)
                     .accessibilityIdentifier("dailyPicks.profile.windowPicker")
 
+                    recommendationStyleSection
+                    pinnedRegionsCatalogSection
+
                     if summary.totalSignalCount == 0 {
                         emptyStateCard
                     } else {
@@ -68,6 +71,99 @@ struct DailyPicksProfileSheet: View {
                 }
             }
         }
+    }
+
+    private var recommendationStyleSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Label("推荐风格", systemImage: viewModel.recommendationStyle.systemImage)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                Spacer()
+                Text(viewModel.recommendationStyle.title)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(softBadgeTextColor)
+            }
+
+            Picker(
+                "推荐风格",
+                selection: Binding(
+                    get: { viewModel.recommendationStyle },
+                    set: { viewModel.updateRecommendationStyle($0) }
+                )
+            ) {
+                ForEach(DailyPicksRecommendationStyle.allCases) { style in
+                    Text(style.title).tag(style)
+                }
+            }
+            .pickerStyle(.segmented)
+            .accessibilityIdentifier("dailyPicks.profile.stylePicker")
+
+            Text(viewModel.recommendationStyle.summaryDescription)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+
+    private var pinnedRegionsCatalogSection: some View {
+        let chartRegions = DailyPicksRegion.allPrimary.filter(\.supportsRankingChart)
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label("主动置顶想看分区", systemImage: "pin")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                Spacer()
+                Text("已置顶 \(viewModel.userPreferences.pinnedRegionIDs.count)/\(DailyPicksUserPreferences.maxPinnedRegions)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+            }
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(chartRegions) { region in
+                        let isPinned = viewModel.userPreferences.isRegionPinned(region.id)
+                        Button {
+                            viewModel.togglePinRegion(regionID: region.id, title: region.title)
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: isPinned ? "pin.fill" : region.systemImage)
+                                    .font(.caption2.weight(.semibold))
+                                Text(region.title)
+                                    .font(.footnote.weight(isPinned ? .semibold : .medium))
+                            }
+                            .foregroundStyle(isPinned ? softBadgeTextColor : .primary)
+                            .padding(.horizontal, 11)
+                            .frame(minHeight: 34)
+                            .background(
+                                isPinned ? appTintColor.opacity(0.14) : Color(.tertiarySystemFill),
+                                in: Capsule()
+                            )
+                            .overlay {
+                                if isPinned {
+                                    Capsule()
+                                        .strokeBorder(appTintColor.opacity(0.32), lineWidth: 0.75)
+                                }
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(isPinned ? "已置顶\(region.title)分区，轻点取消" : "置顶\(region.title)分区")
+                    }
+                }
+            }
+
+            Text("置顶分区将优先拉取分区榜单并排在「分区精选」最前；刷新后即可补充该分区高口碑内容。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 
     private var emptyStateCard: some View {
@@ -224,24 +320,33 @@ struct DailyPicksProfileSheet: View {
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.primary)
                 Spacer()
-                Text("可单独减少某分区推荐")
+                Text("可置顶或减少推荐")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
 
             ForEach(insights.regionBreakdown) { stat in
                 let isMuted = viewModel.negativeFeedback.isRegionPenalized(stat.regionID)
+                let isPinned = viewModel.userPreferences.isRegionPinned(stat.regionID)
                 HStack(spacing: 10) {
                     Image(systemName: stat.systemImage)
                         .font(.subheadline)
                         .foregroundStyle(isMuted ? .secondary : appTintColor)
                         .frame(width: 20)
                     VStack(alignment: .leading, spacing: 4) {
-                        HStack {
+                        HStack(spacing: 6) {
                             Text(stat.title)
                                 .font(.subheadline.weight(.medium))
                                 .foregroundStyle(isMuted ? .secondary : .primary)
                                 .strikethrough(isMuted)
+                            if isPinned {
+                                Text("已置顶")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(softBadgeTextColor)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 1)
+                                    .background(appTintColor.opacity(0.12), in: Capsule())
+                            }
                             Spacer()
                             Text("\(Int((stat.share * 100).rounded()))%")
                                 .font(.caption.weight(.semibold))
@@ -260,12 +365,24 @@ struct DailyPicksProfileSheet: View {
                         .frame(height: 6)
                     }
                     Button {
+                        viewModel.togglePinRegion(regionID: stat.regionID, title: stat.title)
+                    } label: {
+                        Image(systemName: isPinned ? "pin.fill" : "pin")
+                            .font(.subheadline)
+                            .foregroundStyle(isPinned ? appTintColor : .secondary)
+                            .frame(width: 32, height: 36)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(isPinned ? "取消置顶\(stat.title)分区" : "置顶\(stat.title)分区")
+
+                    Button {
                         viewModel.toggleRegionPenalty(regionID: stat.regionID, title: stat.title)
                     } label: {
                         Image(systemName: isMuted ? "arrow.uturn.backward.circle" : "eye.slash")
                             .font(.subheadline)
                             .foregroundStyle(isMuted ? appTintColor : .secondary)
-                            .frame(width: 36, height: 36)
+                            .frame(width: 32, height: 36)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)

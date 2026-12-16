@@ -146,6 +146,7 @@ struct HomeVideoCardLocalFeedbackActions {
     var reduceRegionTitle: ((VideoItem) -> String?)? = nil
     var reduceRegion: ((VideoItem) -> Void)? = nil
     var blockOwnerLocally: ((VideoOwner) -> Void)? = nil
+    var explainRecommendation: ((VideoItem) -> Void)? = nil
 }
 
 struct HomeVideoCardMenuActions {
@@ -703,6 +704,9 @@ struct HomeRecommendationFeedbackMenu: ViewModifier {
                             }
                         }
                         if let localFeedback = cardMenuActions.localNegativeFeedback {
+                            if let explain = localFeedback.explainRecommendation {
+                                Button("查看推荐依据") { explain(video) }
+                            }
                             Button("不感兴趣") { localFeedback.dislikeVideo(video) }
                             if let regionTitle = localFeedback.reduceRegionTitle?(video),
                                 let reduceRegion = localFeedback.reduceRegion
@@ -822,6 +826,12 @@ struct HomeRecommendationFeedbackMenu: ViewModifier {
             }
             if actions == nil, let localFeedback = cardMenuActions.localNegativeFeedback {
                 var localItems = [UIMenuElement]()
+                if let explain = localFeedback.explainRecommendation {
+                    localItems.append(
+                        UIAction(title: "查看推荐依据", image: UIImage(systemName: "sparkles")) { _ in
+                            explain(video)
+                        })
+                }
                 localItems.append(
                     UIAction(title: "不感兴趣", image: UIImage(systemName: "hand.thumbsdown")) { _ in
                         localFeedback.dislikeVideo(video)

@@ -80,6 +80,15 @@ struct DailyPicksWeeklyReportSheet: View {
             .navigationTitle("每周观看周报")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                if let report = activeReport {
+                    ToolbarItem(placement: .topBarLeading) {
+                        ShareLink(item: report.shareSummaryText()) {
+                            Image(systemName: "square.and.arrow.up")
+                        }
+                        .accessibilityLabel("分享本周周报摘要")
+                        .accessibilityIdentifier("dailyPicks.weekly.share")
+                    }
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("完成") {
                         dismiss()

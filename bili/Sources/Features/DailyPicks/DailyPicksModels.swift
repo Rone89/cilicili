@@ -458,6 +458,76 @@ nonisolated struct DailyPicksProfileInsights: Codable, Equatable, Sendable {
         peakHourRangeLabel: nil, averageCompletionRate: nil, realTagSampledCount: 0)
 }
 
+nonisolated enum DailyPicksRecommendationStyle: String, CaseIterable, Identifiable, Codable, Hashable, Sendable {
+    case focused
+    case balanced
+    case discovery
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .focused: "精准贴合"
+        case .balanced: "均衡精选"
+        case .discovery: "破圈探索"
+        }
+    }
+
+    var shortTitle: String {
+        switch self {
+        case .focused: "精准"
+        case .balanced: "均衡"
+        case .discovery: "破圈"
+        }
+    }
+
+    var summaryDescription: String {
+        switch self {
+        case .focused: "提高常看分区、UP 主与高频标签权重，贴合既有口味"
+        case .balanced: "在个人偏好、互动口碑、增长动能与跨区多样性间保持平衡"
+        case .discovery: "弱化分区惯性，每批引入 1–2 条常看之外的高口碑破圈发现"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .focused: "scope"
+        case .balanced: "slider.horizontal.3"
+        case .discovery: "safari"
+        }
+    }
+}
+
+nonisolated struct DailyPicksScoreBreakdown: Codable, Hashable, Sendable {
+    let interestScore: Double
+    let interestMax: Double
+    let qualityScore: Double
+    let qualityMax: Double
+    let growthScore: Double
+    let growthMax: Double
+    let authorityScore: Double
+    let authorityMax: Double
+    let freshnessScore: Double
+    let freshnessMax: Double
+    let adjustmentScore: Double
+    let isDiscoveryPick: Bool
+    let highlights: [String]
+
+    func withDiscoveryPickHighlight(_ line: String) -> DailyPicksScoreBreakdown {
+        var next = highlights
+        if !next.contains(line) {
+            next.insert(line, at: 0)
+        }
+        return DailyPicksScoreBreakdown(
+            interestScore: interestScore, interestMax: interestMax,
+            qualityScore: qualityScore, qualityMax: qualityMax,
+            growthScore: growthScore, growthMax: growthMax,
+            authorityScore: authorityScore, authorityMax: authorityMax,
+            freshnessScore: freshnessScore, freshnessMax: freshnessMax,
+            adjustmentScore: adjustmentScore, isDiscoveryPick: true, highlights: next)
+    }
+}
+
 nonisolated struct DailyPicksScoredVideo: Identifiable, Codable, Hashable, Sendable {
     var id: String { video.bvid }
     let video: DailyPicksStoredVideo
@@ -467,6 +537,7 @@ nonisolated struct DailyPicksScoredVideo: Identifiable, Codable, Hashable, Senda
     let reasonText: String
     let sourceLabels: [String]
     let growthMetric: DailyPicksGrowthMetric?
+    let scoreBreakdown: DailyPicksScoreBreakdown?
 
     init(
         video: DailyPicksStoredVideo,
@@ -475,7 +546,8 @@ nonisolated struct DailyPicksScoredVideo: Identifiable, Codable, Hashable, Senda
         score: Double,
         reasonText: String,
         sourceLabels: [String],
-        growthMetric: DailyPicksGrowthMetric? = nil
+        growthMetric: DailyPicksGrowthMetric? = nil,
+        scoreBreakdown: DailyPicksScoreBreakdown? = nil
     ) {
         self.video = video
         self.primaryRegionID = primaryRegionID
@@ -484,6 +556,7 @@ nonisolated struct DailyPicksScoredVideo: Identifiable, Codable, Hashable, Senda
         self.reasonText = reasonText
         self.sourceLabels = sourceLabels
         self.growthMetric = growthMetric
+        self.scoreBreakdown = scoreBreakdown
     }
 
     init(from decoder: Decoder) throws {
@@ -495,6 +568,7 @@ nonisolated struct DailyPicksScoredVideo: Identifiable, Codable, Hashable, Senda
         reasonText = try c.decode(String.self, forKey: .reasonText)
         sourceLabels = try c.decode([String].self, forKey: .sourceLabels)
         growthMetric = try? c.decodeIfPresent(DailyPicksGrowthMetric.self, forKey: .growthMetric)
+        scoreBreakdown = try? c.decodeIfPresent(DailyPicksScoreBreakdown.self, forKey: .scoreBreakdown)
     }
 
     var videoItem: VideoItem {
@@ -504,7 +578,15 @@ nonisolated struct DailyPicksScoredVideo: Identifiable, Codable, Hashable, Senda
     func withReasonText(_ nextReason: String) -> DailyPicksScoredVideo {
         DailyPicksScoredVideo(
             video: video, primaryRegionID: primaryRegionID, primaryRegionTitle: primaryRegionTitle,
-            score: score, reasonText: nextReason, sourceLabels: sourceLabels, growthMetric: growthMetric)
+            score: score, reasonText: nextReason, sourceLabels: sourceLabels, growthMetric: growthMetric,
+            scoreBreakdown: scoreBreakdown)
+    }
+
+    func withDiscoveryPick(reasonText nextReason: String, highlight: String) -> DailyPicksScoredVideo {
+        DailyPicksScoredVideo(
+            video: video, primaryRegionID: primaryRegionID, primaryRegionTitle: primaryRegionTitle,
+            score: score, reasonText: nextReason, sourceLabels: sourceLabels, growthMetric: growthMetric,
+            scoreBreakdown: scoreBreakdown?.withDiscoveryPickHighlight(highlight))
     }
 }
 
@@ -514,7 +596,34 @@ nonisolated struct DailyPicksSection: Identifiable, Codable, Hashable, Sendable 
     let title: String
     let systemImage: String
     let affinityScore: Double
+    let isPinned: Bool
     let items: [DailyPicksScoredVideo]
+
+    init(
+        regionID: Int,
+        title: String,
+        systemImage: String,
+        affinityScore: Double,
+        isPinned: Bool = false,
+        items: [DailyPicksScoredVideo]
+    ) {
+        self.regionID = regionID
+        self.title = title
+        self.systemImage = systemImage
+        self.affinityScore = affinityScore
+        self.isPinned = isPinned
+        self.items = items
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        regionID = try c.decode(Int.self, forKey: .regionID)
+        title = try c.decode(String.self, forKey: .title)
+        systemImage = try c.decode(String.self, forKey: .systemImage)
+        affinityScore = try c.decode(Double.self, forKey: .affinityScore)
+        isPinned = (try? c.decodeIfPresent(Bool.self, forKey: .isPinned)) ?? false
+        items = try c.decode([DailyPicksScoredVideo].self, forKey: .items)
+    }
 }
 
 nonisolated struct DailyPicksProfileSummary: Codable, Equatable, Sendable {
@@ -758,6 +867,47 @@ nonisolated struct DailyPicksNegativeFeedback: Codable, Equatable, Sendable {
         guard regionID > 0 else { return }
         let next = min(2.0, (penalizedRegionWeights[regionID] ?? 0) + 0.65)
         penalizedRegionWeights[regionID] = next
+    }
+}
+
+/// Active positive local preferences (e.g. user-pinned primary regions that always receive chart priority and top placement).
+nonisolated struct DailyPicksUserPreferences: Codable, Equatable, Sendable {
+    static let maxPinnedRegions = 4
+    static let empty = DailyPicksUserPreferences()
+
+    var pinnedRegionIDs: [Int]
+
+    init(pinnedRegionIDs: [Int] = []) {
+        var unique: [Int] = []
+        for id in pinnedRegionIDs where id > 0 && DailyPicksRegion.primary(for: id)?.id == id && !unique.contains(id) {
+            unique.append(id)
+            if unique.count >= Self.maxPinnedRegions { break }
+        }
+        self.pinnedRegionIDs = unique
+    }
+
+    var isEmpty: Bool { pinnedRegionIDs.isEmpty }
+
+    func isRegionPinned(_ regionID: Int) -> Bool {
+        pinnedRegionIDs.contains(regionID)
+    }
+
+    @discardableResult
+    mutating func togglePinRegion(_ regionID: Int) -> Bool {
+        guard let primary = DailyPicksRegion.primary(for: regionID), primary.id > 0 else { return false }
+        if let idx = pinnedRegionIDs.firstIndex(of: primary.id) {
+            pinnedRegionIDs.remove(at: idx)
+            return false
+        }
+        pinnedRegionIDs.append(primary.id)
+        if pinnedRegionIDs.count > Self.maxPinnedRegions {
+            pinnedRegionIDs.removeFirst(pinnedRegionIDs.count - Self.maxPinnedRegions)
+        }
+        return true
+    }
+
+    mutating func unpinRegion(_ regionID: Int) {
+        pinnedRegionIDs.removeAll { $0 == regionID }
     }
 }
 

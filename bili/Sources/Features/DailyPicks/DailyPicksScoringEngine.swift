@@ -11,6 +11,7 @@ nonisolated struct DailyPicksScoringConfiguration: Equatable, Sendable {
     let maxTodayPerRegion: Int
     let maxTodayPerOwner: Int
     let maxSectionPerOwner: Int
+    let recommendationStyle: DailyPicksRecommendationStyle
 
     init(
         todayPickCount: Int = 6,
@@ -19,7 +20,8 @@ nonisolated struct DailyPicksScoringConfiguration: Equatable, Sendable {
         itemsPerRegion: Int = Self.defaultItemsPerRegion,
         maxTodayPerRegion: Int = 2,
         maxTodayPerOwner: Int = 1,
-        maxSectionPerOwner: Int = 1
+        maxSectionPerOwner: Int = 1,
+        recommendationStyle: DailyPicksRecommendationStyle = .balanced
     ) {
         self.todayPickCount = max(1, todayPickCount)
         self.growthPickCount = max(0, growthPickCount)
@@ -28,6 +30,7 @@ nonisolated struct DailyPicksScoringConfiguration: Equatable, Sendable {
         self.maxTodayPerRegion = max(1, maxTodayPerRegion)
         self.maxTodayPerOwner = max(1, maxTodayPerOwner)
         self.maxSectionPerOwner = max(1, maxSectionPerOwner)
+        self.recommendationStyle = recommendationStyle
     }
 
     static func clampedItemsPerRegion(_ raw: Int) -> Int {
@@ -62,8 +65,16 @@ nonisolated struct DailyPicksInterestProfile: Equatable, Sendable {
             historySampleCount: 0, favoriteCount: 0, watchLaterCount: 0, followingCount: 0, topRegionTitles: [],
             preferredDurationSeconds: nil, insights: .empty))
 
-    /// Top primary region IDs suitable for fetching regional charts, falling back to cold-start regions.
-    func topRankingRegionIDs(limit: Int = 4) -> [Int] {
+    /// Top primary region IDs suitable for fetching regional charts, prioritizing user-pinned regions first
+    /// and falling back to cold-start regions.
+    func topRankingRegionIDs(limit: Int = 4, pinnedRegionIDs: [Int] = []) -> [Int] {
+        var result: [Int] = []
+        for pinnedID in pinnedRegionIDs
+        where result.count < limit && DailyPicksRegion.primary(for: pinnedID)?.supportsRankingChart == true
+            && !result.contains(pinnedID)
+        {
+            result.append(pinnedID)
+        }
         let ranked = regionWeights
             .filter { $0.key > 0 && DailyPicksRegion.primary(for: $0.key)?.supportsRankingChart == true }
             .sorted { lhs, rhs in
@@ -71,7 +82,6 @@ nonisolated struct DailyPicksInterestProfile: Equatable, Sendable {
                 return lhs.key < rhs.key
             }
             .map(\.key)
-        var result: [Int] = []
         for id in ranked where result.count < limit && !result.contains(id) {
             result.append(id)
         }
@@ -532,6 +542,7 @@ nonisolated enum DailyPicksScoringEngine {
         profile: DailyPicksInterestProfile,
         blockedOwnerMIDs: Set<Int64> = [],
         negativeFeedback: DailyPicksNegativeFeedback = .empty,
+        userPreferences: DailyPicksUserPreferences = .empty,
         statSnapshots: [String: [DailyPicksStatSample]] = [:],
         excludedBVIDs: Set<String> = [],
         previousBatchIndex: Int = 0,
@@ -558,21 +569,37 @@ nonisolated enum DailyPicksScoringEngine {
                 let growth = DailyPicksGrowthCalculator.compute(
                     for: candidate, samples: statSnapshots[candidate.bvid], now: now)
                 return scoreCandidate(
-                    candidate, profile: profile, negativeFeedback: negativeFeedback, growthMetric: growth, now: now)
+                    candidate,
+                    profile: profile,
+                    negativeFeedback: negativeFeedback,
+                    userPreferences: userPreferences,
+                    style: configuration.recommendationStyle,
+                    growthMetric: growth,
+                    now: now)
             }
             .sorted { lhs, rhs in
                 if abs(lhs.score - rhs.score) > 0.0001 { return lhs.score > rhs.score }
                 return lhs.video.bvid < rhs.video.bvid
             }
 
-        // 1. Select global 「今日必看」 with cross-region & per-owner diversity constraints.
+        // 1. Select global 「今日必看」 with cross-region & per-owner diversity constraints,
+        //    plus up to 2 serendipitous cross-region discovery picks when style == .discovery.
         var todayPicks: [DailyPicksScoredVideo] = []
         var usedBVIDs: Set<String> = []
         var todayRegionCounts: [Int: Int] = [:]
         var todayOwnerCounts: [Int: Int] = [:]
 
+        let discoveryTargetCount: Int = {
+            guard configuration.recommendationStyle == .discovery,
+                profile.summary.totalSignalCount > 0,
+                configuration.todayPickCount >= 3
+            else { return 0 }
+            return min(2, max(1, configuration.todayPickCount / 3))
+        }()
+        let coreTodayLimit = max(1, configuration.todayPickCount - discoveryTargetCount)
+
         for item in scored {
-            guard todayPicks.count < configuration.todayPickCount else { break }
+            guard todayPicks.count < coreTodayLimit else { break }
             if item.primaryRegionID > 0,
                 todayRegionCounts[item.primaryRegionID, default: 0] >= configuration.maxTodayPerRegion
             {
@@ -590,6 +617,86 @@ nonisolated enum DailyPicksScoringEngine {
             }
             if let mid = item.video.ownerMID, mid > 0 {
                 todayOwnerCounts[mid, default: 0] += 1
+            }
+        }
+
+        if discoveryTargetCount > 0, todayPicks.count < configuration.todayPickCount {
+            let dominantRegions = Set(
+                profile.regionWeights
+                    .filter { $0.key > 0 }
+                    .sorted { lhs, rhs in
+                        if abs(lhs.value - rhs.value) > 0.0001 { return lhs.value > rhs.value }
+                        return lhs.key < rhs.key
+                    }
+                    .prefix(2)
+                    .map(\.key)
+            )
+            let discoveryCandidates = scored.filter { item in
+                guard !usedBVIDs.contains(item.video.bvid), item.primaryRegionID > 0 else { return false }
+                if dominantRegions.contains(item.primaryRegionID) { return false }
+                if negativeFeedback.isRegionPenalized(item.primaryRegionID) { return false }
+                if let mid = item.video.ownerMID, mid > 0,
+                    todayOwnerCounts[mid, default: 0] >= configuration.maxTodayPerOwner
+                {
+                    return false
+                }
+                return true
+            }.sorted { lhs, rhs in
+                let lhsMerit =
+                    (lhs.scoreBreakdown?.qualityScore ?? 0) + (lhs.scoreBreakdown?.growthScore ?? 0)
+                    + (lhs.scoreBreakdown?.authorityScore ?? 0)
+                let rhsMerit =
+                    (rhs.scoreBreakdown?.qualityScore ?? 0) + (rhs.scoreBreakdown?.growthScore ?? 0)
+                    + (rhs.scoreBreakdown?.authorityScore ?? 0)
+                if abs(lhsMerit - rhsMerit) > 0.0001 { return lhsMerit > rhsMerit }
+                return lhs.score > rhs.score
+            }
+
+            var discoveryAdded = 0
+            for item in discoveryCandidates {
+                guard discoveryAdded < discoveryTargetCount, todayPicks.count < configuration.todayPickCount else { break }
+                if todayRegionCounts[item.primaryRegionID, default: 0] >= configuration.maxTodayPerRegion {
+                    continue
+                }
+                if let mid = item.video.ownerMID, mid > 0,
+                    todayOwnerCounts[mid, default: 0] >= configuration.maxTodayPerOwner
+                {
+                    continue
+                }
+                let tagged = item.withDiscoveryPick(
+                    reasonText: "破圈发现 · \(item.primaryRegionTitle)",
+                    highlight: "破圈探索：来自常看分区之外的高口碑/高增长优质内容")
+                todayPicks.append(tagged)
+                usedBVIDs.insert(tagged.video.bvid)
+                todayRegionCounts[tagged.primaryRegionID, default: 0] += 1
+                if let mid = tagged.video.ownerMID, mid > 0 {
+                    todayOwnerCounts[mid, default: 0] += 1
+                }
+                discoveryAdded += 1
+            }
+        }
+
+        if todayPicks.count < configuration.todayPickCount {
+            for item in scored where !usedBVIDs.contains(item.video.bvid) {
+                guard todayPicks.count < configuration.todayPickCount else { break }
+                if item.primaryRegionID > 0,
+                    todayRegionCounts[item.primaryRegionID, default: 0] >= configuration.maxTodayPerRegion
+                {
+                    continue
+                }
+                if let mid = item.video.ownerMID, mid > 0,
+                    todayOwnerCounts[mid, default: 0] >= configuration.maxTodayPerOwner
+                {
+                    continue
+                }
+                todayPicks.append(item)
+                usedBVIDs.insert(item.video.bvid)
+                if item.primaryRegionID > 0 {
+                    todayRegionCounts[item.primaryRegionID, default: 0] += 1
+                }
+                if let mid = item.video.ownerMID, mid > 0 {
+                    todayOwnerCounts[mid, default: 0] += 1
+                }
             }
         }
 
@@ -640,11 +747,20 @@ nonisolated enum DailyPicksScoringEngine {
         }
         let hasMeasuredGrowthSnapshots = growthPicks.contains(where: { $0.growthMetric?.isEstimated == false })
 
-        // 3. Group remaining candidates into primary region sections ranked by user affinity.
+        // 3. Group remaining candidates into primary region sections ranked by pinned priority then user affinity.
         let remainingAfterBoards = scored.filter { !usedBVIDs.contains($0.video.bvid) && $0.primaryRegionID > 0 }
         let groupedByRegion = Dictionary(grouping: remainingAfterBoards, by: \.primaryRegionID)
 
+        let pinnedOrderMap: [Int: Int] = Dictionary(
+            uniqueKeysWithValues: userPreferences.pinnedRegionIDs.enumerated().map { ($1, $0) })
+
         let sortedRegionIDs = groupedByRegion.keys.sorted { lhs, rhs in
+            let lhsPin = pinnedOrderMap[lhs]
+            let rhsPin = pinnedOrderMap[rhs]
+            if lhsPin != nil || rhsPin != nil {
+                if let l = lhsPin, let r = rhsPin { return l < r }
+                return lhsPin != nil
+            }
             let lhsAffinity = (profile.regionWeights[lhs] ?? 0) - (negativeFeedback.penalizedRegionWeights[lhs] ?? 0)
             let rhsAffinity = (profile.regionWeights[rhs] ?? 0) - (negativeFeedback.penalizedRegionWeights[rhs] ?? 0)
             if abs(lhsAffinity - rhsAffinity) > 0.0001 { return lhsAffinity > rhsAffinity }
@@ -655,7 +771,9 @@ nonisolated enum DailyPicksScoringEngine {
         }
 
         var sections: [DailyPicksSection] = []
-        let nonSuppressedRegionIDs = sortedRegionIDs.filter { (negativeFeedback.penalizedRegionWeights[$0] ?? 0) < 1.25 }
+        let nonSuppressedRegionIDs = sortedRegionIDs.filter {
+            pinnedOrderMap[$0] != nil || (negativeFeedback.penalizedRegionWeights[$0] ?? 0) < 1.25
+        }
         let orderedSectionCandidates =
             nonSuppressedRegionIDs.count >= 2 ? nonSuppressedRegionIDs : sortedRegionIDs
 
@@ -689,6 +807,7 @@ nonisolated enum DailyPicksScoringEngine {
                     title: region.title,
                     systemImage: region.systemImage,
                     affinityScore: effectiveAffinity,
+                    isPinned: pinnedOrderMap[regionID] != nil,
                     items: chosen))
         }
 
@@ -721,14 +840,28 @@ nonisolated enum DailyPicksScoringEngine {
             hasRemainingCandidates: remainingFreshCount >= 3)
     }
 
+    private static func styleBudgets(
+        for style: DailyPicksRecommendationStyle
+    ) -> (interest: Double, quality: Double, growth: Double, authority: Double, freshness: Double) {
+        switch style {
+        case .focused: (46.0, 21.0, 12.0, 13.0, 8.0)
+        case .balanced: (38.0, 24.0, 14.0, 14.0, 10.0)
+        case .discovery: (24.0, 28.0, 20.0, 16.0, 12.0)
+        }
+    }
+
     private static func scoreCandidate(
         _ candidate: DailyPicksCandidate,
         profile: DailyPicksInterestProfile,
         negativeFeedback: DailyPicksNegativeFeedback,
+        userPreferences: DailyPicksUserPreferences,
+        style: DailyPicksRecommendationStyle,
         growthMetric: DailyPicksGrowthMetric?,
         now: Date
     ) -> DailyPicksScoredVideo {
+        let budgets = styleBudgets(for: style)
         let region = DailyPicksRegion.resolve(tid: candidate.tid, tname: candidate.tname)
+        let isPinnedRegion = region.id > 0 && userPreferences.isRegionPinned(region.id)
         let regionAffinity = region.id > 0 ? (profile.regionWeights[region.id] ?? 0) : 0
         let ownerMID = candidate.video.ownerMID ?? 0
         let ownerAffinity = ownerMID > 0 ? (profile.ownerWeights[ownerMID] ?? 0) : 0
@@ -775,9 +908,9 @@ nonisolated enum DailyPicksScoringEngine {
                 1.0,
                 regionAffinity * 0.42 + ownerAffinity * 0.30 + max(realTagAffinity, keywordAffinity * 0.75) * 0.34
                     + (isFollowedOwner ? 0.14 : 0))
-            interestComponent = blended * 38.0
+            interestComponent = blended * budgets.interest
         } else {
-            interestComponent = 15.0
+            interestComponent = budgets.interest * (15.0 / 38.0)
         }
 
         // Engagement quality (Bayesian smoothed ratios against view count)
@@ -795,10 +928,10 @@ nonisolated enum DailyPicksScoringEngine {
                 + min(likeRate / 0.10, 1.0) * 0.24
                 + min(replyRate / 0.008, 1.0) * 0.10)
         let popularityFloor = views > 0 ? min(1.0, log10(views + 10) / 6.5) * 0.20 : 0.0
-        let qualityComponent = min(1.0, normalizedEngagement * 0.85 + popularityFloor) * 24.0
+        let qualityComponent = min(1.0, normalizedEngagement * 0.85 + popularityFloor) * budgets.quality
 
         // Growth momentum component (measured 24h velocity or estimated daily velocity)
-        let growthComponent = ((growthMetric?.velocityScore ?? 0) / 100.0) * 14.0
+        let growthComponent = ((growthMetric?.velocityScore ?? 0) / 100.0) * budgets.growth
 
         // Authority & multi-source convergence
         var authorityRatio = 0.0
@@ -818,7 +951,7 @@ nonisolated enum DailyPicksScoringEngine {
             authorityRatio = max(authorityRatio, 0.50)
         }
         let multiSourceBonus = min(0.25, Double(max(0, candidate.sources.count - 1)) * 0.12)
-        let authorityComponent = min(1.0, authorityRatio + multiSourceBonus) * 14.0
+        let authorityComponent = min(1.0, authorityRatio + multiSourceBonus) * budgets.authority
 
         // Freshness
         let freshnessRatio: Double
@@ -836,7 +969,7 @@ nonisolated enum DailyPicksScoringEngine {
         } else {
             freshnessRatio = 0.60
         }
-        let freshnessComponent = freshnessRatio * 10.0
+        let freshnessComponent = freshnessRatio * budgets.freshness
 
         // Duration fit penalty / slight bonus
         var durationAdjustment = 0.0
@@ -851,9 +984,14 @@ nonisolated enum DailyPicksScoringEngine {
             }
         }
 
+        // Active positive boost for user-pinned regions
+        let pinBoost = isPinnedRegion ? 7.0 : 0.0
+
         // Local negative feedback penalties (demote penalized regions, UPs, and disliked topics/tags).
         var negativePenalty = 0.0
-        if region.id > 0, let regionPenalty = negativeFeedback.penalizedRegionWeights[region.id], regionPenalty > 0 {
+        if region.id > 0, !isPinnedRegion,
+            let regionPenalty = negativeFeedback.penalizedRegionWeights[region.id], regionPenalty > 0
+        {
             negativePenalty += regionPenalty * 18.0
         }
         if ownerMID > 0, let ownerPenalty = negativeFeedback.penalizedOwnerWeights[ownerMID], ownerPenalty > 0 {
@@ -870,12 +1008,13 @@ nonisolated enum DailyPicksScoringEngine {
             negativePenalty += min(1.8, matchedPenalty) * 12.0
         }
 
+        let adjustmentTotal = durationAdjustment + pinBoost - negativePenalty
         let finalScore = max(
             0,
             min(
                 100,
                 interestComponent + qualityComponent + growthComponent + authorityComponent + freshnessComponent
-                    + durationAdjustment - negativePenalty))
+                    + adjustmentTotal))
 
         let reason = resolveReason(
             candidate: candidate,
@@ -883,19 +1022,75 @@ nonisolated enum DailyPicksScoringEngine {
             regionAffinity: regionAffinity,
             ownerAffinity: ownerAffinity,
             isFollowedOwner: isFollowedOwner,
+            isPinnedRegion: isPinnedRegion,
             matchedRealTag: bestMatchedRealTag,
             growthMetric: growthMetric,
             favRate: favRate,
             coinRate: coinRate)
 
+        var explainHighlights: [String] = []
+        if isFollowedOwner {
+            explainHighlights.append("已关注的 UP 主")
+        } else if ownerAffinity >= 0.45 {
+            explainHighlights.append("近期高频观看的 UP 主")
+        }
+        if isPinnedRegion {
+            explainHighlights.append("已置顶关注「\(region.title)」分区（主动加权）")
+        } else if region.id > 0, regionAffinity >= 0.45 {
+            explainHighlights.append("匹配常看分区「\(region.title)」")
+        }
+        if let matchedTag = bestMatchedRealTag, matchedTag.weight >= 0.35 {
+            explainHighlights.append("命中偏好标签「\(matchedTag.name)」")
+        }
+        if let growthMetric {
+            explainHighlights.append(
+                growthMetric.isEstimated
+                    ? "近期发布增速亮眼（\(growthMetric.badgeText)）"
+                    : "本机 24h 实测增长突出（\(growthMetric.badgeText)）")
+        }
+        if !candidate.sources.isEmpty {
+            let joined = candidate.sources.map(\.shortLabel).joined(separator: " · ")
+            if let rank = candidate.rankPosition, rank > 0 {
+                explainHighlights.append("来源：\(joined)（最高 #\(rank)）")
+            } else {
+                explainHighlights.append("来源：\(joined)")
+            }
+        }
+        if favRate >= 0.025 || coinRate >= 0.02 {
+            explainHighlights.append("收藏/投币占比高于同播放均值")
+        }
+        if durationAdjustment > 0 {
+            explainHighlights.append("视频时长贴合你的观看偏好")
+        }
+        if negativePenalty > 0.1 {
+            explainHighlights.append("命中部分降权偏好，已按本机设置扣减分数")
+        }
+
+        let round1: (Double) -> Double = { ($0 * 10).rounded() / 10 }
+        let breakdown = DailyPicksScoreBreakdown(
+            interestScore: round1(interestComponent),
+            interestMax: budgets.interest,
+            qualityScore: round1(qualityComponent),
+            qualityMax: budgets.quality,
+            growthScore: round1(growthComponent),
+            growthMax: budgets.growth,
+            authorityScore: round1(authorityComponent),
+            authorityMax: budgets.authority,
+            freshnessScore: round1(freshnessComponent),
+            freshnessMax: budgets.freshness,
+            adjustmentScore: round1(adjustmentTotal),
+            isDiscoveryPick: false,
+            highlights: explainHighlights)
+
         return DailyPicksScoredVideo(
             video: candidate.video,
             primaryRegionID: region.id,
             primaryRegionTitle: region.title,
-            score: (finalScore * 10).rounded() / 10,
+            score: round1(finalScore),
             reasonText: reason,
             sourceLabels: candidate.sources.map(\.shortLabel),
-            growthMetric: growthMetric)
+            growthMetric: growthMetric,
+            scoreBreakdown: breakdown)
     }
 
     private static func resolveReason(
@@ -904,6 +1099,7 @@ nonisolated enum DailyPicksScoringEngine {
         regionAffinity: Double,
         ownerAffinity: Double,
         isFollowedOwner: Bool,
+        isPinnedRegion: Bool,
         matchedRealTag: (name: String, weight: Double)?,
         growthMetric: DailyPicksGrowthMetric?,
         favRate: Double,
@@ -917,6 +1113,9 @@ nonisolated enum DailyPicksScoringEngine {
         }
         if let matchedRealTag, matchedRealTag.weight >= 0.45 {
             return "常看标签 · \(matchedRealTag.name)"
+        }
+        if isPinnedRegion, region.id > 0 {
+            return "置顶分区 · \(region.title)"
         }
         if candidate.sources.contains(.weekly) {
             return "每周必看"

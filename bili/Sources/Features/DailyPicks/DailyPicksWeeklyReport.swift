@@ -122,6 +122,44 @@ nonisolated struct DailyPicksWeeklyReport: Identifiable, Codable, Equatable, Sen
 
     let summaryHeadline: String
     let highlights: [String]
+
+    /// Generates a clean, privacy-safe plain-text Chinese digest suitable for system sharing or notes.
+    func shareSummaryText() -> String {
+        var lines: [String] = []
+        let tag = isInProgressPreview ? "（本周预览）" : ""
+        lines.append("📺 cilicili 观看周报 · \(weekKey)\(tag)")
+        lines.append("周期：\(displayRange)")
+        lines.append(summaryHeadline)
+
+        let durationText =
+            estimatedWatchMinutes >= 60
+            ? String(format: "%.1f 小时", Double(estimatedWatchMinutes) / 60.0)
+            : "\(estimatedWatchMinutes) 分钟"
+        var metricsLine = "观看 \(watchedVideoCount) 条 · 估算时长 \(durationText) · 活跃 \(activeDaysCount)/7 天"
+        if let averageCompletionRate {
+            metricsLine += " · 完播率 \(Int((averageCompletionRate * 100).rounded()))%"
+        }
+        lines.append(metricsLine)
+
+        if !topRegions.isEmpty {
+            let regionsText = topRegions.prefix(4).map {
+                "\($0.title) \(Int(($0.share * 100).rounded()))%"
+            }.joined(separator: "、")
+            lines.append("常看分区：\(regionsText)")
+        }
+        if !topTags.isEmpty {
+            let tagsText = topTags.prefix(6).map { $0.isNew ? "\($0.name)(新)" : $0.name }.joined(separator: "、")
+            lines.append("高频标签：\(tagsText)")
+        }
+        if !topOwners.isEmpty {
+            let ownersText = topOwners.prefix(3).map(\.name).joined(separator: "、")
+            lines.append("常看 UP：\(ownersText)")
+        }
+        if !highlights.isEmpty {
+            lines.append("本周洞察：" + highlights.prefix(3).joined(separator: "；"))
+        }
+        return lines.joined(separator: "\n")
+    }
 }
 
 nonisolated enum DailyPicksWeeklyReportBuilder {
@@ -386,12 +424,13 @@ nonisolated enum DailyPicksWeeklyReportBuilder {
 
 /// Unencrypted local JSON archive for backing up and restoring Daily Picks preferences, snapshots, history, and weekly reports.
 nonisolated struct DailyPicksBackupArchive: Codable, Equatable, Sendable {
-    static let currentFormatVersion = 1
+    static let currentFormatVersion = 2
 
     let formatVersion: Int
     let exportedAt: Date
     let appVersion: String
     let negativeFeedback: DailyPicksNegativeFeedback
+    let userPreferences: DailyPicksUserPreferences
     let statSnapshots: [String: [DailyPicksStatSample]]
     let videoTagCache: [String: [String]]
     let archivedHistorySignals: [DailyPicksSignalEntry]
@@ -403,6 +442,7 @@ nonisolated struct DailyPicksBackupArchive: Codable, Equatable, Sendable {
         exportedAt: Date = Date(),
         appVersion: String,
         negativeFeedback: DailyPicksNegativeFeedback,
+        userPreferences: DailyPicksUserPreferences = .empty,
         statSnapshots: [String: [DailyPicksStatSample]],
         videoTagCache: [String: [String]],
         archivedHistorySignals: [DailyPicksSignalEntry],
@@ -413,11 +453,27 @@ nonisolated struct DailyPicksBackupArchive: Codable, Equatable, Sendable {
         self.exportedAt = exportedAt
         self.appVersion = appVersion
         self.negativeFeedback = negativeFeedback
+        self.userPreferences = userPreferences
         self.statSnapshots = statSnapshots
         self.videoTagCache = videoTagCache
         self.archivedHistorySignals = archivedHistorySignals
         self.weeklyReports = weeklyReports
         self.lastViewedWeeklyReportKey = lastViewedWeeklyReportKey
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        formatVersion = try c.decode(Int.self, forKey: .formatVersion)
+        exportedAt = try c.decode(Date.self, forKey: .exportedAt)
+        appVersion = try c.decode(String.self, forKey: .appVersion)
+        negativeFeedback = try c.decode(DailyPicksNegativeFeedback.self, forKey: .negativeFeedback)
+        userPreferences =
+            (try? c.decodeIfPresent(DailyPicksUserPreferences.self, forKey: .userPreferences)) ?? .empty
+        statSnapshots = try c.decode([String: [DailyPicksStatSample]].self, forKey: .statSnapshots)
+        videoTagCache = try c.decode([String: [String]].self, forKey: .videoTagCache)
+        archivedHistorySignals = try c.decode([DailyPicksSignalEntry].self, forKey: .archivedHistorySignals)
+        weeklyReports = try c.decode([DailyPicksWeeklyReport].self, forKey: .weeklyReports)
+        lastViewedWeeklyReportKey = try c.decodeIfPresent(String.self, forKey: .lastViewedWeeklyReportKey)
     }
 
     func encodeJSONData() throws -> Data {

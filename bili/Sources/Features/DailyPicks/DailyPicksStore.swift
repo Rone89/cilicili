@@ -1,13 +1,15 @@
 import Foundation
 
 nonisolated struct DailyPicksPersistedState: Codable, Equatable, Sendable {
-    static let currentSchemaVersion = 4
+    static let currentSchemaVersion = 5
 
     let schemaVersion: Int
     var snapshot: DailyPicksSnapshot?
     var poolCache: DailyPicksDailyPoolCache?
     var signalCache: DailyPicksSignalCache?
     var negativeFeedback: DailyPicksNegativeFeedback
+    /// Active positive local preferences (e.g. user-pinned primary regions).
+    var userPreferences: DailyPicksUserPreferences
     /// Per-BVID point-in-time engagement snapshots retained up to 7 days for 24h growth measurement.
     var statSnapshots: [String: [DailyPicksStatSample]]
     /// Per-BVID real Bilibili video tags cached locally to minimize `/x/tag/archive/tags` traffic.
@@ -25,6 +27,7 @@ nonisolated struct DailyPicksPersistedState: Codable, Equatable, Sendable {
         poolCache: DailyPicksDailyPoolCache? = nil,
         signalCache: DailyPicksSignalCache? = nil,
         negativeFeedback: DailyPicksNegativeFeedback = .empty,
+        userPreferences: DailyPicksUserPreferences = .empty,
         statSnapshots: [String: [DailyPicksStatSample]] = [:],
         videoTagCache: [String: [String]] = [:],
         archivedHistorySignals: [DailyPicksSignalEntry] = [],
@@ -36,6 +39,7 @@ nonisolated struct DailyPicksPersistedState: Codable, Equatable, Sendable {
         self.poolCache = poolCache
         self.signalCache = signalCache
         self.negativeFeedback = negativeFeedback
+        self.userPreferences = userPreferences
         self.statSnapshots = statSnapshots
         self.videoTagCache = videoTagCache
         self.archivedHistorySignals = archivedHistorySignals
@@ -51,6 +55,8 @@ nonisolated struct DailyPicksPersistedState: Codable, Equatable, Sendable {
         signalCache = try? c.decodeIfPresent(DailyPicksSignalCache.self, forKey: .signalCache)
         negativeFeedback =
             (try? c.decodeIfPresent(DailyPicksNegativeFeedback.self, forKey: .negativeFeedback)) ?? .empty
+        userPreferences =
+            (try? c.decodeIfPresent(DailyPicksUserPreferences.self, forKey: .userPreferences)) ?? .empty
         statSnapshots =
             (try? c.decodeIfPresent([String: [DailyPicksStatSample]].self, forKey: .statSnapshots)) ?? [:]
         videoTagCache =
@@ -143,6 +149,10 @@ nonisolated final class DailyPicksDiskStore: @unchecked Sendable {
 
     func loadNegativeFeedback() -> DailyPicksNegativeFeedback {
         loadState().negativeFeedback
+    }
+
+    func loadUserPreferences() -> DailyPicksUserPreferences {
+        loadState().userPreferences
     }
 
     func loadStatSnapshots() -> [String: [DailyPicksStatSample]] {
@@ -311,6 +321,7 @@ nonisolated final class DailyPicksDiskStore: @unchecked Sendable {
             exportedAt: now,
             appVersion: appVersion,
             negativeFeedback: state.negativeFeedback,
+            userPreferences: state.userPreferences,
             statSnapshots: state.statSnapshots,
             videoTagCache: state.videoTagCache,
             archivedHistorySignals: state.archivedHistorySignals,
@@ -343,6 +354,13 @@ nonisolated final class DailyPicksDiskStore: @unchecked Sendable {
             mergedFeedback.penalizedKeywordWeights[kw] = max(mergedFeedback.penalizedKeywordWeights[kw] ?? 0, weight)
         }
         state.negativeFeedback = mergedFeedback
+
+        // Merge pinned regions preserving existing order up to maxPinnedRegions.
+        var mergedPins = state.userPreferences.pinnedRegionIDs
+        for regionID in archive.userPreferences.pinnedRegionIDs where !mergedPins.contains(regionID) {
+            mergedPins.append(regionID)
+        }
+        state.userPreferences = DailyPicksUserPreferences(pinnedRegionIDs: mergedPins)
 
         // Merge video tags.
         for (bvid, tags) in archive.videoTagCache where !bvid.isEmpty && !tags.isEmpty {
@@ -408,6 +426,7 @@ nonisolated final class DailyPicksDiskStore: @unchecked Sendable {
         poolCache: DailyPicksDailyPoolCache?,
         signalCache: DailyPicksSignalCache? = nil,
         negativeFeedback: DailyPicksNegativeFeedback? = nil,
+        userPreferences: DailyPicksUserPreferences? = nil,
         statSnapshots: [String: [DailyPicksStatSample]]? = nil,
         videoTagCache: [String: [String]]? = nil
     ) {
@@ -419,6 +438,7 @@ nonisolated final class DailyPicksDiskStore: @unchecked Sendable {
             poolCache: poolCache,
             signalCache: signalCache ?? existing.signalCache,
             negativeFeedback: negativeFeedback ?? existing.negativeFeedback,
+            userPreferences: userPreferences ?? existing.userPreferences,
             statSnapshots: statSnapshots ?? existing.statSnapshots,
             videoTagCache: videoTagCache ?? existing.videoTagCache,
             archivedHistorySignals: existing.archivedHistorySignals,
@@ -435,6 +455,14 @@ nonisolated final class DailyPicksDiskStore: @unchecked Sendable {
         writeStateUnlocked(existing)
     }
 
+    func saveUserPreferences(_ preferences: DailyPicksUserPreferences) {
+        lock.lock()
+        defer { lock.unlock() }
+        var existing = loadStateUnlocked()
+        existing.userPreferences = preferences
+        writeStateUnlocked(existing)
+    }
+
     func clearDailyCachesPreservingFeedback() {
         lock.lock()
         defer { lock.unlock() }
@@ -442,6 +470,7 @@ nonisolated final class DailyPicksDiskStore: @unchecked Sendable {
         writeStateUnlocked(
             DailyPicksPersistedState(
                 negativeFeedback: existing.negativeFeedback,
+                userPreferences: existing.userPreferences,
                 statSnapshots: existing.statSnapshots,
                 videoTagCache: existing.videoTagCache,
                 archivedHistorySignals: existing.archivedHistorySignals,

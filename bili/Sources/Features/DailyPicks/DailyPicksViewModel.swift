@@ -160,6 +160,7 @@ nonisolated enum DailyPicksPipeline {
         localWatchedBVIDs: Set<String>,
         blockedOwnerMIDs: Set<Int64>,
         negativeFeedback: DailyPicksNegativeFeedback = .empty,
+        userPreferences: DailyPicksUserPreferences = .empty,
         cachedSignalCache: DailyPicksSignalCache? = nil,
         cachedStatSnapshots: [String: [DailyPicksStatSample]] = [:],
         cachedVideoTags: [String: [String]] = [:],
@@ -302,7 +303,9 @@ nonisolated enum DailyPicksPipeline {
 
         let profile = DailyPicksProfileBuilder.build(
             from: signals, extraWatchedBVIDs: localWatchedBVIDs, now: now)
-        let topRegionIDs = profile.topRankingRegionIDs(limit: 3)
+        let topRegionIDs = profile.topRankingRegionIDs(
+            limit: max(3, min(4, 3 + (userPreferences.pinnedRegionIDs.isEmpty ? 0 : 1))),
+            pinnedRegionIDs: userPreferences.pinnedRegionIDs)
         let relatedSeedBVID = signals.first(where: {
             $0.kind == .history && ($0.completionRatio ?? 0.5) >= 0.4 && ($0.bvid?.isEmpty == false)
         })?.bvid
@@ -462,6 +465,7 @@ nonisolated enum DailyPicksPipeline {
             profile: profile,
             blockedOwnerMIDs: blockedOwnerMIDs,
             negativeFeedback: negativeFeedback,
+            userPreferences: userPreferences,
             statSnapshots: cachedStatSnapshots,
             excludedBVIDs: excludedBVIDs,
             previousBatchIndex: previousBatchIndex,
@@ -528,10 +532,13 @@ nonisolated enum DailyPicksPipeline {
     @Published private(set) var errorMessage: String?
     @Published private(set) var notice: DailyPicksNotice?
     @Published private(set) var negativeFeedback: DailyPicksNegativeFeedback
+    @Published private(set) var userPreferences: DailyPicksUserPreferences
     @Published var isProfileSheetPresented = false
     @Published var isWeeklyReportSheetPresented = false
+    @Published var explainingVideo: DailyPicksScoredVideo?
     @Published private(set) var archivedWeeklyReports: [DailyPicksWeeklyReport] = []
     @Published private(set) var hasUnreadWeeklyReport = false
+    @Published private(set) var locallyWatchedBVIDs: Set<String> = []
 
     let api: any DailyPicksAPIClientProtocol
     let libraryStore: LibraryStore
@@ -562,6 +569,8 @@ nonisolated enum DailyPicksPipeline {
         self.timeouts = timeouts
         self.nowProvider = nowProvider
         self.negativeFeedback = diskStore.loadNegativeFeedback()
+        self.userPreferences = diskStore.loadUserPreferences()
+        self.locallyWatchedBVIDs = libraryStore.watchedVideoBVIDs()
         self.lastObservedAccountKey = Self.accountKey(sessionStore: sessionStore)
         let resolvedMID = Self.resolvedAccountMID(sessionStore: sessionStore)
         self.archivedWeeklyReports = diskStore.loadWeeklyReports(accountMID: resolvedMID)
@@ -580,11 +589,22 @@ nonisolated enum DailyPicksPipeline {
     }
 
     var currentConfiguration: DailyPicksScoringConfiguration {
-        DailyPicksScoringConfiguration(itemsPerRegion: libraryStore.dailyPicksPerRegionCount)
+        DailyPicksScoringConfiguration(
+            itemsPerRegion: libraryStore.dailyPicksPerRegionCount,
+            recommendationStyle: libraryStore.dailyPicksRecommendationStyle)
     }
 
     var itemsPerRegion: Int {
         libraryStore.dailyPicksPerRegionCount
+    }
+
+    var recommendationStyle: DailyPicksRecommendationStyle {
+        libraryStore.dailyPicksRecommendationStyle
+    }
+
+    var watchedDisplayedCount: Int {
+        guard let snapshot, !locallyWatchedBVIDs.isEmpty else { return 0 }
+        return snapshot.allDisplayedVideos.filter { locallyWatchedBVIDs.contains($0.video.bvid) }.count
     }
 
     func loadIfNeeded() async {
@@ -678,6 +698,59 @@ nonisolated enum DailyPicksPipeline {
         presentNotice(.info, "已设为每个分区推荐 \(clamped) 条")
     }
 
+    func updateRecommendationStyle(_ style: DailyPicksRecommendationStyle) {
+        guard style != libraryStore.dailyPicksRecommendationStyle else { return }
+        libraryStore.setDailyPicksRecommendationStyle(style)
+        Haptics.light()
+        recomputeCurrentBatchInPlace()
+        presentNotice(.info, "已切换为「\(style.title)」推荐风格")
+    }
+
+    func togglePinRegion(regionID: Int, title: String) {
+        var updatedPrefs = userPreferences
+        let isNowPinned = updatedPrefs.togglePinRegion(regionID)
+        userPreferences = updatedPrefs
+        diskStore.saveUserPreferences(updatedPrefs)
+        if isNowPinned, negativeFeedback.isRegionPenalized(regionID) {
+            var updatedFeedback = negativeFeedback
+            updatedFeedback.penalizedRegionWeights.removeValue(forKey: regionID)
+            negativeFeedback = updatedFeedback
+            diskStore.saveNegativeFeedback(updatedFeedback)
+        }
+        Haptics.light()
+        recomputeOrFilterAfterFeedback()
+        presentNotice(.info, isNowPinned ? "已置顶关注「\(title)」分区" : "已取消置顶「\(title)」分区")
+    }
+
+    func explainRecommendation(for video: VideoItem) {
+        guard let matched = snapshot?.allDisplayedVideos.first(where: { $0.video.bvid == video.bvid }) else { return }
+        Haptics.light()
+        explainingVideo = matched
+    }
+
+    func markVideoOpened(_ video: VideoItem) {
+        let bvid = video.bvid.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !bvid.isEmpty else { return }
+        locallyWatchedBVIDs.insert(bvid)
+    }
+
+    func syncLocalWatchedState() {
+        let stored = libraryStore.watchedVideoBVIDs()
+        let merged = locallyWatchedBVIDs.union(stored)
+        if merged != locallyWatchedBVIDs {
+            locallyWatchedBVIDs = merged
+        }
+    }
+
+    func dismissWatchedDisplayedVideos() {
+        syncLocalWatchedState()
+        let count = watchedDisplayedCount
+        guard count > 0 else { return }
+        Haptics.light()
+        recomputeOrFilterAfterFeedback(excludeWatched: true)
+        presentNotice(.info, "已隐去 \(count) 条已看视频并就地补齐")
+    }
+
     func clearLocalCache() {
         activeFetchTask?.cancel()
         activeFetchTask = nil
@@ -721,6 +794,12 @@ nonisolated enum DailyPicksPipeline {
         updated.recordReduceRegion(regionID: matched.primaryRegionID)
         negativeFeedback = updated
         diskStore.saveNegativeFeedback(updated)
+        if userPreferences.isRegionPinned(matched.primaryRegionID) {
+            var updatedPrefs = userPreferences
+            updatedPrefs.unpinRegion(matched.primaryRegionID)
+            userPreferences = updatedPrefs
+            diskStore.saveUserPreferences(updatedPrefs)
+        }
         Haptics.light()
         recomputeOrFilterAfterFeedback()
         presentNotice(.info, "已减少推荐「\(matched.primaryRegionTitle)」分区")
@@ -748,6 +827,12 @@ nonisolated enum DailyPicksPipeline {
         let isNowMuted = updated.toggleRegionPenalty(regionID: regionID)
         negativeFeedback = updated
         diskStore.saveNegativeFeedback(updated)
+        if isNowMuted, userPreferences.isRegionPinned(regionID) {
+            var updatedPrefs = userPreferences
+            updatedPrefs.unpinRegion(regionID)
+            userPreferences = updatedPrefs
+            diskStore.saveUserPreferences(updatedPrefs)
+        }
         Haptics.light()
         recomputeOrFilterAfterFeedback()
         presentNotice(.info, isNowMuted ? "已减少推荐「\(title)」分区" : "已恢复推荐「\(title)」分区")
@@ -845,6 +930,7 @@ nonisolated enum DailyPicksPipeline {
         let now = nowProvider()
         let summary = diskStore.importBackupArchive(archive, now: now)
         negativeFeedback = diskStore.loadNegativeFeedback()
+        userPreferences = diskStore.loadUserPreferences()
         if sessionStore.isLoggedIn {
             reconcileWeeklyReports(from: cachedPool?.signals ?? [], accountMID: currentAccountMID, now: now)
         } else {
@@ -866,8 +952,11 @@ nonisolated enum DailyPicksPipeline {
         cachedPool = nil
         snapshot = nil
         negativeFeedback = .empty
+        userPreferences = .empty
+        explainingVideo = nil
         archivedWeeklyReports = []
         hasUnreadWeeklyReport = false
+        locallyWatchedBVIDs = libraryStore.watchedVideoBVIDs()
         errorMessage = nil
         isLoading = false
         isRefreshing = false
@@ -912,9 +1001,10 @@ nonisolated enum DailyPicksPipeline {
         let dayKey = DailyPicksDayKey.string(for: now)
         let isSignedIn = sessionStore.isLoggedIn
         let accountMID = currentAccountMID
-        let watched = libraryStore.watchedVideoBVIDs()
+        let watched = libraryStore.watchedVideoBVIDs().union(locallyWatchedBVIDs)
         let blocked = libraryStore.blockedHomeRecommendationUPMIDs
         let feedback = negativeFeedback
+        let preferences = userPreferences
         let configuration = currentConfiguration
         let pipelineTimeouts = timeouts
         let cachedSignals: DailyPicksSignalCache? =
@@ -956,6 +1046,7 @@ nonisolated enum DailyPicksPipeline {
                 localWatchedBVIDs: watched,
                 blockedOwnerMIDs: blocked,
                 negativeFeedback: feedback,
+                userPreferences: preferences,
                 cachedSignalCache: cachedSignals,
                 cachedStatSnapshots: existingStatSnapshots,
                 cachedVideoTags: existingVideoTags,
@@ -991,6 +1082,7 @@ nonisolated enum DailyPicksPipeline {
                     poolCache: result.poolCache,
                     signalCache: result.signalCache,
                     negativeFeedback: feedback,
+                    userPreferences: preferences,
                     statSnapshots: updatedSnapshots,
                     videoTagCache: updatedTagCache)
                 if rotateExcluded != nil {
@@ -1036,8 +1128,9 @@ nonisolated enum DailyPicksPipeline {
         previousBatchIndex: Int,
         now: Date
     ) -> DailyPicksSnapshot {
+        let watched = libraryStore.watchedVideoBVIDs().union(locallyWatchedBVIDs)
         let profile = DailyPicksProfileBuilder.build(
-            from: pool.signals, extraWatchedBVIDs: libraryStore.watchedVideoBVIDs(), now: now)
+            from: pool.signals, extraWatchedBVIDs: watched, now: now)
         return DailyPicksScoringEngine.generateSnapshot(
             dayKey: pool.dayKey,
             accountMID: pool.accountMID,
@@ -1046,6 +1139,7 @@ nonisolated enum DailyPicksPipeline {
             profile: profile,
             blockedOwnerMIDs: libraryStore.blockedHomeRecommendationUPMIDs,
             negativeFeedback: negativeFeedback,
+            userPreferences: userPreferences,
             statSnapshots: diskStore.loadStatSnapshots(),
             excludedBVIDs: excludedBVIDs,
             previousBatchIndex: previousBatchIndex,
@@ -1054,7 +1148,7 @@ nonisolated enum DailyPicksPipeline {
             now: now)
     }
 
-    private func recomputeOrFilterAfterFeedback() {
+    private func recomputeOrFilterAfterFeedback(excludeWatched: Bool = false) {
         let now = nowProvider()
         let dayKey = DailyPicksDayKey.string(for: now)
         if let current = snapshot,
@@ -1063,7 +1157,7 @@ nonisolated enum DailyPicksPipeline {
         {
             recomputeCurrentBatchInPlace()
         } else if let current = snapshot {
-            snapshot = applyCurrentFilters(to: current)
+            snapshot = applyCurrentFilters(to: current, excludeWatched: excludeWatched)
         }
     }
 
@@ -1084,16 +1178,20 @@ nonisolated enum DailyPicksPipeline {
             now: now)
         if !recomputed.isEmpty {
             snapshot = recomputed
-            diskStore.save(snapshot: recomputed, poolCache: pool, negativeFeedback: negativeFeedback)
+            diskStore.save(
+                snapshot: recomputed, poolCache: pool, negativeFeedback: negativeFeedback,
+                userPreferences: userPreferences)
         }
     }
 
-    private func applyCurrentFilters(to snapshot: DailyPicksSnapshot) -> DailyPicksSnapshot {
+    private func applyCurrentFilters(to snapshot: DailyPicksSnapshot, excludeWatched: Bool = false) -> DailyPicksSnapshot {
         let blocked = libraryStore.blockedHomeRecommendationUPMIDs
         let disliked = negativeFeedback.dislikedBVIDSet
-        guard !blocked.isEmpty || !disliked.isEmpty else { return snapshot }
+        let watched = excludeWatched ? locallyWatchedBVIDs : []
+        guard !blocked.isEmpty || !disliked.isEmpty || !watched.isEmpty else { return snapshot }
         let keeps: (DailyPicksScoredVideo) -> Bool = { item in
             if disliked.contains(item.video.bvid) { return false }
+            if watched.contains(item.video.bvid) { return false }
             if let mid = item.video.ownerMID, mid > 0, blocked.contains(Int64(mid)) { return false }
             return true
         }
@@ -1104,7 +1202,7 @@ nonisolated enum DailyPicksPipeline {
             guard !items.isEmpty else { return nil }
             return DailyPicksSection(
                 regionID: section.regionID, title: section.title, systemImage: section.systemImage,
-                affinityScore: section.affinityScore, items: items)
+                affinityScore: section.affinityScore, isPinned: section.isPinned, items: items)
         }
         return DailyPicksSnapshot(
             dayKey: snapshot.dayKey, generatedAt: snapshot.generatedAt, batchIndex: snapshot.batchIndex,
