@@ -576,6 +576,10 @@ nonisolated enum DailyPicksPipeline {
     @Published private(set) var archivedWeeklyReports: [DailyPicksWeeklyReport] = []
     @Published private(set) var hasUnreadWeeklyReport = false
     @Published private(set) var locallyWatchedBVIDs: Set<String> = []
+    @Published var durationFilter: DailyPicksDurationFilter = .all
+    @Published private(set) var archivedDailySnapshots: [DailyPicksSnapshot] = []
+    @Published private(set) var viewingArchiveDayKey: String?
+    @Published private(set) var isBatchAddingWatchLater = false
 
     let api: any DailyPicksAPIClientProtocol
     let libraryStore: LibraryStore
@@ -585,6 +589,7 @@ nonisolated enum DailyPicksPipeline {
     private let nowProvider: @Sendable () -> Date
 
     private var cachedPool: DailyPicksDailyPoolCache?
+    private var openedScoredVideosByBVID: [String: DailyPicksScoredVideo] = [:]
     private var activeFetchTask: Task<DailyPicksPipelineResult, Error>?
     private var activeRequestToken = UUID()
     private var noticeDismissTask: Task<Void, Never>?
@@ -616,6 +621,8 @@ nonisolated enum DailyPicksPipeline {
         let resolvedMID = Self.resolvedAccountMID(sessionStore: sessionStore)
         self.archivedWeeklyReports = diskStore.loadWeeklyReports(accountMID: resolvedMID)
         self.hasUnreadWeeklyReport = diskStore.hasUnreadWeeklyReport(accountMID: resolvedMID)
+        self.archivedDailySnapshots = diskStore.loadArchivedDailySnapshots(
+            accountMID: resolvedMID, isSignedIn: sessionStore.isLoggedIn)
 
         observeStoreChanges()
     }
@@ -632,7 +639,26 @@ nonisolated enum DailyPicksPipeline {
     var currentConfiguration: DailyPicksScoringConfiguration {
         DailyPicksScoringConfiguration(
             itemsPerRegion: libraryStore.dailyPicksPerRegionCount,
-            recommendationStyle: libraryStore.dailyPicksRecommendationStyle)
+            recommendationStyle: libraryStore.dailyPicksRecommendationStyle,
+            durationFilter: durationFilter)
+    }
+
+    var displayedSnapshot: DailyPicksSnapshot? {
+        if let archiveKey = viewingArchiveDayKey,
+            let matched = archivedDailySnapshots.first(where: { $0.dayKey == archiveKey })
+        {
+            return matched
+        }
+        return snapshot
+    }
+
+    var isViewingArchive: Bool {
+        viewingArchiveDayKey != nil
+    }
+
+    var hasPreviousDayArchives: Bool {
+        let todayKey = DailyPicksDayKey.string(for: nowProvider())
+        return archivedDailySnapshots.contains(where: { $0.dayKey != todayKey })
     }
 
     var itemsPerRegion: Int {
@@ -644,8 +670,8 @@ nonisolated enum DailyPicksPipeline {
     }
 
     var watchedDisplayedCount: Int {
-        guard let snapshot, !locallyWatchedBVIDs.isEmpty else { return 0 }
-        return snapshot.allDisplayedVideos.filter { locallyWatchedBVIDs.contains($0.video.bvid) }.count
+        guard let active = displayedSnapshot, !locallyWatchedBVIDs.isEmpty else { return 0 }
+        return active.allDisplayedVideos.filter { locallyWatchedBVIDs.contains($0.video.bvid) }.count
     }
 
     func loadIfNeeded() async {
@@ -669,6 +695,7 @@ nonisolated enum DailyPicksPipeline {
             cachedPool = diskStore.loadPoolCache(forDayKey: dayKey, accountMID: accountMID, isSignedIn: isSignedIn)
             snapshot = applyCurrentFilters(to: stored)
             errorMessage = nil
+            refreshDailyArchiveList(accountMID: accountMID, isSignedIn: isSignedIn)
             if isSignedIn {
                 reconcileWeeklyReports(from: cachedPool?.signals ?? [], accountMID: accountMID, now: now)
             } else {
@@ -678,6 +705,35 @@ nonisolated enum DailyPicksPipeline {
         }
 
         await generateFromNetwork(forceResetShown: false, isPullRefresh: false)
+    }
+
+    func selectArchiveDay(_ dayKey: String?) {
+        let todayKey = DailyPicksDayKey.string(for: nowProvider())
+        guard let dayKey, dayKey != todayKey else {
+            if viewingArchiveDayKey != nil {
+                viewingArchiveDayKey = nil
+                Haptics.light()
+            }
+            return
+        }
+        guard archivedDailySnapshots.contains(where: { $0.dayKey == dayKey }) else { return }
+        viewingArchiveDayKey = dayKey
+        Haptics.light()
+    }
+
+    func updateDurationFilter(_ filter: DailyPicksDurationFilter) {
+        guard filter != durationFilter else { return }
+        let previous = durationFilter
+        viewingArchiveDayKey = nil
+        durationFilter = filter
+        Haptics.light()
+        let didApply = recomputeCurrentBatchInPlace()
+        if !didApply, filter != .all {
+            durationFilter = previous
+            presentNotice(.info, "今日候选池暂未匹配到「\(filter.shortTitle)」视频")
+            return
+        }
+        presentNotice(.info, filter == .all ? "已恢复不限时长推荐" : "已按「\(filter.shortTitle)」重排今日清单")
     }
 
     func forceRefresh(bypassSignalCache: Bool = false) async {
@@ -705,6 +761,7 @@ nonisolated enum DailyPicksPipeline {
             if !nextSnapshot.isEmpty {
                 snapshot = nextSnapshot
                 diskStore.save(snapshot: nextSnapshot, poolCache: pool)
+                refreshDailyArchiveList(accountMID: accountMID, isSignedIn: isSignedIn)
                 Haptics.light()
                 presentNotice(.info, "已换至第 \(nextSnapshot.batchIndex) 批每日推荐")
                 return
@@ -727,6 +784,7 @@ nonisolated enum DailyPicksPipeline {
         let resetSnapshot = rescore(from: pool, excludedBVIDs: [], previousBatchIndex: 0, now: now)
         snapshot = resetSnapshot
         diskStore.save(snapshot: resetSnapshot, poolCache: pool)
+        refreshDailyArchiveList(accountMID: accountMID, isSignedIn: isSignedIn)
         Haptics.light()
         presentNotice(.info, "已重置今日批次，回到第 1 批")
     }
@@ -795,7 +853,9 @@ nonisolated enum DailyPicksPipeline {
     }
 
     func explainRecommendation(for video: VideoItem) {
-        guard let matched = snapshot?.allDisplayedVideos.first(where: { $0.video.bvid == video.bvid }) else { return }
+        guard let matched = displayedSnapshot?.allDisplayedVideos.first(where: { $0.video.bvid == video.bvid }) else {
+            return
+        }
         Haptics.light()
         explainingVideo = matched
     }
@@ -803,14 +863,85 @@ nonisolated enum DailyPicksPipeline {
     func markVideoOpened(_ video: VideoItem) {
         let bvid = video.bvid.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !bvid.isEmpty else { return }
-        locallyWatchedBVIDs.insert(bvid)
+        if !libraryStore.incognitoModeEnabled {
+            locallyWatchedBVIDs.insert(bvid)
+            if let scored = displayedSnapshot?.allDisplayedVideos.first(where: { $0.video.bvid == bvid }) {
+                openedScoredVideosByBVID[bvid] = scored
+            }
+        }
     }
 
     func syncLocalWatchedState() {
+        guard !libraryStore.incognitoModeEnabled else { return }
         let stored = libraryStore.watchedVideoBVIDs()
         let merged = locallyWatchedBVIDs.union(stored)
         if merged != locallyWatchedBVIDs {
             locallyWatchedBVIDs = merged
+        }
+        guard !openedScoredVideosByBVID.isEmpty else { return }
+        let now = nowProvider()
+        let accountMID = currentAccountMID
+        var localSignals: [DailyPicksSignalEntry] = []
+        for (bvid, scored) in openedScoredVideosByBVID {
+            let ratio = libraryStore.localCompletionRatio(for: bvid, fallbackDuration: scored.video.duration)
+            let isConfirmedWatched = ratio != nil || stored.contains(bvid)
+            guard isConfirmedWatched else { continue }
+            localSignals.append(
+                DailyPicksSignalEntry(
+                    bvid: bvid,
+                    aid: scored.video.aid,
+                    title: scored.video.title,
+                    ownerMID: scored.video.ownerMID,
+                    ownerName: scored.video.ownerName,
+                    tid: scored.primaryRegionID > 0 ? scored.primaryRegionID : nil,
+                    tname: scored.primaryRegionID > 0 ? scored.primaryRegionTitle : nil,
+                    duration: scored.video.duration,
+                    timestamp: now,
+                    completionRatio: ratio ?? 0.55,
+                    kind: .history))
+        }
+        if !localSignals.isEmpty {
+            archivedWeeklyReports = diskStore.recordLocalWatchSignals(
+                localSignals, accountMID: accountMID, now: now)
+            hasUnreadWeeklyReport = diskStore.hasUnreadWeeklyReport(accountMID: accountMID)
+        }
+    }
+
+    func addTodayPicksToWatchLater() async {
+        guard sessionStore.isLoggedIn else {
+            presentNotice(.info, "请先登录后再批量添加到稍后再看")
+            return
+        }
+        guard !isBatchAddingWatchLater else { return }
+        let targets = (displayedSnapshot?.todayPicks ?? []).compactMap { item -> Int? in
+            guard let aid = item.video.aid, aid > 0 else { return nil }
+            return aid
+        }
+        guard !targets.isEmpty else {
+            presentNotice(.failure, "当前清单暂不支持加入稍后再看")
+            return
+        }
+        isBatchAddingWatchLater = true
+        defer { isBatchAddingWatchLater = false }
+
+        var successCount = 0
+        for (index, aid) in targets.enumerated() {
+            if Task.isCancelled { break }
+            do {
+                try await api.addDailyPickToWatchLater(aid: aid)
+                successCount += 1
+            } catch {
+                // Continue remaining items gracefully on individual failure.
+            }
+            if index + 1 < targets.count {
+                try? await Task.sleep(nanoseconds: 120_000_000)
+            }
+        }
+        if successCount > 0 {
+            Haptics.success()
+            presentNotice(.success, "已将 \(successCount)/\(targets.count) 条今日必看加入稍后再看")
+        } else {
+            presentNotice(.failure, "批量加入稍后再看失败，请稍后重试")
         }
     }
 
@@ -830,6 +961,8 @@ nonisolated enum DailyPicksPipeline {
         diskStore.clearDailyCachesPreservingFeedback()
         cachedPool = nil
         snapshot = nil
+        viewingArchiveDayKey = nil
+        durationFilter = .all
         errorMessage = nil
         isLoading = false
         isRefreshing = false
@@ -931,11 +1064,12 @@ nonisolated enum DailyPicksPipeline {
         let dayKey = DailyPicksDayKey.string(for: now)
         let isSignedIn = sessionStore.isLoggedIn
         let accountMID = currentAccountMID
+        let archivedHistory = diskStore.loadArchivedHistorySignals()
         if let pool = resolvedPoolCache(dayKey: dayKey, accountMID: accountMID, isSignedIn: isSignedIn),
             !pool.signals.isEmpty
         {
             return DailyPicksProfileBuilder.build(
-                from: pool.signals,
+                from: pool.signals + archivedHistory,
                 extraWatchedBVIDs: libraryStore.watchedVideoBVIDs(),
                 lookbackDays: window.lookbackDays,
                 now: now
@@ -946,7 +1080,15 @@ nonisolated enum DailyPicksPipeline {
             !cachedSignals.signals.isEmpty
         {
             return DailyPicksProfileBuilder.build(
-                from: cachedSignals.signals,
+                from: cachedSignals.signals + archivedHistory,
+                extraWatchedBVIDs: libraryStore.watchedVideoBVIDs(),
+                lookbackDays: window.lookbackDays,
+                now: now
+            ).summary
+        }
+        if !archivedHistory.isEmpty {
+            return DailyPicksProfileBuilder.build(
+                from: archivedHistory,
                 extraWatchedBVIDs: libraryStore.watchedVideoBVIDs(),
                 lookbackDays: window.lookbackDays,
                 now: now
@@ -972,13 +1114,13 @@ nonisolated enum DailyPicksPipeline {
     }
 
     func currentWeekPreviewReport() -> DailyPicksWeeklyReport? {
-        guard sessionStore.isLoggedIn else { return nil }
         let now = nowProvider()
         let accountMID = currentAccountMID
         let currentInterval = DailyPicksWeekInterval.currentWeek(for: now)
         let archivedHistory = diskStore.loadArchivedHistorySignals()
-        let liveSignals = cachedPool?.signals ?? []
+        let liveSignals = sessionStore.isLoggedIn ? (cachedPool?.signals ?? []) : []
         let combined = archivedHistory + liveSignals
+        guard !combined.isEmpty else { return nil }
         let latestArchived = archivedWeeklyReports.first(where: { $0.weekKey != currentInterval.weekKey })
         return DailyPicksWeeklyReportBuilder.buildReport(
             for: currentInterval,
@@ -1028,11 +1170,15 @@ nonisolated enum DailyPicksPipeline {
         activeRequestToken = UUID()
         diskStore.clearAll()
         cachedPool = nil
+        openedScoredVideosByBVID = [:]
         snapshot = nil
+        viewingArchiveDayKey = nil
+        durationFilter = .all
         negativeFeedback = .empty
         userPreferences = .empty
         explainingVideo = nil
         archivedWeeklyReports = []
+        archivedDailySnapshots = []
         hasUnreadWeeklyReport = false
         locallyWatchedBVIDs = libraryStore.watchedVideoBVIDs()
         errorMessage = nil
@@ -1163,6 +1309,7 @@ nonisolated enum DailyPicksPipeline {
                     userPreferences: preferences,
                     statSnapshots: updatedSnapshots,
                     videoTagCache: updatedTagCache)
+                refreshDailyArchiveList(accountMID: accountMID, isSignedIn: isSignedIn)
                 if rotateExcluded != nil {
                     Haptics.light()
                     presentNotice(.info, "已刷新并换至第 \(result.snapshot.batchIndex) 批")
@@ -1239,14 +1386,15 @@ nonisolated enum DailyPicksPipeline {
         }
     }
 
-    private func recomputeCurrentBatchInPlace() {
+    @discardableResult
+    private func recomputeCurrentBatchInPlace() -> Bool {
         let now = nowProvider()
         let dayKey = DailyPicksDayKey.string(for: now)
         guard let current = snapshot,
             current.dayKey == dayKey,
             let pool = resolvedPoolCache(
                 dayKey: dayKey, accountMID: current.accountMID, isSignedIn: current.isSignedIn)
-        else { return }
+        else { return false }
         let currentlyDisplayed = Set(current.allDisplayedVideos.map(\.video.bvid))
         let priorExcluded = Set(current.shownBVIDsToday).subtracting(currentlyDisplayed)
         let recomputed = rescore(
@@ -1256,10 +1404,15 @@ nonisolated enum DailyPicksPipeline {
             now: now)
         if !recomputed.isEmpty {
             snapshot = recomputed
-            diskStore.save(
-                snapshot: recomputed, poolCache: pool, negativeFeedback: negativeFeedback,
-                userPreferences: userPreferences)
+            if durationFilter == .all {
+                diskStore.save(
+                    snapshot: recomputed, poolCache: pool, negativeFeedback: negativeFeedback,
+                    userPreferences: userPreferences)
+                refreshDailyArchiveList(accountMID: current.accountMID, isSignedIn: current.isSignedIn)
+            }
+            return true
         }
+        return false
     }
 
     private func applyCurrentFilters(to snapshot: DailyPicksSnapshot, excludeWatched: Bool = false) -> DailyPicksSnapshot {
@@ -1323,8 +1476,16 @@ nonisolated enum DailyPicksPipeline {
             self.lastObservedAccountKey = nextKey
             self.cachedPool = nil
             self.snapshot = nil
+            self.viewingArchiveDayKey = nil
             self.refreshWeeklyReportState(accountMID: self.currentAccountMID)
+            self.refreshDailyArchiveList(
+                accountMID: self.currentAccountMID, isSignedIn: self.sessionStore.isLoggedIn)
         }.store(in: &cancellables)
+    }
+
+    private func refreshDailyArchiveList(accountMID: Int?, isSignedIn: Bool) {
+        archivedDailySnapshots = diskStore.loadArchivedDailySnapshots(
+            accountMID: accountMID, isSignedIn: isSignedIn)
     }
 
     private func reconcileWeeklyReports(

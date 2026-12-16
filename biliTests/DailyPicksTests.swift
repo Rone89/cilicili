@@ -1210,6 +1210,189 @@ final class DailyPicksTests: XCTestCase {
         XCTAssertEqual(vm.snapshot?.todayPicks.first?.scoreBreakdown?.interestMax, 46.0)
     }
 
+    @MainActor func testDurationFilterPreFiltersCandidatesAndRevertsWhenPoolHasNoMatches() async throws {
+        XCTAssertTrue(DailyPicksDurationFilter.short.matches(durationSeconds: 180))
+        XCTAssertFalse(DailyPicksDurationFilter.short.matches(durationSeconds: 301))
+        XCTAssertTrue(DailyPicksDurationFilter.medium.matches(durationSeconds: 600))
+        XCTAssertTrue(DailyPicksDurationFilter.long.matches(durationSeconds: 1_200))
+        XCTAssertFalse(DailyPicksDurationFilter.long.matches(durationSeconds: nil))
+
+        let now = Self.fixedNow
+        let shortCandidates = (1...4).map { idx in
+            DailyPicksCandidate(
+                video: DailyPicksStoredVideo(
+                    video: VideoItem(
+                        bvid: "BV1short_\(idx)", aid: idx, title: "短视频 \(idx)", pic: nil, desc: nil,
+                        duration: 150, pubdate: Int(now.timeIntervalSince1970) - 3600,
+                        owner: VideoOwner(mid: 100 + idx, name: "UP\(idx)", face: nil),
+                        stat: VideoStat(view: 50_000, danmaku: 50, reply: 30, like: 3_000, coin: 800, favorite: 1_200),
+                        cid: 1, pages: nil, dimension: nil)),
+                tid: 188, tname: "科技", sources: [.popular], rankPosition: nil, weeklyIssueTitle: nil)
+        }
+        let longCandidates = (1...4).map { idx in
+            DailyPicksCandidate(
+                video: DailyPicksStoredVideo(
+                    video: VideoItem(
+                        bvid: "BV1long_\(idx)", aid: 100 + idx, title: "深度长视频 \(idx)", pic: nil, desc: nil,
+                        duration: 1_800, pubdate: Int(now.timeIntervalSince1970) - 3600,
+                        owner: VideoOwner(mid: 200 + idx, name: "长UP\(idx)", face: nil),
+                        stat: VideoStat(view: 90_000, danmaku: 90, reply: 60, like: 5_000, coin: 2_000, favorite: 4_000),
+                        cid: 1, pages: nil, dimension: nil)),
+                tid: 36, tname: "知识", sources: [.popular], rankPosition: nil, weeklyIssueTitle: nil)
+        }
+
+        let shortSnap = DailyPicksScoringEngine.generateSnapshot(
+            dayKey: "2025-12-15", accountMID: nil, isSignedIn: false,
+            candidates: shortCandidates + longCandidates, profile: .empty,
+            configuration: DailyPicksScoringConfiguration(todayPickCount: 4, growthPickCount: 0, durationFilter: .short),
+            now: now)
+        XCTAssertEqual(shortSnap.todayPicks.count, 4)
+        XCTAssertTrue(shortSnap.allDisplayedVideos.allSatisfy { ($0.video.duration ?? 0) <= 300 })
+
+        // In ViewModel: mock pool videos are 420–500s -> `.long` has no match and safely reverts to `.all`
+        let suiteName = "cc.bili.tests.dp.dur.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defaults.removePersistentDomain(forName: suiteName)
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("DPDur-\(UUID().uuidString)", isDirectory: true)
+        defer {
+            defaults.removePersistentDomain(forName: suiteName)
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+        let vm = DailyPicksViewModel(
+            api: MockDailyPicksAPIClient(failWeekly: false), libraryStore: LibraryStore(userDefaults: defaults),
+            sessionStore: SessionStore(keychain: KeychainStore.inMemory(service: suiteName)),
+            diskStore: DailyPicksDiskStore(directoryURL: tempDir), nowProvider: { now })
+        await vm.loadIfNeeded()
+        vm.updateDurationFilter(.long)
+        XCTAssertEqual(vm.durationFilter, .all)
+        vm.updateDurationFilter(.medium)
+        XCTAssertEqual(vm.durationFilter, .medium)
+        XCTAssertFalse(vm.snapshot?.todayPicks.isEmpty ?? true)
+    }
+
+    @MainActor func testDailyArchiveRetainsMax7DaysPerAccountAndSupportsSwitchingBackToToday() async throws {
+        let suiteName = "cc.bili.tests.dp.archive7.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defaults.removePersistentDomain(forName: suiteName)
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("DPArch7-\(UUID().uuidString)", isDirectory: true)
+        defer {
+            defaults.removePersistentDomain(forName: suiteName)
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        let store = DailyPicksDiskStore(directoryURL: tempDir)
+        // Save 9 distinct days for guest (nil, false) -> only newest 7 are retained
+        for day in 7...15 {
+            let dayKey = String(format: "2025-12-%02d", day)
+            let snap = DailyPicksSnapshot(
+                dayKey: dayKey, generatedAt: Self.fixedNow.addingTimeInterval(TimeInterval((day - 15) * 86_400)),
+                batchIndex: 1, isSignedIn: false, accountMID: nil,
+                profileSummary: DailyPicksProfileSummary(
+                    historySampleCount: 0, favoriteCount: 0, watchLaterCount: 0, followingCount: 0,
+                    topRegionTitles: [], preferredDurationSeconds: nil),
+                todayPicks: [
+                    DailyPicksScoredVideo(
+                        video: Self.makeCandidate(bvid: "BV1day\(day)", tid: 188, ownerMID: 1, views: 1000, fav: 50, sources: [.popular]).video,
+                        primaryRegionID: 188, primaryRegionTitle: "科技", score: 80, reasonText: "热门", sourceLabels: ["热门"])
+                ],
+                regionSections: [], degradedSources: [], shownBVIDsToday: ["BV1day\(day)"], hasRemainingCandidates: false)
+            store.save(snapshot: snap, poolCache: nil)
+        }
+
+        let archives = store.loadArchivedDailySnapshots(accountMID: nil, isSignedIn: false)
+        XCTAssertEqual(archives.count, 7)
+        XCTAssertEqual(archives.first?.dayKey, "2025-12-15")
+        XCTAssertEqual(archives.last?.dayKey, "2025-12-09")
+
+        // Clearing daily cache preserves 7-day archive
+        store.clearDailyCachesPreservingFeedback()
+        XCTAssertEqual(store.loadArchivedDailySnapshots(accountMID: nil, isSignedIn: false).count, 7)
+
+        let vm = DailyPicksViewModel(
+            api: MockDailyPicksAPIClient(failWeekly: false), libraryStore: LibraryStore(userDefaults: defaults),
+            sessionStore: SessionStore(keychain: KeychainStore.inMemory(service: suiteName)),
+            diskStore: store, nowProvider: { Self.fixedNow })
+        await vm.loadIfNeeded()
+        XCTAssertTrue(vm.hasPreviousDayArchives)
+
+        vm.selectArchiveDay("2025-12-12")
+        XCTAssertTrue(vm.isViewingArchive)
+        XCTAssertEqual(vm.displayedSnapshot?.dayKey, "2025-12-12")
+        XCTAssertEqual(vm.displayedSnapshot?.todayPicks.first?.video.bvid, "BV1day12")
+
+        vm.selectArchiveDay(nil)
+        XCTAssertFalse(vm.isViewingArchive)
+        XCTAssertEqual(vm.displayedSnapshot?.dayKey, "2025-12-15")
+    }
+
+    @MainActor func testLocalPlaybackCompletionReflowsIntoHistoryAndWeeklyPreviewWhileRespectingIncognitoMode() async throws {
+        let suiteName = "cc.bili.tests.dp.reflow.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defaults.removePersistentDomain(forName: suiteName)
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("DPReflow-\(UUID().uuidString)", isDirectory: true)
+        defer {
+            defaults.removePersistentDomain(forName: suiteName)
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        let libraryStore = LibraryStore(userDefaults: defaults)
+        let diskStore = DailyPicksDiskStore(directoryURL: tempDir)
+        let vm = DailyPicksViewModel(
+            api: MockDailyPicksAPIClient(failWeekly: false), libraryStore: libraryStore,
+            sessionStore: SessionStore(keychain: KeychainStore.inMemory(service: suiteName)),
+            diskStore: diskStore, nowProvider: { Self.fixedNow })
+        await vm.loadIfNeeded()
+
+        let pick = try XCTUnwrap(vm.snapshot?.todayPicks.first)
+        vm.markVideoOpened(pick.videoItem)
+        libraryStore.recordPlaybackProgress(video: pick.videoItem, cid: 1, progress: 336, duration: 420)
+        XCTAssertEqual(libraryStore.localCompletionRatio(for: pick.video.bvid) ?? 0, 0.80, accuracy: 0.01)
+
+        vm.syncLocalWatchedState()
+        let archivedHistory = diskStore.loadArchivedHistorySignals()
+        XCTAssertTrue(archivedHistory.contains(where: { $0.bvid == pick.video.bvid && abs(($0.completionRatio ?? 0) - 0.80) < 0.02 }))
+        // Even in guest mode, local watches power current-week preview & local profile!
+        XCTAssertNotNil(vm.currentWeekPreviewReport())
+        XCTAssertGreaterThanOrEqual(vm.profileSummary(for: .week).historySampleCount, 1)
+
+        // Enabling incognito mode blocks both completion ratio reading and new local signal reflow
+        libraryStore.setIncognitoModeEnabled(true)
+        XCTAssertNil(libraryStore.localCompletionRatio(for: pick.video.bvid))
+        let secondPick = try XCTUnwrap(vm.snapshot?.todayPicks.dropFirst().first)
+        vm.markVideoOpened(secondPick.videoItem)
+        vm.syncLocalWatchedState()
+        XCTAssertFalse(diskStore.loadArchivedHistorySignals().contains(where: { $0.bvid == secondPick.video.bvid }))
+    }
+
+    @MainActor func testBatchAddTodayPicksToWatchLaterCallsAPIForEachValidPick() async throws {
+        let suiteName = "cc.bili.tests.dp.batchWL.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defaults.removePersistentDomain(forName: suiteName)
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("DPBatchWL-\(UUID().uuidString)", isDirectory: true)
+        defer {
+            defaults.removePersistentDomain(forName: suiteName)
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        let keychain = KeychainStore.inMemory(service: suiteName)
+        try keychain.save("mock-sess-88", for: "SESSDATA")
+        try keychain.save("DedeUserID=88; SESSDATA=mock-sess-88", for: "LOGIN_COOKIE_HEADER")
+        let sessionStore = SessionStore(keychain: keychain)
+        let mockAPI = MockDailyPicksAPIClient(failWeekly: false, includeSignedInSignals: true)
+        let vm = DailyPicksViewModel(
+            api: mockAPI, libraryStore: LibraryStore(userDefaults: defaults), sessionStore: sessionStore,
+            diskStore: DailyPicksDiskStore(directoryURL: tempDir), nowProvider: { Self.fixedNow })
+
+        await vm.loadIfNeeded()
+        let expectedAIDs = (vm.snapshot?.todayPicks ?? []).compactMap(\.video.aid)
+        XCTAssertEqual(expectedAIDs.count, 6)
+
+        await vm.addTodayPicksToWatchLater()
+        let added = await mockAPI.watchLaterAddedAIDs
+        XCTAssertEqual(added, expectedAIDs)
+        XCTAssertEqual(vm.notice?.tone, .success)
+    }
+
     private static func makeCandidate(
         bvid: String,
         tid: Int,
@@ -1238,6 +1421,7 @@ private actor MockDailyPicksAPIClient: DailyPicksAPIClientProtocol {
     private(set) var relatedFetchCount = 0
     private(set) var followingVideoFetchCount = 0
     private(set) var tagFetchCount = 0
+    private(set) var watchLaterAddedAIDs: [Int] = []
     let failWeekly: Bool
     let failFavorites: Bool
     let includeSignedInSignals: Bool
@@ -1352,5 +1536,7 @@ private actor MockDailyPicksAPIClient: DailyPicksAPIClientProtocol {
         }
         return []
     }
-    func addDailyPickToWatchLater(aid: Int) async throws {}
+    func addDailyPickToWatchLater(aid: Int) async throws {
+        watchLaterAddedAIDs.append(aid)
+    }
 }

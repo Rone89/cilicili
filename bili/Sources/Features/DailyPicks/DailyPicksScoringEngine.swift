@@ -12,6 +12,7 @@ nonisolated struct DailyPicksScoringConfiguration: Equatable, Sendable {
     let maxTodayPerOwner: Int
     let maxSectionPerOwner: Int
     let recommendationStyle: DailyPicksRecommendationStyle
+    let durationFilter: DailyPicksDurationFilter
 
     init(
         todayPickCount: Int = 6,
@@ -21,7 +22,8 @@ nonisolated struct DailyPicksScoringConfiguration: Equatable, Sendable {
         maxTodayPerRegion: Int = 2,
         maxTodayPerOwner: Int = 1,
         maxSectionPerOwner: Int = 1,
-        recommendationStyle: DailyPicksRecommendationStyle = .balanced
+        recommendationStyle: DailyPicksRecommendationStyle = .balanced,
+        durationFilter: DailyPicksDurationFilter = .all
     ) {
         self.todayPickCount = max(1, todayPickCount)
         self.growthPickCount = max(0, growthPickCount)
@@ -31,6 +33,7 @@ nonisolated struct DailyPicksScoringConfiguration: Equatable, Sendable {
         self.maxTodayPerOwner = max(1, maxTodayPerOwner)
         self.maxSectionPerOwner = max(1, maxSectionPerOwner)
         self.recommendationStyle = recommendationStyle
+        self.durationFilter = durationFilter
     }
 
     static func clampedItemsPerRegion(_ raw: Int) -> Int {
@@ -569,6 +572,7 @@ nonisolated enum DailyPicksScoringEngine {
         let eligible = deduped.filter { candidate in
             let bvid = candidate.bvid
             guard !bvid.isEmpty, !candidate.video.isChargingExclusive else { return false }
+            if !configuration.durationFilter.matches(durationSeconds: candidate.video.duration) { return false }
             if profile.watchedBVIDs.contains(bvid) { return false }
             if dislikedBVIDs.contains(bvid) { return false }
             if excludedBVIDs.contains(bvid) { return false }

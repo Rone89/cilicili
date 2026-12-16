@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 
 struct DailyPicksBackupJSONDocument: FileDocument {
@@ -21,6 +22,7 @@ struct DailyPicksBackupJSONDocument: FileDocument {
 
 struct DailyPicksWeeklyReportSheet: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.appThemeTintColor) private var appTintColor
     @Environment(\.appThemeSoftBadgeTextColor) private var softBadgeTextColor
     @ObservedObject var viewModel: DailyPicksViewModel
@@ -82,10 +84,19 @@ struct DailyPicksWeeklyReportSheet: View {
             .toolbar {
                 if let report = activeReport {
                     ToolbarItem(placement: .topBarLeading) {
-                        ShareLink(item: report.shareSummaryText()) {
+                        Menu {
+                            ShareLink(item: report.shareSummaryText()) {
+                                Label("分享文字摘要", systemImage: "doc.text")
+                            }
+                            Button {
+                                shareWeeklyPosterImage(report)
+                            } label: {
+                                Label("生成周报卡片图片", systemImage: "photo")
+                            }
+                        } label: {
                             Image(systemName: "square.and.arrow.up")
                         }
-                        .accessibilityLabel("分享本周周报摘要")
+                        .accessibilityLabel("分享本周周报")
                         .accessibilityIdentifier("dailyPicks.weekly.share")
                     }
                 }
@@ -602,6 +613,33 @@ struct DailyPicksWeeklyReportSheet: View {
         .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 
+    private func shareWeeklyPosterImage(_ report: DailyPicksWeeklyReport) {
+        let poster = DailyPicksWeeklyPosterCard(
+            report: report,
+            accentColor: appTintColor,
+            isDarkMode: colorScheme == .dark)
+        let renderer = ImageRenderer(content: poster)
+        renderer.scale = 3.0
+        guard let image = renderer.uiImage else {
+            backupStatusMessage = "生成周报卡片图片失败，请重试"
+            return
+        }
+        guard let root = UIApplication.shared.playbackDetailForegroundKeyWindow?.rootViewController else { return }
+        var presenter = root
+        while let next = presenter.presentedViewController, !next.isBeingDismissed {
+            presenter = next
+        }
+        let controller = UIActivityViewController(activityItems: [image], applicationActivities: nil)
+        if let popover = controller.popoverPresentationController {
+            popover.sourceView = presenter.view
+            popover.sourceRect = CGRect(
+                x: presenter.view.bounds.midX, y: presenter.view.bounds.minY + 60, width: 1, height: 1)
+            popover.permittedArrowDirections = .up
+        }
+        Haptics.success()
+        presenter.present(controller, animated: true)
+    }
+
     private func handleImportResult(_ result: Result<[URL], Error>) {
         switch result {
         case .success(let urls):
@@ -660,5 +698,159 @@ private struct DailyPicksWeeklyTagFlowLayout: Layout {
             rowHeight = max(rowHeight, size.height)
             currentX += size.width + horizontalSpacing
         }
+    }
+}
+
+/// Self-contained Apple-card poster view rendered via `ImageRenderer` at 3x Retina scale for sharing.
+private struct DailyPicksWeeklyPosterCard: View {
+    let report: DailyPicksWeeklyReport
+    let accentColor: Color
+    let isDarkMode: Bool
+
+    var body: some View {
+        let surfaceBG = isDarkMode ? Color(white: 0.11) : Color(white: 0.97)
+        let cardBG = isDarkMode ? Color(white: 0.16) : Color.white
+        let primaryText = isDarkMode ? Color.white : Color(white: 0.10)
+        let secondaryText = isDarkMode ? Color(white: 0.68) : Color(white: 0.44)
+        let durationText =
+            report.estimatedWatchMinutes >= 60
+            ? String(format: "%.1f 小时", Double(report.estimatedWatchMinutes) / 60.0)
+            : "\(report.estimatedWatchMinutes) 分钟"
+        let labels = ["一", "二", "三", "四", "五", "六", "日"]
+        let counts = report.dailyCounts.count == 7 ? report.dailyCounts : Array(repeating: 0, count: 7)
+        let maxCount = max(counts.max() ?? 1, 1)
+
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                HStack(spacing: 6) {
+                    Image(systemName: "sparkles")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(accentColor)
+                    Text("cilicili · 观看周报")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(primaryText)
+                }
+                Spacer()
+                Text(report.weekKey)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(accentColor)
+                    .monospacedDigit()
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text(report.displayRange + (report.isInProgressPreview ? "（本周预览）" : ""))
+                    .font(.caption)
+                    .foregroundStyle(secondaryText)
+                Text(report.summaryHeadline)
+                    .font(.headline.weight(.bold))
+                    .foregroundStyle(primaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            HStack(spacing: 8) {
+                posterStat("观看", "\(report.watchedVideoCount) 条", cardBG: cardBG, primary: primaryText, secondary: secondaryText)
+                posterStat("时长", durationText, cardBG: cardBG, primary: primaryText, secondary: secondaryText)
+                posterStat(
+                    "完播率",
+                    report.averageCompletionRate.map { "\(Int(($0 * 100).rounded()))%" } ?? "—",
+                    cardBG: cardBG, primary: primaryText, secondary: secondaryText)
+                posterStat("活跃", "\(report.activeDaysCount)/7 天", cardBG: cardBG, primary: primaryText, secondary: secondaryText)
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text("每日观看节奏")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(secondaryText)
+                HStack(alignment: .bottom, spacing: 8) {
+                    ForEach(0..<7, id: \.self) { idx in
+                        let c = counts[idx]
+                        let ratio = Double(c) / Double(maxCount)
+                        VStack(spacing: 4) {
+                            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                .fill(c == maxCount && c > 0 ? accentColor : (c > 0 ? accentColor.opacity(0.40) : secondaryText.opacity(0.2)))
+                                .frame(maxWidth: .infinity)
+                                .frame(height: max(5, CGFloat(ratio) * 44))
+                            Text(labels[idx])
+                                .font(.caption2)
+                                .foregroundStyle(secondaryText)
+                        }
+                    }
+                }
+                .frame(height: 62, alignment: .bottom)
+            }
+            .padding(12)
+            .background(cardBG, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+            if !report.topRegions.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("常看分区")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(secondaryText)
+                    ForEach(report.topRegions.prefix(3)) { region in
+                        HStack {
+                            Text(region.title)
+                                .font(.footnote.weight(.medium))
+                                .foregroundStyle(primaryText)
+                            Spacer()
+                            Text("\(Int((region.share * 100).rounded()))% · \(region.sampleCount) 条")
+                                .font(.caption)
+                                .foregroundStyle(secondaryText)
+                                .monospacedDigit()
+                        }
+                    }
+                }
+                .padding(12)
+                .background(cardBG, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+
+            if !report.topTags.isEmpty {
+                HStack(spacing: 6) {
+                    ForEach(report.topTags.prefix(4)) { tag in
+                        Text("#\(tag.name)")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(accentColor)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(accentColor.opacity(0.14), in: Capsule())
+                            .lineLimit(1)
+                    }
+                }
+            }
+
+            HStack {
+                Text("所有统计均在本地生成 · 不含个人账号信息")
+                    .font(.caption2)
+                    .foregroundStyle(secondaryText)
+                Spacer()
+            }
+        }
+        .padding(18)
+        .frame(width: 390, alignment: .leading)
+        .background(surfaceBG)
+        .environment(\.colorScheme, isDarkMode ? .dark : .light)
+    }
+
+    private func posterStat(
+        _ title: String,
+        _ value: String,
+        cardBG: Color,
+        primary: Color,
+        secondary: Color
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title)
+                .font(.caption2)
+                .foregroundStyle(secondary)
+            Text(value)
+                .font(.subheadline.weight(.bold))
+                .foregroundStyle(primary)
+                .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(cardBG, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 }

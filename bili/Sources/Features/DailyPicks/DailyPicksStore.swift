@@ -1,14 +1,14 @@
 import Foundation
 
 nonisolated struct DailyPicksPersistedState: Codable, Equatable, Sendable {
-    static let currentSchemaVersion = 5
+    static let currentSchemaVersion = 6
 
     let schemaVersion: Int
     var snapshot: DailyPicksSnapshot?
     var poolCache: DailyPicksDailyPoolCache?
     var signalCache: DailyPicksSignalCache?
     var negativeFeedback: DailyPicksNegativeFeedback
-    /// Active positive local preferences (e.g. user-pinned primary regions).
+    /// Active positive local preferences (e.g. user-pinned primary regions and custom boosted keywords).
     var userPreferences: DailyPicksUserPreferences
     /// Per-BVID point-in-time engagement snapshots retained up to 7 days for 24h growth measurement.
     var statSnapshots: [String: [DailyPicksStatSample]]
@@ -20,6 +20,8 @@ nonisolated struct DailyPicksPersistedState: Codable, Equatable, Sendable {
     var weeklyReports: [DailyPicksWeeklyReport]
     /// Most recently viewed completed weekKey (powers unread indicator when a new week finishes).
     var lastViewedWeeklyReportKey: String?
+    /// Last 7 natural days of generated Daily Picks snapshots per account for revisit/archive browsing.
+    var archivedDailySnapshots: [DailyPicksSnapshot]
 
     init(
         schemaVersion: Int = Self.currentSchemaVersion,
@@ -32,7 +34,8 @@ nonisolated struct DailyPicksPersistedState: Codable, Equatable, Sendable {
         videoTagCache: [String: [String]] = [:],
         archivedHistorySignals: [DailyPicksSignalEntry] = [],
         weeklyReports: [DailyPicksWeeklyReport] = [],
-        lastViewedWeeklyReportKey: String? = nil
+        lastViewedWeeklyReportKey: String? = nil,
+        archivedDailySnapshots: [DailyPicksSnapshot] = []
     ) {
         self.schemaVersion = schemaVersion
         self.snapshot = snapshot
@@ -45,6 +48,7 @@ nonisolated struct DailyPicksPersistedState: Codable, Equatable, Sendable {
         self.archivedHistorySignals = archivedHistorySignals
         self.weeklyReports = weeklyReports
         self.lastViewedWeeklyReportKey = lastViewedWeeklyReportKey
+        self.archivedDailySnapshots = archivedDailySnapshots
     }
 
     init(from decoder: Decoder) throws {
@@ -67,6 +71,8 @@ nonisolated struct DailyPicksPersistedState: Codable, Equatable, Sendable {
             (try? c.decodeIfPresent([DailyPicksWeeklyReport].self, forKey: .weeklyReports)) ?? []
         lastViewedWeeklyReportKey =
             try? c.decodeIfPresent(String.self, forKey: .lastViewedWeeklyReportKey)
+        archivedDailySnapshots =
+            (try? c.decodeIfPresent([DailyPicksSnapshot].self, forKey: .archivedDailySnapshots)) ?? []
     }
 }
 
@@ -77,6 +83,7 @@ nonisolated final class DailyPicksDiskStore: @unchecked Sendable {
     static let maxTrackedStatBVIDs = 600
     static let maxCachedTagBVIDs = 400
     static let maxArchivedHistorySignals = 600
+    static let maxArchivedDailySnapshotsPerAccount = 7
     static let statSnapshotRetentionSeconds: TimeInterval = 7 * 86_400
     static let historyArchiveRetentionSeconds: TimeInterval = 90 * 86_400
     static let minimumSampleSpacingSeconds: TimeInterval = 30 * 60
@@ -165,6 +172,24 @@ nonisolated final class DailyPicksDiskStore: @unchecked Sendable {
 
     func loadArchivedHistorySignals() -> [DailyPicksSignalEntry] {
         loadState().archivedHistorySignals
+    }
+
+    func loadArchivedDailySnapshots(accountMID: Int?, isSignedIn: Bool) -> [DailyPicksSnapshot] {
+        loadState().archivedDailySnapshots
+            .filter { $0.accountMID == accountMID && $0.isSignedIn == isSignedIn && !$0.isEmpty }
+            .sorted { $0.dayKey > $1.dayKey }
+    }
+
+    @discardableResult
+    func recordLocalWatchSignals(
+        _ entries: [DailyPicksSignalEntry],
+        accountMID: Int?,
+        calendar: Calendar = .current,
+        now: Date = Date()
+    ) -> [DailyPicksWeeklyReport] {
+        guard !entries.isEmpty else { return loadWeeklyReports(accountMID: accountMID) }
+        return mergeHistoryAndReconcileWeeklyReports(
+            incomingSignals: entries, accountMID: accountMID, calendar: calendar, now: now)
     }
 
     func loadWeeklyReports(accountMID: Int?) -> [DailyPicksWeeklyReport] {
@@ -440,6 +465,10 @@ nonisolated final class DailyPicksDiskStore: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         let existing = loadStateUnlocked()
+        var updatedDailyArchives = existing.archivedDailySnapshots
+        if let snapshot, !snapshot.isEmpty {
+            updatedDailyArchives = Self.upsertArchivedDailySnapshot(snapshot, into: updatedDailyArchives)
+        }
         let next = DailyPicksPersistedState(
             snapshot: snapshot,
             poolCache: poolCache,
@@ -450,7 +479,8 @@ nonisolated final class DailyPicksDiskStore: @unchecked Sendable {
             videoTagCache: videoTagCache ?? existing.videoTagCache,
             archivedHistorySignals: existing.archivedHistorySignals,
             weeklyReports: existing.weeklyReports,
-            lastViewedWeeklyReportKey: existing.lastViewedWeeklyReportKey)
+            lastViewedWeeklyReportKey: existing.lastViewedWeeklyReportKey,
+            archivedDailySnapshots: updatedDailyArchives)
         writeStateUnlocked(next)
     }
 
@@ -482,7 +512,8 @@ nonisolated final class DailyPicksDiskStore: @unchecked Sendable {
                 videoTagCache: existing.videoTagCache,
                 archivedHistorySignals: existing.archivedHistorySignals,
                 weeklyReports: existing.weeklyReports,
-                lastViewedWeeklyReportKey: existing.lastViewedWeeklyReportKey))
+                lastViewedWeeklyReportKey: existing.lastViewedWeeklyReportKey,
+                archivedDailySnapshots: existing.archivedDailySnapshots))
     }
 
     func clearAll() {
@@ -507,11 +538,27 @@ nonisolated final class DailyPicksDiskStore: @unchecked Sendable {
                 !item.tags.isEmpty ? item.tags : (!bvid.isEmpty ? (tagCache[bvid] ?? []) : [])
             let candidate = enrichedTags.isEmpty ? item : item.withTags(enrichedTags)
             if let prev = byKey[dedupKey] {
-                if candidate.timestamp >= prev.timestamp {
-                    byKey[dedupKey] = candidate.tags.isEmpty ? candidate.withTags(prev.tags) : candidate
-                } else if prev.tags.isEmpty && !candidate.tags.isEmpty {
-                    byKey[dedupKey] = prev.withTags(candidate.tags)
+                let mergedCompletion: Double? = switch (prev.completionRatio, candidate.completionRatio) {
+                case (let lhs?, let rhs?): max(lhs, rhs)
+                case (let lhs?, nil): lhs
+                case (nil, let rhs?): rhs
+                case (nil, nil): nil
                 }
+                let mergedTags = !candidate.tags.isEmpty ? candidate.tags : prev.tags
+                let newer = candidate.timestamp >= prev.timestamp ? candidate : prev
+                let resolvedTID = (newer.tid ?? 0) > 0 ? newer.tid : (prev.tid ?? candidate.tid)
+                let resolvedTName =
+                    (newer.tname?.isEmpty == false) ? newer.tname : (prev.tname ?? candidate.tname)
+                byKey[dedupKey] = DailyPicksSignalEntry(
+                    bvid: newer.bvid, aid: newer.aid ?? prev.aid ?? candidate.aid, title: newer.title,
+                    ownerMID: newer.ownerMID ?? prev.ownerMID ?? candidate.ownerMID,
+                    ownerName: newer.ownerName ?? prev.ownerName ?? candidate.ownerName,
+                    tid: resolvedTID, tname: resolvedTName,
+                    duration: newer.duration ?? prev.duration ?? candidate.duration,
+                    timestamp: max(prev.timestamp, candidate.timestamp),
+                    completionRatio: mergedCompletion,
+                    kind: .history,
+                    tags: mergedTags)
             } else {
                 byKey[dedupKey] = candidate
             }
@@ -520,6 +567,23 @@ nonisolated final class DailyPicksDiskStore: @unchecked Sendable {
             byKey.values
                 .sorted { $0.timestamp > $1.timestamp }
                 .prefix(maxArchivedHistorySignals))
+    }
+
+    private static func upsertArchivedDailySnapshot(
+        _ snapshot: DailyPicksSnapshot,
+        into existing: [DailyPicksSnapshot]
+    ) -> [DailyPicksSnapshot] {
+        let sameAccount: (DailyPicksSnapshot) -> Bool = {
+            $0.accountMID == snapshot.accountMID && $0.isSignedIn == snapshot.isSignedIn
+        }
+        var currentAccount = existing.filter { sameAccount($0) && $0.dayKey != snapshot.dayKey }
+        currentAccount.append(snapshot)
+        let keptCurrent = Array(
+            currentAccount
+                .sorted { $0.dayKey > $1.dayKey }
+                .prefix(maxArchivedDailySnapshotsPerAccount))
+        let others = existing.filter { !sameAccount($0) }
+        return keptCurrent + others
     }
 
     private func loadStateUnlocked() -> DailyPicksPersistedState {

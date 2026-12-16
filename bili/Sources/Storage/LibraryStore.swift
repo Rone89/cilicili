@@ -942,6 +942,15 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
         ensurePlaybackProgressLoaded()
         return sessionWatchedBVIDs.union(playbackProgressByBVID.keys)
     }
+    func localCompletionRatio(for bvid: String, fallbackDuration: Int? = nil) -> Double? {
+        guard !incognitoModeEnabled, let normalized = bvid.trimmedNil else { return nil }
+        ensurePlaybackProgressLoaded()
+        guard let entry = playbackProgressByBVID[normalized], entry.playbackTime.isFinite, entry.playbackTime >= 0
+        else { return nil }
+        let total = entry.playbackDuration ?? fallbackDuration.map(TimeInterval.init)
+        guard let total, total > 0 else { return nil }
+        return min(max(entry.playbackTime / total, 0), 1)
+    }
     func setPreferredVideoQuality(_ quality: Int?) {
         let normalized = Self.normalizedVideoQuality(quality)
         preferredVideoQuality = normalized

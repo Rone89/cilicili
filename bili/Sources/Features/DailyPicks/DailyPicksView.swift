@@ -70,6 +70,17 @@ struct DailyPicksToolbar: ToolbarContent {
                     }
                 }
                 Picker(
+                    "时长筛选",
+                    selection: Binding(
+                        get: { viewModel.durationFilter },
+                        set: { viewModel.updateDurationFilter($0) }
+                    )
+                ) {
+                    ForEach(DailyPicksDurationFilter.allCases) { filter in
+                        Text(filter.title).tag(filter)
+                    }
+                }
+                Picker(
                     "每个分区推荐条数",
                     selection: Binding(
                         get: { viewModel.itemsPerRegion },
@@ -78,6 +89,25 @@ struct DailyPicksToolbar: ToolbarContent {
                 ) {
                     ForEach(DailyPicksScoringConfiguration.validItemsPerRegionRange, id: \.self) { count in
                         Text("每区 \(count) 条").tag(count)
+                    }
+                }
+                if viewModel.hasPreviousDayArchives {
+                    Menu {
+                        ForEach(viewModel.archivedDailySnapshots, id: \.dayKey) { item in
+                            Button {
+                                viewModel.selectArchiveDay(item.dayKey)
+                            } label: {
+                                let label = DailyPicksDayKey.relativeDisplayTitle(
+                                    forDayKey: item.dayKey, generatedAt: item.generatedAt)
+                                if viewModel.displayedSnapshot?.dayKey == item.dayKey {
+                                    Label(label, systemImage: "checkmark")
+                                } else {
+                                    Text(label)
+                                }
+                            }
+                        }
+                    } label: {
+                        Label("往期日报（近 7 天）", systemImage: "clock.arrow.circlepath")
                     }
                 }
                 Section {
@@ -330,14 +360,28 @@ struct DailyPicksView: View {
                         horizontalInset: metrics.singleColumnHorizontalPadding,
                         trailingChromeClearance: trailingChromeClearance)
                     .padding(.top, 24)
-                } else if let snapshot = viewModel.snapshot, !snapshot.isEmpty {
+                } else if let snapshot = viewModel.displayedSnapshot, !snapshot.isEmpty {
                     DailyPicksSummaryCard(
                         snapshot: snapshot,
                         isRefreshing: viewModel.isRefreshing,
+                        isViewingArchive: viewModel.isViewingArchive,
+                        availableArchives: viewModel.archivedDailySnapshots,
                         hasUnreadWeeklyReport: viewModel.hasUnreadWeeklyReport,
                         recommendationStyle: viewModel.recommendationStyle,
+                        durationFilter: viewModel.durationFilter,
                         watchedDisplayedCount: viewModel.watchedDisplayedCount,
                         accentColor: appTintColor,
+                        onSelectArchiveDay: { dayKey in
+                            viewModel.selectArchiveDay(dayKey)
+                            selectedAnchorID = DailyPicksAnchorItem.todayID
+                            suppressScrollAnchorSyncUntil = Date().addingTimeInterval(0.45)
+                        },
+                        onSelectStyle: { style in
+                            viewModel.updateRecommendationStyle(style)
+                        },
+                        onSelectDuration: { filter in
+                            viewModel.updateDurationFilter(filter)
+                        },
                         onOpenProfile: {
                             Haptics.light()
                             viewModel.isProfileSheetPresented = true
@@ -374,11 +418,36 @@ struct DailyPicksView: View {
                     Section {
                         if !snapshot.todayPicks.isEmpty {
                             VStack(spacing: 0) {
-                                DailyPicksSectionHeader(
-                                    title: "今日必看",
-                                    systemImage: "sparkles",
-                                    badgeText: "精选 \(snapshot.todayPicks.count) 条",
-                                    accentColor: appTintColor)
+                                HStack(alignment: .center, spacing: 8) {
+                                    DailyPicksSectionHeader(
+                                        title: "今日必看",
+                                        systemImage: "sparkles",
+                                        badgeText: "精选 \(snapshot.todayPicks.count) 条",
+                                        accentColor: appTintColor)
+                                    if dependencies.sessionStore.isLoggedIn {
+                                        Button {
+                                            Task { await viewModel.addTodayPicksToWatchLater() }
+                                        } label: {
+                                            HStack(spacing: 4) {
+                                                if viewModel.isBatchAddingWatchLater {
+                                                    ProgressView().controlSize(.mini)
+                                                } else {
+                                                    Image(systemName: "plus.rectangle.on.rectangle")
+                                                        .font(.caption2.weight(.semibold))
+                                                }
+                                                Text("全部稍后再看")
+                                                    .font(.caption2.weight(.medium))
+                                            }
+                                            .foregroundStyle(appTintColor)
+                                            .padding(.horizontal, 8)
+                                            .padding(.vertical, 4)
+                                            .background(appTintColor.opacity(0.11), in: Capsule())
+                                        }
+                                        .buttonStyle(.plain)
+                                        .disabled(viewModel.isBatchAddingWatchLater)
+                                        .accessibilityIdentifier("dailyPicks.today.batchWatchLater")
+                                    }
+                                }
                                     .id(DailyPicksAnchorItem.todayScrollTargetID)
                                     .adaptiveCenteredFeedContainer(
                                         maxWidth: metrics.maxContentWidth ?? AdaptiveLayoutPolicy.multiColumnFeedMaxWidth,
@@ -497,6 +566,11 @@ struct DailyPicksView: View {
                     DailyPicksFooterActionView(
                         snapshot: snapshot,
                         isBusy: viewModel.isRefreshing || viewModel.isLoading,
+                        isViewingArchive: viewModel.isViewingArchive,
+                        onReturnToday: {
+                            viewModel.selectArchiveDay(nil)
+                            scrollProxy.scrollTo("dailyPicks.top", anchor: .top)
+                        },
                         onRotate: {
                             Task {
                                 await viewModel.rotateBatch()
@@ -577,16 +651,25 @@ struct DailyPicksView: View {
 private struct DailyPicksSummaryCard: View {
     let snapshot: DailyPicksSnapshot
     let isRefreshing: Bool
+    let isViewingArchive: Bool
+    let availableArchives: [DailyPicksSnapshot]
     let hasUnreadWeeklyReport: Bool
     let recommendationStyle: DailyPicksRecommendationStyle
+    let durationFilter: DailyPicksDurationFilter
     let watchedDisplayedCount: Int
     let accentColor: Color
+    let onSelectArchiveDay: (String?) -> Void
+    let onSelectStyle: (DailyPicksRecommendationStyle) -> Void
+    let onSelectDuration: (DailyPicksDurationFilter) -> Void
     let onOpenProfile: () -> Void
     let onOpenWeeklyReport: () -> Void
     let onDismissWatched: () -> Void
     let onRotate: () -> Void
 
     private var summarySubtitle: String {
+        if isViewingArchive {
+            return "正在回看 \(DailyPicksDayKey.displayTitle(for: snapshot.generatedAt)) 历史清单 · 轻点日期或按钮返回今日"
+        }
         if snapshot.isSignedIn, snapshot.profileSummary.totalSignalCount > 0 {
             let regions = snapshot.profileSummary.topRegionTitles
             if !regions.isEmpty {
@@ -603,44 +686,89 @@ private struct DailyPicksSummaryCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .center, spacing: 8) {
-                Label("\(DailyPicksDayKey.displayTitle(for: snapshot.generatedAt))清单", systemImage: "sparkles")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.primary)
-                Text("第 \(snapshot.batchIndex) 批")
+                if availableArchives.count > 1 {
+                    Menu {
+                        ForEach(availableArchives, id: \.dayKey) { item in
+                            Button {
+                                onSelectArchiveDay(item.dayKey)
+                            } label: {
+                                let label = DailyPicksDayKey.relativeDisplayTitle(
+                                    forDayKey: item.dayKey, generatedAt: item.generatedAt)
+                                if item.dayKey == snapshot.dayKey {
+                                    Label(label, systemImage: "checkmark")
+                                } else {
+                                    Text(label)
+                                }
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: isViewingArchive ? "clock.arrow.circlepath" : "sparkles")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(accentColor)
+                            Text("\(DailyPicksDayKey.displayTitle(for: snapshot.generatedAt))清单")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.primary)
+                            Image(systemName: "chevron.down")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .accessibilityIdentifier("dailyPicks.header.archiveMenu")
+                } else {
+                    Label("\(DailyPicksDayKey.displayTitle(for: snapshot.generatedAt))清单", systemImage: "sparkles")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                }
+
+                Text(isViewingArchive ? "往期归档" : "第 \(snapshot.batchIndex) 批")
                     .font(.caption.weight(.medium))
                     .foregroundStyle(accentColor)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 3)
                     .background(accentColor.opacity(0.12), in: Capsule())
-                if recommendationStyle != .balanced {
-                    Text(recommendationStyle.shortTitle)
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3)
-                        .background(Color(.tertiarySystemFill), in: Capsule())
-                }
+
                 Spacer(minLength: 4)
-                Button(action: onRotate) {
-                    HStack(spacing: 4) {
-                        if isRefreshing {
-                            ProgressView().controlSize(.mini)
-                        } else {
-                            Image(systemName: "arrow.triangle.2.circlepath")
+
+                if isViewingArchive {
+                    Button {
+                        onSelectArchiveDay(nil)
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "arrow.uturn.backward")
+                                .font(.caption.weight(.semibold))
+                            Text("返回今日")
                                 .font(.caption.weight(.semibold))
                         }
-                        Text("换一批")
-                            .font(.caption.weight(.semibold))
+                        .foregroundStyle(accentColor)
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 32)
+                        .background(accentColor.opacity(0.14), in: Capsule())
                     }
-                    .foregroundStyle(.primary)
-                    .padding(.horizontal, 12)
-                    .frame(minHeight: 32)
-                    .background(Color(.tertiarySystemFill), in: Capsule())
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("dailyPicks.header.returnToday")
+                } else {
+                    Button(action: onRotate) {
+                        HStack(spacing: 4) {
+                            if isRefreshing {
+                                ProgressView().controlSize(.mini)
+                            } else {
+                                Image(systemName: "arrow.triangle.2.circlepath")
+                                    .font(.caption.weight(.semibold))
+                            }
+                            Text("换一批")
+                                .font(.caption.weight(.semibold))
+                        }
+                        .foregroundStyle(.primary)
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 32)
+                        .background(Color(.tertiarySystemFill), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isRefreshing)
+                    .accessibilityLabel("换一批今日推荐")
+                    .accessibilityIdentifier("dailyPicks.header.rotate")
                 }
-                .buttonStyle(.plain)
-                .disabled(isRefreshing)
-                .accessibilityLabel("换一批今日推荐")
-                .accessibilityIdentifier("dailyPicks.header.rotate")
             }
 
             HStack(alignment: .center, spacing: 6) {
@@ -685,7 +813,73 @@ private struct DailyPicksSummaryCard: View {
                 .accessibilityIdentifier("dailyPicks.summary.profile")
             }
 
-            if watchedDisplayedCount > 0 {
+            if !isViewingArchive {
+                HStack(spacing: 8) {
+                    Menu {
+                        ForEach(DailyPicksRecommendationStyle.allCases) { style in
+                            Button {
+                                onSelectStyle(style)
+                            } label: {
+                                if style == recommendationStyle {
+                                    Label(style.title, systemImage: "checkmark")
+                                } else {
+                                    Text(style.title)
+                                }
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: recommendationStyle.systemImage)
+                                .font(.caption2.weight(.semibold))
+                            Text("风格 · \(recommendationStyle.shortTitle)")
+                                .font(.caption.weight(.medium))
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 9, weight: .semibold))
+                        }
+                        .foregroundStyle(recommendationStyle == .balanced ? .secondary : accentColor)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(
+                            recommendationStyle == .balanced ? Color(.tertiarySystemFill) : accentColor.opacity(0.12),
+                            in: Capsule())
+                    }
+                    .accessibilityIdentifier("dailyPicks.summary.styleFilter")
+
+                    Menu {
+                        ForEach(DailyPicksDurationFilter.allCases) { filter in
+                            Button {
+                                onSelectDuration(filter)
+                            } label: {
+                                if filter == durationFilter {
+                                    Label(filter.title, systemImage: "checkmark")
+                                } else {
+                                    Text(filter.title)
+                                }
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "clock")
+                                .font(.caption2.weight(.semibold))
+                            Text(durationFilter == .all ? "时长 · 不限" : durationFilter.shortTitle)
+                                .font(.caption.weight(.medium))
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 9, weight: .semibold))
+                        }
+                        .foregroundStyle(durationFilter == .all ? .secondary : accentColor)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(
+                            durationFilter == .all ? Color(.tertiarySystemFill) : accentColor.opacity(0.12),
+                            in: Capsule())
+                    }
+                    .accessibilityIdentifier("dailyPicks.summary.durationFilter")
+
+                    Spacer(minLength: 0)
+                }
+            }
+
+            if !isViewingArchive, watchedDisplayedCount > 0 {
                 Button(action: onDismissWatched) {
                     HStack(spacing: 6) {
                         Image(systemName: "checkmark.circle.fill")
@@ -965,33 +1159,55 @@ private struct DailyPicksAnchorChipBar: View {
 private struct DailyPicksFooterActionView: View {
     let snapshot: DailyPicksSnapshot
     let isBusy: Bool
+    let isViewingArchive: Bool
+    let onReturnToday: () -> Void
     let onRotate: () -> Void
     let onResetToday: () -> Void
 
     var body: some View {
         VStack(spacing: 10) {
-            Button(action: snapshot.hasRemainingCandidates ? onRotate : onResetToday) {
-                HStack(spacing: 6) {
-                    if isBusy {
-                        ProgressView().controlSize(.small)
-                    } else {
-                        Image(
-                            systemName: snapshot.hasRemainingCandidates
-                                ? "arrow.triangle.2.circlepath" : "arrow.uturn.backward")
+            if isViewingArchive {
+                Button(action: onReturnToday) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "arrow.uturn.backward")
+                        Text("返回今日推荐清单")
+                            .font(.subheadline.weight(.semibold))
                     }
-                    Text(snapshot.hasRemainingCandidates ? "换一批今日推荐" : "重置今日批次")
-                        .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .frame(maxWidth: .infinity)
+                    .frame(minHeight: 46)
+                    .background(Color(.secondarySystemGroupedBackground), in: Capsule())
                 }
-                .foregroundStyle(.primary)
-                .frame(maxWidth: .infinity)
-                .frame(minHeight: 46)
-                .background(Color(.secondarySystemGroupedBackground), in: Capsule())
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("dailyPicks.footer.returnToday")
+            } else {
+                Button(action: snapshot.hasRemainingCandidates ? onRotate : onResetToday) {
+                    HStack(spacing: 6) {
+                        if isBusy {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Image(
+                                systemName: snapshot.hasRemainingCandidates
+                                    ? "arrow.triangle.2.circlepath" : "arrow.uturn.backward")
+                        }
+                        Text(snapshot.hasRemainingCandidates ? "换一批今日推荐" : "重置今日批次")
+                            .font(.subheadline.weight(.semibold))
+                    }
+                    .foregroundStyle(.primary)
+                    .frame(maxWidth: .infinity)
+                    .frame(minHeight: 46)
+                    .background(Color(.secondarySystemGroupedBackground), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .disabled(isBusy)
+                .accessibilityIdentifier("dailyPicks.footer.action")
             }
-            .buttonStyle(.plain)
-            .disabled(isBusy)
-            .accessibilityIdentifier("dailyPicks.footer.action")
 
-            Text("已排除本机已看内容与今日已展示的 \(snapshot.shownBVIDsToday.count) 条视频 · 所有画像仅保存在本机")
+            Text(
+                isViewingArchive
+                    ? "当前展示 \(DailyPicksDayKey.displayTitle(for: snapshot.generatedAt)) 往期本地归档 · 最近保留 7 天日报"
+                    : "已排除本机已看内容与今日已展示的 \(snapshot.shownBVIDsToday.count) 条视频 · 所有画像仅保存在本机"
+            )
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)

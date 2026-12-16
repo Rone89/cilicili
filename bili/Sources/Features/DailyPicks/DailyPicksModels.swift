@@ -500,6 +500,49 @@ nonisolated enum DailyPicksRecommendationStyle: String, CaseIterable, Identifiab
     }
 }
 
+nonisolated enum DailyPicksDurationFilter: String, CaseIterable, Identifiable, Codable, Hashable, Sendable {
+    case all
+    case short
+    case medium
+    case long
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .all: "不限时长"
+        case .short: "短视频（≤5 分钟）"
+        case .medium: "中视频（5–15 分钟）"
+        case .long: "深度长视频（≥15 分钟）"
+        }
+    }
+
+    var shortTitle: String {
+        switch self {
+        case .all: "不限时长"
+        case .short: "≤5 分钟"
+        case .medium: "5–15 分钟"
+        case .long: "≥15 分钟"
+        }
+    }
+
+    func matches(durationSeconds: Int?) -> Bool {
+        switch self {
+        case .all:
+            return true
+        case .short:
+            guard let d = durationSeconds, d > 0 else { return false }
+            return d <= 300
+        case .medium:
+            guard let d = durationSeconds, d > 0 else { return false }
+            return d > 300 && d <= 900
+        case .long:
+            guard let d = durationSeconds, d > 0 else { return false }
+            return d > 900
+        }
+    }
+}
+
 nonisolated struct DailyPicksScoreBreakdown: Codable, Hashable, Sendable {
     let interestScore: Double
     let interestMax: Double
@@ -974,5 +1017,28 @@ nonisolated enum DailyPicksDayKey {
         let month = components.month ?? 1
         let day = components.day ?? 1
         return "\(month)月\(day)日"
+    }
+
+    static func relativeDisplayTitle(
+        forDayKey dayKey: String,
+        generatedAt: Date,
+        now: Date = Date(),
+        calendar: Calendar = .current
+    ) -> String {
+        let base = displayTitle(for: generatedAt, calendar: calendar)
+        if dayKey == string(for: now, calendar: calendar) {
+            return "今日 · \(base)"
+        }
+        if let yesterday = calendar.date(byAdding: .day, value: -1, to: now),
+            dayKey == string(for: yesterday, calendar: calendar)
+        {
+            return "昨天 · \(base)"
+        }
+        if let twoDaysAgo = calendar.date(byAdding: .day, value: -2, to: now),
+            dayKey == string(for: twoDaysAgo, calendar: calendar)
+        {
+            return "前天 · \(base)"
+        }
+        return base
     }
 }

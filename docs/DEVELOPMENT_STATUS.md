@@ -17,6 +17,28 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.1）
 
+### 本轮更新（2026-12-16：「每日必看」六期——7 天往期日报归档回看、「时长快筛」选前重排与摘要卡双筛胶囊、本机完播率实时回流画像/周报、「今日必看」批量加入稍后再看与 3x Retina 周报海报长图分享，Build 1017）
+- **分支与版本**：独立 worktree `/Users/rayc/Desktop/ccswift/.worktrees/daily-picks`，分支 `feat/daily-picks-mvp`（本地提交检查点，未推送、未合入 `main`）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.1`、`CURRENT_PROJECT_VERSION = 1017`。
+- **已实现改动**：
+  1. **7 天往期日报归档与回看切换**（`bili/Sources/Features/DailyPicks/DailyPicksStore.swift`、`DailyPicksModels.swift`、`DailyPicksViewModel.swift`、`DailyPicksView.swift`）：
+     - 本地磁盘存储无缝升级至兼容 v1–v5 的 Schema v6，新增 `archivedDailySnapshots`（每账号/登录态保留最近 7 个自然日清单，清空今日缓存时保留往期归档）。
+     - 摘要卡日期标题升级为原生下拉日期菜单（`12月16日清单 ▾`，含「今日 / 昨天 / 前天 / 具体日期」标签，同时接入顶栏 `...` 菜单），一键切回往期清单回看漏掉的视频并直接点播，头部与底部均提供清晰的「返回今日」入口。
+  2. **「时长快筛」选前重排与摘要卡双筛胶囊**（`bili/Sources/Features/DailyPicks/DailyPicksModels.swift`、`DailyPicksScoringEngine.swift`、`DailyPicksViewModel.swift`、`DailyPicksView.swift`）：
+     - 新增 `DailyPicksDurationFilter`（`不限时长` / `≤5 分钟` / `5–15 分钟` / `≥15 分钟`），接入打分引擎在选批前过滤当日候选池，零网络瞬间重排完整清单（无匹配时优雅提示并自动回退，且不覆盖全量磁盘快照）。
+     - 摘要卡内联精巧的「风格 ▾」「时长 ▾」双胶囊菜单（非默认态轻高亮），大幅提升推荐可控性的首屏可达性。
+  3. **本机播放完播率实时回流画像与周报（尊重无痕模式）**（`bili/Sources/Storage/LibraryStore.swift`、`bili/Sources/Features/DailyPicks/DailyPicksStore.swift`、`DailyPicksViewModel.swift`）：
+     - `LibraryStore` 新增 `localCompletionRatio(for:fallbackDuration:)`（无痕模式直接返回 `nil`）；从「每日必看」点播视频并返回时，自动将带真实完播率、分区与元数据的本地观看记录实时沉淀至 `archivedHistorySignals`，使访客模式或关闭云端历史同步的用户也能渐进生成本地画像与「本周预览」周报。
+  4. **「今日必看」一键全部加入稍后再看与 3x Retina 周报海报长图分享**（`bili/Sources/Features/DailyPicks/DailyPicksViewModel.swift`、`DailyPicksView.swift`、`DailyPicksWeeklyReportSheet.swift`）：
+     - 登录态在「今日必看」板块标题右侧新增 `全部稍后再看` 按钮（120ms 温和节奏批量提交、可取消、汇总成功数）。
+     - 周报页顶栏分享升级为双项菜单：**「分享文字摘要」** + **「生成周报卡片图片」**（使用原生 SwiftUI `ImageRenderer` 3x Retina 渲染自适应深浅色的 `DailyPicksWeeklyPosterCard` 并呼起系统分享面板，兼容 iPhone 与 iPad Popover）。
+  5. **补充六期单元测试**（`biliTests/DailyPicksTests.swift`）：
+     - 新增 `testDurationFilterPreFiltersCandidatesAndRevertsWhenPoolHasNoMatches`、`testDailyArchiveRetainsMax7DaysPerAccountAndSupportsSwitchingBackToToday`、`testLocalPlaybackCompletionReflowsIntoHistoryAndWeeklyPreviewWhileRespectingIncognitoMode` 与 `testBatchAddTodayPicksToWatchLaterCallsAPIForEachValidPick`。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1017`）：
+  - **单元测试**（`iPhone Duo` 模拟器）：`DailyPicksTests`（28/28）、`HomeFeedModeSwitchTests`（8/8）、`HomeFeedImagePrefetchPolicyTests`（4/4）与 `AppleHIGPartFifteenCraftTests`（4/4）共 **44/44 PASSED**（`** TEST SUCCEEDED **`）。
+- **待设备部署与目视验收**：
+  - 真机 `RCe2027` 当前仍运行 Build `2.2.1 (1014)`；Build `1017`（完整囊括四期 + 五期 + 六期全部能力）待用户明确指令后编译部署至真机验收。
+  - `iPhone Duo` 模拟器当前仍运行 Build `1002`，待需要时按规则保持构建号部署。
+
 ### 本轮更新（2026-12-16：「每日必看」五期——接入关注 UP 最新投稿视频源、带真实分区的双种子相关延伸与稍后再看采集、「想看主题词」主动加权与「我的 → 首页与搜索」原生设置集成，Build 1016）
 - **分支与版本**：独立 worktree `/Users/rayc/Desktop/ccswift/.worktrees/daily-picks`，分支 `feat/daily-picks-mvp`（本地提交检查点，未推送、未合入 `main`）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.1`、`CURRENT_PROJECT_VERSION = 1016`。
 - **已实现改动**：
