@@ -4,8 +4,8 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 与 `origin/main` 同步于 `v2.2.2`（Build `1023`，标签 `v2.2.2`）
-- **当前最新版本**：`2.2.2`（Build `1023`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.2
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 本地处于 `2.2.2`（Build `1024`，含个人空间底部工具栏防溢出修复本地提交，未推送远端）；远端 `origin/main` 与标签 `v2.2.2` 位于 Build `1023`
+- **最新已发布版本**：`2.2.2`（Build `1023`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.2
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`23.58 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`bd57fff242e6ccbfbdfeaf17c4c42a68b0be59c174cf4068da3db01e7808c825`）
 - **开发环境与约束**：
   - Xcode `27.1`，共享缓存 `build/DerivedData/Xcode-27`（通过 `python3 Scripts/build-cache.py run -- ...` 持锁复用）
@@ -16,6 +16,24 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.2）
+
+### 本轮更新（2026-12-17：修复个人空间底部工具栏分段切换器在 iPhone 上溢出折叠为 `...` 的问题，Build 1024）
+- **分支与版本**：主分支 `main` 本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.2`、`CURRENT_PROJECT_VERSION = 1024`。
+- **根因定位**：
+  - `UploaderSpaceContentView` 原底部工具栏将 `Picker("空间内容", ...).pickerStyle(.segmented)` 设为 `min(308, max(contentWidth - 88, 1))`（首帧 `contentWidth == 0` 时兜底 `264 pt`），并同时在分段两侧放置 `ToolbarSpacer(.flexible)`。
+  - 在 iOS 26/27 液态玻璃 `UIToolbar` 中，左右边距（`25–28 pt × 2`）、左侧 `BottomBarBackButton` 圆形玻璃按钮（`40–46 pt`）、组间最小间距（`≥16–22 pt`）及容器安全余量合计需 `130–156 pt`，远超原公式仅预留的 `88 pt`；导致 `375–440 pt` iPhone 机型请求 `264–308 pt` 时直接超出可用宽度，被 UIKit 自动折叠进底部右侧的 `...` 溢出菜单，隐藏了「主页 / 动态 / 投稿（/ 收藏 / 追番）」切换条。
+- **已实现改动**：
+  1. **新增实测预算驱动的底部工具栏宽度策略与独立组件**（`bili/Sources/Features/Uploader/UploaderView.swift`）：
+     - 在 `UploaderSpaceLayoutPolicy` 新增 `BottomToolbarSegmentedLayout`、`bottomToolbarSegmentedLayout(containerWidth:sectionCount:)`、`fitsInBottomToolbar(containerWidth:sectionCount:)` 与 `sheetSegmentedPickerWidth(containerWidth:sectionCount:)`：按真实 iOS 26/27 `UIToolbar` 左右边距、返回按钮占位、组间间距与宿主安全余量计算可用上限，并在首帧 `containerWidth == 0` 时按紧凑 `375 pt` 基准兜底（彻底杜绝首帧溢出）。
+     - 按分区数量精细分档：他人空间（3 项：主页 / 动态 / 投稿）在 iPhone 上收口为 `216 pt`（iPad/展开宽屏 `240 pt`）并保留双侧弹性居中；本人空间（5 项：主页 / 动态 / 投稿 / 收藏 / 追番）在 `375–414 pt` 紧凑宽度省去尾部弹性占位以换取 `245–278 pt` 舒展文字空间，在 `428 pt+` 恢复双侧弹性平衡（`276–300 pt`）。
+     - 抽出 `UploaderSpaceBottomToolbarContent` 供 `UploaderSpaceContentView` 与 UIKit 单测共用；同步收口 `.sheet` 顶栏 `.principal` 分段宽度计算。
+  2. **补充纯策略与真实 UIKit `UIToolbar` 防溢出回归测试**（`biliTests/UploaderSpaceOverviewTests.swift`）：
+     - 新增 `testBottomToolbarSegmentedLayoutFitsAllCompactAndWideWidthsWithoutOverflow`，覆盖 `0 / 320 / 375 / 390 / 393 / 402 / 414 / 428 / 430 / 440 / 669 / 820 pt` 与 3/5 分段预算断言。
+     - 新增 `testBottomToolbarSegmentedPickerRendersWithoutOverflowAcrossIPhoneWidths`，在真实 `UINavigationController` + `UIHostingController` 中实测 20 组组合（含首帧 `reportedWidth == 0`、`320 pt` 窄分屏、`375–440 pt` 全系列 iPhone、3/5 分段以及带/不带 `NavigationHistoryContext` 历史返回菜单），断言 `BottomBarBackButton` 与 `UISegmentedControl` 均直接挂载在底栏、无重叠、不触发 UIKit `...` 溢出折叠。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1024`）：
+  - **单元测试**（`iPhone Duo` 模拟器，iOS 27.1）：`UploaderSpaceOverviewTests`（13/13）、`AppleHIGPartFiveFinalPolishTests`（5/5）与 `AppleHIGPartSeventeenCraftTests`（3/3）共 **21/21 PASSED**（`xcresulttool` 核验 `totalTestCount = 21, passedTests = 21, failedTests = 0`）。
+- **待设备验收说明**：
+  - 真机 `RCe2027` 当前运行 Build `2.2.1 (1021)`，`iPhone Duo` 模拟器当前运行 Build `2.2.1 (1022)`；待用户需要时安装 Build `1024` 进行真机目视验收（分别打开他人空间 3 分段与本人空间 5 分段确认底栏直接展示且不出现 `...` 折叠按钮）。
 
 ### 正式发版（2026-12-17：发布 `v2.2.2` / Build `1023`——全新纯本地「每日必看」推荐系统、全应用液态玻璃通用按钮单色统一与 iPad 视频流进入修复）
 - **分支与版本**：主分支 `main` 快进合入 `feat/daily-picks-mvp`（`a4b2df87..1a286cb0`），全部 6 处目标配置同步升级至 `MARKETING_VERSION = 2.2.2`、`CURRENT_PROJECT_VERSION = 1023`，标签 `v2.2.2` 推送至 GitHub 并发布 Release。

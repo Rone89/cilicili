@@ -67,6 +67,109 @@ nonisolated enum UploaderSpaceLayoutPolicy {
     static func showsScrolledNavigationTitle(scrollOffset: CGFloat, hasBanner: Bool) -> Bool {
         scrollOffset > (hasBanner ? 175 : 85)
     }
+
+    struct BottomToolbarSegmentedLayout: Equatable, Sendable {
+        let pickerWidth: CGFloat
+        let usesTrailingFlexibleSpacer: Bool
+        let edgeInset: CGFloat
+        let usableToolbarWidth: CGFloat
+    }
+
+    /// Measured iOS 26/27 Liquid Glass `UIToolbar` horizontal chrome metrics:
+    /// edge insets (`28 pt` on Face ID displays >= 390 pt, `25 pt` on 375 pt compact displays),
+    /// leading circular `BottomBarBackButton` (`44 pt`), minimum inter-item spacer (`16 pt`),
+    /// and UIKit toolbar hosting/glass safety padding (`20 pt`).
+    static let bottomToolbarReferenceWidth: CGFloat = 375
+    static let bottomToolbarCompactEdgeInset: CGFloat = 25
+    static let bottomToolbarFaceIDEdgeInset: CGFloat = 28
+    static let bottomToolbarBackButtonWidth: CGFloat = 44
+    static let bottomToolbarMinimumSpacerWidth: CGFloat = 16
+    static let bottomToolbarHostingSafetyPadding: CGFloat = 20
+
+    static func bottomToolbarSegmentedLayout(
+        containerWidth: CGFloat, sectionCount: Int
+    ) -> BottomToolbarSegmentedLayout {
+        let safeWidth =
+            (containerWidth.isFinite && containerWidth > 0) ? containerWidth : bottomToolbarReferenceWidth
+        let normalizedSections = max(sectionCount, 1)
+        let edgeInset: CGFloat =
+            safeWidth >= 390 ? bottomToolbarFaceIDEdgeInset : bottomToolbarCompactEdgeInset
+        let usableWidth = max(safeWidth - edgeInset * 2, 1)
+        let maxWidthWithoutTrailing = max(
+            floor(
+                usableWidth - bottomToolbarBackButtonWidth - bottomToolbarMinimumSpacerWidth
+                    - bottomToolbarHostingSafetyPadding),
+            1)
+        let maxWidthWithTrailing = max(
+            floor(maxWidthWithoutTrailing - bottomToolbarMinimumSpacerWidth),
+            1)
+
+        let preferredWidth: CGFloat
+        let centeredMinimumWidth: CGFloat
+        if normalizedSections <= 3 {
+            preferredWidth = safeWidth >= 500 ? 240 : 216
+            centeredMinimumWidth = 196
+        } else if normalizedSections == 4 {
+            preferredWidth = safeWidth >= 500 ? 276 : 256
+            centeredMinimumWidth = 236
+        } else {
+            preferredWidth = safeWidth >= 500 ? 300 : 284
+            centeredMinimumWidth = 264
+        }
+
+        let usesTrailingFlexibleSpacer = maxWidthWithTrailing >= min(preferredWidth, centeredMinimumWidth)
+        let widthBudget = usesTrailingFlexibleSpacer ? maxWidthWithTrailing : maxWidthWithoutTrailing
+        let pickerWidth = min(preferredWidth, widthBudget)
+        return BottomToolbarSegmentedLayout(
+            pickerWidth: pickerWidth,
+            usesTrailingFlexibleSpacer: usesTrailingFlexibleSpacer,
+            edgeInset: edgeInset,
+            usableToolbarWidth: usableWidth)
+    }
+
+    static func fitsInBottomToolbar(containerWidth: CGFloat, sectionCount: Int) -> Bool {
+        let layout = bottomToolbarSegmentedLayout(containerWidth: containerWidth, sectionCount: sectionCount)
+        let spacerCount: CGFloat = layout.usesTrailingFlexibleSpacer ? 2 : 1
+        let requiredWidth =
+            bottomToolbarBackButtonWidth + layout.pickerWidth + bottomToolbarHostingSafetyPadding
+            + bottomToolbarMinimumSpacerWidth * spacerCount
+        return requiredWidth <= layout.usableToolbarWidth
+    }
+
+    static func sheetSegmentedPickerWidth(containerWidth: CGFloat, sectionCount: Int) -> CGFloat {
+        let safeWidth =
+            (containerWidth.isFinite && containerWidth > 0) ? containerWidth : bottomToolbarReferenceWidth
+        let preferred: CGFloat = sectionCount <= 3 ? 220 : 244
+        return min(preferred, max(floor(safeWidth - 136), 140))
+    }
+}
+
+struct UploaderSpaceBottomToolbarContent: ToolbarContent {
+    let sections: [UploaderSpaceSection]
+    @Binding var selectedSection: UploaderSpaceSection
+    let containerWidth: CGFloat
+    let usesDuoVerticalBar: Bool
+
+    private var layout: UploaderSpaceLayoutPolicy.BottomToolbarSegmentedLayout {
+        UploaderSpaceLayoutPolicy.bottomToolbarSegmentedLayout(
+            containerWidth: containerWidth, sectionCount: sections.count)
+    }
+
+    var body: some ToolbarContent {
+        ToolbarItem(placement: .bottomBar) { BottomBarBackButton() }
+        if !usesDuoVerticalBar {
+            ToolbarSpacer(.flexible, placement: .bottomBar)
+            ToolbarItem(placement: .bottomBar) {
+                Picker("空间内容", selection: $selectedSection) {
+                    ForEach(sections) { section in Text(section.title).tag(section) }
+                }.pickerStyle(.segmented).frame(width: layout.pickerWidth)
+                    .accessibilityIdentifier("uploader.space.sections")
+            }.sharedBackgroundVisibility(.hidden)
+            if layout.usesTrailingFlexibleSpacer {
+                ToolbarSpacer(.flexible, placement: .bottomBar)
+            }
+        }
+    }
 }
 
 nonisolated private struct UploaderViewportGeometry: Equatable, Sendable {
@@ -172,22 +275,17 @@ struct UploaderSpaceContentView: View {
                 ToolbarItem(placement: .principal) {
                     Picker("空间内容", selection: $selectedSection) {
                         ForEach(viewModel.spaceSections) { section in Text(section.title).tag(section) }
-                    }.pickerStyle(.segmented).frame(width: contentWidth > 0 ? min(240, max(contentWidth - 136, 1)) : 200)
-                        .accessibilityIdentifier("uploader.space.sections")
+                    }.pickerStyle(.segmented).frame(
+                        width: UploaderSpaceLayoutPolicy.sheetSegmentedPickerWidth(
+                            containerWidth: contentWidth, sectionCount: viewModel.spaceSections.count)
+                    ).accessibilityIdentifier("uploader.space.sections")
                 }
             } else {
-                ToolbarItem(placement: .bottomBar) { BottomBarBackButton() }
-                if !usesDuoVerticalBar {
-                    ToolbarSpacer(.flexible, placement: .bottomBar)
-                    ToolbarItem(placement: .bottomBar) {
-                        Picker("空间内容", selection: $selectedSection) {
-                            ForEach(viewModel.spaceSections) { section in Text(section.title).tag(section) }
-                        }.pickerStyle(.segmented).frame(
-                            width: contentWidth > 0 ? min(308, max(contentWidth - 88, 1)) : 264
-                        ).accessibilityIdentifier("uploader.space.sections")
-                    }.sharedBackgroundVisibility(.hidden)
-                    ToolbarSpacer(.flexible, placement: .bottomBar)
-                }
+                UploaderSpaceBottomToolbarContent(
+                    sections: viewModel.spaceSections,
+                    selectedSection: $selectedSection,
+                    containerWidth: contentWidth,
+                    usesDuoVerticalBar: usesDuoVerticalBar)
             }
             ToolbarItem(placement: .topBarTrailing) {
                 ShareLink(item: URL(string: "https://space.bilibili.com/\(owner.mid)")!) {

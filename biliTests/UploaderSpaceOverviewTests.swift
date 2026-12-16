@@ -1,3 +1,5 @@
+import SwiftUI
+import UIKit
 import XCTest
 
 @testable import bili
@@ -138,6 +140,264 @@ final class UploaderSpaceOverviewTests: XCTestCase {
             XCTAssertEqual(defaults.string(forKey: "unrelated.user.data"), "preserved")
         }
     }
+    func testBottomToolbarSegmentedLayoutFitsAllCompactAndWideWidthsWithoutOverflow() {
+        let widths: [CGFloat] = [0, 320, 375, 390, 393, 402, 414, 428, 430, 440, 669, 820]
+        for width in widths {
+            for sectionCount in [3, 5] {
+                let layout = UploaderSpaceLayoutPolicy.bottomToolbarSegmentedLayout(
+                    containerWidth: width, sectionCount: sectionCount)
+                XCTAssertTrue(
+                    UploaderSpaceLayoutPolicy.fitsInBottomToolbar(containerWidth: width, sectionCount: sectionCount),
+                    "Bottom toolbar segmented picker must fit at width \(width) pt for \(sectionCount) sections")
+                XCTAssertGreaterThan(layout.pickerWidth, 120)
+                if width > 0 && width <= 440 {
+                    let oldBrokenWidth = min(308, max(width - 88, 1))
+                    XCTAssertLessThan(
+                        layout.pickerWidth, oldBrokenWidth,
+                        "Fixed width must stay strictly below legacy overflowing formula at \(width) pt")
+                }
+            }
+        }
+
+        // Frame-0 fallback (containerWidth == 0) must use compact 375 pt budget, never legacy 264 pt.
+        let initialThree = UploaderSpaceLayoutPolicy.bottomToolbarSegmentedLayout(containerWidth: 0, sectionCount: 3)
+        XCTAssertEqual(initialThree.pickerWidth, 216)
+        XCTAssertTrue(initialThree.usesTrailingFlexibleSpacer)
+
+        let initialFive = UploaderSpaceLayoutPolicy.bottomToolbarSegmentedLayout(containerWidth: 0, sectionCount: 5)
+        XCTAssertEqual(initialFive.pickerWidth, 245)
+        XCTAssertFalse(initialFive.usesTrailingFlexibleSpacer)
+
+        // 3 sections stays balanced with trailing flexible spacer across all standard iPhones and iPads.
+        for width in [CGFloat(375), 390, 393, 402, 414, 428, 430, 440] {
+            let layout = UploaderSpaceLayoutPolicy.bottomToolbarSegmentedLayout(containerWidth: width, sectionCount: 3)
+            XCTAssertEqual(layout.pickerWidth, 216, "Expected 216 pt for 3 sections at \(width) pt")
+            XCTAssertTrue(layout.usesTrailingFlexibleSpacer)
+        }
+        XCTAssertEqual(
+            UploaderSpaceLayoutPolicy.bottomToolbarSegmentedLayout(containerWidth: 820, sectionCount: 3).pickerWidth,
+            240)
+
+        // 5 sections drops trailing spacer on compact widths (375..414) to give each Chinese label room,
+        // and re-enables symmetric trailing spacer on wider widths (428+).
+        for width in [CGFloat(375), 390, 393, 402, 414] {
+            let layout = UploaderSpaceLayoutPolicy.bottomToolbarSegmentedLayout(containerWidth: width, sectionCount: 5)
+            XCTAssertFalse(layout.usesTrailingFlexibleSpacer, "5 sections should drop trailing spacer at \(width) pt")
+            XCTAssertGreaterThanOrEqual(layout.pickerWidth, 245)
+        }
+        for width in [CGFloat(428), 430, 440, 669, 820] {
+            let layout = UploaderSpaceLayoutPolicy.bottomToolbarSegmentedLayout(containerWidth: width, sectionCount: 5)
+            XCTAssertTrue(layout.usesTrailingFlexibleSpacer, "5 sections should keep trailing spacer at \(width) pt")
+            XCTAssertGreaterThanOrEqual(layout.pickerWidth, 276)
+        }
+
+        // Sheet principal picker width stays safely bounded.
+        XCTAssertEqual(UploaderSpaceLayoutPolicy.sheetSegmentedPickerWidth(containerWidth: 0, sectionCount: 3), 220)
+        XCTAssertEqual(UploaderSpaceLayoutPolicy.sheetSegmentedPickerWidth(containerWidth: 375, sectionCount: 5), 239)
+        XCTAssertEqual(UploaderSpaceLayoutPolicy.sheetSegmentedPickerWidth(containerWidth: 430, sectionCount: 5), 244)
+    }
+
+    @MainActor
+    func testBottomToolbarSegmentedPickerRendersWithoutOverflowAcrossIPhoneWidths() async throws {
+        final class HorizontalContainerVC: UIViewController {
+            @available(iOS 27.1, *) override var preferredVerticalBarBehavior: UIVerticalBarBehavior { .disabled }
+        }
+        final class HorizontalHostingVC<Content: View>: UIHostingController<Content> {
+            @available(iOS 27.1, *) override var preferredVerticalBarBehavior: UIVerticalBarBehavior { .disabled }
+        }
+        struct HostView: View {
+            let sections: [UploaderSpaceSection]
+            let reportedContainerWidth: CGFloat
+            let historyContext: NavigationHistoryContext?
+            @State private var selectedSection: UploaderSpaceSection = .home
+
+            var body: some View {
+                NavigationStack {
+                    Color.clear
+                        .toolbar {
+                            UploaderSpaceBottomToolbarContent(
+                                sections: sections,
+                                selectedSection: $selectedSection,
+                                containerWidth: reportedContainerWidth,
+                                usesDuoVerticalBar: false)
+                        }
+                        .toolbarBackground(.automatic, for: .bottomBar)
+                        .toolbarVisibility(.visible, for: .bottomBar)
+                }
+                .environment(\.disablesDuoVerticalBar, true)
+                .environment(\.navigationHistoryContext, historyContext)
+            }
+        }
+        func findNavigationController(in vc: UIViewController) -> UINavigationController? {
+            if let nav = vc as? UINavigationController { return nav }
+            for child in vc.children {
+                if let found = findNavigationController(in: child) { return found }
+            }
+            return nil
+        }
+        func findSegmentedControls(in view: UIView) -> [UISegmentedControl] {
+            var matches: [UISegmentedControl] = []
+            if let control = view as? UISegmentedControl { matches.append(control) }
+            for subview in view.subviews {
+                matches.append(contentsOf: findSegmentedControls(in: subview))
+            }
+            return matches
+        }
+        func findVisibleControls(in view: UIView) -> [UIView] {
+            var results: [UIView] = []
+            if view.window != nil && !view.isHidden && view.alpha > 0.01 && view.bounds.width >= 20
+                && view.bounds.height >= 20
+            {
+                if view is UISegmentedControl || view is UIButton {
+                    results.append(view)
+                }
+            }
+            for subview in view.subviews {
+                results.append(contentsOf: findVisibleControls(in: subview))
+            }
+            return results
+        }
+
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        let window = scene.map { UIWindow(windowScene: $0) } ?? UIWindow(frame: CGRect(x: 0, y: 0, width: 440, height: 844))
+        let container = HorizontalContainerVC()
+        window.rootViewController = container
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+
+        // Populate a real navigation history context to also verify the in-app VideoDetailHistoryBackMenu path.
+        let historyNav = UINavigationController()
+        let rootVC = UIViewController()
+        let detailVC = UIViewController()
+        historyNav.setViewControllers([rootVC, detailVC], animated: false)
+        let historyController = NavigationHistoryController()
+        historyController.register(title: "首页", controller: rootVC, in: historyNav)
+        historyController.register(title: "空间", controller: detailVC, in: historyNav)
+        historyController.refresh(pathDepth: 1, rootTitle: "首页")
+        var dummyPath = NavigationPath([1])
+        let historyContext = NavigationHistoryContext(
+            controller: historyController,
+            path: Binding(get: { dummyPath }, set: { dummyPath = $0 }),
+            rootTitle: "首页")
+        defer { _ = historyNav }
+
+        let otherSpaceSections: [UploaderSpaceSection] = [.home, .dynamics, .videos]
+        let ownSpaceSections = UploaderSpaceSection.allCases
+        let testCases: [(width: CGFloat, reportedWidth: CGFloat, sections: [UploaderSpaceSection], withHistory: Bool)] =
+            [
+                // Frame-0 (reportedWidth == 0) before GeometryReader/onGeometryChange settles
+                (375, 0, otherSpaceSections, true),
+                (375, 0, ownSpaceSections, true),
+                (393, 0, otherSpaceSections, true),
+                // Narrow iPad Split View / compact widths
+                (320, 320, otherSpaceSections, false),
+                (320, 320, ownSpaceSections, false),
+                // Steady-state iPhone widths for 3-section (other user's space)
+                (375, 375, otherSpaceSections, false),
+                (390, 390, otherSpaceSections, true),
+                (393, 393, otherSpaceSections, true),
+                (402, 402, otherSpaceSections, true),
+                (414, 414, otherSpaceSections, false),
+                (430, 430, otherSpaceSections, true),
+                (440, 440, otherSpaceSections, false),
+                // Steady-state iPhone widths for 5-section (own space)
+                (375, 375, ownSpaceSections, true),
+                (390, 390, ownSpaceSections, false),
+                (393, 393, ownSpaceSections, true),
+                (402, 402, ownSpaceSections, true),
+                (414, 414, ownSpaceSections, false),
+                (428, 428, ownSpaceSections, true),
+                (430, 430, ownSpaceSections, true),
+                (440, 440, ownSpaceSections, false),
+            ]
+
+        for testCase in testCases {
+            let host = HorizontalHostingVC(
+                rootView: HostView(
+                    sections: testCase.sections,
+                    reportedContainerWidth: testCase.reportedWidth,
+                    historyContext: testCase.withHistory ? historyContext : nil))
+            container.addChild(host)
+            host.view.frame = CGRect(x: 0, y: 0, width: testCase.width, height: 812)
+            container.view.addSubview(host.view)
+            host.didMove(toParent: container)
+            host.view.setNeedsLayout()
+            host.view.layoutIfNeeded()
+            try? await Task.sleep(for: .milliseconds(200))
+            defer {
+                host.willMove(toParent: nil)
+                host.view.removeFromSuperview()
+                host.removeFromParent()
+            }
+
+            let label =
+                "width=\(testCase.width), reported=\(testCase.reportedWidth), sections=\(testCase.sections.count), history=\(testCase.withHistory)"
+            let nav = try XCTUnwrap(findNavigationController(in: host), "Missing UINavigationController (\(label))")
+            let toolbar = try XCTUnwrap(nav.toolbar, "Missing UIToolbar (\(label))")
+            XCTAssertFalse(toolbar.isHidden, "Uploader bottom toolbar must be visible (\(label))")
+
+            let toolbarItems: [UIBarButtonItem] =
+                (toolbar.items?.isEmpty == false ? toolbar.items : nav.topViewController?.toolbarItems) ?? []
+            if !testCase.withHistory {
+                XCTAssertFalse(
+                    toolbarItems.contains { $0.menu != nil },
+                    "No bottom toolbar item should collapse into a UIKit overflow menu (\(label))")
+            }
+
+            let visibleCustomViews = toolbarItems.compactMap { $0.customView }.filter {
+                $0.window != nil && !$0.isHidden && $0.alpha > 0.01 && $0.bounds.width >= 20 && $0.bounds.height >= 20
+            }
+            XCTAssertEqual(
+                visibleCustomViews.count, 2,
+                "Expected both Back button and Segmented picker to remain mounted directly in bottom bar without collapsing into '...' (\(label))")
+            guard visibleCustomViews.count == 2 else { continue }
+
+            let sortedViews = visibleCustomViews.sorted {
+                $0.convert($0.bounds, to: host.view).minX < $1.convert($1.bounds, to: host.view).minX
+            }
+            let backView = sortedViews[0]
+            let pickerHostView = sortedViews[1]
+            let backFrame = backView.convert(backView.bounds, to: host.view)
+            let pickerFrame = pickerHostView.convert(pickerHostView.bounds, to: host.view)
+
+            let mountedSegmentedControls = findSegmentedControls(in: pickerHostView).filter {
+                $0.window != nil && !$0.isHidden && $0.alpha > 0.01
+            }
+            XCTAssertEqual(
+                mountedSegmentedControls.count, 1,
+                "Segmented picker must remain mounted inside bottom toolbar customView (\(label))")
+            guard let segmented = mountedSegmentedControls.first else { continue }
+            XCTAssertEqual(segmented.numberOfSegments, testCase.sections.count, "Segment count mismatch (\(label))")
+
+            let expectedWidth = UploaderSpaceLayoutPolicy.bottomToolbarSegmentedLayout(
+                containerWidth: testCase.reportedWidth, sectionCount: testCase.sections.count
+            ).pickerWidth
+            XCTAssertGreaterThanOrEqual(backFrame.minX, 0, "Back button clipped on leading edge (\(label))")
+            XCTAssertLessThan(
+                backFrame.maxX + 10, pickerFrame.minX,
+                "Back button (\(backFrame)) must stay clearly separated from segmented picker (\(pickerFrame)) (\(label))")
+            XCTAssertEqual(
+                pickerFrame.width, expectedWidth, accuracy: 12,
+                "Segmented picker width (\(pickerFrame.width)) should match budget (\(expectedWidth)) (\(label))")
+            XCTAssertLessThanOrEqual(
+                pickerFrame.maxX, testCase.width - 12,
+                "Segmented picker (\(pickerFrame)) must stay comfortably within \(testCase.width) pt bounds (\(label))")
+
+            // Confirm no ellipsis overflow UIButton appeared among hosted toolbar controls.
+            let visibleControls = visibleCustomViews.flatMap { findVisibleControls(in: $0) }
+            let hasOverflowEllipsis = visibleControls.compactMap { $0 as? UIButton }.contains { button in
+                let id = (button.accessibilityIdentifier ?? "").lowercased()
+                let title = (button.accessibilityLabel ?? "").lowercased()
+                return id.contains("overflow") || id.contains("more") || title == "more" || title == "更多"
+            }
+            XCTAssertFalse(
+                hasOverflowEllipsis, "Bottom toolbar must not display an ellipsis overflow button (\(label))")
+        }
+    }
+
     private func decode(_ json: String) throws -> UploaderSpaceOverview {
         try JSONDecoder.bili.decode(UploaderSpaceOverview.self, from: Data(json.utf8))
     }
