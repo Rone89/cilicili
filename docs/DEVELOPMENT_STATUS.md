@@ -32,11 +32,12 @@
      - `HomeTopBar` 在 `selection == .dailyPicks` 时恢复右侧标准头像按钮（样式、未读消息角标与点击行为与推荐/直播页完全一致），其左侧以 `ToolbarSpacer(.fixed)` 分隔保留单色 `gear` 图标的 `DailyPicksToolbar`（「每日必看设置」，点击即展示完整设置菜单）。
   5. **补充单元测试**（`biliTests/DailyPicksTests.swift`）：
      - 新增 `testRefreshByRotatingBatchExitsArchiveClearsSearchAndAdvancesBatch`，并扩展 `testPresentationPolicyAlignsPlayerGearIconSurfaceSeparationAndHumanCopy`。
-- **已验证结果**（共享 `Xcode-27` 缓存，Build `1021`）：
+- **已验证与已安装结果**（共享 `Xcode-27` 缓存，Build `1021`）：
   - **单元测试**（`iPhone Duo` 模拟器）：`DailyPicksTests`（34/34）、`HomeFeedModeSwitchTests`（8/8）、`HomeFeedImagePrefetchPolicyTests`（4/4）、`AppleHIGPartFifteenCraftTests`（4/4）与 `AppleHIGPartTwentyOneCraftTests`（4/4）共 **54/54 PASSED**（`xcresulttool` 核验 `totalTestCount = 54, passedTests = 54, failedTests = 0`）。
-  - **二进制符号校验**：`nm` 核验 `DAILY_PICKS_TASKGROUP_SYMBOLS=0`。
-- **待设备部署与目视验收**：
-  - 真机 `RCe2027` 当前仍运行 Build `2.2.1 (1020)`；Build `1021` 待用户明确指令后再编译部署至真机验收。
+  - **Release 二进制校验**：`nm` 核验 Release arm64 二进制中 `RELEASE_DAILY_PICKS_TASKGROUP_SYMBOLS=0`。
+  - **真机 `RCe2027`**：已保持 Build `2.2.1 (1021)`（未升级构建号）完成无签名 Release 编译，经临时副本使用 `~/Desktop/18pm证书` 保留原包名 `nsk-1695.v-team.cn` 重签校验、无线安装并拉起运行（UDID `00008160-001C311028434036`）。
+- **待设备目视验收**：
+  - 待用户在真机 `RCe2027` 验收 Build `1021` 四项改动：全应用液态玻璃通用按钮图标去主题色（保留点赞/投币/收藏选中态高亮）、每日必看跟随首页布局实时切换、每日必看下拉与再点/连点首页回顶刷新换一批，以及每日必看右上角头像按钮 + 单色 `gear` 设置菜单。
   - `iPhone Duo` 模拟器当前仍运行 Build `1002`，待需要时按规则保持构建号部署。
 
 ### 本轮更新（2026-12-16：「每日必看」Apple HIG 方案 A 精修——切换播放设置同款 `gear` 齿轮图标、日报刊头重构、浅色二级表面分离、全员 44pt 触控热区与 WCAG 对比度达标，Build 1020）
