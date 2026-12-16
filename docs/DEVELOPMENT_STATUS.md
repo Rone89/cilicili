@@ -33,10 +33,12 @@
      - 在「每日必看」摘要卡（带未读红点的「周报」胶囊）、顶栏 `...` 菜单与「我的标签画像」弹窗内均接入周报入口。
   4. **补充三期单元测试**（`biliTests/DailyPicksTests.swift`）：
      - 新增 `testWeekIntervalUsesMondayToSundayAndComputesISOWeekKeys`、`testWeeklyReportBuilderBackfillsComputesDeltasNewTagsAndRetainsMax12Weeks`、`testDiskStoreMerges90DayHistoryTracksUnreadWeeklyReportAndRoundTripsBackupJSON` 与 `testViewModelWeeklyPreviewMarksViewedImportsBackupAndClearsAllLocalData`。
-- **已验证结果**（共享 `Xcode-27` 缓存，Build `1014`）：
+- **已验证与已安装结果**（共享 `Xcode-27` 缓存，Build `1014`）：
   - **单元测试**（`iPhone Duo` 模拟器）：`DailyPicksTests`（17/17）、`HomeFeedModeSwitchTests`（8/8）、`HomeFeedImagePrefetchPolicyTests`（4/4）与 `AppleHIGPartFifteenCraftTests`（4/4）共 **33/33 PASSED**（`** TEST SUCCEEDED **`）。
-- **待设备部署与目视验收**：
-  - 真机 `RCe2027` 当前仍运行 Build `2.2.1 (1013)`；Build `1014` 待用户明确指令后编译部署至真机验收「每周观看周报」红点提醒、多周切换与本周预览、周一至周日节奏图、分区/标签涨跌展示以及系统文件 App 导出/导入 JSON 备份。
+  - **Release 二进制校验**：`nm` 核验 `DailyPicksPipeline` 中 `TaskGroup` 符号数为 `0`。
+  - **真机 `RCe2027`**：已保持 Build `2.2.1 (1014)` 完成无签名 Release 编译，经临时副本使用 `~/Desktop/18pm证书` 保留原包名 `nsk-1695.v-team.cn` 重签校验、无线安装并拉起运行（UDID `00008160-001C311028434036`）。
+- **待设备目视验收**：
+  - 待用户在真机 `RCe2027` 验收「每日必看」三期：摘要卡「周报」红点提醒、顶栏与画像页周报入口、多周切换与「本周预览」、周一至周日节奏图、分区/标签涨跌展示以及系统文件 App 导出/导入 JSON 备份与二次确认清空。
   - `iPhone Duo` 模拟器当前仍运行 Build `1002`，待需要时按规则保持构建号部署。
 
 ### 本轮更新（2026-12-16：「每日必看」二期完整版——本地快照「24h 增长榜」、真实视频 Tag 轻量采样与「我的标签画像」交互弹窗页，Build 1013）
