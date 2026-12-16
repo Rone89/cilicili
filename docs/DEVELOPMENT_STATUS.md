@@ -31,10 +31,12 @@
      - 在 `AppDelegate` 安装 `DailyPicksNotificationDelegate`，点击本地提醒通知直接切回首页并定位到「每日必看」；在「我的标签画像」与「我的 → 首页、动态与搜索 → 每日必看」同步提供开关与时间选择器，并扩充 `MineSearchCatalog` 搜索关键词。
   5. **补充七期单元测试**（`biliTests/DailyPicksTests.swift`）：
      - 新增 `testGlobalPlaybackReflowThrottlesDuplicateSavesAndRecordsCompletionRatio`、`testPoolSearchMatchesMultiTermTitleOwnerTagAndRespectsDurationFilter`、`testPortraitFeedSourcePrioritizesUnwatchedVideosAndBuildsSwipeRoute` 与 `testDailyReminderSchedulerHandlesAuthorizationSchedulingCancellationAndSettingsPersistence`。
-- **已验证结果**（共享 `Xcode-27` 缓存，Build `1018`）：
+- **已验证与已安装结果**（共享 `Xcode-27` 缓存，Build `1018`）：
   - **单元测试**（`iPhone Duo` 模拟器）：`DailyPicksTests`（32/32）、`HomeFeedModeSwitchTests`（8/8）、`HomeFeedImagePrefetchPolicyTests`（4/4）与 `AppleHIGPartFifteenCraftTests`（4/4）共 **48/48 PASSED**（`** TEST SUCCEEDED **`）。
-- **待设备部署与目视验收**：
-  - 真机 `RCe2027` 当前仍运行 Build `2.2.1 (1014)`；Build `1018`（完整涵盖四期 + 五期 + 六期 + 七期全部能力）待用户明确指令后编译部署至真机验收。
+  - **Release 二进制校验**：`nm` 核验 `DailyPicksPipeline` 中 `TaskGroup` 符号数为 `0`。
+  - **真机 `RCe2027`**：已保持 Build `2.2.1 (1018)` 完成无签名 Release 编译，经临时副本使用 `~/Desktop/18pm证书` 保留原包名 `nsk-1695.v-team.cn` 重签校验、安装并拉起运行（UDID `00008160-001C311028434036`）。
+- **待设备目视验收**：
+  - 待用户在真机 `RCe2027` 联合验收「每日必看」四至七期全部新能力：摘要卡风格/时长双胶囊与 7 天日期回看、吸顶联动分区胶囊栏、长按「查看推荐依据」拆解弹窗、返回「已看」角标与一键补齐、「今日必看」一键沉浸连刷与批量稍后再看、当日候选池多词快搜、关注新作源、想看主题词与主动置顶分区、3x Retina 周报卡片海报分享，以及纯本机每日定时提醒通知与通知直达。
   - `iPhone Duo` 模拟器当前仍运行 Build `1002`，待需要时按规则保持构建号部署。
 
 ### 本轮更新（2026-12-16：「每日必看」六期——7 天往期日报归档回看、「时长快筛」选前重排与摘要卡双筛胶囊、本机完播率实时回流画像/周报、「今日必看」批量加入稍后再看与 3x Retina 周报海报长图分享，Build 1017）
