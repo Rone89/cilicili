@@ -4,6 +4,9 @@ import UIKit
 
 enum DailyPicksPresentationPolicy {
     static let settingsToolbarSymbolName = "gear"
+    static let settingsToolbarAccessibilityLabel = "每日必看设置"
+    static let showsTopBarAvatarAlongsideSettings = true
+    static let usesPullRefreshToRotateBatch = true
     static let minimumTapTargetHeight: CGFloat = 44
     static let summaryBottomSpacing: CGFloat = 18
     static let headerToGridSpacing: CGFloat = 12
@@ -222,14 +225,17 @@ struct DailyPicksToolbar: ToolbarContent {
                     }
                 }
             } label: {
-                Label("设置", systemImage: DailyPicksPresentationPolicy.settingsToolbarSymbolName)
-                    .labelStyle(.iconOnly)
-                    .foregroundStyle(.primary)
+                Label(
+                    DailyPicksPresentationPolicy.settingsToolbarAccessibilityLabel,
+                    systemImage: DailyPicksPresentationPolicy.settingsToolbarSymbolName
+                )
+                .labelStyle(.iconOnly)
+                .foregroundStyle(.primary)
             }
             .tint(.primary)
             .foregroundStyle(.primary)
             .menuOrder(.fixed)
-            .accessibilityLabel("设置")
+            .accessibilityLabel(DailyPicksPresentationPolicy.settingsToolbarAccessibilityLabel)
             .accessibilityIdentifier("dailyPicks.toolbar.settings")
         }
     }
@@ -257,6 +263,7 @@ struct DailyPicksView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.openVideoOwnerRouteAction) private var openVideoOwnerRoute
     @Environment(\.restrictsHomeFeedLayoutToAdaptiveGrid) private var restrictsHomeFeedLayoutToAdaptiveGrid
+    @Environment(\.rootTabScrollRequest) private var rootTabScrollRequest
     @Environment(\.videoCoverAspectRatio) private var videoCoverAspectRatio
     @StateObject private var runtimeSettings = HomeRuntimeSettingsStore()
     @ObservedObject var viewModel: DailyPicksViewModel
@@ -266,10 +273,14 @@ struct DailyPicksView: View {
 
     @State private var viewportState = HomeFeedViewportState()
     @State private var trailingChromeClearance: CGFloat = 0
+    @State private var isAtTop = true
+    @State private var programmaticRefreshRequestID = 0
+    @State private var lastReselectionScrollToTopAt: Date?
 
     private var effectiveLayout: HomeFeedLayout {
+        let configuredLayout = runtimeSettings.currentSnapshot(fallback: dependencies.libraryStore).homeFeedLayout
         let base = AdaptiveLayoutPolicy.effectiveHomeFeedLayout(
-            runtimeSettings.homeFeedLayout, restrictsToAdaptiveGrid: restrictsHomeFeedLayoutToAdaptiveGrid)
+            configuredLayout, restrictsToAdaptiveGrid: restrictsHomeFeedLayoutToAdaptiveGrid)
         guard dynamicTypeSize.isAccessibilitySize else { return base }
         switch base {
         case .doubleColumn, .borderedDoubleColumn: return .singleColumn
@@ -636,6 +647,12 @@ struct DailyPicksView: View {
                     .padding(.top, 24)
                 }
             }
+            .background {
+                NativeFeedRefreshControlTrigger(
+                    requestID: programmaticRefreshRequestID,
+                    action: { await viewModel.refreshByRotatingBatch() }
+                ).frame(width: 0, height: 0)
+            }
         }
         .onGeometryChange(for: DailyPicksViewportGeometry.self) { geometry in
             let safeSize = AdaptiveLayoutPolicy.safeContentSize(for: geometry)
@@ -657,27 +674,63 @@ struct DailyPicksView: View {
                 offset: geometry.contentOffset.y + geometry.contentInsets.top,
                 topInset: geometry.contentInsets.top)
         } action: { _, sample in
+            let atTop = sample.offset <= 0.5
+            if isAtTop != atTop { isAtTop = atTop }
             titleState?.update(
                 scrollSum: sample.offset,
                 insetsTop: sample.topInset,
                 isRefreshing: viewModel.isRefreshing)
         }
-        .scrollsToTopOnRootTabReselection()
+        .onChange(of: rootTabScrollRequest) { _, request in
+            guard request != nil else { return }
+            let now = Date()
+            let isRapidFollowUpTap =
+                lastReselectionScrollToTopAt.map { now.timeIntervalSince($0) <= 1.0 } ?? false
+            if isAtTop || isRapidFollowUpTap {
+                lastReselectionScrollToTopAt = nil
+                titleState?.reset()
+                if !isAtTop {
+                    if reduceMotion {
+                        scrollProxy.scrollTo("dailyPicks.top", anchor: .top)
+                    } else {
+                        withAnimation(.smooth(duration: 0.28)) {
+                            scrollProxy.scrollTo("dailyPicks.top", anchor: .top)
+                        }
+                    }
+                }
+                if !viewModel.isRefreshing, !viewModel.isLoading {
+                    programmaticRefreshRequestID &+= 1
+                }
+            } else {
+                lastReselectionScrollToTopAt = now
+                titleState?.reset()
+                if reduceMotion {
+                    scrollProxy.scrollTo("dailyPicks.top", anchor: .top)
+                } else {
+                    withAnimation(.smooth(duration: 0.34)) {
+                        scrollProxy.scrollTo("dailyPicks.top", anchor: .top)
+                    }
+                }
+            }
+        }
         .duoCoverFullWidthContainer()
         .nativeTopScrollEdgeEffect(hidesRootNavigationTitle: titleState == nil)
         .scrollBounceBehavior(.always, axes: .vertical)
         .background(effectiveLayout.homeFeedBackground)
+        .animation(reduceMotion ? nil : .smooth(duration: 0.24), value: effectiveLayout)
         .onAppear {
+            runtimeSettings.bind(dependencies.libraryStore)
             viewModel.syncLocalWatchedState()
         }
         .task(
             id:
                 "\(dependencies.sessionStore.isLoggedIn)|\(dependencies.sessionStore.user?.mid ?? dependencies.sessionStore.mainAccountMID ?? 0)"
         ) {
+            runtimeSettings.bind(dependencies.libraryStore)
             await viewModel.loadIfNeeded()
         }
         .refreshable {
-            await viewModel.forceRefresh()
+            await viewModel.refreshByRotatingBatch()
         }
     }
 

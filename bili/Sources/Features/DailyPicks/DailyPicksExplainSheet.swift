@@ -40,6 +40,8 @@ struct DailyPicksExplainSheet: View {
                         dismiss()
                     }
                     .fontWeight(.semibold)
+                    .tint(.primary)
+                    .foregroundStyle(.primary)
                     .accessibilityIdentifier("dailyPicks.explain.done")
                 }
             }

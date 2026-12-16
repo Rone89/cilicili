@@ -1559,6 +1559,9 @@ final class DailyPicksTests: XCTestCase {
 
     func testPresentationPolicyAlignsPlayerGearIconSurfaceSeparationAndHumanCopy() {
         XCTAssertEqual(DailyPicksPresentationPolicy.settingsToolbarSymbolName, "gear")
+        XCTAssertEqual(DailyPicksPresentationPolicy.settingsToolbarAccessibilityLabel, "每日必看设置")
+        XCTAssertTrue(DailyPicksPresentationPolicy.showsTopBarAvatarAlongsideSettings)
+        XCTAssertTrue(DailyPicksPresentationPolicy.usesPullRefreshToRotateBatch)
         XCTAssertGreaterThanOrEqual(DailyPicksPresentationPolicy.minimumTapTargetHeight, 44)
         XCTAssertFalse(DailyPicksPresentationPolicy.usesGroupedCardSurface(for: .singleColumn))
         XCTAssertFalse(DailyPicksPresentationPolicy.usesGroupedCardSurface(for: .doubleColumn))
@@ -1580,6 +1583,59 @@ final class DailyPicksTests: XCTestCase {
         let archiveSubtitle = DailyPicksPresentationPolicy.mastheadSubtitle(
             snapshot: signedInSnapshot, isViewingArchive: true)
         XCTAssertTrue(archiveSubtitle.contains("历史清单"))
+    }
+
+    @MainActor func testRefreshByRotatingBatchExitsArchiveClearsSearchAndAdvancesBatch() async throws {
+        let suiteName = "cc.bili.tests.dp.pullRotate.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defaults.removePersistentDomain(forName: suiteName)
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(
+            "DPPullRotate-\(UUID().uuidString)", isDirectory: true)
+        defer {
+            defaults.removePersistentDomain(forName: suiteName)
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        let libraryStore = LibraryStore(userDefaults: defaults)
+        let sessionStore = SessionStore(keychain: KeychainStore.inMemory(service: suiteName))
+        let diskStore = DailyPicksDiskStore(directoryURL: tempDir)
+        let yesterdaySnap = DailyPicksSnapshot(
+            dayKey: "2025-12-14", generatedAt: Self.fixedNow.addingTimeInterval(-86_400),
+            batchIndex: 1, isSignedIn: false, accountMID: nil,
+            profileSummary: DailyPicksProfileSummary(
+                historySampleCount: 0, favoriteCount: 0, watchLaterCount: 0, followingCount: 0,
+                topRegionTitles: [], preferredDurationSeconds: nil),
+            todayPicks: [
+                DailyPicksScoredVideo(
+                    video: Self.makeCandidate(bvid: "BV1yday", tid: 188, ownerMID: 1, views: 5000, fav: 50, sources: [.popular]).video,
+                    primaryRegionID: 188, primaryRegionTitle: "科技", score: 80, reasonText: "热门", sourceLabels: ["热门"])
+            ],
+            regionSections: [], degradedSources: [], shownBVIDsToday: ["BV1yday"], hasRemainingCandidates: false)
+        diskStore.save(snapshot: yesterdaySnap, poolCache: nil)
+
+        let vm = DailyPicksViewModel(
+            api: MockDailyPicksAPIClient(failWeekly: false), libraryStore: libraryStore,
+            sessionStore: sessionStore, diskStore: diskStore, nowProvider: { Self.fixedNow })
+        await vm.loadIfNeeded()
+        XCTAssertEqual(vm.snapshot?.batchIndex, 1)
+        let batch1BVIDs = Set(vm.snapshot?.allDisplayedVideos.map(\.video.bvid) ?? [])
+        XCTAssertFalse(batch1BVIDs.isEmpty)
+
+        // Enter archive view + open pool search, then pull-to-refresh should return to today, close search, and advance to batch 2
+        vm.selectArchiveDay("2025-12-14")
+        XCTAssertTrue(vm.isViewingArchive)
+        vm.togglePoolSearch()
+        vm.poolSearchQuery = "科技"
+        XCTAssertTrue(vm.isPoolSearchActive)
+
+        await vm.refreshByRotatingBatch()
+
+        XCTAssertFalse(vm.isViewingArchive)
+        XCTAssertFalse(vm.isPoolSearchPresented)
+        XCTAssertEqual(vm.poolSearchQuery, "")
+        XCTAssertEqual(vm.snapshot?.batchIndex, 2)
+        let batch2BVIDs = Set(vm.snapshot?.allDisplayedVideos.map(\.video.bvid) ?? [])
+        XCTAssertTrue(batch1BVIDs.isDisjoint(with: batch2BVIDs))
     }
 
     private static func makeCandidate(

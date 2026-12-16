@@ -418,7 +418,7 @@ private struct AccountMessageFeedbackBannerModifier: ViewModifier {
                     HStack(spacing: 8) {
                         Image(systemName: banner.isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
                             .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(banner.isError ? Color.orange : appTintColor)
+                            .foregroundStyle(banner.isError ? Color.orange : Color.primary)
                             .accessibilityHidden(true)
                         Text(banner.message).font(.subheadline.weight(.medium)).foregroundStyle(.primary).lineLimit(2)
                     }

@@ -226,12 +226,13 @@ struct LibraryVideoSortMenu: View {
             }
         } label: {
             Label("排序", systemImage: "arrow.up.arrow.down").labelStyle(.iconOnly)
+                .foregroundStyle(.primary)
                 .frame(
                     minWidth: AccountLibraryPresentationPolicy.minimumControlSide,
                     minHeight: AccountLibraryPresentationPolicy.minimumControlSide
                 )
                 .contentShape(Rectangle())
-        }.buttonStyle(.borderless).accessibilityIdentifier(identifier).accessibilityValue(order.title)
+        }.buttonStyle(.borderless).tint(.primary).foregroundStyle(.primary).accessibilityIdentifier(identifier).accessibilityValue(order.title)
     }
 }
 
@@ -893,15 +894,17 @@ struct AccountLibraryVideoManagementModifier: ViewModifier {
                         ToolbarItemGroup(placement: .bottomBar) {
                             Button(selection.count == selectableIDs.count ? "取消全选" : "全选") {
                                 selection = selection.count == selectableIDs.count ? [] : selectableIDs
-                            }.accessibilityIdentifier("library.manage.selectAll")
+                            }.tint(.primary).foregroundStyle(.primary).accessibilityIdentifier("library.manage.selectAll")
                             Spacer()
                             if source != nil {
-                                Button("复制", systemImage: "doc.on.doc") { transferAction = .copy(0) }.disabled(
-                                    selection.isEmpty
-                                ).accessibilityIdentifier("library.manage.copy")
-                                Button("移动", systemImage: "folder") { transferAction = .move(0) }.disabled(
-                                    selection.isEmpty
-                                ).accessibilityIdentifier("library.manage.move")
+                                Button("复制", systemImage: "doc.on.doc") { transferAction = .copy(0) }
+                                    .tint(.primary).foregroundStyle(.primary).disabled(
+                                        selection.isEmpty
+                                    ).accessibilityIdentifier("library.manage.copy")
+                                Button("移动", systemImage: "folder") { transferAction = .move(0) }
+                                    .tint(.primary).foregroundStyle(.primary).disabled(
+                                        selection.isEmpty
+                                    ).accessibilityIdentifier("library.manage.move")
                             }
                             Button("移除", systemImage: "trash", role: .destructive) { confirmsRemoval = true }.disabled(
                                 selection.isEmpty

@@ -95,7 +95,10 @@ struct DailyPicksWeeklyReportSheet: View {
                             }
                         } label: {
                             Image(systemName: "square.and.arrow.up")
+                                .foregroundStyle(.primary)
                         }
+                        .tint(.primary)
+                        .foregroundStyle(.primary)
                         .accessibilityLabel("分享本周周报")
                         .accessibilityIdentifier("dailyPicks.weekly.share")
                     }
@@ -105,6 +108,8 @@ struct DailyPicksWeeklyReportSheet: View {
                         dismiss()
                     }
                     .fontWeight(.semibold)
+                    .tint(.primary)
+                    .foregroundStyle(.primary)
                     .accessibilityIdentifier("dailyPicks.weekly.done")
                 }
             }

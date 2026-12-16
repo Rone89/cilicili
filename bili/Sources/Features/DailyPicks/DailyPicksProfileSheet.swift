@@ -70,6 +70,8 @@ struct DailyPicksProfileSheet: View {
                         dismiss()
                     }
                     .fontWeight(.semibold)
+                    .tint(.primary)
+                    .foregroundStyle(.primary)
                     .accessibilityIdentifier("dailyPicks.profile.done")
                 }
             }

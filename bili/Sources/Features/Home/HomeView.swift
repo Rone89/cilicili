@@ -473,7 +473,7 @@ struct HomeFeedScreenContent: View {
                     actionStore.scroll.requestScrollToTop(animated: !reduceMotion)
                 } label: {
                     HStack(spacing: 6) {
-                        Image(systemName: "arrow.up").font(.caption.weight(.bold)).foregroundStyle(appTintColor)
+                        Image(systemName: "arrow.up").font(.caption.weight(.bold)).foregroundStyle(.primary)
                             .accessibilityHidden(true)
                         Text("有 \(viewModel.pendingColdStartFreshCount) 条新推荐")
                             .font(.subheadline.weight(.semibold)).monospacedDigit()
@@ -535,7 +535,7 @@ struct HomeRecommendationFeedbackNoticeView: View {
                     } label: {
                         HStack(spacing: 8) {
                             Image(systemName: "checkmark.circle.fill").font(.subheadline.weight(.semibold))
-                                .foregroundStyle(appTintColor).accessibilityHidden(true)
+                                .foregroundStyle(.primary).accessibilityHidden(true)
                             Text(message).font(.subheadline.weight(.medium)).foregroundStyle(.primary).lineLimit(2)
                             if onUndo == nil {
                                 Image(systemName: "xmark").font(.caption2.weight(.bold)).foregroundStyle(.tertiary)
@@ -546,9 +546,9 @@ struct HomeRecommendationFeedbackNoticeView: View {
                     if let onUndo {
                         Divider().frame(height: 16)
                         Button(action: onUndo) {
-                            Text("撤销").font(.subheadline.weight(.semibold)).foregroundStyle(softBadgeTextColor)
+                            Text("撤销").font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
                                 .padding(.horizontal, 12).frame(minHeight: 36).background(
-                                    appTintColor.opacity(0.12), in: Capsule()
+                                    Color(.tertiarySystemFill), in: Capsule()
                                 ).padding(.vertical, 4).contentShape(Rectangle())
                         }.buttonStyle(.plain).disabled(isUndoing).accessibilityIdentifier("home.recommendation.undo")
                     }

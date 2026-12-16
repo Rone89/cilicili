@@ -872,6 +872,21 @@ nonisolated enum DailyPicksPipeline {
         await generateFromNetwork(forceResetShown: false, isPullRefresh: true, bypassSignalCache: bypassSignalCache)
     }
 
+    func refreshByRotatingBatch() async {
+        if viewingArchiveDayKey != nil {
+            viewingArchiveDayKey = nil
+        }
+        if isPoolSearchPresented {
+            isPoolSearchPresented = false
+            poolSearchQuery = ""
+        }
+        guard snapshot != nil else {
+            await generateFromNetwork(forceResetShown: false, isPullRefresh: true)
+            return
+        }
+        await rotateBatch()
+    }
+
     func rotateBatch() async {
         let now = nowProvider()
         let dayKey = DailyPicksDayKey.string(for: now)

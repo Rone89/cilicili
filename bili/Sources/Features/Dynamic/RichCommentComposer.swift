@@ -1427,7 +1427,7 @@ struct RichCommentComposerView: View {
             }
             if draft.syncToDynamic {
                 Label("将同步转发到动态", systemImage: "arrowshape.turn.up.forward.fill").font(.caption.weight(.medium))
-                    .foregroundStyle(appTintColor)
+                    .foregroundStyle(.secondary)
             }
             toolbarControls
         }
@@ -1634,7 +1634,7 @@ struct RichCommentComposerView: View {
                         systemImage: draft.syncToDynamic
                             ? "arrowshape.turn.up.forward.fill" : "arrowshape.turn.up.forward",
                         label: "同时转发到动态", identifier: "dynamic.comment.composer.syncToDynamic", disabled: isSubmitting,
-                        foreground: draft.syncToDynamic ? appTintColor : .primary,
+                        foreground: .primary,
                         value: draft.syncToDynamic ? "已开启" : "已关闭"
                     ) {
                         draft.syncToDynamic.toggle()

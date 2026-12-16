@@ -261,6 +261,9 @@ struct HomeRuntimeSettingsSnapshot: Equatable {
             HomeRuntimeSettingsSnapshot(homeFeedLayout: $0.homeFeedLayout)
         }
     }
+    func currentSnapshot(fallback libraryStore: LibraryStore) -> HomeRuntimeSettingsSnapshot {
+        self.libraryStore != nil ? snapshot : HomeRuntimeSettingsSnapshot(homeFeedLayout: libraryStore.homeFeedLayout)
+    }
 }
 
 struct VideoDetailRuntimeSettingsSnapshot: Equatable {

@@ -17,6 +17,28 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.1）
 
+### 本轮更新（2026-12-16：全应用液态玻璃通用按钮去主题色、每日必看布局实时同步首页布局、下拉/再点首页回顶刷新换一批，以及顶栏改回头像按钮 + 每日必看设置，Build 1021）
+- **分支与版本**：独立 worktree `/Users/rayc/Desktop/ccswift/.worktrees/daily-picks`，分支 `feat/daily-picks-mvp`（本地提交检查点，未推送、未合入 `main`）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.1`、`CURRENT_PROJECT_VERSION = 1021`。
+- **已实现改动**：
+  1. **全应用液态玻璃通用按钮图标去主题色（保留点赞/投币/收藏选中态高亮）**（`DailyPicksExplainSheet.swift`、`DailyPicksProfileSheet.swift`、`DailyPicksWeeklyReportSheet.swift`、`HomeView.swift`、`AccountMessageCenterView.swift`、`AccountPrivateMessageViews.swift`、`AccountLibraryManagement.swift`、`RichCommentComposer.swift`、`PlayerVideoDisplaySettings.swift`）：
+     - 为每日必看三张弹窗顶栏按钮（`分享`/`完成`）、收藏与稍后再看顶栏排序图标（`LibraryVideoSortMenu`）及底部选择操作栏（`全选`/`复制`/`移动`）补齐显式 `.tint(.primary).foregroundStyle(.primary)`，消除从根容器隐式继承的主题色。
+     - 将首页冷启/反馈玻璃胶囊（`arrow.up`/`checkmark.circle.fill`/`撤销`）、消息中心玻璃提示条、私信玻璃 `+` 附件与发送图标、评论输入玻璃条「同时转发到动态」图标以及全屏播放器清透玻璃锁屏图标统一改为中性单色（`.primary`/`.white`）；视频详情、刷视频与专栏底栏的「已点赞/已投币/已收藏」选中态主题色按确认保留。
+  2. **每日必看实时跟随首页布局切换**（`bili/Sources/Features/DailyPicks/DailyPicksView.swift`、`bili/Sources/Storage/SettingsBackupService.swift`）：
+     - 为 `HomeRuntimeSettingsStore` 新增 `currentSnapshot(fallback:)`，并在 `DailyPicksView` 的 `.onAppear` 与 `.task` 补齐 `runtimeSettings.bind(dependencies.libraryStore)` 及布局过渡动画，消除首帧错配并实时响应「单列 / 双列 / 有边框单列 / 有边框双列」切换。
+  3. **每日必看下拉刷新换一批 & 再点首页回顶并刷新换一批**（`bili/Sources/Features/DailyPicks/DailyPicksViewModel.swift`、`DailyPicksView.swift`）：
+     - 新增 `DailyPicksViewModel.refreshByRotatingBatch()`（若处于往期归档或池内快搜态自动切回今日并调用 `rotateBatch()` 切换至下一批）。
+     - `.refreshable` 改为调用 `refreshByRotatingBatch()`；移除仅回顶不刷新的 `.scrollsToTopOnRootTabReselection()`，改为与 `HomeFeedScrollView` 一致的 `rootTabScrollRequest` + `NativeFeedRefreshControlTrigger` 联动（未在顶部先平滑回顶，已在顶部或在 1 秒内连点直接拉起原生下拉刷新动画并换一批）。
+  4. **每日必看顶栏改回推荐/直播同款头像按钮 + 每日必看设置齿轮**（`bili/Sources/Features/Home/HomeTopBar.swift`、`DailyPicksView.swift`）：
+     - `HomeTopBar` 在 `selection == .dailyPicks` 时恢复右侧标准头像按钮（样式、未读消息角标与点击行为与推荐/直播页完全一致），其左侧以 `ToolbarSpacer(.fixed)` 分隔保留单色 `gear` 图标的 `DailyPicksToolbar`（「每日必看设置」，点击即展示完整设置菜单）。
+  5. **补充单元测试**（`biliTests/DailyPicksTests.swift`）：
+     - 新增 `testRefreshByRotatingBatchExitsArchiveClearsSearchAndAdvancesBatch`，并扩展 `testPresentationPolicyAlignsPlayerGearIconSurfaceSeparationAndHumanCopy`。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1021`）：
+  - **单元测试**（`iPhone Duo` 模拟器）：`DailyPicksTests`（34/34）、`HomeFeedModeSwitchTests`（8/8）、`HomeFeedImagePrefetchPolicyTests`（4/4）、`AppleHIGPartFifteenCraftTests`（4/4）与 `AppleHIGPartTwentyOneCraftTests`（4/4）共 **54/54 PASSED**（`xcresulttool` 核验 `totalTestCount = 54, passedTests = 54, failedTests = 0`）。
+  - **二进制符号校验**：`nm` 核验 `DAILY_PICKS_TASKGROUP_SYMBOLS=0`。
+- **待设备部署与目视验收**：
+  - 真机 `RCe2027` 当前仍运行 Build `2.2.1 (1020)`；Build `1021` 待用户明确指令后再编译部署至真机验收。
+  - `iPhone Duo` 模拟器当前仍运行 Build `1002`，待需要时按规则保持构建号部署。
+
 ### 本轮更新（2026-12-16：「每日必看」Apple HIG 方案 A 精修——切换播放设置同款 `gear` 齿轮图标、日报刊头重构、浅色二级表面分离、全员 44pt 触控热区与 WCAG 对比度达标，Build 1020）
 - **分支与版本**：独立 worktree `/Users/rayc/Desktop/ccswift/.worktrees/daily-picks`，分支 `feat/daily-picks-mvp`（本地提交检查点，未推送、未合入 `main`）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.1`、`CURRENT_PROJECT_VERSION = 1020`。
 - **已实现改动**：

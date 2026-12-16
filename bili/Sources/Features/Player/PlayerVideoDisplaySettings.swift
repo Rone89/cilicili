@@ -393,7 +393,7 @@ struct PlayerFullscreenScreenLockOverlay: View {
                     Button(action: onToggleLock) {
                         Image(systemName: isLocked ? "lock.fill" : "lock.open")
                             .font(.system(size: max(metrics.iconSize + 1, 15), weight: .semibold))
-                            .foregroundStyle(isLocked ? appTintColor : Color.white)
+                            .foregroundStyle(Color.white)
                             .frame(width: max(metrics.controlHeight, 40), height: max(metrics.controlHeight, 40))
                     }
                     .biliPlayerCompactGlassCircle(metrics: metrics)

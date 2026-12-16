@@ -157,7 +157,8 @@ struct NativePrivateMessageComposer: View {
                             Image(systemName: "plus").font(.title3.weight(.medium))
                         }
                     }.frame(maxWidth: .infinity, maxHeight: .infinity)
-                }.buttonStyle(.plain).frame(width: baseControlHeight, height: baseControlHeight).foregroundStyle(tint)
+                }.buttonStyle(.plain).frame(width: baseControlHeight, height: baseControlHeight).foregroundStyle(.primary)
+                    .tint(.primary)
                     .biliGlassEffect(interactive: true, in: Circle()).disabled(isBusy).accessibilityLabel("添加附件")
                     .accessibilityIdentifier("privateMessage.attachments")
                 HStack(alignment: .bottom, spacing: 2) {
@@ -175,7 +176,7 @@ struct NativePrivateMessageComposer: View {
                                 Image(systemName: "arrow.up.circle.fill").font(.system(size: 30))
                             }
                         }.frame(width: 44, height: baseControlHeight)
-                    }.buttonStyle(.plain).foregroundStyle(canSend ? tint : Color.secondary.opacity(0.45)).disabled(
+                    }.buttonStyle(.plain).foregroundStyle(canSend ? Color.primary : Color.secondary.opacity(0.45)).disabled(
                         !canSend
                     ).keyboardShortcut(.return, modifiers: .command)
                         .accessibilityLabel("发送私信").accessibilityIdentifier("privateMessage.send")

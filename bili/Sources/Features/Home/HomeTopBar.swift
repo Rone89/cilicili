@@ -201,18 +201,17 @@ struct HomeTopBar: ToolbarContent {
             ToolbarSpacer(.fixed, placement: .topBarTrailing)
         } else if let dailyPicksViewModel {
             DailyPicksToolbar(viewModel: dailyPicksViewModel)
+            ToolbarSpacer(.fixed, placement: .topBarTrailing)
         }
-        if selection != .dailyPicks {
-            ToolbarItem(placement: .topBarTrailing) {
-                if let vm = actions.accountMessageViewModel {
-                    HomeTopBarProfileButtonWithUnread(
-                        viewModel: vm, usesVerticalBar: usesDuoVerticalBar, action: actions.onOpenProfile,
-                        onOpenMessages: actions.onOpenMessages)
-                } else {
-                    HomeTopBarProfileButtonContent(
-                        unreadBadgeText: nil, usesVerticalBar: usesDuoVerticalBar, action: actions.onOpenProfile,
-                        onOpenMessages: actions.onOpenMessages)
-                }
+        ToolbarItem(placement: .topBarTrailing) {
+            if let vm = actions.accountMessageViewModel {
+                HomeTopBarProfileButtonWithUnread(
+                    viewModel: vm, usesVerticalBar: usesDuoVerticalBar, action: actions.onOpenProfile,
+                    onOpenMessages: actions.onOpenMessages)
+            } else {
+                HomeTopBarProfileButtonContent(
+                    unreadBadgeText: nil, usesVerticalBar: usesDuoVerticalBar, action: actions.onOpenProfile,
+                    onOpenMessages: actions.onOpenMessages)
             }
         }
     }
