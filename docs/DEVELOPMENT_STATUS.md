@@ -17,6 +17,27 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.1）
 
+### 本轮更新（2026-12-16：「每日必看」五期——接入关注 UP 最新投稿视频源、带真实分区的双种子相关延伸与稍后再看采集、「想看主题词」主动加权与「我的 → 首页与搜索」原生设置集成，Build 1016）
+- **分支与版本**：独立 worktree `/Users/rayc/Desktop/ccswift/.worktrees/daily-picks`，分支 `feat/daily-picks-mvp`（本地提交检查点，未推送、未合入 `main`）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.1`、`CURRENT_PROJECT_VERSION = 1016`。
+- **已实现改动**：
+  1. **数据采集层提质：关注新作 + 带分区相关延伸 + 带分区稍后再看**（`bili/Sources/Services/BiliAPIClient+DailyPicks.swift`、`bili/Sources/Features/DailyPicks/DailyPicksModels.swift`、`DailyPicksScoringEngine.swift`、`DailyPicksViewModel.swift`）：
+     - 新增 `.followingFeed`（「关注新作」）只读候选源：登录态复用 `fetchDynamicFeed(kind: .video)` 并发拉取近 14 天关注 UP 最新投稿视频第 1 页（自动过滤充电专属与广告/带货动态，独立超时可优雅降级），并通过 `DailyPicksInterestProfile.ownerPrimaryRegionIDs` 自动推断动态视频缺失的 UP 常驻主分区，解决小众关注 UP 新作不进热门榜而被遗漏的问题。
+     - 修复 `fetchDailyPicksRelatedCandidates` 直连 `/x/web-interface/archive/related` 解码 `DailyPicksRawVideoDTO`（保留真实 `tid`/`tname`/`tname_v2`/`isChargingExclusive`），并将相关延伸升级为**最多 2 条不同主分区高完播历史双种子**并发采样。
+     - 升级 `fetchDailyPicksWatchLaterSignals` 直连 `/x/v2/history/toview` 保留 `tid`/`tname`/`tname_v2`，并扩充 B 站 v2 分区名兜底关键词。
+  2. **自定义「想看主题词」主动加权与已屏蔽标签逐项恢复**（`bili/Sources/Features/DailyPicks/DailyPicksModels.swift`、`DailyPicksScoringEngine.swift`、`DailyPicksStore.swift`、`DailyPicksViewModel.swift`、`DailyPicksProfileSheet.swift`）：
+     - `DailyPicksUserPreferences` 新增 `boostedKeywords`（最多 8 个，兼容既有 v5 磁盘与 v2 JSON 备份合并），命中标题/标签时主动加权 `+10` 分并标注 `关注主题 · xxx`（与标签静音自动互斥）。
+     - 在「我的标签画像」弹窗新增「想看主题词」输入框与可轻点移除胶囊，并在标签云下方补充「已单独减少推荐的标签」逐个恢复区。
+  3. **全局「首页与搜索」设置页集成与跨页实时重算**（`bili/Sources/Features/Mine/MineSettingsViews.swift`、`bili/Sources/Features/DailyPicks/DailyPicksViewModel.swift`）：
+     - 在「我的 → 首页与搜索」新增原生 `Section("每日必看")`（`推荐风格` + `每个分区推荐条数`），让 `MineSearchCatalog` 搜索「每日必看」直达可操作配置。
+     - `DailyPicksViewModel.observeStoreChanges()` 通过 `RunLoop.main` 去重订阅 `dailyPicksRecommendationStyle` 与 `dailyPicksPerRegionCount`，从「我的」修改后切回首页瞬间就地重算生效。
+  4. **补充五期单元测试**（`biliTests/DailyPicksTests.swift`）：
+     - 新增 `testFollowingFeedCandidatesInferOwnerPrimaryRegionAndDualDistinctRegionRelatedSeeds`、`testBoostedKeywordsApplyPositiveBoostMutuallyExcludeMuteAndRoundTripBackup` 与 `testExternalLibraryStoreSettingsUpdatesAutomaticallyRescoreDailyPicksViewModel`。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1016`）：
+  - **单元测试**（`iPhone Duo` 模拟器）：`DailyPicksTests`（24/24）、`HomeFeedModeSwitchTests`（8/8）、`HomeFeedImagePrefetchPolicyTests`（4/4）与 `AppleHIGPartFifteenCraftTests`（4/4）共 **40/40 PASSED**（`** TEST SUCCEEDED **`）。
+- **待设备部署与目视验收**：
+  - 真机 `RCe2027` 当前仍运行 Build `2.2.1 (1014)`；Build `1016`（含四期 + 五期全部升级）待用户明确指令后编译部署至真机联合验收。
+  - `iPhone Duo` 模拟器当前仍运行 Build `1002`，待需要时按规则保持构建号部署。
+
 ### 本轮更新（2026-12-16：「每日必看」四期——推荐风格与主动置顶分区、吸顶滚动联动导航、长按「推荐依据」透明拆解弹窗、返回即感知「已看」一键补齐与周报摘要分享，Build 1015）
 - **分支与版本**：独立 worktree `/Users/rayc/Desktop/ccswift/.worktrees/daily-picks`，分支 `feat/daily-picks-mvp`（本地提交检查点，未推送、未合入 `main`）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.1`、`CURRENT_PROJECT_VERSION = 1015`。
 - **已实现改动**：

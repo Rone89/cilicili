@@ -355,12 +355,19 @@ nonisolated final class DailyPicksDiskStore: @unchecked Sendable {
         }
         state.negativeFeedback = mergedFeedback
 
-        // Merge pinned regions preserving existing order up to maxPinnedRegions.
+        // Merge pinned regions and custom boosted keywords preserving existing order up to caps.
         var mergedPins = state.userPreferences.pinnedRegionIDs
         for regionID in archive.userPreferences.pinnedRegionIDs where !mergedPins.contains(regionID) {
             mergedPins.append(regionID)
         }
-        state.userPreferences = DailyPicksUserPreferences(pinnedRegionIDs: mergedPins)
+        var mergedKeywords = state.userPreferences.boostedKeywords
+        for keyword in archive.userPreferences.boostedKeywords
+        where !mergedKeywords.contains(where: { $0.lowercased() == keyword.lowercased() })
+        {
+            mergedKeywords.append(keyword)
+        }
+        state.userPreferences = DailyPicksUserPreferences(
+            pinnedRegionIDs: mergedPins, boostedKeywords: mergedKeywords)
 
         // Merge video tags.
         for (bvid, tags) in archive.videoTagCache where !bvid.isEmpty && !tags.isEmpty {

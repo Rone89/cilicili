@@ -306,9 +306,7 @@ nonisolated enum DailyPicksPipeline {
         let topRegionIDs = profile.topRankingRegionIDs(
             limit: max(3, min(4, 3 + (userPreferences.pinnedRegionIDs.isEmpty ? 0 : 1))),
             pinnedRegionIDs: userPreferences.pinnedRegionIDs)
-        let relatedSeedBVID = signals.first(where: {
-            $0.kind == .history && ($0.completionRatio ?? 0.5) >= 0.4 && ($0.bvid?.isEmpty == false)
-        })?.bvid
+        let relatedSeedBVIDs = Self.selectRelatedSeedBVIDs(from: signals, limit: 2)
 
         // Stage 2: Fetch multi-source candidate pool concurrently with independent per-source timeouts.
         let candidateTimeout = timeouts.candidateSourceSeconds
@@ -384,14 +382,30 @@ nonisolated enum DailyPicksPipeline {
             }
         }
 
-        if let seedBVID = relatedSeedBVID {
+        if isSignedIn {
+            candidateOperations.append {
+                await runWithTimeout(
+                    seconds: candidateTimeout,
+                    timeoutFallback: DailyPicksCandidateFetchOutcome(label: "关注新作", items: [], didFail: true)
+                ) {
+                    do {
+                        let items = try await api.fetchDailyPicksFollowingVideoCandidates(limit: 18)
+                        return DailyPicksCandidateFetchOutcome(label: "关注新作", items: items, didFail: false)
+                    } catch {
+                        return DailyPicksCandidateFetchOutcome(label: "关注新作", items: [], didFail: true)
+                    }
+                }
+            }
+        }
+
+        for seedBVID in relatedSeedBVIDs {
             candidateOperations.append {
                 await runWithTimeout(
                     seconds: candidateTimeout,
                     timeoutFallback: DailyPicksCandidateFetchOutcome(label: "相关延伸", items: [], didFail: true)
                 ) {
                     do {
-                        let items = try await api.fetchDailyPicksRelatedCandidates(seedBVID: seedBVID, limit: 16)
+                        let items = try await api.fetchDailyPicksRelatedCandidates(seedBVID: seedBVID, limit: 12)
                         return DailyPicksCandidateFetchOutcome(label: "相关延伸", items: items, didFail: false)
                     } catch {
                         return DailyPicksCandidateFetchOutcome(label: "相关延伸", items: [], didFail: true)
@@ -480,6 +494,29 @@ nonisolated enum DailyPicksPipeline {
             newlyFetchedTags: newlyFetchedTags)
     }
 
+    private static func selectRelatedSeedBVIDs(
+        from signals: [DailyPicksSignalEntry],
+        limit: Int
+    ) -> [String] {
+        var seeds: [String] = []
+        var usedRegions = Set<Int>()
+        let eligible = signals
+            .filter { $0.kind == .history && ($0.completionRatio ?? 0.5) >= 0.4 }
+            .sorted { $0.timestamp > $1.timestamp }
+        for entry in eligible {
+            guard seeds.count < limit else { break }
+            guard let bvid = entry.bvid?.trimmingCharacters(in: .whitespacesAndNewlines),
+                !bvid.isEmpty, !seeds.contains(bvid)
+            else { continue }
+            let regionID = DailyPicksRegion.resolve(tid: entry.tid, tname: entry.tname).id
+            if regionID > 0, !usedRegions.insert(regionID).inserted {
+                continue
+            }
+            seeds.append(bvid)
+        }
+        return seeds
+    }
+
     private static func selectSignalTagTargets(
         signals: [DailyPicksSignalEntry],
         existingCache: [String: [String]],
@@ -553,6 +590,8 @@ nonisolated enum DailyPicksPipeline {
     private var noticeDismissTask: Task<Void, Never>?
     private var cancellables: Set<AnyCancellable> = []
     private var lastObservedAccountKey: String = ""
+    private var lastAppliedItemsPerRegion: Int
+    private var lastAppliedRecommendationStyle: DailyPicksRecommendationStyle
 
     init(
         api: any DailyPicksAPIClientProtocol,
@@ -571,6 +610,8 @@ nonisolated enum DailyPicksPipeline {
         self.negativeFeedback = diskStore.loadNegativeFeedback()
         self.userPreferences = diskStore.loadUserPreferences()
         self.locallyWatchedBVIDs = libraryStore.watchedVideoBVIDs()
+        self.lastAppliedItemsPerRegion = libraryStore.dailyPicksPerRegionCount
+        self.lastAppliedRecommendationStyle = libraryStore.dailyPicksRecommendationStyle
         self.lastObservedAccountKey = Self.accountKey(sessionStore: sessionStore)
         let resolvedMID = Self.resolvedAccountMID(sessionStore: sessionStore)
         self.archivedWeeklyReports = diskStore.loadWeeklyReports(accountMID: resolvedMID)
@@ -693,6 +734,7 @@ nonisolated enum DailyPicksPipeline {
     func updateItemsPerRegion(_ count: Int) {
         let clamped = DailyPicksScoringConfiguration.clampedItemsPerRegion(count)
         guard clamped != libraryStore.dailyPicksPerRegionCount else { return }
+        lastAppliedItemsPerRegion = clamped
         libraryStore.setDailyPicksPerRegionCount(clamped)
         recomputeCurrentBatchInPlace()
         presentNotice(.info, "已设为每个分区推荐 \(clamped) 条")
@@ -700,6 +742,7 @@ nonisolated enum DailyPicksPipeline {
 
     func updateRecommendationStyle(_ style: DailyPicksRecommendationStyle) {
         guard style != libraryStore.dailyPicksRecommendationStyle else { return }
+        lastAppliedRecommendationStyle = style
         libraryStore.setDailyPicksRecommendationStyle(style)
         Haptics.light()
         recomputeCurrentBatchInPlace()
@@ -720,6 +763,35 @@ nonisolated enum DailyPicksPipeline {
         Haptics.light()
         recomputeOrFilterAfterFeedback()
         presentNotice(.info, isNowPinned ? "已置顶关注「\(title)」分区" : "已取消置顶「\(title)」分区")
+    }
+
+    @discardableResult
+    func addBoostedKeyword(_ raw: String) -> Bool {
+        var updatedPrefs = userPreferences
+        guard let added = updatedPrefs.addBoostedKeyword(raw) else { return false }
+        userPreferences = updatedPrefs
+        diskStore.saveUserPreferences(updatedPrefs)
+        if negativeFeedback.isTagMuted(added) {
+            var updatedFeedback = negativeFeedback
+            _ = updatedFeedback.toggleTagMute(added)
+            negativeFeedback = updatedFeedback
+            diskStore.saveNegativeFeedback(updatedFeedback)
+        }
+        Haptics.light()
+        recomputeOrFilterAfterFeedback()
+        presentNotice(.info, "已添加想看主题词「\(added)」")
+        return true
+    }
+
+    func removeBoostedKeyword(_ keyword: String) {
+        guard userPreferences.isKeywordBoosted(keyword) else { return }
+        var updatedPrefs = userPreferences
+        updatedPrefs.removeBoostedKeyword(keyword)
+        userPreferences = updatedPrefs
+        diskStore.saveUserPreferences(updatedPrefs)
+        Haptics.light()
+        recomputeOrFilterAfterFeedback()
+        presentNotice(.info, "已移除想看主题词「\(keyword)」")
     }
 
     func explainRecommendation(for video: VideoItem) {
@@ -843,6 +915,12 @@ nonisolated enum DailyPicksPipeline {
         let isNowMuted = updated.toggleTagMute(tag)
         negativeFeedback = updated
         diskStore.saveNegativeFeedback(updated)
+        if isNowMuted, userPreferences.isKeywordBoosted(tag) {
+            var updatedPrefs = userPreferences
+            updatedPrefs.removeBoostedKeyword(tag)
+            userPreferences = updatedPrefs
+            diskStore.saveUserPreferences(updatedPrefs)
+        }
         Haptics.light()
         recomputeOrFilterAfterFeedback()
         presentNotice(.info, isNowMuted ? "已减少推荐标签「\(tag)」" : "已恢复标签「\(tag)」")
@@ -1219,6 +1297,24 @@ nonisolated enum DailyPicksPipeline {
             guard let self, let current = self.snapshot else { return }
             self.snapshot = self.applyCurrentFilters(to: current)
         }.store(in: &cancellables)
+
+        libraryStore.$dailyPicksRecommendationStyle.dropFirst()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] nextStyle in
+                guard let self, nextStyle != self.lastAppliedRecommendationStyle else { return }
+                self.lastAppliedRecommendationStyle = nextStyle
+                guard self.snapshot != nil else { return }
+                self.recomputeCurrentBatchInPlace()
+            }.store(in: &cancellables)
+
+        libraryStore.$dailyPicksPerRegionCount.dropFirst()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] nextCount in
+                guard let self, nextCount != self.lastAppliedItemsPerRegion else { return }
+                self.lastAppliedItemsPerRegion = nextCount
+                guard self.snapshot != nil else { return }
+                self.recomputeCurrentBatchInPlace()
+            }.store(in: &cancellables)
 
         sessionStore.$user.dropFirst().sink { [weak self] _ in
             guard let self else { return }

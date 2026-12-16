@@ -1065,6 +1065,151 @@ final class DailyPicksTests: XCTestCase {
         XCTAssertEqual(libB.dailyPicksRecommendationStyle, .discovery)
     }
 
+    func testFollowingFeedCandidatesInferOwnerPrimaryRegionAndDualDistinctRegionRelatedSeeds() async throws {
+        let now = Self.fixedNow
+        let followingCandidate = DailyPicksCandidate(
+            video: DailyPicksStoredVideo(
+                video: VideoItem(
+                    bvid: "BV1followNew1", aid: 7701, title: "刚刚发布的高质量架构深潜", pic: nil, desc: nil,
+                    duration: 620, pubdate: Int(now.timeIntervalSince1970) - 3600 * 4,
+                    owner: VideoOwner(mid: 8188, name: "科技导师", face: nil),
+                    stat: VideoStat(view: 22_000, danmaku: 180, reply: 120, like: 3_200, coin: 1_500, favorite: 2_100),
+                    cid: 1, pages: nil, dimension: nil)),
+            tid: nil, tname: nil, sources: [.followingFeed], rankPosition: nil, weeklyIssueTitle: nil)
+
+        // Two high-completion history signals in distinct primary regions (科技 188 & 知识 36)
+        let extraHistory = [
+            DailyPicksSignalEntry(
+                bvid: "BV1seedKnow", aid: 78, title: "宏观历史深析",
+                ownerMID: 9036, ownerName: "知识导师", tid: 36, tname: "知识", duration: 700,
+                timestamp: now.addingTimeInterval(-3600 * 18), completionRatio: 0.90, kind: .history)
+        ]
+
+        let mockAPI = MockDailyPicksAPIClient(
+            failWeekly: false, includeSignedInSignals: true, extraHistorySignals: extraHistory,
+            followingVideoCandidates: [followingCandidate])
+
+        let result = try await DailyPicksPipeline.fetchAndGenerate(
+            api: mockAPI,
+            dayKey: "2025-12-15",
+            isSignedIn: true,
+            accountMID: 88,
+            localWatchedBVIDs: [],
+            blockedOwnerMIDs: [],
+            excludedBVIDs: [],
+            previousBatchIndex: 0,
+            configuration: DailyPicksScoringConfiguration(),
+            now: now)
+
+        let relatedCount = await mockAPI.relatedFetchCount
+        let followingCount = await mockAPI.followingVideoFetchCount
+        XCTAssertEqual(relatedCount, 2)
+        XCTAssertEqual(followingCount, 1)
+
+        let matched = try XCTUnwrap(result.snapshot.todayPicks.first(where: { $0.video.bvid == "BV1followNew1" }))
+        // Inferred UP 8188's dominant primary region (科技 188) even though followingFeed omitted tid/tname
+        XCTAssertEqual(matched.primaryRegionID, 188)
+        XCTAssertEqual(matched.reasonText, "关注新作")
+        XCTAssertTrue(matched.scoreBreakdown?.highlights.contains(where: { $0.contains("最新投稿") }) == true)
+    }
+
+    @MainActor func testBoostedKeywordsApplyPositiveBoostMutuallyExcludeMuteAndRoundTripBackup() async throws {
+        var prefs = DailyPicksUserPreferences.empty
+        for idx in 1...10 {
+            _ = prefs.addBoostedKeyword("主题\(idx)")
+        }
+        XCTAssertEqual(prefs.boostedKeywords.count, DailyPicksUserPreferences.maxBoostedKeywords)
+
+        let now = Self.fixedNow
+        let boostedCandidate = Self.makeCandidate(
+            bvid: "BV1kwHit", tid: 188, ownerMID: 601, views: 80_000, fav: 3_000, sources: [.popular])
+        let titledCandidate = DailyPicksCandidate(
+            video: DailyPicksStoredVideo(
+                video: VideoItem(
+                    bvid: "BV1kwHit", aid: 6010, title: "SwiftUI 并发架构进阶指南", pic: nil, desc: nil,
+                    duration: 540, pubdate: Int(now.timeIntervalSince1970) - 3600 * 12,
+                    owner: VideoOwner(mid: 601, name: "架构师", face: nil),
+                    stat: VideoStat(view: 80_000, danmaku: 100, reply: 80, like: 4_000, coin: 1_500, favorite: 3_000),
+                    cid: 1, pages: nil, dimension: nil)),
+            tid: 188, tname: "科技", sources: [.popular], rankPosition: nil, weeklyIssueTitle: nil)
+        let plainCandidate = boostedCandidate
+
+        let withoutBoost = DailyPicksScoringEngine.generateSnapshot(
+            dayKey: "2025-12-15", accountMID: nil, isSignedIn: false,
+            candidates: [titledCandidate], profile: .empty, userPreferences: .empty,
+            configuration: DailyPicksScoringConfiguration(todayPickCount: 1, growthPickCount: 0), now: now)
+        let withBoost = DailyPicksScoringEngine.generateSnapshot(
+            dayKey: "2025-12-15", accountMID: nil, isSignedIn: false,
+            candidates: [titledCandidate, plainCandidate], profile: .empty,
+            userPreferences: DailyPicksUserPreferences(boostedKeywords: ["SwiftUI"]),
+            configuration: DailyPicksScoringConfiguration(todayPickCount: 1, growthPickCount: 0), now: now)
+
+        let boostedItem = try XCTUnwrap(withBoost.todayPicks.first)
+        XCTAssertEqual(boostedItem.reasonText, "关注主题 · SwiftUI")
+        XCTAssertGreaterThan(boostedItem.score, (withoutBoost.todayPicks.first?.score ?? 0) + 5.0)
+        XCTAssertTrue(boostedItem.scoreBreakdown?.highlights.contains(where: { $0.contains("SwiftUI") }) == true)
+
+        // Verify ViewModel mutual exclusion with tag mute and backup archive round-trip
+        let suiteName = "cc.bili.tests.dp.kw.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defaults.removePersistentDomain(forName: suiteName)
+        let dirA = FileManager.default.temporaryDirectory.appendingPathComponent("DPKwA-\(UUID().uuidString)", isDirectory: true)
+        let dirB = FileManager.default.temporaryDirectory.appendingPathComponent("DPKwB-\(UUID().uuidString)", isDirectory: true)
+        defer {
+            defaults.removePersistentDomain(forName: suiteName)
+            try? FileManager.default.removeItem(at: dirA)
+            try? FileManager.default.removeItem(at: dirB)
+        }
+        let vm = DailyPicksViewModel(
+            api: MockDailyPicksAPIClient(failWeekly: false), libraryStore: LibraryStore(userDefaults: defaults),
+            sessionStore: SessionStore(keychain: KeychainStore.inMemory(service: suiteName)),
+            diskStore: DailyPicksDiskStore(directoryURL: dirA), nowProvider: { now })
+        await vm.loadIfNeeded()
+
+        vm.toggleTagMute("SwiftUI")
+        XCTAssertTrue(vm.negativeFeedback.isTagMuted("SwiftUI"))
+        XCTAssertTrue(vm.addBoostedKeyword("SwiftUI"))
+        XCTAssertTrue(vm.userPreferences.isKeywordBoosted("SwiftUI"))
+        XCTAssertFalse(vm.negativeFeedback.isTagMuted("SwiftUI"))
+
+        let jsonData = try vm.exportBackupJSONData()
+        let storeB = DailyPicksDiskStore(directoryURL: dirB)
+        _ = storeB.importBackupArchive(try DailyPicksBackupArchive.decodeJSONData(jsonData), now: now)
+        XCTAssertEqual(storeB.loadUserPreferences().boostedKeywords, ["SwiftUI"])
+
+        vm.toggleTagMute("SwiftUI")
+        XCTAssertFalse(vm.userPreferences.isKeywordBoosted("SwiftUI"))
+    }
+
+    @MainActor func testExternalLibraryStoreSettingsUpdatesAutomaticallyRescoreDailyPicksViewModel() async throws {
+        let suiteName = "cc.bili.tests.dp.extSync.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defaults.removePersistentDomain(forName: suiteName)
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(
+            "DailyPicksExtSync-\(UUID().uuidString)", isDirectory: true)
+        defer {
+            defaults.removePersistentDomain(forName: suiteName)
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        let libraryStore = LibraryStore(userDefaults: defaults)
+        let sessionStore = SessionStore(keychain: KeychainStore.inMemory(service: suiteName))
+        let diskStore = DailyPicksDiskStore(directoryURL: tempDir)
+        let vm = DailyPicksViewModel(
+            api: MockDailyPicksAPIClient(failWeekly: false), libraryStore: libraryStore,
+            sessionStore: sessionStore, diskStore: diskStore, nowProvider: { Self.fixedNow })
+        await vm.loadIfNeeded()
+        XCTAssertEqual(vm.snapshot?.regionSections.first?.items.count, 3)
+
+        // Simulate changing Daily Picks settings externally from MineSettingsViews
+        libraryStore.setDailyPicksPerRegionCount(4)
+        libraryStore.setDailyPicksRecommendationStyle(.focused)
+        try await Task.sleep(nanoseconds: 80_000_000)
+
+        XCTAssertEqual(vm.snapshot?.regionSections.first?.items.count, 4)
+        XCTAssertEqual(vm.snapshot?.todayPicks.first?.scoreBreakdown?.interestMax, 46.0)
+    }
+
     private static func makeCandidate(
         bvid: String,
         tid: Int,
@@ -1091,6 +1236,7 @@ private actor MockDailyPicksAPIClient: DailyPicksAPIClientProtocol {
     private(set) var popularFetchCount = 0
     private(set) var historyFetchCount = 0
     private(set) var relatedFetchCount = 0
+    private(set) var followingVideoFetchCount = 0
     private(set) var tagFetchCount = 0
     let failWeekly: Bool
     let failFavorites: Bool
@@ -1098,6 +1244,7 @@ private actor MockDailyPicksAPIClient: DailyPicksAPIClientProtocol {
     let weeklyDelayNanoseconds: UInt64
     let videoTagsByBVID: [String: [String]]
     let extraHistorySignals: [DailyPicksSignalEntry]
+    let followingVideoCandidates: [DailyPicksCandidate]
 
     init(
         failWeekly: Bool,
@@ -1105,7 +1252,8 @@ private actor MockDailyPicksAPIClient: DailyPicksAPIClientProtocol {
         includeSignedInSignals: Bool = false,
         weeklyDelayNanoseconds: UInt64 = 0,
         videoTagsByBVID: [String: [String]] = [:],
-        extraHistorySignals: [DailyPicksSignalEntry] = []
+        extraHistorySignals: [DailyPicksSignalEntry] = [],
+        followingVideoCandidates: [DailyPicksCandidate] = []
     ) {
         self.failWeekly = failWeekly
         self.failFavorites = failFavorites
@@ -1113,6 +1261,7 @@ private actor MockDailyPicksAPIClient: DailyPicksAPIClientProtocol {
         self.weeklyDelayNanoseconds = weeklyDelayNanoseconds
         self.videoTagsByBVID = videoTagsByBVID
         self.extraHistorySignals = extraHistorySignals
+        self.followingVideoCandidates = followingVideoCandidates
     }
 
     func fetchDailyPicksHistorySignals(maxPages: Int, pageSize: Int) async throws -> [DailyPicksSignalEntry] {
@@ -1191,6 +1340,10 @@ private actor MockDailyPicksAPIClient: DailyPicksAPIClientProtocol {
     func fetchDailyPicksRelatedCandidates(seedBVID: String, limit: Int) async throws -> [DailyPicksCandidate] {
         relatedFetchCount += 1
         return []
+    }
+    func fetchDailyPicksFollowingVideoCandidates(limit: Int) async throws -> [DailyPicksCandidate] {
+        followingVideoFetchCount += 1
+        return followingVideoCandidates
     }
     func fetchDailyPicksVideoTags(aid: Int?, bvid: String?) async throws -> [String] {
         tagFetchCount += 1

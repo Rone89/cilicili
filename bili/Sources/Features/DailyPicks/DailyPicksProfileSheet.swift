@@ -9,6 +9,7 @@ struct DailyPicksProfileSheet: View {
     let onOpenOwnerSpace: (VideoOwner) -> Void
 
     @State private var selectedWindow: DailyPicksProfileWindow = .all
+    @State private var newKeywordText = ""
 
     private var summary: DailyPicksProfileSummary {
         viewModel.profileSummary(for: selectedWindow)
@@ -32,6 +33,7 @@ struct DailyPicksProfileSheet: View {
 
                     recommendationStyleSection
                     pinnedRegionsCatalogSection
+                    boostedKeywordsSection
 
                     if summary.totalSignalCount == 0 {
                         emptyStateCard
@@ -164,6 +166,91 @@ struct DailyPicksProfileSheet: View {
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+
+    private var boostedKeywordsSection: some View {
+        let keywords = viewModel.userPreferences.boostedKeywords
+        let trimmedInput = newKeywordText.trimmingCharacters(in: .whitespacesAndNewlines)
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label("想看主题词", systemImage: "text.badge.plus")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                Spacer()
+                Text("已添加 \(keywords.count)/\(DailyPicksUserPreferences.maxBoostedKeywords)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+            }
+
+            HStack(spacing: 8) {
+                TextField("输入想看关键词，如 SwiftUI、纪录片", text: $newKeywordText)
+                    .textFieldStyle(.plain)
+                    .font(.subheadline)
+                    .submitLabel(.done)
+                    .onSubmit {
+                        submitNewKeyword()
+                    }
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 38)
+                    .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .accessibilityIdentifier("dailyPicks.profile.keywordField")
+
+                Button {
+                    submitNewKeyword()
+                } label: {
+                    Text("添加")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(trimmedInput.count >= 2 ? .white : .secondary)
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: 38)
+                        .background(
+                            trimmedInput.count >= 2 ? appTintColor : Color(.tertiarySystemFill),
+                            in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .disabled(trimmedInput.count < 2)
+                .accessibilityIdentifier("dailyPicks.profile.keywordAdd")
+            }
+
+            if !keywords.isEmpty {
+                DailyPicksTagFlowLayout(horizontalSpacing: 8, verticalSpacing: 8) {
+                    ForEach(keywords, id: \.self) { keyword in
+                        Button {
+                            viewModel.removeBoostedKeyword(keyword)
+                        } label: {
+                            HStack(spacing: 4) {
+                                Text(keyword)
+                                    .font(.footnote.weight(.semibold))
+                                    .foregroundStyle(softBadgeTextColor)
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.caption2)
+                                    .foregroundStyle(softBadgeTextColor.opacity(0.75))
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(appTintColor.opacity(0.13), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("移除想看主题词 \(keyword)")
+                    }
+                }
+            } else {
+                Text("命中主题词的视频会获得主动加权并标注「关注主题」，轻点胶囊即可移除。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+
+    private func submitNewKeyword() {
+        if viewModel.addBoostedKeyword(newKeywordText) {
+            newKeywordText = ""
+        }
     }
 
     private var emptyStateCard: some View {
@@ -306,6 +393,40 @@ struct DailyPicksProfileSheet: View {
                     .buttonStyle(.plain)
                     .accessibilityLabel(isMuted ? "已减少推荐标签 \(tag.name)，轻点恢复" : "标签 \(tag.name)，轻点减少推荐")
                 }
+            }
+
+            let visibleTagKeys = Set(insights.topTags.map { DailyPicksProfileBuilder.normalizedTagKey($0.name) })
+            let extraMutedTags = viewModel.negativeFeedback.penalizedKeywordWeights
+                .filter { $0.value >= 0.99 && !visibleTagKeys.contains(DailyPicksProfileBuilder.normalizedTagKey($0.key)) }
+                .map(\.key)
+                .sorted()
+            if !extraMutedTags.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("已单独减少推荐的标签（轻点恢复）")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    DailyPicksTagFlowLayout(horizontalSpacing: 8, verticalSpacing: 8) {
+                        ForEach(extraMutedTags, id: \.self) { tag in
+                            Button {
+                                viewModel.toggleTagMute(tag)
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "arrow.uturn.backward")
+                                        .font(.caption2.weight(.semibold))
+                                    Text(tag)
+                                        .font(.footnote)
+                                        .strikethrough()
+                                }
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(Color(.tertiarySystemFill), in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                .padding(.top, 4)
             }
         }
         .padding(14)

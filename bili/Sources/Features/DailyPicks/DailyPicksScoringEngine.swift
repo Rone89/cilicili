@@ -43,6 +43,8 @@ nonisolated struct DailyPicksInterestProfile: Equatable, Sendable {
     let regionWeights: [Int: Double]
     /// Normalized 0...1 affinity per UP mid.
     let ownerWeights: [Int: Double]
+    /// Dominant primary region ID per UP mid inferred from watched/saved history (used when dynamic uploads omit `tid`).
+    let ownerPrimaryRegionIDs: [Int: Int]
     /// Explicitly followed UP mids.
     let followedOwnerMIDs: Set<Int>
     /// Normalized 0...1 affinity per real Bilibili tag (lowercased ASCII / exact CJK key).
@@ -59,8 +61,8 @@ nonisolated struct DailyPicksInterestProfile: Equatable, Sendable {
     let summary: DailyPicksProfileSummary
 
     static let empty = DailyPicksInterestProfile(
-        regionWeights: [:], ownerWeights: [:], followedOwnerMIDs: [], realTagWeights: [:], realTagDisplayNames: [:],
-        keywordWeights: [:], watchedBVIDs: [], preferredDurationSeconds: nil,
+        regionWeights: [:], ownerWeights: [:], ownerPrimaryRegionIDs: [:], followedOwnerMIDs: [], realTagWeights: [:],
+        realTagDisplayNames: [:], keywordWeights: [:], watchedBVIDs: [], preferredDurationSeconds: nil,
         summary: DailyPicksProfileSummary(
             historySampleCount: 0, favoriteCount: 0, watchLaterCount: 0, followingCount: 0, topRegionTitles: [],
             preferredDurationSeconds: nil, insights: .empty))
@@ -218,6 +220,7 @@ nonisolated enum DailyPicksProfileBuilder {
         var rawRegionScores: [Int: Double] = [:]
         var regionSampleCounts: [Int: Int] = [:]
         var rawOwnerScores: [Int: Double] = [:]
+        var ownerRegionTallies: [Int: [Int: Double]] = [:]
         var ownerSampleCounts: [Int: Int] = [:]
         var ownerNames: [Int: String] = [:]
         var rawRealTagScores: [String: Double] = [:]
@@ -293,6 +296,9 @@ nonisolated enum DailyPicksProfileBuilder {
             }
             if let mid = signal.ownerMID, mid > 0 {
                 rawOwnerScores[mid, default: 0] += weight * (signal.kind == .following ? 1.2 : 1.0)
+                if region.id > 0 {
+                    ownerRegionTallies[mid, default: [:]][region.id, default: 0] += weight
+                }
                 if signal.kind != .following {
                     ownerSampleCounts[mid, default: 0] += 1
                 }
@@ -415,9 +421,17 @@ nonisolated enum DailyPicksProfileBuilder {
             preferredDurationSeconds: preferredDuration,
             insights: insights)
 
+        let ownerPrimaryRegionIDs: [Int: Int] = ownerRegionTallies.compactMapValues { counts in
+            counts.max { lhs, rhs in
+                if abs(lhs.value - rhs.value) > 0.0001 { return lhs.value < rhs.value }
+                return lhs.key > rhs.key
+            }?.key
+        }
+
         return DailyPicksInterestProfile(
             regionWeights: normalizedRegions,
             ownerWeights: normalizedOwners,
+            ownerPrimaryRegionIDs: ownerPrimaryRegionIDs,
             followedOwnerMIDs: followedOwnerMIDs,
             realTagWeights: normalizedRealTags,
             realTagDisplayNames: realTagDisplayNames,
@@ -860,12 +874,23 @@ nonisolated enum DailyPicksScoringEngine {
         now: Date
     ) -> DailyPicksScoredVideo {
         let budgets = styleBudgets(for: style)
-        let region = DailyPicksRegion.resolve(tid: candidate.tid, tname: candidate.tname)
+        let ownerMID = candidate.video.ownerMID ?? 0
+        let resolvedRegion = DailyPicksRegion.resolve(tid: candidate.tid, tname: candidate.tname)
+        let region: DailyPicksRegion = {
+            if resolvedRegion.id > 0 { return resolvedRegion }
+            if ownerMID > 0, let inferredID = profile.ownerPrimaryRegionIDs[ownerMID],
+                let inferred = DailyPicksRegion.primary(for: inferredID)
+            {
+                return inferred
+            }
+            return resolvedRegion
+        }()
         let isPinnedRegion = region.id > 0 && userPreferences.isRegionPinned(region.id)
         let regionAffinity = region.id > 0 ? (profile.regionWeights[region.id] ?? 0) : 0
-        let ownerMID = candidate.video.ownerMID ?? 0
         let ownerAffinity = ownerMID > 0 ? (profile.ownerWeights[ownerMID] ?? 0) : 0
-        let isFollowedOwner = ownerMID > 0 && profile.followedOwnerMIDs.contains(ownerMID)
+        let isFollowedOwner =
+            (ownerMID > 0 && profile.followedOwnerMIDs.contains(ownerMID))
+            || candidate.sources.contains(.followingFeed)
 
         let titleTokens = DailyPicksProfileBuilder.extractKeywords(from: candidate.video.title)
         let candidateTagKeys = candidate.tags.map(DailyPicksProfileBuilder.normalizedTagKey)
@@ -941,6 +966,9 @@ nonisolated enum DailyPicksScoringEngine {
         if candidate.sources.contains(.weekly) {
             authorityRatio = max(authorityRatio, 0.88)
         }
+        if candidate.sources.contains(.followingFeed) {
+            authorityRatio = max(authorityRatio, 0.72)
+        }
         if candidate.sources.contains(.popular) {
             authorityRatio = max(authorityRatio, 0.62)
         }
@@ -984,8 +1012,25 @@ nonisolated enum DailyPicksScoringEngine {
             }
         }
 
-        // Active positive boost for user-pinned regions
+        // Active positive boost for user-pinned regions and custom boosted topic keywords
         let pinBoost = isPinnedRegion ? 7.0 : 0.0
+        var matchedBoostedKeyword: String?
+        if !userPreferences.boostedKeywords.isEmpty {
+            let lowerTitle = candidate.video.title.lowercased()
+            let lowerTName = (candidate.tname ?? "").lowercased()
+            let lowerTags = candidate.tags.map { $0.lowercased() }
+            for keyword in userPreferences.boostedKeywords {
+                let lowerKW = keyword.lowercased()
+                if lowerTitle.contains(lowerKW)
+                    || lowerTName.contains(lowerKW)
+                    || lowerTags.contains(where: { $0.contains(lowerKW) })
+                {
+                    matchedBoostedKeyword = keyword
+                    break
+                }
+            }
+        }
+        let keywordBoost = matchedBoostedKeyword != nil ? 10.0 : 0.0
 
         // Local negative feedback penalties (demote penalized regions, UPs, and disliked topics/tags).
         var negativePenalty = 0.0
@@ -1001,6 +1046,7 @@ nonisolated enum DailyPicksScoringEngine {
             let lowerTitle = candidate.video.title.lowercased()
             var matchedPenalty = 0.0
             for (keyword, penaltyWeight) in negativeFeedback.penalizedKeywordWeights {
+                if userPreferences.isKeywordBoosted(keyword) { continue }
                 if allSemanticTokens.contains(keyword) || lowerTitle.contains(keyword.lowercased()) {
                     matchedPenalty += penaltyWeight
                 }
@@ -1008,7 +1054,7 @@ nonisolated enum DailyPicksScoringEngine {
             negativePenalty += min(1.8, matchedPenalty) * 12.0
         }
 
-        let adjustmentTotal = durationAdjustment + pinBoost - negativePenalty
+        let adjustmentTotal = durationAdjustment + pinBoost + keywordBoost - negativePenalty
         let finalScore = max(
             0,
             min(
@@ -1023,13 +1069,19 @@ nonisolated enum DailyPicksScoringEngine {
             ownerAffinity: ownerAffinity,
             isFollowedOwner: isFollowedOwner,
             isPinnedRegion: isPinnedRegion,
+            matchedBoostedKeyword: matchedBoostedKeyword,
             matchedRealTag: bestMatchedRealTag,
             growthMetric: growthMetric,
             favRate: favRate,
             coinRate: coinRate)
 
         var explainHighlights: [String] = []
-        if isFollowedOwner {
+        if let matchedBoostedKeyword {
+            explainHighlights.append("命中你的想看主题词「\(matchedBoostedKeyword)」（主动加权）")
+        }
+        if candidate.sources.contains(.followingFeed) {
+            explainHighlights.append("来自你关注的 UP 主最新投稿")
+        } else if isFollowedOwner {
             explainHighlights.append("已关注的 UP 主")
         } else if ownerAffinity >= 0.45 {
             explainHighlights.append("近期高频观看的 UP 主")
@@ -1100,11 +1152,18 @@ nonisolated enum DailyPicksScoringEngine {
         ownerAffinity: Double,
         isFollowedOwner: Bool,
         isPinnedRegion: Bool,
+        matchedBoostedKeyword: String?,
         matchedRealTag: (name: String, weight: Double)?,
         growthMetric: DailyPicksGrowthMetric?,
         favRate: Double,
         coinRate: Double
     ) -> String {
+        if let matchedBoostedKeyword {
+            return "关注主题 · \(matchedBoostedKeyword)"
+        }
+        if candidate.sources.contains(.followingFeed) {
+            return "关注新作"
+        }
         if isFollowedOwner {
             return "关注的 UP"
         }

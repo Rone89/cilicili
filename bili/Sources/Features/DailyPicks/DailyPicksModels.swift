@@ -79,13 +79,13 @@ nonisolated struct DailyPicksRegion: Identifiable, Hashable, Codable, Sendable {
 
     /// Fallback matching from Bilibili `tname` / history `tag_name` strings when `tid` is absent or newly added.
     private static let nameKeywordToPrimaryID: [(keywords: [String], id: Int)] = [
-        (["数码", "电脑", "软件", "硬件", "极客", "科技", "AI", "人工智能", "编程", "开发", "手机", "装机"], 188),
-        (["科学", "科普", "人文", "历史", "财经", "商业", "校园", "职业", "职场", "野生技术", "知识", "社科", "设计"], 36),
-        (["单机", "电竞", "手机游戏", "网络游戏", "桌游", "音游", "游戏", "Mugen", "GMV"], 4),
-        (["搞笑", "日常", "家居", "手工", "绘画", "出行", "生活", "VLOG", "vlog", "亲子"], 160),
+        (["数码", "电脑", "软件", "硬件", "极客", "科技", "科技猎手", "AI", "人工智能", "编程", "开发", "手机", "装机"], 188),
+        (["科学", "科普", "人文", "历史", "人文社科", "财经", "财经商业", "商业", "校园", "职业", "职场", "野生技术", "知识", "社科", "设计"], 36),
+        (["单机", "电竞", "电子竞技", "手机游戏", "网络游戏", "桌游", "音游", "游戏", "Mugen", "GMV"], 4),
+        (["搞笑", "日常", "家居", "手工", "绘画", "出行", "户外", "摄影", "生活", "VLOG", "vlog", "亲子"], 160),
         (["美食", "探店", "测评", "做饭", "烘焙", "厨艺", "田园美食"], 211),
         (["影视", "电影", "剧集", "预告", "影评", "短片", "配音"], 181),
-        (["音乐", "翻唱", "演奏", "MV", "乐评", "原创音乐", "VOCALOID", "电音", "说唱"], 3),
+        (["音乐", "翻唱", "演奏", "乐器", "MV", "乐评", "原创音乐", "VOCALOID", "电音", "说唱"], 3),
         (["动画", "MAD", "AMV", "MMD", "手书", "动漫", "二次元", "特摄", "手办"], 1),
         (["番剧", "连载动画", "完结动画"], 13),
         (["国创", "国产动画", "国产原创", "布袋戏"], 167),
@@ -132,6 +132,7 @@ nonisolated enum DailyPicksSourceKind: Hashable, Codable, Sendable {
     case weekly
     case recommend
     case related
+    case followingFeed
 
     var shortLabel: String {
         switch self {
@@ -141,6 +142,7 @@ nonisolated enum DailyPicksSourceKind: Hashable, Codable, Sendable {
         case .weekly: "每周必看"
         case .recommend: "推荐"
         case .related: "延伸"
+        case .followingFeed: "关注新作"
         }
     }
 }
@@ -870,26 +872,54 @@ nonisolated struct DailyPicksNegativeFeedback: Codable, Equatable, Sendable {
     }
 }
 
-/// Active positive local preferences (e.g. user-pinned primary regions that always receive chart priority and top placement).
+/// Active positive local preferences (user-pinned primary regions and custom boosted topic keywords).
 nonisolated struct DailyPicksUserPreferences: Codable, Equatable, Sendable {
     static let maxPinnedRegions = 4
+    static let maxBoostedKeywords = 8
     static let empty = DailyPicksUserPreferences()
 
     var pinnedRegionIDs: [Int]
+    var boostedKeywords: [String]
 
-    init(pinnedRegionIDs: [Int] = []) {
-        var unique: [Int] = []
-        for id in pinnedRegionIDs where id > 0 && DailyPicksRegion.primary(for: id)?.id == id && !unique.contains(id) {
-            unique.append(id)
-            if unique.count >= Self.maxPinnedRegions { break }
+    init(pinnedRegionIDs: [Int] = [], boostedKeywords: [String] = []) {
+        var uniqueRegions: [Int] = []
+        for id in pinnedRegionIDs where id > 0 && DailyPicksRegion.primary(for: id)?.id == id && !uniqueRegions.contains(id) {
+            uniqueRegions.append(id)
+            if uniqueRegions.count >= Self.maxPinnedRegions { break }
         }
-        self.pinnedRegionIDs = unique
+        self.pinnedRegionIDs = uniqueRegions
+
+        var uniqueKeywords: [String] = []
+        var seenLower = Set<String>()
+        for raw in boostedKeywords {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard trimmed.count >= 2, trimmed.count <= 16 else { continue }
+            let key = trimmed.lowercased()
+            if seenLower.insert(key).inserted {
+                uniqueKeywords.append(trimmed)
+                if uniqueKeywords.count >= Self.maxBoostedKeywords { break }
+            }
+        }
+        self.boostedKeywords = uniqueKeywords
     }
 
-    var isEmpty: Bool { pinnedRegionIDs.isEmpty }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let decodedRegions = (try? c.decodeIfPresent([Int].self, forKey: .pinnedRegionIDs)) ?? []
+        let decodedKeywords = (try? c.decodeIfPresent([String].self, forKey: .boostedKeywords)) ?? []
+        self.init(pinnedRegionIDs: decodedRegions, boostedKeywords: decodedKeywords)
+    }
+
+    var isEmpty: Bool { pinnedRegionIDs.isEmpty && boostedKeywords.isEmpty }
 
     func isRegionPinned(_ regionID: Int) -> Bool {
         pinnedRegionIDs.contains(regionID)
+    }
+
+    func isKeywordBoosted(_ keyword: String) -> Bool {
+        let lower = keyword.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !lower.isEmpty else { return false }
+        return boostedKeywords.contains(where: { $0.lowercased() == lower })
     }
 
     @discardableResult
@@ -908,6 +938,25 @@ nonisolated struct DailyPicksUserPreferences: Codable, Equatable, Sendable {
 
     mutating func unpinRegion(_ regionID: Int) {
         pinnedRegionIDs.removeAll { $0 == regionID }
+    }
+
+    @discardableResult
+    mutating func addBoostedKeyword(_ raw: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count >= 2, trimmed.count <= 16 else { return nil }
+        let lower = trimmed.lowercased()
+        boostedKeywords.removeAll { $0.lowercased() == lower }
+        boostedKeywords.insert(trimmed, at: 0)
+        if boostedKeywords.count > Self.maxBoostedKeywords {
+            boostedKeywords.removeLast(boostedKeywords.count - Self.maxBoostedKeywords)
+        }
+        return trimmed
+    }
+
+    mutating func removeBoostedKeyword(_ raw: String) {
+        let lower = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !lower.isEmpty else { return }
+        boostedKeywords.removeAll { $0.lowercased() == lower }
     }
 }
 

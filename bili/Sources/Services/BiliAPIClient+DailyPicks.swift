@@ -10,6 +10,7 @@ nonisolated protocol DailyPicksAPIClientProtocol: Sendable {
     func fetchDailyPicksWeeklyMustWatchCandidates() async throws -> [DailyPicksCandidate]
     func fetchDailyPicksRecommendCandidates(limit: Int) async throws -> [DailyPicksCandidate]
     func fetchDailyPicksRelatedCandidates(seedBVID: String, limit: Int) async throws -> [DailyPicksCandidate]
+    func fetchDailyPicksFollowingVideoCandidates(limit: Int) async throws -> [DailyPicksCandidate]
     func fetchDailyPicksVideoTags(aid: Int?, bvid: String?) async throws -> [String]
     func addDailyPickToWatchLater(aid: Int) async throws
 }
@@ -31,6 +32,7 @@ nonisolated private struct DailyPicksRawVideoDTO: Decodable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case bvid, aid, id, tid, tname, title, pic, desc, duration, pubdate, cid, owner, stat
+        case tidV2 = "tid_v2", tnameV2 = "tname_v2"
         case isUpowerExclusive = "is_upower_exclusive", isUpowerPlay = "is_upower_play"
         case isUpowerPreview = "is_upower_preview", isChargeVideo = "is_charge_video"
         case isChargingArc = "is_charging_arc", chargingPay = "charging_pay", elecArcType = "elec_arc_type"
@@ -40,8 +42,11 @@ nonisolated private struct DailyPicksRawVideoDTO: Decodable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         bvid = try c.decodeIfPresent(String.self, forKey: .bvid)?.trimmedNil ?? ""
         aid = c.lossyInt(.aid, .id)
-        tid = c.lossyInt(.tid)
-        tname = try c.decodeIfPresent(String.self, forKey: .tname)?.trimmedNil
+        let primaryTID = c.lossyInt(.tid)
+        tid = (primaryTID ?? 0) > 0 ? primaryTID : c.lossyInt(.tidV2)
+        let rawTName = try c.decodeIfPresent(String.self, forKey: .tname)?.trimmedNil
+        let rawTNameV2 = try c.decodeIfPresent(String.self, forKey: .tnameV2)?.trimmedNil
+        tname = rawTName ?? rawTNameV2
         title = (try c.decodeIfPresent(String.self, forKey: .title) ?? "").removingHTMLTags()
         pic = try c.decodeIfPresent(String.self, forKey: .pic)?.normalizedBiliURL()
         desc = try c.decodeIfPresent(String.self, forKey: .desc)
@@ -118,6 +123,45 @@ nonisolated private struct DailyPicksWeeklyOnePayload: Decodable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         subject = try c.decodeIfPresent(String.self, forKey: .subject)
         list = try c.decodeIfPresent([DailyPicksRawVideoDTO].self, forKey: .list) ?? []
+    }
+}
+
+nonisolated private struct DailyPicksWatchLaterPayload: Decodable, Sendable {
+    struct Item: Decodable, Sendable {
+        let bvid: String?
+        let aid: Int?
+        let title: String
+        let tid: Int?
+        let tname: String?
+        let duration: Int?
+        let addAt: Int?
+        let owner: VideoOwner?
+
+        enum CodingKeys: String, CodingKey {
+            case bvid, aid, title, tid, tname, duration, owner
+            case addAt = "add_at", tnameV2 = "tname_v2"
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            bvid = try c.decodeIfPresent(String.self, forKey: .bvid)?.trimmedNil
+            aid = c.lossyInt(.aid)
+            title = (try c.decodeIfPresent(String.self, forKey: .title) ?? "").removingHTMLTags()
+            tid = c.lossyInt(.tid)
+            let rawTName = try c.decodeIfPresent(String.self, forKey: .tname)?.trimmedNil
+            let rawTNameV2 = try c.decodeIfPresent(String.self, forKey: .tnameV2)?.trimmedNil
+            tname = rawTName ?? rawTNameV2
+            duration = c.lossyInt(.duration)
+            addAt = c.lossyInt(.addAt)
+            owner = try c.decodeIfPresent(VideoOwner.self, forKey: .owner)
+        }
+    }
+
+    let list: [Item]
+    enum CodingKeys: String, CodingKey { case list }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        list = try c.decodeIfPresent([Item].self, forKey: .list) ?? []
     }
 }
 
@@ -272,6 +316,35 @@ extension BiliAPIClient: DailyPicksAPIClientProtocol {
     }
 
     func fetchDailyPicksWatchLaterSignals() async throws -> [DailyPicksSignalEntry] {
+        let context = await accountLibraryRequestContext(purpose: .historyRead)
+        guard context.isLoggedIn else { return [] }
+        let response: BiliResponse<DailyPicksWatchLaterPayload> = try await get(
+            base: baseURL,
+            path: "/x/v2/history/toview",
+            query: [:],
+            userAgent: Self.webUserAgent,
+            cookieHeader: context.cookieHeader,
+            responseCachePolicy: .brief)
+        try response.checkCode()
+        let items = response.payload?.list ?? []
+        if !items.isEmpty {
+            return items.prefix(35).map { item in
+                let savedAt =
+                    (item.addAt ?? 0) > 0 ? Date(timeIntervalSince1970: TimeInterval(item.addAt!)) : Date()
+                return DailyPicksSignalEntry(
+                    bvid: item.bvid,
+                    aid: item.aid,
+                    title: item.title,
+                    ownerMID: item.owner?.mid,
+                    ownerName: item.owner?.name,
+                    tid: item.tid,
+                    tname: item.tname,
+                    duration: item.duration,
+                    timestamp: savedAt,
+                    completionRatio: nil,
+                    kind: .watchLater)
+            }
+        }
         let entries = try await fetchAccountWatchLater()
         return entries.prefix(30).map { entry in
             DailyPicksSignalEntry(
@@ -398,17 +471,67 @@ extension BiliAPIClient: DailyPicksAPIClientProtocol {
     }
 
     func fetchDailyPicksRelatedCandidates(seedBVID: String, limit: Int = 16) async throws -> [DailyPicksCandidate] {
-        let items = try await fetchVideoRelated(bvid: seedBVID)
-        return items.prefix(max(1, limit)).compactMap { video in
-            guard !video.bvid.isEmpty else { return nil }
-            return DailyPicksCandidate(
-                video: DailyPicksStoredVideo(video: video),
-                tid: nil,
-                tname: nil,
-                sources: [.related],
-                rankPosition: nil,
-                weeklyIssueTitle: nil)
+        let context = await videoContentRequestContext()
+        let idParam = BiliVideoID.webViewIdentifierQueryItem(for: seedBVID)
+        let response: BiliResponse<[DailyPicksRawVideoDTO]> = try await get(
+            base: baseURL,
+            path: "/x/web-interface/archive/related",
+            query: [idParam.key: idParam.value, "pn": "1", "ps": String(min(max(limit, 8), 30))],
+            userAgent: Self.webUserAgent,
+            cookieHeader: context.guestModeCookieHeader,
+            responseCachePolicy: .short)
+        try response.checkCode()
+        return (response.payload ?? []).prefix(max(1, limit)).compactMap { $0.toCandidate(source: .related) }
+    }
+
+    func fetchDailyPicksFollowingVideoCandidates(limit: Int = 18) async throws -> [DailyPicksCandidate] {
+        let feed = try await fetchDynamicFeed(offset: nil, kind: .video, bypassCache: false)
+        let cutoff = Int(Date().addingTimeInterval(-14 * 86_400).timeIntervalSince1970)
+        var results: [DailyPicksCandidate] = []
+        for item in feed.items ?? [] {
+            guard results.count < max(1, limit) else { break }
+            guard let dynamic = item.modules?.moduleDynamic,
+                !dynamic.containsGoodsPromotion,
+                !dynamic.containsDynamicAdPromotion,
+                let archive = dynamic.major?.archive,
+                !archive.isChargingExclusive,
+                let bvid = archive.bvid?.trimmedNil, !bvid.isEmpty,
+                let title = archive.title?.trimmedNil, !title.isEmpty
+            else { continue }
+            let author = item.modules?.moduleAuthor
+            let pubTS = author?.pubTS
+            if let pubTS, pubTS > 0, pubTS < cutoff { continue }
+            let stat = VideoStat(
+                view: archive.stat?.play,
+                danmaku: archive.stat?.danmaku,
+                reply: archive.stat?.reply ?? item.modules?.moduleStat?.comment?.count ?? item.modules?.moduleStat?.reply?.count,
+                like: archive.stat?.like ?? item.modules?.moduleStat?.like?.count,
+                coin: archive.stat?.coin,
+                favorite: archive.stat?.favorite)
+            let video = VideoItem(
+                bvid: bvid,
+                aid: archive.aid,
+                title: title.removingHTMLTags(),
+                pic: archive.cover?.normalizedBiliURL(),
+                desc: archive.desc,
+                duration: archive.duration,
+                pubdate: pubTS,
+                owner: author?.owner,
+                stat: stat,
+                cid: nil,
+                pages: nil,
+                dimension: nil,
+                isChargingExclusive: false)
+            results.append(
+                DailyPicksCandidate(
+                    video: DailyPicksStoredVideo(video: video),
+                    tid: nil,
+                    tname: nil,
+                    sources: [.followingFeed],
+                    rankPosition: nil,
+                    weeklyIssueTitle: nil))
         }
+        return results
     }
 
     func fetchDailyPicksVideoTags(aid: Int?, bvid: String?) async throws -> [String] {

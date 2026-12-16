@@ -861,6 +861,28 @@ struct MineHomeSettingsSection: View {
                 "封面显示播放量", get: { libraryStore.showsVideoCoverStats }, set: { libraryStore.setShowsVideoCoverStats($0) }
             ).accessibilityIdentifier("settings.display.videoCoverStats")
         }
+        Section("每日必看") {
+            MineSettingsMenuPicker(
+                "推荐风格",
+                info: "调整「每日必看」在个人偏好、互动口碑与破圈探索之间的权重分配。",
+                get: { libraryStore.dailyPicksRecommendationStyle },
+                set: { libraryStore.setDailyPicksRecommendationStyle($0) }
+            ) {
+                ForEach(DailyPicksRecommendationStyle.allCases) { style in
+                    Text(style.title).tag(style)
+                }
+            }.accessibilityIdentifier("settings.dailyPicks.style")
+            MineSettingsMenuPicker(
+                "每个分区推荐条数",
+                info: "控制「每日必看」中每个兴趣分区展示的视频条数（2–5 条）。",
+                get: { libraryStore.dailyPicksPerRegionCount },
+                set: { libraryStore.setDailyPicksPerRegionCount($0) }
+            ) {
+                ForEach(DailyPicksScoringConfiguration.validItemsPerRegionRange, id: \.self) { count in
+                    Text("每区 \(count) 条").tag(count)
+                }
+            }.accessibilityIdentifier("settings.dailyPicks.itemsPerRegion")
+        }
         Section("动态") {
             DynamicFeedDefaultLayoutPicker(libraryStore: libraryStore) {
                 MineSettingsLabel("动态页默认样式", info: "每次打开或切回动态页时默认使用的布局（经典列表、瀑布流、等高网格）；页内右上角仍可临时切换。")
