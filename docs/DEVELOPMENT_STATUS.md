@@ -30,10 +30,12 @@
      - `viewWillTransition` 将「视频流」态保活扩展至 `.pad`；详情页返回「视频流」入口（`portraitFeedEntry` 与 `enterPortraitFeedPresentationIfPossible`）在 `allowsVerticalPaging` / `returnsToPortraitSwipeFeedOnPop` 场景下同步放行 iPad；`handlePortraitFeedPlaybackEndIfNeeded` 在 iPad 与 Duo 展开横屏下正确判定 `isPortraitPlayerOnScreen = true`。
   3. **补充单元测试**（`biliTests/PortraitPlaybackModeTests.swift`）：
      - 新增 `testPortraitSwipeFeedSupportsIPadInAllOrientationsAndWindowSizes`，覆盖 iPad 竖屏、横屏、窄分屏、零尺寸保护、iPhone 竖屏、Duo 展开横屏及普通 iPhone 横屏场景。
-- **已验证结果**（共享 `Xcode-27` 缓存，Build `1022`）：
+- **已验证与已安装结果**（共享 `Xcode-27` 缓存，Build `1022`）：
   - **单元测试**（`iPhone Duo` 模拟器）：`PortraitPlaybackModeTests`、`HomeFeedModeSwitchTests`（8/8）与 `DailyPicksTests`（34/34）共 **106/107 PASSED**，新增 `testPortraitSwipeFeedSupportsIPadInAllOrientationsAndWindowSizes` 与既有 `testEnvironmentOnlyAllowsUprightPhones` 均通过（仅 1 例既有暗色模拟器外观断言 `testPortraitFeedNativeGlassBarsResolveDarkTraitAndStayDarkInLightMode` 报 `rawValue: 2 != 1`，与本轮改动无关）。
+  - **`iPhone Duo` 模拟器**（iOS 27.1，UDID `04780036-FD65-4893-BEC1-1401DD821C06`）：已保持 Build `2.2.1 (1022)` 完成全架构 `Debug-iphonesimulator/bili.app` 编译，安装并拉起运行（`cc.bili`），已打开 `DeviceHub.app`。
+  - **`iPad` 模拟器受阻说明**：当前本机仅安装了 `iOS 27.1 (24A94401)` 预览运行时，其 `supportedDeviceTypes` 仅包含 `iPhone Duo`（`iPad` 机型数为 `0`），既有 `cilicili-iPad-Pro-13` 所绑定的 `iOS 27.0` 运行时已不在本机；需先在 Xcode Settings → Components 下载标准 iOS/iPadOS 运行时（如 `iOS 27.0`）后方可部署运行 iPad 模拟器（Build `1022` 的全架构模拟器包已就绪可直接安装）。
 - **待设备验收与分支同步说明**：
-  - 待在 iPad 真机/模拟器（竖屏、横屏与分屏）目视验收「视频流」进入、上下滑切集、详情互跳及播完自动切下一条。
+  - 待在 `iPhone Duo` 模拟器（已部署 Build `1022`）及后续补装标准运行时后的 iPad 模拟器 / iPad 真机目视验收「视频流」与每日必看优化。
   - 真机 `RCe2027` 当前运行 Build `2.2.1 (1021)`；本缺陷同样存在于主分支 `main` 的 `v2.2.1` 基线，待用户指令决定是否独立 cherry-pick 回 `main` 发布热修版本。
 
 ### 本轮更新（2026-12-16：全应用液态玻璃通用按钮去主题色、每日必看布局实时同步首页布局、下拉/再点首页回顶刷新换一批，以及顶栏改回头像按钮 + 每日必看设置，Build 1021）
