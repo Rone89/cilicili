@@ -1,12 +1,12 @@
 # 开发接续状态
 
-更新于 2026-12-16（Asia/Shanghai）。本文件记录 `v2.0.3` 以来的活跃开发里程碑、测试结论与发布状态；`v2.0.3` 之前的早期历史记录已完整归档至 [DEVELOPMENT_STATUS_ARCHIVE.md](archive/DEVELOPMENT_STATUS_ARCHIVE.md)，历史专项排障/实验文档归档在 [docs/archive/](archive/)。
+更新于 2026-12-17（Asia/Shanghai）。本文件记录 `v2.0.3` 以来的活跃开发里程碑、测试结论与发布状态；`v2.0.3` 之前的早期历史记录已完整归档至 [DEVELOPMENT_STATUS_ARCHIVE.md](archive/DEVELOPMENT_STATUS_ARCHIVE.md)，历史专项排障/实验文档归档在 [docs/archive/](archive/)。
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 与 `origin/main` 同步于 `v2.2.1`（Build `1008`，标签 `v2.2.1`）
-- **当前最新版本**：`2.2.1`（Build `1008`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.1
-- **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`22.51 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`7f551c00f3f7fa5ac17bf11d489d9b94780ec35b4c922f37b9990ca7818d1122`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 与 `origin/main` 同步于 `v2.2.2`（Build `1023`，标签 `v2.2.2`）
+- **当前最新版本**：`2.2.2`（Build `1023`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.2
+- **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`23.58 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`bd57fff242e6ccbfbdfeaf17c4c42a68b0be59c174cf4068da3db01e7808c825`）
 - **开发环境与约束**：
   - Xcode `27.1`，共享缓存 `build/DerivedData/Xcode-27`（通过 `python3 Scripts/build-cache.py run -- ...` 持锁复用）
   - 默认本地测试模拟器：`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`）；`iPhone Duo`（iOS 27.1，UDID `04780036-FD65-4893-BEC1-1401DD821C06`）仅在明确要求测试 Duo 时使用
@@ -15,7 +15,19 @@
 
 ---
 
-## 近期开发与发版记录（v2.0.3 – v2.2.1）
+## 近期开发与发版记录（v2.0.3 – v2.2.2）
+
+### 正式发版（2026-12-17：发布 `v2.2.2` / Build `1023`——全新纯本地「每日必看」推荐系统、全应用液态玻璃通用按钮单色统一与 iPad 视频流进入修复）
+- **分支与版本**：主分支 `main` 快进合入 `feat/daily-picks-mvp`（`a4b2df87..1a286cb0`），全部 6 处目标配置同步升级至 `MARKETING_VERSION = 2.2.2`、`CURRENT_PROJECT_VERSION = 1023`，标签 `v2.2.2` 推送至 GitHub 并发布 Release。
+- **版本核心交付**：
+  1. **全新纯本地「每日必看」首页频道**：零第三方服务器、零账号数据上传，在端侧融合观看历史、收藏、稍后再看、关注新作、全站热门、每周必看、24h 增长榜与双种子相关延伸生成每日精选；内置推荐风格（精准贴合/均衡精选/破圈探索）、时长筛选、候选池零网络多词快搜、今日必看一键沉浸连刷与批量稍后再看、7 天往期日报归档、互动标签画像与想看主题词/置顶分区、自然周观看周报与 3x Retina 海报分享、纯本机每日定时提醒，以及 Apple HIG 方案 A 日报刊头精修、首页布局实时同步、下拉/再点首页回顶换一批与顶栏头像+单色 `gear` 每日必看设置。
+  2. **全应用液态玻璃通用按钮单色统一**：清理弹窗顶栏、收藏/稍后再看排序与多选操作栏、浮层玻璃胶囊提示、私信附件/发送图标、评论输入条转发图标与全屏清透玻璃锁屏按钮的主题色染色，同时保留视频详情、视频流与专栏底栏的「已点赞/已投币/已收藏」选中态主题色高亮。
+  3. **修复 iPad 无法进入「视频流」**：拆分专用 `isPortraitSwipeFeedEligibleEnvironment` 策略放行 iPad 全方向与任意分屏/台前调度窗口，同时补齐 iPad 旋转缩放保活、详情返回视频流与横屏下「播完自动切到下一条」支持。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1023`）：
+  - **单元测试**（`iPhone Duo` 模拟器）：`DailyPicksTests`（34/34）、`HomeFeedModeSwitchTests`（8/8）、`HomeFeedImagePrefetchPolicyTests`（4/4）、`AppleHIGPartFifteenCraftTests`（4/4）、`AppleHIGPartTwentyOneCraftTests`（4/4）与 `PortraitPlaybackModeTests`（iPad 及直屏策略 2/2）共 **56/56 PASSED**（`xcresulttool` 核验 `failedTests = 0`）。
+  - **未签名 Release IPA 校验**：`Scripts/build-release-unsigned-ipa.sh` 生成 `build/release-unsigned-ipa/bili-release-unsigned.ipa`（`24,729,521` bytes / `23.58 MiB`，Bundle ID `com.rayc.cilicili`，`2.2.2 (1023)`，`RELEASE_DAILY_PICKS_TASKGROUP_SYMBOLS=0`，`UNSIGNED_IPA_SIGNING_ARTIFACTS=0`）。
+- **待设备验收说明**：
+  - 真机 `RCe2027` 当前运行 Build `2.2.1 (1021)`，`iPhone Duo` 模拟器当前运行 Build `2.2.1 (1022)`，如需刷新至 `2.2.2 (1023)` 可按需部署；iPad 真机验收随 `v2.2.2` 发布交付。
 
 ### 本轮更新（2026-12-16：修复 iPad 点击进入「视频流」无反应，并同步补齐 iPad 横竖屏/分屏保活与播完自动切下一条适配，Build 1022）
 - **分支与版本**：独立 worktree `/Users/rayc/Desktop/ccswift/.worktrees/daily-picks`，分支 `feat/daily-picks-mvp`（本地提交检查点，未推送、未合入 `main`）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.1`、`CURRENT_PROJECT_VERSION = 1022`。
