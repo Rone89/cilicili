@@ -27,10 +27,12 @@
      - 清理 `DailyPicksSummaryCard` 底部双筛与快搜胶囊，页面默认保持清爽极简；从齿轮设置菜单触发「在今日候选池中快搜」时仍可按需展开搜索栏。
   3. **移除「今日必看 / 增长榜 / 各分区」横滑跳转胶囊条**（`bili/Sources/Features/DailyPicks/DailyPicksView.swift`、`biliTests/DailyPicksTests.swift`）：
      - 删除 `DailyPicksAnchorChipBar`、吸顶 section header 及相关滚动可见性监听代码（净减约 300 行），摘要卡下方直接衔接「今日必看」清单。
-- **已验证结果**（共享 `Xcode-27` 缓存，Build `1019`）：
+- **已验证与已安装结果**（共享 `Xcode-27` 缓存，Build `1019`）：
   - **单元测试**（`iPhone Duo` 模拟器）：`DailyPicksTests`（32/32）、`HomeFeedModeSwitchTests`（8/8）、`HomeFeedImagePrefetchPolicyTests`（4/4）与 `AppleHIGPartFifteenCraftTests`（4/4）共 **48/48 PASSED**（`** TEST SUCCEEDED **`）。
-- **待设备部署与目视验收**：
-  - 真机 `RCe2027` 当前仍运行 Build `2.2.1 (1018)`；Build `1019` 待用户明确指令后编译部署至真机验收极简顶栏与干净首屏视觉。
+  - **Release 二进制校验**：`nm` 核验 `DailyPicksPipeline` 中 `TaskGroup` 符号数为 `0`。
+  - **真机 `RCe2027`**：已保持 Build `2.2.1 (1019)` 完成无签名 Release 编译，经临时副本使用 `~/Desktop/18pm证书` 保留原包名 `nsk-1695.v-team.cn` 重签校验、无线安装并拉起运行（UDID `00008160-001C311028434036`）。
+- **待设备目视验收**：
+  - 待用户在真机 `RCe2027` 验收极简后的「每日必看」页面：顶栏右上角仅保留单色（非主题色）齿轮设置图标、无头像与刷新按钮、摘要卡不再直接展示风格/时长/快搜行、以及移除顶部分区横滑胶囊条后的清爽首屏布局。
   - `iPhone Duo` 模拟器当前仍运行 Build `1002`，待需要时按规则保持构建号部署。
 
 ### 本轮更新（2026-12-16：「每日必看」七期——全应用播放完播率节流回流、今日必看一键沉浸连刷（`PortraitFeedSession`）、当日候选池零网络多词快搜与纯本机每日定时提醒通知，Build 1018）
