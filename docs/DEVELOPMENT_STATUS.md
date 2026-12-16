@@ -31,11 +31,12 @@
      - 主题色收束至「连刷」唯一主动作与「未读周报圆点 / 本批已看清理条」状态信号；「今日必看」标题行重构为 `DailyPicksTodayHeaderRow`（左标题 + `monospacedDigit` 计数，右 `连刷` + 圆形 `稍后再看` 图标按钮，`ViewThatFits` 防窄屏与大字号挤压），其余分区标题图标改单色 `.secondary`，区块间距统一为 `18pt / 12pt / 28pt`；视频卡片「已看」角标底色加深至 `0.74` 不透明度并加细白描边。
   4. **补充单元测试**（`biliTests/DailyPicksTests.swift`）：
      - 新增 `testPresentationPolicyAlignsPlayerGearIconSurfaceSeparationAndHumanCopy`，覆盖 `gear` 图标名、44pt 热区下限、有/无边框表面映射及去技术化文案断言。
-- **已验证结果**（共享 `Xcode-27` 缓存，Build `1020`）：
+- **已验证与已安装结果**（共享 `Xcode-27` 缓存，Build `1020`）：
   - **单元测试**（`iPhone Duo` 模拟器）：`DailyPicksTests`（33/33）、`HomeFeedModeSwitchTests`（8/8）、`HomeFeedImagePrefetchPolicyTests`（4/4）与 `AppleHIGPartFifteenCraftTests`（4/4）共 **49/49 PASSED**（`xcresulttool` 核验 `totalTestCount = 49, passedTests = 49, failedTests = 0`）。
-  - **二进制符号校验**：`nm` 核验 `DAILY_PICKS_TASKGROUP_SYMBOLS=0`。
-- **待设备部署与目视验收**：
-  - 真机 `RCe2027` 当前仍运行 Build `2.2.1 (1019)`；Build `1020` 待用户明确指令后再编译部署至真机验收。
+  - **Release 二进制校验**：`nm` 核验 Release arm64 二进制中 `RELEASE_DAILY_PICKS_TASKGROUP_SYMBOLS=0`。
+  - **真机 `RCe2027`**：已保持 Build `2.2.1 (1020)`（未升级构建号）完成无签名 Release 编译，经临时副本使用 `~/Desktop/18pm证书` 保留原包名 `nsk-1695.v-team.cn` 重签校验、无线安装并拉起运行（UDID `00008160-001C311028434036`）。
+- **待设备目视验收**：
+  - 待用户在真机 `RCe2027` 目视验收 Build `1020` 每日必看页：顶栏单色播放同款 `gear` 齿轮图标、浅色无边框模式下的二级系统灰刊头卡片与描边、44pt 三格操作条（换一批/周报/画像）、高对比度柔和强调色与「今日必看」标题栏（连刷 + 圆形稍后再看图标按钮）。
   - `iPhone Duo` 模拟器当前仍运行 Build `1002`，待需要时按规则保持构建号部署。
 
 ### 本轮更新（2026-12-16：「每日必看」界面极简精修——顶栏改单色齿轮设置且去头像/去刷新、收起页面内风格/时长/快搜按钮、移除分区横滑胶囊条，Build 1019）
