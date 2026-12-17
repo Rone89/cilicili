@@ -340,15 +340,16 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
         }
     }
     @MainActor func testSystemControlsHostViewKeepsVolumeViewVisibleAndFullSizedInsideClippedHost() {
-        let host = PlayerSystemControlsHostView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
-        host.setNeedsLayout()
-        host.layoutIfNeeded()
-        XCTAssertTrue(host.clipsToBounds)
+        let host = PlayerSystemControlsHostView(frame: PlayerSystemControlsHostView.hiddenVolumeViewFrame)
+        host.prepareForWindowHosting()
+        XCTAssertFalse(host.clipsToBounds)
+        XCTAssertFalse(host.volumeView.clipsToBounds)
         XCTAssertEqual(host.alpha, 1.0, accuracy: 0.001)
         XCTAssertFalse(host.volumeView.isHidden)
         XCTAssertEqual(host.volumeView.alpha, 1.0, accuracy: 0.001)
         XCTAssertTrue(host.volumeView.showsVolumeSlider)
         XCTAssertEqual(host.volumeView.frame, PlayerSystemControlsHostView.hiddenVolumeViewFrame)
+        XCTAssertTrue(host.accessibilityElementsHidden)
     }
     @MainActor func testLivePlayerControlLayoutOnlyKeepsNavigationActions() {
         XCTAssertFalse(BiliPlayerControlLayout.live.showsProgress)

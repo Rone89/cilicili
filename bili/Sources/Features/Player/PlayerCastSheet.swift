@@ -739,23 +739,6 @@ struct PlayerAirPlayFullAreaTriggerView: UIViewRepresentable {
 
 // MARK: - Hidden System Volume Host (Syncs Sleek Hairline Bar with Hardware/AirPlay Volume)
 
-private struct PlayerCastHiddenVolumeBridge: UIViewRepresentable {
-    let controller: PlayerSystemControlsController
-
-    func makeUIView(context _: Context) -> PlayerSystemControlsHostView {
-        let view = PlayerSystemControlsHostView()
-        view.onScreenChange = { [weak controller] volumeView, screen in
-            controller?.attach(volumeView: volumeView, screen: screen)
-        }
-        controller.attach(volumeView: view.volumeView, screen: view.window?.windowScene?.screen)
-        return view
-    }
-
-    func updateUIView(_ uiView: PlayerSystemControlsHostView, context _: Context) {
-        controller.attach(volumeView: uiView.volumeView, screen: uiView.window?.windowScene?.screen)
-    }
-}
-
 private struct PlayerCastAirPlayVolumeRow: View {
     @StateObject private var systemControls = PlayerSystemControlsController()
     @State private var isDragging = false
@@ -813,9 +796,8 @@ private struct PlayerCastAirPlayVolumeRow: View {
             }
         }
         .background {
-            PlayerCastHiddenVolumeBridge(controller: systemControls)
+            PlayerSystemControlsHost(controller: systemControls)
                 .frame(width: 1, height: 1)
-                .opacity(0.01)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
         }

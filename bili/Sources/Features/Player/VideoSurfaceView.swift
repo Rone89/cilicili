@@ -827,8 +827,7 @@ extension UIView {
     private let hudModel = NativePlayerSurfaceGestureHUDModel()
     private let speedBoostModel = PlayerSpeedBoostModel()
     private let systemControlsController = PlayerSystemControlsController()
-    private let volumeHostView = UIView(frame: .zero)
-    private let volumeView = MPVolumeView(frame: PlayerSystemControlsHostView.hiddenVolumeViewFrame)
+    private let volumeAnchorView = PlayerSystemControlsAnchorView()
     private lazy var hostingController: UIHostingController<NativePlayerSurfaceGestureHUD> = {
         let controller = UIHostingController(rootView: NativePlayerSurfaceGestureHUD(
                 model: hudModel, speedBoostModel: speedBoostModel,
@@ -923,19 +922,15 @@ extension UIView {
             hostedView.trailingAnchor.constraint(equalTo: containerView.trailingAnchor),
             hostedView.topAnchor.constraint(equalTo: containerView.topAnchor),
             hostedView.bottomAnchor.constraint(equalTo: containerView.bottomAnchor), ])
-        volumeHostView.translatesAutoresizingMaskIntoConstraints = false
-        volumeHostView.backgroundColor = .clear
-        volumeHostView.isUserInteractionEnabled = false
-        volumeHostView.clipsToBounds = true
-        volumeHostView.alpha = 1.0
-        PlayerSystemControlsHostView.configureHiddenVolumeView(volumeView)
-        volumeView.frame = PlayerSystemControlsHostView.hiddenVolumeViewFrame
-        volumeHostView.addSubview(volumeView)
-        containerView.addSubview(volumeHostView)
-        NSLayoutConstraint.activate([volumeHostView.leadingAnchor.constraint(equalTo: containerView.leadingAnchor),
-            volumeHostView.topAnchor.constraint(equalTo: containerView.topAnchor),
-            volumeHostView.widthAnchor.constraint(equalToConstant: 1),
-            volumeHostView.heightAnchor.constraint(equalToConstant: 1), ])
+        volumeAnchorView.translatesAutoresizingMaskIntoConstraints = false
+        volumeAnchorView.onAttachmentChange = { [weak systemControlsController] volumeView, window, screen in
+            systemControlsController?.attach(volumeView: volumeView, window: window, screen: screen)
+        }
+        containerView.addSubview(volumeAnchorView)
+        NSLayoutConstraint.activate([volumeAnchorView.leadingAnchor.constraint(equalTo: containerView.leadingAnchor),
+            volumeAnchorView.topAnchor.constraint(equalTo: containerView.topAnchor),
+            volumeAnchorView.widthAnchor.constraint(equalToConstant: 1),
+            volumeAnchorView.heightAnchor.constraint(equalToConstant: 1), ])
         refreshSystemControlsAttachment()
     }
     func detach() {
@@ -973,8 +968,8 @@ extension UIView {
         }
     }
     private func refreshSystemControlsAttachment() {
-        systemControlsController.attach(volumeView: volumeView,
-            screen: hostingController.view.window?.windowScene?.screen)
+        volumeAnchorView.syncWindowAttachment(
+            fallbackWindow: playerViewController?.view.window ?? hostingController.view.window)
     }
     @objc private func handleDoubleTap(_ gesture: UITapGestureRecognizer) {
         guard gesture.state == .ended, let view = gesture.view, let viewModel, !viewModel.isTerminated,
@@ -1263,11 +1258,14 @@ extension UIView {
     private func applySystemValue(_ value: Float, for target: PlayerSurfaceVerticalAdjustmentTarget) {
         if target == .brightness {
             systemControlsController.setDisplayBrightness(value)
-        } else { systemControlsController.setOutputVolume(value) }
+        } else {
+            refreshSystemControlsAttachment()
+            systemControlsController.setOutputVolume(value)
+        }
     }
     private func removeHostedViews() {
-        volumeView.removeFromSuperview()
-        volumeHostView.removeFromSuperview()
+        volumeAnchorView.detachFromCoordinator()
+        volumeAnchorView.removeFromSuperview()
         guard hostingController.parent != nil || hostingController.view.superview != nil else { return }
         if hostingController.parent != nil { hostingController.willMove(toParent: nil) }
         hostingController.view.removeFromSuperview()

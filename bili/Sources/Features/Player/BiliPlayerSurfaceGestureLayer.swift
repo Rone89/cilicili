@@ -201,6 +201,7 @@ nonisolated enum PlayerSurfacePinchFullscreenPolicy {
 
 @MainActor final class PlayerSystemControlsController: ObservableObject {
     private weak var volumeView: MPVolumeView?
+    private weak var hostWindow: UIWindow?
     private weak var screen: UIScreen?
     private var outputVolumeCancellable: AnyCancellable?
     @Published private(set) var outputVolume: Float
@@ -211,11 +212,27 @@ nonisolated enum PlayerSurfacePinchFullscreenPolicy {
             .receive(on: DispatchQueue.main).sink { [weak self] value in self?.outputVolume = value }
     }
     var displayBrightness: Float? { screen.map { Float($0.brightness) } }
-    func attach(volumeView: MPVolumeView, screen: UIScreen?) {
+    func attach(volumeView: MPVolumeView?, window: UIWindow?, screen: UIScreen?) {
         self.volumeView = volumeView
+        self.hostWindow = window
         self.screen = screen
     }
+    func attach(volumeView: MPVolumeView, screen: UIScreen?) {
+        attach(volumeView: volumeView, window: volumeView.window, screen: screen)
+    }
+    func prepareForVolumeAdjustment() {
+        if let hostWindow,
+           let host = PlayerWindowVolumeHostCoordinator.shared.ensureMountedAndLaidOut(in: hostWindow)
+        {
+            self.volumeView = host.volumeView
+        }
+        if let volumeView {
+            PlayerSystemControlsHostView.configureHiddenVolumeView(volumeView)
+            volumeView.layoutIfNeeded()
+        }
+    }
     @discardableResult func setOutputVolume(_ value: Float) -> Bool {
+        prepareForVolumeAdjustment()
         guard let volumeView, let slider = Self.findVolumeSlider(in: volumeView) else { return false }
         slider.setValue(min(max(value, 0), 1), animated: false)
         slider.sendActions(for: .valueChanged)
@@ -229,18 +246,176 @@ nonisolated enum PlayerSurfacePinchFullscreenPolicy {
     func setDisplayBrightness(_ value: Float) { screen?.brightness = CGFloat(min(max(value, 0), 1)) }
 }
 
-private struct PlayerSystemControlsHost: UIViewRepresentable {
-    let controller: PlayerSystemControlsController
-    func makeUIView(context _: Context) -> PlayerSystemControlsHostView {
-        let view = PlayerSystemControlsHostView()
-        view.onScreenChange = { [weak controller] volumeView, screen in
-            controller?.attach(volumeView: volumeView, screen: screen)
+@MainActor final class PlayerWindowVolumeHostCoordinator {
+    static let shared = PlayerWindowVolumeHostCoordinator()
+
+    private struct Entry {
+        weak var window: UIWindow?
+        let hostView: PlayerSystemControlsHostView
+        var ownerIDs: Set<UUID>
+    }
+
+    private var entriesByWindowID: [ObjectIdentifier: Entry] = [:]
+    private var windowIDByOwnerID: [UUID: ObjectIdentifier] = [:]
+    private var deferredReleaseGenerationByOwnerID: [UUID: UInt64] = [:]
+
+    init() {}
+
+    func acquire(ownerID: UUID, in window: UIWindow) -> PlayerSystemControlsHostView {
+        pruneDeadWindows()
+        deferredReleaseGenerationByOwnerID[ownerID, default: 0] &+= 1
+        let windowID = ObjectIdentifier(window)
+        if let previousWindowID = windowIDByOwnerID[ownerID], previousWindowID != windowID {
+            releaseImmediately(ownerID: ownerID)
         }
-        controller.attach(volumeView: view.volumeView, screen: view.window?.windowScene?.screen)
+        var entry = entriesByWindowID[windowID] ?? Entry(
+            window: window,
+            hostView: PlayerSystemControlsHostView(frame: PlayerSystemControlsHostView.hiddenVolumeViewFrame),
+            ownerIDs: []
+        )
+        entry.window = window
+        entry.ownerIDs.insert(ownerID)
+        entriesByWindowID[windowID] = entry
+        windowIDByOwnerID[ownerID] = windowID
+        mountAtBack(entry.hostView, in: window)
+        return entry.hostView
+    }
+
+    @discardableResult func ensureMountedAndLaidOut(in window: UIWindow) -> PlayerSystemControlsHostView? {
+        pruneDeadWindows()
+        let windowID = ObjectIdentifier(window)
+        guard let entry = entriesByWindowID[windowID], !entry.ownerIDs.isEmpty else { return nil }
+        mountAtBack(entry.hostView, in: window)
+        return entry.hostView
+    }
+
+    func scheduleDeferredRelease(ownerID: UUID) {
+        let nextGeneration = deferredReleaseGenerationByOwnerID[ownerID, default: 0] &+ 1
+        deferredReleaseGenerationByOwnerID[ownerID] = nextGeneration
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.deferredReleaseGenerationByOwnerID[ownerID] == nextGeneration else { return }
+            self.releaseImmediately(ownerID: ownerID)
+        }
+    }
+
+    func release(ownerID: UUID) {
+        releaseImmediately(ownerID: ownerID)
+    }
+
+    private func releaseImmediately(ownerID: UUID) {
+        pruneDeadWindows()
+        deferredReleaseGenerationByOwnerID.removeValue(forKey: ownerID)
+        guard let windowID = windowIDByOwnerID.removeValue(forKey: ownerID),
+              var entry = entriesByWindowID[windowID]
+        else { return }
+        entry.ownerIDs.remove(ownerID)
+        if entry.ownerIDs.isEmpty {
+            entriesByWindowID.removeValue(forKey: windowID)
+            entry.hostView.removeFromSuperview()
+        } else {
+            entriesByWindowID[windowID] = entry
+        }
+    }
+
+    func activeHostView(in window: UIWindow) -> PlayerSystemControlsHostView? {
+        pruneDeadWindows()
+        let windowID = ObjectIdentifier(window)
+        guard let entry = entriesByWindowID[windowID], !entry.ownerIDs.isEmpty else { return nil }
+        return entry.hostView
+    }
+
+    private func mountAtBack(_ hostView: PlayerSystemControlsHostView, in window: UIWindow) {
+        if hostView.superview !== window {
+            hostView.removeFromSuperview()
+            window.insertSubview(hostView, at: 0)
+        } else if window.subviews.first !== hostView {
+            window.sendSubviewToBack(hostView)
+        }
+        hostView.prepareForWindowHosting()
+    }
+
+    private func pruneDeadWindows() {
+        let deadWindowIDs = entriesByWindowID.compactMap { windowID, entry in
+            entry.window == nil ? windowID : nil
+        }
+        guard !deadWindowIDs.isEmpty else { return }
+        let deadSet = Set(deadWindowIDs)
+        for windowID in deadWindowIDs {
+            if let removed = entriesByWindowID.removeValue(forKey: windowID) {
+                removed.hostView.removeFromSuperview()
+            }
+        }
+        windowIDByOwnerID = windowIDByOwnerID.filter { !deadSet.contains($0.value) }
+    }
+}
+
+final class PlayerSystemControlsAnchorView: UIView {
+    private let ownerID = UUID()
+    private let coordinator: PlayerWindowVolumeHostCoordinator
+    var onAttachmentChange: ((MPVolumeView?, UIWindow?, UIScreen?) -> Void)?
+
+    init(coordinator: PlayerWindowVolumeHostCoordinator = .shared) {
+        self.coordinator = coordinator
+        super.init(frame: .zero)
+        backgroundColor = .clear
+        isUserInteractionEnabled = false
+        isAccessibilityElement = false
+        accessibilityElementsHidden = true
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    deinit {
+        let ownerID = ownerID
+        let coordinator = coordinator
+        Task { @MainActor in
+            coordinator.release(ownerID: ownerID)
+        }
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        syncWindowAttachment(deferReleaseWhenWindowMissing: true)
+    }
+
+    func syncWindowAttachment(fallbackWindow: UIWindow? = nil, deferReleaseWhenWindowMissing: Bool = false) {
+        if let resolvedWindow = window ?? fallbackWindow {
+            let host = coordinator.acquire(ownerID: ownerID, in: resolvedWindow)
+            onAttachmentChange?(host.volumeView, resolvedWindow, resolvedWindow.windowScene?.screen)
+        } else {
+            if deferReleaseWhenWindowMissing {
+                coordinator.scheduleDeferredRelease(ownerID: ownerID)
+            } else {
+                coordinator.release(ownerID: ownerID)
+            }
+            onAttachmentChange?(nil, nil, nil)
+        }
+    }
+
+    func detachFromCoordinator() {
+        coordinator.release(ownerID: ownerID)
+        onAttachmentChange?(nil, nil, nil)
+    }
+}
+
+struct PlayerSystemControlsHost: UIViewRepresentable {
+    let controller: PlayerSystemControlsController
+    func makeUIView(context _: Context) -> PlayerSystemControlsAnchorView {
+        let view = PlayerSystemControlsAnchorView()
+        view.onAttachmentChange = { [weak controller] volumeView, window, screen in
+            controller?.attach(volumeView: volumeView, window: window, screen: screen)
+        }
+        view.syncWindowAttachment()
         return view
     }
-    func updateUIView(_ uiView: PlayerSystemControlsHostView, context _: Context) {
-        controller.attach(volumeView: uiView.volumeView, screen: uiView.window?.windowScene?.screen)
+    func updateUIView(_ uiView: PlayerSystemControlsAnchorView, context _: Context) {
+        uiView.onAttachmentChange = { [weak controller] volumeView, window, screen in
+            controller?.attach(volumeView: volumeView, window: window, screen: screen)
+        }
+        uiView.syncWindowAttachment()
+    }
+    static func dismantleUIView(_ uiView: PlayerSystemControlsAnchorView, coordinator _: ()) {
+        uiView.detachFromCoordinator()
     }
 }
 
@@ -251,31 +426,45 @@ final class PlayerSystemControlsHostView: UIView {
         volumeView.isUserInteractionEnabled = false
         volumeView.isHidden = false
         volumeView.alpha = 1.0
+        volumeView.clipsToBounds = false
         volumeView.backgroundColor = .clear
         volumeView.tintColor = .clear
+        volumeView.isAccessibilityElement = false
+        volumeView.accessibilityElementsHidden = true
         volumeView.setMinimumVolumeSliderImage(UIImage(), for: .normal)
         volumeView.setMaximumVolumeSliderImage(UIImage(), for: .normal)
         volumeView.setVolumeThumbImage(UIImage(), for: .normal)
     }
     let volumeView = MPVolumeView(frame: PlayerSystemControlsHostView.hiddenVolumeViewFrame)
-    var onScreenChange: ((MPVolumeView, UIScreen?) -> Void)?
     override init(frame: CGRect) {
         super.init(frame: frame)
         backgroundColor = .clear
         isUserInteractionEnabled = false
-        clipsToBounds = true
+        clipsToBounds = false
+        isHidden = false
         alpha = 1.0
+        isAccessibilityElement = false
+        accessibilityElementsHidden = true
         Self.configureHiddenVolumeView(volumeView)
         addSubview(volumeView)
     }
     required init?(coder: NSCoder) { nil }
+    func prepareForWindowHosting() {
+        frame = Self.hiddenVolumeViewFrame
+        clipsToBounds = false
+        isHidden = false
+        alpha = 1.0
+        isUserInteractionEnabled = false
+        isAccessibilityElement = false
+        accessibilityElementsHidden = true
+        Self.configureHiddenVolumeView(volumeView)
+        volumeView.frame = bounds
+        setNeedsLayout()
+        layoutIfNeeded()
+    }
     override func layoutSubviews() {
         super.layoutSubviews()
-        volumeView.frame = Self.hiddenVolumeViewFrame
-    }
-    override func didMoveToWindow() {
-        super.didMoveToWindow()
-        onScreenChange?(volumeView, window?.windowScene?.screen)
+        volumeView.frame = bounds.isEmpty ? Self.hiddenVolumeViewFrame : bounds
     }
 }
 
@@ -363,6 +552,9 @@ struct BiliPlayerSurfaceGestureLayerHost<Content: View>: View {
                     target == .brightness ? systemControlsController.displayBrightness
                         : systemControlsController.outputVolume
                 }, onVerticalAdjustmentBegan: { target, value in
+                    if target == .volume {
+                        systemControlsController.prepareForVolumeAdjustment()
+                    }
                     isVerticalAdjusting = true
                     dismissHardwareVolumeIndicator()
                     verticalAdjustmentTarget = target

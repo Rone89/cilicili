@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 本地处于 `2.2.2`（Build `1030`，含个人空间底栏防溢出修复、删除每日必看定时提醒、播放器三阶段加载升级、导出设置 JSON 文件导入修复与一键三连收藏弹窗同步修复本地提交，未推送远端）；远端 `origin/main` 与标签 `v2.2.2` 位于 Build `1023`
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 本地处于 `2.2.2`（Build `1031`，含个人空间底栏防溢出修复、删除每日必看定时提醒、播放器三阶段加载升级、导出设置 JSON 文件导入修复、一键三连收藏弹窗同步修复与横屏全屏音量条隐藏修复本地提交，未推送远端）；远端 `origin/main` 与标签 `v2.2.2` 位于 Build `1023`
 - **最新已发布版本**：`2.2.2`（Build `1023`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.2
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`23.58 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`bd57fff242e6ccbfbdfeaf17c4c42a68b0be59c174cf4068da3db01e7808c825`）
 - **开发环境与约束**：
@@ -16,6 +16,24 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.2）
+
+### 本轮更新（2026-12-18：隐藏横屏全屏上下滑调节音量时弹出的系统音量控制条，Build 1031）
+- **分支与版本**：主分支 `main` 本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.2`、`CURRENT_PROJECT_VERSION = 1031`。
+- **根因定位**：
+  - `PlayerSystemControlsHostView` 与 `NativePlayerSurfaceGestureController` 原先将 `MPVolumeView`（`120×40`）塞进 `1×1`、`clipsToBounds = true` 容器中，导致内部居中布局的 `MPVolumeSlider` 被完全裁剪。
+  - 进入横屏全屏时，`playerContentContainerView` 会从原容器借出迁移到全屏舞台，且播放器覆盖层在旋转过渡期被淡出至 `alpha = 0`，触发系统撤销 `MPVolumeView` 的音量 HUD 抑制；恢复透明度后系统不会自动重新接管，致使上下滑调音量时弹出系统音量条。
+- **已实现改动**：
+  1. **窗口级无裁剪 `MPVolumeView` 协调器与锚点机制**（`bili/Sources/Features/Player/BiliPlayerSurfaceGestureLayer.swift`）：
+     - 新增 `PlayerWindowVolumeHostCoordinator`（按活跃 `UIWindow` 引用计数管理唯一 `PlayerSystemControlsHostView`，直接插入窗口最底层 `index 0`，保持 `120×40`、`clipsToBounds = false`、`alpha = 1.0`、`!isHidden`、无障碍隐藏且不响应点击）。
+     - 新增 `PlayerSystemControlsAnchorView` 作为各播放器表面的轻量锚点，支持同窗口跨容器迁移防抖（`scheduleDeferredRelease`）避免过渡期重建，并在 `PlayerSystemControlsController.prepareForVolumeAdjustment()` / `setOutputVolume(_:)` 前确保 `MPVolumeView` 处于窗口底层且完成布局。
+  2. **统一所有播放器与投屏音量入口**（`bili/Sources/Features/Player/VideoSurfaceView.swift`、`bili/Sources/Features/Player/PlayerCastSheet.swift`）：
+     - 将 `NativePlayerSurfaceGestureController` 迁移至 `PlayerSystemControlsAnchorView`（含 `playerViewController?.view.window` 兜底绑定）并在 `detach()` 时同步释放；`PlayerCastSheet` 复用 `PlayerSystemControlsHost` 移除重复的 `0.01` 裁剪桥接。
+  3. **更新与新增单元测试**（`biliTests/PlayerFormalPlaybackConfigurationTests.swift`、`biliTests/PlayerVolumeHUDSuppressionTests.swift`）：
+     - 更新无裁剪宿主断言，并新增 4 项单测覆盖横屏覆盖层淡出与跨容器迁移存活、多锚点引用计数清理、跨窗口迁移以及原生控制器 `detach()` 释放。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1031`）：
+  - **单元测试**（`iPhone Duo` 模拟器，iOS 27.1）：`PlayerVolumeHUDSuppressionTests`（4/4）、`PlayerSurfaceVerticalAdjustmentPolicyTests`（14/14）与 `PlayerFormalPlaybackConfigurationTests/testSystemControlsHostViewKeepsVolumeViewVisibleAndFullSizedInsideClippedHost`（1/1）共 **19/19 PASSED**（`xcresulttool` 核验 `totalTestCount = 19, passedTests = 19, failedTests = 0`）。
+- **待设备验收说明**：
+  - iOS 系统音量 HUD 抑制仅在真机生效（模拟器不模拟系统音量条弹出）；真机 `RCe2027` 当前仍运行 Build `2.2.2 (1024)`，待用户需要时安装 Build `1031` 在真机横屏全屏下实测上下滑调节音量效果。
 
 ### 本轮更新（2026-12-18：修复长按点赞一键三连后收藏弹窗状态未同步的问题，Build 1030）
 - **分支与版本**：主分支 `main` 本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.2`、`CURRENT_PROJECT_VERSION = 1030`。
