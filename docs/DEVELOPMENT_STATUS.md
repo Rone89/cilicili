@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 本地处于 `2.2.2`（Build `1025`，含个人空间底栏防溢出修复与移除每日必看定时提醒本地提交，未推送远端）；远端 `origin/main` 与标签 `v2.2.2` 位于 Build `1023`
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 本地处于 `2.2.2`（Build `1026`，含个人空间底栏防溢出修复、删除每日必看定时提醒与播放器代理层断点续传/Deadline 对冲/优先级调度升级本地提交，未推送远端）；远端 `origin/main` 与标签 `v2.2.2` 位于 Build `1023`
 - **最新已发布版本**：`2.2.2`（Build `1023`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.2
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`23.58 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`bd57fff242e6ccbfbdfeaf17c4c42a68b0be59c174cf4068da3db01e7808c825`）
 - **开发环境与约束**：
@@ -16,6 +16,27 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.2）
+
+### 本轮更新（2026-12-17：播放器本地 HLS 代理升级——中途假死检测与透明 Range 断点续传、全周期 Deadline 感知精准对冲及三级硬优先级调度，Build 1026）
+- **分支与版本**：主分支 `main` 本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.2`、`CURRENT_PROJECT_VERSION = 1026`。
+- **已实现改动**：
+  1. **新增实时播放截止时间、速率计与三级硬优先级调度核心**（`bili/Sources/Features/Player/HLSPlaybackTransferScheduler.swift`）：
+     - 新增 `HLSPlaybackTransferSnapshot`：实时计算结合播放倍速（如 `2x`）的 `effectiveDeadlineSeconds`（起播与拖拽 Seek 期间归零为最高紧急度）。
+     - 新增 `HLSMidStreamResumePolicy`：约束代理层透明 Range 断点续传安全边界（最多 2 次续传 / 12s 总预算、`HLSMediaSegmentTransform` 仅在首块原地修正 `tfdt` 完成后续传、本地 `AVPlayer` 断连立即止损、`< 48 KiB` 短尾不污染节点测速）。
+     - 新增 `HLSTransferPaceMeter`：基于 `≥ 48 KiB` 样本维护滚动连接速率与分段耗时 EWMA，动态收紧对冲延迟（快网更早发现异常慢块、蜂窝保留保守下限），并判定稳态低缓冲/Seek 对冲条件与中途假死/掉速换源时机（缓冲充裕时零额外请求）。
+     - 新增 `HLSRequestPriorityScheduler`：三层硬优先级（`.critical` `init/sidx` > `.urgent` 当前播放/Seek > `.prefetch` 后台预热），为音频轨保留独立配额并限制后台预热并发，支持 `Task` 取消立即释放队列零泄漏。
+  2. **实现透明中途断流/假死/截断 EOF 续传与可注入传输抽象**（`bili/Sources/Features/Player/HLSRemoteRangeStreaming.swift`）：
+     - 在 `HLSRemoteRangeStreamer` 实现 `streamResilient` 与对冲胜出流续传：当上游连接在中途掉线、静默假死（看门狗触发）或提前截断 EOF（`sent < Content-Length`）时，先刷出已有连续前缀、保持 `AVPlayer` 本地 `NWConnection` 不断开，再透明向备用 CDN（或单源退避重试）续发精确剩余 Range（严格校验 `206 Content-Range`），同时向 `VideoRangeStreamCacheCollector` 写入完整字节流。
+     - 网络切换时同步重置 `HLSTransferPaceMeter` 并更新 `HLSRequestPriorityScheduler` 环境配置。
+  3. **全链路接入 `AVPlayerHLSBridgeEngine` 与本地代理**（`bili/Sources/Features/Player/AVPlayerHLSBridgeEngine.swift`）：
+     - 在 `setPlaybackRate`、`setTemporaryPlaybackRate`、`beginSeekTransaction`、`finishSeekTransaction` 与 `updateLoadingProgress` 中零阻塞同步实时播放状态至 `LocalHLSProxyServer`。
+     - 将 `warmRange` 预热纳入 `.prefetch` 限流通道，将代理请求按 `.critical` / `.urgent`（区分音频通道）调度；稳态 `streamRemoteByteRange` 与非流式小段 `startupFetchStrategy` 在 Seek 或低缓冲/高倍速下自动激活全周期 Deadline 对冲，并对中途假死/掉速节点记录 `sessionAvoidance`。
+  4. **补充单元测试与故障演练回归**（`biliTests/HLSPlaybackTransferSchedulerTests.swift`）：
+     - 新增 8 项确定性单测，覆盖倍速 Deadline 换算、稳态健康缓冲静默/Seek 与低缓冲触发、速率计忽略 `< 48 KiB` 短尾与掉速换源、三级优先级抢占/音频通道保障/取消防泄漏，以及基于脚本化传输的 4 类中途故障演练（TCP 断流跨源续传、静默假死看门狗切源、单源截断 EOF 续传、本地客户端断连零浪费止损），逐字节校验响应流与缓存载荷一致性。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1026`）：
+  - **单元测试**（`iPhone Duo` 模拟器，iOS 27.1）：`HLSPlaybackTransferSchedulerTests`（8/8）、`HLSCDNNetworkIsolationTests`（5/5）、`DeterministicAVPlayerTransportTests`（8/8）与 `HLSBridgeRemoteFailureTests`（6/6）共 **27/27 PASSED**（`xcresulttool` 核验 `totalTestCount = 27, passedTests = 27, failedTests = 0`）。
+- **待设备验收说明**：
+  - 真机 `RCe2027` 当前运行 Build `2.2.2 (1024)`，`iPhone Duo` 模拟器当前运行 Build `2.2.1 (1022)`；待用户需要时安装 Build `1026` 在真实网络（含 4K/HDR/杜比视界、2x 倍速拖拽 Seek、Wi-Fi 与蜂窝切换）下体验验证。
 
 ### 本轮更新（2026-12-17：删除「每日必看定时提醒」功能并自动清理老版本遗留提醒与偏好键，Build 1025）
 - **分支与版本**：主分支 `main` 本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.2`、`CURRENT_PROJECT_VERSION = 1025`。
