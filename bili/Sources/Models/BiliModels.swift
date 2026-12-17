@@ -2565,6 +2565,23 @@ nonisolated struct FavoriteFolder: Identifiable, Decodable, Hashable {
         case id, title, cover, intro, attr, state, ctime, mtime, ownerMID = "mid", mediaID = "media_id"
         case favState = "fav_state", mediaCount = "media_count"
     }
+    init(
+        id: Int, ownerMID: Int? = nil, title: String? = nil, favState: Int? = nil, mediaCount: Int? = nil,
+        cover: String? = nil, intro: String? = nil, attr: Int? = nil, state: Int? = nil, ctime: Int? = nil,
+        mtime: Int? = nil
+    ) {
+        self.id = id
+        self.ownerMID = ownerMID
+        self.title = title
+        self.favState = favState
+        self.mediaCount = mediaCount
+        self.cover = cover
+        self.intro = intro
+        self.attr = attr
+        self.state = state
+        self.ctime = ctime
+        self.mtime = mtime
+    }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = c.lossyInt(.mediaID, .id) ?? 0
@@ -2584,6 +2601,25 @@ nonisolated struct FavoriteFolder: Identifiable, Decodable, Hashable {
     var isPrivateFolder: Bool { attr.map { ($0 & 1) != 0 } ?? false }
     func canManage(accountMID: Int?) -> Bool { id > 0 && attr != nil && accountMID != nil && ownerMID == accountMID }
     var isFavorited: Bool { favState == 1 }
+    func updatingFavorited(_ isFavorited: Bool) -> FavoriteFolder {
+        let wasFavorited = self.isFavorited
+        let nextFavState = isFavorited ? 1 : 0
+        let nextMediaCount: Int?
+        if let mediaCount {
+            if isFavorited && !wasFavorited {
+                nextMediaCount = mediaCount + 1
+            } else if !isFavorited && wasFavorited {
+                nextMediaCount = max(0, mediaCount - 1)
+            } else {
+                nextMediaCount = mediaCount
+            }
+        } else {
+            nextMediaCount = nil
+        }
+        return FavoriteFolder(
+            id: id, ownerMID: ownerMID, title: title, favState: nextFavState, mediaCount: nextMediaCount,
+            cover: cover, intro: intro, attr: attr, state: state, ctime: ctime, mtime: mtime)
+    }
 }
 
 nonisolated private func firstNonBlankDynamicText(_ values: [String?]) -> String? {

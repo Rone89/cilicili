@@ -946,6 +946,7 @@ extension VideoDetailViewModel {
         interactionMessage = nil
         favoriteFolders = []
         favoriteFolderState = .idle
+        pendingFavoriteFolderConfirmation = nil
         uploaderProfile = nil
     }
     func saveCurrentPlaybackProgressBeforeContentSwitch() {

@@ -1379,7 +1379,8 @@ extension BiliAPIClient {
         var query = ["up_mid": String(userMID), "type": "2"]
         if let rid { query["rid"] = String(rid) }
         let response: BiliResponse<FavoriteFolderListData> = try await get(
-            base: baseURL, path: "/x/v3/fav/folder/created/list-all", query: query, cookieHeader: context.cookieHeader)
+            base: baseURL, path: "/x/v3/fav/folder/created/list-all", query: query, cookieHeader: context.cookieHeader,
+            cachePolicy: .reloadIgnoringLocalCacheData)
         try response.checkCode()
         return response.payload?.list ?? []
     }
@@ -1495,6 +1496,7 @@ extension BiliAPIClient {
         try await submitFavoriteMutation(aid: aid, addMediaIDs: addIDs.map(String.init).joined(separator: ","),
             delMediaIDs: removeIDs.map(String.init).joined(separator: ","), csrf: csrf,
             cookieHeader: context.cookieHeader)
+        await MainActor.run { libraryStore.recordAccountLibraryChange() }
     }
     private func submitFavoriteMutation(aid: Int, addMediaIDs: String, delMediaIDs: String, csrf: String,
         cookieHeader: String) async throws {

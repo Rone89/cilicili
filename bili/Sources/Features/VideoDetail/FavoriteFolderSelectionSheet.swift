@@ -35,6 +35,15 @@ nonisolated enum FavoriteFolderSelectionPolicy {
         return FavoriteFolderSubmitPresentation(
             title: "保存（\(currentSelectedIDs.count)）", isDestructive: false, isEnabled: true)
     }
+
+    static func reconciledSelection(
+        currentSelection: Set<Int>,
+        latestFavoritedIDs: Set<Int>,
+        hasInitialized: Bool,
+        hasUserEdited: Bool
+    ) -> Set<Int> {
+        (!hasInitialized || !hasUserEdited) ? latestFavoritedIDs : currentSelection
+    }
 }
 
 struct FavoriteFolderSelectionSheet: View {
@@ -47,6 +56,7 @@ struct FavoriteFolderSelectionSheet: View {
     @Environment(\.videoDetailSplitSheetDismiss) private var splitSheetDismiss
     @State private var selectedFolderIDs = Set<Int>()
     @State private var didInitializeSelection = false
+    @State private var hasUserEditedSelection = false
     @State private var isSaving = false
     @State private var saveErrorMessage: String?
     @State private var retryTask: Task<Void, Never>?
@@ -84,11 +94,14 @@ struct FavoriteFolderSelectionSheet: View {
                         .accessibilityIdentifier("video.favoriteFolders.save")
                     }
                 }
+                .onAppear {
+                    syncSelectionFromStoreIfNeeded(force: false)
+                }
                 .task {
-                    await loadFavoriteFolders(false)
+                    await loadFavoriteFolders(true)
                     guard !Task.isCancelled else { return }
-                    initializeSelectionIfNeeded(force: false)
-                }.onChange(of: store.favoriteFolders) { _, _ in initializeSelectionIfNeeded(force: false) }
+                    syncSelectionFromStoreIfNeeded(force: false)
+                }.onChange(of: store.favoriteFolders) { _, _ in syncSelectionFromStoreIfNeeded(force: false) }
         }.interactiveDismissDisabled(isSaving || store.isMutatingInteraction)
             .videoDetailBelowPlayerSheetDetents(fallback: [.medium, .large]).onDisappear(perform: cancelPendingTasks)
     }
@@ -131,6 +144,7 @@ struct FavoriteFolderSelectionSheet: View {
                         isOn: Binding(
                             get: { selectedFolderIDs.contains(folder.id) },
                             set: {
+                                hasUserEditedSelection = true
                                 if $0 {
                                     selectedFolderIDs.insert(folder.id)
                                 } else {
@@ -153,10 +167,20 @@ struct FavoriteFolderSelectionSheet: View {
             }
         }
     }
-    private func initializeSelectionIfNeeded(force: Bool) {
-        guard force || !didInitializeSelection else { return }
-        selectedFolderIDs = Set(store.favoriteFolders.filter(\.isFavorited).map(\.id))
-        didInitializeSelection = true
+    private func syncSelectionFromStoreIfNeeded(force: Bool) {
+        guard force || !didInitializeSelection || !hasUserEditedSelection else { return }
+        selectedFolderIDs = FavoriteFolderSelectionPolicy.reconciledSelection(
+            currentSelection: selectedFolderIDs,
+            latestFavoritedIDs: initialSelectedFolderIDs,
+            hasInitialized: didInitializeSelection,
+            hasUserEdited: force ? false : hasUserEditedSelection
+        )
+        if !store.favoriteFolders.isEmpty || force {
+            didInitializeSelection = true
+        }
+        if force {
+            hasUserEditedSelection = false
+        }
     }
     private func retryLoading() {
         retryTask?.cancel()
@@ -165,7 +189,7 @@ struct FavoriteFolderSelectionSheet: View {
         retryTask = Task { @MainActor in
             await loadFavoriteFolders(true)
             guard retryTaskToken == token else { return }
-            initializeSelectionIfNeeded(force: true)
+            syncSelectionFromStoreIfNeeded(force: true)
             retryTask = nil
             retryTaskToken = nil
         }
@@ -204,6 +228,40 @@ struct FavoriteFolderSelectionSheet: View {
 }
 
 extension VideoDetailViewModel {
+    func recordFavoriteFolderMutation(
+        aid: Int, addedFolderIDs: Set<Int>, removedFolderIDs: Set<Int>,
+        baseFolders: [FavoriteFolder]? = nil, now: Date = Date()
+    ) {
+        let confirmation = VideoDetailFavoriteFolderMutationConfirmation(
+            aid: aid, addedFolderIDs: addedFolderIDs, removedFolderIDs: removedFolderIDs, recordedAt: now)
+        pendingFavoriteFolderConfirmation = confirmation
+        let sourceFolders = baseFolders ?? favoriteFolders
+        if !sourceFolders.isEmpty {
+            favoriteFolders = confirmation.applying(to: sourceFolders)
+            favoriteFolderState = .loaded
+        }
+    }
+
+    func applyFetchedFavoriteFolders(_ fetchedFolders: [FavoriteFolder], aid: Int, now: Date = Date()) {
+        let resolvedFolders: [FavoriteFolder]
+        if let confirmation = pendingFavoriteFolderConfirmation {
+            if confirmation.aid != aid || confirmation.isExpired(at: now) {
+                pendingFavoriteFolderConfirmation = nil
+                resolvedFolders = fetchedFolders
+            } else if confirmation.isSatisfied(by: fetchedFolders) {
+                pendingFavoriteFolderConfirmation = nil
+                resolvedFolders = fetchedFolders
+            } else {
+                resolvedFolders = confirmation.applying(to: fetchedFolders)
+            }
+        } else {
+            resolvedFolders = fetchedFolders
+        }
+        favoriteFolders = resolvedFolders
+        favoriteFolderState = .loaded
+        interactionState.isFavorited = resolvedFolders.contains { $0.isFavorited }
+    }
+
     func loadFavoriteFoldersForCurrentVideo(forceRefresh: Bool = false) async {
         guard !isPlaybackInvalidatedForNavigation else { return }
         guard let aid = detail.aid else {
@@ -213,7 +271,9 @@ extension VideoDetailViewModel {
         }
         let bvid = detail.bvid
         let account = api.requestSnapshot(purpose: .interaction)
-        guard forceRefresh || favoriteFolders.isEmpty else { return }
+        let hasCachedMismatch =
+            !favoriteFolders.isEmpty && (favoriteFolders.contains(where: \.isFavorited) != interactionState.isFavorited)
+        guard forceRefresh || favoriteFolders.isEmpty || hasCachedMismatch else { return }
         func isCurrentRequest() -> Bool {
             let snap = api.requestSnapshot(purpose: .interaction)
             return snap.currentUserMID == account.currentUserMID
@@ -224,18 +284,18 @@ extension VideoDetailViewModel {
         do {
             let folders = try await api.fetchFavoriteFolders(for: aid)
             guard isCurrentRequest() else { return }
-            favoriteFolders = folders
-            favoriteFolderState = .loaded
-            interactionState.isFavorited = folders.contains { $0.isFavorited }
-            interactionMessage = nil
+            applyFetchedFavoriteFolders(folders, aid: aid)
         } catch BiliAPIError.missingSESSDATA {
             guard isCurrentRequest() else { return }
             favoriteFolders = []
             favoriteFolderState = .failed("请先登录后再查看收藏夹")
         } catch {
             guard isCurrentRequest() else { return }
-            favoriteFolders = []
-            favoriteFolderState = .failed(error.localizedDescription)
+            if favoriteFolders.isEmpty {
+                favoriteFolderState = .failed(error.localizedDescription)
+            } else {
+                favoriteFolderState = .loaded
+            }
         }
     }
     @discardableResult func setFavoriteFolders(selectedIDs: Set<Int>) async -> Bool {
@@ -256,10 +316,11 @@ extension VideoDetailViewModel {
             try await api.setVideoFavorite(aid: aid, addFolderIDs: addIDs, removeFolderIDs: removeIDs)
             guard valid() else { throw CancellationError() }
             interactionState.isFavorited = !selectedIDs.isEmpty
-            let folders = try await api.fetchFavoriteFolders(for: aid)
-            guard valid() else { throw CancellationError() }
-            favoriteFolders = folders
-            favoriteFolderState = .loaded
+            recordFavoriteFolderMutation(aid: aid, addedFolderIDs: addIDs, removedFolderIDs: removeIDs)
+            if let folders = try? await api.fetchFavoriteFolders(for: aid) {
+                guard valid() else { throw CancellationError() }
+                applyFetchedFavoriteFolders(folders, aid: aid)
+            }
             interactionMessage = selectedIDs.isEmpty ? "已取消收藏" : "已更新收藏夹"
         }
     }

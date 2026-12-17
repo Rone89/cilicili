@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 本地处于 `2.2.2`（Build `1029`，含个人空间底栏防溢出修复、删除每日必看定时提醒、播放器三阶段加载升级与导出设置 JSON 文件导入修复本地提交，未推送远端）；远端 `origin/main` 与标签 `v2.2.2` 位于 Build `1023`
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 本地处于 `2.2.2`（Build `1030`，含个人空间底栏防溢出修复、删除每日必看定时提醒、播放器三阶段加载升级、导出设置 JSON 文件导入修复与一键三连收藏弹窗同步修复本地提交，未推送远端）；远端 `origin/main` 与标签 `v2.2.2` 位于 Build `1023`
 - **最新已发布版本**：`2.2.2`（Build `1023`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.2
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`23.58 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`bd57fff242e6ccbfbdfeaf17c4c42a68b0be59c174cf4068da3db01e7808c825`）
 - **开发环境与约束**：
@@ -16,6 +16,25 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.2）
+
+### 本轮更新（2026-12-18：修复长按点赞一键三连后收藏弹窗状态未同步的问题，Build 1030）
+- **分支与版本**：主分支 `main` 本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.2`、`CURRENT_PROJECT_VERSION = 1030`。
+- **根因定位**：
+  - `VideoDetailViewModel.performTripleAction()` 对默认收藏夹发起收藏请求后仅更新 `interactionState.isFavorited = true`，未同步更新已预加载在 `favoriteFolders` 中的默认收藏夹 `favState`；随后打开 `FavoriteFolderSelectionSheet` 时因 `favoriteFolders` 非空直接跳过刷新，展示旧的未收藏状态。
+  - 一键三连原先以 `.like` 类型提交变更确认，紧接回刷接口若遇到 B 站写后读短暂延迟，`VideoDetailInteractionMutationConfirmation` 无法保护 `isFavorited` 与 `coinCount`；且 `favoriteFolderSummaries` 缺少 `.reloadIgnoringLocalCacheData`、多选收藏 `setVideoFavorite(aid:addFolderIDs:removeFolderIDs:)` 未触发 `accountFavoriteChangeRevision`、`FavoriteFolderSelectionSheet` 在用户未手动操作前也未同步后续收藏夹更新。
+- **已实现改动**：
+  1. **三连与收藏夹状态双向确认机制**（`bili/Sources/Models/BiliModels.swift`、`bili/Sources/Features/VideoDetail/VideoDetailViewModel.swift`、`bili/Sources/Features/VideoDetail/VideoDetailEpisodeAndPageSelection.swift`、`bili/Sources/Features/VideoDetail/VideoDetailInteractionActions.swift`）：
+     - 在 `FavoriteFolder` 新增 `updatingFavorited(_:)`，在 `VideoDetailInteractionMutationKind` 新增 `.triple`（同步保护 `isLiked`、`coinCount`、`isFavorited` 与三项加载互斥状态），并新增 `VideoDetailFavoriteFolderMutationConfirmation`（8s TTL，用于抵消写后读延迟并在服务器追平后自动释放）。
+     - `performTripleAction()` 使用 `VideoDetailTripleActionPolicy.defaultFavoriteFolder(in:)`（优先 `isDefaultFolder`）提交收藏，立即通过 `recordFavoriteFolderMutation` 更新 `favoriteFolders` 与 `favoriteFolderRenderStore` 并做一次静默刷新确认。
+  2. **接口去缓存、库变更通知与弹窗动态同步**（`bili/Sources/Services/BiliAPIClient+Comments.swift`、`bili/Sources/Features/VideoDetail/FavoriteFolderSelectionSheet.swift`）：
+     - `favoriteFolderSummaries` 统一使用 `.reloadIgnoringLocalCacheData`；`setVideoFavorite(aid:addFolderIDs:removeFolderIDs:)` 成功后通知 `libraryStore.recordAccountLibraryChange()`。
+     - `FavoriteFolderSelectionSheet` 打开即触发强制刷新并引入 `hasUserEditedSelection` + `FavoriteFolderSelectionPolicy.reconciledSelection`：在用户手动切换开关前持续同步最新已收藏夹列表；同时 `loadFavoriteFoldersForCurrentVideo` 在检测到缓存收藏夹与 `interactionState.isFavorited` 不一致时自动刷新且不误清三连成功提示。
+  3. **补充单元测试**（`biliTests/VideoDetailTripleFavoriteSyncTests.swift`）：
+     - 新增 5 项测试覆盖 `FavoriteFolder.updatingFavorited`、`.triple` 与收藏夹确认叠加策略、`FavoriteFolderSelectionPolicy.reconciledSelection`，以及预加载后三连（含服务端写后读延迟、去缓存校验与立即弹窗取消收藏）和空收藏夹三连全链路。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1030`）：
+  - **单元测试**（`iPhone Duo` 模拟器，iOS 27.1）：`VideoDetailTripleFavoriteSyncTests`（5/5）、`AppleHIGPartNineCraftTests`（6/6）、`AppleHIGPartFourteenCraftTests`（4/4）与 `BiliAPIClientRequestContractTests/testFavoriteFoldersAndMutationBuildExpectedRequests`（1/1）共 **16/16 PASSED**（`xcresulttool` 核验 `totalTestCount = 16, passedTests = 16, failedTests = 0`）。
+- **待设备验收说明**：
+  - 真机 `RCe2027` 当前运行 Build `2.2.2 (1024)`，`iPhone Duo` 模拟器当前运行 Build `2.2.1 (1022)`；待用户需要时安装 Build `1030` 在真机实测长按点赞一键三连后立即点开收藏弹窗的勾选与取消收藏同步表现。
 
 ### 本轮更新（2026-12-18：修复导出设置 JSON 在系统「文件」中无法选中加载的问题，Build 1029）
 - **分支与版本**：主分支 `main` 本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.2`、`CURRENT_PROJECT_VERSION = 1029`。
