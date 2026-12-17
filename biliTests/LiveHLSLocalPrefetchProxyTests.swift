@@ -1,0 +1,262 @@
+import Foundation
+import XCTest
+import os
+
+@testable import bili
+
+final class LiveHLSLocalPrefetchProxyTests: XCTestCase {
+    private let wifiEnv = PlaybackEnvironment(
+        networkClass: .wifi, isLowPowerModeEnabled: false, isThermallyConstrained: false, thermalPressure: .nominal)
+    private let cellularEnv = PlaybackEnvironment(
+        networkClass: .cellular, isLowPowerModeEnabled: false, isThermallyConstrained: false, thermalPressure: .nominal)
+    private let constrainedEnv = PlaybackEnvironment(
+        networkClass: .constrained, isLowPowerModeEnabled: false, isThermallyConstrained: false,
+        thermalPressure: .nominal)
+    private let lowPowerEnv = PlaybackEnvironment(
+        networkClass: .wifi, isLowPowerModeEnabled: true, isThermallyConstrained: false, thermalPressure: .nominal)
+
+    func testLiveHLSLocalPrefetchPolicyOnlyActivatesForRemoteFMP4LiveStreams() {
+        let remoteURL = URL(string: "https://d1--cn-gotcha01.bilivideo.com/live-bvc/1234/live.m3u8?expires=999")!
+        let loopbackURL = URL(string: "http://127.0.0.1:8080/live.m3u8")!
+
+        XCTAssertTrue(
+            LiveHLSLocalPrefetchPolicy.shouldUsePrefetchProxy(
+                url: remoteURL, isLiveStream: true, isLiveHLS: true, formatName: "fmp4", environment: wifiEnv))
+        XCTAssertTrue(
+            LiveHLSLocalPrefetchPolicy.shouldUsePrefetchProxy(
+                url: remoteURL, isLiveStream: true, isLiveHLS: true, formatName: "FMP4", environment: cellularEnv))
+
+        // Rejects legacy ts, non-live VOD, loopback fixtures, low power, and constrained networks.
+        XCTAssertFalse(
+            LiveHLSLocalPrefetchPolicy.shouldUsePrefetchProxy(
+                url: remoteURL, isLiveStream: true, isLiveHLS: true, formatName: "ts", environment: wifiEnv))
+        XCTAssertFalse(
+            LiveHLSLocalPrefetchPolicy.shouldUsePrefetchProxy(
+                url: remoteURL, isLiveStream: false, isLiveHLS: true, formatName: "fmp4", environment: wifiEnv))
+        XCTAssertFalse(
+            LiveHLSLocalPrefetchPolicy.shouldUsePrefetchProxy(
+                url: loopbackURL, isLiveStream: true, isLiveHLS: true, formatName: "fmp4", environment: wifiEnv))
+        XCTAssertFalse(
+            LiveHLSLocalPrefetchPolicy.shouldUsePrefetchProxy(
+                url: remoteURL, isLiveStream: true, isLiveHLS: true, formatName: "fmp4", environment: lowPowerEnv))
+        XCTAssertFalse(
+            LiveHLSLocalPrefetchPolicy.shouldUsePrefetchProxy(
+                url: remoteURL, isLiveStream: true, isLiveHLS: true, formatName: "fmp4", environment: constrainedEnv))
+    }
+
+    func testLiveHLSManifestRewriterRewritesInitAndPrefetchesOnlyLatestLiveEdgeSegments() {
+        let playlist = """
+            #EXTM3U
+            #EXT-X-VERSION:7
+            #EXT-X-TARGETDURATION:2
+            #EXT-X-MEDIA-SEQUENCE:401
+            #EXT-X-MAP:URI="h401.m4s?token=init"
+            #EXTINF:1.000,
+            401.m4s?sign=a
+            #EXTINF:1.000,
+            402.m4s?sign=b
+            #EXTINF:1.000,
+            403.m4s?sign=c
+            #EXTINF:1.000,
+            404.m4s?sign=d
+            """
+        let baseURL = URL(string: "https://cn-gd-edge.bilivideo.com/live-bvc/room/index.m3u8?expires=1")!
+        var resourceIndex = 0
+        var mappedResources: [String: URL] = [:]
+
+        let result = LiveHLSManifestRewriter.rewrite(
+            playlistText: playlist,
+            resolvedPlaylistURL: baseURL,
+            maxPrefetchMediaSegments: 2,
+            registerPlaylist: { "/playlist/\($0.lastPathComponent)" },
+            registerResource: { url, isInit in
+                resourceIndex += 1
+                let path = isInit ? "/init/\(resourceIndex).m4s" : "/seg/\(resourceIndex).m4s"
+                mappedResources[path] = url
+                return path
+            })
+
+        XCTAssertFalse(result.isMasterPlaylist)
+        XCTAssertTrue(result.isFMP4MediaPlaylist)
+        XCTAssertEqual(result.initMapURL?.absoluteString, "https://cn-gd-edge.bilivideo.com/live-bvc/room/h401.m4s?token=init")
+        XCTAssertEqual(result.mediaSegmentURLs.count, 4)
+        XCTAssertTrue(result.rewrittenPlaylist.contains("#EXT-X-MAP:URI=\"/init/1.m4s\""))
+        XCTAssertTrue(result.rewrittenPlaylist.contains("#EXT-X-MEDIA-SEQUENCE:401"))
+        XCTAssertTrue(result.rewrittenPlaylist.contains("/seg/5.m4s"))
+
+        // Only init + latest 2 live-edge segments (403, 404) are prefetched — never old segments 401/402.
+        XCTAssertEqual(result.prefetchTargets.count, 3)
+        XCTAssertEqual(result.prefetchTargets[0].isInit, true)
+        XCTAssertEqual(result.prefetchTargets[1].url.lastPathComponent, "403.m4s")
+        XCTAssertEqual(result.prefetchTargets[2].url.lastPathComponent, "404.m4s")
+
+        // Master playlist variant URIs are rewritten to local playlist routes.
+        let master = """
+            #EXTM3U
+            #EXT-X-STREAM-INF:BANDWIDTH=4500000
+            sub/live_4k.m3u8?k=1
+            """
+        let masterResult = LiveHLSManifestRewriter.rewrite(
+            playlistText: master,
+            resolvedPlaylistURL: baseURL,
+            registerPlaylist: { _ in "/playlist/1.m3u8" },
+            registerResource: { _, _ in "/seg/unused.m4s" })
+        XCTAssertTrue(masterResult.isMasterPlaylist)
+        XCTAssertFalse(masterResult.isFMP4MediaPlaylist)
+        XCTAssertTrue(masterResult.rewrittenPlaylist.contains("/playlist/1.m3u8"))
+        XCTAssertTrue(masterResult.prefetchTargets.isEmpty)
+    }
+
+    func testLiveHLSNodeHealthTrackerRanksFastestCoolsDownAndBansAfterTwoConsecutiveFailures() {
+        let nodeA = URL(string: "https://cdn-a.bilivideo.com/live.m3u8")!
+        let nodeB = URL(string: "https://cdn-b.bilivideo.com/live.m3u8")!
+        let nodeC = URL(string: "https://cdn-c.bilivideo.com/live.m3u8")!
+        let tracker = LiveHLSNodeHealthTracker(candidates: [nodeA, nodeB, nodeC])
+
+        tracker.recordSuccess(url: nodeA, elapsedMilliseconds: 240)
+        tracker.recordSuccess(url: nodeB, elapsedMilliseconds: 65)
+        XCTAssertEqual(tracker.orderedCandidates(now: 100), [nodeB, nodeA, nodeC])
+
+        // Single failure puts nodeB in 30s cooldown, demoting it behind healthy nodes.
+        tracker.recordFailure(url: nodeB, now: 100)
+        XCTAssertFalse(tracker.health(for: nodeB).isBanned)
+        XCTAssertEqual(tracker.orderedCandidates(now: 105).first, nodeA)
+
+        // Second consecutive failure bans nodeB for the session even after 30s passes.
+        tracker.recordFailure(url: nodeB, now: 135)
+        XCTAssertTrue(tracker.health(for: nodeB).isBanned)
+        XCTAssertEqual(tracker.orderedCandidates(now: 500).last, nodeB)
+
+        // If every host ends up banned, tracker reopens gracefully instead of returning empty.
+        tracker.recordFailure(url: nodeA, now: 500)
+        tracker.recordFailure(url: nodeA, now: 501)
+        tracker.recordFailure(url: nodeC, now: 500)
+        tracker.recordFailure(url: nodeC, now: 501)
+        XCTAssertEqual(tracker.orderedCandidates(now: 505).count, 3)
+    }
+
+    func testLiveHLSLocalPrefetchProxyFailsOverRewritesPrefetchesAndCoalescesEndToEnd() async throws {
+        let primaryPlaylist = URL(string: "https://cdn-bad.bilivideo.com/live/room.m3u8")!
+        let backupPlaylist = URL(string: "https://cdn-good.bilivideo.com/live/room.m3u8")!
+        let initURL = URL(string: "https://cdn-good.bilivideo.com/live/init.mp4")!
+        let seg1URL = URL(string: "https://cdn-good.bilivideo.com/live/seg1.m4s")!
+        let seg2URL = URL(string: "https://cdn-good.bilivideo.com/live/seg2.m4s")!
+        let seg3URL = URL(string: "https://cdn-good.bilivideo.com/live/seg3.m4s")!
+
+        let initData = Data(repeating: 0x11, count: 4096)
+        let seg1Data = Data(repeating: 0x22, count: 8192)
+        let seg2Data = Data(repeating: 0x33, count: 16_384)
+        let seg3Data = Data(repeating: 0x44, count: 24_576)
+        let m3u8 = """
+            #EXTM3U
+            #EXT-X-VERSION:7
+            #EXT-X-TARGETDURATION:2
+            #EXT-X-MEDIA-SEQUENCE:1
+            #EXT-X-MAP:URI="init.mp4"
+            #EXTINF:1.0,
+            seg1.m4s
+            #EXTINF:1.0,
+            seg2.m4s
+            #EXTINF:1.0,
+            seg3.m4s
+            """
+
+        let fetcher = MockLiveHLSFetcher(
+            responses: [
+                backupPlaylist: LiveHLSUpstreamResponse(
+                    data: Data(m3u8.utf8), finalURL: backupPlaylist, statusCode: 200,
+                    contentType: "application/vnd.apple.mpegurl"),
+                initURL: LiveHLSUpstreamResponse(
+                    data: initData, finalURL: initURL, statusCode: 200, contentType: "video/mp4"),
+                seg1URL: LiveHLSUpstreamResponse(
+                    data: seg1Data, finalURL: seg1URL, statusCode: 200, contentType: "video/mp4"),
+                seg2URL: LiveHLSUpstreamResponse(
+                    data: seg2Data, finalURL: seg2URL, statusCode: 200, contentType: "video/mp4"),
+                seg3URL: LiveHLSUpstreamResponse(
+                    data: seg3Data, finalURL: seg3URL, statusCode: 200, contentType: "video/mp4"),
+            ],
+            failingURLs: [primaryPlaylist])
+
+        let proxy = try LiveHLSLocalPrefetchProxy(
+            primaryURL: primaryPlaylist,
+            fallbackURLs: [backupPlaylist],
+            headers: ["Referer": "https://live.bilibili.com/1"],
+            metricsID: "live-test-room",
+            fetcher: fetcher)
+        let localPlaylistURL = try await proxy.start()
+        defer { proxy.stop() }
+
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.invalidateAndCancel() }
+
+        // 1. Playlist GET fails over from cdn-bad -> cdn-good and kicks off prefetch for init + seg2 + seg3.
+        let (playlistData, playlistResp) = try await session.data(from: localPlaylistURL)
+        let httpPlaylist = try XCTUnwrap(playlistResp as? HTTPURLResponse)
+        XCTAssertEqual(httpPlaylist.statusCode, 200)
+        XCTAssertEqual(httpPlaylist.value(forHTTPHeaderField: "Cache-Control"), "no-store")
+        let rewrittenText = try XCTUnwrap(String(data: playlistData, encoding: .utf8))
+        let lines = rewrittenText.split(separator: "\n").map(String.init)
+        let initLine = try XCTUnwrap(lines.first { $0.hasPrefix("#EXT-X-MAP:URI=\"") })
+        let initPath = initLine.replacingOccurrences(of: "#EXT-X-MAP:URI=\"", with: "")
+            .replacingOccurrences(of: "\"", with: "")
+        let segmentPaths = lines.filter { $0.hasPrefix("/seg/") }
+        XCTAssertEqual(segmentPaths.count, 3)
+
+        // Allow background prefetches to finish.
+        try await Task.sleep(for: .milliseconds(120))
+
+        // 2. Request init & latest segments (seg2, seg3) -> served directly from prefetch cache with ZERO duplicate upstream GETs!
+        let baseURL = localPlaylistURL.deletingLastPathComponent()
+        let (gotInit, _) = try await session.data(from: baseURL.appendingPathComponent(String(initPath.dropFirst())))
+        let (gotSeg2, _) = try await session.data(
+            from: baseURL.appendingPathComponent(String(segmentPaths[1].dropFirst())))
+        let (gotSeg3, _) = try await session.data(
+            from: baseURL.appendingPathComponent(String(segmentPaths[2].dropFirst())))
+        XCTAssertEqual(gotInit, initData)
+        XCTAssertEqual(gotSeg2, seg2Data)
+        XCTAssertEqual(gotSeg3, seg3Data)
+
+        // 3. Verify HTTP Range support on cached init.mp4 (returns 206 with exact subrange).
+        var rangeReq = URLRequest(url: baseURL.appendingPathComponent(String(initPath.dropFirst())))
+        rangeReq.setValue("bytes=100-199", forHTTPHeaderField: "Range")
+        let (rangeData, rangeResp) = try await session.data(for: rangeReq)
+        let httpRange = try XCTUnwrap(rangeResp as? HTTPURLResponse)
+        XCTAssertEqual(httpRange.statusCode, 206)
+        XCTAssertEqual(rangeData, Data(initData[100..<200]))
+
+        let metrics = await proxy.metricsSnapshot()
+        XCTAssertEqual(metrics.playlistCount, 1)
+        XCTAssertEqual(metrics.failovers, 1)
+        XCTAssertGreaterThanOrEqual(metrics.cacheHits + metrics.coalescedHits, 3)
+        XCTAssertEqual(fetcher.fetchCount(for: initURL), 1, "init.mp4 should be fetched upstream exactly once")
+        XCTAssertEqual(fetcher.fetchCount(for: seg2URL), 1, "seg2.m4s should be fetched upstream exactly once")
+        XCTAssertEqual(fetcher.fetchCount(for: seg3URL), 1, "seg3.m4s should be fetched upstream exactly once")
+    }
+}
+
+private final class MockLiveHLSFetcher: LiveHLSUpstreamFetcher, @unchecked Sendable {
+    private let responses: [URL: LiveHLSUpstreamResponse]
+    private let failingURLs: Set<URL>
+    private let countsLock = OSAllocatedUnfairLock(initialState: [URL: Int]())
+
+    init(responses: [URL: LiveHLSUpstreamResponse], failingURLs: Set<URL> = []) {
+        self.responses = responses
+        self.failingURLs = failingURLs
+    }
+
+    func fetch(url: URL, headers: [String: String], timeout: TimeInterval) async throws -> LiveHLSUpstreamResponse {
+        countsLock.withLock { $0[url, default: 0] += 1 }
+        try? await Task.sleep(for: .milliseconds(10))
+        if failingURLs.contains(url) {
+            throw URLError(.timedOut)
+        }
+        guard let response = responses[url] else {
+            return LiveHLSUpstreamResponse(data: Data(), finalURL: url, statusCode: 404, contentType: "text/plain")
+        }
+        return response
+    }
+
+    func fetchCount(for url: URL) -> Int {
+        countsLock.withLock { $0[url, default: 0] }
+    }
+}

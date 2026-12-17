@@ -1508,6 +1508,279 @@ enum HLSRemoteRangeStreamer {
             stalledURLs: stalledURLs,
             finalLegBytes: lastLegBytes)
     }
+
+    /// Head-first bounded parallel multi-chunk Range downloader with strict ordered progressive
+    /// delivery onto the local loopback connection. Spreads sub-ranges across distinct CDN URLs,
+    /// retries stalled/failed pieces transparently, applies optional in-place `tfdt` normalization
+    /// on piece 0, and assembles the full raw segment in `VideoRangeStreamCacheCollector`.
+    nonisolated static func streamParallel(
+        range: HTTPByteRange, plan: HLSParallelChunkPlan, from urls: [URL], headers: [String: String],
+        responseHeader: Data, connection: NWConnection, cacheLimit: Int64,
+        transform: HLSMediaSegmentTransform? = nil, closesConnection: Bool = true,
+        transferSnapshot: HLSPlaybackTransferSnapshot = .startupDefault,
+        environment: PlaybackEnvironment = .current,
+        paceMeter: HLSTransferPaceMeter = .shared,
+        onFirstByteReceived: (@Sendable (URL, Int, Double, CFTimeInterval) -> Void)? = nil,
+        onFirstChunkSent: (@Sendable (Int) async -> Void)? = nil) async throws -> StreamResult {
+        try await streamParallel(
+            range: range, plan: plan, from: urls, headers: headers, responseHeader: responseHeader,
+            sink: NWConnectionRangeSink(connection: connection), cacheLimit: cacheLimit,
+            transform: transform, closesConnection: closesConnection, transferSnapshot: transferSnapshot,
+            environment: environment, paceMeter: paceMeter, transport: HLSRemoteRangeSystemTransport.shared,
+            onFirstByteReceived: onFirstByteReceived, onFirstChunkSent: onFirstChunkSent)
+    }
+
+    nonisolated static func streamParallel(
+        range: HTTPByteRange, plan: HLSParallelChunkPlan, from urls: [URL], headers: [String: String],
+        responseHeader: Data, sink: any HLSRangeOutputSink, cacheLimit: Int64,
+        transform: HLSMediaSegmentTransform? = nil, closesConnection: Bool = true,
+        transferSnapshot: HLSPlaybackTransferSnapshot = .startupDefault,
+        environment: PlaybackEnvironment = .current,
+        paceMeter: HLSTransferPaceMeter = .shared,
+        transport: any HLSRemoteRangeTransport = HLSRemoteRangeSystemTransport.shared,
+        stallCheckIntervalNanoseconds: UInt64 = 200_000_000,
+        stallTimeoutOverrideSeconds: TimeInterval? = nil,
+        onFirstByteReceived: (@Sendable (URL, Int, Double, CFTimeInterval) -> Void)? = nil,
+        onFirstChunkSent: (@Sendable (Int) async -> Void)? = nil) async throws -> StreamResult {
+        let allURLs = urls.removingDuplicates()
+        guard let primaryURL = allURLs.first, !plan.pieces.isEmpty else {
+            throw PlayerEngineError.unsupportedMedia
+        }
+
+        struct CompletedPiece: Sendable {
+            let index: Int
+            let data: Data
+            let sourceURL: URL
+            let stalledURLs: [URL]
+            let retries: Int
+        }
+
+        let pieces = plan.pieces
+        let maxConcurrency = max(1, min(plan.maxConcurrency, pieces.count))
+        let cacheCollector = VideoRangeStreamCacheCollector(range: range, cacheLimit: cacheLimit)
+
+        var didStartResponse = false
+        var didApplyTransform = false
+        var totalBodyBytesSent: Int64 = 0
+        var nextToEmit = 0
+        var completedByIndex: [Int: Data] = [:]
+        var allStalledURLs: [URL] = []
+        var totalRetries = 0
+        var lastWinnerURL = primaryURL
+        var lastLegBytes: Int64 = 0
+
+        do {
+            try await withThrowingTaskGroup(of: CompletedPiece.self) { group in
+                var nextToSchedule = 0
+                func scheduleNext() {
+                    guard nextToSchedule < pieces.count else { return }
+                    let pieceIndex = nextToSchedule
+                    let pieceRange = pieces[pieceIndex]
+                    nextToSchedule += 1
+                    group.addTask(priority: .userInitiated) {
+                        let fetched = try await fetchSingleParallelPiece(
+                            pieceIndex: pieceIndex, pieceRange: pieceRange, allURLs: allURLs, headers: headers,
+                            transferSnapshot: transferSnapshot, environment: environment, paceMeter: paceMeter,
+                            transport: transport, stallCheckIntervalNanoseconds: stallCheckIntervalNanoseconds,
+                            stallTimeoutOverrideSeconds: stallTimeoutOverrideSeconds,
+                            onFirstByteReceived: pieceIndex == 0 ? onFirstByteReceived : nil)
+                        return CompletedPiece(
+                            index: pieceIndex, data: fetched.data, sourceURL: fetched.sourceURL,
+                            stalledURLs: fetched.stalledURLs, retries: fetched.retries)
+                    }
+                }
+
+                for _ in 0..<maxConcurrency {
+                    scheduleNext()
+                }
+
+                while let completed = try await group.next() {
+                    try Task.checkCancellation()
+                    completedByIndex[completed.index] = completed.data
+                    allStalledURLs.append(contentsOf: completed.stalledURLs)
+                    totalRetries += completed.retries
+                    lastWinnerURL = completed.sourceURL
+                    lastLegBytes = Int64(completed.data.count)
+
+                    while let readyRawData = completedByIndex.removeValue(forKey: nextToEmit) {
+                        let outboundData: Data
+                        if nextToEmit == 0, let transform {
+                            guard let normalized = resolveOutboundChunk(
+                                readyRawData, transform: transform, didApplyTransform: &didApplyTransform,
+                                allowIncomplete: true)
+                            else {
+                                throw HLSBridgeRemoteFailure.emptyResponse(url: completed.sourceURL, range: range)
+                            }
+                            outboundData = normalized
+                        } else {
+                            outboundData = readyRawData
+                        }
+                        if !didStartResponse {
+                            try await writeToSink(responseHeader, sink: sink)
+                            didStartResponse = true
+                        }
+                        try await writeToSink(outboundData, sink: sink)
+                        try cacheCollector?.append(readyRawData)
+                        totalBodyBytesSent += Int64(outboundData.count)
+                        if nextToEmit == 0 {
+                            await onFirstChunkSent?(outboundData.count)
+                        }
+                        nextToEmit += 1
+                    }
+
+                    // Keep sliding window fed while avoiding unbounded out-of-order RAM buffering.
+                    while nextToSchedule < pieces.count && completedByIndex.count < maxConcurrency {
+                        let inFlight = nextToSchedule - nextToEmit - completedByIndex.count
+                        guard inFlight < maxConcurrency else { break }
+                        scheduleNext()
+                    }
+                }
+            }
+        } catch let localError as HLSRangeLocalConnectionError {
+            cacheCollector?.cancel()
+            sink.close()
+            throw HLSRangeStreamError.responseAlreadyStarted(localError.underlying)
+        } catch {
+            cacheCollector?.cancel()
+            if didStartResponse {
+                sink.close()
+                throw HLSRangeStreamError.responseAlreadyStarted(error)
+            }
+            throw error
+        }
+
+        guard totalBodyBytesSent == range.length else {
+            cacheCollector?.cancel()
+            sink.close()
+            throw HLSRangeStreamError.responseAlreadyStarted(
+                HLSBridgeRemoteFailure.truncatedResponse(
+                    url: lastWinnerURL, range: range, receivedBytes: totalBodyBytesSent))
+        }
+
+        let keptConnectionAlive = !closesConnection && totalBodyBytesSent == range.length
+        if !keptConnectionAlive { sink.close() }
+        return StreamResult(
+            cachePayload: try cacheCollector?.finish(),
+            keptConnectionAlive: keptConnectionAlive,
+            bytesReceived: Int(clamping: totalBodyBytesSent),
+            finalSourceURL: lastWinnerURL,
+            resumedCount: totalRetries,
+            stalledURLs: allStalledURLs,
+            finalLegBytes: lastLegBytes)
+    }
+
+    private nonisolated static func fetchSingleParallelPiece(
+        pieceIndex: Int, pieceRange: HTTPByteRange, allURLs: [URL], headers: [String: String],
+        transferSnapshot: HLSPlaybackTransferSnapshot, environment: PlaybackEnvironment,
+        paceMeter: HLSTransferPaceMeter, transport: any HLSRemoteRangeTransport,
+        stallCheckIntervalNanoseconds: UInt64, stallTimeoutOverrideSeconds: TimeInterval?,
+        onFirstByteReceived: (@Sendable (URL, Int, Double, CFTimeInterval) -> Void)?
+    ) async throws -> (data: Data, sourceURL: URL, stalledURLs: [URL], retries: Int) {
+        let maxAttempts = 3
+        var stalledURLs: [URL] = []
+        var lastError: Error?
+
+        for attempt in 0..<maxAttempts {
+            try Task.checkCancellation()
+            let urlIndex = (pieceIndex + attempt) % allURLs.count
+            let currentURL = allURLs[urlIndex]
+            let legStart = CACurrentMediaTime()
+            let request = makeRangeRequest(url: currentURL, range: pieceRange, headers: headers)
+            let legStream = transport.start(request: request)
+            let watchdogState = LegWatchdogState(startedAt: legStart)
+            let stallTimeout = stallTimeoutOverrideSeconds
+                ?? paceMeter.midStreamStallTimeoutSeconds(
+                    rangeLength: pieceRange.length, hasAlternateSource: allURLs.count > 1,
+                    snapshot: transferSnapshot, environment: environment)
+
+            let watchdogTask = Task(priority: .utility) {
+                while !Task.isCancelled {
+                    try? await Task.sleep(nanoseconds: stallCheckIntervalNanoseconds)
+                    if Task.isCancelled { return }
+                    if CACurrentMediaTime() - watchdogState.snapshot().lastActivityAt >= stallTimeout {
+                        if watchdogState.triggerIfUnset(.stall(stallTimeout)) {
+                            legStream.cancel()
+                        }
+                        return
+                    }
+                }
+            }
+
+            let attemptResult: Result<Data, Error> = await {
+                defer {
+                    watchdogTask.cancel()
+                    legStream.cancel()
+                }
+                do {
+                    let response: URLResponse
+                    do {
+                        response = try await legStream.response()
+                    } catch let error as URLError {
+                        if let trigger = watchdogState.currentTrigger() {
+                            throw watchdogFailure(trigger, url: currentURL, range: pieceRange)
+                        }
+                        throw HLSBridgeRemoteFailure.urlSession(error, url: currentURL, range: pieceRange)
+                    }
+                    try HLSRemoteRangeResponseValidator.validate(response, requestedRange: pieceRange, url: currentURL)
+                    watchdogState.recordBytes(0, at: CACurrentMediaTime())
+
+                    var buffer = Data()
+                    buffer.reserveCapacity(Int(pieceRange.length))
+                    var didNotifyFirstByte = false
+
+                    for try await rawData in legStream.chunks {
+                        try Task.checkCancellation()
+                        guard !rawData.isEmpty else { continue }
+                        let remaining = Int(pieceRange.length) - buffer.count
+                        if remaining <= 0 { break }
+                        let slice = rawData.count > remaining ? Data(rawData.prefix(remaining)) : rawData
+                        let now = CACurrentMediaTime()
+                        watchdogState.recordBytes(slice.count, at: now)
+                        if !didNotifyFirstByte {
+                            didNotifyFirstByte = true
+                            onFirstByteReceived?(currentURL, slice.count, max((now - legStart) * 1_000, 0), now)
+                        }
+                        buffer.append(slice)
+                    }
+
+                    if let trigger = watchdogState.currentTrigger() {
+                        throw watchdogFailure(trigger, url: currentURL, range: pieceRange)
+                    }
+                    guard Int64(buffer.count) == pieceRange.length else {
+                        throw HLSBridgeRemoteFailure.truncatedResponse(
+                            url: currentURL, range: pieceRange, receivedBytes: Int64(buffer.count))
+                    }
+                    return .success(buffer)
+                } catch {
+                    if let trigger = watchdogState.currentTrigger() {
+                        return .failure(watchdogFailure(trigger, url: currentURL, range: pieceRange))
+                    }
+                    return .failure(error)
+                }
+            }()
+
+            switch attemptResult {
+            case .success(let data):
+                let elapsedMs = max((CACurrentMediaTime() - legStart) * 1_000, 0)
+                paceMeter.recordTransfer(bytes: Int64(data.count), elapsedMilliseconds: elapsedMs)
+                return (data, currentURL, stalledURLs, attempt)
+            case .failure(let error):
+                if error is CancellationError { throw error }
+                if let urlError = error as? URLError, urlError.code == .cancelled { throw error }
+                stalledURLs.append(currentURL)
+                lastError = error
+                if attempt + 1 < maxAttempts {
+                    let switched = allURLs.count > 1
+                    let delay = HLSMidStreamResumePolicy.retryDelayNanoseconds(
+                        resumeAttempt: attempt + 1, switchedSource: switched)
+                    if delay > 0 {
+                        try await Task.sleep(nanoseconds: delay)
+                    }
+                }
+            }
+        }
+        throw lastError ?? PlayerEngineError.unsupportedMedia
+    }
 }
 
 nonisolated private final class HLSRemoteRangePreparedCandidate: @unchecked Sendable {

@@ -714,12 +714,29 @@ struct LiveStreamQualityMenuItem: Identifiable, Hashable {
         playerViewModel?.stop()
         let startupStartedAt = Date()
         let playbackContentMode: PlayerPlaybackContentMode = isLiveListenModeEnabled ? .audioOnly : .video
+        let siblingLiveHLSFallbackURLs: [URL] =
+            candidate.isLikelyHLS
+            ? streamCandidates.compactMap { other in
+                guard other.url != candidate.url, other.isLikelyHLS else { return nil }
+                if let targetFormat = candidate.formatName?.lowercased(),
+                    let otherFormat = other.formatName?.lowercased(),
+                    targetFormat != otherFormat
+                {
+                    return nil
+                }
+                if let targetQN = candidate.currentQN, let otherQN = other.currentQN, targetQN != otherQN {
+                    return nil
+                }
+                return other.url
+            }
+            : []
         let viewModel = PlayerStateViewModel(videoURL: playbackContentMode == .video ? candidate.url : nil,
             audioURL: playbackContentMode == .audioOnly ? candidate.url : nil, videoStream: nil, audioStream: nil,
             title: title, authorName: anchorName, referer: "https://live.bilibili.com/\(roomID)", isLiveStream: true,
             isLiveHLS: candidate.isLikelyHLS, liveHLSFormat: candidate.formatName, metricsID: "live-\(roomID)",
             httpHeaders: streamHTTPHeaders.isEmpty ? nil : streamHTTPHeaders, artworkURL: displayCoverImageURL,
-            playbackContentMode: playbackContentMode, engine: DefaultPlayerRenderingEngine.make())
+            playbackContentMode: playbackContentMode, liveFallbackURLs: siblingLiveHLSFallbackURLs,
+            engine: DefaultPlayerRenderingEngine.make())
         viewModel.onPlaybackFailure = { [weak self] message in
             self?.handlePlaybackFailure(message: message, generation: generation)
         }

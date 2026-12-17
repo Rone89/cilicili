@@ -575,5 +575,6 @@ enum FMP4TimelineNormalizer {
 enum HLSProxyRoute: Sendable {
     case data(Data, contentType: String)
     case remoteByteRange(
-        url: URL, fallbackURLs: [URL], range: HTTPByteRange, contentType: String, transform: HLSMediaSegmentTransform?)
+        url: URL, fallbackURLs: [URL], range: HTTPByteRange, contentType: String, transform: HLSMediaSegmentTransform?,
+        bandwidth: Int = 0)
 }

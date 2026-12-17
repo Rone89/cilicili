@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 本地处于 `2.2.2`（Build `1026`，含个人空间底栏防溢出修复、删除每日必看定时提醒与播放器代理层断点续传/Deadline 对冲/优先级调度升级本地提交，未推送远端）；远端 `origin/main` 与标签 `v2.2.2` 位于 Build `1023`
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 本地处于 `2.2.2`（Build `1027`，含个人空间底栏防溢出修复、删除每日必看定时提醒与播放器三阶段加载升级本地提交，未推送远端）；远端 `origin/main` 与标签 `v2.2.2` 位于 Build `1023`
 - **最新已发布版本**：`2.2.2`（Build `1023`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.2
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`23.58 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`bd57fff242e6ccbfbdfeaf17c4c42a68b0be59c174cf4068da3db01e7808c825`）
 - **开发环境与约束**：
@@ -16,6 +16,25 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.2）
+
+### 本轮更新（2026-12-18：播放器加载升级第三步——按需触发的轻量级多节点分块并行下载 + 直播 fMP4 HLS 本地预拉片代理，Build 1027）
+- **分支与版本**：主分支 `main` 本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.2`、`CURRENT_PROJECT_VERSION = 1027`。
+- **已实现改动**：
+  1. **按需触发的轻量级多节点分块并行下载（点播）**（`bili/Sources/Features/Player/HLSPlaybackTransferScheduler.swift`、`bili/Sources/Features/Player/HLSRemoteRangeStreaming.swift`、`bili/Sources/Features/Player/DolbyVisionCodecConfiguration.swift`、`bili/Sources/Features/Player/AVPlayerHLSBridgeEngine.swift`）：
+     - 新增 `HLSParallelChunkPolicy`：国内高速宽带/5G 单连接跑满时保持单流零额外连接；仅在视频段 `≥ 1.5 MiB` 且检测到单连接限速相对码率不足（Wi-Fi 上限 3 路、蜂窝严格上限 2 路），或 4K/HDR/杜比大段（`≥ 3 MiB`）处于紧凑 Deadline 且有多路 CDN 时自动激活；音频段、低电量、热受限与受限网络永不拆分。
+     - 在 `HLSRemoteRangeStreamer.streamParallel` 实现**小头先吐（起播/Seek 首块 128 KiB）+ 尾部滑动窗口并行跨 CDN 拆分 + 严格按字节顺序渐进交付**，兼容首块 `HLSMediaSegmentTransform` 原地 `tfdt` 修正、单块看门狗跨节点重试、完整拼接写入 `VideoRangeCache`，并在本地 `AVPlayer` 断连时瞬间取消全部在途分块。
+     - 将轨码率 `bandwidth` 透传至 `HLSProxyRoute.remoteByteRange` 与 `LocalHLSProxyServer.streamRemoteByteRange`，命中并行计划时无缝切换至 `streamParallelRange`。
+  2. **直播 fMP4 HLS 本地预拉片代理与多节点故障熔断**（`bili/Sources/Features/Live/LiveHLSLocalPrefetchProxy.swift`、`bili/Sources/Features/Live/LiveRoomViewModel.swift`、`bili/Sources/Features/Player/PlayerRenderingEngine.swift`、`bili/Sources/Features/Player/PlayerStateViewModel.swift`、`bili/Sources/Features/Player/AVPlayerHLSBridgeEngine.swift`）：
+     - 新增 `LiveHLSLocalPrefetchPolicy`、`LiveHLSManifestRewriter`、`LiveHLSNodeHealthTracker`、`LiveHLSSegmentPrefetchStore` 与 `LiveHLSLocalPrefetchProxy`（严格限定 127.0.0.1 回环，兼容 `EXT-X-MAP`、相对/302 重定向路径、主/子播放列表重写与 `Range 206` 请求）。
+     - 拦截远端直播 fMP4 `.m3u8` 刷新后，立即后台预拉 `init` + **直播边缘最新 2 个分片**进 24 MiB 有界内存缓存；`AVPlayer` 随后请求时直接 0ms 内存命中或合并（coalesce）在途请求，零重复拉流；某 CDN 失败 1 次冷却 30s、连续失败 2 次本场熔断切同规格备用线路（AirPlay / DLNA 投屏仍直取远端原地址不受影响；低电量/受限网络或代理启动失败时自动回退直连）。
+     - 在 `LiveRoomViewModel.installPlayer` 自动收集同格式同清晰度备用 HLS 线路传入 `PlayerStreamSource.liveFallbackURLs`，并在 `AVPlayerHLSBridgeEngine` 完整接管代理生命周期与 `.liveHLSProxy` 诊断标识。
+  3. **补充单元测试与端到端回环验证**（`biliTests/HLSPlaybackTransferSchedulerTests.swift`、`biliTests/LiveHLSLocalPrefetchProxyTests.swift`、`biliTests/HLSBridgeRemoteFailureTests.swift`）：
+     - 新增按需并行分块策略全场景断言，以及乱序完成重排 + 单块断流跨 CDN 重试的逐字节一致性测试。
+     - 新增 `LiveHLSLocalPrefetchProxyTests`（4 项），覆盖准入策略、M3U8 重写与边缘 2 片预拉筛选、多节点冷却/熔断/全灭重开，以及真实 127.0.0.1 回环代理端到端测试（主节点故障切备节点、预拉命中零重复拉流、Range 206 验证）。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1027`）：
+  - **单元测试**（`iPhone Duo` 模拟器，iOS 27.1）：`HLSPlaybackTransferSchedulerTests`（10/10）、`LiveHLSLocalPrefetchProxyTests`（4/4）、`DeterministicAVPlayerTransportTests`（8/8）、`HLSBridgeRemoteFailureTests`、`LivePlaybackExperimentsTests` 与 `LiveRoomPlaybackLifecycleTests` 共 **78/78 PASSED**（`xcresulttool` 核验 `totalTestCount = 78, passedTests = 78, failedTests = 0`）。
+- **待设备验收说明**：
+  - 真机 `RCe2027` 当前运行 Build `2.2.2 (1024)`，`iPhone Duo` 模拟器当前运行 Build `2.2.1 (1022)`；待用户需要时安装 Build `1027` 实测点播高码率/弱网加速与直播 fMP4 进房/防转圈体验。
 
 ### 本轮更新（2026-12-17：播放器本地 HLS 代理升级——中途假死检测与透明 Range 断点续传、全周期 Deadline 感知精准对冲及三级硬优先级调度，Build 1026）
 - **分支与版本**：主分支 `main` 本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.2`、`CURRENT_PROJECT_VERSION = 1026`。

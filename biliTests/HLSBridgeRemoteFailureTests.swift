@@ -401,7 +401,7 @@ final class HLSBridgePlaylistRenderingTests: XCTestCase {
         }
         guard
             case .remoteByteRange(
-                let routeURL, let routeFallbackURLs, let routeRange, let routeContentType, let transform) = route
+                let routeURL, let routeFallbackURLs, let routeRange, let routeContentType, let transform, _) = route
         else {
             XCTFail("Expected remote range route at \(path)", file: file, line: line)
             throw TestFailure.unexpectedRoute

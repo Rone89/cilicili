@@ -498,3 +498,114 @@ nonisolated final class HLSRequestPriorityScheduler: @unchecked Sendable {
         return 1_000_000 - aging
     }
 }
+
+/// Pure, mobile-friendly demand-driven splitting policy for large video byte ranges.
+/// Keeps healthy fast domestic single-stream playback at 1 connection (zero overhead),
+/// and automatically activates 2–3 head-first parallel sub-range pieces when a single TCP
+/// connection is throttled relative to track bitrate or when large 4K/HDR/Dolby Vision
+/// segments face a tight playback deadline across multiple CDNs.
+nonisolated struct HLSParallelChunkPlan: Equatable, Sendable {
+    let pieces: [HTTPByteRange]
+    let maxConcurrency: Int
+}
+
+nonisolated enum HLSParallelChunkPolicy {
+    static let minimumParallelRangeBytes: Int64 = 1_536 * 1024  // 1.5 MiB
+    static let highBitrateSegmentThresholdBytes: Int64 = 3 * 1024 * 1024  // 3 MiB (4K/HDR/DV)
+    static let urgentHeadPieceBytes: Int64 = 128 * 1024
+    static let minimumPieceBytes: Int64 = 256 * 1024
+    static let maximumPieceBytes: Int64 = 1_024 * 1024
+    static let mergeTrailingSliverThresholdBytes: Int64 = 128 * 1024
+    static let wifiMaxConcurrency = 3
+    static let cellularMaxConcurrency = 2
+
+    static func plan(
+        range: HTTPByteRange,
+        sourceURLCount: Int,
+        trackBitrateBps: Int,
+        paceState: HLSTransferPaceMeter.State,
+        snapshot: HLSPlaybackTransferSnapshot,
+        environment: PlaybackEnvironment,
+        isAudio: Bool
+    ) -> HLSParallelChunkPlan? {
+        guard !isAudio,
+            sourceURLCount >= 1,
+            range.length >= minimumParallelRangeBytes,
+            !environment.isLowPowerModeEnabled,
+            !environment.isThermallyConstrained,
+            environment.networkClass != .constrained
+        else { return nil }
+
+        let requiredBytesPerSecond: Double =
+            trackBitrateBps > 0 ? max(Double(trackBitrateBps) / 8.0, 750_000.0) : 1_500_000.0
+        let measuredRate = paceState.sampleCount > 0 ? paceState.connectionBytesPerSecond : 0
+
+        let maxConcurrency: Int
+        switch environment.networkClass {
+        case .cellular:
+            // On cellular, only split when single-connection throughput is demonstrably throttled
+            // below track bitrate headroom, and cap strictly at 2 concurrent connections.
+            guard measuredRate > 0, measuredRate < requiredBytesPerSecond * 1.15 else { return nil }
+            maxConcurrency = cellularMaxConcurrency
+        case .wifi, .unknown:
+            let isSingleStreamThrottled =
+                measuredRate > 0 && measuredRate < max(requiredBytesPerSecond * 1.8, 2_500_000.0)
+            let isHighBitrateUnderTightDeadline =
+                range.length >= highBitrateSegmentThresholdBytes
+                && sourceURLCount >= 2
+                && snapshot.effectiveDeadlineSeconds <= 10.0
+                && (measuredRate == 0 || measuredRate < 6_000_000.0)
+            guard isSingleStreamThrottled || isHighBitrateUnderTightDeadline else { return nil }
+            maxConcurrency = min(wifiMaxConcurrency, max(2, sourceURLCount))
+        case .constrained:
+            return nil
+        }
+
+        let targetChunkBytes = adaptiveChunkBytes(connectionBytesPerSecond: measuredRate)
+        let isUrgentHead = snapshot.isStartupPending || snapshot.isSeeking
+        let headBytes: Int64 =
+            isUrgentHead ? urgentHeadPieceBytes : min(targetChunkBytes, range.length / 2)
+
+        guard headBytes > 0, headBytes < range.length else { return nil }
+        var pieces: [HTTPByteRange] = [
+            HTTPByteRange(start: range.start, endInclusive: range.start + headBytes - 1)
+        ]
+
+        let tailStart = range.start + headBytes
+        let tailLength = range.endInclusive - tailStart + 1
+        let maxTailPieces = max(1, min(5, maxConcurrency * 2 - 1))
+        let alignedTailChunk = max(
+            targetChunkBytes,
+            alignUpTo64KiB(Int64(ceil(Double(tailLength) / Double(maxTailPieces)))))
+
+        var cursor = tailStart
+        while cursor <= range.endInclusive {
+            let remaining = range.endInclusive - cursor + 1
+            if remaining <= alignedTailChunk + mergeTrailingSliverThresholdBytes {
+                pieces.append(HTTPByteRange(start: cursor, endInclusive: range.endInclusive))
+                break
+            }
+            let end = min(cursor + alignedTailChunk - 1, range.endInclusive)
+            pieces.append(HTTPByteRange(start: cursor, endInclusive: end))
+            cursor = end + 1
+        }
+
+        guard pieces.count >= 2 else { return nil }
+        return HLSParallelChunkPlan(pieces: pieces, maxConcurrency: min(maxConcurrency, pieces.count))
+    }
+
+    static func adaptiveChunkBytes(connectionBytesPerSecond: Double) -> Int64 {
+        guard connectionBytesPerSecond.isFinite, connectionBytesPerSecond > 0 else {
+            return 512 * 1024
+        }
+        let target = Int64((connectionBytesPerSecond * 0.6).rounded(.down))
+        let aligned = (target / (64 * 1024)) * (64 * 1024)
+        return min(max(aligned, minimumPieceBytes), maximumPieceBytes)
+    }
+
+    private static func alignUpTo64KiB(_ bytes: Int64) -> Int64 {
+        let unit: Int64 = 64 * 1024
+        guard bytes > 0 else { return unit }
+        return ((bytes + unit - 1) / unit) * unit
+    }
+}
