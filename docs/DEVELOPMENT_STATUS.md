@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 本地处于 `2.2.2`（Build `1032`，含个人空间底栏防溢出修复、删除每日必看定时提醒、播放器三阶段加载升级、一键三连收藏弹窗同步修复、横屏全屏音量条隐藏修复与全链路设置/每日必看备份导入导出升级本地提交，未推送远端）；远端 `origin/main` 与标签 `v2.2.2` 位于 Build `1023`
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 本地处于 `2.2.2`（Build `1033`，含个人空间底栏防溢出修复、删除每日必看定时提醒、播放器三阶段加载升级、一键三连收藏弹窗同步修复、横屏全屏音量条隐藏修复、全链路设置/每日必看备份升级与每日必看画像/周报性能优化及 Apple HIG 双页重构本地提交，未推送远端）；远端 `origin/main` 与标签 `v2.2.2` 位于 Build `1023`
 - **最新已发布版本**：`2.2.2`（Build `1023`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.2
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`23.58 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`bd57fff242e6ccbfbdfeaf17c4c42a68b0be59c174cf4068da3db01e7808c825`）
 - **开发环境与约束**：
@@ -16,6 +16,28 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.2）
+
+### 本轮更新（2026-12-18：每日必看画像页/周报页卡顿根治与 Apple HIG 双页重构，Build 1033）
+- **分支与版本**：主分支 `main` 本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.2`、`CURRENT_PROJECT_VERSION = 1033`。
+- **卡顿根因定位**：
+  - `DailyPicksProfileSheet`（及 `DailyPicksWeeklyReportSheet`）将 `summary` / `insights` / `reports` 实现为计算属性并在 `body` 中高频读取（含 24h 图表 `ForEach(0..<24)` 内读取 48 次），导致单次 SwiftUI 渲染在 `@MainActor` 同步触发约 67 次全量磁盘 JSON 解码与 `DailyPicksProfileBuilder.build` 重建。
+  - `DailyPicksDiskStore` 缺少内存缓存与异步落盘合并；`newKeywordText` 状态挂在画像页根节点导致每次按键全页重绘；`FlowLayout` 缺少 `Layout.Cache`；分区占比条使用了 8 个嵌套 `GeometryReader`；弹窗内点击降权/置顶同步触发主推荐流重算。
+- **已实现改动**：
+  1. **存储层内存缓存与后台防抖落盘**（`bili/Sources/Features/DailyPicks/DailyPicksStore.swift`）：
+     - 为 `DailyPicksDiskStore` 引入线程安全的内存状态缓存（`cachedState` + `stateRevision` + `diskDecodeCount`），首次加载后读取全部 O(1) 走内存；`shared` 默认启用 150ms 后台串行防抖落盘与退后台自动 `flushPendingWrites()`，同时保留显式目录测试实例的同步落盘一致性。
+  2. **ViewModel 异步快照预计算与弹窗内延迟重排**（`bili/Sources/Features/DailyPicks/DailyPicksViewModel.swift`）：
+     - 新增 `DailyPicksProfileRenderSnapshot`、`DailyPicksProfilePersona` 及 `ProfileCacheKey` / `WeeklyCacheKey` 记忆化缓存，提供 `loadProfileSnapshot(for:)` 与 `loadWeeklyReportsForDisplay()` 在 `Task.detached` 后台预计算并缓存不可变快照；画像弹窗打开期间将标签/分区反馈重排延迟至弹窗关闭时统一提交（`flushPendingSheetFeedbackRecompute()`）。
+  3. **共享 Apple HIG 图表与排版组件**（`bili/Sources/Features/DailyPicks/DailyPicksInsightComponents.swift`）：
+     - 新增带 `Layout.Cache` 的 `DailyPicksCachedFlowLayout`、零 `GeometryReader` 的 `Canvas` 比例条 `DailyPicksProportionalBar`、带方向图标与语义对比色的 `DailyPicksTrendBadge`，以及支持点按/滑动读数与 VoiceOver 摘要的 `DailyPicksInteractiveHourlyChart` / `DailyPicksInteractiveWeeklyChart`。
+  4. **画像页与周报页 Apple HIG 重构**（`bili/Sources/Features/DailyPicks/DailyPicksProfileSheet.swift`、`bili/Sources/Features/DailyPicks/DailyPicksWeeklyReportSheet.swift`）：
+     - **兴趣画像页**：顶部采用严格单色 `.primary` 液态玻璃导航栏，左上角通过 `NavigationLink` 无缝推入周报页（替代 `dismiss + asyncAfter`）；首屏直达「个人画像 Hero + 自适应 3 项指标 + 可展开样本明细」；统一分区置顶管理与 44pt 菜单操作；将推荐风格与 `DailyPicksBoostedKeywordEditor` 输入态隔离至底部可折叠调控卡。
+     - **每周观看周报**：拆出 `DailyPicksWeeklyReportContentView` 复用，支持独立弹窗与画像推入双模式；提供 44pt 周次切换、编辑感周报 Hero、AX 大字号自动单列堆叠的 2×2 KPI 网格、7 日交互节奏图，并将导出/导入/剪贴板/本地备份管理折叠至底部 `DisclosureGroup` 样式卡片。
+  5. **补充单元测试**（`biliTests/DailyPicksTests.swift`）：
+     - 新增 4 项测试验证内存缓存防重复读盘与后台落盘合并、ViewModel 快照记忆化与失效清理、画像弹窗内延迟重排机制及画像文案生成。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1033`）：
+  - **单元测试**（`iPhone Duo` 模拟器，iOS 27.1）：`DailyPicksTests`（38/38）与 `SettingsBackupTests`（12/12）共 **50/50 PASSED**（0 失败，0 新编译告警）。
+- **待设备目视验收**：
+  - 待后续安装真机后实测「兴趣画像」键盘输入与滚动流畅度、画像左上角无缝推入周报、24h/7 日图表滑动读数及无障碍大字号表现。
 
 ### 本轮更新（2026-12-18：全链路升级设置与每日必看备份导入导出——兼容跨包名自签与应用「文件」目录/剪贴板恢复，Build 1032）
 - **分支与版本**：主分支 `main` 本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.2`、`CURRENT_PROJECT_VERSION = 1032`。

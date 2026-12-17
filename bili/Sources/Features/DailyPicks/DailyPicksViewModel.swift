@@ -562,6 +562,68 @@ nonisolated enum DailyPicksPipeline {
     }
 }
 
+nonisolated struct DailyPicksProfileRenderSnapshot: Equatable, Sendable {
+    let window: DailyPicksProfileWindow
+    let summary: DailyPicksProfileSummary
+    let trackedGrowthSnapshotCount: Int
+    let personaTitle: String
+    let personaSubtitle: String
+}
+
+nonisolated enum DailyPicksProfilePersona {
+    static func describe(summary: DailyPicksProfileSummary) -> (title: String, subtitle: String) {
+        guard summary.totalSignalCount > 0 else {
+            return (
+                "本机观看画像建立中",
+                "仅在本机分析你的观看历史、收藏、稍后再看与关注列表，数据不出设备"
+            )
+        }
+
+        let topRegions = summary.insights?.regionBreakdown.prefix(2).map(\.title) ?? summary.topRegionTitles.prefix(2).map { $0 }
+        let peakHour = summary.insights?.peakHourRangeLabel
+        let timeAdjective: String = {
+            guard let peakHour else { return "" }
+            if peakHour.contains("21") || peakHour.contains("22") || peakHour.contains("23") || peakHour.contains("00") || peakHour.contains("01") {
+                return "深夜"
+            }
+            if peakHour.contains("06") || peakHour.contains("07") || peakHour.contains("08") || peakHour.contains("09") {
+                return "晨间"
+            }
+            if peakHour.contains("12") || peakHour.contains("13") {
+                return "午间"
+            }
+            if peakHour.contains("18") || peakHour.contains("19") || peakHour.contains("20") {
+                return "晚间"
+            }
+            return ""
+        }()
+
+        let title: String
+        if topRegions.count >= 2 {
+            title = "\(timeAdjective)\(topRegions[0])与\(topRegions[1])探索者"
+        } else if let first = topRegions.first {
+            title = "\(timeAdjective)\(first)偏好观众"
+        } else {
+            title = "\(timeAdjective)多元内容观众"
+        }
+
+        var detailParts: [String] = []
+        if let duration = summary.preferredDurationSeconds, duration > 0 {
+            let mins = max(1, Int((Double(duration) / 60.0).rounded()))
+            detailParts.append(duration < 60 ? "偏好 \(duration) 秒短视频" : "偏好约 \(mins) 分钟内容")
+        }
+        if let completion = summary.insights?.averageCompletionRate {
+            let pct = Int((completion * 100).rounded())
+            detailParts.append("平均完播率 \(pct)%")
+        }
+        if let peakHour, !peakHour.isEmpty {
+            detailParts.append("活跃于 \(peakHour)")
+        }
+        let subtitle = detailParts.isEmpty ? "基于本机观看记录实时生成" : detailParts.joined(separator: " · ")
+        return (title, subtitle)
+    }
+}
+
 @MainActor final class DailyPicksViewModel: ObservableObject, PortraitFeedSource {
     @Published private(set) var snapshot: DailyPicksSnapshot?
     @Published private(set) var isLoading = false
@@ -599,6 +661,30 @@ nonisolated enum DailyPicksPipeline {
     private var lastObservedAccountKey: String = ""
     private var lastAppliedItemsPerRegion: Int
     private var lastAppliedRecommendationStyle: DailyPicksRecommendationStyle
+
+    private struct ProfileCacheKey: Hashable {
+        let diskRevision: UInt64
+        let dayKey: String
+        let accountMID: Int?
+        let isSignedIn: Bool
+        let watchedCount: Int
+        let poolGeneratedAt: TimeInterval?
+        let window: DailyPicksProfileWindow
+    }
+
+    private struct WeeklyCacheKey: Hashable {
+        let diskRevision: UInt64
+        let dayKey: String
+        let accountMID: Int?
+        let isSignedIn: Bool
+        let archivedCount: Int
+        let poolSignalCount: Int
+    }
+
+    private var cachedProfileSnapshots: [ProfileCacheKey: DailyPicksProfileRenderSnapshot] = [:]
+    private var cachedWeeklyDisplayKey: WeeklyCacheKey?
+    private var cachedWeeklyDisplayReports: [DailyPicksWeeklyReport] = []
+    private var hasPendingSheetFeedbackRecompute = false
 
     init(
         api: any DailyPicksAPIClientProtocol,
@@ -902,8 +988,12 @@ nonisolated enum DailyPicksPipeline {
         lastAppliedRecommendationStyle = style
         libraryStore.setDailyPicksRecommendationStyle(style)
         Haptics.light()
-        recomputeCurrentBatchInPlace()
-        presentNotice(.info, "已切换为「\(style.title)」推荐风格")
+        if isProfileSheetPresented {
+            hasPendingSheetFeedbackRecompute = true
+        } else {
+            recomputeCurrentBatchInPlace()
+            presentNotice(.info, "已切换为「\(style.title)」推荐风格")
+        }
     }
 
     func togglePinRegion(regionID: Int, title: String) {
@@ -918,7 +1008,7 @@ nonisolated enum DailyPicksPipeline {
             diskStore.saveNegativeFeedback(updatedFeedback)
         }
         Haptics.light()
-        recomputeOrFilterAfterFeedback()
+        scheduleOrPerformFeedbackRecompute()
         presentNotice(.info, isNowPinned ? "已置顶关注「\(title)」分区" : "已取消置顶「\(title)」分区")
     }
 
@@ -935,7 +1025,7 @@ nonisolated enum DailyPicksPipeline {
             diskStore.saveNegativeFeedback(updatedFeedback)
         }
         Haptics.light()
-        recomputeOrFilterAfterFeedback()
+        scheduleOrPerformFeedbackRecompute()
         presentNotice(.info, "已添加想看主题词「\(added)」")
         return true
     }
@@ -947,7 +1037,7 @@ nonisolated enum DailyPicksPipeline {
         userPreferences = updatedPrefs
         diskStore.saveUserPreferences(updatedPrefs)
         Haptics.light()
-        recomputeOrFilterAfterFeedback()
+        scheduleOrPerformFeedbackRecompute()
         presentNotice(.info, "已移除想看主题词「\(keyword)」")
     }
 
@@ -1123,8 +1213,12 @@ nonisolated enum DailyPicksPipeline {
         negativeFeedback = .empty
         diskStore.saveNegativeFeedback(.empty)
         Haptics.light()
-        recomputeCurrentBatchInPlace()
-        presentNotice(.info, "已重置本地不感兴趣偏好")
+        if isProfileSheetPresented {
+            hasPendingSheetFeedbackRecompute = true
+        } else {
+            recomputeCurrentBatchInPlace()
+            presentNotice(.info, "已重置本地不感兴趣偏好")
+        }
     }
 
     func toggleRegionPenalty(regionID: Int, title: String) {
@@ -1139,7 +1233,7 @@ nonisolated enum DailyPicksPipeline {
             diskStore.saveUserPreferences(updatedPrefs)
         }
         Haptics.light()
-        recomputeOrFilterAfterFeedback()
+        scheduleOrPerformFeedbackRecompute()
         presentNotice(.info, isNowMuted ? "已减少推荐「\(title)」分区" : "已恢复推荐「\(title)」分区")
     }
 
@@ -1155,49 +1249,70 @@ nonisolated enum DailyPicksPipeline {
             diskStore.saveUserPreferences(updatedPrefs)
         }
         Haptics.light()
-        recomputeOrFilterAfterFeedback()
+        scheduleOrPerformFeedbackRecompute()
         presentNotice(.info, isNowMuted ? "已减少推荐标签「\(tag)」" : "已恢复标签「\(tag)」")
+    }
+
+    var profileDataRevisionToken: String {
+        let dayKey = DailyPicksDayKey.string(for: nowProvider())
+        let poolStamp = cachedPool?.fetchedAt.timeIntervalSince1970 ?? 0
+        return "\(diskStore.currentRevision)|\(dayKey)|\(currentAccountMID ?? 0)|\(sessionStore.isLoggedIn)|\(locallyWatchedBVIDs.count)|\(poolStamp)"
+    }
+
+    var weeklyReportRevisionToken: String {
+        let dayKey = DailyPicksDayKey.string(for: nowProvider())
+        let poolSignals = sessionStore.isLoggedIn ? (cachedPool?.signals.count ?? 0) : 0
+        return "\(diskStore.currentRevision)|\(dayKey)|\(currentAccountMID ?? 0)|\(sessionStore.isLoggedIn)|\(archivedWeeklyReports.count)|\(poolSignals)"
+    }
+
+    func flushPendingSheetFeedbackRecompute() {
+        guard hasPendingSheetFeedbackRecompute else { return }
+        hasPendingSheetFeedbackRecompute = false
+        recomputeOrFilterAfterFeedback()
+    }
+
+    func cachedProfileSnapshot(for window: DailyPicksProfileWindow) -> DailyPicksProfileRenderSnapshot? {
+        let now = nowProvider()
+        let key = makeProfileCacheKey(for: window, now: now)
+        return cachedProfileSnapshots[key]
+    }
+
+    func loadProfileSnapshot(for window: DailyPicksProfileWindow) async -> DailyPicksProfileRenderSnapshot {
+        let now = nowProvider()
+        let key = makeProfileCacheKey(for: window, now: now)
+        if let cached = cachedProfileSnapshots[key] {
+            return cached
+        }
+        let inputs = makeProfileBuildInputs(now: now)
+        let snapshot = await Task.detached(priority: .userInitiated) {
+            Self.buildProfileRenderSnapshot(
+                signals: inputs.signals,
+                extraWatchedBVIDs: inputs.extraWatchedBVIDs,
+                fallbackSummary: inputs.fallbackSummary,
+                trackedCount: inputs.trackedCount,
+                window: window,
+                now: now)
+        }.value
+        storeProfileSnapshot(snapshot, for: key)
+        return snapshot
     }
 
     func profileSummary(for window: DailyPicksProfileWindow) -> DailyPicksProfileSummary {
         let now = nowProvider()
-        let dayKey = DailyPicksDayKey.string(for: now)
-        let isSignedIn = sessionStore.isLoggedIn
-        let accountMID = currentAccountMID
-        let archivedHistory = diskStore.loadArchivedHistorySignals()
-        if let pool = resolvedPoolCache(dayKey: dayKey, accountMID: accountMID, isSignedIn: isSignedIn),
-            !pool.signals.isEmpty
-        {
-            return DailyPicksProfileBuilder.build(
-                from: pool.signals + archivedHistory,
-                extraWatchedBVIDs: libraryStore.watchedVideoBVIDs(),
-                lookbackDays: window.lookbackDays,
-                now: now
-            ).summary
+        let key = makeProfileCacheKey(for: window, now: now)
+        if let cached = cachedProfileSnapshots[key] {
+            return cached.summary
         }
-        if let cachedSignals = diskStore.loadFreshSignalCache(
-            accountMID: accountMID, isSignedIn: isSignedIn, now: now, ttl: 7 * 86_400),
-            !cachedSignals.signals.isEmpty
-        {
-            return DailyPicksProfileBuilder.build(
-                from: cachedSignals.signals + archivedHistory,
-                extraWatchedBVIDs: libraryStore.watchedVideoBVIDs(),
-                lookbackDays: window.lookbackDays,
-                now: now
-            ).summary
-        }
-        if !archivedHistory.isEmpty {
-            return DailyPicksProfileBuilder.build(
-                from: archivedHistory,
-                extraWatchedBVIDs: libraryStore.watchedVideoBVIDs(),
-                lookbackDays: window.lookbackDays,
-                now: now
-            ).summary
-        }
-        return snapshot?.profileSummary
-            ?? DailyPicksProfileSummary(
-                historySampleCount: 0, favoriteCount: 0, watchLaterCount: 0, followingCount: 0,
-                topRegionTitles: [], preferredDurationSeconds: nil, insights: .empty)
+        let inputs = makeProfileBuildInputs(now: now)
+        let built = Self.buildProfileRenderSnapshot(
+            signals: inputs.signals,
+            extraWatchedBVIDs: inputs.extraWatchedBVIDs,
+            fallbackSummary: inputs.fallbackSummary,
+            trackedCount: inputs.trackedCount,
+            window: window,
+            now: now)
+        storeProfileSnapshot(built, for: key)
+        return built.summary
     }
 
     var trackedGrowthSnapshotCount: Int {
@@ -1205,11 +1320,54 @@ nonisolated enum DailyPicksPipeline {
     }
 
     var allWeeklyReportsForDisplay: [DailyPicksWeeklyReport] {
+        let now = nowProvider()
+        let key = makeWeeklyCacheKey(now: now)
+        if cachedWeeklyDisplayKey == key {
+            return cachedWeeklyDisplayReports
+        }
         var list: [DailyPicksWeeklyReport] = []
         if let preview = currentWeekPreviewReport() {
             list.append(preview)
         }
         list.append(contentsOf: archivedWeeklyReports)
+        cachedWeeklyDisplayKey = key
+        cachedWeeklyDisplayReports = list
+        return list
+    }
+
+    func loadWeeklyReportsForDisplay() async -> [DailyPicksWeeklyReport] {
+        let now = nowProvider()
+        let key = makeWeeklyCacheKey(now: now)
+        if cachedWeeklyDisplayKey == key {
+            return cachedWeeklyDisplayReports
+        }
+        let archivedHistory = diskStore.loadArchivedHistorySignals()
+        let liveSignals = sessionStore.isLoggedIn ? (cachedPool?.signals ?? []) : []
+        let combined = archivedHistory + liveSignals
+        let accountMID = currentAccountMID
+        let archived = archivedWeeklyReports
+        let currentInterval = DailyPicksWeekInterval.currentWeek(for: now)
+        let latestArchived = archived.first(where: { $0.weekKey != currentInterval.weekKey })
+
+        let list: [DailyPicksWeeklyReport] = await Task.detached(priority: .userInitiated) {
+            var built: [DailyPicksWeeklyReport] = []
+            if !combined.isEmpty,
+                let preview = DailyPicksWeeklyReportBuilder.buildReport(
+                    for: currentInterval,
+                    signals: combined,
+                    previousReport: latestArchived,
+                    accountMID: accountMID,
+                    isInProgressPreview: true,
+                    now: now)
+            {
+                built.append(preview)
+            }
+            built.append(contentsOf: archived)
+            return built
+        }.value
+
+        cachedWeeklyDisplayKey = key
+        cachedWeeklyDisplayReports = list
         return list
     }
 
@@ -1279,6 +1437,10 @@ nonisolated enum DailyPicksPipeline {
         explainingVideo = nil
         archivedWeeklyReports = []
         archivedDailySnapshots = []
+        cachedProfileSnapshots.removeAll()
+        cachedWeeklyDisplayKey = nil
+        cachedWeeklyDisplayReports.removeAll()
+        hasPendingSheetFeedbackRecompute = false
         hasUnreadWeeklyReport = false
         locallyWatchedBVIDs = libraryStore.watchedVideoBVIDs()
         errorMessage = nil
@@ -1473,6 +1635,102 @@ nonisolated enum DailyPicksPipeline {
             now: now)
     }
 
+    private func scheduleOrPerformFeedbackRecompute(excludeWatched: Bool = false) {
+        if isProfileSheetPresented, !excludeWatched {
+            hasPendingSheetFeedbackRecompute = true
+            return
+        }
+        recomputeOrFilterAfterFeedback(excludeWatched: excludeWatched)
+    }
+
+    private func makeProfileCacheKey(for window: DailyPicksProfileWindow, now: Date) -> ProfileCacheKey {
+        ProfileCacheKey(
+            diskRevision: diskStore.currentRevision,
+            dayKey: DailyPicksDayKey.string(for: now),
+            accountMID: currentAccountMID,
+            isSignedIn: sessionStore.isLoggedIn,
+            watchedCount: libraryStore.watchedVideoBVIDs().count,
+            poolGeneratedAt: cachedPool?.fetchedAt.timeIntervalSince1970,
+            window: window)
+    }
+
+    private func makeWeeklyCacheKey(now: Date) -> WeeklyCacheKey {
+        WeeklyCacheKey(
+            diskRevision: diskStore.currentRevision,
+            dayKey: DailyPicksDayKey.string(for: now),
+            accountMID: currentAccountMID,
+            isSignedIn: sessionStore.isLoggedIn,
+            archivedCount: archivedWeeklyReports.count,
+            poolSignalCount: sessionStore.isLoggedIn ? (cachedPool?.signals.count ?? 0) : 0)
+    }
+
+    private func storeProfileSnapshot(_ snapshot: DailyPicksProfileRenderSnapshot, for key: ProfileCacheKey) {
+        if cachedProfileSnapshots.count >= 8 {
+            cachedProfileSnapshots.removeAll()
+        }
+        cachedProfileSnapshots[key] = snapshot
+    }
+
+    private func makeProfileBuildInputs(now: Date) -> (
+        signals: [DailyPicksSignalEntry],
+        extraWatchedBVIDs: Set<String>,
+        fallbackSummary: DailyPicksProfileSummary,
+        trackedCount: Int
+    ) {
+        let dayKey = DailyPicksDayKey.string(for: now)
+        let isSignedIn = sessionStore.isLoggedIn
+        let accountMID = currentAccountMID
+        let archivedHistory = diskStore.loadArchivedHistorySignals()
+        let extraWatched = libraryStore.watchedVideoBVIDs()
+        let trackedCount = diskStore.loadStatSnapshots().count
+        let fallback =
+            snapshot?.profileSummary
+            ?? DailyPicksProfileSummary(
+                historySampleCount: 0, favoriteCount: 0, watchLaterCount: 0, followingCount: 0,
+                topRegionTitles: [], preferredDurationSeconds: nil, insights: .empty)
+
+        if let pool = resolvedPoolCache(dayKey: dayKey, accountMID: accountMID, isSignedIn: isSignedIn),
+            !pool.signals.isEmpty
+        {
+            return (pool.signals + archivedHistory, extraWatched, fallback, trackedCount)
+        }
+        if let cachedSignals = diskStore.loadFreshSignalCache(
+            accountMID: accountMID, isSignedIn: isSignedIn, now: now, ttl: 7 * 86_400),
+            !cachedSignals.signals.isEmpty
+        {
+            return (cachedSignals.signals + archivedHistory, extraWatched, fallback, trackedCount)
+        }
+        return (archivedHistory, extraWatched, fallback, trackedCount)
+    }
+
+    nonisolated private static func buildProfileRenderSnapshot(
+        signals: [DailyPicksSignalEntry],
+        extraWatchedBVIDs: Set<String>,
+        fallbackSummary: DailyPicksProfileSummary,
+        trackedCount: Int,
+        window: DailyPicksProfileWindow,
+        now: Date
+    ) -> DailyPicksProfileRenderSnapshot {
+        let summary: DailyPicksProfileSummary
+        if !signals.isEmpty {
+            summary = DailyPicksProfileBuilder.build(
+                from: signals,
+                extraWatchedBVIDs: extraWatchedBVIDs,
+                lookbackDays: window.lookbackDays,
+                now: now
+            ).summary
+        } else {
+            summary = fallbackSummary
+        }
+        let persona = DailyPicksProfilePersona.describe(summary: summary)
+        return DailyPicksProfileRenderSnapshot(
+            window: window,
+            summary: summary,
+            trackedGrowthSnapshotCount: trackedCount,
+            personaTitle: persona.title,
+            personaSubtitle: persona.subtitle)
+    }
+
     private func recomputeOrFilterAfterFeedback(excludeWatched: Bool = false) {
         let now = nowProvider()
         let dayKey = DailyPicksDayKey.string(for: now)
@@ -1577,6 +1835,9 @@ nonisolated enum DailyPicksPipeline {
             self.cachedPool = nil
             self.snapshot = nil
             self.viewingArchiveDayKey = nil
+            self.cachedProfileSnapshots.removeAll()
+            self.cachedWeeklyDisplayKey = nil
+            self.cachedWeeklyDisplayReports.removeAll()
             self.refreshWeeklyReportState(accountMID: self.currentAccountMID)
             self.refreshDailyArchiveList(
                 accountMID: self.currentAccountMID, isSignedIn: self.sessionStore.isLoggedIn)
@@ -1606,6 +1867,7 @@ nonisolated enum DailyPicksPipeline {
     }
 
     private func presentNotice(_ tone: DailyPicksNotice.Tone, _ message: String) {
+        guard !isProfileSheetPresented else { return }
         noticeDismissTask?.cancel()
         let next = DailyPicksNotice(tone: tone, message: message)
         notice = next

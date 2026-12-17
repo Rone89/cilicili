@@ -1610,6 +1610,136 @@ final class DailyPicksTests: XCTestCase {
         XCTAssertTrue(batch1BVIDs.isDisjoint(with: batch2BVIDs))
     }
 
+    func testDiskStoreInMemoryCacheEliminatesRepeatedDiskDecodesAndCoalescesAsyncWrites() throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(
+            "DPStoreCache-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        // Seed disk with one synchronous store
+        let seedStore = DailyPicksDiskStore(directoryURL: tempDir, writesSynchronously: true)
+        var seedFeedback = DailyPicksNegativeFeedback.empty
+        seedFeedback.recordDislike(bvid: "BV1seed", ownerMID: 11, keywords: ["标题党"])
+        seedStore.saveNegativeFeedback(seedFeedback)
+
+        // Open a fresh async store: 20 consecutive reads should decode from disk only once
+        let asyncStore = DailyPicksDiskStore(directoryURL: tempDir, writesSynchronously: false)
+        for _ in 0..<20 {
+            XCTAssertTrue(asyncStore.loadNegativeFeedback().dislikedBVIDSet.contains("BV1seed"))
+            _ = asyncStore.loadUserPreferences()
+            _ = asyncStore.loadArchivedHistorySignals()
+        }
+        XCTAssertEqual(asyncStore.diskDecodeCount, 1)
+
+        // Mutate preferences in memory and flush explicitly to verify persistence
+        let revBefore = asyncStore.currentRevision
+        asyncStore.saveUserPreferences(DailyPicksUserPreferences(pinnedRegionIDs: [188], boostedKeywords: ["SwiftUI"]))
+        XCTAssertGreaterThan(asyncStore.currentRevision, revBefore)
+        XCTAssertEqual(asyncStore.loadUserPreferences().pinnedRegionIDs, [188])
+        asyncStore.flushPendingWrites()
+
+        let verifyStore = DailyPicksDiskStore(directoryURL: tempDir, writesSynchronously: true)
+        XCTAssertEqual(verifyStore.loadUserPreferences().boostedKeywords, ["SwiftUI"])
+    }
+
+    @MainActor func testViewModelMemoizesProfileSummaryAndWeeklyPreviewAcrossRepeatedReadsAndInvalidatesOnMutation() async throws {
+        let suiteName = "cc.bili.tests.dp.memo.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defaults.removePersistentDomain(forName: suiteName)
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(
+            "DPMemo-\(UUID().uuidString)", isDirectory: true)
+        defer {
+            defaults.removePersistentDomain(forName: suiteName)
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        let keychain = KeychainStore.inMemory(service: suiteName)
+        try keychain.save("mock-sess-88", for: "SESSDATA")
+        try keychain.save("DedeUserID=88; SESSDATA=mock-sess-88", for: "LOGIN_COOKIE_HEADER")
+        let diskStore = DailyPicksDiskStore(directoryURL: tempDir, writesSynchronously: true)
+        let vm = DailyPicksViewModel(
+            api: MockDailyPicksAPIClient(failWeekly: false, includeSignedInSignals: true),
+            libraryStore: LibraryStore(userDefaults: defaults),
+            sessionStore: SessionStore(keychain: keychain),
+            diskStore: diskStore,
+            nowProvider: { Self.fixedNow })
+        await vm.loadIfNeeded()
+
+        let tokenBefore = vm.profileDataRevisionToken
+        let snap1 = await vm.loadProfileSnapshot(for: .all)
+        let snap2 = vm.cachedProfileSnapshot(for: .all)
+        XCTAssertEqual(snap1, snap2)
+
+        let reports1 = await vm.loadWeeklyReportsForDisplay()
+        let reports2 = vm.allWeeklyReportsForDisplay
+        XCTAssertEqual(reports1.map(\.id), reports2.map(\.id))
+
+        // Clearing local data invalidates revision token & cached snapshots cleanly
+        vm.clearAllLocalData()
+        XCTAssertNotEqual(vm.profileDataRevisionToken, tokenBefore)
+        XCTAssertNil(vm.cachedProfileSnapshot(for: .all))
+    }
+
+    @MainActor func testViewModelDefersFeedbackRecomputeWhileProfileSheetPresentedAndFlushesOnDismiss() async throws {
+        let suiteName = "cc.bili.tests.dp.defer.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defaults.removePersistentDomain(forName: suiteName)
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(
+            "DPDefer-\(UUID().uuidString)", isDirectory: true)
+        defer {
+            defaults.removePersistentDomain(forName: suiteName)
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        let vm = DailyPicksViewModel(
+            api: MockDailyPicksAPIClient(failWeekly: false, includeSignedInSignals: true),
+            libraryStore: LibraryStore(userDefaults: defaults),
+            sessionStore: SessionStore(keychain: KeychainStore.inMemory(service: suiteName)),
+            diskStore: DailyPicksDiskStore(directoryURL: tempDir),
+            nowProvider: { Self.fixedNow })
+        await vm.loadIfNeeded()
+
+        let initialSnapshot = try XCTUnwrap(vm.snapshot)
+        vm.isProfileSheetPresented = true
+
+        // Mutating feedback while profile sheet is open updates local state immediately without churning feed snapshot
+        vm.togglePinRegion(regionID: 188, title: "科技")
+        XCTAssertTrue(vm.userPreferences.isRegionPinned(188))
+        XCTAssertEqual(vm.snapshot, initialSnapshot)
+        XCTAssertNil(vm.notice)
+
+        // Closing sheet flushes pending recompute cleanly
+        vm.isProfileSheetPresented = false
+        vm.flushPendingSheetFeedbackRecompute()
+        XCTAssertEqual(vm.snapshot?.regionSections.first?.regionID, 188)
+        XCTAssertEqual(vm.snapshot?.regionSections.first?.isPinned, true)
+    }
+
+    func testProfilePersonaDescribesTopRegionsAndPeakHour() {
+        let empty = DailyPicksProfileSummary(
+            historySampleCount: 0, favoriteCount: 0, watchLaterCount: 0, followingCount: 0,
+            topRegionTitles: [], preferredDurationSeconds: nil, insights: .empty)
+        XCTAssertEqual(DailyPicksProfilePersona.describe(summary: empty).title, "本机观看画像建立中")
+
+        let insights = DailyPicksProfileInsights(
+            topTags: [],
+            regionBreakdown: [
+                DailyPicksRegionStat(regionID: 188, title: "科技", systemImage: "cpu", share: 0.45, sampleCount: 18),
+                DailyPicksRegionStat(regionID: 36, title: "知识", systemImage: "book.closed", share: 0.30, sampleCount: 12),
+            ],
+            topOwners: [],
+            hourlyDistribution: Array(repeating: 0, count: 24),
+            peakHourRangeLabel: "22:00 - 23:00",
+            averageCompletionRate: 0.78,
+            realTagSampledCount: 24)
+        let rich = DailyPicksProfileSummary(
+            historySampleCount: 30, favoriteCount: 5, watchLaterCount: 2, followingCount: 10,
+            topRegionTitles: ["科技", "知识"], preferredDurationSeconds: 840, insights: insights)
+        let described = DailyPicksProfilePersona.describe(summary: rich)
+        XCTAssertTrue(described.title.contains("深夜"))
+        XCTAssertTrue(described.title.contains("科技"))
+        XCTAssertTrue(described.subtitle.contains("78%"))
+    }
+
     private static func makeCandidate(
         bvid: String,
         tid: Int,

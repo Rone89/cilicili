@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 
 nonisolated struct DailyPicksPersistedState: Codable, Equatable, Sendable {
     static let currentSchemaVersion = 6
@@ -79,7 +80,7 @@ nonisolated struct DailyPicksPersistedState: Codable, Equatable, Sendable {
 /// Pure local JSON persistence for Daily Picks snapshots, same-day candidate pools, 6h personal signal cache,
 /// 7-day engagement stat snapshots, real video tag cache, 90-day local history, 12-week digests, and negative feedback.
 nonisolated final class DailyPicksDiskStore: @unchecked Sendable {
-    static let shared = DailyPicksDiskStore()
+    static let shared = DailyPicksDiskStore(directoryURL: nil, writesSynchronously: false)
     static let maxTrackedStatBVIDs = 600
     static let maxCachedTagBVIDs = 400
     static let maxArchivedHistorySignals = 600
@@ -90,10 +91,19 @@ nonisolated final class DailyPicksDiskStore: @unchecked Sendable {
 
     private let directoryURL: URL
     private let fileName = "daily-picks-state-v1.json"
+    private let writesSynchronously: Bool
+    private let writeQueue = DispatchQueue(label: "cc.bili.dailyPicks.diskStore.write", qos: .utility)
     private let lock = NSLock()
     private var lastGlobalPlaybackByBVID: [String: (recordedAt: Date, completionRatio: Double)] = [:]
+    private var cachedState: DailyPicksPersistedState?
+    private var hasLoadedFromDisk = false
+    private var pendingDiskPayload: DailyPicksPersistedState?
+    private var isFlushScheduled = false
+    private var stateRevision: UInt64 = 0
+    private var _diskDecodeCount = 0
+    private var lifecycleObserverTokens: [NSObjectProtocol] = []
 
-    init(directoryURL: URL? = nil) {
+    init(directoryURL: URL? = nil, writesSynchronously: Bool? = nil) {
         if let directoryURL {
             self.directoryURL = directoryURL
         } else {
@@ -101,6 +111,50 @@ nonisolated final class DailyPicksDiskStore: @unchecked Sendable {
                 FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
                 ?? FileManager.default.temporaryDirectory
             self.directoryURL = base.appendingPathComponent("DailyPicks", isDirectory: true)
+        }
+        let syncWrites = writesSynchronously ?? (directoryURL != nil)
+        self.writesSynchronously = syncWrites
+        if !syncWrites {
+            let center = NotificationCenter.default
+            let resignToken = center.addObserver(
+                forName: UIApplication.willResignActiveNotification,
+                object: nil,
+                queue: nil
+            ) { [weak self] _ in
+                self?.flushPendingWrites()
+            }
+            let bgToken = center.addObserver(
+                forName: UIApplication.didEnterBackgroundNotification,
+                object: nil,
+                queue: nil
+            ) { [weak self] _ in
+                self?.flushPendingWrites()
+            }
+            lifecycleObserverTokens = [resignToken, bgToken]
+        }
+    }
+
+    deinit {
+        for token in lifecycleObserverTokens {
+            NotificationCenter.default.removeObserver(token)
+        }
+    }
+
+    var currentRevision: UInt64 {
+        lock.lock()
+        defer { lock.unlock() }
+        return stateRevision
+    }
+
+    var diskDecodeCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return _diskDecodeCount
+    }
+
+    func flushPendingWrites() {
+        writeQueue.sync {
+            drainPendingDiskWrite()
         }
     }
 
@@ -570,8 +624,22 @@ nonisolated final class DailyPicksDiskStore: @unchecked Sendable {
 
     func clearAll() {
         lock.lock()
-        defer { lock.unlock() }
-        try? FileManager.default.removeItem(at: stateFileURL)
+        cachedState = DailyPicksPersistedState()
+        hasLoadedFromDisk = true
+        pendingDiskPayload = nil
+        stateRevision &+= 1
+        let revisionAtClear = stateRevision
+        let url = stateFileURL
+        lock.unlock()
+
+        if writesSynchronously {
+            try? FileManager.default.removeItem(at: url)
+        } else {
+            writeQueue.async { [weak self] in
+                guard let self, self.currentRevision == revisionAtClear else { return }
+                try? FileManager.default.removeItem(at: url)
+            }
+        }
     }
 
     private static func mergeHistorySignals(
@@ -639,21 +707,60 @@ nonisolated final class DailyPicksDiskStore: @unchecked Sendable {
     }
 
     private func loadStateUnlocked() -> DailyPicksPersistedState {
-        guard let data = try? Data(contentsOf: stateFileURL) else {
-            return DailyPicksPersistedState()
+        if hasLoadedFromDisk {
+            return cachedState ?? DailyPicksPersistedState()
         }
+        guard let data = try? Data(contentsOf: stateFileURL) else {
+            cachedState = DailyPicksPersistedState()
+            hasLoadedFromDisk = true
+            return cachedState ?? DailyPicksPersistedState()
+        }
+        _diskDecodeCount += 1
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .secondsSince1970
         guard let decoded = try? decoder.decode(DailyPicksPersistedState.self, from: data),
             decoded.schemaVersion >= 1,
             decoded.schemaVersion <= DailyPicksPersistedState.currentSchemaVersion
         else {
-            return DailyPicksPersistedState()
+            cachedState = DailyPicksPersistedState()
+            hasLoadedFromDisk = true
+            return cachedState ?? DailyPicksPersistedState()
         }
+        cachedState = decoded
+        hasLoadedFromDisk = true
         return decoded
     }
 
     private func writeStateUnlocked(_ payload: DailyPicksPersistedState) {
+        cachedState = payload
+        hasLoadedFromDisk = true
+        stateRevision &+= 1
+        if writesSynchronously {
+            pendingDiskPayload = nil
+            persistPayloadToDisk(payload)
+            return
+        }
+        pendingDiskPayload = payload
+        if !isFlushScheduled {
+            isFlushScheduled = true
+            writeQueue.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+                self?.drainPendingDiskWrite()
+            }
+        }
+    }
+
+    private func drainPendingDiskWrite() {
+        lock.lock()
+        let payload = pendingDiskPayload
+        pendingDiskPayload = nil
+        isFlushScheduled = false
+        lock.unlock()
+        if let payload {
+            persistPayloadToDisk(payload)
+        }
+    }
+
+    private func persistPayloadToDisk(_ payload: DailyPicksPersistedState) {
         do {
             try FileManager.default.createDirectory(at: directoryURL, withIntermediateDirectories: true)
             let encoder = JSONEncoder()
