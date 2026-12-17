@@ -1272,9 +1272,9 @@ struct MinePrivacySettingsView: View {
 struct MineSettingsBackupView: View {
     @ObservedObject var libraryStore: LibraryStore
     @State private var exportableEntryCount = SettingsBackupService.exportableEntryCount()
-    @State private var exportDocument: SettingsBackupDocument?
-    @State private var isExporting = false
-    @State private var isImporting = false
+    @State private var localBackupFiles: [LocalBackupFileEntry] = []
+    @State private var signingMismatchInfo: (bundleID: String, profileAppID: String)? =
+        SettingsBackupService.provisioningBundleIDMismatchInfo()
     @State private var pendingImportArchive: SettingsBackupArchive?
     @State private var isConfirmingImport = false
     @State private var statusMessage: String?
@@ -1290,15 +1290,77 @@ struct MineSettingsBackupView: View {
             } footer: {
                 Text("仅备份外观、播放偏好、弹幕、内容过滤、评论与隐私开关等本地设置；不包含登录 Cookie、账号凭证、私信草稿、缓存与播放进度，适合重装后快速恢复。")
             }
-            Section("备份与恢复") {
+            Section {
                 Button(action: prepareExport) {
                     Label("导出设置备份 (JSON)", systemImage: "square.and.arrow.up")
                 }.accessibilityIdentifier("mine.settings.backup.export")
-                Button {
-                    isImporting = true
-                } label: {
-                    Label("从备份文件恢复", systemImage: "square.and.arrow.down")
+                Button(action: copyBackupToClipboard) {
+                    Label("复制备份 JSON", systemImage: "doc.on.doc")
+                }.accessibilityIdentifier("mine.settings.backup.copy")
+                Button(action: openSystemFilePicker) {
+                    Label("从「文件」选择恢复", systemImage: "square.and.arrow.down")
                 }.accessibilityIdentifier("mine.settings.backup.import")
+                Button(action: importFromClipboard) {
+                    Label("从剪贴板恢复", systemImage: "doc.on.clipboard")
+                }.accessibilityIdentifier("mine.settings.backup.importClipboard")
+            } header: {
+                Text("备份与恢复")
+            } footer: {
+                if let info = signingMismatchInfo {
+                    Text(
+                        "当前安装包为跨包名重签（\(info.bundleID)），iOS 系统「文件」选择器可能会拦截点选。请将备份 JSON 放入「文件 → 我的 iPhone → cilicili」目录后在下方直接点选恢复，或使用「从剪贴板恢复」。"
+                    )
+                } else {
+                    Text("导出的备份会自动留存在「文件 → 我的 iPhone → cilicili → Backups」，也可将外部 JSON 备份放入该目录直接恢复。")
+                }
+            }
+            if !localBackupFiles.isEmpty || signingMismatchInfo != nil {
+                Section {
+                    if localBackupFiles.isEmpty {
+                        Text("暂无本地备份文件。可在系统「文件」App 将 .json 备份拖入「我的 iPhone → cilicili」，再返回此处刷新即可点选恢复。")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ForEach(localBackupFiles) { entry in
+                            Button {
+                                importLocalBackup(entry)
+                            } label: {
+                                HStack(spacing: 12) {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(entry.filename)
+                                            .font(.subheadline.weight(.medium))
+                                            .foregroundStyle(.primary)
+                                            .lineLimit(2)
+                                        Text(
+                                            "\(entry.modifiedAt.formatted(date: .abbreviated, time: .shortened)) · \(ByteCountFormatter.string(fromByteCount: entry.fileSizeBytes, countStyle: .file))"
+                                        )
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .monospacedDigit()
+                                    }
+                                    Spacer(minLength: 8)
+                                    Image(systemName: "chevron.right")
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(.tertiary)
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .swipeActions(edge: .trailing) {
+                                Button("删除", role: .destructive) {
+                                    deleteLocalBackup(entry)
+                                }
+                            }
+                        }
+                    }
+                } header: {
+                    HStack {
+                        Text("应用「文件」目录中的备份")
+                        Spacer()
+                        Button("刷新", action: refreshLocalBackupFiles)
+                            .font(.caption.weight(.medium))
+                    }
+                }
             }
             if let statusMessage {
                 Section("状态") {
@@ -1310,34 +1372,13 @@ struct MineSettingsBackupView: View {
             }
         }.mineSettingsFormChrome(title: "设置备份与恢复", tint: libraryStore.appTintColor).onAppear {
             exportableEntryCount = SettingsBackupService.exportableEntryCount()
+            signingMismatchInfo = SettingsBackupService.provisioningBundleIDMismatchInfo()
+            refreshLocalBackupFiles()
+        }.onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
+            refreshLocalBackupFiles()
         }.onChange(of: statusMessage) { _, next in
             if let next, !next.isEmpty {
                 AccessibilityNotification.Announcement(next).post()
-            }
-        }.fileExporter(
-            isPresented: $isExporting, document: exportDocument, contentType: .json,
-            defaultFilename: SettingsBackupService.defaultExportFilename()
-        ) { result in
-            exportDocument = nil
-            switch result {
-            case .success:
-                statusIsError = false
-                statusMessage = "已导出 \(exportableEntryCount) 项设置备份。"
-                Haptics.success()
-            case .failure(let error):
-                if (error as NSError).code != NSUserCancelledError {
-                    statusIsError = true
-                    statusMessage = "导出失败：\(error.localizedDescription)"
-                    UINotificationFeedbackGenerator().notificationOccurred(.warning)
-                }
-            }
-        }.background {
-            Color.clear.fileImporter(
-                isPresented: $isImporting,
-                allowedContentTypes: SettingsBackupService.allowedImportContentTypes,
-                allowsMultipleSelection: false
-            ) {
-                handleImportSelection($0)
             }
         }.alert("确认恢复设置备份", isPresented: $isConfirmingImport, presenting: pendingImportArchive) { archive in
             Button("取消", role: .cancel) { pendingImportArchive = nil }
@@ -1350,37 +1391,97 @@ struct MineSettingsBackupView: View {
             )
         }
     }
+    private func refreshLocalBackupFiles() {
+        localBackupFiles = SettingsBackupService.listLocalBackupFiles(kind: .settings)
+    }
     private func prepareExport() {
         do {
             let archive = SettingsBackupService.exportArchive()
             let data = try SettingsBackupService.encodeJSON(archive)
+            let filename = SettingsBackupService.defaultExportFilename()
+            let savedURL = try SettingsBackupService.saveLocalBackup(data: data, filename: filename)
             exportableEntryCount = archive.entries.count
-            exportDocument = SettingsBackupDocument(data: data)
-            isExporting = true
-            statusMessage = nil
+            refreshLocalBackupFiles()
+            statusIsError = false
+            statusMessage = "已保存至「文件 → 我的 iPhone → cilicili → Backups」，共 \(archive.entries.count) 项设置。"
+            Haptics.success()
+            BackupDocumentPickerPresenter.shared.presentShareExport(fileURL: savedURL)
         } catch {
             statusIsError = true
             statusMessage = "生成备份失败：\(error.localizedDescription)"
+            UINotificationFeedbackGenerator().notificationOccurred(.warning)
         }
     }
-    private func handleImportSelection(_ result: Result<[URL], Error>) {
-        switch result {
-        case .failure(let error):
-            if (error as NSError).code != NSUserCancelledError {
+    private func copyBackupToClipboard() {
+        do {
+            let archive = SettingsBackupService.exportArchive()
+            let jsonText = try SettingsBackupService.encodeJSONString(archive)
+            UIPasteboard.general.string = jsonText
+            exportableEntryCount = archive.entries.count
+            statusIsError = false
+            statusMessage = "已复制 \(archive.entries.count) 项设置备份 JSON 到剪贴板。"
+            Haptics.success()
+        } catch {
+            statusIsError = true
+            statusMessage = "复制备份失败：\(error.localizedDescription)"
+            UINotificationFeedbackGenerator().notificationOccurred(.warning)
+        }
+    }
+    private func openSystemFilePicker() {
+        BackupDocumentPickerPresenter.shared.presentImportPicker { outcome in
+            switch outcome {
+            case .cancelled:
+                break
+            case .failed(let error):
                 statusIsError = true
                 statusMessage = "选择文件失败：\(error.localizedDescription)"
+                UINotificationFeedbackGenerator().notificationOccurred(.warning)
+            case .data(let data, _):
+                decodeAndConfirmImport(data)
             }
-        case .success(let urls):
-            guard let url = urls.first else { return }
-            do {
-                let data = try SettingsBackupService.readBackupData(from: url)
-                pendingImportArchive = try SettingsBackupService.decodeJSON(data)
-                isConfirmingImport = true
-                statusMessage = nil
-            } catch {
-                statusIsError = true
-                statusMessage = error.localizedDescription
-            }
+        }
+    }
+    private func importFromClipboard() {
+        do {
+            let text = UIPasteboard.general.string ?? ""
+            pendingImportArchive = try SettingsBackupService.decodeJSON(fromText: text)
+            isConfirmingImport = true
+            statusMessage = nil
+        } catch {
+            statusIsError = true
+            statusMessage = error.localizedDescription
+            UINotificationFeedbackGenerator().notificationOccurred(.warning)
+        }
+    }
+    private func importLocalBackup(_ entry: LocalBackupFileEntry) {
+        do {
+            let data = try Data(contentsOf: entry.url)
+            decodeAndConfirmImport(data)
+        } catch {
+            statusIsError = true
+            statusMessage = "读取备份失败：\(error.localizedDescription)"
+            UINotificationFeedbackGenerator().notificationOccurred(.warning)
+        }
+    }
+    private func decodeAndConfirmImport(_ data: Data) {
+        do {
+            pendingImportArchive = try SettingsBackupService.decodeJSON(data)
+            isConfirmingImport = true
+            statusMessage = nil
+        } catch {
+            statusIsError = true
+            statusMessage = error.localizedDescription
+            UINotificationFeedbackGenerator().notificationOccurred(.warning)
+        }
+    }
+    private func deleteLocalBackup(_ entry: LocalBackupFileEntry) {
+        do {
+            try SettingsBackupService.deleteLocalBackup(at: entry.url)
+            refreshLocalBackupFiles()
+        } catch {
+            statusIsError = true
+            statusMessage = "删除备份失败：\(error.localizedDescription)"
+            UINotificationFeedbackGenerator().notificationOccurred(.warning)
         }
     }
     private func applyImport(_ archive: SettingsBackupArchive) {

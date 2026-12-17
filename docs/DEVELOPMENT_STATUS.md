@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 本地处于 `2.2.2`（Build `1031`，含个人空间底栏防溢出修复、删除每日必看定时提醒、播放器三阶段加载升级、导出设置 JSON 文件导入修复、一键三连收藏弹窗同步修复与横屏全屏音量条隐藏修复本地提交，未推送远端）；远端 `origin/main` 与标签 `v2.2.2` 位于 Build `1023`
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 本地处于 `2.2.2`（Build `1032`，含个人空间底栏防溢出修复、删除每日必看定时提醒、播放器三阶段加载升级、一键三连收藏弹窗同步修复、横屏全屏音量条隐藏修复与全链路设置/每日必看备份导入导出升级本地提交，未推送远端）；远端 `origin/main` 与标签 `v2.2.2` 位于 Build `1023`
 - **最新已发布版本**：`2.2.2`（Build `1023`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.2
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`23.58 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`bd57fff242e6ccbfbdfeaf17c4c42a68b0be59c174cf4068da3db01e7808c825`）
 - **开发环境与约束**：
@@ -16,6 +16,26 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.2）
+
+### 本轮更新（2026-12-18：全链路升级设置与每日必看备份导入导出——兼容跨包名自签与应用「文件」目录/剪贴板恢复，Build 1032）
+- **分支与版本**：主分支 `main` 本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.2`、`CURRENT_PROJECT_VERSION = 1032`。
+- **根因定位**：
+  - 真机通过显式描述文件跨包名重签（如 `nsk-1695.v-team.cn` 搭配 `G933USCY46.app.bamboo2779.brussels691`）时，iOS `fileproviderd` 会判定 `surprising bundle identifier`（`Cocoa Error 257`），在系统文件选择器中静默拒绝签发沙盒访问权限，导致点击任意文件无反应、不回调。
+  - 同时，原 SwiftUI `.fileImporter` 默认以 `asCopy: false` 运行且在回调内同步触发 `.alert`，在系统选择器退场动画未结束前存在弹窗被吞风险；`allowedImportContentTypes` 中多余的 `.content` UTI 也会干扰部分文件提供者筛选。
+- **已实现改动**：
+  1. **开启系统「文件 → 我的 iPhone → cilicili」目录共享**（`Config/bili-Info.plist`）：
+     - 新增 `UIFileSharingEnabled = YES` 与 `LSSupportsOpeningDocumentsInPlace = YES`，用户可直接将备份 JSON 放入应用目录并免 `fileproviderd` 点选恢复。
+  2. **原生 UIKit 选择器 + 应用目录管理 + 剪贴板编解码与跨包名检测**（`bili/Sources/Storage/SettingsBackupService.swift`）：
+     - 新增 `BackupDocumentPickerPresenter`：使用 `UIDocumentPickerViewController(forOpeningContentTypes:asCopy: true)` 与 `UIActivityViewController` 分享导出，严格在系统选择器退场完成后回调结果（消除 `.alert` 竞态）；收口 `allowedImportContentTypes` 移除 `.content`。
+     - 新增本地备份目录管理（`saveLocalBackup` 防重名保存至 `Documents/Backups/`、`listLocalBackupFiles` 区分设置与每日必看备份、`deleteLocalBackup`）、剪贴板 JSON 编解码（`encodeJSONString` / `decodeJSON(fromText:)`），以及 `parseProvisioningBundleIDMismatch` / `provisioningBundleIDMismatchInfo` 自动识别跨包名重签环境。
+  3. **统一设置备份与每日必看备份界面**（`bili/Sources/Features/Mine/MineSettingsViews.swift`、`bili/Sources/Features/DailyPicks/DailyPicksWeeklyReportSheet.swift`）：
+     - 设置备份与每日必看周报备份均支持：导出自动留存 `Documents/Backups/` 并拉起系统分享、复制 JSON 到剪贴板 / 从剪贴板恢复、原生 `asCopy` 文件选择器恢复，以及直接列表点选（含左滑删除与回前台自动刷新）应用「文件」目录中的备份；检测到跨包名重签时展示清晰指引。
+  4. **补充单元测试**（`biliTests/SettingsBackupTests.swift`）：
+     - 新增 4 项测试覆盖本地目录保存/去重/按类型隔离扫描/删除、剪贴板 JSON 往返与空文本报错、`embedded.mobileprovision` 跨包名与通配符匹配检测，以及 `Info.plist` 文件共享键校验。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1032`）：
+  - **单元测试**（`iPhone Duo` 模拟器，iOS 27.1）：`SettingsBackupTests`（12/12）与 `DailyPicksTests`（34/34）共 **46/46 PASSED**（`xcresulttool` 核验 `totalTestCount = 46, passedTests = 46, failedTests = 0`）。
+- **待设备验收说明**：
+  - 真机 `RCe2027` 当前运行 Build `2.2.2 (1031)`，待用户需要时安装 Build `1032` 在「设置备份与恢复」与每日必看周报备份页实测应用「文件」目录一键恢复、剪贴板恢复与原生选择器体验。
 
 ### 本轮更新（2026-12-18：隐藏横屏全屏上下滑调节音量时弹出的系统音量控制条，Build 1031）
 - **分支与版本**：主分支 `main` 本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.2`、`CURRENT_PROJECT_VERSION = 1031`。

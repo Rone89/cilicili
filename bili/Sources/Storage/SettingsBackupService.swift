@@ -3,6 +3,7 @@ import CoreFoundation
 import Foundation
 import Security
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 
 struct KeychainOperations {
@@ -428,6 +429,20 @@ nonisolated enum SettingsBackupServiceError: LocalizedError, Equatable {
     }
 }
 
+nonisolated enum LocalBackupKind: String, Sendable {
+    case settings
+    case dailyPicks
+}
+
+nonisolated struct LocalBackupFileEntry: Identifiable, Equatable, Sendable {
+    var id: String { url.standardizedFileURL.path }
+    let url: URL
+    let filename: String
+    let modifiedAt: Date
+    let fileSizeBytes: Int64
+    let isInBackupsSubdirectory: Bool
+}
+
 nonisolated enum SettingsBackupService {
     static func exportArchive(from userDefaults: UserDefaults = .standard,
         appVersion: String = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0",
@@ -452,8 +467,11 @@ nonisolated enum SettingsBackupService {
         encoder.dateEncodingStrategy = .iso8601
         return try encoder.encode(archive)
     }
+    static func encodeJSONString(_ archive: SettingsBackupArchive) throws -> String {
+        String(decoding: try encodeJSON(archive), as: UTF8.self)
+    }
     static var allowedImportContentTypes: [UTType] {
-        var types: [UTType] = [.json, .plainText, .utf8PlainText, .text, .data, .content]
+        var types: [UTType] = [.json, .plainText, .utf8PlainText, .text, .data]
         if let jsonByExtension = UTType(filenameExtension: "json"), !types.contains(jsonByExtension) {
             types.insert(jsonByExtension, at: 1)
         }
@@ -465,6 +483,14 @@ nonisolated enum SettingsBackupService {
             return Data(data.dropFirst(3))
         }
         return data
+    }
+
+    static func decodeJSON(fromText text: String) throws -> SettingsBackupArchive {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            throw SettingsBackupServiceError.invalidJSON("剪贴板中没有可恢复的备份文本")
+        }
+        return try decodeJSON(Data(trimmed.utf8))
     }
 
     static func decodeJSON(_ data: Data) throws -> SettingsBackupArchive {
@@ -521,6 +547,280 @@ nonisolated enum SettingsBackupService {
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyyMMdd-HHmm"
         return "ccswift-settings-\(formatter.string(from: date)).json"
+    }
+
+    static func localBackupsDirectoryURL(
+        baseDocumentsURL: URL? = nil,
+        fileManager: FileManager = .default
+    ) -> URL? {
+        (baseDocumentsURL ?? fileManager.urls(for: .documentDirectory, in: .userDomainMask).first)?
+            .appendingPathComponent("Backups", isDirectory: true)
+    }
+
+    @discardableResult
+    static func saveLocalBackup(
+        data: Data,
+        filename: String,
+        baseDocumentsURL: URL? = nil,
+        fileManager: FileManager = .default
+    ) throws -> URL {
+        guard let directoryURL = localBackupsDirectoryURL(baseDocumentsURL: baseDocumentsURL, fileManager: fileManager)
+        else {
+            throw CocoaError(.fileNoSuchFile)
+        }
+        try fileManager.createDirectory(at: directoryURL, withIntermediateDirectories: true)
+
+        let sanitized = URL(fileURLWithPath: filename).lastPathComponent
+        let resolvedFilename = sanitized.isEmpty ? "backup.json" : sanitized
+        let baseURL = directoryURL.appendingPathComponent(resolvedFilename)
+        let ext = baseURL.pathExtension
+        let stem = baseURL.deletingPathExtension().lastPathComponent
+
+        var candidateURL = baseURL
+        var suffix = 2
+        while fileManager.fileExists(atPath: candidateURL.path) {
+            let nextName = ext.isEmpty ? "\(stem)-\(suffix)" : "\(stem)-\(suffix).\(ext)"
+            candidateURL = directoryURL.appendingPathComponent(nextName)
+            suffix += 1
+        }
+        try data.write(to: candidateURL, options: .atomic)
+        return candidateURL
+    }
+
+    static func listLocalBackupFiles(
+        kind: LocalBackupKind,
+        baseDocumentsURL: URL? = nil,
+        fileManager: FileManager = .default
+    ) -> [LocalBackupFileEntry] {
+        guard let docsURL = baseDocumentsURL ?? fileManager.urls(for: .documentDirectory, in: .userDomainMask).first
+        else {
+            return []
+        }
+        let backupsURL = docsURL.appendingPathComponent("Backups", isDirectory: true)
+        let resourceKeys: Set<URLResourceKey> = [.isRegularFileKey, .contentModificationDateKey, .fileSizeKey]
+        var seenPaths = Set<String>()
+        var entries: [LocalBackupFileEntry] = []
+
+        for (directoryURL, isInSubdirectory) in [(backupsURL, true), (docsURL, false)] {
+            guard let urls = try? fileManager.contentsOfDirectory(
+                at: directoryURL,
+                includingPropertiesForKeys: Array(resourceKeys),
+                options: [.skipsHiddenFiles]
+            ) else { continue }
+
+            for url in urls {
+                let standardizedPath = url.standardizedFileURL.path
+                guard !seenPaths.contains(standardizedPath) else { continue }
+                guard let values = try? url.resourceValues(forKeys: resourceKeys),
+                    values.isRegularFile == true
+                else { continue }
+
+                let name = url.lastPathComponent
+                let ext = url.pathExtension.lowercased()
+                let isSupportedFile =
+                    ext == "json"
+                    || (ext.isEmpty
+                        && (name.hasPrefix("ccswift-settings-") || name.hasPrefix("cilicili-daily-picks-backup-")))
+                guard isSupportedFile else { continue }
+
+                let matchesKind: Bool
+                switch kind {
+                case .settings:
+                    matchesKind = !name.hasPrefix("cilicili-daily-picks-backup")
+                case .dailyPicks:
+                    if name.hasPrefix("cilicili-daily-picks-backup") {
+                        matchesKind = true
+                    } else if name.hasPrefix("ccswift-settings-") {
+                        matchesKind = false
+                    } else if let handle = try? FileHandle(forReadingFrom: url) {
+                        defer { try? handle.close() }
+                        let prefixData = (try? handle.read(upToCount: 1024)) ?? Data()
+                        let prefixText = String(decoding: prefixData, as: UTF8.self)
+                        matchesKind = prefixText.contains("\"weeklyReports\"") || prefixText.contains("\"formatVersion\"")
+                    } else {
+                        matchesKind = false
+                    }
+                }
+                guard matchesKind else { continue }
+
+                seenPaths.insert(standardizedPath)
+                entries.append(
+                    LocalBackupFileEntry(
+                        url: url,
+                        filename: name,
+                        modifiedAt: values.contentModificationDate ?? .distantPast,
+                        fileSizeBytes: Int64(values.fileSize ?? 0),
+                        isInBackupsSubdirectory: isInSubdirectory
+                    )
+                )
+            }
+        }
+
+        return entries.sorted { lhs, rhs in
+            if lhs.modifiedAt != rhs.modifiedAt {
+                return lhs.modifiedAt > rhs.modifiedAt
+            }
+            return lhs.filename > rhs.filename
+        }
+    }
+
+    static func deleteLocalBackup(at url: URL, fileManager: FileManager = .default) throws {
+        try fileManager.removeItem(at: url)
+    }
+
+    static func parseProvisioningBundleIDMismatch(
+        provisioningData: Data,
+        bundleIdentifier: String?
+    ) -> (bundleID: String, profileAppID: String)? {
+        guard let bundleID = bundleIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines), !bundleID.isEmpty else {
+            return nil
+        }
+        guard let startRange = provisioningData.range(of: Data("<plist".utf8)),
+            let endRange = provisioningData.range(of: Data("</plist>".utf8), in: startRange.lowerBound..<provisioningData.endIndex)
+        else { return nil }
+
+        let plistData = provisioningData[startRange.lowerBound..<endRange.upperBound]
+        guard let plist = try? PropertyListSerialization.propertyList(from: plistData, options: [], format: nil)
+            as? [String: Any],
+            let entitlements = plist["Entitlements"] as? [String: Any],
+            let profileAppID = entitlements["application-identifier"] as? String,
+            let dotIndex = profileAppID.firstIndex(of: ".")
+        else { return nil }
+
+        let pattern = String(profileAppID[profileAppID.index(after: dotIndex)...])
+        guard !pattern.isEmpty else { return nil }
+
+        if pattern.contains("*") {
+            let parts = pattern.split(separator: "*", maxSplits: 1, omittingEmptySubsequences: false)
+            let prefix = String(parts[0])
+            let suffix = parts.count > 1 ? String(parts[1]) : ""
+            if bundleID.hasPrefix(prefix) && bundleID.hasSuffix(suffix) {
+                return nil
+            }
+            return (bundleID, profileAppID)
+        }
+        return pattern == bundleID ? nil : (bundleID, profileAppID)
+    }
+
+    static func provisioningBundleIDMismatchInfo(bundle: Bundle = .main) -> (bundleID: String, profileAppID: String)? {
+        guard let profileURL = bundle.url(forResource: "embedded", withExtension: "mobileprovision"),
+            let data = try? Data(contentsOf: profileURL)
+        else { return nil }
+        return parseProvisioningBundleIDMismatch(provisioningData: data, bundleIdentifier: bundle.bundleIdentifier)
+    }
+}
+
+@MainActor final class BackupDocumentPickerPresenter: NSObject, UIDocumentPickerDelegate {
+    static let shared = BackupDocumentPickerPresenter()
+
+    enum ImportOutcome {
+        case data(Data, filename: String)
+        case cancelled
+        case failed(Error)
+    }
+
+    private var activeImportCompletion: ((ImportOutcome) -> Void)?
+    private weak var activePicker: UIDocumentPickerViewController?
+
+    private override init() {
+        super.init()
+    }
+
+    private func topMostPresenter() -> UIViewController? {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let activeScene =
+            scenes.first(where: { $0.activationState == .foregroundActive })
+            ?? scenes.first(where: { $0.activationState == .foregroundInactive })
+            ?? scenes.first
+        let keyWindow =
+            activeScene?.windows.first(where: \.isKeyWindow)
+            ?? activeScene?.windows.first
+        guard var top = keyWindow?.rootViewController else { return nil }
+        while let next = top.presentedViewController, !next.isBeingDismissed {
+            top = next
+        }
+        return top
+    }
+
+    func presentImportPicker(
+        contentTypes: [UTType] = SettingsBackupService.allowedImportContentTypes,
+        completion: @escaping (ImportOutcome) -> Void
+    ) {
+        if let staleCompletion = activeImportCompletion, activePicker == nil {
+            activeImportCompletion = nil
+            staleCompletion(.cancelled)
+        }
+        guard let presenter = topMostPresenter() else {
+            completion(.failed(SettingsBackupServiceError.invalidJSON("当前无法打开文件选择器，请重试")))
+            return
+        }
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: contentTypes, asCopy: true)
+        picker.allowsMultipleSelection = false
+        picker.shouldShowFileExtensions = true
+        picker.delegate = self
+        activeImportCompletion = completion
+        activePicker = picker
+        presenter.present(picker, animated: true)
+    }
+
+    func presentShareExport(fileURL: URL, completion: ((Bool) -> Void)? = nil) {
+        guard let presenter = topMostPresenter() else {
+            completion?(false)
+            return
+        }
+        let controller = UIActivityViewController(activityItems: [fileURL], applicationActivities: nil)
+        if let popover = controller.popoverPresentationController {
+            popover.sourceView = presenter.view
+            popover.sourceRect = CGRect(x: presenter.view.bounds.midX, y: presenter.view.bounds.minY + 60, width: 1, height: 1)
+            popover.permittedArrowDirections = .any
+        }
+        controller.completionWithItemsHandler = { _, completed, _, _ in
+            completion?(completed)
+        }
+        presenter.present(controller, animated: true)
+    }
+
+    private func deliverAfterDismissal(_ controller: UIDocumentPickerViewController, outcome: ImportOutcome) {
+        let completion = activeImportCompletion
+        activeImportCompletion = nil
+        activePicker = nil
+        guard let completion else { return }
+
+        if let coordinator = controller.transitionCoordinator {
+            coordinator.animate(alongsideTransition: nil) { _ in
+                DispatchQueue.main.async { completion(outcome) }
+            }
+        } else if controller.presentingViewController != nil && !controller.isBeingDismissed {
+            controller.dismiss(animated: true) { completion(outcome) }
+        } else {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                completion(outcome)
+            }
+        }
+    }
+
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        guard let url = urls.first else {
+            deliverAfterDismissal(controller, outcome: .cancelled)
+            return
+        }
+        let outcome: ImportOutcome
+        do {
+            let data: Data
+            if let direct = try? Data(contentsOf: url) {
+                data = direct
+            } else {
+                data = try SettingsBackupService.readBackupData(from: url)
+            }
+            outcome = .data(data, filename: url.lastPathComponent)
+        } catch {
+            outcome = .failed(error)
+        }
+        deliverAfterDismissal(controller, outcome: outcome)
+    }
+
+    func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+        deliverAfterDismissal(controller, outcome: .cancelled)
     }
 }
 

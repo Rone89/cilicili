@@ -30,9 +30,7 @@ struct DailyPicksWeeklyReportSheet: View {
     let onOpenOwnerSpace: (VideoOwner) -> Void
 
     @State private var selectedReportID: String?
-    @State private var exportDocument: DailyPicksBackupJSONDocument?
-    @State private var isExporterPresented = false
-    @State private var isImporterPresented = false
+    @State private var localBackupFiles: [LocalBackupFileEntry] = []
     @State private var showsClearAllConfirmation = false
     @State private var backupStatusMessage: String?
 
@@ -119,29 +117,10 @@ struct DailyPicksWeeklyReportSheet: View {
                     selectedReportID = viewModel.archivedWeeklyReports.first?.id ?? reports.first?.id
                 }
                 viewModel.markLatestWeeklyReportViewed()
+                refreshLocalBackupFiles()
             }
-            .fileExporter(
-                isPresented: $isExporterPresented,
-                document: exportDocument ?? DailyPicksBackupJSONDocument(),
-                contentType: .json,
-                defaultFilename: "cilicili-daily-picks-backup-\(DailyPicksDayKey.string()).json"
-            ) { result in
-                switch result {
-                case .success:
-                    Haptics.success()
-                    backupStatusMessage = "已导出每日必看本地数据备份（JSON）"
-                case .failure(let error):
-                    backupStatusMessage = "导出失败：\(error.localizedDescription)"
-                }
-            }
-            .background {
-                Color.clear.fileImporter(
-                    isPresented: $isImporterPresented,
-                    allowedContentTypes: SettingsBackupService.allowedImportContentTypes,
-                    allowsMultipleSelection: false
-                ) { result in
-                    handleImportResult(result)
-                }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
+                refreshLocalBackupFiles()
             }
             .confirmationDialog(
                 "彻底清空全部本地每日必看数据？",
@@ -562,13 +541,7 @@ struct DailyPicksWeeklyReportSheet: View {
 
             HStack(spacing: 10) {
                 Button {
-                    do {
-                        let data = try viewModel.exportBackupJSONData()
-                        exportDocument = DailyPicksBackupJSONDocument(data: data)
-                        isExporterPresented = true
-                    } catch {
-                        backupStatusMessage = "生成备份失败：\(error.localizedDescription)"
-                    }
+                    exportDailyPicksBackup()
                 } label: {
                     Label("导出 JSON", systemImage: "square.and.arrow.up")
                         .font(.subheadline.weight(.medium))
@@ -581,7 +554,7 @@ struct DailyPicksWeeklyReportSheet: View {
                 .accessibilityIdentifier("dailyPicks.weekly.export")
 
                 Button {
-                    isImporterPresented = true
+                    openDailyPicksFilePicker()
                 } label: {
                     Label("导入恢复", systemImage: "square.and.arrow.down")
                         .font(.subheadline.weight(.medium))
@@ -592,6 +565,63 @@ struct DailyPicksWeeklyReportSheet: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("dailyPicks.weekly.import")
+            }
+
+            HStack(spacing: 10) {
+                Button {
+                    copyDailyPicksBackupToClipboard()
+                } label: {
+                    Label("复制 JSON", systemImage: "doc.on.doc")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.primary)
+                        .frame(maxWidth: .infinity)
+                        .frame(minHeight: 44)
+                        .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("dailyPicks.weekly.copy")
+
+                Button {
+                    importDailyPicksFromClipboard()
+                } label: {
+                    Label("剪贴板恢复", systemImage: "doc.on.clipboard")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.primary)
+                        .frame(maxWidth: .infinity)
+                        .frame(minHeight: 44)
+                        .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("dailyPicks.weekly.importClipboard")
+            }
+
+            if !localBackupFiles.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("应用「文件」目录备份（点击直接恢复）")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                    ForEach(localBackupFiles.prefix(5)) { entry in
+                        Button {
+                            importLocalDailyPicksBackup(entry)
+                        } label: {
+                            HStack(spacing: 8) {
+                                Text(entry.filename)
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
+                                Spacer(minLength: 6)
+                                Text(ByteCountFormatter.string(fromByteCount: entry.fileSizeBytes, countStyle: .file))
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .monospacedDigit()
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 8)
+                            .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
             }
 
             if let backupStatusMessage {
@@ -648,21 +678,75 @@ struct DailyPicksWeeklyReportSheet: View {
         presenter.present(controller, animated: true)
     }
 
-    private func handleImportResult(_ result: Result<[URL], Error>) {
-        switch result {
-        case .success(let urls):
-            guard let url = urls.first else { return }
-            do {
-                let data = try SettingsBackupService.readBackupData(from: url)
-                let summary = try viewModel.importBackupJSONData(data)
-                selectedReportID = viewModel.archivedWeeklyReports.first?.id ?? reports.first?.id
-                backupStatusMessage =
-                    "恢复成功：\(summary.weeklyReportCount) 份周报 · \(summary.historySignalCount) 条历史 · \(summary.snapshotBVIDCount) 条快照"
-            } catch {
-                backupStatusMessage = "导入失败：文件格式不兼容或已损坏"
+    private func refreshLocalBackupFiles() {
+        localBackupFiles = SettingsBackupService.listLocalBackupFiles(kind: .dailyPicks)
+    }
+
+    private func exportDailyPicksBackup() {
+        do {
+            let data = try viewModel.exportBackupJSONData()
+            let filename = "cilicili-daily-picks-backup-\(DailyPicksDayKey.string()).json"
+            let savedURL = try SettingsBackupService.saveLocalBackup(data: data, filename: filename)
+            refreshLocalBackupFiles()
+            Haptics.success()
+            backupStatusMessage = "已导出并保存每日必看备份至「我的 iPhone → cilicili → Backups」"
+            BackupDocumentPickerPresenter.shared.presentShareExport(fileURL: savedURL)
+        } catch {
+            backupStatusMessage = "生成备份失败：\(error.localizedDescription)"
+        }
+    }
+
+    private func copyDailyPicksBackupToClipboard() {
+        do {
+            let data = try viewModel.exportBackupJSONData()
+            UIPasteboard.general.string = String(decoding: data, as: UTF8.self)
+            Haptics.success()
+            backupStatusMessage = "已复制每日必看备份 JSON 到剪贴板"
+        } catch {
+            backupStatusMessage = "复制备份失败：\(error.localizedDescription)"
+        }
+    }
+
+    private func openDailyPicksFilePicker() {
+        BackupDocumentPickerPresenter.shared.presentImportPicker { outcome in
+            switch outcome {
+            case .cancelled:
+                break
+            case .failed(let error):
+                backupStatusMessage = "导入失败：\(error.localizedDescription)"
+            case .data(let data, _):
+                handleImportedBackupData(data)
             }
-        case .failure(let error):
-            backupStatusMessage = "导入失败：\(error.localizedDescription)"
+        }
+    }
+
+    private func importDailyPicksFromClipboard() {
+        let trimmed = (UIPasteboard.general.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            backupStatusMessage = "剪贴板中没有可恢复的备份文本"
+            return
+        }
+        handleImportedBackupData(Data(trimmed.utf8))
+    }
+
+    private func importLocalDailyPicksBackup(_ entry: LocalBackupFileEntry) {
+        do {
+            let data = try Data(contentsOf: entry.url)
+            handleImportedBackupData(data)
+        } catch {
+            backupStatusMessage = "读取备份失败：\(error.localizedDescription)"
+        }
+    }
+
+    private func handleImportedBackupData(_ data: Data) {
+        do {
+            let summary = try viewModel.importBackupJSONData(data)
+            selectedReportID = viewModel.archivedWeeklyReports.first?.id ?? reports.first?.id
+            Haptics.success()
+            backupStatusMessage =
+                "恢复成功：\(summary.weeklyReportCount) 份周报 · \(summary.historySignalCount) 条历史 · \(summary.snapshotBVIDCount) 条快照"
+        } catch {
+            backupStatusMessage = "导入失败：文件格式不兼容或已损坏"
         }
     }
 }

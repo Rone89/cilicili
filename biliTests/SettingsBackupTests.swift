@@ -163,7 +163,7 @@ final class SettingsBackupTests: XCTestCase {
         XCTAssertTrue(allowed.contains(.utf8PlainText))
         XCTAssertTrue(allowed.contains(.text))
         XCTAssertTrue(allowed.contains(.data))
-        XCTAssertTrue(allowed.contains(.content))
+        XCTAssertFalse(allowed.contains(.content))
         XCTAssertFalse(allowed.contains(.folder))
         XCTAssertFalse(allowed.contains(.directory))
         XCTAssertFalse(allowed.contains(.item))
@@ -264,5 +264,120 @@ final class SettingsBackupTests: XCTestCase {
         let dailyBOMData = Data([0xEF, 0xBB, 0xBF]) + (try dailyArchive.encodeJSONData())
         let decodedDaily = try DailyPicksBackupArchive.decodeJSONData(dailyBOMData)
         XCTAssertEqual(decodedDaily.appVersion, "2.2.2")
+    }
+
+    func testLocalBackupSaveListDeduplicateAndDeleteSeparatesSettingsAndDailyPicks() throws {
+        let tempDocs = FileManager.default.temporaryDirectory
+            .appendingPathComponent("LocalBackupDocs-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDocs, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDocs) }
+
+        let (defaults, suite) = makeIsolatedDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set("dark", forKey: "cc.bili.appearance.mode.v1")
+        let settingsData = try SettingsBackupService.encodeJSON(
+            SettingsBackupService.exportArchive(from: defaults, appVersion: "2.2.2", buildNumber: "1032")
+        )
+
+        let saved1 = try SettingsBackupService.saveLocalBackup(
+            data: settingsData,
+            filename: "ccswift-settings-20261218-0230.json",
+            baseDocumentsURL: tempDocs
+        )
+        let saved2 = try SettingsBackupService.saveLocalBackup(
+            data: settingsData,
+            filename: "ccswift-settings-20261218-0230.json",
+            baseDocumentsURL: tempDocs
+        )
+        XCTAssertEqual(saved1.lastPathComponent, "ccswift-settings-20261218-0230.json")
+        XCTAssertEqual(saved2.lastPathComponent, "ccswift-settings-20261218-0230-2.json")
+
+        let rootLegacySettings = tempDocs.appendingPathComponent("ccswift-settings-legacy")
+        try settingsData.write(to: rootLegacySettings)
+
+        let dailyURL = tempDocs.appendingPathComponent("cilicili-daily-picks-backup-2026-12-18.json")
+        try Data(#"{"formatVersion":2,"weeklyReports":[]}"#.utf8).write(to: dailyURL)
+
+        let settingsFiles = SettingsBackupService.listLocalBackupFiles(kind: .settings, baseDocumentsURL: tempDocs)
+        XCTAssertEqual(settingsFiles.count, 3)
+        XCTAssertFalse(settingsFiles.contains(where: { $0.filename == dailyURL.lastPathComponent }))
+        XCTAssertTrue(settingsFiles.contains(where: { $0.filename == "ccswift-settings-legacy" && !$0.isInBackupsSubdirectory }))
+
+        let dailyFiles = SettingsBackupService.listLocalBackupFiles(kind: .dailyPicks, baseDocumentsURL: tempDocs)
+        XCTAssertEqual(dailyFiles.map(\.filename), ["cilicili-daily-picks-backup-2026-12-18.json"])
+
+        try SettingsBackupService.deleteLocalBackup(at: saved2)
+        let afterDelete = SettingsBackupService.listLocalBackupFiles(kind: .settings, baseDocumentsURL: tempDocs)
+        XCTAssertEqual(afterDelete.count, 2)
+    }
+
+    func testClipboardJSONEncodeDecodeRoundTripAndEmptyError() throws {
+        let (defaults, suite) = makeIsolatedDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set("dark", forKey: "cc.bili.appearance.mode.v1")
+        let archive = SettingsBackupService.exportArchive(from: defaults, appVersion: "2.2.2", buildNumber: "1032")
+        let jsonString = try SettingsBackupService.encodeJSONString(archive)
+
+        let decoded = try SettingsBackupService.decodeJSON(fromText: "\n  \(jsonString)  \n")
+        XCTAssertEqual(decoded.entries["cc.bili.appearance.mode.v1"], .string("dark"))
+
+        XCTAssertThrowsError(try SettingsBackupService.decodeJSON(fromText: "   \n ")) { error in
+            XCTAssertEqual(
+                error as? SettingsBackupServiceError,
+                .invalidJSON("剪贴板中没有可恢复的备份文本")
+            )
+        }
+    }
+
+    func testProvisioningBundleIDMismatchDetection() {
+        let explicitPlist = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+        <plist version="1.0"><dict>
+            <key>Entitlements</key><dict>
+                <key>application-identifier</key><string>G933USCY46.app.bamboo2779.brussels691</string>
+            </dict>
+        </dict></plist>
+        """
+        let wrappedData = Data([0x30, 0x82, 0x01]) + Data(explicitPlist.utf8) + Data([0x00, 0x01])
+
+        let mismatch = SettingsBackupService.parseProvisioningBundleIDMismatch(
+            provisioningData: wrappedData,
+            bundleIdentifier: "nsk-1695.v-team.cn"
+        )
+        XCTAssertEqual(mismatch?.bundleID, "nsk-1695.v-team.cn")
+        XCTAssertEqual(mismatch?.profileAppID, "G933USCY46.app.bamboo2779.brussels691")
+
+        XCTAssertNil(
+            SettingsBackupService.parseProvisioningBundleIDMismatch(
+                provisioningData: wrappedData,
+                bundleIdentifier: "app.bamboo2779.brussels691"
+            )
+        )
+
+        let wildcardPlist = """
+        <plist version="1.0"><dict>
+            <key>Entitlements</key><dict>
+                <key>application-identifier</key><string>G933USCY46.com.example.*</string>
+            </dict>
+        </dict></plist>
+        """
+        XCTAssertNil(
+            SettingsBackupService.parseProvisioningBundleIDMismatch(
+                provisioningData: Data(wildcardPlist.utf8),
+                bundleIdentifier: "com.example.cilicili"
+            )
+        )
+        XCTAssertNotNil(
+            SettingsBackupService.parseProvisioningBundleIDMismatch(
+                provisioningData: Data(wildcardPlist.utf8),
+                bundleIdentifier: "org.other.cilicili"
+            )
+        )
+    }
+
+    func testInfoPlistEnablesFilesAppDocumentSharing() {
+        XCTAssertEqual(Bundle.main.object(forInfoDictionaryKey: "UIFileSharingEnabled") as? Bool, true)
+        XCTAssertEqual(Bundle.main.object(forInfoDictionaryKey: "LSSupportsOpeningDocumentsInPlace") as? Bool, true)
     }
 }
