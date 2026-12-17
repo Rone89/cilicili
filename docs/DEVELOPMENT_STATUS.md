@@ -30,10 +30,11 @@
      - 将 `NativePlayerSurfaceGestureController` 迁移至 `PlayerSystemControlsAnchorView`（含 `playerViewController?.view.window` 兜底绑定）并在 `detach()` 时同步释放；`PlayerCastSheet` 复用 `PlayerSystemControlsHost` 移除重复的 `0.01` 裁剪桥接。
   3. **更新与新增单元测试**（`biliTests/PlayerFormalPlaybackConfigurationTests.swift`、`biliTests/PlayerVolumeHUDSuppressionTests.swift`）：
      - 更新无裁剪宿主断言，并新增 4 项单测覆盖横屏覆盖层淡出与跨容器迁移存活、多锚点引用计数清理、跨窗口迁移以及原生控制器 `detach()` 释放。
-- **已验证结果**（共享 `Xcode-27` 缓存，Build `1031`）：
+- **已验证与已安装结果**（共享 `Xcode-27` 缓存，Build `1031`）：
   - **单元测试**（`iPhone Duo` 模拟器，iOS 27.1）：`PlayerVolumeHUDSuppressionTests`（4/4）、`PlayerSurfaceVerticalAdjustmentPolicyTests`（14/14）与 `PlayerFormalPlaybackConfigurationTests/testSystemControlsHostViewKeepsVolumeViewVisibleAndFullSizedInsideClippedHost`（1/1）共 **19/19 PASSED**（`xcresulttool` 核验 `totalTestCount = 19, passedTests = 19, failedTests = 0`）。
-- **待设备验收说明**：
-  - iOS 系统音量 HUD 抑制仅在真机生效（模拟器不模拟系统音量条弹出）；真机 `RCe2027` 当前仍运行 Build `2.2.2 (1024)`，待用户需要时安装 Build `1031` 在真机横屏全屏下实测上下滑调节音量效果。
+  - **真机 `RCe2027`**：已保持 Build `2.2.2 (1031)`（仅安装，未升级构建号）复用共享缓存无签名 Release 产物，经临时副本使用 `~/Desktop/18pm证书` 保留原包名 `nsk-1695.v-team.cn` 重签校验、无线安装并拉起运行（UDID `00008160-001C311028434036`）。
+- **待设备目视验收**：
+  - 待用户在真机 `RCe2027` 目视验收 Build `2.2.2 (1031)` 涵盖的近期改动：横屏全屏上下滑调节音量时不再弹出系统音量条（`1031`）、长按点赞一键三连后点开收藏弹窗同步已收藏状态（`1030`）、设置与每日必看备份导出 `.json` 在系统「文件」中可选中导入（`1029`）、点播与直播 fMP4 HLS 加载防转圈优化（`1026–1028`）以及「每日必看定时提醒」已完整移除（`1025`）；`iPhone Duo` 模拟器当前运行 Build `2.2.1 (1022)`。
 
 ### 本轮更新（2026-12-18：修复长按点赞一键三连后收藏弹窗状态未同步的问题，Build 1030）
 - **分支与版本**：主分支 `main` 本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.2`、`CURRENT_PROJECT_VERSION = 1030`。
