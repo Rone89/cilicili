@@ -30,10 +30,11 @@
   2. **补充纯策略与真实 UIKit `UIToolbar` 防溢出回归测试**（`biliTests/UploaderSpaceOverviewTests.swift`）：
      - 新增 `testBottomToolbarSegmentedLayoutFitsAllCompactAndWideWidthsWithoutOverflow`，覆盖 `0 / 320 / 375 / 390 / 393 / 402 / 414 / 428 / 430 / 440 / 669 / 820 pt` 与 3/5 分段预算断言。
      - 新增 `testBottomToolbarSegmentedPickerRendersWithoutOverflowAcrossIPhoneWidths`，在真实 `UINavigationController` + `UIHostingController` 中实测 20 组组合（含首帧 `reportedWidth == 0`、`320 pt` 窄分屏、`375–440 pt` 全系列 iPhone、3/5 分段以及带/不带 `NavigationHistoryContext` 历史返回菜单），断言 `BottomBarBackButton` 与 `UISegmentedControl` 均直接挂载在底栏、无重叠、不触发 UIKit `...` 溢出折叠。
-- **已验证结果**（共享 `Xcode-27` 缓存，Build `1024`）：
+- **已验证与已安装结果**（共享 `Xcode-27` 缓存，Build `1024`）：
   - **单元测试**（`iPhone Duo` 模拟器，iOS 27.1）：`UploaderSpaceOverviewTests`（13/13）、`AppleHIGPartFiveFinalPolishTests`（5/5）与 `AppleHIGPartSeventeenCraftTests`（3/3）共 **21/21 PASSED**（`xcresulttool` 核验 `totalTestCount = 21, passedTests = 21, failedTests = 0`）。
-- **待设备验收说明**：
-  - 真机 `RCe2027` 当前运行 Build `2.2.1 (1021)`，`iPhone Duo` 模拟器当前运行 Build `2.2.1 (1022)`；待用户需要时安装 Build `1024` 进行真机目视验收（分别打开他人空间 3 分段与本人空间 5 分段确认底栏直接展示且不出现 `...` 折叠按钮）。
+  - **真机 `RCe2027`**：已保持 Build `2.2.2 (1024)`（仅安装，未升级构建号）完成无签名 Release 编译，经临时副本使用 `~/Desktop/18pm证书` 保留原包名 `nsk-1695.v-team.cn` 重签校验、无线安装并拉起运行（UDID `00008160-001C311028434036`）。
+- **待设备目视验收**：
+  - 待用户在真机 `RCe2027` 目视验收 Build `2.2.2 (1024)`：分别进入他人空间（3 分段：主页 / 动态 / 投稿）与本人空间（5 分段：主页 / 动态 / 投稿 / 收藏 / 追番），确认底部工具栏直接显示分段切换器且不再折叠为 `...`；`iPhone Duo` 模拟器当前运行 Build `2.2.1 (1022)`。
 
 ### 正式发版（2026-12-17：发布 `v2.2.2` / Build `1023`——全新纯本地「每日必看」推荐系统、全应用液态玻璃通用按钮单色统一与 iPad 视频流进入修复）
 - **分支与版本**：主分支 `main` 快进合入 `feat/daily-picks-mvp`（`a4b2df87..1a286cb0`），全部 6 处目标配置同步升级至 `MARKETING_VERSION = 2.2.2`、`CURRENT_PROJECT_VERSION = 1023`，标签 `v2.2.2` 推送至 GitHub 并发布 Release。
