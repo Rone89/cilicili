@@ -659,8 +659,6 @@ struct DailyPicksProfileSheet: View {
             }
             .buttonStyle(.plain)
 
-            dailyReminderCard
-
             if !viewModel.negativeFeedback.isEmpty {
                 Button {
                     viewModel.resetNegativeFeedback()
@@ -683,67 +681,6 @@ struct DailyPicksProfileSheet: View {
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 8)
         }
-    }
-
-    private var dailyReminderCard: some View {
-        let libraryStore = viewModel.libraryStore
-        return VStack(alignment: .leading, spacing: 8) {
-            Toggle(
-                isOn: Binding(
-                    get: { libraryStore.dailyPicksReminderEnabled },
-                    set: { next in
-                        Task { await viewModel.setDailyReminderEnabled(next) }
-                    }
-                )
-            ) {
-                Label("每日必看定时提醒", systemImage: "bell.badge")
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(.primary)
-            }
-            .tint(appTintColor)
-            .accessibilityIdentifier("dailyPicks.profile.reminderToggle")
-
-            if libraryStore.dailyPicksReminderEnabled {
-                DatePicker(
-                    "每日提醒时间",
-                    selection: Binding(
-                        get: { libraryStore.dailyPicksReminderDate },
-                        set: { date in
-                            let comps = Calendar.current.dateComponents([.hour, .minute], from: date)
-                            Task {
-                                await viewModel.updateDailyReminderTime(
-                                    hour: comps.hour ?? 20, minute: comps.minute ?? 0)
-                            }
-                        }
-                    ),
-                    displayedComponents: .hourAndMinute
-                )
-                .font(.footnote)
-                .accessibilityIdentifier("dailyPicks.profile.reminderTime")
-            }
-
-            if viewModel.reminderPermissionDenied {
-                HStack(spacing: 6) {
-                    Text("系统通知权限未开启")
-                        .font(.caption)
-                        .foregroundStyle(.orange)
-                    Spacer()
-                    Button("前往系统设置") {
-                        if let url = URL(string: UIApplication.openSettingsURLString) {
-                            UIApplication.shared.open(url)
-                        }
-                    }
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(appTintColor)
-                }
-            }
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            Color(.secondarySystemGroupedBackground),
-            in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 
     private func formattedPreferredDuration(_ seconds: Int?) -> String {

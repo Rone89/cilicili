@@ -1,5 +1,4 @@
 import Foundation
-import UserNotifications
 import XCTest
 
 @testable import bili
@@ -1507,53 +1506,26 @@ final class DailyPicksTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(route.session.items.count, 6)
     }
 
-    @MainActor func testDailyReminderSchedulerHandlesAuthorizationSchedulingCancellationAndSettingsPersistence() async throws {
-        let suiteName = "cc.bili.tests.dp.reminder.\(UUID().uuidString)"
+    @MainActor func testRetiredDailyPicksReminderPreferencesAreRemovedAndSearchCatalogExcludesReminderKeywords() {
+        let suiteName = "cc.bili.tests.dp.retiredReminder.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!
         defaults.removePersistentDomain(forName: suiteName)
-        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("DPRem-\(UUID().uuidString)", isDirectory: true)
-        defer {
-            defaults.removePersistentDomain(forName: suiteName)
-            try? FileManager.default.removeItem(at: tempDir)
-        }
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        defaults.set(true, forKey: "cc.bili.dailyPicks.reminderEnabled.v1")
+        defaults.set(9, forKey: "cc.bili.dailyPicks.reminderHour.v1")
+        defaults.set(30, forKey: "cc.bili.dailyPicks.reminderMinute.v1")
+        defaults.set(DailyPicksRecommendationStyle.discovery.rawValue, forKey: "cc.bili.dailyPicks.recommendationStyle.v1")
+        defaults.set("preserved", forKey: "unrelated.user.data")
 
         let libraryStore = LibraryStore(userDefaults: defaults)
-        let vm = DailyPicksViewModel(
-            api: MockDailyPicksAPIClient(failWeekly: false), libraryStore: libraryStore,
-            sessionStore: SessionStore(keychain: KeychainStore.inMemory(service: suiteName)),
-            diskStore: DailyPicksDiskStore(directoryURL: tempDir), nowProvider: { Self.fixedNow })
+        XCTAssertNil(defaults.object(forKey: "cc.bili.dailyPicks.reminderEnabled.v1"))
+        XCTAssertNil(defaults.object(forKey: "cc.bili.dailyPicks.reminderHour.v1"))
+        XCTAssertNil(defaults.object(forKey: "cc.bili.dailyPicks.reminderMinute.v1"))
+        XCTAssertEqual(libraryStore.dailyPicksRecommendationStyle, .discovery)
+        XCTAssertEqual(defaults.string(forKey: "unrelated.user.data"), "preserved")
 
-        // 1. Denied authorization leaves toggle off and flags permissionDenied
-        let deniedCenter = MockDailyPicksNotificationCenter(status: .denied, grantResult: false)
-        await vm.setDailyReminderEnabled(true, center: deniedCenter)
-        XCTAssertFalse(libraryStore.dailyPicksReminderEnabled)
-        XCTAssertTrue(vm.reminderPermissionDenied)
-
-        // 2. Authorized scheduling adds repeating calendar request at 09:30 with dailyPicks route
-        let grantedCenter = MockDailyPicksNotificationCenter(status: .notDetermined, grantResult: true)
-        await vm.updateDailyReminderTime(hour: 9, minute: 30, center: grantedCenter)
-        await vm.setDailyReminderEnabled(true, center: grantedCenter)
-        XCTAssertTrue(libraryStore.dailyPicksReminderEnabled)
-        XCTAssertFalse(vm.reminderPermissionDenied)
-        let scheduled = grantedCenter.addedRequests
-        XCTAssertEqual(scheduled.count, 1)
-        XCTAssertEqual(scheduled.first?.identifier, DailyPicksReminderScheduler.requestIdentifier)
-        XCTAssertEqual(
-            scheduled.first?.content.userInfo[DailyPicksReminderScheduler.routeKey] as? String,
-            DailyPicksReminderScheduler.routeValue)
-        let trigger = try XCTUnwrap(scheduled.first?.trigger as? UNCalendarNotificationTrigger)
-        XCTAssertEqual(trigger.dateComponents.hour, 9)
-        XCTAssertEqual(trigger.dateComponents.minute, 30)
-        XCTAssertTrue(trigger.repeats)
-
-        // 3. Disabling cancels pending notification cleanly
-        await vm.setDailyReminderEnabled(false, center: grantedCenter)
-        XCTAssertFalse(libraryStore.dailyPicksReminderEnabled)
-        let removedIDs = grantedCenter.removedIdentifiers
-        XCTAssertTrue(removedIDs.contains(DailyPicksReminderScheduler.requestIdentifier))
-
-        // 4. MineSearchCatalog indexes reminder & style keywords
-        XCTAssertTrue(MineSearchCatalog.search("定时提醒").contains(where: { $0.route == .homeAndSearchSettings }))
+        XCTAssertFalse(MineSearchCatalog.search("定时提醒").contains(where: { $0.route == .homeAndSearchSettings }))
         XCTAssertTrue(MineSearchCatalog.search("破圈探索").contains(where: { $0.route == .homeAndSearchSettings }))
     }
 
@@ -1783,43 +1755,5 @@ private actor MockDailyPicksAPIClient: DailyPicksAPIClientProtocol {
     }
     func addDailyPickToWatchLater(aid: Int) async throws {
         watchLaterAddedAIDs.append(aid)
-    }
-}
-
-nonisolated private final class MockDailyPicksNotificationCenter: DailyPicksNotificationCenterProtocol, @unchecked Sendable {
-    let status: UNAuthorizationStatus
-    let grantResult: Bool
-    private let lock = NSLock()
-    private var _addedRequests: [UNNotificationRequest] = []
-    private var _removedIdentifiers: [String] = []
-
-    var addedRequests: [UNNotificationRequest] {
-        lock.lock()
-        defer { lock.unlock() }
-        return _addedRequests
-    }
-
-    var removedIdentifiers: [String] {
-        lock.lock()
-        defer { lock.unlock() }
-        return _removedIdentifiers
-    }
-
-    init(status: UNAuthorizationStatus, grantResult: Bool) {
-        self.status = status
-        self.grantResult = grantResult
-    }
-
-    func authorizationStatus() async -> UNAuthorizationStatus { status }
-    func requestAlertAuthorization() async throws -> Bool { grantResult }
-    func add(_ request: UNNotificationRequest) async throws {
-        lock.lock()
-        _addedRequests.append(request)
-        lock.unlock()
-    }
-    func removePendingRequests(withIdentifiers identifiers: [String]) {
-        lock.lock()
-        _removedIdentifiers.append(contentsOf: identifiers)
-        lock.unlock()
     }
 }

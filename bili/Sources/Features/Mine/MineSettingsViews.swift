@@ -882,44 +882,6 @@ struct MineHomeSettingsSection: View {
                     Text("每区 \(count) 条").tag(count)
                 }
             }.accessibilityIdentifier("settings.dailyPicks.itemsPerRegion")
-            Toggle(
-                "每日必看定时提醒",
-                isOn: Binding(
-                    get: { libraryStore.dailyPicksReminderEnabled },
-                    set: { next in
-                        Task { @MainActor in
-                            let outcome = await DailyPicksReminderScheduler.sync(
-                                enabled: next,
-                                hour: libraryStore.dailyPicksReminderHour,
-                                minute: libraryStore.dailyPicksReminderMinute)
-                            switch outcome {
-                            case .scheduled:
-                                libraryStore.setDailyPicksReminderEnabled(true)
-                            case .cancelled, .permissionDenied, .failed:
-                                libraryStore.setDailyPicksReminderEnabled(false)
-                            }
-                        }
-                    }
-                )
-            ).accessibilityIdentifier("settings.dailyPicks.reminderToggle")
-            if libraryStore.dailyPicksReminderEnabled {
-                DatePicker(
-                    "提醒时间",
-                    selection: Binding(
-                        get: { libraryStore.dailyPicksReminderDate },
-                        set: { date in
-                            let comps = Calendar.current.dateComponents([.hour, .minute], from: date)
-                            let h = comps.hour ?? 20
-                            let m = comps.minute ?? 0
-                            libraryStore.setDailyPicksReminderTime(hour: h, minute: m)
-                            Task {
-                                _ = await DailyPicksReminderScheduler.sync(enabled: true, hour: h, minute: m)
-                            }
-                        }
-                    ),
-                    displayedComponents: .hourAndMinute
-                ).accessibilityIdentifier("settings.dailyPicks.reminderTime")
-            }
         }
         Section("动态") {
             DynamicFeedDefaultLayoutPicker(libraryStore: libraryStore) {

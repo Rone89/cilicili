@@ -582,7 +582,6 @@ nonisolated enum DailyPicksPipeline {
     @Published private(set) var isBatchAddingWatchLater = false
     @Published var isPoolSearchPresented = false
     @Published var poolSearchQuery = ""
-    @Published private(set) var reminderPermissionDenied = false
 
     let api: any DailyPicksAPIClientProtocol
     let libraryStore: LibraryStore
@@ -756,53 +755,6 @@ nonisolated enum DailyPicksPipeline {
             isPoolSearchPresented = false
         } else {
             isPoolSearchPresented = true
-        }
-    }
-
-    func setDailyReminderEnabled(
-        _ enabled: Bool,
-        center: any DailyPicksNotificationCenterProtocol = SystemDailyPicksNotificationCenter()
-    ) async {
-        let outcome = await DailyPicksReminderScheduler.sync(
-            enabled: enabled,
-            hour: libraryStore.dailyPicksReminderHour,
-            minute: libraryStore.dailyPicksReminderMinute,
-            center: center)
-        switch outcome {
-        case .scheduled(let hour, let minute):
-            reminderPermissionDenied = false
-            libraryStore.setDailyPicksReminderEnabled(true)
-            Haptics.success()
-            presentNotice(.success, String(format: "已开启每日 %02d:%02d 本地提醒", hour, minute))
-        case .cancelled:
-            reminderPermissionDenied = false
-            libraryStore.setDailyPicksReminderEnabled(false)
-            presentNotice(.info, "已关闭每日必看定时提醒")
-        case .permissionDenied:
-            reminderPermissionDenied = true
-            libraryStore.setDailyPicksReminderEnabled(false)
-            presentNotice(.failure, "未获得系统通知权限，请在系统设置中开启通知")
-        case .failed(let message):
-            libraryStore.setDailyPicksReminderEnabled(false)
-            presentNotice(.failure, "设置提醒失败：\(message)")
-        }
-    }
-
-    func updateDailyReminderTime(
-        hour: Int,
-        minute: Int,
-        center: any DailyPicksNotificationCenterProtocol = SystemDailyPicksNotificationCenter()
-    ) async {
-        libraryStore.setDailyPicksReminderTime(hour: hour, minute: minute)
-        guard libraryStore.dailyPicksReminderEnabled else { return }
-        let outcome = await DailyPicksReminderScheduler.sync(
-            enabled: true, hour: hour, minute: minute, center: center)
-        if case .scheduled(let h, let m) = outcome {
-            reminderPermissionDenied = false
-            presentNotice(.info, String(format: "每日提醒时间已更新为 %02d:%02d", h, m))
-        } else if case .permissionDenied = outcome {
-            reminderPermissionDenied = true
-            libraryStore.setDailyPicksReminderEnabled(false)
         }
     }
 

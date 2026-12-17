@@ -406,14 +406,6 @@ struct RootTabView: View {
                 _ in cancelMediaWarmupsIfEnvironmentConstrained()
             }.onReceive(NotificationCenter.default.publisher(for: .biliPlaybackNetworkClassDidChange)) { _ in
                 cancelMediaWarmupsIfEnvironmentConstrained()
-            }.onReceive(NotificationCenter.default.publisher(for: DailyPicksReminderScheduler.openDailyPicksNotification)) { _ in
-                if !activeRootNavigationPathIsEmpty {
-                    homeNavigationPath = NavigationPath()
-                }
-                selectAvailableRootTab(.home)
-                if homePageSelection != .dailyPicks {
-                    homePageSelection = .dailyPicks
-                }
             }
     }
     private var rootTabBar: some View {

@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 本地处于 `2.2.2`（Build `1024`，含个人空间底部工具栏防溢出修复本地提交，未推送远端）；远端 `origin/main` 与标签 `v2.2.2` 位于 Build `1023`
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 本地处于 `2.2.2`（Build `1025`，含个人空间底栏防溢出修复与移除每日必看定时提醒本地提交，未推送远端）；远端 `origin/main` 与标签 `v2.2.2` 位于 Build `1023`
 - **最新已发布版本**：`2.2.2`（Build `1023`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.2
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`23.58 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`bd57fff242e6ccbfbdfeaf17c4c42a68b0be59c174cf4068da3db01e7808c825`）
 - **开发环境与约束**：
@@ -16,6 +16,24 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.2）
+
+### 本轮更新（2026-12-17：删除「每日必看定时提醒」功能并自动清理老版本遗留提醒与偏好键，Build 1025）
+- **分支与版本**：主分支 `main` 本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.2`、`CURRENT_PROJECT_VERSION = 1025`。
+- **已实现改动**：
+  1. **删除本地通知调度器与跳转监听**（删除 `bili/Sources/Features/DailyPicks/DailyPicksReminderScheduler.swift`，更新 `bili/Sources/App/AppOrientationLock.swift`、`bili/Sources/App/RootTabView.swift`）：
+     - 彻底移除 `DailyPicksReminderScheduler`、`DailyPicksNotificationDelegate` 与点击提醒跳转每日必看的通知监听。
+     - 在 `AppOrientationLock` 启动入口保留静默单次清理（无权限弹窗、无代理注册），自动撤回老版本（`v2.2.2`）可能已调度的 `cc.bili.dailyPicks.dailyReminder` 待发/已送达通知，避免旧用户持续收到无法关闭的定时推送。
+  2. **移除全部界面入口、状态与搜索索引**（`bili/Sources/Features/DailyPicks/DailyPicksProfileSheet.swift`、`bili/Sources/Features/DailyPicks/DailyPicksViewModel.swift`、`bili/Sources/Features/Mine/MineSettingsViews.swift`、`bili/Sources/Features/Mine/MineView.swift`）：
+     - 删除「我的标签画像」弹窗中的 `dailyReminderCard` 与「首页、动态与搜索」设置页中的「每日必看定时提醒」开关及时间选择器（保留「推荐风格」「每个分区推荐条数」）。
+     - 清理 `DailyPicksViewModel` 中的 `reminderPermissionDenied`、`setDailyReminderEnabled` 与 `updateDailyReminderTime`，并从设置搜索词表 `MineSearchCatalog` 中移除「每日必看定时提醒」「定时提醒」。
+  3. **清理存储属性并自动回收旧偏好键**（`bili/Sources/Storage/LibraryStore.swift`）：
+     - 移除 `dailyPicksReminderEnabled / Hour / Minute / Date` 及对应 setter，并将 `cc.bili.dailyPicks.reminderEnabled.v1`、`reminderHour.v1`、`reminderMinute.v1` 加入 `retiredExperimentKeys`，在 `LibraryStore` 初始化时自动清理旧键而不影响其他用户设置。
+  4. **更新单元测试**（`biliTests/DailyPicksTests.swift`）：
+     - 移除 `MockDailyPicksNotificationCenter` 与 `UserNotifications` 依赖，替换为 `testRetiredDailyPicksReminderPreferencesAreRemovedAndSearchCatalogExcludesReminderKeywords`，验证旧提醒键自动回收、其他偏好保留及设置搜索不再命中「定时提醒」。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1025`）：
+  - **单元测试**（`iPhone Duo` 模拟器，iOS 27.1）：`DailyPicksTests`（34/34）与 `HomeFeedModeSwitchTests`（8/8）共 **42/42 PASSED**（`xcresulttool` 核验 `totalTestCount = 42, passedTests = 42, failedTests = 0`）。
+- **待设备验收说明**：
+  - 真机 `RCe2027` 当前运行 Build `2.2.2 (1024)`，`iPhone Duo` 模拟器当前运行 Build `2.2.1 (1022)`；待用户需要时安装 Build `1025` 进行真机目视验收（确认「我的标签画像」弹窗与「首页、动态与搜索」设置中均不再显示定时提醒入口）。
 
 ### 本轮更新（2026-12-17：修复个人空间底部工具栏分段切换器在 iPhone 上溢出折叠为 `...` 的问题，Build 1024）
 - **分支与版本**：主分支 `main` 本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.2`、`CURRENT_PROJECT_VERSION = 1024`。
