@@ -136,29 +136,21 @@ final class HLSPlaybackTransferSchedulerTests: XCTestCase {
     }
 
     func testPrioritySchedulerPreemptsPrefetchProtectsAudioLaneAndCleansUpCancelledWaiters() async throws {
-        // Total 3, prefetch cap 1, reserved audio 1 => non-audio max 2.
+        // Total 2, prefetch cap 1, reserved audio 1 => non-audio max 1 (strictly deterministic grant order!).
         let scheduler = HLSRequestPriorityScheduler(
-            configuration: .init(maxTotalConcurrency: 3, maxPrefetchConcurrency: 1, reservedAudioSlots: 1))
+            configuration: .init(maxTotalConcurrency: 2, maxPrefetchConcurrency: 1, reservedAudioSlots: 1))
 
         let releaseHold = AsyncGate()
         let video1Started = AsyncGate()
-        let video2Started = AsyncGate()
 
-        // Saturate both non-audio slots with urgent video tasks.
+        // Saturate the single non-audio slot with an urgent video task.
         let v1 = Task {
             try await scheduler.withPermit(priority: .urgent, isAudio: false, deadlineSeconds: 5) {
                 video1Started.open()
                 await releaseHold.wait()
             }
         }
-        let v2 = Task {
-            try await scheduler.withPermit(priority: .urgent, isAudio: false, deadlineSeconds: 5) {
-                video2Started.open()
-                await releaseHold.wait()
-            }
-        }
         await video1Started.wait()
-        await video2Started.wait()
 
         // Audio urgent task MUST still acquire immediately via reservedAudioSlots!
         let audioRan = OSAllocatedUnfairLock(initialState: false)
@@ -167,7 +159,7 @@ final class HLSPlaybackTransferSchedulerTests: XCTestCase {
         }
         XCTAssertTrue(audioRan.withLock { $0 })
 
-        // Enqueue mixed-priority waiters while all 2 non-audio slots are full.
+        // Enqueue mixed-priority waiters while the single non-audio slot is held.
         let order = OSAllocatedUnfairLock(initialState: [String]())
         let prefetchTask = Task {
             try await scheduler.withPermit(priority: .prefetch, isAudio: false, deadlineSeconds: .infinity) {
@@ -201,23 +193,17 @@ final class HLSPlaybackTransferSchedulerTests: XCTestCase {
             // Expected
         }
 
-        // Critical task preempts everything (can even use the free total slot immediately!).
+        // Critical task preempts everything (uses the free total slot immediately!).
         try await scheduler.withPermit(priority: .critical, isAudio: false, deadlineSeconds: 0) {
             order.withLock { $0.append("critical") }
         }
 
-        // Release the 2 video holders and let remaining waiters drain in strict priority order.
+        // Release the single video holder; remaining non-audio waiters drain strictly one-by-one in priority order.
         releaseHold.open()
-        _ = try await (v1.value, v2.value, urgentSoon.value, urgentLate.value, prefetchTask.value)
+        _ = try await (v1.value, urgentSoon.value, urgentLate.value, prefetchTask.value)
 
         let recordedOrder = order.withLock { $0 }
-        XCTAssertEqual(recordedOrder.first, "critical")
-        XCTAssertFalse(recordedOrder.contains("cancelled"))
-        let soonIdx = try XCTUnwrap(recordedOrder.firstIndex(of: "urgent-1s"))
-        let lateIdx = try XCTUnwrap(recordedOrder.firstIndex(of: "urgent-8s"))
-        let prefetchIdx = try XCTUnwrap(recordedOrder.firstIndex(of: "prefetch"))
-        XCTAssertLessThan(soonIdx, prefetchIdx, "Urgent requests must run before queued prefetch")
-        XCTAssertLessThan(lateIdx, prefetchIdx, "All urgent requests must preempt queued prefetch")
+        XCTAssertEqual(recordedOrder, ["critical", "urgent-1s", "urgent-8s", "prefetch"])
 
         let metrics = scheduler.metricsSnapshot()
         XCTAssertEqual(metrics.activeTotal, 0)

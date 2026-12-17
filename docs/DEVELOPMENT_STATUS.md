@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 本地处于 `2.2.2`（Build `1027`，含个人空间底栏防溢出修复、删除每日必看定时提醒与播放器三阶段加载升级本地提交，未推送远端）；远端 `origin/main` 与标签 `v2.2.2` 位于 Build `1023`
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 本地处于 `2.2.2`（Build `1028`，含个人空间底栏防溢出修复、删除每日必看定时提醒与播放器三阶段加载升级本地提交，未推送远端）；远端 `origin/main` 与标签 `v2.2.2` 位于 Build `1023`
 - **最新已发布版本**：`2.2.2`（Build `1023`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.2
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`23.58 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`bd57fff242e6ccbfbdfeaf17c4c42a68b0be59c174cf4068da3db01e7808c825`）
 - **开发环境与约束**：
@@ -17,8 +17,8 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.2）
 
-### 本轮更新（2026-12-18：播放器加载升级第三步——按需触发的轻量级多节点分块并行下载 + 直播 fMP4 HLS 本地预拉片代理，Build 1027）
-- **分支与版本**：主分支 `main` 本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.2`、`CURRENT_PROJECT_VERSION = 1027`。
+### 本轮更新（2026-12-18：播放器加载升级第三步——按需触发的轻量级多节点分块并行下载 + 直播 fMP4 HLS 本地预拉片代理，Build 1027–1028）
+- **分支与版本**：主分支 `main` 本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.2`、`CURRENT_PROJECT_VERSION = 1028`（Build `1028` 消除优先级队列测试多槽并发唤醒竞态并完成真实回归核验）。
 - **已实现改动**：
   1. **按需触发的轻量级多节点分块并行下载（点播）**（`bili/Sources/Features/Player/HLSPlaybackTransferScheduler.swift`、`bili/Sources/Features/Player/HLSRemoteRangeStreaming.swift`、`bili/Sources/Features/Player/DolbyVisionCodecConfiguration.swift`、`bili/Sources/Features/Player/AVPlayerHLSBridgeEngine.swift`）：
      - 新增 `HLSParallelChunkPolicy`：国内高速宽带/5G 单连接跑满时保持单流零额外连接；仅在视频段 `≥ 1.5 MiB` 且检测到单连接限速相对码率不足（Wi-Fi 上限 3 路、蜂窝严格上限 2 路），或 4K/HDR/杜比大段（`≥ 3 MiB`）处于紧凑 Deadline 且有多路 CDN 时自动激活；音频段、低电量、热受限与受限网络永不拆分。
@@ -31,10 +31,10 @@
   3. **补充单元测试与端到端回环验证**（`biliTests/HLSPlaybackTransferSchedulerTests.swift`、`biliTests/LiveHLSLocalPrefetchProxyTests.swift`、`biliTests/HLSBridgeRemoteFailureTests.swift`）：
      - 新增按需并行分块策略全场景断言，以及乱序完成重排 + 单块断流跨 CDN 重试的逐字节一致性测试。
      - 新增 `LiveHLSLocalPrefetchProxyTests`（4 项），覆盖准入策略、M3U8 重写与边缘 2 片预拉筛选、多节点冷却/熔断/全灭重开，以及真实 127.0.0.1 回环代理端到端测试（主节点故障切备节点、预拉命中零重复拉流、Range 206 验证）。
-- **已验证结果**（共享 `Xcode-27` 缓存，Build `1027`）：
-  - **单元测试**（`iPhone Duo` 模拟器，iOS 27.1）：`HLSPlaybackTransferSchedulerTests`（10/10）、`LiveHLSLocalPrefetchProxyTests`（4/4）、`DeterministicAVPlayerTransportTests`（8/8）、`HLSBridgeRemoteFailureTests`、`LivePlaybackExperimentsTests` 与 `LiveRoomPlaybackLifecycleTests` 共 **78/78 PASSED**（`xcresulttool` 核验 `totalTestCount = 78, passedTests = 78, failedTests = 0`）。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1028`）：
+  - **单元测试**（`iPhone Duo` 模拟器，iOS 27.1）：`HLSPlaybackTransferSchedulerTests`（10/10）、`LiveHLSLocalPrefetchProxyTests`（4/4）、`DeterministicAVPlayerTransportTests`（8/8）、`HLSBridgeRemoteFailureTests`（6/6）、`LiveRoomPlaybackLifecycleTests`（11/11）与 `LivePlaybackExperimentsTests` 直播快速起播项（2/2）共 **41/41 PASSED**（`xcresulttool` 核验 `totalTestCount = 41, passedTests = 41, failedTests = 0`；注：全量 `LivePlaybackExperimentsTests` 中既有旧用例 `testLiveRoomAutomaticallyEntersFullscreenOnlyForTheFirstPortraitSource` 因早期竖屏直播改默认 16:9 顶窗行为仍为已知无关失败）。
 - **待设备验收说明**：
-  - 真机 `RCe2027` 当前运行 Build `2.2.2 (1024)`，`iPhone Duo` 模拟器当前运行 Build `2.2.1 (1022)`；待用户需要时安装 Build `1027` 实测点播高码率/弱网加速与直播 fMP4 进房/防转圈体验。
+  - 真机 `RCe2027` 当前运行 Build `2.2.2 (1024)`，`iPhone Duo` 模拟器当前运行 Build `2.2.1 (1022)`；待用户需要时安装 Build `1028` 实测点播高码率/弱网加速与直播 fMP4 进房/防转圈体验。
 
 ### 本轮更新（2026-12-17：播放器本地 HLS 代理升级——中途假死检测与透明 Range 断点续传、全周期 Deadline 感知精准对冲及三级硬优先级调度，Build 1026）
 - **分支与版本**：主分支 `main` 本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.2`、`CURRENT_PROJECT_VERSION = 1026`。
