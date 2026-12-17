@@ -4,7 +4,8 @@ import UIKit
 import UniformTypeIdentifiers
 
 struct DailyPicksBackupJSONDocument: FileDocument {
-    static var readableContentTypes: [UTType] { [.json] }
+    static var readableContentTypes: [UTType] { SettingsBackupService.allowedImportContentTypes }
+    static var writableContentTypes: [UTType] { [.json] }
     var data: Data
 
     init(data: Data = Data()) {
@@ -123,7 +124,7 @@ struct DailyPicksWeeklyReportSheet: View {
                 isPresented: $isExporterPresented,
                 document: exportDocument ?? DailyPicksBackupJSONDocument(),
                 contentType: .json,
-                defaultFilename: "cilicili-daily-picks-backup-\(DailyPicksDayKey.string())"
+                defaultFilename: "cilicili-daily-picks-backup-\(DailyPicksDayKey.string()).json"
             ) { result in
                 switch result {
                 case .success:
@@ -133,12 +134,14 @@ struct DailyPicksWeeklyReportSheet: View {
                     backupStatusMessage = "导出失败：\(error.localizedDescription)"
                 }
             }
-            .fileImporter(
-                isPresented: $isImporterPresented,
-                allowedContentTypes: [.json],
-                allowsMultipleSelection: false
-            ) { result in
-                handleImportResult(result)
+            .background {
+                Color.clear.fileImporter(
+                    isPresented: $isImporterPresented,
+                    allowedContentTypes: SettingsBackupService.allowedImportContentTypes,
+                    allowsMultipleSelection: false
+                ) { result in
+                    handleImportResult(result)
+                }
             }
             .confirmationDialog(
                 "彻底清空全部本地每日必看数据？",
@@ -649,10 +652,8 @@ struct DailyPicksWeeklyReportSheet: View {
         switch result {
         case .success(let urls):
             guard let url = urls.first else { return }
-            let didAccess = url.startAccessingSecurityScopedResource()
-            defer { if didAccess { url.stopAccessingSecurityScopedResource() } }
             do {
-                let data = try Data(contentsOf: url)
+                let data = try SettingsBackupService.readBackupData(from: url)
                 let summary = try viewModel.importBackupJSONData(data)
                 selectedReportID = viewModel.archivedWeeklyReports.first?.id ?? reports.first?.id
                 backupStatusMessage =

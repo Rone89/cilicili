@@ -1331,8 +1331,14 @@ struct MineSettingsBackupView: View {
                     UINotificationFeedbackGenerator().notificationOccurred(.warning)
                 }
             }
-        }.fileImporter(isPresented: $isImporting, allowedContentTypes: [.json], allowsMultipleSelection: false) {
-            handleImportSelection($0)
+        }.background {
+            Color.clear.fileImporter(
+                isPresented: $isImporting,
+                allowedContentTypes: SettingsBackupService.allowedImportContentTypes,
+                allowsMultipleSelection: false
+            ) {
+                handleImportSelection($0)
+            }
         }.alert("确认恢复设置备份", isPresented: $isConfirmingImport, presenting: pendingImportArchive) { archive in
             Button("取消", role: .cancel) { pendingImportArchive = nil }
             Button("覆盖并恢复", role: .destructive) { applyImport(archive) }
@@ -1366,10 +1372,9 @@ struct MineSettingsBackupView: View {
             }
         case .success(let urls):
             guard let url = urls.first else { return }
-            let didAccess = url.startAccessingSecurityScopedResource()
-            defer { if didAccess { url.stopAccessingSecurityScopedResource() } }
             do {
-                pendingImportArchive = try SettingsBackupService.decodeJSON(try Data(contentsOf: url))
+                let data = try SettingsBackupService.readBackupData(from: url)
+                pendingImportArchive = try SettingsBackupService.decodeJSON(data)
                 isConfirmingImport = true
                 statusMessage = nil
             } catch {

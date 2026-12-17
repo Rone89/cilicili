@@ -486,7 +486,8 @@ nonisolated struct DailyPicksBackupArchive: Codable, Equatable, Sendable {
     static func decodeJSONData(_ data: Data) throws -> DailyPicksBackupArchive {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        let archive = try decoder.decode(DailyPicksBackupArchive.self, from: data)
+        let normalizedData = SettingsBackupService.strippingUTF8BOM(from: data)
+        let archive = try decoder.decode(DailyPicksBackupArchive.self, from: normalizedData)
         guard archive.formatVersion >= 1, archive.formatVersion <= currentFormatVersion else {
             throw CocoaError(.fileReadCorruptFile)
         }

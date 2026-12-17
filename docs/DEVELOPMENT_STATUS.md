@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 本地处于 `2.2.2`（Build `1028`，含个人空间底栏防溢出修复、删除每日必看定时提醒与播放器三阶段加载升级本地提交，未推送远端）；远端 `origin/main` 与标签 `v2.2.2` 位于 Build `1023`
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 本地处于 `2.2.2`（Build `1029`，含个人空间底栏防溢出修复、删除每日必看定时提醒、播放器三阶段加载升级与导出设置 JSON 文件导入修复本地提交，未推送远端）；远端 `origin/main` 与标签 `v2.2.2` 位于 Build `1023`
 - **最新已发布版本**：`2.2.2`（Build `1023`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.2
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`23.58 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`bd57fff242e6ccbfbdfeaf17c4c42a68b0be59c174cf4068da3db01e7808c825`）
 - **开发环境与约束**：
@@ -16,6 +16,24 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.2）
+
+### 本轮更新（2026-12-18：修复导出设置 JSON 在系统「文件」中无法选中加载的问题，Build 1029）
+- **分支与版本**：主分支 `main` 本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.2`、`CURRENT_PROJECT_VERSION = 1029`。
+- **根因定位**：
+  - `MineSettingsBackupView` 与 `DailyPicksWeeklyReportSheet` 原先对 `.fileImporter` 严格限制 `allowedContentTypes: [.json]`，且导出默认文件名均缺少 `.json` 扩展名；在 iOS「文件」、iCloud Drive、微信/隔空投送或本机有第三方应用劫持 `.json` UTI 声明的场景下，历史无后缀导出件或通用文本/二进制 UTI（`public.plain-text`、`public.text`、`public.data`、`public.content` 或 `dyn.*`）会被系统文档选择器直接置灰不可选。
+  - 同时，在同一视图上串联 `.fileExporter` 与 `.fileImporter` 在 iOS SwiftUI 下存在弹窗冲突风险，且直接 `Data(contentsOf:)` 读取 iCloud Drive 未完全下载文件或带 UTF-8 BOM 的 JSON 时也易失败。
+- **已实现改动**：
+  1. **放宽常规文件 UTI 过滤、补齐 `.json` 导出后缀与协调读取**（`bili/Sources/Storage/SettingsBackupService.swift`）：
+     - 新增 `SettingsBackupService.allowedImportContentTypes`（覆盖 `.json`、运行时解析的 `UTType(filenameExtension: "json")`、`.plainText`、`.utf8PlainText`、`.text`、`.data` 与 `.content`，同时严格排除 `.folder`/`.directory`/`.item` 保证文件夹仍可点开浏览；`SettingsBackupDocument` 与 `DailyPicksBackupJSONDocument` 保持 `writableContentTypes = [.json]`）。
+     - `defaultExportFilename(date:)` 明确以 `.json` 结尾；新增 `strippingUTF8BOM(from:)` 剥离可选 UTF-8 BOM，并新增 `readBackupData(from:)` 结合安全域权限与 `NSFileCoordinator` 协调读取 iCloud Drive / 第三方 FileProvider 文件。
+  2. **统一设置备份与每日必看备份导入导出容器**（`bili/Sources/Features/Mine/MineSettingsViews.swift`、`bili/Sources/Features/DailyPicks/DailyPicksWeeklyReportSheet.swift`、`bili/Sources/Features/DailyPicks/DailyPicksWeeklyReport.swift`）：
+     - 将设置备份与每日必看周报备份的 `.fileImporter` 拆至 `.background { Color.clear.fileImporter(...) }` 避免与 `.fileExporter` 弹窗冲突，均切换为 `SettingsBackupService.allowedImportContentTypes` 与 `readBackupData(from:)`；每日必看导出默认文件名补齐 `.json` 后缀，并在 `DailyPicksBackupArchive.decodeJSONData` 同步兼容 UTF-8 BOM。
+  3. **补充单元测试**（`biliTests/SettingsBackupTests.swift`）：
+     - 新增 3 项单测验证 `allowedImportContentTypes` 覆盖常规 JSON/文本/动态扩展名且不匹配文件夹、默认导出文件名不重复拼接 `.json.json`，以及带 BOM / 无扩展名文件读取与非法 JSON 友好报错。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1029`）：
+  - **单元测试**（`iPhone Duo` 模拟器，iOS 27.1）：`SettingsBackupTests`（8/8）与 `DailyPicksTests`（34/34）共 **42/42 PASSED**（`xcresulttool` 核验 `totalTestCount = 42, passedTests = 42, failedTests = 0`）。
+- **待设备验收说明**：
+  - 真机 `RCe2027` 当前运行 Build `2.2.2 (1024)`，`iPhone Duo` 模拟器当前运行 Build `2.2.1 (1022)`；待用户需要时安装 Build `1029` 在真机「文件」App 中实测选中历史无后缀与新导出 `.json` 备份文件。
 
 ### 本轮更新（2026-12-18：播放器加载升级第三步——按需触发的轻量级多节点分块并行下载 + 直播 fMP4 HLS 本地预拉片代理，Build 1027–1028）
 - **分支与版本**：主分支 `main` 本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.2`、`CURRENT_PROJECT_VERSION = 1028`（Build `1028` 消除优先级队列测试多槽并发唤醒竞态并完成真实回归核验）。

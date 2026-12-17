@@ -452,17 +452,56 @@ nonisolated enum SettingsBackupService {
         encoder.dateEncodingStrategy = .iso8601
         return try encoder.encode(archive)
     }
+    static var allowedImportContentTypes: [UTType] {
+        var types: [UTType] = [.json, .plainText, .utf8PlainText, .text, .data, .content]
+        if let jsonByExtension = UTType(filenameExtension: "json"), !types.contains(jsonByExtension) {
+            types.insert(jsonByExtension, at: 1)
+        }
+        return types
+    }
+
+    static func strippingUTF8BOM(from data: Data) -> Data {
+        if data.starts(with: [0xEF, 0xBB, 0xBF]) {
+            return Data(data.dropFirst(3))
+        }
+        return data
+    }
+
     static func decodeJSON(_ data: Data) throws -> SettingsBackupArchive {
+        let normalizedData = strippingUTF8BOM(from: data)
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         let archive: SettingsBackupArchive
-        do { archive = try decoder.decode(SettingsBackupArchive.self, from: data) } catch {
+        do { archive = try decoder.decode(SettingsBackupArchive.self, from: normalizedData) } catch {
             throw SettingsBackupServiceError.invalidJSON(error.localizedDescription)
         }
         guard (1...SettingsBackupArchive.currentSchemaVersion).contains(archive.schemaVersion) else {
             throw SettingsBackupServiceError.unsupportedSchemaVersion(archive.schemaVersion)
         }
         return archive
+    }
+    static func readBackupData(from url: URL) throws -> Data {
+        let didAccess = url.startAccessingSecurityScopedResource()
+        defer { if didAccess { url.stopAccessingSecurityScopedResource() } }
+        var coordinationError: NSError?
+        var readResult: Result<Data, Error>?
+        let coordinator = NSFileCoordinator(filePresenter: nil)
+        coordinator.coordinate(readingItemAt: url, options: [], error: &coordinationError) { coordinatedURL in
+            readResult = Result { try Data(contentsOf: coordinatedURL) }
+        }
+        if case .success(let data) = readResult {
+            return data
+        }
+        if let directData = try? Data(contentsOf: url) {
+            return directData
+        }
+        if case .failure(let readError) = readResult {
+            throw readError
+        }
+        if let coordinationError {
+            throw coordinationError
+        }
+        return try Data(contentsOf: url)
     }
     @discardableResult static func importArchive(_ archive: SettingsBackupArchive,
         into userDefaults: UserDefaults = .standard) throws -> Int {
@@ -481,12 +520,13 @@ nonisolated enum SettingsBackupService {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyyMMdd-HHmm"
-        return "ccswift-settings-\(formatter.string(from: date))"
+        return "ccswift-settings-\(formatter.string(from: date)).json"
     }
 }
 
 struct SettingsBackupDocument: FileDocument {
-    static var readableContentTypes: [UTType] { [.json] }
+    static var readableContentTypes: [UTType] { SettingsBackupService.allowedImportContentTypes }
+    static var writableContentTypes: [UTType] { [.json] }
     let data: Data
     init(data: Data) { self.data = data }
     init(configuration: ReadConfiguration) throws { self.data = configuration.file.regularFileContents ?? Data() }
