@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 本地处于 `2.2.2`（Build `1037`，含个人空间底栏防溢出修复、删除每日必看定时提醒、播放器三阶段加载升级、一键三连收藏弹窗同步修复、横屏全屏音量条隐藏修复、全链路设置/每日必看备份升级、每日必看画像/周报性能优化及 Apple HIG 双页重构、个人空间「投稿」分类查看、播放器合集/分P/番剧选集 Apple HIG 重构、选集弹窗顶部单行 Liquid Glass 搜索栏，以及观看记录进入番剧丢失选集与推荐修复本地提交，未推送远端）；远端 `origin/main` 与标签 `v2.2.2` 位于 Build `1023`
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 本地处于 `2.2.2`（Build `1038`，含个人空间底栏防溢出修复、删除每日必看定时提醒、播放器三阶段加载升级、一键三连收藏弹窗同步修复、横屏全屏音量条隐藏修复、全链路设置/每日必看备份升级、每日必看画像/周报性能优化及 Apple HIG 双页重构、个人空间「投稿」分类查看、播放器合集/分P/番剧选集 Apple HIG 重构、选集弹窗顶部单行 Liquid Glass 搜索栏、观看记录进入番剧丢失选集修复，以及观看记录进入番剧首帧专用占位组件与本地 PGC 缓存预判本地提交，未推送远端）；远端 `origin/main` 与标签 `v2.2.2` 位于 Build `1023`
 - **最新已发布版本**：`2.2.2`（Build `1023`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.2
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`23.58 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`bd57fff242e6ccbfbdfeaf17c4c42a68b0be59c174cf4068da3db01e7808c825`）
 - **开发环境与约束**：
@@ -16,6 +16,22 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.2）
+
+### 本轮更新（2026-12-18：观看记录打开番剧首帧专用占位与本地 PGC 预判，Build 1038）
+- **分支与版本**：主分支 `main` 本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.2`、`CURRENT_PROJECT_VERSION = 1038`。
+- **已实现改动**：
+  1. **观看记录老条目 PGC 预判与首帧专用占位**（`bili/Sources/Models/BiliModels.swift`、`VideoDetailRelatedSectionAndActions.swift`）：
+     - 为 `VideoItem` 与 `AccountVideoEntry` 新增 `prefersPGCPlaceholder`、`usesPGCPlaceholderPresentation` 与 `matchesPGCHistoryHint(badge:ownerName:)`，识别历史记录中的番剧/国创/纪录片/电影/电视剧/综艺标签及官方 PGC 账号（如「哔哩哔哩国创」「哔哩哔哩番剧」），在详情接口返回前的首帧即跳过普通相关推荐请求。
+  2. **本机 `bvid -> PGC` 持久缓存与零延迟补全**（`bili/Sources/Storage/LibraryStore.swift`、`VideoDetailViewModel.swift`）：
+     - 为 `StoredPlaybackProgress` 新增向后兼容的 `pgcSeasonID` / `pgcEpisodeID`，并新增 `StoredPGCIdentity` 映射（上限 400 条）；详情页解析出 PGC 身份后立即记录，下次打开时通过 `enrichedVideoWithLocalPGCIdentity(_:)` 在 0ms 入口即还原 `seedVideo` 的 PGC 身份。
+  3. **紧凑「分集」卡片骨架与隐藏普通推荐占位**（`bili/Sources/Features/VideoDetail/VideoDetailEpisodeAndPageSelection.swift`、`VideoDetailView.swift`）：
+     - 新增 `VideoDetailCompactEpisodePlaceholderCard`，统一替换 `VideoDetailPgcEpisodeSection` 加载态、`VideoDetailInitialContent` 及 `VideoDetailLoadedDetailContentPage` 的过渡占位；对 `usesPGCPlaceholderPresentation` 条目彻底隐藏普通投稿的 `InitialRelatedSection` 与 `VideoDetailRelatedSection`。
+  4. **补充单元测试**（`biliTests/AccountHistoryRouteTests.swift`）：
+     - 新增 2 项测试覆盖老 `archive` 观看记录的 `badge`/官方账号预判与合并后清理逻辑，以及 `LibraryStore` 本地 PGC 缓存补全。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1038`）：
+  - **单元测试**（`iPhone Duo` 模拟器，iOS 27.1）：`AccountHistoryRouteTests`（9/9）、`VideoDetailCompactPageSelectorTests`（16/16）与 `PlaybackProgressStorageTests`（3/3）共 **28/28 PASSED**（`TEST SUCCEEDED`，0 失败）。
+- **待设备目视验收**：
+  - 真机 `RCe2027` 当前仍运行 Build `2.2.2 (1037)`；待安装 Build `1038` 后从「观看记录」点击已看番剧验收 0ms 首帧即显示紧凑「分集」占位卡片、不再闪烁普通投稿相关推荐占位。
 
 ### 本轮更新（2026-12-18：修复观看记录进入番剧丢失选集与空白推荐，Build 1037）
 - **分支与版本**：主分支 `main` 本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.2`、`CURRENT_PROJECT_VERSION = 1037`。

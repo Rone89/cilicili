@@ -113,6 +113,7 @@ nonisolated struct VideoItem: Identifiable, Decodable, Hashable, Sendable {
     let isChargingExclusive: Bool
     /// The platform's notice under the title, such as 含AI生成内容 (`argue_info.argue_msg` of the view API).
     let contentNotice: String?
+    let prefersPGCPlaceholder: Bool
     enum CodingKeys: String, CodingKey {
         case bvid, aid, title, pic, desc, duration, pubdate, owner, stat, cid, pages, dimension, historyResumeTime
         case argueInfo = "argue_info"
@@ -157,14 +158,16 @@ nonisolated struct VideoItem: Identifiable, Decodable, Hashable, Sendable {
             .isChargeVideo, .isChargingArc, .chargingPay) || (c.lossyInt(.elecArcType) ?? 0) > 0
             || Self.isChargingBadgeText(recommendReason)
         contentNotice = (try? c.decodeIfPresent(VideoArgueInfo.self, forKey: .argueInfo))?.message?.trimmedNil
+        prefersPGCPlaceholder = false
     }
     init(bvid: String, aid: Int?, title: String, pic: String?, desc: String?, duration: Int?, pubdate: Int?,
         owner: VideoOwner?, stat: VideoStat?, cid: Int?, pages: [VideoPage]?, dimension: VideoDimension?,
         historyResumeTime: TimeInterval? = nil, historyCID: Int? = nil, recommendReason: String? = nil,
         recommendationFeedback: HomeRecommendationFeedbackMetadata? = nil, pgcSeasonID: Int? = nil,
         pgcEpisodeID: Int? = nil, ugcSeason: UgcSeason? = nil, isChargingExclusive: Bool = false,
-        contentNotice: String? = nil) {
+        contentNotice: String? = nil, prefersPGCPlaceholder: Bool = false) {
         self.contentNotice = contentNotice
+        self.prefersPGCPlaceholder = prefersPGCPlaceholder
         self.bvid = bvid
         self.aid = aid
         self.title = title
@@ -228,11 +231,29 @@ nonisolated struct VideoItem: Identifiable, Decodable, Hashable, Sendable {
             pgcSeasonID: pgcSeasonID ?? fullDetail.pgcSeasonID, pgcEpisodeID: pgcEpisodeID ?? fullDetail.pgcEpisodeID,
             ugcSeason: fullDetail.ugcSeason ?? ugcSeason,
             isChargingExclusive: isChargingExclusive || fullDetail.isChargingExclusive,
-            contentNotice: fullDetail.contentNotice ?? contentNotice)
+            contentNotice: fullDetail.contentNotice ?? contentNotice,
+            prefersPGCPlaceholder: fullDetail.prefersPGCPlaceholder)
     }
     nonisolated var isPGCEpisode: Bool {
         if (pgcEpisodeID ?? 0) > 0 || (pgcSeasonID ?? 0) > 0 { return true }
         return bvid.hasPrefix("ep") && Int(bvid.dropFirst(2)) != nil
+    }
+    nonisolated var usesPGCPlaceholderPresentation: Bool {
+        isPGCEpisode || prefersPGCPlaceholder
+    }
+    nonisolated static func matchesPGCHistoryHint(badge: String?, ownerName: String?) -> Bool {
+        if let badge = badge?.trimmedNil,
+            ["番剧", "国创", "纪录片", "电影", "电视剧", "综艺"].contains(badge)
+        {
+            return true
+        }
+        if let ownerName = ownerName?.trimmedNil,
+            ["哔哩哔哩番剧", "哔哩哔哩国创", "哔哩哔哩电影", "哔哩哔哩纪录片", "哔哩哔哩电视剧", "哔哩哔哩综艺", "哔哩哔哩番剧出差"]
+                .contains(ownerName)
+        {
+            return true
+        }
+        return false
     }
     nonisolated func updatingInteractionCounts(likeDelta: Int = 0, coinDelta: Int = 0, favoriteDelta: Int = 0) -> VideoItem {
         guard likeDelta != 0 || coinDelta != 0 || favoriteDelta != 0, let stat else { return self }
@@ -247,7 +268,8 @@ nonisolated struct VideoItem: Identifiable, Decodable, Hashable, Sendable {
             owner: owner, stat: updatedStat, cid: cid, pages: pages, dimension: dimension,
             historyResumeTime: historyResumeTime, historyCID: historyCID, recommendReason: recommendReason,
             recommendationFeedback: recommendationFeedback, pgcSeasonID: pgcSeasonID, pgcEpisodeID: pgcEpisodeID,
-            ugcSeason: ugcSeason, isChargingExclusive: isChargingExclusive, contentNotice: contentNotice)
+            ugcSeason: ugcSeason, isChargingExclusive: isChargingExclusive, contentNotice: contentNotice,
+            prefersPGCPlaceholder: prefersPGCPlaceholder)
     }
 }
 
@@ -2325,10 +2347,32 @@ nonisolated struct AccountVideoEntry: Identifiable, Hashable {
     let savedAt: Date
     let playbackTime, playbackDuration: TimeInterval?
     let pgcSeasonID, pgcEpisodeID: Int?
+    let prefersPGCPlaceholder: Bool
+    init(
+        bvid: String, aid: Int?, title: String, pic: String?, duration: Int?, owner: VideoOwner?, stat: VideoStat?,
+        cid: Int?, savedAt: Date, playbackTime: TimeInterval?, playbackDuration: TimeInterval?,
+        pgcSeasonID: Int?, pgcEpisodeID: Int?, prefersPGCPlaceholder: Bool = false
+    ) {
+        self.bvid = bvid
+        self.aid = aid
+        self.title = title
+        self.pic = pic
+        self.duration = duration
+        self.owner = owner
+        self.stat = stat
+        self.cid = cid
+        self.savedAt = savedAt
+        self.playbackTime = playbackTime
+        self.playbackDuration = playbackDuration
+        self.pgcSeasonID = pgcSeasonID
+        self.pgcEpisodeID = pgcEpisodeID
+        self.prefersPGCPlaceholder = prefersPGCPlaceholder
+    }
     var videoItem: VideoItem {
         VideoItem(bvid: bvid, aid: aid, title: title, pic: pic, desc: nil, duration: duration, pubdate: nil,
             owner: owner, stat: stat, cid: cid, pages: nil, dimension: nil, historyResumeTime: resumeTime,
-            historyCID: cid, pgcSeasonID: pgcSeasonID, pgcEpisodeID: pgcEpisodeID)
+            historyCID: cid, pgcSeasonID: pgcSeasonID, pgcEpisodeID: pgcEpisodeID,
+            prefersPGCPlaceholder: prefersPGCPlaceholder)
     }
     var resumeTime: TimeInterval? {
         guard let playbackTime, playbackTime >= TimeInterval(LibraryStore.defaultPlaybackHistorySyncThresholdSeconds)
@@ -3741,10 +3785,13 @@ nonisolated enum DynamicJSONValue: Codable, Hashable, Sendable {
             coin: statObject?["coin"]?.intValue, favorite: statObject?.firstInt("collect", "favorite"))
         let timestamp = ["view_at", "fav_time", "add_at", "mtime", "ctime"].lazy.compactMap { object[$0]?.doubleValue }.first
         let playbackTime = object["progress"]?.doubleValue.map { $0 < 0 ? TimeInterval(duration ?? 0) : TimeInterval($0) }
+        let historyBadge = object.firstText("badge", "tag_name")
+        let prefersPGCPlaceholder = isPGC || VideoItem.matchesPGCHistoryHint(badge: historyBadge, ownerName: ownerName)
         return AccountVideoEntry(
             bvid: bvid, aid: aid, title: title, pic: pic, duration: duration, owner: owner, stat: stat, cid: cid,
             savedAt: timestamp.map { Date(timeIntervalSince1970: $0) } ?? Date(), playbackTime: playbackTime,
-            playbackDuration: duration.map(TimeInterval.init), pgcSeasonID: pgcSeasonID, pgcEpisodeID: pgcEpisodeID)
+            playbackDuration: duration.map(TimeInterval.init), pgcSeasonID: pgcSeasonID, pgcEpisodeID: pgcEpisodeID,
+            prefersPGCPlaceholder: prefersPGCPlaceholder)
     }
     private func imageItem(from object: [String: DynamicJSONValue]) -> DynamicImageItem? {
         guard let url = object.firstText("src", "url", "img_src", "raw_url", "image_url", "cover", "cover_url", "pic",

@@ -164,6 +164,65 @@ final class AccountHistoryRouteTests: XCTestCase {
         XCTAssertEqual(merged.historyResumeTime, 320)
         XCTAssertEqual(merged.historyCID, 3488000000)
     }
+    func testArchiveHistoryWithPGCBadgeOrOfficialUploaderPrefersPGCPlaceholder() throws {
+        let badgePayload = try decodePayload(
+            """
+            {
+              "list": [{
+                "title": "【独家】牧神记 第62集 都天王",
+                "bvid": "BV1PGCMuShenJi62",
+                "badge": "国创",
+                "duration": 1248,
+                "history": { "business": "archive", "bvid": "BV1PGCMuShenJi62", "oid": 11575, "cid": 3488 }
+              }]
+            }
+            """)
+        let badgeEntry = try XCTUnwrap(badgePayload.accountVideoEntries.first)
+        XCTAssertTrue(badgeEntry.prefersPGCPlaceholder)
+        XCTAssertFalse(badgeEntry.videoItem.isPGCEpisode)
+        XCTAssertTrue(badgeEntry.videoItem.usesPGCPlaceholderPresentation)
+
+        let ownerPayload = try decodePayload(
+            """
+            {
+              "list": [{
+                "title": "某番剧",
+                "bvid": "BV1PGCOwnerOnly",
+                "author_name": "哔哩哔哩番剧",
+                "duration": 1440,
+                "history": { "business": "archive", "bvid": "BV1PGCOwnerOnly", "oid": 999, "cid": 888 }
+              }]
+            }
+            """)
+        let ownerEntry = try XCTUnwrap(ownerPayload.accountVideoEntries.first)
+        XCTAssertTrue(ownerEntry.prefersPGCPlaceholder)
+        XCTAssertTrue(ownerEntry.videoItem.usesPGCPlaceholderPresentation)
+
+        let regularDetail = VideoItem(
+            bvid: "BV1PGCOwnerOnly", aid: 999, title: "普通投稿", pic: nil, desc: "简介",
+            duration: 1440, pubdate: nil, owner: nil, stat: nil, cid: 888, pages: nil, dimension: nil)
+        let merged = ownerEntry.videoItem.mergingFilledValues(from: regularDetail)
+        XCTAssertFalse(merged.prefersPGCPlaceholder)
+        XCTAssertFalse(merged.usesPGCPlaceholderPresentation)
+    }
+    @MainActor func testLibraryStoreEnrichesArchiveSeedVideoWithCachedPGCIdentity() {
+        let suiteName = "AccountHistoryRouteTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let store = LibraryStore(userDefaults: defaults)
+        store.recordPGCIdentity(bvid: "BV1PGCTest99", seasonID: 48729, episodeID: 1234567)
+
+        let archiveSeed = VideoItem(
+            bvid: "BV1PGCTest99", aid: 11575, title: "牧神记", pic: nil, desc: nil,
+            duration: 1248, pubdate: nil, owner: nil, stat: nil, cid: 3488, pages: nil, dimension: nil)
+        XCTAssertFalse(archiveSeed.isPGCEpisode)
+
+        let enriched = store.enrichedVideoWithLocalPGCIdentity(archiveSeed)
+        XCTAssertTrue(enriched.isPGCEpisode)
+        XCTAssertEqual(enriched.pgcSeasonID, 48729)
+        XCTAssertEqual(enriched.pgcEpisodeID, 1234567)
+        XCTAssertTrue(enriched.usesPGCPlaceholderPresentation)
+    }
     private func decodePayload(_ json: String) throws -> DynamicJSONValue {
         try JSONDecoder().decode(DynamicJSONValue.self, from: Data(json.utf8))
     }

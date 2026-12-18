@@ -187,18 +187,23 @@ private struct VideoDetailInitialContent: View {
                 }.frame(width: contentWidth, height: stripLayout.rowHeight, alignment: .leading).accessibilityHidden(
                     true)
             }.frame(width: contentWidth, alignment: .leading).allowsHitTesting(false).padding(.horizontal, inset)
-            if !seedVideo.isPGCEpisode && (seedVideo.pages?.count ?? 1) > 1 {
-                HStack(spacing: 10) {
-                    Text("分P").font(.headline).foregroundStyle(.secondary)
-                    if let pageCount = seedVideo.pages?.count {
-                        Text("\(pageCount) P").font(.caption).foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    SkeletonBlock(width: 120, height: 14, shape: .capsule)
-                }.padding(.horizontal, 12).frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
-                    .allowsHitTesting(false).accessibilityHidden(true).padding(.horizontal, inset)
+            let showsPGCPlaceholder = seedVideo.usesPGCPlaceholderPresentation
+            if showsPGCPlaceholder {
+                VideoDetailCompactEpisodePlaceholderCard().padding(.horizontal, inset)
+            } else {
+                if (seedVideo.pages?.count ?? 1) > 1 {
+                    HStack(spacing: 10) {
+                        Text("分P").font(.headline).foregroundStyle(.secondary)
+                        if let pageCount = seedVideo.pages?.count {
+                            Text("\(pageCount) P").font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        SkeletonBlock(width: 120, height: 14, shape: .capsule)
+                    }.padding(.horizontal, 12).frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
+                        .allowsHitTesting(false).accessibilityHidden(true).padding(.horizontal, inset)
+                }
+                InitialRelatedSection(layoutWidth: layoutWidth)
             }
-            if !seedVideo.isPGCEpisode { InitialRelatedSection(layoutWidth: layoutWidth) }
         case .comments:
             if mountsSecondaryContent {
                 InitialVideoDetailCommentsContentPage()
@@ -303,27 +308,31 @@ struct VideoDetailLoadedDetailContentPage: View {
                     onShowNetworkDiagnostics: onShowNetworkDiagnostics, onShowFavoriteFolders: onShowFavoriteFolders,
                     onShowCoinPicker: onShowCoinPicker
                 ).padding(.horizontal, inset)
-                VideoDetailUgcSeasonSection(
-                    season: detail.ugcSeason, detail: detail,
-                    watchedProgressLookup: { [weak viewModel] bvid, duration in
-                        viewModel?.api.libraryStore.localCompletionRatio(for: bvid, fallbackDuration: duration)
-                    },
-                    selectEpisode: { [weak viewModel] in viewModel?.selectUgcSeasonEpisode($0) }
-                ).padding(.horizontal, inset)
-                VideoDetailPageMenu(
-                    store: viewModel.playbackRenderStore.pageSelectorStore,
-                    selectPage: { [weak viewModel] in viewModel?.selectPage($0) }
-                ).padding(.horizontal, inset)
+                if detail.prefersPGCPlaceholder {
+                    VideoDetailCompactEpisodePlaceholderCard().padding(.horizontal, inset)
+                } else {
+                    VideoDetailUgcSeasonSection(
+                        season: detail.ugcSeason, detail: detail,
+                        watchedProgressLookup: { [weak viewModel] bvid, duration in
+                            viewModel?.api.libraryStore.localCompletionRatio(for: bvid, fallbackDuration: duration)
+                        },
+                        selectEpisode: { [weak viewModel] in viewModel?.selectUgcSeasonEpisode($0) }
+                    ).padding(.horizontal, inset)
+                    VideoDetailPageMenu(
+                        store: viewModel.playbackRenderStore.pageSelectorStore,
+                        selectPage: { [weak viewModel] in viewModel?.selectPage($0) }
+                    ).padding(.horizontal, inset)
+                }
             }
         }
         if showsRecommendations {
             if mountsSecondaryContent {
-                if !detail.isPGCEpisode {
+                if !detail.usesPGCPlaceholderPresentation {
                     VideoDetailRelatedSection(
                         store: viewModel.relatedRenderStore, layoutWidth: layoutWidth, runtimeSettings: runtimeSettings,
                         retryRelated: { [weak viewModel] in await viewModel?.retryRelated() })
                 }
-            } else if !detail.isPGCEpisode {
+            } else if !detail.usesPGCPlaceholderPresentation {
                 InitialRelatedSection(layoutWidth: layoutWidth)
             }
         }
@@ -1301,13 +1310,17 @@ struct VideoDetailView: View {
             initialValue: VideoDetailViewPresentationState(selectedContentTab: resolvedInitialTab))
         _pendingCommentAnchor = State(initialValue: initialCommentAnchor)
     }
+    private var resolvedSeedVideo: VideoItem {
+        dependencies.libraryStore.enrichedVideoWithLocalPGCIdentity(seedVideo)
+    }
     var body: some View {
+        let resolvedSeed = resolvedSeedVideo
         let portraitReturnAction: (() -> Void)? =
             PortraitFeedChromePolicy.showsPortraitSwipeFeedReturnButton(
                 returnsToPortraitSwipeFeedOnPop: returnsToPortraitSwipeFeedOnPop)
             ? { popOneVideoLevel() } : nil
         let historyTitle: String =
-            portraitFeed?.allowsVerticalPaging == true ? HomePageOption.portraitStream.title : seedVideo.title
+            portraitFeed?.allowsVerticalPaging == true ? HomePageOption.portraitStream.title : resolvedSeed.title
         PlaybackDetailPageHost(
             hidesSystemChrome: $hidesSystemChrome,
             allowsDuoVerticalBarWhileChromeHidden: isPortraitSwipeFeedBottomBarVisible,
@@ -1315,7 +1328,7 @@ struct VideoDetailView: View {
             background: .black,
             navigationBarBackgroundVisibility: .hidden, hidesBackButton: true,
             statusBarStyle: (usesAdaptiveStatusBarStyle && !hidesSystemChrome) ? .default : .lightContent,
-            performanceContext: .video(seedVideo),
+            performanceContext: .video(resolvedSeed),
             lifecycleActions: PlaybackDetailPageLifecycleActions(
                 onAppear: {
                     guard let viewModel = holder.viewModel else { return }
@@ -1325,12 +1338,12 @@ struct VideoDetailView: View {
                     let mediaURLs = holder.viewModel?.performanceTestMediaURLs ?? []
                     holder.viewModel?.stopPlaybackForNavigation()
                     guard playbackOptions == .performanceTest else { return }
-                    clearPerformanceTestCache(bvid: seedVideo.bvid, mediaURLs: mediaURLs)
+                    clearPerformanceTestCache(bvid: resolvedSeed.bvid, mediaURLs: mediaURLs)
                 })
         ) {
-            PlaybackDetailLoadedStatePage(holder.viewModel, performanceContext: .video(seedVideo)) { viewModel in
+            PlaybackDetailLoadedStatePage(holder.viewModel, performanceContext: .video(resolvedSeed)) { viewModel in
                 VideoDetailViewContentResolver(
-                    seedVideo: seedVideo, runtimeSettings: runtimeSettings, viewModel: viewModel,
+                    seedVideo: resolvedSeed, runtimeSettings: runtimeSettings, viewModel: viewModel,
                     isPortraitFeedActive: isPortraitFeedTopToolbarActive,
                     baseContentColorScheme: appContentColorScheme ?? inheritedColorScheme,
                     selectedContentTab: $presentationState.selectedContentTab,
@@ -1368,10 +1381,10 @@ struct VideoDetailView: View {
                     }
             } initialContent: {
                 if portraitFeed != nil {
-                    PortraitFeedInitialContent(video: seedVideo).task { configureInitial() }
+                    PortraitFeedInitialContent(video: resolvedSeed).task { configureInitial() }
                 } else {
                     VideoDetailInitialContent(
-                        seedVideo: seedVideo, selectedContentTab: $presentationState.selectedContentTab,
+                        seedVideo: resolvedSeed, selectedContentTab: $presentationState.selectedContentTab,
                         runtimeSettings: runtimeSettings.snapshot,
                         portraitVideoDefaultStandardAspectEnabled: runtimeSettings.isBound
                             ? runtimeSettings.portraitVideoDefaultStandardAspectEnabled
@@ -1441,7 +1454,7 @@ struct VideoDetailView: View {
             }
         }
         holder.configure(
-            seedVideo: seedVideo, api: dependencies.api, libraryStore: dependencies.libraryStore,
+            seedVideo: resolvedSeedVideo, api: dependencies.api, libraryStore: dependencies.libraryStore,
             sessionStore: dependencies.sessionStore, sponsorBlockService: dependencies.sponsorBlockService,
             playbackOptions: playbackOptions, portraitFeed: portraitFeed,
             returnsToPortraitSwipeFeedOnPop: returnsToPortraitSwipeFeedOnPop,

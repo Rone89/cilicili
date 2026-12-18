@@ -9,6 +9,15 @@ nonisolated struct StoredPlaybackProgress: Codable, Equatable, Sendable {
     let playbackTime: TimeInterval
     let playbackDuration: TimeInterval?
     let updatedAt: Date
+    var pgcSeasonID: Int? = nil
+    var pgcEpisodeID: Int? = nil
+}
+
+nonisolated struct StoredPGCIdentity: Codable, Equatable, Sendable {
+    let bvid: String
+    let pgcSeasonID: Int?
+    let pgcEpisodeID: Int?
+    let updatedAt: Date
 }
 
 nonisolated final class PlaybackProgressStorage: @unchecked Sendable {
@@ -294,6 +303,7 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
     private static let playbackCDNProbeSnapshotKey = "cc.bili.playback.cdnProbeSnapshot.v1"
     private static let playbackCDNProbeSnapshotsByContextKey = "cc.bili.playback.cdnProbeSnapshotsByContext.v1"
     private static let playbackProgressByBVIDKey = "cc.bili.playback.progressByBVID.v1"
+    private static let pgcIdentityByBVIDKey = "cc.bili.playback.pgcIdentityByBVID.v1"
     private static let blocksAdDynamicsKey = "cc.bili.content.blocksAdDynamics.v1"
     private static let blocksGoodsDynamicsKey = "cc.bili.content.blocksGoodsDynamics.v1"
     private static let blocksGoodsCommentsKey = "cc.bili.content.blocksGoodsComments.v1"
@@ -507,11 +517,14 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
     nonisolated static let supportedRecommendMinimumViews = [0, 50, 100, 500, 1000]
     nonisolated static let supportedRecommendMinimumLikeRatios = [0, 1, 2, 3, 4]
     private static let maxStoredPlaybackProgressCount = 240
+    private static let maxStoredPGCIdentityCount = 400
     private var playbackCDNProbeSnapshotsByContext: [String: PlaybackCDNProbeSnapshot] = [:]
     private var temporarilyAvoidedPlaybackCDNPreferences: [PlaybackCDNPreference: Date] = [:]
     private var playbackProgressByBVID: [String: StoredPlaybackProgress] = [:]
+    private var pgcIdentityByBVID: [String: StoredPGCIdentity] = [:]
     private var sessionWatchedBVIDs = Set<String>()
     private var hasLoadedPlaybackProgress = false
+    private var hasLoadedPGCIdentities = false
     var hasDecodedPlaybackProgress: Bool { hasLoadedPlaybackProgress }
     var effectivePlaybackCDNPreference: PlaybackCDNPreference {
         effectivePlaybackCDNPreference(for: playbackCDNPreference)
@@ -911,14 +924,64 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
             let progress = try? JSONDecoder.bili.decode([String: StoredPlaybackProgress].self, from: data)
         { playbackProgressByBVID = progress }
     }
+    private func ensurePGCIdentitiesLoaded() {
+        guard !hasLoadedPGCIdentities else { return }
+        hasLoadedPGCIdentities = true
+        if let data = userDefaults.data(forKey: Self.pgcIdentityByBVIDKey),
+            let decoded = try? JSONDecoder.bili.decode([String: StoredPGCIdentity].self, from: data)
+        { pgcIdentityByBVID = decoded }
+    }
+    func recordPGCIdentity(bvid: String, seasonID: Int?, episodeID: Int?) {
+        let validSeasonID = (seasonID ?? 0) > 0 ? seasonID : nil
+        let validEpisodeID = (episodeID ?? 0) > 0 ? episodeID : nil
+        guard !incognitoModeEnabled, let normalizedBVID = bvid.trimmedNil,
+            validSeasonID != nil || validEpisodeID != nil
+        else { return }
+        ensurePGCIdentitiesLoaded()
+        let existing = pgcIdentityByBVID[normalizedBVID]
+        let mergedSeasonID = validSeasonID ?? existing?.pgcSeasonID
+        let mergedEpisodeID = validEpisodeID ?? existing?.pgcEpisodeID
+        if let existing, existing.pgcSeasonID == mergedSeasonID, existing.pgcEpisodeID == mergedEpisodeID {
+            return
+        }
+        pgcIdentityByBVID[normalizedBVID] = StoredPGCIdentity(
+            bvid: normalizedBVID, pgcSeasonID: mergedSeasonID, pgcEpisodeID: mergedEpisodeID, updatedAt: Date())
+        persistPGCIdentities()
+    }
+    func enrichedVideoWithLocalPGCIdentity(_ video: VideoItem) -> VideoItem {
+        if (video.pgcSeasonID ?? 0) > 0 && (video.pgcEpisodeID ?? 0) > 0 { return video }
+        guard let normalizedBVID = video.bvid.trimmedNil else { return video }
+        ensurePGCIdentitiesLoaded()
+        ensurePlaybackProgressLoaded()
+        let cachedPGC = pgcIdentityByBVID[normalizedBVID]
+        let cachedProgress = playbackProgressByBVID[normalizedBVID]
+        let resolvedSeasonID = video.pgcSeasonID ?? cachedPGC?.pgcSeasonID ?? cachedProgress?.pgcSeasonID
+        let resolvedEpisodeID = video.pgcEpisodeID ?? cachedPGC?.pgcEpisodeID ?? cachedProgress?.pgcEpisodeID
+        guard resolvedSeasonID != video.pgcSeasonID || resolvedEpisodeID != video.pgcEpisodeID else { return video }
+        return VideoItem(
+            bvid: video.bvid, aid: video.aid, title: video.title, pic: video.pic, desc: video.desc,
+            duration: video.duration, pubdate: video.pubdate, owner: video.owner, stat: video.stat, cid: video.cid,
+            pages: video.pages, dimension: video.dimension, historyResumeTime: video.historyResumeTime,
+            historyCID: video.historyCID, recommendReason: video.recommendReason,
+            recommendationFeedback: video.recommendationFeedback, pgcSeasonID: resolvedSeasonID,
+            pgcEpisodeID: resolvedEpisodeID, ugcSeason: video.ugcSeason,
+            isChargingExclusive: video.isChargingExclusive, contentNotice: video.contentNotice,
+            prefersPGCPlaceholder: video.prefersPGCPlaceholder)
+    }
     func recordPlaybackProgress(video: VideoItem, cid: Int?, progress: TimeInterval, duration: TimeInterval?) {
         guard let bvid = video.bvid.trimmedNil, progress.isFinite,
             progress >= TimeInterval(playbackHistorySyncThresholdSeconds)
         else { return }
         ensurePlaybackProgressLoaded()
+        let resolvedSeasonID = video.pgcSeasonID ?? playbackProgressByBVID[bvid]?.pgcSeasonID
+        let resolvedEpisodeID = video.pgcEpisodeID ?? playbackProgressByBVID[bvid]?.pgcEpisodeID
         playbackProgressByBVID[bvid] = StoredPlaybackProgress(
-            bvid: bvid, cid: cid ?? video.cid, playbackTime: progress, playbackDuration: duration, updatedAt: Date())
+            bvid: bvid, cid: cid ?? video.cid, playbackTime: progress, playbackDuration: duration, updatedAt: Date(),
+            pgcSeasonID: resolvedSeasonID, pgcEpisodeID: resolvedEpisodeID)
         persistPlaybackProgress()
+        if (resolvedSeasonID ?? 0) > 0 || (resolvedEpisodeID ?? 0) > 0 {
+            recordPGCIdentity(bvid: bvid, seasonID: resolvedSeasonID, episodeID: resolvedEpisodeID)
+        }
     }
     func localPlaybackResumeTime(for video: VideoItem, cid: Int?, duration: TimeInterval?) -> TimeInterval? {
         guard let progress = localPlaybackProgress(for: video, duration: duration) else { return nil }
@@ -1117,6 +1180,16 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
                     .prefix(Self.maxStoredPlaybackProgressCount).map { ($0.bvid, $0) })
         }
         playbackProgressStorage.save(playbackProgressByBVID)
+    }
+    private func persistPGCIdentities() {
+        if pgcIdentityByBVID.count > Self.maxStoredPGCIdentityCount {
+            pgcIdentityByBVID = Dictionary(
+                uniqueKeysWithValues: pgcIdentityByBVID.values.sorted { $0.updatedAt > $1.updatedAt }
+                    .prefix(Self.maxStoredPGCIdentityCount).map { ($0.bvid, $0) })
+        }
+        if let data = try? JSONEncoder.bili.encode(pgcIdentityByBVID) {
+            userDefaults.set(data, forKey: Self.pgcIdentityByBVIDKey)
+        }
     }
     func setBlocksAdDynamics(_ isEnabled: Bool) { store(\.blocksAdDynamics, isEnabled, key: Self.blocksAdDynamicsKey) }
     func setBlocksGoodsDynamics(_ isEnabled: Bool) { store(\.blocksGoodsDynamics, isEnabled,

@@ -799,6 +799,10 @@ extension UIApplication {
             }
             let wasPGCEpisode = detail.isPGCEpisode
             detail = detail.mergingFilledValues(from: fullDetail)
+            if detail.isPGCEpisode {
+                libraryStore.recordPGCIdentity(
+                    bvid: detail.bvid, seasonID: detail.pgcSeasonID, episodeID: detail.pgcEpisodeID)
+            }
             if !wasPGCEpisode && detail.isPGCEpisode {
                 cancelRelatedLoadingTask()
                 cancelRelatedRefreshTask()

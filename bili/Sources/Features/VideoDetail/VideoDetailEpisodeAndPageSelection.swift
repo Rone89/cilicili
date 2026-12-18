@@ -1064,6 +1064,43 @@ struct VideoDetailUgcSeasonSection: View {
 
 extension UgcSeasonEpisode { func matches(detail: VideoItem) -> Bool { bvid == detail.bvid } }
 
+struct VideoDetailCompactEpisodePlaceholderCard: View {
+    private let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Text("分集")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2.5)
+                    .background(Color(uiColor: .tertiarySystemFill), in: Capsule())
+                SkeletonBlock(width: 96, height: 12, shape: .capsule)
+                Spacer(minLength: 8)
+                SkeletonBlock(width: 58, height: 18, shape: .capsule)
+            }
+            HStack(spacing: 8) {
+                SkeletonBlock(width: 170, height: 15, shape: .capsule)
+                Spacer(minLength: 8)
+                HStack(spacing: 6) {
+                    Circle().fill(Color(uiColor: .tertiarySystemFill)).frame(width: 30, height: 30)
+                    Circle().fill(Color(uiColor: .tertiarySystemFill)).frame(width: 30, height: 30)
+                }
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(VideoDetailTheme.surface, in: shape)
+        .overlay {
+            shape.strokeBorder(Color(uiColor: .separator).opacity(0.15), lineWidth: 0.6)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
 struct VideoDetailPgcEpisodeSection<ActionContent: View>: View {
     @Environment(\.appThemeTintColor) private var appTintColor
     let detail: VideoItem
@@ -1097,18 +1134,10 @@ struct VideoDetailPgcEpisodeSection<ActionContent: View>: View {
                     }
                 }
             } else if state == .idle || state.isLoading {
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack {
-                        Text("分集").font(.headline).foregroundStyle(.secondary)
-                        Spacer()
-                        SkeletonBlock(width: 54, height: 13, shape: .capsule)
-                    }
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 10) {
-                            ForEach(0..<8, id: \.self) { _ in SkeletonBlock(width: 118, height: 56, shape: .rounded(12))
-                            }
-                        }
-                    }.scrollDisabled(true)
+                VStack(alignment: .leading, spacing: 18) {
+                    VideoDetailInfoLoadingPlaceholder(titleText: detail.title)
+                    actionContent()
+                    VideoDetailCompactEpisodePlaceholderCard()
                 }.allowsHitTesting(false).accessibilityLabel("正在加载分集")
             } else if case .failed(let message) = state {
                 VStack(alignment: .leading, spacing: 8) {
