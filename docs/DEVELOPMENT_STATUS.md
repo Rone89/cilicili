@@ -33,8 +33,9 @@
      - 覆盖 `HLSStartupFirstSegmentPrefetchPolicy` 尺寸边界、`CloudHistoryStartupGatePolicy` 新视频零阻塞预算、`cachedCloudHistoryProgress(for:)` 缓存命中与 `RootTabView.preloadGateKey(for:)` UGC/PGC 双支持。
 - **已验证结果**（共享 `Xcode-27` 缓存，Build `1052`）：
   - **单元测试**（`iPhone Duo` 模拟器，iOS 27.1，`-parallel-testing-enabled NO`）：5 个测试集共 **61/61 PASSED**（`** TEST SUCCEEDED **`，0 失败）：`VideoStartupP0OptimizationTests`（4/4）、`CloudHistoryStartupGateTests`（3/3）、`AVPlayerStartupPathOptimizationExperimentTests`（21/21）、`PlaybackStartupRequestSchedulingTests`（29/29）、`StartupResumeSeekOwnershipTests`（4/4）。
+  - **真机 `RCe2027`**：已保持 Build `2.2.3 (1052)`（仅安装，未升级构建号）完成无签名 Release 编译，使用 `~/Desktop/18pm证书` 保留原包名 `nsk-1695.v-team.cn` 重签校验、无线安装并拉起运行（UDID `00008160-001C311028434036`）。
 - **待设备验收**：
-  - 待安装 Build `2.2.3 (1052)` 至真机 `RCe2027` 实测普通新视频冷启首帧速度、观看记录续播与跳转、以及番剧详情页按下预热后的首帧体感。
+  - 已就绪于真机 `RCe2027`，待实机验收普通新视频冷启首帧速度、观看记录续播恢复、番剧按下预热首帧体感，以及 Build `1051` 的「开发者诊断 → 主线程卡顿与崩溃诊断」与封面缓存命中表现。
 
 ### 本轮更新（2026-12-19：P0 性能与诊断组合——图片 16pt 量子化、FeedLoadAdmission 分页防重与 MetricKit 主线程卡顿诊断，Build 1051）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1051`。
