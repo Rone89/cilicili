@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 本地处于 `2.2.2`（Build `1035`，含个人空间底栏防溢出修复、删除每日必看定时提醒、播放器三阶段加载升级、一键三连收藏弹窗同步修复、横屏全屏音量条隐藏修复、全链路设置/每日必看备份升级、每日必看画像/周报性能优化及 Apple HIG 双页重构、个人空间「投稿」分类查看，以及播放器合集/分P/番剧选集 Apple HIG 重构本地提交，未推送远端）；远端 `origin/main` 与标签 `v2.2.2` 位于 Build `1023`
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 本地处于 `2.2.2`（Build `1036`，含个人空间底栏防溢出修复、删除每日必看定时提醒、播放器三阶段加载升级、一键三连收藏弹窗同步修复、横屏全屏音量条隐藏修复、全链路设置/每日必看备份升级、每日必看画像/周报性能优化及 Apple HIG 双页重构、个人空间「投稿」分类查看、播放器合集/分P/番剧选集 Apple HIG 重构，以及选集弹窗顶部单行 Liquid Glass 搜索栏优化本地提交，未推送远端）；远端 `origin/main` 与标签 `v2.2.2` 位于 Build `1023`
 - **最新已发布版本**：`2.2.2`（Build `1023`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.2
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`23.58 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`bd57fff242e6ccbfbdfeaf17c4c42a68b0be59c174cf4068da3db01e7808c825`）
 - **开发环境与约束**：
@@ -16,6 +16,20 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.2）
+
+### 本轮更新（2026-12-18：选集弹窗顶部单行 Liquid Glass 搜索栏，Build 1036）
+- **分支与版本**：主分支 `main` 本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.2`、`CURRENT_PROJECT_VERSION = 1036`。
+- **已实现改动**：
+  1. **搜索栏移入顶部导航栏同行并移除标题**（`bili/Sources/Features/VideoDetail/VideoDetailEpisodeAndPageSelection.swift`）：
+     - 在 `VideoDetailSelectionPresentationPolicy` 新增 `topBarNavigationTitle(sectionTitle:itemCount:)`、`topBarSearchPlaceholder(itemCount:)` 与 `topBarSearchFieldWidth(containerWidth:hasLocateButton:)`（按容器宽度与定位按钮状态动态计算 `120...360 pt` 宽度）。
+     - 当 `items.count >= 8` 时，`VideoDetailCompactSelectionSheet` 隐藏导航栏标题，通过 `ToolbarItem(placement: .principal)` + `.sharedBackgroundVisibility(.hidden)` 将 `VideoDetailSelectionSearchBar` 放入顶部导航栏中段，与左侧 `[×]` 和右侧 `[🎯|↑]` 同行排布；移除列表上方独立搜索行以释放垂直空间。
+     - `VideoDetailSelectionSearchBar` 升级为 `minHeight: 44` + `biliRegularGlassEffect(interactive: true, in: Capsule())`，配合 `.scrollDismissesKeyboard(.interactively)` 与定位当前时自动收起键盘；所有 Liquid Glass 工具栏图标保持单色 `.primary`。
+  2. **补充单元测试**（`biliTests/VideoDetailCompactPageSelectorTests.swift`）：
+     - 新增 `testTopBarSearchPolicyHidesTitleAndComputesCompactToWideWidths` 验证隐藏标题规则、带集数占位文案及不同宽度下的搜索框尺寸计算。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1036`）：
+  - **单元测试**（`iPhone Duo` 模拟器，iOS 27.1）：`VideoDetailCompactPageSelectorTests`（16/16）、`AppleHIGPartElevenCraftTests`（4/4）与 `AppleHIGPartFourteenCraftTests`（3/3）共 **23/23 PASSED**（0 失败，0 新编译告警）。
+- **待设备目视验收**：
+  - 真机 `RCe2027` 当前仍运行 Build `2.2.2 (1035)`；待安装 Build `1036` 后实机目视验收顶部单行搜索框与两侧按钮间距及键盘交互。
 
 ### 本轮更新（2026-12-18：播放器合集 / 分P / 番剧选集 Apple HIG 重构，Build 1035）
 - **分支与版本**：主分支 `main` 本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.2`、`CURRENT_PROJECT_VERSION = 1035`。

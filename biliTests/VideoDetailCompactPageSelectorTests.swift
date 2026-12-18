@@ -268,6 +268,39 @@ final class VideoDetailCompactPageSelectorTests: XCTestCase {
         XCTAssertEqual(built.items[1].watchedProgress, 0.45)
         XCTAssertNil(built.items[2].watchedProgress)
     }
+
+    func testTopBarSearchPolicyHidesTitleAndComputesCompactToWideWidths() {
+        XCTAssertEqual(
+            VideoDetailSelectionPresentationPolicy.topBarNavigationTitle(sectionTitle: "牧神记", itemCount: 114),
+            "")
+        XCTAssertEqual(
+            VideoDetailSelectionPresentationPolicy.topBarNavigationTitle(sectionTitle: "选集", itemCount: 5),
+            "选集（5）")
+        XCTAssertEqual(
+            VideoDetailSelectionPresentationPolicy.topBarSearchPlaceholder(itemCount: 114),
+            "搜索分集（114）")
+        XCTAssertEqual(
+            VideoDetailSelectionPresentationPolicy.topBarSearchPlaceholder(itemCount: 0),
+            "搜索分集")
+        XCTAssertEqual(
+            VideoDetailSelectionPresentationPolicy.topBarSearchFieldWidth(containerWidth: 375, hasLocateButton: true),
+            179)
+        XCTAssertEqual(
+            VideoDetailSelectionPresentationPolicy.topBarSearchFieldWidth(containerWidth: 440, hasLocateButton: true),
+            244)
+        XCTAssertEqual(
+            VideoDetailSelectionPresentationPolicy.topBarSearchFieldWidth(containerWidth: 440, hasLocateButton: false),
+            292)
+        XCTAssertEqual(
+            VideoDetailSelectionPresentationPolicy.topBarSearchFieldWidth(containerWidth: 280, hasLocateButton: true),
+            120)
+        XCTAssertEqual(
+            VideoDetailSelectionPresentationPolicy.topBarSearchFieldWidth(containerWidth: 800, hasLocateButton: true),
+            360)
+        XCTAssertEqual(
+            VideoDetailSelectionPresentationPolicy.topBarSearchFieldWidth(containerWidth: 0, hasLocateButton: true),
+            194)
+    }
     private func decodeSeason() throws -> PgcSeasonInfo {
         let json = #"""
             {"season_id":30,"media_id":300,"title":"测试番剧","season_title":"测试番剧",

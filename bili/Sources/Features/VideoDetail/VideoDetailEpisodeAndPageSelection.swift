@@ -46,6 +46,20 @@ nonisolated enum VideoDetailSelectionPresentationPolicy {
         itemCount >= inlineSearchThreshold
     }
 
+    static func topBarNavigationTitle(sectionTitle: String, itemCount: Int) -> String {
+        showsInlineSearch(itemCount: itemCount) ? "" : resolvedSheetTitle(sectionTitle: sectionTitle, itemCount: itemCount)
+    }
+
+    static func topBarSearchPlaceholder(itemCount: Int) -> String {
+        itemCount > 0 ? "搜索分集（\(itemCount)）" : "搜索分集"
+    }
+
+    static func topBarSearchFieldWidth(containerWidth: CGFloat, hasLocateButton: Bool) -> CGFloat {
+        let effectiveWidth = containerWidth > 0 ? containerWidth : 390
+        let reservedWidth: CGFloat = hasLocateButton ? 196 : 148
+        return min(360, max(120, effectiveWidth - reservedWidth))
+    }
+
     static func watchStatus(for completionRatio: Double?) -> VideoDetailEpisodeWatchStatus {
         guard let ratio = completionRatio, ratio.isFinite else { return .unwatched }
         if ratio >= 0.95 { return .completed }
@@ -434,6 +448,7 @@ struct VideoDetailCompactSelectionSheet: View {
     @State private var searchQuery = ""
     @State private var locateTriggerToken = 0
     @State private var highlightedItemID: Int?
+    @State private var sheetWidth: CGFloat = 0
     private var displayedItems: [VideoDetailCompactSelectionItem] {
         VideoDetailSelectionPresentationPolicy.filterAndOrder(
             items: items,
@@ -447,10 +462,16 @@ struct VideoDetailCompactSelectionSheet: View {
             && !dynamicTypeSize.isAccessibilitySize
             && displayedItems.count >= 2
     }
-    private var resolvedNavigationTitle: String {
-        VideoDetailSelectionPresentationPolicy.resolvedSheetTitle(
-            sectionTitle: sectionTitle,
-            itemCount: items.count)
+    private var showsTopBarSearch: Bool {
+        VideoDetailSelectionPresentationPolicy.showsInlineSearch(itemCount: items.count)
+    }
+    private var hasLocateButton: Bool {
+        items.contains(where: \.isSelected)
+    }
+    private var topBarSearchWidth: CGFloat {
+        VideoDetailSelectionPresentationPolicy.topBarSearchFieldWidth(
+            containerWidth: sheetWidth,
+            hasLocateButton: hasLocateButton)
     }
     private func closeSheet() { if let splitSheetDismiss { splitSheetDismiss() } else { dismiss() } }
     var body: some View {
@@ -459,27 +480,43 @@ struct VideoDetailCompactSelectionSheet: View {
                 if sections.count >= 2 {
                     sectionStrip
                 }
-                if VideoDetailSelectionPresentationPolicy.showsInlineSearch(itemCount: items.count) {
-                    VideoDetailSelectionSearchBar(text: $searchQuery)
-                        .padding(.horizontal, isSplitPlayerSelectionSheet ? 12 : 14)
-                        .padding(.top, sections.count >= 2 ? 4 : 8)
-                        .padding(.bottom, 6)
-                }
                 selectionScrollView
             }
             .scrollContentBackground(.hidden)
             .applyManagedStackedBelowVideoDetents()
             .appNativeSheetRootChrome(
-                title: resolvedNavigationTitle,
+                title: VideoDetailSelectionPresentationPolicy.topBarNavigationTitle(
+                    sectionTitle: sectionTitle,
+                    itemCount: items.count),
                 closeAccessibilityIdentifier: "video.detail.pageSheet.close"
             ) {
                 closeSheet()
             } trailing: {
                 HStack(spacing: 4) {
-                    if items.contains(where: \.isSelected) {
+                    if hasLocateButton {
                         locateCurrentToolbarButton
                     }
                     reverseOrderToolbarButton
+                }
+            }
+            .toolbar {
+                if showsTopBarSearch {
+                    ToolbarItem(placement: .principal) {
+                        VideoDetailSelectionSearchBar(
+                            text: $searchQuery,
+                            placeholder: VideoDetailSelectionPresentationPolicy.topBarSearchPlaceholder(
+                                itemCount: items.count)
+                        )
+                        .frame(idealWidth: topBarSearchWidth, maxWidth: topBarSearchWidth)
+                    }
+                    .sharedBackgroundVisibility(.hidden)
+                }
+            }
+            .onGeometryChange(for: CGFloat.self) {
+                $0.size.width
+            } action: { _, width in
+                if abs(sheetWidth - width) > 0.5 {
+                    sheetWidth = width
                 }
             }
         }
@@ -584,6 +621,7 @@ struct VideoDetailCompactSelectionSheet: View {
                     .padding(.bottom, isSplitPlayerSelectionSheet ? 14 : 18)
                 }
             }
+            .scrollDismissesKeyboard(.interactively)
             .onAppear {
                 scrollToSelectedItemIfNeeded(using: scrollProxy, animated: false, onlyWhenBeyondInitialFold: true)
             }
@@ -843,6 +881,8 @@ struct VideoDetailCompactSelectionSheet: View {
     private var locateCurrentToolbarButton: some View {
         Button {
             Haptics.light()
+            UIApplication.shared.sendAction(
+                #selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
             selectedSectionID = nil
             searchQuery = ""
             locateTriggerToken &+= 1
@@ -885,15 +925,16 @@ struct VideoDetailCompactSelectionSheet: View {
 
 private struct VideoDetailSelectionSearchBar: View {
     @Binding var text: String
+    var placeholder: String = "搜索分集"
     @FocusState private var isFocused: Bool
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 6) {
             Image(systemName: "magnifyingglass")
-                .font(.subheadline)
+                .font(.subheadline.weight(.medium))
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
-            TextField("搜索分集标题或序号", text: $text)
+            TextField(placeholder, text: $text)
                 .textFieldStyle(.plain)
                 .font(.subheadline)
                 .focused($isFocused)
@@ -907,8 +948,9 @@ private struct VideoDetailSelectionSearchBar: View {
                     text = ""
                 } label: {
                     Image(systemName: "xmark.circle.fill")
+                        .font(.subheadline)
                         .foregroundStyle(.secondary)
-                        .frame(minWidth: 32, minHeight: 32)
+                        .frame(width: 28, height: 28)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -916,8 +958,8 @@ private struct VideoDetailSelectionSearchBar: View {
             }
         }
         .padding(.horizontal, 12)
-        .frame(minHeight: 38)
-        .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .frame(maxWidth: .infinity, minHeight: 44)
+        .biliRegularGlassEffect(interactive: true, in: Capsule())
     }
 }
 
