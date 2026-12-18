@@ -121,7 +121,8 @@ nonisolated enum AdaptiveLayoutPolicy {
             rawColumns = max(4, Int(floor((availableWidth + columnSpacing) / (minWideCardWidth + columnSpacing))))
         }
         let clamped = max(2, min(maxColumns, rawColumns))
-        return duoAdjustedGridColumns(clamped, containerSize: size)
+        return duoAdjustedGridColumns(
+            clamped, containerSize: size, userInterfaceIdiom: containerWidth >= 1024 ? .pad : .phone)
     }
     static func listCardColumnCount(
         containerWidth: CGFloat, containerHeight: CGFloat = 900, horizontalSizeClass: UserInterfaceSizeClass? = nil,
@@ -153,7 +154,8 @@ nonisolated enum AdaptiveLayoutPolicy {
         case .medium: base = 3
         case .expanded, .wide: base = 4
         }
-        return duoAdjustedGridColumns(base, containerSize: size)
+        return duoAdjustedGridColumns(
+            base, containerSize: size, userInterfaceIdiom: containerWidth >= 1024 ? .pad : .phone)
     }
     static func centeredContentWidth(containerWidth: CGFloat, maxContentWidth: CGFloat, horizontalInset: CGFloat)
         -> CGFloat

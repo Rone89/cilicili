@@ -89,11 +89,20 @@ final class AppleHIGPartFiveFinalPolishTests: XCTestCase {
         XCTAssertEqual(
             AdaptiveLayoutPolicy.duoAdjustedGridColumns(5, containerSize: CGSize(width: 951, height: 669)),
             4)
-        // iPad wide preserves 3-column listCardColumnCount
+        // iPad wide preserves 3-column listCardColumnCount and 5-column feedGridColumnCount
         XCTAssertEqual(
             AdaptiveLayoutPolicy.listCardColumnCount(
                 containerWidth: 1366, containerHeight: 1024, horizontalSizeClass: .regular),
             3)
+        XCTAssertEqual(
+            AdaptiveLayoutPolicy.feedGridColumnCount(
+                containerWidth: 1366, containerHeight: 1024, horizontalSizeClass: .regular,
+                horizontalInset: 32, columnSpacing: 12),
+            5)
+        XCTAssertEqual(
+            AdaptiveLayoutPolicy.searchDiscoveryColumnCount(
+                containerWidth: 1366, containerHeight: 1024, horizontalSizeClass: .regular),
+            4)
         // Both Duo inner and Duo outer (folded cover) displays hide status bar (signal & time) by default;
         // regular non-Duo displays show it unless playback hides.
         XCTAssertTrue(

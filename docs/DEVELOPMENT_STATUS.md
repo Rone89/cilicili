@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 本地处于 `2.2.3`（Build `1044`，含 iPad `.tabBarOnly` 修复、观看记录分类筛选/日期分组/单条删除、直播深度优化方案 B 剩余项及双栏视频详情评论栏底部工具条/安全区优化本地提交，未推送远端）；远端 `origin/main` 与标签 `v2.2.3` 位于 Build `1040`
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 本地处于 `2.2.3`（Build `1045`，含 iPad `.tabBarOnly` 修复、观看记录升级、直播深度优化方案 B 剩余项、双栏评论栏底部优化及大屏 iPad 5 列网格误判修复本地提交，未推送远端）；远端 `origin/main` 与标签 `v2.2.3` 位于 Build `1040`
 - **最新已发布版本**：`2.2.3`（Build `1040`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.3
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`24.15 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`482b62ebe6569c1cba7b6ac7633729d641bce306ae8a77e8f9dbd914ea6cff86`）
 - **开发环境与约束**：
@@ -16,6 +16,18 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.3）
+
+### 本轮更新（2026-12-19：修复大屏 iPad 横屏 5 列网格误判为 Duo 4 列，Build 1045）
+- **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1045`。
+- **根因定位**：
+  - `AdaptiveLayoutPolicy.duoAdjustedGridColumns` 仅在 `userInterfaceIdiom == .phone && min(width, height) >= 540` 且横屏时把奇数列减 1 以避开 Duo 中缝。`listCardColumnCount` 已传入 `containerWidth >= 1024 ? .pad : .phone`，但 `feedGridColumnCount`（首页/直播/动态瀑布流共用）与 `searchDiscoveryColumnCount` 均漏传该参数而默认回退 `.phone`，导致 `1366×1024` 大屏 iPad 横屏被误判为 Duo 展开屏，把 5 列压成 4 列。
+- **已实现改动**：
+  1. 在 `bili/Sources/DesignSystem/AdaptiveLayoutPolicy.swift` 的 `feedGridColumnCount`（L124）与 `searchDiscoveryColumnCount`（L156）补齐 `userInterfaceIdiom: containerWidth >= 1024 ? .pad : .phone`，与 `listCardColumnCount` 保持一致；`iPhone Duo` 展开横屏（`951×669`）宽度小于 `1024`，仍严格保留偶数 4 列避缝逻辑。
+  2. 在 `biliTests/AppleHIGPartFiveFinalPolishTests.swift` 补充 `1366×1024` iPad 横屏 `feedGridColumnCount == 5` 与 `searchDiscoveryColumnCount == 4` 断言。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1045`）：
+  - **单元测试**（`iPhone Duo` 模拟器，iOS 27.1，`-parallel-testing-enabled NO`）：`AppleHIGPartFiveFinalPolishTests`（5/5）及 `AdaptiveLayoutAndPlayerIdentityTests` 5 条列数与自适应布局定向用例（含原先失败的 `testHomeFeedLayoutMetricsAdaptsColumnsWithoutAffectingCompact` 与 `testDynamicWaterfallColumnCountAdaptsAcrossPhoneDuoAndIPadWidths`）共 **10/10 PASSED**（`EXIT=0`，0 新增编译告警）。
+- **待设备目视验收**：
+  - 待安装 Build `2.2.3 (1045)` 到真机 `RCe2027` 或在 `12.9/13 英寸` iPad 实机/模拟器验收首页、直播与动态瀑布流横屏 5 列及 `iPhone Duo` 展开横屏 4 列效果（并顺带验收 Build `1041`–`1044` 改动）。
 
 ### 本轮更新（2026-12-19：iPad 双栏评论栏底部渐隐遮罩、安全区与窄栏占位优化，Build 1044）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1044`。
