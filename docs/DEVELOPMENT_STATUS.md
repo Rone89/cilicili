@@ -30,10 +30,11 @@
      - 新增可横向滚动且自动居中的分类胶囊栏（`minHeight: 44` 热区与 `ScrollViewReader`）、精简的次级数量与原生排序 `Menu` 工具行、合集简介条、充电专属角标叠加，以及单列图文阅读卡片列表（直达 `ArticleDetailDestination`）。
   5. **补充单元测试**（`biliTests/UploaderSpaceOverviewTests.swift`、`biliTests/BiliAPIClientRequestContractTests.swift`）：
      - 新增合集/系列与图文解码路由测试、4 个新接口的 WBI 签名与参数契约测试，以及 `UploaderViewModel` 分类组装/缓存/排序切换测试。
-- **已验证结果**（共享 `Xcode-27` 缓存，Build `1034`）：
+- **已验证与已安装结果**（共享 `Xcode-27` 缓存，Build `1034`）：
   - **单元测试**（`iPhone Duo` 模拟器，iOS 27.1）：`UploaderSpaceOverviewTests`（15/15）与 `BiliAPIClientRequestContractTests` 空间投稿定向用例（3/3）共 **18/18 PASSED**（0 失败，0 新编译告警）。
+  - **真机 `RCe2027`**：已保持 Build `2.2.2 (1034)`（仅安装，未升级构建号）复用共享缓存无签名 Release 产物，使用 `~/Desktop/18pm证书` 保留原包名 `nsk-1695.v-team.cn` 重签校验、无线安装并拉起运行（UDID `00008160-001C311028434036`）。
 - **待设备目视验收**：
-  - 待后续安装真机后实测不同 UP 主空间下「视频 / 充电专属 / 图文 / 合集与系列」胶囊动态展示、切换流畅度、正/倒序切换及点击图文推入原生阅读页。
+  - 待用户在真机 `RCe2027` 目视验收 Build `2.2.2 (1034)`：不同 UP 主空间下「视频 / 充电专属 / 图文 / 合集与系列」胶囊动态展示、切换与滚动流畅度、正/倒序切换及点击图文推入原生阅读页。
 
 ### 本轮更新（2026-12-18：每日必看画像页/周报页卡顿根治与 Apple HIG 双页重构，Build 1033）
 - **分支与版本**：主分支 `main` 本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.2`、`CURRENT_PROJECT_VERSION = 1033`。
