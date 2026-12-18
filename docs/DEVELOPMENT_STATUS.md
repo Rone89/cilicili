@@ -29,10 +29,11 @@
      - 将 `fetchLiveStreamInfo` 改为先发 `platform=web`（保留 HEVC 能力），若 `web` 失败/返回空或超过 `350ms` 未回再补发 `platform=android` 对冲，减少弱网并发竞争与音频/AVC 抢跑。
   4. **补充单元测试**（`LiveHLSLocalPrefetchProxyTests.swift`、`LivePlaybackExperimentsTests.swift`、`BiliAPIClientRequestContractTests.swift`）：
      - 新增 3 项测试覆盖暖启动 M3U8 零重复拉取、`init` + 3 分片提前预取窗口及 `web` 快速响应跳过 `android` 对冲请求。
-- **已验证结果**（共享 `Xcode-27` 缓存，Build `1039`）：
+- **已验证与已安装结果**（共享 `Xcode-27` 缓存，Build `1039`）：
   - **单元测试**（`iPhone Duo` 模拟器，iOS 27.1）：`LiveHLSLocalPrefetchProxyTests`（5/5）、`LiveRoomPlaybackLifecycleTests`（11/11）、`LivePlaybackExperimentsTests` 探活与预加载定向用例（3/3）及 `BiliAPIClientRequestContractTests` 直播取流定向用例（2/2）共 **21/21 PASSED**（`TEST SUCCEEDED`，0 失败）。注：`LivePlaybackExperimentsTests` 中既有竖屏全屏策略用例 `testLiveRoomAutomaticallyEntersFullscreenOnlyForTheFirstPortraitSource` 为既有失败，与本轮改动无关。
+  - **真机 `RCe2027`**：已保持 Build `2.2.2 (1039)`（仅安装，未升级构建号）使用 `~/Desktop/18pm证书` 保留原包名 `nsk-1695.v-team.cn` 重签校验、无线安装并拉起运行（UDID `00008160-001C311028434036`）。
 - **待设备目视验收**：
-  - 真机 `RCe2027` 当前仍运行 Build `2.2.2 (1038)`；待安装 Build `1039` 后实机对比直播间首帧耗时及切换清晰度/重连稳定性。
+  - 待用户在真机 `RCe2027` 目视验收 Build `2.2.2 (1039)`：直播间点击封面至首帧出画耗时对比，以及切换清晰度/重连稳定性。
 
 ### 本轮更新（2026-12-18：观看记录打开番剧首帧专用占位与本地 PGC 预判，Build 1038）
 - **分支与版本**：主分支 `main` 本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.2`、`CURRENT_PROJECT_VERSION = 1038`。
