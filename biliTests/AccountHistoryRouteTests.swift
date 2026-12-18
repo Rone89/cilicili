@@ -1,4 +1,5 @@
 import XCTest
+import os
 
 @testable import bili
 
@@ -289,7 +290,372 @@ final class AccountHistoryRouteTests: XCTestCase {
                 timeString: "21:20", fullDateTimeString: "2026/12/14 21:20"),
             "最近观看 2026/12/14 21:20")
     }
+
+    func testHistoryPaginationPolicyPrefetchWindowAndFilterPause() {
+        let ids = (1...30).map { "BV\($0)" }
+        let triggers = AccountHistoryPaginationPolicy.prefetchTriggerIDs(for: ids, threshold: 6)
+        XCTAssertEqual(triggers, Set(["BV25", "BV26", "BV27", "BV28", "BV29", "BV30"]))
+        XCTAssertTrue(
+            AccountHistoryPaginationPolicy.shouldTriggerPrefetch(
+                currentID: "BV25", prefetchTriggerIDs: triggers, isFilteringOrSearching: false,
+                isAutoLoadPausedForFilter: false, hasMore: true, isLoading: false))
+        XCTAssertFalse(
+            AccountHistoryPaginationPolicy.shouldTriggerPrefetch(
+                currentID: "BV24", prefetchTriggerIDs: triggers, isFilteringOrSearching: false,
+                isAutoLoadPausedForFilter: false, hasMore: true, isLoading: false))
+        XCTAssertFalse(
+            AccountHistoryPaginationPolicy.shouldTriggerPrefetch(
+                currentID: "BV30", prefetchTriggerIDs: triggers, isFilteringOrSearching: true,
+                isAutoLoadPausedForFilter: true, hasMore: true, isLoading: false))
+        XCTAssertTrue(
+            AccountHistoryPaginationPolicy.shouldPauseAutoLoadAfterAppend(
+                isFilteringOrSearching: true, matchedNewItemCount: 0))
+        XCTAssertFalse(
+            AccountHistoryPaginationPolicy.shouldPauseAutoLoadAfterAppend(
+                isFilteringOrSearching: true, matchedNewItemCount: 1))
+        XCTAssertFalse(
+            AccountHistoryPaginationPolicy.shouldPauseAutoLoadAfterAppend(
+                isFilteringOrSearching: false, matchedNewItemCount: 0))
+    }
+
+    func testHistoryDayAnchorAndPreparedSnapshotGrouping() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 8 * 3600)!
+        let now = Date(timeIntervalSince1970: 1_797_600_000)  // 2026-12-18 21:20:00 +08:00
+        let anchor = AccountHistoryDayAnchor.make(now: now, calendar: calendar)
+        let startOfToday = calendar.startOfDay(for: now)
+        let yesterdayEnd = startOfToday.addingTimeInterval(-1)
+        let earlierEnd = anchor.startOfYesterday.addingTimeInterval(-1)
+        XCTAssertEqual(anchor.bucket(for: startOfToday), .today)
+        XCTAssertEqual(anchor.bucket(for: yesterdayEnd), .yesterday)
+        XCTAssertEqual(anchor.bucket(for: earlierEnd), .earlier)
+
+        let payload = try decodePayload(
+            """
+            {
+              "list": [
+                {
+                  "title": "今天视频",
+                  "bvid": "BV1Today",
+                  "view_at": \(Int(now.addingTimeInterval(-60).timeIntervalSince1970)),
+                  "history": { "business": "archive", "bvid": "BV1Today", "oid": 1, "cid": 1 }
+                },
+                {
+                  "title": "昨天番剧",
+                  "bvid": "BV1PGCYest",
+                  "badge": "国创",
+                  "uri": "https://www.bilibili.com/bangumi/play/ep101",
+                  "view_at": \(Int(yesterdayEnd.timeIntervalSince1970)),
+                  "history": { "business": "pgc", "oid": 500, "epid": 101, "cid": 2 }
+                }
+              ]
+            }
+            """)
+        let prepared = payload.accountVideoEntries.map {
+            AccountHistoryPresentationPolicy.makePreparedRow(
+                for: $0, anchor: anchor, timestampTitle: "最近观看",
+                timeString: { _ in "21:19" }, fullDateTimeString: { _ in "2026/12/17 23:59" })
+        }
+        let allSnapshot = AccountHistoryPresentationPolicy.makeSnapshot(
+            preparedRows: prepared, filter: .all, query: "")
+        XCTAssertEqual(allSnapshot.visibleCount, 2)
+        XCTAssertEqual(allSnapshot.sections.map(\.bucket), [.today, .yesterday])
+        XCTAssertEqual(allSnapshot.sections[0].rows[0].formattedTimestamp, "最近观看 21:19")
+        XCTAssertFalse(allSnapshot.isFilteringOrSearching)
+
+        let pgcSnapshot = AccountHistoryPresentationPolicy.makeSnapshot(
+            preparedRows: prepared, filter: .pgc, query: "")
+        XCTAssertEqual(pgcSnapshot.visibleCount, 1)
+        XCTAssertEqual(pgcSnapshot.sections.map(\.bucket), [.yesterday])
+        XCTAssertTrue(pgcSnapshot.isFilteringOrSearching)
+    }
+
+    @MainActor func testMineViewModelHistoryUsesPageSize30PrefetchWindowAndCachesSnapshot() async throws {
+        await BiliAPIResponseMemoryCache.shared.clear()
+        let recordedQueries = OSAllocatedUnfairLock<[String]>(initialState: [])
+        HistoryPaginationMockURLProtocol.setHandler { request in
+            let url = try XCTUnwrap(request.url)
+            recordedQueries.withLock { $0.append(url.query ?? "") }
+            let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+            let maxParam = components?.queryItems?.first(where: { $0.name == "max" })?.value ?? "0"
+            if maxParam == "0" {
+                return Self.mockResponse(for: request, body: Self.historyListJSON(startIndex: 1, count: 30, baseViewAt: 1_797_600_000))
+            }
+            return Self.mockResponse(for: request, body: Self.historyListJSON(startIndex: 31, count: 5, baseViewAt: 1_797_500_000))
+        }
+        defer { HistoryPaginationMockURLProtocol.reset() }
+
+        let (viewModel, sessionStore) = makeHistoryViewModel()
+        _ = sessionStore
+        await viewModel.refreshHistory()
+
+        XCTAssertEqual(viewModel.accountHistory.count, 30)
+        XCTAssertTrue(viewModel.historyHasMore)
+        XCTAssertEqual(viewModel.historyState, .loaded)
+        let firstQuery = recordedQueries.withLock { $0.first ?? "" }
+        XCTAssertTrue(firstQuery.contains("ps=30"), "Expected ps=30 in \(firstQuery)")
+
+        let snap1 = viewModel.historySectionSnapshot(filter: .all, query: "", timestampTitle: "最近观看")
+        let snap2 = viewModel.historySectionSnapshot(filter: .all, query: "", timestampTitle: "最近观看")
+        XCTAssertEqual(snap1, snap2)
+        XCTAssertEqual(snap1.visibleCount, 30)
+        XCTAssertEqual(snap1.prefetchTriggerIDs.count, AccountHistoryPaginationPolicy.prefetchThreshold)
+
+        // Item 10 is outside the tail window; should not trigger page 2.
+        viewModel.requestHistoryPrefetchIfNeeded(
+            currentID: viewModel.accountHistory[9].id, filter: .all, query: "", timestampTitle: "最近观看")
+        try? await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(recordedQueries.withLock { $0.count }, 1)
+
+        // Item 25 (index 24) is inside the last-6 window; should prefetch page 2 automatically.
+        viewModel.requestHistoryPrefetchIfNeeded(
+            currentID: viewModel.accountHistory[24].id, filter: .all, query: "", timestampTitle: "最近观看")
+        try await waitUntil { viewModel.accountHistory.count == 35 }
+        XCTAssertEqual(recordedQueries.withLock { $0.count }, 2)
+        XCTAssertEqual(viewModel.historyLoadMoreState, .idle)
+    }
+
+    @MainActor func testMineViewModelHistorySuppressesDuplicatesAndDiscardsStaleLoadMoreAfterRefresh() async throws {
+        await BiliAPIResponseMemoryCache.shared.clear()
+        let page2Started = expectation(description: "page 2 started")
+        let page2Continuation = OSAllocatedUnfairLock<CheckedContinuation<Void, Never>?>(initialState: nil)
+        let requestCount = OSAllocatedUnfairLock<Int>(initialState: 0)
+
+        HistoryPaginationMockURLProtocol.setHandler { request in
+            let url = try XCTUnwrap(request.url)
+            let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+            let maxParam = components?.queryItems?.first(where: { $0.name == "max" })?.value ?? "0"
+            let seq = requestCount.withLock { value -> Int in
+                value += 1
+                return value
+            }
+            if seq == 1 {
+                return Self.mockResponse(for: request, body: Self.historyListJSON(startIndex: 1, count: 3, baseViewAt: 1_797_600_000))
+            }
+            if maxParam != "0" {
+                page2Started.fulfill()
+                let semaphore = DispatchSemaphore(value: 0)
+                page2Continuation.withLock { _ in }
+                let release = HistoryPaginationMockURLProtocol.waitForGate(semaphore)
+                _ = release
+                return Self.mockResponse(for: request, body: Self.historyListJSON(startIndex: 99, count: 2, baseViewAt: 1_797_400_000))
+            }
+            return Self.mockResponse(for: request, body: Self.historyListJSON(startIndex: 201, count: 2, baseViewAt: 1_797_610_000))
+        }
+        defer { HistoryPaginationMockURLProtocol.reset() }
+
+        let (viewModel, _) = makeHistoryViewModel()
+        await viewModel.refreshHistory()
+        XCTAssertEqual(viewModel.accountHistory.map(\.bvid), ["BV1Hist00001", "BV1Hist00002", "BV1Hist00003"])
+
+        let loadMoreTask = Task { @MainActor in await viewModel.loadMoreHistory() }
+        await fulfillment(of: [page2Started], timeout: 2.0)
+
+        // Concurrent duplicate loadMore should be ignored by admission/state guard.
+        await viewModel.loadMoreHistory()
+        XCTAssertEqual(requestCount.withLock { $0 }, 2)
+
+        // Pull to refresh while page 2 is still in flight; stale page 2 must be discarded.
+        await viewModel.refreshHistory()
+        HistoryPaginationMockURLProtocol.openGate()
+        await loadMoreTask.value
+
+        XCTAssertEqual(viewModel.accountHistory.map(\.bvid), ["BV1Hist00201", "BV1Hist00202"])
+        XCTAssertEqual(viewModel.historyState, .loaded)
+        XCTAssertEqual(viewModel.historyLoadMoreState, .idle)
+    }
+
+    @MainActor func testMineViewModelHistoryAllowsRetryAfterLoadMoreFailureAndPreservesItemsOnRefreshFailure() async throws {
+        await BiliAPIResponseMemoryCache.shared.clear()
+        let phase = OSAllocatedUnfairLock<Int>(initialState: 0)
+        HistoryPaginationMockURLProtocol.setHandler { request in
+            let current = phase.withLock { $0 }
+            switch current {
+            case 0:
+                return Self.mockResponse(for: request, body: Self.historyListJSON(startIndex: 1, count: 2, baseViewAt: 1_797_600_000))
+            case 1:
+                return Self.mockResponse(for: request, body: #"{"code":-500,"message":"mock loadMore failure","data":null}"#)
+            case 2:
+                return Self.mockResponse(for: request, body: Self.historyListJSON(startIndex: 3, count: 2, baseViewAt: 1_797_500_000))
+            default:
+                return Self.mockResponse(for: request, body: #"{"code":-500,"message":"mock refresh failure","data":null}"#)
+            }
+        }
+        defer { HistoryPaginationMockURLProtocol.reset() }
+
+        let (viewModel, _) = makeHistoryViewModel()
+        await viewModel.refreshHistory()
+        XCTAssertEqual(viewModel.accountHistory.count, 2)
+        XCTAssertTrue(viewModel.historyHasMore)
+
+        phase.withLock { $0 = 1 }
+        await viewModel.loadMoreHistory()
+        XCTAssertTrue(viewModel.historyHasMore)
+        if case .failed = viewModel.historyLoadMoreState {
+            // Expected failure state.
+        } else {
+            return XCTFail("Expected loadMoreState to be .failed, got \(viewModel.historyLoadMoreState)")
+        }
+
+        // Retrying the same cursor must succeed.
+        phase.withLock { $0 = 2 }
+        await viewModel.loadMoreHistory()
+        XCTAssertEqual(viewModel.accountHistory.count, 4)
+        XCTAssertEqual(viewModel.historyLoadMoreState, .idle)
+
+        // Refresh failure must preserve loaded items and pagination state.
+        phase.withLock { $0 = 3 }
+        await viewModel.refreshHistory()
+        XCTAssertEqual(viewModel.accountHistory.count, 4)
+        XCTAssertTrue(viewModel.historyHasMore)
+    }
+
+    @MainActor func testMineViewModelHistoryPausesAutoLoadWhenFilteredPageAddsZeroMatches() async throws {
+        await BiliAPIResponseMemoryCache.shared.clear()
+        let callIndex = OSAllocatedUnfairLock<Int>(initialState: 0)
+        HistoryPaginationMockURLProtocol.setHandler { request in
+            let current = callIndex.withLock { value -> Int in
+                value += 1
+                return value
+            }
+            if current == 1 {
+                return Self.mockResponse(
+                    for: request, body: Self.historyListJSON(startIndex: 1, count: 2, baseViewAt: 1_797_600_000))
+            }
+            return Self.mockResponse(
+                for: request, body: Self.historyListJSON(startIndex: 10 + current, count: 2, baseViewAt: 1_797_500_000 - current * 100))
+        }
+        defer { HistoryPaginationMockURLProtocol.reset() }
+
+        let (viewModel, _) = makeHistoryViewModel()
+        await viewModel.refreshHistory()
+
+        await viewModel.loadMoreHistory(triggerFilter: .pgc, triggerQuery: "", manual: false)
+        XCTAssertTrue(viewModel.isHistoryAutoLoadPaused(filter: .pgc, query: ""))
+        XCTAssertFalse(viewModel.isHistoryAutoLoadPaused(filter: .all, query: ""))
+
+        // Non-manual call for the paused filter must be skipped.
+        let countBeforeSkip = callIndex.withLock { $0 }
+        await viewModel.loadMoreHistory(triggerFilter: .pgc, triggerQuery: "", manual: false)
+        XCTAssertEqual(callIndex.withLock { $0 }, countBeforeSkip)
+
+        // Manual retry lifts the pause and fires the request.
+        await viewModel.loadMoreHistory(triggerFilter: .pgc, triggerQuery: "", manual: true)
+        XCTAssertEqual(callIndex.withLock { $0 }, countBeforeSkip + 1)
+    }
+
+    @MainActor private func makeHistoryViewModel() -> (MineViewModel, SessionStore) {
+        let suiteName = "AccountHistoryRouteTests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defaults.removePersistentDomain(forName: suiteName)
+        let libraryStore = LibraryStore(userDefaults: defaults)
+        let keychain = KeychainStore.inMemory(service: "AccountHistoryRouteTests-\(UUID().uuidString)")
+        let sessionStore = SessionStore(keychain: keychain)
+        try? sessionStore.saveLoginCookies(
+            ["SESSDATA": "history-test", "DedeUserID": "1001", "bili_jct": "csrf-test"],
+            credentialKind: .appQRCodeTV)
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [HistoryPaginationMockURLProtocol.self]
+        let session = URLSession(configuration: config)
+        let api = BiliAPIClient(
+            session: session, sessionStore: sessionStore, libraryStore: libraryStore,
+            homeRecommendDiagnosticsStore: HomeRecommendDiagnosticsStore.shared)
+        return (MineViewModel(api: api, sessionStore: sessionStore), sessionStore)
+    }
+
+    @MainActor private func waitUntil(
+        timeout: TimeInterval = 2.0,
+        condition: () -> Bool
+    ) async throws {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if condition() { return }
+            try await Task.sleep(for: .milliseconds(15))
+        }
+        XCTFail("Timed out waiting for condition")
+    }
+
+    private static func historyListJSON(startIndex: Int, count: Int, baseViewAt: Int) -> String {
+        let items = (0..<count).map { offset -> String in
+            let index = startIndex + offset
+            let bvid = String(format: "BV1Hist%05d", index)
+            let aid = 10_000 + index
+            let viewAt = baseViewAt - offset * 10
+            return """
+                {
+                  "title": "历史视频 \(index)",
+                  "bvid": "\(bvid)",
+                  "duration": 120,
+                  "progress": 30,
+                  "view_at": \(viewAt),
+                  "history": { "business": "archive", "bvid": "\(bvid)", "oid": \(aid), "cid": \(20_000 + index) }
+                }
+                """
+        }.joined(separator: ",")
+        return #"{"code":0,"data":{"cursor":{"max":0,"view_at":0},"list":[\#(items)]}}"#
+    }
+
+    private static func mockResponse(for request: URLRequest, body: String) -> (HTTPURLResponse, Data) {
+        let response = HTTPURLResponse(
+            url: request.url!, statusCode: 200, httpVersion: nil,
+            headerFields: ["Content-Type": "application/json"])!
+        return (response, Data(body.utf8))
+    }
+
     private func decodePayload(_ json: String) throws -> DynamicJSONValue {
         try JSONDecoder().decode(DynamicJSONValue.self, from: Data(json.utf8))
     }
+}
+
+private final class HistoryPaginationMockURLProtocol: URLProtocol {
+    typealias Handler = @Sendable (URLRequest) throws -> (HTTPURLResponse, Data)
+    private static let handlerLock = OSAllocatedUnfairLock<Handler?>(initialState: nil)
+    private static let gateLock = OSAllocatedUnfairLock<[DispatchSemaphore]>(initialState: [])
+
+    static func setHandler(_ handler: @escaping Handler) {
+        handlerLock.withLock { $0 = handler }
+    }
+
+    static func reset() {
+        handlerLock.withLock { $0 = nil }
+        openGate()
+    }
+
+    static func waitForGate(_ semaphore: DispatchSemaphore) {
+        gateLock.withLock { $0.append(semaphore) }
+        _ = semaphore.wait(timeout: .now() + 3.0)
+    }
+
+    static func openGate() {
+        let pending = gateLock.withLock { list -> [DispatchSemaphore] in
+            let copy = list
+            list.removeAll()
+            return copy
+        }
+        pending.forEach { $0.signal() }
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        let request = self.request
+        let client = self.client
+        guard let handler = Self.handlerLock.withLock({ $0 }) else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
+            return
+        }
+        DispatchQueue.global(qos: .userInitiated).async {
+            do {
+                let (response, data) = try handler(request)
+                client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+                client?.urlProtocol(self, didLoad: data)
+                client?.urlProtocolDidFinishLoading(self)
+            } catch {
+                client?.urlProtocol(self, didFailWithError: error)
+            }
+        }
+    }
+
+    override func stopLoading() {}
 }

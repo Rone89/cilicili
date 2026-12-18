@@ -98,19 +98,99 @@ nonisolated struct AccountHistorySectionGroup: Identifiable, Equatable {
     var id: AccountHistoryDateBucket { bucket }
 }
 
+nonisolated struct AccountHistoryDayAnchor: Equatable {
+    let startOfToday: Date
+    let startOfYesterday: Date
+    let startOfTomorrow: Date
+
+    static func make(now: Date = Date(), calendar: Calendar = .current) -> AccountHistoryDayAnchor {
+        let startOfToday = calendar.startOfDay(for: now)
+        let startOfYesterday = calendar.date(byAdding: .day, value: -1, to: startOfToday)
+            ?? startOfToday.addingTimeInterval(-86_400)
+        let startOfTomorrow = calendar.date(byAdding: .day, value: 1, to: startOfToday)
+            ?? startOfToday.addingTimeInterval(86_400)
+        return AccountHistoryDayAnchor(
+            startOfToday: startOfToday,
+            startOfYesterday: startOfYesterday,
+            startOfTomorrow: startOfTomorrow)
+    }
+
+    func bucket(for date: Date) -> AccountHistoryDateBucket {
+        if date >= startOfToday && date < startOfTomorrow { return .today }
+        if date >= startOfYesterday && date < startOfToday { return .yesterday }
+        return .earlier
+    }
+}
+
+nonisolated struct AccountHistoryPreparedRow: Identifiable, Equatable {
+    let entry: AccountVideoEntry
+    let bucket: AccountHistoryDateBucket
+    let formattedTimestamp: String
+    let canDeleteBase: Bool
+    var id: String { entry.id }
+}
+
+nonisolated struct AccountHistoryPreparedSection: Identifiable, Equatable {
+    let bucket: AccountHistoryDateBucket
+    let rows: [AccountHistoryPreparedRow]
+    var id: AccountHistoryDateBucket { bucket }
+}
+
+nonisolated struct AccountHistorySectionSnapshot: Equatable {
+    let visibleCount: Int
+    let sections: [AccountHistoryPreparedSection]
+    let prefetchTriggerIDs: Set<String>
+    let isFilteringOrSearching: Bool
+
+    static let empty = AccountHistorySectionSnapshot(
+        visibleCount: 0, sections: [], prefetchTriggerIDs: [], isFilteringOrSearching: false)
+}
+
+nonisolated enum AccountHistoryPaginationPolicy {
+    static let pageSize = 30
+    static let prefetchThreshold = 6
+
+    static func filterKey(filter: AccountHistoryFilter, query: String) -> String {
+        "\(filter.rawValue)|\(query.trimmingCharacters(in: .whitespacesAndNewlines))"
+    }
+
+    static func prefetchTriggerIDs(
+        for visibleIDs: [String],
+        threshold: Int = prefetchThreshold
+    ) -> Set<String> {
+        guard !visibleIDs.isEmpty, threshold > 0 else { return [] }
+        let startIndex = max(0, visibleIDs.count - threshold)
+        return Set(visibleIDs[startIndex...])
+    }
+
+    static func shouldTriggerPrefetch(
+        currentID: String,
+        prefetchTriggerIDs: Set<String>,
+        isFilteringOrSearching: Bool,
+        isAutoLoadPausedForFilter: Bool,
+        hasMore: Bool,
+        isLoading: Bool
+    ) -> Bool {
+        guard hasMore, !isLoading else { return false }
+        if isFilteringOrSearching && isAutoLoadPausedForFilter { return false }
+        return prefetchTriggerIDs.contains(currentID)
+    }
+
+    static func shouldPauseAutoLoadAfterAppend(
+        isFilteringOrSearching: Bool,
+        matchedNewItemCount: Int
+    ) -> Bool {
+        isFilteringOrSearching && matchedNewItemCount == 0
+    }
+}
+
 nonisolated enum AccountHistoryPresentationPolicy {
     static func dateBucket(
         for date: Date,
         now: Date = Date(),
         calendar: Calendar = .current
     ) -> AccountHistoryDateBucket {
-        if calendar.isDate(date, inSameDayAs: now) { return .today }
-        if let yesterday = calendar.date(byAdding: .day, value: -1, to: now),
-            calendar.isDate(date, inSameDayAs: yesterday)
-        {
-            return .yesterday
-        }
-        return .earlier
+        AccountHistoryDayAnchor.make(now: now, calendar: calendar).bucket(for: date)
     }
 
     static func groupedSections(
@@ -118,13 +198,88 @@ nonisolated enum AccountHistoryPresentationPolicy {
         now: Date = Date(),
         calendar: Calendar = .current
     ) -> [AccountHistorySectionGroup] {
-        let grouped = Dictionary(grouping: entries) { entry in
-            dateBucket(for: entry.savedAt, now: now, calendar: calendar)
+        let anchor = AccountHistoryDayAnchor.make(now: now, calendar: calendar)
+        var todayItems: [AccountVideoEntry] = []
+        var yesterdayItems: [AccountVideoEntry] = []
+        var earlierItems: [AccountVideoEntry] = []
+        for entry in entries {
+            switch anchor.bucket(for: entry.savedAt) {
+            case .today: todayItems.append(entry)
+            case .yesterday: yesterdayItems.append(entry)
+            case .earlier: earlierItems.append(entry)
+            }
         }
-        return AccountHistoryDateBucket.allCases.compactMap { bucket in
-            guard let items = grouped[bucket], !items.isEmpty else { return nil }
-            return AccountHistorySectionGroup(bucket: bucket, items: items)
+        var result: [AccountHistorySectionGroup] = []
+        if !todayItems.isEmpty { result.append(AccountHistorySectionGroup(bucket: .today, items: todayItems)) }
+        if !yesterdayItems.isEmpty {
+            result.append(AccountHistorySectionGroup(bucket: .yesterday, items: yesterdayItems))
         }
+        if !earlierItems.isEmpty { result.append(AccountHistorySectionGroup(bucket: .earlier, items: earlierItems)) }
+        return result
+    }
+
+    static func makePreparedRow(
+        for entry: AccountVideoEntry,
+        anchor: AccountHistoryDayAnchor,
+        timestampTitle: String,
+        timeString: (Date) -> String,
+        fullDateTimeString: (Date) -> String
+    ) -> AccountHistoryPreparedRow {
+        let bucket = anchor.bucket(for: entry.savedAt)
+        let formatted = rowTimestampText(
+            title: timestampTitle,
+            savedAt: entry.savedAt,
+            bucket: bucket,
+            timeString: bucket == .earlier ? "" : timeString(entry.savedAt),
+            fullDateTimeString: bucket == .earlier ? fullDateTimeString(entry.savedAt) : "")
+        return AccountHistoryPreparedRow(
+            entry: entry,
+            bucket: bucket,
+            formattedTimestamp: formatted,
+            canDeleteBase: entry.historyDeleteKID != nil)
+    }
+
+    static func makeSnapshot(
+        preparedRows: [AccountHistoryPreparedRow],
+        filter: AccountHistoryFilter,
+        query: String
+    ) -> AccountHistorySectionSnapshot {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isFilteringOrSearching = filter != .all || !trimmed.isEmpty
+        var todayRows: [AccountHistoryPreparedRow] = []
+        var yesterdayRows: [AccountHistoryPreparedRow] = []
+        var earlierRows: [AccountHistoryPreparedRow] = []
+        var visibleIDs: [String] = []
+        visibleIDs.reserveCapacity(preparedRows.count)
+
+        for row in preparedRows {
+            if filter != .all && !filter.includes(row.entry) { continue }
+            if !trimmed.isEmpty {
+                let entry = row.entry
+                let matches = entry.title.localizedStandardContains(trimmed)
+                    || (entry.owner?.name.localizedStandardContains(trimmed) ?? false)
+                    || entry.bvid.localizedStandardContains(trimmed)
+                if !matches { continue }
+            }
+            visibleIDs.append(row.id)
+            switch row.bucket {
+            case .today: todayRows.append(row)
+            case .yesterday: yesterdayRows.append(row)
+            case .earlier: earlierRows.append(row)
+            }
+        }
+
+        var sections: [AccountHistoryPreparedSection] = []
+        if !todayRows.isEmpty { sections.append(AccountHistoryPreparedSection(bucket: .today, rows: todayRows)) }
+        if !yesterdayRows.isEmpty {
+            sections.append(AccountHistoryPreparedSection(bucket: .yesterday, rows: yesterdayRows))
+        }
+        if !earlierRows.isEmpty { sections.append(AccountHistoryPreparedSection(bucket: .earlier, rows: earlierRows)) }
+        return AccountHistorySectionSnapshot(
+            visibleCount: visibleIDs.count,
+            sections: sections,
+            prefetchTriggerIDs: AccountHistoryPaginationPolicy.prefetchTriggerIDs(for: visibleIDs),
+            isFilteringOrSearching: isFilteringOrSearching)
     }
 
     static func filterAndSearch(
@@ -216,7 +371,62 @@ struct LibraryLoadingRow: View {
         HStack(spacing: 10) {
             ProgressView().controlSize(.small)
             Text(title).font(.subheadline).foregroundStyle(.secondary)
-        }.padding(.vertical, 6)
+        }.frame(maxWidth: .infinity, minHeight: AccountLibraryPresentationPolicy.minimumControlSide, alignment: .leading)
+    }
+}
+
+private struct HistoryLoadMoreFooterRow: View {
+    let loadMoreState: LoadingState
+    let refreshErrorMessage: String?
+    let hasMore: Bool
+    let isAutoLoadPausedForFilter: Bool
+    let isFilteringOrSearching: Bool
+    let loadMoreTitle: String
+    let loadMoreErrorTitle: String
+    let refreshErrorTitle: String
+    let onRetryRefresh: () -> Void
+    let onTriggerLoadMore: (Bool) -> Void
+
+    var body: some View {
+        Group {
+            if loadMoreState.isLoading {
+                HStack(spacing: 10) {
+                    ProgressView().controlSize(.small)
+                    Text(loadMoreTitle).font(.subheadline).foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, minHeight: AccountLibraryPresentationPolicy.minimumControlSide)
+            } else if let refreshErrorMessage {
+                LibraryErrorRow(title: refreshErrorTitle, message: refreshErrorMessage, retry: onRetryRefresh)
+            } else if case .failed(let message) = loadMoreState {
+                LibraryErrorRow(title: loadMoreErrorTitle, message: message) { onTriggerLoadMore(true) }
+            } else if hasMore {
+                if isFilteringOrSearching && isAutoLoadPausedForFilter {
+                    Button {
+                        Haptics.light()
+                        onTriggerLoadMore(true)
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "arrow.down.circle")
+                            Text("继续加载更早记录")
+                        }
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.primary)
+                        .frame(maxWidth: .infinity, minHeight: AccountLibraryPresentationPolicy.minimumControlSide)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("library.history.loadMore.manual")
+                } else {
+                    HStack(spacing: 10) {
+                        ProgressView().controlSize(.small)
+                        Text(loadMoreTitle).font(.subheadline).foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: AccountLibraryPresentationPolicy.minimumControlSide)
+                    .onAppear { onTriggerLoadMore(false) }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: AccountLibraryPresentationPolicy.minimumControlSide)
     }
 }
 
@@ -379,7 +589,7 @@ struct LibrarySearchField: View {
     }
 }
 
-private enum LibraryVideoDateFormatter {
+enum LibraryVideoDateFormatter {
     @MainActor private static let formatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.dateStyle = .short
@@ -1274,8 +1484,10 @@ struct AccountLibraryListPage: View {
             }.refreshable { await reload() }
     }
     @ViewBuilder private var historySections: some View {
-        let filteredItems = visibleItems
-        let groups = AccountHistoryPresentationPolicy.groupedSections(from: filteredItems)
+        let snapshot = viewModel.historySectionSnapshot(
+            filter: historyFilter, query: normalizedSearch, timestampTitle: kind.timestampTitle)
+        let filteredCount = snapshot.visibleCount
+        let isAutoLoadPaused = viewModel.isHistoryAutoLoadPaused(filter: historyFilter, query: normalizedSearch)
         Section {
             Picker(
                 "记录分类",
@@ -1299,14 +1511,14 @@ struct AccountLibraryListPage: View {
             .listRowSeparator(.hidden)
         } footer: {
             if isSearching {
-                Text("仅搜索已加载的 \(items.count) 个内容 · 显示 \(filteredItems.count) 项")
+                Text("仅搜索已加载的 \(items.count) 个内容 · 显示 \(filteredCount) 项")
                     .accessibilityIdentifier("library.history.search.scope")
             } else if historyFilter != .all {
-                Text("\(historyFilter.title) · 已加载 \(items.count) 项，显示 \(filteredItems.count) 项")
+                Text("\(historyFilter.title) · 已加载 \(items.count) 项，显示 \(filteredCount) 项")
                     .accessibilityIdentifier("library.history.filter.scope")
             }
         }
-        if filteredItems.isEmpty {
+        if snapshot.sections.isEmpty {
             Section {
                 VStack(alignment: .leading, spacing: 10) {
                     LibraryEmptyRow(
@@ -1326,7 +1538,8 @@ struct AccountLibraryListPage: View {
                         if !isSearching && viewModel.historyHasMore && !loadMoreState.isLoading {
                             Button("加载更早记录") {
                                 Haptics.light()
-                                Task { await viewModel.loadMoreHistory() }
+                                viewModel.requestHistoryLoadMore(
+                                    filter: historyFilter, query: normalizedSearch, manual: true)
                             }
                             .buttonStyle(.bordered)
                             .buttonBorderShape(.capsule)
@@ -1337,56 +1550,53 @@ struct AccountLibraryListPage: View {
                 .padding(.vertical, 4)
             }
         } else {
-            ForEach(groups) { group in
-                Section(group.bucket.title) {
-                    ForEach(group.items) { item in
-                        historyRow(item, bucket: group.bucket)
+            ForEach(snapshot.sections) { section in
+                Section(section.bucket.title) {
+                    ForEach(section.rows) { row in
+                        historyRow(row)
                     }
                 }
             }
         }
-        let hasStateFailure: Bool = {
-            if case .failed = state { return true }
+        let refreshErrorMessage: String? = {
+            if case .failed(let message) = state { return message }
+            return nil
+        }()
+        let hasLoadMoreFailure: Bool = {
             if case .failed = loadMoreState { return true }
             return false
         }()
-        if state.isLoading || loadMoreState.isLoading || hasStateFailure
-            || (!filteredItems.isEmpty && viewModel.historyHasMore)
+        if loadMoreState.isLoading || refreshErrorMessage != nil || hasLoadMoreFailure
+            || (filteredCount > 0 && viewModel.historyHasMore)
         {
             Section {
-                if state.isLoading {
-                    LibraryLoadingRow(title: kind.loadingTitle)
-                } else if loadMoreState.isLoading {
-                    LibraryLoadingRow(title: kind.loadMoreTitle)
-                } else if case .failed(let message) = state {
-                    LibraryErrorRow(title: kind.errorTitle, message: message) { Task { await reload() } }
-                } else if case .failed(let message) = loadMoreState {
-                    LibraryErrorRow(title: kind.loadMoreErrorTitle, message: message) {
-                        Task { await viewModel.loadMoreHistory() }
-                    }
-                } else if !filteredItems.isEmpty && viewModel.historyHasMore {
-                    LibraryLoadMoreTriggerRow(title: kind.loadMoreTitle) {
-                        Task { await viewModel.loadMoreHistory() }
-                    }
-                }
+                HistoryLoadMoreFooterRow(
+                    loadMoreState: loadMoreState,
+                    refreshErrorMessage: refreshErrorMessage,
+                    hasMore: viewModel.historyHasMore,
+                    isAutoLoadPausedForFilter: isAutoLoadPaused,
+                    isFilteringOrSearching: snapshot.isFilteringOrSearching,
+                    loadMoreTitle: kind.loadMoreTitle,
+                    loadMoreErrorTitle: kind.loadMoreErrorTitle,
+                    refreshErrorTitle: kind.errorTitle,
+                    onRetryRefresh: { Task { await reload() } },
+                    onTriggerLoadMore: { manual in
+                        viewModel.requestHistoryLoadMore(
+                            filter: historyFilter, query: normalizedSearch, manual: manual)
+                    })
             }
         }
     }
-    private func historyRow(_ item: AccountVideoEntry, bucket: AccountHistoryDateBucket) -> some View {
-        let timestampOverride = AccountHistoryPresentationPolicy.rowTimestampText(
-            title: kind.timestampTitle,
-            savedAt: item.savedAt,
-            bucket: bucket,
-            timeString: LibraryVideoDateFormatter.timeString(from: item.savedAt),
-            fullDateTimeString: LibraryVideoDateFormatter.string(from: item.savedAt))
+    private func historyRow(_ row: AccountHistoryPreparedRow) -> some View {
+        let item = row.entry
         let canDelete =
-            sessionStore.isLoggedIn && item.historyDeleteKID != nil && !viewModel.deletingHistoryIDs.contains(item.id)
+            sessionStore.isLoggedIn && row.canDeleteBase && !viewModel.deletingHistoryIDs.contains(item.id)
         return AccountLibraryManagedVideoRow(
             item: item, timestampTitle: kind.timestampTitle, isEditing: false,
             canManage: canDelete,
             isHistoryList: true,
             removalActionTitle: "删除",
-            formattedTimestampOverride: timestampOverride,
+            formattedTimestampOverride: row.formattedTimestamp,
             onActionFeedback: { isSuccess, message in
                 withAnimation(reduceMotion ? nil : .spring(duration: 0.24)) {
                     rowActionNotice = SearchActionFeedbackNotice(isSuccess: isSuccess, message: message)
@@ -1409,7 +1619,11 @@ struct AccountLibraryListPage: View {
                     }
                 }
             }
-        }.task { await viewModel.loadMoreHistoryIfNeeded(current: item) }
+        }.onAppear {
+            viewModel.requestHistoryPrefetchIfNeeded(
+                currentID: item.id, filter: historyFilter, query: normalizedSearch,
+                timestampTitle: kind.timestampTitle)
+        }
     }
     @ViewBuilder private var content: some View {
         if !sessionStore.isLoggedIn {
@@ -1448,7 +1662,13 @@ struct AccountLibraryListPage: View {
                         await viewModel.libraryManagement.perform(entries: [item], source: nil, action: .remove)
                         await reload()
                     }
-                }.task { if kind == .history { await viewModel.loadMoreHistoryIfNeeded(current: item) } }
+                }.onAppear {
+                    if kind == .history {
+                        viewModel.requestHistoryPrefetchIfNeeded(
+                            currentID: item.id, filter: historyFilter, query: normalizedSearch,
+                            timestampTitle: kind.timestampTitle)
+                    }
+                }
             }
             if state.isLoading {
                 LibraryLoadingRow(title: kind.loadingTitle)

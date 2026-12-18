@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 本地处于 `2.2.3`（Build `1054`，含 Build `1041`–`1054` 全部本地提交，未推送远端）；远端 `origin/main` 与标签 `v2.2.3` 位于 Build `1040`
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 本地处于 `2.2.3`（Build `1055`，含 Build `1041`–`1055` 全部本地提交，未推送远端）；远端 `origin/main` 与标签 `v2.2.3` 位于 Build `1040`
 - **最新已发布版本**：`2.2.3`（Build `1040`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.3
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`24.15 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`482b62ebe6569c1cba7b6ac7633729d641bce306ae8a77e8f9dbd914ea6cff86`）
 - **开发环境与约束**：
@@ -16,6 +16,30 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.3）
+
+### 本轮更新（2026-12-19：优化观看记录下滑加载与分组渲染，消除卡顿抽搐，Build 1055）
+- **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1055`。
+- **根因定位**：
+  1. 仅在滚到最后 1 条（`accountHistory.last`）才触发分页，且每行挂载 `.task`；底部独立 `Section` 在 `LibraryLoadMoreTriggerRow` 与 `LibraryLoadingRow` 间切换引发 `List` 布局抖动，筛选/搜索下新页无匹配项时 `.onAppear` 还会连续空拉循环。
+  2. `refreshHistory` / `loadMoreHistory` 缺少 `FeedLoadAdmission` 代数门控与凭证校验，且刷新时提前清空分页状态会导致底部闪烁。
+  3. 顶部 `0..44pt` 滚动时 `titleState` 高频刷新，导致 `AccountLibraryListPage` 每次 `body` 都重跑全量过滤、`Calendar` 逐条计算、字典分组与 `DateFormatter`。
+  4. 观看记录缺少 `RemoteImageCache.shared.prefetch` 封面图预取，且单页仅 `20` 条导致频繁撞上分页边界。
+- **已实现改动**：
+  1. **提前预取分页 + 稳定底部视图 + 过滤空页防循环**（`AccountLibraryManagement.swift`、`MineViewModel.swift`）：
+     - 新增 `AccountHistoryPaginationPolicy`：观看记录单页提升至 `30` 条（收藏夹保持 `20` 条），倒数第 `6` 条进入视口即无感预取下一页；行触发由 `.task` 改为轻量化 `.onAppear`（仅尾窗 6 条派发单个受 token 保护的任务）。
+     - 新增固定最小高度 `44pt` 的 `HistoryLoadMoreFooterRow`，消除 `idle <-> loading` 切换抖动；下拉刷新期间不再额外显示底部加载行；筛选/搜索下若新页匹配 `0` 条则自动暂停 `.onAppear` 连拉，切换为手动「继续加载更早记录」按钮。
+  2. **`FeedLoadAdmission` 代数门控与凭证快照校验**（`MineViewModel.swift`）：
+     - `refreshHistory` 与 `loadMoreHistory` 统一接入 `FeedLoadAdmission` 与 `historyRequestIdentityMatches`，刷新并发时丢弃过期旧页，失败时保留已有列表与游标支持重试；对 `historyLoadMoreState` / `historyHasMore` 去重赋值避免多余 `accountLibraryRevision` 广播。
+  3. **日期锚点 O(1) 分组与格式化快照缓存**（`AccountLibraryManagement.swift`、`MineViewModel.swift`）：
+     - 新增 `AccountHistoryDayAnchor`、`AccountHistoryPreparedRow`、`AccountHistoryPreparedSection` 与 `AccountHistorySectionSnapshot`；优化 `groupedSections` 仅计算一次当日/昨日/明日边界，并在 `MineViewModel` 按 `(revision, filter, query, timestampTitle, dayStart)` 缓存分组与已格式化时间字符串，滚动和 `titleState` 更新命中 O(1) 缓存。
+  4. **封面图异步预取**（`MineViewModel.swift`）：
+     - 每次成功拉取观看记录页后复用 `RemoteImageCache.shared.prefetch` 按当前 `videoCoverAspectRatio` 预热 `288 x thumbnailHeight` 封面图（尊重省流/保守网络策略）。
+  5. **补充单元测试**（`biliTests/AccountHistoryRouteTests.swift`）：
+     - 新增 6 项测试覆盖 `AccountHistoryPaginationPolicy` 预取窗口与过滤暂停、`AccountHistoryDayAnchor` 边界与快照缓存、`ps=30` 与第 25 条提前预取、重复分页去重与并发刷新丢弃旧页、分页失败重试及刷新失败保留列表、过滤页 0 匹配暂停自动连拉。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1055`）：
+  - **单元测试**（`iPhone Duo` 模拟器，iOS 27.1，`-parallel-testing-enabled NO`）：2 个目标测试集共 **24/24 PASSED**（`** TEST SUCCEEDED **`，0 失败）：`AccountHistoryRouteTests`（16/16）、`P0PerformanceAndDiagnosticsTests`（8/8）。
+- **待设备验收**：
+  - 待安装 Build `2.2.3 (1055)` 至真机 `RCe2027` 实测观看记录连续下滑（含「全部」「视频」「番剧」筛选、搜索、下拉刷新与单条删除）的顺滑度与封面加载体感。
 
 ### 本轮更新（2026-12-19：极致加载速度第二波——单槽位静默预解码池、相关/下集首帧后预热、去串行阻塞与 650ms 降级默认开启，Build 1054）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1054`。
