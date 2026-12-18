@@ -33,8 +33,9 @@
      - 新增 `LocalHLSSessionPathRouter` 路由解析/隔离、`HLSStartupFirstSegmentPrefetchPolicy.fetchStrategy` 策略矩阵及 `HLSSourcePreferenceCache.topPreferredHostOrigins` 测速排序测试。
 - **已验证结果**（共享 `Xcode-27` 缓存，Build `1053`）：
   - **单元测试**（`iPhone Duo` 模拟器，iOS 27.1，`-parallel-testing-enabled NO`）：9 个核心测试集共 **111/111 PASSED**（0 失败）：`VideoStartupP0OptimizationTests`（7/7）、`HLSBridgeRemoteFailureTests`（6/6）、`HLSPlaybackTransferSchedulerTests`（10/10）、`HLSCDNNetworkIsolationTests`（5/5）、`CloudHistoryStartupGateTests`（3/3）、`AVPlayerStartupPathOptimizationExperimentTests`（21/21）、`PlaybackStartupRequestSchedulingTests`（29/29）、`StartupResumeSeekOwnershipTests`（4/4）、`SystemMiniPlayerCoordinatorTests`（26/26）。注：附带运行的 `PortraitPlaybackModeTests`（65 项）中 `testPortraitFeedNativeGlassBarsResolveDarkTraitAndStayDarkInLightMode` 存在 1 项与本轮无关的既有外观断言失败。
+  - **真机 `RCe2027`**：已保持 Build `2.2.3 (1053)`（仅安装，未升级构建号）完成无签名 Release 编译，使用 `~/Desktop/18pm证书` 保留原包名 `nsk-1695.v-team.cn` 重签校验、无线安装并拉起运行（UDID `00008160-001C311028434036`）。
 - **待设备验收**：
-  - 待安装 Build `2.2.3 (1053)` 至真机 `RCe2027` 实测连续切视频/切画质的零端口启动开销、音频会话预激活及冷启首个视频首帧耗时。
+  - 已就绪于真机 `RCe2027`，待实机验收连续切视频/切画质的零端口启动开销、音频会话预激活、冷启首个视频首帧耗时，以及 Build `1051`/`1052` 的「主线程卡顿与崩溃诊断」和番剧按下预热表现。
 
 ### 本轮更新（2026-12-19：视频起播提速 P0 三件套——sidx 首片抢跑预取、零阻塞云端历史门控与番剧按下预热，Build 1052）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1052`。
