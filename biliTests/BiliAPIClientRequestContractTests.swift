@@ -1663,6 +1663,25 @@ final class BiliAPIClientRequestContractTests: H264PlaybackTestCase {
         }
         XCTAssertTrue(recorder.requests.isEmpty)
     }
+    @MainActor func testDeleteHistoryItemPostsKIDAndCSRFWithHistoryReferer() async throws {
+        let requestExpectation = expectation(description: "history delete request captured")
+        let recorder = RequestContractRecorder()
+        RequestContractURLProtocol.install { request in
+            recorder.record(request)
+            requestExpectation.fulfill()
+            return Self.response(for: request, body: #"{"code":0,"data":null}"#)
+        }
+        defer { RequestContractURLProtocol.reset() }
+        let api = try makeAPI(cookieHeader: "SESSDATA=session-value; DedeUserID=1001; bili_jct=csrf-value")
+        let context = try await api.libraryManagementContext(purpose: .historyRead)
+        try await api.deleteHistoryItem(kid: "pgc_48729", context: context)
+        await fulfillment(of: [requestExpectation], timeout: 2)
+        let request = try XCTUnwrap(recorder.request)
+        XCTAssertEqual(request.httpMethod, "POST")
+        XCTAssertEqual(request.url?.path, "/x/v2/history/delete")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Referer"), "https://www.bilibili.com/account/history")
+        XCTAssertEqual(formValues(in: request), ["csrf": "csrf-value", "kid": "pgc_48729"])
+    }
     @MainActor func testUploaderDynamicFeedBuildsSignedRequestWithAuthenticatedCookie() async throws {
         await BiliAPIResponseMemoryCache.shared.clear()
         let requestExpectation = expectation(description: "uploader dynamic requests captured")

@@ -2348,10 +2348,16 @@ nonisolated struct AccountVideoEntry: Identifiable, Hashable {
     let playbackTime, playbackDuration: TimeInterval?
     let pgcSeasonID, pgcEpisodeID: Int?
     let prefersPGCPlaceholder: Bool
+    let historyBusiness: String?
+    let historyOID: Int?
+    let historyBadge: String?
+    let historyRawKID: String?
     init(
         bvid: String, aid: Int?, title: String, pic: String?, duration: Int?, owner: VideoOwner?, stat: VideoStat?,
         cid: Int?, savedAt: Date, playbackTime: TimeInterval?, playbackDuration: TimeInterval?,
-        pgcSeasonID: Int?, pgcEpisodeID: Int?, prefersPGCPlaceholder: Bool = false
+        pgcSeasonID: Int?, pgcEpisodeID: Int?, prefersPGCPlaceholder: Bool = false,
+        historyBusiness: String? = nil, historyOID: Int? = nil, historyBadge: String? = nil,
+        historyRawKID: String? = nil
     ) {
         self.bvid = bvid
         self.aid = aid
@@ -2367,6 +2373,23 @@ nonisolated struct AccountVideoEntry: Identifiable, Hashable {
         self.pgcSeasonID = pgcSeasonID
         self.pgcEpisodeID = pgcEpisodeID
         self.prefersPGCPlaceholder = prefersPGCPlaceholder
+        self.historyBusiness = historyBusiness
+        self.historyOID = historyOID
+        self.historyBadge = historyBadge
+        self.historyRawKID = historyRawKID
+    }
+    var isPGCHistoryEntry: Bool {
+        (pgcEpisodeID ?? 0) > 0 || (pgcSeasonID ?? 0) > 0 || prefersPGCPlaceholder
+            || (historyBusiness?.lowercased().contains("pgc") == true)
+    }
+    var historyDeleteKID: String? {
+        AccountHistoryPresentationPolicy.deleteKID(
+            historyBusiness: historyBusiness,
+            historyOID: historyOID,
+            rawKID: historyRawKID,
+            aid: aid,
+            pgcSeasonID: pgcSeasonID,
+            pgcEpisodeID: pgcEpisodeID)
     }
     var videoItem: VideoItem {
         VideoItem(bvid: bvid, aid: aid, title: title, pic: pic, desc: nil, duration: duration, pubdate: nil,
@@ -3785,13 +3808,17 @@ nonisolated enum DynamicJSONValue: Codable, Hashable, Sendable {
             coin: statObject?["coin"]?.intValue, favorite: statObject?.firstInt("collect", "favorite"))
         let timestamp = ["view_at", "fav_time", "add_at", "mtime", "ctime"].lazy.compactMap { object[$0]?.doubleValue }.first
         let playbackTime = object["progress"]?.doubleValue.map { $0 < 0 ? TimeInterval(duration ?? 0) : TimeInterval($0) }
-        let historyBadge = object.firstText("badge", "tag_name")
+        let historyBusiness = history?["business"]?.textValue?.trimmedNil
+        let historyOID = Self.positiveID(history?["oid"]?.intValue)
+        let historyBadge = object.firstText("badge", "tag_name")?.trimmedNil
+        let historyRawKID = object.firstText("kid") ?? history?["kid"]?.textValue
         let prefersPGCPlaceholder = isPGC || VideoItem.matchesPGCHistoryHint(badge: historyBadge, ownerName: ownerName)
         return AccountVideoEntry(
             bvid: bvid, aid: aid, title: title, pic: pic, duration: duration, owner: owner, stat: stat, cid: cid,
             savedAt: timestamp.map { Date(timeIntervalSince1970: $0) } ?? Date(), playbackTime: playbackTime,
             playbackDuration: duration.map(TimeInterval.init), pgcSeasonID: pgcSeasonID, pgcEpisodeID: pgcEpisodeID,
-            prefersPGCPlaceholder: prefersPGCPlaceholder)
+            prefersPGCPlaceholder: prefersPGCPlaceholder, historyBusiness: historyBusiness, historyOID: historyOID,
+            historyBadge: historyBadge, historyRawKID: historyRawKID)
     }
     private func imageItem(from object: [String: DynamicJSONValue]) -> DynamicImageItem? {
         guard let url = object.firstText("src", "url", "img_src", "raw_url", "image_url", "cover", "cover_url", "pic",

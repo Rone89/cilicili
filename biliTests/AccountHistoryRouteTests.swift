@@ -223,6 +223,72 @@ final class AccountHistoryRouteTests: XCTestCase {
         XCTAssertEqual(enriched.pgcEpisodeID, 1234567)
         XCTAssertTrue(enriched.usesPGCPlaceholderPresentation)
     }
+    func testHistoryFilterGroupsByDateAndBuildsDeleteKID() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 8 * 3600)!
+        let now = Date(timeIntervalSince1970: 1_797_600_000)  // 2026-12-18 21:20:00 +08:00
+        let todayTime = Int(now.addingTimeInterval(-3_600).timeIntervalSince1970)
+        let yesterdayTime = Int(calendar.date(byAdding: .day, value: -1, to: now)!.timeIntervalSince1970)
+        let earlierTime = Int(calendar.date(byAdding: .day, value: -4, to: now)!.timeIntervalSince1970)
+
+        let payload = try decodePayload(
+            """
+            {
+              "list": [
+                {
+                  "title": "今天看的普通视频",
+                  "bvid": "BV1TodayVid",
+                  "view_at": \(todayTime),
+                  "history": { "business": "archive", "bvid": "BV1TodayVid", "oid": 1001, "cid": 2001 }
+                },
+                {
+                  "title": "昨天看的番剧",
+                  "bvid": "BV1YesterdayPGC",
+                  "badge": "国创",
+                  "uri": "https://www.bilibili.com/bangumi/play/ep9876",
+                  "view_at": \(yesterdayTime),
+                  "history": { "business": "pgc", "oid": 48729, "epid": 9876, "cid": 3001 }
+                },
+                {
+                  "title": "更早看的视频",
+                  "bvid": "BV1EarlierVid",
+                  "view_at": \(earlierTime),
+                  "history": { "business": "archive", "bvid": "BV1EarlierVid", "oid": 1003, "cid": 4001 }
+                }
+              ]
+            }
+            """)
+        let entries = payload.accountVideoEntries
+        XCTAssertEqual(entries.count, 3)
+        XCTAssertEqual(entries[0].historyDeleteKID, "archive_1001")
+        XCTAssertFalse(entries[0].isPGCHistoryEntry)
+        XCTAssertEqual(entries[1].historyDeleteKID, "pgc_48729")
+        XCTAssertTrue(entries[1].isPGCHistoryEntry)
+        XCTAssertEqual(entries[1].historyBadge, "国创")
+        XCTAssertEqual(entries[2].historyDeleteKID, "archive_1003")
+
+        let videos = AccountHistoryPresentationPolicy.filterAndSearch(entries: entries, filter: .video, query: "")
+        XCTAssertEqual(videos.map(\.bvid), ["BV1TodayVid", "BV1EarlierVid"])
+        let pgc = AccountHistoryPresentationPolicy.filterAndSearch(entries: entries, filter: .pgc, query: "")
+        XCTAssertEqual(pgc.map(\.bvid), ["BV1YesterdayPGC"])
+
+        let groups = AccountHistoryPresentationPolicy.groupedSections(from: entries, now: now, calendar: calendar)
+        XCTAssertEqual(groups.map(\.bucket), [.today, .yesterday, .earlier])
+        XCTAssertEqual(groups[0].items.map(\.bvid), ["BV1TodayVid"])
+        XCTAssertEqual(groups[1].items.map(\.bvid), ["BV1YesterdayPGC"])
+        XCTAssertEqual(groups[2].items.map(\.bvid), ["BV1EarlierVid"])
+
+        XCTAssertEqual(
+            AccountHistoryPresentationPolicy.rowTimestampText(
+                title: "最近观看", savedAt: entries[0].savedAt, bucket: .today,
+                timeString: "20:20", fullDateTimeString: "2026/12/18 20:20"),
+            "最近观看 20:20")
+        XCTAssertEqual(
+            AccountHistoryPresentationPolicy.rowTimestampText(
+                title: "最近观看", savedAt: entries[2].savedAt, bucket: .earlier,
+                timeString: "21:20", fullDateTimeString: "2026/12/14 21:20"),
+            "最近观看 2026/12/14 21:20")
+    }
     private func decodePayload(_ json: String) throws -> DynamicJSONValue {
         try JSONDecoder().decode(DynamicJSONValue.self, from: Data(json.utf8))
     }

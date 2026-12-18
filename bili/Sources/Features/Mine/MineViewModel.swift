@@ -20,6 +20,7 @@ import Foundation
         didSet { favoriteFolderRevision &+= 1 }
     }
     @Published private(set) var favoriteFolderHasMore: [Int: Bool] = [:] { didSet { favoriteFolderRevision &+= 1 } }
+    @Published private(set) var deletingHistoryIDs = Set<String>()
     @Published private(set) var accountLibraryRevision = 0
     @Published private(set) var favoriteFolderRevision = 0
     let libraryManagement: AccountLibraryManagementController
@@ -49,6 +50,7 @@ import Foundation
         } catch { sessionStore.updateUser(nil) }
     }
     func refreshHistory() async {
+        let identity = api.requestSnapshot(purpose: .historyRead)
         guard sessionStore.isLoggedIn else { return }
         historyState = .loading
         historyLoadMoreState = .idle
@@ -56,11 +58,42 @@ import Foundation
         historyHasMore = false
         do {
             let page = try await api.fetchAccountHistoryPage(pageSize: accountLibraryPageSize)
+            let current = api.requestSnapshot(purpose: .historyRead)
+            guard current.isLoggedIn,
+                current.currentUserMID == identity.currentUserMID,
+                current.playbackCredentialVersion == identity.playbackCredentialVersion,
+                current.cookieHeader == identity.cookieHeader
+            else { return }
+            libraryManagement.setDisplayedContext(identity, purpose: .historyRead)
             accountHistory = Self.uniqued(page.entries)
             historyCursor = page.nextHistoryCursor
             historyHasMore = page.hasMore
             historyState = .loaded
         } catch { historyState = .failed(error.localizedDescription) }
+    }
+    func deleteHistoryEntry(_ entry: AccountVideoEntry) async -> Result<Void, Error> {
+        guard sessionStore.isLoggedIn else { return .failure(BiliAPIError.missingSESSDATA) }
+        guard let kid = entry.historyDeleteKID else { return .failure(BiliAPIError.missingPayload) }
+        guard !deletingHistoryIDs.contains(entry.id) else { return .success(()) }
+        deletingHistoryIDs.insert(entry.id)
+        defer { deletingHistoryIDs.remove(entry.id) }
+        do {
+            let context: LibraryManagementContext
+            if let displayed = libraryManagement.displayedContexts[.historyRead],
+                await api.isCurrentLibraryContext(displayed),
+                displayed.snapshot.csrfToken?.isEmpty == false
+            {
+                context = displayed
+            } else {
+                context = try await api.libraryManagementContext(purpose: .historyRead)
+            }
+            try await api.deleteHistoryItem(kid: kid, context: context)
+            guard await api.isCurrentLibraryContext(context) else { return .failure(CancellationError()) }
+            accountHistory.removeAll { $0.id == entry.id }
+            return .success(())
+        } catch {
+            return .failure(error)
+        }
     }
     func refreshFavorites() async {
         let revision = api.libraryStore.accountFavoriteChangeRevision

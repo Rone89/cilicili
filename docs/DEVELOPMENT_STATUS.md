@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 本地处于 `2.2.3`（Build `1041`，含 iPad 根 `TabView` 改为 `.tabBarOnly` 修复侧边栏遮挡详情页本地提交，未推送远端）；远端 `origin/main` 与标签 `v2.2.3` 位于 Build `1040`
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 本地处于 `2.2.3`（Build `1042`，含 iPad 根 `TabView` 改为 `.tabBarOnly` 修复及观看记录分类筛选/日期分组/单条删除升级本地提交，未推送远端）；远端 `origin/main` 与标签 `v2.2.3` 位于 Build `1040`
 - **最新已发布版本**：`2.2.3`（Build `1040`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.3
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`24.15 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`482b62ebe6569c1cba7b6ac7633729d641bce306ae8a77e8f9dbd914ea6cff86`）
 - **开发环境与约束**：
@@ -16,6 +16,24 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.3）
+
+### 本轮更新（2026-12-18：观看记录分类筛选、日期分组与单条左滑删除，Build 1042）
+- **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1042`。
+- **已实现改动**：
+  1. **保留观看记录删除标识与类型元信息**（`bili/Sources/Models/BiliModels.swift`）：
+     - 在 `AccountVideoEntry` 新增可选字段 `historyBusiness`、`historyOID`、`historyBadge` 与 `historyRawKID`（均默认 `nil`，向后兼容现有调用），并提供 `isPGCHistoryEntry` 与 `historyDeleteKID`（优先采用原始 `kid` 或 `{business}_{oid}`，缺失时按 `archive_{aid}` / `pgc_{seasonID/epID}` 兜底）。
+  2. **云端单条观看记录删除接口**（`bili/Sources/Services/BiliAPIClient+UploaderAccount.swift`、`bili/Sources/Features/Mine/MineViewModel.swift`）：
+     - 新增 `deleteHistoryItem(kid:context:)`，以 `POST /x/v2/history/delete` 提交 `kid`、`csrf` 与 `Referer: https://www.bilibili.com/account/history`，前后校验账号上下文，且不误 bump 稍后再看的 `accountWatchLaterChangeRevision`。
+     - `MineViewModel` 新增 `deletingHistoryIDs` 与 `deleteHistoryEntry(_:)`，在 `refreshHistory()` 记录 `.historyRead` 上下文并防切号串台；删除成功后原地移除条目并保留滚动位置、搜索词与筛选状态。
+  3. **分类筛选、日期分组与行内体验优化**（`bili/Sources/Features/Mine/AccountLibraryManagement.swift`）：
+     - 新增 `AccountHistoryFilter`（`全部` / `视频` / `番剧`）、`AccountHistoryDateBucket`（`今天` / `昨天` / `更早`）、`AccountHistorySectionGroup` 与 `AccountHistoryPresentationPolicy`。
+     - 观看记录页新增顶部原生分段筛选器、日期分组 `Section`、`今天`/`昨天` 精简为 `HH:mm` 时间、番剧条目微胶囊角标、空筛选态「显示全部 / 加载更早记录」入口、单条左滑/长按「删除」（延续 `allowsFullSwipe = false` 防误删）以及 PGC 链接分享/隐藏合成 BV 号复制。
+  4. **补充单元测试**（`biliTests/AccountHistoryRouteTests.swift`、`biliTests/BiliAPIClientRequestContractTests.swift`）：
+     - 新增 2 项测试覆盖 `全部 / 视频 / 番剧` 筛选、`今天 / 昨天 / 更早` 分组、`historyDeleteKID` 拼装、时间戳文案及 `POST /x/v2/history/delete` 请求契约。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1042`）：
+  - **单元测试**（`iPhone Duo` 模拟器，iOS 27.1）：`AccountHistoryRouteTests`（10/10）、`AppleHIGPartSeventeenCraftTests`（3/3）、`AppleHIGPartTenCraftTests`（5/5）、`BiliAPIClientRequestContractTests` 观看记录定向用例（3/3）、`LibraryVideoOrderingTests`（3/3）与 `WatchLaterViewingFilterTests`（2/2）共 **26/26 PASSED**（`TEST SUCCEEDED`，0 失败，0 新增编译告警）。
+- **待设备目视验收**：
+  - 待安装 Build `2.2.3 (1042)` 到真机 `RCe2027` 实测观看记录页「全部 / 视频 / 番剧」切换、`今天 / 昨天 / 更早` 分组显示、番剧角标、单条左滑/长按删除及失败提示表现。
 
 ### 本轮更新（2026-12-18：iPad 根 TabView 改为 tabBarOnly 彻底禁用侧边栏遮挡，Build 1041）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1041`。

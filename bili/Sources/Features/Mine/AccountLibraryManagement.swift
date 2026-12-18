@@ -54,6 +54,122 @@ nonisolated enum AccountLibraryPresentationPolicy {
     }
 }
 
+nonisolated enum AccountHistoryFilter: String, CaseIterable, Identifiable {
+    case all, video, pgc
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .all: "全部"
+        case .video: "视频"
+        case .pgc: "番剧"
+        }
+    }
+    var emptyTitle: String {
+        switch self {
+        case .all: "已加载的观看记录中没有匹配结果"
+        case .video: "已加载的观看记录中没有普通视频"
+        case .pgc: "已加载的观看记录中没有番剧记录"
+        }
+    }
+    func includes(_ entry: AccountVideoEntry) -> Bool {
+        switch self {
+        case .all: true
+        case .video: !entry.isPGCHistoryEntry
+        case .pgc: entry.isPGCHistoryEntry
+        }
+    }
+}
+
+nonisolated enum AccountHistoryDateBucket: String, CaseIterable, Identifiable, Hashable {
+    case today, yesterday, earlier
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .today: "今天"
+        case .yesterday: "昨天"
+        case .earlier: "更早"
+        }
+    }
+}
+
+nonisolated struct AccountHistorySectionGroup: Identifiable, Equatable {
+    let bucket: AccountHistoryDateBucket
+    let items: [AccountVideoEntry]
+    var id: AccountHistoryDateBucket { bucket }
+}
+
+nonisolated enum AccountHistoryPresentationPolicy {
+    static func dateBucket(
+        for date: Date,
+        now: Date = Date(),
+        calendar: Calendar = .current
+    ) -> AccountHistoryDateBucket {
+        if calendar.isDate(date, inSameDayAs: now) { return .today }
+        if let yesterday = calendar.date(byAdding: .day, value: -1, to: now),
+            calendar.isDate(date, inSameDayAs: yesterday)
+        {
+            return .yesterday
+        }
+        return .earlier
+    }
+
+    static func groupedSections(
+        from entries: [AccountVideoEntry],
+        now: Date = Date(),
+        calendar: Calendar = .current
+    ) -> [AccountHistorySectionGroup] {
+        let grouped = Dictionary(grouping: entries) { entry in
+            dateBucket(for: entry.savedAt, now: now, calendar: calendar)
+        }
+        return AccountHistoryDateBucket.allCases.compactMap { bucket in
+            guard let items = grouped[bucket], !items.isEmpty else { return nil }
+            return AccountHistorySectionGroup(bucket: bucket, items: items)
+        }
+    }
+
+    static func filterAndSearch(
+        entries: [AccountVideoEntry],
+        filter: AccountHistoryFilter,
+        query: String
+    ) -> [AccountVideoEntry] {
+        let filtered = filter == .all ? entries : entries.filter { filter.includes($0) }
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return filtered }
+        return LibraryVideoOrder.original.arrange(filtered, query: trimmed)
+    }
+
+    static func deleteKID(
+        historyBusiness: String?,
+        historyOID: Int?,
+        rawKID: String?,
+        aid: Int?,
+        pgcSeasonID: Int?,
+        pgcEpisodeID: Int?
+    ) -> String? {
+        if let rawKID = rawKID?.trimmedNil { return rawKID }
+        if let business = historyBusiness?.trimmedNil?.lowercased(), let oid = historyOID, oid > 0 {
+            return "\(business)_\(oid)"
+        }
+        if let aid, aid > 0 { return "archive_\(aid)" }
+        if let seasonID = pgcSeasonID, seasonID > 0 { return "pgc_\(seasonID)" }
+        if let episodeID = pgcEpisodeID, episodeID > 0 { return "pgc_\(episodeID)" }
+        return nil
+    }
+
+    static func rowTimestampText(
+        title: String,
+        savedAt: Date,
+        bucket: AccountHistoryDateBucket,
+        timeString: String,
+        fullDateTimeString: String
+    ) -> String {
+        switch bucket {
+        case .today, .yesterday: "\(title) \(timeString)"
+        case .earlier: "\(title) \(fullDateTimeString)"
+        }
+    }
+}
+
 struct AccountLibraryButtonRow: View {
     @Environment(\.appThemeTintColor) private var appTintColor
     let title: String
@@ -270,21 +386,33 @@ private enum LibraryVideoDateFormatter {
         formatter.timeStyle = .short
         return formatter
     }()
+    @MainActor private static let timeFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm"
+        return formatter
+    }()
     @MainActor static func string(from date: Date) -> String { formatter.string(from: date) }
+    @MainActor static func timeString(from date: Date) -> String { timeFormatter.string(from: date) }
 }
 
 struct LibraryVideoRow: View {
     @Environment(\.appThemeTintColor) private var appTintColor
+    @Environment(\.appThemeSoftBadgeTextColor) private var softBadgeTextColor
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.videoCoverAspectRatio) private var videoCoverAspectRatio
     let item: AccountVideoEntry
     let timestampTitle: String
+    var badgeText: String? = nil
+    var formattedTimestampOverride: String? = nil
     var body: some View {
         let urlString = item.pic?.normalizedBiliURL()
         let totalDuration = item.duration ?? item.playbackDuration.map(Int.init)
         let coverDurationText = (totalDuration ?? 0) > 0 ? BiliFormatters.duration(totalDuration) : ""
         let coverSize = videoCoverAspectRatio.libraryRowCoverSize
         let thumbnailHeight = Int(videoCoverAspectRatio.height(forWidth: 288))
+        let displayTimestamp =
+            formattedTimestampOverride ?? "\(timestampTitle) \(LibraryVideoDateFormatter.string(from: item.savedAt))"
+        let displayBadge = badgeText?.trimmedNil
         HStack(spacing: 10) {
             CachedRemoteImage(
                 url: urlString.flatMap { URL(string: $0.biliCoverThumbnailURL(width: 288, height: thumbnailHeight)) },
@@ -301,21 +429,33 @@ struct LibraryVideoRow: View {
             }.videoCoverSurface(cornerRadius: 8, shadowLevel: .subtle)
             VStack(alignment: .leading, spacing: 4) {
                 Text(item.title).font(.subheadline.weight(.semibold)).lineLimit(2)
-                if let ownerName = item.owner?.name, !ownerName.isEmpty {
+                if let displayBadge {
+                    HStack(spacing: 6) {
+                        Text(displayBadge)
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(softBadgeTextColor)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1.5)
+                            .background(appTintColor.opacity(0.12), in: Capsule())
+                        if let ownerName = item.owner?.name, !ownerName.isEmpty {
+                            Text(ownerName).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                    }
+                } else if let ownerName = item.owner?.name, !ownerName.isEmpty {
                     Text(ownerName).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
                 if dynamicTypeSize.isAccessibilitySize {
                     VStack(alignment: .leading, spacing: 2) {
                         Label(BiliFormatters.compactCount(item.stat?.view), systemImage: "play.rectangle")
                             .monospacedDigit()
-                        Text("\(timestampTitle) \(LibraryVideoDateFormatter.string(from: item.savedAt))")
+                        Text(displayTimestamp)
                             .monospacedDigit()
                     }.font(.caption2).foregroundStyle(.secondary)
                 } else {
                     HStack(spacing: 8) {
                         Label(BiliFormatters.compactCount(item.stat?.view), systemImage: "play.rectangle")
                             .monospacedDigit()
-                        Text("\(timestampTitle) \(LibraryVideoDateFormatter.string(from: item.savedAt))")
+                        Text(displayTimestamp)
                             .monospacedDigit()
                     }.font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                 }
@@ -653,24 +793,48 @@ struct AccountLibraryManagedVideoRow: View {
     let timestampTitle: String
     let isEditing, canManage: Bool
     var isWatchLaterList = false
+    var isHistoryList = false
+    var removalActionTitle = "移除"
+    var formattedTimestampOverride: String? = nil
     var onActionFeedback: ((Bool, String) -> Void)? = nil
     let remove: () -> Void
     var body: some View {
-        let shareURL = URL(string: "https://www.bilibili.com/video/\(item.bvid)")
+        let isSyntheticPGCID = item.bvid.hasPrefix("ep") || item.bvid.hasPrefix("ss")
+        let shareURL: URL? = {
+            if let episodeID = item.pgcEpisodeID, episodeID > 0 {
+                return URL(string: "https://www.bilibili.com/bangumi/play/ep\(episodeID)")
+            }
+            if !item.bvid.isEmpty, !isSyntheticPGCID {
+                return URL(string: "https://www.bilibili.com/video/\(item.bvid)")
+            }
+            if let seasonID = item.pgcSeasonID, seasonID > 0 {
+                return URL(string: "https://www.bilibili.com/bangumi/play/ss\(seasonID)")
+            }
+            return nil
+        }()
+        let showsPGCBadge = isHistoryList && item.isPGCHistoryEntry
+        let badgeText = showsPGCBadge ? (item.historyBadge?.trimmedNil ?? "番剧") : nil
         let showsAddWatchLater = AccountLibraryPresentationPolicy.showsAddToWatchLaterContextAction(
             isWatchLaterList: isWatchLaterList, aid: item.aid)
         let ownerRoute = item.owner.flatMap { $0.mid > 0 ? $0 : nil }
         Group {
             if isEditing {
-                LibraryVideoRow(item: item, timestampTitle: timestampTitle)
+                LibraryVideoRow(
+                    item: item, timestampTitle: timestampTitle, badgeText: badgeText,
+                    formattedTimestampOverride: formattedTimestampOverride)
             } else {
-                VideoRouteLink(item.videoItem) { LibraryVideoRow(item: item, timestampTitle: timestampTitle) }
+                VideoRouteLink(item.videoItem) {
+                    LibraryVideoRow(
+                        item: item, timestampTitle: timestampTitle, badgeText: badgeText,
+                        formattedTimestampOverride: formattedTimestampOverride)
+                }
             }
         }.tag(item.id).accessibilityIdentifier("library.video.\(item.id)").swipeActions(
             edge: .trailing, allowsFullSwipe: AccountLibrarySwipeRemovalPolicy.allowsFullSwipe
         ) {
             if canManage {
-                Button("移除", action: remove).tint(.red).accessibilityIdentifier("library.video.swipeRemove.\(item.id)")
+                Button(removalActionTitle, action: remove).tint(.red).accessibilityIdentifier(
+                    "library.video.swipeRemove.\(item.id)")
             }
         }.contextMenu {
             if (ownerRoute != nil && openVideoOwnerRoute != nil) || showsAddWatchLater {
@@ -689,24 +853,24 @@ struct AccountLibraryManagedVideoRow: View {
             }
             Section {
                 if let shareURL {
-                    Button("复制视频链接", systemImage: "link") {
-                        copyText(shareURL.absoluteString, message: "已复制视频链接")
+                    Button(showsPGCBadge ? "复制链接" : "复制视频链接", systemImage: "link") {
+                        copyText(shareURL.absoluteString, message: showsPGCBadge ? "已复制链接" : "已复制视频链接")
                     }
                 }
-                if !item.bvid.isEmpty {
+                if !item.bvid.isEmpty && !isSyntheticPGCID {
                     Button("复制 BV 号", systemImage: "doc.on.doc") {
                         copyText(item.bvid, message: "已复制 \(item.bvid)")
                     }
                 }
                 if let shareURL {
                     ShareLink(item: shareURL) {
-                        Label("分享视频", systemImage: "square.and.arrow.up")
+                        Label(showsPGCBadge ? "分享" : "分享视频", systemImage: "square.and.arrow.up")
                     }
                 }
             }
             if canManage {
                 Section {
-                    Button("移除", systemImage: "trash", role: .destructive, action: remove)
+                    Button(removalActionTitle, systemImage: "trash", role: .destructive, action: remove)
                 }
             }
         }
@@ -970,22 +1134,27 @@ struct AccountLibraryListPage: View {
     @State private var searchText = ""
     @State private var sortOrder: LibraryVideoOrder = .original
     @State private var viewingFilter: WatchLaterViewingFilter = .all
+    @State private var historyFilter: AccountHistoryFilter = .all
     @State private var rowActionNotice: SearchActionFeedbackNotice?
     var body: some View {
         let supportsNativeSearch = (kind == .history || kind == .watchLater) && sessionStore.isLoggedIn
         List(selection: managementEnabled ? $selectedIDs : nil) {
-            Section {
-                content
-            } header: {
-                if isSearching {
-                    Text("仅搜索已加载的 \(items.count) 个内容").accessibilityIdentifier(
-                        kind == .history ? "library.history.search.scope" : "library.watchLater.search.scope")
-                }
-                if kind == .watchLater, viewingFilter != .all {
-                    Text("\(viewingFilter.title) · 已加载 \(items.count) 项，显示 \(visibleItems.count) 项")
-                        .accessibilityIdentifier("library.watchLater.filter.scope")
-                } else if kind == .watchLater, !isSearching, sortOrder != .original {
-                    Text("仅排序已加载的 \(items.count) 个内容").accessibilityIdentifier("library.watchLater.sort.scope")
+            if kind == .history && sessionStore.isLoggedIn && !items.isEmpty {
+                historySections
+            } else {
+                Section {
+                    content
+                } header: {
+                    if isSearching {
+                        Text("仅搜索已加载的 \(items.count) 个内容").accessibilityIdentifier(
+                            kind == .history ? "library.history.search.scope" : "library.watchLater.search.scope")
+                    }
+                    if kind == .watchLater, viewingFilter != .all {
+                        Text("\(viewingFilter.title) · 已加载 \(items.count) 项，显示 \(visibleItems.count) 项")
+                            .accessibilityIdentifier("library.watchLater.filter.scope")
+                    } else if kind == .watchLater, !isSearching, sortOrder != .original {
+                        Text("仅排序已加载的 \(items.count) 个内容").accessibilityIdentifier("library.watchLater.sort.scope")
+                    }
                 }
             }
         }.modifier(
@@ -1096,12 +1265,151 @@ struct AccountLibraryListPage: View {
                 if !searchText.isEmpty { searchText = "" }
                 if sortOrder != .original { sortOrder = .original }
                 if viewingFilter != .all { viewingFilter = .all }
+                if historyFilter != .all { historyFilter = .all }
                 guard !viewModel.libraryManagement.isBusy else { return }
                 await viewModel.synchronizeManagedLibrary(kind: kind)
                 if kind == .history || state == .idle, sessionStore.isLoggedIn, items.isEmpty, !state.isLoading {
                     await reload()
                 }
             }.refreshable { await reload() }
+    }
+    @ViewBuilder private var historySections: some View {
+        let filteredItems = visibleItems
+        let groups = AccountHistoryPresentationPolicy.groupedSections(from: filteredItems)
+        Section {
+            Picker(
+                "记录分类",
+                selection: Binding(
+                    get: { historyFilter },
+                    set: { next in
+                        Haptics.light()
+                        withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) {
+                            historyFilter = next
+                        }
+                    })
+            ) {
+                ForEach(AccountHistoryFilter.allCases) { option in
+                    Text(option.title).tag(option)
+                }
+            }
+            .pickerStyle(.segmented)
+            .accessibilityIdentifier("library.history.filter")
+            .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+        } footer: {
+            if isSearching {
+                Text("仅搜索已加载的 \(items.count) 个内容 · 显示 \(filteredItems.count) 项")
+                    .accessibilityIdentifier("library.history.search.scope")
+            } else if historyFilter != .all {
+                Text("\(historyFilter.title) · 已加载 \(items.count) 项，显示 \(filteredItems.count) 项")
+                    .accessibilityIdentifier("library.history.filter.scope")
+            }
+        }
+        if filteredItems.isEmpty {
+            Section {
+                VStack(alignment: .leading, spacing: 10) {
+                    LibraryEmptyRow(
+                        title: isSearching ? "已加载的观看记录中没有匹配结果" : historyFilter.emptyTitle,
+                        systemImage: "magnifyingglass")
+                    HStack(spacing: 10) {
+                        Button(isSearching ? "清除搜索" : "显示全部") {
+                            Haptics.light()
+                            withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) {
+                                if isSearching { searchText = "" }
+                                historyFilter = .all
+                            }
+                        }
+                        .buttonStyle(.bordered)
+                        .buttonBorderShape(.capsule)
+                        .tint(.primary)
+                        if !isSearching && viewModel.historyHasMore && !loadMoreState.isLoading {
+                            Button("加载更早记录") {
+                                Haptics.light()
+                                Task { await viewModel.loadMoreHistory() }
+                            }
+                            .buttonStyle(.bordered)
+                            .buttonBorderShape(.capsule)
+                            .tint(.primary)
+                        }
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+        } else {
+            ForEach(groups) { group in
+                Section(group.bucket.title) {
+                    ForEach(group.items) { item in
+                        historyRow(item, bucket: group.bucket)
+                    }
+                }
+            }
+        }
+        let hasStateFailure: Bool = {
+            if case .failed = state { return true }
+            if case .failed = loadMoreState { return true }
+            return false
+        }()
+        if state.isLoading || loadMoreState.isLoading || hasStateFailure
+            || (!filteredItems.isEmpty && viewModel.historyHasMore)
+        {
+            Section {
+                if state.isLoading {
+                    LibraryLoadingRow(title: kind.loadingTitle)
+                } else if loadMoreState.isLoading {
+                    LibraryLoadingRow(title: kind.loadMoreTitle)
+                } else if case .failed(let message) = state {
+                    LibraryErrorRow(title: kind.errorTitle, message: message) { Task { await reload() } }
+                } else if case .failed(let message) = loadMoreState {
+                    LibraryErrorRow(title: kind.loadMoreErrorTitle, message: message) {
+                        Task { await viewModel.loadMoreHistory() }
+                    }
+                } else if !filteredItems.isEmpty && viewModel.historyHasMore {
+                    LibraryLoadMoreTriggerRow(title: kind.loadMoreTitle) {
+                        Task { await viewModel.loadMoreHistory() }
+                    }
+                }
+            }
+        }
+    }
+    private func historyRow(_ item: AccountVideoEntry, bucket: AccountHistoryDateBucket) -> some View {
+        let timestampOverride = AccountHistoryPresentationPolicy.rowTimestampText(
+            title: kind.timestampTitle,
+            savedAt: item.savedAt,
+            bucket: bucket,
+            timeString: LibraryVideoDateFormatter.timeString(from: item.savedAt),
+            fullDateTimeString: LibraryVideoDateFormatter.string(from: item.savedAt))
+        let canDelete =
+            sessionStore.isLoggedIn && item.historyDeleteKID != nil && !viewModel.deletingHistoryIDs.contains(item.id)
+        return AccountLibraryManagedVideoRow(
+            item: item, timestampTitle: kind.timestampTitle, isEditing: false,
+            canManage: canDelete,
+            isHistoryList: true,
+            removalActionTitle: "删除",
+            formattedTimestampOverride: timestampOverride,
+            onActionFeedback: { isSuccess, message in
+                withAnimation(reduceMotion ? nil : .spring(duration: 0.24)) {
+                    rowActionNotice = SearchActionFeedbackNotice(isSuccess: isSuccess, message: message)
+                }
+            }
+        ) {
+            Task {
+                let result = await viewModel.deleteHistoryEntry(item)
+                switch result {
+                case .success:
+                    Haptics.success()
+                    AccessibilityNotification.Announcement("已从观看记录删除").post()
+                    withAnimation(reduceMotion ? nil : .spring(duration: 0.24)) {
+                        rowActionNotice = SearchActionFeedbackNotice(isSuccess: true, message: "已从观看记录删除")
+                    }
+                case .failure(let error):
+                    UINotificationFeedbackGenerator().notificationOccurred(.warning)
+                    withAnimation(reduceMotion ? nil : .spring(duration: 0.24)) {
+                        rowActionNotice = SearchActionFeedbackNotice(isSuccess: false, message: error.localizedDescription)
+                    }
+                }
+            }
+        }.task { await viewModel.loadMoreHistoryIfNeeded(current: item) }
     }
     @ViewBuilder private var content: some View {
         if !sessionStore.isLoggedIn {
@@ -1174,7 +1482,8 @@ struct AccountLibraryListPage: View {
         switch kind {
         case .watchLater: sortOrder.arrange(items.filter { viewingFilter.includes($0) }, query: normalizedSearch)
         case .history:
-            normalizedSearch.isEmpty ? items : LibraryVideoOrder.original.arrange(items, query: normalizedSearch)
+            AccountHistoryPresentationPolicy.filterAndSearch(
+                entries: items, filter: historyFilter, query: normalizedSearch)
         case .favorites: items
         }
     }
