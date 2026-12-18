@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 本地处于 `2.2.3`（Build `1046`，含 iPad `.tabBarOnly` 修复、观看记录升级、直播深度优化方案 B 剩余项、双栏评论栏底部优化、大屏 iPad 5 列网格修复及评论 gRPC 取消透传修复本地提交，未推送远端）；远端 `origin/main` 与标签 `v2.2.3` 位于 Build `1040`
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 本地处于 `2.2.3`（Build `1047`，含 Build `1041`–`1047` 全部本地提交，未推送远端）；远端 `origin/main` 与标签 `v2.2.3` 位于 Build `1040`
 - **最新已发布版本**：`2.2.3`（Build `1040`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.3
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`24.15 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`482b62ebe6569c1cba7b6ac7633729d641bce306ae8a77e8f9dbd914ea6cff86`）
 - **开发环境与约束**：
@@ -16,6 +16,17 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.3）
+
+### 本轮更新（2026-12-19：修复 Duo 弹窗高度测试用例的外屏安全区与断言，Build 1047）
+- **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1047`。
+- **根因定位**：
+  - `bili/Sources/DesignSystem/AppNativeSheetPresentation.swift` 生产逻辑正常；`biliTests/RootTabBarVisibilityTests.swift` 中 `testAdaptiveVideoPopoverPreservesExpandedContentHeightForListNavigationStackOnDuoPortrait` 在 `iPhone Duo` 折叠外屏（`466×678`）下仍硬编码 `bottomSafeAreaInset: 20`（实为 `0`），按策略得出 `678 - 262 - (64 + 20) = 332.0`，低于其硬编码下限 `340.0`（而同一用例 L2004 对外屏策略本身断言 `>= 330`）。
+- **已实现改动**：
+  - 在 `biliTests/RootTabBarVisibilityTests.swift` 按屏幕宽度传入 `bottomSafeAreaInset = bounds.width < 540 ? 0 : 20`（外屏策略高度 `352pt`、内屏 `491pt`），同时校验实测 `settingsFrame.height` 与 `shortFrame.height` 均与 `AppSheetSizingPolicy.widePopoverHeight` 误差 `<= 2pt`，并保留防塌缩下限 `>= 330` / `>= 260`。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1047`）：
+  - **单元测试**（`iPhone Duo` 模拟器，iOS 27.1，`-parallel-testing-enabled NO`）：`RootTabBarVisibilityTests` 全量 **25/25 PASSED**（`0 failures`，`testAdaptiveVideoPopoverPreservesExpandedContentHeightForListNavigationStackOnDuoPortrait` `3.096s` 通过）。注：`xcodebuild` 在输出 `Selected tests passed` 后卡在 Xcode 27.1 `IDESchemeActionDeviceRecord` `xcresult` 收尾，确认日志全绿后已手动取消后台任务。
+- **待设备目视验收**：
+  - 本轮为纯测试修复；Build `1041`–`1046` 的产品改动待安装到真机 `RCe2027` 验收（当前运行 `2.2.2 (1039)`）。
 
 ### 本轮更新（2026-12-19：修复评论 gRPC 回退分支吞掉取消错误，Build 1046）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1046`。

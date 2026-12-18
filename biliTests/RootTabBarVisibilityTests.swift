@@ -2070,6 +2070,7 @@ import XCTest
         let bounds = scene.effectiveGeometry.coordinateSpace.bounds.size
         guard bounds.width >= 450, bounds.height > bounds.width else { return }
         let playerBottomY = VideoDetailShellLayout.standardPlayerHeight(forWidth: bounds.width)
+        let bottomSafeAreaInset: CGFloat = bounds.width < 540 ? 0 : 20
         let context = AppVideoSheetContext(
             adaptiveMode: .compactStacked,
             horizontalSizeClassIsRegular: bounds.width >= 560,
@@ -2080,7 +2081,7 @@ import XCTest
             playerBottomY: playerBottomY,
             playerCenterX: bounds.width / 2,
             videoAspectRatio: 16.0 / 9.0,
-            bottomSafeAreaInset: 20,
+            bottomSafeAreaInset: bottomSafeAreaInset,
             isDuoDisplay: true
         )
         XCTAssertEqual(context.wideMode, .popover)
@@ -2095,8 +2096,15 @@ import XCTest
         let settingsPresented = try XCTUnwrap(window.rootViewController?.presentedViewController)
         try await Task.sleep(for: .milliseconds(450))
         let settingsFrame = settingsPresented.view.convert(settingsPresented.view.bounds, to: window)
+        let expectedSettingsHeight = AppSheetSizingPolicy.widePopoverHeight(
+            kind: .mediumOrLarge, containerHeight: bounds.height, playerBottomY: playerBottomY,
+            bottomSafeAreaInset: bottomSafeAreaInset)
+        XCTAssertEqual(
+            settingsFrame.height, expectedSettingsHeight, accuracy: 2,
+            "播放设置 Popover 高度 \(settingsFrame.height) 应匹配策略高度 \(expectedSettingsHeight)"
+        )
         XCTAssertGreaterThanOrEqual(
-            settingsFrame.height, 340,
+            settingsFrame.height, 330,
             "播放设置 Popover 高度 \(settingsFrame.height) 不得塌缩为仅含标题栏的细条"
         )
         XCTAssertGreaterThanOrEqual(
@@ -2112,6 +2120,13 @@ import XCTest
         let shortPresented = try XCTUnwrap(window.rootViewController?.presentedViewController)
         try await Task.sleep(for: .milliseconds(450))
         let shortFrame = shortPresented.view.convert(shortPresented.view.bounds, to: window)
+        let expectedShortHeight = AppSheetSizingPolicy.widePopoverHeight(
+            kind: .shortContent, containerHeight: bounds.height, playerBottomY: playerBottomY,
+            bottomSafeAreaInset: bottomSafeAreaInset)
+        XCTAssertEqual(
+            shortFrame.height, expectedShortHeight, accuracy: 2,
+            "清晰度/字幕/投币短内容 Popover 高度 \(shortFrame.height) 应匹配策略高度 \(expectedShortHeight)"
+        )
         XCTAssertGreaterThanOrEqual(
             shortFrame.height, 260,
             "清晰度/字幕/投币短内容 Popover 高度 \(shortFrame.height) 不得塌缩为标题条"
