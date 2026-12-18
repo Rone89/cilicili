@@ -31,10 +31,11 @@
      - 扩展 `reportVideoHistory` 与 Web 心跳 / App 兜底上报支持 `pgcSeasonID` 与 `pgcEpisodeID`，番剧播放时使用 `type=4`、`epid`、`sid` 与 `/bangumi/play/ep...` Referer。
   4. **补充单元测试**（`biliTests/AccountHistoryRouteTests.swift`、`biliTests/BiliAPIClientRequestContractTests.swift`）：
      - 新增 4 项测试覆盖 `redirect_url` 还原番剧身份、UGC 合集顶层 `season_id` 防误判、`mergingFilledValues` 升级以及 PGC 心跳 `type=4` 契约。
-- **已验证结果**（共享 `Xcode-27` 缓存，Build `1037`）：
+- **已验证与已安装结果**（共享 `Xcode-27` 缓存，Build `1037`）：
   - **单元测试**（`iPhone Duo` 模拟器，iOS 27.1）：`AccountHistoryRouteTests`（7/7）、`VideoDetailCompactPageSelectorTests`（16/16）与 `BiliAPIClientRequestContractTests` 心跳上报定向用例（4/4）共 **27/27 PASSED**（`TEST SUCCEEDED`，0 失败）。
+  - **真机 `RCe2027`**：已保持 Build `2.2.2 (1037)`（仅安装，未升级构建号）使用 `~/Desktop/18pm证书` 保留原包名 `nsk-1695.v-team.cn` 重签校验、无线安装并拉起运行（UDID `00008160-001C311028434036`）。
 - **待设备目视验收**：
-  - 真机 `RCe2027` 当前仍运行 Build `2.2.2 (1036)`；待安装 Build `1037` 后从「观看记录」打开已看番剧（如《牧神记 第62集》）验收自动显示番剧信息卡、`分集` 选集入口且不再出现空白「暂无相关推荐」。
+  - 待用户在真机 `RCe2027` 目视验收 Build `2.2.2 (1037)`：从「观看记录」打开已看番剧（如《牧神记 第62集》）自动恢复番剧信息卡、`分集` 选集入口且不再出现空白「暂无相关推荐」。
 
 ### 本轮更新（2026-12-18：选集弹窗顶部单行 Liquid Glass 搜索栏，Build 1036）
 - **分支与版本**：主分支 `main` 本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.2`、`CURRENT_PROJECT_VERSION = 1036`。
