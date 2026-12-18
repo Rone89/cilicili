@@ -5004,6 +5004,24 @@ nonisolated private enum BiliModelCompiledRegex {
     static let htmlTagRegex = try? NSRegularExpression(pattern: #"<[^>]+>"#)
 }
 
+nonisolated enum RemoteImageSizeQuantizer {
+    static let pointQuantum: CGFloat = 16
+    static func quantizedPoints(_ points: CGFloat, quantum: CGFloat = pointQuantum) -> CGFloat {
+        let safeQuantum = Swift.max(quantum, 1)
+        return ceil(Swift.max(points, 1) / safeQuantum) * safeQuantum
+    }
+    static func quantizedSize(_ size: CGSize, quantum: CGFloat = pointQuantum) -> CGSize {
+        CGSize(width: quantizedPoints(size.width, quantum: quantum), height: quantizedPoints(size.height, quantum: quantum))
+    }
+    static func quantizedPixelLength(
+        points: CGFloat, scale: CGFloat, minimum: Int = 96, maximum: Int, quantum: CGFloat = pointQuantum
+    ) -> Int {
+        let quantizedPt = quantizedPoints(points, quantum: quantum)
+        let scaledPixels = Int(ceil(quantizedPt * Swift.max(scale, 1)))
+        return Swift.min(Swift.max(((scaledPixels + 15) / 16) * 16, minimum), maximum)
+    }
+}
+
 nonisolated extension String {
     var emptyToNil: String? { isEmpty ? nil : self }
     @inline(__always) internal static func isWhitespaceOrNewlineScalar(_ scalar: Unicode.Scalar) -> Bool {
@@ -5283,8 +5301,8 @@ nonisolated extension String {
     }
     private static func biliThumbnailPixelLength(_ points: CGFloat, scale: CGFloat, minimum: Int = 96, maximum: Int)
         -> Int {
-        let scaled = Int(ceil(Swift.max(points, 1) * Swift.max(scale, 1)))
-        return Swift.min(Swift.max(((scaled + 15) / 16) * 16, minimum), maximum)
+        RemoteImageSizeQuantizer.quantizedPixelLength(
+            points: points, scale: scale, minimum: minimum, maximum: maximum)
     }
     private func biliImageBaseURL() -> String {
         let queryBound = firstIndex(of: "?") ?? endIndex

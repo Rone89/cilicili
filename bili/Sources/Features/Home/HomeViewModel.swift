@@ -39,6 +39,7 @@ private enum RecommendationUndoRecord {
     let libraryStore: LibraryStore
     let sessionStore: SessionStore
     var requestRevision = 0
+    private(set) var loadAdmission = FeedLoadAdmission()
     var lastUserRefreshDate: Date?
     var modeSwitchRefreshPending = false
     var retainedRecommendVideos = [VideoItem]()
@@ -126,8 +127,9 @@ private enum RecommendationUndoRecord {
     func loadInitial() async {
         guard videos.isEmpty else { return }
         let requestedMode = mode
-        requestRevision += 1
-        let revision = requestRevision
+        let token = loadAdmission.supersedeAndAdmit(.initial)
+        requestRevision = token.generation
+        var loadSucceeded = false
         cancelRecommendMetadataHydrationTasks()
         clearColdStartPendingState()
         loadMoreErrorMessage = nil
@@ -138,17 +140,18 @@ private enum RecommendationUndoRecord {
         isRefreshing = true
         state = .loading
         defer {
-            if revision == requestRevision {
+            loadAdmission.finish(token, succeeded: loadSucceeded)
+            if loadAdmission.isCurrent(token) {
                 setBackgroundColdStartRefreshing(false)
                 isRefreshing = false
             }
         }
         await ResourceLoadingForegroundPriorityGate.shared.beginFirstScreenPriorityWindow(for: .home)
-        guard revision == requestRevision, mode == requestedMode, !Task.isCancelled else { return }
+        guard loadAdmission.isCurrent(token), mode == requestedMode, !Task.isCancelled else { return }
         do {
             let refreshed = try await pageCoordinator.fetchFreshPage(
                 for: requestedMode, replacing: [], minimumFreshCount: nil, maximumFreshCount: nil)
-            guard revision == requestRevision, mode == requestedMode, !Task.isCancelled else { return }
+            guard loadAdmission.isCurrent(token), mode == requestedMode, !Task.isCancelled else { return }
             let filteredFresh = filteredIncomingVideos(refreshed, for: requestedMode)
             guard !filteredFresh.isEmpty else {
                 state = .failed("暂无内容")
@@ -158,8 +161,9 @@ private enum RecommendationUndoRecord {
             replaceVideos(filteredFresh, previousVideos: [], preservingExistingRecommendations: false)
             snapshotCoordinator.save(videos: videos, mode: requestedMode, lastSeenMarkerIndex: lastSeenMarkerIndex)
             state = .loaded
+            loadSucceeded = true
         } catch {
-            guard revision == requestRevision, mode == requestedMode, !Task.isCancelled else { return }
+            guard loadAdmission.isCurrent(token), mode == requestedMode, !Task.isCancelled else { return }
             state = .failed(error.localizedDescription)
         }
     }
@@ -172,14 +176,18 @@ private enum RecommendationUndoRecord {
         let previousVideos = videos
         let previousMarker = lastSeenMarkerIndex
         let previousIDs = previousVideos.map(\.id)
-        requestRevision += 1
+        let token = loadAdmission.supersedeAndAdmit(.refresh)
+        requestRevision = token.generation
+        var refreshSucceeded = false
         cancelRecommendMetadataHydrationTasks()
         clearColdStartPendingState()
         loadMoreErrorMessage = nil
-        let revision = requestRevision
         isRefreshing = true
         state = .loading
-        defer { if revision == requestRevision { isRefreshing = false } }
+        defer {
+            loadAdmission.finish(token, succeeded: refreshSucceeded)
+            if loadAdmission.isCurrent(token) { isRefreshing = false }
+        }
         if shouldResetCursor {
             pageCoordinator.resetCursor(for: mode)
         } else {
@@ -189,19 +197,21 @@ private enum RecommendationUndoRecord {
             let refreshLimit = preservesExisting ? Self.userRefreshRecommendationCount : nil
             let refreshed = try await pageCoordinator.fetchFreshPage(
                 for: mode, replacing: previousIDs, minimumFreshCount: refreshLimit, maximumFreshCount: refreshLimit)
-            guard revision == requestRevision else { return }
+            guard loadAdmission.isCurrent(token) else { return }
             guard !refreshed.isEmpty else {
                 if previousVideos.isEmpty { await restoreCachedVideosIfAvailable() }
-                guard revision == requestRevision, !Task.isCancelled else { return }
+                guard loadAdmission.isCurrent(token), !Task.isCancelled else { return }
                 state = videos.isEmpty ? .failed("暂无内容") : .loaded
+                refreshSucceeded = !videos.isEmpty
                 return
             }
             replaceVideos(
                 refreshed, previousVideos: previousVideos, preservingExistingRecommendations: preservesExisting)
             snapshotCoordinator.save(videos: videos, mode: mode, lastSeenMarkerIndex: lastSeenMarkerIndex)
             state = .loaded
+            refreshSucceeded = true
         } catch {
-            guard revision == requestRevision else { return }
+            guard loadAdmission.isCurrent(token) else { return }
             if preservesExisting, !previousVideos.isEmpty {
                 updateFeed(previousVideos)
                 updateLastSeenMarkerIndex(previousMarker)
@@ -209,7 +219,7 @@ private enum RecommendationUndoRecord {
                 return
             }
             if videos.isEmpty { await restoreCachedVideosIfAvailable() }
-            guard revision == requestRevision, !Task.isCancelled else { return }
+            guard loadAdmission.isCurrent(token), !Task.isCancelled else { return }
             state = videos.isEmpty ? .failed(error.localizedDescription) : .loaded
         }
     }
@@ -232,7 +242,7 @@ private enum RecommendationUndoRecord {
     }
     func switchMode(_ newMode: HomeFeedMode, using nativeRefreshAction: RefreshAction? = nil) async {
         guard mode != newMode else { return }
-        requestRevision += 1
+        requestRevision = loadAdmission.supersede()
         let revision = requestRevision
         cancelRecommendMetadataHydrationTasks()
         clearColdStartPendingState()
@@ -276,7 +286,7 @@ private enum RecommendationUndoRecord {
         guard mode == .recommend else { return }
         updateLastSeenMarkerIndex(nil)
         updateFeed([])
-        requestRevision += 1
+        requestRevision = loadAdmission.supersede()
         let revision = requestRevision
         cancelRecommendMetadataHydrationTasks()
         clearColdStartPendingState()
@@ -296,18 +306,22 @@ private enum RecommendationUndoRecord {
         await performLoadMore()
     }
     private func performLoadMore() async {
-        let revision = requestRevision
+        let cursor = "\(mode.rawValue):\(videos.count):\(videos.last?.id ?? "empty")"
+        guard let token = loadAdmission.admit(.loadMore(cursor: cursor)) else { return }
+        var loadSucceeded = false
+        defer { loadAdmission.finish(token, succeeded: loadSucceeded) }
         loadMoreErrorMessage = nil
         state = .loading
         pageCoordinator.advanceCursor(for: mode)
         do {
             let moreVideos = try await pageCoordinator.fetchCurrentPage(for: mode, existingIDs: Set(videos.map(\.id)))
-            guard revision == requestRevision else { return }
+            guard loadAdmission.isCurrent(token) else { return }
             appendUnique(moreVideos)
             loadMoreErrorMessage = nil
             state = .loaded
+            loadSucceeded = true
         } catch {
-            guard revision == requestRevision else { return }
+            guard loadAdmission.isCurrent(token) else { return }
             pageCoordinator.rollbackCursor(for: mode)
             if videos.isEmpty {
                 state = .failed(error.localizedDescription)

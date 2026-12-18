@@ -33,7 +33,7 @@ final class HomeFeedImagePrefetchPolicyTests: XCTestCase {
             displayScale: 3)
         let source16x10 = try XCTUnwrap(profile16x10.source(for: "https://i0.hdslb.com/bfs/archive/example.jpg"))
         XCTAssertEqual(profile16x10.targetPixelSize, 432)
-        XCTAssertTrue(source16x10.url.absoluteString.contains("@432w_272h"))
+        XCTAssertTrue(source16x10.url.absoluteString.contains("@432w_288h"))
 
         let profile4x3 = HomeFeedCoverPrefetchProfile.make(
             layout: .borderedSingleColumn,
@@ -41,7 +41,7 @@ final class HomeFeedImagePrefetchPolicyTests: XCTestCase {
             displayScale: 3)
         let source4x3 = try XCTUnwrap(profile4x3.source(for: "https://i0.hdslb.com/bfs/archive/example.jpg"))
         XCTAssertEqual(profile4x3.targetPixelSize, 432)
-        XCTAssertTrue(source4x3.url.absoluteString.contains("@432w_320h"))
+        XCTAssertTrue(source4x3.url.absoluteString.contains("@432w_336h"))
     }
     @MainActor func testVideoCoverAspectRatioPreferencePersistsAndDrivesLayoutsAndPlaceholders() throws {
         let defaultsName = "VideoCoverAspectRatioTests.\(UUID().uuidString)"

@@ -45,6 +45,12 @@ struct MineDeveloperDiagnosticsView: View {
                 } label: {
                     PlainSettingsNavigationRow(title: "资源加载诊断", subtitle: "资源命中、耗时和最近加载事件")
                 }
+                NavigationLink {
+                    MineMainThreadHangDiagnosticsView(libraryStore: libraryStore).bottomBarBackButton()
+                } label: {
+                    PlainSettingsNavigationRow(
+                        title: "主线程卡顿与崩溃诊断", subtitle: "MetricKit 系统级卡顿、崩溃与异常调用栈")
+                }.accessibilityIdentifier("mine.diagnostics.hangDiagnostics")
             }
             Section("实验开关") {
                 MineSettingsToggle(
@@ -754,5 +760,92 @@ extension PlaybackDetailPerformanceMilestone {
         case .firstFramePresented: 2_000
         default: .max
         }
+    }
+}
+
+struct MineMainThreadHangDiagnosticsView: View {
+    @ObservedObject var libraryStore: LibraryStore
+    @ObservedObject private var store = MainThreadHangDiagnosticsStore.shared
+    @State private var copiedReport = false
+
+    private static let dateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "MM-dd HH:mm:ss"
+        return formatter
+    }()
+
+    var body: some View {
+        Form {
+            Section("运行状态") {
+                LabeledContent("MetricKit 订阅", value: store.isSubscribed ? "已启用" : "未启用")
+                LabeledContent("最近投递", value: store.lastDeliveryAt.map(Self.dateFormatter.string(from:)) ?? "暂无")
+                LabeledContent(
+                    "卡顿 / 崩溃 / CPU / 磁盘",
+                    value: "\(store.hangCount) / \(store.crashCount) / \(store.cpuExceptionCount) / \(store.diskWriteExceptionCount)")
+                LabeledContent(
+                    "最长卡顿耗时",
+                    value: store.worstHangMilliseconds.map { "\($0) ms" } ?? "-")
+            }
+            Section("操作") {
+                Button {
+                    UIPasteboard.general.string = store.formattedExportReport()
+                    copiedReport = true
+                } label: {
+                    Label(copiedReport ? "已复制脱敏诊断报告" : "复制脱敏诊断报告", systemImage: copiedReport ? "checkmark" : "doc.on.doc")
+                }
+                Button(role: .destructive) {
+                    store.clearAll()
+                    copiedReport = false
+                } label: {
+                    Label("清空本地诊断记录", systemImage: "trash")
+                }.disabled(store.records.isEmpty)
+            }
+            Section("最近记录 (\(store.records.count))") {
+                if store.records.isEmpty {
+                    Text("暂未收到系统级主线程卡顿或异常投递。MetricKit 会在真机触发卡顿/异常后的下一次系统汇总窗口自动写入。")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    ForEach(store.records) { record in
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(spacing: 8) {
+                                Text(record.kind.title).font(.subheadline.weight(.semibold))
+                                if let ms = record.durationMilliseconds {
+                                    Text("\(ms) ms").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Text(Self.dateFormatter.string(from: record.recordedAt))
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
+                            Text("v\(record.appVersion) (\(record.buildNumber)) · \(record.osVersion)")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Text(record.summary)
+                                .font(.footnote)
+                                .fixedSize(horizontal: false, vertical: true)
+                            if !record.callStackPreview.isEmpty {
+                                DisclosureGroup("调用栈摘要") {
+                                    Text(record.callStackPreview)
+                                        .font(.system(.caption2, design: .monospaced))
+                                        .textSelection(.enabled)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .padding(.top, 4)
+                                }
+                            }
+                        }
+                        .padding(.vertical, 2)
+                    }
+                }
+            }
+            Section {
+                Text("仅保存在本地 Caches 目录，最多保留最近 30 条（256 KB 上限），已自动脱敏链接、Cookie 与鉴权字段。")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .mineSettingsFormChrome(title: "主线程卡顿与崩溃诊断", tint: libraryStore.appTintColor)
     }
 }

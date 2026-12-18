@@ -134,7 +134,7 @@ private struct CompactDynamicImageTile: View {
     var body: some View {
         let normalized = item.image.normalizedURL
         let size = Self.thumbnailSize(imageCount: imageCount, aspectRatio: item.aspectRatio)
-        let targetPixelSize = Int(ceil(max(size.width, size.height) * displayScale))
+        let targetPixelSize = String.biliThumbnailMaxPixelSide(fitting: size, scale: displayScale)
         ZoomyRemoteImage(
             url: normalized.flatMap { URL(string: $0.biliCoverThumbnailURL(fitting: size, scale: displayScale)) },
             fallbackURL: normalized.flatMap(URL.init(string:)), viewerURL: normalized.flatMap(URL.init(string:)),

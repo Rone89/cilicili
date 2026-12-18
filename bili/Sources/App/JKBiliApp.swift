@@ -7,6 +7,7 @@ import UIKit
         URLCache.shared = URLCache(memoryCapacity: 8 * 1024 * 1024, diskCapacity: 32 * 1024 * 1024)
         if UITestFixtureScenario.current != nil { UIView.setAnimationsEnabled(UITestFixtureScenario.animationsEnabled) }
         RefreshRateManager.shared.restorePersistedPreference()
+        MainThreadHangDiagnosticsCollector.shared.start()
     }
     var body: some Scene { WindowGroup { MainInterfaceHost().background(LaunchWindowBackgroundInstaller()) } }
 }

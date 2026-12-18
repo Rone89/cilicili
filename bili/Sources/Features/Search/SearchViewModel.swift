@@ -128,6 +128,7 @@ extension BiliAPIClient: SearchAPIProviding {}
     private var lastKeyword = ""
     @Published private(set) var hasMore = false
     private var searchGeneration = 0
+    private(set) var loadAdmission = FeedLoadAdmission()
     init(api: any SearchAPIProviding, historyDefaults: UserDefaults = .standard) {
         self.api = api
         self.historyDefaults = historyDefaults
@@ -192,7 +193,8 @@ extension BiliAPIClient: SearchAPIProviding {}
         recordSearchHistory(term)
         debouncer.cancel()
         invalidateSearchRequests()
-        let generation = searchGeneration
+        let token = loadAdmission.supersedeAndAdmit(.initial)
+        searchGeneration = token.generation
         query = term
         page = 1
         lastKeyword = term
@@ -203,7 +205,7 @@ extension BiliAPIClient: SearchAPIProviding {}
         let scope = selectedScope
         let order = selectedOrder
         let task = Task<Void, Never> { [weak self] in
-            await self?.performSearch(keyword: term, generation: generation, scope: scope, order: order)
+            await self?.performSearch(keyword: term, token: token, scope: scope, order: order)
         }
         activeSearchTask = task
         await withTaskCancellationHandler {
@@ -250,16 +252,19 @@ extension BiliAPIClient: SearchAPIProviding {}
             let index = results.lastIndex(where: { $0.id == item.id }),
             index >= max(0, results.count - Self.paginationPrefetchWindow)
         else { return }
-        let generation = searchGeneration
         let keyword = lastKeyword
         let nextPage = page + 1
         let scope = selectedScope
         let order = selectedOrder
+        let cursor = "\(keyword)|\(scope.rawValue)|\(order.rawValue)|p\(nextPage)"
+        guard let token = loadAdmission.admit(.loadMore(cursor: cursor)) else { return }
+        var loadSucceeded = false
+        defer { loadAdmission.finish(token, succeeded: loadSucceeded) }
         page = nextPage
         state = .loading
         do {
             let more = try await fetchResults(keyword: keyword, page: nextPage, scope: scope, order: order)
-            guard generation == searchGeneration else { return }
+            guard loadAdmission.isCurrent(token) else { return }
             if more.isEmpty { hasMore = false }
             let existing = Set(results.map(\.id))
             let unique = more.filter { !existing.contains($0.id) }
@@ -269,23 +274,27 @@ extension BiliAPIClient: SearchAPIProviding {}
             }
             scheduleCoverPrefetch(for: more)
             state = .loaded
+            loadSucceeded = true
         } catch {
-            guard generation == searchGeneration else { return }
+            guard loadAdmission.isCurrent(token) else { return }
             page = max(1, page - 1)
             state = .failed(error.localizedDescription)
         }
     }
-    private func performSearch(keyword: String, generation: Int, scope: SearchScope, order: SearchSortOrder) async {
+    private func performSearch(keyword: String, token: FeedLoadToken, scope: SearchScope, order: SearchSortOrder) async {
+        var searchSucceeded = false
+        defer { loadAdmission.finish(token, succeeded: searchSucceeded) }
         do {
             let fetched = try await fetchResults(keyword: keyword, page: 1, scope: scope, order: order)
             try Task.checkCancellation()
-            guard generation == searchGeneration else { return }
+            guard loadAdmission.isCurrent(token) else { return }
             updateResults(fetched)
             scheduleCoverPrefetch(for: fetched)
             hasMore = !fetched.isEmpty
             state = .loaded
-        } catch is CancellationError { if generation == searchGeneration { state = .idle } } catch {
-            if generation == searchGeneration { state = .failed(error.localizedDescription) }
+            searchSucceeded = true
+        } catch is CancellationError { if loadAdmission.isCurrent(token) { state = .idle } } catch {
+            if loadAdmission.isCurrent(token) { state = .failed(error.localizedDescription) }
         }
     }
     private func fetchResults(keyword: String, page: Int, scope: SearchScope, order: SearchSortOrder) async throws
@@ -345,7 +354,7 @@ extension BiliAPIClient: SearchAPIProviding {}
         activeSearchTask = nil
         coverPrefetchTask?.cancel()
         coverPrefetchTask = nil
-        searchGeneration &+= 1
+        searchGeneration = loadAdmission.supersede()
     }
     private func scheduleCoverPrefetch(for items: [SearchResultItem]) {
         let isConservative = PlaybackEnvironment.current.shouldPreferConservativePlayback

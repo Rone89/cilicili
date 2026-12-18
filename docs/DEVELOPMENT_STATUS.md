@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 本地处于 `2.2.3`（Build `1050`，含 Build `1041`–`1050` 全部本地提交，未推送远端）；远端 `origin/main` 与标签 `v2.2.3` 位于 Build `1040`
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 本地处于 `2.2.3`（Build `1051`，含 Build `1041`–`1051` 全部本地提交，未推送远端）；远端 `origin/main` 与标签 `v2.2.3` 位于 Build `1040`
 - **最新已发布版本**：`2.2.3`（Build `1040`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.3
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`24.15 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`482b62ebe6569c1cba7b6ac7633729d641bce306ae8a77e8f9dbd914ea6cff86`）
 - **开发环境与约束**：
@@ -16,6 +16,22 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.3）
+
+### 本轮更新（2026-12-19：P0 性能与诊断组合——图片 16pt 量子化、FeedLoadAdmission 分页防重与 MetricKit 主线程卡顿诊断，Build 1051）
+- **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1051`。
+- **已实现改动**：
+  1. **图片 16pt 请求尺寸量子化**（`BiliModels.swift`、`CompactDynamicImageMosaicGrid.swift`、`HomeFeedPreload.swift`、`HomeFeedImagePrefetchPolicyTests.swift`）：
+     - 新增 `RemoteImageSizeQuantizer`（`16pt` 向上取整网格），接入 `String.biliThumbnailPixelLength` 使所有动态 `fitting: CGSize` 缩略图请求（`@3x` 按 `48px`、`@2x` 按 `32px` 步进）与 `CompactDynamicImageMosaicGrid` 的 `targetPixelSize`、`HomeFeedCoverPrefetchProfile.cacheIdentity` 严格对齐到同一桶位，减少 2–12pt 宽度微差导致的 CDN 重复请求与内存解码缓存碎片；同时保持显式固定像素 API（`width:height:`、`maxSide:`）与 `RemoteImageDecodeSizing` 上限不变。
+  2. **统一 `FeedLoadAdmission` 分页防重与代数替换门控**（`FeedLoadAdmission.swift`、`HomeViewModel.swift`、`DynamicViewModel.swift`、`LiveViewModel.swift`、`SearchViewModel.swift`）：
+     - 新增可单测的值类型状态机 `FeedLoadAdmission` / `FeedLoadToken` / `FeedLoadKind`，统一管理四条信息流的代数替换（`supersede` / `supersedeAndAdmit`）、同游标在途与已完成去重、过期 token 完成隔离，以及失败/取消时保留游标不记完成以支持 `retryLoadMore()`，同时不影响首页连续下拉刷新。
+  3. **`MetricKit` 主线程卡顿与崩溃诊断**（`MainThreadHangDiagnostics.swift`、`JKBiliApp.swift`、`MineDeveloperDiagnosticsViews.swift`、`MineView.swift`）：
+     - 新增零依赖 `MainThreadHangDiagnosticsCollector`（`MXMetricManagerSubscriber`）、`HangCallStackTreeParser`（最重主线程归因调用栈摘要、响应直方图汇总与 URL/Cookie/鉴权字段自动脱敏）以及有界本地缓存 `MainThreadHangDiagnosticsStore`（最多 `30` 条 / `256 KB`），在 `JKBiliApp.init()` 启动订阅，并在「开发者诊断 → 主线程卡顿与崩溃诊断」（`MineMainThreadHangDiagnosticsView`）提供状态查看、脱敏报告一键复制与清空入口（同步接入设置搜索关键词）。
+  4. **新增单元测试**（`biliTests/P0PerformanceAndDiagnosticsTests.swift`）：
+     - 覆盖 `RemoteImageSizeQuantizer` 边界与同桶 URL/缓存键收敛、`FeedLoadAdmission` 去重/重试/代数替换、`SearchViewModel` 分页失败重试与打断，以及 `HangCallStackTreeParser` 调用栈解析、脱敏和持久化上限逻辑。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1051`）：
+  - **单元测试**（`iPhone Duo` 模拟器，iOS 27.1，`-parallel-testing-enabled NO`）：9 个目标测试集共 **80/80 PASSED**（0 失败）：`P0PerformanceAndDiagnosticsTests`（8/8）、`RemoteImageURLClarityTests`（17/17）、`HomeFeedImagePrefetchPolicyTests`（4/4）、`ZoomyLongImageViewerTests`（27/27）、`VideoDetailOwnerMenuTests`（5/5）、`HomeConsecutivePullRefreshTests`（4/4）、`SearchViewModelProgressiveLoadingTests`（8/8）、`DynamicFeedCategoriesTests`（4/4）、`DynamicVideoFilterTests`（3/3）。注：同步附带运行的 `BiliAPIClientRequestContractTests`（170 项）存在 10 项与本次改动无关的历史旧契约失败（已核对 `LiveViewModel.swift` diff 未改变分页与离线截断逻辑）。
+- **待设备验收**：
+  - 待安装 Build `2.2.3 (1051)` 至真机 `RCe2027` 实测 `MetricKit` 系统卡顿/异常投递写入及「开发者诊断 → 主线程卡顿与崩溃诊断」展示，并观察真实滑动下的封面命中与分页防重表现。
 
 ### 本轮更新（2026-12-19：弹幕性能四项升级——离线蒙版与光栅化管线优化，Build 1050）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1050`。

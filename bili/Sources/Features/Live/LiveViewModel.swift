@@ -73,6 +73,7 @@ nonisolated struct LiveFeedCategory: Hashable {
     private var accountChanges: AnyCancellable?
     private var page = 1
     private var generation = 0
+    private(set) var loadAdmission = FeedLoadAdmission()
     private var refreshIndex = 0
     private let pageSize = 20
     private var imagePrefetchTask: Task<Void, Never>?
@@ -121,7 +122,7 @@ nonisolated struct LiveFeedCategory: Hashable {
         accountRevision = revision
     }
     private func resetFeed() {
-        generation &+= 1
+        generation = loadAdmission.supersede()
         imagePrefetchTask?.cancel()
         rooms = []
         page = 1
@@ -153,9 +154,9 @@ nonisolated struct LiveFeedCategory: Hashable {
         await loadFirstPage(isUserInitiated: true)
     }
     private func loadFirstPage(isUserInitiated: Bool) async {
-        generation &+= 1
+        let token = loadAdmission.supersedeAndAdmit(isUserInitiated ? .refresh : .initial)
+        generation = token.generation
         refreshIndex &+= 1
-        let currentGeneration = generation
         let currentRefreshIndex = refreshIndex
         let previousRooms = rooms
         let previousPage = page
@@ -168,21 +169,25 @@ nonisolated struct LiveFeedCategory: Hashable {
             recommendedRefreshPage = (recommendedRefreshPage % 5) + 1
         } else { recommendedRefreshPage = 1 }
         await loadPage(
-            recommendedRefreshPage, reset: true, generation: currentGeneration, refreshIndex: currentRefreshIndex,
+            recommendedRefreshPage, reset: true, token: token, refreshIndex: currentRefreshIndex,
             previousRooms: previousRooms, previousPage: previousPage, previousHasMore: previousHasMore)
     }
     func loadMore() async {
         guard !requiresLogin, hasMore, !state.isLoading, !isLoadingMore else { return }
+        guard let token = loadAdmission.admit(.loadMore(cursor: "page:\(page)")) else { return }
         loadMoreMessage = nil
         isLoadingMore = true
-        await loadPage(page, reset: false, generation: generation, refreshIndex: refreshIndex, previousRooms: rooms,
+        await loadPage(
+            page, reset: false, token: token, refreshIndex: refreshIndex, previousRooms: rooms,
             previousPage: page, previousHasMore: hasMore)
     }
     private func loadPage(
-        _ targetPage: Int, reset: Bool, generation targetGeneration: Int, refreshIndex targetRefreshIndex: Int,
+        _ targetPage: Int, reset: Bool, token: FeedLoadToken, refreshIndex targetRefreshIndex: Int,
         previousRooms: [LiveRoom], previousPage: Int, previousHasMore: Bool) async {
+        var loadSucceeded = false
         defer {
-            if targetGeneration == generation {
+            loadAdmission.finish(token, succeeded: loadSucceeded)
+            if loadAdmission.isCurrent(token) {
                 isLoadingMore = false
                 isRefreshing = false
             }
@@ -195,7 +200,7 @@ nonisolated struct LiveFeedCategory: Hashable {
             for _ in 0..<3 {
                 let result = try await fetchPage(nextPage, refreshIndex: targetRefreshIndex)
                 try Task.checkCancellation()
-                guard targetGeneration == generation else { return }
+                guard loadAdmission.isCurrent(token) else { return }
                 updatedRooms = Self.appendingUnique(result.rooms, to: updatedRooms)
                 nextPage += 1
                 canContinue = result.hasMore && !result.rooms.isEmpty
@@ -205,7 +210,7 @@ nonisolated struct LiveFeedCategory: Hashable {
             if reset, updatedRooms.isEmpty, targetPage > 1, source == .recommended {
                 let fallback = try await fetchPage(1, refreshIndex: targetRefreshIndex)
                 try Task.checkCancellation()
-                guard targetGeneration == generation else { return }
+                guard loadAdmission.isCurrent(token) else { return }
                 updatedRooms = fallback.rooms
                 nextPage = 2
                 canContinue = fallback.hasMore
@@ -215,12 +220,13 @@ nonisolated struct LiveFeedCategory: Hashable {
             hasMore = canContinue
             if canContinue && updatedRooms.count == startingCount { loadMoreMessage = "暂未获取到新的直播间" }
             state = .loaded
+            loadSucceeded = true
             scheduleImagePrefetch(for: Array(updatedRooms.dropFirst(startingCount)))
             if reset, source == .recommended, selectedCategory == nil {
                 await LiveFeedWarmCache.shared.store(updatedRooms)
             }
         } catch {
-            guard targetGeneration == generation else { return }
+            guard loadAdmission.isCurrent(token) else { return }
             if Task.isCancelled || error is CancellationError {
                 state = previousRooms.isEmpty ? .idle : .loaded
             } else if reset, !previousRooms.isEmpty {

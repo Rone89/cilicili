@@ -356,6 +356,7 @@ actor DynamicFeedDiskSnapshotStore {
     private var topUploaderStripTask: Task<Void, Never>?
     var isLoggedIn: Bool { sessionStore.isLoggedIn }
     var hasMoreItems: Bool { hasMore }
+    var nextPaginationCursor: String { offset }
     init(
         api: BiliAPIClient, sessionStore: SessionStore, libraryStore: LibraryStore,
         contentFilter: DynamicFeedContentFilter, resourcePrefetchCoordinator: DynamicFeedResourcePrefetchCoordinator,
@@ -526,6 +527,7 @@ actor DynamicFeedDiskSnapshotStore {
     private let lifecycleCoordinator: DynamicFeedLifecycleCoordinator
     private var filterCancellable: AnyCancellable?
     private var loadRequestRevision = 0
+    private(set) var loadAdmission = FeedLoadAdmission()
     private var cachedInitialRefreshTask, activeRefreshTask: Task<Void, Never>?
     var hasMoreItems: Bool { lifecycleCoordinator.hasMoreItems }
     init(
@@ -555,26 +557,31 @@ actor DynamicFeedDiskSnapshotStore {
             prepareLoggedOutState()
             return
         }
-        loadRequestRevision &+= 1
-        let requestRevision = loadRequestRevision
+        let token = loadAdmission.supersedeAndAdmit(.initial)
+        loadRequestRevision = token.generation
+        let requestRevision = token.generation
+        var loadSucceeded = false
+        defer { loadAdmission.finish(token, succeeded: loadSucceeded) }
         if let cachedItems = await lifecycleCoordinator.cachedInitialPage() {
-            guard !Task.isCancelled, requestRevision == loadRequestRevision else { return }
+            guard !Task.isCancelled, loadAdmission.isCurrent(token) else { return }
             items = cachedItems
             state = .loaded
+            loadSucceeded = true
             refreshTopUploaderStrip()
             refreshCachedInitialPage(requestRevision: requestRevision)
             return
         }
-        guard !Task.isCancelled, requestRevision == loadRequestRevision else { return }
+        guard !Task.isCancelled, loadAdmission.isCurrent(token) else { return }
         state = .loading
         refreshTopUploaderStrip()
         do {
             let loadedItems = try await lifecycleCoordinator.loadInitialPage()
-            guard requestRevision == loadRequestRevision else { return }
+            guard loadAdmission.isCurrent(token) else { return }
             items = loadedItems
             state = .loaded
-        } catch is CancellationError { if requestRevision == loadRequestRevision { state = .idle } } catch {
-            if requestRevision == loadRequestRevision { state = .failed(error.localizedDescription) }
+            loadSucceeded = true
+        } catch is CancellationError { if loadAdmission.isCurrent(token) { state = .idle } } catch {
+            if loadAdmission.isCurrent(token) { state = .failed(error.localizedDescription) }
         }
     }
     func refresh() async {
@@ -586,8 +593,8 @@ actor DynamicFeedDiskSnapshotStore {
             await existingTask.value
             return
         }
-        loadRequestRevision &+= 1
-        let requestRevision = loadRequestRevision
+        let token = loadAdmission.supersedeAndAdmit(.refresh)
+        loadRequestRevision = token.generation
         cachedInitialRefreshTask?.cancel()
         cachedInitialRefreshTask = nil
         isRefreshing = true
@@ -595,22 +602,25 @@ actor DynamicFeedDiskSnapshotStore {
         refreshTopUploaderStrip()
         let task = Task { @MainActor [weak self] in
             guard let self else { return }
+            var refreshSucceeded = false
             defer {
-                if requestRevision == self.loadRequestRevision {
+                self.loadAdmission.finish(token, succeeded: refreshSucceeded)
+                if self.loadAdmission.isCurrent(token) {
                     self.isRefreshing = false
                     self.activeRefreshTask = nil
                 }
             }
             do {
                 let refreshedItems = try await self.lifecycleCoordinator.refreshPage()
-                guard requestRevision == self.loadRequestRevision else { return }
+                guard self.loadAdmission.isCurrent(token) else { return }
                 self.cellStore.invalidate()
                 self.items = refreshedItems
                 self.state = .loaded
+                refreshSucceeded = true
             } catch is CancellationError {
-                if requestRevision == self.loadRequestRevision { self.state = self.items.isEmpty ? .idle : .loaded }
+                if self.loadAdmission.isCurrent(token) { self.state = self.items.isEmpty ? .idle : .loaded }
             } catch {
-                if requestRevision == self.loadRequestRevision {
+                if self.loadAdmission.isCurrent(token) {
                     self.state = self.items.isEmpty ? .failed(error.localizedDescription) : .loaded
                 }
             }
@@ -629,17 +639,22 @@ actor DynamicFeedDiskSnapshotStore {
             return
         }
         guard lifecycleCoordinator.hasMoreItems, !state.isLoading, cachedInitialRefreshTask == nil else { return }
-        let requestRevision = loadRequestRevision
+        let rawCursor = lifecycleCoordinator.nextPaginationCursor
+        let cursor = rawCursor.isEmpty ? "count:\(items.count)" : rawCursor
+        guard let token = loadAdmission.admit(.loadMore(cursor: cursor)) else { return }
+        var loadSucceeded = false
+        defer { loadAdmission.finish(token, succeeded: loadSucceeded) }
         state = .loading
         do {
             let loadedItems = try await lifecycleCoordinator.loadMorePage()
-            guard requestRevision == loadRequestRevision else { return }
+            guard loadAdmission.isCurrent(token) else { return }
             items = loadedItems
             state = .loaded
-        } catch { if requestRevision == loadRequestRevision { state = .failed(error.localizedDescription) } }
+            loadSucceeded = true
+        } catch { if loadAdmission.isCurrent(token) { state = .failed(error.localizedDescription) } }
     }
     private func prepareLoggedOutState() {
-        loadRequestRevision &+= 1
+        loadRequestRevision = loadAdmission.supersede()
         cachedInitialRefreshTask?.cancel()
         cachedInitialRefreshTask = nil
         activeRefreshTask?.cancel()

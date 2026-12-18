@@ -38,7 +38,8 @@ nonisolated struct HomeFeedCoverPrefetchProfile: Equatable {
         String.biliThumbnailMaxPixelSide(fitting: size, scale: displayScale, maximumPixelLength: maximumPixelLength)
     }
     var cacheIdentity: String {
-        "\(style.rawValue)|\(Int(size.width.rounded()))x\(Int(size.height.rounded()))|\(displayScale)|\(maximumPixelLength)"
+        let quantized = RemoteImageSizeQuantizer.quantizedSize(size)
+        return "\(style.rawValue)|\(Int(quantized.width))x\(Int(quantized.height))|\(displayScale)|\(maximumPixelLength)"
     }
     static func make(layout: HomeFeedLayout, metrics: HomeFeedLayoutMetrics, displayScale: CGFloat)
         -> HomeFeedCoverPrefetchProfile
