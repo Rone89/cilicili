@@ -506,10 +506,33 @@ extension BiliAPIClient {
                 if let videoCodecid = codecPreference.videoCodecid(requestedQuality: requestedQuality) {
                     query["video_codecid"] = videoCodecid
                 }
-                let response: BiliResponse<PgcPlayURLResult> = try await get(
-                    base: baseURL, path: "/pgc/player/web/v2/playurl", query: WBISigner.sign(query, keys: keys),
-                    referer: referer, userAgent: userAgent(for: streamSource), cookieHeader: context.cookieHeader,
-                    cachePolicy: .reloadIgnoringLocalCacheData, priority: URLSessionTask.highPriority)
+                let signedQuery = WBISigner.sign(query, keys: keys)
+                let requestUserAgent = userAgent(for: streamSource)
+                let response: BiliResponse<PgcPlayURLResult>
+                if let bestFallbackData,
+                    PlayableFallbackDeadlineExperiment.allowsEarlyReturn(
+                        isEnabled: PlayableFallbackDeadlineExperiment.stored(), hasPlayableFallback: true)
+                {
+                    if let boundedResponse = try await PendingTaskDeadline.value(
+                        within: PlayableFallbackDeadlineExperiment.fullFallbackGraceNanoseconds,
+                        operation: { () async throws -> BiliResponse<PgcPlayURLResult> in
+                            try await self.get(
+                                base: self.baseURL, path: "/pgc/player/web/v2/playurl", query: signedQuery,
+                                referer: referer, userAgent: requestUserAgent, cookieHeader: context.cookieHeader,
+                                cachePolicy: .reloadIgnoringLocalCacheData, priority: URLSessionTask.highPriority)
+                        })
+                    {
+                        response = boundedResponse
+                    } else {
+                        return await applyingConfiguredHistoryAccount(
+                            to: bestFallbackData, playbackUserMID: context.currentUserMID)
+                    }
+                } else {
+                    response = try await get(
+                        base: baseURL, path: "/pgc/player/web/v2/playurl", query: signedQuery,
+                        referer: referer, userAgent: requestUserAgent, cookieHeader: context.cookieHeader,
+                        cachePolicy: .reloadIgnoringLocalCacheData, priority: URLSessionTask.highPriority)
+                }
                 try response.checkCode()
                 guard let data = response.payload?.videoInfo else { throw BiliAPIError.missingPayload }
                 if let code = data.code, code != 0 { throw BiliAPIError.api(code: code, message: data.message) }

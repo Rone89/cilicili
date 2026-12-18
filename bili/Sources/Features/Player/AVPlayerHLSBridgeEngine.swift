@@ -3611,8 +3611,17 @@ struct LocalHLSBridge: Sendable {
         return HLSRenditionBootstrapPayload(
             initializationData: nil, indexData: indexData, mode: strategy.fetchStrategy.logLabel)
     }
-    private nonisolated static func combinedBootstrapRange(initialization: HTTPByteRange, indexRange: HTTPByteRange)
-        -> HTTPByteRange? {
+    nonisolated static func bootstrapCombinedLimits(
+        environment: PlaybackEnvironment = .current
+    ) -> (maxRangeBytes: Int64, maxGapBytes: Int64) {
+        if environment.shouldPreferConservativePlayback {
+            return (maxBootstrapCombinedRangeBytes, maxBootstrapCombinedGapBytes)
+        }
+        return (maxWiFiBootstrapCombinedRangeBytes, maxWiFiBootstrapCombinedGapBytes)
+    }
+    nonisolated static func combinedBootstrapRange(
+        initialization: HTTPByteRange, indexRange: HTTPByteRange, environment: PlaybackEnvironment = .current
+    ) -> HTTPByteRange? {
         guard initialization.length > 0, indexRange.length > 0 else { return nil }
         let lowerBound = min(initialization.start, indexRange.start)
         let upperBound = max(initialization.endInclusive, indexRange.endInclusive)
@@ -3624,7 +3633,8 @@ struct LocalHLSBridge: Sendable {
             gap = initialization.start - indexRange.endInclusive - 1
         } else { gap = 0 }
         let combinedLength = upperBound - lowerBound + 1
-        guard gap <= maxBootstrapCombinedGapBytes, combinedLength <= maxBootstrapCombinedRangeBytes else { return nil }
+        let limits = bootstrapCombinedLimits(environment: environment)
+        guard gap <= limits.maxGapBytes, combinedLength <= limits.maxRangeBytes else { return nil }
         return HTTPByteRange(start: lowerBound, endInclusive: upperBound)
     }
     private nonisolated static func dataSlice(for range: HTTPByteRange, in data: Data, baseRange: HTTPByteRange)
@@ -3640,6 +3650,8 @@ struct LocalHLSBridge: Sendable {
     }
     private nonisolated static let maxBootstrapCombinedRangeBytes: Int64 = 256 * 1024
     private nonisolated static let maxBootstrapCombinedGapBytes: Int64 = 32 * 1024
+    private nonisolated static let maxWiFiBootstrapCombinedRangeBytes: Int64 = 512 * 1024
+    private nonisolated static let maxWiFiBootstrapCombinedGapBytes: Int64 = 64 * 1024
     fileprivate nonisolated static func fetchByteRange(_ range: HTTPByteRange, from url: URL, headers: [String: String])
         async throws -> Data {
         try await VideoRangeCache.shared.cachedOrFetch(url: url, range: range) {

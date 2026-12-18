@@ -1725,6 +1725,90 @@ struct AccountLibraryListPage: View {
     }
 }
 
+nonisolated enum FavoriteFolderPaginationPolicy {
+    static let prefetchThreshold = 6
+
+    static func prefetchTriggerIDs(
+        for visibleIDs: [String],
+        threshold: Int = prefetchThreshold
+    ) -> Set<String> {
+        AccountHistoryPaginationPolicy.prefetchTriggerIDs(for: visibleIDs, threshold: threshold)
+    }
+
+    static func shouldTriggerPrefetch(
+        currentID: String,
+        prefetchTriggerIDs: Set<String>,
+        usesLocalArrangement: Bool,
+        hasMore: Bool,
+        isLoading: Bool
+    ) -> Bool {
+        guard !usesLocalArrangement, hasMore, !isLoading else { return false }
+        return prefetchTriggerIDs.contains(currentID)
+    }
+}
+
+nonisolated struct FavoriteFolderContentSnapshot: Equatable {
+    let entries: [AccountVideoEntry]
+    let prefetchTriggerIDs: Set<String>
+    let usesLocalArrangement: Bool
+
+    static let empty = FavoriteFolderContentSnapshot(
+        entries: [], prefetchTriggerIDs: [], usesLocalArrangement: false)
+}
+
+private struct FavoriteFolderLoadMoreFooterRow: View {
+    let loadMoreState: LoadingState
+    let refreshErrorMessage: String?
+    let hasMore: Bool
+    let usesLocalArrangement: Bool
+    let isSearching: Bool
+    let onRetryRefresh: () -> Void
+    let onLoadMore: () -> Void
+
+    var body: some View {
+        Group {
+            if loadMoreState.isLoading {
+                HStack(spacing: 10) {
+                    ProgressView().controlSize(.small)
+                    Text("正在加载更多收藏").font(.subheadline).foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, minHeight: AccountLibraryPresentationPolicy.minimumControlSide)
+            } else if let refreshErrorMessage {
+                LibraryErrorRow(title: "收藏夹同步失败", message: refreshErrorMessage, retry: onRetryRefresh)
+            } else if case .failed(let message) = loadMoreState {
+                LibraryErrorRow(title: "更多收藏加载失败", message: message, retry: onLoadMore)
+            } else if hasMore {
+                if usesLocalArrangement {
+                    Button {
+                        Haptics.light()
+                        onLoadMore()
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "arrow.down.circle")
+                            Text(isSearching ? "加载更多收藏后继续搜索" : "加载更多收藏后继续排序")
+                        }
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.primary)
+                        .frame(maxWidth: .infinity, minHeight: AccountLibraryPresentationPolicy.minimumControlSide)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier(
+                        isSearching ? "library.favorite.search.loadMore" : "library.favorite.sort.loadMore")
+                } else {
+                    HStack(spacing: 10) {
+                        ProgressView().controlSize(.small)
+                        Text("正在加载更多收藏").font(.subheadline).foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: AccountLibraryPresentationPolicy.minimumControlSide)
+                    .onAppear(perform: onLoadMore)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: AccountLibraryPresentationPolicy.minimumControlSide)
+    }
+}
+
 struct FavoriteFolderContentPage: View {
     let folder: FavoriteFolder
     @ObservedObject var viewModel: MineViewModel
@@ -1737,10 +1821,12 @@ struct FavoriteFolderContentPage: View {
     @State private var sortOrder: LibraryVideoOrder = .original
     @State private var rowActionNotice: SearchActionFeedbackNotice?
     var body: some View {
-        let arrangedItems = visibleItems
+        let snapshot = viewModel.favoriteFolderSnapshot(
+            folderID: folder.id, sortOrder: sortOrder, query: normalizedSearch)
+        let arrangedItems = snapshot.entries
         List(selection: managementEnabled ? $selectedIDs : nil) {
             Section {
-                content(arrangedItems)
+                content(arrangedItems, snapshot: snapshot)
             } header: {
                 if isSearching {
                     Text("仅搜索已加载的 \(items.count) 个内容").accessibilityIdentifier("library.favorite.search.scope")
@@ -1806,7 +1892,9 @@ struct FavoriteFolderContentPage: View {
                 if state == .idle, sessionStore.isLoggedIn, items.isEmpty, !state.isLoading { await reload() }
             }.refreshable { await reload() }
     }
-    @ViewBuilder private func content(_ arrangedItems: [AccountVideoEntry]) -> some View {
+    @ViewBuilder private func content(
+        _ arrangedItems: [AccountVideoEntry], snapshot: FavoriteFolderContentSnapshot
+    ) -> some View {
         if !sessionStore.isLoggedIn {
             LibraryEmptyRow(title: "登录后同步账号收藏", systemImage: "star")
         } else if items.isEmpty && state.isLoading {
@@ -1837,32 +1925,33 @@ struct FavoriteFolderContentPage: View {
                         await viewModel.libraryManagement.perform(entries: [item], source: folder, action: .remove)
                         await reload()
                     }
-                }.task {
-                    if !usesLocalArrangement { await viewModel.loadMoreFavoriteFolderIfNeeded(folder, current: item) }
+                }.onAppear {
+                    if !snapshot.usesLocalArrangement {
+                        viewModel.requestFavoriteFolderPrefetchIfNeeded(
+                            folder: folder, currentID: item.id, sortOrder: sortOrder, query: normalizedSearch)
+                    }
                 }
             }
             let loadMoreState = viewModel.favoriteFolderLoadMoreStates[folder.id] ?? .idle
-            if state.isLoading {
-                LibraryLoadingRow(title: "正在同步收藏夹")
-            } else if loadMoreState.isLoading {
-                LibraryLoadingRow(title: "正在加载更多收藏")
-            } else if case .failed(let message) = state {
-                LibraryErrorRow(title: "收藏夹同步失败", message: message) { Task { await reload() } }
-            } else if case .failed(let message) = loadMoreState {
-                LibraryErrorRow(title: "更多收藏加载失败", message: message) {
-                    Task { await viewModel.loadMoreFavoriteFolder(folder) }
-                }
-            } else if viewModel.favoriteFolderHasMore[folder.id] == true {
-                if usesLocalArrangement {
-                    Button(isSearching ? "加载更多收藏后继续搜索" : "加载更多收藏后继续排序") {
-                        Task { await viewModel.loadMoreFavoriteFolder(folder) }
-                    }.accessibilityIdentifier(
-                        isSearching ? "library.favorite.search.loadMore" : "library.favorite.sort.loadMore")
-                } else {
-                    LibraryLoadMoreTriggerRow(title: "正在加载更多收藏") {
-                        Task { await viewModel.loadMoreFavoriteFolder(folder) }
-                    }
-                }
+            let refreshErrorMessage: String? = {
+                if case .failed(let message) = state { return message }
+                return nil
+            }()
+            let hasLoadMoreFailure: Bool = {
+                if case .failed = loadMoreState { return true }
+                return false
+            }()
+            if loadMoreState.isLoading || refreshErrorMessage != nil || hasLoadMoreFailure
+                || viewModel.favoriteFolderHasMore[folder.id] == true
+            {
+                FavoriteFolderLoadMoreFooterRow(
+                    loadMoreState: loadMoreState,
+                    refreshErrorMessage: refreshErrorMessage,
+                    hasMore: viewModel.favoriteFolderHasMore[folder.id] == true,
+                    usesLocalArrangement: snapshot.usesLocalArrangement,
+                    isSearching: isSearching,
+                    onRetryRefresh: { Task { await reload() } },
+                    onLoadMore: { viewModel.requestFavoriteFolderLoadMore(folder) })
             }
         }
     }

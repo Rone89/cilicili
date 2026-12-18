@@ -291,4 +291,102 @@ final class VideoStartupP0OptimizationTests: XCTestCase {
         defaults.set(false, forKey: PlayableFallbackDeadlineExperiment.storageKey)
         XCTAssertFalse(PlayableFallbackDeadlineExperiment.stored(in: defaults))
     }
+
+    func testHomeFeedPaginationSentinelTriggersWindowAndLastCell() throws {
+        let cells = try (1...20).map { index -> HomeVideoCellModel in
+            let video = try JSONDecoder.bili.decode(
+                VideoItem.self, from: Data(#"{"aid":\#(index),"bvid":"BV1Home\#(index)","cid":\#(index),"title":"V\#(index)"}"#.utf8))
+            return HomeVideoCellModel(video: video, index: index - 1)
+        }
+        let ids = HomeFeedPaginationSentinel.triggerIDs(in: cells, window: 6)
+        XCTAssertEqual(ids, Set(["BV1Home15", "BV1Home20"]))
+        XCTAssertEqual(HomeFeedPaginationSentinel.triggerIDs(in: Array(cells.prefix(1)), window: 6), Set(["BV1Home1"]))
+        XCTAssertTrue(HomeFeedPaginationSentinel.triggerIDs(in: [], window: 6).isEmpty)
+    }
+
+    func testFavoriteFolderPaginationPolicyPrefetchWindow() {
+        let ids = (1...20).map { "BV\($0)" }
+        let triggers = FavoriteFolderPaginationPolicy.prefetchTriggerIDs(for: ids)
+        XCTAssertEqual(triggers, Set(["BV15", "BV16", "BV17", "BV18", "BV19", "BV20"]))
+        XCTAssertTrue(
+            FavoriteFolderPaginationPolicy.shouldTriggerPrefetch(
+                currentID: "BV15", prefetchTriggerIDs: triggers, usesLocalArrangement: false,
+                hasMore: true, isLoading: false))
+        XCTAssertFalse(
+            FavoriteFolderPaginationPolicy.shouldTriggerPrefetch(
+                currentID: "BV14", prefetchTriggerIDs: triggers, usesLocalArrangement: false,
+                hasMore: true, isLoading: false))
+        XCTAssertFalse(
+            FavoriteFolderPaginationPolicy.shouldTriggerPrefetch(
+                currentID: "BV20", prefetchTriggerIDs: triggers, usesLocalArrangement: true,
+                hasMore: true, isLoading: false))
+    }
+
+    @MainActor func testVideoPlaybackStandbyPoolPrepareKeyAndCIDScopedClear() {
+        XCTAssertEqual(
+            VideoPlaybackStandbyPool.prepareKey(bvid: "BV1abc", cid: 123, pgcEpisodeID: nil, cdnPreference: .automatic),
+            "BV1abc|123|automatic")
+        XCTAssertEqual(
+            VideoPlaybackStandbyPool.prepareKey(bvid: "", cid: nil, pgcEpisodeID: 9988, cdnPreference: .automatic),
+            "pgc:9988|0|automatic")
+
+        let pool = VideoPlaybackStandbyPool(entryTTL: 10)
+        let variant = PlayVariant(
+            quality: 80, title: "1080P",
+            videoURL: URL(string: "https://cdn.example.com/v80.m4s"),
+            audioURL: URL(string: "https://cdn.example.com/a.m4s"),
+            videoStream: nil, audioStream: nil,
+            codec: "avc1", resolution: "1920x1080", frameRate: "60",
+            bandwidth: 4_000_000, isHDR: false, badge: nil)
+        let p2Player = PlayerStateViewModel(
+            videoURL: variant.videoURL, audioURL: variant.audioURL, title: "P2",
+            referer: "https://www.bilibili.com/video/BVmulti", metricsID: "BVmulti")
+        pool.storeForTesting(
+            bvid: "BVmulti", cid: 202, variant: variant, cdnPreference: .automatic,
+            playerViewModel: p2Player, createdAt: 100)
+
+        // Clearing P1 (cid 101) must NOT evict pre-decoded P2 (cid 202) of the same bvid.
+        pool.clearIfHolding(bvid: "BVmulti", cid: 101, reason: "incompatibleAdoption")
+        XCTAssertTrue(pool.hasActiveEntry)
+        XCTAssertFalse(p2Player.isTerminated)
+
+        pool.clearIfHolding(bvid: "BVmulti", cid: 202, reason: "incompatibleAdoption")
+        XCTAssertFalse(pool.hasActiveEntry)
+        XCTAssertTrue(p2Player.isTerminated)
+    }
+
+    func testHLSBootstrapCombinedLimitsExpandOnWiFiAndStayConservativeOnCellular() {
+        let wifiEnv = PlaybackEnvironment(
+            networkClass: .wifi, isLowPowerModeEnabled: false, isThermallyConstrained: false,
+            thermalPressure: .nominal)
+        let cellEnv = PlaybackEnvironment(
+            networkClass: .cellular, isLowPowerModeEnabled: false, isThermallyConstrained: false,
+            thermalPressure: .nominal)
+        let wifiLimits = LocalHLSBridge.bootstrapCombinedLimits(environment: wifiEnv)
+        let cellLimits = LocalHLSBridge.bootstrapCombinedLimits(environment: cellEnv)
+        XCTAssertEqual(wifiLimits.maxRangeBytes, 512 * 1024)
+        XCTAssertEqual(wifiLimits.maxGapBytes, 64 * 1024)
+        XCTAssertEqual(cellLimits.maxRangeBytes, 256 * 1024)
+        XCTAssertEqual(cellLimits.maxGapBytes, 32 * 1024)
+
+        let initRange = HTTPByteRange(start: 0, endInclusive: 1023)
+        let largeSidx = HTTPByteRange(start: 40_000, endInclusive: 380_000)
+        XCTAssertNotNil(
+            LocalHLSBridge.combinedBootstrapRange(
+                initialization: initRange, indexRange: largeSidx, environment: wifiEnv))
+        XCTAssertNil(
+            LocalHLSBridge.combinedBootstrapRange(
+                initialization: initRange, indexRange: largeSidx, environment: cellEnv))
+    }
+
+    func testInitialDanmakuPrefetchDelayIsZeroOnWiFiAnd120msConservative() {
+        let wifiEnv = PlaybackEnvironment(
+            networkClass: .wifi, isLowPowerModeEnabled: false, isThermallyConstrained: false,
+            thermalPressure: .nominal)
+        let cellEnv = PlaybackEnvironment(
+            networkClass: .cellular, isLowPowerModeEnabled: false, isThermallyConstrained: false,
+            thermalPressure: .nominal)
+        XCTAssertEqual(VideoDetailViewModel.initialDanmakuPrefetchDelayNanoseconds(environment: wifiEnv), 0)
+        XCTAssertEqual(VideoDetailViewModel.initialDanmakuPrefetchDelayNanoseconds(environment: cellEnv), 120_000_000)
+    }
 }

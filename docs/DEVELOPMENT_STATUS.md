@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 本地处于 `2.2.3`（Build `1055`，含 Build `1041`–`1055` 全部本地提交，未推送远端）；远端 `origin/main` 与标签 `v2.2.3` 位于 Build `1040`
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 本地处于 `2.2.3`（Build `1056`，含 Build `1041`–`1056` 全部本地提交，未推送远端）；远端 `origin/main` 与标签 `v2.2.3` 位于 Build `1040`
 - **最新已发布版本**：`2.2.3`（Build `1040`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.3
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`24.15 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`482b62ebe6569c1cba7b6ac7633729d641bce306ae8a77e8f9dbd914ea6cff86`）
 - **开发环境与约束**：
@@ -16,6 +16,26 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.3）
+
+### 本轮更新（2026-12-19：极致加载速度第三波——首页/收藏夹无感预取、PGC 番剧极速链路、连播预解码与 4K 合并/弹幕去等待，Build 1056）
+- **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1056`。
+- **已实现改动**：
+  1. **首页与收藏夹全面对齐无感预取与稳态分页**（`HomeViewModel.swift`、`HomeFeedCards.swift`、`AccountLibraryManagement.swift`、`MineViewModel.swift`）：
+     - **首页推荐**：暴露 `HomeViewModel.paginationPrefetchWindow = 6` 并新增 `HomeFeedPaginationSentinel.triggerIDs(in:window:)`，在单列、单列多网格与双列布局中同时挂载提前 6 张哨兵与末项兜底（此前视图层硬编码仅 `cells.last?.id`）。
+     - **收藏夹内容页**：保留单页 `20` 条与现有契约兼容，接入 `FavoriteFolderPaginationPolicy`（倒数第 `6` 条提前预取）、`FeedLoadAdmission` 代数替换/去重/失败重试、排序/搜索缓存快照 `FavoriteFolderContentSnapshot`、`RemoteImageCache.shared.prefetch` 封面预取（`288 × thumbnailHeight`），以及固定 `44pt` 高度的 `FavoriteFolderLoadMoreFooterRow`（移除行级 `.task`）。
+  2. **打通番剧（PGC）极速链路**（`VideoPlaybackStandbyPool.swift`、`VideoDetailPlayerLifecycleAndOrder.swift`、`RootTabView.swift`、`BiliAPIClient+VideoPlayback.swift`）：
+     - 移除 `VideoPlaybackStandbyPool.prewarmOnPress` 对 `!video.isPGCEpisode` 的限制，支持从 `VideoPreloadCenter.cachedPgcResolvedVideo` 解析并预解码 PGC 剧集，新增 `overrideCID` 与精准按 `(bvid, cid)` 清理的 `clearIfHolding(bvid:cid:reason:)` 防止切分 P/续播误清下一分 P 待机实例。
+     - 为 `fetchPgcPlayURL` 接入 `PlayableFallbackDeadlineExperiment`（`650ms` 限时），在已拿到可播流时对后续慢编码请求施加 `PendingTaskDeadline` 保护，超时立即返回已有可播流。
+  3. **接通连播 `postFirstFrameNext` 预解码 + Wi-Fi `init+sidx` 放宽至 `512 KB / 64 KB` + 弹幕首段去等待**（`VideoDetailPlayURLActions.swift`、`AVPlayerHLSBridgeEngine.swift`、`VideoDetailDanmakuActions.swift`）：
+     - `scheduleNextSequencePreloadAfterFirstFrameIfNeeded` 在下一分 P、UGC 合集下一集与番剧下一集完成 `PlayURL` 预取后，触发 `VideoPlaybackStandbyPool.prewarmOnPress(..., trigger: .postFirstFrameNext)`（严格受 Wi-Fi/电量/热状态/自动播放策略门控）。
+     - `LocalHLSBridge.bootstrapCombinedLimits` 在 Wi-Fi 非省流模式下将 `init+sidx` 合并抓取上限从 `256 KB / 32 KB` 放宽至 `512 KB / 64 KB`（保守网络保持不变），减少长视频与 4K 的二次串行 Range RTT。
+     - `VideoDetailViewModel.initialDanmakuPrefetchDelayNanoseconds` 在 Wi-Fi 非省流模式下由 `120ms` 降至 `0`（低优请求立即启动）。
+  4. **补充单元测试**（`biliTests/VideoStartupP0OptimizationTests.swift`）：
+     - 新增 5 项单测覆盖 `HomeFeedPaginationSentinel`、`FavoriteFolderPaginationPolicy`、`VideoPlaybackStandbyPool.prepareKey` 与按 `cid` 隔离清理、`LocalHLSBridge.bootstrapCombinedLimits` 与 `combinedBootstrapRange`，以及 `initialDanmakuPrefetchDelayNanoseconds`。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1056`）：
+  - **单元测试**（`iPhone Duo` 模拟器，iOS 27.1，`-parallel-testing-enabled NO`）：9 组目标测试集共 **114/114 PASSED**（`** TEST SUCCEEDED **`，0 失败）：`VideoStartupP0OptimizationTests`（17/17）、`AccountHistoryRouteTests`（16/16）、`P0PerformanceAndDiagnosticsTests`（8/8）、`HomeConsecutivePullRefreshTests`（4/4）、`AVPlayerStartupPathOptimizationExperimentTests`（21/21）、`PlaybackStartupRequestSchedulingTests`（29/29）、`HLSBridgeRemoteFailureTests`（6/6）、`HLSPlaybackTransferSchedulerTests`（10/10）及 `BiliAPIClientRequestContractTests` 的 3 项收藏夹/PGC 契约测试（3/3）。
+- **待设备验收**：
+  - 待安装 Build `2.2.3 (1056)` 至真机 `RCe2027` 实测首页与收藏夹连续下滑预取衔接、番剧冷启与切集速度、多分 P/合集连播接管、4K/长视频起播耗时及 Wi-Fi 首帧后弹幕出现速度。
 
 ### 本轮更新（2026-12-19：优化观看记录下滑加载与分组渲染，消除卡顿抽搐，Build 1055）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1055`。

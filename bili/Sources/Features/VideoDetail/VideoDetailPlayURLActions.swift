@@ -432,6 +432,8 @@ extension VideoDetailViewModel {
                 let action = VideoPlaybackCompletionResolver.resolve(
                     order: .listOrder, detail: self.detail, selectedCID: cid, pgcSeasonInfo: cachedSeason,
                     relatedVideos: [])
+                let cookieHeader = self.sessionStore.cookieHeader()
+                let autoplayEnabled = self.libraryStore.videoDetailAutoplayEnabled
                 switch action {
                 case .selectPage(let nextPage):
                     let pageNumber = (nextPage.page ?? 1) > 1 ? nextPage.page : nil
@@ -439,15 +441,36 @@ extension VideoDetailViewModel {
                         bvid: bvid, cid: nextPage.cid, page: pageNumber, api: api, preferredQuality: preferredQuality,
                         targetPreferredQuality: targetQuality, cdnPreference: cdnPreference, priority: .utility,
                         preloadSource: "nextPage")
+                    guard !Task.isCancelled, !self.isPlaybackInvalidatedForNavigation, self.detail.bvid == bvid,
+                        self.selectedCID == cid, self.playbackContentMode == .video
+                    else { return }
+                    VideoPlaybackStandbyPool.shared.prewarmOnPress(
+                        video: self.detail, preferredQuality: preferredQuality, cdnPreference: cdnPreference,
+                        cookieHeader: cookieHeader, autoplayEnabled: autoplayEnabled,
+                        trigger: .postFirstFrameNext, overrideCID: nextPage.cid)
                 case .selectUgcSeasonEpisode(let nextVideo):
                     await VideoPreloadCenter.shared.preloadPlayInfo(
                         nextVideo, api: api, preferredQuality: preferredQuality, targetPreferredQuality: targetQuality,
                         cdnPreference: cdnPreference, priority: .utility, warmsMedia: true,
                         mediaWarmupMode: .routePlanOnly, mediaWarmupDelay: 0.1, preloadSource: "nextEpisode")
+                    guard !Task.isCancelled, !self.isPlaybackInvalidatedForNavigation, self.detail.bvid == bvid,
+                        self.selectedCID == cid, self.playbackContentMode == .video
+                    else { return }
+                    VideoPlaybackStandbyPool.shared.prewarmOnPress(
+                        video: nextVideo, preferredQuality: preferredQuality, cdnPreference: cdnPreference,
+                        cookieHeader: cookieHeader, autoplayEnabled: autoplayEnabled,
+                        trigger: .postFirstFrameNext)
                 case .selectPgcEpisode(let nextVideo):
                     await VideoPreloadCenter.shared.preloadPGCEpisode(
                         nextVideo, api: api, preferredQuality: preferredQuality, targetPreferredQuality: targetQuality,
                         cdnPreference: cdnPreference, priority: .utility)
+                    guard !Task.isCancelled, !self.isPlaybackInvalidatedForNavigation, self.detail.bvid == bvid,
+                        self.selectedCID == cid, self.playbackContentMode == .video
+                    else { return }
+                    VideoPlaybackStandbyPool.shared.prewarmOnPress(
+                        video: nextVideo, preferredQuality: preferredQuality, cdnPreference: cdnPreference,
+                        cookieHeader: cookieHeader, autoplayEnabled: autoplayEnabled,
+                        trigger: .postFirstFrameNext)
                 case .pause, .replayCurrent, .selectRelatedVideo:
                     break
                 }

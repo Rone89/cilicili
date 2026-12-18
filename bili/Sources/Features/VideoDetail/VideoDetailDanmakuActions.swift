@@ -44,10 +44,17 @@ extension VideoDetailViewModel {
             self.scheduleDanmakuSegments(cid: cid, around: currentPlaybackTime, force: false, generation: generation)
         }
     }
+    nonisolated static func initialDanmakuPrefetchDelayNanoseconds(
+        environment: PlaybackEnvironment = .current
+    ) -> UInt64 {
+        environment.shouldPreferConservativePlayback ? 120_000_000 : 0
+    }
     private func prefetchInitialDanmakuSegmentIfEligible(cid: Int, around playbackTime: TimeInterval, generation: Int) {
         danmakuPrefetchTask?.cancel()
         let initialSegment = danmakuSegmentIndex(for: playbackTime)
-        let conservative = PlaybackEnvironment.current.shouldPreferConservativePlayback
+        let environment = PlaybackEnvironment.current
+        let conservative = environment.shouldPreferConservativePlayback
+        let delayNanoseconds = Self.initialDanmakuPrefetchDelayNanoseconds(environment: environment)
         let api = api
         danmakuPrefetchTask = Task(priority: .utility) { [weak self] in
             let alreadyCached = await DanmakuResourceCache.shared.hasCachedDanmaku(
@@ -60,8 +67,10 @@ extension VideoDetailViewModel {
                 return
             }
             guard !conservative else { return }
-            try? await Task.sleep(nanoseconds: 120_000_000)
-            guard !Task.isCancelled else { return }
+            if delayNanoseconds > 0 {
+                try? await Task.sleep(nanoseconds: delayNanoseconds)
+                guard !Task.isCancelled else { return }
+            }
             let stillValid = self.map {
                 !$0.isPlaybackInvalidatedForNavigation && $0.selectedCID == cid && $0.isDanmakuEnabled
                     && $0.danmakuLoadGeneration == generation

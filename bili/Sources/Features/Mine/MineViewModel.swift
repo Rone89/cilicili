@@ -40,6 +40,12 @@ import Foundation
     private var cachedHistorySnapshot: (key: HistorySnapshotCacheKey, snapshot: AccountHistorySectionSnapshot)?
     private var pausedHistoryFilterKeys = Set<String>()
     private var favoriteFolderPages: [Int: Int] = [:]
+    private var favoriteFolderLoadAdmissions: [Int: FeedLoadAdmission] = [:]
+    private var favoriteFolderLoadMoreTasks: [Int: Task<Void, Never>] = [:]
+    private var favoriteFolderLoadMoreTaskTokens: [Int: UUID] = [:]
+    private var favoriteFolderCoverPrefetchTasks: [Int: Task<Void, Never>] = [:]
+    private var favoriteFolderDataRevisions: [Int: Int] = [:]
+    private var cachedFavoriteFolderSnapshots: [Int: (key: FavoriteFolderSnapshotCacheKey, snapshot: FavoriteFolderContentSnapshot)] = [:]
     private var managedLibraryIdentity: [BiliAccountPurpose: String] = [:]
     private var managedLibraryRevision: [String: Int] = [:]
     private struct HistorySnapshotCacheKey: Equatable {
@@ -49,9 +55,16 @@ import Foundation
         let timestampTitle: String
         let dayStart: Date
     }
+    private struct FavoriteFolderSnapshotCacheKey: Equatable {
+        let revision: Int
+        let sortOrder: LibraryVideoOrder
+        let query: String
+    }
     deinit {
         historyLoadMoreTask?.cancel()
         historyCoverPrefetchTask?.cancel()
+        favoriteFolderLoadMoreTasks.values.forEach { $0.cancel() }
+        favoriteFolderCoverPrefetchTasks.values.forEach { $0.cancel() }
     }
     init(api: BiliAPIClient, sessionStore: SessionStore) {
         self.libraryManagement = AccountLibraryManagementController(api: api)
@@ -173,11 +186,15 @@ import Foundation
         let revision = api.libraryStore.accountFavoriteChangeRevision
         let identity = api.requestSnapshot(purpose: .interaction)
         guard sessionStore.isLoggedIn else { return }
-        favoriteFolderEntryStates[folder.id] = .loading
-        favoriteFolderLoadMoreStates[folder.id] = .idle
+        favoriteFolderLoadMoreTasks.removeValue(forKey: folder.id)?.cancel()
+        favoriteFolderLoadMoreTaskTokens.removeValue(forKey: folder.id)
+        var admission = favoriteFolderLoadAdmissions[folder.id] ?? FeedLoadAdmission()
+        let token = admission.supersedeAndAdmit(.refresh)
+        favoriteFolderLoadAdmissions[folder.id] = admission
+        if favoriteFolderEntryStates[folder.id] != .loading {
+            favoriteFolderEntryStates[folder.id] = .loading
+        }
         let loadedPages = max(favoriteFolderPages[folder.id] ?? 1, 1)
-        favoriteFolderPages[folder.id] = 1
-        favoriteFolderHasMore[folder.id] = false
         do {
             var entries: [AccountVideoEntry] = []
             var more = false
@@ -185,31 +202,39 @@ import Foundation
             for number in 1...loadedPages {
                 let page = try await api.fetchFavoriteFolderVideoPage(
                     folderID: folder.id, page: number, pageSize: accountLibraryPageSize)
-                guard await libraryReadMayApply(identity: identity, revision: revision, purpose: .interaction) else {
-                    return
-                }
+                guard favoriteFolderLoadAdmissions[folder.id]?.isCurrent(token) == true,
+                    await libraryReadMayApply(identity: identity, revision: revision, purpose: .interaction)
+                else { return }
                 entries = Self.appendingUnique(page.entries, to: entries)
                 more = page.hasMore
                 finalPage = number
                 if !more { break }
             }
-            guard await libraryReadMayApply(identity: identity, revision: revision, purpose: .interaction) else {
-                return
-            }
+            guard favoriteFolderLoadAdmissions[folder.id]?.isCurrent(token) == true,
+                await libraryReadMayApply(identity: identity, revision: revision, purpose: .interaction)
+            else { return }
             let folders = try await api.fetchFavoriteFolders()
-            guard await libraryReadMayApply(identity: identity, revision: revision, purpose: .interaction) else {
-                return
-            }
+            guard favoriteFolderLoadAdmissions[folder.id]?.isCurrent(token) == true,
+                await libraryReadMayApply(identity: identity, revision: revision, purpose: .interaction)
+            else { return }
+            favoriteFolderLoadAdmissions[folder.id]?.finish(token, succeeded: true)
             favoriteFolders = folders
             libraryManagement.setDisplayedContext(identity, purpose: .interaction)
+            favoriteFolderDataRevisions[folder.id, default: 0] &+= 1
+            cachedFavoriteFolderSnapshots.removeValue(forKey: folder.id)
             favoriteFolderEntries[folder.id] = entries
-            favoriteFolderHasMore[folder.id] = more
+            if favoriteFolderHasMore[folder.id] != more { favoriteFolderHasMore[folder.id] = more }
+            if favoriteFolderLoadMoreStates[folder.id] != .idle { favoriteFolderLoadMoreStates[folder.id] = .idle }
             favoriteFolderPages[folder.id] = finalPage
             favoriteFolderEntryStates[folder.id] = .loaded
+            scheduleFavoriteFolderCoverPrefetch(folderID: folder.id, entries: entries)
         } catch {
-            if await libraryReadMayApply(identity: identity, revision: revision, purpose: .interaction) {
-                favoriteFolderEntryStates[folder.id] = .failed(error.localizedDescription)
-            }
+            guard favoriteFolderLoadAdmissions[folder.id]?.isCurrent(token) == true,
+                await libraryReadMayApply(identity: identity, revision: revision, purpose: .interaction)
+            else { return }
+            favoriteFolderLoadAdmissions[folder.id]?.finish(token, succeeded: false)
+            if error is CancellationError || Task.isCancelled { return }
+            favoriteFolderEntryStates[folder.id] = .failed(error.localizedDescription)
         }
     }
     func isHistoryAutoLoadPaused(filter: AccountHistoryFilter, query: String) -> Bool {
@@ -385,8 +410,73 @@ import Foundation
             setHistoryLoadMoreStateIfChanged(.failed(error.localizedDescription))
         }
     }
+    func favoriteFolderSnapshot(
+        folderID: Int, sortOrder: LibraryVideoOrder, query: String
+    ) -> FavoriteFolderContentSnapshot {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let key = FavoriteFolderSnapshotCacheKey(
+            revision: favoriteFolderDataRevisions[folderID] ?? 0, sortOrder: sortOrder, query: trimmed)
+        if let cached = cachedFavoriteFolderSnapshots[folderID], cached.key == key {
+            return cached.snapshot
+        }
+        let entries = favoriteFolderEntries[folderID] ?? []
+        let arranged = sortOrder.arrange(entries, query: trimmed)
+        let snapshot = FavoriteFolderContentSnapshot(
+            entries: arranged,
+            prefetchTriggerIDs: FavoriteFolderPaginationPolicy.prefetchTriggerIDs(for: arranged.map(\.id)),
+            usesLocalArrangement: !trimmed.isEmpty || sortOrder != .original)
+        cachedFavoriteFolderSnapshots[folderID] = (key, snapshot)
+        return snapshot
+    }
+    func requestFavoriteFolderPrefetchIfNeeded(
+        folder: FavoriteFolder, currentID: String, sortOrder: LibraryVideoOrder, query: String
+    ) {
+        let snapshot = favoriteFolderSnapshot(folderID: folder.id, sortOrder: sortOrder, query: query)
+        let isLoading =
+            (favoriteFolderEntryStates[folder.id]?.isLoading ?? false)
+            || (favoriteFolderLoadMoreStates[folder.id]?.isLoading ?? false)
+        guard FavoriteFolderPaginationPolicy.shouldTriggerPrefetch(
+            currentID: currentID,
+            prefetchTriggerIDs: snapshot.prefetchTriggerIDs,
+            usesLocalArrangement: snapshot.usesLocalArrangement,
+            hasMore: favoriteFolderHasMore[folder.id] == true,
+            isLoading: isLoading)
+        else { return }
+        requestFavoriteFolderLoadMore(folder)
+    }
+    func requestFavoriteFolderLoadMore(_ folder: FavoriteFolder) {
+        guard favoriteFolderLoadMoreTasks[folder.id] == nil,
+            sessionStore.isLoggedIn,
+            favoriteFolderHasMore[folder.id] == true,
+            !(favoriteFolderEntryStates[folder.id]?.isLoading ?? false),
+            !(favoriteFolderLoadMoreStates[folder.id]?.isLoading ?? false)
+        else { return }
+        let token = UUID()
+        favoriteFolderLoadMoreTaskTokens[folder.id] = token
+        favoriteFolderLoadMoreTasks[folder.id] = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                if self.favoriteFolderLoadMoreTaskTokens[folder.id] == token {
+                    self.favoriteFolderLoadMoreTasks.removeValue(forKey: folder.id)
+                    self.favoriteFolderLoadMoreTaskTokens.removeValue(forKey: folder.id)
+                }
+            }
+            await self.loadMoreFavoriteFolder(folder)
+        }
+    }
     func loadMoreFavoriteFolderIfNeeded(_ folder: FavoriteFolder, current item: AccountVideoEntry?) async {
-        guard let item, favoriteFolderEntries[folder.id]?.last?.id == item.id else { return }
+        guard let item else { return }
+        let snapshot = favoriteFolderSnapshot(folderID: folder.id, sortOrder: .original, query: "")
+        let isLoading =
+            (favoriteFolderEntryStates[folder.id]?.isLoading ?? false)
+            || (favoriteFolderLoadMoreStates[folder.id]?.isLoading ?? false)
+        guard FavoriteFolderPaginationPolicy.shouldTriggerPrefetch(
+            currentID: item.id,
+            prefetchTriggerIDs: snapshot.prefetchTriggerIDs,
+            usesLocalArrangement: false,
+            hasMore: favoriteFolderHasMore[folder.id] == true,
+            isLoading: isLoading)
+        else { return }
         await loadMoreFavoriteFolder(folder)
     }
     func loadMoreFavoriteFolder(_ folder: FavoriteFolder) async {
@@ -397,24 +487,45 @@ import Foundation
             !(favoriteFolderLoadMoreStates[folder.id]?.isLoading ?? false)
         else { return }
         let nextPage = (favoriteFolderPages[folder.id] ?? 1) + 1
-        favoriteFolderLoadMoreStates[folder.id] = .loading
+        var admission = favoriteFolderLoadAdmissions[folder.id] ?? FeedLoadAdmission()
+        guard let token = admission.admit(.loadMore(cursor: "page:\(nextPage)")) else { return }
+        favoriteFolderLoadAdmissions[folder.id] = admission
+        if favoriteFolderLoadMoreStates[folder.id] != .loading {
+            favoriteFolderLoadMoreStates[folder.id] = .loading
+        }
         do {
             let page = try await api.fetchFavoriteFolderVideoPage(
                 folderID: folder.id, page: nextPage, pageSize: accountLibraryPageSize)
-            guard await libraryReadMayApply(identity: identity, revision: revision, purpose: .interaction) else {
+            guard favoriteFolderLoadAdmissions[folder.id]?.isCurrent(token) == true,
+                await libraryReadMayApply(identity: identity, revision: revision, purpose: .interaction)
+            else { return }
+            favoriteFolderLoadAdmissions[folder.id]?.finish(token, succeeded: true)
+            let existing = favoriteFolderEntries[folder.id] ?? []
+            var seen = Set(existing.map(\.id))
+            var newUnique: [AccountVideoEntry] = []
+            for entry in page.entries where seen.insert(entry.id).inserted { newUnique.append(entry) }
+            if !newUnique.isEmpty {
+                var merged = existing
+                merged.append(contentsOf: newUnique)
+                favoriteFolderDataRevisions[folder.id, default: 0] &+= 1
+                cachedFavoriteFolderSnapshots.removeValue(forKey: folder.id)
+                favoriteFolderEntries[folder.id] = merged
+                scheduleFavoriteFolderCoverPrefetch(folderID: folder.id, entries: newUnique)
+            }
+            favoriteFolderPages[folder.id] = nextPage
+            let hasMore = page.hasMore && !newUnique.isEmpty
+            if favoriteFolderHasMore[folder.id] != hasMore { favoriteFolderHasMore[folder.id] = hasMore }
+            if favoriteFolderLoadMoreStates[folder.id] != .idle { favoriteFolderLoadMoreStates[folder.id] = .idle }
+        } catch {
+            guard favoriteFolderLoadAdmissions[folder.id]?.isCurrent(token) == true,
+                await libraryReadMayApply(identity: identity, revision: revision, purpose: .interaction)
+            else { return }
+            favoriteFolderLoadAdmissions[folder.id]?.finish(token, succeeded: false)
+            if error is CancellationError || Task.isCancelled {
+                if favoriteFolderLoadMoreStates[folder.id] != .idle { favoriteFolderLoadMoreStates[folder.id] = .idle }
                 return
             }
-            let previousCount = favoriteFolderEntries[folder.id]?.count ?? 0
-            favoriteFolderEntries[folder.id] = Self.appendingUnique(
-                page.entries, to: favoriteFolderEntries[folder.id] ?? [])
-            favoriteFolderPages[folder.id] = nextPage
-            favoriteFolderHasMore[folder.id] =
-                page.hasMore && (favoriteFolderEntries[folder.id]?.count ?? 0) > previousCount
-            favoriteFolderLoadMoreStates[folder.id] = .idle
-        } catch {
-            if await libraryReadMayApply(identity: identity, revision: revision, purpose: .interaction) {
-                favoriteFolderLoadMoreStates[folder.id] = .failed(error.localizedDescription)
-            }
+            favoriteFolderLoadMoreStates[folder.id] = .failed(error.localizedDescription)
         }
     }
     func completeWebLogin(with cookies: [HTTPCookie]) async {
@@ -578,6 +689,14 @@ import Foundation
             && current.cookieHeader == identity.cookieHeader
     }
     private func resetFavoriteLibraryState() {
+        favoriteFolderLoadMoreTasks.values.forEach { $0.cancel() }
+        favoriteFolderLoadMoreTasks.removeAll()
+        favoriteFolderLoadMoreTaskTokens.removeAll()
+        favoriteFolderCoverPrefetchTasks.values.forEach { $0.cancel() }
+        favoriteFolderCoverPrefetchTasks.removeAll()
+        favoriteFolderLoadAdmissions.removeAll()
+        favoriteFolderDataRevisions.removeAll()
+        cachedFavoriteFolderSnapshots.removeAll()
         favoriteFolders = []
         accountFavorites = []
         favoriteFolderEntries = [:]
@@ -586,6 +705,23 @@ import Foundation
         favoriteFolderPages = [:]
         favoriteFolderHasMore = [:]
         favoriteState = .idle
+    }
+    private func scheduleFavoriteFolderCoverPrefetch(folderID: Int, entries: [AccountVideoEntry]) {
+        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
+        let isConservative = PlaybackEnvironment.current.shouldPreferConservativePlayback
+        let thumbnailHeight = Int(api.libraryStore.videoCoverAspectRatio.height(forWidth: 288))
+        let sources = entries.prefix(isConservative ? 6 : 20).compactMap { entry -> RemoteImageSource? in
+            guard let pic = entry.pic?.normalizedBiliURL(),
+                let url = URL(string: pic.biliCoverThumbnailURL(width: 288, height: thumbnailHeight))
+            else { return nil }
+            return RemoteImageSource(url: url, fallbackURL: URL(string: pic))
+        }
+        guard !sources.isEmpty else { return }
+        favoriteFolderCoverPrefetchTasks.removeValue(forKey: folderID)?.cancel()
+        favoriteFolderCoverPrefetchTasks[folderID] = Task(priority: .utility) {
+            await RemoteImageCache.shared.prefetch(
+                sources, targetPixelSize: 288, maximumConcurrentLoads: isConservative ? 2 : 4)
+        }
     }
     private func resetAccountLibraryState() {
         historyLoadMoreTask?.cancel()

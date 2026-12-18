@@ -29,7 +29,7 @@ private enum RecommendationUndoRecord {
     @Published private(set) var canUndoRecommendationFeedback = false
     @Published private(set) var isSubmittingRecommendationFeedback = false
     static let userRefreshRecommendationCount = 10
-    private static let paginationPrefetchWindow = 6
+    static let paginationPrefetchWindow = 6
     private static let metadataHydrationLookaheadBehind = 2
     private static let metadataHydrationLookaheadAhead = 12
     private static let maxMetadataHydrationAttemptsPerVideo = 2

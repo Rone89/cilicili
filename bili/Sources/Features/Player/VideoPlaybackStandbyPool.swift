@@ -71,7 +71,8 @@ nonisolated enum VideoPlaybackStandbyPolicy {
         cdnPreference: PlaybackCDNPreference,
         cookieHeader: String?,
         autoplayEnabled: Bool,
-        trigger: VideoPlaybackStandbyTrigger = .userPress
+        trigger: VideoPlaybackStandbyTrigger = .userPress,
+        overrideCID: Int? = nil
     ) {
         let env = PlaybackEnvironment.current
         let processInfo = ProcessInfo.processInfo
@@ -85,46 +86,73 @@ nonisolated enum VideoPlaybackStandbyPolicy {
             thermalState: processInfo.thermalState
         ) else { return }
 
-        guard !video.bvid.isEmpty, !video.bvid.hasPrefix("av"), !video.isPGCEpisode,
-            let cid = video.cid ?? video.pages?.first?.cid, cid > 0
-        else { return }
+        guard !video.bvid.hasPrefix("av") else { return }
+        let initialCID = overrideCID ?? video.cid ?? video.pages?.first?.cid
+        let isPGC = video.isPGCEpisode
+        guard !video.bvid.isEmpty || (isPGC && (video.pgcEpisodeID ?? 0) > 0) else { return }
+        guard initialCID != nil || (isPGC && (video.pgcEpisodeID ?? 0) > 0) else { return }
 
+        let seedKey = Self.prepareKey(
+            bvid: video.bvid, cid: initialCID, pgcEpisodeID: video.pgcEpisodeID, cdnPreference: cdnPreference)
         let now = CACurrentMediaTime()
-        if let existing = entry,
-            existing.bvid == video.bvid, existing.cid == cid, existing.cdnPreference == cdnPreference,
+        if let initialCID, initialCID > 0, let existing = entry,
+            existing.bvid == video.bvid, existing.cid == initialCID, existing.cdnPreference == cdnPreference,
             now - existing.createdAt <= entryTTL,
             !existing.playerViewModel.didFailStandbyPrewarm, !existing.playerViewModel.isTerminated
         {
             return
         }
 
-        let key = "\(video.bvid)|\(cid)|\(cdnPreference.rawValue)"
-        if prepareKey == key, prepareTask != nil {
+        if prepareKey == seedKey, prepareTask != nil {
             return
         }
 
         prepareTask?.cancel()
         prepareTask = nil
-        prepareKey = key
+        prepareKey = seedKey
 
-        if let existing = entry, existing.bvid != video.bvid || existing.cid != cid || existing.cdnPreference != cdnPreference {
+        if let existing = entry,
+            existing.bvid != video.bvid || (initialCID != nil && existing.cid != initialCID)
+                || existing.cdnPreference != cdnPreference
+        {
             existing.playerViewModel.stop(reason: .replacedByAnotherPlayer)
             entry = nil
         }
 
-        let targetBVID = video.bvid
-        let title = video.title
+        let seedBVID = video.bvid
+        let seedTitle = video.title
+        let seedCover = video.pic
         let authorName = video.owner?.name
         let durationHint = video.duration.map(TimeInterval.init)
         let artworkURL = video.portraitFeedCoverURL
+        let pgcEpisodeID = video.pgcEpisodeID
+        let pgcSeasonID = video.pgcSeasonID
 
         prepareTask = Task(priority: .userInitiated) { [weak self] in
+            var targetBVID = seedBVID
+            var resolvedCID = initialCID
+            if (resolvedCID == nil || targetBVID.isEmpty), isPGC, let epID = pgcEpisodeID, epID > 0 {
+                if let cachedPGC = await VideoPreloadCenter.shared.cachedPgcResolvedVideo(
+                    episodeID: epID, seasonID: pgcSeasonID, title: seedTitle, cover: seedCover)
+                {
+                    if targetBVID.isEmpty { targetBVID = cachedPGC.bvid }
+                    if resolvedCID == nil { resolvedCID = cachedPGC.pages?.first?.cid ?? cachedPGC.cid }
+                }
+            }
+            guard !Task.isCancelled, !targetBVID.isEmpty, let cid = resolvedCID, cid > 0 else {
+                await MainActor.run {
+                    guard let self, self.prepareKey == seedKey else { return }
+                    self.prepareTask = nil
+                }
+                return
+            }
+
             guard let data = await VideoPreloadCenter.shared.cachedOrPendingPlayURL(
                 for: targetBVID, cid: cid, page: nil, waitsForPending: true,
                 preferredQuality: preferredQuality, maximumPendingWait: 1_200_000_000
             ) else {
                 await MainActor.run {
-                    guard let self, self.prepareKey == key else { return }
+                    guard let self, self.prepareKey == seedKey else { return }
                     self.prepareTask = nil
                 }
                 return
@@ -142,14 +170,14 @@ nonisolated enum VideoPlaybackStandbyPolicy {
             }()
             guard let variant = preferredVariant, variant.videoURL != nil else {
                 await MainActor.run {
-                    guard let self, self.prepareKey == key else { return }
+                    guard let self, self.prepareKey == seedKey else { return }
                     self.prepareTask = nil
                 }
                 return
             }
 
             await MainActor.run {
-                guard let self, !Task.isCancelled, self.prepareKey == key else { return }
+                guard let self, !Task.isCancelled, self.prepareKey == seedKey else { return }
                 self.prepareTask = nil
                 if let old = self.entry {
                     old.playerViewModel.stop(reason: .replacedByAnotherPlayer)
@@ -161,7 +189,7 @@ nonisolated enum VideoPlaybackStandbyPolicy {
                     videoStream: variant.videoStream,
                     audioStream: variant.audioStream,
                     alternateVideoRenditions: [],
-                    title: title,
+                    title: seedTitle,
                     authorName: authorName,
                     referer: "https://www.bilibili.com/video/\(targetBVID)",
                     durationHint: durationHint,
@@ -189,6 +217,15 @@ nonisolated enum VideoPlaybackStandbyPolicy {
                 )
             }
         }
+    }
+
+    nonisolated static func prepareKey(
+        bvid: String, cid: Int?, pgcEpisodeID: Int?, cdnPreference: PlaybackCDNPreference
+    ) -> String {
+        if let pgcEpisodeID, pgcEpisodeID > 0 {
+            return "pgc:\(pgcEpisodeID)|\(cid ?? 0)|\(cdnPreference.rawValue)"
+        }
+        return "\(bvid)|\(cid ?? 0)|\(cdnPreference.rawValue)"
     }
 
     func consume(
@@ -226,8 +263,18 @@ nonisolated enum VideoPlaybackStandbyPolicy {
         return nil
     }
 
-    func clearIfHolding(bvid: String, reason: String) {
-        if entry?.bvid == bvid || prepareKey?.hasPrefix("\(bvid)|") == true {
+    func clearIfHolding(bvid: String, cid: Int? = nil, reason: String) {
+        let matchesEntry: Bool = {
+            guard let entry else { return false }
+            if let cid { return entry.bvid == bvid && entry.cid == cid }
+            return entry.bvid == bvid
+        }()
+        let matchesPrepareKey: Bool = {
+            guard let prepareKey else { return false }
+            if let cid { return prepareKey.hasPrefix("\(bvid)|\(cid)|") }
+            return prepareKey.hasPrefix("\(bvid)|")
+        }()
+        if matchesEntry || matchesPrepareKey {
             clear(reason: reason)
         }
     }

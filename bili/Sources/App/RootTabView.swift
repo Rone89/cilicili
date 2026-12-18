@@ -1132,6 +1132,11 @@ struct RootTabView: View {
         let cdnPreference = dependencies.libraryStore.effectivePlaybackCDNPreference
         let api = dependencies.api
         if video.isPGCEpisode {
+            let cookieHeader = dependencies.sessionStore.cookieHeader()
+            let autoplayEnabled = dependencies.libraryStore.videoDetailAutoplayEnabled
+            VideoPlaybackStandbyPool.shared.prewarmOnPress(
+                video: video, preferredQuality: preferredQuality, cdnPreference: cdnPreference,
+                cookieHeader: cookieHeader, autoplayEnabled: autoplayEnabled)
             Task.detached(priority: .userInitiated) {
                 await VideoPreloadCenter.shared.updatePlaybackPreferences(
                     preferredQuality: preferredQuality, cdnPreference: cdnPreference)

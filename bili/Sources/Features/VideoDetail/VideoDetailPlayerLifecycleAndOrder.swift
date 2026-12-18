@@ -228,7 +228,8 @@ extension VideoDetailViewModel {
             guard playbackContentMode == .video, resumeTime <= 0.25, playbackHandoffSource == nil,
                 !preservesPreviousPlayerUntilFirstFrame, let cid = selectedCID
             else {
-                VideoPlaybackStandbyPool.shared.clearIfHolding(bvid: detail.bvid, reason: "incompatibleAdoption")
+                VideoPlaybackStandbyPool.shared.clearIfHolding(
+                    bvid: detail.bvid, cid: selectedCID, reason: "incompatibleAdoption")
                 return nil
             }
             return VideoPlaybackStandbyPool.shared.consume(
