@@ -71,7 +71,7 @@ import XCTest
     func testLiveRoomAutomaticallyEntersFullscreenOnlyForTheFirstPortraitSource() {
         var portraitRoom = LiveRoomInitialFullscreenPolicy()
         XCTAssertFalse(portraitRoom.shouldEnterPortraitFullscreen(videoAspectRatio: nil))
-        XCTAssertTrue(portraitRoom.shouldEnterPortraitFullscreen(videoAspectRatio: 9.0 / 16.0))
+        XCTAssertFalse(portraitRoom.shouldEnterPortraitFullscreen(videoAspectRatio: 9.0 / 16.0))
         XCTAssertFalse(portraitRoom.shouldEnterPortraitFullscreen(videoAspectRatio: 9.0 / 16.0))
         var landscapeRoom = LiveRoomInitialFullscreenPolicy()
         XCTAssertFalse(landscapeRoom.shouldEnterPortraitFullscreen(videoAspectRatio: 16.0 / 9.0))

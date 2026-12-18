@@ -4,9 +4,9 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 本地处于 `2.2.2`（Build `1039`，含个人空间底栏防溢出修复、删除每日必看定时提醒、播放器三阶段加载升级、一键三连收藏弹窗同步修复、横屏全屏音量条隐藏修复、全链路设置/每日必看备份升级、每日必看画像/周报性能优化及 Apple HIG 双页重构、个人空间「投稿」分类查看、播放器合集/分P/番剧选集 Apple HIG 重构、选集弹窗顶部单行 Liquid Glass 搜索栏、观看记录进入番剧丢失选集与首帧占位修复，以及直播加载核心提速三件套本地提交，未推送远端）；远端 `origin/main` 与标签 `v2.2.2` 位于 Build `1023`
-- **最新已发布版本**：`2.2.2`（Build `1023`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.2
-- **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`23.58 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`bd57fff242e6ccbfbdfeaf17c4c42a68b0be59c174cf4068da3db01e7808c825`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.3`（Build `1040`，已同步推送 `origin/main` 与标签 `v2.2.3`）
+- **最新已发布版本**：`2.2.3`（Build `1040`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.3
+- **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`24.15 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`482b62ebe6569c1cba7b6ac7633729d641bce306ae8a77e8f9dbd914ea6cff86`）
 - **开发环境与约束**：
   - Xcode `27.1`，共享缓存 `build/DerivedData/Xcode-27`（通过 `python3 Scripts/build-cache.py run -- ...` 持锁复用）
   - 默认本地测试模拟器：`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`）；`iPhone Duo`（iOS 27.1，UDID `04780036-FD65-4893-BEC1-1401DD821C06`）仅在明确要求测试 Duo 时使用
@@ -15,7 +15,14 @@
 
 ---
 
-## 近期开发与发版记录（v2.0.3 – v2.2.2）
+## 近期开发与发版记录（v2.0.3 – v2.2.3）
+
+### 本轮更新（2026-12-18：升级发布 v2.2.3，Build 1040）
+- **分支与版本**：`main` 分支，标签 `v2.2.3`；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1040`。
+- **发布前收尾与回归验证**：
+  - 同步更新 `biliTests/LivePlaybackExperimentsTests.swift` 中既有竖屏直播全屏策略旧断言，使其匹配「竖屏直播默认 16:9 顶部窗口展开」的设计预期。
+  - **单元测试**（`iPhone Duo` 模拟器，iOS 27.1，共享 `Xcode-27` 缓存）：`LivePlaybackExperimentsTests`、`LiveHLSLocalPrefetchProxyTests`、`LiveRoomPlaybackLifecycleTests`、`AccountHistoryRouteTests`、`VideoDetailCompactPageSelectorTests`、`UploaderSpaceOverviewTests`、`DailyPicksTests` 与 `SettingsBackupTests` 共 **128/128 PASSED**（`TEST SUCCEEDED`，0 失败）。
+  - **未签名 Release IPA**：已通过 `Scripts/build-release-unsigned-ipa.sh` 生成 `bili-release-unsigned.ipa`（`24.15 MiB` / `25,320,689` bytes，Bundle ID：`com.rayc.cilicili`，校验无 `_CodeSignature` 与 `embedded.mobileprovision`）及 SHA-256 校验文件，连同 `cilicili-v2.2.3-source.zip` 一并上传至 GitHub Release `v2.2.3`。
 
 ### 本轮更新（2026-12-18：直播加载核心提速三件套，Build 1039）
 - **分支与版本**：主分支 `main` 本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.2`、`CURRENT_PROJECT_VERSION = 1039`。
