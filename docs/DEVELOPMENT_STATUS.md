@@ -28,10 +28,11 @@
      - 从 `VideoDetailView` 传入 `LibraryStore.localCompletionRatio(for:fallbackDuration:)` 只读进度查询闭包，不额外增加 `@ObservedObject` 订阅。
   3. **补充单元测试**（`biliTests/VideoDetailCompactPageSelectorTests.swift`）：
      - 新增 4 项测试覆盖多章节与关键字/序号倒序过滤、已看进度状态映射、跳过不可播条目的上下集查找，以及多章节 `UgcSeason` 与进度装配。
-- **已验证结果**（共享 `Xcode-27` 缓存，Build `1035`）：
+- **已验证与已安装结果**（共享 `Xcode-27` 缓存，Build `1035`）：
   - **单元测试**（`iPhone Duo` 模拟器，iOS 27.1）：`VideoDetailCompactPageSelectorTests`（14/14）、`AppleHIGPartElevenCraftTests`（4/4）与 `AppleHIGPartFourteenCraftTests`（4/4）共 **22/22 PASSED**（0 失败，0 新编译告警）。
+  - **真机 `RCe2027`**：已保持 Build `2.2.2 (1035)`（仅安装，未升级构建号）复用共享缓存无签名 Release 产物，使用 `~/Desktop/18pm证书` 保留原包名 `nsk-1695.v-team.cn` 重签校验、无线安装并拉起运行（UDID `00008160-001C311028434036`）。
 - **待设备目视验收**：
-  - 待后续安装真机后实测多章节合集/多 P 教程下入口卡上下集切换、选集弹窗搜索/定位当前、封面进度条及深浅色对比度。
+  - 待用户在真机 `RCe2027` 目视验收 Build `2.2.2 (1035)`：多章节合集/多 P 教程下入口卡上下集切换、选集弹窗搜索/定位当前、封面进度条及深浅色对比度。
 
 ### 本轮更新（2026-12-18：个人空间「投稿」支持分类查看——视频 / 充电专属 / 图文 / UP 主合集与系列，Build 1034）
 - **分支与版本**：主分支 `main` 本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.2`、`CURRENT_PROJECT_VERSION = 1034`。
