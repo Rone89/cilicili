@@ -67,15 +67,16 @@ final class PhaseSixEfficiencyAndPowerTests: XCTestCase {
 
     @MainActor
     func testDanmakuSchedulerSuspendsWhenIdleAndThrottlesSmartMaskUnderPowerConstraint() throws {
-        let normalMask = DanmakuSynchronizedLayerView.smartMaskRefreshCadence(isPowerConstrained: false)
-        let constrainedMask = DanmakuSynchronizedLayerView.smartMaskRefreshCadence(isPowerConstrained: true)
-        XCTAssertEqual(normalMask.interval, 1.0 / 15.0, accuracy: 0.0001)
-        XCTAssertEqual(constrainedMask.interval, 1.0 / 8.0, accuracy: 0.0001)
-        XCTAssertGreaterThan(constrainedMask.interval, normalMask.interval)
-        XCTAssertGreaterThan(constrainedMask.tolerance, normalMask.tolerance)
+        XCTAssertFalse(
+            DanmakuGlyphRasterPolicy.usesSimplifiedSingleStroke(isPowerConstrained: false, isLoadShedding: false))
+        XCTAssertTrue(
+            DanmakuGlyphRasterPolicy.usesSimplifiedSingleStroke(isPowerConstrained: true, isLoadShedding: false))
+        XCTAssertTrue(
+            DanmakuGlyphRasterPolicy.usesSimplifiedSingleStroke(isPowerConstrained: false, isLoadShedding: true))
 
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 844, height: 390))
         let view = DanmakuSynchronizedLayerView(frame: window.bounds)
+        XCTAssertFalse(view.debugHasActiveSmartMaskTimer, "智能防挡蒙版已由 CAKeyframeAnimation 离线驱动，不应启用主线程定时器")
         window.addSubview(view)
         window.isHidden = false
         defer {

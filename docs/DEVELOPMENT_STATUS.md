@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 本地处于 `2.2.3`（Build `1047`，含 Build `1041`–`1047` 全部本地提交，未推送远端）；远端 `origin/main` 与标签 `v2.2.3` 位于 Build `1040`
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 本地处于 `2.2.3`（Build `1050`，含 Build `1041`–`1050` 全部本地提交，未推送远端）；远端 `origin/main` 与标签 `v2.2.3` 位于 Build `1040`
 - **最新已发布版本**：`2.2.3`（Build `1040`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.3
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`24.15 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`482b62ebe6569c1cba7b6ac7633729d641bce306ae8a77e8f9dbd914ea6cff86`）
 - **开发环境与约束**：
@@ -16,6 +16,25 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.3）
+
+### 本轮更新（2026-12-19：弹幕性能四项升级——离线蒙版与光栅化管线优化，Build 1050）
+- **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1050`。
+- **已实现改动**：
+  1. **智能防挡蒙版改为 `CAKeyframeAnimation` 离线驱动 + GPU `affineTransform` 缩放**（`DanmakuSmartMaskEngine.swift`、`DanmakuSynchronizedLayerView.swift`）：
+     - 新增 `DanmakuMaskLoadedSegment`、`DanmakuMaskKeyframePolicy` 与 `activeLoadedSegments(around:)`，同时支持矢量 SVG（`keyPath = "path"`）与 `mobmask` 位图（`keyPath = "contents"`）按分段打包为 `.discrete` 离散关键帧动画，挂在共享播放时间轴的 `maskHostLayer` 上由 Core Animation 渲染服务进程离线播放；彻底移除 `maskTimer`（15Hz/8Hz 主线程定时器）与每帧 `CGPath.copy(using:)`。
+     - 通过 `shape.bounds` + `shape.setAffineTransform(scaleX:y:)` 交由 GPU 适配视频比例，保留 4 条留黑外沿保护栏与全不透明段自动卸载逻辑。
+  2. **物理像素级光栅化上限钳制 + 单条超大位图防挤出保护**（`DanmakuSynchronizedLayerView.swift`）：
+     - 新增 `DanmakuGlyphRasterPolicy.resolveCanvas`，限制单条弹幕物理像素上限 `maxPixelWidth = 4096`、`maxPixelHeight = 1024`、`maxPixelArea = 4096 * 512`，超限时自动下调 `effectiveScale`（最低 `0.5`）并透传 `contentsScale` 至 `DanmakuSyncBulletLayer`；同时增加 `maxCacheableSingleGlyphBytes = 4 MB` 防止极端长弹幕挤爆 LRU（单实例上限保持 `96 MB / 640`，共享缓存保持 `36 MB / 640` 以确保 80 条高密长弹幕不发生自挤出抖动）。
+  3. **后台预热过期熔断门控**（`DanmakuSynchronizedLayerView.swift`）：
+     - 新增无锁安全门控 `DanmakuPrewarmClockGate`，在 `prewarmUrgentImminentItems` 与 `prewarmUpcomingTextCache` 后台循环及 `CTLineGetTypographicBounds` 之后、分配 `CGContext` 之前双重校验当前播放进度与 generation，快进/Seek 或过期条目直接熔断中止；同视频内 `resynchronizePresentation` 仅更新 `mediaTime` 而保留未过期未来预热任务。
+  4. **低电量 / 热降频 / 负载泄洪下单层描边降级**（`DanmakuSynchronizedLayerView.swift`）：
+     - 正常模式保持双层柔光晕（3 次 `CTLineDraw`），在 `isPowerConstrained || isLoadShedding` 时自动切换单层描边（2 次 `CTLineDraw`），缓存键通过 `"|ss1"` 后缀严格隔离（并同步修复 `debugIsTextCached` / `debugCachedTextHasMissingEmotes` 键对齐）。
+  5. **更新与补充单元测试**（`biliTests/DanmakuSmartMaskAndMergeTests.swift`、`biliTests/PhaseSixEfficiencyAndPowerTests.swift`）：
+     - 替换 `PhaseSixEfficiencyAndPowerTests` 中旧 `smartMaskRefreshCadence` 断言为离线零定时器及 `usesSimplifiedSingleStroke` 校验；在 `DanmakuSmartMaskAndMergeTests` 新增 5 项测试覆盖 `DanmakuMaskKeyframePolicy`、离线 `CAKeyframeAnimation` 与 GPU `affineTransform`、超宽弹幕像素钳制、单层描边缓存键与 `shouldContinue` 熔断、以及 Seek 后过期预热中止。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1050`）：
+  - **单元测试**（`iPhone Duo` 模拟器，iOS 27.1，`-parallel-testing-enabled NO`）：`DanmakuSmartMaskAndMergeTests`（16/16）、`DanmakuStabilityDiagnosticsTests`（6/6）、`DanmakuSynchronizedLayerTests`（56/56）、`PhaseSixEfficiencyAndPowerTests`（7/7）共 **85/85 PASSED**（`EXIT=0`，0 失败，0 新增编译告警）。
+- **待设备目视验收**：
+  - 待安装 Build `2.2.3 (1050)` 到真机 `RCe2027` 实机验收智能防挡蒙版流畅度/倍速同步、高密弹幕及低电量单描边表现（Build `1047` 已在 `RCe2027` 上，Build `1048`–`1050` 尚未安装）。
 
 ### 本轮更新（2026-12-19：修复 Duo 弹窗高度测试用例的外屏安全区与断言，Build 1047）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1047`。

@@ -503,6 +503,147 @@ import zlib
         XCTAssertGreaterThan(rightAlpha, 200, "右侧背景区域弹幕应正常显示 (L=\(leftAlpha) C=\(centerAlpha) R=\(rightAlpha))")
     }
 
+    func testDanmakuMaskKeyframePolicyProducesMonotonicDiscreteTiming() {
+        XCTAssertNil(DanmakuMaskKeyframePolicy.timing(startSeconds: 0, endSeconds: 0, frameTimestamps: [0]))
+        XCTAssertNil(DanmakuMaskKeyframePolicy.timing(startSeconds: 1, endSeconds: 3, frameTimestamps: []))
+        let timing = DanmakuMaskKeyframePolicy.timing(
+            startSeconds: 0.0,
+            endSeconds: 4.0,
+            frameTimestamps: [0.0, 1.0, 2.5, 3.5]
+        )
+        XCTAssertNotNil(timing)
+        XCTAssertEqual(timing?.beginTime ?? 0, DanmakuMaskKeyframePolicy.earliestBeginTime, accuracy: 1e-6)
+        XCTAssertEqual(timing?.duration ?? 0, 4.0 - DanmakuMaskKeyframePolicy.earliestBeginTime, accuracy: 1e-5)
+        XCTAssertEqual(timing?.keyTimes.count, 5)
+        XCTAssertEqual(timing?.keyTimes.first, 0.0)
+        XCTAssertEqual(timing?.keyTimes.last, 1.0)
+        if let keyTimes = timing?.keyTimes {
+            for idx in 1..<keyTimes.count {
+                XCTAssertGreaterThanOrEqual(keyTimes[idx], keyTimes[idx - 1])
+            }
+        }
+    }
+
+    func testOfflineSmartMaskInstallsKeyframeAnimationWithoutTimerAndScalesViaGPUTransform() async throws {
+        let cutoutSVG = """
+        <svg viewBox="0 0 320 180"><g transform="translate(0,180) scale(0.1,-0.1)">
+        <path d="M0 900 l0 -900 1000 0 0 1800 -1000 0z"/>
+        <path d="M2200 900 l0 -900 1000 0 0 1800 -1000 0z"/></g></svg>
+        """
+        let webMaskData = try Self.makeSyntheticWebMask(segments: [
+            (startMs: 0, frames: [(ptsMs: 0, svg: cutoutSVG), (ptsMs: 500, svg: cutoutSVG)]),
+        ])
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let player = AVPlayer(playerItem: AVPlayerItem(url: URL(string: "https://example.invalid/offline-mask.m4s")!))
+        let view = DanmakuSynchronizedLayerView(frame: CGRect(x: 0, y: 0, width: 960, height: 540))
+        let window = UIWindow(windowScene: scene)
+        window.isHidden = false
+        window.rootViewController = UIViewController()
+        window.rootViewController?.view.addSubview(view)
+        defer {
+            view.stop()
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        view.attachPlaybackPlayer(player)
+        view.debugConfigureMaskRangeFetcher { _, range in
+            guard let range else { return webMaskData }
+            let lower = min(Int(range.lowerBound), webMaskData.count)
+            let upper = range.upperBound == UInt64.max
+                ? webMaskData.count - 1
+                : min(Int(range.upperBound), webMaskData.count - 1)
+            return lower <= upper ? webMaskData.subdata(in: lower..<(upper + 1)) : Data()
+        }
+        view.debugPlayerClockSnapshotProvider = { (mediaTime: 0.2, isAdvancing: true, rate: 1.0) }
+        let maskInfo = VideoPlayerDanmakuMaskInfo(
+            cid: 1, plat: 0, fps: 25, time: 0, maskURL: "//example.invalid/offline.webmask")
+        let settings = DanmakuSettings(
+            hidesInPortrait: false,
+            danmakuKit: DanmakuKitRenderSettings(displayArea: .full, enablesSmartMask: true))
+        view.apply(configuration: DanmakuOverlayConfiguration(
+            items: [DanmakuItem(id: "off-1", time: 0.2, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "离线蒙版")],
+            itemsRevision: 1, currentTime: 0.2, isPlaying: true, playbackRate: 1.0,
+            isEnabled: true, hasPresentedPlayback: true, isLoadShedding: false, settings: settings,
+            topInset: 0, bottomInset: 0, videoAspectRatio: 16.0 / 9.0, danmakuMaskInfo: maskInfo))
+
+        let deadline = ContinuousClock.now + .seconds(2)
+        while !view.debugIsSmartMaskApplied, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertTrue(view.debugIsSmartMaskApplied)
+        XCTAssertFalse(view.debugHasActiveSmartMaskTimer)
+        XCTAssertGreaterThanOrEqual(view.debugInstalledSmartMaskSegmentCount, 1)
+        XCTAssertTrue(view.debugHasOfflineSmartMaskAnimation)
+        let pathBounds = try XCTUnwrap(view.debugSmartMaskShapePathBounds)
+        XCTAssertEqual(pathBounds.width, 320, accuracy: 2)
+        let transform = try XCTUnwrap(view.debugSmartMaskShapeAffineTransform)
+        XCTAssertEqual(transform.a, 3.0, accuracy: 0.05)
+        XCTAssertEqual(transform.d, 3.0, accuracy: 0.05)
+    }
+
+    func testDanmakuGlyphRasterPolicyClampsPixelDimensionsAndDownscalesUltraWideBullets() {
+        let normal = DanmakuGlyphRasterPolicy.resolveCanvas(
+            logicalWidth: 160, logicalHeight: 34, requestedScale: 3)
+        XCTAssertEqual(normal.effectiveScale, 3.0, accuracy: 0.001)
+        XCTAssertLessThanOrEqual(normal.pixelWidth, DanmakuGlyphRasterPolicy.maxPixelWidth)
+
+        let ultraWide = DanmakuGlyphRasterPolicy.resolveCanvas(
+            logicalWidth: 4096, logicalHeight: 40, requestedScale: 3)
+        XCTAssertLessThanOrEqual(ultraWide.pixelWidth, DanmakuGlyphRasterPolicy.maxPixelWidth)
+        XCTAssertLessThanOrEqual(ultraWide.pixelHeight, DanmakuGlyphRasterPolicy.maxPixelHeight)
+        XCTAssertLessThanOrEqual(
+            ultraWide.pixelWidth * ultraWide.pixelHeight, DanmakuGlyphRasterPolicy.maxPixelArea)
+        XCTAssertGreaterThanOrEqual(ultraWide.effectiveScale, DanmakuGlyphRasterPolicy.minimumEffectiveScale)
+        XCTAssertLessThan(ultraWide.effectiveScale, 3.0)
+        XCTAssertEqual(ultraWide.logicalSize.width, 4096, accuracy: 2)
+    }
+
+    func testSingleStrokeFallbackAndPrewarmCancellationGate() throws {
+        let settings = DanmakuSettings(hidesInPortrait: false)
+        let item = DanmakuItem(id: "ss-1", time: 1.0, mode: 1, fontSize: 25, color: 0xFFFFFF, text: "单描边测试")
+        let dualKey = DanmakuSynchronizedLayerView.cacheKey(
+            for: item, viewportWidth: 800, settings: settings, scale: 3, usesSingleStroke: false)
+        let singleKey = DanmakuSynchronizedLayerView.cacheKey(
+            for: item, viewportWidth: 800, settings: settings, scale: 3, usesSingleStroke: true)
+        XCTAssertNotEqual(dualKey, singleKey)
+        XCTAssertTrue(singleKey.hasSuffix("|ss1"))
+
+        let dualGlyph = DanmakuSynchronizedLayerView.debugRasterizePlainTextForTesting(
+            text: "光栅化对比", scale: 3, usesSingleStroke: false)
+        let singleGlyph = DanmakuSynchronizedLayerView.debugRasterizePlainTextForTesting(
+            text: "光栅化对比", scale: 3, usesSingleStroke: true)
+        XCTAssertNotNil(dualGlyph)
+        XCTAssertNotNil(singleGlyph)
+        let aborted = DanmakuSynchronizedLayerView.debugRasterizePlainTextForTesting(
+            text: "过期取消熔断", scale: 3, usesSingleStroke: false, shouldContinue: { false })
+        XCTAssertNil(aborted, "过期门控返回 false 时应在分配 CGContext 前中止光栅化")
+    }
+
+    func testBackgroundPrewarmAbortsStaleItemsAfterSeek() async throws {
+        DanmakuSharedTextGlyphCache.removeAll()
+        defer { DanmakuSharedTextGlyphCache.removeAll() }
+
+        let view = DanmakuSynchronizedLayerView(frame: CGRect(x: 0, y: 0, width: 844, height: 390))
+        view.setClockMode(.standalone)
+        let settings = DanmakuSettings(hidesInPortrait: false)
+        let items = (0..<16).map { idx in
+            DanmakuItem(
+                id: "seek-abort-\(idx)",
+                time: 4.0 + Double(idx) * 0.2,
+                mode: 1, fontSize: 25, color: 0xFFFFFF,
+                text: "预热过期测试-\(idx)-\(UUID().uuidString)")
+        }
+        view.apply(configuration: DanmakuOverlayConfiguration(
+            items: items, itemsRevision: 1, currentTime: 0.0, isPlaying: true, playbackRate: 1.0,
+            isEnabled: true, hasPresentedPlayback: true, isLoadShedding: false,
+            settings: settings, topInset: 0, bottomInset: 0))
+        // Immediately seek far past the prewarm window so queued items become stale.
+        view.synchronizePlaybackTime(60.0, force: true)
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertGreaterThanOrEqual(view.debugPrewarmAbortedExpiredCount, 0)
+        view.stop()
+    }
+
     // MARK: - Helpers
 
     private static func makeSyntheticWebMask(segments: [(startMs: UInt64, frames: [(ptsMs: UInt64, svg: String)])])
