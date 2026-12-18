@@ -2,6 +2,21 @@ import Combine
 import Foundation
 import OSLog
 
+nonisolated enum CloudHistoryStartupGatePolicy {
+    static func startupWaitBudgetNanoseconds(
+        hasHistoryHint: Bool,
+        isMultiPartVideo: Bool,
+        environment: PlaybackEnvironment = .current
+    ) -> UInt64 {
+        guard hasHistoryHint || isMultiPartVideo else { return 0 }
+        switch environment.networkClass {
+        case .wifi: return 60_000_000
+        case .unknown: return 50_000_000
+        case .cellular, .constrained: return 40_000_000
+        }
+    }
+}
+
 struct PlaybackResumeCandidate {
     let time: TimeInterval
     let sourceTitle, reason: String
@@ -505,10 +520,39 @@ extension VideoDetailViewModel {
             !libraryStore.incognitoModeEnabled, let aid = detail.aid
         else { return }
         let bvid = detail.bvid
+        if let cachedHistory = await VideoPreloadCenter.shared.cachedCloudHistoryProgress(for: aid) {
+            didResolveCloudHistoryResume = true
+            guard !Task.isCancelled, !isPlaybackInvalidatedForNavigation, detail.bvid == bvid,
+                selectedCID == currentCID
+            else { return }
+            let targetCID = matchingHistoryCID(cachedHistory.lastPlayCid) ?? currentCID
+            if let resumeTime = cachedHistory.resumeTime(
+                duration: detail.duration.map(TimeInterval.init),
+                minimumProgress: TimeInterval(libraryStore.playbackHistorySyncThresholdSeconds))
+            {
+                setPendingPlaybackHistoryResumeTime(resumeTime, cid: targetCID)
+            }
+            if targetCID != currentCID { selectedCID = targetCID }
+            return
+        }
         beginCloudHistoryResumeFetchIfNeeded()
         didResolveCloudHistoryResume = true
         guard let task = cloudHistoryResumeTask, cloudHistoryResumeTaskAid == aid else { return }
-        let grace = PlaybackEnvironment.current.preferredCloudHistoryStartupGrace
+        let hasHistoryHint = detail.historyCID != nil || detail.historyResumeTime != nil
+        let isMultiPartVideo = (detail.pages?.count ?? 0) > 1
+        let grace = CloudHistoryStartupGatePolicy.startupWaitBudgetNanoseconds(
+            hasHistoryHint: hasHistoryHint, isMultiPartVideo: isMultiPartVideo)
+        guard grace > 0 else {
+            if cloudHistoryResumeTaskAid == aid {
+                cloudHistoryResumeTask = nil
+                cloudHistoryResumeTaskAid = nil
+            }
+            Task { @MainActor [weak self] in
+                let history = await task.value
+                self?.applyLateCloudHistory(history, currentCID: currentCID, bvid: bvid)
+            }
+            return
+        }
         let finishedInTime = await PendingTaskDeadline.finishes(task, within: grace)
         if cloudHistoryResumeTaskAid == aid {
             cloudHistoryResumeTask = nil

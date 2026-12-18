@@ -1116,26 +1116,44 @@ struct RootTabView: View {
             withAnimation(.smooth(duration: 0.30), push)
         }
     }
+    nonisolated static func preloadGateKey(for video: VideoItem) -> String? {
+        if video.isPGCEpisode {
+            guard video.pgcEpisodeID != nil || video.pgcSeasonID != nil || !video.bvid.isEmpty else { return nil }
+            return "pgc:\(video.pgcEpisodeID ?? 0):\(video.pgcSeasonID ?? 0):\(video.bvid)"
+        }
+        guard !video.bvid.isEmpty, !video.bvid.hasPrefix("av") else { return nil }
+        return video.bvid
+    }
     func beginPlaybackPreload(for video: VideoItem) {
-        guard !video.bvid.isEmpty, !video.bvid.hasPrefix("av"), !video.isPGCEpisode,
-            recentPlaybackPreloadGate.shouldBeginPreload(for: video.bvid)
+        guard let gateKey = Self.preloadGateKey(for: video),
+            recentPlaybackPreloadGate.shouldBeginPreload(for: gateKey)
         else { return }
         let preferredQuality = dependencies.libraryStore.effectivePreferredVideoQuality
         let cdnPreference = dependencies.libraryStore.effectivePlaybackCDNPreference
         let api = dependencies.api
+        if video.isPGCEpisode {
+            Task.detached(priority: .userInitiated) {
+                await VideoPreloadCenter.shared.updatePlaybackPreferences(
+                    preferredQuality: preferredQuality, cdnPreference: cdnPreference)
+                await VideoPreloadCenter.shared.preloadPGCEpisode(
+                    video, api: api, preferredQuality: preferredQuality, cdnPreference: cdnPreference,
+                    priority: .userInitiated)
+            }
+            return
+        }
         let allowsCloudHistoryPrefetch =
             video.aid.map { $0 > 0 } == true && !dependencies.libraryStore.incognitoModeEnabled
         Task.detached(priority: .userInitiated) {
             await VideoPreloadCenter.shared.updatePlaybackPreferences(
                 preferredQuality: preferredQuality, cdnPreference: cdnPreference)
             await VideoPreloadCenter.shared.prioritizePlayback(for: video)
-            if allowsCloudHistoryPrefetch, let aid = video.aid {
-                await VideoPreloadCenter.shared.prefetchCloudHistoryProgress(aid: aid, api: api)
-            }
             await VideoPreloadCenter.shared.preloadPlayInfo(
                 video, api: api, preferredQuality: preferredQuality, cdnPreference: cdnPreference,
                 priority: .userInitiated, warmsMedia: true, mediaWarmupMode: .full, mediaWarmupDelay: 0,
                 preloadSource: "manual")
+            if allowsCloudHistoryPrefetch, let aid = video.aid {
+                await VideoPreloadCenter.shared.prefetchCloudHistoryProgress(aid: aid, api: api)
+            }
         }
     }
     func restoreLiveRoomPlaybackUIForPictureInPicture(_ room: LiveRoom) async -> Bool {

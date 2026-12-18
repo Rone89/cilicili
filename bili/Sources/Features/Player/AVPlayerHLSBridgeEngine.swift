@@ -2833,6 +2833,49 @@ extension URL {
     }
 }
 
+nonisolated enum HLSStartupFirstSegmentPrefetchPolicy {
+    struct Target: Equatable, Sendable {
+        let urls: [URL]
+        let range: HTTPByteRange
+        let isVideo: Bool
+    }
+
+    static func maxPrefetchBytes(isVideo: Bool, environment: PlaybackEnvironment = .current) -> Int64 {
+        if isVideo {
+            return environment.shouldPreferConservativePlayback ? 512 * 1024 : 1_536 * 1024
+        }
+        return environment.shouldPreferConservativePlayback ? 256 * 1024 : 512 * 1024
+    }
+
+    static func shouldPrefetchFirstSegment(
+        range: HTTPByteRange, isVideo: Bool, environment: PlaybackEnvironment = .current
+    ) -> Bool {
+        range.length > 0 && range.length <= maxPrefetchBytes(isVideo: isVideo, environment: environment)
+    }
+
+    static func targets(for plan: HLSBridgeRoutePlan, environment: PlaybackEnvironment = .current) -> [Target] {
+        var result: [Target] = []
+        if let firstAudio = plan.audioRendition.references.first,
+            shouldPrefetchFirstSegment(range: firstAudio.range, isVideo: false, environment: environment)
+        {
+            let urls = ([plan.audioRendition.sourceURL] + plan.audioRendition.fallbackSourceURLs).removingDuplicates()
+            if !urls.isEmpty {
+                result.append(Target(urls: urls, range: firstAudio.range, isVideo: false))
+            }
+        }
+        if let primaryVideo = plan.videoRenditions.first,
+            let firstVideo = primaryVideo.references.first,
+            shouldPrefetchFirstSegment(range: firstVideo.range, isVideo: true, environment: environment)
+        {
+            let urls = ([primaryVideo.sourceURL] + primaryVideo.fallbackSourceURLs).removingDuplicates()
+            if !urls.isEmpty {
+                result.append(Target(urls: urls, range: firstVideo.range, isVideo: true))
+            }
+        }
+        return result
+    }
+}
+
 struct LocalHLSBridge: Sendable {
     let masterPlaylistURL: URL
     let mediaTimeOffset, videoClockDelay: TimeInterval
@@ -2842,6 +2885,7 @@ struct LocalHLSBridge: Sendable {
     let routePlanCacheState, serverCacheState: String
     private let seekPlanner: HLSBridgeSeekPlanner?
     private let server: LocalHLSProxyServer
+    private let startupPrefetchTask: Task<Void, Never>?
     #if DEBUG
         nonisolated func debugAttachRecovery(traceID: String?, target: Double?) {
             guard let traceID else { return }
@@ -2878,9 +2922,13 @@ struct LocalHLSBridge: Sendable {
             masterPlaylistURL: masterPlaylistURL, mediaTimeOffset: mediaTimeOffset, videoClockDelay: videoClockDelay,
             videoVariantCount: videoVariantCount, videoVariantQualities: videoVariantQualities,
             videoVariantDetails: videoVariantDetails, routePlanCacheState: routePlanState,
-            serverCacheState: serverState, seekPlanner: seekPlanner, server: server)
+            serverCacheState: serverState, seekPlanner: seekPlanner, server: server,
+            startupPrefetchTask: startupPrefetchTask)
     }
-    nonisolated func stop() { server.stop() }
+    nonisolated func stop() {
+        startupPrefetchTask?.cancel()
+        server.stop()
+    }
     nonisolated func alignedSeekTime(near playbackTime: TimeInterval) -> TimeInterval? {
         seekPlanner?.alignedSeekTime(near: playbackTime)
     }
@@ -2985,7 +3033,8 @@ struct LocalHLSBridge: Sendable {
             masterPlaylistURL: renderedPlaylists.masterPlaylistURL, mediaTimeOffset: 0, videoClockDelay: 0,
             videoVariantCount: 0, videoVariantQualities: [], videoVariantDetails: [], routePlanCacheState: "audioOnly",
             serverCacheState: "miss", seekPlanner: HLSBridgeSeekPlanner(
-                video: nil, audio: rendition.seekMap(includeExtraSegment: false), headers: headers), server: server)
+                video: nil, audio: rendition.seekMap(includeExtraSegment: false), headers: headers), server: server,
+            startupPrefetchTask: nil)
     }
     @discardableResult nonisolated static func prebuildRoutePlan(
         videoTrack: HLSBridgeTrack, audioTrack: HLSBridgeTrack, durationHint: TimeInterval?, headers: [String: String],
@@ -3133,12 +3182,14 @@ struct LocalHLSBridge: Sendable {
                 "hlsBridgeTimelineNormalize audioStart=\(audioRendition.mediaTimeOffset, format: .fixed(precision: 3), privacy: .public) videoStart=\(videoRendition.mediaTimeOffset, format: .fixed(precision: 3), privacy: .public) originalVideoDelay=\(originalVideoClockDelay, format: .fixed(precision: 3), privacy: .public)"
             )
         }
+        let startupPrefetchTask = startFirstSegmentSpeculativePrefetch(for: plan, headers: headers, metricsID: metricsID)
         return LocalHLSBridge(masterPlaylistURL: masterPlaylistURL, mediaTimeOffset: 0, videoClockDelay: 0,
             videoVariantCount: videoRenditions.count, videoVariantQualities: videoRenditions.compactMap(\.quality),
             videoVariantDetails: videoRenditions.map(\.diagnosticSummary), routePlanCacheState: "-",
             serverCacheState: "-", seekPlanner: HLSBridgeSeekPlanner(
                 video: videoRendition.seekMap(includeExtraSegment: true),
-                audio: audioRendition.seekMap(includeExtraSegment: false), headers: headers), server: server)
+                audio: audioRendition.seekMap(includeExtraSegment: false), headers: headers), server: server,
+            startupPrefetchTask: startupPrefetchTask)
     }
     #if DEBUG
         nonisolated static func makeForTesting(
@@ -3318,6 +3369,35 @@ struct LocalHLSBridge: Sendable {
         let rounded = Int(value.rounded())
         if rounded >= 1000 { return String(format: "%.2fs", Double(rounded) / 1000) }
         return "\(rounded)ms"
+    }
+    private nonisolated static func startFirstSegmentSpeculativePrefetch(
+        for plan: HLSBridgeRoutePlan, headers: [String: String], metricsID: String?
+    ) -> Task<Void, Never>? {
+        let targets = HLSStartupFirstSegmentPrefetchPolicy.targets(for: plan)
+        guard !targets.isEmpty else { return nil }
+        return Task.detached(priority: .userInitiated) {
+            await withTaskGroup(of: Void.self) { group in
+                for target in targets {
+                    group.addTask {
+                        guard !Task.isCancelled, let primaryURL = target.urls.first else { return }
+                        if await VideoRangeCache.shared.data(url: primaryURL, range: target.range) != nil {
+                            return
+                        }
+                        do {
+                            _ = try await HLSRequestPriorityScheduler.shared.withPermit(
+                                priority: .urgent, isAudio: !target.isVideo, deadlineSeconds: 4.0
+                            ) {
+                                try await fetchByteRange(
+                                    target.range, from: target.urls, headers: headers, strategy: .sequential)
+                            }
+                            await recordManifestStage(
+                                metricsID: metricsID,
+                                "\(target.isVideo ? "video" : "audio")Seg0Prefetch=ready bytes=\(target.range.length)")
+                        } catch {}
+                    }
+                }
+            }
+        }
     }
     private nonisolated static func startupWarmRanges(initialization: HTTPByteRange, references: [SIDXParser.Reference])
         -> [HTTPByteRange] {

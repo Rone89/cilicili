@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 本地处于 `2.2.3`（Build `1051`，含 Build `1041`–`1051` 全部本地提交，未推送远端）；远端 `origin/main` 与标签 `v2.2.3` 位于 Build `1040`
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 本地处于 `2.2.3`（Build `1052`，含 Build `1041`–`1052` 全部本地提交，未推送远端）；远端 `origin/main` 与标签 `v2.2.3` 位于 Build `1040`
 - **最新已发布版本**：`2.2.3`（Build `1040`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.3
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`24.15 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`482b62ebe6569c1cba7b6ac7633729d641bce306ae8a77e8f9dbd914ea6cff86`）
 - **开发环境与约束**：
@@ -16,6 +16,25 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.3）
+
+### 本轮更新（2026-12-19：视频起播提速 P0 三件套——sidx 首片抢跑预取、零阻塞云端历史门控与番剧按下预热，Build 1052）
+- **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1052`。
+- **已实现改动**：
+  1. **`sidx` 解析后立即抢先预取首片（`seg-0`）**（`AVPlayerHLSBridgeEngine.swift`）：
+     - 新增 `HLSStartupFirstSegmentPrefetchPolicy`（Wi-Fi 下视频 `<= 1.5 MB` / 音频 `<= 512 KB`，保守网络下 `<= 512 KB` / `256 KB`，超大 4K 首片跳过以保留流式边下边播）。
+     - 在 `LocalHLSBridge.build(from:...)` 完成本地代理启动后立即并发触发音视频首片（`segment-0.m4s`）高优 Range 预拉取，复用 `VideoRangeCache.shared.pendingFetches` 与 `reserveExternalFetch` 在途合并，在 `LocalHLSBridge.stop()` 中支持导航退出即取消。
+  2. **消除新视频 `80–150ms` 云端历史阻塞**（`VideoDetailPlaybackRecoveryAndResume.swift`、`PerformanceServices.swift`、`RootTabView.swift`）：
+     - 在 `VideoPreloadCenter` 新增 `cachedCloudHistoryProgress(for:)`，命中短 TTL 缓存时 0ms 直接应用。
+     - 新增 `CloudHistoryStartupGatePolicy`：无历史线索且非多分 P 的普通新视频在首帧起播前等待预算为 `0ns`（立即不阻塞继续建桥并挂接晚到异步续播校验）；有历史线索或多分 P 视频收敛至 `40–60ms` 有界等待；`RootTabView.beginPlaybackPreload(for:)` 中将 `preloadPlayInfo` 置于云端历史预取之前触发。
+  3. **打通番剧（PGC）按下预热与 Season/PlayURL 去重缓存**（`PerformanceServices.swift`、`RootTabView.swift`、`VideoDetailViewModel.swift`）：
+     - 在 `VideoPreloadCenter` 新增 120s TTL 去重缓存 `pgcSeasonInfo(seasonID:epID:api:priority:)`、`cachedPgcResolvedVideo(...)` 与 `preloadPGCEpisode(...)`。
+     - `RootTabView.preloadGateKey(for:)` 放行 PGC 番剧按下即预热（`fetchPgcSeasonInfo` + `fetchPgcPlayURL` + 媒体首包预热），`VideoDetailViewModel.load()` 与 `fetchFullDetail` 接入复用该缓存以实现秒开。
+  4. **新增单元测试**（`biliTests/VideoStartupP0OptimizationTests.swift`）：
+     - 覆盖 `HLSStartupFirstSegmentPrefetchPolicy` 尺寸边界、`CloudHistoryStartupGatePolicy` 新视频零阻塞预算、`cachedCloudHistoryProgress(for:)` 缓存命中与 `RootTabView.preloadGateKey(for:)` UGC/PGC 双支持。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1052`）：
+  - **单元测试**（`iPhone Duo` 模拟器，iOS 27.1，`-parallel-testing-enabled NO`）：5 个测试集共 **61/61 PASSED**（`** TEST SUCCEEDED **`，0 失败）：`VideoStartupP0OptimizationTests`（4/4）、`CloudHistoryStartupGateTests`（3/3）、`AVPlayerStartupPathOptimizationExperimentTests`（21/21）、`PlaybackStartupRequestSchedulingTests`（29/29）、`StartupResumeSeekOwnershipTests`（4/4）。
+- **待设备验收**：
+  - 待安装 Build `2.2.3 (1052)` 至真机 `RCe2027` 实测普通新视频冷启首帧速度、观看记录续播与跳转、以及番剧详情页按下预热后的首帧体感。
 
 ### 本轮更新（2026-12-19：P0 性能与诊断组合——图片 16pt 量子化、FeedLoadAdmission 分页防重与 MetricKit 主线程卡顿诊断，Build 1051）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1051`。

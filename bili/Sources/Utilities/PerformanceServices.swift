@@ -32,6 +32,12 @@ actor VideoPreloadCenter {
     private let maxMediaWarmupCount = 64
     private let cloudHistoryResultTTL: TimeInterval = 120
     private let maxCloudHistoryResultCount = 32
+    private let pgcSeasonCacheTTL: TimeInterval = 120
+    private let maxPgcSeasonCacheCount = 16
+    private struct CachedPgcSeason {
+        let season: PgcSeasonInfo
+        let expiresAt: CFTimeInterval
+    }
     private var defaultPreferredQuality, defaultTargetPreferredQuality: Int?
     private var tasks: [String: Task<PlayURLData?, Never>] = [:]
     private var taskUserInitiatedFlags: [String: Bool] = [:]
@@ -46,6 +52,8 @@ actor VideoPreloadCenter {
     private var mediaWarmupTasks: [String: Task<Void, Never>] = [:]
     private var cloudHistoryTasks: [Int: Task<VideoHistoryProgress?, Never>] = [:]
     private var cloudHistoryResults: [Int: CachedCloudHistoryProgress] = [:]
+    private var pgcSeasonCache: [String: CachedPgcSeason] = [:]
+    private var pgcSeasonTasks: [String: Task<PgcSeasonInfo, Error>] = [:]
     private var activeOrder: [String] = []
     private var playURLCache: [String: CachedPlayURL] = [:]
     private var detailCache: [String: CachedVideoDetail] = [:]
@@ -613,6 +621,12 @@ actor VideoPreloadCenter {
             return progress
         }
     }
+    func cachedCloudHistoryProgress(for aid: Int) -> VideoHistoryProgress? {
+        guard aid > 0, let cached = cloudHistoryResults[aid],
+            CACurrentMediaTime() - cached.at < cloudHistoryResultTTL
+        else { return nil }
+        return cached.data
+    }
     func cloudHistoryProgress(for aid: Int, api: BiliAPIClient) async -> VideoHistoryProgress? {
         await cloudHistoryProgress(for: aid) { try? await api.fetchVideoHistoryProgress(aid: aid) }
     }
@@ -638,6 +652,134 @@ actor VideoPreloadCenter {
     func cachedDetail(for bvid: String) -> VideoItem? {
         trimExpiredDetails()
         return detailCache[bvid]?.detail
+    }
+    func pgcSeasonInfo(
+        seasonID: Int?, epID: Int?, api: BiliAPIClient, priority: TaskPriority = .userInitiated
+    ) async throws -> PgcSeasonInfo {
+        trimExpiredPgcSeasons()
+        let key = pgcSeasonCacheKey(seasonID: seasonID, epID: epID)
+        if let cached = pgcSeasonCache[key], cached.expiresAt > CACurrentMediaTime() {
+            return cached.season
+        }
+        if let existing = pgcSeasonTasks[key] {
+            return try await existing.value
+        }
+        let urlPriority = priority == .userInitiated ? URLSessionTask.highPriority : URLSessionTask.defaultPriority
+        let task = Task<PgcSeasonInfo, Error>(priority: priority) {
+            var season = try await api.fetchPgcSeasonInfo(seasonID: seasonID, epID: epID, priority: urlPriority)
+            if let seasonID { season = season.withFallbackSeasonID(seasonID) }
+            return season
+        }
+        pgcSeasonTasks[key] = task
+        do {
+            let season = try await task.value
+            pgcSeasonTasks[key] = nil
+            storePgcSeason(season, key: key)
+            return season
+        } catch {
+            pgcSeasonTasks[key] = nil
+            throw error
+        }
+    }
+    func cachedPgcResolvedVideo(
+        episodeID: Int, seasonID: Int?, title: String, cover: String?
+    ) -> VideoItem? {
+        trimExpiredPgcSeasons()
+        let exactKey = pgcSeasonCacheKey(seasonID: seasonID, epID: episodeID)
+        let route = PgcSeasonRoute(episodeID: episodeID, seasonID: seasonID, title: title, cover: cover)
+        if let exact = pgcSeasonCache[exactKey],
+            let resolved = route.playbackEpisode(in: exact.season)?.videoItem(in: exact.season)
+        {
+            return resolved
+        }
+        for entry in pgcSeasonCache.values {
+            if let resolved = route.playbackEpisode(in: entry.season)?.videoItem(in: entry.season) {
+                return resolved
+            }
+        }
+        return nil
+    }
+    func preloadPGCEpisode(
+        _ video: VideoItem, api: BiliAPIClient, preferredQuality: Int?,
+        targetPreferredQuality: Int? = nil, cdnPreference: PlaybackCDNPreference = .automatic,
+        priority: TaskPriority = .userInitiated
+    ) async {
+        let effectivePreferredQuality = Self.effectiveStartupQuality(preferredQuality ?? defaultPreferredQuality)
+        let effectiveTargetPreferredQuality =
+            targetPreferredQuality ?? defaultTargetPreferredQuality ?? preferredQuality ?? defaultPreferredQuality
+        defaultPreferredQuality = effectivePreferredQuality
+        defaultTargetPreferredQuality = effectiveTargetPreferredQuality
+        defaultCDNPreference = cdnPreference
+
+        var resolvedVideo = video
+        if resolvedVideo.cid == nil, let epID = resolvedVideo.pgcEpisodeID, epID > 0 {
+            guard let season = try? await pgcSeasonInfo(
+                seasonID: resolvedVideo.pgcSeasonID, epID: epID, api: api, priority: priority),
+                !Task.isCancelled
+            else { return }
+            let route = PgcSeasonRoute(
+                episodeID: epID, seasonID: resolvedVideo.pgcSeasonID,
+                title: resolvedVideo.title, cover: resolvedVideo.pic)
+            if let episodeVideo = route.playbackEpisode(in: season)?.videoItem(in: season) {
+                resolvedVideo = resolvedVideo.mergingFilledValues(from: episodeVideo)
+            }
+        }
+        guard !Task.isCancelled, !resolvedVideo.bvid.isEmpty, let cid = resolvedVideo.cid else { return }
+        let bvid = resolvedVideo.bvid
+        guard shouldAllowPreload(bvid: bvid, priority: priority) else { return }
+        let key = cacheKey(bvid: bvid, cid: cid, page: nil, preferredQuality: effectivePreferredQuality)
+        let missesPreferred = cachedPlayURLMissingPreferredQuality(
+            for: bvid, cid: cid, page: nil, preferredQuality: effectivePreferredQuality)
+        if tasks[key] != nil { return }
+        if let cached = cachedPlayURL(for: bvid, cid: cid, page: nil, preferredQuality: effectivePreferredQuality),
+            !missesPreferred
+        {
+            store(cached, bvid: bvid, cid: cid, page: nil, preferredQuality: effectivePreferredQuality,
+                targetPreferredQuality: effectiveTargetPreferredQuality, cdnPreference: cdnPreference,
+                warmsMedia: true, mediaWarmupMode: .full, mediaWarmupDelay: 0)
+            return
+        }
+        trimIfNeeded()
+        activeOrder.append(key)
+        taskUserInitiatedFlags[key] = priority == .userInitiated
+        taskPreferredQualities[key] = effectivePreferredQuality
+        let seasonID = resolvedVideo.pgcSeasonID
+        let epID = resolvedVideo.pgcEpisodeID
+        tasks[key] = Task(priority: priority) {
+            do {
+                let data = try await api.fetchPgcPlayURL(
+                    bvid: bvid, cid: cid, seasonID: seasonID, epID: epID,
+                    preferredQuality: effectivePreferredQuality)
+                guard !Task.isCancelled else {
+                    self.finish(key)
+                    return nil
+                }
+                self.store(data, bvid: bvid, cid: cid, page: nil, preferredQuality: effectivePreferredQuality,
+                    targetPreferredQuality: effectiveTargetPreferredQuality, cdnPreference: cdnPreference,
+                    warmsMedia: true, mediaWarmupMode: .full, mediaWarmupDelay: 0)
+                self.finish(key)
+                return data
+            } catch {
+                self.finish(key)
+                return nil
+            }
+        }
+    }
+    private func pgcSeasonCacheKey(seasonID: Int?, epID: Int?) -> String {
+        "s:\(seasonID ?? 0)|e:\(epID ?? 0)"
+    }
+    private func trimExpiredPgcSeasons() {
+        let now = CACurrentMediaTime()
+        pgcSeasonCache = pgcSeasonCache.filter { $0.value.expiresAt > now }
+    }
+    private func storePgcSeason(_ season: PgcSeasonInfo, key: String) {
+        let expiresAt = CACurrentMediaTime() + pgcSeasonCacheTTL
+        pgcSeasonCache[key] = CachedPgcSeason(season: season, expiresAt: expiresAt)
+        if pgcSeasonCache.count > maxPgcSeasonCacheCount,
+            let oldest = pgcSeasonCache.min(by: { $0.value.expiresAt < $1.value.expiresAt })
+        {
+            pgcSeasonCache[oldest.key] = nil
+        }
     }
     func detail(for bvid: String, api: BiliAPIClient, priority: TaskPriority = .userInitiated) async throws -> VideoItem
     {

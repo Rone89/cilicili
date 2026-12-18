@@ -646,6 +646,19 @@ extension UIApplication {
             return
         }
         scheduleDetailAndPlaybackPreloadIfMissingCID(priority: .userInitiated)
+        if playbackOptions.usesStartupCaches, detail.isPGCEpisode, let epID = detail.pgcEpisodeID,
+            let cachedPGC = await VideoPreloadCenter.shared.cachedPgcResolvedVideo(
+                episodeID: epID, seasonID: detail.pgcSeasonID, title: detail.title, cover: detail.pic)
+        {
+            detail = detail.mergingFilledValues(from: cachedPGC)
+            hasResolvedDetailMetadata = true
+            syncCommentsRenderStore()
+            selectedCID = selectedCID ?? cachedPGC.pages?.first?.cid ?? cachedPGC.cid
+            if activateCurrentDetailForFastStart(source: "pgcCache") {
+                await startPlaybackAfterFastStartActivation()
+                return
+            }
+        }
         if playbackOptions.usesStartupCaches, !detail.isPGCEpisode,
             let cached = await VideoPreloadCenter.shared.cachedDetail(for: detail.bvid)
         {
@@ -729,9 +742,15 @@ extension UIApplication {
             return try await VideoPreloadCenter.shared.detail(for: bvid, api: api, priority: priority)
         case .aid(let aid): return try await api.fetchVideoDetail(aid: aid)
         case .pgcEpisode(let episodeID, let seasonID):
-            var season = try await api.fetchPgcSeasonInfo(
-                seasonID: seasonID, epID: episodeID,
-                priority: priority == .userInitiated ? URLSessionTask.highPriority : URLSessionTask.defaultPriority)
+            var season: PgcSeasonInfo
+            if playbackOptions.usesStartupCaches {
+                season = try await VideoPreloadCenter.shared.pgcSeasonInfo(
+                    seasonID: seasonID, epID: episodeID, api: api, priority: priority)
+            } else {
+                season = try await api.fetchPgcSeasonInfo(
+                    seasonID: seasonID, epID: episodeID,
+                    priority: priority == .userInitiated ? URLSessionTask.highPriority : URLSessionTask.defaultPriority)
+            }
             try Task.checkCancellation()
             if let seasonID { season = season.withFallbackSeasonID(seasonID) }
             let route = PgcSeasonRoute(episodeID: episodeID, seasonID: seasonID, title: detail.title, cover: detail.pic)
