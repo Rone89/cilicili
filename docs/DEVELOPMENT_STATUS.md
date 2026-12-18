@@ -26,10 +26,11 @@
      - `VideoDetailSelectionSearchBar` 升级为 `minHeight: 44` + `biliRegularGlassEffect(interactive: true, in: Capsule())`，配合 `.scrollDismissesKeyboard(.interactively)` 与定位当前时自动收起键盘；所有 Liquid Glass 工具栏图标保持单色 `.primary`。
   2. **补充单元测试**（`biliTests/VideoDetailCompactPageSelectorTests.swift`）：
      - 新增 `testTopBarSearchPolicyHidesTitleAndComputesCompactToWideWidths` 验证隐藏标题规则、带集数占位文案及不同宽度下的搜索框尺寸计算。
-- **已验证结果**（共享 `Xcode-27` 缓存，Build `1036`）：
+- **已验证与已安装结果**（共享 `Xcode-27` 缓存，Build `1036`）：
   - **单元测试**（`iPhone Duo` 模拟器，iOS 27.1）：`VideoDetailCompactPageSelectorTests`（16/16）、`AppleHIGPartElevenCraftTests`（4/4）与 `AppleHIGPartFourteenCraftTests`（3/3）共 **23/23 PASSED**（0 失败，0 新编译告警）。
+  - **真机 `RCe2027`**：已保持 Build `2.2.2 (1036)`（仅安装，未升级构建号）使用 `~/Desktop/18pm证书` 保留原包名 `nsk-1695.v-team.cn` 重签校验、无线安装并拉起运行（UDID `00008160-001C311028434036`）。
 - **待设备目视验收**：
-  - 真机 `RCe2027` 当前仍运行 Build `2.2.2 (1035)`；待安装 Build `1036` 后实机目视验收顶部单行搜索框与两侧按钮间距及键盘交互。
+  - 待用户在真机 `RCe2027` 目视验收 Build `2.2.2 (1036)`：选集弹窗顶部单行 Liquid Glass 搜索框与 `[×]`、`[🎯|↑]` 两侧按钮间距、无标题呈现及滑动收起键盘交互。
 
 ### 本轮更新（2026-12-18：播放器合集 / 分P / 番剧选集 Apple HIG 重构，Build 1035）
 - **分支与版本**：主分支 `main` 本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.2`、`CURRENT_PROJECT_VERSION = 1035`。
