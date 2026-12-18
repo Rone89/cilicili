@@ -641,6 +641,11 @@ extension UIApplication {
         didRecordDetailLoadedEvent = false
         PlayerMetricsLog.record(.detailLoadStart, metricsID: detail.bvid, title: detail.title)
         schedulePgcPlaybackSigningKeyWarmup()
+        if libraryStore.videoDetailAutoplayEnabled,
+            ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil
+        {
+            PlaybackAudioSession.shared.prewarmIfNeeded()
+        }
         if activateCurrentDetailForFastStart(source: "seed") {
             await startPlaybackAfterFastStartActivation()
             return

@@ -105,10 +105,12 @@ import UIKit
             ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil
         {
             let feedSource = libraryStore.homeRecommendFeedSourcePreference
+            LocalHLSBridge.prewarmSharedProxyListener()
             networkPreconnectTask = Task(priority: .userInitiated) {
                 async let imageWarm: Void = RemoteImageCache.shared.preconnectImageHost()
                 async let apiWarm: Void = api.preconnectCoreHosts(feedSource: feedSource)
-                _ = await (imageWarm, apiWarm)
+                async let mediaWarm: Void = LocalHLSBridge.preconnectPreferredMediaHosts()
+                _ = await (imageWarm, apiWarm, mediaWarm)
             }
         }
     }
@@ -199,7 +201,8 @@ import UIKit
             Task(priority: .utility) {
                 async let imageWarm: Void = RemoteImageCache.shared.preconnectImageHost()
                 async let apiWarm: Void = api.preconnectCoreHosts(feedSource: feedSource)
-                _ = await (imageWarm, apiWarm)
+                async let mediaWarm: Void = LocalHLSBridge.preconnectPreferredMediaHosts()
+                _ = await (imageWarm, apiWarm, mediaWarm)
             }
         } else {
             scheduleStartupWorkIfNeeded()
@@ -219,7 +222,8 @@ import UIKit
             await BiliNetworkPreconnectCoordinator.shared.reset()
             async let imageWarm: Void = RemoteImageCache.shared.preconnectImageHost(force: true)
             async let apiWarm: Void = api.preconnectCoreHosts(feedSource: feedSource, force: true)
-            _ = await (imageWarm, apiWarm)
+            async let mediaWarm: Void = LocalHLSBridge.preconnectPreferredMediaHosts(force: true)
+            _ = await (imageWarm, apiWarm, mediaWarm)
         }
     }
 }

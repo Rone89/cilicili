@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 本地处于 `2.2.3`（Build `1052`，含 Build `1041`–`1052` 全部本地提交，未推送远端）；远端 `origin/main` 与标签 `v2.2.3` 位于 Build `1040`
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 本地处于 `2.2.3`（Build `1053`，含 Build `1041`–`1053` 全部本地提交，未推送远端）；远端 `origin/main` 与标签 `v2.2.3` 位于 Build `1040`
 - **最新已发布版本**：`2.2.3`（Build `1040`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.3
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`24.15 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`482b62ebe6569c1cba7b6ac7633729d641bce306ae8a77e8f9dbd914ea6cff86`）
 - **开发环境与约束**：
@@ -16,6 +16,25 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.3）
+
+### 本轮更新（2026-12-19：极致加载速度第一波——共享单端口 HLS 代理、推页前置加载、双 CDN 首片竞速与音频/TLS 预热，Build 1053）
+- **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1053`。
+- **已实现改动**：
+  1. **进程级共享单端口 `LocalHLSSharedListenerHub`**（`AVPlayerHLSBridgeEngine.swift`）：
+     - 新增 `LocalHLSSessionPathRouter`（`/s/<sessionID>/<relativePath>` 路由隔离）与 `LocalHLSSharedListenerHub.shared` 常驻单端口监听中心，彻底消除每次进详情/切画质/竖屏切下一条新建与绑定 `NWListener` 端口的 `15–50ms` 开销，支持回环连接复用、会话注销不影响共享监听，以及 `AppDependencies.init()` 冷启预热（`LocalHLSBridge.prewarmSharedProxyListener()`）。
+  2. **推页前置起播 + 去冗余等待 + 双 CDN 首片竞速**（`VideoDetailView.swift`、`VideoDetailPlayURLActions.swift`、`AVPlayerHLSBridgeEngine.swift`）：
+     - 在 `VideoDetailView.configureInitial()` 配置 `holder` 后立即触发 `Task { await vm.load() }`，与 SwiftUI 推页动画并行而非等待 UIKit `viewDidLoad`。
+     - 在 `waitForStartupPackageWarmupBeforePlayerCreationIfNeeded` 中 `timeout <= 0` 时直接返回，省去冗余的二次 `VideoPreloadCenter.shared` Actor 跳切。
+     - 新增 `HLSStartupFirstSegmentPrefetchPolicy.fetchStrategy`，Wi-Fi 下多 CDN 节点 `seg-0` 抢跑预取升级为 `.fastFallback`（18ms 双节点对冲）。
+  3. **早期 `PlaybackAudioSession` 预激活 + 视频 CDN TLS/HTTP3 预建连**（`VideoDetailViewModel.swift`、`AVPlayerHLSBridgeEngine.swift`、`AppDependencies.swift`）：
+     - 进入详情页 `load()` 时并行调用 `PlaybackAudioSession.shared.prewarmIfNeeded()`，提前完成 `AVAudioSession.setActive(true)`，消除首次 `play()` 时的 `30–90ms` 阻塞。
+     - 在 `HLSSourcePreferenceCache` 新增 `topPreferredHostOrigins(limit:networkClass:)` 与 `LocalHLSBridge.preconnectPreferredMediaHosts(force:)`，在冷启、回前台与切网时对历史最快 Top 2 视频 CDN 主机做轻量 HTTP/3 + TLS 预建连。
+  4. **补充单元测试**（`biliTests/VideoStartupP0OptimizationTests.swift`）：
+     - 新增 `LocalHLSSessionPathRouter` 路由解析/隔离、`HLSStartupFirstSegmentPrefetchPolicy.fetchStrategy` 策略矩阵及 `HLSSourcePreferenceCache.topPreferredHostOrigins` 测速排序测试。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1053`）：
+  - **单元测试**（`iPhone Duo` 模拟器，iOS 27.1，`-parallel-testing-enabled NO`）：9 个核心测试集共 **111/111 PASSED**（0 失败）：`VideoStartupP0OptimizationTests`（7/7）、`HLSBridgeRemoteFailureTests`（6/6）、`HLSPlaybackTransferSchedulerTests`（10/10）、`HLSCDNNetworkIsolationTests`（5/5）、`CloudHistoryStartupGateTests`（3/3）、`AVPlayerStartupPathOptimizationExperimentTests`（21/21）、`PlaybackStartupRequestSchedulingTests`（29/29）、`StartupResumeSeekOwnershipTests`（4/4）、`SystemMiniPlayerCoordinatorTests`（26/26）。注：附带运行的 `PortraitPlaybackModeTests`（65 项）中 `testPortraitFeedNativeGlassBarsResolveDarkTraitAndStayDarkInLightMode` 存在 1 项与本轮无关的既有外观断言失败。
+- **待设备验收**：
+  - 待安装 Build `2.2.3 (1053)` 至真机 `RCe2027` 实测连续切视频/切画质的零端口启动开销、音频会话预激活及冷启首个视频首帧耗时。
 
 ### 本轮更新（2026-12-19：视频起播提速 P0 三件套——sidx 首片抢跑预取、零阻塞云端历史门控与番剧按下预热，Build 1052）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1052`。

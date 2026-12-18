@@ -1459,6 +1459,9 @@ struct VideoDetailView: View {
             playbackOptions: playbackOptions, portraitFeed: portraitFeed,
             returnsToPortraitSwipeFeedOnPop: returnsToPortraitSwipeFeedOnPop,
             initialPortraitDetailResumeTime: initialPortraitDetailResumeTime)
+        if let vm = holder.viewModel, vm.state == .idle {
+            Task { await vm.load() }
+        }
     }
     private func clearPerformanceTestCache(bvid: String, mediaURLs: Set<String>) {
         let app = UIApplication.shared

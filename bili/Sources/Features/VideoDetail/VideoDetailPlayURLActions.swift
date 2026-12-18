@@ -486,6 +486,7 @@ extension VideoDetailViewModel {
             lastPlayURLSource?.localizedCaseInsensitiveContains("cache") == true
             ? Self.cachedPlayURLStartupPackageWarmupPlayerCreationWait : Self.coldStartPackageWarmupPlayerCreationWait
         let timeout = AVPlayerStartupPathOptimizationExperiment.playerCreationWarmupWait(normalBudget: normalBudget)
+        guard timeout > 0 else { return }
         let result = await VideoPreloadCenter.shared.prebuildStartupPackageAndWait(
             variant: selectedVariant, targetVariant: targetVariant, bvid: bvid, cid: cid, page: page,
             durationHint: detail.duration.map(TimeInterval.init),

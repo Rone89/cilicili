@@ -80,4 +80,56 @@ final class VideoStartupP0OptimizationTests: XCTestCase {
         let legacyAV = try JSONDecoder.bili.decode(VideoItem.self, from: Data(legacyAVJSON.utf8))
         XCTAssertNil(RootTabView.preloadGateKey(for: legacyAV))
     }
+
+    func testLocalHLSSessionPathRouterSplitsAndRejectsInvalidPaths() {
+        let baseURL = LocalHLSSessionPathRouter.baseURL(port: 54321, sessionID: "sess1234")
+        XCTAssertEqual(baseURL?.absoluteString, "http://127.0.0.1:54321/s/sess1234")
+
+        let parsed = LocalHLSSessionPathRouter.split(path: "/s/sess1234/media/video/segment-0.m4s")
+        XCTAssertEqual(parsed?.sessionID, "sess1234")
+        XCTAssertEqual(parsed?.relativePath, "/media/video/segment-0.m4s")
+
+        XCTAssertNil(LocalHLSSessionPathRouter.split(path: "/master.m3u8"))
+        XCTAssertNil(LocalHLSSessionPathRouter.split(path: "/s/"))
+        XCTAssertNil(LocalHLSSessionPathRouter.split(path: "/s/onlysession"))
+    }
+
+    func testHLSStartupFirstSegmentPrefetchStrategyUsesFastFallbackForMultiCDNOnWifi() {
+        let wifiEnv = PlaybackEnvironment(
+            networkClass: .wifi, isLowPowerModeEnabled: false,
+            isThermallyConstrained: false, thermalPressure: .nominal)
+        let cellularEnv = PlaybackEnvironment(
+            networkClass: .cellular, isLowPowerModeEnabled: false,
+            isThermallyConstrained: false, thermalPressure: .nominal)
+
+        XCTAssertEqual(
+            HLSStartupFirstSegmentPrefetchPolicy.fetchStrategy(sourceURLCount: 2, environment: wifiEnv),
+            .fastFallback)
+        XCTAssertEqual(
+            HLSStartupFirstSegmentPrefetchPolicy.fetchStrategy(sourceURLCount: 1, environment: wifiEnv),
+            .sequential)
+        XCTAssertEqual(
+            HLSStartupFirstSegmentPrefetchPolicy.fetchStrategy(sourceURLCount: 2, environment: cellularEnv),
+            .sequential)
+    }
+
+    func testHLSSourcePreferenceCacheTopPreferredHostOriginsRanksFastestHostFirst() async {
+        let tempDir = URL.temporaryDirectory.appending(path: "HostPrefTests-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let cache = HLSSourcePreferenceCache(directory: tempDir)
+
+        let slowURL = URL(string: "https://slow-cdn.bilivideo.com/v1/a.m4s")!
+        let fastURL = URL(string: "https://fast-cdn.bilivideo.com/v1/a.m4s")!
+        await cache.recordResult(
+            url: slowURL, for: [slowURL, fastURL], elapsedMilliseconds: 420,
+            bytes: 128 * 1024, succeeded: true, networkClass: .wifi)
+        await cache.recordResult(
+            url: fastURL, for: [slowURL, fastURL], elapsedMilliseconds: 35,
+            bytes: 512 * 1024, succeeded: true, networkClass: .wifi)
+
+        let origins = await cache.topPreferredHostOrigins(limit: 2, networkClass: .wifi)
+        XCTAssertEqual(
+            origins.map(\.absoluteString),
+            ["https://fast-cdn.bilivideo.com/", "https://slow-cdn.bilivideo.com/"])
+    }
 }

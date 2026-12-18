@@ -2833,11 +2833,33 @@ extension URL {
     }
 }
 
+nonisolated enum LocalHLSSessionPathRouter {
+    static func baseURL(port: UInt16, sessionID: String) -> URL? {
+        URL(string: "http://127.0.0.1:\(port)/s/\(sessionID)")
+    }
+
+    static func split(path: String) -> (sessionID: String, relativePath: String)? {
+        guard path.hasPrefix("/s/") else { return nil }
+        let remainder = path.dropFirst(3)
+        guard let slashIndex = remainder.firstIndex(of: "/") else { return nil }
+        let sessionID = String(remainder[..<slashIndex])
+        guard !sessionID.isEmpty else { return nil }
+        let relativePath = String(remainder[slashIndex...])
+        return (sessionID, relativePath)
+    }
+}
+
 nonisolated enum HLSStartupFirstSegmentPrefetchPolicy {
     struct Target: Equatable, Sendable {
         let urls: [URL]
         let range: HTTPByteRange
         let isVideo: Bool
+    }
+
+    static func fetchStrategy(
+        sourceURLCount: Int, environment: PlaybackEnvironment = .current
+    ) -> HLSByteRangeFetchStrategy {
+        (sourceURLCount > 1 && !environment.shouldPreferConservativePlayback) ? .fastFallback : .sequential
     }
 
     static func maxPrefetchBytes(isVideo: Bool, environment: PlaybackEnvironment = .current) -> Int64 {
@@ -2941,6 +2963,16 @@ struct LocalHLSBridge: Sendable {
         #else
             await seekPlanner.warm(around: playbackTime, metricsID: metricsID)
         #endif
+    }
+    nonisolated static func prewarmSharedProxyListener() {
+        LocalHLSSharedListenerHub.shared.prewarm()
+    }
+    nonisolated static func preconnectPreferredMediaHosts(force: Bool = false) async {
+        let origins = await HLSSourcePreferenceCache.shared.topPreferredHostOrigins(limit: 2)
+        guard !origins.isEmpty else { return }
+        let lease = BiliPlaybackNetworkSessionPool.shared.playbackDataSessionLease()
+        _ = await BiliNetworkPreconnectCoordinator.shared.preconnect(
+            urls: origins, using: lease.session, assumesHTTP3: true, force: force)
     }
     nonisolated static func make(
         videoTrack: HLSBridgeTrack, audioTrack: HLSBridgeTrack, durationHint: TimeInterval?, headers: [String: String],
@@ -3384,11 +3416,13 @@ struct LocalHLSBridge: Sendable {
                             return
                         }
                         do {
+                            let strategy = HLSStartupFirstSegmentPrefetchPolicy.fetchStrategy(
+                                sourceURLCount: target.urls.count)
                             _ = try await HLSRequestPriorityScheduler.shared.withPermit(
                                 priority: .urgent, isAudio: !target.isVideo, deadlineSeconds: 4.0
                             ) {
                                 try await fetchByteRange(
-                                    target.range, from: target.urls, headers: headers, strategy: .sequential)
+                                    target.range, from: target.urls, headers: headers, strategy: strategy)
                             }
                             await recordManifestStage(
                                 metricsID: metricsID,
@@ -4897,6 +4931,28 @@ actor HLSSourcePreferenceCache {
         storeURL = directory.appendingPathComponent("HLSSourcePreferenceCache-v2.json")
         hostScoreStoreURL = directory.appendingPathComponent("HLSSourceScores-v2.json")
     }
+    func topPreferredHostOrigins(
+        limit: Int = 2,
+        networkClass: PlaybackEnvironment.NetworkClass = PlaybackEnvironment.current.networkClass
+    ) -> [URL] {
+        loadStoreIfNeeded()
+        trimExpired()
+        guard limit > 0 else { return [] }
+        let now = Date()
+        let prefix = "\(networkClass.rawValue)|"
+        let rankedHosts = hostScores.compactMap { key, score -> (host: String, rankScore: Double)? in
+            guard key.hasPrefix(prefix), score.successCount > 0 else { return nil }
+            let host = String(key.dropFirst(prefix.count))
+            guard !host.isEmpty else { return nil }
+            if let avoidance = sessionAvoidance[hostScoreKey(host, networkClass: networkClass)],
+                avoidance.expiresAt > now
+            {
+                return nil
+            }
+            return (host, score.rankScore)
+        }.sorted { $0.rankScore < $1.rankScore }
+        return rankedHosts.prefix(limit).compactMap { URL(string: "https://\($0.host)/") }
+    }
     func preferredURLs(
         for urls: [URL], networkClass: PlaybackEnvironment.NetworkClass = PlaybackEnvironment.current.networkClass
     ) -> [URL] {
@@ -5223,6 +5279,206 @@ actor HLSSourcePreferenceCache {
     }
 }
 
+nonisolated private final class LocalHLSSharedListenerHub: @unchecked Sendable {
+    static let shared = LocalHLSSharedListenerHub()
+    let queue = DispatchQueue(label: "cc.bili.local-hls-hub", qos: .userInitiated)
+    private var listener: NWListener?
+    private var listeningPort: UInt16?
+    private var isStartingListener = false
+    private var pendingReadyContinuations: [CheckedContinuation<UInt16, Error>] = []
+    private var sessions: [String: LocalHLSProxyServer] = [:]
+    private var activeConnections: [ObjectIdentifier: NWConnection] = [:]
+
+    func prewarm() {
+        Task.detached(priority: .utility) {
+            _ = try? await self.ensureListeningPort()
+        }
+    }
+
+    func ensureListeningPort() async throws -> UInt16 {
+        try await withCheckedThrowingContinuation { continuation in
+            queue.async {
+                if let listeningPort = self.listeningPort {
+                    continuation.resume(returning: listeningPort)
+                    return
+                }
+                self.pendingReadyContinuations.append(continuation)
+                guard !self.isStartingListener else { return }
+                do {
+                    let listener = try NWListener(using: HLSLoopbackEndpointPolicy.tcpListenerParameters(), on: .any)
+                    self.listener = listener
+                    self.isStartingListener = true
+                    listener.stateUpdateHandler = { [weak self] state in
+                        guard let self else { return }
+                        switch state {
+                        case .ready:
+                            guard let port = listener.port?.rawValue else {
+                                self.failPendingContinuations(PlayerEngineError.unsupportedMedia)
+                                return
+                            }
+                            self.listeningPort = port
+                            self.isStartingListener = false
+                            let waiters = self.pendingReadyContinuations
+                            self.pendingReadyContinuations.removeAll()
+                            waiters.forEach { $0.resume(returning: port) }
+                        case .failed(let error):
+                            self.listener = nil
+                            self.listeningPort = nil
+                            self.isStartingListener = false
+                            self.failPendingContinuations(error)
+                        case .cancelled:
+                            self.listener = nil
+                            self.listeningPort = nil
+                            self.isStartingListener = false
+                            self.failPendingContinuations(CancellationError())
+                        default:
+                            break
+                        }
+                    }
+                    listener.newConnectionHandler = { [weak self] connection in
+                        self?.handleConnection(connection)
+                    }
+                    listener.start(queue: self.queue)
+                } catch {
+                    self.isStartingListener = false
+                    self.failPendingContinuations(error)
+                }
+            }
+        }
+    }
+
+    func registerSession(_ server: LocalHLSProxyServer, sessionID: String) async throws -> URL {
+        let port = try await ensureListeningPort()
+        guard let baseURL = LocalHLSSessionPathRouter.baseURL(port: port, sessionID: sessionID) else {
+            throw PlayerEngineError.unsupportedMedia
+        }
+        queue.sync {
+            sessions[sessionID] = server
+        }
+        return baseURL
+    }
+
+    func unregisterSession(sessionID: String) {
+        queue.async {
+            self.sessions[sessionID] = nil
+        }
+    }
+
+    func isConnectionActive(_ identifier: ObjectIdentifier) -> Bool {
+        activeConnections[identifier] != nil
+    }
+
+    func resumeKeepAlive(connection: NWConnection, trailingData: Data) {
+        queue.async {
+            guard self.isConnectionActive(ObjectIdentifier(connection)) else {
+                connection.cancel()
+                return
+            }
+            self.continueReceiving(from: connection, bufferedData: trailingData)
+        }
+    }
+
+    private func failPendingContinuations(_ error: Error) {
+        let waiters = pendingReadyContinuations
+        pendingReadyContinuations.removeAll()
+        waiters.forEach { $0.resume(throwing: error) }
+    }
+
+    private func handleConnection(_ connection: NWConnection) {
+        guard HLSLoopbackEndpointPolicy.allows(connection.endpoint) else {
+            PlayerMetricsLog.logger.error(
+                "hlsProxyRejectedNonLoopback endpoint=\(String(describing: connection.endpoint), privacy: .private)")
+            connection.cancel()
+            return
+        }
+        let identifier = ObjectIdentifier(connection)
+        activeConnections[identifier] = connection
+        connection.stateUpdateHandler = { [weak self] state in
+            switch state {
+            case .cancelled, .failed:
+                self?.queue.async { [weak self] in
+                    guard let self else { return }
+                    self.activeConnections[identifier] = nil
+                    #if DEBUG
+                        for session in self.sessions.values {
+                            session.recoveryScope.connectionClosed(identifier)
+                        }
+                    #endif
+                }
+            default:
+                break
+            }
+        }
+        connection.start(queue: queue)
+        receiveRequest(from: connection, accumulatedData: Data())
+    }
+
+    private func receiveRequest(from connection: NWConnection, accumulatedData: Data) {
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 16 * 1024) {
+            [weak self] data, _, isComplete, error in
+            guard let self else {
+                connection.cancel()
+                return
+            }
+            if error != nil {
+                connection.cancel()
+                return
+            }
+            var requestData = accumulatedData
+            if let data { requestData.append(data) }
+            if let headerEndRange = requestData.range(of: Data("\r\n\r\n".utf8)) {
+                let singleRequestData = Data(requestData[..<headerEndRange.upperBound])
+                let trailingData = Data(requestData[headerEndRange.upperBound...])
+                self.dispatchRequest(to: connection, requestData: singleRequestData, trailingData: trailingData)
+            } else if isComplete && requestData.isEmpty {
+                connection.cancel()
+            } else if isComplete || requestData.count > 64 * 1024 {
+                self.sendHubError(400, reason: "Bad Request", to: connection)
+            } else {
+                self.receiveRequest(from: connection, accumulatedData: requestData)
+            }
+        }
+    }
+
+    private func continueReceiving(from connection: NWConnection, bufferedData: Data) {
+        guard isConnectionActive(ObjectIdentifier(connection)) else {
+            connection.cancel()
+            return
+        }
+        if let headerEndRange = bufferedData.range(of: Data("\r\n\r\n".utf8)) {
+            let singleRequestData = Data(bufferedData[..<headerEndRange.upperBound])
+            let remainingData = Data(bufferedData[headerEndRange.upperBound...])
+            dispatchRequest(to: connection, requestData: singleRequestData, trailingData: remainingData)
+            return
+        }
+        receiveRequest(from: connection, accumulatedData: bufferedData)
+    }
+
+    private func dispatchRequest(to connection: NWConnection, requestData: Data, trailingData: Data = Data()) {
+        guard let request = HLSProxyRequest(data: requestData) else {
+            PlayerMetricsLog.logger.error("hlsProxyBadRequest")
+            sendHubError(400, reason: "Bad Request", to: connection)
+            return
+        }
+        guard let routed = LocalHLSSessionPathRouter.split(path: request.path),
+            let session = sessions[routed.sessionID], !session.isSessionClosed
+        else {
+            sendHubError(404, reason: "Not Found", to: connection)
+            return
+        }
+        session.handleRoutedRequest(request, relativePath: routed.relativePath, connection: connection, trailingData: trailingData)
+    }
+
+    private func sendHubError(_ statusCode: Int, reason: String, to connection: NWConnection) {
+        let errorResponse = HLSProxyHTTPResponseBuilder.errorResponse(statusCode: statusCode, reason: reason)
+        var response = HLSProxyHTTPResponse(
+            statusLine: errorResponse.response.statusLine, headers: errorResponse.response.headers
+        ).headerData
+        response.append(errorResponse.body)
+        connection.send(content: response, completion: .contentProcessed { _ in connection.cancel() })
+    }
+}
+
 nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
     nonisolated final class RemoteDownloadStats: @unchecked Sendable {
         struct Snapshot {
@@ -5257,14 +5513,15 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
     nonisolated private static let maxStreamingCacheBytes: Int64 = 24 * 1024 * 1024
     nonisolated(unsafe) private var headers: [String: String]
     nonisolated(unsafe) private var metricsID: String?
-    private let listener: NWListener
+    private let sessionID = String(UUID().uuidString.prefix(8))
+    private let hub = LocalHLSSharedListenerHub.shared
     private let queue: DispatchQueue
     private let failureStore = HLSProxyFailureStore()
     nonisolated(unsafe) private var remoteFailureHandler: HLSRemoteFailureHandler?
     nonisolated(unsafe) private var routes: [String: HLSProxyRoute] = [:]
-    nonisolated(unsafe) private var activeConnections: [ObjectIdentifier: NWConnection] = [:]
     nonisolated(unsafe) private var isStarted = false
     nonisolated(unsafe) private var isClosed = false
+    nonisolated var isSessionClosed: Bool { isClosed }
     nonisolated(unsafe) private var totalRequestCount = 0
     nonisolated(unsafe) private var manifestRequestCount = 0
     // 启动期（首帧前）让任意媒体段（含恢复位置 segment-N）都享受 CDN 对冲；
@@ -5303,12 +5560,10 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
         self.headers = headers
         self.metricsID = metricsID
         self.remoteFailureHandler = onRemoteFailure
-        self.listener = try NWListener(using: HLSLoopbackEndpointPolicy.tcpListenerParameters(), on: .any)
-        self.queue = DispatchQueue(label: "cc.bili.local-hls", qos: .userInitiated)
+        self.queue = hub.queue
     }
     deinit {
-        listener.cancel()
-        activeConnections.values.forEach { $0.cancel() }
+        hub.unregisterSession(sessionID: sessionID)
     }
     nonisolated func stop() {
         queue.async { [weak self] in
@@ -5321,9 +5576,7 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
             self.isClosed = true
             self.isStarted = false
             self.routes.removeAll(keepingCapacity: false)
-            self.listener.cancel()
-            self.activeConnections.values.forEach { $0.cancel() }
-            self.activeConnections.removeAll(keepingCapacity: false)
+            self.hub.unregisterSession(sessionID: self.sessionID)
         }
     }
     nonisolated static func make(
@@ -5350,109 +5603,32 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
     }
     nonisolated func start(renderPlaylists: @escaping @Sendable (URL) -> HLSBridgeRenderedPlaylists) async throws
         -> HLSBridgeRenderedPlaylists {
-        try await withCheckedThrowingContinuation { continuation in
-            queue.async { [weak self] in
-                guard let self else {
-                    continuation.resume(throwing: PlayerEngineError.unsupportedMedia)
-                    return }
-                guard !self.isStarted else {
-                    continuation.resume(throwing: PlayerEngineError.unsupportedMedia)
-                    return }
-                self.isStarted = true
-                let resumeGate = HLSContinuationResumeGate()
-                self.listener.stateUpdateHandler = { state in
-                    switch state {
-                    case .ready: guard resumeGate.claim() else { return }
-                        guard let port = self.listener.port,
-                            let baseURL = URL(string: "http://127.0.0.1:\(port.rawValue)") else {
-                            self.listener.cancel()
-                            continuation.resume(throwing: PlayerEngineError.unsupportedMedia)
-                            return }
-                        let renderedPlaylists = renderPlaylists(baseURL)
-                        self.routes = renderedPlaylists.routes
-                        continuation.resume(returning: renderedPlaylists)
-                    case .failed(let error): guard resumeGate.claim() else { return }
-                        continuation.resume(throwing: error)
-                    case .cancelled: break
-                    default: break
-                    }
-                }
-                self.listener.newConnectionHandler = { [weak self] connection in self?.handleConnection(connection) }
-                self.listener.start(queue: self.queue)
-            }
-        }
-    }
-    nonisolated private func handleConnection(_ connection: NWConnection) {
-        guard !isClosed else {
-            connection.cancel()
-            return }
-        guard HLSLoopbackEndpointPolicy.allows(connection.endpoint) else {
-            PlayerMetricsLog.logger.error(
-                "hlsProxyRejectedNonLoopback endpoint=\(String(describing: connection.endpoint), privacy: .private)")
-            connection.cancel()
-            return }
-        let identifier = ObjectIdentifier(connection)
-        activeConnections[identifier] = connection
-        connection.stateUpdateHandler = { [weak self] state in
-            switch state {
-            case .cancelled, .failed:
-                #if DEBUG
-                    self?.recoveryScope.connectionClosed(identifier)
-                #endif
-                self?.queue.async { [weak self] in self?.activeConnections[identifier] = nil }
-            default: break
-            }
-        }
-        connection.start(queue: queue)
-        receiveRequest(from: connection, accumulatedData: Data())
-    }
-    nonisolated private func receiveRequest(from connection: NWConnection, accumulatedData: Data) {
-        connection.receive(minimumIncompleteLength: 1, maximumLength: 16 * 1024) {
-            [weak self] data, _, isComplete, error in
-            guard let self else {
-                connection.cancel()
-                return }
-            if error != nil {
-                connection.cancel()
-                return }
-            var requestData = accumulatedData
-            if let data { requestData.append(data) }
-            if let headerEndRange = requestData.range(of: Data("\r\n\r\n".utf8)) {
-                let singleRequestData = Data(requestData[..<headerEndRange.upperBound])
-                let trailingData = Data(requestData[headerEndRange.upperBound...])
-                self.respond(to: connection, requestData: singleRequestData, trailingData: trailingData)
-            } else if isComplete && requestData.isEmpty {
-                connection.cancel()
-            } else if isComplete || requestData.count > 64 * 1024 {
-                self.sendError(400, reason: "Bad Request", to: connection)
-            } else { self.receiveRequest(from: connection, accumulatedData: requestData) }
+        let baseURL = try await hub.registerSession(self, sessionID: sessionID)
+        let renderedPlaylists = renderPlaylists(baseURL)
+        return try queue.sync {
+            guard !isClosed, !isStarted else { throw PlayerEngineError.unsupportedMedia }
+            isStarted = true
+            routes = renderedPlaylists.routes
+            return renderedPlaylists
         }
     }
     nonisolated private func continueReceiving(from connection: NWConnection, bufferedData: Data) {
-        guard isConnectionActive(ObjectIdentifier(connection)) else {
-            connection.cancel()
-            return }
-        if let headerEndRange = bufferedData.range(of: Data("\r\n\r\n".utf8)) {
-            let singleRequestData = Data(bufferedData[..<headerEndRange.upperBound])
-            let remainingData = Data(bufferedData[headerEndRange.upperBound...])
-            respond(to: connection, requestData: singleRequestData, trailingData: remainingData)
-            return }
-        receiveRequest(from: connection, accumulatedData: bufferedData)
+        hub.resumeKeepAlive(connection: connection, trailingData: bufferedData)
     }
-    nonisolated private func respond(to connection: NWConnection, requestData: Data, trailingData: Data = Data()) {
+    nonisolated func handleRoutedRequest(
+        _ originalRequest: HLSProxyRequest, relativePath: String, connection: NWConnection,
+        trailingData: Data = Data()
+    ) {
+        let request = originalRequest
         let connectionID = ObjectIdentifier(connection)
         let requestStart = CACurrentMediaTime()
-        guard let request = HLSProxyRequest(data: requestData) else {
-            PlayerMetricsLog.logger.error("hlsProxyBadRequest")
-            sendError(400, reason: "Bad Request", to: connection)
-            return }
         guard request.method == "GET" || request.method == "HEAD" else {
             PlayerMetricsLog.logger.error(
-                "hlsProxyMethodRejected method=\(request.method, privacy: .public) path=\(request.path, privacy: .public)"
+                "hlsProxyMethodRejected method=\(request.method, privacy: .public) path=\(relativePath, privacy: .public)"
             )
             sendError(405, reason: "Method Not Allowed", to: connection)
             return }
-        guard let route = routes[request.path] else {
+        guard let route = routes[relativePath] else {
             PlayerMetricsLog.logger.error(
                 "hlsProxyRouteMiss method=\(request.method, privacy: .public) path=\(request.path, privacy: .public)")
             sendError(404, reason: "Not Found", to: connection)
@@ -6228,6 +6404,6 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
             })
     }
     nonisolated private func isConnectionActive(_ identifier: ObjectIdentifier) -> Bool {
-        !isClosed && activeConnections[identifier] != nil
+        !isClosed && hub.isConnectionActive(identifier)
     }
 }
