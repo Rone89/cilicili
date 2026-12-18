@@ -933,6 +933,17 @@ extension BiliAPIClient {
             return false
         #endif
     }
+    nonisolated static func isCommentRequestCancellation(_ error: Error) -> Bool {
+        if Task.isCancelled || error is CancellationError { return true }
+        if let urlError = error as? URLError, urlError.code == .cancelled { return true }
+        let nsError = error as NSError
+        if nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled { return true }
+        if nsError.domain == "Swift.CancellationError" { return true }
+        if let underlying = nsError.userInfo[NSUnderlyingErrorKey] as? Error {
+            return isCommentRequestCancellation(underlying)
+        }
+        return false
+    }
     func canUseCommentsGrpcChannel() async -> Bool {
         let context = await videoListenPlaylistRequestContext()
         let accessKey = Self.commentsGrpcAccessKey(from: context)
@@ -1149,7 +1160,7 @@ extension BiliAPIClient {
                         message: "commentSource=grpc items=\(page.replies?.count ?? 0) cursor=\(cursor.isEmpty ? "-" : "set") attempt=\(attempt + 1) ms=\(Int((CACurrentMediaTime() - startedAt) * 1000))")
                     return page
                 } catch {
-                    if Task.isCancelled { throw CancellationError() }
+                    if Self.isCommentRequestCancellation(error) { throw CancellationError() }
                     lastGrpcError = error
                     let reason = String(error.localizedDescription.replacingOccurrences(of: " ", with: "_").prefix(60))
                     Self.logCommentChannel(
@@ -1204,7 +1215,7 @@ extension BiliAPIClient {
                 return try await fetchCommentRepliesViaGrpc(
                     oid: oidNumber, type: type, root: root, rpid: rpid, sort: sort, offset: normalizedOffset)
             } catch {
-                if Task.isCancelled { throw CancellationError() }
+                if Self.isCommentRequestCancellation(error) { throw CancellationError() }
                 if usesOffsetPagination { throw error }
             }
         }
@@ -1232,7 +1243,7 @@ extension BiliAPIClient {
                 return try await fetchCommentDialogViaGrpc(
                     oid: oidNumber, type: type, root: root, dialog: dialog, size: size, offset: normalizedOffset)
             } catch {
-                if Task.isCancelled { throw CancellationError() }
+                if Self.isCommentRequestCancellation(error) { throw CancellationError() }
                 if usesOffsetPagination { throw error }
             }
         }

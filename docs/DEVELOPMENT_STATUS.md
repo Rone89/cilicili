@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 本地处于 `2.2.3`（Build `1045`，含 iPad `.tabBarOnly` 修复、观看记录升级、直播深度优化方案 B 剩余项、双栏评论栏底部优化及大屏 iPad 5 列网格误判修复本地提交，未推送远端）；远端 `origin/main` 与标签 `v2.2.3` 位于 Build `1040`
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 本地处于 `2.2.3`（Build `1046`，含 iPad `.tabBarOnly` 修复、观看记录升级、直播深度优化方案 B 剩余项、双栏评论栏底部优化、大屏 iPad 5 列网格修复及评论 gRPC 取消透传修复本地提交，未推送远端）；远端 `origin/main` 与标签 `v2.2.3` 位于 Build `1040`
 - **最新已发布版本**：`2.2.3`（Build `1040`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.3
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`24.15 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`482b62ebe6569c1cba7b6ac7633729d641bce306ae8a77e8f9dbd914ea6cff86`）
 - **开发环境与约束**：
@@ -16,6 +16,17 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.3）
+
+### 本轮更新（2026-12-19：修复评论 gRPC 回退分支吞掉取消错误，Build 1046）
+- **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1046`。
+- **根因定位**：
+  - `bili/Sources/Services/BiliAPIClient+Comments.swift` 的 `fetchComments`、`fetchCommentReplies` 与 `fetchCommentDialog` 在 gRPC 通道失败后仅判断了 `if Task.isCancelled`，未识别 `CancellationError`、`URLError(.cancelled)` 与桥接的 `Swift.CancellationError` / `NSURLErrorCancelled`（包括 `NSUnderlyingErrorKey` 嵌套取消）。当请求层抛出取消错误而 `Task.isCancelled` 仍为 `false` 时，gRPC 错误被吞掉并静默回退 REST（实测 `POST .../Reply/DetailList` 第 1 次取消后立即回退 `/x/v2/reply/reply` 拿到 `2002`，状态误置为 `.loaded`）。
+- **已实现改动**：
+  - 在 `bili/Sources/Services/BiliAPIClient+Comments.swift` 新增 `nonisolated static func isCommentRequestCancellation(_ error: Error) -> Bool`，并在 `fetchComments`、`fetchCommentReplies`、`fetchCommentDialog` 三个 gRPC `catch` 分支统一改用该函数立即抛出 `CancellationError()`，避免静默重试或回退 REST。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1046`）：
+  - **单元测试**（`iPhone Duo` 模拟器，iOS 27.1，`-parallel-testing-enabled NO`）：`AdaptiveLayoutAndPlayerIdentityTests` 全量 **38/38 PASSED**（0 失败，0 新增编译告警，`testCancelledCommentReplyLoadResetsToIdleAndAutoLoadsOnRetry` 以及 Build `1045` 修复的 2 条大屏 iPad 5 列用例全部转绿）。
+- **待设备目视验收**：
+  - 待安装 Build `2.2.3 (1046)` 到真机 `RCe2027` 一并验收 Build `1041`–`1046` 的全部改进。
 
 ### 本轮更新（2026-12-19：修复大屏 iPad 横屏 5 列网格误判为 Duo 4 列，Build 1045）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1045`。
