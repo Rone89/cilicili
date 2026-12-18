@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.3`（Build `1040`，已同步推送 `origin/main` 与标签 `v2.2.3`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 本地处于 `2.2.3`（Build `1041`，含 iPad 根 `TabView` 改为 `.tabBarOnly` 修复侧边栏遮挡详情页本地提交，未推送远端）；远端 `origin/main` 与标签 `v2.2.3` 位于 Build `1040`
 - **最新已发布版本**：`2.2.3`（Build `1040`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.3
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`24.15 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`482b62ebe6569c1cba7b6ac7633729d641bce306ae8a77e8f9dbd914ea6cff86`）
 - **开发环境与约束**：
@@ -16,6 +16,17 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.3）
+
+### 本轮更新（2026-12-18：iPad 根 TabView 改为 tabBarOnly 彻底禁用侧边栏遮挡，Build 1041）
+- **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1041`。
+- **根因定位**：
+  - `bili/Sources/App/RootTabView.swift` 的 `adaptiveRootTabViewStyle()` 在 iPad 端启用了 `.sidebarAdaptable`，而 `NativeRootTabBarTransitionSource` 推入详情页时仅调用 `setTabBarHidden(true)`，无法同步隐藏/禁用 iPadOS 系统 `sidebar`，导致横屏或左滑返回时系统侧边栏直接遮挡视频播放器与详情页。
+- **已实现改动**：
+  - 将 `adaptiveRootTabViewStyle()` 统一改为 `.tabBarOnly`，iPad 仅保留顶部悬浮 TabBar，彻底禁用左侧系统侧边栏及手势冲突。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1041`）：
+  - **单元测试**（`iPhone Duo` 模拟器，iOS 27.1）：`RootTabBarVisibilityTests` **21/22 PASSED**（所有 TabBar 显隐、隐藏与 Pop 恢复用例全通过；`testAdaptiveVideoPopoverPreservesExpandedContentHeightForListNavigationStackOnDuoPortrait` 为既有 Duo 弹窗高度用例失败，与本轮改动无关）。
+- **待设备目视验收**：
+  - 待在 iPad 真机 / iPad 模拟器验收进入视频/直播详情页时仅保留全屏/双栏内容区，不再出现左侧系统侧边栏遮挡。
 
 ### 本轮更新（2026-12-18：升级发布 v2.2.3，Build 1040）
 - **分支与版本**：`main` 分支，标签 `v2.2.3`；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1040`。

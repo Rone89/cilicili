@@ -1193,11 +1193,9 @@ struct RootTabView: View {
 }
 
 private extension View {
+    // Keep `.tabBarOnly` on iPad as well: `.sidebarAdaptable` leaves the system sidebar
+    // open/swipeable over pushed full-bleed player & detail pages and conflicts with back swipe.
     @ViewBuilder func adaptiveRootTabViewStyle() -> some View {
-        if UIDevice.current.userInterfaceIdiom == .pad {
-            tabViewStyle(.sidebarAdaptable)
-        } else {
-            tabViewStyle(.tabBarOnly)
-        }
+        tabViewStyle(.tabBarOnly)
     }
 }
