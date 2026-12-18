@@ -12,6 +12,23 @@ enum UploaderSpaceLibraryKind: String, Hashable {
     var title: String { self == .favorites ? "收藏" : "追番" }
 }
 
+struct UploaderVideoCategoryBucket: Equatable {
+    var videos: [VideoItem] = []
+    var state: LoadingState = .idle
+    var page: Int = 1
+    var totalCount: Int?
+    var hasMore = true
+    var videoOrder: UploaderVideoOrder = .pubdate
+    var collectionSort: UploaderCollectionSortOrder = .newestFirst
+}
+
+struct UploaderOpusCategoryBucket: Equatable {
+    var items: [UploaderSpaceOpusItem] = []
+    var state: LoadingState = .idle
+    var offset: String?
+    var hasMore = true
+}
+
 @MainActor final class UploaderViewModel: ObservableObject {
     @Published var profile: UploaderProfile?
     @Published var videos: [VideoItem] = []
@@ -43,6 +60,11 @@ enum UploaderSpaceLibraryKind: String, Hashable {
     @Published private(set) var ownBangumiHasMore = false
     @Published private(set) var favoriteFolderPreviews: [Int: [AccountVideoEntry]] = [:]
     @Published private(set) var favoriteFolderPreviewStates: [Int: LoadingState] = [:]
+    @Published private(set) var selectedSubmissionCategory: UploaderSubmissionCategory = .allVideos
+    @Published private(set) var submissionCategories: [UploaderSubmissionCategory] = [.allVideos]
+    @Published private(set) var isLoadingSubmissionCategories = false
+    @Published private(set) var categoryVideoBuckets: [UploaderSubmissionCategory: UploaderVideoCategoryBucket] = [:]
+    @Published private(set) var opusBucket = UploaderOpusCategoryBucket()
     private static let paginationPrefetchWindow = 6
     private let api: BiliAPIClient
     private let viewerSnapshot: BiliAPIClient.RequestSnapshot
@@ -54,6 +76,11 @@ enum UploaderSpaceLibraryKind: String, Hashable {
     private var videoCursor: UploaderVideoPageCursor?
     private var dynamicOffset: String?
     private var dynamicHasMore = true
+    private var hasLoadedSubmissionCategories = false
+    private var discoveredCollections: [UploaderSpaceCollection] = []
+    private var discoveredChargingAvailable = false
+    private var discoveredOpusAvailable = false
+    private var activeCategoryRequestTokens: [UploaderSubmissionCategory: UUID] = [:]
     init(seedOwner: VideoOwner, api: BiliAPIClient) {
         self.seedOwner = seedOwner
         self.api = api
@@ -236,8 +263,391 @@ enum UploaderSpaceLibraryKind: String, Hashable {
         } catch { if canApplyResponse { ownBangumiLoadMoreState = .failed(error.localizedDescription) } }
     }
     func loadVideosIfNeeded() async {
-        guard isCurrentViewerContext, state != .loaded, !state.isLoading else { return }
-        await refresh()
+        guard isCurrentViewerContext else { return }
+        async let categoriesTask: Void = loadSubmissionCategoriesIfNeeded()
+        if state != .loaded && !state.isLoading {
+            await refresh()
+        }
+        _ = await categoriesTask
+    }
+
+    var currentOwnerSnapshot: VideoOwner {
+        VideoOwner(
+            mid: seedOwner.mid,
+            name: profile?.card?.name ?? seedOwner.name,
+            face: profile?.card?.face ?? seedOwner.face)
+    }
+
+    var activeSubmissionVideos: [VideoItem] {
+        switch selectedSubmissionCategory {
+        case .allVideos:
+            videos
+        case .opus:
+            []
+        case .charging, .season, .series:
+            categoryVideoBuckets[selectedSubmissionCategory]?.videos ?? []
+        }
+    }
+
+    var activeSubmissionLoadingState: LoadingState {
+        switch selectedSubmissionCategory {
+        case .allVideos:
+            state
+        case .opus:
+            opusBucket.state
+        case .charging, .season, .series:
+            categoryVideoBuckets[selectedSubmissionCategory]?.state ?? .idle
+        }
+    }
+
+    var activeSubmissionHasMore: Bool {
+        switch selectedSubmissionCategory {
+        case .allVideos:
+            hasMoreVideos
+        case .opus:
+            opusBucket.hasMore
+        case .charging, .season, .series:
+            categoryVideoBuckets[selectedSubmissionCategory]?.hasMore ?? true
+        }
+    }
+
+    var activeSubmissionTotalCount: Int? {
+        switch selectedSubmissionCategory {
+        case .allVideos:
+            archiveCount
+        case .opus:
+            opusBucket.items.isEmpty ? nil : (opusBucket.hasMore ? nil : opusBucket.items.count)
+        case .charging:
+            categoryVideoBuckets[.charging]?.totalCount ?? (activeSubmissionVideos.isEmpty ? nil : activeSubmissionVideos.count)
+        case .season(let collection), .series(let collection):
+            categoryVideoBuckets[selectedSubmissionCategory]?.totalCount
+                ?? (collection.totalCount > 0 ? collection.totalCount : nil)
+        }
+    }
+
+    var activeVideoOrder: UploaderVideoOrder {
+        switch selectedSubmissionCategory {
+        case .allVideos:
+            videoOrder
+        case .charging:
+            categoryVideoBuckets[.charging]?.videoOrder ?? .pubdate
+        case .opus, .season, .series:
+            .pubdate
+        }
+    }
+
+    var activeCollectionSortOrder: UploaderCollectionSortOrder {
+        categoryVideoBuckets[selectedSubmissionCategory]?.collectionSort ?? .newestFirst
+    }
+
+    func badgeCount(for category: UploaderSubmissionCategory) -> Int? {
+        switch category {
+        case .allVideos:
+            archiveCount
+        case .charging:
+            categoryVideoBuckets[.charging]?.totalCount
+        case .opus:
+            opusBucket.items.isEmpty ? nil : (opusBucket.hasMore ? nil : opusBucket.items.count)
+        case .season(let collection), .series(let collection):
+            collection.totalCount > 0 ? collection.totalCount : nil
+        }
+    }
+
+    func loadSubmissionCategoriesIfNeeded(force: Bool = false) async {
+        guard isCurrentViewerContext, !isLoadingSubmissionCategories, force || !hasLoadedSubmissionCategories else {
+            return
+        }
+        isLoadingSubmissionCategories = true
+        defer { isLoadingSubmissionCategories = false }
+
+        let mid = seedOwner.mid
+        async let collectionsResult = try? api.fetchUploaderSeasonsSeriesList(mid: mid)
+        async let chargingResult = try? api.fetchUploaderChargingVideoPage(mid: mid, page: 1, order: .pubdate)
+        async let opusResult = try? api.fetchUploaderOpusPage(mid: mid, offset: nil)
+
+        let collections = await collectionsResult
+        let chargingPage = await chargingResult
+        let opusPage = await opusResult
+        guard canApplyResponse else { return }
+
+        if let collections {
+            discoveredCollections = collections
+        }
+        if let chargingPage, !chargingPage.videos.isEmpty || (chargingPage.totalCount ?? 0) > 0 {
+            discoveredChargingAvailable = true
+            let existing = categoryVideoBuckets[.charging] ?? UploaderVideoCategoryBucket()
+            if force || existing.state == .idle {
+                var next = existing
+                next.videos = chargingPage.videos
+                next.page = 1
+                next.totalCount = chargingPage.totalCount ?? chargingPage.videos.count
+                next.hasMore = chargingPage.hasMore && !chargingPage.videos.isEmpty
+                next.state = .loaded
+                categoryVideoBuckets[.charging] = next
+            }
+        }
+        if let opusPage, !opusPage.items.isEmpty {
+            discoveredOpusAvailable = true
+            if force || opusBucket.state == .idle {
+                opusBucket = UploaderOpusCategoryBucket(
+                    items: opusPage.items,
+                    state: .loaded,
+                    offset: opusPage.nextOffset,
+                    hasMore: opusPage.hasMore)
+            }
+        }
+        hasLoadedSubmissionCategories = true
+        rebuildSubmissionCategories()
+    }
+
+    func selectSubmissionCategory(_ category: UploaderSubmissionCategory) async {
+        guard isCurrentViewerContext else { return }
+        selectedSubmissionCategory = category
+        switch category {
+        case .allVideos:
+            await loadVideosIfNeeded()
+        case .opus:
+            await loadOpusIfNeeded()
+        case .charging, .season, .series:
+            await loadCategoryVideosIfNeeded(category)
+        }
+    }
+
+    func refreshActiveSubmissionCategory() async {
+        guard isCurrentViewerContext else { return }
+        switch selectedSubmissionCategory {
+        case .allVideos:
+            async let categoriesTask: Void = loadSubmissionCategoriesIfNeeded(force: true)
+            await refresh()
+            _ = await categoriesTask
+        case .opus:
+            await refreshOpus()
+        case .charging, .season, .series:
+            await refreshCategoryVideos(selectedSubmissionCategory)
+        }
+    }
+
+    func loadMoreActiveSubmissionIfNeeded(currentVideo: VideoItem?) async {
+        switch selectedSubmissionCategory {
+        case .allVideos:
+            await loadMoreIfNeeded(current: currentVideo)
+        case .charging, .season, .series:
+            await loadMoreCategoryVideosIfNeeded(selectedSubmissionCategory, current: currentVideo)
+        case .opus:
+            break
+        }
+    }
+
+    func loadMoreOpusIfNeeded(currentOpus: UploaderSpaceOpusItem?) async {
+        guard isCurrentViewerContext,
+            let currentOpus,
+            opusBucket.hasMore,
+            !opusBucket.state.isLoading,
+            let index = opusBucket.items.lastIndex(where: { $0.id == currentOpus.id }),
+            index >= max(0, opusBucket.items.count - 4)
+        else { return }
+        await loadMoreOpus()
+    }
+
+    func changeActiveVideoOrder(_ order: UploaderVideoOrder) async {
+        switch selectedSubmissionCategory {
+        case .allVideos:
+            await changeVideoOrder(order)
+        case .charging:
+            var bucket = categoryVideoBuckets[.charging] ?? UploaderVideoCategoryBucket()
+            guard order != bucket.videoOrder else { return }
+            bucket.videoOrder = order
+            bucket.videos = []
+            bucket.page = 1
+            bucket.state = .idle
+            categoryVideoBuckets[.charging] = bucket
+            await refreshCategoryVideos(.charging)
+        case .opus, .season, .series:
+            break
+        }
+    }
+
+    func changeActiveCollectionSortOrder(_ sortOrder: UploaderCollectionSortOrder) async {
+        let category = selectedSubmissionCategory
+        guard category.supportsCollectionSort else { return }
+        var bucket = categoryVideoBuckets[category] ?? UploaderVideoCategoryBucket()
+        guard sortOrder != bucket.collectionSort else { return }
+        bucket.collectionSort = sortOrder
+        bucket.videos = []
+        bucket.page = 1
+        bucket.state = .idle
+        categoryVideoBuckets[category] = bucket
+        await refreshCategoryVideos(category)
+    }
+
+    private func rebuildSubmissionCategories() {
+        var next: [UploaderSubmissionCategory] = [.allVideos]
+        let hasChargingSignal =
+            discoveredChargingAvailable
+            || videos.contains(where: \.isChargingExclusive)
+            || discoveredCollections.contains(where: { $0.name.contains("充电") })
+        if hasChargingSignal {
+            next.append(.charging)
+        }
+        if discoveredOpusAvailable || !opusBucket.items.isEmpty {
+            next.append(.opus)
+        }
+        for collection in discoveredCollections {
+            switch collection.kind {
+            case .season: next.append(.season(collection))
+            case .series: next.append(.series(collection))
+            }
+        }
+        submissionCategories = next
+        if !next.contains(selectedSubmissionCategory) {
+            selectedSubmissionCategory = .allVideos
+        }
+    }
+
+    private func loadCategoryVideosIfNeeded(_ category: UploaderSubmissionCategory) async {
+        let currentState = categoryVideoBuckets[category]?.state ?? .idle
+        guard currentState != .loaded, !currentState.isLoading else { return }
+        await refreshCategoryVideos(category)
+    }
+
+    private func refreshCategoryVideos(_ category: UploaderSubmissionCategory) async {
+        guard isCurrentViewerContext else { return }
+        let token = UUID()
+        activeCategoryRequestTokens[category] = token
+        var bucket = categoryVideoBuckets[category] ?? UploaderVideoCategoryBucket()
+        bucket.state = .loading
+        bucket.page = 1
+        bucket.hasMore = true
+        categoryVideoBuckets[category] = bucket
+
+        do {
+            let result = try await fetchCategoryVideoPage(category: category, page: 1, bucket: bucket)
+            guard canApplyResponse, activeCategoryRequestTokens[category] == token else { return }
+            if category == .charging, result.videos.isEmpty, videos.contains(where: \.isChargingExclusive) {
+                let fallback = videos.filter(\.isChargingExclusive)
+                bucket.videos = fallback
+                bucket.totalCount = fallback.count
+                bucket.hasMore = false
+                bucket.state = .loaded
+            } else {
+                bucket.videos = result.videos
+                bucket.totalCount = result.totalCount ?? bucket.totalCount ?? (result.hasMore ? nil : result.videos.count)
+                bucket.hasMore = result.hasMore && !result.videos.isEmpty
+                bucket.state = .loaded
+                scheduleVideoCoverPrefetch(for: result.videos)
+            }
+            categoryVideoBuckets[category] = bucket
+        } catch {
+            guard canApplyResponse, activeCategoryRequestTokens[category] == token else { return }
+            if category == .charging, videos.contains(where: \.isChargingExclusive) {
+                let fallback = videos.filter(\.isChargingExclusive)
+                bucket.videos = fallback
+                bucket.totalCount = fallback.count
+                bucket.hasMore = false
+                bucket.state = .loaded
+            } else {
+                bucket.state = .failed(error.localizedDescription)
+            }
+            categoryVideoBuckets[category] = bucket
+        }
+    }
+
+    private func loadMoreCategoryVideosIfNeeded(_ category: UploaderSubmissionCategory, current: VideoItem?) async {
+        guard isCurrentViewerContext,
+            let current,
+            var bucket = categoryVideoBuckets[category],
+            bucket.hasMore,
+            !bucket.state.isLoading,
+            let index = bucket.videos.lastIndex(where: { $0.id == current.id }),
+            index >= max(0, bucket.videos.count - Self.paginationPrefetchWindow)
+        else { return }
+
+        let token = UUID()
+        activeCategoryRequestTokens[category] = token
+        let nextPage = bucket.page + 1
+        bucket.state = .loading
+        categoryVideoBuckets[category] = bucket
+
+        do {
+            let result = try await fetchCategoryVideoPage(category: category, page: nextPage, bucket: bucket)
+            guard canApplyResponse, activeCategoryRequestTokens[category] == token else { return }
+            var latest = categoryVideoBuckets[category] ?? bucket
+            let existing = Set(latest.videos.map(\.id))
+            let incoming = result.videos.filter { !existing.contains($0.id) }
+            latest.videos.append(contentsOf: incoming)
+            latest.page = nextPage
+            if let total = result.totalCount { latest.totalCount = total }
+            latest.hasMore = result.hasMore && !incoming.isEmpty
+            latest.state = .loaded
+            categoryVideoBuckets[category] = latest
+            scheduleVideoCoverPrefetch(for: incoming)
+        } catch {
+            guard canApplyResponse, activeCategoryRequestTokens[category] == token else { return }
+            var latest = categoryVideoBuckets[category] ?? bucket
+            latest.state = .failed(error.localizedDescription)
+            categoryVideoBuckets[category] = latest
+        }
+    }
+
+    private func fetchCategoryVideoPage(
+        category: UploaderSubmissionCategory,
+        page: Int,
+        bucket: UploaderVideoCategoryBucket
+    ) async throws -> UploaderVideoPageResult {
+        switch category {
+        case .charging:
+            return try await api.fetchUploaderChargingVideoPage(
+                mid: seedOwner.mid, page: page, order: bucket.videoOrder)
+        case .season(let collection), .series(let collection):
+            return try await api.fetchUploaderCollectionArchivePage(
+                mid: seedOwner.mid,
+                collection: collection,
+                authorName: currentOwnerSnapshot.name,
+                page: page,
+                sortOrder: bucket.collectionSort)
+        case .allVideos, .opus:
+            return UploaderVideoPageResult(videos: [], totalCount: nil, hasMore: false, nextCursor: nil)
+        }
+    }
+
+    private func loadOpusIfNeeded() async {
+        guard opusBucket.state != .loaded, !opusBucket.state.isLoading else { return }
+        await refreshOpus()
+    }
+
+    private func refreshOpus() async {
+        guard isCurrentViewerContext, !opusBucket.state.isLoading else { return }
+        opusBucket.state = .loading
+        do {
+            let result = try await api.fetchUploaderOpusPage(mid: seedOwner.mid, offset: nil)
+            guard canApplyResponse else { return }
+            opusBucket = UploaderOpusCategoryBucket(
+                items: result.items,
+                state: .loaded,
+                offset: result.nextOffset,
+                hasMore: result.hasMore)
+        } catch {
+            guard canApplyResponse else { return }
+            opusBucket.state = .failed(error.localizedDescription)
+        }
+    }
+
+    private func loadMoreOpus() async {
+        guard isCurrentViewerContext, opusBucket.hasMore, !opusBucket.state.isLoading else { return }
+        opusBucket.state = .loading
+        do {
+            let result = try await api.fetchUploaderOpusPage(mid: seedOwner.mid, offset: opusBucket.offset)
+            guard canApplyResponse else { return }
+            let existing = Set(opusBucket.items.map(\.id))
+            let incoming = result.items.filter { !existing.contains($0.id) }
+            opusBucket.items.append(contentsOf: incoming)
+            opusBucket.offset = result.nextOffset
+            opusBucket.hasMore = result.hasMore && !incoming.isEmpty
+            opusBucket.state = .loaded
+        } catch {
+            guard canApplyResponse else { return }
+            opusBucket.state = .failed(error.localizedDescription)
+        }
     }
     func refresh() async {
         guard isCurrentViewerContext, !state.isLoading else { return }
@@ -402,6 +812,7 @@ enum UploaderSpaceLibraryKind: String, Hashable {
             videos = page.videos
             hasMoreVideos = page.hasMore && !page.videos.isEmpty
         }
+        rebuildSubmissionCategories()
     }
     private func applyDynamicPage(_ page: DynamicFeedData, appending: Bool) {
         dynamicOffset = page.offset

@@ -2,56 +2,365 @@ import Combine
 import SwiftUI
 
 struct UploaderVideosSection: View {
+    @Environment(\.appThemeTintColor) private var appTintColor
+    @Environment(\.appThemeSoftBadgeTextColor) private var softBadgeTextColor
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @ObservedObject var viewModel: UploaderViewModel
     let metrics: HomeFeedLayoutMetrics
     var onActionFeedback: ((Bool, String) -> Void)? = nil
+
     var body: some View {
+        let selectedCategory = viewModel.selectedSubmissionCategory
+
         VStack(alignment: .leading, spacing: 12) {
-            Picker(
-                "投稿排序",
-                selection: Binding(
-                    get: { viewModel.videoOrder },
-                    set: { order in
-                        Haptics.light()
-                        Task { await viewModel.changeVideoOrder(order) }
-                    })
-            ) { ForEach(UploaderVideoOrder.allCases) { order in Text(order.title).tag(order) } }.pickerStyle(.segmented)
-                .disabled(viewModel.state.isLoading).accessibilityIdentifier("uploader.videos.sort").padding(
-                    .horizontal, metrics.feedHorizontalPadding)
-            if viewModel.videos.isEmpty {
-                if viewModel.state.isLoading {
-                    HomeFeedSkeletonSection(metrics: metrics).accessibilityLabel("正在加载投稿")
-                } else if case .failed(let message) = viewModel.state {
-                    ErrorStateView(title: "投稿加载失败", message: message) { Task { await viewModel.refresh() } }.frame(
-                        maxWidth: .infinity
-                    ).padding(.top, 60)
-                } else {
-                    EmptyStateView(title: "暂无投稿", systemImage: "film", message: "下拉刷新后再试。").frame(maxWidth: .infinity)
-                        .padding(.top, 60)
-                }
+            if viewModel.submissionCategories.count > 1 {
+                categoryChipStrip(selectedCategory: selectedCategory)
+            }
+
+            subControlRow(selectedCategory: selectedCategory)
+                .padding(.horizontal, metrics.feedHorizontalPadding)
+
+            if let collection = selectedCategory.collection,
+                let description = collection.description,
+                !description.isEmpty
+            {
+                Text(description)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .padding(.horizontal, metrics.feedHorizontalPadding)
+            }
+
+            if selectedCategory == .opus {
+                opusFeedContent
             } else {
-                LazyVGrid(columns: metrics.feedColumns, spacing: metrics.feedSpacing) {
-                    ForEach(viewModel.videos) { video in
-                        VideoRouteLink(video) {
-                            HomeFeedVideoCardLabel(
-                                metrics: metrics, display: VideoCardDisplayModel(video: video),
-                                showsAuthorIdentity: false, usesGenericAuthorIcon: false)
-                        }.searchVideoContextMenu(
-                            video: video, showsOwnerAction: false, showsWatchLaterAction: true,
-                            onActionFeedback: onActionFeedback
-                        ).task { await viewModel.loadMoreIfNeeded(current: video) }
-                    }
-                    if viewModel.state.isLoading {
-                        InlineLoadingStateView(title: "正在加载更多").padding(.vertical, 8).gridCellColumns(
-                            metrics.feedColumns.count)
-                    } else if !viewModel.hasMoreVideos {
-                        Text("没有更多投稿了").font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(
-                            .vertical, 14
-                        ).gridCellColumns(metrics.feedColumns.count)
-                    }
-                }.frame(maxWidth: .infinity).padding(.horizontal, metrics.feedHorizontalPadding)
+                videoGridContent(selectedCategory: selectedCategory)
             }
         }
+    }
+
+    private func categoryChipStrip(selectedCategory: UploaderSubmissionCategory) -> some View {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(viewModel.submissionCategories) { category in
+                        let isSelected = category == selectedCategory
+                        let count = viewModel.badgeCount(for: category)
+                        Button {
+                            Haptics.light()
+                            Task { await viewModel.selectSubmissionCategory(category) }
+                        } label: {
+                            HStack(spacing: 4) {
+                                if let symbol = category.systemImage {
+                                    Image(systemName: symbol)
+                                        .font(.caption2.weight(.semibold))
+                                        .accessibilityHidden(true)
+                                }
+                                Text(category.title)
+                                    .font(.footnote.weight(isSelected ? .semibold : .medium))
+                                    .lineLimit(1)
+                                if let count, count > 0 {
+                                    Text("\(count)")
+                                        .font(.caption2.weight(.medium))
+                                        .monospacedDigit()
+                                        .foregroundStyle(isSelected ? softBadgeTextColor.opacity(0.85) : .secondary)
+                                }
+                            }
+                            .foregroundStyle(isSelected ? softBadgeTextColor : .primary)
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: 34)
+                            .background(
+                                isSelected ? appTintColor.opacity(0.13) : Color(.tertiarySystemFill),
+                                in: Capsule()
+                            )
+                            .overlay {
+                                if isSelected {
+                                    Capsule()
+                                        .strokeBorder(appTintColor.opacity(0.30), lineWidth: 0.75)
+                                }
+                            }
+                            .frame(minHeight: UploaderSpaceLayoutPolicy.minimumInteractiveHeight)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .id(category.id)
+                        .accessibilityAddTraits(isSelected ? .isSelected : [])
+                        .accessibilityIdentifier("uploader.videos.category.\(category.id)")
+                    }
+                }
+                .padding(.horizontal, metrics.feedHorizontalPadding)
+            }
+            .onChange(of: selectedCategory.id) { _, targetID in
+                withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) {
+                    proxy.scrollTo(targetID, anchor: .center)
+                }
+            }
+        }
+    }
+
+    private func subControlRow(selectedCategory: UploaderSubmissionCategory) -> some View {
+        HStack(spacing: 10) {
+            Text(subControlSummary(for: selectedCategory))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+                .lineLimit(1)
+
+            Spacer(minLength: 8)
+
+            if selectedCategory.supportsVideoOrder {
+                Menu {
+                    ForEach(UploaderVideoOrder.allCases) { order in
+                        Button {
+                            Haptics.light()
+                            Task { await viewModel.changeActiveVideoOrder(order) }
+                        } label: {
+                            if order == viewModel.activeVideoOrder {
+                                Label(order.title, systemImage: "checkmark")
+                            } else {
+                                Text(order.title)
+                            }
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "line.3.horizontal.decrease")
+                            .font(.caption2.weight(.semibold))
+                        Text(viewModel.activeVideoOrder.title)
+                            .font(.caption.weight(.medium))
+                        Image(systemName: "chevron.down")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.tertiary)
+                    }
+                    .foregroundStyle(.primary)
+                    .padding(.horizontal, 10)
+                    .frame(minHeight: 32)
+                    .background(Color(.tertiarySystemFill), in: Capsule())
+                    .frame(minHeight: UploaderSpaceLayoutPolicy.minimumInteractiveHeight)
+                    .contentShape(Rectangle())
+                }
+                .disabled(viewModel.activeSubmissionLoadingState.isLoading)
+                .accessibilityIdentifier("uploader.videos.sort")
+            } else if selectedCategory.supportsCollectionSort {
+                Menu {
+                    ForEach(UploaderCollectionSortOrder.allCases) { order in
+                        Button {
+                            Haptics.light()
+                            Task { await viewModel.changeActiveCollectionSortOrder(order) }
+                        } label: {
+                            if order == viewModel.activeCollectionSortOrder {
+                                Label(order.title, systemImage: "checkmark")
+                            } else {
+                                Text(order.title)
+                            }
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "arrow.up.arrow.down")
+                            .font(.caption2.weight(.semibold))
+                        Text(viewModel.activeCollectionSortOrder.title)
+                            .font(.caption.weight(.medium))
+                        Image(systemName: "chevron.down")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.tertiary)
+                    }
+                    .foregroundStyle(.primary)
+                    .padding(.horizontal, 10)
+                    .frame(minHeight: 32)
+                    .background(Color(.tertiarySystemFill), in: Capsule())
+                    .frame(minHeight: UploaderSpaceLayoutPolicy.minimumInteractiveHeight)
+                    .contentShape(Rectangle())
+                }
+                .disabled(viewModel.activeSubmissionLoadingState.isLoading)
+                .accessibilityIdentifier("uploader.videos.collectionSort")
+            }
+        }
+    }
+
+    private func subControlSummary(for category: UploaderSubmissionCategory) -> String {
+        let count = viewModel.activeSubmissionTotalCount
+        switch category {
+        case .allVideos:
+            return count.map { "共 \($0) 个视频" } ?? "全部视频"
+        case .charging:
+            return count.map { "共 \($0) 个充电专属视频" } ?? "充电专属视频"
+        case .opus:
+            return count.map { "共 \($0) 篇图文" } ?? "图文投稿"
+        case .season(let collection), .series(let collection):
+            if let count {
+                return "\(collection.kindBadgeTitle) · \(count) 个视频"
+            }
+            return collection.kindBadgeTitle
+        }
+    }
+
+    @ViewBuilder private func videoGridContent(selectedCategory: UploaderSubmissionCategory) -> some View {
+        let videos = viewModel.activeSubmissionVideos
+        let loadingState = viewModel.activeSubmissionLoadingState
+        if videos.isEmpty {
+            if loadingState.isLoading || loadingState == .idle {
+                HomeFeedSkeletonSection(metrics: metrics).accessibilityLabel("正在加载投稿")
+            } else if case .failed(let message) = loadingState {
+                ErrorStateView(title: "投稿加载失败", message: message) {
+                    Task { await viewModel.refreshActiveSubmissionCategory() }
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.top, 48)
+            } else {
+                EmptyStateView(
+                    title: selectedCategory == .charging ? "暂无充电专属视频" : "暂无投稿",
+                    systemImage: selectedCategory == .charging ? "bolt.slash" : "film",
+                    message: "下拉刷新后再试。"
+                )
+                .frame(maxWidth: .infinity)
+                .padding(.top, 48)
+            }
+        } else {
+            LazyVGrid(columns: metrics.feedColumns, spacing: metrics.feedSpacing) {
+                ForEach(videos) { video in
+                    VideoRouteLink(video) {
+                        HomeFeedVideoCardLabel(
+                            metrics: metrics, display: VideoCardDisplayModel(video: video),
+                            showsAuthorIdentity: false, usesGenericAuthorIcon: false)
+                        .overlay(alignment: .topLeading) {
+                            if video.isChargingExclusive {
+                                HStack(spacing: 3) {
+                                    Image(systemName: "bolt.fill")
+                                        .font(.system(size: 9, weight: .bold))
+                                        .foregroundStyle(Color.yellow)
+                                    Text("充电专属")
+                                        .font(.system(size: 10, weight: .semibold))
+                                        .foregroundStyle(.white)
+                                }
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 3)
+                                .background(Color.black.opacity(0.68), in: Capsule())
+                                .padding(6)
+                                .allowsHitTesting(false)
+                            }
+                        }
+                    }.searchVideoContextMenu(
+                        video: video, showsOwnerAction: false, showsWatchLaterAction: true,
+                        onActionFeedback: onActionFeedback
+                    ).task { await viewModel.loadMoreActiveSubmissionIfNeeded(currentVideo: video) }
+                }
+                if loadingState.isLoading {
+                    InlineLoadingStateView(title: "正在加载更多").padding(.vertical, 8).gridCellColumns(
+                        metrics.feedColumns.count)
+                } else if !viewModel.activeSubmissionHasMore {
+                    Text("没有更多投稿了").font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(
+                        .vertical, 14
+                    ).gridCellColumns(metrics.feedColumns.count)
+                }
+            }.frame(maxWidth: .infinity).padding(.horizontal, metrics.feedHorizontalPadding)
+        }
+    }
+
+    @ViewBuilder private var opusFeedContent: some View {
+        let items = viewModel.opusBucket.items
+        let loadingState = viewModel.opusBucket.state
+        if items.isEmpty {
+            if loadingState.isLoading || loadingState == .idle {
+                InlineLoadingStateView(title: "正在加载图文")
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 48)
+            } else if case .failed(let message) = loadingState {
+                ErrorStateView(title: "图文加载失败", message: message) {
+                    Task { await viewModel.refreshActiveSubmissionCategory() }
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.top, 48)
+            } else {
+                EmptyStateView(title: "暂无图文内容", systemImage: "doc.richtext", message: "这个 UP 主还没有发布图文。")
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 48)
+            }
+        } else {
+            LazyVStack(alignment: .leading, spacing: 12) {
+                ForEach(items) { item in
+                    NavigationLink(value: item.articleRoute(owner: viewModel.currentOwnerSnapshot)) {
+                        UploaderOpusCardRow(item: item)
+                    }
+                    .buttonStyle(.plain)
+                    .task { await viewModel.loadMoreOpusIfNeeded(currentOpus: item) }
+                }
+                if loadingState.isLoading {
+                    InlineLoadingStateView(title: "正在加载更多图文").padding(.vertical, 8)
+                } else if !viewModel.opusBucket.hasMore {
+                    Text("没有更多图文了").font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(
+                        .vertical, 14)
+                }
+            }
+            .frame(maxWidth: AdaptiveLayoutPolicy.readingColumnMaxWidth, alignment: .leading)
+            .padding(.horizontal, metrics.feedHorizontalPadding)
+        }
+    }
+}
+
+private struct UploaderOpusCardRow: View {
+    let item: UploaderSpaceOpusItem
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top, spacing: 8) {
+                Text(item.title.isEmpty ? (item.summary ?? "图文") : item.title)
+                    .font(.headline)
+                    .foregroundStyle(.primary)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+                    .padding(.top, 3)
+            }
+
+            if let summary = item.summary, !summary.isEmpty, !item.title.isEmpty {
+                Text(summary)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(3)
+                    .multilineTextAlignment(.leading)
+            }
+
+            if !item.previewImageURLs.isEmpty {
+                HStack(spacing: 6) {
+                    ForEach(Array(item.previewImageURLs.prefix(3).enumerated()), id: \.offset) { _, rawURL in
+                        uploaderAspectCover(rawURL, aspectRatio: item.previewImageURLs.count == 1 ? 16.0 / 9.0 : 1.0, cornerRadius: 10)
+                            .frame(maxWidth: item.previewImageURLs.count == 1 ? .infinity : 110)
+                    }
+                    if item.previewImageURLs.count > 1 {
+                        Spacer(minLength: 0)
+                    }
+                }
+            }
+
+            HStack(spacing: 12) {
+                if let publishTimeText = item.publishTimeText, !publishTimeText.isEmpty {
+                    Text(publishTimeText)
+                }
+                Spacer(minLength: 8)
+                if let likeCount = item.likeCount {
+                    Label(BiliFormatters.compactCount(likeCount), systemImage: "hand.thumbsup")
+                }
+                if let commentCount = item.commentCount {
+                    Label(BiliFormatters.compactCount(commentCount), systemImage: "bubble.right")
+                }
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .monospacedDigit()
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .contentShape(Rectangle())
     }
 }
 

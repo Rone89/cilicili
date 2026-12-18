@@ -2507,6 +2507,171 @@ final class BiliAPIClientRequestContractTests: H264PlaybackTestCase {
         XCTAssertNotNil(query["ts"])
         XCTAssertNotNil(query["sign"])
     }
+
+    @MainActor func testUploaderSeasonsSeriesCollectionAndOpusRequestContracts() async throws {
+        await BiliAPIResponseMemoryCache.shared.clear()
+        let recorder = RequestContractRecorder()
+        RequestContractURLProtocol.install { request in
+            recorder.record(request)
+            switch request.url?.path {
+            case "/x/web-interface/nav":
+                return Self.response(
+                    for: request,
+                    body: """
+                        {"code":0,"data":{"wbi_img":{"img_url":"https://i0.hdslb.com/bfs/wbi/abcdef.png","sub_url":"https://i0.hdslb.com/bfs/wbi/ghijkl.png"}}}
+                        """)
+            case "/x/polymer/web-space/seasons_series_list":
+                return Self.response(
+                    for: request,
+                    body: """
+                        {"code":0,"data":{"items_lists":{"seasons_list":[{"meta":{"season_id":101,"name":"快递里的中国","total":28}}],"series_list":[{"meta":{"series_id":202,"name":"商业观察系列","total":16}}]}}}
+                        """)
+            case "/x/polymer/web-space/seasons_archives_list":
+                return Self.response(
+                    for: request,
+                    body: """
+                        {"code":0,"data":{"archives":[{"aid":501,"bvid":"BV1season1","title":"合集视频","duration":600}],"page":{"total":28}}}
+                        """)
+            case "/x/series/archives":
+                return Self.response(
+                    for: request,
+                    body: """
+                        {"code":0,"data":{"archives":[{"aid":601,"bvid":"BV1series1","title":"系列视频","duration":480}],"page":{"total":16}}}
+                        """)
+            case "/x/space/wbi/arc/search":
+                return Self.response(
+                    for: request,
+                    body: """
+                        {"code":0,"data":{"list":{"vlist":[{"bvid":"BV1chg1","aid":701,"author":"UP","mid":321,"title":"充电视频","length":"10:00"}]},"page":{"count":5}}}
+                        """)
+            case "/x/polymer/web-dynamic/v1/opus/feed/space":
+                return Self.response(
+                    for: request,
+                    body: """
+                        {"code":0,"data":{"has_more":false,"offset":"","items":[{"opus_id":"8899","title":"图文标题","content":"摘要","pub_time":"1天前","stat":{"like":12,"comment":3}}]}}
+                        """)
+            default:
+                throw URLError(.badServerResponse)
+            }
+        }
+        defer { RequestContractURLProtocol.reset() }
+        let api = try makeAPI(cookieHeader: "SESSDATA=session-value; DedeUserID=1001")
+
+        let collections = try await api.fetchUploaderSeasonsSeriesList(mid: 321)
+        XCTAssertEqual(collections.count, 2)
+
+        let seasonPage = try await api.fetchUploaderCollectionArchivePage(
+            mid: 321, collection: collections[0], authorName: "UP", page: 1, sortOrder: .oldestFirst)
+        XCTAssertEqual(seasonPage.videos.map(\.bvid), ["BV1season1"])
+
+        let seriesPage = try await api.fetchUploaderCollectionArchivePage(
+            mid: 321, collection: collections[1], authorName: "UP", page: 1, sortOrder: .oldestFirst)
+        XCTAssertEqual(seriesPage.videos.map(\.bvid), ["BV1series1"])
+
+        let chargingPage = try await api.fetchUploaderChargingVideoPage(mid: 321, page: 1, order: .click)
+        XCTAssertEqual(chargingPage.videos.map(\.bvid), ["BV1chg1"])
+        XCTAssertTrue(chargingPage.videos.first?.isChargingExclusive == true)
+
+        let opusPage = try await api.fetchUploaderOpusPage(mid: 321)
+        XCTAssertEqual(opusPage.items.map(\.opusID), ["8899"])
+
+        let seasonReq = try XCTUnwrap(recorder.requests.first { $0.url?.path == "/x/polymer/web-space/seasons_archives_list" })
+        let seasonQuery = Self.queryValues(for: seasonReq)
+        XCTAssertEqual(seasonQuery["season_id"], "101")
+        XCTAssertEqual(seasonQuery["sort_reverse"], "true")
+        XCTAssertNotNil(seasonQuery["w_rid"])
+
+        let seriesReq = try XCTUnwrap(recorder.requests.first { $0.url?.path == "/x/series/archives" })
+        let seriesQuery = Self.queryValues(for: seriesReq)
+        XCTAssertEqual(seriesQuery["series_id"], "202")
+        XCTAssertEqual(seriesQuery["sort"], "asc")
+
+        let chargingReq = try XCTUnwrap(recorder.requests.first { $0.url?.path == "/x/space/wbi/arc/search" })
+        let chargingQuery = Self.queryValues(for: chargingReq)
+        XCTAssertEqual(chargingQuery["special_type"], "charging")
+        XCTAssertEqual(chargingQuery["order"], "click")
+
+        let opusReq = try XCTUnwrap(recorder.requests.first { $0.url?.path == "/x/polymer/web-dynamic/v1/opus/feed/space" })
+        let opusQuery = Self.queryValues(for: opusReq)
+        XCTAssertEqual(opusQuery["host_mid"], "321")
+        XCTAssertNotNil(opusQuery["w_rid"])
+    }
+
+    @MainActor func testUploaderViewModelSubmissionCategoriesAssembleCacheAndSwitchCleanly() async throws {
+        await BiliAPIResponseMemoryCache.shared.clear()
+        RequestContractURLProtocol.install { request in
+            let urlString = request.url?.absoluteString ?? ""
+            switch request.url?.path {
+            case "/x/web-interface/nav":
+                return Self.response(
+                    for: request,
+                    body: """
+                        {"code":0,"data":{"wbi_img":{"img_url":"https://i0.hdslb.com/bfs/wbi/abcdef.png","sub_url":"https://i0.hdslb.com/bfs/wbi/ghijkl.png"}}}
+                        """)
+            case "/x/space/wbi/arc/search":
+                if urlString.contains("special_type=charging") {
+                    return Self.response(
+                        for: request,
+                        body: """
+                            {"code":0,"data":{"list":{"vlist":[{"bvid":"BV1chgOnly","aid":11,"author":"UP","mid":321,"title":"充电专属1","length":"08:00"}]},"page":{"count":3}}}
+                            """)
+                }
+                return Self.response(
+                    for: request,
+                    body: """
+                        {"code":0,"data":{"list":{"vlist":[{"bvid":"BV1all1","aid":10,"author":"UP","mid":321,"title":"普通视频1","length":"05:00"}]},"page":{"count":20}}}
+                        """)
+            case "/x/polymer/web-space/seasons_series_list":
+                return Self.response(
+                    for: request,
+                    body: """
+                        {"code":0,"data":{"items_lists":{"seasons_list":[{"meta":{"season_id":101,"name":"合集A","total":8}}],"series_list":[{"meta":{"series_id":202,"name":"系列B","total":4}}]}}}
+                        """)
+            case "/x/polymer/web-space/seasons_archives_list":
+                let isReverse = urlString.contains("sort_reverse=true")
+                let bvid = isReverse ? "BV1colRev" : "BV1colDef"
+                return Self.response(
+                    for: request,
+                    body: """
+                        {"code":0,"data":{"archives":[{"aid":51,"bvid":"\(bvid)","title":"合集视频","duration":300}],"page":{"total":8}}}
+                        """)
+            case "/x/polymer/web-dynamic/v1/opus/feed/space":
+                return Self.response(
+                    for: request,
+                    body: """
+                        {"code":0,"data":{"has_more":false,"offset":"","items":[{"opus_id":"7766","title":"图文1","content":"内容","pub_time":"今天","stat":{"like":9,"comment":1}}]}}
+                        """)
+            default:
+                throw URLError(.badServerResponse)
+            }
+        }
+        defer { RequestContractURLProtocol.reset() }
+        let api = try makeAPI(cookieHeader: "SESSDATA=session-value; DedeUserID=1001")
+        let model = UploaderViewModel(seedOwner: VideoOwner(mid: 321, name: "UP", face: nil), api: api)
+
+        await model.loadVideosIfNeeded()
+        XCTAssertEqual(model.submissionCategories.map(\.id), ["videos", "charging", "opus", "season-101", "series-202"])
+        XCTAssertEqual(model.activeSubmissionVideos.map(\.bvid), ["BV1all1"])
+
+        // Switch to charging & opus (pre-populated during discovery)
+        await model.selectSubmissionCategory(.charging)
+        XCTAssertEqual(model.activeSubmissionVideos.map(\.bvid), ["BV1chgOnly"])
+
+        await model.selectSubmissionCategory(.opus)
+        XCTAssertEqual(model.opusBucket.items.map(\.opusID), ["7766"])
+
+        // Switch to season and verify default + reverse sort
+        let seasonCategory = try XCTUnwrap(model.submissionCategories.first(where: { $0.id == "season-101" }))
+        await model.selectSubmissionCategory(seasonCategory)
+        XCTAssertEqual(model.activeSubmissionVideos.map(\.bvid), ["BV1colDef"])
+
+        await model.changeActiveCollectionSortOrder(.oldestFirst)
+        XCTAssertEqual(model.activeSubmissionVideos.map(\.bvid), ["BV1colRev"])
+
+        // Switching back to allVideos preserves cached videos intact
+        await model.selectSubmissionCategory(.allVideos)
+        XCTAssertEqual(model.activeSubmissionVideos.map(\.bvid), ["BV1all1"])
+    }
     @MainActor func testWebAndAppQRCodeLoginBuildExpectedRequests() async throws {
         let requestExpectation = expectation(description: "QR login requests captured")
         requestExpectation.expectedFulfillmentCount = 4

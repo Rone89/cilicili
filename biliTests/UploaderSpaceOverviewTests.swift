@@ -398,6 +398,89 @@ final class UploaderSpaceOverviewTests: XCTestCase {
         }
     }
 
+    func testSeasonsSeriesAndCollectionArchivesDecodeAndDeduplicate() throws {
+        let json = """
+        {
+          "items_lists": {
+            "seasons_list": [
+              {"meta": {"season_id": 101, "name": "快递里的中国", "description": "物流与县域观察", "cover": "//i0.hdslb.com/s1.jpg", "total": 28, "ptime": 1765000000}},
+              {"meta": {"season_id": 101, "name": "重复合集", "total": 1}},
+              {"meta": {"season_id": 0, "name": "无效ID"}}
+            ],
+            "series_list": [
+              {"meta": {"series_id": 202, "name": "商业观察系列", "description": " ", "total": 16, "mtime": 1764000000}},
+              {"meta": {"series_id": 203, "name": ""}}
+            ]
+          }
+        }
+        """
+        let decoded = try JSONDecoder.bili.decode(UploaderSpaceSeasonsSeriesResponse.self, from: Data(json.utf8))
+        XCTAssertEqual(decoded.collections.count, 2)
+        XCTAssertEqual(decoded.collections[0].kind, .season)
+        XCTAssertEqual(decoded.collections[0].collectionID, 101)
+        XCTAssertEqual(decoded.collections[0].name, "快递里的中国")
+        XCTAssertEqual(decoded.collections[0].coverURL, "https://i0.hdslb.com/s1.jpg")
+        XCTAssertEqual(decoded.collections[0].totalCount, 28)
+        XCTAssertEqual(decoded.collections[1].kind, .series)
+        XCTAssertEqual(decoded.collections[1].collectionID, 202)
+        XCTAssertNil(decoded.collections[1].description)
+
+        let archivesJSON = """
+        {
+          "archives": [
+            {"aid": 501, "bvid": "BV1col501", "title": "合集第一集", "pic": "//i0.hdslb.com/a1.jpg", "duration": 900, "pubdate": 1765000100, "stat": {"view": 12000, "danmaku": 80}, "is_charging_arc": 1},
+            {"aid": 502, "bvid": "", "title": "仅有AID"}
+          ],
+          "page": {"total": 40}
+        }
+        """
+        let archives = try JSONDecoder.bili.decode(UploaderSpaceCollectionArchivesResponse.self, from: Data(archivesJSON.utf8))
+        let pageResult = archives.asVideoPageResult(defaultMID: 321, authorName: "测试UP", page: 1, pageSize: 30)
+        XCTAssertEqual(pageResult.totalCount, 40)
+        XCTAssertTrue(pageResult.hasMore)
+        XCTAssertEqual(pageResult.videos.count, 2)
+        XCTAssertEqual(pageResult.videos[0].bvid, "BV1col501")
+        XCTAssertTrue(pageResult.videos[0].isChargingExclusive)
+        XCTAssertEqual(pageResult.videos[0].owner?.name, "测试UP")
+        XCTAssertFalse(pageResult.videos[1].bvid.isEmpty)
+    }
+
+    func testSpaceOpusFeedDecodeAndArticleRouteConstruction() throws {
+        let json = """
+        {
+          "has_more": true,
+          "offset": "op_cursor_2",
+          "items": [
+            {
+              "opus_id": "99887766",
+              "title": "辽宁调研手记",
+              "content": "一线访谈与数据整理",
+              "cover": {"url": "//i0.hdslb.com/op1.jpg"},
+              "pics": [{"url": "//i0.hdslb.com/op1.jpg"}, {"url": "//i0.hdslb.com/op2.jpg"}],
+              "pub_time": "12月5日",
+              "stat": {"like": 420, "comment": 35},
+              "jump_url": "//www.bilibili.com/opus/99887766"
+            },
+            {"opus_id": "99887766", "title": "重复忽略"},
+            {"opus_id": "", "title": "空ID忽略"}
+          ]
+        }
+        """
+        let response = try JSONDecoder.bili.decode(UploaderSpaceOpusFeedResponse.self, from: Data(json.utf8))
+        let page = response.asPageResult()
+        XCTAssertTrue(page.hasMore)
+        XCTAssertEqual(page.nextOffset, "op_cursor_2")
+        XCTAssertEqual(page.items.count, 1)
+        let item = try XCTUnwrap(page.items.first)
+        XCTAssertEqual(item.previewImageURLs.count, 2)
+        let route = item.articleRoute(owner: VideoOwner(mid: 321, name: "老猫鱼不吃鱼", face: "//i0.hdslb.com/face.jpg"))
+        XCTAssertEqual(route.source, .opus(id: "99887766"))
+        XCTAssertEqual(route.title, "辽宁调研手记")
+        XCTAssertEqual(route.authorMID, 321)
+        XCTAssertEqual(route.initialLikeCount, 420)
+        XCTAssertEqual(route.webURL?.absoluteString, "https://www.bilibili.com/opus/99887766")
+    }
+
     private func decode(_ json: String) throws -> UploaderSpaceOverview {
         try JSONDecoder.bili.decode(UploaderSpaceOverview.self, from: Data(json.utf8))
     }

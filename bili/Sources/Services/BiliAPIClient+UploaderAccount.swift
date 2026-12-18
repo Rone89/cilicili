@@ -88,6 +88,150 @@ extension BiliAPIClient {
         return UploaderVideoPageResult(videos: videos, totalCount: payload.count, hasMore: hasMore,
             nextCursor: hasMore ? payload.pageCursor() : nil)
     }
+    func fetchUploaderChargingVideoPage(
+        mid: Int,
+        page: Int = 1,
+        order: UploaderVideoOrder = .pubdate
+    ) async throws -> UploaderVideoPageResult {
+        let keys = try await fetchWBIKeys()
+        let signed = WBISigner.sign(
+            [
+                "mid": String(mid), "pn": String(page), "ps": "30", "tid": "0", "keyword": "",
+                "order": order.rawValue, "special_type": "charging", "platform": "web",
+                "web_location": "333.1387", "order_avoided": "true", "dm_img_list": "[]",
+                "dm_img_str": Self.randomAlphaNumeric(length: 16),
+                "dm_cover_img_str": Self.randomAlphaNumeric(length: 32),
+                "dm_img_inter": #"{"ds":[],"wh":[0,0,0],"of":[0,0,0]}"#,
+            ],
+            keys: keys)
+        let snapshot = await uploaderProfileRequestContext()
+        let usesAccount = snapshot.isLoggedIn
+        let cookie = usesAccount ? snapshot.cookieHeader : snapshot.anonymousCookieHeader
+        let response: BiliResponse<UploaderVideoData> = try await get(
+            base: baseURL, path: "/x/space/wbi/arc/search", query: signed,
+            referer: "https://space.bilibili.com/\(mid)/video",
+            userAgent: Self.webUserAgent, cookieHeader: cookie,
+            additionalHeaders: ["Origin": "https://space.bilibili.com"],
+            cachePolicy: .reloadIgnoringLocalCacheData,
+            responseCachePolicy: .short)
+        try response.checkCode()
+        let rawVideos =
+            response.payload?.list?.vlist?.filter { !$0.bvid.isEmpty }.map { $0.asVideoItem(defaultMID: mid) } ?? []
+        let videos = rawVideos.map { item in
+            VideoItem(
+                bvid: item.bvid, aid: item.aid, title: item.title, pic: item.pic, desc: item.desc,
+                duration: item.duration, pubdate: item.pubdate, owner: item.owner, stat: item.stat,
+                cid: item.cid, pages: item.pages, dimension: item.dimension, isChargingExclusive: true)
+        }
+        let totalCount = response.payload?.page?.count
+        let hasMore = totalCount.map { page * 30 < $0 } ?? (videos.count >= 30)
+        return UploaderVideoPageResult(videos: videos, totalCount: totalCount, hasMore: hasMore, nextCursor: nil)
+    }
+    func fetchUploaderSeasonsSeriesList(
+        mid: Int,
+        page: Int = 1,
+        pageSize: Int = 20
+    ) async throws -> [UploaderSpaceCollection] {
+        guard mid > 0 else { return [] }
+        let keys = try await fetchWBIKeys()
+        let signed = WBISigner.sign(
+            [
+                "mid": String(mid), "page_num": String(page), "page_size": String(pageSize),
+                "web_location": "333.1387",
+            ],
+            keys: keys)
+        let cookie = await uploaderProfileRequestContext().anonymousCookieHeader
+        let response: BiliResponse<UploaderSpaceSeasonsSeriesResponse> = try await get(
+            base: baseURL, path: "/x/polymer/web-space/seasons_series_list", query: signed,
+            referer: "https://space.bilibili.com/\(mid)/lists",
+            userAgent: Self.webUserAgent, cookieHeader: cookie,
+            additionalHeaders: ["Origin": "https://space.bilibili.com"],
+            cachePolicy: .reloadIgnoringLocalCacheData,
+            responseCachePolicy: .short)
+        return try response.unwrap().collections
+    }
+    func fetchUploaderCollectionArchivePage(
+        mid: Int,
+        collection: UploaderSpaceCollection,
+        authorName: String,
+        page: Int = 1,
+        pageSize: Int = 30,
+        sortOrder: UploaderCollectionSortOrder = .newestFirst
+    ) async throws -> UploaderVideoPageResult {
+        let cookie = await uploaderProfileRequestContext().anonymousCookieHeader
+        let response: BiliResponse<UploaderSpaceCollectionArchivesResponse>
+        switch collection.kind {
+        case .season:
+            let keys = try await fetchWBIKeys()
+            let signed = WBISigner.sign(
+                [
+                    "mid": String(mid),
+                    "season_id": String(collection.collectionID),
+                    "sort_reverse": sortOrder.seasonSortReverseQueryValue,
+                    "page_num": String(page),
+                    "page_size": String(pageSize),
+                    "web_location": "333.1387",
+                ],
+                keys: keys)
+            response = try await get(
+                base: baseURL, path: "/x/polymer/web-space/seasons_archives_list", query: signed,
+                referer: "https://space.bilibili.com/\(mid)/lists/\(collection.collectionID)?type=season",
+                userAgent: Self.webUserAgent, cookieHeader: cookie,
+                additionalHeaders: ["Origin": "https://space.bilibili.com"],
+                cachePolicy: .reloadIgnoringLocalCacheData,
+                responseCachePolicy: .short)
+        case .series:
+            response = try await get(
+                base: baseURL, path: "/x/series/archives",
+                query: [
+                    "mid": String(mid),
+                    "series_id": String(collection.collectionID),
+                    "only_normal": "true",
+                    "sort": sortOrder.seriesSortQueryValue,
+                    "pn": String(page),
+                    "ps": String(pageSize),
+                ],
+                referer: "https://space.bilibili.com/\(mid)/lists/\(collection.collectionID)?type=series",
+                userAgent: Self.webUserAgent, cookieHeader: cookie,
+                additionalHeaders: ["Origin": "https://space.bilibili.com"],
+                cachePolicy: .reloadIgnoringLocalCacheData,
+                responseCachePolicy: .short)
+        }
+        return try response.unwrap().asVideoPageResult(
+            defaultMID: mid, authorName: authorName, page: page, pageSize: pageSize)
+    }
+    func fetchUploaderOpusPage(
+        mid: Int,
+        offset: String? = nil,
+        pageSize: Int = 20
+    ) async throws -> UploaderSpaceOpusPageResult {
+        guard mid > 0 else { return UploaderSpaceOpusPageResult(items: [], hasMore: false, nextOffset: nil) }
+        let keys = try await fetchWBIKeys()
+        var params: [String: String] = [
+            "host_mid": String(mid),
+            "page": "1",
+            "offset": offset ?? "",
+            "type": "all",
+            "timezone_offset": "-480",
+            "features": "itemOpusStyle,opusBigCover,onlyfansVote",
+            "web_location": "333.1387",
+        ]
+        if pageSize > 0 {
+            params["page_size"] = String(pageSize)
+        }
+        let signed = WBISigner.sign(params, keys: keys)
+        let snapshot = await uploaderProfileRequestContext()
+        let usesAccount = snapshot.isLoggedIn
+        let cookie = usesAccount ? snapshot.cookieHeader : snapshot.anonymousCookieHeader
+        let response: BiliResponse<UploaderSpaceOpusFeedResponse> = try await get(
+            base: baseURL, path: "/x/polymer/web-dynamic/v1/opus/feed/space", query: signed,
+            referer: "https://space.bilibili.com/\(mid)/article",
+            userAgent: Self.webUserAgent, cookieHeader: cookie,
+            additionalHeaders: ["Origin": "https://space.bilibili.com"],
+            cachePolicy: .reloadIgnoringLocalCacheData,
+            responseCachePolicy: .short)
+        return try response.unwrap().asPageResult()
+    }
     nonisolated func uploaderProfileTask(for mid: Int) async -> Task<UploaderProfile, Error>? {
         await state.uploaderProfileTask(for: mid)
     }
@@ -439,7 +583,7 @@ extension BiliAPIClient {
         var fields = ["build": profile.build, "version": profile.appVersion, "c_locale": "zh_CN", "s_locale": "zh_CN",
             "channel": profile.channel, "mobi_app": profile.mobiApp, "platform": profile.platform,
             "statistics": profile.statistics, "vmid": String(mid)]
-        let usesAccount = snapshot.isLoggedIn && snapshot.isAccountPurposeEnabled && !snapshot.guestModeEnabled
+        let usesAccount = snapshot.isLoggedIn
         if usesAccount, let accessKey = snapshot.appAccessKey, !accessKey.isEmpty { fields["access_key"] = accessKey }
         let cookie = usesAccount ? snapshot.cookieHeader : snapshot.anonymousCookieHeader
         let overview: UploaderSpaceOverview = try await getPayload(

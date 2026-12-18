@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 本地处于 `2.2.2`（Build `1033`，含个人空间底栏防溢出修复、删除每日必看定时提醒、播放器三阶段加载升级、一键三连收藏弹窗同步修复、横屏全屏音量条隐藏修复、全链路设置/每日必看备份升级与每日必看画像/周报性能优化及 Apple HIG 双页重构本地提交，未推送远端）；远端 `origin/main` 与标签 `v2.2.2` 位于 Build `1023`
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 本地处于 `2.2.2`（Build `1034`，含个人空间底栏防溢出修复、删除每日必看定时提醒、播放器三阶段加载升级、一键三连收藏弹窗同步修复、横屏全屏音量条隐藏修复、全链路设置/每日必看备份升级、每日必看画像/周报性能优化及 Apple HIG 双页重构，以及个人空间「投稿」分类查看本地提交，未推送远端）；远端 `origin/main` 与标签 `v2.2.2` 位于 Build `1023`
 - **最新已发布版本**：`2.2.2`（Build `1023`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.2
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`23.58 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`bd57fff242e6ccbfbdfeaf17c4c42a68b0be59c174cf4068da3db01e7808c825`）
 - **开发环境与约束**：
@@ -16,6 +16,24 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.2）
+
+### 本轮更新（2026-12-18：个人空间「投稿」支持分类查看——视频 / 充电专属 / 图文 / UP 主合集与系列，Build 1034）
+- **分支与版本**：主分支 `main` 本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.2`、`CURRENT_PROJECT_VERSION = 1034`。
+- **已实现改动**：
+  1. **投稿分类与空间聚合模型**（`bili/Sources/Features/Uploader/UploaderSubmissionModels.swift`）：
+     - 新增 `UploaderSpaceCollectionKind`（`season` / `series`）、`UploaderSpaceCollection`、`UploaderCollectionSortOrder`（`默认排序` / `倒序查看`）、`UploaderSubmissionCategory`（`视频` / `充电专属` / `图文` / `合集` / `系列`）、`UploaderSpaceOpusItem`（含 `articleRoute(owner:)` 直达原生图文阅读页）及对应的响应解码器。
+  2. **B 站空间合集/系列、充电专属与图文接口**（`bili/Sources/Services/BiliAPIClient+UploaderAccount.swift`）：
+     - 新增 WBI 签名接口 `fetchUploaderChargingVideoPage`（`/x/space/wbi/arc/search?special_type=charging`）、`fetchUploaderSeasonsSeriesList`（`/x/polymer/web-space/seasons_series_list`）、`fetchUploaderCollectionArchivePage`（合集 `/x/polymer/web-space/seasons_archives_list` 与系列 `/x/series/archives`）及 `fetchUploaderOpusPage`（`/x/polymer/web-dynamic/v1/opus/feed/space`）。
+  3. **按分类独立分桶缓存与切换编排**（`bili/Sources/Features/Uploader/UploaderViewModel.swift`）：
+     - 进入投稿 Tab 时并发探测合集/系列、充电专属与图文并预填充首屏缓存，动态组装分类胶囊；为每个分类维护独立的条目、分页游标、排序方式与请求防串台令牌，下拉刷新仅刷新当前激活分类。
+  4. **Apple HIG 投稿分类界面**（`bili/Sources/Features/Uploader/UploaderSpaceSections.swift`、`bili/Sources/Features/Uploader/UploaderView.swift`）：
+     - 新增可横向滚动且自动居中的分类胶囊栏（`minHeight: 44` 热区与 `ScrollViewReader`）、精简的次级数量与原生排序 `Menu` 工具行、合集简介条、充电专属角标叠加，以及单列图文阅读卡片列表（直达 `ArticleDetailDestination`）。
+  5. **补充单元测试**（`biliTests/UploaderSpaceOverviewTests.swift`、`biliTests/BiliAPIClientRequestContractTests.swift`）：
+     - 新增合集/系列与图文解码路由测试、4 个新接口的 WBI 签名与参数契约测试，以及 `UploaderViewModel` 分类组装/缓存/排序切换测试。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1034`）：
+  - **单元测试**（`iPhone Duo` 模拟器，iOS 27.1）：`UploaderSpaceOverviewTests`（15/15）与 `BiliAPIClientRequestContractTests` 空间投稿定向用例（3/3）共 **18/18 PASSED**（0 失败，0 新编译告警）。
+- **待设备目视验收**：
+  - 待后续安装真机后实测不同 UP 主空间下「视频 / 充电专属 / 图文 / 合集与系列」胶囊动态展示、切换流畅度、正/倒序切换及点击图文推入原生阅读页。
 
 ### 本轮更新（2026-12-18：每日必看画像页/周报页卡顿根治与 Apple HIG 双页重构，Build 1033）
 - **分支与版本**：主分支 `main` 本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.2`、`CURRENT_PROJECT_VERSION = 1033`。

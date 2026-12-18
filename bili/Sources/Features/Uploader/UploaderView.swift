@@ -406,7 +406,7 @@ struct UploaderSpaceContentView: View {
             await viewModel.loadSpaceOverview(force: true)
             await viewModel.loadFavoriteFolderPreviews(
                 folderIDs: Array((viewModel.favoritePreview?.items ?? []).prefix(2)).map(\.folder.id), force: true)
-        case .videos: await viewModel.refresh()
+        case .videos: await viewModel.refreshActiveSubmissionCategory()
         case .dynamics: await viewModel.refreshDynamics()
         case .favorites:
             await viewModel.loadOwnSpaceFavorites(force: true, requiresCompleteList: true)
