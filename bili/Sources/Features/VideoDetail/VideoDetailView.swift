@@ -282,6 +282,9 @@ struct VideoDetailLoadedDetailContentPage: View {
                 VideoDetailPgcEpisodeSection(
                     detail: detail, api: viewModel.api,
                     defaultExpandDescription: runtimeSettings.defaultExpandDescriptionEnabled,
+                    watchedProgressLookup: { [weak viewModel] bvid, duration in
+                        viewModel?.api.libraryStore.localCompletionRatio(for: bvid, fallbackDuration: duration)
+                    },
                     selectEpisode: { [weak viewModel] in viewModel?.selectPgcEpisode($0) }
                 ) {
                     VideoDetailSummaryCard(
@@ -302,6 +305,9 @@ struct VideoDetailLoadedDetailContentPage: View {
                 ).padding(.horizontal, inset)
                 VideoDetailUgcSeasonSection(
                     season: detail.ugcSeason, detail: detail,
+                    watchedProgressLookup: { [weak viewModel] bvid, duration in
+                        viewModel?.api.libraryStore.localCompletionRatio(for: bvid, fallbackDuration: duration)
+                    },
                     selectEpisode: { [weak viewModel] in viewModel?.selectUgcSeasonEpisode($0) }
                 ).padding(.horizontal, inset)
                 VideoDetailPageMenu(
@@ -635,6 +641,7 @@ private struct VideoDetailSheetHostModifier: ViewModifier {
                 VideoDetailCompactSelectionSheet(
                     sectionTitle: selection.sectionTitle,
                     items: selection.items,
+                    sections: selection.sections,
                     selectItem: selection.selectItem
                 )
             }

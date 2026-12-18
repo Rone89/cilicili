@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 本地处于 `2.2.2`（Build `1034`，含个人空间底栏防溢出修复、删除每日必看定时提醒、播放器三阶段加载升级、一键三连收藏弹窗同步修复、横屏全屏音量条隐藏修复、全链路设置/每日必看备份升级、每日必看画像/周报性能优化及 Apple HIG 双页重构，以及个人空间「投稿」分类查看本地提交，未推送远端）；远端 `origin/main` 与标签 `v2.2.2` 位于 Build `1023`
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 本地处于 `2.2.2`（Build `1035`，含个人空间底栏防溢出修复、删除每日必看定时提醒、播放器三阶段加载升级、一键三连收藏弹窗同步修复、横屏全屏音量条隐藏修复、全链路设置/每日必看备份升级、每日必看画像/周报性能优化及 Apple HIG 双页重构、个人空间「投稿」分类查看，以及播放器合集/分P/番剧选集 Apple HIG 重构本地提交，未推送远端）；远端 `origin/main` 与标签 `v2.2.2` 位于 Build `1023`
 - **最新已发布版本**：`2.2.2`（Build `1023`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.2
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`23.58 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`bd57fff242e6ccbfbdfeaf17c4c42a68b0be59c174cf4068da3db01e7808c825`）
 - **开发环境与约束**：
@@ -16,6 +16,22 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.2）
+
+### 本轮更新（2026-12-18：播放器合集 / 分P / 番剧选集 Apple HIG 重构，Build 1035）
+- **分支与版本**：主分支 `main` 本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.2`、`CURRENT_PROJECT_VERSION = 1035`。
+- **已实现改动**：
+  1. **真实合集名、多章节分组与本机进度策略**（`bili/Sources/Features/VideoDetail/VideoDetailEpisodeAndPageSelection.swift`）：
+     - 新增 `VideoDetailSelectionSection` 与 `VideoDetailEpisodeWatchStatus`，扩展 `VideoDetailSelectionPresentationPolicy` 支持多章节过滤与关键词/序号搜索（`>= 8` 项自动展示内联搜索框）、本机观看进度状态映射（`已看完` / `看到 XX%`）及相邻可播分集计算。
+  2. **双行入口卡、选集弹窗快搜、一键定位当前与封面进度条**（`bili/Sources/Features/VideoDetail/VideoDetailEpisodeAndPageSelection.swift`、`VideoDetailView.swift`、`VideoDetailShellContentView.swift`）：
+     - `VideoDetailCompactEntryButton` 升级为双行结构：首行展示真实合集名与 WCAG 达标的 `appThemeSoftBadgeTextColor` 进度徽章，次行支持「上一集 / 下一集」快捷切换。
+     - `VideoDetailCompactSelectionSheet` 顶部新增单色 `.primary`「定位当前」按钮（`scope`）、多章节横向切换胶囊、隔离的 `VideoDetailSelectionSearchBar` 快搜栏，并在选集封面底部叠加 3pt 本机已看进度条与状态标注。
+     - 从 `VideoDetailView` 传入 `LibraryStore.localCompletionRatio(for:fallbackDuration:)` 只读进度查询闭包，不额外增加 `@ObservedObject` 订阅。
+  3. **补充单元测试**（`biliTests/VideoDetailCompactPageSelectorTests.swift`）：
+     - 新增 4 项测试覆盖多章节与关键字/序号倒序过滤、已看进度状态映射、跳过不可播条目的上下集查找，以及多章节 `UgcSeason` 与进度装配。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1035`）：
+  - **单元测试**（`iPhone Duo` 模拟器，iOS 27.1）：`VideoDetailCompactPageSelectorTests`（14/14）、`AppleHIGPartElevenCraftTests`（4/4）与 `AppleHIGPartFourteenCraftTests`（4/4）共 **22/22 PASSED**（0 失败，0 新编译告警）。
+- **待设备目视验收**：
+  - 待后续安装真机后实测多章节合集/多 P 教程下入口卡上下集切换、选集弹窗搜索/定位当前、封面进度条及深浅色对比度。
 
 ### 本轮更新（2026-12-18：个人空间「投稿」支持分类查看——视频 / 充电专属 / 图文 / UP 主合集与系列，Build 1034）
 - **分支与版本**：主分支 `main` 本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.2`、`CURRENT_PROJECT_VERSION = 1034`。

@@ -159,6 +159,115 @@ final class VideoDetailCompactPageSelectorTests: XCTestCase {
         XCTAssertTrue(season.episodes[1].matches(detail: current))
         XCTAssertFalse(season.episodes[0].matches(detail: current))
     }
+
+    @MainActor func testSelectionPolicyFiltersBySectionAndSearchQueryWithReverseOrder() {
+        let items = [
+            VideoDetailCompactSelectionItem(
+                id: 1, displayTitle: "沈阳物流", numberLabel: "第1集", durationText: "10:00",
+                badgeText: nil, coverURLString: nil, isSelected: false, isSelectable: true,
+                selectVideo: nil, sectionID: "ne"),
+            VideoDetailCompactSelectionItem(
+                id: 2, displayTitle: "哈尔滨冷链", numberLabel: "第2集", durationText: "12:00",
+                badgeText: nil, coverURLString: nil, isSelected: true, isSelectable: true,
+                selectVideo: nil, sectionID: "ne"),
+            VideoDetailCompactSelectionItem(
+                id: 3, displayTitle: "义乌出海", numberLabel: "第3集", durationText: "15:00",
+                badgeText: nil, coverURLString: nil, isSelected: false, isSelectable: true,
+                selectVideo: nil, sectionID: "east"),
+        ]
+        XCTAssertFalse(VideoDetailSelectionPresentationPolicy.showsInlineSearch(itemCount: 7))
+        XCTAssertTrue(VideoDetailSelectionPresentationPolicy.showsInlineSearch(itemCount: 8))
+
+        let neReversed = VideoDetailSelectionPresentationPolicy.filterAndOrder(
+            items: items, sectionID: "ne", query: "", isReverseOrder: true)
+        XCTAssertEqual(neReversed.map(\.id), [2, 1])
+
+        let byNumber = VideoDetailSelectionPresentationPolicy.filterAndOrder(
+            items: items, sectionID: nil, query: "第3集", isReverseOrder: false)
+        XCTAssertEqual(byNumber.map(\.id), [3])
+
+        let byTitle = VideoDetailSelectionPresentationPolicy.filterAndOrder(
+            items: items, sectionID: "ne", query: "冷链", isReverseOrder: false)
+        XCTAssertEqual(byTitle.map(\.id), [2])
+    }
+
+    func testSelectionPolicyMapsWatchedCompletionRatioToStatusAndLabel() {
+        XCTAssertEqual(VideoDetailSelectionPresentationPolicy.watchStatus(for: nil), .unwatched)
+        XCTAssertEqual(VideoDetailSelectionPresentationPolicy.watchStatus(for: 0.01), .unwatched)
+        XCTAssertNil(VideoDetailSelectionPresentationPolicy.watchStatusLabel(for: .unwatched))
+
+        let mid = VideoDetailSelectionPresentationPolicy.watchStatus(for: 0.64)
+        XCTAssertEqual(mid, .inProgress(0.64))
+        XCTAssertEqual(VideoDetailSelectionPresentationPolicy.watchStatusLabel(for: mid), "看到 64%")
+
+        let done = VideoDetailSelectionPresentationPolicy.watchStatus(for: 0.96)
+        XCTAssertEqual(done, .completed)
+        XCTAssertEqual(VideoDetailSelectionPresentationPolicy.watchStatusLabel(for: done), "已看完")
+    }
+
+    @MainActor func testSelectionPolicyFindsAdjacentSelectableEpisodesSkippingUnselectable() {
+        let items = [
+            VideoDetailCompactSelectionItem(
+                id: 1, displayTitle: "E1", numberLabel: "第1集", durationText: nil, badgeText: nil,
+                coverURLString: nil, isSelected: false, isSelectable: true, selectVideo: nil),
+            VideoDetailCompactSelectionItem(
+                id: 2, displayTitle: "E2", numberLabel: "第2集", durationText: nil, badgeText: nil,
+                coverURLString: nil, isSelected: true, isSelectable: true, selectVideo: nil),
+            VideoDetailCompactSelectionItem(
+                id: 3, displayTitle: "E3失效", numberLabel: "第3集", durationText: nil, badgeText: nil,
+                coverURLString: nil, isSelected: false, isSelectable: false, selectVideo: nil),
+            VideoDetailCompactSelectionItem(
+                id: 4, displayTitle: "E4", numberLabel: "第4集", durationText: nil, badgeText: nil,
+                coverURLString: nil, isSelected: false, isSelectable: true, selectVideo: nil),
+        ]
+        XCTAssertEqual(VideoDetailSelectionPresentationPolicy.adjacentSelectableItem(in: items, offset: -1)?.id, 1)
+        XCTAssertEqual(VideoDetailSelectionPresentationPolicy.adjacentSelectableItem(in: items, offset: 1)?.id, 4)
+    }
+
+    @MainActor func testUgcSeasonSectionMetadataAndWatchedProgressPreserveEpisodeMapping() throws {
+        let json = """
+        {
+          "id": 999,
+          "title": "快递里的中国",
+          "sections": [
+            {
+              "id": 10,
+              "title": "东北篇",
+              "episodes": [
+                {"id": 1, "aid": 101, "bvid": "BV1ep1", "cid": 201, "title": "沈阳", "duration": 600}
+              ]
+            },
+            {
+              "id": 20,
+              "title": "华东篇",
+              "episodes": [
+                {"id": 2, "aid": 102, "bvid": "BV1ep2", "cid": 202, "title": "义乌", "duration": 700},
+                {"id": 3, "aid": 103, "bvid": "BV1ep3", "cid": 203, "title": "曹县", "duration": 800}
+              ]
+            }
+          ]
+        }
+        """
+        let season = try JSONDecoder.bili.decode(UgcSeason.self, from: Data(json.utf8))
+        let current = VideoItem(
+            bvid: "BV1ep2", aid: 102, title: "义乌", pic: nil, desc: nil, duration: 700,
+            pubdate: nil, owner: nil, stat: nil, cid: 202, pages: nil, dimension: nil)
+        let built = VideoDetailUgcSeasonSection.buildSelectionData(
+            season: season,
+            detail: current,
+            watchedProgressLookup: { bvid, _ in bvid == "BV1ep1" ? 0.98 : (bvid == "BV1ep2" ? 0.45 : nil) })
+
+        XCTAssertEqual(built.sections.map(\.title), ["东北篇", "华东篇"])
+        XCTAssertEqual(built.sections.map(\.count), [1, 2])
+        XCTAssertEqual(built.items.count, 3)
+        XCTAssertEqual(built.items[0].numberLabel, "第1集")
+        XCTAssertEqual(built.items[0].sectionID, "10")
+        XCTAssertEqual(built.items[0].watchedProgress, 0.98)
+        XCTAssertTrue(built.items[1].isSelected)
+        XCTAssertEqual(built.items[1].sectionID, "20")
+        XCTAssertEqual(built.items[1].watchedProgress, 0.45)
+        XCTAssertNil(built.items[2].watchedProgress)
+    }
     private func decodeSeason() throws -> PgcSeasonInfo {
         let json = #"""
             {"season_id":30,"media_id":300,"title":"测试番剧","season_title":"测试番剧",

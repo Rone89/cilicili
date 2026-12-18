@@ -3,7 +3,21 @@ import Foundation
 import SwiftUI
 import UIKit
 
+nonisolated struct VideoDetailSelectionSection: Identifiable, Hashable, Sendable {
+    let id: String
+    let title: String
+    let count: Int
+}
+
+nonisolated enum VideoDetailEpisodeWatchStatus: Equatable, Sendable {
+    case unwatched
+    case inProgress(Double)
+    case completed
+}
+
 nonisolated enum VideoDetailSelectionPresentationPolicy {
+    static let inlineSearchThreshold = 8
+
     static func resolvedSheetTitle(sectionTitle: String, itemCount: Int) -> String {
         itemCount > 0 ? "\(sectionTitle)（\(itemCount)）" : sectionTitle
     }
@@ -26,6 +40,60 @@ nonisolated enum VideoDetailSelectionPresentationPolicy {
             return "\(min(selectedIndex + 1, clampedTotal)) / \(clampedTotal) \(countUnit)"
         }
         return "共 \(clampedTotal) \(countUnit)"
+    }
+
+    static func showsInlineSearch(itemCount: Int) -> Bool {
+        itemCount >= inlineSearchThreshold
+    }
+
+    static func watchStatus(for completionRatio: Double?) -> VideoDetailEpisodeWatchStatus {
+        guard let ratio = completionRatio, ratio.isFinite else { return .unwatched }
+        if ratio >= 0.95 { return .completed }
+        if ratio >= 0.03 { return .inProgress(min(max(ratio, 0), 1)) }
+        return .unwatched
+    }
+
+    static func watchStatusLabel(for status: VideoDetailEpisodeWatchStatus) -> String? {
+        switch status {
+        case .unwatched: nil
+        case .inProgress(let ratio): "看到 \(Int((ratio * 100).rounded()))%"
+        case .completed: "已看完"
+        }
+    }
+
+    static func matchesSearch(item: VideoDetailCompactSelectionItem, query: String) -> Bool {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return true }
+        if item.displayTitle.localizedStandardContains(trimmed) { return true }
+        if let numberLabel = item.numberLabel, numberLabel.localizedStandardContains(trimmed) { return true }
+        return false
+    }
+
+    static func filterAndOrder(
+        items: [VideoDetailCompactSelectionItem],
+        sectionID: String?,
+        query: String,
+        isReverseOrder: Bool
+    ) -> [VideoDetailCompactSelectionItem] {
+        let filtered = items.filter { item in
+            if let sectionID, item.sectionID != sectionID { return false }
+            return matchesSearch(item: item, query: query)
+        }
+        return isReverseOrder ? filtered.reversed() : filtered
+    }
+
+    static func adjacentSelectableItem(
+        in items: [VideoDetailCompactSelectionItem],
+        offset: Int
+    ) -> VideoDetailCompactSelectionItem? {
+        guard offset != 0, let currentIndex = items.firstIndex(where: \.isSelected) else { return nil }
+        let step = offset > 0 ? 1 : -1
+        var idx = currentIndex + step
+        while idx >= 0 && idx < items.count {
+            if items[idx].isSelectable { return items[idx] }
+            idx += step
+        }
+        return nil
     }
 }
 
@@ -68,27 +136,77 @@ struct VideoDetailCompactSelectionItem: Identifiable, Equatable {
     let numberLabel, durationText, badgeText, coverURLString: String?
     let isSelected, isSelectable: Bool
     let selectVideo: VideoItem?
+    let sectionID: String?
+    let watchedProgress: Double?
+
+    init(
+        id: Int,
+        displayTitle: String,
+        numberLabel: String?,
+        durationText: String?,
+        badgeText: String?,
+        coverURLString: String?,
+        isSelected: Bool,
+        isSelectable: Bool,
+        selectVideo: VideoItem?,
+        sectionID: String? = nil,
+        watchedProgress: Double? = nil
+    ) {
+        self.id = id
+        self.displayTitle = displayTitle
+        self.numberLabel = numberLabel
+        self.durationText = durationText
+        self.badgeText = badgeText
+        self.coverURLString = coverURLString
+        self.isSelected = isSelected
+        self.isSelectable = isSelectable
+        self.selectVideo = selectVideo
+        self.sectionID = sectionID
+        self.watchedProgress = watchedProgress
+    }
 }
 
 extension VideoDetailCompactSelectionItem {
-    init(page: VideoPage, isSelected: Bool, fallbackCoverURL: String?) {
+    init(
+        page: VideoPage,
+        isSelected: Bool,
+        fallbackCoverURL: String?,
+        sectionID: String? = nil,
+        watchedProgress: Double? = nil
+    ) {
         let number = "P\(page.page ?? 1)"
         let part = page.part?.trimmedNonEmpty ?? ""
         self.init(
             id: page.cid, displayTitle: part.isEmpty ? number : part, numberLabel: number,
             durationText: page.duration.map(BiliFormatters.duration), badgeText: nil, coverURLString: fallbackCoverURL,
-            isSelected: isSelected, isSelectable: true, selectVideo: nil)
+            isSelected: isSelected, isSelectable: true, selectVideo: nil,
+            sectionID: sectionID, watchedProgress: watchedProgress)
     }
-    init(ugcSeasonEpisode episode: UgcSeasonEpisode, season: UgcSeason, isSelected: Bool) {
+    init(
+        ugcSeasonEpisode episode: UgcSeasonEpisode,
+        season: UgcSeason,
+        isSelected: Bool,
+        episodeIndex: Int? = nil,
+        sectionID: String? = nil,
+        watchedProgress: Double? = nil
+    ) {
         let video = episode.videoItem(in: season)
         let title = episode.displayTitle
+        let numberLabel = episodeIndex.map { "第\($0 + 1)集" }
         self.init(
             id: episode.id ?? episode.cid ?? episode.aid ?? 0, displayTitle: title.isEmpty ? "合集视频" : title,
-            numberLabel: nil, durationText: episode.durationSeconds.map(BiliFormatters.duration), badgeText: nil,
+            numberLabel: numberLabel, durationText: episode.durationSeconds.map(BiliFormatters.duration), badgeText: nil,
             coverURLString: episode.resolvedCover ?? season.normalizedCover, isSelected: isSelected,
-            isSelectable: video != nil, selectVideo: video)
+            isSelectable: video != nil, selectVideo: video,
+            sectionID: sectionID, watchedProgress: watchedProgress)
     }
-    init(episode: PgcEpisode, season: PgcSeasonInfo, isSelected: Bool) {
+    init(
+        episode: PgcEpisode,
+        season: PgcSeasonInfo,
+        isSelected: Bool,
+        sectionID: String? = nil,
+        watchedProgress: Double? = nil
+    ) {
         let video = episode.videoItem(in: season)
         let cover =
             episode.cover?.trimmedNonEmpty?.normalizedBiliURL() ?? season.cover?.trimmedNonEmpty?.normalizedBiliURL()
@@ -97,16 +215,21 @@ extension VideoDetailCompactSelectionItem {
             id: episode.id, displayTitle: episode.displayTitle, numberLabel: nil,
             durationText: episode.durationSeconds.map(BiliFormatters.duration),
             badgeText: episode.badge?.trimmedNonEmpty, coverURLString: cover, isSelected: isSelected,
-            isSelectable: selectable, selectVideo: selectable ? video : nil)
+            isSelectable: selectable, selectVideo: selectable ? video : nil,
+            sectionID: sectionID, watchedProgress: watchedProgress)
     }
 }
 
 struct VideoDetailCompactEntryButton: View {
     @Environment(\.appThemeTintColor) private var appTintColor
+    @Environment(\.appThemeSoftBadgeTextColor) private var softBadgeTextColor
     let sectionTitle, countUnit: String
     let items: [VideoDetailCompactSelectionItem]
     let accessibilityIdentifier: String
     @Binding var showsSheet: Bool
+    var collectionTitle: String? = nil
+    var onStepItem: ((VideoDetailCompactSelectionItem) -> Void)? = nil
+
     private let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
     private var selectedIndex: Int? { items.firstIndex { $0.isSelected } }
     private var currentItem: VideoDetailCompactSelectionItem? {
@@ -116,45 +239,164 @@ struct VideoDetailCompactEntryButton: View {
         VideoDetailSelectionPresentationPolicy.compactProgressBadgeText(
             selectedIndex: selectedIndex, totalCount: items.count, countUnit: countUnit)
     }
+    private var previousSelectableItem: VideoDetailCompactSelectionItem? {
+        VideoDetailSelectionPresentationPolicy.adjacentSelectableItem(in: items, offset: -1)
+    }
+    private var nextSelectableItem: VideoDetailCompactSelectionItem? {
+        VideoDetailSelectionPresentationPolicy.adjacentSelectableItem(in: items, offset: 1)
+    }
+    private var usesEnhancedTwoRowCard: Bool {
+        collectionTitle?.trimmedNil != nil || onStepItem != nil
+    }
+
     var body: some View {
-        Button {
-            Haptics.light()
-            showsSheet = true
-        } label: {
-            HStack(spacing: 8) {
-                HStack(spacing: 4) {
-                    Image(systemName: "waveform")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(appTintColor)
-                        .accessibilityHidden(true)
-                    Text(sectionTitle)
-                        .appTypography(.videoDetailMetaAuthor, fallback: .footnote.weight(.semibold))
-                        .foregroundStyle(CommentPalette.authorName)
+        if usesEnhancedTwoRowCard {
+            VStack(alignment: .leading, spacing: 6) {
+                Button {
+                    Haptics.light()
+                    showsSheet = true
+                } label: {
+                    HStack(spacing: 6) {
+                        HStack(spacing: 4) {
+                            Image(systemName: "waveform")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(softBadgeTextColor)
+                                .accessibilityHidden(true)
+                            Text(sectionTitle)
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(softBadgeTextColor)
+                        }
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2.5)
+                        .background(appTintColor.opacity(0.12), in: Capsule())
+
+                        if let title = collectionTitle?.trimmedNil {
+                            Text(title)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                        }
+
+                        Spacer(minLength: 8)
+
+                        Text(progressBadgeText)
+                            .appTypography(.commentMeta, fallback: .caption.weight(.semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(softBadgeTextColor)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 2.5)
+                            .background(appTintColor.opacity(0.12), in: Capsule())
+
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(CommentPalette.tertiaryMeta)
+                            .accessibilityHidden(true)
+                    }
+                    .contentShape(Rectangle())
                 }
-                Circle().fill(CommentPalette.tertiaryMeta).frame(width: 3, height: 3).accessibilityHidden(true)
-                Text(currentText).appTypography(.videoDetailEntryValue, fallback: .subheadline.weight(.medium))
-                    .foregroundStyle(.primary).lineLimit(1).truncationMode(.tail)
-                Spacer(minLength: 8)
-                Text(progressBadgeText)
-                    .appTypography(.commentMeta, fallback: .caption.weight(.semibold))
-                    .monospacedDigit()
-                    .foregroundStyle(appTintColor)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(appTintColor.opacity(0.12), in: Capsule())
-                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(
-                    CommentPalette.tertiaryMeta
-                ).accessibilityHidden(true)
+                .buttonStyle(.plain)
+                .accessibilityLabel(accessibilityText)
+                .accessibilityHint("点按查看全部\(sectionTitle)")
+                .accessibilityIdentifier(accessibilityIdentifier)
+
+                HStack(spacing: 8) {
+                    Button {
+                        Haptics.light()
+                        showsSheet = true
+                    } label: {
+                        Text(currentText)
+                            .appTypography(.videoDetailEntryValue, fallback: .subheadline.weight(.medium))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+
+                    if let onStepItem {
+                        HStack(spacing: 6) {
+                            Button {
+                                guard let prev = previousSelectableItem else { return }
+                                Haptics.light()
+                                onStepItem(prev)
+                            } label: {
+                                Image(systemName: "chevron.left")
+                                    .font(.caption.weight(.semibold))
+                                    .frame(width: 30, height: 30)
+                                    .background(Color(uiColor: .tertiarySystemFill), in: Circle())
+                            }
+                            .buttonStyle(.plain)
+                            .foregroundStyle(previousSelectableItem != nil ? .primary : .tertiary)
+                            .disabled(previousSelectableItem == nil)
+                            .accessibilityLabel("上一\(countUnit)")
+
+                            Button {
+                                guard let next = nextSelectableItem else { return }
+                                Haptics.light()
+                                onStepItem(next)
+                            } label: {
+                                Image(systemName: "chevron.right")
+                                    .font(.caption.weight(.semibold))
+                                    .frame(width: 30, height: 30)
+                                    .background(Color(uiColor: .tertiarySystemFill), in: Circle())
+                            }
+                            .buttonStyle(.plain)
+                            .foregroundStyle(nextSelectableItem != nil ? .primary : .tertiary)
+                            .disabled(nextSelectableItem == nil)
+                            .accessibilityLabel("下一\(countUnit)")
+                        }
+                    }
+                }
             }
             .padding(.horizontal, 14)
-            .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .background(VideoDetailTheme.surface, in: shape)
             .overlay {
                 shape.strokeBorder(Color(uiColor: .separator).opacity(0.15), lineWidth: 0.6)
             }
-            .contentShape(shape)
-        }.buttonStyle(.plain).accessibilityLabel(accessibilityText).accessibilityHint("点按查看全部\(sectionTitle)")
-            .accessibilityIdentifier(accessibilityIdentifier)
+        } else {
+            Button {
+                Haptics.light()
+                showsSheet = true
+            } label: {
+                HStack(spacing: 8) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "waveform")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(softBadgeTextColor)
+                            .accessibilityHidden(true)
+                        Text(sectionTitle)
+                            .appTypography(.videoDetailMetaAuthor, fallback: .footnote.weight(.semibold))
+                            .foregroundStyle(CommentPalette.authorName)
+                    }
+                    Circle().fill(CommentPalette.tertiaryMeta).frame(width: 3, height: 3).accessibilityHidden(true)
+                    Text(currentText).appTypography(.videoDetailEntryValue, fallback: .subheadline.weight(.medium))
+                        .foregroundStyle(.primary).lineLimit(1).truncationMode(.tail)
+                    Spacer(minLength: 8)
+                    Text(progressBadgeText)
+                        .appTypography(.commentMeta, fallback: .caption.weight(.semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(softBadgeTextColor)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(appTintColor.opacity(0.12), in: Capsule())
+                    Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(
+                        CommentPalette.tertiaryMeta
+                    ).accessibilityHidden(true)
+                }
+                .padding(.horizontal, 14)
+                .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+                .background(VideoDetailTheme.surface, in: shape)
+                .overlay {
+                    shape.strokeBorder(Color(uiColor: .separator).opacity(0.15), lineWidth: 0.6)
+                }
+                .contentShape(shape)
+            }.buttonStyle(.plain).accessibilityLabel(accessibilityText).accessibilityHint("点按查看全部\(sectionTitle)")
+                .accessibilityIdentifier(accessibilityIdentifier)
+        }
     }
     private var currentText: String {
         guard let current = currentItem else { return "" }
@@ -166,7 +408,8 @@ struct VideoDetailCompactEntryButton: View {
     private var accessibilityText: String {
         guard let current = currentItem else { return sectionTitle }
         let numberPart = current.numberLabel.map { "\($0) " } ?? ""
-        return "\(sectionTitle)，当前 \(numberPart)\(current.displayTitle)，进度 \(progressBadgeText)"
+        let collectionPart = collectionTitle?.trimmedNil.map { "\($0)，" } ?? ""
+        return "\(sectionTitle)，\(collectionPart)当前 \(numberPart)\(current.displayTitle)，进度 \(progressBadgeText)"
     }
 }
 
@@ -176,15 +419,28 @@ struct VideoDetailCompactSelectionSheet: View {
     @Environment(\.videoDetailBelowPlayerSheetMaxHeight) private var belowPlayerMaxHeight
     @Environment(\.videoDetailSplitColumnOverlay) private var splitColumnOverlay
     @Environment(\.appThemeTintColor) private var appTintColor
+    @Environment(\.appThemeSoftBadgeTextColor) private var softBadgeTextColor
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.isSplitPlayerSelectionSheet) private var isSplitPlayerSelectionSheet
     @Environment(\.isSplitPlayerTwoColumnGridEnabled) private var isSplitPlayerTwoColumnGridEnabled
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let sectionTitle: String
     let items: [VideoDetailCompactSelectionItem]
+    var sections: [VideoDetailSelectionSection] = []
     let selectItem: (VideoDetailCompactSelectionItem) -> Void
     @State private var isReverseOrder = false
-    private var displayedItems: [VideoDetailCompactSelectionItem] { isReverseOrder ? items.reversed() : items }
+    @State private var selectedSectionID: String?
+    @State private var searchQuery = ""
+    @State private var locateTriggerToken = 0
+    @State private var highlightedItemID: Int?
+    private var displayedItems: [VideoDetailCompactSelectionItem] {
+        VideoDetailSelectionPresentationPolicy.filterAndOrder(
+            items: items,
+            sectionID: selectedSectionID,
+            query: searchQuery,
+            isReverseOrder: isReverseOrder)
+    }
     private var usesTwoColumnGrid: Bool {
         isSplitPlayerSelectionSheet
             && isSplitPlayerTwoColumnGridEnabled
@@ -199,24 +455,109 @@ struct VideoDetailCompactSelectionSheet: View {
     private func closeSheet() { if let splitSheetDismiss { splitSheetDismiss() } else { dismiss() } }
     var body: some View {
         NavigationStack {
-            selectionScrollView
-                .scrollContentBackground(.hidden)
-                .applyManagedStackedBelowVideoDetents()
-                .appNativeSheetRootChrome(
-                    title: resolvedNavigationTitle,
-                    closeAccessibilityIdentifier: "video.detail.pageSheet.close"
-                ) {
-                    closeSheet()
-                } trailing: {
+            VStack(spacing: 0) {
+                if sections.count >= 2 {
+                    sectionStrip
+                }
+                if VideoDetailSelectionPresentationPolicy.showsInlineSearch(itemCount: items.count) {
+                    VideoDetailSelectionSearchBar(text: $searchQuery)
+                        .padding(.horizontal, isSplitPlayerSelectionSheet ? 12 : 14)
+                        .padding(.top, sections.count >= 2 ? 4 : 8)
+                        .padding(.bottom, 6)
+                }
+                selectionScrollView
+            }
+            .scrollContentBackground(.hidden)
+            .applyManagedStackedBelowVideoDetents()
+            .appNativeSheetRootChrome(
+                title: resolvedNavigationTitle,
+                closeAccessibilityIdentifier: "video.detail.pageSheet.close"
+            ) {
+                closeSheet()
+            } trailing: {
+                HStack(spacing: 4) {
+                    if items.contains(where: \.isSelected) {
+                        locateCurrentToolbarButton
+                    }
                     reverseOrderToolbarButton
                 }
+            }
         }
         .accessibilityIdentifier("video.detail.pageSheet")
+    }
+    private var sectionStrip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                sectionPill(id: nil, title: "全部", count: items.count)
+                ForEach(sections) { section in
+                    sectionPill(id: section.id, title: section.title, count: section.count)
+                }
+            }
+            .padding(.horizontal, isSplitPlayerSelectionSheet ? 12 : 14)
+            .padding(.vertical, 6)
+        }
+    }
+    private func sectionPill(id: String?, title: String, count: Int) -> some View {
+        let isSelected = selectedSectionID == id
+        return Button {
+            Haptics.light()
+            withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) {
+                selectedSectionID = id
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Text(title)
+                    .font(.footnote.weight(isSelected ? .semibold : .medium))
+                    .lineLimit(1)
+                Text("\(count)")
+                    .font(.caption2.weight(.medium))
+                    .monospacedDigit()
+                    .foregroundStyle(isSelected ? softBadgeTextColor.opacity(0.85) : .secondary)
+            }
+            .foregroundStyle(isSelected ? softBadgeTextColor : .primary)
+            .padding(.horizontal, 11)
+            .frame(minHeight: 32)
+            .background(
+                isSelected ? appTintColor.opacity(0.13) : Color(uiColor: .tertiarySystemFill),
+                in: Capsule()
+            )
+            .overlay {
+                if isSelected {
+                    Capsule().strokeBorder(appTintColor.opacity(0.30), lineWidth: 0.75)
+                }
+            }
+            .frame(minHeight: 40)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityIdentifier("video.detail.pageSheet.section.\(id ?? "all")")
     }
     private var selectionScrollView: some View {
         ScrollViewReader { scrollProxy in
             ScrollView {
-                if usesTwoColumnGrid {
+                if displayedItems.isEmpty {
+                    VStack(spacing: 10) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.title3.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                        Text("未找到匹配分集")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(.secondary)
+                        if selectedSectionID != nil || !searchQuery.isEmpty {
+                            Button("清除筛选") {
+                                Haptics.light()
+                                selectedSectionID = nil
+                                searchQuery = ""
+                            }
+                            .buttonStyle(.bordered)
+                            .buttonBorderShape(.capsule)
+                            .tint(.primary)
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 40)
+                } else if usesTwoColumnGrid {
                     let columns = [
                         GridItem(.flexible(minimum: 180), spacing: 8, alignment: .top),
                         GridItem(.flexible(minimum: 180), spacing: 8, alignment: .top),
@@ -247,6 +588,9 @@ struct VideoDetailCompactSelectionSheet: View {
                 scrollToSelectedItemIfNeeded(using: scrollProxy, animated: false, onlyWhenBeyondInitialFold: true)
             }
             .onChange(of: isReverseOrder) { _, _ in
+                scrollToSelectedItemIfNeeded(using: scrollProxy, animated: true, onlyWhenBeyondInitialFold: false)
+            }
+            .onChange(of: locateTriggerToken) { _, _ in
                 scrollToSelectedItemIfNeeded(using: scrollProxy, animated: true, onlyWhenBeyondInitialFold: false)
             }
         }
@@ -281,20 +625,23 @@ struct VideoDetailCompactSelectionSheet: View {
     private func splitSelectionGridCard(_ item: VideoDetailCompactSelectionItem) -> some View {
         let rowLabel = rowAccessibilityLabel(for: item)
         let cardShape = RoundedRectangle(cornerRadius: 11, style: .continuous)
+        let watchStatus = VideoDetailSelectionPresentationPolicy.watchStatus(for: item.watchedProgress)
+        let watchLabel = VideoDetailSelectionPresentationPolicy.watchStatusLabel(for: watchStatus)
+        let isHighlighted = highlightedItemID == item.id
         return Button {
             guard item.isSelectable else { return }
             closeSheet()
             if !item.isSelected { selectItem(item) }
         } label: {
             HStack(alignment: .center, spacing: 8) {
-                rowCover(item.coverURLString)
+                rowCover(item.coverURLString, watchedProgress: item.watchedProgress)
                     .frame(width: 76, height: 43)
                     .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                 VStack(alignment: .leading, spacing: 3) {
                     Text(item.displayTitle)
                         .appTypography(.videoDetailEntryValue, fallback: .footnote.weight(.medium))
                         .fontWeight(item.isSelected ? .semibold : .medium)
-                        .foregroundStyle(item.isSelected ? appTintColor : Color.primary)
+                        .foregroundStyle(item.isSelected ? softBadgeTextColor : Color.primary)
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -306,6 +653,9 @@ struct VideoDetailCompactSelectionSheet: View {
                                     .accessibilityHidden(true)
                                 Text("播放中")
                             }
+                        } else if let watchLabel {
+                            Text(watchLabel)
+                                .foregroundStyle(watchStatus == .completed ? completedWatchColor : CommentPalette.secondaryMeta)
                         }
                         if let numberLabel = item.numberLabel, numberLabel != item.displayTitle {
                             Text(numberLabel)
@@ -319,7 +669,7 @@ struct VideoDetailCompactSelectionSheet: View {
                     }
                     .appTypography(.commentMeta, fallback: .caption2)
                     .monospacedDigit()
-                    .foregroundStyle(item.isSelected ? appTintColor.opacity(0.85) : CommentPalette.secondaryMeta)
+                    .foregroundStyle(item.isSelected ? softBadgeTextColor.opacity(0.9) : CommentPalette.secondaryMeta)
                     .lineLimit(1)
                 }
                 Spacer(minLength: 0)
@@ -335,8 +685,10 @@ struct VideoDetailCompactSelectionSheet: View {
             )
             .overlay {
                 cardShape.strokeBorder(
-                    item.isSelected ? appTintColor.opacity(0.36) : Color.primary.opacity(0.06),
-                    lineWidth: item.isSelected ? 1 : 0.5
+                    isHighlighted
+                        ? appTintColor
+                        : (item.isSelected ? appTintColor.opacity(0.36) : Color.primary.opacity(0.06)),
+                    lineWidth: isHighlighted ? 1.5 : (item.isSelected ? 1 : 0.5)
                 )
             }
             .contentShape(cardShape)
@@ -357,19 +709,23 @@ struct VideoDetailCompactSelectionSheet: View {
         let isAX = dynamicTypeSize.isAccessibilitySize
         let coverSize = VideoDetailSelectionPresentationPolicy.singleColumnCoverSize(isAccessibilitySize: isAX)
         let metaLimit = VideoDetailSelectionPresentationPolicy.metadataLineLimit(isAccessibilitySize: isAX)
+        let watchStatus = VideoDetailSelectionPresentationPolicy.watchStatus(for: item.watchedProgress)
+        let watchLabel = VideoDetailSelectionPresentationPolicy.watchStatusLabel(for: watchStatus)
+        let isHighlighted = highlightedItemID == item.id
         return Button {
             guard item.isSelectable else { return }
             closeSheet()
             if !item.isSelected { selectItem(item) }
         } label: {
             HStack(alignment: .top, spacing: 10) {
-                rowCover(item.coverURLString).frame(width: coverSize.width, height: coverSize.height).clipShape(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous))
+                rowCover(item.coverURLString, watchedProgress: item.watchedProgress)
+                    .frame(width: coverSize.width, height: coverSize.height)
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                 VStack(alignment: .leading, spacing: 5) {
                     Text(item.displayTitle).appTypography(
                         .videoDetailEntryValue, fallback: .subheadline.weight(.medium)
                     ).fontWeight(item.isSelected ? .semibold : .medium).foregroundStyle(
-                        item.isSelected ? appTintColor : Color.primary
+                        item.isSelected ? softBadgeTextColor : Color.primary
                     ).lineLimit(isAX ? 3 : 2).frame(maxWidth: .infinity, alignment: .leading)
                     Group {
                         if isAX {
@@ -380,6 +736,9 @@ struct VideoDetailCompactSelectionSheet: View {
                                             .accessibilityHidden(true)
                                         Text("正在播放")
                                     }
+                                } else if let watchLabel {
+                                    Text(watchLabel)
+                                        .foregroundStyle(watchStatus == .completed ? completedWatchColor : CommentPalette.secondaryMeta)
                                 }
                                 HStack(spacing: 6) {
                                     if let numberLabel = item.numberLabel, numberLabel != item.displayTitle {
@@ -397,6 +756,9 @@ struct VideoDetailCompactSelectionSheet: View {
                                             .accessibilityHidden(true)
                                         Text("正在播放")
                                     }
+                                } else if let watchLabel {
+                                    Text(watchLabel)
+                                        .foregroundStyle(watchStatus == .completed ? completedWatchColor : CommentPalette.secondaryMeta)
                                 }
                                 if let numberLabel = item.numberLabel, numberLabel != item.displayTitle {
                                     Text(numberLabel)
@@ -408,14 +770,21 @@ struct VideoDetailCompactSelectionSheet: View {
                     }
                     .appTypography(.commentMeta, fallback: .caption)
                     .monospacedDigit()
-                    .foregroundStyle(item.isSelected ? appTintColor.opacity(0.82) : CommentPalette.secondaryMeta)
+                    .foregroundStyle(item.isSelected ? softBadgeTextColor.opacity(0.9) : CommentPalette.secondaryMeta)
                     .lineLimit(metaLimit)
                 }
                 Spacer(minLength: 0)
             }.padding(.horizontal, 10).padding(.vertical, 9).frame(maxWidth: .infinity, alignment: .leading).background(
                 item.isSelected ? appTintColor.opacity(0.10) : Color.clear,
                 in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-            ).contentShape(Rectangle())
+            )
+            .overlay {
+                if isHighlighted {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(appTintColor, lineWidth: 1.5)
+                }
+            }
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .opacity(item.isSelectable ? 1 : 0.55)
@@ -428,20 +797,75 @@ struct VideoDetailCompactSelectionSheet: View {
         .accessibilityAddTraits(item.isSelected ? .isSelected : [])
         .accessibilityIdentifier("video.detail.pageSheet.item.\(item.id)")
     }
-    @ViewBuilder private func rowCover(_ urlString: String?) -> some View {
-        if let normalized = urlString?.normalizedBiliURL(), let fallbackURL = URL(string: normalized) {
-            let thumbnailURL = URL(string: normalized.biliCoverThumbnailURL(width: 320, height: 180)) ?? fallbackURL
-            CachedRemoteImage(
-                url: thumbnailURL, fallbackURL: thumbnailURL == fallbackURL ? nil : fallbackURL, targetPixelSize: 320,
-                animatesAppearance: false
-            ) { image in
-                image.resizable().scaledToFill()
-            } placeholder: {
+    private var completedWatchColor: Color {
+        colorScheme == .dark
+            ? Color(red: 0.20, green: 0.78, blue: 0.35)
+            : Color(red: 0.12, green: 0.56, blue: 0.24)
+    }
+    @ViewBuilder private func rowCover(_ urlString: String?, watchedProgress: Double?) -> some View {
+        let status = VideoDetailSelectionPresentationPolicy.watchStatus(for: watchedProgress)
+        Group {
+            if let normalized = urlString?.normalizedBiliURL(), let fallbackURL = URL(string: normalized) {
+                let thumbnailURL = URL(string: normalized.biliCoverThumbnailURL(width: 320, height: 180)) ?? fallbackURL
+                CachedRemoteImage(
+                    url: thumbnailURL, fallbackURL: thumbnailURL == fallbackURL ? nil : fallbackURL, targetPixelSize: 320,
+                    animatesAppearance: false
+                ) { image in
+                    image.resizable().scaledToFill()
+                } placeholder: {
+                    BiliMediaPlaceholder(style: .video, iconSize: 16)
+                }
+            } else {
                 BiliMediaPlaceholder(style: .video, iconSize: 16)
             }
-        } else {
-            BiliMediaPlaceholder(style: .video, iconSize: 16)
         }
+        .overlay(alignment: .bottomLeading) {
+            switch status {
+            case .unwatched:
+                EmptyView()
+            case .inProgress(let ratio):
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        Rectangle().fill(Color.black.opacity(0.35))
+                        Rectangle()
+                            .fill(appTintColor)
+                            .frame(width: max(4, geo.size.width * CGFloat(ratio)))
+                    }
+                }
+                .frame(height: 3)
+            case .completed:
+                Rectangle()
+                    .fill(completedWatchColor)
+                    .frame(height: 3)
+            }
+        }
+    }
+    private var locateCurrentToolbarButton: some View {
+        Button {
+            Haptics.light()
+            selectedSectionID = nil
+            searchQuery = ""
+            locateTriggerToken &+= 1
+            if let currentID = items.first(where: \.isSelected)?.id {
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
+                    highlightedItemID = currentID
+                }
+                Task {
+                    try? await Task.sleep(for: .milliseconds(700))
+                    guard !Task.isCancelled else { return }
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
+                        if highlightedItemID == currentID { highlightedItemID = nil }
+                    }
+                }
+            }
+        } label: {
+            Label("定位当前", systemImage: "scope")
+                .font(.body.weight(.semibold))
+        }
+        .tint(.primary)
+        .foregroundStyle(.primary)
+        .accessibilityLabel("定位到当前播放")
+        .accessibilityIdentifier("video.detail.pageSheet.locate")
     }
     private var reverseOrderToolbarButton: some View {
         Button {
@@ -454,8 +878,46 @@ struct VideoDetailCompactSelectionSheet: View {
         } label: {
             Label(isReverseOrder ? "正序" : "倒序", systemImage: isReverseOrder ? "arrow.down" : "arrow.up")
                 .font(.body.weight(.semibold))
-        }.tint(.primary).accessibilityLabel(isReverseOrder ? "切换为正序" : "切换为倒序").accessibilityIdentifier(
+        }.tint(.primary).foregroundStyle(.primary).accessibilityLabel(isReverseOrder ? "切换为正序" : "切换为倒序").accessibilityIdentifier(
             "video.detail.pageSheet.order")
+    }
+}
+
+private struct VideoDetailSelectionSearchBar: View {
+    @Binding var text: String
+    @FocusState private var isFocused: Bool
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            TextField("搜索分集标题或序号", text: $text)
+                .textFieldStyle(.plain)
+                .font(.subheadline)
+                .focused($isFocused)
+                .submitLabel(.search)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .accessibilityIdentifier("video.detail.pageSheet.search")
+            if !text.isEmpty {
+                Button {
+                    Haptics.light()
+                    text = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(.secondary)
+                        .frame(minWidth: 32, minHeight: 32)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("清除搜索")
+            }
+        }
+        .padding(.horizontal, 12)
+        .frame(minHeight: 38)
+        .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
     }
 }
 
@@ -464,6 +926,8 @@ private struct VideoDetailCompactEntryWithSheet: View {
     @Environment(\.appVideoSheetContext) private var videoSheetContext
     let sectionTitle, sheetTitle, countUnit: String
     let items: [VideoDetailCompactSelectionItem]
+    var collectionTitle: String? = nil
+    var sections: [VideoDetailSelectionSection] = []
     let accessibilityIdentifier: String
     let selectItem: (VideoDetailCompactSelectionItem) -> Void
     @State private var isSheetPresented = false
@@ -472,7 +936,9 @@ private struct VideoDetailCompactEntryWithSheet: View {
         VideoDetailCompactEntryButton(
             sectionTitle: sectionTitle, countUnit: countUnit, items: items,
             accessibilityIdentifier: accessibilityIdentifier,
-            showsSheet: $isSheetPresented
+            showsSheet: $isSheetPresented,
+            collectionTitle: collectionTitle,
+            onStepItem: selectItem
         ).appFullWidthVideoSheet(
             isPresented: $isSheetPresented,
             context: context,
@@ -480,7 +946,8 @@ private struct VideoDetailCompactEntryWithSheet: View {
             anchorsToSplitPlayerColumn: true,
             splitSelectionItemCount: items.count
         ) {
-            VideoDetailCompactSelectionSheet(sectionTitle: sheetTitle, items: items, selectItem: selectItem)
+            VideoDetailCompactSelectionSheet(
+                sectionTitle: sheetTitle, items: items, sections: sections, selectItem: selectItem)
         }
     }
 }
@@ -506,18 +973,50 @@ struct VideoDetailPageMenu: View {
 struct VideoDetailUgcSeasonSection: View {
     let season: UgcSeason?
     let detail: VideoItem
+    var watchedProgressLookup: ((String, Int?) -> Double?)? = nil
     let selectEpisode: (VideoItem) -> Void
     var body: some View {
         if let season, season.episodes.count > 1 {
-            let items = season.episodes.map { episode in
-                VideoDetailCompactSelectionItem(
-                    ugcSeasonEpisode: episode, season: season, isSelected: episode.matches(detail: detail))
-            }
+            let built = Self.buildSelectionData(
+                season: season, detail: detail, watchedProgressLookup: watchedProgressLookup)
+            let resolvedTitle = season.displayTitle ?? "全部合集"
             VideoDetailCompactEntryWithSheet(
-                sectionTitle: "合集", sheetTitle: "全部合集", countUnit: "个", items: items,
+                sectionTitle: "合集", sheetTitle: resolvedTitle, countUnit: "集", items: built.items,
+                collectionTitle: season.displayTitle, sections: built.sections,
                 accessibilityIdentifier: "video.detail.seasonMenu.compact"
             ) { item in if let video = item.selectVideo { selectEpisode(video) } }
         }
+    }
+
+    static func buildSelectionData(
+        season: UgcSeason,
+        detail: VideoItem,
+        watchedProgressLookup: ((String, Int?) -> Double?)? = nil
+    ) -> (items: [VideoDetailCompactSelectionItem], sections: [VideoDetailSelectionSection]) {
+        let rawSections = season.sections ?? []
+        var sections: [VideoDetailSelectionSection] = []
+        var items: [VideoDetailCompactSelectionItem] = []
+        var globalIndex = 0
+        for (secIdx, section) in rawSections.enumerated() {
+            let episodes = section.episodes ?? []
+            guard !episodes.isEmpty else { continue }
+            let secID = String(section.id ?? (secIdx + 1))
+            let secTitle = section.title?.trimmedNil ?? "第\(secIdx + 1)章"
+            sections.append(VideoDetailSelectionSection(id: secID, title: secTitle, count: episodes.count))
+            for episode in episodes {
+                let progress = episode.bvid.flatMap { watchedProgressLookup?($0, episode.durationSeconds) }
+                items.append(
+                    VideoDetailCompactSelectionItem(
+                        ugcSeasonEpisode: episode,
+                        season: season,
+                        isSelected: episode.matches(detail: detail),
+                        episodeIndex: globalIndex,
+                        sectionID: secID,
+                        watchedProgress: progress))
+                globalIndex += 1
+            }
+        }
+        return (items, sections)
     }
 }
 
@@ -528,6 +1027,7 @@ struct VideoDetailPgcEpisodeSection<ActionContent: View>: View {
     let detail: VideoItem
     let api: BiliAPIClient
     var defaultExpandDescription: Bool = LibraryStore.defaultVideoDetailDefaultExpandDescriptionEnabled
+    var watchedProgressLookup: ((String, Int?) -> Double?)? = nil
     let selectEpisode: (VideoItem) -> Void
     @ViewBuilder let actionContent: () -> ActionContent
     @State private var season: PgcSeasonInfo?
@@ -542,11 +1042,14 @@ struct VideoDetailPgcEpisodeSection<ActionContent: View>: View {
                     actionContent()
                     if season.selectableEpisodes.count > 1 {
                         let items = season.selectableEpisodes.map { episode in
-                            VideoDetailCompactSelectionItem(
-                                episode: episode, season: season, isSelected: episode.matches(detail: detail))
+                            let progress = episode.bvid.flatMap { watchedProgressLookup?($0, episode.durationSeconds) }
+                            return VideoDetailCompactSelectionItem(
+                                episode: episode, season: season, isSelected: episode.matches(detail: detail),
+                                watchedProgress: progress)
                         }
                         VideoDetailCompactEntryWithSheet(
-                            sectionTitle: "分集", sheetTitle: "全部分集", countUnit: "集", items: items,
+                            sectionTitle: "分集", sheetTitle: season.displayTitle, countUnit: "集", items: items,
+                            collectionTitle: season.displayTitle,
                             accessibilityIdentifier: "video.detail.episodeMenu.compact"
                         ) { item in if let video = item.selectVideo { selectEpisode(video) } }
                     }

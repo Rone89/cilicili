@@ -1835,6 +1835,7 @@ struct VideoDetailSplitSelectionSheetPayload: Identifiable {
     let id = UUID()
     let sectionTitle: String
     let items: [VideoDetailCompactSelectionItem]
+    var sections: [VideoDetailSelectionSection] = []
     let selectItem: (VideoDetailCompactSelectionItem) -> Void
 }
 
