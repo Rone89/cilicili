@@ -6,6 +6,8 @@ struct HomeFeedPreloadContext {
     let api: BiliAPIClient
     let preferredQuality: Int?
     let cdnPreference: PlaybackCDNPreference
+    var cookieHeader: String? = nil
+    var autoplayEnabled: Bool = true
 }
 
 nonisolated enum HomeFeedImagePrefetchPolicy {
@@ -255,6 +257,11 @@ struct HomeFeedImageLookaheadRequest: Equatable {
     func beginPressedPreloadIfNeeded(for video: VideoItem, context: HomeFeedPreloadContext) {
         let bvid = video.bvid
         guard !bvid.isEmpty, !bvid.hasPrefix("av"), pressedPreloadVideos.insert(bvid).inserted else { return }
+        if video.cid != nil {
+            VideoPlaybackStandbyPool.shared.prewarmOnPress(
+                video: video, preferredQuality: context.preferredQuality, cdnPreference: context.cdnPreference,
+                cookieHeader: context.cookieHeader, autoplayEnabled: context.autoplayEnabled)
+        }
         Task {
             await VideoPreloadCenter.shared.updatePlaybackPreferences(
                 preferredQuality: context.preferredQuality, cdnPreference: context.cdnPreference)
@@ -290,6 +297,11 @@ struct HomeFeedImageLookaheadRequest: Equatable {
             cancelStableVisiblePreload()
         }
     }
+    nonisolated static func shouldWarmRoutePlanForStableVisibleCard(
+        preloadedCountBeforeInsert: Int, environment: PlaybackEnvironment = .current
+    ) -> Bool {
+        !environment.shouldPreferConservativePlayback && preloadedCountBeforeInsert < 2
+    }
     private func scheduleStableVisiblePreload(context: HomeFeedPreloadContext) {
         let nextCandidate = stableVisibleCandidates.values.filter {
             !stableVisiblePreloadedVideos.contains($0.video.bvid)
@@ -311,12 +323,16 @@ struct HomeFeedImageLookaheadRequest: Equatable {
                 self.stableVisibleFeedRootBVID == feedRootBVID, self.stableVisibleCandidates[candidateBVID] != nil,
                 !PlaybackEnvironment.current.shouldPreferConservativePlayback
             else { return }
+            let shouldWarmRoutePlan = Self.shouldWarmRoutePlanForStableVisibleCard(
+                preloadedCountBeforeInsert: self.stableVisiblePreloadedVideos.count)
             self.stableVisiblePreloadedVideos.insert(candidateBVID)
             await VideoPreloadCenter.shared.updatePlaybackPreferences(
                 preferredQuality: context.preferredQuality, cdnPreference: context.cdnPreference)
             await VideoPreloadCenter.shared.preloadPlayInfo(
                 candidate.video, api: context.api, preferredQuality: context.preferredQuality,
-                cdnPreference: context.cdnPreference, priority: .utility, warmsMedia: false, preloadSource: "home")
+                cdnPreference: context.cdnPreference, priority: .utility, warmsMedia: shouldWarmRoutePlan,
+                mediaWarmupMode: .routePlanOnly, mediaWarmupDelay: shouldWarmRoutePlan ? 0.08 : 0,
+                preloadSource: "home")
             if self.activeStableVisibleCandidateID == candidateBVID {
                 self.stableVisiblePreloadTask = nil
                 self.activeStableVisibleCandidateID = nil

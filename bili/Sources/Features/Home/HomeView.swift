@@ -374,7 +374,9 @@ struct HomeFeedScreenContent: View {
         let store = dependencies.libraryStore
         return HomeFeedPreloadContext(
             api: dependencies.api, preferredQuality: store.effectivePreferredVideoQuality,
-            cdnPreference: store.effectivePlaybackCDNPreference)
+            cdnPreference: store.effectivePlaybackCDNPreference,
+            cookieHeader: dependencies.sessionStore.cookieHeader(),
+            autoplayEnabled: store.videoDetailAutoplayEnabled)
     }
     private var contentActions: HomeFeedContentActions {
         let context = preloadContext

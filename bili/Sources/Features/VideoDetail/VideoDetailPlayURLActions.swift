@@ -307,11 +307,16 @@ extension VideoDetailViewModel {
         let bvid = detail.bvid
         guard !Task.isCancelled else { return "bvid=\(bvid) cancelled" }
         guard isCurrentPlaybackContext(bvid: bvid, cid: cid, page: page) else { return "bvid=\(bvid) invalidated" }
-        await VideoPreloadCenter.shared.store(
-            data, bvid: bvid, cid: cid, page: page, preferredQuality: adaptiveStartupPreferredQuality,
-            targetPreferredQuality: targetPlaybackPreferredQuality,
-            cdnPreference: libraryStore.effectivePlaybackCDNPreference, warmsMedia: false, mediaWarmupDelay: 0)
-        guard isCurrentPlaybackContext(bvid: bvid, cid: cid, page: page) else { return "bvid=\(bvid) invalidated" }
+        let preferredQuality = adaptiveStartupPreferredQuality
+        let targetQuality = targetPlaybackPreferredQuality
+        let cdnPreference = libraryStore.effectivePlaybackCDNPreference
+        trackBackgroundTask(
+            Task(priority: .utility) {
+                await VideoPreloadCenter.shared.store(
+                    data, bvid: bvid, cid: cid, page: page, preferredQuality: preferredQuality,
+                    targetPreferredQuality: targetQuality, cdnPreference: cdnPreference, warmsMedia: false,
+                    mediaWarmupDelay: 0)
+            })
         PlayerMetricsLog.record(
             .playURLLoaded, metricsID: bvid, title: detail.title,
             message: playURLLoadedMessage(source: "network", data: data))
@@ -381,7 +386,7 @@ extension VideoDetailViewModel {
         }
         let postStageStart = CACurrentMediaTime()
         let resumeTime = consumePendingPlaybackHistoryResumeTime(for: cid)
-        await scheduleSelectedStartupPackageWarmupBeforeFirstFrame(
+        scheduleSelectedStartupPackageWarmupBeforeFirstFrame(
             selectedVariant, targetVariant: selectedVariant, cid: cid, page: page)
         let afterEarlyWarmup = CACurrentMediaTime()
         scheduleSelectedStartupPackageWarmupAfterFirstFrame(selectedVariant, cid: cid, page: page)
@@ -402,32 +407,82 @@ extension VideoDetailViewModel {
         rankPlaybackCDNCandidatesAfterFirstFrameIfNeeded(selectedVariant, cid: cid)
         scheduleHLSRenditionPrebuildAfterFirstFrameIfNeeded(
             startupVariant: selectedVariant, targetVariant: selectedVariant, cid: cid, page: page)
+        if let cid { scheduleNextSequencePreloadAfterFirstFrameIfNeeded(cid: cid) }
+    }
+    private func scheduleNextSequencePreloadAfterFirstFrameIfNeeded(cid: Int) {
+        guard VideoDetailViewModel.VideoNextPlaybackPreloadPolicy.shouldPreloadAfterFirstFrame(
+            isInvalidated: isPlaybackInvalidatedForNavigation, usesStartupCaches: playbackOptions.usesStartupCaches)
+        else { return }
+        let bvid = detail.bvid
+        let preferredQuality = adaptiveStartupPreferredQuality
+        let targetQuality = targetPlaybackPreferredQuality
+        let cdnPreference = libraryStore.effectivePlaybackCDNPreference
+        let api = self.api
+        trackBackgroundTask(
+            Task(priority: .utility) { [weak self] in
+                guard let self else { return }
+                _ = await self.waitForFirstFrameOrFailure()
+                try? await Task.sleep(nanoseconds: 300_000_000)
+                guard !Task.isCancelled, !self.isPlaybackInvalidatedForNavigation, self.detail.bvid == bvid,
+                    self.selectedCID == cid, !PlaybackEnvironment.current.shouldPreferConservativePlayback
+                else { return }
+                let cachedSeason =
+                    (self.detail.isPGCEpisode && self.videoListenPgcSeasonID == self.detail.pgcSeasonID)
+                    ? self.videoListenPgcSeasonInfo : nil
+                let action = VideoPlaybackCompletionResolver.resolve(
+                    order: .listOrder, detail: self.detail, selectedCID: cid, pgcSeasonInfo: cachedSeason,
+                    relatedVideos: [])
+                switch action {
+                case .selectPage(let nextPage):
+                    let pageNumber = (nextPage.page ?? 1) > 1 ? nextPage.page : nil
+                    await VideoPreloadCenter.shared.preloadPlayInfo(
+                        bvid: bvid, cid: nextPage.cid, page: pageNumber, api: api, preferredQuality: preferredQuality,
+                        targetPreferredQuality: targetQuality, cdnPreference: cdnPreference, priority: .utility,
+                        preloadSource: "nextPage")
+                case .selectUgcSeasonEpisode(let nextVideo):
+                    await VideoPreloadCenter.shared.preloadPlayInfo(
+                        nextVideo, api: api, preferredQuality: preferredQuality, targetPreferredQuality: targetQuality,
+                        cdnPreference: cdnPreference, priority: .utility, warmsMedia: true,
+                        mediaWarmupMode: .routePlanOnly, mediaWarmupDelay: 0.1, preloadSource: "nextEpisode")
+                case .selectPgcEpisode(let nextVideo):
+                    await VideoPreloadCenter.shared.preloadPGCEpisode(
+                        nextVideo, api: api, preferredQuality: preferredQuality, targetPreferredQuality: targetQuality,
+                        cdnPreference: cdnPreference, priority: .utility)
+                case .pause, .replayCurrent, .selectRelatedVideo:
+                    break
+                }
+            })
     }
     private func scheduleSelectedStartupPackageWarmupBeforeFirstFrame(
         _ variant: PlayVariant?, targetVariant: PlayVariant?, cid: Int?, page: Int?
-    ) async {
+    ) {
         guard !isPlaybackInvalidatedForNavigation, let cid, let variant, variant.isPlayable,
             !variant.isProgressiveFastStart
         else { return }
         let bvid = detail.bvid
         let variantID = variant.id
-        let result = await VideoPreloadCenter.shared.prebuildStartupPackageAndWait(
-            variant: variant, targetVariant: targetVariant, bvid: bvid, cid: cid, page: page,
-            durationHint: detail.duration.map(TimeInterval.init),
-            cdnPreference: libraryStore.effectivePlaybackCDNPreference, timeout: 0)
-        if let trace = await VideoPreloadCenter.shared.takeRelatedStartupPackageWarmupTrace(for: bvid) {
-            PlayerMetricsLog.record(
-                .manifestStage, metricsID: bvid, title: detail.title,
-                message: RelatedPlaybackStartupPackageWarmupPolicy.diagnosticMessage(
-                    event: "consumed", targetBVID: bvid, result: trace.disposition.rawValue,
-                    packageState: result.rawValue, leadMilliseconds: trace.leadMilliseconds()))
-        }
-        guard !Task.isCancelled, !isPlaybackInvalidatedForNavigation, detail.bvid == bvid, selectedCID == cid,
-            selectedPlayVariant?.id == variantID
-        else { return }
-        PlayerMetricsLog.record(
-            .manifestStage, metricsID: bvid, title: detail.title,
-            message: "startupWarmEarly=\(result.rawValue) q\(variant.quality)")
+        let durationHint = detail.duration.map(TimeInterval.init)
+        let cdnPreference = libraryStore.effectivePlaybackCDNPreference
+        let title = detail.title
+        trackBackgroundTask(
+            Task(priority: .userInitiated) { [weak self, variant, targetVariant] in
+                let result = await VideoPreloadCenter.shared.prebuildStartupPackageAndWait(
+                    variant: variant, targetVariant: targetVariant, bvid: bvid, cid: cid, page: page,
+                    durationHint: durationHint, cdnPreference: cdnPreference, timeout: 0)
+                if let trace = await VideoPreloadCenter.shared.takeRelatedStartupPackageWarmupTrace(for: bvid) {
+                    PlayerMetricsLog.record(
+                        .manifestStage, metricsID: bvid, title: title,
+                        message: RelatedPlaybackStartupPackageWarmupPolicy.diagnosticMessage(
+                            event: "consumed", targetBVID: bvid, result: trace.disposition.rawValue,
+                            packageState: result.rawValue, leadMilliseconds: trace.leadMilliseconds()))
+                }
+                guard let self, !Task.isCancelled, !self.isPlaybackInvalidatedForNavigation, self.detail.bvid == bvid,
+                    self.selectedCID == cid, self.selectedPlayVariant?.id == variantID
+                else { return }
+                PlayerMetricsLog.record(
+                    .manifestStage, metricsID: bvid, title: title,
+                    message: "startupWarmEarly=\(result.rawValue) q\(variant.quality)")
+            })
     }
     private func scheduleSelectedStartupPackageWarmupAfterFirstFrame(_ variant: PlayVariant?, cid: Int?, page: Int?) {
         guard !isPlaybackInvalidatedForNavigation, let cid, let variant, variant.isPlayable,

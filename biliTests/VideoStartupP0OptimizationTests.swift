@@ -132,4 +132,163 @@ final class VideoStartupP0OptimizationTests: XCTestCase {
             origins.map(\.absoluteString),
             ["https://fast-cdn.bilivideo.com/", "https://slow-cdn.bilivideo.com/"])
     }
+
+    func testVideoPlaybackStandbyPolicyMatrix() {
+        XCTAssertTrue(
+            VideoPlaybackStandbyPolicy.shouldAllowPrewarm(
+                trigger: .userPress, autoplayEnabled: true, isAudioOnly: false, isConstrainedNetwork: false,
+                isConservativePlayback: false, isLowPowerMode: false, thermalState: .nominal, isRunningXCTests: false))
+        XCTAssertTrue(
+            VideoPlaybackStandbyPolicy.shouldAllowPrewarm(
+                trigger: .userPress, autoplayEnabled: true, isAudioOnly: false, isConstrainedNetwork: false,
+                isConservativePlayback: true, isLowPowerMode: false, thermalState: .fair, isRunningXCTests: false))
+        XCTAssertFalse(
+            VideoPlaybackStandbyPolicy.shouldAllowPrewarm(
+                trigger: .postFirstFrameNext, autoplayEnabled: true, isAudioOnly: false, isConstrainedNetwork: false,
+                isConservativePlayback: true, isLowPowerMode: false, thermalState: .nominal, isRunningXCTests: false))
+        XCTAssertFalse(
+            VideoPlaybackStandbyPolicy.shouldAllowPrewarm(
+                trigger: .userPress, autoplayEnabled: false, isAudioOnly: false, isConstrainedNetwork: false,
+                isConservativePlayback: false, isLowPowerMode: false, thermalState: .nominal, isRunningXCTests: false))
+        XCTAssertFalse(
+            VideoPlaybackStandbyPolicy.shouldAllowPrewarm(
+                trigger: .userPress, autoplayEnabled: true, isAudioOnly: true, isConstrainedNetwork: false,
+                isConservativePlayback: false, isLowPowerMode: false, thermalState: .nominal, isRunningXCTests: false))
+        XCTAssertFalse(
+            VideoPlaybackStandbyPolicy.shouldAllowPrewarm(
+                trigger: .userPress, autoplayEnabled: true, isAudioOnly: false, isConstrainedNetwork: true,
+                isConservativePlayback: false, isLowPowerMode: false, thermalState: .nominal, isRunningXCTests: false))
+        XCTAssertFalse(
+            VideoPlaybackStandbyPolicy.shouldAllowPrewarm(
+                trigger: .userPress, autoplayEnabled: true, isAudioOnly: false, isConstrainedNetwork: false,
+                isConservativePlayback: false, isLowPowerMode: true, thermalState: .nominal, isRunningXCTests: false))
+        XCTAssertFalse(
+            VideoPlaybackStandbyPolicy.shouldAllowPrewarm(
+                trigger: .userPress, autoplayEnabled: true, isAudioOnly: false, isConstrainedNetwork: false,
+                isConservativePlayback: false, isLowPowerMode: false, thermalState: .serious, isRunningXCTests: false))
+    }
+
+    @MainActor func testVideoPlaybackStandbyPoolSingleSlotEvictionExpiryAndConsumeOnce() {
+        let pool = VideoPlaybackStandbyPool(entryTTL: 10)
+        let variant80 = PlayVariant(
+            quality: 80, title: "1080P",
+            videoURL: URL(string: "https://cdn.example.com/v80.m4s"),
+            audioURL: URL(string: "https://cdn.example.com/a.m4s"),
+            videoStream: nil, audioStream: nil,
+            codec: "avc1", resolution: "1920x1080", frameRate: "60",
+            bandwidth: 4_000_000, isHDR: false, badge: nil)
+        let variant64 = PlayVariant(
+            quality: 64, title: "720P",
+            videoURL: URL(string: "https://cdn.example.com/v64.m4s"),
+            audioURL: URL(string: "https://cdn.example.com/a.m4s"),
+            videoStream: nil, audioStream: nil,
+            codec: "avc1", resolution: "1280x720", frameRate: "30",
+            bandwidth: 2_000_000, isHDR: false, badge: nil)
+
+        let player1 = PlayerStateViewModel(
+            videoURL: variant80.videoURL, audioURL: variant80.audioURL, title: "V1",
+            referer: "https://www.bilibili.com/video/BV1", metricsID: "BV1")
+        let player2 = PlayerStateViewModel(
+            videoURL: variant80.videoURL, audioURL: variant80.audioURL, title: "V2",
+            referer: "https://www.bilibili.com/video/BV2", metricsID: "BV2")
+
+        pool.storeForTesting(
+            bvid: "BV1", cid: 101, variant: variant80, cdnPreference: .automatic,
+            playerViewModel: player1, createdAt: 100)
+        XCTAssertEqual(pool.currentEntryBVID, "BV1")
+
+        pool.storeForTesting(
+            bvid: "BV2", cid: 202, variant: variant80, cdnPreference: .automatic,
+            playerViewModel: player2, createdAt: 105)
+        XCTAssertEqual(pool.currentEntryBVID, "BV2")
+        XCTAssertTrue(player1.isTerminated)
+
+        XCTAssertNil(
+            pool.consume(bvid: "BV2", cid: 202, variant: variant80, cdnPreference: .automatic, now: 120))
+        XCTAssertFalse(pool.hasActiveEntry)
+        XCTAssertTrue(player2.isTerminated)
+
+        let player3 = PlayerStateViewModel(
+            videoURL: variant80.videoURL, audioURL: variant80.audioURL, title: "V3",
+            referer: "https://www.bilibili.com/video/BV3", metricsID: "BV3")
+        pool.storeForTesting(
+            bvid: "BV3", cid: 303, variant: variant80, cdnPreference: .automatic,
+            playerViewModel: player3, createdAt: 200)
+        XCTAssertNil(
+            pool.consume(bvid: "BV3", cid: 303, variant: variant64, cdnPreference: .automatic, now: 202))
+        XCTAssertFalse(pool.hasActiveEntry)
+        XCTAssertTrue(player3.isTerminated)
+
+        let player4 = PlayerStateViewModel(
+            videoURL: variant80.videoURL, audioURL: variant80.audioURL, title: "V4",
+            referer: "https://www.bilibili.com/video/BV4", metricsID: "BV4")
+        pool.storeForTesting(
+            bvid: "BV4", cid: 404, variant: variant80, cdnPreference: .automatic,
+            playerViewModel: player4, createdAt: 300)
+        let consumed = pool.consume(
+            bvid: "BV4", cid: 404, variant: variant80, cdnPreference: .automatic, now: 302)
+        XCTAssertTrue(consumed === player4)
+        XCTAssertFalse(pool.hasActiveEntry)
+        XCTAssertNil(
+            pool.consume(bvid: "BV4", cid: 404, variant: variant80, cdnPreference: .automatic, now: 303))
+        player4.stop(reason: .navigation)
+    }
+
+    func testVideoNextPlaybackPreloadPolicyFilteringAndPrioritization() throws {
+        XCTAssertTrue(
+            VideoDetailViewModel.VideoNextPlaybackPreloadPolicy.shouldPreloadAfterFirstFrame(
+                isInvalidated: false, usesStartupCaches: true,
+                environment: PlaybackEnvironment(
+                    networkClass: .wifi, isLowPowerModeEnabled: false, isThermallyConstrained: false,
+                    thermalPressure: .nominal)))
+        XCTAssertFalse(
+            VideoDetailViewModel.VideoNextPlaybackPreloadPolicy.shouldPreloadAfterFirstFrame(
+                isInvalidated: true, usesStartupCaches: true))
+        XCTAssertFalse(
+            VideoDetailViewModel.VideoNextPlaybackPreloadPolicy.shouldPreloadAfterFirstFrame(
+                isInvalidated: false, usesStartupCaches: true,
+                environment: PlaybackEnvironment(
+                    networkClass: .cellular, isLowPowerModeEnabled: false, isThermallyConstrained: false,
+                    thermalPressure: .nominal)))
+
+        let current = try JSONDecoder.bili.decode(
+            VideoItem.self, from: Data(#"{"aid":1,"bvid":"BVcurrent","cid":1,"title":"Current"}"#.utf8))
+        let legacy = try JSONDecoder.bili.decode(
+            VideoItem.self, from: Data(#"{"aid":2,"bvid":"av123","cid":2,"title":"AV"}"#.utf8))
+        let noCID = try JSONDecoder.bili.decode(
+            VideoItem.self, from: Data(#"{"aid":3,"bvid":"BVnocid","title":"NoCID"}"#.utf8))
+        let withCID1 = try JSONDecoder.bili.decode(
+            VideoItem.self, from: Data(#"{"aid":4,"bvid":"BVwithcid1","cid":44,"title":"WithCID1"}"#.utf8))
+        let dupCID1 = try JSONDecoder.bili.decode(
+            VideoItem.self, from: Data(#"{"aid":4,"bvid":"BVwithcid1","cid":44,"title":"Dup"}"#.utf8))
+        let withCID2 = try JSONDecoder.bili.decode(
+            VideoItem.self, from: Data(#"{"aid":5,"bvid":"BVwithcid2","cid":55,"title":"WithCID2"}"#.utf8))
+
+        let selected = VideoDetailViewModel.VideoNextPlaybackPreloadPolicy.relatedPreloadCandidates(
+            from: [current, legacy, noCID, withCID1, dupCID1, withCID2], currentBVID: "BVcurrent", limit: 2)
+        XCTAssertEqual(selected.map(\.bvid), ["BVwithcid1", "BVwithcid2"])
+    }
+
+    @MainActor func testHomeFeedPreloadActionsStableVisibleRoutePlanBudget() {
+        let wifiEnv = PlaybackEnvironment(
+            networkClass: .wifi, isLowPowerModeEnabled: false, isThermallyConstrained: false,
+            thermalPressure: .nominal)
+        let cellEnv = PlaybackEnvironment(
+            networkClass: .cellular, isLowPowerModeEnabled: false, isThermallyConstrained: false,
+            thermalPressure: .nominal)
+        XCTAssertTrue(HomeFeedPreloadActions.shouldWarmRoutePlanForStableVisibleCard(preloadedCountBeforeInsert: 0, environment: wifiEnv))
+        XCTAssertTrue(HomeFeedPreloadActions.shouldWarmRoutePlanForStableVisibleCard(preloadedCountBeforeInsert: 1, environment: wifiEnv))
+        XCTAssertFalse(HomeFeedPreloadActions.shouldWarmRoutePlanForStableVisibleCard(preloadedCountBeforeInsert: 2, environment: wifiEnv))
+        XCTAssertFalse(HomeFeedPreloadActions.shouldWarmRoutePlanForStableVisibleCard(preloadedCountBeforeInsert: 0, environment: cellEnv))
+    }
+
+    func testPlayableFallbackDeadlineExperimentDefaultsEnabledAndRespectsOverride() {
+        XCTAssertTrue(PlayableFallbackDeadlineExperiment.defaultIsEnabled)
+        let suiteName = "PlayableFallbackDeadlineTest-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        XCTAssertTrue(PlayableFallbackDeadlineExperiment.stored(in: defaults))
+        defaults.set(false, forKey: PlayableFallbackDeadlineExperiment.storageKey)
+        XCTAssertFalse(PlayableFallbackDeadlineExperiment.stored(in: defaults))
+    }
 }

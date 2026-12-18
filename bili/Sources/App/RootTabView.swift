@@ -1143,6 +1143,12 @@ struct RootTabView: View {
         }
         let allowsCloudHistoryPrefetch =
             video.aid.map { $0 > 0 } == true && !dependencies.libraryStore.incognitoModeEnabled
+        if video.cid != nil {
+            VideoPlaybackStandbyPool.shared.prewarmOnPress(
+                video: video, preferredQuality: preferredQuality, cdnPreference: cdnPreference,
+                cookieHeader: dependencies.sessionStore.cookieHeader(),
+                autoplayEnabled: dependencies.libraryStore.videoDetailAutoplayEnabled)
+        }
         Task.detached(priority: .userInitiated) {
             await VideoPreloadCenter.shared.updatePlaybackPreferences(
                 preferredQuality: preferredQuality, cdnPreference: cdnPreference)

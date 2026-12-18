@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 本地处于 `2.2.3`（Build `1053`，含 Build `1041`–`1053` 全部本地提交，未推送远端）；远端 `origin/main` 与标签 `v2.2.3` 位于 Build `1040`
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 本地处于 `2.2.3`（Build `1054`，含 Build `1041`–`1054` 全部本地提交，未推送远端）；远端 `origin/main` 与标签 `v2.2.3` 位于 Build `1040`
 - **最新已发布版本**：`2.2.3`（Build `1040`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.3
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`24.15 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`482b62ebe6569c1cba7b6ac7633729d641bce306ae8a77e8f9dbd914ea6cff86`）
 - **开发环境与约束**：
@@ -16,6 +16,27 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.3）
+
+### 本轮更新（2026-12-19：极致加载速度第二波——单槽位静默预解码池、相关/下集首帧后预热、去串行阻塞与 650ms 降级默认开启，Build 1054）
+- **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1054`。
+- **已实现改动**：
+  1. **全局单槽位静默预解码池 `VideoPlaybackStandbyPool`**（`VideoPlaybackStandbyPool.swift`、`VideoDetailPlayerLifecycleAndOrder.swift`、`RootTabView.swift`、`HomeFeedPreload.swift`、`HomeView.swift`、`DailyPicksView.swift`、`AppDependencies.swift`）：
+     - 新增 `VideoPlaybackStandbyPolicy` 与 `VideoPlaybackStandbyPool`（严格单槽位、20s TTL、低电量/低数据/严重发热自动禁用、退后台与内存警告即时清理）。
+     - 手指按下视频卡片触发 `prewarmOnPress` 时提前构造静默 `PlayerStateViewModel` 完成 HLS 解析与首帧预解码；进入详情页 `updateStablePlayerViewModelIfNeeded` 时直接 `consume` 并 `promoteFromStandbyPrewarm` 接管首帧。
+  2. **接通相关推荐 Top 1 与下一集（多分 P / UGC 合集 / 番剧）首帧后轻量预热**（`VideoDetailRelatedSectionAndActions.swift`、`VideoDetailPlayURLActions.swift`）：
+     - 实现 `VideoNextPlaybackPreloadPolicy` 与 `scheduleRelatedPlaybackPreloadIfAppropriate`，在当前视频首帧出画后 +250ms 于 Wi-Fi 非省流模式静默预热相关推荐 Top 1（`PlayURL` + `routePlanOnly`）及 Top 2（`PlayURL`）。
+     - 新增 `scheduleNextSequencePreloadAfterFirstFrameIfNeeded`，在首帧出画后 +300ms 自动识别并预热下一分 P、UGC 合集下一集或番剧下一集。
+  3. **去除起播前串行 Actor 阻塞 + 首页停留 `routePlan` 预热**（`VideoDetailPlayURLActions.swift`、`HomeFeedPreload.swift`）：
+     - 将 `applyNetworkPlayURLData` 中的 `VideoPreloadCenter.shared.store` 与 `scheduleSelectedStartupPackageWarmupBeforeFirstFrame`（`timeout: 0`）改为异步后台任务，不再阻塞播放器实例创建。
+     - 首页停留 350ms 后的前 2 张可见卡片在 Wi-Fi 下补齐 `routePlanOnly`（`init+sidx`）轻量预热。
+  4. **默认开启 `PlayableFallbackDeadlineExperiment`（`650ms` 降级限时）**（`PlaybackEnvironment.swift`、`PlayerFormalPlaybackConfigurationTests.swift`）：
+     - 将 `defaultIsEnabled` 改为 `true`，保留开发者诊断开关可手动关闭。
+  5. **补充单元测试**（`biliTests/VideoStartupP0OptimizationTests.swift`）：
+     - 新增 `VideoPlaybackStandbyPolicy` 策略矩阵、`VideoPlaybackStandbyPool` 单槽位驱逐/TTL 过期/一次性消费、`VideoNextPlaybackPreloadPolicy` 过滤与排序、`HomeFeedPreloadActions` 停留 `routePlan` 预算及 `PlayableFallbackDeadlineExperiment` 默认开启测试。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1054`）：
+  - **单元测试**（`iPhone Duo` 模拟器，iOS 27.1，`-parallel-testing-enabled NO`）：9 个目标测试集共 **176/176 PASSED**（`** TEST SUCCEEDED **`，0 失败）：`VideoStartupP0OptimizationTests`（12/12）、`PlayerFormalPlaybackConfigurationTests`（86/86）、`AVPlayerStartupPathOptimizationExperimentTests`（21/21）、`PlaybackStartupRequestSchedulingTests`（29/29）、`CloudHistoryStartupGateTests`（3/3）、`StartupResumeSeekOwnershipTests`（4/4）、`HLSBridgeRemoteFailureTests`（6/6）、`HLSPlaybackTransferSchedulerTests`（10/10）、`HLSCDNNetworkIsolationTests`（5/5）。
+- **待设备验收**：
+  - 待安装至真机 `RCe2027` 实机验收点击卡片瞬间出画（单槽位预解码池接管）、相关推荐/连播下一集切换速度，以及弱网下 `650ms` 降级限时表现。
 
 ### 本轮更新（2026-12-19：极致加载速度第一波——共享单端口 HLS 代理、推页前置加载、双 CDN 首片竞速与音频/TLS 预热，Build 1053）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1053`。

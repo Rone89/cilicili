@@ -80,6 +80,7 @@ import UIKit
             HomeRecommendFeedbackCenter.shared.flushPendingSaves()
             self?.homeRecommendDiagnosticsStore.flushPendingSaves()
             PlayerPerformanceStore.shared.flushPendingPersistenceForBackground()
+            VideoPlaybackStandbyPool.shared.clear(reason: "background")
             Task(priority: .utility) {
                 await PlayerDiagnosticsFileWriter.shared.flushNow()
                 await LocalHLSBridge.flushSourcePreferencesForBackground()
@@ -90,6 +91,9 @@ import UIKit
         }.store(in: &sessionCancellables)
         NotificationCenter.default.publisher(for: ProcessInfo.thermalStateDidChangeNotification).sink { _ in
             Task(priority: .utility) { await RemoteImageCache.shared.applyAdaptiveBudget() }
+        }.store(in: &sessionCancellables)
+        NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification).sink { _ in
+            VideoPlaybackStandbyPool.shared.clear(reason: "memoryWarning")
         }.store(in: &sessionCancellables)
         NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification).sink { [weak self] _ in
             Task { @MainActor [weak self] in self?.handleAppDidBecomeActive() }

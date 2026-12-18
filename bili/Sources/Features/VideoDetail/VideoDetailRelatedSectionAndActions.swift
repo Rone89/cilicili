@@ -827,7 +827,60 @@ extension VideoDetailViewModel {
         if !related.isEmpty, relatedState.isLoading { relatedState = .loaded }
         relatedElapsedMilliseconds = elapsedMilliseconds(since: relatedLoadStartTime)
     }
-    func scheduleRelatedPlaybackPreloadIfAppropriate(for _: [VideoItem]) { cancelRelatedPreloadTask() }
+    nonisolated enum VideoNextPlaybackPreloadPolicy {
+        static func shouldPreloadAfterFirstFrame(
+            isInvalidated: Bool, usesStartupCaches: Bool, environment: PlaybackEnvironment = .current
+        ) -> Bool {
+            !isInvalidated && usesStartupCaches && !environment.shouldPreferConservativePlayback
+        }
+        static func relatedPreloadCandidates(from videos: [VideoItem], currentBVID: String, limit: Int = 2) -> [VideoItem]
+        {
+            var seen = Set<String>()
+            let filtered = videos.filter { video in
+                !video.bvid.isEmpty && !video.bvid.hasPrefix("av") && video.bvid != currentBVID
+                    && seen.insert(video.bvid).inserted
+            }
+            let withCID = filtered.filter { $0.cid != nil }
+            let withoutCID = filtered.filter { $0.cid == nil }
+            return Array((withCID + withoutCID).prefix(limit))
+        }
+    }
+    func scheduleRelatedPlaybackPreloadIfAppropriate(for videos: [VideoItem]) {
+        cancelRelatedPreloadTask()
+        guard VideoNextPlaybackPreloadPolicy.shouldPreloadAfterFirstFrame(
+            isInvalidated: isPlaybackInvalidatedForNavigation, usesStartupCaches: playbackOptions.usesStartupCaches)
+        else { return }
+        let candidates = VideoNextPlaybackPreloadPolicy.relatedPreloadCandidates(
+            from: videos, currentBVID: detail.bvid, limit: 2)
+        guard !candidates.isEmpty else { return }
+        let generation = relatedPreloadGeneration
+        let currentBVID = detail.bvid
+        let preferredQuality = adaptiveStartupPreferredQuality
+        let targetQuality = targetPlaybackPreferredQuality
+        let cdnPreference = libraryStore.effectivePlaybackCDNPreference
+        let api = self.api
+        relatedPreloadTask = Task(priority: .utility) { [weak self] in
+            guard let self else { return }
+            _ = await self.waitForFirstFrameOrFailure()
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            guard !Task.isCancelled, !self.isPlaybackInvalidatedForNavigation, self.detail.bvid == currentBVID,
+                self.relatedPreloadGeneration == generation, !PlaybackEnvironment.current.shouldPreferConservativePlayback
+            else { return }
+            await VideoPreloadCenter.shared.preloadPlayInfo(
+                candidates[0], api: api, preferredQuality: preferredQuality, targetPreferredQuality: targetQuality,
+                cdnPreference: cdnPreference, priority: .utility, warmsMedia: true, mediaWarmupMode: .routePlanOnly,
+                mediaWarmupDelay: 0.12, preloadSource: "relatedStartup")
+            guard candidates.count > 1 else { return }
+            try? await Task.sleep(nanoseconds: 200_000_000)
+            guard !Task.isCancelled, !self.isPlaybackInvalidatedForNavigation, self.detail.bvid == currentBVID,
+                self.relatedPreloadGeneration == generation, !PlaybackEnvironment.current.shouldPreferConservativePlayback
+            else { return }
+            await VideoPreloadCenter.shared.preloadPlayInfo(
+                candidates[1], api: api, preferredQuality: preferredQuality, targetPreferredQuality: targetQuality,
+                cdnPreference: cdnPreference, priority: .utility, warmsMedia: false, mediaWarmupMode: .routePlanOnly,
+                mediaWarmupDelay: 0, preloadSource: "relatedStartup")
+        }
+    }
     func cancelRelatedLoadingTask(advancesGeneration: Bool = true) {
         relatedLoadingTask?.cancel()
         relatedLoadingTask = nil
