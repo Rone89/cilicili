@@ -33,8 +33,9 @@
      - 替换 `PhaseSixEfficiencyAndPowerTests` 中旧 `smartMaskRefreshCadence` 断言为离线零定时器及 `usesSimplifiedSingleStroke` 校验；在 `DanmakuSmartMaskAndMergeTests` 新增 5 项测试覆盖 `DanmakuMaskKeyframePolicy`、离线 `CAKeyframeAnimation` 与 GPU `affineTransform`、超宽弹幕像素钳制、单层描边缓存键与 `shouldContinue` 熔断、以及 Seek 后过期预热中止。
 - **已验证结果**（共享 `Xcode-27` 缓存，Build `1050`）：
   - **单元测试**（`iPhone Duo` 模拟器，iOS 27.1，`-parallel-testing-enabled NO`）：`DanmakuSmartMaskAndMergeTests`（16/16）、`DanmakuStabilityDiagnosticsTests`（6/6）、`DanmakuSynchronizedLayerTests`（56/56）、`PhaseSixEfficiencyAndPowerTests`（7/7）共 **85/85 PASSED**（`EXIT=0`，0 失败，0 新增编译告警）。
+  - **真机 `RCe2027`**：已保持 Build `2.2.3 (1050)`（仅安装，未升级构建号）完成无签名 Release 编译，使用 `~/Desktop/18pm证书` 保留原包名 `nsk-1695.v-team.cn` 重签校验、无线安装并拉起运行（UDID `00008160-001C311028434036`）。
 - **待设备目视验收**：
-  - 待安装 Build `2.2.3 (1050)` 到真机 `RCe2027` 实机验收智能防挡蒙版流畅度/倍速同步、高密弹幕及低电量单描边表现（Build `1047` 已在 `RCe2027` 上，Build `1048`–`1050` 尚未安装）。
+  - 已就绪于真机 `RCe2027`，待实机验收智能防挡蒙版（`CAKeyframeAnimation` 离线播放）流畅度与倍速同步、高密弹幕及低电量单描边表现。
 
 ### 本轮更新（2026-12-19：修复 Duo 弹窗高度测试用例的外屏安全区与断言，Build 1047）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1047`。
