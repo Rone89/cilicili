@@ -25,8 +25,9 @@
   - 在 `biliTests/RootTabBarVisibilityTests.swift` 按屏幕宽度传入 `bottomSafeAreaInset = bounds.width < 540 ? 0 : 20`（外屏策略高度 `352pt`、内屏 `491pt`），同时校验实测 `settingsFrame.height` 与 `shortFrame.height` 均与 `AppSheetSizingPolicy.widePopoverHeight` 误差 `<= 2pt`，并保留防塌缩下限 `>= 330` / `>= 260`。
 - **已验证结果**（共享 `Xcode-27` 缓存，Build `1047`）：
   - **单元测试**（`iPhone Duo` 模拟器，iOS 27.1，`-parallel-testing-enabled NO`）：`RootTabBarVisibilityTests` 全量 **25/25 PASSED**（`0 failures`，`testAdaptiveVideoPopoverPreservesExpandedContentHeightForListNavigationStackOnDuoPortrait` `3.096s` 通过）。注：`xcodebuild` 在输出 `Selected tests passed` 后卡在 Xcode 27.1 `IDESchemeActionDeviceRecord` `xcresult` 收尾，确认日志全绿后已手动取消后台任务。
+  - **真机 `RCe2027`**：已保持 Build `2.2.3 (1047)`（仅安装，未升级构建号）完成无签名 Release 编译，使用 `~/Desktop/18pm证书` 保留原包名 `nsk-1695.v-team.cn` 重签校验、无线安装并拉起运行（UDID `00008160-001C311028434036`）。
 - **待设备目视验收**：
-  - 本轮为纯测试修复；Build `1041`–`1046` 的产品改动待安装到真机 `RCe2027` 验收（当前运行 `2.2.2 (1039)`）。
+  - 已就绪于真机 `RCe2027`，待目视验收 Build `1041`–`1046` 全部产品改动（观看记录筛选/分组/单条删除、直播按下预热与 HLS-TS 切线、评论取消重试行为，以及 iPad 端 `.tabBarOnly`、双栏评论栏底部渐隐遮罩与大屏 5 列网格待对应 iPad 设备验收）。
 
 ### 本轮更新（2026-12-19：修复评论 gRPC 回退分支吞掉取消错误，Build 1046）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1046`。
