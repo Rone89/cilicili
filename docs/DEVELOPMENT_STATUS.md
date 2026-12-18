@@ -28,10 +28,11 @@
      - 新增 `VideoDetailCompactEpisodePlaceholderCard`，统一替换 `VideoDetailPgcEpisodeSection` 加载态、`VideoDetailInitialContent` 及 `VideoDetailLoadedDetailContentPage` 的过渡占位；对 `usesPGCPlaceholderPresentation` 条目彻底隐藏普通投稿的 `InitialRelatedSection` 与 `VideoDetailRelatedSection`。
   4. **补充单元测试**（`biliTests/AccountHistoryRouteTests.swift`）：
      - 新增 2 项测试覆盖老 `archive` 观看记录的 `badge`/官方账号预判与合并后清理逻辑，以及 `LibraryStore` 本地 PGC 缓存补全。
-- **已验证结果**（共享 `Xcode-27` 缓存，Build `1038`）：
+- **已验证与已安装结果**（共享 `Xcode-27` 缓存，Build `1038`）：
   - **单元测试**（`iPhone Duo` 模拟器，iOS 27.1）：`AccountHistoryRouteTests`（9/9）、`VideoDetailCompactPageSelectorTests`（16/16）与 `PlaybackProgressStorageTests`（3/3）共 **28/28 PASSED**（`TEST SUCCEEDED`，0 失败）。
+  - **真机 `RCe2027`**：已保持 Build `2.2.2 (1038)`（仅安装，未升级构建号）使用 `~/Desktop/18pm证书` 保留原包名 `nsk-1695.v-team.cn` 重签校验、无线安装并拉起运行（UDID `00008160-001C311028434036`）。
 - **待设备目视验收**：
-  - 真机 `RCe2027` 当前仍运行 Build `2.2.2 (1037)`；待安装 Build `1038` 后从「观看记录」点击已看番剧验收 0ms 首帧即显示紧凑「分集」占位卡片、不再闪烁普通投稿相关推荐占位。
+  - 待用户在真机 `RCe2027` 目视验收 Build `2.2.2 (1038)`：从「观看记录」点击已看番剧 0ms 首帧即显示紧凑「分集」占位卡片、不再闪烁普通投稿相关推荐占位。
 
 ### 本轮更新（2026-12-18：修复观看记录进入番剧丢失选集与空白推荐，Build 1037）
 - **分支与版本**：主分支 `main` 本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.2`、`CURRENT_PROJECT_VERSION = 1037`。
