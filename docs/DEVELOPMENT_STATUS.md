@@ -35,7 +35,7 @@
 - **已验证结果**（共享 `Xcode-27` 缓存，Build `1056`）：
   - **单元测试**（`iPhone Duo` 模拟器，iOS 27.1，`-parallel-testing-enabled NO`）：9 组目标测试集共 **114/114 PASSED**（`** TEST SUCCEEDED **`，0 失败）：`VideoStartupP0OptimizationTests`（17/17）、`AccountHistoryRouteTests`（16/16）、`P0PerformanceAndDiagnosticsTests`（8/8）、`HomeConsecutivePullRefreshTests`（4/4）、`AVPlayerStartupPathOptimizationExperimentTests`（21/21）、`PlaybackStartupRequestSchedulingTests`（29/29）、`HLSBridgeRemoteFailureTests`（6/6）、`HLSPlaybackTransferSchedulerTests`（10/10）及 `BiliAPIClientRequestContractTests` 的 3 项收藏夹/PGC 契约测试（3/3）。
 - **待设备验收**：
-  - 待安装 Build `2.2.3 (1056)` 至真机 `RCe2027` 实测首页与收藏夹连续下滑预取衔接、番剧冷启与切集速度、多分 P/合集连播接管、4K/长视频起播耗时及 Wi-Fi 首帧后弹幕出现速度。
+  - **真机 `RCe2027`**：已保持 Build `2.2.3 (1056)`（仅安装，未升级构建号）完成无签名 Release 编译，使用 `~/Desktop/18pm证书` 保留原包名 `nsk-1695.v-team.cn` 重签校验、无线安装并拉起运行（UDID `00008160-001C311028434036`）。待实机验收首页与收藏夹连续下滑预取衔接、番剧冷启与切集速度、多分 P/合集连播接管、4K/长视频起播耗时及 Wi-Fi 首帧后弹幕出现速度。
 
 ### 本轮更新（2026-12-19：优化观看记录下滑加载与分组渲染，消除卡顿抽搐，Build 1055）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1055`。
