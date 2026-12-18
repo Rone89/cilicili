@@ -797,7 +797,19 @@ extension UIApplication {
                 signpostMessage = "\(detailIdentity.metricsMessage) stale"
                 return
             }
+            let wasPGCEpisode = detail.isPGCEpisode
             detail = detail.mergingFilledValues(from: fullDetail)
+            if !wasPGCEpisode && detail.isPGCEpisode {
+                cancelRelatedLoadingTask()
+                cancelRelatedRefreshTask()
+                related = []
+                relatedState = .idle
+                lastRelatedLoadTimedOut = false
+                if case .failed = playURLState {
+                    await api.clearCachedPlayURLFailures(bvid: detail.bvid)
+                    playURLState = .idle
+                }
+            }
             hasResolvedDetailMetadata = true
             syncCommentsRenderStore()
             selectedCID = selectedCID ?? fullDetail.pages?.first?.cid ?? fullDetail.cid

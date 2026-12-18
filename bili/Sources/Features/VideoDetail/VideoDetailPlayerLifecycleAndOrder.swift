@@ -636,7 +636,8 @@ extension VideoDetailViewModel {
         libraryStore.recordPlaybackProgress(video: video, cid: cid, progress: resumeTime, duration: duration)
         Task {
             try? await api.reportVideoHistory(
-                aid: video.aid, cid: cid, progress: resumeTime, duration: duration, bvid: video.bvid)
+                aid: video.aid, cid: cid, progress: resumeTime, duration: duration, bvid: video.bvid,
+                pgcSeasonID: video.pgcSeasonID, pgcEpisodeID: video.pgcEpisodeID)
         }
     }
     func finishPlaybackStopAfterNavigationTransition() {

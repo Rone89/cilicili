@@ -103,6 +103,67 @@ final class AccountHistoryRouteTests: XCTestCase {
         XCTAssertTrue(entry.videoItem.isPGCEpisode)
         XCTAssertNil(entry.videoItem.aid)
     }
+    func testVideoDetailRedirectURLRecoversPGCEpisodeIdentity() throws {
+        let json = """
+        {
+          "bvid": "BV1PGCMuShenJi62",
+          "aid": 1157500000,
+          "cid": 3488000000,
+          "title": "【独家】牧神记 第62集 都天王",
+          "redirect_url": "https://www.bilibili.com/bangumi/play/ep1234567?from=search",
+          "season_id": 48729
+        }
+        """
+        let item = try JSONDecoder.bili.decode(VideoItem.self, from: Data(json.utf8))
+        XCTAssertTrue(item.isPGCEpisode)
+        XCTAssertEqual(item.pgcEpisodeID, 1234567)
+        XCTAssertEqual(item.pgcSeasonID, 48729)
+    }
+    func testUGCCollectionTopLevelSeasonIDDoesNotFalseTriggerPGC() throws {
+        let json = """
+        {
+          "bvid": "BV1ep1234567",
+          "aid": 9001,
+          "cid": 9002,
+          "title": "普通合集视频",
+          "season_id": 900,
+          "ugc_season": {
+            "id": 900,
+            "title": "测试合集",
+            "sections": []
+          }
+        }
+        """
+        let item = try JSONDecoder.bili.decode(VideoItem.self, from: Data(json.utf8))
+        XCTAssertFalse(item.isPGCEpisode)
+        XCTAssertNil(item.pgcEpisodeID)
+        XCTAssertNil(item.pgcSeasonID)
+        XCTAssertEqual(item.ugcSeason?.id, 900)
+    }
+    func testMergingFullDetailUpgradesArchiveHistoryVideoItemToPGCEpisode() throws {
+        let historySeed = VideoItem(
+            bvid: "BV1PGCMuShenJi62", aid: 1157500000, title: "【独家】牧神记 第62集 都天王",
+            pic: nil, desc: nil, duration: 1248, pubdate: nil, owner: nil, stat: nil,
+            cid: 3488000000, pages: nil, dimension: nil, historyResumeTime: 320, historyCID: 3488000000)
+        XCTAssertFalse(historySeed.isPGCEpisode)
+        let fullDetailJSON = """
+        {
+          "bvid": "BV1PGCMuShenJi62",
+          "aid": 1157500000,
+          "cid": 3488000000,
+          "title": "【独家】牧神记 第62集 都天王",
+          "redirect_url": "https://www.bilibili.com/bangumi/play/ep1234567",
+          "season_id": 48729
+        }
+        """
+        let fullDetail = try JSONDecoder.bili.decode(VideoItem.self, from: Data(fullDetailJSON.utf8))
+        let merged = historySeed.mergingFilledValues(from: fullDetail)
+        XCTAssertTrue(merged.isPGCEpisode)
+        XCTAssertEqual(merged.pgcEpisodeID, 1234567)
+        XCTAssertEqual(merged.pgcSeasonID, 48729)
+        XCTAssertEqual(merged.historyResumeTime, 320)
+        XCTAssertEqual(merged.historyCID, 3488000000)
+    }
     private func decodePayload(_ json: String) throws -> DynamicJSONValue {
         try JSONDecoder().decode(DynamicJSONValue.self, from: Data(json.utf8))
     }

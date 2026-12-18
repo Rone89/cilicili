@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 本地处于 `2.2.2`（Build `1036`，含个人空间底栏防溢出修复、删除每日必看定时提醒、播放器三阶段加载升级、一键三连收藏弹窗同步修复、横屏全屏音量条隐藏修复、全链路设置/每日必看备份升级、每日必看画像/周报性能优化及 Apple HIG 双页重构、个人空间「投稿」分类查看、播放器合集/分P/番剧选集 Apple HIG 重构，以及选集弹窗顶部单行 Liquid Glass 搜索栏优化本地提交，未推送远端）；远端 `origin/main` 与标签 `v2.2.2` 位于 Build `1023`
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 本地处于 `2.2.2`（Build `1037`，含个人空间底栏防溢出修复、删除每日必看定时提醒、播放器三阶段加载升级、一键三连收藏弹窗同步修复、横屏全屏音量条隐藏修复、全链路设置/每日必看备份升级、每日必看画像/周报性能优化及 Apple HIG 双页重构、个人空间「投稿」分类查看、播放器合集/分P/番剧选集 Apple HIG 重构、选集弹窗顶部单行 Liquid Glass 搜索栏，以及观看记录进入番剧丢失选集与推荐修复本地提交，未推送远端）；远端 `origin/main` 与标签 `v2.2.2` 位于 Build `1023`
 - **最新已发布版本**：`2.2.2`（Build `1023`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.2
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`23.58 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`bd57fff242e6ccbfbdfeaf17c4c42a68b0be59c174cf4068da3db01e7808c825`）
 - **开发环境与约束**：
@@ -16,6 +16,25 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.2）
+
+### 本轮更新（2026-12-18：修复观看记录进入番剧丢失选集与空白推荐，Build 1037）
+- **分支与版本**：主分支 `main` 本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.2`、`CURRENT_PROJECT_VERSION = 1037`。
+- **根因定位**：
+  1. 番剧播放进度上报此前固定发送普通投稿 `type=3`，导致云端观看记录将番剧记录为 `business: archive`（仅含 `bvid`、缺少 `epid`/`season_id`）。
+  2. `VideoItem` 解码 `/x/web-interface/view` 响应时忽略了 `redirect_url`（B 站番剧投稿返回 `.../bangumi/play/epXXXX`），导致 `detail.isPGCEpisode` 始终为 `false`，详情页隐藏了 `VideoDetailPgcEpisodeSection` 选集区并拉取空的普通相关推荐（「暂无相关推荐」）。
+- **已实现改动**：
+  1. **`VideoItem` 自动从 `redirect_url` 还原 PGC 身份**（`bili/Sources/Models/BiliModels.swift`）：
+     - 新增 `VideoItem.pgcRouteID(from:prefix:)` 解析 `redirect_url` 中的 `epXXXX` / `ssXXXX`；仅当非 UGC 合集（`ugc_season == nil`）且存在番剧重定向或 `epid` 时采纳顶层 `season_id`，避免误伤普通合集视频。
+  2. **详情升级为 PGC 时即时切换 UI 与播放链路**（`bili/Sources/Features/VideoDetail/VideoDetailViewModel.swift`）：
+     - `loadFullDetailAndMetadata` 合并 `fullDetail` 后若 `isPGCEpisode` 从 `false` 变为 `true`，立即取消并清空无效的相关推荐加载（消除「暂无相关推荐」），驱动页面切换到 `VideoDetailPgcEpisodeSection`；若此前 UGC 播放地址失败也自动重置以便重新走 `fetchPgcPlayURL`。
+  3. **番剧进度以 `type=4` + `epid` + `sid` 上报**（`bili/Sources/Services/BiliAPIClient+VideoPlayback.swift`、`VideoDetailPlayerLifecycleAndOrder.swift`、`BiliPlayerLifecycleHost.swift`）：
+     - 扩展 `reportVideoHistory` 与 Web 心跳 / App 兜底上报支持 `pgcSeasonID` 与 `pgcEpisodeID`，番剧播放时使用 `type=4`、`epid`、`sid` 与 `/bangumi/play/ep...` Referer。
+  4. **补充单元测试**（`biliTests/AccountHistoryRouteTests.swift`、`biliTests/BiliAPIClientRequestContractTests.swift`）：
+     - 新增 4 项测试覆盖 `redirect_url` 还原番剧身份、UGC 合集顶层 `season_id` 防误判、`mergingFilledValues` 升级以及 PGC 心跳 `type=4` 契约。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1037`）：
+  - **单元测试**（`iPhone Duo` 模拟器，iOS 27.1）：`AccountHistoryRouteTests`（7/7）、`VideoDetailCompactPageSelectorTests`（16/16）与 `BiliAPIClientRequestContractTests` 心跳上报定向用例（4/4）共 **27/27 PASSED**（`TEST SUCCEEDED`，0 失败）。
+- **待设备目视验收**：
+  - 真机 `RCe2027` 当前仍运行 Build `2.2.2 (1036)`；待安装 Build `1037` 后从「观看记录」打开已看番剧（如《牧神记 第62集》）验收自动显示番剧信息卡、`分集` 选集入口且不再出现空白「暂无相关推荐」。
 
 ### 本轮更新（2026-12-18：选集弹窗顶部单行 Liquid Glass 搜索栏，Build 1036）
 - **分支与版本**：主分支 `main` 本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.2`、`CURRENT_PROJECT_VERSION = 1036`。

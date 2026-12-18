@@ -4001,6 +4001,31 @@ final class BiliAPIClientRequestContractTests: H264PlaybackTestCase {
             ["bvid": "BV1TEST", "cid": "456", "csrf": "csrf-value", "played_time": "12", "type": "3"])
         XCTAssertEqual(cookieValues(in: request.value(forHTTPHeaderField: "Cookie"))["SESSDATA"], "session-value")
     }
+    @MainActor func testPGCVideoHistoryHeartbeatReportsType4WithEpisodeAndSeasonID() async throws {
+        let requestExpectation = expectation(description: "pgc history heartbeat request captured")
+        let recorder = RequestContractRecorder()
+        RequestContractURLProtocol.install { request in
+            recorder.record(request)
+            requestExpectation.fulfill()
+            return Self.response(for: request, body: #"{"code":0,"data":null}"#)
+        }
+        defer { RequestContractURLProtocol.reset() }
+        let api = try makeAPI(
+            cookieHeader: "SESSDATA=session-value; DedeUserID=1001; bili_jct=csrf-value; buvid3=buvid-value")
+        try await api.reportVideoHistory(
+            aid: 1157500000, cid: 3488000000, progress: 95, duration: 1248, bvid: "BV1PGCTest",
+            pgcSeasonID: 48729, pgcEpisodeID: 1234567)
+        await fulfillment(of: [requestExpectation], timeout: 2)
+        let request = try XCTUnwrap(recorder.request)
+        XCTAssertEqual(request.url?.path, "/x/click-interface/web/heartbeat")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Referer"), "https://www.bilibili.com/bangumi/play/ep1234567")
+        XCTAssertEqual(
+            formValues(in: request),
+            [
+                "aid": "1157500000", "bvid": "BV1PGCTest", "cid": "3488000000", "csrf": "csrf-value",
+                "epid": "1234567", "played_time": "95", "sid": "48729", "type": "4",
+            ])
+    }
     @MainActor func testRequireCSRFReturnsMainAccountToken() async throws {
         let api = try makeAPI(cookieHeader: "SESSDATA=session-value; DedeUserID=1001; bili_jct=csrf-value")
         let csrf = try await api.requireCSRF()

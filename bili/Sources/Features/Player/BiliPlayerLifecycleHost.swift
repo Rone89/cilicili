@@ -419,12 +419,15 @@ struct PlayerPlaybackProgressContext {
                 accountMID: dailyPicksMID)
         }
         let api = context.dependencies.api
+        let pgcSeasonID = historyVideo.pgcSeasonID
+        let pgcEpisodeID = historyVideo.pgcEpisodeID
         let logger = self.logger
         progressSaveTask?.cancel()
         progressSaveTask = Task.detached(priority: .utility) {
             do {
                 try await api.reportVideoHistory(
-                    aid: aid, cid: cid, progress: time, duration: duration, bvid: bvid)
+                    aid: aid, cid: cid, progress: time, duration: duration, bvid: bvid,
+                    pgcSeasonID: pgcSeasonID, pgcEpisodeID: pgcEpisodeID)
             } catch is CancellationError { return } catch {
                 logger.error(
                     "progressReport failed aid=\(aid ?? 0, privacy: .public) time=\(Int(time), privacy: .public) error=\(error.localizedDescription, privacy: .public)"

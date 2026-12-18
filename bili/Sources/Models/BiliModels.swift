@@ -117,6 +117,7 @@ nonisolated struct VideoItem: Identifiable, Decodable, Hashable, Sendable {
         case bvid, aid, title, pic, desc, duration, pubdate, owner, stat, cid, pages, dimension, historyResumeTime
         case argueInfo = "argue_info"
         case historyCID, recommendReason, recommendationFeedback, pgcSeasonID, pgcEpisodeID, ugcSeason = "ugc_season"
+        case redirectURL = "redirect_url", snakeSeasonID = "season_id", snakeEpisodeID = "ep_id", epid
         case isChargingExclusive, isUpowerExclusive = "is_upower_exclusive", isUpowerPlay = "is_upower_play"
         case isUpowerPreview = "is_upower_preview", isChargeVideo = "is_charge_video"
         case isChargingArc = "is_charging_arc", chargingPay = "charging_pay", elecArcType = "elec_arc_type"
@@ -139,9 +140,19 @@ nonisolated struct VideoItem: Identifiable, Decodable, Hashable, Sendable {
         historyCID = try c.opt(.historyCID)
         recommendReason = try c.opt(.recommendReason)
         recommendationFeedback = try c.opt(.recommendationFeedback)
-        pgcSeasonID = try c.opt(.pgcSeasonID)
-        pgcEpisodeID = try c.opt(.pgcEpisodeID)
         ugcSeason = try c.opt(.ugcSeason)
+        let redirectURL: String? = try c.opt(.redirectURL)
+        let routeEpisodeID = Self.pgcRouteID(from: redirectURL, prefix: "ep")
+        let routeSeasonID = Self.pgcRouteID(from: redirectURL, prefix: "ss")
+        let rawEpisodeID = (try c.opt(.pgcEpisodeID)) ?? c.lossyInt(.snakeEpisodeID, .epid) ?? routeEpisodeID
+        pgcEpisodeID = (rawEpisodeID ?? 0) > 0 ? rawEpisodeID : nil
+        let isBangumiRedirect = redirectURL?.lowercased().contains("/bangumi/play/") == true
+        let explicitSeasonID: Int? = try c.opt(.pgcSeasonID)
+        let fallbackPGCSeasonID: Int? = (ugcSeason == nil && (isBangumiRedirect || pgcEpisodeID != nil))
+            ? (routeSeasonID ?? c.lossyInt(.snakeSeasonID))
+            : nil
+        let rawSeasonID = explicitSeasonID ?? fallbackPGCSeasonID
+        pgcSeasonID = (rawSeasonID ?? 0) > 0 ? rawSeasonID : nil
         isChargingExclusive = c.anyTruthy(.isChargingExclusive, .isUpowerExclusive, .isUpowerPlay, .isUpowerPreview,
             .isChargeVideo, .isChargingArc, .chargingPay) || (c.lossyInt(.elecArcType) ?? 0) > 0
             || Self.isChargingBadgeText(recommendReason)
@@ -174,6 +185,28 @@ nonisolated struct VideoItem: Identifiable, Decodable, Hashable, Sendable {
         self.pgcEpisodeID = pgcEpisodeID
         self.ugcSeason = ugcSeason
         self.isChargingExclusive = isChargingExclusive
+    }
+    nonisolated static func pgcRouteID(from redirectURL: String?, prefix: String) -> Int? {
+        guard let raw = redirectURL?.trimmedNil else { return nil }
+        let lowered = raw.lowercased()
+        guard lowered.contains("/bangumi/play/") || lowered.contains("bilibili://pgc/") else { return nil }
+        let needle = "/\(prefix.lowercased())"
+        var searchStart = lowered.startIndex
+        while let range = lowered.range(of: needle, range: searchStart..<lowered.endIndex) {
+            var cursor = range.upperBound
+            if cursor < lowered.endIndex, lowered[cursor] == "/" {
+                cursor = lowered.index(after: cursor)
+            }
+            let digitStart = cursor
+            while cursor < lowered.endIndex, lowered[cursor].isASCII, lowered[cursor].isNumber {
+                cursor = lowered.index(after: cursor)
+            }
+            if cursor > digitStart, let parsed = Int(lowered[digitStart..<cursor]), parsed > 0 {
+                return parsed
+            }
+            searchStart = range.upperBound
+        }
+        return nil
     }
     nonisolated static func isChargingBadgeText(_ value: String?) -> Bool {
         guard let lower = value?.trimmedNil?.lowercased() else { return false }

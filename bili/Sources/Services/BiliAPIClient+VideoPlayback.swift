@@ -547,15 +547,22 @@ extension BiliAPIClient {
         let historySnapshot = await requestSnapshot(purpose: .historyRead)
         return historySnapshot.currentUserMID == playbackUserMID ? data : data.removingHistoryMetadata()
     }
-    func reportVideoHistory(aid: Int?, cid: Int?, progress: TimeInterval, duration: TimeInterval?, bvid: String? = nil)
-        async throws {
+    func reportVideoHistory(
+        aid: Int?, cid: Int?, progress: TimeInterval, duration: TimeInterval?, bvid: String? = nil,
+        pgcSeasonID: Int? = nil, pgcEpisodeID: Int? = nil
+    ) async throws {
         let context = await playbackHistoryRequestContext()
         guard context.isAccountPurposeEnabled else { return }
+        let resolvedPGCEpisodeID = (pgcEpisodeID ?? 0) > 0 ? pgcEpisodeID : nil
+        let resolvedPGCSeasonID = (pgcSeasonID ?? 0) > 0 ? pgcSeasonID : nil
+        let isPGC = resolvedPGCEpisodeID != nil || resolvedPGCSeasonID != nil
         var webError: Error?
         if let csrf = context.csrfToken, !csrf.isEmpty, context.isLoggedIn {
             do {
                 try await reportVideoHeartbeatWithWeb(
-                    aid: aid, bvid: bvid, cid: cid, progress: progress, csrf: csrf, cookieHeader: context.cookieHeader)
+                    aid: aid, bvid: bvid, cid: cid, progress: progress, csrf: csrf,
+                    cookieHeader: context.cookieHeader, pgcSeasonID: resolvedPGCSeasonID,
+                    pgcEpisodeID: resolvedPGCEpisodeID)
                 return
             } catch is CancellationError { throw CancellationError() } catch {
                 webError = error
@@ -564,10 +571,12 @@ extension BiliAPIClient {
                 )
                 if let aid, aid > 0 {
                     do {
-                        var body = ["aid": String(aid), "progress": String(max(0, Int(progress))), "type": "3",
-                            "csrf": csrf, "gaia_source": "web_normal", "ga": "1"]
+                        var body = ["aid": String(aid), "progress": String(max(0, Int(progress))),
+                            "type": isPGC ? "4" : "3", "csrf": csrf, "gaia_source": "web_normal", "ga": "1"]
                         if let cid, cid > 0 { body["cid"] = String(cid) }
                         if let duration, duration > 0 { body["duration"] = String(Int(duration)) }
+                        if let epID = resolvedPGCEpisodeID { body["epid"] = String(epID) }
+                        if let sid = resolvedPGCSeasonID { body["sid"] = String(sid) }
                         try await postFormOK(path: "/x/v2/history/report", body: body, userAgent: Self.webUserAgent,
                             cookieHeader: context.cookieHeader)
                         return
@@ -581,9 +590,11 @@ extension BiliAPIClient {
                 let headerContext = Self.piliPodStyleAppRecommendHeaders(
                     cookieHeader: context.cookieHeader, profile: profile)
                 var fields = ["access_key": accessKey, "aid": String(aid), "progress": String(max(0, Int(progress))),
-                    "type": "3", "gaia_source": "app_normal"]
+                    "type": isPGC ? "4" : "3", "gaia_source": "app_normal"]
                 if let cid, cid > 0 { fields["cid"] = String(cid) }
                 if let duration, duration > 0 { fields["duration"] = String(Int(duration)) }
+                if let epID = resolvedPGCEpisodeID { fields["epid"] = String(epID) }
+                if let sid = resolvedPGCSeasonID { fields["sid"] = String(sid) }
                 let response: BiliResponse<EmptyBiliPayload> = try await postSignedAPIForm(
                     path: "/x/v2/history/report", fields: fields, profile: profile, cookieHeader: context.cookieHeader,
                     additionalHeaders: headerContext.headers)
@@ -599,11 +610,21 @@ extension BiliAPIClient {
         throw webError ?? BiliAPIError.missingSESSDATA
     }
     private func reportVideoHeartbeatWithWeb(aid: Int?, bvid: String?, cid: Int?, progress: TimeInterval, csrf: String,
-        cookieHeader: String) async throws {
+        cookieHeader: String, pgcSeasonID: Int? = nil, pgcEpisodeID: Int? = nil) async throws {
         let normalizedBVID = bvid?.trimmedNil
-        var body = ["played_time": String(max(0, Int(progress))), "type": "3", "csrf": csrf]
+        let isSyntheticPGCID = normalizedBVID.map { $0.hasPrefix("ep") || $0.hasPrefix("ss") } ?? false
+        let isPGC = pgcEpisodeID != nil || pgcSeasonID != nil
+        var body = ["played_time": String(max(0, Int(progress))), "type": isPGC ? "4" : "3", "csrf": csrf]
+        if let epID = pgcEpisodeID { body["epid"] = String(epID) }
+        if let sid = pgcSeasonID { body["sid"] = String(sid) }
         let referer: String
-        if let normalizedBVID {
+        if isPGC {
+            if let aid, aid > 0 { body["aid"] = String(aid) }
+            if let normalizedBVID, !isSyntheticPGCID { body["bvid"] = normalizedBVID }
+            referer = pgcEpisodeID.map { "https://www.bilibili.com/bangumi/play/ep\($0)" }
+                ?? pgcSeasonID.map { "https://www.bilibili.com/bangumi/play/ss\($0)" }
+                ?? "https://www.bilibili.com/bangumi/play/"
+        } else if let normalizedBVID {
             body["bvid"] = normalizedBVID
             referer = "https://www.bilibili.com/video/\(normalizedBVID)"
         } else if let aid, aid > 0 {
