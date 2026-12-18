@@ -3779,6 +3779,28 @@ final class BiliAPIClientRequestContractTests: H264PlaybackTestCase {
         XCTAssertEqual(queriesByPlatform["android"]?["codec"], "0")
         XCTAssertEqual(queriesByPlatform["android"]?["qn"], "10000")
     }
+    @MainActor func testFetchLiveStreamInfoSkipsAndroidHedgeWhenWebRespondsQuickly() async throws {
+        await BiliAPIResponseMemoryCache.shared.clear()
+        let requestExpectation = expectation(description: "web live play request captured")
+        let recorder = RequestContractRecorder()
+        RequestContractURLProtocol.install { request in
+            recorder.record(request)
+            requestExpectation.fulfill()
+            return Self.response(
+                for: request,
+                body: """
+                    {"code":0,"data":{"playurl_info":{"playurl":{"stream":[{"protocol_name":"http_hls","format":[{"format_name":"fmp4","codec":[{"codec_name":"hevc","current_qn":10000,"accept_qn":[10000],"base_url":"/live.m3u8","url_info":[{"host":"https://live.example.com","extra":"?token=web"}]}]}]}],"g_qn_desc":[{"qn":10000,"desc":"原画"}]}}}}
+                    """)
+        }
+        defer { RequestContractURLProtocol.reset() }
+        let api = try makeAPI(cookieHeader: "SESSDATA=session-value; DedeUserID=1001")
+        let result = try await api.fetchLiveStreamInfo(roomID: 24_680, quality: 10_000)
+        await fulfillment(of: [requestExpectation], timeout: 2)
+        XCTAssertEqual(result.candidates.map(\.url.absoluteString), ["https://live.example.com/live.m3u8?token=web"])
+        let requests = recorder.requests.filter { $0.url?.path == "/xlive/web-room/v2/index/getRoomPlayInfo" }
+        XCTAssertEqual(requests.count, 1)
+        XCTAssertEqual(Self.queryValue(named: "platform", in: try XCTUnwrap(requests.first)), "web")
+    }
     @MainActor func testFetchLiveDanmakuConnectionInfoUsesTransportSessionAndDecodesToken() async throws {
         await BiliAPIResponseMemoryCache.shared.clear()
         let requestExpectation = expectation(description: "live danmaku request captured")

@@ -1046,60 +1046,102 @@ extension BiliAPIClient {
         if !cookieHeader.isEmpty { headers["Cookie"] = cookieHeader }
         return headers
     }
+    private nonisolated static let liveStreamAndroidHedgeDelayNanoseconds: UInt64 = 350_000_000
+
+    private enum LiveStreamHedgeEvent: Sendable {
+        case attempt(stageName: String, outcome: Result<LiveStreamAttemptOutcome, Error>)
+        case hedgeTimerElapsed
+    }
+
     func fetchLiveStreamInfo(roomID: Int, quality: Int? = nil, onlyAudio: Bool = false) async throws
         -> LiveStreamFetchResult {
         var lastError: Error?
         let requestedQuality = quality ?? 10000
         let audioQuery = onlyAudio ? ["only_audio": "1"] : [:]
-        let attempts: [(stageName: String, query: [String: String])] = [
-            (
-                "web", [
-                    "room_id": String(roomID), "protocol": "0,1", "format": "0,1,2", "codec": "0,1",
-                    "qn": String(requestedQuality), "platform": "web",
-                ].merging(audioQuery) { _, new in new }
-            ),
-            (
-                "android", [
-                    "room_id": String(roomID), "protocol": "0,1", "format": "0,1,2", "codec": "0",
-                    "qn": String(requestedQuality), "platform": "android",
-                ].merging(audioQuery) { _, new in new }
-            ),
-        ]
+        let webQuery = [
+            "room_id": String(roomID), "protocol": "0,1", "format": "0,1,2", "codec": "0,1",
+            "qn": String(requestedQuality), "platform": "web",
+        ].merging(audioQuery) { _, new in new }
+        let androidQuery = [
+            "room_id": String(roomID), "protocol": "0,1", "format": "0,1,2", "codec": "0",
+            "qn": String(requestedQuality), "platform": "android",
+        ].merging(audioQuery) { _, new in new }
+
         let racedAttempt = await withTaskGroup(
-            of: Result<LiveStreamAttemptOutcome, Error>.self,
+            of: LiveStreamHedgeEvent.self,
             returning: (result: LiveStreamFetchResult?, error: Error?, qualities: [LiveStreamQuality]).self
         ) { group in
-            for attempt in attempts {
-                group.addTask { [self] in
-                    do {
-                        return .success(
+            group.addTask { [self] in
+                do {
+                    return .attempt(
+                        stageName: "web",
+                        outcome: .success(
                             try await fetchLiveStreamInfoAttempt(
-                                roomID: roomID, query: attempt.query, stageName: attempt.stageName))
-                    } catch { return .failure(error) }
+                                roomID: roomID, query: webQuery, stageName: "web")))
+                } catch {
+                    return .attempt(stageName: "web", outcome: .failure(error))
                 }
             }
+            group.addTask {
+                try? await Task.sleep(nanoseconds: Self.liveStreamAndroidHedgeDelayNanoseconds)
+                return .hedgeTimerElapsed
+            }
+
+            var hasLaunchedAndroid = false
+            var pendingAttempts = 1
             var collectedQualities: [LiveStreamQuality] = []
             var lastAttemptError: Error?
-            while let attemptResult = await group.next() {
-                switch attemptResult {
-                case .success(let outcome):
-                    collectedQualities.append(contentsOf: outcome.qualities)
-                    guard !outcome.candidates.isEmpty else {
-                        lastAttemptError = BiliAPIError.missingPayload
-                        continue
+
+            func launchAndroidIfNeeded() {
+                guard !hasLaunchedAndroid else { return }
+                hasLaunchedAndroid = true
+                pendingAttempts += 1
+                group.addTask { [self] in
+                    do {
+                        return .attempt(
+                            stageName: "android",
+                            outcome: .success(
+                                try await fetchLiveStreamInfoAttempt(
+                                    roomID: roomID, query: androidQuery, stageName: "android")))
+                    } catch {
+                        return .attempt(stageName: "android", outcome: .failure(error))
                     }
-                    group.cancelAll()
-                    PlayerMetricsLog.logger.info(
-                        "liveStreamInfoReady room=\(roomID, privacy: .public) stage=\(outcome.stageName, privacy: .public) candidates=\(outcome.candidates.count, privacy: .public) qualities=\(outcome.qualities.count, privacy: .public) elapsedMs=\(outcome.elapsedMilliseconds, format: .fixed(precision: 1), privacy: .public)"
-                    )
-                    var seen = Set<String>()
-                    let unique = outcome.candidates.filter { seen.insert($0.url.absoluteString).inserted }
-                    return (
-                        LiveStreamFetchResult(
-                            candidates: unique, qualities: LiveStreamQuality.merged(collectedQualities)), nil,
-                        collectedQualities
-                    )
-                case .failure(let error): lastAttemptError = error
+                }
+            }
+
+            while let event = await group.next() {
+                switch event {
+                case .hedgeTimerElapsed:
+                    launchAndroidIfNeeded()
+                case .attempt(_, let attemptResult):
+                    pendingAttempts -= 1
+                    switch attemptResult {
+                    case .success(let outcome):
+                        collectedQualities.append(contentsOf: outcome.qualities)
+                        if !outcome.candidates.isEmpty {
+                            group.cancelAll()
+                            PlayerMetricsLog.logger.info(
+                                "liveStreamInfoReady room=\(roomID, privacy: .public) stage=\(outcome.stageName, privacy: .public) candidates=\(outcome.candidates.count, privacy: .public) qualities=\(outcome.qualities.count, privacy: .public) elapsedMs=\(outcome.elapsedMilliseconds, format: .fixed(precision: 1), privacy: .public)"
+                            )
+                            var seen = Set<String>()
+                            let unique = outcome.candidates.filter { seen.insert($0.url.absoluteString).inserted }
+                            return (
+                                LiveStreamFetchResult(
+                                    candidates: unique, qualities: LiveStreamQuality.merged(collectedQualities)),
+                                nil,
+                                collectedQualities
+                            )
+                        }
+                        lastAttemptError = BiliAPIError.missingPayload
+                        launchAndroidIfNeeded()
+                    case .failure(let error):
+                        lastAttemptError = error
+                        launchAndroidIfNeeded()
+                    }
+                    if pendingAttempts <= 0 {
+                        group.cancelAll()
+                        return (nil, lastAttemptError, collectedQualities)
+                    }
                 }
             }
             return (nil, lastAttemptError, collectedQualities)

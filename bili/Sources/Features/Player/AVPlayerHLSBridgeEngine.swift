@@ -2732,7 +2732,7 @@ import UIKit
             do {
                 let proxy = try LiveHLSLocalPrefetchProxy(
                     primaryURL: url, fallbackURLs: source.liveFallbackURLs, headers: headers,
-                    metricsID: source.metricsID)
+                    metricsID: source.metricsID, warmStartup: source.liveWarmStartup)
                 let localPlaylistURL = try await proxy.start()
                 PlayerMetricsLog.logger.info(
                     "[LiveHLSProxy] started id=\(source.metricsID, privacy: .public) host=\(url.host ?? "-", privacy: .public) fallbacks=\(source.liveFallbackURLs.count, privacy: .public)"

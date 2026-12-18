@@ -35,13 +35,14 @@ struct PlayerStreamSource: Equatable, Sendable {
     let cdnPreference: PlaybackCDNPreference
     var playbackContentMode: PlayerPlaybackContentMode = .video
     var liveFallbackURLs: [URL] = []
+    var liveWarmStartup: LiveHLSWarmStartupPayload? = nil
     func withResumeTime(_ resumeTime: TimeInterval) -> PlayerStreamSource {
         PlayerStreamSource(metricsID: metricsID, videoURL: videoURL, audioURL: audioURL, videoStream: videoStream,
             audioStream: audioStream, alternateVideoRenditions: alternateVideoRenditions, referer: referer,
             httpHeaders: httpHeaders, title: title, durationHint: durationHint, isLiveStream: isLiveStream,
             isLiveHLS: isLiveHLS, liveHLSFormat: liveHLSFormat, resumeTime: max(resumeTime, 0),
             dynamicRange: dynamicRange, cdnPreference: cdnPreference, playbackContentMode: playbackContentMode,
-            liveFallbackURLs: liveFallbackURLs)
+            liveFallbackURLs: liveFallbackURLs, liveWarmStartup: liveWarmStartup)
     }
     func withDirectExternalStream(url: URL, isLive: Bool) -> PlayerStreamSource {
         let lowercasedPath = url.pathExtension.lowercased()

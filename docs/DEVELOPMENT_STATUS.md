@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 本地处于 `2.2.2`（Build `1038`，含个人空间底栏防溢出修复、删除每日必看定时提醒、播放器三阶段加载升级、一键三连收藏弹窗同步修复、横屏全屏音量条隐藏修复、全链路设置/每日必看备份升级、每日必看画像/周报性能优化及 Apple HIG 双页重构、个人空间「投稿」分类查看、播放器合集/分P/番剧选集 Apple HIG 重构、选集弹窗顶部单行 Liquid Glass 搜索栏、观看记录进入番剧丢失选集修复，以及观看记录进入番剧首帧专用占位组件与本地 PGC 缓存预判本地提交，未推送远端）；远端 `origin/main` 与标签 `v2.2.2` 位于 Build `1023`
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 本地处于 `2.2.2`（Build `1039`，含个人空间底栏防溢出修复、删除每日必看定时提醒、播放器三阶段加载升级、一键三连收藏弹窗同步修复、横屏全屏音量条隐藏修复、全链路设置/每日必看备份升级、每日必看画像/周报性能优化及 Apple HIG 双页重构、个人空间「投稿」分类查看、播放器合集/分P/番剧选集 Apple HIG 重构、选集弹窗顶部单行 Liquid Glass 搜索栏、观看记录进入番剧丢失选集与首帧占位修复，以及直播加载核心提速三件套本地提交，未推送远端）；远端 `origin/main` 与标签 `v2.2.2` 位于 Build `1023`
 - **最新已发布版本**：`2.2.2`（Build `1023`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.2
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`23.58 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`bd57fff242e6ccbfbdfeaf17c4c42a68b0be59c174cf4068da3db01e7808c825`）
 - **开发环境与约束**：
@@ -16,6 +16,23 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.2）
+
+### 本轮更新（2026-12-18：直播加载核心提速三件套，Build 1039）
+- **分支与版本**：主分支 `main` 本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.2`、`CURRENT_PROJECT_VERSION = 1039`。
+- **已实现改动**：
+  1. **探活 M3U8 零丢弃复用与共享持久连接池**（`LiveHLSLocalPrefetchProxy.swift`、`LivePlaybackDiagnosticsSheet.swift`）：
+     - 新增 `URLSessionLiveHLSFetcher.shared` 持久连接池，探活（`LiveStreamCandidateFastProber`）与本地预取代理（`LiveHLSLocalPrefetchProxy`）复用同一条 `URLSession`，消除重复 DNS + TCP + TLS 冷握手。
+     - 探活胜出后保留 `.m3u8` 原文与 `finalURL`（`LiveHLSWarmPlaylist` / `LiveHLSWarmStartupPayload`）透传给 `LiveRoomPreloadCenter`、`PlayerStreamSource`、`PlayerStateViewModel`、`AVPlayerHLSBridgeEngine` 与 `LiveRoomViewModel`，`AVPlayer` 首次请求 `/live.m3u8` 直接从内存 `<1ms` 秒回，零重复拉取。
+  2. **过渡期提前并发预取 `init` 与末尾 3 分片**（`LiveHLSLocalPrefetchProxy.swift`、`LivePlaybackDiagnosticsSheet.swift`）：
+     - 探活胜出后立即在导航过渡期间并行预取 `EXT-X-MAP` (`init.mp4`) 及末尾 `startupPrefetchMediaSegments = 3` 个 `.m4s` 分片（`maxPrefetchConcurrency = 4`），覆盖 `AVPlayer` 首帧跳播区间并自动合并在途请求。
+  3. **`web` / `android` 错峰对冲取流**（`BiliAPIClient+FeedSearch.swift`）：
+     - 将 `fetchLiveStreamInfo` 改为先发 `platform=web`（保留 HEVC 能力），若 `web` 失败/返回空或超过 `350ms` 未回再补发 `platform=android` 对冲，减少弱网并发竞争与音频/AVC 抢跑。
+  4. **补充单元测试**（`LiveHLSLocalPrefetchProxyTests.swift`、`LivePlaybackExperimentsTests.swift`、`BiliAPIClientRequestContractTests.swift`）：
+     - 新增 3 项测试覆盖暖启动 M3U8 零重复拉取、`init` + 3 分片提前预取窗口及 `web` 快速响应跳过 `android` 对冲请求。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1039`）：
+  - **单元测试**（`iPhone Duo` 模拟器，iOS 27.1）：`LiveHLSLocalPrefetchProxyTests`（5/5）、`LiveRoomPlaybackLifecycleTests`（11/11）、`LivePlaybackExperimentsTests` 探活与预加载定向用例（3/3）及 `BiliAPIClientRequestContractTests` 直播取流定向用例（2/2）共 **21/21 PASSED**（`TEST SUCCEEDED`，0 失败）。注：`LivePlaybackExperimentsTests` 中既有竖屏全屏策略用例 `testLiveRoomAutomaticallyEntersFullscreenOnlyForTheFirstPortraitSource` 为既有失败，与本轮改动无关。
+- **待设备目视验收**：
+  - 真机 `RCe2027` 当前仍运行 Build `2.2.2 (1038)`；待安装 Build `1039` 后实机对比直播间首帧耗时及切换清晰度/重连稳定性。
 
 ### 本轮更新（2026-12-18：观看记录打开番剧首帧专用占位与本地 PGC 预判，Build 1038）
 - **分支与版本**：主分支 `main` 本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.2`、`CURRENT_PROJECT_VERSION = 1038`。

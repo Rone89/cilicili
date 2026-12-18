@@ -736,11 +736,12 @@ nonisolated struct LiveStreamFastProbeOutcome: Equatable, Sendable {
     let probedCount: Int
     let elapsedMilliseconds: Int
     let failedCandidates: [LiveStreamURLCandidate]
+    var winnerPlaylist: LiveHLSWarmPlaylist? = nil
 }
 
 nonisolated enum LiveStreamCandidateFastProber {
     private enum RaceEvent: Sendable {
-        case probeSuccess(index: Int, host: String)
+        case probeSuccess(index: Int, host: String, finalURL: URL, playlistText: String)
         case probeFailure(index: Int)
         case budgetExpired
     }
@@ -789,7 +790,10 @@ nonisolated enum LiveStreamCandidateFastProber {
                 candidates: candidates, winnerHost: nil, probedCount: 0, elapsedMilliseconds: 0, failedCandidates: [])
         }
         let startedAt = CACurrentMediaTime()
-        let race = await withTaskGroup(of: RaceEvent.self, returning: (winnerIndex: Int?, failedIndices: Set<Int>).self) { group in
+        let race = await withTaskGroup(
+            of: RaceEvent.self,
+            returning: (winnerIndex: Int?, failedIndices: Set<Int>, winnerPlaylist: LiveHLSWarmPlaylist?).self
+        ) { group in
             for index in indices {
                 let candidate = candidates[index]
                 let host = candidate.normalizedStartupHost ?? "-"
@@ -802,9 +806,12 @@ nonisolated enum LiveStreamCandidateFastProber {
                         let (data, response) = try await session.data(for: request)
                         guard let http = response as? HTTPURLResponse,
                               (200...299).contains(http.statusCode),
-                              isValidHLSPlaylistData(data)
+                              isValidHLSPlaylistData(data),
+                              let playlistText = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .ascii),
+                              playlistText.contains("#EXTM3U")
                         else { return .probeFailure(index: index) }
-                        return .probeSuccess(index: index, host: host)
+                        return .probeSuccess(
+                            index: index, host: host, finalURL: http.url ?? candidate.url, playlistText: playlistText)
                     } catch {
                         return .probeFailure(index: index)
                     }
@@ -819,22 +826,27 @@ nonisolated enum LiveStreamCandidateFastProber {
             var remainingProbes = indices.count
             while let event = await group.next() {
                 switch event {
-                case .probeSuccess(let index, _):
+                case .probeSuccess(let index, _, let finalURL, let playlistText):
                     group.cancelAll()
-                    return (index, failed)
+                    let warm = LiveHLSWarmPlaylist(
+                        requestedURL: candidates[index].url,
+                        finalURL: finalURL,
+                        playlistText: playlistText,
+                        fetchedAt: CACurrentMediaTime())
+                    return (index, failed, warm)
                 case .probeFailure(let index):
                     failed.insert(index)
                     remainingProbes -= 1
                     if remainingProbes <= 0 {
                         group.cancelAll()
-                        return (nil, failed)
+                        return (nil, failed, nil)
                     }
                 case .budgetExpired:
                     group.cancelAll()
-                    return (nil, failed)
+                    return (nil, failed, nil)
                 }
             }
-            return (nil, failed)
+            return (nil, failed, nil)
         }
 
         let elapsedMs = max(0, Int(PlayerMetricsLog.elapsedMilliseconds(since: startedAt).rounded()))
@@ -843,7 +855,8 @@ nonisolated enum LiveStreamCandidateFastProber {
         let failedCandidates = indices.filter { race.failedIndices.contains($0) }.map { candidates[$0] }
         return LiveStreamFastProbeOutcome(
             candidates: reordered, winnerHost: winnerHost, probedCount: indices.count,
-            elapsedMilliseconds: elapsedMs, failedCandidates: failedCandidates)
+            elapsedMilliseconds: elapsedMs, failedCandidates: failedCandidates,
+            winnerPlaylist: race.winnerPlaylist)
     }
 
     static func reorder(
@@ -878,6 +891,7 @@ struct PreloadedLiveStreamResult {
     let probedWinnerHost: String?
     let probedCount: Int
     let probeElapsedMilliseconds: Int
+    var warmStartup: LiveHLSWarmStartupPayload? = nil
 }
 
 @MainActor final class LiveRoomPreloadCenter {
@@ -913,7 +927,9 @@ struct PreloadedLiveStreamResult {
         purgeExpired(now: now)
         let key = Key(roomID: roomID, quality: quality)
         if ignoreCache {
-            entries.removeValue(forKey: key)?.task.cancel()
+            if let removed = entries.removeValue(forKey: key) {
+                discardEntry(removed)
+            }
         } else if let entry = entries.removeValue(forKey: key),
                   now.timeIntervalSince(entry.startedAt) < LivePlaybackPolicy.preloadCacheLifetimeSeconds
         {
@@ -938,19 +954,43 @@ struct PreloadedLiveStreamResult {
     func invalidate(roomID: Int) {
         let matchingKeys = entries.keys.filter { $0.roomID == roomID }
         for key in matchingKeys {
-            entries.removeValue(forKey: key)?.task.cancel()
+            if let removed = entries.removeValue(forKey: key) {
+                discardEntry(removed)
+            }
         }
     }
 
     func reset() {
-        for entry in entries.values { entry.task.cancel() }
+        for entry in entries.values { discardEntry(entry) }
         entries.removeAll()
+    }
+
+    nonisolated private static func resolveStreamingSession(for api: BiliAPIClient) -> URLSession {
+        let apiSession = api.transportSession()
+        let apiProtocols = (apiSession.configuration.protocolClasses ?? []).map { ObjectIdentifier($0) }
+        let defaultProtocols = (URLSessionConfiguration.default.protocolClasses ?? []).map { ObjectIdentifier($0) }
+        let ephemeralProtocols = (URLSessionConfiguration.ephemeral.protocolClasses ?? []).map { ObjectIdentifier($0) }
+        if apiProtocols != defaultProtocols && apiProtocols != ephemeralProtocols {
+            return apiSession
+        }
+        return URLSessionLiveHLSFetcher.shared.underlyingSession
+    }
+
+    private func discardEntry(_ entry: Entry) {
+        let task = entry.task
+        task.cancel()
+        Task.detached(priority: .utility) {
+            if let result = try? await task.value {
+                await result.warmStartup?.prefetchStore.invalidateAll()
+            }
+        }
     }
 
     private func makeFetchAndProbeTask(
         roomID: Int, quality: Int?, api: BiliAPIClient
     ) -> Task<PreloadedLiveStreamResult, Error> {
-        Task(priority: .userInitiated) { [api] in
+        let streamingSession = Self.resolveStreamingSession(for: api)
+        return Task(priority: .userInitiated) { [api, streamingSession] in
             async let streamResultTask = api.fetchLiveStreamInfo(roomID: roomID, quality: quality)
             async let streamHTTPHeadersTask = api.livePlaybackHTTPHeaders(roomID: roomID)
             let (streamResult, headers) = try await (streamResultTask, streamHTTPHeadersTask)
@@ -964,7 +1004,7 @@ struct PreloadedLiveStreamResult {
                     probedWinnerHost: nil, probedCount: 0, probeElapsedMilliseconds: 0)
             }
             let probeOutcome = await LiveStreamCandidateFastProber.selectFastestCandidates(
-                healthOrdered, headers: headers, session: api.transportSession())
+                healthOrdered, headers: headers, session: streamingSession)
             try Task.checkCancellation()
             if !probeOutcome.failedCandidates.isEmpty {
                 await MainActor.run {
@@ -973,13 +1013,51 @@ struct PreloadedLiveStreamResult {
                     }
                 }
             }
+
+            var warmStartup: LiveHLSWarmStartupPayload?
+            if let winnerPlaylist = probeOutcome.winnerPlaylist,
+                let firstCandidate = probeOutcome.candidates.first,
+                firstCandidate.url == winnerPlaylist.requestedURL,
+                LiveHLSLocalPrefetchPolicy.shouldUsePrefetchProxy(
+                    url: firstCandidate.url, isLiveStream: true, isLiveHLS: firstCandidate.isLikelyHLS,
+                    formatName: firstCandidate.formatName, environment: .current)
+            {
+                let prefetchStore = LiveHLSSegmentPrefetchStore()
+                let rewritten = LiveHLSManifestRewriter.rewrite(
+                    playlistText: winnerPlaylist.playlistText,
+                    resolvedPlaylistURL: winnerPlaylist.finalURL,
+                    maxPrefetchMediaSegments: LiveHLSLocalPrefetchPolicy.startupPrefetchMediaSegments,
+                    registerPlaylist: { $0.absoluteString },
+                    registerResource: { url, _ in url.absoluteString })
+                if rewritten.isFMP4MediaPlaylist && !rewritten.prefetchTargets.isEmpty {
+                    let fetcher = URLSessionLiveHLSFetcher(session: streamingSession, ownsSession: false)
+                    for target in rewritten.prefetchTargets {
+                        let targetURL = target.url
+                        let isInit = target.isInit
+                        await prefetchStore.schedulePrefetch(url: targetURL, isInit: isInit) {
+                            let res = try await fetcher.fetch(url: targetURL, headers: headers, timeout: 5.0)
+                            guard (200...299).contains(res.statusCode), !res.data.isEmpty else {
+                                throw URLError(.badServerResponse)
+                            }
+                            return (
+                                res.data,
+                                LiveHLSLocalPrefetchProxy.resolvedSegmentContentType(
+                                    url: targetURL, headerType: res.contentType)
+                            )
+                        }
+                    }
+                }
+                warmStartup = LiveHLSWarmStartupPayload(playlist: winnerPlaylist, prefetchStore: prefetchStore)
+            }
+
             return PreloadedLiveStreamResult(
                 candidates: probeOutcome.candidates,
                 playableQualities: streamResult.playableQualities,
                 headers: headers,
                 probedWinnerHost: probeOutcome.winnerHost,
                 probedCount: probeOutcome.probedCount,
-                probeElapsedMilliseconds: probeOutcome.elapsedMilliseconds)
+                probeElapsedMilliseconds: probeOutcome.elapsedMilliseconds,
+                warmStartup: warmStartup)
         }
     }
 
@@ -988,7 +1066,9 @@ struct PreloadedLiveStreamResult {
             now.timeIntervalSince(entry.startedAt) >= LivePlaybackPolicy.preloadCacheLifetimeSeconds ? key : nil
         }
         for key in expiredKeys {
-            entries.removeValue(forKey: key)?.task.cancel()
+            if let removed = entries.removeValue(forKey: key) {
+                discardEntry(removed)
+            }
         }
     }
 
@@ -996,7 +1076,9 @@ struct PreloadedLiveStreamResult {
         guard entries.count > maxEntries else { return }
         let sortedKeys = entries.sorted { $0.value.startedAt < $1.value.startedAt }.map(\.key)
         for key in sortedKeys.prefix(entries.count - maxEntries) {
-            entries.removeValue(forKey: key)?.task.cancel()
+            if let removed = entries.removeValue(forKey: key) {
+                discardEntry(removed)
+            }
         }
     }
 }

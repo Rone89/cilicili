@@ -488,7 +488,7 @@ struct LiveStreamQualityMenuItem: Identifiable, Hashable {
                 message: "source=liveV2 candidates=\(candidates.count) q=\(selectedCandidate.currentQN ?? 0)")
             triedSlowStartupHosts.removeAll()
             remainingSlowStartupRouteSwitches = LivePlaybackPolicy.maxSlowStartupRouteSwitches
-            installPlayer(for: selectedCandidate, generation: generation)
+            installPlayer(for: selectedCandidate, generation: generation, warmStartup: preloaded.warmStartup)
             if let playerViewModel {
                 scheduleRoomMetadataLoad(
                     roomID: resolvedRoomID, playerViewModel: playerViewModel, candidate: selectedCandidate,
@@ -696,7 +696,7 @@ struct LiveStreamQualityMenuItem: Identifiable, Hashable {
             streamFallbackMessage = "正在刷新到直播最新进度"
             triedSlowStartupHosts.removeAll()
             remainingSlowStartupRouteSwitches = LivePlaybackPolicy.maxSlowStartupRouteSwitches
-            installPlayer(for: candidate, generation: generation)
+            installPlayer(for: candidate, generation: generation, warmStartup: preloaded.warmStartup)
             state = .loaded
             playerViewModel?.play()
         } catch {
@@ -705,7 +705,7 @@ struct LiveStreamQualityMenuItem: Identifiable, Hashable {
         }
     }
     func installPlayer(for candidate: LiveStreamURLCandidate, generation: Int, allowSlowStartupRouteSwitch: Bool =
-        true) {
+        true, warmStartup: LiveHLSWarmStartupPayload? = nil) {
         guard isCurrentLoad(generation) else { return }
         startupWatchdogTask?.cancel()
         slowStartupRouteSwitchTask?.cancel()
@@ -730,13 +730,14 @@ struct LiveStreamQualityMenuItem: Identifiable, Hashable {
                 return other.url
             }
             : []
+        let resolvedWarmStartup = (warmStartup?.playlist.requestedURL == candidate.url) ? warmStartup : nil
         let viewModel = PlayerStateViewModel(videoURL: playbackContentMode == .video ? candidate.url : nil,
             audioURL: playbackContentMode == .audioOnly ? candidate.url : nil, videoStream: nil, audioStream: nil,
             title: title, authorName: anchorName, referer: "https://live.bilibili.com/\(roomID)", isLiveStream: true,
             isLiveHLS: candidate.isLikelyHLS, liveHLSFormat: candidate.formatName, metricsID: "live-\(roomID)",
             httpHeaders: streamHTTPHeaders.isEmpty ? nil : streamHTTPHeaders, artworkURL: displayCoverImageURL,
             playbackContentMode: playbackContentMode, liveFallbackURLs: siblingLiveHLSFallbackURLs,
-            engine: DefaultPlayerRenderingEngine.make())
+            liveWarmStartup: resolvedWarmStartup, engine: DefaultPlayerRenderingEngine.make())
         viewModel.onPlaybackFailure = { [weak self] message in
             self?.handlePlaybackFailure(message: message, generation: generation)
         }
@@ -844,7 +845,7 @@ struct LiveStreamQualityMenuItem: Identifiable, Hashable {
                 selectedCandidate.currentQN != qn ? "该画质暂不可用，已切到 \(currentQualityTitle ?? "可用画质")" : nil
             triedSlowStartupHosts.removeAll()
             remainingSlowStartupRouteSwitches = LivePlaybackPolicy.maxSlowStartupRouteSwitches
-            installPlayer(for: selectedCandidate, generation: generation)
+            installPlayer(for: selectedCandidate, generation: generation, warmStartup: preloaded.warmStartup)
             state = .loaded
             playerViewModel?.play()
         } catch {

@@ -232,6 +232,86 @@ final class LiveHLSLocalPrefetchProxyTests: XCTestCase {
         XCTAssertEqual(fetcher.fetchCount(for: seg2URL), 1, "seg2.m4s should be fetched upstream exactly once")
         XCTAssertEqual(fetcher.fetchCount(for: seg3URL), 1, "seg3.m4s should be fetched upstream exactly once")
     }
+
+    func testLiveHLSLocalPrefetchProxyReusesWarmStartupPlaylistAndPrewarmedSegmentsWithoutDuplicatePlaylistFetch() async throws {
+        let playlistURL = URL(string: "https://warm-cdn.example.com/live/master.m3u8?token=abc")!
+        let initURL = URL(string: "https://warm-cdn.example.com/live/init.mp4")!
+        let seg1URL = URL(string: "https://warm-cdn.example.com/live/seg1.m4s")!
+        let seg2URL = URL(string: "https://warm-cdn.example.com/live/seg2.m4s")!
+        let seg3URL = URL(string: "https://warm-cdn.example.com/live/seg3.m4s")!
+        let seg4URL = URL(string: "https://warm-cdn.example.com/live/seg4.m4s")!
+        let playlistText = """
+            #EXTM3U
+            #EXT-X-VERSION:7
+            #EXT-X-TARGETDURATION:2
+            #EXT-X-MAP:URI="init.mp4"
+            #EXTINF:2.0,
+            seg1.m4s
+            #EXTINF:2.0,
+            seg2.m4s
+            #EXTINF:2.0,
+            seg3.m4s
+            #EXTINF:2.0,
+            seg4.m4s
+            """
+        let initData = Data("warm-init".utf8)
+        let seg2Data = Data("warm-seg2".utf8)
+        let seg3Data = Data("warm-seg3".utf8)
+        let seg4Data = Data("warm-seg4".utf8)
+
+        let fetcher = MockLiveHLSFetcher(responses: [
+            playlistURL: LiveHLSUpstreamResponse(
+                data: Data(playlistText.utf8), finalURL: playlistURL, statusCode: 200,
+                contentType: "application/vnd.apple.mpegurl"),
+            initURL: LiveHLSUpstreamResponse(data: initData, finalURL: initURL, statusCode: 200, contentType: "video/mp4"),
+            seg1URL: LiveHLSUpstreamResponse(data: Data("warm-seg1".utf8), finalURL: seg1URL, statusCode: 200, contentType: "video/mp4"),
+            seg2URL: LiveHLSUpstreamResponse(data: seg2Data, finalURL: seg2URL, statusCode: 200, contentType: "video/mp4"),
+            seg3URL: LiveHLSUpstreamResponse(data: seg3Data, finalURL: seg3URL, statusCode: 200, contentType: "video/mp4"),
+            seg4URL: LiveHLSUpstreamResponse(data: seg4Data, finalURL: seg4URL, statusCode: 200, contentType: "video/mp4"),
+        ])
+
+        let prefetchStore = LiveHLSSegmentPrefetchStore()
+        for (url, isInit, data) in [(initURL, true, initData), (seg2URL, false, seg2Data), (seg3URL, false, seg3Data), (seg4URL, false, seg4Data)] {
+            await prefetchStore.schedulePrefetch(url: url, isInit: isInit) { (data, "video/mp4") }
+        }
+        try await Task.sleep(for: .milliseconds(30))
+
+        let warmStartup = LiveHLSWarmStartupPayload(
+            playlist: LiveHLSWarmPlaylist(
+                requestedURL: playlistURL, finalURL: playlistURL, playlistText: playlistText,
+                fetchedAt: CACurrentMediaTime()),
+            prefetchStore: prefetchStore)
+
+        let proxy = try LiveHLSLocalPrefetchProxy(
+            primaryURL: playlistURL, fallbackURLs: [], headers: ["Referer": "https://live.bilibili.com/1"],
+            metricsID: "live-warm-test", warmStartup: warmStartup, fetcher: fetcher)
+        let localPlaylistURL = try await proxy.start()
+        defer { proxy.stop() }
+
+        let session = URLSession(configuration: .ephemeral)
+        let (firstPlaylistData, _) = try await session.data(from: localPlaylistURL)
+        let firstPlaylist = try XCTUnwrap(String(data: firstPlaylistData, encoding: .utf8))
+        XCTAssertEqual(fetcher.fetchCount(for: playlistURL), 0, "First playlist GET should reuse probed M3U8")
+
+        let lines = firstPlaylist.components(separatedBy: .newlines)
+        let initPath = try XCTUnwrap(lines.first { $0.hasPrefix("#EXT-X-MAP:URI=") })
+            .replacingOccurrences(of: "#EXT-X-MAP:URI=\"", with: "").replacingOccurrences(of: "\"", with: "")
+        let segmentPaths = lines.filter { $0.hasPrefix("/seg/") }
+        XCTAssertEqual(segmentPaths.count, 4)
+
+        let baseURL = localPlaylistURL.deletingLastPathComponent()
+        let (gotInit, _) = try await session.data(from: baseURL.appendingPathComponent(String(initPath.dropFirst())))
+        let (gotSeg2, _) = try await session.data(from: baseURL.appendingPathComponent(String(segmentPaths[1].dropFirst())))
+        XCTAssertEqual(gotInit, initData)
+        XCTAssertEqual(gotSeg2, seg2Data)
+
+        let metrics = await proxy.metricsSnapshot()
+        XCTAssertEqual(metrics.onDemandMisses, 0)
+        XCTAssertGreaterThanOrEqual(metrics.cacheHits + metrics.coalescedHits, 2)
+
+        _ = try await session.data(from: localPlaylistURL)
+        XCTAssertEqual(fetcher.fetchCount(for: playlistURL), 1, "Second playlist GET should fetch live refresh from upstream")
+    }
 }
 
 private final class MockLiveHLSFetcher: LiveHLSUpstreamFetcher, @unchecked Sendable {

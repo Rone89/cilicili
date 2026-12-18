@@ -8,11 +8,13 @@ import os
 /// original remote stream URL directly.
 nonisolated enum LiveHLSLocalPrefetchPolicy {
     static let maxPrefetchMediaSegments = 2
-    static let maxPrefetchConcurrency = 2
+    static let startupPrefetchMediaSegments = 3
+    static let maxPrefetchConcurrency = 4
     static let maxCachedEntries = 14
     static let maxCachedBytes = 24 * 1024 * 1024
     static let mediaSegmentTTL: TimeInterval = 30
     static let initSegmentTTL: TimeInterval = 120
+    static let warmPlaylistTTL: TimeInterval = 3.0
 
     static func shouldUsePrefetchProxy(
         url: URL,
@@ -288,18 +290,47 @@ nonisolated protocol LiveHLSUpstreamFetcher: Sendable {
     func fetch(url: URL, headers: [String: String], timeout: TimeInterval) async throws -> LiveHLSUpstreamResponse
 }
 
-nonisolated final class URLSessionLiveHLSFetcher: LiveHLSUpstreamFetcher, @unchecked Sendable {
-    private let session: URLSession
+nonisolated struct LiveHLSWarmPlaylist: Equatable, Sendable {
+    let requestedURL: URL
+    let finalURL: URL
+    let playlistText: String
+    let fetchedAt: CFTimeInterval
+}
 
-    init() {
+nonisolated struct LiveHLSWarmStartupPayload: Equatable, Sendable {
+    let playlist: LiveHLSWarmPlaylist
+    let prefetchStore: LiveHLSSegmentPrefetchStore
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.playlist == rhs.playlist && lhs.prefetchStore === rhs.prefetchStore
+    }
+}
+
+nonisolated final class URLSessionLiveHLSFetcher: LiveHLSUpstreamFetcher, @unchecked Sendable {
+    static let shared = URLSessionLiveHLSFetcher(ownsSession: false)
+
+    private let session: URLSession
+    private let ownsSession: Bool
+
+    var underlyingSession: URLSession { session }
+
+    init(ownsSession: Bool = true) {
         let config = BiliURLSessionFactory.makePlaybackStreamingConfiguration()
         config.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
         config.urlCache = nil
         self.session = URLSession(configuration: config)
+        self.ownsSession = ownsSession
+    }
+
+    init(session: URLSession, ownsSession: Bool = false) {
+        self.session = session
+        self.ownsSession = ownsSession
     }
 
     deinit {
-        session.invalidateAndCancel()
+        if ownsSession {
+            session.invalidateAndCancel()
+        }
     }
 
     func fetch(url: URL, headers: [String: String], timeout: TimeInterval) async throws -> LiveHLSUpstreamResponse {
@@ -510,6 +541,7 @@ nonisolated final class LiveHLSLocalPrefetchProxy: @unchecked Sendable {
         var playlistByPath: [String: URL] = [:]
         var playlistRequestCount: Int = 0
         var resourceOrder: [String] = []
+        var initialWarmPlaylist: LiveHLSWarmPlaylist? = nil
     }
 
     private let listener: NWListener
@@ -532,15 +564,19 @@ nonisolated final class LiveHLSLocalPrefetchProxy: @unchecked Sendable {
         fallbackURLs: [URL] = [],
         headers: [String: String],
         metricsID: String,
-        fetcher: any LiveHLSUpstreamFetcher = URLSessionLiveHLSFetcher()
+        warmStartup: LiveHLSWarmStartupPayload? = nil,
+        fetcher: any LiveHLSUpstreamFetcher = URLSessionLiveHLSFetcher.shared
     ) throws {
         self.listener = try NWListener(using: HLSLoopbackEndpointPolicy.tcpListenerParameters(), on: .any)
         self.queue = DispatchQueue(label: "cc.bili.local-live-hls", qos: .userInitiated)
         self.headers = headers
         self.metricsID = metricsID
         self.healthTracker = LiveHLSNodeHealthTracker(candidates: [primaryURL] + fallbackURLs)
-        self.prefetchStore = LiveHLSSegmentPrefetchStore()
+        self.prefetchStore = warmStartup?.prefetchStore ?? LiveHLSSegmentPrefetchStore()
         self.fetcher = fetcher
+        if let warmPlaylist = warmStartup?.playlist {
+            self.routeLock.withLock { $0.initialWarmPlaylist = warmPlaylist }
+        }
     }
 
     deinit {
@@ -698,8 +734,62 @@ nonisolated final class LiveHLSLocalPrefetchProxy: @unchecked Sendable {
     }
 
     private func servePlaylist(explicitURL: URL?, request: HLSProxyRequest, to connection: NWConnection) async {
-        routeLock.withLock { $0.playlistRequestCount += 1 }
+        let (requestNumber, warmPlaylist): (Int, LiveHLSWarmPlaylist?) = routeLock.withLock { state in
+            state.playlistRequestCount += 1
+            let warm = (explicitURL == nil && state.playlistRequestCount == 1) ? state.initialWarmPlaylist : nil
+            if explicitURL == nil && state.playlistRequestCount == 1 {
+                state.initialWarmPlaylist = nil
+            }
+            return (state.playlistRequestCount, warm)
+        }
+        let prefetchCount =
+            (explicitURL == nil && requestNumber == 1)
+            ? LiveHLSLocalPrefetchPolicy.startupPrefetchMediaSegments
+            : LiveHLSLocalPrefetchPolicy.maxPrefetchMediaSegments
         let candidates = explicitURL.map { [$0] } ?? healthTracker.orderedCandidates()
+
+        if let warm = warmPlaylist,
+            candidates.first == warm.requestedURL,
+            CACurrentMediaTime() - warm.fetchedAt <= LiveHLSLocalPrefetchPolicy.warmPlaylistTTL,
+            warm.playlistText.contains("#EXTM3U")
+        {
+            healthTracker.recordSuccess(url: warm.requestedURL, elapsedMilliseconds: 0)
+            let rewritten = LiveHLSManifestRewriter.rewrite(
+                playlistText: warm.playlistText,
+                resolvedPlaylistURL: warm.finalURL,
+                maxPrefetchMediaSegments: prefetchCount,
+                registerPlaylist: { [weak self] url in
+                    self?.registerPlaylistRoute(for: url) ?? url.absoluteString
+                },
+                registerResource: { [weak self] url, isInit in
+                    self?.registerResourceRoute(for: url, isInit: isInit) ?? url.absoluteString
+                })
+            if rewritten.isFMP4MediaPlaylist {
+                for target in rewritten.prefetchTargets {
+                    let targetURL = target.url
+                    let isInit = target.isInit
+                    let fetcher = self.fetcher
+                    let headers = self.headers
+                    await prefetchStore.schedulePrefetch(url: targetURL, isInit: isInit) {
+                        let res = try await fetcher.fetch(url: targetURL, headers: headers, timeout: 5.0)
+                        guard (200...299).contains(res.statusCode), !res.data.isEmpty else {
+                            throw URLError(.badServerResponse)
+                        }
+                        return (res.data, Self.resolvedSegmentContentType(url: targetURL, headerType: res.contentType))
+                    }
+                }
+            }
+            let ageMs = max(0, Int(((CACurrentMediaTime() - warm.fetchedAt) * 1_000).rounded()))
+            PlayerMetricsLog.logger.info(
+                "[LiveHLSProxy] warmPlaylistHit id=\(self.metricsID, privacy: .public) ageMs=\(ageMs, privacy: .public)"
+            )
+            let body = Data(rewritten.rewrittenPlaylist.utf8)
+            sendBody(
+                body, contentType: "application/vnd.apple.mpegurl", request: request,
+                extraHeaders: [("Cache-Control", "no-store")], to: connection)
+            return
+        }
+
         var lastStatus = 502
 
         for candidateURL in candidates {
@@ -720,6 +810,7 @@ nonisolated final class LiveHLSLocalPrefetchProxy: @unchecked Sendable {
                 let rewritten = LiveHLSManifestRewriter.rewrite(
                     playlistText: playlistText,
                     resolvedPlaylistURL: response.finalURL,
+                    maxPrefetchMediaSegments: prefetchCount,
                     registerPlaylist: { [weak self] url in
                         self?.registerPlaylistRoute(for: url) ?? url.absoluteString
                     },
@@ -816,7 +907,7 @@ nonisolated final class LiveHLSLocalPrefetchProxy: @unchecked Sendable {
         }
     }
 
-    private static func resolvedSegmentContentType(url: URL, headerType: String) -> String {
+    static func resolvedSegmentContentType(url: URL, headerType: String) -> String {
         let trimmed = headerType.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty, trimmed.lowercased() != "application/octet-stream" { return trimmed }
         let ext = url.pathExtension.lowercased()

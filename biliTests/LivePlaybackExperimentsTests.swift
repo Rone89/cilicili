@@ -212,6 +212,69 @@ import XCTest
         XCTAssertEqual(outcome.candidates.first?.url.host, "fast.example.com")
         XCTAssertEqual(outcome.candidates.last?.url.host, "dead.example.com")
         XCTAssertEqual(outcome.failedCandidates.map(\.url.host), ["dead.example.com"])
+        XCTAssertEqual(outcome.winnerPlaylist?.requestedURL, fast.url)
+        XCTAssertEqual(outcome.winnerPlaylist?.playlistText.contains("#EXTM3U"), true)
+    }
+    func testLiveRoomPreloadCenterBuildsWarmStartupAndPrewarmsInitAndThreeSegments() async throws {
+        LiveRoomPreloadCenter.shared.reset()
+        LiveStreamStartupHealthMemory.shared.reset()
+        defer {
+            LiveRoomPreloadCenter.shared.reset()
+            LiveStreamStartupHealthMemory.shared.reset()
+            LiveFastProbeStubURLProtocol.handler = nil
+        }
+        let lock = NSLock()
+        var fetchedPaths: [String] = []
+        let m3u8 = """
+            #EXTM3U
+            #EXT-X-VERSION:7
+            #EXT-X-MAP:URI="init.mp4"
+            #EXTINF:2.0,
+            seg1.m4s
+            #EXTINF:2.0,
+            seg2.m4s
+            #EXTINF:2.0,
+            seg3.m4s
+            #EXTINF:2.0,
+            seg4.m4s
+            """
+        LiveFastProbeStubURLProtocol.handler = { request in
+            let url = request.url!
+            lock.withLock { fetchedPaths.append(url.path) }
+            if url.path.contains("getRoomPlayInfo") {
+                let body = """
+                    {"code":0,"data":{"playurl_info":{"playurl":{"g_qn_desc":[{"qn":400,"desc":"蓝光"}],"stream":[{"protocol_name":"http_hls","format":[{"format_name":"fmp4","codec":[{"codec_name":"avc","current_qn":400,"accept_qn":[400],"base_url":"/live/index.m3u8","url_info":[{"host":"https://warm-live.example.com","extra":"?n=1"},{"host":"https://slow-live.example.com","extra":"?n=2"}]}]}]}]}}}}
+                    """
+                return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(body.utf8), 5)
+            }
+            if url.path.hasSuffix(".m3u8") {
+                let delay: UInt64 = url.host == "warm-live.example.com" ? 5 : 400
+                return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(m3u8.utf8), delay)
+            }
+            return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data("bytes".utf8), 5)
+        }
+        let defaultsName = "LiveWarmPreloadTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: defaultsName)!
+        defer { defaults.removePersistentDomain(forName: defaultsName) }
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [LiveFastProbeStubURLProtocol.self]
+        let api = BiliAPIClient(
+            session: URLSession(configuration: config),
+            sessionStore: SessionStore(keychain: KeychainStore.inMemory(service: defaultsName)),
+            libraryStore: LibraryStore(userDefaults: defaults),
+            homeRecommendDiagnosticsStore: .shared)
+
+        LiveRoomPreloadCenter.shared.beginPreload(roomID: 97531, quality: 400, api: api)
+        let claimed = try await LiveRoomPreloadCenter.shared.claimOrFetch(roomID: 97531, quality: 400, api: api)
+        XCTAssertNotNil(claimed.warmStartup)
+        XCTAssertEqual(claimed.warmStartup?.playlist.requestedURL.host, "warm-live.example.com")
+        try await Task.sleep(for: .milliseconds(80))
+        let paths = lock.withLock { fetchedPaths }
+        XCTAssertTrue(paths.contains("/live/init.mp4"))
+        XCTAssertTrue(paths.contains("/live/seg2.m4s"))
+        XCTAssertTrue(paths.contains("/live/seg3.m4s"))
+        XCTAssertTrue(paths.contains("/live/seg4.m4s"))
+        XCTAssertFalse(paths.contains("/live/seg1.m4s"))
     }
     func testLiveRoomPreloadCenterDeduplicatesFetchAndPromotesFastestNode() async throws {
         LiveRoomPreloadCenter.shared.reset()
