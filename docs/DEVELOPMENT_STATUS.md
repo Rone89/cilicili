@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 本地处于 `2.2.3`（Build `1043`，含 iPad `.tabBarOnly` 修复、观看记录分类筛选/日期分组/单条删除及直播深度优化方案 B 剩余项本地提交，未推送远端）；远端 `origin/main` 与标签 `v2.2.3` 位于 Build `1040`
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 本地处于 `2.2.3`（Build `1044`，含 iPad `.tabBarOnly` 修复、观看记录分类筛选/日期分组/单条删除、直播深度优化方案 B 剩余项及双栏视频详情评论栏底部工具条/安全区优化本地提交，未推送远端）；远端 `origin/main` 与标签 `v2.2.3` 位于 Build `1040`
 - **最新已发布版本**：`2.2.3`（Build `1040`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.3
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`24.15 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`482b62ebe6569c1cba7b6ac7633729d641bce306ae8a77e8f9dbd914ea6cff86`）
 - **开发环境与约束**：
@@ -16,6 +16,25 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.3）
+
+### 本轮更新（2026-12-19：iPad 双栏评论栏底部渐隐遮罩、安全区与窄栏占位优化，Build 1044）
+- **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1044`。
+- **排查结论**：
+  - 像素核验用户截图确认右侧「评论」标题与下方头像均对齐在分栏线右侧 `16pt`（贴线错觉来自左侧视频边缘被裁剪的白色弹幕），真实问题在于底部 `VideoDetailSplitColumnBottomToolbar` 缺少底部渐隐遮罩（且 `showsBottomEdgeEffect: false`）、未计入 Home Indicator 底部安全区、左右内边距为 `14pt`（与评论列表 `16pt` 不一致），以及窄分栏下「571条评论，加入评论大军……」被截断。
+- **已实现改动**：
+  1. **统一策略 `VideoDetailSplitCommentsChromePolicy`**（`bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellContentView.swift`）：
+     - 统一管理控件高度（`44pt`）、顶部间距（`8pt`）、底部安全区留白（`max(bottomSafeArea, 16)`）、渐隐遮罩高度（`toolbarOccupiedHeight + 28pt`）、评论滚动 `bottomInset`（`toolbarOccupiedHeight + 16pt`，竖栏模式保留 `max(bottomSafeArea, 16)`）及水平对齐（`max(standardHorizontalInset, 16)`）。
+     - 新增 `composerPlaceholder(...)`：分栏宽度 `< 380pt` 时精简为 `"\(countText)条评论 · 写评论"`（零评论时为 `"写评论"`），`>= 380pt` 保留完整文案，避免截断。
+  2. **底部渐隐遮罩与安全区/对齐修复**（`VideoDetailShellContentView.swift`、`bili/Sources/Features/VideoDetail/VideoDetailSwiftUIContainer.swift`）：
+     - 为 `VideoDetailSplitColumnBottomToolbar` 增加与 `VideoDetailTheme.background` 一致的渐进式 `LinearGradient` 底部遮罩（`0 -> 0.48 -> 0.86 -> 0.96`，`.allowsHitTesting(false)`），解决评论文字穿透液态玻璃胶囊的问题；保持图标全单色 `.primary`。
+     - 传入 `horizontalPadding: contentHorizontalInset`、`bottomSafeArea: max(model.rootSafeAreaInsets.bottom, 0)` 与 `columnWidth: layout.contentFrame.width`，使 `<` 与 `弹+` 与评论头像/点赞列严格对齐并避开 Home Indicator。
+  3. **补充单元测试**（`biliTests/AdaptiveLayoutAndPlayerIdentityTests.swift`）：
+     - 新增 `testVideoDetailSplitCommentsChromePolicyClearsHomeIndicatorAndCompactsNarrowPlaceholder`。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1044`）：
+  - **单元测试**（`iPhone Duo` 模拟器，iOS 27.1，`-parallel-testing-enabled NO`）：`AdaptiveLayoutAndPlayerIdentityTests` 双栏定向 4/4、`AppleHIGPartThirteenCraftTests` 4/4、`VideoDetailCompactPageSelectorTests` 16/16，共 **24/24 PASSED**（`EXIT=0`，0 新增告警）。
+  - **顺带发现既有问题（未在本轮修改）**：`AdaptiveLayoutPolicy.feedGridColumnCount`（`bili/Sources/DesignSystem/AdaptiveLayoutPolicy.swift:124`）调用 `duoAdjustedGridColumns` 时未传入 `userInterfaceIdiom`，导致 `1366×1024` 大屏 iPad 横屏被误判为 Duo 展开屏而将首页与动态 5 列压成 4 列（对应既有失败 `testHomeFeedLayoutMetricsAdaptsColumnsWithoutAffectingCompact`、`testDynamicWaterfallColumnCountAdaptsAcrossPhoneDuoAndIPadWidths`）；另外 `testCancelledCommentReplyLoadResetsToIdleAndAutoLoadsOnRetry` 为既有失败。
+- **待设备目视验收**：
+  - 待安装 Build `2.2.3 (1044)` 到真机 `RCe2027` 或在 iPad 实机/模拟器验收双栏评论栏底部渐隐遮罩、Home Indicator 避让、窄栏占位文案以及顺带验收 Build `1041`–`1043` 的各项改动。
 
 ### 本轮更新（2026-12-18：直播加载深度优化方案 B 剩余项，Build 1043）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1043`。

@@ -1765,9 +1765,9 @@ struct VideoRotationFrameReportFloatingWindow: View {
                         viewModel: viewModel, state: model.contentState,
                         standardHorizontalInset: contentHorizontalInset,
                         topSafeArea: max(model.rootSafeAreaInsets.top, 0),
-                        bottomInset: usesVerticalRailInSplit
-                            ? max(model.rootSafeAreaInsets.bottom, 16)
-                            : max(model.rootSafeAreaInsets.bottom, 20) + 68,
+                        bottomInset: VideoDetailSplitCommentsChromePolicy.commentsBottomInset(
+                            bottomSafeArea: max(model.rootSafeAreaInsets.bottom, 0),
+                            usesVerticalRail: usesVerticalRailInSplit),
                         onOpenCommentComposer: onOpenCommentComposer, onReply: onReply,
                         onReplyInThread: onReplyInThread, openVideoOwnerRoute: openVideoOwnerRoute
                     ).frame(width: layout.contentFrame.width, height: layout.contentFrame.height)
@@ -1869,7 +1869,11 @@ struct VideoRotationFrameReportFloatingWindow: View {
                 if isTwoColumnSplit, !usesVerticalRailInSplit, !model.contentState.hidesBottomToolbar {
                     VideoDetailSplitColumnBottomToolbar(
                         commentsStore: viewModel.commentsRenderStore,
-                        navigationHistory: model.navigationHistory, onNavigateBack: onNavigateBack,
+                        navigationHistory: model.navigationHistory,
+                        horizontalPadding: contentHorizontalInset,
+                        bottomSafeArea: max(model.rootSafeAreaInsets.bottom, 0),
+                        columnWidth: layout.contentFrame.width,
+                        onNavigateBack: onNavigateBack,
                         onOpenCommentComposer: { onOpenCommentComposer(nil) },
                         onOpenDanmakuComposer: onOpenDanmakuComposer
                     ).frame(width: layout.contentFrame.width).frame(

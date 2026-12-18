@@ -1751,30 +1751,98 @@ struct VideoDetailSplitCommentsPane: View {
     }
 }
 
+nonisolated enum VideoDetailSplitCommentsChromePolicy: Sendable {
+    static let controlHeight: CGFloat = 44
+    static let topPadding: CGFloat = 8
+    static let minimumBottomPadding: CGFloat = 16
+    static let extraScrollClearance: CGFloat = 16
+    static let scrimFadeAboveToolbar: CGFloat = 28
+    static let compactComposerColumnBreakpoint: CGFloat = 380
+
+    static func toolbarBottomPadding(bottomSafeArea: CGFloat) -> CGFloat {
+        max(max(bottomSafeArea, 0), minimumBottomPadding)
+    }
+
+    static func toolbarOccupiedHeight(bottomSafeArea: CGFloat) -> CGFloat {
+        topPadding + controlHeight + toolbarBottomPadding(bottomSafeArea: bottomSafeArea)
+    }
+
+    static func bottomScrimHeight(bottomSafeArea: CGFloat) -> CGFloat {
+        toolbarOccupiedHeight(bottomSafeArea: bottomSafeArea) + scrimFadeAboveToolbar
+    }
+
+    static func commentsBottomInset(bottomSafeArea: CGFloat, usesVerticalRail: Bool) -> CGFloat {
+        let normalizedSafeArea = max(bottomSafeArea, 0)
+        if usesVerticalRail {
+            return max(normalizedSafeArea, minimumBottomPadding)
+        }
+        return toolbarOccupiedHeight(bottomSafeArea: normalizedSafeArea) + extraScrollClearance
+    }
+
+    static func resolvedHorizontalPadding(for standardHorizontalInset: CGFloat) -> CGFloat {
+        max(standardHorizontalInset, 16)
+    }
+
+    static func composerPlaceholder(
+        replyCountText: String?, isInputDisabled: Bool = false, disabledPlaceholder: String? = nil,
+        columnWidth: CGFloat
+    ) -> String {
+        if isInputDisabled {
+            return CommentComposerAccessPolicy.resolvedComposerPlaceholder(
+                replyCountText: replyCountText, isInputDisabled: true,
+                disabledPlaceholder: disabledPlaceholder)
+        }
+        if columnWidth > 0, columnWidth < compactComposerColumnBreakpoint {
+            if let countText = CommentComposerAccessPolicy.normalizedActiveCountText(replyCountText) {
+                return "\(countText)条评论 · 写评论"
+            }
+            return "写评论"
+        }
+        return CommentComposerAccessPolicy.resolvedComposerPlaceholder(
+            replyCountText: replyCountText, isInputDisabled: false,
+            disabledPlaceholder: disabledPlaceholder)
+    }
+}
+
 struct VideoDetailSplitColumnBottomToolbar: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var commentsStore: VideoDetailCommentsRenderStore
     let navigationHistory: NavigationHistoryContext?
+    var horizontalPadding: CGFloat = 16
+    var bottomSafeArea: CGFloat = 0
+    var columnWidth: CGFloat = 0
     let onNavigateBack: () -> Void
     let onOpenCommentComposer: (() -> Void)?
     let onOpenDanmakuComposer: (() -> Void)?
     private var composerPlaceholder: String {
-        CommentComposerAccessPolicy.resolvedComposerPlaceholder(
+        VideoDetailSplitCommentsChromePolicy.composerPlaceholder(
             replyCountText: commentsStore.replyCountText,
             isInputDisabled: commentsStore.inputDisable,
-            disabledPlaceholder: commentsStore.inputDisableText)
+            disabledPlaceholder: commentsStore.inputDisableText,
+            columnWidth: columnWidth)
+    }
+    private var resolvedHorizontalPadding: CGFloat {
+        VideoDetailSplitCommentsChromePolicy.resolvedHorizontalPadding(for: horizontalPadding)
+    }
+    private var resolvedBottomPadding: CGFloat {
+        VideoDetailSplitCommentsChromePolicy.toolbarBottomPadding(bottomSafeArea: bottomSafeArea)
+    }
+    private var scrimHeight: CGFloat {
+        VideoDetailSplitCommentsChromePolicy.bottomScrimHeight(bottomSafeArea: bottomSafeArea)
     }
     var body: some View {
         GlassEffectContainer(spacing: 10) {
             HStack(spacing: 10) {
                 if let navigationHistory {
                     VideoDetailHistoryBackMenu(
-                        history: navigationHistory, onBack: onNavigateBack, circularControlSize: 44
+                        history: navigationHistory, onBack: onNavigateBack,
+                        circularControlSize: VideoDetailSplitCommentsChromePolicy.controlHeight
                     ).biliGlassEffect(interactive: true, in: Circle())
                 } else {
                     Button(action: onNavigateBack) {
                         Image(systemName: "chevron.backward").font(.system(size: 17, weight: .medium)).frame(
-                            width: 44, height: 44
+                            width: VideoDetailSplitCommentsChromePolicy.controlHeight,
+                            height: VideoDetailSplitCommentsChromePolicy.controlHeight
                         ).contentShape(Circle())
                     }.buttonStyle(.plain).foregroundStyle(.primary).tint(.primary).accessibilityLabel("返回")
                         .accessibilityIdentifier("video.detail.history-back").biliGlassEffect(
@@ -1805,7 +1873,11 @@ struct VideoDetailSplitColumnBottomToolbar: View {
                             }
                         }
                         .padding(.horizontal, 14)
-                        .frame(maxWidth: .infinity, minHeight: 44, maxHeight: 44)
+                        .frame(
+                            maxWidth: .infinity,
+                            minHeight: VideoDetailSplitCommentsChromePolicy.controlHeight,
+                            maxHeight: VideoDetailSplitCommentsChromePolicy.controlHeight
+                        )
                         .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
@@ -1820,13 +1892,33 @@ struct VideoDetailSplitColumnBottomToolbar: View {
                 }
                 if let onOpenDanmakuComposer {
                     Button(action: onOpenDanmakuComposer) {
-                        Image("DanmakuCompose").font(.system(size: 17, weight: .medium)).frame(width: 44, height: 44)
-                            .contentShape(Circle())
+                        Image("DanmakuCompose").font(.system(size: 17, weight: .medium)).frame(
+                            width: VideoDetailSplitCommentsChromePolicy.controlHeight,
+                            height: VideoDetailSplitCommentsChromePolicy.controlHeight
+                        ).contentShape(Circle())
                     }.buttonStyle(.plain).foregroundStyle(.primary).tint(.primary).accessibilityLabel("发弹幕")
                         .accessibilityIdentifier("video.detail.toolbar-danmaku").biliGlassEffect(
                             interactive: true, in: Circle())
                 }
-            }.padding(.horizontal, 14).padding(.top, 8).padding(.bottom, 16)
+            }
+            .padding(.horizontal, resolvedHorizontalPadding)
+            .padding(.top, VideoDetailSplitCommentsChromePolicy.topPadding)
+            .padding(.bottom, resolvedBottomPadding)
+        }
+        .background(alignment: .bottom) {
+            LinearGradient(
+                stops: [
+                    .init(color: VideoDetailTheme.background.opacity(0), location: 0),
+                    .init(color: VideoDetailTheme.background.opacity(0.48), location: 0.32),
+                    .init(color: VideoDetailTheme.background.opacity(0.86), location: 0.65),
+                    .init(color: VideoDetailTheme.background.opacity(0.96), location: 1),
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .frame(height: scrimHeight)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
         }
     }
 }

@@ -1494,6 +1494,40 @@ import XCTest
             "Modal sheets use automatic navigation bar background so iOS 26/27 `.soft` top scroll-edge blur renders properly"
         )
     }
+    func testVideoDetailSplitCommentsChromePolicyClearsHomeIndicatorAndCompactsNarrowPlaceholder() {
+        XCTAssertEqual(VideoDetailSplitCommentsChromePolicy.toolbarBottomPadding(bottomSafeArea: 0), 16)
+        XCTAssertEqual(VideoDetailSplitCommentsChromePolicy.toolbarBottomPadding(bottomSafeArea: 20), 20)
+        XCTAssertEqual(VideoDetailSplitCommentsChromePolicy.toolbarBottomPadding(bottomSafeArea: 34), 34)
+        XCTAssertEqual(VideoDetailSplitCommentsChromePolicy.toolbarOccupiedHeight(bottomSafeArea: 20), 72)
+        XCTAssertEqual(VideoDetailSplitCommentsChromePolicy.bottomScrimHeight(bottomSafeArea: 20), 100)
+        XCTAssertEqual(
+            VideoDetailSplitCommentsChromePolicy.commentsBottomInset(bottomSafeArea: 20, usesVerticalRail: false),
+            88)
+        XCTAssertEqual(
+            VideoDetailSplitCommentsChromePolicy.commentsBottomInset(bottomSafeArea: 0, usesVerticalRail: false),
+            84)
+        XCTAssertEqual(
+            VideoDetailSplitCommentsChromePolicy.commentsBottomInset(bottomSafeArea: 20, usesVerticalRail: true),
+            20)
+        XCTAssertEqual(VideoDetailSplitCommentsChromePolicy.resolvedHorizontalPadding(for: 14), 16)
+        XCTAssertEqual(VideoDetailSplitCommentsChromePolicy.resolvedHorizontalPadding(for: 24), 24)
+        XCTAssertEqual(
+            VideoDetailSplitCommentsChromePolicy.composerPlaceholder(
+                replyCountText: "571", columnWidth: 348),
+            "571条评论 · 写评论")
+        XCTAssertEqual(
+            VideoDetailSplitCommentsChromePolicy.composerPlaceholder(
+                replyCountText: "0", columnWidth: 348),
+            "写评论")
+        XCTAssertEqual(
+            VideoDetailSplitCommentsChromePolicy.composerPlaceholder(
+                replyCountText: "571", columnWidth: 420),
+            "571条评论，加入评论大军……")
+        XCTAssertEqual(
+            VideoDetailSplitCommentsChromePolicy.composerPlaceholder(
+                replyCountText: "571", isInputDisabled: true, disabledPlaceholder: "已关闭评论", columnWidth: 348),
+            "已关闭评论")
+    }
     private func makeLocalTestVideo() async throws -> URL {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(
             "adaptive-layout-probe-\(UUID().uuidString).mov")
