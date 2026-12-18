@@ -36,7 +36,7 @@
 - **已验证结果**（共享 `Xcode-27` 缓存，Build `1054`）：
   - **单元测试**（`iPhone Duo` 模拟器，iOS 27.1，`-parallel-testing-enabled NO`）：9 个目标测试集共 **176/176 PASSED**（`** TEST SUCCEEDED **`，0 失败）：`VideoStartupP0OptimizationTests`（12/12）、`PlayerFormalPlaybackConfigurationTests`（86/86）、`AVPlayerStartupPathOptimizationExperimentTests`（21/21）、`PlaybackStartupRequestSchedulingTests`（29/29）、`CloudHistoryStartupGateTests`（3/3）、`StartupResumeSeekOwnershipTests`（4/4）、`HLSBridgeRemoteFailureTests`（6/6）、`HLSPlaybackTransferSchedulerTests`（10/10）、`HLSCDNNetworkIsolationTests`（5/5）。
 - **待设备验收**：
-  - 待安装至真机 `RCe2027` 实机验收点击卡片瞬间出画（单槽位预解码池接管）、相关推荐/连播下一集切换速度，以及弱网下 `650ms` 降级限时表现。
+  - **真机 `RCe2027`**：已保持 Build `2.2.3 (1054)`（仅安装，未升级构建号）完成无签名 Release 编译，使用 `~/Desktop/18pm证书` 保留原包名 `nsk-1695.v-team.cn` 重签校验、无线安装并拉起运行（UDID `00008160-001C311028434036`）。待实机验收点击卡片瞬间出画（单槽位预解码池接管）、相关推荐/连播下一集切换速度，以及弱网下 `650ms` 降级限时表现。
 
 ### 本轮更新（2026-12-19：极致加载速度第一波——共享单端口 HLS 代理、推页前置加载、双 CDN 首片竞速与音频/TLS 预热，Build 1053）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1053`。
