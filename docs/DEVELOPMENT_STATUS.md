@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 本地处于 `2.2.3`（Build `1042`，含 iPad 根 `TabView` 改为 `.tabBarOnly` 修复及观看记录分类筛选/日期分组/单条删除升级本地提交，未推送远端）；远端 `origin/main` 与标签 `v2.2.3` 位于 Build `1040`
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 本地处于 `2.2.3`（Build `1043`，含 iPad `.tabBarOnly` 修复、观看记录分类筛选/日期分组/单条删除及直播深度优化方案 B 剩余项本地提交，未推送远端）；远端 `origin/main` 与标签 `v2.2.3` 位于 Build `1040`
 - **最新已发布版本**：`2.2.3`（Build `1040`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.3
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`24.15 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`482b62ebe6569c1cba7b6ac7633729d641bce306ae8a77e8f9dbd914ea6cff86`）
 - **开发环境与约束**：
@@ -16,6 +16,24 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.3）
+
+### 本轮更新（2026-12-18：直播加载深度优化方案 B 剩余项，Build 1043）
+- **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1043`。
+- **已实现改动**：
+  1. **扩展本地预取代理支持 HLS-TS**（`LiveHLSLocalPrefetchProxy.swift`、`LivePlaybackDiagnosticsSheet.swift`）：
+     - `LiveHLSLocalPrefetchPolicy.shouldUsePrefetchProxy` 放行 `fmp4` 与 `ts` 直播流（继续拦截 `flv`、点播、低电量、热限制与受限网络）。
+     - `LiveHLSManifestRewriter.RewriteResult` 新增 `isTransportStreamMediaPlaylist` 与 `isPrefetchableMediaPlaylist`，使 TS 直播流同样享受末尾分片预取、暖启动 M3U8 复用与多节点熔断。
+  2. **收紧首帧上游超时 + 分片级跨 CDN 节点即时切线**（`LiveHLSLocalPrefetchProxy.swift`）：
+     - 首帧阶段播放列表超时收紧至 `1.8s`（稳态 `3.2s`），首片超时收紧至 `2.5s`（稳态 `4.5s`）。
+     - 新增 `fallbackSegmentURLs(for:using:maxCount:)` 与 `fetchResourceWithFailover(remoteURL:timeout:allowsTransientRetry:)`；统一让 **预取任务与按需请求共用跨节点容灾**（修复单测捕获的“在途失败预取任务跳过容灾直接返回 502”竞态缺陷）。
+  3. **直播卡片与关注直播头像按下瞬间预热**（`AppLinkRouter.swift`、`RootTabView.swift`、`LiveFeedView.swift`、`DynamicView.swift`）：
+     - 新增 `@Entry var prewarmLiveRoomAction: ((LiveRoom) -> Void)?` 并在 `RootTabView` 统一注入 `beginLiveRoomPreload(_:)`；通过 `ButtonStyle` 监听 `configuration.isPressed` 在手指按下瞬间提前触发取流与探活，零滚动手势干扰。
+  4. **补充单元测试**（`biliTests/LiveHLSLocalPrefetchProxyTests.swift`）：
+     - 更新策略单测覆盖 `ts` 放行与 `flv`/`nil` 拦截；新增 `testLiveHLSLocalPrefetchProxyRewritesTSPlaylistAndFailsOverSegmentAcrossHosts` 端到端验证 TS 改写、预取、`video/mp2t` 响应与分片跨节点容灾。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1043`）：
+  - **单元测试**（`iPhone Duo` 模拟器，iOS 27.1）：`LiveHLSLocalPrefetchProxyTests`（6/6）、`LivePlaybackExperimentsTests`（22/22）、`LiveRoomPlaybackLifecycleTests`（11/11）及 `BiliAPIClientRequestContractTests` 直播取流定向用例（2/2）共 **41/41 PASSED**（`TEST SUCCEEDED`，0 失败）。
+- **待设备目视验收**：
+  - 待安装 Build `2.2.3 (1043)` 到真机 `RCe2027` 验收直播卡片按下预热、TS 直播间首帧与切线表现，以及顺带验收 Build `1042` 的观看记录升级与 Build `1041` 的 iPad `.tabBarOnly` 修复。
 
 ### 本轮更新（2026-12-18：观看记录分类筛选、日期分组与单条左滑删除，Build 1042）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1042`。

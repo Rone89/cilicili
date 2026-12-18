@@ -4,7 +4,7 @@ import QuartzCore
 import os
 
 /// Policy deciding when a live HLS stream should route through the local loopback
-/// fMP4 segment prefetch proxy. AirPlay / DLNA casting continues to resolve the
+/// fMP4 / TS segment prefetch proxy. AirPlay / DLNA casting continues to resolve the
 /// original remote stream URL directly.
 nonisolated enum LiveHLSLocalPrefetchPolicy {
     static let maxPrefetchMediaSegments = 2
@@ -15,6 +15,10 @@ nonisolated enum LiveHLSLocalPrefetchPolicy {
     static let mediaSegmentTTL: TimeInterval = 30
     static let initSegmentTTL: TimeInterval = 120
     static let warmPlaylistTTL: TimeInterval = 3.0
+    static let startupPlaylistTimeoutSeconds: TimeInterval = 1.8
+    static let steadyStatePlaylistTimeoutSeconds: TimeInterval = 3.2
+    static let startupSegmentTimeoutSeconds: TimeInterval = 2.5
+    static let steadyStateSegmentTimeoutSeconds: TimeInterval = 4.5
 
     static func shouldUsePrefetchProxy(
         url: URL,
@@ -23,9 +27,11 @@ nonisolated enum LiveHLSLocalPrefetchPolicy {
         formatName: String?,
         environment: PlaybackEnvironment
     ) -> Bool {
+        let normalizedFormat = formatName?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let isSupportedFormat = normalizedFormat == "fmp4" || normalizedFormat == "ts"
         guard isLiveStream,
             isLiveHLS,
-            formatName?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "fmp4",
+            isSupportedFormat,
             !environment.isLowPowerModeEnabled,
             !environment.isThermallyConstrained,
             environment.networkClass != .constrained
@@ -34,6 +40,34 @@ nonisolated enum LiveHLSLocalPrefetchPolicy {
         let host = (url.host ?? "").lowercased()
         guard !host.isEmpty, host != "127.0.0.1", host != "localhost", host != "::1" else { return false }
         return true
+    }
+
+    static func fallbackSegmentURLs(
+        for remoteURL: URL,
+        using orderedPlaylistCandidates: [URL],
+        maxCount: Int = 2
+    ) -> [URL] {
+        guard maxCount > 0,
+            let sourceHost = remoteURL.host?.lowercased(),
+            !sourceHost.isEmpty,
+            var sourceComponents = URLComponents(url: remoteURL, resolvingAgainstBaseURL: false)
+        else { return [] }
+        var seenHosts = Set<String>([sourceHost])
+        var result: [URL] = []
+        for candidate in orderedPlaylistCandidates {
+            guard let altHost = candidate.host?.lowercased(),
+                !altHost.isEmpty,
+                seenHosts.insert(altHost).inserted
+            else { continue }
+            sourceComponents.scheme = candidate.scheme ?? sourceComponents.scheme
+            sourceComponents.host = candidate.host
+            sourceComponents.port = candidate.port
+            if let altURL = sourceComponents.url {
+                result.append(altURL)
+                if result.count >= maxCount { break }
+            }
+        }
+        return result
     }
 }
 
@@ -150,9 +184,14 @@ nonisolated enum LiveHLSManifestRewriter {
         let rewrittenPlaylist: String
         let isMasterPlaylist: Bool
         let isFMP4MediaPlaylist: Bool
+        let isTransportStreamMediaPlaylist: Bool
         let initMapURL: URL?
         let mediaSegmentURLs: [URL]
         let prefetchTargets: [PrefetchTarget]
+
+        var isPrefetchableMediaPlaylist: Bool {
+            isFMP4MediaPlaylist || isTransportStreamMediaPlaylist
+        }
     }
 
     static func rewrite(
@@ -234,11 +273,15 @@ nonisolated enum LiveHLSManifestRewriter {
             let ext = url.pathExtension.lowercased()
             return ext == "m4s" || ext == "mp4" || ext == "m4a" || ext == "m4v"
         }
+        let hasTSSegments = mediaSegmentURLs.contains { url in
+            url.pathExtension.lowercased() == "ts"
+        }
         let isFMP4Media = !isMasterPlaylist && (initMapURL != nil || hasFMP4Segments)
+        let isTSMedia = !isMasterPlaylist && !isFMP4Media && hasTSSegments
 
         var prefetchTargets: [PrefetchTarget] = []
-        if isFMP4Media {
-            if let initMapURL {
+        if isFMP4Media || isTSMedia {
+            if isFMP4Media, let initMapURL {
                 prefetchTargets.append(PrefetchTarget(url: initMapURL, isInit: true))
             }
             if maxPrefetchMediaSegments > 0 && !mediaSegmentURLs.isEmpty {
@@ -252,6 +295,7 @@ nonisolated enum LiveHLSManifestRewriter {
             rewrittenPlaylist: outputLines.joined(separator: "\n"),
             isMasterPlaylist: isMasterPlaylist,
             isFMP4MediaPlaylist: isFMP4Media,
+            isTransportStreamMediaPlaylist: isTSMedia,
             initMapURL: initMapURL,
             mediaSegmentURLs: mediaSegmentURLs,
             prefetchTargets: prefetchTargets)
@@ -540,6 +584,7 @@ nonisolated final class LiveHLSLocalPrefetchProxy: @unchecked Sendable {
         var pathByPlaylistURL: [URL: String] = [:]
         var playlistByPath: [String: URL] = [:]
         var playlistRequestCount: Int = 0
+        var resourceRequestCount: Int = 0
         var resourceOrder: [String] = []
         var initialWarmPlaylist: LiveHLSWarmPlaylist? = nil
     }
@@ -742,10 +787,19 @@ nonisolated final class LiveHLSLocalPrefetchProxy: @unchecked Sendable {
             }
             return (state.playlistRequestCount, warm)
         }
+        let isStartupPlaylist = explicitURL == nil && requestNumber == 1
         let prefetchCount =
-            (explicitURL == nil && requestNumber == 1)
+            isStartupPlaylist
             ? LiveHLSLocalPrefetchPolicy.startupPrefetchMediaSegments
             : LiveHLSLocalPrefetchPolicy.maxPrefetchMediaSegments
+        let playlistTimeout =
+            isStartupPlaylist
+            ? LiveHLSLocalPrefetchPolicy.startupPlaylistTimeoutSeconds
+            : LiveHLSLocalPrefetchPolicy.steadyStatePlaylistTimeoutSeconds
+        let prefetchSegmentTimeout =
+            isStartupPlaylist
+            ? LiveHLSLocalPrefetchPolicy.startupSegmentTimeoutSeconds
+            : LiveHLSLocalPrefetchPolicy.steadyStateSegmentTimeoutSeconds
         let candidates = explicitURL.map { [$0] } ?? healthTracker.orderedCandidates()
 
         if let warm = warmPlaylist,
@@ -764,18 +818,14 @@ nonisolated final class LiveHLSLocalPrefetchProxy: @unchecked Sendable {
                 registerResource: { [weak self] url, isInit in
                     self?.registerResourceRoute(for: url, isInit: isInit) ?? url.absoluteString
                 })
-            if rewritten.isFMP4MediaPlaylist {
+            if rewritten.isPrefetchableMediaPlaylist {
                 for target in rewritten.prefetchTargets {
                     let targetURL = target.url
                     let isInit = target.isInit
-                    let fetcher = self.fetcher
-                    let headers = self.headers
-                    await prefetchStore.schedulePrefetch(url: targetURL, isInit: isInit) {
-                        let res = try await fetcher.fetch(url: targetURL, headers: headers, timeout: 5.0)
-                        guard (200...299).contains(res.statusCode), !res.data.isEmpty else {
-                            throw URLError(.badServerResponse)
-                        }
-                        return (res.data, Self.resolvedSegmentContentType(url: targetURL, headerType: res.contentType))
+                    await prefetchStore.schedulePrefetch(url: targetURL, isInit: isInit) { [weak self] in
+                        guard let self else { throw CancellationError() }
+                        return try await self.fetchResourceWithFailover(
+                            remoteURL: targetURL, timeout: prefetchSegmentTimeout, allowsTransientRetry: false)
                     }
                 }
             }
@@ -795,7 +845,7 @@ nonisolated final class LiveHLSLocalPrefetchProxy: @unchecked Sendable {
         for candidateURL in candidates {
             let start = CACurrentMediaTime()
             do {
-                let response = try await fetcher.fetch(url: candidateURL, headers: headers, timeout: 4.0)
+                let response = try await fetcher.fetch(url: candidateURL, headers: headers, timeout: playlistTimeout)
                 guard (200...299).contains(response.statusCode),
                     let playlistText = String(data: response.data, encoding: .utf8),
                     playlistText.contains("#EXTM3U")
@@ -818,20 +868,16 @@ nonisolated final class LiveHLSLocalPrefetchProxy: @unchecked Sendable {
                         self?.registerResourceRoute(for: url, isInit: isInit) ?? url.absoluteString
                     })
 
-                // Immediately prefetch init map + latest 2 fMP4 segments in the background so
+                // Immediately prefetch init map (for fMP4) + latest live-edge segments in the background so
                 // `AVPlayer`'s follow-up GET hits local memory or joins the in-flight transfer.
-                if rewritten.isFMP4MediaPlaylist {
+                if rewritten.isPrefetchableMediaPlaylist {
                     for target in rewritten.prefetchTargets {
                         let targetURL = target.url
                         let isInit = target.isInit
-                        let fetcher = self.fetcher
-                        let headers = self.headers
-                        await prefetchStore.schedulePrefetch(url: targetURL, isInit: isInit) {
-                            let res = try await fetcher.fetch(url: targetURL, headers: headers, timeout: 5.0)
-                            guard (200...299).contains(res.statusCode), !res.data.isEmpty else {
-                                throw URLError(.badServerResponse)
-                            }
-                            return (res.data, Self.resolvedSegmentContentType(url: targetURL, headerType: res.contentType))
+                        await prefetchStore.schedulePrefetch(url: targetURL, isInit: isInit) { [weak self] in
+                            guard let self else { throw CancellationError() }
+                            return try await self.fetchResourceWithFailover(
+                                remoteURL: targetURL, timeout: prefetchSegmentTimeout, allowsTransientRetry: false)
                         }
                     }
                 }
@@ -851,27 +897,64 @@ nonisolated final class LiveHLSLocalPrefetchProxy: @unchecked Sendable {
     private func serveResource(_ route: ResourceRoute, request: HLSProxyRequest, to connection: NWConnection) async {
         let remoteURL = route.remoteURL
         let isInit = route.isInit
-        let fetcher = self.fetcher
-        let headers = self.headers
+        let isStartupSegment = routeLock.withLock { state in
+            state.resourceRequestCount += 1
+            return state.resourceRequestCount <= 3
+        }
+        let timeout =
+            isStartupSegment
+            ? LiveHLSLocalPrefetchPolicy.startupSegmentTimeoutSeconds
+            : LiveHLSLocalPrefetchPolicy.steadyStateSegmentTimeoutSeconds
 
-        for attempt in 0..<2 {
+        do {
+            let segment = try await prefetchStore.fetchOrJoin(url: remoteURL, isInit: isInit) { [weak self] in
+                guard let self else { throw CancellationError() }
+                return try await self.fetchResourceWithFailover(remoteURL: remoteURL, timeout: timeout)
+            }
+            sendBody(segment.data, contentType: segment.contentType, request: request, extraHeaders: [], to: connection)
+            return
+        } catch {
+            sendError(502, reason: "Bad Gateway", to: connection)
+        }
+    }
+
+    private func fetchResourceWithFailover(
+        remoteURL: URL, timeout: TimeInterval, allowsTransientRetry: Bool = true
+    ) async throws -> (data: Data, contentType: String) {
+        let fallbackURLs = LiveHLSLocalPrefetchPolicy.fallbackSegmentURLs(
+            for: remoteURL, using: healthTracker.orderedCandidates())
+        let attempts = [remoteURL] + fallbackURLs
+        var lastError: Error = URLError(.badServerResponse)
+        for candidateURL in attempts {
+            let start = CACurrentMediaTime()
             do {
-                let segment = try await prefetchStore.fetchOrJoin(url: remoteURL, isInit: isInit) {
-                    let res = try await fetcher.fetch(url: remoteURL, headers: headers, timeout: 6.0)
-                    guard (200...299).contains(res.statusCode), !res.data.isEmpty else {
-                        throw URLError(.badServerResponse)
-                    }
-                    return (res.data, Self.resolvedSegmentContentType(url: remoteURL, headerType: res.contentType))
+                let res = try await fetcher.fetch(url: candidateURL, headers: headers, timeout: timeout)
+                guard (200...299).contains(res.statusCode), !res.data.isEmpty else {
+                    healthTracker.recordFailure(url: candidateURL)
+                    lastError = URLError(.badServerResponse)
+                    continue
                 }
-                sendBody(segment.data, contentType: segment.contentType, request: request, extraHeaders: [], to: connection)
-                return
+                let elapsedMs = max((CACurrentMediaTime() - start) * 1_000, 0)
+                healthTracker.recordSuccess(url: candidateURL, elapsedMilliseconds: elapsedMs)
+                return (res.data, Self.resolvedSegmentContentType(url: candidateURL, headerType: res.contentType))
             } catch {
-                if attempt == 0 {
-                    try? await Task.sleep(nanoseconds: 120_000_000)
-                }
+                healthTracker.recordFailure(url: candidateURL)
+                lastError = error
             }
         }
-        sendError(502, reason: "Bad Gateway", to: connection)
+        guard allowsTransientRetry else { throw lastError }
+        // Transient single-packet fallback retry on the primary URL only when no alternate node succeeded.
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        do {
+            let res = try await fetcher.fetch(url: remoteURL, headers: headers, timeout: timeout)
+            guard (200...299).contains(res.statusCode), !res.data.isEmpty else {
+                healthTracker.recordFailure(url: remoteURL)
+                throw lastError
+            }
+            return (res.data, Self.resolvedSegmentContentType(url: remoteURL, headerType: res.contentType))
+        } catch {
+            throw error
+        }
     }
 
     private func registerPlaylistRoute(for url: URL) -> String {

@@ -304,6 +304,7 @@ extension EnvironmentValues {
     @Entry var openAppURLAction: ((URL) -> Void)? = nil
     @Entry var openVideoAction: ((VideoItem) -> Void)? = nil
     @Entry var openLiveRoomAction: ((LiveRoom) -> Void)? = nil
+    @Entry var prewarmLiveRoomAction: ((LiveRoom) -> Void)? = nil
     @Entry var prewarmVideoRouteAction: ((VideoItem) -> Void)? = nil
     @Entry var openPgcSeasonRouteAction: ((PgcSeasonRoute) -> Void)? = nil
     @Entry var openVideoOwnerRouteAction: ((VideoOwner) -> Void)? = nil

@@ -278,6 +278,8 @@ struct RootTabView: View {
                 ).frame(width: 0, height: 0).allowsHitTesting(false)
             }
         }.environment(\.openVideoAction, openVideo).environment(\.openLiveRoomAction, openLiveRoom).environment(
+            \.prewarmLiveRoomAction, beginLiveRoomPreload
+        ).environment(
             \.prewarmVideoRouteAction, beginPlaybackPreload
         ).environment(\.openPgcSeasonRouteAction, openPgcSeasonRoute).environment(
             \.openVideoOwnerRouteAction, openVideoOwnerRoute
@@ -894,16 +896,20 @@ struct RootTabView: View {
         AppOrientationLock.restorePortrait()
         withAnimation(.smooth(duration: 0.30)) { appendActiveRootRoute(route) }
     }
+    func beginLiveRoomPreload(_ room: LiveRoom) {
+        guard room.roomID > 0, !SystemMiniPlayerCoordinator.shared.hasRetainedLiveSession(for: room.roomID) else {
+            return
+        }
+        LiveRoomPreloadCenter.shared.beginPreload(
+            roomID: room.roomID,
+            quality: dependencies.libraryStore.effectivePreferredLiveQuality,
+            api: dependencies.api
+        )
+    }
     func openLiveRoomFromLink(_ room: LiveRoom) {
         AppOrientationLock.restorePortrait()
         SystemMiniPlayerCoordinator.shared.prepareForOpeningLiveRoom(room)
-        if room.roomID > 0, !SystemMiniPlayerCoordinator.shared.hasRetainedLiveSession(for: room.roomID) {
-            LiveRoomPreloadCenter.shared.beginPreload(
-                roomID: room.roomID,
-                quality: dependencies.libraryStore.effectivePreferredLiveQuality,
-                api: dependencies.api
-            )
-        }
+        beginLiveRoomPreload(room)
         if !activeRootNavigationPathIsEmpty { ActivePlaybackCoordinator.shared.stopActivePlayback() }
         withAnimation(.smooth(duration: 0.30)) {
             if homePageSelection != .live { homePageSelection = .live }
@@ -914,13 +920,7 @@ struct RootTabView: View {
     func openLiveRoom(_ room: LiveRoom) {
         AppOrientationLock.restorePortrait()
         SystemMiniPlayerCoordinator.shared.prepareForOpeningLiveRoom(room)
-        if room.roomID > 0, !SystemMiniPlayerCoordinator.shared.hasRetainedLiveSession(for: room.roomID) {
-            LiveRoomPreloadCenter.shared.beginPreload(
-                roomID: room.roomID,
-                quality: dependencies.libraryStore.effectivePreferredLiveQuality,
-                api: dependencies.api
-            )
-        }
+        beginLiveRoomPreload(room)
         if !activeRootNavigationPathIsEmpty { ActivePlaybackCoordinator.shared.stopActivePlayback() }
         withAnimation(.smooth(duration: 0.30)) { appendActiveRootRoute(room) }
     }

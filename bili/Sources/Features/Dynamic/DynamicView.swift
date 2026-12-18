@@ -320,6 +320,16 @@ struct DynamicTopUploaderStripItem: Identifiable, Hashable {
     var isLive: Bool { liveRoom != nil }
 }
 
+private struct FollowedLivePressStyle: ButtonStyle {
+    var onPressBegan: (() -> Void)? = nil
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .onChange(of: configuration.isPressed) { _, isPressed in
+                if isPressed { onPressBegan?() }
+            }
+    }
+}
+
 struct FollowedLiveStrip: View {
     let items: [DynamicTopUploaderStripItem]
     let isLoading: Bool
@@ -329,6 +339,7 @@ struct FollowedLiveStrip: View {
     var onFilterByUP: ((VideoOwner) -> Void)? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.openLiveRoomAction) private var openLiveRoom
+    @Environment(\.prewarmLiveRoomAction) private var prewarmLiveRoom
     @Environment(\.openVideoOwnerRouteAction) private var openVideoOwnerRoute
     var body: some View {
         let stripTransition: AnyTransition =
@@ -373,15 +384,16 @@ struct FollowedLiveStrip: View {
         let avatar = FollowedLiveAvatar(item: item)
         let baseLink = Group {
             if let liveRoom = item.liveRoom {
+                let pressStyle = FollowedLivePressStyle(onPressBegan: { prewarmLiveRoom?(liveRoom) })
                 if let openLiveRoom {
                     Button {
                         Haptics.light()
                         openLiveRoom(liveRoom)
                     } label: {
                         avatar
-                    }.buttonStyle(.plain)
+                    }.buttonStyle(pressStyle)
                 } else {
-                    NavigationLink(value: liveRoom) { avatar }.buttonStyle(.plain)
+                    NavigationLink(value: liveRoom) { avatar }.buttonStyle(pressStyle)
                 }
             } else if item.owner.mid > 0 {
                 VideoOwnerRouteLink(owner: item.owner) { avatar }

@@ -1029,13 +1029,15 @@ struct PreloadedLiveStreamResult {
                     maxPrefetchMediaSegments: LiveHLSLocalPrefetchPolicy.startupPrefetchMediaSegments,
                     registerPlaylist: { $0.absoluteString },
                     registerResource: { url, _ in url.absoluteString })
-                if rewritten.isFMP4MediaPlaylist && !rewritten.prefetchTargets.isEmpty {
+                if rewritten.isPrefetchableMediaPlaylist && !rewritten.prefetchTargets.isEmpty {
                     let fetcher = URLSessionLiveHLSFetcher(session: streamingSession, ownsSession: false)
                     for target in rewritten.prefetchTargets {
                         let targetURL = target.url
                         let isInit = target.isInit
                         await prefetchStore.schedulePrefetch(url: targetURL, isInit: isInit) {
-                            let res = try await fetcher.fetch(url: targetURL, headers: headers, timeout: 5.0)
+                            let res = try await fetcher.fetch(
+                                url: targetURL, headers: headers,
+                                timeout: LiveHLSLocalPrefetchPolicy.startupSegmentTimeoutSeconds)
                             guard (200...299).contains(res.statusCode), !res.data.isEmpty else {
                                 throw URLError(.badServerResponse)
                             }

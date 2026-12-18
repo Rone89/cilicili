@@ -310,12 +310,16 @@ private struct LiveRefreshToolbarButton: View {
 
 private struct LiveCardPressButtonStyle: ButtonStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var onPressBegan: (() -> Void)? = nil
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .contentShape(Rectangle())
             .opacity(configuration.isPressed ? 0.93 : 1)
             .scaleEffect((!reduceMotion && configuration.isPressed) ? 0.985 : 1)
             .animation(reduceMotion ? nil : .smooth(duration: 0.12), value: configuration.isPressed)
+            .onChange(of: configuration.isPressed) { _, isPressed in
+                if isPressed { onPressBegan?() }
+            }
     }
 }
 
@@ -370,6 +374,7 @@ private struct LiveRoomCardContextMenu: ViewModifier {
 
 private struct LiveFeedContent: View {
     @Environment(\.openLiveRoomAction) private var openLiveRoom
+    @Environment(\.prewarmLiveRoomAction) private var prewarmLiveRoom
     @ObservedObject var viewModel: LiveViewModel
     let columnCount: Int
     private var columns: [GridItem] { Array(repeating: GridItem(.flexible(), spacing: 12), count: max(columnCount, 1)) }
@@ -392,17 +397,18 @@ private struct LiveFeedContent: View {
         }
     }
     @ViewBuilder private func roomLink(for room: LiveRoom) -> some View {
+        let pressStyle = LiveCardPressButtonStyle(onPressBegan: { prewarmLiveRoom?(room) })
         if let openLiveRoom {
             Button {
                 openLiveRoom(room)
             } label: {
                 LiveRoomCard(room: room)
-            }.buttonStyle(LiveCardPressButtonStyle())
+            }.buttonStyle(pressStyle)
                 .modifier(LiveRoomCardContextMenu(room: room))
                 .accessibilityIdentifier("live.feed.card.\(room.id)")
         } else {
             NavigationLink(value: room) { LiveRoomCard(room: room) }
-                .buttonStyle(LiveCardPressButtonStyle())
+                .buttonStyle(pressStyle)
                 .modifier(LiveRoomCardContextMenu(room: room))
                 .accessibilityIdentifier("live.feed.card.\(room.id)")
         }
