@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 本地处于 `2.2.3`（Build `1056`，含 Build `1041`–`1056` 全部本地提交，未推送远端）；远端 `origin/main` 与标签 `v2.2.3` 位于 Build `1040`
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 本地处于 `2.2.3`（Build `1057`，含 Build `1041`–`1057` 全部本地提交，未推送远端）；远端 `origin/main` 与标签 `v2.2.3` 位于 Build `1040`
 - **最新已发布版本**：`2.2.3`（Build `1040`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.3
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`24.15 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`482b62ebe6569c1cba7b6ac7633729d641bce306ae8a77e8f9dbd914ea6cff86`）
 - **开发环境与约束**：
@@ -16,6 +16,25 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.3）
+
+### 本轮更新（2026-12-19：感知零等待第四波——搜索预取窗口/Top2 预热、动态/首页冷启快照增强与个人库 SWR 本地秒开，Build 1057）
+- **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1057`。
+- **已实现改动**：
+  1. **搜索页接通既有预取窗口 + Top 2 视频停留预热**（`SearchViewModel.swift`、`SearchListView.swift`）：
+     - 暴露 `SearchViewModel.paginationPrefetchWindow = 4` 并新增 `SearchPaginationSentinel.triggerIDs(in:window:)`，在多列网格与单列列表中均挂接提前 4 项哨兵触发（此前仅在列表末尾 `Color.clear` 触发）。
+     - 新增 `scheduleTopVideoPlaybackPreload(for:)`（Wi-Fi 非保守网络、停留 `350ms`、新搜索/离开即取消），静默预热前 2 条视频结果的 `PlayURL` 与首条 `routePlanOnly`（通过 `self.api as? BiliAPIClient` 安全解包，不改动 `SearchAPIProviding` 协议）。
+  2. **动态 SWR 磁盘窗口扩展 + 首页冷启快照 Top 2 预热**（`DynamicViewModel.swift`、`HomeViewModel.swift`）：
+     - `DynamicFeedDiskSnapshotStore` 默认 `freshnessInterval` 由 `180s` 提升至 `3600s`（1 小时），命中后仍沿用后台静默刷新机制，显著提高冷启重开秒出命中率。
+     - `HomeViewModel.restoreCachedVideosIfAvailable()` 恢复首页缓存快照后，除 8 张封面预取外同步启动前 2 张视频的 `schedulePlaybackPreload(initialDelay: 0.2)`。
+  3. **个人库三页 + 收藏夹内容 SWR 本地磁盘快照与观看记录 Top 1 预热**（`AccountLibrarySnapshotStore.swift`、`MineViewModel.swift`、`AccountLibraryManagement.swift`）：
+     - 新增按账号隔离、schema 版本化、原子写入、上限 `16` 个文件 / 每列表 `30` 条 / 收藏夹 `40` 个 / 默认 TTL `24h` 的 `AccountLibrarySnapshotStore`（零 Cookie/Token 落盘，校验 `contentModificationDate` 与 payload `savedAt` 双重过期，登出清空）。
+     - 接入观看记录、稍后再看、收藏夹首页及收藏夹内容页：冷启进页先秒出本地快照，后台静默同步最新；单条删除观看记录后同步更新本地快照；稍后再看静默刷新期间隐藏底部加载行避免闪烁；观看记录载入/恢复后在 Wi-Fi 下自动预热 Top 1 视频的 `PlayURL` + `routePlanOnly`。
+  4. **补充单元测试**（`biliTests/AccountHistoryRouteTests.swift`、`biliTests/VideoStartupP0OptimizationTests.swift`）：
+     - 新增 `testAccountLibrarySnapshotStoreRoundTripIsolationExpiryAndTrimming` 与 `testSearchPaginationSentinelTriggersWindowAndLastResult`。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1057`）：
+  - **单元测试**（`iPhone Duo` 模拟器，iOS 27.1，`-parallel-testing-enabled NO`）：6 组目标测试集共 **56/56 PASSED**（`** TEST SUCCEEDED **`，0 失败）：`AccountHistoryRouteTests`（17/17）、`DynamicFeedDiskSnapshotStoreTests`（1/1）、`HomeConsecutivePullRefreshTests`（4/4）、`P0PerformanceAndDiagnosticsTests`（8/8）、`SearchViewModelProgressiveLoadingTests`（8/8）、`VideoStartupP0OptimizationTests`（18/18）。
+- **待设备验收**：
+  - 待安装 Build `2.2.3 (1057)` 至真机 `RCe2027` 实测冷启重开进「动态」「观看记录」「稍后再看」「收藏夹」的秒出体验、搜索连续下滑与结果点击速度，以及首页冷启秒点前 2 张卡片的首帧体感。
 
 ### 本轮更新（2026-12-19：极致加载速度第三波——首页/收藏夹无感预取、PGC 番剧极速链路、连播预解码与 4K 合并/弹幕去等待，Build 1056）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1056`。

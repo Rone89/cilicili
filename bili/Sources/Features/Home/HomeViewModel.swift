@@ -370,6 +370,7 @@ private enum RecommendationUndoRecord {
         state = .loaded
         Task { await ResourceLoadingForegroundPriorityGate.shared.beginFirstScreenPriorityWindow(for: .home) }
         mediaPreloadCoordinator.scheduleImagePrefetch(for: Array(snapshot.videos.prefix(8)))
+        mediaPreloadCoordinator.schedulePlaybackPreload(for: Array(snapshot.videos.prefix(2)), initialDelay: 0.2)
         scheduleRecommendMetadataHydration(for: snapshot.videos, revision: revision, reason: "restore")
     }
     func performRecommendationFeedback(

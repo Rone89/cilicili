@@ -405,11 +405,17 @@ struct SearchListView: View {
         }
     }
     @ViewBuilder private var resultsContent: some View {
+        let triggerIDs = SearchPaginationSentinel.triggerIDs(
+            in: viewModel.results, window: SearchViewModel.paginationPrefetchWindow)
         if resultColumnCount > 1 {
             LazyVGrid(columns: resultColumns, alignment: .leading, spacing: 12) {
                 ForEach(viewModel.results) { result in
                     SearchStructuredResultCard(result: result) { isSuccess, message in
                         presentActionFeedback(isSuccess: isSuccess, message: message)
+                    }.onAppear {
+                        if triggerIDs.contains(result.id) {
+                            Task { await viewModel.loadMoreIfNeeded(current: result) }
+                        }
                     }
                 }
             }
@@ -417,6 +423,10 @@ struct SearchListView: View {
             ForEach(viewModel.results) { result in
                 SearchStructuredResultCard(result: result) { isSuccess, message in
                     presentActionFeedback(isSuccess: isSuccess, message: message)
+                }.onAppear {
+                    if triggerIDs.contains(result.id) {
+                        Task { await viewModel.loadMoreIfNeeded(current: result) }
+                    }
                 }
             }
         }
@@ -456,6 +466,17 @@ struct SearchListView: View {
     private func requestNextPage() {
         guard isPaginationVisible, viewModel.state == .loaded else { return }
         Task { await viewModel.loadMoreIfNeeded(current: viewModel.results.last) }
+    }
+}
+
+enum SearchPaginationSentinel {
+    static func triggerIDs(in results: [SearchResultItem], window: Int = SearchViewModel.paginationPrefetchWindow)
+        -> Set<String>
+    {
+        guard let last = results.last else { return [] }
+        let safeWindow = max(1, window)
+        let sentinel = results[max(0, results.count - safeWindow)]
+        return sentinel.id == last.id ? [last.id] : [sentinel.id, last.id]
     }
 }
 

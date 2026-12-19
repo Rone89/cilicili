@@ -119,11 +119,11 @@ extension BiliAPIClient: SearchAPIProviding {}
     static let maxDisplayedSuggestions = 8
     static let maxMatchedHistorySuggestions = 2
     private static let searchHistoryStorageKey = "bili.search.recentHistory"
-    private static let paginationPrefetchWindow = 4
+    static let paginationPrefetchWindow = 4
     private let api: any SearchAPIProviding
     private let historyDefaults: UserDefaults
     private let debouncer = TaskDebouncer()
-    private var activeSearchTask, coverPrefetchTask: Task<Void, Never>?
+    private var activeSearchTask, coverPrefetchTask, playbackPreloadTask: Task<Void, Never>?
     private var page = 1
     private var lastKeyword = ""
     @Published private(set) var hasMore = false
@@ -290,6 +290,7 @@ extension BiliAPIClient: SearchAPIProviding {}
             guard loadAdmission.isCurrent(token) else { return }
             updateResults(fetched)
             scheduleCoverPrefetch(for: fetched)
+            scheduleTopVideoPlaybackPreload(for: fetched)
             hasMore = !fetched.isEmpty
             state = .loaded
             searchSucceeded = true
@@ -354,6 +355,8 @@ extension BiliAPIClient: SearchAPIProviding {}
         activeSearchTask = nil
         coverPrefetchTask?.cancel()
         coverPrefetchTask = nil
+        playbackPreloadTask?.cancel()
+        playbackPreloadTask = nil
         searchGeneration = loadAdmission.supersede()
     }
     private func scheduleCoverPrefetch(for items: [SearchResultItem]) {
@@ -381,6 +384,50 @@ extension BiliAPIClient: SearchAPIProviding {}
         coverPrefetchTask = Task(priority: .utility) {
             await RemoteImageCache.shared.prefetch(
                 sources, targetPixelSize: 480, maximumConcurrentLoads: isConservative ? 2 : 5)
+        }
+    }
+    private func scheduleTopVideoPlaybackPreload(for items: [SearchResultItem]) {
+        playbackPreloadTask?.cancel()
+        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil,
+            !PlaybackEnvironment.current.shouldPreferConservativePlayback
+        else {
+            playbackPreloadTask = nil
+            return
+        }
+        let candidates = Array(
+            items.compactMap { item -> VideoItem? in
+                guard case .video(let video) = item, !video.bvid.isEmpty, !video.bvid.hasPrefix("av"), video.cid != nil
+                else { return nil }
+                return video
+            }.prefix(2))
+        guard !candidates.isEmpty else {
+            playbackPreloadTask = nil
+            return
+        }
+        guard let client = self.api as? BiliAPIClient else {
+            playbackPreloadTask = nil
+            return
+        }
+        let preferredQuality = client.libraryStore.effectivePreferredVideoQuality
+        let cdnPreference = client.libraryStore.effectivePlaybackCDNPreference
+        let generation = searchGeneration
+        playbackPreloadTask = Task(priority: .utility) { [weak self] in
+            try? await Task.sleep(nanoseconds: 350_000_000)
+            guard !Task.isCancelled, let self, self.searchGeneration == generation,
+                !PlaybackEnvironment.current.shouldPreferConservativePlayback
+            else { return }
+            await VideoPreloadCenter.shared.updatePlaybackPreferences(
+                preferredQuality: preferredQuality, cdnPreference: cdnPreference)
+            for (index, video) in candidates.enumerated() {
+                guard !Task.isCancelled, self.searchGeneration == generation,
+                    !PlaybackEnvironment.current.shouldPreferConservativePlayback
+                else { return }
+                await VideoPreloadCenter.shared.preloadPlayInfo(
+                    video, api: client, preferredQuality: preferredQuality, cdnPreference: cdnPreference,
+                    priority: .utility, warmsMedia: index == 0, mediaWarmupMode: .routePlanOnly,
+                    mediaWarmupDelay: index == 0 ? 0.1 : 0, preloadSource: "search")
+                if index < candidates.count - 1 { try? await Task.sleep(nanoseconds: 220_000_000) }
+            }
         }
     }
 }

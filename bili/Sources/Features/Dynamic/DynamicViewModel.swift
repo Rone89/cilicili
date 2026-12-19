@@ -130,7 +130,7 @@ actor DynamicFeedDiskSnapshotStore {
     private let fileManager: FileManager
     init(
         directory: URL = URL.cachesDirectory.appending(path: "DynamicFeedSnapshots", directoryHint: .isDirectory),
-        freshnessInterval: TimeInterval = 180, maximumSnapshotCount: Int = 4, fileManager: FileManager = .default
+        freshnessInterval: TimeInterval = 3_600, maximumSnapshotCount: Int = 4, fileManager: FileManager = .default
     ) {
         self.directory = directory
         self.freshnessInterval = max(freshnessInterval, 0)

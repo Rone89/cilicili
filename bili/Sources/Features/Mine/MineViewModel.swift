@@ -34,6 +34,7 @@ import Foundation
     private var historyLoadMoreTask: Task<Void, Never>?
     private var historyLoadMoreTaskToken: UUID?
     private var historyCoverPrefetchTask: Task<Void, Never>?
+    private var historyPlaybackPreloadTask: Task<Void, Never>?
     private var historyDataRevision = 0
     private var historyDayAnchor: AccountHistoryDayAnchor?
     private var historyPreparedRowsByID: [String: AccountHistoryPreparedRow] = [:]
@@ -63,6 +64,7 @@ import Foundation
     deinit {
         historyLoadMoreTask?.cancel()
         historyCoverPrefetchTask?.cancel()
+        historyPlaybackPreloadTask?.cancel()
         favoriteFolderLoadMoreTasks.values.forEach { $0.cancel() }
         favoriteFolderCoverPrefetchTasks.values.forEach { $0.cancel() }
     }
@@ -105,6 +107,8 @@ import Foundation
             setHistoryLoadMoreStateIfChanged(.idle)
             historyState = .loaded
             scheduleHistoryCoverPrefetch(for: uniqueEntries)
+            scheduleTopHistoryPlaybackPreload(for: uniqueEntries)
+            persistHistorySnapshot(entries: uniqueEntries, cursor: page.nextHistoryCursor, hasMore: page.hasMore, userMID: identity.currentUserMID)
         } catch {
             guard historyLoadAdmission.isCurrent(token), historyRequestIdentityMatches(identity) else { return }
             historyLoadAdmission.finish(token, succeeded: false)
@@ -134,6 +138,9 @@ import Foundation
             historyDataRevision &+= 1
             cachedHistorySnapshot = nil
             accountHistory.removeAll { $0.id == entry.id }
+            persistHistorySnapshot(
+                entries: accountHistory, cursor: historyCursor, hasMore: historyHasMore,
+                userMID: context.snapshot.currentUserMID)
             return .success(())
         } catch {
             return .failure(error)
@@ -157,6 +164,7 @@ import Foundation
             favoriteFolders = folders
             accountFavorites = favorites
             favoriteState = .loaded
+            persistFavoritesSnapshot(folders: folders, entries: favorites, userMID: identity.currentUserMID)
         } catch {
             if await libraryReadMayApply(identity: identity, revision: revision, purpose: .interaction) {
                 favoriteState = .failed(error.localizedDescription)
@@ -174,8 +182,10 @@ import Foundation
                 return
             }
             libraryManagement.setDisplayedContext(identity, purpose: .historyRead)
-            accountWatchLater = Self.uniqued(entries)
+            let uniqueWatchLater = Self.uniqued(entries)
+            accountWatchLater = uniqueWatchLater
             watchLaterState = .loaded
+            persistWatchLaterSnapshot(entries: uniqueWatchLater, userMID: identity.currentUserMID)
         } catch {
             if await libraryReadMayApply(identity: identity, revision: revision, purpose: .historyRead) {
                 watchLaterState = .failed(error.localizedDescription)
@@ -228,6 +238,7 @@ import Foundation
             favoriteFolderPages[folder.id] = finalPage
             favoriteFolderEntryStates[folder.id] = .loaded
             scheduleFavoriteFolderCoverPrefetch(folderID: folder.id, entries: entries)
+            persistFavoriteFolderSnapshot(folderID: folder.id, entries: entries, hasMore: more, userMID: identity.currentUserMID)
         } catch {
             guard favoriteFolderLoadAdmissions[folder.id]?.isCurrent(token) == true,
                 await libraryReadMayApply(identity: identity, revision: revision, purpose: .interaction)
@@ -729,7 +740,12 @@ import Foundation
         historyLoadMoreTaskToken = nil
         historyCoverPrefetchTask?.cancel()
         historyCoverPrefetchTask = nil
+        historyPlaybackPreloadTask?.cancel()
+        historyPlaybackPreloadTask = nil
         historyLoadAdmission.supersede()
+        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil {
+            Task(priority: .utility) { await AccountLibrarySnapshotStore.shared.clearAll() }
+        }
         historyPreparedRowsByID.removeAll()
         historyDayAnchor = nil
         cachedHistorySnapshot = nil
@@ -791,6 +807,139 @@ import Foundation
         historyCoverPrefetchTask = Task(priority: .utility) {
             await RemoteImageCache.shared.prefetch(
                 sources, targetPixelSize: 288, maximumConcurrentLoads: isConservative ? 2 : 4)
+        }
+    }
+    func restoreHistorySnapshotIfAvailable() async {
+        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil,
+            sessionStore.isLoggedIn, accountHistory.isEmpty,
+            let userMID = api.requestSnapshot(purpose: .historyRead).currentUserMID, userMID > 0
+        else { return }
+        let identity = api.requestSnapshot(purpose: .historyRead)
+        guard let snapshot = await AccountLibrarySnapshotStore.shared.loadHistory(userMID: userMID),
+            accountHistory.isEmpty, historyRequestIdentityMatches(identity)
+        else { return }
+        let entries = snapshot.entries.map { $0.toEntry() }
+        resetHistoryPreparedCache(for: entries)
+        accountHistory = entries
+        historyCursor = snapshot.cursor.map { AccountHistoryCursor(max: $0.max, viewAt: $0.viewAt) }
+        setHistoryHasMoreIfChanged(snapshot.hasMore)
+        if historyState == .idle { historyState = .loaded }
+        scheduleHistoryCoverPrefetch(for: entries)
+        scheduleTopHistoryPlaybackPreload(for: entries)
+    }
+    func restoreWatchLaterSnapshotIfAvailable() async {
+        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil,
+            sessionStore.isLoggedIn, accountWatchLater.isEmpty,
+            let userMID = api.requestSnapshot(purpose: .historyRead).currentUserMID, userMID > 0
+        else { return }
+        let identity = api.requestSnapshot(purpose: .historyRead)
+        guard let snapshot = await AccountLibrarySnapshotStore.shared.loadWatchLater(userMID: userMID),
+            accountWatchLater.isEmpty, historyRequestIdentityMatches(identity)
+        else { return }
+        accountWatchLater = snapshot.entries.map { $0.toEntry() }
+        if watchLaterState == .idle { watchLaterState = .loaded }
+    }
+    func restoreFavoritesSnapshotIfAvailable() async {
+        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil,
+            sessionStore.isLoggedIn, favoriteFolders.isEmpty, accountFavorites.isEmpty
+        else { return }
+        let identity = api.requestSnapshot(purpose: .interaction)
+        guard let userMID = identity.currentUserMID, userMID > 0,
+            let snapshot = await AccountLibrarySnapshotStore.shared.loadFavorites(userMID: userMID),
+            favoriteFolders.isEmpty, accountFavorites.isEmpty
+        else { return }
+        let current = api.requestSnapshot(purpose: .interaction)
+        guard current.isLoggedIn, current.currentUserMID == identity.currentUserMID,
+            current.playbackCredentialVersion == identity.playbackCredentialVersion,
+            current.cookieHeader == identity.cookieHeader
+        else { return }
+        favoriteFolders = snapshot.folders.map { $0.toFolder() }
+        accountFavorites = snapshot.entries.map { $0.toEntry() }
+        if favoriteState == .idle { favoriteState = .loaded }
+    }
+    func restoreFavoriteFolderSnapshotIfAvailable(_ folder: FavoriteFolder) async {
+        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil,
+            sessionStore.isLoggedIn, (favoriteFolderEntries[folder.id] ?? []).isEmpty
+        else { return }
+        let identity = api.requestSnapshot(purpose: .interaction)
+        guard let userMID = identity.currentUserMID, userMID > 0,
+            let snapshot = await AccountLibrarySnapshotStore.shared.loadFavoriteFolder(
+                folderID: folder.id, userMID: userMID),
+            (favoriteFolderEntries[folder.id] ?? []).isEmpty
+        else { return }
+        let current = api.requestSnapshot(purpose: .interaction)
+        guard current.isLoggedIn, current.currentUserMID == identity.currentUserMID,
+            current.playbackCredentialVersion == identity.playbackCredentialVersion,
+            current.cookieHeader == identity.cookieHeader
+        else { return }
+        let entries = snapshot.entries.map { $0.toEntry() }
+        favoriteFolderDataRevisions[folder.id, default: 0] &+= 1
+        cachedFavoriteFolderSnapshots.removeValue(forKey: folder.id)
+        favoriteFolderEntries[folder.id] = entries
+        if favoriteFolderHasMore[folder.id] != snapshot.hasMore { favoriteFolderHasMore[folder.id] = snapshot.hasMore }
+        if (favoriteFolderEntryStates[folder.id] ?? .idle) == .idle { favoriteFolderEntryStates[folder.id] = .loaded }
+        scheduleFavoriteFolderCoverPrefetch(folderID: folder.id, entries: entries)
+    }
+    private func persistHistorySnapshot(
+        entries: [AccountVideoEntry], cursor: AccountHistoryCursor?, hasMore: Bool, userMID: Int?
+    ) {
+        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil, let userMID, userMID > 0 else {
+            return
+        }
+        Task(priority: .utility) {
+            await AccountLibrarySnapshotStore.shared.saveHistory(
+                entries: entries, cursor: cursor, hasMore: hasMore, userMID: userMID)
+        }
+    }
+    private func persistWatchLaterSnapshot(entries: [AccountVideoEntry], userMID: Int?) {
+        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil, let userMID, userMID > 0 else {
+            return
+        }
+        Task(priority: .utility) {
+            await AccountLibrarySnapshotStore.shared.saveWatchLater(entries: entries, userMID: userMID)
+        }
+    }
+    private func persistFavoritesSnapshot(folders: [FavoriteFolder], entries: [AccountVideoEntry], userMID: Int?) {
+        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil, let userMID, userMID > 0 else {
+            return
+        }
+        Task(priority: .utility) {
+            await AccountLibrarySnapshotStore.shared.saveFavorites(folders: folders, entries: entries, userMID: userMID)
+        }
+    }
+    private func persistFavoriteFolderSnapshot(
+        folderID: Int, entries: [AccountVideoEntry], hasMore: Bool, userMID: Int?
+    ) {
+        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil, let userMID, userMID > 0 else {
+            return
+        }
+        Task(priority: .utility) {
+            await AccountLibrarySnapshotStore.shared.saveFavoriteFolder(
+                folderID: folderID, entries: entries, hasMore: hasMore, userMID: userMID)
+        }
+    }
+    private func scheduleTopHistoryPlaybackPreload(for entries: [AccountVideoEntry]) {
+        historyPlaybackPreloadTask?.cancel()
+        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil,
+            !PlaybackEnvironment.current.shouldPreferConservativePlayback,
+            let first = entries.first(where: { !$0.bvid.isEmpty && !$0.bvid.hasPrefix("av") && !$0.isPGCHistoryEntry && $0.cid != nil })
+        else {
+            historyPlaybackPreloadTask = nil
+            return
+        }
+        let video = first.videoItem
+        let api = self.api
+        let preferredQuality = api.libraryStore.effectivePreferredVideoQuality
+        let cdnPreference = api.libraryStore.effectivePlaybackCDNPreference
+        historyPlaybackPreloadTask = Task(priority: .utility) {
+            try? await Task.sleep(nanoseconds: 350_000_000)
+            guard !Task.isCancelled, !PlaybackEnvironment.current.shouldPreferConservativePlayback else { return }
+            await VideoPreloadCenter.shared.updatePlaybackPreferences(
+                preferredQuality: preferredQuality, cdnPreference: cdnPreference)
+            await VideoPreloadCenter.shared.preloadPlayInfo(
+                video, api: api, preferredQuality: preferredQuality, cdnPreference: cdnPreference,
+                priority: .utility, warmsMedia: true, mediaWarmupMode: .routePlanOnly, mediaWarmupDelay: 0.1,
+                preloadSource: "history")
         }
     }
     private nonisolated static func uniqued(_ entries: [AccountVideoEntry]) -> [AccountVideoEntry] {

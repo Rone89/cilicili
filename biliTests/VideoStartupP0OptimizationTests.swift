@@ -389,4 +389,16 @@ final class VideoStartupP0OptimizationTests: XCTestCase {
         XCTAssertEqual(VideoDetailViewModel.initialDanmakuPrefetchDelayNanoseconds(environment: wifiEnv), 0)
         XCTAssertEqual(VideoDetailViewModel.initialDanmakuPrefetchDelayNanoseconds(environment: cellEnv), 120_000_000)
     }
+
+    func testSearchPaginationSentinelTriggersWindowAndLastResult() throws {
+        let items = try (1...10).map { index -> SearchResultItem in
+            let video = try JSONDecoder.bili.decode(
+                VideoItem.self, from: Data(#"{"aid":\#(index),"bvid":"BV1Search\#(index)","cid":\#(index),"title":"S\#(index)"}"#.utf8))
+            return .video(video)
+        }
+        let ids = SearchPaginationSentinel.triggerIDs(in: items, window: 4)
+        XCTAssertEqual(ids, Set([items[6].id, items[9].id]))
+        XCTAssertEqual(SearchPaginationSentinel.triggerIDs(in: Array(items.prefix(1)), window: 4), Set([items[0].id]))
+        XCTAssertTrue(SearchPaginationSentinel.triggerIDs(in: [], window: 4).isEmpty)
+    }
 }

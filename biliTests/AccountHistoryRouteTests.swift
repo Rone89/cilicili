@@ -544,6 +544,58 @@ final class AccountHistoryRouteTests: XCTestCase {
         XCTAssertEqual(callIndex.withLock { $0 }, countBeforeSkip + 1)
     }
 
+    func testAccountLibrarySnapshotStoreRoundTripIsolationExpiryAndTrimming() async throws {
+        let dir = URL.temporaryDirectory.appending(path: "AccountLibSnapTest-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = AccountLibrarySnapshotStore(directory: dir, ttl: 60, maximumFileCount: 2)
+
+        let pgcEntry = AccountVideoEntry(
+            bvid: "BV1SnapPGC", aid: 88, title: "番剧快照", pic: "https://example.com/p.jpg", duration: 1440,
+            owner: VideoOwner(mid: 7, name: "哔哩哔哩番剧", face: nil),
+            stat: VideoStat(view: 1000, danmaku: 50, reply: 10, like: 80, coin: 20, favorite: 30),
+            cid: 99, savedAt: Date(timeIntervalSince1970: 1_797_600_000), playbackTime: 120,
+            playbackDuration: 1440, pgcSeasonID: 123, pgcEpisodeID: 456, prefersPGCPlaceholder: true,
+            historyBusiness: "pgc", historyOID: 123, historyBadge: "国创", historyRawKID: "pgc_123")
+        let cursor = AccountHistoryCursor(max: 88, viewAt: 1_797_600_000)
+        let now = Date(timeIntervalSince1970: 1_797_600_100)
+
+        await store.saveHistory(entries: [pgcEntry], cursor: cursor, hasMore: true, userMID: 1001, now: now)
+        let loaded = await store.loadHistory(userMID: 1001, now: now)
+        XCTAssertEqual(loaded?.entries.count, 1)
+        XCTAssertEqual(loaded?.hasMore, true)
+        XCTAssertEqual(loaded?.cursor, AccountHistoryCursorDTO(max: 88, viewAt: 1_797_600_000))
+        let restored = try XCTUnwrap(loaded?.entries.first?.toEntry())
+        XCTAssertEqual(restored.bvid, "BV1SnapPGC")
+        XCTAssertEqual(restored.historyDeleteKID, "pgc_123")
+        XCTAssertEqual(restored.historyBadge, "国创")
+        XCTAssertEqual(restored.pgcEpisodeID, 456)
+        XCTAssertTrue(restored.isPGCHistoryEntry)
+
+        // Account isolation: different userMID must miss.
+        let otherAccount = await store.loadHistory(userMID: 2002, now: now)
+        XCTAssertNil(otherAccount)
+
+        // TTL expiry: far future date must return nil.
+        let expired = await store.loadHistory(userMID: 1001, now: now.addingTimeInterval(3_600))
+        XCTAssertNil(expired)
+
+        // Favorites & WatchLater & Folder round-trip with trimming.
+        let folder = FavoriteFolder(id: 9, ownerMID: 1001, title: "默认收藏夹", mediaCount: 1, attr: 0)
+        await store.saveWatchLater(entries: [pgcEntry], userMID: 1001, now: now)
+        await store.saveFavorites(folders: [folder], entries: [pgcEntry], userMID: 1001, now: now)
+        await store.saveFavoriteFolder(folderID: 9, entries: [pgcEntry], hasMore: true, userMID: 1001, now: now)
+        let loadedFolder = await store.loadFavoriteFolder(folderID: 9, userMID: 1001, now: now)
+        XCTAssertEqual(loadedFolder?.entries.count, 1)
+        XCTAssertEqual(loadedFolder?.hasMore, true)
+
+        let files = try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)
+        XCTAssertLessThanOrEqual(files.count, 2)
+
+        await store.clearAll()
+        let afterClear = await store.loadFavoriteFolder(folderID: 9, userMID: 1001, now: now)
+        XCTAssertNil(afterClear)
+    }
+
     @MainActor private func makeHistoryViewModel() -> (MineViewModel, SessionStore) {
         let suiteName = "AccountHistoryRouteTests-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!

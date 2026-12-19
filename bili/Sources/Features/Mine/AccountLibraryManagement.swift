@@ -1477,9 +1477,16 @@ struct AccountLibraryListPage: View {
                 if viewingFilter != .all { viewingFilter = .all }
                 if historyFilter != .all { historyFilter = .all }
                 guard !viewModel.libraryManagement.isBusy else { return }
+                if sessionStore.isLoggedIn && items.isEmpty {
+                    switch kind {
+                    case .history: await viewModel.restoreHistorySnapshotIfAvailable()
+                    case .watchLater: await viewModel.restoreWatchLaterSnapshotIfAvailable()
+                    case .favorites: await viewModel.restoreFavoritesSnapshotIfAvailable()
+                    }
+                }
                 await viewModel.synchronizeManagedLibrary(kind: kind)
-                if kind == .history || state == .idle, sessionStore.isLoggedIn, items.isEmpty, !state.isLoading {
-                    await reload()
+                if kind == .history || state == .idle, sessionStore.isLoggedIn, !state.isLoading {
+                    if kind == .history || items.isEmpty { await reload() }
                 }
             }.refreshable { await reload() }
     }
@@ -1670,7 +1677,7 @@ struct AccountLibraryListPage: View {
                     }
                 }
             }
-            if state.isLoading {
+            if items.isEmpty && state.isLoading {
                 LibraryLoadingRow(title: kind.loadingTitle)
             } else if loadMoreState.isLoading {
                 LibraryLoadingRow(title: kind.loadMoreTitle)
@@ -1888,6 +1895,9 @@ struct FavoriteFolderContentPage: View {
                 if !searchText.isEmpty { searchText = "" }
                 if sortOrder != .original { sortOrder = .original }
                 guard !viewModel.libraryManagement.isBusy else { return }
+                if sessionStore.isLoggedIn && items.isEmpty {
+                    await viewModel.restoreFavoriteFolderSnapshotIfAvailable(folder)
+                }
                 await viewModel.synchronizeManagedLibrary(kind: .favorites, folder: folder)
                 if state == .idle, sessionStore.isLoggedIn, items.isEmpty, !state.isLoading { await reload() }
             }.refreshable { await reload() }
