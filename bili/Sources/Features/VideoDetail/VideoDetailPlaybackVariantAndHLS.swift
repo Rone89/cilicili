@@ -148,7 +148,40 @@ enum VideoDetailPlaybackQualityMenuBuilder {
     }
 }
 
+/// Speculative downloads must leave enough contiguous playback time for the active stream.
+nonisolated enum VideoDetailMediaWarmupPolicy {
+    static func allowsWarmup(
+        snapshot: PlayerPlaybackSnapshot, playbackRate: Double, isBuffering: Bool, isSeeking: Bool
+    ) -> Bool {
+        guard !isBuffering, !isSeeking, snapshot.isPlaying, snapshot.bufferObservationAvailable,
+            playbackRate.isFinite, playbackRate > 0
+        else { return false }
+        let coverage = PlaybackRecoveryBaseline(
+            sampleID: "warmup", mode: "playback", networkClass: "-", targetTime: snapshot.currentTime,
+            ranges: snapshot.bufferedRanges)
+        guard let ahead = coverage.bufferAheadSeconds else { return false }
+        return ahead / playbackRate > 2.5
+    }
+}
+
 extension VideoDetailViewModel {
+    /// Bound retries to the current player and stop promptly on navigation or cancellation.
+    func waitForMediaWarmupHeadroom() async -> Bool {
+        guard let player = stablePlayerViewModel else { return false }
+        for attempt in 0...16 {
+            if attempt > 0 { try? await Task.sleep(for: .milliseconds(500)) }
+            guard !Task.isCancelled, !isPlaybackInvalidatedForNavigation, !isPlaybackTerminatedForNavigation,
+                !isExitingVideoDetailRoute, !isPlaybackStopPending, stablePlayerViewModel === player,
+                !player.isTerminated, player.errorMessage == nil, player.playbackPhase != .ended,
+                !PlaybackEnvironment.current.shouldPreferConservativePlayback
+            else { return false }
+            if VideoDetailMediaWarmupPolicy.allowsWarmup(
+                snapshot: player.playbackSnapshot(), playbackRate: player.playbackRate.rawValue,
+                isBuffering: player.isBuffering, isSeeking: player.isUserSeeking)
+            { return true }
+        }
+        return false
+    }
     var hlsRenditionPrebuildLimit: Int {
         let environment = PlaybackEnvironment.current
         guard !environment.shouldPreferConservativePlayback else { return 0 }
@@ -194,19 +227,20 @@ extension VideoDetailViewModel {
             }
             let canContinue = {
                 !Task.isCancelled && !self.isPlaybackInvalidatedForNavigation && self.detail.bvid == bvid
-                    && self.selectedCID == cid && self.stablePlayerViewModel?.isBuffering != true
+                    && self.selectedCID == cid
                     && self.hlsRenditionPrebuildGeneration == prebuildGeneration
             }
             guard canContinue(), await self.waitForFirstFrameOrFailure(), canContinue() else { return }
             try? await Task.sleep(nanoseconds: Self.hlsRenditionPrebuildDelayNanoseconds)
             guard canContinue(), self.stablePlayerViewModel != nil else { return }
-            let playbackTime = self.currentPlaybackResumeTime()
             for (index, candidate) in candidates.enumerated() {
                 guard canContinue() else { break }
                 if index > 0 {
                     try? await Task.sleep(nanoseconds: Self.hlsRenditionPrebuildStepNanoseconds)
                     guard canContinue() else { break }
                 }
+                guard await self.waitForMediaWarmupHeadroom(), canContinue() else { break }
+                let playbackTime = self.currentPlaybackResumeTime()
                 let didWarm =
                     playbackTime > 0.25
                     ? await VideoPreloadCenter.shared.warmVariantAroundSeek(
@@ -315,15 +349,18 @@ extension VideoDetailViewModel {
             })
     }
     func warmSelectedVariantAfterFirstFrameIfNeeded(_ variant: PlayVariant?, cid: Int?, page: Int?) {
-        guard !isPlaybackInvalidatedForNavigation, let cid, let variant, !variant.isProgressiveFastStart else { return }
+        guard !isPlaybackInvalidatedForNavigation, let cid, let variant, variant.isPlayable,
+            !variant.isProgressiveFastStart
+        else { return }
         let (bvid, variantID) = (detail.bvid, variant.id)
         trackBackgroundTask(
             Task(priority: .utility) { [weak self, variant] in
-                guard let self, await self.waitForFirstFrameOrFailure(), !Task.isCancelled,
-                    !self.isPlaybackInvalidatedForNavigation, self.detail.bvid == bvid, self.selectedCID == cid,
+                guard let self, await self.waitForFirstFrameOrFailure() else { return }
+                guard await self.waitForMediaWarmupHeadroom(),
+                    self.isCurrentPlaybackContext(bvid: bvid, cid: cid, page: page),
                     self.selectedPlayVariant?.id == variantID
                 else { return }
-                await VideoPreloadCenter.shared.warmVariant(variant, bvid: bvid, cid: cid, page: page, delay: 0.25)
+                await VideoPreloadCenter.shared.warmVariant(variant, bvid: bvid, cid: cid, page: page, delay: 0.2)
             })
     }
     func schedulePgcPlaybackSigningKeyWarmup() {

@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import UIKit
 
@@ -35,6 +36,7 @@ nonisolated enum PortraitFeedAutoAdvancePolicy {
     let playVariants: [PlayVariant]
     let selectedVariant: PlayVariant
     let playerViewModel: PlayerStateViewModel
+    let bufferingObserver: AnyCancellable
 }
 
 /// Portrait player behavior of the detail view model (Issue #78). Swiping reuses the in-place content switch
@@ -110,17 +112,21 @@ extension VideoDetailViewModel {
         clearPortraitFeedStandby()
         let targetBVID = nextVideo.bvid
         let preferredQuality = adaptiveStartupPreferredQuality
-        let cookieHeader = sessionStore.cookieHeader()
-        let cdnPreference = libraryStore.effectivePlaybackCDNPreference
+        let credentialsVersion = api.requestSnapshot(purpose: .playback).playbackCredentialVersion
         portraitFeedStandbyTask = Task(priority: .utility) { [weak self] in
             guard let self else { return }
             guard let data = await VideoPreloadCenter.shared.cachedOrPendingPlayURL(
                 for: targetBVID, cid: nextCID, page: nil, waitsForPending: true,
                 preferredQuality: preferredQuality, maximumPendingWait: 2_500_000_000)
             else { return }
-            guard !Task.isCancelled, self.allowsPortraitFeedPaging,
+            guard !Task.isCancelled, await self.waitForMediaWarmupHeadroom(),
+                let currentPlayer = self.stablePlayerViewModel, self.allowsPortraitFeedPaging,
+                self.api.requestSnapshot(purpose: .playback).playbackCredentialVersion == credentialsVersion,
+                self.adaptiveStartupPreferredQuality == preferredQuality,
                 self.portraitFeed?.neighbor(.next)?.bvid == targetBVID, self.detail.bvid != targetBVID
             else { return }
+            let cookieHeader = self.sessionStore.cookieHeader()
+            let cdnPreference = self.libraryStore.effectivePlaybackCDNPreference
             let variants = self.playVariants(from: data)
             guard let variant = self.preferredDefaultVariant(in: variants, preferredQuality: preferredQuality),
                 variant.isPlayable
@@ -143,9 +149,15 @@ extension VideoDetailViewModel {
                     referer: "https://www.bilibili.com/video/\(targetBVID)", cookieHeader: cookieHeader),
                 artworkURL: nextVideo.portraitFeedCoverURL, playbackContentMode: .video, engine: fixtureEngine)
             standbyPlayer.prepareForStandbyPrewarm()
+            let bufferingObserver = currentPlayer.$isBuffering.first(where: { $0 })
+                .sink { [weak self, weak standbyPlayer] _ in
+                    guard let self, let standbyPlayer, self.portraitFeedStandbyEntry?.playerViewModel === standbyPlayer
+                    else { return }
+                    self.clearPortraitFeedStandby()
+                }
             self.portraitFeedStandbyEntry = PortraitFeedStandbyEntry(
                 bvid: targetBVID, cid: nextCID, playURLData: data, playVariants: variants,
-                selectedVariant: variant, playerViewModel: standbyPlayer)
+                selectedVariant: variant, playerViewModel: standbyPlayer, bufferingObserver: bufferingObserver)
             self.portraitFeed?.pagingPresenter?.portraitFeedUpdateStandbyPreview(
                 for: nextVideo, player: standbyPlayer.standbyPreviewAVPlayer)
         }
@@ -167,6 +179,7 @@ extension VideoDetailViewModel {
         let previousPlaybackRate = stablePlayerViewModel?.playbackRate ?? .x10
         let targetCID = Self.portraitPlaybackCID(for: video)
         let standbyHit = targetCID.flatMap { consumePortraitFeedStandby(for: video.bvid, cid: $0) }
+        if targetCID == nil { clearPortraitFeedStandby() }
         applySwitchedVideoContent(
             video, targetCID: targetCID, didResolveResume: !playbackOptions.resumesPlaybackHistory,
             reloadsInlineContent: false, setsLoadedState: true)
