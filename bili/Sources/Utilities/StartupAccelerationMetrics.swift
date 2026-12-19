@@ -202,10 +202,17 @@ nonisolated enum StartupAccelerationReportBuilder {
                 let rawTitle = (session.title ?? session.id).replacingOccurrences(of: "\n", with: " ")
                 let title = String(rawTitle.prefix(24))
                 let total = session.firstFrameTotalMilliseconds.map { "\($0)ms" } ?? "-"
+                let detail = session.detailLoadMilliseconds.map { "\($0)ms" } ?? "-"
                 let playURL = session.playURLMilliseconds.map { "\($0)ms" } ?? "-"
                 let prepare = session.prepareMilliseconds.map { "\($0)ms" } ?? "-"
                 let playerFF = session.firstFramePlayerMilliseconds.map { "\($0)ms" } ?? "-"
-                lines.append("- \(title): 总首帧=\(total) PlayURL=\(playURL) Prepare=\(prepare) 播放器首帧=\(playerFF)")
+                var tags: [String] = []
+                if let network = session.startupNetworkTitle, !network.isEmpty { tags.append(network) }
+                if let q = session.startupQuality, q > 0 { tags.append("q\(q)") }
+                if let codec = session.startupCodec, !codec.isEmpty { tags.append(codec) }
+                if let stalls = session.accessLogStallCount, stalls > 0 { tags.append("卡顿\(stalls)") }
+                let suffix = tags.isEmpty ? "" : " [\(tags.joined(separator: "/"))]"
+                lines.append("- \(title): 总首帧=\(total) 详情=\(detail) PlayURL=\(playURL) Prepare=\(prepare) 播放器首帧=\(playerFF)\(suffix)")
             }
         }
         return lines.joined(separator: "\n")

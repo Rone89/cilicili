@@ -206,7 +206,7 @@ nonisolated final class HLSTransferPaceMeter: @unchecked Sendable {
         let isUrgent = snapshot.isStartupPending || snapshot.isSeeking || snapshot.effectiveDeadlineSeconds <= 4.0
         if isUrgent {
             if hasAlternateSource {
-                return environment.networkClass == .constrained ? 2.0 : 0.9
+                return environment.networkClass == .constrained ? 2.0 : 1.1
             }
             return environment.networkClass == .constrained ? 2.8 : 2.0
         }
@@ -232,8 +232,12 @@ nonisolated final class HLSTransferPaceMeter: @unchecked Sendable {
         hasAlternateSource: Bool,
         environment: PlaybackEnvironment
     ) -> Bool {
+        let baselineRate = self.snapshot().connectionBytesPerSecond
+        // Only abort early at 0.45s on Wi-Fi startup when we have proof the link is fast
+        // (>= 1.5 MB/s) so high-RTT or transiently slow networks don't thrash across mirrors.
+        let hasFastWiFiBaseline = baselineRate >= 1_500_000
         let minimumElapsed: TimeInterval =
-            (snapshot.isStartupPending && environment.networkClass == .wifi) ? 0.45 : 1.0
+            (snapshot.isStartupPending && environment.networkClass == .wifi && hasFastWiFiBaseline) ? 0.45 : 0.85
         guard hasAlternateSource,
             !environment.isLowPowerModeEnabled,
             !environment.isThermallyConstrained,
@@ -255,7 +259,6 @@ nonisolated final class HLSTransferPaceMeter: @unchecked Sendable {
             return false
         }
 
-        let baselineRate = self.snapshot().connectionBytesPerSecond
         if baselineRate > 0 {
             return currentRate < baselineRate * Self.slowdownPaceRatio
         }

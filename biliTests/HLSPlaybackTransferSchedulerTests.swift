@@ -146,25 +146,37 @@ final class HLSPlaybackTransferSchedulerTests: XCTestCase {
         let meter = HLSTransferPaceMeter()
         let startupSnap = HLSPlaybackTransferSnapshot.startupDefault
 
-        // Urgent startup stall window drops to 0.9s with alternate CDN (2.0s single-source).
+        // Urgent startup stall window drops to 1.1s with alternate CDN (2.0s single-source).
         XCTAssertEqual(
             meter.midStreamStallTimeoutSeconds(
                 rangeLength: 1_536 * 1024, hasAlternateSource: true,
                 snapshot: startupSnap, environment: wifiEnv),
-            0.9, accuracy: 0.001)
+            1.1, accuracy: 0.001)
         XCTAssertEqual(
             meter.midStreamStallTimeoutSeconds(
                 rangeLength: 1_536 * 1024, hasAlternateSource: false,
                 snapshot: startupSnap, environment: wifiEnv),
             2.0, accuracy: 0.001)
 
-        // Wi-Fi startup evaluates slow trickle switch at >= 0.45s instead of waiting 1.0s.
-        XCTAssertTrue(
+        // Without a proven fast Wi-Fi baseline, don't prematurely abort at 0.5s on high-RTT/slow links.
+        XCTAssertFalse(
             meter.shouldSwitchForMidStreamSlowdown(
                 receivedBytes: 90 * 1024, totalBytes: 2 * 1024 * 1024, elapsedSeconds: 0.5,
                 snapshot: startupSnap, hasAlternateSource: true, environment: wifiEnv))
-        XCTAssertFalse(
+        XCTAssertTrue(
             meter.shouldSwitchForMidStreamSlowdown(
+                receivedBytes: 90 * 1024, totalBytes: 2 * 1024 * 1024, elapsedSeconds: 0.9,
+                snapshot: startupSnap, hasAlternateSource: true, environment: wifiEnv))
+
+        // Once Wi-Fi has a fast baseline (>= 1.5 MB/s), switch outlier slow mirrors at >= 0.45s.
+        let fastMeter = HLSTransferPaceMeter()
+        fastMeter.recordTransfer(bytes: 512 * 1024, elapsedMilliseconds: 200) // ~2.56 MB/s
+        XCTAssertTrue(
+            fastMeter.shouldSwitchForMidStreamSlowdown(
+                receivedBytes: 90 * 1024, totalBytes: 2 * 1024 * 1024, elapsedSeconds: 0.5,
+                snapshot: startupSnap, hasAlternateSource: true, environment: wifiEnv))
+        XCTAssertFalse(
+            fastMeter.shouldSwitchForMidStreamSlowdown(
                 receivedBytes: 90 * 1024, totalBytes: 2 * 1024 * 1024, elapsedSeconds: 0.4,
                 snapshot: startupSnap, hasAlternateSource: true, environment: wifiEnv))
 

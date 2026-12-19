@@ -242,10 +242,13 @@ nonisolated enum DynamicVisibleDetailPrewarmPolicy {
         playbackPreloadTask?.cancel()
         visibleDetailPrewarmTask?.cancel()
     }
-    func resetVisibleDetailPrewarm() {
+    func pauseVisibleDetailPrewarm() {
         visibleDetailPrewarmTask?.cancel()
         visibleDetailPrewarmTask = nil
         visibleVideoBVIDs.removeAll()
+    }
+    func resetVisibleDetailPrewarm() {
+        pauseVisibleDetailPrewarm()
         prewarmedDetailBVIDs.removeAll()
     }
     func recordVisibleVideoCard(bvid: String) {
@@ -546,6 +549,9 @@ nonisolated enum DynamicVisibleDetailPrewarmPolicy {
         if !visible.isEmpty { StageOneBaselineMetricsStore.shared.markDynamicFirstData() }
         return visible
     }
+    func pauseVisibleDetailPrewarm() {
+        resourcePrefetchCoordinator.pauseVisibleDetailPrewarm()
+    }
     func resetVisibleDetailPrewarm() {
         resourcePrefetchCoordinator.resetVisibleDetailPrewarm()
     }
@@ -715,6 +721,9 @@ nonisolated enum DynamicVisibleDetailPrewarmPolicy {
     func recordVideoCardDisappearance(_ item: DynamicFeedItem) {
         guard let bvid = item.archive?.bvid, !bvid.isEmpty else { return }
         lifecycleCoordinator.recordVideoCardDisappearance(bvid: bvid)
+    }
+    func pauseVisibleDetailPrewarm() {
+        lifecycleCoordinator.pauseVisibleDetailPrewarm()
     }
     func loadMore() async {
         guard lifecycleCoordinator.isLoggedIn else {

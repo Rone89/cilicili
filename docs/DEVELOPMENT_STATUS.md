@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 本地处于 `2.2.3`（Build `1063`，含 Build `1041`–`1063` 全部本地提交，未推送远端）；远端 `origin/main` 与标签 `v2.2.3` 位于 Build `1040`
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 本地处于 `2.2.3`（Build `1064`，含 Build `1041`–`1064` 全部本地提交，未推送远端）；远端 `origin/main` 与标签 `v2.2.3` 位于 Build `1040`
 - **最新已发布版本**：`2.2.3`（Build `1040`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.3
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`24.15 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`482b62ebe6569c1cba7b6ac7633729d641bce306ae8a77e8f9dbd914ea6cff86`）
 - **开发环境与约束**：
@@ -16,6 +16,21 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.3）
+
+### 本轮更新（2026-12-19：离屏暂停动态预热、防弱网切源震荡与补齐报告环境标签，Build 1064）
+- **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1064`。
+- **Build `1063` 报告复盘**（`RCe2027`）：
+  - `详情加载` P50 已从 `584ms` 降至 **`0ms`**（动态可见预热生效）；动态 SWR 保持 `100%`。
+  - 但仅 `n=3` 完成首帧（`Prepare` 含 `6` 次未出帧/中断），且单条详情达 `7787ms`（API `timeoutIntervalForRequest = 12s`）、`播放器首帧` `1351–4603ms`。除当时网络波动外，排查出两处可收敛隐患：① `DynamicFeedScrollContent` 离屏未暂停 `visibleDetailPrewarmTask`；② 无快网基线时 `0.45s` 慢速切源与 `0.9s` 假死超时在高 RTT/慢网下易反复重连；③ 报告未打印 `详情耗时`/网络/清晰度/编码/卡顿标签。
+- **已实现改动**：
+  1. **动态离屏暂停详情预热**（`DynamicViewModel.swift`、`DynamicFeedScrollContent.swift`）：新增 `pauseVisibleDetailPrewarm()` 并在 `onDisappear` 调用，保留 `prewarmedDetailBVIDs` 防回退重复拉取，同时清空队列与在途任务避免进视频页后后台抢连接。
+  2. **冷启快切源基线保护**（`HLSPlaybackTransferScheduler.swift`）：紧急/启动假死超时（有备源、非受限）微调 `0.9s → 1.1s`；Wi-Fi `isStartupPending` 的 `0.45s` 慢速切源仅在已有快网基线（`baselineRate >= 1.5 MB/s`）时启用，未测得基线或慢网要求 `>= 0.85s` 才评估切源。
+  3. **汇总报告补齐诊断上下文**（`StartupAccelerationMetrics.swift`）：`[最慢 N 次起播]` 新增 `详情=` 与 `[网络/清晰度/编码/卡顿N]` 标签。
+  4. **更新单元测试**（`biliTests/HLSPlaybackTransferSchedulerTests.swift`）：扩展 `testBuild1062StartupFailoverAndParallelChunkSplit` 覆盖 `1.1s` 假死阈值、无基线 `0.5s` 不误切及快网基线 `0.45s` 早切。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1064`）：
+  - **单元测试**（`iPhone Duo` 模拟器，iOS 27.1，`-parallel-testing-enabled NO`）：4 组目标测试集共 **44/44 PASSED**（`DynamicFeedDiskSnapshotStoreTests` 1/1、`HLSPlaybackTransferSchedulerTests` 11/11、`P0PerformanceAndDiagnosticsTests` 10/10、`VideoStartupP0OptimizationTests` 22/22）。
+- **待设备验收**：
+  - 真机 `RCe2027` 当前运行 Build `1063`，待确认安装 Build `1064` 后在稳定网络下采集 `10+` 条样本复测 `详情加载`、`总首帧` P50/P90 及报告环境标签。
 
 ### 本轮更新（2026-12-19：动态可见卡片 `cid`/详情防抖预热与详情高优请求，Build 1063）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1063`。

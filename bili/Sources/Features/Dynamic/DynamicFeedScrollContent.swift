@@ -282,7 +282,10 @@ struct DynamicFeedScrollRestoration: ViewModifier {
             samples.update(max(0, sample.sum), for: viewModel)
             titleState?.update(scrollSum: sample.sum, insetsTop: sample.insetsTop, isRefreshing: isRefreshing)
         }.onChange(of: ObjectIdentifier(viewModel)) { _, _ in restorePosition() }.onAppear { restorePosition() }
-            .onDisappear { samples.save() }.onChange(of: rootTabScrollRequest) { _, request in
+            .onDisappear {
+                samples.save()
+                viewModel.pauseVisibleDetailPrewarm()
+            }.onChange(of: rootTabScrollRequest) { _, request in
                 guard request != nil else { return }
                 if samples.isAtTop(of: viewModel) {
                     if canRefresh { refresh() }
