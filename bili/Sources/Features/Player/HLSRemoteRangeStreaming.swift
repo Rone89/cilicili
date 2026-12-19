@@ -1599,8 +1599,10 @@ enum HLSRemoteRangeStreamer {
                     completedByIndex[completed.index] = completed.data
                     allStalledURLs.append(contentsOf: completed.stalledURLs)
                     totalRetries += completed.retries
-                    lastWinnerURL = completed.sourceURL
-                    lastLegBytes = Int64(completed.data.count)
+                    if completed.index == 0 {
+                        lastWinnerURL = completed.sourceURL
+                        lastLegBytes = Int64(completed.data.count)
+                    }
 
                     while let readyRawData = completedByIndex.removeValue(forKey: nextToEmit) {
                         let outboundData: Data
@@ -1697,10 +1699,23 @@ enum HLSRemoteRangeStreamer {
                 while !Task.isCancelled {
                     try? await Task.sleep(nanoseconds: stallCheckIntervalNanoseconds)
                     if Task.isCancelled { return }
-                    if CACurrentMediaTime() - watchdogState.snapshot().lastActivityAt >= stallTimeout {
+                    let now = CACurrentMediaTime()
+                    let state = watchdogState.snapshot()
+                    if now - state.lastActivityAt >= stallTimeout {
                         if watchdogState.triggerIfUnset(.stall(stallTimeout)) {
                             legStream.cancel()
                         }
+                        return
+                    }
+                    // A trickling piece can block the entire ordered output queue. Only
+                    // replace the first attempt; never thrash between two slow peers.
+                    if attempt == 0, allURLs.count > 1,
+                        paceMeter.shouldSwitchForMidStreamSlowdown(
+                            receivedBytes: state.legBytesReceived, totalBytes: pieceRange.length,
+                            elapsedSeconds: now - legStart, snapshot: transferSnapshot,
+                            hasAlternateSource: true, environment: environment)
+                    {
+                        if watchdogState.triggerIfUnset(.slowdown) { legStream.cancel() }
                         return
                     }
                 }
@@ -1895,10 +1910,13 @@ nonisolated private final class HLSRemoteRangeStreamingSession: NSObject, URLSes
         task.resume()
         return (task, handler)
     }
-    func finish(task: URLSessionTask) {
+    func finish(task: URLSessionTask, error: Error? = URLError(.cancelled)) {
         lock.lock()
-        handlers[ObjectIdentifier(task)] = nil
+        let handler = handlers.removeValue(forKey: ObjectIdentifier(task))
         lock.unlock()
+        // A watchdog may detach the task before URLSession delivers didComplete.
+        // Whoever removes the handler must wake both response and body waiters.
+        handler?.complete(error: error)
     }
     func refreshForNetworkPathChange() {
         lock.lock()
@@ -1920,8 +1938,7 @@ nonisolated private final class HLSRemoteRangeStreamingSession: NSObject, URLSes
         handler(for: dataTask)?.receive(data: data)
     }
     func urlSession(_: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        handler(for: task)?.complete(error: error)
-        finish(task: task)
+        finish(task: task, error: error)
     }
     private func handler(for task: URLSessionTask) -> HLSRemoteRangeStreamHandler? {
         lock.lock()

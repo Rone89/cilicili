@@ -601,6 +601,38 @@ final class HLSProxyHTTPResponseBuilderTests: XCTestCase {
 
 #if DEBUG
     final class LocalHLSProxyServerIntegrationTests: XCTestCase {
+        @MainActor func testWatchdogCancellationWakesPendingResponseAndBody() async throws {
+            let upstream = try TestHTTPRangeServer(routes: [
+                "/slow.m4s": .data(Data(count: 512), contentType: "video/mp4",
+                    responseDelayNanoseconds: 5_000_000_000)
+            ])
+            try await upstream.start()
+            defer { upstream.stop() }
+            let stream = HLSRemoteRangeSystemTransport.shared.start(
+                request: URLRequest(url: upstream.url(path: "/slow.m4s")))
+            let finished = expectation(description: "cancellation unblocks both transport waiters")
+            let waiter = Task {
+                do {
+                    _ = try await stream.response()
+                    XCTFail("Unexpected response after watchdog cancellation")
+                } catch {
+                    XCTAssertEqual((error as? URLError)?.code, .cancelled)
+                }
+                do {
+                    for try await _ in stream.chunks { XCTFail("Unexpected data") }
+                    XCTFail("The body should finish with a cancellation error")
+                } catch {
+                    XCTAssertEqual((error as? URLError)?.code, .cancelled)
+                }
+                finished.fulfill()
+            }
+            defer { waiter.cancel() }
+            await Task.yield()
+            stream.cancel()
+            stream.cancel()
+            await fulfillment(of: [finished], timeout: 2)
+        }
+
         @MainActor func testParallelBridgesUseDistinctSystemAssignedPorts() async throws {
             let videoURL = try XCTUnwrap(URL(string: "https://upos.example.test/video.m4s"))
             let audioURL = try XCTUnwrap(URL(string: "https://upos.example.test/audio.m4s"))

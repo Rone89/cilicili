@@ -409,14 +409,28 @@ final class HLSPlaybackTransferSchedulerTests: XCTestCase {
                 range: range4MB, sourceURLCount: 3, trackBitrateBps: 12_000_000, paceState: fastPace,
                 snapshot: healthySnap, environment: wifiEnv, isAudio: false))
 
-        // Throttled Wi-Fi activates 2-3 contiguous head-first pieces.
+        // Until the player has enough contiguous media, stream the first bytes immediately.
+        for snapshot in [
+            startupSnap,
+            HLSPlaybackTransferSnapshot(bufferAheadSeconds: 20, playbackRate: 1,
+                isSeeking: true, isStartupPending: false, updatedAt: 0),
+            HLSPlaybackTransferSnapshot(bufferAheadSeconds: 4, playbackRate: 2,
+                isSeeking: false, isStartupPending: false, updatedAt: 0),
+        ] {
+            XCTAssertNil(HLSParallelChunkPolicy.plan(
+                range: range4MB, sourceURLCount: 3, trackBitrateBps: 12_000_000,
+                paceState: slowPace, snapshot: snapshot, environment: wifiEnv, isAudio: false))
+        }
+
+        // Throttled Wi-Fi activates 2-3 contiguous head-first pieces during steady playback.
         let throttledPlan = HLSParallelChunkPolicy.plan(
             range: range2MB, sourceURLCount: 3, trackBitrateBps: 12_000_000, paceState: slowPace,
-            snapshot: startupSnap, environment: wifiEnv, isAudio: false)
+            snapshot: healthySnap, environment: wifiEnv, isAudio: false)
         XCTAssertNotNil(throttledPlan)
         if let plan = throttledPlan {
             XCTAssertEqual(plan.maxConcurrency, 3)
-            XCTAssertEqual(plan.pieces.first?.length, HLSParallelChunkPolicy.urgentHeadPieceBytes)
+            XCTAssertEqual(plan.pieces.first?.length,
+                HLSParallelChunkPolicy.adaptiveChunkBytes(connectionBytesPerSecond: slowPace.connectionBytesPerSecond))
             XCTAssertEqual(plan.pieces.first?.start, range2MB.start)
             XCTAssertEqual(plan.pieces.last?.endInclusive, range2MB.endInclusive)
             for idx in 1..<plan.pieces.count {
@@ -424,10 +438,15 @@ final class HLSPlaybackTransferSchedulerTests: XCTestCase {
             }
         }
 
-        // Large 4K segment on multi-CDN during startup activates even before pace is measured.
+        // A cold 4K start must keep the same early-delivery path as a small video.
+        XCTAssertNil(HLSParallelChunkPolicy.plan(
+            range: range4MB, sourceURLCount: 2, trackBitrateBps: 16_000_000, paceState: .init(),
+            snapshot: startupSnap, environment: wifiEnv, isAudio: false))
+        let steadySnap = HLSPlaybackTransferSnapshot(
+            bufferAheadSeconds: 5, playbackRate: 1, isSeeking: false, isStartupPending: false, updatedAt: 0)
         let unmeasured4KPlan = HLSParallelChunkPolicy.plan(
             range: range4MB, sourceURLCount: 2, trackBitrateBps: 16_000_000, paceState: .init(),
-            snapshot: startupSnap, environment: wifiEnv, isAudio: false)
+            snapshot: steadySnap, environment: wifiEnv, isAudio: false)
         XCTAssertNotNil(unmeasured4KPlan)
         XCTAssertEqual(unmeasured4KPlan?.maxConcurrency, 2)
 
@@ -445,11 +464,60 @@ final class HLSPlaybackTransferSchedulerTests: XCTestCase {
         XCTAssertNil(
             HLSParallelChunkPolicy.plan(
                 range: range4MB, sourceURLCount: 3, trackBitrateBps: 12_000_000, paceState: slowPace,
-                snapshot: startupSnap, environment: lowPowerWifiEnv, isAudio: false))
+                snapshot: steadySnap, environment: lowPowerWifiEnv, isAudio: false))
         XCTAssertNil(
             HLSParallelChunkPolicy.plan(
                 range: range4MB, sourceURLCount: 3, trackBitrateBps: 12_000_000, paceState: slowPace,
-                snapshot: startupSnap, environment: constrainedEnv, isAudio: false))
+                snapshot: steadySnap, environment: constrainedEnv, isAudio: false))
+    }
+
+    func testSteadyVideoBufferScalesWithSpeedAndPressureAndLimitsCellular() {
+        let slow = HLSTransferPaceMeter.State(connectionBytesPerSecond: 1_100_000,
+            recentTransferMilliseconds: 1000, sampleCount: 3)
+        func target(_ env: PlaybackEnvironment, speed: Double = 1, stalled: Bool = false,
+            pace: HLSTransferPaceMeter.State = .init()) -> Double {
+            HLSForwardBufferPolicy.target(environment: env, trackBitrateBps: 8_000_000, rate: speed,
+                pace: pace, recentlyStalled: stalled)
+        }
+        XCTAssertEqual(target(wifiEnv), 4)
+        XCTAssertEqual(target(wifiEnv, pace: slow), 5)
+        XCTAssertEqual(target(wifiEnv, stalled: true), 5)
+        XCTAssertEqual(target(wifiEnv, speed: 2), 8)
+        XCTAssertEqual(target(cellularEnv), 1.8)
+        XCTAssertEqual(target(cellularEnv, speed: 2, stalled: true), 3.2)
+        XCTAssertEqual(target(lowPowerWifiEnv, pace: slow), 3.2)
+        XCTAssertEqual(target(constrainedEnv, speed: 2), 3.2)
+    }
+
+    func testParallelTrickleIsRetriedWithoutLosingOrDuplicatingBytes() async throws {
+        let size = 256 * 1024
+        let payload = makeDeterministicPayload(length: 2 * size)
+        let first = HTTPByteRange(start: 0, endInclusive: Int64(size - 1))
+        let second = HTTPByteRange(start: Int64(size), endInclusive: Int64(payload.count - 1))
+        let primary = try XCTUnwrap(URL(string: "https://primary.example.test/segment"))
+        let backup = try XCTUnwrap(URL(string: "https://backup.example.test/segment"))
+        let transport = ScriptedRangeTransport(fullPayload: payload) { request, _ in
+            let range = Self.parseRequestRange(request)
+            if request.url == primary, range.start == 0 {
+                // Bytes keep arriving, so the silent-stall timeout cannot rescue this leg.
+                return .trickle
+            }
+            return .chunks([payload.subdata(in: Int(range.start)..<(Int(range.endInclusive) + 1))],
+                terminalError: nil)
+        }
+        let sink = RecordingRangeSink()
+        let result = try await HLSRemoteRangeStreamer.streamParallel(
+            range: HTTPByteRange(start: 0, endInclusive: second.endInclusive),
+            plan: HLSParallelChunkPlan(pieces: [first, second], maxConcurrency: 2),
+            from: [primary, backup], headers: [:], responseHeader: Data(), sink: sink, cacheLimit: 0,
+            transferSnapshot: HLSPlaybackTransferSnapshot(bufferAheadSeconds: 4, playbackRate: 1,
+                isSeeking: false, isStartupPending: false, updatedAt: 0),
+            environment: wifiEnv, paceMeter: HLSTransferPaceMeter(), transport: transport,
+            stallCheckIntervalNanoseconds: 25_000_000, stallTimeoutOverrideSeconds: 10)
+        XCTAssertEqual(sink.collectedData(), payload)
+        XCTAssertEqual(result.resumedCount, 1)
+        XCTAssertEqual(result.stalledURLs, [primary])
+        XCTAssertEqual(transport.recordedRanges.count, 3)
     }
 
     func testStreamParallelDeliversOutOfOrderPiecesInExactOrderAndRetriesFailedPieceAcrossCDNs() async throws {
@@ -599,6 +667,7 @@ private final class ScriptedRangeTransport: HLSRemoteRangeTransport, @unchecked 
         case chunks([Data], terminalError: Error?)
         case delayedChunks([Data], delayMilliseconds: Int, terminalError: Error?)
         case stallAfter([Data])
+        case trickle
     }
 
     private final class ScriptedStream: HLSRemoteRangeTransportStream, @unchecked Sendable {
@@ -641,6 +710,15 @@ private final class ScriptedRangeTransport: HLSRemoteRangeTransport, @unchecked 
                     } else {
                         self.continuation.finish()
                     }
+                case .trickle:
+                    for _ in 0..<40 {
+                        if self.isCancelled { return }
+                        self.continuation.yield(Data(repeating: 1, count: 1024))
+                        try? await Task.sleep(for: .milliseconds(100))
+                    }
+                    // Complete the original leg if the slowdown detector never fires.
+                    self.continuation.yield(Data(repeating: 1, count: (256 - 40) * 1024))
+                    self.continuation.finish()
                 case .stallAfter(let pieces):
                     for piece in pieces {
                         if self.isCancelled { return }
