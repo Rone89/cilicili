@@ -295,7 +295,7 @@ nonisolated enum PerformanceAcceptancePlayerLogAnalyzer {
                     "9/13 实测 CDN .webp 缩略图降流量与预取对齐",
                     { await Self.runCDNThumbnailSavingsCheck(sampleCoverURLString: sampleCoverURL) }),
                 await runStep(
-                    "10/13 实测冷启预热交接与首帧评论 0ms 策略",
+                    "10/13 实测冷启预热交接与首帧后视频优先错峰策略",
                     { await Self.runLoadingAccelerationCheck(api: api, libraryStore: libraryStore) }),
                 await runStep(
                     "11/13 校验首页冷启快照秒开与防跳动胶囊",
@@ -806,7 +806,7 @@ nonisolated enum PerformanceAcceptancePlayerLogAnalyzer {
             VideoDetailViewModel.postFirstFrameRelatedDelayNanoseconds(shouldPreferConservativePlayback: true)
             / 1_000_000
         let policyValid =
-            normalDelayMs == 0 && throttledDelayMs == 240 && normalRelatedDelayMs == 0 && throttledRelatedDelayMs == 700
+            normalDelayMs == 260 && throttledDelayMs == 700 && normalRelatedDelayMs == 180 && throttledRelatedDelayMs == 450
         var metrics: [(String, String)] = [
             ("feedSource", feedSource.rawValue), ("deferNav", boolText(defersNav)),
             ("earlyPrefetch", boolText(earlyPrefetchEligible)), ("conservativeEnv", boolText(isConservativeEnv)),
@@ -816,7 +816,7 @@ nonisolated enum PerformanceAcceptancePlayerLogAnalyzer {
         ]
         guard policyValid else {
             return makeCheck(
-                "loading_acceleration_policies", "加载调度", "冷启推荐预热交接与评论 0ms 策略", status: .fail, started: started,
+                "loading_acceleration_policies", "加载调度", "冷启推荐预热交接与首帧后错峰策略", status: .fail, started: started,
                 summary:
                     "首帧后评论/相关推荐延迟策略异常（comment=\(normalDelayMs)/\(throttledDelayMs)ms, related=\(normalRelatedDelayMs)/\(throttledRelatedDelayMs)ms）",
                 metrics: metrics)
@@ -824,7 +824,7 @@ nonisolated enum PerformanceAcceptancePlayerLogAnalyzer {
         guard exercisesLiveHandoff, earlyPrefetchEligible else {
             metrics.append(("handoff", exercisesLiveHandoff ? "guestWebSkipped" : "staticOnly"))
             return makeCheck(
-                "loading_acceleration_policies", "加载调度", "冷启推荐预热交接与评论 0ms 策略", status: .pass, started: started,
+                "loading_acceleration_policies", "加载调度", "冷启推荐预热交接与首帧后错峰策略", status: .pass, started: started,
                 summary:
                     "调度策略正常（源=\(feedSource.rawValue)、延后/nav=\(defersNav ? "开" : "关")、当前首帧评论/相关延迟=\(activeCommentDelayMs)ms/\(activeRelatedDelayMs)ms）",
                 metrics: metrics)
@@ -842,7 +842,7 @@ nonisolated enum PerformanceAcceptancePlayerLogAnalyzer {
             ]
             let instantHandoff = !videos.isEmpty && handoffMs < 50.0
             return makeCheck(
-                "loading_acceleration_policies", "加载调度", "冷启推荐预热交接与评论 0ms 策略", status: instantHandoff ? .pass : .warn,
+                "loading_acceleration_policies", "加载调度", "冷启推荐预热交接与首帧后错峰策略", status: instantHandoff ? .pass : .warn,
                 started: started,
                 summary: instantHandoff
                     ? "预热交接命中仅 \(PerformanceAcceptanceReport.formatMs(handoffMs))（\(videos.count) 条），延后/nav=\(defersNav ? "开" : "关")，当前首帧评论/相关延迟=\(activeCommentDelayMs)ms/\(activeRelatedDelayMs)ms"
@@ -851,7 +851,7 @@ nonisolated enum PerformanceAcceptancePlayerLogAnalyzer {
         } catch {
             metrics.append(("handoffError", error.localizedDescription))
             return makeCheck(
-                "loading_acceleration_policies", "加载调度", "冷启推荐预热交接与评论 0ms 策略", status: .warn, started: started,
+                "loading_acceleration_policies", "加载调度", "冷启推荐预热交接与首帧后错峰策略", status: .warn, started: started,
                 summary: "首帧评论延迟策略正常（\(activeCommentDelayMs)ms），但推荐交接实测失败：\(error.localizedDescription)",
                 metrics: metrics)
         }

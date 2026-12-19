@@ -876,6 +876,10 @@ import UIKit
             return targetPlayerTime >= start - tolerance && targetPlayerTime <= end - 0.1
         }
     }
+    var currentBufferAheadSeconds: TimeInterval {
+        guard !isStopped, let item = player.currentItem else { return 0 }
+        return bufferAhead(for: item)
+    }
     private func dispatchNextLiveScrubSeek() {
         guard !isStopped, player.currentItem != nil, let displayTarget = pendingLiveScrubSeekDisplayTime else { return }
         pendingLiveScrubSeekDisplayTime = nil

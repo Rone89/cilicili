@@ -296,13 +296,11 @@ extension VideoDetailViewModel {
         let (bvid, variantID) = (detail.bvid, variant.id)
         trackBackgroundTask(
             Task(priority: .utility) { [weak self, variant] in
-                guard let self, await self.waitForFirstFrameOrFailure() else { return }
+                guard let self, await self.waitForHealthyBufferAfterFirstFrame() else { return }
                 let isCurrent = {
                     !Task.isCancelled && !self.isPlaybackInvalidatedForNavigation && self.detail.bvid == bvid
                         && self.selectedCID == cid && self.selectedPlayVariant?.id == variantID
                 }
-                guard isCurrent() else { return }
-                try? await Task.sleep(nanoseconds: 1_200_000_000)
                 guard isCurrent() else { return }
                 let cdnPreference = self.libraryStore.effectivePlaybackCDNPreference
                 let headers = BiliHLSManifestBuilder.httpHeaders(referer: "https://www.bilibili.com/video/\(bvid)")

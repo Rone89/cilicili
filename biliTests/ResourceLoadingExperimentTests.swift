@@ -508,8 +508,8 @@ final class ResourceLoadingExperimentTests: XCTestCase {
             api: testAPI, libraryStore: testLibrary, exercisesLiveHandoff: false)
         XCTAssertEqual(loadingAccel.status, .pass)
         XCTAssertTrue(loadingAccel.metrics.contains(.init(key: "deferNav", value: "true")))
-        XCTAssertTrue(loadingAccel.metrics.contains(.init(key: "commentPolicy", value: "0ms/240ms")))
-        XCTAssertTrue(loadingAccel.metrics.contains(.init(key: "relatedPolicy", value: "0ms/700ms")))
+        XCTAssertTrue(loadingAccel.metrics.contains(.init(key: "commentPolicy", value: "260ms/700ms")))
+        XCTAssertTrue(loadingAccel.metrics.contains(.init(key: "relatedPolicy", value: "180ms/450ms")))
         let homeSnapshotCheck = await PerformanceAcceptanceSelfTestRunner.runHomeColdStartSnapshotCheck(
             libraryStore: testLibrary, sessionStore: testSessionStore)
         XCTAssertEqual(homeSnapshotCheck.status, .pass)
@@ -670,17 +670,19 @@ final class ResourceLoadingExperimentTests: XCTestCase {
                 feedSource: .app, guestModeEnabled: false, arguments: ["bili", "--start-tab", "dynamic"],
                 environment: [:]))
     }
-    func testPostFirstFrameCommentDelaySkipsSleepOnNormalNetworkAndThrottlesWhenConstrained() {
+    func testPostFirstFrameStaggeredDelaysPrioritizeVideoPlayback() {
         XCTAssertEqual(
-            VideoDetailViewModel.postFirstFrameCommentDelayNanoseconds(shouldPreferConservativePlayback: false), 0)
+            VideoDetailViewModel.postFirstFrameCommentDelayNanoseconds(shouldPreferConservativePlayback: false),
+            260_000_000)
         XCTAssertEqual(
             VideoDetailViewModel.postFirstFrameCommentDelayNanoseconds(shouldPreferConservativePlayback: true),
-            240_000_000)
+            700_000_000)
         XCTAssertEqual(
-            VideoDetailViewModel.postFirstFrameRelatedDelayNanoseconds(shouldPreferConservativePlayback: false), 0)
+            VideoDetailViewModel.postFirstFrameRelatedDelayNanoseconds(shouldPreferConservativePlayback: false),
+            180_000_000)
         XCTAssertEqual(
             VideoDetailViewModel.postFirstFrameRelatedDelayNanoseconds(shouldPreferConservativePlayback: true),
-            700_000_000)
+            450_000_000)
     }
     private func makeUserDefaults() -> UserDefaults {
         let suiteName = "cc.bili.tests.resource-loading.\(UUID().uuidString)"

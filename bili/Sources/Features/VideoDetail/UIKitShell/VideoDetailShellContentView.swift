@@ -1424,7 +1424,10 @@ struct VideoDetailShellContentView: View {
         ).allowsHitTesting(!contentActionsSuppressed).environment(\.shouldAllowVideoRouteTap, { allowsContentTap })
             .environment(\.openVideoOwnerRouteAction, openVideoOwnerRoute).environment(
                 \.commentContentOwnerMID, viewModel.detail.owner?.mid
-            ).onChange(of: selectedContentTab) { _, tab in onSelectedTabChange(tab) }.background(
+            ).onChange(of: selectedContentTab) { _, tab in
+                if tab == .comments { viewModel.beginInitialCommentsLoadIfNeeded(waitForPlaybackStart: false) }
+                onSelectedTabChange(tab)
+            }.background(
                 VideoDetailTheme.background)
     }
 }

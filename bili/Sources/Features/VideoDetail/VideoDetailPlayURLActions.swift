@@ -420,10 +420,8 @@ extension VideoDetailViewModel {
         let api = self.api
         trackBackgroundTask(
             Task(priority: .utility) { [weak self] in
-                guard let self else { return }
-                _ = await self.waitForFirstFrameOrFailure()
-                try? await Task.sleep(nanoseconds: 300_000_000)
-                guard !Task.isCancelled, !self.isPlaybackInvalidatedForNavigation, self.detail.bvid == bvid,
+                guard let self, await self.waitForHealthyBufferAfterFirstFrame(),
+                    !Task.isCancelled, !self.isPlaybackInvalidatedForNavigation, self.detail.bvid == bvid,
                     self.selectedCID == cid, !PlaybackEnvironment.current.shouldPreferConservativePlayback
                 else { return }
                 let cachedSeason =
@@ -596,7 +594,7 @@ extension VideoDetailViewModel {
         let bvid = detail.bvid
         trackBackgroundTask(
             Task(priority: .utility) { [weak self] in
-                guard let self, await self.waitForFirstFrameOrFailure(), !Task.isCancelled,
+                guard let self, await self.waitForHealthyBufferAfterFirstFrame(), !Task.isCancelled,
                     !self.isPlaybackInvalidatedForNavigation, self.detail.bvid == bvid, self.selectedCID == cid,
                     self.selectedPageNumber == page, self.libraryStore.playbackCDNPreference == .automatic
                 else { return }

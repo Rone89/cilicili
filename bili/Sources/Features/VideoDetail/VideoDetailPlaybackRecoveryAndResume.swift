@@ -857,8 +857,50 @@ extension VideoDetailViewModel {
             }
         }
     }
+    nonisolated enum VideoBackgroundPreloadGatePolicy {
+        static let defaultMinimumDelayNanoseconds: UInt64 = 1_500_000_000
+        static let defaultMinimumBufferAheadSeconds: TimeInterval = 3.0
+        static let defaultMaxWaitNanoseconds: UInt64 = 8_000_000_000
+        static let pollIntervalNanoseconds: UInt64 = 250_000_000
+
+        static func isBufferHealthy(isBuffering: Bool, bufferAheadSeconds: TimeInterval,
+            minimumBufferAheadSeconds: TimeInterval = defaultMinimumBufferAheadSeconds) -> Bool
+        {
+            !isBuffering && bufferAheadSeconds.isFinite && bufferAheadSeconds >= minimumBufferAheadSeconds
+        }
+    }
     func waitForFirstFrameOrFailure() async -> Bool {
         await waitForPlaybackStartupRelease(acceptsFailure: false) == .firstFrame
+    }
+    /// Delays heavy background preloads (T4: next-episode standby pre-decode, CDN probing/ranking)
+    /// until the active video has both passed first frame and accumulated a healthy buffer cushion.
+    func waitForHealthyBufferAfterFirstFrame(
+        minimumDelayNanoseconds: UInt64 = VideoBackgroundPreloadGatePolicy.defaultMinimumDelayNanoseconds,
+        minimumBufferAheadSeconds: TimeInterval = VideoBackgroundPreloadGatePolicy.defaultMinimumBufferAheadSeconds,
+        maxWaitNanoseconds: UInt64 = VideoBackgroundPreloadGatePolicy.defaultMaxWaitNanoseconds
+    ) async -> Bool {
+        guard await waitForFirstFrameOrFailure(), !Task.isCancelled, !isPlaybackInvalidatedForNavigation else {
+            return false
+        }
+        if minimumDelayNanoseconds > 0 {
+            try? await Task.sleep(nanoseconds: minimumDelayNanoseconds)
+            guard !Task.isCancelled, !isPlaybackInvalidatedForNavigation else { return false }
+        }
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .nanoseconds(Int64(clamping: maxWaitNanoseconds)))
+        while !Task.isCancelled && !isPlaybackInvalidatedForNavigation {
+            guard let player = stablePlayerViewModel, !player.isTerminated else { return false }
+            if VideoBackgroundPreloadGatePolicy.isBufferHealthy(
+                isBuffering: player.isBuffering,
+                bufferAheadSeconds: player.currentBufferAheadSeconds,
+                minimumBufferAheadSeconds: minimumBufferAheadSeconds)
+            {
+                return true
+            }
+            if clock.now >= deadline { return false }
+            try? await Task.sleep(nanoseconds: VideoBackgroundPreloadGatePolicy.pollIntervalNanoseconds)
+        }
+        return false
     }
     func waitForPlaybackStartupRelease(acceptsFailure: Bool) async -> VideoDetailPlaybackStartupRelease? {
         guard !Task.isCancelled, !isPlaybackInvalidatedForNavigation else { return nil }

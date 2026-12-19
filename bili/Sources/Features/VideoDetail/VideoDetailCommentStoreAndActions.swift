@@ -1489,7 +1489,7 @@ extension VideoDetailViewModel {
         await loadReplyPage(for: comment, reset: replyThreadPages[comment.id] == 0)
     }
     nonisolated static func postFirstFrameCommentDelayNanoseconds(shouldPreferConservativePlayback: Bool) -> UInt64 {
-        shouldPreferConservativePlayback ? 240_000_000 : 0
+        shouldPreferConservativePlayback ? 700_000_000 : 260_000_000
     }
     func beginInitialCommentsLoadIfNeeded(waitForPlaybackStart: Bool = true) {
         guard commentTarget != nil else {

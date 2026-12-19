@@ -982,6 +982,10 @@ extension VideoDetailViewModel {
                 self.sponsorBlockRemoteSegments = []
                 self.recomputeAndApplySponsorBlockSegments(preservesSkippedIDs: true)
             } else {
+                let remoteDelay: UInt64 =
+                    PlaybackEnvironment.current.shouldPreferConservativePlayback ? 300_000_000 : 150_000_000
+                try? await Task.sleep(nanoseconds: remoteDelay)
+                guard isStillCurrent() else { return }
                 do {
                     let remote = try await self.sponsorBlockService.fetchSkipSegments(
                         bvid: bvid, cid: cid, categories: config.sortedEnabledCategoryRawValues,

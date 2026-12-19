@@ -379,15 +379,30 @@ final class VideoStartupP0OptimizationTests: XCTestCase {
                 initialization: initRange, indexRange: largeSidx, environment: cellEnv))
     }
 
-    func testInitialDanmakuPrefetchDelayIsZeroOnWiFiAnd120msConservative() {
+    func testInitialDanmakuPrefetchDelayUsesStaggeredPostFirstFrameSchedule() {
         let wifiEnv = PlaybackEnvironment(
             networkClass: .wifi, isLowPowerModeEnabled: false, isThermallyConstrained: false,
             thermalPressure: .nominal)
         let cellEnv = PlaybackEnvironment(
             networkClass: .cellular, isLowPowerModeEnabled: false, isThermallyConstrained: false,
             thermalPressure: .nominal)
-        XCTAssertEqual(VideoDetailViewModel.initialDanmakuPrefetchDelayNanoseconds(environment: wifiEnv), 0)
-        XCTAssertEqual(VideoDetailViewModel.initialDanmakuPrefetchDelayNanoseconds(environment: cellEnv), 120_000_000)
+        XCTAssertEqual(VideoDetailViewModel.initialDanmakuPrefetchDelayNanoseconds(environment: wifiEnv), 80_000_000)
+        XCTAssertEqual(VideoDetailViewModel.initialDanmakuPrefetchDelayNanoseconds(environment: cellEnv), 180_000_000)
+    }
+
+    func testVideoBackgroundPreloadGatePolicyRequiresUnbufferingHealthyAhead() {
+        XCTAssertTrue(
+            VideoDetailViewModel.VideoBackgroundPreloadGatePolicy.isBufferHealthy(
+                isBuffering: false, bufferAheadSeconds: 3.0))
+        XCTAssertFalse(
+            VideoDetailViewModel.VideoBackgroundPreloadGatePolicy.isBufferHealthy(
+                isBuffering: true, bufferAheadSeconds: 5.0))
+        XCTAssertFalse(
+            VideoDetailViewModel.VideoBackgroundPreloadGatePolicy.isBufferHealthy(
+                isBuffering: false, bufferAheadSeconds: 2.9))
+        XCTAssertFalse(
+            VideoDetailViewModel.VideoBackgroundPreloadGatePolicy.isBufferHealthy(
+                isBuffering: false, bufferAheadSeconds: .nan))
     }
 
     func testSearchPaginationSentinelTriggersWindowAndLastResult() throws {

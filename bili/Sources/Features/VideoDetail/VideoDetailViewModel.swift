@@ -783,7 +783,9 @@ extension UIApplication {
                     !self.isPlaybackInvalidatedForNavigation
                 else { return }
                 if case .firstFrame = release {
-                    try? await Task.sleep(nanoseconds: 60_000_000)
+                    let delayNanoseconds: UInt64 =
+                        PlaybackEnvironment.current.shouldPreferConservativePlayback ? 120_000_000 : 60_000_000
+                    try? await Task.sleep(nanoseconds: delayNanoseconds)
                     guard !Task.isCancelled, !self.isPlaybackInvalidatedForNavigation else { return }
                 }
             }

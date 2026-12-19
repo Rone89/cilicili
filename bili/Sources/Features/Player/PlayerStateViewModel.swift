@@ -2173,6 +2173,7 @@ enum PlayerScrubInteractionSource: String, Sendable {
         }
     }
     var standbyPreviewAVPlayer: AVPlayer? { engine.danmakuSyncPlayer }
+    var currentBufferAheadSeconds: TimeInterval { engine.currentBufferAheadSeconds }
     /// Silently preloads and decodes the standby next video offscreen without activating audio focus or NowPlaying.
     func prepareForStandbyPrewarm() {
         guard !isTerminated, !engine.hasMedia, mediaPreparationTask == nil else { return }

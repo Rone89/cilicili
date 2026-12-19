@@ -743,7 +743,7 @@ extension VideoDetailViewModel {
         }
     }
     nonisolated static func postFirstFrameRelatedDelayNanoseconds(shouldPreferConservativePlayback: Bool) -> UInt64 {
-        shouldPreferConservativePlayback ? 700_000_000 : 0
+        shouldPreferConservativePlayback ? 450_000_000 : 180_000_000
     }
     func scheduleRelatedLoadIfNeeded() { scheduleRelatedLoadAfterPlaybackStartIfNeeded() }
     func scheduleRelatedLoadAfterPlaybackStartIfNeeded() {

@@ -519,7 +519,7 @@ extension VideoDetailViewModel {
                 }
                 if case .firstFrame = release {
                     let delayNanoseconds: UInt64 =
-                        PlaybackEnvironment.current.shouldPreferConservativePlayback ? 120_000_000 : 0
+                        PlaybackEnvironment.current.shouldPreferConservativePlayback ? 200_000_000 : 100_000_000
                     if delayNanoseconds > 0 { try? await Task.sleep(nanoseconds: delayNanoseconds) }
                 }
             }

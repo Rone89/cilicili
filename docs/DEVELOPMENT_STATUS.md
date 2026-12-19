@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 本地处于 `2.2.3`（Build `1059`，含 Build `1041`–`1059` 全部本地提交，未推送远端）；远端 `origin/main` 与标签 `v2.2.3` 位于 Build `1040`
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 本地处于 `2.2.3`（Build `1060`，含 Build `1041`–`1060` 全部本地提交，未推送远端）；远端 `origin/main` 与标签 `v2.2.3` 位于 Build `1040`
 - **最新已发布版本**：`2.2.3`（Build `1040`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.3
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`24.15 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`482b62ebe6569c1cba7b6ac7633729d641bce306ae8a77e8f9dbd914ea6cff86`）
 - **开发环境与约束**：
@@ -16,6 +16,27 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.3）
+
+### 本轮更新（2026-12-19：视频播放页 T0–T4 视频优先资源调度与缓冲健康门控，Build 1060）
+- **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1060`。
+- **已实现改动**：
+  1. **只读缓冲健康透传与 T4 门控**（`PlayerRenderingEngine.swift`、`AVPlayerHLSBridgeEngine.swift`、`PlayerStateViewModel.swift`、`VideoDetailPlaybackRecoveryAndResume.swift`）：
+     - 新增非 `@Published` 只读属性 `currentBufferAheadSeconds`（复用 `AVPlayerHLSBridgeEngine.bufferAhead(for:)`，零视图重绘开销）。
+     - 新增 `VideoBackgroundPreloadGatePolicy` 与 `waitForHealthyBufferAfterFirstFrame(...)`：首帧后至少延迟 `1.5s` 且 `!isBuffering && bufferAheadSeconds >= 3.0s`（每 `250ms` 轮询、`8.0s` 超时返回 `false` 不抢弱网带宽）。
+  2. **T0 清空首帧前非播放请求**（`VideoDetailDanmakuActions.swift`）：
+     - 移除 `prefetchInitialDanmakuSegmentIfEligible` 的首帧前网络请求（本地已命中弹幕缓存仍保留瞬时挂载），将 `initialDanmakuPrefetchDelayNanoseconds` 改为首帧后 `80ms`（Wi-Fi）/ `180ms`（保守）。
+  3. **T1–T3 首帧后错峰与切 Tab 立即抢占**（`VideoDetailViewModel.swift`、`VideoDetailInteractionActions.swift`、`VideoDetailPlayerLifecycleAndOrder.swift`、`VideoDetailRelatedSectionAndActions.swift`、`VideoDetailCommentStoreAndActions.swift`、`VideoDetailShellContentView.swift`）：
+     - T1 完整详情：`60ms`（Wi-Fi）/ `120ms`（保守）；T1 弹幕：`80ms` / `180ms`。
+     - T2 UP 主资料+互动：`100ms` / `200ms`；T2 SponsorBlock 远端拉取：`150ms` / `300ms`（本地规则仍立即计算）。
+     - T3 相关推荐：`180ms` / `450ms`；T3 评论首屏：`260ms` / `700ms`，并在用户主动切到 `.comments` Tab 时调用 `beginInitialCommentsLoadIfNeeded(waitForPlaybackStart: false)` 立即抢占取消等待。
+  4. **T4 高开销后台任务接入缓冲门控**（`VideoDetailPlayURLActions.swift`、`VideoDetailPlaybackVariantAndHLS.swift`）：
+     - 将下一分 P / 合集 / 番剧下一集预热与 `VideoPlaybackStandbyPool` 待机预解码、自动 CDN 推荐、备用 CDN 排序统一改为等待 `waitForHealthyBufferAfterFirstFrame()`。
+  5. **同步自检器与单元测试**（`PerformanceAcceptanceSelfTest.swift`、`ResourceLoadingExperimentTests.swift`、`VideoStartupP0OptimizationTests.swift`）：
+     - 同步 `PerformanceAcceptanceSelfTestRunner.runLoadingAccelerationCheck` 策略校验与标题文案（评论 `260ms/700ms`、相关 `180ms/450ms`），新增 `testVideoBackgroundPreloadGatePolicyRequiresUnbufferingHealthyAhead`。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1060`）：
+  - **单元测试**（本机唯一可用模拟器 `iPhone Duo`，iOS 27.1，`-parallel-testing-enabled NO`）：4 组目标测试集共 **86/86 PASSED**（`P0PerformanceAndDiagnosticsTests` 10/10、`PlaybackStartupRequestSchedulingTests` 29/29、`VideoStartupP0OptimizationTests` 21/21、`ResourceLoadingExperimentTests` 重跑 26/26，`0` 失败）。注：测试通过后仅将 `PerformanceAcceptanceSelfTest.swift` 末尾 2 处同款展示字符串 `"评论 0ms 策略"` 同步为 `"首帧后错峰策略"`。
+- **待设备验收**：
+  - 真机 `RCe2027` 当前仍运行 Build `2.2.3 (1059)`，待确认安装 Build `1060` 后实测起播首帧、`seg-1` 流畅度、首帧后弹幕/互动/相关/评论体感及连播待机预解码命中率。
 
 ### 本轮更新（2026-12-19：基于 Build 1058 真机诊断报告的起播与预解码池精准优化，Build 1059）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1059`。
