@@ -216,6 +216,7 @@ extension VideoDetailViewModel {
             previousPlayer?.stop(reason: .replacedByAnotherPlayer)
             clearPlaybackTransitionPlayer()
         }
+        let previousPlayerIdentity = stablePlayerIdentity
         stablePlayerIdentity = identity
         stablePlayerErrorCancellable = nil
         stablePlayerFirstFrameCancellable = nil
@@ -224,7 +225,10 @@ extension VideoDetailViewModel {
         var signpostMessage = "bvid=\(detail.bvid) creating"
         defer { PlayerMetricsLog.endSignpostedInterval("PlayerCreate", signpostState, message: signpostMessage) }
         recordHLSVideoVariantPlan(startupVariant: variant, alternateVideoRenditions: [])
+        let isSameVideoRebuild =
+            previousPlayer != nil && selectedCID.map { previousPlayerIdentity?.hasPrefix("\($0)-") == true } == true
         let adoptedStandbyPlayer: PlayerStateViewModel? = {
+            if isSameVideoRebuild { return nil }
             guard playbackContentMode == .video, resumeTime <= 0.25, playbackHandoffSource == nil,
                 !preservesPreviousPlayerUntilFirstFrame, let cid = selectedCID
             else {

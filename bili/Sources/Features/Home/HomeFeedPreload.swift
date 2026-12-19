@@ -266,12 +266,10 @@ struct HomeFeedImageLookaheadRequest: Equatable {
                 preloadSource: "manual")
             await VideoPreloadCenter.shared.prioritizePlayback(for: video)
         }
-        if video.cid != nil {
-            VideoPlaybackStandbyPool.shared.prewarmOnPress(
-                video: video, preferredQuality: context.preferredQuality, cdnPreference: context.cdnPreference,
-                cookieHeader: context.cookieHeader, autoplayEnabled: context.autoplayEnabled,
-                afterPreload: preloadTask)
-        }
+        VideoPlaybackStandbyPool.shared.prewarmOnPress(
+            video: video, preferredQuality: context.preferredQuality, cdnPreference: context.cdnPreference,
+            cookieHeader: context.cookieHeader, autoplayEnabled: context.autoplayEnabled,
+            afterPreload: preloadTask)
     }
     func recordVisibleCard(_ video: VideoItem, index: Int, context: HomeFeedPreloadContext) {
         let bvid = video.bvid

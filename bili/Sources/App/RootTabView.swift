@@ -1160,12 +1160,10 @@ struct RootTabView: View {
                 await VideoPreloadCenter.shared.prefetchCloudHistoryProgress(aid: aid, api: api)
             }
         }
-        if video.cid != nil {
-            VideoPlaybackStandbyPool.shared.prewarmOnPress(
-                video: video, preferredQuality: preferredQuality, cdnPreference: cdnPreference,
-                cookieHeader: dependencies.sessionStore.cookieHeader(),
-                autoplayEnabled: dependencies.libraryStore.videoDetailAutoplayEnabled, afterPreload: preloadTask)
-        }
+        VideoPlaybackStandbyPool.shared.prewarmOnPress(
+            video: video, preferredQuality: preferredQuality, cdnPreference: cdnPreference,
+            cookieHeader: dependencies.sessionStore.cookieHeader(),
+            autoplayEnabled: dependencies.libraryStore.videoDetailAutoplayEnabled, afterPreload: preloadTask)
     }
     func restoreLiveRoomPlaybackUIForPictureInPicture(_ room: LiveRoom) async -> Bool {
         let released = await restorePictureInPictureRoute(

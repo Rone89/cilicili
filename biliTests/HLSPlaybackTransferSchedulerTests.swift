@@ -142,6 +142,49 @@ final class HLSPlaybackTransferSchedulerTests: XCTestCase {
                 snapshot: tightSnap, hasAlternateSource: true, environment: wifiEnv))
     }
 
+    func testBuild1062StartupFailoverAndParallelChunkSplit() {
+        let meter = HLSTransferPaceMeter()
+        let startupSnap = HLSPlaybackTransferSnapshot.startupDefault
+
+        // Urgent startup stall window drops to 0.9s with alternate CDN (2.0s single-source).
+        XCTAssertEqual(
+            meter.midStreamStallTimeoutSeconds(
+                rangeLength: 1_536 * 1024, hasAlternateSource: true,
+                snapshot: startupSnap, environment: wifiEnv),
+            0.9, accuracy: 0.001)
+        XCTAssertEqual(
+            meter.midStreamStallTimeoutSeconds(
+                rangeLength: 1_536 * 1024, hasAlternateSource: false,
+                snapshot: startupSnap, environment: wifiEnv),
+            2.0, accuracy: 0.001)
+
+        // Wi-Fi startup evaluates slow trickle switch at >= 0.45s instead of waiting 1.0s.
+        XCTAssertTrue(
+            meter.shouldSwitchForMidStreamSlowdown(
+                receivedBytes: 90 * 1024, totalBytes: 2 * 1024 * 1024, elapsedSeconds: 0.5,
+                snapshot: startupSnap, hasAlternateSource: true, environment: wifiEnv))
+        XCTAssertFalse(
+            meter.shouldSwitchForMidStreamSlowdown(
+                receivedBytes: 90 * 1024, totalBytes: 2 * 1024 * 1024, elapsedSeconds: 0.4,
+                snapshot: startupSnap, hasAlternateSource: true, environment: wifiEnv))
+
+        // Cold-start 1.5 MiB segment splits with a 128 KiB urgent head piece across multi-CDN Wi-Fi.
+        let oneAndHalfMiB = HTTPByteRange(start: 0, endInclusive: 1_536 * 1024 - 1)
+        let startupPlan = HLSParallelChunkPolicy.plan(
+            range: oneAndHalfMiB, sourceURLCount: 2, trackBitrateBps: 4_000_000,
+            paceState: meter.snapshot(), snapshot: startupSnap, environment: wifiEnv, isAudio: false)
+        XCTAssertNotNil(startupPlan)
+        XCTAssertEqual(startupPlan?.pieces.first?.length, 128 * 1024)
+
+        // Steady-state keeps the 3 MiB threshold so unthrottled playback doesn't over-split.
+        let steadySnap = HLSPlaybackTransferSnapshot(
+            bufferAheadSeconds: 4.0, playbackRate: 1.0, isSeeking: false, isStartupPending: false, updatedAt: 0)
+        XCTAssertNil(
+            HLSParallelChunkPolicy.plan(
+                range: oneAndHalfMiB, sourceURLCount: 2, trackBitrateBps: 4_000_000,
+                paceState: meter.snapshot(), snapshot: steadySnap, environment: wifiEnv, isAudio: false))
+    }
+
     func testPrioritySchedulerPreemptsPrefetchProtectsAudioLaneAndCleansUpCancelledWaiters() async throws {
         // Total 2, prefetch cap 1, reserved audio 1 => non-audio max 1 (strictly deterministic grant order!).
         let scheduler = HLSRequestPriorityScheduler(

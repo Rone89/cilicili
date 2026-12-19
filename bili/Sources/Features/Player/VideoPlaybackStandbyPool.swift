@@ -98,7 +98,7 @@ nonisolated enum VideoPlaybackStandbyPolicy {
         let initialCID = overrideCID ?? video.cid ?? video.pages?.first?.cid
         let isPGC = video.isPGCEpisode
         guard !video.bvid.isEmpty || (isPGC && (video.pgcEpisodeID ?? 0) > 0) else { return }
-        guard initialCID != nil || (isPGC && (video.pgcEpisodeID ?? 0) > 0) else { return }
+        guard initialCID != nil || (isPGC && (video.pgcEpisodeID ?? 0) > 0) || afterPreload != nil else { return }
 
         let seedKey = Self.prepareKey(
             bvid: video.bvid, cid: initialCID, pgcEpisodeID: video.pgcEpisodeID, cdnPreference: cdnPreference)
@@ -146,6 +146,18 @@ nonisolated enum VideoPlaybackStandbyPolicy {
                 {
                     if targetBVID.isEmpty { targetBVID = cachedPGC.bvid }
                     if resolvedCID == nil { resolvedCID = cachedPGC.pages?.first?.cid ?? cachedPGC.cid }
+                }
+            }
+            if !isPGC, resolvedCID == nil, !targetBVID.isEmpty {
+                if let cachedDetail = await VideoPreloadCenter.shared.cachedDetail(for: targetBVID) {
+                    resolvedCID = cachedDetail.pages?.first?.cid ?? cachedDetail.cid
+                }
+                if resolvedCID == nil, let afterPreload {
+                    await afterPreload.value
+                    guard !Task.isCancelled else { return }
+                    if let cachedDetail = await VideoPreloadCenter.shared.cachedDetail(for: targetBVID) {
+                        resolvedCID = cachedDetail.pages?.first?.cid ?? cachedDetail.cid
+                    }
                 }
             }
             guard !Task.isCancelled, !targetBVID.isEmpty, let cid = resolvedCID, cid > 0 else {

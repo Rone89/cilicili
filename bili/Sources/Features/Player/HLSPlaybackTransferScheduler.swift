@@ -206,9 +206,9 @@ nonisolated final class HLSTransferPaceMeter: @unchecked Sendable {
         let isUrgent = snapshot.isStartupPending || snapshot.isSeeking || snapshot.effectiveDeadlineSeconds <= 4.0
         if isUrgent {
             if hasAlternateSource {
-                return environment.networkClass == .constrained ? 2.0 : 1.4
+                return environment.networkClass == .constrained ? 2.0 : 0.9
             }
-            return environment.networkClass == .constrained ? 2.8 : 2.2
+            return environment.networkClass == .constrained ? 2.8 : 2.0
         }
         let largeBoost: TimeInterval = rangeLength > 3_000_000 ? 0.3 : 0
         if hasAlternateSource {
@@ -232,11 +232,13 @@ nonisolated final class HLSTransferPaceMeter: @unchecked Sendable {
         hasAlternateSource: Bool,
         environment: PlaybackEnvironment
     ) -> Bool {
+        let minimumElapsed: TimeInterval =
+            (snapshot.isStartupPending && environment.networkClass == .wifi) ? 0.45 : 1.0
         guard hasAlternateSource,
             !environment.isLowPowerModeEnabled,
             !environment.isThermallyConstrained,
             environment.networkClass != .constrained,
-            elapsedSeconds >= 1.0,
+            elapsedSeconds >= minimumElapsed,
             receivedBytes > 0
         else { return false }
 
@@ -550,8 +552,10 @@ nonisolated enum HLSParallelChunkPolicy {
         case .wifi, .unknown:
             let isSingleStreamThrottled =
                 measuredRate > 0 && measuredRate < max(requiredBytesPerSecond * 1.8, 2_500_000.0)
+            let startupParallelThreshold =
+                snapshot.isStartupPending ? minimumParallelRangeBytes : highBitrateSegmentThresholdBytes
             let isHighBitrateUnderTightDeadline =
-                range.length >= highBitrateSegmentThresholdBytes
+                range.length >= startupParallelThreshold
                 && sourceURLCount >= 2
                 && snapshot.effectiveDeadlineSeconds <= 10.0
                 && (measuredRate == 0 || measuredRate < 6_000_000.0)

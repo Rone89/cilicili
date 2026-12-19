@@ -315,7 +315,7 @@ actor DynamicFeedDiskSnapshotStore {
             return
         }
         let candidates = Array(
-            items.compactMap { $0.archive?.asVideoItem(author: $0.author) }.filter { !$0.bvid.isEmpty }.prefix(3))
+            items.compactMap { $0.archive?.asVideoItem(author: $0.author) }.filter { !$0.bvid.isEmpty }.prefix(6))
         guard !candidates.isEmpty else {
             playbackPreloadTask = nil
             return

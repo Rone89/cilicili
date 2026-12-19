@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 本地处于 `2.2.3`（Build `1061`，含 Build `1041`–`1061` 全部本地提交，未推送远端）；远端 `origin/main` 与标签 `v2.2.3` 位于 Build `1040`
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 本地处于 `2.2.3`（Build `1062`，含 Build `1041`–`1062` 全部本地提交，未推送远端）；远端 `origin/main` 与标签 `v2.2.3` 位于 Build `1040`
 - **最新已发布版本**：`2.2.3`（Build `1040`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.3
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`24.15 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`482b62ebe6569c1cba7b6ac7633729d641bce306ae8a77e8f9dbd914ea6cff86`）
 - **开发环境与约束**：
@@ -16,6 +16,29 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.3）
+
+### 本轮更新（2026-12-19：基于 Build 1061 真机报告打通无 `cid` 预解码与冷启多镜像并发切源，Build 1062）
+- **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1062`。
+- **Build `1058 → 1061` 真机实测对比**（`RCe2027`）：
+  - `播放器 Prepare`：P50 `317ms → 193ms`（`-39%`），P90 `7601ms → 508ms`（`-93%`），最慢 `10800ms → 549ms`
+  - `播放器首帧`：P50 `1349ms → 872ms`（`-35%` / `-477ms`）
+  - `PlayURL`：P90 `534ms → 298ms`（`-44%`），最慢 `1126ms → 388ms`
+  - `VideoPlaybackStandbyPool`：`不匹配` `1 → 0`（启动 `1` 次命中 `1` 次，命中率 `100%`）；动态 SWR 命中率 `50% → 100%`
+  - **新暴露瓶颈**：① `详情加载` P50 `550ms` / P90 `961ms`（`DynamicArchive`/`DynamicMajor`/`SearchVideoItem`/`UploaderArchiveItem` 均缺少 `cid`，串行阻塞 `/x/web-interface/view`）；② 预解码池 `启动=1 / 空=26`（无 `cid` 被守卫跳过 + 同视频重建误计 `空`）；③ `Prepare → 首帧` P50 `651ms` / P90 `1811ms`（冷启镜像假死等待 `1.4s`、慢速切源需满 `1.0s`、`1.5–2.9 MiB` 首片未触发并发分片）。
+- **已实现改动**：
+  1. **打通无 `cid` 卡片的预解码池解析与消除误计**（`VideoPlaybackStandbyPool.swift`、`RootTabView.swift`、`HomeFeedPreload.swift`、`VideoDetailPlayerLifecycleAndOrder.swift`）：
+     - 移除 `RootTabView` 与 `HomeFeedPreload` 的 `if video.cid != nil` 守卫；`prewarmOnPress` 在 `!isPGC && resolvedCID == nil` 时先查 `VideoPreloadCenter.cachedDetail`，未命中则等待 `afterPreload` 完成后解析 `cid` 并接续 `PlayURL`。
+     - `updateStablePlayerViewModelIfNeeded` 记录 `previousPlayerIdentity`，同一 `cid` 重建（清晰度切换/恢复/降级）跳过 `consume()`，不再虚增 `missEmpty`。
+  2. **扩大动态页预热窗口**（`DynamicViewModel.swift`）：将 `schedulePlaybackPreload` 从 `prefix(3)` 扩至 `prefix(6)`（首条 `.full`，其余 `.routePlanOnly`），提前补齐 `cid` 与 `PlayURL`。
+  3. **冷启快速切源与 `1.5 MiB` 首片多镜像并发分片**（`HLSPlaybackTransferScheduler.swift`）：
+     - 紧急/启动假死超时（有备源、非受限）由 `1.4s` 收紧至 `0.9s`（单源 `2.2s → 2.0s`）。
+     - Wi-Fi `isStartupPending` 慢速切源评估起点由 `1.0s` 收紧至 `0.45s`（稳态与蜂窝不变）。
+     - `HLSParallelChunkPolicy.plan` 在 `isStartupPending` 下将多 CDN Wi-Fi 并发分片门槛由 `3 MiB` 降至 `1.5 MiB`（`128 KB` 急先锋头片 + 并发尾片，稳态保持 `3 MiB`）。
+  4. **补充单元测试**（`biliTests/HLSPlaybackTransferSchedulerTests.swift`）：新增 `testBuild1062StartupFailoverAndParallelChunkSplit`。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1062`）：
+  - **单元测试**（`iPhone Duo` 模拟器，iOS 27.1，`-parallel-testing-enabled NO`）：5 组目标测试集共 **72/72 PASSED**（`DynamicFeedDiskSnapshotStoreTests` 1/1、`HLSPlaybackTransferSchedulerTests` 11/11、`P0PerformanceAndDiagnosticsTests` 10/10、`PlaybackStartupRequestSchedulingTests` 29/29、`VideoStartupP0OptimizationTests` 21/21）。
+- **待设备验收**：
+  - 真机 `RCe2027` 当前运行 Build `1061`，待确认安装 Build `1062` 后对比 `详情加载`、`Prepare → 首帧` P90 及 `VideoPlaybackStandbyPool` 启动/命中率。
 
 ### 本轮更新（2026-12-19：修复起播诊断汇总页「重置」未清空历史耗时样本，Build 1061）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1061`。
