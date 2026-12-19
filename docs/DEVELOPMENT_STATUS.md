@@ -25,7 +25,7 @@
 - **已验证结果**（共享 `Xcode-27` 缓存，Build `1061`）：
   - **单元测试**（`iPhone Duo` 模拟器，iOS 27.1，`-parallel-testing-enabled NO`）：`P0PerformanceAndDiagnosticsTests` **10/10 PASSED**（`** TEST SUCCEEDED **`）。
 - **待设备验收**：
-  - 真机 `RCe2027` 当前仍运行 Build `1060`，待确认安装 Build `1061` 后实测点击重置可同时归零耗时统计、最慢 5 次起播与命中率计数。
+  - **真机 `RCe2027`**：已保持 Build `2.2.3 (1061)`（仅安装，未升级构建号）完成无签名 Release 编译，使用 `~/Desktop/18pm证书` 保留原包名 `nsk-1695.v-team.cn` 重签校验、无线安装并拉起运行（UDID `00008160-001C311028434036`）。待实测点击「重置全部统计与历史样本」同步归零耗时样本、最慢 5 次起播与命中率计数，并采集新一批 Build `1061` 起播报告做前后对比。
 
 ### 本轮更新（2026-12-19：视频播放页 T0–T4 视频优先资源调度与缓冲健康门控，Build 1060）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1060`。
