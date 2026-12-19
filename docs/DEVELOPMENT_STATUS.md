@@ -33,7 +33,7 @@
 - **已验证结果**（共享 `Xcode-27` 缓存，Build `1059`）：
   - **单元测试**（本机唯一可用模拟器 `iPhone Duo`，iOS 27.1，`-parallel-testing-enabled NO`）：7 组测试集共执行 **106 项，104 通过 / 2 断言失败**（`HLSBridgeRemoteFailureTests` 6/6、`HLSPlaybackTransferSchedulerTests` 10/10、`P0PerformanceAndDiagnosticsTests` 10/10、`PlaybackStartupRequestSchedulingTests` 29/29、`RealDeviceTop3OptimizationsTests` 10/10、`VideoStartupP0OptimizationTests` 20/20 全通过；`AVPlayerStartupPathOptimizationExperimentTests` 19/21，仅 `testStartupPackagePrebuildReturnsImmediatelyWhenWarmupWaitIsZero` 因模拟器当时上报 `constrainedNetwork` 触发 `mediaWarmupBudget action=skip` 返回 `missing` 而未过，与本轮代码无关）。注：全部测试在 `2.02s` 内完成，随后 `xcodebuild` 触发既有 Xcode 27.1 `IDESchemeActionDeviceRecord: invalidDigitCount(94401)` 退出挂起，已核验日志并手动中止任务。
 - **待设备验收**：
-  - 待用户确认安装 Build `2.2.3 (1059)` 至真机 `RCe2027` 后重新体验首页/动态/番剧/搜索并导出「起播耗时与命中率汇总」，对比 `Prepare`、`Prepare → 首帧`、`播放器首帧` 及 `VideoPlaybackStandbyPool` 命中率改善情况。
+  - **真机 `RCe2027`**：已保持 Build `2.2.3 (1059)`（仅安装，未升级构建号）完成无签名 Release 编译，使用 `~/Desktop/18pm证书` 保留原包名 `nsk-1695.v-team.cn` 重签校验、无线安装并拉起运行（UDID `00008160-001C311028434036`）。待正常体验首页/动态/番剧/搜索后进入「我的 → 开发者诊断 → 起播耗时与命中率汇总」（建议先点一次重置或积累新样本）导出报告，对比 `Prepare`、`Prepare → 首帧`、`播放器首帧` 及 `VideoPlaybackStandbyPool` 命中率改善情况。
 
 ### 本轮更新（2026-12-19：新增「起播耗时与命中率汇总」开发者诊断面板，Build 1058）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1058`。
