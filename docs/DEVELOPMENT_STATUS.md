@@ -36,7 +36,7 @@
 - **已验证结果**（共享 `Xcode-27` 缓存，Build `1060`）：
   - **单元测试**（本机唯一可用模拟器 `iPhone Duo`，iOS 27.1，`-parallel-testing-enabled NO`）：4 组目标测试集共 **86/86 PASSED**（`P0PerformanceAndDiagnosticsTests` 10/10、`PlaybackStartupRequestSchedulingTests` 29/29、`VideoStartupP0OptimizationTests` 21/21、`ResourceLoadingExperimentTests` 重跑 26/26，`0` 失败）。注：测试通过后仅将 `PerformanceAcceptanceSelfTest.swift` 末尾 2 处同款展示字符串 `"评论 0ms 策略"` 同步为 `"首帧后错峰策略"`。
 - **待设备验收**：
-  - 真机 `RCe2027` 当前仍运行 Build `2.2.3 (1059)`，待确认安装 Build `1060` 后实测起播首帧、`seg-1` 流畅度、首帧后弹幕/互动/相关/评论体感及连播待机预解码命中率。
+  - **真机 `RCe2027`**：已保持 Build `2.2.3 (1060)`（仅安装，未升级构建号）完成无签名 Release 编译，使用 `~/Desktop/18pm证书` 保留原包名 `nsk-1695.v-team.cn` 重签校验、无线安装并拉起运行（UDID `00008160-001C311028434036`）。待实测起播首帧、`seg-1` 流畅度、首帧后弹幕/互动/相关/评论体感（含主动切评论 Tab 立即抢占）及连播待机预解码命中率。
 
 ### 本轮更新（2026-12-19：基于 Build 1058 真机诊断报告的起播与预解码池精准优化，Build 1059）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1059`。
