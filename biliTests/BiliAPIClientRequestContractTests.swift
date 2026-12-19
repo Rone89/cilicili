@@ -3101,7 +3101,96 @@ final class BiliAPIClientRequestContractTests: H264PlaybackTestCase {
         XCTAssertEqual(data.quality, 80)
         XCTAssertEqual(data.dash?.video?.first?.id, 80)
     }
-    @MainActor func testStartupRaceWaitsForWBIFailureBeforeReturningWebpageFallback() async throws {
+    @MainActor func testStartupRaceAcceptsMatchingWebpageWhileSharedWBIKeysArePending() async throws {
+        let keysGate = RequestContractAsyncGate()
+        let keys = Task<WBIKeys, Error> {
+            await keysGate.wait()
+            try Task.checkCancellation()
+            return WBIKeys(imgKey: "abc", subKey: "def")
+        }
+        let requests = RequestContractRecorder()
+        let webpageJSON = Self.playableDASHResponse(quality: 80)
+            .replacingOccurrences(of: "video.m4s", with: "24684-1-30080.m4s")
+            .replacingOccurrences(of: "audio.m4s", with: "24684-1-30280.m4s")
+        let api = try makeAPI(
+            cookieHeader: "SESSDATA=session-value; DedeUserID=1001", playURLCache: PlayURLCache(),
+            webPagePlayInfoStreamFetch: { request, _ in
+                requests.record(request)
+                return BiliWebPagePlayInfoStreamResult(
+                    json: webpageJSON, fullPageData: nil, receivedByteCount: 128, expectedByteCount: 128,
+                    elapsedMilliseconds: 1)
+            })
+        await api.state.clearWBIKeys()
+        await api.state.setWBIKeysFetchTask(keys)
+        let race = Task {
+            try await api.fetchRacedStartupPlayURL(
+                bvid: "BV1earlyWebpage", cid: 24_684, page: 2, requestedQuality: 80,
+                requestLease: nil, requestSource: .preload)
+        }
+        let completed = await PendingTaskDeadline.finishes(race, within: 2_000_000_000)
+        if !completed { race.cancel() }
+        await keysGate.release()
+        XCTAssertTrue(completed, "An exact match should not wait for the shared WBI keys")
+        let result = try await race.value
+        XCTAssertEqual(result?.data.quality, 80)
+        XCTAssertEqual(result?.isVerifiedUnavailablePreferredFallback, false)
+        XCTAssertEqual(requests.requests.count, 1)
+        XCTAssertEqual(Self.queryValue(named: "p", in: try XCTUnwrap(requests.requests.first)), "2")
+        _ = try await keys.value
+    }
+    @MainActor func testStartupRaceCancellationDoesNotWaitForSharedKeysOrUnresponsiveWebpage() async throws {
+        let keysGate = RequestContractAsyncGate()
+        let webpageGate = RequestContractAsyncGate()
+        let webpageStarted = expectation(description: "Delayed webpage started")
+        let keys = Task<WBIKeys, Error> {
+            await keysGate.wait()
+            try Task.checkCancellation()
+            return WBIKeys(imgKey: "abc", subKey: "def")
+        }
+        let api = try makeAPI(
+            cookieHeader: "", playURLCache: PlayURLCache(),
+            webPagePlayInfoStreamFetch: { _, _ in
+                webpageStarted.fulfill()
+                await webpageGate.wait()
+                throw CancellationError()
+            })
+        await api.state.clearWBIKeys()
+        await api.state.setWBIKeysFetchTask(keys)
+        let race = Task {
+            try await api.fetchRacedStartupPlayURL(
+                bvid: "BV1cancelWebpage", cid: 24_685, page: nil, requestedQuality: 80,
+                requestLease: nil, requestSource: .preload)
+        }
+        await fulfillment(of: [webpageStarted], timeout: 2)
+        race.cancel()
+        let finished = await PendingTaskDeadline.finishes(race, within: 1_000_000_000)
+        await keysGate.release()
+        await webpageGate.release()
+        XCTAssertTrue(finished)
+        do {
+            _ = try await race.value
+            XCTFail("The caller cancelled the race")
+        } catch is CancellationError {}
+        _ = try await keys.value
+    }
+    @MainActor func testEarlyWebpageRequiresExactPlayableQualityAndMatchingVideoAndAudioCID() throws {
+        func candidate(video: Int, audio: Int) throws -> PlayURLData {
+            let json = Self.playableDASHResponse(quality: 80)
+                .replacingOccurrences(of: "video.m4s", with: "\(video)-1-30080.m4s")
+                .replacingOccurrences(of: "audio.m4s", with: "\(audio)-1-30280.m4s")
+            let response = try JSONDecoder().decode(BiliResponse<PlayURLData>.self, from: Data(json.utf8))
+            return try XCTUnwrap(response.payload)
+        }
+        let matched = try candidate(video: 123, audio: 123)
+        XCTAssertTrue(BiliAPIClient.canUseEarlyWebpageHedge(matched, cid: 123, requestedQuality: 80))
+        XCTAssertFalse(BiliAPIClient.canUseEarlyWebpageHedge(matched, cid: 123, requestedQuality: 112))
+        XCTAssertFalse(BiliAPIClient.canUseEarlyWebpageHedge(matched, cid: 12, requestedQuality: 80))
+        XCTAssertFalse(BiliAPIClient.canUseEarlyWebpageHedge(
+            try candidate(video: 123, audio: 124), cid: 123, requestedQuality: 80))
+        XCTAssertFalse(BiliAPIClient.canUseEarlyWebpageHedge(
+            try candidate(video: 124, audio: 123), cid: 123, requestedQuality: 80))
+    }
+    @MainActor func testStartupRaceWaitsForWBIFailureWhenWebpageCIDIsUnknown() async throws {
         await BiliAPIResponseMemoryCache.shared.clear()
         let wbiStarted = expectation(description: "WBI request started")
         let webpageFinished = expectation(description: "webpage hedge finished")
@@ -3150,7 +3239,7 @@ final class BiliAPIClientRequestContractTests: H264PlaybackTestCase {
             }
         }
         await fulfillment(of: [wbiStarted, webpageFinished], timeout: 2)
-        let completedBeforeWBIFailure = await completion.didComplete
+        let completedBeforeWBIFailure = await PendingTaskDeadline.finishes(resultTask, within: 100_000_000)
         XCTAssertFalse(completedBeforeWBIFailure)
         releaseWBI.signal()
         let result = try await resultTask.value
