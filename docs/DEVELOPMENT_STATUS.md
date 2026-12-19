@@ -30,7 +30,7 @@
 - **已验证结果**（共享 `Xcode-27` 缓存，Build `1064`）：
   - **单元测试**（`iPhone Duo` 模拟器，iOS 27.1，`-parallel-testing-enabled NO`）：4 组目标测试集共 **44/44 PASSED**（`DynamicFeedDiskSnapshotStoreTests` 1/1、`HLSPlaybackTransferSchedulerTests` 11/11、`P0PerformanceAndDiagnosticsTests` 10/10、`VideoStartupP0OptimizationTests` 22/22）。
 - **待设备验收**：
-  - 真机 `RCe2027` 当前运行 Build `1063`，待确认安装 Build `1064` 后在稳定网络下采集 `10+` 条样本复测 `详情加载`、`总首帧` P50/P90 及报告环境标签。
+  - **真机 `RCe2027`**：已保持 Build `2.2.3 (1064)`（仅安装，未升级构建号）完成无签名 Release 编译，使用 `~/Desktop/18pm证书` 保留原包名 `nsk-1695.v-team.cn` 重签校验、无线安装并拉起运行（UDID `00008160-001C311028434036`）。待在稳定网络下重置统计后采集 `10+` 条完整出帧样本，复测 `详情加载`、`总首帧` P50/P90 及报告环境标签。
 
 ### 本轮更新（2026-12-19：动态可见卡片 `cid`/详情防抖预热与详情高优请求，Build 1063）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1063`。
