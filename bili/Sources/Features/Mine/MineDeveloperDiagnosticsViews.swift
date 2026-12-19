@@ -862,6 +862,7 @@ struct MineStartupAccelerationDiagnosticsView: View {
     @State private var standby = StartupStandbyStats()
     @State private var snapshots: [SWRSnapshotCounter] = []
     @State private var copiedReport = false
+    @State private var didResetMetrics = false
 
     private var reportableSessions: [PlayerPerformanceSession] {
         perfStore.sessions.filter(PlayerPerformanceCopyTextFormatter.isReportableSession)
@@ -896,6 +897,7 @@ struct MineStartupAccelerationDiagnosticsView: View {
                         stages: stageStats, standby: standby, snapshots: snapshots, slowSessions: slowSessions,
                         appVersion: appVersion, buildNumber: buildNumber)
                     copiedReport = true
+                    didResetMetrics = false
                 } label: {
                     Label(
                         copiedReport ? "已复制脱敏汇总报告" : "复制汇总报告",
@@ -904,15 +906,20 @@ struct MineStartupAccelerationDiagnosticsView: View {
                 Button {
                     reloadCounters()
                     copiedReport = false
+                    didResetMetrics = false
                 } label: {
                     Label("刷新统计", systemImage: "arrow.clockwise")
                 }
                 Button(role: .destructive) {
                     StartupAccelerationMetricsStore.shared.reset()
+                    perfStore.clear()
                     reloadCounters()
                     copiedReport = false
+                    didResetMetrics = true
                 } label: {
-                    Label("重置本次运行命中率计数", systemImage: "trash")
+                    Label(
+                        didResetMetrics ? "已重置全部统计" : "重置全部统计与历史样本",
+                        systemImage: didResetMetrics ? "checkmark" : "trash")
                 }
             }
             Section("起播各阶段耗时（最近 \(reportableSessions.count) 个视频）") {
@@ -976,7 +983,10 @@ struct MineStartupAccelerationDiagnosticsView: View {
             }
         }
         .mineSettingsFormChrome(title: "起播耗时与命中率汇总", tint: libraryStore.appTintColor)
-        .onAppear { reloadCounters() }
+        .onAppear {
+            didResetMetrics = false
+            reloadCounters()
+        }
     }
 
     private func reloadCounters() {

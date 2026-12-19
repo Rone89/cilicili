@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 本地处于 `2.2.3`（Build `1060`，含 Build `1041`–`1060` 全部本地提交，未推送远端）；远端 `origin/main` 与标签 `v2.2.3` 位于 Build `1040`
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 本地处于 `2.2.3`（Build `1061`，含 Build `1041`–`1061` 全部本地提交，未推送远端）；远端 `origin/main` 与标签 `v2.2.3` 位于 Build `1040`
 - **最新已发布版本**：`2.2.3`（Build `1040`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.3
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`24.15 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`482b62ebe6569c1cba7b6ac7633729d641bce306ae8a77e8f9dbd914ea6cff86`）
 - **开发环境与约束**：
@@ -16,6 +16,16 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.3）
+
+### 本轮更新（2026-12-19：修复起播诊断汇总页「重置」未清空历史耗时样本，Build 1061）
+- **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1061`。
+- **根因定位**：`MineStartupAccelerationDiagnosticsView` 的重置按钮仅调用 `StartupAccelerationMetricsStore.shared.reset()`（清空预解码池与 SWR 命中计数），漏掉了 `perfStore.clear()`，导致持久化在 `UserDefaults` 的 `PlayerPerformanceStore.shared.sessions` 耗时样本、瓶颈判断与最慢 5 次起播均不会被清零，且点击后无视觉反馈。
+- **已实现改动**（`MineDeveloperDiagnosticsViews.swift`）：
+  - 重置操作补齐 `perfStore.clear()`，同步清空本次运行命中计数、内存会话与 `UserDefaults` 持久化样本；文案更新为「重置全部统计与历史样本」，点击后切换为「已重置全部统计」+ 勾选图标提供明确反馈（刷新/复制/重进页面自动恢复）。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1061`）：
+  - **单元测试**（`iPhone Duo` 模拟器，iOS 27.1，`-parallel-testing-enabled NO`）：`P0PerformanceAndDiagnosticsTests` **10/10 PASSED**（`** TEST SUCCEEDED **`）。
+- **待设备验收**：
+  - 真机 `RCe2027` 当前仍运行 Build `1060`，待确认安装 Build `1061` 后实测点击重置可同时归零耗时统计、最慢 5 次起播与命中率计数。
 
 ### 本轮更新（2026-12-19：视频播放页 T0–T4 视频优先资源调度与缓冲健康门控，Build 1060）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1060`。
