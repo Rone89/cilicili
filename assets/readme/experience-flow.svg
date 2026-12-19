@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg"
+     width="1200" height="236" viewBox="0 0 1200 236"
+     role="img" aria-labelledby="title desc">
+  <title id="title">cilicili 核心体验链路</title>
+  <desc id="desc">展示 cilicili 从推荐动态与搜索、HLS 硬解与多线路测速播放、DanmakuKit 弹幕与评论互动，到画中画投屏与多账号 Keychain 隐私保护的四大体验阶段。</desc>
+
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#241C2D"/>
+      <stop offset="55%" stop-color="#18131F"/>
+      <stop offset="100%" stop-color="#130F19"/>
+    </linearGradient>
+    <linearGradient id="card" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.085"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.035"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="50%" cy="0%" r="70%">
+      <stop offset="0%" stop-color="#FB7299" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#FB7299" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <rect width="1200" height="236" rx="28" fill="url(#bg)"/>
+  <rect width="1200" height="236" rx="28" fill="url(#glow)"/>
+  <rect x="0.5" y="0.5" width="1199" height="235" rx="27.5" fill="none" stroke="#FFFFFF" stroke-opacity="0.10"/>
+
+  <!-- Step 1 -->
+  <g transform="translate(36 32)">
+    <rect width="260" height="172" rx="22" fill="url(#card)" stroke="#FFFFFF" stroke-opacity="0.14"/>
+    <rect x="22" y="22" width="56" height="28" rx="14" fill="#E54B78" fill-opacity="0.26" stroke="#FF8EB0" stroke-opacity="0.45"/>
+    <text x="50" y="42" text-anchor="middle" fill="#FFD3E1" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="16" font-weight="600">01</text>
+    <text x="22" y="88" fill="#FBF4F7" font-family="-apple-system, BlinkMacSystemFont, PingFang SC, Segoe UI, sans-serif" font-size="25" font-weight="700">浏览与发现</text>
+    <text x="22" y="122" fill="#CABAC9" font-family="-apple-system, BlinkMacSystemFont, PingFang SC, Segoe UI, sans-serif" font-size="18.5">App / Web 双源推荐</text>
+    <text x="22" y="149" fill="#CABAC9" font-family="-apple-system, BlinkMacSystemFont, PingFang SC, Segoe UI, sans-serif" font-size="18.5">三种动态布局 · 多维筛选</text>
+  </g>
+
+  <!-- Arrow 1 -->
+  <path d="M305 118 H320 M314 111 L321 118 L314 125" stroke="#FF8EB0" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" fill="none" opacity="0.85"/>
+
+  <!-- Step 2 -->
+  <g transform="translate(325 32)">
+    <rect width="260" height="172" rx="22" fill="url(#card)" stroke="#FF8EB0" stroke-opacity="0.32"/>
+    <rect x="22" y="22" width="56" height="28" rx="14" fill="#E54B78" fill-opacity="0.32" stroke="#FF8EB0" stroke-opacity="0.55"/>
+    <text x="50" y="42" text-anchor="middle" fill="#FFE0EA" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="16" font-weight="600">02</text>
+    <text x="22" y="88" fill="#FBF4F7" font-family="-apple-system, BlinkMacSystemFont, PingFang SC, Segoe UI, sans-serif" font-size="25" font-weight="700">流畅播放</text>
+    <text x="22" y="122" fill="#CABAC9" font-family="-apple-system, BlinkMacSystemFont, PingFang SC, Segoe UI, sans-serif" font-size="18.5">HLS Bridge · AV1 / HEVC</text>
+    <text x="22" y="149" fill="#CABAC9" font-family="-apple-system, BlinkMacSystemFont, PingFang SC, Segoe UI, sans-serif" font-size="18.5">多线路测速 · SponsorBlock</text>
+  </g>
+
+  <!-- Arrow 2 -->
+  <path d="M594 118 H609 M603 111 L610 118 L603 125" stroke="#FF8EB0" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" fill="none" opacity="0.85"/>
+
+  <!-- Step 3 -->
+  <g transform="translate(614 32)">
+    <rect width="260" height="172" rx="22" fill="url(#card)" stroke="#FFFFFF" stroke-opacity="0.14"/>
+    <rect x="22" y="22" width="56" height="28" rx="14" fill="#E54B78" fill-opacity="0.26" stroke="#FF8EB0" stroke-opacity="0.45"/>
+    <text x="50" y="42" text-anchor="middle" fill="#FFD3E1" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="16" font-weight="600">03</text>
+    <text x="22" y="88" fill="#FBF4F7" font-family="-apple-system, BlinkMacSystemFont, PingFang SC, Segoe UI, sans-serif" font-size="25" font-weight="700">弹幕与评论</text>
+    <text x="22" y="122" fill="#CABAC9" font-family="-apple-system, BlinkMacSystemFont, PingFang SC, Segoe UI, sans-serif" font-size="18.5">DanmakuKit 实时弹幕</text>
+    <text x="22" y="149" fill="#CABAC9" font-family="-apple-system, BlinkMacSystemFont, PingFang SC, Segoe UI, sans-serif" font-size="18.5">树状/线性楼中楼 · 时间跳转</text>
+  </g>
+
+  <!-- Arrow 3 -->
+  <path d="M883 118 H898 M892 111 L899 118 L892 125" stroke="#FF8EB0" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" fill="none" opacity="0.85"/>
+
+  <!-- Step 4 -->
+  <g transform="translate(903 32)">
+    <rect width="261" height="172" rx="22" fill="url(#card)" stroke="#FFFFFF" stroke-opacity="0.14"/>
+    <rect x="22" y="22" width="56" height="28" rx="14" fill="#E54B78" fill-opacity="0.26" stroke="#FF8EB0" stroke-opacity="0.45"/>
+    <text x="50" y="42" text-anchor="middle" fill="#FFD3E1" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="16" font-weight="600">04</text>
+    <text x="22" y="88" fill="#FBF4F7" font-family="-apple-system, BlinkMacSystemFont, PingFang SC, Segoe UI, sans-serif" font-size="25" font-weight="700">多端与隐私</text>
+    <text x="22" y="122" fill="#CABAC9" font-family="-apple-system, BlinkMacSystemFont, PingFang SC, Segoe UI, sans-serif" font-size="18.5">画中画 · AirPlay / DLNA</text>
+    <text x="22" y="149" fill="#CABAC9" font-family="-apple-system, BlinkMacSystemFont, PingFang SC, Segoe UI, sans-serif" font-size="18.5">多账号隔离 · Keychain</text>
+  </g>
+</svg>

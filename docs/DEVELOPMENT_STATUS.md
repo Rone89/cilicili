@@ -17,6 +17,17 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.3）
 
+### 本轮更新（2026-12-20：使用 beautify-github-readme 重设计仓库 README 与多形态展示资产）
+- **分支与版本**：`main` 分支本地文档提交检查点（未推送远端）；未改动 `bili/` 源码，保持 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1064` 不变。
+- **已实现改动**：
+  1. **重写 `README.md`**：围绕 `cilicili` 真实 `AccentColor`（`#E54B78`）与 Liquid Glass 主题重构为「Hero → 快捷导航与免责声明 → 界面预览 → 多形态与大屏适配 → 折叠屏展开态与双栏布局 → 每日必看/视频详情/直播间 → 应用图标 → 快速开始 → 核心体验 → 致谢 → 许可证 → 支持项目」结构。
+  2. **新增 `assets/readme/` 视觉资产（合计 ~1.59 MB，替代原约 11 MB 直链原图）**：`hero.webp`（浅色经典图标，无版本号）、`showcase-iphone.webp`、`showcase-adaptive.webp`（`home-ipad-landscape.png` 临时副本去除异常 EXIF 旋转标签，原图未改）、`showcase-duo-landscape.webp`、`showcase-duo-portrait.webp`、`showcase-duo-cover.webp`、`app-icons.webp`（深李紫四套浅/深图标架）及纯 SVG `experience-flow.svg`。
+  3. **真实边框比例校准**：按本机 Xcode `iPhone Duo.simdevicetype/Contents/Resources/capabilities.plist` 官方参数绘制 Duo 非对称 D 形外屏边框（`UL/LL=8pt` 铰链边、`UR/LR=59pt` 外缘大圆角）与展开态内屏边框（四角 `55pt`）。
+  4. **事实与隐私校订**：据源码核验补充 SponsorBlock、画中画（PiP）、AirPlay/DLNA 投屏、直播间、每日必看与 4 套图标说明；移除源码不存在的 `Metal` 弹幕表述，以及含个人路径/内部工作流的 `docs/local-device-development.md` 链接和 `make device-install` 维护命令。
+- **已验证结果**：
+  - `audit_readme.py` 校验 `README.md` 全部 8 个本地图片引用及 SVG 兼容性通过；完成 GitHub 浅色桌面（900px）、深色桌面（900px）与手机端（360px）本地渲染目视检查。
+  - **未改动文件**：`SUPPORT.md`、`assets/screenshots/*`、`bili/` 源码与签名配置。
+
 ### 本轮更新（2026-12-19：离屏暂停动态预热、防弱网切源震荡与补齐报告环境标签，Build 1064）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1064`。
 - **Build `1063` 报告复盘**（`RCe2027`）：
