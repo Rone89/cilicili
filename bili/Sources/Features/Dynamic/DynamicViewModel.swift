@@ -209,10 +209,29 @@ actor DynamicFeedDiskSnapshotStore {
 
 // MARK: - Lifecycle & Prefetch Coordinators
 
+nonisolated enum DynamicVisibleDetailPrewarmPolicy {
+    static let maxPrewarmedPerFeed = 18
+    static let debounceNanoseconds: UInt64 = 250_000_000
+
+    static func shouldAllowPrewarm(
+        bvid: String,
+        alreadyRequested: Set<String>,
+        prewarmedCount: Int,
+        isConservative: Bool
+    ) -> Bool {
+        guard !isConservative, !bvid.isEmpty, !bvid.hasPrefix("av"),
+            prewarmedCount < maxPrewarmedPerFeed, !alreadyRequested.contains(bvid)
+        else { return false }
+        return true
+    }
+}
+
 @MainActor final class DynamicFeedResourcePrefetchCoordinator {
     private let api: BiliAPIClient
     private let libraryStore: LibraryStore
-    private var imagePrefetchTask, playbackPreloadTask: Task<Void, Never>?
+    private var imagePrefetchTask, playbackPreloadTask, visibleDetailPrewarmTask: Task<Void, Never>?
+    private var visibleVideoBVIDs: [String] = []
+    private var prewarmedDetailBVIDs = Set<String>()
     private let resourcePrefetchDebouncer = TaskDebouncer()
     init(api: BiliAPIClient, libraryStore: LibraryStore) {
         self.api = api
@@ -221,6 +240,47 @@ actor DynamicFeedDiskSnapshotStore {
     deinit {
         imagePrefetchTask?.cancel()
         playbackPreloadTask?.cancel()
+        visibleDetailPrewarmTask?.cancel()
+    }
+    func resetVisibleDetailPrewarm() {
+        visibleDetailPrewarmTask?.cancel()
+        visibleDetailPrewarmTask = nil
+        visibleVideoBVIDs.removeAll()
+        prewarmedDetailBVIDs.removeAll()
+    }
+    func recordVisibleVideoCard(bvid: String) {
+        guard DynamicVisibleDetailPrewarmPolicy.shouldAllowPrewarm(
+            bvid: bvid, alreadyRequested: prewarmedDetailBVIDs, prewarmedCount: prewarmedDetailBVIDs.count,
+            isConservative: PlaybackEnvironment.current.shouldPreferConservativePlayback)
+        else { return }
+        if !visibleVideoBVIDs.contains(bvid) {
+            visibleVideoBVIDs.append(bvid)
+        }
+        scheduleVisibleDetailPrewarm()
+    }
+    func recordVideoCardDisappearance(bvid: String) {
+        visibleVideoBVIDs.removeAll { $0 == bvid }
+    }
+    private func scheduleVisibleDetailPrewarm() {
+        guard visibleDetailPrewarmTask == nil, !visibleVideoBVIDs.isEmpty else { return }
+        let api = self.api
+        visibleDetailPrewarmTask = Task(priority: .utility) { [weak self] in
+            defer { self?.visibleDetailPrewarmTask = nil }
+            try? await Task.sleep(nanoseconds: DynamicVisibleDetailPrewarmPolicy.debounceNanoseconds)
+            while let self, !Task.isCancelled,
+                !PlaybackEnvironment.current.shouldPreferConservativePlayback,
+                let nextBVID = self.visibleVideoBVIDs.first
+            {
+                self.visibleVideoBVIDs.removeFirst()
+                guard DynamicVisibleDetailPrewarmPolicy.shouldAllowPrewarm(
+                    bvid: nextBVID, alreadyRequested: self.prewarmedDetailBVIDs,
+                    prewarmedCount: self.prewarmedDetailBVIDs.count, isConservative: false)
+                else { continue }
+                self.prewarmedDetailBVIDs.insert(nextBVID)
+                if await VideoPreloadCenter.shared.cachedDetail(for: nextBVID) != nil { continue }
+                _ = try? await VideoPreloadCenter.shared.detail(for: nextBVID, api: api, priority: .utility)
+            }
+        }
     }
     func scheduleResourcePrefetch(for items: [DynamicFeedItem], initialDelay: TimeInterval) {
         if initialDelay <= 0.12 {
@@ -316,6 +376,7 @@ actor DynamicFeedDiskSnapshotStore {
         }
         let candidates = Array(
             items.compactMap { $0.archive?.asVideoItem(author: $0.author) }.filter { !$0.bvid.isEmpty }.prefix(6))
+        prewarmedDetailBVIDs.formUnion(candidates.map(\.bvid))
         guard !candidates.isEmpty else {
             playbackPreloadTask = nil
             return
@@ -485,6 +546,15 @@ actor DynamicFeedDiskSnapshotStore {
         if !visible.isEmpty { StageOneBaselineMetricsStore.shared.markDynamicFirstData() }
         return visible
     }
+    func resetVisibleDetailPrewarm() {
+        resourcePrefetchCoordinator.resetVisibleDetailPrewarm()
+    }
+    func recordVisibleVideoCard(bvid: String) {
+        resourcePrefetchCoordinator.recordVisibleVideoCard(bvid: bvid)
+    }
+    func recordVideoCardDisappearance(bvid: String) {
+        resourcePrefetchCoordinator.recordVideoCardDisappearance(bvid: bvid)
+    }
     private nonisolated static func makeTopUploaderStripItems(portal: DynamicPortalData?, limit: Int)
         -> [DynamicTopUploaderStripItem]
     {
@@ -617,6 +687,7 @@ actor DynamicFeedDiskSnapshotStore {
             do {
                 let refreshedItems = try await self.lifecycleCoordinator.refreshPage()
                 guard self.loadAdmission.isCurrent(token) else { return }
+                self.lifecycleCoordinator.resetVisibleDetailPrewarm()
                 self.cellStore.invalidate()
                 self.items = refreshedItems
                 self.state = .loaded
@@ -636,6 +707,14 @@ actor DynamicFeedDiskSnapshotStore {
         guard let item, let index = items.lastIndex(where: { $0.id == item.id }), index >= max(0, items.count - 4)
         else { return }
         await loadMore()
+    }
+    func recordVisibleVideoCard(_ item: DynamicFeedItem) {
+        guard let bvid = item.archive?.bvid, !bvid.isEmpty else { return }
+        lifecycleCoordinator.recordVisibleVideoCard(bvid: bvid)
+    }
+    func recordVideoCardDisappearance(_ item: DynamicFeedItem) {
+        guard let bvid = item.archive?.bvid, !bvid.isEmpty else { return }
+        lifecycleCoordinator.recordVideoCardDisappearance(bvid: bvid)
     }
     func loadMore() async {
         guard lifecycleCoordinator.isLoggedIn else {

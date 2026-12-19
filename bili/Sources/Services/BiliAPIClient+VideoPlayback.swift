@@ -341,17 +341,20 @@ extension BiliAPIClient {
             throw error
         }
     }
-    func fetchVideoDetail(bvid: String, bypassesCache: Bool = false) async throws -> VideoItem {
+    func fetchVideoDetail(
+        bvid: String, bypassesCache: Bool = false, urlPriority: Float = URLSessionTask.highPriority
+    ) async throws -> VideoItem {
         let context = await videoContentRequestContext()
         let idParam = BiliVideoID.webViewIdentifierQueryItem(for: bvid)
         if bypassesCache {
             return try await getPayload(
                 path: "/x/web-interface/view", query: [idParam.key: idParam.value], cookieHeader: context.cookieHeader,
-                cachePolicy: .reloadIgnoringLocalCacheData, priority: URLSessionTask.highPriority)
+                cachePolicy: .reloadIgnoringLocalCacheData, priority: urlPriority)
         }
         return try await coalescedVideoDetail(
             taskKey: "\(idParam.key):\(idParam.value)|credential:\(context.credentialVersion)",
-            priority: .userInitiated, query: [idParam.key: idParam.value], cookieHeader: context.cookieHeader)
+            priority: urlPriority >= URLSessionTask.highPriority ? .userInitiated : .utility,
+            query: [idParam.key: idParam.value], cookieHeader: context.cookieHeader, urlPriority: urlPriority)
     }
     func fetchVideoDetail(aid: Int, priority: Float = URLSessionTask.defaultPriority) async throws -> VideoItem {
         let context = await videoContentRequestContext()

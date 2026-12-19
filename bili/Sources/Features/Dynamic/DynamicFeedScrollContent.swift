@@ -343,7 +343,10 @@ struct DynamicFeedItemsList: View {
             VStack(spacing: 0) {
                 DynamicFeedCard(item: cell.item, display: cell.display, api: api, contentWidth: contentWidth).frame(
                     maxWidth: .infinity
-                ).padding(.vertical, 16).dynamicLoadMoreTask(if: cell.id == triggerID || cell.id == lastID, id: cell.id)
+                ).padding(.vertical, 16)
+                    .onAppear { viewModel.recordVisibleVideoCard(cell.item) }
+                    .onDisappear { viewModel.recordVideoCardDisappearance(cell.item) }
+                    .dynamicLoadMoreTask(if: cell.id == triggerID || cell.id == lastID, id: cell.id)
                 { await viewModel.loadMoreIfNeeded(current: cell.item) }
                 if cell.id != lastID { Divider().padding(.leading, 66) }
             }

@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 本地处于 `2.2.3`（Build `1062`，含 Build `1041`–`1062` 全部本地提交，未推送远端）；远端 `origin/main` 与标签 `v2.2.3` 位于 Build `1040`
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 本地处于 `2.2.3`（Build `1063`，含 Build `1041`–`1063` 全部本地提交，未推送远端）；远端 `origin/main` 与标签 `v2.2.3` 位于 Build `1040`
 - **最新已发布版本**：`2.2.3`（Build `1040`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.3
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`24.15 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`482b62ebe6569c1cba7b6ac7633729d641bce306ae8a77e8f9dbd914ea6cff86`）
 - **开发环境与约束**：
@@ -16,6 +16,26 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.3）
+
+### 本轮更新（2026-12-19：动态可见卡片 `cid`/详情防抖预热与详情高优请求，Build 1063）
+- **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1063`。
+- **Build `1058 → 1061 → 1062` 真机实测对比**（`RCe2027`）：
+  - `播放器 Prepare`：P50 `317ms → 193ms → 34ms`（`-89%`），P90 `7601ms → 508ms → 385ms`（`-95%`）
+  - `Prepare → 首帧`：P50 `651ms → 198ms`（`-70%`），P90 `1811ms → 514ms`（`-72%`）
+  - `播放器首帧`：P50 `1349ms → 872ms → 347ms`（`-74%`），P90 `2100ms → 2269ms → 840ms`（`-60%`）
+  - `总首帧`：P50 `1677ms → 1680ms → 1005ms`（`-40%`），P90 `2474ms → 2752ms → 1943ms`（`-21%`）
+  - `VideoPlaybackStandbyPool`：启动 `3` 次命中 `3` 次（`100%` 命中，`0` 过期、`0` 不匹配）；动态 SWR `100%`
+  - **剩余主瓶颈**：`详情加载` P50 `584ms` / P90 `796ms`（占 `总首帧` `1005ms` 的 `58%`），系滚动超过第 6 条的动态无 `cid` 卡片串行请求 `/x/web-interface/view` 所致。
+- **已实现改动**：
+  1. **动态可见视频轻量化 `cid`/详情预热**（`DynamicViewModel.swift`、`DynamicFeedScrollContent.swift`）：
+     - 新增 `DynamicVisibleDetailPrewarmPolicy`（单页上限 `18` 条、防抖 `250ms`、非保守网络、去重并跳过 `av` 号），在 `DynamicFeedItemsList` 接入 `.onAppear`/`.onDisappear` 离屏剔除，单并发 `.utility` 调用 `VideoPreloadCenter.shared.detail(for:api:priority:)` 提前补齐 `cid`；刷新时调用 `resetVisibleDetailPrewarm()`。
+  2. **用户点击详情高优请求隔离**（`BiliAPIClient+VideoPlayback.swift`、`PerformanceServices.swift`）：
+     - `fetchVideoDetail(bvid:bypassesCache:urlPriority:)` 默认使用 `URLSessionTask.highPriority`；`VideoPreloadCenter.detail` 后台预热显式传 `.lowPriority`，用户点击传 `.highPriority`。
+  3. **补充单元测试**（`biliTests/VideoStartupP0OptimizationTests.swift`）：新增 `testDynamicVisibleDetailPrewarmPolicyBoundsAndDedup`。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1063`）：
+  - **单元测试**（`iPhone Duo` 模拟器，iOS 27.1，`-parallel-testing-enabled NO`）：4 组目标测试集共 **62/62 PASSED**（`DynamicFeedDiskSnapshotStoreTests` 1/1、`P0PerformanceAndDiagnosticsTests` 10/10、`PlaybackStartupRequestSchedulingTests` 29/29、`VideoStartupP0OptimizationTests` 22/22）。
+- **待设备验收**：
+  - 真机 `RCe2027` 当前运行 Build `1062`，待确认安装 Build `1063` 后复测动态列表滚屏点击的 `详情加载`、`总首帧` P50/P90 及预解码池启动/命中率。
 
 ### 本轮更新（2026-12-19：基于 Build 1061 真机报告打通无 `cid` 预解码与冷启多镜像并发切源，Build 1062）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1062`。

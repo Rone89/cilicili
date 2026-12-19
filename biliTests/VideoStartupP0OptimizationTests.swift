@@ -460,4 +460,23 @@ final class VideoStartupP0OptimizationTests: XCTestCase {
                 range: HTTPByteRange(start: 0, endInclusive: 512 * 1024),
                 isVideo: true, environment: wifiEnv))
     }
+
+    func testDynamicVisibleDetailPrewarmPolicyBoundsAndDedup() {
+        XCTAssertTrue(
+            DynamicVisibleDetailPrewarmPolicy.shouldAllowPrewarm(
+                bvid: "BV1dyn1", alreadyRequested: [], prewarmedCount: 0, isConservative: false))
+        XCTAssertFalse(
+            DynamicVisibleDetailPrewarmPolicy.shouldAllowPrewarm(
+                bvid: "BV1dyn1", alreadyRequested: ["BV1dyn1"], prewarmedCount: 1, isConservative: false))
+        XCTAssertFalse(
+            DynamicVisibleDetailPrewarmPolicy.shouldAllowPrewarm(
+                bvid: "BV1dyn2", alreadyRequested: [], prewarmedCount: DynamicVisibleDetailPrewarmPolicy.maxPrewarmedPerFeed,
+                isConservative: false))
+        XCTAssertFalse(
+            DynamicVisibleDetailPrewarmPolicy.shouldAllowPrewarm(
+                bvid: "BV1dyn3", alreadyRequested: [], prewarmedCount: 0, isConservative: true))
+        XCTAssertFalse(
+            DynamicVisibleDetailPrewarmPolicy.shouldAllowPrewarm(
+                bvid: "av12345", alreadyRequested: [], prewarmedCount: 0, isConservative: false))
+    }
 }

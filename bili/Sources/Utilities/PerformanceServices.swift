@@ -791,7 +791,9 @@ actor VideoPreloadCenter {
         detailTaskUserInitiatedFlags[bvid] = priority == .userInitiated
         let task = Task(priority: priority) { [bvid] in
             defer { self.finishDetail(bvid) }
-            let detail = try await api.fetchVideoDetail(bvid: bvid)
+            let detail = try await api.fetchVideoDetail(
+                bvid: bvid,
+                urlPriority: priority == .userInitiated ? URLSessionTask.highPriority : URLSessionTask.lowPriority)
             try Task.checkCancellation()
             self.storeDetail(detail)
             return detail
