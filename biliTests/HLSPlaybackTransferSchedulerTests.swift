@@ -33,6 +33,16 @@ final class HLSPlaybackTransferSchedulerTests: XCTestCase {
         XCTAssertEqual(fast2x.effectiveDeadlineSeconds, 5.0, accuracy: 0.001)
     }
 
+    func testRemainingDeadlineIncludesTimeSinceLastRangeObservationOnlyOnce() {
+        let sample = HLSPlaybackTransferSnapshot(
+            bufferAheadSeconds: 8, playbackRate: 2, isSeeking: false, isStartupPending: false, updatedAt: 10)
+        XCTAssertEqual(sample.remainingDeadline(at: 10), 4)
+        XCTAssertEqual(sample.remainingDeadline(at: 13, elapsed: 1), 1)
+        XCTAssertEqual(sample.remainingDeadline(at: 13, elapsed: 3), 1)
+        XCTAssertEqual(sample.remainingDeadline(at: 15), 0)
+        XCTAssertEqual(sample.remainingDeadline(at: 9), 4)
+    }
+
     func testSteadyStateHedgeStaysSilentWhenBufferIsHealthyAndActivatesOnSeekOrLowBuffer() {
         let meter = HLSTransferPaceMeter()
         let healthy = HLSPlaybackTransferSnapshot(
@@ -487,6 +497,20 @@ final class HLSPlaybackTransferSchedulerTests: XCTestCase {
         XCTAssertEqual(target(cellularEnv, speed: 2, stalled: true), 3.2)
         XCTAssertEqual(target(lowPowerWifiEnv, pace: slow), 3.2)
         XCTAssertEqual(target(constrainedEnv, speed: 2), 3.2)
+    }
+
+    func testSlowPeerRemainsBackupButIsNotAssignedParallelPieces() async throws {
+        let cache = HLSSourcePreferenceCache()
+        let urls = [URL(string: "https://slow.example.test/segment")!,
+                    URL(string: "https://fast.example.test/segment")!]
+        await cache.recordSessionAvoidance(host: urls[0].host, reason: "parallel-piece-stall",
+            metricsID: nil, networkClass: .wifi)
+        let ordered = await cache.preferredURLs(for: urls, networkClass: .wifi)
+        let mayStripe = await cache.allowsParallelStriping(ordered, networkClass: .wifi)
+        let otherNetwork = await cache.allowsParallelStriping(urls, networkClass: .cellular)
+        XCTAssertEqual(ordered, [urls[1], urls[0]])
+        XCTAssertFalse(mayStripe)
+        XCTAssertTrue(otherNetwork)
     }
 
     func testParallelTrickleIsRetriedWithoutLosingOrDuplicatingBytes() async throws {

@@ -1566,8 +1566,8 @@ enum HLSRemoteRangeStreamer {
         var completedByIndex: [Int: Data] = [:]
         var allStalledURLs: [URL] = []
         var totalRetries = 0
-        var lastWinnerURL = primaryURL
-        var lastLegBytes: Int64 = 0
+        var headSourceURL = primaryURL
+        var headBytes: Int64 = 0
 
         do {
             try await withThrowingTaskGroup(of: CompletedPiece.self) { group in
@@ -1600,8 +1600,8 @@ enum HLSRemoteRangeStreamer {
                     allStalledURLs.append(contentsOf: completed.stalledURLs)
                     totalRetries += completed.retries
                     if completed.index == 0 {
-                        lastWinnerURL = completed.sourceURL
-                        lastLegBytes = Int64(completed.data.count)
+                        headSourceURL = completed.sourceURL
+                        headBytes = Int64(completed.data.count)
                     }
 
                     while let readyRawData = completedByIndex.removeValue(forKey: nextToEmit) {
@@ -1656,7 +1656,7 @@ enum HLSRemoteRangeStreamer {
             sink.close()
             throw HLSRangeStreamError.responseAlreadyStarted(
                 HLSBridgeRemoteFailure.truncatedResponse(
-                    url: lastWinnerURL, range: range, receivedBytes: totalBodyBytesSent))
+                    url: headSourceURL, range: range, receivedBytes: totalBodyBytesSent))
         }
 
         let keptConnectionAlive = !closesConnection && totalBodyBytesSent == range.length
@@ -1665,10 +1665,10 @@ enum HLSRemoteRangeStreamer {
             cachePayload: try cacheCollector?.finish(),
             keptConnectionAlive: keptConnectionAlive,
             bytesReceived: Int(clamping: totalBodyBytesSent),
-            finalSourceURL: lastWinnerURL,
+            finalSourceURL: headSourceURL,
             resumedCount: totalRetries,
             stalledURLs: allStalledURLs,
-            finalLegBytes: lastLegBytes)
+            finalLegBytes: headBytes)
     }
 
     private nonisolated static func fetchSingleParallelPiece(

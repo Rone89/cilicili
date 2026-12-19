@@ -27,6 +27,13 @@ nonisolated struct HLSPlaybackTransferSnapshot: Equatable, Sendable {
         let safeRate = playbackRate.isFinite ? min(max(playbackRate, 0.5), 4.0) : 1.0
         return safeBuffer / safeRate
     }
+
+    // loadedTimeRanges may stay unchanged as playback consumes the buffered media.
+    // Count queueing and transfer time once, even when a later piece starts mid-request.
+    func remainingDeadline(at now: CFTimeInterval, elapsed: TimeInterval = 0) -> TimeInterval {
+        let age = updatedAt > 0 ? max(0, now - updatedAt) : 0
+        return max(0, effectiveDeadlineSeconds - max(age, elapsed))
+    }
 }
 
 /// Steady-state DASH only. Startup, live playback, seek protection and standby have
@@ -200,7 +207,7 @@ nonisolated final class HLSTransferPaceMeter: @unchecked Sendable {
         if snapshot.isSeeking {
             return environment.networkClass != .constrained
         }
-        let deadline = snapshot.effectiveDeadlineSeconds
+        let deadline = snapshot.remainingDeadline(at: CACurrentMediaTime())
         switch environment.networkClass {
         case .wifi, .unknown:
             return deadline <= (isAudio ? 8.0 : 6.0)
@@ -219,7 +226,7 @@ nonisolated final class HLSTransferPaceMeter: @unchecked Sendable {
         snapshot: HLSPlaybackTransferSnapshot,
         environment: PlaybackEnvironment
     ) -> TimeInterval {
-        let isUrgent = snapshot.isStartupPending || snapshot.isSeeking || snapshot.effectiveDeadlineSeconds <= 4.0
+        let isUrgent = snapshot.remainingDeadline(at: CACurrentMediaTime()) <= 4.0
         if isUrgent {
             if hasAlternateSource {
                 return environment.networkClass == .constrained ? 2.0 : 1.4
@@ -264,7 +271,7 @@ nonisolated final class HLSTransferPaceMeter: @unchecked Sendable {
 
         let projectedRemainingSeconds = Double(remainingBytes) / currentRate
         // This snapshot was captured before the transfer, not at the latest watchdog tick.
-        let deadline = max(0, snapshot.effectiveDeadlineSeconds - elapsedSeconds)
+        let deadline = snapshot.remainingDeadline(at: CACurrentMediaTime(), elapsed: elapsedSeconds)
         // If current stream will comfortably finish ahead of playback deadline, never switch.
         if deadline.isFinite && projectedRemainingSeconds <= max(deadline - Self.deadlineHedgeSlackSeconds, 0.25) {
             return false
@@ -547,7 +554,8 @@ nonisolated enum HLSParallelChunkPolicy {
     ) -> HLSParallelChunkPlan? {
         // A parallel piece cannot be emitted until its final byte arrives. Leave the
         // first frame, seek and near-empty buffer to the incremental streaming path.
-        guard !isAudio, snapshot.effectiveDeadlineSeconds > minimumParallelHeadroom,
+        let deadline = snapshot.remainingDeadline(at: CACurrentMediaTime())
+        guard !isAudio, deadline > minimumParallelHeadroom,
             sourceURLCount >= 1,
             range.length >= minimumParallelRangeBytes,
             !environment.isLowPowerModeEnabled,
@@ -572,7 +580,7 @@ nonisolated enum HLSParallelChunkPolicy {
             let isHighBitrateUnderTightDeadline =
                 range.length >= highBitrateSegmentThresholdBytes
                 && sourceURLCount >= 2
-                && snapshot.effectiveDeadlineSeconds <= 10.0
+                && deadline <= 10.0
                 && (measuredRate == 0 || measuredRate < 6_000_000.0)
             guard isSingleStreamThrottled || isHighBitrateUnderTightDeadline else { return nil }
             maxConcurrency = min(wifiMaxConcurrency, max(2, sourceURLCount))
