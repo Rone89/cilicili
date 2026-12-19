@@ -84,7 +84,10 @@ nonisolated enum VideoPlaybackStandbyPolicy {
             isConservativePlayback: env.shouldPreferConservativePlayback,
             isLowPowerMode: processInfo.isLowPowerModeEnabled,
             thermalState: processInfo.thermalState
-        ) else { return }
+        ) else {
+            if self === Self.shared { StartupAccelerationMetricsStore.shared.recordStandbyRejectedByPolicy() }
+            return
+        }
 
         guard !video.bvid.hasPrefix("av") else { return }
         let initialCID = overrideCID ?? video.cid ?? video.pages?.first?.cid
@@ -117,6 +120,7 @@ nonisolated enum VideoPlaybackStandbyPolicy {
         {
             existing.playerViewModel.stop(reason: .replacedByAnotherPlayer)
             entry = nil
+            if self === Self.shared { StartupAccelerationMetricsStore.shared.recordStandbyEvicted() }
         }
 
         let seedBVID = video.bvid
@@ -205,6 +209,7 @@ nonisolated enum VideoPlaybackStandbyPolicy {
                     playbackContentMode: .video
                 )
                 standbyPlayer.prepareForStandbyPrewarm()
+                if self === Self.shared { StartupAccelerationMetricsStore.shared.recordStandbyPrewarmStarted() }
                 self.entry = Entry(
                     bvid: targetBVID,
                     cid: cid,
@@ -239,13 +244,17 @@ nonisolated enum VideoPlaybackStandbyPolicy {
         prepareTask = nil
         prepareKey = nil
 
-        guard let current = entry else { return nil }
+        guard let current = entry else {
+            if self === Self.shared { StartupAccelerationMetricsStore.shared.recordStandbyMissEmpty() }
+            return nil
+        }
         if now - current.createdAt > entryTTL
             || current.playerViewModel.didFailStandbyPrewarm
             || current.playerViewModel.isTerminated
         {
             current.playerViewModel.stop(reason: .replacedByAnotherPlayer)
             entry = nil
+            if self === Self.shared { StartupAccelerationMetricsStore.shared.recordStandbyMissExpired() }
             return nil
         }
 
@@ -253,6 +262,7 @@ nonisolated enum VideoPlaybackStandbyPolicy {
             bvid: bvid, cid: cid, variant: variant, cdnPreference: cdnPreference)
         if current.bvid == bvid && current.cid == cid && current.variantIdentity == expectedIdentity {
             entry = nil
+            if self === Self.shared { StartupAccelerationMetricsStore.shared.recordStandbyHit() }
             return current.playerViewModel
         }
 
@@ -260,6 +270,7 @@ nonisolated enum VideoPlaybackStandbyPolicy {
             current.playerViewModel.stop(reason: .replacedByAnotherPlayer)
             entry = nil
         }
+        if self === Self.shared { StartupAccelerationMetricsStore.shared.recordStandbyMissMismatch() }
         return nil
     }
 

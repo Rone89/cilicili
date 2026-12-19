@@ -1126,7 +1126,7 @@ enum MineSearchCatalog {
             id: "developer-diagnostics", title: "开发者诊断", subtitle: "诊断、实验和高级播放工具",
             systemImage: "wrench.and.screwdriver", section: .diagnostics, route: .developerDiagnostics,
             keywords: [
-                "开发者与诊断", "图片加载诊断", "播放性能诊断", "网络诊断", "页面导航耗时", "资源加载诊断", "首页推荐诊断", "主线程卡顿", "MetricKit", "崩溃诊断",
+                "开发者与诊断", "图片加载诊断", "播放性能诊断", "网络诊断", "页面导航耗时", "资源加载诊断", "首页推荐诊断", "主线程卡顿", "MetricKit", "崩溃诊断", "起播耗时", "P50", "P90", "命中率", "预解码池", "SWR",
                 "点击区域", "性能日志", "资源命中统计", "缓存上限", "实验开关",
                 "原生播放器控件", "speeds", "showsPlaybackControls", "allowsPictureInPicturePlayback",
             ]),

@@ -46,6 +46,12 @@ struct MineDeveloperDiagnosticsView: View {
                     PlainSettingsNavigationRow(title: "资源加载诊断", subtitle: "资源命中、耗时和最近加载事件")
                 }
                 NavigationLink {
+                    MineStartupAccelerationDiagnosticsView(libraryStore: libraryStore).bottomBarBackButton()
+                } label: {
+                    PlainSettingsNavigationRow(
+                        title: "起播耗时与命中率汇总", subtitle: "各阶段 P50/P90 耗时、预解码池与 SWR 快照命中率")
+                }.accessibilityIdentifier("mine.diagnostics.startupAcceleration")
+                NavigationLink {
                     MineMainThreadHangDiagnosticsView(libraryStore: libraryStore).bottomBarBackButton()
                 } label: {
                     PlainSettingsNavigationRow(
@@ -847,5 +853,138 @@ struct MineMainThreadHangDiagnosticsView: View {
             }
         }
         .mineSettingsFormChrome(title: "主线程卡顿与崩溃诊断", tint: libraryStore.appTintColor)
+    }
+}
+
+struct MineStartupAccelerationDiagnosticsView: View {
+    @ObservedObject var libraryStore: LibraryStore
+    @ObservedObject private var perfStore = PlayerPerformanceStore.shared
+    @State private var standby = StartupStandbyStats()
+    @State private var snapshots: [SWRSnapshotCounter] = []
+    @State private var copiedReport = false
+
+    private var reportableSessions: [PlayerPerformanceSession] {
+        perfStore.sessions.filter(PlayerPerformanceCopyTextFormatter.isReportableSession)
+    }
+
+    private var stageStats: [StartupStagePercentileStats] {
+        StartupAccelerationReportBuilder.stageSummaries(from: reportableSessions)
+    }
+
+    private var slowSessions: [PlayerPerformanceSession] {
+        StartupAccelerationReportBuilder.slowestSessions(from: reportableSessions, limit: 5)
+    }
+
+    private var appVersion: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "-"
+    }
+
+    private var buildNumber: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "-"
+    }
+
+    var body: some View {
+        Form {
+            Section("瓶颈判断") {
+                Text(StartupAccelerationReportBuilder.bottleneckHint(stages: stageStats, standby: standby))
+                    .font(.footnote)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Section("操作") {
+                Button {
+                    UIPasteboard.general.string = StartupAccelerationReportBuilder.formattedReport(
+                        stages: stageStats, standby: standby, snapshots: snapshots, slowSessions: slowSessions,
+                        appVersion: appVersion, buildNumber: buildNumber)
+                    copiedReport = true
+                } label: {
+                    Label(
+                        copiedReport ? "已复制脱敏汇总报告" : "复制汇总报告",
+                        systemImage: copiedReport ? "checkmark" : "doc.on.doc")
+                }
+                Button {
+                    reloadCounters()
+                    copiedReport = false
+                } label: {
+                    Label("刷新统计", systemImage: "arrow.clockwise")
+                }
+                Button(role: .destructive) {
+                    StartupAccelerationMetricsStore.shared.reset()
+                    reloadCounters()
+                    copiedReport = false
+                } label: {
+                    Label("重置本次运行命中率计数", systemImage: "trash")
+                }
+            }
+            Section("起播各阶段耗时（最近 \(reportableSessions.count) 个视频）") {
+                ForEach(stageStats) { stage in
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text(stage.title).font(.subheadline.weight(.semibold))
+                            Spacer()
+                            Text("n=\(stage.sampleCount)")
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
+                        HStack(spacing: 12) {
+                            Text("P50 \(msText(stage.p50Milliseconds))")
+                            Text("P90 \(msText(stage.p90Milliseconds))")
+                            Text("平均 \(msText(stage.averageMilliseconds))")
+                            Text("最慢 \(msText(stage.maxMilliseconds))")
+                        }
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 2)
+                }
+            }
+            Section("预解码池（VideoPlaybackStandbyPool）") {
+                LabeledContent("命中率", value: standby.hitRatePercent.map { "\($0)%" } ?? "-")
+                LabeledContent("命中 / 尝试", value: "\(standby.hit) / \(standby.totalConsumeAttempts)")
+                LabeledContent(
+                    "未命中（空 / 过期 / 不匹配）",
+                    value: "\(standby.missEmpty) / \(standby.missExpired) / \(standby.missMismatch)")
+                LabeledContent(
+                    "启动 / 驱逐 / 策略跳过",
+                    value: "\(standby.prewarmStarted) / \(standby.evicted) / \(standby.rejectedByPolicy)")
+            }
+            Section("SWR 本地磁盘快照命中率（本次启动）") {
+                ForEach(snapshots) { item in
+                    LabeledContent(
+                        item.surface.title,
+                        value: "\(item.hitRatePercent.map { "\($0)%" } ?? "-")  (\(item.hit)/\(item.miss)/\(item.expired))")
+                }
+                Text("括号内依次为：命中 / 未命中 / 过期。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            if !slowSessions.isEmpty {
+                Section("最慢 \(slowSessions.count) 次起播") {
+                    ForEach(slowSessions) { session in
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(session.title ?? session.id)
+                                .font(.subheadline.weight(.medium))
+                                .lineLimit(1)
+                            Text(
+                                "总首帧 \(msText(session.firstFrameTotalMilliseconds)) · PlayURL \(msText(session.playURLMilliseconds)) · Prepare \(msText(session.prepareMilliseconds)) · 播放器首帧 \(msText(session.firstFramePlayerMilliseconds))"
+                            )
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                        }
+                        .padding(.vertical, 2)
+                    }
+                }
+            }
+        }
+        .mineSettingsFormChrome(title: "起播耗时与命中率汇总", tint: libraryStore.appTintColor)
+        .onAppear { reloadCounters() }
+    }
+
+    private func reloadCounters() {
+        standby = StartupAccelerationMetricsStore.shared.standbySnapshot()
+        snapshots = StartupAccelerationMetricsStore.shared.snapshotCounters()
+    }
+
+    private func msText(_ value: Int?) -> String {
+        value.map { "\($0)ms" } ?? "-"
     }
 }

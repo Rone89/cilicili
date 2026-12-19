@@ -277,4 +277,99 @@ final class P0PerformanceAndDiagnosticsTests: XCTestCase {
         XCTAssertTrue(reloaded.records.isEmpty)
         XCTAssertFalse(FileManager.default.fileExists(atPath: fileURL.path))
     }
+
+    // MARK: - Build 1058: Startup Acceleration Diagnostics Dashboard
+
+    func testStartupAccelerationPercentilesAndStageSummaries() {
+        XCTAssertNil(StartupAccelerationReportBuilder.percentiles(for: []))
+        let single = StartupAccelerationReportBuilder.percentiles(for: [120])
+        XCTAssertEqual(single?.p50, 120)
+        XCTAssertEqual(single?.p90, 120)
+        XCTAssertEqual(single?.max, 120)
+        XCTAssertEqual(single?.average, 120)
+
+        let ten = StartupAccelerationReportBuilder.percentiles(for: [100, 200, 300, 400, 500, 600, 700, 800, 900, 1000])
+        XCTAssertEqual(ten?.p50, 500)
+        XCTAssertEqual(ten?.p90, 900)
+        XCTAssertEqual(ten?.max, 1000)
+        XCTAssertEqual(ten?.average, 550)
+
+        var s1 = PlayerPerformanceSession(id: "BV1")
+        s1.title = "视频一"
+        s1.detailLoadMilliseconds = 40
+        s1.playURLMilliseconds = 320
+        s1.mediaPreparedMilliseconds = 90
+        s1.prepareMilliseconds = 150
+        s1.firstFramePlayerMilliseconds = 210
+        s1.firstFrameTotalMilliseconds = 580
+
+        var s2 = PlayerPerformanceSession(id: "BV2")
+        s2.title = "视频二"
+        s2.detailLoadMilliseconds = 60
+        s2.playURLMilliseconds = 850
+        s2.mediaPreparedMilliseconds = 120
+        s2.prepareMilliseconds = 220
+        s2.firstFramePlayerMilliseconds = 310
+        s2.firstFrameTotalMilliseconds = 1120
+
+        let stages = StartupAccelerationReportBuilder.stageSummaries(from: [s1, s2])
+        XCTAssertEqual(stages.count, 6)
+        let playURLStage = stages.first { $0.id == "playURL" }
+        XCTAssertEqual(playURLStage?.sampleCount, 2)
+        XCTAssertEqual(playURLStage?.p90Milliseconds, 850)
+
+        let slow = StartupAccelerationReportBuilder.slowestSessions(from: [s1, s2], limit: 1)
+        XCTAssertEqual(slow.first?.id, "BV2")
+
+        let lowStandby = StartupStandbyStats(prewarmStarted: 3, hit: 0, missEmpty: 3, missExpired: 1, missMismatch: 0)
+        let hint = StartupAccelerationReportBuilder.bottleneckHint(stages: stages, standby: lowStandby)
+        XCTAssertTrue(hint.contains("PlayURL"))
+        XCTAssertTrue(hint.contains("预解码池命中率仅 0%"))
+
+        let report = StartupAccelerationReportBuilder.formattedReport(
+            stages: stages,
+            standby: lowStandby,
+            snapshots: [SWRSnapshotCounter(surface: .history, hit: 3, miss: 1, expired: 0)],
+            slowSessions: slow,
+            appVersion: "2.2.3",
+            buildNumber: "1058")
+        XCTAssertTrue(report.contains("v2.2.3 (1058)"))
+        XCTAssertTrue(report.contains("播放地址 PlayURL"))
+        XCTAssertTrue(report.contains("观看记录: 命中率=75%"))
+        XCTAssertFalse(report.contains("SESSDATA"))
+    }
+
+    func testStartupAccelerationMetricsStoreCountsAndResets() {
+        let store = StartupAccelerationMetricsStore()
+        store.recordStandbyPrewarmStarted()
+        store.recordStandbyHit()
+        store.recordStandbyMissEmpty()
+        store.recordStandbyMissExpired()
+        store.recordStandbyMissMismatch()
+        store.recordStandbyEvicted()
+        store.recordStandbyRejectedByPolicy()
+
+        let standby = store.standbySnapshot()
+        XCTAssertEqual(standby.prewarmStarted, 1)
+        XCTAssertEqual(standby.hit, 1)
+        XCTAssertEqual(standby.totalConsumeAttempts, 4)
+        XCTAssertEqual(standby.hitRatePercent, 25)
+        XCTAssertEqual(standby.evicted, 1)
+        XCTAssertEqual(standby.rejectedByPolicy, 1)
+
+        store.recordSnapshot(.hit, surface: .history)
+        store.recordSnapshot(.hit, surface: .history)
+        store.recordSnapshot(.miss, surface: .history)
+        store.recordSnapshot(.expired, surface: .history)
+        let historyCounter = store.snapshotCounters().first { $0.surface == .history }
+        XCTAssertEqual(historyCounter?.hit, 2)
+        XCTAssertEqual(historyCounter?.miss, 1)
+        XCTAssertEqual(historyCounter?.expired, 1)
+        XCTAssertEqual(historyCounter?.hitRatePercent, 50)
+
+        store.reset()
+        XCTAssertEqual(store.standbySnapshot().totalConsumeAttempts, 0)
+        XCTAssertNil(store.standbySnapshot().hitRatePercent)
+        XCTAssertEqual(store.snapshotCounters().first { $0.surface == .history }?.totalAttempts, 0)
+    }
 }

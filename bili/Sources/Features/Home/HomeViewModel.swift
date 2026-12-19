@@ -364,7 +364,13 @@ private enum RecommendationUndoRecord {
         let revision = requestRevision
         guard let snapshot = await snapshotCoordinator.load(mode: requestedMode), !Task.isCancelled,
             revision == requestRevision, mode == requestedMode, videos.isEmpty, !snapshot.videos.isEmpty
-        else { return }
+        else {
+            if videos.isEmpty {
+                StartupAccelerationMetricsStore.shared.recordSnapshot(.miss, surface: .home)
+            }
+            return
+        }
+        StartupAccelerationMetricsStore.shared.recordSnapshot(.hit, surface: .home)
         updateFeed(snapshot.videos)
         updateLastSeenMarkerIndex(snapshot.lastSeenMarkerIndex)
         state = .loaded

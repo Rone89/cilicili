@@ -149,6 +149,7 @@ actor DynamicFeedDiskSnapshotStore {
         else {
             ResourceLoadingDiagnostics.shared.record(
                 .dynamicSnapshotMiss, durationMilliseconds: elapsedMilliseconds(since: startedAt))
+            StartupAccelerationMetricsStore.shared.recordSnapshot(.miss, surface: .dynamic)
             return nil
         }
         let age = now.timeIntervalSince(modifiedAt)
@@ -156,16 +157,19 @@ actor DynamicFeedDiskSnapshotStore {
             try? fileManager.removeItem(at: fileURL)
             ResourceLoadingDiagnostics.shared.record(
                 .dynamicSnapshotExpired, durationMilliseconds: Int((age * 1_000).rounded()))
+            StartupAccelerationMetricsStore.shared.recordSnapshot(.expired, surface: .dynamic)
             return nil
         }
         guard let data = try? Data(contentsOf: fileURL, options: .mappedIfSafe) else {
             ResourceLoadingDiagnostics.shared.record(
                 .dynamicSnapshotMiss, durationMilliseconds: elapsedMilliseconds(since: startedAt))
+            StartupAccelerationMetricsStore.shared.recordSnapshot(.miss, surface: .dynamic)
             return nil
         }
         ResourceLoadingDiagnostics.shared.record(
             .dynamicSnapshotHit, durationMilliseconds: Int((age * 1_000).rounded()),
             details: ["bytes": data.count.formatted()])
+        StartupAccelerationMetricsStore.shared.recordSnapshot(.hit, surface: .dynamic)
         return data
     }
     func store(_ data: Data, for identityKey: String) {

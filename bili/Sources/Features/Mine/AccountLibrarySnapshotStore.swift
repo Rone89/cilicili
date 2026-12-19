@@ -181,14 +181,16 @@ actor AccountLibrarySnapshotStore {
     }
 
     func loadHistory(userMID: Int, now: Date = Date()) -> AccountLibraryHistorySnapshot? {
-        guard userMID > 0,
-            let snapshot = read(AccountLibraryHistorySnapshot.self, key: "u\(userMID):history", now: now),
+        guard userMID > 0 else { return nil }
+        guard let snapshot = read(AccountLibraryHistorySnapshot.self, key: "u\(userMID):history", now: now, surface: .history),
             snapshot.version == Self.schemaVersion, snapshot.userMID == userMID, !snapshot.entries.isEmpty
         else { return nil }
         guard now.timeIntervalSince(snapshot.savedAt) <= ttl else {
             try? fileManager.removeItem(at: fileURL(for: "u\(userMID):history"))
+            StartupAccelerationMetricsStore.shared.recordSnapshot(.expired, surface: .history)
             return nil
         }
+        StartupAccelerationMetricsStore.shared.recordSnapshot(.hit, surface: .history)
         return snapshot
     }
 
@@ -206,14 +208,16 @@ actor AccountLibrarySnapshotStore {
     }
 
     func loadWatchLater(userMID: Int, now: Date = Date()) -> AccountLibraryVideoListSnapshot? {
-        guard userMID > 0,
-            let snapshot = read(AccountLibraryVideoListSnapshot.self, key: "u\(userMID):watchLater", now: now),
+        guard userMID > 0 else { return nil }
+        guard let snapshot = read(AccountLibraryVideoListSnapshot.self, key: "u\(userMID):watchLater", now: now, surface: .watchLater),
             snapshot.version == Self.schemaVersion, snapshot.userMID == userMID, !snapshot.entries.isEmpty
         else { return nil }
         guard now.timeIntervalSince(snapshot.savedAt) <= ttl else {
             try? fileManager.removeItem(at: fileURL(for: "u\(userMID):watchLater"))
+            StartupAccelerationMetricsStore.shared.recordSnapshot(.expired, surface: .watchLater)
             return nil
         }
+        StartupAccelerationMetricsStore.shared.recordSnapshot(.hit, surface: .watchLater)
         return snapshot
     }
 
@@ -236,15 +240,17 @@ actor AccountLibrarySnapshotStore {
     }
 
     func loadFavorites(userMID: Int, now: Date = Date()) -> AccountLibraryFavoritesSnapshot? {
-        guard userMID > 0,
-            let snapshot = read(AccountLibraryFavoritesSnapshot.self, key: "u\(userMID):favorites", now: now),
+        guard userMID > 0 else { return nil }
+        guard let snapshot = read(AccountLibraryFavoritesSnapshot.self, key: "u\(userMID):favorites", now: now, surface: .favorites),
             snapshot.version == Self.schemaVersion, snapshot.userMID == userMID,
             (!snapshot.folders.isEmpty || !snapshot.entries.isEmpty)
         else { return nil }
         guard now.timeIntervalSince(snapshot.savedAt) <= ttl else {
             try? fileManager.removeItem(at: fileURL(for: "u\(userMID):favorites"))
+            StartupAccelerationMetricsStore.shared.recordSnapshot(.expired, surface: .favorites)
             return nil
         }
+        StartupAccelerationMetricsStore.shared.recordSnapshot(.hit, surface: .favorites)
         return snapshot
     }
 
@@ -268,15 +274,18 @@ actor AccountLibrarySnapshotStore {
     }
 
     func loadFavoriteFolder(folderID: Int, userMID: Int, now: Date = Date()) -> AccountLibraryVideoListSnapshot? {
-        guard userMID > 0, folderID > 0,
-            let snapshot = read(
-                AccountLibraryVideoListSnapshot.self, key: "u\(userMID):folder:\(folderID)", now: now),
+        guard userMID > 0, folderID > 0 else { return nil }
+        guard let snapshot = read(
+                AccountLibraryVideoListSnapshot.self, key: "u\(userMID):folder:\(folderID)", now: now,
+                surface: .favoriteFolder),
             snapshot.version == Self.schemaVersion, snapshot.userMID == userMID, !snapshot.entries.isEmpty
         else { return nil }
         guard now.timeIntervalSince(snapshot.savedAt) <= ttl else {
             try? fileManager.removeItem(at: fileURL(for: "u\(userMID):folder:\(folderID)"))
+            StartupAccelerationMetricsStore.shared.recordSnapshot(.expired, surface: .favoriteFolder)
             return nil
         }
+        StartupAccelerationMetricsStore.shared.recordSnapshot(.hit, surface: .favoriteFolder)
         return snapshot
     }
 
@@ -291,17 +300,28 @@ actor AccountLibrarySnapshotStore {
         return directory.appending(path: "\(digest).json")
     }
 
-    private func read<T: Decodable>(_ type: T.Type, key: String, now: Date) -> T? {
+    private func read<T: Decodable>(
+        _ type: T.Type, key: String, now: Date, surface: SWRSnapshotSurface
+    ) -> T? {
         let url = fileURL(for: key)
         guard let attrs = (try? url.resourceValues(forKeys: [.contentModificationDateKey])),
             let modifiedAt = attrs.contentModificationDate
-        else { return nil }
-        if now.timeIntervalSince(modifiedAt) > ttl {
-            try? fileManager.removeItem(at: url)
+        else {
+            StartupAccelerationMetricsStore.shared.recordSnapshot(.miss, surface: surface)
             return nil
         }
-        guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return nil }
-        return try? decoder.decode(type, from: data)
+        if now.timeIntervalSince(modifiedAt) > ttl {
+            try? fileManager.removeItem(at: url)
+            StartupAccelerationMetricsStore.shared.recordSnapshot(.expired, surface: surface)
+            return nil
+        }
+        guard let data = try? Data(contentsOf: url, options: .mappedIfSafe),
+            let decoded = try? decoder.decode(type, from: data)
+        else {
+            StartupAccelerationMetricsStore.shared.recordSnapshot(.miss, surface: surface)
+            return nil
+        }
+        return decoded
     }
 
     private func write<T: Encodable>(_ value: T, key: String) {

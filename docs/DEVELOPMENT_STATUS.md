@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 本地处于 `2.2.3`（Build `1057`，含 Build `1041`–`1057` 全部本地提交，未推送远端）；远端 `origin/main` 与标签 `v2.2.3` 位于 Build `1040`
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 本地处于 `2.2.3`（Build `1058`，含 Build `1041`–`1058` 全部本地提交，未推送远端）；远端 `origin/main` 与标签 `v2.2.3` 位于 Build `1040`
 - **最新已发布版本**：`2.2.3`（Build `1040`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.3
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`24.15 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`482b62ebe6569c1cba7b6ac7633729d641bce306ae8a77e8f9dbd914ea6cff86`）
 - **开发环境与约束**：
@@ -16,6 +16,22 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.3）
+
+### 本轮更新（2026-12-19：新增「起播耗时与命中率汇总」开发者诊断面板，Build 1058）
+- **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1058`。
+- **已实现改动**：
+  1. **无锁轻量指标采集与 P50/P90 聚合引擎**（`StartupAccelerationMetrics.swift`）：
+     - 新增 `StartupAccelerationMetricsStore`（基于 `OSAllocatedUnfairLock`、零磁盘开销）统计 `VideoPlaybackStandbyPool`（启动/命中/空/过期/不匹配/驱逐/策略跳过及命中率）与 6 类 SWR 本地磁盘快照（首页、动态、观看记录、稍后再看、收藏夹、收藏夹内容的命中/未命中/过期及命中率）。
+     - 新增 `StartupAccelerationReportBuilder` 复用 `PlayerPerformanceStore.shared.sessions` 计算 6 个起播阶段（详情加载、PlayURL、媒体准备、Prepare、播放器首帧、总首帧）的 P50 / P90 / 平均 / 最慢耗时、最慢 5 次起播样本、自动瓶颈提示与脱敏汇总报告（不含 URL/Cookie/账号信息）。
+  2. **接入埋点与开发者诊断页面**（`VideoPlaybackStandbyPool.swift`、`HomeViewModel.swift`、`DynamicViewModel.swift`、`AccountLibrarySnapshotStore.swift`、`MineDeveloperDiagnosticsViews.swift`、`MineView.swift`）：
+     - 在 `VideoPlaybackStandbyPool.shared`（仅共享单例计数，避免单测污染）、首页缓存恢复、动态磁盘快照与个人库四类快照读取中接入轻量计数。
+     - 在「我的 → 开发者诊断 → 起播耗时与命中率汇总」（`MineStartupAccelerationDiagnosticsView`）提供瓶颈判断、刷新/重置/一键复制脱敏汇总报告、分阶段耗时、预解码池命中率、SWR 快照命中率及最慢 5 次起播样本，并同步添加设置搜索关键词。
+  3. **补充单元测试**（`biliTests/P0PerformanceAndDiagnosticsTests.swift`）：
+     - 新增 `testStartupAccelerationPercentilesAndStageSummaries` 与 `testStartupAccelerationMetricsStoreCountsAndResets`。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1058`）：
+  - **单元测试**（`iPhone Duo` 模拟器，iOS 27.1，`-parallel-testing-enabled NO`）：4 组目标测试集共 **46/46 PASSED**（`** TEST SUCCEEDED **`，0 失败）：`P0PerformanceAndDiagnosticsTests`（10/10）、`VideoStartupP0OptimizationTests`（18/18）、`AccountHistoryRouteTests`（17/17）、`DynamicFeedDiskSnapshotStoreTests`（1/1）。
+- **待设备验收**：
+  - 待安装 Build `2.2.3 (1058)` 至真机 `RCe2027`，正常体验首页、动态、观看记录、搜索、普通视频与番剧后进入「我的 → 开发者诊断 → 起播耗时与命中率汇总」，复制脱敏汇总报告定位真实慢环节。
 
 ### 本轮更新（2026-12-19：感知零等待第四波——搜索预取窗口/Top2 预热、动态/首页冷启快照增强与个人库 SWR 本地秒开，Build 1057）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1057`。
