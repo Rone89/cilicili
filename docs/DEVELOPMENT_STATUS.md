@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 本地处于 `2.2.3`（Build `1058`，含 Build `1041`–`1058` 全部本地提交，未推送远端）；远端 `origin/main` 与标签 `v2.2.3` 位于 Build `1040`
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 本地处于 `2.2.3`（Build `1059`，含 Build `1041`–`1059` 全部本地提交，未推送远端）；远端 `origin/main` 与标签 `v2.2.3` 位于 Build `1040`
 - **最新已发布版本**：`2.2.3`（Build `1040`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.3
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`24.15 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`482b62ebe6569c1cba7b6ac7633729d641bce306ae8a77e8f9dbd914ea6cff86`）
 - **开发环境与约束**：
@@ -16,6 +16,24 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.3）
+
+### 本轮更新（2026-12-19：基于 Build 1058 真机诊断报告的起播与预解码池精准优化，Build 1059）
+- **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1059`。
+- **真机报告根因定位**（Build `1058` `RCe2027` 汇总：`Prepare` P90 `7601ms` / max `10800ms`、`播放器首帧` P50 `1349ms`、`预解码池` 命中率 `25%` 含 `空=5 / 不匹配=1`、`媒体准备 n=0`）：
+  1. **Release 逐字节慢路径 Bug**（`AVPlayerHLSBridgeEngine.swift`）：`fetchRenditionBootstrapPayload` 与 `resolvedInitializationData` 传入了非空包装闭包，即使 Release 下 `onBootstrapFirstByte == nil`，`<= 16 KB` 的 `init`/`sidx` 仍误入 `session.bytes(for:)` 逐字节异步读取路径。
+  2. **首片预拉与流式竞争/阻塞 + 对冲延迟偏保守**（`AVPlayerHLSBridgeEngine.swift`、`HLSPlaybackTransferScheduler.swift`）：`startFirstSegmentSpeculativePrefetch` 用 `.default`（`1.6–2.4s` 超时、`55ms` 延迟、`attempts: 2`）整片预拉最大 `1.5 MB` 的 `segment-0.m4s`，与 `AVPlayer` 流式请求抢占并发槽并在未对冲分支阻塞首字节；Wi-Fi 启动对冲下限偏高（`260–420ms`）。
+  3. **预解码池竞态与 URL 签名失配**（`VideoPlaybackStandbyPool.swift`、`RootTabView.swift`、`HomeFeedPreload.swift`）：`prewarmOnPress` 与 `Task.detached` 并行进入 `VideoPreloadCenter`，先到者查无 pending task 立即放弃（`空=5`）；`standbyIdentity` 直接拼接带镜域名/签名 query 的原始 URL（`不匹配=1`）。
+  4. **诊断口径偏差与死字段**（`PlayerRenderingEngine.swift`、`StartupAccelerationMetrics.swift`）：`prepareStartedAt` 采用 `?? event.date`，重试或中断后再次 prepare 会累计无效等待放大 P90；`mediaPrepared` 全工程无调用点（永远 `n=0`）。
+- **已实现改动**：
+  1. `fetchRenditionBootstrapPayload` 与 `resolvedInitializationData` 改用 `onFirstByte.map` 透传，确保 Release 下走原生 `session.data(for:)`。
+  2. `HLSStartupFirstSegmentPrefetchPolicy` 将视频首片预拉上限收敛为 `512 KB`（与 `shouldStreamRemoteRange` 视频流式门槛 `> 512 KB` 互斥），预拉与启动关键非流式路径（`init.mp4`/`<= 512 KB` 首片）升级为 `.startupIndex` 快速对冲策略（`0.78s` 超时、`18ms` 延迟）；Wi-Fi `isStartupPending` 对冲延迟从 `420ms`（下限 `260ms`）收紧至 `260ms`（下限 `150ms`），蜂窝网络保持 `>= 520ms` 不变。
+  3. `VideoPlaybackStandbyPool.standbyIdentity` 改用 `VideoRangeCache.canonicalMediaIdentity(for:)` + `dynamicRange` + 音视频编解码；`prewarmOnPress` 新增 `afterPreload: Task<Void, Never>?`，在 `RootTabView`（PGC/UGC）与 `HomeFeedPreload` 中先启动预取任务再透传，消除注册竞态。
+  4. `PlayerRenderingEngine` 在每次 `.prepareRequested` 时刷新 `prepareStartedAt = event.date`；`StartupAccelerationReportBuilder` 用 `Prepare → 首帧` 替代无调用点的 `媒体准备` 行，并在报告中标注 `Prepare` 所含未出帧/中断样本数。
+  5. 补充单元测试：`biliTests/VideoStartupP0OptimizationTests.swift`（规范化 `standbyIdentity`、`512 KB` 预拉/流式互斥边界）、`biliTests/HLSPlaybackTransferSchedulerTests.swift`（Wi-Fi `150ms` 对冲下限）、`biliTests/P0PerformanceAndDiagnosticsTests.swift`（`Prepare → 首帧` 与未出帧注解）。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1059`）：
+  - **单元测试**（本机唯一可用模拟器 `iPhone Duo`，iOS 27.1，`-parallel-testing-enabled NO`）：7 组测试集共执行 **106 项，104 通过 / 2 断言失败**（`HLSBridgeRemoteFailureTests` 6/6、`HLSPlaybackTransferSchedulerTests` 10/10、`P0PerformanceAndDiagnosticsTests` 10/10、`PlaybackStartupRequestSchedulingTests` 29/29、`RealDeviceTop3OptimizationsTests` 10/10、`VideoStartupP0OptimizationTests` 20/20 全通过；`AVPlayerStartupPathOptimizationExperimentTests` 19/21，仅 `testStartupPackagePrebuildReturnsImmediatelyWhenWarmupWaitIsZero` 因模拟器当时上报 `constrainedNetwork` 触发 `mediaWarmupBudget action=skip` 返回 `missing` 而未过，与本轮代码无关）。注：全部测试在 `2.02s` 内完成，随后 `xcodebuild` 触发既有 Xcode 27.1 `IDESchemeActionDeviceRecord: invalidDigitCount(94401)` 退出挂起，已核验日志并手动中止任务。
+- **待设备验收**：
+  - 待用户确认安装 Build `2.2.3 (1059)` 至真机 `RCe2027` 后重新体验首页/动态/番剧/搜索并导出「起播耗时与命中率汇总」，对比 `Prepare`、`Prepare → 首帧`、`播放器首帧` 及 `VideoPlaybackStandbyPool` 命中率改善情况。
 
 ### 本轮更新（2026-12-19：新增「起播耗时与命中率汇总」开发者诊断面板，Build 1058）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1058`。

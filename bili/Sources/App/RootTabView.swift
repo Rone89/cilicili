@@ -1134,27 +1134,21 @@ struct RootTabView: View {
         if video.isPGCEpisode {
             let cookieHeader = dependencies.sessionStore.cookieHeader()
             let autoplayEnabled = dependencies.libraryStore.videoDetailAutoplayEnabled
-            VideoPlaybackStandbyPool.shared.prewarmOnPress(
-                video: video, preferredQuality: preferredQuality, cdnPreference: cdnPreference,
-                cookieHeader: cookieHeader, autoplayEnabled: autoplayEnabled)
-            Task.detached(priority: .userInitiated) {
+            let preloadTask = Task.detached(priority: .userInitiated) {
                 await VideoPreloadCenter.shared.updatePlaybackPreferences(
                     preferredQuality: preferredQuality, cdnPreference: cdnPreference)
                 await VideoPreloadCenter.shared.preloadPGCEpisode(
                     video, api: api, preferredQuality: preferredQuality, cdnPreference: cdnPreference,
                     priority: .userInitiated)
             }
+            VideoPlaybackStandbyPool.shared.prewarmOnPress(
+                video: video, preferredQuality: preferredQuality, cdnPreference: cdnPreference,
+                cookieHeader: cookieHeader, autoplayEnabled: autoplayEnabled, afterPreload: preloadTask)
             return
         }
         let allowsCloudHistoryPrefetch =
             video.aid.map { $0 > 0 } == true && !dependencies.libraryStore.incognitoModeEnabled
-        if video.cid != nil {
-            VideoPlaybackStandbyPool.shared.prewarmOnPress(
-                video: video, preferredQuality: preferredQuality, cdnPreference: cdnPreference,
-                cookieHeader: dependencies.sessionStore.cookieHeader(),
-                autoplayEnabled: dependencies.libraryStore.videoDetailAutoplayEnabled)
-        }
-        Task.detached(priority: .userInitiated) {
+        let preloadTask = Task.detached(priority: .userInitiated) {
             await VideoPreloadCenter.shared.updatePlaybackPreferences(
                 preferredQuality: preferredQuality, cdnPreference: cdnPreference)
             await VideoPreloadCenter.shared.prioritizePlayback(for: video)
@@ -1165,6 +1159,12 @@ struct RootTabView: View {
             if allowsCloudHistoryPrefetch, let aid = video.aid {
                 await VideoPreloadCenter.shared.prefetchCloudHistoryProgress(aid: aid, api: api)
             }
+        }
+        if video.cid != nil {
+            VideoPlaybackStandbyPool.shared.prewarmOnPress(
+                video: video, preferredQuality: preferredQuality, cdnPreference: cdnPreference,
+                cookieHeader: dependencies.sessionStore.cookieHeader(),
+                autoplayEnabled: dependencies.libraryStore.videoDetailAutoplayEnabled, afterPreload: preloadTask)
         }
     }
     func restoreLiveRoomPlaybackUIForPictureInPicture(_ room: LiveRoom) async -> Bool {

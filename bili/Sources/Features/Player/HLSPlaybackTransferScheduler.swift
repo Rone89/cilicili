@@ -155,8 +155,8 @@ nonisolated final class HLSTransferPaceMeter: @unchecked Sendable {
         let state = self.snapshot()
         let floorMs: Double
         switch environment.networkClass {
-        case .wifi: floorMs = (snapshot.isStartupPending || snapshot.isSeeking) ? 260 : 320
-        case .unknown: floorMs = 340
+        case .wifi: floorMs = (snapshot.isStartupPending || snapshot.isSeeking) ? 150 : 320
+        case .unknown: floorMs = (snapshot.isStartupPending || snapshot.isSeeking) ? 240 : 340
         case .cellular: floorMs = 520
         case .constrained: floorMs = 640
         }

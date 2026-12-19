@@ -108,6 +108,13 @@ final class HLSPlaybackTransferSchedulerTests: XCTestCase {
         // 1.5 * 200ms = 300ms, tighter than fixed 420ms!
         XCTAssertEqual(wifiAdaptive, 300_000_000)
 
+        // With the tighter Build 1059 Wi-Fi startup base (260ms), fast 100ms transfers drop down to the 150ms floor.
+        let fastMeter = HLSTransferPaceMeter()
+        fastMeter.recordTransfer(bytes: 512 * 1024, elapsedMilliseconds: 60)
+        let fastWifiAdaptive = fastMeter.adaptiveHedgeDelayNanoseconds(
+            baseDelayNanoseconds: 260_000_000, environment: wifiEnv, snapshot: startupSnap)
+        XCTAssertEqual(fastWifiAdaptive, 150_000_000)
+
         // Cellular respects its >= 520ms floor even when recent transfers were fast.
         let cellAdaptive = meter.adaptiveHedgeDelayNanoseconds(
             baseDelayNanoseconds: 520_000_000, environment: cellularEnv, snapshot: startupSnap)

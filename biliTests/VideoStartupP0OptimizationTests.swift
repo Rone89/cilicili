@@ -401,4 +401,48 @@ final class VideoStartupP0OptimizationTests: XCTestCase {
         XCTAssertEqual(SearchPaginationSentinel.triggerIDs(in: Array(items.prefix(1)), window: 4), Set([items[0].id]))
         XCTAssertTrue(SearchPaginationSentinel.triggerIDs(in: [], window: 4).isEmpty)
     }
+
+    func testStandbyIdentityIgnoresCDNMirrorAndQueryTokenChanges() {
+        let videoA = URL(string: "https://upos-sz-mirrorcos.bilivideo.com/upgcxcode/12/34/1234567890-1-30080.m4s?deadline=111&upsig=aaa")!
+        let videoB = URL(string: "https://upos-sz-mirrorhw.bilivideo.com/upgcxcode/12/34/1234567890-1-30080.m4s?deadline=222&upsig=bbb")!
+        let audioA = URL(string: "https://upos-sz-mirrorcos.bilivideo.com/upgcxcode/12/34/1234567890-1-30280.m4s?deadline=111")!
+        let audioB = URL(string: "https://upos-sz-mirrorali.bilivideo.com/upgcxcode/12/34/1234567890-1-30280.m4s?deadline=999")!
+
+        let variantA = PlayVariant(
+            quality: 80, title: "1080P", videoURL: videoA, audioURL: audioA,
+            videoStream: nil, audioStream: nil, codec: "avc1", resolution: "1920x1080",
+            frameRate: "30", bandwidth: 3_000_000, isHDR: false, badge: nil)
+        let variantB = PlayVariant(
+            quality: 80, title: "1080P", videoURL: videoB, audioURL: audioB,
+            videoStream: nil, audioStream: nil, codec: "avc1", resolution: "1920x1080",
+            frameRate: "30", bandwidth: 3_000_000, isHDR: false, badge: nil)
+        let variantLowerQ = PlayVariant(
+            quality: 64, title: "720P", videoURL: videoB, audioURL: audioB,
+            videoStream: nil, audioStream: nil, codec: "avc1", resolution: "1280x720",
+            frameRate: "30", bandwidth: 1_500_000, isHDR: false, badge: nil)
+
+        let idA = VideoPlaybackStandbyPool.standbyIdentity(
+            bvid: "BV1match", cid: 1001, variant: variantA, cdnPreference: .automatic)
+        let idB = VideoPlaybackStandbyPool.standbyIdentity(
+            bvid: "BV1match", cid: 1001, variant: variantB, cdnPreference: .automatic)
+        let idLowerQ = VideoPlaybackStandbyPool.standbyIdentity(
+            bvid: "BV1match", cid: 1001, variant: variantLowerQ, cdnPreference: .automatic)
+
+        XCTAssertEqual(idA, idB)
+        XCTAssertNotEqual(idA, idLowerQ)
+    }
+
+    func testVideoFirstSegmentPrefetchMatchesStreamingBoundary() {
+        let wifiEnv = PlaybackEnvironment(
+            networkClass: .wifi, isLowPowerModeEnabled: false,
+            isThermallyConstrained: false, thermalPressure: .nominal)
+        XCTAssertTrue(
+            HLSStartupFirstSegmentPrefetchPolicy.shouldPrefetchFirstSegment(
+                range: HTTPByteRange(start: 0, endInclusive: 512 * 1024 - 1),
+                isVideo: true, environment: wifiEnv))
+        XCTAssertFalse(
+            HLSStartupFirstSegmentPrefetchPolicy.shouldPrefetchFirstSegment(
+                range: HTTPByteRange(start: 0, endInclusive: 512 * 1024),
+                isVideo: true, environment: wifiEnv))
+    }
 }

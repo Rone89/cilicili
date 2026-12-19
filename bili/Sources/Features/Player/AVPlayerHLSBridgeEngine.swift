@@ -2864,7 +2864,7 @@ nonisolated enum HLSStartupFirstSegmentPrefetchPolicy {
 
     static func maxPrefetchBytes(isVideo: Bool, environment: PlaybackEnvironment = .current) -> Int64 {
         if isVideo {
-            return environment.shouldPreferConservativePlayback ? 512 * 1024 : 1_536 * 1024
+            return 512 * 1024
         }
         return environment.shouldPreferConservativePlayback ? 256 * 1024 : 512 * 1024
     }
@@ -3416,13 +3416,13 @@ struct LocalHLSBridge: Sendable {
                             return
                         }
                         do {
-                            let strategy = HLSStartupFirstSegmentPrefetchPolicy.fetchStrategy(
-                                sourceURLCount: target.urls.count)
+                            let policy = HLSRemoteByteRangeRequestPolicy.bootstrapFetchPolicy(
+                                urlCount: target.urls.count, environment: PlaybackEnvironment.current)
                             _ = try await HLSRequestPriorityScheduler.shared.withPermit(
                                 priority: .urgent, isAudio: !target.isVideo, deadlineSeconds: 4.0
                             ) {
                                 try await fetchByteRange(
-                                    target.range, from: target.urls, headers: headers, strategy: strategy)
+                                    target.range, from: target.urls, headers: headers, policy: policy)
                             }
                             await recordManifestStage(
                                 metricsID: metricsID,
@@ -3588,8 +3588,10 @@ struct LocalHLSBridge: Sendable {
                 await onRequestStart?("combinedInitAndIndex", combinedRange)
                 let combinedData = try await fetchByteRange(
                     combinedRange, from: urls, headers: headers, policy: strategy,
-                    onFirstByte: { url, count, ttfb, at in
-                        await onFirstByte?("combinedInitAndIndex", url, count, ttfb, at)
+                    onFirstByte: onFirstByte.map { callback in
+                        { url, count, ttfb, at in
+                            await callback("combinedInitAndIndex", url, count, ttfb, at)
+                        }
                     }, onComplete: { source, url, count, elapsed in
                         await onComplete?("combinedInitAndIndex", source, url, count, elapsed)
                     })
@@ -3606,7 +3608,9 @@ struct LocalHLSBridge: Sendable {
         }
         await onRequestStart?("indexOnly", indexRange)
         let indexData = try await fetchByteRange(indexRange, from: urls, headers: headers, policy: strategy,
-            onFirstByte: { url, count, ttfb, at in await onFirstByte?("indexOnly", url, count, ttfb, at) },
+            onFirstByte: onFirstByte.map { callback in
+                { url, count, ttfb, at in await callback("indexOnly", url, count, ttfb, at) }
+            },
             onComplete: { source, url, count, elapsed in await onComplete?("indexOnly", source, url, count, elapsed) })
         return HLSRenditionBootstrapPayload(
             initializationData: nil, indexData: indexData, mode: strategy.fetchStrategy.logLabel)
@@ -4046,7 +4050,9 @@ struct LocalHLSBridge: Sendable {
         await onRequestStart?("initialization", initialization)
         return try await fetchByteRange(initialization, from: sourceURLs, headers: headers,
             policy: bootstrapFetchStrategy(urlCount: sourceURLs.count),
-            onFirstByte: { url, count, ttfb, at in await onFirstByte?("initialization", url, count, ttfb, at) },
+            onFirstByte: onFirstByte.map { callback in
+                { url, count, ttfb, at in await callback("initialization", url, count, ttfb, at) }
+            },
             onComplete: { source, url, count, elapsed in
                 await onComplete?("initialization", source, url, count, elapsed)
             })
@@ -5797,6 +5803,14 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
             let fetchStrategy = startupFetchStrategy(
                 for: request.path, sourceURLCount: sourceURLs.count, isAudio: isAudioRequest,
                 transferSnapshot: transferSnapshot)
+            let isStartupCritical = Self.isStartupCriticalMediaPath(request.path)
+            let fetchEnvironment = PlaybackEnvironment.current
+            let remoteRequestPolicy: HLSRemoteByteRangeRequestPolicy =
+                (isStartupCritical && !fetchEnvironment.shouldPreferConservativePlayback)
+                ? .startupIndex(urlCount: sourceURLs.count)
+                : .default(for: fetchRange)
+            let fetchPolicy = HLSBootstrapFetchPolicy(
+                fetchStrategy: fetchStrategy, remoteRequestPolicy: remoteRequestPolicy)
             let fetchedData: Data = try await HLSRequestPriorityScheduler.shared.withPermit(
                 priority: requestPriority, isAudio: isAudioRequest,
                 deadlineSeconds: transferSnapshot.effectiveDeadlineSeconds
@@ -5832,11 +5846,11 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
                     return try await RecoveryRangeTaskContext.$current.withValue(
                         recoveryTicket.map { .init(ticket: $0) }) {
                         try await LocalHLSBridge.fetchByteRange(fetchRange, from: sourceURLs, headers: headers,
-                            strategy: fetchStrategy, onFirstByte: onFirstByte, onComplete: onComplete)
+                            policy: fetchPolicy, onFirstByte: onFirstByte, onComplete: onComplete)
                     }
                 #else
                     return try await LocalHLSBridge.fetchByteRange(
-                        fetchRange, from: sourceURLs, headers: headers, strategy: fetchStrategy,
+                        fetchRange, from: sourceURLs, headers: headers, policy: fetchPolicy,
                         onFirstByte: nil, onComplete: nil)
                 #endif
             }
@@ -5904,7 +5918,7 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
         if PlaybackDiagnosticsExperiment.forceNonStreamingRanges { return false }
         guard case nil = request.range else { return false }
         guard request.method == "GET" else { return false }
-        if request.path.contains("/media/video") { return range.length >= 512 * 1024 }
+        if request.path.contains("/media/video") { return range.length > 512 * 1024 }
         return request.path.contains("/media/audio/")
             && (request.path.contains("/segment-0.m4s") || request.path.contains("/segment-1.m4s"))
             && range.length >= 128 * 1024
@@ -5944,10 +5958,10 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
     }
     nonisolated private static var startupHedgeDelayNanoseconds: UInt64 {
         switch PlaybackEnvironment.current.networkClass {
-        case .wifi: return 420_000_000
+        case .wifi: return 260_000_000
         case .cellular: return 520_000_000
         case .constrained: return 620_000_000
-        case .unknown: return 480_000_000
+        case .unknown: return 320_000_000
         }
     }
     nonisolated private static func isMediaSegmentPath(_ path: String) -> Bool {

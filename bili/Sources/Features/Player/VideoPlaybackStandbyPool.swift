@@ -62,7 +62,11 @@ nonisolated enum VideoPlaybackStandbyPolicy {
     nonisolated static func standbyIdentity(
         bvid: String, cid: Int, variant: PlayVariant, cdnPreference: PlaybackCDNPreference
     ) -> String {
-        "\(bvid)|\(cid)|q\(variant.quality)|\(variant.videoURL?.absoluteString ?? "-")|\(variant.audioURL?.absoluteString ?? "-")|\(cdnPreference.rawValue)"
+        let videoKey = variant.videoURL.map { VideoRangeCache.canonicalMediaIdentity(for: $0) } ?? "-"
+        let audioKey = variant.audioURL.map { VideoRangeCache.canonicalMediaIdentity(for: $0) } ?? "-"
+        let videoCodec = variant.videoStream?.codecs ?? "-"
+        let audioCodec = variant.audioStream?.codecs ?? "-"
+        return "\(bvid)|\(cid)|q\(variant.quality)|\(variant.dynamicRange.rawValue)|\(videoCodec)|\(audioCodec)|\(videoKey)|\(audioKey)|\(cdnPreference.rawValue)"
     }
 
     func prewarmOnPress(
@@ -72,7 +76,8 @@ nonisolated enum VideoPlaybackStandbyPolicy {
         cookieHeader: String?,
         autoplayEnabled: Bool,
         trigger: VideoPlaybackStandbyTrigger = .userPress,
-        overrideCID: Int? = nil
+        overrideCID: Int? = nil,
+        afterPreload: Task<Void, Never>? = nil
     ) {
         let env = PlaybackEnvironment.current
         let processInfo = ProcessInfo.processInfo
@@ -151,10 +156,19 @@ nonisolated enum VideoPlaybackStandbyPolicy {
                 return
             }
 
-            guard let data = await VideoPreloadCenter.shared.cachedOrPendingPlayURL(
+            var loadedData = await VideoPreloadCenter.shared.cachedOrPendingPlayURL(
                 for: targetBVID, cid: cid, page: nil, waitsForPending: true,
                 preferredQuality: preferredQuality, maximumPendingWait: 1_200_000_000
-            ) else {
+            )
+            if loadedData == nil, let afterPreload {
+                await afterPreload.value
+                guard !Task.isCancelled else { return }
+                loadedData = await VideoPreloadCenter.shared.cachedOrPendingPlayURL(
+                    for: targetBVID, cid: cid, page: nil, waitsForPending: false,
+                    preferredQuality: preferredQuality
+                )
+            }
+            guard let data = loadedData else {
                 await MainActor.run {
                     guard let self, self.prepareKey == seedKey else { return }
                     self.prepareTask = nil

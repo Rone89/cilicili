@@ -1525,7 +1525,7 @@ enum PlayerPerformanceCopyTextFormatter {
             }
             if let message = event.message, !message.isEmpty { session.selectedQualityMessage = message }
         case .prepareRequested: if session.firstFrameTotalMilliseconds == nil {
-                session.prepareStartedAt = session.prepareStartedAt ?? event.date
+                session.prepareStartedAt = event.date
             }
         case .mediaPrepared: if session.firstFrameTotalMilliseconds == nil {
                 session.mediaPreparedMilliseconds = Self.firstMilliseconds(in: event.message)

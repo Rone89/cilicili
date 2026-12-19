@@ -317,6 +317,10 @@ final class P0PerformanceAndDiagnosticsTests: XCTestCase {
         let playURLStage = stages.first { $0.id == "playURL" }
         XCTAssertEqual(playURLStage?.sampleCount, 2)
         XCTAssertEqual(playURLStage?.p90Milliseconds, 850)
+        let prepareToFFStage = stages.first { $0.id == "prepareToFirstFrame" }
+        XCTAssertEqual(prepareToFFStage?.sampleCount, 2)
+        XCTAssertEqual(prepareToFFStage?.p50Milliseconds, 60)
+        XCTAssertEqual(prepareToFFStage?.p90Milliseconds, 90)
 
         let slow = StartupAccelerationReportBuilder.slowestSessions(from: [s1, s2], limit: 1)
         XCTAssertEqual(slow.first?.id, "BV2")
@@ -326,15 +330,20 @@ final class P0PerformanceAndDiagnosticsTests: XCTestCase {
         XCTAssertTrue(hint.contains("PlayURL"))
         XCTAssertTrue(hint.contains("预解码池命中率仅 0%"))
 
+        var unfinished = PlayerPerformanceSession(id: "BV3")
+        unfinished.prepareMilliseconds = 4200
+        let unfinishedStages = StartupAccelerationReportBuilder.stageSummaries(from: [s1, s2, unfinished])
         let report = StartupAccelerationReportBuilder.formattedReport(
-            stages: stages,
+            stages: unfinishedStages,
             standby: lowStandby,
             snapshots: [SWRSnapshotCounter(surface: .history, hit: 3, miss: 1, expired: 0)],
             slowSessions: slow,
             appVersion: "2.2.3",
-            buildNumber: "1058")
-        XCTAssertTrue(report.contains("v2.2.3 (1058)"))
+            buildNumber: "1059")
+        XCTAssertTrue(report.contains("v2.2.3 (1059)"))
         XCTAssertTrue(report.contains("播放地址 PlayURL"))
+        XCTAssertTrue(report.contains("Prepare → 首帧"))
+        XCTAssertTrue(report.contains("含 1 次未出帧/中断样本"))
         XCTAssertTrue(report.contains("观看记录: 命中率=75%"))
         XCTAssertFalse(report.contains("SESSDATA"))
     }

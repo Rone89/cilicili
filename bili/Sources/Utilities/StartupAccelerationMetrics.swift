@@ -87,16 +87,22 @@ nonisolated enum StartupAccelerationReportBuilder {
     }
 
     static func stageSummaries(from sessions: [PlayerPerformanceSession]) -> [StartupStagePercentileStats] {
-        let specs: [(id: String, title: String, keyPath: KeyPath<PlayerPerformanceSession, Int?>)] = [
-            ("detail", "详情加载", \.detailLoadMilliseconds),
-            ("playURL", "播放地址 PlayURL", \.playURLMilliseconds),
-            ("mediaPrepared", "媒体准备", \.mediaPreparedMilliseconds),
-            ("prepare", "播放器 Prepare", \.prepareMilliseconds),
-            ("playerFirstFrame", "播放器首帧", \.firstFramePlayerMilliseconds),
-            ("totalFirstFrame", "总首帧", \.firstFrameTotalMilliseconds),
+        let specs: [(id: String, title: String, value: (PlayerPerformanceSession) -> Int?)] = [
+            ("detail", "详情加载", { $0.detailLoadMilliseconds }),
+            ("playURL", "播放地址 PlayURL", { $0.playURLMilliseconds }),
+            ("prepare", "播放器 Prepare", { $0.prepareMilliseconds }),
+            ("prepareToFirstFrame", "Prepare → 首帧", {
+                guard let playerFF = $0.firstFramePlayerMilliseconds,
+                    let prepare = $0.prepareMilliseconds,
+                    playerFF >= prepare
+                else { return nil }
+                return playerFF - prepare
+            }),
+            ("playerFirstFrame", "播放器首帧", { $0.firstFramePlayerMilliseconds }),
+            ("totalFirstFrame", "总首帧", { $0.firstFrameTotalMilliseconds }),
         ]
         return specs.map { spec in
-            let values = sessions.compactMap { $0[keyPath: spec.keyPath] }.filter { $0 >= 0 }
+            let values = sessions.compactMap(spec.value).filter { $0 >= 0 }
             let stats = percentiles(for: values)
             return StartupStagePercentileStats(
                 id: spec.id,
@@ -122,7 +128,7 @@ nonisolated enum StartupAccelerationReportBuilder {
     }
 
     static func bottleneckHint(stages: [StartupStagePercentileStats], standby: StartupStandbyStats) -> String {
-        let candidateIDs: Set<String> = ["detail", "playURL", "prepare", "playerFirstFrame"]
+        let candidateIDs: Set<String> = ["detail", "playURL", "prepare", "prepareToFirstFrame", "playerFirstFrame"]
         let dominant = stages
             .filter { candidateIDs.contains($0.id) && ($0.p90Milliseconds ?? 0) > 0 }
             .max { ($0.p90Milliseconds ?? 0) < ($1.p90Milliseconds ?? 0) }
@@ -137,6 +143,8 @@ nonisolated enum StartupAccelerationReportBuilder {
             parts.append("主要耗时集中在「详情加载」（P90 \(p90) ms），建议关注未携带 CID 的入口或番剧详情解析。")
         case "prepare":
             parts.append("主要耗时集中在「播放器 Prepare」（P90 \(p90) ms），重点看本地 HLS 建桥与 init/sidx 拉取。")
+        case "prepareToFirstFrame":
+            parts.append("主要耗时集中在「Prepare → 首帧」（P90 \(p90) ms），重点看首片 seg-0 CDN 传输、对冲延迟或 VideoToolbox 首帧解码。")
         case "playerFirstFrame":
             parts.append("主要耗时集中在「播放器首帧」（P90 \(p90) ms），主要受 CDN 首片传输或 AVPlayer/VideoToolbox 首帧解码影响。")
         default:
@@ -169,6 +177,12 @@ nonisolated enum StartupAccelerationReportBuilder {
             let maxMs = stage.maxMilliseconds.map { "\($0)ms" } ?? "-"
             let avg = stage.averageMilliseconds.map { "\($0)ms" } ?? "-"
             lines.append("- \(stage.title) (n=\(stage.sampleCount)): P50=\(p50) P90=\(p90) 平均=\(avg) 最慢=\(maxMs)")
+        }
+        if let prepareStage = stages.first(where: { $0.id == "prepare" }),
+            let totalStage = stages.first(where: { $0.id == "totalFirstFrame" }),
+            prepareStage.sampleCount > totalStage.sampleCount
+        {
+            lines.append("  (注: Prepare 含 \(prepareStage.sampleCount - totalStage.sampleCount) 次未出帧/中断样本)")
         }
         lines.append("")
         lines.append("[预解码池 VideoPlaybackStandbyPool]")
