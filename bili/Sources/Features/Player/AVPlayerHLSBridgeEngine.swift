@@ -51,6 +51,8 @@ import UIKit
     private var mediaTimeOffset: TimeInterval = 0
     private var retainedAssets: [AVAsset] = []
     private var currentRate: Float = 1
+    // Temporary long-press boosts affect deadlines, not the steady prefetch budget.
+    private var steadyPlaybackRate: Float = 1
     private var wantsPlayback = false
     private var hasObservedActivePlaybackForCurrentIntent = false
     private var audioSessionActivationGeneration = 0
@@ -77,6 +79,8 @@ import UIKit
     private var terminalStallTask: Task<Void, Never>?
     private var terminalStallGeneration = 0
     private var isStartupFastStartActive = false
+    private var lastBufferAdjustment: CFTimeInterval = 0
+    private var lastVODStall: CFTimeInterval?
     private var isStandbyPrewarmMode = false
     nonisolated static let standbyForwardBufferDuration: TimeInterval = 2.0
     private var manualPreferredPeakBitRate: Double?
@@ -545,6 +549,8 @@ import UIKit
         didSeekDirectLiveHLS = false
         isStartupFastStartActive = false
         manualPreferredPeakBitRate = nil
+        lastVODStall = nil
+        lastBufferAdjustment = 0
         lastRecordedAccessLogStallCount = 0
         lastPlaybackFailureReason = nil
         seekWarmupTask?.cancel()
@@ -758,7 +764,12 @@ import UIKit
     }
     func setPlaybackRate(_ rate: Double) {
         let normalizedRate = max(Float(rate), 0.1)
-        guard abs(currentRate - normalizedRate) > 0.001 else { return }
+        let changesBudget = abs(steadyPlaybackRate - normalizedRate) > 0.001
+        steadyPlaybackRate = normalizedRate
+        guard abs(currentRate - normalizedRate) > 0.001 else {
+            if changesBudget { applyRateAwareBuffering() }
+            return
+        }
         currentRate = normalizedRate
         player.defaultRate = normalizedRate
         applyRateAwareBuffering()
@@ -1633,6 +1644,13 @@ import UIKit
     private func preferredForwardBufferDuration(
         for source: PlayerStreamSource, environment: PlaybackEnvironment = .current) -> TimeInterval {
         if isStartupFastStartActive, currentRate < 1.75 { return environment.startupForwardBufferDuration }
+        if !isStartupFastStartActive, !isSeekProtectionActive, hlsBridge != nil, !source.isLiveStream,
+            source.playbackContentMode == .video, source.audioURL != nil, !isStandbyPrewarmMode {
+            return HLSForwardBufferPolicy.target(
+                environment: environment, trackBitrateBps: source.videoStream?.bandwidth ?? 0,
+                rate: Double(steadyPlaybackRate), pace: HLSTransferPaceMeter.shared.snapshot(),
+                recentlyStalled: lastVODStall.map { CACurrentMediaTime() - $0 < 30 } ?? false)
+        }
         let baseDuration = source.audioURL == nil
             ? environment.preferredForwardBufferDuration : environment.separatedTrackForwardBufferDuration
         guard currentRate >= 1.75, !isDirectLiveHLS else { return baseDuration }
@@ -1813,6 +1831,7 @@ import UIKit
         }
         observeNotification(.AVPlayerItemPlaybackStalled) { engine, _ in
             guard engine.wantsPlayback else { return }
+            engine.refreshVODBufferTarget(stalled: true)
             engine.publishPlaybackState(.buffering)
             engine.scheduleTerminalStallWatchdog(reason: "playback-stalled")
         }
@@ -2224,8 +2243,23 @@ import UIKit
         guard isCurrentPlayerItem(item) else { return }
         publishPlaybackState(.failed(message))
     }
+    private func refreshVODBufferTarget(stalled: Bool = false) {
+        guard wantsPlayback, didReportFirstFrame, !isPerformingSeek, !isSeekProtectionActive,
+            !isStandbyPrewarmMode, !isStartupFastStartActive, hlsBridge != nil,
+            let source, !source.isLiveStream, source.playbackContentMode == .video, source.audioURL != nil,
+            let item = player.currentItem else { return }
+        let now = CACurrentMediaTime()
+        if stalled { lastVODStall = now }
+        guard stalled || now - lastBufferAdjustment >= 5 else { return }
+        lastBufferAdjustment = now
+        let target = preferredForwardBufferDuration(for: source)
+        if abs(item.preferredForwardBufferDuration - target) > 0.05 {
+            item.preferredForwardBufferDuration = target
+        }
+    }
     private func handleLoadedTimeRangesChanged(for item: AVPlayerItem) {
         updateLoadingProgress(for: item)
+        refreshVODBufferTarget()
         if wantsPlayback, player.timeControlStatus == .waitingToPlayAtSpecifiedRate, !item.isPlaybackLikelyToKeepUp {
             scheduleTerminalStallWatchdog(reason: "buffer-waiting")
         } else if player.rate > 0 || item.isPlaybackLikelyToKeepUp { cancelTerminalStallWatchdog() }
@@ -4913,6 +4947,11 @@ actor HLSSourcePreferenceCache {
             failurePenaltyMultiplier: HLSBridgeRemoteFailure.sourceAvoidancePenaltyMultiplier(for: error),
             metricsID: metricsID, title: title, networkClass: networkClass)
     }
+    // Parallel striping gives every listed host a first attempt. While a host is
+    // cooling down, retain it only as a backup on the ordered streaming path.
+    func allowsParallelStriping(_ urls: [URL], networkClass: PlaybackEnvironment.NetworkClass) -> Bool {
+        !urls.contains { isSessionAvoided($0.host, networkClass: networkClass) }
+    }
     func recordSessionAvoidance(host: String?, reason: String, metricsID: String?, title: String? = nil,
         networkClass: PlaybackEnvironment.NetworkClass = PlaybackEnvironment.current.networkClass) {
         loadStoreIfNeeded()
@@ -5201,7 +5240,7 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
                 playbackRate: state.playbackRate,
                 isSeeking: state.isSeeking,
                 isStartupPending: false,
-                updatedAt: CACurrentMediaTime())
+                updatedAt: state.updatedAt)
         }
     }
     nonisolated func updatePlaybackTransferState(bufferAheadSeconds: Double, playbackRate: Double, isSeeking: Bool) {
@@ -5502,7 +5541,7 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
             if shouldStreamRemoteRange(request: request, range: fetchRange, transform: transform) {
                 try await HLSRequestPriorityScheduler.shared.withPermit(
                     priority: requestPriority, isAudio: isAudioRequest,
-                    deadlineSeconds: transferSnapshot.effectiveDeadlineSeconds
+                    deadlineSeconds: transferSnapshot.remainingDeadline(at: CACurrentMediaTime())
                 ) {
                     #if DEBUG
                         try await RecoveryRangeTaskContext.$current.withValue(recoveryTicket.map { .init(ticket: $0) }) {
@@ -5531,7 +5570,7 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
                 transferSnapshot: transferSnapshot)
             let fetchedData: Data = try await HLSRequestPriorityScheduler.shared.withPermit(
                 priority: requestPriority, isAudio: isAudioRequest,
-                deadlineSeconds: transferSnapshot.effectiveDeadlineSeconds
+                deadlineSeconds: transferSnapshot.remainingDeadline(at: CACurrentMediaTime())
             ) {
                 #if DEBUG
                     let rangeLabel = Self.startupRangeLabel(for: request.path)
@@ -5866,12 +5905,12 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
         let elapsedMilliseconds = PlayerMetricsLog.elapsedMilliseconds(since: streamStart)
         let streamedBytes = result.cachePayload?.byteCount ?? Int(range.length)
         let resolvedURL = result.finalSourceURL
-        for stalledURL in result.stalledURLs.removingDuplicates() where stalledURL != resolvedURL {
+        for stalledURL in result.stalledURLs.removingDuplicates() where sourceURLs.count > 1 {
             await HLSSourcePreferenceCache.shared.recordSessionAvoidance(
                 host: stalledURL.host, reason: "parallel-piece-stall", metricsID: metricsID, networkClass: networkClass)
         }
-        await HLSSourcePreferenceCache.shared.recordPreferredURL(
-            resolvedURL, for: canonicalURLs, networkClass: networkClass)
+        // Parallel downloads mix several hosts. The last piece to finish is not a
+        // speed winner, so don't promote that host for the next request.
         await recordProxyRangeMetrics(
             path: request.path, cacheSource: "parallelRange", startupSource: "parallelRange", bytes: streamedBytes,
             elapsedMilliseconds: elapsedMilliseconds, traceSource: "parallelRange",
@@ -5904,7 +5943,8 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
             let parallelPlan = HLSParallelChunkPolicy.plan(
                 range: range, sourceURLCount: sourceURLs.count, trackBitrateBps: trackBitrateBps,
                 paceState: HLSTransferPaceMeter.shared.snapshot(), snapshot: transferSnapshot,
-                environment: environment, isAudio: false)
+                environment: environment, isAudio: false),
+            await HLSSourcePreferenceCache.shared.allowsParallelStriping(sourceURLs, networkClass: networkClass)
         {
             #if DEBUG
                 RecoveryRangeTaskContext.current?.record(

@@ -780,9 +780,10 @@ nonisolated enum PortraitFeedPagingPolicy {
             else { return }
             let warmsPlayback = !PlaybackEnvironment.current.shouldPreferConservativePlayback
             if warmsPlayback, let next {
+                // Resolve the URL now. Let the standby player fetch media once the foreground buffer is healthy.
                 await VideoPreloadCenter.shared.preloadPlayInfo(
                     next, api: api, preferredQuality: preferredQuality, cdnPreference: cdnPreference,
-                    priority: .userInitiated, warmsMedia: true, mediaWarmupMode: .full, mediaWarmupDelay: 0.15,
+                    priority: .userInitiated, warmsMedia: false,
                     preloadSource: "portraitFeed")
                 if owner?.canPreloadPortraitNeighbors(for: current.bvid) == true {
                     owner?.preparePortraitFeedStandby(for: next)

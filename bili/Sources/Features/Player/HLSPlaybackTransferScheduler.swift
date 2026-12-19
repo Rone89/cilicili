@@ -27,6 +27,29 @@ nonisolated struct HLSPlaybackTransferSnapshot: Equatable, Sendable {
         let safeRate = playbackRate.isFinite ? min(max(playbackRate, 0.5), 4.0) : 1.0
         return safeBuffer / safeRate
     }
+
+    // loadedTimeRanges may stay unchanged as playback consumes the buffered media.
+    // Count queueing and transfer time once, even when a later piece starts mid-request.
+    func remainingDeadline(at now: CFTimeInterval, elapsed: TimeInterval = 0) -> TimeInterval {
+        let age = updatedAt > 0 ? max(0, now - updatedAt) : 0
+        return max(0, effectiveDeadlineSeconds - max(age, elapsed))
+    }
+}
+
+/// Steady-state DASH only. Startup, live playback, seek protection and standby have
+/// separate budgets. Never treat the local HLS proxy's loopback speed as CDN speed.
+nonisolated enum HLSForwardBufferPolicy {
+    static func target(environment: PlaybackEnvironment, trackBitrateBps: Int, rate: Double,
+        pace: HLSTransferPaceMeter.State, recentlyStalled: Bool) -> TimeInterval {
+        let conservative = environment.shouldPreferConservativePlayback
+        let speed = rate.isFinite ? min(max(rate, 1), 2.5) : 1
+        let consumption = Double(max(trackBitrateBps, 0)) * speed / 8
+        let lowHeadroom = pace.sampleCount >= 2 && pace.connectionBytesPerSecond > 0
+            && pace.connectionBytesPerSecond < consumption * 1.35
+        let normal: TimeInterval = conservative ? 1.8 : 4
+        let reserve = recentlyStalled || lowHeadroom ? environment.maxBufferDuration : normal
+        return min(reserve * speed, conservative ? 3.2 : 8)
+    }
 }
 
 /// Pure invariant guards for proxy-layer transparent mid-stream HTTP Range continuation.
@@ -184,7 +207,7 @@ nonisolated final class HLSTransferPaceMeter: @unchecked Sendable {
         if snapshot.isSeeking {
             return environment.networkClass != .constrained
         }
-        let deadline = snapshot.effectiveDeadlineSeconds
+        let deadline = snapshot.remainingDeadline(at: CACurrentMediaTime())
         switch environment.networkClass {
         case .wifi, .unknown:
             return deadline <= (isAudio ? 8.0 : 6.0)
@@ -203,7 +226,7 @@ nonisolated final class HLSTransferPaceMeter: @unchecked Sendable {
         snapshot: HLSPlaybackTransferSnapshot,
         environment: PlaybackEnvironment
     ) -> TimeInterval {
-        let isUrgent = snapshot.isStartupPending || snapshot.isSeeking || snapshot.effectiveDeadlineSeconds <= 4.0
+        let isUrgent = snapshot.remainingDeadline(at: CACurrentMediaTime()) <= 4.0
         if isUrgent {
             if hasAlternateSource {
                 return environment.networkClass == .constrained ? 2.0 : 1.4
@@ -247,7 +270,8 @@ nonisolated final class HLSTransferPaceMeter: @unchecked Sendable {
         guard currentRate.isFinite, currentRate > 0 else { return false }
 
         let projectedRemainingSeconds = Double(remainingBytes) / currentRate
-        let deadline = snapshot.effectiveDeadlineSeconds
+        // This snapshot was captured before the transfer, not at the latest watchdog tick.
+        let deadline = snapshot.remainingDeadline(at: CACurrentMediaTime(), elapsed: elapsedSeconds)
         // If current stream will comfortably finish ahead of playback deadline, never switch.
         if deadline.isFinite && projectedRemainingSeconds <= max(deadline - Self.deadlineHedgeSlackSeconds, 0.25) {
             return false
@@ -512,7 +536,7 @@ nonisolated struct HLSParallelChunkPlan: Equatable, Sendable {
 nonisolated enum HLSParallelChunkPolicy {
     static let minimumParallelRangeBytes: Int64 = 1_536 * 1024  // 1.5 MiB
     static let highBitrateSegmentThresholdBytes: Int64 = 3 * 1024 * 1024  // 3 MiB (4K/HDR/DV)
-    static let urgentHeadPieceBytes: Int64 = 128 * 1024
+    static let minimumParallelHeadroom: TimeInterval = 2
     static let minimumPieceBytes: Int64 = 256 * 1024
     static let maximumPieceBytes: Int64 = 1_024 * 1024
     static let mergeTrailingSliverThresholdBytes: Int64 = 128 * 1024
@@ -528,7 +552,10 @@ nonisolated enum HLSParallelChunkPolicy {
         environment: PlaybackEnvironment,
         isAudio: Bool
     ) -> HLSParallelChunkPlan? {
-        guard !isAudio,
+        // A parallel piece cannot be emitted until its final byte arrives. Leave the
+        // first frame, seek and near-empty buffer to the incremental streaming path.
+        let deadline = snapshot.remainingDeadline(at: CACurrentMediaTime())
+        guard !isAudio, deadline > minimumParallelHeadroom,
             sourceURLCount >= 1,
             range.length >= minimumParallelRangeBytes,
             !environment.isLowPowerModeEnabled,
@@ -553,7 +580,7 @@ nonisolated enum HLSParallelChunkPolicy {
             let isHighBitrateUnderTightDeadline =
                 range.length >= highBitrateSegmentThresholdBytes
                 && sourceURLCount >= 2
-                && snapshot.effectiveDeadlineSeconds <= 10.0
+                && deadline <= 10.0
                 && (measuredRate == 0 || measuredRate < 6_000_000.0)
             guard isSingleStreamThrottled || isHighBitrateUnderTightDeadline else { return nil }
             maxConcurrency = min(wifiMaxConcurrency, max(2, sourceURLCount))
@@ -562,9 +589,7 @@ nonisolated enum HLSParallelChunkPolicy {
         }
 
         let targetChunkBytes = adaptiveChunkBytes(connectionBytesPerSecond: measuredRate)
-        let isUrgentHead = snapshot.isStartupPending || snapshot.isSeeking
-        let headBytes: Int64 =
-            isUrgentHead ? urgentHeadPieceBytes : min(targetChunkBytes, range.length / 2)
+        let headBytes = min(targetChunkBytes, range.length / 2)
 
         guard headBytes > 0, headBytes < range.length else { return nil }
         var pieces: [HTTPByteRange] = [

@@ -384,7 +384,6 @@ extension VideoDetailViewModel {
         await scheduleSelectedStartupPackageWarmupBeforeFirstFrame(
             selectedVariant, targetVariant: selectedVariant, cid: cid, page: page)
         let afterEarlyWarmup = CACurrentMediaTime()
-        scheduleSelectedStartupPackageWarmupAfterFirstFrame(selectedVariant, cid: cid, page: page)
         await waitForStartupPackageWarmupBeforePlayerCreationIfNeeded(
             selectedVariant, targetVariant: selectedVariant, cid: cid, page: page)
         let afterPrebuildWait = CACurrentMediaTime()
@@ -428,21 +427,6 @@ extension VideoDetailViewModel {
         PlayerMetricsLog.record(
             .manifestStage, metricsID: bvid, title: detail.title,
             message: "startupWarmEarly=\(result.rawValue) q\(variant.quality)")
-    }
-    private func scheduleSelectedStartupPackageWarmupAfterFirstFrame(_ variant: PlayVariant?, cid: Int?, page: Int?) {
-        guard !isPlaybackInvalidatedForNavigation, let cid, let variant, variant.isPlayable,
-            !variant.isProgressiveFastStart
-        else { return }
-        let bvid = detail.bvid
-        let variantID = variant.id
-        trackBackgroundTask(
-            Task(priority: .utility) { [weak self, variant] in
-                guard let self, await self.waitForFirstFrameOrFailure(), !Task.isCancelled,
-                    !self.isPlaybackInvalidatedForNavigation, self.detail.bvid == bvid, self.selectedCID == cid,
-                    self.selectedPlayVariant?.id == variantID
-                else { return }
-                await VideoPreloadCenter.shared.warmVariant(variant, bvid: bvid, cid: cid, page: page, delay: 0.2)
-            })
     }
     private func scheduleHistoryResumeWarmupInBackgroundIfNeeded(
         _ selectedVariant: PlayVariant?, cid: Int?, page: Int?, resumeTime: TimeInterval?

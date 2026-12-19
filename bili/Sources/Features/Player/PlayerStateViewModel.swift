@@ -455,6 +455,7 @@ enum PlayerScrubInteractionSource: String, Sendable {
         }
     }
     private var deferredBufferingIndicatorTask, playbackRecoveryWatchdogTask: Task<Void, Never>?
+    private var bufferingStartTime: TimeInterval?
     private var appBackgroundResumeRecoveryTask: Task<Void, Never>?
     private var appBackgroundResumeRecoveryGeneration = 0
     private var seekRecoveryWatchdogTask, surfaceReadinessResetTask: Task<Void, Never>?
@@ -522,6 +523,7 @@ enum PlayerScrubInteractionSource: String, Sendable {
             timeObserver?.invalidate()
             timeObserver = nil
         }
+        func debugPollPlaybackState() { refreshPlaybackState() }
     #endif
     private var navigationAudioSuspension: NavigationAudioSuspension?
     private weak var seamlessPlaybackHandoffSource: PlayerStateViewModel?
@@ -1789,7 +1791,8 @@ enum PlayerScrubInteractionSource: String, Sendable {
             ActivePlaybackCoordinator.shared.isActive(self) else { return }
         guard reason == .stall || !hasPresentedPlayback else { return }
         playbackRecoveryWatchdogTask?.cancel()
-        let baselineTime = currentTime
+        let baselineTime = reason == .stall
+            ? (engine.snapshot(durationHint: durationHint).currentTime ?? currentTime) : currentTime
         let baselineAttempt = recoveryAttemptCount
         let baselineMediaPreparationGeneration = mediaPreparationGeneration
         let baselineSurfaceGeneration = surfaceAttachmentGeneration
@@ -2033,24 +2036,27 @@ enum PlayerScrubInteractionSource: String, Sendable {
     }
     private func scheduleDeferredBufferingIndicator() {
         guard deferredBufferingIndicatorTask == nil else { return }
-        let baselineTime = currentTime
+        // The displayed clock can trail the transport by an entire polling interval.
+        let baselineTime = engine.snapshot(durationHint: durationHint).currentTime ?? currentTime
+        bufferingStartTime = baselineTime
         let baselineAttempt = recoveryAttemptCount
         let baselineMediaPreparationGeneration = mediaPreparationGeneration
         let baselineSurfaceGeneration = surfaceAttachmentGeneration
         deferredBufferingIndicatorTask = Task { @MainActor [weak self] in
             guard let self else { return }
             try? await Task.sleep(nanoseconds: self.deferredBufferingIndicatorDelayNanoseconds)
-            guard !Task.isCancelled, !self.isTerminated, self.hasPresentedPlayback, self.wantsAutoplay,
+            guard !Task.isCancelled else { return }
+            guard !self.isTerminated, self.hasPresentedPlayback, self.wantsAutoplay,
                 self.engine.hasMedia, self.recoveryAttemptCount == baselineAttempt,
                 self.mediaPreparationGeneration == baselineMediaPreparationGeneration,
                 self.hasCurrentSurface(generation: baselineSurfaceGeneration) else {
-                self.deferredBufferingIndicatorTask = nil
+                self.cancelDeferredBufferingIndicator()
                 return }
             let snapshot = self.engine.snapshot(durationHint: self.durationHint)
-            if let snapshotTime = snapshot.currentTime, snapshotTime > baselineTime + 0.18 {
+            if snapshot.isPlaying, let snapshotTime = snapshot.currentTime, snapshotTime > baselineTime + 0.18 {
                 _ = self.updatePlaybackTime(snapshotTime)
-                self.playbackPhase = snapshot.isPlaying ? .playing : self.playbackPhase
-                self.deferredBufferingIndicatorTask = nil
+                self.playbackPhase = .playing
+                self.cancelDeferredBufferingIndicator()
                 return }
             if !self.isBuffering {
                 self.bufferingCount += 1
@@ -2069,6 +2075,7 @@ enum PlayerScrubInteractionSource: String, Sendable {
     private func cancelDeferredBufferingIndicator() {
         deferredBufferingIndicatorTask?.cancel()
         deferredBufferingIndicatorTask = nil
+        bufferingStartTime = nil
     }
     private func clearMediaPreparationTaskIfCurrent(_ generation: Int) {
         guard generation == mediaPreparationGeneration else { return }
@@ -4036,18 +4043,26 @@ enum PlayerScrubInteractionSource: String, Sendable {
         if snapshot.isPlaying { recordManualResumeTransportPlaying(at: CACurrentMediaTime()) }
         updateSeekBufferProgressIfNeeded(snapshot)
         var acceptedSnapshotTime: TimeInterval?
+        let progressBaseline = bufferingStartTime ?? currentTime
         if let snapshotTime = snapshot.currentTime, updatePlaybackTime(snapshotTime) {
             acceptedSnapshotTime = currentTime
             if isPreparing { isPreparing = false }
-            if isBuffering, hasPresentedPlayback, snapshot.isPlaying, !isAwaitingAppBackgroundSurfaceRecovery {
-                isBuffering = false
+            // A nonzero time (or a requested rate) can stay frozen throughout a stall.
+            if snapshot.isPlaying, snapshotTime > progressBaseline + 0.18, hasPresentedPlayback,
+                !isUserSeeking, !isAwaitingAppBackgroundSurfaceRecovery {
+                cancelDeferredBufferingIndicator()
+                if isBuffering { isBuffering = false }
+                if loadingProgress != 1 { loadingProgress = 1 }
             }
         }
         if let snapshotDuration = snapshot.duration { updateDuration(snapshotDuration) }
         if !hasPresentedPlayback, snapshot.isPlaying, hasCurrentSurface(generation: baselineSurfaceGeneration),
             acceptFirstFramePresentationFallback(currentTime: snapshot.currentTime, source: "snapshot")
         { acceptedSnapshotTime = snapshot.currentTime ?? currentTime }
-        if wantsAutoplay, engine.hasMedia, !snapshot.isPlaying, errorMessage == nil,
+        // Let AVPlayer wait for data between recovery attempts.
+        let waitingForData = hasPresentedPlayback && !isUserSeeking && !isAwaitingAppBackgroundSurfaceRecovery
+            && (bufferingStartTime != nil || isBuffering)
+        if wantsAutoplay, engine.hasMedia, !snapshot.isPlaying, errorMessage == nil, !waitingForData,
             hasCurrentSurface(generation: baselineSurfaceGeneration) {
             engine.play()
             engine.setPlaybackRate(playbackRate.rawValue)
@@ -4187,11 +4202,6 @@ enum PlayerScrubInteractionSource: String, Sendable {
         guard force || !shouldIgnoreStalePlaybackTimeAfterForcedSeek(normalizedTime) else { return false }
         guard force || !shouldIgnoreStartupPlaybackTimeOutlier(normalizedTime) else { return false }
         if countsAsNaturalPlayback, normalizedTime > 0 {
-            cancelDeferredBufferingIndicator()
-            if hasPresentedPlayback, !isAwaitingAppBackgroundSurfaceRecovery {
-                if isBuffering { isBuffering = false }
-                if loadingProgress != 1 { loadingProgress = 1 }
-            }
             recordStartupResumeRecoveryIfNeeded(currentTime: normalizedTime, source: "playbackTime")
             recordSeekRecoveryIfNeeded(currentTime: normalizedTime, source: "playbackTime")
         }
