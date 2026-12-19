@@ -38,7 +38,7 @@
 - **已验证结果**（共享 `Xcode-27` 缓存，Build `1062`）：
   - **单元测试**（`iPhone Duo` 模拟器，iOS 27.1，`-parallel-testing-enabled NO`）：5 组目标测试集共 **72/72 PASSED**（`DynamicFeedDiskSnapshotStoreTests` 1/1、`HLSPlaybackTransferSchedulerTests` 11/11、`P0PerformanceAndDiagnosticsTests` 10/10、`PlaybackStartupRequestSchedulingTests` 29/29、`VideoStartupP0OptimizationTests` 21/21）。
 - **待设备验收**：
-  - 真机 `RCe2027` 当前运行 Build `1061`，待确认安装 Build `1062` 后对比 `详情加载`、`Prepare → 首帧` P90 及 `VideoPlaybackStandbyPool` 启动/命中率。
+  - **真机 `RCe2027`**：已保持 Build `2.2.3 (1062)`（仅安装，未升级构建号）完成无签名 Release 编译，使用 `~/Desktop/18pm证书` 保留原包名 `nsk-1695.v-team.cn` 重签校验并无线安装完成（UDID `00008160-001C311028434036`，因设备当前锁屏未自动拉起）。待解锁打开、重置统计后对比 `详情加载`、`Prepare → 首帧` P90 及 `VideoPlaybackStandbyPool` 启动/命中率。
 
 ### 本轮更新（2026-12-19：修复起播诊断汇总页「重置」未清空历史耗时样本，Build 1061）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1061`。
