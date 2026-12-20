@@ -294,6 +294,10 @@ struct HomeView: View {
             case .feed: .feed(viewModel.mode)
             }
         let hiddenTabs = hiddenRootMenuPages ?? AppTab.hiddenDefaultRootPages(visibleTabs: visibleRootTabs)
+        let usesDuoVerticalInnerOverlay = HomeTopBarLayoutPolicy.usesDuoVerticalInnerOverlayPageSwitcher(
+            isDuoUnfoldedInnerDisplay: isDuoUnfoldedInnerDisplay, usesDuoVerticalBar: usesDuoVerticalBar)
+        let duoOverlayMenuOptions = HomePageOption.homeMenuOptions(
+            from: visibleHomePageOptions, allowsPortraitStream: launchConfiguration.onOpenPortraitStream != nil)
         Group {
             switch pageSelection {
             case .live:
@@ -310,7 +314,30 @@ struct HomeView: View {
         }.environment(\.feedChromeTitleState, titleState).contentMargins(.top, 12, for: .scrollContent)
             .safeAreaPadding(.top, usesDuoVerticalBar ? RootFloatingFeedTitleLayout.inlineTopSafeAreaPadding : 0)
             .overlay(alignment: .topLeading) {
-                if usesDuoVerticalBar {
+                if usesDuoVerticalInnerOverlay {
+                    ZStack {
+                        if !hiddenTabs.isEmpty {
+                            HStack {
+                                HomePadHiddenTabsMenuButton(
+                                    hiddenTabs: hiddenTabs, onOpenRootPage: topBarActions.onOpenRootPage)
+                                    .frame(
+                                        width: HomeTopBarAvatarLayoutPolicy.glassDiameter,
+                                        height: HomeTopBarAvatarLayoutPolicy.glassDiameter)
+                                    .biliGlassEffect(interactive: true, in: Circle())
+                                Spacer()
+                            }
+                            .padding(.leading, 16)
+                        }
+                        if duoOverlayMenuOptions.count > 1 {
+                            HomePadPageSwitcherToolbarControl(
+                                selection: activeSelection, menuOptions: duoOverlayMenuOptions,
+                                onSelect: selectPage,
+                                onOpenPortraitStream: launchConfiguration.onOpenPortraitStream)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, minHeight: HomeTopBarAvatarLayoutPolicy.glassDiameter)
+                    .padding(.top, 4)
+                } else if usesDuoVerticalBar {
                     HomeTitleSwitcherMenu(
                         selection: activeSelection, titleState: titleState, hiddenTabs: hiddenTabs,
                         visibleOptions: visibleHomePageOptions,

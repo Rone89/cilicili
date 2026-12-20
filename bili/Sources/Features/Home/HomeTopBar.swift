@@ -179,6 +179,15 @@ nonisolated enum HomeTopBarLayoutPolicy {
         (userInterfaceIdiom == .pad || isDuoUnfoldedInnerDisplay) && !usesDuoVerticalBar
     }
 
+    /// Uses a top overlay switcher on unfolded Duo inner screens when the trailing vertical bar is active,
+    /// keeping the segmented picker centered above the feed instead of getting pulled into the vertical rail.
+    static func usesDuoVerticalInnerOverlayPageSwitcher(
+        isDuoUnfoldedInnerDisplay: Bool,
+        usesDuoVerticalBar: Bool
+    ) -> Bool {
+        isDuoUnfoldedInnerDisplay && usesDuoVerticalBar
+    }
+
     static func showsPadHiddenTabsToolbarButton(
         usesPadInlinePageToolbar: Bool,
         hiddenTabs: [AppTab]
@@ -271,7 +280,7 @@ struct HomeTopBar: ToolbarContent {
     }
 }
 
-private struct HomePadHiddenTabsMenuButton: View {
+struct HomePadHiddenTabsMenuButton: View {
     let hiddenTabs: [AppTab]
     let onOpenRootPage: (AppTab) -> Void
     var body: some View {
@@ -296,7 +305,7 @@ private struct HomePadHiddenTabsMenuButton: View {
     }
 }
 
-private struct HomePadPageSwitcherToolbarControl: View {
+struct HomePadPageSwitcherToolbarControl: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     let selection: HomePageSelection
     let menuOptions: [HomePageOption]

@@ -17,6 +17,18 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.3）
 
+### 本轮更新（2026-12-20：Duo 内屏竖栏模式下也启用顶部居中分段器与隐藏页入口，Build 1076）
+- **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1076`。
+- **原因与决策**：用户 `iPhone Duo` 模拟器当前配置为 `duoBarAxis = "vertical"`（`usesDuoVerticalBar == true`），此前 Build `1075` 仅对横栏模式开启了新 Toolbar；改为在竖栏展开内屏上也启用顶部居中 5 项分段器（走顶部 `.overlay` 避免被右侧竖轨吸走），保留右上原生头像并在左上放置 `≡` 隐藏页按钮。
+- **已实现改动**（不影响 Duo 外屏、普通 iPhone 及 iPad）：
+  1. **新增 `HomeTopBarLayoutPolicy.usesDuoVerticalInnerOverlayPageSwitcher`**（`bili/Sources/Features/Home/HomeTopBar.swift`）：`isDuoUnfoldedInnerDisplay && usesDuoVerticalBar`；开放 `HomePadHiddenTabsMenuButton` 与 `HomePadPageSwitcherToolbarControl` 给 `HomeView` 复用。
+  2. **接入 Duo 竖栏内屏顶部 overlay**（`bili/Sources/Features/Home/HomeView.swift`）：移除旧左上 `推荐 ⌄` 大标题；正中渲染 5 项分段切换器（窄屏自动降级下拉菜单），`!hiddenTabs.isEmpty` 时在左上角渲染 `44×44` 圆形玻璃 `≡` 隐藏页按钮；右上角原生头像与右侧竖向 TabBar 保持不变。
+  3. **补充单元测试**（`biliTests/RootTabBarVisibilityTests.swift`）：扩展 `HomeTopBarLayoutPolicy` 断言覆盖 `usesDuoVerticalInnerOverlayPageSwitcher`。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1076`）：
+  - **单元测试**（`iPhone Duo` 模拟器，iOS 27.1，`-parallel-testing-enabled NO`）：**2/2 PASSED**（`TEST_EXIT=0`，`** TEST SUCCEEDED **`）：`testDuoInnerLandscapeMineSecondaryReturnKeepsTopInsetAndTrailingNeutralizationSteady`、`testPadBottomTabBarPlacementPolicyAndTraitIsolation`。
+  - **实时内屏实拍验收**（`iPhone Duo` 展开内屏横屏 `2853×2007`，`duoBarAxis = "vertical"`，PID `42213`）：左上 `≡` 玻璃圆按钮、正中 5 项分段切换器（对齐 4 列内容区，无大标题、无截断）、右上原生头像与右侧竖向 TabBar 完整协调。
+- **待设备验收**：如需确认竖栏内屏下直播/每日必看页右上工具按钮、以及竖屏展开态与滚动后的覆盖层级观感，后续可继续复核。
+
 ### 本轮更新（2026-12-20：将 iPad 首页顶部 Toolbar 布局同步应用至 Duo 展开内屏，Build 1075）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1075`。
 - **已实现改动**（不影响 Duo 外屏及普通 iPhone；Duo 内屏切换为右侧竖栏 `usesDuoVerticalBar == true` 时继续保留竖栏布局避免把 5 项分段器塞进竖轨）：
