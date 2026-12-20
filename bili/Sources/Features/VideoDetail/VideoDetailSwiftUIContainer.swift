@@ -1743,6 +1743,14 @@ struct VideoRotationFrameReportFloatingWindow: View {
                 for: UIApplication.shared.playbackDetailForegroundKeyWindow, containerSize: proxy.size,
                 userInterfaceIdiom: UIDevice.current.userInterfaceIdiom,
                 barAxis: dependencies.libraryStore.duoBarAxis)
+            let splitBottomSafeArea: CGFloat = {
+                if !usesVerticalRailInSplit,
+                    let windowBottom = UIApplication.shared.playbackDetailForegroundKeyWindow?.safeAreaInsets.bottom
+                {
+                    return max(windowBottom, 0)
+                }
+                return max(model.rootSafeAreaInsets.bottom, 0)
+            }()
             let skipsHiddenDetailChrome =
                 viewModel.isPortraitFeedPresentationActive
                 && viewModel.portraitFeed?.allowsVerticalPaging == true
@@ -1767,7 +1775,7 @@ struct VideoRotationFrameReportFloatingWindow: View {
                         standardHorizontalInset: contentHorizontalInset,
                         topSafeArea: max(model.rootSafeAreaInsets.top, 0),
                         bottomInset: VideoDetailSplitCommentsChromePolicy.commentsBottomInset(
-                            bottomSafeArea: max(model.rootSafeAreaInsets.bottom, 0),
+                            bottomSafeArea: splitBottomSafeArea,
                             usesVerticalRail: usesVerticalRailInSplit),
                         onOpenCommentComposer: onOpenCommentComposer, onReply: onReply,
                         onReplyInThread: onReplyInThread, openVideoOwnerRoute: openVideoOwnerRoute
@@ -1881,7 +1889,7 @@ struct VideoRotationFrameReportFloatingWindow: View {
                         commentsStore: viewModel.commentsRenderStore,
                         navigationHistory: model.navigationHistory,
                         horizontalPadding: contentHorizontalInset,
-                        bottomSafeArea: max(model.rootSafeAreaInsets.bottom, 0),
+                        bottomSafeArea: splitBottomSafeArea,
                         columnWidth: layout.contentFrame.width,
                         onNavigateBack: nil,
                         onOpenCommentComposer: { onOpenCommentComposer(nil) },
@@ -2741,7 +2749,7 @@ struct VideoRotationFrameReportFloatingWindow: View {
         guard isViewActive else { return }
         let allowsSplitBack = needsInteractiveSplitBackNavigationBar
         reportSplitToolbarBackAllowed(allowsSplitBack)
-        if needsInteractivePortraitFeedNavigationBar || allowsSplitBack {
+        if needsInteractivePortraitFeedNavigationBar {
             navigationBarTouchPassthrough.end()
         } else if usesTransparentNavigationBar, !isPausedCollapsedToolbarVisible {
             navigationBarTouchPassthrough.begin(in: navigationController)

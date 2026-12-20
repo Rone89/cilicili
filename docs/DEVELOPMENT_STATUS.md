@@ -17,6 +17,20 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.3）
 
+### 本轮更新（2026-12-21：iPad 横屏返回按钮移至左下角 `.bottomBar` toolbar 并像素级对齐右栏输入条，Build 1094–1095）
+- **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1095`。
+- **已实现改动**（紧凑 `简介/评论` 切换器与尾部 `发弹幕` 抑制逻辑不变）：
+  1. **迁移至左下角原生 `.bottomBar`**（`bili/Sources/Features/VideoDetail/VideoDetailTabSwipeNavigation.swift`）：`showsSplitToolbarBack` 由 `ToolbarItem(placement: .topBarLeading)` 改挂 `ToolbarItem(placement: .bottomBar)` + 尾部 `ToolbarSpacer(.flexible, placement: .bottomBar)`；`.toolbarBackground` 设为 `.hidden`、`.toolbarVisibility` 放行 `.automatic`（`effectiveBottomBarHidden` 仍保持 `true`，不会闪现紧凑 `简介/评论` 切换器）。
+  2. **恢复 `.navigationBar` 自动配色与透传**（`VideoDetailView.swift`、`VideoDetailSwiftUIContainer.swift`）：不再在双栏普通浏览态强制 `.navigationBar` 为 `.visible` / `.dark`；`syncNavigationBarTouchPassthrough()` 继续按真实全屏态上报 `allowsSplitBack`，仅竖屏流互动态解除顶部导航栏透传。
+  3. **修复 `Build 1094` 实拍抓出的垂直错位**（`bili/Sources/Features/VideoDetail/VideoDetailSwiftUIContainer.swift`）：开启 `.bottomBar` 后 `model.rootSafeAreaInsets.bottom` 计入了工具栏高度（`~74 pt`），导致右栏 `写评论…` 被顶高 `58 pt`（`y = 914` vs 左下 `<` `y = 972`）。现改为右栏评论区与底部输入条读取物理窗口 `window.safeAreaInsets.bottom`（`20 pt`），使两者的 `midY` 精准重合于 **`990.0 pt`** 并消除多余底雾空带。
+- **已验证结果**（共享 `Xcode-27` 缓存，`iPad Pro 13-inch (M5) Temp`，iOS 27.0）：
+  - **单元测试（Build `1094`）**：`AppleHIGPartTwentyOneCraftTests`、`PortraitPlaybackModeTests/testDuoInnerLandscapeFullscreenExitKeepsImmersiveChromeAndNeverFlashesCompactBottomBar` 以及上一提交 `4381cb97`（「显示互动数量」默认开启）的 4 项单测共 **9/9 PASSED**（`TEST_EXIT=0`，`** TEST SUCCEEDED **`）。
+  - **模拟器交互与视觉核验（Build `1095`，PID `77496`，`1376×1032`）**：
+    - `video.detail.history-back`：`{{14, 972}, {42, 36}}`（`midY = 990.0`），`BACK_COUNT: 1`；`comments.header`：`{{972, 968}, {388, 44}}`（`midY = 990.0`）。
+    - **实测点击 `写评论…` 正常弹出评论输入框**（`dynamic.comment.composer.editor` / `.send` / `.close`），未被 `UIToolbar` 拦截；进全屏自动隐藏（`IN_FS_BACK: None`）、退全屏立即恢复（`AFTER_FS_BACK: {{14, 972}, {42, 36}}`）、点击左下角 `<` 成功返回首页（`POP -> ON_HOME: True`）。
+    - 视觉子代理核验 `ipad-1095-split-bottom-back.jpg`：左下角紧凑正圆玻璃 `<`（无整条底栏背景）与右栏 `写评论…` 水平齐平、无多余白雾带，左上角完全干净，左栏关注胶囊 + 5 枚圆形按钮与右栏 `评论 59` 均正常。
+- **待设备验收**：建议后续在 **真机 iPad**、**11" / `951 pt` 窄分屏**、**深色模式**、**长按左下 `<` 唤出历史菜单** 与 **滑动推荐流至底部时 `<` 与封面文字叠层观感** 上复核；另外本轮未额外重跑 `Build 1095` 全量单测（相比 `Build 1094` 仅调整右栏 `splitBottomSafeArea`）。
+
 ### 本轮更新（2026-12-21：「显示互动数量」改为默认开启，仅改代码未编译，Build 保持 1093）
 - **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；按用户要求**只改代码不编译**，未递增 `CURRENT_PROJECT_VERSION`（仍为 `1093`）。
 - **已实现改动**：

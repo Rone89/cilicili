@@ -1660,19 +1660,21 @@ struct VideoDetailBottomToolbarModifier: ViewModifier {
                     }
                 } else if showsSplitToolbarBack {
                     if let navigationHistory {
-                        ToolbarItem(placement: .topBarLeading) {
+                        ToolbarItem(placement: .bottomBar) {
                             VideoDetailHistoryBackMenu(
                                 history: navigationHistory,
                                 onBack: returnToPortraitSwipeFeedAction ?? navigationHistoryBackAction)
                         }
                     } else if let backAction = returnToPortraitSwipeFeedAction ?? navigationHistoryBackAction {
-                        ToolbarItem(placement: .topBarLeading) {
+                        ToolbarItem(placement: .bottomBar) {
                             Button(action: backAction) {
-                                Image(systemName: "chevron.backward").frame(width: 38, height: 38).contentShape(Circle())
+                                Image(systemName: "chevron.backward").frame(width: 38, height: 38).contentShape(
+                                    Rectangle())
                             }.tint(.primary).foregroundStyle(.primary).accessibilityLabel("返回")
                                 .accessibilityIdentifier("video.detail.history-back")
                         }
                     }
+                    ToolbarSpacer(.flexible, placement: .bottomBar)
                 }
                 if !effectiveBottomBarHidden {
                     let backSymbol =
@@ -1752,9 +1754,12 @@ struct VideoDetailBottomToolbarModifier: ViewModifier {
                     }
                 }
             }.toolbarBackground(
-                preservesExternalBottomBar ? .hidden : .automatic, for: .bottomBar
+                preservesExternalBottomBar || showsSplitToolbarBack ? .hidden : .automatic, for: .bottomBar
             ).toolbarVisibility(
-                preservesExternalBottomBar ? .visible : (effectiveBottomBarHidden ? .hidden : .automatic), for: .bottomBar)
+                preservesExternalBottomBar
+                    ? .visible
+                    : ((effectiveBottomBarHidden && !showsSplitToolbarBack) ? .hidden : .automatic),
+                for: .bottomBar)
         } else {
             content
         }

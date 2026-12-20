@@ -1447,11 +1447,10 @@ struct VideoDetailView: View {
             }
         }.toolbarVisibility(
             (usesTransparentNavigationBar && !hidesSystemChrome) || isPortraitFeedTopToolbarActive
-                || (isSplitToolbarBackVisible && !hidesBottomToolbarForInlineOverlay)
                 ? .visible : .hidden,
             for: .navigationBar
         ).toolbarColorScheme(
-            isPortraitFeedTopToolbarActive || isSplitToolbarBackVisible ? .dark : nil,
+            isPortraitFeedTopToolbarActive ? .dark : nil,
             for: .navigationBar
         ).toolbarColorScheme(
             isPortraitSwipeFeedBottomBarVisible ? .dark : nil,
