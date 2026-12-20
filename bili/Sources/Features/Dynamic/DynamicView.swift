@@ -22,10 +22,12 @@ struct DynamicContentRoot: View {
     @ObservedObject var sessionStore: SessionStore
     @StateObject private var runtimeSettings: DynamicRuntimeSettingsStore
     @StateObject private var holder: DynamicViewModelHolder
+    @StateObject private var upHubModel: DynamicUPHubModel
     @StateObject private var titleState = FeedChromeTitleState()
     @State private var selectedFeed: DynamicFeedKind
     @State private var selectedUP: VideoOwner?
     @State private var showsUPSelector = false
+    @State private var upHubAccountRevision = 0
     init(api: BiliAPIClient, libraryStore: LibraryStore, sessionStore: SessionStore) {
         self.api = api
         self.libraryStore = libraryStore
@@ -33,6 +35,7 @@ struct DynamicContentRoot: View {
         _runtimeSettings = StateObject(wrappedValue: DynamicRuntimeSettingsStore(libraryStore: libraryStore))
         _holder = StateObject(
             wrappedValue: DynamicViewModelHolder(api: api, libraryStore: libraryStore, sessionStore: sessionStore))
+        _upHubModel = StateObject(wrappedValue: DynamicUPHubModel(api: api))
         _selectedFeed = State(initialValue: libraryStore.visibleDynamicFeedKinds.first ?? .all)
     }
     private var visibleFeedKinds: [DynamicFeedKind] { runtimeSettings.visibleDynamicFeedKinds }
@@ -55,41 +58,45 @@ struct DynamicContentRoot: View {
         let floatingTitle = DynamicTopBarLayoutPolicy.floatingTitle(
             for: selectedFeed, usesTopSegmentedSwitcher: usesTopSegmentedSwitcher)
         Group {
-            if selectedFeed == .up, selectedUP == nil {
+            if selectedFeed == .up {
                 GeometryReader { proxy in
                     let safeSize = AdaptiveLayoutPolicy.safeContentSize(for: proxy)
-                    let trailingChromeClearance = AdaptiveLayoutPolicy.duoFoldedTrailingChromeClearance(for: proxy)
-                    let metrics = DynamicFeedLayoutGeometry.resolve(
-                        containerSize: safeSize, horizontalSizeClass: horizontalSizeClass,
-                        layoutMode: runtimeSettings.dynamicFeedLayoutMode)
-                    ScrollView {
-                        VStack(spacing: 0) {
-                            if let strip = holder.topUploaderStripViewModel {
-                                FollowedLiveStrip(
-                                    items: strip.topUploaderStripItems, isLoading: strip.isTopUploaderStripLoading,
-                                    onFilterByUP: filterFeedByUP)
-                            }
-                            ContentUnavailableView {
-                                Label("选择 UP 主", systemImage: "person.crop.circle")
-                            } description: {
-                                Text(sessionStore.isLoggedIn ? "选择一个 UP 主，查看 TA 的动态。" : "登录后可选择 UP 主查看动态。")
-                            } actions: {
-                                Button {
-                                    Haptics.light()
-                                    showsUPSelector = true
-                                } label: {
-                                    Label("选择 UP 主", systemImage: "person.crop.circle.badge.checkmark")
-                                        .padding(.horizontal, 12).frame(minHeight: 36)
-                                }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule).tint(appTintFillColor)
-                                    .frame(minHeight: 44).disabled(!sessionStore.isLoggedIn)
-                            }
-                        }.adaptiveCenteredFeedContainer(
-                            maxWidth: nil, fixedWidth: metrics.contentWidth, horizontalInset: metrics.horizontalInset,
-                            trailingChromeClearance: trailingChromeClearance)
-                    }.modifier(DynamicAdaptiveBottomPadding(isRegularWidth: horizontalSizeClass == .regular))
-                        .duoCoverFullWidthContainer().nativeTopScrollEdgeEffect(hidesRootNavigationTitle: false).task {
-                            holder.topUploaderStripViewModel?.loadTopUploaderStripIfNeeded()
-                        }
+                    let usesSplitTwoColumn = DynamicUPHubLayoutPolicy.usesSplitTwoColumn(
+                        containerSize: safeSize,
+                        horizontalSizeClass: horizontalSizeClass,
+                        userInterfaceIdiom: UIDevice.current.userInterfaceIdiom)
+                    if usesSplitTwoColumn || selectedUP == nil {
+                        DynamicUPHubContainer(
+                            api: api,
+                            hubModel: upHubModel,
+                            holder: holder,
+                            isLoggedIn: sessionStore.isLoggedIn,
+                            accountRevision: upHubAccountRevision,
+                            layoutMode: runtimeSettings.dynamicFeedLayoutMode,
+                            usesSplitTwoColumn: usesSplitTwoColumn,
+                            selectedUP: $selectedUP,
+                            onSelectUP: { owner in
+                                if usesSplitTwoColumn {
+                                    selectedUP = owner
+                                } else {
+                                    filterFeedByUP(owner)
+                                }
+                            },
+                            onFilterByUP: filterFeedByUP,
+                            onClearSelectedUP: clearSelectedUPFilter,
+                            titleState: titleState)
+                    } else if let viewModel = holder.viewModel {
+                        DynamicFeedScreenContent(
+                            api: api, viewModel: viewModel,
+                            topUploaderStripViewModel: holder.topUploaderStripViewModel ?? viewModel,
+                            isLoggedIn: sessionStore.isLoggedIn, layoutMode: runtimeSettings.dynamicFeedLayoutMode,
+                            selectedUP: selectedUP, onChooseUP: { selectedUP = nil },
+                            onFilterByUP: filterFeedByUP, onClearSelectedUP: clearSelectedUPFilter,
+                            titleState: titleState)
+                    } else {
+                        DynamicInitialFeedContent(
+                            isLoggedIn: sessionStore.isLoggedIn, layoutMode: runtimeSettings.dynamicFeedLayoutMode)
+                    }
                 }
             } else if let viewModel = holder.viewModel {
                 DynamicFeedScreenContent(
@@ -161,18 +168,13 @@ struct DynamicContentRoot: View {
                         onSelect: { selectedFeed = $0 })
                 }
             }
-        }.onChange(of: selectedFeed) { _, kind in
+        }.onChange(of: selectedFeed) { _, _ in
             titleState.reset()
-            if kind == .up, selectedUP == nil, sessionStore.isLoggedIn { showsUPSelector = true }
         }.onChange(of: runtimeSettings.visibleDynamicFeedKinds) { _, kinds in
             guard !kinds.contains(selectedFeed) else { return }
             showsUPSelector = false
             selectedUP = nil
             selectedFeed = kinds.first ?? .all
-        }.onAppear {
-            if visibleFeedKinds.count <= 1, selectedFeed == .up, selectedUP == nil, sessionStore.isLoggedIn {
-                showsUPSelector = true
-            }
         }.task(id: DynamicFeedQuery(kind: selectedFeed, hostMID: selectedUP?.mid)) {
             await Task.yield()
             guard !Task.isCancelled, selectedFeed != .up || selectedUP != nil else { return }
@@ -189,6 +191,8 @@ struct DynamicContentRoot: View {
             selectedUP = nil
             selectedFeed = visibleFeedKinds.first ?? .all
             holder.reconfigure(api: api, libraryStore: libraryStore, sessionStore: sessionStore)
+            upHubModel.resetForAccountChange()
+            upHubAccountRevision &+= 1
         }.sheet(isPresented: $showsUPSelector) {
             DynamicUPSelector(
                 api: api, recentOwners: holder.topUploaderStripViewModel?.topUploaderStripItems.map(\.owner) ?? []
@@ -403,6 +407,7 @@ nonisolated enum DynamicLiveStripPresentationPolicy {
 struct DynamicTopUploaderStripItem: Identifiable, Hashable {
     let owner: VideoOwner
     let liveRoom: LiveRoom?
+    var hasUpdate: Bool = false
     var id: String {
         if owner.mid > 0 { return "up-\(owner.mid)" }
         if let liveRoom { return "live-\(liveRoom.roomID)" }

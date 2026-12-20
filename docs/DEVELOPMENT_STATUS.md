@@ -17,6 +17,34 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.3）
 
+### 本轮更新（2026-12-21：动态 UP 页上线方案 C 横屏双栏速切 + 方案 B 分区工作台，Build 1098–1099）
+- **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1099`。
+- **交互与设计确认**：
+  - 按用户选定的 **方案 C（iPad 横屏双栏速切，竖屏/iPhone/Duo/窄分屏退回方案 B 分区工作台）** 落地；先产出交互预览稿 `dynamic_up_hub_preview.html`（Artifact）。
+  - 点击「正在直播」UP 主默认查看 **TA 的动态**，通过独立「看直播 ↗ / 直播 ↗ / 进入直播间 ↗」胶囊按钮或长按菜单进入直播间。
+- **已实现改动**：
+  1. **保留 `hasUpdate` 并复用全量 portal 与关注搜索接口**（`bili/Sources/Features/Dynamic/DynamicViewModel.swift`、`bili/Sources/Features/Dynamic/DynamicView.swift`）：
+     - `DynamicTopUploaderStripItem` 新增 `var hasUpdate: Bool = false`（默认 `false`，不破坏 `LiveFeedView`）。
+     - `DynamicFeedLifecycleCoordinator.makePortalUploaderItems(portal:limit:)` 支持不截断返回并把 `up_list.items.has_update` 合并到同 `mid` 的直播与更新条目。
+     - 切换至 `UP` 分类不再自动弹出旧版 `DynamicUPSelector` 模态页；账号切换时通过 `upHubModel.resetForAccountChange()` + `upHubAccountRevision` 清理并重载。
+  2. **新增 `DynamicUPHubView.swift`**（`bili/Sources/Features/Dynamic/DynamicUPHubView.swift`，由 `PBXFileSystemSynchronizedRootGroup` 自动纳入工程）：
+     - `DynamicUPHubLayoutPolicy`：双栏条件（`.pad && .regular && width >= 900 && width > height`）、网格列数（`7/6/5/4`，无障碍大字号收敛为 `4/3/2`）、`partitionItems`（实时去重与本地+WBI 远程搜索结果合并并保留直播/更新标记）。
+     - **方案 C（iPad 横屏）**：左侧 `304 pt` 分组侧栏（`搜索已关注的 UP 主`、`我`、`正在直播 N`、`最近更新 M`、`全部关注` 与分页）+ 右侧直出选中 UP 头部卡（含 `进入直播间 ↗`、`空间`）与动态流（默认自动选中首位直播/更新/关注 UP）。
+     - **方案 B（竖屏/iPhone/Duo/窄分屏）**：顶部内联搜索 + `我` + `网格/列表` 切换 → `正在直播` 横向卡片条（含直播标题与独立 `看直播 ↗`）→ `最近更新` 可展开/收起网格或双列/单列列表 → `全部关注` 分页。
+     - **Build `1099` 视觉打磨**：统一横竖屏搜索占位文案为「搜索已关注的 UP 主」；将直播粉红环与更新蓝环移至裁剪层外（外圈无遮挡、蓝点带 `1.5 pt` 描边）；强化侧栏计数字色与胶囊描边对比度；修复「展开全部最近更新」`44 pt` 点击热区并给直播卡补充 VoiceOver `进入直播间` 动作。
+  3. **修复 `Build 1098` 实拍揪出的 iPad 双栏右栏网格溢出根因**（`bili/Sources/DesignSystem/AdaptiveLayoutPolicy.swift`、`bili/Sources/Features/Dynamic/DynamicFeedScrollContent.swift`）：
+     - `AdaptiveLayoutPolicy.safeContentWidth` 原硬编码 `userInterfaceIdiom: .phone`，将 `1376×1032` 的 iPad 误判为 Duo 内屏，使 `1071.5 pt` 右栏按整窗 `1376 pt` 计算列宽导致第 4 列裁切出右边缘。现增加 `userInterfaceIdiom` 参数并在 `safeContentWidth(for:)` 中传入 `UIDevice.current.userInterfaceIdiom`（默认 `.phone` 兼容原有单测）。
+     - `DynamicFeedScreenContent` / `DynamicFeedScrollContent` / `DynamicFeedBodyContent` 新增 `showsTopUploaderStrip` 与 `showsSelectedUPBanner`（默认 `true`），方案 C 右栏隐藏重复横幅。
+  4. **新增单元测试**（`biliTests/DynamicUPHubTests.swift`）：覆盖双栏断点判定、列数与折叠上限、分区去重与搜索元数据合并、`makePortalUploaderItems` 以及 iPad 双栏右栏 `safeContentWidth` 回归断言。
+- **已验证结果**（共享 `Xcode-27` 缓存，`iPad Pro 13-inch (M5) Temp`，iOS 27.0）：
+  - **单元测试**：`DynamicUPHubTests`（**5/5**）、`AdaptiveLayoutAndPlayerIdentityTests`（**38/38**）于 `Build 1099` `test-without-building` 全部通过（`EXIT=0`，`43/43`）；`DynamicFeedCategoriesTests` 与 `DynamicFeedTabConfigurationTests` 于 `Build 1098`（同源码）通过（`14/14`）。
+  - **模拟器实测与视觉验收（Build `1099`，PID `85694`）**：
+    - `ipad-1099-up-split-landscape.jpg`（方案 C 横屏 `1376×1032`）：**PASS** — 右栏第 4 列溢出已彻底修复，4 列卡片左右边缘与顶部 `赵俊日` 头部卡严格对齐；`赵俊日` / `谭棉花TMH` / `哔哩哔哩英雄联盟赛事` 粉红直播环与 `最近更新 23` 蓝环蓝点清晰。
+    - `ipad-1099-up-hub-portrait.jpg`（方案 B 竖屏网格 `1032×1376`）：**PASS** — 横向直播卡粉红环清晰、6 列网格严格垂直对齐、`展开全部最近更新` 热区实测 `64×44 pt`。
+    - `ipad-1099-up-hub-portrait-list.jpg`（方案 B 竖屏双列列表 `1032×1376`）：**PASS** — 网格/列表切换正常，双列卡片齐整，`有更新` 胶囊对比清晰，无截断或重叠。
+    - 此前 `Build 1098` 已实测点击左侧「马督工」就地切换右栏动态、旋转竖屏点击「更换」返回方案 B 工作台。
+- **待设备验收**：**搜索输入真实 WBI 远程检索与无结果态**、**点击「看直播 ↗ / 进入直播间 ↗」跳转直播间**、**深色模式**、**iPhone 与 iPhone Duo 内屏/外屏**、**iPad 窄分屏 `compact`**、**动态页右上 `square.grid.2x2` 图标语义与纯文字卡片留白（既有卡片比例）** 及 **真机 iPad**。
+
 ### 本轮更新（2026-12-21：分段切换器最小单格宽度统一为 `78 pt`，动态页与首页完全同宽，Build 1097）
 - **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1097`。
 - **背景与已实现改动**：

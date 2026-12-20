@@ -399,10 +399,11 @@ nonisolated enum AdaptiveLayoutPolicy {
     }
     static func safeContentWidth(
         containerSize: CGSize, safeAreaInsets: EdgeInsets, windowBoundsSize: CGSize? = nil,
-        windowSafeAreaInsets: EdgeInsets? = nil
+        windowSafeAreaInsets: EdgeInsets? = nil,
+        userInterfaceIdiom: UIUserInterfaceIdiom = .phone
     ) -> CGFloat {
         let referenceSize = windowBoundsSize ?? containerSize
-        if isDuoDisplay(containerSize: referenceSize, userInterfaceIdiom: .phone) {
+        if isDuoDisplay(containerSize: referenceSize, userInterfaceIdiom: userInterfaceIdiom) {
             let effectiveWidth = max(containerSize.width, referenceSize.width)
             let leading = max(safeAreaInsets.leading, windowSafeAreaInsets?.leading ?? 0, 0)
             return max(effectiveWidth - leading, 0)
@@ -413,7 +414,7 @@ nonisolated enum AdaptiveLayoutPolicy {
         let context = foregroundWindowContext()
         return safeContentWidth(
             containerSize: geometry.size, safeAreaInsets: geometry.safeAreaInsets, windowBoundsSize: context.size,
-            windowSafeAreaInsets: context.insets)
+            windowSafeAreaInsets: context.insets, userInterfaceIdiom: UIDevice.current.userInterfaceIdiom)
     }
     @MainActor static func safeContentSize(for geometry: GeometryProxy) -> CGSize {
         CGSize(width: safeContentWidth(for: geometry).rounded(.down), height: geometry.size.height)

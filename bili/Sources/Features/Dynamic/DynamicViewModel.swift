@@ -591,24 +591,39 @@ nonisolated enum DynamicVisibleDetailPrewarmPolicy {
     func recordVideoCardDisappearance(bvid: String) {
         resourcePrefetchCoordinator.recordVideoCardDisappearance(bvid: bvid)
     }
-    private nonisolated static func makeTopUploaderStripItems(portal: DynamicPortalData?, limit: Int)
+    nonisolated static func makePortalUploaderItems(portal: DynamicPortalData?, limit: Int? = nil)
         -> [DynamicTopUploaderStripItem]
     {
         var items: [DynamicTopUploaderStripItem] = []
         var usedMIDs = Set<Int>()
+        let updatedMIDs = Set(
+            (portal?.upList?.items ?? []).compactMap { item -> Int? in
+                guard item.mid > 0, item.hasUpdate == true else { return nil }
+                return item.mid
+            })
         for liveUser in portal?.liveUsers?.items ?? [] {
             let owner = liveUser.owner
             guard owner.mid <= 0 || usedMIDs.insert(owner.mid).inserted else { continue }
-            items.append(DynamicTopUploaderStripItem(owner: owner, liveRoom: liveUser.liveRoom))
-            if items.count >= limit { return items }
+            items.append(
+                DynamicTopUploaderStripItem(
+                    owner: owner, liveRoom: liveUser.liveRoom,
+                    hasUpdate: owner.mid > 0 && updatedMIDs.contains(owner.mid)))
+            if let limit, items.count >= limit { return items }
         }
         for upItem in portal?.upList?.items ?? [] {
             let owner = upItem.owner
             guard owner.mid > 0, usedMIDs.insert(owner.mid).inserted else { continue }
-            items.append(DynamicTopUploaderStripItem(owner: owner, liveRoom: nil))
-            if items.count >= limit { break }
+            items.append(
+                DynamicTopUploaderStripItem(
+                    owner: owner, liveRoom: nil, hasUpdate: upItem.hasUpdate == true))
+            if let limit, items.count >= limit { break }
         }
         return items
+    }
+    private nonisolated static func makeTopUploaderStripItems(portal: DynamicPortalData?, limit: Int)
+        -> [DynamicTopUploaderStripItem]
+    {
+        makePortalUploaderItems(portal: portal, limit: limit)
     }
 }
 
