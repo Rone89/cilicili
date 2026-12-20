@@ -186,6 +186,7 @@ struct VideoDetailPlaybackRecoveryCoordinator: Sendable, Equatable {
     }
     static func shouldRefreshCDN(for reason: HLSBridgeFailureReason?) -> Bool {
         guard let reason else { return true }
+        if reason.category == .terminalStall || reason.category == .timeout { return true }
         guard reason.layer != .local, reason.layer != .avPlayerItem else { return false }
         return switch reason.category {
         case .cancelled, .authDenied, .urlExpired: false
@@ -203,7 +204,7 @@ struct VideoDetailPlaybackRecoveryCoordinator: Sendable, Equatable {
     private static func shouldRetrySameVariantOnAlternateCDN(_ reason: HLSBridgeFailureReason?) -> Bool {
         guard let category = reason?.category else { return false }
         return switch category {
-        case .serverUnavailable, .timeout, .network, .invalidResponse: true
+        case .serverUnavailable, .timeout, .network, .invalidResponse, .terminalStall: true
         default: false
         }
     }

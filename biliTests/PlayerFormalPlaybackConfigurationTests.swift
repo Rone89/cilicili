@@ -1143,13 +1143,26 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
         XCTAssertFalse(BiliAPIClient.requiresAutomaticCodecNegotiation(requestedQuality: 120))
     }
     @MainActor func testHDRPlaybackRecoveryWatchdogAllowsSlowerFirstFrame() {
+        let wifi = PlaybackEnvironment(
+            networkClass: .wifi, isLowPowerModeEnabled: false, isThermallyConstrained: false, thermalPressure: .nominal)
+        let cellular = PlaybackEnvironment(
+            networkClass: .cellular, isLowPowerModeEnabled: false, isThermallyConstrained: false,
+            thermalPressure: .nominal)
+        XCTAssertEqual(PlaybackRecoveryWatchdogReason.firstFrame.delay(for: .sdr, environment: wifi), 3_500_000_000)
+        XCTAssertEqual(PlaybackRecoveryWatchdogReason.firstFrame.delay(for: .sdr, environment: cellular), 5_000_000_000)
         XCTAssertLessThan(
             PlaybackRecoveryWatchdogReason.firstFrame.delay(for: .sdr),
             PlaybackRecoveryWatchdogReason.firstFrame.delay(for: .dolbyVision))
+        XCTAssertLessThan(
+            PlaybackRecoveryWatchdogReason.firstFrame.delay(for: .sdr, environment: cellular),
+            PlaybackRecoveryWatchdogReason.firstFrame.delay(for: .dolbyVision, environment: cellular))
         XCTAssertGreaterThanOrEqual(PlaybackRecoveryWatchdogReason.firstFrame.delay(for: .dolbyVision), 11_000_000_000)
         XCTAssertLessThan(
             PlaybackRecoveryWatchdogReason.stall.delay(for: .sdr),
             PlaybackRecoveryWatchdogReason.stall.delay(for: .hdr10))
+        XCTAssertGreaterThan(
+            PlaybackRecoveryWatchdogReason.stall.delay(for: .sdr, environment: cellular),
+            PlaybackRecoveryWatchdogReason.stall.delay(for: .sdr, environment: wifi))
     }
     @MainActor
     func testSystemBackgroundKeepsRecordedVideoPlayingWhenBackgroundPlaybackIsEnabledAndPictureInPictureIsInactive() {

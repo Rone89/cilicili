@@ -57,10 +57,15 @@ nonisolated enum PlayerSponsorBlockSkipFeedbackPolicy {
 enum PlaybackRecoveryWatchdogReason: Sendable, Equatable {
     case firstFrame
     case stall
-    func delay(for dynamicRange: BiliVideoDynamicRange) -> UInt64 {
+    func delay(for dynamicRange: BiliVideoDynamicRange, environment: PlaybackEnvironment = .current) -> UInt64 {
+        let isConservative = environment.shouldPreferConservativePlayback
         switch self {
-        case .firstFrame: return dynamicRange.isHDR ? 12_000_000_000 : 1_700_000_000
-        case .stall: return dynamicRange.isHDR ? 7_000_000_000 : 3_200_000_000
+        case .firstFrame:
+            if dynamicRange.isHDR { return isConservative ? 14_000_000_000 : 12_000_000_000 }
+            return isConservative ? 5_000_000_000 : 3_500_000_000
+        case .stall:
+            if dynamicRange.isHDR { return isConservative ? 9_000_000_000 : 7_000_000_000 }
+            return isConservative ? 6_000_000_000 : 4_500_000_000
         }
     }
     var logTitle: String {
@@ -2001,8 +2006,15 @@ enum PlayerScrubInteractionSource: String, Sendable {
     }
     private func failPlaybackRecovery(reason: PlaybackRecoveryWatchdogReason) {
         let message = reason == .firstFrame ? "播放首帧长时间无响应" : "播放长时间无进展"
-        let failureReason = HLSBridgeFailureReason(layer: .local, category: .terminalStall, statusCode: nil,
-            urlHost: streamSource.videoURL?.host?.lowercased(), rangeDescription: nil, underlyingDescription: message)
+        let engineReason = engine.lastFailureReason
+        let failureReason: HLSBridgeFailureReason
+        if let engineReason, engineReason.category != .cancelled, engineReason.layer != .local {
+            failureReason = engineReason
+        } else {
+            failureReason = HLSBridgeFailureReason(
+                layer: .local, category: .terminalStall, statusCode: nil,
+                urlHost: streamSource.videoURL?.host?.lowercased(), rangeDescription: nil, underlyingDescription: message)
+        }
         PlayerMetricsLog.logger.error(
             "playbackRecoveryFailed id=\(self.metricsID, privacy: .public) reason=\(reason.logTitle, privacy: .public) attempts=\(self.recoveryAttemptCount, privacy: .public)"
         )

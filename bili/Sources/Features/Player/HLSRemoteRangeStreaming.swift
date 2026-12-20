@@ -259,22 +259,24 @@ struct HLSRemoteByteRangeRequestPolicy: Sendable {
     let retryDelayNanoseconds, firstFallbackDelayNanoseconds, additionalFallbackDelayNanoseconds: UInt64
     nonisolated static func `default`(for range: HTTPByteRange) -> HLSRemoteByteRangeRequestPolicy {
         HLSRemoteByteRangeRequestPolicy(
-            attempts: 2, smallRangeTimeout: 1.6, largeRangeTimeout: 2.4, retryDelayNanoseconds: 90_000_000,
+            attempts: 2, smallRangeTimeout: 2.6, largeRangeTimeout: 4.0, retryDelayNanoseconds: 90_000_000,
             firstFallbackDelayNanoseconds: 55_000_000, additionalFallbackDelayNanoseconds: 45_000_000)
     }
     nonisolated static func startupIndex(urlCount: Int) -> HLSRemoteByteRangeRequestPolicy {
         urlCount > 1 ? HLSRemoteByteRangeRequestPolicy(
-                attempts: 1, smallRangeTimeout: 0.78, largeRangeTimeout: 1.05, retryDelayNanoseconds: 0,
+                attempts: 1, smallRangeTimeout: 2.0, largeRangeTimeout: 3.0, retryDelayNanoseconds: 0,
                 firstFallbackDelayNanoseconds: 18_000_000, additionalFallbackDelayNanoseconds: 22_000_000)
             : HLSRemoteByteRangeRequestPolicy(
-                attempts: 2, smallRangeTimeout: 0.85, largeRangeTimeout: 1.1, retryDelayNanoseconds: 45_000_000,
+                attempts: 2, smallRangeTimeout: 2.2, largeRangeTimeout: 3.2, retryDelayNanoseconds: 45_000_000,
                 firstFallbackDelayNanoseconds: 55_000_000, additionalFallbackDelayNanoseconds: 45_000_000)
     }
     nonisolated static func cellularStartupIndex(urlCount: Int) -> HLSRemoteByteRangeRequestPolicy {
-        guard urlCount > 1 else { return startupIndex(urlCount: urlCount) }
-        return HLSRemoteByteRangeRequestPolicy(
-            attempts: 1, smallRangeTimeout: 1.15, largeRangeTimeout: 1.5, retryDelayNanoseconds: 0,
-            firstFallbackDelayNanoseconds: 220_000_000, additionalFallbackDelayNanoseconds: 180_000_000)
+        urlCount > 1 ? HLSRemoteByteRangeRequestPolicy(
+                attempts: 1, smallRangeTimeout: 2.8, largeRangeTimeout: 4.0, retryDelayNanoseconds: 0,
+                firstFallbackDelayNanoseconds: 220_000_000, additionalFallbackDelayNanoseconds: 180_000_000)
+            : HLSRemoteByteRangeRequestPolicy(
+                attempts: 2, smallRangeTimeout: 2.8, largeRangeTimeout: 4.0, retryDelayNanoseconds: 60_000_000,
+                firstFallbackDelayNanoseconds: 220_000_000, additionalFallbackDelayNanoseconds: 180_000_000)
     }
     nonisolated static func bootstrapFetchPolicy(urlCount: Int, environment: PlaybackEnvironment
     ) -> HLSBootstrapFetchPolicy {
@@ -288,7 +290,7 @@ struct HLSRemoteByteRangeRequestPolicy: Sendable {
                 fetchStrategy: .fastFallback, remoteRequestPolicy: .cellularStartupIndex(urlCount: urlCount))
         }
         return HLSBootstrapFetchPolicy(
-            fetchStrategy: .sequential, remoteRequestPolicy: .startupIndex(urlCount: urlCount))
+            fetchStrategy: .sequential, remoteRequestPolicy: .cellularStartupIndex(urlCount: urlCount))
     }
     nonisolated func timeoutInterval(for range: HTTPByteRange) -> TimeInterval {
         range.length > 1_500_000 ? largeRangeTimeout : smallRangeTimeout
@@ -805,7 +807,7 @@ enum HLSRemoteRangeStreamer {
     ) -> URLRequest {
         var request = URLRequest(url: url)
         request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
-        request.timeoutInterval = range.length > 1_500_000 ? 3.2 : 2.0
+        request.timeoutInterval = range.length > 1_500_000 ? 6.0 : 4.0
         headers.forEach { request.setValue($0.value, forHTTPHeaderField: $0.key) }
         request.setValue("bytes=\(range.start)-\(range.endInclusive)", forHTTPHeaderField: "Range")
         return request

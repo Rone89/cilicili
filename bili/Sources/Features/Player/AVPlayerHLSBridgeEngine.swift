@@ -1329,7 +1329,8 @@ import UIKit
                 self.isCurrentPlayerItem(item), item.status == .unknown else { return }
             let message = PrepareReadinessError.timedOut.localizedDescription
             self.lastPlaybackFailureReason = HLSBridgeFailureReason(
-                layer: .avPlayerItem, category: .timeout, statusCode: nil, urlHost: nil, rangeDescription: nil,
+                layer: .avPlayerItem, category: .timeout, statusCode: nil,
+                urlHost: self.source?.videoURL?.host?.lowercased(), rangeDescription: nil,
                 underlyingDescription: message)
             if self.isLikelyLocalProxyFailure(item: item),
                 await self.recoverFromPlaybackFailureIfPossible(
@@ -2247,8 +2248,8 @@ import UIKit
         let elapsedMilliseconds = Int(PlayerMetricsLog.elapsedMilliseconds(since: startedAt).rounded())
         let message = "播放长时间无进展"
         lastPlaybackFailureReason = HLSBridgeFailureReason(
-            layer: .avPlayerItem, category: .terminalStall, statusCode: nil, urlHost: nil, rangeDescription: nil,
-            underlyingDescription: message)
+            layer: .avPlayerItem, category: .terminalStall, statusCode: nil,
+            urlHost: source.videoURL?.host?.lowercased(), rangeDescription: nil, underlyingDescription: message)
         PlayerMetricsLog.logger.error(
             "avPlayerTerminalStall reason=\(reason, privacy: .public) elapsedMs=\(elapsedMilliseconds, privacy: .public) id=\(source.metricsID, privacy: .public)"
         )

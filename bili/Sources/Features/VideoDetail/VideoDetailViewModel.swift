@@ -30,7 +30,15 @@ enum VideoDetailLoadIdentity: Equatable {
     }
 }
 
-enum VideoDetailLoadTimeoutError: Error { case playURL, related }
+nonisolated enum VideoDetailLoadTimeoutError: Error, LocalizedError, Sendable {
+    case playURL, related
+    var errorDescription: String? {
+        switch self {
+        case .playURL: "获取播放地址超时，请稍后重试"
+        case .related: "相关推荐加载超时"
+        }
+    }
+}
 
 nonisolated enum VideoDetailInteractionMutationKind: Equatable, Sendable { case like, coin, favorite, follow, triple }
 
@@ -580,9 +588,10 @@ extension UIApplication {
         danmakuSegmentTasks.values.forEach { $0.cancel() }
         Self.cancelMediaWarmupsPreservingCache()
     }
-    var playURLLoadTimeoutNanoseconds: UInt64 {
-        PlaybackEnvironment.current.shouldPreferConservativePlayback ? 3_800_000_000 : 4_800_000_000
+    nonisolated static func playURLLoadTimeoutNanoseconds(for environment: PlaybackEnvironment = .current) -> UInt64 {
+        environment.shouldPreferConservativePlayback ? 8_000_000_000 : 6_500_000_000
     }
+    var playURLLoadTimeoutNanoseconds: UInt64 { Self.playURLLoadTimeoutNanoseconds() }
     var hasMoreComments: Bool { !commentsEnd }
     var shouldUseCompactRelatedArtwork: Bool { PlaybackEnvironment.current.shouldPreferConservativePlayback }
     var shouldShowEmptyCommentsState: Bool {

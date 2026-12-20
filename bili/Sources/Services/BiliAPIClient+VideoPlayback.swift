@@ -491,77 +491,86 @@ extension BiliAPIClient {
         let context = await playbackAPIRequestContext()
         let requestedQuality = preferredQuality ?? context.effectivePreferredVideoQuality ?? qn
         let streamSource = context.playbackStreamSourcePreference
-        let keys = try await fetchWBIKeys(priority: URLSessionTask.highPriority)
+        var keys = try await fetchWBIKeys(priority: URLSessionTask.highPriority)
         let referer =
             epID.map { "https://www.bilibili.com/bangumi/play/ep\($0)" }
             ?? seasonID.map { "https://www.bilibili.com/bangumi/play/ss\($0)" }
             ?? "https://www.bilibili.com/bangumi/play/"
         var lastError: Error?
         var bestFallbackData: PlayURLData?
-        for codecPreference in PlayURLCodecPreference.extendedPlaybackOrder(requestedQuality: requestedQuality) {
-            do {
-                var query = ["cid": String(cid), "qn": String(requestedQuality), "fnval": "4048", "fnver": "0",
-                    "fourk": "1", "platform": streamSource.playURLPlatform, "high_quality": "1", "otype": "json",
-                    "try_look": "1", "gaia_source": "pre-load", "isGaiaAvoided": "true", "web_location": "1315873"]
-                if bvid.hasPrefix("BV") { query["bvid"] = bvid }
-                if let seasonID { query["season_id"] = String(seasonID) }
-                if let epID { query["ep_id"] = String(epID) }
-                if let videoCodecid = codecPreference.videoCodecid(requestedQuality: requestedQuality) {
-                    query["video_codecid"] = videoCodecid
-                }
-                let signedQuery = WBISigner.sign(query, keys: keys)
-                let requestUserAgent = userAgent(for: streamSource)
-                let response: BiliResponse<PgcPlayURLResult>
-                if let bestFallbackData,
-                    PlayableFallbackDeadlineExperiment.allowsEarlyReturn(
-                        isEnabled: PlayableFallbackDeadlineExperiment.stored(), hasPlayableFallback: true)
-                {
-                    if let boundedResponse = try await PendingTaskDeadline.value(
-                        within: PlayableFallbackDeadlineExperiment.fullFallbackGraceNanoseconds,
-                        operation: { () async throws -> BiliResponse<PgcPlayURLResult> in
-                            try await self.get(
-                                base: self.baseURL, path: "/pgc/player/web/v2/playurl", query: signedQuery,
-                                referer: referer, userAgent: requestUserAgent, cookieHeader: context.cookieHeader,
-                                cachePolicy: .reloadIgnoringLocalCacheData, priority: URLSessionTask.highPriority)
-                        })
-                    {
-                        response = boundedResponse
-                    } else {
-                        return await applyingConfiguredHistoryAccount(
-                            to: bestFallbackData, playbackUserMID: context.currentUserMID)
-                    }
-                } else {
-                    response = try await get(
-                        base: baseURL, path: "/pgc/player/web/v2/playurl", query: signedQuery,
-                        referer: referer, userAgent: requestUserAgent, cookieHeader: context.cookieHeader,
-                        cachePolicy: .reloadIgnoringLocalCacheData, priority: URLSessionTask.highPriority)
-                }
-                try response.checkCode()
-                guard let data = response.payload?.videoInfo else { throw BiliAPIError.missingPayload }
-                if let code = data.code, code != 0 { throw BiliAPIError.api(code: code, message: data.message) }
-                if data.playVariants.isEmpty {
-                    if data.hasAnyPlayURLPayload {
-                        throw BiliAPIError.unsupportedHardwarePlayback(
-                            "番剧播放接口已返回地址，但没有可用的 HEVC/AAC 硬解组合（\(data.rawPlayURLSummary)）")
-                    }
-                    throw BiliAPIError.emptyPlayURL
-                }
-                let requestedData = try requireRequestedQualityIfNeeded(data, requestedQuality: requestedQuality)
-                guard codecPreference.accepts(requestedData) else { throw BiliAPIError.emptyPlayURL }
-                if Self.shouldContinueCodecFallback(for: requestedData, requestedQuality: requestedQuality,
-                    requestedCodecFamily: codecPreference.selectionCodecFamily,
-                    allowsUnavailableQualityFallback: codecPreference.allowsUnavailableQualityFallback) {
-                    bestFallbackData = preferredStartupCandidate(
-                        bestFallbackData, requestedData, requestedQuality: requestedQuality)
-                    continue
-                }
-                return await applyingConfiguredHistoryAccount(
-                    to: requestedData, playbackUserMID: context.currentUserMID)
-            } catch {
-                guard !Task.isCancelled else { throw error }
-                lastError = error
-                guard shouldTryAlternatePlayURLCodec(after: error) else { break }
+        for signingAttempt in 0..<2 {
+            if signingAttempt > 0 {
+                guard bestFallbackData == nil, let priorError = lastError, Self.isRiskControlSigningError(priorError)
+                else { break }
+                keys = try await refreshPlaybackSigningKeys()
+                lastError = nil
             }
+            for codecPreference in PlayURLCodecPreference.extendedPlaybackOrder(requestedQuality: requestedQuality) {
+                do {
+                    var query = ["cid": String(cid), "qn": String(requestedQuality), "fnval": "4048", "fnver": "0",
+                        "fourk": "1", "platform": streamSource.playURLPlatform, "high_quality": "1", "otype": "json",
+                        "try_look": "1", "gaia_source": "pre-load", "isGaiaAvoided": "true", "web_location": "1315873"]
+                    if bvid.hasPrefix("BV") { query["bvid"] = bvid }
+                    if let seasonID { query["season_id"] = String(seasonID) }
+                    if let epID { query["ep_id"] = String(epID) }
+                    if let videoCodecid = codecPreference.videoCodecid(requestedQuality: requestedQuality) {
+                        query["video_codecid"] = videoCodecid
+                    }
+                    let signedQuery = WBISigner.sign(query, keys: keys)
+                    let requestUserAgent = userAgent(for: streamSource)
+                    let response: BiliResponse<PgcPlayURLResult>
+                    if let bestFallbackData,
+                        PlayableFallbackDeadlineExperiment.allowsEarlyReturn(
+                            isEnabled: PlayableFallbackDeadlineExperiment.stored(), hasPlayableFallback: true)
+                    {
+                        if let boundedResponse = try await PendingTaskDeadline.value(
+                            within: PlayableFallbackDeadlineExperiment.fullFallbackGraceNanoseconds,
+                            operation: { () async throws -> BiliResponse<PgcPlayURLResult> in
+                                try await self.get(
+                                    base: self.baseURL, path: "/pgc/player/web/v2/playurl", query: signedQuery,
+                                    referer: referer, userAgent: requestUserAgent, cookieHeader: context.cookieHeader,
+                                    cachePolicy: .reloadIgnoringLocalCacheData, priority: URLSessionTask.highPriority)
+                            })
+                        {
+                            response = boundedResponse
+                        } else {
+                            return await applyingConfiguredHistoryAccount(
+                                to: bestFallbackData, playbackUserMID: context.currentUserMID)
+                        }
+                    } else {
+                        response = try await get(
+                            base: baseURL, path: "/pgc/player/web/v2/playurl", query: signedQuery,
+                            referer: referer, userAgent: requestUserAgent, cookieHeader: context.cookieHeader,
+                            cachePolicy: .reloadIgnoringLocalCacheData, priority: URLSessionTask.highPriority)
+                    }
+                    try response.checkCode()
+                    guard let data = response.payload?.videoInfo else { throw BiliAPIError.missingPayload }
+                    if let code = data.code, code != 0 { throw BiliAPIError.api(code: code, message: data.message) }
+                    if data.playVariants.isEmpty {
+                        if data.hasAnyPlayURLPayload {
+                            throw BiliAPIError.unsupportedHardwarePlayback(
+                                "番剧播放接口已返回地址，但没有可用的 HEVC/AAC 硬解组合（\(data.rawPlayURLSummary)）")
+                        }
+                        throw BiliAPIError.emptyPlayURL
+                    }
+                    let requestedData = try requireRequestedQualityIfNeeded(data, requestedQuality: requestedQuality)
+                    guard codecPreference.accepts(requestedData) else { throw BiliAPIError.emptyPlayURL }
+                    if Self.shouldContinueCodecFallback(for: requestedData, requestedQuality: requestedQuality,
+                        requestedCodecFamily: codecPreference.selectionCodecFamily,
+                        allowsUnavailableQualityFallback: codecPreference.allowsUnavailableQualityFallback) {
+                        bestFallbackData = preferredStartupCandidate(
+                            bestFallbackData, requestedData, requestedQuality: requestedQuality)
+                        continue
+                    }
+                    return await applyingConfiguredHistoryAccount(
+                        to: requestedData, playbackUserMID: context.currentUserMID)
+                } catch {
+                    guard !Task.isCancelled else { throw error }
+                    lastError = error
+                    guard shouldTryAlternatePlayURLCodec(after: error) else { break }
+                }
+            }
+            if bestFallbackData != nil { break }
         }
         if let bestFallbackData {
             return await applyingConfiguredHistoryAccount(to: bestFallbackData, playbackUserMID: context.currentUserMID)
@@ -1094,7 +1103,13 @@ extension BiliAPIClient {
         if let bestFallbackData { return bestFallbackData }
         throw lastError ?? BiliAPIError.emptyPlayURL
     }
-    nonisolated func shouldRefreshWBIKeys(after error: Error) -> Bool { shouldTryAlternatePlayURLCodec(after: error) }
+    nonisolated static func isRiskControlSigningError(_ error: Error) -> Bool {
+        guard case .api(let code, _) = error as? BiliAPIError else { return false }
+        return code == -352
+    }
+    nonisolated func shouldRefreshWBIKeys(after error: Error) -> Bool {
+        shouldTryAlternatePlayURLCodec(after: error) || Self.isRiskControlSigningError(error)
+    }
     nonisolated func shouldRetryWBIAnonymously(after error: Error) -> Bool {
         guard let biliError = error as? BiliAPIError else { return false }
         switch biliError {
@@ -1171,7 +1186,38 @@ extension BiliAPIClient {
             logPreferredQualityMiss(
                 stage: "wbiPrimary", bvid: bvid, cid: cid, requestedQuality: requestedQuality, data: playable)
             bestPlayableData = playable
-        } catch { lastError = error }
+        } catch {
+            if Self.isRiskControlSigningError(error), let refreshedKeys = try? await refreshPlaybackSigningKeys() {
+                let refreshStageStart = CACurrentMediaTime()
+                do {
+                    let playable = try await runCachedPlayURLStage(
+                        "wbiPrimaryRefreshed", bvid: bvid, cid: cid, qn: requestedQuality,
+                        cookieMode: "auth-wbi-refreshed-\(streamSource.cachePlatform)",
+                        credentialVersion: snapshot.playbackCredentialVersion, start: refreshStageStart
+                    ) { [self] in
+                        try await fetchWBIPlayURLWithCodecFallbacks(
+                            bvid: bvid, cid: cid, requestedQuality: requestedQuality, keys: refreshedKeys,
+                            referer: referer, cookieHeader: playCookieHeader, stagePrefix: "wbiPrimaryRefreshed",
+                            cookieModePrefix: "auth-wbi-refreshed-\(streamSource.cachePlatform)",
+                            credentialVersion: snapshot.playbackCredentialVersion, streamSource: streamSource,
+                            priority: URLSessionTask.highPriority)
+                    }
+                    logPlayURLStage("wbiPrimaryRefreshed", bvid: bvid, cid: cid, start: refreshStageStart, data: playable)
+                    if shouldAcceptPlayURLData(playable, requestedQuality: requestedQuality) {
+                        logPlayURLStage(
+                            "completeWBIPrimaryRefreshed", bvid: bvid, cid: cid, start: requestStart, data: playable)
+                        return playable
+                    }
+                    logPreferredQualityMiss(
+                        stage: "wbiPrimaryRefreshed", bvid: bvid, cid: cid, requestedQuality: requestedQuality,
+                        data: playable)
+                    bestPlayableData = preferredPlayURLCandidate(
+                        bestPlayableData, playable, requestedQuality: requestedQuality)
+                } catch { lastError = error }
+            } else {
+                lastError = error
+            }
+        }
         if streamSource != .web {
             let webQualityProbeStart = CACurrentMediaTime()
             let webMode = "auth-wbi-webQualityProbe-\(PlaybackStreamSourcePreference.web.cachePlatform)"
@@ -1726,7 +1772,7 @@ extension BiliAPIClient {
             return try await runStage("startupWBIRefreshed", keys: refreshedKeys, cookie: authCookie,
                 modePrefix: "auth-wbi-refreshed", codecs: primaryOrder)
         } catch { lastError = error }
-        if let error = lastError, shouldRetryWBIAnonymously(after: error) {
+        if let error = lastError, shouldRetryWBIAnonymously(after: error) || Self.isRiskControlSigningError(error) {
             do {
                 return try await runStage("startupWBIRefreshedAnonymous", keys: refreshedKeys, cookie: anonCookie,
                     modePrefix: "anon-wbi-refreshed", codecs: primaryOrder)
@@ -2038,12 +2084,13 @@ extension BiliAPIClient {
         let stageStart = CACurrentMediaTime()
         var keysElapsed: Double?
         var baseAttempt, rescueAttempt: PiliPlusWBIQualityAttempt?
+        var requestCount = 0
         func recordDiagnostic(result: String, selectedQuality: Int?, availabilityData: PlayURLData?,
             error: Error? = nil)
         {
             let message = Self.piliPlusStylePlayURLDiagnosticMessage(
                 result: result, requestedQuality: requestedQuality, queryQuality: queryQuality,
-                selectedQuality: selectedQuality, requests: rescueAttempt == nil ? 1 : 2,
+                selectedQuality: selectedQuality, requests: max(requestCount, 1),
                 keysElapsedMilliseconds: keysElapsed, requestElapsedMilliseconds: baseAttempt?.elapsedMilliseconds,
                 selectionElapsedMilliseconds: (rescueAttempt ?? baseAttempt)?.selectionElapsedMilliseconds,
                 totalElapsedMilliseconds: PlayerMetricsLog.elapsedMilliseconds(since: stageStart), routeHint: routeHint,
@@ -2055,27 +2102,40 @@ extension BiliAPIClient {
         }
         do {
             let keysStart = CACurrentMediaTime()
-            let keys = try await fetchWBIKeys(priority: URLSessionTask.highPriority)
+            var activeKeys = try await fetchWBIKeys(priority: URLSessionTask.highPriority)
             keysElapsed = PlayerMetricsLog.elapsedMilliseconds(since: keysStart)
             let initialAttempt = await fetchPiliPlusWBIQualityAttempt(
-                bvid: bvid, cid: cid, queryQuality: queryQuality, requestedQuality: requestedQuality, keys: keys,
+                bvid: bvid, cid: cid, queryQuality: queryQuality, requestedQuality: requestedQuality, keys: activeKeys,
                 context: context)
+            requestCount += 1
             baseAttempt = initialAttempt
             var selectedAttempt = initialAttempt
-            if !initialAttempt.isSuccessful, let error = initialAttempt.error,
+            if !selectedAttempt.isSuccessful, let error = selectedAttempt.error, Self.isRiskControlSigningError(error),
+                let refreshedKeys = try? await refreshPlaybackSigningKeys()
+            {
+                activeKeys = refreshedKeys
+                let refreshedAttempt = await fetchPiliPlusWBIQualityAttempt(
+                    bvid: bvid, cid: cid, queryQuality: queryQuality, requestedQuality: requestedQuality,
+                    keys: activeKeys, context: context)
+                requestCount += 1
+                baseAttempt = refreshedAttempt
+                selectedAttempt = refreshedAttempt
+            }
+            if !selectedAttempt.isSuccessful, let error = selectedAttempt.error,
                 Self.shouldRescuePiliPlusWBI(after: error),
                 let rescueQuality = Self.piliPlusCompatibilityRescueProbeQuality(
                     requestedQuality: requestedQuality, baseQuality: queryQuality) {
                 let attemptedRescue = await fetchPiliPlusWBIQualityAttempt(
-                    bvid: bvid, cid: cid, queryQuality: rescueQuality, requestedQuality: requestedQuality, keys: keys,
-                    context: context)
+                    bvid: bvid, cid: cid, queryQuality: rescueQuality, requestedQuality: requestedQuality,
+                    keys: activeKeys, context: context)
+                requestCount += 1
                 rescueAttempt = attemptedRescue
                 if attemptedRescue.isSuccessful { selectedAttempt = attemptedRescue }
             }
             guard selectedAttempt.isSuccessful, let data = selectedAttempt.data,
                 let selectedQuality = selectedAttempt.selectedQuality
             else {
-                let finalError = rescueAttempt?.error ?? initialAttempt.error ?? BiliAPIError.emptyPlayURL
+                let finalError = rescueAttempt?.error ?? selectedAttempt.error ?? BiliAPIError.emptyPlayURL
                 if Self.shouldRescuePiliPlusWBI(after: finalError) {
                     await state.storeStartupWBIRouteHint(.webpageOnly, for: routeHintKey)
                 }
@@ -2084,7 +2144,7 @@ extension BiliAPIClient {
             try Task.checkCancellation()
             recordDiagnostic(result: "success", selectedQuality: selectedQuality, availabilityData: data)
             PlayerMetricsLog.logger.info(
-                "piliPlusStyleStartupSelection bvid=\(bvid, privacy: .public) cid=\(cid, privacy: .public) requested=\(requestedQuality, privacy: .public) query=\(queryQuality, privacy: .public) selected=\(selectedQuality, privacy: .public) requests=1 codec=automatic"
+                "piliPlusStyleStartupSelection bvid=\(bvid, privacy: .public) cid=\(cid, privacy: .public) requested=\(requestedQuality, privacy: .public) query=\(queryQuality, privacy: .public) selected=\(selectedQuality, privacy: .public) requests=\(requestCount, privacy: .public) codec=automatic"
             )
             return data
         } catch {

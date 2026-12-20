@@ -17,6 +17,27 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.3）
 
+### 本轮更新（2026-12-21：播放起播稳定性加固 —— WBI 跨日与 -352 刷新、弱网超时放宽与首帧超时换 CDN，Build 1104）
+- **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1104`。
+- **已实现改动**：
+  1. **WBI 密钥北京时区当日有效性校验 + 播放链路 `-352` 风控刷新重试**（`bili/Sources/Services/BiliAPIClient.swift`、`bili/Sources/Services/BiliAPIClient+VideoPlayback.swift`）：
+     - `BiliAPIClientState.isCachedWBIKeyFresh(storedAt:now:)` 除校验 12 小时 TTL 外，增加 `Asia/Shanghai`（UTC+8）同日校验，跨北京零点立即淘汰旧 WBI 密钥（含持久化 `UserDefaults` 缓存），避免 B 站每日零点轮换后仍复用过期签名。
+     - 新增 `BiliAPIClient.isRiskControlSigningError(_:)`（识别 `-352`），在 `fetchPiliPlusStyleStartupPlayURL`、`fetchWBIStartupPlayURL`（`shouldRefreshWBIKeys` 放行 `-352`，且刷新密钥后若登录态仍 `-352` 再回退匿名）、`fetchPlayURLUncached`（`wbiPrimaryRefreshed`）及 `fetchPgcPlayURL` 中遇到 `-352` 时自动 `refreshPlaybackSigningKeys()` 并重试一次。
+  2. **修正 `playurl` 起播超时倒挂与超时文案**（`bili/Sources/Features/VideoDetail/VideoDetailViewModel.swift`、`bili/Sources/Features/VideoDetail/VideoDetailPlayURLActions.swift`）：
+     - `VideoDetailViewModel.playURLLoadTimeoutNanoseconds(for:)` 由原「Wi-Fi `4.8s` / 蜂窝保守 `3.8s`」修正为「Wi-Fi `6.5s` / 蜂窝保守 `8.0s`」；同步放宽 `playURLRecoveryTimeoutNanoseconds`（`7.5s` / `9.0s`）与 `playURLFullRecoveryTimeoutNanoseconds`（`10.0s` / `12.0s`）。
+     - `VideoDetailLoadTimeoutError` 实现 `LocalizedError`（`"获取播放地址超时，请稍后重试"` / `"相关推荐加载超时"`），消除原始系统错误码提示。
+  3. **放宽非 HDR 首帧看门狗并允许首帧/就绪/停滞超时切换 CDN 节点**（`bili/Sources/Features/Player/PlayerStateViewModel.swift`、`bili/Sources/Features/VideoDetail/VideoDetailPlaybackRecoveryAndResume.swift`、`bili/Sources/Features/Player/AVPlayerHLSBridgeEngine.swift`）：
+     - `PlaybackRecoveryWatchdogReason.delay(for:environment:)` 将 SDR 首帧单次超时从 `1.7s` 放宽至 `3.5s`（Wi-Fi）/ `5.0s`（保守模式），HDR 保持 `12s` / `14s`，停滞超时为 SDR `4.5s` / `6.0s`、HDR `7.0s` / `9.0s`。
+     - `failPlaybackRecovery` 优先透传 `engine.lastFailureReason` 中的真实远程/代理失败原因；`scheduleItemReadinessTimeout` 与 `handleTerminalPlaybackStall` 补全 `urlHost`。
+     - `VideoDetailPlaybackRecoveryCoordinator.shouldRefreshCDN` 对 `.terminalStall` 与 `.timeout` 返回 `true`（`.decoderFailed` / `.unknown` 仍保持 `false`），并将 `.terminalStall` 纳入 `shouldRetrySameVariantOnAlternateCDN`，首轮失败先踢掉慢节点换 CDN 重载同清晰度，再次失败才降清晰度。
+  4. **放宽起播与流式分片拉取超时**（`bili/Sources/Features/Player/HLSRemoteRangeStreaming.swift`、`bili/Sources/Utilities/ResourceLoadingServices.swift`）：
+     - `HLSRemoteByteRangeRequestPolicy` 保持 `18ms` / `220ms` 阶梯 `fastFallback` 并发对冲不变，将起播 `startupIndex`（`2.0s / 3.0s`，单源 `2.2s / 3.2s`）、`cellularStartupIndex`（`2.8s / 4.0s`，单源与省电/受限兜底不再回落更短的 Wi-Fi 超时）与 `default`（`2.6s / 4.0s`）放宽；流式 `makeRangeRequest` 放宽至 `4.0s / 6.0s`，`makePlaybackStreamingConfiguration` 同步为 `requestTimeout: 6s, resourceTimeout: 28s`。
+  5. **同步并新增单元测试**（`RealDeviceTop3OptimizationsTests.swift`、`PlaybackRecoveryCoordinatorTests.swift`、`PlaybackStartupRequestSchedulingTests.swift`、`PlayerFormalPlaybackConfigurationTests.swift`）。
+- **已验证结果**（共享 `Xcode-27` 缓存，`iPhone Duo`，iOS 27.1，`04780036-FD65-4893-BEC1-1401DD821C06`）：
+  - **编译**：`build-for-testing` 通过（`BUILD_EXIT=0`，`** TEST BUILD SUCCEEDED **`，修改文件零新增警告）。
+  - **单元测试**：6 组共 **93/93 PASSED**（`RAW_EXIT=0`，`** TEST EXECUTE SUCCEEDED **`）：`PlaybackStartupRequestSchedulingTests`（31/31）、`VideoStartupP0OptimizationTests`（25/25）、`PlaybackRecoveryCoordinatorTests`（15/15）、`HLSPlaybackTransferSchedulerTests`（11/11）、`RealDeviceTop3OptimizationsTests`（10/10）、`PlayerFormalPlaybackConfigurationTests/testHDRPlaybackRecoveryWatchdogAllowsSlowerFirstFrame`（1/1）。
+- **待设备验收**：尚未安装到真机 `RCe2027` 实测（真机当前离线）；待在 **真机直连 Wi-Fi / 4G / 5G 蜂窝** 及 **跨北京零点后的首次起播** 场景验证连续点播与换节点恢复表现。
+
 ### 本轮更新（2026-12-21：修复 iPhone Duo 外屏 UP 主页上滑标题常驻、选中卡片缩窄居中与工具行重叠，Build 1103）
 - **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1103`。
 - **已实现改动**（均位于 `bili/Sources/Features/Dynamic/DynamicUPHubView.swift`，不影响 iPad 横屏双栏标题常驻）：

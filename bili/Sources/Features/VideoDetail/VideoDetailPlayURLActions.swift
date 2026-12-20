@@ -77,10 +77,10 @@ extension VideoDetailViewModel {
             normalBudget: PlaybackEnvironment.current.shouldPreferConservativePlayback ? 0.18 : 0.12)
     }
     var playURLRecoveryTimeoutNanoseconds: UInt64 {
-        PlaybackEnvironment.current.shouldPreferConservativePlayback ? 6_500_000_000 : 6_000_000_000
+        PlaybackEnvironment.current.shouldPreferConservativePlayback ? 9_000_000_000 : 7_500_000_000
     }
     var playURLFullRecoveryTimeoutNanoseconds: UInt64 {
-        PlaybackEnvironment.current.shouldPreferConservativePlayback ? 10_000_000_000 : 8_500_000_000
+        PlaybackEnvironment.current.shouldPreferConservativePlayback ? 12_000_000_000 : 10_000_000_000
     }
     func retryPlayURL() async {
         guard !isPlaybackTerminatedForNavigation else { return }

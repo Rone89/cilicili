@@ -85,26 +85,33 @@ final class RealDeviceTop3OptimizationsTests: XCTestCase {
             urlCount: 3, environment: normalCellular)
         XCTAssertTrue(cellularPolicy.fetchStrategy.isFastFallback)
         XCTAssertEqual(cellularPolicy.remoteRequestPolicy.firstFallbackDelayNanoseconds, 220_000_000)
-        XCTAssertEqual(cellularPolicy.remoteRequestPolicy.smallRangeTimeout, 1.15, accuracy: 0.001)
-        XCTAssertEqual(cellularPolicy.remoteRequestPolicy.largeRangeTimeout, 1.5, accuracy: 0.001)
+        XCTAssertEqual(cellularPolicy.remoteRequestPolicy.smallRangeTimeout, 2.8, accuracy: 0.001)
+        XCTAssertEqual(cellularPolicy.remoteRequestPolicy.largeRangeTimeout, 4.0, accuracy: 0.001)
         XCTAssertEqual(cellularPolicy.remoteRequestPolicy.attempts, 1)
+        let singleURLCellular = HLSRemoteByteRangeRequestPolicy.cellularStartupIndex(urlCount: 1)
+        XCTAssertEqual(singleURLCellular.attempts, 2)
+        XCTAssertEqual(singleURLCellular.smallRangeTimeout, 2.8, accuracy: 0.001)
+        XCTAssertEqual(singleURLCellular.largeRangeTimeout, 4.0, accuracy: 0.001)
         let wifi = PlaybackEnvironment(
             networkClass: .wifi, isLowPowerModeEnabled: false, isThermallyConstrained: false, thermalPressure: .nominal)
         let wifiPolicy = HLSRemoteByteRangeRequestPolicy.bootstrapFetchPolicy(urlCount: 3, environment: wifi)
         XCTAssertTrue(wifiPolicy.fetchStrategy.isFastFallback)
         XCTAssertEqual(wifiPolicy.remoteRequestPolicy.firstFallbackDelayNanoseconds, 18_000_000)
+        XCTAssertEqual(wifiPolicy.remoteRequestPolicy.smallRangeTimeout, 2.0, accuracy: 0.001)
+        XCTAssertEqual(wifiPolicy.remoteRequestPolicy.largeRangeTimeout, 3.0, accuracy: 0.001)
         let lowPowerCellular = PlaybackEnvironment(
             networkClass: .cellular, isLowPowerModeEnabled: true, isThermallyConstrained: false,
             thermalPressure: .nominal)
         let constrainedPolicy = HLSRemoteByteRangeRequestPolicy.bootstrapFetchPolicy(
             urlCount: 3, environment: lowPowerCellular)
         XCTAssertFalse(constrainedPolicy.fetchStrategy.isFastFallback)
+        XCTAssertEqual(constrainedPolicy.remoteRequestPolicy.smallRangeTimeout, 2.8, accuracy: 0.001)
         let lowDataMode = PlaybackEnvironment(
             networkClass: .constrained, isLowPowerModeEnabled: false, isThermallyConstrained: false,
             thermalPressure: .nominal)
-        XCTAssertFalse(
-            HLSRemoteByteRangeRequestPolicy.bootstrapFetchPolicy(urlCount: 3, environment: lowDataMode).fetchStrategy
-                .isFastFallback)
+        let lowDataPolicy = HLSRemoteByteRangeRequestPolicy.bootstrapFetchPolicy(urlCount: 3, environment: lowDataMode)
+        XCTAssertFalse(lowDataPolicy.fetchStrategy.isFastFallback)
+        XCTAssertEqual(lowDataPolicy.remoteRequestPolicy.smallRangeTimeout, 2.8, accuracy: 0.001)
     }
     func testPendingWaiterTimeoutAndRaceReturnPromptlyWithoutBlockingOnSlowExistingTask() async throws {
         let slowForTimeout = Task<String, Error> {

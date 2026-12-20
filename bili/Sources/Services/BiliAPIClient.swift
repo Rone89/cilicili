@@ -212,14 +212,28 @@ actor BiliAPIClientState {
     private var playURLFailureCache: [String: CachedPlayURLFailure] = [:]
     private var playURLRequestTasks: [PendingPlayURLRequestKey: PendingPlayURLRequest] = [:]
     private var playURLStageTasks: [String: PendingPlayURLStageRequest] = [:]
-    func freshCachedWBIKeys() -> WBIKeys? {
-        if let keys = cachedWBIKeys, let date = cachedWBIKeysDate, Date().timeIntervalSince(date) < 12 * 60 * 60 {
-            return keys
+    nonisolated static func isCachedWBIKeyFresh(storedAt: Date, now: Date = Date()) -> Bool {
+        let age = now.timeIntervalSince(storedAt)
+        guard age >= 0, age < 12 * 60 * 60 else { return false }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Asia/Shanghai") ?? TimeZone(secondsFromGMT: 8 * 3600)!
+        return calendar.isDate(storedAt, inSameDayAs: now)
+    }
+    func freshCachedWBIKeys(now: Date = Date()) -> WBIKeys? {
+        if let keys = cachedWBIKeys, let date = cachedWBIKeysDate {
+            if Self.isCachedWBIKeyFresh(storedAt: date, now: now) {
+                return keys
+            }
+            cachedWBIKeys = nil
+            cachedWBIKeysDate = nil
         }
         guard let data = UserDefaults.standard.data(forKey: Self.persistedWBIKeysKey),
-            let persisted = try? JSONDecoder.bili.decode(PersistedWBIKeys.self, from: data),
-            Date().timeIntervalSince(persisted.storedAt) < 12 * 60 * 60
+            let persisted = try? JSONDecoder.bili.decode(PersistedWBIKeys.self, from: data)
         else { return nil }
+        guard Self.isCachedWBIKeyFresh(storedAt: persisted.storedAt, now: now) else {
+            UserDefaults.standard.removeObject(forKey: Self.persistedWBIKeysKey)
+            return nil
+        }
         cachedWBIKeys = persisted.keys
         cachedWBIKeysDate = persisted.storedAt
         return persisted.keys
