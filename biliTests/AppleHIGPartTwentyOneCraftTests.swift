@@ -5,10 +5,10 @@ import XCTest
 @testable import bili
 
 final class AppleHIGPartTwentyOneCraftTests: XCTestCase {
-    func testTopScrollEdgePolicyUsesSoftBlurWithHiddenRootBarAndAutomaticSheetBar() {
-        XCTAssertTrue(
+    func testTopScrollEdgePolicyUsesAutomaticRootAndSoftSheetWithMatchingBarBackground() {
+        XCTAssertFalse(
             TopScrollEdgePolicy.usesSoftTopScrollEdge(inSheetContainer: false),
-            "Root and pushed full-screen pages should use `.soft` top scroll edge (Scheme B)"
+            "Root and pushed full-screen pages should use `.automatic` top scroll edge"
         )
         XCTAssertTrue(
             TopScrollEdgePolicy.hidesNavigationBarBackground(inSheetContainer: false),

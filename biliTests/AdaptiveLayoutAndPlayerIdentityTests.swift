@@ -1489,10 +1489,10 @@ import XCTest
             DynamicGridCardMetrics.metadataRowHeight(for: .accessibility2),
             DynamicGridCardMetrics.metadataRowHeight(for: .large))
     }
-    func testTopScrollEdgePolicyUsesSoftBlurOnRootAndSheetWhileKeepingRootBarHidden() {
-        XCTAssertTrue(
+    func testTopScrollEdgePolicyUsesAutomaticOnRootAndSoftOnSheetWhileKeepingRootBarHidden() {
+        XCTAssertFalse(
             TopScrollEdgePolicy.usesSoftTopScrollEdge(inSheetContainer: false),
-            "Root and pushed full-screen pages now use `.soft` top progressive blur (Scheme B)")
+            "Root and pushed full-screen pages should use `.automatic` top scroll edge")
         XCTAssertTrue(
             TopScrollEdgePolicy.hidesNavigationBarBackground(inSheetContainer: false),
             "Root and pushed full-screen pages must keep `.toolbarBackground(.hidden, for: .navigationBar)`")

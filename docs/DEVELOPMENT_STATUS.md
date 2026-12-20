@@ -17,6 +17,16 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.3）
 
+### 本轮更新（2026-12-21：主页面与常规 push 页顶部滚动边缘改回 `.automatic`，Sheet 保留 `.soft`，Build 1105）
+- **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1105`。
+- **已实现改动**：
+  1. **还原主页面顶部边缘为 `.automatic`**（`bili/Sources/App/LiquidGlassTabBar.swift`）：`TopScrollEdgePolicy.usesSoftTopScrollEdge(inSheetContainer:)` 改回返回 `prefersSoftTopScrollEdgeEffect`，使首页、动态、直播、每日必看、搜索、我的、UP 空间及常规 push 页顶部恢复 `.scrollEdgeEffectStyle(.automatic, for: .top)`（继续保留 `.toolbarBackground(.hidden, for: .navigationBar)`），Sheet 弹层容器继续保留 `.soft` + `.toolbarBackground(.automatic)`。
+  2. **同步单元测试断言**（`biliTests/AdaptiveLayoutAndPlayerIdentityTests.swift`、`biliTests/AppleHIGPartTwentyOneCraftTests.swift`）：更新两处 `TopScrollEdgePolicy` 用例断言主页面返回 `false`（`.automatic`）、Sheet 容器返回 `true`（`.soft`）。
+- **已验证结果**（共享 `Xcode-27` 缓存）：
+  - **单元测试**（`iPhone Duo`，iOS 27.1，`04780036-FD65-4893-BEC1-1401DD821C06`）：`AppleHIGPartTwentyOneCraftTests`（4/4）与 `AdaptiveLayoutAndPlayerIdentityTests/testTopScrollEdgePolicyUsesAutomaticOnRootAndSoftOnSheetWhileKeepingRootBarHidden`（1/1）共 **5/5 PASSED**（`TEST_EXIT=0`）。
+  - **真机 Release 构建与无线安装**（`RCe2027`，`iPhone 18 Pro Max`，`00008160-001C311028434036`）：无签名构建通过（`BUILD_EXIT=0`），使用 `~/Desktop/18pm证书`（`G933USCY46`）按 `nsk-1695.v-team.cn` 重签并通过 `codesign --verify --deep --strict` 校验，已原地无线安装并拉起 `2.2.3 (1105)`。
+- **待设备验收**：真机首页/动态/直播/搜索在浅色与深色模式下滚动过状态栏与顶栏控件时的实际观感对比，以及 Sheet 弹层 `.soft` 顶部边缘表现。
+
 ### 本轮更新（2026-12-21：播放起播稳定性加固 —— WBI 跨日与 -352 刷新、弱网超时放宽与首帧超时换 CDN，Build 1104）
 - **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1104`。
 - **已实现改动**：
