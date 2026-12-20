@@ -53,6 +53,7 @@ struct FavoriteFolderSelectionSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.appThemeTintColor) private var appTintColor
     @Environment(\.appThemeTintFillColor) private var appTintFillColor
+    @Environment(\.appThemeSoftBadgeTextColor) private var softBadgeTextColor
     @Environment(\.videoDetailSplitSheetDismiss) private var splitSheetDismiss
     @State private var selectedFolderIDs = Set<Int>()
     @State private var didInitializeSelection = false
@@ -85,13 +86,23 @@ struct FavoriteFolderSelectionSheet: View {
                     if isSaving || store.isMutatingInteraction {
                         ProgressView().controlSize(.small).accessibilityLabel("正在保存收藏夹")
                     } else {
-                        Button(role: submitPresentation.isDestructive ? .destructive : nil, action: saveSelection) {
-                            Text(submitPresentation.title).fontWeight(.semibold)
+                        if submitPresentation.isDestructive {
+                            Button(role: .destructive, action: saveSelection) {
+                                Text(submitPresentation.title).fontWeight(.semibold)
+                            }
+                            .buttonStyle(.bordered)
+                            .tint(.red)
+                            .disabled(!submitPresentation.isEnabled)
+                            .accessibilityIdentifier("video.favoriteFolders.save")
+                        } else {
+                            Button(action: saveSelection) {
+                                Text(submitPresentation.title).fontWeight(.semibold)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(appTintFillColor)
+                            .disabled(!submitPresentation.isEnabled)
+                            .accessibilityIdentifier("video.favoriteFolders.save")
                         }
-                        .buttonStyle(.borderedProminent)
-                        .tint(submitPresentation.isDestructive ? .red : appTintFillColor)
-                        .disabled(!submitPresentation.isEnabled)
-                        .accessibilityIdentifier("video.favoriteFolders.save")
                     }
                 }
                 .onAppear {
@@ -110,13 +121,13 @@ struct FavoriteFolderSelectionSheet: View {
             Section {
                 HStack(spacing: 10) {
                     ProgressView()
-                    Text("正在读取收藏夹").foregroundStyle(.secondary)
+                    Text("正在加载收藏夹").foregroundStyle(.secondary)
                 }
             }
         } else if store.favoriteFolders.isEmpty, case .failed(let message) = store.favoriteFolderState {
             Section {
                 ContentUnavailableView {
-                    Label("无法读取收藏夹", systemImage: "exclamationmark.circle")
+                    Label("无法加载收藏夹", systemImage: "exclamationmark.circle")
                 } description: {
                     Text(message)
                 } actions: {
@@ -134,7 +145,7 @@ struct FavoriteFolderSelectionSheet: View {
                         Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.red).accessibilityHidden(true)
                         Text(saveErrorMessage).font(.footnote).foregroundStyle(.red)
                         Spacer(minLength: 4)
-                        Button("重试", action: saveSelection).font(.footnote.weight(.semibold)).tint(appTintColor)
+                        Button("重试", action: saveSelection).font(.footnote.weight(.semibold)).tint(softBadgeTextColor)
                     }
                 }
             }

@@ -52,7 +52,7 @@ nonisolated enum VideoDetailActionCountBadgePolicy {
     static let usesCornerBadgeOnCircularButtons = true
     static let placesGlassBadgesOutsideGlassContainer = true
     static let usesBorderStroke = false
-    static let fontSize: CGFloat = 10.5
+    static let fontSize: CGFloat = 11.0
     static let minimumHeight: CGFloat = 16.5
     static let minimumWidth: CGFloat = 18
     static let primaryShadowRadius: CGFloat = 2.5
@@ -388,7 +388,7 @@ struct VideoDetailMoreMenu: View {
         if !sessionStore.isLoggedIn { return "登录后使用稍后再看" }
         if isBusy { return "正在更新稍后再看…" }
         if isLoading { return "稍后再看" }
-        guard loadedIdentity == identity, let isAdded else { return "重新读取稍后再看状态" }
+        guard loadedIdentity == identity, let isAdded else { return "刷新稍后再看状态" }
         return isAdded ? "从稍后再看移除" : "添加到稍后再看"
     }
     private func performWatchLaterAction() {
@@ -548,7 +548,7 @@ struct VideoDetailActionStrip: View, Equatable {
                 foregroundStyle: iconForegroundStyle(model.isCoined, usesPlain: usesPlain),
                 tint: iconTint(model.isCoined, usesPlain: usesPlain),
                 disabled: model.isMutatingCoin,
-                usesPlain: usesPlain, blocksTouches: model.coinCount >= 2,
+                usesPlain: usesPlain, blocksTouches: false,
                 accessibilityValue: VideoDetailCoinAccessibilityPolicy.coinAccessibilityValue(
                     badgeText: coinBadge, userCoinCount: model.coinCount),
                 interItemSpacing: layout.actionSpacing,
@@ -678,7 +678,7 @@ struct VideoDetailActionStrip: View, Equatable {
             VideoOwnerRouteLink(owner: owner) { Label("个人空间", systemImage: "person.crop.rectangle") }
                 .accessibilityIdentifier("video.detail.ownerMenu.space")
             Button(action: onFollow) {
-                Label(isFollowing ? "已关注" : "关注", systemImage: isFollowing ? "checkmark" : "person.badge.plus")
+                Label(isFollowing ? "取消关注" : "关注", systemImage: isFollowing ? "person.badge.minus" : "person.badge.plus")
             }.disabled(model.isMutatingFollow).accessibilityHint(isFollowing ? "取消关注这位 UP 主" : "关注这位 UP 主")
                 .accessibilityIdentifier("video.detail.ownerMenu.follow")
         } label: {
@@ -1074,7 +1074,7 @@ struct VideoDetailResolvedInfoContent: View {
     @ViewBuilder private func expandedDetailContent(presentation: VideoDetailInfoPresentation) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             if presentation.isChargingExclusive {
-                supplementaryChip(text: "充电专属", systemImage: "bolt.fill", tint: appTintColor)
+                supplementaryChip(text: "充电专属", systemImage: "bolt.fill")
             }
             if presentation.hasDescriptionContent {
                 BiliLinkedText(

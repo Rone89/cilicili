@@ -17,6 +17,31 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.3）
 
+### 本轮更新（2026-12-20：播放详情页 Apple HIG 与 Taste Skill 优化，Build 1081）
+- **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，基于 `main` `5941e729`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1081`。
+- **已实现改动**（22 个文件，净增 11 行）：
+  1. **对比度、字号与无障碍修复**：
+     - `CommentPalette.tertiaryMetaUI`（`FeedTypography.swift`）：浅色透明度 `0.56 → 0.74`（增强对比度 `0.86`）、深色 `0.52 → 0.66`（增强 `0.82`），浅色对比度从 `2.99:1` 提升至 `4.72:1`（`#F2F2F7`）/ `5.02:1`（`#FFFFFF`），深色 `#1C1C1E` 达 `6.92:1`。
+     - 操作栏角标字号 `10.5 → 11.0pt`（`VideoDetailInfoAndActionStrip.swift`）；移除投币满 2 枚时的 `blocksTouches` 静默吞点击，触控与 VoiceOver 一致。
+     - `completedWatchColor`（`VideoDetailEpisodeAndPageSelection.swift`）改为动态高对比绿 `#1B7A37` / `#14622B`（浅色对比度 `4.84:1`–`5.40:1`），PGC `.failed` 分支保留标题与操作栏；选集前后切换按钮热区扩至 `40×40pt`（视觉 `34pt` / 间距 `8pt`）。
+     - UIKit 评论列表 `"继续下滑或轻点加载更多评论"` 改为语义 `Button`（`VideoDetailCommentsTableViewHost.swift`）。
+     - `VideoFullscreenPresentation.swift` 全部 5 处进退场/拖拽回弹动画接入 `UIAccessibility.isReduceMotionEnabled`；`PlayerCastSheet.swift` 左边缘手势回弹接入 Reduce Motion；横屏设置浮层（`VideoDetailPlaybackSettingsMenu.swift`）补齐遮罩标签、`.isModal` 与 `.escape` 退出；分栏 Inspector（`VideoDetailView.swift`）补齐 `.isModal`、`.escape` 与 `reduceMotion`；顶部 Toast 改读窗口顶部安全区并适配读屏 `5s` 停留。
+     - 破坏性「取消收藏」主按钮（`FavoriteFolderSelectionSheet.swift`）由 `.borderedProminent` 改为 `.bordered`，小字重试按钮改用 `appThemeSoftBadgeTextColor`。
+  2. **投屏退出语义、Liquid Glass 减法与菜单去重**：
+     - `PlayerCastSheet.swift`：左上返回与右上关闭改为非破坏性 `closeSheet()`（保持后台投屏不断流），控制台与菜单仅保留单一「结束投屏」语义。
+     - `VideoDetailShellSurfaceHost.swift`：全屏顶部状态栏时间·电量移除玻璃底座仅留微阴影文字（分隔符 `.accessibilityHidden(true)`），播放器浮层控件升级为 `.biliPlayerLegibleClearGlass`（0.35 暗衬底），`gear` 统一为等尺寸 `gearshape`；听视频封面遮罩 `0.52 → 0.66`、`ownerName` 白度 `0.76 → 0.90`（`6.27:1`）、定时胶囊改深底 `0.36`（`11.03:1`）。
+     - `VideoDetailPlaybackSettingsMenu.swift`：听视频模式移除快捷磁贴下方重复的 `音质 / 播放列表 / 定时关闭` 列表行。
+     - `VideoDetailShellContentView.swift`：柔化双栏底部输入栏后方渐变遮罩透明度（`0.96 → 0.76`）。
+  3. **徽章降噪与文案统一**：
+     - 选集卡 `"合集/分集"` 与进度文字去粉底胶囊改为中性脚注；`"充电专属"`、`"置顶"`、`"UP主觉得很赞"` 改为中性灰阶。
+     - 统一文案：`详情 → 简介`、`加入评论大军…… → 写评论…`、`已关注（取消关注操作）→ 取消关注`、`搜索分集 → 搜索<分P/合集/分集>`、`播放队列 → 播放列表`、`生成评论/对话链分享卡 / 保存卡片 → 分享评论/对话链卡片`、`正在/无法读取收藏夹 → 正在/无法加载收藏夹`、`重新读取稍后再看状态 → 刷新稍后再看状态`、`AV 号/UID/播放地址` 替换为面向用户文案。
+  4. **同步测试断言**：更新 `AdaptiveLayoutAndPlayerIdentityTests`、`AppleHIGPartFifteenCraftTests`、`AppleHIGPartThirteenCraftTests`、`CommentSortControlTests`、`CommentPhaseThreeEnhancementTests` 中的旧文案与旧透明度断言。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1081`，`iPad Pro 13-inch (M5) Temp` iOS 27.0，`-parallel-testing-enabled NO`）：
+  - 首轮 11 组测试 **154/160 PASSED**（6 处失败中 4 处为上述旧断言已同步更新；其余 2 处位于未改动的 `CommentPhaseThreeEnhancementTests/testCommentReplyPreviewHydrationPolicyAndHydrator`，`requestCount` 返回 `2` 而非 `1`，为既有/并发预存在问题；注：首轮 `xcodebuild` 在输出汇总后挂起于 `.xcresult` 收尾，已手动终止）。
+  - 增量重跑已更新测试套件（`AppleHIGPartThirteenCraftTests` + `CommentPhaseThreeEnhancementTests/testUpLikedCardLabelDeduplicationAndCommentPaletteDynamicColors`）：**5/5 PASSED**（`TEST_EXIT=0`，`** TEST SUCCEEDED **`）。
+- **待设备验收**：
+  - 待在 `iPhone` 与 `iPad` 模拟器/真机上实拍复核浅色/深色模式下的透明玻璃 0.35 暗衬底、全屏状态栏去玻璃观感、听视频白封面可读性、双栏评论底部渐变衔接、投屏非破坏返回及选集卡减法效果；并可按需另行排查 `testCommentReplyPreviewHydrationPolicyAndHydrator` 请求次数为 `2` 的原因。
+
 ### 本轮更新（2026-12-20：iPad 全屏网格布局限制为竖屏 3 列、横屏 4 列，Build 1080）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1080`。
 - **已实现改动**（严格按 `userInterfaceIdiom == .pad || min(width, height) >= 700` 限定 iPad 全屏画布，不影响普通 iPhone、`669×951` 的 iPhone Duo 及宽列表行 `listCardColumnCount`）：

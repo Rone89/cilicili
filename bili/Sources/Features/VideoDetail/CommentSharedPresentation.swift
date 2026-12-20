@@ -79,8 +79,8 @@ enum CommentInteractionSettings {
 @MainActor enum CommentCopyAction { static func copy(_ text: String) { UIPasteboard.general.string = text } }
 
 nonisolated enum CommentContextMenuPolicy {
-    static let saveCommentShareCardTitle = "生成评论分享卡"
-    static let saveThreadShareCardTitle = "生成对话链分享卡"
+    static let saveCommentShareCardTitle = "分享评论卡片"
+    static let saveThreadShareCardTitle = "分享对话链卡片"
     static let saveCommentShareCardSymbol = "photo.badge.arrow.down"
     static let saveThreadShareCardSymbol = "rectangle.stack"
 }
@@ -2085,7 +2085,7 @@ struct CommentShareCardSheet: View {
                     }.frame(maxWidth: .infinity)
                 }
             }.background(Color(uiColor: .systemGroupedBackground))
-                .navigationTitle(payload.comments.count > 1 ? "保存对话链卡片" : "保存评论卡片")
+                .navigationTitle(payload.comments.count > 1 ? "分享对话链卡片" : "分享评论卡片")
                 .navigationBarTitleDisplayMode(.inline)
                 .softTopScrollEdgeContainer()
                 .nativeBottomScrollEdgeBlur(isEnabled: false)
@@ -2268,21 +2268,19 @@ struct CommentSheetSectionBand: View {
 }
 
 struct CommentPinnedBadge: View {
-    @Environment(\.appThemeTintColor) private var appTintColor
     var body: some View {
-        Text("置顶").font(.caption2.weight(.semibold)).foregroundStyle(appTintColor).padding(.horizontal, 5).padding(
-            .vertical, 1.5
-        ).background(appTintColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+        Text("置顶").font(.caption2.weight(.semibold)).foregroundStyle(CommentPalette.secondaryMeta)
+            .padding(.horizontal, 5).padding(.vertical, 1.5)
+            .background(Color(uiColor: .secondarySystemFill), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
             .accessibilityLabel("置顶评论")
     }
 }
 
 struct CommentUpLikedBadge: View {
-    @Environment(\.appThemeTintColor) private var appTintColor
     var body: some View {
-        Text("UP主觉得很赞").font(.caption2.weight(.medium)).foregroundStyle(appTintColor).padding(.horizontal, 7).padding(
-            .vertical, 2.5
-        ).background(appTintColor.opacity(0.1), in: Capsule())
+        Text("UP主觉得很赞").font(.caption2.weight(.medium)).foregroundStyle(CommentPalette.secondaryMeta)
+            .padding(.horizontal, 7).padding(.vertical, 2.5)
+            .background(Color(uiColor: .secondarySystemFill), in: Capsule())
     }
 }
 

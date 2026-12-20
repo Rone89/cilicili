@@ -1267,10 +1267,16 @@ private struct CommentsTableFooterContent: View {
                 .buttonStyle(.plain)
                 .accessibilityHint(message)
             case .loadMore:
-                Text("继续下滑加载更多评论").font(.caption).foregroundStyle(CommentPalette.tertiaryMeta).frame(
-                    maxWidth: .infinity, minHeight: 44
-                ).padding(.vertical, 12).contentShape(Rectangle()).onTapGesture(perform: loadMore)
-                    .accessibilityIdentifier("comments.loadMore")
+                Button(action: loadMore) {
+                    Text("继续下滑或轻点加载更多评论")
+                        .font(.caption)
+                        .foregroundStyle(CommentPalette.tertiaryMeta)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .padding(.vertical, 12)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("comments.loadMore")
             case .loadingFolded:
                 InlineLoadingStateView(title: "正在展开折叠评论").padding(.vertical, 10)
             case .expandFolded(let title):

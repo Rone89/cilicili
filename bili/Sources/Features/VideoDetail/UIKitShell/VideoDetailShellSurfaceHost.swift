@@ -374,8 +374,8 @@ struct VideoDetailFullscreenClockStatus: View {
 struct VideoDetailFullscreenBatteryStatus: View {
     @StateObject private var battery = VideoDetailStatusBatteryMonitor()
     private var batteryTint: Color {
-        if battery.isCharging { return Color(red: 0.20, green: 0.78, blue: 0.35) }
-        if let level = battery.batteryLevel, level <= 0.2 { return Color(red: 1.0, green: 0.23, blue: 0.19) }
+        if battery.isCharging { return Color(red: 0.45, green: 0.94, blue: 0.56) }
+        if let level = battery.batteryLevel, level <= 0.2 { return Color(red: 1.0, green: 0.48, blue: 0.45) }
         return .white
     }
     private var batterySymbol: String {
@@ -3022,7 +3022,7 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
             NavigationStack {
                 SurfaceOnlyVideoListenQueuePage(
                     detailViewModel: detailViewModel, closeSheet: { isVideoListenQueuePresented = false }
-                ).appNativeSheetRootChrome(title: "播放队列") {
+                ).appNativeSheetRootChrome(title: "播放列表") {
                     isVideoListenQueuePresented = false
                 }
             }.videoDetailBelowPlayerSheetDetents(fallback: [.medium, .large]).presentationDragIndicator(.visible)
@@ -3493,7 +3493,7 @@ private struct VideoListenArtworkLayer: View {
             ZStack {
                 Color.black
                 backgroundArtwork.frame(width: proxy.size.width, height: proxy.size.height).clipped()
-                Color.black.opacity(0.52)
+                Color.black.opacity(0.66)
                 if proxy.size.height < 280 { compactContent(in: proxy.size) } else { regularContent(in: proxy.size) }
             }
         }.clipped().accessibilityElement(children: .ignore).accessibilityLabel(accessibilitySummary)
@@ -3557,7 +3557,7 @@ private struct VideoListenArtworkLayer: View {
                 sleepTimerPassiveBadge
             }
             Text(video.title).font(.headline).foregroundStyle(.white).multilineTextAlignment(textAlignment).lineLimit(2)
-            Text(ownerName).font(.subheadline).foregroundStyle(.white.opacity(0.76)).lineLimit(1)
+            Text(ownerName).font(.subheadline).foregroundStyle(.white.opacity(0.90)).lineLimit(1)
         }
     }
     @ViewBuilder private var sleepTimerPassiveBadge: some View {
@@ -3568,18 +3568,20 @@ private struct VideoListenArtworkLayer: View {
                     systemImage: "moon.zzz.fill"
                 )
                 .font(.caption2.monospacedDigit().weight(.semibold))
-                .foregroundStyle(.white.opacity(0.92))
+                .foregroundStyle(.white.opacity(0.96))
                 .padding(.horizontal, 7)
                 .padding(.vertical, 2.5)
-                .background(Color.white.opacity(0.16), in: Capsule())
+                .background(Color.black.opacity(0.36), in: Capsule())
+                .overlay { Capsule().strokeBorder(Color.white.opacity(0.22), lineWidth: 0.6) }
             }
         } else if sleepTimerOption == .endOfCurrent {
             Label("播完当前暂停", systemImage: "moon.zzz.fill")
                 .font(.caption2.weight(.semibold))
-                .foregroundStyle(.white.opacity(0.92))
+                .foregroundStyle(.white.opacity(0.96))
                 .padding(.horizontal, 7)
                 .padding(.vertical, 2.5)
-                .background(Color.white.opacity(0.16), in: Capsule())
+                .background(Color.black.opacity(0.36), in: Capsule())
+                .overlay { Capsule().strokeBorder(Color.white.opacity(0.22), lineWidth: 0.6) }
         }
     }
     private var ownerName: String {
@@ -3683,7 +3685,7 @@ private struct SurfaceOnlyUIKitMoreControlsButton: UIViewRepresentable {
         }
         iconView.image = UIImage(
             systemName: systemImageName,
-            withConfiguration: UIImage.SymbolConfiguration(pointSize: metrics.iconSize + 3, weight: .semibold))
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: metrics.iconSize, weight: .semibold))
     }
     private static let iconViewTag = 1_634_081
     final class Coordinator {
@@ -3724,7 +3726,7 @@ private struct VideoDetailLeadingMediaControlsGroup: View {
                     selectPlayVariant: selectPlayVariant)
                 Color.white.opacity(0.28).frame(width: 0.5, height: metrics.controlHeight * 0.44)
                 subtitleButton.frame(width: metrics.controlHeight, height: metrics.controlHeight)
-            }.padding(.horizontal, 4).biliPlayerClearGlass(interactive: true, in: Capsule())
+            }.padding(.horizontal, 4).biliPlayerLegibleClearGlass(interactive: true, in: Capsule())
                 .biliPlayerExpandedHitTarget(metrics: metrics)
         } else {
             HStack(spacing: metrics.controlSpacing) {
@@ -3736,7 +3738,7 @@ private struct VideoDetailLeadingMediaControlsGroup: View {
                 }
                 if showsSubtitle {
                     subtitleButton.frame(width: metrics.controlHeight, height: metrics.controlHeight)
-                        .biliPlayerClearGlass(interactive: true, in: Circle()).biliPlayerExpandedHitTarget(
+                        .biliPlayerLegibleClearGlass(interactive: true, in: Circle()).biliPlayerExpandedHitTarget(
                             metrics: metrics)
                 }
             }
@@ -3767,15 +3769,15 @@ private struct VideoDetailTrailingDanmakuAndMoreControlsGroup: View {
                     width: metrics.controlHeight, height: metrics.controlHeight)
                 Color.white.opacity(0.28).frame(width: 0.5, height: metrics.controlHeight * 0.44)
                 SurfaceOnlyUIKitMoreControlsButton(
-                    metrics: metrics, systemImageName: "gear", onPressBegan: onMorePressBegan,
+                    metrics: metrics, systemImageName: "gearshape", onPressBegan: onMorePressBegan,
                     onPressEnded: onMorePressEnded, action: onMoreAction
                 ).frame(width: metrics.controlHeight, height: metrics.controlHeight).accessibilityLabel("更多播放设置")
-            }.padding(.horizontal, 4).biliPlayerClearGlass(interactive: true, in: Capsule())
+            }.padding(.horizontal, 4).biliPlayerLegibleClearGlass(interactive: true, in: Capsule())
                 .biliPlayerExpandedHitTarget(metrics: metrics)
         } else {
             SurfaceOnlyUIKitSendDanmakuButton(metrics: metrics, action: onOpenDanmakuComposer).frame(
                 width: metrics.controlHeight, height: metrics.controlHeight
-            ).biliPlayerClearGlass(interactive: true, in: Circle()).biliPlayerExpandedHitTarget(metrics: metrics)
+            ).biliPlayerLegibleClearGlass(interactive: true, in: Circle()).biliPlayerExpandedHitTarget(metrics: metrics)
         }
     }
 }
@@ -3790,21 +3792,21 @@ private struct VideoDetailFullscreenStatusBarView: View {
             if !title.isEmpty {
                 Text(title).font(.system(size: metrics.controlHeight >= 40 ? 14 : 13, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.98)).lineLimit(1).truncationMode(.tail).shadow(
-                        color: .black.opacity(0.40), radius: 2, y: 1
-                    ).padding(.horizontal, 12).frame(height: capsuleHeight).biliPlayerClearGlass(
+                        color: .black.opacity(0.45), radius: 2, y: 1
+                    ).padding(.horizontal, 12).frame(height: capsuleHeight).biliPlayerLegibleClearGlass(
                         interactive: false, in: Capsule()
                     ).allowsHitTesting(false)
             }
             Spacer(minLength: 8)
             HStack(spacing: 10) {
                 PlayerCastOverlayButton(diameter: capsuleHeight, action: onOpenCast)
-                HStack(spacing: 8) {
+                HStack(spacing: 6) {
                     VideoDetailFullscreenClockStatus()
-                    Text("·").font(.system(size: 13, weight: .bold)).foregroundStyle(.white.opacity(0.55))
+                    Text("·").font(.system(size: 13, weight: .bold)).foregroundStyle(.white.opacity(0.65))
+                        .accessibilityHidden(true)
                     VideoDetailFullscreenBatteryStatus()
-                }.padding(.horizontal, 12).frame(height: capsuleHeight).biliPlayerClearGlass(
-                    interactive: false, in: Capsule()
-                ).allowsHitTesting(false)
+                }.padding(.horizontal, 4).frame(height: capsuleHeight)
+                    .allowsHitTesting(false)
             }
         }.frame(maxWidth: metrics.maxChromeWidth ?? .infinity).frame(maxWidth: .infinity, alignment: .center)
             .biliLiquidGlassForeground(shadowOpacity: 0.20)

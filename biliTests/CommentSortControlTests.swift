@@ -19,7 +19,7 @@ final class CommentSortControlTests: XCTestCase {
         XCTAssertEqual(
             CommentSort.hot.shortSortLabel.count, CommentSort.time.shortSortLabel.count,
             "Short sort labels should have equal CJK character count to avoid horizontal jitter when toggling")
-        XCTAssertEqual(CommentComposerTriggerButton.placeholder, "加入评论大军……")
+        XCTAssertEqual(CommentComposerTriggerButton.placeholder, "写评论…")
         XCTAssertGreaterThanOrEqual(CommentComposerTriggerButton.minHeight, 40)
     }
     @MainActor func testCommentComposerAndSortControlMatchHeightAcrossDynamicTypeSizes() {

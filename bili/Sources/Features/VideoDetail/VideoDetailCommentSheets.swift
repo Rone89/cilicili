@@ -528,7 +528,7 @@ private struct CommentRepliesSheetContentHost: View {
             CommentErrorView(message: message) { Task { await reloadReplies(rootComment) } }.padding(.horizontal, pad)
                 .padding(.vertical, 16)
         } else if snapshot.replies.isEmpty {
-            EmptyStateView(title: "暂无回复", systemImage: "bubble.left.and.bubble.right", message: "这条评论还没有可展示的回复。")
+            EmptyStateView(title: "暂无回复", systemImage: "bubble.left.and.bubble.right", message: "还没有回复，来写第一条吧。")
                 .padding(.horizontal, pad).padding(.vertical, 16)
         } else {
             LazyVStack(alignment: .leading, spacing: 0) {
@@ -537,7 +537,7 @@ private struct CommentRepliesSheetContentHost: View {
                     let nodes = treeCoordinator.visibleNodes(
                         replies: snapshot.replies, rootID: rootComment.rpid, blockedMIDs: blockedAuthorMIDs)
                     if !nodes.isEmpty && nodes.allSatisfy({ $0.depth == 0 && !$0.hasChildren }) {
-                        Text("当前为树状视图（当前回复均为直接回复主评论，暂无嵌套分支）").font(.caption2).foregroundStyle(.secondary).padding(
+                        Text("树状视图（目前均为直接回复主评论）").font(.caption2).foregroundStyle(.secondary).padding(
                             .horizontal, pad
                         ).padding(.vertical, 6)
                     }

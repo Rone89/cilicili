@@ -63,7 +63,7 @@ enum VideoDetailContentPageMetrics { static let commentsTopPadding: CGFloat = 4 
 enum VideoDetailContentTab: String, CaseIterable, Identifiable {
     case detail, comments
     var id: Self { self }
-    var title: String { self == .detail ? "详情" : "评论" }
+    var title: String { self == .detail ? "简介" : "评论" }
     var pickerTitle: String { self == .detail ? "简介" : "评论" }
     var systemImage: String { self == .detail ? "text.alignleft" : "bubble.left.and.bubble.right" }
 }
@@ -566,6 +566,7 @@ struct VideoDetailCommentThreadSheetPresentation: Identifiable {
 }
 
 private struct VideoDetailSheetHostModifier: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject private var dependencies: AppDependencies
     @Environment(\.openVideoOwnerRouteAction) private var openVideoOwnerRoute
     let viewModel: VideoDetailViewModel
@@ -794,9 +795,11 @@ private struct VideoDetailSheetHostModifier: ViewModifier {
                             )
                         )
                         .shadow(color: .black.opacity(0.24), radius: 16, x: -4, y: 0)
-                        .transition(.move(edge: .trailing).combined(with: .opacity))
+                        .transition(reduceMotion ? .opacity : .move(edge: .trailing).combined(with: .opacity))
+                        .accessibilityAddTraits(.isModal)
+                        .accessibilityAction(.escape) { dismissAllInspectorSheets() }
                 }
-                .animation(.snappy(duration: 0.26, extraBounce: 0), value: isPresented)
+                .animation(reduceMotion ? nil : .snappy(duration: 0.26, extraBounce: 0), value: isPresented)
             }
         }
     }
@@ -1043,7 +1046,7 @@ private struct VideoDetailViewContentResolver: View {
                     .padding(.vertical, 9)
                     .biliGlassEffect(interactive: false, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                     .padding(.horizontal, 20)
-                    .padding(.top, 58)
+                    .padding(.top, max(UIApplication.shared.playbackDetailForegroundKeyWindow?.safeAreaInsets.top ?? 0, 8) + 8)
                     .transition(
                         reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity)
                     )
@@ -1130,7 +1133,8 @@ private struct VideoDetailViewContentResolver: View {
         danmakuToastMessage = message
         AccessibilityNotification.Announcement(message).post()
         danmakuToastTask = Task { @MainActor in
-            let durationMs = message.count > 18 ? 4_000 : 2_200
+            let assistive = UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning
+            let durationMs = assistive ? 5_000 : (message.count > 18 ? 4_000 : 2_200)
             try? await Task.sleep(for: .milliseconds(durationMs))
             guard !Task.isCancelled else { return }
             danmakuToastMessage = nil

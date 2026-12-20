@@ -868,7 +868,9 @@ nonisolated enum VideoFullscreenTransitionGeometry {
         }
 
         activePropertyAnimator?.stopAnimation(true)
-        let animator = UIViewPropertyAnimator(duration: 0.36, dampingRatio: 0.90) { [weak self] in
+        let animator = UIViewPropertyAnimator(
+            duration: UIAccessibility.isReduceMotionEnabled ? 0.01 : 0.36, dampingRatio: 0.90
+        ) { [weak self] in
             guard let self else { return }
             self.backdropView.alpha = 1
             self.stageClipView.frame = targetBounds
@@ -1151,7 +1153,9 @@ nonisolated enum VideoFullscreenTransitionGeometry {
             stageView.layoutIfNeeded()
         }
 
-        let animator = UIViewPropertyAnimator(duration: 0.34, dampingRatio: 0.90) { [weak self] in
+        let animator = UIViewPropertyAnimator(
+            duration: UIAccessibility.isReduceMotionEnabled ? 0.01 : 0.34, dampingRatio: 0.90
+        ) { [weak self] in
             guard let self else { return }
             self.backdropView.alpha = 1
             self.stageClipView.frame = targetBounds
@@ -1310,7 +1314,9 @@ nonisolated enum VideoFullscreenTransitionGeometry {
         )
 
         activePropertyAnimator?.stopAnimation(true)
-        let animator = UIViewPropertyAnimator(duration: 0.34, dampingRatio: 0.92) { [weak self] in
+        let animator = UIViewPropertyAnimator(
+            duration: UIAccessibility.isReduceMotionEnabled ? 0.01 : 0.34, dampingRatio: 0.92
+        ) { [weak self] in
             guard let self else { return }
             self.backdropView.alpha = keepsPortraitFeed ? 1 : 0
             self.stageClipView.transform = .identity
@@ -1354,7 +1360,9 @@ nonisolated enum VideoFullscreenTransitionGeometry {
         )
 
         activePropertyAnimator?.stopAnimation(true)
-        let animator = UIViewPropertyAnimator(duration: 0.34, dampingRatio: 0.92) { [weak self] in
+        let animator = UIViewPropertyAnimator(
+            duration: UIAccessibility.isReduceMotionEnabled ? 0.01 : 0.34, dampingRatio: 0.92
+        ) { [weak self] in
             guard let self else { return }
             self.backdropView.alpha = 0
             self.stageClipView.transform = .identity
@@ -1543,10 +1551,10 @@ nonisolated enum VideoFullscreenTransitionGeometry {
                 exitFullscreen()
             } else {
                 UIView.animate(
-                    withDuration: 0.30,
+                    withDuration: UIAccessibility.isReduceMotionEnabled ? 0.01 : 0.30,
                     delay: 0,
-                    usingSpringWithDamping: 0.86,
-                    initialSpringVelocity: 0.4,
+                    usingSpringWithDamping: UIAccessibility.isReduceMotionEnabled ? 1.0 : 0.86,
+                    initialSpringVelocity: UIAccessibility.isReduceMotionEnabled ? 0 : 0.4,
                     options: [.allowUserInteraction]
                 ) { [weak self] in
                     guard let self else { return }

@@ -1912,9 +1912,9 @@ struct VideoDetailSplitColumnBottomToolbar: View {
             LinearGradient(
                 stops: [
                     .init(color: VideoDetailTheme.background.opacity(0), location: 0),
-                    .init(color: VideoDetailTheme.background.opacity(0.48), location: 0.32),
-                    .init(color: VideoDetailTheme.background.opacity(0.86), location: 0.65),
-                    .init(color: VideoDetailTheme.background.opacity(0.96), location: 1),
+                    .init(color: VideoDetailTheme.background.opacity(0.24), location: 0.45),
+                    .init(color: VideoDetailTheme.background.opacity(0.58), location: 0.80),
+                    .init(color: VideoDetailTheme.background.opacity(0.76), location: 1),
                 ],
                 startPoint: .top,
                 endPoint: .bottom

@@ -25,7 +25,7 @@ struct VideoDetailPlayURLNotice: View {
                         Image(systemName: "exclamationmark.triangle.fill")
                             .foregroundStyle(.orange)
                             .accessibilityHidden(true)
-                        Text("播放地址加载失败")
+                        Text("视频加载失败")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.primary)
                     }
@@ -33,7 +33,7 @@ struct VideoDetailPlayURLNotice: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(3)
-                    retryButton(title: "重试加载播放地址", systemImage: "arrow.clockwise")
+                    retryButton(title: "重新加载视频", systemImage: "arrow.clockwise")
                 }
                 .padding(13)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -41,7 +41,7 @@ struct VideoDetailPlayURLNotice: View {
                     VideoDetailTheme.secondarySurface,
                     in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             case .idle where placeholderStore.isDetailLoaded:
-                retryButton(title: "加载播放地址", systemImage: "play.rectangle")
+                retryButton(title: "加载视频", systemImage: "play.rectangle")
             default: EmptyView()
             }
         } else if placeholderStore.selectedPlayVariant?.isPlayable == false {

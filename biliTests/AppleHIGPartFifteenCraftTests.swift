@@ -89,7 +89,7 @@ final class AppleHIGPartFifteenCraftTests: XCTestCase {
 
         let dynamicHeaderPlaceholder = CommentComposerAccessPolicy.resolvedComposerPlaceholder(
             replyCountText: BiliFormatters.compactCount(328), isInputDisabled: false)
-        XCTAssertEqual(dynamicHeaderPlaceholder, "328条评论，加入评论大军……")
+        XCTAssertEqual(dynamicHeaderPlaceholder, "328条评论，写评论…")
     }
 
     func testLiveFeedBadgeContextMenuAndLiveRoomAXOnlineAndRoomIDCopyPolicy() {

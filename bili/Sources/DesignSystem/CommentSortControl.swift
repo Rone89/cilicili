@@ -37,7 +37,7 @@ nonisolated enum CommentComposerAccessPolicy {
 }
 
 struct CommentComposerTriggerButton: View {
-    nonisolated static let placeholder = "加入评论大军……"
+    nonisolated static let placeholder = "写评论…"
     static let minHeight: CGFloat = CommentHeaderMetrics.controlMinHeight
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var replyCountText: String? = nil
