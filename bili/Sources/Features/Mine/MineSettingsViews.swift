@@ -428,15 +428,24 @@ struct RootTabSettingsView: View {
     var body: some View {
         Form {
             Section {
-                HStack(spacing: 12) {
-                    SwiftUI.Label(AppTab.home.settingsTitle, systemImage: AppTab.home.systemImage)
-                    Spacer(minLength: 8)
-                    Text("固定首位").font(.caption).foregroundStyle(.secondary)
-                }.accessibilityIdentifier("settings.rootTabs.home")
                 ForEach(reorderableVisibleTabs) { tab in
                     if isEditing {
-                        SwiftUI.Label(tab.settingsTitle, systemImage: tab.systemImage)
-                            .accessibilityIdentifier("settings.rootTabs.row.\(tab.rawValue)")
+                        if tab == .home {
+                            HStack(spacing: 12) {
+                                SwiftUI.Label(tab.settingsTitle, systemImage: tab.systemImage)
+                                Spacer(minLength: 8)
+                                Text("常驻").font(.caption).foregroundStyle(.secondary)
+                            }.accessibilityIdentifier("settings.rootTabs.row.\(tab.rawValue)")
+                        } else {
+                            SwiftUI.Label(tab.settingsTitle, systemImage: tab.systemImage)
+                                .accessibilityIdentifier("settings.rootTabs.row.\(tab.rawValue)")
+                        }
+                    } else if tab == .home {
+                        HStack(spacing: 12) {
+                            SwiftUI.Label(tab.settingsTitle, systemImage: tab.systemImage)
+                            Spacer(minLength: 8)
+                            Text("常驻").font(.caption).foregroundStyle(.secondary)
+                        }.accessibilityIdentifier("settings.rootTabs.home")
                     } else {
                         Toggle(isOn: visibilityBinding(tab)) {
                             SwiftUI.Label(tab.settingsTitle, systemImage: tab.systemImage)
@@ -459,7 +468,7 @@ struct RootTabSettingsView: View {
             } header: {
                 MineSettingsSectionHeader(
                     "已显示（\(visibleTabs.count)/\(AppTab.maxVisibleTabCount)）",
-                    info: "底部 TabBar 最多显示 \(AppTab.maxVisibleTabCount) 个页面。首页固定在首位；点右上角「编辑」可拖动调整中间页面的顺序；搜索开启时固定在右侧独立搜索位。"
+                    info: "底部 TabBar 最多显示 \(AppTab.maxVisibleTabCount) 个页面。首页常驻显示，不再固定在首位；点右上角「编辑」可拖动调整页面顺序；搜索开启时固定在右侧独立搜索位。"
                 )
             }
             if !hiddenTabs.isEmpty {

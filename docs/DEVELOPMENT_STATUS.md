@@ -17,6 +17,15 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.3）
 
+### 本轮更新（2026-12-20：底部 Tab 设置取消“首页固定首位”，仅改代码未编译，Build 保持 1087）
+- **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；按用户要求**只改代码不编译**，未递增 `CURRENT_PROJECT_VERSION`（仍为 `1087`）。
+- **已实现改动**（仅代码修改，保留 `.home` 常驻不可隐藏，以零侵入兼容隐藏页切换器、竖屏视频流与单页模式）：
+  1. **允许首页参与排序并保留自定义顺序**（`bili/Sources/App/RootTabSupport.swift`）：`AppTab.canReorderInRootTabBar` 放开 `.home`（改为 `self != .search && participatesInRootTabVisibilitySettings`）；`AppTab.normalizedVisibleTabs(_:)` 保留非搜索 Tab 的用户原始顺序（仅在历史/异常配置缺失 `.home` 时补到首位，或在超出上限且 `.home` 被截断时保留 `.home` 于最后一个非搜索槽位）。
+  2. **存储排序与插入位置同步**（`bili/Sources/Storage/LibraryStore.swift`）：`moveReorderableRootTabs` 直接对全部可排序 Tab（含 `.home`）执行移动并在开启 `.search` 时维持其尾部独立位置；`setRootTab(_:isVisible:)` 移除 `max(1, ...)` 的首位占位假设。
+  3. **设置界面去掉“固定首位”**（`bili/Sources/Features/Mine/MineSettingsViews.swift`）：`RootTabSettingsView` 将 `.home` 并入 `ForEach(reorderableVisibleTabs)` 以支持编辑模式自由拖拽，非编辑/编辑态标签由「固定首位」改为「常驻」，并同步更新说明文案（`settings.rootTabs.home` / `settings.rootTabs.row.home` 标识符保留）。
+  4. **同步单元测试**（`biliTests/PlayerFormalPlaybackConfigurationTests.swift`）：更新 `testRootTabOptionalPagesRespectFiveTabLimitAndCustomOrder` 与 `testRootTabNormalizationCapsAtFiveHiddenMenuAndBackupRoundTrip` 的旧索引断言，并补充 `.home` 排在非首位、无搜索满 5 项、超限保留 `.home` 及非首位顺序备份回环用例。
+- **未验证/待办**：按用户要求**未执行编译、未运行单测/UI 测试、未安装模拟器或真机**；`RootTabView` 冷启动默认选中页仍保持 `.home`（如需冷启动跟随首项 Tab 或允许隐藏 `.home`，可另行确认）。
+
 ### 本轮更新（2026-12-20：取消 iPad 全屏播放器控件 maxChromeWidth 宽度上限，Build 1087）
 - **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1087`。
 - **问题根因**：用户实拍 `1376×1032` iPad 全屏图显示顶/底控件被 `PlayerNativeControlMetrics.maxChromeWidth = 960`（竖屏 `>= 720pt` 为 `880`）锁在居中狭窄列中，左右各空出 `(1376 - 960) / 2 = 208pt`。
