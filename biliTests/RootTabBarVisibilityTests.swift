@@ -2854,6 +2854,12 @@ import XCTest
         XCTAssertFalse(RootTabBarPlacementPolicy.usesCompactBottomTabBar(userInterfaceIdiom: .phone))
         XCTAssertTrue(RootTabBarPlacementPolicy.usesSearchTabRole(in: [.home, .dynamic, .mine, .search]))
         XCTAssertFalse(RootTabBarPlacementPolicy.usesSearchTabRole(in: [.home, .favorites, .watchLater, .messages, .history]))
+        XCTAssertTrue(HomeTopBarLayoutPolicy.usesPadInlinePageToolbar(userInterfaceIdiom: .pad, usesDuoVerticalBar: false))
+        XCTAssertFalse(HomeTopBarLayoutPolicy.usesPadInlinePageToolbar(userInterfaceIdiom: .pad, usesDuoVerticalBar: true))
+        XCTAssertFalse(HomeTopBarLayoutPolicy.usesPadInlinePageToolbar(userInterfaceIdiom: .phone, usesDuoVerticalBar: false))
+        XCTAssertTrue(HomeTopBarLayoutPolicy.showsPadHiddenTabsToolbarButton(usesPadInlinePageToolbar: true, hiddenTabs: [.dynamic]))
+        XCTAssertFalse(HomeTopBarLayoutPolicy.showsPadHiddenTabsToolbarButton(usesPadInlinePageToolbar: true, hiddenTabs: []))
+        XCTAssertFalse(HomeTopBarLayoutPolicy.showsPadHiddenTabsToolbarButton(usesPadInlinePageToolbar: false, hiddenTabs: [.dynamic]))
 
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)

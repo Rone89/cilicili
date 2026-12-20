@@ -17,6 +17,17 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.3）
 
+### 本轮更新（2026-12-20：iPad 首页移除顶部大标题，改用顶部 Toolbar 分段切换器与隐藏页入口，Build 1072）
+- **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1072`。
+- **已实现改动**（严格限定 `userInterfaceIdiom == .pad && !usesDuoVerticalBar`，iPhone 与 iPhone Duo 分支零改动）：
+  1. **新增 `HomeTopBarLayoutPolicy` 与 iPad 专属 Toolbar 分支**（`bili/Sources/Features/Home/HomeTopBar.swift`）：移除左上角大标题 `HomeTitleSwitcherMenu`；在 `.principal` 放置 `HomePadPageSwitcherToolbarControl`（`.regular` 宽屏下使用单层玻璃 `.pickerStyle(.segmented)` 切换 `推荐 / 每日必看 / 热门 / 直播 / 视频流`，`.sharedBackgroundVisibility(.hidden)` 避免双重边框；窄分屏 `.compact` 自动降级为紧凑 `推荐 ⌄` 玻璃下拉菜单；选项 `<= 1` 时不渲染切换器）；当 `!hiddenTabs.isEmpty` 时在 `.topBarLeading` 显示 `HomePadHiddenTabsMenuButton`（`line.3.horizontal` 图标按钮，点击弹出 `已隐藏页面` 菜单直达被隐藏的底部 Tab）。
+  2. **补充单元测试**（`biliTests/RootTabBarVisibilityTests.swift`）：扩展 `testPadBottomTabBarPlacementPolicyAndTraitIsolation` 断言 `HomeTopBarLayoutPolicy.usesPadInlinePageToolbar` 与 `showsPadHiddenTabsToolbarButton` 全部分支。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1072`）：
+  - **单元测试**（`iPad Pro 13-inch (M5) Temp`，iOS 27.0，`-parallel-testing-enabled NO`）：3/3 PASSED（`EXIT=0`，`** TEST SUCCEEDED **`）：`testPadBottomTabBarHandlesLandscapeSplitViewAndImmediateDetailPush`、`testPadBottomTabBarPlacementPolicyAndTraitIsolation`、`testRemovingSearchTabRebuildsTabBarControllerInRootTabView`。
+  - **视觉与模拟器实装**：已实拍验收竖屏（默认 4 Tab 无 `≡` 按钮）、横屏 `1376×1032`（5 列 + 居中单层玻璃 5 项分段器）、窄分屏 `375×900`（自动降级 `推荐 ⌄` 下拉胶囊）与实时隐藏态（`首页/收藏/稍后再看/消息/历史`，左上角清晰显示 `≡` 隐藏页面菜单按钮，底部 5 Tab 居中）；已安装并启动至 `iPad Pro 13-inch (M5) Temp`（PID `35765`）。
+- **待真机验收**：
+  - 待用户在模拟器/真机 iPad 上体验点按分段切换（推荐/热门/每日必看/直播/视频流）与 `≡` 菜单跳转隐藏页的手感。
+
 ### 本轮更新（2026-12-20：动态增减 `搜索` Tab 时重建 `TabView` 修复末尾普通 Tab 下滑独立成胶囊，Build 1071）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1071`。
 - **问题定位**（用户实测 `iPad Pro 13-inch (M5) Temp` + 冷启动对照确认）：

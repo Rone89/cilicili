@@ -170,6 +170,22 @@ nonisolated enum RootTitleSwitcherPolicy {
     }
 }
 
+nonisolated enum HomeTopBarLayoutPolicy {
+    static func usesPadInlinePageToolbar(
+        userInterfaceIdiom: UIUserInterfaceIdiom,
+        usesDuoVerticalBar: Bool
+    ) -> Bool {
+        userInterfaceIdiom == .pad && !usesDuoVerticalBar
+    }
+
+    static func showsPadHiddenTabsToolbarButton(
+        usesPadInlinePageToolbar: Bool,
+        hiddenTabs: [AppTab]
+    ) -> Bool {
+        usesPadInlinePageToolbar && !hiddenTabs.isEmpty
+    }
+}
+
 struct HomeTopBar: ToolbarContent {
     let selection: HomePageSelection
     @ObservedObject var titleState: FeedChromeTitleState
@@ -183,7 +199,29 @@ struct HomeTopBar: ToolbarContent {
     let onSelect: (HomePageSelection) -> Void
     var onOpenPortraitStream: (() -> Void)? = nil
     var body: some ToolbarContent {
-        if !usesDuoVerticalBar {
+        let usesPadInlineToolbar = HomeTopBarLayoutPolicy.usesPadInlinePageToolbar(
+            userInterfaceIdiom: UIDevice.current.userInterfaceIdiom,
+            usesDuoVerticalBar: usesDuoVerticalBar)
+        if usesPadInlineToolbar {
+            if HomeTopBarLayoutPolicy.showsPadHiddenTabsToolbarButton(
+                usesPadInlinePageToolbar: usesPadInlineToolbar, hiddenTabs: hiddenTabs)
+            {
+                ToolbarItem(placement: .topBarLeading) {
+                    HomePadHiddenTabsMenuButton(
+                        hiddenTabs: hiddenTabs, onOpenRootPage: actions.onOpenRootPage)
+                }
+            }
+            let menuOptions = HomePageOption.homeMenuOptions(
+                from: visibleOptions, allowsPortraitStream: onOpenPortraitStream != nil)
+            if menuOptions.count > 1 {
+                ToolbarItem(placement: .principal) {
+                    HomePadPageSwitcherToolbarControl(
+                        selection: selection, menuOptions: menuOptions,
+                        onSelect: onSelect, onOpenPortraitStream: onOpenPortraitStream)
+                }
+                .sharedBackgroundVisibility(.hidden)
+            }
+        } else if !usesDuoVerticalBar {
             let usesSystemGlass = titleState.isCompactPillActive
             ToolbarItem(placement: .topBarLeading) {
                 HomeTitleSwitcherMenu(
@@ -213,6 +251,99 @@ struct HomeTopBar: ToolbarContent {
                     unreadBadgeText: nil, usesVerticalBar: usesDuoVerticalBar, action: actions.onOpenProfile,
                     onOpenMessages: actions.onOpenMessages)
             }
+        }
+    }
+}
+
+private struct HomePadHiddenTabsMenuButton: View {
+    let hiddenTabs: [AppTab]
+    let onOpenRootPage: (AppTab) -> Void
+    var body: some View {
+        Menu {
+            Section("已隐藏页面") {
+                ForEach(hiddenTabs, id: \.self) { tab in
+                    Button {
+                        Haptics.light()
+                        onOpenRootPage(tab)
+                    } label: {
+                        Label(tab.title, systemImage: tab == .mine ? "slider.horizontal.3" : tab.systemImage)
+                    }
+                }
+            }
+        } label: {
+            Label("更多页面", systemImage: "line.3.horizontal")
+                .labelStyle(.iconOnly)
+        }
+        .tint(.primary)
+        .accessibilityLabel("已隐藏页面")
+        .accessibilityIdentifier("home.pad.hiddenTabsMenu")
+    }
+}
+
+private struct HomePadPageSwitcherToolbarControl: View {
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    let selection: HomePageSelection
+    let menuOptions: [HomePageOption]
+    let onSelect: (HomePageSelection) -> Void
+    let onOpenPortraitStream: (() -> Void)?
+    var body: some View {
+        let activeOption = HomePageOption(pageSelection: selection)
+        let optionBinding = Binding<HomePageOption>(
+            get: { activeOption },
+            set: { option in
+                if option == .portraitStream {
+                    Haptics.light()
+                    onOpenPortraitStream?()
+                } else if let item = option.asPageSelection, item != selection {
+                    Haptics.light()
+                    onSelect(item)
+                }
+            })
+        if horizontalSizeClass == .compact {
+            Menu {
+                Picker("切换首页页面", selection: optionBinding) {
+                    ForEach(menuOptions) { option in
+                        Label(option.title, systemImage: option.systemImage)
+                            .tag(option)
+                            .accessibilityIdentifier(
+                                option == .portraitStream
+                                    ? "home.feed.portraitStream" : "home.feed.\(option.rawValue)")
+                    }
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Text(selection.title)
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 11.5, weight: .bold))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 12)
+                .frame(height: 36)
+                .biliGlassEffect(interactive: true, in: Capsule())
+            }
+            .menuIndicator(.hidden)
+            .tint(.primary)
+            .accessibilityLabel("切换首页页面")
+            .accessibilityValue(selection.title)
+            .accessibilityIdentifier("home.pad.pageSwitcher")
+        } else {
+            Picker("切换首页页面", selection: optionBinding) {
+                ForEach(menuOptions) { option in
+                    Text(option.title)
+                        .tag(option)
+                        .accessibilityIdentifier(
+                            option == .portraitStream
+                                ? "home.feed.portraitStream" : "home.feed.\(option.rawValue)")
+                }
+            }
+            .pickerStyle(.segmented)
+            .fixedSize(horizontal: true, vertical: false)
+            .accessibilityLabel("切换首页页面")
+            .accessibilityValue(selection.title)
+            .accessibilityIdentifier("home.pad.pageSwitcher")
         }
     }
 }
