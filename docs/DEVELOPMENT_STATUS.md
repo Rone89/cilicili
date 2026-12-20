@@ -17,6 +17,19 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.3）
 
+### 本轮更新（2026-12-20：统一 Duo 竖栏内屏顶部左右按钮顺序并补齐单层 Liquid Glass 切换胶囊底座，Build 1077）
+- **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1077`。
+- **问题定位**（用户复核 `duo-1076-inner.jpg`）：
+  1. 竖栏内屏的 `.overlay` 脱离 `UINavigationBar` 后，原生 `UISegmentedControl` 失去系统玻璃胶囊底座；
+  2. 左上放 `≡`、右上保留头像，与 iPad 端「左上头像、右上 `≡`」顺序相反；且 `.padding(.top, 4)` 使左侧圆按钮比右侧原生圆按钮低 `4.0pt`。
+- **已实现改动**（仅影响 `usesDuoVerticalInnerOverlay == true`，iPad、Duo 外屏及普通 iPhone 零改动）：
+  1. **统一左右按钮顺序与水平基线**（`bili/Sources/Features/Home/HomeTopBar.swift`、`bili/Sources/Features/Home/HomeView.swift`）：抽取 `HomeTopBarProfileToolbarButton`；Duo 竖栏内屏左上 `.overlay` 放置 `44×44` 圆形玻璃头像按钮（移除 `.padding(.top, 4)` 与右侧齐平），右上 `ToolbarItem(.topBarTrailing)` 在 `!hiddenTabs.isEmpty` 时放置原生 `≡` 隐藏页按钮。
+  2. **补齐单层 `44pt` Liquid Glass 胶囊分段器**（`bili/Sources/Features/Home/HomeTopBar.swift`）：新增 `HomeGlassSegmentedCapsuleControl`（`HStack` + `matchedGeometryEffect` 滑动选中胶囊 + `.biliGlassEffect(interactive: true, in: Capsule())`，仅 `wrapsInGlassCapsule == true` 时启用），彻底避免 `UISegmentedControl` 套玻璃外框产生的双层边框。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1077`）：
+  - **单元测试**（`iPhone Duo` 模拟器，iOS 27.1，`-parallel-testing-enabled NO`）：2/2 PASSED（`testDuoInnerLandscapeMineSecondaryReturnKeepsTopInsetAndTrailingNeutralizationSteady`、`testPadBottomTabBarPlacementPolicyAndTraitIsolation`）；后续切换为单层胶囊后增量构建 `BUILD SUCCEEDED`。
+  - **实时内屏实拍验收**（`iPhone Duo` `2853×2007`，PID `43351`）：左上头像、正中 `44pt` 单层玻璃 5 项分段胶囊（无双层边框）、右上原生 `≡` 按钮严格水平齐平且与 iPad 完全一致。
+- **待验收**：后续可按需在 `DeviceHub` 复核竖屏展开态、深色模式及滚动/切换页面动画。
+
 ### 本轮更新（2026-12-20：Duo 内屏竖栏模式下也启用顶部居中分段器与隐藏页入口，Build 1076）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1076`。
 - **原因与决策**：用户 `iPhone Duo` 模拟器当前配置为 `duoBarAxis = "vertical"`（`usesDuoVerticalBar == true`），此前 Build `1075` 仅对横栏模式开启了新 Toolbar；改为在竖栏展开内屏上也启用顶部居中 5 项分段器（走顶部 `.overlay` 避免被右侧竖轨吸走），保留右上原生头像并在左上放置 `≡` 隐藏页按钮。

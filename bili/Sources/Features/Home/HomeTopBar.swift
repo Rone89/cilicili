@@ -210,23 +210,18 @@ struct HomeTopBar: ToolbarContent {
     let onSelect: (HomePageSelection) -> Void
     var onOpenPortraitStream: (() -> Void)? = nil
     @ViewBuilder private var profileToolbarButton: some View {
-        if let vm = actions.accountMessageViewModel {
-            HomeTopBarProfileButtonWithUnread(
-                viewModel: vm, usesVerticalBar: usesDuoVerticalBar, action: actions.onOpenProfile,
-                onOpenMessages: actions.onOpenMessages)
-        } else {
-            HomeTopBarProfileButtonContent(
-                unreadBadgeText: nil, usesVerticalBar: usesDuoVerticalBar, action: actions.onOpenProfile,
-                onOpenMessages: actions.onOpenMessages)
-        }
+        HomeTopBarProfileToolbarButton(actions: actions, usesVerticalBar: usesDuoVerticalBar)
     }
     var body: some ToolbarContent {
         let usesPadInlineToolbar = HomeTopBarLayoutPolicy.usesPadInlinePageToolbar(
             userInterfaceIdiom: UIDevice.current.userInterfaceIdiom,
             isDuoUnfoldedInnerDisplay: isDuoUnfoldedInnerDisplay,
             usesDuoVerticalBar: usesDuoVerticalBar)
-        let showsPadHiddenTabsButton = HomeTopBarLayoutPolicy.showsPadHiddenTabsToolbarButton(
-            usesPadInlinePageToolbar: usesPadInlineToolbar, hiddenTabs: hiddenTabs)
+        let usesDuoVerticalInnerOverlay = HomeTopBarLayoutPolicy.usesDuoVerticalInnerOverlayPageSwitcher(
+            isDuoUnfoldedInnerDisplay: isDuoUnfoldedInnerDisplay,
+            usesDuoVerticalBar: usesDuoVerticalBar)
+        let usesSwappedTopBar = usesPadInlineToolbar || usesDuoVerticalInnerOverlay
+        let showsTrailingHiddenTabsButton = usesSwappedTopBar && !hiddenTabs.isEmpty
         if usesPadInlineToolbar {
             ToolbarItem(placement: .topBarLeading) {
                 profileToolbarButton
@@ -256,17 +251,17 @@ struct HomeTopBar: ToolbarContent {
         }
         if let liveViewModel {
             LiveFeedToolbar(viewModel: liveViewModel, onRefresh: onRefreshLive)
-            if !usesPadInlineToolbar || showsPadHiddenTabsButton {
+            if !usesSwappedTopBar || showsTrailingHiddenTabsButton {
                 ToolbarSpacer(.fixed, placement: .topBarTrailing)
             }
         } else if let dailyPicksViewModel {
             DailyPicksToolbar(viewModel: dailyPicksViewModel)
-            if !usesPadInlineToolbar || showsPadHiddenTabsButton {
+            if !usesSwappedTopBar || showsTrailingHiddenTabsButton {
                 ToolbarSpacer(.fixed, placement: .topBarTrailing)
             }
         }
-        if usesPadInlineToolbar {
-            if showsPadHiddenTabsButton {
+        if usesSwappedTopBar {
+            if showsTrailingHiddenTabsButton {
                 ToolbarItem(placement: .topBarTrailing) {
                     HomePadHiddenTabsMenuButton(
                         hiddenTabs: hiddenTabs, onOpenRootPage: actions.onOpenRootPage)
@@ -276,6 +271,22 @@ struct HomeTopBar: ToolbarContent {
             ToolbarItem(placement: .topBarTrailing) {
                 profileToolbarButton
             }
+        }
+    }
+}
+
+struct HomeTopBarProfileToolbarButton: View {
+    let actions: HomeTopBarActions
+    var usesVerticalBar = false
+    var body: some View {
+        if let vm = actions.accountMessageViewModel {
+            HomeTopBarProfileButtonWithUnread(
+                viewModel: vm, usesVerticalBar: usesVerticalBar, action: actions.onOpenProfile,
+                onOpenMessages: actions.onOpenMessages)
+        } else {
+            HomeTopBarProfileButtonContent(
+                unreadBadgeText: nil, usesVerticalBar: usesVerticalBar, action: actions.onOpenProfile,
+                onOpenMessages: actions.onOpenMessages)
         }
     }
 }
@@ -309,6 +320,7 @@ struct HomePadPageSwitcherToolbarControl: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     let selection: HomePageSelection
     let menuOptions: [HomePageOption]
+    var wrapsInGlassCapsule = false
     let onSelect: (HomePageSelection) -> Void
     let onOpenPortraitStream: (() -> Void)?
     var body: some View {
@@ -354,6 +366,10 @@ struct HomePadPageSwitcherToolbarControl: View {
             .accessibilityLabel("切换首页页面")
             .accessibilityValue(selection.title)
             .accessibilityIdentifier("home.pad.pageSwitcher")
+        } else if wrapsInGlassCapsule {
+            HomeGlassSegmentedCapsuleControl(
+                selection: selection, menuOptions: menuOptions,
+                onSelect: onSelect, onOpenPortraitStream: onOpenPortraitStream)
         } else {
             Picker("切换首页页面", selection: optionBinding) {
                 ForEach(menuOptions) { option in
@@ -370,6 +386,68 @@ struct HomePadPageSwitcherToolbarControl: View {
             .accessibilityValue(selection.title)
             .accessibilityIdentifier("home.pad.pageSwitcher")
         }
+    }
+}
+
+private struct HomeGlassSegmentedCapsuleControl: View {
+    @Namespace private var selectionNamespace
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let selection: HomePageSelection
+    let menuOptions: [HomePageOption]
+    let onSelect: (HomePageSelection) -> Void
+    let onOpenPortraitStream: (() -> Void)?
+    var body: some View {
+        let activeOption = HomePageOption(pageSelection: selection)
+        let activeFill = colorScheme == .dark ? Color.white.opacity(0.20) : Color.black.opacity(0.08)
+        HStack(spacing: 2) {
+            ForEach(menuOptions) { option in
+                segmentButton(for: option, activeOption: activeOption, activeFill: activeFill)
+            }
+        }
+        .padding(4)
+        .frame(height: HomeTopBarAvatarLayoutPolicy.glassDiameter)
+        .biliGlassEffect(interactive: true, in: Capsule())
+        .animation(reduceMotion ? nil : .smooth(duration: 0.22), value: activeOption)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("切换首页页面")
+        .accessibilityValue(selection.title)
+        .accessibilityIdentifier("home.pad.pageSwitcher")
+    }
+    @ViewBuilder
+    private func segmentButton(
+        for option: HomePageOption, activeOption: HomePageOption, activeFill: Color
+    ) -> some View {
+        let isSelected = option == activeOption
+        let identifier = option == .portraitStream ? "home.feed.portraitStream" : "home.feed.\(option.rawValue)"
+        Button {
+            if option == .portraitStream {
+                Haptics.light()
+                onOpenPortraitStream?()
+            } else if let item = option.asPageSelection, item != selection {
+                Haptics.light()
+                onSelect(item)
+            }
+        } label: {
+            Text(option.title)
+                .font(.system(size: 14.5, weight: isSelected ? .semibold : .medium))
+                .foregroundStyle(Color.primary.opacity(isSelected ? 1.0 : 0.78))
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+                .padding(.horizontal, 14)
+                .frame(height: HomeTopBarAvatarLayoutPolicy.glassDiameter - 8)
+                .background {
+                    if isSelected {
+                        Capsule()
+                            .fill(activeFill)
+                            .matchedGeometryEffect(id: "home.switcher.active", in: selectionNamespace)
+                    }
+                }
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(identifier)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 

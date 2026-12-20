@@ -316,27 +316,24 @@ struct HomeView: View {
             .overlay(alignment: .topLeading) {
                 if usesDuoVerticalInnerOverlay {
                     ZStack {
-                        if !hiddenTabs.isEmpty {
-                            HStack {
-                                HomePadHiddenTabsMenuButton(
-                                    hiddenTabs: hiddenTabs, onOpenRootPage: topBarActions.onOpenRootPage)
-                                    .frame(
-                                        width: HomeTopBarAvatarLayoutPolicy.glassDiameter,
-                                        height: HomeTopBarAvatarLayoutPolicy.glassDiameter)
-                                    .biliGlassEffect(interactive: true, in: Circle())
-                                Spacer()
-                            }
-                            .padding(.leading, 16)
+                        HStack {
+                            HomeTopBarProfileToolbarButton(actions: topBarActions, usesVerticalBar: false)
+                                .frame(
+                                    width: HomeTopBarAvatarLayoutPolicy.glassDiameter,
+                                    height: HomeTopBarAvatarLayoutPolicy.glassDiameter)
+                                .biliGlassEffect(interactive: true, in: Circle())
+                            Spacer()
                         }
+                        .padding(.leading, 16)
                         if duoOverlayMenuOptions.count > 1 {
                             HomePadPageSwitcherToolbarControl(
                                 selection: activeSelection, menuOptions: duoOverlayMenuOptions,
+                                wrapsInGlassCapsule: true,
                                 onSelect: selectPage,
                                 onOpenPortraitStream: launchConfiguration.onOpenPortraitStream)
                         }
                     }
                     .frame(maxWidth: .infinity, minHeight: HomeTopBarAvatarLayoutPolicy.glassDiameter)
-                    .padding(.top, 4)
                 } else if usesDuoVerticalBar {
                     HomeTitleSwitcherMenu(
                         selection: activeSelection, titleState: titleState, hiddenTabs: hiddenTabs,
