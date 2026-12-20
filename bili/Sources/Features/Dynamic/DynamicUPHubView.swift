@@ -329,6 +329,7 @@ struct DynamicUPHubContainer: View {
             } else {
                 DynamicUPHubWorkbenchView(
                     hubModel: hubModel, isLoggedIn: isLoggedIn,
+                    titleState: titleState,
                     onSelectUP: onSelectUP)
             }
         }
@@ -576,6 +577,8 @@ struct DynamicUPSelectedHeaderCard: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.isDuoUnfoldedInnerDisplay) private var isDuoUnfoldedInnerDisplay
+    @Environment(\.usesDuoVerticalBar) private var usesDuoVerticalBar
     @Environment(\.openLiveRoomAction) private var openLiveRoom
     @Environment(\.prewarmLiveRoomAction) private var prewarmLiveRoom
     @Environment(\.openVideoOwnerRouteAction) private var openVideoOwnerRoute
@@ -595,23 +598,31 @@ struct DynamicUPSelectedHeaderCard: View {
             || (horizontalSizeClass == .compact && (onChangeUP != nil || onClearFilter != nil))
     }
 
+    private var avoidsDuoCoverTrailingButton: Bool {
+        usesDuoVerticalBar && !isDuoUnfoldedInnerDisplay
+    }
+
     var body: some View {
         Group {
             if stacksActions {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 10) {
                     identityBlock
+                        .padding(.trailing, avoidsDuoCoverTrailingButton ? 58 : 0)
                     actionPills
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
             } else {
                 HStack(spacing: 12) {
                     identityBlock
                     Spacer(minLength: 8)
                     actionPills
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, stacksActions ? 10 : 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .fill(Color(.secondarySystemGroupedBackground))
@@ -659,6 +670,9 @@ struct DynamicUPSelectedHeaderCard: View {
                     compact: false,
                     onOpen: openLiveRoom,
                     onPrewarm: prewarmLiveRoom)
+            }
+            if stacksActions {
+                Spacer(minLength: 8)
             }
             if onChangeUP == nil && onClearFilter == nil, item.owner.mid > 0, let openVideoOwnerRoute {
                 Button {
@@ -733,13 +747,20 @@ private struct DynamicUPHubWorkbenchView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.isDuoUnfoldedInnerDisplay) private var isDuoUnfoldedInnerDisplay
+    @Environment(\.usesDuoVerticalBar) private var usesDuoVerticalBar
     @Environment(\.openLiveRoomAction) private var openLiveRoom
     @Environment(\.prewarmLiveRoomAction) private var prewarmLiveRoom
     @Environment(\.openVideoOwnerRouteAction) private var openVideoOwnerRoute
     @ObservedObject var hubModel: DynamicUPHubModel
     let isLoggedIn: Bool
+    var titleState: FeedChromeTitleState? = nil
     let onSelectUP: (VideoOwner) -> Void
     @State private var expandsUpdated = false
+
+    private var avoidsDuoCoverTrailingButton: Bool {
+        usesDuoVerticalBar && !isDuoUnfoldedInnerDisplay
+    }
 
     private var displayStyle: DynamicUPHubDisplayStyle {
         DynamicUPHubDisplayStyle(rawValue: rawStyle) ?? .grid
@@ -803,6 +824,12 @@ private struct DynamicUPHubWorkbenchView: View {
                 .padding(.bottom, 18)
             }
             .modifier(DynamicAdaptiveBottomPadding(isRegularWidth: horizontalSizeClass == .regular))
+            .onScrollGeometryChange(for: DynamicTitleScrollSample.self) { geometry in
+                let rawSum = geometry.contentOffset.y + geometry.contentInsets.top
+                return DynamicTitleScrollSample.quantized(sum: rawSum, insetsTop: geometry.contentInsets.top)
+            } action: { _, sample in
+                titleState?.update(scrollSum: sample.sum, insetsTop: sample.insetsTop, isRefreshing: hubModel.isLoadingPortal)
+            }
             .duoCoverFullWidthContainer()
             .background(Color(.systemGroupedBackground))
             .nativeTopScrollEdgeEffect(hidesRootNavigationTitle: false)
@@ -836,23 +863,32 @@ private struct DynamicUPHubWorkbenchView: View {
                 Haptics.light()
                 rawStyle = (displayStyle == .grid ? DynamicUPHubDisplayStyle.list : .grid).rawValue
             } label: {
-                Label(
-                    displayStyle == .grid ? "列表" : "网格",
-                    systemImage: displayStyle == .grid ? "list.bullet" : "square.grid.2x2"
-                )
-                .font(.subheadline.weight(.medium))
+                Group {
+                    if horizontalSizeClass == .compact {
+                        Image(systemName: displayStyle == .grid ? "list.bullet" : "square.grid.2x2")
+                            .font(.subheadline.weight(.semibold))
+                            .frame(width: 40, height: 40)
+                    } else {
+                        Label(
+                            displayStyle == .grid ? "列表" : "网格",
+                            systemImage: displayStyle == .grid ? "list.bullet" : "square.grid.2x2"
+                        )
+                        .font(.subheadline.weight(.medium))
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 40)
+                    }
+                }
                 .foregroundStyle(.primary)
-                .padding(.horizontal, 12)
-                .frame(minHeight: 40)
                 .background(Color(.secondarySystemGroupedBackground), in: Capsule())
                 .overlay {
                     Capsule().strokeBorder(Color(.separator).opacity(0.24), lineWidth: 0.5)
                 }
             }
             .buttonStyle(.plain)
-            .frame(minHeight: 44)
+            .frame(minWidth: 44, minHeight: 44)
             .accessibilityLabel(displayStyle == .grid ? "切换为列表视图" : "切换为网格视图")
         }
+        .padding(.trailing, avoidsDuoCoverTrailingButton ? 58 : 0)
     }
 
     private func liveSection(_ items: [DynamicTopUploaderStripItem]) -> some View {

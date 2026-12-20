@@ -17,6 +17,20 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.3）
 
+### 本轮更新（2026-12-21：修复 iPhone Duo 外屏 UP 主页上滑标题常驻、选中卡片缩窄居中与工具行重叠，Build 1103）
+- **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1103`。
+- **已实现改动**（均位于 `bili/Sources/Features/Dynamic/DynamicUPHubView.swift`，不影响 iPad 横屏双栏标题常驻）：
+  1. **未选 UP 上滑隐藏顶部标题**：将 `titleState` 传入 `DynamicUPHubWorkbenchView`，在 `ScrollView` 上挂 `.onScrollGeometryChange(for: DynamicTitleScrollSample.self)` 同步调用 `titleState?.update(scrollSum:insetsTop:isRefreshing:)`（与 `DynamicFeedScrollRestoration` 完全一致）。
+  2. **修复选中 UP 直播头部卡缩窄居中**：为 `DynamicUPSelectedHeaderCard` 的 `stacksActions` `VStack`、`HStack` 及卡片容器补齐 `.frame(maxWidth: .infinity, alignment: .leading)`，并在堆叠模式下于 `actionPills` 中增加 `Spacer(minLength: 8)`（`直播间 ↗` 居左，`更换 ⌄` / `× 全部` 居右）；在 Duo 折叠外屏（`usesDuoVerticalBar && !isDuoUnfoldedInnerDisplay`）下仅给第一行 `identityBlock` 增加 `.padding(.trailing, 58)` 避让右上角悬浮 `dynamic.feedPicker`，保持卡片外框与下方 2 列卡片严格同宽对齐。
+  3. **修复未选 UP 工具行被 `dynamic.feedPicker` 遮挡**：在 `DynamicUPHubWorkbenchView.toolbarRow` 中，紧凑宽下将 `列表/网格` 按钮收为 `40×40` 图标按钮（保留 `44×44` 点击热区），并在 Duo 折叠外屏下增加 `.padding(.trailing, 58)` 避让右上角悬浮按钮。
+- **已验证结果**（共享 `Xcode-27` 缓存，`iPhone Duo` 外屏 `002E50DA-BCE8-4254-AD61-0B2BEF6AB4CA`，`466×678 @ 3x`）：
+  - **单元测试**：`DynamicUPHubTests` **5/5 PASSED**。
+  - **外屏实拍与视觉验收（Build `1103`，PID `91774`）**：
+    - `duo-1103-cover-hub-top.jpg`：**PASS** — `搜索已关注的 UP 主`（完整无截断）、`我`、`≡` 与右侧悬浮 `dynamic.feedPicker` 同行零重叠。
+    - `duo-1103-cover-hub-scrolled.jpg`：**PASS** — 上滑后 `dynamic.feed.title` 为 `[]`，顶部 `UP` 标题干净消失。
+    - `duo-1103-cover-selected.jpg`：**PASS** — 选中直播 UP `赵俊日` 后白底卡片铺满内容宽对齐下方 2 列卡片（`进入直播间` `x = 30`，`× 全部` `maxX = 436`）；第一行完全避开 `dynamic.feedPicker`，第二行左右分布均衡。
+- **待设备验收**：**普通 iPhone 紧凑宽复核**、**iPad 竖屏/横屏无回退复核**、**Duo 内屏竖向侧栏复核** 及 **深色模式**。
+
 ### 本轮更新（2026-12-21：iPhone Duo 内屏视频播放页操作行复用 iPad 设计，Build 1102）
 - **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1102`。
 - **已实现改动**（普通 iPhone 与 Duo 折叠外屏保持原布局；角标数量仍受「显示互动数量」设置控制）：
