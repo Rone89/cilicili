@@ -211,16 +211,31 @@ actor DynamicFeedDiskSnapshotStore {
 
 nonisolated enum DynamicVisibleDetailPrewarmPolicy {
     static let maxPrewarmedPerFeed = 18
+    static let maxPrewarmedPerFeedCellular = 10
     static let debounceNanoseconds: UInt64 = 250_000_000
+    static let cellularDebounceNanoseconds: UInt64 = 350_000_000
+
+    static func maxPrewarmedCount(for environment: PlaybackEnvironment) -> Int {
+        if !environment.shouldPreferConservativePlayback { return maxPrewarmedPerFeed }
+        if LocalHLSBridge.allowsCellularStartupTailRescue(environment: environment) {
+            return maxPrewarmedPerFeedCellular
+        }
+        return 0
+    }
+
+    static func debounceNanoseconds(for environment: PlaybackEnvironment) -> UInt64 {
+        environment.networkClass == .cellular ? cellularDebounceNanoseconds : debounceNanoseconds
+    }
 
     static func shouldAllowPrewarm(
         bvid: String,
         alreadyRequested: Set<String>,
         prewarmedCount: Int,
-        isConservative: Bool
+        environment: PlaybackEnvironment = .current
     ) -> Bool {
-        guard !isConservative, !bvid.isEmpty, !bvid.hasPrefix("av"),
-            prewarmedCount < maxPrewarmedPerFeed, !alreadyRequested.contains(bvid)
+        let limit = maxPrewarmedCount(for: environment)
+        guard limit > 0, !bvid.isEmpty, !bvid.hasPrefix("av"),
+            prewarmedCount < limit, !alreadyRequested.contains(bvid)
         else { return false }
         return true
     }
@@ -254,7 +269,7 @@ nonisolated enum DynamicVisibleDetailPrewarmPolicy {
     func recordVisibleVideoCard(bvid: String) {
         guard DynamicVisibleDetailPrewarmPolicy.shouldAllowPrewarm(
             bvid: bvid, alreadyRequested: prewarmedDetailBVIDs, prewarmedCount: prewarmedDetailBVIDs.count,
-            isConservative: PlaybackEnvironment.current.shouldPreferConservativePlayback)
+            environment: PlaybackEnvironment.current)
         else { return }
         if !visibleVideoBVIDs.contains(bvid) {
             visibleVideoBVIDs.append(bvid)
@@ -269,15 +284,16 @@ nonisolated enum DynamicVisibleDetailPrewarmPolicy {
         let api = self.api
         visibleDetailPrewarmTask = Task(priority: .utility) { [weak self] in
             defer { self?.visibleDetailPrewarmTask = nil }
-            try? await Task.sleep(nanoseconds: DynamicVisibleDetailPrewarmPolicy.debounceNanoseconds)
+            try? await Task.sleep(
+                nanoseconds: DynamicVisibleDetailPrewarmPolicy.debounceNanoseconds(for: PlaybackEnvironment.current))
             while let self, !Task.isCancelled,
-                !PlaybackEnvironment.current.shouldPreferConservativePlayback,
+                DynamicVisibleDetailPrewarmPolicy.maxPrewarmedCount(for: PlaybackEnvironment.current) > 0,
                 let nextBVID = self.visibleVideoBVIDs.first
             {
                 self.visibleVideoBVIDs.removeFirst()
                 guard DynamicVisibleDetailPrewarmPolicy.shouldAllowPrewarm(
                     bvid: nextBVID, alreadyRequested: self.prewarmedDetailBVIDs,
-                    prewarmedCount: self.prewarmedDetailBVIDs.count, isConservative: false)
+                    prewarmedCount: self.prewarmedDetailBVIDs.count, environment: PlaybackEnvironment.current)
                 else { continue }
                 self.prewarmedDetailBVIDs.insert(nextBVID)
                 if await VideoPreloadCenter.shared.cachedDetail(for: nextBVID) != nil { continue }

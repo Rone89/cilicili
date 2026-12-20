@@ -276,10 +276,22 @@ final class VideoStartupP0OptimizationTests: XCTestCase {
         let cellEnv = PlaybackEnvironment(
             networkClass: .cellular, isLowPowerModeEnabled: false, isThermallyConstrained: false,
             thermalPressure: .nominal)
+        let constrainedEnv = PlaybackEnvironment(
+            networkClass: .constrained, isLowPowerModeEnabled: false, isThermallyConstrained: false,
+            thermalPressure: .nominal)
+        let lowPowerCellEnv = PlaybackEnvironment(
+            networkClass: .cellular, isLowPowerModeEnabled: true, isThermallyConstrained: false,
+            thermalPressure: .nominal)
         XCTAssertTrue(HomeFeedPreloadActions.shouldWarmRoutePlanForStableVisibleCard(preloadedCountBeforeInsert: 0, environment: wifiEnv))
         XCTAssertTrue(HomeFeedPreloadActions.shouldWarmRoutePlanForStableVisibleCard(preloadedCountBeforeInsert: 1, environment: wifiEnv))
         XCTAssertFalse(HomeFeedPreloadActions.shouldWarmRoutePlanForStableVisibleCard(preloadedCountBeforeInsert: 2, environment: wifiEnv))
         XCTAssertFalse(HomeFeedPreloadActions.shouldWarmRoutePlanForStableVisibleCard(preloadedCountBeforeInsert: 0, environment: cellEnv))
+        XCTAssertEqual(HomeFeedPreloadActions.stableVisiblePreloadLimit(for: wifiEnv), 5)
+        XCTAssertEqual(HomeFeedPreloadActions.stableVisiblePreloadLimit(for: cellEnv), 2)
+        XCTAssertEqual(HomeFeedPreloadActions.stableVisiblePreloadLimit(for: constrainedEnv), 0)
+        XCTAssertEqual(HomeFeedPreloadActions.stableVisiblePreloadLimit(for: lowPowerCellEnv), 0)
+        XCTAssertEqual(HomeFeedPreloadActions.stableVisiblePreloadDelayNanoseconds(for: wifiEnv), 350_000_000)
+        XCTAssertEqual(HomeFeedPreloadActions.stableVisiblePreloadDelayNanoseconds(for: cellEnv), 450_000_000)
     }
 
     func testPlayableFallbackDeadlineExperimentDefaultsEnabledAndRespectsOverride() {
@@ -531,22 +543,51 @@ final class VideoStartupP0OptimizationTests: XCTestCase {
     }
 
     func testDynamicVisibleDetailPrewarmPolicyBoundsAndDedup() {
+        let wifiEnv = PlaybackEnvironment(
+            networkClass: .wifi, isLowPowerModeEnabled: false, isThermallyConstrained: false,
+            thermalPressure: .nominal)
+        let cellEnv = PlaybackEnvironment(
+            networkClass: .cellular, isLowPowerModeEnabled: false, isThermallyConstrained: false,
+            thermalPressure: .nominal)
+        let constrainedEnv = PlaybackEnvironment(
+            networkClass: .constrained, isLowPowerModeEnabled: false, isThermallyConstrained: false,
+            thermalPressure: .nominal)
+        let lowPowerCellEnv = PlaybackEnvironment(
+            networkClass: .cellular, isLowPowerModeEnabled: true, isThermallyConstrained: false,
+            thermalPressure: .nominal)
+
+        XCTAssertEqual(DynamicVisibleDetailPrewarmPolicy.maxPrewarmedCount(for: wifiEnv), 18)
+        XCTAssertEqual(DynamicVisibleDetailPrewarmPolicy.maxPrewarmedCount(for: cellEnv), 10)
+        XCTAssertEqual(DynamicVisibleDetailPrewarmPolicy.maxPrewarmedCount(for: constrainedEnv), 0)
+        XCTAssertEqual(DynamicVisibleDetailPrewarmPolicy.maxPrewarmedCount(for: lowPowerCellEnv), 0)
+        XCTAssertEqual(DynamicVisibleDetailPrewarmPolicy.debounceNanoseconds(for: wifiEnv), 250_000_000)
+        XCTAssertEqual(DynamicVisibleDetailPrewarmPolicy.debounceNanoseconds(for: cellEnv), 350_000_000)
+
         XCTAssertTrue(
             DynamicVisibleDetailPrewarmPolicy.shouldAllowPrewarm(
-                bvid: "BV1dyn1", alreadyRequested: [], prewarmedCount: 0, isConservative: false))
+                bvid: "BV1dyn1", alreadyRequested: [], prewarmedCount: 0, environment: wifiEnv))
         XCTAssertFalse(
             DynamicVisibleDetailPrewarmPolicy.shouldAllowPrewarm(
-                bvid: "BV1dyn1", alreadyRequested: ["BV1dyn1"], prewarmedCount: 1, isConservative: false))
+                bvid: "BV1dyn1", alreadyRequested: ["BV1dyn1"], prewarmedCount: 1, environment: wifiEnv))
         XCTAssertFalse(
             DynamicVisibleDetailPrewarmPolicy.shouldAllowPrewarm(
                 bvid: "BV1dyn2", alreadyRequested: [], prewarmedCount: DynamicVisibleDetailPrewarmPolicy.maxPrewarmedPerFeed,
-                isConservative: false))
+                environment: wifiEnv))
+        XCTAssertTrue(
+            DynamicVisibleDetailPrewarmPolicy.shouldAllowPrewarm(
+                bvid: "BV1dynCellOk", alreadyRequested: [], prewarmedCount: 9, environment: cellEnv))
         XCTAssertFalse(
             DynamicVisibleDetailPrewarmPolicy.shouldAllowPrewarm(
-                bvid: "BV1dyn3", alreadyRequested: [], prewarmedCount: 0, isConservative: true))
+                bvid: "BV1dynCellCap", alreadyRequested: [], prewarmedCount: 10, environment: cellEnv))
         XCTAssertFalse(
             DynamicVisibleDetailPrewarmPolicy.shouldAllowPrewarm(
-                bvid: "av12345", alreadyRequested: [], prewarmedCount: 0, isConservative: false))
+                bvid: "BV1dynConstrained", alreadyRequested: [], prewarmedCount: 0, environment: constrainedEnv))
+        XCTAssertFalse(
+            DynamicVisibleDetailPrewarmPolicy.shouldAllowPrewarm(
+                bvid: "BV1dynLowPower", alreadyRequested: [], prewarmedCount: 0, environment: lowPowerCellEnv))
+        XCTAssertFalse(
+            DynamicVisibleDetailPrewarmPolicy.shouldAllowPrewarm(
+                bvid: "av12345", alreadyRequested: [], prewarmedCount: 0, environment: wifiEnv))
     }
 
     func testLocalHLSSharedListenerRecoveryAndBackgroundLifecycle() async throws {

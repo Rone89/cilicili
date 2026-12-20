@@ -17,6 +17,20 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.3）
 
+### 本轮更新（2026-12-20：正常蜂窝放开纯 JSON 详情与首页 PlayURL 停留预热，零媒体流量，Build 1067）
+- **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1067`。
+- **Build `1066` 真机实测基线**（`RCe2027`，蜂窝网络，`n=11`）：
+  - 出帧率 **`11/11`（100%）**；`详情加载` P50 `0ms` / P90 `609ms`（最慢 `700ms`）；`PlayURL` P50 `207ms` / P90 `228ms`（最慢 `412ms`）；`Prepare` P50 **`148ms`** / P90 **`382ms`**（最慢 `382ms`，较 Build `1065` P50 `-51%` / P90 `-31%`）；`Prepare → 首帧` P50 `428ms` / P90 **`734ms`**（最慢 `734ms`，P90 `-42%` / 最慢 `-67%`）；`播放器首帧` P50 **`510ms`** / P90 **`810ms`**（最慢 `882ms`，P90 `-52%` / 最慢 `-70%`）；`总首帧` P50 **`1034ms`** / P90 **`1271ms`** / 平均 **`980ms`**（最慢 `1344ms`，P90 `-36%` / 平均 `-27%` / 最慢 `-58%`）；预解码池启动 `3` / 命中 `3`（`100%`，`0` 过期、`0` 不匹配）；动态 SWR `100%`（`1/1`）。
+  - **剩余长尾**：最慢样本（`1344ms`）实际播放仅 `Prepare=70ms / 播放器首帧=505ms`，主要多出 **`详情=609ms`**（蜂窝下动态列表第 7 条以后无 `cid` 卡片未跑纯 JSON 详情预热）。
+- **已实现改动**（严格限定正常蜂窝 `.cellular && !isLowPowerModeEnabled && !isThermallyConstrained`，低电量/受限网络/过热上限均为 `0`，零音视频媒体流量消耗）：
+  1. **动态可见卡片纯 JSON 详情预热**（`DynamicViewModel.swift`）：`DynamicVisibleDetailPrewarmPolicy` 放开正常蜂窝（上限 `10` 条 / 防抖 `350ms`，Wi-Fi 维持 `18` 条 / `250ms`，受限/低电量/过热维持 `0`），仅预取约 2–4 KB `/x/web-interface/view` JSON 并沿用 `pauseVisibleDetailPrewarm()` 离屏取消。
+  2. **首页停留卡片纯 JSON `PlayURL` 预热**（`HomeFeedPreload.swift`）：`HomeFeedPreloadActions` 新增 `stableVisiblePreloadLimit(for:)` 与 `stableVisiblePreloadDelayNanoseconds(for:)`，正常蜂窝允许最多 `2` 张停留 `450ms` 的卡片预热纯 JSON `PlayURL`（Wi-Fi 维持 `5` 张 / `350ms`，受限/低电量/过热维持 `0`），同时保持 `shouldWarmRoutePlanForStableVisibleCard` 在蜂窝下严格返回 `false`（`warmsMedia: false`，零媒体字节）。
+  3. **更新单元测试**（`biliTests/VideoStartupP0OptimizationTests.swift`）：扩展 `testDynamicVisibleDetailPrewarmPolicyBoundsAndDedup` 与 `testHomeFeedPreloadActionsStableVisibleRoutePlanBudget` 覆盖 Wi-Fi、正常蜂窝、受限与低电量边界。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1067`）：
+  - **单元测试**（`iPhone Duo` 模拟器，iOS 27.1，`-parallel-testing-enabled NO`）：4 组目标测试集共 **39/39 PASSED**（`EXIT_CODE=0`，`** TEST SUCCEEDED **`）：`DynamicFeedDiskSnapshotStoreTests` 1/1、`HomeConsecutivePullRefreshTests` 4/4、`P0PerformanceAndDiagnosticsTests` 10/10、`VideoStartupP0OptimizationTests` 24/24。
+- **待设备验收**：
+  - 待安装 Build `2.2.3 (1067)` 至真机 `RCe2027` 复测蜂窝网络下动态滚屏点击的 `详情加载` P90、首页 `PlayURL` 命中率与 `总首帧` 整体收敛效果。
+
 ### 本轮更新（2026-12-20：零浪费流量压低蜂窝网络起播长尾，Build 1066）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1066`。
 - **Build `1065` 真机实测基线**（`RCe2027`）：

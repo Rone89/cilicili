@@ -244,8 +244,28 @@ struct HomeFeedImageLookaheadRequest: Equatable {
         let index: Int
     }
     private static let stableVisiblePreloadDelayNanoseconds: UInt64 = 350_000_000
+    private static let cellularStableVisiblePreloadDelayNanoseconds: UInt64 = 450_000_000
     private static let stableVisiblePreloadLimit = 5
+    private static let cellularStableVisiblePreloadLimit = 2
     private static let initialFullPreloadCardCount = 2
+
+    nonisolated static func stableVisiblePreloadLimit(
+        for environment: PlaybackEnvironment = .current
+    ) -> Int {
+        if !environment.shouldPreferConservativePlayback { return stableVisiblePreloadLimit }
+        if LocalHLSBridge.allowsCellularStartupTailRescue(environment: environment) {
+            return cellularStableVisiblePreloadLimit
+        }
+        return 0
+    }
+
+    nonisolated static func stableVisiblePreloadDelayNanoseconds(
+        for environment: PlaybackEnvironment = .current
+    ) -> UInt64 {
+        environment.networkClass == .cellular
+            ? cellularStableVisiblePreloadDelayNanoseconds
+            : stableVisiblePreloadDelayNanoseconds
+    }
     private var pressedPreloadVideos = Set<String>()
     private var stableVisibleCandidates = [String: StableCandidate]()
     private var stableVisiblePreloadedVideos = Set<String>()
@@ -305,8 +325,10 @@ struct HomeFeedImageLookaheadRequest: Equatable {
         let nextCandidate = stableVisibleCandidates.values.filter {
             !stableVisiblePreloadedVideos.contains($0.video.bvid)
         }.min { $0.index < $1.index }
-        guard !PlaybackEnvironment.current.shouldPreferConservativePlayback,
-            stableVisiblePreloadedVideos.count < Self.stableVisiblePreloadLimit, let candidate = nextCandidate
+        let env = PlaybackEnvironment.current
+        let limit = Self.stableVisiblePreloadLimit(for: env)
+        guard limit > 0,
+            stableVisiblePreloadedVideos.count < limit, let candidate = nextCandidate
         else {
             cancelStableVisiblePreload()
             return
@@ -317,13 +339,15 @@ struct HomeFeedImageLookaheadRequest: Equatable {
         let feedRootBVID = stableVisibleFeedRootBVID
         activeStableVisibleCandidateID = candidateBVID
         stableVisiblePreloadTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: Self.stableVisiblePreloadDelayNanoseconds)
+            try? await Task.sleep(nanoseconds: Self.stableVisiblePreloadDelayNanoseconds(for: env))
+            let currentEnv = PlaybackEnvironment.current
+            let currentLimit = Self.stableVisiblePreloadLimit(for: currentEnv)
             guard !Task.isCancelled, let self, self.activeStableVisibleCandidateID == candidateBVID,
                 self.stableVisibleFeedRootBVID == feedRootBVID, self.stableVisibleCandidates[candidateBVID] != nil,
-                !PlaybackEnvironment.current.shouldPreferConservativePlayback
+                currentLimit > 0, self.stableVisiblePreloadedVideos.count < currentLimit
             else { return }
             let shouldWarmRoutePlan = Self.shouldWarmRoutePlanForStableVisibleCard(
-                preloadedCountBeforeInsert: self.stableVisiblePreloadedVideos.count)
+                preloadedCountBeforeInsert: self.stableVisiblePreloadedVideos.count, environment: currentEnv)
             self.stableVisiblePreloadedVideos.insert(candidateBVID)
             await VideoPreloadCenter.shared.updatePlaybackPreferences(
                 preferredQuality: context.preferredQuality, cdnPreference: context.cdnPreference)
