@@ -273,7 +273,7 @@ struct HLSRemoteByteRangeRequestPolicy: Sendable {
     nonisolated static func cellularStartupIndex(urlCount: Int) -> HLSRemoteByteRangeRequestPolicy {
         guard urlCount > 1 else { return startupIndex(urlCount: urlCount) }
         return HLSRemoteByteRangeRequestPolicy(
-            attempts: 1, smallRangeTimeout: 0.78, largeRangeTimeout: 1.05, retryDelayNanoseconds: 0,
+            attempts: 1, smallRangeTimeout: 1.15, largeRangeTimeout: 1.5, retryDelayNanoseconds: 0,
             firstFallbackDelayNanoseconds: 220_000_000, additionalFallbackDelayNanoseconds: 180_000_000)
     }
     nonisolated static func bootstrapFetchPolicy(urlCount: Int, environment: PlaybackEnvironment

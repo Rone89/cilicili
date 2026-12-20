@@ -71,6 +71,27 @@ final class HLSPlaybackTransferSchedulerTests: XCTestCase {
             meter.shouldTriggerSteadyStateHedge(
                 snapshot: audioWarning, sourceURLCount: 2, environment: wifiEnv, isAudio: false))
 
+        // Startup enables delayed hedging on healthy Wi-Fi and normal cellular,
+        // while staying strictly off on constrained, Low Power Mode, or single-source streams.
+        let lowPowerCellularEnv = PlaybackEnvironment(
+            networkClass: .cellular, isLowPowerModeEnabled: true, isThermallyConstrained: false,
+            thermalPressure: .nominal)
+        XCTAssertTrue(
+            meter.shouldTriggerSteadyStateHedge(
+                snapshot: .startupDefault, sourceURLCount: 2, environment: wifiEnv, isAudio: false))
+        XCTAssertTrue(
+            meter.shouldTriggerSteadyStateHedge(
+                snapshot: .startupDefault, sourceURLCount: 2, environment: cellularEnv, isAudio: false))
+        XCTAssertFalse(
+            meter.shouldTriggerSteadyStateHedge(
+                snapshot: .startupDefault, sourceURLCount: 2, environment: constrainedEnv, isAudio: false))
+        XCTAssertFalse(
+            meter.shouldTriggerSteadyStateHedge(
+                snapshot: .startupDefault, sourceURLCount: 2, environment: lowPowerWifiEnv, isAudio: false))
+        XCTAssertFalse(
+            meter.shouldTriggerSteadyStateHedge(
+                snapshot: .startupDefault, sourceURLCount: 2, environment: lowPowerCellularEnv, isAudio: false))
+
         // Seeking activates hedge on Wi-Fi and Cellular, but stays off on constrained or Low Power Mode.
         let seeking = HLSPlaybackTransferSnapshot(
             bufferAheadSeconds: 15, playbackRate: 1.0, isSeeking: true, isStartupPending: false, updatedAt: 0)

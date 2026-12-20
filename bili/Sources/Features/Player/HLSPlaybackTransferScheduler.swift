@@ -180,7 +180,9 @@ nonisolated final class HLSTransferPaceMeter: @unchecked Sendable {
     ) -> Bool {
         guard sourceURLCount > 1 else { return false }
         if environment.isLowPowerModeEnabled || environment.isThermallyConstrained { return false }
-        if snapshot.isStartupPending { return !environment.shouldPreferConservativePlayback }
+        if snapshot.isStartupPending {
+            return !environment.shouldPreferConservativePlayback || environment.networkClass == .cellular
+        }
         if snapshot.isSeeking {
             return environment.networkClass != .constrained
         }

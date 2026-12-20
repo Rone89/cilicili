@@ -362,21 +362,90 @@ final class VideoStartupP0OptimizationTests: XCTestCase {
         let cellEnv = PlaybackEnvironment(
             networkClass: .cellular, isLowPowerModeEnabled: false, isThermallyConstrained: false,
             thermalPressure: .nominal)
+        let constrainedEnv = PlaybackEnvironment(
+            networkClass: .constrained, isLowPowerModeEnabled: false, isThermallyConstrained: false,
+            thermalPressure: .nominal)
+        let lowPowerCellEnv = PlaybackEnvironment(
+            networkClass: .cellular, isLowPowerModeEnabled: true, isThermallyConstrained: false,
+            thermalPressure: .nominal)
         let wifiLimits = LocalHLSBridge.bootstrapCombinedLimits(environment: wifiEnv)
         let cellLimits = LocalHLSBridge.bootstrapCombinedLimits(environment: cellEnv)
+        let constrainedLimits = LocalHLSBridge.bootstrapCombinedLimits(environment: constrainedEnv)
+        let lowPowerCellLimits = LocalHLSBridge.bootstrapCombinedLimits(environment: lowPowerCellEnv)
         XCTAssertEqual(wifiLimits.maxRangeBytes, 512 * 1024)
         XCTAssertEqual(wifiLimits.maxGapBytes, 64 * 1024)
-        XCTAssertEqual(cellLimits.maxRangeBytes, 256 * 1024)
-        XCTAssertEqual(cellLimits.maxGapBytes, 32 * 1024)
+        XCTAssertEqual(cellLimits.maxRangeBytes, 384 * 1024)
+        XCTAssertEqual(cellLimits.maxGapBytes, 48 * 1024)
+        XCTAssertEqual(constrainedLimits.maxRangeBytes, 256 * 1024)
+        XCTAssertEqual(constrainedLimits.maxGapBytes, 32 * 1024)
+        XCTAssertEqual(lowPowerCellLimits.maxRangeBytes, 256 * 1024)
+        XCTAssertEqual(lowPowerCellLimits.maxGapBytes, 32 * 1024)
 
         let initRange = HTTPByteRange(start: 0, endInclusive: 1023)
+        let mediumSidx = HTTPByteRange(start: 40_000, endInclusive: 340_000)
         let largeSidx = HTTPByteRange(start: 40_000, endInclusive: 380_000)
         XCTAssertNotNil(
             LocalHLSBridge.combinedBootstrapRange(
-                initialization: initRange, indexRange: largeSidx, environment: wifiEnv))
+                initialization: initRange, indexRange: mediumSidx, environment: cellEnv))
         XCTAssertNil(
             LocalHLSBridge.combinedBootstrapRange(
-                initialization: initRange, indexRange: largeSidx, environment: cellEnv))
+                initialization: initRange, indexRange: largeSidx, environment: constrainedEnv))
+        XCTAssertNil(
+            LocalHLSBridge.combinedBootstrapRange(
+                initialization: initRange, indexRange: largeSidx, environment: lowPowerCellEnv))
+        XCTAssertNotNil(
+            LocalHLSBridge.combinedBootstrapRange(
+                initialization: initRange, indexRange: largeSidx, environment: wifiEnv))
+    }
+
+    func testCellularStartupTailRescuePoliciesAllowNormalCellularAndGateConstrained() {
+        let cellEnv = PlaybackEnvironment(
+            networkClass: .cellular, isLowPowerModeEnabled: false, isThermallyConstrained: false,
+            thermalPressure: .nominal)
+        let constrainedEnv = PlaybackEnvironment(
+            networkClass: .constrained, isLowPowerModeEnabled: false, isThermallyConstrained: false,
+            thermalPressure: .nominal)
+        let lowPowerCellEnv = PlaybackEnvironment(
+            networkClass: .cellular, isLowPowerModeEnabled: true, isThermallyConstrained: false,
+            thermalPressure: .nominal)
+
+        XCTAssertTrue(
+            LocalHLSBridge.shouldHedgeStartupRange(
+                path: "/media/video/segment-0.m4s", sourceURLCount: 2,
+                environment: cellEnv, startupMediaHedgeActive: true))
+        XCTAssertFalse(
+            LocalHLSBridge.shouldHedgeStartupRange(
+                path: "/media/video/segment-0.m4s", sourceURLCount: 1,
+                environment: cellEnv, startupMediaHedgeActive: true))
+        XCTAssertFalse(
+            LocalHLSBridge.shouldHedgeStartupRange(
+                path: "/media/video/segment-0.m4s", sourceURLCount: 2,
+                environment: constrainedEnv, startupMediaHedgeActive: true))
+        XCTAssertFalse(
+            LocalHLSBridge.shouldHedgeStartupRange(
+                path: "/media/video/segment-0.m4s", sourceURLCount: 2,
+                environment: lowPowerCellEnv, startupMediaHedgeActive: true))
+
+        XCTAssertFalse(
+            LocalHLSBridge.shouldSessionAvoidSlowStartupHost(
+                path: "/media/video/init.mp4", elapsedMilliseconds: 950, bytes: 1_024,
+                sourceURLCount: 2, environment: cellEnv))
+        XCTAssertTrue(
+            LocalHLSBridge.shouldSessionAvoidSlowStartupHost(
+                path: "/media/video/init.mp4", elapsedMilliseconds: 1_150, bytes: 1_024,
+                sourceURLCount: 2, environment: cellEnv))
+        XCTAssertTrue(
+            LocalHLSBridge.shouldSessionAvoidSlowStartupHost(
+                path: "/media/video/segment-0.m4s", elapsedMilliseconds: 2_300, bytes: 512 * 1024,
+                sourceURLCount: 2, environment: cellEnv))
+        XCTAssertFalse(
+            LocalHLSBridge.shouldSessionAvoidSlowStartupHost(
+                path: "/media/video/segment-0.m4s", elapsedMilliseconds: 2_300, bytes: 512 * 1024,
+                sourceURLCount: 2, environment: constrainedEnv))
+        XCTAssertFalse(
+            LocalHLSBridge.shouldSessionAvoidSlowStartupHost(
+                path: "/media/video/init.mp4", elapsedMilliseconds: 1_500, bytes: 1_024,
+                sourceURLCount: 2, environment: lowPowerCellEnv))
     }
 
     func testInitialDanmakuPrefetchDelayUsesStaggeredPostFirstFrameSchedule() {

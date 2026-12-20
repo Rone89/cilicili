@@ -3680,13 +3680,35 @@ struct LocalHLSBridge: Sendable {
         return HLSRenditionBootstrapPayload(
             initializationData: nil, indexData: indexData, mode: strategy.fetchStrategy.logLabel)
     }
+    nonisolated static func allowsCellularStartupTailRescue(environment: PlaybackEnvironment) -> Bool {
+        environment.networkClass == .cellular
+            && !environment.isLowPowerModeEnabled
+            && !environment.isThermallyConstrained
+    }
+    nonisolated static func shouldHedgeStartupRange(
+        path: String, sourceURLCount: Int, environment: PlaybackEnvironment, startupMediaHedgeActive: Bool
+    ) -> Bool {
+        LocalHLSProxyServer.shouldHedgeStartupRange(
+            path: path, sourceURLCount: sourceURLCount, environment: environment,
+            startupMediaHedgeActive: startupMediaHedgeActive)
+    }
+    nonisolated static func shouldSessionAvoidSlowStartupHost(
+        path: String, elapsedMilliseconds: Double, bytes: Int, sourceURLCount: Int, environment: PlaybackEnvironment
+    ) -> Bool {
+        LocalHLSProxyServer.shouldSessionAvoidSlowStartupHost(
+            path: path, elapsedMilliseconds: elapsedMilliseconds, bytes: bytes,
+            sourceURLCount: sourceURLCount, environment: environment)
+    }
     nonisolated static func bootstrapCombinedLimits(
         environment: PlaybackEnvironment = .current
     ) -> (maxRangeBytes: Int64, maxGapBytes: Int64) {
-        if environment.shouldPreferConservativePlayback {
-            return (maxBootstrapCombinedRangeBytes, maxBootstrapCombinedGapBytes)
+        if !environment.shouldPreferConservativePlayback {
+            return (maxWiFiBootstrapCombinedRangeBytes, maxWiFiBootstrapCombinedGapBytes)
         }
-        return (maxWiFiBootstrapCombinedRangeBytes, maxWiFiBootstrapCombinedGapBytes)
+        if allowsCellularStartupTailRescue(environment: environment) {
+            return (maxCellularBootstrapCombinedRangeBytes, maxCellularBootstrapCombinedGapBytes)
+        }
+        return (maxBootstrapCombinedRangeBytes, maxBootstrapCombinedGapBytes)
     }
     nonisolated static func combinedBootstrapRange(
         initialization: HTTPByteRange, indexRange: HTTPByteRange, environment: PlaybackEnvironment = .current
@@ -3719,6 +3741,8 @@ struct LocalHLSBridge: Sendable {
     }
     private nonisolated static let maxBootstrapCombinedRangeBytes: Int64 = 256 * 1024
     private nonisolated static let maxBootstrapCombinedGapBytes: Int64 = 32 * 1024
+    private nonisolated static let maxCellularBootstrapCombinedRangeBytes: Int64 = 384 * 1024
+    private nonisolated static let maxCellularBootstrapCombinedGapBytes: Int64 = 48 * 1024
     private nonisolated static let maxWiFiBootstrapCombinedRangeBytes: Int64 = 512 * 1024
     private nonisolated static let maxWiFiBootstrapCombinedGapBytes: Int64 = 64 * 1024
     fileprivate nonisolated static func fetchByteRange(_ range: HTTPByteRange, from url: URL, headers: [String: String])
@@ -6008,10 +6032,14 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
                 transferSnapshot: transferSnapshot)
             let isStartupCritical = Self.isStartupCriticalMediaPath(request.path)
             let fetchEnvironment = PlaybackEnvironment.current
-            let remoteRequestPolicy: HLSRemoteByteRangeRequestPolicy =
-                (isStartupCritical && !fetchEnvironment.shouldPreferConservativePlayback)
-                ? .startupIndex(urlCount: sourceURLs.count)
-                : .default(for: fetchRange)
+            let remoteRequestPolicy: HLSRemoteByteRangeRequestPolicy
+            if isStartupCritical && !fetchEnvironment.shouldPreferConservativePlayback {
+                remoteRequestPolicy = .startupIndex(urlCount: sourceURLs.count)
+            } else if isStartupCritical, LocalHLSBridge.allowsCellularStartupTailRescue(environment: fetchEnvironment) {
+                remoteRequestPolicy = .cellularStartupIndex(urlCount: sourceURLs.count)
+            } else {
+                remoteRequestPolicy = .default(for: fetchRange)
+            }
             let fetchPolicy = HLSBootstrapFetchPolicy(
                 fetchStrategy: fetchStrategy, remoteRequestPolicy: remoteRequestPolicy)
             let fetchedData: Data = try await HLSRequestPriorityScheduler.shared.withPermit(
@@ -6110,8 +6138,11 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
         transferSnapshot: HLSPlaybackTransferSnapshot = .startupDefault
     ) -> HLSByteRangeFetchStrategy {
         let environment = PlaybackEnvironment.current
-        if environment.shouldPreferConservativePlayback { return .sequential }
-        if path.hasSuffix("/init.mp4") { return .fastFallback }
+        let allowsCellularRescue =
+            sourceURLCount > 1 && LocalHLSBridge.allowsCellularStartupTailRescue(environment: environment)
+        if environment.shouldPreferConservativePlayback && !allowsCellularRescue { return .sequential }
+        if !environment.shouldPreferConservativePlayback && path.hasSuffix("/init.mp4") { return .fastFallback }
+        if allowsCellularRescue && Self.isStartupCriticalMediaPath(path) { return .fastFallback }
         if HLSTransferPaceMeter.shared.shouldTriggerSteadyStateHedge(
             snapshot: transferSnapshot, sourceURLCount: sourceURLCount, environment: environment, isAudio: isAudio)
         {
@@ -6150,13 +6181,19 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
         if path.contains("/segment-0.m4s") { return "\(track)Media" }
         return nil
     }
-    nonisolated private static func shouldSessionAvoidSlowStartupHost(
+    nonisolated fileprivate static func shouldSessionAvoidSlowStartupHost(
         path: String, elapsedMilliseconds: Double, bytes: Int, sourceURLCount: Int, environment: PlaybackEnvironment
     ) -> Bool {
-        guard sourceURLCount > 1, isStartupCriticalMediaPath(path), !environment.shouldPreferConservativePlayback else {
+        let allowsRescue =
+            !environment.shouldPreferConservativePlayback
+            || LocalHLSBridge.allowsCellularStartupTailRescue(environment: environment)
+        guard sourceURLCount > 1, isStartupCriticalMediaPath(path), allowsRescue else {
             return false
         }
-        if path.hasSuffix("/init.mp4") { return elapsedMilliseconds >= 850 }
+        if path.hasSuffix("/init.mp4") {
+            let initThreshold: Double = environment.networkClass == .cellular ? 1_100 : 850
+            return elapsedMilliseconds >= initThreshold
+        }
         let kilobytesPerSecond = bytes > 0 && elapsedMilliseconds > 0
             ? (Double(bytes) / 1024.0) / max(elapsedMilliseconds / 1000.0, 0.001) : 0
         let threshold: Double = path.contains("/segment-0.m4s") ? 2_200 : 2_800
@@ -6173,11 +6210,14 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
     nonisolated private static func isMediaSegmentPath(_ path: String) -> Bool {
         path.contains("/segment-") && path.hasSuffix(".m4s")
     }
-    nonisolated private static func shouldHedgeStartupRange(
+    nonisolated fileprivate static func shouldHedgeStartupRange(
         path: String, sourceURLCount: Int, environment: PlaybackEnvironment, startupMediaHedgeActive: Bool) -> Bool {
-        guard sourceURLCount > 1, !environment.shouldPreferConservativePlayback else { return false }
-        // 从头播的 init/seg0/seg1 始终对冲；启动期内（首帧前）恢复位置等
-        // 任意媒体段也对冲，避免慢 CDN 下带进度打开单源硬等。
+        let allowsRescue =
+            !environment.shouldPreferConservativePlayback
+            || LocalHLSBridge.allowsCellularStartupTailRescue(environment: environment)
+        guard sourceURLCount > 1, allowsRescue else { return false }
+        // 从头播的 init/seg0/seg1 始终延迟对冲；启动期内（首帧前）恢复位置等
+        // 任意媒体段也允许延迟对冲，避免慢 CDN 下单源硬等（正常蜂窝 520ms 延迟，快源零额外流量）。
         return isStartupCriticalMediaPath(path) || (startupMediaHedgeActive && isMediaSegmentPath(path))
     }
     nonisolated private static func slowStartupAvoidanceReason(path: String, elapsedMilliseconds: Double) -> String {

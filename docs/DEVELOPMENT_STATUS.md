@@ -17,6 +17,20 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.3）
 
+### 本轮更新（2026-12-20：零浪费流量压低蜂窝网络起播长尾，Build 1066）
+- **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1066`。
+- **Build `1065` 真机实测基线**（`RCe2027`）：
+  - **Wi-Fi（`n=9`）**：出帧率 **`9/9`（100%）**；`详情加载` P50 `0ms` / P90 `556ms`、`PlayURL` P50 `197ms` / P90 `310ms`、`Prepare` P50 `118ms` / P90 `235ms`、`Prepare → 首帧` P50 `216ms` / P90 `378ms`、`播放器首帧` P50 `421ms` / P90 `536ms`、`总首帧` P50 **`698ms`** / P90 **`853ms`**（最慢 `853ms`）；预解码池启动 `12` / 命中 `9`（过期 `0`）；动态 SWR `100%`（`2/2`）。
+  - **蜂窝网络（`n=11`）**：出帧率 **`11/11`（100%）**（相比 Build `1064` 的 `1/10` 彻底恢复）；`详情加载` P50/P90 `0ms`、`PlayURL` P50 `206ms` / P90 `234ms`、`Prepare` P50 `305ms` / P90 `554ms`（最慢 `687ms`）、`Prepare → 首帧` P50 `490ms` / P90 `1260ms`（最慢 `2215ms`）、`总首帧` P50 **`1055ms`** / P90 **`1984ms`**（最慢 `3234ms`）；预解码池启动 `1` / 命中 `1`；动态 SWR `100%`（`1/1`）。
+- **已实现改动**（仅放开正常蜂窝 `.cellular && !isLowPowerModeEnabled && !isThermallyConstrained`，受限/低电量/过热维持严格保守）：
+  1. **放宽正常蜂窝 `init+sidx` 合并上限与超时**（`AVPlayerHLSBridgeEngine.swift`、`HLSRemoteRangeStreaming.swift`）：新增 `allowsCellularStartupTailRescue(environment:)` 与 `384 KB / 48 KB` 合并上限（受限/低电量保持 `256 KB / 32 KB`）；`cellularStartupIndex` 超时由 `0.78s / 1.05s` 放宽至 `1.15s / 1.5s`（保留 `220ms` 延迟切源），并在 `serveRemoteByteRange` 对正常蜂窝启动关键分段接入 `cellularStartupIndex`。
+  2. **放开正常蜂窝启动期延迟对冲与慢节点会话规避**（`AVPlayerHLSBridgeEngine.swift`、`HLSPlaybackTransferScheduler.swift`）：`startupFetchStrategy`、`shouldHedgeStartupRange` 与 `HLSTransferPaceMeter.shouldTriggerSteadyStateHedge` 在起播期放开正常蜂窝延迟对冲（`520ms`，快源先送出 `8 KB` 首块即取消备源，零额外流量）；`shouldSessionAvoidSlowStartupHost` 放开正常蜂窝（`init.mp4` 阈值 `1100ms`，防止连续命中慢镜像）。
+  3. **更新并新增单元测试**（`biliTests/VideoStartupP0OptimizationTests.swift`、`biliTests/HLSPlaybackTransferSchedulerTests.swift`、`biliTests/RealDeviceTop3OptimizationsTests.swift`）：覆盖正常蜂窝 `384 KB / 48 KB`、`shouldHedgeStartupRange` / `shouldSessionAvoidSlowStartupHost`、`shouldTriggerSteadyStateHedge` 起播门控与 `cellularStartupIndex` 新超时断言。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1066`）：
+  - **单元测试**（`iPhone Duo` 模拟器，iOS 27.1，`-parallel-testing-enabled NO`）：5 组目标测试集共 **61/61 PASSED**（`EXIT_CODE=0`，`** TEST SUCCEEDED **`）：`HLSBridgeRemoteFailureTests` 6/6、`HLSPlaybackTransferSchedulerTests` 11/11、`P0PerformanceAndDiagnosticsTests` 10/10、`RealDeviceTop3OptimizationsTests` 10/10、`VideoStartupP0OptimizationTests` 24/24。
+- **待设备验收**：
+  - 待安装 Build `2.2.3 (1066)` 至真机 `RCe2027`，复测蜂窝网络下 `Prepare` P90、`Prepare → 首帧` P90 与最慢 `总首帧` 长尾收敛效果。
+
 ### 本轮更新（2026-12-20：修复共享 HLS 代理后台/失活不自愈与蜂窝起播超时过激导致视频播放失败，Build 1065）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1065`。
 - **Build `1064` 报告复盘**：`PlayURL` 全部成功（`n=11`，P50 `181ms`），但 `Prepare` 含 **`9/10` 次未出帧/中断**，且单条成功样本为 `[蜂窝网络/q112/AV1]`。排查定位两处叠加回归：

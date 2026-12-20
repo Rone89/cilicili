@@ -85,6 +85,8 @@ final class RealDeviceTop3OptimizationsTests: XCTestCase {
             urlCount: 3, environment: normalCellular)
         XCTAssertTrue(cellularPolicy.fetchStrategy.isFastFallback)
         XCTAssertEqual(cellularPolicy.remoteRequestPolicy.firstFallbackDelayNanoseconds, 220_000_000)
+        XCTAssertEqual(cellularPolicy.remoteRequestPolicy.smallRangeTimeout, 1.15, accuracy: 0.001)
+        XCTAssertEqual(cellularPolicy.remoteRequestPolicy.largeRangeTimeout, 1.5, accuracy: 0.001)
         XCTAssertEqual(cellularPolicy.remoteRequestPolicy.attempts, 1)
         let wifi = PlaybackEnvironment(
             networkClass: .wifi, isLowPowerModeEnabled: false, isThermallyConstrained: false, thermalPressure: .nominal)
