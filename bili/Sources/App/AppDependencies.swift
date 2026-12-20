@@ -81,10 +81,14 @@ import UIKit
             self?.homeRecommendDiagnosticsStore.flushPendingSaves()
             PlayerPerformanceStore.shared.flushPendingPersistenceForBackground()
             VideoPlaybackStandbyPool.shared.clear(reason: "background")
+            LocalHLSBridge.handleAppDidEnterBackground()
             Task(priority: .utility) {
                 await PlayerDiagnosticsFileWriter.shared.flushNow()
                 await LocalHLSBridge.flushSourcePreferencesForBackground()
             }
+        }.store(in: &sessionCancellables)
+        NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification).sink { _ in
+            LocalHLSBridge.handleAppWillEnterForeground()
         }.store(in: &sessionCancellables)
         NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange).sink { _ in
             Task(priority: .utility) { await RemoteImageCache.shared.applyAdaptiveBudget() }
@@ -221,6 +225,7 @@ import UIKit
             await RemoteImageCache.shared.refreshNetworkSessionForPathChange()
             BiliPlaybackNetworkSessionPool.shared.refreshForNetworkPathChange()
             PlaybackRangeStreamingSessionCoordinator.refreshForNetworkPathChange()
+            LocalHLSBridge.markSharedProxyNeedsLivenessProbe()
             PlaybackCDNProbeCoordinator.shared.refreshIfNeeded(libraryStore: libraryStore)
             guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
             await BiliNetworkPreconnectCoordinator.shared.reset()

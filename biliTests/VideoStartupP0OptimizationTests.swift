@@ -479,4 +479,61 @@ final class VideoStartupP0OptimizationTests: XCTestCase {
             DynamicVisibleDetailPrewarmPolicy.shouldAllowPrewarm(
                 bvid: "av12345", alreadyRequested: [], prewarmedCount: 0, isConservative: false))
     }
+
+    func testLocalHLSSharedListenerRecoveryAndBackgroundLifecycle() async throws {
+        // Start from a clean hub state with zero active sessions.
+        await LocalHLSBridge.resetSharedProxyListener(reason: "unit-test-init")
+        let port1 = try await LocalHLSBridge.ensureSharedProxyListeningPort()
+        XCTAssertTrue(LocalHLSBridge.isLoopbackPortAcceptingConnections(port1))
+
+        // Backgrounding with zero active sessions tears down the listener and marks probe.
+        LocalHLSBridge.handleAppDidEnterBackground()
+        try await Task.sleep(nanoseconds: 150_000_000)
+        let bgSnapshot = LocalHLSBridge.sharedProxyListenerSnapshot()
+        XCTAssertNil(bgSnapshot.port)
+        XCTAssertEqual(bgSnapshot.sessionCount, 0)
+        XCTAssertFalse(LocalHLSBridge.isLoopbackPortAcceptingConnections(port1))
+
+        // Re-acquiring binds a live port again.
+        let port2 = try await LocalHLSBridge.ensureSharedProxyListeningPort()
+        XCTAssertTrue(LocalHLSBridge.isLoopbackPortAcceptingConnections(port2))
+
+        // Active sessions must keep the listener alive across background transitions (for background audio / PiP).
+        let dummyURL = URL(string: "https://example.invalid/media.m4s")!
+        let videoRendition = HLSRendition(
+            sourceURL: dummyURL, fallbackSourceURLs: [], mediaType: .video, quality: 80,
+            initialization: HTTPByteRange(start: 0, endInclusive: 15), initializationData: Data(repeating: 0, count: 16),
+            references: [], targetDuration: 2, bandwidth: 1_000_000, codec: "avc1.640028",
+            mediaTimeOffset: 0, baseMediaDecodeTimeOffsetTicks: 0, dynamicRange: .sdr,
+            dolbyVisionConfiguration: nil, videoColorInformation: nil, hlsBaseLayerCodec: nil,
+            dimensions: CGSize(width: 1920, height: 1080), frameRate: 30)
+        let audioRendition = HLSRendition(
+            sourceURL: dummyURL, fallbackSourceURLs: [], mediaType: .audio, quality: nil,
+            initialization: HTTPByteRange(start: 0, endInclusive: 15), initializationData: Data(repeating: 0, count: 16),
+            references: [], targetDuration: 2, bandwidth: 128_000, codec: "mp4a.40.2",
+            mediaTimeOffset: 0, baseMediaDecodeTimeOffsetTicks: 0, dynamicRange: .sdr,
+            dolbyVisionConfiguration: nil, videoColorInformation: nil, hlsBaseLayerCodec: nil,
+            dimensions: nil, frameRate: nil)
+        let plan = HLSBridgeRoutePlan(
+            videoRenditions: [videoRendition], audioRendition: audioRendition, masterPlaylistVersion: 7)
+        let activeBridge = try await LocalHLSBridge.makeForTesting(from: plan)
+        let activePort = try await LocalHLSBridge.ensureSharedProxyListeningPort()
+        LocalHLSBridge.handleAppDidEnterBackground()
+        try await Task.sleep(nanoseconds: 150_000_000)
+        let activeBgSnapshot = LocalHLSBridge.sharedProxyListenerSnapshot()
+        XCTAssertEqual(activeBgSnapshot.port, activePort)
+        XCTAssertGreaterThanOrEqual(activeBgSnapshot.sessionCount, 1)
+        XCTAssertTrue(activeBgSnapshot.needsProbe)
+        XCTAssertTrue(LocalHLSBridge.isLoopbackPortAcceptingConnections(activePort))
+
+        // After stopping the active session, explicit reset clears the port and subsequent acquisition recovers.
+        activeBridge.stop()
+        try await Task.sleep(nanoseconds: 150_000_000)
+        await LocalHLSBridge.resetSharedProxyListener(reason: "unit-test-reset")
+        let resetSnapshot = LocalHLSBridge.sharedProxyListenerSnapshot()
+        XCTAssertNil(resetSnapshot.port)
+
+        let port3 = try await LocalHLSBridge.ensureSharedProxyListeningPort()
+        XCTAssertTrue(LocalHLSBridge.isLoopbackPortAcceptingConnections(port3))
+    }
 }

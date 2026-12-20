@@ -17,6 +17,25 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.3）
 
+### 本轮更新（2026-12-20：修复共享 HLS 代理后台/失活不自愈与蜂窝起播超时过激导致视频播放失败，Build 1065）
+- **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1065`。
+- **Build `1064` 报告复盘**：`PlayURL` 全部成功（`n=11`，P50 `181ms`），但 `Prepare` 含 **`9/10` 次未出帧/中断**，且单条成功样本为 `[蜂窝网络/q112/AV1]`。排查定位两处叠加回归：
+  1. **共享单端口 `LocalHLSSharedListenerHub` 缺生命周期与自愈**（Build `1053` 引入）：`didEnterBackground`/`willEnterForeground`/网络切换未通知代理中心，`NWListener` 忽略 `.waiting` 且无 `self.listener === listener` 身份守卫；端口失效后 `listeningPort` 永不清空，`AVPlayerItem` 失败恢复（`recoverFromPlaybackFailureIfPossible` 与 `scheduleItemReadinessTimeout`）未重置监听或清理 `LocalHLSBridgeInstanceCache`，还会误把正常远端 CDN 加入规避名单；`unregisterSession` 未关闭对应会话的在途 `NWConnection`。
+  2. **蜂窝网络紧急起播超时过激**（Build `1062`–`1064`）：`HLSTransferPaceMeter.midStreamStallTimeoutSeconds` 将 `.cellular` 与 `.wifi` 一并压至 `1.1s`（含冷建连 TLS + TTFB），`shouldSwitchForMidStreamSlowdown` 在 `.cellular` 上仅 `0.85s` 即触发切源，蜂窝冷启易强杀全部备源导致代理失败。
+- **已实现改动**：
+  1. **加固 `LocalHLSSharedListenerHub`、`LocalHLSProxyServer` 与失败恢复**（`AVPlayerHLSBridgeEngine.swift`）：
+     - 新增非阻塞回环探活 `isLoopbackPortAcceptingConnections(_:timeoutMilliseconds:)`（IPv4 `connect` + `poll` + `SO_ERROR`），`ensureListeningPort()` 在后台/切网标记后先探活，失活立即重建。
+     - 统一 `teardownListenerLocked`、补充 `.waiting`/`.failed` 处理与 `self.listener === listener` 守卫；按 `connectionSessionIDs` 在 `unregisterSession` 精准取消关闭会话的在途连接，并在 `enqueueSendData` / 远端 catch 失效分支补齐 `connection.cancel()`。
+     - 后台/前台切入时仅在 `sessions.isEmpty` 时释放监听器（保护后台音频与画中画不断流），同时清空 `LocalHLSBridgeInstanceCache`；新增 `resetSharedProxyListener(reason:)` 供恢复路径重置。
+     - 新增 `isLikelyLocalProxyFailure(item:)`（零请求到达或回环地址 `-1004`/`-1005` 且无远端错误），触发恢复时先重置共享代理而不误拉黑远端 CDN；`scheduleItemReadinessTimeout` 在疑似本地代理失败时亦走恢复逻辑。
+  2. **接入生命周期与网络变更钩子**（`AppDependencies.swift`）：在 `didEnterBackgroundNotification`、`willEnterForegroundNotification` 与 `refreshForPlaybackNetworkClassChange()` 分别接入 `LocalHLSBridge.handleAppDidEnterBackground()`、`handleAppWillEnterForeground()` 与 `markSharedProxyNeedsLivenessProbe()`。
+  3. **放宽蜂窝与紧急起播阈值**（`HLSPlaybackTransferScheduler.swift`）：紧急起播 `midStreamStallTimeoutSeconds` 调整为 Wi-Fi `1.5s`（单源 `2.0s`）、蜂窝/受限 `2.2s`（单源 `2.8s`）；`shouldSwitchForMidStreamSlowdown` 最小等待调整为快网基线 Wi-Fi `0.45s`、蜂窝 `1.5s`、其他 `1.0s`。
+  4. **更新并新增单元测试**（`biliTests/HLSPlaybackTransferSchedulerTests.swift`、`biliTests/VideoStartupP0OptimizationTests.swift`）：更新 `testBuild1062StartupFailoverAndParallelChunkSplit` 覆盖 Wi-Fi/蜂窝新阈值；新增 `testLocalHLSSharedListenerRecoveryAndBackgroundLifecycle` 覆盖空会话后台释放与重建、活跃会话后台保活及显式重置自愈。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1065`）：
+  - **单元测试**（`iPhone Duo` 模拟器，iOS 27.1，`-parallel-testing-enabled NO`）：4 组目标测试集共 **50/50 PASSED**（`EXIT_CODE=0`，`** TEST SUCCEEDED **`）：`HLSBridgeRemoteFailureTests` 6/6、`HLSPlaybackTransferSchedulerTests` 11/11、`P0PerformanceAndDiagnosticsTests` 10/10、`VideoStartupP0OptimizationTests` 23/23。
+- **待设备验收**：
+  - 待安装 Build `2.2.3 (1065)` 至真机 `RCe2027` 复测蜂窝网络起播、前后台切换/锁屏恢复及多视频连续切换下的出帧成功率与预解码池命中率。
+
 ### 本轮更新（2026-12-20：使用 beautify-github-readme 重设计仓库 README 与多形态展示资产）
 - **分支与版本**：`main` 分支本地文档提交检查点（未推送远端）；未改动 `bili/` 源码，保持 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1064` 不变。
 - **已实现改动**：

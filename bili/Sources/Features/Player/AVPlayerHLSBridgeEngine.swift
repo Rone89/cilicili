@@ -2,6 +2,7 @@ import AVFoundation
 import AVKit
 import CoreImage
 import CryptoKit
+import Darwin
 import Network
 import OSLog
 import SwiftUI
@@ -1330,6 +1331,12 @@ import UIKit
             self.lastPlaybackFailureReason = HLSBridgeFailureReason(
                 layer: .avPlayerItem, category: .timeout, statusCode: nil, urlHost: nil, rangeDescription: nil,
                 underlyingDescription: message)
+            if self.isLikelyLocalProxyFailure(item: item),
+                await self.recoverFromPlaybackFailureIfPossible(
+                    item: item, errorMessage: message, reason: "readinessTimeout")
+            {
+                return
+            }
             self.publishPlaybackState(.failed(message))
         }
     }
@@ -1878,7 +1885,26 @@ import UIKit
         let sourceURL = source.playbackContentMode == .audioOnly ? source.audioURL : source.videoURL
         return sourceURL?.host?.lowercased()
     }
+    private func isLikelyLocalProxyFailure(item: AVPlayerItem?) -> Bool {
+        guard let hlsBridge else { return false }
+        if hlsBridge.recentRemoteFailureReason() != nil { return false }
+        if hlsBridge.requestCountSnapshot().total == 0 { return true }
+        if let error = item?.error as NSError? {
+            let errorCodes = [NSURLErrorCannotConnectToHost, NSURLErrorNetworkConnectionLost]
+            let isLoopbackErrorURI = item?.errorLog()?.events.last?.uri?.contains("127.0.0.1") == true
+            if isLoopbackErrorURI {
+                if error.domain == NSURLErrorDomain && errorCodes.contains(error.code) { return true }
+                if let underlying = error.userInfo[NSUnderlyingErrorKey] as? NSError,
+                    underlying.domain == NSURLErrorDomain && errorCodes.contains(underlying.code)
+                {
+                    return true
+                }
+            }
+        }
+        return false
+    }
     private func shouldAttemptSameSourceRecovery(item: AVPlayerItem, errorMessage: String?) -> Bool {
+        if isLikelyLocalProxyFailure(item: item) { return true }
         if let lastPlaybackFailureReason, !lastPlaybackFailureReason.allowsSameSourceRecovery { return false }
         if let statusCode = item.errorLog()?.events.last?.errorStatusCode,
             !HLSBridgeRemoteFailure.allowsSameSourceRecovery(forHTTPStatus: statusCode)
@@ -1898,8 +1924,11 @@ import UIKit
         guard isCurrentPlayerItem(item), let source else { return false }
         let recoveryGeneration = playbackGeneration
         guard source.audioURL != nil || hlsBridge != nil else { return false }
+        let isLocalProxyFailure = isLikelyLocalProxyFailure(item: item)
         guard shouldAttemptSameSourceRecovery(item: item, errorMessage: errorMessage) else {
-            await recordPlaybackFailureAvoidance(source: source, reason: reason, errorMessage: errorMessage)
+            if !isLocalProxyFailure {
+                await recordPlaybackFailureAvoidance(source: source, reason: reason, errorMessage: errorMessage)
+            }
             guard isCurrentPlayerItem(item), recoveryGeneration == playbackGeneration else { return true }
             PlayerMetricsLog.record(.network, metricsID: source.metricsID, title: source.title,
                 message: "hlsRecover=skip reason=\(reason) error=\(errorMessage ?? "-")")
@@ -1918,10 +1947,14 @@ import UIKit
         let restoreRate = currentRate
         publishPlaybackState(.buffering)
         onLoadingProgressChange?(0.16)
-        await recordPlaybackFailureAvoidance(source: source, reason: reason, errorMessage: errorMessage)
+        if isLocalProxyFailure {
+            await LocalHLSBridge.resetSharedProxyListener(reason: "player-\(reason)")
+        } else {
+            await recordPlaybackFailureAvoidance(source: source, reason: reason, errorMessage: errorMessage)
+        }
         guard isCurrentPlayerItem(item), recoveryGeneration == playbackGeneration else { return true }
         PlayerMetricsLog.record(.network, metricsID: source.metricsID, title: source.title, message:
-                "hlsRecover reason=\(reason) attempt=\(attempt + 1) time=\(String(format: "%.2fs", max(restoreTime, 0)))"
+                "hlsRecover reason=\(reason) localProxy=\(isLocalProxyFailure) attempt=\(attempt + 1) time=\(String(format: "%.2fs", max(restoreTime, 0)))"
         )
         let preparedRecoveryGeneration = recoveryGeneration &+ 1
         do {
@@ -2970,6 +3003,34 @@ struct LocalHLSBridge: Sendable {
     }
     nonisolated static func prewarmSharedProxyListener() {
         LocalHLSSharedListenerHub.shared.prewarm()
+    }
+    nonisolated static func handleAppDidEnterBackground() {
+        LocalHLSSharedListenerHub.shared.handleAppDidEnterBackground()
+        Task(priority: .utility) {
+            await LocalHLSBridgeInstanceCache.shared.removeAll()
+        }
+    }
+    nonisolated static func handleAppWillEnterForeground() {
+        LocalHLSSharedListenerHub.shared.handleAppWillEnterForeground()
+        Task(priority: .utility) {
+            await LocalHLSBridgeInstanceCache.shared.removeAll()
+        }
+    }
+    nonisolated static func markSharedProxyNeedsLivenessProbe() {
+        LocalHLSSharedListenerHub.shared.markNeedsLivenessProbe()
+    }
+    nonisolated static func resetSharedProxyListener(reason: String) async {
+        await LocalHLSSharedListenerHub.shared.resetListenerAndWait(reason: reason)
+        await LocalHLSBridgeInstanceCache.shared.removeAll()
+    }
+    nonisolated static func isLoopbackPortAcceptingConnections(_ port: UInt16) -> Bool {
+        LocalHLSSharedListenerHub.isLoopbackPortAcceptingConnections(port)
+    }
+    nonisolated static func sharedProxyListenerSnapshot() -> (port: UInt16?, sessionCount: Int, needsProbe: Bool) {
+        LocalHLSSharedListenerHub.shared.debugSnapshot()
+    }
+    nonisolated static func ensureSharedProxyListeningPort() async throws -> UInt16 {
+        try await LocalHLSSharedListenerHub.shared.ensureListeningPort()
     }
     nonisolated static func preconnectPreferredMediaHosts(force: Bool = false) async {
         let origins = await HLSSourcePreferenceCache.shared.topPreferredHostOrigins(limit: 2)
@@ -5307,9 +5368,40 @@ nonisolated private final class LocalHLSSharedListenerHub: @unchecked Sendable {
     private var listener: NWListener?
     private var listeningPort: UInt16?
     private var isStartingListener = false
+    private var needsLivenessProbeBeforeReuse = false
     private var pendingReadyContinuations: [CheckedContinuation<UInt16, Error>] = []
     private var sessions: [String: LocalHLSProxyServer] = [:]
     private var activeConnections: [ObjectIdentifier: NWConnection] = [:]
+    private var connectionSessionIDs: [ObjectIdentifier: String] = [:]
+
+    static func isLoopbackPortAcceptingConnections(_ port: UInt16, timeoutMilliseconds: Int32 = 120) -> Bool {
+        let fd = Darwin.socket(AF_INET, SOCK_STREAM, 0)
+        guard fd >= 0 else { return false }
+        defer { Darwin.close(fd) }
+        let flags = Darwin.fcntl(fd, F_GETFL, 0)
+        if flags >= 0 {
+            _ = Darwin.fcntl(fd, F_SETFL, flags | O_NONBLOCK)
+        }
+        var address = sockaddr_in()
+        address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_port = port.bigEndian
+        address.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
+        let connectResult = withUnsafePointer(to: &address) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockPtr in
+                Darwin.connect(fd, sockPtr, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        if connectResult == 0 { return true }
+        guard errno == EINPROGRESS else { return false }
+        var pfd = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
+        let pollResult = Darwin.poll(&pfd, 1, timeoutMilliseconds)
+        guard pollResult > 0, (pfd.revents & Int16(POLLOUT)) != 0 else { return false }
+        var socketError: Int32 = 0
+        var errorLength = socklen_t(MemoryLayout<Int32>.size)
+        let optResult = Darwin.getsockopt(fd, SOL_SOCKET, SO_ERROR, &socketError, &errorLength)
+        return optResult == 0 && socketError == 0
+    }
 
     func prewarm() {
         Task.detached(priority: .utility) {
@@ -5317,9 +5409,101 @@ nonisolated private final class LocalHLSSharedListenerHub: @unchecked Sendable {
         }
     }
 
-    func ensureListeningPort() async throws -> UInt16 {
-        try await withCheckedThrowingContinuation { continuation in
+    func handleAppDidEnterBackground() {
+        queue.async {
+            self.needsLivenessProbeBeforeReuse = true
+            if self.sessions.isEmpty {
+                self.teardownListenerLocked(error: CancellationError(), cancelsConnections: true)
+            }
+        }
+    }
+
+    func handleAppWillEnterForeground() {
+        queue.async {
+            self.needsLivenessProbeBeforeReuse = true
+            if self.sessions.isEmpty {
+                self.teardownListenerLocked(error: CancellationError(), cancelsConnections: true)
+                self.prewarm()
+            }
+        }
+    }
+
+    func markNeedsLivenessProbe() {
+        queue.async {
+            self.needsLivenessProbeBeforeReuse = true
+        }
+    }
+
+    func resetListener(reason: String) {
+        queue.async {
+            PlayerMetricsLog.logger.info("hlsProxySharedListenerReset reason=\(reason, privacy: .public)")
+            self.teardownListenerLocked(error: CancellationError(), cancelsConnections: true)
+        }
+    }
+
+    func resetListenerAndWait(reason: String) async {
+        await withCheckedContinuation { continuation in
             queue.async {
+                PlayerMetricsLog.logger.info("hlsProxySharedListenerReset reason=\(reason, privacy: .public)")
+                self.teardownListenerLocked(error: CancellationError(), cancelsConnections: true)
+                continuation.resume()
+            }
+        }
+    }
+
+    func debugSnapshot() -> (port: UInt16?, sessionCount: Int, needsProbe: Bool) {
+        queue.sync {
+            (listeningPort, sessions.count, needsLivenessProbeBeforeReuse)
+        }
+    }
+
+    private func teardownListenerLocked(error: Error?, cancelsConnections: Bool) {
+        let oldListener = self.listener
+        self.listener = nil
+        self.listeningPort = nil
+        self.isStartingListener = false
+        self.needsLivenessProbeBeforeReuse = false
+        oldListener?.stateUpdateHandler = nil
+        oldListener?.newConnectionHandler = nil
+        oldListener?.cancel()
+        if cancelsConnections {
+            let connections = Array(self.activeConnections.values)
+            self.activeConnections.removeAll()
+            self.connectionSessionIDs.removeAll()
+            connections.forEach { $0.cancel() }
+        }
+        if let error {
+            self.failPendingContinuations(error)
+        }
+    }
+
+    func ensureListeningPort() async throws -> UInt16 {
+        let probeCandidate: UInt16? = await withCheckedContinuation { continuation in
+            queue.async {
+                if let port = self.listeningPort, self.needsLivenessProbeBeforeReuse {
+                    continuation.resume(returning: port)
+                } else {
+                    continuation.resume(returning: nil)
+                }
+            }
+        }
+        var probeIsAlive: Bool?
+        if let port = probeCandidate {
+            probeIsAlive = await Task.detached(priority: .userInitiated) {
+                Self.isLoopbackPortAcceptingConnections(port)
+            }.value
+        }
+        return try await withCheckedThrowingContinuation { continuation in
+            queue.async {
+                if let probedPort = probeCandidate, let isAlive = probeIsAlive, self.listeningPort == probedPort {
+                    if isAlive {
+                        self.needsLivenessProbeBeforeReuse = false
+                    } else {
+                        PlayerMetricsLog.logger.error(
+                            "hlsProxySharedListenerDefunct port=\(probedPort, privacy: .public)")
+                        self.teardownListenerLocked(error: nil, cancelsConnections: true)
+                    }
+                }
                 if let listeningPort = self.listeningPort {
                     continuation.resume(returning: listeningPort)
                     return
@@ -5331,28 +5515,30 @@ nonisolated private final class LocalHLSSharedListenerHub: @unchecked Sendable {
                     self.listener = listener
                     self.isStartingListener = true
                     listener.stateUpdateHandler = { [weak self] state in
-                        guard let self else { return }
+                        guard let self, self.listener === listener else { return }
                         switch state {
                         case .ready:
                             guard let port = listener.port?.rawValue else {
-                                self.failPendingContinuations(PlayerEngineError.unsupportedMedia)
+                                self.teardownListenerLocked(
+                                    error: PlayerEngineError.unsupportedMedia, cancelsConnections: true)
                                 return
                             }
                             self.listeningPort = port
                             self.isStartingListener = false
+                            self.needsLivenessProbeBeforeReuse = false
                             let waiters = self.pendingReadyContinuations
                             self.pendingReadyContinuations.removeAll()
                             waiters.forEach { $0.resume(returning: port) }
+                        case .waiting(let error):
+                            PlayerMetricsLog.logger.error(
+                                "hlsProxySharedListenerWaiting error=\(error.localizedDescription, privacy: .public)")
+                            self.teardownListenerLocked(error: error, cancelsConnections: true)
                         case .failed(let error):
-                            self.listener = nil
-                            self.listeningPort = nil
-                            self.isStartingListener = false
-                            self.failPendingContinuations(error)
+                            PlayerMetricsLog.logger.error(
+                                "hlsProxySharedListenerFailed error=\(error.localizedDescription, privacy: .public)")
+                            self.teardownListenerLocked(error: error, cancelsConnections: true)
                         case .cancelled:
-                            self.listener = nil
-                            self.listeningPort = nil
-                            self.isStartingListener = false
-                            self.failPendingContinuations(CancellationError())
+                            self.teardownListenerLocked(error: CancellationError(), cancelsConnections: false)
                         default:
                             break
                         }
@@ -5362,8 +5548,7 @@ nonisolated private final class LocalHLSSharedListenerHub: @unchecked Sendable {
                     }
                     listener.start(queue: self.queue)
                 } catch {
-                    self.isStartingListener = false
-                    self.failPendingContinuations(error)
+                    self.teardownListenerLocked(error: error, cancelsConnections: false)
                 }
             }
         }
@@ -5383,6 +5568,15 @@ nonisolated private final class LocalHLSSharedListenerHub: @unchecked Sendable {
     func unregisterSession(sessionID: String) {
         queue.async {
             self.sessions[sessionID] = nil
+            let matchingIDs = self.connectionSessionIDs.compactMap { id, owner in
+                owner == sessionID ? id : nil
+            }
+            for id in matchingIDs {
+                self.connectionSessionIDs[id] = nil
+                if let connection = self.activeConnections.removeValue(forKey: id) {
+                    connection.cancel()
+                }
+            }
         }
     }
 
@@ -5421,6 +5615,7 @@ nonisolated private final class LocalHLSSharedListenerHub: @unchecked Sendable {
                 self?.queue.async { [weak self] in
                     guard let self else { return }
                     self.activeConnections[identifier] = nil
+                    self.connectionSessionIDs[identifier] = nil
                     #if DEBUG
                         for session in self.sessions.values {
                             session.recoveryScope.connectionClosed(identifier)
@@ -5488,6 +5683,7 @@ nonisolated private final class LocalHLSSharedListenerHub: @unchecked Sendable {
             sendHubError(404, reason: "Not Found", to: connection)
             return
         }
+        connectionSessionIDs[ObjectIdentifier(connection)] = routed.sessionID
         session.handleRoutedRequest(request, relativePath: routed.relativePath, connection: connection, trailingData: trailingData)
     }
 
@@ -5681,7 +5877,10 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
         _ data: Data, contentType: String, request: HLSProxyRequest, totalLength: Int64, servedRange: HTTPByteRange?,
         connectionID: ObjectIdentifier, to connection: NWConnection, trailingData: Data) {
         queue.async {
-            guard self.isConnectionActive(connectionID) else { return }
+            guard self.isConnectionActive(connectionID) else {
+                connection.cancel()
+                return
+            }
             self.sendData(
                 data, contentType: contentType, request: request, totalLength: totalLength, servedRange: servedRange,
                 to: connection, closesConnection: request.shouldCloseConnection, trailingData: trailingData)
@@ -5881,7 +6080,10 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
                 "hlsProxyRemoteFetchFailed path=\(request.path, privacy: .public) range=\(fetchRange.start, privacy: .public)-\(fetchRange.endInclusive, privacy: .public) status=\(proxyFailure.statusCode, privacy: .public) url=\(url.absoluteString, privacy: .private) error=\(error.localizedDescription, privacy: .public)"
             )
             queue.async {
-                guard self.isConnectionActive(connectionID) else { return }
+                guard self.isConnectionActive(connectionID) else {
+                    connection.cancel()
+                    return
+                }
                 self.sendError(proxyFailure.statusCode, reason: proxyFailure.reason, to: connection)
             }
         }

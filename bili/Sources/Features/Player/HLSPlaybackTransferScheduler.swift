@@ -205,10 +205,12 @@ nonisolated final class HLSTransferPaceMeter: @unchecked Sendable {
     ) -> TimeInterval {
         let isUrgent = snapshot.isStartupPending || snapshot.isSeeking || snapshot.effectiveDeadlineSeconds <= 4.0
         if isUrgent {
+            let isCellularOrConstrained =
+                environment.networkClass == .cellular || environment.networkClass == .constrained
             if hasAlternateSource {
-                return environment.networkClass == .constrained ? 2.0 : 1.1
+                return isCellularOrConstrained ? 2.2 : 1.5
             }
-            return environment.networkClass == .constrained ? 2.8 : 2.0
+            return isCellularOrConstrained ? 2.8 : 2.0
         }
         let largeBoost: TimeInterval = rangeLength > 3_000_000 ? 0.3 : 0
         if hasAlternateSource {
@@ -236,8 +238,14 @@ nonisolated final class HLSTransferPaceMeter: @unchecked Sendable {
         // Only abort early at 0.45s on Wi-Fi startup when we have proof the link is fast
         // (>= 1.5 MB/s) so high-RTT or transiently slow networks don't thrash across mirrors.
         let hasFastWiFiBaseline = baselineRate >= 1_500_000
-        let minimumElapsed: TimeInterval =
-            (snapshot.isStartupPending && environment.networkClass == .wifi && hasFastWiFiBaseline) ? 0.45 : 0.85
+        let minimumElapsed: TimeInterval
+        if snapshot.isStartupPending && environment.networkClass == .wifi && hasFastWiFiBaseline {
+            minimumElapsed = 0.45
+        } else if environment.networkClass == .cellular {
+            minimumElapsed = 1.5
+        } else {
+            minimumElapsed = 1.0
+        }
         guard hasAlternateSource,
             !environment.isLowPowerModeEnabled,
             !environment.isThermallyConstrained,

@@ -146,27 +146,52 @@ final class HLSPlaybackTransferSchedulerTests: XCTestCase {
         let meter = HLSTransferPaceMeter()
         let startupSnap = HLSPlaybackTransferSnapshot.startupDefault
 
-        // Urgent startup stall window drops to 1.1s with alternate CDN (2.0s single-source).
+        // Urgent startup stall window uses 1.5s on Wi-Fi with alternate CDN (2.0s single-source),
+        // and 2.2s on cellular (2.8s single-source) so cold TLS/TTFB handshakes do not abort every mirror.
         XCTAssertEqual(
             meter.midStreamStallTimeoutSeconds(
                 rangeLength: 1_536 * 1024, hasAlternateSource: true,
                 snapshot: startupSnap, environment: wifiEnv),
-            1.1, accuracy: 0.001)
+            1.5, accuracy: 0.001)
         XCTAssertEqual(
             meter.midStreamStallTimeoutSeconds(
                 rangeLength: 1_536 * 1024, hasAlternateSource: false,
                 snapshot: startupSnap, environment: wifiEnv),
             2.0, accuracy: 0.001)
+        XCTAssertEqual(
+            meter.midStreamStallTimeoutSeconds(
+                rangeLength: 1_536 * 1024, hasAlternateSource: true,
+                snapshot: startupSnap, environment: cellularEnv),
+            2.2, accuracy: 0.001)
+        XCTAssertEqual(
+            meter.midStreamStallTimeoutSeconds(
+                rangeLength: 1_536 * 1024, hasAlternateSource: false,
+                snapshot: startupSnap, environment: cellularEnv),
+            2.8, accuracy: 0.001)
 
-        // Without a proven fast Wi-Fi baseline, don't prematurely abort at 0.5s on high-RTT/slow links.
+        // Without a proven fast Wi-Fi baseline, don't prematurely abort below 1.0s on high-RTT/slow links.
         XCTAssertFalse(
             meter.shouldSwitchForMidStreamSlowdown(
                 receivedBytes: 90 * 1024, totalBytes: 2 * 1024 * 1024, elapsedSeconds: 0.5,
                 snapshot: startupSnap, hasAlternateSource: true, environment: wifiEnv))
-        XCTAssertTrue(
+        XCTAssertFalse(
             meter.shouldSwitchForMidStreamSlowdown(
                 receivedBytes: 90 * 1024, totalBytes: 2 * 1024 * 1024, elapsedSeconds: 0.9,
                 snapshot: startupSnap, hasAlternateSource: true, environment: wifiEnv))
+        XCTAssertTrue(
+            meter.shouldSwitchForMidStreamSlowdown(
+                receivedBytes: 90 * 1024, totalBytes: 2 * 1024 * 1024, elapsedSeconds: 1.05,
+                snapshot: startupSnap, hasAlternateSource: true, environment: wifiEnv))
+
+        // On cellular, wait at least 1.5s before switching a trickling stream so initial ramp-up can stabilize.
+        XCTAssertFalse(
+            meter.shouldSwitchForMidStreamSlowdown(
+                receivedBytes: 90 * 1024, totalBytes: 2 * 1024 * 1024, elapsedSeconds: 1.2,
+                snapshot: startupSnap, hasAlternateSource: true, environment: cellularEnv))
+        XCTAssertTrue(
+            meter.shouldSwitchForMidStreamSlowdown(
+                receivedBytes: 90 * 1024, totalBytes: 2 * 1024 * 1024, elapsedSeconds: 1.6,
+                snapshot: startupSnap, hasAlternateSource: true, environment: cellularEnv))
 
         // Once Wi-Fi has a fast baseline (>= 1.5 MB/s), switch outlier slow mirrors at >= 0.45s.
         let fastMeter = HLSTransferPaceMeter()
