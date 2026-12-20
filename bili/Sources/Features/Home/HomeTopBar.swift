@@ -367,9 +367,13 @@ struct HomePadPageSwitcherToolbarControl: View {
             .accessibilityValue(selection.title)
             .accessibilityIdentifier("home.pad.pageSwitcher")
         } else if wrapsInGlassCapsule {
-            HomeGlassSegmentedCapsuleControl(
+            HomeNativeGlassSegmentedControl(
                 selection: selection, menuOptions: menuOptions,
                 onSelect: onSelect, onOpenPortraitStream: onOpenPortraitStream)
+            .padding(.horizontal, 4)
+            .frame(height: HomeTopBarAvatarLayoutPolicy.glassDiameter)
+            .fixedSize(horizontal: true, vertical: false)
+            .biliGlassEffect(interactive: true, in: Capsule())
         } else {
             Picker("切换首页页面", selection: optionBinding) {
                 ForEach(menuOptions) { option in
@@ -389,65 +393,100 @@ struct HomePadPageSwitcherToolbarControl: View {
     }
 }
 
-private struct HomeGlassSegmentedCapsuleControl: View {
-    @Namespace private var selectionNamespace
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+private struct HomeNativeGlassSegmentedControl: UIViewRepresentable {
     let selection: HomePageSelection
     let menuOptions: [HomePageOption]
     let onSelect: (HomePageSelection) -> Void
     let onOpenPortraitStream: (() -> Void)?
-    var body: some View {
-        let activeOption = HomePageOption(pageSelection: selection)
-        let activeFill = colorScheme == .dark ? Color.white.opacity(0.20) : Color.black.opacity(0.08)
-        HStack(spacing: 2) {
-            ForEach(menuOptions) { option in
-                segmentButton(for: option, activeOption: activeOption, activeFill: activeFill)
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(parent: self)
+    }
+
+    func makeUIView(context: Context) -> UISegmentedControl {
+        let control = TransparentTrackSegmentedControl(items: menuOptions.map(\.title))
+        control.backgroundColor = .clear
+        control.apportionsSegmentWidthsByContent = false
+        control.setContentHuggingPriority(.required, for: .horizontal)
+        control.setContentCompressionResistancePriority(.required, for: .horizontal)
+        control.accessibilityLabel = "切换首页页面"
+        control.accessibilityIdentifier = "home.pad.pageSwitcher"
+        let font = UIFont.systemFont(ofSize: 14.5, weight: .medium)
+        let selectedFont = UIFont.systemFont(ofSize: 14.5, weight: .semibold)
+        control.setTitleTextAttributes(
+            [.font: font, .foregroundColor: UIColor.label.withAlphaComponent(0.78)], for: .normal)
+        control.setTitleTextAttributes(
+            [.font: selectedFont, .foregroundColor: UIColor.label], for: .selected)
+        control.addTarget(context.coordinator, action: #selector(Coordinator.valueChanged(_:)), for: .valueChanged)
+        context.coordinator.cachedTitles = menuOptions.map(\.title)
+        syncSelection(on: control)
+        return control
+    }
+
+    /// Hides only the flat outer segment track views so the native `_UILiquidLensView` sliding thumb
+    /// renders directly inside the surrounding single-layer `44pt` Liquid Glass capsule.
+    private final class TransparentTrackSegmentedControl: UISegmentedControl {
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            for child in subviews {
+                if child is UIImageView {
+                    child.alpha = 0
+                } else if type(of: child) == UIView.self && child.subviews.isEmpty {
+                    child.alpha = 0
+                }
             }
         }
-        .padding(4)
-        .frame(height: HomeTopBarAvatarLayoutPolicy.glassDiameter)
-        .biliGlassEffect(interactive: true, in: Capsule())
-        .animation(reduceMotion ? nil : .smooth(duration: 0.22), value: activeOption)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("切换首页页面")
-        .accessibilityValue(selection.title)
-        .accessibilityIdentifier("home.pad.pageSwitcher")
     }
-    @ViewBuilder
-    private func segmentButton(
-        for option: HomePageOption, activeOption: HomePageOption, activeFill: Color
-    ) -> some View {
-        let isSelected = option == activeOption
-        let identifier = option == .portraitStream ? "home.feed.portraitStream" : "home.feed.\(option.rawValue)"
-        Button {
+
+    func updateUIView(_ control: UISegmentedControl, context: Context) {
+        context.coordinator.parent = self
+        let titles = menuOptions.map(\.title)
+        if context.coordinator.cachedTitles != titles {
+            control.removeAllSegments()
+            for (index, title) in titles.enumerated() {
+                control.insertSegment(withTitle: title, at: index, animated: false)
+            }
+            context.coordinator.cachedTitles = titles
+        }
+        let targetColorScheme = control.traitCollection.userInterfaceStyle == .dark
+        control.selectedSegmentTintColor =
+            targetColorScheme ? UIColor.white.withAlphaComponent(0.22) : UIColor.black.withAlphaComponent(0.08)
+        syncSelection(on: control)
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UISegmentedControl, context _: Context) -> CGSize? {
+        let intrinsic = uiView.intrinsicContentSize
+        let width = max(intrinsic.width, CGFloat(menuOptions.count) * 68)
+        return CGSize(width: width, height: HomeTopBarAvatarLayoutPolicy.glassDiameter - 8)
+    }
+
+    private func syncSelection(on control: UISegmentedControl) {
+        let activeOption = HomePageOption(pageSelection: selection)
+        let targetIndex = menuOptions.firstIndex(of: activeOption) ?? UISegmentedControl.noSegment
+        if control.selectedSegmentIndex != targetIndex {
+            control.selectedSegmentIndex = targetIndex
+        }
+        control.accessibilityValue = selection.title
+    }
+
+    final class Coordinator: NSObject {
+        var parent: HomeNativeGlassSegmentedControl
+        var cachedTitles: [String] = []
+        init(parent: HomeNativeGlassSegmentedControl) { self.parent = parent }
+
+        @objc func valueChanged(_ sender: UISegmentedControl) {
+            let idx = sender.selectedSegmentIndex
+            guard parent.menuOptions.indices.contains(idx) else { return }
+            let option = parent.menuOptions[idx]
             if option == .portraitStream {
                 Haptics.light()
-                onOpenPortraitStream?()
-            } else if let item = option.asPageSelection, item != selection {
+                parent.syncSelection(on: sender)
+                parent.onOpenPortraitStream?()
+            } else if let item = option.asPageSelection, item != parent.selection {
                 Haptics.light()
-                onSelect(item)
+                parent.onSelect(item)
             }
-        } label: {
-            Text(option.title)
-                .font(.system(size: 14.5, weight: isSelected ? .semibold : .medium))
-                .foregroundStyle(Color.primary.opacity(isSelected ? 1.0 : 0.78))
-                .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
-                .padding(.horizontal, 14)
-                .frame(height: HomeTopBarAvatarLayoutPolicy.glassDiameter - 8)
-                .background {
-                    if isSelected {
-                        Capsule()
-                            .fill(activeFill)
-                            .matchedGeometryEffect(id: "home.switcher.active", in: selectionNamespace)
-                    }
-                }
-                .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier(identifier)
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 

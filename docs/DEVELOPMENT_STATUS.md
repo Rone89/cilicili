@@ -17,6 +17,14 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.3）
 
+### 本轮更新（2026-12-20：Duo 竖栏内屏改回原生 `UISegmentedControl` 保留 `_UILiquidLensView` 滑块，Build 1078）
+- **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1078`。
+- **已实现改动**（仅影响 `usesDuoVerticalInnerOverlay == true`，iPad、Duo 外屏及普通 iPhone 零改动）：
+  - [HomeTopBar.swift](bili/Sources/Features/Home/HomeTopBar.swift)：以 `HomeNativeGlassSegmentedControl`（`UIViewRepresentable` + `TransparentTrackSegmentedControl: UISegmentedControl`）替换此前 SwiftUI `HomeGlassSegmentedCapsuleControl`；不使用会禁用玻璃滑块的 `setBackgroundImage`，改为在 `layoutSubviews()` 仅将直接子视图里的扁平底轨（`UIImageView` 与空 `UIView` 背景）设为 `alpha = 0`，外包单层 `44pt` `.biliGlassEffect(interactive: true, in: Capsule())`，完整保留原生 `_UILiquidLensView` 拖拽/滑动透镜手感。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1078`）：
+  - **构建与实时内屏实拍**（`iPhone Duo` `2853×2007`，`iOS 27.1`，PID `44813`）：`BUILD SUCCEEDED`；截图确认单层玻璃胶囊、原生选中透镜块清晰呈现、无双层边框、左右按钮顺序与 iPad 一致且三者齐平。
+- **待设备验收**：待用户在 `DeviceHub` 实际拖拽滑动分段控件并切到深色模式/竖屏展开态复核透镜手感。
+
 ### 本轮更新（2026-12-20：统一 Duo 竖栏内屏顶部左右按钮顺序并补齐单层 Liquid Glass 切换胶囊底座，Build 1077）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1077`。
 - **问题定位**（用户复核 `duo-1076-inner.jpg`）：
