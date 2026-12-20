@@ -17,6 +17,21 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.3）
 
+### 本轮更新（2026-12-20：修复 iPad 实拍抓出的 3 处视觉问题并稳固底栏渐进遮罩，Build 1082–1083）
+- **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1083`。
+- **已实现改动**：
+  1. **iPad 双栏右侧状态栏“白字压白底”修复**（`bili/Sources/Features/VideoDetail/VideoDetailSwiftUIContainer.swift`）：在 `twoColumnSplit` 模式下补全顶部安全区全宽纯黑衬底条（`zIndex(3.1)`），与左侧播放器顶条无缝贯穿，深色模式自然融入黑底。
+  2. **合集抽屉搜索占位符短标签修复**（`bili/Sources/Features/VideoDetail/VideoDetailEpisodeAndPageSelection.swift`、`biliTests/VideoDetailCompactPageSelectorTests.swift`）：新增 `VideoDetailCompactSelectionSheet.searchCategoryTitle` 并由 `VideoDetailCompactEntryWithSheet` 传入短类别（`合集` / `分P` / `分集`），修复此前误拼完整合集名（`搜索模拟农场 25 3.0 (227)`）的问题，补齐 `搜索合集（227）` / `搜索分P（12）` 单测断言。
+  3. **合集浮层抽屉背景透出修复**（`bili/Sources/Features/VideoDetail/VideoDetailEpisodeAndPageSelection.swift`）：为 `VideoDetailCompactSelectionSheet` 添加不透明 `Color(.systemGroupedBackground)` 的 `.background` 与 `.presentationBackground`，阻断后方亮色推荐封面透进空白网格槽。
+  4. **双栏底栏渐进遮罩回调稳固（Build `1083`）**（`bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellContentView.swift`）：实拍发现 `0.96 → 0.76` 在真实评论滚至底部时过淡，回升至 `0 → 0.42@0.28 → 0.80@0.60 → 0.94@1`。
+- **已验证结果**（共享 `Xcode-27` 缓存，`iPad Pro 13-inch (M5) Temp`，iOS 27.0）：
+  - **单元测试（Build `1082`）**：`AdaptiveLayoutAndPlayerIdentityTests` + `VideoDetailCompactPageSelectorTests` 全部通过（`TEST_EXIT=0`，`** TEST SUCCEEDED **`）。
+  - **增量构建（Build `1083`）**：`BUILD_EXIT=0`，`** BUILD SUCCEEDED **`。
+  - **模拟器实拍核验**：
+    - `ipad-1082-detail-light.jpg` / `ipad-1083-detail-light.jpg`：双栏顶部黑条无缝贯穿，左右状态栏白字清晰且不遮挡「评论 / 热度」；底栏 `11条评论，写评论…` 前景清晰可读（边缘偶有微弱淡影穿过，无遮挡冲突）。
+    - `ipad-1082-season-sheet.jpg`：搜索占位精准显示 `搜索合集（277）`；抽屉主体实底不透明，零后方推荐封面透出（顶部透明栏模糊的是抽屉自身第 241/242 集卡片，底部 `25–30pt` 留白为 iPadOS 27 `.leading` 浮空卡片系统边距）。
+- **待设备验收**：深色模式（`simctl ui appearance dark` 未覆盖 App 内外观状态，需在 App 内切换或真机复核）、iPhone 竖屏实拍与 `0.35` 暗衬底透明玻璃观感待后续实机验收。
+
 ### 本轮更新（2026-12-20：播放详情页 Apple HIG 与 Taste Skill 优化，Build 1081）
 - **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，基于 `main` `5941e729`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1081`。
 - **已实现改动**（22 个文件，净增 11 行）：

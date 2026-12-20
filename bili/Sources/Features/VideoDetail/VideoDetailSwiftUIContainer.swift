@@ -1782,6 +1782,15 @@ struct VideoRotationFrameReportFloatingWindow: View {
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
                         .zIndex(3)
+                    let splitTopSafeArea = max(model.rootSafeAreaInsets.top, 0)
+                    if splitTopSafeArea > 0.5 {
+                        Color.black
+                            .frame(width: proxy.size.width, height: splitTopSafeArea)
+                            .position(x: proxy.size.width / 2, y: splitTopSafeArea / 2)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                            .zIndex(3.1)
+                    }
                 } else if !skipsHiddenDetailChrome {
                     VideoDetailShellContentView(
                         viewModel: viewModel, updateGate: model.contentUpdateGate, runtimeSettings: runtimeSettings,

@@ -435,9 +435,13 @@ struct VideoDetailCompactSelectionSheet: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let sectionTitle: String
+    var searchCategoryTitle: String? = nil
     let items: [VideoDetailCompactSelectionItem]
     var sections: [VideoDetailSelectionSection] = []
     let selectItem: (VideoDetailCompactSelectionItem) -> Void
+    private var resolvedSearchCategory: String {
+        searchCategoryTitle?.trimmedNil ?? sectionTitle
+    }
     @State private var isReverseOrder = false
     @State private var selectedSectionID: String?
     @State private var searchQuery = ""
@@ -478,6 +482,7 @@ struct VideoDetailCompactSelectionSheet: View {
                 selectionScrollView
             }
             .scrollContentBackground(.hidden)
+            .background(Color(uiColor: .systemGroupedBackground))
             .applyManagedStackedBelowVideoDetents()
             .appNativeSheetRootChrome(
                 title: VideoDetailSelectionPresentationPolicy.topBarNavigationTitle(
@@ -500,7 +505,7 @@ struct VideoDetailCompactSelectionSheet: View {
                         VideoDetailSelectionSearchBar(
                             text: $searchQuery,
                             placeholder: VideoDetailSelectionPresentationPolicy.topBarSearchPlaceholder(
-                                sectionTitle: sectionTitle,
+                                sectionTitle: resolvedSearchCategory,
                                 itemCount: items.count)
                         )
                         .frame(idealWidth: topBarSearchWidth, maxWidth: topBarSearchWidth)
@@ -516,6 +521,7 @@ struct VideoDetailCompactSelectionSheet: View {
                 }
             }
         }
+        .presentationBackground(Color(uiColor: .systemGroupedBackground))
         .accessibilityIdentifier("video.detail.pageSheet")
     }
     private var sectionStrip: some View {
@@ -574,7 +580,7 @@ struct VideoDetailCompactSelectionSheet: View {
                         Image(systemName: "magnifyingglass")
                             .font(.title3.weight(.semibold))
                             .foregroundStyle(.secondary)
-                        Text("未找到匹配\(sectionTitle)")
+                        Text("未找到匹配\(resolvedSearchCategory)")
                             .font(.subheadline.weight(.medium))
                             .foregroundStyle(.secondary)
                         if selectedSectionID != nil || !searchQuery.isEmpty {
@@ -989,7 +995,8 @@ private struct VideoDetailCompactEntryWithSheet: View {
             splitSelectionItemCount: items.count
         ) {
             VideoDetailCompactSelectionSheet(
-                sectionTitle: sheetTitle, items: items, sections: sections, selectItem: selectItem)
+                sectionTitle: sheetTitle, searchCategoryTitle: sectionTitle,
+                items: items, sections: sections, selectItem: selectItem)
         }
     }
 }
