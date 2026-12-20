@@ -34,7 +34,7 @@
 - **已验证结果**（共享 `Xcode-27` 缓存，Build `1065`）：
   - **单元测试**（`iPhone Duo` 模拟器，iOS 27.1，`-parallel-testing-enabled NO`）：4 组目标测试集共 **50/50 PASSED**（`EXIT_CODE=0`，`** TEST SUCCEEDED **`）：`HLSBridgeRemoteFailureTests` 6/6、`HLSPlaybackTransferSchedulerTests` 11/11、`P0PerformanceAndDiagnosticsTests` 10/10、`VideoStartupP0OptimizationTests` 23/23。
 - **待设备验收**：
-  - 待安装 Build `2.2.3 (1065)` 至真机 `RCe2027` 复测蜂窝网络起播、前后台切换/锁屏恢复及多视频连续切换下的出帧成功率与预解码池命中率。
+  - **真机 `RCe2027`**：已保持 Build `2.2.3 (1065)`（仅安装，未升级构建号）完成无签名 Release 编译，使用 `~/Desktop/18pm证书` 保留原包名 `nsk-1695.v-team.cn` 重签校验、无线安装并拉起运行（UDID `00008160-001C311028434036`）。待复测蜂窝网络起播、前后台切换/锁屏恢复及多视频连续切换下的出帧成功率与预解码池命中率。
 
 ### 本轮更新（2026-12-20：使用 beautify-github-readme 重设计仓库 README 与多形态展示资产）
 - **分支与版本**：`main` 分支本地文档提交检查点（未推送远端）；未改动 `bili/` 源码，保持 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1064` 不变。
