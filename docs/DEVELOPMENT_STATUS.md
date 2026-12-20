@@ -17,6 +17,20 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.3）
 
+### 本轮更新（2026-12-21：分段切换器最小单格宽度统一为 `78 pt`，动态页与首页完全同宽，Build 1097）
+- **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1097`。
+- **背景与已实现改动**：
+  - `Build 1096` 中动态页 5 个分段均为 2 字/字母，被等宽 `Picker(.segmented)` 缩至 `48 pt`/格（总宽 `240 pt`），而首页因「每日必看」4 字撑到 `78 pt`/格（总宽 `390 pt`）。
+  - **统一最小单格宽度策略**（`bili/Sources/Features/Home/HomeTopBar.swift`）：新增 `PadSegmentedSwitcherLayoutPolicy`（`minimumSegmentWidth = 78`、`minimumControlWidth(optionCount:)`），横向 `.principal` 使用轻量 `MinimumSegmentWidthLayout` 将 `max(natural.width, optionCount × 78)`（并按容器 `proposal.width` 收敛防溢出）直接下发给 `Picker(.segmented)`，确保 `UISegmentedControl` 实际轨道拉伸至 `390 pt` 而非外层留白；同步将 Duo 内屏 `NativeGlassSegmentedControl` 的下限从 `68 pt` 统一为 `78 pt`/格。
+  - **补充单测**（`biliTests/RootTabBarVisibilityTests.swift`）：在 `testPadBottomTabBarPlacementPolicyAndTraitIsolation` 中断言 `minimumSegmentWidth == 78`、`minimumControlWidth(optionCount: 5) == 390` 与 `0 -> 0`。
+- **已验证结果**（共享 `Xcode-27` 缓存，`iPad Pro 13-inch (M5) Temp`，iOS 27.0）：
+  - **单元测试**：`RootTabBarVisibilityTests/testPadBottomTabBarPlacementPolicyAndTraitIsolation` **1/1 PASSED**（`EXIT=0`，`** TEST SUCCEEDED **`）。
+  - **模拟器实测与并排视觉核验（Build `1097`，PID `82329`）**：
+    - 横屏（`1376×1032`）：首页 `home.pad.pageSwitcher` 与动态 `dynamic.feedPicker` 均精准重合于 `(493, 8.5, 390×47)`；点击 `x = 610, y = 32` 准确切换至「投稿」（`AXValue = 投稿`）。
+    - 竖屏（`1032×1376`）：`dynamic.feedPicker` 居中位于 `(321, 8.5, 390×47)`，左侧 `动态` 与右侧布局按钮留白充裕。
+    - 视觉子代理对比 `ipad-1097-dynamic-landscape.jpg`、`ipad-1097-dynamic-video-landscape.jpg`、`ipad-1097-dynamic-portrait.jpg` 与 `ipad-1096-home-landscape.jpg`：**PASS**，外框液态玻璃轨道本身完整铺满 `391.0 pt`（非小胶囊套透明留白），5 段文字中心距实测 `77.7–79.0 pt` 均匀分布，选中内胶囊比例舒展，无裁切或重叠。
+- **待设备验收**：**iPhone Duo 内屏**（横向与竖向侧栏 `.safeAreaBar` 覆盖层 `78 pt`/格宽度表现）、**iPad Mini `744 pt` / 窄常规分屏**、**深色模式** 以及 **真机 iPad**。
+
 ### 本轮更新（2026-12-21：iPad / Duo 内屏动态页切换控件统一为首页顶部同款分段切换器，Build 1096）
 - **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1096`。
 - **已实现改动**（iPhone 与 Duo 折叠外屏保持原 `DynamicFeedKindMenu`；单项可见时仍隐藏切换器）：

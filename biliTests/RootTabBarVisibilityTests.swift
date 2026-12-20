@@ -2907,6 +2907,9 @@ import XCTest
                 usesRootNavigationToolbar: true, visibleFeedKindsCount: 1))
         XCTAssertEqual(DynamicTopBarLayoutPolicy.floatingTitle(for: .video, usesTopSegmentedSwitcher: true), "动态")
         XCTAssertEqual(DynamicTopBarLayoutPolicy.floatingTitle(for: .video, usesTopSegmentedSwitcher: false), "投稿")
+        XCTAssertEqual(PadSegmentedSwitcherLayoutPolicy.minimumSegmentWidth, 78)
+        XCTAssertEqual(PadSegmentedSwitcherLayoutPolicy.minimumControlWidth(optionCount: 5), 390)
+        XCTAssertEqual(PadSegmentedSwitcherLayoutPolicy.minimumControlWidth(optionCount: 0), 0)
 
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)

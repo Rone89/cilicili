@@ -346,6 +346,40 @@ struct HomePadPageSwitcherToolbarControl: View {
     }
 }
 
+nonisolated enum PadSegmentedSwitcherLayoutPolicy {
+    /// Matches Home's 5-option regular-width segmented switcher (390pt / 5 = 78pt per segment)
+    /// so short 2-character Dynamic tabs share the same spacious rhythm and touch targets.
+    static let minimumSegmentWidth: CGFloat = 78
+
+    static func minimumControlWidth(optionCount: Int) -> CGFloat {
+        CGFloat(max(optionCount, 0)) * minimumSegmentWidth
+    }
+}
+
+private struct MinimumSegmentWidthLayout: Layout {
+    let minimumWidth: CGFloat
+
+    func sizeThatFits(
+        proposal: ProposedViewSize, subviews: Subviews, cache _: inout ()
+    ) -> CGSize {
+        guard let subview = subviews.first else { return .zero }
+        let natural = subview.sizeThatFits(.unspecified)
+        let targetWidth = max(natural.width, minimumWidth)
+        let clampedWidth = proposal.width.map { min(targetWidth, $0) } ?? targetWidth
+        return subview.sizeThatFits(ProposedViewSize(width: clampedWidth, height: proposal.height))
+    }
+
+    func placeSubviews(
+        in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()
+    ) {
+        guard let subview = subviews.first else { return }
+        subview.place(
+            at: CGPoint(x: bounds.midX, y: bounds.midY),
+            anchor: .center,
+            proposal: ProposedViewSize(width: bounds.width, height: bounds.height))
+    }
+}
+
 struct PadSegmentedSwitcherControl<Option: Hashable>: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     let selection: Option
@@ -414,15 +448,17 @@ struct PadSegmentedSwitcherControl<Option: Hashable>: View {
             .fixedSize(horizontal: true, vertical: false)
             .biliGlassEffect(interactive: true, in: Capsule())
         } else {
-            Picker(accessibilityLabel, selection: optionBinding) {
-                ForEach(options, id: \.self) { option in
-                    Text(title(option))
-                        .tag(option)
-                        .accessibilityIdentifier(optionAccessibilityIdentifier(option))
+            let minimumWidth = PadSegmentedSwitcherLayoutPolicy.minimumControlWidth(optionCount: options.count)
+            MinimumSegmentWidthLayout(minimumWidth: minimumWidth) {
+                Picker(accessibilityLabel, selection: optionBinding) {
+                    ForEach(options, id: \.self) { option in
+                        Text(title(option))
+                            .tag(option)
+                            .accessibilityIdentifier(optionAccessibilityIdentifier(option))
+                    }
                 }
+                .pickerStyle(.segmented)
             }
-            .pickerStyle(.segmented)
-            .fixedSize(horizontal: true, vertical: false)
             .accessibilityLabel(accessibilityLabel)
             .accessibilityValue(resolvedSelectedTitle)
             .accessibilityIdentifier(accessibilityIdentifier)
@@ -500,7 +536,7 @@ private struct NativeGlassSegmentedControl<Option: Hashable>: UIViewRepresentabl
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: UISegmentedControl, context _: Context) -> CGSize? {
         let intrinsic = uiView.intrinsicContentSize
-        let width = max(intrinsic.width, CGFloat(options.count) * 68)
+        let width = max(intrinsic.width, PadSegmentedSwitcherLayoutPolicy.minimumControlWidth(optionCount: options.count))
         return CGSize(width: width, height: HomeTopBarAvatarLayoutPolicy.glassDiameter - 8)
     }
 
