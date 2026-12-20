@@ -1555,11 +1555,19 @@ struct VideoDetailBottomToolbarModifier: ViewModifier {
     var onResumeFromCollapsedToolbar: (() -> Void)? = nil
     var onExpandFromCollapsedToolbar: (() -> Void)? = nil
     var returnToPortraitSwipeFeedAction: (() -> Void)? = nil
+    var allowsSplitToolbarBackWhenImmersive = false
     nonisolated static func showsToolbarDanmakuButton(
         hasHandler: Bool, isVerticalRightRail: Bool, hidesVerticalRailDanmakuButton: Bool
     ) -> Bool {
         guard hasHandler else { return false }
         return !isVerticalRightRail || !hidesVerticalRailDanmakuButton
+    }
+    nonisolated static func showsSplitToolbarBackButton(
+        isHidden: Bool, isTwoColumnSplit: Bool, isVerticalRightRail: Bool, isPausedCollapsedToolbarVisible: Bool,
+        allowsWhenImmersiveSplit: Bool = false
+    ) -> Bool {
+        (!isHidden || allowsWhenImmersiveSplit) && !isPausedCollapsedToolbarVisible && isTwoColumnSplit
+            && !isVerticalRightRail
     }
     /// Two-column split pages host their own inline split bottom bar when horizontal; they must never flash
     /// the compact native `.bottomBar` (Back + 简介/评论 switcher) during fullscreen exit or layout transitions.
@@ -1612,6 +1620,12 @@ struct VideoDetailBottomToolbarModifier: ViewModifier {
                 isHidden: isHidden,
                 isTwoColumnSplit: effectiveTwoColumnSplit,
                 isVerticalRightRail: isVerticalRightRail)
+            let showsSplitToolbarBack = Self.showsSplitToolbarBackButton(
+                isHidden: isHidden,
+                isTwoColumnSplit: effectiveTwoColumnSplit,
+                isVerticalRightRail: isVerticalRightRail,
+                isPausedCollapsedToolbarVisible: isPausedCollapsedToolbarVisible,
+                allowsWhenImmersiveSplit: allowsSplitToolbarBackWhenImmersive)
             content.onGeometryChange(for: ToolbarGeometry.self) { proxy in
                 resolveToolbarGeometry(proxy: proxy)
             } action: { nextValue in
@@ -1642,6 +1656,21 @@ struct VideoDetailBottomToolbarModifier: ViewModifier {
                             Button(action: onExpandFromCollapsedToolbar) { Image(systemName: "chevron.down") }
                                 .foregroundStyle(.primary).tint(.primary).accessibilityLabel("展开视频")
                                 .accessibilityIdentifier("video.detail.collapsedBar.expand")
+                        }
+                    }
+                } else if showsSplitToolbarBack {
+                    if let navigationHistory {
+                        ToolbarItem(placement: .topBarLeading) {
+                            VideoDetailHistoryBackMenu(
+                                history: navigationHistory,
+                                onBack: returnToPortraitSwipeFeedAction ?? navigationHistoryBackAction)
+                        }
+                    } else if let backAction = returnToPortraitSwipeFeedAction ?? navigationHistoryBackAction {
+                        ToolbarItem(placement: .topBarLeading) {
+                            Button(action: backAction) {
+                                Image(systemName: "chevron.backward").frame(width: 38, height: 38).contentShape(Circle())
+                            }.tint(.primary).foregroundStyle(.primary).accessibilityLabel("返回")
+                                .accessibilityIdentifier("video.detail.history-back")
                         }
                     }
                 }

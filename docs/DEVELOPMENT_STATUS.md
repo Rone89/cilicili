@@ -17,6 +17,26 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.3）
 
+### 本轮更新（2026-12-21：iPad 横屏双栏方案 A —— 原生 toolbar 返回 + 左栏发弹幕 + 右栏通栏写评论，Build 1088–1090）
+- **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1090`。
+- **已实现改动**（不影响 iPhone 竖屏单栏与 iPhone Duo 竖栏）：
+  1. **原生 `toolbar` 左上角返回按钮**（`VideoDetailTabSwipeNavigation.swift`、`VideoDetailSwiftUIContainer.swift`、`VideoDetailShellContentView.swift`、`VideoDetailView.swift`）：
+     - 在 `VideoDetailBottomToolbarModifier` 新增 `showsSplitToolbarBackButton` 与 `allowsSplitToolbarBackWhenImmersive`，于 `ToolbarItem(placement: .topBarLeading)` 挂载 `VideoDetailHistoryBackMenu`（保留长按导航历史菜单与 `video.detail.history-back` 标识符），`.toolbarColorScheme` 在双栏返回激活时切 `.dark` 以保证浅色模式下黑底播放器左上角白字高对比。
+     - 修复 `Build 1088–1089` 实测抓出的真实根因：`VideoDetailImmersiveChromePolicy` 在 iPad 双栏下为了抑制紧凑 `.bottomBar` 会刻意返回 `isImmersivePlayback = true`（`hidesSystemChrome = true`），从而连带禁用 `UINavigationBar` 交互/无障碍；现改为按真实全屏态（`!fullscreenStage.isActive && !rotationCoordinator.isInPlaceFullscreen && !rotationCoordinator.isPortraitFullscreen && !rotationCoordinator.layoutLandscape && !isPortraitFeedPresentationActive`）单一来源驱动 `allowsSplitToolbarBack` 与 `navigationBarTouchPassthrough.end()`，紧凑 `.bottomBar` 抑制逻辑保持不变。
+  2. **左栏操作行迁移「发弹幕」胶囊**（`VideoDetailInfoAndActionStrip.swift`、`VideoDetailView.swift`、`VideoDetailSwiftUIContainer.swift`）：
+     - `VideoDetailActionStripLayoutPolicy` 新增 `wideDanmakuLabelMinWidth = 680` / `showsWideDanmakuTitle(contentWidth:)`；`twoColumnSplit`（非竖栏）将 `onOpenDanmakuComposer` 传入左栏操作行（使用 `.symbolset` `DanmakuCompose`，`≥ 680 pt` 显示「发弹幕」胶囊，窄分屏自动收为 `44×44` 圆钮，沿用 `video.detail.toolbar-danmaku`）。
+  3. **右栏顶栏显示评论数、底栏独享通栏「写评论…」**（`VideoDetailShellContentView.swift`、`VideoDetailSwiftUIContainer.swift`）：
+     - `VideoDetailSplitCommentsHeaderBar` 在「评论」旁展示 `store.replyCountText`（`monospacedDigit` + `numericText` 过渡）；`VideoDetailSplitCommentsChromePolicy.composerPlaceholder` 启用态统一返回 `写评论…`；双栏不再向 `VideoDetailSplitColumnBottomToolbar` 传 `onNavigateBack` 与 `onOpenDanmakuComposer`，13" iPad Pro 输入胶囊从 `280 pt` 扩至 **`388 pt`**（+108 pt）。
+  4. **单测同步**：更新 `AdaptiveLayoutAndPlayerIdentityTests` 中的 `composerPlaceholder` 断言；在 `AppleHIGPartTwentyOneCraftTests` 新增 `showsWideDanmakuTitle` 与 `showsSplitToolbarBackButton`（含 `allowsWhenImmersiveSplit: true`）断言。
+- **已验证结果**（共享 `Xcode-27` 缓存，`iPad Pro 13-inch (M5) Temp`，iOS 27.0）：
+  - **Build `1088` 单元测试**：`AdaptiveLayoutAndPlayerIdentityTests`、`AppleHIGPartTwentyOneCraftTests` 及上一提交 `0b213e55` 的 2 项底部 Tab 单测全部通过（`TEST_EXIT=0`，`** TEST SUCCEEDED **`）。
+  - **Build `1090` 单元测试**：`AdaptiveLayoutAndPlayerIdentityTests/testVideoDetailSplitCommentsChromePolicyClearsHomeIndicatorAndCompactsNarrowPlaceholder`、`AppleHIGPartTwentyOneCraftTests`、`PortraitPlaybackModeTests/testDuoInnerLandscapeFullscreenExitKeepsImmersiveChromeAndNeverFlashesCompactBottomBar` 全部通过（`TEST_EXIT=0`，`** TEST SUCCEEDED **`）。
+  - **模拟器安装、交互与实拍核验（Build `1090`，PID `71298`，`1376×1032`）**：
+    - `idb ui describe-all` 确认 `video.detail.history-back` 挂载于原生左上角 `{{14, 14}, {42, 36}}`（与首页左上头像同位），`video.detail.toolbar-danmaku` 位于 `{{520, 606}, {99.5, 44}}`，`comments.header`（「写评论…」）宽 `388 pt`（`{{972, 968}, {388, 44}}`）。
+    - **实测点击 `(35, 32)` 成功返回首页**（`ON_HOME: True`、`STILL_IN_DETAIL: False`）。
+    - 视觉子代理核验 `ipad-1090-split-toolbar.jpg`：左上角玻璃白字 `<` 高对比清晰、左栏「发弹幕」与赞/币/藏/… 单行齐平、右栏顶栏「评论 3」与底栏通栏「写评论…」干净舒展，无重复按钮或新视觉缺陷。
+- **待设备验收**：建议后续在 **真机 iPad**、**11" / 951pt 窄分屏**、**浅底视频画面左上角对比度**、**进入/退出全屏后返回按钮显隐** 及 **长按 `<` 弹出历史菜单** 上做真机复核（注：此前 Build `1088` 观察到右栏底栏滚至文字末尾时边缘略有透字，暂保持现有标准渐进遮罩）。
+
 ### 本轮更新（2026-12-20：底部 Tab 设置取消“首页固定首位”，仅改代码未编译，Build 保持 1087）
 - **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；按用户要求**只改代码不编译**，未递增 `CURRENT_PROJECT_VERSION`（仍为 `1087`）。
 - **已实现改动**（仅代码修改，保留 `.home` 常驻不可隐藏，以零侵入兼容隐藏页切换器、竖屏视频流与单页模式）：

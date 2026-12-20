@@ -223,6 +223,7 @@ struct VideoDetailSummaryCard: View {
     let onShowNetworkDiagnostics: () -> Void
     let onShowFavoriteFolders: () -> Void
     let onShowCoinPicker: () -> Void
+    var onOpenDanmakuComposer: (() -> Void)? = nil
     var body: some View {
         let usesWideOwnerStrip = VideoDetailActionStripLayoutPolicy.usesWideOwnerCapsuleStrip(
             contentWidth: contentWidth, userInterfaceIdiom: UIDevice.current.userInterfaceIdiom)
@@ -257,6 +258,7 @@ struct VideoDetailSummaryCard: View {
                         if await viewModel?.performTripleAction() == true { Haptics.success() }
                     }
                 },
+                onOpenDanmakuComposer: onOpenDanmakuComposer,
                 onNoticeMessage: { [weak viewModel] message in
                     viewModel?.interactionMessage = message
                 })
@@ -283,6 +285,7 @@ struct VideoDetailLoadedDetailContentPage: View {
     let onShowCoinPicker: () -> Void
     var showsSummary = true
     var showsRecommendations = true
+    var onOpenDanmakuComposer: (() -> Void)? = nil
     var body: some View {
         let inset = PlaybackDetailContentMetrics.horizontalPadding(for: standardHorizontalInset)
         let contentWidth = PlaybackDetailContentMetrics.contentWidth(for: layoutWidth, horizontalInset: inset)
@@ -302,7 +305,8 @@ struct VideoDetailLoadedDetailContentPage: View {
                         showsVideoInfo: false,
                         defaultExpandDescription: runtimeSettings.defaultExpandDescriptionEnabled,
                         onShowNetworkDiagnostics: onShowNetworkDiagnostics,
-                        onShowFavoriteFolders: onShowFavoriteFolders, onShowCoinPicker: onShowCoinPicker)
+                        onShowFavoriteFolders: onShowFavoriteFolders, onShowCoinPicker: onShowCoinPicker,
+                        onOpenDanmakuComposer: onOpenDanmakuComposer)
                 }.padding(.horizontal, inset)
             } else {
                 VideoDetailSummaryCard(
@@ -310,7 +314,7 @@ struct VideoDetailLoadedDetailContentPage: View {
                     showsNetworkDiagnosticsButton: runtimeSettings.showsNetworkDiagnosticsButton,
                     defaultExpandDescription: runtimeSettings.defaultExpandDescriptionEnabled,
                     onShowNetworkDiagnostics: onShowNetworkDiagnostics, onShowFavoriteFolders: onShowFavoriteFolders,
-                    onShowCoinPicker: onShowCoinPicker
+                    onShowCoinPicker: onShowCoinPicker, onOpenDanmakuComposer: onOpenDanmakuComposer
                 ).padding(.horizontal, inset)
                 if detail.prefersPGCPlaceholder {
                     VideoDetailCompactEpisodePlaceholderCard().padding(.horizontal, inset)
@@ -1002,6 +1006,7 @@ private struct VideoDetailViewContentResolver: View {
     @Binding var usesAdaptiveStatusBarStyle: Bool
     @Binding var isPausedCollapsedToolbarVisible: Bool
     @Binding var isPortraitFeedDarkChromeActive: Bool
+    @Binding var isSplitToolbarBackAllowed: Bool
     @Binding var isShowingDanmakuSettings: Bool
     @Binding var isShowingFavoriteFolders: Bool
     @Binding var isShowingCoinPicker: Bool
@@ -1026,6 +1031,7 @@ private struct VideoDetailViewContentResolver: View {
             usesAdaptiveStatusBarStyle: $usesAdaptiveStatusBarStyle,
             isPausedCollapsedToolbarVisible: $isPausedCollapsedToolbarVisible,
             isPortraitFeedDarkChromeActive: $isPortraitFeedDarkChromeActive,
+            isSplitToolbarBackAllowed: $isSplitToolbarBackAllowed,
             isShowingDanmakuSettings: $isShowingDanmakuSettings, isShowingFavoriteFolders: $isShowingFavoriteFolders,
             isShowingCoinPicker: $isShowingCoinPicker, isShowingNetworkDiagnostics: $isShowingNetworkDiagnostics,
             collapsedHeaderBridge: collapsedHeaderBridge, splitColumnOverlay: splitColumnOverlay,
@@ -1288,6 +1294,7 @@ struct VideoDetailView: View {
     @State private var hidesBottomToolbarForInlineOverlay = false
     @State private var usesAdaptiveStatusBarStyle = false
     @State private var isPausedCollapsedToolbarVisible = false
+    @State private var isSplitToolbarBackVisible = false
     @State private var commentComposerRequestID = 0
     @State private var danmakuComposerRequestID = 0
     @State private var collapsedHeaderBridge = VideoDetailCollapsedHeaderBridge()
@@ -1361,6 +1368,7 @@ struct VideoDetailView: View {
                     usesAdaptiveStatusBarStyle: $usesAdaptiveStatusBarStyle,
                     isPausedCollapsedToolbarVisible: $isPausedCollapsedToolbarVisible,
                     isPortraitFeedDarkChromeActive: $isPortraitFeedDarkChromeActive,
+                    isSplitToolbarBackAllowed: $isSplitToolbarBackVisible,
                     isShowingDanmakuSettings: $presentationState.isShowingDanmakuSettings,
                     isShowingFavoriteFolders: $presentationState.isShowingFavoriteFolders,
                     isShowingCoinPicker: $presentationState.isShowingCoinPicker,
@@ -1428,7 +1436,8 @@ struct VideoDetailView: View {
                     collapsedToolbarPlaybackClock: holder.viewModel?.stablePlayerViewModel?.playbackClock,
                     onResumeFromCollapsedToolbar: { collapsedHeaderBridge.onResumePlayback?() },
                     onExpandFromCollapsedToolbar: { collapsedHeaderBridge.onExpandPausedPlayer?() },
-                    returnToPortraitSwipeFeedAction: portraitReturnAction)
+                    returnToPortraitSwipeFeedAction: portraitReturnAction,
+                    allowsSplitToolbarBackWhenImmersive: isSplitToolbarBackVisible && !hidesBottomToolbarForInlineOverlay)
             ).environment(\.navigationHistoryBackAction, popOneVideoLevel).environment(\.markRelatedVideoNavigation) {
                 video in
                 #if DEBUG
@@ -1438,10 +1447,11 @@ struct VideoDetailView: View {
             }
         }.toolbarVisibility(
             (usesTransparentNavigationBar && !hidesSystemChrome) || isPortraitFeedTopToolbarActive
+                || (isSplitToolbarBackVisible && !hidesBottomToolbarForInlineOverlay)
                 ? .visible : .hidden,
             for: .navigationBar
         ).toolbarColorScheme(
-            isPortraitFeedTopToolbarActive ? .dark : nil,
+            isPortraitFeedTopToolbarActive || isSplitToolbarBackVisible ? .dark : nil,
             for: .navigationBar
         ).toolbarColorScheme(
             isPortraitSwipeFeedBottomBarVisible ? .dark : nil,

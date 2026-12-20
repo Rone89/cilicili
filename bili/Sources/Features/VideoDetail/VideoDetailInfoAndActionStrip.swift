@@ -13,6 +13,7 @@ struct VideoDetailNoticeLabel: View {
 
 nonisolated enum VideoDetailActionStripLayoutPolicy {
     static let wideOwnerCapsuleMinWidth: CGFloat = 560
+    static let wideDanmakuLabelMinWidth: CGFloat = 680
     static let wideCapsuleSpacing: CGFloat = 10
     static let wideOwnerAvatarSide: CGFloat = 42
 
@@ -21,6 +22,10 @@ nonisolated enum VideoDetailActionStripLayoutPolicy {
         userInterfaceIdiom: UIUserInterfaceIdiom
     ) -> Bool {
         userInterfaceIdiom == .pad && contentWidth >= wideOwnerCapsuleMinWidth
+    }
+
+    static func showsWideDanmakuTitle(contentWidth: CGFloat) -> Bool {
+        contentWidth >= wideDanmakuLabelMinWidth
     }
 
     static func effectiveShowsActionCounts(
@@ -486,6 +491,7 @@ struct VideoDetailActionStrip: View, Equatable {
     let onCoin: () -> Void
     let onFavorite: () -> Void
     var onTripleAction: (() -> Void)? = nil
+    var onOpenDanmakuComposer: (() -> Void)? = nil
     var onNoticeMessage: ((String) -> Void)? = nil
     @State private var suppressNextLikeTap = false
     @EnvironmentObject private var dependencies: AppDependencies
@@ -630,6 +636,14 @@ struct VideoDetailActionStrip: View, Equatable {
         let coinCountText = showsCounts ? Self.wideActionCountText(for: model.totalCoinCount) : nil
         let favCountText = showsCounts ? Self.wideActionCountText(for: model.favoriteCount) : nil
         let group = HStack(spacing: VideoDetailActionStripLayoutPolicy.wideCapsuleSpacing) {
+            if let onOpenDanmakuComposer {
+                wideDanmakuButton(
+                    usesPlain: usesPlain,
+                    showsTitle: VideoDetailActionStripLayoutPolicy.showsWideDanmakuTitle(
+                        contentWidth: model.contentWidth),
+                    action: onOpenDanmakuComposer
+                )
+            }
             wideActionCapsuleButton(
                 title: model.isLiked ? "已点赞" : "点赞",
                 shortLabel: "点赞",
@@ -737,6 +751,35 @@ struct VideoDetailActionStrip: View, Equatable {
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .animation(reduceMotion ? nil : .snappy(duration: 0.20, extraBounce: 0), value: countText)
         .animation(reduceMotion ? nil : .snappy(duration: 0.20, extraBounce: 0), value: isSelected)
+    }
+    private func wideDanmakuButton(usesPlain: Bool, showsTitle: Bool, action: @escaping () -> Void) -> some View {
+        let fg: Color = usesPlain ? .secondary : .primary
+        return Button(action: action) {
+            HStack(spacing: 6) {
+                Image("DanmakuCompose")
+                    .font(.system(size: Metrics.capsuleIconSize, weight: .semibold))
+                    .foregroundStyle(fg)
+                    .accessibilityHidden(true)
+                if showsTitle {
+                    Text("发弹幕")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(fg)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+            }
+            .padding(.horizontal, showsTitle ? 14 : 0)
+            .frame(
+                minWidth: Metrics.capsuleVisualHeight,
+                minHeight: Metrics.capsuleVisualHeight
+            )
+            .actionStripCapsuleChrome(
+                usesPlain: usesPlain, isSelected: false, colorScheme: colorScheme, appTintColor: appTintColor)
+            .contentShape(Capsule(style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("发弹幕")
+        .accessibilityIdentifier("video.detail.toolbar-danmaku")
     }
     private func iconForegroundStyle(_ selected: Bool, usesPlain: Bool) -> AnyShapeStyle {
         VideoDetailActionStripPalette.foregroundStyle(
@@ -1058,6 +1101,7 @@ struct VideoDetailActionStripContainer: View {
     let onCoin: () -> Void
     let onFavorite: () -> Void
     var onTripleAction: (() -> Void)? = nil
+    var onOpenDanmakuComposer: (() -> Void)? = nil
     var onNoticeMessage: ((String) -> Void)? = nil
     var body: some View {
         let interaction = store.interactionState
@@ -1075,7 +1119,8 @@ struct VideoDetailActionStripContainer: View {
         )
         VideoDetailActionStrip(
             model: model, onFollow: onFollow, onLike: onLike, onCoin: onCoin, onFavorite: onFavorite,
-            onTripleAction: onTripleAction, onNoticeMessage: onNoticeMessage
+            onTripleAction: onTripleAction, onOpenDanmakuComposer: onOpenDanmakuComposer,
+            onNoticeMessage: onNoticeMessage
         )
             .equatable()
     }

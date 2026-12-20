@@ -91,6 +91,33 @@ final class AppleHIGPartTwentyOneCraftTests: XCTestCase {
             VideoDetailActionStripLayoutPolicy.usesWideOwnerCapsuleStrip(contentWidth: 560, userInterfaceIdiom: .pad))
         XCTAssertTrue(
             VideoDetailActionStripLayoutPolicy.usesWideOwnerCapsuleStrip(contentWidth: 858, userInterfaceIdiom: .pad))
+        XCTAssertFalse(VideoDetailActionStripLayoutPolicy.showsWideDanmakuTitle(contentWidth: 679))
+        XCTAssertTrue(VideoDetailActionStripLayoutPolicy.showsWideDanmakuTitle(contentWidth: 680))
+        XCTAssertTrue(VideoDetailActionStripLayoutPolicy.showsWideDanmakuTitle(contentWidth: 900))
+        XCTAssertTrue(
+            VideoDetailBottomToolbarModifier.showsSplitToolbarBackButton(
+                isHidden: false, isTwoColumnSplit: true, isVerticalRightRail: false,
+                isPausedCollapsedToolbarVisible: false))
+        XCTAssertFalse(
+            VideoDetailBottomToolbarModifier.showsSplitToolbarBackButton(
+                isHidden: true, isTwoColumnSplit: true, isVerticalRightRail: false,
+                isPausedCollapsedToolbarVisible: false))
+        XCTAssertFalse(
+            VideoDetailBottomToolbarModifier.showsSplitToolbarBackButton(
+                isHidden: false, isTwoColumnSplit: true, isVerticalRightRail: true,
+                isPausedCollapsedToolbarVisible: false))
+        XCTAssertFalse(
+            VideoDetailBottomToolbarModifier.showsSplitToolbarBackButton(
+                isHidden: false, isTwoColumnSplit: false, isVerticalRightRail: false,
+                isPausedCollapsedToolbarVisible: false))
+        XCTAssertTrue(
+            VideoDetailBottomToolbarModifier.showsSplitToolbarBackButton(
+                isHidden: true, isTwoColumnSplit: true, isVerticalRightRail: false,
+                isPausedCollapsedToolbarVisible: false, allowsWhenImmersiveSplit: true))
+        XCTAssertFalse(
+            VideoDetailBottomToolbarModifier.showsSplitToolbarBackButton(
+                isHidden: false, isTwoColumnSplit: true, isVerticalRightRail: false,
+                isPausedCollapsedToolbarVisible: true))
         XCTAssertTrue(
             VideoDetailActionStripLayoutPolicy.effectiveShowsActionCounts(
                 settingEnabled: false, userInterfaceIdiom: .pad))

@@ -1524,15 +1524,15 @@ import XCTest
         XCTAssertEqual(
             VideoDetailSplitCommentsChromePolicy.composerPlaceholder(
                 replyCountText: "571", columnWidth: 348),
-            "571条评论 · 写评论")
+            "写评论…")
         XCTAssertEqual(
             VideoDetailSplitCommentsChromePolicy.composerPlaceholder(
                 replyCountText: "0", columnWidth: 348),
-            "写评论")
+            "写评论…")
         XCTAssertEqual(
             VideoDetailSplitCommentsChromePolicy.composerPlaceholder(
                 replyCountText: "571", columnWidth: 420),
-            "571条评论，写评论…")
+            "写评论…")
         XCTAssertEqual(
             VideoDetailSplitCommentsChromePolicy.composerPlaceholder(
                 replyCountText: "571", isInputDisabled: true, disabledPlaceholder: "已关闭评论", columnWidth: 348),
