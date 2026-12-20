@@ -226,7 +226,7 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
     @Published private(set) var accountFavoriteChangeRevision = 0
     @Published private(set) var accountWatchLaterChangeRevision = 0
     @Published private(set) var dynamicCommentHitAreaVisualizationExperimentEnabled = false
-    static let defaultShowsVideoDetailActionCounts = false
+    static let defaultShowsVideoDetailActionCounts = true
     @Published private(set) var videoDetailActionButtonStyle: VideoDetailActionButtonStyle = .plain
     @Published private(set) var showsVideoDetailActionCounts: Bool = defaultShowsVideoDetailActionCounts
     @Published private(set) var minimizesTabBarOnScroll = true

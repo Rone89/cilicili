@@ -300,7 +300,7 @@ final class PortraitFeedContinuationTests: XCTestCase {
         let restored = LibraryStore(userDefaults: defaults)
         XCTAssertTrue(restored.portraitFeedAutoAdvanceEnabled)
         XCTAssertTrue(restored.portraitFeedControlsPinned)
-        XCTAssertFalse(restored.showsVideoDetailActionCounts)
+        XCTAssertTrue(restored.showsVideoDetailActionCounts)
         let archive = SettingsBackupService.exportArchive(from: defaults)
         XCTAssertEqual(archive.entries["cc.bili.videoDetail.portraitFeedAutoAdvanceEnabled.v1"], .bool(true))
         restored.setPortraitFeedAutoAdvanceEnabled(false)

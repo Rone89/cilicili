@@ -17,6 +17,13 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.3）
 
+### 本轮更新（2026-12-21：「显示互动数量」改为默认开启，仅改代码未编译，Build 保持 1093）
+- **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；按用户要求**只改代码不编译**，未递增 `CURRENT_PROJECT_VERSION`（仍为 `1093`）。
+- **已实现改动**：
+  1. **默认值切换为开启**（`bili/Sources/Storage/LibraryStore.swift`）：`LibraryStore.defaultShowsVideoDetailActionCounts` 由 `false` 改为 `true`（`RootRuntimeSettingsSnapshot`、`VideoDetailRuntimeSettingsSnapshot`、`EnvironmentValues` 与 `UserDefaults` 回退均引用同一常量，旧键迁移逻辑不变）。
+  2. **同步单元测试断言**（`biliTests/DynamicInteractionAndDetailTests.swift`、`biliTests/PortraitFeedContinuationTests.swift`、`biliTests/PortraitPlaybackModeTests.swift`）：将默认值断言更新为 `true`，并将关闭/开启持久化、备份导入导出及旧键迁移校验方向调整为可验证覆盖新默认 `true` 的 `false` 分支。
+- **未验证/待办**：按用户要求**未执行编译、未运行测试、未安装模拟器或真机**。
+
 ### 本轮更新（2026-12-21：iPad 横竖屏操作按钮改回圆形 + 右上角数字角标并恢复受设置开关控制，Build 1093）
 - **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1093`。
 - **已实现改动**（iPhone Duo 内屏横屏因 `userInterfaceIdiom == .phone` 原本即为圆形 + 角标 + 受设置控制）：
