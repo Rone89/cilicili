@@ -17,6 +17,18 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.3）
 
+### 本轮更新（2026-12-20：iPad 底部悬浮 TabBar 方案 A 原生隔离实现，Build 1069）
+- **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1069`。
+- **已实现改动**（严格限定 `userInterfaceIdiom == .pad`，iPhone 与 iPhone Duo 行为零改动；未修改 `window.traitOverrides`）：
+  1. **新增 `RootTabBarPlacementPolicy` 与 `UITabBarController` 局部 `.compact` 隔离**（`bili/Sources/App/NativeBottomBarVisibility.swift`）：`syncPadBottomTabBarPlacement(on:window:)` 在 iPad 上将 `UITabBarController.traitOverrides.horizontalSizeClass` 设为 `.compact`（先校验 `contains(UITraitHorizontalSizeClass.self)` 避免未覆盖读取触发 `NSInternalInconsistencyException`），并在全屏 `.regular` 下将各子 Tab VC 还原为 `.regular`、窄分屏 `.compact` 下移除覆盖；同时在 `didMove(toParent:)`、`viewWillAppear`、`viewDidAppear`、`viewDidLayoutSubviews`、`update` 与 `reconcileAfterEnvironmentTransition` 同步；`installRootTabTap()` 改为校验 `controller.traitCollection.horizontalSizeClass != .regular`。
+  2. **SwiftUI 层环境隔离**（`bili/Sources/App/RootTabView.swift`、`bili/Sources/App/LiquidGlassTabBar.swift`）：新增 `@Entry var usesBottomFloatingTabBar = false`；在 `TabView` 上应用 `.environment(\.horizontalSizeClass, usesBottomCompactTabBarOnPad ? .compact : rootHorizontalSizeClass)`，并在各 Tab 内容与 `searchRootTabNavigationStack` 还原 `rootHorizontalSizeClass` 且按 `usesBottomCompactTabBarOnPad && displayedRootTabs != [.home]` 注入 `usesBottomFloatingTabBar`。
+  3. **底部悬浮 TabBar 安全区补偿**（`bili/Sources/Features/Home/HomeFeedScrollView.swift`、`bili/Sources/Features/Dynamic/DynamicFeedScrollContent.swift`）：`HomeFeedBottomSafeAreaPadding` 与 `DynamicAdaptiveBottomPadding` 改为仅在 `isRegularWidth && !usesBottomFloatingTabBar` 时使用 `20pt`，否则保持 `rootFloatingTabBarContentPadding()`（`92pt`）。
+  4. **补充单元测试**（`biliTests/RootTabBarVisibilityTests.swift`）：新增 `testPadBottomTabBarPlacementPolicyAndTraitIsolation` 覆盖 `.phone` 不干预、`.pad` 全屏 `.regular` 隔离及分屏 `.compact` 清除覆盖（运行期间直接捕获并修复了未判 `contains` 导致的 `NSInternalInconsistencyException`）。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1069`）：
+  - **单元测试**（`iPhone Duo` 模拟器，iOS 27.1，`-parallel-testing-enabled NO`）：**64/64 PASSED**：`AdaptiveLayoutAndPlayerIdentityTests` 38/38、`RootTabBarVisibilityTests` 26/26（含修复后重跑 `EXIT=0`、`** TEST SUCCEEDED **`）。
+- **待设备/环境验收（当前阻塞）**：
+  - **iPadOS 27.1 模拟器可视化试跑尚未完成**：本机仅安装 `iOS 27.1 (24A94401)` 运行时镜像（`supportedDeviceTypes` 仅含 `['iPhone Duo']`，创建 `iPad Pro 11-inch (M5)` 返回 `SimError 403 Incompatible device`），且当前无已连接真机 iPad。需下载标准 iPadOS 模拟器运行时或连接真机 iPad 后，实测底部悬浮胶囊 + 搜索球位置、`UISearchTab` 展开、详情页 push/pop、滚动折叠、浮动 Sheet 与分屏表现，再决定保留方案 A 或切方案 B（自定义底部悬浮胶囊栏）。
+
 ### 本轮更新（2026-12-20：补齐动态等高网格/瀑布流可见详情预热挂载与转发原视频 BVID 解析，Build 1068）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1068`。
 - **Build `1067` 真机报告复盘**（`RCe2027`，蜂窝网络，`n=11`）：

@@ -93,6 +93,7 @@ private struct RootSystemAppearanceObserver: UIViewRepresentable {
 struct RootTabView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.colorScheme) private var environmentColorScheme
+    @Environment(\.horizontalSizeClass) private var rootHorizontalSizeClass
     @State private var isVideoStatusBarContrastRequested = false
     @State private var isPortraitFeedDarkChromeRequested = false
     @State private var hidesPlaybackStatusBar = false
@@ -410,8 +411,12 @@ struct RootTabView: View {
                 cancelMediaWarmupsIfEnvironmentConstrained()
             }
     }
+    private var usesBottomCompactTabBarOnPad: Bool {
+        RootTabBarPlacementPolicy.usesCompactBottomTabBar(userInterfaceIdiom: UIDevice.current.userInterfaceIdiom)
+    }
     private var rootTabBar: some View {
         let appTintColor = runtimeSettings.currentSnapshot(fallback: dependencies.libraryStore).appTintColor
+        let usesBottomFloatingTabBar = usesBottomCompactTabBarOnPad && displayedRootTabs != [.home]
         return Group {
             if displayedRootTabs == [.home] {
                 rootTabSlot(.home).tint(appTintColor)
@@ -422,6 +427,8 @@ struct RootTabView: View {
                         if tab == .messages {
                             Tab(value: tab) {
                                 rootTabSlot(tab).tint(appTintColor)
+                                    .environment(\.horizontalSizeClass, rootHorizontalSizeClass)
+                                    .environment(\.usesBottomFloatingTabBar, usesBottomFloatingTabBar)
                             } label: {
                                 Label {
                                     Text(tab.title)
@@ -433,6 +440,8 @@ struct RootTabView: View {
                         } else {
                             Tab(value: tab) {
                                 rootTabSlot(tab).tint(appTintColor)
+                                    .environment(\.horizontalSizeClass, rootHorizontalSizeClass)
+                                    .environment(\.usesBottomFloatingTabBar, usesBottomFloatingTabBar)
                             } label: {
                                 Label {
                                     Text(tab.title)
@@ -446,10 +455,14 @@ struct RootTabView: View {
                         Tab(value: AppTab.search, role: .search) {
                             searchRootTabNavigationStack(detailPath: rootNavigationPathBinding(for: .search))
                                 .tint(appTintColor)
+                                .environment(\.horizontalSizeClass, rootHorizontalSizeClass)
+                                .environment(\.usesBottomFloatingTabBar, usesBottomFloatingTabBar)
                         }
                     }
                 }.tabViewSearchActivation(.searchTabSelection).adaptiveRootTabViewStyle()
-                    .tint(Color(uiColor: .label))
+                    .environment(
+                        \.horizontalSizeClass, usesBottomCompactTabBarOnPad ? .compact : rootHorizontalSizeClass
+                    ).tint(Color(uiColor: .label))
             }
         }.toolbarVisibility(visibleRootTabs.count == 1 ? .hidden : .automatic, for: .tabBar)
             .tabBarMinimizeBehavior(runtimeSettings.minimizesTabBarOnScroll ? .onScrollDown : .never)

@@ -256,9 +256,14 @@ private struct DynamicFeedLoadIdentity: Hashable {
 }
 
 struct DynamicAdaptiveBottomPadding: ViewModifier {
+    @Environment(\.usesBottomFloatingTabBar) private var usesBottomFloatingTabBar
     let isRegularWidth: Bool
     @ViewBuilder func body(content: Content) -> some View {
-        if isRegularWidth { content.safeAreaPadding(.bottom, 20) } else { content.rootFloatingTabBarContentPadding() }
+        if isRegularWidth && !usesBottomFloatingTabBar {
+            content.safeAreaPadding(.bottom, 20)
+        } else {
+            content.rootFloatingTabBarContentPadding()
+        }
     }
 }
 

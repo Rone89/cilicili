@@ -2849,6 +2849,42 @@ import XCTest
         containerVC.dismissPlayerMoreControls()
         await waitUntil(timeout: 2.0) { topPresentedVC(in: window) == nil }
     }
+    func testPadBottomTabBarPlacementPolicyAndTraitIsolation() throws {
+        XCTAssertTrue(RootTabBarPlacementPolicy.usesCompactBottomTabBar(userInterfaceIdiom: .pad))
+        XCTAssertFalse(RootTabBarPlacementPolicy.usesCompactBottomTabBar(userInterfaceIdiom: .phone))
+
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        defer { tearDownWindow(window) }
+        let tabBarController = UITabBarController()
+        let childVC = UIViewController()
+        tabBarController.viewControllers = [childVC]
+        window.rootViewController = tabBarController
+        window.makeKeyAndVisible()
+
+        // Non-pad windows must never have traitOverrides mutated.
+        window.traitOverrides.userInterfaceIdiom = .phone
+        window.traitOverrides.horizontalSizeClass = .regular
+        window.updateTraitsIfNeeded()
+        RootTabBarPlacementPolicy.syncPadBottomTabBarPlacement(on: tabBarController, window: window)
+        XCTAssertFalse(tabBarController.traitOverrides.contains(UITraitHorizontalSizeClass.self))
+        XCTAssertFalse(childVC.traitOverrides.contains(UITraitHorizontalSizeClass.self))
+
+        // Full-screen iPad: TabBarController gets .compact while child content restores .regular.
+        window.traitOverrides.userInterfaceIdiom = .pad
+        window.traitOverrides.horizontalSizeClass = .regular
+        window.updateTraitsIfNeeded()
+        RootTabBarPlacementPolicy.syncPadBottomTabBarPlacement(on: tabBarController, window: window)
+        XCTAssertEqual(tabBarController.traitOverrides.horizontalSizeClass, .compact)
+        XCTAssertEqual(childVC.traitOverrides.horizontalSizeClass, .regular)
+
+        // Narrow Split View / Slide Over iPad: remove .regular override so content receives real .compact.
+        window.traitOverrides.horizontalSizeClass = .compact
+        window.updateTraitsIfNeeded()
+        RootTabBarPlacementPolicy.syncPadBottomTabBarPlacement(on: tabBarController, window: window)
+        XCTAssertEqual(tabBarController.traitOverrides.horizontalSizeClass, .compact)
+        XCTAssertFalse(childVC.traitOverrides.contains(UITraitHorizontalSizeClass.self))
+    }
     private func waitUntil(timeout: TimeInterval, condition: @escaping () -> Bool) async {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {

@@ -12,6 +12,7 @@ enum TopScrollEdgePolicy {
 extension EnvironmentValues {
     @Entry var rootNavigationTitleHidden: Binding<Bool> = .constant(false)
     @Entry var prefersSoftTopScrollEdgeEffect = false
+    @Entry var usesBottomFloatingTabBar = false
 }
 
 extension View {
