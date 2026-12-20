@@ -13,7 +13,10 @@ struct DynamicView: View {
 struct DynamicContentRoot: View {
     @Environment(\.appThemeTintFillColor) private var appTintFillColor
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.isDuoUnfoldedInnerDisplay) private var isDuoUnfoldedInnerDisplay
     @Environment(\.isRootTabContent) private var isRootTabContent
+    @Environment(\.rootHiddenPageSwitcher) private var rootHiddenPageSwitcher
+    @Environment(\.usesDuoVerticalBar) private var usesDuoVerticalBar
     let api: BiliAPIClient
     let libraryStore: LibraryStore
     @ObservedObject var sessionStore: SessionStore
@@ -36,6 +39,21 @@ struct DynamicContentRoot: View {
     private var visibleLayoutModes: [DynamicFeedLayoutMode] { runtimeSettings.visibleDynamicFeedLayoutModes }
     private var usesRootNavigationToolbar: Bool { isRootTabContent }
     var body: some View {
+        let usesPadInlineFeedSwitcher = DynamicTopBarLayoutPolicy.usesPadInlineFeedSwitcher(
+            userInterfaceIdiom: UIDevice.current.userInterfaceIdiom,
+            isDuoUnfoldedInnerDisplay: isDuoUnfoldedInnerDisplay,
+            usesDuoVerticalBar: usesDuoVerticalBar,
+            usesRootNavigationToolbar: usesRootNavigationToolbar,
+            visibleFeedKindsCount: visibleFeedKinds.count)
+        let usesDuoVerticalInnerOverlayFeedSwitcher =
+            DynamicTopBarLayoutPolicy.usesDuoVerticalInnerOverlayFeedSwitcher(
+                isDuoUnfoldedInnerDisplay: isDuoUnfoldedInnerDisplay,
+                usesDuoVerticalBar: usesDuoVerticalBar,
+                usesRootNavigationToolbar: usesRootNavigationToolbar,
+                visibleFeedKindsCount: visibleFeedKinds.count)
+        let usesTopSegmentedSwitcher = usesPadInlineFeedSwitcher || usesDuoVerticalInnerOverlayFeedSwitcher
+        let floatingTitle = DynamicTopBarLayoutPolicy.floatingTitle(
+            for: selectedFeed, usesTopSegmentedSwitcher: usesTopSegmentedSwitcher)
         Group {
             if selectedFeed == .up, selectedUP == nil {
                 GeometryReader { proxy in
@@ -96,12 +114,38 @@ struct DynamicContentRoot: View {
                     onSelectLayoutMode: { libraryStore.setDynamicFeedLayoutMode($0) },
                     onSetLayoutModeVisible: { libraryStore.setDynamicFeedLayoutMode($0, isVisible: $1) })
             }
+        }.safeAreaBar(edge: .top, spacing: 0) {
+            if usesDuoVerticalInnerOverlayFeedSwitcher {
+                ZStack {
+                    HStack {
+                        if let switcher = rootHiddenPageSwitcher {
+                            RootHiddenPageTitleSwitcherMenu(
+                                title: floatingTitle, state: titleState, switcher: switcher)
+                        } else {
+                            FeedScrolledToolbarTitle(
+                                title: floatingTitle, accessibilityID: "dynamic.feed.title", state: titleState)
+                        }
+                        Spacer()
+                    }
+                    .padding(.leading, 16)
+                    dynamicFeedSwitcherControl(wrapsInGlassCapsule: true)
+                }
+                .frame(maxWidth: .infinity, minHeight: HomeTopBarAvatarLayoutPolicy.glassDiameter)
+                .padding(.top, 4)
+                .padding(.bottom, 4)
+            }
         }.toolbarVisibility(
             usesRootNavigationToolbar ? .visible : (isRootTabContent ? .hidden : .visible), for: .navigationBar
         ).toolbarTitleDisplayMode(.inline).rootFloatingFeedTitle(
-            selectedFeed.pageTitle, state: titleState, accessibilityID: "dynamic.feed.title",
-            isEnabled: usesRootNavigationToolbar
+            floatingTitle, state: titleState, accessibilityID: "dynamic.feed.title",
+            isEnabled: usesRootNavigationToolbar && !usesDuoVerticalInnerOverlayFeedSwitcher
         ).toolbar {
+            if usesPadInlineFeedSwitcher {
+                ToolbarItem(placement: .principal) {
+                    dynamicFeedSwitcherControl(wrapsInGlassCapsule: false)
+                }
+                .sharedBackgroundVisibility(.hidden)
+            }
             if usesRootNavigationToolbar && visibleLayoutModes.count > 1 {
                 ToolbarItem(placement: .topBarTrailing) {
                     DynamicLayoutModeMenu(
@@ -110,7 +154,7 @@ struct DynamicContentRoot: View {
                         onSetModeVisible: { libraryStore.setDynamicFeedLayoutMode($0, isVisible: $1) })
                 }
             }
-            if usesRootNavigationToolbar && visibleFeedKinds.count > 1 {
+            if usesRootNavigationToolbar && visibleFeedKinds.count > 1 && !usesTopSegmentedSwitcher {
                 ToolbarItem(placement: .topBarTrailing) {
                     DynamicFeedKindMenu(
                         kinds: visibleFeedKinds, current: selectedFeed, usesGlassCircle: false,
@@ -151,6 +195,18 @@ struct DynamicContentRoot: View {
             ) { selectedUP = $0 }.softTopScrollEdgeContainer()
         }
     }
+    private func dynamicFeedSwitcherControl(wrapsInGlassCapsule: Bool) -> some View {
+        PadSegmentedSwitcherControl(
+            selection: selectedFeed,
+            options: visibleFeedKinds,
+            title: { $0.title },
+            systemImage: { $0.systemImage },
+            optionAccessibilityIdentifier: { "dynamic.feed.\($0.rawValue)" },
+            accessibilityLabel: "切换动态选项",
+            accessibilityIdentifier: "dynamic.feedPicker",
+            wrapsInGlassCapsule: wrapsInGlassCapsule,
+            onSelect: { selectedFeed = $0 })
+    }
     private func filterFeedByUP(_ owner: VideoOwner) {
         guard owner.mid > 0 else { return }
         selectedUP = owner
@@ -176,6 +232,41 @@ extension View {
 }
 
 // MARK: - Top Bar & Menus
+
+nonisolated enum DynamicTopBarLayoutPolicy {
+    static func usesPadInlineFeedSwitcher(
+        userInterfaceIdiom: UIUserInterfaceIdiom,
+        isDuoUnfoldedInnerDisplay: Bool = false,
+        usesDuoVerticalBar: Bool,
+        usesRootNavigationToolbar: Bool,
+        visibleFeedKindsCount: Int
+    ) -> Bool {
+        usesRootNavigationToolbar && visibleFeedKindsCount > 1
+            && HomeTopBarLayoutPolicy.usesPadInlinePageToolbar(
+                userInterfaceIdiom: userInterfaceIdiom,
+                isDuoUnfoldedInnerDisplay: isDuoUnfoldedInnerDisplay,
+                usesDuoVerticalBar: usesDuoVerticalBar)
+    }
+
+    static func usesDuoVerticalInnerOverlayFeedSwitcher(
+        isDuoUnfoldedInnerDisplay: Bool,
+        usesDuoVerticalBar: Bool,
+        usesRootNavigationToolbar: Bool,
+        visibleFeedKindsCount: Int
+    ) -> Bool {
+        usesRootNavigationToolbar && visibleFeedKindsCount > 1
+            && HomeTopBarLayoutPolicy.usesDuoVerticalInnerOverlayPageSwitcher(
+                isDuoUnfoldedInnerDisplay: isDuoUnfoldedInnerDisplay,
+                usesDuoVerticalBar: usesDuoVerticalBar)
+    }
+
+    static func floatingTitle(
+        for selectedFeed: DynamicFeedKind,
+        usesTopSegmentedSwitcher: Bool
+    ) -> String {
+        usesTopSegmentedSwitcher ? AppTab.dynamic.title : selectedFeed.pageTitle
+    }
+}
 
 struct DynamicTopBar: View {
     private static let controlHeight: CGFloat = 44

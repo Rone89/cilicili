@@ -17,6 +17,22 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.3）
 
+### 本轮更新（2026-12-21：iPad / Duo 内屏动态页切换控件统一为首页顶部同款分段切换器，Build 1096）
+- **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1096`。
+- **已实现改动**（iPhone 与 Duo 折叠外屏保持原 `DynamicFeedKindMenu`；单项可见时仍隐藏切换器）：
+  1. **抽取共用分段切换控件**（`bili/Sources/Features/Home/HomeTopBar.swift`）：将 `HomePadPageSwitcherToolbarControl` 与 `HomeNativeGlassSegmentedControl` 泛化为 `PadSegmentedSwitcherControl<Option: Hashable>` 与 `NativeGlassSegmentedControl<Option: Hashable>`，复用同一套常规宽度 `.segmented` Picker、紧凑宽度玻璃 `Menu` 胶囊，以及 Duo 内屏竖向侧栏下的 `44pt` Liquid Glass 胶囊 `UISegmentedControl`（`TransparentTrackSegmentedControl` + 原生滑动指示器）。`HomePadPageSwitcherToolbarControl` 改为薄封装，通过 `shouldKeepCurrentSelection` 保留「视频流」打开后弹回原选中的行为。
+  2. **动态页接入策略与顶栏布局**（`bili/Sources/Features/Dynamic/DynamicView.swift`）：新增 `DynamicTopBarLayoutPolicy` 复用 `HomeTopBarLayoutPolicy` 判断两种大屏模式（`usesPadInlineFeedSwitcher` 与 `usesDuoVerticalInnerOverlayFeedSwitcher`）并提供 `floatingTitle(for:usesTopSegmentedSwitcher:)`：
+     - iPad / Duo 内屏横向栏：`ToolbarItem(placement: .principal)` 挂载 `PadSegmentedSwitcherControl`（`.sharedBackgroundVisibility(.hidden)`），隐藏右上原图标菜单 `DynamicFeedKindMenu`，保留 `DynamicLayoutModeMenu`；左侧标题在切换器可见时锚定为「动态」，避免与选中分段「投稿 / 番剧 / 专栏 / UP」重复，并保留 `dynamic.feed.title` 与隐藏页切换菜单兼容。
+     - Duo 内屏竖向侧栏：停用 `rootFloatingFeedTitle` 的 `extraTopSafeAreaPadding` 避免双重留白，改在 `.safeAreaBar(edge: .top, spacing: 0)` 中左侧渲染 `RootHiddenPageTitleSwitcherMenu` 或 `FeedScrolledToolbarTitle`，居中渲染 `wrapsInGlassCapsule: true` 玻璃胶囊切换器。
+  3. **补充单元测试**（`biliTests/RootTabBarVisibilityTests.swift`）：在 `testPadBottomTabBarPlacementPolicyAndTraitIsolation` 中新增 `DynamicTopBarLayoutPolicy` 全部场景（iPad/Duo 内屏横竖栏、iPhone/外屏回退、单可见分类、非根导航栏、标题锚定）断言。
+- **已验证结果**（共享 `Xcode-27` 缓存，`iPad Pro 13-inch (M5) Temp`，iOS 27.0）：
+  - **单元测试**：`RootTabBarVisibilityTests/testPadBottomTabBarPlacementPolicyAndTraitIsolation`（**1/1 PASSED**）、`DynamicFeedTabConfigurationTests`（**10/10 PASSED**）、`DynamicFeedCategoriesTests`（**4/4 PASSED**）、`AppleHIGPartTwentyCraftTests`（5/6 PASSED；唯一失败为既有的 iPhone 首页顶栏 2 控件断言 `testHomeTopBarLeadingTitleSwitcherAndAppStoreGlassAvatarInNavigationBar` 在 iPad 上渲染出 3 枚控件——左头像 + 居中 `(162, 14, 78×36)` 切换器 + 右侧隐藏页菜单）。注：`xcodebuild test` 在测试全量结束后于 `IDESchemeActionSDKRecord` 收尾阶段挂住，已人工终止进程并核验无锁残留。
+  - **模拟器安装、交互与并排视觉核验（Build `1096`，PID `80290`）**：
+    - 横屏（`1376×1032`）：`dynamic.feedPicker` 居中位于 `(568, 8.5, 240×47)`（与首页 `home.pad.pageSwitcher` 的 `y = 8.5, h = 47` 完全一致），`dynamic.layoutMode.toggle` 位于 `(1329.5, 14, 29×36)`，左侧 `dynamic.feed.title` 为 `动态`。实测点击「投稿」分段后 `AXValue` 切至 `投稿` 且左侧标题仍保持 `动态`。
+    - 竖屏（`1032×1376`）：`dynamic.feedPicker` 居中位于 `(396, 8.5, 240×47)`，两侧留白充裕。
+    - 视觉子代理对比 `ipad-1096-home-landscape.jpg`、`ipad-1096-dynamic-landscape.jpg`、`ipad-1096-dynamic-video-landscape.jpg` 与 `ipad-1096-dynamic-portrait.jpg`：**PASS**，外框高度、垂直中轴（`cy = 32.2 pt`）、液态玻璃胶囊与选中样式均与首页像素级一致，无裁切、重叠或重复文案。
+- **待设备验收**：**iPhone Duo 内屏**（横向工具栏与竖向侧栏 `.safeAreaBar` 覆盖层双模式均仅通过策略单测，未按约束切至 Duo 模拟器实拍）、**iPad 窄分屏 `compact` 胶囊菜单模式**、**深色模式**、**UP 筛选自动弹层流程** 以及 **真机 iPad**。
+
 ### 本轮更新（2026-12-21：iPad 横屏返回按钮移至左下角 `.bottomBar` toolbar 并像素级对齐右栏输入条，Build 1094–1095）
 - **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1095`。
 - **已实现改动**（紧凑 `简介/评论` 切换器与尾部 `发弹幕` 抑制逻辑不变）：
