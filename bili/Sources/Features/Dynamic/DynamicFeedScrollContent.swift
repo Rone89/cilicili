@@ -48,6 +48,7 @@ struct DynamicFeedScreenContent: View {
     var titleState: FeedChromeTitleState?
     var showsTopUploaderStrip = true
     var showsSelectedUPBanner = true
+    var embeddedHeader: AnyView? = nil
     var body: some View {
         GeometryReader { proxy in
             let safeSize = AdaptiveLayoutPolicy.safeContentSize(for: proxy)
@@ -61,7 +62,7 @@ struct DynamicFeedScreenContent: View {
                 waterfallColumnCount: metrics.columnCount, selectedUP: selectedUP, onChooseUP: onChooseUP,
                 onFilterByUP: onFilterByUP, onClearSelectedUP: onClearSelectedUP,
                 titleState: titleState, showsTopUploaderStrip: showsTopUploaderStrip,
-                showsSelectedUPBanner: showsSelectedUPBanner)
+                showsSelectedUPBanner: showsSelectedUPBanner, embeddedHeader: embeddedHeader)
         }.duoCoverFullWidthContainer().background(
             layoutMode.usesMultiColumnFeed ? Color(.systemGroupedBackground) : Color(.systemBackground))
     }
@@ -86,6 +87,7 @@ struct DynamicFeedScrollContent: View {
     var titleState: FeedChromeTitleState?
     var showsTopUploaderStrip = true
     var showsSelectedUPBanner = true
+    var embeddedHeader: AnyView? = nil
     var body: some View {
         ScrollView {
             VStack(spacing: 0) {
@@ -95,7 +97,8 @@ struct DynamicFeedScrollContent: View {
                     waterfallColumnCount: waterfallColumnCount, selectedUP: selectedUP, onChooseUP: onChooseUP,
                     onFilterByUP: onFilterByUP, onClearSelectedUP: onClearSelectedUP,
                     showsTopUploaderStrip: showsTopUploaderStrip,
-                    showsSelectedUPBanner: showsSelectedUPBanner
+                    showsSelectedUPBanner: showsSelectedUPBanner,
+                    embeddedHeader: embeddedHeader
                 ).adaptiveCenteredFeedContainer(
                     maxWidth: nil, fixedWidth: contentWidth, horizontalInset: horizontalInset,
                     trailingChromeClearance: trailingChromeClearance
@@ -152,8 +155,12 @@ private struct DynamicFeedBodyContent: View {
     var onClearSelectedUP: (() -> Void)? = nil
     var showsTopUploaderStrip = true
     var showsSelectedUPBanner = true
+    var embeddedHeader: AnyView? = nil
     var body: some View {
         LazyVStack(spacing: 0) {
+            if let embeddedHeader {
+                embeddedHeader
+            }
             if showsTopUploaderStrip {
                 DynamicFollowedLiveStripSection(
                     viewModel: topUploaderStripViewModel, isLoggedIn: isLoggedIn, onFilterByUP: onFilterByUP)

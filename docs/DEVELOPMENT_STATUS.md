@@ -17,6 +17,18 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.3）
 
+### 本轮更新（2026-12-21：iPad 横屏双栏 UP 头部卡随页面上滑且顶部「动态」标题常驻，Build 1100）
+- **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1100`。
+- **已实现改动**：
+  1. **UP 头部卡（含「进入直播间 ↗」「空间」）并入右栏滚动流**（`bili/Sources/Features/Dynamic/DynamicFeedScrollContent.swift`、`bili/Sources/Features/Dynamic/DynamicUPHubView.swift`）：为 `DynamicFeedScreenContent` / `DynamicFeedScrollContent` / `DynamicFeedBodyContent` 新增可选 `embeddedHeader: AnyView? = nil`（置于 `LazyVStack` 顶部），方案 C 右栏不再把 `selectedUPHeaderCard` 固定在 `ScrollView` 外层，而是随动态内容一起上滑收起并与下方 4 列卡片严格同宽对齐（加载占位分支使用 `VStack` 避免嵌套 `ScrollView`）。
+  2. **锁定顶部「动态」标题常驻**（`bili/Sources/Features/Dynamic/DynamicUPHubView.swift`）：方案 C 右栏向 `DynamicFeedScreenContent` 传 `titleState: nil`，并在 `DynamicUPHubSplitView.onAppear` 中调用 `titleState.reset()`（覆盖从竖屏已滚动状态旋转进横屏双栏的场景），确保滑动右栏或左栏时左上角「动态」标题始终可见。
+- **已验证结果**（共享 `Xcode-27` 缓存，`iPad Pro 13-inch (M5) Temp`，iOS 27.0）：
+  - **单元测试**：`DynamicUPHubTests` **5/5 PASSED**。
+  - **模拟器上滑实测与视觉验收（Build `1100`，PID `87064`，`1376×1032`）**：
+    - 上滑前（`ipad-1100-up-split-top.jpg`）：**PASS** — `dynamic.feed.title` 位于 `(20, 14, 64.5×41)`，`进入直播间` 位于 `(1179, 85, 95×26.5)`，头部卡左右边缘与下方 4 列卡片像素级齐平。
+    - 右栏上滑后（`ipad-1100-up-split-scrolled.jpg`）：**PASS** — `进入直播间` 随页面完整滚出可视区（`[]`），左上「动态」仍纹丝不动位于 `(20, 14, 64.5×41)`（`PRESENT: True`），顶部液态玻璃渐进模糊过渡干净，底栏 TabBar 正常随下滑最小化。
+- **待设备验收**：**从竖屏下滑状态旋转至横屏双栏**、**深色模式** 以及 **真机 iPad**。
+
 ### 本轮更新（2026-12-21：动态 UP 页上线方案 C 横屏双栏速切 + 方案 B 分区工作台，Build 1098–1099）
 - **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1099`。
 - **交互与设计确认**：

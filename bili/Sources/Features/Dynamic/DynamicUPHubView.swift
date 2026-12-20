@@ -380,6 +380,7 @@ private struct DynamicUPHubSplitView: View {
             selectInitialUPIfNeeded(from: sections)
         }
         .onAppear {
+            titleState.reset()
             selectInitialUPIfNeeded(from: sections)
         }
     }
@@ -531,25 +532,30 @@ private struct DynamicUPHubSplitView: View {
             let headerItem =
                 matchingPortalItem
                 ?? DynamicTopUploaderStripItem(owner: activeUP, liveRoom: nil, hasUpdate: false)
-            VStack(spacing: 0) {
-                selectedUPHeaderCard(item: headerItem)
-                    .padding(.horizontal, 20)
-                    .padding(.top, 10)
-                    .padding(.bottom, 6)
-                if let viewModel = holder.viewModel,
-                    viewModel.feedKind == .up,
-                    viewModel.query.hostMID == activeUP.mid
-                {
-                    DynamicFeedScreenContent(
-                        api: api, viewModel: viewModel,
-                        topUploaderStripViewModel: holder.topUploaderStripViewModel ?? viewModel,
-                        isLoggedIn: isLoggedIn, layoutMode: layoutMode,
-                        selectedUP: activeUP, onChooseUP: nil,
-                        onFilterByUP: onFilterByUP, onClearSelectedUP: onClearSelectedUP,
-                        titleState: titleState,
-                        showsTopUploaderStrip: false,
-                        showsSelectedUPBanner: false)
-                } else {
+            if let viewModel = holder.viewModel,
+                viewModel.feedKind == .up,
+                viewModel.query.hostMID == activeUP.mid
+            {
+                DynamicFeedScreenContent(
+                    api: api, viewModel: viewModel,
+                    topUploaderStripViewModel: holder.topUploaderStripViewModel ?? viewModel,
+                    isLoggedIn: isLoggedIn, layoutMode: layoutMode,
+                    selectedUP: activeUP, onChooseUP: nil,
+                    onFilterByUP: onFilterByUP, onClearSelectedUP: onClearSelectedUP,
+                    titleState: nil,
+                    showsTopUploaderStrip: false,
+                    showsSelectedUPBanner: false,
+                    embeddedHeader: AnyView(
+                        selectedUPHeaderCard(item: headerItem)
+                            .padding(.top, 2)
+                            .padding(.bottom, 6)
+                    ))
+            } else {
+                VStack(spacing: 0) {
+                    selectedUPHeaderCard(item: headerItem)
+                        .padding(.horizontal, 20)
+                        .padding(.top, 2)
+                        .padding(.bottom, 6)
                     DynamicInitialFeedContent(isLoggedIn: isLoggedIn, layoutMode: layoutMode)
                 }
             }
