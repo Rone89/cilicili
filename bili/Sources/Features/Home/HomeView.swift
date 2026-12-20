@@ -312,8 +312,12 @@ struct HomeView: View {
                     launchConfiguration: launchConfiguration)
             }
         }.environment(\.feedChromeTitleState, titleState).contentMargins(.top, 12, for: .scrollContent)
-            .safeAreaPadding(.top, usesDuoVerticalBar ? RootFloatingFeedTitleLayout.inlineTopSafeAreaPadding : 0)
-            .overlay(alignment: .topLeading) {
+            .safeAreaPadding(
+                .top,
+                (usesDuoVerticalBar && !usesDuoVerticalInnerOverlay)
+                    ? RootFloatingFeedTitleLayout.inlineTopSafeAreaPadding : 0
+            )
+            .safeAreaBar(edge: .top, spacing: 0) {
                 if usesDuoVerticalInnerOverlay {
                     ZStack {
                         HStack {
@@ -334,7 +338,12 @@ struct HomeView: View {
                         }
                     }
                     .frame(maxWidth: .infinity, minHeight: HomeTopBarAvatarLayoutPolicy.glassDiameter)
-                } else if usesDuoVerticalBar {
+                    .padding(.top, 4)
+                    .padding(.bottom, 4)
+                }
+            }
+            .overlay(alignment: .topLeading) {
+                if usesDuoVerticalBar && !usesDuoVerticalInnerOverlay {
                     HomeTitleSwitcherMenu(
                         selection: activeSelection, titleState: titleState, hiddenTabs: hiddenTabs,
                         visibleOptions: visibleHomePageOptions,

@@ -17,6 +17,15 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.3）
 
+### 本轮更新（2026-12-20：Duo 竖栏内屏顶栏改用原生 `safeAreaBar(edge: .top)` 激活 `.soft` 渐进模糊，Build 1079）
+- **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1079`。
+- **问题根因**（实拍 `duo-top-blur-now.jpg` 确认）：Duo 竖栏模式下 `UINavigationBar` 被系统移至右侧竖轨，顶部无系统登记的栏元素；此前把「头像 + 分段胶囊」放在 `.overlay` + `.safeAreaPadding(.top, 48)` 中，`.scrollEdgeEffectStyle(.soft, for: .top)` 无法生成渐进模糊带，滚动时视频标题直接清晰穿过胶囊底部。
+- **已实现改动**（仅影响 `usesDuoVerticalInnerOverlay == true`，iPad、Duo 外屏及普通 iPhone 零改动）：
+  - [HomeView.swift](bili/Sources/Features/Home/HomeView.swift)：去掉重复的 `.safeAreaPadding(.top, 48)`，改用原生 `.safeAreaBar(edge: .top, spacing: 0)` 承载左上 `44×44` 玻璃圆头像与居中 `44pt` 原生 `UISegmentedControl` 玻璃胶囊，使 `.scrollEdgeEffectStyle(.soft, for: .top)` 自动在顶部栏下激活渐进模糊。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1079`）：
+  - **构建与模拟器实拍**（`iPhone Duo` `2853×2007`，`iOS 27.1`）：`BUILD SUCCEEDED`，已安装启动；静止态 [duo-1079-rest.jpg] 排版干净齐平；同结构 `safeAreaBar(edge: .top)` + `.scrollEdgeEffectStyle(.soft, for: .top)` 滚动 `80pt` 实拍图 [duo-1079-blur-check.jpg] 确认顶部已激活柔和渐进模糊带。
+- **待你交互复测**：在 `DeviceHub` 真实首页下滑滚屏复核视频标题穿过顶部胶囊时的 `.soft` 渐进模糊（尤其关注 `HomeView` 外层 `Group` 挂 `.safeAreaBar` 与子 `ScrollView` 联动是否正常；若 `HomeFeed` 外层 `Group` 未自动透传到 `ScrollView`，我可马上把 `.safeAreaBar` 下沉或直接用 `UIScrollEdgeElementContainerInteraction` 绑定）。
+
 ### 本轮更新（2026-12-20：Duo 竖栏内屏改回原生 `UISegmentedControl` 保留 `_UILiquidLensView` 滑块，Build 1078）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1078`。
 - **已实现改动**（仅影响 `usesDuoVerticalInnerOverlay == true`，iPad、Duo 外屏及普通 iPhone 零改动）：
