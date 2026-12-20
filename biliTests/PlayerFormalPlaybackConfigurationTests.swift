@@ -113,7 +113,7 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
             isFullscreen: true, isLandscapeFullscreen: true)
         XCTAssertEqual(iPadWideFullscreen.controlHeight, 44)
         XCTAssertEqual(iPadWideFullscreen.horizontalEdgeInset, 32)
-        XCTAssertEqual(iPadWideFullscreen.maxChromeWidth, 960)
+        XCTAssertNil(iPadWideFullscreen.maxChromeWidth)
     }
     @MainActor func testFineScrubCalculatorScalesProgressAndClampsCleanly() {
         XCTAssertEqual(PlayerNativeProgressScrubCalculator.fineScrubScale(verticalLift: 0), 1.0, accuracy: 0.001)

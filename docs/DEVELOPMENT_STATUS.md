@@ -17,6 +17,17 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.3）
 
+### 本轮更新（2026-12-20：取消 iPad 全屏播放器控件 maxChromeWidth 宽度上限，Build 1087）
+- **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1087`。
+- **问题根因**：用户实拍 `1376×1032` iPad 全屏图显示顶/底控件被 `PlayerNativeControlMetrics.maxChromeWidth = 960`（竖屏 `>= 720pt` 为 `880`）锁在居中狭窄列中，左右各空出 `(1376 - 960) / 2 = 208pt`。
+- **已实现改动**（不影响 iPhone 紧凑横屏 `960pt` 行为）：
+  1. **放开大屏/regular 全屏宽度上限**（`bili/Sources/Features/Player/PlayerNativeControls.swift`）：`>= 1120pt` 宽屏及 `horizontalSizeClass == .regular` 全屏分支 `maxChromeWidth` 统一设为 `nil`，顶栏状态行、进度条、底部控制行与直播全屏控件自动铺满屏宽并保留 `32pt` 水平安全边距。
+  2. **同步单测断言**（`biliTests/PlayerFormalPlaybackConfigurationTests.swift`）：`iPadWideFullscreen.maxChromeWidth` 改为 `XCTAssertNil`（`landscapeFullscreen` `956×440` 仍保持 `960`）。
+- **已验证结果**（共享 `Xcode-27` 缓存，`iPad Pro 13-inch (M5) Temp`，iOS 27.0）：
+  - **单元测试**：`PlayerFormalPlaybackConfigurationTests/testPlayerNativeControlMetricsScaleForCompactWideAndFullscreen` 通过（`TEST_EXIT=0`，`** TEST SUCCEEDED **`）。
+  - **模拟器安装**：Build `1087`（`cc.bili`）已安装并启动至 `iPad Pro 13-inch (M5) Temp`（PID `62080`）。
+- **待设备验收**：请在 iPad 模拟器/真机全屏横屏与竖屏下复核顶栏标题、进度条及底栏按钮是否齐平铺满（仅留 `32pt` 边距）。
+
 ### 本轮更新（2026-12-20：iPad 宽屏播放页操作栏方案 A 与强制显示互动数量，Build 1085–1086）
 - **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1086`。
 - **已实现改动**（严格限定 `userInterfaceIdiom == .pad`，iPhone 与 iPhone Duo 行为零改动）：
