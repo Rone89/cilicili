@@ -231,6 +231,19 @@ private struct NativeRootTabBarTransitionSource: UIViewControllerRepresentable {
                 }
                 return
             }
+            if shouldHide, viewIfLoaded?.window != nil,
+                let tabBarController = enclosingTabBarController(),
+                isInSelectedTab(of: tabBarController),
+                let navigationController = selectedNavigationController(),
+                navigationController.transitionCoordinator == nil,
+                hidesRootTabBar || navigationController.viewControllers.count > 1
+            {
+                reconcileTask?.cancel()
+                settleCheckTask?.cancel()
+                setRootTabBarHidden(true, animated: false)
+                if !hidesRootTabBar { schedulePostPushSettleCheck() }
+                return
+            }
             reconcileSoon()
         }
         func cleanup() {

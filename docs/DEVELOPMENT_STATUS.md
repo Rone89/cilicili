@@ -17,6 +17,24 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.3）
 
+### 本轮更新（2026-12-20：iPad 底部 TabBar 横屏/分屏实测验收与无动画直达详情同步隐藏修复，Build 1070）
+- **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1070`。
+- **已实现改动**：
+  1. **修复无动画直达详情页瞬态双底栏竞态**（`bili/Sources/App/NativeBottomBarVisibility.swift`）：在 `update(...)` 中新增快路径——当 `shouldHide == true`、`navigationController.transitionCoordinator == nil` 且 `hidesRootTabBar || navigationController.viewControllers.count > 1` 时，直接同步执行 `setRootTabBarHidden(true, animated: false)`（保留 `schedulePostPushSettleCheck()`），不再先经过 `await Task.yield()` 延迟一帧；正常带转场动画的点击 push/pop 行为不变。
+  2. **补充 iPad 横屏/窄分屏/直达详情回归测试**（`biliTests/RootTabBarVisibilityTests.swift`）：新增 `testPadBottomTabBarHandlesLandscapeSplitViewAndImmediateDetailPush`（非 iPad 环境自动跳过；覆盖竖屏 `1032×1376`、横屏 `1376×1032`、窄分屏 `375×900` 自动退出 `.regular` 覆盖与无动画 push/pop）。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1070`）：
+  - **iPadOS 27.0 模拟器实测验收**（已下载 `iOS 27.0 (24A434) arm64` 并临时创建 `iPad Pro 13-inch (M5) Temp` 验证后关机保留）：
+    - 确认保留方案 A 原生「左胶囊 + 右搜索球」分角布局（双手握持拇指触达友好）；
+    - **竖屏 `1032×1376`**：首页 4 列网格、搜索 4 列热搜（输入框位于右上角）、动态、我的（居中阅读容器）底部留白正常，详情页稳态隐藏根 TabBar 为单层底栏（2 列相关推荐）；
+    - **横屏 `1376×1032`**：完整 5 列 `.regular` 网格、底缘虚化衔接自然，TabBar 停靠 `y=955`；
+    - **窄分屏 `375×900`**：子 Tab 自动移除 `.regular` 覆盖并恢复 2 列 `.compact` 布局，底部胶囊与搜索球紧凑并排（`y=828`）；
+    - **无动画直达详情页**：`hiddenAfterPush=true restored=true`。
+  - **单元测试**：
+    - `iPhone Duo`（iOS 27.1）：`RootTabBarVisibilityTests` **26/26 PASSED、1 skipped（iPad 专属）、0 failures**（零回归；注：`xcodebuild` 在输出 `Test Suite ... passed` 后于 `.xcresult` 收尾阶段挂起已手动终止）。
+    - `iPad Pro 13-inch (M5)`（iOS 27.0）：`RootTabBarVisibilityTests` **24/27 PASSED**；剩余 3 项为面向 `iPhone Duo` 实机/27.1 窗口标定的弹窗顶边像素阈值（`22–24pt`，iPad 上实测 `33–54pt`），在 `iPhone Duo` 上均已通过。
+- **待真机验收**：
+  - 真机 iPad（如有）复测触摸滚动折叠、搜索框交互与手势返回过渡手感；`iPhone 18 Pro Max`（`RCe2027`）后续可随发版/安装验证零回归。
+
 ### 本轮更新（2026-12-20：iPad 底部悬浮 TabBar 方案 A 原生隔离实现，Build 1069）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1069`。
 - **已实现改动**（严格限定 `userInterfaceIdiom == .pad`，iPhone 与 iPhone Duo 行为零改动；未修改 `window.traitOverrides`）：

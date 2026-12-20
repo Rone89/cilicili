@@ -2885,6 +2885,135 @@ import XCTest
         XCTAssertEqual(tabBarController.traitOverrides.horizontalSizeClass, .compact)
         XCTAssertFalse(childVC.traitOverrides.contains(UITraitHorizontalSizeClass.self))
     }
+    func testPadBottomTabBarHandlesLandscapeSplitViewAndImmediateDetailPush() async throws {
+        guard UIDevice.current.userInterfaceIdiom == .pad else {
+            throw XCTSkip("仅在 iPad 模拟器/设备上执行")
+        }
+        let deps = AppDependencies()
+        deps.libraryStore.resetVisibleRootTabs()
+        defer { deps.libraryStore.resetVisibleRootTabs() }
+        let rootView = RootTabView().nativeBottomScrollEdgeBlur().environmentObject(deps).environmentObject(
+            deps.sessionStore
+        ).environmentObject(deps.libraryStore).environmentObject(deps.homeRecommendDiagnosticsStore)
+        let window = try makeHostedWindow(rootView: rootView)
+        defer { tearDownWindow(window) }
+        await waitUntil(timeout: 3.0) { self.findTabBarController(in: window.rootViewController) != nil }
+        try await Task.sleep(for: .milliseconds(900))
+        let tbc = try XCTUnwrap(findTabBarController(in: window.rootViewController))
+        XCTAssertEqual(tbc.traitCollection.horizontalSizeClass, .compact)
+        XCTAssertFalse(tbc.isTabBarHidden)
+        let tabBarFrameInWindow = tbc.tabBar.convert(tbc.tabBar.bounds, to: window)
+        XCTAssertGreaterThan(
+            tabBarFrameInWindow.midY, window.bounds.height * 0.75,
+            "iPad 底部 TabBar 应停靠在底部而非顶部 (frame=\(tabBarFrameInWindow), window=\(window.bounds))")
+        if let selected = tbc.selectedViewController {
+            XCTAssertEqual(
+                selected.traitCollection.horizontalSizeClass, .regular,
+                "全屏 iPad 子 Tab 必须保留 .regular")
+        }
+
+        // Capture helper (enabled only when manually diagnosing via env var).
+        let dumpDir = ProcessInfo.processInfo.environment["BILI_DUMP_IPAD_SHOTS"]
+        func dumpShot(_ name: String) {
+            guard let dumpDir else { return }
+            let renderer = UIGraphicsImageRenderer(bounds: window.bounds)
+            let image = renderer.image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+            if let data = image.pngData() {
+                try? data.write(to: URL(fileURLWithPath: dumpDir).appendingPathComponent("\(name).png"))
+            }
+        }
+        dumpShot("pad-portrait-home")
+
+        // Landscape check (1376×1032 matching iPad Pro 13-inch landscape dimensions).
+        let originalFrame = window.frame
+        window.frame = CGRect(x: 0, y: 0, width: 1376, height: 1032)
+        window.layoutIfNeeded()
+        tbc.view.layoutIfNeeded()
+        try await Task.sleep(for: .milliseconds(700))
+        let landscapeFrame = tbc.tabBar.convert(tbc.tabBar.bounds, to: window)
+        XCTAssertEqual(tbc.traitCollection.horizontalSizeClass, .compact)
+        XCTAssertGreaterThan(
+            landscapeFrame.midY, window.bounds.height * 0.75,
+            "iPad 横屏 TabBar 应继续停靠底部 (frame=\(landscapeFrame), window=\(window.bounds))")
+        if let selected = tbc.selectedViewController {
+            XCTAssertEqual(selected.traitCollection.horizontalSizeClass, .regular)
+        }
+        dumpShot("pad-landscape-home")
+        print("IPAD_LANDSCAPE bounds=\(window.bounds) tabBar=\(landscapeFrame)")
+
+        // Narrow Split View / Slide Over simulation (window .compact).
+        window.frame = CGRect(x: 0, y: 0, width: 375, height: min(originalFrame.height, 900))
+        window.traitOverrides.horizontalSizeClass = .compact
+        window.layoutIfNeeded()
+        tbc.view.layoutIfNeeded()
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertEqual(tbc.traitCollection.horizontalSizeClass, .compact)
+        if let selected = tbc.selectedViewController {
+            XCTAssertEqual(
+                selected.traitCollection.horizontalSizeClass, .compact,
+                "窄分屏 iPad 子 Tab 不得卡在 .regular")
+            XCTAssertFalse(selected.traitOverrides.contains(UITraitHorizontalSizeClass.self))
+        }
+        dumpShot("pad-split-compact-home")
+        print("IPAD_SPLIT bounds=\(window.bounds) tabBar=\(tbc.tabBar.convert(tbc.tabBar.bounds, to: window))")
+
+        // Restore full-screen regular before testing immediate non-animated detail push & pop.
+        window.traitOverrides.remove(UITraitHorizontalSizeClass.self)
+        window.frame = originalFrame
+        window.layoutIfNeeded()
+        tbc.view.layoutIfNeeded()
+        try await Task.sleep(for: .milliseconds(400))
+        if let selected = tbc.selectedViewController {
+            XCTAssertEqual(selected.traitCollection.horizontalSizeClass, .regular)
+        }
+
+        // Immediate non-animated push (matching cold-start --start-detail) on a compact-overridden
+        // iPad UITabBarController with a .regular child must hide TabBar cleanly and restore on pop.
+        let detailDriver = ImmediateDetailDriver()
+        let detailHost = ImmediateDetailTestHost(driver: detailDriver)
+        let detailWindow = try makeHostedWindow(rootView: detailHost)
+        defer { tearDownWindow(detailWindow) }
+        await waitUntil(timeout: 2.0) { self.findTabBarController(in: detailWindow.rootViewController) != nil }
+        try await Task.sleep(for: .milliseconds(300))
+        let detailTBC = try XCTUnwrap(findTabBarController(in: detailWindow.rootViewController))
+        XCTAssertEqual(detailTBC.traitCollection.horizontalSizeClass, .compact)
+        XCTAssertFalse(detailTBC.isTabBarHidden)
+        var tx = Transaction()
+        tx.disablesAnimations = true
+        withTransaction(tx) { detailDriver.path.append("video") }
+        detailWindow.layoutIfNeeded()
+        await waitUntil(timeout: 0.4) { detailTBC.isTabBarHidden }
+        XCTAssertTrue(detailTBC.isTabBarHidden, "无动画直达详情页后根 TabBar 必须立即隐藏")
+        let hiddenSnapshot = detailTBC.isTabBarHidden
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertTrue(detailTBC.isTabBarHidden, "详情页稳态期间根 TabBar 不得重新显现")
+        withTransaction(tx) { detailDriver.path.removeLast() }
+        await waitUntil(timeout: 1.0) { !detailTBC.isTabBarHidden }
+        XCTAssertFalse(detailTBC.isTabBarHidden, "返回首页后根 TabBar 必须恢复显示")
+        print("IPAD_IMMEDIATE_PUSH hiddenAfterPush=\(hiddenSnapshot) restored=\(!detailTBC.isTabBarHidden)")
+    }
+    private final class ImmediateDetailDriver: ObservableObject { @Published var path: [String] = [] }
+    private struct ImmediateDetailTestHost: View {
+        @ObservedObject var driver: ImmediateDetailDriver
+        var body: some View {
+            TabView {
+                Tab("首页", systemImage: "house") {
+                    NavigationStack(path: $driver.path) {
+                        ScrollView { Text("Home").frame(height: 1500) }
+                            .navigationDestination(for: String.self) { _ in
+                                ScrollView { Text("Detail").frame(height: 1500) }
+                            }
+                    }.coordinatesRootTabBarTransitions(
+                        isDetailPresented: !driver.path.isEmpty, hidesRootTabBar: false
+                    ).environment(\.horizontalSizeClass, .regular)
+                }
+            }.tabViewStyle(.tabBarOnly)
+                .environment(\.horizontalSizeClass, .compact)
+                .tabBarMinimizeBehavior(.onScrollDown)
+        }
+    }
     private func waitUntil(timeout: TimeInterval, condition: @escaping () -> Bool) async {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
