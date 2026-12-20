@@ -82,6 +82,24 @@ final class AppleHIGPartTwentyOneCraftTests: XCTestCase {
             for: "100k", availableInterItemSpacing: narrowLayout.actionSpacing)
         XCTAssertLessThanOrEqual(narrowOffset, max(2, narrowLayout.actionSpacing * 0.42) + 0.001)
         XCTAssertGreaterThanOrEqual(narrowOffset, 2)
+
+        XCTAssertFalse(
+            VideoDetailActionStripLayoutPolicy.usesWideOwnerCapsuleStrip(contentWidth: 968, userInterfaceIdiom: .phone))
+        XCTAssertFalse(
+            VideoDetailActionStripLayoutPolicy.usesWideOwnerCapsuleStrip(contentWidth: 480, userInterfaceIdiom: .pad))
+        XCTAssertTrue(
+            VideoDetailActionStripLayoutPolicy.usesWideOwnerCapsuleStrip(contentWidth: 560, userInterfaceIdiom: .pad))
+        XCTAssertTrue(
+            VideoDetailActionStripLayoutPolicy.usesWideOwnerCapsuleStrip(contentWidth: 858, userInterfaceIdiom: .pad))
+        XCTAssertTrue(
+            VideoDetailActionStripLayoutPolicy.effectiveShowsActionCounts(
+                settingEnabled: false, userInterfaceIdiom: .pad))
+        XCTAssertFalse(
+            VideoDetailActionStripLayoutPolicy.effectiveShowsActionCounts(
+                settingEnabled: false, userInterfaceIdiom: .phone))
+        XCTAssertTrue(
+            VideoDetailActionStripLayoutPolicy.effectiveShowsActionCounts(
+                settingEnabled: true, userInterfaceIdiom: .phone))
     }
 
     @MainActor

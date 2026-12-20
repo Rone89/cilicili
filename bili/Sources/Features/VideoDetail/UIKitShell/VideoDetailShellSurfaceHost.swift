@@ -2479,8 +2479,10 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
             && !isCollapsedChromeActive
             && playbackControlsVisibility.acceptsHitTesting
             && !isUserProgressScrubbing
-        let showsCounts = runtimeSettings.isBound
-            ? runtimeSettings.showsActionCounts : libraryStore.showsVideoDetailActionCounts
+        let showsCounts = VideoDetailActionStripLayoutPolicy.effectiveShowsActionCounts(
+            settingEnabled: runtimeSettings.isBound
+                ? runtimeSettings.showsActionCounts : libraryStore.showsVideoDetailActionCounts,
+            userInterfaceIdiom: UIDevice.current.userInterfaceIdiom)
         let counts = isSwipeFeedMode
             ? PortraitFeedInteractionCounts(enabled: showsCounts, stat: overlaySnapshot.historyVideo.stat) : nil
         return PortraitFeedTopToolbarSyncState(
@@ -2559,8 +2561,10 @@ private struct SurfaceOnlyPlayerOverlayRoot: View {
         guard isPortraitFeedChromeActive, !isPortraitSwipeFeedActive, !isScreenLocked else { return nil }
         let detailViewModel = detailViewModel
         let actions = detailViewModel.portraitFeedDetailActions
-        let showsCounts = runtimeSettings.isBound
-            ? runtimeSettings.showsActionCounts : libraryStore.showsVideoDetailActionCounts
+        let showsCounts = VideoDetailActionStripLayoutPolicy.effectiveShowsActionCounts(
+            settingEnabled: runtimeSettings.isBound
+                ? runtimeSettings.showsActionCounts : libraryStore.showsVideoDetailActionCounts,
+            userInterfaceIdiom: UIDevice.current.userInterfaceIdiom)
         return AnyView(
             PortraitFeedBottomToolbar(
                 store: detailViewModel.interactionRenderStore,

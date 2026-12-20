@@ -224,9 +224,13 @@ struct VideoDetailSummaryCard: View {
     let onShowFavoriteFolders: () -> Void
     let onShowCoinPicker: () -> Void
     var body: some View {
+        let usesWideOwnerStrip = VideoDetailActionStripLayoutPolicy.usesWideOwnerCapsuleStrip(
+            contentWidth: contentWidth, userInterfaceIdiom: UIDevice.current.userInterfaceIdiom)
         VStack(alignment: .leading, spacing: 14) {
             if showsVideoInfo {
-                VideoDetailInfoBlock(store: viewModel.descriptionRenderStore, defaultExpanded: defaultExpandDescription)
+                VideoDetailInfoBlock(
+                    store: viewModel.descriptionRenderStore, defaultExpanded: defaultExpandDescription,
+                    hidesOwnerInMetadata: usesWideOwnerStrip)
             }
             VideoDetailActionStripContainer(
                 descriptionStore: viewModel.descriptionRenderStore, store: viewModel.interactionRenderStore,
@@ -1400,7 +1404,12 @@ struct VideoDetailView: View {
                     ).environment(
                         \.videoDetailActionButtonStyle, dependencies.libraryStore.videoDetailActionButtonStyle
                     )
-                    .environment(\.showsVideoDetailActionCounts, runtimeSettings.showsActionCounts)
+                    .environment(
+                        \.showsVideoDetailActionCounts,
+                        VideoDetailActionStripLayoutPolicy.effectiveShowsActionCounts(
+                            settingEnabled: runtimeSettings.showsActionCounts,
+                            userInterfaceIdiom: UIDevice.current.userInterfaceIdiom)
+                    )
                     .ignoresSafeArea(.container, edges: .trailing)
                     .playbackUnderTransparentNavigationBar(usesTransparentNavigationBar).task { configureInitial() }
                 }

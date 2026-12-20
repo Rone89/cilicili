@@ -17,6 +17,25 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.3）
 
+### 本轮更新（2026-12-20：iPad 宽屏播放页操作栏方案 A 与强制显示互动数量，Build 1085–1086）
+- **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1086`。
+- **已实现改动**（严格限定 `userInterfaceIdiom == .pad`，iPhone 与 iPhone Duo 行为零改动）：
+  1. **新增 `VideoDetailActionStripLayoutPolicy`**（`bili/Sources/Features/VideoDetail/VideoDetailInfoAndActionStrip.swift`）：
+     - `usesWideOwnerCapsuleStrip(contentWidth:userInterfaceIdiom:)`：iPad 且 `contentWidth >= 560` 时启用方案 A（窄分屏自动回退圆形按钮）。
+     - `effectiveShowsActionCounts(settingEnabled:userInterfaceIdiom:)`：iPad 上恒为 `true`，不受「显示操作按钮数量」设置开关影响。
+  2. **实现方案 A 宽屏操作栏**（`VideoDetailInfoAndActionStrip.swift`、`VideoDetailView.swift`）：
+     - 左侧：单行居中 `42pt` 头像（加 `0.6pt` 轻描边防止纯白头像融底）+ 可点 UP 主名（直达个人空间）+ 独立「关注 / 已关注」胶囊按钮（热区 `≥ 44pt`）；`VideoDetailInfoBlock` 同步通过 `hidesOwnerInMetadata` 隐藏上方元信息行里的重复 UP 主名。
+     - 右侧：`GlassEffectContainer(spacing: 10)` 包裹 3 枚 Liquid Glass 胶囊（点赞 / 投币 / 收藏，使用 `BiliFormatters.compactCount` 中文「万」单位，无数字时回退短动词）+ `44×44` `⋯` 更多圆钮；辅助大字号（AX）自动纵向堆叠。
+  3. **全链路接管 iPad 强制显示互动数**：同步接入 `VideoDetailActionStrip`、`VideoDetailView.swift`、`VideoDetailSwiftUIContainer.swift`、`VideoDetailViewModel.swift`（竖屏流初始计数）与 `VideoDetailShellSurfaceHost.swift`（竖屏工具栏计数）。
+  4. **单测更新**：在 `AppleHIGPartTwentyOneCraftTests.swift` 补齐 `VideoDetailActionStripLayoutPolicy` 断言；将 `DynamicInteractionAndDetailTests/testActionCountCapsuleMaintainsHighContrastGlyphsWhenWindowUsesDarkStatusBarOverride` 宽度从 `596` 调为 `390` 以继续精确覆盖圆形按钮角标采样。
+- **已验证结果**（共享 `Xcode-27` 缓存，`iPad Pro 13-inch (M5) Temp`，iOS 27.0）：
+  - **单元测试（Build `1085`）**：`AppleHIGPartTwentyOneCraftTests`、`VideoDetailOwnerMenuTests` 与 `DynamicInteractionAndDetailTests/testActionCountCapsuleMaintainsHighContrastGlyphsWhenWindowUsesDarkStatusBarOverride` 全部通过（`TEST_EXIT=0`，`** TEST SUCCEEDED **`）。
+  - **增量构建与安装（Build `1086`）**：`BUILD_EXIT=0`，`** BUILD SUCCEEDED **`，已安装启动至 `iPad Pro 13-inch (M5) Temp`（PID `61457`）。
+  - **模拟器实拍与控件树核验**：
+    - `ipad-1085-action-strip.jpg`（竖屏 `1032×1376`）：方案 A 单行左右对齐、上方元信息无重复 UP 名、顶部状态栏完全隐藏。
+    - Build `1086` `idb` 控件树确认英文 `k` 已改为统一中文单位：**`4.3万` / `6812` / `1.3万`**；截图已存至 `ipad-1086-action-strip.jpg`。
+- **待设备验收**：建议再在 **iPad 横屏双栏**、**深色模式**、**已关注/已点赞激活态** 与 **真机 iPad**（确认关闭设置项后依然显示数量）复核实机观感。
+
 ### 本轮更新（2026-12-20：iPad 全 App 全屏页面默认隐藏顶部状态栏，Build 1084）
 - **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1084`。
 - **已实现改动**（严格限定 `userInterfaceIdiom == .pad`，保留底部 Home 条，零影响 iPhone 与 iPhone Duo）：

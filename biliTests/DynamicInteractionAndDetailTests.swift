@@ -229,7 +229,7 @@ import XCTest
         let deps = AppDependencies()
         let owner = VideoOwner(mid: 42, name: "测试 UP", face: nil)
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
-        let width: CGFloat = 596
+        let width: CGFloat = 390
 
         for style in [VideoDetailActionButtonStyle.liquidGlass, .plain] {
             let model = VideoDetailActionStripModel(

@@ -1907,7 +1907,12 @@ struct VideoRotationFrameReportFloatingWindow: View {
             \.navigationHistoryContext, model.navigationHistory
         ).environment(\.navigationHistoryBackAction, model.navigationHistory != nil ? onNavigateBack : nil).environment(
             \.videoDetailActionButtonStyle, dependencies.libraryStore.videoDetailActionButtonStyle
-        ).environment(\.showsVideoDetailActionCounts, runtimeSettings.showsActionCounts).environment(
+        ).environment(
+            \.showsVideoDetailActionCounts,
+            VideoDetailActionStripLayoutPolicy.effectiveShowsActionCounts(
+                settingEnabled: runtimeSettings.showsActionCounts,
+                userInterfaceIdiom: UIDevice.current.userInterfaceIdiom)
+        ).environment(
             \.commentBodyCollapseLineLimit, runtimeSettings.commentBodyCollapseLineLimit
         ).environment(\.commentInlineReplyExpandThreshold, runtimeSettings.commentInlineReplyExpandThreshold)
     }

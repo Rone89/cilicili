@@ -202,7 +202,10 @@ extension UIApplication {
                     isPortraitFeedActive: true, allowsVerticalPaging: portraitFeed.allowsVerticalPaging),
                 isVisible: true,
                 interactionCounts: PortraitFeedInteractionCounts(
-                    enabled: libraryStore.showsVideoDetailActionCounts, stat: seedVideo.stat))
+                    enabled: VideoDetailActionStripLayoutPolicy.effectiveShowsActionCounts(
+                        settingEnabled: libraryStore.showsVideoDetailActionCounts,
+                        userInterfaceIdiom: UIDevice.current.userInterfaceIdiom),
+                    stat: seedVideo.stat))
         }
         viewModel = vm
         VideoDetailPlaybackLocator.currentViewModel = vm
