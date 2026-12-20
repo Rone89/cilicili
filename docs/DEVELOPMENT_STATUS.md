@@ -17,6 +17,18 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.3）
 
+### 本轮更新（2026-12-20：普通页面顶部滚动边缘效果切到方案 B，Build 1073）
+- **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1073`。
+- **实测依据**（`iPad Pro 13-inch (M5) Temp`，iOS 27.0 同场景 4 组像素对照）：`.automatic` 与 `.hard` 最大 RGB 差值仅 `0.52 / 255`（约 `76pt` 硬切边），`.soft` 将柔和渐进模糊带延展至 `115.5pt`（`+40pt`，最大差值 `36.63 / 255`）；启用 `.soft` 后 `toolbarBackground(.hidden)`（B）与 `.automatic`（C）在浅色滚动无标题栏下差值 `0.00 / 255`。
+- **已实现改动**：
+  1. **切换 `TopScrollEdgePolicy` 至方案 B**（`bili/Sources/App/LiquidGlassTabBar.swift`）：`usesSoftTopScrollEdge(inSheetContainer:)` 统一返回 `true`（普通页保持 `.toolbarBackground(.hidden)` 即方案 B，Sheet 容器保持 `.toolbarBackground(.automatic)` 即方案 C 不变）。
+  2. **同步更新策略单测**（`biliTests/AdaptiveLayoutAndPlayerIdentityTests.swift`、`biliTests/AppleHIGPartTwentyOneCraftTests.swift`）：更新两处断言覆盖方案 B / 方案 C 新契约。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1073`）：
+  - **单元测试**（`iPad Pro 13-inch (M5) Temp`，iOS 27.0，`-parallel-testing-enabled NO`）：**42/42 PASSED**（`TEST_EXIT=0`，`** TEST SUCCEEDED **`）：`AdaptiveLayoutAndPlayerIdentityTests` 38/38、`AppleHIGPartTwentyOneCraftTests` 4/4。
+  - **模拟器安装**：已安装并启动至 `iPad Pro 13-inch (M5) Temp`（PID `37480`）。
+- **待真机验收**：
+  - 待后续在真机（`RCe2027`）及深色模式/带搜索抽屉页面复核顶部 `.soft` 渐进模糊观感。
+
 ### 本轮更新（2026-12-20：iPad 首页移除顶部大标题，改用顶部 Toolbar 分段切换器与隐藏页入口，Build 1072）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1072`。
 - **已实现改动**（严格限定 `userInterfaceIdiom == .pad && !usesDuoVerticalBar`，iPhone 与 iPhone Duo 分支零改动）：

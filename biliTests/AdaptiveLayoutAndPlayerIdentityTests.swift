@@ -1479,19 +1479,19 @@ import XCTest
             DynamicGridCardMetrics.metadataRowHeight(for: .accessibility2),
             DynamicGridCardMetrics.metadataRowHeight(for: .large))
     }
-    func testTopScrollEdgePolicySeparatesSheetSoftBlurFromRootAutomaticChrome() {
-        XCTAssertFalse(
+    func testTopScrollEdgePolicyUsesSoftBlurOnRootAndSheetWhileKeepingRootBarHidden() {
+        XCTAssertTrue(
             TopScrollEdgePolicy.usesSoftTopScrollEdge(inSheetContainer: false),
-            "Root and pushed full-screen pages must stay on `.automatic` top scroll edge")
+            "Root and pushed full-screen pages now use `.soft` top progressive blur (Scheme B)")
         XCTAssertTrue(
             TopScrollEdgePolicy.hidesNavigationBarBackground(inSheetContainer: false),
             "Root and pushed full-screen pages must keep `.toolbarBackground(.hidden, for: .navigationBar)`")
         XCTAssertTrue(
             TopScrollEdgePolicy.usesSoftTopScrollEdge(inSheetContainer: true),
-            "Modal sheets and embedded sheet containers must restore system `.soft` top progressive blur")
+            "Modal sheets and embedded sheet containers must keep system `.soft` top progressive blur")
         XCTAssertFalse(
             TopScrollEdgePolicy.hidesNavigationBarBackground(inSheetContainer: true),
-            "Modal sheets use automatic navigation bar background so iOS 26/27 `.soft` top scroll-edge blur renders properly"
+            "Modal sheets keep automatic navigation bar background (Scheme C)"
         )
     }
     func testVideoDetailSplitCommentsChromePolicyClearsHomeIndicatorAndCompactsNarrowPlaceholder() {
