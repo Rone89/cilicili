@@ -17,6 +17,22 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.3）
 
+### 本轮更新（2026-12-21：iPad 横竖屏操作按钮改回圆形 + 右上角数字角标并恢复受设置开关控制，Build 1093）
+- **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1093`。
+- **已实现改动**（iPhone Duo 内屏横屏因 `userInterfaceIdiom == .phone` 原本即为圆形 + 角标 + 受设置控制）：
+  1. **保留左侧 UP 主 + 关注胶囊，右侧改回圆形按钮与角标**（`bili/Sources/Features/VideoDetail/VideoDetailInfoAndActionStrip.swift`）：
+     - `wideOwnerCapsuleStrip` 保留 `wideOwnerIdentityAndFollowControl` 不变（iPad 横竖屏均维持头像 + 名字 + `关注/已关注` 胶囊）。
+     - 移除 `wideActionCapsulesGroup` / `wideActionCapsuleButton` / `wideDanmakuButton` / `wideActionCountText`，新增 `wideCircularActionsGroup` 复用现有 `stripButton`、`badgeOverlaySlot` 与 `VideoDetailMoreMenu(usesCapsuleChrome: false)`；按钮均为 `44×44` 圆形（间距 `contentWidth >= 680 ? 22 : 16`），支持 Plain 与 Liquid Glass 两种样式；双栏横屏下 `发弹幕` 圆形按钮并入同一排最左侧（`video.detail.toolbar-danmaku`）。
+     - 右上角数字角标与竖屏/iPhone 完全一致（`VideoDetailActionCountFormatter`：`1k` / `100k` / `1m` 格式 + `VideoDetailActionCountCornerBadge`）。
+  2. **恢复全端受「显示互动数量」设置开关控制**：`VideoDetailActionStripLayoutPolicy.effectiveShowsActionCounts(settingEnabled:userInterfaceIdiom:)` 改为直接返回 `settingEnabled`（iPad、iPhone、iPhone Duo 统一受设置开关控制）。
+  3. **更新单测**（`biliTests/AppleHIGPartTwentyOneCraftTests.swift`）：更新 `effectiveShowsActionCounts` 断言（`.pad` + `false` → `false`、`.pad` + `true` → `true`）及 `wideCircularActionSpacing(for:)` 断点断言。
+- **已验证结果**（共享 `Xcode-27` 缓存，`iPad Pro 13-inch (M5) Temp`，iOS 27.0）：
+  - **单元测试**：`AppleHIGPartTwentyOneCraftTests`、`VideoDetailOwnerMenuTests` 与 `DynamicInteractionAndDetailTests/testActionCountCapsuleMaintainsHighContrastGlyphsWhenWindowUsesDarkStatusBarOverride` 共 **10/10 PASSED**（`TEST_EXIT=0`，`** TEST SUCCEEDED **`）。
+  - **模拟器安装与双方向实拍核验（Build `1093`，PID `74656`）**：
+    - `ipad-1093-landscape-circles.jpg`（`1376×1032`）：左侧完整保留「UP头像 + 1818黄金眼 + 粉底 `+ 关注` 胶囊」；右侧 5 枚等距正圆（`发弹幕` / `点赞` `1.5k` / `投币` `92` / `收藏` `197` / `⋯`），白底角标对齐清晰、无重叠裁切；左上 `<`、右栏 `评论 615` 与底栏通栏 `写评论…` 均正常。
+    - `ipad-1093-portrait-circles.jpg`（`1032×1376`）：左侧保留关注胶囊，右侧 4 枚等距正圆（`点赞` `1.5k` / `投币` `92` / `收藏` `197` / `⋯`），与横屏风格完全统一。
+- **待设备验收**：建议后续在 **真机 iPad** 上切换关闭/开启「显示互动数量」复核角标显隐、在 **Liquid Glass 样式** 与 **深色模式** 下复核角标对比度，以及在 **iPhone Duo 内屏横屏** 上复核实机观感。
+
 ### 本轮更新（2026-12-21：修复 iPad 横屏返回按钮偶发无反应三处隐患，Build 1091–1092）
 - **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1092`。
 - **已实现改动**：

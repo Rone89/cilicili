@@ -13,8 +13,8 @@ struct VideoDetailNoticeLabel: View {
 
 nonisolated enum VideoDetailActionStripLayoutPolicy {
     static let wideOwnerCapsuleMinWidth: CGFloat = 560
-    static let wideDanmakuLabelMinWidth: CGFloat = 680
-    static let wideCapsuleSpacing: CGFloat = 10
+    static let wideCircularActionSpacing: CGFloat = 22
+    static let wideCompactCircularActionSpacing: CGFloat = 16
     static let wideOwnerAvatarSide: CGFloat = 42
 
     static func usesWideOwnerCapsuleStrip(
@@ -24,15 +24,16 @@ nonisolated enum VideoDetailActionStripLayoutPolicy {
         userInterfaceIdiom == .pad && contentWidth >= wideOwnerCapsuleMinWidth
     }
 
-    static func showsWideDanmakuTitle(contentWidth: CGFloat) -> Bool {
-        contentWidth >= wideDanmakuLabelMinWidth
+    static func wideCircularActionSpacing(for contentWidth: CGFloat) -> CGFloat {
+        contentWidth >= 680 ? wideCircularActionSpacing : wideCompactCircularActionSpacing
     }
 
     static func effectiveShowsActionCounts(
         settingEnabled: Bool,
         userInterfaceIdiom: UIUserInterfaceIdiom
     ) -> Bool {
-        userInterfaceIdiom == .pad ? true : settingEnabled
+        _ = userInterfaceIdiom
+        return settingEnabled
     }
 }
 
@@ -538,7 +539,7 @@ struct VideoDetailActionStrip: View, Equatable {
     }
     @ViewBuilder private func wideOwnerCapsuleStrip(usesPlain: Bool, showsCounts: Bool) -> some View {
         let ownerSection = wideOwnerIdentityAndFollowControl
-        let actionsGroup = wideActionCapsulesGroup(usesPlain: usesPlain, showsCounts: showsCounts)
+        let actionsGroup = wideCircularActionsGroup(usesPlain: usesPlain, showsCounts: showsCounts)
         if dynamicTypeSize.isAccessibilitySize {
             VStack(alignment: .leading, spacing: 10) {
                 ownerSection
@@ -627,159 +628,118 @@ struct VideoDetailActionStrip: View, Equatable {
             .accessibilityHidden(true)
         }
     }
-    private static func wideActionCountText(for count: Int?) -> String? {
-        guard let count, count > 0 else { return nil }
-        return BiliFormatters.compactCount(count)
-    }
-    private func wideActionCapsulesGroup(usesPlain: Bool, showsCounts: Bool) -> some View {
-        let likeCountText = showsCounts ? Self.wideActionCountText(for: model.likeCount) : nil
-        let coinCountText = showsCounts ? Self.wideActionCountText(for: model.totalCoinCount) : nil
-        let favCountText = showsCounts ? Self.wideActionCountText(for: model.favoriteCount) : nil
-        let group = HStack(spacing: VideoDetailActionStripLayoutPolicy.wideCapsuleSpacing) {
+    private func wideCircularActionsGroup(usesPlain: Bool, showsCounts: Bool) -> some View {
+        let actionSpacing = VideoDetailActionStripLayoutPolicy.wideCircularActionSpacing(for: model.contentWidth)
+        let buttonSide = Metrics.rowHeight
+        let likeBadge = showsCounts ? VideoDetailActionCountFormatter.badgeText(for: model.likeCount) : nil
+        let coinBadge = showsCounts ? VideoDetailActionCountFormatter.badgeText(for: model.totalCoinCount) : nil
+        let favBadge = showsCounts ? VideoDetailActionCountFormatter.badgeText(for: model.favoriteCount) : nil
+        let row = HStack(spacing: actionSpacing) {
             if let onOpenDanmakuComposer {
-                wideDanmakuButton(
-                    usesPlain: usesPlain,
-                    showsTitle: VideoDetailActionStripLayoutPolicy.showsWideDanmakuTitle(
-                        contentWidth: model.contentWidth),
-                    action: onOpenDanmakuComposer
-                )
+                Button(action: onOpenDanmakuComposer) {
+                    Image("DanmakuCompose")
+                        .font(.system(size: Metrics.iconSize, weight: .semibold))
+                        .foregroundStyle(usesPlain ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
+                        .frame(width: Metrics.actionLabelSide, height: Metrics.actionLabelSide)
+                }
+                .actionStripButtonAppearance(usesPlainStyle: usesPlain, tint: usesPlain ? .secondary : .primary)
+                .contentShape(Rectangle())
+                .frame(width: buttonSide, height: buttonSide)
+                .accessibilityLabel("发弹幕")
+                .accessibilityIdentifier("video.detail.toolbar-danmaku")
             }
-            wideActionCapsuleButton(
+            stripButton(
                 title: model.isLiked ? "已点赞" : "点赞",
-                shortLabel: "点赞",
                 icon: model.isLiked ? "hand.thumbsup.fill" : "hand.thumbsup",
-                countText: likeCountText,
+                badgeText: usesPlain ? likeBadge : nil,
                 isSelected: model.isLiked,
+                foregroundStyle: iconForegroundStyle(model.isLiked, usesPlain: usesPlain),
+                tint: iconTint(model.isLiked, usesPlain: usesPlain),
                 disabled: model.isMutatingLike,
                 usesPlain: usesPlain,
-                accessibilityValue: likeCountText ?? "",
+                accessibilityValue: likeBadge ?? "",
+                interItemSpacing: actionSpacing,
+                width: buttonSide,
+                height: buttonSide,
                 action: handleLikeTap
             )
             .modifier(VideoDetailTripleLongPressModifier(onTripleAction: onTripleAction) {
                 suppressNextLikeTap = true
             })
             .accessibilityIdentifier("video.detail.like")
-
-            wideActionCapsuleButton(
+            stripButton(
                 title: model.isCoined ? "已投币" : "投币",
-                shortLabel: "投币",
                 icon: model.isCoined ? BiliCoinSymbol.filled : BiliCoinSymbol.outline,
-                countText: coinCountText,
+                badgeText: usesPlain ? coinBadge : nil,
                 isSelected: model.isCoined,
+                foregroundStyle: iconForegroundStyle(model.isCoined, usesPlain: usesPlain),
+                tint: iconTint(model.isCoined, usesPlain: usesPlain),
                 disabled: model.isMutatingCoin,
                 usesPlain: usesPlain,
+                blocksTouches: false,
                 accessibilityValue: VideoDetailCoinAccessibilityPolicy.coinAccessibilityValue(
-                    badgeText: coinCountText, userCoinCount: model.coinCount),
+                    badgeText: coinBadge, userCoinCount: model.coinCount),
+                interItemSpacing: actionSpacing,
+                width: buttonSide,
+                height: buttonSide,
                 action: onCoin
             )
             .accessibilityIdentifier("video.detail.coin")
-
-            wideActionCapsuleButton(
+            stripButton(
                 title: model.isFavorited ? "已收藏" : "收藏",
-                shortLabel: "收藏",
                 icon: model.isFavorited ? "star.fill" : "star",
-                countText: favCountText,
+                badgeText: usesPlain ? favBadge : nil,
                 isSelected: model.isFavorited,
+                foregroundStyle: iconForegroundStyle(model.isFavorited, usesPlain: usesPlain),
+                tint: iconTint(model.isFavorited, usesPlain: usesPlain),
                 disabled: model.isMutatingFavorite || !model.canFavorite,
                 usesPlain: usesPlain,
-                accessibilityValue: favCountText ?? "",
+                accessibilityValue: favBadge ?? "",
+                interItemSpacing: actionSpacing,
+                width: buttonSide,
+                height: buttonSide,
                 action: onFavorite
             )
             .accessibilityIdentifier("video.detail.favorite")
-
             VideoDetailMoreMenu(
                 api: dependencies.api, aid: model.aid, bvid: model.bvid, shareURL: model.shareURL,
                 shareSubject: model.shareSubject, shareMessage: model.shareMessage,
-                usesPlainStyle: usesPlain, usesCapsuleChrome: true,
-                capsuleCircleSide: Metrics.capsuleVisualHeight,
+                usesPlainStyle: usesPlain, usesCapsuleChrome: false,
                 onTripleAction: onTripleAction, onErrorNotice: onNoticeMessage
             )
-            .frame(width: Metrics.capsuleVisualHeight, height: Metrics.rowHeight)
+            .frame(width: buttonSide, height: buttonSide)
         }
         return Group {
             if usesPlain {
-                group
+                row
             } else {
-                GlassEffectContainer(spacing: VideoDetailActionStripLayoutPolicy.wideCapsuleSpacing) {
-                    group
+                GlassEffectContainer(spacing: min(actionSpacing, 24)) {
+                    row
+                }
+                .overlay {
+                    if showsCounts {
+                        HStack(spacing: actionSpacing) {
+                            if onOpenDanmakuComposer != nil {
+                                Color.clear.frame(width: buttonSide, height: buttonSide)
+                            }
+                            badgeOverlaySlot(
+                                badgeText: likeBadge, isSelected: model.isLiked, usesPlain: false,
+                                interItemSpacing: actionSpacing, width: buttonSide, height: buttonSide)
+                            badgeOverlaySlot(
+                                badgeText: coinBadge, isSelected: model.isCoined, usesPlain: false,
+                                interItemSpacing: actionSpacing, width: buttonSide, height: buttonSide)
+                            badgeOverlaySlot(
+                                badgeText: favBadge, isSelected: model.isFavorited, usesPlain: false,
+                                interItemSpacing: actionSpacing, width: buttonSide, height: buttonSide)
+                            Color.clear.frame(width: buttonSide, height: buttonSide)
+                        }
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                    }
                 }
             }
         }
         .fixedSize(horizontal: true, vertical: false)
-    }
-    private func wideActionCapsuleButton(
-        title: String,
-        shortLabel: String,
-        icon: String,
-        countText: String?,
-        isSelected: Bool,
-        disabled: Bool,
-        usesPlain: Bool,
-        accessibilityValue: String,
-        action: @escaping () -> Void
-    ) -> some View {
-        let iconColor: Color = isSelected ? appTintColor : (usesPlain ? .secondary : .primary)
-        let textColor: Color = isSelected
-            ? (colorScheme == .dark ? appTintColor : softBadgeTextColor)
-            : (usesPlain ? .secondary : .primary)
-        return Button(action: action) {
-            HStack(spacing: 6) {
-                Image(systemName: icon)
-                    .font(.system(size: Metrics.capsuleIconSize, weight: .semibold))
-                    .foregroundStyle(iconColor)
-                    .biliBounceSymbolEffect(value: isSelected, reduceMotion: reduceMotion)
-                    .accessibilityHidden(true)
-                Text(countText ?? shortLabel)
-                    .font(.subheadline.weight(.semibold))
-                    .monospacedDigit()
-                    .foregroundStyle(textColor)
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .contentTransition(reduceMotion ? .identity : .numericText())
-            }
-            .padding(.horizontal, 15)
-            .frame(minWidth: 74, minHeight: Metrics.capsuleVisualHeight)
-            .actionStripCapsuleChrome(
-                usesPlain: usesPlain, isSelected: isSelected, colorScheme: colorScheme, appTintColor: appTintColor)
-            .contentShape(Capsule(style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .disabled(disabled)
-        .opacity(disabled ? 0.52 : 1)
-        .accessibilityLabel(title)
-        .accessibilityValue(accessibilityValue)
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
-        .animation(reduceMotion ? nil : .snappy(duration: 0.20, extraBounce: 0), value: countText)
-        .animation(reduceMotion ? nil : .snappy(duration: 0.20, extraBounce: 0), value: isSelected)
-    }
-    private func wideDanmakuButton(usesPlain: Bool, showsTitle: Bool, action: @escaping () -> Void) -> some View {
-        let fg: Color = usesPlain ? .secondary : .primary
-        return Button(action: action) {
-            HStack(spacing: 6) {
-                Image("DanmakuCompose")
-                    .font(.system(size: Metrics.capsuleIconSize, weight: .semibold))
-                    .foregroundStyle(fg)
-                    .accessibilityHidden(true)
-                if showsTitle {
-                    Text("发弹幕")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(fg)
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                }
-            }
-            .padding(.horizontal, showsTitle ? 14 : 0)
-            .frame(
-                minWidth: Metrics.capsuleVisualHeight,
-                minHeight: Metrics.capsuleVisualHeight
-            )
-            .actionStripCapsuleChrome(
-                usesPlain: usesPlain, isSelected: false, colorScheme: colorScheme, appTintColor: appTintColor)
-            .contentShape(Capsule(style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("发弹幕")
-        .accessibilityIdentifier("video.detail.toolbar-danmaku")
     }
     private func iconForegroundStyle(_ selected: Bool, usesPlain: Bool) -> AnyShapeStyle {
         VideoDetailActionStripPalette.foregroundStyle(

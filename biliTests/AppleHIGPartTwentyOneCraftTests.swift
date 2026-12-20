@@ -91,9 +91,9 @@ final class AppleHIGPartTwentyOneCraftTests: XCTestCase {
             VideoDetailActionStripLayoutPolicy.usesWideOwnerCapsuleStrip(contentWidth: 560, userInterfaceIdiom: .pad))
         XCTAssertTrue(
             VideoDetailActionStripLayoutPolicy.usesWideOwnerCapsuleStrip(contentWidth: 858, userInterfaceIdiom: .pad))
-        XCTAssertFalse(VideoDetailActionStripLayoutPolicy.showsWideDanmakuTitle(contentWidth: 679))
-        XCTAssertTrue(VideoDetailActionStripLayoutPolicy.showsWideDanmakuTitle(contentWidth: 680))
-        XCTAssertTrue(VideoDetailActionStripLayoutPolicy.showsWideDanmakuTitle(contentWidth: 900))
+        XCTAssertEqual(VideoDetailActionStripLayoutPolicy.wideCircularActionSpacing(for: 679), 16)
+        XCTAssertEqual(VideoDetailActionStripLayoutPolicy.wideCircularActionSpacing(for: 680), 22)
+        XCTAssertEqual(VideoDetailActionStripLayoutPolicy.wideCircularActionSpacing(for: 900), 22)
         XCTAssertTrue(
             VideoDetailBottomToolbarModifier.showsSplitToolbarBackButton(
                 isHidden: false, isTwoColumnSplit: true, isVerticalRightRail: false,
@@ -118,9 +118,12 @@ final class AppleHIGPartTwentyOneCraftTests: XCTestCase {
             VideoDetailBottomToolbarModifier.showsSplitToolbarBackButton(
                 isHidden: false, isTwoColumnSplit: true, isVerticalRightRail: false,
                 isPausedCollapsedToolbarVisible: true))
-        XCTAssertTrue(
+        XCTAssertFalse(
             VideoDetailActionStripLayoutPolicy.effectiveShowsActionCounts(
                 settingEnabled: false, userInterfaceIdiom: .pad))
+        XCTAssertTrue(
+            VideoDetailActionStripLayoutPolicy.effectiveShowsActionCounts(
+                settingEnabled: true, userInterfaceIdiom: .pad))
         XCTAssertFalse(
             VideoDetailActionStripLayoutPolicy.effectiveShowsActionCounts(
                 settingEnabled: false, userInterfaceIdiom: .phone))
