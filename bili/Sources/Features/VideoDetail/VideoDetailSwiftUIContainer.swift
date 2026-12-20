@@ -2497,6 +2497,7 @@ struct VideoRotationFrameReportFloatingWindow: View {
             guard let self else { return }
             if !active { self.reassertPortraitFeedPresentationIfNeeded() }
             self.contentController.contentModel.setFullscreenStageActive(active)
+            self.syncNavigationBarTouchPassthrough()
         },
         expectedPortraitInlineFrameProvider: { [weak self] portraitSize, hostView in
             self?.expectedPortraitInlinePlayerFrame(in: portraitSize, in: hostView) ?? .zero
@@ -2628,6 +2629,17 @@ struct VideoRotationFrameReportFloatingWindow: View {
                 self.contentController.contentModel.contentState.sheetDriver.refreshBottomEdgeBindings(force: true)
             }
         }.store(in: &cancellables)
+        rotationCoordinator.$phase
+            .combineLatest(
+                rotationCoordinator.$isInPlaceFullscreen,
+                rotationCoordinator.$isPortraitFullscreen,
+                rotationCoordinator.$isLandscape
+            )
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _, _, _, _ in
+                self?.syncNavigationBarTouchPassthrough()
+            }
+            .store(in: &cancellables)
         libraryStore.$duoBarAxis.receive(on: RunLoop.main).sink { [weak self] _ in
             guard let self else { return }
             self.contentController.contentModel.updateUsesVerticalRailInTwoColumnSplit(
@@ -3474,10 +3486,14 @@ struct VideoRotationFrameReportFloatingWindow: View {
             usesDuoVerticalRailInTwoColumnSplit: usesDuoVerticalRailInTwoColumnSplit(for: containerSize))
     }
     private func setImmersivePlayback(_ active: Bool) {
-        guard isImmersivePlayback != active else { return }
+        guard isImmersivePlayback != active else {
+            syncNavigationBarTouchPassthrough()
+            return
+        }
         isImmersivePlayback = active
         lastObservedStatusBarHidden = prefersStatusBarHidden
         onSystemChromeVisibilityChange(active)
+        syncNavigationBarTouchPassthrough()
         if !isInsideViewWillTransition {
             UIView.animate(
                 withDuration: 0.20,

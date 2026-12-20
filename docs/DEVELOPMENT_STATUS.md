@@ -17,6 +17,19 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.3）
 
+### 本轮更新（2026-12-21：修复 iPad 横屏返回按钮偶发无反应三处隐患，Build 1091–1092）
+- **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1092`。
+- **已实现改动**：
+  1. **引用计数式导航栏透传防污染**（`bili/Sources/Features/Player/PlaybackDetailShell.swift`）：新增 `PlaybackNavigationBarTouchPassthroughCoordinator`（弱引用 owner + 释放清理），避免连续 push/转场时重叠 `begin()` 将 `previousInteraction` 误记为 `false` 永久锁死共享 `UINavigationBar`；保留 `PlaybackNavigationBarTouchPassthrough` 对外接口不变（`LiveRoomShellViewController` 自动受益）。
+  2. **全屏态与旋转态变化同步重刷导航栏交互**（`bili/Sources/Features/VideoDetail/VideoDetailSwiftUIContainer.swift`）：在 `onStageActiveChanged`、`setImmersivePlayback` 以及 `rotationCoordinator.$phase / $isInPlaceFullscreen / $isPortraitFullscreen / $isLandscape` 订阅中补调 `syncNavigationBarTouchPassthrough()`，消除退出原地全屏/取消旋转后返回按钮滞留不可点的问题。
+  3. **返回按钮改为 `Button + .contextMenu` 并去除圆角点击死区**（`bili/Sources/Features/VideoDetail/VideoDetailInfoAndActionStrip.swift`）：`VideoDetailHistoryBackMenu` 将 `Menu(..., primaryAction:)` 替换为标准 `Button` + `.contextMenu`（单击立即返回、长按仍保留历史菜单），并将 `.contentShape(Circle())` 改为 `.contentShape(Rectangle())`；同时在 Build `1092` 将 `circularControlSize == nil` 回落至 `38×38`（Build `1091` 实拍发现 `44×44` 在原生 `ToolbarItem` 内边距叠加下呈 `56×44 pt` 横向偏扁胶囊）。
+  4. **新增回归单测**（`biliTests/PlaybackDetailSharedLayoutTests.swift`）：新增 `testPlaybackNavigationBarTouchPassthroughPreventsOverlappingPoisoning` 覆盖双 owner 重叠获取/错序释放场景。
+- **已验证结果**（共享 `Xcode-27` 缓存，`iPad Pro 13-inch (M5) Temp`，iOS 27.0）：
+  - **单元测试（Build `1091`）**：`PlaybackDetailSharedLayoutTests` 2 项透传用例、`AppleHIGPartTwentyOneCraftTests`、`AdaptiveLayoutAndPlayerIdentityTests` 与 `PortraitPlaybackModeTests/testDuoInnerLandscapeFullscreenExitKeepsImmersiveChromeAndNeverFlashesCompactBottomBar` 共 **8/8 PASSED**（`TEST_EXIT=0`，`** TEST SUCCEEDED **`）。
+  - **横屏全流程压测（Build `1091`，`1376×1032`）**：首页 → V1 → 相关视频 V2 → 进全屏（`IN_FS_BACK: None`）→ 退全屏（`V2_AFTER_FS_BACK` 立即恢复）→ 点返回准确退回 V1 → 再点返回准确退回首页（`POP_V1 -> ON_HOME: True`、`STILL_BACK: False`）。
+  - **Build `1092` 复验（`BUILD_EXIT=0`，PID `72909`）**：`video.detail.history-back` 恢复紧凑圆形框架 `{{14, 14}, {42, 36}}` 且实测点击返回首页成功（`ON_HOME: True`），截图存至 `ipad-1092-split-toolbar.jpg`。
+- **待设备验收**：建议后续在 **真机 iPad** 上复核长按 `<` 弹出历史菜单（`.contextMenu` 交互手感）、`11"` / `951 pt` 窄分屏以及 `hidesBottomToolbarForInlineOverlay` 内联浮层关闭后的返回按钮恢复表现；`ipad-1092-split-toolbar.jpg` 尚未经视觉子代理单独二次目测（`42×36` 与 Build `1090` 实拍同框尺寸）。
+
 ### 本轮更新（2026-12-21：iPad 横屏双栏方案 A —— 原生 toolbar 返回 + 左栏发弹幕 + 右栏通栏写评论，Build 1088–1090）
 - **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1090`。
 - **已实现改动**（不影响 iPhone 竖屏单栏与 iPhone Duo 竖栏）：

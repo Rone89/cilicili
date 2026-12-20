@@ -827,6 +827,24 @@ final class PlaybackDetailSharedLayoutTests: XCTestCase {
         XCTAssertTrue(bar.isUserInteractionEnabled)
         XCTAssertFalse(bar.accessibilityElementsHidden)
     }
+    @MainActor func testPlaybackNavigationBarTouchPassthroughPreventsOverlappingPoisoning() {
+        let navController = UINavigationController(rootViewController: UIViewController())
+        let bar = navController.navigationBar
+        bar.isUserInteractionEnabled = true
+        bar.accessibilityElementsHidden = false
+        let firstOwner = PlaybackNavigationBarTouchPassthrough()
+        let secondOwner = PlaybackNavigationBarTouchPassthrough()
+        firstOwner.begin(in: navController)
+        secondOwner.begin(in: navController)
+        XCTAssertFalse(bar.isUserInteractionEnabled)
+        XCTAssertTrue(bar.accessibilityElementsHidden)
+        firstOwner.end()
+        XCTAssertFalse(bar.isUserInteractionEnabled)
+        XCTAssertTrue(bar.accessibilityElementsHidden)
+        secondOwner.end()
+        XCTAssertTrue(bar.isUserInteractionEnabled)
+        XCTAssertFalse(bar.accessibilityElementsHidden)
+    }
     @MainActor func testVerticalSheetScrollViewsYieldHorizontalPansImmediately() {
         XCTAssertFalse(
             VideoDetailContentSheetPolicy.shouldBeginVerticalPan(velocity: CGPoint(x: 240, y: 40), translation: .zero))

@@ -1473,22 +1473,20 @@ struct VideoDetailHistoryBackMenu: View {
         let side = circularControlSize ?? 38
         let image = Image(systemName: systemImage)
         return Group { if circularControlSize != nil { image.font(.system(size: 17, weight: .medium)) } else { image } }
-            .frame(width: side, height: side).contentShape(Circle())
+            .frame(width: side, height: side)
+            .contentShape(Rectangle())
     }
     @ViewBuilder private var menuOrButton: some View {
         if controller.entries.isEmpty {
             Button(action: performBack) { iconLabel }
         } else {
-            Menu {
-                ForEach(controller.entries) { entry in
-                    Button(entry.title) { history.pop(to: entry) }.accessibilityIdentifier(
-                        "video.detail.history.depth.\(entry.depth)")
+            Button(action: performBack) { iconLabel }
+                .contextMenu {
+                    ForEach(controller.entries) { entry in
+                        Button(entry.title) { history.pop(to: entry) }.accessibilityIdentifier(
+                            "video.detail.history.depth.\(entry.depth)")
+                    }
                 }
-            } label: {
-                iconLabel
-            } primaryAction: {
-                performBack()
-            }
         }
     }
     var body: some View {
