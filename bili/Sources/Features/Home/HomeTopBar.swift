@@ -198,18 +198,26 @@ struct HomeTopBar: ToolbarContent {
     let onRefreshLive: () -> Void
     let onSelect: (HomePageSelection) -> Void
     var onOpenPortraitStream: (() -> Void)? = nil
+    @ViewBuilder private var profileToolbarButton: some View {
+        if let vm = actions.accountMessageViewModel {
+            HomeTopBarProfileButtonWithUnread(
+                viewModel: vm, usesVerticalBar: usesDuoVerticalBar, action: actions.onOpenProfile,
+                onOpenMessages: actions.onOpenMessages)
+        } else {
+            HomeTopBarProfileButtonContent(
+                unreadBadgeText: nil, usesVerticalBar: usesDuoVerticalBar, action: actions.onOpenProfile,
+                onOpenMessages: actions.onOpenMessages)
+        }
+    }
     var body: some ToolbarContent {
         let usesPadInlineToolbar = HomeTopBarLayoutPolicy.usesPadInlinePageToolbar(
             userInterfaceIdiom: UIDevice.current.userInterfaceIdiom,
             usesDuoVerticalBar: usesDuoVerticalBar)
+        let showsPadHiddenTabsButton = HomeTopBarLayoutPolicy.showsPadHiddenTabsToolbarButton(
+            usesPadInlinePageToolbar: usesPadInlineToolbar, hiddenTabs: hiddenTabs)
         if usesPadInlineToolbar {
-            if HomeTopBarLayoutPolicy.showsPadHiddenTabsToolbarButton(
-                usesPadInlinePageToolbar: usesPadInlineToolbar, hiddenTabs: hiddenTabs)
-            {
-                ToolbarItem(placement: .topBarLeading) {
-                    HomePadHiddenTabsMenuButton(
-                        hiddenTabs: hiddenTabs, onOpenRootPage: actions.onOpenRootPage)
-                }
+            ToolbarItem(placement: .topBarLeading) {
+                profileToolbarButton
             }
             let menuOptions = HomePageOption.homeMenuOptions(
                 from: visibleOptions, allowsPortraitStream: onOpenPortraitStream != nil)
@@ -236,20 +244,25 @@ struct HomeTopBar: ToolbarContent {
         }
         if let liveViewModel {
             LiveFeedToolbar(viewModel: liveViewModel, onRefresh: onRefreshLive)
-            ToolbarSpacer(.fixed, placement: .topBarTrailing)
+            if !usesPadInlineToolbar || showsPadHiddenTabsButton {
+                ToolbarSpacer(.fixed, placement: .topBarTrailing)
+            }
         } else if let dailyPicksViewModel {
             DailyPicksToolbar(viewModel: dailyPicksViewModel)
-            ToolbarSpacer(.fixed, placement: .topBarTrailing)
+            if !usesPadInlineToolbar || showsPadHiddenTabsButton {
+                ToolbarSpacer(.fixed, placement: .topBarTrailing)
+            }
         }
-        ToolbarItem(placement: .topBarTrailing) {
-            if let vm = actions.accountMessageViewModel {
-                HomeTopBarProfileButtonWithUnread(
-                    viewModel: vm, usesVerticalBar: usesDuoVerticalBar, action: actions.onOpenProfile,
-                    onOpenMessages: actions.onOpenMessages)
-            } else {
-                HomeTopBarProfileButtonContent(
-                    unreadBadgeText: nil, usesVerticalBar: usesDuoVerticalBar, action: actions.onOpenProfile,
-                    onOpenMessages: actions.onOpenMessages)
+        if usesPadInlineToolbar {
+            if showsPadHiddenTabsButton {
+                ToolbarItem(placement: .topBarTrailing) {
+                    HomePadHiddenTabsMenuButton(
+                        hiddenTabs: hiddenTabs, onOpenRootPage: actions.onOpenRootPage)
+                }
+            }
+        } else {
+            ToolbarItem(placement: .topBarTrailing) {
+                profileToolbarButton
             }
         }
     }

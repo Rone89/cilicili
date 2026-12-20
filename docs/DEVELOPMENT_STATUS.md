@@ -17,6 +17,14 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.3）
 
+### 本轮更新（2026-12-20：iPad 首页顶部 Toolbar 头像与已隐藏页面按钮互换位置，Build 1074）
+- **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1074`。
+- **已实现改动**（仅影响 `usesPadInlineToolbar == true`，iPhone 与 iPhone Duo 零改动）：
+  - [HomeTopBar.swift](bili/Sources/Features/Home/HomeTopBar.swift)：抽取 `profileToolbarButton`，在 iPad 分支将头像/消息按钮移至 `.topBarLeading`，将 `HomePadHiddenTabsMenuButton`（`≡`，仅 `!hiddenTabs.isEmpty` 时显示）移至 `.topBarTrailing` 最右侧（`LiveFeedToolbar` / `DailyPicksToolbar` 仅在显示 `≡` 时保留 `ToolbarSpacer(.fixed, placement: .topBarTrailing)`）。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1074`）：
+  - **构建与模拟器实拍**（`iPad Pro 13-inch (M5) Temp`，iOS 27.0）：`BUILD SUCCEEDED`，已安装启动（PID `38008`）；实时截图确认左上角为头像按钮、正中为 5 项单层玻璃分段切换器、右上角为 `≡` 已隐藏页面按钮。
+- **待验收**：如需同步在 `RCe2027` 或直播/每日必看页复核，后续按需验收。
+
 ### 本轮更新（2026-12-20：普通页面顶部滚动边缘效果切到方案 B，Build 1073）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1073`。
 - **实测依据**（`iPad Pro 13-inch (M5) Temp`，iOS 27.0 同场景 4 组像素对照）：`.automatic` 与 `.hard` 最大 RGB 差值仅 `0.52 / 255`（约 `76pt` 硬切边），`.soft` 将柔和渐进模糊带延展至 `115.5pt`（`+40pt`，最大差值 `36.63 / 255`）；启用 `.soft` 后 `toolbarBackground(.hidden)`（B）与 `.automatic`（C）在浅色滚动无标题栏下差值 `0.00 / 255`。
