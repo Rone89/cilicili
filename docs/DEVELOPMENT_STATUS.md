@@ -17,6 +17,18 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.3）
 
+### 本轮更新（2026-12-20：动态增减 `搜索` Tab 时重建 `TabView` 修复末尾普通 Tab 下滑独立成胶囊，Build 1071）
+- **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1071`。
+- **问题定位**（用户实测 `iPad Pro 13-inch (M5) Temp` + 冷启动对照确认）：
+  - 在同一进程内先挂载过 `Tab(value: AppTab.search, role: .search)` 后再动态关闭 `搜索` 并切换为 `["home", "favorites", "watchLater", "messages", "history"]` 时，由于 `TabView` 未随 `.search` 存在性重建，UIKit 的 `UITabBarController` 仍保留旧的「右侧独立圆槽」折叠状态，导致下滑折叠时把新的末尾普通 Tab（如 `历史`）拆进右下角圆胶囊。冷启动从未挂载过 `UISearchTab` 时不复现。
+- **已实现改动**：
+  1. **新增 `RootTabBarPlacementPolicy.usesSearchTabRole(in:)`**（`bili/Sources/App/NativeBottomBarVisibility.swift`）：返回 `displayedTabs.contains(.search)`。
+  2. **按 `.search` 存在性重建 `TabView`**（`bili/Sources/App/RootTabView.swift`）：在 `TabView` 挂载 `.id(RootTabBarPlacementPolicy.usesSearchTabRole(in: displayedRootTabs))`；仅增减 `搜索` Tab 时重建 `UITabBarController`，切换普通 Tab 不重建。
+  3. **补充单元测试**（`biliTests/RootTabBarVisibilityTests.swift`）：扩展 `testPadBottomTabBarPlacementPolicyAndTraitIsolation` 断言 `usesSearchTabRole(in:)`；新增 `testRemovingSearchTabRebuildsTabBarControllerInRootTabView` 断言移除 `.search` 后新建 `UITabBarController` 且不再含 `UISearchTab`、iPad 下继续保持 `.compact`/`.regular` 隔离（并保护/还原 `UserDefaults`）。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1071`）：
+  - **单元测试**（`iPad Pro 13-inch (M5) Temp`，iOS 27.0，`-parallel-testing-enabled NO`）：3/3 PASSED（`EXIT=0`，`** TEST SUCCEEDED **`）：`testPadBottomTabBarPlacementPolicyAndTraitIsolation`、`testRemovingSearchTabRebuildsTabBarControllerInRootTabView`、`testSingleVisibleRootTabHidesTabBarAndMultiTabRestoresIt`。
+  - **模拟器安装**：已将 Build `2.2.3 (1071)` 安装并启动到 `iPad Pro 13-inch (M5) Temp`（保留 `["home", "favorites", "watchLater", "messages", "history"]`），待用户在设置里重新开启再关闭 `搜索` 后下滑复验。
+
 ### 本轮更新（2026-12-20：iPad 底部 TabBar 横屏/分屏实测验收与无动画直达详情同步隐藏修复，Build 1070）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1070`。
 - **已实现改动**：

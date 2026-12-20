@@ -2852,6 +2852,8 @@ import XCTest
     func testPadBottomTabBarPlacementPolicyAndTraitIsolation() throws {
         XCTAssertTrue(RootTabBarPlacementPolicy.usesCompactBottomTabBar(userInterfaceIdiom: .pad))
         XCTAssertFalse(RootTabBarPlacementPolicy.usesCompactBottomTabBar(userInterfaceIdiom: .phone))
+        XCTAssertTrue(RootTabBarPlacementPolicy.usesSearchTabRole(in: [.home, .dynamic, .mine, .search]))
+        XCTAssertFalse(RootTabBarPlacementPolicy.usesSearchTabRole(in: [.home, .favorites, .watchLater, .messages, .history]))
 
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
@@ -2993,6 +2995,43 @@ import XCTest
         await waitUntil(timeout: 1.0) { !detailTBC.isTabBarHidden }
         XCTAssertFalse(detailTBC.isTabBarHidden, "返回首页后根 TabBar 必须恢复显示")
         print("IPAD_IMMEDIATE_PUSH hiddenAfterPush=\(hiddenSnapshot) restored=\(!detailTBC.isTabBarHidden)")
+    }
+    func testRemovingSearchTabRebuildsTabBarControllerInRootTabView() async throws {
+        let defaultsKey = "cc.bili.display.visibleRootTabs.v1"
+        let savedVisibleTabs = UserDefaults.standard.object(forKey: defaultsKey)
+        let deps = AppDependencies()
+        deps.libraryStore.resetVisibleRootTabs()
+        defer {
+            if let savedVisibleTabs {
+                UserDefaults.standard.set(savedVisibleTabs, forKey: defaultsKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: defaultsKey)
+            }
+        }
+        let rootView = RootTabView().nativeBottomScrollEdgeBlur().environmentObject(deps).environmentObject(
+            deps.sessionStore
+        ).environmentObject(deps.libraryStore).environmentObject(deps.homeRecommendDiagnosticsStore)
+        let window = try makeHostedWindow(rootView: rootView)
+        defer { tearDownWindow(window) }
+        await waitUntil(timeout: 3.0) { self.findTabBarController(in: window.rootViewController) != nil }
+        try await Task.sleep(for: .milliseconds(500))
+        let initialTBC = try XCTUnwrap(findTabBarController(in: window.rootViewController))
+        XCTAssertTrue(initialTBC.tabs.contains { $0 is UISearchTab })
+
+        deps.libraryStore.setRootTab(.search, isVisible: false)
+        await waitUntil(timeout: 2.0) {
+            guard let current = self.findTabBarController(in: window.rootViewController) else { return false }
+            return current !== initialTBC
+        }
+        let rebuiltTBC = try XCTUnwrap(findTabBarController(in: window.rootViewController))
+        XCTAssertFalse(rebuiltTBC === initialTBC, "移除搜索 Tab 后必须重建 UITabBarController 以清除残留分离槽位")
+        XCTAssertFalse(rebuiltTBC.tabs.contains { $0 is UISearchTab })
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            XCTAssertEqual(rebuiltTBC.traitCollection.horizontalSizeClass, .compact)
+            if let selected = rebuiltTBC.selectedViewController {
+                XCTAssertEqual(selected.traitCollection.horizontalSizeClass, .regular)
+            }
+        }
     }
     private final class ImmediateDetailDriver: ObservableObject { @Published var path: [String] = [] }
     private struct ImmediateDetailTestHost: View {

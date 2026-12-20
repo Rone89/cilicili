@@ -463,6 +463,7 @@ struct RootTabView: View {
                     .environment(
                         \.horizontalSizeClass, usesBottomCompactTabBarOnPad ? .compact : rootHorizontalSizeClass
                     ).tint(Color(uiColor: .label))
+                    .id(RootTabBarPlacementPolicy.usesSearchTabRole(in: displayedRootTabs))
             }
         }.toolbarVisibility(visibleRootTabs.count == 1 ? .hidden : .automatic, for: .tabBar)
             .tabBarMinimizeBehavior(runtimeSettings.minimizesTabBarOnScroll ? .onScrollDown : .never)

@@ -6,6 +6,13 @@ enum RootTabBarPlacementPolicy {
         userInterfaceIdiom == .pad
     }
 
+    /// Forces SwiftUI to rebuild `UITabBarController` when `Tab(role: .search)` is added or removed,
+    /// preventing UIKit's floating tab bar from keeping a stale trailing detached-capsule slot and
+    /// splitting the new last plain tab (e.g. `历史`) on scroll-down minimization.
+    static func usesSearchTabRole(in displayedTabs: [AppTab]) -> Bool {
+        displayedTabs.contains(.search)
+    }
+
     static func syncPadBottomTabBarPlacement(
         on tabBarController: UITabBarController, window: UIWindow?
     ) {
