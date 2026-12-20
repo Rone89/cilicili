@@ -227,6 +227,12 @@ nonisolated enum DynamicVisibleDetailPrewarmPolicy {
         environment.networkClass == .cellular ? cellularDebounceNanoseconds : debounceNanoseconds
     }
 
+    static func videoBVID(for item: DynamicFeedItem) -> String? {
+        if let bvid = item.archive?.bvid, !bvid.isEmpty { return bvid }
+        if let bvid = item.original?.archive?.bvid, !bvid.isEmpty { return bvid }
+        return nil
+    }
+
     static func shouldAllowPrewarm(
         bvid: String,
         alreadyRequested: Set<String>,
@@ -394,7 +400,15 @@ nonisolated enum DynamicVisibleDetailPrewarmPolicy {
             return
         }
         let candidates = Array(
-            items.compactMap { $0.archive?.asVideoItem(author: $0.author) }.filter { !$0.bvid.isEmpty }.prefix(6))
+            items.compactMap { item -> VideoItem? in
+                if let video = item.archive?.asVideoItem(author: item.author), !video.bvid.isEmpty { return video }
+                if let orig = item.original, let video = orig.archive?.asVideoItem(author: orig.author),
+                    !video.bvid.isEmpty
+                {
+                    return video
+                }
+                return nil
+            }.prefix(6))
         prewarmedDetailBVIDs.formUnion(candidates.map(\.bvid))
         guard !candidates.isEmpty else {
             playbackPreloadTask = nil
@@ -731,11 +745,11 @@ nonisolated enum DynamicVisibleDetailPrewarmPolicy {
         await loadMore()
     }
     func recordVisibleVideoCard(_ item: DynamicFeedItem) {
-        guard let bvid = item.archive?.bvid, !bvid.isEmpty else { return }
+        guard let bvid = DynamicVisibleDetailPrewarmPolicy.videoBVID(for: item) else { return }
         lifecycleCoordinator.recordVisibleVideoCard(bvid: bvid)
     }
     func recordVideoCardDisappearance(_ item: DynamicFeedItem) {
-        guard let bvid = item.archive?.bvid, !bvid.isEmpty else { return }
+        guard let bvid = DynamicVisibleDetailPrewarmPolicy.videoBVID(for: item) else { return }
         lifecycleCoordinator.recordVideoCardDisappearance(bvid: bvid)
     }
     func pauseVisibleDetailPrewarm() {

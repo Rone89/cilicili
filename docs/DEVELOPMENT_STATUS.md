@@ -17,6 +17,20 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.3）
 
+### 本轮更新（2026-12-20：补齐动态等高网格/瀑布流可见详情预热挂载与转发原视频 BVID 解析，Build 1068）
+- **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1068`。
+- **Build `1067` 真机报告复盘**（`RCe2027`，蜂窝网络，`n=11`）：
+  - 出帧率保持 **`11/11`（100%）**；`PlayURL` 均值 `169ms`（最慢 `287ms`），`Prepare` P50 进一步降至 **`117ms`**（多条仅 `19–27ms`）。
+  - 但 `详情加载` 均值反升至 `317ms`（P90 `692ms` / 最慢 `916ms`），首屏「显卡日报」（`563ms`）与转发视频「精致女生辞职做饭」（`663ms`）均现场拉取详情。排查定位两处遗漏：① `recordVisibleVideoCard` / `recordVideoCardDisappearance` 仅挂在经典列表 `DynamicFeedItemsList`，默认等高网格与瀑布流未挂接；② `recordVisibleVideoCard(_ item:)` 未提取转发原视频 `item.original?.archive?.bvid`。
+- **已实现改动**：
+  1. **补齐等高网格与瀑布流可见预热回调**（`DynamicWaterfallFeedView.swift`）：在 `DynamicWaterfallFeedView` 与 `DynamicUniformGridFeedView` 的 `DynamicWaterfallCard` 上接入 `.onAppear { viewModel.recordVisibleVideoCard(cell.item) }` 与 `.onDisappear { viewModel.recordVideoCardDisappearance(cell.item) }`。
+  2. **支持转发视频动态 `bvid` 解析**（`DynamicViewModel.swift`）：新增 `DynamicVisibleDetailPrewarmPolicy.videoBVID(for:)`（优先 `item.archive?.bvid`，回退 `item.original?.archive?.bvid`），同步接入 `recordVisibleVideoCard`、`recordVideoCardDisappearance` 与 `schedulePlaybackPreload`。
+  3. **补充单元测试**（`biliTests/VideoStartupP0OptimizationTests.swift`）：新增 `testDynamicVisibleDetailPrewarmPolicyExtractsDirectAndForwardedBVID` 覆盖直发视频、转发视频（`orig`）与纯文字动态。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1068`）：
+  - **单元测试**（`iPhone Duo` 模拟器，iOS 27.1，`-parallel-testing-enabled NO`）：3 组目标测试集共 **36/36 PASSED**（`EXIT_CODE=0`，`** TEST SUCCEEDED **`）：`DynamicFeedDiskSnapshotStoreTests` 1/1、`P0PerformanceAndDiagnosticsTests` 10/10、`VideoStartupP0OptimizationTests` 25/25。
+- **待设备验收**：
+  - 待安装 Build `2.2.3 (1068)` 至真机 `RCe2027` 复测动态等高网格/瀑布流下直发与转发视频的 `详情加载` P90 及 `总首帧` 整体收敛效果。
+
 ### 本轮更新（2026-12-20：正常蜂窝放开纯 JSON 详情与首页 PlayURL 停留预热，零媒体流量，Build 1067）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1067`。
 - **Build `1066` 真机实测基线**（`RCe2027`，蜂窝网络，`n=11`）：

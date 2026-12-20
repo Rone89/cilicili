@@ -590,6 +590,25 @@ final class VideoStartupP0OptimizationTests: XCTestCase {
                 bvid: "av12345", alreadyRequested: [], prewarmedCount: 0, environment: wifiEnv))
     }
 
+    func testDynamicVisibleDetailPrewarmPolicyExtractsDirectAndForwardedBVID() throws {
+        let directJSON = """
+            {"id_str":"1","type":"DYNAMIC_TYPE_AV","modules":{"module_dynamic":{"major":{"type":"MAJOR_TYPE_ARCHIVE","archive":{"bvid":"BV1direct123","title":"Direct"}}}}}
+            """
+        let forwardJSON = """
+            {"id_str":"2","type":"DYNAMIC_TYPE_FORWARD","modules":{"module_dynamic":{"desc":{"text":"repost"}}},"orig":{"id_str":"9","type":"DYNAMIC_TYPE_AV","modules":{"module_dynamic":{"major":{"type":"MAJOR_TYPE_ARCHIVE","archive":{"bvid":"BV1orig456","title":"Orig"}}}}}}
+            """
+        let textOnlyJSON = """
+            {"id_str":"3","type":"DYNAMIC_TYPE_WORD","modules":{"module_dynamic":{"desc":{"text":"hello"}}}}
+            """
+        let directItem = try JSONDecoder.bili.decode(DynamicFeedItem.self, from: Data(directJSON.utf8))
+        let forwardItem = try JSONDecoder.bili.decode(DynamicFeedItem.self, from: Data(forwardJSON.utf8))
+        let textOnlyItem = try JSONDecoder.bili.decode(DynamicFeedItem.self, from: Data(textOnlyJSON.utf8))
+
+        XCTAssertEqual(DynamicVisibleDetailPrewarmPolicy.videoBVID(for: directItem), "BV1direct123")
+        XCTAssertEqual(DynamicVisibleDetailPrewarmPolicy.videoBVID(for: forwardItem), "BV1orig456")
+        XCTAssertNil(DynamicVisibleDetailPrewarmPolicy.videoBVID(for: textOnlyItem))
+    }
+
     func testLocalHLSSharedListenerRecoveryAndBackgroundLifecycle() async throws {
         // Start from a clean hub state with zero active sessions.
         await LocalHLSBridge.resetSharedProxyListener(reason: "unit-test-init")

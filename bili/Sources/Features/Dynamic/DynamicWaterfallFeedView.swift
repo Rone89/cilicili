@@ -293,6 +293,8 @@ struct DynamicWaterfallFeedView: View {
                             item: cell.item, display: cell.display, api: api, cardWidth: cardWidth,
                             videoCoverAspectRatio: videoCoverAspectRatio
                         )
+                            .onAppear { viewModel.recordVisibleVideoCard(cell.item) }
+                            .onDisappear { viewModel.recordVideoCardDisappearance(cell.item) }
                             .dynamicLoadMoreTask(if: cell.id == triggerID || cell.id == lastID, id: cell.id) {
                                 await viewModel.loadMoreIfNeeded(current: cell.item)
                             }
@@ -325,9 +327,12 @@ struct DynamicUniformGridFeedView: View {
                 DynamicWaterfallCard(
                     item: cell.item, display: cell.display, api: api, cardWidth: cardWidth, uniformVideoCardHeight: true,
                     videoCoverAspectRatio: videoCoverAspectRatio
-                ).dynamicLoadMoreTask(if: cell.id == triggerID || cell.id == lastID, id: cell.id) {
-                    await viewModel.loadMoreIfNeeded(current: cell.item)
-                }
+                )
+                    .onAppear { viewModel.recordVisibleVideoCard(cell.item) }
+                    .onDisappear { viewModel.recordVideoCardDisappearance(cell.item) }
+                    .dynamicLoadMoreTask(if: cell.id == triggerID || cell.id == lastID, id: cell.id) {
+                        await viewModel.loadMoreIfNeeded(current: cell.item)
+                    }
             }
         }.padding(.top, 8).accessibilityIdentifier("dynamic.feed.uniformGrid")
     }
