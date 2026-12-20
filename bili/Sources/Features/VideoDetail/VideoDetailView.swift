@@ -215,6 +215,7 @@ private struct VideoDetailInitialContent: View {
 }
 
 struct VideoDetailSummaryCard: View {
+    @Environment(\.isDuoUnfoldedInnerDisplay) private var isDuoUnfoldedInnerDisplay
     let viewModel: VideoDetailViewModel
     let contentWidth: CGFloat
     let showsNetworkDiagnosticsButton: Bool
@@ -226,7 +227,7 @@ struct VideoDetailSummaryCard: View {
     var onOpenDanmakuComposer: (() -> Void)? = nil
     var body: some View {
         let usesWideOwnerStrip = VideoDetailActionStripLayoutPolicy.usesWideOwnerCapsuleStrip(
-            contentWidth: contentWidth, userInterfaceIdiom: UIDevice.current.userInterfaceIdiom)
+            contentWidth: contentWidth, isDuoUnfoldedInnerDisplay: isDuoUnfoldedInnerDisplay)
         VStack(alignment: .leading, spacing: 14) {
             if showsVideoInfo {
                 VideoDetailInfoBlock(

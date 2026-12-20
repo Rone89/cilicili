@@ -19,9 +19,27 @@ nonisolated enum VideoDetailActionStripLayoutPolicy {
 
     static func usesWideOwnerCapsuleStrip(
         contentWidth: CGFloat,
-        userInterfaceIdiom: UIUserInterfaceIdiom
+        userInterfaceIdiom: UIUserInterfaceIdiom,
+        isDuoUnfoldedInnerDisplay: Bool = false
     ) -> Bool {
-        userInterfaceIdiom == .pad && contentWidth >= wideOwnerCapsuleMinWidth
+        (userInterfaceIdiom == .pad || isDuoUnfoldedInnerDisplay)
+            && contentWidth >= wideOwnerCapsuleMinWidth
+    }
+
+    @MainActor static func usesWideOwnerCapsuleStrip(
+        contentWidth: CGFloat,
+        isDuoUnfoldedInnerDisplay: Bool
+    ) -> Bool {
+        let idiom = UIDevice.current.userInterfaceIdiom
+        let windowDuoInner =
+            UIApplication.shared.playbackDetailForegroundKeyWindow.map {
+                AdaptiveLayoutPolicy.isDuoUnfoldedInnerDisplay(
+                    containerSize: $0.bounds.size, userInterfaceIdiom: idiom)
+            } ?? false
+        return usesWideOwnerCapsuleStrip(
+            contentWidth: contentWidth,
+            userInterfaceIdiom: idiom,
+            isDuoUnfoldedInnerDisplay: isDuoUnfoldedInnerDisplay || windowDuoInner)
     }
 
     static func wideCircularActionSpacing(for contentWidth: CGFloat) -> CGFloat {
@@ -505,6 +523,7 @@ struct VideoDetailActionStrip: View, Equatable {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.videoDetailActionButtonStyle) private var actionButtonStyle
     @Environment(\.showsVideoDetailActionCounts) private var showsActionCounts
+    @Environment(\.isDuoUnfoldedInnerDisplay) private var isDuoUnfoldedInnerDisplay
     static func == (lhs: VideoDetailActionStrip, rhs: VideoDetailActionStrip) -> Bool { lhs.model == rhs.model }
     var body: some View {
         let usesPlain = actionButtonStyle.usesPlainStyle
@@ -512,7 +531,7 @@ struct VideoDetailActionStrip: View, Equatable {
         let effectiveShowsCounts = VideoDetailActionStripLayoutPolicy.effectiveShowsActionCounts(
             settingEnabled: showsActionCounts, userInterfaceIdiom: idiom)
         let usesWideOwnerStrip = VideoDetailActionStripLayoutPolicy.usesWideOwnerCapsuleStrip(
-            contentWidth: model.contentWidth, userInterfaceIdiom: idiom)
+            contentWidth: model.contentWidth, isDuoUnfoldedInnerDisplay: isDuoUnfoldedInnerDisplay)
         let layout = VideoDetailActionStripLayout(contentWidth: model.contentWidth)
         Group {
             if usesWideOwnerStrip {

@@ -17,6 +17,19 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.3）
 
+### 本轮更新（2026-12-21：iPhone Duo 内屏视频播放页操作行复用 iPad 设计，Build 1102）
+- **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1102`。
+- **已实现改动**（普通 iPhone 与 Duo 折叠外屏保持原布局；角标数量仍受「显示互动数量」设置控制）：
+  1. **扩展宽屏操作行策略支持 Duo 内屏**（`bili/Sources/Features/VideoDetail/VideoDetailInfoAndActionStrip.swift`）：`VideoDetailActionStripLayoutPolicy.usesWideOwnerCapsuleStrip(contentWidth:userInterfaceIdiom:isDuoUnfoldedInnerDisplay:)`（默认 `false` 兼容旧调用）改为 `(userInterfaceIdiom == .pad || isDuoUnfoldedInnerDisplay) && contentWidth >= 560`；新增 `@MainActor` 重载同时结合 `@Environment(\.isDuoUnfoldedInnerDisplay)` 与 `playbackDetailForegroundKeyWindow` 的 `AdaptiveLayoutPolicy.isDuoUnfoldedInnerDisplay` 兜底（防止 `UIHostingController` 容器脱离根环境时漏判）。
+  2. **同步元数据去重**（`bili/Sources/Features/VideoDetail/VideoDetailView.swift`）：`VideoDetailSummaryCard` 与 `VideoDetailActionStrip` 共用同一判定，确保 `hidesOwnerInMetadata` 同步隐藏元数据行里的重复 UP 名。
+  3. **补充单测**（`biliTests/AppleHIGPartTwentyOneCraftTests.swift`）：断言 `.phone` + `isDuoUnfoldedInnerDisplay: true` 在 `596 pt` 下返回 `true`、`480 pt` 下返回 `false`。
+- **已验证结果**（共享 `Xcode-27` 缓存，`iPhone Duo`，iOS 27.1，`04780036-FD65-4893-BEC1-1401DD821C06`）：
+  - **单元测试**：`AppleHIGPartTwentyOneCraftTests` **4/4 PASSED**（`EXIT=0`）。
+  - **模拟器安装与实拍验收（Build `1102`，PID `89931`，内屏竖屏 `669×951`）**：
+    - `duo-1102-detail-portrait.jpg` 对比 `ipad-1093-portrait-circles.jpg`：**PASS** — 左侧「圆形头像 + 乡园丫仔 + 粉底 `+ 关注` 胶囊」与右侧 4 枚等距正圆（`点赞 2k`、`投币 429`、`收藏 205`、`⋯`，间距 `16 pt`）完全对齐 iPad 样式，元数据行无重复 UP 名，无裁切或拥挤。
+    - 注：`idb rotation` 在 Duo 上未切至横向分栏，因此 `duo-1102-detail-landscape.jpg` 仍为 `669×951` 竖屏画面。
+- **待设备验收**：**iPhone Duo 内屏横屏分栏（`951×669`）**、**折叠外屏未受影响复核**、**深色模式**、**iPad 未回退复核** 及 **真机**。
+
 ### 本轮更新（2026-12-21：竖屏选中 UP 头部条统一为横屏同款白底 `DynamicUPSelectedHeaderCard`，Build 1101）
 - **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1101`。
 - **背景与已实现改动**：

@@ -85,6 +85,12 @@ final class AppleHIGPartTwentyOneCraftTests: XCTestCase {
 
         XCTAssertFalse(
             VideoDetailActionStripLayoutPolicy.usesWideOwnerCapsuleStrip(contentWidth: 968, userInterfaceIdiom: .phone))
+        XCTAssertTrue(
+            VideoDetailActionStripLayoutPolicy.usesWideOwnerCapsuleStrip(
+                contentWidth: 596, userInterfaceIdiom: .phone, isDuoUnfoldedInnerDisplay: true))
+        XCTAssertFalse(
+            VideoDetailActionStripLayoutPolicy.usesWideOwnerCapsuleStrip(
+                contentWidth: 480, userInterfaceIdiom: .phone, isDuoUnfoldedInnerDisplay: true))
         XCTAssertFalse(
             VideoDetailActionStripLayoutPolicy.usesWideOwnerCapsuleStrip(contentWidth: 480, userInterfaceIdiom: .pad))
         XCTAssertTrue(
