@@ -211,9 +211,10 @@ struct RootTabView: View {
         let disablesDuoVerticalBar =
             (isDuoInnerFullscreenActive || isDuoFoldedCoverActive)
             ? rootSettings.duoBarAxis.disablesVerticalBar : false
+        let isPadDisplay = UIDevice.current.userInterfaceIdiom == .pad
         let hidesGlobalStatusBar = AdaptiveLayoutPolicy.shouldHideRootBrowsingStatusBar(
             isDuoInnerDisplay: isDuoInnerFullscreenActive, isDuoFoldedCoverDisplay: isDuoFoldedCoverActive,
-            hidesPlaybackStatusBar: hidesPlaybackStatusBar)
+            isPadDisplay: isPadDisplay, hidesPlaybackStatusBar: hidesPlaybackStatusBar)
         let hidesGlobalHomeIndicator = AdaptiveLayoutPolicy.shouldHideRootBrowsingHomeIndicator(
             hidesPlaybackStatusBar: hidesPlaybackStatusBar)
         return rootTabBar.overlay {
@@ -272,7 +273,7 @@ struct RootTabView: View {
             isHidden: disablesDuoVerticalBar, statusBarHidden: hidesGlobalStatusBar,
             persistentOverlaysHidden: hidesGlobalHomeIndicator
         ).background {
-            if isDuoInnerFullscreenActive || isDuoFoldedCoverActive || hidesPlaybackStatusBar {
+            if isDuoInnerFullscreenActive || isDuoFoldedCoverActive || isPadDisplay || hidesPlaybackStatusBar {
                 StatusBarStyleBridge(
                     style: .default, isHidden: hidesGlobalStatusBar, disablesVerticalBar: disablesDuoVerticalBar,
                     hidesHomeIndicator: hidesGlobalHomeIndicator
@@ -538,9 +539,10 @@ struct RootTabView: View {
         let disablesDuoVerticalBar =
             (isDuoInnerFullscreenActive || isDuoFoldedCoverActive)
             ? rootSettings.duoBarAxis.disablesVerticalBar : false
+        let isPadDisplay = UIDevice.current.userInterfaceIdiom == .pad
         let hidesGlobalStatusBar = AdaptiveLayoutPolicy.shouldHideRootBrowsingStatusBar(
             isDuoInnerDisplay: isDuoInnerFullscreenActive, isDuoFoldedCoverDisplay: isDuoFoldedCoverActive,
-            hidesPlaybackStatusBar: hidesPlaybackStatusBar)
+            isPadDisplay: isPadDisplay, hidesPlaybackStatusBar: hidesPlaybackStatusBar)
         let usesTransparentPlaybackNavigationBar =
             [.home, .mine, .search, .live, .favorites, .messages, .watchLater, .history].contains(tab)
             || (tab == .dynamic
@@ -584,9 +586,10 @@ struct RootTabView: View {
         let disablesDuoVerticalBar =
             (isDuoInnerFullscreenActive || isDuoFoldedCoverActive)
             ? rootSettings.duoBarAxis.disablesVerticalBar : false
+        let isPadDisplay = UIDevice.current.userInterfaceIdiom == .pad
         let hidesGlobalStatusBar = AdaptiveLayoutPolicy.shouldHideRootBrowsingStatusBar(
             isDuoInnerDisplay: isDuoInnerFullscreenActive, isDuoFoldedCoverDisplay: isDuoFoldedCoverActive,
-            hidesPlaybackStatusBar: hidesPlaybackStatusBar)
+            isPadDisplay: isPadDisplay, hidesPlaybackStatusBar: hidesPlaybackStatusBar)
         let navigationBarColorScheme = RootAppearancePolicy.contentColorScheme(
             appearanceMode: rootSettings.appearanceMode, systemColorScheme: systemColorScheme)
         return NavigationStack(path: detailPath) {

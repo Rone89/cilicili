@@ -120,6 +120,10 @@ final class AppleHIGPartFiveFinalPolishTests: XCTestCase {
         XCTAssertTrue(
             AdaptiveLayoutPolicy.shouldHideRootBrowsingStatusBar(
                 isDuoInnerDisplay: false, isDuoFoldedCoverDisplay: true, hidesPlaybackStatusBar: false))
+        XCTAssertTrue(
+            AdaptiveLayoutPolicy.shouldHideRootBrowsingStatusBar(
+                isDuoInnerDisplay: false, isDuoFoldedCoverDisplay: false, isPadDisplay: true,
+                hidesPlaybackStatusBar: false))
         XCTAssertFalse(
             AdaptiveLayoutPolicy.shouldHideRootBrowsingStatusBar(
                 isDuoInnerDisplay: false, isDuoFoldedCoverDisplay: false, hidesPlaybackStatusBar: false))

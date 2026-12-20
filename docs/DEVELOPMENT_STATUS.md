@@ -17,6 +17,19 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.3）
 
+### 本轮更新（2026-12-20：iPad 全 App 全屏页面默认隐藏顶部状态栏，Build 1084）
+- **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1084`。
+- **已实现改动**（严格限定 `userInterfaceIdiom == .pad`，保留底部 Home 条，零影响 iPhone 与 iPhone Duo）：
+  1. **扩展全局状态栏隐藏策略**：`AdaptiveLayoutPolicy.shouldHideRootBrowsingStatusBar(..., isPadDisplay:)`（`AdaptiveLayoutPolicy.swift`）与 `PlaybackDetailSystemChromePolicy.propagatesStatusBarHiddenToRoot(..., isPadDisplay:)`（`PlaybackDetailShell.swift`）新增默认 `false` 的 `isPadDisplay` 参数，在 iPad 全屏页面默认隐藏顶部状态栏区域。
+  2. **接入全 App 根/子页面**：更新 `RootTabView.swift`（3 处 `hidesGlobalStatusBar` + `StatusBarStyleBridge` 挂载条件）、`RootTabSupport.swift`（`DuoInnerFullscreenDestinationWrapper`）、`DynamicFeedCard.swift`、`LiveRoomShellViewController.swift` 与 `PlaybackDetailShell.swift`（`hidesHomeIndicator` 保持独立，普通浏览保留底部 Home 条）。
+  3. **补充单元测试**：在 `AppleHIGPartFiveFinalPolishTests.swift` 与 `VideoFullscreenPresentationTests.swift` 补齐 `isPadDisplay: true` 断言。
+- **已验证结果**（共享 `Xcode-27` 缓存，`iPad Pro 13-inch (M5) Temp`，iOS 27.0）：
+  - **单元测试**：`AppleHIGPartFiveFinalPolishTests`、`PlaybackDetailSharedLayoutTests`、`VideoFullscreenPresentationTests/testPlaybackDetailSystemChromePropagatesStatusBarPreferenceOnlyForDuoDisplays` 全部通过（`TEST_EXIT=0`，`** TEST SUCCEEDED **`）。
+  - **模拟器实拍核验（已安装启动 PID `58534`，竖屏）**：
+    - `ipad-1084-home.jpg`：3 列首页顶部时间/日期/Wi-Fi/电量完全隐藏，左上头像与居中 5 项分段胶囊顶边距协调、无裁切，底部悬浮 TabBar / 搜索球与 Home 条正常保留。
+    - `ipad-1084-detail.jpg`：竖屏播放详情页视频与两侧黑边直接贴齐 `y = 0` 顶边，无残留状态栏黑条，底部 `简介 / 评论` 悬浮胶囊与 Home 条正常保留。
+- **待设备验收**：建议再在 **iPad 横屏双栏**、**Stage Manager / 分屏窗口** 及 **真机 iPad** 上复核状态栏隐藏与安全区自适应表现；另留意 `ipad-1084-detail.jpg` 中自动隐藏淡出过程中的控制层偏暗属瞬态抓拍。
+
 ### 本轮更新（2026-12-20：修复 iPad 实拍抓出的 3 处视觉问题并稳固底栏渐进遮罩，Build 1082–1083）
 - **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1083`。
 - **已实现改动**：

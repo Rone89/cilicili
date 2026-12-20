@@ -17,9 +17,10 @@ struct PlaybackDetailStatusBarHiddenPreferenceKey: PreferenceKey {
 nonisolated enum PlaybackDetailSystemChromePolicy {
     static func propagatesStatusBarHiddenToRoot(
         isDuoInnerDisplay: Bool,
-        isDuoFoldedCover: Bool
+        isDuoFoldedCover: Bool,
+        isPadDisplay: Bool = false
     ) -> Bool {
-        isDuoInnerDisplay || isDuoFoldedCover
+        isDuoInnerDisplay || isDuoFoldedCover || isPadDisplay
     }
 }
 
@@ -50,12 +51,14 @@ private struct PlaybackDetailSystemChrome: ViewModifier {
     var onContrastActiveChange: ((Bool) -> Void)? = nil
     @State private var isDuoFoldedCover = false
     func body(content: Content) -> some View {
+        let isPadDisplay = UIDevice.current.userInterfaceIdiom == .pad
         let disablesVerticalBar = (isHidden && !allowsDuoVerticalBarWhileHidden) || envDisablesDuoVerticalBar
         let hidesOverlays = isHidden || isDuoInnerDisplay
-        let effectiveStatusBarHidden = hidesOverlays || envIsDuoFoldedCover || isDuoFoldedCover
+        let effectiveStatusBarHidden = hidesOverlays || envIsDuoFoldedCover || isDuoFoldedCover || isPadDisplay
         let propagatesStatusBarHiddenToRoot = PlaybackDetailSystemChromePolicy.propagatesStatusBarHiddenToRoot(
             isDuoInnerDisplay: isDuoInnerDisplay,
-            isDuoFoldedCover: envIsDuoFoldedCover || isDuoFoldedCover
+            isDuoFoldedCover: envIsDuoFoldedCover || isDuoFoldedCover,
+            isPadDisplay: isPadDisplay
         )
         content.onGeometryChange(for: Bool.self) { proxy in
             AdaptiveLayoutPolicy.hidesPlaybackStatusBarOnDuoFoldedCover(

@@ -396,7 +396,7 @@ private struct DuoInnerFullscreenDestinationWrapper<Content: View>: View {
     var body: some View {
         content().adaptiveDuoFullscreenChrome(
             isHidden: disablesDuoVerticalBar,
-            statusBarHidden: isDuoInnerDisplay || isDuoFoldedCoverDisplay,
+            statusBarHidden: isDuoInnerDisplay || isDuoFoldedCoverDisplay || UIDevice.current.userInterfaceIdiom == .pad,
             persistentOverlaysHidden: isDuoInnerDisplay)
     }
 }
