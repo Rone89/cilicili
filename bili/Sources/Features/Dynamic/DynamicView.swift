@@ -85,14 +85,30 @@ struct DynamicContentRoot: View {
                             onFilterByUP: filterFeedByUP,
                             onClearSelectedUP: clearSelectedUPFilter,
                             titleState: titleState)
-                    } else if let viewModel = holder.viewModel {
+                    } else if let viewModel = holder.viewModel, let activeUP = selectedUP {
+                        let headerItem =
+                            upHubModel.sections.item(forMID: activeUP.mid)
+                            ?? DynamicTopUploaderStripItem(owner: activeUP, liveRoom: nil, hasUpdate: false)
                         DynamicFeedScreenContent(
                             api: api, viewModel: viewModel,
                             topUploaderStripViewModel: holder.topUploaderStripViewModel ?? viewModel,
                             isLoggedIn: sessionStore.isLoggedIn, layoutMode: runtimeSettings.dynamicFeedLayoutMode,
-                            selectedUP: selectedUP, onChooseUP: { selectedUP = nil },
+                            selectedUP: activeUP, onChooseUP: { selectedUP = nil },
                             onFilterByUP: filterFeedByUP, onClearSelectedUP: clearSelectedUPFilter,
-                            titleState: titleState)
+                            titleState: titleState,
+                            showsTopUploaderStrip: false,
+                            showsSelectedUPBanner: false,
+                            embeddedHeader: AnyView(
+                                DynamicUPSelectedHeaderCard(
+                                    item: headerItem,
+                                    onChangeUP: { selectedUP = nil },
+                                    onClearFilter: clearSelectedUPFilter)
+                                .padding(.top, 2)
+                                .padding(.bottom, 10)
+                            ))
+                        .task(id: DynamicUPHubLoadKey(isLoggedIn: sessionStore.isLoggedIn, accountRevision: upHubAccountRevision)) {
+                            await upHubModel.loadIfNeeded(isLoggedIn: sessionStore.isLoggedIn)
+                        }
                     } else {
                         DynamicInitialFeedContent(
                             isLoggedIn: sessionStore.isLoggedIn, layoutMode: runtimeSettings.dynamicFeedLayoutMode)

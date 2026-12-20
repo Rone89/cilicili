@@ -17,6 +17,19 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.3）
 
+### 本轮更新（2026-12-21：竖屏选中 UP 头部条统一为横屏同款白底 `DynamicUPSelectedHeaderCard`，Build 1101）
+- **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1101`。
+- **背景与已实现改动**：
+  - 竖屏此前仍走 `DynamicFeedBodyContent` 旧筛选横幅（`Color(.secondarySystemFill)` 半透明灰底），导致浅色下发灰且与横屏白底卡片割裂。
+  - **抽取共用白底头部卡**（`bili/Sources/Features/Dynamic/DynamicUPHubView.swift`）：将 `selectedUPHeaderCard` 抽离为 `DynamicUPSelectedHeaderCard`（`Color(.secondarySystemGroupedBackground)` 白底圆角卡片 + `0.5 pt` 描边），点头像/名字进个人空间，横屏双栏保留 `进入直播间 ↗` + `空间`，竖屏/紧凑态传 `onChangeUP` 与 `onClearFilter` 展示 `更换 ⌄`（`dynamic.up.change`）与 `× 全部`（`dynamic.up.clearFilter`）；紧凑宽/无障碍大字号下自动换行堆叠操作胶囊防挤压。顺手将 `DynamicUPHubLoadKey` 改为模块内可见。
+  - **接入竖屏选中态**（`bili/Sources/Features/Dynamic/DynamicView.swift`）：在竖屏/iPhone/Duo/窄分屏选中 UP 分支中关闭重复 `FollowedLiveStrip` 与旧灰底横幅，将 `DynamicUPSelectedHeaderCard` 传入 `embeddedHeader`（随页面一起上滑），并挂 `.task(id: DynamicUPHubLoadKey(...))` 保障从「全部 → 只看 TA 的动态」跳转时也能拉取直播/更新元数据。
+- **已验证结果**（共享 `Xcode-27` 缓存，`iPad Pro 13-inch (M5) Temp`，iOS 27.0）：
+  - **单元测试**：`DynamicUPHubTests` **5/5 PASSED**（`EXIT=0`）。
+  - **模拟器实测与视觉验收（Build `1101`，PID `88482`）**：
+    - `ipad-1101-up-selected-portrait.jpg`（竖屏 `1032×1376`）：**PASS** — 白底头部卡左右边缘与下方 3 列动态卡片像素级齐平；`进入直播间 ↗`（`midY = 98.25`）、`更换 ⌄`（`midY = 98.0`）、`× 全部`（`midY = 98.0`）水平对齐清晰，且实测上滑后三者随页面滚出可视区（`y ≈ -1100`）。
+    - `ipad-1101-up-split-landscape.jpg`（横屏 `1376×1032`）：**PASS** — 方案 C 双栏零回退。
+- **待设备验收**：**iPhone `393 pt` 紧凑宽双行换行**、**深色模式** 以及 **真机 iPad**。
+
 ### 本轮更新（2026-12-21：iPad 横屏双栏 UP 头部卡随页面上滑且顶部「动态」标题常驻，Build 1100）
 - **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1100`。
 - **已实现改动**：

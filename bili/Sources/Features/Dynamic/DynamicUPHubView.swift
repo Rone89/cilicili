@@ -341,7 +341,7 @@ struct DynamicUPHubContainer: View {
     }
 }
 
-private struct DynamicUPHubLoadKey: Hashable {
+struct DynamicUPHubLoadKey: Hashable {
     let isLoggedIn: Bool
     let accountRevision: Int
 }
@@ -546,13 +546,13 @@ private struct DynamicUPHubSplitView: View {
                     showsTopUploaderStrip: false,
                     showsSelectedUPBanner: false,
                     embeddedHeader: AnyView(
-                        selectedUPHeaderCard(item: headerItem)
+                        DynamicUPSelectedHeaderCard(item: headerItem)
                             .padding(.top, 2)
                             .padding(.bottom, 6)
                     ))
             } else {
                 VStack(spacing: 0) {
-                    selectedUPHeaderCard(item: headerItem)
+                    DynamicUPSelectedHeaderCard(item: headerItem)
                         .padding(.horizontal, 20)
                         .padding(.top, 2)
                         .padding(.bottom, 6)
@@ -568,33 +568,99 @@ private struct DynamicUPHubSplitView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
+}
 
-    private func selectedUPHeaderCard(item: DynamicTopUploaderStripItem) -> some View {
-        let statusText: String = {
-            if let title = item.liveRoom?.title, !title.isEmpty { return "正在直播 · \(title)" }
-            if item.isLive { return "正在直播" }
-            if item.hasUpdate { return "最近有新动态" }
-            return "TA 的动态"
-        }()
-        return HStack(spacing: 12) {
+struct DynamicUPSelectedHeaderCard: View {
+    @Environment(\.appThemeTintColor) private var appTintColor
+    @Environment(\.appThemeSoftBadgeTextColor) private var softBadgeTextColor
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.openLiveRoomAction) private var openLiveRoom
+    @Environment(\.prewarmLiveRoomAction) private var prewarmLiveRoom
+    @Environment(\.openVideoOwnerRouteAction) private var openVideoOwnerRoute
+    let item: DynamicTopUploaderStripItem
+    var onChangeUP: (() -> Void)? = nil
+    var onClearFilter: (() -> Void)? = nil
+
+    private var statusText: String {
+        if let title = item.liveRoom?.title, !title.isEmpty { return "正在直播 · \(title)" }
+        if item.isLive { return "正在直播" }
+        if item.hasUpdate { return "最近有新动态" }
+        return "TA 的动态"
+    }
+
+    private var stacksActions: Bool {
+        dynamicTypeSize.isAccessibilitySize
+            || (horizontalSizeClass == .compact && (onChangeUP != nil || onClearFilter != nil))
+    }
+
+    var body: some View {
+        Group {
+            if stacksActions {
+                VStack(alignment: .leading, spacing: 8) {
+                    identityBlock
+                    actionPills
+                }
+            } else {
+                HStack(spacing: 12) {
+                    identityBlock
+                    Spacer(minLength: 8)
+                    actionPills
+                }
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, stacksActions ? 10 : 8)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(Color(.secondarySystemGroupedBackground))
+        )
+        .overlay {
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(Color(.separator).opacity(0.24), lineWidth: 0.5)
+        }
+    }
+
+    @ViewBuilder private var identityBlock: some View {
+        let content = HStack(spacing: 12) {
             DynamicUPAvatarBadge(item: item, diameter: 42, showsUpdateDot: true, showsClassicLivePill: false)
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.owner.name)
                     .font(.headline)
                     .foregroundStyle(.primary)
-                    .lineLimit(1)
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
                 Text(statusText)
                     .font(.caption)
                     .foregroundStyle(item.isLive ? DynamicUPHubPalette.liveAccent(for: colorScheme) : .secondary)
                     .lineLimit(1)
             }
-            Spacer(minLength: 8)
+        }
+        if item.owner.mid > 0, let openVideoOwnerRoute {
+            Button {
+                Haptics.light()
+                openVideoOwnerRoute(item.owner)
+            } label: {
+                content.contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("轻点进入个人空间")
+        } else {
+            content
+        }
+    }
+
+    private var actionPills: some View {
+        HStack(spacing: 6) {
             if let liveRoom = item.liveRoom {
                 DynamicUPLiveRoomPill(
-                    liveRoom: liveRoom, label: "进入直播间", compact: false,
-                    onOpen: openLiveRoom, onPrewarm: prewarmLiveRoom)
+                    liveRoom: liveRoom,
+                    label: stacksActions ? "直播间" : "进入直播间",
+                    compact: false,
+                    onOpen: openLiveRoom,
+                    onPrewarm: prewarmLiveRoom)
             }
-            if item.owner.mid > 0, let openVideoOwnerRoute {
+            if onChangeUP == nil && onClearFilter == nil, item.owner.mid > 0, let openVideoOwnerRoute {
                 Button {
                     Haptics.light()
                     openVideoOwnerRoute(item.owner)
@@ -612,16 +678,50 @@ private struct DynamicUPHubSplitView: View {
                 .frame(minHeight: 44)
                 .accessibilityLabel("进入 \(item.owner.name) 的个人空间")
             }
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
-        .background(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(Color(.secondarySystemGroupedBackground))
-        )
-        .overlay {
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(Color(.separator).opacity(0.22), lineWidth: 0.5)
+            if let onChangeUP {
+                Button {
+                    Haptics.light()
+                    onChangeUP()
+                } label: {
+                    HStack(spacing: 4) {
+                        Text("更换")
+                        Image(systemName: "chevron.down").font(.caption2.weight(.semibold)).accessibilityHidden(true)
+                    }
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 32)
+                    .background(Color(.secondarySystemFill), in: Capsule())
+                    .padding(.vertical, 6)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .frame(minHeight: 44)
+                .accessibilityLabel("更换 UP 主")
+                .accessibilityIdentifier("dynamic.up.change")
+            }
+            if let onClearFilter {
+                Button {
+                    Haptics.light()
+                    onClearFilter()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "xmark").font(.caption2.weight(.bold)).accessibilityHidden(true)
+                        Text("全部")
+                    }
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(softBadgeTextColor)
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 32)
+                    .background(appTintColor.opacity(0.12), in: Capsule())
+                    .padding(.vertical, 6)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .frame(minHeight: 44)
+                .accessibilityLabel("返回全部动态")
+                .accessibilityIdentifier("dynamic.up.clearFilter")
+            }
         }
     }
 }
