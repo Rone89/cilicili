@@ -173,9 +173,10 @@ nonisolated enum RootTitleSwitcherPolicy {
 nonisolated enum HomeTopBarLayoutPolicy {
     static func usesPadInlinePageToolbar(
         userInterfaceIdiom: UIUserInterfaceIdiom,
+        isDuoUnfoldedInnerDisplay: Bool = false,
         usesDuoVerticalBar: Bool
     ) -> Bool {
-        userInterfaceIdiom == .pad && !usesDuoVerticalBar
+        (userInterfaceIdiom == .pad || isDuoUnfoldedInnerDisplay) && !usesDuoVerticalBar
     }
 
     static func showsPadHiddenTabsToolbarButton(
@@ -195,6 +196,7 @@ struct HomeTopBar: ToolbarContent {
     let liveViewModel: LiveViewModel?
     var dailyPicksViewModel: DailyPicksViewModel? = nil
     var usesDuoVerticalBar = false
+    var isDuoUnfoldedInnerDisplay = false
     let onRefreshLive: () -> Void
     let onSelect: (HomePageSelection) -> Void
     var onOpenPortraitStream: (() -> Void)? = nil
@@ -212,6 +214,7 @@ struct HomeTopBar: ToolbarContent {
     var body: some ToolbarContent {
         let usesPadInlineToolbar = HomeTopBarLayoutPolicy.usesPadInlinePageToolbar(
             userInterfaceIdiom: UIDevice.current.userInterfaceIdiom,
+            isDuoUnfoldedInnerDisplay: isDuoUnfoldedInnerDisplay,
             usesDuoVerticalBar: usesDuoVerticalBar)
         let showsPadHiddenTabsButton = HomeTopBarLayoutPolicy.showsPadHiddenTabsToolbarButton(
             usesPadInlinePageToolbar: usesPadInlineToolbar, hiddenTabs: hiddenTabs)

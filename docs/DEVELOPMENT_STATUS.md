@@ -17,6 +17,17 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.3）
 
+### 本轮更新（2026-12-20：将 iPad 首页顶部 Toolbar 布局同步应用至 Duo 展开内屏，Build 1075）
+- **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1075`。
+- **已实现改动**（不影响 Duo 外屏及普通 iPhone；Duo 内屏切换为右侧竖栏 `usesDuoVerticalBar == true` 时继续保留竖栏布局避免把 5 项分段器塞进竖轨）：
+  1. **扩展 `HomeTopBarLayoutPolicy`**（`bili/Sources/Features/Home/HomeTopBar.swift`、`bili/Sources/Features/Home/HomeView.swift`）：`usesPadInlinePageToolbar(userInterfaceIdiom:isDuoUnfoldedInnerDisplay:usesDuoVerticalBar:)` 改为 `(userInterfaceIdiom == .pad || isDuoUnfoldedInnerDisplay) && !usesDuoVerticalBar`，由 `HomeView` 显式透传 `@Environment(\.isDuoUnfoldedInnerDisplay)`；Duo 展开内屏在横栏模式下同步启用「无大标题 + 左上头像 + 正中 5 项分段器（窄屏降级紧凑下拉）+ 右上 `≡` 隐藏页按钮」。
+  2. **补充单元测试**（`biliTests/RootTabBarVisibilityTests.swift`）：扩展 `HomeTopBarLayoutPolicy` 断言覆盖 Duo 内屏横栏（`true`）、Duo 内屏竖栏（`false`）及普通 iPhone/Duo 外屏（`false`）。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1075`）：
+  - **单元测试**（`iPhone Duo` 模拟器，iOS 27.1，`-parallel-testing-enabled NO`）：**3/3 PASSED**（`TEST_EXIT=0`，`** TEST SUCCEEDED **`）：`testDuoInnerLandscapeMineSecondaryReturnKeepsTopInsetAndTrailingNeutralizationSteady`、`testDuoRealRootTabViewFoldToUnfoldVideoDetailPushStaysPresentedAndRestoresTabBar`、`testPadBottomTabBarPlacementPolicyAndTraitIsolation`。
+  - **模拟器验证**：已安装启动至 `iPhone Duo`（PID `40302`），外屏实拍（`1398×2034`）确认零回归（保留左上 `推荐 ⌄`、右上头像与竖轨）；按 Duo 内屏尺寸 `951×669` / `669×951` 渲染确认顶部 5 项分段器无截断、单层玻璃质感干净。
+- **待设备验收**：
+  - 因 `simctl` 无法直接展开折叠态模拟器硬件（当前处于折叠态），待在 `DeviceHub` 手动展开 `iPhone Duo` 内屏（并确认 `duoBarAxis` 为横栏）复核左上头像 / 正中分段器 / 右上 `≡` 与底部 TabBar 实机协同表现；如需在竖栏模式下也去除左上大标题，可再单独调整。
+
 ### 本轮更新（2026-12-20：iPad 首页顶部 Toolbar 头像与已隐藏页面按钮互换位置，Build 1074）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1074`。
 - **已实现改动**（仅影响 `usesPadInlineToolbar == true`，iPhone 与 iPhone Duo 零改动）：

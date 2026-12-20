@@ -267,6 +267,7 @@ struct HomeView: View {
     @Environment(\.visibleHomePageOptions) private var visibleHomePageOptions
     @Environment(\.defaultHomePageOption) private var defaultHomePageOption
     @Environment(\.usesDuoVerticalBar) private var usesDuoVerticalBar
+    @Environment(\.isDuoUnfoldedInnerDisplay) private var isDuoUnfoldedInnerDisplay
     let launchConfiguration: HomeFeedLaunchConfiguration
     let actionStore: HomeFeedScreenActionStore
     @ObservedObject private var viewModel: HomeViewModel
@@ -325,6 +326,7 @@ struct HomeView: View {
                     actions: topBarActions, liveViewModel: pageSelection == .live ? liveFeedHolder.viewModel : nil,
                     dailyPicksViewModel: pageSelection == .dailyPicks ? dailyPicksHolder.viewModel : nil,
                     usesDuoVerticalBar: usesDuoVerticalBar,
+                    isDuoUnfoldedInnerDisplay: isDuoUnfoldedInnerDisplay,
                     onRefreshLive: { Task { await liveFeedHolder.refresh() } }, onSelect: selectPage,
                     onOpenPortraitStream: launchConfiguration.onOpenPortraitStream)
             }.toolbarVisibility(.visible, for: .navigationBar).onChange(of: pageSelection) { _, _ in titleState.reset()

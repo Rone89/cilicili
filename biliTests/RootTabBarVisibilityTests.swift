@@ -2856,6 +2856,8 @@ import XCTest
         XCTAssertFalse(RootTabBarPlacementPolicy.usesSearchTabRole(in: [.home, .favorites, .watchLater, .messages, .history]))
         XCTAssertTrue(HomeTopBarLayoutPolicy.usesPadInlinePageToolbar(userInterfaceIdiom: .pad, usesDuoVerticalBar: false))
         XCTAssertFalse(HomeTopBarLayoutPolicy.usesPadInlinePageToolbar(userInterfaceIdiom: .pad, usesDuoVerticalBar: true))
+        XCTAssertTrue(HomeTopBarLayoutPolicy.usesPadInlinePageToolbar(userInterfaceIdiom: .phone, isDuoUnfoldedInnerDisplay: true, usesDuoVerticalBar: false))
+        XCTAssertFalse(HomeTopBarLayoutPolicy.usesPadInlinePageToolbar(userInterfaceIdiom: .phone, isDuoUnfoldedInnerDisplay: true, usesDuoVerticalBar: true))
         XCTAssertFalse(HomeTopBarLayoutPolicy.usesPadInlinePageToolbar(userInterfaceIdiom: .phone, usesDuoVerticalBar: false))
         XCTAssertTrue(HomeTopBarLayoutPolicy.showsPadHiddenTabsToolbarButton(usesPadInlinePageToolbar: true, hiddenTabs: [.dynamic]))
         XCTAssertFalse(HomeTopBarLayoutPolicy.showsPadHiddenTabsToolbarButton(usesPadInlinePageToolbar: true, hiddenTabs: []))
