@@ -29,7 +29,7 @@
 - **已验证结果**（共享 `Xcode-27` 缓存，Build `1068`）：
   - **单元测试**（`iPhone Duo` 模拟器，iOS 27.1，`-parallel-testing-enabled NO`）：3 组目标测试集共 **36/36 PASSED**（`EXIT_CODE=0`，`** TEST SUCCEEDED **`）：`DynamicFeedDiskSnapshotStoreTests` 1/1、`P0PerformanceAndDiagnosticsTests` 10/10、`VideoStartupP0OptimizationTests` 25/25。
 - **待设备验收**：
-  - 待安装 Build `2.2.3 (1068)` 至真机 `RCe2027` 复测动态等高网格/瀑布流下直发与转发视频的 `详情加载` P90 及 `总首帧` 整体收敛效果。
+  - **真机 `RCe2027`**：已保持 Build `2.2.3 (1068)`（仅安装，未升级构建号）完成无签名 Release 编译，使用 `~/Desktop/18pm证书` 保留原包名 `nsk-1695.v-team.cn` 重签校验、无线安装并拉起运行（UDID `00008160-001C311028434036`）。待复测动态等高网格/瀑布流下直发与转发视频的 `详情加载` P90 及 `总首帧` 整体收敛效果。
 
 ### 本轮更新（2026-12-20：正常蜂窝放开纯 JSON 详情与首页 PlayURL 停留预热，零媒体流量，Build 1067）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1067`。
