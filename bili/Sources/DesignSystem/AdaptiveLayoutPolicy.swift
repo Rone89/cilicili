@@ -90,6 +90,18 @@ nonisolated enum AdaptiveLayoutPolicy {
         }
         return columns - 1
     }
+    static func padAdjustedGridColumns(
+        _ columns: Int, containerSize: CGSize, userInterfaceIdiom: UIUserInterfaceIdiom = .unspecified
+    ) -> Int {
+        let minSide = min(containerSize.width, containerSize.height)
+        let isPadCanvas =
+            userInterfaceIdiom == .pad
+            || (userInterfaceIdiom == .unspecified && minSide >= 700)
+        guard isPadCanvas else { return columns }
+        // iPad full-screen / wide canvas: cap portrait to 3 columns and landscape to 4 columns.
+        let cap = containerSize.height > containerSize.width ? 3 : 4
+        return min(columns, cap)
+    }
     static func shouldHideRootBrowsingStatusBar(
         isDuoInnerDisplay: Bool,
         isDuoFoldedCoverDisplay: Bool = false,
@@ -121,8 +133,9 @@ nonisolated enum AdaptiveLayoutPolicy {
             rawColumns = max(4, Int(floor((availableWidth + columnSpacing) / (minWideCardWidth + columnSpacing))))
         }
         let clamped = max(2, min(maxColumns, rawColumns))
-        return duoAdjustedGridColumns(
+        let duoAdjusted = duoAdjustedGridColumns(
             clamped, containerSize: size, userInterfaceIdiom: containerWidth >= 1024 ? .pad : .phone)
+        return padAdjustedGridColumns(duoAdjusted, containerSize: size)
     }
     static func listCardColumnCount(
         containerWidth: CGFloat, containerHeight: CGFloat = 900, horizontalSizeClass: UserInterfaceSizeClass? = nil,
@@ -154,8 +167,9 @@ nonisolated enum AdaptiveLayoutPolicy {
         case .medium: base = 3
         case .expanded, .wide: base = 4
         }
-        return duoAdjustedGridColumns(
+        let duoAdjusted = duoAdjustedGridColumns(
             base, containerSize: size, userInterfaceIdiom: containerWidth >= 1024 ? .pad : .phone)
+        return padAdjustedGridColumns(duoAdjusted, containerSize: size)
     }
     static func centeredContentWidth(containerWidth: CGFloat, maxContentWidth: CGFloat, horizontalInset: CGFloat)
         -> CGFloat

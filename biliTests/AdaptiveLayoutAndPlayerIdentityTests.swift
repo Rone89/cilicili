@@ -68,9 +68,12 @@ import XCTest
         let ipad11Landscape = HomeFeedLayoutMetrics(
             mode: .doubleColumn, containerWidth: 1194, viewportHeight: 834, horizontalSizeClass: .regular)
         XCTAssertEqual(ipad11Landscape.doubleColumns.count, 4)
+        let ipadPortrait = HomeFeedLayoutMetrics(
+            mode: .doubleColumn, containerWidth: 1024, viewportHeight: 1366, horizontalSizeClass: .regular)
+        XCTAssertEqual(ipadPortrait.doubleColumns.count, 3)
         let ipadLandscape = HomeFeedLayoutMetrics(
             mode: .doubleColumn, containerWidth: 1366, viewportHeight: 1024, horizontalSizeClass: .regular)
-        XCTAssertEqual(ipadLandscape.doubleColumns.count, 5)
+        XCTAssertEqual(ipadLandscape.doubleColumns.count, 4)
         XCTAssertEqual(ipadLandscape.feedHorizontalPadding, 32)
         XCTAssertEqual(ipadLandscape.maxContentWidth, AdaptiveLayoutPolicy.multiColumnFeedMaxWidth)
     }
@@ -383,9 +386,16 @@ import XCTest
         XCTAssertEqual(
             AdaptiveLayoutPolicy.dynamicWaterfallColumnCount(
                 containerWidth: 951, containerHeight: 669, horizontalSizeClass: .regular), 4)
+        // iPad full-screen caps grid columns to 3 in portrait and 4 in landscape.
+        XCTAssertEqual(
+            AdaptiveLayoutPolicy.dynamicWaterfallColumnCount(
+                containerWidth: 1032, containerHeight: 1376, horizontalSizeClass: .regular), 3)
+        XCTAssertEqual(
+            AdaptiveLayoutPolicy.dynamicWaterfallColumnCount(
+                containerWidth: 1376, containerHeight: 1032, horizontalSizeClass: .regular), 4)
         XCTAssertEqual(AdaptiveLayoutPolicy.dynamicWaterfallColumnCount(containerWidth: 1024), 4)
         XCTAssertEqual(AdaptiveLayoutPolicy.dynamicWaterfallColumnCount(containerWidth: 1194), 4)
-        XCTAssertEqual(AdaptiveLayoutPolicy.dynamicWaterfallColumnCount(containerWidth: 1366), 5)
+        XCTAssertEqual(AdaptiveLayoutPolicy.dynamicWaterfallColumnCount(containerWidth: 1366), 4)
     }
     func testDynamicWaterfallLayoutPlannerPreservesColumnAssignmentsAcrossLoadMore() throws {
         func makeItem(id: String, width: Int? = nil, height: Int? = nil, text: String = "测试动态") throws

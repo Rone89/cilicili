@@ -89,16 +89,25 @@ final class AppleHIGPartFiveFinalPolishTests: XCTestCase {
         XCTAssertEqual(
             AdaptiveLayoutPolicy.duoAdjustedGridColumns(5, containerSize: CGSize(width: 951, height: 669)),
             4)
-        // iPad wide preserves 3-column listCardColumnCount and 5-column feedGridColumnCount
+        // iPad preserves 3-column listCardColumnCount in wide mode, and caps grid columns to 3 portrait / 4 landscape.
         XCTAssertEqual(
             AdaptiveLayoutPolicy.listCardColumnCount(
                 containerWidth: 1366, containerHeight: 1024, horizontalSizeClass: .regular),
             3)
         XCTAssertEqual(
             AdaptiveLayoutPolicy.feedGridColumnCount(
+                containerWidth: 1032, containerHeight: 1376, horizontalSizeClass: .regular,
+                horizontalInset: 28, columnSpacing: 12),
+            3)
+        XCTAssertEqual(
+            AdaptiveLayoutPolicy.feedGridColumnCount(
                 containerWidth: 1366, containerHeight: 1024, horizontalSizeClass: .regular,
                 horizontalInset: 32, columnSpacing: 12),
-            5)
+            4)
+        XCTAssertEqual(
+            AdaptiveLayoutPolicy.searchDiscoveryColumnCount(
+                containerWidth: 1032, containerHeight: 1376, horizontalSizeClass: .regular),
+            3)
         XCTAssertEqual(
             AdaptiveLayoutPolicy.searchDiscoveryColumnCount(
                 containerWidth: 1366, containerHeight: 1024, horizontalSizeClass: .regular),

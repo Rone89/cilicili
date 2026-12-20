@@ -17,6 +17,16 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.3）
 
+### 本轮更新（2026-12-20：iPad 全屏网格布局限制为竖屏 3 列、横屏 4 列，Build 1080）
+- **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1080`。
+- **已实现改动**（严格按 `userInterfaceIdiom == .pad || min(width, height) >= 700` 限定 iPad 全屏画布，不影响普通 iPhone、`669×951` 的 iPhone Duo 及宽列表行 `listCardColumnCount`）：
+  1. **新增 `AdaptiveLayoutPolicy.padAdjustedGridColumns`**（`bili/Sources/DesignSystem/AdaptiveLayoutPolicy.swift`）：接入 `feedGridColumnCount`（驱动首页、每日必看、直播、动态瀑布流/等高网格 `dynamicWaterfallColumnCount`）与 `searchDiscoveryColumnCount`（搜索热搜发现网格），竖屏上限 **3 列**、横屏上限 **4 列**。
+  2. **同步更新列数单测**（`biliTests/AdaptiveLayoutAndPlayerIdentityTests.swift`、`biliTests/AppleHIGPartFiveFinalPolishTests.swift`）：将宽屏 `1366` 断言从 `5` 列更新为 `4` 列，并补全 `1024×1366` / `1032×1376` 竖屏 `3` 列与 `1376×1032` 横屏 `4` 列断言。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1080`）：
+  - **单元测试**（`iPad Pro 13-inch (M5) Temp`，iOS 27.0，`-parallel-testing-enabled NO`）：**44/44 PASSED**（首轮 `43/44` 捕获并修复 `testHomeFeedLayoutMetricsAdaptsColumnsWithoutAffectingCompact` 的旧 `5` 列断言，重跑 `TEST_EXIT=0`、`** TEST SUCCEEDED **`）：`AdaptiveLayoutAndPlayerIdentityTests` 38/38、`AppleHIGPartFiveFinalPolishTests` 5/5、`RootTabBarVisibilityTests/testPadBottomTabBarHandlesLandscapeSplitViewAndImmediateDetailPush` 1/1。
+  - **模拟器实拍验收**（`iPad Pro 13-inch (M5) Temp`，PID `47628`）：竖屏 [ipad-1080-live-portrait.jpg] 呈现 **3 列**，横屏 [ipad-1080-landscape.jpg] 呈现 **4 列**。
+- **待验收**：如需同步确认 `iPad` 上的动态瀑布流、直播与搜索发现页，或复核 `iPhone Duo`（Build `1079` 之后的 `1080` 增量安装），后续可按需验收。
+
 ### 本轮更新（2026-12-20：Duo 竖栏内屏顶栏改用原生 `safeAreaBar(edge: .top)` 激活 `.soft` 渐进模糊，Build 1079）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1079`。
 - **问题根因**（实拍 `duo-top-blur-now.jpg` 确认）：Duo 竖栏模式下 `UINavigationBar` 被系统移至右侧竖轨，顶部无系统登记的栏元素；此前把「头像 + 分段胶囊」放在 `.overlay` + `.safeAreaPadding(.top, 48)` 中，`.scrollEdgeEffectStyle(.soft, for: .top)` 无法生成渐进模糊带，滚动时视频标题直接清晰穿过胶囊底部。
