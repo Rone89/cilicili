@@ -228,6 +228,11 @@ nonisolated enum StartupAccelerationReportBuilder {
                 if let network = session.startupNetworkTitle, !network.isEmpty { tags.append(network) }
                 if let q = session.startupQuality, q > 0 { tags.append("q\(q)") }
                 if let codec = session.startupCodec, !codec.isEmpty { tags.append(codec) }
+                if let source = (session.startupPlayURLSource ?? session.startupSource)?.trimmingCharacters(
+                    in: .whitespacesAndNewlines), !source.isEmpty, source.lowercased() != "unknown"
+                {
+                    tags.append(source)
+                }
                 if let stalls = session.accessLogStallCount, stalls > 0 { tags.append("卡顿\(stalls)") }
                 let suffix = tags.isEmpty ? "" : " [\(tags.joined(separator: "/"))]"
                 let gapSuffix = stageGapSummary(for: session).map { " \($0)" } ?? ""

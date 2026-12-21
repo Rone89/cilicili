@@ -81,6 +81,7 @@ import UIKit
             self?.homeRecommendDiagnosticsStore.flushPendingSaves()
             PlayerPerformanceStore.shared.flushPendingPersistenceForBackground()
             VideoPlaybackStandbyPool.shared.clear(reason: "background")
+            VideoDetailLaunchPreheater.shared.clear(reason: "background")
             LocalHLSBridge.handleAppDidEnterBackground()
             Task(priority: .utility) {
                 await PlayerDiagnosticsFileWriter.shared.flushNow()
@@ -98,6 +99,7 @@ import UIKit
         }.store(in: &sessionCancellables)
         NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification).sink { _ in
             VideoPlaybackStandbyPool.shared.clear(reason: "memoryWarning")
+            VideoDetailLaunchPreheater.shared.clear(reason: "memoryWarning")
         }.store(in: &sessionCancellables)
         NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification).sink { [weak self] _ in
             Task { @MainActor [weak self] in self?.handleAppDidBecomeActive() }

@@ -175,9 +175,96 @@ extension UIApplication {
     }
 }
 
+@MainActor final class VideoDetailLaunchPreheater {
+    static let shared = VideoDetailLaunchPreheater()
+    static let defaultEntryTTL: CFTimeInterval = 4.0
+
+    private struct Entry {
+        let key: String
+        let viewModel: VideoDetailViewModel
+        let expiresAt: CFTimeInterval
+        var expiryTask: Task<Void, Never>?
+    }
+
+    private let entryTTL: CFTimeInterval
+    private var entry: Entry?
+
+    init(entryTTL: CFTimeInterval = VideoDetailLaunchPreheater.defaultEntryTTL) {
+        self.entryTTL = entryTTL
+    }
+
+    var hasActiveEntry: Bool { entry != nil }
+
+    nonisolated static func launchKey(for video: VideoItem) -> String {
+        if !video.bvid.isEmpty { return "bvid:\(video.bvid)" }
+        if let ep = video.pgcEpisodeID, ep > 0 { return "pgc:\(ep)" }
+        if let aid = video.aid, aid > 0 { return "aid:\(aid)" }
+        return "id:\(video.id)"
+    }
+
+    @discardableResult
+    func preheat(
+        seedVideo: VideoItem, api: BiliAPIClient, libraryStore: LibraryStore, sessionStore: SessionStore,
+        sponsorBlockService: SponsorBlockService, startsLoad: Bool = true,
+        now: CFTimeInterval = CACurrentMediaTime()
+    ) -> VideoDetailViewModel {
+        let key = Self.launchKey(for: seedVideo)
+        if let existing = entry, existing.key == key, now <= existing.expiresAt,
+            !existing.viewModel.isPlaybackInvalidatedForNavigation
+        {
+            return existing.viewModel
+        }
+        clear(reason: "replaced")
+        let vm = VideoDetailViewModel(
+            seedVideo: seedVideo, api: api, libraryStore: libraryStore, sessionStore: sessionStore,
+            sponsorBlockService: sponsorBlockService)
+        if startsLoad {
+            Task(priority: .userInitiated) { [weak vm] in await vm?.load() }
+        }
+        let ttl = entryTTL
+        let expiryTask: Task<Void, Never>? =
+            ttl > 0
+            ? Task { @MainActor [weak self, weak vm] in
+                try? await Task.sleep(nanoseconds: UInt64((ttl * 1_000_000_000).rounded()))
+                guard !Task.isCancelled, let self, let current = self.entry, current.viewModel === vm else { return }
+                self.clear(reason: "expired")
+            }
+            : nil
+        entry = Entry(key: key, viewModel: vm, expiresAt: now + ttl, expiryTask: expiryTask)
+        return vm
+    }
+
+    func claim(for seedVideo: VideoItem, now: CFTimeInterval = CACurrentMediaTime()) -> VideoDetailViewModel? {
+        guard let current = entry else { return nil }
+        if now > current.expiresAt || current.viewModel.isPlaybackInvalidatedForNavigation {
+            clear(reason: "expiredOnClaim")
+            return nil
+        }
+        guard current.key == Self.launchKey(for: seedVideo) else { return nil }
+        current.expiryTask?.cancel()
+        entry = nil
+        return current.viewModel
+    }
+
+    func clear(reason _: String) {
+        guard let current = entry else { return }
+        current.expiryTask?.cancel()
+        entry = nil
+        current.viewModel.markExitingVideoDetailRoute()
+        current.viewModel.stopPlaybackForNavigation()
+    }
+}
+
 @MainActor final class VideoDetailViewModelHolder: ObservableObject {
     @Published var viewModel: VideoDetailViewModel?
     private var cleanupPlayback: (@Sendable () -> Void)?
+    init(preheatedViewModel: VideoDetailViewModel? = nil) {
+        if let vm = preheatedViewModel {
+            viewModel = vm
+            VideoDetailPlaybackLocator.currentViewModel = vm
+            cleanupPlayback = VideoDetailViewModelHolderCleanupActions(viewModel: vm).makeCleanupPlayback()
+        }
+    }
     func configure(
         seedVideo: VideoItem, api: BiliAPIClient, libraryStore: LibraryStore, sessionStore: SessionStore,
         sponsorBlockService: SponsorBlockService,
@@ -284,6 +371,7 @@ extension UIApplication {
     var uploaderFanCountText = "粉丝 -" { didSet { scheduleRenderStoreSync(.description) } }
     var didRecordDetailLoadedEvent = false
     var didInferSelectedCIDFromWebPage = false
+    var isInitialLoadInFlight = false
     var hasResolvedDetailMetadata = false { didSet { scheduleRenderStoreSync(.description) } }
     var related: [VideoItem] = [] {
         didSet {
@@ -642,11 +730,13 @@ extension UIApplication {
         guard !isPlaybackInvalidatedForNavigation else { return }
         if playbackOptions.recordsPlaybackHistory { libraryStore.recordSessionWatchedVideo(bvid: detail.bvid) }
         discardTerminatedStablePlayerIfNeeded()
-        if state == .loading { return }
+        if isInitialLoadInFlight || state == .loading { return }
         if state == .loaded {
             await resumeLoadedDetailIfNeeded()
             return
         }
+        isInitialLoadInFlight = true
+        defer { isInitialLoadInFlight = false }
         if detailLoadStartTime == nil {
             detailLoadStartTime = CACurrentMediaTime()
             detailLoadElapsedMilliseconds = nil

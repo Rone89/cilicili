@@ -1121,8 +1121,15 @@ struct RootTabView: View {
                 to: .video(video),
                 detail: "source=\(traceSource) \(VideoDetailFormalPerformancePolicy.navigationTraceDetail)")
         }
-        if !SystemMiniPlayerCoordinator.shared.hasRetainedSession(for: video) { beginPlaybackPreload(for: video) }
+        let hasRetainedMiniPlayer = SystemMiniPlayerCoordinator.shared.hasRetainedSession(for: video)
+        if !hasRetainedMiniPlayer { beginPlaybackPreload(for: video) }
         if !activeRootNavigationPathIsEmpty { ActivePlaybackCoordinator.shared.pauseActivePlaybackForNavigation() }
+        if route is VideoItem, !hasRetainedMiniPlayer {
+            let resolvedSeed = dependencies.libraryStore.enrichedVideoWithLocalPGCIdentity(video)
+            VideoDetailLaunchPreheater.shared.preheat(
+                seedVideo: resolvedSeed, api: dependencies.api, libraryStore: dependencies.libraryStore,
+                sessionStore: dependencies.sessionStore, sponsorBlockService: dependencies.sponsorBlockService)
+        }
         let opensFromStartup = shouldStartDetail && !didConsumeStartupVideo
         let push = {
             if !didConsumeStartupVideo { didConsumeStartupVideo = true }

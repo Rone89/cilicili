@@ -680,7 +680,7 @@ struct PlaybackDetailLoadedStatePage<Value, LoadedContent: View, InitialContent:
     let performanceContext: PlaybackDetailPerformanceContext?
     let loadedContent: (Value) -> LoadedContent
     let initialContent: () -> InitialContent
-    @State private var keepsInitialContent = true
+    @State private var keepsInitialContent: Bool
     init(_ value: Value?, performanceContext: PlaybackDetailPerformanceContext? = nil,
         @ViewBuilder loadedContent: @escaping (Value) -> LoadedContent,
         @ViewBuilder initialContent: @escaping () -> InitialContent) {
@@ -688,6 +688,7 @@ struct PlaybackDetailLoadedStatePage<Value, LoadedContent: View, InitialContent:
         self.performanceContext = performanceContext
         self.loadedContent = loadedContent
         self.initialContent = initialContent
+        _keepsInitialContent = State(initialValue: value == nil)
     }
     var body: some View {
         ZStack {

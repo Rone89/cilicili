@@ -1140,4 +1140,50 @@ final class VideoStartupP0OptimizationTests: XCTestCase {
         // in prewarmedDetailBVIDs so visible card prewarm remains eligible.
         XCTAssertEqual(coordinator.debugPrewarmedDetailBVIDCount, 0)
     }
+
+    @MainActor func testVideoDetailLaunchPreheaterClaimExpiryEvictionAndHolderAdoption() throws {
+        let session = SessionStore()
+        let library = LibraryStore()
+        let api = BiliAPIClient(
+            sessionStore: session, libraryStore: library,
+            homeRecommendDiagnosticsStore: HomeRecommendDiagnosticsStore.shared)
+        let sponsorBlock = SponsorBlockService()
+        let preheater = VideoDetailLaunchPreheater(entryTTL: 4.0)
+        defer { preheater.clear(reason: "testCleanup") }
+
+        let videoA = try JSONDecoder.bili.decode(
+            VideoItem.self, from: Data(#"{"aid":1001,"bvid":"BV1PreheatA1","cid":11,"title":"Video A"}"#.utf8))
+        let videoB = try JSONDecoder.bili.decode(
+            VideoItem.self, from: Data(#"{"aid":1002,"bvid":"BV1PreheatB2","cid":22,"title":"Video B"}"#.utf8))
+
+        XCTAssertEqual(VideoDetailLaunchPreheater.launchKey(for: videoA), "bvid:BV1PreheatA1")
+
+        // Preheating videoA then videoB cleanly invalidates & evicts videoA.
+        let vmA = preheater.preheat(
+            seedVideo: videoA, api: api, libraryStore: library, sessionStore: session,
+            sponsorBlockService: sponsorBlock, startsLoad: false, now: 100)
+        let vmB = preheater.preheat(
+            seedVideo: videoB, api: api, libraryStore: library, sessionStore: session,
+            sponsorBlockService: sponsorBlock, startsLoad: false, now: 101)
+        XCTAssertTrue(vmA.isPlaybackInvalidatedForNavigation)
+        XCTAssertFalse(vmB.isPlaybackInvalidatedForNavigation)
+
+        // Mismatching claim does not steal vmB; matching claim returns vmB once and empties the slot.
+        XCTAssertNil(preheater.claim(for: videoA, now: 102))
+        let claimed = preheater.claim(for: videoB, now: 102)
+        XCTAssertTrue(claimed === vmB)
+        XCTAssertFalse(preheater.hasActiveEntry)
+        XCTAssertNil(preheater.claim(for: videoB, now: 102))
+
+        // VideoDetailViewModelHolder synchronously adopts the preheated VM so Frame 0 skips InitialContent.
+        let holder = VideoDetailViewModelHolder(preheatedViewModel: claimed)
+        XCTAssertTrue(holder.viewModel === vmB)
+
+        // Expired entry returns nil and invalidates the unclaimed VM.
+        let vmExpired = preheater.preheat(
+            seedVideo: videoA, api: api, libraryStore: library, sessionStore: session,
+            sponsorBlockService: sponsorBlock, startsLoad: false, now: 200)
+        XCTAssertNil(preheater.claim(for: videoA, now: 205))
+        XCTAssertTrue(vmExpired.isPlaybackInvalidatedForNavigation)
+    }
 }

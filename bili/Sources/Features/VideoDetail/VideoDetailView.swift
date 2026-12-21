@@ -1283,7 +1283,7 @@ struct VideoDetailView: View {
     private let portraitFeed: PortraitFeedSession?
     private let returnsToPortraitSwipeFeedOnPop: Bool
     private let initialPortraitDetailResumeTime: TimeInterval?
-    @StateObject private var holder = VideoDetailViewModelHolder()
+    @StateObject private var holder: VideoDetailViewModelHolder
     @StateObject private var runtimeSettings = VideoDetailRuntimeSettingsStore()
     @State private var presentationState: VideoDetailViewPresentationState
     @State private var hasAppliedInitialDefaultTab = false
@@ -1319,6 +1319,14 @@ struct VideoDetailView: View {
         self.explicitInitialContentTab = initialContentTab
         self.onRequestClose = onRequestClose
         self.onPopOne = onPopOne
+        let canClaimPreheated =
+            playbackOptions == VideoDetailPlaybackOptions() && portraitFeed == nil
+            && initialCommentAnchor == nil && !returnsToPortraitSwipeFeedOnPop
+            && initialPortraitDetailResumeTime == nil
+        _holder = StateObject(
+            wrappedValue: VideoDetailViewModelHolder(
+                preheatedViewModel: canClaimPreheated
+                    ? VideoDetailLaunchPreheater.shared.claim(for: seedVideo) : nil))
         let resolvedInitialTab = VideoDetailViewPresentationState.resolveInitialContentTab(
             explicitTab: initialContentTab, initialCommentAnchor: initialCommentAnchor,
             defaultTab: LibraryStore.storedVideoDetailDefaultContentTab())
@@ -1347,6 +1355,7 @@ struct VideoDetailView: View {
             performanceContext: .video(resolvedSeed),
             lifecycleActions: PlaybackDetailPageLifecycleActions(
                 onAppear: {
+                    configureInitial()
                     guard let viewModel = holder.viewModel else { return }
                     Task { await viewModel.resumePlaybackAfterCoveredNavigationIfNeeded() }
                 },
