@@ -17,6 +17,26 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.3）
 
+### 本轮更新（2026-12-21：修复播中周期性卡顿 —— 稳态缓冲余量、稳态恢复播放策略、本地单流去限流与播中预热让路，Build 1108）
+- **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1108`。
+- **已实现改动**（针对 Build `1107` 真机反馈的「播一会卡一会」与偶发 `4.2s` 异常起播，同时保留 Build `1107` 的 `Standby 64%` / `不匹配=0` / `PlayURL P50 43ms` 收益）：
+  1. **将首帧后稳态前向缓冲恢复至 2–3 个 DASH 分片余量**（`bili/Sources/Utilities/PlaybackEnvironment.swift`）：
+     - 保持起播 `startupForwardBufferDuration`（Wi-Fi `0.06s` / 蜂窝 `0.14s`）不变以保证首帧速度零回退；将首帧后稳态 `separatedTrackForwardBufferDuration` 从 Wi-Fi `1.35s` / 蜂窝 `0.60s` 提升至 **Wi-Fi `12.0s`（保守 `6.0s`）/ 正常蜂窝 `8.0s`（低电量/温控 `5.0s`）/ 受限 `3.5s`**，`preferredForwardBufferDuration` 同步提升至 `10.0s / 6.0s / 3.0s`，`highRateForwardBufferDuration` 提升至 `18.0s / 10.0s`，`maxBufferDuration` 提升至 `24.0s / 12.0s`。
+     - 解决此前因 `1.35s` 小于单个 `3–5s` DASH 分片导致的「每片快播空才拉下片」及 `HLSTransferPaceMeter` 稳态对冲（`<=6s`）、`1.5s` 紧急超时（`<=4s`）与中途降速误杀在途连接的连锁卡顿。
+  2. **稳态恢复播放遵守 `automaticallyWaitsToMinimizeStalling` + 解除单清晰度本地桥接峰值限流 + Standby 转正保缓冲**（`bili/Sources/Features/Player/AVPlayerHLSBridgeEngine.swift`）：
+     - 新增 `usesImmediatePlaybackStart(...)`：仅在首帧快启阶段或直播快启时调用 `player.playImmediately(atRate:)`；点播首帧后稳态改用 `player.defaultRate = currentRate` + `player.play()`，消除 `isPlaybackLikelyToKeepUp` 瞬时翻真反复顶干残余缓冲引发的锯齿震荡。
+     - 新增 `shouldApplyAutomaticPeakBitRateCap(usesLocalHLSBridge:)`：单清晰度本地 `LocalHLSBridge` 桥接（无多档位可切）不再自动写入 `videoStream.bandwidth * 1.05 / 0.92` 限流（置 `0` 放开 VBR 峰值）；同步放宽 `applySeekProtection` 保护缓冲区间至 `3.0s–6.0s`。
+     - `setStandbyPrewarmMode(false)` 记录 `didPromoteFromStandbyPrewarm`，避免 Standby 转正时把 `2.0s` 预热缓冲倒缩回 `0.06s`；在 `configureNativePlaybackController` 与 `ensurePlayerLayer` 挂载瞬间若 `isReadyForDisplay == true` 立即调用 `reportFirstFrameIfPossible()` 提前转入稳态缓冲。
+  3. **播中全面停让列表后台预热与动态请求步进节流**（`HomeFeedPreload.swift`、`HomeView.swift`、`DailyPicksView.swift`、`DynamicViewModel.swift`、`PerformanceServices.swift`）：
+     - `HomeFeedPreloadActions` 新增 `pauseVisiblePreload()` 并在首页/每日必看点开视频时立刻取消，且在 `ActivePlaybackCoordinator.shared.currentActivePlayer() != nil` 时自动让路；
+     - `DynamicFeedResourcePrefetchCoordinator.pauseVisibleDetailPrewarm()` 同步取消 `playbackPreloadTask`、`imagePrefetchTask` 与 `resourcePrefetchDebouncer`，可见预热加入单次停顿上限 `4` 条与 `180ms` 步进节流，并在前台播放活跃时让路；
+     - `VideoPreloadCenter.prioritizePlayback(for:)` 同步取消非当前视频的 `bvidPlayInfoTasks`。
+  4. **补充单元测试**（`biliTests/VideoStartupP0OptimizationTests.swift`）：新增 `testSteadyStateBufferCushionAndPlaybackStartPolicyPreventPeriodicStalling`。
+- **已验证结果**（共享 `Xcode-27` 缓存）：
+  - **单元测试**（`iPhone Duo`，iOS 27.1，`04780036-FD65-4893-BEC1-1401DD821C06`）：6 组共 **97/97 PASSED**（`EXIT=0`，`** TEST SUCCEEDED **`）：`VideoStartupP0OptimizationTests`（29/29）、`LivePlaybackExperimentsTests`（21/21）、`HLSPlaybackTransferSchedulerTests`（15/15）、`PlayerSpeedBoostPolicyTests`（12/12）、`RealDeviceTop3OptimizationsTests`（10/10）、`P0PerformanceAndDiagnosticsTests`（10/10）。
+  - **真机 Release 构建与无线安装**（`RCe2027`，`iPhone 18 Pro Max`，`00008160-001C311028434036`）：无签名 Release `iphoneos` 编译通过（`BUILD_EXIT=0`），使用 `~/Desktop/18pm证书`（`G933USCY46`）保留原包名 `nsk-1695.v-team.cn` 重签并通过 `codesign --verify --deep --strict` 校验，已原地无线安装并拉起 `cilicili 2.2.3 (1108)`。
+- **待设备验收**：在真机 `RCe2027` 连续播放 1080P+/1080P60/AV1/4K 长视频（含从 Standby 命中转正的视频与 Seek/倍速场景），确认「播一会卡一会」现象消失且起播首帧速度与 Standby 命中率维持 Build `1107` 水准。
+
 ### 本轮更新（2026-12-21：Standby 选流对齐与按压覆盖、首页/动态滑动视口预热与无 `cid` 网页直出起播，Build 1107）
 - **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1107`。
 - **已实现改动**（针对 Build `1106` 真机诊断报告中的 `VideoPlaybackStandbyPool 命中率 27%（空=10 / 不匹配=1）`、冷起播 `PlayURL P90=220ms` / `Prepare P90=349ms` 及 `详情加载 P90=572ms`）：

@@ -885,4 +885,45 @@ final class VideoStartupP0OptimizationTests: XCTestCase {
         let conflictingData = try JSONDecoder.bili.decode(PlayURLData.self, from: Data(conflictingJSON.utf8))
         XCTAssertNil(conflictingData.inferredCIDFromStreamURLs)
     }
+
+    func testSteadyStateBufferCushionAndPlaybackStartPolicyPreventPeriodicStalling() {
+        let wifi = PlaybackEnvironment(
+            networkClass: .wifi, isLowPowerModeEnabled: false, isThermallyConstrained: false, thermalPressure: .nominal)
+        let cellular = PlaybackEnvironment(
+            networkClass: .cellular, isLowPowerModeEnabled: false, isThermallyConstrained: false,
+            thermalPressure: .nominal)
+        let constrained = PlaybackEnvironment(
+            networkClass: .constrained, isLowPowerModeEnabled: false, isThermallyConstrained: false,
+            thermalPressure: .nominal)
+
+        // Startup buffer stays ultra-low for fast first frame, while steady-state covers 2–3 DASH segments.
+        XCTAssertLessThanOrEqual(wifi.startupForwardBufferDuration, 0.1)
+        XCTAssertGreaterThanOrEqual(wifi.separatedTrackForwardBufferDuration, 10.0)
+        XCTAssertGreaterThanOrEqual(cellular.separatedTrackForwardBufferDuration, 6.0)
+        XCTAssertGreaterThanOrEqual(constrained.separatedTrackForwardBufferDuration, 3.0)
+        XCTAssertGreaterThan(wifi.highRateForwardBufferDuration, wifi.separatedTrackForwardBufferDuration)
+
+        // Steady-state VOD must honor `automaticallyWaitsToMinimizeStalling` (not call `playImmediately`),
+        // while initial startup fast-start still uses immediate playback for low TTFF.
+        XCTAssertTrue(
+            AVPlayerHLSBridgeEngine.usesImmediatePlaybackStart(
+                isDirectLiveHLS: false, isLiveStream: false, isStartupFastStartActive: true))
+        XCTAssertFalse(
+            AVPlayerHLSBridgeEngine.usesImmediatePlaybackStart(
+                isDirectLiveHLS: false, isLiveStream: false, isStartupFastStartActive: false))
+        XCTAssertTrue(
+            AVPlayerHLSBridgeEngine.usesImmediatePlaybackStart(
+                isDirectLiveHLS: true, isLiveStream: true, isStartupFastStartActive: true))
+        XCTAssertFalse(
+            AVPlayerHLSBridgeEngine.usesImmediatePlaybackStart(
+                isDirectLiveHLS: true, isLiveStream: true, isStartupFastStartActive: false))
+
+        // Single-variant local HLS bridge must not impose an artificial peak-bitrate cap on VBR segments.
+        XCTAssertFalse(AVPlayerHLSBridgeEngine.shouldApplyAutomaticPeakBitRateCap(usesLocalHLSBridge: true))
+        XCTAssertTrue(AVPlayerHLSBridgeEngine.shouldApplyAutomaticPeakBitRateCap(usesLocalHLSBridge: false))
+
+        // Dynamic visible prewarm keeps bounded per-stop burst & spacing to avoid API throttling.
+        XCTAssertEqual(DynamicVisibleDetailPrewarmPolicy.maxDetailPrewarmPerStop, 4)
+        XCTAssertGreaterThanOrEqual(DynamicVisibleDetailPrewarmPolicy.visiblePrewarmStepSpacingNanoseconds, 150_000_000)
+    }
 }

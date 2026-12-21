@@ -79,6 +79,7 @@ import UIKit
     private var terminalStallGeneration = 0
     private var isStartupFastStartActive = false
     private var isStandbyPrewarmMode = false
+    private var didPromoteFromStandbyPrewarm = false
     nonisolated static let standbyForwardBufferDuration: TimeInterval = 2.0
     private var manualPreferredPeakBitRate: Double?
     private var lastRecordedAccessLogStallCount = 0
@@ -545,6 +546,7 @@ import UIKit
         didReportFirstFrame = false
         didSeekDirectLiveHLS = false
         isStartupFastStartActive = false
+        didPromoteFromStandbyPrewarm = false
         manualPreferredPeakBitRate = nil
         lastRecordedAccessLogStallCount = 0
         lastPlaybackFailureReason = nil
@@ -652,9 +654,7 @@ import UIKit
         guard item.status == .readyToPlay else {
             if let source {
                 item.canUseNetworkResourcesForLiveStreamingWhilePaused = isDirectLiveHLS
-                if isStartupFastStartActive {
-                    item.preferredForwardBufferDuration = PlaybackEnvironment.current.startupForwardBufferDuration
-                } else { applyRateAwareBuffering() }
+                item.preferredForwardBufferDuration = preferredForwardBufferDuration(for: source)
             }
             if item.status == .unknown { beginPlayback() }
             onLoadingProgressChange?(0.72)
@@ -663,7 +663,7 @@ import UIKit
         if let source {
             item.canUseNetworkResourcesForLiveStreamingWhilePaused = isDirectLiveHLS
             if isStartupFastStartActive {
-                item.preferredForwardBufferDuration = PlaybackEnvironment.current.startupForwardBufferDuration
+                item.preferredForwardBufferDuration = preferredForwardBufferDuration(for: source)
             } else { applyRateAwareBuffering() }
         }
         beginPlayback()
@@ -1071,6 +1071,18 @@ import UIKit
         guard !isStopped, player.currentItem != nil else { return }
         startPlaybackImmediately()
     }
+    nonisolated static func usesImmediatePlaybackStart(
+        isDirectLiveHLS: Bool, isLiveStream: Bool, isStartupFastStartActive: Bool
+    ) -> Bool {
+        if isDirectLiveHLS {
+            return LiveHLSFastStartPolicy.usesImmediatePlayback(
+                isDirectLiveHLS: true, isLiveStream: isLiveStream, isStartupFastStartActive: isStartupFastStartActive)
+        }
+        return isStartupFastStartActive
+    }
+    nonisolated static func shouldApplyAutomaticPeakBitRateCap(usesLocalHLSBridge: Bool) -> Bool {
+        !usesLocalHLSBridge
+    }
     private func startPlaybackImmediately() {
         guard !isStopped, player.currentItem != nil else { return }
         guard !isAwaitingAudioSessionActivation, !audioSession.isDeactivating else { return }
@@ -1086,13 +1098,17 @@ import UIKit
                 debugStartRecoveryFrameObservation()
             }
         #endif
-        if LiveHLSFastStartPolicy.usesImmediatePlayback(
+        player.defaultRate = currentRate
+        if Self.usesImmediatePlaybackStart(
             isDirectLiveHLS: isDirectLiveHLS, isLiveStream: source?.isLiveStream == true,
-            isStartupFastStartActive: isStartupFastStartActive) {
+            isStartupFastStartActive: isStartupFastStartActive)
+        {
             player.playImmediately(atRate: currentRate)
-        } else if isDirectLiveHLS {
+        } else if player.rate > 0 {
+            if abs(player.rate - currentRate) > 0.001 { player.rate = currentRate }
+        } else {
             player.play()
-        } else { player.playImmediately(atRate: currentRate) }
+        }
         #if DEBUG
             debugObserveRecoveryStatus(
                 player.timeControlStatus, reason: player.reasonForWaitingToPlay?.rawValue, at: CACurrentMediaTime())
@@ -1151,6 +1167,7 @@ import UIKit
         seekGeneration &+= 1
         resetSeekProtectionAndWatchdogs()
         isStartupFastStartActive = false
+        didPromoteFromStandbyPrewarm = false
         manualPreferredPeakBitRate = nil
         lastRecordedAccessLogStallCount = 0
     }
@@ -1449,6 +1466,7 @@ import UIKit
         controller.updatesNowPlayingInfoCenter = false
         controller.view.backgroundColor = .black
         observeControllerReadyForDisplay(controller)
+        if controller.isReadyForDisplay { reportFirstFrameIfPossible() }
     }
     private func installContentOverlayIfPossible() {
         guard let overlay = contentOverlay, let playerViewController,
@@ -1522,6 +1540,7 @@ import UIKit
         CATransaction.commit()
         playerLayer = layer
         observeLayerReadyForDisplay(layer)
+        if layer.isReadyForDisplay { reportFirstFrameIfPossible() }
         return layer
     }
     private func refreshDisplayDynamicRangePolicy() {
@@ -1605,7 +1624,13 @@ import UIKit
     }
     func setStandbyPrewarmMode(_ enabled: Bool) {
         guard isStandbyPrewarmMode != enabled else { return }
+        let wasStandby = isStandbyPrewarmMode
         isStandbyPrewarmMode = enabled
+        if enabled {
+            didPromoteFromStandbyPrewarm = false
+        } else if wasStandby {
+            didPromoteFromStandbyPrewarm = true
+        }
         guard let item = playerItem else { return }
         if enabled {
             player.automaticallyWaitsToMinimizeStalling = true
@@ -1625,6 +1650,8 @@ import UIKit
         item.canUseNetworkResourcesForLiveStreamingWhilePaused = isDirectLiveHLS
         if let manualPreferredPeakBitRate {
             item.preferredPeakBitRate = manualPreferredPeakBitRate
+        } else if !Self.shouldApplyAutomaticPeakBitRateCap(usesLocalHLSBridge: hlsBridge != nil) {
+            item.preferredPeakBitRate = 0
         } else if let bandwidth = source.videoStream?.bandwidth, bandwidth > 0 {
             let peakBitRateMultiplier = environment.shouldPreferConservativePlayback ? 0.92 : 1.05
             item.preferredPeakBitRate = Double(bandwidth) * peakBitRateMultiplier
@@ -1644,7 +1671,12 @@ import UIKit
     }
     private func preferredForwardBufferDuration(
         for source: PlayerStreamSource, environment: PlaybackEnvironment = .current) -> TimeInterval {
-        if isStartupFastStartActive, currentRate < 1.75 { return environment.startupForwardBufferDuration }
+        if isStartupFastStartActive, currentRate < 1.75 {
+            if didPromoteFromStandbyPrewarm {
+                return max(environment.startupForwardBufferDuration, Self.standbyForwardBufferDuration)
+            }
+            return environment.startupForwardBufferDuration
+        }
         let baseDuration = source.audioURL == nil
             ? environment.preferredForwardBufferDuration : environment.separatedTrackForwardBufferDuration
         guard currentRate >= 1.75, !isDirectLiveHLS else { return baseDuration }
@@ -2168,11 +2200,14 @@ import UIKit
         seekProtectionReleaseTask = nil
         let environment = PlaybackEnvironment.current
         let currentBuffer = preferredForwardBufferDuration(for: source, environment: environment)
-        let protectedBuffer = min(max(currentBuffer + 0.8, 1.4), 3.0)
+        let protectedBuffer = min(max(currentBuffer, 3.0), 6.0)
         item.preferredForwardBufferDuration = protectedBuffer
         if !wasActive { automaticallyWaitsBeforeSeekProtection = player.automaticallyWaitsToMinimizeStalling }
         player.automaticallyWaitsToMinimizeStalling = NativePlaybackControlsExperiment.stored()
-        if let bandwidth = source.videoStream?.bandwidth, bandwidth > 0 {
+        if manualPreferredPeakBitRate == nil,
+            Self.shouldApplyAutomaticPeakBitRateCap(usesLocalHLSBridge: hlsBridge != nil),
+            let bandwidth = source.videoStream?.bandwidth, bandwidth > 0
+        {
             let multiplier: Double = currentRate >= 1.75 ? 0.9 : 1.0
             item.preferredPeakBitRate = Double(bandwidth) * multiplier
         }
@@ -2514,6 +2549,7 @@ import UIKit
         publishPlaybackState(.failed(message))
     }
     private func restoreSteadyStateBufferingAfterFirstFrame() {
+        didPromoteFromStandbyPrewarm = false
         guard isStartupFastStartActive else { return }
         isStartupFastStartActive = false
         // Live startup can play immediately. Once a frame is visible, AVPlayer

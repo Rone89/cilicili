@@ -343,6 +343,9 @@ struct HomeFeedImageLookaheadRequest: Equatable {
         latestContext = context
         scheduleStableVisiblePreload(context: context)
     }
+    func pauseVisiblePreload() {
+        cancelStableVisiblePreload()
+    }
     func recordCardDisappearance(_ video: VideoItem) {
         guard !video.bvid.isEmpty else { return }
         stableVisibleCandidates.removeValue(forKey: video.bvid)
@@ -358,6 +361,10 @@ struct HomeFeedImageLookaheadRequest: Equatable {
         positionInViewportBatch == 0 && routePlanWarmedCount < stableVisibleRoutePlanLimit(for: environment)
     }
     private func scheduleStableVisiblePreload(context: HomeFeedPreloadContext) {
+        guard ActivePlaybackCoordinator.shared.currentActivePlayer() == nil else {
+            cancelStableVisiblePreload()
+            return
+        }
         let nextCandidate = stableVisibleCandidates.values.filter {
             !stableVisiblePreloadedVideos.contains($0.video.bvid)
         }.min { $0.index < $1.index }
@@ -392,6 +399,7 @@ struct HomeFeedImageLookaheadRequest: Equatable {
                 let currentLimit = Self.stableVisiblePreloadLimit(for: currentEnv)
                 guard !Task.isCancelled, let self, self.activeStableVisibleCandidateID == candidateBVID,
                     self.stableVisibleFeedRootBVID == feedRootBVID,
+                    ActivePlaybackCoordinator.shared.currentActivePlayer() == nil,
                     currentLimit > 0, self.stableVisiblePreloadedVideos.count < currentLimit
                 else { return }
                 let targetCandidate: StableCandidate?

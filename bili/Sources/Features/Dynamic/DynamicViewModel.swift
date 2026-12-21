@@ -212,6 +212,8 @@ actor DynamicFeedDiskSnapshotStore {
 nonisolated enum DynamicVisibleDetailPrewarmPolicy {
     static let maxPrewarmedPerFeed = 18
     static let maxPrewarmedPerFeedCellular = 10
+    static let maxDetailPrewarmPerStop = 4
+    static let visiblePrewarmStepSpacingNanoseconds: UInt64 = 180_000_000
     static let maxVisiblePlayURLPrewarmedPerFeed = 12
     static let maxVisibleRoutePlanPrewarmedPerFeed = 6
     static let maxVisiblePlayURLPrewarmPerStop = 2
@@ -299,6 +301,11 @@ nonisolated enum DynamicVisibleDetailPrewarmPolicy {
         visibleDetailPrewarmTask?.cancel()
     }
     func pauseVisibleDetailPrewarm() {
+        resourcePrefetchDebouncer.cancel()
+        imagePrefetchTask?.cancel()
+        imagePrefetchTask = nil
+        playbackPreloadTask?.cancel()
+        playbackPreloadTask = nil
         visibleDetailPrewarmTask?.cancel()
         visibleDetailPrewarmTask = nil
         visibleVideoBVIDs.removeAll()
@@ -327,23 +334,37 @@ nonisolated enum DynamicVisibleDetailPrewarmPolicy {
         visibleVideoBVIDs.removeAll { $0 == bvid }
     }
     private func scheduleVisibleDetailPrewarm() {
-        guard visibleDetailPrewarmTask == nil, !visibleVideoBVIDs.isEmpty else { return }
+        guard visibleDetailPrewarmTask == nil, !visibleVideoBVIDs.isEmpty,
+            ActivePlaybackCoordinator.shared.currentActivePlayer() == nil
+        else { return }
         let api = self.api
         visibleDetailPrewarmTask = Task(priority: .utility) { [weak self] in
             defer { self?.visibleDetailPrewarmTask = nil }
             try? await Task.sleep(
                 nanoseconds: DynamicVisibleDetailPrewarmPolicy.debounceNanoseconds(for: PlaybackEnvironment.current))
+            var warmedDetailInThisStop = 0
             var warmedPlayURLInThisStop = 0
             while let self, !Task.isCancelled,
+                ActivePlaybackCoordinator.shared.currentActivePlayer() == nil,
+                warmedDetailInThisStop < DynamicVisibleDetailPrewarmPolicy.maxDetailPrewarmPerStop,
                 DynamicVisibleDetailPrewarmPolicy.maxPrewarmedCount(for: PlaybackEnvironment.current) > 0,
                 let nextBVID = self.visibleVideoBVIDs.first
             {
                 self.visibleVideoBVIDs.removeFirst()
-                guard DynamicVisibleDetailPrewarmPolicy.shouldAllowPrewarm(
-                    bvid: nextBVID, alreadyRequested: self.prewarmedDetailBVIDs,
-                    prewarmedCount: self.prewarmedDetailBVIDs.count, environment: PlaybackEnvironment.current)
+                guard self.currentlyVisibleVideoBVIDs.contains(nextBVID),
+                    DynamicVisibleDetailPrewarmPolicy.shouldAllowPrewarm(
+                        bvid: nextBVID, alreadyRequested: self.prewarmedDetailBVIDs,
+                        prewarmedCount: self.prewarmedDetailBVIDs.count, environment: PlaybackEnvironment.current)
                 else { continue }
+                if warmedDetailInThisStop > 0 {
+                    try? await Task.sleep(
+                        nanoseconds: DynamicVisibleDetailPrewarmPolicy.visiblePrewarmStepSpacingNanoseconds)
+                    guard !Task.isCancelled, ActivePlaybackCoordinator.shared.currentActivePlayer() == nil,
+                        self.currentlyVisibleVideoBVIDs.contains(nextBVID)
+                    else { continue }
+                }
                 self.prewarmedDetailBVIDs.insert(nextBVID)
+                warmedDetailInThisStop += 1
                 let resolvedDetail: VideoItem?
                 if let cached = await VideoPreloadCenter.shared.cachedDetail(for: nextBVID) {
                     resolvedDetail = cached
@@ -352,6 +373,7 @@ nonisolated enum DynamicVisibleDetailPrewarmPolicy {
                         for: nextBVID, api: api, priority: .utility)
                 }
                 guard !Task.isCancelled, let resolvedDetail,
+                    ActivePlaybackCoordinator.shared.currentActivePlayer() == nil,
                     self.currentlyVisibleVideoBVIDs.contains(nextBVID),
                     let cid = resolvedDetail.cid ?? resolvedDetail.pages?.first?.cid, cid > 0
                 else { continue }
@@ -498,6 +520,9 @@ nonisolated enum DynamicVisibleDetailPrewarmPolicy {
                 preferredQuality: preferredQuality, cdnPreference: cdnPreference)
             for (index, video) in candidates.enumerated() {
                 guard !Task.isCancelled else { return }
+                if await MainActor.run(body: { ActivePlaybackCoordinator.shared.currentActivePlayer() != nil }) {
+                    return
+                }
                 let isPrimary = index == 0
                 await VideoPreloadCenter.shared.preloadPlayInfo(
                     video, api: api, preferredQuality: preferredQuality, cdnPreference: cdnPreference,

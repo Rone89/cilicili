@@ -314,6 +314,7 @@ struct DailyPicksView: View {
             onVideoSelect: launchConfiguration.onVideoSelect,
             onVideoTap: { video in
                 viewModel.markVideoOpened(video)
+                actionStore.preload.pauseVisiblePreload()
                 actionStore.preload.beginPressedPreloadIfNeeded(for: video, context: context)
                 actionStore.mode.openDetail(
                     for: video,

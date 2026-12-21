@@ -1207,6 +1207,10 @@ actor VideoPreloadCenter {
             task.cancel()
             finishDetail(key)
         }
+        for (key, task) in bvidPlayInfoTasks where !key.hasPrefix(keepPrefix) {
+            task.cancel()
+            finishBVIDPlayInfo(key)
+        }
         cancelMediaWarmups(except: video)
         promoteStartupWarmupIfPossible(for: video)
     }

@@ -424,6 +424,7 @@ struct HomeFeedScreenContent: View {
         return HomeFeedContentActions(
             onVideoSelect: feedVideoSelect ?? launchConfiguration.onVideoSelect,
             onVideoTap: { video in
+                actionStore.preload.pauseVisiblePreload()
                 actionStore.preload.beginPressedPreloadIfNeeded(for: video, context: context)
                 viewModel.recordRecommendClick(video)
                 actionStore.mode.openDetail(

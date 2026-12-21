@@ -36,16 +36,18 @@ nonisolated struct PlaybackEnvironment: Sendable {
     }
     nonisolated var preferredForwardBufferDuration: TimeInterval {
         switch networkClass {
-        case .cellular, .constrained: 0.45
-        case .wifi: shouldPreferConservativePlayback ? 0.55 : 1.15
-        case .unknown: shouldPreferConservativePlayback ? 0.55 : 0.9
+        case .constrained: 3.0
+        case .cellular: (isLowPowerModeEnabled || isThermallyConstrained) ? 4.0 : 6.0
+        case .wifi: shouldPreferConservativePlayback ? 5.0 : 10.0
+        case .unknown: shouldPreferConservativePlayback ? 4.5 : 8.0
         }
     }
     nonisolated var separatedTrackForwardBufferDuration: TimeInterval {
         switch networkClass {
-        case .cellular, .constrained: 0.6
-        case .wifi: shouldPreferConservativePlayback ? 0.75 : 1.35
-        case .unknown: shouldPreferConservativePlayback ? 0.75 : 1.0
+        case .constrained: 3.5
+        case .cellular: (isLowPowerModeEnabled || isThermallyConstrained) ? 5.0 : 8.0
+        case .wifi: shouldPreferConservativePlayback ? 6.0 : 12.0
+        case .unknown: shouldPreferConservativePlayback ? 5.0 : 9.0
         }
     }
     nonisolated var startupForwardBufferDuration: TimeInterval {
@@ -55,8 +57,8 @@ nonisolated struct PlaybackEnvironment: Sendable {
         case .cellular, .constrained: 0.14
         }
     }
-    nonisolated var highRateForwardBufferDuration: TimeInterval { shouldPreferConservativePlayback ? 2.0 : 3.2 }
-    nonisolated var maxBufferDuration: TimeInterval { shouldPreferConservativePlayback ? 3.2 : 5.0 }
+    nonisolated var highRateForwardBufferDuration: TimeInterval { shouldPreferConservativePlayback ? 10.0 : 18.0 }
+    nonisolated var maxBufferDuration: TimeInterval { shouldPreferConservativePlayback ? 12.0 : 24.0 }
     nonisolated var preferredPlayURLStartupGrace: UInt64 {
         switch networkClass {
         case .wifi: 180_000_000
