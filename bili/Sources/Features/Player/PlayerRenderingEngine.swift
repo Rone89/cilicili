@@ -1370,6 +1370,21 @@ enum PlayerPerformanceCopyTextFormatter {
     nonisolated static let startupSchedulerDiagnosticPartLimit = 10
     nonisolated static let persistDebounceNanoseconds: UInt64 = 3_000_000_000
     private static let persistedSessionsKey = "cc.bili.player.performance.sessions.v2"
+    private static let persistedSessionsBuildKey = "cc.bili.player.performance.sessions.build.v1"
+    private nonisolated static var currentBuildVersion: String? {
+        (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+    nonisolated static func shouldAcceptPersistedSessions(
+        persistedBuildVersion: String?, currentBuildVersion: String?
+    ) -> Bool {
+        guard let current = currentBuildVersion?.trimmingCharacters(in: .whitespacesAndNewlines), !current.isEmpty else {
+            return true
+        }
+        guard let persisted = persistedBuildVersion?.trimmingCharacters(in: .whitespacesAndNewlines), !persisted.isEmpty
+        else { return false }
+        return persisted == current
+    }
     private static let persistedSessionMaxAge: TimeInterval = 7 * 24 * 60 * 60
     private static let performanceOverlayEnabledKey = "cc.bili.playback.performanceOverlayEnabled.v1"
     private(set) var events: [PlayerPerformanceEvent] = []
@@ -1487,6 +1502,9 @@ enum PlayerPerformanceCopyTextFormatter {
         sessions.removeAll()
         sessionsByID.removeAll()
         UserDefaults.standard.removeObject(forKey: Self.persistedSessionsKey)
+        if let build = Self.currentBuildVersion, !build.isEmpty {
+            UserDefaults.standard.set(build, forKey: Self.persistedSessionsBuildKey)
+        }
         updates.send(PlayerPerformanceStoreUpdate(metricsID: nil))
     }
     private nonisolated static func hasStartupSample(_ session: PlayerPerformanceSession) -> Bool {
@@ -1780,6 +1798,17 @@ enum PlayerPerformanceCopyTextFormatter {
         return chunks
     }
     private func loadPersistedSessions() {
+        let currentBuild = Self.currentBuildVersion
+        let persistedBuild = UserDefaults.standard.string(forKey: Self.persistedSessionsBuildKey)
+        guard Self.shouldAcceptPersistedSessions(
+            persistedBuildVersion: persistedBuild, currentBuildVersion: currentBuild)
+        else {
+            UserDefaults.standard.removeObject(forKey: Self.persistedSessionsKey)
+            if let currentBuild, !currentBuild.isEmpty {
+                UserDefaults.standard.set(currentBuild, forKey: Self.persistedSessionsBuildKey)
+            }
+            return
+        }
         guard let data = UserDefaults.standard.data(forKey: Self.persistedSessionsKey),
             let persisted = try? JSONDecoder.bili.decode([PlayerPerformanceSession].self, from: data) else { return }
         let cutoff = Date().addingTimeInterval(-Self.persistedSessionMaxAge)
@@ -1804,6 +1833,9 @@ enum PlayerPerformanceCopyTextFormatter {
             guard !Task.isCancelled, let self, self.persistGeneration == generation else { return }
             self.hasPendingPersistence = false
             let persistedSessions = self.sanitizedSessionsForPersistence()
+            if let build = Self.currentBuildVersion, !build.isEmpty {
+                UserDefaults.standard.set(build, forKey: Self.persistedSessionsBuildKey)
+            }
             await PlayerPerformanceSessionPersistenceWriter.shared.persist(
                 persistedSessions, forKey: Self.persistedSessionsKey)
             if !Task.isCancelled, self.persistGeneration == generation { self.persistTask = nil }
@@ -1815,6 +1847,9 @@ enum PlayerPerformanceCopyTextFormatter {
         persistTask = nil
         hasPendingPersistence = false
         persistGeneration &+= 1
+        if let build = Self.currentBuildVersion, !build.isEmpty {
+            UserDefaults.standard.set(build, forKey: Self.persistedSessionsBuildKey)
+        }
         PlayerPerformanceSessionPersistenceWriter.persistSynchronously(
             sanitizedSessionsForPersistence(), forKey: Self.persistedSessionsKey)
     }

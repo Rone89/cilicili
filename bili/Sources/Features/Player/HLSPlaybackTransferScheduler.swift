@@ -156,8 +156,10 @@ nonisolated final class HLSTransferPaceMeter: @unchecked Sendable {
         let floorMs: Double
         switch environment.networkClass {
         case .wifi: floorMs = (snapshot.isStartupPending || snapshot.isSeeking) ? 150 : 320
-        case .unknown: floorMs = (snapshot.isStartupPending || snapshot.isSeeking) ? 240 : 340
-        case .cellular: floorMs = 520
+        case .unknown: floorMs = (snapshot.isStartupPending || snapshot.isSeeking) ? 200 : 340
+        case .cellular:
+            let isConstrainedCellular = environment.isLowPowerModeEnabled || environment.isThermallyConstrained
+            floorMs = (!isConstrainedCellular && (snapshot.isStartupPending || snapshot.isSeeking)) ? 320 : 520
         case .constrained: floorMs = 640
         }
         let baseMs = max(Double(baseDelayNanoseconds) / 1_000_000.0, floorMs)
@@ -210,6 +212,16 @@ nonisolated final class HLSTransferPaceMeter: @unchecked Sendable {
             let isCellularOrConstrained =
                 environment.networkClass == .cellular || environment.networkClass == .constrained
             if hasAlternateSource {
+                if snapshot.isStartupPending,
+                    !environment.isLowPowerModeEnabled,
+                    !environment.isThermallyConstrained
+                {
+                    switch environment.networkClass {
+                    case .wifi, .unknown: return 0.85
+                    case .cellular: return 1.35
+                    case .constrained: return 2.2
+                    }
+                }
                 return isCellularOrConstrained ? 2.2 : 1.5
             }
             return isCellularOrConstrained ? 2.8 : 2.0

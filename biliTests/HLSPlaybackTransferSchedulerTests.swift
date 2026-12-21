@@ -137,10 +137,26 @@ final class HLSPlaybackTransferSchedulerTests: XCTestCase {
             baseDelayNanoseconds: 260_000_000, environment: wifiEnv, snapshot: startupSnap)
         XCTAssertEqual(fastWifiAdaptive, 150_000_000)
 
-        // Cellular respects its >= 520ms floor even when recent transfers were fast.
+        // Normal cellular startup honors the 320ms startup hedge base while low-power/steady-state keeps 520ms.
         let cellAdaptive = meter.adaptiveHedgeDelayNanoseconds(
             baseDelayNanoseconds: 520_000_000, environment: cellularEnv, snapshot: startupSnap)
         XCTAssertEqual(cellAdaptive, 520_000_000)
+        let cellStartup320 = meter.adaptiveHedgeDelayNanoseconds(
+            baseDelayNanoseconds: 320_000_000, environment: cellularEnv, snapshot: startupSnap)
+        XCTAssertEqual(cellStartup320, 320_000_000)
+        let lowPowerCellularEnv = PlaybackEnvironment(
+            networkClass: .cellular, isLowPowerModeEnabled: true, isThermallyConstrained: false,
+            thermalPressure: .nominal)
+        XCTAssertEqual(
+            meter.adaptiveHedgeDelayNanoseconds(
+                baseDelayNanoseconds: 320_000_000, environment: lowPowerCellularEnv, snapshot: startupSnap),
+            520_000_000)
+        let steadySnapForCell = HLSPlaybackTransferSnapshot(
+            bufferAheadSeconds: 3.0, playbackRate: 1.0, isSeeking: false, isStartupPending: false, updatedAt: 0)
+        XCTAssertEqual(
+            meter.adaptiveHedgeDelayNanoseconds(
+                baseDelayNanoseconds: 320_000_000, environment: cellularEnv, snapshot: steadySnapForCell),
+            520_000_000)
 
         // Healthy buffer (20s) must NOT trigger mid-stream slowdown switch if projected to finish in 6s.
         let healthySnap = HLSPlaybackTransferSnapshot(
@@ -168,13 +184,13 @@ final class HLSPlaybackTransferSchedulerTests: XCTestCase {
         let meter = HLSTransferPaceMeter()
         let startupSnap = HLSPlaybackTransferSnapshot.startupDefault
 
-        // Urgent startup stall window uses 1.5s on Wi-Fi with alternate CDN (2.0s single-source),
-        // and 2.2s on cellular (2.8s single-source) so cold TLS/TTFB handshakes do not abort every mirror.
+        // Urgent startup stall window uses 0.85s on Wi-Fi with alternate CDN (2.0s single-source),
+        // and 1.35s on normal cellular (2.8s single-source), while post-startup seeks keep 1.5s / 2.2s.
         XCTAssertEqual(
             meter.midStreamStallTimeoutSeconds(
                 rangeLength: 1_536 * 1024, hasAlternateSource: true,
                 snapshot: startupSnap, environment: wifiEnv),
-            1.5, accuracy: 0.001)
+            0.85, accuracy: 0.001)
         XCTAssertEqual(
             meter.midStreamStallTimeoutSeconds(
                 rangeLength: 1_536 * 1024, hasAlternateSource: false,
@@ -184,12 +200,24 @@ final class HLSPlaybackTransferSchedulerTests: XCTestCase {
             meter.midStreamStallTimeoutSeconds(
                 rangeLength: 1_536 * 1024, hasAlternateSource: true,
                 snapshot: startupSnap, environment: cellularEnv),
-            2.2, accuracy: 0.001)
+            1.35, accuracy: 0.001)
         XCTAssertEqual(
             meter.midStreamStallTimeoutSeconds(
                 rangeLength: 1_536 * 1024, hasAlternateSource: false,
                 snapshot: startupSnap, environment: cellularEnv),
             2.8, accuracy: 0.001)
+        let seekSnap = HLSPlaybackTransferSnapshot(
+            bufferAheadSeconds: 4.0, playbackRate: 1.0, isSeeking: true, isStartupPending: false, updatedAt: 0)
+        XCTAssertEqual(
+            meter.midStreamStallTimeoutSeconds(
+                rangeLength: 1_536 * 1024, hasAlternateSource: true,
+                snapshot: seekSnap, environment: wifiEnv),
+            1.5, accuracy: 0.001)
+        XCTAssertEqual(
+            meter.midStreamStallTimeoutSeconds(
+                rangeLength: 1_536 * 1024, hasAlternateSource: true,
+                snapshot: seekSnap, environment: cellularEnv),
+            2.2, accuracy: 0.001)
 
         // Without a proven fast Wi-Fi baseline, don't prematurely abort below 1.0s on high-RTT/slow links.
         XCTAssertFalse(

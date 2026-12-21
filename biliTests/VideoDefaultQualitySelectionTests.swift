@@ -242,6 +242,29 @@ final class VideoDefaultQualitySelectionTests: H264PlaybackTestCase {
             quality: 80, responseQuality: 116, declaredQualities: [112, 80, 64], frameRate: "30")
         XCTAssertFalse(BiliAPIClient.canUsePiliPlusCompatibilityResponse(data, requestedQuality: 116))
     }
+    func testPiliPlusCompatibilityRescueSkipsRedundantQ80QueryWhenBaseAlreadyReturnedPlayableQ80() throws {
+        let q80Data = try playURLDataWithVideo(
+            quality: 80, responseQuality: 80, declaredQualities: [112, 80, 64], frameRate: "30")
+        let q32Data = try advertisedHighQualityWithOnlyLowQualityMedia()
+        XCTAssertTrue(
+            BiliAPIClient.shouldRunPiliPlusCompatibilityRescueQuery(
+                after: BiliAPIError.emptyPlayURL, rescueQuality: 80))
+        XCTAssertTrue(
+            BiliAPIClient.shouldRunPiliPlusCompatibilityRescueQuery(
+                after: BiliAPIClient.TargetQualityUnavailableError(
+                    requestedQuality: 116, fallbackQuality: 32, fallbackData: q32Data),
+                rescueQuality: 80))
+        XCTAssertFalse(
+            BiliAPIClient.shouldRunPiliPlusCompatibilityRescueQuery(
+                after: BiliAPIClient.TargetQualityUnavailableError(
+                    requestedQuality: 116, fallbackQuality: 80, fallbackData: q80Data),
+                rescueQuality: 80))
+        XCTAssertTrue(q80Data.shouldRefetchForPreferredQuality(112))
+        let stamped = q80Data.withVerifiedUnavailableAboveQuality(80)
+        XCTAssertFalse(stamped.shouldRefetchForPreferredQuality(116))
+        XCTAssertFalse(stamped.shouldRefetchForPreferredQuality(112))
+        XCTAssertFalse(stamped.shouldRefetchForPreferredQuality(80))
+    }
     func testAuthoritativeFallbackUsesTheNextLowerQualityWhenPresent() throws {
         let data = try playURLDataWithVideo(quality: 112, declaredQualities: [112, 80], frameRate: "30")
         XCTAssertTrue(

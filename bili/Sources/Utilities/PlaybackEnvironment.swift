@@ -707,7 +707,7 @@ nonisolated enum PlayableFallbackDeadlineExperiment {
     static let storageKey = "cc.bili.playback.playableFallbackDeadlineExperimentEnabled.v1"
     static let defaultIsEnabled = true
     static let strategyKey = "piliPlusPlayableFallbackDeadlineV1"
-    static let fullFallbackGraceNanoseconds: UInt64 = 650_000_000
+    static let fullFallbackGraceNanoseconds: UInt64 = 280_000_000
     static func stored(in userDefaults: UserDefaults = .standard) -> Bool {
         userDefaults.object(forKey: storageKey) as? Bool ?? defaultIsEnabled
     }

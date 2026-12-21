@@ -1338,7 +1338,7 @@ final class VideoStartupP0OptimizationTests: XCTestCase {
         XCTAssertFalse(VideoPreloadCenter.allowsMetadataOnlyPreload(environment: lowPowerCellular))
         XCTAssertFalse(VideoPreloadCenter.allowsMetadataOnlyPreload(environment: constrained))
 
-        XCTAssertEqual(LocalHLSBridge.startupHedgeDelayNanoseconds(for: wifi), 260_000_000)
+        XCTAssertEqual(LocalHLSBridge.startupHedgeDelayNanoseconds(for: wifi), 190_000_000)
         XCTAssertEqual(LocalHLSBridge.startupHedgeDelayNanoseconds(for: normalCellular), 320_000_000)
         XCTAssertEqual(LocalHLSBridge.startupHedgeDelayNanoseconds(for: lowPowerCellular), 520_000_000)
         XCTAssertEqual(LocalHLSBridge.startupHedgeDelayNanoseconds(for: constrained), 620_000_000)
@@ -1486,5 +1486,57 @@ final class VideoStartupP0OptimizationTests: XCTestCase {
         homePreload.resumeVisiblePreloadIfNeeded(context: context)
         XCTAssertFalse(homePreload.isPausedForTesting)
         homePreload.pauseVisiblePreload()
+    }
+
+    @MainActor func testCrossBuildPerformanceSessionIsolationAndVerifiedCeilingPreloadHit() async throws {
+        XCTAssertFalse(
+            PlayerPerformanceStore.shouldAcceptPersistedSessions(
+                persistedBuildVersion: nil, currentBuildVersion: "1121"))
+        XCTAssertFalse(
+            PlayerPerformanceStore.shouldAcceptPersistedSessions(
+                persistedBuildVersion: "1120", currentBuildVersion: "1121"))
+        XCTAssertTrue(
+            PlayerPerformanceStore.shouldAcceptPersistedSessions(
+                persistedBuildVersion: "1121", currentBuildVersion: "1121"))
+        XCTAssertTrue(
+            PlayerPerformanceStore.shouldAcceptPersistedSessions(
+                persistedBuildVersion: nil, currentBuildVersion: nil))
+
+        let center = VideoPreloadCenter()
+        let cappedJSON = """
+        {
+          "quality": 80,
+          "accept_quality": [116, 112, 80, 64],
+          "accept_description": ["1080P60", "1080P+", "1080P", "720P"],
+          "dash": {
+            "duration": 120,
+            "video": [
+              {"id": 80, "baseUrl": "https://upos-sz-mirrorcos.bilivideo.com/v80-av1.m4s", "bandwidth": 1600000, "codecs": "av01.0.08M.08.0.110.01.01.01.0", "codecid": 13, "frameRate": "30"},
+              {"id": 80, "baseUrl": "https://upos-sz-mirrorcos.bilivideo.com/v80-avc.m4s", "bandwidth": 1800000, "codecs": "avc1.640028", "codecid": 7, "frameRate": "30"}
+            ],
+            "audio": [
+              {"id": 30280, "baseUrl": "https://upos-sz-mirrorcos.bilivideo.com/a.m4s", "bandwidth": 192000, "codecs": "mp4a.40.2"}
+            ]
+          }
+        }
+        """
+        let rawData = try JSONDecoder.bili.decode(PlayURLData.self, from: Data(cappedJSON.utf8))
+        XCTAssertTrue(rawData.shouldRefetchForPreferredQuality(116))
+        let verifiedData = rawData.withVerifiedUnavailableAboveQuality(80)
+        XCTAssertFalse(verifiedData.shouldRefetchForPreferredQuality(116))
+
+        await center.store(
+            verifiedData, bvid: "BV1GX851121", cid: 30303, page: nil, preferredQuality: 116,
+            targetPreferredQuality: 116, cdnPreference: .automatic, warmsMedia: false)
+        let peeked = center.peekStartupPlayURL(for: "BV1GX851121", cid: 30303, page: nil, preferredQuality: 116)
+        XCTAssertEqual(peeked?.kind, .cache)
+        XCTAssertEqual(peeked?.data.highestPlayableQuality, 80)
+        let missesPreferred = await center.cachedPlayURLMissingPreferredQuality(
+            for: "BV1GX851121", cid: 30303, page: nil, preferredQuality: 116)
+        XCTAssertFalse(missesPreferred)
+        XCTAssertTrue(
+            VideoDetailViewModel.canAcceptCachedPlayURLForStartup(
+                data: verifiedData, variants: verifiedData.playVariants, requestedQuality: 116,
+                requiresExactRequestedQuality: false))
     }
 }

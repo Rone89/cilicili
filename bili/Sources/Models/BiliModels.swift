@@ -1128,24 +1128,39 @@ nonisolated struct PlayURLData: Decodable, Sendable {
     let supportFormats: [PlaySupportFormat]?
     let lastPlayTime: TimeInterval?
     let lastPlayCID: Int?
+    var verifiedUnavailableAboveQuality: Int? = nil
     enum CodingKeys: String, CodingKey {
         case code, message, durl, dash, quality, acceptQuality = "accept_quality"
         case acceptDescription = "accept_description", supportFormats = "support_formats"
         case lastPlayTime = "last_play_time", lastPlayCID = "last_play_cid"
     }
+    nonisolated func withVerifiedUnavailableAboveQuality(_ maxQuality: Int) -> PlayURLData {
+        var copy = self
+        copy.verifiedUnavailableAboveQuality =
+            verifiedUnavailableAboveQuality.map { min($0, maxQuality) } ?? maxQuality
+        return copy
+    }
     nonisolated func mergingPlayableStreams(from other: PlayURLData) -> PlayURLData {
-        PlayURLData(code: code ?? other.code, message: message ?? other.message, durl: durl ?? other.durl,
+        var merged = PlayURLData(code: code ?? other.code, message: message ?? other.message, durl: durl ?? other.durl,
             dash: dash?.mergingStreams(from: other.dash) ?? other.dash,
             quality: durl == nil && other.durl != nil ? (other.quality ?? quality) : (quality ?? other.quality),
             acceptQuality: mergedQualities(primary: acceptQuality, secondary: other.acceptQuality),
             acceptDescription: mergedDescriptions(metadata: other),
             supportFormats: mergedSupportFormats(primary: supportFormats, secondary: other.supportFormats),
             lastPlayTime: lastPlayTime ?? other.lastPlayTime, lastPlayCID: lastPlayCID ?? other.lastPlayCID)
+        let mergedHighest = merged.highestPlayableQuality ?? 0
+        if let ceiling = verifiedUnavailableAboveQuality ?? other.verifiedUnavailableAboveQuality,
+            mergedHighest <= ceiling
+        {
+            merged.verifiedUnavailableAboveQuality = ceiling
+        }
+        return merged
     }
     nonisolated func removingHistoryMetadata() -> PlayURLData {
         PlayURLData(
             code: code, message: message, durl: durl, dash: dash, quality: quality, acceptQuality: acceptQuality,
-            acceptDescription: acceptDescription, supportFormats: supportFormats, lastPlayTime: nil, lastPlayCID: nil)
+            acceptDescription: acceptDescription, supportFormats: supportFormats, lastPlayTime: nil, lastPlayCID: nil,
+            verifiedUnavailableAboveQuality: verifiedUnavailableAboveQuality)
     }
     nonisolated func resumeTime(duration: TimeInterval?,
         minimumProgress: TimeInterval = TimeInterval(LibraryStore.defaultPlaybackHistorySyncThresholdSeconds)
@@ -1275,6 +1290,9 @@ nonisolated struct PlayURLData: Decodable, Sendable {
     }
     nonisolated func shouldRefetchForPreferredQuality(_ quality: Int) -> Bool {
         guard playVariants.contains(where: \.isPlayable), !hasPlayableMediaQuality(quality) else { return false }
+        if let verifiedCeiling = verifiedUnavailableAboveQuality, quality > verifiedCeiling {
+            return false
+        }
         return advertisedQualities.isEmpty || advertisedQualities.contains(quality)
     }
     nonisolated var playVariants: [PlayVariant] { playVariants(cdnPreference: .automatic) }

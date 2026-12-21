@@ -6382,11 +6382,11 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
         for environment: PlaybackEnvironment = .current
     ) -> UInt64 {
         switch environment.networkClass {
-        case .wifi: return 260_000_000
+        case .wifi: return 190_000_000
         case .cellular: return (environment.isLowPowerModeEnabled || environment.isThermallyConstrained)
             ? 520_000_000 : 320_000_000
         case .constrained: return 620_000_000
-        case .unknown: return 320_000_000
+        case .unknown: return 260_000_000
         }
     }
     nonisolated private static var startupHedgeDelayNanoseconds: UInt64 {
@@ -6479,7 +6479,7 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
         #endif
         let transferSnapshot = playbackTransferSnapshot()
         let adaptiveHedgeDelay = HLSTransferPaceMeter.shared.adaptiveHedgeDelayNanoseconds(
-            baseDelayNanoseconds: Self.startupHedgeDelayNanoseconds,
+            baseDelayNanoseconds: Self.startupHedgeDelayNanoseconds(for: environment),
             environment: environment,
             snapshot: transferSnapshot)
         let result = try await HLSRemoteRangeStreamer.streamHedged(
@@ -6630,7 +6630,7 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
         let result: HLSRemoteRangeStreamer.StreamResult
         if allowsStartupHedge {
             let adaptiveHedgeDelay = HLSTransferPaceMeter.shared.adaptiveHedgeDelayNanoseconds(
-                baseDelayNanoseconds: Self.startupHedgeDelayNanoseconds,
+                baseDelayNanoseconds: Self.startupHedgeDelayNanoseconds(for: environment),
                 environment: environment,
                 snapshot: transferSnapshot)
             result = try await HLSRemoteRangeStreamer.streamPrefetchedWithHedge(
