@@ -618,7 +618,7 @@ actor VideoPreloadCenter {
                 return nil
             }
         }
-        return try? await task.value
+        return try? await PendingTaskDeadline.awaitCancellable(task)
     }
     private func cachedOrPendingBVIDPlayInfo(for bvid: String, preferredQuality: Int?,
         maximumPendingWait: UInt64? = nil) async -> PlayURLData? {
@@ -631,7 +631,7 @@ actor VideoPreloadCenter {
                     guard maximumPendingWait > 0, await PendingTaskDeadline.finishes(task, within: maximumPendingWait)
                     else { return nil }
                 }
-                return await task.value
+                return await PendingTaskDeadline.awaitCancellable(task) ?? nil
             }
         }
         return nil
@@ -813,7 +813,7 @@ actor VideoPreloadCenter {
         if let cached = cachedDetail(for: bvid) { return cached }
         if let task = detailTasks[bvid] {
             if priority == .userInitiated { detailTaskUserInitiatedFlags[bvid] = true }
-            return try await task.value
+            return try await PendingTaskDeadline.awaitCancellable(task)
         }
         detailTaskUserInitiatedFlags[bvid] = priority == .userInitiated
         let task = Task(priority: priority) { [bvid] in
@@ -826,7 +826,7 @@ actor VideoPreloadCenter {
             return detail
         }
         detailTasks[bvid] = task
-        return try await task.value
+        return try await PendingTaskDeadline.awaitCancellable(task)
     }
     func storeDetail(_ detail: VideoItem) {
         guard !detail.bvid.isEmpty else { return }

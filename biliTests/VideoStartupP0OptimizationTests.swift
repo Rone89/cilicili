@@ -926,4 +926,40 @@ final class VideoStartupP0OptimizationTests: XCTestCase {
         XCTAssertEqual(DynamicVisibleDetailPrewarmPolicy.maxDetailPrewarmPerStop, 4)
         XCTAssertGreaterThanOrEqual(DynamicVisibleDetailPrewarmPolicy.visiblePrewarmStepSpacingNanoseconds, 150_000_000)
     }
+
+    func testAwaitCancellableDoesNotBlockTaskGroupOnHungUnstructuredTask() async {
+        // An unstructured shared Task sleeping 10s must NEVER stall a `withTaskGroup`
+        // once a sibling wins and `group.cancelAll()` runs.
+        let hungSharedTask = Task<String, Error> {
+            try await Task.sleep(nanoseconds: 10_000_000_000)
+            return "hung"
+        }
+        defer { hungSharedTask.cancel() }
+
+        let fastSharedTask = Task<String?, Never> {
+            try? await Task.sleep(nanoseconds: 15_000_000)
+            return "fast"
+        }
+        defer { fastSharedTask.cancel() }
+
+        let startedAt = CACurrentMediaTime()
+        let winner: String? = await withTaskGroup(of: String?.self) { group in
+            group.addTask {
+                try? await PendingTaskDeadline.awaitCancellable(hungSharedTask)
+            }
+            group.addTask {
+                await PendingTaskDeadline.awaitCancellable(fastSharedTask) ?? nil
+            }
+            for await value in group {
+                if let value {
+                    group.cancelAll()
+                    return value
+                }
+            }
+            return nil
+        }
+        let elapsedSeconds = CACurrentMediaTime() - startedAt
+        XCTAssertEqual(winner, "fast")
+        XCTAssertLessThan(elapsedSeconds, 0.5, "withTaskGroup must return immediately after fast winner without waiting for hung unstructured task")
+    }
 }

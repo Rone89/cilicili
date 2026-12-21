@@ -17,6 +17,29 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.3）
 
+### 本轮更新（2026-12-21：修复部分视频打开卡很久 —— 无 `cid` 并发竞速即时取消、流式首片多 CDN 对冲、Standby 转正首帧看门狗与切视频详情耗时误报，Build 1109）
+- **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1109`。
+- **已实现改动**（针对 Build `1108` 真机验收结果——「播一会卡一会」已未复现、总首帧 P50 降至 `342ms`，但仍有部分视频打开卡很久且切视频后出现 `详情加载 15050ms` 误报）：
+  1. **修复无 `cid` 并发竞速被非结构化共享 `Task` 拖成 `max(detail, webpage)` 的长卡死**（`PlaybackEnvironment.swift`、`BiliAPIClient+VideoPlayback.swift`、`PerformanceServices.swift`、`VideoDetailViewModel.swift`）：
+     - 在 `PendingTaskDeadline` 新增 `awaitCancellable(_ task: Task<Value, Error>)` 与 `awaitCancellable(_ task: Task<Value, Never>)`，基于 `PendingTaskWaiter` + `withTaskCancellationHandler` 让竞速调用方在收到 `group.cancelAll()` 后于 `<1ms` 内立刻退出等待，同时保留底层共享缓存任务继续完成。
+     - `BiliAPIClient.coalescedVideoDetail` 将 `clearVideoContentDetailTask` 收敛进共享任务内 `defer` 并改用 `Self.awaitSharedTask(task)`；`VideoPreloadCenter` 的 `detail(for:api:priority:)`、`cachedOrPendingDetail` 与 `cachedOrPendingBVIDPlayInfo` 全面改用 `PendingTaskDeadline.awaitCancellable`。
+     - `VideoDetailViewModel.loadMissingCIDDetailOrWebPageFastStart()` 同步修复某一条分支快速 `.detail(.failure)` 不会误截断仍在竞速中的 `.webpageFastStart`，使无 `cid` 竞速真正按 `min(detail, webpage)` 立即返回首胜者，彻底消除慢分支挂起 `4s–20s` 拖死整个 `withTaskGroup` 的问题。
+  2. **为流式预拉 `segment-0.m4s` 补齐多 CDN 对冲救援**（`HLSRemoteRangeStreaming.swift`、`AVPlayerHLSBridgeEngine.swift`）：
+     - 新增 `HLSRemoteRangeStreamer.streamPrefetchedWithHedge(...)`（含 `prepareTransportCandidate` / `finishTransportCandidate`）：当主 CDN 正常快速返回时继续 0ms 无缝接管且 0 额外备用请求；若预拉命中的主 CDN 节点发慢或假死，则在剩余对冲窗口（Wi-Fi `<= 260ms` / 蜂窝 `<= 520ms`）自动拉起备用 CDN 竞速接管、取消挂起主连接并将慢节点记入 `stalledURLs` 供后续规避。
+     - `AVPlayerHLSBridgeEngine.streamPrefetchedStartupRange` 在存在 `alternateURLs` 且处于 Wi-Fi / 正常蜂窝网络时自动切换至 `streamPrefetchedWithHedge`，解除 Build `1106` 流式预拉对单一主 CDN 节点的锁定。
+  3. **Standby 转正挂载前补齐首帧恢复看门狗**（`PlayerStateViewModel.swift`）：
+     - 在 `promoteFromStandbyPrewarm` 的 `surfaceView == nil` 分支（详情页先于 SwiftUI 视图挂载消费 Standby 时必经路径）显式调用 `schedulePlaybackRecoveryWatchdog(reason: .firstFrame)`，防止预热 `AVPlayerItem` 状态已为 `.readyToPlay` 时因 `itemReadinessTimeout` 已取消而缺少首帧超时换线兜底。
+  4. **修复切视频后 `详情加载` 误算前一条视频停留时长（`15050ms`）的统计 Bug**（`VideoDetailEpisodeAndPageSelection.swift`、`VideoDetailPlaybackRecoveryAndResume.swift`）：
+     - `applySwitchedVideoContent` 切视频时重置 `detailLoadStartTime`、`detailLoadElapsedMilliseconds`、`didRecordDetailLoadedEvent` 与 `didInferSelectedCIDFromWebPage`；`recordStartupPlaybackMetrics` 优先使用 `detailLoadElapsedMilliseconds ?? elapsedMilliseconds(since: detailLoadStartTime)`。
+  5. **新增 3 项确定性回归单元测试**（`biliTests/VideoStartupP0OptimizationTests.swift`、`biliTests/HLSPlaybackTransferSchedulerTests.swift`）：
+     - `testAwaitCancellableDoesNotBlockTaskGroupOnHungUnstructuredTask`
+     - `testPrefetchedStreamWithHedgeHandsOffFastPrimaryWithZeroAlternateRequests`
+     - `testPrefetchedStreamWithHedgeRescuesHungPrimaryViaAlternateCDNWithinHedgeWindow`
+- **已验证结果**（共享 `Xcode-27` 缓存）：
+  - **单元测试**（`iPhone Duo`，iOS 27.1，`04780036-FD65-4893-BEC1-1401DD821C06`）：6 组共 **109/109 PASSED**（`EXIT=0`，`** TEST SUCCEEDED **`）：`VideoStartupP0OptimizationTests`（30/30）、`PlaybackStartupRequestSchedulingTests`（30/30）、`HLSPlaybackTransferSchedulerTests`（17/17）、`PlayerSpeedBoostPolicyTests`（12/12）、`RealDeviceTop3OptimizationsTests`（10/10）、`P0PerformanceAndDiagnosticsTests`（10/10）。
+  - **真机 Release 构建与无线安装**（`RCe2027`，`iPhone 18 Pro Max`，`00008160-001C311028434036`）：无签名 Release `iphoneos` 编译通过（`BUILD_EXIT=0`），使用 `~/Desktop/18pm证书`（`G933USCY46`）保留原包名 `nsk-1695.v-team.cn` 重签并通过 `codesign --verify --deep --strict` 校验，已原地无线安装并拉起 `cilicili 2.2.3 (1109)`。
+- **待设备验收**：在真机 `RCe2027` 重置开发者诊断统计后，重点测试从动态 / 搜索 / UP 空间 / 收藏夹打开无 `cid` 视频、连续切换相关推荐视频以及 Wi-Fi / 蜂窝跨节点起播，确认打开长卡死现象消失且切视频后不再出现十几秒的 `详情加载` 误报。
+
 ### 本轮更新（2026-12-21：修复播中周期性卡顿 —— 稳态缓冲余量、稳态恢复播放策略、本地单流去限流与播中预热让路，Build 1108）
 - **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1108`。
 - **已实现改动**（针对 Build `1107` 真机反馈的「播一会卡一会」与偶发 `4.2s` 异常起播，同时保留 Build `1107` 的 `Standby 64%` / `不匹配=0` / `PlayURL P50 43ms` 收益）：

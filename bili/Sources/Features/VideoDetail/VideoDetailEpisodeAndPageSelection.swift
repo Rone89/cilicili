@@ -1481,6 +1481,10 @@ extension VideoDetailViewModel {
         cancelBackgroundTasks()
         detail = video
         selectedCID = targetCID
+        detailLoadStartTime = nil
+        detailLoadElapsedMilliseconds = nil
+        didRecordDetailLoadedEvent = false
+        didInferSelectedCIDFromWebPage = false
         hasResolvedDetailMetadata = true
         manuallySelectedPageCID = nil
         didResolveCloudHistoryResume = didResolveResume

@@ -745,6 +745,36 @@ nonisolated enum PendingTaskDeadline {
         }
         return try await operationTask.value
     }
+    /// Awaits an unstructured shared throwing `Task` while returning `CancellationError`
+    /// immediately if the caller is cancelled (without cancelling the shared task itself).
+    static func awaitCancellable<Value: Sendable>(_ task: Task<Value, Error>) async throws -> Value {
+        try Task.checkCancellation()
+        let waiter = PendingTaskWaiter<Value>()
+        let bridge = Task(priority: .utility) {
+            do { waiter.succeed(try await task.value) } catch { waiter.fail(error) }
+        }
+        return try await withTaskCancellationHandler {
+            try await waiter.value()
+        } onCancel: {
+            bridge.cancel()
+            waiter.fail(CancellationError())
+        }
+    }
+    /// Awaits an unstructured shared non-throwing `Task` while returning `nil`
+    /// immediately if the caller is cancelled (without cancelling the shared task itself).
+    static func awaitCancellable<Value: Sendable>(_ task: Task<Value, Never>) async -> Value? {
+        guard !Task.isCancelled else { return nil }
+        let waiter = PendingTaskWaiter<Value>()
+        let bridge = Task(priority: .utility) {
+            waiter.succeed(await task.value)
+        }
+        return try? await withTaskCancellationHandler {
+            try await waiter.value()
+        } onCancel: {
+            bridge.cancel()
+            waiter.fail(CancellationError())
+        }
+    }
 }
 
 nonisolated enum NativePlaybackControlsExperiment {

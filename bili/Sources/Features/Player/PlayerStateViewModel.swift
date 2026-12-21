@@ -2329,6 +2329,7 @@ enum PlayerScrubInteractionSource: String, Sendable {
                     engine.play()
                     engine.setPlaybackRate(playbackRate.rawValue)
                     refreshPlaybackState()
+                    schedulePlaybackRecoveryWatchdog(reason: .firstFrame)
                 }
             } else {
                 engine.setTemporaryAudioSuppressed(false)

@@ -6520,18 +6520,44 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
             let onFirstByteReceived: (@Sendable (URL, Int, Double, CFTimeInterval) -> Void)? = nil
         #endif
         let alternateURLs = sourceURLs.filter { $0 != prefetched.sourceURL }
-        let handoffTransport = HLSStartupPrefetchedLegTransport(initialStream: prefetched.stream)
-        let result = try await HLSRemoteRangeStreamer.stream(
-            range: range, from: prefetched.sourceURL, fallbackURLs: alternateURLs, headers: headers,
-            responseHeader: responseHeader, connection: connection, cacheLimit: Self.maxStreamingCacheBytes,
-            startupChunkSize: startupChunkSize(for: request.path, transform: transform), transform: transform,
-            closesConnection: closesConnection, transferSnapshot: transferSnapshot, environment: environment,
-            transport: handoffTransport, initialLegStartedAt: prefetched.startedAt,
-            onFirstByteReceived: onFirstByteReceived) { bytes in
-            await HLSProxyStartupMetrics.shared.record(
-                metricsID: startupMetricsID, path: request.path, bytes: bytes,
-                elapsedMilliseconds: PlayerMetricsLog.elapsedMilliseconds(since: claimTime),
-                source: "startupStreamPrefetch")
+        let allowsStartupHedge =
+            !alternateURLs.isEmpty
+            && (!environment.shouldPreferConservativePlayback
+                || LocalHLSBridge.allowsCellularStartupTailRescue(environment: environment))
+        let result: HLSRemoteRangeStreamer.StreamResult
+        if allowsStartupHedge {
+            let adaptiveHedgeDelay = HLSTransferPaceMeter.shared.adaptiveHedgeDelayNanoseconds(
+                baseDelayNanoseconds: Self.startupHedgeDelayNanoseconds,
+                environment: environment,
+                snapshot: transferSnapshot)
+            result = try await HLSRemoteRangeStreamer.streamPrefetchedWithHedge(
+                prefetchedStream: prefetched.stream, prefetchedURL: prefetched.sourceURL,
+                prefetchedStartedAt: prefetched.startedAt, alternateURLs: alternateURLs, range: range,
+                headers: headers, responseHeader: responseHeader, connection: connection,
+                cacheLimit: Self.maxStreamingCacheBytes,
+                startupChunkSize: startupChunkSize(for: request.path, transform: transform), transform: transform,
+                closesConnection: closesConnection, hedgeDelayNanoseconds: adaptiveHedgeDelay,
+                transferSnapshot: transferSnapshot, environment: environment,
+                onFirstByteReceived: onFirstByteReceived) { bytes in
+                await HLSProxyStartupMetrics.shared.record(
+                    metricsID: startupMetricsID, path: request.path, bytes: bytes,
+                    elapsedMilliseconds: PlayerMetricsLog.elapsedMilliseconds(since: claimTime),
+                    source: "startupStreamPrefetch")
+            }
+        } else {
+            let handoffTransport = HLSStartupPrefetchedLegTransport(initialStream: prefetched.stream)
+            result = try await HLSRemoteRangeStreamer.stream(
+                range: range, from: prefetched.sourceURL, fallbackURLs: alternateURLs, headers: headers,
+                responseHeader: responseHeader, connection: connection, cacheLimit: Self.maxStreamingCacheBytes,
+                startupChunkSize: startupChunkSize(for: request.path, transform: transform), transform: transform,
+                closesConnection: closesConnection, transferSnapshot: transferSnapshot, environment: environment,
+                transport: handoffTransport, initialLegStartedAt: prefetched.startedAt,
+                onFirstByteReceived: onFirstByteReceived) { bytes in
+                await HLSProxyStartupMetrics.shared.record(
+                    metricsID: startupMetricsID, path: request.path, bytes: bytes,
+                    elapsedMilliseconds: PlayerMetricsLog.elapsedMilliseconds(since: claimTime),
+                    source: "startupStreamPrefetch")
+            }
         }
         continueConnectionIfKeptAlive(
             result.keptConnectionAlive, connectionID: connectionID, connection: connection, trailingData: trailingData)

@@ -763,7 +763,7 @@ extension VideoDetailViewModel {
         variant: PlayVariant, resumeCandidate: PlaybackResumeCandidate, playerViewModel: PlayerStateViewModel,
         firstFrameElapsedMilliseconds: Int
     ) {
-        let detailElapsed = elapsedMilliseconds(since: detailLoadStartTime)
+        let detailElapsed = detailLoadElapsedMilliseconds ?? elapsedMilliseconds(since: detailLoadStartTime)
         let playURLElapsed = playURLElapsedMilliseconds ?? elapsedMilliseconds(since: playURLLoadStartTime)
         let prepareElapsed = playerViewModel.prepareElapsedMilliseconds
         let playbackElapsed = playerViewModel.firstFrameElapsedMilliseconds ?? firstFrameElapsedMilliseconds

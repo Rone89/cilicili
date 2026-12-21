@@ -780,14 +780,28 @@ extension UIApplication {
                 }
                 return .webpageFastStart(accepted.data, accepted.inferredCID)
             }
+            var deferredDetailError: Error?
             for await outcome in group {
                 switch outcome {
-                case .webpageFastStart, .detail:
+                case .webpageFastStart:
                     group.cancelAll()
                     return outcome
+                case .detail(.success):
+                    group.cancelAll()
+                    return outcome
+                case .detail(.failure(let error)):
+                    if error is CancellationError { continue }
+                    deferredDetailError = error
                 case .webpageUnavailable:
+                    if let deferredDetailError {
+                        group.cancelAll()
+                        return .detail(.failure(deferredDetailError))
+                    }
                     continue
                 }
+            }
+            if let deferredDetailError {
+                return .detail(.failure(deferredDetailError))
             }
             return .webpageUnavailable
         }

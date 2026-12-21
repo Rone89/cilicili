@@ -798,6 +798,76 @@ final class HLSPlaybackTransferSchedulerTests: XCTestCase {
         claimed.stream.cancel()
     }
 
+    func testPrefetchedStreamWithHedgeHandsOffFastPrimaryWithZeroAlternateRequests() async throws {
+        let payload = makeDeterministicPayload(length: 600 * 1024)
+        let range = HTTPByteRange(start: 0, endInclusive: Int64(payload.count) - 1)
+        let primaryURL = URL(string: "https://cdn-fast.example.test/seg0.m4s")!
+        let backupURL = URL(string: "https://cdn-backup.example.test/seg0.m4s")!
+
+        let prefetchTransport = ScriptedRangeTransport(fullPayload: payload) { _, _ in
+            .chunks([payload.subdata(in: 0..<128 * 1024), payload.subdata(in: 128 * 1024..<payload.count)], terminalError: nil)
+        }
+        let alternateTransport = ScriptedRangeTransport(fullPayload: payload) { _, _ in
+            .chunks([payload], terminalError: nil)
+        }
+
+        let prefetch = HLSStartupPrefetchedStream(
+            sourceURL: primaryURL, range: range, headers: [:], unclaimedExpiryNanoseconds: 2_000_000_000,
+            transport: prefetchTransport)
+        try await Task.sleep(nanoseconds: 25_000_000)
+
+        let header = Data("HTTP/1.1 200 OK\r\nContent-Length: \(payload.count)\r\n\r\n".utf8)
+        let sink = RecordingRangeSink()
+        let result = try await HLSRemoteRangeStreamer.streamPrefetchedWithHedge(
+            prefetchedStream: prefetch.stream, prefetchedURL: primaryURL, prefetchedStartedAt: prefetch.startedAt,
+            alternateURLs: [backupURL], range: range, headers: [:], responseHeader: header, sink: sink,
+            cacheLimit: 2 * 1024 * 1024, startupChunkSize: 32 * 1024, closesConnection: false,
+            hedgeDelayNanoseconds: 260_000_000, transferSnapshot: .startupDefault, environment: wifiEnv,
+            paceMeter: HLSTransferPaceMeter(), transport: alternateTransport)
+
+        XCTAssertEqual(Data(sink.collectedData().dropFirst(header.count)), payload)
+        XCTAssertEqual(result.finalSourceURL, primaryURL)
+        XCTAssertTrue(result.stalledURLs.isEmpty)
+        XCTAssertTrue(alternateTransport.recordedRanges.isEmpty, "Fast prefetched primary must incur zero alternate CDN requests")
+        result.cachePayload?.cleanup()
+    }
+
+    func testPrefetchedStreamWithHedgeRescuesHungPrimaryViaAlternateCDNWithinHedgeWindow() async throws {
+        let payload = makeDeterministicPayload(length: 600 * 1024)
+        let range = HTTPByteRange(start: 0, endInclusive: Int64(payload.count) - 1)
+        let hungPrimaryURL = URL(string: "https://cdn-hung.example.test/seg0.m4s")!
+        let healthyBackupURL = URL(string: "https://cdn-healthy.example.test/seg0.m4s")!
+
+        let prefetchTransport = ScriptedRangeTransport(fullPayload: payload) { _, _ in
+            .stallAfter([])
+        }
+        let alternateTransport = ScriptedRangeTransport(fullPayload: payload) { _, _ in
+            .chunks([payload.subdata(in: 0..<128 * 1024), payload.subdata(in: 128 * 1024..<payload.count)], terminalError: nil)
+        }
+
+        let prefetch = HLSStartupPrefetchedStream(
+            sourceURL: hungPrimaryURL, range: range, headers: [:], unclaimedExpiryNanoseconds: 5_000_000_000,
+            transport: prefetchTransport)
+        let header = Data("HTTP/1.1 200 OK\r\nContent-Length: \(payload.count)\r\n\r\n".utf8)
+        let sink = RecordingRangeSink()
+
+        let startedAt = CACurrentMediaTime()
+        let result = try await HLSRemoteRangeStreamer.streamPrefetchedWithHedge(
+            prefetchedStream: prefetch.stream, prefetchedURL: hungPrimaryURL, prefetchedStartedAt: prefetch.startedAt,
+            alternateURLs: [healthyBackupURL], range: range, headers: [:], responseHeader: header, sink: sink,
+            cacheLimit: 2 * 1024 * 1024, startupChunkSize: 32 * 1024, closesConnection: false,
+            hedgeDelayNanoseconds: 60_000_000, transferSnapshot: .startupDefault, environment: wifiEnv,
+            paceMeter: HLSTransferPaceMeter(), transport: alternateTransport)
+        let elapsedSeconds = CACurrentMediaTime() - startedAt
+
+        XCTAssertEqual(Data(sink.collectedData().dropFirst(header.count)), payload)
+        XCTAssertEqual(result.finalSourceURL, healthyBackupURL)
+        XCTAssertEqual(result.stalledURLs, [hungPrimaryURL])
+        XCTAssertEqual(alternateTransport.recordedRanges.count, 1)
+        XCTAssertLessThan(elapsedSeconds, 0.8, "Hung prefetched primary must fail over to alternate CDN within hedge window")
+        result.cachePayload?.cleanup()
+    }
+
     private func makeDeterministicPayload(length: Int) -> Data {
         var bytes = [UInt8](repeating: 0, count: length)
         for index in 0..<length {

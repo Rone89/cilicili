@@ -326,20 +326,16 @@ extension BiliAPIClient {
     }
     private func coalescedVideoDetail(taskKey: String, priority: TaskPriority, query: [String: String],
         cookieHeader: String, urlPriority: Float = URLSessionTask.defaultPriority) async throws -> VideoItem {
-        if let task = await videoContentDetailTask(for: taskKey) { return try await task.value }
+        if let existingTask = await videoContentDetailTask(for: taskKey) {
+            return try await Self.awaitSharedTask(existingTask)
+        }
         let task = Task<VideoItem, Error>(priority: priority) { [self] in
-            try await getPayload(path: "/x/web-interface/view", query: query, cookieHeader: cookieHeader,
+            defer { Task(priority: .utility) { [self] in await self.clearVideoContentDetailTask(for: taskKey) } }
+            return try await getPayload(path: "/x/web-interface/view", query: query, cookieHeader: cookieHeader,
                 responseCachePolicy: .detail, priority: urlPriority)
         }
         await setVideoContentDetailTask(task, for: taskKey)
-        do {
-            let item = try await task.value
-            await clearVideoContentDetailTask(for: taskKey)
-            return item
-        } catch {
-            await clearVideoContentDetailTask(for: taskKey)
-            throw error
-        }
+        return try await Self.awaitSharedTask(task)
     }
     func fetchVideoDetail(
         bvid: String, bypassesCache: Bool = false, urlPriority: Float = URLSessionTask.highPriority
