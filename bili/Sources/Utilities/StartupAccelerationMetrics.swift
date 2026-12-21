@@ -156,6 +156,24 @@ nonisolated enum StartupAccelerationReportBuilder {
         return parts.joined(separator: " ")
     }
 
+    static func stageGapSummary(for session: PlayerPerformanceSession, minimumMilliseconds: Int = 20) -> String? {
+        let pairs: [(String, Date?, Date?)] = [
+            ("开→详", session.openedAt, session.detailStartedAt),
+            ("详→流", session.detailStartedAt, session.playURLStartedAt),
+            ("流→播", session.playURLLoadedAt, session.playerCreatedAt),
+            ("播→准", session.playerCreatedAt, session.prepareStartedAt),
+            ("准→放", session.prepareReturnedAt, session.playRequestedAt),
+        ]
+        let parts = pairs.compactMap { label, start, end -> String? in
+            guard let start, let end else { return nil }
+            let ms = Int((end.timeIntervalSince(start) * 1_000).rounded())
+            guard ms >= minimumMilliseconds else { return nil }
+            return "\(label)=\(ms)ms"
+        }
+        guard !parts.isEmpty else { return nil }
+        return "缝隙(\(parts.joined(separator: " ")))"
+    }
+
     static func formattedReport(
         stages: [StartupStagePercentileStats],
         standby: StartupStandbyStats,
@@ -212,7 +230,8 @@ nonisolated enum StartupAccelerationReportBuilder {
                 if let codec = session.startupCodec, !codec.isEmpty { tags.append(codec) }
                 if let stalls = session.accessLogStallCount, stalls > 0 { tags.append("卡顿\(stalls)") }
                 let suffix = tags.isEmpty ? "" : " [\(tags.joined(separator: "/"))]"
-                lines.append("- \(title): 总首帧=\(total) 详情=\(detail) PlayURL=\(playURL) Prepare=\(prepare) 播放器首帧=\(playerFF)\(suffix)")
+                let gapSuffix = stageGapSummary(for: session).map { " \($0)" } ?? ""
+                lines.append("- \(title): 总首帧=\(total) 详情=\(detail) PlayURL=\(playURL) Prepare=\(prepare) 播放器首帧=\(playerFF)\(suffix)\(gapSuffix)")
             }
         }
         return lines.joined(separator: "\n")

@@ -416,6 +416,9 @@ nonisolated enum DynamicVisibleDetailPrewarmPolicy {
             }
         }
     }
+    #if DEBUG
+        var debugPrewarmedDetailBVIDCount: Int { prewarmedDetailBVIDs.count }
+    #endif
     private func scheduleImagePrefetch(for items: [DynamicFeedItem]) {
         imagePrefetchTask?.cancel()
         let conservative = PlaybackEnvironment.current.shouldPreferConservativePlayback
@@ -502,15 +505,13 @@ nonisolated enum DynamicVisibleDetailPrewarmPolicy {
                 }
                 return nil
             }.prefix(6))
-        prewarmedDetailBVIDs.formUnion(candidates.map(\.bvid))
-        prewarmedPlayURLBVIDs.formUnion(candidates.map(\.bvid))
         guard !candidates.isEmpty else {
             playbackPreloadTask = nil
             return
         }
         let preferredQuality = libraryStore.effectivePreferredVideoQuality
         let cdnPreference = libraryStore.effectivePlaybackCDNPreference
-        playbackPreloadTask = Task(priority: .background) { [api, cdnPreference] in
+        playbackPreloadTask = Task(priority: .background) { [weak self, api, cdnPreference] in
             if initialDelay > 0 { try? await Task.sleep(nanoseconds: UInt64(initialDelay * 1_000_000_000)) }
             let foregroundDelay = await ResourceLoadingForegroundPriorityGate.shared.backgroundDelayNanoseconds(
                 for: .dynamic)
@@ -520,8 +521,22 @@ nonisolated enum DynamicVisibleDetailPrewarmPolicy {
                 preferredQuality: preferredQuality, cdnPreference: cdnPreference)
             for (index, video) in candidates.enumerated() {
                 guard !Task.isCancelled else { return }
-                if await MainActor.run(body: { ActivePlaybackCoordinator.shared.currentActivePlayer() != nil }) {
-                    return
+                enum DispatchDecision { case stop, skip, dispatch }
+                let decision = await MainActor.run { [weak self] () -> DispatchDecision in
+                    guard let self, ActivePlaybackCoordinator.shared.currentActivePlayer() == nil else { return .stop }
+                    if self.prewarmedDetailBVIDs.contains(video.bvid)
+                        && self.prewarmedPlayURLBVIDs.contains(video.bvid)
+                    {
+                        return .skip
+                    }
+                    self.prewarmedDetailBVIDs.insert(video.bvid)
+                    self.prewarmedPlayURLBVIDs.insert(video.bvid)
+                    return .dispatch
+                }
+                switch decision {
+                case .stop: return
+                case .skip: continue
+                case .dispatch: break
                 }
                 let isPrimary = index == 0
                 await VideoPreloadCenter.shared.preloadPlayInfo(

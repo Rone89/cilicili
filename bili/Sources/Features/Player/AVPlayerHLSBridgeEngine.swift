@@ -596,7 +596,9 @@ import UIKit
                 "buffer=\(String(format: "%.2f", item.preferredForwardBufferDuration))s peak=\(Int(item.preferredPeakBitRate.rounded())) fastStart=\(isStartupFastStartActive)"
         )
         player.automaticallyWaitsToMinimizeStalling =
-            LiveHLSFastStartPolicy.waitsToMinimizeStallingDuringStartup(
+            isStandbyPrewarmMode
+            ? true
+            : LiveHLSFastStartPolicy.waitsToMinimizeStallingDuringStartup(
                 isDirectLiveHLS: isDirectLiveHLS, isLiveStream: source.isLiveStream,
                 isStartupFastStartActive: isStartupFastStartActive,
                 fallback: NativePlaybackControlsExperiment.stored())
@@ -1625,6 +1627,12 @@ import UIKit
                 milliseconds: milliseconds, succeeded: succeeded, sampleID: sampleID)
         }
     }
+    nonisolated static func preservesStandbyBufferOnPromotion(
+        hasPreparedItem: Bool, isItemReady: Bool, bufferedAheadSeconds: TimeInterval
+    ) -> Bool {
+        guard hasPreparedItem else { return false }
+        return isItemReady || (bufferedAheadSeconds.isFinite && bufferedAheadSeconds >= 0.5)
+    }
     func setStandbyPrewarmMode(_ enabled: Bool) {
         guard isStandbyPrewarmMode != enabled else { return }
         let wasStandby = isStandbyPrewarmMode
@@ -1632,7 +1640,15 @@ import UIKit
         if enabled {
             didPromoteFromStandbyPrewarm = false
         } else if wasStandby {
-            didPromoteFromStandbyPrewarm = true
+            didPromoteFromStandbyPrewarm = Self.preservesStandbyBufferOnPromotion(
+                hasPreparedItem: playerItem != nil,
+                isItemReady: playerItem?.status == .readyToPlay,
+                bufferedAheadSeconds: currentBufferAheadSeconds)
+            player.automaticallyWaitsToMinimizeStalling =
+                LiveHLSFastStartPolicy.waitsToMinimizeStallingDuringStartup(
+                    isDirectLiveHLS: isDirectLiveHLS, isLiveStream: source?.isLiveStream ?? false,
+                    isStartupFastStartActive: isStartupFastStartActive,
+                    fallback: NativePlaybackControlsExperiment.stored())
         }
         guard let item = playerItem else { return }
         if enabled {

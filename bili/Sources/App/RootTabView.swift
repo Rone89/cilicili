@@ -968,6 +968,9 @@ struct RootTabView: View {
         }
         let gate = homePortraitFeedOpenGate
         guard let token = gate.begin(video.bvid) else { return }
+        if !SystemMiniPlayerCoordinator.shared.hasRetainedSession(for: video) {
+            beginPlaybackPreload(for: video)
+        }
         let preferredQuality = dependencies.libraryStore.effectivePreferredVideoQuality
         Task { @MainActor in
             let ratio = await HomePortraitPlaybackPolicy.resolvedAspectRatio(

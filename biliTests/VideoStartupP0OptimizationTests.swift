@@ -1089,4 +1089,55 @@ final class VideoStartupP0OptimizationTests: XCTestCase {
         XCTAssertEqual(lookup.primary?.kind, .cache)
         XCTAssertEqual(lookup.primary?.data.quality, 80)
     }
+
+    func testStandbyPromotionPreservesLargeBufferOnlyWhenPreparedAndReadyOrBuffered() {
+        // Promoted mid-prepare (no item yet) or cold (not ready & <0.5s buffered) must drop back to fast 0.06s startup buffer.
+        XCTAssertFalse(
+            AVPlayerHLSBridgeEngine.preservesStandbyBufferOnPromotion(
+                hasPreparedItem: false, isItemReady: false, bufferedAheadSeconds: 0))
+        XCTAssertFalse(
+            AVPlayerHLSBridgeEngine.preservesStandbyBufferOnPromotion(
+                hasPreparedItem: true, isItemReady: false, bufferedAheadSeconds: 0.2))
+        // Promoted after standby preroll reached readyToPlay or >=0.5s buffered preserves the 2.0s cushion.
+        XCTAssertTrue(
+            AVPlayerHLSBridgeEngine.preservesStandbyBufferOnPromotion(
+                hasPreparedItem: true, isItemReady: true, bufferedAheadSeconds: 0))
+        XCTAssertTrue(
+            AVPlayerHLSBridgeEngine.preservesStandbyBufferOnPromotion(
+                hasPreparedItem: true, isItemReady: false, bufferedAheadSeconds: 0.8))
+    }
+
+    @MainActor func testDynamicScheduleResourcePrefetchDoesNotPoisonVisiblePrewarmBeforeDispatch() throws {
+        let session = SessionStore()
+        let library = LibraryStore()
+        let api = BiliAPIClient(
+            sessionStore: session, libraryStore: library,
+            homeRecommendDiagnosticsStore: HomeRecommendDiagnosticsStore.shared)
+        let coordinator = DynamicFeedResourcePrefetchCoordinator(api: api, libraryStore: library)
+        defer { coordinator.pauseVisibleDetailPrewarm() }
+
+        let itemJSON = """
+        {
+          "id_str": "dyn-poison-test-1",
+          "type": "DYNAMIC_TYPE_AV",
+          "modules": {
+            "module_dynamic": {
+              "major": {
+                "type": "MAJOR_TYPE_ARCHIVE",
+                "archive": {
+                  "aid": "12345",
+                  "bvid": "BV1DynPoison1",
+                  "title": "Dynamic Prewarm Poison Regression"
+                }
+              }
+            }
+          }
+        }
+        """
+        let item = try JSONDecoder.bili.decode(DynamicFeedItem.self, from: Data(itemJSON.utf8))
+        coordinator.scheduleResourcePrefetch(for: [item], initialDelay: 2.0)
+        // Before background sleep elapses (e.g., if SWR refresh cancels the task), the BVID must NOT be poisoned
+        // in prewarmedDetailBVIDs so visible card prewarm remains eligible.
+        XCTAssertEqual(coordinator.debugPrewarmedDetailBVIDCount, 0)
+    }
 }

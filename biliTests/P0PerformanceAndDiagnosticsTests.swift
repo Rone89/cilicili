@@ -346,6 +346,21 @@ final class P0PerformanceAndDiagnosticsTests: XCTestCase {
         XCTAssertTrue(report.contains("含 1 次未出帧/中断样本"))
         XCTAssertTrue(report.contains("观看记录: 命中率=75%"))
         XCTAssertFalse(report.contains("SESSDATA"))
+
+        // Stage gap summary prints non-trivial gaps (>= 20ms) and omits sub-threshold noise.
+        var gapped = PlayerPerformanceSession(id: "BV_GAP")
+        let t0 = Date(timeIntervalSince1970: 1_000)
+        gapped.openedAt = t0
+        gapped.detailStartedAt = t0.addingTimeInterval(0.155)
+        gapped.playURLStartedAt = t0.addingTimeInterval(0.160)
+        gapped.playURLLoadedAt = t0.addingTimeInterval(0.200)
+        gapped.playerCreatedAt = t0.addingTimeInterval(0.235)
+        gapped.prepareStartedAt = t0.addingTimeInterval(0.240)
+        gapped.prepareReturnedAt = t0.addingTimeInterval(0.320)
+        gapped.playRequestedAt = t0.addingTimeInterval(0.325)
+        let summary = StartupAccelerationReportBuilder.stageGapSummary(for: gapped)
+        XCTAssertEqual(summary, "缝隙(开→详=155ms 流→播=35ms)")
+        XCTAssertNil(StartupAccelerationReportBuilder.stageGapSummary(for: s1))
     }
 
     func testStartupAccelerationMetricsStoreCountsAndResets() {

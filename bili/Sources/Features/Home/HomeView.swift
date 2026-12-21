@@ -419,7 +419,12 @@ struct HomeFeedScreenContent: View {
     private var contentActions: HomeFeedContentActions {
         let context = preloadContext
         let feedVideoSelect: ((VideoItem) -> Void)? = launchConfiguration.onFeedVideoSelect.map { select in
-            { [viewModel] video in select(video, viewModel.mode) }
+            { [viewModel, actionStore] video in
+                actionStore.preload.pauseVisiblePreload()
+                actionStore.preload.beginPressedPreloadIfNeeded(for: video, context: context)
+                viewModel.recordRecommendClick(video)
+                select(video, viewModel.mode)
+            }
         }
         return HomeFeedContentActions(
             onVideoSelect: feedVideoSelect ?? launchConfiguration.onVideoSelect,

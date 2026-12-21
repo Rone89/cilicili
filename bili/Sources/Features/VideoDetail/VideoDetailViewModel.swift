@@ -824,7 +824,10 @@ extension UIApplication {
                         warmsMedia: false, mediaWarmupDelay: 0)
                 })
             beginCloudHistoryResumeFetchIfNeeded()
-            await prioritizeCurrentPlaybackForStartup()
+            trackBackgroundTask(
+                Task(priority: .userInitiated) { [weak self] in
+                    await self?.prioritizeCurrentPlaybackForStartup()
+                })
             scheduleUploaderAndInteractionLoadIfNeeded()
             scheduleFullDetailLoadIfNeeded(priority: .utility, waitsForFirstFrame: false)
             beginInitialCommentsLoadIfNeeded(waitForPlaybackStart: true)
