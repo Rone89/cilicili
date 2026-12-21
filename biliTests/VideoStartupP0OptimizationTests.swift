@@ -1244,4 +1244,62 @@ final class VideoStartupP0OptimizationTests: XCTestCase {
             VideoDetailViewModel.canAcceptCachedPlayURLForStartup(
                 data: degradedData, variants: degradedVariants, requestedQuality: 116))
     }
+
+    func testCachedPlayURLMissingPreferredQualityRespectsAuthoritativeLowerQuality() async throws {
+        let center = VideoPreloadCenter()
+        let authoritativeJSON = """
+        {
+          "quality": 112,
+          "accept_quality": [112, 80, 64],
+          "accept_description": ["1080P+", "1080P", "720P"],
+          "dash": {
+            "duration": 120,
+            "video": [
+              {"id": 112, "baseUrl": "https://upos-sz-mirrorcos.bilivideo.com/v112.m4s", "bandwidth": 4200000, "codecs": "avc1.640028", "codecid": 7, "frameRate": "30"},
+              {"id": 80, "baseUrl": "https://upos-sz-mirrorcos.bilivideo.com/v80.m4s", "bandwidth": 2500000, "codecs": "avc1.640028", "codecid": 7, "frameRate": "30"}
+            ],
+            "audio": [
+              {"id": 30280, "baseUrl": "https://upos-sz-mirrorcos.bilivideo.com/a.m4s", "bandwidth": 192000, "codecs": "mp4a.40.2"}
+            ]
+          }
+        }
+        """
+        let authoritativeData = try JSONDecoder.bili.decode(PlayURLData.self, from: Data(authoritativeJSON.utf8))
+        await center.store(
+            authoritativeData, bvid: "BV1Auth1115", cid: 1115, page: nil, preferredQuality: 116,
+            targetPreferredQuality: 116, cdnPreference: .automatic, warmsMedia: false)
+        let missesPreferred = await center.cachedPlayURLMissingPreferredQuality(
+            for: "BV1Auth1115", cid: 1115, page: nil, preferredQuality: 116)
+        XCTAssertFalse(missesPreferred)
+
+        let progressiveJSON = """
+        {
+          "quality": 64,
+          "accept_quality": [64, 32],
+          "accept_description": ["720P", "480P"],
+          "durl": [
+            {"order": 1, "length": 120000, "size": 5000000, "url": "https://upos-sz-mirrorcos.bilivideo.com/v64.mp4"}
+          ]
+        }
+        """
+        let progressiveData = try JSONDecoder.bili.decode(PlayURLData.self, from: Data(progressiveJSON.utf8))
+        await center.store(
+            progressiveData, bvid: "BV1Prog1115", cid: 1116, page: nil, preferredQuality: 116,
+            targetPreferredQuality: 116, cdnPreference: .automatic, warmsMedia: false)
+        let progressiveMissesPreferred = await center.cachedPlayURLMissingPreferredQuality(
+            for: "BV1Prog1115", cid: 1116, page: nil, preferredQuality: 116)
+        XCTAssertTrue(progressiveMissesPreferred)
+    }
+
+    func testShouldScheduleEarlyPackageWarmupBeforePlayerCreationSkipsImmediateAutoplay() {
+        XCTAssertFalse(
+            VideoDetailViewModel.shouldScheduleEarlyPackageWarmupBeforePlayerCreation(
+                hasReusableStandby: false, willAutoplayImmediately: true))
+        XCTAssertFalse(
+            VideoDetailViewModel.shouldScheduleEarlyPackageWarmupBeforePlayerCreation(
+                hasReusableStandby: true, willAutoplayImmediately: false))
+        XCTAssertTrue(
+            VideoDetailViewModel.shouldScheduleEarlyPackageWarmupBeforePlayerCreation(
+                hasReusableStandby: false, willAutoplayImmediately: false))
+    }
 }

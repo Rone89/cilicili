@@ -1122,9 +1122,12 @@ struct RootTabView: View {
                 detail: "source=\(traceSource) \(VideoDetailFormalPerformancePolicy.navigationTraceDetail)")
         }
         let hasRetainedMiniPlayer = SystemMiniPlayerCoordinator.shared.hasRetainedSession(for: video)
-        if !hasRetainedMiniPlayer { beginPlaybackPreload(for: video) }
+        let willPreheatDetailLaunch = route is VideoItem && !hasRetainedMiniPlayer
+        if !hasRetainedMiniPlayer {
+            beginPlaybackPreload(for: video, startsStandbyPrewarm: !willPreheatDetailLaunch)
+        }
         if !activeRootNavigationPathIsEmpty { ActivePlaybackCoordinator.shared.pauseActivePlaybackForNavigation() }
-        if route is VideoItem, !hasRetainedMiniPlayer {
+        if willPreheatDetailLaunch {
             let resolvedSeed = dependencies.libraryStore.enrichedVideoWithLocalPGCIdentity(video)
             VideoDetailLaunchPreheater.shared.preheat(
                 seedVideo: resolvedSeed, api: dependencies.api, libraryStore: dependencies.libraryStore,
@@ -1152,6 +1155,9 @@ struct RootTabView: View {
         return video.bvid
     }
     func beginPlaybackPreload(for video: VideoItem) {
+        beginPlaybackPreload(for: video, startsStandbyPrewarm: true)
+    }
+    func beginPlaybackPreload(for video: VideoItem, startsStandbyPrewarm: Bool) {
         guard let gateKey = Self.preloadGateKey(for: video),
             recentPlaybackPreloadGate.shouldBeginPreload(for: gateKey)
         else { return }
@@ -1171,11 +1177,13 @@ struct RootTabView: View {
                     video, api: api, preferredQuality: preferredQuality, cdnPreference: cdnPreference,
                     priority: .userInitiated)
             }
-            VideoPlaybackStandbyPool.shared.prewarmOnPress(
-                video: video, preferredQuality: preferredQuality, cdnPreference: cdnPreference,
-                codecPreference: codecPreference, requiresHardwareDecode: requiresHardwareDecode,
-                prefersBackupAudioURL: prefersBackupAudioURL,
-                cookieHeader: cookieHeader, autoplayEnabled: autoplayEnabled, afterPreload: preloadTask)
+            if startsStandbyPrewarm {
+                VideoPlaybackStandbyPool.shared.prewarmOnPress(
+                    video: video, preferredQuality: preferredQuality, cdnPreference: cdnPreference,
+                    codecPreference: codecPreference, requiresHardwareDecode: requiresHardwareDecode,
+                    prefersBackupAudioURL: prefersBackupAudioURL,
+                    cookieHeader: cookieHeader, autoplayEnabled: autoplayEnabled, afterPreload: preloadTask)
+            }
             return
         }
         let allowsCloudHistoryPrefetch =
@@ -1188,12 +1196,14 @@ struct RootTabView: View {
                 await VideoPreloadCenter.shared.prefetchCloudHistoryProgress(aid: aid, api: api)
             }
         }
-        VideoPlaybackStandbyPool.shared.prewarmOnPress(
-            video: video, preferredQuality: preferredQuality, cdnPreference: cdnPreference,
-            codecPreference: codecPreference, requiresHardwareDecode: requiresHardwareDecode,
-            prefersBackupAudioURL: prefersBackupAudioURL,
-            cookieHeader: dependencies.sessionStore.cookieHeader(),
-            autoplayEnabled: dependencies.libraryStore.videoDetailAutoplayEnabled, afterPreload: preloadTask)
+        if startsStandbyPrewarm {
+            VideoPlaybackStandbyPool.shared.prewarmOnPress(
+                video: video, preferredQuality: preferredQuality, cdnPreference: cdnPreference,
+                codecPreference: codecPreference, requiresHardwareDecode: requiresHardwareDecode,
+                prefersBackupAudioURL: prefersBackupAudioURL,
+                cookieHeader: dependencies.sessionStore.cookieHeader(),
+                autoplayEnabled: dependencies.libraryStore.videoDetailAutoplayEnabled, afterPreload: preloadTask)
+        }
     }
     func restoreLiveRoomPlaybackUIForPictureInPicture(_ room: LiveRoom) async -> Bool {
         let released = await restorePictureInPictureRoute(

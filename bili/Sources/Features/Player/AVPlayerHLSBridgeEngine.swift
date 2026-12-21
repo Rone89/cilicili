@@ -3191,21 +3191,21 @@ struct LocalHLSBridge: Sendable {
     }
     @discardableResult nonisolated static func prebuildRoutePlan(
         videoTrack: HLSBridgeTrack, audioTrack: HLSBridgeTrack, durationHint: TimeInterval?, headers: [String: String],
-        metricsID: String? = nil) async -> Bool {
+        metricsID: String? = nil, priority: TaskPriority = .utility) async -> Bool {
         await prebuildRoutePlan(
             videoTracks: [videoTrack], audioTrack: audioTrack, durationHint: durationHint, headers: headers,
-            metricsID: metricsID)
+            metricsID: metricsID, priority: priority)
     }
     @discardableResult nonisolated static func prebuildRoutePlan(
         videoTracks: [HLSBridgeTrack], audioTrack: HLSBridgeTrack, durationHint: TimeInterval?,
-        headers: [String: String], metricsID: String? = nil) async -> Bool {
+        headers: [String: String], metricsID: String? = nil, priority: TaskPriority = .utility) async -> Bool {
         guard let primaryVideoTrack = videoTracks.first else { return false }
         guard let cacheKey = bridgeCacheKey(videoTracks: videoTracks, audioTrack: audioTrack, headers: headers) else {
             return false
         }
         let start = CACurrentMediaTime()
         do {
-            let state = try await HLSBridgeRoutePlanCache.shared.prebuild(for: cacheKey) {
+            let state = try await HLSBridgeRoutePlanCache.shared.prebuild(for: cacheKey, priority: priority) {
                 try await makeRoutePlan(
                     videoTracks: videoTracks, audioTrack: audioTrack, durationHint: durationHint, headers: headers,
                     metricsID: metricsID)
@@ -4728,7 +4728,7 @@ private actor HLSRenditionCache {
     private let fileManager = FileManager.default
     private let rootURL: URL
     private var memory = HLSTimedCache<HLSRendition>(ttl: 30 * 60, maxCount: 96)
-    private let pendingJoinTimeoutNanoseconds: UInt64 = 420_000_000
+    private let pendingJoinTimeoutNanoseconds: UInt64 = 260_000_000
     private var pendingBuilds: [String: PendingBuild] = [:]
     private var storeCountSinceDiskTrim = 0
     private var diskTrimTask: Task<Void, Never>?
@@ -4982,7 +4982,7 @@ private actor HLSBridgeRoutePlanCache {
         let id = UUID()
         let task: Task<HLSBridgeRoutePlan, Error>
     }
-    private let pendingJoinTimeoutNanoseconds: UInt64 = 420_000_000
+    private let pendingJoinTimeoutNanoseconds: UInt64 = 260_000_000
     private var memory = HLSTimedCache<HLSBridgeRoutePlan>(ttl: 6 * 60, maxCount: 24)
     private var pendingBuilds: [String: PendingBuild] = [:]
     func cachedOrBuild(for key: String, builder: @escaping @Sendable () async throws -> HLSBridgeRoutePlan) async throws
@@ -5019,11 +5019,13 @@ private actor HLSBridgeRoutePlanCache {
             throw error
         }
     }
-    func prebuild(for key: String, builder: @escaping @Sendable () async throws -> HLSBridgeRoutePlan) async throws
-        -> State {
+    func prebuild(
+        for key: String, priority: TaskPriority = .utility,
+        builder: @escaping @Sendable () async throws -> HLSBridgeRoutePlan
+    ) async throws -> State {
         if memory.value(for: key) != nil { return .hit }
         guard pendingBuilds[key] == nil else { return .skippedPending }
-        let pendingBuild = PendingBuild(task: Task.detached(priority: .utility) { try await builder() })
+        let pendingBuild = PendingBuild(task: Task.detached(priority: priority) { try await builder() })
         pendingBuilds[key] = pendingBuild
         do {
             let plan = try await pendingBuild.task.value

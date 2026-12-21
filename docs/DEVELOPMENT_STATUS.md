@@ -17,6 +17,26 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.3）
 
+### 本轮更新（2026-12-21：根治 `VideoPreloadCenter` 权威缓存重发、消除 `playableCache` 420ms 空等与无 `cid` 556ms 网页阻塞、消除 `Standby` 竞态与首片 `seg-0` 带宽争抢，Build 1115）
+- **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1115`。
+- **已实现改动**（针对 Build `1114` 真机数据暴露的 5 处精确根因：`cachedPlayURLMissingPreferredQuality` 仍遗漏 `shouldRefetchForPreferredQuality` 导致 80% 非最高画质视频重复拉流、`resolveStartupPlayURL` 在已有可用 `playableCache` 时仍空等 `420ms` 超时、`preloadDetailAndPlayback` 在返回 `detail` 前阻塞等待慢网页抓取拖出 `556ms`、`openVideoPayload` 与 `VideoDetailLaunchPreheater` 在 `t = 0ms` 同时触发 `prewarmOnPress` 引发 Standby 50/50 竞态，以及 `HLSBridgeRoutePlanCache.prebuild` 硬编码 `.utility` 降级且 `applyPlayURLData` 在立即起播时仍派发争抢 `seg-0` 的 `warmStartupPackets`）：
+  1. **修复 `VideoPreloadCenter` 权威画质缓存自检与 `playableCache` 即时返回**（`bili/Sources/Utilities/PerformanceServices.swift`）：
+     - 新增 `canAcceptImmediatePlayableCache(_:preferredQuality:)` 并统一供 `cachedPlayURLMissingPreferredQuality` 与 `resolveStartupPlayURL` 复用：对权威非最高画质 DASH 缓存（`!shouldRefetchForPreferredQuality`）不再误判缺失而重复启动网络请求；对单流降级包（`isProgressiveFastStart`）与声明高画质却缺失的降级缓存仍照常回源升级。
+     - `resolveStartupPlayURL` 在进入 `waitsForPending` 前优先返回可即刻采纳且 CDN 仍在有效期内的 `playableCache`（`0ms` 命中），不再空等 `420ms` 超时；在已知 `cid` 回退到网页 `bvidPlayInfoTasks` 时将等待上限收紧至 `180ms`。
+  2. **解除无 `cid` `detailTasks` 对慢网页抓取的串行阻塞**（`bili/Sources/Utilities/PerformanceServices.swift`）：
+     - `preloadDetailAndPlayback` 为 `api.fetchVideoDetail` 传入按优先级区分的 `urlPriority`；详情返回后先同步检查 `bvidPlayInfoCache`（`storeCachedBVIDPlayInfoSynchronouslyIfAvailable`），再立即 `finishDetail` 返回 `detail`（不再 `await` 慢速 `bvidPlayInfoTasks`），且 `.userInitiated` 前台点击直接启动 `preloadPlayURL`（快速 WBI 接口）而不被 `~556ms` HTML 抓取拖慢。
+  3. **消除 `openVideoPayload` 与同步快启的 `Standby` 竞态**（`bili/Sources/App/RootTabView.swift`）：
+     - `beginPlaybackPreload(for:startsStandbyPrewarm:)` 支持按需跳过重复 `prewarmOnPress`：触摸按下阶段（`HomeFeedPreload` / `DynamicWaterfallFeedView`）继续预热 `StandbyPool`，而抬手进入标准视频页且启用 `VideoDetailLaunchPreheater` 时不再在 `t = 0ms` 补发重复 `prewarmOnPress`（已按压预热好的 `Standby` 条目完整保留给 `consume()` 接管）。
+  4. **消除 `RoutePlan` 预建 `.utility` 降级与 `seg-0` 并发争抢**（`bili/Sources/Features/Player/AVPlayerHLSBridgeEngine.swift`、`bili/Sources/Features/VideoDetail/VideoDetailPlayURLActions.swift`）：
+     - `LocalHLSBridge.prebuildRoutePlan` 与 `HLSBridgeRoutePlanCache.prebuild` 支持透传调用方 `priority`（同步快启传入 `.userInitiated`），并将 `HLSRenditionCache` / `HLSBridgeRoutePlanCache` 的 `pendingJoinTimeoutNanoseconds` 从 `420ms` 收紧至 `260ms` 加速慢节点救援。
+     - `VideoDetailViewModel.applyPlayURLData` 新增 `shouldScheduleEarlyPackageWarmupBeforePlayerCreation(hasReusableStandby:willAutoplayImmediately:)`：在立即自动起播（`timeout == 0`）场景下跳过 `scheduleSelectedStartupPackageWarmupBeforeFirstFrame`，防止 `warmStartupPackets` 在 `0.5ms` 后与 `AVPlayer` 的 `streamHedgedStartupRange` 同时抢下同一片 `seg-0`；仅在手动待播场景保留前置预热。
+  5. **新增回归单元测试**（`biliTests/VideoStartupP0OptimizationTests.swift`）：
+     - 新增 `testCachedPlayURLMissingPreferredQualityRespectsAuthoritativeLowerQuality` 与 `testShouldScheduleEarlyPackageWarmupBeforePlayerCreationSkipsImmediateAutoplay`。
+- **已验证结果**（共享 `Xcode-27` 缓存）：
+  - **单元测试**（`iPhone Duo`，iOS 27.1，`04780036-FD65-4893-BEC1-1401DD821C06`，串行无克隆）：9 组共 **152/152 PASSED**（`TEST_EXIT=0`，`** TEST SUCCEEDED **`，耗时 `4.19s`）：`VideoStartupP0OptimizationTests`（40/40）、`HLSPlaybackTransferSchedulerTests`（21/21）、`PlaybackStartupRequestSchedulingTests`（31/31）、`PlaybackRecoveryCoordinatorTests`（15/15）、`PlayerSpeedBoostPolicyTests`（12/12）、`RealDeviceTop3OptimizationsTests`（10/10）、`P0PerformanceAndDiagnosticsTests`（10/10）、`ActivePlaybackCoordinatorTests`（9/9）、`StartupResumeSeekOwnershipTests`（4/4）。
+  - **真机 Release 构建与无线安装**（`RCe2027`，`iPhone 18 Pro Max`，`00008160-001C311028434036`）：无签名 Release `iphoneos` 编译通过（`BUILD_EXIT=0`），使用 `~/Desktop/18pm证书`（`G933USCY46`）保留包名 `nsk-1695.v-team.cn` 重签并通过 `codesign --verify --deep --strict` 校验，已原地无线安装并拉起 `cilicili 2.2.3 (1115)`。
+- **待设备验收**：在真机 `RCe2027` 重置开发者诊断统计后连续测试首页与动态视频，重点核查：① `PlayURL P90` 是否从 `397ms` 显著回落、不再出现 `390–438ms` 的 `pendingCache / playableCache`；② 无 `cid` 入口 `详情加载` / `详→流` 是否不再拖到 `556ms`；③ `Standby 命中率` 是否回升及 `Prepare / Prepare → 首帧 / 总首帧 P50 & P90` 的综合降幅。
+
 ### 本轮更新（2026-12-21：根治 80% 非最高画质视频 `PlayURL` 缓存误杀重发 + 同步零排队启动与离主线程预建 `RoutePlan`，Build 1114）
 - **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1114`。
 - **已实现改动**（针对 Build `1113` 新标签与缝隙埋点暴露的两处硬核根因：一是 5 条最慢样本全部为 `q112 / q80 / q64` 且来源全报 `network`，根因是 `resolveStartupCachedPlayURLCandidate` 写死了 `!hasRequestedPlayableVariant` 而忽略视频本身不含 `q116` 的权威响应，导致预加载缓存被统统拒收重发第二轮 `network` RTT；二是 `VideoDetailLaunchPreheater` 用 `Task { await vm.load() }` 入队主线程，仍被紧随其后的 `NavigationStack` 推页阻塞 `107–119ms`）：
@@ -30,7 +50,7 @@
 - **已验证结果**（共享 `Xcode-27` 缓存）：
   - **单元测试**（`iPhone Duo`，iOS 27.1，`04780036-FD65-4893-BEC1-1401DD821C06`，串行无克隆）：9 组共 **150/150 PASSED**（`TEST_EXIT=0`，`** TEST SUCCEEDED **`，耗时 `4.19s`）：`VideoStartupP0OptimizationTests`（38/38）、`HLSPlaybackTransferSchedulerTests`（21/21）、`PlaybackStartupRequestSchedulingTests`（31/31）、`PlaybackRecoveryCoordinatorTests`（15/15）、`PlayerSpeedBoostPolicyTests`（12/12）、`RealDeviceTop3OptimizationsTests`（10/10）、`P0PerformanceAndDiagnosticsTests`（10/10）、`ActivePlaybackCoordinatorTests`（9/9）、`StartupResumeSeekOwnershipTests`（4/4）。
   - **真机 Release 构建与无线安装**（`RCe2027`，`iPhone 18 Pro Max`，`00008160-001C311028434036`）：无签名 Release `iphoneos` 编译通过（`BUILD_EXIT=0`），使用 `~/Desktop/18pm证书`（`G933USCY46`）保留原包名 `nsk-1695.v-team.cn` 重签并通过 `codesign --verify --deep --strict` 校验，已原地无线安装并拉起 `cilicili 2.2.3 (1114)`。
-- **待设备验收**：在真机 `RCe2027` 重置开发者诊断统计后，连续点开首页与动态视频，重点核查 3 项指标：① `缝隙(开→详)` 是否消失（`< 20ms`）；② 非 `q116` 视频的标签是否由 `[network]` 变为 `[cache]` / `[pendingCache]`、`PlayURL` 是否进一步骤降；③ `Prepare` 与 `总首帧 P50 / P90` 是否继续明显下探。
+- **真机实测结果**（`RCe2027`，n=12）：`缝隙(开→详)` 彻底归零，5 条最慢起播全部消除 `[network]` 转为 `cache / pendingCache / playableCache`，`PlayURL P50` 降至 `32ms`、`Prepare P50/P90` 降至 `139ms / 187ms`；但同时暴露出 `VideoPreloadCenter.cachedPlayURLMissingPreferredQuality` 漏检权威画质、`playableCache` 空等 `420ms` 超时（`438ms`）、无 `cid` `detailTasks` 阻塞等待网页抓取（`556ms`）、`openVideoPayload` 与快启抢跑导致 `Standby 命中率` 跌至 `50% (13/26)` 以及未命中 Standby 时 `warmStartupPackets` 争抢 `seg-0`（`Prepare 651ms`），均已在 Build `1115` 集中修复。
 
 ### 本轮更新（2026-12-21：消灭 `184–268ms` `开→详` 路由空窗 —— 新增 `VideoDetailLaunchPreheater` 在 `t = 0ms` 预创建并启动详情 `ViewModel`，首帧直领跳过占位壳，Build 1113）
 - **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1113`。

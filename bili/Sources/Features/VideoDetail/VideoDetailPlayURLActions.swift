@@ -189,7 +189,7 @@ extension VideoDetailViewModel {
                 Task.detached(priority: .userInitiated) {
                     _ = await LocalHLSBridge.prebuildRoutePlan(
                         videoTrack: videoTrack, audioTrack: audioTrack, durationHint: durationHint,
-                        headers: headers, metricsID: bvid)
+                        headers: headers, metricsID: bvid, priority: .userInitiated)
                 }
             }
             var prefetchedNetworkData: PlayURLData?
@@ -528,7 +528,9 @@ extension VideoDetailViewModel {
         let postStageStart = CACurrentMediaTime()
         let resumeTime = consumePendingPlaybackHistoryResumeTime(for: cid)
         let hasReusableStandby = cid.map { VideoPlaybackStandbyPool.shared.hasReusableEntry(bvid: bvid, cid: $0) } ?? false
-        if !hasReusableStandby {
+        if Self.shouldScheduleEarlyPackageWarmupBeforePlayerCreation(
+            hasReusableStandby: hasReusableStandby, willAutoplayImmediately: currentPlaybackIntent())
+        {
             scheduleSelectedStartupPackageWarmupBeforeFirstFrame(
                 selectedVariant, targetVariant: selectedVariant, cid: cid, page: page)
         }
@@ -626,6 +628,11 @@ extension VideoDetailViewModel {
                     break
                 }
             })
+    }
+    nonisolated static func shouldScheduleEarlyPackageWarmupBeforePlayerCreation(
+        hasReusableStandby: Bool, willAutoplayImmediately: Bool
+    ) -> Bool {
+        !hasReusableStandby && !willAutoplayImmediately
     }
     private func scheduleSelectedStartupPackageWarmupBeforeFirstFrame(
         _ variant: PlayVariant?, targetVariant: PlayVariant?, cid: Int?, page: Int?
