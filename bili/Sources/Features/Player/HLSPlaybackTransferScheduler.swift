@@ -334,6 +334,8 @@ nonisolated final class HLSRequestPriorityScheduler: @unchecked Sendable {
         var activeAudio = 0
         var nextSequence: UInt64 = 0
         var waiters: [Waiter] = []
+        var pendingAcquireIDs = Set<UUID>()
+        var cancelledBeforeEnqueue = Set<UUID>()
     }
 
     static let shared = HLSRequestPriorityScheduler(
@@ -380,13 +382,21 @@ nonisolated final class HLSRequestPriorityScheduler: @unchecked Sendable {
     private func acquire(priority: PriorityClass, isAudio: Bool, deadlineSeconds: Double) async throws {
         try Task.checkCancellation()
         let waiterID = UUID()
+        lock.withLock { state in
+            state.pendingAcquireIDs.insert(waiterID)
+        }
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-                let shouldResumeImmediately = lock.withLock { state -> Bool in
+                enum Decision { case granted, cancelled, queued }
+                let decision = lock.withLock { state -> Decision in
+                    state.pendingAcquireIDs.remove(waiterID)
+                    if state.cancelledBeforeEnqueue.remove(waiterID) != nil || Task.isCancelled {
+                        return .cancelled
+                    }
                     let hasHigherPriorityWaiter = state.waiters.contains { $0.priority < priority }
                     if !hasHigherPriorityWaiter && canStartLocked(priority: priority, isAudio: isAudio, state: state) {
                         recordStartLocked(priority: priority, isAudio: isAudio, state: &state)
-                        return true
+                        return .granted
                     }
                     state.nextSequence &+= 1
                     state.waiters.append(
@@ -398,20 +408,28 @@ nonisolated final class HLSRequestPriorityScheduler: @unchecked Sendable {
                             enqueuedAt: CACurrentMediaTime(),
                             sequence: state.nextSequence,
                             continuation: continuation))
-                    return false
+                    return .queued
                 }
-                if shouldResumeImmediately {
+                switch decision {
+                case .granted:
                     continuation.resume()
+                case .cancelled:
+                    continuation.resume(throwing: CancellationError())
+                case .queued:
+                    break
                 }
             }
         } onCancel: {
             let cancelled = lock.withLock { state -> (CheckedContinuation<Void, Error>?, [CheckedContinuation<Void, Error>]) in
-                guard let index = state.waiters.firstIndex(where: { $0.id == waiterID }) else {
-                    return (nil, [])
+                if let index = state.waiters.firstIndex(where: { $0.id == waiterID }) {
+                    let waiter = state.waiters.remove(at: index)
+                    let granted = drainLocked(&state)
+                    return (waiter.continuation, granted)
                 }
-                let waiter = state.waiters.remove(at: index)
-                let granted = drainLocked(&state)
-                return (waiter.continuation, granted)
+                if state.pendingAcquireIDs.contains(waiterID) {
+                    state.cancelledBeforeEnqueue.insert(waiterID)
+                }
+                return (nil, [])
             }
             cancelled.0?.resume(throwing: CancellationError())
             for continuation in cancelled.1 {

@@ -1997,6 +1997,20 @@ enum PlayerScrubInteractionSource: String, Sendable {
         PlayerMetricsLog.record(.playbackRecovery, metricsID: metricsID, title: title, message:
                 "stage=surfaceRecover status=started reason=\(reason.logTitle) attempt=\(recoveryAttemptCount) baseline=\(String(format: "%.2fs", baselineTime))"
         )
+        if reason == .stall, hasPresentedPlayback, !isLiveStream, recoveryAttemptCount >= 2,
+            let restoredTime = engine.rebuildPlayerItemForPlaybackRecovery(at: baselineTime)
+        {
+            updatePlaybackTime(restoredTime, force: true, countsAsNaturalPlayback: false)
+            refreshSurfaceLayout()
+            configurePictureInPictureIfNeeded()
+            engine.play()
+            engine.setPlaybackRate(playbackRate.rawValue)
+            PlayerMetricsLog.record(.playbackRecovery, metricsID: metricsID, title: title, message:
+                    "stage=stallPlayerItemRebuild status=applied bridge=reused attempt=\(recoveryAttemptCount) target=\(String(format: "%.2fs", restoredTime))"
+            )
+            schedulePlaybackRecoveryWatchdog(reason: reason)
+            return
+        }
         engine.recoverSurface()
         refreshSurfaceLayout()
         configurePictureInPictureIfNeeded()

@@ -496,7 +496,7 @@ private nonisolated final class BiliWebPagePlayInfoStreamingDelegate: NSObject, 
     private var handlers: [Int: BiliWebPagePlayInfoStreamHandler] = [:]
     override init() {
         delegateQueue = OperationQueue()
-        delegateQueue.maxConcurrentOperationCount = 2
+        delegateQueue.maxConcurrentOperationCount = 1
         delegateQueue.qualityOfService = .userInitiated
         super.init()
     }

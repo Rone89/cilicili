@@ -17,6 +17,27 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.3）
 
+### 本轮更新（2026-12-21：根治播中突然卡死不播与流式对冲首帧 3.5s 卡顿 —— 修复 `HLSRemoteRangeStreamingSession` 取消死锁/槽位泄漏、串行化 `URLSessionDataDelegate` 队列与代理任务生命周期取消，Build 1110）
+- **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1110`。
+- **已实现改动**（针对 Build `1109` 真机反馈的「播放着播放着突然卡顿不播放，也没有暂停」及 4/12 次起播 `播放器首帧` 精确卡在 `3649ms–3961ms` 触发 3.5s 看门狗）：
+  1. **根治 `HLSRemoteRangeStreamingSession` 取消永久死锁与全局并发槽位泄漏**（`bili/Sources/Features/Player/HLSRemoteRangeStreaming.swift`）：
+     - 定位决定性根因：`HLSRemoteRangeSessionTransportStream.cancel()` 与 `finishCandidate` 看门狗此前在 `task.cancel()` 后立即调用 `HLSRemoteRangeStreamingSession.shared.finish(task:)` 删除了 `handlers[task]` 却未回调 `handler.complete(error:)`，导致 `URLSession` 的 `didCompleteWithError` 找不到 `handler`、`response()` / `chunks` 永久挂起——不仅锁死本地 `NWConnection` 并永久泄漏全局 `HLSRequestPriorityScheduler.shared` 槽位（5 次即锁死整个 App 视频代理，导致播中耗尽缓冲后停播且无暂停），还会导致 Build `1109` `streamPrefetchedWithHedge` 取消落败候选时卡死整个 `withThrowingTaskGroup` 直到 3.5s 首帧看门狗触发。
+     - 新增 `HLSRemoteRangeStreamingSession.cancel(task:handler:)`，原子摘除 `handler`、取消 `URLSessionTask` 并以 `CancellationError()` 幂等结束 `responseContinuation` 与 `chunkContinuation`（`HLSRemoteRangeStreamHandler` 增加 `didFinishChunks` 锁保护防重入），替换全部 `task.cancel() + finish(task:)` 调用点。
+  2. **串行化 `URLSessionDataDelegate` 回调队列，消除分片字节乱序与提前 EOF**（`bili/Sources/Features/Player/HLSRemoteRangeStreaming.swift`、`bili/Sources/Utilities/ResourceLoadingServices.swift`）：
+     - 将 `HLSRemoteRangeStreamingSession` 与 `BiliWebPagePlayInfoStreamingDelegate` 的 `delegateQueue.maxConcurrentOperationCount` 从 `2` 改为 `1`（遵循 `URLSessionDataDelegate` 必须串行队列的要求），杜绝高吞吐下 `didReceive(data:)` 乱序写入 fMP4 分片或 `didCompleteWithError` 超车尾包。
+  3. **加固 `streamHedged` / 流式循环 / `NWConnectionRangeSink` 与 `LocalHLSProxyServer` 取消链路**（`HLSRemoteRangeStreaming.swift`、`AVPlayerHLSBridgeEngine.swift`、`HLSPlaybackTransferScheduler.swift`）：
+     - `prepareCandidate` 的 `prepareFirstChunk` 补齐 `withTaskCancellationHandler`；将 `finishCandidate` 移出 `streamHedged` 竞速 `withThrowingTaskGroup` 并在首块已覆盖完整 `range.length` 时跳过多余 `nextChunk()` 等待；`streamResilient` / `finishTransportCandidate` / `finishCandidate` / `fetchSingleParallelPiece` 与 `NWConnectionRangeSink.write` 全部补齐 `withTaskCancellationHandler`。
+     - `LocalHLSProxyServer` 新增 `activeRequests` 注册表追踪每条 `NWConnection` 对应的 `serveRemoteByteRange` 任务，在 `NWConnection` `.cancelled/.failed` 或 `server.stop()` 时立即取消在途远端拉流并秒级归还 `HLSRequestPriorityScheduler` 槽位（取消态不误记 CDN 错误）；同步在 `AVPlayerHLSBridgeEngine.snapshot` 中保鲜 `syncProxyPlaybackTransferState()` 避免缓冲水位陈旧。
+     - `HLSRequestPriorityScheduler.acquire` 增加 `pendingAcquireIDs` / `cancelledBeforeEnqueue` 防护，堵住 `Task.checkCancellation()` 与入队 `waiters` 之间的极短取消竞态。
+  4. **播中二轮停滞恢复升级为复用本地桥接原地重建 `AVPlayerItem`**（`bili/Sources/Features/Player/PlayerStateViewModel.swift`）：
+     - `performPlaybackRecovery` 在点播播中 `.stall` 第 2 轮尝试时优先调用 `engine.rebuildPlayerItemForPlaybackRecovery(at: baselineTime)`（原地复用已有 `LocalHLSBridge` 与缓存，在当前时间戳无缝重建 `AVPlayerItem`），避免两次重复 `recoverSurface()` 无效重试。
+  5. **补充 4 项真本地套接字与调度器回归单测**（`biliTests/HLSPlaybackTransferSchedulerTests.swift`）：
+     - 新增 `LoopbackStallTestServer` 及 `testProductionSessionTransportStreamCancelUnblocksHungResponseAndMidBodyChunksImmediately`、`testProductionStreamResilientMidBodyWatchdogRescuesHungPrimaryOverRealLoopbackSocket`、`testProductionStreamPrefetchedWithHedgeRescuesHungPrimaryOverRealLoopbackSocketWithoutDeadlock`、`testRequestPrioritySchedulerPreCancelledAcquireNeverLeaksWaiterOrPermit`，直接通过生产 `HLSRemoteRangeSystemTransport.shared` 验证挂起头/挂起体/对冲取消与换源续传绝不死锁。
+- **已验证结果**（共享 `Xcode-27` 缓存）：
+  - **单元测试**（`iPhone Duo`，iOS 27.1，`04780036-FD65-4893-BEC1-1401DD821C06`，串行无克隆）：7 组共 **129/129 PASSED**（`TEST_EXIT=0`，`** TEST SUCCEEDED **`）：`HLSPlaybackTransferSchedulerTests`（21/21，含 4 项新增真套接字单测）、`PlaybackStartupRequestSchedulingTests`（31/31）、`VideoStartupP0OptimizationTests`（30/30）、`PlaybackRecoveryCoordinatorTests`（15/15）、`PlayerSpeedBoostPolicyTests`（12/12）、`RealDeviceTop3OptimizationsTests`（10/10）、`P0PerformanceAndDiagnosticsTests`（10/10）。
+  - **真机 Release 构建与无线安装**（`RCe2027`，`iPhone 18 Pro Max`，`00008160-001C311028434036`）：无签名 Release `iphoneos` 编译通过（`BUILD_EXIT=0`），使用 `~/Desktop/18pm证书`（`G933USCY46`）保留原包名 `nsk-1695.v-team.cn` 重签并通过 `codesign --verify --deep --strict` 校验，已原地无线安装并拉起 `cilicili 2.2.3 (1110)`。
+- **待设备验收**：在真机 `RCe2027` 重置开发者诊断统计后，连续播放多个 1080P+/1080P60/AV1/4K 长视频并跨页连续切视频，确认「播中突然卡死不播且未暂停」现象消失，且 `播放器首帧` P90 不再集中卡在 `3.6s–4.0s`。
+
 ### 本轮更新（2026-12-21：修复部分视频打开卡很久 —— 无 `cid` 并发竞速即时取消、流式首片多 CDN 对冲、Standby 转正首帧看门狗与切视频详情耗时误报，Build 1109）
 - **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1109`。
 - **已实现改动**（针对 Build `1108` 真机验收结果——「播一会卡一会」已未复现、总首帧 P50 降至 `342ms`，但仍有部分视频打开卡很久且切视频后出现 `详情加载 15050ms` 误报）：

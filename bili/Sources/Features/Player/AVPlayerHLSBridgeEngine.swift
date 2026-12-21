@@ -971,6 +971,9 @@ import UIKit
         let currentSeconds = displayTime(fromPlayerTime: player.currentTime().seconds)
         let durationSeconds = resolvedDuration(durationHint: durationHint)
         let item = player.currentItem
+        if item != nil, hlsBridge != nil {
+            syncProxyPlaybackTransferState()
+        }
         let status = item?.status
         let isActivelySeeking = isPerformingSeek || viewModel?.isUserSeeking == true
         return PlayerPlaybackSnapshot(
@@ -5706,7 +5709,10 @@ nonisolated private final class LocalHLSSharedListenerHub: @unchecked Sendable {
                 self?.queue.async { [weak self] in
                     guard let self else { return }
                     self.activeConnections[identifier] = nil
-                    self.connectionSessionIDs[identifier] = nil
+                    let sessionID = self.connectionSessionIDs.removeValue(forKey: identifier)
+                    if let sessionID, let session = self.sessions[sessionID] {
+                        session.cancelActiveRequest(for: identifier)
+                    }
                     #if DEBUG
                         for session in self.sessions.values {
                             session.recoveryScope.connectionClosed(identifier)
@@ -5835,6 +5841,12 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
     nonisolated(unsafe) private var manifestRequestCount = 0
     // 启动期（首帧前）让任意媒体段（含恢复位置 segment-N）都享受 CDN 对冲；
     // 首帧后切换为实时 Deadline 感知模式，仅在 Seek 或低缓冲/高倍速即将追上缓冲边界时精准救场。
+    private struct ActiveRequestRegistry {
+        var isClosed = false
+        var tasks: [ObjectIdentifier: (id: UUID, task: Task<Void, Never>)] = [:]
+        var finishedBeforeRegister = Set<UUID>()
+    }
+    nonisolated private let activeRequests = OSAllocatedUnfairLock(initialState: ActiveRequestRegistry())
     nonisolated private let startupMediaHedgeState = OSAllocatedUnfairLock(initialState: true)
     nonisolated private let startupStreamingPrefetchSlot = HLSStartupPrefetchedStreamSlot()
     nonisolated private let playbackTransferState = OSAllocatedUnfairLock(
@@ -5880,11 +5892,56 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
         self.remoteFailureHandler = onRemoteFailure
         self.queue = hub.queue
     }
+    nonisolated private func registerActiveRequestTask(
+        _ task: Task<Void, Never>, connectionID: ObjectIdentifier, requestID: UUID
+    ) {
+        let action = activeRequests.withLock { state -> (cancelNew: Bool, previousTask: Task<Void, Never>?) in
+            if state.finishedBeforeRegister.remove(requestID) != nil {
+                return (false, nil)
+            }
+            if state.isClosed {
+                return (true, nil)
+            }
+            let previous = state.tasks.updateValue((id: requestID, task: task), forKey: connectionID)?.task
+            return (false, previous)
+        }
+        action.previousTask?.cancel()
+        if action.cancelNew { task.cancel() }
+    }
+    nonisolated private func finishActiveRequestTask(connectionID: ObjectIdentifier, requestID: UUID) {
+        activeRequests.withLock { state in
+            if let existing = state.tasks[connectionID] {
+                if existing.id == requestID {
+                    state.tasks.removeValue(forKey: connectionID)
+                }
+            } else if !state.isClosed {
+                state.finishedBeforeRegister.insert(requestID)
+            }
+        }
+    }
+    nonisolated func cancelActiveRequest(for connectionID: ObjectIdentifier) {
+        let task = activeRequests.withLock { state -> Task<Void, Never>? in
+            state.tasks.removeValue(forKey: connectionID)?.task
+        }
+        task?.cancel()
+    }
+    nonisolated private func cancelAllActiveRequests() {
+        let tasks = activeRequests.withLock { state -> [Task<Void, Never>] in
+            state.isClosed = true
+            let all = state.tasks.values.map(\.task)
+            state.tasks.removeAll(keepingCapacity: false)
+            state.finishedBeforeRegister.removeAll(keepingCapacity: false)
+            return all
+        }
+        tasks.forEach { $0.cancel() }
+    }
     deinit {
+        cancelAllActiveRequests()
         startupStreamingPrefetchSlot.cancelIfUnclaimed()
         hub.unregisterSession(sessionID: sessionID)
     }
     nonisolated func stop() {
+        cancelAllActiveRequests()
         startupStreamingPrefetchSlot.cancelIfUnclaimed()
         queue.async { [weak self] in
             guard let self else { return }
@@ -5968,12 +6025,15 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
             }
         case .remoteByteRange(let url, let fallbackURLs, let sourceRange, let contentType, let transform,
             let bandwidth):
-            Task.detached(priority: .userInitiated) { [headers] in
+            let requestID = UUID()
+            let task = Task.detached(priority: .userInitiated) { [headers] in
+                defer { self.finishActiveRequestTask(connectionID: connectionID, requestID: requestID) }
                 await self.serveRemoteByteRange(
                     url: url, fallbackURLs: fallbackURLs, sourceRange: sourceRange, contentType: contentType,
                     transform: transform, trackBitrateBps: bandwidth, request: request, headers: headers,
                     connectionID: connectionID, to: connection, trailingData: trailingData)
             }
+            registerActiveRequestTask(task, connectionID: connectionID, requestID: requestID)
         }
     }
     nonisolated private func enqueueSendData(
@@ -6182,6 +6242,10 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
             #if DEBUG
                 recoveryScope.event(recoveryTicket, RecoveryTraceDiagnostics.rangeFailureEvent(error))
             #endif
+            if Task.isCancelled || error is CancellationError || isClosed {
+                queue.async { connection.cancel() }
+                return
+            }
             let proxyFailure = HLSBridgeRemoteFailure.proxyHTTPStatus(for: error)
             let failureReason = HLSBridgeRemoteFailure.reason(for: error)
             failureStore.record(failureReason)
