@@ -497,6 +497,7 @@ struct HomeFeedScreenContent: View {
                 appendDetailPath: { detailPath.append($0) })
         }.navigationBarTitleDisplayMode(.inline).onAppear {
             StageOneBaselineMetricsStore.shared.markHomeFirstInteractive()
+            actionStore.preload.resumeVisiblePreloadIfNeeded(context: preloadContext)
         }
     }
     private var topBannerOverlay: some View {

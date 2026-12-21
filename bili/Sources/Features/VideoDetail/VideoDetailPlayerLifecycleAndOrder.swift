@@ -634,6 +634,10 @@ extension VideoDetailViewModel {
         }
         isPlaybackTerminatedForNavigation = true
         isPlaybackInvalidatedForNavigation = true
+        let exitingBVID = detail.bvid
+        if !exitingBVID.isEmpty {
+            Task { await VideoPreloadCenter.shared.releasePlaybackPriority(for: exitingBVID) }
+        }
         if isAwaitingRelatedVideoReturnPlayback {
             stablePlayerViewModel?.stopPictureInPictureIfNeeded()
             stablePlayerViewModel?.pauseForNavigation()

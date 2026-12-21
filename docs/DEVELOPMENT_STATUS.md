@@ -17,6 +17,23 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.3）
 
+### 本轮更新（2026-12-22：根治 12/12 `PlayURL` 未命中 `[cache]` —— 首帧与退页即时释放 `focusedPlaybackBVID` 5 秒全局锁、修复首页/动态返回恢复视口预加载与跳过防投毒，Build 1118）
+- **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1118`。
+- **已实现改动**（针对 Build `1117` Wi-Fi 实测暴露的惊人根因：播放器本身已创历史最快 `播放器首帧 P50/P90 = 229ms / 317ms`、`总首帧 P50/P90 = 547ms / 658ms`，但 12 条样本竟然 `0/12` 命中 `[cache]`、全部落入 `322–380ms [pendingCache]`。根因是 `VideoPreloadCenter.prioritizePlayback` 把 `focusedPlaybackBVID` 一锁 **5 秒** 且首帧出画与退出详情页均未释放，直接杀死了首帧后的相关推荐预加载与退回列表后的全部 `.utility` 视口预加载，还让首页/动态提前把被拒卡片写进已预热集合造成永久投毒；同时首页退回从不恢复已暂停的视口预加载，动态退场时甚至清空了 `currentlyVisibleVideoBVIDs`）：
+  1. **首帧出画与退页瞬间即时释放 `focusedPlaybackBVID` 保护锁**（`bili/Sources/Utilities/PerformanceServices.swift`、`bili/Sources/Features/VideoDetail/VideoDetailPlaybackRecoveryAndResume.swift`、`bili/Sources/Features/VideoDetail/VideoDetailPlayerLifecycleAndOrder.swift`）：
+     - `VideoPreloadCenter` 新增 `releasePlaybackPriority(for bvid:)`，并在 `finishPlaybackStartupWaiters(with:)`（`.firstFrame` / `.failed`）与 `stopPlaybackForNavigation()` 立即调用，彻底解除 5 秒残余锁死，第一时间放行首帧后相关推荐预热与退回列表后的视口预加载。
+     - `preloadPlayInfo(_:)` / `preloadPlayURL(...)` 改为返回 `@discardableResult Bool`，在被 `shouldAllowPreload` 或保守策略拦截时返回 `false`，杜绝调用方误将未发起卡片记入已预热集合。
+  2. **修复首页与动态退回列表后恢复视口预加载**（`bili/Sources/Features/Home/HomeFeedPreload.swift`、`bili/Sources/Features/Home/HomeView.swift`、`bili/Sources/Features/Dynamic/DynamicViewModel.swift`、`bili/Sources/Features/Dynamic/DynamicFeedScrollContent.swift`）：
+     - 首页与动态的在播拦截由 `currentActivePlayer() == nil` 改为 `currentActivePlayer()?.isPlaying == true`，避免 `0.30s` 退页过渡期间已暂停退出的旧播放器卡死 `.onAppear` 恢复时机；
+     - 首页 `HomeFeedPreloadActions` 新增 `resumeVisiblePreloadIfNeeded(context:)` 并在 `HomeView.onAppear` 调用，且仅在 `preloadPlayInfo` 返回 `true` 时写入 `stableVisiblePreloadedVideos`；
+     - 动态 `DynamicFeedResourcePrefetchCoordinator.pauseVisibleDetailPrewarm()` 保留 `currentlyVisibleVideoBVIDs`（仅 `resetVisibleDetailPrewarm()` 清空），新增 `resumeVisibleDetailPrewarmIfNeeded()` 并在 `DynamicFeedScrollContent.onAppear` 调用，且仅在 `preloadPlayInfo` 返回 `true` 时写入 `prewarmedPlayURLBVIDs`。
+  3. **新增回归单元测试**（`biliTests/VideoStartupP0OptimizationTests.swift`）：
+     - 新增 `testReleasePlaybackPriorityUnblocksUtilityPreloadAndDynamicPausePreservesVisibleSet`，验证 `focusedPlaybackBVID` 锁定/错键不误放/同键秒放行，以及动态 `pause` 保留可见集合、`reset` 清空可见集合。
+- **已验证结果**（共享 `Xcode-27` 缓存）：
+  - **单元测试**（`iPhone Duo`，iOS 27.1，`04780036-FD65-4893-BEC1-1401DD821C06`，串行无克隆）：9 组共 **154/154 PASSED**（`TEST_EXIT=0`，`** TEST SUCCEEDED **`，耗时 `4.36s`）：`VideoStartupP0OptimizationTests`（42/42）、`HLSPlaybackTransferSchedulerTests`（21/21）、`PlaybackStartupRequestSchedulingTests`（31/31）、`PlaybackRecoveryCoordinatorTests`（15/15）、`PlayerSpeedBoostPolicyTests`（12/12）、`RealDeviceTop3OptimizationsTests`（10/10）、`P0PerformanceAndDiagnosticsTests`（10/10）、`ActivePlaybackCoordinatorTests`（9/9）、`StartupResumeSeekOwnershipTests`（4/4）。
+  - **真机 Release 构建与无线安装**（`RCe2027`，`iPhone 18 Pro Max`，`00008160-001C311028434036`）：无签名 Release `iphoneos` 编译通过（`BUILD_EXIT=0`），使用 `~/Desktop/18pm证书`（`G933USCY46`）保留包名 `nsk-1695.v-team.cn` 重签并通过 `codesign --verify --deep --strict` 校验，已原地无线安装并拉起 `cilicili 2.2.3 (1118)`。
+- **待设备验收**：在真机 `RCe2027` 重置开发者诊断统计后连续测试（浏览页面停顿约半秒再点，连续看多条并返回列表再选下一条），重点核查：① `[cache]` 命中是否回归且 `PlayURL P50` 是否从 `330ms` 暴降至 `< 40ms`；② `Standby 命中率` 是否随着按压直中 `[cache]` 升至 `80%+`；③ `总首帧 P50 / P90` 是否进一步压进 `250–350ms / 450–550ms`。
+
 ### 本轮更新（2026-12-22：蜂窝 `PlayURL` 缓存全屏覆盖与抬手防抢跑收口 —— 填平首页首屏第 2 张卡盲区、首页/动态/相关推荐蜂窝纯元信息预热扩容，消除全入口抬手重复 `prewarmOnPress`，Build 1117）
 - **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1117`。
 - **已实现改动**（针对 Build `1116` 蜂窝实测结果：总首帧 `P50 / P90` 已从 `1160ms / 2728ms` 砍半至 `629ms / 921ms`、`Prepare → 首帧 P90` 暴降 91% 至 `135ms`，但剩余总耗时的 59% 仍卡在 `PlayURL P50 = 370ms [pendingCache]`，且 `Standby` 虽启动后 100% 命中 `17/17` 但仍有 `20` 次未命中空池）：
@@ -34,7 +51,7 @@
 - **已验证结果**（共享 `Xcode-27` 缓存）：
   - **单元测试**（`iPhone Duo`，iOS 27.1，`04780036-FD65-4893-BEC1-1401DD821C06`，串行无克隆）：9 组共 **153/153 PASSED**（`TEST_EXIT=0`，`** TEST SUCCEEDED **`，耗时 `4.21s`）：`VideoStartupP0OptimizationTests`（41/41）、`HLSPlaybackTransferSchedulerTests`（21/21）、`PlaybackStartupRequestSchedulingTests`（31/31）、`PlaybackRecoveryCoordinatorTests`（15/15）、`PlayerSpeedBoostPolicyTests`（12/12）、`RealDeviceTop3OptimizationsTests`（10/10）、`P0PerformanceAndDiagnosticsTests`（10/10）、`ActivePlaybackCoordinatorTests`（9/9）、`StartupResumeSeekOwnershipTests`（4/4）。
   - **真机 Release 构建与无线安装**（`RCe2027`，`iPhone 18 Pro Max`，`00008160-001C311028434036`）：无签名 Release `iphoneos` 编译通过（`BUILD_EXIT=0`），使用 `~/Desktop/18pm证书`（`G933USCY46`）保留包名 `nsk-1695.v-team.cn` 重签并通过 `codesign --verify --deep --strict` 校验，已原地无线安装 `cilicili 2.2.3 (1117)`（安装时设备锁屏未自动拉起）。
-- **待设备验收**：解锁 `RCe2027` 打开 Build `1117` 并重置统计后，分别测试**蜂窝**与 **Wi-Fi**（浏览卡片停顿约 0.5 秒后再点开，以及点开相关推荐），重点核查：① 蜂窝 `PlayURL` 是否从 `370ms [pendingCache]` 大幅转为 `[cache]`（`< 30ms`）；② 蜂窝 `总首帧 P50 / P90` 是否进一步压进 `400ms / 650ms` 区间；③ `Standby 命中率` 是否明显抬升。
+- **真机实测结果**（`RCe2027`，**Wi-Fi**，n=12）：播放器侧创历史新低——`详情加载` 全 `0ms`，`Prepare P50/P90 = 135ms / 204ms`，`Prepare → 首帧 P50/P90 = 83ms / 167ms`，`播放器首帧 P50/P90 = 229ms / 317ms`，`总首帧 P50/P90 = 547ms / 658ms`，`Standby` 启动 11 次全命中 11 次（`0` 驱逐，总命中率 `61%`）；但同时彻底暴露出 `12/12` 样本全部落入 `322–380ms [pendingCache]`、无一命中 `[cache]` 的 `focusedPlaybackBVID` 5 秒未释放锁死与列表返回不恢复预加载 Bug，均已在 Build `1118` 根治。
 
 ### 本轮更新（2026-12-22：蜂窝起播专项优化 —— 解封蜂窝零视频流量 `PlayURL` 元信息预加载、修正蜂窝在途合并窗口、收紧 `init+sidx` 与首片 `seg-0` 蜂窝对冲延迟，Build 1116）
 - **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1116`。

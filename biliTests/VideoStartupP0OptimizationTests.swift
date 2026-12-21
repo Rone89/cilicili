@@ -1360,4 +1360,60 @@ final class VideoStartupP0OptimizationTests: XCTestCase {
             VideoDetailViewModel.VideoNextPlaybackPreloadPolicy.shouldPreloadMetadataAfterFirstFrame(
                 isInvalidated: false, usesStartupCaches: true, environment: constrained))
     }
+
+    @MainActor func testReleasePlaybackPriorityUnblocksUtilityPreloadAndDynamicPausePreservesVisibleSet() async throws {
+        let center = VideoPreloadCenter()
+        let sessionStore = SessionStore()
+        let libraryStore = LibraryStore()
+        let api = BiliAPIClient(
+            sessionStore: sessionStore, libraryStore: libraryStore,
+            homeRecommendDiagnosticsStore: HomeRecommendDiagnosticsStore.shared)
+        let videoA = try JSONDecoder.bili.decode(
+            VideoItem.self, from: Data(#"{"aid":101,"bvid":"BV1FocusA","cid":10101,"title":"A"}"#.utf8))
+        let videoB = try JSONDecoder.bili.decode(
+            VideoItem.self, from: Data(#"{"aid":102,"bvid":"BV1FocusB","cid":10202,"title":"B"}"#.utf8))
+        let cachedJSON = """
+        {
+          "quality": 80,
+          "accept_quality": [80],
+          "accept_description": ["1080P"],
+          "dash": {
+            "duration": 60,
+            "video": [
+              {"id": 80, "baseUrl": "https://upos-sz-mirrorcos.bilivideo.com/v80.m4s", "bandwidth": 2000000, "codecs": "avc1.640028", "codecid": 7, "frameRate": "30"}
+            ],
+            "audio": [
+              {"id": 30280, "baseUrl": "https://upos-sz-mirrorcos.bilivideo.com/a.m4s", "bandwidth": 192000, "codecs": "mp4a.40.2"}
+            ]
+          }
+        }
+        """
+        let cachedData = try JSONDecoder.bili.decode(PlayURLData.self, from: Data(cachedJSON.utf8))
+        await center.store(
+            cachedData, bvid: videoB.bvid, cid: 10202, page: nil, preferredQuality: 80,
+            targetPreferredQuality: 80, cdnPreference: .automatic, warmsMedia: false)
+
+        await center.prioritizePlayback(for: videoA)
+        let blockedWhileFocused = await center.preloadPlayInfo(
+            videoB, api: api, preferredQuality: 80, priority: .utility, warmsMedia: false)
+        XCTAssertFalse(blockedWhileFocused)
+
+        await center.releasePlaybackPriority(for: "BV1Other")
+        let stillBlocked = await center.preloadPlayInfo(
+            videoB, api: api, preferredQuality: 80, priority: .utility, warmsMedia: false)
+        XCTAssertFalse(stillBlocked)
+
+        await center.releasePlaybackPriority(for: videoA.bvid)
+        let unblockedAfterRelease = await center.preloadPlayInfo(
+            videoB, api: api, preferredQuality: 80, priority: .utility, warmsMedia: false)
+        XCTAssertTrue(unblockedAfterRelease)
+
+        let coordinator = DynamicFeedResourcePrefetchCoordinator(api: api, libraryStore: libraryStore)
+        coordinator.recordVisibleVideoCard(bvid: "BV1VisKeep1")
+        XCTAssertEqual(coordinator.visibleVideoCountForTesting, 1)
+        coordinator.pauseVisibleDetailPrewarm()
+        XCTAssertEqual(coordinator.visibleVideoCountForTesting, 1)
+        coordinator.resetVisibleDetailPrewarm()
+        XCTAssertEqual(coordinator.visibleVideoCountForTesting, 0)
+    }
 }

@@ -108,11 +108,11 @@ actor VideoPreloadCenter {
         !environment.shouldPreferConservativePlayback
             || LocalHLSBridge.allowsCellularStartupTailRescue(environment: environment)
     }
-    func preloadPlayInfo(_ video: VideoItem, api: BiliAPIClient, preferredQuality: Int?,
+    @discardableResult func preloadPlayInfo(_ video: VideoItem, api: BiliAPIClient, preferredQuality: Int?,
         targetPreferredQuality: Int? = nil, cdnPreference: PlaybackCDNPreference = .automatic,
         priority: TaskPriority = .utility, warmsMedia: Bool = false,
         mediaWarmupMode: VideoPreloadMediaWarmupMode = .full, mediaWarmupDelay: TimeInterval = 0,
-        relatedPrefetchID: String? = nil, preloadSource: String = "other") {
+        relatedPrefetchID: String? = nil, preloadSource: String = "other") -> Bool {
         let environment = PlaybackEnvironment.current
         guard warmsMedia || Self.allowsMetadataOnlyPreload(environment: environment) || priority == .userInitiated
         else {
@@ -131,7 +131,7 @@ actor VideoPreloadCenter {
             PlayerMetricsLog.logger.info(
                 "playInfoPreloadSkipped reason=conservative bvid=\(video.bvid, privacy: .public) preferred=\(preferredQuality ?? 0, privacy: .public)"
             )
-            return
+            return false
         }
         let effectivePreferredQuality = Self.effectiveStartupQuality(preferredQuality)
         let effectiveTargetPreferredQuality =
@@ -140,6 +140,7 @@ actor VideoPreloadCenter {
         defaultTargetPreferredQuality = effectiveTargetPreferredQuality
         defaultCDNPreference = cdnPreference
         guard let cid = video.cid ?? video.pages?.first?.cid else {
+            guard shouldAllowPreload(bvid: video.bvid, priority: priority) else { return false }
             #if DEBUG
                 if let relatedPrefetchID {
                     recordRelatedRowPrefetchEvent(id: relatedPrefetchID, bvid: video.bvid, cid: nil,
@@ -155,9 +156,9 @@ actor VideoPreloadCenter {
                 targetPreferredQuality: effectiveTargetPreferredQuality, cdnPreference: cdnPreference,
                 warmsMedia: warmsMedia, mediaWarmupMode: mediaWarmupMode, mediaWarmupDelay: mediaWarmupDelay,
                 priority: priority, preloadSource: preloadSource)
-            return
+            return true
         }
-        preloadPlayURL(bvid: video.bvid, cid: cid, page: nil, preferredQuality: effectivePreferredQuality,
+        return preloadPlayURL(bvid: video.bvid, cid: cid, page: nil, preferredQuality: effectivePreferredQuality,
             targetPreferredQuality: effectiveTargetPreferredQuality, cdnPreference: cdnPreference, api: api,
             warmsMedia: warmsMedia, mediaWarmupMode: mediaWarmupMode, mediaWarmupDelay: mediaWarmupDelay,
             priority: priority, relatedPrefetchID: relatedPrefetchID, preloadSource: preloadSource)
@@ -297,10 +298,10 @@ actor VideoPreloadCenter {
                 event: isReady ? "ready" : "cancelled", targetBVID: bvid, result: disposition.rawValue,
                 packageState: (isReady ? VideoStartupPackageWarmupWaitResult.ready : .missing).rawValue))
     }
-    private func preloadPlayURL(bvid: String, cid: Int, page: Int?, preferredQuality: Int? = nil,
+    @discardableResult private func preloadPlayURL(bvid: String, cid: Int, page: Int?, preferredQuality: Int? = nil,
         targetPreferredQuality: Int? = nil, cdnPreference: PlaybackCDNPreference? = nil, api: BiliAPIClient,
         warmsMedia: Bool, mediaWarmupMode: VideoPreloadMediaWarmupMode, mediaWarmupDelay: TimeInterval,
-        priority: TaskPriority, relatedPrefetchID: String? = nil, preloadSource: String = "other") {
+        priority: TaskPriority, relatedPrefetchID: String? = nil, preloadSource: String = "other") -> Bool {
         let effectivePreferredQuality = Self.effectiveStartupQuality(preferredQuality ?? defaultPreferredQuality)
         let effectiveTargetPreferredQuality =
             targetPreferredQuality ?? defaultTargetPreferredQuality ?? preferredQuality ?? defaultPreferredQuality
@@ -322,7 +323,7 @@ actor VideoPreloadCenter {
             PlayerMetricsLog.logger.info(
                 "playInfoPreloadSkipped reason=focusedPlayback bvid=\(bvid, privacy: .public) preferred=\(effectivePreferredQuality ?? 0, privacy: .public)"
             )
-            return
+            return false
         }
         let cachedDataMissesPreferredQuality = cachedPlayURLMissingPreferredQuality(
             for: bvid, cid: cid, page: page, preferredQuality: effectivePreferredQuality)
@@ -334,12 +335,12 @@ actor VideoPreloadCenter {
                         id: relatedAttempt.id, state: "joinedPending", cacheExpiresAt: nil)
                 }
             #endif
-            guard priority == .userInitiated, taskUserInitiatedFlags[key] != true else { return }
+            guard priority == .userInitiated, taskUserInitiatedFlags[key] != true else { return true }
             taskUserInitiatedFlags[key] = true
             PlayerMetricsLog.logger.info(
                 "playInfoPreloadPromotePending bvid=\(bvid, privacy: .public) cid=\(cid, privacy: .public) preferred=\(effectivePreferredQuality ?? 0, privacy: .public)"
             )
-            return
+            return true
         }
         if let cachedData = cachedPlayURL(for: bvid, cid: cid, page: page, preferredQuality: effectivePreferredQuality),
             !cachedDataMissesPreferredQuality {
@@ -358,7 +359,7 @@ actor VideoPreloadCenter {
                     targetPreferredQuality: effectiveTargetPreferredQuality, cdnPreference: effectiveCDNPreference,
                     warmsMedia: true, mediaWarmupMode: mediaWarmupMode, mediaWarmupDelay: mediaWarmupDelay)
             }
-            return
+            return true
         }
         trimIfNeeded()
         activeOrder.append(key)
@@ -427,6 +428,7 @@ actor VideoPreloadCenter {
                 return nil
             }
         }
+        return true
     }
     func preloadDetailAndPlayback(_ video: VideoItem, api: BiliAPIClient, preferredQuality: Int? = nil,
         targetPreferredQuality: Int? = nil, cdnPreference: PlaybackCDNPreference? = nil, warmsMedia: Bool = true,
@@ -1339,6 +1341,11 @@ actor VideoPreloadCenter {
         }
         cancelMediaWarmups(except: video)
         promoteStartupWarmupIfPossible(for: video)
+    }
+    func releasePlaybackPriority(for bvid: String) {
+        guard !bvid.isEmpty, focusedPlaybackBVID == bvid else { return }
+        focusedPlaybackBVID = nil
+        focusedPlaybackUntil = nil
     }
     private func promoteStartupWarmupIfPossible(for video: VideoItem) {
         guard let cid = video.cid else { return }

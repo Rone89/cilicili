@@ -304,7 +304,10 @@ struct DynamicFeedScrollRestoration: ViewModifier {
         } action: { _, sample in
             samples.update(max(0, sample.sum), for: viewModel)
             titleState?.update(scrollSum: sample.sum, insetsTop: sample.insetsTop, isRefreshing: isRefreshing)
-        }.onChange(of: ObjectIdentifier(viewModel)) { _, _ in restorePosition() }.onAppear { restorePosition() }
+        }.onChange(of: ObjectIdentifier(viewModel)) { _, _ in restorePosition() }.onAppear {
+            restorePosition()
+            viewModel.resumeVisibleDetailPrewarmIfNeeded()
+        }
             .onDisappear {
                 samples.save()
                 viewModel.pauseVisibleDetailPrewarm()

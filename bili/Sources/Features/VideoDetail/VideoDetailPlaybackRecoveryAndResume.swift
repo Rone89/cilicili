@@ -847,6 +847,12 @@ extension VideoDetailViewModel {
     }
     func finishPlaybackStartupWaiters(with release: VideoDetailPlaybackStartupRelease?) {
         playbackStartupRelease = release
+        if release == .firstFrame || release == .failed {
+            let bvid = detail.bvid
+            if !bvid.isEmpty {
+                Task { await VideoPreloadCenter.shared.releasePlaybackPriority(for: bvid) }
+            }
+        }
         guard !playbackStartupWaiters.isEmpty else { return }
         let waiters = playbackStartupWaiters
         playbackStartupWaiters.removeAll()
