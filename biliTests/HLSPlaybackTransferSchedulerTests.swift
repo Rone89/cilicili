@@ -622,6 +622,182 @@ final class HLSPlaybackTransferSchedulerTests: XCTestCase {
         result.cachePayload?.cleanup()
     }
 
+    func testStreamingFirstSegmentPrefetchPolicyBoundariesAndMutuallyExclusiveWithBufferedPrefetch() {
+        let lowPowerCellEnv = PlaybackEnvironment(
+            networkClass: .cellular, isLowPowerModeEnabled: true, isThermallyConstrained: false,
+            thermalPressure: .nominal)
+        let thermalWifiEnv = PlaybackEnvironment(
+            networkClass: .wifi, isLowPowerModeEnabled: false, isThermallyConstrained: true,
+            thermalPressure: .elevated)
+
+        let at512K = HTTPByteRange(start: 1024, endInclusive: 1024 + 512 * 1024 - 1)
+        let justOver512K = HTTPByteRange(start: 1024, endInclusive: 1024 + 512 * 1024)
+        let at4M = HTTPByteRange(start: 1024, endInclusive: 1024 + 4 * 1024 * 1024 - 1)
+        let at6M = HTTPByteRange(start: 1024, endInclusive: 1024 + 6 * 1024 * 1024 - 1)
+        let over8M = HTTPByteRange(start: 1024, endInclusive: 1024 + 8 * 1024 * 1024)
+
+        // Strictly mutually exclusive at the 512 KiB boundary.
+        XCTAssertTrue(HLSStartupFirstSegmentPrefetchPolicy.shouldPrefetchFirstSegment(range: at512K, isVideo: true, environment: wifiEnv))
+        XCTAssertFalse(HLSStartupStreamingPrefetchPolicy.shouldPrefetchStreamingFirstSegment(range: at512K, isVideo: true, environment: wifiEnv))
+        XCTAssertFalse(HLSStartupFirstSegmentPrefetchPolicy.shouldPrefetchFirstSegment(range: justOver512K, isVideo: true, environment: wifiEnv))
+        XCTAssertTrue(HLSStartupStreamingPrefetchPolicy.shouldPrefetchStreamingFirstSegment(range: justOver512K, isVideo: true, environment: wifiEnv))
+
+        // Wi-Fi supports up to 8 MiB; normal cellular supports up to 4 MiB.
+        XCTAssertTrue(HLSStartupStreamingPrefetchPolicy.shouldPrefetchStreamingFirstSegment(range: at6M, isVideo: true, environment: wifiEnv))
+        XCTAssertFalse(HLSStartupStreamingPrefetchPolicy.shouldPrefetchStreamingFirstSegment(range: over8M, isVideo: true, environment: wifiEnv))
+        XCTAssertTrue(HLSStartupStreamingPrefetchPolicy.shouldPrefetchStreamingFirstSegment(range: at4M, isVideo: true, environment: cellularEnv))
+        XCTAssertFalse(HLSStartupStreamingPrefetchPolicy.shouldPrefetchStreamingFirstSegment(range: at6M, isVideo: true, environment: cellularEnv))
+
+        // Disabled for audio, constrained, Low Power Mode, and thermal throttling.
+        XCTAssertFalse(HLSStartupStreamingPrefetchPolicy.shouldPrefetchStreamingFirstSegment(range: justOver512K, isVideo: false, environment: wifiEnv))
+        XCTAssertFalse(HLSStartupStreamingPrefetchPolicy.shouldPrefetchStreamingFirstSegment(range: justOver512K, isVideo: true, environment: constrainedEnv))
+        XCTAssertFalse(HLSStartupStreamingPrefetchPolicy.shouldPrefetchStreamingFirstSegment(range: justOver512K, isVideo: true, environment: lowPowerWifiEnv))
+        XCTAssertFalse(HLSStartupStreamingPrefetchPolicy.shouldPrefetchStreamingFirstSegment(range: justOver512K, isVideo: true, environment: lowPowerCellEnv))
+        XCTAssertFalse(HLSStartupStreamingPrefetchPolicy.shouldPrefetchStreamingFirstSegment(range: justOver512K, isVideo: true, environment: thermalWifiEnv))
+    }
+
+    func testPrefetchedStreamHandoffDeliversBufferedPrefixAndTailWithSingleUpstreamRequest() async throws {
+        let payload = makeDeterministicPayload(length: 768 * 1024)
+        let range = HTTPByteRange(start: 4096, endInclusive: 4096 + Int64(payload.count) - 1)
+        let primaryURL = URL(string: "https://upos-sz-mirrorcos.bilivideo.com/upgcxcode/12/34/seg0-video.m4s?deadline=111")!
+        let mirrorSameMedia = URL(string: "https://upos-sz-mirrorhw.bilivideo.com/upgcxcode/12/34/seg0-video.m4s?deadline=222")!
+
+        let prefetchTransport = ScriptedRangeTransport(fullPayload: payload, baseOffset: range.start) { _, _ in
+            let chunkSize = 128 * 1024
+            var pieces: [Data] = []
+            var offset = 0
+            while offset < payload.count {
+                let end = min(offset + chunkSize, payload.count)
+                pieces.append(payload.subdata(in: offset..<end))
+                offset = end
+            }
+            return .chunks(pieces, terminalError: nil)
+        }
+        let fallbackTransport = ScriptedRangeTransport(fullPayload: payload, baseOffset: range.start) { _, _ in
+            .chunks([], terminalError: URLError(.cannotConnectToHost))
+        }
+
+        let slot = HLSStartupPrefetchedStreamSlot()
+        let prefetch = HLSStartupPrefetchedStream(
+            sourceURL: primaryURL, range: range, headers: ["Referer": "https://www.bilibili.com/"],
+            unclaimedExpiryNanoseconds: 2_000_000_000, transport: prefetchTransport)
+        slot.install(prefetch)
+
+        // Allow early chunks to arrive and buffer before AVPlayer requests segment-0.m4s.
+        try await Task.sleep(nanoseconds: 45_000_000)
+
+        let claimed = try XCTUnwrap(slot.claim(range: range, canonicalURLs: [mirrorSameMedia]))
+        XCTAssertTrue(claimed.isClaimed)
+        XCTAssertFalse(claimed.isCancelled)
+        XCTAssertNil(slot.claim(range: range, canonicalURLs: [primaryURL]))
+
+        let header = Data("HTTP/1.1 200 OK\r\nContent-Length: \(payload.count)\r\n\r\n".utf8)
+        let sink = RecordingRangeSink()
+        let handoffTransport = HLSStartupPrefetchedLegTransport(
+            initialStream: claimed.stream, fallbackTransport: fallbackTransport)
+        let result = try await HLSRemoteRangeStreamer.streamResilient(
+            range: range, from: claimed.sourceURL, fallbackURLs: [mirrorSameMedia],
+            headers: ["Referer": "https://www.bilibili.com/"], responseHeader: header, sink: sink,
+            cacheLimit: 2 * 1024 * 1024, startupChunkSize: 32 * 1024, closesConnection: false,
+            transferSnapshot: .startupDefault, environment: wifiEnv, paceMeter: HLSTransferPaceMeter(),
+            transport: handoffTransport, initialLegStartedAt: claimed.startedAt)
+
+        let written = sink.collectedData()
+        XCTAssertEqual(Data(written.prefix(header.count)), header)
+        XCTAssertEqual(Data(written.dropFirst(header.count)), payload)
+        XCTAssertEqual(try result.cachePayload?.loadData(), payload)
+        XCTAssertEqual(result.resumedCount, 0)
+        XCTAssertEqual(prefetchTransport.recordedRanges, ["bytes=\(range.start)-\(range.endInclusive)"])
+        XCTAssertTrue(fallbackTransport.recordedRanges.isEmpty)
+        result.cachePayload?.cleanup()
+    }
+
+    func testPrefetchedStreamResumesMidStreamStallOntoAlternateCDNWithoutReFetchingPrefix() async throws {
+        let payload = makeDeterministicPayload(length: 640 * 1024)
+        let prefixLength = 256 * 1024
+        let range = HTTPByteRange(start: 0, endInclusive: Int64(payload.count) - 1)
+        let primaryURL = URL(string: "https://cdn-primary.example.test/video-seg0.m4s")!
+        let backupURL = URL(string: "https://cdn-backup.example.test/video-seg0.m4s")!
+
+        let prefetchTransport = ScriptedRangeTransport(fullPayload: payload) { _, _ in
+            .stallAfter([payload.subdata(in: 0..<prefixLength)])
+        }
+        let fallbackTransport = ScriptedRangeTransport(fullPayload: payload) { request, _ in
+            let reqRange = Self.parseRequestRange(request)
+            let slice = payload.subdata(in: Int(reqRange.start)..<Int(reqRange.endInclusive + 1))
+            return .chunks([slice], terminalError: nil)
+        }
+
+        let slot = HLSStartupPrefetchedStreamSlot()
+        let prefetch = HLSStartupPrefetchedStream(
+            sourceURL: primaryURL, range: range, headers: [:], unclaimedExpiryNanoseconds: 2_000_000_000,
+            transport: prefetchTransport)
+        slot.install(prefetch)
+        try await Task.sleep(nanoseconds: 20_000_000)
+
+        let claimed = try XCTUnwrap(slot.claim(range: range, canonicalURLs: [primaryURL, backupURL]))
+        let header = Data("HTTP/1.1 200 OK\r\nContent-Length: \(payload.count)\r\n\r\n".utf8)
+        let sink = RecordingRangeSink()
+        let handoffTransport = HLSStartupPrefetchedLegTransport(
+            initialStream: claimed.stream, fallbackTransport: fallbackTransport)
+        let result = try await HLSRemoteRangeStreamer.streamResilient(
+            range: range, from: claimed.sourceURL, fallbackURLs: [backupURL], headers: [:],
+            responseHeader: header, sink: sink, cacheLimit: 2 * 1024 * 1024, startupChunkSize: 32 * 1024,
+            closesConnection: false, transferSnapshot: .startupDefault, environment: wifiEnv,
+            paceMeter: HLSTransferPaceMeter(), transport: handoffTransport,
+            stallCheckIntervalNanoseconds: 30_000_000, stallTimeoutOverrideSeconds: 0.12,
+            initialLegStartedAt: claimed.startedAt)
+
+        let written = sink.collectedData()
+        XCTAssertEqual(Data(written.dropFirst(header.count)), payload)
+        XCTAssertEqual(try result.cachePayload?.loadData(), payload)
+        XCTAssertEqual(result.resumedCount, 1)
+        XCTAssertEqual(result.finalSourceURL, backupURL)
+        XCTAssertEqual(result.stalledURLs, [primaryURL])
+        XCTAssertEqual(fallbackTransport.recordedRanges, ["bytes=\(prefixLength)-\(payload.count - 1)"])
+        result.cachePayload?.cleanup()
+    }
+
+    func testPrefetchedStreamSlotCancelsUnclaimedOnExpiryAndPreservesClaimedStream() async throws {
+        let payload = makeDeterministicPayload(length: 600 * 1024)
+        let range = HTTPByteRange(start: 0, endInclusive: Int64(payload.count) - 1)
+        let url = URL(string: "https://cdn-expiry.example.test/video-seg0.m4s")!
+        let transport = ScriptedRangeTransport(fullPayload: payload) { _, _ in
+            .stallAfter([payload.subdata(in: 0..<64 * 1024)])
+        }
+
+        // 1. Unclaimed expiry cancels automatically.
+        let expiringSlot = HLSStartupPrefetchedStreamSlot()
+        let expiring = HLSStartupPrefetchedStream(
+            sourceURL: url, range: range, headers: [:], unclaimedExpiryNanoseconds: 50_000_000, transport: transport)
+        expiringSlot.install(expiring)
+        try await Task.sleep(nanoseconds: 130_000_000)
+        XCTAssertTrue(expiring.isCancelled)
+        XCTAssertFalse(expiring.isClaimed)
+        XCTAssertNil(expiringSlot.claim(range: range, canonicalURLs: [url]))
+
+        // 2. Explicit cancellation on non-seg0 jump / stop clears and cancels immediately.
+        let cancelSlot = HLSStartupPrefetchedStreamSlot()
+        let cancelledPrefetch = HLSStartupPrefetchedStream(
+            sourceURL: url, range: range, headers: [:], unclaimedExpiryNanoseconds: 2_000_000_000, transport: transport)
+        cancelSlot.install(cancelledPrefetch)
+        cancelSlot.cancelIfUnclaimed()
+        XCTAssertTrue(cancelledPrefetch.isCancelled)
+        XCTAssertNil(cancelSlot.claim(range: range, canonicalURLs: [url]))
+
+        // 3. Once claimed, subsequent cancelIfUnclaimed calls must not disturb consumer ownership.
+        let claimedSlot = HLSStartupPrefetchedStreamSlot()
+        let claimedPrefetch = HLSStartupPrefetchedStream(
+            sourceURL: url, range: range, headers: [:], unclaimedExpiryNanoseconds: 2_000_000_000, transport: transport)
+        claimedSlot.install(claimedPrefetch)
+        let claimed = try XCTUnwrap(claimedSlot.claim(range: range, canonicalURLs: [url]))
+        claimedSlot.cancelIfUnclaimed()
+        claimed.cancelIfUnclaimed()
+        XCTAssertTrue(claimed.isClaimed)
+        XCTAssertFalse(claimed.isCancelled)
+        claimed.stream.cancel()
+    }
+
     private func makeDeterministicPayload(length: Int) -> Data {
         var bytes = [UInt8](repeating: 0, count: length)
         for index in 0..<length {

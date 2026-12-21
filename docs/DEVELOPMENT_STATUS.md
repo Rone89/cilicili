@@ -17,6 +17,21 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.3）
 
+### 本轮更新（2026-12-21：高画质 `> 512 KB` 视频首片流式提前预拉与代理无缝接管，Build 1106）
+- **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1106`。
+- **已实现改动**：
+  1. **流式首片预拉策略与会话级可接管句柄**（`bili/Sources/Features/Player/HLSRemoteRangeStreaming.swift`）：
+     - 新增 `HLSStartupStreamingPrefetchPolicy`：与原 `<= 512 KB` 整片缓存预拉（`HLSStartupFirstSegmentPrefetchPolicy`）严格互斥，覆盖 **`> 512 KB` 视频 `segment-0.m4s`**（Wi-Fi 上限 `8 MiB`、正常 4G/5G 蜂窝上限 `4 MiB`；受限网络/低电量/温控受限及音频轨道自动关闭），并配置未认领自动超时取消（Wi-Fi `2.5s` / 蜂窝 `1.8s`）。
+     - 新增 `HLSStartupPrefetchedStream`、`HLSStartupPrefetchedStreamSlot` 与 `HLSStartupPrefetchedLegTransport`：使用 `OSAllocatedUnfairLock` 保证一次性原子认领与取消互斥，将已建连并在途缓冲的 `HLSRemoteRangeTransportStream` 零拷贝注入 `HLSRemoteRangeStreamer.streamResilient`；新增 `initialLegStartedAt` 参数，确保 `HLSTransferPaceMeter` 测速与首段停滞看门狗基于真实上游发起时间计算，不被预缓冲前缀失真。
+  2. **接入 `LocalHLSBridge.build` 与 `LocalHLSProxyServer` 无缝接管及全生命周期清理**（`bili/Sources/Features/Player/AVPlayerHLSBridgeEngine.swift`）：
+     - `LocalHLSBridge.build` 在返回 `masterPlaylistURL` 之前（`sidx` 就绪且缓存未命中时），按 `HLSSourcePreferenceCache` 选出首选节点立即启动 `video/segment-0.m4s` 流式预拉并挂入当前会话的 `startupStreamingPrefetchSlot`。
+     - `LocalHLSProxyServer.streamRemoteByteRange` 收到 `video/segment-0.m4s` 请求时优先原子认领在途流，零等待吐出已到达前缀并续传尾段（完整复用 `HLSMediaSegmentTransform`、中途假死切备用 CDN 续传与 `VideoRangeCache` 持久化）；若预拉流在写入 `NWConnection` 前即失败，记录失败节点后无损回落原有并行/对冲/串行链路。
+     - 在 `LocalHLSProxyServer.stop()`、`deinit`、首帧渲染完成（`endStartupMediaHedge()`）以及续播跳至非首片（`segment-N.m4s`, `N > 0`）时立即同步取消未认领预拉流，避免浪费流量或连接泄漏。
+  3. **补充 4 组单元测试**（`biliTests/HLSPlaybackTransferSchedulerTests.swift`）：覆盖 512 KB 互斥与网络/电量/温控边界、已缓冲前缀+尾段单上游连接零重复接管、预拉流中途假死无缝切备用 CDN 仅续传剩余字节，以及未认领超时/主动取消与已认领所有权保护。
+- **已验证结果**（共享 `Xcode-27` 缓存，`iPhone Duo`，iOS 27.1，`04780036-FD65-4893-BEC1-1401DD821C06`）：
+  - **编译与单测**：`build-for-testing`（`BUILD_EXIT=0`）与 3 组目标测试集共 **50/50 PASSED**（`TEST_EXIT=0`，`** TEST EXECUTE SUCCEEDED **`）：`VideoStartupP0OptimizationTests`（25/25）、`HLSPlaybackTransferSchedulerTests`（15/15，含 4 项新增）、`RealDeviceTop3OptimizationsTests`（10/10）。
+- **待设备验收**：尚未安装 **Build `1106`** 到真机 `RCe2027` 或 Duo 模拟器实测；待在真机 Wi-Fi 与正常 5G/4G 下测试 1080P 高码率 / 1080P60 / 4K 起播的 `Prepare → 首帧` 收益与 `startupStreamPrefetch` 诊断指标。
+
 ### 本轮更新（2026-12-21：主页面与常规 push 页顶部滚动边缘改回 `.automatic`，Sheet 保留 `.soft`，Build 1105）
 - **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1105`。
 - **已实现改动**：

@@ -733,6 +733,191 @@ nonisolated private final class HLSRemoteRangeSessionTransportStream: HLSRemoteR
     deinit { cancel() }
 }
 
+nonisolated enum HLSStartupStreamingPrefetchPolicy {
+    /// Strictly mutually exclusive with `HLSStartupFirstSegmentPrefetchPolicy` (<= 512 KiB)
+    /// and matches `LocalHLSProxyServer.shouldStreamRemoteRange` (> 512 KiB video segments).
+    static let minimumBytes: Int64 = 512 * 1024 + 1
+    static let wifiMaxBytes: Int64 = 8 * 1024 * 1024
+    static let cellularMaxBytes: Int64 = 4 * 1024 * 1024
+    static let wifiUnclaimedExpiryNanoseconds: UInt64 = 2_500_000_000
+    static let cellularUnclaimedExpiryNanoseconds: UInt64 = 1_800_000_000
+
+    static func maxBytes(environment: PlaybackEnvironment = .current) -> Int64 {
+        if !environment.shouldPreferConservativePlayback {
+            return wifiMaxBytes
+        }
+        if environment.networkClass == .cellular, !environment.isLowPowerModeEnabled,
+            !environment.isThermallyConstrained
+        {
+            return cellularMaxBytes
+        }
+        return 0
+    }
+
+    static func unclaimedExpiryNanoseconds(environment: PlaybackEnvironment = .current) -> UInt64 {
+        environment.networkClass == .cellular ? cellularUnclaimedExpiryNanoseconds : wifiUnclaimedExpiryNanoseconds
+    }
+
+    static func shouldPrefetchStreamingFirstSegment(
+        range: HTTPByteRange, isVideo: Bool, environment: PlaybackEnvironment = .current
+    ) -> Bool {
+        guard isVideo else { return false }
+        let limit = maxBytes(environment: environment)
+        guard limit > 0 else { return false }
+        return range.length >= minimumBytes && range.length <= limit
+    }
+}
+
+nonisolated final class HLSStartupPrefetchedStream: @unchecked Sendable {
+    private enum State {
+        case active(expiryTask: Task<Void, Never>?)
+        case claimed
+        case cancelled
+    }
+    let sourceURL: URL
+    let canonicalMediaIdentity: String
+    let range: HTTPByteRange
+    let startedAt: CFTimeInterval
+    let stream: any HLSRemoteRangeTransportStream
+    private let stateLock = OSAllocatedUnfairLock<State>(initialState: .cancelled)
+
+    init(
+        sourceURL: URL,
+        range: HTTPByteRange,
+        headers: [String: String],
+        unclaimedExpiryNanoseconds: UInt64 = HLSStartupStreamingPrefetchPolicy.wifiUnclaimedExpiryNanoseconds,
+        transport: any HLSRemoteRangeTransport = HLSRemoteRangeSystemTransport.shared
+    ) {
+        self.sourceURL = sourceURL
+        self.canonicalMediaIdentity = VideoRangeCache.canonicalMediaIdentity(for: sourceURL)
+        self.range = range
+        self.startedAt = CACurrentMediaTime()
+        let request = HLSRemoteRangeStreamer.makeRangeRequest(url: sourceURL, range: range, headers: headers)
+        self.stream = transport.start(request: request)
+        stateLock.withLock { $0 = .active(expiryTask: nil) }
+        if unclaimedExpiryNanoseconds > 0 {
+            let expiryTask = Task.detached(priority: .utility) { [weak self] in
+                try? await Task.sleep(nanoseconds: unclaimedExpiryNanoseconds)
+                guard !Task.isCancelled else { return }
+                self?.cancelIfUnclaimed()
+            }
+            let shouldCancelTask = stateLock.withLock { state -> Bool in
+                if case .active = state {
+                    state = .active(expiryTask: expiryTask)
+                    return false
+                }
+                return true
+            }
+            if shouldCancelTask { expiryTask.cancel() }
+        }
+    }
+
+    var isClaimed: Bool {
+        stateLock.withLock {
+            if case .claimed = $0 { return true }
+            return false
+        }
+    }
+
+    var isCancelled: Bool {
+        stateLock.withLock {
+            if case .cancelled = $0 { return true }
+            return false
+        }
+    }
+
+    func claim(matching requestedRange: HTTPByteRange, canonicalURLs: [URL]) -> Bool {
+        guard requestedRange == range else { return false }
+        let matchesURL = canonicalURLs.contains { url in
+            url == sourceURL || VideoRangeCache.canonicalMediaIdentity(for: url) == canonicalMediaIdentity
+        }
+        guard matchesURL else { return false }
+        let expiryTask = stateLock.withLock { state -> Task<Void, Never>?? in
+            guard case .active(let task) = state else { return nil }
+            state = .claimed
+            return .some(task)
+        }
+        guard let expiryTask else { return false }
+        expiryTask?.cancel()
+        return true
+    }
+
+    func cancelIfUnclaimed() {
+        let action = stateLock.withLock { state -> (shouldCancel: Bool, expiryTask: Task<Void, Never>?) in
+            guard case .active(let task) = state else { return (false, nil) }
+            state = .cancelled
+            return (true, task)
+        }
+        guard action.shouldCancel else { return }
+        action.expiryTask?.cancel()
+        stream.cancel()
+    }
+
+    deinit { cancelIfUnclaimed() }
+}
+
+nonisolated final class HLSStartupPrefetchedStreamSlot: @unchecked Sendable {
+    private let lock = OSAllocatedUnfairLock<HLSStartupPrefetchedStream?>(initialState: nil)
+
+    func install(_ prefetch: HLSStartupPrefetchedStream) {
+        let previous = lock.withLock { current -> HLSStartupPrefetchedStream? in
+            let old = current
+            current = prefetch
+            return old
+        }
+        previous?.cancelIfUnclaimed()
+    }
+
+    func claim(range: HTTPByteRange, canonicalURLs: [URL]) -> HLSStartupPrefetchedStream? {
+        lock.withLock { current in
+            guard let candidate = current else { return nil }
+            if candidate.claim(matching: range, canonicalURLs: canonicalURLs) {
+                current = nil
+                return candidate
+            }
+            if candidate.isCancelled || candidate.isClaimed {
+                current = nil
+            }
+            return nil
+        }
+    }
+
+    func cancelIfUnclaimed() {
+        let previous = lock.withLock { current -> HLSStartupPrefetchedStream? in
+            let old = current
+            current = nil
+            return old
+        }
+        previous?.cancelIfUnclaimed()
+    }
+
+    deinit { cancelIfUnclaimed() }
+}
+
+nonisolated final class HLSStartupPrefetchedLegTransport: HLSRemoteRangeTransport, @unchecked Sendable {
+    private let initialStreamLock: OSAllocatedUnfairLock<(any HLSRemoteRangeTransportStream)?>
+    private let fallbackTransport: any HLSRemoteRangeTransport
+
+    init(
+        initialStream: any HLSRemoteRangeTransportStream,
+        fallbackTransport: any HLSRemoteRangeTransport = HLSRemoteRangeSystemTransport.shared
+    ) {
+        self.initialStreamLock = OSAllocatedUnfairLock(initialState: initialStream)
+        self.fallbackTransport = fallbackTransport
+    }
+
+    func start(request: URLRequest) -> any HLSRemoteRangeTransportStream {
+        if let initialStream = initialStreamLock.withLock({ current -> (any HLSRemoteRangeTransportStream)? in
+            let taken = current
+            current = nil
+            return taken
+        }) {
+            return initialStream
+        }
+        return fallbackTransport.start(request: request)
+    }
+}
+
 nonisolated struct HLSRemoteRangeSystemTransport: HLSRemoteRangeTransport {
     static let shared = HLSRemoteRangeSystemTransport()
     func start(request: URLRequest) -> any HLSRemoteRangeTransportStream {
@@ -803,7 +988,7 @@ enum HLSRemoteRangeStreamer {
         }
     }
 
-    private nonisolated static func makeRangeRequest(url: URL, range: HTTPByteRange, headers: [String: String]
+    nonisolated static func makeRangeRequest(url: URL, range: HTTPByteRange, headers: [String: String]
     ) -> URLRequest {
         var request = URLRequest(url: url)
         request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
@@ -819,6 +1004,8 @@ enum HLSRemoteRangeStreamer {
         transferSnapshot: HLSPlaybackTransferSnapshot = .startupDefault,
         environment: PlaybackEnvironment = .current,
         paceMeter: HLSTransferPaceMeter = .shared,
+        transport: any HLSRemoteRangeTransport = HLSRemoteRangeSystemTransport.shared,
+        initialLegStartedAt: CFTimeInterval? = nil,
         onFirstByteReceived: (@Sendable (URL, Int, Double, CFTimeInterval) -> Void)? = nil,
         onFirstChunkSent: (@Sendable (Int) async -> Void)? = nil) async throws -> StreamResult {
         try await streamResilient(
@@ -826,8 +1013,8 @@ enum HLSRemoteRangeStreamer {
             sink: NWConnectionRangeSink(connection: connection), cacheLimit: cacheLimit,
             startupChunkSize: startupChunkSize, transform: transform, closesConnection: closesConnection,
             transferSnapshot: transferSnapshot, environment: environment, paceMeter: paceMeter,
-            transport: HLSRemoteRangeSystemTransport.shared, onFirstByteReceived: onFirstByteReceived,
-            onFirstChunkSent: onFirstChunkSent)
+            transport: transport, initialLegStartedAt: initialLegStartedAt,
+            onFirstByteReceived: onFirstByteReceived, onFirstChunkSent: onFirstChunkSent)
     }
 
     nonisolated static func streamResilient(
@@ -840,6 +1027,7 @@ enum HLSRemoteRangeStreamer {
         transport: any HLSRemoteRangeTransport = HLSRemoteRangeSystemTransport.shared,
         stallCheckIntervalNanoseconds: UInt64 = 200_000_000,
         stallTimeoutOverrideSeconds: TimeInterval? = nil,
+        initialLegStartedAt: CFTimeInterval? = nil,
         onFirstByteReceived: (@Sendable (URL, Int, Double, CFTimeInterval) -> Void)? = nil,
         onFirstChunkSent: (@Sendable (Int) async -> Void)? = nil) async throws -> StreamResult {
         let allURLs = ([url] + fallbackURLs).removingDuplicates()
@@ -866,9 +1054,12 @@ enum HLSRemoteRangeStreamer {
             let currentURL = allURLs[activeURLIndex]
             let hasAlternateSource = allURLs.count > 1
             let legStart = CACurrentMediaTime()
+            let effectiveLegStart = (resumeCount == 0 && totalBodyBytesSent == 0)
+                ? (initialLegStartedAt ?? legStart)
+                : legStart
             let request = makeRangeRequest(url: currentURL, range: legRange, headers: headers)
             let legStream = transport.start(request: request)
-            let watchdogState = LegWatchdogState(startedAt: legStart)
+            let watchdogState = LegWatchdogState(startedAt: effectiveLegStart)
             let stallTimeout = stallTimeoutOverrideSeconds
                 ?? paceMeter.midStreamStallTimeoutSeconds(
                     rangeLength: legRange.length, hasAlternateSource: hasAlternateSource,
@@ -890,7 +1081,7 @@ enum HLSRemoteRangeStreamer {
                         paceMeter.shouldSwitchForMidStreamSlowdown(
                             receivedBytes: state.legBytesReceived,
                             totalBytes: legRange.length,
-                            elapsedSeconds: max(now - legStart, 0.001),
+                            elapsedSeconds: max(now - effectiveLegStart, 0.001),
                             snapshot: transferSnapshot,
                             hasAlternateSource: true,
                             environment: environment)
@@ -1006,7 +1197,7 @@ enum HLSRemoteRangeStreamer {
                 }
             }()
 
-            let legElapsedMs = max((CACurrentMediaTime() - legStart) * 1_000, 0)
+            let legElapsedMs = max((CACurrentMediaTime() - effectiveLegStart) * 1_000, 0)
             lastLegBytes = legBytesReceived
 
             guard let legError else {
