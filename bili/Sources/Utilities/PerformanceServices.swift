@@ -27,7 +27,7 @@ nonisolated struct VideoStartupPlayURLCacheLookup: Sendable {
 
 actor VideoPreloadCenter {
     static let shared = VideoPreloadCenter()
-    private let maxConcurrentPreloads = 4
+    private let maxConcurrentPreloads = 6
     private let cachedPlayURLTTL: TimeInterval = 12 * 60
     private let stalePlayablePlayURLTTL: TimeInterval = 20 * 60
     private let maxCachedPlayURLCount = 64
@@ -1500,7 +1500,11 @@ actor VideoPreloadCenter {
         )
     }
     private func trimIfNeeded() {
-        while activeOrder.count >= maxConcurrentPreloads, let oldest = activeOrder.first { cancelPlayURLTask(oldest) }
+        while activeOrder.count >= maxConcurrentPreloads {
+            let candidate = activeOrder.first { taskUserInitiatedFlags[$0] != true } ?? activeOrder.first
+            guard let candidate else { break }
+            cancelPlayURLTask(candidate)
+        }
     }
     private func cacheKey(bvid: String, cid: Int, page: Int?, preferredQuality: Int? = nil) -> String {
         "\(bvid)|\(cid)|\(normalizedPage(page) ?? 0)|q\(preferredQuality ?? 0)|\(Self.playURLCodecCachePolicyToken(preferredQuality: preferredQuality))"

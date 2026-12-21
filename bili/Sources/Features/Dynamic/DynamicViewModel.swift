@@ -210,14 +210,14 @@ actor DynamicFeedDiskSnapshotStore {
 // MARK: - Lifecycle & Prefetch Coordinators
 
 nonisolated enum DynamicVisibleDetailPrewarmPolicy {
-    static let maxPrewarmedPerFeed = 18
-    static let maxPrewarmedPerFeedCellular = 16
-    static let maxDetailPrewarmPerStop = 4
-    static let visiblePrewarmStepSpacingNanoseconds: UInt64 = 180_000_000
-    static let maxVisiblePlayURLPrewarmedPerFeed = 12
-    static let maxVisiblePlayURLPrewarmedPerFeedCellular = 12
-    static let maxVisibleRoutePlanPrewarmedPerFeed = 6
-    static let maxVisiblePlayURLPrewarmPerStop = 4
+    static let maxPrewarmedPerFeed = 48
+    static let maxPrewarmedPerFeedCellular = 24
+    static let maxDetailPrewarmPerStop = 6
+    static let visiblePrewarmStepSpacingNanoseconds: UInt64 = 150_000_000
+    static let maxVisiblePlayURLPrewarmedPerFeed = 36
+    static let maxVisiblePlayURLPrewarmedPerFeedCellular = 20
+    static let maxVisibleRoutePlanPrewarmedPerFeed = 12
+    static let maxVisiblePlayURLPrewarmPerStop = 6
     static let debounceNanoseconds: UInt64 = 250_000_000
     static let cellularDebounceNanoseconds: UInt64 = 260_000_000
 

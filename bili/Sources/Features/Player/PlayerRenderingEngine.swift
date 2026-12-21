@@ -1376,7 +1376,7 @@ enum PlayerPerformanceCopyTextFormatter {
     private(set) var sessions: [PlayerPerformanceSession] = []
     let updates = PassthroughSubject<PlayerPerformanceStoreUpdate, Never>()
     private let maxEventCount = 160
-    private let maxSessionCount = 24
+    private let maxSessionCount = 48
     private let maxPersistedSessionCount = 48
     private var sessionsByID: [String: PlayerPerformanceSession] = [:]
     private var persistTask: Task<Void, Never>?
@@ -1679,13 +1679,21 @@ enum PlayerPerformanceCopyTextFormatter {
             } else {
                 sessions.append(session)
             }
-            while sessions.count > maxSessionCount {
-                let evicted = sessions.removeLast()
-                sessionsByID.removeValue(forKey: evicted.id)
-            }
+            trimSessionsIfNeeded()
         }
         schedulePersist()
         schedulePerformanceCopyLogIfNeeded(after: event.kind, for: session)
+    }
+    nonisolated static func evictionIndex(in sessions: [PlayerPerformanceSession]) -> Int? {
+        guard !sessions.isEmpty else { return nil }
+        return sessions.lastIndex { !PlayerPerformanceCopyTextFormatter.isReportableSession($0) }
+            ?? sessions.indices.last
+    }
+    private func trimSessionsIfNeeded() {
+        while sessions.count > maxSessionCount, let evictIndex = Self.evictionIndex(in: sessions) {
+            let evicted = sessions.remove(at: evictIndex)
+            sessionsByID.removeValue(forKey: evicted.id)
+        }
     }
     private static func recordRecoverySample(message: String?, lastMilliseconds: inout Int?, slowCount: inout Int) {
         if message?.contains("recovered=false") == true {
