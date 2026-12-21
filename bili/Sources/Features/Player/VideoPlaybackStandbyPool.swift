@@ -110,10 +110,13 @@ nonisolated enum VideoPlaybackStandbyPolicy {
         autoplayEnabled: Bool,
         trigger: VideoPlaybackStandbyTrigger = .userPress,
         overrideCID: Int? = nil,
-        afterPreload: Task<Void, Never>? = nil
+        afterPreload: Task<Void, Never>? = nil,
+        allowsPrewarmInTests: Bool = false
     ) {
         let env = PlaybackEnvironment.current
         let processInfo = ProcessInfo.processInfo
+        let isRunningXCTests =
+            !allowsPrewarmInTests && ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
         guard VideoPlaybackStandbyPolicy.shouldAllowPrewarm(
             trigger: trigger,
             autoplayEnabled: autoplayEnabled,
@@ -121,7 +124,8 @@ nonisolated enum VideoPlaybackStandbyPolicy {
             isConstrainedNetwork: env.networkClass == .constrained,
             isConservativePlayback: env.shouldPreferConservativePlayback,
             isLowPowerMode: processInfo.isLowPowerModeEnabled,
-            thermalState: processInfo.thermalState
+            thermalState: processInfo.thermalState,
+            isRunningXCTests: isRunningXCTests
         ) else {
             if self === Self.shared { StartupAccelerationMetricsStore.shared.recordStandbyRejectedByPolicy() }
             return
@@ -169,9 +173,67 @@ nonisolated enum VideoPlaybackStandbyPolicy {
         let artworkURL = video.portraitFeedCoverURL
         let pgcEpisodeID = video.pgcEpisodeID
         let pgcSeasonID = video.pgcSeasonID
+        let effectivePreferredQuality = preferredQuality ?? LibraryStore.defaultPreferredVideoQuality
+
+        let syncCID = initialCID ?? (
+            (!isPGC && !seedBVID.isEmpty)
+                ? VideoPreloadCenter.shared.peekCachedDetail(for: seedBVID).flatMap { $0.pages?.first?.cid ?? $0.cid }
+                : nil
+        )
+        if let cid = syncCID, cid > 0, !seedBVID.isEmpty,
+            let syncHit = VideoPreloadCenter.shared.peekStartupPlayURL(
+                for: seedBVID, cid: cid, page: nil, preferredQuality: effectivePreferredQuality),
+            let variant = Self.selectDefaultVariant(
+                from: syncHit.data,
+                preferredQuality: effectivePreferredQuality,
+                cdnPreference: cdnPreference,
+                codecPreference: codecPreference,
+                requiresHardwareDecode: requiresHardwareDecode,
+                prefersBackupAudioURL: prefersBackupAudioURL),
+            variant.videoURL != nil
+        {
+            prepareKey = nil
+            if let old = entry {
+                old.playerViewModel.stop(reason: .replacedByAnotherPlayer)
+                entry = nil
+            }
+            let standbyPlayer = PlayerStateViewModel(
+                videoURL: variant.videoURL,
+                audioURL: variant.audioURL,
+                videoStream: variant.videoStream,
+                audioStream: variant.audioStream,
+                alternateVideoRenditions: [],
+                title: seedTitle,
+                authorName: authorName,
+                referer: "https://www.bilibili.com/video/\(seedBVID)",
+                durationHint: durationHint,
+                resumeTime: 0,
+                startupResumePolicy: .deferred,
+                dynamicRange: variant.dynamicRange,
+                cdnPreference: cdnPreference,
+                metricsID: seedBVID,
+                httpHeaders: BiliHLSManifestBuilder.httpHeaders(
+                    referer: "https://www.bilibili.com/video/\(seedBVID)", cookieHeader: cookieHeader
+                ),
+                artworkURL: artworkURL,
+                playbackContentMode: .video
+            )
+            standbyPlayer.prepareForStandbyPrewarm(priority: trigger == .userPress ? .userInitiated : .utility)
+            if self === Self.shared { StartupAccelerationMetricsStore.shared.recordStandbyPrewarmStarted() }
+            entry = Entry(
+                bvid: seedBVID,
+                cid: cid,
+                variantIdentity: Self.standbyIdentity(
+                    bvid: seedBVID, cid: cid, variant: variant, cdnPreference: cdnPreference),
+                quality: variant.quality,
+                cdnPreference: cdnPreference,
+                playerViewModel: standbyPlayer,
+                createdAt: CACurrentMediaTime()
+            )
+            return
+        }
 
         prepareTask = Task(priority: .userInitiated) { [weak self] in
-            let effectivePreferredQuality = preferredQuality ?? LibraryStore.defaultPreferredVideoQuality
             var targetBVID = seedBVID
             var resolvedCID = initialCID
             var preResolvedPlayURLData: PlayURLData?

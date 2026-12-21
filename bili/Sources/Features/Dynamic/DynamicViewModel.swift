@@ -213,13 +213,14 @@ nonisolated enum DynamicVisibleDetailPrewarmPolicy {
     static let maxPrewarmedPerFeed = 48
     static let maxPrewarmedPerFeedCellular = 24
     static let maxDetailPrewarmPerStop = 6
-    static let visiblePrewarmStepSpacingNanoseconds: UInt64 = 150_000_000
+    static let visiblePrewarmStepSpacingNanoseconds: UInt64 = 60_000_000
     static let maxVisiblePlayURLPrewarmedPerFeed = 36
     static let maxVisiblePlayURLPrewarmedPerFeedCellular = 20
-    static let maxVisibleRoutePlanPrewarmedPerFeed = 12
+    static let maxVisibleRoutePlanPrewarmedPerFeed = 24
+    static let maxVisibleRoutePlanPerStop = 4
     static let maxVisiblePlayURLPrewarmPerStop = 6
-    static let debounceNanoseconds: UInt64 = 250_000_000
-    static let cellularDebounceNanoseconds: UInt64 = 260_000_000
+    static let debounceNanoseconds: UInt64 = 160_000_000
+    static let cellularDebounceNanoseconds: UInt64 = 200_000_000
 
     static func maxPrewarmedCount(for environment: PlaybackEnvironment) -> Int {
         if !environment.shouldPreferConservativePlayback { return maxPrewarmedPerFeed }
@@ -281,7 +282,7 @@ nonisolated enum DynamicVisibleDetailPrewarmPolicy {
         environment: PlaybackEnvironment = .current
     ) -> Bool {
         !environment.shouldPreferConservativePlayback
-            && warmedInCurrentStop == 0
+            && warmedInCurrentStop < maxVisibleRoutePlanPerStop
             && routePlanWarmedCount < maxVisibleRoutePlanPrewarmedPerFeed
     }
 }
@@ -376,66 +377,99 @@ nonisolated enum DynamicVisibleDetailPrewarmPolicy {
             defer { self?.visibleDetailPrewarmTask = nil }
             try? await Task.sleep(
                 nanoseconds: DynamicVisibleDetailPrewarmPolicy.debounceNanoseconds(for: PlaybackEnvironment.current))
-            var warmedDetailInThisStop = 0
-            var warmedPlayURLInThisStop = 0
-            while let self, !Task.isCancelled, !self.isPaused,
-                !Self.isActivePlaybackRunning,
-                warmedDetailInThisStop < DynamicVisibleDetailPrewarmPolicy.maxDetailPrewarmPerStop,
-                DynamicVisibleDetailPrewarmPolicy.maxPrewarmedCount(for: PlaybackEnvironment.current) > 0,
-                let nextBVID = self.visibleVideoBVIDs.first
-            {
-                self.visibleVideoBVIDs.removeFirst()
-                let envNow = PlaybackEnvironment.current
-                let needsDetail = DynamicVisibleDetailPrewarmPolicy.shouldAllowPrewarm(
-                    bvid: nextBVID, alreadyRequested: self.prewarmedDetailBVIDs,
-                    prewarmedCount: self.prewarmedDetailBVIDs.count, environment: envNow)
-                let needsPlayURL = DynamicVisibleDetailPrewarmPolicy.shouldAllowVisiblePlayURLPrewarm(
-                    bvid: nextBVID, alreadyPrewarmed: self.prewarmedPlayURLBVIDs,
-                    prewarmedCount: self.prewarmedPlayURLBVIDs.count,
-                    warmedInCurrentStop: warmedPlayURLInThisStop, environment: envNow)
-                guard self.currentlyVisibleVideoBVIDs.contains(nextBVID), needsDetail || needsPlayURL else { continue }
-                if warmedDetailInThisStop > 0 {
-                    try? await Task.sleep(
-                        nanoseconds: DynamicVisibleDetailPrewarmPolicy.visiblePrewarmStepSpacingNanoseconds)
-                    guard !Task.isCancelled, !Self.isActivePlaybackRunning,
-                        self.currentlyVisibleVideoBVIDs.contains(nextBVID)
-                    else { continue }
-                }
-                self.prewarmedDetailBVIDs.insert(nextBVID)
-                warmedDetailInThisStop += 1
-                let resolvedDetail: VideoItem?
-                if let cached = await VideoPreloadCenter.shared.cachedDetail(for: nextBVID) {
-                    resolvedDetail = cached
-                } else {
-                    resolvedDetail = try? await VideoPreloadCenter.shared.detail(
-                        for: nextBVID, api: api, priority: .utility)
-                }
-                guard !Task.isCancelled, let resolvedDetail,
+            await withTaskGroup(of: Void.self) { group in
+                var warmedDetailInThisStop = 0
+                var scheduledPlayURLInThisStop = 0
+                while let self, !Task.isCancelled, !self.isPaused,
                     !Self.isActivePlaybackRunning,
-                    self.currentlyVisibleVideoBVIDs.contains(nextBVID),
-                    let cid = resolvedDetail.cid ?? resolvedDetail.pages?.first?.cid, cid > 0
-                else { continue }
-                let env = PlaybackEnvironment.current
-                guard DynamicVisibleDetailPrewarmPolicy.shouldAllowVisiblePlayURLPrewarm(
-                    bvid: nextBVID, alreadyPrewarmed: self.prewarmedPlayURLBVIDs,
-                    prewarmedCount: self.prewarmedPlayURLBVIDs.count,
-                    warmedInCurrentStop: warmedPlayURLInThisStop, environment: env)
-                else { continue }
-                let shouldWarmRoutePlan = DynamicVisibleDetailPrewarmPolicy.shouldWarmRoutePlanForVisibleCard(
-                    routePlanWarmedCount: self.visibleRoutePlanWarmedCount,
-                    warmedInCurrentStop: warmedPlayURLInThisStop, environment: env)
-                let preferredQuality = self.libraryStore.effectivePreferredVideoQuality
-                let cdnPreference = self.libraryStore.effectivePlaybackCDNPreference
-                await VideoPreloadCenter.shared.updatePlaybackPreferences(
-                    preferredQuality: preferredQuality, cdnPreference: cdnPreference)
-                let accepted = await VideoPreloadCenter.shared.preloadPlayInfo(
-                    resolvedDetail, api: api, preferredQuality: preferredQuality, cdnPreference: cdnPreference,
-                    priority: .utility, warmsMedia: shouldWarmRoutePlan, mediaWarmupMode: .routePlanOnly,
-                    mediaWarmupDelay: shouldWarmRoutePlan ? 0.12 : 0, preloadSource: "dynamicVisible")
-                if accepted {
-                    self.prewarmedPlayURLBVIDs.insert(nextBVID)
-                    warmedPlayURLInThisStop += 1
-                    if shouldWarmRoutePlan { self.visibleRoutePlanWarmedCount += 1 }
+                    warmedDetailInThisStop < DynamicVisibleDetailPrewarmPolicy.maxDetailPrewarmPerStop,
+                    DynamicVisibleDetailPrewarmPolicy.maxPrewarmedCount(for: PlaybackEnvironment.current) > 0,
+                    let nextBVID = self.visibleVideoBVIDs.first
+                {
+                    self.visibleVideoBVIDs.removeFirst()
+                    let envNow = PlaybackEnvironment.current
+                    let needsDetail = DynamicVisibleDetailPrewarmPolicy.shouldAllowPrewarm(
+                        bvid: nextBVID, alreadyRequested: self.prewarmedDetailBVIDs,
+                        prewarmedCount: self.prewarmedDetailBVIDs.count, environment: envNow)
+                    let needsPlayURL = DynamicVisibleDetailPrewarmPolicy.shouldAllowVisiblePlayURLPrewarm(
+                        bvid: nextBVID, alreadyPrewarmed: self.prewarmedPlayURLBVIDs,
+                        prewarmedCount: self.prewarmedPlayURLBVIDs.count,
+                        warmedInCurrentStop: scheduledPlayURLInThisStop, environment: envNow)
+                    guard self.currentlyVisibleVideoBVIDs.contains(nextBVID), needsDetail || needsPlayURL else {
+                        continue
+                    }
+                    if warmedDetailInThisStop > 0 {
+                        try? await Task.sleep(
+                            nanoseconds: DynamicVisibleDetailPrewarmPolicy.visiblePrewarmStepSpacingNanoseconds)
+                        guard !Task.isCancelled, !self.isPaused, !Self.isActivePlaybackRunning,
+                            self.currentlyVisibleVideoBVIDs.contains(nextBVID)
+                        else { continue }
+                    }
+                    self.prewarmedDetailBVIDs.insert(nextBVID)
+                    warmedDetailInThisStop += 1
+                    let playURLStopSlot = scheduledPlayURLInThisStop
+                    let shouldAttemptPlayURL = DynamicVisibleDetailPrewarmPolicy.shouldAllowVisiblePlayURLPrewarm(
+                        bvid: nextBVID, alreadyPrewarmed: self.prewarmedPlayURLBVIDs,
+                        prewarmedCount: self.prewarmedPlayURLBVIDs.count + scheduledPlayURLInThisStop,
+                        warmedInCurrentStop: playURLStopSlot, environment: envNow)
+                    let shouldWarmRoutePlan =
+                        shouldAttemptPlayURL
+                        && DynamicVisibleDetailPrewarmPolicy.shouldWarmRoutePlanForVisibleCard(
+                            routePlanWarmedCount: self.visibleRoutePlanWarmedCount,
+                            warmedInCurrentStop: playURLStopSlot, environment: envNow)
+                    if shouldAttemptPlayURL {
+                        scheduledPlayURLInThisStop += 1
+                        if shouldWarmRoutePlan { self.visibleRoutePlanWarmedCount += 1 }
+                    }
+                    let preferredQuality = self.libraryStore.effectivePreferredVideoQuality
+                    let cdnPreference = self.libraryStore.effectivePlaybackCDNPreference
+                    group.addTask(priority: .utility) { [weak self] in
+                        let resolvedDetail: VideoItem?
+                        if let cached = await VideoPreloadCenter.shared.cachedDetail(for: nextBVID) {
+                            resolvedDetail = cached
+                        } else {
+                            resolvedDetail = try? await VideoPreloadCenter.shared.detail(
+                                for: nextBVID, api: api, priority: .utility)
+                        }
+                        guard shouldAttemptPlayURL else { return }
+                        let canProceed = await MainActor.run { [weak self] () -> Bool in
+                            guard let self, !Task.isCancelled, !self.isPaused,
+                                !Self.isActivePlaybackRunning,
+                                self.currentlyVisibleVideoBVIDs.contains(nextBVID)
+                            else {
+                                if shouldWarmRoutePlan {
+                                    self?.visibleRoutePlanWarmedCount = max(0, (self?.visibleRoutePlanWarmedCount ?? 1) - 1)
+                                }
+                                return false
+                            }
+                            return true
+                        }
+                        guard canProceed, let resolvedDetail,
+                            let cid = resolvedDetail.cid ?? resolvedDetail.pages?.first?.cid, cid > 0
+                        else {
+                            if shouldWarmRoutePlan {
+                                await MainActor.run { [weak self] in
+                                    guard let self else { return }
+                                    self.visibleRoutePlanWarmedCount = max(0, self.visibleRoutePlanWarmedCount - 1)
+                                }
+                            }
+                            return
+                        }
+                        await VideoPreloadCenter.shared.updatePlaybackPreferences(
+                            preferredQuality: preferredQuality, cdnPreference: cdnPreference)
+                        let accepted = await VideoPreloadCenter.shared.preloadPlayInfo(
+                            resolvedDetail, api: api, preferredQuality: preferredQuality,
+                            cdnPreference: cdnPreference, priority: .utility, warmsMedia: shouldWarmRoutePlan,
+                            mediaWarmupMode: .routePlanOnly, mediaWarmupDelay: 0, preloadSource: "dynamicVisible")
+                        await MainActor.run { [weak self] in
+                            guard let self else { return }
+                            if accepted {
+                                self.prewarmedPlayURLBVIDs.insert(nextBVID)
+                            } else if shouldWarmRoutePlan {
+                                self.visibleRoutePlanWarmedCount = max(0, self.visibleRoutePlanWarmedCount - 1)
+                            }
+                        }
+                    }
                 }
             }
         }

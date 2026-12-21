@@ -765,6 +765,25 @@ extension UIApplication {
             Task(priority: .userInitiated) { [weak self] in await self?.loadPlayURLIfNeeded() }
             return
         }
+        if playbackOptions.usesStartupCaches, !detail.isPGCEpisode, !detail.bvid.isEmpty,
+            !detail.bvid.hasPrefix("av"), selectedCID == nil
+        {
+            let bvid = detail.bvid
+            let api = self.api
+            let preferredQuality = adaptiveStartupPreferredQuality
+            let shouldRaceWebPage = canRaceWebPagePlayInfoForMissingCID
+            trackBackgroundTask(
+                Task.detached(priority: .userInitiated) {
+                    async let detailFetch: VideoItem? = try? await VideoPreloadCenter.shared.detail(
+                        for: bvid, api: api, priority: .userInitiated)
+                    async let webpageFetch: PlayURLData? =
+                        shouldRaceWebPage
+                        ? await VideoPreloadCenter.shared.webpagePlayInfo(
+                            for: bvid, api: api, preferredQuality: preferredQuality, priority: .userInitiated)
+                        : nil
+                    _ = await (detailFetch, webpageFetch)
+                })
+        }
         Task(priority: .userInitiated) { [weak self] in await self?.load() }
     }
     func load() async {
@@ -781,9 +800,9 @@ extension UIApplication {
         if detailLoadStartTime == nil {
             detailLoadStartTime = CACurrentMediaTime()
             detailLoadElapsedMilliseconds = nil
+            didRecordDetailLoadedEvent = false
+            PlayerMetricsLog.record(.detailLoadStart, metricsID: detail.bvid, title: detail.title)
         }
-        didRecordDetailLoadedEvent = false
-        PlayerMetricsLog.record(.detailLoadStart, metricsID: detail.bvid, title: detail.title)
         schedulePgcPlaybackSigningKeyWarmup()
         if libraryStore.videoDetailAutoplayEnabled,
             ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil

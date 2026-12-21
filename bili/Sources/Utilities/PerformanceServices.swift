@@ -27,7 +27,7 @@ nonisolated struct VideoStartupPlayURLCacheLookup: Sendable {
 
 actor VideoPreloadCenter {
     static let shared = VideoPreloadCenter()
-    private let maxConcurrentPreloads = 4
+    private let maxConcurrentPreloads = 5
     private nonisolated let cachedPlayURLTTL: TimeInterval = 12 * 60
     private nonisolated let stalePlayablePlayURLTTL: TimeInterval = 20 * 60
     private let maxCachedPlayURLCount = 64

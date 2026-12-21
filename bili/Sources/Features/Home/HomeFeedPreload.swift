@@ -230,8 +230,8 @@ struct HomeFeedImageLookaheadRequest: Equatable {
                 await VideoPreloadCenter.shared.preloadPlayInfo(
                     video, api: api, preferredQuality: preferredQuality, cdnPreference: cdnPreference,
                     priority: .utility, warmsMedia: warmsMedia, mediaWarmupMode: isPrimary ? .full : .routePlanOnly,
-                    mediaWarmupDelay: isPrimary ? 0 : (warmsMedia ? 0.08 : 0), preloadSource: "startup")
-                if index < candidates.count - 1 { try? await Task.sleep(nanoseconds: 200_000_000) }
+                    mediaWarmupDelay: 0, preloadSource: "startup")
+                if index < candidates.count - 1 { try? await Task.sleep(nanoseconds: 80_000_000) }
             }
         }
     }
@@ -250,12 +250,13 @@ struct HomeFeedImageLookaheadRequest: Equatable {
         let video: VideoItem
         let index: Int
     }
-    private static let stableVisiblePreloadDelayNanoseconds: UInt64 = 250_000_000
-    private static let cellularStableVisiblePreloadDelayNanoseconds: UInt64 = 260_000_000
-    private static let stableVisibleSecondaryStaggerNanoseconds: UInt64 = 120_000_000
+    private static let stableVisiblePreloadDelayNanoseconds: UInt64 = 160_000_000
+    private static let cellularStableVisiblePreloadDelayNanoseconds: UInt64 = 200_000_000
+    private static let stableVisibleSecondaryStaggerNanoseconds: UInt64 = 45_000_000
     private static let stableVisiblePreloadLimit = 64
     private static let cellularStableVisiblePreloadLimit = 32
-    private static let stableVisibleRoutePlanLimit = 6
+    private static let stableVisibleRoutePlanLimit = 36
+    private static let stableVisibleRoutePlanPerBatchLimit = 4
     private static let stableVisibleViewportBatchLimit = 6
     private static let cellularStableVisibleViewportBatchLimit = 4
     private static let pressedPreloadCooldown: CFTimeInterval = 2.0
@@ -369,7 +370,8 @@ struct HomeFeedImageLookaheadRequest: Equatable {
     nonisolated static func shouldWarmRoutePlanForStableVisibleCard(
         routePlanWarmedCount: Int, positionInViewportBatch: Int = 0, environment: PlaybackEnvironment = .current
     ) -> Bool {
-        positionInViewportBatch == 0 && routePlanWarmedCount < stableVisibleRoutePlanLimit(for: environment)
+        positionInViewportBatch < stableVisibleRoutePlanPerBatchLimit
+            && routePlanWarmedCount < stableVisibleRoutePlanLimit(for: environment)
     }
     private static var isActivePlaybackRunning: Bool {
         guard let player = ActivePlaybackCoordinator.shared.currentActivePlayer() else { return false }
@@ -442,7 +444,7 @@ struct HomeFeedImageLookaheadRequest: Equatable {
                 let accepted = await VideoPreloadCenter.shared.preloadPlayInfo(
                     targetCandidate.video, api: context.api, preferredQuality: context.preferredQuality,
                     cdnPreference: context.cdnPreference, priority: .utility, warmsMedia: shouldWarmRoutePlan,
-                    mediaWarmupMode: .routePlanOnly, mediaWarmupDelay: shouldWarmRoutePlan ? 0.08 : 0,
+                    mediaWarmupMode: .routePlanOnly, mediaWarmupDelay: 0,
                     preloadSource: "home")
                 if accepted {
                     self.stableVisiblePreloadedVideos.insert(targetCandidate.video.bvid)

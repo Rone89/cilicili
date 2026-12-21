@@ -287,13 +287,13 @@ final class VideoStartupP0OptimizationTests: XCTestCase {
                 routePlanWarmedCount: 0, positionInViewportBatch: 0, environment: wifiEnv))
         XCTAssertTrue(
             HomeFeedPreloadActions.shouldWarmRoutePlanForStableVisibleCard(
-                routePlanWarmedCount: 5, positionInViewportBatch: 0, environment: wifiEnv))
+                routePlanWarmedCount: 35, positionInViewportBatch: 3, environment: wifiEnv))
         XCTAssertFalse(
             HomeFeedPreloadActions.shouldWarmRoutePlanForStableVisibleCard(
-                routePlanWarmedCount: 6, positionInViewportBatch: 0, environment: wifiEnv))
+                routePlanWarmedCount: 36, positionInViewportBatch: 0, environment: wifiEnv))
         XCTAssertFalse(
             HomeFeedPreloadActions.shouldWarmRoutePlanForStableVisibleCard(
-                routePlanWarmedCount: 0, positionInViewportBatch: 1, environment: wifiEnv))
+                routePlanWarmedCount: 0, positionInViewportBatch: 4, environment: wifiEnv))
         XCTAssertFalse(
             HomeFeedPreloadActions.shouldWarmRoutePlanForStableVisibleCard(
                 routePlanWarmedCount: 0, positionInViewportBatch: 0, environment: cellEnv))
@@ -301,13 +301,13 @@ final class VideoStartupP0OptimizationTests: XCTestCase {
         XCTAssertEqual(HomeFeedPreloadActions.stableVisiblePreloadLimit(for: cellEnv), 32)
         XCTAssertEqual(HomeFeedPreloadActions.stableVisiblePreloadLimit(for: constrainedEnv), 0)
         XCTAssertEqual(HomeFeedPreloadActions.stableVisiblePreloadLimit(for: lowPowerCellEnv), 0)
-        XCTAssertEqual(HomeFeedPreloadActions.stableVisibleRoutePlanLimit(for: wifiEnv), 6)
+        XCTAssertEqual(HomeFeedPreloadActions.stableVisibleRoutePlanLimit(for: wifiEnv), 36)
         XCTAssertEqual(HomeFeedPreloadActions.stableVisibleRoutePlanLimit(for: cellEnv), 0)
         XCTAssertEqual(HomeFeedPreloadActions.stableVisibleViewportBatchLimit(for: wifiEnv), 6)
         XCTAssertEqual(HomeFeedPreloadActions.stableVisibleViewportBatchLimit(for: cellEnv), 4)
         XCTAssertEqual(HomeFeedPreloadActions.stableVisibleViewportBatchLimit(for: constrainedEnv), 0)
-        XCTAssertEqual(HomeFeedPreloadActions.stableVisiblePreloadDelayNanoseconds(for: wifiEnv), 250_000_000)
-        XCTAssertEqual(HomeFeedPreloadActions.stableVisiblePreloadDelayNanoseconds(for: cellEnv), 260_000_000)
+        XCTAssertEqual(HomeFeedPreloadActions.stableVisiblePreloadDelayNanoseconds(for: wifiEnv), 160_000_000)
+        XCTAssertEqual(HomeFeedPreloadActions.stableVisiblePreloadDelayNanoseconds(for: cellEnv), 200_000_000)
     }
 
     func testPlayableFallbackDeadlineExperimentDefaultsEnabledAndRespectsOverride() {
@@ -576,8 +576,8 @@ final class VideoStartupP0OptimizationTests: XCTestCase {
         XCTAssertEqual(DynamicVisibleDetailPrewarmPolicy.maxPrewarmedCount(for: cellEnv), 24)
         XCTAssertEqual(DynamicVisibleDetailPrewarmPolicy.maxPrewarmedCount(for: constrainedEnv), 0)
         XCTAssertEqual(DynamicVisibleDetailPrewarmPolicy.maxPrewarmedCount(for: lowPowerCellEnv), 0)
-        XCTAssertEqual(DynamicVisibleDetailPrewarmPolicy.debounceNanoseconds(for: wifiEnv), 250_000_000)
-        XCTAssertEqual(DynamicVisibleDetailPrewarmPolicy.debounceNanoseconds(for: cellEnv), 260_000_000)
+        XCTAssertEqual(DynamicVisibleDetailPrewarmPolicy.debounceNanoseconds(for: wifiEnv), 160_000_000)
+        XCTAssertEqual(DynamicVisibleDetailPrewarmPolicy.debounceNanoseconds(for: cellEnv), 200_000_000)
 
         XCTAssertTrue(
             DynamicVisibleDetailPrewarmPolicy.shouldAllowPrewarm(
@@ -803,12 +803,15 @@ final class VideoStartupP0OptimizationTests: XCTestCase {
         XCTAssertTrue(
             DynamicVisibleDetailPrewarmPolicy.shouldWarmRoutePlanForVisibleCard(
                 routePlanWarmedCount: 0, warmedInCurrentStop: 0, environment: wifiEnv))
+        XCTAssertTrue(
+            DynamicVisibleDetailPrewarmPolicy.shouldWarmRoutePlanForVisibleCard(
+                routePlanWarmedCount: 23, warmedInCurrentStop: 3, environment: wifiEnv))
         XCTAssertFalse(
             DynamicVisibleDetailPrewarmPolicy.shouldWarmRoutePlanForVisibleCard(
-                routePlanWarmedCount: 0, warmedInCurrentStop: 1, environment: wifiEnv))
+                routePlanWarmedCount: 0, warmedInCurrentStop: 4, environment: wifiEnv))
         XCTAssertFalse(
             DynamicVisibleDetailPrewarmPolicy.shouldWarmRoutePlanForVisibleCard(
-                routePlanWarmedCount: 12, warmedInCurrentStop: 0, environment: wifiEnv))
+                routePlanWarmedCount: 24, warmedInCurrentStop: 0, environment: wifiEnv))
         XCTAssertFalse(
             DynamicVisibleDetailPrewarmPolicy.shouldWarmRoutePlanForVisibleCard(
                 routePlanWarmedCount: 0, warmedInCurrentStop: 0, environment: cellEnv))
@@ -936,7 +939,7 @@ final class VideoStartupP0OptimizationTests: XCTestCase {
 
         // Dynamic visible prewarm keeps bounded per-stop burst & spacing to avoid API throttling.
         XCTAssertEqual(DynamicVisibleDetailPrewarmPolicy.maxDetailPrewarmPerStop, 6)
-        XCTAssertGreaterThanOrEqual(DynamicVisibleDetailPrewarmPolicy.visiblePrewarmStepSpacingNanoseconds, 150_000_000)
+        XCTAssertGreaterThanOrEqual(DynamicVisibleDetailPrewarmPolicy.visiblePrewarmStepSpacingNanoseconds, 50_000_000)
     }
 
     func testAwaitCancellableDoesNotBlockTaskGroupOnHungUnstructuredTask() async {
@@ -1538,5 +1541,51 @@ final class VideoStartupP0OptimizationTests: XCTestCase {
             VideoDetailViewModel.canAcceptCachedPlayURLForStartup(
                 data: verifiedData, variants: verifiedData.playVariants, requestedQuality: 116,
                 requiresExactRequestedQuality: false))
+    }
+
+    @MainActor func testSynchronousStandbyPrewarmOnPressHitsSameTickConsume() async throws {
+        let bvid = "BV1SyncStb12"
+        let cid = 40404
+        let video = try JSONDecoder.bili.decode(
+            VideoItem.self, from: Data(#"{"aid":404,"bvid":"\#(bvid)","cid":\#(cid),"title":"SyncStandby"}"#.utf8))
+        let playJSON = """
+        {
+          "quality": 112,
+          "accept_quality": [112, 80],
+          "accept_description": ["1080P+", "1080P"],
+          "dash": {
+            "duration": 90,
+            "video": [
+              {"id": 112, "baseUrl": "https://upos-sz-mirrorcos.bilivideo.com/v112.m4s", "bandwidth": 3600000, "codecs": "avc1.640028", "codecid": 7, "frameRate": "30"}
+            ],
+            "audio": [
+              {"id": 30280, "baseUrl": "https://upos-sz-mirrorcos.bilivideo.com/a.m4s", "bandwidth": 192000, "codecs": "mp4a.40.2"}
+            ]
+          }
+        }
+        """
+        let playData = try JSONDecoder.bili.decode(PlayURLData.self, from: Data(playJSON.utf8))
+        await VideoPreloadCenter.shared.store(
+            playData, bvid: bvid, cid: cid, page: nil, preferredQuality: 112,
+            targetPreferredQuality: 112, cdnPreference: .automatic, warmsMedia: false)
+        defer { Task { await VideoPreloadCenter.shared.invalidatePlayURLCache(for: bvid) } }
+
+        let pool = VideoPlaybackStandbyPool(entryTTL: 15)
+        defer { pool.clear(reason: "testTeardown") }
+        pool.prewarmOnPress(
+            video: video, preferredQuality: 112, cdnPreference: .automatic,
+            codecPreference: .fallbackWithoutAV1, requiresHardwareDecode: false,
+            prefersBackupAudioURL: false, cookieHeader: nil, autoplayEnabled: true,
+            allowsPrewarmInTests: true)
+        // Must already be installed synchronously in the exact same RunLoop tick (zero await)!
+        XCTAssertTrue(pool.hasReusableEntry(bvid: bvid, cid: cid))
+        let variant = try XCTUnwrap(
+            VideoPlaybackStandbyPool.selectDefaultVariant(
+                from: playData, preferredQuality: 112, cdnPreference: .automatic,
+                codecPreference: .fallbackWithoutAV1, requiresHardwareDecode: false,
+                prefersBackupAudioURL: false))
+        let consumed = pool.consume(bvid: bvid, cid: cid, variant: variant, cdnPreference: .automatic)
+        XCTAssertNotNil(consumed)
+        consumed?.stop(reason: .replacedByAnotherPlayer)
     }
 }

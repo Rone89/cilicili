@@ -17,6 +17,24 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.3）
 
+### 本轮更新（2026-12-22：按下瞬间 `0ms` 同步激活 `Standby` 预解码消灭快点空池 + Wi-Fi 视口 4 卡轻量 `RoutePlan` 预建压降 `Prepare` 222ms + 动态页并发解耦与无 `cid` 推页前离主线程抢跑，Build 1122）
+- **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1122`。
+- **已实现改动**（针对 Build `1121` 纯净 `n=16` 真机实测数据：虽然 `PlayURL P50` 已骤降至 **`4ms`**、`Prepare → 首帧 P90` 压至 **`191ms`**、`总首帧 P50` 首次突破至 **`439ms`**（`P90 = 735ms`），但精确拆解仍锁定四处下探空间：① `[cache]` 命中样本在 `ScrollView` 快速点击时，`isPressed` 异步派发 `StandbyPool.prepareTask` 尚未跨 actor 落地，`beginFastStartLaunchSynchronously` 已在同一事件循环抢先执行 `consume`，导致 8 次 `[cache]` 命中全部记作 `Standby 空=8`；② 首页与动态每停顿仅第 `1` 张卡预建 `.routePlanOnly`（仅 `~6KB` `init+sidx`），其余 83% 视口卡片即使命中 `PlayURL = 2ms [cache]` 仍需在 `prepare()` 时临时冷连 CDN 拉取 `init+sidx`，拖出 `Prepare P50 = 222ms / P90 = 326ms / 最慢 = 382ms`；③ 首页 `250ms + 5×120ms` 步进与动态页 `while` 循环串行 `await detail` 加 `150ms` 步进（第 4 张卡需 `1.3s`），导致用户 0.5–0.9s 内点击仍落入 `182–385ms [pendingCache]`；④ 无 `cid` 未命中缓存卡片在 `beginFastStartLaunchSynchronously` 退回 `@MainActor` `Task { await load() }`，被推页布局硬挡 `174ms` 并重复写入 `.detailLoadStart` 形成 `缝隙(开→详=174ms)`）：
+  1. **按下瞬间 `0ms` 同步创建 `Standby` 预解码实例，根治同帧快点空池**（`bili/Sources/Features/Player/VideoPlaybackStandbyPool.swift`）：
+     - `prewarmOnPress` 直接复用 `VideoPreloadCenter` 同步内存镜面（`peekCachedDetail` + `peekStartupPlayURL`）：当目标卡片 `PlayURL` 已在内存 `[cache]` 时，不再创建跨 actor 异步 `prepareTask`，而在手指触下 `t = 0ms` 当场同步创建 `PlayerStateViewModel`、启动 `prepareForStandbyPrewarm(priority: .userInitiated)` 并写入 `entry`，彻底消除同事件循环快点抢跑导致的 `空=8` 未命中。
+  2. **Wi-Fi 视口前 `4` 张卡轻量 `.routePlanOnly`（`~6KB` `init+sidx`）预建与滚动停顿加速**（`bili/Sources/Features/Home/HomeFeedPreload.swift`、`bili/Sources/Features/Dynamic/DynamicViewModel.swift`、`bili/Sources/Utilities/PerformanceServices.swift`）：
+     - 在列表静止且无活跃播放（`!isPaused && !isActivePlaybackRunning`）的前提下，将 Wi-Fi 视口单次停顿 `.routePlanOnly` 覆盖数由 `1 → 4` 张（零 `seg-0` 媒体字节、零本地代理端口，单卡仅 `~6KB` `init+sidx` 并顺带预热最快 CDN 节点的 TLS/HTTP2 连接；首页上限 `6 → 36`、动态上限 `12 → 24`，蜂窝维持 `0` 媒体字节），移除人为 `80–120ms` `mediaWarmupDelay`；
+     - 将首页/动态停顿防抖从 `250/260ms` 收紧至 Wi-Fi `160ms` / 蜂窝 `200ms`，首页卡片步进从 `120ms → 45ms`；动态页 `scheduleVisibleDetailPrewarm` 改为 `withTaskGroup` 并发解耦（保留 `60ms` 发包间隔但不再串行阻塞等待上一张卡 `detail` HTTP 返回），将 4 张可见动态卡就绪时间从 `~1300ms` 压缩至 `~450ms`；`VideoPreloadCenter.maxConcurrentPreloads` 微调至 `5`。
+  3. **消除无 `cid` 卡片推页 `174ms` 阻塞与重复 `.detailLoadStart`**（`bili/Sources/Features/VideoDetail/VideoDetailViewModel.swift`）：
+     - `beginFastStartLaunchSynchronously` 在无 `cid` 未命中同步缓存时，于 `t = 0ms` 推页前立即以 `Task.detached(priority: .userInitiated)` 离主线程并发预取 `detail` 与 `webpagePlayInfo`，与 `NavigationStack` 推页动画完全重叠；
+     - `load()` 仅在 `detailLoadStartTime == nil` 时记录 `.detailLoadStart`，杜绝推页结束后二次写入 `.detailLoadStart` 冲掉时间线产生假 `开→详` 缝隙。
+  4. **同步并新增回归单测**（`biliTests/VideoStartupP0OptimizationTests.swift`）：
+     - 同步首页/动态预热策略断言，并新增 `testSynchronousStandbyPrewarmOnPressHitsSameTickConsume` 验证零 `await` 同帧 `prewarmOnPress -> consume` 100% 同步命中。
+- **已验证结果**（共享 `Xcode-27` 缓存）：
+  - **单元测试**（`iPhone Duo`，iOS 27.1，`04780036-FD65-4893-BEC1-1401DD821C06`，串行无克隆）：12 组共 **219/219 PASSED**（`TEST_EXIT=0`，`** TEST SUCCEEDED **`）。
+  - **真机 Release 构建与无线安装**（`RCe2027`，`iPhone 18 Pro Max`，`00008160-001C311028434036`）：无签名 Release `iphoneos` 编译通过（`BUILD_EXIT=0`），使用 `~/Desktop/18pm证书`（`G933USCY46`）保留包名 `nsk-1695.v-team.cn` 重签并通过 `codesign --verify --deep --strict` 校验，原地无线安装并拉起 `cilicili 2.2.3 (1122)`。
+- **待设备验收**：Build `1122` 首次启动自动隔离 `1121` 旧样本，在真机 `RCe2027` 连续播放 10–15 个首页与动态视频，重点核查：① `Standby 命中率` 是否从 `50%` 显著跃升并大幅减少 `空` 次数；② `播放器 Prepare P50` 是否从 `222ms` 压回 `< 100ms`；③ `缝隙(开→详)` 是否彻底清零且 `总首帧 P50 / P90` 进一步下探。
+
 ### 本轮更新（2026-12-22：根治受限高码率稿件 `PlayURL` `2458ms` 四级串行回退与缓存拒收 + 收紧首片 `seg-0` 慢 CDN 切换及修复蜂窝 `520ms` 地板钳制 + 跨构建统计自动隔离，Build 1121）
 - **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1121`。
 - **已实现改动**（针对 Build `1120` 真机实测 `n=25` 拆解出的三大精确长尾问题：剔除跨构建继承的 13 条 Build `1119` 历史样本后，Build `1120` 新增 12 条样本中常规 10 条总首帧均值已压至 **`409.8ms`** 且零 `[cache]` 慢样本，但暴露出：① `松下GX85` 等最高仅下发 `q80` 但 `accept_quality` 仍挂有 `112` 档位的稿件串行跑满二次 `qn=80` WBI 救援、丢弃首包 `q80` 结果、串行等待网页抓取再硬等 `650ms` 全量回退超时，且预热缓存因 `shouldRefetchForPreferredQuality` 未记录已求证画质上限而被前台拒收重拉，拖出 `PlayURL = 2458ms`；② `雨果` 等遭遇慢 CDN 首片卡顿的样本因 Wi-Fi 起播静默超时达 `1.5s`、`seg-0` 对冲延迟 `260ms`，且 `HLSTransferPaceMeter.adaptiveHedgeDelayNanoseconds` 中 `case .cellular: floorMs = 520` 将 Build `1116` 的 `320ms` 蜂窝对冲静默钳回 `520ms`，拖出 `Prepare → 首帧 = 1241ms`；③ `PlayerPerformanceStore` 跨构建升级未隔离历史持久化会话，把 Build `1119` 的 `3598ms / 2056ms / 2003ms` 混入 Build `1120` 报告）：
@@ -35,7 +53,7 @@
 - **已验证结果**（共享 `Xcode-27` 缓存）：
   - **单元测试**（`iPhone Duo`，iOS 27.1，`04780036-FD65-4893-BEC1-1401DD821C06`，串行无克隆）：12 组共 **218/218 PASSED**（`TEST_EXIT=0`，`** TEST SUCCEEDED **`，耗时 `4.43s`）：`VideoStartupP0OptimizationTests`（45/45）、`VideoDefaultQualitySelectionTests`（39/39）、`PlaybackStartupRequestSchedulingTests`（31/31）、`AVPlayerStartupPathOptimizationExperimentTests`（21/21）、`HLSPlaybackTransferSchedulerTests`（21/21）、`PlaybackRecoveryCoordinatorTests`（15/15）、`PlayerSpeedBoostPolicyTests`（12/12）、`RealDeviceTop3OptimizationsTests`（10/10）、`P0PerformanceAndDiagnosticsTests`（10/10）、`ActivePlaybackCoordinatorTests`（9/9）、`StartupResumeSeekOwnershipTests`（4/4）、`BiliAPIClientPlaybackStartupRaceTests`（1/1）。
   - **真机 Release 构建与无线安装**（`RCe2027`，`iPhone 18 Pro Max`，`00008160-001C311028434036`）：无签名 Release `iphoneos` 编译通过（`BUILD_EXIT=0`），使用 `~/Desktop/18pm证书`（`G933USCY46`）保留包名 `nsk-1695.v-team.cn` 重签并通过 `codesign --verify --deep --strict` 校验，原地无线安装并拉起 `cilicili 2.2.3 (1121)`。
-- **待设备验收**：Build `1121` 首次启动会自动清空旧构建历史会话，直接在真机 `RCe2027` 连续播放 10–15 个首页与动态视频即可导出纯 `1121` 样本报告，重点核查：① `q80` 封顶稿件 `PlayURL` 是否消除 `>1.5s` 串行回退并实现预热 `[cache]` 命中；② 慢 CDN 首片 `Prepare → 首帧 P90` 是否压回 `< 400ms`；③ 纯 `1121` 样本 `总首帧 P50 / P90` 表现。
+- **真机实测结果**（`RCe2027`，**Wi-Fi**，纯 `1121` 样本 `n=16`，跨构建自动隔离首次启动即生效）：全链路指标创历史最佳——`详情加载` 16/16 全 `0ms`；`PlayURL P50 = 4ms`（`P90 = 385ms`，最慢仅 `402ms`，彻底消灭 `2458ms` 四级串行回退且最慢 5 条零 `[network]`）；`Prepare → 首帧 P50 / P90 = 99ms / 191ms`（较 `1241ms` 暴降 85%）；`播放器首帧 P50 / P90 = 330ms / 405ms`；**`总首帧 P50 = 439ms`、`P90 = 735ms`、均值 `511ms`**（最慢仅 1 条 `1018ms`）。同时暴露出同帧快点异步抢跑导致 `Standby 空=8`、非首卡未预建轻量 `RoutePlan` 导致 `Prepare P50 = 222ms`、动态页串行 `detail` 步进偏慢及无 `cid` 单条 `缝隙(开→详=174ms)` 四处剩余空间，均已转入 Build `1122` 优化。
 
 ### 本轮更新（2026-12-22：新增 `0ms` 同步内存缓存直通在推页前提前建播 + 根治推页 `onDisappear` 反向触发后台预加载风暴与首帧初期带宽抢占，Build 1120）
 - **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1120`。
