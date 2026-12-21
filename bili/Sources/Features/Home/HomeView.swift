@@ -421,7 +421,8 @@ struct HomeFeedScreenContent: View {
         let feedVideoSelect: ((VideoItem) -> Void)? = launchConfiguration.onFeedVideoSelect.map { select in
             { [viewModel, actionStore] video in
                 actionStore.preload.pauseVisiblePreload()
-                actionStore.preload.beginPressedPreloadIfNeeded(for: video, context: context)
+                actionStore.preload.beginPressedPreloadIfNeeded(
+                    for: video, context: context, startsStandbyPrewarm: false)
                 viewModel.recordRecommendClick(video)
                 select(video, viewModel.mode)
             }
@@ -430,7 +431,8 @@ struct HomeFeedScreenContent: View {
             onVideoSelect: feedVideoSelect ?? launchConfiguration.onVideoSelect,
             onVideoTap: { video in
                 actionStore.preload.pauseVisiblePreload()
-                actionStore.preload.beginPressedPreloadIfNeeded(for: video, context: context)
+                actionStore.preload.beginPressedPreloadIfNeeded(
+                    for: video, context: context, startsStandbyPrewarm: false)
                 viewModel.recordRecommendClick(video)
                 actionStore.mode.openDetail(
                     for: video, onVideoSelect: launchConfiguration.onVideoSelect,

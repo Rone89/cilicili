@@ -298,16 +298,16 @@ final class VideoStartupP0OptimizationTests: XCTestCase {
             HomeFeedPreloadActions.shouldWarmRoutePlanForStableVisibleCard(
                 routePlanWarmedCount: 0, positionInViewportBatch: 0, environment: cellEnv))
         XCTAssertEqual(HomeFeedPreloadActions.stableVisiblePreloadLimit(for: wifiEnv), 24)
-        XCTAssertEqual(HomeFeedPreloadActions.stableVisiblePreloadLimit(for: cellEnv), 6)
+        XCTAssertEqual(HomeFeedPreloadActions.stableVisiblePreloadLimit(for: cellEnv), 18)
         XCTAssertEqual(HomeFeedPreloadActions.stableVisiblePreloadLimit(for: constrainedEnv), 0)
         XCTAssertEqual(HomeFeedPreloadActions.stableVisiblePreloadLimit(for: lowPowerCellEnv), 0)
         XCTAssertEqual(HomeFeedPreloadActions.stableVisibleRoutePlanLimit(for: wifiEnv), 12)
         XCTAssertEqual(HomeFeedPreloadActions.stableVisibleRoutePlanLimit(for: cellEnv), 0)
         XCTAssertEqual(HomeFeedPreloadActions.stableVisibleViewportBatchLimit(for: wifiEnv), 4)
-        XCTAssertEqual(HomeFeedPreloadActions.stableVisibleViewportBatchLimit(for: cellEnv), 2)
+        XCTAssertEqual(HomeFeedPreloadActions.stableVisibleViewportBatchLimit(for: cellEnv), 4)
         XCTAssertEqual(HomeFeedPreloadActions.stableVisibleViewportBatchLimit(for: constrainedEnv), 0)
         XCTAssertEqual(HomeFeedPreloadActions.stableVisiblePreloadDelayNanoseconds(for: wifiEnv), 250_000_000)
-        XCTAssertEqual(HomeFeedPreloadActions.stableVisiblePreloadDelayNanoseconds(for: cellEnv), 320_000_000)
+        XCTAssertEqual(HomeFeedPreloadActions.stableVisiblePreloadDelayNanoseconds(for: cellEnv), 260_000_000)
     }
 
     func testPlayableFallbackDeadlineExperimentDefaultsEnabledAndRespectsOverride() {
@@ -573,11 +573,11 @@ final class VideoStartupP0OptimizationTests: XCTestCase {
             thermalPressure: .nominal)
 
         XCTAssertEqual(DynamicVisibleDetailPrewarmPolicy.maxPrewarmedCount(for: wifiEnv), 18)
-        XCTAssertEqual(DynamicVisibleDetailPrewarmPolicy.maxPrewarmedCount(for: cellEnv), 10)
+        XCTAssertEqual(DynamicVisibleDetailPrewarmPolicy.maxPrewarmedCount(for: cellEnv), 16)
         XCTAssertEqual(DynamicVisibleDetailPrewarmPolicy.maxPrewarmedCount(for: constrainedEnv), 0)
         XCTAssertEqual(DynamicVisibleDetailPrewarmPolicy.maxPrewarmedCount(for: lowPowerCellEnv), 0)
         XCTAssertEqual(DynamicVisibleDetailPrewarmPolicy.debounceNanoseconds(for: wifiEnv), 250_000_000)
-        XCTAssertEqual(DynamicVisibleDetailPrewarmPolicy.debounceNanoseconds(for: cellEnv), 350_000_000)
+        XCTAssertEqual(DynamicVisibleDetailPrewarmPolicy.debounceNanoseconds(for: cellEnv), 260_000_000)
 
         XCTAssertTrue(
             DynamicVisibleDetailPrewarmPolicy.shouldAllowPrewarm(
@@ -591,10 +591,10 @@ final class VideoStartupP0OptimizationTests: XCTestCase {
                 environment: wifiEnv))
         XCTAssertTrue(
             DynamicVisibleDetailPrewarmPolicy.shouldAllowPrewarm(
-                bvid: "BV1dynCellOk", alreadyRequested: [], prewarmedCount: 9, environment: cellEnv))
+                bvid: "BV1dynCellOk", alreadyRequested: [], prewarmedCount: 15, environment: cellEnv))
         XCTAssertFalse(
             DynamicVisibleDetailPrewarmPolicy.shouldAllowPrewarm(
-                bvid: "BV1dynCellCap", alreadyRequested: [], prewarmedCount: 10, environment: cellEnv))
+                bvid: "BV1dynCellCap", alreadyRequested: [], prewarmedCount: 16, environment: cellEnv))
         XCTAssertFalse(
             DynamicVisibleDetailPrewarmPolicy.shouldAllowPrewarm(
                 bvid: "BV1dynConstrained", alreadyRequested: [], prewarmedCount: 0, environment: constrainedEnv))
@@ -765,7 +765,7 @@ final class VideoStartupP0OptimizationTests: XCTestCase {
             thermalPressure: .nominal)
 
         XCTAssertEqual(DynamicVisibleDetailPrewarmPolicy.maxVisiblePlayURLPrewarmedCount(for: wifiEnv), 12)
-        XCTAssertEqual(DynamicVisibleDetailPrewarmPolicy.maxVisiblePlayURLPrewarmedCount(for: cellEnv), 4)
+        XCTAssertEqual(DynamicVisibleDetailPrewarmPolicy.maxVisiblePlayURLPrewarmedCount(for: cellEnv), 12)
         XCTAssertEqual(DynamicVisibleDetailPrewarmPolicy.maxVisiblePlayURLPrewarmedCount(for: constrainedEnv), 0)
 
         XCTAssertTrue(
@@ -775,10 +775,14 @@ final class VideoStartupP0OptimizationTests: XCTestCase {
             DynamicVisibleDetailPrewarmPolicy.shouldAllowVisiblePlayURLPrewarm(
                 bvid: "BV1vis2", alreadyPrewarmed: ["BV1vis1"], prewarmedCount: 1, warmedInCurrentStop: 1,
                 environment: wifiEnv))
-        XCTAssertFalse(
+        XCTAssertTrue(
             DynamicVisibleDetailPrewarmPolicy.shouldAllowVisiblePlayURLPrewarm(
                 bvid: "BV1vis3", alreadyPrewarmed: ["BV1vis1", "BV1vis2"], prewarmedCount: 2, warmedInCurrentStop: 2,
                 environment: wifiEnv))
+        XCTAssertFalse(
+            DynamicVisibleDetailPrewarmPolicy.shouldAllowVisiblePlayURLPrewarm(
+                bvid: "BV1vis5", alreadyPrewarmed: ["BV1vis1", "BV1vis2", "BV1vis3", "BV1vis4"], prewarmedCount: 4,
+                warmedInCurrentStop: 4, environment: wifiEnv))
         XCTAssertFalse(
             DynamicVisibleDetailPrewarmPolicy.shouldAllowVisiblePlayURLPrewarm(
                 bvid: "BV1visCap", alreadyPrewarmed: [], prewarmedCount: 12, warmedInCurrentStop: 0,
@@ -789,7 +793,7 @@ final class VideoStartupP0OptimizationTests: XCTestCase {
                 environment: cellEnv))
         XCTAssertFalse(
             DynamicVisibleDetailPrewarmPolicy.shouldAllowVisiblePlayURLPrewarm(
-                bvid: "BV1visCellCap", alreadyPrewarmed: [], prewarmedCount: 4, warmedInCurrentStop: 0,
+                bvid: "BV1visCellCap", alreadyPrewarmed: [], prewarmedCount: 12, warmedInCurrentStop: 0,
                 environment: cellEnv))
         XCTAssertFalse(
             DynamicVisibleDetailPrewarmPolicy.shouldAllowVisiblePlayURLPrewarm(
@@ -1342,5 +1346,18 @@ final class VideoStartupP0OptimizationTests: XCTestCase {
         XCTAssertEqual(normalCellular.startupForwardBufferDuration, 0.09, accuracy: 0.001)
         XCTAssertEqual(lowPowerCellular.startupForwardBufferDuration, 0.14, accuracy: 0.001)
         XCTAssertEqual(constrained.startupForwardBufferDuration, 0.14, accuracy: 0.001)
+
+        XCTAssertTrue(
+            VideoDetailViewModel.VideoNextPlaybackPreloadPolicy.shouldPreloadMetadataAfterFirstFrame(
+                isInvalidated: false, usesStartupCaches: true, environment: wifi))
+        XCTAssertTrue(
+            VideoDetailViewModel.VideoNextPlaybackPreloadPolicy.shouldPreloadMetadataAfterFirstFrame(
+                isInvalidated: false, usesStartupCaches: true, environment: normalCellular))
+        XCTAssertFalse(
+            VideoDetailViewModel.VideoNextPlaybackPreloadPolicy.shouldPreloadMetadataAfterFirstFrame(
+                isInvalidated: false, usesStartupCaches: true, environment: lowPowerCellular))
+        XCTAssertFalse(
+            VideoDetailViewModel.VideoNextPlaybackPreloadPolicy.shouldPreloadMetadataAfterFirstFrame(
+                isInvalidated: false, usesStartupCaches: true, environment: constrained))
     }
 }

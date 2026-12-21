@@ -203,7 +203,10 @@ struct HomeFeedImageLookaheadRequest: Equatable {
     }
     func schedulePlaybackPreload(for videos: [VideoItem], initialDelay: TimeInterval) {
         playbackPreloadTask?.cancel()
-        let limit = PlaybackEnvironment.current.shouldPreferConservativePlayback ? 1 : 3
+        let environment = PlaybackEnvironment.current
+        let isConservative = environment.shouldPreferConservativePlayback
+        let allowsCellularMetadata = LocalHLSBridge.allowsCellularStartupTailRescue(environment: environment)
+        let limit = isConservative ? (allowsCellularMetadata ? 2 : 1) : 3
         let candidates = Array(
             videos.filter { $0.cid != nil && !$0.bvid.isEmpty && !$0.bvid.hasPrefix("av") }.prefix(limit))
         guard !candidates.isEmpty else {
@@ -221,13 +224,14 @@ struct HomeFeedImageLookaheadRequest: Equatable {
             for (index, video) in candidates.enumerated() {
                 guard !Task.isCancelled else { return }
                 let isPrimary = index == 0
+                let warmsMedia = isPrimary || !PlaybackEnvironment.current.shouldPreferConservativePlayback
                 await VideoPreloadCenter.shared.updatePlaybackPreferences(
                     preferredQuality: preferredQuality, cdnPreference: cdnPreference)
                 await VideoPreloadCenter.shared.preloadPlayInfo(
                     video, api: api, preferredQuality: preferredQuality, cdnPreference: cdnPreference,
-                    priority: .utility, warmsMedia: true, mediaWarmupMode: isPrimary ? .full : .routePlanOnly,
-                    mediaWarmupDelay: isPrimary ? 0 : 0.08, preloadSource: "startup")
-                if index < candidates.count - 1 { try? await Task.sleep(nanoseconds: 280_000_000) }
+                    priority: .utility, warmsMedia: warmsMedia, mediaWarmupMode: isPrimary ? .full : .routePlanOnly,
+                    mediaWarmupDelay: isPrimary ? 0 : (warmsMedia ? 0.08 : 0), preloadSource: "startup")
+                if index < candidates.count - 1 { try? await Task.sleep(nanoseconds: 200_000_000) }
             }
         }
     }
@@ -247,13 +251,13 @@ struct HomeFeedImageLookaheadRequest: Equatable {
         let index: Int
     }
     private static let stableVisiblePreloadDelayNanoseconds: UInt64 = 250_000_000
-    private static let cellularStableVisiblePreloadDelayNanoseconds: UInt64 = 320_000_000
+    private static let cellularStableVisiblePreloadDelayNanoseconds: UInt64 = 260_000_000
     private static let stableVisibleSecondaryStaggerNanoseconds: UInt64 = 120_000_000
     private static let stableVisiblePreloadLimit = 24
-    private static let cellularStableVisiblePreloadLimit = 6
+    private static let cellularStableVisiblePreloadLimit = 18
     private static let stableVisibleRoutePlanLimit = 12
     private static let stableVisibleViewportBatchLimit = 4
-    private static let cellularStableVisibleViewportBatchLimit = 2
+    private static let cellularStableVisibleViewportBatchLimit = 4
     private static let pressedPreloadCooldown: CFTimeInterval = 2.0
     private static let initialFullPreloadCardCount = 2
 
@@ -299,7 +303,9 @@ struct HomeFeedImageLookaheadRequest: Equatable {
     private var stableVisibleFeedRootBVID = ""
     private var latestContext: HomeFeedPreloadContext?
     deinit { stableVisiblePreloadTask?.cancel() }
-    func beginPressedPreloadIfNeeded(for video: VideoItem, context: HomeFeedPreloadContext) {
+    func beginPressedPreloadIfNeeded(
+        for video: VideoItem, context: HomeFeedPreloadContext, startsStandbyPrewarm: Bool = true
+    ) {
         let bvid = video.bvid
         guard !bvid.isEmpty, !bvid.hasPrefix("av") else { return }
         let now = CACurrentMediaTime()
@@ -319,12 +325,14 @@ struct HomeFeedImageLookaheadRequest: Equatable {
                 cdnPreference: cdnPreference, warmsMedia: true, mediaWarmupMode: .full,
                 mediaWarmupDelay: 0, preloadSource: "manual")
         }
-        VideoPlaybackStandbyPool.shared.prewarmOnPress(
-            video: video, preferredQuality: context.preferredQuality, cdnPreference: context.cdnPreference,
-            codecPreference: context.codecPreference, requiresHardwareDecode: context.requiresHardwareDecode,
-            prefersBackupAudioURL: context.prefersBackupAudioURL,
-            cookieHeader: context.cookieHeader, autoplayEnabled: context.autoplayEnabled,
-            afterPreload: preloadTask)
+        if startsStandbyPrewarm {
+            VideoPlaybackStandbyPool.shared.prewarmOnPress(
+                video: video, preferredQuality: context.preferredQuality, cdnPreference: context.cdnPreference,
+                codecPreference: context.codecPreference, requiresHardwareDecode: context.requiresHardwareDecode,
+                prefersBackupAudioURL: context.prefersBackupAudioURL,
+                cookieHeader: context.cookieHeader, autoplayEnabled: context.autoplayEnabled,
+                afterPreload: preloadTask)
+        }
     }
     func recordVisibleCard(_ video: VideoItem, index: Int, context: HomeFeedPreloadContext) {
         let bvid = video.bvid

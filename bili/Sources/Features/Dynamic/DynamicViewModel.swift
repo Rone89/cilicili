@@ -211,15 +211,15 @@ actor DynamicFeedDiskSnapshotStore {
 
 nonisolated enum DynamicVisibleDetailPrewarmPolicy {
     static let maxPrewarmedPerFeed = 18
-    static let maxPrewarmedPerFeedCellular = 10
+    static let maxPrewarmedPerFeedCellular = 16
     static let maxDetailPrewarmPerStop = 4
     static let visiblePrewarmStepSpacingNanoseconds: UInt64 = 180_000_000
     static let maxVisiblePlayURLPrewarmedPerFeed = 12
-    static let maxVisiblePlayURLPrewarmedPerFeedCellular = 4
+    static let maxVisiblePlayURLPrewarmedPerFeedCellular = 12
     static let maxVisibleRoutePlanPrewarmedPerFeed = 6
-    static let maxVisiblePlayURLPrewarmPerStop = 2
+    static let maxVisiblePlayURLPrewarmPerStop = 4
     static let debounceNanoseconds: UInt64 = 250_000_000
-    static let cellularDebounceNanoseconds: UInt64 = 350_000_000
+    static let cellularDebounceNanoseconds: UInt64 = 260_000_000
 
     static func maxPrewarmedCount(for environment: PlaybackEnvironment) -> Int {
         if !environment.shouldPreferConservativePlayback { return maxPrewarmedPerFeed }

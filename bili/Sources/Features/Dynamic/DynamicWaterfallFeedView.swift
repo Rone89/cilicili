@@ -721,7 +721,6 @@ private struct DynamicWaterfallCard: View {
     }
     private func openCardDestination() {
         if let video = display.video ?? display.paidVideo {
-            prewarmVideoRouteAction?(video)
             openVideoAction?(video)
             return
         }

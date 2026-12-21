@@ -17,6 +17,25 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.3）
 
+### 本轮更新（2026-12-22：蜂窝 `PlayURL` 缓存全屏覆盖与抬手防抢跑收口 —— 填平首页首屏第 2 张卡盲区、首页/动态/相关推荐蜂窝纯元信息预热扩容，消除全入口抬手重复 `prewarmOnPress`，Build 1117）
+- **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1117`。
+- **已实现改动**（针对 Build `1116` 蜂窝实测结果：总首帧 `P50 / P90` 已从 `1160ms / 2728ms` 砍半至 `629ms / 921ms`、`Prepare → 首帧 P90` 暴降 91% 至 `135ms`，但剩余总耗时的 59% 仍卡在 `PlayURL P50 = 370ms [pendingCache]`，且 `Standby` 虽启动后 100% 命中 `17/17` 但仍有 `20` 次未命中空池）：
+  1. **填平首页蜂窝首屏盲区并扩容零媒体流量视口预加载**（`bili/Sources/Features/Home/HomeFeedPreload.swift`、`bili/Sources/Features/Home/HomeView.swift`）：
+     - `schedulePlaybackPreload` 在正常蜂窝下将首屏预热上限从 `1 → 2`（第 2 张卡 `warmsMedia: false`，仅约 `2KB` JSON，零视频流量），彻底消除 `index == 1` 既不进首屏预热又被 `index >= 2` 视口预热跳过的永久盲区；
+     - `HomeFeedPreloadActions` 将蜂窝可见纯元信息上限从 `6 → 18`、单次停顿批次从 `2 → 4`（覆盖双列满屏 4 张卡，避免下半屏 2 张永不预热）、触发防抖从 `320ms → 260ms`。
+  2. **扩容动态页蜂窝可见纯元信息预热**（`bili/Sources/Features/Dynamic/DynamicViewModel.swift`）：
+     - 将正常蜂窝 `maxPrewarmedPerFeedCellular` 提升至 `16`、`maxVisiblePlayURLPrewarmedPerFeedCellular` 从 `4 → 12`、`maxVisiblePlayURLPrewarmPerStop` 从 `2 → 4`、`cellularDebounceNanoseconds` 从 `350ms → 260ms`（蜂窝仍保持 `RoutePlan` 关闭、零视频流量）。
+  3. **放开正常蜂窝下相关推荐首帧后纯元信息预加载**（`bili/Sources/Features/VideoDetail/VideoDetailRelatedSectionAndActions.swift`）：
+     - 新增 `VideoNextPlaybackPreloadPolicy.shouldPreloadMetadataAfterFirstFrame(...)`，在 Wi-Fi 与正常蜂窝下均允许首帧后为前 `3` 条相关推荐预热 `PlayURL` JSON（仅 Wi-Fi 第 1 条开启 `RoutePlan`，蜂窝全部 `warmsMedia: false` 零视频流量；原有 `shouldPreloadAfterFirstFrame` 保持 Wi-Fi 专用以保护蜂窝流量）。
+  4. **收口全入口抬手重复 `prewarmOnPress` 竞态**（`bili/Sources/App/AppLinkRouter.swift`、`bili/Sources/Features/Dynamic/DynamicWaterfallFeedView.swift`、`bili/Sources/Features/Home/HomeFeedPreload.swift`、`bili/Sources/Features/Home/HomeView.swift`）：
+     - 保留 `VideoRoutePrewarmButtonStyle` / `DynamicWaterfallCardPressStyle` / `HomeView.onVideoPress` 在**手指按下阶段**的全量按压预热（含 `Standby` 预解码），同时移除 `VideoRouteLink`、`DynamicWaterfallFeedView.openCardDestination` 与 `HomeView.feedVideoSelect / onVideoTap` 在抬手瞬间重复发起的 `prewarmOnPress`，让 `openVideoPayload` 统一接管，彻底消除抬手 `t = 0ms` 抢跑。
+  5. **同步并补充回归单测**（`biliTests/VideoStartupP0OptimizationTests.swift`）：
+     - 同步首页/动态蜂窝扩容常量断言，并新增 `shouldPreloadMetadataAfterFirstFrame` 四种网络环境矩阵断言。
+- **已验证结果**（共享 `Xcode-27` 缓存）：
+  - **单元测试**（`iPhone Duo`，iOS 27.1，`04780036-FD65-4893-BEC1-1401DD821C06`，串行无克隆）：9 组共 **153/153 PASSED**（`TEST_EXIT=0`，`** TEST SUCCEEDED **`，耗时 `4.21s`）：`VideoStartupP0OptimizationTests`（41/41）、`HLSPlaybackTransferSchedulerTests`（21/21）、`PlaybackStartupRequestSchedulingTests`（31/31）、`PlaybackRecoveryCoordinatorTests`（15/15）、`PlayerSpeedBoostPolicyTests`（12/12）、`RealDeviceTop3OptimizationsTests`（10/10）、`P0PerformanceAndDiagnosticsTests`（10/10）、`ActivePlaybackCoordinatorTests`（9/9）、`StartupResumeSeekOwnershipTests`（4/4）。
+  - **真机 Release 构建与无线安装**（`RCe2027`，`iPhone 18 Pro Max`，`00008160-001C311028434036`）：无签名 Release `iphoneos` 编译通过（`BUILD_EXIT=0`），使用 `~/Desktop/18pm证书`（`G933USCY46`）保留包名 `nsk-1695.v-team.cn` 重签并通过 `codesign --verify --deep --strict` 校验，已原地无线安装 `cilicili 2.2.3 (1117)`（安装时设备锁屏未自动拉起）。
+- **待设备验收**：解锁 `RCe2027` 打开 Build `1117` 并重置统计后，分别测试**蜂窝**与 **Wi-Fi**（浏览卡片停顿约 0.5 秒后再点开，以及点开相关推荐），重点核查：① 蜂窝 `PlayURL` 是否从 `370ms [pendingCache]` 大幅转为 `[cache]`（`< 30ms`）；② 蜂窝 `总首帧 P50 / P90` 是否进一步压进 `400ms / 650ms` 区间；③ `Standby 命中率` 是否明显抬升。
+
 ### 本轮更新（2026-12-22：蜂窝起播专项优化 —— 解封蜂窝零视频流量 `PlayURL` 元信息预加载、修正蜂窝在途合并窗口、收紧 `init+sidx` 与首片 `seg-0` 蜂窝对冲延迟，Build 1116）
 - **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1116`。
 - **已实现改动**（针对 Build `1115` 首次在蜂窝网络下实测暴露出的 5 处蜂窝专属瓶颈：一是 `PerformanceServices.preloadPlayInfo` 在蜂窝保守模式下静默丢弃了 `HomeFeedPreload` 已排队的 6 条零媒体流量元信息预加载且动态页蜂窝可见流预加载被关停，导致全部 9 条起播落入 `[蜂窝网络/.../network]`；二是蜂窝 `preferredPendingPlayURLJoinGrace` 仅 `220ms`，短于蜂窝实际 `~360ms` RTT，导致在途请求被半路抛弃；三是蜂窝 `cellularStartupIndex` 备用源延迟 `220ms`、`seg-0` 对冲延迟 `520ms` 且起播缓冲偏高 `0.14s`，拖出 `Prepare P50=315ms / P90=523ms` 与 `Prepare→首帧 P50=487ms / P90=1476ms`）：
@@ -36,7 +55,7 @@
 - **已验证结果**（共享 `Xcode-27` 缓存）：
   - **单元测试**（`iPhone Duo`，iOS 27.1，`04780036-FD65-4893-BEC1-1401DD821C06`，串行无克隆）：9 组共 **153/153 PASSED**（`TEST_EXIT=0`，`** TEST SUCCEEDED **`，耗时 `4.27s`）：`VideoStartupP0OptimizationTests`（41/41）、`HLSPlaybackTransferSchedulerTests`（21/21）、`PlaybackStartupRequestSchedulingTests`（31/31）、`PlaybackRecoveryCoordinatorTests`（15/15）、`PlayerSpeedBoostPolicyTests`（12/12）、`RealDeviceTop3OptimizationsTests`（10/10）、`P0PerformanceAndDiagnosticsTests`（10/10）、`ActivePlaybackCoordinatorTests`（9/9）、`StartupResumeSeekOwnershipTests`（4/4）。
   - **真机 Release 构建与无线安装**（`RCe2027`，`iPhone 18 Pro Max`，`00008160-001C311028434036`）：无签名 Release `iphoneos` 编译通过（`BUILD_EXIT=0`），使用 `~/Desktop/18pm证书`（`G933USCY46`）保留包名 `nsk-1695.v-team.cn` 重签并通过 `codesign --verify --deep --strict` 校验，已原地无线安装并拉起 `cilicili 2.2.3 (1116)`。
-- **待设备验收**：在真机 `RCe2027` 重置开发者诊断统计后，分别测试**蜂窝网络**与 **Wi-Fi** 两套场景，重点核查：① 蜂窝下首页/动态是否出现 `[cache] / [pendingCache]` 且 `PlayURL P50` 是否明显跌破 `364ms`；② 蜂窝 `Prepare`（对比 `315ms / 523ms`）与 `Prepare → 首帧`（对比 `487ms / 1476ms`）降幅；③ Wi-Fi 场景下 Build `1115` 改动带来的 `PlayURL / Prepare / Standby` 综合提升。
+- **真机实测结果**（`RCe2027`，**蜂窝网络**，n=11）：蜂窝性能跨越式提升——`详情加载` 保持全 `0ms`，`PlayURL P90` 从 `1578ms → 420ms`（-73%），最慢 5 条全部由 `[network]` 转为 `[pendingCache]`；`Prepare P50` 从 `315ms → 129ms`（-59%）；`Prepare → 首帧 P50 / P90` 从 `487ms / 1476ms → 104ms / 135ms`（-79% / -91%）；`播放器首帧 P50 / P90` 从 `779ms / 1988ms → 213ms / 605ms`（-73% / -70%）；`总首帧 P50 / P90` 从 `1160ms / 2728ms → 629ms / 921ms`（-46% / -66%）。`Standby` 启动 19 次即命中 17 次 + 驱逐 2 次（启动后 100% 命中），但因预加载上限/批次偏小及抬手重复竞态仍有 20 次未命中空池且 `PlayURL P50` 仍占 `370ms`，已转入 Build `1117` 优化。
 
 ### 本轮更新（2026-12-21：根治 `VideoPreloadCenter` 权威缓存重发、消除 `playableCache` 420ms 空等与无 `cid` 556ms 网页阻塞、消除 `Standby` 竞态与首片 `seg-0` 带宽争抢，Build 1115）
 - **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1115`。

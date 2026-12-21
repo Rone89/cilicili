@@ -453,7 +453,6 @@ struct VideoRouteLink<Label: View>: View {
             Button {
                 guard shouldAllowVideoRouteTap?() ?? true else { return }
                 onOpen?()
-                prewarmVideoRoute?(video)
                 openVideo(video)
             } label: {
                 label()
