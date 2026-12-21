@@ -1186,4 +1186,62 @@ final class VideoStartupP0OptimizationTests: XCTestCase {
         XCTAssertNil(preheater.claim(for: videoA, now: 205))
         XCTAssertTrue(vmExpired.isPlaybackInvalidatedForNavigation)
     }
+
+    func testCanAcceptCachedPlayURLForStartupAcceptsAuthoritativeLowerQualityAndRejectsDegradedCache() throws {
+        // Video genuinely tops out at q112 (accept_quality does NOT advertise 116):
+        // when user prefers 116, authoritative q112 cache MUST be accepted instead of triggering a duplicate network RTT.
+        let authoritativeQ112JSON = """
+        {
+          "quality": 112,
+          "accept_quality": [112, 80, 64],
+          "accept_description": ["1080P+", "1080P", "720P"],
+          "dash": {
+            "duration": 120,
+            "video": [
+              {"id": 112, "baseUrl": "https://upos-sz-mirrorcos.bilivideo.com/v112.m4s", "bandwidth": 4000000, "codecs": "avc1.640028", "codecid": 7, "frameRate": "30"},
+              {"id": 80, "baseUrl": "https://upos-sz-mirrorcos.bilivideo.com/v80.m4s", "bandwidth": 2500000, "codecs": "avc1.640028", "codecid": 7, "frameRate": "30"}
+            ],
+            "audio": [
+              {"id": 30280, "baseUrl": "https://upos-sz-mirrorcos.bilivideo.com/a.m4s", "bandwidth": 192000, "codecs": "mp4a.40.2"}
+            ]
+          }
+        }
+        """
+        let authoritativeData = try JSONDecoder.bili.decode(PlayURLData.self, from: Data(authoritativeQ112JSON.utf8))
+        let authoritativeVariants = authoritativeData.playVariants(
+            cdnPreference: .automatic, codecPreference: .fallbackWithoutAV1,
+            requiresHardwareDecode: false, prefersBackupAudioURL: false)
+        XCTAssertTrue(
+            VideoDetailViewModel.canAcceptCachedPlayURLForStartup(
+                data: authoritativeData, variants: authoritativeVariants, requestedQuality: 116))
+        XCTAssertFalse(
+            VideoDetailViewModel.canAcceptCachedPlayURLForStartup(
+                data: authoritativeData, variants: authoritativeVariants, requestedQuality: 116,
+                requiresExactRequestedQuality: true))
+
+        // Degraded cache: accept_quality DOES advertise 116, yet dash only contains 80 -> MUST reject and refetch.
+        let degradedJSON = """
+        {
+          "quality": 80,
+          "accept_quality": [116, 112, 80],
+          "accept_description": ["1080P60", "1080P+", "1080P"],
+          "dash": {
+            "duration": 120,
+            "video": [
+              {"id": 80, "baseUrl": "https://upos-sz-mirrorcos.bilivideo.com/v80.m4s", "bandwidth": 2500000, "codecs": "avc1.640028", "codecid": 7, "frameRate": "30"}
+            ],
+            "audio": [
+              {"id": 30280, "baseUrl": "https://upos-sz-mirrorcos.bilivideo.com/a.m4s", "bandwidth": 192000, "codecs": "mp4a.40.2"}
+            ]
+          }
+        }
+        """
+        let degradedData = try JSONDecoder.bili.decode(PlayURLData.self, from: Data(degradedJSON.utf8))
+        let degradedVariants = degradedData.playVariants(
+            cdnPreference: .automatic, codecPreference: .fallbackWithoutAV1,
+            requiresHardwareDecode: false, prefersBackupAudioURL: false)
+        XCTAssertFalse(
+            VideoDetailViewModel.canAcceptCachedPlayURLForStartup(
+                data: degradedData, variants: degradedVariants, requestedQuality: 116))
+    }
 }

@@ -435,6 +435,24 @@ extension VideoDetailViewModel {
         guard let requestedPlaybackQuality else { return true }
         return variants.contains { $0.satisfiesPreferredQuality(requestedPlaybackQuality) }
     }
+    nonisolated static func canAcceptCachedPlayURLForStartup(
+        data: PlayURLData,
+        variants: [PlayVariant],
+        requestedQuality: Int?,
+        requiresExactRequestedQuality: Bool = false
+    ) -> Bool {
+        let playable = variants.filter(\.isPlayable)
+        guard !playable.isEmpty else { return false }
+        guard let requestedQuality else { return true }
+        if playable.contains(where: { $0.satisfiesPreferredQuality(requestedQuality) }) { return true }
+        if requiresExactRequestedQuality { return false }
+        if requestedQuality > (playable.map(\.quality).max() ?? 0),
+            playable.allSatisfy(\.isProgressiveFastStart)
+        {
+            return false
+        }
+        return !data.shouldRefetchForPreferredQuality(requestedQuality)
+    }
     func preferredDefaultVariant(in variants: [PlayVariant], preferredQuality: Int? = nil) -> PlayVariant? {
         let playableVariants = sortedPlayVariants(variants).filter(\.isPlayable)
         guard let requestedQuality = preferredQuality ?? requestedPlaybackQuality else {

@@ -134,6 +134,107 @@ extension VideoDetailViewModel {
         #endif
         await loadPlayURL(mode: mode, startupTraceID: startupTraceID, relatedClickContext: relatedClickContext)
     }
+    func beginFastStartPlayURLOffMainActorIfEligible() -> Bool {
+        guard !isPlaybackTerminatedForNavigation, !isPlaybackInvalidatedForNavigation,
+            selectedPlayVariant == nil, !playURLState.isLoading,
+            playbackOptions.usesStartupCaches, let cid = selectedCID
+        else { return false }
+        let bvid = detail.bvid
+        let pageNumber = selectedPageNumber
+        let seedDetail = detail
+        let preferredQuality = adaptiveStartupPreferredQuality
+        let targetPreferredQuality = targetPlaybackPreferredQuality
+        let cdnPreference = libraryStore.effectivePlaybackCDNPreference
+        let codecPreference = libraryStore.videoCodecPreference
+        let requiresHardwareDecode = libraryStore.forceHardwareDecodeEnabled
+        let prefersBackupAudioURL = libraryStore.prefersBackupAudioURL
+        let cookieHeader = sessionStore.cookieHeader()
+        let durationHint = detail.duration.map(TimeInterval.init)
+        let hasReusableStandby = VideoPlaybackStandbyPool.shared.hasReusableEntry(bvid: bvid, cid: cid)
+        let api = self.api
+        let joinGrace = PlaybackEnvironment.current.preferredPendingPlayURLJoinGrace
+        let mode: VideoDetailPlayURLLoadMode = .normal
+        playURLState = .loading
+        playURLLoadStartTime = CACurrentMediaTime()
+        playURLElapsedMilliseconds = nil
+        lastPlayURLSource = nil
+        PlayerMetricsLog.record(.playURLStart, metricsID: bvid, title: detail.title, message: mode.startMessage)
+        isInitialLoadInFlight = true
+        let detachedTask = Task.detached(priority: .userInitiated) { [weak self] in
+            let lookup = await VideoPreloadCenter.shared.resolveStartupPlayURL(
+                for: seedDetail, cid: cid, page: pageNumber, preferredQuality: preferredQuality,
+                targetPreferredQuality: targetPreferredQuality, cdnPreference: cdnPreference,
+                waitsForPending: true, maximumPendingWait: joinGrace)
+            let candidateForPrebuild = lookup.primary?.data ?? lookup.playableFallback
+            if !hasReusableStandby, let data = candidateForPrebuild,
+                let variant = VideoPlaybackStandbyPool.selectDefaultVariant(
+                    from: data, preferredQuality: preferredQuality, cdnPreference: cdnPreference,
+                    codecPreference: codecPreference, requiresHardwareDecode: requiresHardwareDecode,
+                    prefersBackupAudioURL: prefersBackupAudioURL),
+                !variant.isProgressiveFastStart,
+                let videoURL = variant.videoURL, let audioURL = variant.audioURL,
+                let videoStream = variant.videoStream, let audioStream = variant.audioStream,
+                videoStream.segmentBase?.indexByteRange != nil,
+                audioStream.segmentBase?.indexByteRange != nil
+            {
+                let videoTrack = HLSBridgeTrack(
+                    url: videoURL, fallbackURLs: videoStream.backupPlayURLs(cdnPreference: cdnPreference),
+                    stream: videoStream, mediaType: .video, dynamicRange: variant.dynamicRange)
+                let audioTrack = HLSBridgeTrack(
+                    url: audioURL,
+                    fallbackURLs: audioStream.fallbackPlayURLs(cdnPreference: cdnPreference, selectedURL: audioURL),
+                    stream: audioStream, mediaType: .audio)
+                let headers = BiliHLSManifestBuilder.httpHeaders(
+                    referer: "https://www.bilibili.com/video/\(bvid)", cookieHeader: cookieHeader)
+                Task.detached(priority: .userInitiated) {
+                    _ = await LocalHLSBridge.prebuildRoutePlan(
+                        videoTrack: videoTrack, audioTrack: audioTrack, durationHint: durationHint,
+                        headers: headers, metricsID: bvid)
+                }
+            }
+            var prefetchedNetworkData: PlayURLData?
+            if lookup.primary == nil && lookup.playableFallback == nil {
+                prefetchedNetworkData = try? await api.fetchStartupPlayURL(
+                    bvid: bvid, cid: cid, page: pageNumber, preferredQuality: preferredQuality,
+                    requestSource: .foreground)
+            }
+            await self?.finishPreheatedFastStartPlayURL(
+                lookup: lookup, prefetchedNetworkData: prefetchedNetworkData, cid: cid, page: pageNumber)
+        }
+        trackBackgroundTask(detachedTask)
+        return true
+    }
+    private func finishPreheatedFastStartPlayURL(
+        lookup: VideoStartupPlayURLCacheLookup, prefetchedNetworkData: PlayURLData?, cid: Int, page: Int?
+    ) async {
+        defer { isInitialLoadInFlight = false }
+        guard !isPlaybackInvalidatedForNavigation, isCurrentPlaybackContext(bvid: detail.bvid, cid: cid, page: page)
+        else { return }
+        var deferredPlayableFallback: VideoDetailPlayURLFallback?
+        do {
+            if let cachedMessage = await consumeStartupPlayURLCacheLookup(
+                lookup, cid: cid, page: page, mode: .normal, deferredFallback: &deferredPlayableFallback)
+            {
+                _ = cachedMessage
+                return
+            }
+            let data: PlayURLData
+            if let prefetchedNetworkData, isPlayablePlayURLData(prefetchedNetworkData) {
+                data = prefetchedNetworkData
+            } else {
+                data = try await startupPlayURLForDefaultQuality(bvid: detail.bvid, cid: cid, page: page)
+            }
+            guard isPlayablePlayURLData(data) else { throw BiliAPIError.emptyPlayURL }
+            if await prepareHistoryResumeBeforeApplyingPlayURL(data, cid: cid) {
+                await loadPlayURL(mode: .normal)
+                return
+            }
+            _ = await applyNetworkPlayURLData(data, cid: cid, page: page)
+        } catch {
+            _ = await handlePlayURLLoadingError(
+                error, cid: cid, page: page, mode: .normal, deferredPlayableFallback: deferredPlayableFallback)
+        }
+    }
     private func loadPlayURL(
         mode: VideoDetailPlayURLLoadMode, startupTraceID: String,
         relatedClickContext: PlayerMetricsLog.RelatedCandidateClickContext? = nil
@@ -245,7 +346,6 @@ extension VideoDetailViewModel {
         cid: Int, page: Int?, mode: VideoDetailPlayURLLoadMode, deferredFallback: inout VideoDetailPlayURLFallback?
     ) async -> String? {
         guard playbackOptions.usesStartupCaches, mode.allowsStartupCache else { return nil }
-        let bvid = detail.bvid
         let quality = adaptiveStartupPreferredQuality
         let lookup = await VideoPreloadCenter.shared.resolveStartupPlayURL(
             for: detail, cid: cid, page: page, preferredQuality: quality,
@@ -253,6 +353,14 @@ extension VideoDetailViewModel {
             cdnPreference: libraryStore.effectivePlaybackCDNPreference,
             waitsForPending: true,
             maximumPendingWait: PlaybackEnvironment.current.preferredPendingPlayURLJoinGrace)
+        return await consumeStartupPlayURLCacheLookup(
+            lookup, cid: cid, page: page, mode: mode, deferredFallback: &deferredFallback)
+    }
+    private func consumeStartupPlayURLCacheLookup(
+        _ lookup: VideoStartupPlayURLCacheLookup, cid: Int, page: Int?, mode: VideoDetailPlayURLLoadMode,
+        deferredFallback: inout VideoDetailPlayURLFallback?
+    ) async -> String? {
+        let bvid = detail.bvid
         if let primary = lookup.primary {
             let (cacheKind, fallbackSource, loadedSource, loadedSignpost): (String, String, String, String) =
                 switch primary.kind {
@@ -289,8 +397,12 @@ extension VideoDetailViewModel {
         deferredFallback: inout VideoDetailPlayURLFallback?
     ) async -> String? {
         guard !isPlaybackInvalidatedForNavigation else { return "bvid=\(detail.bvid) invalidated" }
+        let cachedVariants = playVariants(from: data)
         let needsStartupRefetch = shouldRefetchForStartupQuality(data)
-        if needsStartupRefetch || !hasRequestedPlayableVariant(in: playVariants(from: data)) {
+        let acceptsCachedQuality = Self.canAcceptCachedPlayURLForStartup(
+            data: data, variants: cachedVariants, requestedQuality: requestedPlaybackQuality,
+            requiresExactRequestedQuality: didSelectPlayVariantManually)
+        if needsStartupRefetch || !acceptsCachedQuality {
             if mode.allowsNetworkFailureCacheFallback, isPlayablePlayURLData(data),
                 (deferredFallback?.data.highestPlayableQuality ?? -1) < data.highestPlayableQuality
             {

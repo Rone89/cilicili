@@ -219,7 +219,7 @@ extension UIApplication {
             seedVideo: seedVideo, api: api, libraryStore: libraryStore, sessionStore: sessionStore,
             sponsorBlockService: sponsorBlockService)
         if startsLoad {
-            Task(priority: .userInitiated) { [weak vm] in await vm?.load() }
+            vm.beginFastStartLaunchSynchronously()
         }
         let ttl = entryTTL
         let expiryTask: Task<Void, Never>? =
@@ -725,6 +725,37 @@ extension UIApplication {
                 self.resetSponsorBlockSegments()
             }
         }
+    }
+    /// Runs the synchronous fast-start prologue right at `routeOpen` (`t = 0ms`) before `NavigationStack` push
+    /// occupies `@MainActor`, dispatching `PlayURL` lookup and `LocalHLSBridge.prebuildRoutePlan` off-MainActor.
+    func beginFastStartLaunchSynchronously() {
+        guard !isPlaybackInvalidatedForNavigation, !isInitialLoadInFlight, state == .idle else { return }
+        if playbackOptions.recordsPlaybackHistory { libraryStore.recordSessionWatchedVideo(bvid: detail.bvid) }
+        discardTerminatedStablePlayerIfNeeded()
+        if detailLoadStartTime == nil {
+            detailLoadStartTime = CACurrentMediaTime()
+            detailLoadElapsedMilliseconds = nil
+        }
+        didRecordDetailLoadedEvent = false
+        PlayerMetricsLog.record(.detailLoadStart, metricsID: detail.bvid, title: detail.title)
+        schedulePgcPlaybackSigningKeyWarmup()
+        if libraryStore.videoDetailAutoplayEnabled,
+            ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil
+        {
+            PlaybackAudioSession.shared.prewarmIfNeeded()
+        }
+        if activateCurrentDetailForFastStart(source: "seed") {
+            beginCloudHistoryResumeFetchIfNeeded()
+            scheduleUploaderAndInteractionLoadIfNeeded()
+            scheduleFullDetailLoadIfNeeded(priority: .utility, waitsForFirstFrame: libraryStore.videoDetailAutoplayEnabled)
+            beginInitialCommentsLoadIfNeeded(waitForPlaybackStart: true)
+            if beginFastStartPlayURLOffMainActorIfEligible() {
+                return
+            }
+            Task(priority: .userInitiated) { [weak self] in await self?.loadPlayURLIfNeeded() }
+            return
+        }
+        Task(priority: .userInitiated) { [weak self] in await self?.load() }
     }
     func load() async {
         guard !isPlaybackInvalidatedForNavigation else { return }
