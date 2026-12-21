@@ -744,7 +744,17 @@ extension UIApplication {
         {
             PlaybackAudioSession.shared.prewarmIfNeeded()
         }
-        if activateCurrentDetailForFastStart(source: "seed") {
+        var fastStartSource = "seed"
+        if selectedCID == nil, playbackOptions.usesStartupCaches, !detail.isPGCEpisode, !detail.bvid.isEmpty,
+            let cachedDetail = VideoPreloadCenter.shared.peekCachedDetail(for: detail.bvid)
+        {
+            detail = detail.mergingFilledValues(from: cachedDetail)
+            hasResolvedDetailMetadata = true
+            syncCommentsRenderStore()
+            selectedCID = selectedCID ?? cachedDetail.pages?.first?.cid ?? cachedDetail.cid
+            fastStartSource = "cache"
+        }
+        if activateCurrentDetailForFastStart(source: fastStartSource) {
             beginCloudHistoryResumeFetchIfNeeded()
             scheduleUploaderAndInteractionLoadIfNeeded()
             scheduleFullDetailLoadIfNeeded(priority: .utility, waitsForFirstFrame: libraryStore.videoDetailAutoplayEnabled)

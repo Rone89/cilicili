@@ -867,9 +867,8 @@ extension VideoDetailViewModel {
         let cdnPreference = libraryStore.effectivePlaybackCDNPreference
         let api = self.api
         relatedPreloadTask = Task(priority: .utility) { [weak self] in
-            guard let self else { return }
-            _ = await self.waitForFirstFrameOrFailure()
-            try? await Task.sleep(nanoseconds: 250_000_000)
+            guard let self, await self.waitForHealthyBufferAfterFirstFrame() else { return }
+            await VideoPreloadCenter.shared.releasePlaybackPriority(for: currentBVID)
             for (index, candidate) in candidates.enumerated() {
                 if index > 0 { try? await Task.sleep(nanoseconds: 180_000_000) }
                 let env = PlaybackEnvironment.current

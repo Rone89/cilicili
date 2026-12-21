@@ -295,6 +295,7 @@ nonisolated enum DynamicVisibleDetailPrewarmPolicy {
     private var prewarmedDetailBVIDs = Set<String>()
     private var prewarmedPlayURLBVIDs = Set<String>()
     private var visibleRoutePlanWarmedCount = 0
+    private var isPaused = false
     private let resourcePrefetchDebouncer = TaskDebouncer()
     init(api: BiliAPIClient, libraryStore: LibraryStore) {
         self.api = api
@@ -306,10 +307,13 @@ nonisolated enum DynamicVisibleDetailPrewarmPolicy {
         visibleDetailPrewarmTask?.cancel()
     }
     private static var isActivePlaybackRunning: Bool {
-        ActivePlaybackCoordinator.shared.currentActivePlayer()?.isPlaying == true
+        guard let player = ActivePlaybackCoordinator.shared.currentActivePlayer() else { return false }
+        return player.isPlaying || player.isBuffering
+            || player.playbackPhase == .preparing || player.playbackPhase == .buffering
     }
     var visibleVideoCountForTesting: Int { currentlyVisibleVideoBVIDs.count }
     func pauseVisibleDetailPrewarm() {
+        isPaused = true
         resourcePrefetchDebouncer.cancel()
         imagePrefetchTask?.cancel()
         imagePrefetchTask = nil
@@ -320,6 +324,7 @@ nonisolated enum DynamicVisibleDetailPrewarmPolicy {
         visibleVideoBVIDs.removeAll()
     }
     func resumeVisibleDetailPrewarmIfNeeded() {
+        isPaused = false
         let env = PlaybackEnvironment.current
         for bvid in currentlyVisibleVideoBVIDs {
             let needsDetail = DynamicVisibleDetailPrewarmPolicy.shouldAllowPrewarm(
@@ -335,6 +340,7 @@ nonisolated enum DynamicVisibleDetailPrewarmPolicy {
     }
     func resetVisibleDetailPrewarm() {
         pauseVisibleDetailPrewarm()
+        isPaused = false
         currentlyVisibleVideoBVIDs.removeAll()
         prewarmedDetailBVIDs.removeAll()
         prewarmedPlayURLBVIDs.removeAll()
@@ -343,6 +349,7 @@ nonisolated enum DynamicVisibleDetailPrewarmPolicy {
     func recordVisibleVideoCard(bvid: String) {
         guard !bvid.isEmpty, !bvid.hasPrefix("av") else { return }
         currentlyVisibleVideoBVIDs.insert(bvid)
+        guard !isPaused else { return }
         let env = PlaybackEnvironment.current
         let needsDetail = DynamicVisibleDetailPrewarmPolicy.shouldAllowPrewarm(
             bvid: bvid, alreadyRequested: prewarmedDetailBVIDs, prewarmedCount: prewarmedDetailBVIDs.count,
@@ -361,7 +368,7 @@ nonisolated enum DynamicVisibleDetailPrewarmPolicy {
         visibleVideoBVIDs.removeAll { $0 == bvid }
     }
     private func scheduleVisibleDetailPrewarm() {
-        guard visibleDetailPrewarmTask == nil, !visibleVideoBVIDs.isEmpty,
+        guard !isPaused, visibleDetailPrewarmTask == nil, !visibleVideoBVIDs.isEmpty,
             !Self.isActivePlaybackRunning
         else { return }
         let api = self.api
@@ -371,7 +378,7 @@ nonisolated enum DynamicVisibleDetailPrewarmPolicy {
                 nanoseconds: DynamicVisibleDetailPrewarmPolicy.debounceNanoseconds(for: PlaybackEnvironment.current))
             var warmedDetailInThisStop = 0
             var warmedPlayURLInThisStop = 0
-            while let self, !Task.isCancelled,
+            while let self, !Task.isCancelled, !self.isPaused,
                 !Self.isActivePlaybackRunning,
                 warmedDetailInThisStop < DynamicVisibleDetailPrewarmPolicy.maxDetailPrewarmPerStop,
                 DynamicVisibleDetailPrewarmPolicy.maxPrewarmedCount(for: PlaybackEnvironment.current) > 0,

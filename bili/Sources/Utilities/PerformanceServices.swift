@@ -27,11 +27,11 @@ nonisolated struct VideoStartupPlayURLCacheLookup: Sendable {
 
 actor VideoPreloadCenter {
     static let shared = VideoPreloadCenter()
-    private let maxConcurrentPreloads = 6
-    private let cachedPlayURLTTL: TimeInterval = 12 * 60
-    private let stalePlayablePlayURLTTL: TimeInterval = 20 * 60
+    private let maxConcurrentPreloads = 4
+    private nonisolated let cachedPlayURLTTL: TimeInterval = 12 * 60
+    private nonisolated let stalePlayablePlayURLTTL: TimeInterval = 20 * 60
     private let maxCachedPlayURLCount = 64
-    private let cachedDetailTTL: TimeInterval = 240
+    private nonisolated let cachedDetailTTL: TimeInterval = 240
     private let maxCachedDetailCount = 64
     private let cachedRelatedTTL: TimeInterval = 10 * 60
     private let maxCachedRelatedCount = 64
@@ -63,9 +63,24 @@ actor VideoPreloadCenter {
     private var cloudHistoryResults: [Int: CachedCloudHistoryProgress] = [:]
     private var pgcSeasonCache: [String: CachedPgcSeason] = [:]
     private var pgcSeasonTasks: [String: Task<PgcSeasonInfo, Error>] = [:]
+    private struct SyncCacheMirror: Sendable {
+        var playURLCache: [String: CachedPlayURL] = [:]
+        var detailCache: [String: CachedVideoDetail] = [:]
+    }
+    private nonisolated let syncCacheMirror = OSAllocatedUnfairLock<SyncCacheMirror>(initialState: SyncCacheMirror())
     private var activeOrder: [String] = []
-    private var playURLCache: [String: CachedPlayURL] = [:]
-    private var detailCache: [String: CachedVideoDetail] = [:]
+    private var playURLCache: [String: CachedPlayURL] = [:] {
+        didSet {
+            let snapshot = playURLCache
+            syncCacheMirror.withLock { $0.playURLCache = snapshot }
+        }
+    }
+    private var detailCache: [String: CachedVideoDetail] = [:] {
+        didSet {
+            let snapshot = detailCache
+            syncCacheMirror.withLock { $0.detailCache = snapshot }
+        }
+    }
     private var relatedCache: [String: CachedRelatedVideos] = [:]
     private var recentRelatedCandidates: [VideoItem] = []
     private var relatedEarlyPlayURLPrefetchTraces: [String: RelatedPlaybackEarlyPlayURLPrefetchTrace] = [:]
@@ -1006,10 +1021,16 @@ actor VideoPreloadCenter {
         {
             return VideoStartupPlayURLCacheLookup(primary: (immediatePlayable, .playableCache), playableFallback: nil)
         }
+        let effectivePendingWait: UInt64? =
+            if immediatePlayable != nil {
+                maximumPendingWait
+            } else {
+                maximumPendingWait.map { max($0, 1_500_000_000) }
+            }
         if waitsForPending,
             let pending = await cachedOrPendingPlayURL(
                 for: bvid, cid: cid, page: page, waitsForPending: true,
-                preferredQuality: preferredQuality, maximumPendingWait: maximumPendingWait)
+                preferredQuality: preferredQuality, maximumPendingWait: effectivePendingWait)
         {
             let playable = cachedPlayablePlayURL(for: bvid, cid: cid, page: page, preferredQuality: preferredQuality)
             return VideoStartupPlayURLCacheLookup(primary: (pending, .pendingCache), playableFallback: playable)
@@ -1506,10 +1527,45 @@ actor VideoPreloadCenter {
             cancelPlayURLTask(candidate)
         }
     }
-    private func cacheKey(bvid: String, cid: Int, page: Int?, preferredQuality: Int? = nil) -> String {
+    nonisolated func peekCachedDetail(for bvid: String, now: Date = Date()) -> VideoItem? {
+        guard !bvid.isEmpty else { return nil }
+        let expiry = now.addingTimeInterval(-cachedDetailTTL)
+        guard let entry = syncCacheMirror.withLock({ $0.detailCache[bvid] }), entry.date >= expiry else {
+            return nil
+        }
+        return entry.detail
+    }
+    nonisolated func peekStartupPlayURL(
+        for bvid: String, cid: Int, page: Int?, preferredQuality: Int?, now: Date = Date()
+    ) -> (data: PlayURLData, kind: VideoStartupPlayURLCacheKind)? {
+        guard !bvid.isEmpty, cid > 0 else { return nil }
+        let map = syncCacheMirror.withLock { $0.playURLCache }
+        guard !map.isEmpty else { return nil }
+        let keys = pendingCacheKeys(
+            bvid: bvid, cid: cid, page: normalizedPage(page), preferredQuality: preferredQuality)
+        let freshExpiry = now.addingTimeInterval(-cachedPlayURLTTL)
+        for key in keys {
+            guard let entry = map[key], entry.date >= freshExpiry,
+                PlayURLMediaExpiration.isReusable(expirationDate: entry.expiresAt, now: now)
+            else { continue }
+            if let preferredQuality, entry.data.shouldRefetchForPreferredQuality(preferredQuality) { continue }
+            return (entry.data, .cache)
+        }
+        let staleExpiry = now.addingTimeInterval(-stalePlayablePlayURLTTL)
+        for key in keys {
+            guard let entry = map[key], entry.date >= staleExpiry,
+                PlayURLMediaExpiration.isReusable(expirationDate: entry.expiresAt, now: now),
+                entry.data.hasPlayableStreamPayload,
+                Self.canAcceptImmediatePlayableCache(entry.data, preferredQuality: preferredQuality)
+            else { continue }
+            return (entry.data, .playableCache)
+        }
+        return nil
+    }
+    nonisolated private func cacheKey(bvid: String, cid: Int, page: Int?, preferredQuality: Int? = nil) -> String {
         "\(bvid)|\(cid)|\(normalizedPage(page) ?? 0)|q\(preferredQuality ?? 0)|\(Self.playURLCodecCachePolicyToken(preferredQuality: preferredQuality))"
     }
-    private func normalizedPage(_ page: Int?) -> Int? { (page ?? 0) > 1 ? page : nil }
+    nonisolated private func normalizedPage(_ page: Int?) -> Int? { (page ?? 0) > 1 ? page : nil }
     private func bvidPlayInfoKey(bvid: String, preferredQuality: Int?) -> String {
         "\(bvid)|webpage|q\(preferredQuality ?? 0)|\(Self.playURLCodecCachePolicyToken(preferredQuality: preferredQuality))"
     }
@@ -1527,7 +1583,7 @@ actor VideoPreloadCenter {
             bvidPlayInfoKey(bvid: bvid, preferredQuality: nil),
         ].filter { seen.insert($0).inserted }
     }
-    private func pendingCacheKeys(bvid: String, cid: Int, page: Int?, preferredQuality: Int?) -> [String] {
+    nonisolated private func pendingCacheKeys(bvid: String, cid: Int, page: Int?, preferredQuality: Int?) -> [String] {
         var keys = [cacheKey(bvid: bvid, cid: cid, page: page, preferredQuality: preferredQuality),
             cacheKey(bvid: bvid, cid: cid, page: page)]
         if page != nil {
@@ -1907,7 +1963,7 @@ actor VideoPreloadCenter {
             keep: { $0.date >= expiry && PlayURLMediaExpiration.isReusable(expirationDate: $0.expiresAt, now: now) },
             date: \.date)
     }
-    private struct CachedPlayURL {
+    private struct CachedPlayURL: Sendable {
         let data: PlayURLData
         let date, expiresAt: Date
     }
@@ -1988,7 +2044,7 @@ actor VideoPreloadCenter {
         let countsAgainstFullBudget: Bool
         let startedAt: Date
     }
-    private struct CachedVideoDetail {
+    private struct CachedVideoDetail: Sendable {
         let detail: VideoItem
         let date: Date
     }

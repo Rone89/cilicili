@@ -287,16 +287,13 @@ final class VideoStartupP0OptimizationTests: XCTestCase {
                 routePlanWarmedCount: 0, positionInViewportBatch: 0, environment: wifiEnv))
         XCTAssertTrue(
             HomeFeedPreloadActions.shouldWarmRoutePlanForStableVisibleCard(
-                routePlanWarmedCount: 19, positionInViewportBatch: 0, environment: wifiEnv))
+                routePlanWarmedCount: 5, positionInViewportBatch: 0, environment: wifiEnv))
         XCTAssertFalse(
             HomeFeedPreloadActions.shouldWarmRoutePlanForStableVisibleCard(
-                routePlanWarmedCount: 20, positionInViewportBatch: 0, environment: wifiEnv))
-        XCTAssertTrue(
+                routePlanWarmedCount: 6, positionInViewportBatch: 0, environment: wifiEnv))
+        XCTAssertFalse(
             HomeFeedPreloadActions.shouldWarmRoutePlanForStableVisibleCard(
                 routePlanWarmedCount: 0, positionInViewportBatch: 1, environment: wifiEnv))
-        XCTAssertFalse(
-            HomeFeedPreloadActions.shouldWarmRoutePlanForStableVisibleCard(
-                routePlanWarmedCount: 0, positionInViewportBatch: 2, environment: wifiEnv))
         XCTAssertFalse(
             HomeFeedPreloadActions.shouldWarmRoutePlanForStableVisibleCard(
                 routePlanWarmedCount: 0, positionInViewportBatch: 0, environment: cellEnv))
@@ -304,7 +301,7 @@ final class VideoStartupP0OptimizationTests: XCTestCase {
         XCTAssertEqual(HomeFeedPreloadActions.stableVisiblePreloadLimit(for: cellEnv), 32)
         XCTAssertEqual(HomeFeedPreloadActions.stableVisiblePreloadLimit(for: constrainedEnv), 0)
         XCTAssertEqual(HomeFeedPreloadActions.stableVisiblePreloadLimit(for: lowPowerCellEnv), 0)
-        XCTAssertEqual(HomeFeedPreloadActions.stableVisibleRoutePlanLimit(for: wifiEnv), 20)
+        XCTAssertEqual(HomeFeedPreloadActions.stableVisibleRoutePlanLimit(for: wifiEnv), 6)
         XCTAssertEqual(HomeFeedPreloadActions.stableVisibleRoutePlanLimit(for: cellEnv), 0)
         XCTAssertEqual(HomeFeedPreloadActions.stableVisibleViewportBatchLimit(for: wifiEnv), 6)
         XCTAssertEqual(HomeFeedPreloadActions.stableVisibleViewportBatchLimit(for: cellEnv), 4)
@@ -1436,5 +1433,58 @@ final class VideoStartupP0OptimizationTests: XCTestCase {
         playedNewer.playURLMilliseconds = 25
         let allPlayed = [playedNewer, playedOldest]
         XCTAssertEqual(PlayerPerformanceStore.evictionIndex(in: allPlayed), 1)
+    }
+
+    @MainActor func testSynchronousPreloadMirrorPeekAndHomePauseGuard() async throws {
+        let center = VideoPreloadCenter()
+        let detail = try JSONDecoder.bili.decode(
+            VideoItem.self, from: Data(#"{"aid":202,"bvid":"BV1Sync1120","cid":20202,"title":"Sync"}"#.utf8))
+        XCTAssertNil(center.peekCachedDetail(for: "BV1Sync1120"))
+        await center.storeDetail(detail)
+        XCTAssertEqual(center.peekCachedDetail(for: "BV1Sync1120")?.cid, 20202)
+
+        let playJSON = """
+        {
+          "quality": 112,
+          "accept_quality": [112, 80],
+          "accept_description": ["1080P+", "1080P"],
+          "dash": {
+            "duration": 90,
+            "video": [
+              {"id": 112, "baseUrl": "https://upos-sz-mirrorcos.bilivideo.com/v112.m4s", "bandwidth": 3800000, "codecs": "avc1.640028", "codecid": 7, "frameRate": "30"}
+            ],
+            "audio": [
+              {"id": 30280, "baseUrl": "https://upos-sz-mirrorcos.bilivideo.com/a.m4s", "bandwidth": 192000, "codecs": "mp4a.40.2"}
+            ]
+          }
+        }
+        """
+        let playData = try JSONDecoder.bili.decode(PlayURLData.self, from: Data(playJSON.utf8))
+        XCTAssertNil(center.peekStartupPlayURL(for: "BV1Sync1120", cid: 20202, page: nil, preferredQuality: 116))
+        await center.store(
+            playData, bvid: "BV1Sync1120", cid: 20202, page: nil, preferredQuality: 116,
+            targetPreferredQuality: 116, cdnPreference: .automatic, warmsMedia: false)
+        let peeked = center.peekStartupPlayURL(for: "BV1Sync1120", cid: 20202, page: nil, preferredQuality: 116)
+        XCTAssertEqual(peeked?.kind, .cache)
+        XCTAssertEqual(peeked?.data.quality, 112)
+
+        await center.invalidatePlayURLCache(for: "BV1Sync1120")
+        XCTAssertNil(center.peekStartupPlayURL(for: "BV1Sync1120", cid: 20202, page: nil, preferredQuality: 116))
+
+        let sessionStore = SessionStore()
+        let libraryStore = LibraryStore()
+        let api = BiliAPIClient(
+            sessionStore: sessionStore, libraryStore: libraryStore,
+            homeRecommendDiagnosticsStore: HomeRecommendDiagnosticsStore.shared)
+        let context = HomeFeedPreloadContext(api: api, preferredQuality: 80, cdnPreference: .automatic)
+        let homePreload = HomeFeedPreloadActions()
+        XCTAssertFalse(homePreload.isPausedForTesting)
+        homePreload.pauseVisiblePreload()
+        XCTAssertTrue(homePreload.isPausedForTesting)
+        homePreload.recordCardDisappearance(detail)
+        XCTAssertTrue(homePreload.isPausedForTesting)
+        homePreload.resumeVisiblePreloadIfNeeded(context: context)
+        XCTAssertFalse(homePreload.isPausedForTesting)
+        homePreload.pauseVisiblePreload()
     }
 }

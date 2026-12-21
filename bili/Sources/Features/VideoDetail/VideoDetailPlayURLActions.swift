@@ -154,6 +154,41 @@ extension VideoDetailViewModel {
         let api = self.api
         let joinGrace = PlaybackEnvironment.current.preferredPendingPlayURLJoinGrace
         let mode: VideoDetailPlayURLLoadMode = .normal
+        if let syncHit = VideoPreloadCenter.shared.peekStartupPlayURL(
+            for: bvid, cid: cid, page: pageNumber, preferredQuality: preferredQuality)
+        {
+            let cachedVariants = playVariants(from: syncHit.data)
+            let needsRefetch = shouldRefetchForStartupQuality(syncHit.data)
+            let acceptsQuality = Self.canAcceptCachedPlayURLForStartup(
+                data: syncHit.data, variants: cachedVariants, requestedQuality: requestedPlaybackQuality,
+                requiresExactRequestedQuality: didSelectPlayVariantManually)
+            if !needsRefetch, acceptsQuality,
+                prepareHistoryResumeSynchronouslyIfPossible(syncHit.data, cid: cid) == false
+            {
+                let loadedSource = syncHit.kind == .cache ? "cache" : "playableCache"
+                let startAt = CACurrentMediaTime()
+                playURLState = .loading
+                playURLLoadStartTime = startAt
+                playURLElapsedMilliseconds = nil
+                lastPlayURLSource = nil
+                PlayerMetricsLog.record(.playURLStart, metricsID: bvid, title: detail.title, message: mode.startMessage)
+                PlayerMetricsLog.record(
+                    .playURLLoaded, metricsID: bvid, title: detail.title,
+                    message: playURLLoadedMessage(source: loadedSource, data: syncHit.data))
+                let afterHistoryGate = CACurrentMediaTime()
+                finishApplyingPlayURLDataSynchronously(
+                    syncHit.data, cid: cid, page: pageNumber, source: loadedSource,
+                    applyStageStart: startAt, afterHistoryGate: afterHistoryGate)
+                trackBackgroundTask(
+                    Task(priority: .userInitiated) {
+                        await VideoPreloadCenter.shared.updatePlaybackPreferences(
+                            preferredQuality: preferredQuality, targetPreferredQuality: targetPreferredQuality,
+                            cdnPreference: cdnPreference)
+                        await VideoPreloadCenter.shared.prioritizePlayback(for: seedDetail)
+                    })
+                return true
+            }
+        }
         playURLState = .loading
         playURLLoadStartTime = CACurrentMediaTime()
         playURLElapsedMilliseconds = nil
@@ -481,6 +516,14 @@ extension VideoDetailViewModel {
             return
         }
         let afterHistoryGate = CACurrentMediaTime()
+        if AVPlayerStartupPathOptimizationExperiment.playerCreationWarmupWait(
+            normalBudget: Self.cachedPlayURLStartupPackageWarmupPlayerCreationWait) <= 0
+        {
+            finishApplyingPlayURLDataSynchronously(
+                data, cid: cid, page: page, source: source, applyStageStart: applyStageStart,
+                afterHistoryGate: afterHistoryGate)
+            return
+        }
         currentPlayURLData = data
         applyVideoListenAudioVariants(from: data)
         let variants = sortedPlayVariants(playVariants(from: data))
@@ -546,6 +589,84 @@ extension VideoDetailViewModel {
             .manifestStage, metricsID: detail.bvid,
             message:
                 "urlPlayerCreate earlyWarm=\(Int((afterEarlyWarmup - postStageStart) * 1000))ms prebuild=\(Int((afterPrebuildWait - afterEarlyWarmup) * 1000))ms create=\(Int((afterPlayerCreate - afterPrebuildWait) * 1000))ms wall=\(Int((afterPlayerCreate - postStageStart) * 1000))ms"
+        )
+        playURLState = .loaded
+        warmSelectedVariantAfterFirstFrameIfNeeded(selectedVariant, cid: cid, page: page)
+        scheduleAutomaticCDNRecommendationAfterFirstFrameIfNeeded(variant: selectedVariant, cid: cid, page: page)
+        rankPlaybackCDNCandidatesAfterFirstFrameIfNeeded(selectedVariant, cid: cid)
+        scheduleHLSRenditionPrebuildAfterFirstFrameIfNeeded(
+            startupVariant: selectedVariant, targetVariant: selectedVariant, cid: cid, page: page)
+        if let cid { scheduleNextSequencePreloadAfterFirstFrameIfNeeded(cid: cid) }
+    }
+    private func finishApplyingPlayURLDataSynchronously(
+        _ data: PlayURLData, cid: Int?, page: Int?, source: String, applyStageStart: CFTimeInterval,
+        afterHistoryGate: CFTimeInterval
+    ) {
+        let bvid = detail.bvid
+        guard isCurrentPlaybackContext(bvid: bvid, cid: cid, page: page) else { return }
+        currentPlayURLData = data
+        applyVideoListenAudioVariants(from: data)
+        let variants = sortedPlayVariants(playVariants(from: data))
+        lastPlayURLSource = source
+        playURLElapsedMilliseconds = elapsedMilliseconds(since: playURLLoadStartTime)
+        failedPlayVariantIDs.removeAll()
+        guard !variants.isEmpty else {
+            currentPlayURLData = nil
+            clearVideoListenAudioVariants()
+            playVariants = []
+            selectedPlayVariant = nil
+            playURLState = .failed(codecUnavailableMessage())
+            return
+        }
+        let selectedVariant = preferredDefaultVariant(in: variants)
+        playVariants = variants
+        selectedPlayVariant = selectedVariant
+        logSelectedPlayVariant(selectedVariant, availableVariants: variants, source: source)
+        #if DEBUG
+            PlayerMetricsLog.record(
+                .startupScheduler, metricsID: detail.bvid, title: detail.title,
+                message: [
+                    "qualitySelection", "source=\(source)", "requestedQ=\(adaptiveStartupPreferredQuality ?? 0)",
+                    "targetQ=\(targetPlaybackPreferredQuality ?? 0)", "finalQ=\(selectedVariant?.quality ?? 0)",
+                    "codec=\(selectedVariant?.codec ?? "-")",
+                ].joined(separator: " "))
+            PlayerMetricsLog.recordStartupTraceEvent(
+                metricsID: detail.bvid, event: "playbackQualitySelected",
+                fields: [
+                    "requestedQuality": String(adaptiveStartupPreferredQuality ?? 0),
+                    "targetQuality": String(targetPlaybackPreferredQuality ?? 0),
+                    "playbackFinalQuality": String(selectedVariant?.quality ?? 0),
+                    "playbackFinalCodec": selectedVariant?.codec ?? "unknown",
+                ])
+        #endif
+        let afterVariantSelection = CACurrentMediaTime()
+        PlayerMetricsLog.record(
+            .manifestStage, metricsID: bvid,
+            message:
+                "urlPlayerApply historyGate=\(Int((afterHistoryGate - applyStageStart) * 1000))ms variants=\(Int((afterVariantSelection - afterHistoryGate) * 1000))ms source=\(source)"
+        )
+        guard isCurrentPlaybackContext(bvid: bvid, cid: cid, page: page), !isPlaybackInvalidatedForNavigation else {
+            return
+        }
+        let postStageStart = CACurrentMediaTime()
+        let resumeTime = consumePendingPlaybackHistoryResumeTime(for: cid)
+        let hasReusableStandby =
+            cid.map { VideoPlaybackStandbyPool.shared.hasReusableEntry(bvid: bvid, cid: $0) } ?? false
+        if Self.shouldScheduleEarlyPackageWarmupBeforePlayerCreation(
+            hasReusableStandby: hasReusableStandby, willAutoplayImmediately: currentPlaybackIntent())
+        {
+            scheduleSelectedStartupPackageWarmupBeforeFirstFrame(
+                selectedVariant, targetVariant: selectedVariant, cid: cid, page: page)
+        }
+        let afterEarlyWarmup = CACurrentMediaTime()
+        scheduleSelectedStartupPackageWarmupAfterFirstFrame(selectedVariant, cid: cid, page: page)
+        scheduleHistoryResumeWarmupInBackgroundIfNeeded(selectedVariant, cid: cid, page: page, resumeTime: resumeTime)
+        updateStablePlayerViewModelIfNeeded(resumeTimeOverride: resumeTime)
+        let afterPlayerCreate = CACurrentMediaTime()
+        PlayerMetricsLog.record(
+            .manifestStage, metricsID: detail.bvid,
+            message:
+                "urlPlayerCreate earlyWarm=\(Int((afterEarlyWarmup - postStageStart) * 1000))ms prebuild=0ms create=\(Int((afterPlayerCreate - afterEarlyWarmup) * 1000))ms wall=\(Int((afterPlayerCreate - postStageStart) * 1000))ms"
         )
         playURLState = .loaded
         warmSelectedVariantAfterFirstFrameIfNeeded(selectedVariant, cid: cid, page: page)

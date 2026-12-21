@@ -255,7 +255,7 @@ struct HomeFeedImageLookaheadRequest: Equatable {
     private static let stableVisibleSecondaryStaggerNanoseconds: UInt64 = 120_000_000
     private static let stableVisiblePreloadLimit = 64
     private static let cellularStableVisiblePreloadLimit = 32
-    private static let stableVisibleRoutePlanLimit = 20
+    private static let stableVisibleRoutePlanLimit = 6
     private static let stableVisibleViewportBatchLimit = 6
     private static let cellularStableVisibleViewportBatchLimit = 4
     private static let pressedPreloadCooldown: CFTimeInterval = 2.0
@@ -301,6 +301,8 @@ struct HomeFeedImageLookaheadRequest: Equatable {
     private var activeStableVisibleCandidateID: String?
     private var stableVisibleFeedRootBVID = ""
     private var latestContext: HomeFeedPreloadContext?
+    private var isPaused = false
+    var isPausedForTesting: Bool { isPaused }
     deinit { stableVisiblePreloadTask?.cancel() }
     func beginPressedPreloadIfNeeded(
         for video: VideoItem, context: HomeFeedPreloadContext, startsStandbyPrewarm: Bool = true
@@ -348,34 +350,34 @@ struct HomeFeedImageLookaheadRequest: Equatable {
         else { return }
         stableVisibleCandidates[bvid] = StableCandidate(video: video, index: index)
         latestContext = context
+        guard !isPaused else { return }
         scheduleStableVisiblePreload(context: context)
     }
     func pauseVisiblePreload() {
+        isPaused = true
         cancelStableVisiblePreload()
     }
     func resumeVisiblePreloadIfNeeded(context: HomeFeedPreloadContext) {
+        isPaused = false
         latestContext = context
         scheduleStableVisiblePreload(context: context)
     }
     func recordCardDisappearance(_ video: VideoItem) {
         guard !video.bvid.isEmpty else { return }
         stableVisibleCandidates.removeValue(forKey: video.bvid)
-        if let context = latestContext {
-            scheduleStableVisiblePreload(context: context)
-        } else {
-            cancelStableVisiblePreload()
-        }
     }
     nonisolated static func shouldWarmRoutePlanForStableVisibleCard(
         routePlanWarmedCount: Int, positionInViewportBatch: Int = 0, environment: PlaybackEnvironment = .current
     ) -> Bool {
-        positionInViewportBatch < 2 && routePlanWarmedCount < stableVisibleRoutePlanLimit(for: environment)
+        positionInViewportBatch == 0 && routePlanWarmedCount < stableVisibleRoutePlanLimit(for: environment)
     }
     private static var isActivePlaybackRunning: Bool {
-        ActivePlaybackCoordinator.shared.currentActivePlayer()?.isPlaying == true
+        guard let player = ActivePlaybackCoordinator.shared.currentActivePlayer() else { return false }
+        return player.isPlaying || player.isBuffering
+            || player.playbackPhase == .preparing || player.playbackPhase == .buffering
     }
     private func scheduleStableVisiblePreload(context: HomeFeedPreloadContext) {
-        guard !Self.isActivePlaybackRunning else {
+        guard !isPaused, !Self.isActivePlaybackRunning else {
             cancelStableVisiblePreload()
             return
         }
@@ -396,16 +398,10 @@ struct HomeFeedImageLookaheadRequest: Equatable {
         let feedRootBVID = stableVisibleFeedRootBVID
         activeStableVisibleCandidateID = candidateBVID
         stableVisiblePreloadTask = Task { [weak self] in
-            var acceptedInBatch = 0
             defer {
                 if let self, self.activeStableVisibleCandidateID == candidateBVID {
                     self.stableVisiblePreloadTask = nil
                     self.activeStableVisibleCandidateID = nil
-                    if acceptedInBatch > 0, !Task.isCancelled, !Self.isActivePlaybackRunning,
-                        let latestContext = self.latestContext
-                    {
-                        self.scheduleStableVisiblePreload(context: latestContext)
-                    }
                 }
             }
             try? await Task.sleep(nanoseconds: Self.stableVisiblePreloadDelayNanoseconds(for: env))
@@ -418,7 +414,8 @@ struct HomeFeedImageLookaheadRequest: Equatable {
                 }
                 let currentEnv = PlaybackEnvironment.current
                 let currentLimit = Self.stableVisiblePreloadLimit(for: currentEnv)
-                guard !Task.isCancelled, let self, self.activeStableVisibleCandidateID == candidateBVID,
+                guard !Task.isCancelled, let self, !self.isPaused,
+                    self.activeStableVisibleCandidateID == candidateBVID,
                     self.stableVisibleFeedRootBVID == feedRootBVID,
                     !Self.isActivePlaybackRunning,
                     currentLimit > 0, self.stableVisiblePreloadedVideos.count < currentLimit
@@ -448,7 +445,6 @@ struct HomeFeedImageLookaheadRequest: Equatable {
                     mediaWarmupMode: .routePlanOnly, mediaWarmupDelay: shouldWarmRoutePlan ? 0.08 : 0,
                     preloadSource: "home")
                 if accepted {
-                    acceptedInBatch += 1
                     self.stableVisiblePreloadedVideos.insert(targetCandidate.video.bvid)
                     if shouldWarmRoutePlan { self.stableVisibleRoutePlanWarmedCount += 1 }
                 }
