@@ -1147,6 +1147,9 @@ struct RootTabView: View {
         else { return }
         let preferredQuality = dependencies.libraryStore.effectivePreferredVideoQuality
         let cdnPreference = dependencies.libraryStore.effectivePlaybackCDNPreference
+        let codecPreference = dependencies.libraryStore.videoCodecPreference
+        let requiresHardwareDecode = dependencies.libraryStore.forceHardwareDecodeEnabled
+        let prefersBackupAudioURL = dependencies.libraryStore.prefersBackupAudioURL
         let api = dependencies.api
         if video.isPGCEpisode {
             let cookieHeader = dependencies.sessionStore.cookieHeader()
@@ -1160,6 +1163,8 @@ struct RootTabView: View {
             }
             VideoPlaybackStandbyPool.shared.prewarmOnPress(
                 video: video, preferredQuality: preferredQuality, cdnPreference: cdnPreference,
+                codecPreference: codecPreference, requiresHardwareDecode: requiresHardwareDecode,
+                prefersBackupAudioURL: prefersBackupAudioURL,
                 cookieHeader: cookieHeader, autoplayEnabled: autoplayEnabled, afterPreload: preloadTask)
             return
         }
@@ -1179,6 +1184,8 @@ struct RootTabView: View {
         }
         VideoPlaybackStandbyPool.shared.prewarmOnPress(
             video: video, preferredQuality: preferredQuality, cdnPreference: cdnPreference,
+            codecPreference: codecPreference, requiresHardwareDecode: requiresHardwareDecode,
+            prefersBackupAudioURL: prefersBackupAudioURL,
             cookieHeader: dependencies.sessionStore.cookieHeader(),
             autoplayEnabled: dependencies.libraryStore.videoDetailAutoplayEnabled, afterPreload: preloadTask)
     }

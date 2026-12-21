@@ -69,10 +69,35 @@ nonisolated enum VideoPlaybackStandbyPolicy {
         return "\(bvid)|\(cid)|q\(variant.quality)|\(variant.dynamicRange.rawValue)|\(videoCodec)|\(audioCodec)|\(videoKey)|\(audioKey)|\(cdnPreference.rawValue)"
     }
 
+    nonisolated static func selectDefaultVariant(
+        from data: PlayURLData,
+        preferredQuality: Int?,
+        cdnPreference: PlaybackCDNPreference,
+        codecPreference: VideoCodecPreference = VideoCodecPreference.stored(),
+        requiresHardwareDecode: Bool = PlaybackHardwareDecodePolicy.stored(),
+        prefersBackupAudioURL: Bool = PlaybackAudioURLPolicy.stored(),
+        environment: PlaybackEnvironment = .current
+    ) -> PlayVariant? {
+        let variants = data.playVariants(
+            cdnPreference: cdnPreference,
+            codecPreference: codecPreference,
+            requiresHardwareDecode: requiresHardwareDecode,
+            prefersBackupAudioURL: prefersBackupAudioURL)
+        let sortedPlayable = VideoDetailViewModel.sortedPlayVariants(
+            variants, shouldPreferEfficientVideo: environment.shouldPreferConservativePlayback
+        ).filter(\.isPlayable)
+        let effectiveQuality = preferredQuality ?? LibraryStore.defaultPreferredVideoQuality
+        return VideoDetailViewModel.preferredPlayableVariant(
+            in: sortedPlayable, preferredQuality: effectiveQuality)
+    }
+
     func prewarmOnPress(
         video: VideoItem,
         preferredQuality: Int?,
         cdnPreference: PlaybackCDNPreference,
+        codecPreference: VideoCodecPreference = VideoCodecPreference.stored(),
+        requiresHardwareDecode: Bool = PlaybackHardwareDecodePolicy.stored(),
+        prefersBackupAudioURL: Bool = PlaybackAudioURLPolicy.stored(),
         cookieHeader: String?,
         autoplayEnabled: Bool,
         trigger: VideoPlaybackStandbyTrigger = .userPress,
@@ -138,8 +163,10 @@ nonisolated enum VideoPlaybackStandbyPolicy {
         let pgcSeasonID = video.pgcSeasonID
 
         prepareTask = Task(priority: .userInitiated) { [weak self] in
+            let effectivePreferredQuality = preferredQuality ?? LibraryStore.defaultPreferredVideoQuality
             var targetBVID = seedBVID
             var resolvedCID = initialCID
+            var preResolvedPlayURLData: PlayURLData?
             if (resolvedCID == nil || targetBVID.isEmpty), isPGC, let epID = pgcEpisodeID, epID > 0 {
                 if let cachedPGC = await VideoPreloadCenter.shared.cachedPgcResolvedVideo(
                     episodeID: epID, seasonID: pgcSeasonID, title: seedTitle, cover: seedCover)
@@ -159,6 +186,60 @@ nonisolated enum VideoPlaybackStandbyPolicy {
                         resolvedCID = cachedDetail.pages?.first?.cid ?? cachedDetail.cid
                     }
                 }
+                if resolvedCID == nil {
+                    enum StandbyMissingCIDResult: Sendable {
+                        case detailCID(Int)
+                        case webpage(PlayURLData, Int)
+                        case none
+                    }
+                    let bvidSnapshot = targetBVID
+                    let raceResult: StandbyMissingCIDResult = await withTaskGroup(of: StandbyMissingCIDResult.self) {
+                        group in
+                        group.addTask {
+                            if let data = await VideoPreloadCenter.shared.cachedOrPendingWebPagePlayInfo(
+                                for: bvidSnapshot, preferredQuality: effectivePreferredQuality,
+                                maximumPendingWait: 1_200_000_000),
+                                let inferredCID = data.inferredCIDFromStreamURLs, inferredCID > 0,
+                                VideoPlaybackStandbyPool.selectDefaultVariant(
+                                    from: data, preferredQuality: effectivePreferredQuality,
+                                    cdnPreference: cdnPreference, codecPreference: codecPreference,
+                                    requiresHardwareDecode: requiresHardwareDecode,
+                                    prefersBackupAudioURL: prefersBackupAudioURL) != nil
+                            {
+                                return .webpage(data, inferredCID)
+                            }
+                            return .none
+                        }
+                        group.addTask {
+                            if let detail = await VideoPreloadCenter.shared.cachedOrPendingDetail(
+                                for: bvidSnapshot, maximumPendingWait: 1_200_000_000),
+                                let cid = detail.pages?.first?.cid ?? detail.cid, cid > 0
+                            {
+                                return .detailCID(cid)
+                            }
+                            return .none
+                        }
+                        for await outcome in group {
+                            switch outcome {
+                            case .webpage, .detailCID:
+                                group.cancelAll()
+                                return outcome
+                            case .none:
+                                continue
+                            }
+                        }
+                        return .none
+                    }
+                    switch raceResult {
+                    case .webpage(let data, let inferredCID):
+                        resolvedCID = inferredCID
+                        preResolvedPlayURLData = data
+                    case .detailCID(let detailCID):
+                        resolvedCID = detailCID
+                    case .none:
+                        break
+                    }
+                }
             }
             guard !Task.isCancelled, !targetBVID.isEmpty, let cid = resolvedCID, cid > 0 else {
                 await MainActor.run {
@@ -168,16 +249,19 @@ nonisolated enum VideoPlaybackStandbyPolicy {
                 return
             }
 
-            var loadedData = await VideoPreloadCenter.shared.cachedOrPendingPlayURL(
-                for: targetBVID, cid: cid, page: nil, waitsForPending: true,
-                preferredQuality: preferredQuality, maximumPendingWait: 1_200_000_000
-            )
+            var loadedData = preResolvedPlayURLData
+            if loadedData == nil {
+                loadedData = await VideoPreloadCenter.shared.cachedOrPendingPlayURL(
+                    for: targetBVID, cid: cid, page: nil, waitsForPending: true,
+                    preferredQuality: effectivePreferredQuality, maximumPendingWait: 1_200_000_000
+                )
+            }
             if loadedData == nil, let afterPreload {
                 await afterPreload.value
                 guard !Task.isCancelled else { return }
                 loadedData = await VideoPreloadCenter.shared.cachedOrPendingPlayURL(
                     for: targetBVID, cid: cid, page: nil, waitsForPending: false,
-                    preferredQuality: preferredQuality
+                    preferredQuality: effectivePreferredQuality
                 )
             }
             guard let data = loadedData else {
@@ -189,15 +273,13 @@ nonisolated enum VideoPlaybackStandbyPolicy {
             }
             guard !Task.isCancelled else { return }
 
-            let variants = data.playVariants(cdnPreference: cdnPreference).filter(\.isPlayable)
-            let preferredVariant: PlayVariant? = {
-                if let preferredQuality,
-                    let match = variants.first(where: { $0.satisfiesPreferredQuality(preferredQuality) })
-                {
-                    return match
-                }
-                return variants.first
-            }()
+            let preferredVariant = Self.selectDefaultVariant(
+                from: data,
+                preferredQuality: effectivePreferredQuality,
+                cdnPreference: cdnPreference,
+                codecPreference: codecPreference,
+                requiresHardwareDecode: requiresHardwareDecode,
+                prefersBackupAudioURL: prefersBackupAudioURL)
             guard let variant = preferredVariant, variant.videoURL != nil else {
                 await MainActor.run {
                     guard let self, self.prepareKey == seedKey else { return }

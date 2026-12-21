@@ -410,6 +410,9 @@ struct HomeFeedScreenContent: View {
         return HomeFeedPreloadContext(
             api: dependencies.api, preferredQuality: store.effectivePreferredVideoQuality,
             cdnPreference: store.effectivePlaybackCDNPreference,
+            codecPreference: store.videoCodecPreference,
+            requiresHardwareDecode: store.forceHardwareDecodeEnabled,
+            prefersBackupAudioURL: store.prefersBackupAudioURL,
             cookieHeader: dependencies.sessionStore.cookieHeader(),
             autoplayEnabled: store.videoDetailAutoplayEnabled)
     }

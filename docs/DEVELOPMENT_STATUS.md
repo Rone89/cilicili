@@ -17,6 +17,26 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.3）
 
+### 本轮更新（2026-12-21：Standby 选流对齐与按压覆盖、首页/动态滑动视口预热与无 `cid` 网页直出起播，Build 1107）
+- **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1107`。
+- **已实现改动**（针对 Build `1106` 真机诊断报告中的 `VideoPlaybackStandbyPool 命中率 27%（空=10 / 不匹配=1）`、冷起播 `PlayURL P90=220ms` / `Prepare P90=349ms` 及 `详情加载 P90=572ms`）：
+  1. **Standby 选流对齐与全入口按压预热补齐**（`VideoPlaybackStandbyPool.swift`、`VideoDetailPlaybackVariantAndHLS.swift`、`RootTabView.swift`、`VideoDetailPlayURLActions.swift`、`HomeFeedPreload.swift`、`HomeView.swift`、`DailyPicksView.swift`、`DynamicWaterfallFeedView.swift`）：
+     - 将 `VideoDetailViewModel.variantFrameRate` 与 `sortedPlayVariants` 抽为 `nonisolated static` 公共方法；新增 `VideoPlaybackStandbyPool.selectDefaultVariant(...)` 与 `VideoDetailViewModel` 共用完全一致的 `playVariants(cdnPreference:codecPreference:requiresHardwareDecode:prefersBackupAudioURL:)` + `sortedPlayVariants` + `preferredPlayableVariant`（含 `preferredQuality == nil` 时对齐 `LibraryStore.defaultPreferredVideoQuality`），消除 Standby 与详情页在 AV1/HEVC/H.264 偏好及画质顺延降级时的 `standbyIdentity` 不匹配。
+     - 从 `RootTabView`、`VideoDetailPlayURLActions`、`HomeView`、`DailyPicksView` 全链路透传实时 `codecPreference`、`forceHardwareDecodeEnabled`、`prefersBackupAudioURL`；将 `HomeFeedPreloadActions` 的永久去重集合改为 `2.0s` 冷却时间戳，避免返回或误触后永久失去按压预热。
+     - 在 `DynamicWaterfallFeedView`（双列瀑布流与等高网格共用的 `DynamicWaterfallCard`）接入 `@Environment(\.prewarmVideoRouteAction)`，于 `DynamicWaterfallCardPressStyle` 按下瞬间与 `openCardDestination()` 触发视频预热，补齐唯一绕过 `VideoRouteLink` 的列表入口。
+  2. **首页 / 动态滚屏升级为「滑动视口预热」**（`HomeFeedPreload.swift`、`DynamicViewModel.swift`）：
+     - `HomeFeedPreloadActions` 将单页稳态可见预加载上限由 Wi-Fi `5` / 蜂窝 `2` 提升至 Wi-Fi `24` / 正常蜂窝 `6`（受限/省电/过热维持 `0`），每次滚屏停顿（`350ms`/`450ms` 防抖后）预热当前视口内 Top 2（蜂窝 Top 1）未预热卡片，其中首位在 Wi-Fi 下执行 `routePlanOnly` 预构建（整页上限 `12`），次位间隔 `120ms` 仅预热 `PlayURL`。
+     - `DynamicVisibleDetailPrewarmPolicy` 与 `DynamicFeedResourcePrefetchCoordinator` 在保持 `detail` 补齐 `cid` 上限不变（Wi-Fi `18` / 蜂窝 `10`）的基础上，新增 Wi-Fi 专属的可见卡片轻量化 `PlayURL` 预热（整页上限 `12`、单次停顿上限 `2`、首位含 `routePlanOnly` 且上限 `6`），仅对 `detail` 返回后仍在视口内（`currentlyVisibleVideoBVIDs`）的卡片触发，离屏自动暂停取消。
+  3. **无 `cid` 入口网页 `__playinfo__` 零等待直出起播**（`BiliModels.swift`、`PerformanceServices.swift`、`VideoDetailViewModel.swift`、`VideoDetailPlayURLActions.swift`、`VideoPlaybackStandbyPool.swift`）：
+     - 新增 `PlayURLData.inferredCIDFromStreamURLs` 与 `inferredCID(fromStreamURL:)`，基于 UPOS `/<cid>/<cid>-*`、`<cid>/<cid>_*` 及 MCDN `/v1/resource/<cid>-1-*.m4s` 规则加多流一致校验提取真实 `cid`（任何冲突或泛化链接均安全回落 `nil`）。
+     - `VideoPreloadCenter` 修复 `preloadPlayInfo(_ video:)` 兼容 `video.pages?.first?.cid`，并开放 `cachedOrPendingDetail`、`cachedOrPendingWebPagePlayInfo` 与 `webpagePlayInfo` 复用在途任务。
+     - `VideoDetailViewModel` 对无 `cid` 的非 PGC `BV` 卡片并行竞速 `/x/web-interface/view` 与网页 `__playinfo__`（通过 `acceptableWebPageFastStartCandidate` 校验真实 `cid` 与目标画质无降级）：网页先到即立刻设置 `selectedCID`、`applyWebPageFastStartPlayURLData` 零等待起播并后台复用在途 `detail` 补齐元数据与 `cid` 对账；详情先到则无缝走原有路径。同步增强 `VideoPlaybackStandbyPool.prewarmOnPress` 在无 `cid` 时并行竞速挂起网页/详情任务。
+  4. **同步并新增单元测试**（`biliTests/VideoStartupP0OptimizationTests.swift`）：更新 `testHomeFeedPreloadActionsStableVisibleRoutePlanBudget`，新增 `testVideoPlaybackStandbySelectDefaultVariantMatchesDetailCodecAndFallback`、`testDynamicVisiblePlayURLAndRoutePlanPrewarmPolicyBounds` 与 `testPlayURLDataInferredCIDFromStreamURLsAndWebPageFastStartFilter`。
+- **已验证结果**（共享 `Xcode-27` 缓存）：
+  - **单元测试**（`iPhone Duo`，iOS 27.1，`04780036-FD65-4893-BEC1-1401DD821C06`）：4 组共 **63/63 PASSED**（`EXIT=0`，`** TEST SUCCEEDED **`）：`VideoStartupP0OptimizationTests`（28/28，含 3 项新增 + 1 项更新）、`HLSPlaybackTransferSchedulerTests`（15/15）、`RealDeviceTop3OptimizationsTests`（10/10）、`P0PerformanceAndDiagnosticsTests`（10/10）。
+  - **真机 Release 构建与无线安装**（`RCe2027`，`iPhone 18 Pro Max`，`00008160-001C311028434036`）：无签名 Release `iphoneos` 编译通过（`BUILD_EXIT=0`），使用 `~/Desktop/18pm证书`（`G933USCY46`）保留原包名 `nsk-1695.v-team.cn` 重签并通过 `codesign --verify --deep --strict` 校验，已原地无线安装并拉起 `cilicili 2.2.3 (1107)`。
+- **待设备验收**：在真机 `RCe2027` 重置开发者诊断统计后，分别测试首页中后段滚屏、动态双列/网格滚屏以及搜索/UP 空间/收藏等无 `cid` 入口的起播耗时，复核 `VideoPlaybackStandbyPool` 命中率（目标 `空`/`不匹配` 显著下降）、冷起播 `PlayURL`/`Prepare` P90 及 `详情加载` P90 改善幅度。
+
 ### 本轮更新（2026-12-21：高画质 `> 512 KB` 视频首片流式提前预拉与代理无缝接管，Build 1106）
 - **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1106`。
 - **已实现改动**：

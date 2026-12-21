@@ -97,6 +97,27 @@ extension VideoDetailViewModel {
         guard !isPlaybackInvalidatedForNavigation, selectedPlayVariant == nil, !playURLState.isLoading else { return }
         trackBackgroundTask(Task(priority: .userInitiated) { [weak self] in await self?.loadPlayURLIfNeeded() })
     }
+    func applyWebPageFastStartPlayURLData(_ data: PlayURLData, cid: Int) async {
+        guard !isPlaybackTerminatedForNavigation, !isPlaybackInvalidatedForNavigation,
+            selectedPlayVariant == nil, !playURLState.isLoading,
+            isCurrentPlaybackContext(bvid: detail.bvid, cid: cid, page: nil)
+        else { return }
+        let signpostState = PlayerMetricsLog.beginSignpostedInterval(
+            "VideoDetailPlayURL", message: "bvid=\(detail.bvid) cid=\(cid) mode=webpageFastStart")
+        var signpostMessage = "bvid=\(detail.bvid) webpageFastStart"
+        defer { PlayerMetricsLog.endSignpostedInterval("VideoDetailPlayURL", signpostState, message: signpostMessage) }
+        playURLState = .loading
+        playURLLoadStartTime = CACurrentMediaTime()
+        playURLElapsedMilliseconds = nil
+        lastPlayURLSource = nil
+        PlayerMetricsLog.record(
+            .playURLStart, metricsID: detail.bvid, title: detail.title, message: "start webpageFastStart")
+        PlayerMetricsLog.record(
+            .playURLLoaded, metricsID: detail.bvid, title: detail.title,
+            message: playURLLoadedMessage(source: "webpageFastStart", data: data))
+        await applyPlayURLData(data, cid: cid, page: nil, source: "webpageFastStart")
+        signpostMessage = "bvid=\(detail.bvid) webpageFastStart applied"
+    }
     func isPlayablePlayURLData(_ data: PlayURLData) -> Bool { playVariants(from: data).contains(where: \.isPlayable) }
     func diagnosticToken(_ value: String) -> String {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -432,6 +453,9 @@ extension VideoDetailViewModel {
                     relatedVideos: [])
                 let cookieHeader = self.sessionStore.cookieHeader()
                 let autoplayEnabled = self.libraryStore.videoDetailAutoplayEnabled
+                let codecPreference = self.libraryStore.videoCodecPreference
+                let requiresHardwareDecode = self.libraryStore.forceHardwareDecodeEnabled
+                let prefersBackupAudioURL = self.libraryStore.prefersBackupAudioURL
                 switch action {
                 case .selectPage(let nextPage):
                     let pageNumber = (nextPage.page ?? 1) > 1 ? nextPage.page : nil
@@ -444,6 +468,8 @@ extension VideoDetailViewModel {
                     else { return }
                     VideoPlaybackStandbyPool.shared.prewarmOnPress(
                         video: self.detail, preferredQuality: preferredQuality, cdnPreference: cdnPreference,
+                        codecPreference: codecPreference, requiresHardwareDecode: requiresHardwareDecode,
+                        prefersBackupAudioURL: prefersBackupAudioURL,
                         cookieHeader: cookieHeader, autoplayEnabled: autoplayEnabled,
                         trigger: .postFirstFrameNext, overrideCID: nextPage.cid)
                 case .selectUgcSeasonEpisode(let nextVideo):
@@ -456,6 +482,8 @@ extension VideoDetailViewModel {
                     else { return }
                     VideoPlaybackStandbyPool.shared.prewarmOnPress(
                         video: nextVideo, preferredQuality: preferredQuality, cdnPreference: cdnPreference,
+                        codecPreference: codecPreference, requiresHardwareDecode: requiresHardwareDecode,
+                        prefersBackupAudioURL: prefersBackupAudioURL,
                         cookieHeader: cookieHeader, autoplayEnabled: autoplayEnabled,
                         trigger: .postFirstFrameNext)
                 case .selectPgcEpisode(let nextVideo):
@@ -467,6 +495,8 @@ extension VideoDetailViewModel {
                     else { return }
                     VideoPlaybackStandbyPool.shared.prewarmOnPress(
                         video: nextVideo, preferredQuality: preferredQuality, cdnPreference: cdnPreference,
+                        codecPreference: codecPreference, requiresHardwareDecode: requiresHardwareDecode,
+                        prefersBackupAudioURL: prefersBackupAudioURL,
                         cookieHeader: cookieHeader, autoplayEnabled: autoplayEnabled,
                         trigger: .postFirstFrameNext)
                 case .pause, .replayCurrent, .selectRelatedVideo:

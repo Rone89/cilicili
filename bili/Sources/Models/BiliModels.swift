@@ -1162,6 +1162,53 @@ nonisolated struct PlayURLData: Decodable, Sendable {
             || dash?.video?.contains { $0.playURL != nil } == true
             || dash?.audio?.contains { $0.playURL != nil } == true
     }
+    nonisolated var inferredCIDFromStreamURLs: Int? {
+        var candidateStrings = [String]()
+        for stream in (dash?.video ?? []) + (dash?.audio ?? []) {
+            if !stream.baseURL.isEmpty { candidateStrings.append(stream.baseURL) }
+            if let backups = stream.backupURL { candidateStrings.append(contentsOf: backups) }
+        }
+        for item in durl ?? [] {
+            if !item.url.isEmpty { candidateStrings.append(item.url) }
+            if let backups = item.backupURL { candidateStrings.append(contentsOf: backups) }
+        }
+        var resolvedCIDs = Set<Int>()
+        for raw in candidateStrings {
+            guard let url = URL(string: raw), let cid = Self.inferredCID(fromStreamURL: url) else { continue }
+            resolvedCIDs.insert(cid)
+            if resolvedCIDs.count > 1 { return nil }
+        }
+        return resolvedCIDs.first
+    }
+    nonisolated static func inferredCID(fromStreamURL url: URL) -> Int? {
+        let components = url.pathComponents.filter { $0 != "/" && !$0.isEmpty }
+        guard let fileName = components.last, !fileName.isEmpty else { return nil }
+        if components.count >= 2 {
+            let parent = components[components.count - 2]
+            if parent.count >= 4, parent.allSatisfy({ $0.isASCII && $0.isNumber }),
+                let cid = Int(parent), cid >= 1_000,
+                fileName.hasPrefix("\(parent)-") || fileName.hasPrefix("\(parent)_")
+            {
+                return cid
+            }
+        }
+        if components.count >= 3,
+            components[components.count - 3] == "v1",
+            components[components.count - 2] == "resource"
+        {
+            let digits = fileName.prefix { $0.isASCII && $0.isNumber }
+            if digits.count >= 5, let cid = Int(digits), cid >= 10_000 {
+                let rest = fileName.dropFirst(digits.count)
+                if rest.hasPrefix("-1-") || rest.hasPrefix("_") {
+                    let lower = fileName.lowercased()
+                    if lower.hasSuffix(".m4s") || lower.hasSuffix(".mp4") || lower.hasSuffix(".flv") {
+                        return cid
+                    }
+                }
+            }
+        }
+        return nil
+    }
     nonisolated var rawPlayURLSummary: String {
         let v = dash?.video ?? []
         let a = dash?.audio ?? []

@@ -114,7 +114,7 @@ actor VideoPreloadCenter {
         defaultPreferredQuality = effectivePreferredQuality
         defaultTargetPreferredQuality = effectiveTargetPreferredQuality
         defaultCDNPreference = cdnPreference
-        guard let cid = video.cid else {
+        guard let cid = video.cid ?? video.pages?.first?.cid else {
             #if DEBUG
                 if let relatedPrefetchID {
                     recordRelatedRowPrefetchEvent(id: relatedPrefetchID, bvid: video.bvid, cid: nil,
@@ -592,6 +592,33 @@ actor VideoPreloadCenter {
             "playInfoPreloadWebpageApplied bvid=\(bvid, privacy: .public) cid=\(cid, privacy: .public) preferred=\(preferredQuality ?? 0, privacy: .public) source=\(source, privacy: .public)"
         )
         return true
+    }
+    func cachedOrPendingWebPagePlayInfo(
+        for bvid: String, preferredQuality: Int? = nil, maximumPendingWait: UInt64? = nil
+    ) async -> PlayURLData? {
+        await cachedOrPendingBVIDPlayInfo(
+            for: bvid, preferredQuality: preferredQuality, maximumPendingWait: maximumPendingWait)
+    }
+    func webpagePlayInfo(
+        for bvid: String, api: BiliAPIClient, preferredQuality: Int? = nil, priority: TaskPriority = .userInitiated
+    ) async -> PlayURLData? {
+        guard !bvid.isEmpty else { return nil }
+        let effectivePreferredQuality = Self.effectiveStartupQuality(preferredQuality ?? defaultPreferredQuality)
+        preloadWebPagePlayInfo(
+            bvid: bvid, api: api, preferredQuality: effectivePreferredQuality,
+            targetPreferredQuality: defaultTargetPreferredQuality ?? effectivePreferredQuality, priority: priority)
+        return await cachedOrPendingBVIDPlayInfo(
+            for: bvid, preferredQuality: effectivePreferredQuality, maximumPendingWait: nil)
+    }
+    func cachedOrPendingDetail(for bvid: String, maximumPendingWait: UInt64? = nil) async -> VideoItem? {
+        if let cached = cachedDetail(for: bvid) { return cached }
+        guard let task = detailTasks[bvid] else { return nil }
+        if let maximumPendingWait {
+            guard maximumPendingWait > 0, await PendingTaskDeadline.finishes(task, within: maximumPendingWait) else {
+                return nil
+            }
+        }
+        return try? await task.value
     }
     private func cachedOrPendingBVIDPlayInfo(for bvid: String, preferredQuality: Int?,
         maximumPendingWait: UInt64? = nil) async -> PlayURLData? {

@@ -6,6 +6,9 @@ struct HomeFeedPreloadContext {
     let api: BiliAPIClient
     let preferredQuality: Int?
     let cdnPreference: PlaybackCDNPreference
+    var codecPreference: VideoCodecPreference = VideoCodecPreference.stored()
+    var requiresHardwareDecode: Bool = PlaybackHardwareDecodePolicy.stored()
+    var prefersBackupAudioURL: Bool = PlaybackAudioURLPolicy.stored()
     var cookieHeader: String? = nil
     var autoplayEnabled: Bool = true
 }
@@ -245,8 +248,13 @@ struct HomeFeedImageLookaheadRequest: Equatable {
     }
     private static let stableVisiblePreloadDelayNanoseconds: UInt64 = 350_000_000
     private static let cellularStableVisiblePreloadDelayNanoseconds: UInt64 = 450_000_000
-    private static let stableVisiblePreloadLimit = 5
-    private static let cellularStableVisiblePreloadLimit = 2
+    private static let stableVisibleSecondaryStaggerNanoseconds: UInt64 = 120_000_000
+    private static let stableVisiblePreloadLimit = 24
+    private static let cellularStableVisiblePreloadLimit = 6
+    private static let stableVisibleRoutePlanLimit = 12
+    private static let stableVisibleViewportBatchLimit = 2
+    private static let cellularStableVisibleViewportBatchLimit = 1
+    private static let pressedPreloadCooldown: CFTimeInterval = 2.0
     private static let initialFullPreloadCardCount = 2
 
     nonisolated static func stableVisiblePreloadLimit(
@@ -259,6 +267,22 @@ struct HomeFeedImageLookaheadRequest: Equatable {
         return 0
     }
 
+    nonisolated static func stableVisibleRoutePlanLimit(
+        for environment: PlaybackEnvironment = .current
+    ) -> Int {
+        environment.shouldPreferConservativePlayback ? 0 : stableVisibleRoutePlanLimit
+    }
+
+    nonisolated static func stableVisibleViewportBatchLimit(
+        for environment: PlaybackEnvironment = .current
+    ) -> Int {
+        if !environment.shouldPreferConservativePlayback { return stableVisibleViewportBatchLimit }
+        if LocalHLSBridge.allowsCellularStartupTailRescue(environment: environment) {
+            return cellularStableVisibleViewportBatchLimit
+        }
+        return 0
+    }
+
     nonisolated static func stableVisiblePreloadDelayNanoseconds(
         for environment: PlaybackEnvironment = .current
     ) -> UInt64 {
@@ -266,9 +290,10 @@ struct HomeFeedImageLookaheadRequest: Equatable {
             ? cellularStableVisiblePreloadDelayNanoseconds
             : stableVisiblePreloadDelayNanoseconds
     }
-    private var pressedPreloadVideos = Set<String>()
+    private var pressedPreloadTimestamps = [String: CFTimeInterval]()
     private var stableVisibleCandidates = [String: StableCandidate]()
     private var stableVisiblePreloadedVideos = Set<String>()
+    private var stableVisibleRoutePlanWarmedCount = 0
     private var stableVisiblePreloadTask: Task<Void, Never>?
     private var activeStableVisibleCandidateID: String?
     private var stableVisibleFeedRootBVID = ""
@@ -276,7 +301,15 @@ struct HomeFeedImageLookaheadRequest: Equatable {
     deinit { stableVisiblePreloadTask?.cancel() }
     func beginPressedPreloadIfNeeded(for video: VideoItem, context: HomeFeedPreloadContext) {
         let bvid = video.bvid
-        guard !bvid.isEmpty, !bvid.hasPrefix("av"), pressedPreloadVideos.insert(bvid).inserted else { return }
+        guard !bvid.isEmpty, !bvid.hasPrefix("av") else { return }
+        let now = CACurrentMediaTime()
+        if let previous = pressedPreloadTimestamps[bvid], now - previous < Self.pressedPreloadCooldown {
+            return
+        }
+        pressedPreloadTimestamps[bvid] = now
+        if pressedPreloadTimestamps.count > 64 {
+            pressedPreloadTimestamps = pressedPreloadTimestamps.filter { now - $0.value < Self.pressedPreloadCooldown }
+        }
         let preloadTask = Task {
             await VideoPreloadCenter.shared.updatePlaybackPreferences(
                 preferredQuality: context.preferredQuality, cdnPreference: context.cdnPreference)
@@ -288,6 +321,8 @@ struct HomeFeedImageLookaheadRequest: Equatable {
         }
         VideoPlaybackStandbyPool.shared.prewarmOnPress(
             video: video, preferredQuality: context.preferredQuality, cdnPreference: context.cdnPreference,
+            codecPreference: context.codecPreference, requiresHardwareDecode: context.requiresHardwareDecode,
+            prefersBackupAudioURL: context.prefersBackupAudioURL,
             cookieHeader: context.cookieHeader, autoplayEnabled: context.autoplayEnabled,
             afterPreload: preloadTask)
     }
@@ -298,6 +333,7 @@ struct HomeFeedImageLookaheadRequest: Equatable {
             cancelStableVisiblePreload()
             stableVisibleCandidates.removeAll()
             stableVisiblePreloadedVideos.removeAll()
+            stableVisibleRoutePlanWarmedCount = 0
             stableVisibleFeedRootBVID = bvid
             latestContext = nil
         }
@@ -317,9 +353,9 @@ struct HomeFeedImageLookaheadRequest: Equatable {
         }
     }
     nonisolated static func shouldWarmRoutePlanForStableVisibleCard(
-        preloadedCountBeforeInsert: Int, environment: PlaybackEnvironment = .current
+        routePlanWarmedCount: Int, positionInViewportBatch: Int = 0, environment: PlaybackEnvironment = .current
     ) -> Bool {
-        !environment.shouldPreferConservativePlayback && preloadedCountBeforeInsert < 2
+        positionInViewportBatch == 0 && routePlanWarmedCount < stableVisibleRoutePlanLimit(for: environment)
     }
     private func scheduleStableVisiblePreload(context: HomeFeedPreloadContext) {
         let nextCandidate = stableVisibleCandidates.values.filter {
@@ -339,26 +375,48 @@ struct HomeFeedImageLookaheadRequest: Equatable {
         let feedRootBVID = stableVisibleFeedRootBVID
         activeStableVisibleCandidateID = candidateBVID
         stableVisiblePreloadTask = Task { [weak self] in
+            defer {
+                if let self, self.activeStableVisibleCandidateID == candidateBVID {
+                    self.stableVisiblePreloadTask = nil
+                    self.activeStableVisibleCandidateID = nil
+                }
+            }
             try? await Task.sleep(nanoseconds: Self.stableVisiblePreloadDelayNanoseconds(for: env))
-            let currentEnv = PlaybackEnvironment.current
-            let currentLimit = Self.stableVisiblePreloadLimit(for: currentEnv)
-            guard !Task.isCancelled, let self, self.activeStableVisibleCandidateID == candidateBVID,
-                self.stableVisibleFeedRootBVID == feedRootBVID, self.stableVisibleCandidates[candidateBVID] != nil,
-                currentLimit > 0, self.stableVisiblePreloadedVideos.count < currentLimit
-            else { return }
-            let shouldWarmRoutePlan = Self.shouldWarmRoutePlanForStableVisibleCard(
-                preloadedCountBeforeInsert: self.stableVisiblePreloadedVideos.count, environment: currentEnv)
-            self.stableVisiblePreloadedVideos.insert(candidateBVID)
-            await VideoPreloadCenter.shared.updatePlaybackPreferences(
-                preferredQuality: context.preferredQuality, cdnPreference: context.cdnPreference)
-            await VideoPreloadCenter.shared.preloadPlayInfo(
-                candidate.video, api: context.api, preferredQuality: context.preferredQuality,
-                cdnPreference: context.cdnPreference, priority: .utility, warmsMedia: shouldWarmRoutePlan,
-                mediaWarmupMode: .routePlanOnly, mediaWarmupDelay: shouldWarmRoutePlan ? 0.08 : 0,
-                preloadSource: "home")
-            if self.activeStableVisibleCandidateID == candidateBVID {
-                self.stableVisiblePreloadTask = nil
-                self.activeStableVisibleCandidateID = nil
+            let batchLimit = Self.stableVisibleViewportBatchLimit(for: PlaybackEnvironment.current)
+            guard batchLimit > 0 else { return }
+            for batchIndex in 0..<batchLimit {
+                if batchIndex > 0 {
+                    try? await Task.sleep(nanoseconds: Self.stableVisibleSecondaryStaggerNanoseconds)
+                }
+                let currentEnv = PlaybackEnvironment.current
+                let currentLimit = Self.stableVisiblePreloadLimit(for: currentEnv)
+                guard !Task.isCancelled, let self, self.activeStableVisibleCandidateID == candidateBVID,
+                    self.stableVisibleFeedRootBVID == feedRootBVID,
+                    currentLimit > 0, self.stableVisiblePreloadedVideos.count < currentLimit
+                else { return }
+                let targetCandidate: StableCandidate?
+                if batchIndex == 0, let primary = self.stableVisibleCandidates[candidateBVID],
+                    !self.stableVisiblePreloadedVideos.contains(candidateBVID)
+                {
+                    targetCandidate = primary
+                } else {
+                    targetCandidate = self.stableVisibleCandidates.values.filter {
+                        !self.stableVisiblePreloadedVideos.contains($0.video.bvid)
+                    }.min { $0.index < $1.index }
+                }
+                guard let targetCandidate else { return }
+                let shouldWarmRoutePlan = Self.shouldWarmRoutePlanForStableVisibleCard(
+                    routePlanWarmedCount: self.stableVisibleRoutePlanWarmedCount,
+                    positionInViewportBatch: batchIndex, environment: currentEnv)
+                self.stableVisiblePreloadedVideos.insert(targetCandidate.video.bvid)
+                if shouldWarmRoutePlan { self.stableVisibleRoutePlanWarmedCount += 1 }
+                await VideoPreloadCenter.shared.updatePlaybackPreferences(
+                    preferredQuality: context.preferredQuality, cdnPreference: context.cdnPreference)
+                await VideoPreloadCenter.shared.preloadPlayInfo(
+                    targetCandidate.video, api: context.api, preferredQuality: context.preferredQuality,
+                    cdnPreference: context.cdnPreference, priority: .utility, warmsMedia: shouldWarmRoutePlan,
+                    mediaWarmupMode: .routePlanOnly, mediaWarmupDelay: shouldWarmRoutePlan ? 0.08 : 0,
+                    preloadSource: "home")
             }
         }
     }

@@ -282,14 +282,30 @@ final class VideoStartupP0OptimizationTests: XCTestCase {
         let lowPowerCellEnv = PlaybackEnvironment(
             networkClass: .cellular, isLowPowerModeEnabled: true, isThermallyConstrained: false,
             thermalPressure: .nominal)
-        XCTAssertTrue(HomeFeedPreloadActions.shouldWarmRoutePlanForStableVisibleCard(preloadedCountBeforeInsert: 0, environment: wifiEnv))
-        XCTAssertTrue(HomeFeedPreloadActions.shouldWarmRoutePlanForStableVisibleCard(preloadedCountBeforeInsert: 1, environment: wifiEnv))
-        XCTAssertFalse(HomeFeedPreloadActions.shouldWarmRoutePlanForStableVisibleCard(preloadedCountBeforeInsert: 2, environment: wifiEnv))
-        XCTAssertFalse(HomeFeedPreloadActions.shouldWarmRoutePlanForStableVisibleCard(preloadedCountBeforeInsert: 0, environment: cellEnv))
-        XCTAssertEqual(HomeFeedPreloadActions.stableVisiblePreloadLimit(for: wifiEnv), 5)
-        XCTAssertEqual(HomeFeedPreloadActions.stableVisiblePreloadLimit(for: cellEnv), 2)
+        XCTAssertTrue(
+            HomeFeedPreloadActions.shouldWarmRoutePlanForStableVisibleCard(
+                routePlanWarmedCount: 0, positionInViewportBatch: 0, environment: wifiEnv))
+        XCTAssertTrue(
+            HomeFeedPreloadActions.shouldWarmRoutePlanForStableVisibleCard(
+                routePlanWarmedCount: 11, positionInViewportBatch: 0, environment: wifiEnv))
+        XCTAssertFalse(
+            HomeFeedPreloadActions.shouldWarmRoutePlanForStableVisibleCard(
+                routePlanWarmedCount: 12, positionInViewportBatch: 0, environment: wifiEnv))
+        XCTAssertFalse(
+            HomeFeedPreloadActions.shouldWarmRoutePlanForStableVisibleCard(
+                routePlanWarmedCount: 0, positionInViewportBatch: 1, environment: wifiEnv))
+        XCTAssertFalse(
+            HomeFeedPreloadActions.shouldWarmRoutePlanForStableVisibleCard(
+                routePlanWarmedCount: 0, positionInViewportBatch: 0, environment: cellEnv))
+        XCTAssertEqual(HomeFeedPreloadActions.stableVisiblePreloadLimit(for: wifiEnv), 24)
+        XCTAssertEqual(HomeFeedPreloadActions.stableVisiblePreloadLimit(for: cellEnv), 6)
         XCTAssertEqual(HomeFeedPreloadActions.stableVisiblePreloadLimit(for: constrainedEnv), 0)
         XCTAssertEqual(HomeFeedPreloadActions.stableVisiblePreloadLimit(for: lowPowerCellEnv), 0)
+        XCTAssertEqual(HomeFeedPreloadActions.stableVisibleRoutePlanLimit(for: wifiEnv), 12)
+        XCTAssertEqual(HomeFeedPreloadActions.stableVisibleRoutePlanLimit(for: cellEnv), 0)
+        XCTAssertEqual(HomeFeedPreloadActions.stableVisibleViewportBatchLimit(for: wifiEnv), 2)
+        XCTAssertEqual(HomeFeedPreloadActions.stableVisibleViewportBatchLimit(for: cellEnv), 1)
+        XCTAssertEqual(HomeFeedPreloadActions.stableVisibleViewportBatchLimit(for: constrainedEnv), 0)
         XCTAssertEqual(HomeFeedPreloadActions.stableVisiblePreloadDelayNanoseconds(for: wifiEnv), 350_000_000)
         XCTAssertEqual(HomeFeedPreloadActions.stableVisiblePreloadDelayNanoseconds(for: cellEnv), 450_000_000)
     }
@@ -664,5 +680,209 @@ final class VideoStartupP0OptimizationTests: XCTestCase {
 
         let port3 = try await LocalHLSBridge.ensureSharedProxyListeningPort()
         XCTAssertTrue(LocalHLSBridge.isLoopbackPortAcceptingConnections(port3))
+    }
+
+    func testVideoPlaybackStandbySelectDefaultVariantMatchesDetailCodecAndFallback() throws {
+        let json = """
+        {
+          "quality": 116,
+          "accept_quality": [116, 80, 64],
+          "accept_description": ["1080P60", "1080P", "720P"],
+          "dash": {
+            "duration": 180,
+            "video": [
+              {"id": 116, "baseUrl": "https://upos-sz-mirrorcos.bilivideo.com/upgcxcode/90/44/1528494490/1528494490-1-30116.m4s", "bandwidth": 6000000, "codecs": "hev1.1.6.L120.90", "codecid": 12, "frameRate": "60"},
+              {"id": 80, "baseUrl": "https://upos-sz-mirrorcos.bilivideo.com/upgcxcode/90/44/1528494490/1528494490-1-30080.m4s", "bandwidth": 3000000, "codecs": "avc1.640028", "codecid": 7, "frameRate": "30"},
+              {"id": 80, "baseUrl": "https://upos-sz-mirrorcos.bilivideo.com/upgcxcode/90/44/1528494490/1528494490-1-30080-hevc.m4s", "bandwidth": 2600000, "codecs": "hev1.1.6.L120.90", "codecid": 12, "frameRate": "30"},
+              {"id": 64, "baseUrl": "https://upos-sz-mirrorcos.bilivideo.com/upgcxcode/90/44/1528494490/1528494490-1-30064.m4s", "bandwidth": 1500000, "codecs": "avc1.64001F", "codecid": 7, "frameRate": "30"}
+            ],
+            "audio": [
+              {"id": 30280, "baseUrl": "https://upos-sz-mirrorcos.bilivideo.com/upgcxcode/90/44/1528494490/1528494490-1-30280.m4s", "backupUrl": ["https://upos-sz-mirrorhw.bilivideo.com/upgcxcode/90/44/1528494490/1528494490-1-30280.m4s"], "bandwidth": 192000, "codecs": "mp4a.40.2"}
+            ]
+          }
+        }
+        """
+        let data = try JSONDecoder.bili.decode(PlayURLData.self, from: Data(json.utf8))
+        let wifiEnv = PlaybackEnvironment(
+            networkClass: .wifi, isLowPowerModeEnabled: false, isThermallyConstrained: false,
+            thermalPressure: .nominal)
+
+        // When preferred quality 112 is absent while 116 is present, Standby must step down to 80 (not jump up to 116).
+        let selectedHEVC = VideoPlaybackStandbyPool.selectDefaultVariant(
+            from: data, preferredQuality: 112, cdnPreference: .automatic,
+            codecPreference: .fallbackWithoutAV1, requiresHardwareDecode: false, prefersBackupAudioURL: false,
+            environment: wifiEnv)
+        XCTAssertEqual(selectedHEVC?.quality, 80)
+        XCTAssertEqual(selectedHEVC?.videoStream?.codecid, 12)
+
+        // Nil preferredQuality falls back to LibraryStore.defaultPreferredVideoQuality (112 -> 80) matching Detail.
+        let selectedDefault = VideoPlaybackStandbyPool.selectDefaultVariant(
+            from: data, preferredQuality: nil, cdnPreference: .automatic,
+            codecPreference: .fallbackWithoutAV1, requiresHardwareDecode: false, prefersBackupAudioURL: false,
+            environment: wifiEnv)
+        XCTAssertEqual(selectedDefault?.quality, 80)
+        XCTAssertEqual(selectedDefault?.videoStream?.codecid, 12)
+
+        // Explicit H.264 preference & backup audio URL must propagate into Standby variant identity.
+        let selectedAVCBackup = VideoPlaybackStandbyPool.selectDefaultVariant(
+            from: data, preferredQuality: 80, cdnPreference: .automatic,
+            codecPreference: .forceH264, requiresHardwareDecode: false, prefersBackupAudioURL: true,
+            environment: wifiEnv)
+        XCTAssertEqual(selectedAVCBackup?.quality, 80)
+        XCTAssertEqual(selectedAVCBackup?.videoStream?.codecid, 7)
+        XCTAssertEqual(
+            selectedAVCBackup?.audioURL?.host,
+            "upos-sz-mirrorhw.bilivideo.com")
+
+        // Verify standbyIdentity matches VideoDetailViewModel's own playVariants + sortedPlayVariants + preferredPlayableVariant.
+        let detailVariants = VideoDetailViewModel.sortedPlayVariants(
+            data.playVariants(
+                cdnPreference: .automatic, codecPreference: .fallbackWithoutAV1,
+                requiresHardwareDecode: false, prefersBackupAudioURL: false),
+            shouldPreferEfficientVideo: false
+        ).filter(\.isPlayable)
+        let detailSelected = VideoDetailViewModel.preferredPlayableVariant(in: detailVariants, preferredQuality: 112)
+        XCTAssertNotNil(selectedHEVC)
+        XCTAssertNotNil(detailSelected)
+        if let selectedHEVC, let detailSelected {
+            XCTAssertEqual(
+                VideoPlaybackStandbyPool.standbyIdentity(
+                    bvid: "BV1align", cid: 1528494490, variant: selectedHEVC, cdnPreference: .automatic),
+                VideoPlaybackStandbyPool.standbyIdentity(
+                    bvid: "BV1align", cid: 1528494490, variant: detailSelected, cdnPreference: .automatic))
+        }
+    }
+
+    func testDynamicVisiblePlayURLAndRoutePlanPrewarmPolicyBounds() {
+        let wifiEnv = PlaybackEnvironment(
+            networkClass: .wifi, isLowPowerModeEnabled: false, isThermallyConstrained: false,
+            thermalPressure: .nominal)
+        let cellEnv = PlaybackEnvironment(
+            networkClass: .cellular, isLowPowerModeEnabled: false, isThermallyConstrained: false,
+            thermalPressure: .nominal)
+        let constrainedEnv = PlaybackEnvironment(
+            networkClass: .constrained, isLowPowerModeEnabled: false, isThermallyConstrained: false,
+            thermalPressure: .nominal)
+
+        XCTAssertEqual(DynamicVisibleDetailPrewarmPolicy.maxVisiblePlayURLPrewarmedCount(for: wifiEnv), 12)
+        XCTAssertEqual(DynamicVisibleDetailPrewarmPolicy.maxVisiblePlayURLPrewarmedCount(for: cellEnv), 0)
+        XCTAssertEqual(DynamicVisibleDetailPrewarmPolicy.maxVisiblePlayURLPrewarmedCount(for: constrainedEnv), 0)
+
+        XCTAssertTrue(
+            DynamicVisibleDetailPrewarmPolicy.shouldAllowVisiblePlayURLPrewarm(
+                bvid: "BV1vis1", alreadyPrewarmed: [], prewarmedCount: 0, warmedInCurrentStop: 0, environment: wifiEnv))
+        XCTAssertTrue(
+            DynamicVisibleDetailPrewarmPolicy.shouldAllowVisiblePlayURLPrewarm(
+                bvid: "BV1vis2", alreadyPrewarmed: ["BV1vis1"], prewarmedCount: 1, warmedInCurrentStop: 1,
+                environment: wifiEnv))
+        XCTAssertFalse(
+            DynamicVisibleDetailPrewarmPolicy.shouldAllowVisiblePlayURLPrewarm(
+                bvid: "BV1vis3", alreadyPrewarmed: ["BV1vis1", "BV1vis2"], prewarmedCount: 2, warmedInCurrentStop: 2,
+                environment: wifiEnv))
+        XCTAssertFalse(
+            DynamicVisibleDetailPrewarmPolicy.shouldAllowVisiblePlayURLPrewarm(
+                bvid: "BV1visCap", alreadyPrewarmed: [], prewarmedCount: 12, warmedInCurrentStop: 0,
+                environment: wifiEnv))
+        XCTAssertFalse(
+            DynamicVisibleDetailPrewarmPolicy.shouldAllowVisiblePlayURLPrewarm(
+                bvid: "BV1visCell", alreadyPrewarmed: [], prewarmedCount: 0, warmedInCurrentStop: 0,
+                environment: cellEnv))
+
+        XCTAssertTrue(
+            DynamicVisibleDetailPrewarmPolicy.shouldWarmRoutePlanForVisibleCard(
+                routePlanWarmedCount: 0, warmedInCurrentStop: 0, environment: wifiEnv))
+        XCTAssertFalse(
+            DynamicVisibleDetailPrewarmPolicy.shouldWarmRoutePlanForVisibleCard(
+                routePlanWarmedCount: 0, warmedInCurrentStop: 1, environment: wifiEnv))
+        XCTAssertFalse(
+            DynamicVisibleDetailPrewarmPolicy.shouldWarmRoutePlanForVisibleCard(
+                routePlanWarmedCount: 6, warmedInCurrentStop: 0, environment: wifiEnv))
+        XCTAssertFalse(
+            DynamicVisibleDetailPrewarmPolicy.shouldWarmRoutePlanForVisibleCard(
+                routePlanWarmedCount: 0, warmedInCurrentStop: 0, environment: cellEnv))
+    }
+
+    func testPlayURLDataInferredCIDFromStreamURLsAndWebPageFastStartFilter() throws {
+        let uposURL = URL(
+            string: "https://upos-sz-mirrorcos.bilivideo.com/upgcxcode/90/44/1528494490/1528494490-1-30080.m4s?os=cos")!
+        let nb3URL = URL(
+            string: "https://upos-sz-mirrorhw.bilivideo.com/upgcxcode/90/44/1528494490/1528494490_nb3-1-30080.m4s")!
+        let mcdnURL = URL(string: "https://123.45.67.89.szbdyd.com/v1/resource/1528494490-1-30080.m4s?e=1900000000")!
+        let genericURL = URL(string: "https://cdn.example.com/upgcxcode/01/v.m4s")!
+
+        XCTAssertEqual(PlayURLData.inferredCID(fromStreamURL: uposURL), 1528494490)
+        XCTAssertEqual(PlayURLData.inferredCID(fromStreamURL: nb3URL), 1528494490)
+        XCTAssertEqual(PlayURLData.inferredCID(fromStreamURL: mcdnURL), 1528494490)
+        XCTAssertNil(PlayURLData.inferredCID(fromStreamURL: genericURL))
+
+        let max80JSON = """
+        {
+          "quality": 80,
+          "accept_quality": [80, 64],
+          "accept_description": ["1080P", "720P"],
+          "dash": {
+            "duration": 120,
+            "video": [
+              {"id": 80, "baseUrl": "https://upos-sz-mirrorcos.bilivideo.com/upgcxcode/90/44/1528494490/1528494490-1-30080.m4s", "bandwidth": 3000000, "codecs": "avc1.640028", "codecid": 7, "frameRate": "30"}
+            ],
+            "audio": [
+              {"id": 30280, "baseUrl": "https://upos-sz-mirrorcos.bilivideo.com/upgcxcode/90/44/1528494490/1528494490-1-30280.m4s", "bandwidth": 192000, "codecs": "mp4a.40.2"}
+            ]
+          }
+        }
+        """
+        let max80Data = try JSONDecoder.bili.decode(PlayURLData.self, from: Data(max80JSON.utf8))
+        XCTAssertEqual(max80Data.inferredCIDFromStreamURLs, 1528494490)
+
+        let wifiEnv = PlaybackEnvironment(
+            networkClass: .wifi, isLowPowerModeEnabled: false, isThermallyConstrained: false,
+            thermalPressure: .nominal)
+        let accepted = VideoDetailViewModel.acceptableWebPageFastStartCandidate(
+            from: max80Data, preferredQuality: 112, cdnPreference: .automatic,
+            codecPreference: .fallbackWithoutAV1, requiresHardwareDecode: false, prefersBackupAudioURL: false,
+            environment: wifiEnv)
+        XCTAssertEqual(accepted?.inferredCID, 1528494490)
+
+        // When 112 is advertised but webpage only returned 80, reject fast-start so PlayURL can fetch 112.
+        let degradedJSON = """
+        {
+          "quality": 80,
+          "accept_quality": [112, 80, 64],
+          "accept_description": ["1080P+", "1080P", "720P"],
+          "dash": {
+            "duration": 120,
+            "video": [
+              {"id": 80, "baseUrl": "https://upos-sz-mirrorcos.bilivideo.com/upgcxcode/90/44/1528494490/1528494490-1-30080.m4s", "bandwidth": 3000000, "codecs": "avc1.640028", "codecid": 7, "frameRate": "30"}
+            ],
+            "audio": [
+              {"id": 30280, "baseUrl": "https://upos-sz-mirrorcos.bilivideo.com/upgcxcode/90/44/1528494490/1528494490-1-30280.m4s", "bandwidth": 192000, "codecs": "mp4a.40.2"}
+            ]
+          }
+        }
+        """
+        let degradedData = try JSONDecoder.bili.decode(PlayURLData.self, from: Data(degradedJSON.utf8))
+        XCTAssertNil(
+            VideoDetailViewModel.acceptableWebPageFastStartCandidate(
+                from: degradedData, preferredQuality: 112, cdnPreference: .automatic,
+                codecPreference: .fallbackWithoutAV1, requiresHardwareDecode: false, prefersBackupAudioURL: false,
+                environment: wifiEnv))
+
+        // Conflicting CIDs across video and audio streams must return nil.
+        let conflictingJSON = """
+        {
+          "quality": 80,
+          "accept_quality": [80],
+          "dash": {
+            "video": [
+              {"id": 80, "baseUrl": "https://upos-sz-mirrorcos.bilivideo.com/upgcxcode/90/44/1528494490/1528494490-1-30080.m4s", "codecs": "avc1.640028", "codecid": 7}
+            ],
+            "audio": [
+              {"id": 30280, "baseUrl": "https://upos-sz-mirrorcos.bilivideo.com/upgcxcode/90/44/1528494491/1528494491-1-30280.m4s", "codecs": "mp4a.40.2"}
+            ]
+          }
+        }
+        """
+        let conflictingData = try JSONDecoder.bili.decode(PlayURLData.self, from: Data(conflictingJSON.utf8))
+        XCTAssertNil(conflictingData.inferredCIDFromStreamURLs)
     }
 }

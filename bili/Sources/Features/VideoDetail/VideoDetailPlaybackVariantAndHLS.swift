@@ -416,7 +416,7 @@ extension VideoDetailViewModel {
             "selectedVariant source=\(source, privacy: .public) bvid=\(self.detail.bvid, privacy: .public) preferred=\(self.libraryStore.effectivePreferredVideoQuality ?? 0, privacy: .public) selectedQ=\(variant?.quality ?? 0, privacy: .public) selectedTitle=\(variant?.title ?? "-", privacy: .public) codec=\(variant?.codec ?? "-", privacy: .public) fps=\(selectedFPS, privacy: .public) bandwidth=\(variant?.bandwidth ?? 0, privacy: .public) progressive=\((variant?.isProgressiveFastStart ?? false), privacy: .public) conservative=\(PlaybackEnvironment.current.shouldPreferConservativePlayback, privacy: .public) available=\(Self.qualitySummary(availableVariants), privacy: .public)"
         )
     }
-    func variantFrameRate(_ variant: PlayVariant) -> Double {
+    nonisolated static func variantFrameRate(_ variant: PlayVariant) -> Double {
         if let frameRate = DASHStream.numericFrameRate(from: variant.frameRate) { return frameRate }
         if [116, 74].contains(variant.quality) || variant.title.contains("高帧") || variant.title.contains("60")
             || variant.badge?.contains("高帧") == true || variant.badge?.contains("60") == true
@@ -424,6 +424,9 @@ extension VideoDetailViewModel {
             return 60
         }
         return 0
+    }
+    func variantFrameRate(_ variant: PlayVariant) -> Double {
+        Self.variantFrameRate(variant)
     }
     var requestedPlaybackQuality: Int? {
         didSelectPlayVariantManually ? manuallySelectedPlayVariantQuality : targetPlaybackPreferredQuality
@@ -460,9 +463,11 @@ extension VideoDetailViewModel {
         return candidateFPS != currentFPS
             ? candidateFPS > currentFPS : (candidate.bandwidth ?? 0) > (current.bandwidth ?? 0)
     }
-    func sortedPlayVariants(_ variants: [PlayVariant]) -> [PlayVariant] {
-        let shouldPreferEfficientVideo = PlaybackEnvironment.current.shouldPreferConservativePlayback
-        return variants.sorted { lhs, rhs in
+    nonisolated static func sortedPlayVariants(
+        _ variants: [PlayVariant],
+        shouldPreferEfficientVideo: Bool = PlaybackEnvironment.current.shouldPreferConservativePlayback
+    ) -> [PlayVariant] {
+        variants.sorted { lhs, rhs in
             if lhs.isPlayable != rhs.isPlayable { return lhs.isPlayable && !rhs.isPlayable }
             let (lhsFPS, rhsFPS) = (variantFrameRate(lhs), variantFrameRate(rhs))
             if shouldPreferEfficientVideo {
@@ -477,6 +482,10 @@ extension VideoDetailViewModel {
             if lhs.quality != rhs.quality { return lhs.quality > rhs.quality }
             return lhsFPS != rhsFPS ? lhsFPS > rhsFPS : (lhs.bandwidth ?? 0) > (rhs.bandwidth ?? 0)
         }
+    }
+    func sortedPlayVariants(_ variants: [PlayVariant]) -> [PlayVariant] {
+        Self.sortedPlayVariants(
+            variants, shouldPreferEfficientVideo: PlaybackEnvironment.current.shouldPreferConservativePlayback)
     }
     nonisolated static func qualitySummary(_ variants: [PlayVariant]) -> String {
         let summary = variants.filter(\.isPlayable).map { "\($0.quality)\($0.isProgressiveFastStart ? "p" : "d")" }

@@ -212,6 +212,9 @@ actor DynamicFeedDiskSnapshotStore {
 nonisolated enum DynamicVisibleDetailPrewarmPolicy {
     static let maxPrewarmedPerFeed = 18
     static let maxPrewarmedPerFeedCellular = 10
+    static let maxVisiblePlayURLPrewarmedPerFeed = 12
+    static let maxVisibleRoutePlanPrewarmedPerFeed = 6
+    static let maxVisiblePlayURLPrewarmPerStop = 2
     static let debounceNanoseconds: UInt64 = 250_000_000
     static let cellularDebounceNanoseconds: UInt64 = 350_000_000
 
@@ -221,6 +224,10 @@ nonisolated enum DynamicVisibleDetailPrewarmPolicy {
             return maxPrewarmedPerFeedCellular
         }
         return 0
+    }
+
+    static func maxVisiblePlayURLPrewarmedCount(for environment: PlaybackEnvironment) -> Int {
+        environment.shouldPreferConservativePlayback ? 0 : maxVisiblePlayURLPrewarmedPerFeed
     }
 
     static func debounceNanoseconds(for environment: PlaybackEnvironment) -> UInt64 {
@@ -245,6 +252,31 @@ nonisolated enum DynamicVisibleDetailPrewarmPolicy {
         else { return false }
         return true
     }
+
+    static func shouldAllowVisiblePlayURLPrewarm(
+        bvid: String,
+        alreadyPrewarmed: Set<String>,
+        prewarmedCount: Int,
+        warmedInCurrentStop: Int,
+        environment: PlaybackEnvironment = .current
+    ) -> Bool {
+        let limit = maxVisiblePlayURLPrewarmedCount(for: environment)
+        guard limit > 0, !bvid.isEmpty, !bvid.hasPrefix("av"),
+            prewarmedCount < limit, warmedInCurrentStop < maxVisiblePlayURLPrewarmPerStop,
+            !alreadyPrewarmed.contains(bvid)
+        else { return false }
+        return true
+    }
+
+    static func shouldWarmRoutePlanForVisibleCard(
+        routePlanWarmedCount: Int,
+        warmedInCurrentStop: Int,
+        environment: PlaybackEnvironment = .current
+    ) -> Bool {
+        !environment.shouldPreferConservativePlayback
+            && warmedInCurrentStop == 0
+            && routePlanWarmedCount < maxVisibleRoutePlanPrewarmedPerFeed
+    }
 }
 
 @MainActor final class DynamicFeedResourcePrefetchCoordinator {
@@ -252,7 +284,10 @@ nonisolated enum DynamicVisibleDetailPrewarmPolicy {
     private let libraryStore: LibraryStore
     private var imagePrefetchTask, playbackPreloadTask, visibleDetailPrewarmTask: Task<Void, Never>?
     private var visibleVideoBVIDs: [String] = []
+    private var currentlyVisibleVideoBVIDs = Set<String>()
     private var prewarmedDetailBVIDs = Set<String>()
+    private var prewarmedPlayURLBVIDs = Set<String>()
+    private var visibleRoutePlanWarmedCount = 0
     private let resourcePrefetchDebouncer = TaskDebouncer()
     init(api: BiliAPIClient, libraryStore: LibraryStore) {
         self.api = api
@@ -267,12 +302,17 @@ nonisolated enum DynamicVisibleDetailPrewarmPolicy {
         visibleDetailPrewarmTask?.cancel()
         visibleDetailPrewarmTask = nil
         visibleVideoBVIDs.removeAll()
+        currentlyVisibleVideoBVIDs.removeAll()
     }
     func resetVisibleDetailPrewarm() {
         pauseVisibleDetailPrewarm()
         prewarmedDetailBVIDs.removeAll()
+        prewarmedPlayURLBVIDs.removeAll()
+        visibleRoutePlanWarmedCount = 0
     }
     func recordVisibleVideoCard(bvid: String) {
+        guard !bvid.isEmpty, !bvid.hasPrefix("av") else { return }
+        currentlyVisibleVideoBVIDs.insert(bvid)
         guard DynamicVisibleDetailPrewarmPolicy.shouldAllowPrewarm(
             bvid: bvid, alreadyRequested: prewarmedDetailBVIDs, prewarmedCount: prewarmedDetailBVIDs.count,
             environment: PlaybackEnvironment.current)
@@ -283,6 +323,7 @@ nonisolated enum DynamicVisibleDetailPrewarmPolicy {
         scheduleVisibleDetailPrewarm()
     }
     func recordVideoCardDisappearance(bvid: String) {
+        currentlyVisibleVideoBVIDs.remove(bvid)
         visibleVideoBVIDs.removeAll { $0 == bvid }
     }
     private func scheduleVisibleDetailPrewarm() {
@@ -292,6 +333,7 @@ nonisolated enum DynamicVisibleDetailPrewarmPolicy {
             defer { self?.visibleDetailPrewarmTask = nil }
             try? await Task.sleep(
                 nanoseconds: DynamicVisibleDetailPrewarmPolicy.debounceNanoseconds(for: PlaybackEnvironment.current))
+            var warmedPlayURLInThisStop = 0
             while let self, !Task.isCancelled,
                 DynamicVisibleDetailPrewarmPolicy.maxPrewarmedCount(for: PlaybackEnvironment.current) > 0,
                 let nextBVID = self.visibleVideoBVIDs.first
@@ -302,8 +344,37 @@ nonisolated enum DynamicVisibleDetailPrewarmPolicy {
                     prewarmedCount: self.prewarmedDetailBVIDs.count, environment: PlaybackEnvironment.current)
                 else { continue }
                 self.prewarmedDetailBVIDs.insert(nextBVID)
-                if await VideoPreloadCenter.shared.cachedDetail(for: nextBVID) != nil { continue }
-                _ = try? await VideoPreloadCenter.shared.detail(for: nextBVID, api: api, priority: .utility)
+                let resolvedDetail: VideoItem?
+                if let cached = await VideoPreloadCenter.shared.cachedDetail(for: nextBVID) {
+                    resolvedDetail = cached
+                } else {
+                    resolvedDetail = try? await VideoPreloadCenter.shared.detail(
+                        for: nextBVID, api: api, priority: .utility)
+                }
+                guard !Task.isCancelled, let resolvedDetail,
+                    self.currentlyVisibleVideoBVIDs.contains(nextBVID),
+                    let cid = resolvedDetail.cid ?? resolvedDetail.pages?.first?.cid, cid > 0
+                else { continue }
+                let env = PlaybackEnvironment.current
+                guard DynamicVisibleDetailPrewarmPolicy.shouldAllowVisiblePlayURLPrewarm(
+                    bvid: nextBVID, alreadyPrewarmed: self.prewarmedPlayURLBVIDs,
+                    prewarmedCount: self.prewarmedPlayURLBVIDs.count,
+                    warmedInCurrentStop: warmedPlayURLInThisStop, environment: env)
+                else { continue }
+                let shouldWarmRoutePlan = DynamicVisibleDetailPrewarmPolicy.shouldWarmRoutePlanForVisibleCard(
+                    routePlanWarmedCount: self.visibleRoutePlanWarmedCount,
+                    warmedInCurrentStop: warmedPlayURLInThisStop, environment: env)
+                self.prewarmedPlayURLBVIDs.insert(nextBVID)
+                warmedPlayURLInThisStop += 1
+                if shouldWarmRoutePlan { self.visibleRoutePlanWarmedCount += 1 }
+                let preferredQuality = self.libraryStore.effectivePreferredVideoQuality
+                let cdnPreference = self.libraryStore.effectivePlaybackCDNPreference
+                await VideoPreloadCenter.shared.updatePlaybackPreferences(
+                    preferredQuality: preferredQuality, cdnPreference: cdnPreference)
+                await VideoPreloadCenter.shared.preloadPlayInfo(
+                    resolvedDetail, api: api, preferredQuality: preferredQuality, cdnPreference: cdnPreference,
+                    priority: .utility, warmsMedia: shouldWarmRoutePlan, mediaWarmupMode: .routePlanOnly,
+                    mediaWarmupDelay: shouldWarmRoutePlan ? 0.12 : 0, preloadSource: "dynamicVisible")
             }
         }
     }
@@ -410,6 +481,7 @@ nonisolated enum DynamicVisibleDetailPrewarmPolicy {
                 return nil
             }.prefix(6))
         prewarmedDetailBVIDs.formUnion(candidates.map(\.bvid))
+        prewarmedPlayURLBVIDs.formUnion(candidates.map(\.bvid))
         guard !candidates.isEmpty else {
             playbackPreloadTask = nil
             return

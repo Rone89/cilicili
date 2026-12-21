@@ -27,11 +27,15 @@ nonisolated enum DynamicWaterfallCardPresentationPolicy {
 
 private struct DynamicWaterfallCardPressStyle: ButtonStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let onPress: () -> Void
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .opacity(configuration.isPressed ? 0.94 : 1)
             .scaleEffect((!reduceMotion && configuration.isPressed) ? 0.985 : 1)
             .animation(reduceMotion ? nil : .smooth(duration: 0.14), value: configuration.isPressed)
+            .onChange(of: configuration.isPressed) { _, isPressed in
+                if isPressed { onPress() }
+            }
     }
 }
 
@@ -377,6 +381,7 @@ private struct DynamicWaterfallCard: View {
     @Environment(\.dynamicArticleFeedContext) private var articleFeedContext
     @Environment(\.dynamicDetailNavigationPath) private var detailNavigationPath
     @Environment(\.openVideoAction) private var openVideoAction
+    @Environment(\.prewarmVideoRouteAction) private var prewarmVideoRouteAction
     @Environment(\.openLiveRoomAction) private var openLiveRoomAction
     @Environment(\.openPgcSeasonRouteAction) private var openPgcSeasonRouteAction
     @Environment(\.openVideoOwnerRouteAction) private var openVideoOwnerRouteAction
@@ -464,7 +469,7 @@ private struct DynamicWaterfallCard: View {
                     mediaHeader
                     if coverRequest != nil, uniformVideoCardHeight || !headline.isEmpty { coveredHeadline }
                 }.contentShape(Rectangle())
-            }.buttonStyle(DynamicWaterfallCardPressStyle())
+            }.buttonStyle(DynamicWaterfallCardPressStyle(onPress: prewarmCardDestinationIfNeeded))
                 .accessibilityLabel(
                     DynamicWaterfallCardPresentationPolicy.cardAccessibilityLabel(
                         authorName: display.authorName, headline: headline, badgeText: topRightBadgeText,
@@ -709,8 +714,14 @@ private struct DynamicWaterfallCard: View {
                 .accessibilityAddTraits(likeState.isLiked ? .isSelected : [])
         }
     }
+    private func prewarmCardDestinationIfNeeded() {
+        if let video = display.video ?? display.paidVideo {
+            prewarmVideoRouteAction?(video)
+        }
+    }
     private func openCardDestination() {
         if let video = display.video ?? display.paidVideo {
+            prewarmVideoRouteAction?(video)
             openVideoAction?(video)
             return
         }
