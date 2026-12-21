@@ -868,7 +868,12 @@ extension UIApplication {
     }
     private func startPlaybackAfterFastStartActivation() async {
         beginCloudHistoryResumeFetchIfNeeded()
-        await prioritizeCurrentPlaybackForStartup()
+        if !playbackOptions.usesStartupCaches {
+            trackBackgroundTask(
+                Task(priority: .userInitiated) { [weak self] in
+                    await self?.prioritizeCurrentPlaybackForStartup()
+                })
+        }
         scheduleUploaderAndInteractionLoadIfNeeded()
         scheduleFullDetailLoadIfNeeded(priority: .utility, waitsForFirstFrame: libraryStore.videoDetailAutoplayEnabled)
         beginInitialCommentsLoadIfNeeded(waitForPlaybackStart: true)

@@ -303,10 +303,10 @@ final class VideoStartupP0OptimizationTests: XCTestCase {
         XCTAssertEqual(HomeFeedPreloadActions.stableVisiblePreloadLimit(for: lowPowerCellEnv), 0)
         XCTAssertEqual(HomeFeedPreloadActions.stableVisibleRoutePlanLimit(for: wifiEnv), 12)
         XCTAssertEqual(HomeFeedPreloadActions.stableVisibleRoutePlanLimit(for: cellEnv), 0)
-        XCTAssertEqual(HomeFeedPreloadActions.stableVisibleViewportBatchLimit(for: wifiEnv), 2)
+        XCTAssertEqual(HomeFeedPreloadActions.stableVisibleViewportBatchLimit(for: wifiEnv), 4)
         XCTAssertEqual(HomeFeedPreloadActions.stableVisibleViewportBatchLimit(for: cellEnv), 1)
         XCTAssertEqual(HomeFeedPreloadActions.stableVisibleViewportBatchLimit(for: constrainedEnv), 0)
-        XCTAssertEqual(HomeFeedPreloadActions.stableVisiblePreloadDelayNanoseconds(for: wifiEnv), 350_000_000)
+        XCTAssertEqual(HomeFeedPreloadActions.stableVisiblePreloadDelayNanoseconds(for: wifiEnv), 250_000_000)
         XCTAssertEqual(HomeFeedPreloadActions.stableVisiblePreloadDelayNanoseconds(for: cellEnv), 450_000_000)
     }
 
@@ -961,5 +961,132 @@ final class VideoStartupP0OptimizationTests: XCTestCase {
         let elapsedSeconds = CACurrentMediaTime() - startedAt
         XCTAssertEqual(winner, "fast")
         XCTAssertLessThan(elapsedSeconds, 0.5, "withTaskGroup must return immediately after fast winner without waiting for hung unstructured task")
+    }
+
+    func testStartupWarmRangesSkipLargeVideoSeg0ToAvoidStreamingSelfContention() {
+        let wifi = PlaybackEnvironment(
+            networkClass: .wifi, isLowPowerModeEnabled: false, isThermallyConstrained: false, thermalPressure: .nominal)
+        let initRange = HTTPByteRange(start: 0, endInclusive: 1023)
+        let largeVideoSeg0 = SIDXParser.Reference(
+            range: HTTPByteRange(start: 1024, endInclusive: 1024 + 2 * 1024 * 1024 - 1),
+            duration: 4.0, startTime: 0, startTimeTicks: 0, timescale: 90_000)
+        let smallVideoSeg0 = SIDXParser.Reference(
+            range: HTTPByteRange(start: 1024, endInclusive: 1024 + 256 * 1024 - 1),
+            duration: 4.0, startTime: 0, startTimeTicks: 0, timescale: 90_000)
+        let audioSeg0 = SIDXParser.Reference(
+            range: HTTPByteRange(start: 1024, endInclusive: 1024 + 128 * 1024 - 1),
+            duration: 4.0, startTime: 0, startTimeTicks: 0, timescale: 48_000)
+
+        // Video seg-0 > 512 KiB is already handled by streaming prefetch; warming it in VideoRangeCache would
+        // double-download the same multi-MB range on the same CDN host during Prepare -> FirstFrame.
+        XCTAssertEqual(
+            LocalHLSBridge.startupWarmRanges(
+                initialization: initRange, references: [largeVideoSeg0], isVideo: true, environment: wifi),
+            [initRange])
+        XCTAssertEqual(
+            LocalHLSBridge.startupWarmRanges(
+                initialization: initRange, references: [smallVideoSeg0], isVideo: true, environment: wifi),
+            [initRange, smallVideoSeg0.range])
+        XCTAssertEqual(
+            LocalHLSBridge.startupWarmRanges(
+                initialization: initRange, references: [audioSeg0], isVideo: false, environment: wifi),
+            [initRange, audioSeg0.range])
+    }
+
+    func testPendingPlayURLJoinGraceExceedsTypicalWifiRTT() {
+        let wifi = PlaybackEnvironment(
+            networkClass: .wifi, isLowPowerModeEnabled: false, isThermallyConstrained: false, thermalPressure: .nominal)
+        let unknown = PlaybackEnvironment(
+            networkClass: .unknown, isLowPowerModeEnabled: false, isThermallyConstrained: false, thermalPressure: .nominal)
+        let cellular = PlaybackEnvironment(
+            networkClass: .cellular, isLowPowerModeEnabled: false, isThermallyConstrained: false, thermalPressure: .nominal)
+
+        XCTAssertGreaterThan(wifi.preferredPendingPlayURLJoinGrace, wifi.preferredPlayURLStartupGrace)
+        XCTAssertGreaterThanOrEqual(wifi.preferredPendingPlayURLJoinGrace, 400_000_000)
+        XCTAssertGreaterThanOrEqual(unknown.preferredPendingPlayURLJoinGrace, 250_000_000)
+        XCTAssertGreaterThanOrEqual(cellular.preferredPendingPlayURLJoinGrace, 200_000_000)
+    }
+
+    @MainActor func testPreSurfaceVODPrepareStartsImmediatelyAndActivatesOnAttachSurface() async throws {
+        let coordinator = ActivePlaybackCoordinator.shared
+        coordinator.stopActivePlayback()
+        defer { coordinator.stopActivePlayback() }
+
+        let engine = PlayerLifecycleEngineSpy(isPlaying: false)
+        engine.hasMedia = false
+        let player = PlayerStateViewModel(
+            videoURL: URL(string: "https://example.com/video.m4s"),
+            audioURL: URL(string: "https://example.com/audio.m4s"),
+            title: "Pre-surface VOD prepare",
+            referer: "https://www.bilibili.com/video/BV1PreSurf001",
+            metricsID: "BV1PreSurf001",
+            engine: engine)
+        defer { player.stop() }
+
+        // Calling play() before surfaceView attaches must immediately start engine.prepare() with audio muted.
+        player.play()
+        for _ in 0..<40 where engine.prepareCallCount == 0 {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertEqual(engine.prepareCallCount, 1)
+        XCTAssertTrue(engine.hasMedia)
+        XCTAssertEqual(engine.playCallCount, 0, "Must not invoke engine.play() before surfaceView mounts")
+        XCTAssertEqual(engine.temporaryAudioSuppressionValues.first, true)
+
+        // Once surface attaches, already-prepared VOD activates synchronously without waiting for an extra Task.yield().
+        let surface = VideoSurfaceContainerView()
+        defer { withExtendedLifetime(surface) {} }
+        player.attachSurface(surface, prefersNativePlaybackControls: false)
+        XCTAssertEqual(engine.playCallCount, 1, "Prepared VOD must activate immediately on attachSurface")
+    }
+
+    @MainActor func testStandbyPoolHasReusableEntryAndResolveStartupPlayURLCacheHit() async throws {
+        let pool = VideoPlaybackStandbyPool(entryTTL: 10)
+        let variant = PlayVariant(
+            quality: 80, title: "1080P",
+            videoURL: URL(string: "https://cdn.example.com/v80.m4s"),
+            audioURL: URL(string: "https://cdn.example.com/a.m4s"),
+            videoStream: nil, audioStream: nil,
+            codec: "av01", resolution: "1920x1080", frameRate: "30",
+            bandwidth: 2_000_000, isHDR: false, badge: nil)
+        let player = PlayerStateViewModel(
+            videoURL: variant.videoURL, audioURL: variant.audioURL, title: "Reusable",
+            referer: "https://www.bilibili.com/video/BV1Reuse001")
+        defer { pool.clear(reason: "testCleanup") }
+
+        XCTAssertFalse(pool.hasReusableEntry(bvid: "BV1Reuse001", cid: 42))
+        pool.storeForTesting(
+            bvid: "BV1Reuse001", cid: 42, variant: variant, cdnPreference: .automatic,
+            playerViewModel: player, createdAt: 100)
+        XCTAssertTrue(pool.hasReusableEntry(bvid: "BV1Reuse001", cid: 42, now: 105))
+        XCTAssertFalse(pool.hasReusableEntry(bvid: "BV1Reuse001", cid: 99, now: 105))
+        XCTAssertFalse(pool.hasReusableEntry(bvid: "BV1Reuse001", cid: 42, now: 112))
+
+        // Consolidated VideoPreloadCenter.resolveStartupPlayURL hits exact cache in a single actor call.
+        let center = VideoPreloadCenter()
+        let video = try JSONDecoder.bili.decode(
+            VideoItem.self,
+            from: Data(#"{"aid":77,"bvid":"BV1Resolve01","cid":7701,"title":"Resolve Test"}"#.utf8))
+        let playJSON = """
+        {
+          "quality": 80,
+          "accept_quality": [80],
+          "accept_description": ["1080P"],
+          "dash": {
+            "duration": 120,
+            "video": [{"id": 80, "baseUrl": "https://upos-sz-mirrorcos.bilivideo.com/v.m4s", "bandwidth": 3000000, "codecs": "avc1.640028", "codecid": 7, "frameRate": "30"}],
+            "audio": [{"id": 30280, "baseUrl": "https://upos-sz-mirrorcos.bilivideo.com/a.m4s", "bandwidth": 192000, "codecs": "mp4a.40.2"}]
+          }
+        }
+        """
+        let playData = try JSONDecoder.bili.decode(PlayURLData.self, from: Data(playJSON.utf8))
+        await center.store(
+            playData, bvid: "BV1Resolve01", cid: 7701, page: nil, preferredQuality: 80,
+            targetPreferredQuality: 80, cdnPreference: .automatic, warmsMedia: false)
+        let lookup = await center.resolveStartupPlayURL(
+            for: video, cid: 7701, page: nil, preferredQuality: 80, targetPreferredQuality: 80,
+            cdnPreference: .automatic, waitsForPending: true, maximumPendingWait: 100_000_000)
+        XCTAssertEqual(lookup.primary?.kind, .cache)
+        XCTAssertEqual(lookup.primary?.data.quality, 80)
     }
 }

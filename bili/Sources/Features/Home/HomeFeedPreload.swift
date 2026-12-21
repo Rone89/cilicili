@@ -246,13 +246,13 @@ struct HomeFeedImageLookaheadRequest: Equatable {
         let video: VideoItem
         let index: Int
     }
-    private static let stableVisiblePreloadDelayNanoseconds: UInt64 = 350_000_000
+    private static let stableVisiblePreloadDelayNanoseconds: UInt64 = 250_000_000
     private static let cellularStableVisiblePreloadDelayNanoseconds: UInt64 = 450_000_000
     private static let stableVisibleSecondaryStaggerNanoseconds: UInt64 = 120_000_000
     private static let stableVisiblePreloadLimit = 24
     private static let cellularStableVisiblePreloadLimit = 6
     private static let stableVisibleRoutePlanLimit = 12
-    private static let stableVisibleViewportBatchLimit = 2
+    private static let stableVisibleViewportBatchLimit = 4
     private static let cellularStableVisibleViewportBatchLimit = 1
     private static let pressedPreloadCooldown: CFTimeInterval = 2.0
     private static let initialFullPreloadCardCount = 2
@@ -310,14 +310,14 @@ struct HomeFeedImageLookaheadRequest: Equatable {
         if pressedPreloadTimestamps.count > 64 {
             pressedPreloadTimestamps = pressedPreloadTimestamps.filter { now - $0.value < Self.pressedPreloadCooldown }
         }
-        let preloadTask = Task {
-            await VideoPreloadCenter.shared.updatePlaybackPreferences(
-                preferredQuality: context.preferredQuality, cdnPreference: context.cdnPreference)
-            await VideoPreloadCenter.shared.preloadPlayInfo(
-                video, api: context.api, preferredQuality: context.preferredQuality,
-                cdnPreference: context.cdnPreference, priority: .userInitiated, warmsMedia: true, mediaWarmupDelay: 0,
-                preloadSource: "manual")
-            await VideoPreloadCenter.shared.prioritizePlayback(for: video)
+        let api = context.api
+        let preferredQuality = context.preferredQuality
+        let cdnPreference = context.cdnPreference
+        let preloadTask = Task.detached(priority: .userInitiated) { [video, api, preferredQuality, cdnPreference] in
+            await VideoPreloadCenter.shared.beginFocusedPlaybackPreload(
+                video, api: api, preferredQuality: preferredQuality,
+                cdnPreference: cdnPreference, warmsMedia: true, mediaWarmupMode: .full,
+                mediaWarmupDelay: 0, preloadSource: "manual")
         }
         VideoPlaybackStandbyPool.shared.prewarmOnPress(
             video: video, preferredQuality: context.preferredQuality, cdnPreference: context.cdnPreference,

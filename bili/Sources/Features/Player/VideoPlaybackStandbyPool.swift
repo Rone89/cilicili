@@ -58,6 +58,14 @@ nonisolated enum VideoPlaybackStandbyPolicy {
 
     var currentEntryBVID: String? { entry?.bvid }
     var hasActiveEntry: Bool { entry != nil }
+    func hasReusableEntry(bvid: String, cid: Int, now: CFTimeInterval = CACurrentMediaTime()) -> Bool {
+        guard let current = entry, current.bvid == bvid, current.cid == cid,
+            now - current.createdAt <= entryTTL,
+            !current.playerViewModel.didFailStandbyPrewarm,
+            !current.playerViewModel.isTerminated
+        else { return false }
+        return true
+    }
 
     nonisolated static func standbyIdentity(
         bvid: String, cid: Int, variant: PlayVariant, cdnPreference: PlaybackCDNPreference
@@ -316,7 +324,7 @@ nonisolated enum VideoPlaybackStandbyPolicy {
                     artworkURL: artworkURL,
                     playbackContentMode: .video
                 )
-                standbyPlayer.prepareForStandbyPrewarm()
+                standbyPlayer.prepareForStandbyPrewarm(priority: trigger == .userPress ? .userInitiated : .utility)
                 if self === Self.shared { StartupAccelerationMetricsStore.shared.recordStandbyPrewarmStarted() }
                 self.entry = Entry(
                     bvid: targetBVID,

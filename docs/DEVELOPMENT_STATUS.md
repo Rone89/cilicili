@@ -17,6 +17,27 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.3）
 
+### 本轮更新（2026-12-21：压榨起播全链路 —— 消除 `seg-0` 双重下载自踩带宽、预挂载 VOD `engine.prepare()`、合并预加载 actor 跳转与提升首页预热覆盖，Build 1111）
+- **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1111`。
+- **已实现改动**（基于 Build `1110` 真机诊断基线：`总首帧 P50=530ms / P90=793ms / 最慢=827ms`、`PlayURL P50=200ms / P90=220ms`、`Prepare → 首帧 P90=406ms`、`Standby 命中率=50%`、`routeOpen → playerCreated` 非 PlayURL 缝隙稳定 `145–173ms`）：
+  1. **消除大体积视频 `seg-0` 双重下载自踩带宽**（`bili/Sources/Features/Player/AVPlayerHLSBridgeEngine.swift`）：
+     - `LocalHLSBridge.startupWarmRanges(initialization:references:isVideo:environment:)` 仅在 `HLSStartupFirstSegmentPrefetchPolicy.shouldPrefetchFirstSegment(...)` 为真时（`<= 512 KiB`，覆盖音频首片与小视频首片）将 `seg-0` 纳入 `VideoRangeCache` 整片预热；对已由 `HLSStartupStreamingPrefetchPolicy` 流式接管的 `> 512 KiB` 视频首片（如 `q112/q116` `1.5–4 MiB` `seg-0`），仅预热 `init` + `sidx`，彻底消除起播瞬间 `LocalHLSBridge.warmup` 与 `HLSStartupPrefetchedStream` 在同一 CDN 节点同时下载两份 `seg-0` 互相抢带宽的耗时。
+  2. **VOD 冷启预挂载 `engine.prepare()` + `attachSurface` 零 `Task.yield()` 激活**（`bili/Sources/Features/Player/PlayerStateViewModel.swift`、`bili/Sources/Features/Player/VideoPlaybackStandbyPool.swift`）：
+     - `PlayerStateViewModel` 新增 `canPreparePlayback()`，允许点播冷启在 `surfaceView` 尚未挂载前即先行启动 `engine.prepare(source:)`（期间保持 `setTemporaryAudioSuppressed(true)` 防漏音），与 SwiftUI 推页与容器建树并行；同步扩展 `schedulePlaybackActivationAfterSurfaceAttachIfNeeded` 与 `schedulePendingEngineFirstFrameConsumptionIfNeeded` 的零 `Task.yield()` 同步快路径至所有 `engine.hasMedia` 播放器（覆盖点播预准备与 Standby 命中）。
+     - `prepareForStandbyPrewarm(priority:)` 在 `.userPress` 手指按下路径升级为 `.userInitiated` 优先级（保留 `.postFirstFrameNext` 为 `.utility`），并在转正后未挂载期间补齐 `prepareElapsedMilliseconds` 与离屏预播保护。
+  3. **压缩 `.routeOpen → playerCreated` 前置缝隙与在途 `PlayURL` 误超时**（`bili/Sources/Utilities/PerformanceServices.swift`、`bili/Sources/Utilities/PlaybackEnvironment.swift`、`bili/Sources/Features/Home/HomeFeedPreload.swift`、`bili/Sources/App/RootTabView.swift`、`bili/Sources/Features/VideoDetail/VideoDetailView.swift`、`bili/Sources/Features/VideoDetail/VideoDetailViewModel.swift`、`bili/Sources/Features/VideoDetail/VideoDetailPlayURLActions.swift`）：
+     - `VideoPreloadCenter` 新增单次 actor 整合入口 `beginFocusedPlaybackPreload(...)` 与 `resolveStartupPlayURL(...)`，分别将按下预加载（3 次串行 actor 跳转）与详情页启动查缓存/优先级提升（5 次串行 actor 跳转）合并为单次跳转；`HomeFeedPreloadActions.beginPressedPreloadIfNeeded` 从 `@MainActor` `Task` 迁至 `Task.detached(priority: .userInitiated)`，杜绝点击首页卡片时被 `NavigationStack` 推页动画饿住。
+     - `VideoDetailView` 初始内容改为 `.onAppear { configureInitial() }` 并以 `.userInitiated` 启动 `vm.load()`；`VideoDetailViewModel.startPlaybackAfterFastStartActivation()` 不再在 `loadPlayURLIfNeeded()` 前串行阻塞 `prioritizeCurrentPlaybackForStartup()`；`applyPlayURLData` 命中可复用 Standby 时跳过冗余的 `scheduleSelectedStartupPackageWarmupBeforeFirstFrame`。
+     - `PlaybackEnvironment` 新增 `preferredPendingPlayURLJoinGrace`（Wi-Fi `420ms` / 未知 `300ms` / 蜂窝 `220ms`），避免在途 `~200ms` 点击预加载在 `180ms` 临界点被误丢弃而重发第二轮完整 RTT。
+  4. **提升 Wi-Fi 首页视口纯 JSON `PlayURL` 预热覆盖**（`bili/Sources/Features/Home/HomeFeedPreload.swift`）：
+     - 非保守 Wi-Fi 环境下，首页停顿预热等待由 `350ms` 收紧至 `250ms`，单视口批次由 `2` 张扩至 `4` 张（覆盖双列首屏 4 张卡片；`routePlanOnly` 媒体预热仍严格仅限批次首张，第 2–4 张保持零媒体带宽的纯 JSON `PlayURL` 预热；蜂窝与受限网络策略不变）。
+  5. **新增 4 项回归单元测试**（`biliTests/VideoStartupP0OptimizationTests.swift`）：
+     - 同步更新 Wi-Fi 首页视口批处理与停顿延迟断言，并新增 `testStartupWarmRangesSkipLargeVideoSeg0ToAvoidStreamingSelfContention`、`testPendingPlayURLJoinGraceExceedsTypicalWifiRTT`、`testPreSurfaceVODPrepareStartsImmediatelyAndActivatesOnAttachSurface`、`testStandbyPoolHasReusableEntryAndResolveStartupPlayURLCacheHit`。
+- **已验证结果**（共享 `Xcode-27` 缓存）：
+  - **单元测试**（`iPhone Duo`，iOS 27.1，`04780036-FD65-4893-BEC1-1401DD821C06`，串行无克隆）：9 组共 **146/146 PASSED**（`TEST_EXIT=0`，`** TEST SUCCEEDED **`，耗时 `4.39s`）：`VideoStartupP0OptimizationTests`（34/34）、`HLSPlaybackTransferSchedulerTests`（21/21）、`PlaybackStartupRequestSchedulingTests`（31/31）、`PlaybackRecoveryCoordinatorTests`（15/15）、`PlayerSpeedBoostPolicyTests`（12/12）、`RealDeviceTop3OptimizationsTests`（10/10）、`P0PerformanceAndDiagnosticsTests`（10/10）、`ActivePlaybackCoordinatorTests`（9/9）、`StartupResumeSeekOwnershipTests`（4/4）。
+  - **真机 Release 构建与无线安装**（`RCe2027`，`iPhone 18 Pro Max`，`00008160-001C311028434036`）：无签名 Release `iphoneos` 编译通过（`BUILD_EXIT=0`），使用 `~/Desktop/18pm证书`（`G933USCY46`）保留原包名 `nsk-1695.v-team.cn` 重签并通过 `codesign --verify --deep --strict` 校验，已原地无线安装并拉起 `cilicili 2.2.3 (1111)`。
+- **待设备验收**：在真机 `RCe2027` 重置开发者诊断统计后，按常规路径连续点击首页（含首屏第 1–4 张卡片）与跨页视频，重点对比 Build `1110` 基线（`总首帧 P50=530ms / P90=793ms`、`PlayURL P50=200ms`、`Prepare → 首帧 P90=406ms`、`Standby 命中率=50%`）的下降幅度，并确认无播中卡死或漏音回归。
+
 ### 本轮更新（2026-12-21：根治播中突然卡死不播与流式对冲首帧 3.5s 卡顿 —— 修复 `HLSRemoteRangeStreamingSession` 取消死锁/槽位泄漏、串行化 `URLSessionDataDelegate` 队列与代理任务生命周期取消，Build 1110）
 - **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1110`。
 - **已实现改动**（针对 Build `1109` 真机反馈的「播放着播放着突然卡顿不播放，也没有暂停」及 4/12 次起播 `播放器首帧` 精确卡在 `3649ms–3961ms` 触发 3.5s 看门狗）：
@@ -36,7 +57,7 @@
 - **已验证结果**（共享 `Xcode-27` 缓存）：
   - **单元测试**（`iPhone Duo`，iOS 27.1，`04780036-FD65-4893-BEC1-1401DD821C06`，串行无克隆）：7 组共 **129/129 PASSED**（`TEST_EXIT=0`，`** TEST SUCCEEDED **`）：`HLSPlaybackTransferSchedulerTests`（21/21，含 4 项新增真套接字单测）、`PlaybackStartupRequestSchedulingTests`（31/31）、`VideoStartupP0OptimizationTests`（30/30）、`PlaybackRecoveryCoordinatorTests`（15/15）、`PlayerSpeedBoostPolicyTests`（12/12）、`RealDeviceTop3OptimizationsTests`（10/10）、`P0PerformanceAndDiagnosticsTests`（10/10）。
   - **真机 Release 构建与无线安装**（`RCe2027`，`iPhone 18 Pro Max`，`00008160-001C311028434036`）：无签名 Release `iphoneos` 编译通过（`BUILD_EXIT=0`），使用 `~/Desktop/18pm证书`（`G933USCY46`）保留原包名 `nsk-1695.v-team.cn` 重签并通过 `codesign --verify --deep --strict` 校验，已原地无线安装并拉起 `cilicili 2.2.3 (1110)`。
-- **待设备验收**：在真机 `RCe2027` 重置开发者诊断统计后，连续播放多个 1080P+/1080P60/AV1/4K 长视频并跨页连续切视频，确认「播中突然卡死不播且未暂停」现象消失，且 `播放器首帧` P90 不再集中卡在 `3.6s–4.0s`。
+- **真机验收已通过**（`RCe2027`，n=11）：`总首帧` P90 由 `4163ms` 降至 `793ms`（P50 `530ms`、最慢 `827ms`），`播放器首帧` P90 由 `3893ms` 降至 `398ms`（P50 `188ms`），`Standby 命中率` 提升至 `50%`，用户确认未复现播中停播。
 
 ### 本轮更新（2026-12-21：修复部分视频打开卡很久 —— 无 `cid` 并发竞速即时取消、流式首片多 CDN 对冲、Standby 转正首帧看门狗与切视频详情耗时误报，Build 1109）
 - **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1109`。

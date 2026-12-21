@@ -1436,6 +1436,9 @@ enum PlayerScrubInteractionSource: String, Sendable {
     private func hasCurrentSurface(generation: Int) -> Bool {
         surfaceAttachmentGeneration == generation && surfaceView != nil
     }
+    private func canPreparePlayback() -> Bool {
+        !isTerminated && hasPlaybackActivationAuthority && allowsPlaybackInCurrentApplicationState
+    }
     private func canActivatePlayback() -> Bool {
         !isTerminated && surfaceView != nil && hasPlaybackActivationAuthority && allowsPlaybackInCurrentApplicationState
     }
@@ -2201,7 +2204,7 @@ enum PlayerScrubInteractionSource: String, Sendable {
     var standbyPreviewAVPlayer: AVPlayer? { engine.danmakuSyncPlayer }
     var currentBufferAheadSeconds: TimeInterval { engine.currentBufferAheadSeconds }
     /// Silently preloads and decodes the standby next video offscreen without activating audio focus or NowPlaying.
-    func prepareForStandbyPrewarm() {
+    func prepareForStandbyPrewarm(priority: TaskPriority = .utility) {
         guard !isTerminated, !engine.hasMedia, mediaPreparationTask == nil else { return }
         let hasPlayableSource =
             playbackContentMode == .audioOnly ? streamSource.audioURL != nil : streamSource.videoURL != nil
@@ -2218,7 +2221,7 @@ enum PlayerScrubInteractionSource: String, Sendable {
         mediaPreparationGeneration &+= 1
         let preparationGeneration = mediaPreparationGeneration
         let preparationSource = streamSourceForPreparation()
-        mediaPreparationTask = Task(priority: .utility) { [weak self] in
+        mediaPreparationTask = Task(priority: priority) { [weak self] in
             guard let self else { return }
             do {
                 try await self.engine.prepare(source: preparationSource)
@@ -2232,8 +2235,22 @@ enum PlayerScrubInteractionSource: String, Sendable {
                     self.isStandbyReady = true
                     self.isPreparing = false
                 } else if ActivePlaybackCoordinator.shared.isActive(self) {
+                    self.prepareElapsedMilliseconds = self.elapsedMilliseconds()
                     if self.wantsAutoplay {
-                        self.startPreparedPlayback()
+                        if self.canActivatePlayback() {
+                            self.startPreparedPlayback()
+                        } else {
+                            self.isPreparing = false
+                            self.isBuffering = false
+                            self.isPlaying = true
+                            self.playbackPhase = .waitingForFirstFrame
+                            self.loadingProgress = max(self.loadingProgress, 0.78)
+                            self.engine.setTemporaryAudioSuppressed(self.surfaceView == nil)
+                            self.engine.play()
+                            self.engine.setPlaybackRate(self.playbackRate.rawValue)
+                            self.refreshPlaybackState()
+                            self.schedulePlaybackRecoveryWatchdog(reason: .firstFrame)
+                        }
                     } else {
                         self.engine.setTemporaryAudioSuppressed(false)
                         self.isPreparing = false
@@ -3649,12 +3666,19 @@ enum PlayerScrubInteractionSource: String, Sendable {
     private func prepareMediaAndPlay() {
         guard !isTerminated else { return }
         guard mediaPreparationTask == nil else { return }
+        let hadSurfaceAtPrepareStart = surfaceView != nil
         let baselineSurfaceGeneration = surfaceAttachmentGeneration
-        guard canActivatePlayback(generation: baselineSurfaceGeneration) else { return }
+        guard hadSurfaceAtPrepareStart
+            ? canActivatePlayback(generation: baselineSurfaceGeneration)
+            : canPreparePlayback()
+        else { return }
         isPreparing = true
         loadingProgress = max(loadingProgress, 0.12)
         playbackPhase = .preparing
         recoveryAttemptCount = 0
+        if !hadSurfaceAtPrepareStart {
+            engine.setTemporaryAudioSuppressed(true)
+        }
         PlayerMetricsLog.logger.info(
             "prepareRequested id=\(self.metricsID, privacy: .public) elapsedMs=\(PlayerMetricsLog.elapsedMilliseconds(since: self.metricsStartTime), format: .fixed(precision: 1), privacy: .public)"
         )
@@ -3692,8 +3716,11 @@ enum PlayerScrubInteractionSource: String, Sendable {
                     }
                 }
                 try await self.engine.prepare(source: effectivePreparationSource)
+                let stillEligible = hadSurfaceAtPrepareStart
+                    ? self.canActivatePlayback(generation: baselineSurfaceGeneration)
+                    : self.canPreparePlayback()
                 guard !Task.isCancelled, !self.isTerminated, preparationGeneration == self.mediaPreparationGeneration,
-                    self.canActivatePlayback(generation: baselineSurfaceGeneration) else {
+                    stillEligible else {
                     self.clearMediaPreparationTaskIfCurrent(preparationGeneration)
                     return }
                 PlayerMetricsLog.logger.info(
@@ -3705,20 +3732,28 @@ enum PlayerScrubInteractionSource: String, Sendable {
                 self.clearMediaPreparationTaskIfCurrent(preparationGeneration)
                 self.loadingProgress = max(self.loadingProgress, 0.72)
                 self.refreshSeamlessPlaybackHandoffResumeTarget()
-                let didApplyPendingResume = self.applyPendingStartupResumeIfPossible()
-                if didApplyPendingResume {
-                    // A cloud/local resume arrived while the engine was preparing.
-                } else if self.startupResumePolicy == .immediate { self.applyImmediateResumeTimeIfNeeded() }
-                if self.wantsAutoplay {
-                    if !didApplyPendingResume { self.startPreparedPlayback() }
+                if self.canActivatePlayback() {
+                    let didApplyPendingResume = self.applyPendingStartupResumeIfPossible()
+                    if didApplyPendingResume {
+                        // A cloud/local resume arrived while the engine was preparing.
+                    } else if self.startupResumePolicy == .immediate { self.applyImmediateResumeTimeIfNeeded() }
+                    if self.wantsAutoplay {
+                        if !didApplyPendingResume { self.startPreparedPlayback() }
+                    } else {
+                        self.isPreparing = false
+                        self.refreshPlaybackState()
+                    }
                 } else {
                     self.isPreparing = false
                     self.refreshPlaybackState()
                 }
                 signpostMessage = "id=\(self.metricsID) success elapsed=\(self.elapsedMessage())"
             } catch {
+                let stillEligible = hadSurfaceAtPrepareStart
+                    ? self.canActivatePlayback(generation: baselineSurfaceGeneration)
+                    : self.canPreparePlayback()
                 guard !Task.isCancelled, !self.isTerminated, preparationGeneration == self.mediaPreparationGeneration,
-                    self.canActivatePlayback(generation: baselineSurfaceGeneration) else {
+                    stillEligible else {
                     self.clearMediaPreparationTaskIfCurrent(preparationGeneration)
                     return }
                 PlayerMetricsLog.logger.error(
@@ -4252,6 +4287,10 @@ enum PlayerScrubInteractionSource: String, Sendable {
     }
     private func schedulePendingEngineFirstFrameConsumptionIfNeeded(generation: Int) {
         guard pendingEngineFirstFrameTime != nil else { return }
+        if !isTerminated, hasCurrentSurface(generation: generation), engine.hasMedia, errorMessage == nil {
+            consumePendingEngineFirstFrameIfPossible()
+            return
+        }
         Task { @MainActor [weak self] in
             await Task.yield()
             guard let self, !self.isTerminated, self.hasCurrentSurface(generation: generation) else { return }
@@ -4260,10 +4299,18 @@ enum PlayerScrubInteractionSource: String, Sendable {
     }
     private func schedulePlaybackActivationAfterSurfaceAttachIfNeeded(generation: Int) {
         guard wantsAutoplay else { return }
-        if isLiveStream, engine.hasMedia, hasCurrentSurface(generation: generation),
+        if engine.hasMedia, hasCurrentSurface(generation: generation),
             errorMessage == nil, ActivePlaybackCoordinator.shared.isActive(self)
         {
-            startPreparedPlayback()
+            if !hasPresentedPlayback {
+                let didApplyPendingResume = applyPendingStartupResumeIfPossible()
+                if !didApplyPendingResume {
+                    if startupResumePolicy == .immediate { applyImmediateResumeTimeIfNeeded() }
+                    startPreparedPlayback()
+                }
+            } else {
+                startPreparedPlayback()
+            }
             return
         }
         Task { @MainActor [weak self] in

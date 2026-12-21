@@ -3568,10 +3568,19 @@ struct LocalHLSBridge: Sendable {
             metricsID: metricsID,
             "videoSeg0StreamPrefetch=started bytes=\(firstVideo.range.length) host=\(selectedURL.host ?? "-")")
     }
-    private nonisolated static func startupWarmRanges(initialization: HTTPByteRange, references: [SIDXParser.Reference])
-        -> [HTTPByteRange] {
+    nonisolated static func startupWarmRanges(
+        initialization: HTTPByteRange,
+        references: [SIDXParser.Reference],
+        isVideo: Bool = true,
+        environment: PlaybackEnvironment = .current
+    ) -> [HTTPByteRange] {
         var ranges = [initialization]
-        ranges += references.prefix(1).map(\.range)
+        if let first = references.first,
+            HLSStartupFirstSegmentPrefetchPolicy.shouldPrefetchFirstSegment(
+                range: first.range, isVideo: isVideo, environment: environment)
+        {
+            ranges.append(first.range)
+        }
         return ranges
     }
     private nonisolated static func warmRanges(
@@ -4135,6 +4144,7 @@ struct LocalHLSBridge: Sendable {
             await warmRanges(warmRanges(
                     initialization: initialization, references: renditionResult.rendition.references,
                     mediaTimeOffset: renditionResult.rendition.mediaTimeOffset,
+                    isVideo: track.mediaType.isVideo,
                     includeExtraVideoSegment: track.mediaType.isVideo, around: playbackTime), from: sourceURLs,
                 headers: headers, strategy: strategy.fetchStrategy, delayStepNanoseconds: 0)
             return true
@@ -4142,9 +4152,9 @@ struct LocalHLSBridge: Sendable {
     }
     private nonisolated static func warmRanges(
         initialization: HTTPByteRange, references: [SIDXParser.Reference], mediaTimeOffset: TimeInterval,
-        includeExtraVideoSegment: Bool, around playbackTime: TimeInterval?) -> [HTTPByteRange] {
+        isVideo: Bool, includeExtraVideoSegment: Bool, around playbackTime: TimeInterval?) -> [HTTPByteRange] {
         guard let playbackTime, playbackTime.isFinite, playbackTime > 0 else {
-            return startupWarmRanges(initialization: initialization, references: references)
+            return startupWarmRanges(initialization: initialization, references: references, isVideo: isVideo)
         }
         guard !references.isEmpty else { return [initialization] }
         let targetTime = max(0, playbackTime + mediaTimeOffset)

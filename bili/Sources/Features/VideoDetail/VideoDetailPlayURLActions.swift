@@ -191,15 +191,17 @@ extension VideoDetailViewModel {
         #endif
         var deferredPlayableFallback: VideoDetailPlayURLFallback?
         do {
-            let preferredQuality = adaptiveStartupPreferredQuality
-            let targetPreferredQuality = targetPlaybackPreferredQuality
-            let cdnPreference = libraryStore.effectivePlaybackCDNPreference
-            trackBackgroundTask(
-                Task(priority: .utility) {
-                    await VideoPreloadCenter.shared.updatePlaybackPreferences(
-                        preferredQuality: preferredQuality, targetPreferredQuality: targetPreferredQuality,
-                        cdnPreference: cdnPreference)
-                })
+            if !(playbackOptions.usesStartupCaches && mode.allowsStartupCache) {
+                let preferredQuality = adaptiveStartupPreferredQuality
+                let targetPreferredQuality = targetPlaybackPreferredQuality
+                let cdnPreference = libraryStore.effectivePlaybackCDNPreference
+                trackBackgroundTask(
+                    Task(priority: .utility) {
+                        await VideoPreloadCenter.shared.updatePlaybackPreferences(
+                            preferredQuality: preferredQuality, targetPreferredQuality: targetPreferredQuality,
+                            cdnPreference: cdnPreference)
+                    })
+            }
             if let cachedMessage = await resolveCachedPlayURLForStartup(
                 cid: cid, page: pageNumber, mode: mode, deferredFallback: &deferredPlayableFallback)
             {
@@ -245,31 +247,37 @@ extension VideoDetailViewModel {
         guard playbackOptions.usesStartupCaches, mode.allowsStartupCache else { return nil }
         let bvid = detail.bvid
         let quality = adaptiveStartupPreferredQuality
-        if let pendingData = await VideoPreloadCenter.shared.cachedOrPendingPlayURL(
-            for: bvid, cid: cid, page: page, waitsForPending: true, preferredQuality: quality,
-            maximumPendingWait: PlaybackEnvironment.current.preferredPlayURLStartupGrace),
-            let msg = await resolveStartupCachedPlayURLCandidate(
-                pendingData, cid: cid, page: page, mode: mode, cacheKind: "PendingCache",
-                fallbackSource: "pendingCacheFallbackAfterNetworkFailure", loadedSource: "pendingCache",
-                loadedSignpost: "bvid=\(bvid) pending cache", deferredFallback: &deferredFallback)
-        {
-            return msg
+        let lookup = await VideoPreloadCenter.shared.resolveStartupPlayURL(
+            for: detail, cid: cid, page: page, preferredQuality: quality,
+            targetPreferredQuality: targetPlaybackPreferredQuality,
+            cdnPreference: libraryStore.effectivePlaybackCDNPreference,
+            waitsForPending: true,
+            maximumPendingWait: PlaybackEnvironment.current.preferredPendingPlayURLJoinGrace)
+        if let primary = lookup.primary {
+            let (cacheKind, fallbackSource, loadedSource, loadedSignpost): (String, String, String, String) =
+                switch primary.kind {
+                case .cache:
+                    ("Cache", "cacheFallbackAfterNetworkFailure", "cache", "bvid=\(bvid) cached")
+                case .pendingCache:
+                    ("PendingCache", "pendingCacheFallbackAfterNetworkFailure", "pendingCache",
+                        "bvid=\(bvid) pending cache")
+                case .playableCache:
+                    ("PlayableCache", "playableCacheFallbackAfterNetworkFailure", "playableCache",
+                        "bvid=\(bvid) playable cache")
+                }
+            if let msg = await resolveStartupCachedPlayURLCandidate(
+                primary.data, cid: cid, page: page, mode: mode, cacheKind: cacheKind,
+                fallbackSource: fallbackSource, loadedSource: loadedSource,
+                loadedSignpost: loadedSignpost, deferredFallback: &deferredFallback)
+            {
+                return msg
+            }
         }
-        if let playableData = await VideoPreloadCenter.shared.cachedPlayablePlayURL(
-            for: bvid, cid: cid, page: page, preferredQuality: quality),
+        if let playableData = lookup.playableFallback,
             let msg = await resolveStartupCachedPlayURLCandidate(
                 playableData, cid: cid, page: page, mode: mode, cacheKind: "PlayableCache",
                 fallbackSource: "playableCacheFallbackAfterNetworkFailure", loadedSource: "playableCache",
                 loadedSignpost: "bvid=\(bvid) playable cache", deferredFallback: &deferredFallback)
-        {
-            return msg
-        }
-        if let storedData = await VideoPreloadCenter.shared.cachedOrPendingPlayURL(
-            for: bvid, cid: cid, page: page, waitsForPending: false, preferredQuality: quality),
-            let msg = await resolveStartupCachedPlayURLCandidate(
-                storedData, cid: cid, page: page, mode: mode, cacheKind: "Cache",
-                fallbackSource: "cacheFallbackAfterNetworkFailure", loadedSource: "cache",
-                loadedSignpost: "bvid=\(bvid) cached", deferredFallback: &deferredFallback)
         {
             return msg
         }
@@ -407,8 +415,11 @@ extension VideoDetailViewModel {
         }
         let postStageStart = CACurrentMediaTime()
         let resumeTime = consumePendingPlaybackHistoryResumeTime(for: cid)
-        scheduleSelectedStartupPackageWarmupBeforeFirstFrame(
-            selectedVariant, targetVariant: selectedVariant, cid: cid, page: page)
+        let hasReusableStandby = cid.map { VideoPlaybackStandbyPool.shared.hasReusableEntry(bvid: bvid, cid: $0) } ?? false
+        if !hasReusableStandby {
+            scheduleSelectedStartupPackageWarmupBeforeFirstFrame(
+                selectedVariant, targetVariant: selectedVariant, cid: cid, page: page)
+        }
         let afterEarlyWarmup = CACurrentMediaTime()
         scheduleSelectedStartupPackageWarmupAfterFirstFrame(selectedVariant, cid: cid, page: page)
         await waitForStartupPackageWarmupBeforePlayerCreationIfNeeded(

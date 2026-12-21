@@ -1171,13 +1171,9 @@ struct RootTabView: View {
         let allowsCloudHistoryPrefetch =
             video.aid.map { $0 > 0 } == true && !dependencies.libraryStore.incognitoModeEnabled
         let preloadTask = Task.detached(priority: .userInitiated) {
-            await VideoPreloadCenter.shared.updatePlaybackPreferences(
-                preferredQuality: preferredQuality, cdnPreference: cdnPreference)
-            await VideoPreloadCenter.shared.prioritizePlayback(for: video)
-            await VideoPreloadCenter.shared.preloadPlayInfo(
+            await VideoPreloadCenter.shared.beginFocusedPlaybackPreload(
                 video, api: api, preferredQuality: preferredQuality, cdnPreference: cdnPreference,
-                priority: .userInitiated, warmsMedia: true, mediaWarmupMode: .full, mediaWarmupDelay: 0,
-                preloadSource: "manual")
+                warmsMedia: true, mediaWarmupMode: .full, mediaWarmupDelay: 0, preloadSource: "manual")
             if allowsCloudHistoryPrefetch, let aid = video.aid {
                 await VideoPreloadCenter.shared.prefetchCloudHistoryProgress(aid: aid, api: api)
             }

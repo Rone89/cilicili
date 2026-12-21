@@ -1398,7 +1398,7 @@ struct VideoDetailView: View {
                     }
             } initialContent: {
                 if portraitFeed != nil {
-                    PortraitFeedInitialContent(video: resolvedSeed).task { configureInitial() }
+                    PortraitFeedInitialContent(video: resolvedSeed).onAppear { configureInitial() }
                 } else {
                     VideoDetailInitialContent(
                         seedVideo: resolvedSeed, selectedContentTab: $presentationState.selectedContentTab,
@@ -1420,7 +1420,7 @@ struct VideoDetailView: View {
                             userInterfaceIdiom: UIDevice.current.userInterfaceIdiom)
                     )
                     .ignoresSafeArea(.container, edges: .trailing)
-                    .playbackUnderTransparentNavigationBar(usesTransparentNavigationBar).task { configureInitial() }
+                    .playbackUnderTransparentNavigationBar(usesTransparentNavigationBar).onAppear { configureInitial() }
                 }
             }.environment(\.videoDetailHasOuterBottomBar, true).modifier(
                 VideoDetailBottomToolbarModifier(
@@ -1483,7 +1483,7 @@ struct VideoDetailView: View {
             returnsToPortraitSwipeFeedOnPop: returnsToPortraitSwipeFeedOnPop,
             initialPortraitDetailResumeTime: initialPortraitDetailResumeTime)
         if let vm = holder.viewModel, vm.state == .idle {
-            Task { await vm.load() }
+            Task(priority: .userInitiated) { await vm.load() }
         }
     }
     private func clearPerformanceTestCache(bvid: String, mediaURLs: Set<String>) {

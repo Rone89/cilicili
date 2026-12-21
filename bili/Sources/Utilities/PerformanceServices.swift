@@ -16,6 +16,15 @@ enum VideoStartupPackageWarmupWaitResult: String, Sendable {
     case ready, timeout, missing, deferred
 }
 
+nonisolated enum VideoStartupPlayURLCacheKind: Sendable {
+    case pendingCache, playableCache, cache
+}
+
+nonisolated struct VideoStartupPlayURLCacheLookup: Sendable {
+    let primary: (data: PlayURLData, kind: VideoStartupPlayURLCacheKind)?
+    let playableFallback: PlayURLData?
+}
+
 actor VideoPreloadCenter {
     static let shared = VideoPreloadCenter()
     private let maxConcurrentPreloads = 4
@@ -893,6 +902,50 @@ actor VideoPreloadCenter {
             if let entry = playURLCache[key], entry.data.hasPlayableStreamPayload { return entry.data }
         }
         return nil
+    }
+    func beginFocusedPlaybackPreload(
+        _ video: VideoItem, api: BiliAPIClient, preferredQuality: Int?,
+        targetPreferredQuality: Int? = nil, cdnPreference: PlaybackCDNPreference = .automatic,
+        warmsMedia: Bool = true, mediaWarmupMode: VideoPreloadMediaWarmupMode = .full,
+        mediaWarmupDelay: TimeInterval = 0, preloadSource: String = "manual"
+    ) {
+        updatePlaybackPreferences(
+            preferredQuality: preferredQuality, targetPreferredQuality: targetPreferredQuality,
+            cdnPreference: cdnPreference)
+        prioritizePlayback(for: video)
+        preloadPlayInfo(
+            video, api: api, preferredQuality: preferredQuality,
+            targetPreferredQuality: targetPreferredQuality, cdnPreference: cdnPreference,
+            priority: .userInitiated, warmsMedia: warmsMedia, mediaWarmupMode: mediaWarmupMode,
+            mediaWarmupDelay: mediaWarmupDelay, preloadSource: preloadSource)
+    }
+    func resolveStartupPlayURL(
+        for video: VideoItem, cid: Int, page: Int?, preferredQuality: Int?,
+        targetPreferredQuality: Int?, cdnPreference: PlaybackCDNPreference,
+        waitsForPending: Bool, maximumPendingWait: UInt64?
+    ) async -> VideoStartupPlayURLCacheLookup {
+        updatePlaybackPreferences(
+            preferredQuality: preferredQuality, targetPreferredQuality: targetPreferredQuality,
+            cdnPreference: cdnPreference)
+        prioritizePlayback(for: video)
+        let bvid = video.bvid
+        if let cached = cachedPlayURL(for: bvid, cid: cid, page: page, preferredQuality: preferredQuality),
+            preferredQuality.map({ !cached.shouldRefetchForPreferredQuality($0) }) ?? true
+        {
+            return VideoStartupPlayURLCacheLookup(primary: (cached, .cache), playableFallback: nil)
+        }
+        if waitsForPending,
+            let pending = await cachedOrPendingPlayURL(
+                for: bvid, cid: cid, page: page, waitsForPending: true,
+                preferredQuality: preferredQuality, maximumPendingWait: maximumPendingWait)
+        {
+            let playable = cachedPlayablePlayURL(for: bvid, cid: cid, page: page, preferredQuality: preferredQuality)
+            return VideoStartupPlayURLCacheLookup(primary: (pending, .pendingCache), playableFallback: playable)
+        }
+        if let playable = cachedPlayablePlayURL(for: bvid, cid: cid, page: page, preferredQuality: preferredQuality) {
+            return VideoStartupPlayURLCacheLookup(primary: (playable, .playableCache), playableFallback: nil)
+        }
+        return VideoStartupPlayURLCacheLookup(primary: nil, playableFallback: nil)
     }
     func cachedOrPendingPlayURL(for bvid: String, cid: Int, page: Int?) async -> PlayURLData? {
         await cachedOrPendingPlayURL(for: bvid, cid: cid, page: page, waitsForPending: true)

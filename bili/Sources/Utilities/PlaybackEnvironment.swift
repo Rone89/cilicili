@@ -66,6 +66,15 @@ nonisolated struct PlaybackEnvironment: Sendable {
         case .cellular, .constrained: 80_000_000
         }
     }
+    /// Longer join window for an already-in-flight press/tap `VideoPreloadCenter` PlayURL task so we do not
+    /// discard a 90%-finished ~200ms request at 180ms only to pay a full second RTT.
+    nonisolated var preferredPendingPlayURLJoinGrace: UInt64 {
+        switch networkClass {
+        case .wifi: 420_000_000
+        case .unknown: 300_000_000
+        case .cellular, .constrained: 220_000_000
+        }
+    }
     nonisolated var preferredCloudHistoryStartupGrace: UInt64 {
         switch networkClass {
         case .wifi: 150_000_000
