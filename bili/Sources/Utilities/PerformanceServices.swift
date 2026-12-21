@@ -104,12 +104,17 @@ actor VideoPreloadCenter {
         let highestPlayable = playableVariants.map(\.quality).max() ?? 0
         return !(preferredQuality > highestPlayable && playableVariants.allSatisfy(\.isProgressiveFastStart))
     }
+    nonisolated static func allowsMetadataOnlyPreload(environment: PlaybackEnvironment = .current) -> Bool {
+        !environment.shouldPreferConservativePlayback
+            || LocalHLSBridge.allowsCellularStartupTailRescue(environment: environment)
+    }
     func preloadPlayInfo(_ video: VideoItem, api: BiliAPIClient, preferredQuality: Int?,
         targetPreferredQuality: Int? = nil, cdnPreference: PlaybackCDNPreference = .automatic,
         priority: TaskPriority = .utility, warmsMedia: Bool = false,
         mediaWarmupMode: VideoPreloadMediaWarmupMode = .full, mediaWarmupDelay: TimeInterval = 0,
         relatedPrefetchID: String? = nil, preloadSource: String = "other") {
-        guard warmsMedia || !PlaybackEnvironment.current.shouldPreferConservativePlayback || priority == .userInitiated
+        let environment = PlaybackEnvironment.current
+        guard warmsMedia || Self.allowsMetadataOnlyPreload(environment: environment) || priority == .userInitiated
         else {
             #if DEBUG
                 if let relatedPrefetchID {

@@ -215,6 +215,7 @@ nonisolated enum DynamicVisibleDetailPrewarmPolicy {
     static let maxDetailPrewarmPerStop = 4
     static let visiblePrewarmStepSpacingNanoseconds: UInt64 = 180_000_000
     static let maxVisiblePlayURLPrewarmedPerFeed = 12
+    static let maxVisiblePlayURLPrewarmedPerFeedCellular = 4
     static let maxVisibleRoutePlanPrewarmedPerFeed = 6
     static let maxVisiblePlayURLPrewarmPerStop = 2
     static let debounceNanoseconds: UInt64 = 250_000_000
@@ -229,7 +230,11 @@ nonisolated enum DynamicVisibleDetailPrewarmPolicy {
     }
 
     static func maxVisiblePlayURLPrewarmedCount(for environment: PlaybackEnvironment) -> Int {
-        environment.shouldPreferConservativePlayback ? 0 : maxVisiblePlayURLPrewarmedPerFeed
+        if !environment.shouldPreferConservativePlayback { return maxVisiblePlayURLPrewarmedPerFeed }
+        if LocalHLSBridge.allowsCellularStartupTailRescue(environment: environment) {
+            return maxVisiblePlayURLPrewarmedPerFeedCellular
+        }
+        return 0
     }
 
     static func debounceNanoseconds(for environment: PlaybackEnvironment) -> UInt64 {

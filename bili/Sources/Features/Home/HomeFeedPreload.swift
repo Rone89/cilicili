@@ -247,13 +247,13 @@ struct HomeFeedImageLookaheadRequest: Equatable {
         let index: Int
     }
     private static let stableVisiblePreloadDelayNanoseconds: UInt64 = 250_000_000
-    private static let cellularStableVisiblePreloadDelayNanoseconds: UInt64 = 450_000_000
+    private static let cellularStableVisiblePreloadDelayNanoseconds: UInt64 = 320_000_000
     private static let stableVisibleSecondaryStaggerNanoseconds: UInt64 = 120_000_000
     private static let stableVisiblePreloadLimit = 24
     private static let cellularStableVisiblePreloadLimit = 6
     private static let stableVisibleRoutePlanLimit = 12
     private static let stableVisibleViewportBatchLimit = 4
-    private static let cellularStableVisibleViewportBatchLimit = 1
+    private static let cellularStableVisibleViewportBatchLimit = 2
     private static let pressedPreloadCooldown: CFTimeInterval = 2.0
     private static let initialFullPreloadCardCount = 2
 

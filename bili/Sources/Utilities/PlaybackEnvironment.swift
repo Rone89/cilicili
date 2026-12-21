@@ -54,7 +54,8 @@ nonisolated struct PlaybackEnvironment: Sendable {
         switch networkClass {
         case .wifi: shouldPreferConservativePlayback ? 0.10 : 0.06
         case .unknown: shouldPreferConservativePlayback ? 0.12 : 0.08
-        case .cellular, .constrained: 0.14
+        case .cellular: (isLowPowerModeEnabled || isThermallyConstrained) ? 0.14 : 0.09
+        case .constrained: 0.14
         }
     }
     nonisolated var highRateForwardBufferDuration: TimeInterval { shouldPreferConservativePlayback ? 10.0 : 18.0 }
@@ -67,12 +68,13 @@ nonisolated struct PlaybackEnvironment: Sendable {
         }
     }
     /// Longer join window for an already-in-flight press/tap `VideoPreloadCenter` PlayURL task so we do not
-    /// discard a 90%-finished ~200ms request at 180ms only to pay a full second RTT.
+    /// discard a 90%-finished ~200ms (Wi-Fi) / ~360ms (Cellular) request only to pay a full second RTT.
     nonisolated var preferredPendingPlayURLJoinGrace: UInt64 {
         switch networkClass {
         case .wifi: 420_000_000
         case .unknown: 300_000_000
-        case .cellular, .constrained: 220_000_000
+        case .cellular: 520_000_000
+        case .constrained: 260_000_000
         }
     }
     nonisolated var preferredCloudHistoryStartupGrace: UInt64 {

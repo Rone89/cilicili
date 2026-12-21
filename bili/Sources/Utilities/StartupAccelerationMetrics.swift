@@ -205,8 +205,12 @@ nonisolated enum StartupAccelerationReportBuilder {
         lines.append("")
         lines.append("[预解码池 VideoPlaybackStandbyPool]")
         let standbyRate = standby.hitRatePercent.map { "\($0)%" } ?? "-"
+        let hasRecordedSessions = stages.contains { $0.sampleCount > 0 }
+        let restartNote =
+            (standby.totalConsumeAttempts == 0 && standby.prewarmStarted == 0 && hasRecordedSessions)
+            ? " [注: 进程重启后本轮尚无新起播，上方耗时含持久化历史样本]" : ""
         lines.append(
-            "- 命中率=\(standbyRate) (命中=\(standby.hit) 空=\(standby.missEmpty) 过期=\(standby.missExpired) 不匹配=\(standby.missMismatch) 驱逐=\(standby.evicted) 跳过=\(standby.rejectedByPolicy) 启动=\(standby.prewarmStarted))")
+            "- 命中率=\(standbyRate) (命中=\(standby.hit) 空=\(standby.missEmpty) 过期=\(standby.missExpired) 不匹配=\(standby.missMismatch) 驱逐=\(standby.evicted) 跳过=\(standby.rejectedByPolicy) 启动=\(standby.prewarmStarted))\(restartNote)")
         lines.append("")
         lines.append("[SWR 本地磁盘快照命中率]")
         for item in snapshots {

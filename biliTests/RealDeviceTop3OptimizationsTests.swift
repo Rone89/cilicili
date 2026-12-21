@@ -84,7 +84,8 @@ final class RealDeviceTop3OptimizationsTests: XCTestCase {
         let cellularPolicy = HLSRemoteByteRangeRequestPolicy.bootstrapFetchPolicy(
             urlCount: 3, environment: normalCellular)
         XCTAssertTrue(cellularPolicy.fetchStrategy.isFastFallback)
-        XCTAssertEqual(cellularPolicy.remoteRequestPolicy.firstFallbackDelayNanoseconds, 220_000_000)
+        XCTAssertEqual(cellularPolicy.remoteRequestPolicy.firstFallbackDelayNanoseconds, 130_000_000)
+        XCTAssertEqual(cellularPolicy.remoteRequestPolicy.additionalFallbackDelayNanoseconds, 120_000_000)
         XCTAssertEqual(cellularPolicy.remoteRequestPolicy.smallRangeTimeout, 2.8, accuracy: 0.001)
         XCTAssertEqual(cellularPolicy.remoteRequestPolicy.largeRangeTimeout, 4.0, accuracy: 0.001)
         XCTAssertEqual(cellularPolicy.remoteRequestPolicy.attempts, 1)

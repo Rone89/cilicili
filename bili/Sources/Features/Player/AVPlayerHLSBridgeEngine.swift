@@ -3780,6 +3780,11 @@ struct LocalHLSBridge: Sendable {
             && !environment.isLowPowerModeEnabled
             && !environment.isThermallyConstrained
     }
+    nonisolated static func startupHedgeDelayNanoseconds(
+        for environment: PlaybackEnvironment = .current
+    ) -> UInt64 {
+        LocalHLSProxyServer.startupHedgeDelayNanoseconds(for: environment)
+    }
     nonisolated static func shouldHedgeStartupRange(
         path: String, sourceURLCount: Int, environment: PlaybackEnvironment, startupMediaHedgeActive: Bool
     ) -> Bool {
@@ -6373,13 +6378,19 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
         let threshold: Double = path.contains("/segment-0.m4s") ? 2_200 : 2_800
         return elapsedMilliseconds >= threshold && kilobytesPerSecond < 768
     }
-    nonisolated private static var startupHedgeDelayNanoseconds: UInt64 {
-        switch PlaybackEnvironment.current.networkClass {
+    nonisolated fileprivate static func startupHedgeDelayNanoseconds(
+        for environment: PlaybackEnvironment = .current
+    ) -> UInt64 {
+        switch environment.networkClass {
         case .wifi: return 260_000_000
-        case .cellular: return 520_000_000
+        case .cellular: return (environment.isLowPowerModeEnabled || environment.isThermallyConstrained)
+            ? 520_000_000 : 320_000_000
         case .constrained: return 620_000_000
         case .unknown: return 320_000_000
         }
+    }
+    nonisolated private static var startupHedgeDelayNanoseconds: UInt64 {
+        startupHedgeDelayNanoseconds(for: .current)
     }
     nonisolated private static func isMediaSegmentPath(_ path: String) -> Bool {
         path.contains("/segment-") && path.hasSuffix(".m4s")

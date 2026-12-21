@@ -304,10 +304,10 @@ final class VideoStartupP0OptimizationTests: XCTestCase {
         XCTAssertEqual(HomeFeedPreloadActions.stableVisibleRoutePlanLimit(for: wifiEnv), 12)
         XCTAssertEqual(HomeFeedPreloadActions.stableVisibleRoutePlanLimit(for: cellEnv), 0)
         XCTAssertEqual(HomeFeedPreloadActions.stableVisibleViewportBatchLimit(for: wifiEnv), 4)
-        XCTAssertEqual(HomeFeedPreloadActions.stableVisibleViewportBatchLimit(for: cellEnv), 1)
+        XCTAssertEqual(HomeFeedPreloadActions.stableVisibleViewportBatchLimit(for: cellEnv), 2)
         XCTAssertEqual(HomeFeedPreloadActions.stableVisibleViewportBatchLimit(for: constrainedEnv), 0)
         XCTAssertEqual(HomeFeedPreloadActions.stableVisiblePreloadDelayNanoseconds(for: wifiEnv), 250_000_000)
-        XCTAssertEqual(HomeFeedPreloadActions.stableVisiblePreloadDelayNanoseconds(for: cellEnv), 450_000_000)
+        XCTAssertEqual(HomeFeedPreloadActions.stableVisiblePreloadDelayNanoseconds(for: cellEnv), 320_000_000)
     }
 
     func testPlayableFallbackDeadlineExperimentDefaultsEnabledAndRespectsOverride() {
@@ -765,7 +765,7 @@ final class VideoStartupP0OptimizationTests: XCTestCase {
             thermalPressure: .nominal)
 
         XCTAssertEqual(DynamicVisibleDetailPrewarmPolicy.maxVisiblePlayURLPrewarmedCount(for: wifiEnv), 12)
-        XCTAssertEqual(DynamicVisibleDetailPrewarmPolicy.maxVisiblePlayURLPrewarmedCount(for: cellEnv), 0)
+        XCTAssertEqual(DynamicVisibleDetailPrewarmPolicy.maxVisiblePlayURLPrewarmedCount(for: cellEnv), 4)
         XCTAssertEqual(DynamicVisibleDetailPrewarmPolicy.maxVisiblePlayURLPrewarmedCount(for: constrainedEnv), 0)
 
         XCTAssertTrue(
@@ -783,10 +783,18 @@ final class VideoStartupP0OptimizationTests: XCTestCase {
             DynamicVisibleDetailPrewarmPolicy.shouldAllowVisiblePlayURLPrewarm(
                 bvid: "BV1visCap", alreadyPrewarmed: [], prewarmedCount: 12, warmedInCurrentStop: 0,
                 environment: wifiEnv))
-        XCTAssertFalse(
+        XCTAssertTrue(
             DynamicVisibleDetailPrewarmPolicy.shouldAllowVisiblePlayURLPrewarm(
                 bvid: "BV1visCell", alreadyPrewarmed: [], prewarmedCount: 0, warmedInCurrentStop: 0,
                 environment: cellEnv))
+        XCTAssertFalse(
+            DynamicVisibleDetailPrewarmPolicy.shouldAllowVisiblePlayURLPrewarm(
+                bvid: "BV1visCellCap", alreadyPrewarmed: [], prewarmedCount: 4, warmedInCurrentStop: 0,
+                environment: cellEnv))
+        XCTAssertFalse(
+            DynamicVisibleDetailPrewarmPolicy.shouldAllowVisiblePlayURLPrewarm(
+                bvid: "BV1visConstrained", alreadyPrewarmed: [], prewarmedCount: 0, warmedInCurrentStop: 0,
+                environment: constrainedEnv))
 
         XCTAssertTrue(
             DynamicVisibleDetailPrewarmPolicy.shouldWarmRoutePlanForVisibleCard(
@@ -1001,10 +1009,15 @@ final class VideoStartupP0OptimizationTests: XCTestCase {
         let cellular = PlaybackEnvironment(
             networkClass: .cellular, isLowPowerModeEnabled: false, isThermallyConstrained: false, thermalPressure: .nominal)
 
+        let constrained = PlaybackEnvironment(
+            networkClass: .constrained, isLowPowerModeEnabled: false, isThermallyConstrained: false,
+            thermalPressure: .nominal)
+
         XCTAssertGreaterThan(wifi.preferredPendingPlayURLJoinGrace, wifi.preferredPlayURLStartupGrace)
         XCTAssertGreaterThanOrEqual(wifi.preferredPendingPlayURLJoinGrace, 400_000_000)
         XCTAssertGreaterThanOrEqual(unknown.preferredPendingPlayURLJoinGrace, 250_000_000)
-        XCTAssertGreaterThanOrEqual(cellular.preferredPendingPlayURLJoinGrace, 200_000_000)
+        XCTAssertGreaterThanOrEqual(cellular.preferredPendingPlayURLJoinGrace, 500_000_000)
+        XCTAssertLessThan(constrained.preferredPendingPlayURLJoinGrace, cellular.preferredPendingPlayURLJoinGrace)
     }
 
     @MainActor func testPreSurfaceVODPrepareStartsImmediatelyAndActivatesOnAttachSurface() async throws {
@@ -1301,5 +1314,33 @@ final class VideoStartupP0OptimizationTests: XCTestCase {
         XCTAssertTrue(
             VideoDetailViewModel.shouldScheduleEarlyPackageWarmupBeforePlayerCreation(
                 hasReusableStandby: false, willAutoplayImmediately: false))
+    }
+
+    func testCellularMetadataPreloadHedgeDelayAndStartupBufferPolicies() {
+        let wifi = PlaybackEnvironment(
+            networkClass: .wifi, isLowPowerModeEnabled: false, isThermallyConstrained: false, thermalPressure: .nominal)
+        let normalCellular = PlaybackEnvironment(
+            networkClass: .cellular, isLowPowerModeEnabled: false, isThermallyConstrained: false,
+            thermalPressure: .nominal)
+        let lowPowerCellular = PlaybackEnvironment(
+            networkClass: .cellular, isLowPowerModeEnabled: true, isThermallyConstrained: false,
+            thermalPressure: .nominal)
+        let constrained = PlaybackEnvironment(
+            networkClass: .constrained, isLowPowerModeEnabled: false, isThermallyConstrained: false,
+            thermalPressure: .nominal)
+
+        XCTAssertTrue(VideoPreloadCenter.allowsMetadataOnlyPreload(environment: wifi))
+        XCTAssertTrue(VideoPreloadCenter.allowsMetadataOnlyPreload(environment: normalCellular))
+        XCTAssertFalse(VideoPreloadCenter.allowsMetadataOnlyPreload(environment: lowPowerCellular))
+        XCTAssertFalse(VideoPreloadCenter.allowsMetadataOnlyPreload(environment: constrained))
+
+        XCTAssertEqual(LocalHLSBridge.startupHedgeDelayNanoseconds(for: wifi), 260_000_000)
+        XCTAssertEqual(LocalHLSBridge.startupHedgeDelayNanoseconds(for: normalCellular), 320_000_000)
+        XCTAssertEqual(LocalHLSBridge.startupHedgeDelayNanoseconds(for: lowPowerCellular), 520_000_000)
+        XCTAssertEqual(LocalHLSBridge.startupHedgeDelayNanoseconds(for: constrained), 620_000_000)
+
+        XCTAssertEqual(normalCellular.startupForwardBufferDuration, 0.09, accuracy: 0.001)
+        XCTAssertEqual(lowPowerCellular.startupForwardBufferDuration, 0.14, accuracy: 0.001)
+        XCTAssertEqual(constrained.startupForwardBufferDuration, 0.14, accuracy: 0.001)
     }
 }

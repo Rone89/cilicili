@@ -17,6 +17,27 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.3）
 
+### 本轮更新（2026-12-22：蜂窝起播专项优化 —— 解封蜂窝零视频流量 `PlayURL` 元信息预加载、修正蜂窝在途合并窗口、收紧 `init+sidx` 与首片 `seg-0` 蜂窝对冲延迟，Build 1116）
+- **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1116`。
+- **已实现改动**（针对 Build `1115` 首次在蜂窝网络下实测暴露出的 5 处蜂窝专属瓶颈：一是 `PerformanceServices.preloadPlayInfo` 在蜂窝保守模式下静默丢弃了 `HomeFeedPreload` 已排队的 6 条零媒体流量元信息预加载且动态页蜂窝可见流预加载被关停，导致全部 9 条起播落入 `[蜂窝网络/.../network]`；二是蜂窝 `preferredPendingPlayURLJoinGrace` 仅 `220ms`，短于蜂窝实际 `~360ms` RTT，导致在途请求被半路抛弃；三是蜂窝 `cellularStartupIndex` 备用源延迟 `220ms`、`seg-0` 对冲延迟 `520ms` 且起播缓冲偏高 `0.14s`，拖出 `Prepare P50=315ms / P90=523ms` 与 `Prepare→首帧 P50=487ms / P90=1476ms`）：
+  1. **解封正常蜂窝下的零媒体流量 `PlayURL` 元信息预加载**（`bili/Sources/Utilities/PerformanceServices.swift`、`bili/Sources/Features/Home/HomeFeedPreload.swift`、`bili/Sources/Features/Dynamic/DynamicViewModel.swift`）：
+     - `VideoPreloadCenter` 新增 `allowsMetadataOnlyPreload(environment:)`，对正常蜂窝（非低数据模式 `.constrained`、非省电、非高温降频）放行 `warmsMedia: false` 的轻量 `PlayURL` JSON 预加载（单条约 `2KB`，零视频流消耗），让首页已配置的 `6` 张可见卡真正生效；同时将首页蜂窝视口单批上限由 `1 → 2`、触发延迟由 `450ms → 320ms`。
+     - 动态页 `DynamicVisibleDetailPrewarmPolicy` 同步支持正常蜂窝最多 `4` 张可见卡的纯元信息 `PlayURL` 预热（`RoutePlan` 仍维持蜂窝关闭、`0` 媒体字节消耗）。
+  2. **修正倒挂的蜂窝在途 `PlayURL` 合并等待窗口与起播缓冲**（`bili/Sources/Utilities/PlaybackEnvironment.swift`）：
+     - 正常蜂窝 `preferredPendingPlayURLJoinGrace` 由 `220ms` 提升至 `520ms`（低数据模式 `.constrained` 维持 `260ms`），避免按压/点击已发起的 `~350ms` 蜂窝请求在 `220ms` 临界点被丢弃重发；
+     - 正常蜂窝 `startupForwardBufferDuration` 由 `0.14s` 收紧至 `0.09s`（省电/高温/低数据模式仍维持 `0.14s`），播中缓冲不变（`6s / 8s`）。
+  3. **收紧正常蜂窝 `init + sidx` 与首片 `seg-0` 尾延迟对冲阈值**（`bili/Sources/Features/Player/HLSRemoteRangeStreaming.swift`、`bili/Sources/Features/Player/AVPlayerHLSBridgeEngine.swift`）：
+     - `HLSRemoteByteRangeRequestPolicy.cellularStartupIndex` 将 `firstFallbackDelayNanoseconds / additionalFallbackDelayNanoseconds` 从 `220ms / 180ms` 收紧至 `130ms / 120ms`（主源 `< 130ms` 零额外请求，慢节点提早 `90–150ms` 救援）；
+     - `LocalHLSBridge.startupHedgeDelayNanoseconds(for:)` 将正常蜂窝 `seg-0` 对冲延迟从 `520ms` 收紧至 `320ms`（省电/高温维持 `520ms`，低数据模式维持 `620ms`，Wi-Fi 维持 `260ms`），主源快时零额外流量，慢节点提早 `200ms` 对冲切换。
+  4. **补齐跨重启报告提示**（`bili/Sources/Utilities/StartupAccelerationMetrics.swift`）：
+     - 当 `Standby` 尝试与启动数均为 `0` 而阶段耗时含持久化历史会话时，在报告中自动标注 `[注: 进程重启后本轮尚无新起播，上方耗时含持久化历史样本]`，避免跨重启读表误判。
+  5. **同步并新增回归单测**（`biliTests/RealDeviceTop3OptimizationsTests.swift`、`biliTests/VideoStartupP0OptimizationTests.swift`）：
+     - 同步蜂窝常量断言并新增 `testCellularMetadataPreloadHedgeDelayAndStartupBufferPolicies`，覆盖正常蜂窝/省电蜂窝/低数据模式/Wi-Fi 全矩阵。
+- **已验证结果**（共享 `Xcode-27` 缓存）：
+  - **单元测试**（`iPhone Duo`，iOS 27.1，`04780036-FD65-4893-BEC1-1401DD821C06`，串行无克隆）：9 组共 **153/153 PASSED**（`TEST_EXIT=0`，`** TEST SUCCEEDED **`，耗时 `4.27s`）：`VideoStartupP0OptimizationTests`（41/41）、`HLSPlaybackTransferSchedulerTests`（21/21）、`PlaybackStartupRequestSchedulingTests`（31/31）、`PlaybackRecoveryCoordinatorTests`（15/15）、`PlayerSpeedBoostPolicyTests`（12/12）、`RealDeviceTop3OptimizationsTests`（10/10）、`P0PerformanceAndDiagnosticsTests`（10/10）、`ActivePlaybackCoordinatorTests`（9/9）、`StartupResumeSeekOwnershipTests`（4/4）。
+  - **真机 Release 构建与无线安装**（`RCe2027`，`iPhone 18 Pro Max`，`00008160-001C311028434036`）：无签名 Release `iphoneos` 编译通过（`BUILD_EXIT=0`），使用 `~/Desktop/18pm证书`（`G933USCY46`）保留包名 `nsk-1695.v-team.cn` 重签并通过 `codesign --verify --deep --strict` 校验，已原地无线安装并拉起 `cilicili 2.2.3 (1116)`。
+- **待设备验收**：在真机 `RCe2027` 重置开发者诊断统计后，分别测试**蜂窝网络**与 **Wi-Fi** 两套场景，重点核查：① 蜂窝下首页/动态是否出现 `[cache] / [pendingCache]` 且 `PlayURL P50` 是否明显跌破 `364ms`；② 蜂窝 `Prepare`（对比 `315ms / 523ms`）与 `Prepare → 首帧`（对比 `487ms / 1476ms`）降幅；③ Wi-Fi 场景下 Build `1115` 改动带来的 `PlayURL / Prepare / Standby` 综合提升。
+
 ### 本轮更新（2026-12-21：根治 `VideoPreloadCenter` 权威缓存重发、消除 `playableCache` 420ms 空等与无 `cid` 556ms 网页阻塞、消除 `Standby` 竞态与首片 `seg-0` 带宽争抢，Build 1115）
 - **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1115`。
 - **已实现改动**（针对 Build `1114` 真机数据暴露的 5 处精确根因：`cachedPlayURLMissingPreferredQuality` 仍遗漏 `shouldRefetchForPreferredQuality` 导致 80% 非最高画质视频重复拉流、`resolveStartupPlayURL` 在已有可用 `playableCache` 时仍空等 `420ms` 超时、`preloadDetailAndPlayback` 在返回 `detail` 前阻塞等待慢网页抓取拖出 `556ms`、`openVideoPayload` 与 `VideoDetailLaunchPreheater` 在 `t = 0ms` 同时触发 `prewarmOnPress` 引发 Standby 50/50 竞态，以及 `HLSBridgeRoutePlanCache.prebuild` 硬编码 `.utility` 降级且 `applyPlayURLData` 在立即起播时仍派发争抢 `seg-0` 的 `warmStartupPackets`）：
@@ -35,7 +56,7 @@
 - **已验证结果**（共享 `Xcode-27` 缓存）：
   - **单元测试**（`iPhone Duo`，iOS 27.1，`04780036-FD65-4893-BEC1-1401DD821C06`，串行无克隆）：9 组共 **152/152 PASSED**（`TEST_EXIT=0`，`** TEST SUCCEEDED **`，耗时 `4.19s`）：`VideoStartupP0OptimizationTests`（40/40）、`HLSPlaybackTransferSchedulerTests`（21/21）、`PlaybackStartupRequestSchedulingTests`（31/31）、`PlaybackRecoveryCoordinatorTests`（15/15）、`PlayerSpeedBoostPolicyTests`（12/12）、`RealDeviceTop3OptimizationsTests`（10/10）、`P0PerformanceAndDiagnosticsTests`（10/10）、`ActivePlaybackCoordinatorTests`（9/9）、`StartupResumeSeekOwnershipTests`（4/4）。
   - **真机 Release 构建与无线安装**（`RCe2027`，`iPhone 18 Pro Max`，`00008160-001C311028434036`）：无签名 Release `iphoneos` 编译通过（`BUILD_EXIT=0`），使用 `~/Desktop/18pm证书`（`G933USCY46`）保留包名 `nsk-1695.v-team.cn` 重签并通过 `codesign --verify --deep --strict` 校验，已原地无线安装并拉起 `cilicili 2.2.3 (1115)`。
-- **待设备验收**：在真机 `RCe2027` 重置开发者诊断统计后连续测试首页与动态视频，重点核查：① `PlayURL P90` 是否从 `397ms` 显著回落、不再出现 `390–438ms` 的 `pendingCache / playableCache`；② 无 `cid` 入口 `详情加载` / `详→流` 是否不再拖到 `556ms`；③ `Standby 命中率` 是否回升及 `Prepare / Prepare → 首帧 / 总首帧 P50 & P90` 的综合降幅。
+- **真机实测结果**（`RCe2027`，**蜂窝网络**，n=9）：`详情加载` 全程 `0ms`（P50/P90/最慢均 `0ms`），所有阶段缝隙归零；`Standby` 显示全 `0` 系进程冷启后内存中计数器清零而 `PlayerPerformanceStore` 加载了持久化历史样本所致。蜂窝实测直接暴露出 `PlayURL` 全落 `[network]`（P50 `364ms` / P90 `1578ms`）、`Prepare`（P50 `315ms` / P90 `523ms`）与 `Prepare → 首帧`（P50 `487ms` / P90 `1476ms`）偏慢，已转入 Build `1116` 做蜂窝专项优化（Wi-Fi 实测将随 Build `1116` 一并验收）。
 
 ### 本轮更新（2026-12-21：根治 80% 非最高画质视频 `PlayURL` 缓存误杀重发 + 同步零排队启动与离主线程预建 `RoutePlan`，Build 1114）
 - **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1114`。
