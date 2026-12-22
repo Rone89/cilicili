@@ -297,6 +297,8 @@ struct RootTabView: View {
             ).environment(\.showsVideoCoverStats, rootSettings.showsVideoCoverStats).environment(
                 \.videoCoverAspectRatio, rootSettings.videoCoverAspectRatio
             ).environment(
+                \.padGridColumnDensity, rootSettings.padGridColumnDensity
+            ).environment(
                 \.visibleRootTabs, visibleRootTabs
             ).environment(\.hiddenRootMenuPages, hiddenRootPages).environment(
                 \.visibleHomePageOptions, rootSettings.visibleHomePageOptions

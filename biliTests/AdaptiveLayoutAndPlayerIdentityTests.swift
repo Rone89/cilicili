@@ -2011,4 +2011,143 @@ import XCTest
         let restoredStore = LibraryStore(userDefaults: restoreDefaults)
         XCTAssertFalse(restoredStore.videoDetailPortraitDefaultStandardAspectEnabled)
     }
+
+    @MainActor func testPadGridColumnDensityAdaptsIPadGridsWithoutAffectingPhoneOrDuo() throws {
+        // Default & normalized fallback
+        XCTAssertEqual(PadGridColumnDensity.defaultValue, .standard)
+        XCTAssertEqual(PadGridColumnDensity.normalized(nil), .standard)
+        XCTAssertEqual(PadGridColumnDensity.normalized("invalid"), .standard)
+        XCTAssertEqual(PadGridColumnDensity.normalized("spacious"), .spacious)
+        XCTAssertEqual(PadGridColumnDensity.normalized("compact"), .compact)
+
+        // Settings picker visibility is strictly iPad-only.
+        XCTAssertTrue(MineSettingsVisibilityPolicy.showsPadGridColumnDensityPicker(isPadIdiom: true))
+        XCTAssertFalse(MineSettingsVisibilityPolicy.showsPadGridColumnDensityPicker(isPadIdiom: false))
+
+        // iPad Pro 13" portrait (1032x1376) & landscape (1376x1032) across Home / Dynamic / Search Discovery.
+        for (density, expectedPortrait, expectedLandscape) in [
+            (PadGridColumnDensity.spacious, 2, 3),
+            (PadGridColumnDensity.standard, 3, 4),
+            (PadGridColumnDensity.compact, 4, 5),
+        ] {
+            let portraitHome = HomeFeedLayoutMetrics(
+                mode: .doubleColumn, containerWidth: 1032, viewportHeight: 1376,
+                horizontalSizeClass: .regular, padGridColumnDensity: density)
+            let landscapeHome = HomeFeedLayoutMetrics(
+                mode: .doubleColumn, containerWidth: 1376, viewportHeight: 1032,
+                horizontalSizeClass: .regular, padGridColumnDensity: density)
+            XCTAssertEqual(portraitHome.doubleColumns.count, expectedPortrait, "13\" portrait home for \(density)")
+            XCTAssertEqual(landscapeHome.doubleColumns.count, expectedLandscape, "13\" landscape home for \(density)")
+
+            let portraitDynamic = DynamicFeedLayoutGeometry.resolve(
+                containerSize: CGSize(width: 1032, height: 1376), horizontalSizeClass: .regular,
+                layoutMode: .waterfall, padGridColumnDensity: density)
+            let landscapeDynamic = DynamicFeedLayoutGeometry.resolve(
+                containerSize: CGSize(width: 1376, height: 1032), horizontalSizeClass: .regular,
+                layoutMode: .uniformGrid, padGridColumnDensity: density)
+            XCTAssertEqual(portraitDynamic.columnCount, expectedPortrait, "13\" portrait dynamic for \(density)")
+            XCTAssertEqual(landscapeDynamic.columnCount, expectedLandscape, "13\" landscape dynamic for \(density)")
+
+            XCTAssertEqual(
+                AdaptiveLayoutPolicy.searchDiscoveryColumnCount(
+                    containerWidth: 1032, containerHeight: 1376, horizontalSizeClass: .regular,
+                    padGridColumnDensity: density),
+                expectedPortrait, "13\" portrait search discovery for \(density)")
+            XCTAssertEqual(
+                AdaptiveLayoutPolicy.searchDiscoveryColumnCount(
+                    containerWidth: 1376, containerHeight: 1032, horizontalSizeClass: .regular,
+                    padGridColumnDensity: density),
+                expectedLandscape, "13\" landscape search discovery for \(density)")
+
+            // iPad Pro 11" portrait (834x1194) & landscape (1194x834).
+            let ipad11Portrait = HomeFeedLayoutMetrics(
+                mode: .doubleColumn, containerWidth: 834, viewportHeight: 1194,
+                horizontalSizeClass: .regular, padGridColumnDensity: density)
+            let ipad11Landscape = HomeFeedLayoutMetrics(
+                mode: .doubleColumn, containerWidth: 1194, viewportHeight: 834,
+                horizontalSizeClass: .regular, padGridColumnDensity: density)
+            XCTAssertEqual(ipad11Portrait.doubleColumns.count, expectedPortrait, "11\" portrait home for \(density)")
+            XCTAssertEqual(ipad11Landscape.doubleColumns.count, expectedLandscape, "11\" landscape home for \(density)")
+            XCTAssertEqual(
+                AdaptiveLayoutPolicy.searchDiscoveryColumnCount(
+                    containerWidth: 834, containerHeight: 1194, horizontalSizeClass: .regular,
+                    padGridColumnDensity: density),
+                expectedPortrait, "11\" portrait search discovery for \(density)")
+            XCTAssertEqual(
+                AdaptiveLayoutPolicy.searchDiscoveryColumnCount(
+                    containerWidth: 1194, containerHeight: 834, horizontalSizeClass: .regular,
+                    padGridColumnDensity: density),
+                expectedLandscape, "11\" landscape search discovery for \(density)")
+        }
+
+        // iPad mini portrait (744x1133) keeps 3 cols in compact so cards stay readable, while landscape (1133x744) reaches 5.
+        XCTAssertEqual(
+            HomeFeedLayoutMetrics(
+                mode: .doubleColumn, containerWidth: 744, viewportHeight: 1133,
+                horizontalSizeClass: .regular, padGridColumnDensity: .spacious).doubleColumns.count, 2)
+        XCTAssertEqual(
+            HomeFeedLayoutMetrics(
+                mode: .doubleColumn, containerWidth: 744, viewportHeight: 1133,
+                horizontalSizeClass: .regular, padGridColumnDensity: .compact).doubleColumns.count, 3)
+        XCTAssertEqual(
+            HomeFeedLayoutMetrics(
+                mode: .doubleColumn, containerWidth: 1133, viewportHeight: 744,
+                horizontalSizeClass: .regular, padGridColumnDensity: .compact).doubleColumns.count, 5)
+
+        // Narrow iPad Split View / Slide Over degrades naturally by width regardless of density.
+        for density in PadGridColumnDensity.allCases {
+            XCTAssertEqual(
+                HomeFeedLayoutMetrics(
+                    mode: .doubleColumn, containerWidth: 400, viewportHeight: 1024,
+                    horizontalSizeClass: .compact, padGridColumnDensity: density).doubleColumns.count, 2)
+            XCTAssertEqual(
+                HomeFeedLayoutMetrics(
+                    mode: .doubleColumn, containerWidth: 600, viewportHeight: 1024,
+                    horizontalSizeClass: .regular, padGridColumnDensity: density).doubleColumns.count, 3)
+
+            // iPhone & iPhone Duo remain completely untouched across all densities.
+            XCTAssertEqual(
+                HomeFeedLayoutMetrics(
+                    mode: .doubleColumn, containerWidth: 390, viewportHeight: 844,
+                    horizontalSizeClass: .compact, padGridColumnDensity: density).doubleColumns.count, 2)
+            XCTAssertEqual(
+                HomeFeedLayoutMetrics(
+                    mode: .doubleColumn, containerWidth: 440, viewportHeight: 956,
+                    horizontalSizeClass: .compact, padGridColumnDensity: density).doubleColumns.count, 2)
+            XCTAssertEqual(
+                HomeFeedLayoutMetrics(
+                    mode: .doubleColumn, containerWidth: 466, viewportHeight: 678,
+                    horizontalSizeClass: .compact, padGridColumnDensity: density).doubleColumns.count, 2)
+            XCTAssertEqual(
+                HomeFeedLayoutMetrics(
+                    mode: .doubleColumn, containerWidth: 669, viewportHeight: 951,
+                    horizontalSizeClass: .regular, padGridColumnDensity: density).doubleColumns.count, 3)
+            XCTAssertEqual(
+                HomeFeedLayoutMetrics(
+                    mode: .doubleColumn, containerWidth: 951, viewportHeight: 669,
+                    horizontalSizeClass: .regular, padGridColumnDensity: density).doubleColumns.count, 4)
+        }
+
+        // Persistence, RootRuntimeSettingsSnapshot propagation, and SettingsBackupService round-trip.
+        let suiteName = "cc.bili.tests.padGridDensity.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = LibraryStore(userDefaults: defaults)
+        XCTAssertEqual(store.padGridColumnDensity, .standard)
+        XCTAssertEqual(RootRuntimeSettingsSnapshot(libraryStore: store).padGridColumnDensity, .standard)
+
+        store.setPadGridColumnDensity(.compact)
+        XCTAssertEqual(store.padGridColumnDensity, .compact)
+        XCTAssertEqual(LibraryStore(userDefaults: defaults).padGridColumnDensity, .compact)
+        XCTAssertEqual(RootRuntimeSettingsSnapshot(libraryStore: store).padGridColumnDensity, .compact)
+
+        let archive = SettingsBackupService.exportArchive(from: defaults)
+        XCTAssertNotNil(archive.entries[PadGridColumnDensity.storageKey])
+        let restoreSuite = "cc.bili.tests.padGridDensityRestore.\(UUID().uuidString)"
+        let restoreDefaults = try XCTUnwrap(UserDefaults(suiteName: restoreSuite))
+        defer { restoreDefaults.removePersistentDomain(forName: restoreSuite) }
+        try SettingsBackupService.importArchive(archive, into: restoreDefaults)
+        XCTAssertEqual(LibraryStore(userDefaults: restoreDefaults).padGridColumnDensity, .compact)
+    }
 }

@@ -265,6 +265,7 @@ struct DailyPicksView: View {
     @Environment(\.restrictsHomeFeedLayoutToAdaptiveGrid) private var restrictsHomeFeedLayoutToAdaptiveGrid
     @Environment(\.rootTabScrollRequest) private var rootTabScrollRequest
     @Environment(\.videoCoverAspectRatio) private var videoCoverAspectRatio
+    @Environment(\.padGridColumnDensity) private var padGridColumnDensity
     @StateObject private var runtimeSettings = HomeRuntimeSettingsStore()
     @ObservedObject var viewModel: DailyPicksViewModel
     @Binding var detailPath: NavigationPath
@@ -292,7 +293,8 @@ struct DailyPicksView: View {
         viewportState.layoutMetrics(
             for: effectiveLayout,
             horizontalSizeClass: horizontalSizeClass,
-            coverAspectRatio: videoCoverAspectRatio)
+            coverAspectRatio: videoCoverAspectRatio,
+            padGridColumnDensity: padGridColumnDensity)
     }
 
     private var preloadContext: HomeFeedPreloadContext {

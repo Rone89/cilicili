@@ -13,6 +13,7 @@ struct DynamicView: View {
 struct DynamicContentRoot: View {
     @Environment(\.appThemeTintFillColor) private var appTintFillColor
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.padGridColumnDensity) private var padGridColumnDensity
     @Environment(\.isRootTabContent) private var isRootTabContent
     let api: BiliAPIClient
     let libraryStore: LibraryStore
@@ -43,7 +44,8 @@ struct DynamicContentRoot: View {
                     let trailingChromeClearance = AdaptiveLayoutPolicy.duoFoldedTrailingChromeClearance(for: proxy)
                     let metrics = DynamicFeedLayoutGeometry.resolve(
                         containerSize: safeSize, horizontalSizeClass: horizontalSizeClass,
-                        layoutMode: runtimeSettings.dynamicFeedLayoutMode)
+                        layoutMode: runtimeSettings.dynamicFeedLayoutMode,
+                        padGridColumnDensity: padGridColumnDensity)
                     ScrollView {
                         VStack(spacing: 0) {
                             if let strip = holder.topUploaderStripViewModel {

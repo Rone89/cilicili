@@ -27,17 +27,20 @@ struct HomeFeedViewportState: Equatable {
     }
     func layoutMetrics(
         for mode: HomeFeedLayout, horizontalSizeClass: UserInterfaceSizeClass? = nil,
-        coverAspectRatio: VideoCoverAspectRatio = .defaultValue
+        coverAspectRatio: VideoCoverAspectRatio = .defaultValue,
+        padGridColumnDensity: PadGridColumnDensity = .defaultValue
     ) -> HomeFeedLayoutMetrics {
         HomeFeedLayoutMetrics(
             mode: mode, containerWidth: feedContainerWidth, viewportHeight: viewportHeight > 0 ? viewportHeight : 900,
-            horizontalSizeClass: horizontalSizeClass, coverAspectRatio: coverAspectRatio)
+            horizontalSizeClass: horizontalSizeClass, coverAspectRatio: coverAspectRatio,
+            padGridColumnDensity: padGridColumnDensity)
     }
 }
 
 struct HomeFeedLayoutMetrics: Equatable {
     static func == (lhs: HomeFeedLayoutMetrics, rhs: HomeFeedLayoutMetrics) -> Bool {
         lhs.mode == rhs.mode && lhs.coverAspectRatio == rhs.coverAspectRatio
+            && lhs.padGridColumnDensity == rhs.padGridColumnDensity
             && lhs.doubleColumns.count == rhs.doubleColumns.count
             && lhs.singleColumnColumns.count == rhs.singleColumnColumns.count
             && lhs.singleColumnGridSpacing == rhs.singleColumnGridSpacing && lhs.feedSpacing == rhs.feedSpacing
@@ -50,16 +53,19 @@ struct HomeFeedLayoutMetrics: Equatable {
     }
     let mode: HomeFeedLayout
     let coverAspectRatio: VideoCoverAspectRatio
+    let padGridColumnDensity: PadGridColumnDensity
     let doubleColumns, feedColumns, singleColumnColumns: [GridItem]
     let singleColumnGridSpacing, feedSpacing, feedHorizontalPadding, singleColumnHorizontalPadding: CGFloat
     let maxContentWidth: CGFloat?
     let singleColumnFixedCoverSize, doubleColumnFixedCoverSize, borderedSingleColumnCoverSize: CGSize?
     init(
         mode: HomeFeedLayout, containerWidth: CGFloat, viewportHeight: CGFloat = 900,
-        horizontalSizeClass: UserInterfaceSizeClass? = nil, coverAspectRatio: VideoCoverAspectRatio = .defaultValue
+        horizontalSizeClass: UserInterfaceSizeClass? = nil, coverAspectRatio: VideoCoverAspectRatio = .defaultValue,
+        padGridColumnDensity: PadGridColumnDensity = .defaultValue
     ) {
         self.mode = mode
         self.coverAspectRatio = coverAspectRatio
+        self.padGridColumnDensity = padGridColumnDensity
         let effectiveInset = AdaptiveLayoutPolicy.horizontalInset(
             for: containerWidth, horizontalSizeClass: horizontalSizeClass, containerHeight: viewportHeight,
             adaptiveEnabled: true)
@@ -67,7 +73,8 @@ struct HomeFeedLayoutMetrics: Equatable {
         let coverHeightRatio = coverAspectRatio.heightToWidthRatio
         let doubleCount = AdaptiveLayoutPolicy.feedGridColumnCount(
             containerWidth: containerWidth, containerHeight: viewportHeight, horizontalSizeClass: horizontalSizeClass,
-            horizontalInset: effectiveInset, columnSpacing: doubleSpacing, adaptiveEnabled: true)
+            horizontalInset: effectiveInset, columnSpacing: doubleSpacing, adaptiveEnabled: true,
+            padGridColumnDensity: padGridColumnDensity)
         doubleColumns = Array(repeating: GridItem(.flexible(), spacing: doubleSpacing), count: doubleCount)
         singleColumnHorizontalPadding = effectiveInset
         let tier = AdaptiveLayoutPolicy.widthTier(

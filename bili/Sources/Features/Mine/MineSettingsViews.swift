@@ -258,6 +258,9 @@ nonisolated enum MineSettingsVisibilityPolicy {
     static func showsDuoAxisSection(isDuoUnfolded: Bool, isDuoFolded: Bool, showsDeveloperEntries: Bool) -> Bool {
         isDuoUnfolded || isDuoFolded || showsDeveloperEntries
     }
+    static func showsPadGridColumnDensityPicker(isPadIdiom: Bool) -> Bool {
+        isPadIdiom
+    }
 }
 
 struct MineDisplaySettingsSection: View {
@@ -854,6 +857,18 @@ struct MineHomeSettingsSection: View {
             ) {
                 ForEach(VideoCoverAspectRatio.allCases) { ratio in Text(ratio.title).tag(ratio) }
             }.accessibilityIdentifier("settings.display.videoCoverAspectRatio")
+            if MineSettingsVisibilityPolicy.showsPadGridColumnDensityPicker(
+                isPadIdiom: UIDevice.current.userInterfaceIdiom == .pad)
+            {
+                MineSettingsMenuPicker(
+                    "iPad 网格列数",
+                    info: "调整 iPad 上首页、直播、动态、搜索发现与 UP 主空间的视频卡片网格列数上限；窄分屏仍会自动适配宽度。",
+                    get: { libraryStore.padGridColumnDensity },
+                    set: { libraryStore.setPadGridColumnDensity($0) }
+                ) {
+                    ForEach(PadGridColumnDensity.allCases) { density in Text(density.title).tag(density) }
+                }.accessibilityIdentifier("settings.display.padGridColumnDensity")
+            }
             MineSettingsToggle(
                 "显示视频封面时长", get: { libraryStore.showsVideoCoverDurationBadges },
                 set: { libraryStore.setShowsVideoCoverDurationBadges($0) })

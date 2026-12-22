@@ -54,6 +54,7 @@ struct SearchListView: View {
     @Environment(\.rootTabScrollRequest) private var rootTabScrollRequest
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.padGridColumnDensity) private var padGridColumnDensity
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.appThemeTintColor) private var appTintColor
     @Environment(\.appThemeTintFillColor) private var appTintFillColor
@@ -84,7 +85,8 @@ struct SearchListView: View {
             containerSize.width > 0
             ? AdaptiveLayoutPolicy.searchDiscoveryColumnCount(
                 containerWidth: containerSize.width, containerHeight: containerSize.height,
-                horizontalSizeClass: horizontalSizeClass, adaptiveEnabled: true) : 2
+                horizontalSizeClass: horizontalSizeClass, adaptiveEnabled: true,
+                padGridColumnDensity: padGridColumnDensity) : 2
         return SearchPresentationPolicy.effectiveColumnCount(
             baseColumnCount: base, isAccessibilitySize: dynamicTypeSize.isAccessibilitySize)
     }

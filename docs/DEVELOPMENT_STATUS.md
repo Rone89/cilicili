@@ -17,6 +17,18 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.3）
 
+### 本轮更新（2026-12-22：iPad 网格列数支持三档可选调节，默认保持「标准 竖 3 横 4」，Build 1081）
+- **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1081`（响应 GitHub Issue #92）。
+- **已实现改动**（严格限定 iPad 画布与 iPad 设置入口，不影响普通 iPhone、`iPhone Duo` 及窄分屏自然退化）：
+  1. **新增 `PadGridColumnDensity` 三档位策略与环境值**（`bili/Sources/DesignSystem/AdaptiveLayoutPolicy.swift`）：提供 `.spacious`（宽松：竖 2 横 3）、`.standard`（标准：竖 3 横 4，默认）、`.compact`（紧凑：竖 4 横 5）；接入 `padAdjustedGridColumns`、`feedGridColumnCount`、`dynamicWaterfallColumnCount` 与 `searchDiscoveryColumnCount`。`.standard` 与 Build `1080` 行为完全一致；`.compact` 在 11 寸/13 寸 iPad 竖屏（≥800pt）可达到 4 列、横屏（≥1120pt）可达到 5 列，iPad mini 竖屏（744pt）与窄分屏窗口仍按宽度自然退化。
+  2. **持久化、备份与根环境注入**（`bili/Sources/Storage/LibraryStore.swift`、`bili/Sources/Storage/SettingsBackupService.swift`、`bili/Sources/App/RootTabView.swift`）：使用 `cc.bili.display.padGridColumnDensity.v1` 键持久化（自动纳入 `SettingsBackupService` 导出/恢复），经 `RootRuntimeSettingsSnapshot` 与 `.environment(\.padGridColumnDensity, ...)` 注入全局视图树。
+  3. **统一接入全站网格页**（`HomeFeedScrollView.swift`、`HomeView.swift`、`DailyPicksView.swift`、`LiveFeedView.swift`、`DynamicFeedScrollContent.swift`、`DynamicView.swift`、`SearchListView.swift`、`UploaderView.swift`）：首页（推荐/热门/每日必看）、直播、动态（瀑布流与等高网格）、搜索发现与 UP 主空间统一随档位实时生效。
+  4. **新增 iPad 专属设置入口**（`bili/Sources/Features/Mine/MineSettingsViews.swift`、`bili/Sources/Features/Mine/MineView.swift`）：在「我的 → 首页、动态与搜索」中紧贴「视频封面比例」下方增加「iPad 网格列数」选择器（`MineSettingsVisibilityPolicy.showsPadGridColumnDensityPicker`，仅 `userInterfaceIdiom == .pad` 显示），并补齐设置搜索关键词。
+  5. **补齐单元测试**（`biliTests/AdaptiveLayoutAndPlayerIdentityTests.swift`）：新增 `testPadGridColumnDensityAdaptsIPadGridsWithoutAffectingPhoneOrDuo`，覆盖三档位在 13 寸/11 寸/mini iPad 竖横屏（首页、动态、搜索发现）、窄分屏退化、iPhone/Duo 隔离、iPad 专属设置可见性、持久化与备份导入导出闭环。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1081`）：
+  - **单元测试**（`iPhone Duo` 模拟器 `04780036-FD65-4893-BEC1-1401DD821C06`，iOS 27.1，`-parallel-testing-enabled NO`；本机 iOS 27.0 运行时不可用，因此使用当前已就绪的可用模拟器）：**全部通过（`** TEST SUCCEEDED **`）**——`AdaptiveLayoutAndPlayerIdentityTests`（含新增 `testPadGridColumnDensityAdaptsIPadGridsWithoutAffectingPhoneOrDuo`）、`AppleHIGPartFiveFinalPolishTests`、`HomeFeedImagePrefetchPolicyTests` 全部通过。
+- **待设备/iPad 验收**：尚未在 iPad 实体设备或 iPad 模拟器上实拍验收三档切换的即时刷新效果与卡片视觉密度，后续可在 iPad 真机/模拟器上切换「宽松 / 标准 / 紧凑」核对首页、直播、动态、搜索发现与 UP 主空间。
+
 ### 本轮更新（2026-12-20：iPad 全屏网格布局限制为竖屏 3 列、横屏 4 列，Build 1080）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1080`。
 - **已实现改动**（严格按 `userInterfaceIdiom == .pad || min(width, height) >= 700` 限定 iPad 全屏画布，不影响普通 iPhone、`669×951` 的 iPhone Duo 及宽列表行 `listCardColumnCount`）：

@@ -6,7 +6,8 @@ nonisolated enum DynamicFeedLayoutGeometry {
         let columnCount: Int
     }
     static func resolve(
-        containerSize: CGSize, horizontalSizeClass: UserInterfaceSizeClass?, layoutMode: DynamicFeedLayoutMode
+        containerSize: CGSize, horizontalSizeClass: UserInterfaceSizeClass?, layoutMode: DynamicFeedLayoutMode,
+        padGridColumnDensity: PadGridColumnDensity = .defaultValue
     ) -> Metrics {
         let horizontalInset = AdaptiveLayoutPolicy.horizontalInset(
             for: containerSize.width, horizontalSizeClass: horizontalSizeClass, containerHeight: containerSize.height,
@@ -18,7 +19,8 @@ nonisolated enum DynamicFeedLayoutGeometry {
             containerWidth: containerSize.width, maxContentWidth: maxWidth, horizontalInset: horizontalInset)
         let columnCount = AdaptiveLayoutPolicy.dynamicWaterfallColumnCount(
             containerWidth: containerSize.width, containerHeight: containerSize.height,
-            horizontalSizeClass: horizontalSizeClass, horizontalInset: horizontalInset, columnSpacing: 12)
+            horizontalSizeClass: horizontalSizeClass, horizontalInset: horizontalInset, columnSpacing: 12,
+            padGridColumnDensity: padGridColumnDensity)
         return Metrics(horizontalInset: horizontalInset, contentWidth: contentWidth, columnCount: columnCount)
     }
 }
@@ -36,6 +38,7 @@ struct DynamicInitialFeedContent: View {
 
 struct DynamicFeedScreenContent: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.padGridColumnDensity) private var padGridColumnDensity
     let api: BiliAPIClient
     let viewModel: DynamicViewModel
     let topUploaderStripViewModel: DynamicViewModel
@@ -51,7 +54,8 @@ struct DynamicFeedScreenContent: View {
             let safeSize = AdaptiveLayoutPolicy.safeContentSize(for: proxy)
             let trailingChromeClearance = AdaptiveLayoutPolicy.duoFoldedTrailingChromeClearance(for: proxy)
             let metrics = DynamicFeedLayoutGeometry.resolve(
-                containerSize: safeSize, horizontalSizeClass: horizontalSizeClass, layoutMode: layoutMode)
+                containerSize: safeSize, horizontalSizeClass: horizontalSizeClass, layoutMode: layoutMode,
+                padGridColumnDensity: padGridColumnDensity)
             DynamicFeedScrollContent(
                 api: api, viewModel: viewModel, topUploaderStripViewModel: topUploaderStripViewModel,
                 isLoggedIn: isLoggedIn, contentWidth: metrics.contentWidth, horizontalInset: metrics.horizontalInset,
@@ -415,13 +419,15 @@ struct DynamicFeedFooter: View {
 
 struct DynamicFeedSkeletonScrollContent: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.padGridColumnDensity) private var padGridColumnDensity
     var layoutMode: DynamicFeedLayoutMode = LibraryStore.defaultDynamicFeedLayoutMode
     var body: some View {
         GeometryReader { proxy in
             let safeSize = AdaptiveLayoutPolicy.safeContentSize(for: proxy)
             let trailingChromeClearance = AdaptiveLayoutPolicy.duoFoldedTrailingChromeClearance(for: proxy)
             let metrics = DynamicFeedLayoutGeometry.resolve(
-                containerSize: safeSize, horizontalSizeClass: horizontalSizeClass, layoutMode: layoutMode)
+                containerSize: safeSize, horizontalSizeClass: horizontalSizeClass, layoutMode: layoutMode,
+                padGridColumnDensity: padGridColumnDensity)
             ScrollView {
                 DynamicFeedSkeletonContent(
                     layoutMode: layoutMode, contentWidth: metrics.contentWidth, columnCount: metrics.columnCount
