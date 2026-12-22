@@ -486,7 +486,7 @@ nonisolated enum DynamicVisibleDetailPrewarmPolicy {
             guard let self else { return }
             self.scheduleImagePrefetch(for: snapshot)
             if !environment.shouldPreferConservativePlayback {
-                self.schedulePlaybackPreload(for: snapshot, initialDelay: 0.45)
+                self.schedulePlaybackPreload(for: snapshot, initialDelay: 0.15)
             }
         }
     }

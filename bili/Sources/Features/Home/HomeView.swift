@@ -441,7 +441,8 @@ struct HomeFeedScreenContent: View {
             onCardAppear: { video, index in
                 viewModel.recordRecommendExposure(video, index: index)
                 viewModel.scheduleImageLookahead(visibleIndex: index)
-                actionStore.preload.recordVisibleCard(video, index: index, context: context)
+                actionStore.preload.recordVisibleCard(
+                    video, index: index, allVideos: viewModel.videos, context: context)
             }, onCardDisappear: { video in actionStore.preload.recordCardDisappearance(video) },
             onLoadMore: { video in await viewModel.loadMoreIfNeeded(current: video) },
             onRetryLoadMore: { await viewModel.retryLoadMore() },

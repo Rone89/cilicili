@@ -519,6 +519,107 @@ import UIKit
         removeContentOverlayHostingController()
         if let controller, controller.player === player { controller.player = nil }
     }
+    func prepareSynchronouslyIfPossible(source: PlayerStreamSource) -> Bool {
+        guard source.playbackContentMode == .video,
+            source.videoURL != nil,
+            source.audioURL != nil,
+            let videoStream = source.videoStream,
+            let audioStream = source.audioStream,
+            videoStream.segmentBase?.indexByteRange != nil,
+            audioStream.segmentBase?.indexByteRange != nil,
+            (try? Self.enforceHardwareDecodingCompatibility(for: source)) != nil
+        else { return false }
+        let nextGeneration = playbackGeneration &+ 1
+        guard let manifest = BiliHLSManifestBuilder.makeSynchronouslyIfCached(
+            source: source, shouldValidateHardwareDecoding: true,
+            onRemoteFailure: { [weak self] reason in
+                self?.handleHLSRemoteFailure(reason, generation: nextGeneration)
+            }),
+            let bridge = manifest.bridge
+        else { return false }
+
+        let prepareStart = CACurrentMediaTime()
+        playbackGeneration = nextGeneration
+        let generation = nextGeneration
+        isStopped = false
+        isVideoSurfaceSuspendedForBackgroundPlayback = false
+        invalidateAudioSessionActivation()
+        tearDownCurrentItemForReplacement()
+        audioSession.prewarmIfNeeded()
+        self.source = source
+        PlayerMetricsLog.record(.manifestStage, metricsID: source.metricsID, title: source.title,
+            message: "streamInfo" + " video=\(source.videoStream?.codecs ?? "-")"
+                + " res=\(source.videoStream?.resolutionLabel ?? "-")" + " fps=\(source.videoStream?.frameRate ?? "-")"
+                + " audio=\(source.audioStream?.codecs ?? "-")" + " range=\(source.dynamicRange.rawValue)"
+                + " hw=\(source.videoStream?.isHardwareDecodingCompatibleVideo ?? false)")
+        let recoveryKey = playbackFailureRecoveryKey(for: source)
+        if !isPlaybackFailureRecoveryInProgress { playbackFailureRecoveryAttempts[recoveryKey] = 0 }
+        wantsPlayback = false
+        didReportFirstFrame = false
+        didSeekDirectLiveHLS = false
+        isStartupFastStartActive = false
+        didPromoteFromStandbyPrewarm = false
+        manualPreferredPeakBitRate = nil
+        lastRecordedAccessLogStallCount = 0
+        lastPlaybackFailureReason = nil
+        seekWarmupTask?.cancel()
+        seekWarmupTask = nil
+        resetSeekProtectionAndWatchdogs()
+        applyTargetAudioState()
+        onLoadingProgressChange?(0.18)
+        recordPrepareStage(source: source, stage: "start-sync", startedAt: prepareStart)
+        publishPlaybackState(.preparing)
+
+        let prepared = Self.makePreparedItem(
+            url: manifest.masterPlaylistURL, bridge: bridge, source: source, traceAsset: "localHLS",
+            traceTrack: "audioVideo", appliesDolbyVision: true)
+        onLoadingProgressChange?(0.58)
+        recordPrepareStage(
+            source: source, stage: "item-sync", startedAt: prepareStart,
+            extra: "directLive=false bridge=true assets=\(prepared.assets.count)")
+        removeCurrentItemObservers()
+        playerItem = prepared.item
+        hlsBridge = bridge
+        liveHLSProxy = nil
+        pendingExternalDirectStreamResumeTime = nil
+        player.allowsExternalPlayback = false
+        player.usesExternalPlaybackWhileExternalScreenIsActive = false
+        currentItemCreatedAt = prepared.createdAt
+        didLogCurrentItemReady = false
+        mediaTimeOffset = bridge.mediaTimeOffset
+        retainedAssets = prepared.assets
+        isDirectLiveHLS = false
+        isStartupFastStartActive = true
+        let item = prepared.item
+        configureStartupBuffering(for: item, source: source)
+        attachVideoOutput(to: item)
+        player.replaceCurrentItem(with: item)
+        recordPrepareStage(
+            source: source, stage: "installed-sync", startedAt: prepareStart,
+            extra: "buffer=\(String(format: "%.2f", item.preferredForwardBufferDuration))s peak=\(Int(item.preferredPeakBitRate.rounded())) fastStart=true")
+        player.automaticallyWaitsToMinimizeStalling =
+            isStandbyPrewarmMode
+            ? true
+            : LiveHLSFastStartPolicy.waitsToMinimizeStallingDuringStartup(
+                isDirectLiveHLS: false, isLiveStream: source.isLiveStream,
+                isStartupFastStartActive: true,
+                fallback: NativePlaybackControlsExperiment.stored())
+        ensurePeriodicTimeObserver()
+        if let playerViewController {
+            configureNativePlaybackController(playerViewController)
+        } else if let surfaceView {
+            ensurePlayerLayer(in: surfaceView).player = player
+            refreshSurfaceLayout()
+        }
+        observeCurrentItem(item)
+        scheduleItemReadinessTimeout(for: item, generation: generation)
+        onLoadingProgressChange?(0.72)
+        if item.status == .readyToPlay {
+            onLoadingProgressChange?(0.86)
+            handleCurrentItemReadyToPlay(item)
+        }
+        return true
+    }
     func prepare(source: PlayerStreamSource) async throws {
         let prepareStart = CACurrentMediaTime()
         let signpostState = PlayerMetricsLog.beginSignpostedInterval(
@@ -3203,6 +3304,7 @@ struct LocalHLSBridge: Sendable {
         guard let cacheKey = bridgeCacheKey(videoTracks: videoTracks, audioTrack: audioTrack, headers: headers) else {
             return false
         }
+        LocalHLSSharedListenerHub.shared.prewarm()
         let start = CACurrentMediaTime()
         do {
             let state = try await HLSBridgeRoutePlanCache.shared.prebuild(for: cacheKey, priority: priority) {
@@ -3298,6 +3400,52 @@ struct LocalHLSBridge: Sendable {
             group.cancelAll()
             return renditions
         }
+    }
+    nonisolated static func prewarmSharedProxyListenerForTesting() async throws {
+        _ = try await LocalHLSSharedListenerHub.shared.ensureListeningPort()
+    }
+    nonisolated static func makeSynchronouslyIfCached(
+        videoTracks: [HLSBridgeTrack], audioTrack: HLSBridgeTrack, headers: [String: String],
+        metricsID: String? = nil, onRemoteFailure: HLSRemoteFailureHandler? = nil
+    ) -> LocalHLSBridge? {
+        guard let primaryTrack = videoTracks.first else { return nil }
+        let resolvedPlan: HLSBridgeRoutePlan? = {
+            if let cacheKey = bridgeCacheKey(videoTracks: videoTracks, audioTrack: audioTrack, headers: headers),
+                let hit = HLSBridgeRoutePlanCache.shared.peek(for: cacheKey)
+            {
+                return hit
+            }
+            if videoTracks.count > 1,
+                let primaryKey = bridgeCacheKey(videoTracks: [primaryTrack], audioTrack: audioTrack, headers: headers)
+            {
+                return HLSBridgeRoutePlanCache.shared.peek(for: primaryKey)
+            }
+            return nil
+        }()
+        guard let plan = resolvedPlan,
+            let videoRendition = plan.videoRenditions.first,
+            let server = try? LocalHLSProxyServer.make(
+                headers: headers, metricsID: metricsID, onRemoteFailure: onRemoteFailure),
+            let renderedPlaylists = server.startSynchronouslyIfReady(renderPlaylists: { baseURL in
+                renderPlaylists(from: plan, baseURL: baseURL)
+            })
+        else { return nil }
+        let videoRenditions = plan.videoRenditions
+        let audioRendition = plan.audioRendition
+        let startupPrefetchTask = startFirstSegmentSpeculativePrefetch(for: plan, headers: headers, metricsID: metricsID)
+        Task.detached(priority: .userInitiated) {
+            await startStreamingFirstSegmentSpeculativePrefetch(
+                for: plan, server: server, headers: headers, metricsID: metricsID)
+        }
+        return LocalHLSBridge(
+            masterPlaylistURL: renderedPlaylists.masterPlaylistURL, mediaTimeOffset: 0, videoClockDelay: 0,
+            videoVariantCount: videoRenditions.count, videoVariantQualities: videoRenditions.compactMap(\.quality),
+            videoVariantDetails: videoRenditions.map(\.diagnosticSummary), routePlanCacheState: "syncHit",
+            serverCacheState: "syncReady",
+            seekPlanner: HLSBridgeSeekPlanner(
+                video: videoRendition.seekMap(includeExtraSegment: true),
+                audio: audioRendition.seekMap(includeExtraSegment: false), headers: headers),
+            server: server, startupPrefetchTask: startupPrefetchTask)
     }
     private nonisolated static func build(from plan: HLSBridgeRoutePlan, headers: [String: String], metricsID: String?,
         onRemoteFailure: HLSRemoteFailureHandler?) async throws -> LocalHLSBridge {
@@ -4987,20 +5135,57 @@ private actor HLSBridgeRoutePlanCache {
         let id = UUID()
         let task: Task<HLSBridgeRoutePlan, Error>
     }
+    private struct SyncPlanEntry: Sendable {
+        let plan: HLSBridgeRoutePlan
+        let expiresAt: CFTimeInterval
+    }
+    private static let cacheTTLSeconds: CFTimeInterval = 6 * 60
+    private static let maxEntriesCount = 40
     private let pendingJoinTimeoutNanoseconds: UInt64 = 260_000_000
-    private var memory = HLSTimedCache<HLSBridgeRoutePlan>(ttl: 6 * 60, maxCount: 24)
+    private var memory = HLSTimedCache<HLSBridgeRoutePlan>(ttl: 6 * 60, maxCount: 40)
     private var pendingBuilds: [String: PendingBuild] = [:]
+    private nonisolated let syncMirror = OSAllocatedUnfairLock<[String: SyncPlanEntry]>(initialState: [:])
+
+    nonisolated func peek(for key: String, now: CFTimeInterval = CACurrentMediaTime()) -> HLSBridgeRoutePlan? {
+        syncMirror.withLock { map in
+            guard let entry = map[key], entry.expiresAt > now else { return nil }
+            return entry.plan
+        }
+    }
+
+    private nonisolated func recordSyncPlan(_ plan: HLSBridgeRoutePlan, for key: String) {
+        let now = CACurrentMediaTime()
+        let expiresAt = now + Self.cacheTTLSeconds
+        syncMirror.withLock { map in
+            if map.count >= Self.maxEntriesCount {
+                map = map.filter { $0.value.expiresAt > now }
+            }
+            map[key] = SyncPlanEntry(plan: plan, expiresAt: expiresAt)
+            if map.count > Self.maxEntriesCount,
+                let oldestKey = map.min(by: { $0.value.expiresAt < $1.value.expiresAt })?.key
+            {
+                map.removeValue(forKey: oldestKey)
+            }
+        }
+    }
+
     func cachedOrBuild(for key: String, builder: @escaping @Sendable () async throws -> HLSBridgeRoutePlan) async throws
         -> (plan: HLSBridgeRoutePlan, state: State) {
-        if let hit = memory.value(for: key) { return (hit, .hit) }
+        if let hit = memory.value(for: key) {
+            recordSyncPlan(hit, for: key)
+            return (hit, .hit)
+        }
         if let pendingBuild = pendingBuilds[key] {
             do {
-                return (try await HLSCachePendingWaiter.value(
-                        of: pendingBuild.task, timeout: pendingJoinTimeoutNanoseconds), .pending)
+                let plan = try await HLSCachePendingWaiter.value(
+                    of: pendingBuild.task, timeout: pendingJoinTimeoutNanoseconds)
+                recordSyncPlan(plan, for: key)
+                return (plan, .pending)
             } catch HLSCachePendingWaiter.Timeout.timedOut {
                 let rescueTask = Task.detached(priority: .userInitiated) { try await builder() }
                 let (plan, rescued) = try await HLSCachePendingWaiter.race(
                     existing: pendingBuild.task, rescue: rescueTask)
+                recordSyncPlan(plan, for: key)
                 if rescued {
                     if pendingBuilds[key]?.id == pendingBuild.id { pendingBuilds[key] = nil }
                     memory.insert(plan, for: key)
@@ -5018,6 +5203,7 @@ private actor HLSBridgeRoutePlanCache {
             let plan = try await pendingBuild.task.value
             pendingBuilds[key] = nil
             memory.insert(plan, for: key)
+            recordSyncPlan(plan, for: key)
             return (plan, .miss)
         } catch {
             pendingBuilds[key] = nil
@@ -5028,7 +5214,10 @@ private actor HLSBridgeRoutePlanCache {
         for key: String, priority: TaskPriority = .utility,
         builder: @escaping @Sendable () async throws -> HLSBridgeRoutePlan
     ) async throws -> State {
-        if memory.value(for: key) != nil { return .hit }
+        if let hit = memory.value(for: key) {
+            recordSyncPlan(hit, for: key)
+            return .hit
+        }
         guard pendingBuilds[key] == nil else { return .skippedPending }
         let pendingBuild = PendingBuild(task: Task.detached(priority: priority) { try await builder() })
         pendingBuilds[key] = pendingBuild
@@ -5036,6 +5225,7 @@ private actor HLSBridgeRoutePlanCache {
             let plan = try await pendingBuild.task.value
             if pendingBuilds[key]?.id == pendingBuild.id { pendingBuilds[key] = nil }
             memory.insert(plan, for: key)
+            recordSyncPlan(plan, for: key)
             return .miss
         } catch {
             if pendingBuilds[key]?.id == pendingBuild.id { pendingBuilds[key] = nil }
@@ -5046,13 +5236,21 @@ private actor HLSBridgeRoutePlanCache {
         pendingBuilds.values.forEach { $0.task.cancel() }
         pendingBuilds.removeAll()
         memory.removeAll()
+        syncMirror.withLock { $0.removeAll() }
     }
     func removeAll(containingAny mediaURLs: Set<String>) {
         guard !mediaURLs.isEmpty else { return }
+        var removedKeys: [String] = []
         for key in Set(memory.entries.keys).union(pendingBuilds.keys)
         where HLSTimedCache<HLSBridgeRoutePlan>.keyMatches(key, mediaURLs: mediaURLs) {
             pendingBuilds.removeValue(forKey: key)?.task.cancel()
             _ = memory.removeValue(forKey: key)
+            removedKeys.append(key)
+        }
+        if !removedKeys.isEmpty {
+            syncMirror.withLock { map in
+                for key in removedKeys { map.removeValue(forKey: key) }
+            }
         }
     }
 }
@@ -5692,6 +5890,16 @@ nonisolated private final class LocalHLSSharedListenerHub: @unchecked Sendable {
         return baseURL
     }
 
+    func registerSessionSynchronouslyIfReady(_ server: LocalHLSProxyServer, sessionID: String) -> URL? {
+        queue.sync {
+            guard let port = listeningPort, !needsLivenessProbeBeforeReuse,
+                let baseURL = LocalHLSSessionPathRouter.baseURL(port: port, sessionID: sessionID)
+            else { return nil }
+            sessions[sessionID] = server
+            return baseURL
+        }
+    }
+
     func unregisterSession(sessionID: String) {
         queue.async {
             self.sessions[sessionID] = nil
@@ -6018,6 +6226,18 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
         let renderedPlaylists = renderPlaylists(baseURL)
         return try queue.sync {
             guard !isClosed, !isStarted else { throw PlayerEngineError.unsupportedMedia }
+            isStarted = true
+            routes = renderedPlaylists.routes
+            return renderedPlaylists
+        }
+    }
+    nonisolated func startSynchronouslyIfReady(
+        renderPlaylists: (URL) -> HLSBridgeRenderedPlaylists
+    ) -> HLSBridgeRenderedPlaylists? {
+        guard let baseURL = hub.registerSessionSynchronouslyIfReady(self, sessionID: sessionID) else { return nil }
+        let renderedPlaylists = renderPlaylists(baseURL)
+        return queue.sync {
+            guard !isClosed, !isStarted else { return nil }
             isStarted = true
             routes = renderedPlaylists.routes
             return renderedPlaylists

@@ -62,6 +62,43 @@ enum BiliHLSManifestBuilder {
         return BiliHLSPlaybackManifest(masterPlaylistURL: bridge.masterPlaylistURL, bridge: bridge, headers: headers,
             mediaTimeOffset: bridge.mediaTimeOffset)
     }
+    static func makeSynchronouslyIfCached(
+        source: PlayerStreamSource, shouldValidateHardwareDecoding: Bool = true,
+        includesAlternateVideoRenditions: Bool = true, onRemoteFailure: HLSRemoteFailureHandler? = nil
+    ) -> BiliHLSPlaybackManifest? {
+        guard source.playbackContentMode == .video,
+            let videoURL = source.videoURL,
+            let audioURL = source.audioURL
+        else { return nil }
+        if shouldValidateHardwareDecoding, (try? validateHardwareDecoding(for: source)) == nil {
+            return nil
+        }
+        let headers = source.httpHeaders
+        let primaryVideoTrack = HLSBridgeTrack(
+            url: videoURL,
+            fallbackURLs: source.videoStream?.backupPlayURLs(cdnPreference: source.cdnPreference) ?? [],
+            stream: source.videoStream, mediaType: .video, dynamicRange: source.dynamicRange)
+        let alternateVideoTracks = includesAlternateVideoRenditions
+            ? source.alternateVideoRenditions.map { rendition in
+                HLSBridgeTrack(
+                    url: rendition.videoURL,
+                    fallbackURLs: rendition.videoStream.backupPlayURLs(cdnPreference: source.cdnPreference),
+                    stream: rendition.videoStream, mediaType: .video, dynamicRange: rendition.dynamicRange)
+            } : []
+        let audioTrack = HLSBridgeTrack(
+            url: audioURL,
+            fallbackURLs: source.audioStream?.fallbackPlayURLs(
+                cdnPreference: source.cdnPreference, selectedURL: audioURL) ?? [],
+            stream: source.audioStream, mediaType: .audio)
+        guard let bridge = LocalHLSBridge.makeSynchronouslyIfCached(
+            videoTracks: [primaryVideoTrack] + alternateVideoTracks,
+            audioTrack: audioTrack, headers: headers, metricsID: source.metricsID,
+            onRemoteFailure: onRemoteFailure)
+        else { return nil }
+        return BiliHLSPlaybackManifest(
+            masterPlaylistURL: bridge.masterPlaylistURL, bridge: bridge, headers: headers,
+            mediaTimeOffset: bridge.mediaTimeOffset)
+    }
     private static func makeAudioOnlyManifest(
         source: PlayerStreamSource, shouldValidateHardwareDecoding: Bool, onRemoteFailure: HLSRemoteFailureHandler?
     ) async throws -> BiliHLSPlaybackManifest {

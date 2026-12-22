@@ -1320,7 +1320,7 @@ struct VideoDetailView: View {
         self.onRequestClose = onRequestClose
         self.onPopOne = onPopOne
         let canClaimPreheated =
-            playbackOptions == VideoDetailPlaybackOptions() && portraitFeed == nil
+            playbackOptions == VideoDetailPlaybackOptions()
             && initialCommentAnchor == nil && !returnsToPortraitSwipeFeedOnPop
             && initialPortraitDetailResumeTime == nil
         _holder = StateObject(

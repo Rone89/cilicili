@@ -205,19 +205,23 @@ extension UIApplication {
     @discardableResult
     func preheat(
         seedVideo: VideoItem, api: BiliAPIClient, libraryStore: LibraryStore, sessionStore: SessionStore,
-        sponsorBlockService: SponsorBlockService, startsLoad: Bool = true,
+        sponsorBlockService: SponsorBlockService, portraitFeed: PortraitFeedSession? = nil, startsLoad: Bool = true,
         now: CFTimeInterval = CACurrentMediaTime()
     ) -> VideoDetailViewModel {
         let key = Self.launchKey(for: seedVideo)
         if let existing = entry, existing.key == key, now <= existing.expiresAt,
             !existing.viewModel.isPlaybackInvalidatedForNavigation
         {
+            VideoDetailViewModelHolder.applyPortraitFeedIfNeeded(
+                existing.viewModel, portraitFeed: portraitFeed, seedVideo: seedVideo, libraryStore: libraryStore)
             return existing.viewModel
         }
         clear(reason: "replaced")
         let vm = VideoDetailViewModel(
             seedVideo: seedVideo, api: api, libraryStore: libraryStore, sessionStore: sessionStore,
             sponsorBlockService: sponsorBlockService)
+        VideoDetailViewModelHolder.applyPortraitFeedIfNeeded(
+            vm, portraitFeed: portraitFeed, seedVideo: seedVideo, libraryStore: libraryStore)
         if startsLoad {
             vm.beginFastStartLaunchSynchronously()
         }
@@ -265,6 +269,27 @@ extension UIApplication {
             cleanupPlayback = VideoDetailViewModelHolderCleanupActions(viewModel: vm).makeCleanupPlayback()
         }
     }
+    static func applyPortraitFeedIfNeeded(
+        _ vm: VideoDetailViewModel, portraitFeed: PortraitFeedSession?, seedVideo: VideoItem,
+        libraryStore: LibraryStore
+    ) {
+        guard let portraitFeed, vm.portraitFeed !== portraitFeed else { return }
+        vm.portraitFeed = portraitFeed
+        portraitFeed.activate(owner: vm)
+        let unifiedLayout = PortraitFeedChromePolicy.usesUnifiedPortraitToolbarLayout(
+            isPortraitFeedActive: true, allowsVerticalPaging: portraitFeed.allowsVerticalPaging)
+        vm.portraitFeedTopToolbarModel.update(
+            isPortraitFeedActive: true,
+            isSwipeFeedMode: unifiedLayout,
+            showsHomePageSwitcher: PortraitFeedChromePolicy.showsHomePageSwitcher(
+                isPortraitFeedActive: true, allowsVerticalPaging: portraitFeed.allowsVerticalPaging),
+            isVisible: true,
+            interactionCounts: PortraitFeedInteractionCounts(
+                enabled: VideoDetailActionStripLayoutPolicy.effectiveShowsActionCounts(
+                    settingEnabled: libraryStore.showsVideoDetailActionCounts,
+                    userInterfaceIdiom: UIDevice.current.userInterfaceIdiom),
+                stat: seedVideo.stat))
+    }
     func configure(
         seedVideo: VideoItem, api: BiliAPIClient, libraryStore: LibraryStore, sessionStore: SessionStore,
         sponsorBlockService: SponsorBlockService,
@@ -273,7 +298,11 @@ extension UIApplication {
         returnsToPortraitSwipeFeedOnPop: Bool = false,
         initialPortraitDetailResumeTime: TimeInterval? = nil
     ) {
-        guard viewModel == nil else { return }
+        if let existingVM = viewModel {
+            Self.applyPortraitFeedIfNeeded(
+                existingVM, portraitFeed: portraitFeed, seedVideo: seedVideo, libraryStore: libraryStore)
+            return
+        }
         let vm = VideoDetailViewModel(
             seedVideo: seedVideo, api: api, libraryStore: libraryStore, sessionStore: sessionStore,
             sponsorBlockService: sponsorBlockService, playbackOptions: playbackOptions)
@@ -285,23 +314,8 @@ extension UIApplication {
         if let retainedSession = SystemMiniPlayerCoordinator.shared.claimSessionIfMatching(for: seedVideo) {
             vm.adoptRetainedMiniPlayerSession(retainedSession)
         }
-        if let portraitFeed {
-            vm.portraitFeed = portraitFeed
-            portraitFeed.activate(owner: vm)
-            let unifiedLayout = PortraitFeedChromePolicy.usesUnifiedPortraitToolbarLayout(
-                isPortraitFeedActive: true, allowsVerticalPaging: portraitFeed.allowsVerticalPaging)
-            vm.portraitFeedTopToolbarModel.update(
-                isPortraitFeedActive: true,
-                isSwipeFeedMode: unifiedLayout,
-                showsHomePageSwitcher: PortraitFeedChromePolicy.showsHomePageSwitcher(
-                    isPortraitFeedActive: true, allowsVerticalPaging: portraitFeed.allowsVerticalPaging),
-                isVisible: true,
-                interactionCounts: PortraitFeedInteractionCounts(
-                    enabled: VideoDetailActionStripLayoutPolicy.effectiveShowsActionCounts(
-                        settingEnabled: libraryStore.showsVideoDetailActionCounts,
-                        userInterfaceIdiom: UIDevice.current.userInterfaceIdiom),
-                    stat: seedVideo.stat))
-        }
+        Self.applyPortraitFeedIfNeeded(
+            vm, portraitFeed: portraitFeed, seedVideo: seedVideo, libraryStore: libraryStore)
         viewModel = vm
         VideoDetailPlaybackLocator.currentViewModel = vm
         cleanupPlayback = VideoDetailViewModelHolderCleanupActions(viewModel: vm).makeCleanupPlayback()

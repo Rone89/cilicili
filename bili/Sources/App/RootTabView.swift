@@ -1122,7 +1122,8 @@ struct RootTabView: View {
                 detail: "source=\(traceSource) \(VideoDetailFormalPerformancePolicy.navigationTraceDetail)")
         }
         let hasRetainedMiniPlayer = SystemMiniPlayerCoordinator.shared.hasRetainedSession(for: video)
-        let willPreheatDetailLaunch = route is VideoItem && !hasRetainedMiniPlayer
+        let portraitRouteSession = (route as? PortraitFeedRoute)?.session
+        let willPreheatDetailLaunch = (route is VideoItem || portraitRouteSession != nil) && !hasRetainedMiniPlayer
         if !hasRetainedMiniPlayer {
             beginPlaybackPreload(for: video, startsStandbyPrewarm: !willPreheatDetailLaunch)
         }
@@ -1131,7 +1132,8 @@ struct RootTabView: View {
             let resolvedSeed = dependencies.libraryStore.enrichedVideoWithLocalPGCIdentity(video)
             VideoDetailLaunchPreheater.shared.preheat(
                 seedVideo: resolvedSeed, api: dependencies.api, libraryStore: dependencies.libraryStore,
-                sessionStore: dependencies.sessionStore, sponsorBlockService: dependencies.sponsorBlockService)
+                sessionStore: dependencies.sessionStore, sponsorBlockService: dependencies.sponsorBlockService,
+                portraitFeed: portraitRouteSession)
         }
         let opensFromStartup = shouldStartDetail && !didConsumeStartupVideo
         let push = {

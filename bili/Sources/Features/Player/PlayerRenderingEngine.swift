@@ -258,6 +258,7 @@ struct PlayerQualityControlItem: Identifiable {
     func setQualityControls(_ controls: PlayerQualityControls?)
     func attachNativePlaybackController(_ controller: AVPlayerViewController)
     func detachNativePlaybackController(_ controller: AVPlayerViewController)
+    func prepareSynchronouslyIfPossible(source: PlayerStreamSource) -> Bool
     func prepare(source: PlayerStreamSource) async throws
     func play()
     func pause()
@@ -302,6 +303,7 @@ struct PlayerQualityControlItem: Identifiable {
 }
 
 extension PlayerRenderingEngine {
+    func prepareSynchronouslyIfPossible(source _: PlayerStreamSource) -> Bool { false }
     var isVideoSurfaceSuspendedForBackgroundPlayback: Bool { false }
     var isCurrentVideoSurfaceHealthyForDisplay: Bool { true }
     func recoveryBufferSnapshot() -> PlayerPlaybackSnapshot? { nil }

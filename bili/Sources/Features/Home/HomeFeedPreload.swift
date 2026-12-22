@@ -206,7 +206,7 @@ struct HomeFeedImageLookaheadRequest: Equatable {
         let environment = PlaybackEnvironment.current
         let isConservative = environment.shouldPreferConservativePlayback
         let allowsCellularMetadata = LocalHLSBridge.allowsCellularStartupTailRescue(environment: environment)
-        let limit = isConservative ? (allowsCellularMetadata ? 2 : 1) : 3
+        let limit = isConservative ? (allowsCellularMetadata ? 4 : 1) : 6
         let candidates = Array(
             videos.filter { $0.cid != nil && !$0.bvid.isEmpty && !$0.bvid.hasPrefix("av") }.prefix(limit))
         guard !candidates.isEmpty else {
@@ -216,7 +216,7 @@ struct HomeFeedImageLookaheadRequest: Equatable {
         let preferredQuality = libraryStore.effectivePreferredVideoQuality
         let cdnPreference = libraryStore.effectivePlaybackCDNPreference
         playbackPreloadTask = Task(priority: .utility) { [api, cdnPreference] in
-            let startupDelay = max(0.04, min(initialDelay, 0.16))
+            let startupDelay = max(0.04, min(initialDelay, 0.14))
             try? await Task.sleep(nanoseconds: UInt64(startupDelay * 1_000_000_000))
             let fgDelay = await ResourceLoadingForegroundPriorityGate.shared.backgroundDelayNanoseconds(for: .home)
             if fgDelay > 0 { try? await Task.sleep(nanoseconds: fgDelay) }
@@ -231,7 +231,7 @@ struct HomeFeedImageLookaheadRequest: Equatable {
                     video, api: api, preferredQuality: preferredQuality, cdnPreference: cdnPreference,
                     priority: .utility, warmsMedia: warmsMedia, mediaWarmupMode: isPrimary ? .full : .routePlanOnly,
                     mediaWarmupDelay: 0, preloadSource: "startup")
-                if index < candidates.count - 1 { try? await Task.sleep(nanoseconds: 80_000_000) }
+                if index < candidates.count - 1 { try? await Task.sleep(nanoseconds: 40_000_000) }
             }
         }
     }
@@ -256,9 +256,10 @@ struct HomeFeedImageLookaheadRequest: Equatable {
     private static let stableVisiblePreloadLimit = 64
     private static let cellularStableVisiblePreloadLimit = 32
     private static let stableVisibleRoutePlanLimit = 36
-    private static let stableVisibleRoutePlanPerBatchLimit = 4
-    private static let stableVisibleViewportBatchLimit = 6
+    private static let stableVisibleRoutePlanPerBatchLimit = 6
+    private static let stableVisibleViewportBatchLimit = 8
     private static let cellularStableVisibleViewportBatchLimit = 4
+    private static let belowFoldLookaheadSpan = 4
     private static let pressedPreloadCooldown: CFTimeInterval = 2.0
 
     nonisolated static func stableVisiblePreloadLimit(
@@ -296,6 +297,7 @@ struct HomeFeedImageLookaheadRequest: Equatable {
     }
     private var pressedPreloadTimestamps = [String: CFTimeInterval]()
     private var stableVisibleCandidates = [String: StableCandidate]()
+    private var latestFeedVideos = [VideoItem]()
     private var stableVisiblePreloadedVideos = Set<String>()
     private var stableVisibleRoutePlanWarmedCount = 0
     private var stableVisiblePreloadTask: Task<Void, Never>?
@@ -336,17 +338,21 @@ struct HomeFeedImageLookaheadRequest: Equatable {
                 afterPreload: preloadTask)
         }
     }
-    func recordVisibleCard(_ video: VideoItem, index: Int, context: HomeFeedPreloadContext) {
+    func recordVisibleCard(
+        _ video: VideoItem, index: Int, allVideos: [VideoItem] = [], context: HomeFeedPreloadContext
+    ) {
         let bvid = video.bvid
         guard !bvid.isEmpty else { return }
         if index == 0, stableVisibleFeedRootBVID != bvid {
             cancelStableVisiblePreload()
             stableVisibleCandidates.removeAll()
+            latestFeedVideos.removeAll()
             stableVisiblePreloadedVideos.removeAll()
             stableVisibleRoutePlanWarmedCount = 0
             stableVisibleFeedRootBVID = bvid
             latestContext = nil
         }
+        if !allVideos.isEmpty { latestFeedVideos = allVideos }
         guard video.cid != nil, !bvid.hasPrefix("av"), !video.isPGCEpisode
         else { return }
         stableVisibleCandidates[bvid] = StableCandidate(video: video, index: index)
@@ -378,14 +384,33 @@ struct HomeFeedImageLookaheadRequest: Equatable {
         return player.isPlaying || player.isBuffering
             || player.playbackPhase == .preparing || player.playbackPhase == .buffering
     }
+    private func nextUnpreloadedCandidate(excluding attempted: Set<String> = []) -> StableCandidate? {
+        if let visible = stableVisibleCandidates.values.filter({
+            !stableVisiblePreloadedVideos.contains($0.video.bvid) && !attempted.contains($0.video.bvid)
+        }).min(by: { $0.index < $1.index }) {
+            return visible
+        }
+        let maxVisibleIndex = stableVisibleCandidates.values.map(\.index).max() ?? -1
+        guard maxVisibleIndex >= 0, !latestFeedVideos.isEmpty else { return nil }
+        let startIndex = maxVisibleIndex + 1
+        let endIndex = min(latestFeedVideos.count, startIndex + Self.belowFoldLookaheadSpan)
+        guard startIndex < endIndex else { return nil }
+        for idx in startIndex..<endIndex {
+            let item = latestFeedVideos[idx]
+            let bvid = item.bvid
+            guard !bvid.isEmpty, item.cid != nil, !bvid.hasPrefix("av"), !item.isPGCEpisode,
+                !stableVisiblePreloadedVideos.contains(bvid), !attempted.contains(bvid)
+            else { continue }
+            return StableCandidate(video: item, index: idx)
+        }
+        return nil
+    }
     private func scheduleStableVisiblePreload(context: HomeFeedPreloadContext) {
         guard !isPaused, !Self.isActivePlaybackRunning else {
             cancelStableVisiblePreload()
             return
         }
-        let nextCandidate = stableVisibleCandidates.values.filter {
-            !stableVisiblePreloadedVideos.contains($0.video.bvid)
-        }.min { $0.index < $1.index }
+        let nextCandidate = nextUnpreloadedCandidate()
         let env = PlaybackEnvironment.current
         let limit = Self.stableVisiblePreloadLimit(for: env)
         guard limit > 0,
@@ -429,10 +454,7 @@ struct HomeFeedImageLookaheadRequest: Equatable {
                 {
                     targetCandidate = primary
                 } else {
-                    targetCandidate = self.stableVisibleCandidates.values.filter {
-                        !self.stableVisiblePreloadedVideos.contains($0.video.bvid)
-                            && !attemptedInBatch.contains($0.video.bvid)
-                    }.min { $0.index < $1.index }
+                    targetCandidate = self.nextUnpreloadedCandidate(excluding: attemptedInBatch)
                 }
                 guard let targetCandidate else { return }
                 attemptedInBatch.insert(targetCandidate.video.bvid)

@@ -2221,6 +2221,11 @@ enum PlayerScrubInteractionSource: String, Sendable {
         mediaPreparationGeneration &+= 1
         let preparationGeneration = mediaPreparationGeneration
         let preparationSource = streamSourceForPreparation()
+        if engine.prepareSynchronouslyIfPossible(source: preparationSource) {
+            isStandbyReady = true
+            isPreparing = false
+            return
+        }
         mediaPreparationTask = Task(priority: priority) { [weak self] in
             guard let self else { return }
             do {
@@ -3690,8 +3695,36 @@ enum PlayerScrubInteractionSource: String, Sendable {
         let prefersAirPlayDirectOnStartup = DLNACastSessionManager.shared.isAirPlayRouteActive
             && !suppressesAutomaticAirPlayExternalPlayback
             && !isAudioOnlyPlayback && airPlayDirectStreamURL == nil && resolveAirPlayDirectStream != nil
-        if !prefersAirPlayDirectOnStartup {
+        if !prefersAirPlayDirectOnStartup, initialPreparationSource.resumeTime > 0.25 {
             startStartupMediaWarmup(for: initialPreparationSource)
+        }
+        if !prefersAirPlayDirectOnStartup,
+            engine.prepareSynchronouslyIfPossible(source: initialPreparationSource)
+        {
+            PlayerMetricsLog.logger.info(
+                "prepareReturnedSync id=\(self.metricsID, privacy: .public) elapsedMs=\(PlayerMetricsLog.elapsedMilliseconds(since: self.metricsStartTime), format: .fixed(precision: 1), privacy: .public)"
+            )
+            PlayerMetricsLog.record(
+                .prepareReturned, metricsID: metricsID, title: title, message: elapsedMessage())
+            prepareElapsedMilliseconds = elapsedMilliseconds()
+            loadingProgress = max(loadingProgress, 0.72)
+            refreshSeamlessPlaybackHandoffResumeTarget()
+            if canActivatePlayback() {
+                let didApplyPendingResume = applyPendingStartupResumeIfPossible()
+                if !didApplyPendingResume {
+                    if startupResumePolicy == .immediate { applyImmediateResumeTimeIfNeeded() }
+                    if wantsAutoplay {
+                        startPreparedPlayback()
+                    } else {
+                        isPreparing = false
+                        refreshPlaybackState()
+                    }
+                }
+            } else {
+                isPreparing = false
+                refreshPlaybackState()
+            }
+            return
         }
         mediaPreparationTask = Task(priority: .userInitiated) { [weak self] in
             guard let self else { return }

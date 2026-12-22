@@ -287,13 +287,13 @@ final class VideoStartupP0OptimizationTests: XCTestCase {
                 routePlanWarmedCount: 0, positionInViewportBatch: 0, environment: wifiEnv))
         XCTAssertTrue(
             HomeFeedPreloadActions.shouldWarmRoutePlanForStableVisibleCard(
-                routePlanWarmedCount: 35, positionInViewportBatch: 3, environment: wifiEnv))
+                routePlanWarmedCount: 35, positionInViewportBatch: 5, environment: wifiEnv))
         XCTAssertFalse(
             HomeFeedPreloadActions.shouldWarmRoutePlanForStableVisibleCard(
                 routePlanWarmedCount: 36, positionInViewportBatch: 0, environment: wifiEnv))
         XCTAssertFalse(
             HomeFeedPreloadActions.shouldWarmRoutePlanForStableVisibleCard(
-                routePlanWarmedCount: 0, positionInViewportBatch: 4, environment: wifiEnv))
+                routePlanWarmedCount: 0, positionInViewportBatch: 6, environment: wifiEnv))
         XCTAssertFalse(
             HomeFeedPreloadActions.shouldWarmRoutePlanForStableVisibleCard(
                 routePlanWarmedCount: 0, positionInViewportBatch: 0, environment: cellEnv))
@@ -303,7 +303,7 @@ final class VideoStartupP0OptimizationTests: XCTestCase {
         XCTAssertEqual(HomeFeedPreloadActions.stableVisiblePreloadLimit(for: lowPowerCellEnv), 0)
         XCTAssertEqual(HomeFeedPreloadActions.stableVisibleRoutePlanLimit(for: wifiEnv), 36)
         XCTAssertEqual(HomeFeedPreloadActions.stableVisibleRoutePlanLimit(for: cellEnv), 0)
-        XCTAssertEqual(HomeFeedPreloadActions.stableVisibleViewportBatchLimit(for: wifiEnv), 6)
+        XCTAssertEqual(HomeFeedPreloadActions.stableVisibleViewportBatchLimit(for: wifiEnv), 8)
         XCTAssertEqual(HomeFeedPreloadActions.stableVisibleViewportBatchLimit(for: cellEnv), 4)
         XCTAssertEqual(HomeFeedPreloadActions.stableVisibleViewportBatchLimit(for: constrainedEnv), 0)
         XCTAssertEqual(HomeFeedPreloadActions.stableVisiblePreloadDelayNanoseconds(for: wifiEnv), 160_000_000)
@@ -1587,5 +1587,70 @@ final class VideoStartupP0OptimizationTests: XCTestCase {
         let consumed = pool.consume(bvid: bvid, cid: cid, variant: variant, cdnPreference: .automatic)
         XCTAssertNotNil(consumed)
         consumed?.stop(reason: .replacedByAnotherPlayer)
+    }
+
+    @MainActor func testPortraitFeedLaunchPreheaterBindsPortraitFeedBeforeFirstRender() throws {
+        let video = try JSONDecoder.bili.decode(
+            VideoItem.self,
+            from: Data(#"{"aid":505,"bvid":"BV1Portrait1123","cid":50505,"title":"PortraitPreheat"}"#.utf8))
+        let sessionStore = SessionStore()
+        let libraryStore = LibraryStore()
+        let api = BiliAPIClient(
+            sessionStore: sessionStore, libraryStore: libraryStore,
+            homeRecommendDiagnosticsStore: HomeRecommendDiagnosticsStore.shared)
+        let sponsorBlock = SponsorBlockService()
+        let portraitSession = PortraitFeedSession(
+            startVideo: video, candidates: [video], source: nil, allowsVerticalPaging: false)
+        let preheater = VideoDetailLaunchPreheater(entryTTL: 15)
+        defer { preheater.clear(reason: "testTeardown") }
+
+        let preheated = preheater.preheat(
+            seedVideo: video, api: api, libraryStore: libraryStore, sessionStore: sessionStore,
+            sponsorBlockService: sponsorBlock, portraitFeed: portraitSession, startsLoad: false)
+        XCTAssertTrue(preheated.portraitFeed === portraitSession)
+        XCTAssertTrue(preheated.portraitFeedTopToolbarModel.isPortraitFeedActive)
+
+        let claimed = try XCTUnwrap(preheater.claim(for: video))
+        let holder = VideoDetailViewModelHolder(preheatedViewModel: claimed)
+        holder.configure(
+            seedVideo: video, api: api, libraryStore: libraryStore, sessionStore: sessionStore,
+            sponsorBlockService: sponsorBlock, portraitFeed: portraitSession)
+        XCTAssertTrue(holder.viewModel === claimed)
+        XCTAssertTrue(holder.viewModel?.portraitFeed === portraitSession)
+        claimed.stopPlaybackForNavigation()
+    }
+
+    @MainActor func testSynchronousHLSBridgePrepareInstallsPlayerItemInZeroAwaitsWhenRoutePlanAndListenerWarm() async throws {
+        let fixture = try await DeterministicDASHPlaybackFixture.make()
+        defer { fixture.server.stop() }
+        let source = fixture.primarySource
+        await LocalHLSBridge.clearWarmupCache(for: fixture.mediaURLStrings)
+
+        let engine = AVPlayerHLSBridgeEngine()
+        defer { engine.stop() }
+
+        // Cold cache: synchronous fast-path cleanly falls back without partial state.
+        XCTAssertFalse(engine.prepareSynchronouslyIfPossible(source: source))
+        XCTAssertNil(engine.debugCurrentPlayerItem)
+
+        // Warm RoutePlan + shared loopback proxy listener (mirrors .routePlanOnly feed prewarm).
+        let videoURL = try XCTUnwrap(source.videoURL)
+        let audioURL = try XCTUnwrap(source.audioURL)
+        let videoTrack = HLSBridgeTrack(
+            url: videoURL, fallbackURLs: [], stream: source.videoStream, mediaType: .video,
+            dynamicRange: source.dynamicRange)
+        let audioTrack = HLSBridgeTrack(
+            url: audioURL, fallbackURLs: [], stream: source.audioStream, mediaType: .audio)
+        let prebuilt = await LocalHLSBridge.prebuildRoutePlan(
+            videoTrack: videoTrack, audioTrack: audioTrack, durationHint: source.durationHint,
+            headers: source.httpHeaders, metricsID: source.metricsID)
+        XCTAssertTrue(prebuilt)
+        _ = try await LocalHLSBridge.ensureSharedProxyListeningPort()
+
+        // Must install AVPlayerItem and LocalHLSBridge in the exact same synchronous call (zero await)!
+        XCTAssertTrue(engine.prepareSynchronouslyIfPossible(source: source))
+        XCTAssertNotNil(engine.debugCurrentPlayerItem)
+        XCTAssertTrue(engine.debugHasLocalBridgeSession)
+        await LocalHLSBridge.clearWarmupCache(for: fixture.mediaURLStrings)
     }
 }
