@@ -4881,7 +4881,6 @@ private actor HLSRenditionCache {
     private let fileManager = FileManager.default
     private let rootURL: URL
     private var memory = HLSTimedCache<HLSRendition>(ttl: 30 * 60, maxCount: 96)
-    private let pendingJoinTimeoutNanoseconds: UInt64 = 260_000_000
     private var pendingBuilds: [String: PendingBuild] = [:]
     private var storeCountSinceDiskTrim = 0
     private var diskTrimTask: Task<Void, Never>?
@@ -4897,9 +4896,10 @@ private actor HLSRenditionCache {
             return (persisted.rendition, .disk)
         }
         if let pendingBuild = pendingBuilds[key] {
+            let joinTimeout = HLSCachePendingWaiter.pendingJoinTimeoutNanoseconds()
             do {
                 return (try await HLSCachePendingWaiter.value(
-                        of: pendingBuild.task, timeout: pendingJoinTimeoutNanoseconds), .pending)
+                        of: pendingBuild.task, timeout: joinTimeout), .pending)
             } catch HLSCachePendingWaiter.Timeout.timedOut {
                 let rescueTask = Task.detached(priority: .userInitiated) { try await builder() }
                 let (rendition, rescued) = try await HLSCachePendingWaiter.race(
@@ -5070,6 +5070,14 @@ nonisolated private final class PendingWaiterState<T: Sendable>: @unchecked Send
 
 nonisolated enum HLSCachePendingWaiter {
     enum Timeout: Error { case timedOut }
+    static func pendingJoinTimeoutNanoseconds(for environment: PlaybackEnvironment = .current) -> UInt64 {
+        switch environment.networkClass {
+        case .wifi: return 260_000_000
+        case .unknown: return 420_000_000
+        case .cellular: return 700_000_000
+        case .constrained: return 900_000_000
+        }
+    }
     /// 真正支持在 `timeout` 到期时立即脱离慢 `Task.value` 返回超时（不会像 `withThrowingTaskGroup`
     /// 那样在退出作用域时隐式死等非结构化 `task.value` 完成）。
     static func value<T: Sendable>(of task: Task<T, Error>, timeout: UInt64) async throws -> T {
@@ -5141,7 +5149,6 @@ private actor HLSBridgeRoutePlanCache {
     }
     private static let cacheTTLSeconds: CFTimeInterval = 6 * 60
     private static let maxEntriesCount = 40
-    private let pendingJoinTimeoutNanoseconds: UInt64 = 260_000_000
     private var memory = HLSTimedCache<HLSBridgeRoutePlan>(ttl: 6 * 60, maxCount: 40)
     private var pendingBuilds: [String: PendingBuild] = [:]
     private nonisolated let syncMirror = OSAllocatedUnfairLock<[String: SyncPlanEntry]>(initialState: [:])
@@ -5176,9 +5183,10 @@ private actor HLSBridgeRoutePlanCache {
             return (hit, .hit)
         }
         if let pendingBuild = pendingBuilds[key] {
+            let joinTimeout = HLSCachePendingWaiter.pendingJoinTimeoutNanoseconds()
             do {
                 let plan = try await HLSCachePendingWaiter.value(
-                    of: pendingBuild.task, timeout: pendingJoinTimeoutNanoseconds)
+                    of: pendingBuild.task, timeout: joinTimeout)
                 recordSyncPlan(plan, for: key)
                 return (plan, .pending)
             } catch HLSCachePendingWaiter.Timeout.timedOut {

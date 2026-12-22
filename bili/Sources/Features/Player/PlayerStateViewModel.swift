@@ -2222,6 +2222,7 @@ enum PlayerScrubInteractionSource: String, Sendable {
         let preparationGeneration = mediaPreparationGeneration
         let preparationSource = streamSourceForPreparation()
         if engine.prepareSynchronouslyIfPossible(source: preparationSource) {
+            prepareElapsedMilliseconds = elapsedMilliseconds()
             isStandbyReady = true
             isPreparing = false
             return
@@ -2237,10 +2238,13 @@ enum PlayerScrubInteractionSource: String, Sendable {
                 }
                 self.clearMediaPreparationTaskIfCurrent(preparationGeneration)
                 if self.isStandbyPrewarm {
+                    self.prepareElapsedMilliseconds = self.elapsedMilliseconds()
                     self.isStandbyReady = true
                     self.isPreparing = false
                 } else if ActivePlaybackCoordinator.shared.isActive(self) {
                     self.prepareElapsedMilliseconds = self.elapsedMilliseconds()
+                    PlayerMetricsLog.record(
+                        .prepareReturned, metricsID: self.metricsID, title: self.title, message: self.elapsedMessage())
                     if self.wantsAutoplay {
                         if self.canActivatePlayback() {
                             self.startPreparedPlayback()
@@ -2351,6 +2355,10 @@ enum PlayerScrubInteractionSource: String, Sendable {
         lastFailureReason = nil
         syncRemotePlaybackControls()
         if engine.hasMedia {
+            let standbyPrepareMs = prepareElapsedMilliseconds ?? 0
+            prepareElapsedMilliseconds = standbyPrepareMs
+            PlayerMetricsLog.record(
+                .prepareReturned, metricsID: metricsID, title: title, message: "\(standbyPrepareMs)ms standby")
             if shouldAutoplay {
                 if surfaceView != nil {
                     startPreparedPlayback()

@@ -217,7 +217,9 @@ nonisolated enum DynamicVisibleDetailPrewarmPolicy {
     static let maxVisiblePlayURLPrewarmedPerFeed = 36
     static let maxVisiblePlayURLPrewarmedPerFeedCellular = 20
     static let maxVisibleRoutePlanPrewarmedPerFeed = 24
+    static let maxVisibleRoutePlanPrewarmedPerFeedCellular = 10
     static let maxVisibleRoutePlanPerStop = 4
+    static let maxVisibleRoutePlanPerStopCellular = 2
     static let maxVisiblePlayURLPrewarmPerStop = 6
     static let debounceNanoseconds: UInt64 = 160_000_000
     static let cellularDebounceNanoseconds: UInt64 = 200_000_000
@@ -276,14 +278,29 @@ nonisolated enum DynamicVisibleDetailPrewarmPolicy {
         return true
     }
 
+    static func maxVisibleRoutePlanPrewarmedCount(for environment: PlaybackEnvironment) -> Int {
+        if !environment.shouldPreferConservativePlayback { return maxVisibleRoutePlanPrewarmedPerFeed }
+        if LocalHLSBridge.allowsCellularStartupTailRescue(environment: environment) {
+            return maxVisibleRoutePlanPrewarmedPerFeedCellular
+        }
+        return 0
+    }
+
+    static func maxVisibleRoutePlanPerStop(for environment: PlaybackEnvironment) -> Int {
+        if !environment.shouldPreferConservativePlayback { return maxVisibleRoutePlanPerStop }
+        if LocalHLSBridge.allowsCellularStartupTailRescue(environment: environment) {
+            return maxVisibleRoutePlanPerStopCellular
+        }
+        return 0
+    }
+
     static func shouldWarmRoutePlanForVisibleCard(
         routePlanWarmedCount: Int,
         warmedInCurrentStop: Int,
         environment: PlaybackEnvironment = .current
     ) -> Bool {
-        !environment.shouldPreferConservativePlayback
-            && warmedInCurrentStop < maxVisibleRoutePlanPerStop
-            && routePlanWarmedCount < maxVisibleRoutePlanPrewarmedPerFeed
+        warmedInCurrentStop < maxVisibleRoutePlanPerStop(for: environment)
+            && routePlanWarmedCount < maxVisibleRoutePlanPrewarmedCount(for: environment)
     }
 }
 

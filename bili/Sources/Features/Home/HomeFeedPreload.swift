@@ -224,12 +224,17 @@ struct HomeFeedImageLookaheadRequest: Equatable {
             for (index, video) in candidates.enumerated() {
                 guard !Task.isCancelled else { return }
                 let isPrimary = index == 0
-                let warmsMedia = isPrimary || !PlaybackEnvironment.current.shouldPreferConservativePlayback
+                let currentEnv = PlaybackEnvironment.current
+                let currentIsConservative = currentEnv.shouldPreferConservativePlayback
+                let currentAllowsCellular = LocalHLSBridge.allowsCellularStartupTailRescue(environment: currentEnv)
+                let warmsMedia = isPrimary || !currentIsConservative || (currentAllowsCellular && index < 3)
+                let mediaWarmupMode: VideoPreloadMediaWarmupMode =
+                    (isPrimary && !currentIsConservative) ? .full : .routePlanOnly
                 await VideoPreloadCenter.shared.updatePlaybackPreferences(
                     preferredQuality: preferredQuality, cdnPreference: cdnPreference)
                 await VideoPreloadCenter.shared.preloadPlayInfo(
                     video, api: api, preferredQuality: preferredQuality, cdnPreference: cdnPreference,
-                    priority: .utility, warmsMedia: warmsMedia, mediaWarmupMode: isPrimary ? .full : .routePlanOnly,
+                    priority: .utility, warmsMedia: warmsMedia, mediaWarmupMode: mediaWarmupMode,
                     mediaWarmupDelay: 0, preloadSource: "startup")
                 if index < candidates.count - 1 { try? await Task.sleep(nanoseconds: 40_000_000) }
             }
@@ -256,7 +261,9 @@ struct HomeFeedImageLookaheadRequest: Equatable {
     private static let stableVisiblePreloadLimit = 64
     private static let cellularStableVisiblePreloadLimit = 32
     private static let stableVisibleRoutePlanLimit = 36
+    private static let cellularStableVisibleRoutePlanLimit = 12
     private static let stableVisibleRoutePlanPerBatchLimit = 6
+    private static let cellularStableVisibleRoutePlanPerBatchLimit = 3
     private static let stableVisibleViewportBatchLimit = 8
     private static let cellularStableVisibleViewportBatchLimit = 4
     private static let belowFoldLookaheadSpan = 4
@@ -275,7 +282,21 @@ struct HomeFeedImageLookaheadRequest: Equatable {
     nonisolated static func stableVisibleRoutePlanLimit(
         for environment: PlaybackEnvironment = .current
     ) -> Int {
-        environment.shouldPreferConservativePlayback ? 0 : stableVisibleRoutePlanLimit
+        if !environment.shouldPreferConservativePlayback { return stableVisibleRoutePlanLimit }
+        if LocalHLSBridge.allowsCellularStartupTailRescue(environment: environment) {
+            return cellularStableVisibleRoutePlanLimit
+        }
+        return 0
+    }
+
+    nonisolated static func stableVisibleRoutePlanPerBatchLimit(
+        for environment: PlaybackEnvironment = .current
+    ) -> Int {
+        if !environment.shouldPreferConservativePlayback { return stableVisibleRoutePlanPerBatchLimit }
+        if LocalHLSBridge.allowsCellularStartupTailRescue(environment: environment) {
+            return cellularStableVisibleRoutePlanPerBatchLimit
+        }
+        return 0
     }
 
     nonisolated static func stableVisibleViewportBatchLimit(
@@ -320,16 +341,24 @@ struct HomeFeedImageLookaheadRequest: Equatable {
         if pressedPreloadTimestamps.count > 64 {
             pressedPreloadTimestamps = pressedPreloadTimestamps.filter { now - $0.value < Self.pressedPreloadCooldown }
         }
+        let startedSyncStandby = startsStandbyPrewarm && VideoPlaybackStandbyPool.shared.prewarmSynchronouslyIfCached(
+            video: video, preferredQuality: context.preferredQuality, cdnPreference: context.cdnPreference,
+            codecPreference: context.codecPreference, requiresHardwareDecode: context.requiresHardwareDecode,
+            prefersBackupAudioURL: context.prefersBackupAudioURL,
+            cookieHeader: context.cookieHeader, autoplayEnabled: context.autoplayEnabled)
+        let warmsMediaOnPress = !startedSyncStandby
+        let pressMediaWarmupMode: VideoPreloadMediaWarmupMode =
+            PlaybackEnvironment.current.shouldPreferConservativePlayback ? .routePlanOnly : .full
         let api = context.api
         let preferredQuality = context.preferredQuality
         let cdnPreference = context.cdnPreference
         let preloadTask = Task.detached(priority: .userInitiated) { [video, api, preferredQuality, cdnPreference] in
             await VideoPreloadCenter.shared.beginFocusedPlaybackPreload(
                 video, api: api, preferredQuality: preferredQuality,
-                cdnPreference: cdnPreference, warmsMedia: true, mediaWarmupMode: .full,
+                cdnPreference: cdnPreference, warmsMedia: warmsMediaOnPress, mediaWarmupMode: pressMediaWarmupMode,
                 mediaWarmupDelay: 0, preloadSource: "manual")
         }
-        if startsStandbyPrewarm {
+        if startsStandbyPrewarm && !startedSyncStandby {
             VideoPlaybackStandbyPool.shared.prewarmOnPress(
                 video: video, preferredQuality: context.preferredQuality, cdnPreference: context.cdnPreference,
                 codecPreference: context.codecPreference, requiresHardwareDecode: context.requiresHardwareDecode,
@@ -376,7 +405,7 @@ struct HomeFeedImageLookaheadRequest: Equatable {
     nonisolated static func shouldWarmRoutePlanForStableVisibleCard(
         routePlanWarmedCount: Int, positionInViewportBatch: Int = 0, environment: PlaybackEnvironment = .current
     ) -> Bool {
-        positionInViewportBatch < stableVisibleRoutePlanPerBatchLimit
+        positionInViewportBatch < stableVisibleRoutePlanPerBatchLimit(for: environment)
             && routePlanWarmedCount < stableVisibleRoutePlanLimit(for: environment)
     }
     private static var isActivePlaybackRunning: Bool {

@@ -1188,23 +1188,33 @@ struct RootTabView: View {
             }
             return
         }
+        let cookieHeader = dependencies.sessionStore.cookieHeader()
+        let autoplayEnabled = dependencies.libraryStore.videoDetailAutoplayEnabled
+        let startedSyncStandby = startsStandbyPrewarm && VideoPlaybackStandbyPool.shared.prewarmSynchronouslyIfCached(
+            video: video, preferredQuality: preferredQuality, cdnPreference: cdnPreference,
+            codecPreference: codecPreference, requiresHardwareDecode: requiresHardwareDecode,
+            prefersBackupAudioURL: prefersBackupAudioURL,
+            cookieHeader: cookieHeader, autoplayEnabled: autoplayEnabled)
+        let warmsMediaOnPress = !startedSyncStandby
+        let pressMediaWarmupMode: VideoPreloadMediaWarmupMode =
+            PlaybackEnvironment.current.shouldPreferConservativePlayback ? .routePlanOnly : .full
         let allowsCloudHistoryPrefetch =
             video.aid.map { $0 > 0 } == true && !dependencies.libraryStore.incognitoModeEnabled
         let preloadTask = Task.detached(priority: .userInitiated) {
             await VideoPreloadCenter.shared.beginFocusedPlaybackPreload(
                 video, api: api, preferredQuality: preferredQuality, cdnPreference: cdnPreference,
-                warmsMedia: true, mediaWarmupMode: .full, mediaWarmupDelay: 0, preloadSource: "manual")
+                warmsMedia: warmsMediaOnPress, mediaWarmupMode: pressMediaWarmupMode, mediaWarmupDelay: 0,
+                preloadSource: "manual")
             if allowsCloudHistoryPrefetch, let aid = video.aid {
                 await VideoPreloadCenter.shared.prefetchCloudHistoryProgress(aid: aid, api: api)
             }
         }
-        if startsStandbyPrewarm {
+        if startsStandbyPrewarm && !startedSyncStandby {
             VideoPlaybackStandbyPool.shared.prewarmOnPress(
                 video: video, preferredQuality: preferredQuality, cdnPreference: cdnPreference,
                 codecPreference: codecPreference, requiresHardwareDecode: requiresHardwareDecode,
                 prefersBackupAudioURL: prefersBackupAudioURL,
-                cookieHeader: dependencies.sessionStore.cookieHeader(),
-                autoplayEnabled: dependencies.libraryStore.videoDetailAutoplayEnabled, afterPreload: preloadTask)
+                cookieHeader: cookieHeader, autoplayEnabled: autoplayEnabled, afterPreload: preloadTask)
         }
     }
     func restoreLiveRoomPlaybackUIForPictureInPicture(_ room: LiveRoom) async -> Bool {
