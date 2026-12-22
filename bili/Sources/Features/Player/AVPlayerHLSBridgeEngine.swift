@@ -6612,7 +6612,7 @@ nonisolated private final class LocalHLSProxyServer: @unchecked Sendable {
         switch environment.networkClass {
         case .wifi: return 190_000_000
         case .cellular: return (environment.isLowPowerModeEnabled || environment.isThermallyConstrained)
-            ? 520_000_000 : 320_000_000
+            ? 520_000_000 : 220_000_000
         case .constrained: return 620_000_000
         case .unknown: return 260_000_000
         }

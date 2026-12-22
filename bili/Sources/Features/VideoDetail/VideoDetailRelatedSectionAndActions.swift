@@ -840,6 +840,13 @@ extension VideoDetailViewModel {
                 && (!environment.shouldPreferConservativePlayback
                     || LocalHLSBridge.allowsCellularStartupTailRescue(environment: environment))
         }
+        static func shouldWarmRelatedRoutePlan(
+            at index: Int, environment: PlaybackEnvironment = .current
+        ) -> Bool {
+            guard index >= 0 && index < 2 else { return false }
+            return !environment.shouldPreferConservativePlayback
+                || LocalHLSBridge.allowsCellularStartupTailRescue(environment: environment)
+        }
         static func relatedPreloadCandidates(from videos: [VideoItem], currentBVID: String, limit: Int = 2) -> [VideoItem]
         {
             var seen = Set<String>()
@@ -878,7 +885,8 @@ extension VideoDetailViewModel {
                         isInvalidated: self.isPlaybackInvalidatedForNavigation,
                         usesStartupCaches: self.playbackOptions.usesStartupCaches, environment: env)
                 else { return }
-                let warmsRoutePlan = index == 0 && !env.shouldPreferConservativePlayback
+                let warmsRoutePlan = VideoNextPlaybackPreloadPolicy.shouldWarmRelatedRoutePlan(
+                    at: index, environment: env)
                 await VideoPreloadCenter.shared.preloadPlayInfo(
                     candidate, api: api, preferredQuality: preferredQuality, targetPreferredQuality: targetQuality,
                     cdnPreference: cdnPreference, priority: .utility, warmsMedia: warmsRoutePlan,

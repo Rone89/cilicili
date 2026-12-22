@@ -299,13 +299,13 @@ final class VideoStartupP0OptimizationTests: XCTestCase {
                 routePlanWarmedCount: 0, positionInViewportBatch: 0, environment: cellEnv))
         XCTAssertTrue(
             HomeFeedPreloadActions.shouldWarmRoutePlanForStableVisibleCard(
-                routePlanWarmedCount: 11, positionInViewportBatch: 2, environment: cellEnv))
+                routePlanWarmedCount: 27, positionInViewportBatch: 3, environment: cellEnv))
         XCTAssertFalse(
             HomeFeedPreloadActions.shouldWarmRoutePlanForStableVisibleCard(
-                routePlanWarmedCount: 0, positionInViewportBatch: 3, environment: cellEnv))
+                routePlanWarmedCount: 0, positionInViewportBatch: 4, environment: cellEnv))
         XCTAssertFalse(
             HomeFeedPreloadActions.shouldWarmRoutePlanForStableVisibleCard(
-                routePlanWarmedCount: 12, positionInViewportBatch: 0, environment: cellEnv))
+                routePlanWarmedCount: 28, positionInViewportBatch: 0, environment: cellEnv))
         XCTAssertFalse(
             HomeFeedPreloadActions.shouldWarmRoutePlanForStableVisibleCard(
                 routePlanWarmedCount: 0, positionInViewportBatch: 0, environment: constrainedEnv))
@@ -317,11 +317,11 @@ final class VideoStartupP0OptimizationTests: XCTestCase {
         XCTAssertEqual(HomeFeedPreloadActions.stableVisiblePreloadLimit(for: constrainedEnv), 0)
         XCTAssertEqual(HomeFeedPreloadActions.stableVisiblePreloadLimit(for: lowPowerCellEnv), 0)
         XCTAssertEqual(HomeFeedPreloadActions.stableVisibleRoutePlanLimit(for: wifiEnv), 36)
-        XCTAssertEqual(HomeFeedPreloadActions.stableVisibleRoutePlanLimit(for: cellEnv), 12)
+        XCTAssertEqual(HomeFeedPreloadActions.stableVisibleRoutePlanLimit(for: cellEnv), 28)
         XCTAssertEqual(HomeFeedPreloadActions.stableVisibleRoutePlanLimit(for: constrainedEnv), 0)
         XCTAssertEqual(HomeFeedPreloadActions.stableVisibleRoutePlanLimit(for: lowPowerCellEnv), 0)
         XCTAssertEqual(HomeFeedPreloadActions.stableVisibleRoutePlanPerBatchLimit(for: wifiEnv), 6)
-        XCTAssertEqual(HomeFeedPreloadActions.stableVisibleRoutePlanPerBatchLimit(for: cellEnv), 3)
+        XCTAssertEqual(HomeFeedPreloadActions.stableVisibleRoutePlanPerBatchLimit(for: cellEnv), 4)
         XCTAssertEqual(HomeFeedPreloadActions.stableVisibleRoutePlanPerBatchLimit(for: constrainedEnv), 0)
         XCTAssertEqual(HomeFeedPreloadActions.stableVisibleViewportBatchLimit(for: wifiEnv), 8)
         XCTAssertEqual(HomeFeedPreloadActions.stableVisibleViewportBatchLimit(for: cellEnv), 4)
@@ -837,13 +837,13 @@ final class VideoStartupP0OptimizationTests: XCTestCase {
                 routePlanWarmedCount: 0, warmedInCurrentStop: 0, environment: cellEnv))
         XCTAssertTrue(
             DynamicVisibleDetailPrewarmPolicy.shouldWarmRoutePlanForVisibleCard(
-                routePlanWarmedCount: 9, warmedInCurrentStop: 1, environment: cellEnv))
+                routePlanWarmedCount: 19, warmedInCurrentStop: 3, environment: cellEnv))
         XCTAssertFalse(
             DynamicVisibleDetailPrewarmPolicy.shouldWarmRoutePlanForVisibleCard(
-                routePlanWarmedCount: 0, warmedInCurrentStop: 2, environment: cellEnv))
+                routePlanWarmedCount: 0, warmedInCurrentStop: 4, environment: cellEnv))
         XCTAssertFalse(
             DynamicVisibleDetailPrewarmPolicy.shouldWarmRoutePlanForVisibleCard(
-                routePlanWarmedCount: 10, warmedInCurrentStop: 0, environment: cellEnv))
+                routePlanWarmedCount: 20, warmedInCurrentStop: 0, environment: cellEnv))
         XCTAssertFalse(
             DynamicVisibleDetailPrewarmPolicy.shouldWarmRoutePlanForVisibleCard(
                 routePlanWarmedCount: 0, warmedInCurrentStop: 0, environment: constrainedEnv))
@@ -1374,7 +1374,7 @@ final class VideoStartupP0OptimizationTests: XCTestCase {
         XCTAssertFalse(VideoPreloadCenter.allowsMetadataOnlyPreload(environment: constrained))
 
         XCTAssertEqual(LocalHLSBridge.startupHedgeDelayNanoseconds(for: wifi), 190_000_000)
-        XCTAssertEqual(LocalHLSBridge.startupHedgeDelayNanoseconds(for: normalCellular), 320_000_000)
+        XCTAssertEqual(LocalHLSBridge.startupHedgeDelayNanoseconds(for: normalCellular), 220_000_000)
         XCTAssertEqual(LocalHLSBridge.startupHedgeDelayNanoseconds(for: lowPowerCellular), 520_000_000)
         XCTAssertEqual(LocalHLSBridge.startupHedgeDelayNanoseconds(for: constrained), 620_000_000)
 
@@ -1760,5 +1760,58 @@ final class VideoStartupP0OptimizationTests: XCTestCase {
         XCTAssertEqual(HLSCachePendingWaiter.pendingJoinTimeoutNanoseconds(for: unknown), 420_000_000)
         XCTAssertEqual(HLSCachePendingWaiter.pendingJoinTimeoutNanoseconds(for: cellular), 700_000_000)
         XCTAssertEqual(HLSCachePendingWaiter.pendingJoinTimeoutNanoseconds(for: constrained), 900_000_000)
+    }
+
+    @MainActor func testStandbyPoolAbandonedPressCleanupReclaimsScrollTouchWithoutAffectingNextTrigger() async throws {
+        let playJSON = """
+        {
+          "quality": 112,
+          "accept_quality": [112],
+          "accept_description": ["1080P+"],
+          "dash": {
+            "duration": 60,
+            "video": [
+              {"id": 112, "baseUrl": "https://upos-sz-mirrorcos.bilivideo.com/vscroll.m4s", "bandwidth": 3200000, "codecs": "avc1.640028", "codecid": 7, "frameRate": "30"}
+            ],
+            "audio": [
+              {"id": 30280, "baseUrl": "https://upos-sz-mirrorcos.bilivideo.com/ascroll.m4s", "bandwidth": 192000, "codecs": "mp4a.40.2"}
+            ]
+          }
+        }
+        """
+        let data = try JSONDecoder.bili.decode(PlayURLData.self, from: Data(playJSON.utf8))
+        let variant = try XCTUnwrap(data.playVariants.first)
+        let scrollPlayer = PlayerStateViewModel(
+            videoURL: variant.videoURL, audioURL: variant.audioURL,
+            videoStream: variant.videoStream, audioStream: variant.audioStream,
+            alternateVideoRenditions: [], title: "ScrollTouch", authorName: nil,
+            referer: "https://www.bilibili.com/video/BV1ScrollA", durationHint: 60, resumeTime: 0,
+            startupResumePolicy: .deferred, dynamicRange: variant.dynamicRange,
+            cdnPreference: .automatic, metricsID: "BV1ScrollA", httpHeaders: [:],
+            artworkURL: nil, playbackContentMode: .video)
+
+        let pool = VideoPlaybackStandbyPool(entryTTL: 20)
+        pool.storeForTesting(
+            bvid: "BV1ScrollA", cid: 1001, variant: variant, cdnPreference: .automatic,
+            playerViewModel: scrollPlayer, trigger: .userPress)
+        pool.scheduleAbandonedPressCleanup(forBVID: "BV1ScrollA", graceNanoseconds: 25_000_000)
+        try await Task.sleep(nanoseconds: 90_000_000)
+        XCTAssertFalse(pool.hasActiveEntry)
+        XCTAssertTrue(scrollPlayer.isTerminated)
+
+        // Related route-plan policy allows top 2 on Wi-Fi & normal cellular, blocks constrained/low-power.
+        let wifi = PlaybackEnvironment(
+            networkClass: .wifi, isLowPowerModeEnabled: false, isThermallyConstrained: false, thermalPressure: .nominal)
+        let cell = PlaybackEnvironment(
+            networkClass: .cellular, isLowPowerModeEnabled: false, isThermallyConstrained: false, thermalPressure: .nominal)
+        let constrained = PlaybackEnvironment(
+            networkClass: .constrained, isLowPowerModeEnabled: false, isThermallyConstrained: false, thermalPressure: .nominal)
+        let lowPowerCell = PlaybackEnvironment(
+            networkClass: .cellular, isLowPowerModeEnabled: true, isThermallyConstrained: false, thermalPressure: .nominal)
+        XCTAssertTrue(VideoDetailViewModel.VideoNextPlaybackPreloadPolicy.shouldWarmRelatedRoutePlan(at: 0, environment: wifi))
+        XCTAssertTrue(VideoDetailViewModel.VideoNextPlaybackPreloadPolicy.shouldWarmRelatedRoutePlan(at: 1, environment: cell))
+        XCTAssertFalse(VideoDetailViewModel.VideoNextPlaybackPreloadPolicy.shouldWarmRelatedRoutePlan(at: 2, environment: cell))
+        XCTAssertFalse(VideoDetailViewModel.VideoNextPlaybackPreloadPolicy.shouldWarmRelatedRoutePlan(at: 0, environment: constrained))
+        XCTAssertFalse(VideoDetailViewModel.VideoNextPlaybackPreloadPolicy.shouldWarmRelatedRoutePlan(at: 0, environment: lowPowerCell))
     }
 }

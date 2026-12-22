@@ -137,25 +137,25 @@ final class HLSPlaybackTransferSchedulerTests: XCTestCase {
             baseDelayNanoseconds: 260_000_000, environment: wifiEnv, snapshot: startupSnap)
         XCTAssertEqual(fastWifiAdaptive, 150_000_000)
 
-        // Normal cellular startup honors the 320ms startup hedge base while low-power/steady-state keeps 520ms.
+        // Normal cellular startup honors the 220ms startup hedge base while low-power/steady-state keeps 520ms.
         let cellAdaptive = meter.adaptiveHedgeDelayNanoseconds(
             baseDelayNanoseconds: 520_000_000, environment: cellularEnv, snapshot: startupSnap)
         XCTAssertEqual(cellAdaptive, 520_000_000)
-        let cellStartup320 = meter.adaptiveHedgeDelayNanoseconds(
-            baseDelayNanoseconds: 320_000_000, environment: cellularEnv, snapshot: startupSnap)
-        XCTAssertEqual(cellStartup320, 320_000_000)
+        let cellStartup220 = meter.adaptiveHedgeDelayNanoseconds(
+            baseDelayNanoseconds: 220_000_000, environment: cellularEnv, snapshot: startupSnap)
+        XCTAssertEqual(cellStartup220, 220_000_000)
         let lowPowerCellularEnv = PlaybackEnvironment(
             networkClass: .cellular, isLowPowerModeEnabled: true, isThermallyConstrained: false,
             thermalPressure: .nominal)
         XCTAssertEqual(
             meter.adaptiveHedgeDelayNanoseconds(
-                baseDelayNanoseconds: 320_000_000, environment: lowPowerCellularEnv, snapshot: startupSnap),
+                baseDelayNanoseconds: 220_000_000, environment: lowPowerCellularEnv, snapshot: startupSnap),
             520_000_000)
         let steadySnapForCell = HLSPlaybackTransferSnapshot(
             bufferAheadSeconds: 3.0, playbackRate: 1.0, isSeeking: false, isStartupPending: false, updatedAt: 0)
         XCTAssertEqual(
             meter.adaptiveHedgeDelayNanoseconds(
-                baseDelayNanoseconds: 320_000_000, environment: cellularEnv, snapshot: steadySnapForCell),
+                baseDelayNanoseconds: 220_000_000, environment: cellularEnv, snapshot: steadySnapForCell),
             520_000_000)
 
         // Healthy buffer (20s) must NOT trigger mid-stream slowdown switch if projected to finish in 6s.

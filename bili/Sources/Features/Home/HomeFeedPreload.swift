@@ -227,7 +227,7 @@ struct HomeFeedImageLookaheadRequest: Equatable {
                 let currentEnv = PlaybackEnvironment.current
                 let currentIsConservative = currentEnv.shouldPreferConservativePlayback
                 let currentAllowsCellular = LocalHLSBridge.allowsCellularStartupTailRescue(environment: currentEnv)
-                let warmsMedia = isPrimary || !currentIsConservative || (currentAllowsCellular && index < 3)
+                let warmsMedia = isPrimary || !currentIsConservative || (currentAllowsCellular && index < 4)
                 let mediaWarmupMode: VideoPreloadMediaWarmupMode =
                     (isPrimary && !currentIsConservative) ? .full : .routePlanOnly
                 await VideoPreloadCenter.shared.updatePlaybackPreferences(
@@ -261,9 +261,9 @@ struct HomeFeedImageLookaheadRequest: Equatable {
     private static let stableVisiblePreloadLimit = 64
     private static let cellularStableVisiblePreloadLimit = 32
     private static let stableVisibleRoutePlanLimit = 36
-    private static let cellularStableVisibleRoutePlanLimit = 12
+    private static let cellularStableVisibleRoutePlanLimit = 28
     private static let stableVisibleRoutePlanPerBatchLimit = 6
-    private static let cellularStableVisibleRoutePlanPerBatchLimit = 3
+    private static let cellularStableVisibleRoutePlanPerBatchLimit = 4
     private static let stableVisibleViewportBatchLimit = 8
     private static let cellularStableVisibleViewportBatchLimit = 4
     private static let belowFoldLookaheadSpan = 4

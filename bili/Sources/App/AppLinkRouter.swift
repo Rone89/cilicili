@@ -456,13 +456,20 @@ struct VideoRouteLink<Label: View>: View {
                 openVideo(video)
             } label: {
                 label()
-            }.buttonStyle(VideoRoutePrewarmButtonStyle(animatesPress: false) { prewarmVideoRoute?(video) })
+            }.buttonStyle(
+                VideoRoutePrewarmButtonStyle(
+                    animatesPress: false,
+                    onPress: { prewarmVideoRoute?(video) },
+                    onRelease: { VideoPlaybackStandbyPool.shared.scheduleAbandonedPressCleanup(forBVID: video.bvid) }))
         } else {
             NavigationLink(value: video, label: label).buttonStyle(
-                VideoRoutePrewarmButtonStyle(animatesPress: true) {
-                    onOpen?()
-                    prewarmVideoRoute?(video)
-                })
+                VideoRoutePrewarmButtonStyle(
+                    animatesPress: true,
+                    onPress: {
+                        onOpen?()
+                        prewarmVideoRoute?(video)
+                    },
+                    onRelease: { VideoPlaybackStandbyPool.shared.scheduleAbandonedPressCleanup(forBVID: video.bvid) }))
         }
     }
 }
@@ -470,10 +477,17 @@ struct VideoRouteLink<Label: View>: View {
 private struct VideoRoutePrewarmButtonStyle: ButtonStyle {
     let animatesPress: Bool
     let onPress: () -> Void
+    var onRelease: (() -> Void)? = nil
     func makeBody(configuration: Configuration) -> some View {
         configuration.label.contentShape(Rectangle()).opacity(animatesPress && configuration.isPressed ? 0.94 : 1)
             .scaleEffect(animatesPress && configuration.isPressed ? 0.985 : 1).animation(
                 animatesPress ? .smooth(duration: 0.12) : nil, value: configuration.isPressed
-            ).onChange(of: configuration.isPressed) { _, isPressed in if isPressed { onPress() } }
+            ).onChange(of: configuration.isPressed) { wasPressed, isPressed in
+                if isPressed {
+                    onPress()
+                } else if wasPressed {
+                    onRelease?()
+                }
+            }
     }
 }

@@ -217,9 +217,9 @@ nonisolated enum DynamicVisibleDetailPrewarmPolicy {
     static let maxVisiblePlayURLPrewarmedPerFeed = 36
     static let maxVisiblePlayURLPrewarmedPerFeedCellular = 20
     static let maxVisibleRoutePlanPrewarmedPerFeed = 24
-    static let maxVisibleRoutePlanPrewarmedPerFeedCellular = 10
+    static let maxVisibleRoutePlanPrewarmedPerFeedCellular = 20
     static let maxVisibleRoutePlanPerStop = 4
-    static let maxVisibleRoutePlanPerStopCellular = 2
+    static let maxVisibleRoutePlanPerStopCellular = 4
     static let maxVisiblePlayURLPrewarmPerStop = 6
     static let debounceNanoseconds: UInt64 = 160_000_000
     static let cellularDebounceNanoseconds: UInt64 = 200_000_000

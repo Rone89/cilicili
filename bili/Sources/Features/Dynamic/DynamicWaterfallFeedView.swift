@@ -28,13 +28,18 @@ nonisolated enum DynamicWaterfallCardPresentationPolicy {
 private struct DynamicWaterfallCardPressStyle: ButtonStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let onPress: () -> Void
+    var onRelease: (() -> Void)? = nil
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .opacity(configuration.isPressed ? 0.94 : 1)
             .scaleEffect((!reduceMotion && configuration.isPressed) ? 0.985 : 1)
             .animation(reduceMotion ? nil : .smooth(duration: 0.14), value: configuration.isPressed)
-            .onChange(of: configuration.isPressed) { _, isPressed in
-                if isPressed { onPress() }
+            .onChange(of: configuration.isPressed) { wasPressed, isPressed in
+                if isPressed {
+                    onPress()
+                } else if wasPressed {
+                    onRelease?()
+                }
             }
     }
 }
@@ -469,7 +474,14 @@ private struct DynamicWaterfallCard: View {
                     mediaHeader
                     if coverRequest != nil, uniformVideoCardHeight || !headline.isEmpty { coveredHeadline }
                 }.contentShape(Rectangle())
-            }.buttonStyle(DynamicWaterfallCardPressStyle(onPress: prewarmCardDestinationIfNeeded))
+            }.buttonStyle(
+                DynamicWaterfallCardPressStyle(
+                    onPress: prewarmCardDestinationIfNeeded,
+                    onRelease: {
+                        if let bvid = (display.video ?? display.paidVideo)?.bvid {
+                            VideoPlaybackStandbyPool.shared.scheduleAbandonedPressCleanup(forBVID: bvid)
+                        }
+                    }))
                 .accessibilityLabel(
                     DynamicWaterfallCardPresentationPolicy.cardAccessibilityLabel(
                         authorName: display.authorName, headline: headline, badgeText: topRightBadgeText,

@@ -36,6 +36,7 @@ nonisolated enum VideoPlaybackStandbyPolicy {
 @MainActor final class VideoPlaybackStandbyPool {
     static let shared = VideoPlaybackStandbyPool()
     static let defaultEntryTTL: CFTimeInterval = 20
+    static let abandonedPressGraceNanoseconds: UInt64 = 260_000_000
 
     struct Entry {
         let bvid: String
@@ -43,6 +44,7 @@ nonisolated enum VideoPlaybackStandbyPolicy {
         let variantIdentity: String
         let quality: Int
         let cdnPreference: PlaybackCDNPreference
+        let trigger: VideoPlaybackStandbyTrigger
         let playerViewModel: PlayerStateViewModel
         let createdAt: CFTimeInterval
     }
@@ -51,6 +53,7 @@ nonisolated enum VideoPlaybackStandbyPolicy {
     private var entry: Entry?
     private var prepareTask: Task<Void, Never>?
     private var prepareKey: String?
+    private var abandonedPressCleanupTask: Task<Void, Never>?
 
     init(entryTTL: CFTimeInterval = VideoPlaybackStandbyPool.defaultEntryTTL) {
         self.entryTTL = entryTTL
@@ -143,6 +146,8 @@ nonisolated enum VideoPlaybackStandbyPolicy {
             now - existing.createdAt <= entryTTL,
             !existing.playerViewModel.didFailStandbyPrewarm, !existing.playerViewModel.isTerminated
         {
+            abandonedPressCleanupTask?.cancel()
+            abandonedPressCleanupTask = nil
             return true
         }
 
@@ -161,6 +166,8 @@ nonisolated enum VideoPlaybackStandbyPolicy {
             return false
         }
 
+        abandonedPressCleanupTask?.cancel()
+        abandonedPressCleanupTask = nil
         prepareTask?.cancel()
         prepareTask = nil
         prepareKey = nil
@@ -202,6 +209,7 @@ nonisolated enum VideoPlaybackStandbyPolicy {
                 bvid: video.bvid, cid: cid, variant: variant, cdnPreference: cdnPreference),
             quality: variant.quality,
             cdnPreference: cdnPreference,
+            trigger: trigger,
             playerViewModel: standbyPlayer,
             createdAt: CACurrentMediaTime()
         )
@@ -254,13 +262,19 @@ nonisolated enum VideoPlaybackStandbyPolicy {
             now - existing.createdAt <= entryTTL,
             !existing.playerViewModel.didFailStandbyPrewarm, !existing.playerViewModel.isTerminated
         {
+            abandonedPressCleanupTask?.cancel()
+            abandonedPressCleanupTask = nil
             return
         }
 
         if prepareKey == seedKey, prepareTask != nil {
+            abandonedPressCleanupTask?.cancel()
+            abandonedPressCleanupTask = nil
             return
         }
 
+        abandonedPressCleanupTask?.cancel()
+        abandonedPressCleanupTask = nil
         prepareTask?.cancel()
         prepareTask = nil
         prepareKey = seedKey
@@ -456,6 +470,7 @@ nonisolated enum VideoPlaybackStandbyPolicy {
                         bvid: targetBVID, cid: cid, variant: variant, cdnPreference: cdnPreference),
                     quality: variant.quality,
                     cdnPreference: cdnPreference,
+                    trigger: trigger,
                     playerViewModel: standbyPlayer,
                     createdAt: CACurrentMediaTime()
                 )
@@ -472,6 +487,41 @@ nonisolated enum VideoPlaybackStandbyPolicy {
         return "\(bvid)|\(cid ?? 0)|\(cdnPreference.rawValue)"
     }
 
+    /// Schedules reclamation of a `.userPress` standby entry when `isPressed` releases without
+    /// opening the card (e.g. a scroll drag touch), keeping a short grace window so normal taps still hit.
+    func scheduleAbandonedPressCleanup(
+        forBVID bvid: String,
+        graceNanoseconds: UInt64 = VideoPlaybackStandbyPool.abandonedPressGraceNanoseconds
+    ) {
+        guard !bvid.isEmpty else { return }
+        let holdsPressEntry = entry?.bvid == bvid && entry?.trigger == .userPress
+        let holdsPressTask = prepareKey?.hasPrefix("\(bvid)|") == true && prepareTask != nil
+        guard holdsPressEntry || holdsPressTask else { return }
+        abandonedPressCleanupTask?.cancel()
+        abandonedPressCleanupTask = Task { @MainActor [weak self] in
+            if graceNanoseconds > 0 {
+                try? await Task.sleep(nanoseconds: graceNanoseconds)
+            }
+            guard !Task.isCancelled, let self else { return }
+            self.abandonedPressCleanupTask = nil
+            var reclaimed = false
+            if let current = self.entry, current.bvid == bvid, current.trigger == .userPress {
+                current.playerViewModel.stop(reason: .replacedByAnotherPlayer)
+                self.entry = nil
+                reclaimed = true
+            }
+            if let key = self.prepareKey, key.hasPrefix("\(bvid)|"), self.prepareTask != nil {
+                self.prepareTask?.cancel()
+                self.prepareTask = nil
+                self.prepareKey = nil
+                reclaimed = true
+            }
+            if reclaimed, self === Self.shared {
+                StartupAccelerationMetricsStore.shared.recordStandbyPressCancelled()
+            }
+        }
+    }
+
     func consume(
         bvid: String,
         cid: Int,
@@ -479,6 +529,8 @@ nonisolated enum VideoPlaybackStandbyPolicy {
         cdnPreference: PlaybackCDNPreference,
         now: CFTimeInterval = CACurrentMediaTime()
     ) -> PlayerStateViewModel? {
+        abandonedPressCleanupTask?.cancel()
+        abandonedPressCleanupTask = nil
         prepareTask?.cancel()
         prepareTask = nil
         prepareKey = nil
@@ -505,11 +557,18 @@ nonisolated enum VideoPlaybackStandbyPolicy {
             return current.playerViewModel
         }
 
+        let isSameVideo = current.bvid == bvid
         // Foreground playback is taking over immediately; stop any stale/mismatched standby player
         // (including cross-video abandoned press touches) so it never competes for cellular radio or proxy slots.
         current.playerViewModel.stop(reason: .replacedByAnotherPlayer)
         entry = nil
-        if self === Self.shared { StartupAccelerationMetricsStore.shared.recordStandbyMissMismatch() }
+        if self === Self.shared {
+            if isSameVideo {
+                StartupAccelerationMetricsStore.shared.recordStandbyMissVariantMismatch()
+            } else {
+                StartupAccelerationMetricsStore.shared.recordStandbyMissOtherVideo()
+            }
+        }
         return nil
     }
 
@@ -530,6 +589,8 @@ nonisolated enum VideoPlaybackStandbyPolicy {
     }
 
     func clear(reason _: String) {
+        abandonedPressCleanupTask?.cancel()
+        abandonedPressCleanupTask = nil
         prepareTask?.cancel()
         prepareTask = nil
         prepareKey = nil
@@ -545,8 +606,11 @@ nonisolated enum VideoPlaybackStandbyPolicy {
         variant: PlayVariant,
         cdnPreference: PlaybackCDNPreference,
         playerViewModel: PlayerStateViewModel,
+        trigger: VideoPlaybackStandbyTrigger = .userPress,
         createdAt: CFTimeInterval = CACurrentMediaTime()
     ) {
+        abandonedPressCleanupTask?.cancel()
+        abandonedPressCleanupTask = nil
         if let old = entry {
             old.playerViewModel.stop(reason: .replacedByAnotherPlayer)
         }
@@ -557,6 +621,7 @@ nonisolated enum VideoPlaybackStandbyPolicy {
                 bvid: bvid, cid: cid, variant: variant, cdnPreference: cdnPreference),
             quality: variant.quality,
             cdnPreference: cdnPreference,
+            trigger: trigger,
             playerViewModel: playerViewModel,
             createdAt: createdAt
         )

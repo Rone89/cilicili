@@ -2065,8 +2065,8 @@ actor VideoPreloadCenter {
     private nonisolated static func prebuildPlayableManifest(
         _ data: PlayURLData, bvid: String, preferredQuality: Int?, targetPreferredQuality _: Int?,
         cdnPreference: PlaybackCDNPreference, buildsBridge: Bool, waitsForDemuxWarmup: Bool = true) async -> Bool {
-        let variants = data.playVariants(cdnPreference: cdnPreference)
-        guard let startupVariant = preferredPlayableVariant(in: variants, preferredQuality: preferredQuality),
+        guard let startupVariant = VideoPlaybackStandbyPool.selectDefaultVariant(
+                from: data, preferredQuality: preferredQuality, cdnPreference: cdnPreference),
             let source = PlayableMediaWarmupSource(variant: startupVariant)
         else { return false }
         return await prebuildPlayableManifest(
@@ -2108,10 +2108,9 @@ actor VideoPreloadCenter {
     private nonisolated static func warmStartupPackets(
         _ data: PlayURLData, bvid: String, preferredQuality: Int?, cdnPreference: PlaybackCDNPreference
     ) async -> HLSStartupPacketWarmupResult {
-        let source: PlayableMediaWarmupSource? = await MainActor.run {
-            preferredPlayableVariant(in: data.playVariants(cdnPreference: cdnPreference),
-                preferredQuality: preferredQuality).flatMap(PlayableMediaWarmupSource.init(variant:))
-        }
+        let source = VideoPlaybackStandbyPool.selectDefaultVariant(
+            from: data, preferredQuality: preferredQuality, cdnPreference: cdnPreference)
+            .flatMap(PlayableMediaWarmupSource.init(variant:))
         guard let source else { return HLSStartupPacketWarmupResult(videoReady: false, audioReady: false) }
         return await warmStartupPackets(source, bvid: bvid, cdnPreference: cdnPreference)
     }

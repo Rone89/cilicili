@@ -159,7 +159,7 @@ nonisolated final class HLSTransferPaceMeter: @unchecked Sendable {
         case .unknown: floorMs = (snapshot.isStartupPending || snapshot.isSeeking) ? 200 : 340
         case .cellular:
             let isConstrainedCellular = environment.isLowPowerModeEnabled || environment.isThermallyConstrained
-            floorMs = (!isConstrainedCellular && (snapshot.isStartupPending || snapshot.isSeeking)) ? 320 : 520
+            floorMs = (!isConstrainedCellular && (snapshot.isStartupPending || snapshot.isSeeking)) ? 220 : 520
         case .constrained: floorMs = 640
         }
         let baseMs = max(Double(baseDelayNanoseconds) / 1_000_000.0, floorMs)
