@@ -347,4 +347,54 @@ final class PlaybackStartupRequestSchedulingTests: XCTestCase {
         XCTAssertTrue(message.contains("expected=500000"))
         XCTAssertTrue(message.contains("saved=380000"))
     }
+    @MainActor func testCachedWBIKeyExpiresAcrossBeijingMidnightAndAfterTwelveHours() throws {
+        var shanghaiCalendar = Calendar(identifier: .gregorian)
+        shanghaiCalendar.timeZone = try XCTUnwrap(TimeZone(identifier: "Asia/Shanghai"))
+        let beforeMidnight = try XCTUnwrap(
+            shanghaiCalendar.date(from: DateComponents(year: 2026, month: 12, day: 20, hour: 23, minute: 30)))
+        let sameDayEarlier = try XCTUnwrap(
+            shanghaiCalendar.date(from: DateComponents(year: 2026, month: 12, day: 20, hour: 21, minute: 30)))
+        let afterMidnight = try XCTUnwrap(
+            shanghaiCalendar.date(from: DateComponents(year: 2026, month: 12, day: 21, hour: 0, minute: 30)))
+        let morningSameDay = try XCTUnwrap(
+            shanghaiCalendar.date(from: DateComponents(year: 2026, month: 12, day: 20, hour: 9, minute: 0)))
+
+        XCTAssertTrue(BiliAPIClientState.isCachedWBIKeyFresh(storedAt: sameDayEarlier, now: beforeMidnight))
+        XCTAssertFalse(
+            BiliAPIClientState.isCachedWBIKeyFresh(storedAt: beforeMidnight, now: afterMidnight),
+            "WBI keys rotate at 00:00 UTC+8 and must expire across Beijing midnight")
+        XCTAssertFalse(
+            BiliAPIClientState.isCachedWBIKeyFresh(storedAt: morningSameDay, now: beforeMidnight),
+            "WBI keys older than 12 hours must expire even on the same Beijing day")
+    }
+    @MainActor func testRiskControl352RefreshesWBIKeysAndPlayURLTimeoutRelaxesOnCellular() {
+        let suiteName = "PlaybackStartupTimeoutTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defaults.removePersistentDomain(forName: suiteName)
+        addTeardownBlock { UserDefaults(suiteName: suiteName)?.removePersistentDomain(forName: suiteName) }
+        let sessionStore = SessionStore(
+            keychain: KeychainStore.inMemory(service: "cc.bili.tests.startup.\(UUID().uuidString)"))
+        let api = BiliAPIClient(
+            session: URLSession(configuration: .ephemeral), sessionStore: sessionStore,
+            libraryStore: LibraryStore(userDefaults: defaults), homeRecommendDiagnosticsStore: .shared)
+
+        let risk352 = BiliAPIError.api(code: -352, message: "风控校验失败")
+        let rate351 = BiliAPIError.api(code: -351, message: "频率限制")
+        XCTAssertTrue(BiliAPIClient.isRiskControlSigningError(risk352))
+        XCTAssertFalse(BiliAPIClient.isRiskControlSigningError(rate351))
+        XCTAssertTrue(api.shouldRefreshWBIKeys(after: risk352))
+        XCTAssertFalse(api.shouldRetryWBIAnonymously(after: risk352))
+
+        let wifi = PlaybackEnvironment(
+            networkClass: .wifi, isLowPowerModeEnabled: false, isThermallyConstrained: false, thermalPressure: .nominal)
+        let cellular = PlaybackEnvironment(
+            networkClass: .cellular, isLowPowerModeEnabled: false, isThermallyConstrained: false,
+            thermalPressure: .nominal)
+        XCTAssertEqual(VideoDetailViewModel.playURLLoadTimeoutNanoseconds(for: wifi), 6_500_000_000)
+        XCTAssertEqual(VideoDetailViewModel.playURLLoadTimeoutNanoseconds(for: cellular), 8_000_000_000)
+        XCTAssertGreaterThan(
+            VideoDetailViewModel.playURLLoadTimeoutNanoseconds(for: cellular),
+            VideoDetailViewModel.playURLLoadTimeoutNanoseconds(for: wifi))
+        XCTAssertEqual(VideoDetailLoadTimeoutError.playURL.localizedDescription, "获取播放地址超时，请稍后重试")
+    }
 }

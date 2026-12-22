@@ -258,6 +258,7 @@ struct PlayerQualityControlItem: Identifiable {
     func setQualityControls(_ controls: PlayerQualityControls?)
     func attachNativePlaybackController(_ controller: AVPlayerViewController)
     func detachNativePlaybackController(_ controller: AVPlayerViewController)
+    func prepareSynchronouslyIfPossible(source: PlayerStreamSource) -> Bool
     func prepare(source: PlayerStreamSource) async throws
     func play()
     func pause()
@@ -302,6 +303,7 @@ struct PlayerQualityControlItem: Identifiable {
 }
 
 extension PlayerRenderingEngine {
+    func prepareSynchronouslyIfPossible(source _: PlayerStreamSource) -> Bool { false }
     var isVideoSurfaceSuspendedForBackgroundPlayback: Bool { false }
     var isCurrentVideoSurfaceHealthyForDisplay: Bool { true }
     func recoveryBufferSnapshot() -> PlayerPlaybackSnapshot? { nil }
@@ -1370,13 +1372,28 @@ enum PlayerPerformanceCopyTextFormatter {
     nonisolated static let startupSchedulerDiagnosticPartLimit = 10
     nonisolated static let persistDebounceNanoseconds: UInt64 = 3_000_000_000
     private static let persistedSessionsKey = "cc.bili.player.performance.sessions.v2"
+    private static let persistedSessionsBuildKey = "cc.bili.player.performance.sessions.build.v1"
+    private nonisolated static var currentBuildVersion: String? {
+        (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+    nonisolated static func shouldAcceptPersistedSessions(
+        persistedBuildVersion: String?, currentBuildVersion: String?
+    ) -> Bool {
+        guard let current = currentBuildVersion?.trimmingCharacters(in: .whitespacesAndNewlines), !current.isEmpty else {
+            return true
+        }
+        guard let persisted = persistedBuildVersion?.trimmingCharacters(in: .whitespacesAndNewlines), !persisted.isEmpty
+        else { return false }
+        return persisted == current
+    }
     private static let persistedSessionMaxAge: TimeInterval = 7 * 24 * 60 * 60
     private static let performanceOverlayEnabledKey = "cc.bili.playback.performanceOverlayEnabled.v1"
     private(set) var events: [PlayerPerformanceEvent] = []
     private(set) var sessions: [PlayerPerformanceSession] = []
     let updates = PassthroughSubject<PlayerPerformanceStoreUpdate, Never>()
     private let maxEventCount = 160
-    private let maxSessionCount = 24
+    private let maxSessionCount = 48
     private let maxPersistedSessionCount = 48
     private var sessionsByID: [String: PlayerPerformanceSession] = [:]
     private var persistTask: Task<Void, Never>?
@@ -1487,6 +1504,9 @@ enum PlayerPerformanceCopyTextFormatter {
         sessions.removeAll()
         sessionsByID.removeAll()
         UserDefaults.standard.removeObject(forKey: Self.persistedSessionsKey)
+        if let build = Self.currentBuildVersion, !build.isEmpty {
+            UserDefaults.standard.set(build, forKey: Self.persistedSessionsBuildKey)
+        }
         updates.send(PlayerPerformanceStoreUpdate(metricsID: nil))
     }
     private nonisolated static func hasStartupSample(_ session: PlayerPerformanceSession) -> Bool {
@@ -1679,13 +1699,21 @@ enum PlayerPerformanceCopyTextFormatter {
             } else {
                 sessions.append(session)
             }
-            while sessions.count > maxSessionCount {
-                let evicted = sessions.removeLast()
-                sessionsByID.removeValue(forKey: evicted.id)
-            }
+            trimSessionsIfNeeded()
         }
         schedulePersist()
         schedulePerformanceCopyLogIfNeeded(after: event.kind, for: session)
+    }
+    nonisolated static func evictionIndex(in sessions: [PlayerPerformanceSession]) -> Int? {
+        guard !sessions.isEmpty else { return nil }
+        return sessions.lastIndex { !PlayerPerformanceCopyTextFormatter.isReportableSession($0) }
+            ?? sessions.indices.last
+    }
+    private func trimSessionsIfNeeded() {
+        while sessions.count > maxSessionCount, let evictIndex = Self.evictionIndex(in: sessions) {
+            let evicted = sessions.remove(at: evictIndex)
+            sessionsByID.removeValue(forKey: evicted.id)
+        }
     }
     private static func recordRecoverySample(message: String?, lastMilliseconds: inout Int?, slowCount: inout Int) {
         if message?.contains("recovered=false") == true {
@@ -1772,6 +1800,17 @@ enum PlayerPerformanceCopyTextFormatter {
         return chunks
     }
     private func loadPersistedSessions() {
+        let currentBuild = Self.currentBuildVersion
+        let persistedBuild = UserDefaults.standard.string(forKey: Self.persistedSessionsBuildKey)
+        guard Self.shouldAcceptPersistedSessions(
+            persistedBuildVersion: persistedBuild, currentBuildVersion: currentBuild)
+        else {
+            UserDefaults.standard.removeObject(forKey: Self.persistedSessionsKey)
+            if let currentBuild, !currentBuild.isEmpty {
+                UserDefaults.standard.set(currentBuild, forKey: Self.persistedSessionsBuildKey)
+            }
+            return
+        }
         guard let data = UserDefaults.standard.data(forKey: Self.persistedSessionsKey),
             let persisted = try? JSONDecoder.bili.decode([PlayerPerformanceSession].self, from: data) else { return }
         let cutoff = Date().addingTimeInterval(-Self.persistedSessionMaxAge)
@@ -1796,6 +1835,9 @@ enum PlayerPerformanceCopyTextFormatter {
             guard !Task.isCancelled, let self, self.persistGeneration == generation else { return }
             self.hasPendingPersistence = false
             let persistedSessions = self.sanitizedSessionsForPersistence()
+            if let build = Self.currentBuildVersion, !build.isEmpty {
+                UserDefaults.standard.set(build, forKey: Self.persistedSessionsBuildKey)
+            }
             await PlayerPerformanceSessionPersistenceWriter.shared.persist(
                 persistedSessions, forKey: Self.persistedSessionsKey)
             if !Task.isCancelled, self.persistGeneration == generation { self.persistTask = nil }
@@ -1807,6 +1849,9 @@ enum PlayerPerformanceCopyTextFormatter {
         persistTask = nil
         hasPendingPersistence = false
         persistGeneration &+= 1
+        if let build = Self.currentBuildVersion, !build.isEmpty {
+            UserDefaults.standard.set(build, forKey: Self.persistedSessionsBuildKey)
+        }
         PlayerPerformanceSessionPersistenceWriter.persistSynchronously(
             sanitizedSessionsForPersistence(), forKey: Self.persistedSessionsKey)
     }

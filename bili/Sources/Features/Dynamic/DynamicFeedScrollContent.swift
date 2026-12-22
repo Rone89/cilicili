@@ -49,6 +49,9 @@ struct DynamicFeedScreenContent: View {
     var onFilterByUP: ((VideoOwner) -> Void)? = nil
     var onClearSelectedUP: (() -> Void)? = nil
     var titleState: FeedChromeTitleState?
+    var showsTopUploaderStrip = true
+    var showsSelectedUPBanner = true
+    var embeddedHeader: AnyView? = nil
     var body: some View {
         GeometryReader { proxy in
             let safeSize = AdaptiveLayoutPolicy.safeContentSize(for: proxy)
@@ -62,7 +65,8 @@ struct DynamicFeedScreenContent: View {
                 trailingChromeClearance: trailingChromeClearance, layoutMode: layoutMode,
                 waterfallColumnCount: metrics.columnCount, selectedUP: selectedUP, onChooseUP: onChooseUP,
                 onFilterByUP: onFilterByUP, onClearSelectedUP: onClearSelectedUP,
-                titleState: titleState)
+                titleState: titleState, showsTopUploaderStrip: showsTopUploaderStrip,
+                showsSelectedUPBanner: showsSelectedUPBanner, embeddedHeader: embeddedHeader)
         }.duoCoverFullWidthContainer().background(
             layoutMode.usesMultiColumnFeed ? Color(.systemGroupedBackground) : Color(.systemBackground))
     }
@@ -85,6 +89,9 @@ struct DynamicFeedScrollContent: View {
     var onFilterByUP: ((VideoOwner) -> Void)? = nil
     var onClearSelectedUP: (() -> Void)? = nil
     var titleState: FeedChromeTitleState?
+    var showsTopUploaderStrip = true
+    var showsSelectedUPBanner = true
+    var embeddedHeader: AnyView? = nil
     var body: some View {
         ScrollView {
             VStack(spacing: 0) {
@@ -92,7 +99,10 @@ struct DynamicFeedScrollContent: View {
                     api: api, viewModel: viewModel, topUploaderStripViewModel: topUploaderStripViewModel ?? viewModel,
                     isLoggedIn: isLoggedIn, contentWidth: contentWidth, layoutMode: layoutMode,
                     waterfallColumnCount: waterfallColumnCount, selectedUP: selectedUP, onChooseUP: onChooseUP,
-                    onFilterByUP: onFilterByUP, onClearSelectedUP: onClearSelectedUP
+                    onFilterByUP: onFilterByUP, onClearSelectedUP: onClearSelectedUP,
+                    showsTopUploaderStrip: showsTopUploaderStrip,
+                    showsSelectedUPBanner: showsSelectedUPBanner,
+                    embeddedHeader: embeddedHeader
                 ).adaptiveCenteredFeedContainer(
                     maxWidth: nil, fixedWidth: contentWidth, horizontalInset: horizontalInset,
                     trailingChromeClearance: trailingChromeClearance
@@ -147,11 +157,19 @@ private struct DynamicFeedBodyContent: View {
     var onChooseUP: (() -> Void)?
     var onFilterByUP: ((VideoOwner) -> Void)? = nil
     var onClearSelectedUP: (() -> Void)? = nil
+    var showsTopUploaderStrip = true
+    var showsSelectedUPBanner = true
+    var embeddedHeader: AnyView? = nil
     var body: some View {
         LazyVStack(spacing: 0) {
-            DynamicFollowedLiveStripSection(
-                viewModel: topUploaderStripViewModel, isLoggedIn: isLoggedIn, onFilterByUP: onFilterByUP)
-            if let selectedUP, let onChooseUP {
+            if let embeddedHeader {
+                embeddedHeader
+            }
+            if showsTopUploaderStrip {
+                DynamicFollowedLiveStripSection(
+                    viewModel: topUploaderStripViewModel, isLoggedIn: isLoggedIn, onFilterByUP: onFilterByUP)
+            }
+            if showsSelectedUPBanner, let selectedUP, let onChooseUP {
                 let isAX = dynamicTypeSize.isAccessibilitySize
                 let cardShape = RoundedRectangle(cornerRadius: 14, style: .continuous)
                 Group {
@@ -290,7 +308,10 @@ struct DynamicFeedScrollRestoration: ViewModifier {
         } action: { _, sample in
             samples.update(max(0, sample.sum), for: viewModel)
             titleState?.update(scrollSum: sample.sum, insetsTop: sample.insetsTop, isRefreshing: isRefreshing)
-        }.onChange(of: ObjectIdentifier(viewModel)) { _, _ in restorePosition() }.onAppear { restorePosition() }
+        }.onChange(of: ObjectIdentifier(viewModel)) { _, _ in restorePosition() }.onAppear {
+            restorePosition()
+            viewModel.resumeVisibleDetailPrewarmIfNeeded()
+        }
             .onDisappear {
                 samples.save()
                 viewModel.pauseVisibleDetailPrewarm()

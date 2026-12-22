@@ -47,6 +47,10 @@ nonisolated struct StartupStandbyStats: Equatable, Sendable {
     var missMismatch = 0
     var evicted = 0
     var rejectedByPolicy = 0
+    var missOtherVideo = 0
+    var missVariantMismatch = 0
+    var pressCancelled = 0
+    var lastVariantMismatchReason: String? = nil
 
     var totalConsumeAttempts: Int { hit + missEmpty + missExpired + missMismatch }
 
@@ -156,6 +160,24 @@ nonisolated enum StartupAccelerationReportBuilder {
         return parts.joined(separator: " ")
     }
 
+    static func stageGapSummary(for session: PlayerPerformanceSession, minimumMilliseconds: Int = 20) -> String? {
+        let pairs: [(String, Date?, Date?)] = [
+            ("开→详", session.openedAt, session.detailStartedAt),
+            ("详→流", session.detailStartedAt, session.playURLStartedAt),
+            ("流→播", session.playURLLoadedAt, session.playerCreatedAt),
+            ("播→准", session.playerCreatedAt, session.prepareStartedAt),
+            ("准→放", session.prepareReturnedAt, session.playRequestedAt),
+        ]
+        let parts = pairs.compactMap { label, start, end -> String? in
+            guard let start, let end else { return nil }
+            let ms = Int((end.timeIntervalSince(start) * 1_000).rounded())
+            guard ms >= minimumMilliseconds else { return nil }
+            return "\(label)=\(ms)ms"
+        }
+        guard !parts.isEmpty else { return nil }
+        return "缝隙(\(parts.joined(separator: " ")))"
+    }
+
     static func formattedReport(
         stages: [StartupStagePercentileStats],
         standby: StartupStandbyStats,
@@ -187,8 +209,17 @@ nonisolated enum StartupAccelerationReportBuilder {
         lines.append("")
         lines.append("[预解码池 VideoPlaybackStandbyPool]")
         let standbyRate = standby.hitRatePercent.map { "\($0)%" } ?? "-"
+        let hasRecordedSessions = stages.contains { $0.sampleCount > 0 }
+        let restartNote =
+            (standby.totalConsumeAttempts == 0 && standby.prewarmStarted == 0 && hasRecordedSessions)
+            ? " [注: 进程重启后本轮尚无新起播，上方耗时含持久化历史样本]" : ""
+        let variantReasonSuffix = standby.lastVariantMismatchReason.map { ":\($0)" } ?? ""
+        let mismatchDetail =
+            (standby.missOtherVideo > 0 || standby.missVariantMismatch > 0)
+            ? "(跨视频\(standby.missOtherVideo)/同视频\(standby.missVariantMismatch)\(variantReasonSuffix))" : ""
+        let pressCancelPart = standby.pressCancelled > 0 ? " 滑屏回收=\(standby.pressCancelled)" : ""
         lines.append(
-            "- 命中率=\(standbyRate) (命中=\(standby.hit) 空=\(standby.missEmpty) 过期=\(standby.missExpired) 不匹配=\(standby.missMismatch) 驱逐=\(standby.evicted) 跳过=\(standby.rejectedByPolicy) 启动=\(standby.prewarmStarted))")
+            "- 命中率=\(standbyRate) (命中=\(standby.hit) 空=\(standby.missEmpty) 过期=\(standby.missExpired) 不匹配=\(standby.missMismatch)\(mismatchDetail) 驱逐=\(standby.evicted)\(pressCancelPart) 跳过=\(standby.rejectedByPolicy) 启动=\(standby.prewarmStarted))\(restartNote)")
         lines.append("")
         lines.append("[SWR 本地磁盘快照命中率]")
         for item in snapshots {
@@ -210,9 +241,15 @@ nonisolated enum StartupAccelerationReportBuilder {
                 if let network = session.startupNetworkTitle, !network.isEmpty { tags.append(network) }
                 if let q = session.startupQuality, q > 0 { tags.append("q\(q)") }
                 if let codec = session.startupCodec, !codec.isEmpty { tags.append(codec) }
+                if let source = (session.startupPlayURLSource ?? session.startupSource)?.trimmingCharacters(
+                    in: .whitespacesAndNewlines), !source.isEmpty, source.lowercased() != "unknown"
+                {
+                    tags.append(source)
+                }
                 if let stalls = session.accessLogStallCount, stalls > 0 { tags.append("卡顿\(stalls)") }
                 let suffix = tags.isEmpty ? "" : " [\(tags.joined(separator: "/"))]"
-                lines.append("- \(title): 总首帧=\(total) 详情=\(detail) PlayURL=\(playURL) Prepare=\(prepare) 播放器首帧=\(playerFF)\(suffix)")
+                let gapSuffix = stageGapSummary(for: session).map { " \($0)" } ?? ""
+                lines.append("- \(title): 总首帧=\(total) 详情=\(detail) PlayURL=\(playURL) Prepare=\(prepare) 播放器首帧=\(playerFF)\(suffix)\(gapSuffix)")
             }
         }
         return lines.joined(separator: "\n")
@@ -248,6 +285,27 @@ nonisolated final class StartupAccelerationMetricsStore: @unchecked Sendable {
 
     func recordStandbyMissMismatch() {
         lock.withLock { $0.standby.missMismatch &+= 1 }
+    }
+
+    func recordStandbyMissOtherVideo() {
+        lock.withLock {
+            $0.standby.missMismatch &+= 1
+            $0.standby.missOtherVideo &+= 1
+        }
+    }
+
+    func recordStandbyMissVariantMismatch(reason: String? = nil) {
+        lock.withLock {
+            $0.standby.missMismatch &+= 1
+            $0.standby.missVariantMismatch &+= 1
+            if let reason, !reason.isEmpty {
+                $0.standby.lastVariantMismatchReason = reason
+            }
+        }
+    }
+
+    func recordStandbyPressCancelled() {
+        lock.withLock { $0.standby.pressCancelled &+= 1 }
     }
 
     func recordStandbyEvicted() {

@@ -17,9 +17,10 @@ struct PlaybackDetailStatusBarHiddenPreferenceKey: PreferenceKey {
 nonisolated enum PlaybackDetailSystemChromePolicy {
     static func propagatesStatusBarHiddenToRoot(
         isDuoInnerDisplay: Bool,
-        isDuoFoldedCover: Bool
+        isDuoFoldedCover: Bool,
+        isPadDisplay: Bool = false
     ) -> Bool {
-        isDuoInnerDisplay || isDuoFoldedCover
+        isDuoInnerDisplay || isDuoFoldedCover || isPadDisplay
     }
 }
 
@@ -50,12 +51,14 @@ private struct PlaybackDetailSystemChrome: ViewModifier {
     var onContrastActiveChange: ((Bool) -> Void)? = nil
     @State private var isDuoFoldedCover = false
     func body(content: Content) -> some View {
+        let isPadDisplay = UIDevice.current.userInterfaceIdiom == .pad
         let disablesVerticalBar = (isHidden && !allowsDuoVerticalBarWhileHidden) || envDisablesDuoVerticalBar
         let hidesOverlays = isHidden || isDuoInnerDisplay
-        let effectiveStatusBarHidden = hidesOverlays || envIsDuoFoldedCover || isDuoFoldedCover
+        let effectiveStatusBarHidden = hidesOverlays || envIsDuoFoldedCover || isDuoFoldedCover || isPadDisplay
         let propagatesStatusBarHiddenToRoot = PlaybackDetailSystemChromePolicy.propagatesStatusBarHiddenToRoot(
             isDuoInnerDisplay: isDuoInnerDisplay,
-            isDuoFoldedCover: envIsDuoFoldedCover || isDuoFoldedCover
+            isDuoFoldedCover: envIsDuoFoldedCover || isDuoFoldedCover,
+            isPadDisplay: isPadDisplay
         )
         content.onGeometryChange(for: Bool.self) { proxy in
             AdaptiveLayoutPolicy.hidesPlaybackStatusBarOnDuoFoldedCover(
@@ -127,29 +130,92 @@ extension UIView {
     }
 }
 
+@MainActor private final class PlaybackNavigationBarTouchPassthroughCoordinator {
+    private final class WeakOwner {
+        weak var value: PlaybackNavigationBarTouchPassthrough?
+        init(_ value: PlaybackNavigationBarTouchPassthrough) { self.value = value }
+    }
+    private struct Entry {
+        weak var bar: UINavigationBar?
+        var owners: [ObjectIdentifier: WeakOwner]
+        let savedInteraction: Bool
+        let savedAccessibilityElementsHidden: Bool
+    }
+    static let shared = PlaybackNavigationBarTouchPassthroughCoordinator()
+    private var entries: [ObjectIdentifier: Entry] = [:]
+
+    func acquire(bar: UINavigationBar, owner: PlaybackNavigationBarTouchPassthrough) {
+        let barID = ObjectIdentifier(bar)
+        let ownerID = ObjectIdentifier(owner)
+        if var entry = entries[barID] {
+            pruneDeadOwners(in: &entry)
+            entry.owners[ownerID] = WeakOwner(owner)
+            entries[barID] = entry
+        } else {
+            entries[barID] = Entry(
+                bar: bar,
+                owners: [ownerID: WeakOwner(owner)],
+                savedInteraction: bar.isUserInteractionEnabled,
+                savedAccessibilityElementsHidden: bar.accessibilityElementsHidden)
+        }
+        reapply(bar: bar)
+    }
+
+    func reapply(bar: UINavigationBar) {
+        let barID = ObjectIdentifier(bar)
+        guard var entry = entries[barID] else { return }
+        pruneDeadOwners(in: &entry)
+        if entry.owners.isEmpty {
+            restoreAndRemove(barID: barID, entry: entry)
+            return
+        }
+        entries[barID] = entry
+        if bar.isUserInteractionEnabled { bar.isUserInteractionEnabled = false }
+        if !bar.accessibilityElementsHidden { bar.accessibilityElementsHidden = true }
+    }
+
+    func release(bar: UINavigationBar, owner: PlaybackNavigationBarTouchPassthrough) {
+        let barID = ObjectIdentifier(bar)
+        guard var entry = entries[barID] else { return }
+        pruneDeadOwners(in: &entry)
+        entry.owners.removeValue(forKey: ObjectIdentifier(owner))
+        if entry.owners.isEmpty {
+            restoreAndRemove(barID: barID, entry: entry)
+        } else {
+            entries[barID] = entry
+        }
+    }
+
+    private func pruneDeadOwners(in entry: inout Entry) {
+        entry.owners = entry.owners.filter { $0.value.value != nil }
+    }
+
+    private func restoreAndRemove(barID: ObjectIdentifier, entry: Entry) {
+        entries.removeValue(forKey: barID)
+        guard let bar = entry.bar else { return }
+        bar.isUserInteractionEnabled = entry.savedInteraction
+        bar.accessibilityElementsHidden = entry.savedAccessibilityElementsHidden
+    }
+}
+
 @MainActor final class PlaybackNavigationBarTouchPassthrough {
     private weak var navigationBar: UINavigationBar?
-    private var previousInteraction = true
-    private var previousAccessibilityElementsHidden = false
     func begin(in navigationController: UINavigationController?) {
         guard let bar = navigationController?.navigationBar else { return }
         if navigationBar !== bar {
             end()
-            previousInteraction = bar.isUserInteractionEnabled
-            previousAccessibilityElementsHidden = bar.accessibilityElementsHidden
             navigationBar = bar
         }
-        reapplyIfNeeded()
+        PlaybackNavigationBarTouchPassthroughCoordinator.shared.acquire(bar: bar, owner: self)
     }
     func reapplyIfNeeded() {
         guard let bar = navigationBar else { return }
-        if bar.isUserInteractionEnabled { bar.isUserInteractionEnabled = false }
-        if !bar.accessibilityElementsHidden { bar.accessibilityElementsHidden = true }
+        PlaybackNavigationBarTouchPassthroughCoordinator.shared.reapply(bar: bar)
     }
     func end() {
-        navigationBar?.isUserInteractionEnabled = previousInteraction
-        navigationBar?.accessibilityElementsHidden = previousAccessibilityElementsHidden
+        guard let bar = navigationBar else { return }
         navigationBar = nil
+        PlaybackNavigationBarTouchPassthroughCoordinator.shared.release(bar: bar, owner: self)
     }
 }
 
@@ -614,7 +680,7 @@ struct PlaybackDetailLoadedStatePage<Value, LoadedContent: View, InitialContent:
     let performanceContext: PlaybackDetailPerformanceContext?
     let loadedContent: (Value) -> LoadedContent
     let initialContent: () -> InitialContent
-    @State private var keepsInitialContent = true
+    @State private var keepsInitialContent: Bool
     init(_ value: Value?, performanceContext: PlaybackDetailPerformanceContext? = nil,
         @ViewBuilder loadedContent: @escaping (Value) -> LoadedContent,
         @ViewBuilder initialContent: @escaping () -> InitialContent) {
@@ -622,6 +688,7 @@ struct PlaybackDetailLoadedStatePage<Value, LoadedContent: View, InitialContent:
         self.performanceContext = performanceContext
         self.loadedContent = loadedContent
         self.initialContent = initialContent
+        _keepsInitialContent = State(initialValue: value == nil)
     }
     var body: some View {
         ZStack {

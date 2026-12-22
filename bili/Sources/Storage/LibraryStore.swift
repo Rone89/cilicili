@@ -226,7 +226,7 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
     @Published private(set) var accountFavoriteChangeRevision = 0
     @Published private(set) var accountWatchLaterChangeRevision = 0
     @Published private(set) var dynamicCommentHitAreaVisualizationExperimentEnabled = false
-    static let defaultShowsVideoDetailActionCounts = false
+    static let defaultShowsVideoDetailActionCounts = true
     @Published private(set) var videoDetailActionButtonStyle: VideoDetailActionButtonStyle = .plain
     @Published private(set) var showsVideoDetailActionCounts: Bool = defaultShowsVideoDetailActionCounts
     @Published private(set) var minimizesTabBarOnScroll = true
@@ -1638,8 +1638,8 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
                 let predecessorIndex = tabs[..<searchIndex].lastIndex { existing in
                     existing != .search && (canonicalOrder.firstIndex(of: existing) ?? .max) < targetIndex
                 }
-                let insertionIndex = min(searchIndex, (predecessorIndex ?? 0) + 1)
-                tabs.insert(tab, at: max(1, insertionIndex))
+                let insertionIndex = min(searchIndex, predecessorIndex.map { $0 + 1 } ?? 0)
+                tabs.insert(tab, at: insertionIndex)
             }
         } else {
             guard tabs.contains(tab), tabs.count > 1 else { return }
@@ -1648,10 +1648,8 @@ nonisolated enum CommentReplySheetViewMode: String, CaseIterable, Identifiable, 
         setVisibleRootTabs(tabs)
     }
     func moveReorderableRootTabs(fromOffsets: IndexSet, toOffset: Int) {
-        var middle = visibleRootTabs.filter(\.canReorderInRootTabBar)
-        middle.move(fromOffsets: fromOffsets, toOffset: toOffset)
-        var updated: [AppTab] = [.home]
-        updated.append(contentsOf: middle)
+        var updated = visibleRootTabs.filter(\.canReorderInRootTabBar)
+        updated.move(fromOffsets: fromOffsets, toOffset: toOffset)
         if visibleRootTabs.contains(.search) { updated.append(.search) }
         setVisibleRootTabs(updated)
     }

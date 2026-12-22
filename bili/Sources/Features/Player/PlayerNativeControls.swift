@@ -72,21 +72,23 @@ struct PlayerNativeControlMetrics: Equatable {
                 controlHeight: 44, progressControlHeight: 30, sliderVisualScale: 1.0, iconSize: 18,
                 timeFont: .footnote.monospacedDigit(), stackSpacing: 10, groupSpacing: 16, controlSpacing: 10,
                 timeLabelWidth: 104, qualityButtonMaxWidth: 104, qualityHorizontalPadding: 12,
-                horizontalEdgeInset: max(adaptiveInset, 32), maxChromeWidth: 960)
+                horizontalEdgeInset: max(adaptiveInset, 32), maxChromeWidth: nil)
         }
         if isLandscapeFullscreen || verticalSizeClass == .compact {
             return PlayerNativeControlMetrics(
                 controlHeight: 40, progressControlHeight: 28, sliderVisualScale: 0.96, iconSize: 17,
                 timeFont: .caption.monospacedDigit(), stackSpacing: 8, groupSpacing: 14, controlSpacing: 10,
                 timeLabelWidth: 96, qualityButtonMaxWidth: 112, qualityHorizontalPadding: 11,
-                horizontalEdgeInset: width >= 840 ? 28 : max(adaptiveInset, 20), maxChromeWidth: 960)
+                horizontalEdgeInset: width >= 840 ? 28 : max(adaptiveInset, 20),
+                maxChromeWidth: horizontalSizeClass == .regular ? nil : 960)
         }
         if isFullscreen || width >= 560 {
             return PlayerNativeControlMetrics(
                 controlHeight: 38, progressControlHeight: 28, sliderVisualScale: 0.94, iconSize: 16,
                 timeFont: .caption.monospacedDigit(), stackSpacing: 8, groupSpacing: 14, controlSpacing: 8,
                 timeLabelWidth: 112, qualityButtonMaxWidth: 104, qualityHorizontalPadding: 10,
-                horizontalEdgeInset: adaptiveInset, maxChromeWidth: width >= 720 ? 880 : nil)
+                horizontalEdgeInset: adaptiveInset,
+                maxChromeWidth: (horizontalSizeClass == .regular || width < 720) ? nil : 880)
         }
         if width >= 414 {
             return PlayerNativeControlMetrics(

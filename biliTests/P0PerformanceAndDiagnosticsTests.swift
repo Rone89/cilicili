@@ -346,6 +346,21 @@ final class P0PerformanceAndDiagnosticsTests: XCTestCase {
         XCTAssertTrue(report.contains("含 1 次未出帧/中断样本"))
         XCTAssertTrue(report.contains("观看记录: 命中率=75%"))
         XCTAssertFalse(report.contains("SESSDATA"))
+
+        // Stage gap summary prints non-trivial gaps (>= 20ms) and omits sub-threshold noise.
+        var gapped = PlayerPerformanceSession(id: "BV_GAP")
+        let t0 = Date(timeIntervalSince1970: 1_000)
+        gapped.openedAt = t0
+        gapped.detailStartedAt = t0.addingTimeInterval(0.155)
+        gapped.playURLStartedAt = t0.addingTimeInterval(0.160)
+        gapped.playURLLoadedAt = t0.addingTimeInterval(0.200)
+        gapped.playerCreatedAt = t0.addingTimeInterval(0.235)
+        gapped.prepareStartedAt = t0.addingTimeInterval(0.240)
+        gapped.prepareReturnedAt = t0.addingTimeInterval(0.320)
+        gapped.playRequestedAt = t0.addingTimeInterval(0.325)
+        let summary = StartupAccelerationReportBuilder.stageGapSummary(for: gapped)
+        XCTAssertEqual(summary, "缝隙(开→详=155ms 流→播=35ms)")
+        XCTAssertNil(StartupAccelerationReportBuilder.stageGapSummary(for: s1))
     }
 
     func testStartupAccelerationMetricsStoreCountsAndResets() {
@@ -354,15 +369,21 @@ final class P0PerformanceAndDiagnosticsTests: XCTestCase {
         store.recordStandbyHit()
         store.recordStandbyMissEmpty()
         store.recordStandbyMissExpired()
-        store.recordStandbyMissMismatch()
+        store.recordStandbyMissOtherVideo()
+        store.recordStandbyMissVariantMismatch()
+        store.recordStandbyPressCancelled()
         store.recordStandbyEvicted()
         store.recordStandbyRejectedByPolicy()
 
         let standby = store.standbySnapshot()
         XCTAssertEqual(standby.prewarmStarted, 1)
         XCTAssertEqual(standby.hit, 1)
-        XCTAssertEqual(standby.totalConsumeAttempts, 4)
-        XCTAssertEqual(standby.hitRatePercent, 25)
+        XCTAssertEqual(standby.missMismatch, 2)
+        XCTAssertEqual(standby.missOtherVideo, 1)
+        XCTAssertEqual(standby.missVariantMismatch, 1)
+        XCTAssertEqual(standby.pressCancelled, 1)
+        XCTAssertEqual(standby.totalConsumeAttempts, 5)
+        XCTAssertEqual(standby.hitRatePercent, 20)
         XCTAssertEqual(standby.evicted, 1)
         XCTAssertEqual(standby.rejectedByPolicy, 1)
 

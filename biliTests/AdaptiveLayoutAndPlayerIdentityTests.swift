@@ -1489,10 +1489,10 @@ import XCTest
             DynamicGridCardMetrics.metadataRowHeight(for: .accessibility2),
             DynamicGridCardMetrics.metadataRowHeight(for: .large))
     }
-    func testTopScrollEdgePolicyUsesSoftBlurOnRootAndSheetWhileKeepingRootBarHidden() {
-        XCTAssertTrue(
+    func testTopScrollEdgePolicyUsesAutomaticOnRootAndSoftOnSheetWhileKeepingRootBarHidden() {
+        XCTAssertFalse(
             TopScrollEdgePolicy.usesSoftTopScrollEdge(inSheetContainer: false),
-            "Root and pushed full-screen pages now use `.soft` top progressive blur (Scheme B)")
+            "Root and pushed full-screen pages should use `.automatic` top scroll edge")
         XCTAssertTrue(
             TopScrollEdgePolicy.hidesNavigationBarBackground(inSheetContainer: false),
             "Root and pushed full-screen pages must keep `.toolbarBackground(.hidden, for: .navigationBar)`")
@@ -1524,15 +1524,15 @@ import XCTest
         XCTAssertEqual(
             VideoDetailSplitCommentsChromePolicy.composerPlaceholder(
                 replyCountText: "571", columnWidth: 348),
-            "571条评论 · 写评论")
+            "写评论…")
         XCTAssertEqual(
             VideoDetailSplitCommentsChromePolicy.composerPlaceholder(
                 replyCountText: "0", columnWidth: 348),
-            "写评论")
+            "写评论…")
         XCTAssertEqual(
             VideoDetailSplitCommentsChromePolicy.composerPlaceholder(
                 replyCountText: "571", columnWidth: 420),
-            "571条评论，加入评论大军……")
+            "写评论…")
         XCTAssertEqual(
             VideoDetailSplitCommentsChromePolicy.composerPlaceholder(
                 replyCountText: "571", isInputDisabled: true, disabledPlaceholder: "已关闭评论", columnWidth: 348),

@@ -50,8 +50,10 @@ nonisolated enum VideoDetailSelectionPresentationPolicy {
         showsInlineSearch(itemCount: itemCount) ? "" : resolvedSheetTitle(sectionTitle: sectionTitle, itemCount: itemCount)
     }
 
-    static func topBarSearchPlaceholder(itemCount: Int) -> String {
-        itemCount > 0 ? "搜索分集（\(itemCount)）" : "搜索分集"
+    static func topBarSearchPlaceholder(sectionTitle: String = "分集", itemCount: Int) -> String {
+        let trimmed = sectionTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        let label = trimmed.isEmpty ? "分集" : trimmed
+        return itemCount > 0 ? "搜索\(label)（\(itemCount)）" : "搜索\(label)"
     }
 
     static func topBarSearchFieldWidth(containerWidth: CGFloat, hasLocateButton: Bool) -> CGFloat {
@@ -271,18 +273,10 @@ struct VideoDetailCompactEntryButton: View {
                     showsSheet = true
                 } label: {
                     HStack(spacing: 6) {
-                        HStack(spacing: 4) {
-                            Image(systemName: "waveform")
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(softBadgeTextColor)
-                                .accessibilityHidden(true)
-                            Text(sectionTitle)
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(softBadgeTextColor)
-                        }
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2.5)
-                        .background(appTintColor.opacity(0.12), in: Capsule())
+                        Text(sectionTitle)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(CommentPalette.tertiaryMeta)
+                            .fixedSize()
 
                         if let title = collectionTitle?.trimmedNil {
                             Text(title)
@@ -297,10 +291,7 @@ struct VideoDetailCompactEntryButton: View {
                         Text(progressBadgeText)
                             .appTypography(.commentMeta, fallback: .caption.weight(.semibold))
                             .monospacedDigit()
-                            .foregroundStyle(softBadgeTextColor)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 2.5)
-                            .background(appTintColor.opacity(0.12), in: Capsule())
+                            .foregroundStyle(CommentPalette.secondaryMeta)
 
                         Image(systemName: "chevron.right")
                             .font(.caption.weight(.semibold))
@@ -330,7 +321,7 @@ struct VideoDetailCompactEntryButton: View {
                     .buttonStyle(.plain)
 
                     if let onStepItem {
-                        HStack(spacing: 6) {
+                        HStack(spacing: 8) {
                             Button {
                                 guard let prev = previousSelectableItem else { return }
                                 Haptics.light()
@@ -338,8 +329,10 @@ struct VideoDetailCompactEntryButton: View {
                             } label: {
                                 Image(systemName: "chevron.left")
                                     .font(.caption.weight(.semibold))
-                                    .frame(width: 30, height: 30)
+                                    .frame(width: 34, height: 34)
                                     .background(Color(uiColor: .tertiarySystemFill), in: Circle())
+                                    .frame(width: 40, height: 40)
+                                    .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
                             .foregroundStyle(previousSelectableItem != nil ? .primary : .tertiary)
@@ -353,8 +346,10 @@ struct VideoDetailCompactEntryButton: View {
                             } label: {
                                 Image(systemName: "chevron.right")
                                     .font(.caption.weight(.semibold))
-                                    .frame(width: 30, height: 30)
+                                    .frame(width: 34, height: 34)
                                     .background(Color(uiColor: .tertiarySystemFill), in: Circle())
+                                    .frame(width: 40, height: 40)
+                                    .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
                             .foregroundStyle(nextSelectableItem != nil ? .primary : .tertiary)
@@ -440,9 +435,13 @@ struct VideoDetailCompactSelectionSheet: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let sectionTitle: String
+    var searchCategoryTitle: String? = nil
     let items: [VideoDetailCompactSelectionItem]
     var sections: [VideoDetailSelectionSection] = []
     let selectItem: (VideoDetailCompactSelectionItem) -> Void
+    private var resolvedSearchCategory: String {
+        searchCategoryTitle?.trimmedNil ?? sectionTitle
+    }
     @State private var isReverseOrder = false
     @State private var selectedSectionID: String?
     @State private var searchQuery = ""
@@ -483,6 +482,7 @@ struct VideoDetailCompactSelectionSheet: View {
                 selectionScrollView
             }
             .scrollContentBackground(.hidden)
+            .background(Color(uiColor: .systemGroupedBackground))
             .applyManagedStackedBelowVideoDetents()
             .appNativeSheetRootChrome(
                 title: VideoDetailSelectionPresentationPolicy.topBarNavigationTitle(
@@ -505,6 +505,7 @@ struct VideoDetailCompactSelectionSheet: View {
                         VideoDetailSelectionSearchBar(
                             text: $searchQuery,
                             placeholder: VideoDetailSelectionPresentationPolicy.topBarSearchPlaceholder(
+                                sectionTitle: resolvedSearchCategory,
                                 itemCount: items.count)
                         )
                         .frame(idealWidth: topBarSearchWidth, maxWidth: topBarSearchWidth)
@@ -520,6 +521,7 @@ struct VideoDetailCompactSelectionSheet: View {
                 }
             }
         }
+        .presentationBackground(Color(uiColor: .systemGroupedBackground))
         .accessibilityIdentifier("video.detail.pageSheet")
     }
     private var sectionStrip: some View {
@@ -578,7 +580,7 @@ struct VideoDetailCompactSelectionSheet: View {
                         Image(systemName: "magnifyingglass")
                             .font(.title3.weight(.semibold))
                             .foregroundStyle(.secondary)
-                        Text("未找到匹配分集")
+                        Text("未找到匹配\(resolvedSearchCategory)")
                             .font(.subheadline.weight(.medium))
                             .foregroundStyle(.secondary)
                         if selectedSectionID != nil || !searchQuery.isEmpty {
@@ -836,9 +838,13 @@ struct VideoDetailCompactSelectionSheet: View {
         .accessibilityIdentifier("video.detail.pageSheet.item.\(item.id)")
     }
     private var completedWatchColor: Color {
-        colorScheme == .dark
-            ? Color(red: 0.20, green: 0.78, blue: 0.35)
-            : Color(red: 0.12, green: 0.56, blue: 0.24)
+        Color(uiColor: UIColor { traits in
+            let isHigh = traits.accessibilityContrast == .high
+            if traits.userInterfaceStyle == .dark {
+                return AppThemeTintColor.staticUIColor(hex: isHigh ? "#5CE076" : "#34C759")
+            }
+            return AppThemeTintColor.staticUIColor(hex: isHigh ? "#14622B" : "#1B7A37")
+        })
     }
     @ViewBuilder private func rowCover(_ urlString: String?, watchedProgress: Double?) -> some View {
         let status = VideoDetailSelectionPresentationPolicy.watchStatus(for: watchedProgress)
@@ -989,7 +995,8 @@ private struct VideoDetailCompactEntryWithSheet: View {
             splitSelectionItemCount: items.count
         ) {
             VideoDetailCompactSelectionSheet(
-                sectionTitle: sheetTitle, items: items, sections: sections, selectItem: selectItem)
+                sectionTitle: sheetTitle, searchCategoryTitle: sectionTitle,
+                items: items, sections: sections, selectItem: selectItem)
         }
     }
 }
@@ -1140,27 +1147,31 @@ struct VideoDetailPgcEpisodeSection<ActionContent: View>: View {
                     VideoDetailCompactEpisodePlaceholderCard()
                 }.allowsHitTesting(false).accessibilityLabel("正在加载分集")
             } else if case .failed(let message) = state {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        Label("分集加载失败", systemImage: "exclamationmark.circle").font(.subheadline.weight(.semibold))
-                        Spacer()
-                        Button {
-                            Task { await load(force: true) }
-                        } label: {
-                            Label("重试", systemImage: "arrow.clockwise")
-                                .font(.caption.weight(.semibold))
-                                .padding(.horizontal, 10)
-                                .frame(minHeight: 36)
+                VStack(alignment: .leading, spacing: 18) {
+                    VideoDetailInfoLoadingPlaceholder(titleText: detail.title)
+                    actionContent()
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Label("分集加载失败", systemImage: "exclamationmark.circle").font(.subheadline.weight(.semibold))
+                            Spacer()
+                            Button {
+                                Task { await load(force: true) }
+                            } label: {
+                                Label("重试", systemImage: "arrow.clockwise")
+                                    .font(.caption.weight(.semibold))
+                                    .padding(.horizontal, 10)
+                                    .frame(minHeight: 36)
+                            }
+                            .buttonStyle(.bordered)
+                            .buttonBorderShape(.capsule)
+                            .tint(appTintColor)
+                            .frame(minHeight: 44)
                         }
-                        .buttonStyle(.bordered)
-                        .buttonBorderShape(.capsule)
-                        .tint(appTintColor)
-                        .frame(minHeight: 44)
+                        Text(message).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                     }
-                    Text(message).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                    .padding(13)
+                    .background(VideoDetailTheme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
-                .padding(13)
-                .background(VideoDetailTheme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             }
         }.frame(maxWidth: .infinity, alignment: .leading).task(
             id: "\(detail.pgcSeasonID ?? 0)-\(resolvedEpisodeID ?? 0)-\(detail.cid ?? 0)"
@@ -1470,6 +1481,10 @@ extension VideoDetailViewModel {
         cancelBackgroundTasks()
         detail = video
         selectedCID = targetCID
+        detailLoadStartTime = nil
+        detailLoadElapsedMilliseconds = nil
+        didRecordDetailLoadedEvent = false
+        didInferSelectedCIDFromWebPage = false
         hasResolvedDetailMetadata = true
         manuallySelectedPageCID = nil
         didResolveCloudHistoryResume = didResolveResume

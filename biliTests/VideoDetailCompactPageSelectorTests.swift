@@ -283,6 +283,12 @@ final class VideoDetailCompactPageSelectorTests: XCTestCase {
             VideoDetailSelectionPresentationPolicy.topBarSearchPlaceholder(itemCount: 0),
             "搜索分集")
         XCTAssertEqual(
+            VideoDetailSelectionPresentationPolicy.topBarSearchPlaceholder(sectionTitle: "合集", itemCount: 227),
+            "搜索合集（227）")
+        XCTAssertEqual(
+            VideoDetailSelectionPresentationPolicy.topBarSearchPlaceholder(sectionTitle: "分P", itemCount: 12),
+            "搜索分P（12）")
+        XCTAssertEqual(
             VideoDetailSelectionPresentationPolicy.topBarSearchFieldWidth(containerWidth: 375, hasLocateButton: true),
             179)
         XCTAssertEqual(

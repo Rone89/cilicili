@@ -1476,8 +1476,12 @@ final class PlayerCastFullScreenContainerViewController: UIViewController, UIGes
             if isPoppingSwitcherByGesture {
                 let shouldPop = gesture.state == .ended && (translationX > 60 || velocityX > 420)
                 isPoppingSwitcherByGesture = false
-                UIView.animate(withDuration: 0.20, delay: 0, options: [.curveEaseOut]) {
+                if UIAccessibility.isReduceMotionEnabled {
                     self.hostingController.view.transform = .identity
+                } else {
+                    UIView.animate(withDuration: 0.20, delay: 0, options: [.curveEaseOut]) {
+                        self.hostingController.view.transform = .identity
+                    }
                 }
                 if shouldPop {
                     Haptics.light()
@@ -2398,8 +2402,8 @@ struct PlayerCastSheet: View {
                 }
 
                 closeIconButton(
-                    action: exitCastAndClosePage,
-                    label: isActivelyCastingOnPage ? "结束投屏" : "关闭投屏页面"
+                    action: closeSheet,
+                    label: isActivelyCastingOnPage ? "收起投屏页面（保持投屏）" : "关闭投屏页面"
                 )
             }
         }
@@ -2410,7 +2414,7 @@ struct PlayerCastSheet: View {
         let accessibilityLabelText: String = if returnsToConsole {
             "返回遥控台"
         } else if isActivelyCastingOnPage {
-            "结束投屏并返回播放器"
+            "收起投屏页面并返回播放器"
         } else {
             "返回播放器"
         }
@@ -2421,7 +2425,7 @@ struct PlayerCastSheet: View {
                     isShowingDeviceSwitcher = false
                 }
             } else {
-                exitCastAndClosePage()
+                closeSheet()
             }
         } label: {
             Image(systemName: "chevron.left")
@@ -2925,7 +2929,7 @@ struct PlayerCastSheet: View {
                             .font(.system(size: 17, weight: .semibold))
                             .foregroundStyle(.primary)
                             .frame(width: 44, height: 26)
-                        Text("退出投屏")
+                        Text("结束投屏")
                             .font(.caption2.weight(.medium))
                             .foregroundStyle(.secondary)
                             .lineLimit(2)
@@ -2938,7 +2942,7 @@ struct PlayerCastSheet: View {
                 }
                 .buttonStyle(.plain)
                 .frame(minHeight: 58)
-                .accessibilityLabel("退出投屏")
+                .accessibilityLabel("结束投屏")
                 .accessibilityIdentifier("ui.player.cast.disconnect")
             }
         }
@@ -2995,7 +2999,7 @@ struct PlayerCastSheet: View {
                     Haptics.light()
                     exitCastAndClosePage()
                 } label: {
-                    Label("退出投屏", systemImage: "tv.slash")
+                    Label("结束投屏", systemImage: "tv.slash")
                 }
             }
         } label: {

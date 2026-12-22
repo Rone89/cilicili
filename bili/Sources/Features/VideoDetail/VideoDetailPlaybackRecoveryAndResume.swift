@@ -186,6 +186,7 @@ struct VideoDetailPlaybackRecoveryCoordinator: Sendable, Equatable {
     }
     static func shouldRefreshCDN(for reason: HLSBridgeFailureReason?) -> Bool {
         guard let reason else { return true }
+        if reason.category == .terminalStall || reason.category == .timeout { return true }
         guard reason.layer != .local, reason.layer != .avPlayerItem else { return false }
         return switch reason.category {
         case .cancelled, .authDenied, .urlExpired: false
@@ -203,7 +204,7 @@ struct VideoDetailPlaybackRecoveryCoordinator: Sendable, Equatable {
     private static func shouldRetrySameVariantOnAlternateCDN(_ reason: HLSBridgeFailureReason?) -> Bool {
         guard let category = reason?.category else { return false }
         return switch category {
-        case .serverUnavailable, .timeout, .network, .invalidResponse: true
+        case .serverUnavailable, .timeout, .network, .invalidResponse, .terminalStall: true
         default: false
         }
     }
@@ -460,6 +461,71 @@ extension VideoDetailViewModel {
         playbackRecoveryReloadTask?.cancel()
         playbackRecoveryReloadTask = nil
         if advancesGeneration { playbackRecoveryReloadGeneration += 1 }
+    }
+    /// Synchronous non-suspending fast-start history gate. Returns:
+    /// - `false` when history resume (or 0-wait background cloud history) has been resolved synchronously with NO CID redirect;
+    /// - `true` when `selectedCID` redirected to a different history CID;
+    /// - `nil` when an async cloud history lookup (e.g. multi-part video or explicit history hint) is required.
+    func prepareHistoryResumeSynchronouslyIfPossible(_ data: PlayURLData, cid: Int) -> Bool? {
+        guard stablePlayerViewModel == nil, playbackOptions.resumesPlaybackHistory else { return false }
+        if VideoDetailPlaybackHistorySelectionPolicy.preservesManualPage(
+            manuallySelectedCID: manuallySelectedPageCID, currentCID: cid)
+        {
+            if pendingPlaybackHistoryResumeTime == nil,
+                let resumeTime = libraryStore.localPlaybackResumeTime(
+                    for: detail, cid: cid, duration: resumeDurationHint(for: cid))
+            {
+                setPendingPlaybackHistoryResumeTime(resumeTime, cid: cid)
+            }
+            return false
+        }
+        if redirectToHistoryCIDIfNeeded(data.lastPlayCID, currentCID: cid) { return true }
+        let usesMainHistory =
+            sessionStore.credentialSnapshot(for: .historyRead, multiAccountEnabled: libraryStore.multiAccountEnabled)
+            .accountMID == sessionStore.mainAccountMID
+        if usesMainHistory, redirectToHistoryCIDIfNeeded(detail.historyCID, currentCID: cid) { return true }
+        let durationHint = detail.duration.map(TimeInterval.init)
+        let minimumProgress = TimeInterval(libraryStore.playbackHistorySyncThresholdSeconds)
+        if let localProgress = libraryStore.localPlaybackProgress(for: detail, duration: durationHint),
+            redirectToHistoryCIDIfNeeded(localProgress.cid, currentCID: cid)
+        {
+            return true
+        }
+        if let resumeTime = libraryStore.localPlaybackResumeTime(for: detail, cid: cid, duration: durationHint) {
+            setPendingPlaybackHistoryResumeTime(resumeTime, cid: cid)
+            return false
+        }
+        if let resumeTime = data.resumeTime(duration: durationHint, minimumProgress: minimumProgress) {
+            setPendingPlaybackHistoryResumeTime(resumeTime, cid: cid)
+            return false
+        }
+        if usesMainHistory, let resumeTime = detail.historyResumeTime, resumeTime >= minimumProgress,
+            detail.historyCID == nil || detail.historyCID == cid
+        {
+            setPendingPlaybackHistoryResumeTime(resumeTime, cid: cid)
+            return false
+        }
+        guard pendingPlaybackHistoryResumeTime == nil else { return false }
+        if didResolveCloudHistoryResume || libraryStore.incognitoModeEnabled || detail.aid == nil {
+            return false
+        }
+        let hasHistoryHint = detail.historyCID != nil || detail.historyResumeTime != nil
+        let isMultiPartVideo = (detail.pages?.count ?? 0) > 1
+        let grace = CloudHistoryStartupGatePolicy.startupWaitBudgetNanoseconds(
+            hasHistoryHint: hasHistoryHint, isMultiPartVideo: isMultiPartVideo)
+        guard grace == 0 else { return nil }
+        beginCloudHistoryResumeFetchIfNeeded()
+        didResolveCloudHistoryResume = true
+        if let aid = detail.aid, let task = cloudHistoryResumeTask, cloudHistoryResumeTaskAid == aid {
+            let bvid = detail.bvid
+            cloudHistoryResumeTask = nil
+            cloudHistoryResumeTaskAid = nil
+            Task { @MainActor [weak self] in
+                let history = await task.value
+                self?.applyLateCloudHistory(history, currentCID: cid, bvid: bvid)
+            }
+        }
+        return false
     }
     func prepareHistoryResumeBeforeApplyingPlayURL(_ data: PlayURLData, cid: Int) async -> Bool {
         guard stablePlayerViewModel == nil, playbackOptions.resumesPlaybackHistory else { return false }
@@ -762,7 +828,7 @@ extension VideoDetailViewModel {
         variant: PlayVariant, resumeCandidate: PlaybackResumeCandidate, playerViewModel: PlayerStateViewModel,
         firstFrameElapsedMilliseconds: Int
     ) {
-        let detailElapsed = elapsedMilliseconds(since: detailLoadStartTime)
+        let detailElapsed = detailLoadElapsedMilliseconds ?? elapsedMilliseconds(since: detailLoadStartTime)
         let playURLElapsed = playURLElapsedMilliseconds ?? elapsedMilliseconds(since: playURLLoadStartTime)
         let prepareElapsed = playerViewModel.prepareElapsedMilliseconds
         let playbackElapsed = playerViewModel.firstFrameElapsedMilliseconds ?? firstFrameElapsedMilliseconds
@@ -846,6 +912,21 @@ extension VideoDetailViewModel {
     }
     func finishPlaybackStartupWaiters(with release: VideoDetailPlaybackStartupRelease?) {
         playbackStartupRelease = release
+        if release == .failed {
+            let bvid = detail.bvid
+            if !bvid.isEmpty {
+                Task { await VideoPreloadCenter.shared.releasePlaybackPriority(for: bvid) }
+            }
+        } else if release == .firstFrame {
+            let bvid = detail.bvid
+            if !bvid.isEmpty {
+                trackBackgroundTask(
+                    Task(priority: .utility) { [weak self] in
+                        guard let self, await self.waitForHealthyBufferAfterFirstFrame() else { return }
+                        await VideoPreloadCenter.shared.releasePlaybackPriority(for: bvid)
+                    })
+            }
+        }
         guard !playbackStartupWaiters.isEmpty else { return }
         let waiters = playbackStartupWaiters
         playbackStartupWaiters.removeAll()

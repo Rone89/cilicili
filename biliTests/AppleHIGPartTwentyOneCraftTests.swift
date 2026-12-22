@@ -5,10 +5,10 @@ import XCTest
 @testable import bili
 
 final class AppleHIGPartTwentyOneCraftTests: XCTestCase {
-    func testTopScrollEdgePolicyUsesSoftBlurWithHiddenRootBarAndAutomaticSheetBar() {
-        XCTAssertTrue(
+    func testTopScrollEdgePolicyUsesAutomaticRootAndSoftSheetWithMatchingBarBackground() {
+        XCTAssertFalse(
             TopScrollEdgePolicy.usesSoftTopScrollEdge(inSheetContainer: false),
-            "Root and pushed full-screen pages should use `.soft` top scroll edge (Scheme B)"
+            "Root and pushed full-screen pages should use `.automatic` top scroll edge"
         )
         XCTAssertTrue(
             TopScrollEdgePolicy.hidesNavigationBarBackground(inSheetContainer: false),
@@ -82,6 +82,60 @@ final class AppleHIGPartTwentyOneCraftTests: XCTestCase {
             for: "100k", availableInterItemSpacing: narrowLayout.actionSpacing)
         XCTAssertLessThanOrEqual(narrowOffset, max(2, narrowLayout.actionSpacing * 0.42) + 0.001)
         XCTAssertGreaterThanOrEqual(narrowOffset, 2)
+
+        XCTAssertFalse(
+            VideoDetailActionStripLayoutPolicy.usesWideOwnerCapsuleStrip(contentWidth: 968, userInterfaceIdiom: .phone))
+        XCTAssertTrue(
+            VideoDetailActionStripLayoutPolicy.usesWideOwnerCapsuleStrip(
+                contentWidth: 596, userInterfaceIdiom: .phone, isDuoUnfoldedInnerDisplay: true))
+        XCTAssertFalse(
+            VideoDetailActionStripLayoutPolicy.usesWideOwnerCapsuleStrip(
+                contentWidth: 480, userInterfaceIdiom: .phone, isDuoUnfoldedInnerDisplay: true))
+        XCTAssertFalse(
+            VideoDetailActionStripLayoutPolicy.usesWideOwnerCapsuleStrip(contentWidth: 480, userInterfaceIdiom: .pad))
+        XCTAssertTrue(
+            VideoDetailActionStripLayoutPolicy.usesWideOwnerCapsuleStrip(contentWidth: 560, userInterfaceIdiom: .pad))
+        XCTAssertTrue(
+            VideoDetailActionStripLayoutPolicy.usesWideOwnerCapsuleStrip(contentWidth: 858, userInterfaceIdiom: .pad))
+        XCTAssertEqual(VideoDetailActionStripLayoutPolicy.wideCircularActionSpacing(for: 679), 16)
+        XCTAssertEqual(VideoDetailActionStripLayoutPolicy.wideCircularActionSpacing(for: 680), 22)
+        XCTAssertEqual(VideoDetailActionStripLayoutPolicy.wideCircularActionSpacing(for: 900), 22)
+        XCTAssertTrue(
+            VideoDetailBottomToolbarModifier.showsSplitToolbarBackButton(
+                isHidden: false, isTwoColumnSplit: true, isVerticalRightRail: false,
+                isPausedCollapsedToolbarVisible: false))
+        XCTAssertFalse(
+            VideoDetailBottomToolbarModifier.showsSplitToolbarBackButton(
+                isHidden: true, isTwoColumnSplit: true, isVerticalRightRail: false,
+                isPausedCollapsedToolbarVisible: false))
+        XCTAssertFalse(
+            VideoDetailBottomToolbarModifier.showsSplitToolbarBackButton(
+                isHidden: false, isTwoColumnSplit: true, isVerticalRightRail: true,
+                isPausedCollapsedToolbarVisible: false))
+        XCTAssertFalse(
+            VideoDetailBottomToolbarModifier.showsSplitToolbarBackButton(
+                isHidden: false, isTwoColumnSplit: false, isVerticalRightRail: false,
+                isPausedCollapsedToolbarVisible: false))
+        XCTAssertTrue(
+            VideoDetailBottomToolbarModifier.showsSplitToolbarBackButton(
+                isHidden: true, isTwoColumnSplit: true, isVerticalRightRail: false,
+                isPausedCollapsedToolbarVisible: false, allowsWhenImmersiveSplit: true))
+        XCTAssertFalse(
+            VideoDetailBottomToolbarModifier.showsSplitToolbarBackButton(
+                isHidden: false, isTwoColumnSplit: true, isVerticalRightRail: false,
+                isPausedCollapsedToolbarVisible: true))
+        XCTAssertFalse(
+            VideoDetailActionStripLayoutPolicy.effectiveShowsActionCounts(
+                settingEnabled: false, userInterfaceIdiom: .pad))
+        XCTAssertTrue(
+            VideoDetailActionStripLayoutPolicy.effectiveShowsActionCounts(
+                settingEnabled: true, userInterfaceIdiom: .pad))
+        XCTAssertFalse(
+            VideoDetailActionStripLayoutPolicy.effectiveShowsActionCounts(
+                settingEnabled: false, userInterfaceIdiom: .phone))
+        XCTAssertTrue(
+            VideoDetailActionStripLayoutPolicy.effectiveShowsActionCounts(
+                settingEnabled: true, userInterfaceIdiom: .phone))
     }
 
     @MainActor

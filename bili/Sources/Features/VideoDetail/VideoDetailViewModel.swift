@@ -30,7 +30,15 @@ enum VideoDetailLoadIdentity: Equatable {
     }
 }
 
-enum VideoDetailLoadTimeoutError: Error { case playURL, related }
+nonisolated enum VideoDetailLoadTimeoutError: Error, LocalizedError, Sendable {
+    case playURL, related
+    var errorDescription: String? {
+        switch self {
+        case .playURL: "获取播放地址超时，请稍后重试"
+        case .related: "相关推荐加载超时"
+        }
+    }
+}
 
 nonisolated enum VideoDetailInteractionMutationKind: Equatable, Sendable { case like, coin, favorite, follow, triple }
 
@@ -167,9 +175,121 @@ extension UIApplication {
     }
 }
 
+@MainActor final class VideoDetailLaunchPreheater {
+    static let shared = VideoDetailLaunchPreheater()
+    static let defaultEntryTTL: CFTimeInterval = 4.0
+
+    private struct Entry {
+        let key: String
+        let viewModel: VideoDetailViewModel
+        let expiresAt: CFTimeInterval
+        var expiryTask: Task<Void, Never>?
+    }
+
+    private let entryTTL: CFTimeInterval
+    private var entry: Entry?
+
+    init(entryTTL: CFTimeInterval = VideoDetailLaunchPreheater.defaultEntryTTL) {
+        self.entryTTL = entryTTL
+    }
+
+    var hasActiveEntry: Bool { entry != nil }
+
+    nonisolated static func launchKey(for video: VideoItem) -> String {
+        if !video.bvid.isEmpty { return "bvid:\(video.bvid)" }
+        if let ep = video.pgcEpisodeID, ep > 0 { return "pgc:\(ep)" }
+        if let aid = video.aid, aid > 0 { return "aid:\(aid)" }
+        return "id:\(video.id)"
+    }
+
+    @discardableResult
+    func preheat(
+        seedVideo: VideoItem, api: BiliAPIClient, libraryStore: LibraryStore, sessionStore: SessionStore,
+        sponsorBlockService: SponsorBlockService, portraitFeed: PortraitFeedSession? = nil, startsLoad: Bool = true,
+        now: CFTimeInterval = CACurrentMediaTime()
+    ) -> VideoDetailViewModel {
+        let key = Self.launchKey(for: seedVideo)
+        if let existing = entry, existing.key == key, now <= existing.expiresAt,
+            !existing.viewModel.isPlaybackInvalidatedForNavigation
+        {
+            VideoDetailViewModelHolder.applyPortraitFeedIfNeeded(
+                existing.viewModel, portraitFeed: portraitFeed, seedVideo: seedVideo, libraryStore: libraryStore)
+            return existing.viewModel
+        }
+        clear(reason: "replaced")
+        let vm = VideoDetailViewModel(
+            seedVideo: seedVideo, api: api, libraryStore: libraryStore, sessionStore: sessionStore,
+            sponsorBlockService: sponsorBlockService)
+        VideoDetailViewModelHolder.applyPortraitFeedIfNeeded(
+            vm, portraitFeed: portraitFeed, seedVideo: seedVideo, libraryStore: libraryStore)
+        if startsLoad {
+            vm.beginFastStartLaunchSynchronously()
+        }
+        let ttl = entryTTL
+        let expiryTask: Task<Void, Never>? =
+            ttl > 0
+            ? Task { @MainActor [weak self, weak vm] in
+                try? await Task.sleep(nanoseconds: UInt64((ttl * 1_000_000_000).rounded()))
+                guard !Task.isCancelled, let self, let current = self.entry, current.viewModel === vm else { return }
+                self.clear(reason: "expired")
+            }
+            : nil
+        entry = Entry(key: key, viewModel: vm, expiresAt: now + ttl, expiryTask: expiryTask)
+        return vm
+    }
+
+    func claim(for seedVideo: VideoItem, now: CFTimeInterval = CACurrentMediaTime()) -> VideoDetailViewModel? {
+        guard let current = entry else { return nil }
+        if now > current.expiresAt || current.viewModel.isPlaybackInvalidatedForNavigation {
+            clear(reason: "expiredOnClaim")
+            return nil
+        }
+        guard current.key == Self.launchKey(for: seedVideo) else { return nil }
+        current.expiryTask?.cancel()
+        entry = nil
+        return current.viewModel
+    }
+
+    func clear(reason _: String) {
+        guard let current = entry else { return }
+        current.expiryTask?.cancel()
+        entry = nil
+        current.viewModel.markExitingVideoDetailRoute()
+        current.viewModel.stopPlaybackForNavigation()
+    }
+}
+
 @MainActor final class VideoDetailViewModelHolder: ObservableObject {
     @Published var viewModel: VideoDetailViewModel?
     private var cleanupPlayback: (@Sendable () -> Void)?
+    init(preheatedViewModel: VideoDetailViewModel? = nil) {
+        if let vm = preheatedViewModel {
+            viewModel = vm
+            VideoDetailPlaybackLocator.currentViewModel = vm
+            cleanupPlayback = VideoDetailViewModelHolderCleanupActions(viewModel: vm).makeCleanupPlayback()
+        }
+    }
+    static func applyPortraitFeedIfNeeded(
+        _ vm: VideoDetailViewModel, portraitFeed: PortraitFeedSession?, seedVideo: VideoItem,
+        libraryStore: LibraryStore
+    ) {
+        guard let portraitFeed, vm.portraitFeed !== portraitFeed else { return }
+        vm.portraitFeed = portraitFeed
+        portraitFeed.activate(owner: vm)
+        let unifiedLayout = PortraitFeedChromePolicy.usesUnifiedPortraitToolbarLayout(
+            isPortraitFeedActive: true, allowsVerticalPaging: portraitFeed.allowsVerticalPaging)
+        vm.portraitFeedTopToolbarModel.update(
+            isPortraitFeedActive: true,
+            isSwipeFeedMode: unifiedLayout,
+            showsHomePageSwitcher: PortraitFeedChromePolicy.showsHomePageSwitcher(
+                isPortraitFeedActive: true, allowsVerticalPaging: portraitFeed.allowsVerticalPaging),
+            isVisible: true,
+            interactionCounts: PortraitFeedInteractionCounts(
+                enabled: VideoDetailActionStripLayoutPolicy.effectiveShowsActionCounts(
+                    settingEnabled: libraryStore.showsVideoDetailActionCounts,
+                    userInterfaceIdiom: UIDevice.current.userInterfaceIdiom),
+                stat: seedVideo.stat))
+    }
     func configure(
         seedVideo: VideoItem, api: BiliAPIClient, libraryStore: LibraryStore, sessionStore: SessionStore,
         sponsorBlockService: SponsorBlockService,
@@ -178,7 +298,11 @@ extension UIApplication {
         returnsToPortraitSwipeFeedOnPop: Bool = false,
         initialPortraitDetailResumeTime: TimeInterval? = nil
     ) {
-        guard viewModel == nil else { return }
+        if let existingVM = viewModel {
+            Self.applyPortraitFeedIfNeeded(
+                existingVM, portraitFeed: portraitFeed, seedVideo: seedVideo, libraryStore: libraryStore)
+            return
+        }
         let vm = VideoDetailViewModel(
             seedVideo: seedVideo, api: api, libraryStore: libraryStore, sessionStore: sessionStore,
             sponsorBlockService: sponsorBlockService, playbackOptions: playbackOptions)
@@ -190,20 +314,8 @@ extension UIApplication {
         if let retainedSession = SystemMiniPlayerCoordinator.shared.claimSessionIfMatching(for: seedVideo) {
             vm.adoptRetainedMiniPlayerSession(retainedSession)
         }
-        if let portraitFeed {
-            vm.portraitFeed = portraitFeed
-            portraitFeed.activate(owner: vm)
-            let unifiedLayout = PortraitFeedChromePolicy.usesUnifiedPortraitToolbarLayout(
-                isPortraitFeedActive: true, allowsVerticalPaging: portraitFeed.allowsVerticalPaging)
-            vm.portraitFeedTopToolbarModel.update(
-                isPortraitFeedActive: true,
-                isSwipeFeedMode: unifiedLayout,
-                showsHomePageSwitcher: PortraitFeedChromePolicy.showsHomePageSwitcher(
-                    isPortraitFeedActive: true, allowsVerticalPaging: portraitFeed.allowsVerticalPaging),
-                isVisible: true,
-                interactionCounts: PortraitFeedInteractionCounts(
-                    enabled: libraryStore.showsVideoDetailActionCounts, stat: seedVideo.stat))
-        }
+        Self.applyPortraitFeedIfNeeded(
+            vm, portraitFeed: portraitFeed, seedVideo: seedVideo, libraryStore: libraryStore)
         viewModel = vm
         VideoDetailPlaybackLocator.currentViewModel = vm
         cleanupPlayback = VideoDetailViewModelHolderCleanupActions(viewModel: vm).makeCleanupPlayback()
@@ -272,6 +384,8 @@ extension UIApplication {
     var uploaderProfile: UploaderProfile? { didSet { refreshUploaderFanCountText() } }
     var uploaderFanCountText = "粉丝 -" { didSet { scheduleRenderStoreSync(.description) } }
     var didRecordDetailLoadedEvent = false
+    var didInferSelectedCIDFromWebPage = false
+    var isInitialLoadInFlight = false
     var hasResolvedDetailMetadata = false { didSet { scheduleRenderStoreSync(.description) } }
     var related: [VideoItem] = [] {
         didSet {
@@ -577,9 +691,10 @@ extension UIApplication {
         danmakuSegmentTasks.values.forEach { $0.cancel() }
         Self.cancelMediaWarmupsPreservingCache()
     }
-    var playURLLoadTimeoutNanoseconds: UInt64 {
-        PlaybackEnvironment.current.shouldPreferConservativePlayback ? 3_800_000_000 : 4_800_000_000
+    nonisolated static func playURLLoadTimeoutNanoseconds(for environment: PlaybackEnvironment = .current) -> UInt64 {
+        environment.shouldPreferConservativePlayback ? 8_000_000_000 : 6_500_000_000
     }
+    var playURLLoadTimeoutNanoseconds: UInt64 { Self.playURLLoadTimeoutNanoseconds() }
     var hasMoreComments: Bool { !commentsEnd }
     var shouldUseCompactRelatedArtwork: Bool { PlaybackEnvironment.current.shouldPreferConservativePlayback }
     var shouldShowEmptyCommentsState: Bool {
@@ -625,21 +740,83 @@ extension UIApplication {
             }
         }
     }
-    func load() async {
-        guard !isPlaybackInvalidatedForNavigation else { return }
+    /// Runs the synchronous fast-start prologue right at `routeOpen` (`t = 0ms`) before `NavigationStack` push
+    /// occupies `@MainActor`, dispatching `PlayURL` lookup and `LocalHLSBridge.prebuildRoutePlan` off-MainActor.
+    func beginFastStartLaunchSynchronously() {
+        guard !isPlaybackInvalidatedForNavigation, !isInitialLoadInFlight, state == .idle else { return }
         if playbackOptions.recordsPlaybackHistory { libraryStore.recordSessionWatchedVideo(bvid: detail.bvid) }
         discardTerminatedStablePlayerIfNeeded()
-        if state == .loading { return }
-        if state == .loaded {
-            await resumeLoadedDetailIfNeeded()
-            return
-        }
         if detailLoadStartTime == nil {
             detailLoadStartTime = CACurrentMediaTime()
             detailLoadElapsedMilliseconds = nil
         }
         didRecordDetailLoadedEvent = false
         PlayerMetricsLog.record(.detailLoadStart, metricsID: detail.bvid, title: detail.title)
+        schedulePgcPlaybackSigningKeyWarmup()
+        if libraryStore.videoDetailAutoplayEnabled,
+            ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil
+        {
+            PlaybackAudioSession.shared.prewarmIfNeeded()
+        }
+        var fastStartSource = "seed"
+        if selectedCID == nil, playbackOptions.usesStartupCaches, !detail.isPGCEpisode, !detail.bvid.isEmpty,
+            let cachedDetail = VideoPreloadCenter.shared.peekCachedDetail(for: detail.bvid)
+        {
+            detail = detail.mergingFilledValues(from: cachedDetail)
+            hasResolvedDetailMetadata = true
+            syncCommentsRenderStore()
+            selectedCID = selectedCID ?? cachedDetail.pages?.first?.cid ?? cachedDetail.cid
+            fastStartSource = "cache"
+        }
+        if activateCurrentDetailForFastStart(source: fastStartSource) {
+            beginCloudHistoryResumeFetchIfNeeded()
+            scheduleUploaderAndInteractionLoadIfNeeded()
+            scheduleFullDetailLoadIfNeeded(priority: .utility, waitsForFirstFrame: libraryStore.videoDetailAutoplayEnabled)
+            beginInitialCommentsLoadIfNeeded(waitForPlaybackStart: true)
+            if beginFastStartPlayURLOffMainActorIfEligible() {
+                return
+            }
+            Task(priority: .userInitiated) { [weak self] in await self?.loadPlayURLIfNeeded() }
+            return
+        }
+        if playbackOptions.usesStartupCaches, !detail.isPGCEpisode, !detail.bvid.isEmpty,
+            !detail.bvid.hasPrefix("av"), selectedCID == nil
+        {
+            let bvid = detail.bvid
+            let api = self.api
+            let preferredQuality = adaptiveStartupPreferredQuality
+            let shouldRaceWebPage = canRaceWebPagePlayInfoForMissingCID
+            trackBackgroundTask(
+                Task.detached(priority: .userInitiated) {
+                    async let detailFetch: VideoItem? = try? await VideoPreloadCenter.shared.detail(
+                        for: bvid, api: api, priority: .userInitiated)
+                    async let webpageFetch: PlayURLData? =
+                        shouldRaceWebPage
+                        ? await VideoPreloadCenter.shared.webpagePlayInfo(
+                            for: bvid, api: api, preferredQuality: preferredQuality, priority: .userInitiated)
+                        : nil
+                    _ = await (detailFetch, webpageFetch)
+                })
+        }
+        Task(priority: .userInitiated) { [weak self] in await self?.load() }
+    }
+    func load() async {
+        guard !isPlaybackInvalidatedForNavigation else { return }
+        if playbackOptions.recordsPlaybackHistory { libraryStore.recordSessionWatchedVideo(bvid: detail.bvid) }
+        discardTerminatedStablePlayerIfNeeded()
+        if isInitialLoadInFlight || state == .loading { return }
+        if state == .loaded {
+            await resumeLoadedDetailIfNeeded()
+            return
+        }
+        isInitialLoadInFlight = true
+        defer { isInitialLoadInFlight = false }
+        if detailLoadStartTime == nil {
+            detailLoadStartTime = CACurrentMediaTime()
+            detailLoadElapsedMilliseconds = nil
+            didRecordDetailLoadedEvent = false
+            PlayerMetricsLog.record(.detailLoadStart, metricsID: detail.bvid, title: detail.title)
+        }
         schedulePgcPlaybackSigningKeyWarmup()
         if libraryStore.videoDetailAutoplayEnabled,
             ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil
@@ -676,7 +853,159 @@ extension UIApplication {
                 return
             }
         }
+        if canRaceWebPagePlayInfoForMissingCID {
+            await loadMissingCIDDetailOrWebPageFastStart()
+            return
+        }
         await loadFullDetailAndMetadata(priority: .userInitiated)
+    }
+    private var canRaceWebPagePlayInfoForMissingCID: Bool {
+        playbackOptions.usesStartupCaches && !detail.isPGCEpisode && !detail.bvid.isEmpty
+            && !detail.bvid.hasPrefix("av") && selectedCID == nil
+            && !detail.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+    nonisolated static func acceptableWebPageFastStartCandidate(
+        from data: PlayURLData,
+        preferredQuality: Int?,
+        cdnPreference: PlaybackCDNPreference,
+        codecPreference: VideoCodecPreference,
+        requiresHardwareDecode: Bool,
+        prefersBackupAudioURL: Bool,
+        environment: PlaybackEnvironment = .current
+    ) -> (data: PlayURLData, inferredCID: Int)? {
+        guard let inferredCID = data.inferredCIDFromStreamURLs, inferredCID > 0 else { return nil }
+        let variants = data.playVariants(
+            cdnPreference: cdnPreference,
+            codecPreference: codecPreference,
+            requiresHardwareDecode: requiresHardwareDecode,
+            prefersBackupAudioURL: prefersBackupAudioURL)
+        let playable = variants.filter(\.isPlayable)
+        guard !playable.isEmpty else { return nil }
+        let effectiveQuality = preferredQuality ?? LibraryStore.defaultPreferredVideoQuality
+        if !variants.contains(where: { $0.satisfiesPreferredQuality(effectiveQuality) }) {
+            if effectiveQuality > (playable.map(\.quality).max() ?? 0),
+                playable.allSatisfy(\.isProgressiveFastStart)
+            {
+                return nil
+            }
+            if data.shouldRefetchForPreferredQuality(effectiveQuality) {
+                return nil
+            }
+        }
+        guard VideoPlaybackStandbyPool.selectDefaultVariant(
+            from: data, preferredQuality: effectiveQuality, cdnPreference: cdnPreference,
+            codecPreference: codecPreference, requiresHardwareDecode: requiresHardwareDecode,
+            prefersBackupAudioURL: prefersBackupAudioURL, environment: environment) != nil
+        else { return nil }
+        return (data, inferredCID)
+    }
+    private func loadMissingCIDDetailOrWebPageFastStart() async {
+        guard !isPlaybackInvalidatedForNavigation else { return }
+        let detailIdentity = detailLoadIdentity
+        let bvid = detail.bvid
+        let preferredQuality = adaptiveStartupPreferredQuality
+        let targetPreferredQuality = targetPlaybackPreferredQuality
+        let cdnPreference = libraryStore.effectivePlaybackCDNPreference
+        let codecPreference = libraryStore.videoCodecPreference
+        let requiresHardwareDecode = libraryStore.forceHardwareDecodeEnabled
+        let prefersBackupAudioURL = libraryStore.prefersBackupAudioURL
+        let api = self.api
+        if state != .loaded {
+            state = .loading
+            if detailLoadStartTime == nil {
+                detailLoadStartTime = CACurrentMediaTime()
+                detailLoadElapsedMilliseconds = nil
+            }
+        }
+        enum MissingCIDStartupOutcome: Sendable {
+            case detail(Result<VideoItem, Error>)
+            case webpageFastStart(PlayURLData, Int)
+            case webpageUnavailable
+        }
+        let winningOutcome: MissingCIDStartupOutcome = await withTaskGroup(of: MissingCIDStartupOutcome.self) { group in
+            group.addTask(priority: .userInitiated) {
+                do {
+                    let fullDetail = try await VideoPreloadCenter.shared.detail(
+                        for: bvid, api: api, priority: .userInitiated)
+                    return .detail(.success(fullDetail))
+                } catch {
+                    return .detail(.failure(error))
+                }
+            }
+            group.addTask(priority: .userInitiated) {
+                guard let data = await VideoPreloadCenter.shared.webpagePlayInfo(
+                    for: bvid, api: api, preferredQuality: preferredQuality, priority: .userInitiated),
+                    let accepted = VideoDetailViewModel.acceptableWebPageFastStartCandidate(
+                        from: data, preferredQuality: preferredQuality, cdnPreference: cdnPreference,
+                        codecPreference: codecPreference, requiresHardwareDecode: requiresHardwareDecode,
+                        prefersBackupAudioURL: prefersBackupAudioURL)
+                else {
+                    return .webpageUnavailable
+                }
+                return .webpageFastStart(accepted.data, accepted.inferredCID)
+            }
+            var deferredDetailError: Error?
+            for await outcome in group {
+                switch outcome {
+                case .webpageFastStart:
+                    group.cancelAll()
+                    return outcome
+                case .detail(.success):
+                    group.cancelAll()
+                    return outcome
+                case .detail(.failure(let error)):
+                    if error is CancellationError { continue }
+                    deferredDetailError = error
+                case .webpageUnavailable:
+                    if let deferredDetailError {
+                        group.cancelAll()
+                        return .detail(.failure(deferredDetailError))
+                    }
+                    continue
+                }
+            }
+            if let deferredDetailError {
+                return .detail(.failure(deferredDetailError))
+            }
+            return .webpageUnavailable
+        }
+        guard !Task.isCancelled, !isPlaybackInvalidatedForNavigation, isCurrentDetailLoadIdentity(detailIdentity) else {
+            return
+        }
+        switch winningOutcome {
+        case .webpageFastStart(let data, let inferredCID):
+            selectedCID = inferredCID
+            didInferSelectedCIDFromWebPage = true
+            state = .loaded
+            detailLoadElapsedMilliseconds = elapsedMilliseconds(since: detailLoadStartTime) ?? 0
+            recordDetailLoadedIfNeeded(source: "webpagePlayInfo")
+            scheduleRelatedLoadAfterPlaybackStartIfNeeded()
+            trackBackgroundTask(
+                Task(priority: .utility) {
+                    await VideoPreloadCenter.shared.store(
+                        data, bvid: bvid, cid: inferredCID, page: nil, preferredQuality: preferredQuality,
+                        targetPreferredQuality: targetPreferredQuality, cdnPreference: cdnPreference,
+                        warmsMedia: false, mediaWarmupDelay: 0)
+                })
+            beginCloudHistoryResumeFetchIfNeeded()
+            trackBackgroundTask(
+                Task(priority: .userInitiated) { [weak self] in
+                    await self?.prioritizeCurrentPlaybackForStartup()
+                })
+            scheduleUploaderAndInteractionLoadIfNeeded()
+            scheduleFullDetailLoadIfNeeded(priority: .utility, waitsForFirstFrame: false)
+            beginInitialCommentsLoadIfNeeded(waitForPlaybackStart: true)
+            await applyWebPageFastStartPlayURLData(data, cid: inferredCID)
+        case .detail(.success(let fullDetail)):
+            await applyResolvedFullDetail(fullDetail, isCurrentDetailTask: false)
+        case .detail(.failure(let error)):
+            if error is CancellationError { return }
+            detailLoadElapsedMilliseconds = elapsedMilliseconds(since: detailLoadStartTime)
+            if state != .loaded { state = .failed(error.localizedDescription) }
+            hasResolvedDetailMetadata = true
+        case .webpageUnavailable:
+            await loadFullDetailAndMetadata(priority: .userInitiated)
+        }
     }
     private func resumeLoadedDetailIfNeeded() async {
         guard !isPlaybackInvalidatedForNavigation else { return }
@@ -706,7 +1035,12 @@ extension UIApplication {
     }
     private func startPlaybackAfterFastStartActivation() async {
         beginCloudHistoryResumeFetchIfNeeded()
-        await prioritizeCurrentPlaybackForStartup()
+        if !playbackOptions.usesStartupCaches {
+            trackBackgroundTask(
+                Task(priority: .userInitiated) { [weak self] in
+                    await self?.prioritizeCurrentPlaybackForStartup()
+                })
+        }
         scheduleUploaderAndInteractionLoadIfNeeded()
         scheduleFullDetailLoadIfNeeded(priority: .utility, waitsForFirstFrame: libraryStore.videoDetailAutoplayEnabled)
         beginInitialCommentsLoadIfNeeded(waitForPlaybackStart: true)
@@ -823,37 +1157,7 @@ extension UIApplication {
                 signpostMessage = "\(detailIdentity.metricsMessage) stale"
                 return
             }
-            let wasPGCEpisode = detail.isPGCEpisode
-            detail = detail.mergingFilledValues(from: fullDetail)
-            if detail.isPGCEpisode {
-                libraryStore.recordPGCIdentity(
-                    bvid: detail.bvid, seasonID: detail.pgcSeasonID, episodeID: detail.pgcEpisodeID)
-            }
-            if !wasPGCEpisode && detail.isPGCEpisode {
-                cancelRelatedLoadingTask()
-                cancelRelatedRefreshTask()
-                related = []
-                relatedState = .idle
-                lastRelatedLoadTimedOut = false
-                if case .failed = playURLState {
-                    await api.clearCachedPlayURLFailures(bvid: detail.bvid)
-                    playURLState = .idle
-                }
-            }
-            hasResolvedDetailMetadata = true
-            syncCommentsRenderStore()
-            selectedCID = selectedCID ?? fullDetail.pages?.first?.cid ?? fullDetail.cid
-            if !activateCurrentDetailForFastStart(source: "network") {
-                state = .loaded
-                detailLoadElapsedMilliseconds = elapsedMilliseconds(since: detailLoadStartTime) ?? 0
-                recordDetailLoadedIfNeeded(source: "network")
-                scheduleRelatedLoadIfNeeded()
-            }
-            beginCloudHistoryResumeFetchIfNeeded()
-            schedulePlayURLLoadIfNeeded()
-            scheduleUploaderAndInteractionLoadIfNeeded()
-            beginInitialCommentsLoadIfNeeded(waitForPlaybackStart: true)
-            if isCurrentDetailTask { detailLoadingTask = nil }
+            await applyResolvedFullDetail(fullDetail, isCurrentDetailTask: isCurrentDetailTask)
             signpostMessage = "bvid=\(detail.bvid) loaded"
         } catch {
             if Task.isCancelled {
@@ -874,6 +1178,51 @@ extension UIApplication {
             hasResolvedDetailMetadata = true
             signpostMessage = "\(detailIdentity.metricsMessage) failed \(error.localizedDescription)"
         }
+    }
+    private func applyResolvedFullDetail(_ fullDetail: VideoItem, isCurrentDetailTask: Bool) async {
+        let wasPGCEpisode = detail.isPGCEpisode
+        detail = detail.mergingFilledValues(from: fullDetail)
+        if detail.isPGCEpisode {
+            libraryStore.recordPGCIdentity(
+                bvid: detail.bvid, seasonID: detail.pgcSeasonID, episodeID: detail.pgcEpisodeID)
+        }
+        if !wasPGCEpisode && detail.isPGCEpisode {
+            cancelRelatedLoadingTask()
+            cancelRelatedRefreshTask()
+            related = []
+            relatedState = .idle
+            lastRelatedLoadTimedOut = false
+            if case .failed = playURLState {
+                await api.clearCachedPlayURLFailures(bvid: detail.bvid)
+                playURLState = .idle
+            }
+        }
+        hasResolvedDetailMetadata = true
+        syncCommentsRenderStore()
+        let canonicalCID = fullDetail.pages?.first?.cid ?? fullDetail.cid
+        if didInferSelectedCIDFromWebPage {
+            didInferSelectedCIDFromWebPage = false
+            let knownCIDs = Set((fullDetail.pages ?? []).map(\.cid) + [fullDetail.cid].compactMap { $0 })
+            if let currentCID = selectedCID, !knownCIDs.isEmpty, !knownCIDs.contains(currentCID),
+                let canonicalCID, canonicalCID != currentCID
+            {
+                selectedCID = canonicalCID
+                selectedPlayVariant = nil
+                playURLState = .idle
+            }
+        }
+        selectedCID = selectedCID ?? canonicalCID
+        if !activateCurrentDetailForFastStart(source: "network") {
+            state = .loaded
+            detailLoadElapsedMilliseconds = elapsedMilliseconds(since: detailLoadStartTime) ?? 0
+            recordDetailLoadedIfNeeded(source: "network")
+            scheduleRelatedLoadIfNeeded()
+        }
+        beginCloudHistoryResumeFetchIfNeeded()
+        schedulePlayURLLoadIfNeeded()
+        scheduleUploaderAndInteractionLoadIfNeeded()
+        beginInitialCommentsLoadIfNeeded(waitForPlaybackStart: true)
+        if isCurrentDetailTask { detailLoadingTask = nil }
     }
     func isCurrentVideoContext(aid: Int? = nil, bvid: String? = nil, ownerMID: Int? = nil) -> Bool {
         guard !Task.isCancelled, !isPlaybackInvalidatedForNavigation else { return false }

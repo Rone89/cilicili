@@ -1337,19 +1337,7 @@ struct SurfaceOnlyMoreControlsSheet: View {
                     ).listRowInsets(EdgeInsets(top: 12, leading: 14, bottom: 12, trailing: 14))
                 }
                 Section {
-                    if detailViewModel.isVideoListenModeEnabled {
-                        if !detailViewModel.videoListenAudioVariants.isEmpty {
-                            portraitRow(
-                                .audio, title: "音质", systemImage: "waveform",
-                                value: detailViewModel.videoListenAudioAccessoryTitle)
-                        }
-                        portraitRow(
-                            .queue, title: "播放列表", systemImage: "list.bullet",
-                            value: detailViewModel.videoListenQueueAccessoryTitle)
-                        portraitRow(
-                            .sleepTimer, title: "定时关闭", systemImage: "timer",
-                            value: detailViewModel.videoListenSleepTimerAccessoryTitle)
-                    } else {
+                    if !detailViewModel.isVideoListenModeEnabled {
                         Button {
                             Haptics.light()
                             closeSheet()
@@ -1555,8 +1543,11 @@ struct SurfaceOnlyLandscapeMoreControlsOverlay: View {
             let insets = UIApplication.shared.playbackDetailForegroundKeyWindow?.safeAreaInsets ?? .zero
             ZStack(alignment: .trailing) {
                 Color.black.opacity(0.28).ignoresSafeArea().contentShape(Rectangle()).onTapGesture(perform: close)
+                    .accessibilityLabel("关闭播放设置").accessibilityAddTraits(.isButton)
                 panel(width: panelWidth).padding(.top, max(insets.top, 10)).padding(.bottom, max(insets.bottom, 10))
                     .padding(.trailing, max(insets.right, 10)).transition(reduceMotion ? .opacity : .move(edge: .trailing))
+                    .accessibilityAddTraits(.isModal)
+                    .accessibilityAction(.escape, close)
             }
         }
     }
@@ -1630,25 +1621,8 @@ struct SurfaceOnlyLandscapeMoreControlsOverlay: View {
                     detailViewModel: detailViewModel, viewModel: viewModel, libraryStore: libraryStore,
                     style: .landscapeGlass
                 ).padding(12).surfaceOnlyLandscapeGlassGroup()
-                VStack(spacing: 0) {
-                    if detailViewModel.isVideoListenModeEnabled {
-                        if !detailViewModel.videoListenAudioVariants.isEmpty {
-                            SurfaceOnlyLandscapeMenuRow(
-                                title: "音质", systemImage: "waveform",
-                                accessory: detailViewModel.videoListenAudioAccessoryTitle, showsChevron: true
-                            ) { subpage = .audio }
-                            Divider().padding(.leading, 44)
-                        }
-                        SurfaceOnlyLandscapeMenuRow(
-                            title: "播放列表", systemImage: "list.bullet",
-                            accessory: detailViewModel.videoListenQueueAccessoryTitle, showsChevron: true
-                        ) { subpage = .queue }
-                        Divider().padding(.leading, 44)
-                        SurfaceOnlyLandscapeMenuRow(
-                            title: "定时关闭", systemImage: "timer",
-                            accessory: detailViewModel.videoListenSleepTimerAccessoryTitle, showsChevron: true
-                        ) { subpage = .sleepTimer }
-                    } else {
+                if !detailViewModel.isVideoListenModeEnabled {
+                    VStack(spacing: 0) {
                         if qualityStore.hasQualityMenu {
                             SurfaceOnlyLandscapeMenuRow(
                                 title: "清晰度", systemImage: qualityStore.qualityButtonSystemImage,
@@ -1661,8 +1635,8 @@ struct SurfaceOnlyLandscapeMoreControlsOverlay: View {
                             accessory: PlaybackSettingsSummaryFormatter.danmakuSummary(store: danmakuSettingsStore),
                             showsChevron: true
                         ) { subpage = .danmaku }
-                    }
-                }.surfaceOnlyLandscapeGlassGroup()
+                    }.surfaceOnlyLandscapeGlassGroup()
+                }
                 VStack(spacing: 0) {
                     if PlaybackDeveloperMenuPolicy.showsDebugControls(
                         showsPlayerDebugEntries: showsPlayerDebugEntries, showsRecoveryTestEntry: showsRecoveryTestEntry

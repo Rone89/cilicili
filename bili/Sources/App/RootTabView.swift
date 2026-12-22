@@ -211,9 +211,10 @@ struct RootTabView: View {
         let disablesDuoVerticalBar =
             (isDuoInnerFullscreenActive || isDuoFoldedCoverActive)
             ? rootSettings.duoBarAxis.disablesVerticalBar : false
+        let isPadDisplay = UIDevice.current.userInterfaceIdiom == .pad
         let hidesGlobalStatusBar = AdaptiveLayoutPolicy.shouldHideRootBrowsingStatusBar(
             isDuoInnerDisplay: isDuoInnerFullscreenActive, isDuoFoldedCoverDisplay: isDuoFoldedCoverActive,
-            hidesPlaybackStatusBar: hidesPlaybackStatusBar)
+            isPadDisplay: isPadDisplay, hidesPlaybackStatusBar: hidesPlaybackStatusBar)
         let hidesGlobalHomeIndicator = AdaptiveLayoutPolicy.shouldHideRootBrowsingHomeIndicator(
             hidesPlaybackStatusBar: hidesPlaybackStatusBar)
         return rootTabBar.overlay {
@@ -272,7 +273,7 @@ struct RootTabView: View {
             isHidden: disablesDuoVerticalBar, statusBarHidden: hidesGlobalStatusBar,
             persistentOverlaysHidden: hidesGlobalHomeIndicator
         ).background {
-            if isDuoInnerFullscreenActive || isDuoFoldedCoverActive || hidesPlaybackStatusBar {
+            if isDuoInnerFullscreenActive || isDuoFoldedCoverActive || isPadDisplay || hidesPlaybackStatusBar {
                 StatusBarStyleBridge(
                     style: .default, isHidden: hidesGlobalStatusBar, disablesVerticalBar: disablesDuoVerticalBar,
                     hidesHomeIndicator: hidesGlobalHomeIndicator
@@ -540,9 +541,10 @@ struct RootTabView: View {
         let disablesDuoVerticalBar =
             (isDuoInnerFullscreenActive || isDuoFoldedCoverActive)
             ? rootSettings.duoBarAxis.disablesVerticalBar : false
+        let isPadDisplay = UIDevice.current.userInterfaceIdiom == .pad
         let hidesGlobalStatusBar = AdaptiveLayoutPolicy.shouldHideRootBrowsingStatusBar(
             isDuoInnerDisplay: isDuoInnerFullscreenActive, isDuoFoldedCoverDisplay: isDuoFoldedCoverActive,
-            hidesPlaybackStatusBar: hidesPlaybackStatusBar)
+            isPadDisplay: isPadDisplay, hidesPlaybackStatusBar: hidesPlaybackStatusBar)
         let usesTransparentPlaybackNavigationBar =
             [.home, .mine, .search, .live, .favorites, .messages, .watchLater, .history].contains(tab)
             || (tab == .dynamic
@@ -586,9 +588,10 @@ struct RootTabView: View {
         let disablesDuoVerticalBar =
             (isDuoInnerFullscreenActive || isDuoFoldedCoverActive)
             ? rootSettings.duoBarAxis.disablesVerticalBar : false
+        let isPadDisplay = UIDevice.current.userInterfaceIdiom == .pad
         let hidesGlobalStatusBar = AdaptiveLayoutPolicy.shouldHideRootBrowsingStatusBar(
             isDuoInnerDisplay: isDuoInnerFullscreenActive, isDuoFoldedCoverDisplay: isDuoFoldedCoverActive,
-            hidesPlaybackStatusBar: hidesPlaybackStatusBar)
+            isPadDisplay: isPadDisplay, hidesPlaybackStatusBar: hidesPlaybackStatusBar)
         let navigationBarColorScheme = RootAppearancePolicy.contentColorScheme(
             appearanceMode: rootSettings.appearanceMode, systemColorScheme: systemColorScheme)
         return NavigationStack(path: detailPath) {
@@ -967,6 +970,9 @@ struct RootTabView: View {
         }
         let gate = homePortraitFeedOpenGate
         guard let token = gate.begin(video.bvid) else { return }
+        if !SystemMiniPlayerCoordinator.shared.hasRetainedSession(for: video) {
+            beginPlaybackPreload(for: video)
+        }
         let preferredQuality = dependencies.libraryStore.effectivePreferredVideoQuality
         Task { @MainActor in
             let ratio = await HomePortraitPlaybackPolicy.resolvedAspectRatio(
@@ -1117,8 +1123,20 @@ struct RootTabView: View {
                 to: .video(video),
                 detail: "source=\(traceSource) \(VideoDetailFormalPerformancePolicy.navigationTraceDetail)")
         }
-        if !SystemMiniPlayerCoordinator.shared.hasRetainedSession(for: video) { beginPlaybackPreload(for: video) }
+        let hasRetainedMiniPlayer = SystemMiniPlayerCoordinator.shared.hasRetainedSession(for: video)
+        let portraitRouteSession = (route as? PortraitFeedRoute)?.session
+        let willPreheatDetailLaunch = (route is VideoItem || portraitRouteSession != nil) && !hasRetainedMiniPlayer
+        if !hasRetainedMiniPlayer {
+            beginPlaybackPreload(for: video, startsStandbyPrewarm: !willPreheatDetailLaunch)
+        }
         if !activeRootNavigationPathIsEmpty { ActivePlaybackCoordinator.shared.pauseActivePlaybackForNavigation() }
+        if willPreheatDetailLaunch {
+            let resolvedSeed = dependencies.libraryStore.enrichedVideoWithLocalPGCIdentity(video)
+            VideoDetailLaunchPreheater.shared.preheat(
+                seedVideo: resolvedSeed, api: dependencies.api, libraryStore: dependencies.libraryStore,
+                sessionStore: dependencies.sessionStore, sponsorBlockService: dependencies.sponsorBlockService,
+                portraitFeed: portraitRouteSession)
+        }
         let opensFromStartup = shouldStartDetail && !didConsumeStartupVideo
         let push = {
             if !didConsumeStartupVideo { didConsumeStartupVideo = true }
@@ -1141,11 +1159,17 @@ struct RootTabView: View {
         return video.bvid
     }
     func beginPlaybackPreload(for video: VideoItem) {
+        beginPlaybackPreload(for: video, startsStandbyPrewarm: true)
+    }
+    func beginPlaybackPreload(for video: VideoItem, startsStandbyPrewarm: Bool) {
         guard let gateKey = Self.preloadGateKey(for: video),
             recentPlaybackPreloadGate.shouldBeginPreload(for: gateKey)
         else { return }
         let preferredQuality = dependencies.libraryStore.effectivePreferredVideoQuality
         let cdnPreference = dependencies.libraryStore.effectivePlaybackCDNPreference
+        let codecPreference = dependencies.libraryStore.videoCodecPreference
+        let requiresHardwareDecode = dependencies.libraryStore.forceHardwareDecodeEnabled
+        let prefersBackupAudioURL = dependencies.libraryStore.prefersBackupAudioURL
         let api = dependencies.api
         if video.isPGCEpisode {
             let cookieHeader = dependencies.sessionStore.cookieHeader()
@@ -1157,29 +1181,43 @@ struct RootTabView: View {
                     video, api: api, preferredQuality: preferredQuality, cdnPreference: cdnPreference,
                     priority: .userInitiated)
             }
-            VideoPlaybackStandbyPool.shared.prewarmOnPress(
-                video: video, preferredQuality: preferredQuality, cdnPreference: cdnPreference,
-                cookieHeader: cookieHeader, autoplayEnabled: autoplayEnabled, afterPreload: preloadTask)
+            if startsStandbyPrewarm {
+                VideoPlaybackStandbyPool.shared.prewarmOnPress(
+                    video: video, preferredQuality: preferredQuality, cdnPreference: cdnPreference,
+                    codecPreference: codecPreference, requiresHardwareDecode: requiresHardwareDecode,
+                    prefersBackupAudioURL: prefersBackupAudioURL,
+                    cookieHeader: cookieHeader, autoplayEnabled: autoplayEnabled, afterPreload: preloadTask)
+            }
             return
         }
+        let cookieHeader = dependencies.sessionStore.cookieHeader()
+        let autoplayEnabled = dependencies.libraryStore.videoDetailAutoplayEnabled
+        let startedSyncStandby = startsStandbyPrewarm && VideoPlaybackStandbyPool.shared.prewarmSynchronouslyIfCached(
+            video: video, preferredQuality: preferredQuality, cdnPreference: cdnPreference,
+            codecPreference: codecPreference, requiresHardwareDecode: requiresHardwareDecode,
+            prefersBackupAudioURL: prefersBackupAudioURL,
+            cookieHeader: cookieHeader, autoplayEnabled: autoplayEnabled)
+        let warmsMediaOnPress = !startedSyncStandby
+        let pressMediaWarmupMode: VideoPreloadMediaWarmupMode =
+            PlaybackEnvironment.current.shouldPreferConservativePlayback ? .routePlanOnly : .full
         let allowsCloudHistoryPrefetch =
             video.aid.map { $0 > 0 } == true && !dependencies.libraryStore.incognitoModeEnabled
         let preloadTask = Task.detached(priority: .userInitiated) {
-            await VideoPreloadCenter.shared.updatePlaybackPreferences(
-                preferredQuality: preferredQuality, cdnPreference: cdnPreference)
-            await VideoPreloadCenter.shared.prioritizePlayback(for: video)
-            await VideoPreloadCenter.shared.preloadPlayInfo(
+            await VideoPreloadCenter.shared.beginFocusedPlaybackPreload(
                 video, api: api, preferredQuality: preferredQuality, cdnPreference: cdnPreference,
-                priority: .userInitiated, warmsMedia: true, mediaWarmupMode: .full, mediaWarmupDelay: 0,
+                warmsMedia: warmsMediaOnPress, mediaWarmupMode: pressMediaWarmupMode, mediaWarmupDelay: 0,
                 preloadSource: "manual")
             if allowsCloudHistoryPrefetch, let aid = video.aid {
                 await VideoPreloadCenter.shared.prefetchCloudHistoryProgress(aid: aid, api: api)
             }
         }
-        VideoPlaybackStandbyPool.shared.prewarmOnPress(
-            video: video, preferredQuality: preferredQuality, cdnPreference: cdnPreference,
-            cookieHeader: dependencies.sessionStore.cookieHeader(),
-            autoplayEnabled: dependencies.libraryStore.videoDetailAutoplayEnabled, afterPreload: preloadTask)
+        if startsStandbyPrewarm && !startedSyncStandby {
+            VideoPlaybackStandbyPool.shared.prewarmOnPress(
+                video: video, preferredQuality: preferredQuality, cdnPreference: cdnPreference,
+                codecPreference: codecPreference, requiresHardwareDecode: requiresHardwareDecode,
+                prefersBackupAudioURL: prefersBackupAudioURL,
+                cookieHeader: cookieHeader, autoplayEnabled: autoplayEnabled, afterPreload: preloadTask)
+        }
     }
     func restoreLiveRoomPlaybackUIForPictureInPicture(_ room: LiveRoom) async -> Bool {
         let released = await restorePictureInPictureRoute(

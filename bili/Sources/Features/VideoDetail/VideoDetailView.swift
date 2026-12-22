@@ -63,7 +63,7 @@ enum VideoDetailContentPageMetrics { static let commentsTopPadding: CGFloat = 4 
 enum VideoDetailContentTab: String, CaseIterable, Identifiable {
     case detail, comments
     var id: Self { self }
-    var title: String { self == .detail ? "详情" : "评论" }
+    var title: String { self == .detail ? "简介" : "评论" }
     var pickerTitle: String { self == .detail ? "简介" : "评论" }
     var systemImage: String { self == .detail ? "text.alignleft" : "bubble.left.and.bubble.right" }
 }
@@ -215,6 +215,7 @@ private struct VideoDetailInitialContent: View {
 }
 
 struct VideoDetailSummaryCard: View {
+    @Environment(\.isDuoUnfoldedInnerDisplay) private var isDuoUnfoldedInnerDisplay
     let viewModel: VideoDetailViewModel
     let contentWidth: CGFloat
     let showsNetworkDiagnosticsButton: Bool
@@ -223,10 +224,15 @@ struct VideoDetailSummaryCard: View {
     let onShowNetworkDiagnostics: () -> Void
     let onShowFavoriteFolders: () -> Void
     let onShowCoinPicker: () -> Void
+    var onOpenDanmakuComposer: (() -> Void)? = nil
     var body: some View {
+        let usesWideOwnerStrip = VideoDetailActionStripLayoutPolicy.usesWideOwnerCapsuleStrip(
+            contentWidth: contentWidth, isDuoUnfoldedInnerDisplay: isDuoUnfoldedInnerDisplay)
         VStack(alignment: .leading, spacing: 14) {
             if showsVideoInfo {
-                VideoDetailInfoBlock(store: viewModel.descriptionRenderStore, defaultExpanded: defaultExpandDescription)
+                VideoDetailInfoBlock(
+                    store: viewModel.descriptionRenderStore, defaultExpanded: defaultExpandDescription,
+                    hidesOwnerInMetadata: usesWideOwnerStrip)
             }
             VideoDetailActionStripContainer(
                 descriptionStore: viewModel.descriptionRenderStore, store: viewModel.interactionRenderStore,
@@ -253,6 +259,7 @@ struct VideoDetailSummaryCard: View {
                         if await viewModel?.performTripleAction() == true { Haptics.success() }
                     }
                 },
+                onOpenDanmakuComposer: onOpenDanmakuComposer,
                 onNoticeMessage: { [weak viewModel] message in
                     viewModel?.interactionMessage = message
                 })
@@ -279,6 +286,7 @@ struct VideoDetailLoadedDetailContentPage: View {
     let onShowCoinPicker: () -> Void
     var showsSummary = true
     var showsRecommendations = true
+    var onOpenDanmakuComposer: (() -> Void)? = nil
     var body: some View {
         let inset = PlaybackDetailContentMetrics.horizontalPadding(for: standardHorizontalInset)
         let contentWidth = PlaybackDetailContentMetrics.contentWidth(for: layoutWidth, horizontalInset: inset)
@@ -298,7 +306,8 @@ struct VideoDetailLoadedDetailContentPage: View {
                         showsVideoInfo: false,
                         defaultExpandDescription: runtimeSettings.defaultExpandDescriptionEnabled,
                         onShowNetworkDiagnostics: onShowNetworkDiagnostics,
-                        onShowFavoriteFolders: onShowFavoriteFolders, onShowCoinPicker: onShowCoinPicker)
+                        onShowFavoriteFolders: onShowFavoriteFolders, onShowCoinPicker: onShowCoinPicker,
+                        onOpenDanmakuComposer: onOpenDanmakuComposer)
                 }.padding(.horizontal, inset)
             } else {
                 VideoDetailSummaryCard(
@@ -306,7 +315,7 @@ struct VideoDetailLoadedDetailContentPage: View {
                     showsNetworkDiagnosticsButton: runtimeSettings.showsNetworkDiagnosticsButton,
                     defaultExpandDescription: runtimeSettings.defaultExpandDescriptionEnabled,
                     onShowNetworkDiagnostics: onShowNetworkDiagnostics, onShowFavoriteFolders: onShowFavoriteFolders,
-                    onShowCoinPicker: onShowCoinPicker
+                    onShowCoinPicker: onShowCoinPicker, onOpenDanmakuComposer: onOpenDanmakuComposer
                 ).padding(.horizontal, inset)
                 if detail.prefersPGCPlaceholder {
                     VideoDetailCompactEpisodePlaceholderCard().padding(.horizontal, inset)
@@ -566,6 +575,7 @@ struct VideoDetailCommentThreadSheetPresentation: Identifiable {
 }
 
 private struct VideoDetailSheetHostModifier: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject private var dependencies: AppDependencies
     @Environment(\.openVideoOwnerRouteAction) private var openVideoOwnerRoute
     let viewModel: VideoDetailViewModel
@@ -794,9 +804,11 @@ private struct VideoDetailSheetHostModifier: ViewModifier {
                             )
                         )
                         .shadow(color: .black.opacity(0.24), radius: 16, x: -4, y: 0)
-                        .transition(.move(edge: .trailing).combined(with: .opacity))
+                        .transition(reduceMotion ? .opacity : .move(edge: .trailing).combined(with: .opacity))
+                        .accessibilityAddTraits(.isModal)
+                        .accessibilityAction(.escape) { dismissAllInspectorSheets() }
                 }
-                .animation(.snappy(duration: 0.26, extraBounce: 0), value: isPresented)
+                .animation(reduceMotion ? nil : .snappy(duration: 0.26, extraBounce: 0), value: isPresented)
             }
         }
     }
@@ -995,6 +1007,7 @@ private struct VideoDetailViewContentResolver: View {
     @Binding var usesAdaptiveStatusBarStyle: Bool
     @Binding var isPausedCollapsedToolbarVisible: Bool
     @Binding var isPortraitFeedDarkChromeActive: Bool
+    @Binding var isSplitToolbarBackAllowed: Bool
     @Binding var isShowingDanmakuSettings: Bool
     @Binding var isShowingFavoriteFolders: Bool
     @Binding var isShowingCoinPicker: Bool
@@ -1019,6 +1032,7 @@ private struct VideoDetailViewContentResolver: View {
             usesAdaptiveStatusBarStyle: $usesAdaptiveStatusBarStyle,
             isPausedCollapsedToolbarVisible: $isPausedCollapsedToolbarVisible,
             isPortraitFeedDarkChromeActive: $isPortraitFeedDarkChromeActive,
+            isSplitToolbarBackAllowed: $isSplitToolbarBackAllowed,
             isShowingDanmakuSettings: $isShowingDanmakuSettings, isShowingFavoriteFolders: $isShowingFavoriteFolders,
             isShowingCoinPicker: $isShowingCoinPicker, isShowingNetworkDiagnostics: $isShowingNetworkDiagnostics,
             collapsedHeaderBridge: collapsedHeaderBridge, splitColumnOverlay: splitColumnOverlay,
@@ -1043,7 +1057,7 @@ private struct VideoDetailViewContentResolver: View {
                     .padding(.vertical, 9)
                     .biliGlassEffect(interactive: false, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                     .padding(.horizontal, 20)
-                    .padding(.top, 58)
+                    .padding(.top, max(UIApplication.shared.playbackDetailForegroundKeyWindow?.safeAreaInsets.top ?? 0, 8) + 8)
                     .transition(
                         reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity)
                     )
@@ -1130,7 +1144,8 @@ private struct VideoDetailViewContentResolver: View {
         danmakuToastMessage = message
         AccessibilityNotification.Announcement(message).post()
         danmakuToastTask = Task { @MainActor in
-            let durationMs = message.count > 18 ? 4_000 : 2_200
+            let assistive = UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning
+            let durationMs = assistive ? 5_000 : (message.count > 18 ? 4_000 : 2_200)
             try? await Task.sleep(for: .milliseconds(durationMs))
             guard !Task.isCancelled else { return }
             danmakuToastMessage = nil
@@ -1268,7 +1283,7 @@ struct VideoDetailView: View {
     private let portraitFeed: PortraitFeedSession?
     private let returnsToPortraitSwipeFeedOnPop: Bool
     private let initialPortraitDetailResumeTime: TimeInterval?
-    @StateObject private var holder = VideoDetailViewModelHolder()
+    @StateObject private var holder: VideoDetailViewModelHolder
     @StateObject private var runtimeSettings = VideoDetailRuntimeSettingsStore()
     @State private var presentationState: VideoDetailViewPresentationState
     @State private var hasAppliedInitialDefaultTab = false
@@ -1280,6 +1295,7 @@ struct VideoDetailView: View {
     @State private var hidesBottomToolbarForInlineOverlay = false
     @State private var usesAdaptiveStatusBarStyle = false
     @State private var isPausedCollapsedToolbarVisible = false
+    @State private var isSplitToolbarBackVisible = false
     @State private var commentComposerRequestID = 0
     @State private var danmakuComposerRequestID = 0
     @State private var collapsedHeaderBridge = VideoDetailCollapsedHeaderBridge()
@@ -1303,6 +1319,14 @@ struct VideoDetailView: View {
         self.explicitInitialContentTab = initialContentTab
         self.onRequestClose = onRequestClose
         self.onPopOne = onPopOne
+        let canClaimPreheated =
+            playbackOptions == VideoDetailPlaybackOptions()
+            && initialCommentAnchor == nil && !returnsToPortraitSwipeFeedOnPop
+            && initialPortraitDetailResumeTime == nil
+        _holder = StateObject(
+            wrappedValue: VideoDetailViewModelHolder(
+                preheatedViewModel: canClaimPreheated
+                    ? VideoDetailLaunchPreheater.shared.claim(for: seedVideo) : nil))
         let resolvedInitialTab = VideoDetailViewPresentationState.resolveInitialContentTab(
             explicitTab: initialContentTab, initialCommentAnchor: initialCommentAnchor,
             defaultTab: LibraryStore.storedVideoDetailDefaultContentTab())
@@ -1331,6 +1355,7 @@ struct VideoDetailView: View {
             performanceContext: .video(resolvedSeed),
             lifecycleActions: PlaybackDetailPageLifecycleActions(
                 onAppear: {
+                    configureInitial()
                     guard let viewModel = holder.viewModel else { return }
                     Task { await viewModel.resumePlaybackAfterCoveredNavigationIfNeeded() }
                 },
@@ -1353,6 +1378,7 @@ struct VideoDetailView: View {
                     usesAdaptiveStatusBarStyle: $usesAdaptiveStatusBarStyle,
                     isPausedCollapsedToolbarVisible: $isPausedCollapsedToolbarVisible,
                     isPortraitFeedDarkChromeActive: $isPortraitFeedDarkChromeActive,
+                    isSplitToolbarBackAllowed: $isSplitToolbarBackVisible,
                     isShowingDanmakuSettings: $presentationState.isShowingDanmakuSettings,
                     isShowingFavoriteFolders: $presentationState.isShowingFavoriteFolders,
                     isShowingCoinPicker: $presentationState.isShowingCoinPicker,
@@ -1381,7 +1407,7 @@ struct VideoDetailView: View {
                     }
             } initialContent: {
                 if portraitFeed != nil {
-                    PortraitFeedInitialContent(video: resolvedSeed).task { configureInitial() }
+                    PortraitFeedInitialContent(video: resolvedSeed).onAppear { configureInitial() }
                 } else {
                     VideoDetailInitialContent(
                         seedVideo: resolvedSeed, selectedContentTab: $presentationState.selectedContentTab,
@@ -1396,9 +1422,14 @@ struct VideoDetailView: View {
                     ).environment(
                         \.videoDetailActionButtonStyle, dependencies.libraryStore.videoDetailActionButtonStyle
                     )
-                    .environment(\.showsVideoDetailActionCounts, runtimeSettings.showsActionCounts)
+                    .environment(
+                        \.showsVideoDetailActionCounts,
+                        VideoDetailActionStripLayoutPolicy.effectiveShowsActionCounts(
+                            settingEnabled: runtimeSettings.showsActionCounts,
+                            userInterfaceIdiom: UIDevice.current.userInterfaceIdiom)
+                    )
                     .ignoresSafeArea(.container, edges: .trailing)
-                    .playbackUnderTransparentNavigationBar(usesTransparentNavigationBar).task { configureInitial() }
+                    .playbackUnderTransparentNavigationBar(usesTransparentNavigationBar).onAppear { configureInitial() }
                 }
             }.environment(\.videoDetailHasOuterBottomBar, true).modifier(
                 VideoDetailBottomToolbarModifier(
@@ -1415,7 +1446,8 @@ struct VideoDetailView: View {
                     collapsedToolbarPlaybackClock: holder.viewModel?.stablePlayerViewModel?.playbackClock,
                     onResumeFromCollapsedToolbar: { collapsedHeaderBridge.onResumePlayback?() },
                     onExpandFromCollapsedToolbar: { collapsedHeaderBridge.onExpandPausedPlayer?() },
-                    returnToPortraitSwipeFeedAction: portraitReturnAction)
+                    returnToPortraitSwipeFeedAction: portraitReturnAction,
+                    allowsSplitToolbarBackWhenImmersive: isSplitToolbarBackVisible && !hidesBottomToolbarForInlineOverlay)
             ).environment(\.navigationHistoryBackAction, popOneVideoLevel).environment(\.markRelatedVideoNavigation) {
                 video in
                 #if DEBUG
@@ -1460,7 +1492,7 @@ struct VideoDetailView: View {
             returnsToPortraitSwipeFeedOnPop: returnsToPortraitSwipeFeedOnPop,
             initialPortraitDetailResumeTime: initialPortraitDetailResumeTime)
         if let vm = holder.viewModel, vm.state == .idle {
-            Task { await vm.load() }
+            Task(priority: .userInitiated) { await vm.load() }
         }
     }
     private func clearPerformanceTestCache(bvid: String, mediaURLs: Set<String>) {

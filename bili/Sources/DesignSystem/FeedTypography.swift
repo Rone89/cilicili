@@ -260,7 +260,7 @@ enum CommentPalette {
     static let previewAuthorNameUI = metaColor(lightAlpha: 0.78, lightHighContrastAlpha: 0.88, darkAlpha: 0.74, darkHighContrastAlpha: 0.88)
     static let replyActionUI = metaColor(lightAlpha: 0.82, lightHighContrastAlpha: 0.92, darkAlpha: 0.80, darkHighContrastAlpha: 0.92)
     static let secondaryMetaUI = metaColor(lightAlpha: 0.78, lightHighContrastAlpha: 0.88, darkAlpha: 0.74, darkHighContrastAlpha: 0.86)
-    static let tertiaryMetaUI = metaColor(lightAlpha: 0.56, lightHighContrastAlpha: 0.72, darkAlpha: 0.52, darkHighContrastAlpha: 0.70)
+    static let tertiaryMetaUI = metaColor(lightAlpha: 0.74, lightHighContrastAlpha: 0.86, darkAlpha: 0.66, darkHighContrastAlpha: 0.82)
     static var bodyText: Color { Color(uiColor: bodyTextUI) }
     static var authorName: Color { Color(uiColor: authorNameUI) }
     static var previewAuthorName: Color { Color(uiColor: previewAuthorNameUI) }

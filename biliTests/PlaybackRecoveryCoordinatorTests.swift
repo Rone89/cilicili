@@ -81,6 +81,24 @@ final class PlaybackRecoveryCoordinatorTests: XCTestCase {
         XCTAssertEqual(decision.action, .switchVariant)
         XCTAssertFalse(decision.shouldRefreshCDN)
     }
+    @MainActor func testTerminalStallAndReadinessTimeoutRefreshCDNAndRetrySameVariantOnce() {
+        var coordinator = VideoDetailPlaybackRecoveryCoordinator()
+        let firstFrameStall = coordinator.receiveFailure(
+            input(reason: reason(.terminalStall, layer: .local), hasFallbackVariant: true, recoveryAttemptCount: 0))
+        XCTAssertEqual(firstFrameStall.action, .reloadPlayURL)
+        XCTAssertTrue(firstFrameStall.shouldRefreshCDN)
+
+        let secondStall = coordinator.receiveFailure(
+            input(reason: reason(.terminalStall, layer: .avPlayerItem), hasFallbackVariant: true, recoveryAttemptCount: 1))
+        XCTAssertEqual(secondStall.action, .switchVariant)
+        XCTAssertTrue(secondStall.shouldRefreshCDN)
+
+        var readinessCoordinator = VideoDetailPlaybackRecoveryCoordinator()
+        let readinessTimeout = readinessCoordinator.receiveFailure(
+            input(reason: reason(.timeout, layer: .avPlayerItem), hasFallbackVariant: true, recoveryAttemptCount: 0))
+        XCTAssertEqual(readinessTimeout.action, .reloadPlayURL)
+        XCTAssertTrue(readinessTimeout.shouldRefreshCDN)
+    }
     @MainActor func testNetworkFailureReloadsWhenNoFallbackExistsAndAttemptsRemain() {
         var coordinator = VideoDetailPlaybackRecoveryCoordinator()
         let decision = coordinator.receiveFailure(input(reason: reason(.network), hasFallbackVariant: false))

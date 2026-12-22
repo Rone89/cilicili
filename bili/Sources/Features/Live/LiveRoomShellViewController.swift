@@ -103,7 +103,7 @@ import UIKit
             || AdaptiveLayoutPolicy.hidesPlaybackStatusBarOnDuoFoldedCover(for: view.window)
     }
     override var prefersStatusBarHidden: Bool {
-        hidesSystemChrome || isDuoFoldedCoverDisplay
+        hidesSystemChrome || isDuoFoldedCoverDisplay || traitCollection.userInterfaceIdiom == .pad
             || AdaptiveLayoutPolicy.isDuoUnfoldedInnerDisplay(
                 containerSize: view.bounds.size, userInterfaceIdiom: traitCollection.userInterfaceIdiom)
     }

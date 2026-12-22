@@ -169,7 +169,7 @@ struct VideoDetailInteractionNotice: View {
 extension VideoDetailViewModel {
     @discardableResult func toggleLike() async -> Bool {
         guard let aid = detail.aid else {
-            interactionMessage = "没有找到视频 AV 号，无法点赞"
+            interactionMessage = "视频信息未就绪，暂时无法点赞"
             return false
         }
         let bvid = detail.bvid
@@ -197,7 +197,7 @@ extension VideoDetailViewModel {
     }
     @discardableResult func addCoin(count requestedCount: Int = 1, like: Bool = true) async -> Bool {
         guard let aid = detail.aid else {
-            interactionMessage = "没有找到视频 AV 号，无法投币"
+            interactionMessage = "视频信息未就绪，暂时无法投币"
             return false
         }
         let remainingCoinCount = max(0, 2 - interactionState.coinCount)
@@ -237,7 +237,7 @@ extension VideoDetailViewModel {
     }
     @discardableResult func performTripleAction() async -> Bool {
         guard let aid = detail.aid else {
-            interactionMessage = "没有找到视频 AV 号，无法一键三连"
+            interactionMessage = "视频信息未就绪，暂时无法一键三连"
             return false
         }
         if VideoDetailTripleActionPolicy.isAlreadyFullyTripled(
@@ -306,7 +306,7 @@ extension VideoDetailViewModel {
     }
     @discardableResult func toggleFollow() async -> Bool {
         guard let mid = detail.owner?.mid, mid > 0 else {
-            interactionMessage = "没有找到 UP 主 UID，无法关注"
+            interactionMessage = "暂时无法关注该 UP 主"
             return false
         }
         let bvid = detail.bvid

@@ -475,7 +475,7 @@ private enum PlaybackFixtureError: LocalizedError {
     }
 }
 
-private struct DeterministicDASHPlaybackFixture {
+struct DeterministicDASHPlaybackFixture {
     let server: DeterministicRangeFixtureServer
     let primarySource: PlayerStreamSource
     let mediaURLStrings: Set<String>
@@ -923,7 +923,7 @@ extension DeterministicDASHPlaybackFixture {
     }
 }
 
-private final class DeterministicRangeFixtureServer: @unchecked Sendable {
+final class DeterministicRangeFixtureServer: @unchecked Sendable {
     struct Request: Sendable {
         let path: String
         let rangeHeader: String?

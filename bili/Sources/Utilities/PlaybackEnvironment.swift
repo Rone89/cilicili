@@ -36,32 +36,45 @@ nonisolated struct PlaybackEnvironment: Sendable {
     }
     nonisolated var preferredForwardBufferDuration: TimeInterval {
         switch networkClass {
-        case .cellular, .constrained: 0.45
-        case .wifi: shouldPreferConservativePlayback ? 0.55 : 1.15
-        case .unknown: shouldPreferConservativePlayback ? 0.55 : 0.9
+        case .constrained: 3.0
+        case .cellular: (isLowPowerModeEnabled || isThermallyConstrained) ? 4.0 : 6.0
+        case .wifi: shouldPreferConservativePlayback ? 5.0 : 10.0
+        case .unknown: shouldPreferConservativePlayback ? 4.5 : 8.0
         }
     }
     nonisolated var separatedTrackForwardBufferDuration: TimeInterval {
         switch networkClass {
-        case .cellular, .constrained: 0.6
-        case .wifi: shouldPreferConservativePlayback ? 0.75 : 1.35
-        case .unknown: shouldPreferConservativePlayback ? 0.75 : 1.0
+        case .constrained: 3.5
+        case .cellular: (isLowPowerModeEnabled || isThermallyConstrained) ? 5.0 : 8.0
+        case .wifi: shouldPreferConservativePlayback ? 6.0 : 12.0
+        case .unknown: shouldPreferConservativePlayback ? 5.0 : 9.0
         }
     }
     nonisolated var startupForwardBufferDuration: TimeInterval {
         switch networkClass {
         case .wifi: shouldPreferConservativePlayback ? 0.10 : 0.06
         case .unknown: shouldPreferConservativePlayback ? 0.12 : 0.08
-        case .cellular, .constrained: 0.14
+        case .cellular: (isLowPowerModeEnabled || isThermallyConstrained) ? 0.14 : 0.09
+        case .constrained: 0.14
         }
     }
-    nonisolated var highRateForwardBufferDuration: TimeInterval { shouldPreferConservativePlayback ? 2.0 : 3.2 }
-    nonisolated var maxBufferDuration: TimeInterval { shouldPreferConservativePlayback ? 3.2 : 5.0 }
+    nonisolated var highRateForwardBufferDuration: TimeInterval { shouldPreferConservativePlayback ? 10.0 : 18.0 }
+    nonisolated var maxBufferDuration: TimeInterval { shouldPreferConservativePlayback ? 12.0 : 24.0 }
     nonisolated var preferredPlayURLStartupGrace: UInt64 {
         switch networkClass {
         case .wifi: 180_000_000
         case .unknown: 140_000_000
         case .cellular, .constrained: 80_000_000
+        }
+    }
+    /// Longer join window for an already-in-flight press/tap `VideoPreloadCenter` PlayURL task so we do not
+    /// discard a 90%-finished ~200ms (Wi-Fi) / ~360ms (Cellular) request only to pay a full second RTT.
+    nonisolated var preferredPendingPlayURLJoinGrace: UInt64 {
+        switch networkClass {
+        case .wifi: 420_000_000
+        case .unknown: 300_000_000
+        case .cellular: 520_000_000
+        case .constrained: 260_000_000
         }
     }
     nonisolated var preferredCloudHistoryStartupGrace: UInt64 {
@@ -694,7 +707,7 @@ nonisolated enum PlayableFallbackDeadlineExperiment {
     static let storageKey = "cc.bili.playback.playableFallbackDeadlineExperimentEnabled.v1"
     static let defaultIsEnabled = true
     static let strategyKey = "piliPlusPlayableFallbackDeadlineV1"
-    static let fullFallbackGraceNanoseconds: UInt64 = 650_000_000
+    static let fullFallbackGraceNanoseconds: UInt64 = 280_000_000
     static func stored(in userDefaults: UserDefaults = .standard) -> Bool {
         userDefaults.object(forKey: storageKey) as? Bool ?? defaultIsEnabled
     }
@@ -742,6 +755,36 @@ nonisolated enum PendingTaskDeadline {
             return nil
         }
         return try await operationTask.value
+    }
+    /// Awaits an unstructured shared throwing `Task` while returning `CancellationError`
+    /// immediately if the caller is cancelled (without cancelling the shared task itself).
+    static func awaitCancellable<Value: Sendable>(_ task: Task<Value, Error>) async throws -> Value {
+        try Task.checkCancellation()
+        let waiter = PendingTaskWaiter<Value>()
+        let bridge = Task(priority: .utility) {
+            do { waiter.succeed(try await task.value) } catch { waiter.fail(error) }
+        }
+        return try await withTaskCancellationHandler {
+            try await waiter.value()
+        } onCancel: {
+            bridge.cancel()
+            waiter.fail(CancellationError())
+        }
+    }
+    /// Awaits an unstructured shared non-throwing `Task` while returning `nil`
+    /// immediately if the caller is cancelled (without cancelling the shared task itself).
+    static func awaitCancellable<Value: Sendable>(_ task: Task<Value, Never>) async -> Value? {
+        guard !Task.isCancelled else { return nil }
+        let waiter = PendingTaskWaiter<Value>()
+        let bridge = Task(priority: .utility) {
+            waiter.succeed(await task.value)
+        }
+        return try? await withTaskCancellationHandler {
+            try await waiter.value()
+        } onCancel: {
+            bridge.cancel()
+            waiter.fail(CancellationError())
+        }
     }
 }
 

@@ -2865,6 +2865,51 @@ import XCTest
         XCTAssertTrue(HomeTopBarLayoutPolicy.showsPadHiddenTabsToolbarButton(usesPadInlinePageToolbar: true, hiddenTabs: [.dynamic]))
         XCTAssertFalse(HomeTopBarLayoutPolicy.showsPadHiddenTabsToolbarButton(usesPadInlinePageToolbar: true, hiddenTabs: []))
         XCTAssertFalse(HomeTopBarLayoutPolicy.showsPadHiddenTabsToolbarButton(usesPadInlinePageToolbar: false, hiddenTabs: [.dynamic]))
+        XCTAssertTrue(
+            DynamicTopBarLayoutPolicy.usesPadInlineFeedSwitcher(
+                userInterfaceIdiom: .pad, usesDuoVerticalBar: false,
+                usesRootNavigationToolbar: true, visibleFeedKindsCount: 5))
+        XCTAssertFalse(
+            DynamicTopBarLayoutPolicy.usesPadInlineFeedSwitcher(
+                userInterfaceIdiom: .pad, usesDuoVerticalBar: false,
+                usesRootNavigationToolbar: true, visibleFeedKindsCount: 1))
+        XCTAssertFalse(
+            DynamicTopBarLayoutPolicy.usesPadInlineFeedSwitcher(
+                userInterfaceIdiom: .pad, usesDuoVerticalBar: false,
+                usesRootNavigationToolbar: false, visibleFeedKindsCount: 5))
+        XCTAssertTrue(
+            DynamicTopBarLayoutPolicy.usesPadInlineFeedSwitcher(
+                userInterfaceIdiom: .phone, isDuoUnfoldedInnerDisplay: true, usesDuoVerticalBar: false,
+                usesRootNavigationToolbar: true, visibleFeedKindsCount: 5))
+        XCTAssertFalse(
+            DynamicTopBarLayoutPolicy.usesPadInlineFeedSwitcher(
+                userInterfaceIdiom: .phone, isDuoUnfoldedInnerDisplay: true, usesDuoVerticalBar: true,
+                usesRootNavigationToolbar: true, visibleFeedKindsCount: 5))
+        XCTAssertFalse(
+            DynamicTopBarLayoutPolicy.usesPadInlineFeedSwitcher(
+                userInterfaceIdiom: .phone, isDuoUnfoldedInnerDisplay: false, usesDuoVerticalBar: false,
+                usesRootNavigationToolbar: true, visibleFeedKindsCount: 5))
+        XCTAssertTrue(
+            DynamicTopBarLayoutPolicy.usesDuoVerticalInnerOverlayFeedSwitcher(
+                isDuoUnfoldedInnerDisplay: true, usesDuoVerticalBar: true,
+                usesRootNavigationToolbar: true, visibleFeedKindsCount: 5))
+        XCTAssertFalse(
+            DynamicTopBarLayoutPolicy.usesDuoVerticalInnerOverlayFeedSwitcher(
+                isDuoUnfoldedInnerDisplay: true, usesDuoVerticalBar: false,
+                usesRootNavigationToolbar: true, visibleFeedKindsCount: 5))
+        XCTAssertFalse(
+            DynamicTopBarLayoutPolicy.usesDuoVerticalInnerOverlayFeedSwitcher(
+                isDuoUnfoldedInnerDisplay: false, usesDuoVerticalBar: true,
+                usesRootNavigationToolbar: true, visibleFeedKindsCount: 5))
+        XCTAssertFalse(
+            DynamicTopBarLayoutPolicy.usesDuoVerticalInnerOverlayFeedSwitcher(
+                isDuoUnfoldedInnerDisplay: true, usesDuoVerticalBar: true,
+                usesRootNavigationToolbar: true, visibleFeedKindsCount: 1))
+        XCTAssertEqual(DynamicTopBarLayoutPolicy.floatingTitle(for: .video, usesTopSegmentedSwitcher: true), "动态")
+        XCTAssertEqual(DynamicTopBarLayoutPolicy.floatingTitle(for: .video, usesTopSegmentedSwitcher: false), "投稿")
+        XCTAssertEqual(PadSegmentedSwitcherLayoutPolicy.minimumSegmentWidth, 78)
+        XCTAssertEqual(PadSegmentedSwitcherLayoutPolicy.minimumControlWidth(optionCount: 5), 390)
+        XCTAssertEqual(PadSegmentedSwitcherLayoutPolicy.minimumControlWidth(optionCount: 0), 0)
 
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)

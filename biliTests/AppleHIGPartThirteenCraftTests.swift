@@ -8,19 +8,19 @@ final class AppleHIGPartThirteenCraftTests: XCTestCase {
     @MainActor func testCommentHeaderMergesCountIntoComposerCapsuleAndMaintainsSingleRowEqualHeightAcrossDynamicType() {
         XCTAssertEqual(
             CommentComposerAccessPolicy.resolvedComposerPlaceholder(replyCountText: " 1.2万 "),
-            "1.2万条评论，加入评论大军……")
+            "1.2万条评论，写评论…")
         XCTAssertEqual(
             CommentComposerAccessPolicy.resolvedComposerPlaceholder(replyCountText: "328"),
-            "328条评论，加入评论大军……")
+            "328条评论，写评论…")
         XCTAssertEqual(
             CommentComposerAccessPolicy.resolvedComposerPlaceholder(replyCountText: "0"),
-            "加入评论大军……")
+            "写评论…")
         XCTAssertEqual(
             CommentComposerAccessPolicy.resolvedComposerPlaceholder(replyCountText: "   "),
-            "加入评论大军……")
+            "写评论…")
         XCTAssertEqual(
             CommentComposerAccessPolicy.resolvedComposerPlaceholder(replyCountText: nil),
-            "加入评论大军……")
+            "写评论…")
         XCTAssertEqual(
             CommentComposerAccessPolicy.resolvedComposerPlaceholder(
                 replyCountText: "1.2万", isInputDisabled: true, disabledPlaceholder: "  UP 主已关闭评论  "),
@@ -68,8 +68,8 @@ final class AppleHIGPartThirteenCraftTests: XCTestCase {
         XCTAssertEqual(CommentLikePresentationPolicy.accessibilityValue(for: 42), "42 个赞")
         XCTAssertGreaterThanOrEqual(CommentLikePresentationPolicy.minimumHitSize, 44)
 
-        XCTAssertEqual(CommentContextMenuPolicy.saveCommentShareCardTitle, "生成评论分享卡")
-        XCTAssertEqual(CommentContextMenuPolicy.saveThreadShareCardTitle, "生成对话链分享卡")
+        XCTAssertEqual(CommentContextMenuPolicy.saveCommentShareCardTitle, "分享评论卡片")
+        XCTAssertEqual(CommentContextMenuPolicy.saveThreadShareCardTitle, "分享对话链卡片")
 
         let lightTraits = UITraitCollection(userInterfaceStyle: .light)
         let darkTraits = UITraitCollection(userInterfaceStyle: .dark)

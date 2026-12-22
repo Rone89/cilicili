@@ -317,39 +317,106 @@ struct HomePadHiddenTabsMenuButton: View {
 }
 
 struct HomePadPageSwitcherToolbarControl: View {
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     let selection: HomePageSelection
     let menuOptions: [HomePageOption]
     var wrapsInGlassCapsule = false
     let onSelect: (HomePageSelection) -> Void
     let onOpenPortraitStream: (() -> Void)?
     var body: some View {
-        let activeOption = HomePageOption(pageSelection: selection)
-        let optionBinding = Binding<HomePageOption>(
-            get: { activeOption },
-            set: { option in
+        PadSegmentedSwitcherControl(
+            selection: HomePageOption(pageSelection: selection),
+            options: menuOptions,
+            title: { $0.title },
+            selectedTitle: selection.title,
+            systemImage: { $0.systemImage },
+            optionAccessibilityIdentifier: {
+                $0 == .portraitStream ? "home.feed.portraitStream" : "home.feed.\($0.rawValue)"
+            },
+            accessibilityLabel: "切换首页页面",
+            accessibilityIdentifier: "home.pad.pageSwitcher",
+            wrapsInGlassCapsule: wrapsInGlassCapsule,
+            shouldKeepCurrentSelection: { $0 == .portraitStream },
+            onSelect: { option in
                 if option == .portraitStream {
-                    Haptics.light()
                     onOpenPortraitStream?()
                 } else if let item = option.asPageSelection, item != selection {
-                    Haptics.light()
                     onSelect(item)
                 }
             })
+    }
+}
+
+nonisolated enum PadSegmentedSwitcherLayoutPolicy {
+    /// Matches Home's 5-option regular-width segmented switcher (390pt / 5 = 78pt per segment)
+    /// so short 2-character Dynamic tabs share the same spacious rhythm and touch targets.
+    static let minimumSegmentWidth: CGFloat = 78
+
+    static func minimumControlWidth(optionCount: Int) -> CGFloat {
+        CGFloat(max(optionCount, 0)) * minimumSegmentWidth
+    }
+}
+
+private struct MinimumSegmentWidthLayout: Layout {
+    let minimumWidth: CGFloat
+
+    func sizeThatFits(
+        proposal: ProposedViewSize, subviews: Subviews, cache _: inout ()
+    ) -> CGSize {
+        guard let subview = subviews.first else { return .zero }
+        let natural = subview.sizeThatFits(.unspecified)
+        let targetWidth = max(natural.width, minimumWidth)
+        let clampedWidth = proposal.width.map { min(targetWidth, $0) } ?? targetWidth
+        return subview.sizeThatFits(ProposedViewSize(width: clampedWidth, height: proposal.height))
+    }
+
+    func placeSubviews(
+        in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()
+    ) {
+        guard let subview = subviews.first else { return }
+        subview.place(
+            at: CGPoint(x: bounds.midX, y: bounds.midY),
+            anchor: .center,
+            proposal: ProposedViewSize(width: bounds.width, height: bounds.height))
+    }
+}
+
+struct PadSegmentedSwitcherControl<Option: Hashable>: View {
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    let selection: Option
+    let options: [Option]
+    let title: (Option) -> String
+    var selectedTitle: String? = nil
+    let systemImage: (Option) -> String
+    let optionAccessibilityIdentifier: (Option) -> String
+    let accessibilityLabel: String
+    let accessibilityIdentifier: String
+    var wrapsInGlassCapsule = false
+    var shouldKeepCurrentSelection: ((Option) -> Bool)? = nil
+    let onSelect: (Option) -> Void
+
+    private var resolvedSelectedTitle: String { selectedTitle ?? title(selection) }
+
+    var body: some View {
+        let optionBinding = Binding<Option>(
+            get: { selection },
+            set: { option in
+                let keepsSelection = shouldKeepCurrentSelection?(option) == true
+                guard keepsSelection || option != selection else { return }
+                Haptics.light()
+                onSelect(option)
+            })
         if horizontalSizeClass == .compact {
             Menu {
-                Picker("切换首页页面", selection: optionBinding) {
-                    ForEach(menuOptions) { option in
-                        Label(option.title, systemImage: option.systemImage)
+                Picker(accessibilityLabel, selection: optionBinding) {
+                    ForEach(options, id: \.self) { option in
+                        Label(title(option), systemImage: systemImage(option))
                             .tag(option)
-                            .accessibilityIdentifier(
-                                option == .portraitStream
-                                    ? "home.feed.portraitStream" : "home.feed.\(option.rawValue)")
+                            .accessibilityIdentifier(optionAccessibilityIdentifier(option))
                     }
                 }
             } label: {
                 HStack(spacing: 4) {
-                    Text(selection.title)
+                    Text(resolvedSelectedTitle)
                         .font(.system(size: 16, weight: .semibold))
                         .foregroundStyle(.primary)
                         .lineLimit(1)
@@ -363,54 +430,65 @@ struct HomePadPageSwitcherToolbarControl: View {
             }
             .menuIndicator(.hidden)
             .tint(.primary)
-            .accessibilityLabel("切换首页页面")
-            .accessibilityValue(selection.title)
-            .accessibilityIdentifier("home.pad.pageSwitcher")
+            .accessibilityLabel(accessibilityLabel)
+            .accessibilityValue(resolvedSelectedTitle)
+            .accessibilityIdentifier(accessibilityIdentifier)
         } else if wrapsInGlassCapsule {
-            HomeNativeGlassSegmentedControl(
-                selection: selection, menuOptions: menuOptions,
-                onSelect: onSelect, onOpenPortraitStream: onOpenPortraitStream)
+            NativeGlassSegmentedControl(
+                selection: selection,
+                options: options,
+                title: title,
+                selectedTitle: resolvedSelectedTitle,
+                accessibilityLabel: accessibilityLabel,
+                accessibilityIdentifier: accessibilityIdentifier,
+                shouldKeepCurrentSelection: shouldKeepCurrentSelection,
+                onSelect: onSelect)
             .padding(.horizontal, 4)
             .frame(height: HomeTopBarAvatarLayoutPolicy.glassDiameter)
             .fixedSize(horizontal: true, vertical: false)
             .biliGlassEffect(interactive: true, in: Capsule())
         } else {
-            Picker("切换首页页面", selection: optionBinding) {
-                ForEach(menuOptions) { option in
-                    Text(option.title)
-                        .tag(option)
-                        .accessibilityIdentifier(
-                            option == .portraitStream
-                                ? "home.feed.portraitStream" : "home.feed.\(option.rawValue)")
+            let minimumWidth = PadSegmentedSwitcherLayoutPolicy.minimumControlWidth(optionCount: options.count)
+            MinimumSegmentWidthLayout(minimumWidth: minimumWidth) {
+                Picker(accessibilityLabel, selection: optionBinding) {
+                    ForEach(options, id: \.self) { option in
+                        Text(title(option))
+                            .tag(option)
+                            .accessibilityIdentifier(optionAccessibilityIdentifier(option))
+                    }
                 }
+                .pickerStyle(.segmented)
             }
-            .pickerStyle(.segmented)
-            .fixedSize(horizontal: true, vertical: false)
-            .accessibilityLabel("切换首页页面")
-            .accessibilityValue(selection.title)
-            .accessibilityIdentifier("home.pad.pageSwitcher")
+            .accessibilityLabel(accessibilityLabel)
+            .accessibilityValue(resolvedSelectedTitle)
+            .accessibilityIdentifier(accessibilityIdentifier)
         }
     }
 }
 
-private struct HomeNativeGlassSegmentedControl: UIViewRepresentable {
-    let selection: HomePageSelection
-    let menuOptions: [HomePageOption]
-    let onSelect: (HomePageSelection) -> Void
-    let onOpenPortraitStream: (() -> Void)?
+private struct NativeGlassSegmentedControl<Option: Hashable>: UIViewRepresentable {
+    let selection: Option
+    let options: [Option]
+    let title: (Option) -> String
+    let selectedTitle: String
+    let accessibilityLabel: String
+    let accessibilityIdentifier: String
+    let shouldKeepCurrentSelection: ((Option) -> Bool)?
+    let onSelect: (Option) -> Void
 
     func makeCoordinator() -> Coordinator {
         Coordinator(parent: self)
     }
 
     func makeUIView(context: Context) -> UISegmentedControl {
-        let control = TransparentTrackSegmentedControl(items: menuOptions.map(\.title))
+        let titles = options.map(title)
+        let control = TransparentTrackSegmentedControl(items: titles)
         control.backgroundColor = .clear
         control.apportionsSegmentWidthsByContent = false
         control.setContentHuggingPriority(.required, for: .horizontal)
         control.setContentCompressionResistancePriority(.required, for: .horizontal)
-        control.accessibilityLabel = "切换首页页面"
-        control.accessibilityIdentifier = "home.pad.pageSwitcher"
+        control.accessibilityLabel = accessibilityLabel
+        control.accessibilityIdentifier = accessibilityIdentifier
         let font = UIFont.systemFont(ofSize: 14.5, weight: .medium)
         let selectedFont = UIFont.systemFont(ofSize: 14.5, weight: .semibold)
         control.setTitleTextAttributes(
@@ -418,7 +496,7 @@ private struct HomeNativeGlassSegmentedControl: UIViewRepresentable {
         control.setTitleTextAttributes(
             [.font: selectedFont, .foregroundColor: UIColor.label], for: .selected)
         control.addTarget(context.coordinator, action: #selector(Coordinator.valueChanged(_:)), for: .valueChanged)
-        context.coordinator.cachedTitles = menuOptions.map(\.title)
+        context.coordinator.cachedTitles = titles
         syncSelection(on: control)
         return control
     }
@@ -440,14 +518,16 @@ private struct HomeNativeGlassSegmentedControl: UIViewRepresentable {
 
     func updateUIView(_ control: UISegmentedControl, context: Context) {
         context.coordinator.parent = self
-        let titles = menuOptions.map(\.title)
+        let titles = options.map(title)
         if context.coordinator.cachedTitles != titles {
             control.removeAllSegments()
-            for (index, title) in titles.enumerated() {
-                control.insertSegment(withTitle: title, at: index, animated: false)
+            for (index, itemTitle) in titles.enumerated() {
+                control.insertSegment(withTitle: itemTitle, at: index, animated: false)
             }
             context.coordinator.cachedTitles = titles
         }
+        control.accessibilityLabel = accessibilityLabel
+        control.accessibilityIdentifier = accessibilityIdentifier
         let targetColorScheme = control.traitCollection.userInterfaceStyle == .dark
         control.selectedSegmentTintColor =
             targetColorScheme ? UIColor.white.withAlphaComponent(0.22) : UIColor.black.withAlphaComponent(0.08)
@@ -456,35 +536,35 @@ private struct HomeNativeGlassSegmentedControl: UIViewRepresentable {
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: UISegmentedControl, context _: Context) -> CGSize? {
         let intrinsic = uiView.intrinsicContentSize
-        let width = max(intrinsic.width, CGFloat(menuOptions.count) * 68)
+        let width = max(intrinsic.width, PadSegmentedSwitcherLayoutPolicy.minimumControlWidth(optionCount: options.count))
         return CGSize(width: width, height: HomeTopBarAvatarLayoutPolicy.glassDiameter - 8)
     }
 
     private func syncSelection(on control: UISegmentedControl) {
-        let activeOption = HomePageOption(pageSelection: selection)
-        let targetIndex = menuOptions.firstIndex(of: activeOption) ?? UISegmentedControl.noSegment
+        let targetIndex = options.firstIndex(of: selection) ?? UISegmentedControl.noSegment
         if control.selectedSegmentIndex != targetIndex {
             control.selectedSegmentIndex = targetIndex
         }
-        control.accessibilityValue = selection.title
+        control.accessibilityValue = selectedTitle
     }
 
     final class Coordinator: NSObject {
-        var parent: HomeNativeGlassSegmentedControl
+        var parent: NativeGlassSegmentedControl
         var cachedTitles: [String] = []
-        init(parent: HomeNativeGlassSegmentedControl) { self.parent = parent }
+        init(parent: NativeGlassSegmentedControl) { self.parent = parent }
 
         @objc func valueChanged(_ sender: UISegmentedControl) {
             let idx = sender.selectedSegmentIndex
-            guard parent.menuOptions.indices.contains(idx) else { return }
-            let option = parent.menuOptions[idx]
-            if option == .portraitStream {
+            guard parent.options.indices.contains(idx) else { return }
+            let option = parent.options[idx]
+            let keepsSelection = parent.shouldKeepCurrentSelection?(option) == true
+            if keepsSelection {
                 Haptics.light()
                 parent.syncSelection(on: sender)
-                parent.onOpenPortraitStream?()
-            } else if let item = option.asPageSelection, item != parent.selection {
+                parent.onSelect(option)
+            } else if option != parent.selection {
                 Haptics.light()
-                parent.onSelect(item)
+                parent.onSelect(option)
             }
         }
     }

@@ -174,13 +174,23 @@ struct HomeFeedContentActions {
 struct PressPreloadButtonStyle: ButtonStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let onPress: () -> Void
-    init(onPress: @escaping () -> Void) { self.onPress = onPress }
+    var onRelease: (() -> Void)? = nil
+    init(onPress: @escaping () -> Void, onRelease: (() -> Void)? = nil) {
+        self.onPress = onPress
+        self.onRelease = onRelease
+    }
     func makeBody(configuration: Configuration) -> some View {
         configuration.label.contentShape(Rectangle()).opacity(configuration.isPressed ? 0.94 : 1).scaleEffect(
             (!reduceMotion && configuration.isPressed) ? 0.985 : 1
         ).animation(reduceMotion ? nil : .smooth(duration: 0.12), value: configuration.isPressed).onChange(
             of: configuration.isPressed
-        ) { _, isPressed in if isPressed { onPress() } }
+        ) { wasPressed, isPressed in
+            if isPressed {
+                onPress()
+            } else if wasPressed {
+                onRelease?()
+            }
+        }
     }
 }
 
@@ -382,13 +392,19 @@ struct HomeFeedVideoCardButton: View, Equatable {
                 onVideoSelect(video)
             } label: {
                 HomeFeedVideoCardLabel(metrics: metrics, display: display, showsRecommendReason: showsRecommendReason)
-            }.buttonStyle(PressPreloadButtonStyle { actions.onVideoPress(video) })
+            }.buttonStyle(
+                PressPreloadButtonStyle(
+                    onPress: { actions.onVideoPress(video) },
+                    onRelease: { VideoPlaybackStandbyPool.shared.scheduleAbandonedPressCleanup(forBVID: video.bvid) }))
         } else {
             Button {
                 actions.onVideoTap(video)
             } label: {
                 HomeFeedVideoCardLabel(metrics: metrics, display: display, showsRecommendReason: showsRecommendReason)
-            }.buttonStyle(PressPreloadButtonStyle { actions.onVideoPress(video) })
+            }.buttonStyle(
+                PressPreloadButtonStyle(
+                    onPress: { actions.onVideoPress(video) },
+                    onRelease: { VideoPlaybackStandbyPool.shared.scheduleAbandonedPressCleanup(forBVID: video.bvid) }))
         }
     }
 }

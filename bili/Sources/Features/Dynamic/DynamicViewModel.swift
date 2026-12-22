@@ -210,15 +210,32 @@ actor DynamicFeedDiskSnapshotStore {
 // MARK: - Lifecycle & Prefetch Coordinators
 
 nonisolated enum DynamicVisibleDetailPrewarmPolicy {
-    static let maxPrewarmedPerFeed = 18
-    static let maxPrewarmedPerFeedCellular = 10
-    static let debounceNanoseconds: UInt64 = 250_000_000
-    static let cellularDebounceNanoseconds: UInt64 = 350_000_000
+    static let maxPrewarmedPerFeed = 48
+    static let maxPrewarmedPerFeedCellular = 24
+    static let maxDetailPrewarmPerStop = 6
+    static let visiblePrewarmStepSpacingNanoseconds: UInt64 = 60_000_000
+    static let maxVisiblePlayURLPrewarmedPerFeed = 36
+    static let maxVisiblePlayURLPrewarmedPerFeedCellular = 20
+    static let maxVisibleRoutePlanPrewarmedPerFeed = 24
+    static let maxVisibleRoutePlanPrewarmedPerFeedCellular = 20
+    static let maxVisibleRoutePlanPerStop = 4
+    static let maxVisibleRoutePlanPerStopCellular = 4
+    static let maxVisiblePlayURLPrewarmPerStop = 6
+    static let debounceNanoseconds: UInt64 = 160_000_000
+    static let cellularDebounceNanoseconds: UInt64 = 200_000_000
 
     static func maxPrewarmedCount(for environment: PlaybackEnvironment) -> Int {
         if !environment.shouldPreferConservativePlayback { return maxPrewarmedPerFeed }
         if LocalHLSBridge.allowsCellularStartupTailRescue(environment: environment) {
             return maxPrewarmedPerFeedCellular
+        }
+        return 0
+    }
+
+    static func maxVisiblePlayURLPrewarmedCount(for environment: PlaybackEnvironment) -> Int {
+        if !environment.shouldPreferConservativePlayback { return maxVisiblePlayURLPrewarmedPerFeed }
+        if LocalHLSBridge.allowsCellularStartupTailRescue(environment: environment) {
+            return maxVisiblePlayURLPrewarmedPerFeedCellular
         }
         return 0
     }
@@ -245,6 +262,46 @@ nonisolated enum DynamicVisibleDetailPrewarmPolicy {
         else { return false }
         return true
     }
+
+    static func shouldAllowVisiblePlayURLPrewarm(
+        bvid: String,
+        alreadyPrewarmed: Set<String>,
+        prewarmedCount: Int,
+        warmedInCurrentStop: Int,
+        environment: PlaybackEnvironment = .current
+    ) -> Bool {
+        let limit = maxVisiblePlayURLPrewarmedCount(for: environment)
+        guard limit > 0, !bvid.isEmpty, !bvid.hasPrefix("av"),
+            prewarmedCount < limit, warmedInCurrentStop < maxVisiblePlayURLPrewarmPerStop,
+            !alreadyPrewarmed.contains(bvid)
+        else { return false }
+        return true
+    }
+
+    static func maxVisibleRoutePlanPrewarmedCount(for environment: PlaybackEnvironment) -> Int {
+        if !environment.shouldPreferConservativePlayback { return maxVisibleRoutePlanPrewarmedPerFeed }
+        if LocalHLSBridge.allowsCellularStartupTailRescue(environment: environment) {
+            return maxVisibleRoutePlanPrewarmedPerFeedCellular
+        }
+        return 0
+    }
+
+    static func maxVisibleRoutePlanPerStop(for environment: PlaybackEnvironment) -> Int {
+        if !environment.shouldPreferConservativePlayback { return maxVisibleRoutePlanPerStop }
+        if LocalHLSBridge.allowsCellularStartupTailRescue(environment: environment) {
+            return maxVisibleRoutePlanPerStopCellular
+        }
+        return 0
+    }
+
+    static func shouldWarmRoutePlanForVisibleCard(
+        routePlanWarmedCount: Int,
+        warmedInCurrentStop: Int,
+        environment: PlaybackEnvironment = .current
+    ) -> Bool {
+        warmedInCurrentStop < maxVisibleRoutePlanPerStop(for: environment)
+            && routePlanWarmedCount < maxVisibleRoutePlanPrewarmedCount(for: environment)
+    }
 }
 
 @MainActor final class DynamicFeedResourcePrefetchCoordinator {
@@ -252,7 +309,11 @@ nonisolated enum DynamicVisibleDetailPrewarmPolicy {
     private let libraryStore: LibraryStore
     private var imagePrefetchTask, playbackPreloadTask, visibleDetailPrewarmTask: Task<Void, Never>?
     private var visibleVideoBVIDs: [String] = []
+    private var currentlyVisibleVideoBVIDs = Set<String>()
     private var prewarmedDetailBVIDs = Set<String>()
+    private var prewarmedPlayURLBVIDs = Set<String>()
+    private var visibleRoutePlanWarmedCount = 0
+    private var isPaused = false
     private let resourcePrefetchDebouncer = TaskDebouncer()
     init(api: BiliAPIClient, libraryStore: LibraryStore) {
         self.api = api
@@ -263,47 +324,170 @@ nonisolated enum DynamicVisibleDetailPrewarmPolicy {
         playbackPreloadTask?.cancel()
         visibleDetailPrewarmTask?.cancel()
     }
+    private static var isActivePlaybackRunning: Bool {
+        guard let player = ActivePlaybackCoordinator.shared.currentActivePlayer() else { return false }
+        return player.isPlaying || player.isBuffering
+            || player.playbackPhase == .preparing || player.playbackPhase == .buffering
+    }
+    var visibleVideoCountForTesting: Int { currentlyVisibleVideoBVIDs.count }
     func pauseVisibleDetailPrewarm() {
+        isPaused = true
+        resourcePrefetchDebouncer.cancel()
+        imagePrefetchTask?.cancel()
+        imagePrefetchTask = nil
+        playbackPreloadTask?.cancel()
+        playbackPreloadTask = nil
         visibleDetailPrewarmTask?.cancel()
         visibleDetailPrewarmTask = nil
         visibleVideoBVIDs.removeAll()
     }
+    func resumeVisibleDetailPrewarmIfNeeded() {
+        isPaused = false
+        let env = PlaybackEnvironment.current
+        for bvid in currentlyVisibleVideoBVIDs {
+            let needsDetail = DynamicVisibleDetailPrewarmPolicy.shouldAllowPrewarm(
+                bvid: bvid, alreadyRequested: prewarmedDetailBVIDs, prewarmedCount: prewarmedDetailBVIDs.count,
+                environment: env)
+            let needsPlayURL = DynamicVisibleDetailPrewarmPolicy.shouldAllowVisiblePlayURLPrewarm(
+                bvid: bvid, alreadyPrewarmed: prewarmedPlayURLBVIDs, prewarmedCount: prewarmedPlayURLBVIDs.count,
+                warmedInCurrentStop: 0, environment: env)
+            guard (needsDetail || needsPlayURL), !visibleVideoBVIDs.contains(bvid) else { continue }
+            visibleVideoBVIDs.append(bvid)
+        }
+        scheduleVisibleDetailPrewarm()
+    }
     func resetVisibleDetailPrewarm() {
         pauseVisibleDetailPrewarm()
+        isPaused = false
+        currentlyVisibleVideoBVIDs.removeAll()
         prewarmedDetailBVIDs.removeAll()
+        prewarmedPlayURLBVIDs.removeAll()
+        visibleRoutePlanWarmedCount = 0
     }
     func recordVisibleVideoCard(bvid: String) {
-        guard DynamicVisibleDetailPrewarmPolicy.shouldAllowPrewarm(
+        guard !bvid.isEmpty, !bvid.hasPrefix("av") else { return }
+        currentlyVisibleVideoBVIDs.insert(bvid)
+        guard !isPaused else { return }
+        let env = PlaybackEnvironment.current
+        let needsDetail = DynamicVisibleDetailPrewarmPolicy.shouldAllowPrewarm(
             bvid: bvid, alreadyRequested: prewarmedDetailBVIDs, prewarmedCount: prewarmedDetailBVIDs.count,
-            environment: PlaybackEnvironment.current)
-        else { return }
+            environment: env)
+        let needsPlayURL = DynamicVisibleDetailPrewarmPolicy.shouldAllowVisiblePlayURLPrewarm(
+            bvid: bvid, alreadyPrewarmed: prewarmedPlayURLBVIDs, prewarmedCount: prewarmedPlayURLBVIDs.count,
+            warmedInCurrentStop: 0, environment: env)
+        guard needsDetail || needsPlayURL else { return }
         if !visibleVideoBVIDs.contains(bvid) {
             visibleVideoBVIDs.append(bvid)
         }
         scheduleVisibleDetailPrewarm()
     }
     func recordVideoCardDisappearance(bvid: String) {
+        currentlyVisibleVideoBVIDs.remove(bvid)
         visibleVideoBVIDs.removeAll { $0 == bvid }
     }
     private func scheduleVisibleDetailPrewarm() {
-        guard visibleDetailPrewarmTask == nil, !visibleVideoBVIDs.isEmpty else { return }
+        guard !isPaused, visibleDetailPrewarmTask == nil, !visibleVideoBVIDs.isEmpty,
+            !Self.isActivePlaybackRunning
+        else { return }
         let api = self.api
         visibleDetailPrewarmTask = Task(priority: .utility) { [weak self] in
             defer { self?.visibleDetailPrewarmTask = nil }
             try? await Task.sleep(
                 nanoseconds: DynamicVisibleDetailPrewarmPolicy.debounceNanoseconds(for: PlaybackEnvironment.current))
-            while let self, !Task.isCancelled,
-                DynamicVisibleDetailPrewarmPolicy.maxPrewarmedCount(for: PlaybackEnvironment.current) > 0,
-                let nextBVID = self.visibleVideoBVIDs.first
-            {
-                self.visibleVideoBVIDs.removeFirst()
-                guard DynamicVisibleDetailPrewarmPolicy.shouldAllowPrewarm(
-                    bvid: nextBVID, alreadyRequested: self.prewarmedDetailBVIDs,
-                    prewarmedCount: self.prewarmedDetailBVIDs.count, environment: PlaybackEnvironment.current)
-                else { continue }
-                self.prewarmedDetailBVIDs.insert(nextBVID)
-                if await VideoPreloadCenter.shared.cachedDetail(for: nextBVID) != nil { continue }
-                _ = try? await VideoPreloadCenter.shared.detail(for: nextBVID, api: api, priority: .utility)
+            await withTaskGroup(of: Void.self) { group in
+                var warmedDetailInThisStop = 0
+                var scheduledPlayURLInThisStop = 0
+                while let self, !Task.isCancelled, !self.isPaused,
+                    !Self.isActivePlaybackRunning,
+                    warmedDetailInThisStop < DynamicVisibleDetailPrewarmPolicy.maxDetailPrewarmPerStop,
+                    DynamicVisibleDetailPrewarmPolicy.maxPrewarmedCount(for: PlaybackEnvironment.current) > 0,
+                    let nextBVID = self.visibleVideoBVIDs.first
+                {
+                    self.visibleVideoBVIDs.removeFirst()
+                    let envNow = PlaybackEnvironment.current
+                    let needsDetail = DynamicVisibleDetailPrewarmPolicy.shouldAllowPrewarm(
+                        bvid: nextBVID, alreadyRequested: self.prewarmedDetailBVIDs,
+                        prewarmedCount: self.prewarmedDetailBVIDs.count, environment: envNow)
+                    let needsPlayURL = DynamicVisibleDetailPrewarmPolicy.shouldAllowVisiblePlayURLPrewarm(
+                        bvid: nextBVID, alreadyPrewarmed: self.prewarmedPlayURLBVIDs,
+                        prewarmedCount: self.prewarmedPlayURLBVIDs.count,
+                        warmedInCurrentStop: scheduledPlayURLInThisStop, environment: envNow)
+                    guard self.currentlyVisibleVideoBVIDs.contains(nextBVID), needsDetail || needsPlayURL else {
+                        continue
+                    }
+                    if warmedDetailInThisStop > 0 {
+                        try? await Task.sleep(
+                            nanoseconds: DynamicVisibleDetailPrewarmPolicy.visiblePrewarmStepSpacingNanoseconds)
+                        guard !Task.isCancelled, !self.isPaused, !Self.isActivePlaybackRunning,
+                            self.currentlyVisibleVideoBVIDs.contains(nextBVID)
+                        else { continue }
+                    }
+                    self.prewarmedDetailBVIDs.insert(nextBVID)
+                    warmedDetailInThisStop += 1
+                    let playURLStopSlot = scheduledPlayURLInThisStop
+                    let shouldAttemptPlayURL = DynamicVisibleDetailPrewarmPolicy.shouldAllowVisiblePlayURLPrewarm(
+                        bvid: nextBVID, alreadyPrewarmed: self.prewarmedPlayURLBVIDs,
+                        prewarmedCount: self.prewarmedPlayURLBVIDs.count + scheduledPlayURLInThisStop,
+                        warmedInCurrentStop: playURLStopSlot, environment: envNow)
+                    let shouldWarmRoutePlan =
+                        shouldAttemptPlayURL
+                        && DynamicVisibleDetailPrewarmPolicy.shouldWarmRoutePlanForVisibleCard(
+                            routePlanWarmedCount: self.visibleRoutePlanWarmedCount,
+                            warmedInCurrentStop: playURLStopSlot, environment: envNow)
+                    if shouldAttemptPlayURL {
+                        scheduledPlayURLInThisStop += 1
+                        if shouldWarmRoutePlan { self.visibleRoutePlanWarmedCount += 1 }
+                    }
+                    let preferredQuality = self.libraryStore.effectivePreferredVideoQuality
+                    let cdnPreference = self.libraryStore.effectivePlaybackCDNPreference
+                    group.addTask(priority: .utility) { [weak self] in
+                        let resolvedDetail: VideoItem?
+                        if let cached = await VideoPreloadCenter.shared.cachedDetail(for: nextBVID) {
+                            resolvedDetail = cached
+                        } else {
+                            resolvedDetail = try? await VideoPreloadCenter.shared.detail(
+                                for: nextBVID, api: api, priority: .utility)
+                        }
+                        guard shouldAttemptPlayURL else { return }
+                        let canProceed = await MainActor.run { [weak self] () -> Bool in
+                            guard let self, !Task.isCancelled, !self.isPaused,
+                                !Self.isActivePlaybackRunning,
+                                self.currentlyVisibleVideoBVIDs.contains(nextBVID)
+                            else {
+                                if shouldWarmRoutePlan {
+                                    self?.visibleRoutePlanWarmedCount = max(0, (self?.visibleRoutePlanWarmedCount ?? 1) - 1)
+                                }
+                                return false
+                            }
+                            return true
+                        }
+                        guard canProceed, let resolvedDetail,
+                            let cid = resolvedDetail.cid ?? resolvedDetail.pages?.first?.cid, cid > 0
+                        else {
+                            if shouldWarmRoutePlan {
+                                await MainActor.run { [weak self] in
+                                    guard let self else { return }
+                                    self.visibleRoutePlanWarmedCount = max(0, self.visibleRoutePlanWarmedCount - 1)
+                                }
+                            }
+                            return
+                        }
+                        await VideoPreloadCenter.shared.updatePlaybackPreferences(
+                            preferredQuality: preferredQuality, cdnPreference: cdnPreference)
+                        let accepted = await VideoPreloadCenter.shared.preloadPlayInfo(
+                            resolvedDetail, api: api, preferredQuality: preferredQuality,
+                            cdnPreference: cdnPreference, priority: .utility, warmsMedia: shouldWarmRoutePlan,
+                            mediaWarmupMode: .routePlanOnly, mediaWarmupDelay: 0, preloadSource: "dynamicVisible")
+                        await MainActor.run { [weak self] in
+                            guard let self else { return }
+                            if accepted {
+                                self.prewarmedPlayURLBVIDs.insert(nextBVID)
+                            } else if shouldWarmRoutePlan {
+                                self.visibleRoutePlanWarmedCount = max(0, self.visibleRoutePlanWarmedCount - 1)
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -319,10 +503,13 @@ nonisolated enum DynamicVisibleDetailPrewarmPolicy {
             guard let self else { return }
             self.scheduleImagePrefetch(for: snapshot)
             if !environment.shouldPreferConservativePlayback {
-                self.schedulePlaybackPreload(for: snapshot, initialDelay: 0.45)
+                self.schedulePlaybackPreload(for: snapshot, initialDelay: 0.15)
             }
         }
     }
+    #if DEBUG
+        var debugPrewarmedDetailBVIDCount: Int { prewarmedDetailBVIDs.count }
+    #endif
     private func scheduleImagePrefetch(for items: [DynamicFeedItem]) {
         imagePrefetchTask?.cancel()
         let conservative = PlaybackEnvironment.current.shouldPreferConservativePlayback
@@ -409,14 +596,13 @@ nonisolated enum DynamicVisibleDetailPrewarmPolicy {
                 }
                 return nil
             }.prefix(6))
-        prewarmedDetailBVIDs.formUnion(candidates.map(\.bvid))
         guard !candidates.isEmpty else {
             playbackPreloadTask = nil
             return
         }
         let preferredQuality = libraryStore.effectivePreferredVideoQuality
         let cdnPreference = libraryStore.effectivePlaybackCDNPreference
-        playbackPreloadTask = Task(priority: .background) { [api, cdnPreference] in
+        playbackPreloadTask = Task(priority: .background) { [weak self, api, cdnPreference] in
             if initialDelay > 0 { try? await Task.sleep(nanoseconds: UInt64(initialDelay * 1_000_000_000)) }
             let foregroundDelay = await ResourceLoadingForegroundPriorityGate.shared.backgroundDelayNanoseconds(
                 for: .dynamic)
@@ -426,6 +612,23 @@ nonisolated enum DynamicVisibleDetailPrewarmPolicy {
                 preferredQuality: preferredQuality, cdnPreference: cdnPreference)
             for (index, video) in candidates.enumerated() {
                 guard !Task.isCancelled else { return }
+                enum DispatchDecision { case stop, skip, dispatch }
+                let decision = await MainActor.run { [weak self] () -> DispatchDecision in
+                    guard let self, ActivePlaybackCoordinator.shared.currentActivePlayer() == nil else { return .stop }
+                    if self.prewarmedDetailBVIDs.contains(video.bvid)
+                        && self.prewarmedPlayURLBVIDs.contains(video.bvid)
+                    {
+                        return .skip
+                    }
+                    self.prewarmedDetailBVIDs.insert(video.bvid)
+                    self.prewarmedPlayURLBVIDs.insert(video.bvid)
+                    return .dispatch
+                }
+                switch decision {
+                case .stop: return
+                case .skip: continue
+                case .dispatch: break
+                }
                 let isPrimary = index == 0
                 await VideoPreloadCenter.shared.preloadPlayInfo(
                     video, api: api, preferredQuality: preferredQuality, cdnPreference: cdnPreference,
@@ -582,6 +785,9 @@ nonisolated enum DynamicVisibleDetailPrewarmPolicy {
     func pauseVisibleDetailPrewarm() {
         resourcePrefetchCoordinator.pauseVisibleDetailPrewarm()
     }
+    func resumeVisibleDetailPrewarmIfNeeded() {
+        resourcePrefetchCoordinator.resumeVisibleDetailPrewarmIfNeeded()
+    }
     func resetVisibleDetailPrewarm() {
         resourcePrefetchCoordinator.resetVisibleDetailPrewarm()
     }
@@ -591,24 +797,39 @@ nonisolated enum DynamicVisibleDetailPrewarmPolicy {
     func recordVideoCardDisappearance(bvid: String) {
         resourcePrefetchCoordinator.recordVideoCardDisappearance(bvid: bvid)
     }
-    private nonisolated static func makeTopUploaderStripItems(portal: DynamicPortalData?, limit: Int)
+    nonisolated static func makePortalUploaderItems(portal: DynamicPortalData?, limit: Int? = nil)
         -> [DynamicTopUploaderStripItem]
     {
         var items: [DynamicTopUploaderStripItem] = []
         var usedMIDs = Set<Int>()
+        let updatedMIDs = Set(
+            (portal?.upList?.items ?? []).compactMap { item -> Int? in
+                guard item.mid > 0, item.hasUpdate == true else { return nil }
+                return item.mid
+            })
         for liveUser in portal?.liveUsers?.items ?? [] {
             let owner = liveUser.owner
             guard owner.mid <= 0 || usedMIDs.insert(owner.mid).inserted else { continue }
-            items.append(DynamicTopUploaderStripItem(owner: owner, liveRoom: liveUser.liveRoom))
-            if items.count >= limit { return items }
+            items.append(
+                DynamicTopUploaderStripItem(
+                    owner: owner, liveRoom: liveUser.liveRoom,
+                    hasUpdate: owner.mid > 0 && updatedMIDs.contains(owner.mid)))
+            if let limit, items.count >= limit { return items }
         }
         for upItem in portal?.upList?.items ?? [] {
             let owner = upItem.owner
             guard owner.mid > 0, usedMIDs.insert(owner.mid).inserted else { continue }
-            items.append(DynamicTopUploaderStripItem(owner: owner, liveRoom: nil))
-            if items.count >= limit { break }
+            items.append(
+                DynamicTopUploaderStripItem(
+                    owner: owner, liveRoom: nil, hasUpdate: upItem.hasUpdate == true))
+            if let limit, items.count >= limit { break }
         }
         return items
+    }
+    private nonisolated static func makeTopUploaderStripItems(portal: DynamicPortalData?, limit: Int)
+        -> [DynamicTopUploaderStripItem]
+    {
+        makePortalUploaderItems(portal: portal, limit: limit)
     }
 }
 
@@ -754,6 +975,9 @@ nonisolated enum DynamicVisibleDetailPrewarmPolicy {
     }
     func pauseVisibleDetailPrewarm() {
         lifecycleCoordinator.pauseVisibleDetailPrewarm()
+    }
+    func resumeVisibleDetailPrewarmIfNeeded() {
+        lifecycleCoordinator.resumeVisibleDetailPrewarmIfNeeded()
     }
     func loadMore() async {
         guard lifecycleCoordinator.isLoggedIn else {

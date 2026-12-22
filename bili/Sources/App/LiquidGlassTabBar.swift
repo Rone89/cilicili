@@ -1,8 +1,8 @@
 import SwiftUI
 
 enum TopScrollEdgePolicy {
-    static func usesSoftTopScrollEdge(inSheetContainer _: Bool) -> Bool {
-        true
+    static func usesSoftTopScrollEdge(inSheetContainer prefersSoftTopScrollEdgeEffect: Bool) -> Bool {
+        prefersSoftTopScrollEdgeEffect
     }
     static func hidesNavigationBarBackground(inSheetContainer prefersSoftTopScrollEdgeEffect: Bool) -> Bool {
         !prefersSoftTopScrollEdgeEffect

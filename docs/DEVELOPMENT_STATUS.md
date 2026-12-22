@@ -4,9 +4,9 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 本地处于 `2.2.4`（Build `1082`，含 Build `1041`–`1082` 全部本地提交，未推送远端）；远端 `origin/main` 与标签 `v2.2.3` 位于 Build `1040`
-- **最新已发布版本**：`2.2.3`（Build `1040`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.3
-- **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`24.15 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`482b62ebe6569c1cba7b6ac7633729d641bce306ae8a77e8f9dbd914ea6cff86`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1127`，已合并 `feat/video-detail-polish` 与 `origin/main` 并推送至远端，标签 `v2.2.4`）
+- **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
+- **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
   - Xcode `27.1`，共享缓存 `build/DerivedData/Xcode-27`（通过 `python3 Scripts/build-cache.py run -- ...` 持锁复用）
   - 默认本地测试模拟器：`iPhone 18 Pro Max`（iOS 27.0，UDID `F0B4287D-8633-4CC1-B7C2-0A37F353FE7C`）；`iPhone Duo`（iOS 27.1，UDID `04780036-FD65-4893-BEC1-1401DD821C06`）仅在明确要求测试 Duo 时使用
@@ -16,6 +16,13 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-22：合并 `feat/video-detail-polish` 至 `main` 并发布 `v2.2.4`，Build 1127）
+- **分支、标签与版本**：`main` 分支合入 `origin/main`（`0e06c378`）与 `feat/video-detail-polish`（42 个提交，Build `1081`–`1126`），全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1127`，创建标签 `v2.2.4` 并推送至 GitHub 发布 Release。
+- **合并要点**：解决 `bili.xcodeproj/project.pbxproj`（统一至 `2.2.4 (1127)`）与 `bili/Sources/Features/Dynamic/DynamicView.swift`（保留 UP 主动态中心分栏 `DynamicUPHubContainer` 与 `DynamicFeedScreenContent` 的 `padGridColumnDensity` 透传）两处冲突，完整保留 `main` 的 iPad 三档网格列数与 `feat/video-detail-polish` 的全部蜂窝起播专项优化及大屏/动态重构。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1127`）：
+  - **合并后核心单元测试**（`04780036-FD65-4893-BEC1-1401DD821C06`，iOS 27.1，`-parallel-testing-enabled NO`）：6 组共 **131/131 PASSED（0 失败）**——`AdaptiveLayoutAndPlayerIdentityTests`（39/39）、`AppleHIGPartFiveFinalPolishTests`（5/5）、`HLSPlaybackTransferSchedulerTests`（21/21）、`HomeFeedImagePrefetchPolicyTests`（4/4）、`P0PerformanceAndDiagnosticsTests`（10/10）、`VideoStartupP0OptimizationTests`（52/52）。
+  - **无签名 Release IPA 构建**（`Scripts/build-release-unsigned-ipa.sh`）：`BUILD SUCCEEDED`，产物 `build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB` / `26321235 bytes`，Bundle ID `com.rayc.cilicili`，SHA-256 `b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）。
 
 ### 本轮更新（2026-12-22：版本号升级至 2.2.4，Build 1082）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置（`bili` / `biliTests` / `biliUITests` 的 Debug 与 Release）同步更新为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1082`。
@@ -32,6 +39,715 @@
 - **已验证结果**（共享 `Xcode-27` 缓存，Build `1081`）：
   - **单元测试**（`iPhone Duo` 模拟器 `04780036-FD65-4893-BEC1-1401DD821C06`，iOS 27.1，`-parallel-testing-enabled NO`；本机 iOS 27.0 运行时不可用，因此使用当前已就绪的可用模拟器）：**全部通过（`** TEST SUCCEEDED **`）**——`AdaptiveLayoutAndPlayerIdentityTests`（含新增 `testPadGridColumnDensityAdaptsIPadGridsWithoutAffectingPhoneOrDuo`）、`AppleHIGPartFiveFinalPolishTests`、`HomeFeedImagePrefetchPolicyTests` 全部通过。
 - **待设备/iPad 验收**：尚未在 iPad 实体设备或 iPad 模拟器上实拍验收三档切换的即时刷新效果与卡片视觉密度，后续可在 iPad 真机/模拟器上切换「宽松 / 标准 / 紧凑」核对首页、直播、动态、搜索发现与 UP 主空间。
+
+### 本轮更新（2026-12-22：根治首页/每日必看闭包冻结旧 `preloadContext` 导致的 `Standby` 同视频 8/8 失配 + `HLSBridgeRoutePlanCache` 缓存键去序化重绑 + DASH 流 `standbyIdentity` 免疫 CDN 节点重排，Build 1126）
+- **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1126`。
+- **Build `1125` 真机实测基线**（`RCe2027`，**蜂窝网络**，`n=18`）：`总首帧` P50 首次跌破 400ms 至 **`398ms`**（均值 **`431ms`**、P90 **`833ms`**、**18 次最慢仅 `882ms`，彻底消灭 >1s 样本**）；`详情加载` 全 `0ms`；`PlayURL` P50 `1ms` / P90 `6ms` / 均值 `8ms` / 最慢 `113ms`；`Prepare → 首帧` P90 `408ms`（`-26%`）/ 最慢 `511ms`（`-30%`）；动态 SWR `100% (2/2)`。新增的细分埋点同时精准捕获剩余瓶颈：`StandbyPool` **`不匹配=8(跨视频0/同视频8)`**（100% 同视频失配），以及部分 `[cache]` 样本 `Prepare` 仍为 `136–474ms`。
+- **已实现改动**：
+  1. **消除 `HomeView / DailyPicksView` 卡片闭包冻结冷启动旧 `preloadContext`**（`bili/Sources/Features/Home/HomeFeedPreload.swift`、`bili/Sources/Features/Home/HomeView.swift`、`bili/Sources/Features/DailyPicks/DailyPicksView.swift`）：
+     - 新增 `HomeFeedPreloadContext.current(from dependencies:)`，在 `onVideoPress / onVideoTap / feedVideoSelect / onCardAppear` 回调内实时读取最新 `libraryStore.effectivePlaybackCDNPreference` 与 `effectivePreferredVideoQuality`，彻底避免因 `HomeFeedCards` 自定义 `Equatable` 跳过 `actions` 对比而永久锁死冷启动旧配置；并修正 `DailyPicksView.onVideoTap` 传入 `startsStandbyPrewarm: false`。
+  2. **`HLSBridgeRoutePlanCache` 键去序化 + 命中时 `rebindingSources`**（`bili/Sources/Features/Player/AVPlayerHLSBridgeEngine.swift`）：
+     - `bridgeTrackCacheKey` 由顺序敏感的 `track.cacheIdentity`（`[url]+fallbackURLs` 按序拼接）改为基于原始 `stream.baseURL` 规范媒体标识的 `route-track-v3-canonical`，彻底免疫 `PlaybackURLPreferenceStore` 动态重排节点顺序导致的 `peek` 缓存穿透；
+     - 新增 `HLSBridgeRoutePlan.rebindingSources(videoTracks:audioTrack:)` 并在 `makeSynchronouslyIfCached` 与 `routePlan` 命中返回时实时重绑调用方最新优选节点；同步增强 `HLSBridgeRoutePlanCache.removeAll(containingAny:)` 按 `canonicalMediaIdentity` 与计划内源 URL 精准失效。
+  3. **稳定化 DASH 流 `VideoPlaybackStandbyPool.standbyIdentity` 并补全同视频失配字段诊断**（`bili/Sources/Features/Player/VideoPlaybackStandbyPool.swift`、`bili/Sources/Utilities/StartupAccelerationMetrics.swift`）：
+     - 对 DASH 流（`videoStream != nil`）改用不可变流身份（`quality + dynamicRange + video/audio codecs + streamID/bandwidth/indexRange + cdnPreference`），不再受 `upos`（`/upgcxcode/...`）与 `mcdn`（`/v1/resource/...`）或外部镜像节点互换干扰；
+     - 在 `consume` 同视频失配路径记录精确差异字段（`cid / q / cdn / stream`），报告直接呈现 `同视频N:reason`。
+  4. **新增回归单测**（`biliTests/VideoStartupP0OptimizationTests.swift`）：
+     - 新增 `testStandbyIdentityAndSyncRoutePlanSurviveCDNHostReordering`，覆盖 `upos ↔ mcdn/edge.mountaintoys.cn` 节点切换下的 `standbyIdentity` 一致性，以及主备 URL 顺序翻转后 `LocalHLSBridge.makeSynchronouslyIfCached` 零 `await` 同步命中。
+- **已验证结果**（共享 `Xcode-27` 缓存）：
+  - **单元测试**（`iPhone Duo`，iOS 27.1，`04780036-FD65-4893-BEC1-1401DD821C06`，串行无克隆；本机 `iOS 27.0` 运行时当前为 `Unavailable`）：12 组共 **225/225 PASSED**（`TEST_EXIT=0`，`** TEST SUCCEEDED **`，耗时 `6.16s`）：`VideoStartupP0OptimizationTests`（52/52）、`VideoDefaultQualitySelectionTests`（39/39）、`PlaybackStartupRequestSchedulingTests`（31/31）、`AVPlayerStartupPathOptimizationExperimentTests`（21/21）、`HLSPlaybackTransferSchedulerTests`（21/21）、`PlaybackRecoveryCoordinatorTests`（15/15）、`PlayerSpeedBoostPolicyTests`（12/12）、`RealDeviceTop3OptimizationsTests`（10/10）、`P0PerformanceAndDiagnosticsTests`（10/10）、`ActivePlaybackCoordinatorTests`（9/9）、`StartupResumeSeekOwnershipTests`（4/4）、`BiliAPIClientPlaybackStartupRaceTests`（1/1）。
+  - **真机 Release 构建与无线安装**（`RCe2027`，`iPhone 18 Pro Max`，`00008160-001C311028434036`）：无签名 Release `iphoneos` 编译通过（`BUILD_EXIT=0`），使用 `~/Desktop/18pm证书`（`G933USCY46`）保留包名 `nsk-1695.v-team.cn` 重签校验通过并原地无线安装拉起 `cilicili 2.2.3 (1126)`。
+- **真机验收结果（本轮蜂窝起播专项优化收口）**（`RCe2027`，**蜂窝网络**，纯 `1126` 样本 `n=24` = 点播 `23` + 直播 `1`）：
+  - **关键指标全线达标并较 `1123` 大幅跃升**：`详情加载` **23/23 全 `0ms`**；`PlayURL` P50 **`2ms`** / P90 `173ms` / 均值 `49ms`（含 1 条直播 `liveV2` `522ms`）；**`播放器 Prepare` P50 骤降至 `6ms`（较 `1123` `168ms` `-96%`）、P90 `275ms`（`-75%`）、均值 `65ms`（`-79%`）、最慢仅 `281ms`（`-84%`）**；`Prepare → 首帧` P50 `313ms` / P90 `517ms`；**`总首帧` P50 `408ms` / P90 `720ms`（较 `1123` `1320ms` `-45%`，23 条点播中 21 条低于 `720ms`）**；动态 SWR **`100% (2/2)`**。
+  - **`VideoPlaybackStandbyPool` 同视频失配与驱逐双清零**：`启动=15`、**`命中=15`（启动后 100% 命中）**、`不匹配=0`、`驱逐=0`、`过期=0`、`跳过=0`（总命中率 `60%`，余 `10` 次为未触发按压的快点空池）。
+  - **后续按需可选观察项（已收口，暂不额外改动）**：单条 `q116` 60fps AV1 超大首片/偶发单节点卡顿长尾（`1831ms`）及报告中偶发未归一化的 `av01.*` 原始编解码串展示。
+
+### 本轮更新（2026-12-22：统一 `prebuildPlayableManifest` 选流消除蜂窝 `RoutePlan` 失配 + 扩容正常蜂窝/相关推荐 `RoutePlan` 覆盖 + 滑屏释放 `260ms` 自动回收误触 `Standby` 并拆分不匹配统计 + 正常蜂窝起播对冲收紧至 `220ms`，Build 1125）
+- **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1125`。
+- **Build `1124` 真机实测基线**（`RCe2027`，**蜂窝网络**，`n=21`）：`详情加载` 21/21 全 `0ms`；`PlayURL` P50 `1ms` / 均值 `56ms`（较 `1123` `-71%`）/ 最慢 `351ms`（`-72%`，零 `[network]`）；`Prepare` P90 `424ms`（`-61%`）/ 最慢 `646ms`（`-63%`），已实测跑通 `1ms / 3ms` 同步建桥且样本数对齐 `21/21`；`总首帧` P90 `919ms`（`-30%`）/ 最慢 `1125ms`（`-48%`）；动态 SWR `100% (2/2)`。同时暴露三处剩余空间：① `StandbyPool` 出现 `命中=6 / 空=5 / 不匹配=10 / 驱逐=0 / 启动=16`（滑屏触碰触发 `isPressed` 后释放未回收，叠加跨/同视频不匹配未拆分统计）；② 部分 `[cache]` 样本 `Prepare` 仍为 `343–424ms`（`prebuildPlayableManifest` 选流与详情页蜂窝低帧率优先分歧，且蜂窝 `.routePlanOnly` 额度在 21 次连续点播中触顶、相关推荐未开）；③ `Prepare → 首帧` 升为主耗时（`P90=555ms / 最慢=731ms`）。
+- **已实现改动**：
+  1. **统一 `VideoPreloadCenter` 预建选流与详情页/Standby 单一真相源**（`bili/Sources/Utilities/PerformanceServices.swift`）：
+     - `prebuildPlayableManifest` 与 `warmStartupPackets` 统一改为调用 `VideoPlaybackStandbyPool.selectDefaultVariant(from:preferredQuality:cdnPreference:)`，消除蜂窝 60fps/30fps 共存稿件预建错流导致的 `RoutePlan` 缓存键失配。
+  2. **扩容正常蜂窝轻量 `.routePlanOnly`（仅 ~6–10 KB `init+sidx`，零 `seg-0`）与相关推荐覆盖**（`bili/Sources/Features/Home/HomeFeedPreload.swift`、`bili/Sources/Features/Dynamic/DynamicViewModel.swift`、`bili/Sources/Features/VideoDetail/VideoDetailRelatedSectionAndActions.swift`）：
+     - 严格维持 `LocalHLSBridge.allowsCellularStartupTailRescue(environment:)` 门控（低数据/省电/高温仍为 `0`）：首页启动预热前 `4` 卡、稳定视口单批 `3 → 4` 卡（每流上限 `12 → 28`）；动态视口单停顿 `2 → 4` 卡（每流上限 `10 → 20`）；新增 `VideoNextPlaybackPreloadPolicy.shouldWarmRelatedRoutePlan(at:environment:)`，首帧健康缓冲后为前 `2` 条相关推荐在 Wi-Fi 与正常蜂窝下预建 `.routePlanOnly`。
+  3. **滑屏释放 `260ms` 自动回收误触 `Standby` 并拆分不匹配诊断口径**（`bili/Sources/Features/Player/VideoPlaybackStandbyPool.swift`、`bili/Sources/Utilities/StartupAccelerationMetrics.swift`、`bili/Sources/Features/Home/HomeFeedCards.swift`、`bili/Sources/Features/Dynamic/DynamicWaterfallFeedView.swift`、`bili/Sources/App/AppLinkRouter.swift`）：
+     - `Entry` 记录 `trigger`，新增 `scheduleAbandonedPressCleanup(forBVID:graceNanoseconds:)`（默认 `260ms` 宽限期，正常点按在 `consume` 中取消清理不受影响，滑屏误触在 `isPressed` 释放 `260ms` 后自动停播清空，不再浪费蜂窝连接或污染下次点播）；同步接入首页 `PressPreloadButtonStyle`、动态 `DynamicWaterfallCardPressStyle` 与全局 `VideoRoutePrewarmButtonStyle`。
+     - `StartupStandbyStats` 拆出 `missOtherVideo`（跨视频）、`missVariantMismatch`（同视频）与 `pressCancelled`（滑屏回收），报告行输出 `不匹配=N(跨视频X/同视频Y)` 与 `滑屏回收=Z`。
+  4. **收紧正常蜂窝起播/Seek 对冲延迟至 `220ms`**（`bili/Sources/Features/Player/AVPlayerHLSBridgeEngine.swift`、`bili/Sources/Features/Player/HLSPlaybackTransferScheduler.swift`）：
+     - 正常蜂窝 `startupHedgeDelayNanoseconds` 与 `HLSTransferPaceMeter.adaptiveHedgeDelayNanoseconds` 起播/Seek 地板由 `320ms` 收紧至 `220ms`（省电/温控蜂窝、受限网络及播中稳态维持 `520ms / 620ms` 不变）。
+  5. **更新并新增回归单元测试**（`biliTests/VideoStartupP0OptimizationTests.swift`、`biliTests/HLSPlaybackTransferSchedulerTests.swift`、`biliTests/P0PerformanceAndDiagnosticsTests.swift`）：
+     - 同步蜂窝 `RoutePlan` 扩容与 `220ms` 对冲断言，扩展 `StartupAccelerationMetricsStore` 拆分不匹配与滑屏回收断言，新增 `testStandbyPoolAbandonedPressCleanupReclaimsScrollTouchWithoutAffectingNextTrigger`。
+- **已验证结果**（共享 `Xcode-27` 缓存）：
+  - **单元测试**（`iPhone Duo`，iOS 27.1，`04780036-FD65-4893-BEC1-1401DD821C06`，串行无克隆；本机 `iOS 27.0` 运行时当前为 `Unavailable`）：12 组共 **224/224 PASSED**（`TEST_EXIT=0`，`** TEST SUCCEEDED **`，耗时 `5.62s`）：`VideoStartupP0OptimizationTests`（51/51）、`VideoDefaultQualitySelectionTests`（39/39）、`PlaybackStartupRequestSchedulingTests`（31/31）、`AVPlayerStartupPathOptimizationExperimentTests`（21/21）、`HLSPlaybackTransferSchedulerTests`（21/21）、`PlaybackRecoveryCoordinatorTests`（15/15）、`PlayerSpeedBoostPolicyTests`（12/12）、`RealDeviceTop3OptimizationsTests`（10/10）、`P0PerformanceAndDiagnosticsTests`（10/10）、`ActivePlaybackCoordinatorTests`（9/9）、`StartupResumeSeekOwnershipTests`（4/4）、`BiliAPIClientPlaybackStartupRaceTests`（1/1）。
+  - **真机 Release 构建与无线安装**（`RCe2027`，`iPhone 18 Pro Max`，`00008160-001C311028434036`）：无签名 Release `iphoneos` 编译通过（`BUILD_EXIT=0`），使用 `~/Desktop/18pm证书`（`G933USCY46`）保留包名 `nsk-1695.v-team.cn` 重签并通过校验，原地无线安装并拉起 `cilicili 2.2.3 (1125)`。
+- **待设备验收**：Build `1125` 自动隔离 `1124` 旧样本，请在真机 `RCe2027` **蜂窝网络**下复测 15–20 次连续起播，重点核查：① `Prepare P50` 是否由 `246ms` 大幅回落至个位数/几十毫秒、`343–424ms [cache]` 失配是否消除；② `Standby` 报告中的 `滑屏回收` 与 `不匹配(跨视频/同视频)` 分布变化；③ `Prepare → 首帧` 与 `总首帧 P50 / P90` 是否进一步收敛。
+
+### 本轮更新（2026-12-22：正常蜂窝放开极轻量 `.routePlanOnly` 激活零 `await` 同步 HLS 建桥 + 根治 `Standby` 跨视频残留抢带宽与按压双路 `init+sidx/seg-0` 踩踏，Build 1124）
+- **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1124`。
+- **已实现改动**（针对 Build `1123` 真机 `RCe2027` **蜂窝网络**实测报告 `n=20`：`详情加载` 19/19 全 `0ms`、`PlayURL P50=4ms`、`总首帧 P50=447ms`，但 `Prepare P50=168ms / P90=1080ms / 最慢=1760ms`、`总首帧 P90=1320ms / 最慢=2166ms`、`Standby 命中率=54% (命中=7 空=2 不匹配=4 驱逐=4 启动=12)`。源码定位 4 处根因：① 首页/动态在蜂窝下完全关闭 `.routePlanOnly`，导致 Build `1123` 零 `await` 同步建桥在蜂窝命中率为 `0%`；② 按压 `[cache]` 卡片同时派发 `beginFocusedPlaybackPreload(.full)`（含 `buildsBridge + warmStartupPackets`）与同步 `Standby` `engine.prepare()`，且 `HLSBridgeRoutePlanCache / HLSRenditionCache` 硬编码 `pendingJoinTimeout = 260ms`，在蜂窝冷 RTT 下引发重复 `rescueTask` 与 `seg-0` 抢带宽；③ `VideoPlaybackStandbyPool.consume` 遇到跨视频旧 `entry`（滑屏误触残留）仅记 `不匹配` 却未 `stop` 清空，持续后台占蜂窝连接直至下次按压才被 `驱逐`；④ `Standby` 提前完成 `prepare` 未记录 `prepareElapsedMilliseconds / .prepareReturned`，漏计最快 3 次命中导致 `Prepare n=17 < 20`）：
+  1. **根治 `Standby` 跨视频不匹配残留与按压双路媒体预热踩踏**（`bili/Sources/Features/Player/VideoPlaybackStandbyPool.swift`、`bili/Sources/Features/Home/HomeFeedPreload.swift`、`bili/Sources/App/RootTabView.swift`）：
+     - `VideoPlaybackStandbyPool.consume` 在任意不匹配分支（含跨视频残留 `current.bvid != bvid`）一律立即 `stop(reason: .replacedByAnotherPlayer)` 并清空 `entry`，杜绝后台残留播放器抢占前台蜂窝链路；
+     - 抽取 `prewarmSynchronouslyIfCached(...) -> Bool` 供首页与全局路由按压预热优先调用：命中同步 `Standby` 时将随行 `beginFocusedPlaybackPreload` 设为 `warmsMedia: false`，消除重复 `buildsBridge + warmStartupPackets` 并发踩踏；未命中同步 `Standby` 时保守网络（蜂窝）按压预热改走 `.routePlanOnly` 避免双下 `seg-0`。
+  2. **按网络类型适配 `HLSRenditionCache / HLSBridgeRoutePlanCache` `pendingJoinTimeout`**（`bili/Sources/Features/Player/AVPlayerHLSBridgeEngine.swift`）：
+     - 新增 `HLSCachePendingWaiter.pendingJoinTimeoutNanoseconds(for:)`：Wi-Fi 维持 `260ms`、未知 `420ms`、蜂窝放宽至 `700ms`、受限网络 `900ms`，避免蜂窝正常冷建连在 `260ms` 触发假超时重复 `rescueTask`。
+  3. **正常蜂窝放开极轻量 `.routePlanOnly`（仅 ~6–10 KB `init+sidx`，零 `seg-0` 媒体字节）激活零 `await` 同步 HLS 建桥**（`bili/Sources/Features/Home/HomeFeedPreload.swift`、`bili/Sources/Features/Dynamic/DynamicViewModel.swift`）：
+     - 严格由 `LocalHLSBridge.allowsCellularStartupTailRescue(environment:)` 门控（低数据模式 `.constrained`、省电模式、高温降频维持 `0`）：首页启动预热前 `3` 卡与稳定视口单批 `3` 卡（每流上限 `12` 卡）、动态视口单停顿 `2` 卡（每流上限 `10` 卡）允许预建 `.routePlanOnly`，预暖 `HLSBridgeRoutePlanCache` 与共享回环监听端口，让蜂窝 `[cache]` 点击同样走 `0ms` 同步建桥。
+  4. **补齐 `Standby` 命中 `Prepare` 统计口径**（`bili/Sources/Features/Player/PlayerStateViewModel.swift`）：
+     - `prepareForStandbyPrewarm` 同步与异步完成分支均写入 `prepareElapsedMilliseconds`，`promoteFromStandbyPrewarm` 在 `engine.hasMedia == true` 时补记 `.prepareReturned`，确保最快 `Standby` 命中全部计入 `Prepare` 样本。
+  5. **更新并新增回归单测**（`biliTests/VideoStartupP0OptimizationTests.swift`）：
+     - 同步首页/动态正常蜂窝与受限/省电边界断言；新增 `testStandbyPoolConsumeStopsAndClearsStaleCrossVideoEntryOnMismatch` 与 `testHLSCachePendingJoinTimeoutAdaptsToCellularAndConstrainedNetworks`。
+- **已验证结果**（共享 `Xcode-27` 缓存）：
+  - **单元测试**（`iPhone Duo`，iOS 27.1，`04780036-FD65-4893-BEC1-1401DD821C06`，串行无克隆；本机 `iOS 27.0` 运行时当前标记为 `Unavailable`）：12 组共 **223/223 PASSED**（`TEST_EXIT=0`，`** TEST SUCCEEDED **`，耗时 `5.33s`）：`VideoStartupP0OptimizationTests`（50/50）、`VideoDefaultQualitySelectionTests`（39/39）、`PlaybackStartupRequestSchedulingTests`（31/31）、`AVPlayerStartupPathOptimizationExperimentTests`（21/21）、`HLSPlaybackTransferSchedulerTests`（21/21）、`PlaybackRecoveryCoordinatorTests`（15/15）、`PlayerSpeedBoostPolicyTests`（12/12）、`RealDeviceTop3OptimizationsTests`（10/10）、`P0PerformanceAndDiagnosticsTests`（10/10）、`ActivePlaybackCoordinatorTests`（9/9）、`StartupResumeSeekOwnershipTests`（4/4）、`BiliAPIClientPlaybackStartupRaceTests`（1/1）。
+  - **真机 Release 构建与无线安装**（`RCe2027`，`iPhone 18 Pro Max`，`00008160-001C311028434036`）：无签名 Release `iphoneos` 编译通过（`BUILD_EXIT=0`），使用 `~/Desktop/18pm证书`（`G933USCY46`）保留包名 `nsk-1695.v-team.cn` 重签并通过 `codesign` 校验，原地无线安装并拉起 `cilicili 2.2.3 (1124)`。
+- **待设备验收**：Build `1124` 启动自动隔离 `1123` 旧样本，请在真机 `RCe2027` **蜂窝网络**下正常浏览首页与动态并连续点播 15–20 个视频，重点核查：① `Prepare P50` 是否从 `168ms` 大幅回落至个位数/几十毫秒、`Prepare P90` 与最慢长尾（原 `1080ms / 1760ms`）是否显著收敛；② `Standby` 跨视频不匹配残留清空后，整体 `总首帧 P90` 与 `Standby` 命中率是否改善；③ `Prepare` 样本数是否与 `播放器首帧` 对齐。
+
+### 本轮更新（2026-12-22：新增零 `await` 同步 HLS 桥接挂载削掉 `156ms Prepare` 推页动画阻塞 + 补齐竖屏路由 `t=0ms` 详情预热消灭 `166ms` `开→详` 缝隙 + 首页首屏扩容与屏下前瞻预载，Build 1123）
+- **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1123`。
+- **已实现改动**（针对 Build `1122` 纯净 `n=16` 真机实测数据：`总首帧 P90` 已从 `735ms` 压至 **`649ms`**、16 次起播最慢仅 **`765ms`**、`播放器首帧` 最慢仅 **`461ms`** 且最慢 5 条零 `[cache]` 样本，但深度解剖仍锁定三处决定性瓶颈：① `PlayURL P50 = 4ms [cache]` 样本在 `ScrollView` 快速点按未经过 `isPressed`（`Standby 空=7`）时，`PlayerStateViewModel.prepareMediaAndPlay()` 先记录 `.prepareRequested` 再把 `Task { try await engine.prepare(...) }` 排入 `@MainActor` 队尾，被紧随其后的 `withAnimation(.smooth(duration: 0.30), push)` 推页构建硬挡 `~156ms`（导致 `[cache]` 样本 `Prepare P50 = 156ms`，反比推页后异步落地的 `[pendingCache]` `27–61ms` 更慢），且推页期间 `surfaceView == nil` 导致 `canActivatePlayback()` 返回 `false`、未提前调用 `engine.play()` 拉取 `seg-0`；② 竖屏单视频/竖屏流走 `PortraitFeedRoute` 入栈，`RootTabView.openVideoPayload` 的 `route is VideoItem` 与 `VideoDetailView` 的 `portraitFeed == nil` 将其排除在 `VideoDetailLaunchPreheater` 之外，导致 `深圳地铁12号线` 仍出现 `缝隙(开→详=166ms)`；③ 首页首屏仅预载前 `3` 张且滚动停顿不预载屏下相邻卡片，用户半屏滑动即点仍落入 `181–416ms [pendingCache]`）：
+  1. **零 `await` 同步 HLS 桥接挂载 + 推页期息屏静音预滚（Offscreen Muted Preroll）**（`bili/Sources/Features/Player/PlayerRenderingEngine.swift`、`bili/Sources/Features/Player/BiliHLSManifestBuilder.swift`、`bili/Sources/Features/Player/AVPlayerHLSBridgeEngine.swift`、`bili/Sources/Features/Player/PlayerStateViewModel.swift`）：
+     - `HLSBridgeRoutePlanCache` 新增 `OSAllocatedUnfairLock` 同步读镜面 `peek(for:)`，并在 `LocalHLSBridge.prebuildRoutePlan` 预建阶段提前唤醒共享回环监听端口 `LocalHLSSharedListenerHub.shared.prewarm()`；
+     - `LocalHLSSharedListenerHub` / `LocalHLSProxyServer` / `LocalHLSBridge` / `BiliHLSManifestBuilder` / `AVPlayerHLSBridgeEngine` 打通全同步快路径 `prepareSynchronouslyIfPossible(source:)`：当 `RoutePlan` 已缓存且共享代理端口已就绪时，在 `t = 0ms` 同一同步调用栈内直接完成会话注册、内存渲染 `master.m3u8` 与 `player.replaceCurrentItem(with: item)`（零 `await`，`Prepare` 从 `156ms` 压至 `~1–3ms`）；
+     - `PlayerStateViewModel.prepareMediaAndPlay()` 在 `t = 0ms` 同步完成 `replaceCurrentItem` 挂载，让 CoreMedia、`LocalHLSBridge` 首片投机预取与 VideoToolbox 在 `150ms+` 推页过渡期内后台并发拉取 `m3u8 + init + seg-0` 并预解第 0 帧至 `.readyToPlay`（不提前调用 `engine.play()` 偷跑时间轴或抢占 `AVAudioSession`），待 `attachSurface` 挂载瞬间零 `Task.yield()` 同步触发 `startPreparedPlayback()`；同时对 `0s` 从头起播样本延后 `startStartupMediaWarmup` 至首帧之后，避免双抢 `seg-0` 带宽。
+  2. **打通 `PortraitFeedRoute` 推页前 `t = 0ms` 详情预热，根除竖屏稿件 `166ms` `开→详` 缝隙**（`bili/Sources/App/RootTabView.swift`、`bili/Sources/Features/VideoDetail/VideoDetailView.swift`、`bili/Sources/Features/VideoDetail/VideoDetailViewModel.swift`）：
+     - `RootTabView.openVideoPayload` 将 `PortraitFeedRoute` 纳入 `VideoDetailLaunchPreheater.preheat(..., portraitFeed:)`，在预热构造阶段一步同步绑定 `portraitFeed` 与 `portraitFeedTopToolbarModel`（避免首帧渲染状态闪烁），并放开 `VideoDetailView` 的 `canClaimPreheated` 与 `VideoDetailViewModelHolder.configure` 幂等绑定，彻底消灭竖屏视频推页阻塞缝隙。
+  3. **首页首屏扩容 + 屏下 `4` 卡前瞻预载 + 动态首屏提速，将 `[pendingCache]` 转化为 `[cache]`**（`bili/Sources/Features/Home/HomeFeedPreload.swift`、`bili/Sources/Features/Home/HomeView.swift`、`bili/Sources/Features/Dynamic/DynamicViewModel.swift`）：
+     - 首页首屏启动预载数从 Wi-Fi `3 → 6` 张 / 正常蜂窝 `2 → 4` 张（步进 `80ms → 40ms`）；
+     - 首页稳定视口单批上限提升至 Wi-Fi `6 → 8` 张（每批 `.routePlanOnly` `4 → 6` 张），并在当前可见卡片均已预热后自动向屏下前瞻预热紧邻的 `4` 张卡片（`maxVisibleIndex + 1 ... +4`）；动态页首屏流预热启动延迟从 `0.45s` 收紧至 `0.15s`。
+  4. **同步并新增回归单测**（`biliTests/VideoStartupP0OptimizationTests.swift`）：
+     - 新增 `testPortraitFeedLaunchPreheaterBindsPortraitFeedBeforeFirstRender` 与 `testSynchronousHLSBridgePrepareInstallsPlayerItemInZeroAwaitsWhenRoutePlanAndListenerWarm`（基于 `DeterministicDASHPlaybackFixture` 实测零 `await` 同步挂载 `AVPlayerItem`）。
+- **已验证结果**（共享 `Xcode-27` 缓存）：
+  - **单元测试**（`iPhone Duo`，iOS 27.1，`04780036-FD65-4893-BEC1-1401DD821C06`，串行无克隆）：12 组共 **221/221 PASSED**（`TEST_EXIT=0`，`** TEST SUCCEEDED **`，耗时 `5.12s`）：`VideoStartupP0OptimizationTests`（48/48）、`VideoDefaultQualitySelectionTests`（39/39）、`PlaybackStartupRequestSchedulingTests`（31/31）、`AVPlayerStartupPathOptimizationExperimentTests`（21/21）、`HLSPlaybackTransferSchedulerTests`（21/21）、`PlaybackRecoveryCoordinatorTests`（15/15）、`PlayerSpeedBoostPolicyTests`（12/12）、`RealDeviceTop3OptimizationsTests`（10/10）、`P0PerformanceAndDiagnosticsTests`（10/10）、`ActivePlaybackCoordinatorTests`（9/9）、`StartupResumeSeekOwnershipTests`（4/4）、`BiliAPIClientPlaybackStartupRaceTests`（1/1）。
+  - **真机 Release 构建与无线安装**（`RCe2027`，`iPhone 18 Pro Max`，`00008160-001C311028434036`）：无签名 Release `iphoneos` 编译通过（`BUILD_EXIT=0`），使用 `~/Desktop/18pm证书`（`G933USCY46`）保留包名 `nsk-1695.v-team.cn` 重签并通过 `codesign --verify --deep --strict` 校验，原地无线安装并拉起 `cilicili 2.2.3 (1123)`。
+- **待设备验收**：Build `1123` 首次启动自动隔离 `1122` 旧样本，在真机 `RCe2027` 连续播放 10–15 个首页（含竖屏视频）与动态视频，重点核查：① `播放器 Prepare P50` 是否从 `156ms` 大幅跌落至个位数/几十毫秒；② 竖屏视频 `缝隙(开→详=166ms)` 是否彻底清零；③ 首页前瞻预载启用后 `PlayURL [cache]` 占比是否进一步提升、`总首帧 P50 / P90` 是否继续突破新低。
+
+### 本轮更新（2026-12-22：按下瞬间 `0ms` 同步激活 `Standby` 预解码消灭快点空池 + Wi-Fi 视口 4 卡轻量 `RoutePlan` 预建压降 `Prepare` 222ms + 动态页并发解耦与无 `cid` 推页前离主线程抢跑，Build 1122）
+- **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1122`。
+- **已实现改动**（针对 Build `1121` 纯净 `n=16` 真机实测数据：虽然 `PlayURL P50` 已骤降至 **`4ms`**、`Prepare → 首帧 P90` 压至 **`191ms`**、`总首帧 P50` 首次突破至 **`439ms`**（`P90 = 735ms`），但精确拆解仍锁定四处下探空间：① `[cache]` 命中样本在 `ScrollView` 快速点击时，`isPressed` 异步派发 `StandbyPool.prepareTask` 尚未跨 actor 落地，`beginFastStartLaunchSynchronously` 已在同一事件循环抢先执行 `consume`，导致 8 次 `[cache]` 命中全部记作 `Standby 空=8`；② 首页与动态每停顿仅第 `1` 张卡预建 `.routePlanOnly`（仅 `~6KB` `init+sidx`），其余 83% 视口卡片即使命中 `PlayURL = 2ms [cache]` 仍需在 `prepare()` 时临时冷连 CDN 拉取 `init+sidx`，拖出 `Prepare P50 = 222ms / P90 = 326ms / 最慢 = 382ms`；③ 首页 `250ms + 5×120ms` 步进与动态页 `while` 循环串行 `await detail` 加 `150ms` 步进（第 4 张卡需 `1.3s`），导致用户 0.5–0.9s 内点击仍落入 `182–385ms [pendingCache]`；④ 无 `cid` 未命中缓存卡片在 `beginFastStartLaunchSynchronously` 退回 `@MainActor` `Task { await load() }`，被推页布局硬挡 `174ms` 并重复写入 `.detailLoadStart` 形成 `缝隙(开→详=174ms)`）：
+  1. **按下瞬间 `0ms` 同步创建 `Standby` 预解码实例，根治同帧快点空池**（`bili/Sources/Features/Player/VideoPlaybackStandbyPool.swift`）：
+     - `prewarmOnPress` 直接复用 `VideoPreloadCenter` 同步内存镜面（`peekCachedDetail` + `peekStartupPlayURL`）：当目标卡片 `PlayURL` 已在内存 `[cache]` 时，不再创建跨 actor 异步 `prepareTask`，而在手指触下 `t = 0ms` 当场同步创建 `PlayerStateViewModel`、启动 `prepareForStandbyPrewarm(priority: .userInitiated)` 并写入 `entry`，彻底消除同事件循环快点抢跑导致的 `空=8` 未命中。
+  2. **Wi-Fi 视口前 `4` 张卡轻量 `.routePlanOnly`（`~6KB` `init+sidx`）预建与滚动停顿加速**（`bili/Sources/Features/Home/HomeFeedPreload.swift`、`bili/Sources/Features/Dynamic/DynamicViewModel.swift`、`bili/Sources/Utilities/PerformanceServices.swift`）：
+     - 在列表静止且无活跃播放（`!isPaused && !isActivePlaybackRunning`）的前提下，将 Wi-Fi 视口单次停顿 `.routePlanOnly` 覆盖数由 `1 → 4` 张（零 `seg-0` 媒体字节、零本地代理端口，单卡仅 `~6KB` `init+sidx` 并顺带预热最快 CDN 节点的 TLS/HTTP2 连接；首页上限 `6 → 36`、动态上限 `12 → 24`，蜂窝维持 `0` 媒体字节），移除人为 `80–120ms` `mediaWarmupDelay`；
+     - 将首页/动态停顿防抖从 `250/260ms` 收紧至 Wi-Fi `160ms` / 蜂窝 `200ms`，首页卡片步进从 `120ms → 45ms`；动态页 `scheduleVisibleDetailPrewarm` 改为 `withTaskGroup` 并发解耦（保留 `60ms` 发包间隔但不再串行阻塞等待上一张卡 `detail` HTTP 返回），将 4 张可见动态卡就绪时间从 `~1300ms` 压缩至 `~450ms`；`VideoPreloadCenter.maxConcurrentPreloads` 微调至 `5`。
+  3. **消除无 `cid` 卡片推页 `174ms` 阻塞与重复 `.detailLoadStart`**（`bili/Sources/Features/VideoDetail/VideoDetailViewModel.swift`）：
+     - `beginFastStartLaunchSynchronously` 在无 `cid` 未命中同步缓存时，于 `t = 0ms` 推页前立即以 `Task.detached(priority: .userInitiated)` 离主线程并发预取 `detail` 与 `webpagePlayInfo`，与 `NavigationStack` 推页动画完全重叠；
+     - `load()` 仅在 `detailLoadStartTime == nil` 时记录 `.detailLoadStart`，杜绝推页结束后二次写入 `.detailLoadStart` 冲掉时间线产生假 `开→详` 缝隙。
+  4. **同步并新增回归单测**（`biliTests/VideoStartupP0OptimizationTests.swift`）：
+     - 同步首页/动态预热策略断言，并新增 `testSynchronousStandbyPrewarmOnPressHitsSameTickConsume` 验证零 `await` 同帧 `prewarmOnPress -> consume` 100% 同步命中。
+- **已验证结果**（共享 `Xcode-27` 缓存）：
+  - **单元测试**（`iPhone Duo`，iOS 27.1，`04780036-FD65-4893-BEC1-1401DD821C06`，串行无克隆）：12 组共 **219/219 PASSED**（`TEST_EXIT=0`，`** TEST SUCCEEDED **`）。
+  - **真机 Release 构建与无线安装**（`RCe2027`，`iPhone 18 Pro Max`，`00008160-001C311028434036`）：无签名 Release `iphoneos` 编译通过（`BUILD_EXIT=0`），使用 `~/Desktop/18pm证书`（`G933USCY46`）保留包名 `nsk-1695.v-team.cn` 重签并通过 `codesign --verify --deep --strict` 校验，原地无线安装并拉起 `cilicili 2.2.3 (1122)`。
+- **真机实测结果**（`RCe2027`，**Wi-Fi**，纯 `1122` 样本 `n=16`）：`总首帧 P90` 从 `735ms` 进一步下探至 **`649ms`**（`P50 = 456ms`，均值 `510ms`），**16 次起播最慢仅 `765ms`**（彻底消灭 `>1s` 样本），`播放器首帧` 16 次最慢仅 `461ms`（`P90 = 456ms`），`PlayURL P50 = 4ms`，`Standby` 命中率提升至 `56%` 且最慢 5 条零 `[cache]` 样本；同时暴露出未走 `Standby` 的 `[cache]` 样本 `Prepare` 被推页动画阻塞 `156ms`、竖屏路由 `PortraitFeedRoute` 漏预热产生 `缝隙(开→详=166ms)` 及半屏快滑点按落入 `[pendingCache]` 三处剩余空间，均已转入 Build `1123` 优化。
+
+### 本轮更新（2026-12-22：根治受限高码率稿件 `PlayURL` `2458ms` 四级串行回退与缓存拒收 + 收紧首片 `seg-0` 慢 CDN 切换及修复蜂窝 `520ms` 地板钳制 + 跨构建统计自动隔离，Build 1121）
+- **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1121`。
+- **已实现改动**（针对 Build `1120` 真机实测 `n=25` 拆解出的三大精确长尾问题：剔除跨构建继承的 13 条 Build `1119` 历史样本后，Build `1120` 新增 12 条样本中常规 10 条总首帧均值已压至 **`409.8ms`** 且零 `[cache]` 慢样本，但暴露出：① `松下GX85` 等最高仅下发 `q80` 但 `accept_quality` 仍挂有 `112` 档位的稿件串行跑满二次 `qn=80` WBI 救援、丢弃首包 `q80` 结果、串行等待网页抓取再硬等 `650ms` 全量回退超时，且预热缓存因 `shouldRefetchForPreferredQuality` 未记录已求证画质上限而被前台拒收重拉，拖出 `PlayURL = 2458ms`；② `雨果` 等遭遇慢 CDN 首片卡顿的样本因 Wi-Fi 起播静默超时达 `1.5s`、`seg-0` 对冲延迟 `260ms`，且 `HLSTransferPaceMeter.adaptiveHedgeDelayNanoseconds` 中 `case .cellular: floorMs = 520` 将 Build `1116` 的 `320ms` 蜂窝对冲静默钳回 `520ms`，拖出 `Prepare → 首帧 = 1241ms`；③ `PlayerPerformanceStore` 跨构建升级未隔离历史持久化会话，把 Build `1119` 的 `3598ms / 2056ms / 2003ms` 混入 Build `1120` 报告）：
+  1. **短路受限高码率稿件四级串行回退并打通 `verifiedUnavailableAboveQuality` 预热缓存闭环**（`bili/Sources/Models/BiliModels.swift`、`bili/Sources/Services/BiliAPIClient+VideoPlayback.swift`、`bili/Sources/Utilities/PlaybackEnvironment.swift`）：
+     - 新增 `BiliAPIClient.shouldRunPiliPlusCompatibilityRescueQuery(after:rescueQuality:)`：当首轮 `qn=112` WBI 请求已返回可播 `q80` DASH（`fallbackQuality >= rescueQuality`）时，直接跳过必败的第二次 `qn=80` WBI 请求（省去约 `350ms` 串行 RTT），且不将具备可播 DASH 的稿件误写入 `.webpageOnly` 路由黑名单；
+     - `startupPlayURLAttempt` 捕获携带可播 `fallbackData` 的 `TargetQualityUnavailableError` 时保留 WBI 首包可播流候选而非置 `nil`；当 `.wbi` 与 `.webpage` 双独立权威链路均确认当前会话最高可播画质 `< requestedQuality` 时，当场打标 `withVerifiedUnavailableAboveQuality(ceiling)` 并以 `isVerifiedUnavailablePreferredFallback = true` 即刻返回，彻底跳过第 4 级全量回退请求（同时将 `PlayableFallbackDeadlineExperiment.fullFallbackGraceNanoseconds` 从 `650ms` 收紧至 `280ms`）；
+     - `PlayURLData` 新增客户端元数据 `verifiedUnavailableAboveQuality` 并在 `shouldRefetchForPreferredQuality`、`fetchPlayURLWithPendingRequest` 中识别该已求证画质天花板，使预热阶段已双路求证封顶 `q80` 的稿件在点按时直接 `0ms` 同步命中 `VideoPreloadCenter` `[cache]`，不再被误判缺失而前台重拉。
+  2. **加速首片 `seg-0` 慢 CDN 切换并解除正常蜂窝 `520ms` 对冲地板误钳制**（`bili/Sources/Features/Player/HLSPlaybackTransferScheduler.swift`、`bili/Sources/Features/Player/AVPlayerHLSBridgeEngine.swift`）：
+     - 将 Wi-Fi `LocalHLSProxyServer.startupHedgeDelayNanoseconds` 从 `260ms` 收紧至 `190ms`（正常快节点零额外流量，慢节点提早 `70ms` 对冲）；
+     - 修复 `HLSTransferPaceMeter.adaptiveHedgeDelayNanoseconds` 中 `case .cellular` 硬编码 `floorMs = 520` 的钳制缺陷：正常蜂窝起播/Seek 使用 `320ms` 地板（省电/温控蜂窝与播中稳态维持 `520ms`），使 Build `1116` 的 `320ms` 蜂窝起播对冲真正生效；
+     - 在 `isStartupPending && hasAlternateSource`（非省电/非温控且存在备用 CDN）时，将零字节静默卡死切源窗口从 Wi-Fi `1.5s` / 蜂窝 `2.2s` 收紧至 **`0.85s` / `1.35s`**（单源无备线与播中 Seek 维持原阈值不变），直接砍半慢 CDN 首片卡顿长尾。
+  3. **`PlayerPerformanceStore` 跨构建持久化会话自动隔离**（`bili/Sources/Features/Player/PlayerRenderingEngine.swift`）：
+     - 新增 `persistedSessionsBuildKey`（`cc.bili.player.performance.sessions.build.v1`）与 `PlayerPerformanceStore.shouldAcceptPersistedSessions(persistedBuildVersion:currentBuildVersion:)`：应用启动加载持久化性能会话时自动比对 `CFBundleVersion`，跨构建升级（含从无构建标记的 Build `1120` 升级至 `1121`）自动清空旧构建历史会话，同构建重启正常保留，无需每次手动重置统计。
+  4. **同步并新增回归单元测试**（`biliTests/VideoDefaultQualitySelectionTests.swift`、`biliTests/HLSPlaybackTransferSchedulerTests.swift`、`biliTests/VideoStartupP0OptimizationTests.swift`）：
+     - 新增 `testPiliPlusCompatibilityRescueSkipsRedundantQ80QueryWhenBaseAlreadyReturnedPlayableQ80`、`testCrossBuildPerformanceSessionIsolationAndVerifiedCeilingPreloadHit`，并扩展 `HLSPlaybackTransferSchedulerTests` 覆盖正常蜂窝 `320ms` 对冲地板与 `0.85s / 1.35s` 起播切源断言。
+- **已验证结果**（共享 `Xcode-27` 缓存）：
+  - **单元测试**（`iPhone Duo`，iOS 27.1，`04780036-FD65-4893-BEC1-1401DD821C06`，串行无克隆）：12 组共 **218/218 PASSED**（`TEST_EXIT=0`，`** TEST SUCCEEDED **`，耗时 `4.43s`）：`VideoStartupP0OptimizationTests`（45/45）、`VideoDefaultQualitySelectionTests`（39/39）、`PlaybackStartupRequestSchedulingTests`（31/31）、`AVPlayerStartupPathOptimizationExperimentTests`（21/21）、`HLSPlaybackTransferSchedulerTests`（21/21）、`PlaybackRecoveryCoordinatorTests`（15/15）、`PlayerSpeedBoostPolicyTests`（12/12）、`RealDeviceTop3OptimizationsTests`（10/10）、`P0PerformanceAndDiagnosticsTests`（10/10）、`ActivePlaybackCoordinatorTests`（9/9）、`StartupResumeSeekOwnershipTests`（4/4）、`BiliAPIClientPlaybackStartupRaceTests`（1/1）。
+  - **真机 Release 构建与无线安装**（`RCe2027`，`iPhone 18 Pro Max`，`00008160-001C311028434036`）：无签名 Release `iphoneos` 编译通过（`BUILD_EXIT=0`），使用 `~/Desktop/18pm证书`（`G933USCY46`）保留包名 `nsk-1695.v-team.cn` 重签并通过 `codesign --verify --deep --strict` 校验，原地无线安装并拉起 `cilicili 2.2.3 (1121)`。
+- **真机实测结果**（`RCe2027`，**Wi-Fi**，纯 `1121` 样本 `n=16`，跨构建自动隔离首次启动即生效）：全链路指标创历史最佳——`详情加载` 16/16 全 `0ms`；`PlayURL P50 = 4ms`（`P90 = 385ms`，最慢仅 `402ms`，彻底消灭 `2458ms` 四级串行回退且最慢 5 条零 `[network]`）；`Prepare → 首帧 P50 / P90 = 99ms / 191ms`（较 `1241ms` 暴降 85%）；`播放器首帧 P50 / P90 = 330ms / 405ms`；**`总首帧 P50 = 439ms`、`P90 = 735ms`、均值 `511ms`**（最慢仅 1 条 `1018ms`）。同时暴露出同帧快点异步抢跑导致 `Standby 空=8`、非首卡未预建轻量 `RoutePlan` 导致 `Prepare P50 = 222ms`、动态页串行 `detail` 步进偏慢及无 `cid` 单条 `缝隙(开→详=174ms)` 四处剩余空间，均已转入 Build `1122` 优化。
+
+### 本轮更新（2026-12-22：新增 `0ms` 同步内存缓存直通在推页前提前建播 + 根治推页 `onDisappear` 反向触发后台预加载风暴与首帧初期带宽抢占，Build 1120）
+- **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1120`。
+- **已实现改动**（针对 Build `1119` 真机实测 `n=13` 暴露的三大精确根因：一是 `[cache]` 内存命中竟然耗时 `117–121ms`，根因是 `Task.detached` 查完缓存后 `await finishPreheatedFastStartPlayURL` 回切 `@MainActor` 被 `NavigationStack` 推页动画硬挡 `~120ms`，连带把创建播放器和 `engine.prepare()` 延后了 `120ms`；二是推页时 `HomeView` 卡片触发 `onDisappear -> recordCardDisappearance -> scheduleStableVisiblePreload`，而此时新播放器 `isPlaying` 仍为 `false`、首帧瞬间又过早释放了 `focusedPlaybackBVID`，叠加 Build `1119` 的 `defer` 续扫和双 `RoutePlan` 在后台掀起网络风暴，把 `Prepare → 首帧 P90` 从 `167ms` 拖慢至 `1247ms`（最慢 `2713ms`）；三是无 `playableFallback` 时在途 `pending` 请求在 `420ms` 超时放弃后又立即重连同一底层请求并误标为 `515–534ms [network]`）：
+  1. **新增 `VideoPreloadCenter` 同步内存快照镜面，`t = 0ms` 推页前同步直通创建并预准备播放器**（`bili/Sources/Utilities/PerformanceServices.swift`、`bili/Sources/Features/VideoDetail/VideoDetailViewModel.swift`、`bili/Sources/Features/VideoDetail/VideoDetailPlayURLActions.swift`、`bili/Sources/Features/VideoDetail/VideoDetailPlaybackRecoveryAndResume.swift`）：
+     - `VideoPreloadCenter` 新增 `OSAllocatedUnfairLock` 同步镜面（通过 `playURLCache` / `detailCache` `didSet` 自动保持一致），暴露 `nonisolated func peekCachedDetail(for:)` 与 `peekStartupPlayURL(for:cid:page:preferredQuality:)`；
+     - `VideoDetailViewModel.beginFastStartLaunchSynchronously()` 在 `t = 0ms` 推页前同步合并已预热的无 `cid` 动态详情并同步命中 `peekStartupPlayURL`：通过 `prepareHistoryResumeSynchronouslyIfPossible` 校验后（95%+ 单 P 视频零等待），当场记录 `.playURLStart -> .playURLLoaded`（`PlayURL = 0–1ms [cache]`，不再空等 `120ms` 推页）并同步执行 `finishApplyingPlayURLDataSynchronously` 创建 `PlayerStateViewModel`（或接管 `StandbyPool`）触发 `player.play()`，让 `AVPlayerHLSBridgeEngine.prepare()` 在推页开始前就离主线程起跑；即使 `ScrollView` 快速点按跳过 `isPressed` 未启动 `Standby`，也能直接获得完整的 `120ms` 推页并行解码窗口。
+  2. **双重门控阻断推页 `onDisappear` 反向重启后台预加载风暴，守护首帧后 `3.0s` 初期缓冲带宽**（`bili/Sources/Features/Home/HomeFeedPreload.swift`、`bili/Sources/Features/Dynamic/DynamicViewModel.swift`、`bili/Sources/Features/VideoDetail/VideoDetailPlaybackRecoveryAndResume.swift`、`bili/Sources/Features/VideoDetail/VideoDetailRelatedSectionAndActions.swift`）：
+     - `HomeFeedPreloadActions` 与 `DynamicFeedResourcePrefetchCoordinator` 均新增显式 `isPaused` 状态（进入详情页置 `true`、回到列表 `onAppear` 置 `false`），移除 `recordCardDisappearance` 中的 `scheduleStableVisiblePreload` 反向唤醒，并将 `isActivePlaybackRunning` 扩展至覆盖 `.preparing / .buffering / isBuffering / isPlaying` 全起播周期；
+     - 移除首页 `defer` 自动连发循环，将首页视口 `RoutePlan` 收敛回每停顿顶部 `1` 张、单流上限 `6` 张（其余 `5` 张纯 `2KB` JSON 零媒体字节），并将 `VideoPreloadCenter.maxConcurrentPreloads` 回调至 `4`；
+     - `.firstFrame` 时不再立即释放 `focusedPlaybackBVID`，改为等待 `waitForHealthyBufferAfterFirstFrame()`（首帧后 `1.5s` 且缓冲 `>= 3.0s`）或退页 `stopPlaybackForNavigation()` 才释放；相关推荐预加载同样改为等待 `waitForHealthyBufferAfterFirstFrame()`。
+  3. **消除无降级兜底时的 `420ms` 假超时重连 `[network]`**（`bili/Sources/Utilities/PerformanceServices.swift`）：
+     - `resolveStartupPlayURL` 在无 `immediatePlayable` 兜底缓存时将 `effectivePendingWait` 放宽至至少 `1.5s`，不再把已跑完大半的在途预加载在 `420ms` 半路抛弃又重连计作 `520ms [network]`。
+  4. **新增回归单元测试**（`biliTests/VideoStartupP0OptimizationTests.swift`）：
+     - 新增 `testSynchronousPreloadMirrorPeekAndHomePauseGuard`，验证同步镜面 `peekCachedDetail / peekStartupPlayURL` 读写失效一致性，以及 `HomeFeedPreloadActions.pauseVisiblePreload` 对 `recordCardDisappearance` 的严格阻断。
+- **已验证结果**（共享 `Xcode-27` 缓存）：
+  - **单元测试**（`iPhone Duo`，iOS 27.1，`04780036-FD65-4893-BEC1-1401DD821C06`，串行无克隆）：9 组共 **156/156 PASSED**（`TEST_EXIT=0`，`** TEST SUCCEEDED **`，耗时 `4.31s`）：`VideoStartupP0OptimizationTests`（44/44）、`HLSPlaybackTransferSchedulerTests`（21/21）、`PlaybackStartupRequestSchedulingTests`（31/31）、`PlaybackRecoveryCoordinatorTests`（15/15）、`PlayerSpeedBoostPolicyTests`（12/12）、`RealDeviceTop3OptimizationsTests`（10/10）、`P0PerformanceAndDiagnosticsTests`（10/10）、`ActivePlaybackCoordinatorTests`（9/9）、`StartupResumeSeekOwnershipTests`（4/4）。
+  - **真机 Release 构建与无线安装**（`RCe2027`，`iPhone 18 Pro Max`，`00008160-001C311028434036`）：无签名 Release `iphoneos` 编译通过（`BUILD_EXIT=0`），使用 `~/Desktop/18pm证书`（`G933USCY46`）保留包名 `nsk-1695.v-team.cn` 重签并通过 `codesign --verify --deep --strict` 校验，已原地无线安装并拉起 `cilicili 2.2.3 (1120)`。
+- **真机实测结果**（`RCe2027`，**Wi-Fi**，汇总 `n=25` = 继承 Build `1119` 历史 `13` 条 + Build `1120` 新增 `12` 条）：剔除继承的 13 条历史样本后，Build `1120` 新增 `12` 条总首帧均值降至 `706ms`，其中常规 `10` 条总首帧均值仅 **`409.8ms`**（整体 `总首帧 P50` 从 `751ms → 529ms`，`Prepare → 首帧 P50` 从 `375ms → 229ms`，零 `[cache]` 慢样本，`Standby` 命中率升至 `64%`）；同时暴露出 `q80` 封顶稿件 `PlayURL = 2458ms` 四级串行回退、慢 CDN 首片 `Prepare → 首帧 = 1241ms` 以及跨构建持久化会话混入三项尾延迟问题，均已在 Build `1121` 根治。
+
+### 本轮更新（2026-12-22：修复 `PlayerPerformanceStore` 后台预加载挤出真实播放样本 + 消除首页 `0/1` 号首屏卡盲区、满屏续扫与预加载上限扩容，Build 1119）
+- **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1119`。
+- **已实现改动**（针对 Build `1118` 真机实测结果：动态页命中 `[cache]` 的样本创下 **`163ms` 总首帧**（`PlayURL 23ms` / `Prepare 23ms`），但报告出现 `Standby` 消费 `22` 次而统计样本仅剩 `n=4`，且另外 `3` 条首页有 `cid` 样本仍落入 `277–330ms [pendingCache]`。排查锁定四处根因：一是 `PlayerPerformanceStore` 上限仅 `24` 条且按尾端无差别淘汰，Build `1118` 放开预加载后每条后台预加载写入的 `.startupScheduler / .manifestStage` 幽灵会话直接挤掉了 `18` 条真实播放样本（包含前面最快的 `[cache]` 样本）；二是首页 `HomeFeedPreloadActions` 显式禁止 `index 0/1` 进入可见预加载、每轮只扫 `4` 张就永久停下（漏掉 6–8 卡满屏底部两行）且满 `24` 张后整页永久停摆；三是动态页满 `12` 条流预热即永久停摆；四是 `VideoPreloadCenter.maxConcurrentPreloads = 4` 在 `300–450ms` RTT 下会被 `120ms` 步进批次自相取消）：
+  1. **修复 `PlayerPerformanceStore` 淘汰策略，杜绝后台预加载挤掉真实播放样本**（`bili/Sources/Features/Player/PlayerRenderingEngine.swift`）：
+     - 将 `maxSessionCount` 从 `24` 提升至 `48`（与持久化上限对齐），并新增 `PlayerPerformanceStore.evictionIndex(in:)`：淘汰时优先移除最旧的非可报告（仅后台预加载）会话，确保真实播放样本（尤其是早期 `[cache]` 快样本）永不被后台预加载事件挤出统计窗口。
+  2. **消除首页 `0/1` 号首屏卡盲区、实现满屏续扫并扩容预加载额度**（`bili/Sources/Features/Home/HomeFeedPreload.swift`）：
+     - 移除 `recordVisibleCard` 中 `index >= initialFullPreloadCardCount`（`2`）的禁令，让首屏顶部第 `0、1` 张卡在 `250ms` 后即可由可见预加载兜底（不再苦等 `950ms` `firstScreenPriorityWindow` 或因退回取消而永不恢复）；
+     - 将首页纯元信息上限提升至 Wi-Fi `64` / 蜂窝 `32`、Wi-Fi 单批 `4 → 6` 且顶部 `2` 张允许暖 `RoutePlan`（Wi-Fi 上限 `12 → 20`，蜂窝维持 `0`），并在单批有实际放行且同屏仍有未预热卡片时自动接续下一波，彻底覆盖 6–8 卡大屏视口。
+  3. **扩容动态页纯元信息预热额度与 `VideoPreloadCenter` 并发槽位**（`bili/Sources/Features/Dynamic/DynamicViewModel.swift`、`bili/Sources/Utilities/PerformanceServices.swift`）：
+     - 动态页可见详情上限升至 Wi-Fi `48` / 蜂窝 `24`，可见 `PlayURL` 上限升至 Wi-Fi `36` / 蜂窝 `20`，单停顿上限 `4 → 6`，步进间隔 `180ms → 150ms`（Wi-Fi `RoutePlan` 上限 `6 → 12`，蜂窝仍 `0`）；
+     - `VideoPreloadCenter.maxConcurrentPreloads` 从 `4` 提升至 `6`，且 `trimIfNeeded()` 优先淘汰非 `.userInitiated` 后台任务，避免按压/点击在途请求或批量预热自相取消。
+  4. **新增回归单元测试**（`biliTests/VideoStartupP0OptimizationTests.swift`）：
+     - 新增 `testPerformanceStoreEvictionPrefersNonReportablePreloadSessionsOverPlayedSessions`，并同步首页/动态策略常量断言。
+- **已验证结果**（共享 `Xcode-27` 缓存）：
+  - **单元测试**（`iPhone Duo`，iOS 27.1，`04780036-FD65-4893-BEC1-1401DD821C06`，串行无克隆）：9 组共 **155/155 PASSED**（`TEST_EXIT=0`，`** TEST SUCCEEDED **`，耗时 `4.38s`）：`VideoStartupP0OptimizationTests`（43/43）、`HLSPlaybackTransferSchedulerTests`（21/21）、`PlaybackStartupRequestSchedulingTests`（31/31）、`PlaybackRecoveryCoordinatorTests`（15/15）、`PlayerSpeedBoostPolicyTests`（12/12）、`RealDeviceTop3OptimizationsTests`（10/10）、`P0PerformanceAndDiagnosticsTests`（10/10）、`ActivePlaybackCoordinatorTests`（9/9）、`StartupResumeSeekOwnershipTests`（4/4）。
+  - **真机 Release 构建与无线安装**（`RCe2027`，`iPhone 18 Pro Max`，`00008160-001C311028434036`）：无签名 Release `iphoneos` 编译通过（`BUILD_EXIT=0`），使用 `~/Desktop/18pm证书`（`G933USCY46`）保留包名 `nsk-1695.v-team.cn` 重签并通过 `codesign --verify --deep --strict` 校验，已原地无线安装并拉起 `cilicili 2.2.3 (1119)`。
+- **真机实测结果**（`RCe2027`，**Wi-Fi**，n=13）：`PlayerPerformanceStore` 淘汰修复完全生效（13 条真实播放全部保留，`详情加载 P50/P90 = 0ms`，`PlayURL P50` 降至 `153ms` 且首页出现 `[cache]` 命中）；但同时暴露出三处回归——① `[cache]` 样本因 `Task.detached` 回切 `@MainActor` 被推页动画阻塞 `117–121ms`；② 推页时 `HomeView` 卡片 `onDisappear` 反向唤醒 `scheduleStableVisiblePreload` + `defer` 连发与首片争抢带宽，把 `Prepare → 首帧 P90` 拖至 `1247ms`；③ 无兜底时 `420ms` 假超时重连出 3 条 `515–534ms [network]`，均已在 Build `1120` 根治。
+
+### 本轮更新（2026-12-22：根治 12/12 `PlayURL` 未命中 `[cache]` —— 首帧与退页即时释放 `focusedPlaybackBVID` 5 秒全局锁、修复首页/动态返回恢复视口预加载与跳过防投毒，Build 1118）
+- **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1118`。
+- **已实现改动**（针对 Build `1117` Wi-Fi 实测暴露的惊人根因：播放器本身已创历史最快 `播放器首帧 P50/P90 = 229ms / 317ms`、`总首帧 P50/P90 = 547ms / 658ms`，但 12 条样本竟然 `0/12` 命中 `[cache]`、全部落入 `322–380ms [pendingCache]`。根因是 `VideoPreloadCenter.prioritizePlayback` 把 `focusedPlaybackBVID` 一锁 **5 秒** 且首帧出画与退出详情页均未释放，直接杀死了首帧后的相关推荐预加载与退回列表后的全部 `.utility` 视口预加载，还让首页/动态提前把被拒卡片写进已预热集合造成永久投毒；同时首页退回从不恢复已暂停的视口预加载，动态退场时甚至清空了 `currentlyVisibleVideoBVIDs`）：
+  1. **首帧出画与退页瞬间即时释放 `focusedPlaybackBVID` 保护锁**（`bili/Sources/Utilities/PerformanceServices.swift`、`bili/Sources/Features/VideoDetail/VideoDetailPlaybackRecoveryAndResume.swift`、`bili/Sources/Features/VideoDetail/VideoDetailPlayerLifecycleAndOrder.swift`）：
+     - `VideoPreloadCenter` 新增 `releasePlaybackPriority(for bvid:)`，并在 `finishPlaybackStartupWaiters(with:)`（`.firstFrame` / `.failed`）与 `stopPlaybackForNavigation()` 立即调用，彻底解除 5 秒残余锁死，第一时间放行首帧后相关推荐预热与退回列表后的视口预加载。
+     - `preloadPlayInfo(_:)` / `preloadPlayURL(...)` 改为返回 `@discardableResult Bool`，在被 `shouldAllowPreload` 或保守策略拦截时返回 `false`，杜绝调用方误将未发起卡片记入已预热集合。
+  2. **修复首页与动态退回列表后恢复视口预加载**（`bili/Sources/Features/Home/HomeFeedPreload.swift`、`bili/Sources/Features/Home/HomeView.swift`、`bili/Sources/Features/Dynamic/DynamicViewModel.swift`、`bili/Sources/Features/Dynamic/DynamicFeedScrollContent.swift`）：
+     - 首页与动态的在播拦截由 `currentActivePlayer() == nil` 改为 `currentActivePlayer()?.isPlaying == true`，避免 `0.30s` 退页过渡期间已暂停退出的旧播放器卡死 `.onAppear` 恢复时机；
+     - 首页 `HomeFeedPreloadActions` 新增 `resumeVisiblePreloadIfNeeded(context:)` 并在 `HomeView.onAppear` 调用，且仅在 `preloadPlayInfo` 返回 `true` 时写入 `stableVisiblePreloadedVideos`；
+     - 动态 `DynamicFeedResourcePrefetchCoordinator.pauseVisibleDetailPrewarm()` 保留 `currentlyVisibleVideoBVIDs`（仅 `resetVisibleDetailPrewarm()` 清空），新增 `resumeVisibleDetailPrewarmIfNeeded()` 并在 `DynamicFeedScrollContent.onAppear` 调用，且仅在 `preloadPlayInfo` 返回 `true` 时写入 `prewarmedPlayURLBVIDs`。
+  3. **新增回归单元测试**（`biliTests/VideoStartupP0OptimizationTests.swift`）：
+     - 新增 `testReleasePlaybackPriorityUnblocksUtilityPreloadAndDynamicPausePreservesVisibleSet`，验证 `focusedPlaybackBVID` 锁定/错键不误放/同键秒放行，以及动态 `pause` 保留可见集合、`reset` 清空可见集合。
+- **已验证结果**（共享 `Xcode-27` 缓存）：
+  - **单元测试**（`iPhone Duo`，iOS 27.1，`04780036-FD65-4893-BEC1-1401DD821C06`，串行无克隆）：9 组共 **154/154 PASSED**（`TEST_EXIT=0`，`** TEST SUCCEEDED **`，耗时 `4.36s`）：`VideoStartupP0OptimizationTests`（42/42）、`HLSPlaybackTransferSchedulerTests`（21/21）、`PlaybackStartupRequestSchedulingTests`（31/31）、`PlaybackRecoveryCoordinatorTests`（15/15）、`PlayerSpeedBoostPolicyTests`（12/12）、`RealDeviceTop3OptimizationsTests`（10/10）、`P0PerformanceAndDiagnosticsTests`（10/10）、`ActivePlaybackCoordinatorTests`（9/9）、`StartupResumeSeekOwnershipTests`（4/4）。
+  - **真机 Release 构建与无线安装**（`RCe2027`，`iPhone 18 Pro Max`，`00008160-001C311028434036`）：无签名 Release `iphoneos` 编译通过（`BUILD_EXIT=0`），使用 `~/Desktop/18pm证书`（`G933USCY46`）保留包名 `nsk-1695.v-team.cn` 重签并通过 `codesign --verify --deep --strict` 校验，已原地无线安装并拉起 `cilicili 2.2.3 (1118)`。
+- **真机实测结果**（`RCe2027`，**Wi-Fi**，报告保留 `n=4` / 实际 `Standby` 消费 `22` 次）：动态页命中 `[cache]` 样本创下历史最快 **`163ms` 总首帧**（`详情 9ms / PlayURL 23ms / Prepare 23ms / 播放器首帧 122ms`），`Prepare P50` 降至 `99ms`、`总首帧 P50` 降至 `529ms`、`Standby 命中率` 升至 `64% (14/22)`；同时因预加载恢复，暴露出 `PlayerPerformanceStore` 上限 `24` 被后台预加载幽灵会话挤掉 `18` 条真实播放样本，以及首页 `0/1` 号首屏卡禁入、单批 `4` 张不续扫和 `24` 张停摆缺口，均已在 Build `1119` 集中修复。
+
+### 本轮更新（2026-12-22：蜂窝 `PlayURL` 缓存全屏覆盖与抬手防抢跑收口 —— 填平首页首屏第 2 张卡盲区、首页/动态/相关推荐蜂窝纯元信息预热扩容，消除全入口抬手重复 `prewarmOnPress`，Build 1117）
+- **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1117`。
+- **已实现改动**（针对 Build `1116` 蜂窝实测结果：总首帧 `P50 / P90` 已从 `1160ms / 2728ms` 砍半至 `629ms / 921ms`、`Prepare → 首帧 P90` 暴降 91% 至 `135ms`，但剩余总耗时的 59% 仍卡在 `PlayURL P50 = 370ms [pendingCache]`，且 `Standby` 虽启动后 100% 命中 `17/17` 但仍有 `20` 次未命中空池）：
+  1. **填平首页蜂窝首屏盲区并扩容零媒体流量视口预加载**（`bili/Sources/Features/Home/HomeFeedPreload.swift`、`bili/Sources/Features/Home/HomeView.swift`）：
+     - `schedulePlaybackPreload` 在正常蜂窝下将首屏预热上限从 `1 → 2`（第 2 张卡 `warmsMedia: false`，仅约 `2KB` JSON，零视频流量），彻底消除 `index == 1` 既不进首屏预热又被 `index >= 2` 视口预热跳过的永久盲区；
+     - `HomeFeedPreloadActions` 将蜂窝可见纯元信息上限从 `6 → 18`、单次停顿批次从 `2 → 4`（覆盖双列满屏 4 张卡，避免下半屏 2 张永不预热）、触发防抖从 `320ms → 260ms`。
+  2. **扩容动态页蜂窝可见纯元信息预热**（`bili/Sources/Features/Dynamic/DynamicViewModel.swift`）：
+     - 将正常蜂窝 `maxPrewarmedPerFeedCellular` 提升至 `16`、`maxVisiblePlayURLPrewarmedPerFeedCellular` 从 `4 → 12`、`maxVisiblePlayURLPrewarmPerStop` 从 `2 → 4`、`cellularDebounceNanoseconds` 从 `350ms → 260ms`（蜂窝仍保持 `RoutePlan` 关闭、零视频流量）。
+  3. **放开正常蜂窝下相关推荐首帧后纯元信息预加载**（`bili/Sources/Features/VideoDetail/VideoDetailRelatedSectionAndActions.swift`）：
+     - 新增 `VideoNextPlaybackPreloadPolicy.shouldPreloadMetadataAfterFirstFrame(...)`，在 Wi-Fi 与正常蜂窝下均允许首帧后为前 `3` 条相关推荐预热 `PlayURL` JSON（仅 Wi-Fi 第 1 条开启 `RoutePlan`，蜂窝全部 `warmsMedia: false` 零视频流量；原有 `shouldPreloadAfterFirstFrame` 保持 Wi-Fi 专用以保护蜂窝流量）。
+  4. **收口全入口抬手重复 `prewarmOnPress` 竞态**（`bili/Sources/App/AppLinkRouter.swift`、`bili/Sources/Features/Dynamic/DynamicWaterfallFeedView.swift`、`bili/Sources/Features/Home/HomeFeedPreload.swift`、`bili/Sources/Features/Home/HomeView.swift`）：
+     - 保留 `VideoRoutePrewarmButtonStyle` / `DynamicWaterfallCardPressStyle` / `HomeView.onVideoPress` 在**手指按下阶段**的全量按压预热（含 `Standby` 预解码），同时移除 `VideoRouteLink`、`DynamicWaterfallFeedView.openCardDestination` 与 `HomeView.feedVideoSelect / onVideoTap` 在抬手瞬间重复发起的 `prewarmOnPress`，让 `openVideoPayload` 统一接管，彻底消除抬手 `t = 0ms` 抢跑。
+  5. **同步并补充回归单测**（`biliTests/VideoStartupP0OptimizationTests.swift`）：
+     - 同步首页/动态蜂窝扩容常量断言，并新增 `shouldPreloadMetadataAfterFirstFrame` 四种网络环境矩阵断言。
+- **已验证结果**（共享 `Xcode-27` 缓存）：
+  - **单元测试**（`iPhone Duo`，iOS 27.1，`04780036-FD65-4893-BEC1-1401DD821C06`，串行无克隆）：9 组共 **153/153 PASSED**（`TEST_EXIT=0`，`** TEST SUCCEEDED **`，耗时 `4.21s`）：`VideoStartupP0OptimizationTests`（41/41）、`HLSPlaybackTransferSchedulerTests`（21/21）、`PlaybackStartupRequestSchedulingTests`（31/31）、`PlaybackRecoveryCoordinatorTests`（15/15）、`PlayerSpeedBoostPolicyTests`（12/12）、`RealDeviceTop3OptimizationsTests`（10/10）、`P0PerformanceAndDiagnosticsTests`（10/10）、`ActivePlaybackCoordinatorTests`（9/9）、`StartupResumeSeekOwnershipTests`（4/4）。
+  - **真机 Release 构建与无线安装**（`RCe2027`，`iPhone 18 Pro Max`，`00008160-001C311028434036`）：无签名 Release `iphoneos` 编译通过（`BUILD_EXIT=0`），使用 `~/Desktop/18pm证书`（`G933USCY46`）保留包名 `nsk-1695.v-team.cn` 重签并通过 `codesign --verify --deep --strict` 校验，已原地无线安装 `cilicili 2.2.3 (1117)`（安装时设备锁屏未自动拉起）。
+- **真机实测结果**（`RCe2027`，**Wi-Fi**，n=12）：播放器侧创历史新低——`详情加载` 全 `0ms`，`Prepare P50/P90 = 135ms / 204ms`，`Prepare → 首帧 P50/P90 = 83ms / 167ms`，`播放器首帧 P50/P90 = 229ms / 317ms`，`总首帧 P50/P90 = 547ms / 658ms`，`Standby` 启动 11 次全命中 11 次（`0` 驱逐，总命中率 `61%`）；但同时彻底暴露出 `12/12` 样本全部落入 `322–380ms [pendingCache]`、无一命中 `[cache]` 的 `focusedPlaybackBVID` 5 秒未释放锁死与列表返回不恢复预加载 Bug，均已在 Build `1118` 根治。
+
+### 本轮更新（2026-12-22：蜂窝起播专项优化 —— 解封蜂窝零视频流量 `PlayURL` 元信息预加载、修正蜂窝在途合并窗口、收紧 `init+sidx` 与首片 `seg-0` 蜂窝对冲延迟，Build 1116）
+- **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1116`。
+- **已实现改动**（针对 Build `1115` 首次在蜂窝网络下实测暴露出的 5 处蜂窝专属瓶颈：一是 `PerformanceServices.preloadPlayInfo` 在蜂窝保守模式下静默丢弃了 `HomeFeedPreload` 已排队的 6 条零媒体流量元信息预加载且动态页蜂窝可见流预加载被关停，导致全部 9 条起播落入 `[蜂窝网络/.../network]`；二是蜂窝 `preferredPendingPlayURLJoinGrace` 仅 `220ms`，短于蜂窝实际 `~360ms` RTT，导致在途请求被半路抛弃；三是蜂窝 `cellularStartupIndex` 备用源延迟 `220ms`、`seg-0` 对冲延迟 `520ms` 且起播缓冲偏高 `0.14s`，拖出 `Prepare P50=315ms / P90=523ms` 与 `Prepare→首帧 P50=487ms / P90=1476ms`）：
+  1. **解封正常蜂窝下的零媒体流量 `PlayURL` 元信息预加载**（`bili/Sources/Utilities/PerformanceServices.swift`、`bili/Sources/Features/Home/HomeFeedPreload.swift`、`bili/Sources/Features/Dynamic/DynamicViewModel.swift`）：
+     - `VideoPreloadCenter` 新增 `allowsMetadataOnlyPreload(environment:)`，对正常蜂窝（非低数据模式 `.constrained`、非省电、非高温降频）放行 `warmsMedia: false` 的轻量 `PlayURL` JSON 预加载（单条约 `2KB`，零视频流消耗），让首页已配置的 `6` 张可见卡真正生效；同时将首页蜂窝视口单批上限由 `1 → 2`、触发延迟由 `450ms → 320ms`。
+     - 动态页 `DynamicVisibleDetailPrewarmPolicy` 同步支持正常蜂窝最多 `4` 张可见卡的纯元信息 `PlayURL` 预热（`RoutePlan` 仍维持蜂窝关闭、`0` 媒体字节消耗）。
+  2. **修正倒挂的蜂窝在途 `PlayURL` 合并等待窗口与起播缓冲**（`bili/Sources/Utilities/PlaybackEnvironment.swift`）：
+     - 正常蜂窝 `preferredPendingPlayURLJoinGrace` 由 `220ms` 提升至 `520ms`（低数据模式 `.constrained` 维持 `260ms`），避免按压/点击已发起的 `~350ms` 蜂窝请求在 `220ms` 临界点被丢弃重发；
+     - 正常蜂窝 `startupForwardBufferDuration` 由 `0.14s` 收紧至 `0.09s`（省电/高温/低数据模式仍维持 `0.14s`），播中缓冲不变（`6s / 8s`）。
+  3. **收紧正常蜂窝 `init + sidx` 与首片 `seg-0` 尾延迟对冲阈值**（`bili/Sources/Features/Player/HLSRemoteRangeStreaming.swift`、`bili/Sources/Features/Player/AVPlayerHLSBridgeEngine.swift`）：
+     - `HLSRemoteByteRangeRequestPolicy.cellularStartupIndex` 将 `firstFallbackDelayNanoseconds / additionalFallbackDelayNanoseconds` 从 `220ms / 180ms` 收紧至 `130ms / 120ms`（主源 `< 130ms` 零额外请求，慢节点提早 `90–150ms` 救援）；
+     - `LocalHLSBridge.startupHedgeDelayNanoseconds(for:)` 将正常蜂窝 `seg-0` 对冲延迟从 `520ms` 收紧至 `320ms`（省电/高温维持 `520ms`，低数据模式维持 `620ms`，Wi-Fi 维持 `260ms`），主源快时零额外流量，慢节点提早 `200ms` 对冲切换。
+  4. **补齐跨重启报告提示**（`bili/Sources/Utilities/StartupAccelerationMetrics.swift`）：
+     - 当 `Standby` 尝试与启动数均为 `0` 而阶段耗时含持久化历史会话时，在报告中自动标注 `[注: 进程重启后本轮尚无新起播，上方耗时含持久化历史样本]`，避免跨重启读表误判。
+  5. **同步并新增回归单测**（`biliTests/RealDeviceTop3OptimizationsTests.swift`、`biliTests/VideoStartupP0OptimizationTests.swift`）：
+     - 同步蜂窝常量断言并新增 `testCellularMetadataPreloadHedgeDelayAndStartupBufferPolicies`，覆盖正常蜂窝/省电蜂窝/低数据模式/Wi-Fi 全矩阵。
+- **已验证结果**（共享 `Xcode-27` 缓存）：
+  - **单元测试**（`iPhone Duo`，iOS 27.1，`04780036-FD65-4893-BEC1-1401DD821C06`，串行无克隆）：9 组共 **153/153 PASSED**（`TEST_EXIT=0`，`** TEST SUCCEEDED **`，耗时 `4.27s`）：`VideoStartupP0OptimizationTests`（41/41）、`HLSPlaybackTransferSchedulerTests`（21/21）、`PlaybackStartupRequestSchedulingTests`（31/31）、`PlaybackRecoveryCoordinatorTests`（15/15）、`PlayerSpeedBoostPolicyTests`（12/12）、`RealDeviceTop3OptimizationsTests`（10/10）、`P0PerformanceAndDiagnosticsTests`（10/10）、`ActivePlaybackCoordinatorTests`（9/9）、`StartupResumeSeekOwnershipTests`（4/4）。
+  - **真机 Release 构建与无线安装**（`RCe2027`，`iPhone 18 Pro Max`，`00008160-001C311028434036`）：无签名 Release `iphoneos` 编译通过（`BUILD_EXIT=0`），使用 `~/Desktop/18pm证书`（`G933USCY46`）保留包名 `nsk-1695.v-team.cn` 重签并通过 `codesign --verify --deep --strict` 校验，已原地无线安装并拉起 `cilicili 2.2.3 (1116)`。
+- **真机实测结果**（`RCe2027`，**蜂窝网络**，n=11）：蜂窝性能跨越式提升——`详情加载` 保持全 `0ms`，`PlayURL P90` 从 `1578ms → 420ms`（-73%），最慢 5 条全部由 `[network]` 转为 `[pendingCache]`；`Prepare P50` 从 `315ms → 129ms`（-59%）；`Prepare → 首帧 P50 / P90` 从 `487ms / 1476ms → 104ms / 135ms`（-79% / -91%）；`播放器首帧 P50 / P90` 从 `779ms / 1988ms → 213ms / 605ms`（-73% / -70%）；`总首帧 P50 / P90` 从 `1160ms / 2728ms → 629ms / 921ms`（-46% / -66%）。`Standby` 启动 19 次即命中 17 次 + 驱逐 2 次（启动后 100% 命中），但因预加载上限/批次偏小及抬手重复竞态仍有 20 次未命中空池且 `PlayURL P50` 仍占 `370ms`，已转入 Build `1117` 优化。
+
+### 本轮更新（2026-12-21：根治 `VideoPreloadCenter` 权威缓存重发、消除 `playableCache` 420ms 空等与无 `cid` 556ms 网页阻塞、消除 `Standby` 竞态与首片 `seg-0` 带宽争抢，Build 1115）
+- **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1115`。
+- **已实现改动**（针对 Build `1114` 真机数据暴露的 5 处精确根因：`cachedPlayURLMissingPreferredQuality` 仍遗漏 `shouldRefetchForPreferredQuality` 导致 80% 非最高画质视频重复拉流、`resolveStartupPlayURL` 在已有可用 `playableCache` 时仍空等 `420ms` 超时、`preloadDetailAndPlayback` 在返回 `detail` 前阻塞等待慢网页抓取拖出 `556ms`、`openVideoPayload` 与 `VideoDetailLaunchPreheater` 在 `t = 0ms` 同时触发 `prewarmOnPress` 引发 Standby 50/50 竞态，以及 `HLSBridgeRoutePlanCache.prebuild` 硬编码 `.utility` 降级且 `applyPlayURLData` 在立即起播时仍派发争抢 `seg-0` 的 `warmStartupPackets`）：
+  1. **修复 `VideoPreloadCenter` 权威画质缓存自检与 `playableCache` 即时返回**（`bili/Sources/Utilities/PerformanceServices.swift`）：
+     - 新增 `canAcceptImmediatePlayableCache(_:preferredQuality:)` 并统一供 `cachedPlayURLMissingPreferredQuality` 与 `resolveStartupPlayURL` 复用：对权威非最高画质 DASH 缓存（`!shouldRefetchForPreferredQuality`）不再误判缺失而重复启动网络请求；对单流降级包（`isProgressiveFastStart`）与声明高画质却缺失的降级缓存仍照常回源升级。
+     - `resolveStartupPlayURL` 在进入 `waitsForPending` 前优先返回可即刻采纳且 CDN 仍在有效期内的 `playableCache`（`0ms` 命中），不再空等 `420ms` 超时；在已知 `cid` 回退到网页 `bvidPlayInfoTasks` 时将等待上限收紧至 `180ms`。
+  2. **解除无 `cid` `detailTasks` 对慢网页抓取的串行阻塞**（`bili/Sources/Utilities/PerformanceServices.swift`）：
+     - `preloadDetailAndPlayback` 为 `api.fetchVideoDetail` 传入按优先级区分的 `urlPriority`；详情返回后先同步检查 `bvidPlayInfoCache`（`storeCachedBVIDPlayInfoSynchronouslyIfAvailable`），再立即 `finishDetail` 返回 `detail`（不再 `await` 慢速 `bvidPlayInfoTasks`），且 `.userInitiated` 前台点击直接启动 `preloadPlayURL`（快速 WBI 接口）而不被 `~556ms` HTML 抓取拖慢。
+  3. **消除 `openVideoPayload` 与同步快启的 `Standby` 竞态**（`bili/Sources/App/RootTabView.swift`）：
+     - `beginPlaybackPreload(for:startsStandbyPrewarm:)` 支持按需跳过重复 `prewarmOnPress`：触摸按下阶段（`HomeFeedPreload` / `DynamicWaterfallFeedView`）继续预热 `StandbyPool`，而抬手进入标准视频页且启用 `VideoDetailLaunchPreheater` 时不再在 `t = 0ms` 补发重复 `prewarmOnPress`（已按压预热好的 `Standby` 条目完整保留给 `consume()` 接管）。
+  4. **消除 `RoutePlan` 预建 `.utility` 降级与 `seg-0` 并发争抢**（`bili/Sources/Features/Player/AVPlayerHLSBridgeEngine.swift`、`bili/Sources/Features/VideoDetail/VideoDetailPlayURLActions.swift`）：
+     - `LocalHLSBridge.prebuildRoutePlan` 与 `HLSBridgeRoutePlanCache.prebuild` 支持透传调用方 `priority`（同步快启传入 `.userInitiated`），并将 `HLSRenditionCache` / `HLSBridgeRoutePlanCache` 的 `pendingJoinTimeoutNanoseconds` 从 `420ms` 收紧至 `260ms` 加速慢节点救援。
+     - `VideoDetailViewModel.applyPlayURLData` 新增 `shouldScheduleEarlyPackageWarmupBeforePlayerCreation(hasReusableStandby:willAutoplayImmediately:)`：在立即自动起播（`timeout == 0`）场景下跳过 `scheduleSelectedStartupPackageWarmupBeforeFirstFrame`，防止 `warmStartupPackets` 在 `0.5ms` 后与 `AVPlayer` 的 `streamHedgedStartupRange` 同时抢下同一片 `seg-0`；仅在手动待播场景保留前置预热。
+  5. **新增回归单元测试**（`biliTests/VideoStartupP0OptimizationTests.swift`）：
+     - 新增 `testCachedPlayURLMissingPreferredQualityRespectsAuthoritativeLowerQuality` 与 `testShouldScheduleEarlyPackageWarmupBeforePlayerCreationSkipsImmediateAutoplay`。
+- **已验证结果**（共享 `Xcode-27` 缓存）：
+  - **单元测试**（`iPhone Duo`，iOS 27.1，`04780036-FD65-4893-BEC1-1401DD821C06`，串行无克隆）：9 组共 **152/152 PASSED**（`TEST_EXIT=0`，`** TEST SUCCEEDED **`，耗时 `4.19s`）：`VideoStartupP0OptimizationTests`（40/40）、`HLSPlaybackTransferSchedulerTests`（21/21）、`PlaybackStartupRequestSchedulingTests`（31/31）、`PlaybackRecoveryCoordinatorTests`（15/15）、`PlayerSpeedBoostPolicyTests`（12/12）、`RealDeviceTop3OptimizationsTests`（10/10）、`P0PerformanceAndDiagnosticsTests`（10/10）、`ActivePlaybackCoordinatorTests`（9/9）、`StartupResumeSeekOwnershipTests`（4/4）。
+  - **真机 Release 构建与无线安装**（`RCe2027`，`iPhone 18 Pro Max`，`00008160-001C311028434036`）：无签名 Release `iphoneos` 编译通过（`BUILD_EXIT=0`），使用 `~/Desktop/18pm证书`（`G933USCY46`）保留包名 `nsk-1695.v-team.cn` 重签并通过 `codesign --verify --deep --strict` 校验，已原地无线安装并拉起 `cilicili 2.2.3 (1115)`。
+- **真机实测结果**（`RCe2027`，**蜂窝网络**，n=9）：`详情加载` 全程 `0ms`（P50/P90/最慢均 `0ms`），所有阶段缝隙归零；`Standby` 显示全 `0` 系进程冷启后内存中计数器清零而 `PlayerPerformanceStore` 加载了持久化历史样本所致。蜂窝实测直接暴露出 `PlayURL` 全落 `[network]`（P50 `364ms` / P90 `1578ms`）、`Prepare`（P50 `315ms` / P90 `523ms`）与 `Prepare → 首帧`（P50 `487ms` / P90 `1476ms`）偏慢，已转入 Build `1116` 做蜂窝专项优化（Wi-Fi 实测将随 Build `1116` 一并验收）。
+
+### 本轮更新（2026-12-21：根治 80% 非最高画质视频 `PlayURL` 缓存误杀重发 + 同步零排队启动与离主线程预建 `RoutePlan`，Build 1114）
+- **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1114`。
+- **已实现改动**（针对 Build `1113` 新标签与缝隙埋点暴露的两处硬核根因：一是 5 条最慢样本全部为 `q112 / q80 / q64` 且来源全报 `network`，根因是 `resolveStartupCachedPlayURLCandidate` 写死了 `!hasRequestedPlayableVariant` 而忽略视频本身不含 `q116` 的权威响应，导致预加载缓存被统统拒收重发第二轮 `network` RTT；二是 `VideoDetailLaunchPreheater` 用 `Task { await vm.load() }` 入队主线程，仍被紧随其后的 `NavigationStack` 推页阻塞 `107–119ms`）：
+  1. **修复权威非最高画质 `PlayURL` 缓存误杀重发 Bug**（`bili/Sources/Features/VideoDetail/VideoDetailPlaybackVariantAndHLS.swift`、`bili/Sources/Features/VideoDetail/VideoDetailPlayURLActions.swift`）：
+     - 新增 `VideoDetailViewModel.canAcceptCachedPlayURLForStartup(data:variants:requestedQuality:requiresExactRequestedQuality:)`：在自动起播场景下（非用户手动指定画质），若缓存变体可播且不是需要升级 DASH 的单流降级包，且 `!data.shouldRefetchForPreferredQuality(requestedQuality)`（视频本身不包含更高目标画质），直接采纳 `cache / pendingCache`，不再误触发 `TargetMiss` 绕过缓存重发 `200ms` 网络请求；若 `accept_quality` 声明了目标画质却缺失仍照旧回源重拉。
+  2. **同步执行快启序言并离主线程并行查流与预建 `RoutePlan`**（`bili/Sources/Features/VideoDetail/VideoDetailViewModel.swift`、`bili/Sources/Features/VideoDetail/VideoDetailPlayURLActions.swift`）：
+     - 新增 `VideoDetailViewModel.beginFastStartLaunchSynchronously()` 与 `beginFastStartPlayURLOffMainActorIfEligible()`：由 `VideoDetailLaunchPreheater.preheat` 在 `t = 0ms` 推页前同步完成 `.detailLoadStart`、`PlaybackAudioSession` 预热与 `seed` 快速激活，随即通过 `Task.detached(priority: .userInitiated)` 在推页 `~110ms` 主线程建树窗口内离主线程并行执行 `VideoPreloadCenter.shared.resolveStartupPlayURL(...)`；
+     - 命中缓存且 Standby 尚未就绪时，同步离主线程并行触发 `LocalHLSBridge.prebuildRoutePlan(...)` 提前拉取 `init + sidx` 写入 `HLSBridgeRoutePlanCache.shared`；未命中缓存时直接离主线程并发起 `api.fetchStartupPlayURL(...)`（与 `beginPlaybackPreload` 自动合并），将 `开→详` 压向 `0ms` 并把 `PlayURL` / `Prepare` 与推页窗口彻底重叠。
+  3. **新增回归单元测试**（`biliTests/VideoStartupP0OptimizationTests.swift`）：
+     - 新增 `testCanAcceptCachedPlayURLForStartupAcceptsAuthoritativeLowerQualityAndRejectsDegradedCache`，验证权威 `q112` 响应在偏好 `q116` 下被正确采纳、手动选画质仍严格匹配，以及声明 `q116` 却仅含 `q80` 的降级缓存被正确拒收。
+- **已验证结果**（共享 `Xcode-27` 缓存）：
+  - **单元测试**（`iPhone Duo`，iOS 27.1，`04780036-FD65-4893-BEC1-1401DD821C06`，串行无克隆）：9 组共 **150/150 PASSED**（`TEST_EXIT=0`，`** TEST SUCCEEDED **`，耗时 `4.19s`）：`VideoStartupP0OptimizationTests`（38/38）、`HLSPlaybackTransferSchedulerTests`（21/21）、`PlaybackStartupRequestSchedulingTests`（31/31）、`PlaybackRecoveryCoordinatorTests`（15/15）、`PlayerSpeedBoostPolicyTests`（12/12）、`RealDeviceTop3OptimizationsTests`（10/10）、`P0PerformanceAndDiagnosticsTests`（10/10）、`ActivePlaybackCoordinatorTests`（9/9）、`StartupResumeSeekOwnershipTests`（4/4）。
+  - **真机 Release 构建与无线安装**（`RCe2027`，`iPhone 18 Pro Max`，`00008160-001C311028434036`）：无签名 Release `iphoneos` 编译通过（`BUILD_EXIT=0`），使用 `~/Desktop/18pm证书`（`G933USCY46`）保留原包名 `nsk-1695.v-team.cn` 重签并通过 `codesign --verify --deep --strict` 校验，已原地无线安装并拉起 `cilicili 2.2.3 (1114)`。
+- **真机实测结果**（`RCe2027`，n=12）：`缝隙(开→详)` 彻底归零，5 条最慢起播全部消除 `[network]` 转为 `cache / pendingCache / playableCache`，`PlayURL P50` 降至 `32ms`、`Prepare P50/P90` 降至 `139ms / 187ms`；但同时暴露出 `VideoPreloadCenter.cachedPlayURLMissingPreferredQuality` 漏检权威画质、`playableCache` 空等 `420ms` 超时（`438ms`）、无 `cid` `detailTasks` 阻塞等待网页抓取（`556ms`）、`openVideoPayload` 与快启抢跑导致 `Standby 命中率` 跌至 `50% (13/26)` 以及未命中 Standby 时 `warmStartupPackets` 争抢 `seg-0`（`Prepare 651ms`），均已在 Build `1115` 集中修复。
+
+### 本轮更新（2026-12-21：消灭 `184–268ms` `开→详` 路由空窗 —— 新增 `VideoDetailLaunchPreheater` 在 `t = 0ms` 预创建并启动详情 `ViewModel`，首帧直领跳过占位壳，Build 1113）
+- **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1113`。
+- **已实现改动**（针对 Build `1112` 真机新埋点暴露的唯一大头缝隙：5 条最慢起播的 `详→流 / 流→播 / 播→准 / 准→放` 全部归零，但 `开→详` 稳定占掉 **`184–268ms`**，根因是 `VideoDetailView` 推页首帧 `holder.viewModel == nil` 时先构建整套 `VideoDetailInitialContent` 占位树、等 `NavigationStack` 推页触发 `.onAppear` 后才创建 `VideoDetailViewModel` 调 `load()` 并二次重建正式内容树）：
+  1. **新增单槽 `VideoDetailLaunchPreheater` 并在 `RootTabView.openVideoPayload` `t = 0ms` 预创建并启动 `load()`**（`bili/Sources/Features/VideoDetail/VideoDetailViewModel.swift`、`bili/Sources/App/RootTabView.swift`、`bili/Sources/App/AppDependencies.swift`）：
+     - 在 `RootTabView.openVideoPayload` 记录 `.routeOpen` 与触发 `beginPlaybackPreload` 之后、发起 `withAnimation` 推页之前（且无残留小窗会话的标准 `VideoItem` 路由），同步预创建 `VideoDetailViewModel` 并立刻以 `.userInitiated` 启动 `vm.load()`，让 `PlayURL`、Standby 认领与无 `surfaceView` `engine.prepare()` 与 0.30s 推页动画完全并行。
+     - 单槽预热器内置 `4.0s` 未认领自动清理定时器、新点击自动淘汰旧槽并停播，并在 `AppDependencies` 退后台 / 内存警告时同步清空，零泄露风险。
+     - `VideoDetailViewModel.load()` 增加 `isInitialLoadInFlight` 防重入保护，防止 `VideoDetailSwiftUIContainer.viewDidLoad()` 在首帧未到前误入 `resumeLoadedDetailIfNeeded()` 提前拉评论与完整详情。
+  2. **`VideoDetailView` 首帧 `@StateObject` 直领并跳过占位 `VideoDetailInitialContent` 分配**（`bili/Sources/Features/VideoDetail/VideoDetailView.swift`、`bili/Sources/Features/Player/PlaybackDetailShell.swift`）：
+     - `VideoDetailViewModelHolder` 新增 `init(preheatedViewModel:)`；`VideoDetailView.init` 在 `@StateObject(wrappedValue:)` 惰性 autoclosure 中一次性认领预热好的 `VideoDetailViewModel`（仅在视图真实挂载时求值一次，不影响测试、性能测试、画中画还原或特殊路由），并在 `PlaybackDetailPageHost.onAppear` 中保证 `configureInitial()` 幂等绑定 `runtimeSettings` 与默认标签页。
+     - `PlaybackDetailLoadedStatePage` 将 `keepsInitialContent` 初始值改为 `value == nil`，首帧已持 `viewModel` 时彻底跳过 `VideoDetailInitialContent`（含其内部 `VideoDetailNativeContentTabView`）的创建与二次重绘，直接挂载 `VideoDetailViewContentResolver` 与 `VideoSurfaceContainerView`。
+  3. **慢起播标签补齐 `PlayURL` 来源**（`bili/Sources/Utilities/StartupAccelerationMetrics.swift`）：
+     - 在 `[最慢 5 次起播]` 方括号标签末尾附加非空的 `startupPlayURLSource ?? startupSource`（如 `cache` / `pendingCache` / `network`），方便下一轮真机实测直接分辨 `200ms+` `PlayURL` 是否命中在途预加载。
+  4. **新增回归单元测试**（`biliTests/VideoStartupP0OptimizationTests.swift`）：
+     - 新增 `testVideoDetailLaunchPreheaterClaimExpiryEvictionAndHolderAdoption`，覆盖键生成、顶替淘汰旧 VM、错键不误领、单次认领清空、`VideoDetailViewModelHolder` 同步接管与 TTL 过期失效清理。
+- **已验证结果**（共享 `Xcode-27` 缓存）：
+  - **单元测试**（`iPhone Duo`，iOS 27.1，`04780036-FD65-4893-BEC1-1401DD821C06`，串行无克隆）：9 组共 **149/149 PASSED**（`TEST_EXIT=0`，`** TEST SUCCEEDED **`，耗时 `4.26s`）：`VideoStartupP0OptimizationTests`（37/37）、`HLSPlaybackTransferSchedulerTests`（21/21）、`PlaybackStartupRequestSchedulingTests`（31/31）、`PlaybackRecoveryCoordinatorTests`（15/15）、`PlayerSpeedBoostPolicyTests`（12/12）、`RealDeviceTop3OptimizationsTests`（10/10）、`P0PerformanceAndDiagnosticsTests`（10/10）、`ActivePlaybackCoordinatorTests`（9/9）、`StartupResumeSeekOwnershipTests`（4/4）。
+  - **真机 Release 构建与无线安装**（`RCe2027`，`iPhone 18 Pro Max`，`00008160-001C311028434036`）：无签名 Release `iphoneos` 编译通过（`BUILD_EXIT=0`），使用 `~/Desktop/18pm证书`（`G933USCY46`）保留原包名 `nsk-1695.v-team.cn` 重签并通过 `codesign --verify --deep --strict` 校验，已原地无线安装 `cilicili 2.2.3 (1113)`（安装时设备锁屏未自动拉起）。
+- **真机实测结果**（`RCe2027`，n=10）：`开→详` 缝隙砍半（`184–268ms` → `107–119ms`），`详情加载` 稳定 `0ms`，`PlayURL P90` 从 `281ms` 降至 `198ms`（P50 `45ms`），`总首帧 P90` 从 `843ms` 降至 `756ms`（P50 `576ms`），`Standby 命中率` 维持 `100% (16/16)`；新来源标签与缝隙埋点暴露出 5 条非 `q116` 慢样本全部误报 `[network]` 重发与 `开→详` 残余 `107–119ms` 主线程入队阻塞，均已在 Build `1114` 根治。
+
+### 本轮更新（2026-12-21：修复 Standby 提前转正 `2.0s` 缓冲锁死、动态页预热投毒与首页点击兜底，并补齐慢起播分段缝隙埋点，Build 1112）
+- **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1112`。
+- **已实现改动**（针对 Build `1111` 真机反馈：`PlayURL P50` 降至 `26ms`、`Standby 命中率` 升至 `83%`、`Prepare → 首帧 P90` 降至 `333ms`，但动态页无 `cid` 视频出现 `600–771ms` 详情加载，且 Standby 高命中下 `播放器首帧 P50` 升至 `340ms`）：
+  1. **修复 Standby 尚未就绪提前转正锁死 `2.0s` 缓冲与停顿等待**（`bili/Sources/Features/Player/AVPlayerHLSBridgeEngine.swift`）：
+     - 新增 `preservesStandbyBufferOnPromotion(hasPreparedItem:isItemReady:bufferedAheadSeconds:)`：仅当预热 `AVPlayerItem` 已构建且已达到 `.readyToPlay` 或已缓冲 `>= 0.5s` 时，转正才保留 `2.0s` 预热缓冲；在准备中或冷态被提前转正时回退至 `0.06s` 极速首帧缓冲，并同步将 `player.automaticallyWaitsToMinimizeStalling` 恢复为起播快启策略（`prepare()` 中在 Standby 态保持 `true`、转正后恢复 `false`）。
+  2. **根治动态页后台预加载提前“投毒”导致前 6 张卡错过可见预热**（`bili/Sources/Features/Dynamic/DynamicViewModel.swift`、`bili/Sources/Features/VideoDetail/VideoDetailViewModel.swift`）：
+     - 移除 `DynamicFeedResourcePrefetchCoordinator.schedulePlaybackPreload` 在 `0.45s + foregroundDelay` 休眠前批量 `formUnion` 写入 `prewarmedDetailBVIDs` / `prewarmedPlayURLBVIDs` 的逻辑，改为在休眠结束且真正派发每一条卡片前按条写入（若已被 `recordVisibleVideoCard` 以 `250ms` 提前预热则跳过，遇播中立即停止），避免 SWR 刷新取消后台任务后前 6 张动态视频被永久跳过预热。
+     - `VideoDetailViewModel.loadMissingCIDDetailOrWebPageFastStart()` 的 `.webpageFastStart` 胜出分支将 `prioritizeCurrentPlaybackForStartup()` 改为异步 `.userInitiated` 任务，不再串行阻塞 `applyWebPageFastStartPlayURLData`。
+  3. **补齐首页推荐点击预加载兜底与自动竖屏前预加载**（`bili/Sources/Features/Home/HomeView.swift`、`bili/Sources/App/RootTabView.swift`）：
+     - `HomeView` 的 `feedVideoSelect` 回调同步补上 `pauseVisiblePreload()`、`beginPressedPreloadIfNeeded(...)` 与 `recordRecommendClick(video)`（此前走 `onVideoSelect` 绕过了 `onVideoTap`）。
+     - `RootTabView.openHomeFeedVideo` 在 `.automatic` 模式缺少尺寸元数据而需等待 `HomePortraitPlaybackPolicy.resolvedAspectRatio`（最长 `350ms`）之前，先行触发 `beginPlaybackPreload(for: video)`。
+  4. **在起播汇总慢样本行补齐 `>= 20ms` 阶段缝隙明细**（`bili/Sources/Utilities/StartupAccelerationMetrics.swift`）：
+     - 新增 `StartupAccelerationReportBuilder.stageGapSummary(for:minimumMilliseconds:)`，对 `[最慢 5 次起播]` 仅在存在真实 `>= 20ms` 缝隙时追加紧凑后缀 `缝隙(开→详=… 详→流=… 流→播=… 播→准=… 准→放=…)`，彻底定位每一毫秒剩余开销。
+  5. **补充 3 组确定性回归单测**（`biliTests/VideoStartupP0OptimizationTests.swift`、`biliTests/P0PerformanceAndDiagnosticsTests.swift`）：
+     - 新增 `testStandbyPromotionPreservesLargeBufferOnlyWhenPreparedAndReadyOrBuffered`、`testDynamicScheduleResourcePrefetchDoesNotPoisonVisiblePrewarmBeforeDispatch` 与 `stageGapSummary` 阈值过滤断言。
+- **已验证结果**（共享 `Xcode-27` 缓存）：
+  - **单元测试**（`iPhone Duo`，iOS 27.1，`04780036-FD65-4893-BEC1-1401DD821C06`，串行无克隆）：9 组共 **148/148 PASSED**（`TEST_EXIT=0`，`** TEST SUCCEEDED **`，耗时 `4.30s`）：`VideoStartupP0OptimizationTests`（36/36）、`HLSPlaybackTransferSchedulerTests`（21/21）、`PlaybackStartupRequestSchedulingTests`（31/31）、`PlaybackRecoveryCoordinatorTests`（15/15）、`PlayerSpeedBoostPolicyTests`（12/12）、`RealDeviceTop3OptimizationsTests`（10/10）、`P0PerformanceAndDiagnosticsTests`（10/10）、`ActivePlaybackCoordinatorTests`（9/9）、`StartupResumeSeekOwnershipTests`（4/4）。
+  - **真机 Release 构建与无线安装**（`RCe2027`，`iPhone 18 Pro Max`，`00008160-001C311028434036`）：无签名 Release `iphoneos` 编译通过（`BUILD_EXIT=0`），使用 `~/Desktop/18pm证书`（`G933USCY46`）保留原包名 `nsk-1695.v-team.cn` 重签并通过 `codesign --verify --deep --strict` 校验，已原地无线安装并拉起 `cilicili 2.2.3 (1112)`。
+- **真机实测结果**（`RCe2027`，n=9）：`详情加载` 全面归零（P50/P90/最慢均 `0ms`，动态 SWR 100% 命中），`Standby 命中率` 达 **100%（11/11）**，`播放器 Prepare` P50 砍半至 `82ms`，`播放器首帧` P50 砍半至 `184ms`（均值 `249ms`、P90 `444ms`），`总首帧` 均值 `553ms` / P90 `843ms`；新缝隙埋点精确暴露出 5 条最慢起播的唯一残余大头缝隙为 `开→详=184–268ms`（已转入 Build `1113` 根治）。
+
+### 本轮更新（2026-12-21：压榨起播全链路 —— 消除 `seg-0` 双重下载自踩带宽、预挂载 VOD `engine.prepare()`、合并预加载 actor 跳转与提升首页预热覆盖，Build 1111）
+- **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1111`。
+- **已实现改动**（基于 Build `1110` 真机诊断基线：`总首帧 P50=530ms / P90=793ms / 最慢=827ms`、`PlayURL P50=200ms / P90=220ms`、`Prepare → 首帧 P90=406ms`、`Standby 命中率=50%`、`routeOpen → playerCreated` 非 PlayURL 缝隙稳定 `145–173ms`）：
+  1. **消除大体积视频 `seg-0` 双重下载自踩带宽**（`bili/Sources/Features/Player/AVPlayerHLSBridgeEngine.swift`）：
+     - `LocalHLSBridge.startupWarmRanges(initialization:references:isVideo:environment:)` 仅在 `HLSStartupFirstSegmentPrefetchPolicy.shouldPrefetchFirstSegment(...)` 为真时（`<= 512 KiB`，覆盖音频首片与小视频首片）将 `seg-0` 纳入 `VideoRangeCache` 整片预热；对已由 `HLSStartupStreamingPrefetchPolicy` 流式接管的 `> 512 KiB` 视频首片（如 `q112/q116` `1.5–4 MiB` `seg-0`），仅预热 `init` + `sidx`，彻底消除起播瞬间 `LocalHLSBridge.warmup` 与 `HLSStartupPrefetchedStream` 在同一 CDN 节点同时下载两份 `seg-0` 互相抢带宽的耗时。
+  2. **VOD 冷启预挂载 `engine.prepare()` + `attachSurface` 零 `Task.yield()` 激活**（`bili/Sources/Features/Player/PlayerStateViewModel.swift`、`bili/Sources/Features/Player/VideoPlaybackStandbyPool.swift`）：
+     - `PlayerStateViewModel` 新增 `canPreparePlayback()`，允许点播冷启在 `surfaceView` 尚未挂载前即先行启动 `engine.prepare(source:)`（期间保持 `setTemporaryAudioSuppressed(true)` 防漏音），与 SwiftUI 推页与容器建树并行；同步扩展 `schedulePlaybackActivationAfterSurfaceAttachIfNeeded` 与 `schedulePendingEngineFirstFrameConsumptionIfNeeded` 的零 `Task.yield()` 同步快路径至所有 `engine.hasMedia` 播放器（覆盖点播预准备与 Standby 命中）。
+     - `prepareForStandbyPrewarm(priority:)` 在 `.userPress` 手指按下路径升级为 `.userInitiated` 优先级（保留 `.postFirstFrameNext` 为 `.utility`），并在转正后未挂载期间补齐 `prepareElapsedMilliseconds` 与离屏预播保护。
+  3. **压缩 `.routeOpen → playerCreated` 前置缝隙与在途 `PlayURL` 误超时**（`bili/Sources/Utilities/PerformanceServices.swift`、`bili/Sources/Utilities/PlaybackEnvironment.swift`、`bili/Sources/Features/Home/HomeFeedPreload.swift`、`bili/Sources/App/RootTabView.swift`、`bili/Sources/Features/VideoDetail/VideoDetailView.swift`、`bili/Sources/Features/VideoDetail/VideoDetailViewModel.swift`、`bili/Sources/Features/VideoDetail/VideoDetailPlayURLActions.swift`）：
+     - `VideoPreloadCenter` 新增单次 actor 整合入口 `beginFocusedPlaybackPreload(...)` 与 `resolveStartupPlayURL(...)`，分别将按下预加载（3 次串行 actor 跳转）与详情页启动查缓存/优先级提升（5 次串行 actor 跳转）合并为单次跳转；`HomeFeedPreloadActions.beginPressedPreloadIfNeeded` 从 `@MainActor` `Task` 迁至 `Task.detached(priority: .userInitiated)`，杜绝点击首页卡片时被 `NavigationStack` 推页动画饿住。
+     - `VideoDetailView` 初始内容改为 `.onAppear { configureInitial() }` 并以 `.userInitiated` 启动 `vm.load()`；`VideoDetailViewModel.startPlaybackAfterFastStartActivation()` 不再在 `loadPlayURLIfNeeded()` 前串行阻塞 `prioritizeCurrentPlaybackForStartup()`；`applyPlayURLData` 命中可复用 Standby 时跳过冗余的 `scheduleSelectedStartupPackageWarmupBeforeFirstFrame`。
+     - `PlaybackEnvironment` 新增 `preferredPendingPlayURLJoinGrace`（Wi-Fi `420ms` / 未知 `300ms` / 蜂窝 `220ms`），避免在途 `~200ms` 点击预加载在 `180ms` 临界点被误丢弃而重发第二轮完整 RTT。
+  4. **提升 Wi-Fi 首页视口纯 JSON `PlayURL` 预热覆盖**（`bili/Sources/Features/Home/HomeFeedPreload.swift`）：
+     - 非保守 Wi-Fi 环境下，首页停顿预热等待由 `350ms` 收紧至 `250ms`，单视口批次由 `2` 张扩至 `4` 张（覆盖双列首屏 4 张卡片；`routePlanOnly` 媒体预热仍严格仅限批次首张，第 2–4 张保持零媒体带宽的纯 JSON `PlayURL` 预热；蜂窝与受限网络策略不变）。
+  5. **新增 4 项回归单元测试**（`biliTests/VideoStartupP0OptimizationTests.swift`）：
+     - 同步更新 Wi-Fi 首页视口批处理与停顿延迟断言，并新增 `testStartupWarmRangesSkipLargeVideoSeg0ToAvoidStreamingSelfContention`、`testPendingPlayURLJoinGraceExceedsTypicalWifiRTT`、`testPreSurfaceVODPrepareStartsImmediatelyAndActivatesOnAttachSurface`、`testStandbyPoolHasReusableEntryAndResolveStartupPlayURLCacheHit`。
+- **已验证结果**（共享 `Xcode-27` 缓存）：
+  - **单元测试**（`iPhone Duo`，iOS 27.1，`04780036-FD65-4893-BEC1-1401DD821C06`，串行无克隆）：9 组共 **146/146 PASSED**（`TEST_EXIT=0`，`** TEST SUCCEEDED **`，耗时 `4.39s`）：`VideoStartupP0OptimizationTests`（34/34）、`HLSPlaybackTransferSchedulerTests`（21/21）、`PlaybackStartupRequestSchedulingTests`（31/31）、`PlaybackRecoveryCoordinatorTests`（15/15）、`PlayerSpeedBoostPolicyTests`（12/12）、`RealDeviceTop3OptimizationsTests`（10/10）、`P0PerformanceAndDiagnosticsTests`（10/10）、`ActivePlaybackCoordinatorTests`（9/9）、`StartupResumeSeekOwnershipTests`（4/4）。
+  - **真机 Release 构建与无线安装**（`RCe2027`，`iPhone 18 Pro Max`，`00008160-001C311028434036`）：无签名 Release `iphoneos` 编译通过（`BUILD_EXIT=0`），使用 `~/Desktop/18pm证书`（`G933USCY46`）保留原包名 `nsk-1695.v-team.cn` 重签并通过 `codesign --verify --deep --strict` 校验，已原地无线安装并拉起 `cilicili 2.2.3 (1111)`。
+- **真机实测结果**（`RCe2027`，n=8）：`PlayURL P50` 由 `200ms` 降至 `26ms`（平均 `175ms → 78ms`），`Standby 命中率` 由 `50%` 升至 `83%`（10/12），`Prepare → 首帧 P90` 由 `406ms` 降至 `333ms`（平均 `219ms → 146ms`）；但暴露出动态页前 6 卡预热被投毒导致 `详情加载` 达 `600–771ms`，以及 Standby 提前转正误保留 `2.0s` 缓冲导致 `播放器首帧 P50` 升至 `340ms`（均已转入 Build `1112` 修复）。
+
+### 本轮更新（2026-12-21：根治播中突然卡死不播与流式对冲首帧 3.5s 卡顿 —— 修复 `HLSRemoteRangeStreamingSession` 取消死锁/槽位泄漏、串行化 `URLSessionDataDelegate` 队列与代理任务生命周期取消，Build 1110）
+- **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1110`。
+- **已实现改动**（针对 Build `1109` 真机反馈的「播放着播放着突然卡顿不播放，也没有暂停」及 4/12 次起播 `播放器首帧` 精确卡在 `3649ms–3961ms` 触发 3.5s 看门狗）：
+  1. **根治 `HLSRemoteRangeStreamingSession` 取消永久死锁与全局并发槽位泄漏**（`bili/Sources/Features/Player/HLSRemoteRangeStreaming.swift`）：
+     - 定位决定性根因：`HLSRemoteRangeSessionTransportStream.cancel()` 与 `finishCandidate` 看门狗此前在 `task.cancel()` 后立即调用 `HLSRemoteRangeStreamingSession.shared.finish(task:)` 删除了 `handlers[task]` 却未回调 `handler.complete(error:)`，导致 `URLSession` 的 `didCompleteWithError` 找不到 `handler`、`response()` / `chunks` 永久挂起——不仅锁死本地 `NWConnection` 并永久泄漏全局 `HLSRequestPriorityScheduler.shared` 槽位（5 次即锁死整个 App 视频代理，导致播中耗尽缓冲后停播且无暂停），还会导致 Build `1109` `streamPrefetchedWithHedge` 取消落败候选时卡死整个 `withThrowingTaskGroup` 直到 3.5s 首帧看门狗触发。
+     - 新增 `HLSRemoteRangeStreamingSession.cancel(task:handler:)`，原子摘除 `handler`、取消 `URLSessionTask` 并以 `CancellationError()` 幂等结束 `responseContinuation` 与 `chunkContinuation`（`HLSRemoteRangeStreamHandler` 增加 `didFinishChunks` 锁保护防重入），替换全部 `task.cancel() + finish(task:)` 调用点。
+  2. **串行化 `URLSessionDataDelegate` 回调队列，消除分片字节乱序与提前 EOF**（`bili/Sources/Features/Player/HLSRemoteRangeStreaming.swift`、`bili/Sources/Utilities/ResourceLoadingServices.swift`）：
+     - 将 `HLSRemoteRangeStreamingSession` 与 `BiliWebPagePlayInfoStreamingDelegate` 的 `delegateQueue.maxConcurrentOperationCount` 从 `2` 改为 `1`（遵循 `URLSessionDataDelegate` 必须串行队列的要求），杜绝高吞吐下 `didReceive(data:)` 乱序写入 fMP4 分片或 `didCompleteWithError` 超车尾包。
+  3. **加固 `streamHedged` / 流式循环 / `NWConnectionRangeSink` 与 `LocalHLSProxyServer` 取消链路**（`HLSRemoteRangeStreaming.swift`、`AVPlayerHLSBridgeEngine.swift`、`HLSPlaybackTransferScheduler.swift`）：
+     - `prepareCandidate` 的 `prepareFirstChunk` 补齐 `withTaskCancellationHandler`；将 `finishCandidate` 移出 `streamHedged` 竞速 `withThrowingTaskGroup` 并在首块已覆盖完整 `range.length` 时跳过多余 `nextChunk()` 等待；`streamResilient` / `finishTransportCandidate` / `finishCandidate` / `fetchSingleParallelPiece` 与 `NWConnectionRangeSink.write` 全部补齐 `withTaskCancellationHandler`。
+     - `LocalHLSProxyServer` 新增 `activeRequests` 注册表追踪每条 `NWConnection` 对应的 `serveRemoteByteRange` 任务，在 `NWConnection` `.cancelled/.failed` 或 `server.stop()` 时立即取消在途远端拉流并秒级归还 `HLSRequestPriorityScheduler` 槽位（取消态不误记 CDN 错误）；同步在 `AVPlayerHLSBridgeEngine.snapshot` 中保鲜 `syncProxyPlaybackTransferState()` 避免缓冲水位陈旧。
+     - `HLSRequestPriorityScheduler.acquire` 增加 `pendingAcquireIDs` / `cancelledBeforeEnqueue` 防护，堵住 `Task.checkCancellation()` 与入队 `waiters` 之间的极短取消竞态。
+  4. **播中二轮停滞恢复升级为复用本地桥接原地重建 `AVPlayerItem`**（`bili/Sources/Features/Player/PlayerStateViewModel.swift`）：
+     - `performPlaybackRecovery` 在点播播中 `.stall` 第 2 轮尝试时优先调用 `engine.rebuildPlayerItemForPlaybackRecovery(at: baselineTime)`（原地复用已有 `LocalHLSBridge` 与缓存，在当前时间戳无缝重建 `AVPlayerItem`），避免两次重复 `recoverSurface()` 无效重试。
+  5. **补充 4 项真本地套接字与调度器回归单测**（`biliTests/HLSPlaybackTransferSchedulerTests.swift`）：
+     - 新增 `LoopbackStallTestServer` 及 `testProductionSessionTransportStreamCancelUnblocksHungResponseAndMidBodyChunksImmediately`、`testProductionStreamResilientMidBodyWatchdogRescuesHungPrimaryOverRealLoopbackSocket`、`testProductionStreamPrefetchedWithHedgeRescuesHungPrimaryOverRealLoopbackSocketWithoutDeadlock`、`testRequestPrioritySchedulerPreCancelledAcquireNeverLeaksWaiterOrPermit`，直接通过生产 `HLSRemoteRangeSystemTransport.shared` 验证挂起头/挂起体/对冲取消与换源续传绝不死锁。
+- **已验证结果**（共享 `Xcode-27` 缓存）：
+  - **单元测试**（`iPhone Duo`，iOS 27.1，`04780036-FD65-4893-BEC1-1401DD821C06`，串行无克隆）：7 组共 **129/129 PASSED**（`TEST_EXIT=0`，`** TEST SUCCEEDED **`）：`HLSPlaybackTransferSchedulerTests`（21/21，含 4 项新增真套接字单测）、`PlaybackStartupRequestSchedulingTests`（31/31）、`VideoStartupP0OptimizationTests`（30/30）、`PlaybackRecoveryCoordinatorTests`（15/15）、`PlayerSpeedBoostPolicyTests`（12/12）、`RealDeviceTop3OptimizationsTests`（10/10）、`P0PerformanceAndDiagnosticsTests`（10/10）。
+  - **真机 Release 构建与无线安装**（`RCe2027`，`iPhone 18 Pro Max`，`00008160-001C311028434036`）：无签名 Release `iphoneos` 编译通过（`BUILD_EXIT=0`），使用 `~/Desktop/18pm证书`（`G933USCY46`）保留原包名 `nsk-1695.v-team.cn` 重签并通过 `codesign --verify --deep --strict` 校验，已原地无线安装并拉起 `cilicili 2.2.3 (1110)`。
+- **真机验收已通过**（`RCe2027`，n=11）：`总首帧` P90 由 `4163ms` 降至 `793ms`（P50 `530ms`、最慢 `827ms`），`播放器首帧` P90 由 `3893ms` 降至 `398ms`（P50 `188ms`），`Standby 命中率` 提升至 `50%`，用户确认未复现播中停播。
+
+### 本轮更新（2026-12-21：修复部分视频打开卡很久 —— 无 `cid` 并发竞速即时取消、流式首片多 CDN 对冲、Standby 转正首帧看门狗与切视频详情耗时误报，Build 1109）
+- **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1109`。
+- **已实现改动**（针对 Build `1108` 真机验收结果——「播一会卡一会」已未复现、总首帧 P50 降至 `342ms`，但仍有部分视频打开卡很久且切视频后出现 `详情加载 15050ms` 误报）：
+  1. **修复无 `cid` 并发竞速被非结构化共享 `Task` 拖成 `max(detail, webpage)` 的长卡死**（`PlaybackEnvironment.swift`、`BiliAPIClient+VideoPlayback.swift`、`PerformanceServices.swift`、`VideoDetailViewModel.swift`）：
+     - 在 `PendingTaskDeadline` 新增 `awaitCancellable(_ task: Task<Value, Error>)` 与 `awaitCancellable(_ task: Task<Value, Never>)`，基于 `PendingTaskWaiter` + `withTaskCancellationHandler` 让竞速调用方在收到 `group.cancelAll()` 后于 `<1ms` 内立刻退出等待，同时保留底层共享缓存任务继续完成。
+     - `BiliAPIClient.coalescedVideoDetail` 将 `clearVideoContentDetailTask` 收敛进共享任务内 `defer` 并改用 `Self.awaitSharedTask(task)`；`VideoPreloadCenter` 的 `detail(for:api:priority:)`、`cachedOrPendingDetail` 与 `cachedOrPendingBVIDPlayInfo` 全面改用 `PendingTaskDeadline.awaitCancellable`。
+     - `VideoDetailViewModel.loadMissingCIDDetailOrWebPageFastStart()` 同步修复某一条分支快速 `.detail(.failure)` 不会误截断仍在竞速中的 `.webpageFastStart`，使无 `cid` 竞速真正按 `min(detail, webpage)` 立即返回首胜者，彻底消除慢分支挂起 `4s–20s` 拖死整个 `withTaskGroup` 的问题。
+  2. **为流式预拉 `segment-0.m4s` 补齐多 CDN 对冲救援**（`HLSRemoteRangeStreaming.swift`、`AVPlayerHLSBridgeEngine.swift`）：
+     - 新增 `HLSRemoteRangeStreamer.streamPrefetchedWithHedge(...)`（含 `prepareTransportCandidate` / `finishTransportCandidate`）：当主 CDN 正常快速返回时继续 0ms 无缝接管且 0 额外备用请求；若预拉命中的主 CDN 节点发慢或假死，则在剩余对冲窗口（Wi-Fi `<= 260ms` / 蜂窝 `<= 520ms`）自动拉起备用 CDN 竞速接管、取消挂起主连接并将慢节点记入 `stalledURLs` 供后续规避。
+     - `AVPlayerHLSBridgeEngine.streamPrefetchedStartupRange` 在存在 `alternateURLs` 且处于 Wi-Fi / 正常蜂窝网络时自动切换至 `streamPrefetchedWithHedge`，解除 Build `1106` 流式预拉对单一主 CDN 节点的锁定。
+  3. **Standby 转正挂载前补齐首帧恢复看门狗**（`PlayerStateViewModel.swift`）：
+     - 在 `promoteFromStandbyPrewarm` 的 `surfaceView == nil` 分支（详情页先于 SwiftUI 视图挂载消费 Standby 时必经路径）显式调用 `schedulePlaybackRecoveryWatchdog(reason: .firstFrame)`，防止预热 `AVPlayerItem` 状态已为 `.readyToPlay` 时因 `itemReadinessTimeout` 已取消而缺少首帧超时换线兜底。
+  4. **修复切视频后 `详情加载` 误算前一条视频停留时长（`15050ms`）的统计 Bug**（`VideoDetailEpisodeAndPageSelection.swift`、`VideoDetailPlaybackRecoveryAndResume.swift`）：
+     - `applySwitchedVideoContent` 切视频时重置 `detailLoadStartTime`、`detailLoadElapsedMilliseconds`、`didRecordDetailLoadedEvent` 与 `didInferSelectedCIDFromWebPage`；`recordStartupPlaybackMetrics` 优先使用 `detailLoadElapsedMilliseconds ?? elapsedMilliseconds(since: detailLoadStartTime)`。
+  5. **新增 3 项确定性回归单元测试**（`biliTests/VideoStartupP0OptimizationTests.swift`、`biliTests/HLSPlaybackTransferSchedulerTests.swift`）：
+     - `testAwaitCancellableDoesNotBlockTaskGroupOnHungUnstructuredTask`
+     - `testPrefetchedStreamWithHedgeHandsOffFastPrimaryWithZeroAlternateRequests`
+     - `testPrefetchedStreamWithHedgeRescuesHungPrimaryViaAlternateCDNWithinHedgeWindow`
+- **已验证结果**（共享 `Xcode-27` 缓存）：
+  - **单元测试**（`iPhone Duo`，iOS 27.1，`04780036-FD65-4893-BEC1-1401DD821C06`）：6 组共 **109/109 PASSED**（`EXIT=0`，`** TEST SUCCEEDED **`）：`VideoStartupP0OptimizationTests`（30/30）、`PlaybackStartupRequestSchedulingTests`（30/30）、`HLSPlaybackTransferSchedulerTests`（17/17）、`PlayerSpeedBoostPolicyTests`（12/12）、`RealDeviceTop3OptimizationsTests`（10/10）、`P0PerformanceAndDiagnosticsTests`（10/10）。
+  - **真机 Release 构建与无线安装**（`RCe2027`，`iPhone 18 Pro Max`，`00008160-001C311028434036`）：无签名 Release `iphoneos` 编译通过（`BUILD_EXIT=0`），使用 `~/Desktop/18pm证书`（`G933USCY46`）保留原包名 `nsk-1695.v-team.cn` 重签并通过 `codesign --verify --deep --strict` 校验，已原地无线安装并拉起 `cilicili 2.2.3 (1109)`。
+- **待设备验收**：在真机 `RCe2027` 重置开发者诊断统计后，重点测试从动态 / 搜索 / UP 空间 / 收藏夹打开无 `cid` 视频、连续切换相关推荐视频以及 Wi-Fi / 蜂窝跨节点起播，确认打开长卡死现象消失且切视频后不再出现十几秒的 `详情加载` 误报。
+
+### 本轮更新（2026-12-21：修复播中周期性卡顿 —— 稳态缓冲余量、稳态恢复播放策略、本地单流去限流与播中预热让路，Build 1108）
+- **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1108`。
+- **已实现改动**（针对 Build `1107` 真机反馈的「播一会卡一会」与偶发 `4.2s` 异常起播，同时保留 Build `1107` 的 `Standby 64%` / `不匹配=0` / `PlayURL P50 43ms` 收益）：
+  1. **将首帧后稳态前向缓冲恢复至 2–3 个 DASH 分片余量**（`bili/Sources/Utilities/PlaybackEnvironment.swift`）：
+     - 保持起播 `startupForwardBufferDuration`（Wi-Fi `0.06s` / 蜂窝 `0.14s`）不变以保证首帧速度零回退；将首帧后稳态 `separatedTrackForwardBufferDuration` 从 Wi-Fi `1.35s` / 蜂窝 `0.60s` 提升至 **Wi-Fi `12.0s`（保守 `6.0s`）/ 正常蜂窝 `8.0s`（低电量/温控 `5.0s`）/ 受限 `3.5s`**，`preferredForwardBufferDuration` 同步提升至 `10.0s / 6.0s / 3.0s`，`highRateForwardBufferDuration` 提升至 `18.0s / 10.0s`，`maxBufferDuration` 提升至 `24.0s / 12.0s`。
+     - 解决此前因 `1.35s` 小于单个 `3–5s` DASH 分片导致的「每片快播空才拉下片」及 `HLSTransferPaceMeter` 稳态对冲（`<=6s`）、`1.5s` 紧急超时（`<=4s`）与中途降速误杀在途连接的连锁卡顿。
+  2. **稳态恢复播放遵守 `automaticallyWaitsToMinimizeStalling` + 解除单清晰度本地桥接峰值限流 + Standby 转正保缓冲**（`bili/Sources/Features/Player/AVPlayerHLSBridgeEngine.swift`）：
+     - 新增 `usesImmediatePlaybackStart(...)`：仅在首帧快启阶段或直播快启时调用 `player.playImmediately(atRate:)`；点播首帧后稳态改用 `player.defaultRate = currentRate` + `player.play()`，消除 `isPlaybackLikelyToKeepUp` 瞬时翻真反复顶干残余缓冲引发的锯齿震荡。
+     - 新增 `shouldApplyAutomaticPeakBitRateCap(usesLocalHLSBridge:)`：单清晰度本地 `LocalHLSBridge` 桥接（无多档位可切）不再自动写入 `videoStream.bandwidth * 1.05 / 0.92` 限流（置 `0` 放开 VBR 峰值）；同步放宽 `applySeekProtection` 保护缓冲区间至 `3.0s–6.0s`。
+     - `setStandbyPrewarmMode(false)` 记录 `didPromoteFromStandbyPrewarm`，避免 Standby 转正时把 `2.0s` 预热缓冲倒缩回 `0.06s`；在 `configureNativePlaybackController` 与 `ensurePlayerLayer` 挂载瞬间若 `isReadyForDisplay == true` 立即调用 `reportFirstFrameIfPossible()` 提前转入稳态缓冲。
+  3. **播中全面停让列表后台预热与动态请求步进节流**（`HomeFeedPreload.swift`、`HomeView.swift`、`DailyPicksView.swift`、`DynamicViewModel.swift`、`PerformanceServices.swift`）：
+     - `HomeFeedPreloadActions` 新增 `pauseVisiblePreload()` 并在首页/每日必看点开视频时立刻取消，且在 `ActivePlaybackCoordinator.shared.currentActivePlayer() != nil` 时自动让路；
+     - `DynamicFeedResourcePrefetchCoordinator.pauseVisibleDetailPrewarm()` 同步取消 `playbackPreloadTask`、`imagePrefetchTask` 与 `resourcePrefetchDebouncer`，可见预热加入单次停顿上限 `4` 条与 `180ms` 步进节流，并在前台播放活跃时让路；
+     - `VideoPreloadCenter.prioritizePlayback(for:)` 同步取消非当前视频的 `bvidPlayInfoTasks`。
+  4. **补充单元测试**（`biliTests/VideoStartupP0OptimizationTests.swift`）：新增 `testSteadyStateBufferCushionAndPlaybackStartPolicyPreventPeriodicStalling`。
+- **已验证结果**（共享 `Xcode-27` 缓存）：
+  - **单元测试**（`iPhone Duo`，iOS 27.1，`04780036-FD65-4893-BEC1-1401DD821C06`）：6 组共 **97/97 PASSED**（`EXIT=0`，`** TEST SUCCEEDED **`）：`VideoStartupP0OptimizationTests`（29/29）、`LivePlaybackExperimentsTests`（21/21）、`HLSPlaybackTransferSchedulerTests`（15/15）、`PlayerSpeedBoostPolicyTests`（12/12）、`RealDeviceTop3OptimizationsTests`（10/10）、`P0PerformanceAndDiagnosticsTests`（10/10）。
+  - **真机 Release 构建与无线安装**（`RCe2027`，`iPhone 18 Pro Max`，`00008160-001C311028434036`）：无签名 Release `iphoneos` 编译通过（`BUILD_EXIT=0`），使用 `~/Desktop/18pm证书`（`G933USCY46`）保留原包名 `nsk-1695.v-team.cn` 重签并通过 `codesign --verify --deep --strict` 校验，已原地无线安装并拉起 `cilicili 2.2.3 (1108)`。
+- **待设备验收**：在真机 `RCe2027` 连续播放 1080P+/1080P60/AV1/4K 长视频（含从 Standby 命中转正的视频与 Seek/倍速场景），确认「播一会卡一会」现象消失且起播首帧速度与 Standby 命中率维持 Build `1107` 水准。
+
+### 本轮更新（2026-12-21：Standby 选流对齐与按压覆盖、首页/动态滑动视口预热与无 `cid` 网页直出起播，Build 1107）
+- **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1107`。
+- **已实现改动**（针对 Build `1106` 真机诊断报告中的 `VideoPlaybackStandbyPool 命中率 27%（空=10 / 不匹配=1）`、冷起播 `PlayURL P90=220ms` / `Prepare P90=349ms` 及 `详情加载 P90=572ms`）：
+  1. **Standby 选流对齐与全入口按压预热补齐**（`VideoPlaybackStandbyPool.swift`、`VideoDetailPlaybackVariantAndHLS.swift`、`RootTabView.swift`、`VideoDetailPlayURLActions.swift`、`HomeFeedPreload.swift`、`HomeView.swift`、`DailyPicksView.swift`、`DynamicWaterfallFeedView.swift`）：
+     - 将 `VideoDetailViewModel.variantFrameRate` 与 `sortedPlayVariants` 抽为 `nonisolated static` 公共方法；新增 `VideoPlaybackStandbyPool.selectDefaultVariant(...)` 与 `VideoDetailViewModel` 共用完全一致的 `playVariants(cdnPreference:codecPreference:requiresHardwareDecode:prefersBackupAudioURL:)` + `sortedPlayVariants` + `preferredPlayableVariant`（含 `preferredQuality == nil` 时对齐 `LibraryStore.defaultPreferredVideoQuality`），消除 Standby 与详情页在 AV1/HEVC/H.264 偏好及画质顺延降级时的 `standbyIdentity` 不匹配。
+     - 从 `RootTabView`、`VideoDetailPlayURLActions`、`HomeView`、`DailyPicksView` 全链路透传实时 `codecPreference`、`forceHardwareDecodeEnabled`、`prefersBackupAudioURL`；将 `HomeFeedPreloadActions` 的永久去重集合改为 `2.0s` 冷却时间戳，避免返回或误触后永久失去按压预热。
+     - 在 `DynamicWaterfallFeedView`（双列瀑布流与等高网格共用的 `DynamicWaterfallCard`）接入 `@Environment(\.prewarmVideoRouteAction)`，于 `DynamicWaterfallCardPressStyle` 按下瞬间与 `openCardDestination()` 触发视频预热，补齐唯一绕过 `VideoRouteLink` 的列表入口。
+  2. **首页 / 动态滚屏升级为「滑动视口预热」**（`HomeFeedPreload.swift`、`DynamicViewModel.swift`）：
+     - `HomeFeedPreloadActions` 将单页稳态可见预加载上限由 Wi-Fi `5` / 蜂窝 `2` 提升至 Wi-Fi `24` / 正常蜂窝 `6`（受限/省电/过热维持 `0`），每次滚屏停顿（`350ms`/`450ms` 防抖后）预热当前视口内 Top 2（蜂窝 Top 1）未预热卡片，其中首位在 Wi-Fi 下执行 `routePlanOnly` 预构建（整页上限 `12`），次位间隔 `120ms` 仅预热 `PlayURL`。
+     - `DynamicVisibleDetailPrewarmPolicy` 与 `DynamicFeedResourcePrefetchCoordinator` 在保持 `detail` 补齐 `cid` 上限不变（Wi-Fi `18` / 蜂窝 `10`）的基础上，新增 Wi-Fi 专属的可见卡片轻量化 `PlayURL` 预热（整页上限 `12`、单次停顿上限 `2`、首位含 `routePlanOnly` 且上限 `6`），仅对 `detail` 返回后仍在视口内（`currentlyVisibleVideoBVIDs`）的卡片触发，离屏自动暂停取消。
+  3. **无 `cid` 入口网页 `__playinfo__` 零等待直出起播**（`BiliModels.swift`、`PerformanceServices.swift`、`VideoDetailViewModel.swift`、`VideoDetailPlayURLActions.swift`、`VideoPlaybackStandbyPool.swift`）：
+     - 新增 `PlayURLData.inferredCIDFromStreamURLs` 与 `inferredCID(fromStreamURL:)`，基于 UPOS `/<cid>/<cid>-*`、`<cid>/<cid>_*` 及 MCDN `/v1/resource/<cid>-1-*.m4s` 规则加多流一致校验提取真实 `cid`（任何冲突或泛化链接均安全回落 `nil`）。
+     - `VideoPreloadCenter` 修复 `preloadPlayInfo(_ video:)` 兼容 `video.pages?.first?.cid`，并开放 `cachedOrPendingDetail`、`cachedOrPendingWebPagePlayInfo` 与 `webpagePlayInfo` 复用在途任务。
+     - `VideoDetailViewModel` 对无 `cid` 的非 PGC `BV` 卡片并行竞速 `/x/web-interface/view` 与网页 `__playinfo__`（通过 `acceptableWebPageFastStartCandidate` 校验真实 `cid` 与目标画质无降级）：网页先到即立刻设置 `selectedCID`、`applyWebPageFastStartPlayURLData` 零等待起播并后台复用在途 `detail` 补齐元数据与 `cid` 对账；详情先到则无缝走原有路径。同步增强 `VideoPlaybackStandbyPool.prewarmOnPress` 在无 `cid` 时并行竞速挂起网页/详情任务。
+  4. **同步并新增单元测试**（`biliTests/VideoStartupP0OptimizationTests.swift`）：更新 `testHomeFeedPreloadActionsStableVisibleRoutePlanBudget`，新增 `testVideoPlaybackStandbySelectDefaultVariantMatchesDetailCodecAndFallback`、`testDynamicVisiblePlayURLAndRoutePlanPrewarmPolicyBounds` 与 `testPlayURLDataInferredCIDFromStreamURLsAndWebPageFastStartFilter`。
+- **已验证结果**（共享 `Xcode-27` 缓存）：
+  - **单元测试**（`iPhone Duo`，iOS 27.1，`04780036-FD65-4893-BEC1-1401DD821C06`）：4 组共 **63/63 PASSED**（`EXIT=0`，`** TEST SUCCEEDED **`）：`VideoStartupP0OptimizationTests`（28/28，含 3 项新增 + 1 项更新）、`HLSPlaybackTransferSchedulerTests`（15/15）、`RealDeviceTop3OptimizationsTests`（10/10）、`P0PerformanceAndDiagnosticsTests`（10/10）。
+  - **真机 Release 构建与无线安装**（`RCe2027`，`iPhone 18 Pro Max`，`00008160-001C311028434036`）：无签名 Release `iphoneos` 编译通过（`BUILD_EXIT=0`），使用 `~/Desktop/18pm证书`（`G933USCY46`）保留原包名 `nsk-1695.v-team.cn` 重签并通过 `codesign --verify --deep --strict` 校验，已原地无线安装并拉起 `cilicili 2.2.3 (1107)`。
+- **待设备验收**：在真机 `RCe2027` 重置开发者诊断统计后，分别测试首页中后段滚屏、动态双列/网格滚屏以及搜索/UP 空间/收藏等无 `cid` 入口的起播耗时，复核 `VideoPlaybackStandbyPool` 命中率（目标 `空`/`不匹配` 显著下降）、冷起播 `PlayURL`/`Prepare` P90 及 `详情加载` P90 改善幅度。
+
+### 本轮更新（2026-12-21：高画质 `> 512 KB` 视频首片流式提前预拉与代理无缝接管，Build 1106）
+- **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1106`。
+- **已实现改动**：
+  1. **流式首片预拉策略与会话级可接管句柄**（`bili/Sources/Features/Player/HLSRemoteRangeStreaming.swift`）：
+     - 新增 `HLSStartupStreamingPrefetchPolicy`：与原 `<= 512 KB` 整片缓存预拉（`HLSStartupFirstSegmentPrefetchPolicy`）严格互斥，覆盖 **`> 512 KB` 视频 `segment-0.m4s`**（Wi-Fi 上限 `8 MiB`、正常 4G/5G 蜂窝上限 `4 MiB`；受限网络/低电量/温控受限及音频轨道自动关闭），并配置未认领自动超时取消（Wi-Fi `2.5s` / 蜂窝 `1.8s`）。
+     - 新增 `HLSStartupPrefetchedStream`、`HLSStartupPrefetchedStreamSlot` 与 `HLSStartupPrefetchedLegTransport`：使用 `OSAllocatedUnfairLock` 保证一次性原子认领与取消互斥，将已建连并在途缓冲的 `HLSRemoteRangeTransportStream` 零拷贝注入 `HLSRemoteRangeStreamer.streamResilient`；新增 `initialLegStartedAt` 参数，确保 `HLSTransferPaceMeter` 测速与首段停滞看门狗基于真实上游发起时间计算，不被预缓冲前缀失真。
+  2. **接入 `LocalHLSBridge.build` 与 `LocalHLSProxyServer` 无缝接管及全生命周期清理**（`bili/Sources/Features/Player/AVPlayerHLSBridgeEngine.swift`）：
+     - `LocalHLSBridge.build` 在返回 `masterPlaylistURL` 之前（`sidx` 就绪且缓存未命中时），按 `HLSSourcePreferenceCache` 选出首选节点立即启动 `video/segment-0.m4s` 流式预拉并挂入当前会话的 `startupStreamingPrefetchSlot`。
+     - `LocalHLSProxyServer.streamRemoteByteRange` 收到 `video/segment-0.m4s` 请求时优先原子认领在途流，零等待吐出已到达前缀并续传尾段（完整复用 `HLSMediaSegmentTransform`、中途假死切备用 CDN 续传与 `VideoRangeCache` 持久化）；若预拉流在写入 `NWConnection` 前即失败，记录失败节点后无损回落原有并行/对冲/串行链路。
+     - 在 `LocalHLSProxyServer.stop()`、`deinit`、首帧渲染完成（`endStartupMediaHedge()`）以及续播跳至非首片（`segment-N.m4s`, `N > 0`）时立即同步取消未认领预拉流，避免浪费流量或连接泄漏。
+  3. **补充 4 组单元测试**（`biliTests/HLSPlaybackTransferSchedulerTests.swift`）：覆盖 512 KB 互斥与网络/电量/温控边界、已缓冲前缀+尾段单上游连接零重复接管、预拉流中途假死无缝切备用 CDN 仅续传剩余字节，以及未认领超时/主动取消与已认领所有权保护。
+- **已验证结果**（共享 `Xcode-27` 缓存，`iPhone Duo`，iOS 27.1，`04780036-FD65-4893-BEC1-1401DD821C06`）：
+  - **编译与单测**：`build-for-testing`（`BUILD_EXIT=0`）与 3 组目标测试集共 **50/50 PASSED**（`TEST_EXIT=0`，`** TEST EXECUTE SUCCEEDED **`）：`VideoStartupP0OptimizationTests`（25/25）、`HLSPlaybackTransferSchedulerTests`（15/15，含 4 项新增）、`RealDeviceTop3OptimizationsTests`（10/10）。
+- **待设备验收**：尚未安装 **Build `1106`** 到真机 `RCe2027` 或 Duo 模拟器实测；待在真机 Wi-Fi 与正常 5G/4G 下测试 1080P 高码率 / 1080P60 / 4K 起播的 `Prepare → 首帧` 收益与 `startupStreamPrefetch` 诊断指标。
+
+### 本轮更新（2026-12-21：主页面与常规 push 页顶部滚动边缘改回 `.automatic`，Sheet 保留 `.soft`，Build 1105）
+- **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1105`。
+- **已实现改动**：
+  1. **还原主页面顶部边缘为 `.automatic`**（`bili/Sources/App/LiquidGlassTabBar.swift`）：`TopScrollEdgePolicy.usesSoftTopScrollEdge(inSheetContainer:)` 改回返回 `prefersSoftTopScrollEdgeEffect`，使首页、动态、直播、每日必看、搜索、我的、UP 空间及常规 push 页顶部恢复 `.scrollEdgeEffectStyle(.automatic, for: .top)`（继续保留 `.toolbarBackground(.hidden, for: .navigationBar)`），Sheet 弹层容器继续保留 `.soft` + `.toolbarBackground(.automatic)`。
+  2. **同步单元测试断言**（`biliTests/AdaptiveLayoutAndPlayerIdentityTests.swift`、`biliTests/AppleHIGPartTwentyOneCraftTests.swift`）：更新两处 `TopScrollEdgePolicy` 用例断言主页面返回 `false`（`.automatic`）、Sheet 容器返回 `true`（`.soft`）。
+- **已验证结果**（共享 `Xcode-27` 缓存）：
+  - **单元测试**（`iPhone Duo`，iOS 27.1，`04780036-FD65-4893-BEC1-1401DD821C06`）：`AppleHIGPartTwentyOneCraftTests`（4/4）与 `AdaptiveLayoutAndPlayerIdentityTests/testTopScrollEdgePolicyUsesAutomaticOnRootAndSoftOnSheetWhileKeepingRootBarHidden`（1/1）共 **5/5 PASSED**（`TEST_EXIT=0`）。
+  - **真机 Release 构建与无线安装**（`RCe2027`，`iPhone 18 Pro Max`，`00008160-001C311028434036`）：无签名构建通过（`BUILD_EXIT=0`），使用 `~/Desktop/18pm证书`（`G933USCY46`）按 `nsk-1695.v-team.cn` 重签并通过 `codesign --verify --deep --strict` 校验，已原地无线安装并拉起 `2.2.3 (1105)`。
+- **待设备验收**：真机首页/动态/直播/搜索在浅色与深色模式下滚动过状态栏与顶栏控件时的实际观感对比，以及 Sheet 弹层 `.soft` 顶部边缘表现。
+
+### 本轮更新（2026-12-21：播放起播稳定性加固 —— WBI 跨日与 -352 刷新、弱网超时放宽与首帧超时换 CDN，Build 1104）
+- **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1104`。
+- **已实现改动**：
+  1. **WBI 密钥北京时区当日有效性校验 + 播放链路 `-352` 风控刷新重试**（`bili/Sources/Services/BiliAPIClient.swift`、`bili/Sources/Services/BiliAPIClient+VideoPlayback.swift`）：
+     - `BiliAPIClientState.isCachedWBIKeyFresh(storedAt:now:)` 除校验 12 小时 TTL 外，增加 `Asia/Shanghai`（UTC+8）同日校验，跨北京零点立即淘汰旧 WBI 密钥（含持久化 `UserDefaults` 缓存），避免 B 站每日零点轮换后仍复用过期签名。
+     - 新增 `BiliAPIClient.isRiskControlSigningError(_:)`（识别 `-352`），在 `fetchPiliPlusStyleStartupPlayURL`、`fetchWBIStartupPlayURL`（`shouldRefreshWBIKeys` 放行 `-352`，且刷新密钥后若登录态仍 `-352` 再回退匿名）、`fetchPlayURLUncached`（`wbiPrimaryRefreshed`）及 `fetchPgcPlayURL` 中遇到 `-352` 时自动 `refreshPlaybackSigningKeys()` 并重试一次。
+  2. **修正 `playurl` 起播超时倒挂与超时文案**（`bili/Sources/Features/VideoDetail/VideoDetailViewModel.swift`、`bili/Sources/Features/VideoDetail/VideoDetailPlayURLActions.swift`）：
+     - `VideoDetailViewModel.playURLLoadTimeoutNanoseconds(for:)` 由原「Wi-Fi `4.8s` / 蜂窝保守 `3.8s`」修正为「Wi-Fi `6.5s` / 蜂窝保守 `8.0s`」；同步放宽 `playURLRecoveryTimeoutNanoseconds`（`7.5s` / `9.0s`）与 `playURLFullRecoveryTimeoutNanoseconds`（`10.0s` / `12.0s`）。
+     - `VideoDetailLoadTimeoutError` 实现 `LocalizedError`（`"获取播放地址超时，请稍后重试"` / `"相关推荐加载超时"`），消除原始系统错误码提示。
+  3. **放宽非 HDR 首帧看门狗并允许首帧/就绪/停滞超时切换 CDN 节点**（`bili/Sources/Features/Player/PlayerStateViewModel.swift`、`bili/Sources/Features/VideoDetail/VideoDetailPlaybackRecoveryAndResume.swift`、`bili/Sources/Features/Player/AVPlayerHLSBridgeEngine.swift`）：
+     - `PlaybackRecoveryWatchdogReason.delay(for:environment:)` 将 SDR 首帧单次超时从 `1.7s` 放宽至 `3.5s`（Wi-Fi）/ `5.0s`（保守模式），HDR 保持 `12s` / `14s`，停滞超时为 SDR `4.5s` / `6.0s`、HDR `7.0s` / `9.0s`。
+     - `failPlaybackRecovery` 优先透传 `engine.lastFailureReason` 中的真实远程/代理失败原因；`scheduleItemReadinessTimeout` 与 `handleTerminalPlaybackStall` 补全 `urlHost`。
+     - `VideoDetailPlaybackRecoveryCoordinator.shouldRefreshCDN` 对 `.terminalStall` 与 `.timeout` 返回 `true`（`.decoderFailed` / `.unknown` 仍保持 `false`），并将 `.terminalStall` 纳入 `shouldRetrySameVariantOnAlternateCDN`，首轮失败先踢掉慢节点换 CDN 重载同清晰度，再次失败才降清晰度。
+  4. **放宽起播与流式分片拉取超时**（`bili/Sources/Features/Player/HLSRemoteRangeStreaming.swift`、`bili/Sources/Utilities/ResourceLoadingServices.swift`）：
+     - `HLSRemoteByteRangeRequestPolicy` 保持 `18ms` / `220ms` 阶梯 `fastFallback` 并发对冲不变，将起播 `startupIndex`（`2.0s / 3.0s`，单源 `2.2s / 3.2s`）、`cellularStartupIndex`（`2.8s / 4.0s`，单源与省电/受限兜底不再回落更短的 Wi-Fi 超时）与 `default`（`2.6s / 4.0s`）放宽；流式 `makeRangeRequest` 放宽至 `4.0s / 6.0s`，`makePlaybackStreamingConfiguration` 同步为 `requestTimeout: 6s, resourceTimeout: 28s`。
+  5. **同步并新增单元测试**（`RealDeviceTop3OptimizationsTests.swift`、`PlaybackRecoveryCoordinatorTests.swift`、`PlaybackStartupRequestSchedulingTests.swift`、`PlayerFormalPlaybackConfigurationTests.swift`）。
+- **已验证结果**（共享 `Xcode-27` 缓存，`iPhone Duo`，iOS 27.1，`04780036-FD65-4893-BEC1-1401DD821C06`）：
+  - **编译**：`build-for-testing` 通过（`BUILD_EXIT=0`，`** TEST BUILD SUCCEEDED **`，修改文件零新增警告）。
+  - **单元测试**：6 组共 **93/93 PASSED**（`RAW_EXIT=0`，`** TEST EXECUTE SUCCEEDED **`）：`PlaybackStartupRequestSchedulingTests`（31/31）、`VideoStartupP0OptimizationTests`（25/25）、`PlaybackRecoveryCoordinatorTests`（15/15）、`HLSPlaybackTransferSchedulerTests`（11/11）、`RealDeviceTop3OptimizationsTests`（10/10）、`PlayerFormalPlaybackConfigurationTests/testHDRPlaybackRecoveryWatchdogAllowsSlowerFirstFrame`（1/1）。
+- **待设备验收**：尚未安装到真机 `RCe2027` 实测（真机当前离线）；待在 **真机直连 Wi-Fi / 4G / 5G 蜂窝** 及 **跨北京零点后的首次起播** 场景验证连续点播与换节点恢复表现。
+
+### 本轮更新（2026-12-21：修复 iPhone Duo 外屏 UP 主页上滑标题常驻、选中卡片缩窄居中与工具行重叠，Build 1103）
+- **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1103`。
+- **已实现改动**（均位于 `bili/Sources/Features/Dynamic/DynamicUPHubView.swift`，不影响 iPad 横屏双栏标题常驻）：
+  1. **未选 UP 上滑隐藏顶部标题**：将 `titleState` 传入 `DynamicUPHubWorkbenchView`，在 `ScrollView` 上挂 `.onScrollGeometryChange(for: DynamicTitleScrollSample.self)` 同步调用 `titleState?.update(scrollSum:insetsTop:isRefreshing:)`（与 `DynamicFeedScrollRestoration` 完全一致）。
+  2. **修复选中 UP 直播头部卡缩窄居中**：为 `DynamicUPSelectedHeaderCard` 的 `stacksActions` `VStack`、`HStack` 及卡片容器补齐 `.frame(maxWidth: .infinity, alignment: .leading)`，并在堆叠模式下于 `actionPills` 中增加 `Spacer(minLength: 8)`（`直播间 ↗` 居左，`更换 ⌄` / `× 全部` 居右）；在 Duo 折叠外屏（`usesDuoVerticalBar && !isDuoUnfoldedInnerDisplay`）下仅给第一行 `identityBlock` 增加 `.padding(.trailing, 58)` 避让右上角悬浮 `dynamic.feedPicker`，保持卡片外框与下方 2 列卡片严格同宽对齐。
+  3. **修复未选 UP 工具行被 `dynamic.feedPicker` 遮挡**：在 `DynamicUPHubWorkbenchView.toolbarRow` 中，紧凑宽下将 `列表/网格` 按钮收为 `40×40` 图标按钮（保留 `44×44` 点击热区），并在 Duo 折叠外屏下增加 `.padding(.trailing, 58)` 避让右上角悬浮按钮。
+- **已验证结果**（共享 `Xcode-27` 缓存，`iPhone Duo` 外屏 `002E50DA-BCE8-4254-AD61-0B2BEF6AB4CA`，`466×678 @ 3x`）：
+  - **单元测试**：`DynamicUPHubTests` **5/5 PASSED**。
+  - **外屏实拍与视觉验收（Build `1103`，PID `91774`）**：
+    - `duo-1103-cover-hub-top.jpg`：**PASS** — `搜索已关注的 UP 主`（完整无截断）、`我`、`≡` 与右侧悬浮 `dynamic.feedPicker` 同行零重叠。
+    - `duo-1103-cover-hub-scrolled.jpg`：**PASS** — 上滑后 `dynamic.feed.title` 为 `[]`，顶部 `UP` 标题干净消失。
+    - `duo-1103-cover-selected.jpg`：**PASS** — 选中直播 UP `赵俊日` 后白底卡片铺满内容宽对齐下方 2 列卡片（`进入直播间` `x = 30`，`× 全部` `maxX = 436`）；第一行完全避开 `dynamic.feedPicker`，第二行左右分布均衡。
+- **待设备验收**：**普通 iPhone 紧凑宽复核**、**iPad 竖屏/横屏无回退复核**、**Duo 内屏竖向侧栏复核** 及 **深色模式**。
+
+### 本轮更新（2026-12-21：iPhone Duo 内屏视频播放页操作行复用 iPad 设计，Build 1102）
+- **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1102`。
+- **已实现改动**（普通 iPhone 与 Duo 折叠外屏保持原布局；角标数量仍受「显示互动数量」设置控制）：
+  1. **扩展宽屏操作行策略支持 Duo 内屏**（`bili/Sources/Features/VideoDetail/VideoDetailInfoAndActionStrip.swift`）：`VideoDetailActionStripLayoutPolicy.usesWideOwnerCapsuleStrip(contentWidth:userInterfaceIdiom:isDuoUnfoldedInnerDisplay:)`（默认 `false` 兼容旧调用）改为 `(userInterfaceIdiom == .pad || isDuoUnfoldedInnerDisplay) && contentWidth >= 560`；新增 `@MainActor` 重载同时结合 `@Environment(\.isDuoUnfoldedInnerDisplay)` 与 `playbackDetailForegroundKeyWindow` 的 `AdaptiveLayoutPolicy.isDuoUnfoldedInnerDisplay` 兜底（防止 `UIHostingController` 容器脱离根环境时漏判）。
+  2. **同步元数据去重**（`bili/Sources/Features/VideoDetail/VideoDetailView.swift`）：`VideoDetailSummaryCard` 与 `VideoDetailActionStrip` 共用同一判定，确保 `hidesOwnerInMetadata` 同步隐藏元数据行里的重复 UP 名。
+  3. **补充单测**（`biliTests/AppleHIGPartTwentyOneCraftTests.swift`）：断言 `.phone` + `isDuoUnfoldedInnerDisplay: true` 在 `596 pt` 下返回 `true`、`480 pt` 下返回 `false`。
+- **已验证结果**（共享 `Xcode-27` 缓存，`iPhone Duo`，iOS 27.1，`04780036-FD65-4893-BEC1-1401DD821C06`）：
+  - **单元测试**：`AppleHIGPartTwentyOneCraftTests` **4/4 PASSED**（`EXIT=0`）。
+  - **模拟器安装与实拍验收（Build `1102`，PID `89931`，内屏竖屏 `669×951`）**：
+    - `duo-1102-detail-portrait.jpg` 对比 `ipad-1093-portrait-circles.jpg`：**PASS** — 左侧「圆形头像 + 乡园丫仔 + 粉底 `+ 关注` 胶囊」与右侧 4 枚等距正圆（`点赞 2k`、`投币 429`、`收藏 205`、`⋯`，间距 `16 pt`）完全对齐 iPad 样式，元数据行无重复 UP 名，无裁切或拥挤。
+    - 注：`idb rotation` 在 Duo 上未切至横向分栏，因此 `duo-1102-detail-landscape.jpg` 仍为 `669×951` 竖屏画面。
+- **待设备验收**：**iPhone Duo 内屏横屏分栏（`951×669`）**、**折叠外屏未受影响复核**、**深色模式**、**iPad 未回退复核** 及 **真机**。
+
+### 本轮更新（2026-12-21：竖屏选中 UP 头部条统一为横屏同款白底 `DynamicUPSelectedHeaderCard`，Build 1101）
+- **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1101`。
+- **背景与已实现改动**：
+  - 竖屏此前仍走 `DynamicFeedBodyContent` 旧筛选横幅（`Color(.secondarySystemFill)` 半透明灰底），导致浅色下发灰且与横屏白底卡片割裂。
+  - **抽取共用白底头部卡**（`bili/Sources/Features/Dynamic/DynamicUPHubView.swift`）：将 `selectedUPHeaderCard` 抽离为 `DynamicUPSelectedHeaderCard`（`Color(.secondarySystemGroupedBackground)` 白底圆角卡片 + `0.5 pt` 描边），点头像/名字进个人空间，横屏双栏保留 `进入直播间 ↗` + `空间`，竖屏/紧凑态传 `onChangeUP` 与 `onClearFilter` 展示 `更换 ⌄`（`dynamic.up.change`）与 `× 全部`（`dynamic.up.clearFilter`）；紧凑宽/无障碍大字号下自动换行堆叠操作胶囊防挤压。顺手将 `DynamicUPHubLoadKey` 改为模块内可见。
+  - **接入竖屏选中态**（`bili/Sources/Features/Dynamic/DynamicView.swift`）：在竖屏/iPhone/Duo/窄分屏选中 UP 分支中关闭重复 `FollowedLiveStrip` 与旧灰底横幅，将 `DynamicUPSelectedHeaderCard` 传入 `embeddedHeader`（随页面一起上滑），并挂 `.task(id: DynamicUPHubLoadKey(...))` 保障从「全部 → 只看 TA 的动态」跳转时也能拉取直播/更新元数据。
+- **已验证结果**（共享 `Xcode-27` 缓存，`iPad Pro 13-inch (M5) Temp`，iOS 27.0）：
+  - **单元测试**：`DynamicUPHubTests` **5/5 PASSED**（`EXIT=0`）。
+  - **模拟器实测与视觉验收（Build `1101`，PID `88482`）**：
+    - `ipad-1101-up-selected-portrait.jpg`（竖屏 `1032×1376`）：**PASS** — 白底头部卡左右边缘与下方 3 列动态卡片像素级齐平；`进入直播间 ↗`（`midY = 98.25`）、`更换 ⌄`（`midY = 98.0`）、`× 全部`（`midY = 98.0`）水平对齐清晰，且实测上滑后三者随页面滚出可视区（`y ≈ -1100`）。
+    - `ipad-1101-up-split-landscape.jpg`（横屏 `1376×1032`）：**PASS** — 方案 C 双栏零回退。
+- **待设备验收**：**iPhone `393 pt` 紧凑宽双行换行**、**深色模式** 以及 **真机 iPad**。
+
+### 本轮更新（2026-12-21：iPad 横屏双栏 UP 头部卡随页面上滑且顶部「动态」标题常驻，Build 1100）
+- **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1100`。
+- **已实现改动**：
+  1. **UP 头部卡（含「进入直播间 ↗」「空间」）并入右栏滚动流**（`bili/Sources/Features/Dynamic/DynamicFeedScrollContent.swift`、`bili/Sources/Features/Dynamic/DynamicUPHubView.swift`）：为 `DynamicFeedScreenContent` / `DynamicFeedScrollContent` / `DynamicFeedBodyContent` 新增可选 `embeddedHeader: AnyView? = nil`（置于 `LazyVStack` 顶部），方案 C 右栏不再把 `selectedUPHeaderCard` 固定在 `ScrollView` 外层，而是随动态内容一起上滑收起并与下方 4 列卡片严格同宽对齐（加载占位分支使用 `VStack` 避免嵌套 `ScrollView`）。
+  2. **锁定顶部「动态」标题常驻**（`bili/Sources/Features/Dynamic/DynamicUPHubView.swift`）：方案 C 右栏向 `DynamicFeedScreenContent` 传 `titleState: nil`，并在 `DynamicUPHubSplitView.onAppear` 中调用 `titleState.reset()`（覆盖从竖屏已滚动状态旋转进横屏双栏的场景），确保滑动右栏或左栏时左上角「动态」标题始终可见。
+- **已验证结果**（共享 `Xcode-27` 缓存，`iPad Pro 13-inch (M5) Temp`，iOS 27.0）：
+  - **单元测试**：`DynamicUPHubTests` **5/5 PASSED**。
+  - **模拟器上滑实测与视觉验收（Build `1100`，PID `87064`，`1376×1032`）**：
+    - 上滑前（`ipad-1100-up-split-top.jpg`）：**PASS** — `dynamic.feed.title` 位于 `(20, 14, 64.5×41)`，`进入直播间` 位于 `(1179, 85, 95×26.5)`，头部卡左右边缘与下方 4 列卡片像素级齐平。
+    - 右栏上滑后（`ipad-1100-up-split-scrolled.jpg`）：**PASS** — `进入直播间` 随页面完整滚出可视区（`[]`），左上「动态」仍纹丝不动位于 `(20, 14, 64.5×41)`（`PRESENT: True`），顶部液态玻璃渐进模糊过渡干净，底栏 TabBar 正常随下滑最小化。
+- **待设备验收**：**从竖屏下滑状态旋转至横屏双栏**、**深色模式** 以及 **真机 iPad**。
+
+### 本轮更新（2026-12-21：动态 UP 页上线方案 C 横屏双栏速切 + 方案 B 分区工作台，Build 1098–1099）
+- **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1099`。
+- **交互与设计确认**：
+  - 按用户选定的 **方案 C（iPad 横屏双栏速切，竖屏/iPhone/Duo/窄分屏退回方案 B 分区工作台）** 落地；先产出交互预览稿 `dynamic_up_hub_preview.html`（Artifact）。
+  - 点击「正在直播」UP 主默认查看 **TA 的动态**，通过独立「看直播 ↗ / 直播 ↗ / 进入直播间 ↗」胶囊按钮或长按菜单进入直播间。
+- **已实现改动**：
+  1. **保留 `hasUpdate` 并复用全量 portal 与关注搜索接口**（`bili/Sources/Features/Dynamic/DynamicViewModel.swift`、`bili/Sources/Features/Dynamic/DynamicView.swift`）：
+     - `DynamicTopUploaderStripItem` 新增 `var hasUpdate: Bool = false`（默认 `false`，不破坏 `LiveFeedView`）。
+     - `DynamicFeedLifecycleCoordinator.makePortalUploaderItems(portal:limit:)` 支持不截断返回并把 `up_list.items.has_update` 合并到同 `mid` 的直播与更新条目。
+     - 切换至 `UP` 分类不再自动弹出旧版 `DynamicUPSelector` 模态页；账号切换时通过 `upHubModel.resetForAccountChange()` + `upHubAccountRevision` 清理并重载。
+  2. **新增 `DynamicUPHubView.swift`**（`bili/Sources/Features/Dynamic/DynamicUPHubView.swift`，由 `PBXFileSystemSynchronizedRootGroup` 自动纳入工程）：
+     - `DynamicUPHubLayoutPolicy`：双栏条件（`.pad && .regular && width >= 900 && width > height`）、网格列数（`7/6/5/4`，无障碍大字号收敛为 `4/3/2`）、`partitionItems`（实时去重与本地+WBI 远程搜索结果合并并保留直播/更新标记）。
+     - **方案 C（iPad 横屏）**：左侧 `304 pt` 分组侧栏（`搜索已关注的 UP 主`、`我`、`正在直播 N`、`最近更新 M`、`全部关注` 与分页）+ 右侧直出选中 UP 头部卡（含 `进入直播间 ↗`、`空间`）与动态流（默认自动选中首位直播/更新/关注 UP）。
+     - **方案 B（竖屏/iPhone/Duo/窄分屏）**：顶部内联搜索 + `我` + `网格/列表` 切换 → `正在直播` 横向卡片条（含直播标题与独立 `看直播 ↗`）→ `最近更新` 可展开/收起网格或双列/单列列表 → `全部关注` 分页。
+     - **Build `1099` 视觉打磨**：统一横竖屏搜索占位文案为「搜索已关注的 UP 主」；将直播粉红环与更新蓝环移至裁剪层外（外圈无遮挡、蓝点带 `1.5 pt` 描边）；强化侧栏计数字色与胶囊描边对比度；修复「展开全部最近更新」`44 pt` 点击热区并给直播卡补充 VoiceOver `进入直播间` 动作。
+  3. **修复 `Build 1098` 实拍揪出的 iPad 双栏右栏网格溢出根因**（`bili/Sources/DesignSystem/AdaptiveLayoutPolicy.swift`、`bili/Sources/Features/Dynamic/DynamicFeedScrollContent.swift`）：
+     - `AdaptiveLayoutPolicy.safeContentWidth` 原硬编码 `userInterfaceIdiom: .phone`，将 `1376×1032` 的 iPad 误判为 Duo 内屏，使 `1071.5 pt` 右栏按整窗 `1376 pt` 计算列宽导致第 4 列裁切出右边缘。现增加 `userInterfaceIdiom` 参数并在 `safeContentWidth(for:)` 中传入 `UIDevice.current.userInterfaceIdiom`（默认 `.phone` 兼容原有单测）。
+     - `DynamicFeedScreenContent` / `DynamicFeedScrollContent` / `DynamicFeedBodyContent` 新增 `showsTopUploaderStrip` 与 `showsSelectedUPBanner`（默认 `true`），方案 C 右栏隐藏重复横幅。
+  4. **新增单元测试**（`biliTests/DynamicUPHubTests.swift`）：覆盖双栏断点判定、列数与折叠上限、分区去重与搜索元数据合并、`makePortalUploaderItems` 以及 iPad 双栏右栏 `safeContentWidth` 回归断言。
+- **已验证结果**（共享 `Xcode-27` 缓存，`iPad Pro 13-inch (M5) Temp`，iOS 27.0）：
+  - **单元测试**：`DynamicUPHubTests`（**5/5**）、`AdaptiveLayoutAndPlayerIdentityTests`（**38/38**）于 `Build 1099` `test-without-building` 全部通过（`EXIT=0`，`43/43`）；`DynamicFeedCategoriesTests` 与 `DynamicFeedTabConfigurationTests` 于 `Build 1098`（同源码）通过（`14/14`）。
+  - **模拟器实测与视觉验收（Build `1099`，PID `85694`）**：
+    - `ipad-1099-up-split-landscape.jpg`（方案 C 横屏 `1376×1032`）：**PASS** — 右栏第 4 列溢出已彻底修复，4 列卡片左右边缘与顶部 `赵俊日` 头部卡严格对齐；`赵俊日` / `谭棉花TMH` / `哔哩哔哩英雄联盟赛事` 粉红直播环与 `最近更新 23` 蓝环蓝点清晰。
+    - `ipad-1099-up-hub-portrait.jpg`（方案 B 竖屏网格 `1032×1376`）：**PASS** — 横向直播卡粉红环清晰、6 列网格严格垂直对齐、`展开全部最近更新` 热区实测 `64×44 pt`。
+    - `ipad-1099-up-hub-portrait-list.jpg`（方案 B 竖屏双列列表 `1032×1376`）：**PASS** — 网格/列表切换正常，双列卡片齐整，`有更新` 胶囊对比清晰，无截断或重叠。
+    - 此前 `Build 1098` 已实测点击左侧「马督工」就地切换右栏动态、旋转竖屏点击「更换」返回方案 B 工作台。
+- **待设备验收**：**搜索输入真实 WBI 远程检索与无结果态**、**点击「看直播 ↗ / 进入直播间 ↗」跳转直播间**、**深色模式**、**iPhone 与 iPhone Duo 内屏/外屏**、**iPad 窄分屏 `compact`**、**动态页右上 `square.grid.2x2` 图标语义与纯文字卡片留白（既有卡片比例）** 及 **真机 iPad**。
+
+### 本轮更新（2026-12-21：分段切换器最小单格宽度统一为 `78 pt`，动态页与首页完全同宽，Build 1097）
+- **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1097`。
+- **背景与已实现改动**：
+  - `Build 1096` 中动态页 5 个分段均为 2 字/字母，被等宽 `Picker(.segmented)` 缩至 `48 pt`/格（总宽 `240 pt`），而首页因「每日必看」4 字撑到 `78 pt`/格（总宽 `390 pt`）。
+  - **统一最小单格宽度策略**（`bili/Sources/Features/Home/HomeTopBar.swift`）：新增 `PadSegmentedSwitcherLayoutPolicy`（`minimumSegmentWidth = 78`、`minimumControlWidth(optionCount:)`），横向 `.principal` 使用轻量 `MinimumSegmentWidthLayout` 将 `max(natural.width, optionCount × 78)`（并按容器 `proposal.width` 收敛防溢出）直接下发给 `Picker(.segmented)`，确保 `UISegmentedControl` 实际轨道拉伸至 `390 pt` 而非外层留白；同步将 Duo 内屏 `NativeGlassSegmentedControl` 的下限从 `68 pt` 统一为 `78 pt`/格。
+  - **补充单测**（`biliTests/RootTabBarVisibilityTests.swift`）：在 `testPadBottomTabBarPlacementPolicyAndTraitIsolation` 中断言 `minimumSegmentWidth == 78`、`minimumControlWidth(optionCount: 5) == 390` 与 `0 -> 0`。
+- **已验证结果**（共享 `Xcode-27` 缓存，`iPad Pro 13-inch (M5) Temp`，iOS 27.0）：
+  - **单元测试**：`RootTabBarVisibilityTests/testPadBottomTabBarPlacementPolicyAndTraitIsolation` **1/1 PASSED**（`EXIT=0`，`** TEST SUCCEEDED **`）。
+  - **模拟器实测与并排视觉核验（Build `1097`，PID `82329`）**：
+    - 横屏（`1376×1032`）：首页 `home.pad.pageSwitcher` 与动态 `dynamic.feedPicker` 均精准重合于 `(493, 8.5, 390×47)`；点击 `x = 610, y = 32` 准确切换至「投稿」（`AXValue = 投稿`）。
+    - 竖屏（`1032×1376`）：`dynamic.feedPicker` 居中位于 `(321, 8.5, 390×47)`，左侧 `动态` 与右侧布局按钮留白充裕。
+    - 视觉子代理对比 `ipad-1097-dynamic-landscape.jpg`、`ipad-1097-dynamic-video-landscape.jpg`、`ipad-1097-dynamic-portrait.jpg` 与 `ipad-1096-home-landscape.jpg`：**PASS**，外框液态玻璃轨道本身完整铺满 `391.0 pt`（非小胶囊套透明留白），5 段文字中心距实测 `77.7–79.0 pt` 均匀分布，选中内胶囊比例舒展，无裁切或重叠。
+- **待设备验收**：**iPhone Duo 内屏**（横向与竖向侧栏 `.safeAreaBar` 覆盖层 `78 pt`/格宽度表现）、**iPad Mini `744 pt` / 窄常规分屏**、**深色模式** 以及 **真机 iPad**。
+
+### 本轮更新（2026-12-21：iPad / Duo 内屏动态页切换控件统一为首页顶部同款分段切换器，Build 1096）
+- **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1096`。
+- **已实现改动**（iPhone 与 Duo 折叠外屏保持原 `DynamicFeedKindMenu`；单项可见时仍隐藏切换器）：
+  1. **抽取共用分段切换控件**（`bili/Sources/Features/Home/HomeTopBar.swift`）：将 `HomePadPageSwitcherToolbarControl` 与 `HomeNativeGlassSegmentedControl` 泛化为 `PadSegmentedSwitcherControl<Option: Hashable>` 与 `NativeGlassSegmentedControl<Option: Hashable>`，复用同一套常规宽度 `.segmented` Picker、紧凑宽度玻璃 `Menu` 胶囊，以及 Duo 内屏竖向侧栏下的 `44pt` Liquid Glass 胶囊 `UISegmentedControl`（`TransparentTrackSegmentedControl` + 原生滑动指示器）。`HomePadPageSwitcherToolbarControl` 改为薄封装，通过 `shouldKeepCurrentSelection` 保留「视频流」打开后弹回原选中的行为。
+  2. **动态页接入策略与顶栏布局**（`bili/Sources/Features/Dynamic/DynamicView.swift`）：新增 `DynamicTopBarLayoutPolicy` 复用 `HomeTopBarLayoutPolicy` 判断两种大屏模式（`usesPadInlineFeedSwitcher` 与 `usesDuoVerticalInnerOverlayFeedSwitcher`）并提供 `floatingTitle(for:usesTopSegmentedSwitcher:)`：
+     - iPad / Duo 内屏横向栏：`ToolbarItem(placement: .principal)` 挂载 `PadSegmentedSwitcherControl`（`.sharedBackgroundVisibility(.hidden)`），隐藏右上原图标菜单 `DynamicFeedKindMenu`，保留 `DynamicLayoutModeMenu`；左侧标题在切换器可见时锚定为「动态」，避免与选中分段「投稿 / 番剧 / 专栏 / UP」重复，并保留 `dynamic.feed.title` 与隐藏页切换菜单兼容。
+     - Duo 内屏竖向侧栏：停用 `rootFloatingFeedTitle` 的 `extraTopSafeAreaPadding` 避免双重留白，改在 `.safeAreaBar(edge: .top, spacing: 0)` 中左侧渲染 `RootHiddenPageTitleSwitcherMenu` 或 `FeedScrolledToolbarTitle`，居中渲染 `wrapsInGlassCapsule: true` 玻璃胶囊切换器。
+  3. **补充单元测试**（`biliTests/RootTabBarVisibilityTests.swift`）：在 `testPadBottomTabBarPlacementPolicyAndTraitIsolation` 中新增 `DynamicTopBarLayoutPolicy` 全部场景（iPad/Duo 内屏横竖栏、iPhone/外屏回退、单可见分类、非根导航栏、标题锚定）断言。
+- **已验证结果**（共享 `Xcode-27` 缓存，`iPad Pro 13-inch (M5) Temp`，iOS 27.0）：
+  - **单元测试**：`RootTabBarVisibilityTests/testPadBottomTabBarPlacementPolicyAndTraitIsolation`（**1/1 PASSED**）、`DynamicFeedTabConfigurationTests`（**10/10 PASSED**）、`DynamicFeedCategoriesTests`（**4/4 PASSED**）、`AppleHIGPartTwentyCraftTests`（5/6 PASSED；唯一失败为既有的 iPhone 首页顶栏 2 控件断言 `testHomeTopBarLeadingTitleSwitcherAndAppStoreGlassAvatarInNavigationBar` 在 iPad 上渲染出 3 枚控件——左头像 + 居中 `(162, 14, 78×36)` 切换器 + 右侧隐藏页菜单）。注：`xcodebuild test` 在测试全量结束后于 `IDESchemeActionSDKRecord` 收尾阶段挂住，已人工终止进程并核验无锁残留。
+  - **模拟器安装、交互与并排视觉核验（Build `1096`，PID `80290`）**：
+    - 横屏（`1376×1032`）：`dynamic.feedPicker` 居中位于 `(568, 8.5, 240×47)`（与首页 `home.pad.pageSwitcher` 的 `y = 8.5, h = 47` 完全一致），`dynamic.layoutMode.toggle` 位于 `(1329.5, 14, 29×36)`，左侧 `dynamic.feed.title` 为 `动态`。实测点击「投稿」分段后 `AXValue` 切至 `投稿` 且左侧标题仍保持 `动态`。
+    - 竖屏（`1032×1376`）：`dynamic.feedPicker` 居中位于 `(396, 8.5, 240×47)`，两侧留白充裕。
+    - 视觉子代理对比 `ipad-1096-home-landscape.jpg`、`ipad-1096-dynamic-landscape.jpg`、`ipad-1096-dynamic-video-landscape.jpg` 与 `ipad-1096-dynamic-portrait.jpg`：**PASS**，外框高度、垂直中轴（`cy = 32.2 pt`）、液态玻璃胶囊与选中样式均与首页像素级一致，无裁切、重叠或重复文案。
+- **待设备验收**：**iPhone Duo 内屏**（横向工具栏与竖向侧栏 `.safeAreaBar` 覆盖层双模式均仅通过策略单测，未按约束切至 Duo 模拟器实拍）、**iPad 窄分屏 `compact` 胶囊菜单模式**、**深色模式**、**UP 筛选自动弹层流程** 以及 **真机 iPad**。
+
+### 本轮更新（2026-12-21：iPad 横屏返回按钮移至左下角 `.bottomBar` toolbar 并像素级对齐右栏输入条，Build 1094–1095）
+- **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1095`。
+- **已实现改动**（紧凑 `简介/评论` 切换器与尾部 `发弹幕` 抑制逻辑不变）：
+  1. **迁移至左下角原生 `.bottomBar`**（`bili/Sources/Features/VideoDetail/VideoDetailTabSwipeNavigation.swift`）：`showsSplitToolbarBack` 由 `ToolbarItem(placement: .topBarLeading)` 改挂 `ToolbarItem(placement: .bottomBar)` + 尾部 `ToolbarSpacer(.flexible, placement: .bottomBar)`；`.toolbarBackground` 设为 `.hidden`、`.toolbarVisibility` 放行 `.automatic`（`effectiveBottomBarHidden` 仍保持 `true`，不会闪现紧凑 `简介/评论` 切换器）。
+  2. **恢复 `.navigationBar` 自动配色与透传**（`VideoDetailView.swift`、`VideoDetailSwiftUIContainer.swift`）：不再在双栏普通浏览态强制 `.navigationBar` 为 `.visible` / `.dark`；`syncNavigationBarTouchPassthrough()` 继续按真实全屏态上报 `allowsSplitBack`，仅竖屏流互动态解除顶部导航栏透传。
+  3. **修复 `Build 1094` 实拍抓出的垂直错位**（`bili/Sources/Features/VideoDetail/VideoDetailSwiftUIContainer.swift`）：开启 `.bottomBar` 后 `model.rootSafeAreaInsets.bottom` 计入了工具栏高度（`~74 pt`），导致右栏 `写评论…` 被顶高 `58 pt`（`y = 914` vs 左下 `<` `y = 972`）。现改为右栏评论区与底部输入条读取物理窗口 `window.safeAreaInsets.bottom`（`20 pt`），使两者的 `midY` 精准重合于 **`990.0 pt`** 并消除多余底雾空带。
+- **已验证结果**（共享 `Xcode-27` 缓存，`iPad Pro 13-inch (M5) Temp`，iOS 27.0）：
+  - **单元测试（Build `1094`）**：`AppleHIGPartTwentyOneCraftTests`、`PortraitPlaybackModeTests/testDuoInnerLandscapeFullscreenExitKeepsImmersiveChromeAndNeverFlashesCompactBottomBar` 以及上一提交 `4381cb97`（「显示互动数量」默认开启）的 4 项单测共 **9/9 PASSED**（`TEST_EXIT=0`，`** TEST SUCCEEDED **`）。
+  - **模拟器交互与视觉核验（Build `1095`，PID `77496`，`1376×1032`）**：
+    - `video.detail.history-back`：`{{14, 972}, {42, 36}}`（`midY = 990.0`），`BACK_COUNT: 1`；`comments.header`：`{{972, 968}, {388, 44}}`（`midY = 990.0`）。
+    - **实测点击 `写评论…` 正常弹出评论输入框**（`dynamic.comment.composer.editor` / `.send` / `.close`），未被 `UIToolbar` 拦截；进全屏自动隐藏（`IN_FS_BACK: None`）、退全屏立即恢复（`AFTER_FS_BACK: {{14, 972}, {42, 36}}`）、点击左下角 `<` 成功返回首页（`POP -> ON_HOME: True`）。
+    - 视觉子代理核验 `ipad-1095-split-bottom-back.jpg`：左下角紧凑正圆玻璃 `<`（无整条底栏背景）与右栏 `写评论…` 水平齐平、无多余白雾带，左上角完全干净，左栏关注胶囊 + 5 枚圆形按钮与右栏 `评论 59` 均正常。
+- **待设备验收**：建议后续在 **真机 iPad**、**11" / `951 pt` 窄分屏**、**深色模式**、**长按左下 `<` 唤出历史菜单** 与 **滑动推荐流至底部时 `<` 与封面文字叠层观感** 上复核；另外本轮未额外重跑 `Build 1095` 全量单测（相比 `Build 1094` 仅调整右栏 `splitBottomSafeArea`）。
+
+### 本轮更新（2026-12-21：「显示互动数量」改为默认开启，仅改代码未编译，Build 保持 1093）
+- **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；按用户要求**只改代码不编译**，未递增 `CURRENT_PROJECT_VERSION`（仍为 `1093`）。
+- **已实现改动**：
+  1. **默认值切换为开启**（`bili/Sources/Storage/LibraryStore.swift`）：`LibraryStore.defaultShowsVideoDetailActionCounts` 由 `false` 改为 `true`（`RootRuntimeSettingsSnapshot`、`VideoDetailRuntimeSettingsSnapshot`、`EnvironmentValues` 与 `UserDefaults` 回退均引用同一常量，旧键迁移逻辑不变）。
+  2. **同步单元测试断言**（`biliTests/DynamicInteractionAndDetailTests.swift`、`biliTests/PortraitFeedContinuationTests.swift`、`biliTests/PortraitPlaybackModeTests.swift`）：将默认值断言更新为 `true`，并将关闭/开启持久化、备份导入导出及旧键迁移校验方向调整为可验证覆盖新默认 `true` 的 `false` 分支。
+- **未验证/待办**：按用户要求**未执行编译、未运行测试、未安装模拟器或真机**。
+
+### 本轮更新（2026-12-21：iPad 横竖屏操作按钮改回圆形 + 右上角数字角标并恢复受设置开关控制，Build 1093）
+- **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1093`。
+- **已实现改动**（iPhone Duo 内屏横屏因 `userInterfaceIdiom == .phone` 原本即为圆形 + 角标 + 受设置控制）：
+  1. **保留左侧 UP 主 + 关注胶囊，右侧改回圆形按钮与角标**（`bili/Sources/Features/VideoDetail/VideoDetailInfoAndActionStrip.swift`）：
+     - `wideOwnerCapsuleStrip` 保留 `wideOwnerIdentityAndFollowControl` 不变（iPad 横竖屏均维持头像 + 名字 + `关注/已关注` 胶囊）。
+     - 移除 `wideActionCapsulesGroup` / `wideActionCapsuleButton` / `wideDanmakuButton` / `wideActionCountText`，新增 `wideCircularActionsGroup` 复用现有 `stripButton`、`badgeOverlaySlot` 与 `VideoDetailMoreMenu(usesCapsuleChrome: false)`；按钮均为 `44×44` 圆形（间距 `contentWidth >= 680 ? 22 : 16`），支持 Plain 与 Liquid Glass 两种样式；双栏横屏下 `发弹幕` 圆形按钮并入同一排最左侧（`video.detail.toolbar-danmaku`）。
+     - 右上角数字角标与竖屏/iPhone 完全一致（`VideoDetailActionCountFormatter`：`1k` / `100k` / `1m` 格式 + `VideoDetailActionCountCornerBadge`）。
+  2. **恢复全端受「显示互动数量」设置开关控制**：`VideoDetailActionStripLayoutPolicy.effectiveShowsActionCounts(settingEnabled:userInterfaceIdiom:)` 改为直接返回 `settingEnabled`（iPad、iPhone、iPhone Duo 统一受设置开关控制）。
+  3. **更新单测**（`biliTests/AppleHIGPartTwentyOneCraftTests.swift`）：更新 `effectiveShowsActionCounts` 断言（`.pad` + `false` → `false`、`.pad` + `true` → `true`）及 `wideCircularActionSpacing(for:)` 断点断言。
+- **已验证结果**（共享 `Xcode-27` 缓存，`iPad Pro 13-inch (M5) Temp`，iOS 27.0）：
+  - **单元测试**：`AppleHIGPartTwentyOneCraftTests`、`VideoDetailOwnerMenuTests` 与 `DynamicInteractionAndDetailTests/testActionCountCapsuleMaintainsHighContrastGlyphsWhenWindowUsesDarkStatusBarOverride` 共 **10/10 PASSED**（`TEST_EXIT=0`，`** TEST SUCCEEDED **`）。
+  - **模拟器安装与双方向实拍核验（Build `1093`，PID `74656`）**：
+    - `ipad-1093-landscape-circles.jpg`（`1376×1032`）：左侧完整保留「UP头像 + 1818黄金眼 + 粉底 `+ 关注` 胶囊」；右侧 5 枚等距正圆（`发弹幕` / `点赞` `1.5k` / `投币` `92` / `收藏` `197` / `⋯`），白底角标对齐清晰、无重叠裁切；左上 `<`、右栏 `评论 615` 与底栏通栏 `写评论…` 均正常。
+    - `ipad-1093-portrait-circles.jpg`（`1032×1376`）：左侧保留关注胶囊，右侧 4 枚等距正圆（`点赞` `1.5k` / `投币` `92` / `收藏` `197` / `⋯`），与横屏风格完全统一。
+- **待设备验收**：建议后续在 **真机 iPad** 上切换关闭/开启「显示互动数量」复核角标显隐、在 **Liquid Glass 样式** 与 **深色模式** 下复核角标对比度，以及在 **iPhone Duo 内屏横屏** 上复核实机观感。
+
+### 本轮更新（2026-12-21：修复 iPad 横屏返回按钮偶发无反应三处隐患，Build 1091–1092）
+- **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1092`。
+- **已实现改动**：
+  1. **引用计数式导航栏透传防污染**（`bili/Sources/Features/Player/PlaybackDetailShell.swift`）：新增 `PlaybackNavigationBarTouchPassthroughCoordinator`（弱引用 owner + 释放清理），避免连续 push/转场时重叠 `begin()` 将 `previousInteraction` 误记为 `false` 永久锁死共享 `UINavigationBar`；保留 `PlaybackNavigationBarTouchPassthrough` 对外接口不变（`LiveRoomShellViewController` 自动受益）。
+  2. **全屏态与旋转态变化同步重刷导航栏交互**（`bili/Sources/Features/VideoDetail/VideoDetailSwiftUIContainer.swift`）：在 `onStageActiveChanged`、`setImmersivePlayback` 以及 `rotationCoordinator.$phase / $isInPlaceFullscreen / $isPortraitFullscreen / $isLandscape` 订阅中补调 `syncNavigationBarTouchPassthrough()`，消除退出原地全屏/取消旋转后返回按钮滞留不可点的问题。
+  3. **返回按钮改为 `Button + .contextMenu` 并去除圆角点击死区**（`bili/Sources/Features/VideoDetail/VideoDetailInfoAndActionStrip.swift`）：`VideoDetailHistoryBackMenu` 将 `Menu(..., primaryAction:)` 替换为标准 `Button` + `.contextMenu`（单击立即返回、长按仍保留历史菜单），并将 `.contentShape(Circle())` 改为 `.contentShape(Rectangle())`；同时在 Build `1092` 将 `circularControlSize == nil` 回落至 `38×38`（Build `1091` 实拍发现 `44×44` 在原生 `ToolbarItem` 内边距叠加下呈 `56×44 pt` 横向偏扁胶囊）。
+  4. **新增回归单测**（`biliTests/PlaybackDetailSharedLayoutTests.swift`）：新增 `testPlaybackNavigationBarTouchPassthroughPreventsOverlappingPoisoning` 覆盖双 owner 重叠获取/错序释放场景。
+- **已验证结果**（共享 `Xcode-27` 缓存，`iPad Pro 13-inch (M5) Temp`，iOS 27.0）：
+  - **单元测试（Build `1091`）**：`PlaybackDetailSharedLayoutTests` 2 项透传用例、`AppleHIGPartTwentyOneCraftTests`、`AdaptiveLayoutAndPlayerIdentityTests` 与 `PortraitPlaybackModeTests/testDuoInnerLandscapeFullscreenExitKeepsImmersiveChromeAndNeverFlashesCompactBottomBar` 共 **8/8 PASSED**（`TEST_EXIT=0`，`** TEST SUCCEEDED **`）。
+  - **横屏全流程压测（Build `1091`，`1376×1032`）**：首页 → V1 → 相关视频 V2 → 进全屏（`IN_FS_BACK: None`）→ 退全屏（`V2_AFTER_FS_BACK` 立即恢复）→ 点返回准确退回 V1 → 再点返回准确退回首页（`POP_V1 -> ON_HOME: True`、`STILL_BACK: False`）。
+  - **Build `1092` 复验（`BUILD_EXIT=0`，PID `72909`）**：`video.detail.history-back` 恢复紧凑圆形框架 `{{14, 14}, {42, 36}}` 且实测点击返回首页成功（`ON_HOME: True`），截图存至 `ipad-1092-split-toolbar.jpg`。
+- **待设备验收**：建议后续在 **真机 iPad** 上复核长按 `<` 弹出历史菜单（`.contextMenu` 交互手感）、`11"` / `951 pt` 窄分屏以及 `hidesBottomToolbarForInlineOverlay` 内联浮层关闭后的返回按钮恢复表现；`ipad-1092-split-toolbar.jpg` 尚未经视觉子代理单独二次目测（`42×36` 与 Build `1090` 实拍同框尺寸）。
+
+### 本轮更新（2026-12-21：iPad 横屏双栏方案 A —— 原生 toolbar 返回 + 左栏发弹幕 + 右栏通栏写评论，Build 1088–1090）
+- **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1090`。
+- **已实现改动**（不影响 iPhone 竖屏单栏与 iPhone Duo 竖栏）：
+  1. **原生 `toolbar` 左上角返回按钮**（`VideoDetailTabSwipeNavigation.swift`、`VideoDetailSwiftUIContainer.swift`、`VideoDetailShellContentView.swift`、`VideoDetailView.swift`）：
+     - 在 `VideoDetailBottomToolbarModifier` 新增 `showsSplitToolbarBackButton` 与 `allowsSplitToolbarBackWhenImmersive`，于 `ToolbarItem(placement: .topBarLeading)` 挂载 `VideoDetailHistoryBackMenu`（保留长按导航历史菜单与 `video.detail.history-back` 标识符），`.toolbarColorScheme` 在双栏返回激活时切 `.dark` 以保证浅色模式下黑底播放器左上角白字高对比。
+     - 修复 `Build 1088–1089` 实测抓出的真实根因：`VideoDetailImmersiveChromePolicy` 在 iPad 双栏下为了抑制紧凑 `.bottomBar` 会刻意返回 `isImmersivePlayback = true`（`hidesSystemChrome = true`），从而连带禁用 `UINavigationBar` 交互/无障碍；现改为按真实全屏态（`!fullscreenStage.isActive && !rotationCoordinator.isInPlaceFullscreen && !rotationCoordinator.isPortraitFullscreen && !rotationCoordinator.layoutLandscape && !isPortraitFeedPresentationActive`）单一来源驱动 `allowsSplitToolbarBack` 与 `navigationBarTouchPassthrough.end()`，紧凑 `.bottomBar` 抑制逻辑保持不变。
+  2. **左栏操作行迁移「发弹幕」胶囊**（`VideoDetailInfoAndActionStrip.swift`、`VideoDetailView.swift`、`VideoDetailSwiftUIContainer.swift`）：
+     - `VideoDetailActionStripLayoutPolicy` 新增 `wideDanmakuLabelMinWidth = 680` / `showsWideDanmakuTitle(contentWidth:)`；`twoColumnSplit`（非竖栏）将 `onOpenDanmakuComposer` 传入左栏操作行（使用 `.symbolset` `DanmakuCompose`，`≥ 680 pt` 显示「发弹幕」胶囊，窄分屏自动收为 `44×44` 圆钮，沿用 `video.detail.toolbar-danmaku`）。
+  3. **右栏顶栏显示评论数、底栏独享通栏「写评论…」**（`VideoDetailShellContentView.swift`、`VideoDetailSwiftUIContainer.swift`）：
+     - `VideoDetailSplitCommentsHeaderBar` 在「评论」旁展示 `store.replyCountText`（`monospacedDigit` + `numericText` 过渡）；`VideoDetailSplitCommentsChromePolicy.composerPlaceholder` 启用态统一返回 `写评论…`；双栏不再向 `VideoDetailSplitColumnBottomToolbar` 传 `onNavigateBack` 与 `onOpenDanmakuComposer`，13" iPad Pro 输入胶囊从 `280 pt` 扩至 **`388 pt`**（+108 pt）。
+  4. **单测同步**：更新 `AdaptiveLayoutAndPlayerIdentityTests` 中的 `composerPlaceholder` 断言；在 `AppleHIGPartTwentyOneCraftTests` 新增 `showsWideDanmakuTitle` 与 `showsSplitToolbarBackButton`（含 `allowsWhenImmersiveSplit: true`）断言。
+- **已验证结果**（共享 `Xcode-27` 缓存，`iPad Pro 13-inch (M5) Temp`，iOS 27.0）：
+  - **Build `1088` 单元测试**：`AdaptiveLayoutAndPlayerIdentityTests`、`AppleHIGPartTwentyOneCraftTests` 及上一提交 `0b213e55` 的 2 项底部 Tab 单测全部通过（`TEST_EXIT=0`，`** TEST SUCCEEDED **`）。
+  - **Build `1090` 单元测试**：`AdaptiveLayoutAndPlayerIdentityTests/testVideoDetailSplitCommentsChromePolicyClearsHomeIndicatorAndCompactsNarrowPlaceholder`、`AppleHIGPartTwentyOneCraftTests`、`PortraitPlaybackModeTests/testDuoInnerLandscapeFullscreenExitKeepsImmersiveChromeAndNeverFlashesCompactBottomBar` 全部通过（`TEST_EXIT=0`，`** TEST SUCCEEDED **`）。
+  - **模拟器安装、交互与实拍核验（Build `1090`，PID `71298`，`1376×1032`）**：
+    - `idb ui describe-all` 确认 `video.detail.history-back` 挂载于原生左上角 `{{14, 14}, {42, 36}}`（与首页左上头像同位），`video.detail.toolbar-danmaku` 位于 `{{520, 606}, {99.5, 44}}`，`comments.header`（「写评论…」）宽 `388 pt`（`{{972, 968}, {388, 44}}`）。
+    - **实测点击 `(35, 32)` 成功返回首页**（`ON_HOME: True`、`STILL_IN_DETAIL: False`）。
+    - 视觉子代理核验 `ipad-1090-split-toolbar.jpg`：左上角玻璃白字 `<` 高对比清晰、左栏「发弹幕」与赞/币/藏/… 单行齐平、右栏顶栏「评论 3」与底栏通栏「写评论…」干净舒展，无重复按钮或新视觉缺陷。
+- **待设备验收**：建议后续在 **真机 iPad**、**11" / 951pt 窄分屏**、**浅底视频画面左上角对比度**、**进入/退出全屏后返回按钮显隐** 及 **长按 `<` 弹出历史菜单** 上做真机复核（注：此前 Build `1088` 观察到右栏底栏滚至文字末尾时边缘略有透字，暂保持现有标准渐进遮罩）。
+
+### 本轮更新（2026-12-20：底部 Tab 设置取消“首页固定首位”，仅改代码未编译，Build 保持 1087）
+- **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；按用户要求**只改代码不编译**，未递增 `CURRENT_PROJECT_VERSION`（仍为 `1087`）。
+- **已实现改动**（仅代码修改，保留 `.home` 常驻不可隐藏，以零侵入兼容隐藏页切换器、竖屏视频流与单页模式）：
+  1. **允许首页参与排序并保留自定义顺序**（`bili/Sources/App/RootTabSupport.swift`）：`AppTab.canReorderInRootTabBar` 放开 `.home`（改为 `self != .search && participatesInRootTabVisibilitySettings`）；`AppTab.normalizedVisibleTabs(_:)` 保留非搜索 Tab 的用户原始顺序（仅在历史/异常配置缺失 `.home` 时补到首位，或在超出上限且 `.home` 被截断时保留 `.home` 于最后一个非搜索槽位）。
+  2. **存储排序与插入位置同步**（`bili/Sources/Storage/LibraryStore.swift`）：`moveReorderableRootTabs` 直接对全部可排序 Tab（含 `.home`）执行移动并在开启 `.search` 时维持其尾部独立位置；`setRootTab(_:isVisible:)` 移除 `max(1, ...)` 的首位占位假设。
+  3. **设置界面去掉“固定首位”**（`bili/Sources/Features/Mine/MineSettingsViews.swift`）：`RootTabSettingsView` 将 `.home` 并入 `ForEach(reorderableVisibleTabs)` 以支持编辑模式自由拖拽，非编辑/编辑态标签由「固定首位」改为「常驻」，并同步更新说明文案（`settings.rootTabs.home` / `settings.rootTabs.row.home` 标识符保留）。
+  4. **同步单元测试**（`biliTests/PlayerFormalPlaybackConfigurationTests.swift`）：更新 `testRootTabOptionalPagesRespectFiveTabLimitAndCustomOrder` 与 `testRootTabNormalizationCapsAtFiveHiddenMenuAndBackupRoundTrip` 的旧索引断言，并补充 `.home` 排在非首位、无搜索满 5 项、超限保留 `.home` 及非首位顺序备份回环用例。
+- **未验证/待办**：按用户要求**未执行编译、未运行单测/UI 测试、未安装模拟器或真机**；`RootTabView` 冷启动默认选中页仍保持 `.home`（如需冷启动跟随首项 Tab 或允许隐藏 `.home`，可另行确认）。
+
+### 本轮更新（2026-12-20：取消 iPad 全屏播放器控件 maxChromeWidth 宽度上限，Build 1087）
+- **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1087`。
+- **问题根因**：用户实拍 `1376×1032` iPad 全屏图显示顶/底控件被 `PlayerNativeControlMetrics.maxChromeWidth = 960`（竖屏 `>= 720pt` 为 `880`）锁在居中狭窄列中，左右各空出 `(1376 - 960) / 2 = 208pt`。
+- **已实现改动**（不影响 iPhone 紧凑横屏 `960pt` 行为）：
+  1. **放开大屏/regular 全屏宽度上限**（`bili/Sources/Features/Player/PlayerNativeControls.swift`）：`>= 1120pt` 宽屏及 `horizontalSizeClass == .regular` 全屏分支 `maxChromeWidth` 统一设为 `nil`，顶栏状态行、进度条、底部控制行与直播全屏控件自动铺满屏宽并保留 `32pt` 水平安全边距。
+  2. **同步单测断言**（`biliTests/PlayerFormalPlaybackConfigurationTests.swift`）：`iPadWideFullscreen.maxChromeWidth` 改为 `XCTAssertNil`（`landscapeFullscreen` `956×440` 仍保持 `960`）。
+- **已验证结果**（共享 `Xcode-27` 缓存，`iPad Pro 13-inch (M5) Temp`，iOS 27.0）：
+  - **单元测试**：`PlayerFormalPlaybackConfigurationTests/testPlayerNativeControlMetricsScaleForCompactWideAndFullscreen` 通过（`TEST_EXIT=0`，`** TEST SUCCEEDED **`）。
+  - **模拟器安装**：Build `1087`（`cc.bili`）已安装并启动至 `iPad Pro 13-inch (M5) Temp`（PID `62080`）。
+- **待设备验收**：请在 iPad 模拟器/真机全屏横屏与竖屏下复核顶栏标题、进度条及底栏按钮是否齐平铺满（仅留 `32pt` 边距）。
+
+### 本轮更新（2026-12-20：iPad 宽屏播放页操作栏方案 A 与强制显示互动数量，Build 1085–1086）
+- **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1086`。
+- **已实现改动**（严格限定 `userInterfaceIdiom == .pad`，iPhone 与 iPhone Duo 行为零改动）：
+  1. **新增 `VideoDetailActionStripLayoutPolicy`**（`bili/Sources/Features/VideoDetail/VideoDetailInfoAndActionStrip.swift`）：
+     - `usesWideOwnerCapsuleStrip(contentWidth:userInterfaceIdiom:)`：iPad 且 `contentWidth >= 560` 时启用方案 A（窄分屏自动回退圆形按钮）。
+     - `effectiveShowsActionCounts(settingEnabled:userInterfaceIdiom:)`：iPad 上恒为 `true`，不受「显示操作按钮数量」设置开关影响。
+  2. **实现方案 A 宽屏操作栏**（`VideoDetailInfoAndActionStrip.swift`、`VideoDetailView.swift`）：
+     - 左侧：单行居中 `42pt` 头像（加 `0.6pt` 轻描边防止纯白头像融底）+ 可点 UP 主名（直达个人空间）+ 独立「关注 / 已关注」胶囊按钮（热区 `≥ 44pt`）；`VideoDetailInfoBlock` 同步通过 `hidesOwnerInMetadata` 隐藏上方元信息行里的重复 UP 主名。
+     - 右侧：`GlassEffectContainer(spacing: 10)` 包裹 3 枚 Liquid Glass 胶囊（点赞 / 投币 / 收藏，使用 `BiliFormatters.compactCount` 中文「万」单位，无数字时回退短动词）+ `44×44` `⋯` 更多圆钮；辅助大字号（AX）自动纵向堆叠。
+  3. **全链路接管 iPad 强制显示互动数**：同步接入 `VideoDetailActionStrip`、`VideoDetailView.swift`、`VideoDetailSwiftUIContainer.swift`、`VideoDetailViewModel.swift`（竖屏流初始计数）与 `VideoDetailShellSurfaceHost.swift`（竖屏工具栏计数）。
+  4. **单测更新**：在 `AppleHIGPartTwentyOneCraftTests.swift` 补齐 `VideoDetailActionStripLayoutPolicy` 断言；将 `DynamicInteractionAndDetailTests/testActionCountCapsuleMaintainsHighContrastGlyphsWhenWindowUsesDarkStatusBarOverride` 宽度从 `596` 调为 `390` 以继续精确覆盖圆形按钮角标采样。
+- **已验证结果**（共享 `Xcode-27` 缓存，`iPad Pro 13-inch (M5) Temp`，iOS 27.0）：
+  - **单元测试（Build `1085`）**：`AppleHIGPartTwentyOneCraftTests`、`VideoDetailOwnerMenuTests` 与 `DynamicInteractionAndDetailTests/testActionCountCapsuleMaintainsHighContrastGlyphsWhenWindowUsesDarkStatusBarOverride` 全部通过（`TEST_EXIT=0`，`** TEST SUCCEEDED **`）。
+  - **增量构建与安装（Build `1086`）**：`BUILD_EXIT=0`，`** BUILD SUCCEEDED **`，已安装启动至 `iPad Pro 13-inch (M5) Temp`（PID `61457`）。
+  - **模拟器实拍与控件树核验**：
+    - `ipad-1085-action-strip.jpg`（竖屏 `1032×1376`）：方案 A 单行左右对齐、上方元信息无重复 UP 名、顶部状态栏完全隐藏。
+    - Build `1086` `idb` 控件树确认英文 `k` 已改为统一中文单位：**`4.3万` / `6812` / `1.3万`**；截图已存至 `ipad-1086-action-strip.jpg`。
+- **待设备验收**：建议再在 **iPad 横屏双栏**、**深色模式**、**已关注/已点赞激活态** 与 **真机 iPad**（确认关闭设置项后依然显示数量）复核实机观感。
+
+### 本轮更新（2026-12-20：iPad 全 App 全屏页面默认隐藏顶部状态栏，Build 1084）
+- **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1084`。
+- **已实现改动**（严格限定 `userInterfaceIdiom == .pad`，保留底部 Home 条，零影响 iPhone 与 iPhone Duo）：
+  1. **扩展全局状态栏隐藏策略**：`AdaptiveLayoutPolicy.shouldHideRootBrowsingStatusBar(..., isPadDisplay:)`（`AdaptiveLayoutPolicy.swift`）与 `PlaybackDetailSystemChromePolicy.propagatesStatusBarHiddenToRoot(..., isPadDisplay:)`（`PlaybackDetailShell.swift`）新增默认 `false` 的 `isPadDisplay` 参数，在 iPad 全屏页面默认隐藏顶部状态栏区域。
+  2. **接入全 App 根/子页面**：更新 `RootTabView.swift`（3 处 `hidesGlobalStatusBar` + `StatusBarStyleBridge` 挂载条件）、`RootTabSupport.swift`（`DuoInnerFullscreenDestinationWrapper`）、`DynamicFeedCard.swift`、`LiveRoomShellViewController.swift` 与 `PlaybackDetailShell.swift`（`hidesHomeIndicator` 保持独立，普通浏览保留底部 Home 条）。
+  3. **补充单元测试**：在 `AppleHIGPartFiveFinalPolishTests.swift` 与 `VideoFullscreenPresentationTests.swift` 补齐 `isPadDisplay: true` 断言。
+- **已验证结果**（共享 `Xcode-27` 缓存，`iPad Pro 13-inch (M5) Temp`，iOS 27.0）：
+  - **单元测试**：`AppleHIGPartFiveFinalPolishTests`、`PlaybackDetailSharedLayoutTests`、`VideoFullscreenPresentationTests/testPlaybackDetailSystemChromePropagatesStatusBarPreferenceOnlyForDuoDisplays` 全部通过（`TEST_EXIT=0`，`** TEST SUCCEEDED **`）。
+  - **模拟器实拍核验（已安装启动 PID `58534`，竖屏）**：
+    - `ipad-1084-home.jpg`：3 列首页顶部时间/日期/Wi-Fi/电量完全隐藏，左上头像与居中 5 项分段胶囊顶边距协调、无裁切，底部悬浮 TabBar / 搜索球与 Home 条正常保留。
+    - `ipad-1084-detail.jpg`：竖屏播放详情页视频与两侧黑边直接贴齐 `y = 0` 顶边，无残留状态栏黑条，底部 `简介 / 评论` 悬浮胶囊与 Home 条正常保留。
+- **待设备验收**：建议再在 **iPad 横屏双栏**、**Stage Manager / 分屏窗口** 及 **真机 iPad** 上复核状态栏隐藏与安全区自适应表现；另留意 `ipad-1084-detail.jpg` 中自动隐藏淡出过程中的控制层偏暗属瞬态抓拍。
+
+### 本轮更新（2026-12-20：修复 iPad 实拍抓出的 3 处视觉问题并稳固底栏渐进遮罩，Build 1082–1083）
+- **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1083`。
+- **已实现改动**：
+  1. **iPad 双栏右侧状态栏“白字压白底”修复**（`bili/Sources/Features/VideoDetail/VideoDetailSwiftUIContainer.swift`）：在 `twoColumnSplit` 模式下补全顶部安全区全宽纯黑衬底条（`zIndex(3.1)`），与左侧播放器顶条无缝贯穿，深色模式自然融入黑底。
+  2. **合集抽屉搜索占位符短标签修复**（`bili/Sources/Features/VideoDetail/VideoDetailEpisodeAndPageSelection.swift`、`biliTests/VideoDetailCompactPageSelectorTests.swift`）：新增 `VideoDetailCompactSelectionSheet.searchCategoryTitle` 并由 `VideoDetailCompactEntryWithSheet` 传入短类别（`合集` / `分P` / `分集`），修复此前误拼完整合集名（`搜索模拟农场 25 3.0 (227)`）的问题，补齐 `搜索合集（227）` / `搜索分P（12）` 单测断言。
+  3. **合集浮层抽屉背景透出修复**（`bili/Sources/Features/VideoDetail/VideoDetailEpisodeAndPageSelection.swift`）：为 `VideoDetailCompactSelectionSheet` 添加不透明 `Color(.systemGroupedBackground)` 的 `.background` 与 `.presentationBackground`，阻断后方亮色推荐封面透进空白网格槽。
+  4. **双栏底栏渐进遮罩回调稳固（Build `1083`）**（`bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellContentView.swift`）：实拍发现 `0.96 → 0.76` 在真实评论滚至底部时过淡，回升至 `0 → 0.42@0.28 → 0.80@0.60 → 0.94@1`。
+- **已验证结果**（共享 `Xcode-27` 缓存，`iPad Pro 13-inch (M5) Temp`，iOS 27.0）：
+  - **单元测试（Build `1082`）**：`AdaptiveLayoutAndPlayerIdentityTests` + `VideoDetailCompactPageSelectorTests` 全部通过（`TEST_EXIT=0`，`** TEST SUCCEEDED **`）。
+  - **增量构建（Build `1083`）**：`BUILD_EXIT=0`，`** BUILD SUCCEEDED **`。
+  - **模拟器实拍核验**：
+    - `ipad-1082-detail-light.jpg` / `ipad-1083-detail-light.jpg`：双栏顶部黑条无缝贯穿，左右状态栏白字清晰且不遮挡「评论 / 热度」；底栏 `11条评论，写评论…` 前景清晰可读（边缘偶有微弱淡影穿过，无遮挡冲突）。
+    - `ipad-1082-season-sheet.jpg`：搜索占位精准显示 `搜索合集（277）`；抽屉主体实底不透明，零后方推荐封面透出（顶部透明栏模糊的是抽屉自身第 241/242 集卡片，底部 `25–30pt` 留白为 iPadOS 27 `.leading` 浮空卡片系统边距）。
+- **待设备验收**：深色模式（`simctl ui appearance dark` 未覆盖 App 内外观状态，需在 App 内切换或真机复核）、iPhone 竖屏实拍与 `0.35` 暗衬底透明玻璃观感待后续实机验收。
+
+### 本轮更新（2026-12-20：播放详情页 Apple HIG 与 Taste Skill 优化，Build 1081）
+- **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，基于 `main` `5941e729`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1081`。
+- **已实现改动**（22 个文件，净增 11 行）：
+  1. **对比度、字号与无障碍修复**：
+     - `CommentPalette.tertiaryMetaUI`（`FeedTypography.swift`）：浅色透明度 `0.56 → 0.74`（增强对比度 `0.86`）、深色 `0.52 → 0.66`（增强 `0.82`），浅色对比度从 `2.99:1` 提升至 `4.72:1`（`#F2F2F7`）/ `5.02:1`（`#FFFFFF`），深色 `#1C1C1E` 达 `6.92:1`。
+     - 操作栏角标字号 `10.5 → 11.0pt`（`VideoDetailInfoAndActionStrip.swift`）；移除投币满 2 枚时的 `blocksTouches` 静默吞点击，触控与 VoiceOver 一致。
+     - `completedWatchColor`（`VideoDetailEpisodeAndPageSelection.swift`）改为动态高对比绿 `#1B7A37` / `#14622B`（浅色对比度 `4.84:1`–`5.40:1`），PGC `.failed` 分支保留标题与操作栏；选集前后切换按钮热区扩至 `40×40pt`（视觉 `34pt` / 间距 `8pt`）。
+     - UIKit 评论列表 `"继续下滑或轻点加载更多评论"` 改为语义 `Button`（`VideoDetailCommentsTableViewHost.swift`）。
+     - `VideoFullscreenPresentation.swift` 全部 5 处进退场/拖拽回弹动画接入 `UIAccessibility.isReduceMotionEnabled`；`PlayerCastSheet.swift` 左边缘手势回弹接入 Reduce Motion；横屏设置浮层（`VideoDetailPlaybackSettingsMenu.swift`）补齐遮罩标签、`.isModal` 与 `.escape` 退出；分栏 Inspector（`VideoDetailView.swift`）补齐 `.isModal`、`.escape` 与 `reduceMotion`；顶部 Toast 改读窗口顶部安全区并适配读屏 `5s` 停留。
+     - 破坏性「取消收藏」主按钮（`FavoriteFolderSelectionSheet.swift`）由 `.borderedProminent` 改为 `.bordered`，小字重试按钮改用 `appThemeSoftBadgeTextColor`。
+  2. **投屏退出语义、Liquid Glass 减法与菜单去重**：
+     - `PlayerCastSheet.swift`：左上返回与右上关闭改为非破坏性 `closeSheet()`（保持后台投屏不断流），控制台与菜单仅保留单一「结束投屏」语义。
+     - `VideoDetailShellSurfaceHost.swift`：全屏顶部状态栏时间·电量移除玻璃底座仅留微阴影文字（分隔符 `.accessibilityHidden(true)`），播放器浮层控件升级为 `.biliPlayerLegibleClearGlass`（0.35 暗衬底），`gear` 统一为等尺寸 `gearshape`；听视频封面遮罩 `0.52 → 0.66`、`ownerName` 白度 `0.76 → 0.90`（`6.27:1`）、定时胶囊改深底 `0.36`（`11.03:1`）。
+     - `VideoDetailPlaybackSettingsMenu.swift`：听视频模式移除快捷磁贴下方重复的 `音质 / 播放列表 / 定时关闭` 列表行。
+     - `VideoDetailShellContentView.swift`：柔化双栏底部输入栏后方渐变遮罩透明度（`0.96 → 0.76`）。
+  3. **徽章降噪与文案统一**：
+     - 选集卡 `"合集/分集"` 与进度文字去粉底胶囊改为中性脚注；`"充电专属"`、`"置顶"`、`"UP主觉得很赞"` 改为中性灰阶。
+     - 统一文案：`详情 → 简介`、`加入评论大军…… → 写评论…`、`已关注（取消关注操作）→ 取消关注`、`搜索分集 → 搜索<分P/合集/分集>`、`播放队列 → 播放列表`、`生成评论/对话链分享卡 / 保存卡片 → 分享评论/对话链卡片`、`正在/无法读取收藏夹 → 正在/无法加载收藏夹`、`重新读取稍后再看状态 → 刷新稍后再看状态`、`AV 号/UID/播放地址` 替换为面向用户文案。
+  4. **同步测试断言**：更新 `AdaptiveLayoutAndPlayerIdentityTests`、`AppleHIGPartFifteenCraftTests`、`AppleHIGPartThirteenCraftTests`、`CommentSortControlTests`、`CommentPhaseThreeEnhancementTests` 中的旧文案与旧透明度断言。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1081`，`iPad Pro 13-inch (M5) Temp` iOS 27.0，`-parallel-testing-enabled NO`）：
+  - 首轮 11 组测试 **154/160 PASSED**（6 处失败中 4 处为上述旧断言已同步更新；其余 2 处位于未改动的 `CommentPhaseThreeEnhancementTests/testCommentReplyPreviewHydrationPolicyAndHydrator`，`requestCount` 返回 `2` 而非 `1`，为既有/并发预存在问题；注：首轮 `xcodebuild` 在输出汇总后挂起于 `.xcresult` 收尾，已手动终止）。
+  - 增量重跑已更新测试套件（`AppleHIGPartThirteenCraftTests` + `CommentPhaseThreeEnhancementTests/testUpLikedCardLabelDeduplicationAndCommentPaletteDynamicColors`）：**5/5 PASSED**（`TEST_EXIT=0`，`** TEST SUCCEEDED **`）。
+- **待设备验收**：
+  - 待在 `iPhone` 与 `iPad` 模拟器/真机上实拍复核浅色/深色模式下的透明玻璃 0.35 暗衬底、全屏状态栏去玻璃观感、听视频白封面可读性、双栏评论底部渐变衔接、投屏非破坏返回及选集卡减法效果；并可按需另行排查 `testCommentReplyPreviewHydrationPolicyAndHydrator` 请求次数为 `2` 的原因。
 
 ### 本轮更新（2026-12-20：iPad 全屏网格布局限制为竖屏 3 列、横屏 4 列，Build 1080）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1080`。

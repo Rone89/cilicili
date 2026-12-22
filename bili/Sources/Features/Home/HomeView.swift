@@ -407,31 +407,41 @@ struct HomeFeedScreenContent: View {
         }
     }
     private var preloadContext: HomeFeedPreloadContext {
-        let store = dependencies.libraryStore
-        return HomeFeedPreloadContext(
-            api: dependencies.api, preferredQuality: store.effectivePreferredVideoQuality,
-            cdnPreference: store.effectivePlaybackCDNPreference,
-            cookieHeader: dependencies.sessionStore.cookieHeader(),
-            autoplayEnabled: store.videoDetailAutoplayEnabled)
+        HomeFeedPreloadContext.current(from: dependencies)
     }
     private var contentActions: HomeFeedContentActions {
-        let context = preloadContext
+        let dependencies = self.dependencies
         let feedVideoSelect: ((VideoItem) -> Void)? = launchConfiguration.onFeedVideoSelect.map { select in
-            { [viewModel] video in select(video, viewModel.mode) }
+            { [viewModel, actionStore, dependencies] video in
+                actionStore.preload.pauseVisiblePreload()
+                actionStore.preload.beginPressedPreloadIfNeeded(
+                    for: video, context: HomeFeedPreloadContext.current(from: dependencies),
+                    startsStandbyPrewarm: false)
+                viewModel.recordRecommendClick(video)
+                select(video, viewModel.mode)
+            }
         }
         return HomeFeedContentActions(
             onVideoSelect: feedVideoSelect ?? launchConfiguration.onVideoSelect,
             onVideoTap: { video in
-                actionStore.preload.beginPressedPreloadIfNeeded(for: video, context: context)
+                actionStore.preload.pauseVisiblePreload()
+                actionStore.preload.beginPressedPreloadIfNeeded(
+                    for: video, context: HomeFeedPreloadContext.current(from: dependencies),
+                    startsStandbyPrewarm: false)
                 viewModel.recordRecommendClick(video)
                 actionStore.mode.openDetail(
                     for: video, onVideoSelect: launchConfiguration.onVideoSelect,
                     appendDetailPath: { detailPath.append($0) })
-            }, onVideoPress: { video in actionStore.preload.beginPressedPreloadIfNeeded(for: video, context: context) },
+            }, onVideoPress: { video in
+                actionStore.preload.beginPressedPreloadIfNeeded(
+                    for: video, context: HomeFeedPreloadContext.current(from: dependencies))
+            },
             onCardAppear: { video, index in
                 viewModel.recordRecommendExposure(video, index: index)
                 viewModel.scheduleImageLookahead(visibleIndex: index)
-                actionStore.preload.recordVisibleCard(video, index: index, context: context)
+                actionStore.preload.recordVisibleCard(
+                    video, index: index, allVideos: viewModel.videos,
+                    context: HomeFeedPreloadContext.current(from: dependencies))
             }, onCardDisappear: { video in actionStore.preload.recordCardDisappearance(video) },
             onLoadMore: { video in await viewModel.loadMoreIfNeeded(current: video) },
             onRetryLoadMore: { await viewModel.retryLoadMore() },
@@ -488,6 +498,7 @@ struct HomeFeedScreenContent: View {
                 appendDetailPath: { detailPath.append($0) })
         }.navigationBarTitleDisplayMode(.inline).onAppear {
             StageOneBaselineMetricsStore.shared.markHomeFirstInteractive()
+            actionStore.preload.resumeVisiblePreloadIfNeeded(context: preloadContext)
         }
     }
     private var topBannerOverlay: some View {

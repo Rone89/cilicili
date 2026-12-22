@@ -88,27 +88,27 @@ import XCTest
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         let initialStore = LibraryStore(userDefaults: defaults)
-        XCTAssertFalse(initialStore.showsVideoDetailActionCounts, "显示操作按钮数量开关必须默认关闭")
-        XCTAssertFalse(RootRuntimeSettingsSnapshot(libraryStore: initialStore).showsVideoDetailActionCounts)
+        XCTAssertTrue(initialStore.showsVideoDetailActionCounts, "显示操作按钮数量开关必须默认开启")
+        XCTAssertTrue(RootRuntimeSettingsSnapshot(libraryStore: initialStore).showsVideoDetailActionCounts)
 
-        initialStore.setShowsVideoDetailActionCounts(true)
-        XCTAssertTrue(initialStore.showsVideoDetailActionCounts)
-        XCTAssertTrue(LibraryStore(userDefaults: defaults).showsVideoDetailActionCounts)
+        initialStore.setShowsVideoDetailActionCounts(false)
+        XCTAssertFalse(initialStore.showsVideoDetailActionCounts)
+        XCTAssertFalse(LibraryStore(userDefaults: defaults).showsVideoDetailActionCounts)
 
         let archive = SettingsBackupService.exportArchive(from: defaults)
-        XCTAssertEqual(archive.entries["cc.bili.videoDetail.showsActionCounts.v1"], .bool(true))
+        XCTAssertEqual(archive.entries["cc.bili.videoDetail.showsActionCounts.v1"], .bool(false))
 
         let restoreSuite = "cc.bili.tests.video-detail-shows-action-counts-restore.\(UUID().uuidString)"
         let restoreDefaults = UserDefaults(suiteName: restoreSuite)!
         defer { restoreDefaults.removePersistentDomain(forName: restoreSuite) }
         let restoredStore = LibraryStore(userDefaults: restoreDefaults)
-        XCTAssertFalse(restoredStore.showsVideoDetailActionCounts)
+        XCTAssertTrue(restoredStore.showsVideoDetailActionCounts)
         try SettingsBackupService.importArchive(archive, into: restoreDefaults)
         restoredStore.reloadPreferencesFromUserDefaults()
-        XCTAssertTrue(restoredStore.showsVideoDetailActionCounts)
+        XCTAssertFalse(restoredStore.showsVideoDetailActionCounts)
 
-        initialStore.setShowsVideoDetailActionCounts(false)
-        XCTAssertFalse(LibraryStore(userDefaults: defaults).showsVideoDetailActionCounts)
+        initialStore.setShowsVideoDetailActionCounts(true)
+        XCTAssertTrue(LibraryStore(userDefaults: defaults).showsVideoDetailActionCounts)
     }
     func testVideoDetailActionCountFormatterZeroCollapseAndOptimisticReconciliation() {
         XCTAssertNil(VideoDetailActionCountFormatter.badgeText(for: nil), "加载中 nil 应自动收敛为纯图标")
@@ -229,7 +229,7 @@ import XCTest
         let deps = AppDependencies()
         let owner = VideoOwner(mid: 42, name: "测试 UP", face: nil)
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
-        let width: CGFloat = 596
+        let width: CGFloat = 390
 
         for style in [VideoDetailActionButtonStyle.liquidGlass, .plain] {
             let model = VideoDetailActionStripModel(

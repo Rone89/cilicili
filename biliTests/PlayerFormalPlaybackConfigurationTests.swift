@@ -113,7 +113,7 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
             isFullscreen: true, isLandscapeFullscreen: true)
         XCTAssertEqual(iPadWideFullscreen.controlHeight, 44)
         XCTAssertEqual(iPadWideFullscreen.horizontalEdgeInset, 32)
-        XCTAssertEqual(iPadWideFullscreen.maxChromeWidth, 960)
+        XCTAssertNil(iPadWideFullscreen.maxChromeWidth)
     }
     @MainActor func testFineScrubCalculatorScalesProgressAndClampsCleanly() {
         XCTAssertEqual(PlayerNativeProgressScrubCalculator.fineScrubScale(verticalLift: 0), 1.0, accuracy: 0.001)
@@ -1078,18 +1078,26 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
         store.setRootTab(.watchLater, isVisible: true)
         XCTAssertEqual(store.visibleRootTabs, [.home, .favorites, .watchLater, .mine, .search])
 
-        store.moveReorderableRootTabs(fromOffsets: IndexSet(integer: 2), toOffset: 0)
+        XCTAssertTrue(AppTab.home.canReorderInRootTabBar)
+        store.moveReorderableRootTabs(fromOffsets: IndexSet(integer: 3), toOffset: 1)
         XCTAssertEqual(store.visibleRootTabs, [.home, .mine, .favorites, .watchLater, .search])
         XCTAssertEqual(
             LibraryStore(userDefaults: defaults).visibleRootTabs,
             [.home, .mine, .favorites, .watchLater, .search])
 
-        // Without search, up to 4 middle tabs (5 total) are allowed and a 6th is rejected.
+        // Reordering home off the first slot persists across reload.
+        store.moveReorderableRootTabs(fromOffsets: IndexSet(integer: 0), toOffset: 2)
+        XCTAssertEqual(store.visibleRootTabs, [.mine, .home, .favorites, .watchLater, .search])
+        XCTAssertEqual(
+            LibraryStore(userDefaults: defaults).visibleRootTabs,
+            [.mine, .home, .favorites, .watchLater, .search])
+
+        // Without search, up to 5 non-search tabs are allowed (including home in any slot) and a 6th is rejected.
         store.setRootTab(.search, isVisible: false)
         store.setRootTab(.history, isVisible: true)
-        XCTAssertEqual(store.visibleRootTabs, [.home, .mine, .favorites, .watchLater, .history])
+        XCTAssertEqual(store.visibleRootTabs, [.mine, .home, .favorites, .watchLater, .history])
         store.setRootTab(.messages, isVisible: true)
-        XCTAssertEqual(store.visibleRootTabs, [.home, .mine, .favorites, .watchLater, .history])
+        XCTAssertEqual(store.visibleRootTabs, [.mine, .home, .favorites, .watchLater, .history])
     }
     @MainActor func testRootTabNormalizationCapsAtFiveHiddenMenuAndBackupRoundTrip() throws {
         XCTAssertEqual(
@@ -1098,6 +1106,15 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
         XCTAssertEqual(
             AppTab.normalizedVisibleTabs([.watchLater, .favorites, .messages, .history, .mine, .dynamic]),
             [.home, .watchLater, .favorites, .messages, .history])
+        XCTAssertEqual(
+            AppTab.normalizedVisibleTabs([.dynamic, .home, .mine, .search]),
+            [.dynamic, .home, .mine, .search])
+        XCTAssertEqual(
+            AppTab.normalizedVisibleTabs([.dynamic, .mine, .home]),
+            [.dynamic, .mine, .home])
+        XCTAssertEqual(
+            AppTab.normalizedVisibleTabs([.watchLater, .favorites, .messages, .history, .home, .search]),
+            [.watchLater, .favorites, .messages, .home, .search])
         XCTAssertEqual(AppTab.hiddenDefaultRootPages(visibleTabs: AppTab.defaultVisibleTabs), [])
         XCTAssertEqual(
             AppTab.hiddenDefaultRootPages(visibleTabs: [.home, .favorites, .messages, .watchLater, .history]),
@@ -1110,8 +1127,8 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
         sourceStore.setRootTab(.favorites, isVisible: true)
         sourceStore.setRootTab(.messages, isVisible: true)
         sourceStore.setRootTab(.watchLater, isVisible: true)
-        sourceStore.moveReorderableRootTabs(fromOffsets: IndexSet(integer: 2), toOffset: 0)
-        let expected: [AppTab] = [.home, .watchLater, .favorites, .messages, .search]
+        sourceStore.moveReorderableRootTabs(fromOffsets: IndexSet(integer: 3), toOffset: 0)
+        let expected: [AppTab] = [.watchLater, .home, .favorites, .messages, .search]
         XCTAssertEqual(sourceStore.visibleRootTabs, expected)
 
         let data = try SettingsBackupService.encodeJSON(SettingsBackupService.exportArchive(from: sourceDefaults))
@@ -1126,13 +1143,26 @@ final class PlayerFormalPlaybackConfigurationTests: XCTestCase {
         XCTAssertFalse(BiliAPIClient.requiresAutomaticCodecNegotiation(requestedQuality: 120))
     }
     @MainActor func testHDRPlaybackRecoveryWatchdogAllowsSlowerFirstFrame() {
+        let wifi = PlaybackEnvironment(
+            networkClass: .wifi, isLowPowerModeEnabled: false, isThermallyConstrained: false, thermalPressure: .nominal)
+        let cellular = PlaybackEnvironment(
+            networkClass: .cellular, isLowPowerModeEnabled: false, isThermallyConstrained: false,
+            thermalPressure: .nominal)
+        XCTAssertEqual(PlaybackRecoveryWatchdogReason.firstFrame.delay(for: .sdr, environment: wifi), 3_500_000_000)
+        XCTAssertEqual(PlaybackRecoveryWatchdogReason.firstFrame.delay(for: .sdr, environment: cellular), 5_000_000_000)
         XCTAssertLessThan(
             PlaybackRecoveryWatchdogReason.firstFrame.delay(for: .sdr),
             PlaybackRecoveryWatchdogReason.firstFrame.delay(for: .dolbyVision))
+        XCTAssertLessThan(
+            PlaybackRecoveryWatchdogReason.firstFrame.delay(for: .sdr, environment: cellular),
+            PlaybackRecoveryWatchdogReason.firstFrame.delay(for: .dolbyVision, environment: cellular))
         XCTAssertGreaterThanOrEqual(PlaybackRecoveryWatchdogReason.firstFrame.delay(for: .dolbyVision), 11_000_000_000)
         XCTAssertLessThan(
             PlaybackRecoveryWatchdogReason.stall.delay(for: .sdr),
             PlaybackRecoveryWatchdogReason.stall.delay(for: .hdr10))
+        XCTAssertGreaterThan(
+            PlaybackRecoveryWatchdogReason.stall.delay(for: .sdr, environment: cellular),
+            PlaybackRecoveryWatchdogReason.stall.delay(for: .sdr, environment: wifi))
     }
     @MainActor
     func testSystemBackgroundKeepsRecordedVideoPlayingWhenBackgroundPlaybackIsEnabledAndPictureInPictureIsInactive() {

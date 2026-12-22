@@ -13,17 +13,21 @@ struct DynamicView: View {
 struct DynamicContentRoot: View {
     @Environment(\.appThemeTintFillColor) private var appTintFillColor
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @Environment(\.padGridColumnDensity) private var padGridColumnDensity
+    @Environment(\.isDuoUnfoldedInnerDisplay) private var isDuoUnfoldedInnerDisplay
     @Environment(\.isRootTabContent) private var isRootTabContent
+    @Environment(\.rootHiddenPageSwitcher) private var rootHiddenPageSwitcher
+    @Environment(\.usesDuoVerticalBar) private var usesDuoVerticalBar
     let api: BiliAPIClient
     let libraryStore: LibraryStore
     @ObservedObject var sessionStore: SessionStore
     @StateObject private var runtimeSettings: DynamicRuntimeSettingsStore
     @StateObject private var holder: DynamicViewModelHolder
+    @StateObject private var upHubModel: DynamicUPHubModel
     @StateObject private var titleState = FeedChromeTitleState()
     @State private var selectedFeed: DynamicFeedKind
     @State private var selectedUP: VideoOwner?
     @State private var showsUPSelector = false
+    @State private var upHubAccountRevision = 0
     init(api: BiliAPIClient, libraryStore: LibraryStore, sessionStore: SessionStore) {
         self.api = api
         self.libraryStore = libraryStore
@@ -31,49 +35,84 @@ struct DynamicContentRoot: View {
         _runtimeSettings = StateObject(wrappedValue: DynamicRuntimeSettingsStore(libraryStore: libraryStore))
         _holder = StateObject(
             wrappedValue: DynamicViewModelHolder(api: api, libraryStore: libraryStore, sessionStore: sessionStore))
+        _upHubModel = StateObject(wrappedValue: DynamicUPHubModel(api: api))
         _selectedFeed = State(initialValue: libraryStore.visibleDynamicFeedKinds.first ?? .all)
     }
     private var visibleFeedKinds: [DynamicFeedKind] { runtimeSettings.visibleDynamicFeedKinds }
     private var visibleLayoutModes: [DynamicFeedLayoutMode] { runtimeSettings.visibleDynamicFeedLayoutModes }
     private var usesRootNavigationToolbar: Bool { isRootTabContent }
     var body: some View {
+        let usesPadInlineFeedSwitcher = DynamicTopBarLayoutPolicy.usesPadInlineFeedSwitcher(
+            userInterfaceIdiom: UIDevice.current.userInterfaceIdiom,
+            isDuoUnfoldedInnerDisplay: isDuoUnfoldedInnerDisplay,
+            usesDuoVerticalBar: usesDuoVerticalBar,
+            usesRootNavigationToolbar: usesRootNavigationToolbar,
+            visibleFeedKindsCount: visibleFeedKinds.count)
+        let usesDuoVerticalInnerOverlayFeedSwitcher =
+            DynamicTopBarLayoutPolicy.usesDuoVerticalInnerOverlayFeedSwitcher(
+                isDuoUnfoldedInnerDisplay: isDuoUnfoldedInnerDisplay,
+                usesDuoVerticalBar: usesDuoVerticalBar,
+                usesRootNavigationToolbar: usesRootNavigationToolbar,
+                visibleFeedKindsCount: visibleFeedKinds.count)
+        let usesTopSegmentedSwitcher = usesPadInlineFeedSwitcher || usesDuoVerticalInnerOverlayFeedSwitcher
+        let floatingTitle = DynamicTopBarLayoutPolicy.floatingTitle(
+            for: selectedFeed, usesTopSegmentedSwitcher: usesTopSegmentedSwitcher)
         Group {
-            if selectedFeed == .up, selectedUP == nil {
+            if selectedFeed == .up {
                 GeometryReader { proxy in
                     let safeSize = AdaptiveLayoutPolicy.safeContentSize(for: proxy)
-                    let trailingChromeClearance = AdaptiveLayoutPolicy.duoFoldedTrailingChromeClearance(for: proxy)
-                    let metrics = DynamicFeedLayoutGeometry.resolve(
-                        containerSize: safeSize, horizontalSizeClass: horizontalSizeClass,
-                        layoutMode: runtimeSettings.dynamicFeedLayoutMode,
-                        padGridColumnDensity: padGridColumnDensity)
-                    ScrollView {
-                        VStack(spacing: 0) {
-                            if let strip = holder.topUploaderStripViewModel {
-                                FollowedLiveStrip(
-                                    items: strip.topUploaderStripItems, isLoading: strip.isTopUploaderStripLoading,
-                                    onFilterByUP: filterFeedByUP)
-                            }
-                            ContentUnavailableView {
-                                Label("选择 UP 主", systemImage: "person.crop.circle")
-                            } description: {
-                                Text(sessionStore.isLoggedIn ? "选择一个 UP 主，查看 TA 的动态。" : "登录后可选择 UP 主查看动态。")
-                            } actions: {
-                                Button {
-                                    Haptics.light()
-                                    showsUPSelector = true
-                                } label: {
-                                    Label("选择 UP 主", systemImage: "person.crop.circle.badge.checkmark")
-                                        .padding(.horizontal, 12).frame(minHeight: 36)
-                                }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule).tint(appTintFillColor)
-                                    .frame(minHeight: 44).disabled(!sessionStore.isLoggedIn)
-                            }
-                        }.adaptiveCenteredFeedContainer(
-                            maxWidth: nil, fixedWidth: metrics.contentWidth, horizontalInset: metrics.horizontalInset,
-                            trailingChromeClearance: trailingChromeClearance)
-                    }.modifier(DynamicAdaptiveBottomPadding(isRegularWidth: horizontalSizeClass == .regular))
-                        .duoCoverFullWidthContainer().nativeTopScrollEdgeEffect(hidesRootNavigationTitle: false).task {
-                            holder.topUploaderStripViewModel?.loadTopUploaderStripIfNeeded()
+                    let usesSplitTwoColumn = DynamicUPHubLayoutPolicy.usesSplitTwoColumn(
+                        containerSize: safeSize,
+                        horizontalSizeClass: horizontalSizeClass,
+                        userInterfaceIdiom: UIDevice.current.userInterfaceIdiom)
+                    if usesSplitTwoColumn || selectedUP == nil {
+                        DynamicUPHubContainer(
+                            api: api,
+                            hubModel: upHubModel,
+                            holder: holder,
+                            isLoggedIn: sessionStore.isLoggedIn,
+                            accountRevision: upHubAccountRevision,
+                            layoutMode: runtimeSettings.dynamicFeedLayoutMode,
+                            usesSplitTwoColumn: usesSplitTwoColumn,
+                            selectedUP: $selectedUP,
+                            onSelectUP: { owner in
+                                if usesSplitTwoColumn {
+                                    selectedUP = owner
+                                } else {
+                                    filterFeedByUP(owner)
+                                }
+                            },
+                            onFilterByUP: filterFeedByUP,
+                            onClearSelectedUP: clearSelectedUPFilter,
+                            titleState: titleState)
+                    } else if let viewModel = holder.viewModel, let activeUP = selectedUP {
+                        let headerItem =
+                            upHubModel.sections.item(forMID: activeUP.mid)
+                            ?? DynamicTopUploaderStripItem(owner: activeUP, liveRoom: nil, hasUpdate: false)
+                        DynamicFeedScreenContent(
+                            api: api, viewModel: viewModel,
+                            topUploaderStripViewModel: holder.topUploaderStripViewModel ?? viewModel,
+                            isLoggedIn: sessionStore.isLoggedIn, layoutMode: runtimeSettings.dynamicFeedLayoutMode,
+                            selectedUP: activeUP, onChooseUP: { selectedUP = nil },
+                            onFilterByUP: filterFeedByUP, onClearSelectedUP: clearSelectedUPFilter,
+                            titleState: titleState,
+                            showsTopUploaderStrip: false,
+                            showsSelectedUPBanner: false,
+                            embeddedHeader: AnyView(
+                                DynamicUPSelectedHeaderCard(
+                                    item: headerItem,
+                                    onChangeUP: { selectedUP = nil },
+                                    onClearFilter: clearSelectedUPFilter)
+                                .padding(.top, 2)
+                                .padding(.bottom, 10)
+                            ))
+                        .task(id: DynamicUPHubLoadKey(isLoggedIn: sessionStore.isLoggedIn, accountRevision: upHubAccountRevision)) {
+                            await upHubModel.loadIfNeeded(isLoggedIn: sessionStore.isLoggedIn)
                         }
+                    } else {
+                        DynamicInitialFeedContent(
+                            isLoggedIn: sessionStore.isLoggedIn, layoutMode: runtimeSettings.dynamicFeedLayoutMode)
+                    }
                 }
             } else if let viewModel = holder.viewModel {
                 DynamicFeedScreenContent(
@@ -98,12 +137,38 @@ struct DynamicContentRoot: View {
                     onSelectLayoutMode: { libraryStore.setDynamicFeedLayoutMode($0) },
                     onSetLayoutModeVisible: { libraryStore.setDynamicFeedLayoutMode($0, isVisible: $1) })
             }
+        }.safeAreaBar(edge: .top, spacing: 0) {
+            if usesDuoVerticalInnerOverlayFeedSwitcher {
+                ZStack {
+                    HStack {
+                        if let switcher = rootHiddenPageSwitcher {
+                            RootHiddenPageTitleSwitcherMenu(
+                                title: floatingTitle, state: titleState, switcher: switcher)
+                        } else {
+                            FeedScrolledToolbarTitle(
+                                title: floatingTitle, accessibilityID: "dynamic.feed.title", state: titleState)
+                        }
+                        Spacer()
+                    }
+                    .padding(.leading, 16)
+                    dynamicFeedSwitcherControl(wrapsInGlassCapsule: true)
+                }
+                .frame(maxWidth: .infinity, minHeight: HomeTopBarAvatarLayoutPolicy.glassDiameter)
+                .padding(.top, 4)
+                .padding(.bottom, 4)
+            }
         }.toolbarVisibility(
             usesRootNavigationToolbar ? .visible : (isRootTabContent ? .hidden : .visible), for: .navigationBar
         ).toolbarTitleDisplayMode(.inline).rootFloatingFeedTitle(
-            selectedFeed.pageTitle, state: titleState, accessibilityID: "dynamic.feed.title",
-            isEnabled: usesRootNavigationToolbar
+            floatingTitle, state: titleState, accessibilityID: "dynamic.feed.title",
+            isEnabled: usesRootNavigationToolbar && !usesDuoVerticalInnerOverlayFeedSwitcher
         ).toolbar {
+            if usesPadInlineFeedSwitcher {
+                ToolbarItem(placement: .principal) {
+                    dynamicFeedSwitcherControl(wrapsInGlassCapsule: false)
+                }
+                .sharedBackgroundVisibility(.hidden)
+            }
             if usesRootNavigationToolbar && visibleLayoutModes.count > 1 {
                 ToolbarItem(placement: .topBarTrailing) {
                     DynamicLayoutModeMenu(
@@ -112,25 +177,20 @@ struct DynamicContentRoot: View {
                         onSetModeVisible: { libraryStore.setDynamicFeedLayoutMode($0, isVisible: $1) })
                 }
             }
-            if usesRootNavigationToolbar && visibleFeedKinds.count > 1 {
+            if usesRootNavigationToolbar && visibleFeedKinds.count > 1 && !usesTopSegmentedSwitcher {
                 ToolbarItem(placement: .topBarTrailing) {
                     DynamicFeedKindMenu(
                         kinds: visibleFeedKinds, current: selectedFeed, usesGlassCircle: false,
                         onSelect: { selectedFeed = $0 })
                 }
             }
-        }.onChange(of: selectedFeed) { _, kind in
+        }.onChange(of: selectedFeed) { _, _ in
             titleState.reset()
-            if kind == .up, selectedUP == nil, sessionStore.isLoggedIn { showsUPSelector = true }
         }.onChange(of: runtimeSettings.visibleDynamicFeedKinds) { _, kinds in
             guard !kinds.contains(selectedFeed) else { return }
             showsUPSelector = false
             selectedUP = nil
             selectedFeed = kinds.first ?? .all
-        }.onAppear {
-            if visibleFeedKinds.count <= 1, selectedFeed == .up, selectedUP == nil, sessionStore.isLoggedIn {
-                showsUPSelector = true
-            }
         }.task(id: DynamicFeedQuery(kind: selectedFeed, hostMID: selectedUP?.mid)) {
             await Task.yield()
             guard !Task.isCancelled, selectedFeed != .up || selectedUP != nil else { return }
@@ -147,11 +207,25 @@ struct DynamicContentRoot: View {
             selectedUP = nil
             selectedFeed = visibleFeedKinds.first ?? .all
             holder.reconfigure(api: api, libraryStore: libraryStore, sessionStore: sessionStore)
+            upHubModel.resetForAccountChange()
+            upHubAccountRevision &+= 1
         }.sheet(isPresented: $showsUPSelector) {
             DynamicUPSelector(
                 api: api, recentOwners: holder.topUploaderStripViewModel?.topUploaderStripItems.map(\.owner) ?? []
             ) { selectedUP = $0 }.softTopScrollEdgeContainer()
         }
+    }
+    private func dynamicFeedSwitcherControl(wrapsInGlassCapsule: Bool) -> some View {
+        PadSegmentedSwitcherControl(
+            selection: selectedFeed,
+            options: visibleFeedKinds,
+            title: { $0.title },
+            systemImage: { $0.systemImage },
+            optionAccessibilityIdentifier: { "dynamic.feed.\($0.rawValue)" },
+            accessibilityLabel: "切换动态选项",
+            accessibilityIdentifier: "dynamic.feedPicker",
+            wrapsInGlassCapsule: wrapsInGlassCapsule,
+            onSelect: { selectedFeed = $0 })
     }
     private func filterFeedByUP(_ owner: VideoOwner) {
         guard owner.mid > 0 else { return }
@@ -178,6 +252,41 @@ extension View {
 }
 
 // MARK: - Top Bar & Menus
+
+nonisolated enum DynamicTopBarLayoutPolicy {
+    static func usesPadInlineFeedSwitcher(
+        userInterfaceIdiom: UIUserInterfaceIdiom,
+        isDuoUnfoldedInnerDisplay: Bool = false,
+        usesDuoVerticalBar: Bool,
+        usesRootNavigationToolbar: Bool,
+        visibleFeedKindsCount: Int
+    ) -> Bool {
+        usesRootNavigationToolbar && visibleFeedKindsCount > 1
+            && HomeTopBarLayoutPolicy.usesPadInlinePageToolbar(
+                userInterfaceIdiom: userInterfaceIdiom,
+                isDuoUnfoldedInnerDisplay: isDuoUnfoldedInnerDisplay,
+                usesDuoVerticalBar: usesDuoVerticalBar)
+    }
+
+    static func usesDuoVerticalInnerOverlayFeedSwitcher(
+        isDuoUnfoldedInnerDisplay: Bool,
+        usesDuoVerticalBar: Bool,
+        usesRootNavigationToolbar: Bool,
+        visibleFeedKindsCount: Int
+    ) -> Bool {
+        usesRootNavigationToolbar && visibleFeedKindsCount > 1
+            && HomeTopBarLayoutPolicy.usesDuoVerticalInnerOverlayPageSwitcher(
+                isDuoUnfoldedInnerDisplay: isDuoUnfoldedInnerDisplay,
+                usesDuoVerticalBar: usesDuoVerticalBar)
+    }
+
+    static func floatingTitle(
+        for selectedFeed: DynamicFeedKind,
+        usesTopSegmentedSwitcher: Bool
+    ) -> String {
+        usesTopSegmentedSwitcher ? AppTab.dynamic.title : selectedFeed.pageTitle
+    }
+}
 
 struct DynamicTopBar: View {
     private static let controlHeight: CGFloat = 44
@@ -314,6 +423,7 @@ nonisolated enum DynamicLiveStripPresentationPolicy {
 struct DynamicTopUploaderStripItem: Identifiable, Hashable {
     let owner: VideoOwner
     let liveRoom: LiveRoom?
+    var hasUpdate: Bool = false
     var id: String {
         if owner.mid > 0 { return "up-\(owner.mid)" }
         if let liveRoom { return "live-\(liveRoom.roomID)" }

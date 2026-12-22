@@ -361,7 +361,7 @@ private struct DynamicDetailDestination: View {
         }.softTopScrollEdgeContainer().bottomBarBackButton(showsToolbar: activeItem == nil)
             .adaptiveDuoFullscreenChrome(
                 isHidden: disablesDuoVerticalBar,
-                statusBarHidden: isDuoInnerDisplay || isDuoFoldedCoverDisplay,
+                statusBarHidden: isDuoInnerDisplay || isDuoFoldedCoverDisplay || UIDevice.current.userInterfaceIdiom == .pad,
                 persistentOverlaysHidden: false
             ).navigationHistoryTitle("动态详情")
     }

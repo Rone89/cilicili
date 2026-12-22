@@ -61,7 +61,7 @@ enum AppTab: String, CaseIterable, Codable, Identifiable, Hashable {
     }
     static let maxVisibleTabCount = 5
     var canHideFromRootTabBar: Bool { self != .home && participatesInRootTabVisibilitySettings }
-    var canReorderInRootTabBar: Bool { self != .home && self != .search && participatesInRootTabVisibilitySettings }
+    var canReorderInRootTabBar: Bool { self != .search && participatesInRootTabVisibilitySettings }
     var participatesInRootTabVisibilitySettings: Bool { self != .live }
     static let defaultVisibleTabs: [AppTab] = [.home, .dynamic, .mine, .search]
     static let configurableTabs: [AppTab] = [
@@ -73,20 +73,24 @@ enum AppTab: String, CaseIterable, Codable, Identifiable, Hashable {
     static func normalizedVisibleTabs(_ tabs: [AppTab]) -> [AppTab] {
         let filtered = tabs.filter(\.participatesInRootTabVisibilitySettings)
         guard !filtered.isEmpty else { return defaultVisibleTabs }
-        var middle: [AppTab] = []
-        var seenMiddle: Set<AppTab> = []
+        var ordered: [AppTab] = []
+        var seen: Set<AppTab> = []
         var includesSearch = false
         for tab in filtered {
-            if tab == .home { continue }
             if tab == .search {
                 includesSearch = true
                 continue
             }
-            if seenMiddle.insert(tab).inserted { middle.append(tab) }
+            if seen.insert(tab).inserted { ordered.append(tab) }
         }
-        let maxMiddleCount = max(0, maxVisibleTabCount - 1 - (includesSearch ? 1 : 0))
-        var result: [AppTab] = [.home]
-        result.append(contentsOf: middle.prefix(maxMiddleCount))
+        if !seen.contains(.home) {
+            ordered.insert(.home, at: 0)
+        }
+        let maxNonSearchCount = max(1, maxVisibleTabCount - (includesSearch ? 1 : 0))
+        var result = Array(ordered.prefix(maxNonSearchCount))
+        if !result.contains(.home) {
+            result[result.count - 1] = .home
+        }
         if includesSearch { result.append(.search) }
         return result
     }
@@ -396,7 +400,7 @@ private struct DuoInnerFullscreenDestinationWrapper<Content: View>: View {
     var body: some View {
         content().adaptiveDuoFullscreenChrome(
             isHidden: disablesDuoVerticalBar,
-            statusBarHidden: isDuoInnerDisplay || isDuoFoldedCoverDisplay,
+            statusBarHidden: isDuoInnerDisplay || isDuoFoldedCoverDisplay || UIDevice.current.userInterfaceIdiom == .pad,
             persistentOverlaysHidden: isDuoInnerDisplay)
     }
 }

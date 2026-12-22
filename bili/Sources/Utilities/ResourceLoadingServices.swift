@@ -332,7 +332,7 @@ nonisolated enum BiliURLSessionFactory {
             headers: playbackHeaders(referer: "https://www.bilibili.com/", cookieHeader: nil))
     }
     static func makePlaybackStreamingConfiguration() -> URLSessionConfiguration {
-        makeEphemeralConfig(maxConnections: 8, serviceType: .video, requestTimeout: 4, resourceTimeout: 18,
+        makeEphemeralConfig(maxConnections: 8, serviceType: .video, requestTimeout: 6, resourceTimeout: 28,
             headers: playbackHeaders(referer: "https://www.bilibili.com/", cookieHeader: nil))
     }
     static func makeWebPageStreamingConfiguration() -> URLSessionConfiguration {
@@ -496,7 +496,7 @@ private nonisolated final class BiliWebPagePlayInfoStreamingDelegate: NSObject, 
     private var handlers: [Int: BiliWebPagePlayInfoStreamHandler] = [:]
     override init() {
         delegateQueue = OperationQueue()
-        delegateQueue.maxConcurrentOperationCount = 2
+        delegateQueue.maxConcurrentOperationCount = 1
         delegateQueue.qualityOfService = .userInitiated
         super.init()
     }

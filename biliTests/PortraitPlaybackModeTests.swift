@@ -78,26 +78,26 @@ final class PortraitPlaybackModeTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let store = LibraryStore(userDefaults: defaults)
-        XCTAssertFalse(store.showsVideoDetailActionCounts)
+        XCTAssertTrue(store.showsVideoDetailActionCounts)
         store.setPortraitFeedControlsPinned(false)
-        store.setShowsVideoDetailActionCounts(true)
+        store.setShowsVideoDetailActionCounts(false)
         let restored = LibraryStore(userDefaults: defaults)
-        XCTAssertTrue(restored.showsVideoDetailActionCounts)
+        XCTAssertFalse(restored.showsVideoDetailActionCounts)
         XCTAssertFalse(restored.portraitFeedControlsPinned)
         let archive = SettingsBackupService.exportArchive(from: defaults)
-        XCTAssertEqual(archive.entries["cc.bili.videoDetail.showsActionCounts.v1"], .bool(true))
+        XCTAssertEqual(archive.entries["cc.bili.videoDetail.showsActionCounts.v1"], .bool(false))
         restored.setPortraitFeedControlsPinned(true)
-        restored.setShowsVideoDetailActionCounts(false)
+        restored.setShowsVideoDetailActionCounts(true)
         let reopened = LibraryStore(userDefaults: defaults)
-        XCTAssertFalse(reopened.showsVideoDetailActionCounts)
+        XCTAssertTrue(reopened.showsVideoDetailActionCounts)
         XCTAssertTrue(reopened.portraitFeedControlsPinned)
 
         // Legacy portrait-only key migrates cleanly when unified key has not been written yet.
         let legacySuite = "PortraitPlaybackModeTests.legacyCounts.\(UUID().uuidString)"
         let legacyDefaults = try XCTUnwrap(UserDefaults(suiteName: legacySuite))
         defer { legacyDefaults.removePersistentDomain(forName: legacySuite) }
-        legacyDefaults.set(true, forKey: "cc.bili.videoDetail.showsPortraitInteractionCounts.v1")
-        XCTAssertTrue(LibraryStore(userDefaults: legacyDefaults).showsVideoDetailActionCounts)
+        legacyDefaults.set(false, forKey: "cc.bili.videoDetail.showsPortraitInteractionCounts.v1")
+        XCTAssertFalse(LibraryStore(userDefaults: legacyDefaults).showsVideoDetailActionCounts)
     }
     @MainActor func testUnifiedInteractionCountsUpdatesBoundRuntimeSettings() async throws {
         let suite = "PortraitPlaybackModeTests.countsRuntime.\(UUID().uuidString)"
@@ -105,10 +105,10 @@ final class PortraitPlaybackModeTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suite) }
         let store = LibraryStore(userDefaults: defaults)
         let runtime = VideoDetailRuntimeSettingsStore()
-        XCTAssertFalse(runtime.showsActionCounts)
+        XCTAssertTrue(runtime.showsActionCounts)
         runtime.bind(store)
-        XCTAssertFalse(runtime.showsActionCounts)
-        for enabled in [true, false] {
+        XCTAssertTrue(runtime.showsActionCounts)
+        for enabled in [false, true] {
             store.setShowsVideoDetailActionCounts(enabled)
             await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
                 DispatchQueue.main.async { continuation.resume() }
