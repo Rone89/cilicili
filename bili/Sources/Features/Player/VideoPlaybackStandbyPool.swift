@@ -73,10 +73,19 @@ nonisolated enum VideoPlaybackStandbyPolicy {
     nonisolated static func standbyIdentity(
         bvid: String, cid: Int, variant: PlayVariant, cdnPreference: PlaybackCDNPreference
     ) -> String {
-        let videoKey = variant.videoURL.map { VideoRangeCache.canonicalMediaIdentity(for: $0) } ?? "-"
-        let audioKey = variant.audioURL.map { VideoRangeCache.canonicalMediaIdentity(for: $0) } ?? "-"
         let videoCodec = variant.videoStream?.codecs ?? "-"
         let audioCodec = variant.audioStream?.codecs ?? "-"
+        if let videoStream = variant.videoStream {
+            let videoID = videoStream.id ?? variant.quality
+            let videoBW = videoStream.bandwidth ?? 0
+            let videoIdx = videoStream.segmentBase?.indexRange ?? "-"
+            let audioID = variant.audioStream?.id ?? 0
+            let audioBW = variant.audioStream?.bandwidth ?? 0
+            let audioIdx = variant.audioStream?.segmentBase?.indexRange ?? "-"
+            return "\(bvid)|\(cid)|q\(variant.quality)|\(variant.dynamicRange.rawValue)|\(videoCodec)|\(audioCodec)|dash:v\(videoID):\(videoBW):\(videoIdx)|a\(audioID):\(audioBW):\(audioIdx)|\(cdnPreference.rawValue)"
+        }
+        let videoKey = variant.videoURL.map { VideoRangeCache.canonicalMediaIdentity(for: $0) } ?? "-"
+        let audioKey = variant.audioURL.map { VideoRangeCache.canonicalMediaIdentity(for: $0) } ?? "-"
         return "\(bvid)|\(cid)|q\(variant.quality)|\(variant.dynamicRange.rawValue)|\(videoCodec)|\(audioCodec)|\(videoKey)|\(audioKey)|\(cdnPreference.rawValue)"
     }
 
@@ -558,13 +567,23 @@ nonisolated enum VideoPlaybackStandbyPolicy {
         }
 
         let isSameVideo = current.bvid == bvid
+        let sameVideoReason: String? = isSameVideo ? {
+            var diffs: [String] = []
+            if current.cid != cid { diffs.append("cid") }
+            if current.quality != variant.quality { diffs.append("q\(current.quality)→\(variant.quality)") }
+            if current.cdnPreference != cdnPreference {
+                diffs.append("cdn:\(current.cdnPreference.rawValue)→\(cdnPreference.rawValue)")
+            }
+            if diffs.isEmpty { diffs.append("stream") }
+            return diffs.joined(separator: ",")
+        }() : nil
         // Foreground playback is taking over immediately; stop any stale/mismatched standby player
         // (including cross-video abandoned press touches) so it never competes for cellular radio or proxy slots.
         current.playerViewModel.stop(reason: .replacedByAnotherPlayer)
         entry = nil
         if self === Self.shared {
             if isSameVideo {
-                StartupAccelerationMetricsStore.shared.recordStandbyMissVariantMismatch()
+                StartupAccelerationMetricsStore.shared.recordStandbyMissVariantMismatch(reason: sameVideoReason)
             } else {
                 StartupAccelerationMetricsStore.shared.recordStandbyMissOtherVideo()
             }

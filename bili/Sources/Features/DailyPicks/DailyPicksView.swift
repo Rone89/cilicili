@@ -296,36 +296,31 @@ struct DailyPicksView: View {
     }
 
     private var preloadContext: HomeFeedPreloadContext {
-        let store = dependencies.libraryStore
-        return HomeFeedPreloadContext(
-            api: dependencies.api,
-            preferredQuality: store.effectivePreferredVideoQuality,
-            cdnPreference: store.effectivePlaybackCDNPreference,
-            codecPreference: store.videoCodecPreference,
-            requiresHardwareDecode: store.forceHardwareDecodeEnabled,
-            prefersBackupAudioURL: store.prefersBackupAudioURL,
-            cookieHeader: dependencies.sessionStore.cookieHeader(),
-            autoplayEnabled: store.videoDetailAutoplayEnabled)
+        HomeFeedPreloadContext.current(from: dependencies)
     }
 
     private var cardActions: HomeFeedContentActions {
-        let context = preloadContext
+        let dependencies = self.dependencies
         return HomeFeedContentActions(
             onVideoSelect: launchConfiguration.onVideoSelect,
             onVideoTap: { video in
                 viewModel.markVideoOpened(video)
                 actionStore.preload.pauseVisiblePreload()
-                actionStore.preload.beginPressedPreloadIfNeeded(for: video, context: context)
+                actionStore.preload.beginPressedPreloadIfNeeded(
+                    for: video, context: HomeFeedPreloadContext.current(from: dependencies),
+                    startsStandbyPrewarm: false)
                 actionStore.mode.openDetail(
                     for: video,
                     onVideoSelect: launchConfiguration.onVideoSelect,
                     appendDetailPath: { detailPath.append($0) })
             },
             onVideoPress: { video in
-                actionStore.preload.beginPressedPreloadIfNeeded(for: video, context: context)
+                actionStore.preload.beginPressedPreloadIfNeeded(
+                    for: video, context: HomeFeedPreloadContext.current(from: dependencies))
             },
             onCardAppear: { video, index in
-                actionStore.preload.recordVisibleCard(video, index: index, context: context)
+                actionStore.preload.recordVisibleCard(
+                    video, index: index, context: HomeFeedPreloadContext.current(from: dependencies))
             },
             onCardDisappear: { video in
                 actionStore.preload.recordCardDisappearance(video)

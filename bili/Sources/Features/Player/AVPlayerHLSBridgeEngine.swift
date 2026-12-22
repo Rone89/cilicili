@@ -3340,7 +3340,7 @@ struct LocalHLSBridge: Sendable {
                 videoTracks: videoTracks, audioTrack: audioTrack, durationHint: durationHint, headers: headers,
                 metricsID: metricsID)
         }
-        return (result.plan, result.state.rawValue)
+        return (result.plan.rebindingSources(videoTracks: videoTracks, audioTrack: audioTrack), result.state.rawValue)
     }
     private nonisolated static func makeRoutePlan(
         videoTracks: [HLSBridgeTrack], audioTrack: HLSBridgeTrack, durationHint: TimeInterval?,
@@ -3422,8 +3422,9 @@ struct LocalHLSBridge: Sendable {
             }
             return nil
         }()
-        guard let plan = resolvedPlan,
-            let videoRendition = plan.videoRenditions.first,
+        guard let rawPlan = resolvedPlan else { return nil }
+        let plan = rawPlan.rebindingSources(videoTracks: videoTracks, audioTrack: audioTrack)
+        guard let videoRendition = plan.videoRenditions.first,
             let server = try? LocalHLSProxyServer.make(
                 headers: headers, metricsID: metricsID, onRemoteFailure: onRemoteFailure),
             let renderedPlaylists = server.startSynchronouslyIfReady(renderPlaylists: { baseURL in
@@ -4437,7 +4438,13 @@ struct LocalHLSBridge: Sendable {
             case .audio: "audio"
             case .video: "video"
             }
-        return ["route-track-v2", mediaType, track.cacheIdentity,
+        let stableMediaIdentity: String = {
+            if let rawBase = track.stream?.baseURL, let baseURL = URL(string: rawBase) {
+                return VideoRangeCache.canonicalMediaIdentity(for: baseURL)
+            }
+            return track.canonicalMediaCacheIdentity
+        }()
+        return ["route-track-v3-canonical", mediaType, stableMediaIdentity,
             "\(initialization.start)-\(initialization.endInclusive)", "\(indexRange.start)-\(indexRange.endInclusive)",
             "\(track.stream?.bandwidth ?? 0)", track.stream?.codecs ?? "", track.dynamicRange.rawValue,
         ].joined(separator: "|")
@@ -4693,6 +4700,16 @@ struct HLSBridgeRoutePlan: Sendable {
     let videoRenditions: [HLSRendition]
     let audioRendition: HLSRendition
     let masterPlaylistVersion: Int
+
+    nonisolated func rebindingSources(videoTracks: [HLSBridgeTrack], audioTrack: HLSBridgeTrack) -> HLSBridgeRoutePlan {
+        let reboundVideos = videoRenditions.enumerated().map { index, rendition -> HLSRendition in
+            guard let track = videoTracks[safe: index] else { return rendition }
+            return rendition.rebindingSources(url: track.url, fallbackURLs: track.fallbackURLs)
+        }
+        let reboundAudio = audioRendition.rebindingSources(url: audioTrack.url, fallbackURLs: audioTrack.fallbackURLs)
+        return HLSBridgeRoutePlan(
+            videoRenditions: reboundVideos, audioRendition: reboundAudio, masterPlaylistVersion: masterPlaylistVersion)
+    }
 }
 
 struct HLSBridgeRenderedPlaylists: Sendable {
@@ -5248,9 +5265,23 @@ private actor HLSBridgeRoutePlanCache {
     }
     func removeAll(containingAny mediaURLs: Set<String>) {
         guard !mediaURLs.isEmpty else { return }
+        var matchTokens = mediaURLs
+        for raw in mediaURLs {
+            if let url = URL(string: raw) { matchTokens.insert(VideoRangeCache.canonicalMediaIdentity(for: url)) }
+        }
         var removedKeys: [String] = []
-        for key in Set(memory.entries.keys).union(pendingBuilds.keys)
-        where HLSTimedCache<HLSBridgeRoutePlan>.keyMatches(key, mediaURLs: mediaURLs) {
+        for key in Set(memory.entries.keys).union(pendingBuilds.keys) {
+            let matchesKey = HLSTimedCache<HLSBridgeRoutePlan>.keyMatches(key, mediaURLs: matchTokens)
+            let matchesPlanSources: Bool = {
+                guard let plan = memory.entries[key]?.value else { return false }
+                let allURLs = plan.videoRenditions.flatMap { [$0.sourceURL] + $0.fallbackSourceURLs }
+                    + [plan.audioRendition.sourceURL] + plan.audioRendition.fallbackSourceURLs
+                return allURLs.contains {
+                    matchTokens.contains($0.absoluteString)
+                        || matchTokens.contains(VideoRangeCache.canonicalMediaIdentity(for: $0))
+                }
+            }()
+            guard matchesKey || matchesPlanSources else { continue }
             pendingBuilds.removeValue(forKey: key)?.task.cancel()
             _ = memory.removeValue(forKey: key)
             removedKeys.append(key)

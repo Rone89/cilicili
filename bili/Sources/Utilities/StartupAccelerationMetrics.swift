@@ -50,6 +50,7 @@ nonisolated struct StartupStandbyStats: Equatable, Sendable {
     var missOtherVideo = 0
     var missVariantMismatch = 0
     var pressCancelled = 0
+    var lastVariantMismatchReason: String? = nil
 
     var totalConsumeAttempts: Int { hit + missEmpty + missExpired + missMismatch }
 
@@ -212,9 +213,10 @@ nonisolated enum StartupAccelerationReportBuilder {
         let restartNote =
             (standby.totalConsumeAttempts == 0 && standby.prewarmStarted == 0 && hasRecordedSessions)
             ? " [注: 进程重启后本轮尚无新起播，上方耗时含持久化历史样本]" : ""
+        let variantReasonSuffix = standby.lastVariantMismatchReason.map { ":\($0)" } ?? ""
         let mismatchDetail =
             (standby.missOtherVideo > 0 || standby.missVariantMismatch > 0)
-            ? "(跨视频\(standby.missOtherVideo)/同视频\(standby.missVariantMismatch))" : ""
+            ? "(跨视频\(standby.missOtherVideo)/同视频\(standby.missVariantMismatch)\(variantReasonSuffix))" : ""
         let pressCancelPart = standby.pressCancelled > 0 ? " 滑屏回收=\(standby.pressCancelled)" : ""
         lines.append(
             "- 命中率=\(standbyRate) (命中=\(standby.hit) 空=\(standby.missEmpty) 过期=\(standby.missExpired) 不匹配=\(standby.missMismatch)\(mismatchDetail) 驱逐=\(standby.evicted)\(pressCancelPart) 跳过=\(standby.rejectedByPolicy) 启动=\(standby.prewarmStarted))\(restartNote)")
@@ -292,10 +294,13 @@ nonisolated final class StartupAccelerationMetricsStore: @unchecked Sendable {
         }
     }
 
-    func recordStandbyMissVariantMismatch() {
+    func recordStandbyMissVariantMismatch(reason: String? = nil) {
         lock.withLock {
             $0.standby.missMismatch &+= 1
             $0.standby.missVariantMismatch &+= 1
+            if let reason, !reason.isEmpty {
+                $0.standby.lastVariantMismatchReason = reason
+            }
         }
     }
 

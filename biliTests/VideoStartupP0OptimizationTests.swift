@@ -1814,4 +1814,84 @@ final class VideoStartupP0OptimizationTests: XCTestCase {
         XCTAssertFalse(VideoDetailViewModel.VideoNextPlaybackPreloadPolicy.shouldWarmRelatedRoutePlan(at: 0, environment: constrained))
         XCTAssertFalse(VideoDetailViewModel.VideoNextPlaybackPreloadPolicy.shouldWarmRelatedRoutePlan(at: 0, environment: lowPowerCell))
     }
+
+    @MainActor func testStandbyIdentityAndSyncRoutePlanSurviveCDNHostReordering() async throws {
+        // 1. Standby identity for the same DASH stream must stay identical even when selected CDN URL
+        // flips between upos (/upgcxcode/...) and mcdn/external (/v1/resource/... or edge.mountaintoys.cn).
+        let streamJSON = """
+        {
+          "id": 112,
+          "baseUrl": "https://upos-sz-mirrorcos.bilivideo.com/upgcxcode/90/44/1528494490/1528494490-1-30112.m4s",
+          "backupUrl": ["https://xy1x2x3x4xy.mcdn.bilivideo.cn:4483/v1/resource/1528494490-1-30112.m4s"],
+          "bandwidth": 3600000,
+          "codecs": "av01.0.08M.08.0.110.01.01.01.0",
+          "codecid": 13,
+          "frameRate": "30",
+          "SegmentBase": { "Initialization": "0-999", "indexRange": "1000-2499" }
+        }
+        """
+        let audioJSON = """
+        {
+          "id": 30280,
+          "baseUrl": "https://upos-sz-mirrorcos.bilivideo.com/upgcxcode/90/44/1528494490/1528494490-1-30280.m4s",
+          "backupUrl": ["https://1.2.3.4.edge.mountaintoys.cn/v1/resource/1528494490-1-30280.m4s"],
+          "bandwidth": 192000,
+          "codecs": "mp4a.40.2",
+          "SegmentBase": { "Initialization": "0-799", "indexRange": "800-1899" }
+        }
+        """
+        let videoStream = try JSONDecoder.bili.decode(DASHStream.self, from: Data(streamJSON.utf8))
+        let audioStream = try JSONDecoder.bili.decode(DASHStream.self, from: Data(audioJSON.utf8))
+        let variantHostA = PlayVariant(
+            quality: 112, title: "1080P+",
+            videoURL: URL(string: videoStream.baseURL),
+            audioURL: URL(string: audioStream.baseURL),
+            videoStream: videoStream, audioStream: audioStream,
+            codec: "AV1", resolution: "1920x1080", frameRate: "30", bandwidth: 3600000, isHDR: false, badge: nil)
+        let variantHostB = PlayVariant(
+            quality: 112, title: "1080P+",
+            videoURL: URL(string: "https://xy1x2x3x4xy.mcdn.bilivideo.cn:4483/v1/resource/1528494490-1-30112.m4s"),
+            audioURL: URL(string: "https://1.2.3.4.edge.mountaintoys.cn/v1/resource/1528494490-1-30280.m4s"),
+            videoStream: videoStream, audioStream: audioStream,
+            codec: "AV1", resolution: "1920x1080", frameRate: "30", bandwidth: 3600000, isHDR: false, badge: nil)
+        XCTAssertEqual(
+            VideoPlaybackStandbyPool.standbyIdentity(bvid: "BV1Reorder1126", cid: 1528494490, variant: variantHostA, cdnPreference: .automatic),
+            VideoPlaybackStandbyPool.standbyIdentity(bvid: "BV1Reorder1126", cid: 1528494490, variant: variantHostB, cdnPreference: .automatic))
+
+        // 2. Synchronous RoutePlan peek must still hit when fallback/primary URL order flips between prebuild and tap.
+        let fixture = try await DeterministicDASHPlaybackFixture.make()
+        defer { fixture.server.stop() }
+        let source = fixture.primarySource
+        let videoURL = try XCTUnwrap(source.videoURL)
+        let audioURL = try XCTUnwrap(source.audioURL)
+        let altVideoURL = URL(string: "\(videoURL.absoluteString)?mirror=alt")!
+        let altAudioURL = URL(string: "\(audioURL.absoluteString)?mirror=alt")!
+        await LocalHLSBridge.clearWarmupCache(
+            for: fixture.mediaURLStrings.union([altVideoURL.absoluteString, altAudioURL.absoluteString]))
+
+        let prebuildVideo = HLSBridgeTrack(
+            url: videoURL, fallbackURLs: [altVideoURL], stream: source.videoStream, mediaType: .video,
+            dynamicRange: source.dynamicRange)
+        let prebuildAudio = HLSBridgeTrack(
+            url: audioURL, fallbackURLs: [altAudioURL], stream: source.audioStream, mediaType: .audio)
+        let prebuilt = await LocalHLSBridge.prebuildRoutePlan(
+            videoTrack: prebuildVideo, audioTrack: prebuildAudio, durationHint: source.durationHint,
+            headers: source.httpHeaders, metricsID: source.metricsID)
+        XCTAssertTrue(prebuilt)
+        _ = try await LocalHLSBridge.ensureSharedProxyListeningPort()
+
+        // Reordered primary/fallback URLs on tap must still hit the cached RoutePlan synchronously!
+        let reorderedVideo = HLSBridgeTrack(
+            url: altVideoURL, fallbackURLs: [videoURL], stream: source.videoStream, mediaType: .video,
+            dynamicRange: source.dynamicRange)
+        let reorderedAudio = HLSBridgeTrack(
+            url: altAudioURL, fallbackURLs: [audioURL], stream: source.audioStream, mediaType: .audio)
+        let syncBridge = LocalHLSBridge.makeSynchronouslyIfCached(
+            videoTracks: [reorderedVideo], audioTrack: reorderedAudio, headers: source.httpHeaders,
+            metricsID: source.metricsID)
+        XCTAssertNotNil(syncBridge)
+        syncBridge?.stop()
+        await LocalHLSBridge.clearWarmupCache(
+            for: fixture.mediaURLStrings.union([altVideoURL.absoluteString, altAudioURL.absoluteString]))
+    }
 }

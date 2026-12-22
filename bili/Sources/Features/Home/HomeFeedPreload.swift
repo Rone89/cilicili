@@ -11,6 +11,19 @@ struct HomeFeedPreloadContext {
     var prefersBackupAudioURL: Bool = PlaybackAudioURLPolicy.stored()
     var cookieHeader: String? = nil
     var autoplayEnabled: Bool = true
+
+    @MainActor static func current(from dependencies: AppDependencies) -> HomeFeedPreloadContext {
+        let store = dependencies.libraryStore
+        return HomeFeedPreloadContext(
+            api: dependencies.api,
+            preferredQuality: store.effectivePreferredVideoQuality,
+            cdnPreference: store.effectivePlaybackCDNPreference,
+            codecPreference: store.videoCodecPreference,
+            requiresHardwareDecode: store.forceHardwareDecodeEnabled,
+            prefersBackupAudioURL: store.prefersBackupAudioURL,
+            cookieHeader: dependencies.sessionStore.cookieHeader(),
+            autoplayEnabled: store.videoDetailAutoplayEnabled)
+    }
 }
 
 nonisolated enum HomeFeedImagePrefetchPolicy {

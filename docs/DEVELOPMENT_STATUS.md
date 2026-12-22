@@ -17,6 +17,25 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.3）
 
+### 本轮更新（2026-12-22：根治首页/每日必看闭包冻结旧 `preloadContext` 导致的 `Standby` 同视频 8/8 失配 + `HLSBridgeRoutePlanCache` 缓存键去序化重绑 + DASH 流 `standbyIdentity` 免疫 CDN 节点重排，Build 1126）
+- **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1126`。
+- **Build `1125` 真机实测基线**（`RCe2027`，**蜂窝网络**，`n=18`）：`总首帧` P50 首次跌破 400ms 至 **`398ms`**（均值 **`431ms`**、P90 **`833ms`**、**18 次最慢仅 `882ms`，彻底消灭 >1s 样本**）；`详情加载` 全 `0ms`；`PlayURL` P50 `1ms` / P90 `6ms` / 均值 `8ms` / 最慢 `113ms`；`Prepare → 首帧` P90 `408ms`（`-26%`）/ 最慢 `511ms`（`-30%`）；动态 SWR `100% (2/2)`。新增的细分埋点同时精准捕获剩余瓶颈：`StandbyPool` **`不匹配=8(跨视频0/同视频8)`**（100% 同视频失配），以及部分 `[cache]` 样本 `Prepare` 仍为 `136–474ms`。
+- **已实现改动**：
+  1. **消除 `HomeView / DailyPicksView` 卡片闭包冻结冷启动旧 `preloadContext`**（`bili/Sources/Features/Home/HomeFeedPreload.swift`、`bili/Sources/Features/Home/HomeView.swift`、`bili/Sources/Features/DailyPicks/DailyPicksView.swift`）：
+     - 新增 `HomeFeedPreloadContext.current(from dependencies:)`，在 `onVideoPress / onVideoTap / feedVideoSelect / onCardAppear` 回调内实时读取最新 `libraryStore.effectivePlaybackCDNPreference` 与 `effectivePreferredVideoQuality`，彻底避免因 `HomeFeedCards` 自定义 `Equatable` 跳过 `actions` 对比而永久锁死冷启动旧配置；并修正 `DailyPicksView.onVideoTap` 传入 `startsStandbyPrewarm: false`。
+  2. **`HLSBridgeRoutePlanCache` 键去序化 + 命中时 `rebindingSources`**（`bili/Sources/Features/Player/AVPlayerHLSBridgeEngine.swift`）：
+     - `bridgeTrackCacheKey` 由顺序敏感的 `track.cacheIdentity`（`[url]+fallbackURLs` 按序拼接）改为基于原始 `stream.baseURL` 规范媒体标识的 `route-track-v3-canonical`，彻底免疫 `PlaybackURLPreferenceStore` 动态重排节点顺序导致的 `peek` 缓存穿透；
+     - 新增 `HLSBridgeRoutePlan.rebindingSources(videoTracks:audioTrack:)` 并在 `makeSynchronouslyIfCached` 与 `routePlan` 命中返回时实时重绑调用方最新优选节点；同步增强 `HLSBridgeRoutePlanCache.removeAll(containingAny:)` 按 `canonicalMediaIdentity` 与计划内源 URL 精准失效。
+  3. **稳定化 DASH 流 `VideoPlaybackStandbyPool.standbyIdentity` 并补全同视频失配字段诊断**（`bili/Sources/Features/Player/VideoPlaybackStandbyPool.swift`、`bili/Sources/Utilities/StartupAccelerationMetrics.swift`）：
+     - 对 DASH 流（`videoStream != nil`）改用不可变流身份（`quality + dynamicRange + video/audio codecs + streamID/bandwidth/indexRange + cdnPreference`），不再受 `upos`（`/upgcxcode/...`）与 `mcdn`（`/v1/resource/...`）或外部镜像节点互换干扰；
+     - 在 `consume` 同视频失配路径记录精确差异字段（`cid / q / cdn / stream`），报告直接呈现 `同视频N:reason`。
+  4. **新增回归单测**（`biliTests/VideoStartupP0OptimizationTests.swift`）：
+     - 新增 `testStandbyIdentityAndSyncRoutePlanSurviveCDNHostReordering`，覆盖 `upos ↔ mcdn/edge.mountaintoys.cn` 节点切换下的 `standbyIdentity` 一致性，以及主备 URL 顺序翻转后 `LocalHLSBridge.makeSynchronouslyIfCached` 零 `await` 同步命中。
+- **已验证结果**（共享 `Xcode-27` 缓存）：
+  - **单元测试**（`iPhone Duo`，iOS 27.1，`04780036-FD65-4893-BEC1-1401DD821C06`，串行无克隆；本机 `iOS 27.0` 运行时当前为 `Unavailable`）：12 组共 **225/225 PASSED**（`TEST_EXIT=0`，`** TEST SUCCEEDED **`，耗时 `6.16s`）：`VideoStartupP0OptimizationTests`（52/52）、`VideoDefaultQualitySelectionTests`（39/39）、`PlaybackStartupRequestSchedulingTests`（31/31）、`AVPlayerStartupPathOptimizationExperimentTests`（21/21）、`HLSPlaybackTransferSchedulerTests`（21/21）、`PlaybackRecoveryCoordinatorTests`（15/15）、`PlayerSpeedBoostPolicyTests`（12/12）、`RealDeviceTop3OptimizationsTests`（10/10）、`P0PerformanceAndDiagnosticsTests`（10/10）、`ActivePlaybackCoordinatorTests`（9/9）、`StartupResumeSeekOwnershipTests`（4/4）、`BiliAPIClientPlaybackStartupRaceTests`（1/1）。
+  - **真机 Release 构建与无线安装**（`RCe2027`，`iPhone 18 Pro Max`，`00008160-001C311028434036`）：无签名 Release `iphoneos` 编译通过（`BUILD_EXIT=0`），使用 `~/Desktop/18pm证书`（`G933USCY46`）保留包名 `nsk-1695.v-team.cn` 重签校验通过并原地无线安装拉起 `cilicili 2.2.3 (1126)`。
+- **待设备验收**：Build `1126` 首次启动自动隔离 `1125` 旧样本，请在真机 `RCe2027` **蜂窝网络**下复测 15–20 次连续起播，重点核查：① `Standby` 同视频不匹配是否由 `8` 归零、命中率是否大幅拉升；② `Prepare P50 / P90` 是否随 `RoutePlan` 去序命中与 `Standby` 命中率飙升进一步压低；③ `总首帧 P50 / P90` 是否继续刷新纪录。
+
 ### 本轮更新（2026-12-22：统一 `prebuildPlayableManifest` 选流消除蜂窝 `RoutePlan` 失配 + 扩容正常蜂窝/相关推荐 `RoutePlan` 覆盖 + 滑屏释放 `260ms` 自动回收误触 `Standby` 并拆分不匹配统计 + 正常蜂窝起播对冲收紧至 `220ms`，Build 1125）
 - **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1125`。
 - **Build `1124` 真机实测基线**（`RCe2027`，**蜂窝网络**，`n=21`）：`详情加载` 21/21 全 `0ms`；`PlayURL` P50 `1ms` / 均值 `56ms`（较 `1123` `-71%`）/ 最慢 `351ms`（`-72%`，零 `[network]`）；`Prepare` P90 `424ms`（`-61%`）/ 最慢 `646ms`（`-63%`），已实测跑通 `1ms / 3ms` 同步建桥且样本数对齐 `21/21`；`总首帧` P90 `919ms`（`-30%`）/ 最慢 `1125ms`（`-48%`）；动态 SWR `100% (2/2)`。同时暴露三处剩余空间：① `StandbyPool` 出现 `命中=6 / 空=5 / 不匹配=10 / 驱逐=0 / 启动=16`（滑屏触碰触发 `isPressed` 后释放未回收，叠加跨/同视频不匹配未拆分统计）；② 部分 `[cache]` 样本 `Prepare` 仍为 `343–424ms`（`prebuildPlayableManifest` 选流与详情页蜂窝低帧率优先分歧，且蜂窝 `.routePlanOnly` 额度在 21 次连续点播中触顶、相关推荐未开）；③ `Prepare → 首帧` 升为主耗时（`P90=555ms / 最慢=731ms`）。
