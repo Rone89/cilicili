@@ -34,7 +34,10 @@
 - **已验证结果**（共享 `Xcode-27` 缓存）：
   - **单元测试**（`iPhone Duo`，iOS 27.1，`04780036-FD65-4893-BEC1-1401DD821C06`，串行无克隆；本机 `iOS 27.0` 运行时当前为 `Unavailable`）：12 组共 **225/225 PASSED**（`TEST_EXIT=0`，`** TEST SUCCEEDED **`，耗时 `6.16s`）：`VideoStartupP0OptimizationTests`（52/52）、`VideoDefaultQualitySelectionTests`（39/39）、`PlaybackStartupRequestSchedulingTests`（31/31）、`AVPlayerStartupPathOptimizationExperimentTests`（21/21）、`HLSPlaybackTransferSchedulerTests`（21/21）、`PlaybackRecoveryCoordinatorTests`（15/15）、`PlayerSpeedBoostPolicyTests`（12/12）、`RealDeviceTop3OptimizationsTests`（10/10）、`P0PerformanceAndDiagnosticsTests`（10/10）、`ActivePlaybackCoordinatorTests`（9/9）、`StartupResumeSeekOwnershipTests`（4/4）、`BiliAPIClientPlaybackStartupRaceTests`（1/1）。
   - **真机 Release 构建与无线安装**（`RCe2027`，`iPhone 18 Pro Max`，`00008160-001C311028434036`）：无签名 Release `iphoneos` 编译通过（`BUILD_EXIT=0`），使用 `~/Desktop/18pm证书`（`G933USCY46`）保留包名 `nsk-1695.v-team.cn` 重签校验通过并原地无线安装拉起 `cilicili 2.2.3 (1126)`。
-- **待设备验收**：Build `1126` 首次启动自动隔离 `1125` 旧样本，请在真机 `RCe2027` **蜂窝网络**下复测 15–20 次连续起播，重点核查：① `Standby` 同视频不匹配是否由 `8` 归零、命中率是否大幅拉升；② `Prepare P50 / P90` 是否随 `RoutePlan` 去序命中与 `Standby` 命中率飙升进一步压低；③ `总首帧 P50 / P90` 是否继续刷新纪录。
+- **真机验收结果（本轮蜂窝起播专项优化收口）**（`RCe2027`，**蜂窝网络**，纯 `1126` 样本 `n=24` = 点播 `23` + 直播 `1`）：
+  - **关键指标全线达标并较 `1123` 大幅跃升**：`详情加载` **23/23 全 `0ms`**；`PlayURL` P50 **`2ms`** / P90 `173ms` / 均值 `49ms`（含 1 条直播 `liveV2` `522ms`）；**`播放器 Prepare` P50 骤降至 `6ms`（较 `1123` `168ms` `-96%`）、P90 `275ms`（`-75%`）、均值 `65ms`（`-79%`）、最慢仅 `281ms`（`-84%`）**；`Prepare → 首帧` P50 `313ms` / P90 `517ms`；**`总首帧` P50 `408ms` / P90 `720ms`（较 `1123` `1320ms` `-45%`，23 条点播中 21 条低于 `720ms`）**；动态 SWR **`100% (2/2)`**。
+  - **`VideoPlaybackStandbyPool` 同视频失配与驱逐双清零**：`启动=15`、**`命中=15`（启动后 100% 命中）**、`不匹配=0`、`驱逐=0`、`过期=0`、`跳过=0`（总命中率 `60%`，余 `10` 次为未触发按压的快点空池）。
+  - **后续按需可选观察项（已收口，暂不额外改动）**：单条 `q116` 60fps AV1 超大首片/偶发单节点卡顿长尾（`1831ms`）及报告中偶发未归一化的 `av01.*` 原始编解码串展示。
 
 ### 本轮更新（2026-12-22：统一 `prebuildPlayableManifest` 选流消除蜂窝 `RoutePlan` 失配 + 扩容正常蜂窝/相关推荐 `RoutePlan` 覆盖 + 滑屏释放 `260ms` 自动回收误触 `Standby` 并拆分不匹配统计 + 正常蜂窝起播对冲收紧至 `220ms`，Build 1125）
 - **分支与 worktree**：独立 worktree `.worktrees/video-detail-polish`（分支 `feat/video-detail-polish`，未合并、未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1125`。
