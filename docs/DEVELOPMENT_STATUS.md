@@ -1,10 +1,10 @@
 # 开发接续状态
 
-更新于 2026-12-17（Asia/Shanghai）。本文件记录 `v2.0.3` 以来的活跃开发里程碑、测试结论与发布状态；`v2.0.3` 之前的早期历史记录已完整归档至 [DEVELOPMENT_STATUS_ARCHIVE.md](archive/DEVELOPMENT_STATUS_ARCHIVE.md)，历史专项排障/实验文档归档在 [docs/archive/](archive/)。
+更新于 2026-12-22（Asia/Shanghai）。本文件记录 `v2.0.3` 以来的活跃开发里程碑、测试结论与发布状态；`v2.0.3` 之前的早期历史记录已完整归档至 [DEVELOPMENT_STATUS_ARCHIVE.md](archive/DEVELOPMENT_STATUS_ARCHIVE.md)，历史专项排障/实验文档归档在 [docs/archive/](archive/)。
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 本地处于 `2.2.3`（Build `1064`，含 Build `1041`–`1064` 全部本地提交，未推送远端）；远端 `origin/main` 与标签 `v2.2.3` 位于 Build `1040`
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 本地处于 `2.2.4`（Build `1082`，含 Build `1041`–`1082` 全部本地提交，未推送远端）；远端 `origin/main` 与标签 `v2.2.3` 位于 Build `1040`
 - **最新已发布版本**：`2.2.3`（Build `1040`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.3
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`24.15 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`482b62ebe6569c1cba7b6ac7633729d641bce306ae8a77e8f9dbd914ea6cff86`）
 - **开发环境与约束**：
@@ -15,7 +15,11 @@
 
 ---
 
-## 近期开发与发版记录（v2.0.3 – v2.2.3）
+## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-22：版本号升级至 2.2.4，Build 1082）
+- **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置（`bili` / `biliTests` / `biliUITests` 的 Debug 与 Release）同步更新为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1082`。
+- **说明**：仅版本号与构建号递增，无功能代码改动；此前 Build `1081`（iPad 网格列数三档可选调节）已在 `iPad Pro 13-inch (M5) Temp`（`iOS 27.0`）模拟器安装并启动验证（PID `56605`）。
 
 ### 本轮更新（2026-12-22：iPad 网格列数支持三档可选调节，默认保持「标准 竖 3 横 4」，Build 1081）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.3`、`CURRENT_PROJECT_VERSION = 1081`（响应 GitHub Issue #92）。
