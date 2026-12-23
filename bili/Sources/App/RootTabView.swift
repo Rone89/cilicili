@@ -557,7 +557,8 @@ struct RootTabView: View {
                 to: rootTabContentWithChrome(for: tab, detailPath: detailPath).adaptiveDuoFullscreenChrome(
                     isHidden: disablesDuoVerticalBar, statusBarHidden: hidesGlobalStatusBar,
                     persistentOverlaysHidden: hidesPlaybackStatusBar
-                ).environment(\.rootTabScrollRequest, rootTabScrollRequests[tab]).environment(
+                ).environment(\.padGridColumnDensity, rootSettings.padGridColumnDensity)
+                    .environment(\.rootTabScrollRequest, rootTabScrollRequests[tab]).environment(
                     \.showsHiddenRootPageSwitcher, showsPageSwitcher
                 ).environment(
                     \.rootHiddenPageSwitcher,
@@ -604,7 +605,8 @@ struct RootTabView: View {
                 ).environment(\.isRootTabContent, true).adaptiveDuoFullscreenChrome(
                     isHidden: disablesDuoVerticalBar, statusBarHidden: hidesGlobalStatusBar,
                     persistentOverlaysHidden: hidesPlaybackStatusBar
-                ).environment(\.rootTabScrollRequest, rootTabScrollRequests[.search]).environment(
+                ).environment(\.padGridColumnDensity, rootSettings.padGridColumnDensity)
+                    .environment(\.rootTabScrollRequest, rootTabScrollRequests[.search]).environment(
                     \.showsHiddenRootPageSwitcher, false
                 ).environment(\.rootHiddenPageSwitcher, nil).toolbarBackground(.hidden, for: .navigationBar)
                     .toolbarColorScheme(navigationBarColorScheme, for: .navigationBar).navigationTitle("")

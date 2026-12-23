@@ -343,7 +343,7 @@ struct DynamicUniformGridFeedView: View {
                         await viewModel.loadMoreIfNeeded(current: cell.item)
                     }
             }
-        }.padding(.top, 8).accessibilityIdentifier("dynamic.feed.uniformGrid")
+        }.id(safeCount).padding(.top, 8).accessibilityIdentifier("dynamic.feed.uniformGrid")
     }
 }
 

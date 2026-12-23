@@ -472,7 +472,7 @@ struct HomeFeedScreenContent: View {
         let layout = effectiveLayout
         let metrics = viewportState.layoutMetrics(
             for: layout, horizontalSizeClass: horizontalSizeClass, coverAspectRatio: videoCoverAspectRatio,
-            padGridColumnDensity: padGridColumnDensity)
+            padGridColumnDensity: padGridColumnDensity, userInterfaceIdiom: UIDevice.current.userInterfaceIdiom)
         let prefetchProfile = HomeFeedCoverPrefetchProfile.make(
             layout: layout, metrics: metrics, displayScale: displayScale)
         HomeFeedScrollView(

@@ -28,12 +28,13 @@ struct HomeFeedViewportState: Equatable {
     func layoutMetrics(
         for mode: HomeFeedLayout, horizontalSizeClass: UserInterfaceSizeClass? = nil,
         coverAspectRatio: VideoCoverAspectRatio = .defaultValue,
-        padGridColumnDensity: PadGridColumnDensity = .defaultValue
+        padGridColumnDensity: PadGridColumnDensity = .defaultValue,
+        userInterfaceIdiom: UIUserInterfaceIdiom = .unspecified
     ) -> HomeFeedLayoutMetrics {
         HomeFeedLayoutMetrics(
             mode: mode, containerWidth: feedContainerWidth, viewportHeight: viewportHeight > 0 ? viewportHeight : 900,
             horizontalSizeClass: horizontalSizeClass, coverAspectRatio: coverAspectRatio,
-            padGridColumnDensity: padGridColumnDensity)
+            padGridColumnDensity: padGridColumnDensity, userInterfaceIdiom: userInterfaceIdiom)
     }
 }
 
@@ -61,7 +62,8 @@ struct HomeFeedLayoutMetrics: Equatable {
     init(
         mode: HomeFeedLayout, containerWidth: CGFloat, viewportHeight: CGFloat = 900,
         horizontalSizeClass: UserInterfaceSizeClass? = nil, coverAspectRatio: VideoCoverAspectRatio = .defaultValue,
-        padGridColumnDensity: PadGridColumnDensity = .defaultValue
+        padGridColumnDensity: PadGridColumnDensity = .defaultValue,
+        userInterfaceIdiom: UIUserInterfaceIdiom = .unspecified
     ) {
         self.mode = mode
         self.coverAspectRatio = coverAspectRatio
@@ -74,7 +76,7 @@ struct HomeFeedLayoutMetrics: Equatable {
         let doubleCount = AdaptiveLayoutPolicy.feedGridColumnCount(
             containerWidth: containerWidth, containerHeight: viewportHeight, horizontalSizeClass: horizontalSizeClass,
             horizontalInset: effectiveInset, columnSpacing: doubleSpacing, adaptiveEnabled: true,
-            padGridColumnDensity: padGridColumnDensity)
+            padGridColumnDensity: padGridColumnDensity, userInterfaceIdiom: userInterfaceIdiom)
         doubleColumns = Array(repeating: GridItem(.flexible(), spacing: doubleSpacing), count: doubleCount)
         singleColumnHorizontalPadding = effectiveInset
         let tier = AdaptiveLayoutPolicy.widthTier(
@@ -85,7 +87,8 @@ struct HomeFeedLayoutMetrics: Equatable {
             case .borderedSingleColumn:
                 AdaptiveLayoutPolicy.listCardColumnCount(
                     containerWidth: containerWidth, containerHeight: viewportHeight,
-                    horizontalSizeClass: horizontalSizeClass, adaptiveEnabled: true)
+                    horizontalSizeClass: horizontalSizeClass, adaptiveEnabled: true,
+                    userInterfaceIdiom: userInterfaceIdiom)
             case .singleColumn: (containerWidth >= 920 && tier >= .expanded) ? 2 : 1
             case .doubleColumn, .borderedDoubleColumn: 1
             }
@@ -216,9 +219,9 @@ struct HomeFeedScrollView<FeedContent: View>: View {
             }.modifier(HomeFeedBottomSafeAreaPadding(isRegularWidth: horizontalSizeClass == .regular)).contentMargins(
                 .top, 0, for: .scrollContent
             ).onGeometryChange(for: HomeFeedViewportGeometry.self) { proxy in
-                let safeSize = AdaptiveLayoutPolicy.safeContentSize(for: proxy)
+                let viewportSize = AdaptiveLayoutPolicy.gridViewportSize(for: proxy)
                 return HomeFeedViewportGeometry(
-                    safeWidth: safeSize.width, viewportHeight: safeSize.height,
+                    safeWidth: viewportSize.width, viewportHeight: viewportSize.height,
                     trailingChromeClearance: AdaptiveLayoutPolicy.duoFoldedTrailingChromeClearance(for: proxy))
             } action: { geometry in
                 var next = viewportState

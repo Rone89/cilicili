@@ -2080,52 +2080,151 @@ import XCTest
                 expectedLandscape, "11\" landscape search discovery for \(density)")
         }
 
-        // iPad mini portrait (744x1133) keeps 3 cols in compact so cards stay readable, while landscape (1133x744) reaches 5.
-        XCTAssertEqual(
-            HomeFeedLayoutMetrics(
-                mode: .doubleColumn, containerWidth: 744, viewportHeight: 1133,
-                horizontalSizeClass: .regular, padGridColumnDensity: .spacious).doubleColumns.count, 2)
-        XCTAssertEqual(
-            HomeFeedLayoutMetrics(
-                mode: .doubleColumn, containerWidth: 744, viewportHeight: 1133,
-                horizontalSizeClass: .regular, padGridColumnDensity: .compact).doubleColumns.count, 3)
-        XCTAssertEqual(
-            HomeFeedLayoutMetrics(
-                mode: .doubleColumn, containerWidth: 1133, viewportHeight: 744,
-                horizontalSizeClass: .regular, padGridColumnDensity: .compact).doubleColumns.count, 5)
+        // iPad mini portrait (744x1133) & landscape (1133x744) + iPad 9th 10.2" landscape (1080x810) honor all 3 tiers.
+        for (density, expectedPortrait, expectedLandscape) in [
+            (PadGridColumnDensity.spacious, 2, 3),
+            (PadGridColumnDensity.standard, 3, 4),
+            (PadGridColumnDensity.compact, 4, 5),
+        ] {
+            XCTAssertEqual(
+                HomeFeedLayoutMetrics(
+                    mode: .doubleColumn, containerWidth: 744, viewportHeight: 1133,
+                    horizontalSizeClass: .regular, padGridColumnDensity: density,
+                    userInterfaceIdiom: .pad).doubleColumns.count,
+                expectedPortrait, "mini portrait home for \(density)")
+            XCTAssertEqual(
+                HomeFeedLayoutMetrics(
+                    mode: .doubleColumn, containerWidth: 1133, viewportHeight: 744,
+                    horizontalSizeClass: .regular, padGridColumnDensity: density,
+                    userInterfaceIdiom: .pad).doubleColumns.count,
+                expectedLandscape, "mini landscape home for \(density)")
+            XCTAssertEqual(
+                HomeFeedLayoutMetrics(
+                    mode: .doubleColumn, containerWidth: 1080, viewportHeight: 810,
+                    horizontalSizeClass: .regular, padGridColumnDensity: density,
+                    userInterfaceIdiom: .pad).doubleColumns.count,
+                expectedLandscape, "10.2\" landscape home for \(density)")
+            XCTAssertEqual(
+                AdaptiveLayoutPolicy.searchDiscoveryColumnCount(
+                    containerWidth: 744, containerHeight: 1133, horizontalSizeClass: .regular,
+                    padGridColumnDensity: density, userInterfaceIdiom: .pad),
+                expectedPortrait, "mini portrait search discovery for \(density)")
+            XCTAssertEqual(
+                AdaptiveLayoutPolicy.searchDiscoveryColumnCount(
+                    containerWidth: 1080, containerHeight: 810, horizontalSizeClass: .regular,
+                    padGridColumnDensity: density, userInterfaceIdiom: .pad),
+                expectedLandscape, "10.2\" landscape search discovery for \(density)")
 
-        // Narrow iPad Split View / Slide Over degrades naturally by width regardless of density.
+            // Safe-area-cropped heights (ScrollView/GeometryReader inside NavigationStack + floating TabBar)
+            // still honor iPad density on 11", Air/10th, 9th, and mini landscape — both with .pad and .unspecified.
+            for (label, width, croppedHeight) in [
+                ("11\" landscape cropped", CGFloat(1194), CGFloat(680)),
+                ("Air 11\" landscape cropped", CGFloat(1180), CGFloat(665)),
+                ("9th landscape cropped", CGFloat(1080), CGFloat(655)),
+                ("mini landscape cropped", CGFloat(1133), CGFloat(590)),
+            ] {
+                XCTAssertEqual(
+                    HomeFeedLayoutMetrics(
+                        mode: .doubleColumn, containerWidth: width, viewportHeight: croppedHeight,
+                        horizontalSizeClass: .regular, padGridColumnDensity: density,
+                        userInterfaceIdiom: .pad).doubleColumns.count,
+                    expectedLandscape, "\(label) (.pad) for \(density)")
+                XCTAssertEqual(
+                    HomeFeedLayoutMetrics(
+                        mode: .doubleColumn, containerWidth: width, viewportHeight: croppedHeight,
+                        horizontalSizeClass: .regular, padGridColumnDensity: density).doubleColumns.count,
+                    expectedLandscape, "\(label) (.unspecified) for \(density)")
+                XCTAssertEqual(
+                    DynamicFeedLayoutGeometry.resolve(
+                        containerSize: CGSize(width: width, height: croppedHeight), horizontalSizeClass: .regular,
+                        layoutMode: .waterfall, padGridColumnDensity: density,
+                        userInterfaceIdiom: .pad).columnCount,
+                    expectedLandscape, "\(label) dynamic for \(density)")
+                XCTAssertEqual(
+                    AdaptiveLayoutPolicy.searchDiscoveryColumnCount(
+                        containerWidth: width, containerHeight: croppedHeight, horizontalSizeClass: .regular,
+                        padGridColumnDensity: density, userInterfaceIdiom: .pad),
+                    expectedLandscape, "\(label) search discovery for \(density)")
+            }
+        }
+
+        // iPad gridViewportSize restores vertical safe-area insets so portrait-ish multitasking windows keep portrait cap.
+        let restoredWindow = AdaptiveLayoutPolicy.gridViewportSize(
+            containerSize: CGSize(width: 860, height: 780),
+            safeAreaInsets: EdgeInsets(top: 70, leading: 0, bottom: 90, trailing: 0),
+            safeWidth: 860)
+        XCTAssertEqual(restoredWindow, CGSize(width: 860, height: 940))
+        XCTAssertEqual(
+            HomeFeedLayoutMetrics(
+                mode: .doubleColumn, containerWidth: restoredWindow.width, viewportHeight: restoredWindow.height,
+                horizontalSizeClass: .regular, padGridColumnDensity: .spacious,
+                userInterfaceIdiom: .pad).doubleColumns.count, 2)
+
+        // iPad Stage Manager / Split View / Dynamic UP Hub split pane (<1024pt landscape) is never misclassified as Duo.
+        XCTAssertEqual(
+            HomeFeedLayoutMetrics(
+                mode: .doubleColumn, containerWidth: 960, viewportHeight: 660,
+                horizontalSizeClass: .regular, padGridColumnDensity: .spacious,
+                userInterfaceIdiom: .pad).doubleColumns.count, 3)
+        XCTAssertEqual(
+            DynamicFeedLayoutGeometry.resolve(
+                containerSize: CGSize(width: 890, height: 675), horizontalSizeClass: .regular,
+                layoutMode: .waterfall, padGridColumnDensity: .spacious,
+                userInterfaceIdiom: .pad).columnCount, 3)
+        // Medium iPad Split View (600x1024): spacious caps to 2 (never jumps up to 3 when narrowing),
+        // while standard and compact degrade naturally to 3.
+        XCTAssertEqual(
+            HomeFeedLayoutMetrics(
+                mode: .doubleColumn, containerWidth: 600, viewportHeight: 1024,
+                horizontalSizeClass: .regular, padGridColumnDensity: .spacious,
+                userInterfaceIdiom: .pad).doubleColumns.count, 2)
+        XCTAssertEqual(
+            HomeFeedLayoutMetrics(
+                mode: .doubleColumn, containerWidth: 600, viewportHeight: 1024,
+                horizontalSizeClass: .regular, padGridColumnDensity: .standard,
+                userInterfaceIdiom: .pad).doubleColumns.count, 3)
+        XCTAssertEqual(
+            HomeFeedLayoutMetrics(
+                mode: .doubleColumn, containerWidth: 600, viewportHeight: 1024,
+                horizontalSizeClass: .regular, padGridColumnDensity: .compact,
+                userInterfaceIdiom: .pad).doubleColumns.count, 3)
+
+        // Narrow iPad Slide Over degrades to 2 cols; iPhone & iPhone Duo remain untouched across all densities.
         for density in PadGridColumnDensity.allCases {
             XCTAssertEqual(
                 HomeFeedLayoutMetrics(
                     mode: .doubleColumn, containerWidth: 400, viewportHeight: 1024,
-                    horizontalSizeClass: .compact, padGridColumnDensity: density).doubleColumns.count, 2)
-            XCTAssertEqual(
-                HomeFeedLayoutMetrics(
-                    mode: .doubleColumn, containerWidth: 600, viewportHeight: 1024,
-                    horizontalSizeClass: .regular, padGridColumnDensity: density).doubleColumns.count, 3)
+                    horizontalSizeClass: .compact, padGridColumnDensity: density,
+                    userInterfaceIdiom: .pad).doubleColumns.count, 2)
 
-            // iPhone & iPhone Duo remain completely untouched across all densities.
-            XCTAssertEqual(
-                HomeFeedLayoutMetrics(
-                    mode: .doubleColumn, containerWidth: 390, viewportHeight: 844,
-                    horizontalSizeClass: .compact, padGridColumnDensity: density).doubleColumns.count, 2)
-            XCTAssertEqual(
-                HomeFeedLayoutMetrics(
-                    mode: .doubleColumn, containerWidth: 440, viewportHeight: 956,
-                    horizontalSizeClass: .compact, padGridColumnDensity: density).doubleColumns.count, 2)
-            XCTAssertEqual(
-                HomeFeedLayoutMetrics(
-                    mode: .doubleColumn, containerWidth: 466, viewportHeight: 678,
-                    horizontalSizeClass: .compact, padGridColumnDensity: density).doubleColumns.count, 2)
-            XCTAssertEqual(
-                HomeFeedLayoutMetrics(
-                    mode: .doubleColumn, containerWidth: 669, viewportHeight: 951,
-                    horizontalSizeClass: .regular, padGridColumnDensity: density).doubleColumns.count, 3)
-            XCTAssertEqual(
-                HomeFeedLayoutMetrics(
-                    mode: .doubleColumn, containerWidth: 951, viewportHeight: 669,
-                    horizontalSizeClass: .regular, padGridColumnDensity: density).doubleColumns.count, 4)
+            // iPhone & iPhone Duo remain completely untouched across all densities (both .phone and .unspecified).
+            for idiom in [UIUserInterfaceIdiom.phone, .unspecified] {
+                XCTAssertEqual(
+                    HomeFeedLayoutMetrics(
+                        mode: .doubleColumn, containerWidth: 390, viewportHeight: 844,
+                        horizontalSizeClass: .compact, padGridColumnDensity: density,
+                        userInterfaceIdiom: idiom).doubleColumns.count, 2)
+                XCTAssertEqual(
+                    HomeFeedLayoutMetrics(
+                        mode: .doubleColumn, containerWidth: 440, viewportHeight: 956,
+                        horizontalSizeClass: .compact, padGridColumnDensity: density,
+                        userInterfaceIdiom: idiom).doubleColumns.count, 2)
+                XCTAssertEqual(
+                    HomeFeedLayoutMetrics(
+                        mode: .doubleColumn, containerWidth: 466, viewportHeight: 678,
+                        horizontalSizeClass: .compact, padGridColumnDensity: density,
+                        userInterfaceIdiom: idiom).doubleColumns.count, 2)
+                XCTAssertEqual(
+                    HomeFeedLayoutMetrics(
+                        mode: .doubleColumn, containerWidth: 669, viewportHeight: 951,
+                        horizontalSizeClass: .regular, padGridColumnDensity: density,
+                        userInterfaceIdiom: idiom).doubleColumns.count, 3)
+                XCTAssertEqual(
+                    HomeFeedLayoutMetrics(
+                        mode: .doubleColumn, containerWidth: 951, viewportHeight: 669,
+                        horizontalSizeClass: .regular, padGridColumnDensity: density,
+                        userInterfaceIdiom: idiom).doubleColumns.count, 4)
+            }
         }
 
         // Persistence, RootRuntimeSettingsSnapshot propagation, and SettingsBackupService round-trip.

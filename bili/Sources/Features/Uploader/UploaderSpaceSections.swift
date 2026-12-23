@@ -258,7 +258,7 @@ struct UploaderVideosSection: View {
                         .vertical, 14
                     ).gridCellColumns(metrics.feedColumns.count)
                 }
-            }.frame(maxWidth: .infinity).padding(.horizontal, metrics.feedHorizontalPadding)
+            }.id(metrics.feedColumns.count).frame(maxWidth: .infinity).padding(.horizontal, metrics.feedHorizontalPadding)
         }
     }
 

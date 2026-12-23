@@ -221,7 +221,7 @@ struct UploaderSpaceContentView: View {
         HomeFeedLayoutMetrics(
             mode: .doubleColumn, containerWidth: contentWidth, viewportHeight: viewportHeight,
             horizontalSizeClass: horizontalSizeClass, coverAspectRatio: videoCoverAspectRatio,
-            padGridColumnDensity: padGridColumnDensity)
+            padGridColumnDensity: padGridColumnDensity, userInterfaceIdiom: UIDevice.current.userInterfaceIdiom)
     }
     private var dynamicsContentWidth: CGFloat {
         AdaptiveLayoutPolicy.centeredContentWidth(
@@ -362,7 +362,7 @@ struct UploaderSpaceContentView: View {
             for: UploaderViewportGeometry.self
         ) { proxy in
             UploaderViewportGeometry(
-                safeSize: AdaptiveLayoutPolicy.safeContentSize(for: proxy),
+                safeSize: AdaptiveLayoutPolicy.gridViewportSize(for: proxy),
                 trailingChromeClearance: AdaptiveLayoutPolicy.duoFoldedTrailingChromeClearance(for: proxy))
         } action: { geometry in
             let rounded = CGSize(width: geometry.safeSize.width, height: geometry.safeSize.height.rounded(.down))
@@ -528,7 +528,7 @@ private struct UploaderSpaceOverviewContent: View {
                             showsWatchLaterAction: true,
                             onActionFeedback: onActionFeedback)
                     }
-                }
+                }.id(metrics.feedColumns.count)
             }.padding(.horizontal, metrics.feedHorizontalPadding)
         }
     }

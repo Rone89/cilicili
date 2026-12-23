@@ -137,9 +137,20 @@ nonisolated enum AdaptiveLayoutPolicy {
     static func isPadGridCanvas(
         containerSize: CGSize, userInterfaceIdiom: UIUserInterfaceIdiom = .unspecified
     ) -> Bool {
+        if userInterfaceIdiom == .pad { return true }
+        if userInterfaceIdiom == .phone { return false }
         let minSide = min(containerSize.width, containerSize.height)
-        return userInterfaceIdiom == .pad
-            || (userInterfaceIdiom == .unspecified && minSide >= 700)
+        let maxSide = max(containerSize.width, containerSize.height)
+        return minSide >= 700 || (maxSide >= 1024 && minSide >= 500)
+    }
+    private static func resolvedDuoCheckIdiom(
+        containerWidth: CGFloat, userInterfaceIdiom: UIUserInterfaceIdiom
+    ) -> UIUserInterfaceIdiom {
+        switch userInterfaceIdiom {
+        case .pad: return .pad
+        case .phone: return .phone
+        default: return containerWidth >= 1024 ? .pad : .phone
+        }
     }
     static func padAdjustedGridColumns(
         _ columns: Int, containerSize: CGSize, userInterfaceIdiom: UIUserInterfaceIdiom = .unspecified,
@@ -165,23 +176,26 @@ nonisolated enum AdaptiveLayoutPolicy {
     static func feedGridColumnCount(
         containerWidth: CGFloat, containerHeight: CGFloat = 900, horizontalSizeClass: UserInterfaceSizeClass? = nil,
         horizontalInset: CGFloat, columnSpacing: CGFloat, preferredMinimumCardWidth: CGFloat = 205, maxColumns: Int = 5,
-        adaptiveEnabled: Bool = true, padGridColumnDensity: PadGridColumnDensity = .defaultValue
+        adaptiveEnabled: Bool = true, padGridColumnDensity: PadGridColumnDensity = .defaultValue,
+        userInterfaceIdiom: UIUserInterfaceIdiom = .unspecified
     ) -> Int {
         let size = CGSize(width: containerWidth, height: containerHeight)
         let tier = widthTier(
             containerSize: size, horizontalSizeClass: horizontalSizeClass, adaptiveEnabled: adaptiveEnabled)
         guard tier != .compact else { return 2 }
         let width = max(containerWidth, 0)
-        let isCompactPad = padGridColumnDensity == .compact && isPadGridCanvas(containerSize: size)
+        let isCompactPad =
+            padGridColumnDensity == .compact
+            && isPadGridCanvas(containerSize: size, userInterfaceIdiom: userInterfaceIdiom)
         let rawColumns: Int
         if isCompactPad {
             switch width {
             case ..<560: rawColumns = 2
-            case 560..<800: rawColumns = 3
-            case 800..<1120: rawColumns = 4
+            case 560..<720: rawColumns = 3
+            case 720..<1040: rawColumns = 4
             default:
                 let availableWidth = max(min(width, multiColumnFeedMaxWidth) - horizontalInset * 2, 0)
-                let minCompactWideCardWidth = min(preferredMinimumCardWidth, 200)
+                let minCompactWideCardWidth = min(preferredMinimumCardWidth, 190)
                 rawColumns = max(
                     4, Int(floor((availableWidth + columnSpacing) / (minCompactWideCardWidth + columnSpacing))))
             }
@@ -198,12 +212,14 @@ nonisolated enum AdaptiveLayoutPolicy {
         }
         let clamped = max(2, min(maxColumns, rawColumns))
         let duoAdjusted = duoAdjustedGridColumns(
-            clamped, containerSize: size, userInterfaceIdiom: containerWidth >= 1024 ? .pad : .phone)
-        return padAdjustedGridColumns(duoAdjusted, containerSize: size, density: padGridColumnDensity)
+            clamped, containerSize: size,
+            userInterfaceIdiom: resolvedDuoCheckIdiom(containerWidth: containerWidth, userInterfaceIdiom: userInterfaceIdiom))
+        return padAdjustedGridColumns(
+            duoAdjusted, containerSize: size, userInterfaceIdiom: userInterfaceIdiom, density: padGridColumnDensity)
     }
     static func listCardColumnCount(
         containerWidth: CGFloat, containerHeight: CGFloat = 900, horizontalSizeClass: UserInterfaceSizeClass? = nil,
-        adaptiveEnabled: Bool = true
+        adaptiveEnabled: Bool = true, userInterfaceIdiom: UIUserInterfaceIdiom = .unspecified
     ) -> Int {
         let size = CGSize(width: containerWidth, height: containerHeight)
         let base: Int
@@ -216,26 +232,32 @@ nonisolated enum AdaptiveLayoutPolicy {
         case .wide: base = 3
         }
         return duoAdjustedGridColumns(
-            base, containerSize: size, userInterfaceIdiom: containerWidth >= 1024 ? .pad : .phone)
+            base, containerSize: size,
+            userInterfaceIdiom: resolvedDuoCheckIdiom(containerWidth: containerWidth, userInterfaceIdiom: userInterfaceIdiom))
     }
     static func searchDiscoveryColumnCount(
         containerWidth: CGFloat, containerHeight: CGFloat = 900, horizontalSizeClass: UserInterfaceSizeClass? = nil,
-        adaptiveEnabled: Bool = true, padGridColumnDensity: PadGridColumnDensity = .defaultValue
+        adaptiveEnabled: Bool = true, padGridColumnDensity: PadGridColumnDensity = .defaultValue,
+        userInterfaceIdiom: UIUserInterfaceIdiom = .unspecified
     ) -> Int {
         let size = CGSize(width: containerWidth, height: containerHeight)
         let tier = widthTier(
             containerSize: size, horizontalSizeClass: horizontalSizeClass, adaptiveEnabled: adaptiveEnabled)
-        let isCompactPad = padGridColumnDensity == .compact && isPadGridCanvas(containerSize: size)
+        let isCompactPad =
+            padGridColumnDensity == .compact
+            && isPadGridCanvas(containerSize: size, userInterfaceIdiom: userInterfaceIdiom)
         let base: Int
         switch tier {
         case .compact: base = 2
-        case .medium: base = (isCompactPad && containerWidth >= 800) ? 4 : 3
-        case .expanded: base = 4
+        case .medium: base = (isCompactPad && containerWidth >= 720) ? 4 : 3
+        case .expanded: base = (isCompactPad && containerWidth >= 1040) ? 5 : 4
         case .wide: base = isCompactPad ? 5 : 4
         }
         let duoAdjusted = duoAdjustedGridColumns(
-            base, containerSize: size, userInterfaceIdiom: containerWidth >= 1024 ? .pad : .phone)
-        return padAdjustedGridColumns(duoAdjusted, containerSize: size, density: padGridColumnDensity)
+            base, containerSize: size,
+            userInterfaceIdiom: resolvedDuoCheckIdiom(containerWidth: containerWidth, userInterfaceIdiom: userInterfaceIdiom))
+        return padAdjustedGridColumns(
+            duoAdjusted, containerSize: size, userInterfaceIdiom: userInterfaceIdiom, density: padGridColumnDensity)
     }
     static func centeredContentWidth(containerWidth: CGFloat, maxContentWidth: CGFloat, horizontalInset: CGFloat)
         -> CGFloat
@@ -267,12 +289,14 @@ nonisolated enum AdaptiveLayoutPolicy {
     static func dynamicWaterfallColumnCount(
         containerWidth: CGFloat, containerHeight: CGFloat = 900, horizontalSizeClass: UserInterfaceSizeClass? = nil,
         horizontalInset: CGFloat = 12, columnSpacing: CGFloat = 10, adaptiveEnabled: Bool = true,
-        padGridColumnDensity: PadGridColumnDensity = .defaultValue
+        padGridColumnDensity: PadGridColumnDensity = .defaultValue,
+        userInterfaceIdiom: UIUserInterfaceIdiom = .unspecified
     ) -> Int {
         feedGridColumnCount(
             containerWidth: containerWidth, containerHeight: containerHeight, horizontalSizeClass: horizontalSizeClass,
             horizontalInset: horizontalInset, columnSpacing: columnSpacing, preferredMinimumCardWidth: 230,
-            maxColumns: 5, adaptiveEnabled: adaptiveEnabled, padGridColumnDensity: padGridColumnDensity)
+            maxColumns: 5, adaptiveEnabled: adaptiveEnabled, padGridColumnDensity: padGridColumnDensity,
+            userInterfaceIdiom: userInterfaceIdiom)
     }
     static func videoDetailMode(
         containerSize: CGSize, horizontalSizeClass: UserInterfaceSizeClass? = nil, isFullscreenActive: Bool,
@@ -484,6 +508,18 @@ nonisolated enum AdaptiveLayoutPolicy {
     }
     @MainActor static func safeContentSize(for geometry: GeometryProxy) -> CGSize {
         CGSize(width: safeContentWidth(for: geometry).rounded(.down), height: geometry.size.height)
+    }
+    static func gridViewportSize(
+        containerSize: CGSize, safeAreaInsets: EdgeInsets, safeWidth: CGFloat
+    ) -> CGSize {
+        let totalHeight =
+            (containerSize.height + max(safeAreaInsets.top, 0) + max(safeAreaInsets.bottom, 0)).rounded(.down)
+        return CGSize(width: safeWidth.rounded(.down), height: max(totalHeight, containerSize.height.rounded(.down)))
+    }
+    @MainActor static func gridViewportSize(for geometry: GeometryProxy) -> CGSize {
+        gridViewportSize(
+            containerSize: geometry.size, safeAreaInsets: geometry.safeAreaInsets,
+            safeWidth: safeContentWidth(for: geometry))
     }
     static func duoTrailingSafeAreaAdditionalInset(
         hostSafeAreaRight: CGFloat, hostAdditionalRight: CGFloat, parentSafeAreaRight: CGFloat

@@ -294,7 +294,8 @@ struct DailyPicksView: View {
             for: effectiveLayout,
             horizontalSizeClass: horizontalSizeClass,
             coverAspectRatio: videoCoverAspectRatio,
-            padGridColumnDensity: padGridColumnDensity)
+            padGridColumnDensity: padGridColumnDensity,
+            userInterfaceIdiom: UIDevice.current.userInterfaceIdiom)
     }
 
     private var preloadContext: HomeFeedPreloadContext {
@@ -658,10 +659,10 @@ struct DailyPicksView: View {
             }
         }
         .onGeometryChange(for: DailyPicksViewportGeometry.self) { geometry in
-            let safeSize = AdaptiveLayoutPolicy.safeContentSize(for: geometry)
+            let viewportSize = AdaptiveLayoutPolicy.gridViewportSize(for: geometry)
             return DailyPicksViewportGeometry(
-                safeWidth: safeSize.width,
-                viewportHeight: safeSize.height,
+                safeWidth: viewportSize.width,
+                viewportHeight: viewportSize.height,
                 trailingChromeClearance: AdaptiveLayoutPolicy.duoFoldedTrailingChromeClearance(for: geometry))
         } action: { _, geometry in
             viewportState.updateFeedContainerWidth(geometry.safeWidth)
@@ -1232,6 +1233,7 @@ private struct DailyPicksVideoGroupGrid: View {
                     cardView(for: cell)
                 }
             }
+            .id(metrics.feedColumns.count)
             .adaptiveCenteredFeedContainer(
                 maxWidth: metrics.maxContentWidth,
                 horizontalInset: metrics.feedHorizontalPadding,

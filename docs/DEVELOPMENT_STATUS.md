@@ -1,10 +1,10 @@
 # 开发接续状态
 
-更新于 2026-12-22（Asia/Shanghai）。本文件记录 `v2.0.3` 以来的活跃开发里程碑、测试结论与发布状态；`v2.0.3` 之前的早期历史记录已完整归档至 [DEVELOPMENT_STATUS_ARCHIVE.md](archive/DEVELOPMENT_STATUS_ARCHIVE.md)，历史专项排障/实验文档归档在 [docs/archive/](archive/)。
+更新于 2026-12-23（Asia/Shanghai）。本文件记录 `v2.0.3` 以来的活跃开发里程碑、测试结论与发布状态；`v2.0.3` 之前的早期历史记录已完整归档至 [DEVELOPMENT_STATUS_ARCHIVE.md](archive/DEVELOPMENT_STATUS_ARCHIVE.md)，历史专项排障/实验文档归档在 [docs/archive/](archive/)。
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1127`，已合并 `feat/video-detail-polish` 与 `origin/main` 并推送至远端，标签 `v2.2.4`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1128`，本地检查点提交，未推送远端；最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,22 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-23：根治 iPad 网格列数设置在横屏/mini/分屏窗口下失效与跨 Tab 刷新问题，Build 1128）
+- **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1128`。
+- **根因定位**：
+  1. `AdaptiveLayoutPolicy` 的 `feedGridColumnCount`、`dynamicWaterfallColumnCount` 与 `searchDiscoveryColumnCount` 未接收真实 `userInterfaceIdiom`，导致 `isPadGridCanvas` 退化为检查 `min(width, height) >= 700`；而所有网格页面通过 `safeContentSize(for:)` 传入的是扣除顶部导航栏和底部浮岛 TabBar 安全区后的高度（11 寸 iPad Pro/Air、10 代/9 代 iPad、iPad mini 横屏仅约 `585–685pt`，分屏与台前调度窗口同样不足 `700pt`），导致 `isPadGridCanvas` 返回 `false`，三档列数设置全部被跳过。
+  2. `duoAdjustedGridColumns` 内部使用 `containerWidth >= 1024 ? .pad : .phone` 猜测设备，导致 iPad 分屏/台前调度/动态 UP 主分栏右侧（宽度 `< 1024pt` 的横屏容器）被误判为 iPhone Duo 并强压为偶数列。
+  3. 扣除上下安全区后的高度还会让偏竖屏的多任务窗口反转为横屏上限，且紧凑档原有 `800 / 1120pt` 断点挡住了 iPad mini 竖屏（`744pt`）与 10.2 寸 iPad 横屏（`1080pt`）。
+  4. `RootTabView` 原仅在 `TabView` 外层注入 `padGridColumnDensity`，在 iPad `UITabBarController` 宿主下存在跨已挂载 Tab 环境更新延迟风险，且各页 `LazyVGrid` 缺少列数身份绑定。
+- **已实现改动**：
+  1. **完善 `AdaptiveLayoutPolicy` 画布判定、视口还原与断点策略**（`bili/Sources/DesignSystem/AdaptiveLayoutPolicy.swift`）：新增 `gridViewportSize(for:)` 还原上下安全区高度以保证横竖屏方向准确；`isPadGridCanvas` 显式识别 `.pad`/`.phone`，`.unspecified` 兜底放宽至 `minSide >= 700 || (maxSide >= 1024 && minSide >= 500)`（覆盖安全区扣高后的全屏 iPad 横屏且与 iPhone/Duo 隔离）；`feedGridColumnCount`、`listCardColumnCount`、`searchDiscoveryColumnCount`、`dynamicWaterfallColumnCount` 全链路接入 `userInterfaceIdiom` 并以 `resolvedDuoCheckIdiom` 杜绝 iPad 被误判为 Duo；紧凑档断点优化为 `720 / 1040pt`（`minCompactWideCardWidth = 190`），使 iPad mini 竖屏（4 列）与 10.2 寸 iPad 横屏（5 列）均生效，同时窄分屏（`600pt`）在「宽松」下保持 2 列不反跳、在「紧凑」下自然退化为 3 列。
+  2. **全站网格页接入真实 idiom、完整视口尺寸与列数刷新身份**（`HomeFeedScrollView.swift`、`HomeView.swift`、`HomeFeedCards.swift`、`DailyPicksView.swift`、`DynamicFeedScrollContent.swift`、`DynamicWaterfallFeedView.swift`、`LiveFeedView.swift`、`SearchListView.swift`、`UploaderView.swift`、`UploaderSpaceSections.swift`）：统一改用 `gridViewportSize(for:)`、显式传递 `UIDevice.current.userInterfaceIdiom`，并为各页 `LazyVGrid` 绑定列数 `.id(...)`。
+  3. **加固 `RootTabView` 跨 Tab 环境透传**（`bili/Sources/App/RootTabView.swift`）：在 `rootTabNavigationStack` 与 `searchRootTabNavigationStack` 内直接注入 `.environment(\.padGridColumnDensity, rootSettings.padGridColumnDensity)`（同时保留外层 `rootTabBar` 注入以覆盖 Sheet）。
+  4. **补齐回归单元测试**（`biliTests/AdaptiveLayoutAndPlayerIdentityTests.swift`）：扩展 `testPadGridColumnDensityAdaptsIPadGridsWithoutAffectingPhoneOrDuo`，覆盖 11 寸/Air/9 代/mini 扣除安全区高度后的横屏、mini 竖屏与 10.2 寸横屏三档切换、`gridViewportSize` 竖屏多任务窗口高度还原、台前调度/分屏/动态 UP 分栏防 Duo 误判，以及 iPhone/Duo 严格隔离。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1128`）：
+  - **单元测试**（`04780036-FD65-4893-BEC1-1401DD821C06`，iOS 27.1，`-parallel-testing-enabled NO`；本机当前无可用 `iPhone 18 Pro Max` iOS 27.0 模拟器）：4 组共 **53/53 PASSED（0 失败）**——`AdaptiveLayoutAndPlayerIdentityTests`（39/39）、`AppleHIGPartFiveFinalPolishTests`（5/5）、`DynamicUPHubTests`（5/5）、`HomeFeedImagePrefetchPolicyTests`（4/4）。
+- **待设备/iPad 验收**：尚未在 iPad 实体设备或 iPad 模拟器上实拍验收三档切换效果，后续可在 iPad 真机/模拟器（横竖屏与分屏/窗口模式）中切换「宽松 / 标准 / 紧凑」核对首页、每日必看、直播、动态（含 UP 主分栏）、搜索发现与 UP 主空间的即时重排效果。
 
 ### 本轮更新（2026-12-22：合并 `feat/video-detail-polish` 至 `main` 并发布 `v2.2.4`，Build 1127）
 - **分支、标签与版本**：`main` 分支合入 `origin/main`（`0e06c378`）与 `feat/video-detail-polish`（42 个提交，Build `1081`–`1126`），全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1127`，创建标签 `v2.2.4` 并推送至 GitHub 发布 Release。

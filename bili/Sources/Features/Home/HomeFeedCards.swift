@@ -256,7 +256,7 @@ struct HomeFeedContentSection: View {
                         errorMessage: loadMoreErrorMessage, action: actions.onRetryLoadMore
                     ).gridCellColumns(metrics.feedColumns.count)
                 }
-            }.adaptiveCenteredFeedContainer(
+            }.id(metrics.feedColumns.count).adaptiveCenteredFeedContainer(
                 maxWidth: metrics.maxContentWidth, horizontalInset: metrics.feedHorizontalPadding)
         } else {
             singleColumnBody
