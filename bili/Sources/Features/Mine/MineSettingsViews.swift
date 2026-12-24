@@ -351,6 +351,15 @@ struct MineDisplaySettingsSection: View {
             MineSettingsToggle(
                 "滚动时最小化 TabBar", info: "关闭后底部 TabBar 会始终保持完整高度。", get: { libraryStore.minimizesTabBarOnScroll },
                 set: { libraryStore.setMinimizesTabBarOnScroll($0) })
+            MineSettingsMenuPicker(
+                "底部边缘模糊（实验）", info: libraryStore.bottomScrollEdgeEffectStyle.detail,
+                get: { libraryStore.bottomScrollEdgeEffectStyle },
+                set: { libraryStore.setBottomScrollEdgeEffectStyle($0) }
+            ) {
+                ForEach(BottomScrollEdgeEffectStyle.allCases) { style in
+                    Text(style.title).tag(style)
+                }
+            }.accessibilityIdentifier("settings.display.bottomScrollEdgeEffectStyle")
             NavigationLink {
                 RootTabSettingsView(libraryStore: libraryStore).bottomBarBackButton()
             } label: {

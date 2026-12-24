@@ -9,10 +9,62 @@ enum TopScrollEdgePolicy {
     }
 }
 
+nonisolated enum BottomScrollEdgeEffectStyle: String, CaseIterable, Hashable, Identifiable, Codable, Sendable {
+    case soft
+    case automatic
+    case hidden
+
+    static let storageKey = "cc.bili.display.bottomScrollEdgeEffectStyle.v1"
+    static let defaultValue: Self = .soft
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .soft: "Soft（柔和雾化）"
+        case .automatic: "Automatic（系统默认）"
+        case .hidden: "关闭（去掉底部雾化）"
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .soft: "底部叠加柔和渐隐雾化带（当前默认），底栏对比更稳，但玻璃透色稍弱。"
+        case .automatic: "交由系统按滚动容器自动决定底部边缘模糊样式。"
+        case .hidden: "隐藏底部边缘模糊渐隐，让封面与内容直接穿过 Liquid Glass 底部栏，玻璃更清透。"
+        }
+    }
+
+    static func normalized(_ rawValue: String?) -> Self {
+        guard let rawValue, let value = Self(rawValue: rawValue) else { return defaultValue }
+        return value
+    }
+
+    nonisolated enum ResolvedEdgeStyle: Equatable, Sendable {
+        case soft
+        case automatic
+        case none
+    }
+
+    func resolvedEdgeStyle(isEnabled: Bool) -> ResolvedEdgeStyle {
+        guard isEnabled else { return .none }
+        switch self {
+        case .soft: return .soft
+        case .automatic: return .automatic
+        case .hidden: return .none
+        }
+    }
+
+    func isBottomScrollEdgeHidden(explicitlyHidden: Bool = false) -> Bool {
+        explicitlyHidden || self == .hidden
+    }
+}
+
 extension EnvironmentValues {
     @Entry var rootNavigationTitleHidden: Binding<Bool> = .constant(false)
     @Entry var prefersSoftTopScrollEdgeEffect = false
     @Entry var usesBottomFloatingTabBar = false
+    @Entry var bottomScrollEdgeEffectStyle: BottomScrollEdgeEffectStyle = .defaultValue
 }
 
 extension View {
@@ -56,10 +108,10 @@ extension View {
             \.prefersSoftTopScrollEdgeEffect, true)
     }
     func nativeBottomScrollEdgeBlur(isEnabled: Bool = true) -> some View {
-        scrollEdgeEffectStyle(isEnabled ? .soft : nil, for: .bottom)
+        modifier(NativeBottomScrollEdgeBlurModifier(isEnabled: isEnabled))
     }
     func nativeBottomScrollEdgeBlurVisibility(isHidden: Bool) -> some View {
-        scrollEdgeEffectHidden(isHidden, for: .bottom)
+        modifier(NativeBottomScrollEdgeBlurVisibilityModifier(isHidden: isHidden))
     }
     @ViewBuilder func biliGlassEffect<S: Shape>(
         tint: Color? = nil, interactive: Bool = false, in shape: S
@@ -74,6 +126,31 @@ extension View {
     }
     func biliLiquidGlassForeground(shadowOpacity: Double = 0.20) -> some View {
         foregroundStyle(.white).shadow(color: .black.opacity(min(max(shadowOpacity, 0), 1)), radius: 2.5, x: 0, y: 1)
+    }
+}
+
+private struct NativeBottomScrollEdgeBlurModifier: ViewModifier {
+    @Environment(\.bottomScrollEdgeEffectStyle) private var style
+    let isEnabled: Bool
+    private var resolvedStyle: ScrollEdgeEffectStyle? {
+        switch style.resolvedEdgeStyle(isEnabled: isEnabled) {
+        case .soft: return .soft
+        case .automatic: return .automatic
+        case .none: return nil
+        }
+    }
+    func body(content: Content) -> some View {
+        content
+            .scrollEdgeEffectStyle(resolvedStyle, for: .bottom)
+            .scrollEdgeEffectHidden(isEnabled ? style.isBottomScrollEdgeHidden() : false, for: .bottom)
+    }
+}
+
+private struct NativeBottomScrollEdgeBlurVisibilityModifier: ViewModifier {
+    @Environment(\.bottomScrollEdgeEffectStyle) private var style
+    let isHidden: Bool
+    func body(content: Content) -> some View {
+        content.scrollEdgeEffectHidden(style.isBottomScrollEdgeHidden(explicitlyHidden: isHidden), for: .bottom)
     }
 }
 

@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1133`，本地检查点提交，未推送远端；最近远端合并提交 `f773d8b4` / PR #100 对应 Build `1131`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1134`，本地检查点提交，未推送远端；最近远端合并提交 `f773d8b4` / PR #100 对应 Build `1131`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,20 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-25：新增「底部边缘模糊（实验）」三档切换选项（Soft / Automatic / 关闭），Build 1134）
+- **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1134`。
+- **已实现改动**：
+  1. **三档策略与环境变量驱动**（`bili/Sources/App/LiquidGlassTabBar.swift`、`bili/Sources/App/JKBiliApp.swift`、`bili/Sources/App/RootTabView.swift`）：
+     - 新增 `BottomScrollEdgeEffectStyle`（`.soft` 柔和雾化[默认] / `.automatic` 系统默认 / `.hidden` 关闭去掉底部雾化，键 `cc.bili.display.bottomScrollEdgeEffectStyle.v1`）与 `@Entry var bottomScrollEdgeEffectStyle`；
+     - 将 `nativeBottomScrollEdgeBlur` 与 `nativeBottomScrollEdgeBlurVisibility` 改为按当前环境模式动态应用 `.scrollEdgeEffectStyle(..., for: .bottom)` 与 `.scrollEdgeEffectHidden(..., for: .bottom)`；将外层 `JKBiliApp` 的 `.nativeBottomScrollEdgeBlur()` 移入 `RootTabView` 内部并向各 Tab 导航栈透传，确保切换后各根页面即时生效。
+  2. **持久化、备份与设置页入口**（`bili/Sources/Storage/LibraryStore.swift`、`bili/Sources/Storage/SettingsBackupService.swift`、`bili/Sources/Features/Mine/MineSettingsViews.swift`、`bili/Sources/Features/Mine/MineView.swift`）：
+     - 接入 `LibraryStore.bottomScrollEdgeEffectStyle`、`RootRuntimeSettingsSnapshot` 与自动设置备份导入导出；
+     - 在「我的 → 外观与显示 → 导航与刷新」新增「底部边缘模糊（实验）」菜单选择器（`settings.display.bottomScrollEdgeEffectStyle`）及设置搜索关键词。
+  3. **补齐单元测试**（`biliTests/AppleHIGPartTwoNavigationAndGlassTests.swift`）：新增 `testBottomScrollEdgeEffectStyleResolvesAllModesWithPersistenceAndBackup`，覆盖三档解析、隐显语义、持久化、快照透传与备份还原。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1134`）：
+  - **单元测试**（`iOS 27.1` 模拟器 `04780036-FD65-4893-BEC1-1401DD821C06`，`-parallel-testing-enabled NO`）：`AppleHIGPartTwoNavigationAndGlassTests` **6/6 PASSED（`** TEST SUCCEEDED **`，耗时 `1.45s`）**。
+- **待设备验收**：Build `1134` 尚未安装至真机 `RCe2027`，待安装后在首页/动态对比 `Soft` / `Automatic` / `关闭` 三档下的底部 Liquid Glass 透色与通透感。
 
 ### 本轮更新（2026-12-25：纯图标底部 Tab 适度放大至 25pt / 31×28pt，Build 1133）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1133`。

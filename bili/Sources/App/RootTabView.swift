@@ -217,7 +217,7 @@ struct RootTabView: View {
             isPadDisplay: isPadDisplay, hidesPlaybackStatusBar: hidesPlaybackStatusBar)
         let hidesGlobalHomeIndicator = AdaptiveLayoutPolicy.shouldHideRootBrowsingHomeIndicator(
             hidesPlaybackStatusBar: hidesPlaybackStatusBar)
-        return rootTabBar.overlay {
+        return rootTabBar.nativeBottomScrollEdgeBlur().overlay {
             if showsColdLaunchPortraitCurtain {
                 PortraitFeedColdLaunchCurtain()
             }
@@ -299,6 +299,8 @@ struct RootTabView: View {
                 \.videoCoverAspectRatio, rootSettings.videoCoverAspectRatio
             ).environment(
                 \.padGridColumnDensity, rootSettings.padGridColumnDensity
+            ).environment(
+                \.bottomScrollEdgeEffectStyle, rootSettings.bottomScrollEdgeEffectStyle
             ).environment(
                 \.visibleRootTabs, visibleRootTabs
             ).environment(\.hiddenRootMenuPages, hiddenRootPages).environment(
@@ -570,6 +572,7 @@ struct RootTabView: View {
                     isHidden: disablesDuoVerticalBar, statusBarHidden: hidesGlobalStatusBar,
                     persistentOverlaysHidden: hidesPlaybackStatusBar
                 ).environment(\.padGridColumnDensity, rootSettings.padGridColumnDensity)
+                    .environment(\.bottomScrollEdgeEffectStyle, rootSettings.bottomScrollEdgeEffectStyle)
                     .environment(\.rootTabScrollRequest, rootTabScrollRequests[tab]).environment(
                     \.showsHiddenRootPageSwitcher, showsPageSwitcher
                 ).environment(
@@ -619,6 +622,7 @@ struct RootTabView: View {
                     isHidden: disablesDuoVerticalBar, statusBarHidden: hidesGlobalStatusBar,
                     persistentOverlaysHidden: hidesPlaybackStatusBar
                 ).environment(\.padGridColumnDensity, rootSettings.padGridColumnDensity)
+                    .environment(\.bottomScrollEdgeEffectStyle, rootSettings.bottomScrollEdgeEffectStyle)
                     .environment(\.rootTabScrollRequest, rootTabScrollRequests[.search]).environment(
                     \.showsHiddenRootPageSwitcher, false
                 ).environment(\.rootHiddenPageSwitcher, nil).toolbarBackground(.hidden, for: .navigationBar)
