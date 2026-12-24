@@ -737,6 +737,7 @@ private let videoDetailRelatedPlaceholderFillColor = UIColor(Color(.tertiarySyst
         private var lastRenderedTopContentPadding: CGFloat = 0
         private var lastRenderedRowHeight: CGFloat = 0
         private var measuredSummaryHeight: CGFloat = 220
+        private var summaryHeightUpdateScheduled = false
         private var typographyCache: VideoDetailRelatedTypographyCache?
         private var appliedTopInset: CGFloat = 0
         private var appliedScrollAdjustmentToken: Int?
@@ -763,7 +764,7 @@ private let videoDetailRelatedPlaceholderFillColor = UIColor(Color(.tertiarySyst
             view.showsHorizontalScrollIndicator = false
             view.contentInsetAdjustmentBehavior = .never
             view.keyboardDismissMode = .onDrag
-            view.selfSizingInvalidation = .disabled
+            view.selfSizingInvalidation = .enabled
             view.enforcesVerticalPanPolicy = props.context.usesSheetChrome
             if props.context.showsTopEdgeEffect {
                 view.topEdgeEffect.style = .automatic
@@ -807,11 +808,19 @@ private let videoDetailRelatedPlaceholderFillColor = UIColor(Color(.tertiarySyst
         private func handleSummaryMeasuredHeight(_ height: CGFloat) {
             guard abs(height - measuredSummaryHeight) > 0.5 else { return }
             measuredSummaryHeight = height
-            guard let collectionView else { return }
-            UIView.performWithoutAnimation {
-                collectionView.collectionViewLayout.invalidateLayout()
+            guard !summaryHeightUpdateScheduled else { return }
+            summaryHeightUpdateScheduled = true
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.summaryHeightUpdateScheduled = false
+                guard let collectionView = self.collectionView else { return }
+                guard !collectionView.isTracking && !collectionView.isDecelerating else { return }
+                UIView.performWithoutAnimation {
+                    collectionView.collectionViewLayout.invalidateLayout()
+                    collectionView.layoutIfNeeded()
+                }
+                self.updateBottomInset(in: collectionView)
             }
-            updateBottomInset(in: collectionView)
         }
 
         private func makeCompositionalLayout() -> UICollectionViewCompositionalLayout {
