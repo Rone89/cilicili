@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1129`，本地检查点提交，未推送远端；最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1130`，本地检查点提交，未推送远端；最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,17 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-24：按 Apple HIG 优化置顶操作行上下垂直间距节奏，Build 1130）
+- **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1130`。
+- **真机实测问题（Build 1129，`RCe2027`）**：iPhone 端 `VideoDetailTabSwipeNavigation` 此前硬编码 `.padding(.top, 12)` 未读取 `PlaybackDetailContentMetrics.topPadding`，叠加角标 `-2.5pt` 上偏移后与播放器底边/进度条的光学间距仅 `9.5pt`；操作行与视频标题间距 `14pt` 扣除头像 `+` 关注徽章 `+2pt` 下偏移后仅 `11–12pt`，视觉偏紧。
+- **已实现改动（遵循 Apple HIG `accessibility.md › Mobility` & `layout.md › Visual hierarchy`）**：
+  1. **统一顶部留白至 `20pt`**（`bili/Sources/Features/Player/PlaybackDetailShell.swift`、`bili/Sources/Features/VideoDetail/VideoDetailTabSwipeNavigation.swift`、`bili/Sources/Features/VideoDetail/VideoDetailView.swift`）：将 `PlaybackDetailContentMetrics.topPadding` 提升至 `20pt`（扣除角标 `-2.5pt` 后光学净空 `17.5pt`），接入 iPhone/iPad 竖屏 `VideoDetailTabSwipeNavigation` 详情页与 iPad 横屏 `VideoDetailSplitDetailPane`；同时新增 `secondarySectionTopPadding = 8pt` 保持标题到相关推荐间距不变，并将骨架屏内层 `topPadding` 置 `0` 避免与外层叠双倍间距。
+  2. **统一操作行到标题分组间距至 `20pt`**（`bili/Sources/Features/VideoDetail/VideoDetailInfoAndActionStrip.swift`、`bili/Sources/Features/VideoDetail/VideoDetailView.swift`、`bili/Sources/Features/VideoDetail/VideoDetailEpisodeAndPageSelection.swift`）：新增 `VideoDetailActionStripLayoutPolicy.actionStripToInfoSpacing = 20`（扣除头像 `+` 徽章 `+2pt` 后光学净空 `18pt`，与顶部 `17.5pt` 对称，并与组内标题/元信息 `6pt` 拉开 >3× 层次），同步覆盖 UGC 详情页、加载骨架屏与 PGC 番剧页。
+  3. **更新回归单测**（`biliTests/AppleHIGPartTwentyOneCraftTests.swift`）：更新断言覆盖 `topPadding >= 20`、`actionStripToInfoSpacing >= 20` 与 `secondarySectionTopPadding == 8`。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1130`）：
+  - **单元测试**（现有 `iPad Pro 13-inch (M5) Temp` 模拟器 `A0676DF5-D7CD-4B67-AFAD-F4B09FF382FD`，iOS 27.0，`-parallel-testing-enabled NO`）：5 组共 **134/134 PASSED（0 失败）**——`AdaptiveLayoutAndPlayerIdentityTests`（39/39）、`AppleHIGPartTwentyOneCraftTests`（4/4）、`DynamicInteractionAndDetailTests`（20/20）、`PlaybackDetailSharedLayoutTests`（66/66）、`VideoDetailOwnerMenuTests`（5/5）。
+- **待设备验收**：Build `1130` 尚未安装至真机 `RCe2027` 或 iPad 实机验收（Build `1129` 已无线安装并拉起至 `RCe2027`）。
 
 ### 本轮更新（2026-12-24：视频播放页头像与互动操作行全端置顶 + iPad 横屏双栏「发弹幕」统一移至右下角浮岛栏，Build 1129）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1129`。

@@ -1122,7 +1122,7 @@ struct VideoDetailPgcEpisodeSection<ActionContent: View>: View {
     var body: some View {
         Group {
             if let season {
-                VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: VideoDetailActionStripLayoutPolicy.actionStripToInfoSpacing) {
                     actionContent()
                     VideoDetailPgcSeasonInfoBlock(
                         season: season, detail: detail, defaultExpanded: defaultExpandDescription)
@@ -1141,13 +1141,13 @@ struct VideoDetailPgcEpisodeSection<ActionContent: View>: View {
                     }
                 }
             } else if state == .idle || state.isLoading {
-                VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: VideoDetailActionStripLayoutPolicy.actionStripToInfoSpacing) {
                     actionContent()
                     VideoDetailInfoLoadingPlaceholder(titleText: detail.title)
                     VideoDetailCompactEpisodePlaceholderCard()
                 }.allowsHitTesting(false).accessibilityLabel("正在加载分集")
             } else if case .failed(let message) = state {
-                VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: VideoDetailActionStripLayoutPolicy.actionStripToInfoSpacing) {
                     actionContent()
                     VideoDetailInfoLoadingPlaceholder(titleText: detail.title)
                     VStack(alignment: .leading, spacing: 8) {

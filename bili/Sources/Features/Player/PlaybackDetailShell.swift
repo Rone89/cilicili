@@ -626,7 +626,8 @@ struct StatusBarStyleBridge: UIViewControllerRepresentable {
 enum PlaybackDetailContentMetrics {
     static let horizontalPadding: CGFloat = 20
     static let spacing: CGFloat = 10
-    static let topPadding: CGFloat = 12
+    static let topPadding: CGFloat = 20
+    static let secondarySectionTopPadding: CGFloat = 8
     static func horizontalPadding(for standardInset: CGFloat) -> CGFloat { standardInset }
     static func contentWidth(for layoutWidth: CGFloat, horizontalInset: CGFloat? = nil) -> CGFloat {
         max(layoutWidth - (horizontalInset ?? horizontalPadding) * 2, 0)

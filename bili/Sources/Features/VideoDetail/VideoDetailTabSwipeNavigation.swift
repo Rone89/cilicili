@@ -1339,7 +1339,7 @@ struct VideoDetailNativeContentTabView<Content: View>: View {
                 LazyVStack(spacing: 12) {
                     summary
                     content()
-                }.padding(.top, 12)
+                }.padding(.top, tab == .detail ? PlaybackDetailContentMetrics.topPadding : 12)
             }.frame(
                 minHeight: usesNestedSheet
                     ? max(
@@ -1500,7 +1500,7 @@ private struct VideoDetailScrollingTabPage<Content: View>: View {
     var body: some View {
         GeometryReader { proxy in
             ScrollView {
-                scrollStack.padding(.top, 12).frame(
+                scrollStack.padding(.top, tab == .detail ? PlaybackDetailContentMetrics.topPadding : 12).frame(
                     minHeight: minimumScrollableContentHeight(viewportHeight: proxy.size.height), alignment: .top)
             }.environment(
                 \.videoDetailCommentsEmptyStateMinimumHeight, topInset > 0 ? max(proxy.size.height - bottomInset, 0) : 0
