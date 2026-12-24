@@ -275,7 +275,7 @@ final class VideoPlaybackOrderPolicyTests: XCTestCase {
             dependencies: dependencies, libraryStore: dependencies.libraryStore, sessionStore: dependencies.sessionStore,
             colorScheme: .light, appContentColorScheme: nil, appThemeTintColor: .blue, dynamicTypeSize: .large,
             actionButtonStyle: .plain, showsActionCounts: true, videoCoverAspectRatio: .defaultValue,
-            standardHorizontalInset: 16, markRelatedVideoNavigation: nil, openVideo: nil, prewarmVideoRoute: nil,
+            standardHorizontalInset: 16, isDuoUnfoldedInnerDisplay: false, markRelatedVideoNavigation: nil, openVideo: nil, prewarmVideoRoute: nil,
             openAppURL: nil, openVideoOwnerRoute: nil,
             shouldAllowVideoRouteTap: { true }, commentContentOwnerMID: nil)
         let context = VideoDetailDetailPageContext(
@@ -346,7 +346,7 @@ final class VideoPlaybackOrderPolicyTests: XCTestCase {
             dependencies: dependencies, libraryStore: dependencies.libraryStore, sessionStore: dependencies.sessionStore,
             colorScheme: .light, appContentColorScheme: nil, appThemeTintColor: .blue, dynamicTypeSize: .large,
             actionButtonStyle: .plain, showsActionCounts: true, videoCoverAspectRatio: .defaultValue,
-            standardHorizontalInset: 16, markRelatedVideoNavigation: nil, openVideo: nil, prewarmVideoRoute: nil,
+            standardHorizontalInset: 16, isDuoUnfoldedInnerDisplay: false, markRelatedVideoNavigation: nil, openVideo: nil, prewarmVideoRoute: nil,
             openAppURL: nil, openVideoOwnerRoute: nil, shouldAllowVideoRouteTap: { true }, commentContentOwnerMID: nil)
         let context = VideoDetailDetailPageContext(
             tab: .detail, layoutWidth: 390, topInset: 0, bottomInset: 20, minimumPlayerHeight: 0,
@@ -454,7 +454,7 @@ final class VideoPlaybackOrderPolicyTests: XCTestCase {
             dependencies: dependencies, libraryStore: dependencies.libraryStore, sessionStore: dependencies.sessionStore,
             colorScheme: .light, appContentColorScheme: nil, appThemeTintColor: .blue, dynamicTypeSize: .large,
             actionButtonStyle: .plain, showsActionCounts: true, videoCoverAspectRatio: .defaultValue,
-            standardHorizontalInset: 16, markRelatedVideoNavigation: nil, openVideo: nil, prewarmVideoRoute: nil,
+            standardHorizontalInset: 16, isDuoUnfoldedInnerDisplay: false, markRelatedVideoNavigation: nil, openVideo: nil, prewarmVideoRoute: nil,
             openAppURL: nil, openVideoOwnerRoute: nil, shouldAllowVideoRouteTap: { true }, commentContentOwnerMID: nil)
         let context = VideoDetailDetailPageContext(
             tab: .detail, layoutWidth: 390, topInset: 0, bottomInset: 20, minimumPlayerHeight: 0,
@@ -464,7 +464,8 @@ final class VideoPlaybackOrderPolicyTests: XCTestCase {
             usesSheetChrome: false, scrollAdjustment: nil, onScrollOffsetChange: nil, onScrollPhaseChange: nil)
 
         let blocks = [
-            VideoDetailSummaryBlock(id: .primary, estimatedHeight: 160, content: AnyView(Color.clear.frame(height: 160))),
+            VideoDetailSummaryBlock(id: .info, estimatedHeight: 96, content: AnyView(Color.clear.frame(height: 96))),
+            VideoDetailSummaryBlock(id: .actions, estimatedHeight: 64, content: AnyView(Color.clear.frame(height: 64))),
             VideoDetailSummaryBlock(id: .ugcSeason, estimatedHeight: 72, content: AnyView(Color.clear.frame(height: 72))),
             VideoDetailSummaryBlock(id: .pageMenu, estimatedHeight: 68, content: AnyView(Color.clear.frame(height: 68))),
         ]
@@ -494,15 +495,68 @@ final class VideoPlaybackOrderPolicyTests: XCTestCase {
             return
         }
         collectionView.layoutIfNeeded()
-        XCTAssertEqual(collectionView.numberOfItems(inSection: 0), 3)
+        XCTAssertEqual(collectionView.numberOfItems(inSection: 0), 4)
         let frame0 = collectionView.cellForItem(at: IndexPath(item: 0, section: 0))?.frame ?? .zero
         let frame1 = collectionView.cellForItem(at: IndexPath(item: 1, section: 0))?.frame ?? .zero
         let frame2 = collectionView.cellForItem(at: IndexPath(item: 2, section: 0))?.frame ?? .zero
-        XCTAssertEqual(frame0.height, 160, accuracy: 2)
-        XCTAssertEqual(frame1.height, 72, accuracy: 2)
-        XCTAssertEqual(frame2.height, 68, accuracy: 2)
+        let frame3 = collectionView.cellForItem(at: IndexPath(item: 3, section: 0))?.frame ?? .zero
+        XCTAssertEqual(frame0.height, 96, accuracy: 2)
+        XCTAssertEqual(frame1.height, 64, accuracy: 2)
+        XCTAssertEqual(frame2.height, 72, accuracy: 2)
+        XCTAssertEqual(frame3.height, 68, accuracy: 2)
         XCTAssertEqual(frame1.minY - frame0.maxY, PlaybackDetailContentMetrics.spacing, accuracy: 2)
         XCTAssertEqual(frame2.minY - frame1.maxY, PlaybackDetailContentMetrics.spacing, accuracy: 2)
+        XCTAssertEqual(frame3.minY - frame2.maxY, PlaybackDetailContentMetrics.spacing, accuracy: 2)
+    }
+    @MainActor func testDetailCollectionViewHostRendersNativeStateCellWhenEmpty() {
+        let store = VideoDetailRelatedRenderStore()
+        store.update(related: [], state: .loaded, lastLoadTimedOut: false)
+
+        let dependencies = AppDependencies()
+        let runtimeSettings = VideoDetailRuntimeSettingsStore().snapshot
+        let cellEnvironment = VideoDetailDetailCellEnvironment(
+            dependencies: dependencies, libraryStore: dependencies.libraryStore, sessionStore: dependencies.sessionStore,
+            colorScheme: .light, appContentColorScheme: nil, appThemeTintColor: .blue, dynamicTypeSize: .large,
+            actionButtonStyle: .plain, showsActionCounts: true, videoCoverAspectRatio: .defaultValue,
+            standardHorizontalInset: 16, isDuoUnfoldedInnerDisplay: false, markRelatedVideoNavigation: nil,
+            openVideo: nil, prewarmVideoRoute: nil, openAppURL: nil, openVideoOwnerRoute: nil,
+            shouldAllowVideoRouteTap: { true }, commentContentOwnerMID: nil)
+        let context = VideoDetailDetailPageContext(
+            tab: .detail, layoutWidth: 390, topInset: 0, bottomInset: 20, minimumPlayerHeight: 0,
+            standardHorizontalInset: 16, topContentPadding: 12, isActive: true, mountsSecondaryContent: true,
+            contentRevision: 1, tabSwipeDriver: nil, contentTapGuard: nil, sheetDriver: nil,
+            showsBottomEdgeEffect: false, showsTopEdgeEffect: false, showsVerticalScrollIndicator: true,
+            usesSheetChrome: false, scrollAdjustment: nil, onScrollOffsetChange: nil, onScrollPhaseChange: nil)
+
+        let host = VideoDetailDetailCollectionViewHost(
+            store: store, detailBVID: "BVEmptyState", usesPGCPlaceholderPresentation: false,
+            runtimeSettings: runtimeSettings, summaryContent: AnyView(Color.clear.frame(height: 120)),
+            cellEnvironment: cellEnvironment, context: context, retryRelated: {})
+        let hostingController = UIHostingController(rootView: host)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 600))
+        window.rootViewController = hostingController
+        window.makeKeyAndVisible()
+        hostingController.view.frame = window.bounds
+        hostingController.view.setNeedsLayout()
+        hostingController.view.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+
+        func findCollectionView(in view: UIView) -> VideoDetailDetailCollectionView? {
+            if let collectionView = view as? VideoDetailDetailCollectionView { return collectionView }
+            for subview in view.subviews {
+                if let found = findCollectionView(in: subview) { return found }
+            }
+            return nil
+        }
+
+        guard let collectionView = findCollectionView(in: hostingController.view) else {
+            XCTFail("Expected VideoDetailDetailCollectionView")
+            return
+        }
+        collectionView.layoutIfNeeded()
+        XCTAssertEqual(collectionView.numberOfItems(inSection: 2), 1)
+        let stateCell = collectionView.cellForItem(at: IndexPath(item: 0, section: 2))
+        XCTAssertTrue(stateCell is VideoDetailRelatedStateCollectionViewCell)
     }
     private func makeVideo(bvid: String, aid: Int, cid: Int, pages: [VideoPage]? = nil, ugcSeason: UgcSeason? = nil)
         -> VideoItem

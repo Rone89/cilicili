@@ -37,6 +37,7 @@ struct VideoDetailDetailPageContext {
     let showsActionCounts: Bool
     let videoCoverAspectRatio: VideoCoverAspectRatio
     let standardHorizontalInset: CGFloat
+    let isDuoUnfoldedInnerDisplay: Bool
     let markRelatedVideoNavigation: ((VideoItem) -> Void)?
     let openVideo: ((VideoItem) -> Void)?
     let prewarmVideoRoute: ((VideoItem) -> Void)?
@@ -64,6 +65,7 @@ extension View {
             .environment(\.showsVideoDetailActionCounts, env.showsActionCounts)
             .environment(\.videoCoverAspectRatio, env.videoCoverAspectRatio)
             .environment(\.videoDetailStandardHorizontalInset, env.standardHorizontalInset)
+            .environment(\.isDuoUnfoldedInnerDisplay, env.isDuoUnfoldedInnerDisplay)
             .environment(\.markRelatedVideoNavigation, env.markRelatedVideoNavigation)
             .environment(\.openVideoAction, env.openVideo)
             .environment(\.prewarmVideoRouteAction, env.prewarmVideoRoute)
@@ -76,14 +78,83 @@ extension View {
 
 nonisolated enum VideoDetailSummaryBlockID: Int, Hashable, Sendable {
     case primary = 0
-    case ugcSeason = 1
-    case pageMenu = 2
+    case info = 1
+    case actions = 2
+    case ugcSeason = 3
+    case pageMenu = 4
 }
 
 struct VideoDetailSummaryBlock {
     let id: VideoDetailSummaryBlockID
     let estimatedHeight: CGFloat
     let content: AnyView
+}
+
+private struct VideoDetailSplitInfoBlockView: View {
+    @Environment(\.isDuoUnfoldedInnerDisplay) private var isDuoUnfoldedInnerDisplay
+    let viewModel: VideoDetailViewModel
+    let contentWidth: CGFloat
+    let defaultExpandDescription: Bool
+    var body: some View {
+        let usesWideOwnerStrip = VideoDetailActionStripLayoutPolicy.usesWideOwnerCapsuleStrip(
+            contentWidth: contentWidth, isDuoUnfoldedInnerDisplay: isDuoUnfoldedInnerDisplay)
+        VideoDetailInfoBlock(
+            store: viewModel.descriptionRenderStore, defaultExpanded: defaultExpandDescription,
+            hidesOwnerInMetadata: usesWideOwnerStrip
+        )
+        .frame(width: contentWidth, alignment: .leading)
+        .padding(.bottom, 4)
+        .environment(\.commentTimestampJumpContext, viewModel.commentTimestampJumpContext)
+    }
+}
+
+private struct VideoDetailSplitActionsBlockView: View {
+    let viewModel: VideoDetailViewModel
+    let contentWidth: CGFloat
+    let showsNetworkDiagnosticsButton: Bool
+    let onShowNetworkDiagnostics: () -> Void
+    let onShowFavoriteFolders: () -> Void
+    let onShowCoinPicker: () -> Void
+    var onOpenDanmakuComposer: (() -> Void)? = nil
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            VideoDetailActionStripContainer(
+                descriptionStore: viewModel.descriptionRenderStore, store: viewModel.interactionRenderStore,
+                contentWidth: contentWidth, aid: viewModel.detail.aid,
+                onFollow: {
+                    Haptics.light()
+                    Task { [weak viewModel] in if await viewModel?.toggleFollow() == true { Haptics.success() } }
+                },
+                onLike: {
+                    Haptics.light()
+                    Task { [weak viewModel] in if await viewModel?.toggleLike() == true { Haptics.success() } }
+                },
+                onCoin: {
+                    Haptics.medium()
+                    onShowCoinPicker()
+                },
+                onFavorite: {
+                    Haptics.light()
+                    onShowFavoriteFolders()
+                },
+                onTripleAction: {
+                    Haptics.medium()
+                    Task { [weak viewModel] in
+                        if await viewModel?.performTripleAction() == true { Haptics.success() }
+                    }
+                },
+                onOpenDanmakuComposer: onOpenDanmakuComposer,
+                onNoticeMessage: { [weak viewModel] message in
+                    viewModel?.interactionMessage = message
+                })
+            if showsNetworkDiagnosticsButton { VideoDetailNetworkDiagnosticsButton(action: onShowNetworkDiagnostics) }
+            VideoDetailInteractionNotice(store: viewModel.interactionRenderStore)
+            VideoDetailPlayURLNotice(
+                placeholderStore: viewModel.playbackRenderStore.placeholderStore,
+                retry: { Task { [weak viewModel] in await viewModel?.retryPlayURL() } })
+        }
+        .frame(width: contentWidth, alignment: .leading)
+    }
 }
 
 @MainActor enum VideoDetailSummaryBlockBuilder {
@@ -122,19 +193,27 @@ struct VideoDetailSummaryBlock {
 
         var blocks: [VideoDetailSummaryBlock] = [
             VideoDetailSummaryBlock(
-                id: .primary, estimatedHeight: 190,
+                id: .info, estimatedHeight: 92,
                 content: AnyView(
-                    VideoDetailSummaryCard(
+                    VideoDetailSplitInfoBlockView(
+                        viewModel: viewModel, contentWidth: contentWidth,
+                        defaultExpandDescription: runtimeSettings.defaultExpandDescriptionEnabled
+                    )
+                    .padding(.horizontal, inset)
+                    .frame(width: layoutWidth, alignment: .leading)
+                    .accessibilityIdentifier("video.detail.summary"))),
+            VideoDetailSummaryBlock(
+                id: .actions, estimatedHeight: 62,
+                content: AnyView(
+                    VideoDetailSplitActionsBlockView(
                         viewModel: viewModel, contentWidth: contentWidth,
                         showsNetworkDiagnosticsButton: runtimeSettings.showsNetworkDiagnosticsButton,
-                        defaultExpandDescription: runtimeSettings.defaultExpandDescriptionEnabled,
                         onShowNetworkDiagnostics: onShowNetworkDiagnostics,
                         onShowFavoriteFolders: onShowFavoriteFolders, onShowCoinPicker: onShowCoinPicker,
                         onOpenDanmakuComposer: onOpenDanmakuComposer
                     )
                     .padding(.horizontal, inset)
-                    .frame(width: layoutWidth, alignment: .leading)
-                    .accessibilityIdentifier("video.detail.summary")))
+                    .frame(width: layoutWidth, alignment: .leading))),
         ]
 
         if detail.prefersPGCPlaceholder {
@@ -188,6 +267,7 @@ struct VideoDetailSummaryBlock {
     @Environment(\.videoDetailActionButtonStyle) private var actionButtonStyle
     @Environment(\.showsVideoDetailActionCounts) private var showsActionCounts
     @Environment(\.videoCoverAspectRatio) private var videoCoverAspectRatio
+    @Environment(\.isDuoUnfoldedInnerDisplay) private var isDuoUnfoldedInnerDisplay
     @Environment(\.markRelatedVideoNavigation) private var markRelatedVideoNavigation
     @Environment(\.openVideoAction) private var openVideo
     @Environment(\.prewarmVideoRouteAction) private var prewarmVideoRoute
@@ -205,6 +285,7 @@ struct VideoDetailSummaryBlock {
             colorScheme: colorScheme, appContentColorScheme: appContentColorScheme, appThemeTintColor: appThemeTintColor,
             dynamicTypeSize: dynamicTypeSize, actionButtonStyle: actionButtonStyle, showsActionCounts: showsActionCounts,
             videoCoverAspectRatio: videoCoverAspectRatio, standardHorizontalInset: context.standardHorizontalInset,
+            isDuoUnfoldedInnerDisplay: isDuoUnfoldedInnerDisplay,
             markRelatedVideoNavigation: markRelatedVideoNavigation, openVideo: openVideo,
             prewarmVideoRoute: prewarmVideoRoute, openAppURL: openAppURL, openVideoOwnerRoute: openVideoOwnerRoute,
             shouldAllowVideoRouteTap: shouldAllowVideoRouteTap, commentContentOwnerMID: viewModel.detail.owner?.mid)
@@ -551,7 +632,7 @@ private let videoDetailRelatedPlaceholderFillColor = UIColor(Color(.tertiarySyst
     fileprivate func configure(
         item: VideoDetailRelatedDisplayItem, layout: VideoDetailRelatedListLayout, showsDivider: Bool,
         typography: VideoDetailRelatedTypographyCache, displayScale: CGFloat,
-        prefersConservativePlayback: Bool, memoryImageCache: NSCache<NSString, UIImage>
+        prefersConservativePlayback: Bool
     ) {
         self.coverSize = layout.coverSize
         self.dividerLeadingPadding = layout.dividerLeadingPadding
@@ -600,13 +681,21 @@ private let videoDetailRelatedPlaceholderFillColor = UIColor(Color(.tertiarySyst
             imageLoadTask = nil
             currentImageKey = requestKey
 
-            if let cached = memoryImageCache.object(forKey: requestKey as NSString) {
-                coverImageView.image = cached
+            let memoryStore = RemoteImageDecodedMemoryStore.shared
+            let syncCached =
+                primaryURL.flatMap {
+                    memoryStore.image(for: $0, scale: displayScale, targetPixelSize: targetPixelSize)
+                }
+                ?? fallbackURL.flatMap {
+                    memoryStore.image(for: $0, scale: displayScale, targetPixelSize: targetPixelSize)
+                }
+            if let syncCached {
+                coverImageView.image = syncCached
             } else {
                 coverImageView.image = nil
                 if let url = primaryURL ?? fallbackURL {
                     let expectedKey = requestKey
-                    imageLoadTask = Task { [weak self, weak memoryImageCache] in
+                    imageLoadTask = Task { [weak self] in
                         let loaded = await RemoteImageCache.shared.load(
                             url: url, scale: displayScale, targetPixelSize: targetPixelSize, priority: .visible)
                         let resolved: UIImage?
@@ -621,7 +710,6 @@ private let videoDetailRelatedPlaceholderFillColor = UIColor(Color(.tertiarySyst
                         }
                         guard let self, !Task.isCancelled, self.currentImageKey == expectedKey else { return }
                         if let resolved {
-                            memoryImageCache?.setObject(resolved, forKey: expectedKey as NSString)
                             self.coverImageView.image = resolved
                         }
                     }
@@ -745,6 +833,90 @@ private let videoDetailRelatedPlaceholderFillColor = UIColor(Color(.tertiarySyst
     }
 }
 
+@MainActor final class VideoDetailRelatedStateCollectionViewCell: UICollectionViewCell {
+    private let stackView = UIStackView()
+    private let titleRow = UIStackView()
+    private let iconView = UIImageView()
+    private let titleLabel = UILabel()
+    private let messageLabel = UILabel()
+    private let retryButton = UIButton(type: .system)
+    private var onRetry: (() -> Void)?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        contentView.backgroundColor = .clear
+
+        stackView.axis = .vertical
+        stackView.alignment = .center
+        stackView.spacing = VideoDetailRelatedStyle.retrySpacing
+        stackView.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(stackView)
+
+        titleRow.axis = .horizontal
+        titleRow.alignment = .center
+        titleRow.spacing = 6
+        iconView.tintColor = .secondaryLabel
+        iconView.contentMode = .scaleAspectFit
+        titleLabel.textColor = .secondaryLabel
+        titleLabel.numberOfLines = 1
+        titleRow.addArrangedSubview(iconView)
+        titleRow.addArrangedSubview(titleLabel)
+        stackView.addArrangedSubview(titleRow)
+
+        messageLabel.textColor = .secondaryLabel
+        messageLabel.numberOfLines = 2
+        messageLabel.textAlignment = .center
+        stackView.addArrangedSubview(messageLabel)
+
+        retryButton.addAction(
+            UIAction { [weak self] _ in self?.onRetry?() }, for: .touchUpInside)
+        stackView.addArrangedSubview(retryButton)
+
+        NSLayoutConstraint.activate([
+            stackView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            stackView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            stackView.topAnchor.constraint(
+                equalTo: contentView.topAnchor, constant: VideoDetailRelatedStyle.retryVerticalPadding),
+            stackView.bottomAnchor.constraint(
+                equalTo: contentView.bottomAnchor, constant: -VideoDetailRelatedStyle.retryVerticalPadding),
+            retryButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 36),
+        ])
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func configure(
+        systemImage: String, title: String, message: String, tintColor: UIColor,
+        contentSizeCategory: UIContentSizeCategory, onRetry: @escaping () -> Void
+    ) {
+        self.onRetry = onRetry
+        let traits = UITraitCollection(preferredContentSizeCategory: contentSizeCategory)
+        let subheadline = UIFont.preferredFont(forTextStyle: .subheadline, compatibleWith: traits)
+        let caption = UIFont.preferredFont(forTextStyle: .caption1, compatibleWith: traits)
+        let symbolConfig = UIImage.SymbolConfiguration(pointSize: subheadline.pointSize, weight: .semibold)
+        iconView.image = UIImage(systemName: systemImage, withConfiguration: symbolConfig)
+        titleLabel.font = UIFont.systemFont(ofSize: subheadline.pointSize, weight: .semibold)
+        titleLabel.text = title
+        messageLabel.font = caption
+        messageLabel.text = message
+
+        var buttonConfig = UIButton.Configuration.bordered()
+        buttonConfig.cornerStyle = .capsule
+        buttonConfig.baseForegroundColor = tintColor
+        buttonConfig.baseBackgroundColor = tintColor.withAlphaComponent(0.14)
+        buttonConfig.image = UIImage(
+            systemName: "arrow.clockwise",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: caption.pointSize, weight: .semibold))
+        buttonConfig.imagePadding = 6
+        buttonConfig.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 14, bottom: 8, trailing: 14)
+        var attributedTitle = AttributedString("重新加载")
+        attributedTitle.font = Font.caption.weight(.semibold)
+        buttonConfig.attributedTitle = attributedTitle
+        retryButton.configuration = buttonConfig
+    }
+}
+
 @MainActor struct VideoDetailDetailCollectionViewHost: UIViewRepresentable {
     let store: VideoDetailRelatedRenderStore
     let detailBVID: String
@@ -841,6 +1013,8 @@ private let videoDetailRelatedPlaceholderFillColor = UIColor(Color(.tertiarySyst
         private static func summaryReuseID(for blockID: VideoDetailSummaryBlockID) -> String {
             switch blockID {
             case .primary: "detail.summary.primary.cell"
+            case .info: "detail.summary.info.cell"
+            case .actions: "detail.summary.actions.cell"
             case .ugcSeason: "detail.summary.season.cell"
             case .pageMenu: "detail.summary.page.cell"
             }
@@ -848,7 +1022,7 @@ private let videoDetailRelatedPlaceholderFillColor = UIColor(Color(.tertiarySyst
         private static let headerCellReuseID = "detail.related.nativeHeader.cell"
         private static let relatedRowCellReuseID = "detail.related.nativeRow.cell"
         private static let placeholderCellReuseID = "detail.related.nativePlaceholder.cell"
-        private static let stateCellReuseID = "detail.related.state.cell"
+        private static let stateCellReuseID = "detail.related.nativeState.cell"
 
         private var props: Props
         private weak var containerView: VideoDetailDetailCollectionContainerView?
@@ -860,11 +1034,6 @@ private let videoDetailRelatedPlaceholderFillColor = UIColor(Color(.tertiarySyst
         private let suppressionScopeID = UUID()
         private var lastScrollPhase: ScrollPhase = .idle
         private let preloadState = VideoDetailRelatedPreloadState()
-        private let memoryImageCache: NSCache<NSString, UIImage> = {
-            let cache = NSCache<NSString, UIImage>()
-            cache.countLimit = 48
-            return cache
-        }()
         private var itemsByID: [String: VideoDetailRelatedDisplayItem] = [:]
         private var orderedRelatedIDs: [String] = []
         private var isAttached = false
@@ -1084,7 +1253,7 @@ private let videoDetailRelatedPlaceholderFillColor = UIColor(Color(.tertiarySyst
             containerView = container
             collectionView = view
             view.onLayout = { [weak self] in self?.handleCollectionViewLayout() }
-            for blockID in [VideoDetailSummaryBlockID.primary, .ugcSeason, .pageMenu] {
+            for blockID in [VideoDetailSummaryBlockID.primary, .info, .actions, .ugcSeason, .pageMenu] {
                 view.register(
                     VideoDetailSummaryCollectionViewCell.self,
                     forCellWithReuseIdentifier: Self.summaryReuseID(for: blockID))
@@ -1097,7 +1266,8 @@ private let videoDetailRelatedPlaceholderFillColor = UIColor(Color(.tertiarySyst
             view.register(
                 VideoDetailRelatedPlaceholderCollectionViewCell.self,
                 forCellWithReuseIdentifier: Self.placeholderCellReuseID)
-            view.register(VideoDetailAnyCollectionCell.self, forCellWithReuseIdentifier: Self.stateCellReuseID)
+            view.register(
+                VideoDetailRelatedStateCollectionViewCell.self, forCellWithReuseIdentifier: Self.stateCellReuseID)
 
             let dataSource = UICollectionViewDiffableDataSource<Section, Item>(collectionView: view) {
                 [weak self] collectionView, indexPath, item in
@@ -1140,7 +1310,6 @@ private let videoDetailRelatedPlaceholderFillColor = UIColor(Color(.tertiarySyst
             preloadTask = nil
             let scope = suppressionScopeID
             Task { await RemoteImageLoadSuppressionGate.shared.setSuppressed(false, for: scope) }
-            memoryImageCache.removeAllObjects()
             collectionView?.onLayout = nil
             collectionView?.delegate = nil
             collectionView?.prefetchDataSource = nil
@@ -1428,8 +1597,7 @@ private let videoDetailRelatedPlaceholderFillColor = UIColor(Color(.tertiarySyst
                     cell.configure(
                         item: displayItem, layout: relatedLayout, showsDivider: showsDivider,
                         typography: currentTypographyCache(), displayScale: displayScale,
-                        prefersConservativePlayback: PlaybackEnvironment.current.shouldPreferConservativePlayback,
-                        memoryImageCache: memoryImageCache)
+                        prefersConservativePlayback: PlaybackEnvironment.current.shouldPreferConservativePlayback)
                 }
                 return cell
             case .placeholder(let index):
@@ -1444,65 +1612,26 @@ private let videoDetailRelatedPlaceholderFillColor = UIColor(Color(.tertiarySyst
             case .failed(let message):
                 let cell =
                     collectionView.dequeueReusableCell(withReuseIdentifier: Self.stateCellReuseID, for: indexPath)
-                    as! VideoDetailAnyCollectionCell
+                    as! VideoDetailRelatedStateCollectionViewCell
                 let timedOut = props.store.lastLoadTimedOut
                 let retry = props.retryRelated
-                let failedView = VStack(spacing: VideoDetailRelatedStyle.retrySpacing) {
-                    Label("相关推荐加载失败", systemImage: "rectangle.stack.badge.exclamationmark")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                    Text(timedOut ? "相关推荐加载超时，可以稍后重试。" : message)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
-                        .multilineTextAlignment(.center)
-                    Button {
-                        Task { await retry() }
-                    } label: {
-                        Label("重新加载", systemImage: "arrow.clockwise")
-                            .font(.caption.weight(.semibold))
-                            .padding(.horizontal, 12)
-                            .frame(minHeight: 36)
-                    }
-                    .buttonStyle(.bordered)
-                    .buttonBorderShape(.capsule)
-                    .tint(props.cellEnvironment.appThemeTintColor)
-                    .frame(minHeight: 44)
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, VideoDetailRelatedStyle.retryVerticalPadding)
-                .applyingDetailCellEnvironment(props.cellEnvironment)
-                cell.configure(rootView: AnyView(failedView), tracksIntrinsicContentSize: false)
+                cell.configure(
+                    systemImage: "rectangle.stack.badge.exclamationmark", title: "相关推荐加载失败",
+                    message: timedOut ? "相关推荐加载超时，可以稍后重试。" : message,
+                    tintColor: UIColor(props.cellEnvironment.appThemeTintColor),
+                    contentSizeCategory: currentContentSizeCategory(),
+                    onRetry: { Task { await retry() } })
                 return cell
             case .empty:
                 let cell =
                     collectionView.dequeueReusableCell(withReuseIdentifier: Self.stateCellReuseID, for: indexPath)
-                    as! VideoDetailAnyCollectionCell
+                    as! VideoDetailRelatedStateCollectionViewCell
                 let retry = props.retryRelated
-                let emptyView = VStack(spacing: VideoDetailRelatedStyle.retrySpacing) {
-                    Label("暂无相关推荐", systemImage: "rectangle.stack")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                    Text("当前暂无可展示的相关视频")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Button {
-                        Task { await retry() }
-                    } label: {
-                        Label("重新加载", systemImage: "arrow.clockwise")
-                            .font(.caption.weight(.semibold))
-                            .padding(.horizontal, 12)
-                            .frame(minHeight: 36)
-                    }
-                    .buttonStyle(.bordered)
-                    .buttonBorderShape(.capsule)
-                    .tint(props.cellEnvironment.appThemeTintColor)
-                    .frame(minHeight: 44)
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, VideoDetailRelatedStyle.retryVerticalPadding)
-                .applyingDetailCellEnvironment(props.cellEnvironment)
-                cell.configure(rootView: AnyView(emptyView), tracksIntrinsicContentSize: false)
+                cell.configure(
+                    systemImage: "rectangle.stack", title: "暂无相关推荐", message: "当前暂无可展示的相关视频",
+                    tintColor: UIColor(props.cellEnvironment.appThemeTintColor),
+                    contentSizeCategory: currentContentSizeCategory(),
+                    onRetry: { Task { await retry() } })
                 return cell
             }
         }
@@ -1649,21 +1778,20 @@ private let videoDetailRelatedPlaceholderFillColor = UIColor(Color(.tertiarySyst
                 let primaryURL = display.coverThumbnailURL(
                     fitting: relatedLayout.coverSize, scale: displayScale, maximumPixelLength: maxPixels)
                 let fallbackURL = display.sourceCoverURL
-                let requestKey = "\(primaryURL?.absoluteString ?? fallbackURL?.absoluteString ?? "")|\(targetPixelSize)"
-                if memoryImageCache.object(forKey: requestKey as NSString) != nil { continue }
+                let memoryStore = RemoteImageDecodedMemoryStore.shared
+                if let primaryURL,
+                    memoryStore.image(for: primaryURL, scale: displayScale, targetPixelSize: targetPixelSize) != nil
+                {
+                    continue
+                }
                 guard let url = primaryURL ?? fallbackURL else { continue }
 
-                let cache = memoryImageCache
                 prefetchTasksByID[id] = Task(priority: .utility) { [weak self] in
                     defer {
                         Task { @MainActor [weak self] in self?.prefetchTasksByID[id] = nil }
                     }
-                    let loaded = await RemoteImageCache.shared.load(
+                    _ = await RemoteImageCache.shared.load(
                         url: url, scale: displayScale, targetPixelSize: targetPixelSize, priority: .prefetch)
-                    guard !Task.isCancelled else { return }
-                    if let loaded {
-                        await MainActor.run { cache.setObject(loaded, forKey: requestKey as NSString) }
-                    }
                 }
             }
         }

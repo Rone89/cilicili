@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1143`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1144`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,17 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-25：简介页第三阶段性能优化——共享内存封面同步零闪烁、纯 UIKit 空态/失败 Cell、拆分标题与操作行独立 Cell，Build 1144）
+- **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1144`。
+- **已实现改动**（`bili/Sources/Features/VideoDetail/VideoDetailRelatedCollectionViewHost.swift`、`biliTests/VideoPlaybackOrderPolicyTests.swift`）：
+  1. **相关推荐封面直查共享解码内存池（零异步跳帧、零闪烁、降压栈内存）**：`VideoDetailRelatedNativeCollectionViewCell.configure` 直接同步查询 `RemoteImageDecodedMemoryStore.shared`（支持 primary/fallback 与桶尺寸近似匹配），命中即当帧直接上屏不创建 `Task`；移除 Coordinator 私有重复 `memoryImageCache`，避免连续跳转压栈多层详情页时重复持有位图副本。
+  2. **空态 / 加载失败重试态改为纯 UIKit 原生 Cell**：新增 `VideoDetailRelatedStateCollectionViewCell` 替换 Section 2 最后一处 `UIHostingController`，实现 Section 1 与 Section 2 100% 纯 UIKit 化。
+  3. **将 UGC 顶部简介进一步拆分为「标题简介」与「头像 + 互动操作行」两个独立 Cell**：在 `VideoDetailSummaryBlockID` 新增 `.info`（`VideoDetailSplitInfoBlockView`）与 `.actions`（`VideoDetailSplitActionsBlockView`），透传 `isDuoUnfoldedInnerDisplay` 保证折叠屏/宽屏胶囊样式一致；点赞/投币/收藏/三连更新数字与展开/收起长简介彻底解耦。
+  4. **补齐单元测试**：扩展 `testDetailCollectionViewHostSplitsSummaryBlocksIndependently` 覆盖 4 块独立布局（`.info` / `.actions` / `.ugcSeason` / `.pageMenu`），新增 `testDetailCollectionViewHostRendersNativeStateCellWhenEmpty` 断言空态使用纯 UIKit `VideoDetailRelatedStateCollectionViewCell`。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1144`）：
+  - **单元测试**（`iOS 27.1` 模拟器 `04780036-FD65-4893-BEC1-1401DD821C06`，`-parallel-testing-enabled NO`）：2 组共 **27/27 PASSED（`** TEST SUCCEEDED **`，0 失败）**——`VideoPlaybackOrderPolicyTests`（15/15，`testDetailCollectionViewHostVirtualizesTwentyRelatedItems` 耗时 `0.077s`）、`VideoDetailTabSwipeNavigationTests`（12/12）。
+- **待设备验收**：Build `1144` 尚未安装至真机 `RCe2027` 实测连续跳转零闪烁封面命中与点赞/展开简介解耦体验（Build `1143` 已安装验收）。
 
 ### 本轮更新（2026-12-25：简介页第二层性能优化——拆分 Section 0 独立 Cell + 缓存合集/分 P 选集数据，Build 1143）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1143`。
