@@ -439,6 +439,7 @@ private func monospacedDigitUIFont(from font: UIFont) -> UIFont {
 
 @MainActor final class VideoDetailSummaryCollectionViewCell: UICollectionViewCell {
     private var hostingController: UIHostingController<AnyView>?
+    private var measuredContentHeight: CGFloat = 0
     override init(frame: CGRect) {
         super.init(frame: frame)
         backgroundColor = .clear
@@ -446,33 +447,46 @@ private func monospacedDigitUIFont(from font: UIFont) -> UIFont {
         contentView.clipsToBounds = true
     }
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        syncHostedFrameWithoutAnimation()
+    }
+    private func syncHostedFrameWithoutAnimation() {
+        guard let hostedView = hostingController?.view else { return }
+        let width = contentView.bounds.width
+        let height = max(measuredContentHeight, contentView.bounds.height)
+        let targetFrame = CGRect(x: 0, y: 0, width: width, height: height)
+        guard hostedView.frame != targetFrame else { return }
+        UIView.performWithoutAnimation {
+            hostedView.frame = targetFrame
+            hostedView.layoutIfNeeded()
+        }
+    }
     func configure(rootView: AnyView, onMeasuredHeightChange: @escaping (CGFloat) -> Void) {
         let measuredRoot = AnyView(
             rootView
                 .onGeometryChange(for: CGFloat.self) { proxy in
                     ceil(proxy.size.height)
-                } action: { _, newHeight in
+                } action: { [weak self] _, newHeight in
                     guard newHeight.isFinite, newHeight > 1 else { return }
+                    self?.measuredContentHeight = newHeight
+                    self?.syncHostedFrameWithoutAnimation()
                     onMeasuredHeightChange(newHeight)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading))
         if let hostingController {
             hostingController.rootView = measuredRoot
+            syncHostedFrameWithoutAnimation()
             return
         }
         let controller = UIHostingController(rootView: measuredRoot)
         controller.sizingOptions = []
         controller.safeAreaRegions = []
         controller.view.backgroundColor = .clear
-        controller.view.translatesAutoresizingMaskIntoConstraints = false
+        controller.view.translatesAutoresizingMaskIntoConstraints = true
         contentView.addSubview(controller.view)
-        NSLayoutConstraint.activate([
-            controller.view.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
-            controller.view.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
-            controller.view.topAnchor.constraint(equalTo: contentView.topAnchor),
-            controller.view.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
-        ])
         hostingController = controller
+        syncHostedFrameWithoutAnimation()
     }
 }
 

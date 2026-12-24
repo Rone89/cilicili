@@ -1267,6 +1267,12 @@ struct VideoDetailInfoLoadingPlaceholder: View {
     }
 }
 
+private struct VideoDetailNoHighlightButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+    }
+}
+
 struct VideoDetailResolvedInfoContent: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -1332,7 +1338,7 @@ struct VideoDetailResolvedInfoContent: View {
             } label: {
                 headerBody
             }
-            .buttonStyle(.plain)
+            .buttonStyle(VideoDetailNoHighlightButtonStyle())
             .accessibilityLabel("\(presentation.titleText)，\(presentation.metadataText)，\(effectiveIsExpanded ? "收起视频详情" : "展开视频详情")")
             .accessibilityIdentifier("ui.videoDetail.info.expandToggle")
         } else {
