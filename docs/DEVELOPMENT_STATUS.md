@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1150`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1151`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,16 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-25：修复简介页圆形操作按钮与数量角标、头像 `+` 徽章上下边缘被裁切问题，Build 1151）
+- **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1151`。
+- **真机实测问题（Build 1150，`RCe2027`）**：消除操作行下方 `14pt` 幽灵留白后，`.actions` Cell 高度回归精确的 `44pt`，导致早期为 SwiftUI 展开简介设置的 `VideoDetailSummaryCollectionViewCell.contentView.clipsToBounds = true` 将 iOS `.bordered` 圆形按钮外圈（~`48pt`）、顶部数量角标（`y: -2.5pt`）及头像右下角 `+` 徽章（`y: +2pt`）沿 `y = 0` 与 `y = 44` 裁平。
+- **已实现改动**（`bili/Sources/Features/VideoDetail/VideoDetailRelatedCollectionViewHost.swift`、`biliTests/VideoPlaybackOrderPolicyTests.swift`）：
+  1. 解除 `VideoDetailSummaryCollectionViewCell` 自身、`contentView` 与 `UIHostingController.view` 的 `clipsToBounds`（均设为 `false`），完整保留圆形按钮外圈、阴影、角标与头像 `+` 徽章渲染（`.info` 已由纯 UIKit Cell 独立承担展开裁剪）。
+  2. 在 `testDefaultExpandedDescriptionPlacesActionsAboveDescriptionWithAlignedTopPadding` 补充 `.actions` Cell 及其 `contentView` `clipsToBounds == false` 回归断言。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1151`）：
+  - **单元测试**（`iOS 27.1` 模拟器 `04780036-FD65-4893-BEC1-1401DD821C06`，`-parallel-testing-enabled NO`）：2 组共 **31/31 PASSED（`** TEST SUCCEEDED **`，0 失败）**——`VideoPlaybackOrderPolicyTests`（19/19，含 `.actions` `clipsToBounds == false` 断言）、`VideoDetailTabSwipeNavigationTests`（12/12）。
+- **待设备验收**：Build `1151` 随后立即安装至真机 `RCe2027` 验收圆形操作按钮与角标完整无裁切表现。
 
 ### 本轮更新（2026-12-25：按 Apple HIG 优化简介页四级纵向间距体系并消除操作行下方幽灵留白，Build 1150）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1150`。

@@ -751,6 +751,8 @@ final class VideoPlaybackOrderPolicyTests: XCTestCase {
         let firstRelatedCell = collectionView.cellForItem(at: IndexPath(item: 0, section: 2))
         XCTAssertTrue(infoCell is VideoDetailInfoNativeCollectionViewCell)
         XCTAssertTrue(expandedCell is VideoDetailExpandedDescriptionCollectionViewCell)
+        XCTAssertEqual(actionsCell?.clipsToBounds, false)
+        XCTAssertEqual(actionsCell?.contentView.clipsToBounds, false)
         XCTAssertEqual(infoCell?.frame.minY ?? 0, 20, accuracy: 2)
         XCTAssertEqual(
             (actionsCell?.frame.minY ?? 0) - (infoCell?.frame.maxY ?? 0),

@@ -468,8 +468,9 @@ private func monospacedDigitUIFont(from font: UIFont) -> UIFont {
     override init(frame: CGRect) {
         super.init(frame: frame)
         backgroundColor = .clear
+        clipsToBounds = false
         contentView.backgroundColor = .clear
-        contentView.clipsToBounds = true
+        contentView.clipsToBounds = false
     }
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     override func layoutSubviews() {
@@ -508,6 +509,7 @@ private func monospacedDigitUIFont(from font: UIFont) -> UIFont {
         controller.sizingOptions = []
         controller.safeAreaRegions = []
         controller.view.backgroundColor = .clear
+        controller.view.clipsToBounds = false
         controller.view.translatesAutoresizingMaskIntoConstraints = true
         contentView.addSubview(controller.view)
         hostingController = controller
