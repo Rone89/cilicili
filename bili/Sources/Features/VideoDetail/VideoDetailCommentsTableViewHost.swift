@@ -118,9 +118,12 @@ import UIKit
     }
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         super.touchesBegan(touches, with: event)
-        guard isDecelerating else { return }
-        let offset = contentOffset
-        setContentOffset(CGPoint(x: offset.x, y: offset.y + 1), animated: false)
+        let minY = -adjustedContentInset.top
+        let maxY = max(minY, contentSize.height + adjustedContentInset.bottom - bounds.height)
+        guard VideoDetailDetailCollectionView.shouldStopDecelerationOnTouch(
+            contentOffsetY: contentOffset.y, minOffsetY: minY, maxOffsetY: maxY, isDecelerating: isDecelerating)
+        else { return }
+        setContentOffset(contentOffset, animated: false)
     }
 }
 

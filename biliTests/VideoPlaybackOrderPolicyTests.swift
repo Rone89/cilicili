@@ -558,6 +558,23 @@ final class VideoPlaybackOrderPolicyTests: XCTestCase {
         let stateCell = collectionView.cellForItem(at: IndexPath(item: 0, section: 2))
         XCTAssertTrue(stateCell is VideoDetailRelatedStateCollectionViewCell)
     }
+    func testDeceleratingTouchStopSkipsTopAndBottomOverscrollBounce() {
+        XCTAssertFalse(
+            VideoDetailDetailCollectionView.shouldStopDecelerationOnTouch(
+                contentOffsetY: -42, minOffsetY: 0, maxOffsetY: 900, isDecelerating: true))
+        XCTAssertFalse(
+            VideoDetailDetailCollectionView.shouldStopDecelerationOnTouch(
+                contentOffsetY: 948, minOffsetY: 0, maxOffsetY: 900, isDecelerating: true))
+        XCTAssertFalse(
+            VideoDetailDetailCollectionView.shouldStopDecelerationOnTouch(
+                contentOffsetY: 200, minOffsetY: 0, maxOffsetY: 900, isDecelerating: false))
+        XCTAssertTrue(
+            VideoDetailDetailCollectionView.shouldStopDecelerationOnTouch(
+                contentOffsetY: 200, minOffsetY: 0, maxOffsetY: 900, isDecelerating: true))
+        XCTAssertTrue(
+            VideoDetailDetailCollectionView.shouldStopDecelerationOnTouch(
+                contentOffsetY: 0, minOffsetY: 0, maxOffsetY: 900, isDecelerating: true))
+    }
     private func makeVideo(bvid: String, aid: Int, cid: Int, pages: [VideoPage]? = nil, ugcSeason: UgcSeason? = nil)
         -> VideoItem
     {

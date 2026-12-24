@@ -318,11 +318,20 @@ private struct VideoDetailSplitActionsBlockView: View {
         }
         return super.gestureRecognizerShouldBegin(gestureRecognizer)
     }
+    nonisolated static func shouldStopDecelerationOnTouch(
+        contentOffsetY: CGFloat, minOffsetY: CGFloat, maxOffsetY: CGFloat, isDecelerating: Bool
+    ) -> Bool {
+        guard isDecelerating else { return false }
+        return contentOffsetY >= minOffsetY && contentOffsetY <= maxOffsetY
+    }
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         super.touchesBegan(touches, with: event)
-        guard isDecelerating else { return }
-        let offset = contentOffset
-        setContentOffset(CGPoint(x: offset.x, y: offset.y + 1), animated: false)
+        let minY = -adjustedContentInset.top
+        let maxY = max(minY, contentSize.height + adjustedContentInset.bottom - bounds.height)
+        guard Self.shouldStopDecelerationOnTouch(
+            contentOffsetY: contentOffset.y, minOffsetY: minY, maxOffsetY: maxY, isDecelerating: isDecelerating)
+        else { return }
+        setContentOffset(contentOffset, animated: false)
     }
 }
 
@@ -1891,7 +1900,9 @@ private let videoDetailRelatedPlaceholderFillColor = UIColor(Color(.tertiarySyst
                 let maxOffsetY = max(
                     minY, scrollView.contentSize.height + scrollView.contentInset.bottom - scrollView.bounds.height)
                 let clampedOffsetY = min(max(minY, scrollView.contentOffset.y), maxOffsetY)
-                applyVirtualScrollOffset(max(0, clampedOffsetY - minY), to: scrollView)
+                if !scrollView.isTracking && !scrollView.isDragging {
+                    applyVirtualScrollOffset(max(0, clampedOffsetY - minY), to: scrollView)
+                }
                 if hasUserScrolled { reportScrollOffset(tab: props.context.tab, offset: virtualScrollOffset, immediately: true) }
             }
             updateScrollPhase(.idle)

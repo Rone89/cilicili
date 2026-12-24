@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1144`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1145`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,17 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-25：修复简介页/评论页顶部或底部橡皮筋回弹过程中点击屏幕导致页面跳动的问题，Build 1145）
+- **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1145`。
+- **真机实测问题（Build 1144，`RCe2027`）**：在简介页顶部下拉松手后的橡皮筋回弹过程中点击屏幕，`VideoDetailDetailCollectionView.touchesBegan` 在 `isDecelerating == true` 时无条件执行 `setContentOffset(y + 1, animated: false)`，强行打断系统弹簧回弹并触发 `scrollViewDidEndDecelerating` 将偏移瞬间硬拉回 `minY`，导致画面明显跳动。
+- **已实现改动**（`bili/Sources/Features/VideoDetail/VideoDetailRelatedCollectionViewHost.swift`、`bili/Sources/Features/VideoDetail/VideoDetailCommentsTableViewHost.swift`、`biliTests/VideoPlaybackOrderPolicyTests.swift`）：
+  1. 新增 `VideoDetailDetailCollectionView.shouldStopDecelerationOnTouch(contentOffsetY:minOffsetY:maxOffsetY:isDecelerating:)`，仅当处于正常内容区（`minY <= offsetY <= maxY`）惯性滚动时原地急停（`setContentOffset(contentOffset, animated: false)`，移除 `+ 1` 位移）；处于顶部或底部橡皮筋越界回弹区时完全交由系统原生平滑回弹，并同步保护评论区 `VideoDetailCommentsTableView` 的同源逻辑。
+  2. 在 `scrollViewDidEndDecelerating` 中仅在 `!isTracking && !isDragging` 时才同步夹逼偏移，避免与用户按压打架。
+  3. 新增 `testDeceleratingTouchStopSkipsTopAndBottomOverscrollBounce` 覆盖顶部/底部越界回弹与正常惯性区边界断言。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1145`）：
+  - **单元测试**（`iOS 27.1` 模拟器 `04780036-FD65-4893-BEC1-1401DD821C06`，`-parallel-testing-enabled NO`）：2 组共 **28/28 PASSED（`** TEST SUCCEEDED **`，0 失败）**——`VideoPlaybackOrderPolicyTests`（16/16）、`VideoDetailTabSwipeNavigationTests`（12/12）。
+- **待设备验收**：Build `1145` 尚未安装至真机 `RCe2027` 实测顶部/底部回弹过程中点击屏幕的平滑表现（Build `1144` 已安装验收并暴露本问题）。
 
 ### 本轮更新（2026-12-25：简介页第三阶段性能优化——共享内存封面同步零闪烁、纯 UIKit 空态/失败 Cell、拆分标题与操作行独立 Cell，Build 1144）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1144`。
