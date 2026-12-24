@@ -30,15 +30,19 @@ import UIKit
         let tableView = Coordinator.makeTableView()
         tableView.delegate = context.coordinator
         tableView.prefetchDataSource = context.coordinator
-        let container = VideoDetailCommentsTableContainerView(tableView: tableView)
+        let container = VideoDetailCommentsTableContainerView(
+            tableView: tableView, contentTapGuard: self.context.contentTapGuard)
         context.coordinator.attach(to: tableView, in: container, scrollAdjustment: self.context.scrollAdjustment)
         return container
     }
     func updateUIView(_ view: VideoDetailCommentsTableContainerView, context: Context) {
+        view.touchTravelObserver.tapGuard = self.context.contentTapGuard
         context.coordinator.update(
             props: coordinatorProps, container: view, scrollAdjustment: self.context.scrollAdjustment)
     }
     static func dismantleUIView(_ view: VideoDetailCommentsTableContainerView, coordinator: Coordinator) {
+        view.touchTravelObserver.tapGuard = nil
+        view.slideView.removeGestureRecognizer(view.touchTravelObserver)
         coordinator.detach(from: view)
     }
     private var coordinatorProps: Coordinator.Props {
@@ -60,12 +64,15 @@ import UIKit
     let sheetChrome = VideoDetailNestedSheetChrome()
     let slideView = UIView()
     let tableView: VideoDetailCommentsTableView
-    init(tableView: VideoDetailCommentsTableView) {
+    let touchTravelObserver: VideoDetailTouchTravelObserverGestureRecognizer
+    init(tableView: VideoDetailCommentsTableView, contentTapGuard: VideoDetailContentTapGuard? = nil) {
         self.tableView = tableView
+        self.touchTravelObserver = VideoDetailTouchTravelObserverGestureRecognizer(tapGuard: contentTapGuard)
         super.init(frame: .zero)
         backgroundColor = .clear
         isOpaque = false
         slideView.backgroundColor = UIColor(VideoDetailTheme.background)
+        slideView.addGestureRecognizer(touchTravelObserver)
         sheetChrome.install(in: self, wrapping: slideView, innerScrollView: tableView)
         tableView.translatesAutoresizingMaskIntoConstraints = false
         slideView.addSubview(tableView)

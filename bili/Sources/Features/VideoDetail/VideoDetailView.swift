@@ -135,6 +135,7 @@ private struct VideoDetailInitialContent: View {
                     selection: $selectedContentTab, layoutWidth: width, topInset: playerHeight,
                     standardHorizontalInset: standardHorizontalInset, commentsTrailingInset: commentsTrailingInset,
                     mountsSecondaryContent: !runtimeSettings.defersVideoDetailSecondaryContent,
+                    defaultContentTab: runtimeSettings.defaultContentTab,
                     onScrollOffsetChange: nil
                 ) { tab, mountsSecondaryContent in
                     PlaybackDetailContentPage(
@@ -1436,6 +1437,9 @@ struct VideoDetailView: View {
                     isHidden: hidesSystemChrome || hidesBottomToolbarForInlineOverlay,
                     preservesExternalBottomBar: isPortraitSwipeFeedBottomBarVisible,
                     isPausedCollapsedToolbarVisible: false, selection: $presentationState.selectedContentTab,
+                    defaultContentTab: runtimeSettings.isBound
+                        ? runtimeSettings.defaultContentTab
+                        : dependencies.libraryStore.videoDetailDefaultContentTab,
                     onOpenCommentComposer: { commentComposerRequestID += 1 },
                     onOpenDanmakuComposer: { danmakuComposerRequestID += 1 },
                     hidesVerticalRailDanmakuButton: runtimeSettings.isBound

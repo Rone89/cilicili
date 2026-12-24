@@ -547,4 +547,165 @@ final class VideoDetailTabSwipeNavigationTests: XCTestCase {
                 velocity: CGPoint(x: 320, y: 20), translation: CGPoint(x: 24, y: 2)),
             "横向右滑手势应由纵向滚动容器让渡给系统全局右滑返回")
     }
+    @MainActor func testDefaultCommentsTabReversesSwipeOrderAndAllowsGlobalSwipeBackOnComments() async throws {
+        let defaults = makeUserDefaults()
+        let libraryStore = LibraryStore(userDefaults: defaults)
+        libraryStore.setVideoDetailSwipeTabSwitchEnabled(true)
+        libraryStore.setVideoDetailDefaultContentTab(.comments)
+        let runtime = VideoDetailRuntimeSettingsStore()
+        runtime.bind(libraryStore)
+        XCTAssertEqual(runtime.defaultContentTab, .comments)
+        XCTAssertEqual(VideoDetailTabSwipeNavigationPolicy.orderedTabs(defaultContentTab: .detail), [.detail, .comments])
+        XCTAssertEqual(
+            VideoDetailTabSwipeNavigationPolicy.orderedTabs(defaultContentTab: .comments), [.comments, .detail])
+        // Policy: when defaultContentTab is `.comments`, `.comments` owns global right-swipe back
+        // and swipes left to `.detail`; `.detail` swipes right back to `.comments` and disables system back.
+        XCTAssertTrue(
+            VideoDetailTabSwipeNavigationPolicy.allowsSystemBackGesture(
+                swipeTabSwitchEnabled: true, selectedTab: .comments, defaultContentTab: .comments))
+        XCTAssertFalse(
+            VideoDetailTabSwipeNavigationPolicy.allowsSystemBackGesture(
+                swipeTabSwitchEnabled: true, selectedTab: .detail, defaultContentTab: .comments))
+        XCTAssertTrue(
+            VideoDetailTabSwipeNavigationPolicy.shouldBeginSystemBackGesture(
+                swipeTabSwitchEnabled: true, selectedTab: .comments, defaultContentTab: .comments,
+                velocity: CGPoint(x: 360, y: 20)))
+        XCTAssertFalse(
+            VideoDetailTabSwipeNavigationPolicy.shouldBeginSystemBackGesture(
+                swipeTabSwitchEnabled: true, selectedTab: .comments, defaultContentTab: .comments,
+                velocity: CGPoint(x: -360, y: 20)))
+        XCTAssertFalse(
+            VideoDetailTabSwipeNavigationPolicy.shouldBeginSystemBackGesture(
+                swipeTabSwitchEnabled: true, selectedTab: .detail, defaultContentTab: .comments,
+                velocity: CGPoint(x: 500, y: 0)))
+        // Direction, clamping, commit thresholds, and continuous page geometry for `[.comments, .detail]`
+        XCTAssertEqual(
+            VideoDetailTabSwipeNavigationPolicy.targetTab(
+                forSwipeFrom: .comments, defaultContentTab: .comments, velocity: CGPoint(x: -240, y: 30),
+                translation: .zero), .detail)
+        XCTAssertNil(
+            VideoDetailTabSwipeNavigationPolicy.targetTab(
+                forSwipeFrom: .comments, defaultContentTab: .comments, velocity: CGPoint(x: 240, y: 10),
+                translation: .zero), "Rightward drag on comments must yield to global swipe-back")
+        XCTAssertEqual(
+            VideoDetailTabSwipeNavigationPolicy.targetTab(
+                forSwipeFrom: .detail, defaultContentTab: .comments, velocity: CGPoint(x: 240, y: -20),
+                translation: .zero), .comments)
+        XCTAssertNil(
+            VideoDetailTabSwipeNavigationPolicy.targetTab(
+                forSwipeFrom: .detail, defaultContentTab: .comments, velocity: CGPoint(x: -240, y: 0),
+                translation: .zero))
+        XCTAssertEqual(
+            VideoDetailTabSwipeNavigationPolicy.clampedDragOffset(
+                for: 50, from: .comments, defaultContentTab: .comments, containerWidth: 400), 0)
+        XCTAssertEqual(
+            VideoDetailTabSwipeNavigationPolicy.clampedDragOffset(
+                for: -500, from: .comments, defaultContentTab: .comments, containerWidth: 400), -400)
+        XCTAssertEqual(
+            VideoDetailTabSwipeNavigationPolicy.clampedDragOffset(
+                for: -40, from: .detail, defaultContentTab: .comments, containerWidth: 400), 0)
+        XCTAssertEqual(
+            VideoDetailTabSwipeNavigationPolicy.clampedDragOffset(
+                for: 520, from: .detail, defaultContentTab: .comments, containerWidth: 400), 400)
+        XCTAssertTrue(
+            VideoDetailTabSwipeNavigationPolicy.shouldCommitTabSwitch(
+                from: .comments, defaultContentTab: .comments, translationX: -120, velocityX: -80, containerWidth: 400))
+        XCTAssertFalse(
+            VideoDetailTabSwipeNavigationPolicy.shouldCommitTabSwitch(
+                from: .comments, defaultContentTab: .comments, translationX: -120, velocityX: 220, containerWidth: 400))
+        XCTAssertTrue(
+            VideoDetailTabSwipeNavigationPolicy.shouldCommitTabSwitch(
+                from: .detail, defaultContentTab: .comments, translationX: 110, velocityX: 50, containerWidth: 400))
+        // Driver slide transforms for `.comments -> .detail` (left swipe) and `.detail -> .comments` (right swipe)
+        let driver = VideoDetailTabSwipeDriver()
+        let detailSlide = UIView(frame: CGRect(x: 0, y: 0, width: 400, height: 800))
+        let detailScroll = UIScrollView(frame: detailSlide.bounds)
+        let detailHosting = UIView(frame: detailSlide.bounds)
+        let commentsSlide = UIView(frame: CGRect(x: 0, y: 0, width: 400, height: 800))
+        let commentsTable = UIScrollView(frame: commentsSlide.bounds)
+        driver.registerDetailViews(
+            slideView: detailSlide, scrollView: detailScroll, hostingView: detailHosting, isActive: false)
+        driver.registerCommentsViews(slideView: commentsSlide, tableView: commentsTable, isActive: true)
+        driver.beginInteractiveDrag(
+            from: .comments, to: .detail, defaultContentTab: .comments, containerWidth: 400, targetScrollOffset: nil)
+        XCTAssertEqual(commentsSlide.transform.tx, 0, accuracy: 0.001)
+        XCTAssertEqual(detailSlide.transform.tx, 400, accuracy: 0.001)
+        driver.updateInteractiveDrag(
+            offset: -140, from: .comments, defaultContentTab: .comments, containerWidth: 400)
+        XCTAssertEqual(commentsSlide.transform.tx, -140, accuracy: 0.001)
+        XCTAssertEqual(detailSlide.transform.tx, 260, accuracy: 0.001)
+        var committedTabs: [VideoDetailContentTab] = []
+        driver.finishInteractiveDrag(
+            shouldCommit: true, from: .comments, to: .detail, defaultContentTab: .comments, currentOffset: -140,
+            velocityX: -620, containerWidth: 400
+        ) { committedTabs.append(.detail) }
+        driver.finalizeActiveAnimatorImmediatelyIfNeeded()
+        XCTAssertEqual(committedTabs, [.detail])
+        XCTAssertFalse(detailSlide.isHidden)
+        XCTAssertTrue(commentsSlide.isHidden)
+        driver.syncSteadyStateVisibility(selectedTab: .detail)
+        driver.beginInteractiveDrag(
+            from: .detail, to: .comments, defaultContentTab: .comments, containerWidth: 400, targetScrollOffset: nil)
+        driver.updateInteractiveDrag(offset: 150, from: .detail, defaultContentTab: .comments, containerWidth: 400)
+        XCTAssertEqual(detailSlide.transform.tx, 150, accuracy: 0.001)
+        XCTAssertEqual(commentsSlide.transform.tx, -250, accuracy: 0.001)
+        driver.finishInteractiveDrag(
+            shouldCommit: true, from: .detail, to: .comments, defaultContentTab: .comments, currentOffset: 150,
+            velocityX: 620, containerWidth: 400
+        ) { committedTabs.append(.comments) }
+        XCTAssertEqual(driver.effectiveSelectedTab(fallback: .detail), .comments)
+        driver.finalizeActiveAnimatorImmediatelyIfNeeded()
+        XCTAssertEqual(committedTabs, [.detail, .comments])
+        XCTAssertTrue(detailSlide.isHidden)
+        XCTAssertFalse(commentsSlide.isHidden)
+        // Bridge + UINavigationController native global back gesture arbitration when default tab is `.comments`
+        let dependencies = AppDependencies()
+        let video = try JSONDecoder.bili.decode(
+            VideoItem.self,
+            from: Data(#"{"bvid":"BVDefaultCommentsBack1","title":"默认评论页右滑返回测试","dimension":{"width":1920,"height":1080}}"#.utf8))
+        let viewModel = VideoDetailViewModel(
+            seedVideo: video, api: dependencies.api, libraryStore: libraryStore,
+            sessionStore: dependencies.sessionStore, sponsorBlockService: dependencies.sponsorBlockService)
+        var selectedTab: VideoDetailContentTab = .comments
+        let tabBinding = Binding<VideoDetailContentTab>(get: { selectedTab }, set: { selectedTab = $0 })
+        let bridge = VideoDetailRotationBridgeViewController(
+            initialVideo: video, viewModel: viewModel, runtimeSettings: runtime, dependencies: dependencies,
+            openVideoOwnerRoute: nil, selectedContentTab: tabBinding, onShowNetworkDiagnostics: {},
+            onShowFavoriteFolders: {}, onShowCoinPicker: {}, onOpenCommentComposer: { _ in }, onShowDanmakuSettings: {},
+            onPresentPlayerMoreControls: { _, _ in }, onDismissPlayerMoreControls: {}, onReply: { _ in },
+            onSystemChromeVisibilityChange: { _ in }, onNavigateBack: {})
+        defer {
+            bridge.prepareForDismantle()
+            viewModel.stopPlaybackForNavigation()
+        }
+        let root = UIViewController()
+        let navigationController = UINavigationController(rootViewController: root)
+        navigationController.pushViewController(bridge, animated: false)
+        bridge.loadViewIfNeeded()
+        let contentPopGesture = try XCTUnwrap(navigationController.interactiveContentPopGestureRecognizer)
+        let edgePopGesture = try XCTUnwrap(navigationController.interactivePopGestureRecognizer)
+        let commentsVerticalScroll = UIScrollView(frame: CGRect(x: 0, y: 240, width: 400, height: 560))
+        commentsVerticalScroll.contentSize = CGSize(width: 400, height: 1800)
+        bridge.view.addSubview(commentsVerticalScroll)
+        XCTAssertTrue(
+            bridge.gestureRecognizerShouldBegin(contentPopGesture),
+            "默认打开评论页时，评论页应允许触发 iOS 原生全局右滑返回")
+        XCTAssertTrue(bridge.gestureRecognizerShouldBegin(edgePopGesture))
+        XCTAssertTrue(
+            bridge.gestureRecognizer(
+                edgePopGesture, shouldBeRequiredToFailBy: commentsVerticalScroll.panGestureRecognizer))
+        // After swiping left to `.detail`, system back must yield so right-swipe returns to `.comments`.
+        selectedTab = .detail
+        bridge.updateSelectedContentTab(tabBinding)
+        XCTAssertFalse(bridge.gestureRecognizerShouldBegin(contentPopGesture))
+        XCTAssertFalse(bridge.gestureRecognizerShouldBegin(edgePopGesture))
+        XCTAssertFalse(
+            bridge.gestureRecognizer(
+                edgePopGesture, shouldBeRequiredToFailBy: commentsVerticalScroll.panGestureRecognizer))
+        // Switching setting back to `.detail` updates runtimeSettings live.
+        libraryStore.setVideoDetailDefaultContentTab(.detail)
+        try? await Task.sleep(nanoseconds: 30_000_000)
+        XCTAssertEqual(runtime.defaultContentTab, .detail)
+        XCTAssertTrue(bridge.gestureRecognizerShouldBegin(contentPopGesture))
+    }
 }

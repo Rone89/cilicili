@@ -1387,6 +1387,7 @@ struct VideoDetailShellContentView: View {
             placesTopInsetInScrollContent: placesTopInsetInScrollContent,
             interactiveMinimumPlayerHeight: interactiveMinimumPlayerHeight, contentRevision: contentRevision,
             swipeTabSwitchEnabled: runtimeSettings.swipeTabSwitchEnabled,
+            defaultContentTab: runtimeSettings.defaultContentTab,
             tabSwipeDriver: runtimeSettings.swipeTabSwitchEnabled ? state.tabSwipeDriver : nil,
             contentTapGuard: state.contentTapGuard, sheetDriver: state.sheetDriver,
             onOpenCommentComposer: { onOpenCommentComposer(nil) }, onSelectionWillChange: onSelectionWillChange,
@@ -1537,11 +1538,14 @@ struct VideoDetailShellRepresentable: UIViewControllerRepresentable {
 struct VideoDetailToolbarSegmentedPickerView: View {
     static let toolbarWidth: CGFloat = 180
     @Binding var selection: VideoDetailContentTab
+    var tabs: [VideoDetailContentTab] = VideoDetailContentTab.allCases
     var body: some View {
         Picker("内容", selection: $selection) {
-            Text("简介").tag(VideoDetailContentTab.detail)
-            Text("评论").tag(VideoDetailContentTab.comments)
-        }.pickerStyle(.segmented).frame(width: Self.toolbarWidth).accessibilityIdentifier("video.detail.toolbar-picker")
+            ForEach(tabs) { tab in
+                Text(tab.pickerTitle).tag(tab)
+            }
+        }.pickerStyle(.segmented).id(tabs.map(\.rawValue).joined(separator: "-"))
+            .frame(width: Self.toolbarWidth).accessibilityIdentifier("video.detail.toolbar-picker")
     }
 }
 

@@ -542,6 +542,7 @@ struct VideoDetailLoadedCommentsContentPage: View {
     let isActive: Bool
     var showsInlineHeader: Bool = true
     let tabSwipeDriver: VideoDetailTabSwipeDriver?
+    var contentTapGuard: VideoDetailContentTapGuard? = nil
     let sheetDriver: VideoDetailContentSheetDriver?
     let showsBottomEdgeEffect: Bool
     let scrollAdjustment: VideoDetailScrollAdjustment?

@@ -1993,6 +1993,7 @@ struct VideoRotationFrameReportFloatingWindow: View {
                     && !self.contentModel.contentState.suppressesInteractiveContentActions
                     && !self.contentModel.contentState.contentTapGuard.isSystemBackGestureActive
             }, currentTab: { [weak self] in self?.currentSelectedContentTab ?? .detail },
+            defaultContentTab: { [weak self] in self?.runtimeSettings.defaultContentTab ?? .detail },
             playerFrame: { [weak self] in self?.contentModel.visiblePlayerFrame ?? .zero },
             contentFrame: { [weak self] in self?.contentModel.contentFrame ?? .zero },
             onPrepareTargetScrollOffset: { [weak self] targetTab in
@@ -2104,6 +2105,10 @@ struct VideoRotationFrameReportFloatingWindow: View {
             guard !isEnabled else { return }
             self?.horizontalTabSwipeController.cancelActiveTransition()
         }.store(in: &cancellables)
+        runtimeSettings.$snapshot.map(\.defaultContentTab).removeDuplicates().dropFirst().receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                self?.horizontalTabSwipeController.cancelActiveTransition()
+            }.store(in: &cancellables)
         #if DEBUG
             func installDiagView(_ target: UIView, id: String, atBack: Bool) {
                 target.isAccessibilityElement = true
@@ -2210,6 +2215,7 @@ struct VideoRotationFrameReportFloatingWindow: View {
         contentModel.contentState.tabSwipeDriver.finalizeActiveAnimatorImmediatelyIfNeeded()
     }
     var isSwipeTabSwitchEnabled: Bool { runtimeSettings.swipeTabSwitchEnabled }
+    var defaultContentTab: VideoDetailContentTab { runtimeSettings.defaultContentTab }
     var isTwoColumnSplitActive: Bool { contentModel.isTwoColumnSplitActive }
     var isPortraitVideo: Bool { contentModel.videoAspectRatio < 0.9 }
     func setSecondaryContentMounted(_ mounted: Bool) { contentModel.setSecondaryContentMounted(mounted) }
@@ -3775,7 +3781,8 @@ extension VideoDetailRotationBridgeViewController: UIGestureRecognizerDelegate {
         guard
             VideoDetailTabSwipeNavigationPolicy.shouldBeginSystemBackGesture(
                 swipeTabSwitchEnabled: effectiveSwipeTabSwitchEnabledForSystemBack,
-                selectedTab: contentController.currentSelectedContentTab, velocity: velocity, translation: translation,
+                selectedTab: contentController.currentSelectedContentTab,
+                defaultContentTab: contentController.defaultContentTab, velocity: velocity, translation: translation,
                 isEdgeBackGesture: isEdgeBackGesture)
         else { return false }
         contentController.finalizeActiveTabSwipeIfNeeded()
@@ -3790,7 +3797,8 @@ extension VideoDetailRotationBridgeViewController: UIGestureRecognizerDelegate {
         guard
             VideoDetailTabSwipeNavigationPolicy.allowsSystemBackGesture(
                 swipeTabSwitchEnabled: effectiveSwipeTabSwitchEnabledForSystemBack,
-                selectedTab: contentController.currentSelectedContentTab)
+                selectedTab: contentController.currentSelectedContentTab,
+                defaultContentTab: contentController.defaultContentTab)
         else { return false }
         return !contentController.playerFrame.contains(touch.location(in: view))
     }
@@ -3801,7 +3809,8 @@ extension VideoDetailRotationBridgeViewController: UIGestureRecognizerDelegate {
             !rotationCoordinator.isAnyFullscreen, !contentController.hasActiveSplitColumnOverlay,
             VideoDetailTabSwipeNavigationPolicy.allowsSystemBackGesture(
                 swipeTabSwitchEnabled: effectiveSwipeTabSwitchEnabledForSystemBack,
-                selectedTab: contentController.currentSelectedContentTab),
+                selectedTab: contentController.currentSelectedContentTab,
+                defaultContentTab: contentController.defaultContentTab),
             let scrollView = otherGestureRecognizer.view as? UIScrollView,
             otherGestureRecognizer === scrollView.panGestureRecognizer, scrollView.isDescendant(of: view),
             !VideoDetailHorizontalTabSwipeController.isHorizontallyScrollable(scrollView)

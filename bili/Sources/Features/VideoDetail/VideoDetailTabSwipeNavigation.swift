@@ -455,15 +455,29 @@ nonisolated enum VideoDetailTabSwipeNavigationPolicy {
     static let tapCancelHorizontalTravelThreshold: CGFloat = 10
     static let tapCancelTotalTravelThreshold: CGFloat = 14
     static let postDragTapSuppressionDuration: TimeInterval = 0.25
-    static func allowsSystemBackGesture(swipeTabSwitchEnabled: Bool, selectedTab: VideoDetailContentTab) -> Bool {
+    static func orderedTabs(defaultContentTab: VideoDetailContentTab) -> [VideoDetailContentTab] {
+        defaultContentTab == .comments ? [.comments, .detail] : [.detail, .comments]
+    }
+    static func trailingTab(defaultContentTab: VideoDetailContentTab) -> VideoDetailContentTab {
+        defaultContentTab == .comments ? .detail : .comments
+    }
+    static func allowsSystemBackGesture(
+        swipeTabSwitchEnabled: Bool, selectedTab: VideoDetailContentTab,
+        defaultContentTab: VideoDetailContentTab = .detail
+    ) -> Bool {
         guard swipeTabSwitchEnabled else { return true }
-        return selectedTab == .detail
+        return selectedTab == defaultContentTab
     }
     static func shouldBeginSystemBackGesture(
-        swipeTabSwitchEnabled: Bool, selectedTab: VideoDetailContentTab, velocity: CGPoint?,
+        swipeTabSwitchEnabled: Bool, selectedTab: VideoDetailContentTab,
+        defaultContentTab: VideoDetailContentTab = .detail, velocity: CGPoint?,
         translation: CGPoint? = nil, isEdgeBackGesture: Bool = false
     ) -> Bool {
-        guard allowsSystemBackGesture(swipeTabSwitchEnabled: swipeTabSwitchEnabled, selectedTab: selectedTab) else {
+        guard
+            allowsSystemBackGesture(
+                swipeTabSwitchEnabled: swipeTabSwitchEnabled, selectedTab: selectedTab,
+                defaultContentTab: defaultContentTab)
+        else {
             return false
         }
         let dx: CGFloat
@@ -486,44 +500,46 @@ nonisolated enum VideoDetailTabSwipeNavigationPolicy {
         if isEdgeBackGesture { return dx >= 0 && abs(dx) >= abs(dy) }
         return dx > 0 && abs(dx) > abs(dy)
     }
-    static func targetTab(forSwipeFrom currentTab: VideoDetailContentTab, velocity: CGPoint, translation: CGPoint)
-        -> VideoDetailContentTab?
-    {
+    static func targetTab(
+        forSwipeFrom currentTab: VideoDetailContentTab, defaultContentTab: VideoDetailContentTab = .detail,
+        velocity: CGPoint, translation: CGPoint
+    ) -> VideoDetailContentTab? {
         let useVelocity = abs(velocity.x) > 1 || abs(velocity.y) > 1
         let dx = useVelocity ? velocity.x : translation.x
         let dy = useVelocity ? velocity.y : translation.y
         guard abs(dx) > abs(dy) * horizontalAxisBias else { return nil }
-        switch currentTab {
-        case .detail: return dx < 0 ? .comments : nil
-        case .comments: return dx > 0 ? .detail : nil
+        if currentTab == defaultContentTab {
+            return dx < 0 ? trailingTab(defaultContentTab: defaultContentTab) : nil
         }
+        return dx > 0 ? defaultContentTab : nil
     }
     static func clampedDragOffset(
-        for rawTranslationX: CGFloat, from currentTab: VideoDetailContentTab, containerWidth: CGFloat
+        for rawTranslationX: CGFloat, from currentTab: VideoDetailContentTab,
+        defaultContentTab: VideoDetailContentTab = .detail, containerWidth: CGFloat
     ) -> CGFloat {
         let width = max(containerWidth, 1)
-        switch currentTab {
-        case .detail: return min(max(rawTranslationX, -width), 0)
-        case .comments: return min(max(rawTranslationX, 0), width)
+        if currentTab == defaultContentTab {
+            return min(max(rawTranslationX, -width), 0)
         }
+        return min(max(rawTranslationX, 0), width)
     }
     static func shouldCommitTabSwitch(
-        from currentTab: VideoDetailContentTab, translationX: CGFloat, velocityX: CGFloat, containerWidth: CGFloat
+        from currentTab: VideoDetailContentTab, defaultContentTab: VideoDetailContentTab = .detail,
+        translationX: CGFloat, velocityX: CGFloat, containerWidth: CGFloat
     ) -> Bool {
         let width = max(containerWidth, 1)
-        switch currentTab {
-        case .detail:
+        if currentTab == defaultContentTab {
             if velocityX <= -commitVelocityThreshold { return true }
             if velocityX >= cancelOppositeVelocityThreshold { return false }
             return translationX <= -width * commitDistanceFraction
-        case .comments:
-            if velocityX >= commitVelocityThreshold { return true }
-            if velocityX <= -cancelOppositeVelocityThreshold { return false }
-            return translationX >= width * commitDistanceFraction
         }
+        if velocityX >= commitVelocityThreshold { return true }
+        if velocityX <= -cancelOppositeVelocityThreshold { return false }
+        return translationX >= width * commitDistanceFraction
     }
     static func pageOffsetX(
-        for tab: VideoDetailContentTab, selection: VideoDetailContentTab, dragOffset: CGFloat, isTransitionActive: Bool,
+        for tab: VideoDetailContentTab, selection: VideoDetailContentTab,
+        defaultContentTab: VideoDetailContentTab = .detail, dragOffset: CGFloat, isTransitionActive: Bool,
         containerWidth: CGFloat
     ) -> CGFloat {
         guard isTransitionActive else { return 0 }
@@ -531,7 +547,7 @@ nonisolated enum VideoDetailTabSwipeNavigationPolicy {
         let baseOffset: CGFloat
         if tab == selection {
             baseOffset = 0
-        } else if tab == .detail {
+        } else if tab == defaultContentTab {
             baseOffset = -width
         } else {
             baseOffset = width
@@ -613,7 +629,8 @@ nonisolated enum VideoDetailTabSwipeNavigationPolicy {
         }
     }
     func beginInteractiveDrag(
-        from startTab: VideoDetailContentTab, to targetTab: VideoDetailContentTab, containerWidth: CGFloat,
+        from startTab: VideoDetailContentTab, to targetTab: VideoDetailContentTab,
+        defaultContentTab: VideoDetailContentTab = .detail, containerWidth: CGFloat,
         targetScrollOffset: CGFloat?
     ) {
         finalizeActiveAnimatorImmediatelyIfNeeded()
@@ -632,29 +649,38 @@ nonisolated enum VideoDetailTabSwipeNavigationPolicy {
         detailSlideView?.layoutIfNeeded()
         commentsSlideView?.layoutIfNeeded()
         CATransaction.commit()
-        updateInteractiveDrag(offset: 0, from: startTab, containerWidth: containerWidth)
+        updateInteractiveDrag(
+            offset: 0, from: startTab, defaultContentTab: defaultContentTab, containerWidth: containerWidth)
     }
-    func updateInteractiveDrag(offset: CGFloat, from startTab: VideoDetailContentTab, containerWidth: CGFloat) {
+    func updateInteractiveDrag(
+        offset: CGFloat, from startTab: VideoDetailContentTab, defaultContentTab: VideoDetailContentTab = .detail,
+        containerWidth: CGFloat
+    ) {
         let detailX = VideoDetailTabSwipeNavigationPolicy.pageOffsetX(
-            for: .detail, selection: startTab, dragOffset: offset, isTransitionActive: true,
-            containerWidth: containerWidth)
+            for: .detail, selection: startTab, defaultContentTab: defaultContentTab, dragOffset: offset,
+            isTransitionActive: true, containerWidth: containerWidth)
         let commentsX = VideoDetailTabSwipeNavigationPolicy.pageOffsetX(
-            for: .comments, selection: startTab, dragOffset: offset, isTransitionActive: true,
-            containerWidth: containerWidth)
+            for: .comments, selection: startTab, defaultContentTab: defaultContentTab, dragOffset: offset,
+            isTransitionActive: true, containerWidth: containerWidth)
         detailSlideView?.transform = CGAffineTransform(translationX: detailX, y: 0)
         commentsSlideView?.transform = CGAffineTransform(translationX: commentsX, y: 0)
     }
     func finishInteractiveDrag(
         shouldCommit: Bool, from startTab: VideoDetailContentTab, to targetTab: VideoDetailContentTab,
-        currentOffset: CGFloat, velocityX: CGFloat, containerWidth: CGFloat, commitSelection: @escaping () -> Void
+        defaultContentTab: VideoDetailContentTab = .detail, currentOffset: CGFloat, velocityX: CGFloat,
+        containerWidth: CGFloat, commitSelection: @escaping () -> Void
     ) {
         let width = max(containerWidth, 1)
         let finalTab = shouldCommit ? targetTab : startTab
-        let finalDetailX: CGFloat = (finalTab == .detail) ? 0 : -width
-        let finalCommentsX: CGFloat = (finalTab == .comments) ? 0 : width
+        let finalDetailX = VideoDetailTabSwipeNavigationPolicy.pageOffsetX(
+            for: .detail, selection: finalTab, defaultContentTab: defaultContentTab, dragOffset: 0,
+            isTransitionActive: true, containerWidth: width)
+        let finalCommentsX = VideoDetailTabSwipeNavigationPolicy.pageOffsetX(
+            for: .comments, selection: finalTab, defaultContentTab: defaultContentTab, dragOffset: 0,
+            isTransitionActive: true, containerWidth: width)
         let currentDetailX = VideoDetailTabSwipeNavigationPolicy.pageOffsetX(
-            for: .detail, selection: startTab, dragOffset: currentOffset, isTransitionActive: true,
-            containerWidth: width)
+            for: .detail, selection: startTab, defaultContentTab: defaultContentTab, dragOffset: currentOffset,
+            isTransitionActive: true, containerWidth: width)
         let signedDelta = finalDetailX - currentDetailX
         guard abs(signedDelta) > 0.5 else {
             completeTransition(finalTab: finalTab, commitCallback: shouldCommit ? commitSelection : nil)
@@ -774,15 +800,19 @@ nonisolated enum VideoDetailTabSwipeNavigationPolicy {
     private let driver: VideoDetailTabSwipeDriver
     private let isEnabled: () -> Bool
     private let currentTab: () -> VideoDetailContentTab
+    private let defaultContentTab: () -> VideoDetailContentTab
     private let playerFrame: () -> CGRect
     private let contentFrame: () -> CGRect
     private let onPrepareTargetScrollOffset: (VideoDetailContentTab) -> CGFloat?
     private let onCommitTab: (VideoDetailContentTab) -> Void
     private var activeDragStartTab, activeDragTargetTab: VideoDetailContentTab?
+    private var activeDragDefaultContentTab: VideoDetailContentTab = .detail
     private var activeDragCurrentOffset: CGFloat = 0
     init(
         driver: VideoDetailTabSwipeDriver, isEnabled: @escaping () -> Bool,
-        currentTab: @escaping () -> VideoDetailContentTab, playerFrame: @escaping () -> CGRect,
+        currentTab: @escaping () -> VideoDetailContentTab,
+        defaultContentTab: @escaping () -> VideoDetailContentTab = { .detail },
+        playerFrame: @escaping () -> CGRect,
         contentFrame: @escaping () -> CGRect,
         onPrepareTargetScrollOffset: @escaping (VideoDetailContentTab) -> CGFloat?,
         onCommitTab: @escaping (VideoDetailContentTab) -> Void
@@ -790,6 +820,7 @@ nonisolated enum VideoDetailTabSwipeNavigationPolicy {
         self.driver = driver
         self.isEnabled = isEnabled
         self.currentTab = currentTab
+        self.defaultContentTab = defaultContentTab
         self.playerFrame = playerFrame
         self.contentFrame = contentFrame
         self.onPrepareTargetScrollOffset = onPrepareTargetScrollOffset
@@ -833,14 +864,16 @@ nonisolated enum VideoDetailTabSwipeNavigationPolicy {
         }
         driver.finalizeActiveAnimatorImmediatelyIfNeeded()
         let startTab = currentTab()
+        let leadingTab = defaultContentTab()
         let velocity = panGestureRecognizer.velocity(in: hostView)
         let translation = panGestureRecognizer.translation(in: hostView)
         guard
             let targetTab = VideoDetailTabSwipeNavigationPolicy.targetTab(
-                forSwipeFrom: startTab, velocity: velocity, translation: translation)
+                forSwipeFrom: startTab, defaultContentTab: leadingTab, velocity: velocity, translation: translation)
         else { return false }
         activeDragStartTab = startTab
         activeDragTargetTab = targetTab
+        activeDragDefaultContentTab = leadingTab
         activeDragCurrentOffset = 0
         return true
     }
@@ -869,24 +902,32 @@ nonisolated enum VideoDetailTabSwipeNavigationPolicy {
                 onCommitTab(targetTab)
                 return
             }
+            let leadingTab = activeDragDefaultContentTab
             let targetScrollOffset = onPrepareTargetScrollOffset(targetTab)
             driver.beginInteractiveDrag(
-                from: startTab, to: targetTab, containerWidth: width, targetScrollOffset: targetScrollOffset)
+                from: startTab, to: targetTab, defaultContentTab: leadingTab, containerWidth: width,
+                targetScrollOffset: targetScrollOffset)
             let clamped = VideoDetailTabSwipeNavigationPolicy.clampedDragOffset(
-                for: gesture.translation(in: gesture.view).x, from: startTab, containerWidth: width)
+                for: gesture.translation(in: gesture.view).x, from: startTab, defaultContentTab: leadingTab,
+                containerWidth: width)
             activeDragCurrentOffset = clamped
-            driver.updateInteractiveDrag(offset: clamped, from: startTab, containerWidth: width)
+            driver.updateInteractiveDrag(
+                offset: clamped, from: startTab, defaultContentTab: leadingTab, containerWidth: width)
         case .changed:
             guard let startTab = activeDragStartTab else { return }
+            let leadingTab = activeDragDefaultContentTab
             let clamped = VideoDetailTabSwipeNavigationPolicy.clampedDragOffset(
-                for: gesture.translation(in: gesture.view).x, from: startTab, containerWidth: width)
+                for: gesture.translation(in: gesture.view).x, from: startTab, defaultContentTab: leadingTab,
+                containerWidth: width)
             activeDragCurrentOffset = clamped
-            driver.updateInteractiveDrag(offset: clamped, from: startTab, containerWidth: width)
+            driver.updateInteractiveDrag(
+                offset: clamped, from: startTab, defaultContentTab: leadingTab, containerWidth: width)
         case .ended, .cancelled, .failed:
             guard let startTab = activeDragStartTab, let targetTab = activeDragTargetTab else {
                 driver.resetImmediately()
                 return
             }
+            let leadingTab = activeDragDefaultContentTab
             let currentOffset = activeDragCurrentOffset
             activeDragStartTab = nil
             activeDragTargetTab = nil
@@ -896,10 +937,11 @@ nonisolated enum VideoDetailTabSwipeNavigationPolicy {
             let shouldCommit =
                 gesture.state == .ended
                 && VideoDetailTabSwipeNavigationPolicy.shouldCommitTabSwitch(
-                    from: startTab, translationX: rawX, velocityX: velocityX, containerWidth: width)
+                    from: startTab, defaultContentTab: leadingTab, translationX: rawX, velocityX: velocityX,
+                    containerWidth: width)
             driver.finishInteractiveDrag(
-                shouldCommit: shouldCommit, from: startTab, to: targetTab, currentOffset: currentOffset,
-                velocityX: velocityX, containerWidth: width
+                shouldCommit: shouldCommit, from: startTab, to: targetTab, defaultContentTab: leadingTab,
+                currentOffset: currentOffset, velocityX: velocityX, containerWidth: width
             ) { [weak self] in self?.onCommitTab(targetTab) }
         default: break
         }
@@ -1082,6 +1124,7 @@ struct VideoDetailNativeContentTabView<Content: View>: View {
     var interactiveMinimumPlayerHeight = VideoDetailShellLayout.collapsedToolbarHeight
     var contentRevision: Int = 0
     var swipeTabSwitchEnabled = LibraryStore.defaultVideoDetailSwipeTabSwitchEnabled
+    var defaultContentTab: VideoDetailContentTab = LibraryStore.defaultVideoDetailDefaultContentTab
     var tabSwipeDriver: VideoDetailTabSwipeDriver? = nil
     var contentTapGuard: VideoDetailContentTapGuard? = nil
     var sheetDriver: VideoDetailContentSheetDriver? = nil
@@ -1106,7 +1149,8 @@ struct VideoDetailNativeContentTabView<Content: View>: View {
         }.ignoresSafeArea(.container, edges: .bottom).modifier(
             VideoDetailBottomToolbarModifier(
                 isEnabled: managesBottomToolbar && !hasOuterBottomBar, isHidden: hidesBottomToolbar,
-                selection: toolbarSelection, onOpenDanmakuComposer: onOpenDanmakuComposer)
+                selection: toolbarSelection, defaultContentTab: defaultContentTab,
+                onOpenDanmakuComposer: onOpenDanmakuComposer)
         ).nativeBottomScrollEdgeBlur(isEnabled: !hidesBottomToolbar).nativeBottomScrollEdgeBlurVisibility(
             isHidden: hidesBottomToolbar
         ).tint(appTintColor).environment(\.videoDetailStandardHorizontalInset, standardHorizontalInset).environment(
@@ -1147,7 +1191,7 @@ struct VideoDetailNativeContentTabView<Content: View>: View {
                         standardHorizontalInset: standardHorizontalInset,
                         trailingHorizontalInset: commentsTrailingInset ?? standardHorizontalInset,
                         isActive: selection == tab,
-                        tabSwipeDriver: tabSwipeDriver, sheetDriver: sheetDriver,
+                        tabSwipeDriver: tabSwipeDriver, contentTapGuard: contentTapGuard, sheetDriver: sheetDriver,
                         showsBottomEdgeEffect: !hidesBottomToolbar && bottomScrollEdgeBlurEnabled,
                         scrollAdjustment: scrollAdjustment,
                         onScrollOffsetChange: onScrollOffsetChange, onScrollPhaseChange: onScrollPhaseChange))
@@ -1549,6 +1593,7 @@ struct VideoDetailBottomToolbarModifier: ViewModifier {
     var preservesExternalBottomBar = false
     var isPausedCollapsedToolbarVisible = false
     @Binding var selection: VideoDetailContentTab
+    var defaultContentTab: VideoDetailContentTab = LibraryStore.defaultVideoDetailDefaultContentTab
     var onOpenCommentComposer: (() -> Void)? = nil
     let onOpenDanmakuComposer: (() -> Void)?
     var hidesVerticalRailDanmakuButton = false
@@ -1701,6 +1746,8 @@ struct VideoDetailBottomToolbarModifier: ViewModifier {
                                 .accessibilityIdentifier("video.detail.history-back")
                         }
                     }
+                    let orderedTabs = VideoDetailTabSwipeNavigationPolicy.orderedTabs(
+                        defaultContentTab: defaultContentTab)
                     let showsDanmakuAction = Self.showsToolbarDanmakuButton(
                         hasHandler: onOpenDanmakuComposer != nil,
                         isVerticalRightRail: isVerticalRightRail,
@@ -1720,14 +1767,16 @@ struct VideoDetailBottomToolbarModifier: ViewModifier {
                                 }.sharedBackgroundVisibility(.automatic)
                             }
                         } else {
+                            let firstTab = orderedTabs[0]
+                            let secondTab = orderedTabs[1]
                             ToolbarItem(placement: .bottomBar) {
-                                VideoDetailVerticalToolbarTabButton(tab: .detail, isSelected: selection == .detail) {
-                                    selection = .detail
+                                VideoDetailVerticalToolbarTabButton(tab: firstTab, isSelected: selection == firstTab) {
+                                    selection = firstTab
                                 }
                             }
                             ToolbarItem(placement: .bottomBar) {
-                                VideoDetailVerticalToolbarTabButton(tab: .comments, isSelected: selection == .comments) {
-                                    selection = .comments
+                                VideoDetailVerticalToolbarTabButton(tab: secondTab, isSelected: selection == secondTab) {
+                                    selection = secondTab
                                 }
                             }
                             if showsDanmakuAction, let onOpenDanmakuComposer {
@@ -1740,7 +1789,7 @@ struct VideoDetailBottomToolbarModifier: ViewModifier {
                     } else if showsDanmakuAction, let onOpenDanmakuComposer {
                         ToolbarSpacer(.flexible, placement: .bottomBar)
                         ToolbarItem(placement: .bottomBar) {
-                            VideoDetailToolbarSegmentedPickerView(selection: $selection).frame(
+                            VideoDetailToolbarSegmentedPickerView(selection: $selection, tabs: orderedTabs).frame(
                                 width: VideoDetailToolbarSegmentedPickerView.toolbarWidth)
                         }.sharedBackgroundVisibility(.hidden)
                         ToolbarSpacer(.flexible, placement: .bottomBar)
@@ -1750,7 +1799,7 @@ struct VideoDetailBottomToolbarModifier: ViewModifier {
                     } else {
                         ToolbarItemGroup(placement: .bottomBar) {
                             Spacer(minLength: 0)
-                            VideoDetailToolbarSegmentedPickerView(selection: $selection).frame(
+                            VideoDetailToolbarSegmentedPickerView(selection: $selection, tabs: orderedTabs).frame(
                                 width: VideoDetailToolbarSegmentedPickerView.toolbarWidth)
                             Spacer(minLength: 0)
                         }.sharedBackgroundVisibility(.hidden)

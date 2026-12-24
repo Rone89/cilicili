@@ -545,7 +545,7 @@ struct MineDetailAndCommentSettingsSection: View {
                 set: { libraryStore.setVideoDetailDefaultExpandDescriptionEnabled($0) }
             ).accessibilityIdentifier("settings.display.videoDetailDefaultExpandDescription")
             MineSettingsToggle(
-                "左右滑切换简介和评论", info: "开启后，在视频详情页内容区可左右滑动切换简介与评论，且仅简介页支持全局右滑返回。",
+                "左右滑切换简介和评论", info: "开启后，在视频详情页内容区可左右滑动切换简介与评论，且仅默认打开的首页签支持全局右滑返回。",
                 get: { libraryStore.videoDetailSwipeTabSwitchEnabled },
                 set: { libraryStore.setVideoDetailSwipeTabSwitchEnabled($0) }
             ).accessibilityIdentifier("settings.display.videoDetailSwipeTabSwitch")
@@ -562,7 +562,7 @@ struct MineDetailAndCommentSettingsSection: View {
                 set: { libraryStore.setLiveRoomPortraitDefaultStandardAspectEnabled($0) }
             ).accessibilityIdentifier("settings.display.liveRoomPortraitDefaultStandardAspect")
             MineSettingsMenuPicker(
-                "进入视频页默认打开", info: "选择进入视频播放页时默认展示简介页还是评论页，默认打开简介页。",
+                "进入视频页默认打开", info: "选择进入视频播放页时默认展示简介页还是评论页；默认打开评论页时，左滑切换简介页、右滑触发系统返回。",
                 get: { libraryStore.videoDetailDefaultContentTab },
                 set: { libraryStore.setVideoDetailDefaultContentTab($0) }
             ) { ForEach(VideoDetailContentTab.allCases) { tab in Text(tab.pickerTitle).tag(tab) } }

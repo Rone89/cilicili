@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1135`，本地检查点提交，未推送远端；最近远端合并提交 `f773d8b4` / PR #100 对应 Build `1131`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1136`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -17,8 +17,25 @@
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
 
+### 本轮更新（2026-12-25：默认打开评论页时支持左滑切简介、右滑触发 iOS 原生全局返回，Build 1136）
+- **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1136`。
+- **已实现改动**：
+  1. **页签空间顺序、左右滑方向与系统全局返回门控按默认页签联动**（`bili/Sources/Features/VideoDetail/VideoDetailTabSwipeNavigation.swift`、`bili/Sources/Features/VideoDetail/VideoDetailSwiftUIContainer.swift`、`bili/Sources/Storage/SettingsBackupService.swift`）：
+     - 在 `VideoDetailRuntimeSettingsSnapshot` / `VideoDetailRuntimeSettingsStore` 新增 `defaultContentTab` 实时同步；
+     - 在 `VideoDetailTabSwipeNavigationPolicy` 新增 `orderedTabs(defaultContentTab:)` 与 `trailingTab(defaultContentTab:)`，并将 `allowsSystemBackGesture`、`shouldBeginSystemBackGesture`、`targetTab`、`clampedDragOffset`、`shouldCommitTabSwitch` 与 `pageOffsetX` 统一按 `defaultContentTab` 驱动；
+     - 当设置为「进入视频页默认打开：评论」时，页签空间顺序切换为 `[评论, 简介]`：在**评论页**左滑平滑切至**简介页**，右滑直接放行 iOS 原生全局返回（`interactiveContentPopGestureRecognizer` / `interactivePopGestureRecognizer`）；切至**简介页**后右滑返回**评论页**并屏蔽系统返回；
+     - 同步更新 `VideoDetailTabSwipeDriver`、`VideoDetailHorizontalTabSwipeController` 与 `VideoDetailRotationBridgeViewController` 的手势仲裁与位移动画。
+  2. **底部工具栏选择器顺序与评论页点击防误触对齐**（`bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellContentView.swift`、`bili/Sources/Features/VideoDetail/VideoDetailView.swift`、`bili/Sources/Features/VideoDetail/VideoDetailCommentsSectionView.swift`、`bili/Sources/Features/VideoDetail/VideoDetailCommentsTableViewHost.swift`、`bili/Sources/Features/Mine/MineSettingsViews.swift`）：
+     - 底部液态玻璃分段选择器（`VideoDetailToolbarSegmentedPickerView`）与竖向工具栏按 `orderedTabs` 同步排列（默认评论时展示「评论｜简介」），保证手势滑动方向与选择器空间一致；
+     - 为评论页宿主 `VideoDetailCommentsTableContainerView` 挂载 `VideoDetailTouchTravelObserverGestureRecognizer` 并透传 `contentTapGuard`，防止在评论页右滑返回或取消返回时误触评论行回复/弹窗；
+     - 更新「左右滑切换简介和评论」与「进入视频页默认打开」设置项说明文案。
+  3. **补齐单元测试**（`biliTests/VideoDetailTabSwipeNavigationTests.swift`）：新增 `testDefaultCommentsTabReversesSwipeOrderAndAllowsGlobalSwipeBackOnComments`，覆盖 `runtimeSettings.defaultContentTab` 同步、页签排序、方向/夹逼/提交阈值、驱动滑移变换及真实 `UINavigationController` 下评论页放行与简介页屏蔽系统全局返回仲裁。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1136`）：
+  - **单元测试**（`iOS 27.1` 模拟器 `04780036-FD65-4893-BEC1-1401DD821C06`，`-parallel-testing-enabled NO`）：2 组共 **16/16 PASSED（`** TEST SUCCEEDED **`，耗时 `32s`）**——`VideoDetailTabSwipeNavigationTests`（12/12）、`AppleHIGPartTwelveCraftTests`（4/4）。
+- **待设备验收**：Build `1136` 尚未安装至真机 `RCe2027` 验收（开启「进入视频页默认打开：评论」后，在评论页右滑触发原生全局返回、左滑切换简介、简介页右滑回评论及评论行防误触体验）。
+
 ### 本轮更新（2026-12-25：底部边缘模糊开关扩展至全站所有底部渐进模糊页面，默认关闭、开启使用 Soft，Build 1135）
-- **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1135`。
+- **分支与版本**：`main` 分支已推送至 `origin/main`（提交 `e61c99ae`）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1135`。
 - **真机验收结论（Build 1134，`RCe2027`）**：实测对比 `Soft / Automatic / 关闭` 后确认关闭底部雾化渐隐能让原生 Liquid Glass 底栏透色显著更清透；将临时三档实验选项收口为正式开关，默认关闭、开启时使用 `Soft` 柔和雾化，并统一覆盖全站所有底部渐进模糊页面。
 - **已实现改动**：
   1. **统一全局策略与 SwiftUI 修饰器**（`bili/Sources/App/LiquidGlassTabBar.swift`、`bili/Sources/App/RootTabView.swift`、`bili/Sources/Storage/LibraryStore.swift`、`bili/Sources/Storage/SettingsBackupService.swift`）：
@@ -31,7 +48,7 @@
      - 在「我的 → 外观与显示 → 导航与刷新」收口为「底部边缘模糊」开关（`settings.display.bottomScrollEdgeBlurEnabled`），并更新单测覆盖默认关闭、开启 `Soft`、根/详情快照透传与备份还原。
 - **已验证结果**（共享 `Xcode-27` 缓存，Build `1135`）：
   - **单元测试**（`iOS 27.1` 模拟器 `04780036-FD65-4893-BEC1-1401DD821C06`，`-parallel-testing-enabled NO`）：相关测试共 **48/48 PASSED（0 失败）**——`AppleHIGPartTwoNavigationAndGlassTests`（6/6）、`AdaptiveLayoutAndPlayerIdentityTests`（39/39）、`PlaybackDetailSharedLayoutTests` 底部渐进模糊 3 项（3/3）。
-- **待设备验收**：Build `1135` 尚未安装至真机 `RCe2027` 验收全站（首页、动态、视频详情简介/评论、直播间、UP 主空间等）默认关闭及开启后恢复 `Soft` 的视觉效果。
+- **已设备验收**：Build `1135` 已无线安装并在真机 `RCe2027` 拉起验证，且已推送至 `origin/main`（`e61c99ae`）。
 
 ### 本轮更新（2026-12-25：新增「底部边缘模糊（实验）」三档切换选项（Soft / Automatic / 关闭），Build 1134）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1134`。
