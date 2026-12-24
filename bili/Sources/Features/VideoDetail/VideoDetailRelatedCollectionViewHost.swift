@@ -80,8 +80,9 @@ nonisolated enum VideoDetailSummaryBlockID: Int, Hashable, Sendable {
     case primary = 0
     case info = 1
     case actions = 2
-    case ugcSeason = 3
-    case pageMenu = 4
+    case expandedDescription = 3
+    case ugcSeason = 4
+    case pageMenu = 5
 }
 
 struct VideoDetailSummaryBlock {
@@ -183,13 +184,13 @@ private struct VideoDetailSplitActionsBlockView: View {
             return [VideoDetailSummaryBlock(id: .primary, estimatedHeight: 240, content: pgcView)]
         }
 
+        let nativeInfoSpec = VideoDetailNativeInfoSpec(
+            descriptionStore: viewModel.descriptionRenderStore,
+            defaultExpanded: runtimeSettings.defaultExpandDescriptionEnabled,
+            commentTimestampJumpContext: viewModel.commentTimestampJumpContext)
         var blocks: [VideoDetailSummaryBlock] = [
             VideoDetailSummaryBlock(
-                id: .info, estimatedHeight: 92, content: AnyView(EmptyView()),
-                nativeInfo: VideoDetailNativeInfoSpec(
-                    descriptionStore: viewModel.descriptionRenderStore,
-                    defaultExpanded: runtimeSettings.defaultExpandDescriptionEnabled,
-                    commentTimestampJumpContext: viewModel.commentTimestampJumpContext)),
+                id: .info, estimatedHeight: 92, content: AnyView(EmptyView()), nativeInfo: nativeInfoSpec),
             VideoDetailSummaryBlock(
                 id: .actions, estimatedHeight: 62,
                 content: AnyView(
@@ -203,6 +204,12 @@ private struct VideoDetailSplitActionsBlockView: View {
                     .padding(.horizontal, inset)
                     .frame(width: layoutWidth, alignment: .leading))),
         ]
+        if runtimeSettings.defaultExpandDescriptionEnabled {
+            blocks.append(
+                VideoDetailSummaryBlock(
+                    id: .expandedDescription, estimatedHeight: 44, content: AnyView(EmptyView()),
+                    nativeInfo: nativeInfoSpec))
+        }
 
         if detail.prefersPGCPlaceholder {
             blocks.append(
@@ -1041,11 +1048,13 @@ private struct VideoDetailRelatedPreparedRow {
             case .primary: "detail.summary.primary.cell"
             case .info: "detail.summary.info.cell"
             case .actions: "detail.summary.actions.cell"
+            case .expandedDescription: "detail.summary.expandedDescription.cell"
             case .ugcSeason: "detail.summary.season.cell"
             case .pageMenu: "detail.summary.page.cell"
             }
         }
         private static let nativeInfoCellReuseID = "detail.summary.nativeInfo.cell"
+        private static let nativeExpandedDescriptionCellReuseID = "detail.summary.nativeExpandedDescription.cell"
         private static let headerCellReuseID = "detail.related.nativeHeader.cell"
         private static let relatedRowCellReuseID = "detail.related.nativeRow.cell"
         private static let placeholderCellReuseID = "detail.related.nativePlaceholder.cell"
@@ -1061,6 +1070,7 @@ private struct VideoDetailRelatedPreparedRow {
         private var isNativeInfoExpanded = false
         private var lastNativeInfoVideoIdentity = ""
         private var cachedNativeInfoLayout: VideoDetailNativeInfoMeasuredLayout?
+        private var cachedNativeExpandedDescriptionLayout: VideoDetailNativeExpandedDescriptionLayout?
         private var prefetchTasksByID: [String: Task<Void, Never>] = [:]
         private var preloadTask: Task<Void, Never>?
         private let suppressionScopeID = UUID()
@@ -1155,6 +1165,7 @@ private struct VideoDetailRelatedPreparedRow {
         private func recomputeNativeInfoLayout(forWidth width: CGFloat? = nil) -> VideoDetailNativeInfoMeasuredLayout? {
             guard let spec = currentNativeInfoSpec() else {
                 cachedNativeInfoLayout = nil
+                cachedNativeExpandedDescriptionLayout = nil
                 return nil
             }
             let resolvedWidth = max(width ?? collectionView?.bounds.width ?? props.context.layoutWidth, 1)
@@ -1162,6 +1173,7 @@ private struct VideoDetailRelatedPreparedRow {
                 store: spec.descriptionStore,
                 isExpanded: isNativeInfoExpanded,
                 defaultExpanded: spec.defaultExpanded,
+                omitsExpandedContent: spec.defaultExpanded,
                 layoutWidth: resolvedWidth,
                 standardHorizontalInset: props.context.standardHorizontalInset,
                 isDuoUnfoldedInnerDisplay: props.cellEnvironment.isDuoUnfoldedInnerDisplay,
@@ -1170,6 +1182,25 @@ private struct VideoDetailRelatedPreparedRow {
                 timestampDurationLimitSeconds: spec.commentTimestampJumpContext?.videoDurationSeconds)
             cachedNativeInfoLayout = layout
             measuredSummaryHeights[.info] = layout.totalHeight
+
+            if spec.defaultExpanded {
+                let expandedLayout = VideoDetailNativeExpandedDescriptionLayoutCalculator.measure(
+                    store: spec.descriptionStore,
+                    layoutWidth: resolvedWidth,
+                    standardHorizontalInset: props.context.standardHorizontalInset,
+                    contentSizeCategory: currentContentSizeCategory(),
+                    appThemeTintColor: UIColor(props.cellEnvironment.appThemeTintColor),
+                    timestampDurationLimitSeconds: spec.commentTimestampJumpContext?.videoDurationSeconds)
+                cachedNativeExpandedDescriptionLayout = expandedLayout
+                if expandedLayout.hasContent {
+                    measuredSummaryHeights[.expandedDescription] = expandedLayout.totalHeight
+                } else {
+                    measuredSummaryHeights.removeValue(forKey: .expandedDescription)
+                }
+            } else {
+                cachedNativeExpandedDescriptionLayout = nil
+                measuredSummaryHeights.removeValue(forKey: .expandedDescription)
+            }
             return layout
         }
 
@@ -1177,6 +1208,11 @@ private struct VideoDetailRelatedPreparedRow {
             if blockID == .info, currentNativeInfoSpec() != nil {
                 if let cached = cachedNativeInfoLayout, cached.totalHeight > 1 { return cached.totalHeight }
                 if let measured = recomputeNativeInfoLayout() { return measured.totalHeight }
+            }
+            if blockID == .expandedDescription, currentNativeInfoSpec()?.defaultExpanded == true {
+                if let cached = cachedNativeExpandedDescriptionLayout, cached.hasContent { return cached.totalHeight }
+                _ = recomputeNativeInfoLayout()
+                if let cached = cachedNativeExpandedDescriptionLayout, cached.hasContent { return cached.totalHeight }
             }
             if let measured = measuredSummaryHeights[blockID], measured > 1 { return measured }
             return summaryBlocksByID[blockID]?.estimatedHeight ?? 120
@@ -1233,7 +1269,12 @@ private struct VideoDetailRelatedPreparedRow {
 
             guard let collectionView else { return }
             let previousHeight = cachedNativeInfoLayout?.totalHeight
+            let previousHasExpandedDesc = cachedNativeExpandedDescriptionLayout?.hasContent ?? false
+            let previousExpandedDescHeight = cachedNativeExpandedDescriptionLayout?.totalHeight
             guard let newLayout = recomputeNativeInfoLayout(forWidth: collectionView.bounds.width) else { return }
+            let currentHasExpandedDesc = cachedNativeExpandedDescriptionLayout?.hasContent ?? false
+            let currentExpandedDescHeight = cachedNativeExpandedDescriptionLayout?.totalHeight
+
             if let indexPath = dataSource?.indexPath(for: .summaryBlock(.info)),
                 let cell = collectionView.cellForItem(at: indexPath) as? VideoDetailInfoNativeCollectionViewCell
             {
@@ -1242,7 +1283,25 @@ private struct VideoDetailRelatedPreparedRow {
                     onToggleExpand: { [weak self] in self?.toggleNativeInfoExpansion() },
                     onURLTap: { [weak self] url in self?.handleNativeInfoURLTap(url) })
             }
-            if let previousHeight, abs(previousHeight - newLayout.totalHeight) > 0.5,
+            if previousHasExpandedDesc != currentHasExpandedDesc {
+                refreshSnapshot(reloadAll: false)
+                return
+            }
+            if let expandedLayout = cachedNativeExpandedDescriptionLayout, expandedLayout.hasContent,
+                let indexPath = dataSource?.indexPath(for: .summaryBlock(.expandedDescription)),
+                let cell = collectionView.cellForItem(at: indexPath)
+                    as? VideoDetailExpandedDescriptionCollectionViewCell
+            {
+                cell.configure(
+                    layout: expandedLayout, contentSizeCategory: currentContentSizeCategory(),
+                    onURLTap: { [weak self] url in self?.handleNativeInfoURLTap(url) })
+            }
+            let infoHeightChanged = previousHeight.map { abs($0 - newLayout.totalHeight) > 0.5 } ?? false
+            let expandedHeightChanged: Bool = {
+                guard let prev = previousExpandedDescHeight, let curr = currentExpandedDescHeight else { return false }
+                return abs(prev - curr) > 0.5
+            }()
+            if (infoHeightChanged || expandedHeightChanged),
                 !collectionView.isTracking && !collectionView.isDecelerating
             {
                 UIView.performWithoutAnimation {
@@ -1460,13 +1519,16 @@ private struct VideoDetailRelatedPreparedRow {
             containerView = container
             collectionView = view
             view.onLayout = { [weak self] in self?.handleCollectionViewLayout() }
-            for blockID in [VideoDetailSummaryBlockID.primary, .info, .actions, .ugcSeason, .pageMenu] {
+            for blockID in [VideoDetailSummaryBlockID.primary, .info, .actions, .expandedDescription, .ugcSeason, .pageMenu] {
                 view.register(
                     VideoDetailSummaryCollectionViewCell.self,
                     forCellWithReuseIdentifier: Self.summaryReuseID(for: blockID))
             }
             view.register(
                 VideoDetailInfoNativeCollectionViewCell.self, forCellWithReuseIdentifier: Self.nativeInfoCellReuseID)
+            view.register(
+                VideoDetailExpandedDescriptionCollectionViewCell.self,
+                forCellWithReuseIdentifier: Self.nativeExpandedDescriptionCellReuseID)
             view.register(
                 VideoDetailRelatedHeaderCollectionViewCell.self, forCellWithReuseIdentifier: Self.headerCellReuseID)
             view.register(
@@ -1548,6 +1610,7 @@ private struct VideoDetailRelatedPreparedRow {
                 preloadState.reset()
                 measuredSummaryHeights.removeAll()
                 cachedNativeInfoLayout = nil
+                cachedNativeExpandedDescriptionLayout = nil
                 pendingSummaryHeightAnimated = false
                 if let spec = props.summaryBlocks.first(where: { $0.id == .info })?.nativeInfo {
                     isNativeInfoExpanded = spec.defaultExpanded
@@ -1746,9 +1809,14 @@ private struct VideoDetailRelatedPreparedRow {
             case .empty, .failed: showsGridItems = false
             }
 
-            let summaryBlockIDs = props.summaryBlocks.map(\.id)
             summaryBlocksByID = Dictionary(uniqueKeysWithValues: props.summaryBlocks.map { ($0.id, $0) })
             _ = recomputeNativeInfoLayout(forWidth: collectionView.bounds.width)
+            let summaryBlockIDs = props.summaryBlocks.compactMap { block -> VideoDetailSummaryBlockID? in
+                if block.id == .expandedDescription, block.nativeInfo != nil {
+                    return cachedNativeExpandedDescriptionLayout?.hasContent == true ? .expandedDescription : nil
+                }
+                return block.id
+            }
 
             let relatedLayout = currentRelatedLayout(forWidth: collectionView.bounds.width)
             let displayScale = collectionView.traitCollection.displayScale > 0
@@ -1823,6 +1891,21 @@ private struct VideoDetailRelatedPreparedRow {
                         cell.configure(
                             layout: layout, contentSizeCategory: currentContentSizeCategory(), animatedChevron: false,
                             onToggleExpand: { [weak self] in self?.toggleNativeInfoExpansion() },
+                            onURLTap: { [weak self] url in self?.handleNativeInfoURLTap(url) })
+                    }
+                    return cell
+                }
+                if blockID == .expandedDescription, let block = summaryBlocksByID[blockID], block.nativeInfo != nil {
+                    let cell =
+                        collectionView.dequeueReusableCell(
+                            withReuseIdentifier: Self.nativeExpandedDescriptionCellReuseID, for: indexPath)
+                        as! VideoDetailExpandedDescriptionCollectionViewCell
+                    if cachedNativeExpandedDescriptionLayout == nil {
+                        _ = recomputeNativeInfoLayout(forWidth: collectionView.bounds.width)
+                    }
+                    if let expandedLayout = cachedNativeExpandedDescriptionLayout {
+                        cell.configure(
+                            layout: expandedLayout, contentSizeCategory: currentContentSizeCategory(),
                             onURLTap: { [weak self] url in self?.handleNativeInfoURLTap(url) })
                     }
                     return cell

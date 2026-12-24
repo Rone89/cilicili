@@ -1281,6 +1281,7 @@ struct VideoDetailResolvedInfoContent: View {
     @Binding var isExpanded: Bool
     var allowsCollapse = true
     var hidesOwnerInMetadata = false
+    var omitsExpandedContent = false
     private var effectiveIsExpanded: Bool { !allowsCollapse || isExpanded }
     static func canToggleExpansion(allowsCollapse: Bool, presentation: VideoDetailInfoPresentation) -> Bool {
         allowsCollapse
@@ -1293,7 +1294,7 @@ struct VideoDetailResolvedInfoContent: View {
             disclosureHeader(presentation: presentation)
                 .commentCopyContextMenu(text: store.titleText, title: "复制标题")
                 .zIndex(1)
-            if effectiveIsExpanded && presentation.hasExpandedContent {
+            if !omitsExpandedContent && effectiveIsExpanded && presentation.hasExpandedContent {
                 expandedDetailContent(presentation: presentation)
                     .transition(.opacity)
                     .padding(.top, 2)
@@ -1392,19 +1393,62 @@ struct VideoDetailResolvedInfoContent: View {
     }
 }
 
+struct VideoDetailExpandedDescriptionBlock: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ObservedObject var store: VideoDetailDescriptionRenderStore
+    var body: some View {
+        if store.hasResolvedDetailMetadata {
+            let presentation = VideoDetailInfoPresentation(store: store, isExpanded: true)
+            if presentation.hasExpandedContent {
+                VStack(alignment: .leading, spacing: 8) {
+                    if presentation.isChargingExclusive {
+                        HStack(spacing: 4) {
+                            Image(systemName: "bolt.fill")
+                                .font(.caption2.weight(.semibold))
+                                .accessibilityHidden(true)
+                            Text("充电专属")
+                                .font(.caption)
+                                .monospacedDigit()
+                        }
+                        .foregroundStyle(CommentPalette.secondaryMeta)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                        .background(Color(uiColor: .secondarySystemFill).opacity(0.65), in: Capsule())
+                    }
+                    if presentation.hasDescriptionContent {
+                        BiliLinkedText(
+                            presentation.descriptionText,
+                            font: AppTypography.Role.videoDetailBody.uiFont(
+                                contentSizeCategory: dynamicTypeSize.uiContentSizeCategory),
+                            textColor: CommentPalette.authorName, lineSpacing: 3.5
+                        )
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .commentCopyContextMenu(text: presentation.descriptionText, title: "复制简介")
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+}
+
 struct VideoDetailInfoBlock: View {
     @ObservedObject var store: VideoDetailDescriptionRenderStore
     let defaultExpanded: Bool
     var hidesOwnerInMetadata = false
+    var omitsExpandedContent = false
     @State private var isExpanded: Bool
     init(
         store: VideoDetailDescriptionRenderStore,
         defaultExpanded: Bool = LibraryStore.defaultVideoDetailDefaultExpandDescriptionEnabled,
-        hidesOwnerInMetadata: Bool = false
+        hidesOwnerInMetadata: Bool = false,
+        omitsExpandedContent: Bool = false
     ) {
         self.store = store
         self.defaultExpanded = defaultExpanded
         self.hidesOwnerInMetadata = hidesOwnerInMetadata
+        self.omitsExpandedContent = omitsExpandedContent
         _isExpanded = State(initialValue: defaultExpanded)
     }
     var body: some View {
@@ -1412,7 +1456,8 @@ struct VideoDetailInfoBlock: View {
             if store.hasResolvedDetailMetadata {
                 VideoDetailResolvedInfoContent(
                     store: store, isExpanded: defaultExpanded ? .constant(true) : $isExpanded,
-                    allowsCollapse: !defaultExpanded, hidesOwnerInMetadata: hidesOwnerInMetadata)
+                    allowsCollapse: !defaultExpanded, hidesOwnerInMetadata: hidesOwnerInMetadata,
+                    omitsExpandedContent: omitsExpandedContent)
             } else {
                 VideoDetailInfoLoadingPlaceholder(titleText: store.titleText, isExpanded: defaultExpanded)
             }

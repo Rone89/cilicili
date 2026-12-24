@@ -233,7 +233,7 @@ struct VideoDetailSummaryCard: View {
             if showsVideoInfo {
                 VideoDetailInfoBlock(
                     store: viewModel.descriptionRenderStore, defaultExpanded: defaultExpandDescription,
-                    hidesOwnerInMetadata: usesWideOwnerStrip)
+                    hidesOwnerInMetadata: usesWideOwnerStrip, omitsExpandedContent: defaultExpandDescription)
             }
             VideoDetailActionStripContainer(
                 descriptionStore: viewModel.descriptionRenderStore, store: viewModel.interactionRenderStore,
@@ -264,6 +264,9 @@ struct VideoDetailSummaryCard: View {
                 onNoticeMessage: { [weak viewModel] message in
                     viewModel?.interactionMessage = message
                 })
+            if showsVideoInfo && defaultExpandDescription {
+                VideoDetailExpandedDescriptionBlock(store: viewModel.descriptionRenderStore)
+            }
             if showsNetworkDiagnosticsButton { VideoDetailNetworkDiagnosticsButton(action: onShowNetworkDiagnostics) }
             VideoDetailInteractionNotice(store: viewModel.interactionRenderStore)
             VideoDetailPlayURLNotice(

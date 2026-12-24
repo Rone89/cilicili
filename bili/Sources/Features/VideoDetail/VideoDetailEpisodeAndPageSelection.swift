@@ -1196,8 +1196,19 @@ struct VideoDetailPgcEpisodeSection<ActionContent: View>: View {
             if let season {
                 VStack(alignment: .leading, spacing: 18) {
                     VideoDetailPgcSeasonInfoBlock(
-                        season: season, detail: detail, defaultExpanded: defaultExpandDescription)
+                        season: season, detail: detail, defaultExpanded: defaultExpandDescription,
+                        showsDescription: !defaultExpandDescription)
                     actionContent()
+                    if defaultExpandDescription, let desc = season.evaluate?.trimmingCharacters(in: .whitespacesAndNewlines),
+                        !desc.isEmpty
+                    {
+                        Text(desc)
+                            .appTypography(.videoDetailBody, fallback: .subheadline)
+                            .lineSpacing(3.5)
+                            .foregroundStyle(CommentPalette.authorName)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .commentCopyContextMenu(text: desc, title: "复制简介")
+                    }
                     if season.selectableEpisodes.count > 1 {
                         let items = season.selectableEpisodes.map { episode in
                             let progress = episode.bvid.flatMap { watchedProgressLookup?($0, episode.durationSeconds) }
@@ -1292,16 +1303,19 @@ struct VideoDetailPgcSeasonInfoBlock: View {
     let season: PgcSeasonInfo
     let detail: VideoItem
     let defaultExpanded: Bool
+    var showsDescription = true
     @Environment(\.appThemeTintColor) private var appTintColor
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isDescriptionExpanded: Bool
     init(
         season: PgcSeasonInfo, detail: VideoItem,
-        defaultExpanded: Bool = LibraryStore.defaultVideoDetailDefaultExpandDescriptionEnabled
+        defaultExpanded: Bool = LibraryStore.defaultVideoDetailDefaultExpandDescriptionEnabled,
+        showsDescription: Bool = true
     ) {
         self.season = season
         self.detail = detail
         self.defaultExpanded = defaultExpanded
+        self.showsDescription = showsDescription
         _isDescriptionExpanded = State(initialValue: defaultExpanded)
     }
     private var episodeCount: Int { season.selectableEpisodes.count }
@@ -1330,7 +1344,7 @@ struct VideoDetailPgcSeasonInfoBlock: View {
                     if let subtitleText { Text(subtitleText).font(.caption).foregroundStyle(.secondary).lineLimit(2) }
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }
-            if let descriptionText {
+            if showsDescription, let descriptionText {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(descriptionText).appTypography(.videoDetailBody, fallback: .subheadline).lineSpacing(3.5)
                         .foregroundStyle(CommentPalette.authorName).lineLimit(effectiveIsDescriptionExpanded ? nil : 3)

@@ -1188,7 +1188,8 @@ struct VideoDetailNativeContentTabView<Content: View>: View {
                     tab: tab, layoutWidth: layoutWidth, topInset: sheetDriver != nil ? 0 : topInset,
                     bottomInset: bottomInset + segmentedPickerHeight + 16,
                     minimumPlayerHeight: interactiveMinimumPlayerHeight,
-                    standardHorizontalInset: standardHorizontalInset, topContentPadding: 12,
+                    standardHorizontalInset: standardHorizontalInset,
+                    topContentPadding: PlaybackDetailContentMetrics.topPadding,
                     isActive: selection == tab, mountsSecondaryContent: mountsPageContent,
                     contentRevision: contentRevision, tabSwipeDriver: tabSwipeDriver,
                     contentTapGuard: contentTapGuard, sheetDriver: sheetDriver,
@@ -1401,7 +1402,7 @@ struct VideoDetailNativeContentTabView<Content: View>: View {
                 LazyVStack(spacing: 12) {
                     summary
                     content()
-                }.padding(.top, 12)
+                }.padding(.top, PlaybackDetailContentMetrics.topPadding)
             }.frame(
                 minHeight: usesNestedSheet
                     ? max(
