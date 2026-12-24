@@ -12,8 +12,6 @@ struct VideoDetailNoticeLabel: View {
 }
 
 nonisolated enum VideoDetailActionStripLayoutPolicy {
-    static let placesActionStripAboveVideoInfo = true
-    static let actionStripToInfoSpacing: CGFloat = 20
     static let wideOwnerCapsuleMinWidth: CGFloat = 560
     static let wideCircularActionSpacing: CGFloat = 22
     static let wideCompactCircularActionSpacing: CGFloat = 16

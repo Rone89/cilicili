@@ -138,7 +138,7 @@ private struct VideoDetailInitialContent: View {
                     onScrollOffsetChange: nil
                 ) { tab, mountsSecondaryContent in
                     PlaybackDetailContentPage(
-                        layoutWidth: width, topPadding: 0,
+                        layoutWidth: width, topPadding: PlaybackDetailContentMetrics.topPadding,
                         spacing: PlaybackDetailContentMetrics.spacing, background: VideoDetailTheme.background
                     ) { _ in
                         initialPageBody(layoutWidth: width, tab: tab, mountsSecondaryContent: mountsSecondaryContent)
@@ -173,7 +173,8 @@ private struct VideoDetailInitialContent: View {
             let contentWidth = PlaybackDetailContentMetrics.contentWidth(for: layoutWidth, horizontalInset: inset)
             let stripLayout = VideoDetailActionStripLayout(contentWidth: contentWidth)
             let fill = VideoDetailTheme.secondarySurface.opacity(VideoDetailSkeletonStyle.actionStripFillOpacity)
-            VStack(alignment: .leading, spacing: VideoDetailActionStripLayoutPolicy.actionStripToInfoSpacing) {
+            VStack(alignment: .leading, spacing: 12) {
+                VideoDetailInfoLoadingPlaceholder(titleText: seedVideo.title)
                 HStack(spacing: stripLayout.actionSpacing) {
                     Circle().fill(fill).frame(width: stripLayout.avatarImageSide, height: stripLayout.avatarImageSide)
                         .frame(width: stripLayout.avatarColumnWidth, height: stripLayout.rowHeight).padding(
@@ -185,7 +186,6 @@ private struct VideoDetailInitialContent: View {
                     }
                 }.frame(width: contentWidth, height: stripLayout.rowHeight, alignment: .leading).accessibilityHidden(
                     true)
-                VideoDetailInfoLoadingPlaceholder(titleText: seedVideo.title)
             }.frame(width: contentWidth, alignment: .leading).allowsHitTesting(false).padding(.horizontal, inset)
             let showsPGCPlaceholder = seedVideo.usesPGCPlaceholderPresentation
             if showsPGCPlaceholder {
@@ -228,7 +228,12 @@ struct VideoDetailSummaryCard: View {
     var body: some View {
         let usesWideOwnerStrip = VideoDetailActionStripLayoutPolicy.usesWideOwnerCapsuleStrip(
             contentWidth: contentWidth, isDuoUnfoldedInnerDisplay: isDuoUnfoldedInnerDisplay)
-        VStack(alignment: .leading, spacing: VideoDetailActionStripLayoutPolicy.actionStripToInfoSpacing) {
+        VStack(alignment: .leading, spacing: 14) {
+            if showsVideoInfo {
+                VideoDetailInfoBlock(
+                    store: viewModel.descriptionRenderStore, defaultExpanded: defaultExpandDescription,
+                    hidesOwnerInMetadata: usesWideOwnerStrip)
+            }
             VideoDetailActionStripContainer(
                 descriptionStore: viewModel.descriptionRenderStore, store: viewModel.interactionRenderStore,
                 contentWidth: contentWidth, aid: viewModel.detail.aid,
@@ -258,11 +263,6 @@ struct VideoDetailSummaryCard: View {
                 onNoticeMessage: { [weak viewModel] message in
                     viewModel?.interactionMessage = message
                 })
-            if showsVideoInfo {
-                VideoDetailInfoBlock(
-                    store: viewModel.descriptionRenderStore, defaultExpanded: defaultExpandDescription,
-                    hidesOwnerInMetadata: usesWideOwnerStrip)
-            }
             if showsNetworkDiagnosticsButton { VideoDetailNetworkDiagnosticsButton(action: onShowNetworkDiagnostics) }
             VideoDetailInteractionNotice(store: viewModel.interactionRenderStore)
             VideoDetailPlayURLNotice(
@@ -366,10 +366,7 @@ struct VideoDetailContentPage: View {
         let bvid = viewModel.detail.bvid.trimmingCharacters(in: .whitespacesAndNewlines)
         let referer = bvid.isEmpty ? "https://www.bilibili.com" : "https://www.bilibili.com/video/\(bvid)"
         PlaybackDetailContentPage(
-            layoutWidth: layoutWidth,
-            topPadding: showsSummary
-                ? PlaybackDetailContentMetrics.topPadding
-                : PlaybackDetailContentMetrics.secondarySectionTopPadding,
+            layoutWidth: layoutWidth, topPadding: PlaybackDetailContentMetrics.topPadding,
             spacing: PlaybackDetailContentMetrics.spacing, background: VideoDetailTheme.background
         ) { _ in
             switch tab {

@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1130`，本地检查点提交，未推送远端；最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1131`，本地检查点提交，未推送远端；最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,17 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-24：恢复播放页「标题在上 → 头像与操作行在下」顺序，保留 iPad 横屏双栏右下角发弹幕优化，Build 1131）
+- **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1131`。
+- **真机验收结论（Build 1130，`RCe2027`）**：在 6.9 寸 iPhone 真机对比后，确认「标题在上 → 头像与互动操作行在下」更符合内容优先的阅读路径与单手拇指热区；同时保留方案 A 中「iPad 横屏双栏发弹幕统一常驻右下角浮岛栏」的跨端一致性优化。
+- **已实现改动**：
+  1. **恢复播放页标题与操作行顺序及原有自然间距**（`bili/Sources/Features/VideoDetail/VideoDetailView.swift`、`bili/Sources/Features/VideoDetail/VideoDetailEpisodeAndPageSelection.swift`、`bili/Sources/Features/VideoDetail/VideoDetailInfoAndActionStrip.swift`、`bili/Sources/Features/VideoDetail/VideoDetailTabSwipeNavigation.swift`、`bili/Sources/Features/Player/PlaybackDetailShell.swift`）：恢复 UGC 详情页、加载骨架屏与 PGC 番剧页的「标题与元信息在上、头像与操作行在下」布局与原始间距（`PlaybackDetailContentMetrics.topPadding = 8pt`、iPhone 详情区 `.padding(.top, 12)`、`VideoDetailSummaryCard` `spacing = 14pt`）。
+  2. **保留 iPad 横屏双栏「发弹幕」右下角浮岛栏方案**（`VideoDetailShellContentView.swift`、`VideoDetailSwiftUIContainer.swift`、`AdaptiveLayoutAndPlayerIdentityTests.swift`）：继续将发弹幕移出左栏滚动区并固定在右栏底部 `VideoDetailSplitColumnBottomToolbar`，保持 iPhone 竖屏 / iPad 竖屏 / iPad 横屏三端右下角位置一致。
+  3. **同步单测断言**（`biliTests/AppleHIGPartTwentyOneCraftTests.swift`）：移除仅针对操作行置顶的临时断言，保留全部双栏发弹幕路由断言。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1131`）：
+  - **单元测试**（现有 `iPad Pro 13-inch (M5) Temp` 模拟器 `A0676DF5-D7CD-4B67-AFAD-F4B09FF382FD`，iOS 27.0，`-parallel-testing-enabled NO`）：5 组共 **134/134 PASSED（0 失败）**——`AdaptiveLayoutAndPlayerIdentityTests`（39/39）、`AppleHIGPartTwentyOneCraftTests`（4/4）、`DynamicInteractionAndDetailTests`（20/20）、`PlaybackDetailSharedLayoutTests`（66/66）、`VideoDetailOwnerMenuTests`（5/5）。
+- **待设备验收**：Build `1131` 尚未安装至真机 `RCe2027` 或 iPad 实机验收（Build `1130` 已安装验收完毕）。
 
 ### 本轮更新（2026-12-24：按 Apple HIG 优化置顶操作行上下垂直间距节奏，Build 1130）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1130`。
