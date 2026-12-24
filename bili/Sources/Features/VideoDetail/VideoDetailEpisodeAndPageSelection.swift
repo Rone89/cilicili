@@ -1122,10 +1122,10 @@ struct VideoDetailPgcEpisodeSection<ActionContent: View>: View {
     var body: some View {
         Group {
             if let season {
-                VStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: 14) {
+                    actionContent()
                     VideoDetailPgcSeasonInfoBlock(
                         season: season, detail: detail, defaultExpanded: defaultExpandDescription)
-                    actionContent()
                     if season.selectableEpisodes.count > 1 {
                         let items = season.selectableEpisodes.map { episode in
                             let progress = episode.bvid.flatMap { watchedProgressLookup?($0, episode.durationSeconds) }
@@ -1141,15 +1141,15 @@ struct VideoDetailPgcEpisodeSection<ActionContent: View>: View {
                     }
                 }
             } else if state == .idle || state.isLoading {
-                VStack(alignment: .leading, spacing: 18) {
-                    VideoDetailInfoLoadingPlaceholder(titleText: detail.title)
+                VStack(alignment: .leading, spacing: 14) {
                     actionContent()
+                    VideoDetailInfoLoadingPlaceholder(titleText: detail.title)
                     VideoDetailCompactEpisodePlaceholderCard()
                 }.allowsHitTesting(false).accessibilityLabel("正在加载分集")
             } else if case .failed(let message) = state {
-                VStack(alignment: .leading, spacing: 18) {
-                    VideoDetailInfoLoadingPlaceholder(titleText: detail.title)
+                VStack(alignment: .leading, spacing: 14) {
                     actionContent()
+                    VideoDetailInfoLoadingPlaceholder(titleText: detail.title)
                     VStack(alignment: .leading, spacing: 8) {
                         HStack {
                             Label("分集加载失败", systemImage: "exclamationmark.circle").font(.subheadline.weight(.semibold))

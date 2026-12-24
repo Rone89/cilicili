@@ -83,6 +83,10 @@ final class AppleHIGPartTwentyOneCraftTests: XCTestCase {
         XCTAssertLessThanOrEqual(narrowOffset, max(2, narrowLayout.actionSpacing * 0.42) + 0.001)
         XCTAssertGreaterThanOrEqual(narrowOffset, 2)
 
+        XCTAssertTrue(VideoDetailActionStripLayoutPolicy.placesActionStripAboveVideoInfo)
+        XCTAssertGreaterThanOrEqual(
+            PlaybackDetailContentMetrics.topPadding, 12,
+            "操作行置顶后顶部间距需留足空间以避让播放器进度条与角标 -2.5pt 上偏移")
         XCTAssertFalse(
             VideoDetailActionStripLayoutPolicy.usesWideOwnerCapsuleStrip(contentWidth: 968, userInterfaceIdiom: .phone))
         XCTAssertTrue(

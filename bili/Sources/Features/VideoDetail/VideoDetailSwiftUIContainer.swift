@@ -1765,7 +1765,9 @@ struct VideoRotationFrameReportFloatingWindow: View {
                         onShowNetworkDiagnostics: onShowNetworkDiagnostics,
                         onShowFavoriteFolders: onShowFavoriteFolders, onShowCoinPicker: onShowCoinPicker,
                         openVideoOwnerRoute: openVideoOwnerRoute,
-                        onOpenDanmakuComposer: usesVerticalRailInSplit ? nil : onOpenDanmakuComposer
+                        onOpenDanmakuComposer: VideoDetailSplitCommentsChromePolicy
+                            .showsDanmakuInSplitDetailActionStrip(usesVerticalRail: usesVerticalRailInSplit)
+                            ? onOpenDanmakuComposer : nil
                     ).frame(width: layout.detailContentFrame.width, height: layout.detailContentFrame.height)
                         .position(x: layout.detailContentFrame.midX, y: layout.detailContentFrame.midY)
                         .disablingRotationTransaction(rotationCoordinator.isTransitioning || layout.usesFullscreenLayout)
@@ -1893,7 +1895,9 @@ struct VideoRotationFrameReportFloatingWindow: View {
                         columnWidth: layout.contentFrame.width,
                         onNavigateBack: nil,
                         onOpenCommentComposer: { onOpenCommentComposer(nil) },
-                        onOpenDanmakuComposer: nil
+                        onOpenDanmakuComposer: VideoDetailSplitCommentsChromePolicy
+                            .showsDanmakuInSplitCommentsBottomToolbar(usesVerticalRail: usesVerticalRailInSplit)
+                            ? onOpenDanmakuComposer : nil
                     ).frame(width: layout.contentFrame.width).frame(
                         width: layout.contentFrame.width, height: layout.contentFrame.height, alignment: .bottom
                     ).position(x: layout.contentFrame.midX, y: layout.contentFrame.midY).zIndex(4)

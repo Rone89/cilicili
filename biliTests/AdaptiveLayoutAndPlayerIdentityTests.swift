@@ -1537,6 +1537,17 @@ import XCTest
             VideoDetailSplitCommentsChromePolicy.composerPlaceholder(
                 replyCountText: "571", isInputDisabled: true, disabledPlaceholder: "已关闭评论", columnWidth: 348),
             "已关闭评论")
+        XCTAssertFalse(
+            VideoDetailSplitCommentsChromePolicy.showsDanmakuInSplitDetailActionStrip(usesVerticalRail: false),
+            "方案 A：iPad 横屏双栏发弹幕应移出左栏滚动操作行")
+        XCTAssertFalse(
+            VideoDetailSplitCommentsChromePolicy.showsDanmakuInSplitDetailActionStrip(usesVerticalRail: true))
+        XCTAssertTrue(
+            VideoDetailSplitCommentsChromePolicy.showsDanmakuInSplitCommentsBottomToolbar(usesVerticalRail: false),
+            "方案 A：iPad 横屏双栏非竖栏模式下发弹幕统一常驻右下角浮岛底栏")
+        XCTAssertFalse(
+            VideoDetailSplitCommentsChromePolicy.showsDanmakuInSplitCommentsBottomToolbar(usesVerticalRail: true),
+            "右侧竖栏模式下由系统竖栏承载发弹幕，不重复出现在横底栏")
     }
     private func makeLocalTestVideo() async throws -> URL {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(

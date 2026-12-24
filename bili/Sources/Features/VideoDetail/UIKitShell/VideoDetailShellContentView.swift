@@ -1798,6 +1798,15 @@ nonisolated enum VideoDetailSplitCommentsChromePolicy: Sendable {
         return toolbarOccupiedHeight(bottomSafeArea: normalizedSafeArea) + extraScrollClearance
     }
 
+    static func showsDanmakuInSplitDetailActionStrip(usesVerticalRail: Bool) -> Bool {
+        _ = usesVerticalRail
+        return false
+    }
+
+    static func showsDanmakuInSplitCommentsBottomToolbar(usesVerticalRail: Bool) -> Bool {
+        !usesVerticalRail
+    }
+
     static func resolvedHorizontalPadding(for standardHorizontalInset: CGFloat) -> CGFloat {
         max(standardHorizontalInset, 16)
     }
