@@ -1394,21 +1394,16 @@ struct VideoDetailShellContentView: View {
             onScrollOffsetChange: onScrollOffsetChange, onScrollPhaseChange: onScrollPhaseChange,
             summary: nil,
             detailPage: { pageContext in
-                let summaryView = AnyView(
-                    VStack(alignment: .leading, spacing: PlaybackDetailContentMetrics.spacing) {
-                        VideoDetailLoadedDetailContentPage(
-                            viewModel: viewModel, detail: viewModel.detail, layoutWidth: pageContext.layoutWidth,
-                            mountsSecondaryContent: false, runtimeSettings: runtimeSettings.snapshot,
-                            onShowNetworkDiagnostics: onShowNetworkDiagnostics,
-                            onShowFavoriteFolders: onShowFavoriteFolders,
-                            onShowCoinPicker: onShowCoinPicker, showsRecommendations: false)
-                    }
-                    .frame(width: pageContext.layoutWidth, alignment: .leading)
-                    .accessibilityIdentifier("video.detail.summary"))
+                let summaryBlocks = VideoDetailSummaryBlockBuilder.makeBlocks(
+                    viewModel: viewModel, detail: viewModel.detail, layoutWidth: pageContext.layoutWidth,
+                    standardHorizontalInset: pageContext.standardHorizontalInset,
+                    runtimeSettings: runtimeSettings.snapshot,
+                    onShowNetworkDiagnostics: onShowNetworkDiagnostics,
+                    onShowFavoriteFolders: onShowFavoriteFolders, onShowCoinPicker: onShowCoinPicker)
                 return AnyView(
                     VideoDetailDetailUIKitPage(
                         viewModel: viewModel, runtimeSettings: runtimeSettings.snapshot,
-                        summaryContent: summaryView, context: pageContext,
+                        summaryBlocks: summaryBlocks, context: pageContext,
                         retryRelated: { await viewModel.retryRelated() }))
             },
             commentsPage: { pageContext in
@@ -1657,21 +1652,15 @@ struct VideoDetailSplitDetailPane: View {
         let _ = updateGate.revision
         let mountsSecondaryContent =
             !runtimeSettings.defersVideoDetailSecondaryContent || state.mountsSecondaryContent
-        let summaryView = AnyView(
-            VStack(alignment: .leading, spacing: PlaybackDetailContentMetrics.spacing) {
-                VideoDetailLoadedDetailContentPage(
-                    viewModel: viewModel, detail: viewModel.detail, layoutWidth: layoutWidth,
-                    mountsSecondaryContent: false, runtimeSettings: runtimeSettings.snapshot,
-                    onShowNetworkDiagnostics: onShowNetworkDiagnostics,
-                    onShowFavoriteFolders: onShowFavoriteFolders, onShowCoinPicker: onShowCoinPicker,
-                    showsSummary: true, showsRecommendations: false,
-                    onOpenDanmakuComposer: onOpenDanmakuComposer)
-            }
-            .frame(width: layoutWidth, alignment: .leading)
-            .accessibilityIdentifier("video.detail.summary"))
+        let summaryBlocks = VideoDetailSummaryBlockBuilder.makeBlocks(
+            viewModel: viewModel, detail: viewModel.detail, layoutWidth: layoutWidth,
+            standardHorizontalInset: standardHorizontalInset, runtimeSettings: runtimeSettings.snapshot,
+            onShowNetworkDiagnostics: onShowNetworkDiagnostics,
+            onShowFavoriteFolders: onShowFavoriteFolders, onShowCoinPicker: onShowCoinPicker,
+            onOpenDanmakuComposer: onOpenDanmakuComposer)
         VideoDetailDetailUIKitPage(
             viewModel: viewModel, runtimeSettings: runtimeSettings.snapshot,
-            summaryContent: summaryView,
+            summaryBlocks: summaryBlocks,
             context: VideoDetailDetailPageContext(
                 tab: .detail, layoutWidth: layoutWidth, topInset: 0, bottomInset: max(bottomInset, 20) + 12,
                 minimumPlayerHeight: 0, standardHorizontalInset: standardHorizontalInset,

@@ -974,6 +974,7 @@ private struct VideoDetailCompactEntryWithSheet: View {
     @Environment(\.appVideoSheetContext) private var videoSheetContext
     let sectionTitle, sheetTitle, countUnit: String
     let items: [VideoDetailCompactSelectionItem]
+    var sheetItemsProvider: (() -> [VideoDetailCompactSelectionItem])? = nil
     var collectionTitle: String? = nil
     var sections: [VideoDetailSelectionSection] = []
     let accessibilityIdentifier: String
@@ -996,8 +997,75 @@ private struct VideoDetailCompactEntryWithSheet: View {
         ) {
             VideoDetailCompactSelectionSheet(
                 sectionTitle: sheetTitle, searchCategoryTitle: sectionTitle,
-                items: items, sections: sections, selectItem: selectItem)
+                items: sheetItemsProvider?() ?? items, sections: sections, selectItem: selectItem)
         }
+    }
+}
+
+@MainActor enum VideoDetailSelectionDataCache {
+    struct PageKey: Hashable {
+        let selectedCID: Int?
+        let pageCount: Int
+        let firstCID: Int?
+        let lastCID: Int?
+        let coverURL: String?
+    }
+
+    struct UgcSeasonKey: Hashable {
+        let seasonID: Int?
+        let title: String?
+        let sectionCount: Int
+        let episodeCount: Int
+        let firstEpisodeBVID: String?
+        let lastEpisodeBVID: String?
+        let currentBVID: String
+    }
+
+    private static let maxEntries = 16
+    private static var pageCache: [PageKey: [VideoDetailCompactSelectionItem]] = [:]
+    private static var seasonCache: [UgcSeasonKey: (items: [VideoDetailCompactSelectionItem], sections: [VideoDetailSelectionSection])] = [:]
+    private(set) static var pageBuildCountForTesting = 0
+    private(set) static var seasonBuildCountForTesting = 0
+
+    static func resetForTesting() {
+        pageCache.removeAll()
+        seasonCache.removeAll()
+        pageBuildCountForTesting = 0
+        seasonBuildCountForTesting = 0
+    }
+
+    static func pageItems(
+        pages: [VideoPage], selectedCID: Int?, fallbackCoverURL: String?
+    ) -> [VideoDetailCompactSelectionItem] {
+        let key = PageKey(
+            selectedCID: selectedCID, pageCount: pages.count, firstCID: pages.first?.cid,
+            lastCID: pages.last?.cid, coverURL: fallbackCoverURL)
+        if let cached = pageCache[key] { return cached }
+        pageBuildCountForTesting += 1
+        let built = pages.map { page in
+            VideoDetailCompactSelectionItem(
+                page: page, isSelected: page.cid == selectedCID, fallbackCoverURL: fallbackCoverURL)
+        }
+        if pageCache.count >= maxEntries { pageCache.removeAll(keepingCapacity: true) }
+        pageCache[key] = built
+        return built
+    }
+
+    static func ugcSeasonEntryData(
+        season: UgcSeason, detail: VideoItem
+    ) -> (items: [VideoDetailCompactSelectionItem], sections: [VideoDetailSelectionSection]) {
+        let episodes = season.episodes
+        let key = UgcSeasonKey(
+            seasonID: season.id, title: season.title, sectionCount: season.sections?.count ?? 0,
+            episodeCount: episodes.count, firstEpisodeBVID: episodes.first?.bvid,
+            lastEpisodeBVID: episodes.last?.bvid, currentBVID: detail.bvid)
+        if let cached = seasonCache[key] { return cached }
+        seasonBuildCountForTesting += 1
+        let built = VideoDetailUgcSeasonSection.buildSelectionData(
+            season: season, detail: detail, watchedProgressLookup: nil)
+        if seasonCache.count >= maxEntries { seasonCache.removeAll(keepingCapacity: true) }
+        seasonCache[key] = built
+        return built
     }
 }
 
@@ -1006,11 +1074,9 @@ struct VideoDetailPageMenu: View {
     let selectPage: (VideoPage) -> Void
     var body: some View {
         if store.shouldShowPageSelector {
-            let items = store.pages.map { page in
-                VideoDetailCompactSelectionItem(
-                    page: page, isSelected: page.cid == store.selectedCID,
-                    fallbackCoverURL: store.coverDisplay?.sourceCoverURL?.absoluteString)
-            }
+            let items = VideoDetailSelectionDataCache.pageItems(
+                pages: store.pages, selectedCID: store.selectedCID,
+                fallbackCoverURL: store.coverDisplay?.sourceCoverURL?.absoluteString)
             VideoDetailCompactEntryWithSheet(
                 sectionTitle: "分P", sheetTitle: "全部分P", countUnit: "P", items: items,
                 accessibilityIdentifier: "video.detail.pageMenu.compact"
@@ -1026,11 +1092,17 @@ struct VideoDetailUgcSeasonSection: View {
     let selectEpisode: (VideoItem) -> Void
     var body: some View {
         if let season, season.episodes.count > 1 {
-            let built = Self.buildSelectionData(
-                season: season, detail: detail, watchedProgressLookup: watchedProgressLookup)
+            let built = VideoDetailSelectionDataCache.ugcSeasonEntryData(season: season, detail: detail)
             let resolvedTitle = season.displayTitle ?? "全部合集"
             VideoDetailCompactEntryWithSheet(
                 sectionTitle: "合集", sheetTitle: resolvedTitle, countUnit: "集", items: built.items,
+                sheetItemsProvider: watchedProgressLookup.map { lookup in
+                    {
+                        Self.buildSelectionData(
+                            season: season, detail: detail, watchedProgressLookup: lookup
+                        ).items
+                    }
+                },
                 collectionTitle: season.displayTitle, sections: built.sections,
                 accessibilityIdentifier: "video.detail.seasonMenu.compact"
             ) { item in if let video = item.selectVideo { selectEpisode(video) } }

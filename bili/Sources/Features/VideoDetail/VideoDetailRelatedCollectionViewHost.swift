@@ -74,6 +74,111 @@ extension View {
     }
 }
 
+nonisolated enum VideoDetailSummaryBlockID: Int, Hashable, Sendable {
+    case primary = 0
+    case ugcSeason = 1
+    case pageMenu = 2
+}
+
+struct VideoDetailSummaryBlock {
+    let id: VideoDetailSummaryBlockID
+    let estimatedHeight: CGFloat
+    let content: AnyView
+}
+
+@MainActor enum VideoDetailSummaryBlockBuilder {
+    static func makeBlocks(
+        viewModel: VideoDetailViewModel, detail: VideoItem, layoutWidth: CGFloat,
+        standardHorizontalInset: CGFloat, runtimeSettings: VideoDetailRuntimeSettingsSnapshot,
+        onShowNetworkDiagnostics: @escaping () -> Void, onShowFavoriteFolders: @escaping () -> Void,
+        onShowCoinPicker: @escaping () -> Void, onOpenDanmakuComposer: (() -> Void)? = nil
+    ) -> [VideoDetailSummaryBlock] {
+        let inset = PlaybackDetailContentMetrics.horizontalPadding(for: standardHorizontalInset)
+        let contentWidth = PlaybackDetailContentMetrics.contentWidth(for: layoutWidth, horizontalInset: inset)
+        if detail.isPGCEpisode {
+            let pgcView = AnyView(
+                VideoDetailPgcEpisodeSection(
+                    detail: detail, api: viewModel.api,
+                    defaultExpandDescription: runtimeSettings.defaultExpandDescriptionEnabled,
+                    watchedProgressLookup: { [weak viewModel] bvid, duration in
+                        viewModel?.api.libraryStore.localCompletionRatio(for: bvid, fallbackDuration: duration)
+                    },
+                    selectEpisode: { [weak viewModel] in viewModel?.selectPgcEpisode($0) }
+                ) {
+                    VideoDetailSummaryCard(
+                        viewModel: viewModel, contentWidth: contentWidth,
+                        showsNetworkDiagnosticsButton: runtimeSettings.showsNetworkDiagnosticsButton,
+                        showsVideoInfo: false,
+                        defaultExpandDescription: runtimeSettings.defaultExpandDescriptionEnabled,
+                        onShowNetworkDiagnostics: onShowNetworkDiagnostics,
+                        onShowFavoriteFolders: onShowFavoriteFolders, onShowCoinPicker: onShowCoinPicker,
+                        onOpenDanmakuComposer: onOpenDanmakuComposer)
+                }
+                .padding(.horizontal, inset)
+                .frame(width: layoutWidth, alignment: .leading)
+                .accessibilityIdentifier("video.detail.summary"))
+            return [VideoDetailSummaryBlock(id: .primary, estimatedHeight: 240, content: pgcView)]
+        }
+
+        var blocks: [VideoDetailSummaryBlock] = [
+            VideoDetailSummaryBlock(
+                id: .primary, estimatedHeight: 190,
+                content: AnyView(
+                    VideoDetailSummaryCard(
+                        viewModel: viewModel, contentWidth: contentWidth,
+                        showsNetworkDiagnosticsButton: runtimeSettings.showsNetworkDiagnosticsButton,
+                        defaultExpandDescription: runtimeSettings.defaultExpandDescriptionEnabled,
+                        onShowNetworkDiagnostics: onShowNetworkDiagnostics,
+                        onShowFavoriteFolders: onShowFavoriteFolders, onShowCoinPicker: onShowCoinPicker,
+                        onOpenDanmakuComposer: onOpenDanmakuComposer
+                    )
+                    .padding(.horizontal, inset)
+                    .frame(width: layoutWidth, alignment: .leading)
+                    .accessibilityIdentifier("video.detail.summary")))
+        ]
+
+        if detail.prefersPGCPlaceholder {
+            blocks.append(
+                VideoDetailSummaryBlock(
+                    id: .ugcSeason, estimatedHeight: 74,
+                    content: AnyView(
+                        VideoDetailCompactEpisodePlaceholderCard()
+                            .padding(.horizontal, inset)
+                            .frame(width: layoutWidth, alignment: .leading))))
+        } else {
+            if let season = detail.ugcSeason, season.episodes.count > 1 {
+                blocks.append(
+                    VideoDetailSummaryBlock(
+                        id: .ugcSeason, estimatedHeight: 74,
+                        content: AnyView(
+                            VideoDetailUgcSeasonSection(
+                                season: season, detail: detail,
+                                watchedProgressLookup: { [weak viewModel] bvid, duration in
+                                    viewModel?.api.libraryStore.localCompletionRatio(
+                                        for: bvid, fallbackDuration: duration)
+                                },
+                                selectEpisode: { [weak viewModel] in viewModel?.selectUgcSeasonEpisode($0) }
+                            )
+                            .padding(.horizontal, inset)
+                            .frame(width: layoutWidth, alignment: .leading))))
+            }
+            if viewModel.playbackRenderStore.pageSelectorStore.shouldShowPageSelector {
+                blocks.append(
+                    VideoDetailSummaryBlock(
+                        id: .pageMenu, estimatedHeight: 74,
+                        content: AnyView(
+                            VideoDetailPageMenu(
+                                store: viewModel.playbackRenderStore.pageSelectorStore,
+                                selectPage: { [weak viewModel] in viewModel?.selectPage($0) }
+                            )
+                            .padding(.horizontal, inset)
+                            .frame(width: layoutWidth, alignment: .leading))))
+            }
+        }
+        return blocks
+    }
+}
+
 @MainActor struct VideoDetailDetailUIKitPage: View {
     @EnvironmentObject private var dependencies: AppDependencies
     @Environment(\.colorScheme) private var colorScheme
@@ -91,7 +196,7 @@ extension View {
     @Environment(\.shouldAllowVideoRouteTap) private var shouldAllowVideoRouteTap
     let viewModel: VideoDetailViewModel
     let runtimeSettings: VideoDetailRuntimeSettingsSnapshot
-    let summaryContent: AnyView
+    let summaryBlocks: [VideoDetailSummaryBlock]
     let context: VideoDetailDetailPageContext
     let retryRelated: () async -> Void
     var body: some View {
@@ -106,7 +211,7 @@ extension View {
         VideoDetailDetailCollectionViewHost(
             store: viewModel.relatedRenderStore, detailBVID: viewModel.detail.bvid,
             usesPGCPlaceholderPresentation: viewModel.detail.usesPGCPlaceholderPresentation,
-            runtimeSettings: runtimeSettings, summaryContent: summaryContent, cellEnvironment: cellEnvironment,
+            runtimeSettings: runtimeSettings, summaryBlocks: summaryBlocks, cellEnvironment: cellEnvironment,
             context: context, retryRelated: retryRelated)
     }
 }
@@ -645,10 +750,37 @@ private let videoDetailRelatedPlaceholderFillColor = UIColor(Color(.tertiarySyst
     let detailBVID: String
     let usesPGCPlaceholderPresentation: Bool
     let runtimeSettings: VideoDetailRuntimeSettingsSnapshot
-    let summaryContent: AnyView
+    let summaryBlocks: [VideoDetailSummaryBlock]
     let cellEnvironment: VideoDetailDetailCellEnvironment
     let context: VideoDetailDetailPageContext
     let retryRelated: () async -> Void
+    init(
+        store: VideoDetailRelatedRenderStore, detailBVID: String, usesPGCPlaceholderPresentation: Bool,
+        runtimeSettings: VideoDetailRuntimeSettingsSnapshot, summaryBlocks: [VideoDetailSummaryBlock],
+        cellEnvironment: VideoDetailDetailCellEnvironment, context: VideoDetailDetailPageContext,
+        retryRelated: @escaping () async -> Void
+    ) {
+        self.store = store
+        self.detailBVID = detailBVID
+        self.usesPGCPlaceholderPresentation = usesPGCPlaceholderPresentation
+        self.runtimeSettings = runtimeSettings
+        self.summaryBlocks = summaryBlocks
+        self.cellEnvironment = cellEnvironment
+        self.context = context
+        self.retryRelated = retryRelated
+    }
+    init(
+        store: VideoDetailRelatedRenderStore, detailBVID: String, usesPGCPlaceholderPresentation: Bool,
+        runtimeSettings: VideoDetailRuntimeSettingsSnapshot, summaryContent: AnyView,
+        cellEnvironment: VideoDetailDetailCellEnvironment, context: VideoDetailDetailPageContext,
+        retryRelated: @escaping () async -> Void
+    ) {
+        self.init(
+            store: store, detailBVID: detailBVID, usesPGCPlaceholderPresentation: usesPGCPlaceholderPresentation,
+            runtimeSettings: runtimeSettings,
+            summaryBlocks: [VideoDetailSummaryBlock(id: .primary, estimatedHeight: 220, content: summaryContent)],
+            cellEnvironment: cellEnvironment, context: context, retryRelated: retryRelated)
+    }
     func makeCoordinator() -> Coordinator { Coordinator(props: coordinatorProps) }
     func makeUIView(context: Context) -> VideoDetailDetailCollectionContainerView {
         let collectionView = context.coordinator.makeCollectionView()
@@ -673,7 +805,7 @@ private let videoDetailRelatedPlaceholderFillColor = UIColor(Color(.tertiarySyst
     private var coordinatorProps: Coordinator.Props {
         Coordinator.Props(
             store: store, detailBVID: detailBVID, usesPGCPlaceholderPresentation: usesPGCPlaceholderPresentation,
-            runtimeSettings: runtimeSettings, summaryContent: summaryContent, cellEnvironment: cellEnvironment,
+            runtimeSettings: runtimeSettings, summaryBlocks: summaryBlocks, cellEnvironment: cellEnvironment,
             context: context, retryRelated: retryRelated)
     }
 }
@@ -686,7 +818,7 @@ private let videoDetailRelatedPlaceholderFillColor = UIColor(Color(.tertiarySyst
     }
 
     nonisolated enum Item: Hashable, Sendable {
-        case summary
+        case summaryBlock(VideoDetailSummaryBlockID)
         case relatedHeader
         case relatedVideo(String)
         case placeholder(Int)
@@ -700,13 +832,19 @@ private let videoDetailRelatedPlaceholderFillColor = UIColor(Color(.tertiarySyst
             let detailBVID: String
             let usesPGCPlaceholderPresentation: Bool
             let runtimeSettings: VideoDetailRuntimeSettingsSnapshot
-            let summaryContent: AnyView
+            let summaryBlocks: [VideoDetailSummaryBlock]
             let cellEnvironment: VideoDetailDetailCellEnvironment
             let context: VideoDetailDetailPageContext
             let retryRelated: () async -> Void
         }
 
-        private static let summaryCellReuseID = "detail.summary.cell"
+        private static func summaryReuseID(for blockID: VideoDetailSummaryBlockID) -> String {
+            switch blockID {
+            case .primary: "detail.summary.primary.cell"
+            case .ugcSeason: "detail.summary.season.cell"
+            case .pageMenu: "detail.summary.page.cell"
+            }
+        }
         private static let headerCellReuseID = "detail.related.nativeHeader.cell"
         private static let relatedRowCellReuseID = "detail.related.nativeRow.cell"
         private static let placeholderCellReuseID = "detail.related.nativePlaceholder.cell"
@@ -736,7 +874,9 @@ private let videoDetailRelatedPlaceholderFillColor = UIColor(Color(.tertiarySyst
         private var lastRenderedHorizontalPadding: CGFloat = 0
         private var lastRenderedTopContentPadding: CGFloat = 0
         private var lastRenderedRowHeight: CGFloat = 0
-        private var measuredSummaryHeight: CGFloat = 220
+        private var lastRenderedSummaryBlockIDs: [VideoDetailSummaryBlockID] = []
+        private var summaryBlocksByID: [VideoDetailSummaryBlockID: VideoDetailSummaryBlock] = [:]
+        private var measuredSummaryHeights: [VideoDetailSummaryBlockID: CGFloat] = [:]
         private var summaryHeightUpdateScheduled = false
         private var typographyCache: VideoDetailRelatedTypographyCache?
         private var appliedTopInset: CGFloat = 0
@@ -805,9 +945,15 @@ private let videoDetailRelatedPlaceholderFillColor = UIColor(Color(.tertiarySyst
             return ceil(bodyHeight) + VideoDetailRelatedStyle.rowVerticalPadding * 2 + (layout.columnCount == 1 ? 1 : 0)
         }
 
-        private func handleSummaryMeasuredHeight(_ height: CGFloat) {
-            guard abs(height - measuredSummaryHeight) > 0.5 else { return }
-            measuredSummaryHeight = height
+        private func resolvedSummaryHeight(for blockID: VideoDetailSummaryBlockID) -> CGFloat {
+            if let measured = measuredSummaryHeights[blockID], measured > 1 { return measured }
+            return summaryBlocksByID[blockID]?.estimatedHeight ?? 120
+        }
+
+        private func handleSummaryMeasuredHeight(_ height: CGFloat, for blockID: VideoDetailSummaryBlockID) {
+            let current = measuredSummaryHeights[blockID] ?? summaryBlocksByID[blockID]?.estimatedHeight ?? 120
+            guard abs(height - current) > 0.5 else { return }
+            measuredSummaryHeights[blockID] = height
             guard !summaryHeightUpdateScheduled else { return }
             summaryHeightUpdateScheduled = true
             DispatchQueue.main.async { [weak self] in
@@ -834,15 +980,24 @@ private let videoDetailRelatedPlaceholderFillColor = UIColor(Color(.tertiarySyst
                     let relatedLayout = self.currentRelatedLayout(forWidth: width)
                     switch sectionID {
                     case .summary:
-                        let item = NSCollectionLayoutItem(
-                            layoutSize: NSCollectionLayoutSize(
-                                widthDimension: .fractionalWidth(1.0),
-                                heightDimension: .absolute(self.measuredSummaryHeight)))
+                        let blockIDs =
+                            self.lastRenderedSummaryBlockIDs.isEmpty ? [.primary] : self.lastRenderedSummaryBlockIDs
+                        let subitems = blockIDs.map { blockID in
+                            NSCollectionLayoutItem(
+                                layoutSize: NSCollectionLayoutSize(
+                                    widthDimension: .fractionalWidth(1.0),
+                                    heightDimension: .absolute(self.resolvedSummaryHeight(for: blockID))))
+                        }
+                        let spacing = PlaybackDetailContentMetrics.spacing
+                        let totalHeight =
+                            blockIDs.reduce(CGFloat(0)) { $0 + self.resolvedSummaryHeight(for: $1) }
+                            + CGFloat(max(blockIDs.count - 1, 0)) * spacing
                         let group = NSCollectionLayoutGroup.vertical(
                             layoutSize: NSCollectionLayoutSize(
                                 widthDimension: .fractionalWidth(1.0),
-                                heightDimension: .absolute(self.measuredSummaryHeight)),
-                            subitems: [item])
+                                heightDimension: .absolute(max(totalHeight, 1))),
+                            subitems: subitems)
+                        group.interItemSpacing = .fixed(spacing)
                         let section = NSCollectionLayoutSection(group: group)
                         section.contentInsets = NSDirectionalEdgeInsets(
                             top: self.props.context.topContentPadding, leading: 0, bottom: 0, trailing: 0)
@@ -929,8 +1084,11 @@ private let videoDetailRelatedPlaceholderFillColor = UIColor(Color(.tertiarySyst
             containerView = container
             collectionView = view
             view.onLayout = { [weak self] in self?.handleCollectionViewLayout() }
-            view.register(
-                VideoDetailSummaryCollectionViewCell.self, forCellWithReuseIdentifier: Self.summaryCellReuseID)
+            for blockID in [VideoDetailSummaryBlockID.primary, .ugcSeason, .pageMenu] {
+                view.register(
+                    VideoDetailSummaryCollectionViewCell.self,
+                    forCellWithReuseIdentifier: Self.summaryReuseID(for: blockID))
+            }
             view.register(
                 VideoDetailRelatedHeaderCollectionViewCell.self, forCellWithReuseIdentifier: Self.headerCellReuseID)
             view.register(
@@ -1050,6 +1208,8 @@ private let videoDetailRelatedPlaceholderFillColor = UIColor(Color(.tertiarySyst
                 previousProps.usesPGCPlaceholderPresentation != props.usesPGCPlaceholderPresentation
                 || previousProps.detailBVID != props.detailBVID
                 || previousProps.store !== props.store
+            let summaryBlockIDsChanged =
+                previousProps.summaryBlocks.map(\.id) != props.summaryBlocks.map(\.id)
             let secondaryMountChanged =
                 previousProps.context.mountsSecondaryContent != props.context.mountsSecondaryContent
             let summaryRevisionChanged = previousProps.context.contentRevision != props.context.contentRevision
@@ -1057,11 +1217,11 @@ private let videoDetailRelatedPlaceholderFillColor = UIColor(Color(.tertiarySyst
             if layoutMetricsChanged || structureChanged {
                 refreshSnapshot(reloadAll: true)
             } else {
-                if secondaryMountChanged {
+                if secondaryMountChanged || summaryBlockIDsChanged {
                     refreshSnapshot(reloadAll: false)
                 }
                 if summaryRevisionChanged {
-                    reconfigureSummaryCellIfVisible()
+                    reconfigureSummaryCellsIfVisible()
                 }
             }
 
@@ -1125,18 +1285,21 @@ private let videoDetailRelatedPlaceholderFillColor = UIColor(Color(.tertiarySyst
             }
         }
 
-        private func reconfigureSummaryCellIfVisible() {
+        private func reconfigureSummaryCellsIfVisible() {
             guard let collectionView, let dataSource else { return }
-            if let indexPath = dataSource.indexPath(for: .summary),
-                let cell = collectionView.cellForItem(at: indexPath) as? VideoDetailSummaryCollectionViewCell
-            {
+            summaryBlocksByID = Dictionary(uniqueKeysWithValues: props.summaryBlocks.map { ($0.id, $0) })
+            for block in props.summaryBlocks {
+                guard let indexPath = dataSource.indexPath(for: .summaryBlock(block.id)),
+                    let cell = collectionView.cellForItem(at: indexPath) as? VideoDetailSummaryCollectionViewCell
+                else { continue }
+                let blockID = block.id
                 cell.configure(
                     rootView: AnyView(
-                        props.summaryContent
+                        block.content
                             .fixedSize(horizontal: false, vertical: true)
                             .applyingDetailCellEnvironment(props.cellEnvironment)),
                     onMeasuredHeightChange: { [weak self] height in
-                        self?.handleSummaryMeasuredHeight(height)
+                        self?.handleSummaryMeasuredHeight(height, for: blockID)
                     })
             }
         }
@@ -1163,15 +1326,20 @@ private let videoDetailRelatedPlaceholderFillColor = UIColor(Color(.tertiarySyst
             case .empty, .failed: showsGridItems = false
             }
 
+            let summaryBlockIDs = props.summaryBlocks.map(\.id)
+            summaryBlocksByID = Dictionary(uniqueKeysWithValues: props.summaryBlocks.map { ($0.id, $0) })
+
             let relatedLayout = currentRelatedLayout(forWidth: collectionView.bounds.width)
             let rowHeight = deterministicRelatedRowHeight(for: relatedLayout)
             let layoutConfigChanged =
                 showsGridItems != lastRenderedShowsGridItems
+                || summaryBlockIDs != lastRenderedSummaryBlockIDs
                 || relatedLayout.columnCount != lastRenderedColumnCount
                 || abs(relatedLayout.horizontalPadding - lastRenderedHorizontalPadding) > 0.5
                 || abs(props.context.topContentPadding - lastRenderedTopContentPadding) > 0.5
                 || abs(rowHeight - lastRenderedRowHeight) > 0.5
             lastRenderedShowsGridItems = showsGridItems
+            lastRenderedSummaryBlockIDs = summaryBlockIDs
             lastRenderedColumnCount = relatedLayout.columnCount
             lastRenderedHorizontalPadding = relatedLayout.horizontalPadding
             lastRenderedTopContentPadding = props.context.topContentPadding
@@ -1179,7 +1347,7 @@ private let videoDetailRelatedPlaceholderFillColor = UIColor(Color(.tertiarySyst
 
             var snapshot = NSDiffableDataSourceSnapshot<Section, Item>()
             snapshot.appendSections([.summary])
-            snapshot.appendItems([.summary], toSection: .summary)
+            snapshot.appendItems(summaryBlockIDs.map { .summaryBlock($0) }, toSection: .summary)
 
             if showsRelatedSection {
                 snapshot.appendSections([.relatedHeader, .relatedContent])
@@ -1221,18 +1389,21 @@ private let videoDetailRelatedPlaceholderFillColor = UIColor(Color(.tertiarySyst
         ) -> UICollectionViewCell {
             let relatedLayout = currentRelatedLayout(forWidth: collectionView.bounds.width)
             switch item {
-            case .summary:
+            case .summaryBlock(let blockID):
                 let cell =
-                    collectionView.dequeueReusableCell(withReuseIdentifier: Self.summaryCellReuseID, for: indexPath)
+                    collectionView.dequeueReusableCell(
+                        withReuseIdentifier: Self.summaryReuseID(for: blockID), for: indexPath)
                     as! VideoDetailSummaryCollectionViewCell
-                cell.configure(
-                    rootView: AnyView(
-                        props.summaryContent
-                            .fixedSize(horizontal: false, vertical: true)
-                            .applyingDetailCellEnvironment(props.cellEnvironment)),
-                    onMeasuredHeightChange: { [weak self] height in
-                        self?.handleSummaryMeasuredHeight(height)
-                    })
+                if let block = summaryBlocksByID[blockID] {
+                    cell.configure(
+                        rootView: AnyView(
+                            block.content
+                                .fixedSize(horizontal: false, vertical: true)
+                                .applyingDetailCellEnvironment(props.cellEnvironment)),
+                        onMeasuredHeightChange: { [weak self] height in
+                            self?.handleSummaryMeasuredHeight(height, for: blockID)
+                        })
+                }
                 return cell
             case .relatedHeader:
                 let cell =

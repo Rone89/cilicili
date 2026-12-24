@@ -394,6 +394,116 @@ final class VideoPlaybackOrderPolicyTests: XCTestCase {
         XCTAssertEqual(expandedFrame.minY, 12, accuracy: 2)
         XCTAssertEqual(expandedFrame.height, 240, accuracy: 4)
     }
+    @MainActor func testSelectionDataCacheReusesBuiltPageAndUgcSeasonItems() throws {
+        VideoDetailSelectionDataCache.resetForTesting()
+        let pages = [
+            VideoPage(cid: 11, page: 1, part: "P1", duration: 60, dimension: nil),
+            VideoPage(cid: 22, page: 2, part: "P2", duration: 90, dimension: nil),
+        ]
+        let firstPages = VideoDetailSelectionDataCache.pageItems(
+            pages: pages, selectedCID: 11, fallbackCoverURL: "https://example.com/p.jpg")
+        let cachedPages = VideoDetailSelectionDataCache.pageItems(
+            pages: pages, selectedCID: 11, fallbackCoverURL: "https://example.com/p.jpg")
+        XCTAssertEqual(firstPages.count, 2)
+        XCTAssertEqual(cachedPages.count, 2)
+        XCTAssertEqual(VideoDetailSelectionDataCache.pageBuildCountForTesting, 1)
+
+        _ = VideoDetailSelectionDataCache.pageItems(
+            pages: pages, selectedCID: 22, fallbackCoverURL: "https://example.com/p.jpg")
+        XCTAssertEqual(VideoDetailSelectionDataCache.pageBuildCountForTesting, 2)
+
+        let seasonJSON = """
+            {
+              "id": 77,
+              "title": "测试合集",
+              "sections": [
+                {
+                  "id": 1,
+                  "title": "正片",
+                  "episodes": [
+                    { "id": 1, "aid": 101, "bvid": "BVEp1", "cid": 1001, "title": "Ep1", "duration": 120 },
+                    { "id": 2, "aid": 102, "bvid": "BVEp2", "cid": 1002, "title": "Ep2", "duration": 120 }
+                  ]
+                }
+              ]
+            }
+            """
+        let season = try JSONDecoder().decode(UgcSeason.self, from: Data(seasonJSON.utf8))
+        let detail1 = makeVideo(bvid: "BVEp1", aid: 101, cid: 1001, ugcSeason: season)
+        let detail2 = makeVideo(bvid: "BVEp2", aid: 102, cid: 1002, ugcSeason: season)
+
+        let built1 = VideoDetailSelectionDataCache.ugcSeasonEntryData(season: season, detail: detail1)
+        let built1Again = VideoDetailSelectionDataCache.ugcSeasonEntryData(season: season, detail: detail1)
+        XCTAssertEqual(built1.items.count, 2)
+        XCTAssertEqual(built1Again.items.count, 2)
+        XCTAssertEqual(VideoDetailSelectionDataCache.seasonBuildCountForTesting, 1)
+
+        let built2 = VideoDetailSelectionDataCache.ugcSeasonEntryData(season: season, detail: detail2)
+        XCTAssertEqual(built2.items.first(where: \.isSelected)?.selectVideo?.bvid, "BVEp2")
+        XCTAssertEqual(VideoDetailSelectionDataCache.seasonBuildCountForTesting, 2)
+    }
+    @MainActor func testDetailCollectionViewHostSplitsSummaryBlocksIndependently() {
+        let store = VideoDetailRelatedRenderStore()
+        store.update(
+            related: (1...3).map { makeVideo(bvid: "BVSplitBlock\($0)", aid: 400 + $0, cid: 4000 + $0) },
+            state: .loaded, lastLoadTimedOut: false)
+
+        let dependencies = AppDependencies()
+        let runtimeSettings = VideoDetailRuntimeSettingsStore().snapshot
+        let cellEnvironment = VideoDetailDetailCellEnvironment(
+            dependencies: dependencies, libraryStore: dependencies.libraryStore, sessionStore: dependencies.sessionStore,
+            colorScheme: .light, appContentColorScheme: nil, appThemeTintColor: .blue, dynamicTypeSize: .large,
+            actionButtonStyle: .plain, showsActionCounts: true, videoCoverAspectRatio: .defaultValue,
+            standardHorizontalInset: 16, markRelatedVideoNavigation: nil, openVideo: nil, prewarmVideoRoute: nil,
+            openAppURL: nil, openVideoOwnerRoute: nil, shouldAllowVideoRouteTap: { true }, commentContentOwnerMID: nil)
+        let context = VideoDetailDetailPageContext(
+            tab: .detail, layoutWidth: 390, topInset: 0, bottomInset: 20, minimumPlayerHeight: 0,
+            standardHorizontalInset: 16, topContentPadding: 12, isActive: true, mountsSecondaryContent: true,
+            contentRevision: 1, tabSwipeDriver: nil, contentTapGuard: nil, sheetDriver: nil,
+            showsBottomEdgeEffect: false, showsTopEdgeEffect: false, showsVerticalScrollIndicator: true,
+            usesSheetChrome: false, scrollAdjustment: nil, onScrollOffsetChange: nil, onScrollPhaseChange: nil)
+
+        let blocks = [
+            VideoDetailSummaryBlock(id: .primary, estimatedHeight: 160, content: AnyView(Color.clear.frame(height: 160))),
+            VideoDetailSummaryBlock(id: .ugcSeason, estimatedHeight: 72, content: AnyView(Color.clear.frame(height: 72))),
+            VideoDetailSummaryBlock(id: .pageMenu, estimatedHeight: 68, content: AnyView(Color.clear.frame(height: 68))),
+        ]
+        let host = VideoDetailDetailCollectionViewHost(
+            store: store, detailBVID: "BVSplitAnchor", usesPGCPlaceholderPresentation: false,
+            runtimeSettings: runtimeSettings, summaryBlocks: blocks,
+            cellEnvironment: cellEnvironment, context: context, retryRelated: {})
+        let hostingController = UIHostingController(rootView: host)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 700))
+        window.rootViewController = hostingController
+        window.makeKeyAndVisible()
+        hostingController.view.frame = window.bounds
+        hostingController.view.setNeedsLayout()
+        hostingController.view.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.08))
+
+        func findCollectionView(in view: UIView) -> VideoDetailDetailCollectionView? {
+            if let collectionView = view as? VideoDetailDetailCollectionView { return collectionView }
+            for subview in view.subviews {
+                if let found = findCollectionView(in: subview) { return found }
+            }
+            return nil
+        }
+
+        guard let collectionView = findCollectionView(in: hostingController.view) else {
+            XCTFail("Expected VideoDetailDetailCollectionView")
+            return
+        }
+        collectionView.layoutIfNeeded()
+        XCTAssertEqual(collectionView.numberOfItems(inSection: 0), 3)
+        let frame0 = collectionView.cellForItem(at: IndexPath(item: 0, section: 0))?.frame ?? .zero
+        let frame1 = collectionView.cellForItem(at: IndexPath(item: 1, section: 0))?.frame ?? .zero
+        let frame2 = collectionView.cellForItem(at: IndexPath(item: 2, section: 0))?.frame ?? .zero
+        XCTAssertEqual(frame0.height, 160, accuracy: 2)
+        XCTAssertEqual(frame1.height, 72, accuracy: 2)
+        XCTAssertEqual(frame2.height, 68, accuracy: 2)
+        XCTAssertEqual(frame1.minY - frame0.maxY, PlaybackDetailContentMetrics.spacing, accuracy: 2)
+        XCTAssertEqual(frame2.minY - frame1.maxY, PlaybackDetailContentMetrics.spacing, accuracy: 2)
+    }
     private func makeVideo(bvid: String, aid: Int, cid: Int, pages: [VideoPage]? = nil, ugcSeason: UgcSeason? = nil)
         -> VideoItem
     {

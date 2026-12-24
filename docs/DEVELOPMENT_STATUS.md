@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1142`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1143`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,20 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-25：简介页第二层性能优化——拆分 Section 0 独立 Cell + 缓存合集/分 P 选集数据，Build 1143）
+- **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1143`。
+- **已实现改动**：
+  1. **缓存合集 / 分 P 选集数据（消除主线程 `body` 全量遍历）**（`bili/Sources/Features/VideoDetail/VideoDetailEpisodeAndPageSelection.swift`）：
+     - 新增 `@MainActor enum VideoDetailSelectionDataCache`，对 `VideoDetailPageMenu` 与 `VideoDetailUgcSeasonSection` 的内联选集条目提供 O(1) 缓存命中（按 `selectedCID` / `bvid` / 集合摘要键失效）；
+     - 详情页内联合集入口条不再在每次 `body` 刷新时逐集查询 `localCompletionRatio`，改为通过 `sheetItemsProvider` 在用户点击打开选集 Sheet 时按需计算每集观看进度。
+  2. **Section 0 拆分为独立简介、合集与分 P Cell**（`bili/Sources/Features/VideoDetail/VideoDetailRelatedCollectionViewHost.swift`、`bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellContentView.swift`）：
+     - 新增 `VideoDetailSummaryBlockID`（`.primary` / `.ugcSeason` / `.pageMenu`）与 `VideoDetailSummaryBlockBuilder`，在竖屏主详情页与横屏双栏左栏统一将 UGC 顶部区域拆分为独立 `UICollectionViewCell`，各自维护独立的测量高度与复用标识（PGC 番剧保持单块）；
+     - 展开/收起简介仅触发 `.primary` 单独重算，不再牵连重算合集与分 P 入口条。
+  3. **补齐单元测试**（`biliTests/VideoPlaybackOrderPolicyTests.swift`）：新增 `testSelectionDataCacheReusesBuiltPageAndUgcSeasonItems` 与 `testDetailCollectionViewHostSplitsSummaryBlocksIndependently`。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1143`）：
+  - **单元测试**（`iOS 27.1` 模拟器 `04780036-FD65-4893-BEC1-1401DD821C06`，`-parallel-testing-enabled NO`）：2 组共 **26/26 PASSED（`** TEST SUCCEEDED **`，0 失败）**——`VideoPlaybackOrderPolicyTests`（14/14）、`VideoDetailTabSwipeNavigationTests`（12/12）。
+- **待设备验收**：Build `1143` 尚未安装至真机 `RCe2027` 实测大合集/多分 P 视频进页速度与展开简介局部刷新表现（Build `1142` 已安装验收）。
 
 ### 本轮更新（2026-12-25：修复简介高度回调同步重入 `invalidateLayout` 导致简介页滑动无响应问题，Build 1142）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1142`。
