@@ -26,6 +26,9 @@ enum VideoDetailRelatedStyle {
     static let rowTitleMinHeight: CGFloat = 36
     static let standardCoverMaximumPixelLength = 480
     static let conservativeCoverMaximumPixelLength = 360
+    static let initialSyncPrepareRowLimit = 6
+    static let standardPrefetchArtworkLimit = 6
+    static let compactPrefetchArtworkLimit = 3
 }
 
 struct VideoDetailRelatedListLayout {
@@ -596,7 +599,10 @@ extension VideoDetailViewModel {
     func prefetchRelatedArtwork(_ videos: [VideoItem]) {
         let bvid = detail.bvid
         let usesCompactArtwork = shouldUseCompactRelatedArtwork
-        let prefetchLimit = usesCompactArtwork ? 2 : 3
+        let prefetchLimit =
+            usesCompactArtwork
+            ? VideoDetailRelatedStyle.compactPrefetchArtworkLimit
+            : VideoDetailRelatedStyle.standardPrefetchArtworkLimit
         let activeScene =
             UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first {
                 $0.activationState == .foregroundActive

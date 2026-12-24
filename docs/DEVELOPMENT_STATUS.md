@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1151`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1152`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,23 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-25：简介页第五阶段性能优化——进页稍后再看零请求 + 合集/分P纯UIKit化与去重配 + 首屏相关推荐分片预计算与封面预热扩容，Build 1152）
+- **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1152`。
+- **已实现改动**：
+  1. **消除进页并发的「稍后再看」全量拉取**（`bili/Sources/Features/VideoDetail/VideoDetailInfoAndActionStrip.swift`）：
+     - 新增 `VideoDetailMoreMenuWatchLaterPolicy`，移除 `VideoDetailMoreMenu` 进页自动触发的 `api.fetchAccountWatchLater()` `.task`；
+     - 直接同步读取 `LibraryStore.cachedWatchLaterContains(...)` 本地会话集合缓存（并随 `accountWatchLaterChangeRevision` 联动刷新），冷缓存时仅在用户实际点按菜单项时按需拉取一次并预热整会话缓存，避免每次进视频页起播期多发网络与 JSON 解码。
+  2. **合集 (`.ugcSeason`) / 分 P (`.pageMenu`) 入口卡纯 UIKit 化 + 停止 `.actions` 冗余重配**（`bili/Sources/Features/VideoDetail/VideoDetailCompactEntryNativeCollectionViewCell.swift`、`bili/Sources/Features/VideoDetail/VideoDetailRelatedCollectionViewHost.swift`）：
+     - 新增 `VideoDetailCompactEntryNativeCollectionViewCell` 与 `VideoDetailNativeCompactEntryLayoutCalculator`，1:1 复刻两行白卡视觉、动态深浅色边框、`40×40pt` 上一集/下一集圆形步进按钮与辅助功能标签，并通过 `VideoDetailDetailUIKitPage` 顶层统一 `.appFullWidthVideoSheet` 按需弹出原有 `VideoDetailCompactSelectionSheet`（同时订阅 `pageSelectorStore.objectWillChange` 实时刷新分 P 选中态）；彻底消除合集/分 P 的 `UIHostingController` 初始化与 `onGeometryChange` 二次排版；
+     - 为 `VideoDetailSummaryBlock` 增加 `contentSignature`，在 `reconfigureSummaryCellsIfVisible()` 中跳过未发生结构/宽度变化的 `.actions` 重配，避免外部 `contentRevision` 递增反复包裹新 `AnyView` 触发 SwiftUI diff。
+  3. **首屏相关推荐分片预计算 + 缓存复用 + 首屏封面预热扩容**（`bili/Sources/Features/VideoDetail/VideoDetailRelatedCollectionViewHost.swift`、`bili/Sources/Features/VideoDetail/VideoDetailRelatedSectionAndActions.swift`）：
+     - `rebuildPreparedRows` 改为按配置键复用已算条目，首批仅同步计算首屏前 `6` 条（`VideoDetailRelatedStyle.initialSyncPrepareRowLimit = 6`），剩余条目通过 `Task(priority: .utility)` 每 4 条让出主线程后台预热（并在 `dequeueAndConfigureCell` / `prefetchItemsAt` 中提供按需兜底）；
+     - 将 `prefetchRelatedArtwork` 默认预热数由 `3`（紧凑 `2`）提升至 `6`（紧凑 `3`），覆盖完整首屏相关推荐封面。
+  4. **补齐单元测试**（`biliTests/VideoPlaybackOrderPolicyTests.swift`）：新增 `testMoreMenuWatchLaterPolicySkipsEagerPrefetchAndMapsStates` 与 `testNativeCompactEntryCellRendersWithoutSwiftUIHostAndHandlesStepAndSheet`。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1152`）：
+  - **单元测试**（`iOS 27.1` 模拟器 `04780036-FD65-4893-BEC1-1401DD821C06`，`-parallel-testing-enabled NO`）：2 组共 **33/33 PASSED（`** TEST SUCCEEDED **`，0 失败）**——`VideoPlaybackOrderPolicyTests`（21/21，`testDetailCollectionViewHostVirtualizesTwentyRelatedItems` `0.063s`）、`VideoDetailTabSwipeNavigationTests`（12/12）。
+- **待设备验收**：Build `1152` 随后立即安装至真机 `RCe2027` 验收（进页 Push 跟手度、纯 UIKit 合集/分 P 卡片视觉与弹窗、以及首屏相关推荐封面命中速度）。
 
 ### 本轮更新（2026-12-25：修复简介页圆形操作按钮与数量角标、头像 `+` 徽章上下边缘被裁切问题，Build 1151）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1151`。

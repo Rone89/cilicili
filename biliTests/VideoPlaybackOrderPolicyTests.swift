@@ -791,6 +791,131 @@ final class VideoPlaybackOrderPolicyTests: XCTestCase {
         RunLoop.main.run(until: Date().addingTimeInterval(0.05))
         XCTAssertEqual(measuredHeight, VideoDetailActionStrip.Metrics.rowHeight, accuracy: 1)
     }
+    func testMoreMenuWatchLaterPolicySkipsEagerPrefetchAndMapsStates() {
+        XCTAssertFalse(VideoDetailMoreMenuWatchLaterPolicy.prefetchesOnAppear)
+        XCTAssertEqual(
+            VideoDetailMoreMenuWatchLaterPolicy.menuTitle(
+                isLoggedIn: false, isBusy: false, isLoading: false, effectiveAdded: nil),
+            "登录后使用稍后再看")
+        XCTAssertEqual(
+            VideoDetailMoreMenuWatchLaterPolicy.menuTitle(
+                isLoggedIn: true, isBusy: false, isLoading: false, effectiveAdded: nil),
+            "添加到稍后再看")
+        XCTAssertEqual(
+            VideoDetailMoreMenuWatchLaterPolicy.menuTitle(
+                isLoggedIn: true, isBusy: false, isLoading: false, effectiveAdded: true),
+            "从稍后再看移除")
+        XCTAssertEqual(
+            VideoDetailMoreMenuWatchLaterPolicy.systemImage(effectiveAdded: true), "clock.badge.checkmark")
+        XCTAssertEqual(VideoDetailMoreMenuWatchLaterPolicy.systemImage(effectiveAdded: nil), "clock")
+        XCTAssertEqual(VideoDetailRelatedStyle.initialSyncPrepareRowLimit, 6)
+        XCTAssertEqual(VideoDetailRelatedStyle.standardPrefetchArtworkLimit, 6)
+        XCTAssertEqual(VideoDetailRelatedStyle.compactPrefetchArtworkLimit, 3)
+    }
+    @MainActor func testNativeCompactEntryCellRendersWithoutSwiftUIHostAndHandlesStepAndSheet() {
+        let ep1 = VideoDetailCompactSelectionItem(
+            id: 1, displayTitle: "第一集", numberLabel: "第1集", durationText: "10:00", badgeText: nil,
+            coverURLString: nil, isSelected: true, isSelectable: true,
+            selectVideo: makeVideo(bvid: "BVSeason1", aid: 701, cid: 7001), sectionID: "s1")
+        let ep2 = VideoDetailCompactSelectionItem(
+            id: 2, displayTitle: "第二集", numberLabel: "第2集", durationText: "12:00", badgeText: nil,
+            coverURLString: nil, isSelected: false, isSelectable: true,
+            selectVideo: makeVideo(bvid: "BVSeason2", aid: 702, cid: 7002), sectionID: "s1")
+
+        var steppedItemID: Int?
+        var presentedSheetTitle: String?
+        let spec = VideoDetailNativeCompactEntrySpec(
+            sectionTitle: "合集", sheetTitle: "测试合集", countUnit: "集",
+            collectionTitle: "测试合集", items: [ep1, ep2],
+            accessibilityIdentifier: "video.detail.seasonMenu.compact",
+            selectItem: { item in steppedItemID = item.id })
+
+        let store = VideoDetailRelatedRenderStore()
+        store.update(
+            related: (1...12).map { makeVideo(bvid: "BVCompactRel\($0)", aid: 800 + $0, cid: 8000 + $0) },
+            state: .loaded, lastLoadTimedOut: false)
+
+        let dependencies = AppDependencies()
+        let runtimeSettings = VideoDetailRuntimeSettingsStore().snapshot
+        let cellEnvironment = VideoDetailDetailCellEnvironment(
+            dependencies: dependencies, libraryStore: dependencies.libraryStore, sessionStore: dependencies.sessionStore,
+            colorScheme: .light, appContentColorScheme: nil, appThemeTintColor: .blue, dynamicTypeSize: .large,
+            actionButtonStyle: .plain, showsActionCounts: true, videoCoverAspectRatio: .defaultValue,
+            standardHorizontalInset: 16, isDuoUnfoldedInnerDisplay: false, markRelatedVideoNavigation: nil,
+            openVideo: nil, prewarmVideoRoute: nil, openAppURL: nil, openVideoOwnerRoute: nil,
+            shouldAllowVideoRouteTap: { true }, commentContentOwnerMID: nil)
+        let context = VideoDetailDetailPageContext(
+            tab: .detail, layoutWidth: 390, topInset: 0, bottomInset: 20, minimumPlayerHeight: 0,
+            standardHorizontalInset: 16, topContentPadding: PlaybackDetailContentMetrics.topPadding, isActive: true,
+            mountsSecondaryContent: true, contentRevision: 1, tabSwipeDriver: nil, contentTapGuard: nil,
+            sheetDriver: nil, showsBottomEdgeEffect: false, showsTopEdgeEffect: false,
+            showsVerticalScrollIndicator: true, usesSheetChrome: false, scrollAdjustment: nil,
+            onScrollOffsetChange: nil, onScrollPhaseChange: nil)
+
+        let blocks = [
+            VideoDetailSummaryBlock(
+                id: .ugcSeason, estimatedHeight: 72, content: AnyView(EmptyView()), nativeCompactEntry: spec)
+        ]
+        let host = VideoDetailDetailCollectionViewHost(
+            store: store, detailBVID: "BVSeason1", usesPGCPlaceholderPresentation: false,
+            runtimeSettings: runtimeSettings, summaryBlocks: blocks,
+            cellEnvironment: cellEnvironment, context: context, retryRelated: {},
+            onPresentSelectionSheet: { payload in presentedSheetTitle = payload.sheetTitle })
+        let hostingController = UIHostingController(rootView: host)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 700))
+        window.rootViewController = hostingController
+        window.makeKeyAndVisible()
+        hostingController.view.frame = window.bounds
+        hostingController.view.setNeedsLayout()
+        hostingController.view.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.06))
+
+        func findCollectionView(in view: UIView) -> VideoDetailDetailCollectionView? {
+            if let collectionView = view as? VideoDetailDetailCollectionView { return collectionView }
+            for subview in view.subviews {
+                if let found = findCollectionView(in: subview) { return found }
+            }
+            return nil
+        }
+
+        guard let collectionView = findCollectionView(in: hostingController.view) else {
+            XCTFail("Expected VideoDetailDetailCollectionView")
+            return
+        }
+        collectionView.layoutIfNeeded()
+        guard
+            let entryCell = collectionView.cellForItem(at: IndexPath(item: 0, section: 0))
+                as? VideoDetailCompactEntryNativeCollectionViewCell
+        else {
+            XCTFail("Expected VideoDetailCompactEntryNativeCollectionViewCell")
+            return
+        }
+        XCTAssertGreaterThanOrEqual(entryCell.frame.height, 70)
+
+        func collectControls(in view: UIView) -> [UIControl] {
+            var result: [UIControl] = []
+            if let control = view as? UIControl { result.append(control) }
+            for sub in view.subviews { result.append(contentsOf: collectControls(in: sub)) }
+            return result
+        }
+        let controls = collectControls(in: entryCell.contentView)
+        guard
+            let cardTap = controls.first(where: { $0.accessibilityIdentifier == "video.detail.seasonMenu.compact" }),
+            let nextButton = controls.first(where: { $0.accessibilityLabel == "下一集" }),
+            let prevButton = controls.first(where: { $0.accessibilityLabel == "上一集" })
+        else {
+            XCTFail("Expected cardTap, prevButton, and nextButton controls")
+            return
+        }
+        XCTAssertFalse(prevButton.isEnabled)
+        XCTAssertTrue(nextButton.isEnabled)
+
+        cardTap.sendActions(for: .touchUpInside)
+        XCTAssertEqual(presentedSheetTitle, "测试合集")
+
+        nextButton.sendActions(for: .touchUpInside)
+        XCTAssertEqual(steppedItemID, 2)
+    }
     private func makeVideo(bvid: String, aid: Int, cid: Int, pages: [VideoPage]? = nil, ugcSeason: UgcSeason? = nil)
         -> VideoItem
     {

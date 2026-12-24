@@ -117,14 +117,20 @@ struct VideoDetailSummaryBlock {
     let estimatedHeight: CGFloat
     let content: AnyView
     let nativeInfo: VideoDetailNativeInfoSpec?
+    let nativeCompactEntry: VideoDetailNativeCompactEntrySpec?
+    let contentSignature: String?
     init(
         id: VideoDetailSummaryBlockID, estimatedHeight: CGFloat, content: AnyView,
-        nativeInfo: VideoDetailNativeInfoSpec? = nil
+        nativeInfo: VideoDetailNativeInfoSpec? = nil,
+        nativeCompactEntry: VideoDetailNativeCompactEntrySpec? = nil,
+        contentSignature: String? = nil
     ) {
         self.id = id
         self.estimatedHeight = estimatedHeight
         self.content = content
         self.nativeInfo = nativeInfo
+        self.nativeCompactEntry = nativeCompactEntry
+        self.contentSignature = contentSignature
     }
 }
 
@@ -218,6 +224,8 @@ private struct VideoDetailSplitActionsBlockView: View {
             descriptionStore: viewModel.descriptionRenderStore,
             defaultExpanded: runtimeSettings.defaultExpandDescriptionEnabled,
             commentTimestampJumpContext: viewModel.commentTimestampJumpContext)
+        let actionsSignature =
+            "actions:\(detail.aid ?? 0):\(runtimeSettings.showsNetworkDiagnosticsButton):\(Int(contentWidth.rounded())):\(onOpenDanmakuComposer != nil)"
         var blocks: [VideoDetailSummaryBlock] = [
             VideoDetailSummaryBlock(
                 id: .info, estimatedHeight: 92, content: AnyView(EmptyView()), nativeInfo: nativeInfoSpec),
@@ -232,7 +240,8 @@ private struct VideoDetailSplitActionsBlockView: View {
                         onOpenDanmakuComposer: onOpenDanmakuComposer
                     )
                     .padding(.horizontal, inset)
-                    .frame(width: layoutWidth, alignment: .leading))),
+                    .frame(width: layoutWidth, alignment: .leading)),
+                contentSignature: actionsSignature),
         ]
         if runtimeSettings.defaultExpandDescriptionEnabled {
             blocks.append(
@@ -248,35 +257,50 @@ private struct VideoDetailSplitActionsBlockView: View {
                     content: AnyView(
                         VideoDetailCompactEpisodePlaceholderCard()
                             .padding(.horizontal, inset)
-                            .frame(width: layoutWidth, alignment: .leading))))
+                            .frame(width: layoutWidth, alignment: .leading)),
+                    contentSignature: "pgcPlaceholder:\(Int(contentWidth.rounded()))"))
         } else {
             if let season = detail.ugcSeason, season.episodes.count > 1 {
+                let built = VideoDetailSelectionDataCache.ugcSeasonEntryData(season: season, detail: detail)
+                let resolvedTitle = season.displayTitle ?? "全部合集"
+                let seasonSpec = VideoDetailNativeCompactEntrySpec(
+                    sectionTitle: "合集", sheetTitle: resolvedTitle, countUnit: "集",
+                    collectionTitle: season.displayTitle, items: built.items, sections: built.sections,
+                    sheetItemsProvider: { [weak viewModel] in
+                        VideoDetailUgcSeasonSection.buildSelectionData(
+                            season: season, detail: detail,
+                            watchedProgressLookup: { bvid, duration in
+                                viewModel?.api.libraryStore.localCompletionRatio(for: bvid, fallbackDuration: duration)
+                            }
+                        ).items
+                    },
+                    accessibilityIdentifier: "video.detail.seasonMenu.compact",
+                    selectItem: { [weak viewModel] item in
+                        if let video = item.selectVideo { viewModel?.selectUgcSeasonEpisode(video) }
+                    })
                 blocks.append(
                     VideoDetailSummaryBlock(
-                        id: .ugcSeason, estimatedHeight: 74,
-                        content: AnyView(
-                            VideoDetailUgcSeasonSection(
-                                season: season, detail: detail,
-                                watchedProgressLookup: { [weak viewModel] bvid, duration in
-                                    viewModel?.api.libraryStore.localCompletionRatio(
-                                        for: bvid, fallbackDuration: duration)
-                                },
-                                selectEpisode: { [weak viewModel] in viewModel?.selectUgcSeasonEpisode($0) }
-                            )
-                            .padding(.horizontal, inset)
-                            .frame(width: layoutWidth, alignment: .leading))))
+                        id: .ugcSeason, estimatedHeight: 72, content: AnyView(EmptyView()),
+                        nativeCompactEntry: seasonSpec))
             }
-            if viewModel.playbackRenderStore.pageSelectorStore.shouldShowPageSelector {
+            let pageStore = viewModel.playbackRenderStore.pageSelectorStore
+            if pageStore.shouldShowPageSelector {
+                let items = VideoDetailSelectionDataCache.pageItems(
+                    pages: pageStore.pages, selectedCID: pageStore.selectedCID,
+                    fallbackCoverURL: pageStore.coverDisplay?.sourceCoverURL?.absoluteString)
+                let pageSpec = VideoDetailNativeCompactEntrySpec(
+                    sectionTitle: "分P", sheetTitle: "全部分P", countUnit: "P",
+                    items: items, accessibilityIdentifier: "video.detail.pageMenu.compact",
+                    pageSelectorStore: pageStore,
+                    selectItem: { [weak viewModel, weak pageStore] item in
+                        if let page = pageStore?.pages.first(where: { $0.cid == item.id }) {
+                            viewModel?.selectPage(page)
+                        }
+                    })
                 blocks.append(
                     VideoDetailSummaryBlock(
-                        id: .pageMenu, estimatedHeight: 74,
-                        content: AnyView(
-                            VideoDetailPageMenu(
-                                store: viewModel.playbackRenderStore.pageSelectorStore,
-                                selectPage: { [weak viewModel] in viewModel?.selectPage($0) }
-                            )
-                            .padding(.horizontal, inset)
-                            .frame(width: layoutWidth, alignment: .leading))))
+                        id: .pageMenu, estimatedHeight: 72, content: AnyView(EmptyView()),
+                        nativeCompactEntry: pageSpec))
             }
         }
         return blocks
@@ -299,11 +323,14 @@ private struct VideoDetailSplitActionsBlockView: View {
     @Environment(\.openAppURLAction) private var openAppURL
     @Environment(\.openVideoOwnerRouteAction) private var openVideoOwnerRoute
     @Environment(\.shouldAllowVideoRouteTap) private var shouldAllowVideoRouteTap
+    @Environment(\.videoDetailSplitColumnOverlay) private var splitOverlay
+    @Environment(\.appVideoSheetContext) private var videoSheetContext
     let viewModel: VideoDetailViewModel
     let runtimeSettings: VideoDetailRuntimeSettingsSnapshot
     let summaryBlocks: [VideoDetailSummaryBlock]
     let context: VideoDetailDetailPageContext
     let retryRelated: () async -> Void
+    @State private var presentedSelectionSheet: VideoDetailNativeSelectionSheetPayload?
     var body: some View {
         let cellEnvironment = VideoDetailDetailCellEnvironment(
             dependencies: dependencies, libraryStore: dependencies.libraryStore, sessionStore: dependencies.sessionStore,
@@ -314,11 +341,28 @@ private struct VideoDetailSplitActionsBlockView: View {
             markRelatedVideoNavigation: markRelatedVideoNavigation, openVideo: openVideo,
             prewarmVideoRoute: prewarmVideoRoute, openAppURL: openAppURL, openVideoOwnerRoute: openVideoOwnerRoute,
             shouldAllowVideoRouteTap: shouldAllowVideoRouteTap, commentContentOwnerMID: viewModel.detail.owner?.mid)
+        let sheetContext = splitOverlay?.videoSheetContext ?? videoSheetContext
         VideoDetailDetailCollectionViewHost(
             store: viewModel.relatedRenderStore, detailBVID: viewModel.detail.bvid,
             usesPGCPlaceholderPresentation: viewModel.detail.usesPGCPlaceholderPresentation,
             runtimeSettings: runtimeSettings, summaryBlocks: summaryBlocks, cellEnvironment: cellEnvironment,
-            context: context, retryRelated: retryRelated)
+            context: context, retryRelated: retryRelated,
+            onPresentSelectionSheet: { presentedSelectionSheet = $0 }
+        )
+        .appFullWidthVideoSheet(
+            item: $presentedSelectionSheet,
+            context: sheetContext,
+            kind: .mediumOrLarge,
+            anchorsToSplitPlayerColumn: true,
+            splitSelectionItemCount: { $0.items.count }
+        ) { payload in
+            VideoDetailCompactSelectionSheet(
+                sectionTitle: payload.sheetTitle,
+                searchCategoryTitle: payload.sectionTitle,
+                items: payload.items,
+                sections: payload.sections,
+                selectItem: payload.selectItem)
+        }
     }
 }
 
@@ -991,11 +1035,13 @@ private struct VideoDetailRelatedPreparedRow {
     let cellEnvironment: VideoDetailDetailCellEnvironment
     let context: VideoDetailDetailPageContext
     let retryRelated: () async -> Void
+    let onPresentSelectionSheet: ((VideoDetailNativeSelectionSheetPayload) -> Void)?
     init(
         store: VideoDetailRelatedRenderStore, detailBVID: String, usesPGCPlaceholderPresentation: Bool,
         runtimeSettings: VideoDetailRuntimeSettingsSnapshot, summaryBlocks: [VideoDetailSummaryBlock],
         cellEnvironment: VideoDetailDetailCellEnvironment, context: VideoDetailDetailPageContext,
-        retryRelated: @escaping () async -> Void
+        retryRelated: @escaping () async -> Void,
+        onPresentSelectionSheet: ((VideoDetailNativeSelectionSheetPayload) -> Void)? = nil
     ) {
         self.store = store
         self.detailBVID = detailBVID
@@ -1005,18 +1051,21 @@ private struct VideoDetailRelatedPreparedRow {
         self.cellEnvironment = cellEnvironment
         self.context = context
         self.retryRelated = retryRelated
+        self.onPresentSelectionSheet = onPresentSelectionSheet
     }
     init(
         store: VideoDetailRelatedRenderStore, detailBVID: String, usesPGCPlaceholderPresentation: Bool,
         runtimeSettings: VideoDetailRuntimeSettingsSnapshot, summaryContent: AnyView,
         cellEnvironment: VideoDetailDetailCellEnvironment, context: VideoDetailDetailPageContext,
-        retryRelated: @escaping () async -> Void
+        retryRelated: @escaping () async -> Void,
+        onPresentSelectionSheet: ((VideoDetailNativeSelectionSheetPayload) -> Void)? = nil
     ) {
         self.init(
             store: store, detailBVID: detailBVID, usesPGCPlaceholderPresentation: usesPGCPlaceholderPresentation,
             runtimeSettings: runtimeSettings,
             summaryBlocks: [VideoDetailSummaryBlock(id: .primary, estimatedHeight: 220, content: summaryContent)],
-            cellEnvironment: cellEnvironment, context: context, retryRelated: retryRelated)
+            cellEnvironment: cellEnvironment, context: context, retryRelated: retryRelated,
+            onPresentSelectionSheet: onPresentSelectionSheet)
     }
     func makeCoordinator() -> Coordinator { Coordinator(props: coordinatorProps) }
     func makeUIView(context: Context) -> VideoDetailDetailCollectionContainerView {
@@ -1043,7 +1092,7 @@ private struct VideoDetailRelatedPreparedRow {
         Coordinator.Props(
             store: store, detailBVID: detailBVID, usesPGCPlaceholderPresentation: usesPGCPlaceholderPresentation,
             runtimeSettings: runtimeSettings, summaryBlocks: summaryBlocks, cellEnvironment: cellEnvironment,
-            context: context, retryRelated: retryRelated)
+            context: context, retryRelated: retryRelated, onPresentSelectionSheet: onPresentSelectionSheet)
     }
 }
 
@@ -1073,6 +1122,7 @@ private struct VideoDetailRelatedPreparedRow {
             let cellEnvironment: VideoDetailDetailCellEnvironment
             let context: VideoDetailDetailPageContext
             let retryRelated: () async -> Void
+            let onPresentSelectionSheet: ((VideoDetailNativeSelectionSheetPayload) -> Void)?
         }
 
         private static func summaryReuseID(for blockID: VideoDetailSummaryBlockID) -> String {
@@ -1087,6 +1137,7 @@ private struct VideoDetailRelatedPreparedRow {
         }
         private static let nativeInfoCellReuseID = "detail.summary.nativeInfo.cell"
         private static let nativeExpandedDescriptionCellReuseID = "detail.summary.nativeExpandedDescription.cell"
+        private static let nativeCompactEntryCellReuseID = "detail.summary.nativeCompactEntry.cell"
         private static let headerCellReuseID = "detail.related.nativeHeader.cell"
         private static let relatedRowCellReuseID = "detail.related.nativeRow.cell"
         private static let placeholderCellReuseID = "detail.related.nativePlaceholder.cell"
@@ -1099,11 +1150,17 @@ private struct VideoDetailRelatedPreparedRow {
         private var storeCancellable: AnyCancellable?
         private var descriptionCancellable: AnyCancellable?
         private weak var subscribedDescriptionStore: VideoDetailDescriptionRenderStore?
+        private var pageSelectorCancellable: AnyCancellable?
+        private weak var subscribedPageSelectorStore: VideoDetailPageSelectorRenderStore?
         private var isNativeInfoExpanded = false
         private var lastNativeInfoVideoIdentity = ""
         private var cachedNativeInfoLayout: VideoDetailNativeInfoMeasuredLayout?
         private var cachedNativeExpandedDescriptionLayout: VideoDetailNativeExpandedDescriptionLayout?
+        private var cachedNativeCompactEntryLayouts: [VideoDetailSummaryBlockID: VideoDetailNativeCompactEntryLayout] = [:]
+        private var lastConfiguredSummarySignatures: [VideoDetailSummaryBlockID: String] = [:]
         private var prefetchTasksByID: [String: Task<Void, Never>] = [:]
+        private var deferredPrepareTask: Task<Void, Never>?
+        private var preparedRowsConfigKey: String = ""
         private var preloadTask: Task<Void, Never>?
         private let suppressionScopeID = UUID()
         private var lastScrollPhase: ScrollPhase = .idle
@@ -1242,6 +1299,26 @@ private struct VideoDetailRelatedPreparedRow {
             return layout
         }
 
+        private func recomputeNativeCompactEntryLayout(
+            for blockID: VideoDetailSummaryBlockID, width: CGFloat? = nil
+        ) -> VideoDetailNativeCompactEntryLayout? {
+            guard let spec = summaryBlocksByID[blockID]?.nativeCompactEntry
+                ?? props.summaryBlocks.first(where: { $0.id == blockID })?.nativeCompactEntry
+            else {
+                cachedNativeCompactEntryLayouts.removeValue(forKey: blockID)
+                return nil
+            }
+            let resolvedWidth = max(width ?? collectionView?.bounds.width ?? props.context.layoutWidth, 1)
+            let layout = VideoDetailNativeCompactEntryLayoutCalculator.measure(
+                spec: spec,
+                layoutWidth: resolvedWidth,
+                standardHorizontalInset: props.context.standardHorizontalInset,
+                contentSizeCategory: currentContentSizeCategory())
+            cachedNativeCompactEntryLayouts[blockID] = layout
+            measuredSummaryHeights[blockID] = layout.totalHeight
+            return layout
+        }
+
         private func resolvedSummaryHeight(for blockID: VideoDetailSummaryBlockID) -> CGFloat {
             if blockID == .info, currentNativeInfoSpec() != nil {
                 if let cached = cachedNativeInfoLayout, cached.totalHeight > 1 { return cached.totalHeight }
@@ -1251,6 +1328,12 @@ private struct VideoDetailRelatedPreparedRow {
                 if let cached = cachedNativeExpandedDescriptionLayout, cached.hasContent { return cached.totalHeight }
                 _ = recomputeNativeInfoLayout()
                 if let cached = cachedNativeExpandedDescriptionLayout, cached.hasContent { return cached.totalHeight }
+            }
+            if summaryBlocksByID[blockID]?.nativeCompactEntry != nil {
+                if let cached = cachedNativeCompactEntryLayouts[blockID], cached.totalHeight > 1 {
+                    return cached.totalHeight
+                }
+                if let measured = recomputeNativeCompactEntryLayout(for: blockID) { return measured.totalHeight }
             }
             if let measured = measuredSummaryHeights[blockID], measured > 1 { return measured }
             return summaryBlocksByID[blockID]?.estimatedHeight ?? 120
@@ -1350,9 +1433,53 @@ private struct VideoDetailRelatedPreparedRow {
             }
         }
 
-        private func rebuildPreparedRows(
-            from items: [VideoDetailRelatedDisplayItem], layout: VideoDetailRelatedListLayout, displayScale: CGFloat
-        ) {
+        private func makePreparedRow(
+            for item: VideoDetailRelatedDisplayItem, layout: VideoDetailRelatedListLayout, displayScale: CGFloat,
+            typography: VideoDetailRelatedTypographyCache, maxPixels: Int, targetPixelSize: Int,
+            textWidth: CGFloat, badgeMaxWidth: CGFloat,
+            titleAttributes: [NSAttributedString.Key: Any], badgeAttributes: [NSAttributedString.Key: Any]
+        ) -> VideoDetailRelatedPreparedRow {
+            let display = item.display
+            let statsText = VideoCompactRelatedMetadataFormatter.relatedStatsText(
+                viewText: display.viewText, publishTimeText: display.publishTimeText)
+            let durationText = display.durationText.trimmingCharacters(in: .whitespacesAndNewlines)
+            let hasDuration = !durationText.isEmpty && durationText != "-"
+            let primaryURL = display.coverThumbnailURL(
+                fitting: layout.coverSize, scale: displayScale, maximumPixelLength: maxPixels)
+            let fallbackURL = display.sourceCoverURL
+            let requestKey = "\(primaryURL?.absoluteString ?? fallbackURL?.absoluteString ?? "")|\(targetPixelSize)"
+
+            let titleRect = (display.title as NSString).boundingRect(
+                with: CGSize(width: textWidth, height: CGFloat.greatestFiniteMagnitude),
+                options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: titleAttributes, context: nil)
+            let titleHeight = min(
+                max(ceil(titleRect.height), ceil(typography.titleFont.lineHeight)), typography.titleMaxTwoLineHeight)
+
+            let badgeW: CGFloat
+            let badgeH: CGFloat
+            if hasDuration {
+                let badgeRect = (durationText as NSString).boundingRect(
+                    with: CGSize(width: badgeMaxWidth, height: 24),
+                    options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: badgeAttributes, context: nil)
+                badgeW = ceil(badgeRect.width) + 10
+                badgeH = ceil(badgeRect.height) + 4
+            } else {
+                badgeW = 0
+                badgeH = 0
+            }
+
+            return VideoDetailRelatedPreparedRow(
+                item: item, statsText: statsText, durationText: durationText, hasDuration: hasDuration,
+                primaryURL: primaryURL, fallbackURL: fallbackURL, targetPixelSize: targetPixelSize,
+                requestKey: requestKey, titleHeight: titleHeight,
+                durationBadgeWidth: badgeW, durationBadgeHeight: badgeH)
+        }
+
+        private func preparedRow(
+            for id: String, layout: VideoDetailRelatedListLayout, displayScale: CGFloat
+        ) -> VideoDetailRelatedPreparedRow? {
+            if let cached = preparedRowsByID[id] { return cached }
+            guard let item = itemsByID[id] else { return nil }
             let typography = currentTypographyCache()
             let prefersConservative = PlaybackEnvironment.current.shouldPreferConservativePlayback
             let maxPixels =
@@ -1363,46 +1490,80 @@ private struct VideoDetailRelatedPreparedRow {
                 fitting: layout.coverSize, scale: displayScale, maximumPixelLength: maxPixels)
             let textWidth = max(layout.itemWidth - layout.coverSize.width - 12, 1)
             let badgeMaxWidth = max(layout.coverSize.width - 14, 1)
+            let row = makePreparedRow(
+                for: item, layout: layout, displayScale: displayScale, typography: typography, maxPixels: maxPixels,
+                targetPixelSize: targetPixelSize, textWidth: textWidth, badgeMaxWidth: badgeMaxWidth,
+                titleAttributes: [.font: typography.titleFont], badgeAttributes: [.font: typography.badgeFont])
+            preparedRowsByID[id] = row
+            return row
+        }
+
+        private func rebuildPreparedRows(
+            from items: [VideoDetailRelatedDisplayItem], layout: VideoDetailRelatedListLayout, displayScale: CGFloat
+        ) {
+            deferredPrepareTask?.cancel()
+            deferredPrepareTask = nil
+
+            let typography = currentTypographyCache()
+            let prefersConservative = PlaybackEnvironment.current.shouldPreferConservativePlayback
+            let maxPixels =
+                prefersConservative
+                ? VideoDetailRelatedStyle.conservativeCoverMaximumPixelLength
+                : VideoDetailRelatedStyle.standardCoverMaximumPixelLength
+            let targetPixelSize = String.biliThumbnailMaxPixelSide(
+                fitting: layout.coverSize, scale: displayScale, maximumPixelLength: maxPixels)
+            let textWidth = max(layout.itemWidth - layout.coverSize.width - 12, 1)
+            let badgeMaxWidth = max(layout.coverSize.width - 14, 1)
+            let configKey =
+                "\(Int(textWidth.rounded()))|\(Int(layout.coverSize.width.rounded()))|\(Int(displayScale.rounded()))|\(typography.contentSizeCategory.rawValue)|\(prefersConservative)"
+            let canReuseExisting = preparedRowsConfigKey == configKey
+            preparedRowsConfigKey = configKey
+
             let titleAttributes: [NSAttributedString.Key: Any] = [.font: typography.titleFont]
             let badgeAttributes: [NSAttributedString.Key: Any] = [.font: typography.badgeFont]
 
             var next = Dictionary<String, VideoDetailRelatedPreparedRow>(minimumCapacity: items.count)
-            for item in items {
-                let display = item.display
-                let statsText = VideoCompactRelatedMetadataFormatter.relatedStatsText(
-                    viewText: display.viewText, publishTimeText: display.publishTimeText)
-                let durationText = display.durationText.trimmingCharacters(in: .whitespacesAndNewlines)
-                let hasDuration = !durationText.isEmpty && durationText != "-"
-                let primaryURL = display.coverThumbnailURL(
-                    fitting: layout.coverSize, scale: displayScale, maximumPixelLength: maxPixels)
-                let fallbackURL = display.sourceCoverURL
-                let requestKey = "\(primaryURL?.absoluteString ?? fallbackURL?.absoluteString ?? "")|\(targetPixelSize)"
+            var deferredItems: [VideoDetailRelatedDisplayItem] = []
+            let syncLimit = VideoDetailRelatedStyle.initialSyncPrepareRowLimit
 
-                let titleRect = (display.title as NSString).boundingRect(
-                    with: CGSize(width: textWidth, height: CGFloat.greatestFiniteMagnitude),
-                    options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: titleAttributes, context: nil)
-                let titleHeight = min(max(ceil(titleRect.height), ceil(typography.titleFont.lineHeight)), typography.titleMaxTwoLineHeight)
-
-                let badgeW: CGFloat
-                let badgeH: CGFloat
-                if hasDuration {
-                    let badgeRect = (durationText as NSString).boundingRect(
-                        with: CGSize(width: badgeMaxWidth, height: 24),
-                        options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: badgeAttributes, context: nil)
-                    badgeW = ceil(badgeRect.width) + 10
-                    badgeH = ceil(badgeRect.height) + 4
-                } else {
-                    badgeW = 0
-                    badgeH = 0
+            for (index, item) in items.enumerated() {
+                if canReuseExisting, let existing = preparedRowsByID[item.id], existing.item == item {
+                    next[item.id] = existing
+                    continue
                 }
-
-                next[item.id] = VideoDetailRelatedPreparedRow(
-                    item: item, statsText: statsText, durationText: durationText, hasDuration: hasDuration,
-                    primaryURL: primaryURL, fallbackURL: fallbackURL, targetPixelSize: targetPixelSize,
-                    requestKey: requestKey, titleHeight: titleHeight,
-                    durationBadgeWidth: badgeW, durationBadgeHeight: badgeH)
+                if index < syncLimit {
+                    next[item.id] = makePreparedRow(
+                        for: item, layout: layout, displayScale: displayScale, typography: typography,
+                        maxPixels: maxPixels, targetPixelSize: targetPixelSize, textWidth: textWidth,
+                        badgeMaxWidth: badgeMaxWidth, titleAttributes: titleAttributes,
+                        badgeAttributes: badgeAttributes)
+                } else {
+                    deferredItems.append(item)
+                }
             }
             preparedRowsByID = next
+
+            guard !deferredItems.isEmpty else { return }
+            let expectedConfigKey = configKey
+            deferredPrepareTask = Task(priority: .utility) { @MainActor [weak self] in
+                await Task.yield()
+                guard let self, !Task.isCancelled, self.preparedRowsConfigKey == expectedConfigKey else { return }
+                let chunkSize = 4
+                for (offset, item) in deferredItems.enumerated() {
+                    if Task.isCancelled || self.preparedRowsConfigKey != expectedConfigKey { return }
+                    if self.preparedRowsByID[item.id] == nil {
+                        self.preparedRowsByID[item.id] = self.makePreparedRow(
+                            for: item, layout: layout, displayScale: displayScale, typography: typography,
+                            maxPixels: maxPixels, targetPixelSize: targetPixelSize, textWidth: textWidth,
+                            badgeMaxWidth: badgeMaxWidth, titleAttributes: titleAttributes,
+                            badgeAttributes: badgeAttributes)
+                    }
+                    if (offset + 1) % chunkSize == 0 {
+                        await Task.yield()
+                    }
+                }
+                self.deferredPrepareTask = nil
+            }
         }
 
         private func handleSummaryMeasuredHeight(_ height: CGFloat, for blockID: VideoDetailSummaryBlockID) {
@@ -1578,6 +1739,9 @@ private struct VideoDetailRelatedPreparedRow {
                 VideoDetailExpandedDescriptionCollectionViewCell.self,
                 forCellWithReuseIdentifier: Self.nativeExpandedDescriptionCellReuseID)
             view.register(
+                VideoDetailCompactEntryNativeCollectionViewCell.self,
+                forCellWithReuseIdentifier: Self.nativeCompactEntryCellReuseID)
+            view.register(
                 VideoDetailRelatedHeaderCollectionViewCell.self, forCellWithReuseIdentifier: Self.headerCellReuseID)
             view.register(
                 VideoDetailRelatedNativeCollectionViewCell.self,
@@ -1627,6 +1791,11 @@ private struct VideoDetailRelatedPreparedRow {
             descriptionCancellable?.cancel()
             descriptionCancellable = nil
             subscribedDescriptionStore = nil
+            pageSelectorCancellable?.cancel()
+            pageSelectorCancellable = nil
+            subscribedPageSelectorStore = nil
+            deferredPrepareTask?.cancel()
+            deferredPrepareTask = nil
             cancelAllPrefetchTasks()
             preloadTask?.cancel()
             preloadTask = nil
@@ -1653,12 +1822,17 @@ private struct VideoDetailRelatedPreparedRow {
 
             if previousProps.detailBVID != props.detailBVID {
                 cancelAllPrefetchTasks()
+                deferredPrepareTask?.cancel()
+                deferredPrepareTask = nil
+                preparedRowsConfigKey = ""
                 preloadTask?.cancel()
                 preloadTask = nil
                 preloadState.reset()
                 measuredSummaryHeights.removeAll()
                 cachedNativeInfoLayout = nil
                 cachedNativeExpandedDescriptionLayout = nil
+                cachedNativeCompactEntryLayouts.removeAll()
+                lastConfiguredSummarySignatures.removeAll()
                 pendingSummaryHeightAnimated = false
                 if let spec = props.summaryBlocks.first(where: { $0.id == .info })?.nativeInfo {
                     isNativeInfoExpanded = spec.defaultExpanded
@@ -1676,6 +1850,7 @@ private struct VideoDetailRelatedPreparedRow {
                 subscribeToStore()
             }
             subscribeToDescriptionStoreIfNeeded()
+            subscribeToPageSelectorStoreIfNeeded()
 
             guard let collectionView else { return }
             collectionView.showsVerticalScrollIndicator = props.context.showsVerticalScrollIndicator
@@ -1748,6 +1923,42 @@ private struct VideoDetailRelatedPreparedRow {
                 Task { @MainActor in self?.scheduleSnapshotRefresh() }
             }
             subscribeToDescriptionStoreIfNeeded()
+            subscribeToPageSelectorStoreIfNeeded()
+        }
+
+        private func subscribeToPageSelectorStoreIfNeeded() {
+            let store =
+                summaryBlocksByID[.pageMenu]?.nativeCompactEntry?.pageSelectorStore
+                ?? props.summaryBlocks.first(where: { $0.id == .pageMenu })?.nativeCompactEntry?.pageSelectorStore
+            guard let store else {
+                pageSelectorCancellable?.cancel()
+                pageSelectorCancellable = nil
+                subscribedPageSelectorStore = nil
+                return
+            }
+            guard subscribedPageSelectorStore !== store else { return }
+            subscribedPageSelectorStore = store
+            pageSelectorCancellable?.cancel()
+            pageSelectorCancellable = store.objectWillChange.sink { [weak self] _ in
+                Task { @MainActor in self?.applyNativeCompactEntryUpdate(for: .pageMenu) }
+            }
+        }
+
+        private func applyNativeCompactEntryUpdate(for blockID: VideoDetailSummaryBlockID) {
+            guard let collectionView, let spec = summaryBlocksByID[blockID]?.nativeCompactEntry else { return }
+            guard let layout = recomputeNativeCompactEntryLayout(for: blockID, width: collectionView.bounds.width)
+            else { return }
+            if let indexPath = dataSource?.indexPath(for: .summaryBlock(blockID)),
+                let cell = collectionView.cellForItem(at: indexPath)
+                    as? VideoDetailCompactEntryNativeCollectionViewCell
+            {
+                cell.configure(
+                    layout: layout,
+                    onOpenSheet: { [weak self] in
+                        self?.props.onPresentSelectionSheet?(spec.makeSheetPayload())
+                    },
+                    onStepItem: spec.selectItem)
+            }
         }
 
         private func subscribeToDescriptionStoreIfNeeded() {
@@ -1821,9 +2032,21 @@ private struct VideoDetailRelatedPreparedRow {
                     applyNativeInfoStoreUpdate()
                     continue
                 }
+                if block.nativeCompactEntry != nil {
+                    applyNativeCompactEntryUpdate(for: block.id)
+                    continue
+                }
                 guard let cell = collectionView.cellForItem(at: indexPath) as? VideoDetailSummaryCollectionViewCell
                 else { continue }
                 let blockID = block.id
+                if let signature = block.contentSignature, lastConfiguredSummarySignatures[blockID] == signature {
+                    continue
+                }
+                if let signature = block.contentSignature {
+                    lastConfiguredSummarySignatures[blockID] = signature
+                } else {
+                    lastConfiguredSummarySignatures.removeValue(forKey: blockID)
+                }
                 cell.configure(
                     rootView: AnyView(
                         block.content
@@ -1858,7 +2081,14 @@ private struct VideoDetailRelatedPreparedRow {
             }
 
             summaryBlocksByID = Dictionary(uniqueKeysWithValues: props.summaryBlocks.map { ($0.id, $0) })
+            if reloadAll {
+                lastConfiguredSummarySignatures.removeAll()
+                cachedNativeCompactEntryLayouts.removeAll()
+            }
             _ = recomputeNativeInfoLayout(forWidth: collectionView.bounds.width)
+            for block in props.summaryBlocks where block.nativeCompactEntry != nil {
+                _ = recomputeNativeCompactEntryLayout(for: block.id, width: collectionView.bounds.width)
+            }
             let summaryBlockIDs = props.summaryBlocks.compactMap { block -> VideoDetailSummaryBlockID? in
                 if block.id == .expandedDescription, block.nativeInfo != nil {
                     return cachedNativeExpandedDescriptionLayout?.hasContent == true ? .expandedDescription : nil
@@ -1958,11 +2188,31 @@ private struct VideoDetailRelatedPreparedRow {
                     }
                     return cell
                 }
+                if let block = summaryBlocksByID[blockID], let spec = block.nativeCompactEntry {
+                    let cell =
+                        collectionView.dequeueReusableCell(
+                            withReuseIdentifier: Self.nativeCompactEntryCellReuseID, for: indexPath)
+                        as! VideoDetailCompactEntryNativeCollectionViewCell
+                    if let layout = cachedNativeCompactEntryLayouts[blockID]
+                        ?? recomputeNativeCompactEntryLayout(for: blockID, width: collectionView.bounds.width)
+                    {
+                        cell.configure(
+                            layout: layout,
+                            onOpenSheet: { [weak self] in
+                                self?.props.onPresentSelectionSheet?(spec.makeSheetPayload())
+                            },
+                            onStepItem: spec.selectItem)
+                    }
+                    return cell
+                }
                 let cell =
                     collectionView.dequeueReusableCell(
                         withReuseIdentifier: Self.summaryReuseID(for: blockID), for: indexPath)
                     as! VideoDetailSummaryCollectionViewCell
                 if let block = summaryBlocksByID[blockID] {
+                    if let signature = block.contentSignature {
+                        lastConfiguredSummarySignatures[blockID] = signature
+                    }
                     cell.configure(
                         rootView: AnyView(
                             block.content
@@ -1988,11 +2238,11 @@ private struct VideoDetailRelatedPreparedRow {
                     collectionView.dequeueReusableCell(
                         withReuseIdentifier: Self.relatedRowCellReuseID, for: indexPath)
                     as! VideoDetailRelatedNativeCollectionViewCell
-                if let prepared = preparedRowsByID[id] {
+                let displayScale = collectionView.traitCollection.displayScale > 0
+                    ? collectionView.traitCollection.displayScale : 3
+                if let prepared = preparedRow(for: id, layout: relatedLayout, displayScale: displayScale) {
                     let isLastItem = orderedRelatedIDs.last == id
                     let showsDivider = relatedLayout.columnCount == 1 && !isLastItem
-                    let displayScale = collectionView.traitCollection.displayScale > 0
-                        ? collectionView.traitCollection.displayScale : 3
                     cell.configure(
                         prepared: prepared, layout: relatedLayout, showsDivider: showsDivider,
                         typography: currentTypographyCache(), displayScale: displayScale)
@@ -2163,10 +2413,11 @@ private struct VideoDetailRelatedPreparedRow {
                 ? collectionView.traitCollection.displayScale : 3
             let memoryStore = RemoteImageDecodedMemoryStore.shared
 
+            let relatedLayout = currentRelatedLayout(forWidth: collectionView.bounds.width)
             for indexPath in indexPaths {
                 guard case .relatedVideo(let id) = dataSource.itemIdentifier(for: indexPath),
                     prefetchTasksByID[id] == nil,
-                    let prepared = preparedRowsByID[id]
+                    let prepared = preparedRow(for: id, layout: relatedLayout, displayScale: displayScale)
                 else { continue }
                 if let primaryURL = prepared.primaryURL,
                     memoryStore.image(
