@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1145`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1146`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,17 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-25：修复简介页展开简介闪烁、展开按钮位移与无过渡动画问题，Build 1146）
+- **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1146`。
+- **真机实测问题（Build 1145，`RCe2027`）**：点击展开视频简介时，因 `VideoDetailSummaryCollectionViewCell` 未强制顶部对齐，内容瞬间变高超出旧 Cell 高度时被 SwiftUI 默认垂直居中向上顶出（导致标题与展开按钮位移和闪烁），随后 `handleSummaryMeasuredHeight` 以 `UIView.performWithoutAnimation { invalidateLayout() }` 无动画硬切高度。
+- **已实现改动**（`bili/Sources/Features/VideoDetail/VideoDetailRelatedCollectionViewHost.swift`）：
+  1. 在 `VideoDetailSummaryCollectionViewCell` 中开启 `contentView.clipsToBounds = true`，并在测量后的 `rootView` 外层包裹 `.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)`，将标题与展开按钮死死钉在顶部 `y = 0`，展开内容平滑向下揭开不遮挡下方操作行。
+  2. 在 `handleSummaryMeasuredHeight` 中区分首次进页静默对齐与后续交互变化：首次测量仍静默对齐不晃屏；交互展开/收起时（且未开启减弱动态效果）使用 `UIView.animate(withDuration: 0.24, usingSpringWithDamping: 0.94) + collectionView.performBatchUpdates(nil)` 与 SwiftUI `.snappy(duration: 0.22)` 同步平滑推动下方操作行与相关推荐。
+  3. 切换 `detailBVID` 时清理 `measuredSummaryHeights` 与 `pendingSummaryHeightAnimated`，避免新视频进页误触发高度动画。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1146`）：
+  - **单元测试**（`iOS 27.1` 模拟器 `04780036-FD65-4893-BEC1-1401DD821C06`，`-parallel-testing-enabled NO`）：2 组共 **28/28 PASSED（`** TEST SUCCEEDED **`，0 失败）**——`VideoPlaybackOrderPolicyTests`（16/16）、`VideoDetailTabSwipeNavigationTests`（12/12）。
+- **待设备验收**：Build `1146` 尚未安装至真机 `RCe2027` 实测展开/收起简介的平滑过渡与按钮零位移表现（Build `1145` 已安装验收并暴露本问题）。
 
 ### 本轮更新（2026-12-25：修复简介页/评论页顶部或底部橡皮筋回弹过程中点击屏幕导致页面跳动的问题，Build 1145）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1145`。

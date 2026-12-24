@@ -443,16 +443,19 @@ private func monospacedDigitUIFont(from font: UIFont) -> UIFont {
         super.init(frame: frame)
         backgroundColor = .clear
         contentView.backgroundColor = .clear
+        contentView.clipsToBounds = true
     }
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     func configure(rootView: AnyView, onMeasuredHeightChange: @escaping (CGFloat) -> Void) {
         let measuredRoot = AnyView(
-            rootView.onGeometryChange(for: CGFloat.self) { proxy in
-                ceil(proxy.size.height)
-            } action: { _, newHeight in
-                guard newHeight.isFinite, newHeight > 1 else { return }
-                onMeasuredHeightChange(newHeight)
-            })
+            rootView
+                .onGeometryChange(for: CGFloat.self) { proxy in
+                    ceil(proxy.size.height)
+                } action: { _, newHeight in
+                    guard newHeight.isFinite, newHeight > 1 else { return }
+                    onMeasuredHeightChange(newHeight)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading))
         if let hostingController {
             hostingController.rootView = measuredRoot
             return
@@ -1056,6 +1059,7 @@ private let videoDetailRelatedPlaceholderFillColor = UIColor(Color(.tertiarySyst
         private var summaryBlocksByID: [VideoDetailSummaryBlockID: VideoDetailSummaryBlock] = [:]
         private var measuredSummaryHeights: [VideoDetailSummaryBlockID: CGFloat] = [:]
         private var summaryHeightUpdateScheduled = false
+        private var pendingSummaryHeightAnimated = false
         private var typographyCache: VideoDetailRelatedTypographyCache?
         private var appliedTopInset: CGFloat = 0
         private var appliedScrollAdjustmentToken: Int?
@@ -1129,19 +1133,37 @@ private let videoDetailRelatedPlaceholderFillColor = UIColor(Color(.tertiarySyst
         }
 
         private func handleSummaryMeasuredHeight(_ height: CGFloat, for blockID: VideoDetailSummaryBlockID) {
+            let hadPreviousMeasurement = measuredSummaryHeights[blockID] != nil
             let current = measuredSummaryHeights[blockID] ?? summaryBlocksByID[blockID]?.estimatedHeight ?? 120
             guard abs(height - current) > 0.5 else { return }
             measuredSummaryHeights[blockID] = height
+            let shouldAnimate =
+                hadPreviousMeasurement && !isUpdatingView && !UIAccessibility.isReduceMotionEnabled
+            if shouldAnimate {
+                pendingSummaryHeightAnimated = true
+            }
             guard !summaryHeightUpdateScheduled else { return }
             summaryHeightUpdateScheduled = true
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
+                let animate = self.pendingSummaryHeightAnimated
                 self.summaryHeightUpdateScheduled = false
+                self.pendingSummaryHeightAnimated = false
                 guard let collectionView = self.collectionView else { return }
                 guard !collectionView.isTracking && !collectionView.isDecelerating else { return }
-                UIView.performWithoutAnimation {
-                    collectionView.collectionViewLayout.invalidateLayout()
-                    collectionView.layoutIfNeeded()
+                if animate {
+                    UIView.animate(
+                        withDuration: 0.24, delay: 0, usingSpringWithDamping: 0.94, initialSpringVelocity: 0,
+                        options: [.beginFromCurrentState, .allowUserInteraction]
+                    ) {
+                        collectionView.performBatchUpdates(nil)
+                        collectionView.layoutIfNeeded()
+                    }
+                } else {
+                    UIView.performWithoutAnimation {
+                        collectionView.collectionViewLayout.invalidateLayout()
+                        collectionView.layoutIfNeeded()
+                    }
                 }
                 self.updateBottomInset(in: collectionView)
             }
@@ -1343,6 +1365,8 @@ private let videoDetailRelatedPlaceholderFillColor = UIColor(Color(.tertiarySyst
                 preloadTask?.cancel()
                 preloadTask = nil
                 preloadState.reset()
+                measuredSummaryHeights.removeAll()
+                pendingSummaryHeightAnimated = false
             }
             if previousProps.store !== props.store {
                 subscribeToStore()
