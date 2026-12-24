@@ -575,6 +575,101 @@ final class VideoPlaybackOrderPolicyTests: XCTestCase {
             VideoDetailDetailCollectionView.shouldStopDecelerationOnTouch(
                 contentOffsetY: 0, minOffsetY: 0, maxOffsetY: 900, isDecelerating: true))
     }
+    @MainActor func testNativeInfoCellExpandsAndCollapsesWithoutSwiftUIHost() {
+        let descriptionStore = VideoDetailDescriptionRenderStore()
+        var snapshot = VideoDetailDescriptionRenderSnapshot()
+        snapshot.videoIdentity = "BVNativeInfo1"
+        snapshot.bvidText = "BVNativeInfo1"
+        snapshot.titleText = "纯 UIKit 顶部标题与展开简介测试标题：验证展开与收起动画零闪烁"
+        snapshot.descriptionText = "第一行简介内容 01:23 跳转测试\n第二行简介内容\n第三行简介内容\n第四行简介内容"
+        snapshot.viewCountText = "12.3万"
+        snapshot.danmakuCountText = "456"
+        snapshot.publishDateText = "2026-12-25"
+        snapshot.hasResolvedDetailMetadata = true
+        snapshot.isChargingExclusive = true
+        descriptionStore.update(snapshot)
+
+        let relatedStore = VideoDetailRelatedRenderStore()
+        relatedStore.update(
+            related: (1...4).map { makeVideo(bvid: "BVNativeRel\($0)", aid: 500 + $0, cid: 5000 + $0) },
+            state: .loaded, lastLoadTimedOut: false)
+
+        let dependencies = AppDependencies()
+        let runtimeSettings = VideoDetailRuntimeSettingsStore().snapshot
+        let cellEnvironment = VideoDetailDetailCellEnvironment(
+            dependencies: dependencies, libraryStore: dependencies.libraryStore, sessionStore: dependencies.sessionStore,
+            colorScheme: .dark, appContentColorScheme: .dark, appThemeTintColor: .blue, dynamicTypeSize: .large,
+            actionButtonStyle: .plain, showsActionCounts: true, videoCoverAspectRatio: .defaultValue,
+            standardHorizontalInset: 16, isDuoUnfoldedInnerDisplay: false, markRelatedVideoNavigation: nil,
+            openVideo: nil, prewarmVideoRoute: nil, openAppURL: nil, openVideoOwnerRoute: nil,
+            shouldAllowVideoRouteTap: { true }, commentContentOwnerMID: nil)
+        let context = VideoDetailDetailPageContext(
+            tab: .detail, layoutWidth: 390, topInset: 0, bottomInset: 20, minimumPlayerHeight: 0,
+            standardHorizontalInset: 16, topContentPadding: 12, isActive: true, mountsSecondaryContent: true,
+            contentRevision: 1, tabSwipeDriver: nil, contentTapGuard: nil, sheetDriver: nil,
+            showsBottomEdgeEffect: false, showsTopEdgeEffect: false, showsVerticalScrollIndicator: true,
+            usesSheetChrome: false, scrollAdjustment: nil, onScrollOffsetChange: nil, onScrollPhaseChange: nil)
+
+        let blocks = [
+            VideoDetailSummaryBlock(
+                id: .info, estimatedHeight: 92, content: AnyView(EmptyView()),
+                nativeInfo: VideoDetailNativeInfoSpec(
+                    descriptionStore: descriptionStore, defaultExpanded: false, commentTimestampJumpContext: nil)),
+            VideoDetailSummaryBlock(id: .actions, estimatedHeight: 62, content: AnyView(Color.clear.frame(height: 62))),
+        ]
+        let host = VideoDetailDetailCollectionViewHost(
+            store: relatedStore, detailBVID: "BVNativeInfo1", usesPGCPlaceholderPresentation: false,
+            runtimeSettings: runtimeSettings, summaryBlocks: blocks,
+            cellEnvironment: cellEnvironment, context: context, retryRelated: {})
+        let hostingController = UIHostingController(rootView: host)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 700))
+        window.rootViewController = hostingController
+        window.makeKeyAndVisible()
+        hostingController.view.frame = window.bounds
+        hostingController.view.setNeedsLayout()
+        hostingController.view.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+
+        func findCollectionView(in view: UIView) -> VideoDetailDetailCollectionView? {
+            if let collectionView = view as? VideoDetailDetailCollectionView { return collectionView }
+            for subview in view.subviews {
+                if let found = findCollectionView(in: subview) { return found }
+            }
+            return nil
+        }
+
+        guard let collectionView = findCollectionView(in: hostingController.view) else {
+            XCTFail("Expected VideoDetailDetailCollectionView")
+            return
+        }
+        collectionView.layoutIfNeeded()
+        let infoIndexPath = IndexPath(item: 0, section: 0)
+        guard let infoCell = collectionView.cellForItem(at: infoIndexPath) as? VideoDetailInfoNativeCollectionViewCell else {
+            XCTFail("Expected VideoDetailInfoNativeCollectionViewCell")
+            return
+        }
+        let collapsedFrame = infoCell.frame
+        XCTAssertEqual(collapsedFrame.minY, 12, accuracy: 2)
+        XCTAssertGreaterThan(collapsedFrame.height, 44)
+
+        guard let toggleControl = infoCell.contentView.subviews.first(where: { $0 is UIControl }) as? UIControl else {
+            XCTFail("Expected header toggle UIControl")
+            return
+        }
+        toggleControl.sendActions(for: .touchUpInside)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        collectionView.layoutIfNeeded()
+        let expandedFrame = collectionView.cellForItem(at: infoIndexPath)?.frame ?? .zero
+        XCTAssertEqual(expandedFrame.minY, 12, accuracy: 2)
+        XCTAssertGreaterThan(expandedFrame.height, collapsedFrame.height + 60)
+
+        toggleControl.sendActions(for: .touchUpInside)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        collectionView.layoutIfNeeded()
+        let recollapsedFrame = collectionView.cellForItem(at: infoIndexPath)?.frame ?? .zero
+        XCTAssertEqual(recollapsedFrame.minY, 12, accuracy: 2)
+        XCTAssertEqual(recollapsedFrame.height, collapsedFrame.height, accuracy: 2)
+    }
     private func makeVideo(bvid: String, aid: Int, cid: Int, pages: [VideoPage]? = nil, ugcSeason: UgcSeason? = nil)
         -> VideoItem
     {

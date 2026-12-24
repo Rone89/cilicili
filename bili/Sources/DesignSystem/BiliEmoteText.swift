@@ -318,6 +318,17 @@ struct BiliLinkedText: View {
         self.lineLimit = lineLimit
         self.lineSpacing = lineSpacing
     }
+    static func cachedAttributedString(for input: BiliEmoteRenderInput) -> NSAttributedString {
+        let key = input.cacheKey
+        if let cached = BiliAttributedEmoteLabel.sharedRenderCache.result(for: key) {
+            return cached.attributedString
+        }
+        let rendered = input.render(baseCacheKey: key)
+        if rendered.missingImageURLs.isEmpty {
+            BiliAttributedEmoteLabel.sharedRenderCache.set(rendered, for: key)
+        }
+        return rendered.attributedString
+    }
     var body: some View {
         BiliAttributedEmoteLabel(
             input: BiliEmoteRenderInput(
@@ -344,7 +355,7 @@ private struct BiliAttributedEmoteLabel: UIViewRepresentable {
     var onEmoteTap: ((BiliEmotePreviewItem) -> Void)? = nil
     let onNonLinkTap: (() -> Void)?
     var onExpand: (() -> Void)? = nil
-    private static let sharedRenderCache = BiliEmoteRenderCache()
+    fileprivate static let sharedRenderCache = BiliEmoteRenderCache()
     static func clearRenderCache() { sharedRenderCache.clear() }
     func makeCoordinator() -> Coordinator { Coordinator() }
     func makeUIView(context: Context) -> BiliInteractiveAttributedLabel {

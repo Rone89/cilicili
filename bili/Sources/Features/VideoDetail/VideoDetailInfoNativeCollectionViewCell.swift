@@ -1,0 +1,508 @@
+import SwiftUI
+import UIKit
+
+struct VideoDetailNativeInfoSpec {
+    let descriptionStore: VideoDetailDescriptionRenderStore
+    let defaultExpanded: Bool
+    let commentTimestampJumpContext: CommentTimestampJumpContext?
+}
+
+struct VideoDetailNativeInfoMeasuredLayout {
+    let totalHeight: CGFloat
+    let inset: CGFloat
+    let contentWidth: CGFloat
+    let isResolved: Bool
+    let isExpanded: Bool
+    let canToggle: Bool
+    let titleWidth: CGFloat
+    let titleHeight: CGFloat
+    let metadataY: CGFloat
+    let metadataHeight: CGFloat
+    let headerHeight: CGFloat
+    let showsExpandedContent: Bool
+    let showsChargingChip: Bool
+    let chargingChipHeight: CGFloat
+    let chargingChipWidth: CGFloat
+    let showsDescription: Bool
+    let descriptionY: CGFloat
+    let descriptionHeight: CGFloat
+    let titleAttributedText: NSAttributedString?
+    let metadataAttributedText: NSAttributedString?
+    let descriptionAttributedText: NSAttributedString?
+    let titleText: String
+    let descriptionText: String
+    let headerAccessibilityLabel: String
+}
+
+@MainActor enum VideoDetailNativeInfoLayoutCalculator {
+    static let bottomSpacingBridge: CGFloat = 4
+    private static let chevronWidth: CGFloat = 24
+    private static let chevronHeight: CGFloat = 22
+    private static let titleChevronSpacing: CGFloat = 6
+    private static let titleMetaSpacing: CGFloat = 6
+    private static let headerExpandedSpacing: CGFloat = 8
+    private static let chipDescriptionSpacing: CGFloat = 8
+
+    static func makeTitleAttributedString(
+        text: String, font: UIFont, lineLimit: Int?, textColor: UIColor = .label
+    ) -> NSAttributedString {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineSpacing = 2
+        paragraph.lineBreakMode = StableVideoTitleText.lineBreakMode(for: lineLimit)
+        paragraph.lineBreakStrategy = StableVideoTitleText.lineBreakStrategy(for: text)
+        return NSAttributedString(
+            string: text,
+            attributes: [.font: font, .foregroundColor: textColor, .paragraphStyle: paragraph])
+    }
+
+    static func makeMetadataAttributedString(
+        presentation: VideoDetailInfoPresentation, hidesOwnerInMetadata: Bool,
+        contentSizeCategory: UIContentSizeCategory
+    ) -> NSAttributedString {
+        let traits = UITraitCollection(preferredContentSizeCategory: contentSizeCategory)
+        let footnoteBase = UIFont.preferredFont(forTextStyle: .footnote, compatibleWith: traits)
+        let ownerFont = UIFont.systemFont(ofSize: footnoteBase.pointSize, weight: .semibold)
+        let captionFont = monospacedDigitFont(from: UIFont.preferredFont(forTextStyle: .caption1, compatibleWith: traits))
+        let authorColor = UIColor(CommentPalette.authorName)
+        let metaColor = UIColor(CommentPalette.secondaryMeta)
+
+        if !hidesOwnerInMetadata, let ownerName = presentation.ownerName, !ownerName.isEmpty {
+            let result = NSMutableAttributedString(
+                string: ownerName, attributes: [.font: ownerFont, .foregroundColor: authorColor])
+            if !presentation.detailMetadataText.isEmpty {
+                result.append(
+                    NSAttributedString(
+                        string: " · \(presentation.detailMetadataText)",
+                        attributes: [.font: captionFont, .foregroundColor: metaColor]))
+            }
+            return result
+        }
+        let text = presentation.detailMetadataText.isEmpty ? "视频详情" : presentation.detailMetadataText
+        return NSAttributedString(string: text, attributes: [.font: captionFont, .foregroundColor: metaColor])
+    }
+
+    static func measure(
+        store: VideoDetailDescriptionRenderStore,
+        isExpanded: Bool,
+        defaultExpanded: Bool,
+        layoutWidth: CGFloat,
+        standardHorizontalInset: CGFloat,
+        isDuoUnfoldedInnerDisplay: Bool,
+        contentSizeCategory: UIContentSizeCategory,
+        appThemeTintColor: UIColor,
+        timestampDurationLimitSeconds: Int?
+    ) -> VideoDetailNativeInfoMeasuredLayout {
+        let inset = PlaybackDetailContentMetrics.horizontalPadding(for: standardHorizontalInset)
+        let contentWidth = max(PlaybackDetailContentMetrics.contentWidth(for: layoutWidth, horizontalInset: inset), 1)
+        let titleFont = AppTypography.Role.videoDetailTitle.uiFont(contentSizeCategory: contentSizeCategory)
+        let traits = UITraitCollection(preferredContentSizeCategory: contentSizeCategory)
+        let captionFont = UIFont.preferredFont(forTextStyle: .caption1, compatibleWith: traits)
+
+        guard store.hasResolvedDetailMetadata else {
+            let trimmedTitle = store.titleText.trimmingCharacters(in: .whitespacesAndNewlines)
+            let lineLimit = VideoDetailInfoTitleText.resolvedLineLimit(isExpanded: defaultExpanded)
+            let titleAttr: NSAttributedString?
+            let titleHeight: CGFloat
+            if trimmedTitle.isEmpty {
+                titleAttr = nil
+                titleHeight = 18
+            } else {
+                let attr = makeTitleAttributedString(text: store.titleText, font: titleFont, lineLimit: lineLimit)
+                titleAttr = attr
+                titleHeight = measureTextHeight(
+                    attributedString: attr, font: titleFont, lineSpacing: 2, width: contentWidth, lineLimit: lineLimit)
+            }
+            let metaY = titleHeight + titleMetaSpacing
+            let metaHeight: CGFloat = 24
+            let total = ceil(metaY + metaHeight + bottomSpacingBridge)
+            return VideoDetailNativeInfoMeasuredLayout(
+                totalHeight: total, inset: inset, contentWidth: contentWidth, isResolved: false,
+                isExpanded: defaultExpanded, canToggle: false, titleWidth: contentWidth, titleHeight: titleHeight,
+                metadataY: metaY, metadataHeight: metaHeight, headerHeight: metaY + metaHeight,
+                showsExpandedContent: false, showsChargingChip: false, chargingChipHeight: 0, chargingChipWidth: 0,
+                showsDescription: false, descriptionY: 0, descriptionHeight: 0, titleAttributedText: titleAttr,
+                metadataAttributedText: nil, descriptionAttributedText: nil, titleText: store.titleText,
+                descriptionText: "", headerAccessibilityLabel: store.titleText)
+        }
+
+        let allowsCollapse = !defaultExpanded
+        let effectiveExpanded = !allowsCollapse || isExpanded
+        let presentation = VideoDetailInfoPresentation(store: store, isExpanded: effectiveExpanded)
+        let usesWideOwnerStrip = VideoDetailActionStripLayoutPolicy.usesWideOwnerCapsuleStrip(
+            contentWidth: contentWidth, isDuoUnfoldedInnerDisplay: isDuoUnfoldedInnerDisplay)
+        let canToggle = VideoDetailResolvedInfoContent.canToggleExpansion(
+            allowsCollapse: allowsCollapse, presentation: presentation)
+
+        let titleWidth = canToggle ? max(contentWidth - titleChevronSpacing - chevronWidth, 1) : contentWidth
+        let lineLimit = VideoDetailInfoTitleText.resolvedLineLimit(isExpanded: effectiveExpanded)
+        let titleAttr = makeTitleAttributedString(
+            text: presentation.titleText, font: titleFont, lineLimit: lineLimit)
+        let titleHeight = measureTextHeight(
+            attributedString: titleAttr, font: titleFont, lineSpacing: 2, width: titleWidth, lineLimit: lineLimit)
+        let titleRowHeight = max(titleHeight, canToggle ? chevronHeight : 0)
+
+        let metaAttr = makeMetadataAttributedString(
+            presentation: presentation, hidesOwnerInMetadata: usesWideOwnerStrip,
+            contentSizeCategory: contentSizeCategory)
+        let metaY = titleRowHeight + titleMetaSpacing
+        let metaHeight = max(ceil(captionFont.lineHeight), 18)
+        let headerHeight = max(metaY + metaHeight, canToggle ? 44 : 0)
+
+        let showsExpandedContent = effectiveExpanded && presentation.hasExpandedContent
+        var cursorY = headerHeight
+        var showsChargingChip = false
+        var chargingChipHeight: CGFloat = 0
+        var chargingChipWidth: CGFloat = 0
+        var showsDescription = false
+        var descriptionY: CGFloat = 0
+        var descriptionHeight: CGFloat = 0
+        var descriptionAttr: NSAttributedString?
+
+        if showsExpandedContent {
+            cursorY += headerExpandedSpacing
+            if presentation.isChargingExclusive {
+                showsChargingChip = true
+                let textWidth = ceil(("充电专属" as NSString).size(withAttributes: [.font: captionFont]).width)
+                chargingChipWidth = min(contentWidth, 9 + 12 + 4 + textWidth + 9)
+                chargingChipHeight = ceil(captionFont.lineHeight) + 10
+                cursorY += chargingChipHeight
+            }
+            if presentation.hasDescriptionContent {
+                if showsChargingChip { cursorY += chipDescriptionSpacing }
+                showsDescription = true
+                descriptionY = cursorY
+                let bodyFont = AppTypography.Role.videoDetailBody.uiFont(contentSizeCategory: contentSizeCategory)
+                let input = BiliEmoteRenderInput(
+                    content: nil, inlineEmotes: [:], plainText: presentation.descriptionText, baseFont: bodyFont,
+                    textColor: UIColor(CommentPalette.authorName), accentColor: appThemeTintColor,
+                    linkColor: appThemeTintColor, leadingName: nil, leadingNameColor: .secondaryLabel,
+                    leadingNameFont: nil, emoteSize: bodyFont.lineHeight, lineLimit: nil, lineSpacing: 3.5,
+                    timestampDurationLimitSeconds: timestampDurationLimitSeconds)
+                let attr = BiliLinkedText.cachedAttributedString(for: input)
+                descriptionAttr = attr
+                let measured = attr.boundingRect(
+                    with: CGSize(width: contentWidth, height: CGFloat.greatestFiniteMagnitude),
+                    options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
+                descriptionHeight = max(ceil(measured.height), ceil(bodyFont.lineHeight))
+                cursorY += descriptionHeight
+            }
+        }
+
+        let totalHeight = ceil(cursorY + bottomSpacingBridge)
+        let a11yLabel = "\(presentation.titleText)，\(presentation.metadataText)，\(effectiveExpanded ? "收起视频详情" : "展开视频详情")"
+
+        return VideoDetailNativeInfoMeasuredLayout(
+            totalHeight: totalHeight, inset: inset, contentWidth: contentWidth, isResolved: true,
+            isExpanded: effectiveExpanded, canToggle: canToggle, titleWidth: titleWidth, titleHeight: titleHeight,
+            metadataY: metaY, metadataHeight: metaHeight, headerHeight: headerHeight,
+            showsExpandedContent: showsExpandedContent, showsChargingChip: showsChargingChip,
+            chargingChipHeight: chargingChipHeight, chargingChipWidth: chargingChipWidth,
+            showsDescription: showsDescription, descriptionY: descriptionY, descriptionHeight: descriptionHeight,
+            titleAttributedText: titleAttr, metadataAttributedText: metaAttr,
+            descriptionAttributedText: descriptionAttr, titleText: presentation.titleText,
+            descriptionText: presentation.descriptionText, headerAccessibilityLabel: a11yLabel)
+    }
+
+    private static func measureTextHeight(
+        attributedString: NSAttributedString, font: UIFont, lineSpacing: CGFloat, width: CGFloat, lineLimit: Int?
+    ) -> CGFloat {
+        let rect = attributedString.boundingRect(
+            with: CGSize(width: width, height: CGFloat.greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
+        let natural = max(ceil(rect.height), ceil(font.lineHeight))
+        guard let lineLimit, lineLimit > 0 else { return natural }
+        let capped = ceil(font.lineHeight * CGFloat(lineLimit) + lineSpacing * CGFloat(max(lineLimit - 1, 0)))
+        return min(natural, capped)
+    }
+
+    private static func monospacedDigitFont(from font: UIFont) -> UIFont {
+        let descriptor = font.fontDescriptor.addingAttributes([
+            .featureSettings: [
+                [
+                    UIFontDescriptor.FeatureKey.type: kNumberSpacingType,
+                    UIFontDescriptor.FeatureKey.selector: kMonospacedNumbersSelector,
+                ]
+            ]
+        ])
+        return UIFont(descriptor: descriptor, size: font.pointSize)
+    }
+}
+
+@MainActor final class VideoDetailInfoNativeCollectionViewCell: UICollectionViewCell, UIContextMenuInteractionDelegate {
+    private let headerTapButton = UIControl()
+    private let titleLabel = UILabel()
+    private let chevronImageView = UIImageView()
+    private let metadataLabel = UILabel()
+    private let titleSkeletonView = UIView()
+    private let metaSkeleton1 = UIView()
+    private let metaSkeleton2 = UIView()
+    private let metaSkeleton3 = UIView()
+    private let expandedContainerView = UIView()
+    private let chargingChipView = UIView()
+    private let chargingChipIcon = UIImageView()
+    private let chargingChipLabel = UILabel()
+    private let descriptionLabel = BiliInteractiveAttributedLabel()
+
+    private var headerMenuInteraction: UIContextMenuInteraction?
+    private var descriptionMenuInteraction: UIContextMenuInteraction?
+    private var currentLayout: VideoDetailNativeInfoMeasuredLayout?
+    private var onToggleExpand: (() -> Void)?
+    private var onURLTap: ((URL) -> Void)?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        let bg = UIColor(VideoDetailTheme.background)
+        backgroundColor = bg
+        contentView.backgroundColor = bg
+        contentView.clipsToBounds = true
+
+        headerTapButton.backgroundColor = .clear
+        headerTapButton.addTarget(self, action: #selector(handleHeaderTap), for: .touchUpInside)
+        contentView.addSubview(headerTapButton)
+
+        titleLabel.backgroundColor = bg
+        titleLabel.isOpaque = true
+        titleLabel.numberOfLines = 1
+        titleLabel.isUserInteractionEnabled = false
+        headerTapButton.addSubview(titleLabel)
+
+        chevronImageView.contentMode = .center
+        chevronImageView.tintColor = UIColor(CommentPalette.secondaryMeta)
+        chevronImageView.isUserInteractionEnabled = false
+        chevronImageView.isAccessibilityElement = false
+        headerTapButton.addSubview(chevronImageView)
+
+        metadataLabel.backgroundColor = bg
+        metadataLabel.isOpaque = true
+        metadataLabel.numberOfLines = 1
+        metadataLabel.lineBreakMode = .byTruncatingTail
+        metadataLabel.isUserInteractionEnabled = false
+        headerTapButton.addSubview(metadataLabel)
+
+        let skeletonFill = UIColor(Color(.tertiarySystemFill).opacity(0.64))
+        titleSkeletonView.backgroundColor = skeletonFill
+        titleSkeletonView.layer.cornerRadius = 5
+        titleSkeletonView.layer.cornerCurve = .continuous
+        titleSkeletonView.isUserInteractionEnabled = false
+        contentView.addSubview(titleSkeletonView)
+
+        for chip in [metaSkeleton1, metaSkeleton2, metaSkeleton3] {
+            chip.backgroundColor = skeletonFill
+            chip.layer.cornerRadius = 5.5
+            chip.layer.cornerCurve = .continuous
+            chip.isUserInteractionEnabled = false
+            contentView.addSubview(chip)
+        }
+
+        expandedContainerView.backgroundColor = .clear
+        expandedContainerView.clipsToBounds = true
+        contentView.addSubview(expandedContainerView)
+
+        chargingChipView.backgroundColor = UIColor(Color(uiColor: .secondarySystemFill).opacity(0.65))
+        chargingChipView.clipsToBounds = true
+        expandedContainerView.addSubview(chargingChipView)
+
+        chargingChipIcon.tintColor = UIColor(CommentPalette.secondaryMeta)
+        chargingChipIcon.contentMode = .scaleAspectFit
+        chargingChipView.addSubview(chargingChipIcon)
+
+        chargingChipLabel.text = "充电专属"
+        chargingChipLabel.textColor = UIColor(CommentPalette.secondaryMeta)
+        chargingChipLabel.numberOfLines = 1
+        chargingChipView.addSubview(chargingChipLabel)
+
+        descriptionLabel.backgroundColor = bg
+        descriptionLabel.isOpaque = true
+        descriptionLabel.numberOfLines = 0
+        descriptionLabel.lineBreakMode = .byWordWrapping
+        descriptionLabel.isUserInteractionEnabled = true
+        expandedContainerView.addSubview(descriptionLabel)
+
+        let headerMenu = UIContextMenuInteraction(delegate: self)
+        headerTapButton.addInteraction(headerMenu)
+        headerMenuInteraction = headerMenu
+
+        let descMenu = UIContextMenuInteraction(delegate: self)
+        descriptionLabel.addInteraction(descMenu)
+        descriptionMenuInteraction = descMenu
+
+        accessibilityIdentifier = "video.detail.summary"
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    @objc private func handleHeaderTap() {
+        guard currentLayout?.canToggle == true else { return }
+        Haptics.light()
+        onToggleExpand?()
+    }
+
+    func configure(
+        layout: VideoDetailNativeInfoMeasuredLayout,
+        contentSizeCategory: UIContentSizeCategory,
+        animatedChevron: Bool,
+        onToggleExpand: @escaping () -> Void,
+        onURLTap: @escaping (URL) -> Void
+    ) {
+        let wasExpanded = currentLayout?.isExpanded
+        currentLayout = layout
+        self.onToggleExpand = onToggleExpand
+        self.onURLTap = onURLTap
+
+        let traits = UITraitCollection(preferredContentSizeCategory: contentSizeCategory)
+        let captionFont = UIFont.preferredFont(forTextStyle: .caption1, compatibleWith: traits)
+        let caption2Font = UIFont.preferredFont(forTextStyle: .caption2, compatibleWith: traits)
+
+        if !layout.isResolved {
+            headerTapButton.isUserInteractionEnabled = false
+            headerTapButton.isAccessibilityElement = false
+            chevronImageView.isHidden = true
+            metadataLabel.isHidden = true
+            expandedContainerView.isHidden = true
+
+            if let titleAttr = layout.titleAttributedText {
+                titleLabel.isHidden = false
+                titleLabel.numberOfLines = layout.isExpanded ? 0 : VideoDetailOverviewMetadataPolicy.collapsedTitleLineLimit
+                titleLabel.attributedText = titleAttr
+                titleSkeletonView.isHidden = true
+            } else {
+                titleLabel.isHidden = true
+                titleSkeletonView.isHidden = false
+            }
+            metaSkeleton1.isHidden = false
+            metaSkeleton2.isHidden = false
+            metaSkeleton3.isHidden = false
+            setNeedsLayout()
+            return
+        }
+
+        titleSkeletonView.isHidden = true
+        metaSkeleton1.isHidden = true
+        metaSkeleton2.isHidden = true
+        metaSkeleton3.isHidden = true
+
+        headerTapButton.isUserInteractionEnabled = layout.canToggle
+        headerTapButton.isAccessibilityElement = layout.canToggle
+        headerTapButton.accessibilityTraits = layout.canToggle ? .button : .staticText
+        headerTapButton.accessibilityLabel = layout.headerAccessibilityLabel
+        headerTapButton.accessibilityIdentifier = layout.canToggle ? "ui.videoDetail.info.expandToggle" : nil
+
+        titleLabel.isHidden = false
+        titleLabel.numberOfLines = layout.isExpanded ? 0 : VideoDetailOverviewMetadataPolicy.collapsedTitleLineLimit
+        titleLabel.attributedText = layout.titleAttributedText
+
+        chevronImageView.isHidden = !layout.canToggle
+        if layout.canToggle {
+            let symbolConfig = UIImage.SymbolConfiguration(pointSize: captionFont.pointSize, weight: .semibold)
+            chevronImageView.image = UIImage(systemName: "chevron.down", withConfiguration: symbolConfig)
+            let targetTransform = layout.isExpanded ? CGAffineTransform(rotationAngle: .pi) : .identity
+            if animatedChevron, wasExpanded != nil, wasExpanded != layout.isExpanded,
+                !UIAccessibility.isReduceMotionEnabled
+            {
+                UIView.animate(withDuration: 0.22, delay: 0, options: [.beginFromCurrentState, .curveEaseInOut]) {
+                    self.chevronImageView.transform = targetTransform
+                }
+            } else {
+                chevronImageView.transform = targetTransform
+            }
+        }
+
+        metadataLabel.isHidden = false
+        metadataLabel.attributedText = layout.metadataAttributedText
+
+        expandedContainerView.isHidden = !layout.showsExpandedContent
+        if layout.showsExpandedContent {
+            chargingChipView.isHidden = !layout.showsChargingChip
+            if layout.showsChargingChip {
+                let boltConfig = UIImage.SymbolConfiguration(pointSize: caption2Font.pointSize, weight: .semibold)
+                chargingChipIcon.image = UIImage(systemName: "bolt.fill", withConfiguration: boltConfig)
+                chargingChipLabel.font = captionFont
+            }
+            descriptionLabel.isHidden = !layout.showsDescription
+            if layout.showsDescription {
+                descriptionLabel.attributedText = layout.descriptionAttributedText
+                descriptionLabel.preferredMaxLayoutWidth = layout.contentWidth
+                descriptionLabel.onLinkTap = { [weak self] url in self?.onURLTap?(url) }
+            }
+        } else {
+            descriptionLabel.onLinkTap = nil
+        }
+
+        setNeedsLayout()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard let layout = currentLayout else { return }
+        let x = layout.inset
+        let contentW = layout.contentWidth
+
+        headerTapButton.frame = CGRect(x: x, y: 0, width: contentW, height: layout.headerHeight)
+        if !layout.isResolved {
+            if !titleLabel.isHidden {
+                titleLabel.frame = CGRect(x: 0, y: 0, width: contentW, height: layout.titleHeight)
+            } else {
+                titleSkeletonView.frame = CGRect(x: x, y: 0, width: contentW, height: 18)
+            }
+            let chipY = layout.metadataY + (24 - 11) * 0.5
+            metaSkeleton1.frame = CGRect(x: x, y: chipY, width: 72, height: 11)
+            metaSkeleton2.frame = CGRect(x: metaSkeleton1.frame.maxX + 8, y: chipY, width: 84, height: 11)
+            metaSkeleton3.frame = CGRect(x: metaSkeleton2.frame.maxX + 8, y: chipY, width: 58, height: 11)
+            return
+        }
+
+        titleLabel.frame = CGRect(x: 0, y: 0, width: layout.titleWidth, height: layout.titleHeight)
+        if !chevronImageView.isHidden {
+            chevronImageView.frame = CGRect(x: contentW - 24, y: 0, width: 24, height: 22)
+        }
+        metadataLabel.frame = CGRect(x: 0, y: layout.metadataY, width: contentW, height: layout.metadataHeight)
+
+        if layout.showsExpandedContent {
+            let expandedTop = layout.headerHeight + 8
+            let expandedHeight = max(layout.totalHeight - VideoDetailNativeInfoLayoutCalculator.bottomSpacingBridge - expandedTop, 0)
+            expandedContainerView.frame = CGRect(x: x, y: expandedTop, width: contentW, height: expandedHeight)
+
+            if layout.showsChargingChip {
+                chargingChipView.frame = CGRect(
+                    x: 0, y: 0, width: layout.chargingChipWidth, height: layout.chargingChipHeight)
+                chargingChipView.layer.cornerRadius = layout.chargingChipHeight * 0.5
+                chargingChipIcon.frame = CGRect(x: 9, y: (layout.chargingChipHeight - 12) * 0.5, width: 12, height: 12)
+                chargingChipLabel.frame = CGRect(
+                    x: chargingChipIcon.frame.maxX + 4, y: 0,
+                    width: max(layout.chargingChipWidth - 9 - 12 - 4 - 9, 1), height: layout.chargingChipHeight)
+            }
+            if layout.showsDescription {
+                let localDescY = max(layout.descriptionY - expandedTop, 0)
+                descriptionLabel.frame = CGRect(x: 0, y: localDescY, width: contentW, height: layout.descriptionHeight)
+            }
+        }
+    }
+
+    // MARK: - UIContextMenuInteractionDelegate
+
+    func contextMenuInteraction(
+        _ interaction: UIContextMenuInteraction, configurationForMenuAtLocation location: CGPoint
+    ) -> UIContextMenuConfiguration? {
+        guard let layout = currentLayout, layout.isResolved else { return nil }
+        let title: String
+        let copyText: String
+        if interaction === descriptionMenuInteraction {
+            guard layout.showsDescription, !layout.descriptionText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            else { return nil }
+            title = "复制简介"
+            copyText = layout.descriptionText
+        } else {
+            guard !layout.titleText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+            title = "复制标题"
+            copyText = layout.titleText
+        }
+        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in
+            let copyAction = UIAction(title: title, image: UIImage(systemName: "doc.on.doc")) { _ in
+                UIPasteboard.general.string = copyText
+                Haptics.success()
+                UIAccessibility.post(notification: .announcement, argument: "已\(title)")
+            }
+            return UIMenu(title: "", children: [copyAction])
+        }
+    }
+}

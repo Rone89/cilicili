@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1147`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1148`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,20 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-25：简介页第四阶段性能优化——120Hz 滚动热路径预计算与降混 + 顶部标题与展开简介纯 UIKit Cell 化，Build 1148）
+- **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1148`。
+- **已实现改动**：
+  1. **120Hz 滚动热路径预计算与降低 GPU 透明混合**（`bili/Sources/Features/VideoDetail/VideoDetailRelatedCollectionViewHost.swift`）：
+     - 新增 `VideoDetailRelatedPreparedRow` 在快照刷新时一次性预计算全部条目的格式化统计文案、时长角标文本与尺寸、缩略图 URL、像素规格及当前列宽下的标题高度，滚动复用 Cell 时做到零字符串拼接、零 URL 构造、零 CoreText 重复 `sizeThatFits` 测量（并同步复用于 `prefetchItemsAt`）；
+     - 为相关推荐 Cell 与标题 Cell 的 `contentView` 和文本 `UILabel` 设置跟随 `VideoDetailTheme.background` 的不透明背景色（`isOpaque = true`），降低高刷滚动时的 GPU Alpha Blending 负担；精简 `reportScrollOffset` 去掉非必要 `withTransaction` 包装。
+  2. **顶部 `.info`（标题 + 元信息 + 展开简介）彻底改纯 UIKit Cell**（`bili/Sources/Features/VideoDetail/VideoDetailInfoNativeCollectionViewCell.swift`、`bili/Sources/Features/VideoDetail/VideoDetailRelatedCollectionViewHost.swift`、`bili/Sources/DesignSystem/BiliEmoteText.swift`、`bili/Sources/Features/VideoDetail/VideoDetailInfoAndActionStrip.swift`）：
+     - 新增 `VideoDetailInfoNativeCollectionViewCell` 与 `VideoDetailNativeInfoLayoutCalculator`，直接复用原生 `BiliInteractiveAttributedLabel` + `BiliLinkedText.cachedAttributedString(for:)` 支持时间戳跳播与链接点击、原生 `UIContextMenuInteraction` 支持长按复制标题/简介、以及加载骨架态与充电专属徽章；
+     - 彻底移除 UGC 顶部标题与展开简介的 `UIHostingController`，展开/收起由 Coordinator 单框架同步计算精确高度并在单个 `UIView.animate(0.24s, spring) + performBatchUpdates(nil)` 内与箭头 180° 旋转同步完成，彻底消除跨框架接力与闪烁。
+  3. **补齐单元测试**（`biliTests/VideoPlaybackOrderPolicyTests.swift`）：新增 `testNativeInfoCellExpandsAndCollapsesWithoutSwiftUIHost`，验证纯 UIKit 简介 Cell 展开/收起高度精确更新且顶部 `minY` 零偏移。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1148`）：
+  - **单元测试**（`iOS 27.1` 模拟器 `04780036-FD65-4893-BEC1-1401DD821C06`，`-parallel-testing-enabled NO`）：2 组共 **29/29 PASSED（`** TEST SUCCEEDED **`，0 失败）**——`VideoPlaybackOrderPolicyTests`（17/17）、`VideoDetailTabSwipeNavigationTests`（12/12）。
+- **待设备验收**：Build `1148` 随后立即安装至真机 `RCe2027` 验收（纯 UIKit 顶部简介展开/收起手感和 120Hz 滚动流畅度）。
 
 ### 本轮更新（2026-12-25：彻底消除展开/收起简介时标题与元信息的闪烁，Build 1147）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1147`。

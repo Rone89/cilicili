@@ -1160,7 +1160,7 @@ struct VideoDetailDescriptionRenderSnapshot: Equatable {
 }
 
 @MainActor final class VideoDetailDescriptionRenderStore: ObservableObject {
-    @Published private var snapshot = VideoDetailDescriptionRenderSnapshot()
+    @Published private(set) var snapshot = VideoDetailDescriptionRenderSnapshot()
     private var deferredSnapshot = VideoDetailDeferredValue<VideoDetailDescriptionRenderSnapshot>()
     var videoIdentity: String { snapshot.videoIdentity }
     var bvidText: String { snapshot.bvidText }
