@@ -504,9 +504,9 @@ final class VideoPlaybackOrderPolicyTests: XCTestCase {
         XCTAssertEqual(frame1.height, 64, accuracy: 2)
         XCTAssertEqual(frame2.height, 72, accuracy: 2)
         XCTAssertEqual(frame3.height, 68, accuracy: 2)
-        XCTAssertEqual(frame1.minY - frame0.maxY, PlaybackDetailContentMetrics.spacing, accuracy: 2)
-        XCTAssertEqual(frame2.minY - frame1.maxY, PlaybackDetailContentMetrics.spacing, accuracy: 2)
-        XCTAssertEqual(frame3.minY - frame2.maxY, PlaybackDetailContentMetrics.spacing, accuracy: 2)
+        XCTAssertEqual(frame1.minY - frame0.maxY, VideoDetailSummarySpacingPolicy.infoToActions, accuracy: 2)
+        XCTAssertEqual(frame2.minY - frame1.maxY, VideoDetailSummarySpacingPolicy.overviewToCard, accuracy: 2)
+        XCTAssertEqual(frame3.minY - frame2.maxY, VideoDetailSummarySpacingPolicy.cardToCard, accuracy: 2)
     }
     @MainActor func testDetailCollectionViewHostRendersNativeStateCellWhenEmpty() {
         let store = VideoDetailRelatedRenderStore()
@@ -747,12 +747,47 @@ final class VideoPlaybackOrderPolicyTests: XCTestCase {
         let infoCell = collectionView.cellForItem(at: IndexPath(item: 0, section: 0))
         let actionsCell = collectionView.cellForItem(at: IndexPath(item: 1, section: 0))
         let expandedCell = collectionView.cellForItem(at: IndexPath(item: 2, section: 0))
+        let headerCell = collectionView.cellForItem(at: IndexPath(item: 0, section: 1))
+        let firstRelatedCell = collectionView.cellForItem(at: IndexPath(item: 0, section: 2))
         XCTAssertTrue(infoCell is VideoDetailInfoNativeCollectionViewCell)
         XCTAssertTrue(expandedCell is VideoDetailExpandedDescriptionCollectionViewCell)
         XCTAssertEqual(infoCell?.frame.minY ?? 0, 20, accuracy: 2)
-        XCTAssertGreaterThan(actionsCell?.frame.minY ?? 0, infoCell?.frame.maxY ?? 0)
-        XCTAssertGreaterThan(expandedCell?.frame.minY ?? 0, actionsCell?.frame.maxY ?? 0)
+        XCTAssertEqual(
+            (actionsCell?.frame.minY ?? 0) - (infoCell?.frame.maxY ?? 0),
+            VideoDetailSummarySpacingPolicy.infoToActions, accuracy: 2)
+        XCTAssertEqual(
+            (expandedCell?.frame.minY ?? 0) - (actionsCell?.frame.maxY ?? 0),
+            VideoDetailSummarySpacingPolicy.actionsToDescription, accuracy: 2)
         XCTAssertGreaterThan(expandedCell?.frame.height ?? 0, 24)
+        XCTAssertEqual(
+            (headerCell?.frame.minY ?? 0) - (expandedCell?.frame.maxY ?? 0),
+            VideoDetailRelatedStyle.sectionTopPadding, accuracy: 2)
+        XCTAssertEqual(
+            (firstRelatedCell?.frame.minY ?? 0) - (headerCell?.frame.maxY ?? 0),
+            VideoDetailRelatedStyle.sectionSpacing, accuracy: 2)
+    }
+    @MainActor func testEmptyInteractionNoticeAddsZeroGhostSpacing() {
+        let interactionStore = VideoDetailInteractionRenderStore()
+        let placeholderStore = VideoDetailPlayerPlaceholderRenderStore()
+        var measuredHeight: CGFloat = 0
+        let root = VStack(alignment: .leading, spacing: 0) {
+            Color.clear.frame(height: VideoDetailActionStrip.Metrics.rowHeight)
+            VideoDetailInteractionNotice(store: interactionStore)
+            VideoDetailPlayURLNotice(placeholderStore: placeholderStore, retry: {})
+        }
+        .frame(width: 358, alignment: .leading)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { _, newValue in
+            measuredHeight = newValue
+        }
+        let hostingController = UIHostingController(rootView: root)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 200))
+        window.rootViewController = hostingController
+        window.makeKeyAndVisible()
+        hostingController.view.frame = window.bounds
+        hostingController.view.setNeedsLayout()
+        hostingController.view.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertEqual(measuredHeight, VideoDetailActionStrip.Metrics.rowHeight, accuracy: 1)
     }
     private func makeVideo(bvid: String, aid: Int, cid: Int, pages: [VideoPage]? = nil, ugcSeason: UgcSeason? = nil)
         -> VideoItem

@@ -1194,11 +1194,12 @@ struct VideoDetailPgcEpisodeSection<ActionContent: View>: View {
     var body: some View {
         Group {
             if let season {
-                VStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: 0) {
                     VideoDetailPgcSeasonInfoBlock(
                         season: season, detail: detail, defaultExpanded: defaultExpandDescription,
                         showsDescription: !defaultExpandDescription)
                     actionContent()
+                        .padding(.top, VideoDetailSummarySpacingPolicy.infoToActions)
                     if defaultExpandDescription, let desc = season.evaluate?.trimmingCharacters(in: .whitespacesAndNewlines),
                         !desc.isEmpty
                     {
@@ -1208,6 +1209,7 @@ struct VideoDetailPgcEpisodeSection<ActionContent: View>: View {
                             .foregroundStyle(CommentPalette.authorName)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .commentCopyContextMenu(text: desc, title: "复制简介")
+                            .padding(.top, VideoDetailSummarySpacingPolicy.actionsToDescription)
                     }
                     if season.selectableEpisodes.count > 1 {
                         let items = season.selectableEpisodes.map { episode in
@@ -1221,18 +1223,22 @@ struct VideoDetailPgcEpisodeSection<ActionContent: View>: View {
                             collectionTitle: season.displayTitle,
                             accessibilityIdentifier: "video.detail.episodeMenu.compact"
                         ) { item in if let video = item.selectVideo { selectEpisode(video) } }
+                        .padding(.top, VideoDetailSummarySpacingPolicy.overviewToCard)
                     }
                 }
             } else if state == .idle || state.isLoading {
-                VStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: 0) {
                     VideoDetailInfoLoadingPlaceholder(titleText: detail.title)
                     actionContent()
+                        .padding(.top, VideoDetailSummarySpacingPolicy.infoToActions)
                     VideoDetailCompactEpisodePlaceholderCard()
+                        .padding(.top, VideoDetailSummarySpacingPolicy.overviewToCard)
                 }.allowsHitTesting(false).accessibilityLabel("正在加载分集")
             } else if case .failed(let message) = state {
-                VStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: 0) {
                     VideoDetailInfoLoadingPlaceholder(titleText: detail.title)
                     actionContent()
+                        .padding(.top, VideoDetailSummarySpacingPolicy.infoToActions)
                     VStack(alignment: .leading, spacing: 8) {
                         HStack {
                             Label("分集加载失败", systemImage: "exclamationmark.circle").font(.subheadline.weight(.semibold))
@@ -1254,6 +1260,7 @@ struct VideoDetailPgcEpisodeSection<ActionContent: View>: View {
                     }
                     .padding(13)
                     .background(VideoDetailTheme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .padding(.top, VideoDetailSummarySpacingPolicy.overviewToCard)
                 }
             }
         }.frame(maxWidth: .infinity, alignment: .leading).task(

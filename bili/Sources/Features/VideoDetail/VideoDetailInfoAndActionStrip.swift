@@ -1297,7 +1297,7 @@ struct VideoDetailResolvedInfoContent: View {
             if !omitsExpandedContent && effectiveIsExpanded && presentation.hasExpandedContent {
                 expandedDetailContent(presentation: presentation)
                     .transition(.opacity)
-                    .padding(.top, 2)
+                    .padding(.top, VideoDetailSummarySpacingPolicy.metadataToInlineDescription - VideoDetailSummarySpacingPolicy.titleToMetadata)
                     .zIndex(0)
             }
         }
@@ -1396,6 +1396,7 @@ struct VideoDetailResolvedInfoContent: View {
 struct VideoDetailExpandedDescriptionBlock: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @ObservedObject var store: VideoDetailDescriptionRenderStore
+    var topSpacing: CGFloat = 0
     var body: some View {
         if store.hasResolvedDetailMetadata {
             let presentation = VideoDetailInfoPresentation(store: store, isExpanded: true)
@@ -1428,6 +1429,7 @@ struct VideoDetailExpandedDescriptionBlock: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.top, topSpacing)
             }
         }
     }

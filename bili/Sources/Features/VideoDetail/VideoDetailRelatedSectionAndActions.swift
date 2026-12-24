@@ -3,10 +3,11 @@ import Foundation
 import SwiftUI
 
 enum VideoDetailRelatedStyle {
-    static let sectionSpacing: CGFloat = 6
-    static let sectionTopPadding: CGFloat = 12
+    static let sectionSpacing: CGFloat = 2
+    static let sectionTopPadding: CGFloat = 20
     static let sectionBottomPadding: CGFloat = 7
     static let horizontalPadding: CGFloat = 12
+    static let headerTopPadding: CGFloat = 14
     static let headerSpacing: CGFloat = 8
     static let retryVerticalPadding: CGFloat = 16
     static let retrySpacing: CGFloat = 10
@@ -211,7 +212,7 @@ nonisolated enum VideoDetailRelatedSelectionPolicy {
 struct VideoDetailRelatedHeader: View {
     let isLoading: Bool
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: VideoDetailRelatedStyle.headerTopPadding) {
             Divider()
             HStack(spacing: VideoDetailRelatedStyle.headerSpacing) {
                 Text("相关推荐").font(.subheadline.weight(.semibold)).foregroundStyle(.primary)

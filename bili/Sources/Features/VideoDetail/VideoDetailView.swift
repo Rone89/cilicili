@@ -229,7 +229,7 @@ struct VideoDetailSummaryCard: View {
     var body: some View {
         let usesWideOwnerStrip = VideoDetailActionStripLayoutPolicy.usesWideOwnerCapsuleStrip(
             contentWidth: contentWidth, isDuoUnfoldedInnerDisplay: isDuoUnfoldedInnerDisplay)
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 0) {
             if showsVideoInfo {
                 VideoDetailInfoBlock(
                     store: viewModel.descriptionRenderStore, defaultExpanded: defaultExpandDescription,
@@ -264,10 +264,16 @@ struct VideoDetailSummaryCard: View {
                 onNoticeMessage: { [weak viewModel] message in
                     viewModel?.interactionMessage = message
                 })
+            .padding(.top, showsVideoInfo ? VideoDetailSummarySpacingPolicy.infoToActions : 0)
             if showsVideoInfo && defaultExpandDescription {
-                VideoDetailExpandedDescriptionBlock(store: viewModel.descriptionRenderStore)
+                VideoDetailExpandedDescriptionBlock(
+                    store: viewModel.descriptionRenderStore,
+                    topSpacing: VideoDetailSummarySpacingPolicy.actionsToDescription)
             }
-            if showsNetworkDiagnosticsButton { VideoDetailNetworkDiagnosticsButton(action: onShowNetworkDiagnostics) }
+            if showsNetworkDiagnosticsButton {
+                VideoDetailNetworkDiagnosticsButton(action: onShowNetworkDiagnostics)
+                    .padding(.top, VideoDetailSummarySpacingPolicy.noticeTopSpacing)
+            }
             VideoDetailInteractionNotice(store: viewModel.interactionRenderStore)
             VideoDetailPlayURLNotice(
                 placeholderStore: viewModel.playbackRenderStore.placeholderStore,

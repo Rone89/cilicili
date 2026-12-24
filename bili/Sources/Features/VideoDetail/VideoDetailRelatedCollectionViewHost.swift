@@ -85,6 +85,33 @@ nonisolated enum VideoDetailSummaryBlockID: Int, Hashable, Sendable {
     case pageMenu = 5
 }
 
+nonisolated enum VideoDetailSummarySpacingPolicy {
+    static let titleToMetadata: CGFloat = 6
+    static let metadataToInlineDescription: CGFloat = 10
+    static let infoToActions: CGFloat = 16
+    static let actionsToDescription: CGFloat = 16
+    static let overviewToCard: CGFloat = 18
+    static let cardToCard: CGFloat = 12
+    static let noticeTopSpacing: CGFloat = 12
+    static let defaultBlockSpacing: CGFloat = PlaybackDetailContentMetrics.spacing
+
+    static func spacing(
+        after previous: VideoDetailSummaryBlockID,
+        before next: VideoDetailSummaryBlockID
+    ) -> CGFloat {
+        switch (previous, next) {
+        case (.info, .actions):
+            return infoToActions
+        case (.actions, .expandedDescription):
+            return actionsToDescription
+        case (_, .ugcSeason), (_, .pageMenu):
+            return (previous == .ugcSeason || previous == .pageMenu) ? cardToCard : overviewToCard
+        default:
+            return defaultBlockSpacing
+        }
+    }
+}
+
 struct VideoDetailSummaryBlock {
     let id: VideoDetailSummaryBlockID
     let estimatedHeight: CGFloat
@@ -110,7 +137,7 @@ private struct VideoDetailSplitActionsBlockView: View {
     let onShowCoinPicker: () -> Void
     var onOpenDanmakuComposer: (() -> Void)? = nil
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 0) {
             VideoDetailActionStripContainer(
                 descriptionStore: viewModel.descriptionRenderStore, store: viewModel.interactionRenderStore,
                 contentWidth: contentWidth, aid: viewModel.detail.aid,
@@ -140,7 +167,10 @@ private struct VideoDetailSplitActionsBlockView: View {
                 onNoticeMessage: { [weak viewModel] message in
                     viewModel?.interactionMessage = message
                 })
-            if showsNetworkDiagnosticsButton { VideoDetailNetworkDiagnosticsButton(action: onShowNetworkDiagnostics) }
+            if showsNetworkDiagnosticsButton {
+                VideoDetailNetworkDiagnosticsButton(action: onShowNetworkDiagnostics)
+                    .padding(.top, VideoDetailSummarySpacingPolicy.noticeTopSpacing)
+            }
             VideoDetailInteractionNotice(store: viewModel.interactionRenderStore)
             VideoDetailPlayURLNotice(
                 placeholderStore: viewModel.playbackRenderStore.placeholderStore,
@@ -192,7 +222,7 @@ private struct VideoDetailSplitActionsBlockView: View {
             VideoDetailSummaryBlock(
                 id: .info, estimatedHeight: 92, content: AnyView(EmptyView()), nativeInfo: nativeInfoSpec),
             VideoDetailSummaryBlock(
-                id: .actions, estimatedHeight: 62,
+                id: .actions, estimatedHeight: VideoDetailActionStrip.Metrics.rowHeight,
                 content: AnyView(
                     VideoDetailSplitActionsBlockView(
                         viewModel: viewModel, contentWidth: contentWidth,
@@ -577,7 +607,7 @@ private struct VideoDetailRelatedPreparedRow {
         let hairline = 1 / max(traitCollection.displayScale, 2)
         dividerView.frame = CGRect(x: 0, y: 0, width: bounds.width, height: hairline)
 
-        let titleY = hairline + 14
+        let titleY = hairline + VideoDetailRelatedStyle.headerTopPadding
         let titleHeight = ceil(titleLabel.font.lineHeight)
         let indicatorSize: CGFloat = 18
         let trailingReserve: CGFloat = indicator.isAnimating ? (indicatorSize + VideoDetailRelatedStyle.headerSpacing) : 0
@@ -1158,6 +1188,12 @@ private struct VideoDetailRelatedPreparedRow {
             return ceil(bodyHeight) + VideoDetailRelatedStyle.rowVerticalPadding * 2 + (layout.columnCount == 1 ? 1 : 0)
         }
 
+        private func relatedHeaderHeight(displayScale: CGFloat) -> CGFloat {
+            let hairline = 1 / max(displayScale, 2)
+            return ceil(
+                hairline + VideoDetailRelatedStyle.headerTopPadding + currentTypographyCache().headerFont.lineHeight)
+        }
+
         private func currentNativeInfoSpec() -> VideoDetailNativeInfoSpec? {
             summaryBlocksByID[.info]?.nativeInfo ?? props.summaryBlocks.first(where: { $0.id == .info })?.nativeInfo
         }
@@ -1417,33 +1453,43 @@ private struct VideoDetailRelatedPreparedRow {
                     case .summary:
                         let blockIDs =
                             self.lastRenderedSummaryBlockIDs.isEmpty ? [.primary] : self.lastRenderedSummaryBlockIDs
-                        let subitems = blockIDs.map { blockID in
-                            NSCollectionLayoutItem(
+                        var totalHeight: CGFloat = 0
+                        let subitems: [NSCollectionLayoutItem] = blockIDs.enumerated().map { index, blockID in
+                            let itemHeight = self.resolvedSummaryHeight(for: blockID)
+                            let gapAfter: CGFloat =
+                                index + 1 < blockIDs.count
+                                ? VideoDetailSummarySpacingPolicy.spacing(after: blockID, before: blockIDs[index + 1])
+                                : 0
+                            totalHeight += itemHeight + gapAfter
+                            let item = NSCollectionLayoutItem(
                                 layoutSize: NSCollectionLayoutSize(
                                     widthDimension: .fractionalWidth(1.0),
-                                    heightDimension: .absolute(self.resolvedSummaryHeight(for: blockID))))
+                                    heightDimension: .absolute(itemHeight)))
+                            if gapAfter > 0 {
+                                item.edgeSpacing = NSCollectionLayoutEdgeSpacing(
+                                    leading: nil, top: nil, trailing: nil, bottom: .fixed(gapAfter))
+                            }
+                            return item
                         }
-                        let spacing = PlaybackDetailContentMetrics.spacing
-                        let totalHeight =
-                            blockIDs.reduce(CGFloat(0)) { $0 + self.resolvedSummaryHeight(for: $1) }
-                            + CGFloat(max(blockIDs.count - 1, 0)) * spacing
                         let group = NSCollectionLayoutGroup.vertical(
                             layoutSize: NSCollectionLayoutSize(
                                 widthDimension: .fractionalWidth(1.0),
                                 heightDimension: .absolute(max(totalHeight, 1))),
                             subitems: subitems)
-                        group.interItemSpacing = .fixed(spacing)
+                        group.interItemSpacing = .fixed(0)
                         let section = NSCollectionLayoutSection(group: group)
                         section.contentInsets = NSDirectionalEdgeInsets(
                             top: self.props.context.topContentPadding, leading: 0, bottom: 0, trailing: 0)
                         return section
                     case .relatedHeader:
+                        let displayScale = self.collectionView?.traitCollection.displayScale ?? 3
+                        let headerHeight = self.relatedHeaderHeight(displayScale: displayScale)
                         let item = NSCollectionLayoutItem(
                             layoutSize: NSCollectionLayoutSize(
-                                widthDimension: .fractionalWidth(1.0), heightDimension: .absolute(38)))
+                                widthDimension: .fractionalWidth(1.0), heightDimension: .absolute(headerHeight)))
                         let group = NSCollectionLayoutGroup.vertical(
                             layoutSize: NSCollectionLayoutSize(
-                                widthDimension: .fractionalWidth(1.0), heightDimension: .absolute(38)),
+                                widthDimension: .fractionalWidth(1.0), heightDimension: .absolute(headerHeight)),
                             subitems: [item])
                         let section = NSCollectionLayoutSection(group: group)
                         section.contentInsets = NSDirectionalEdgeInsets(

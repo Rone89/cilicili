@@ -35,12 +35,12 @@ struct VideoDetailNativeInfoMeasuredLayout {
 }
 
 @MainActor enum VideoDetailNativeInfoLayoutCalculator {
-    static let bottomSpacingBridge: CGFloat = 4
+    static let bottomSpacingBridge: CGFloat = 0
+    static let headerExpandedSpacing: CGFloat = VideoDetailSummarySpacingPolicy.metadataToInlineDescription
     private static let chevronWidth: CGFloat = 24
     private static let chevronHeight: CGFloat = 22
     private static let titleChevronSpacing: CGFloat = 6
-    private static let titleMetaSpacing: CGFloat = 6
-    private static let headerExpandedSpacing: CGFloat = 8
+    private static let titleMetaSpacing: CGFloat = VideoDetailSummarySpacingPolicy.titleToMetadata
     private static let chipDescriptionSpacing: CGFloat = 8
 
     static func makeTitleAttributedString(
@@ -459,7 +459,7 @@ struct VideoDetailNativeInfoMeasuredLayout {
         metadataLabel.frame = CGRect(x: 0, y: layout.metadataY, width: contentW, height: layout.metadataHeight)
 
         if layout.showsExpandedContent {
-            let expandedTop = layout.headerHeight + 8
+            let expandedTop = layout.headerHeight + VideoDetailNativeInfoLayoutCalculator.headerExpandedSpacing
             let expandedHeight = max(layout.totalHeight - VideoDetailNativeInfoLayoutCalculator.bottomSpacingBridge - expandedTop, 0)
             expandedContainerView.frame = CGRect(x: x, y: expandedTop, width: contentW, height: expandedHeight)
 
@@ -524,8 +524,8 @@ struct VideoDetailNativeExpandedDescriptionLayout {
 }
 
 @MainActor enum VideoDetailNativeExpandedDescriptionLayoutCalculator {
-    private static let topPadding: CGFloat = 4
-    private static let bottomPadding: CGFloat = 2
+    static let topPadding: CGFloat = 0
+    static let bottomPadding: CGFloat = 0
     private static let chipDescriptionSpacing: CGFloat = 8
 
     static func measure(
@@ -680,7 +680,8 @@ struct VideoDetailNativeExpandedDescriptionLayout {
         let x = layout.inset
         if layout.showsChargingChip {
             chargingChipView.frame = CGRect(
-                x: x, y: 4, width: layout.chargingChipWidth, height: layout.chargingChipHeight)
+                x: x, y: VideoDetailNativeExpandedDescriptionLayoutCalculator.topPadding,
+                width: layout.chargingChipWidth, height: layout.chargingChipHeight)
             chargingChipView.layer.cornerRadius = layout.chargingChipHeight * 0.5
             chargingChipIcon.frame = CGRect(x: 9, y: (layout.chargingChipHeight - 12) * 0.5, width: 12, height: 12)
             chargingChipLabel.frame = CGRect(

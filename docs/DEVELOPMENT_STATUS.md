@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1149`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1150`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,26 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-25：按 Apple HIG 优化简介页四级纵向间距体系并消除操作行下方幽灵留白，Build 1150）
+- **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1150`。
+- **真机截图走查问题（Build 1149，`RCe2027`）**：
+  1. 操作按钮行下方在默认展开与手动展开两种模式下均出现约 `24–28pt` 的异常大留白，而默认展开时简介正文与合集卡片间距仅 `12pt`，破坏亲密性分组（`layout.md › Visual hierarchy`）；根因是 `VideoDetailInteractionNotice` 在无提示态仍渲染空 `VStack`，导致外层 `VStack(spacing: 14)` 平白叠加 `+14pt` 幽灵间距。
+  2. 合集卡片到相关推荐分割线仅 `12pt`，而 `.relatedHeader` 硬编码高度 `38pt` 叠加 `sectionSpacing = 6pt` 与 `rowVerticalPadding = 10pt`，使「相关推荐」标题距首条视频封面约 `21.7pt`，出现分割线贴合上方卡片、标题远离下方列表的层级倒置。
+- **已实现改动**：
+  1. **消除空态提示视图幽灵留白**（`bili/Sources/Features/VideoDetail/VideoDetailInteractionActions.swift`、`bili/Sources/Features/VideoDetail/VideoDetailPlayURLActions.swift`、`bili/Sources/Features/VideoDetail/VideoDetailRelatedCollectionViewHost.swift`、`bili/Sources/Features/VideoDetail/VideoDetailView.swift`）：
+     - `VideoDetailInteractionNotice` 仅在存在可见提示文案时渲染 `VStack` 并由自身施加 `.padding(.top, 12)`，`VideoDetailPlayURLNotice` 同理；
+     - `VideoDetailSplitActionsBlockView` 与 `VideoDetailSummaryCard` 改为 `VStack(alignment: .leading, spacing: 0)`，`.actions` 初始预估高度同步为 `44pt`（操作行真实高度），无提示时零多余高度。
+  2. **建立 Apple HIG 四级纵向节奏标尺（`VideoDetailSummarySpacingPolicy`）**（`bili/Sources/Features/VideoDetail/VideoDetailRelatedCollectionViewHost.swift`、`bili/Sources/Features/VideoDetail/VideoDetailInfoNativeCollectionViewCell.swift`、`bili/Sources/Features/VideoDetail/VideoDetailInfoAndActionStrip.swift`、`bili/Sources/Features/VideoDetail/VideoDetailEpisodeAndPageSelection.swift`）：
+     - 取消 `.info` 内隐藏的 `bottomSpacingBridge = 4` 与 `.expandedDescription` 的 `topPadding = 4 / bottomPadding = 2`，改由 `VideoDetailSummarySpacingPolicy` 通过 Section 0 项间 `NSCollectionLayoutEdgeSpacing` 统一驱动并同步至 SwiftUI/PGC 路径：
+       - **Tier 1 组内**：标题 → 元信息 `6pt`，手动展开元信息 → 简介正文 `10pt`（原 `8pt`）；
+       - **Tier 2 概览子块**：信息区 → 操作行 `16pt`（视觉避让 `-2.5pt` 角标），默认展开操作行 → 简介正文 `16pt`（视觉避让 `+2pt` 头像 `+` 徽章，与上方对称）；
+       - **Tier 3 卡片容器**：概览末块 → 合集/分P卡片 `18pt`，合集与分P双卡片间 `12pt`；
+       - **Tier 4 一级分区**（`bili/Sources/Features/VideoDetail/VideoDetailRelatedSectionAndActions.swift`、`VideoDetailRelatedCollectionViewHost.swift`）：`sectionTopPadding` 由 `12pt` 提升至 `20pt`（与顶部 `20pt` 首尾呼应），`.relatedHeader` 高度改为按 `hairline + 14 + headerFont.lineHeight` 动态计算（同步适配 Dynamic Type），`sectionSpacing` 由 `6pt` 收紧至 `2pt`（叠加 `rowVerticalPadding = 10pt`，标题到首条视频封面为紧致的 `12pt`）。
+  3. **补齐单元测试**（`biliTests/VideoPlaybackOrderPolicyTests.swift`）：更新 `testDetailCollectionViewHostSplitsSummaryBlocksIndependently` 与 `testDefaultExpandedDescriptionPlacesActionsAboveDescriptionWithAlignedTopPadding` 校验全链路四级间距，新增 `testEmptyInteractionNoticeAddsZeroGhostSpacing` 验证空态零幽灵高度。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1150`）：
+  - **单元测试**（`iOS 27.1` 模拟器 `04780036-FD65-4893-BEC1-1401DD821C06`，`-parallel-testing-enabled NO`）：2 组共 **31/31 PASSED（`** TEST SUCCEEDED **`，0 失败）**——`VideoPlaybackOrderPolicyTests`（19/19）、`VideoDetailTabSwipeNavigationTests`（12/12）。
+- **待设备验收**：Build `1150` 随后立即安装至真机 `RCe2027` 验收（默认展开与手动展开两种模式下的四级纵向间距节奏与「相关推荐」标题归属感）。
 
 ### 本轮更新（2026-12-25：对齐视频标题与视频窗口顶部间距至评论页 20pt 标准 + 默认展开简介时头像操作行置于简介正文上方，Build 1149）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1149`。

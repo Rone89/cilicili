@@ -48,81 +48,98 @@ struct VideoDetailInteractionNotice: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.appThemeTintColor) private var appTintColor
     @ObservedObject var store: VideoDetailInteractionRenderStore
+    var topSpacing: CGFloat = VideoDetailSummarySpacingPolicy.noticeTopSpacing
     @State private var visibleFallbackMessage: String?
     @State private var dismissedInteractionMessage: String?
+    private var activeFallbackMessage: String? {
+        guard let message = visibleFallbackMessage, !message.isEmpty else { return nil }
+        return message
+    }
+    private var activeInteractionMessage: String? {
+        guard let message = store.interactionMessage, !message.isEmpty, dismissedInteractionMessage != message
+        else { return nil }
+        return message
+    }
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if let message = visibleFallbackMessage, !message.isEmpty {
-                Button(action: dismissFallbackMessage) {
-                    HStack(spacing: 8) {
-                        Image(systemName: "sparkles.tv")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(appTintColor)
-                            .accessibilityHidden(true)
-                        Text(message)
-                            .font(.caption)
-                            .foregroundStyle(.primary)
-                            .multilineTextAlignment(.leading)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        Image(systemName: "xmark")
-                            .font(.system(size: 10, weight: .bold))
-                            .foregroundStyle(.secondary)
-                            .accessibilityHidden(true)
+        Group {
+            if activeFallbackMessage != nil || activeInteractionMessage != nil {
+                VStack(alignment: .leading, spacing: 8) {
+                    if let message = activeFallbackMessage {
+                        Button(action: dismissFallbackMessage) {
+                            HStack(spacing: 8) {
+                                Image(systemName: "sparkles.tv")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(appTintColor)
+                                    .accessibilityHidden(true)
+                                Text(message)
+                                    .font(.caption)
+                                    .foregroundStyle(.primary)
+                                    .multilineTextAlignment(.leading)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 10, weight: .bold))
+                                    .foregroundStyle(.secondary)
+                                    .accessibilityHidden(true)
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 9)
+                            .frame(minHeight: VideoDetailNoticePresentationPolicy.minimumNoticeHeight)
+                            .background(
+                                appTintColor.opacity(0.11),
+                                in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .strokeBorder(appTintColor.opacity(0.24), lineWidth: 0.6)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(message)
+                        .accessibilityHint("轻点关闭提示")
+                        .accessibilityAction(named: "关闭提示") { dismissFallbackMessage() }
+                        .transition(.opacity)
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 9)
-                    .frame(minHeight: VideoDetailNoticePresentationPolicy.minimumNoticeHeight)
-                    .background(appTintColor.opacity(0.11), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .strokeBorder(appTintColor.opacity(0.24), lineWidth: 0.6)
+                    if let message = activeInteractionMessage {
+                        let isPositive = VideoDetailNoticePresentationPolicy.isPositiveConfirmation(message)
+                        Button {
+                            if reduceMotion {
+                                dismissedInteractionMessage = message
+                            } else {
+                                withAnimation(.easeOut(duration: 0.18)) { dismissedInteractionMessage = message }
+                            }
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: isPositive ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(isPositive ? appTintColor : .orange)
+                                    .accessibilityHidden(true)
+                                Text(message)
+                                    .font(.caption)
+                                    .foregroundStyle(.primary)
+                                    .multilineTextAlignment(.leading)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 10, weight: .bold))
+                                    .foregroundStyle(.secondary)
+                                    .accessibilityHidden(true)
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 9)
+                            .frame(minHeight: VideoDetailNoticePresentationPolicy.minimumNoticeHeight)
+                            .background(
+                                (isPositive ? appTintColor : Color.orange).opacity(0.11),
+                                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            )
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(message)
+                        .accessibilityHint("轻点关闭提示")
+                        .accessibilityAction(named: "关闭提示") { dismissedInteractionMessage = message }
+                        .transition(.opacity)
                     }
-                    .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(message)
-                .accessibilityHint("轻点关闭提示")
-                .accessibilityAction(named: "关闭提示") { dismissFallbackMessage() }
-                .transition(.opacity)
-            }
-            if let message = store.interactionMessage, !message.isEmpty, dismissedInteractionMessage != message {
-                let isPositive = VideoDetailNoticePresentationPolicy.isPositiveConfirmation(message)
-                Button {
-                    if reduceMotion {
-                        dismissedInteractionMessage = message
-                    } else {
-                        withAnimation(.easeOut(duration: 0.18)) { dismissedInteractionMessage = message }
-                    }
-                } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: isPositive ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(isPositive ? appTintColor : .orange)
-                            .accessibilityHidden(true)
-                        Text(message)
-                            .font(.caption)
-                            .foregroundStyle(.primary)
-                            .multilineTextAlignment(.leading)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        Image(systemName: "xmark")
-                            .font(.system(size: 10, weight: .bold))
-                            .foregroundStyle(.secondary)
-                            .accessibilityHidden(true)
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 9)
-                    .frame(minHeight: VideoDetailNoticePresentationPolicy.minimumNoticeHeight)
-                    .background(
-                        (isPositive ? appTintColor : Color.orange).opacity(0.11),
-                        in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    )
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(message)
-                .accessibilityHint("轻点关闭提示")
-                .accessibilityAction(named: "关闭提示") { dismissedInteractionMessage = message }
-                .transition(.opacity)
+                .padding(.top, topSpacing)
             }
         }
         .onAppear { updateVisibleFallbackMessage(store.playbackFallbackMessage) }

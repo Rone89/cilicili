@@ -15,6 +15,7 @@ private typealias VideoDetailPlayURLFallback = (data: PlayURLData, source: Strin
 struct VideoDetailPlayURLNotice: View {
     @Environment(\.appThemeTintColor) private var appTintColor
     @ObservedObject var placeholderStore: VideoDetailPlayerPlaceholderRenderStore
+    var topSpacing: CGFloat = VideoDetailSummarySpacingPolicy.noticeTopSpacing
     let retry: () -> Void
     var body: some View {
         if placeholderStore.selectedPlayVariant == nil {
@@ -40,8 +41,10 @@ struct VideoDetailPlayURLNotice: View {
                 .background(
                     VideoDetailTheme.secondarySurface,
                     in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .padding(.top, topSpacing)
             case .idle where placeholderStore.isDetailLoaded:
                 retryButton(title: "加载视频", systemImage: "play.rectangle")
+                    .padding(.top, topSpacing)
             default: EmptyView()
             }
         } else if placeholderStore.selectedPlayVariant?.isPlayable == false {
@@ -54,6 +57,7 @@ struct VideoDetailPlayURLNotice: View {
                 .background(
                     VideoDetailTheme.secondarySurface,
                     in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .padding(.top, topSpacing)
         }
     }
     private func retryButton(title: String, systemImage: String) -> some View {
