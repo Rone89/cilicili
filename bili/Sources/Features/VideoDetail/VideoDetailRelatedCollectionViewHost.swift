@@ -643,6 +643,7 @@ private func monospacedDigitUIFont(from font: UIFont) -> UIFont {
             view.showsHorizontalScrollIndicator = false
             view.contentInsetAdjustmentBehavior = .never
             view.keyboardDismissMode = .onDrag
+            view.selfSizingInvalidation = .enabledIncludingConstraints
             view.enforcesVerticalPanPolicy = props.context.usesSheetChrome
             if props.context.showsTopEdgeEffect {
                 view.topEdgeEffect.style = .automatic
@@ -974,7 +975,10 @@ private func monospacedDigitUIFont(from font: UIFont) -> UIFont {
                 let cell = collectionView.cellForItem(at: indexPath) as? VideoDetailAnyCollectionCell
             {
                 cell.configure(
-                    rootView: AnyView(props.summaryContent.applyingDetailCellEnvironment(props.cellEnvironment)),
+                    rootView: AnyView(
+                        props.summaryContent
+                            .fixedSize(horizontal: false, vertical: true)
+                            .applyingDetailCellEnvironment(props.cellEnvironment)),
                     tracksIntrinsicContentSize: true)
             }
         }
@@ -1064,7 +1068,10 @@ private func monospacedDigitUIFont(from font: UIFont) -> UIFont {
                     collectionView.dequeueReusableCell(withReuseIdentifier: Self.summaryCellReuseID, for: indexPath)
                     as! VideoDetailAnyCollectionCell
                 cell.configure(
-                    rootView: AnyView(props.summaryContent.applyingDetailCellEnvironment(props.cellEnvironment)),
+                    rootView: AnyView(
+                        props.summaryContent
+                            .fixedSize(horizontal: false, vertical: true)
+                            .applyingDetailCellEnvironment(props.cellEnvironment)),
                     tracksIntrinsicContentSize: true)
                 return cell
             case .relatedHeader:

@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import SwiftUI
 import UIKit
@@ -318,6 +319,80 @@ final class VideoPlaybackOrderPolicyTests: XCTestCase {
             XCTAssertGreaterThan(visibleCount, 0)
             XCTAssertLessThan(visibleCount, 20)
         }
+    }
+    @MainActor func testDetailCollectionViewHostResizesSummaryCellWhenDescriptionExpands() {
+        final class SummaryExpansionState: ObservableObject {
+            @Published var expanded = false
+        }
+        struct ExpandableSummaryProbe: View {
+            @ObservedObject var state: SummaryExpansionState
+            var body: some View {
+                VStack(alignment: .leading, spacing: 0) {
+                    Color.clear.frame(height: state.expanded ? 240 : 120)
+                }
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+            }
+        }
+
+        let expansionState = SummaryExpansionState()
+        let store = VideoDetailRelatedRenderStore()
+        store.update(
+            related: (1...4).map { makeVideo(bvid: "BVExpand\($0)", aid: 300 + $0, cid: 3000 + $0) },
+            state: .loaded, lastLoadTimedOut: false)
+
+        let dependencies = AppDependencies()
+        let runtimeSettings = VideoDetailRuntimeSettingsStore().snapshot
+        let cellEnvironment = VideoDetailDetailCellEnvironment(
+            dependencies: dependencies, libraryStore: dependencies.libraryStore, sessionStore: dependencies.sessionStore,
+            colorScheme: .light, appContentColorScheme: nil, appThemeTintColor: .blue, dynamicTypeSize: .large,
+            actionButtonStyle: .plain, showsActionCounts: true, videoCoverAspectRatio: .defaultValue,
+            standardHorizontalInset: 16, markRelatedVideoNavigation: nil, openVideo: nil, prewarmVideoRoute: nil,
+            openAppURL: nil, openVideoOwnerRoute: nil, shouldAllowVideoRouteTap: { true }, commentContentOwnerMID: nil)
+        let context = VideoDetailDetailPageContext(
+            tab: .detail, layoutWidth: 390, topInset: 0, bottomInset: 20, minimumPlayerHeight: 0,
+            standardHorizontalInset: 16, topContentPadding: 12, isActive: true, mountsSecondaryContent: true,
+            contentRevision: 1, tabSwipeDriver: nil, contentTapGuard: nil, sheetDriver: nil,
+            showsBottomEdgeEffect: false, showsTopEdgeEffect: false, showsVerticalScrollIndicator: true,
+            usesSheetChrome: false, scrollAdjustment: nil, onScrollOffsetChange: nil, onScrollPhaseChange: nil)
+
+        let host = VideoDetailDetailCollectionViewHost(
+            store: store, detailBVID: "BVExpandAnchor", usesPGCPlaceholderPresentation: false,
+            runtimeSettings: runtimeSettings,
+            summaryContent: AnyView(ExpandableSummaryProbe(state: expansionState)),
+            cellEnvironment: cellEnvironment, context: context, retryRelated: {})
+        let hostingController = UIHostingController(rootView: host)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 600))
+        window.rootViewController = hostingController
+        window.makeKeyAndVisible()
+        hostingController.view.frame = window.bounds
+        hostingController.view.setNeedsLayout()
+        hostingController.view.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+
+        func findCollectionView(in view: UIView) -> VideoDetailDetailCollectionView? {
+            if let collectionView = view as? VideoDetailDetailCollectionView { return collectionView }
+            for subview in view.subviews {
+                if let found = findCollectionView(in: subview) { return found }
+            }
+            return nil
+        }
+
+        guard let collectionView = findCollectionView(in: hostingController.view) else {
+            XCTFail("Expected VideoDetailDetailCollectionView")
+            return
+        }
+        collectionView.layoutIfNeeded()
+        let summaryIndexPath = IndexPath(item: 0, section: 0)
+        let collapsedFrame = collectionView.cellForItem(at: summaryIndexPath)?.frame ?? .zero
+        XCTAssertEqual(collapsedFrame.minY, 12, accuracy: 2)
+        XCTAssertEqual(collapsedFrame.height, 120, accuracy: 4)
+
+        expansionState.expanded = true
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        collectionView.layoutIfNeeded()
+        let expandedFrame = collectionView.cellForItem(at: summaryIndexPath)?.frame ?? .zero
+        XCTAssertEqual(expandedFrame.minY, 12, accuracy: 2)
+        XCTAssertEqual(expandedFrame.height, 240, accuracy: 4)
     }
     private func makeVideo(bvid: String, aid: Int, cid: Int, pages: [VideoPage]? = nil, ugcSeason: UgcSeason? = nil)
         -> VideoItem

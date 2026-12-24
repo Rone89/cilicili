@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1138`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1139`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,16 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-25：修复详情页展开简介时 Section 0 高度未自适配导致标题上移问题，Build 1139）
+- **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1139`。
+- **真机实测问题（Build 1138，`RCe2027`）**：Build `1138` 关闭 `selfSizingInvalidation = .enabledIncludingConstraints` 后，展开视频简介时 Section 0 的 `UICollectionViewCell` 高度未随之撑开，导致 SwiftUI 在旧高度内居中排版、标题向上顶进播放器底边。
+- **已实现改动**（`bili/Sources/Features/VideoDetail/VideoDetailRelatedCollectionViewHost.swift`、`biliTests/VideoPlaybackOrderPolicyTests.swift`）：
+  1. 在 `VideoDetailDetailCollectionView` 重新启用 `selfSizingInvalidation = .enabledIncludingConstraints`，并为 Section 0 简介根视图补充 `.fixedSize(horizontal: false, vertical: true)`；由于 Section 1/2 已全部是纯 UIKit frame 布局 + `.absolute(...)` 固定行高，该选项仅驱动 Section 0 简介 Cell 动态向下撑高，不影响相关推荐 20 条滚动帧率。
+  2. 新增 `testDetailCollectionViewHostResizesSummaryCellWhenDescriptionExpands`，在真实 `UIWindow` 下动态切换简介高度（`120pt -> 240pt`），断言 Section 0 Cell 高度同步撑开且顶部 `minY` 锚定不动。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1139`）：
+  - **单元测试**（`iOS 27.1` 模拟器 `04780036-FD65-4893-BEC1-1401DD821C06`，`-parallel-testing-enabled NO`）：`VideoPlaybackOrderPolicyTests` **12/12 PASSED（`** TEST SUCCEEDED **`，0 失败）**。
+- **待设备验收**：Build `1139` 尚未安装至真机 `RCe2027` 实测展开/收起简介与 20 条相关推荐滚动（Build `1138` 已安装验收并发现本问题）。
 
 ### 本轮更新（2026-12-25：详情页相关推荐 Cell 重构为纯 UIKit 原生复用 + 固定行高布局以消除滚动掉帧，Build 1138）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1138`。
