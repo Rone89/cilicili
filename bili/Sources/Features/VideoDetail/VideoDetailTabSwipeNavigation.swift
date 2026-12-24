@@ -1067,6 +1067,7 @@ struct VideoDetailNativeContentTabView<Content: View>: View {
     private let segmentedPickerHeight: CGFloat = 40
     @Environment(\.appThemeTintColor) private var appTintColor
     @Environment(\.videoDetailHasOuterBottomBar) private var hasOuterBottomBar
+    @Environment(\.bottomScrollEdgeBlurEnabled) private var bottomScrollEdgeBlurEnabled
     @Binding var selection: VideoDetailContentTab
     let layoutWidth: CGFloat
     let topInset: CGFloat
@@ -1147,7 +1148,8 @@ struct VideoDetailNativeContentTabView<Content: View>: View {
                         trailingHorizontalInset: commentsTrailingInset ?? standardHorizontalInset,
                         isActive: selection == tab,
                         tabSwipeDriver: tabSwipeDriver, sheetDriver: sheetDriver,
-                        showsBottomEdgeEffect: !hidesBottomToolbar, scrollAdjustment: scrollAdjustment,
+                        showsBottomEdgeEffect: !hidesBottomToolbar && bottomScrollEdgeBlurEnabled,
+                        scrollAdjustment: scrollAdjustment,
                         onScrollOffsetChange: onScrollOffsetChange, onScrollPhaseChange: onScrollPhaseChange))
             } else {
                 Color.clear.allowsHitTesting(false)
@@ -1158,7 +1160,8 @@ struct VideoDetailNativeContentTabView<Content: View>: View {
                     tab: tab, viewportHeight: proxy.size.height, scrollAdjustment: scrollAdjustment,
                     onScrollOffsetChange: onScrollOffsetChange, onScrollPhaseChange: onScrollPhaseChange,
                     summary: tab == .detail ? summary : nil, topInset: sheetDriver != nil ? 0 : topInset,
-                    minimumPlayerHeight: interactiveMinimumPlayerHeight, bottomEdgeBlurEnabled: !hidesBottomToolbar,
+                    minimumPlayerHeight: interactiveMinimumPlayerHeight,
+                    bottomEdgeBlurEnabled: !hidesBottomToolbar && bottomScrollEdgeBlurEnabled,
                     isActiveContent: selection == tab, tabSwipeDriver: tab == .detail ? tabSwipeDriver : nil,
                     contentTapGuard: tab == .detail ? contentTapGuard : nil, sheetDriver: sheetDriver,
                     contentRevision: contentRevision, contentMountsSecondaryContent: mountsPageContent,

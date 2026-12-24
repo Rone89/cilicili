@@ -1827,6 +1827,7 @@ nonisolated enum VideoDetailSplitCommentsChromePolicy: Sendable {
 
 struct VideoDetailSplitColumnBottomToolbar: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.bottomScrollEdgeBlurEnabled) private var bottomScrollEdgeBlurEnabled
     @ObservedObject var commentsStore: VideoDetailCommentsRenderStore
     let navigationHistory: NavigationHistoryContext?
     var horizontalPadding: CGFloat = 16
@@ -1929,19 +1930,21 @@ struct VideoDetailSplitColumnBottomToolbar: View {
             .padding(.bottom, resolvedBottomPadding)
         }
         .background(alignment: .bottom) {
-            LinearGradient(
-                stops: [
-                    .init(color: VideoDetailTheme.background.opacity(0), location: 0),
-                    .init(color: VideoDetailTheme.background.opacity(0.42), location: 0.28),
-                    .init(color: VideoDetailTheme.background.opacity(0.80), location: 0.60),
-                    .init(color: VideoDetailTheme.background.opacity(0.94), location: 1),
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .frame(height: scrimHeight)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
+            if bottomScrollEdgeBlurEnabled {
+                LinearGradient(
+                    stops: [
+                        .init(color: VideoDetailTheme.background.opacity(0), location: 0),
+                        .init(color: VideoDetailTheme.background.opacity(0.42), location: 0.28),
+                        .init(color: VideoDetailTheme.background.opacity(0.80), location: 0.60),
+                        .init(color: VideoDetailTheme.background.opacity(0.94), location: 1),
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: scrimHeight)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            }
         }
     }
 }

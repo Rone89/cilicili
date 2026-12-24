@@ -300,7 +300,7 @@ struct RootTabView: View {
             ).environment(
                 \.padGridColumnDensity, rootSettings.padGridColumnDensity
             ).environment(
-                \.bottomScrollEdgeEffectStyle, rootSettings.bottomScrollEdgeEffectStyle
+                \.bottomScrollEdgeBlurEnabled, rootSettings.bottomScrollEdgeBlurEnabled
             ).environment(
                 \.visibleRootTabs, visibleRootTabs
             ).environment(\.hiddenRootMenuPages, hiddenRootPages).environment(
@@ -572,7 +572,7 @@ struct RootTabView: View {
                     isHidden: disablesDuoVerticalBar, statusBarHidden: hidesGlobalStatusBar,
                     persistentOverlaysHidden: hidesPlaybackStatusBar
                 ).environment(\.padGridColumnDensity, rootSettings.padGridColumnDensity)
-                    .environment(\.bottomScrollEdgeEffectStyle, rootSettings.bottomScrollEdgeEffectStyle)
+                    .environment(\.bottomScrollEdgeBlurEnabled, rootSettings.bottomScrollEdgeBlurEnabled)
                     .environment(\.rootTabScrollRequest, rootTabScrollRequests[tab]).environment(
                     \.showsHiddenRootPageSwitcher, showsPageSwitcher
                 ).environment(
@@ -622,7 +622,7 @@ struct RootTabView: View {
                     isHidden: disablesDuoVerticalBar, statusBarHidden: hidesGlobalStatusBar,
                     persistentOverlaysHidden: hidesPlaybackStatusBar
                 ).environment(\.padGridColumnDensity, rootSettings.padGridColumnDensity)
-                    .environment(\.bottomScrollEdgeEffectStyle, rootSettings.bottomScrollEdgeEffectStyle)
+                    .environment(\.bottomScrollEdgeBlurEnabled, rootSettings.bottomScrollEdgeBlurEnabled)
                     .environment(\.rootTabScrollRequest, rootTabScrollRequests[.search]).environment(
                     \.showsHiddenRootPageSwitcher, false
                 ).environment(\.rootHiddenPageSwitcher, nil).toolbarBackground(.hidden, for: .navigationBar)

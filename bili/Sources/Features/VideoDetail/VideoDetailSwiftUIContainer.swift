@@ -1928,6 +1928,7 @@ struct VideoRotationFrameReportFloatingWindow: View {
         ).environment(
             \.commentBodyCollapseLineLimit, runtimeSettings.commentBodyCollapseLineLimit
         ).environment(\.commentInlineReplyExpandThreshold, runtimeSettings.commentInlineReplyExpandThreshold)
+            .environment(\.bottomScrollEdgeBlurEnabled, runtimeSettings.bottomScrollEdgeBlurEnabled)
     }
 }
 

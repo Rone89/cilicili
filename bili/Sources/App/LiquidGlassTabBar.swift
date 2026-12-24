@@ -9,54 +9,18 @@ enum TopScrollEdgePolicy {
     }
 }
 
-nonisolated enum BottomScrollEdgeEffectStyle: String, CaseIterable, Hashable, Identifiable, Codable, Sendable {
-    case soft
-    case automatic
-    case hidden
+nonisolated enum BottomScrollEdgeBlurPolicy: Sendable {
+    static let storageKey = "cc.bili.display.bottomScrollEdgeBlurEnabled.v1"
+    static let defaultIsEnabled = false
 
-    static let storageKey = "cc.bili.display.bottomScrollEdgeEffectStyle.v1"
-    static let defaultValue: Self = .soft
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .soft: "Soft（柔和雾化）"
-        case .automatic: "Automatic（系统默认）"
-        case .hidden: "关闭（去掉底部雾化）"
-        }
+    static func usesSoftBottomEdgeEffect(settingEnabled: Bool, isPageEnabled: Bool) -> Bool {
+        settingEnabled && isPageEnabled
     }
 
-    var detail: String {
-        switch self {
-        case .soft: "底部叠加柔和渐隐雾化带（当前默认），底栏对比更稳，但玻璃透色稍弱。"
-        case .automatic: "交由系统按滚动容器自动决定底部边缘模糊样式。"
-        case .hidden: "隐藏底部边缘模糊渐隐，让封面与内容直接穿过 Liquid Glass 底部栏，玻璃更清透。"
-        }
-    }
-
-    static func normalized(_ rawValue: String?) -> Self {
-        guard let rawValue, let value = Self(rawValue: rawValue) else { return defaultValue }
-        return value
-    }
-
-    nonisolated enum ResolvedEdgeStyle: Equatable, Sendable {
-        case soft
-        case automatic
-        case none
-    }
-
-    func resolvedEdgeStyle(isEnabled: Bool) -> ResolvedEdgeStyle {
-        guard isEnabled else { return .none }
-        switch self {
-        case .soft: return .soft
-        case .automatic: return .automatic
-        case .hidden: return .none
-        }
-    }
-
-    func isBottomScrollEdgeHidden(explicitlyHidden: Bool = false) -> Bool {
-        explicitlyHidden || self == .hidden
+    static func isBottomEdgeEffectHidden(
+        settingEnabled: Bool, isPageEnabled: Bool, explicitlyHidden: Bool = false
+    ) -> Bool {
+        explicitlyHidden || (isPageEnabled && !settingEnabled)
     }
 }
 
@@ -64,7 +28,7 @@ extension EnvironmentValues {
     @Entry var rootNavigationTitleHidden: Binding<Bool> = .constant(false)
     @Entry var prefersSoftTopScrollEdgeEffect = false
     @Entry var usesBottomFloatingTabBar = false
-    @Entry var bottomScrollEdgeEffectStyle: BottomScrollEdgeEffectStyle = .defaultValue
+    @Entry var bottomScrollEdgeBlurEnabled: Bool = BottomScrollEdgeBlurPolicy.defaultIsEnabled
 }
 
 extension View {
@@ -130,27 +94,27 @@ extension View {
 }
 
 private struct NativeBottomScrollEdgeBlurModifier: ViewModifier {
-    @Environment(\.bottomScrollEdgeEffectStyle) private var style
+    @Environment(\.bottomScrollEdgeBlurEnabled) private var settingEnabled
     let isEnabled: Bool
-    private var resolvedStyle: ScrollEdgeEffectStyle? {
-        switch style.resolvedEdgeStyle(isEnabled: isEnabled) {
-        case .soft: return .soft
-        case .automatic: return .automatic
-        case .none: return nil
-        }
-    }
     func body(content: Content) -> some View {
+        let usesSoft = BottomScrollEdgeBlurPolicy.usesSoftBottomEdgeEffect(
+            settingEnabled: settingEnabled, isPageEnabled: isEnabled)
+        let hidesBottom = BottomScrollEdgeBlurPolicy.isBottomEdgeEffectHidden(
+            settingEnabled: settingEnabled, isPageEnabled: isEnabled)
         content
-            .scrollEdgeEffectStyle(resolvedStyle, for: .bottom)
-            .scrollEdgeEffectHidden(isEnabled ? style.isBottomScrollEdgeHidden() : false, for: .bottom)
+            .scrollEdgeEffectStyle(usesSoft ? .soft : nil, for: .bottom)
+            .scrollEdgeEffectHidden(hidesBottom, for: .bottom)
     }
 }
 
 private struct NativeBottomScrollEdgeBlurVisibilityModifier: ViewModifier {
-    @Environment(\.bottomScrollEdgeEffectStyle) private var style
+    @Environment(\.bottomScrollEdgeBlurEnabled) private var settingEnabled
     let isHidden: Bool
     func body(content: Content) -> some View {
-        content.scrollEdgeEffectHidden(style.isBottomScrollEdgeHidden(explicitlyHidden: isHidden), for: .bottom)
+        content.scrollEdgeEffectHidden(
+            BottomScrollEdgeBlurPolicy.isBottomEdgeEffectHidden(
+                settingEnabled: settingEnabled, isPageEnabled: true, explicitlyHidden: isHidden),
+            for: .bottom)
     }
 }
 

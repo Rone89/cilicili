@@ -408,6 +408,7 @@ private struct LiveRoomPortraitLayoutView: View {
             )
         }.background(liveRoomGroupedBackground).ignoresSafeArea()
             .environment(\.appVideoSheetContext, state.videoSheetContext)
+            .environment(\.bottomScrollEdgeBlurEnabled, viewModel.api.libraryStore.bottomScrollEdgeBlurEnabled)
             .appFullWidthVideoSheet(
                 isPresented: $showsRoomInfo,
                 context: state.videoSheetContext,
@@ -634,6 +635,7 @@ private struct LiveRoomSplitLayoutView: View {
         .background(liveRoomGroupedBackground)
         .ignoresSafeArea()
         .environment(\.appVideoSheetContext, state.videoSheetContext)
+        .environment(\.bottomScrollEdgeBlurEnabled, viewModel.api.libraryStore.bottomScrollEdgeBlurEnabled)
         .appFullWidthVideoSheet(
             isPresented: $showsRoomInfo,
             context: state.videoSheetContext,

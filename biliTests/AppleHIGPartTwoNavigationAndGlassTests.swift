@@ -342,26 +342,20 @@ final class AppleHIGPartTwoNavigationAndGlassTests: XCTestCase {
     }
 
     @MainActor
-    func testBottomScrollEdgeEffectStyleResolvesAllModesWithPersistenceAndBackup() throws {
-        XCTAssertEqual(BottomScrollEdgeEffectStyle.defaultValue, .soft)
-        XCTAssertEqual(BottomScrollEdgeEffectStyle.normalized(nil), .soft)
-        XCTAssertEqual(BottomScrollEdgeEffectStyle.normalized("unknown"), .soft)
-        XCTAssertEqual(BottomScrollEdgeEffectStyle.normalized("automatic"), .automatic)
-        XCTAssertEqual(BottomScrollEdgeEffectStyle.normalized("hidden"), .hidden)
+    func testBottomScrollEdgeBlurDefaultsOffAndEnablesSoftAcrossRootAndVideoDetailWithBackup() throws {
+        XCTAssertFalse(BottomScrollEdgeBlurPolicy.defaultIsEnabled)
 
-        XCTAssertEqual(BottomScrollEdgeEffectStyle.soft.resolvedEdgeStyle(isEnabled: true), .soft)
-        XCTAssertEqual(BottomScrollEdgeEffectStyle.soft.resolvedEdgeStyle(isEnabled: false), .none)
-        XCTAssertFalse(BottomScrollEdgeEffectStyle.soft.isBottomScrollEdgeHidden())
-        XCTAssertTrue(BottomScrollEdgeEffectStyle.soft.isBottomScrollEdgeHidden(explicitlyHidden: true))
+        XCTAssertFalse(BottomScrollEdgeBlurPolicy.usesSoftBottomEdgeEffect(settingEnabled: false, isPageEnabled: true))
+        XCTAssertFalse(BottomScrollEdgeBlurPolicy.usesSoftBottomEdgeEffect(settingEnabled: false, isPageEnabled: false))
+        XCTAssertTrue(BottomScrollEdgeBlurPolicy.usesSoftBottomEdgeEffect(settingEnabled: true, isPageEnabled: true))
+        XCTAssertFalse(BottomScrollEdgeBlurPolicy.usesSoftBottomEdgeEffect(settingEnabled: true, isPageEnabled: false))
 
-        XCTAssertEqual(BottomScrollEdgeEffectStyle.automatic.resolvedEdgeStyle(isEnabled: true), .automatic)
-        XCTAssertEqual(BottomScrollEdgeEffectStyle.automatic.resolvedEdgeStyle(isEnabled: false), .none)
-        XCTAssertFalse(BottomScrollEdgeEffectStyle.automatic.isBottomScrollEdgeHidden())
-
-        XCTAssertEqual(BottomScrollEdgeEffectStyle.hidden.resolvedEdgeStyle(isEnabled: true), .none)
-        XCTAssertEqual(BottomScrollEdgeEffectStyle.hidden.resolvedEdgeStyle(isEnabled: false), .none)
-        XCTAssertTrue(BottomScrollEdgeEffectStyle.hidden.isBottomScrollEdgeHidden())
-        XCTAssertTrue(BottomScrollEdgeEffectStyle.hidden.isBottomScrollEdgeHidden(explicitlyHidden: false))
+        XCTAssertTrue(BottomScrollEdgeBlurPolicy.isBottomEdgeEffectHidden(settingEnabled: false, isPageEnabled: true))
+        XCTAssertFalse(BottomScrollEdgeBlurPolicy.isBottomEdgeEffectHidden(settingEnabled: false, isPageEnabled: false))
+        XCTAssertFalse(BottomScrollEdgeBlurPolicy.isBottomEdgeEffectHidden(settingEnabled: true, isPageEnabled: true))
+        XCTAssertTrue(
+            BottomScrollEdgeBlurPolicy.isBottomEdgeEffectHidden(
+                settingEnabled: true, isPageEnabled: true, explicitlyHidden: true))
 
         let suiteName = "cc.bili.tests.bottomScrollEdge.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
@@ -369,15 +363,16 @@ final class AppleHIGPartTwoNavigationAndGlassTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         let store = LibraryStore(userDefaults: defaults)
-        XCTAssertEqual(store.bottomScrollEdgeEffectStyle, .soft)
-        XCTAssertEqual(RootRuntimeSettingsSnapshot(libraryStore: store).bottomScrollEdgeEffectStyle, .soft)
+        XCTAssertFalse(store.bottomScrollEdgeBlurEnabled)
+        XCTAssertFalse(RootRuntimeSettingsSnapshot(libraryStore: store).bottomScrollEdgeBlurEnabled)
+        let videoStore = VideoDetailRuntimeSettingsStore()
+        videoStore.bind(store)
+        XCTAssertFalse(videoStore.bottomScrollEdgeBlurEnabled)
 
-        store.setBottomScrollEdgeEffectStyle(.automatic)
-        XCTAssertEqual(store.bottomScrollEdgeEffectStyle, .automatic)
-        XCTAssertEqual(RootRuntimeSettingsSnapshot(libraryStore: store).bottomScrollEdgeEffectStyle, .automatic)
-
-        store.setBottomScrollEdgeEffectStyle(.hidden)
-        XCTAssertEqual(LibraryStore(userDefaults: defaults).bottomScrollEdgeEffectStyle, .hidden)
+        store.setBottomScrollEdgeBlurEnabled(true)
+        XCTAssertTrue(store.bottomScrollEdgeBlurEnabled)
+        XCTAssertTrue(RootRuntimeSettingsSnapshot(libraryStore: store).bottomScrollEdgeBlurEnabled)
+        XCTAssertTrue(LibraryStore(userDefaults: defaults).bottomScrollEdgeBlurEnabled)
 
         let archive = SettingsBackupService.exportArchive(from: defaults)
         let importSuiteName = "cc.bili.tests.bottomScrollEdge.import.\(UUID().uuidString)"
@@ -385,6 +380,6 @@ final class AppleHIGPartTwoNavigationAndGlassTests: XCTestCase {
         importDefaults.removePersistentDomain(forName: importSuiteName)
         defer { importDefaults.removePersistentDomain(forName: importSuiteName) }
         try SettingsBackupService.importArchive(archive, into: importDefaults)
-        XCTAssertEqual(LibraryStore(userDefaults: importDefaults).bottomScrollEdgeEffectStyle, .hidden)
+        XCTAssertTrue(LibraryStore(userDefaults: importDefaults).bottomScrollEdgeBlurEnabled)
     }
 }

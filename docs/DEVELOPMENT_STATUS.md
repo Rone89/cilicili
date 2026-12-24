@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1134`，本地检查点提交，未推送远端；最近远端合并提交 `f773d8b4` / PR #100 对应 Build `1131`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1135`，本地检查点提交，未推送远端；最近远端合并提交 `f773d8b4` / PR #100 对应 Build `1131`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,22 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-25：底部边缘模糊开关扩展至全站所有底部渐进模糊页面，默认关闭、开启使用 Soft，Build 1135）
+- **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1135`。
+- **真机验收结论（Build 1134，`RCe2027`）**：实测对比 `Soft / Automatic / 关闭` 后确认关闭底部雾化渐隐能让原生 Liquid Glass 底栏透色显著更清透；将临时三档实验选项收口为正式开关，默认关闭、开启时使用 `Soft` 柔和雾化，并统一覆盖全站所有底部渐进模糊页面。
+- **已实现改动**：
+  1. **统一全局策略与 SwiftUI 修饰器**（`bili/Sources/App/LiquidGlassTabBar.swift`、`bili/Sources/App/RootTabView.swift`、`bili/Sources/Storage/LibraryStore.swift`、`bili/Sources/Storage/SettingsBackupService.swift`）：
+     - 收口为 `BottomScrollEdgeBlurPolicy`（键 `cc.bili.display.bottomScrollEdgeBlurEnabled.v1`，`defaultIsEnabled = false`，自动支持设置备份导入导出）与 `@Entry var bottomScrollEdgeBlurEnabled`；
+     - 关闭时所有接入 `nativeBottomScrollEdgeBlur` / `nativeBottomScrollEdgeBlurVisibility` 的页面（根页面各 Tab、动态、搜索、UP 主空间、文章详情、历史/收藏/稍后再看、设置、带底栏返回页等）统一隐藏底部边缘模糊；开启后统一应用 `.soft`。
+  2. **扩展至视频播放页与直播间独立 UIKit 宿主**（`bili/Sources/Features/VideoDetail/VideoDetailSwiftUIContainer.swift`、`bili/Sources/Features/VideoDetail/VideoDetailTabSwipeNavigation.swift`、`bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellContentView.swift`、`bili/Sources/Features/Live/LiveRoomShellContentView.swift`）：
+     - 将 `bottomScrollEdgeBlurEnabled` 接入 `VideoDetailRuntimeSettingsSnapshot` 并透传进 `VideoDetailSwiftUIContainer`，同步控制视频详情页 UIKit 简介/评论滚动容器的 `VideoDetailBottomEdgeEffectBinding` 与 iPad 双栏评论底栏 `VideoDetailSplitColumnBottomToolbar` 底部渐变遮罩；
+     - 同步向直播间 `LiveRoomShellContentView`（竖屏与双栏）注入 `bottomScrollEdgeBlurEnabled`。
+  3. **设置页收口与单测更新**（`bili/Sources/Features/Mine/MineSettingsViews.swift`、`bili/Sources/Features/Mine/MineView.swift`、`biliTests/AppleHIGPartTwoNavigationAndGlassTests.swift`）：
+     - 在「我的 → 外观与显示 → 导航与刷新」收口为「底部边缘模糊」开关（`settings.display.bottomScrollEdgeBlurEnabled`），并更新单测覆盖默认关闭、开启 `Soft`、根/详情快照透传与备份还原。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1135`）：
+  - **单元测试**（`iOS 27.1` 模拟器 `04780036-FD65-4893-BEC1-1401DD821C06`，`-parallel-testing-enabled NO`）：相关测试共 **48/48 PASSED（0 失败）**——`AppleHIGPartTwoNavigationAndGlassTests`（6/6）、`AdaptiveLayoutAndPlayerIdentityTests`（39/39）、`PlaybackDetailSharedLayoutTests` 底部渐进模糊 3 项（3/3）。
+- **待设备验收**：Build `1135` 尚未安装至真机 `RCe2027` 验收全站（首页、动态、视频详情简介/评论、直播间、UP 主空间等）默认关闭及开启后恢复 `Soft` 的视觉效果。
 
 ### 本轮更新（2026-12-25：新增「底部边缘模糊（实验）」三档切换选项（Soft / Automatic / 关闭），Build 1134）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1134`。
