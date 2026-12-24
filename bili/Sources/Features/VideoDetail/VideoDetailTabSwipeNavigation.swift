@@ -1134,6 +1134,7 @@ struct VideoDetailNativeContentTabView<Content: View>: View {
     let onScrollOffsetChange: ((VideoDetailContentTab, CGFloat) -> Void)?
     var onScrollPhaseChange: ((VideoDetailContentTab, ScrollPhase) -> Void)? = nil
     var summary: AnyView? = nil
+    var detailPage: ((VideoDetailDetailPageContext) -> AnyView)? = nil
     var commentsPage: ((VideoDetailCommentsPageContext) -> AnyView)? = nil
     let content: (VideoDetailContentTab, Bool) -> Content
     var body: some View {
@@ -1181,7 +1182,21 @@ struct VideoDetailNativeContentTabView<Content: View>: View {
     @ViewBuilder private func page(for tab: VideoDetailContentTab) -> some View {
         let mountsPageContent = mountsSecondaryContent || (tab == .comments && selection == .comments)
         let pageContent = { content(tab, mountsPageContent) }
-        if placesTopInsetInScrollContent, tab == .comments, let commentsPage {
+        if placesTopInsetInScrollContent, tab == .detail, let detailPage {
+            detailPage(
+                VideoDetailDetailPageContext(
+                    tab: tab, layoutWidth: layoutWidth, topInset: sheetDriver != nil ? 0 : topInset,
+                    bottomInset: bottomInset + segmentedPickerHeight + 16,
+                    minimumPlayerHeight: interactiveMinimumPlayerHeight,
+                    standardHorizontalInset: standardHorizontalInset, topContentPadding: 12,
+                    isActive: selection == tab, mountsSecondaryContent: mountsPageContent,
+                    contentRevision: contentRevision, tabSwipeDriver: tabSwipeDriver,
+                    contentTapGuard: contentTapGuard, sheetDriver: sheetDriver,
+                    showsBottomEdgeEffect: !hidesBottomToolbar && bottomScrollEdgeBlurEnabled,
+                    showsTopEdgeEffect: false, showsVerticalScrollIndicator: false, usesSheetChrome: true,
+                    scrollAdjustment: scrollAdjustment, onScrollOffsetChange: onScrollOffsetChange,
+                    onScrollPhaseChange: onScrollPhaseChange))
+        } else if placesTopInsetInScrollContent, tab == .comments, let commentsPage {
             if mountsPageContent {
                 commentsPage(
                     VideoDetailCommentsPageContext(

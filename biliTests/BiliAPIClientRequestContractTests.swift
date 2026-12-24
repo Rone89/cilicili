@@ -3404,6 +3404,29 @@ final class BiliAPIClientRequestContractTests: H264PlaybackTestCase {
         XCTAssertNil(cookies["SESSDATA"])
         XCTAssertEqual(request.value(forHTTPHeaderField: "User-Agent"), BiliAPIClient.webUserAgent)
     }
+    @MainActor func testFetchVideoRelatedSendsLoggedInCookieWhenNotInGuestMode() async throws {
+        await BiliAPIResponseMemoryCache.shared.clear()
+        let requestExpectation = expectation(description: "logged-in related videos request captured")
+        let recorder = RequestContractRecorder()
+        RequestContractURLProtocol.install { request in
+            recorder.record(request)
+            requestExpectation.fulfill()
+            return Self.response(
+                for: request, body: #"{"code":0,"data":[{"bvid":"BV1relatedLogin","aid":1005,"title":"登录态相关推荐"}]}"#)
+        }
+        defer { RequestContractURLProtocol.reset() }
+        let api = try makeAPI(cookieHeader: "SESSDATA=session-value; DedeUserID=1001", guestModeEnabled: false)
+        let videos = try await api.fetchVideoRelated(bvid: "BV1sourceLogin")
+        await fulfillment(of: [requestExpectation], timeout: 2)
+        XCTAssertEqual(videos.map(\.bvid), ["BV1relatedLogin"])
+        let request = try XCTUnwrap(recorder.request)
+        XCTAssertEqual(request.url?.path, "/x/web-interface/archive/related")
+        XCTAssertEqual(Self.queryValues(for: request), ["bvid": "BV1sourceLogin", "pn": "1", "ps": "40"])
+        let cookies = cookieValues(in: request.value(forHTTPHeaderField: "Cookie"))
+        XCTAssertEqual(cookies["SESSDATA"], "session-value")
+        XCTAssertEqual(cookies["DedeUserID"], "1001")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "User-Agent"), BiliAPIClient.webUserAgent)
+    }
     @MainActor func testFetchVideoShotNormalizesBVIDAndDecodesMetadata() async throws {
         await BiliAPIResponseMemoryCache.shared.clear()
         let requestExpectation = expectation(description: "video shot request captured")

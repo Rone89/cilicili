@@ -335,7 +335,7 @@ extension UIApplication {
 
 @MainActor final class VideoDetailViewModel: ObservableObject {
     static let danmakuSegmentDuration: TimeInterval = 6 * 60
-    static let relatedRecommendationsLimit = 6
+    static let relatedRecommendationsLimit = 20
     static let minimumExpandedRelatedCount = relatedRecommendationsLimit
     static let qualitySwitchWarmupTimeout: TimeInterval = 1.15
     static let hlsRenditionPrebuildDelayNanoseconds: UInt64 = 850_000_000

@@ -1399,6 +1399,24 @@ struct VideoDetailShellContentView: View {
                     onShowNetworkDiagnostics: onShowNetworkDiagnostics, onShowFavoriteFolders: onShowFavoriteFolders,
                     onShowCoinPicker: onShowCoinPicker, showsRecommendations: false
                 ).accessibilityIdentifier("video.detail.summary")),
+            detailPage: { pageContext in
+                let summaryView = AnyView(
+                    VStack(alignment: .leading, spacing: PlaybackDetailContentMetrics.spacing) {
+                        VideoDetailLoadedDetailContentPage(
+                            viewModel: viewModel, detail: viewModel.detail, layoutWidth: pageContext.layoutWidth,
+                            mountsSecondaryContent: false, runtimeSettings: runtimeSettings.snapshot,
+                            onShowNetworkDiagnostics: onShowNetworkDiagnostics,
+                            onShowFavoriteFolders: onShowFavoriteFolders,
+                            onShowCoinPicker: onShowCoinPicker, showsRecommendations: false)
+                    }
+                    .frame(width: pageContext.layoutWidth, alignment: .leading)
+                    .accessibilityIdentifier("video.detail.summary"))
+                return AnyView(
+                    VideoDetailDetailUIKitPage(
+                        viewModel: viewModel, runtimeSettings: runtimeSettings.snapshot,
+                        summaryContent: summaryView, context: pageContext,
+                        retryRelated: { await viewModel.retryRelated() }))
+            },
             commentsPage: { pageContext in
                 let bvid = viewModel.detail.bvid.trimmingCharacters(in: .whitespacesAndNewlines)
                 return AnyView(
@@ -1645,19 +1663,31 @@ struct VideoDetailSplitDetailPane: View {
         let _ = updateGate.revision
         let mountsSecondaryContent =
             !runtimeSettings.defersVideoDetailSecondaryContent || state.mountsSecondaryContent
-        VideoDetailSplitVerticalScrollHost {
+        let summaryView = AnyView(
             VStack(alignment: .leading, spacing: PlaybackDetailContentMetrics.spacing) {
                 VideoDetailLoadedDetailContentPage(
                     viewModel: viewModel, detail: viewModel.detail, layoutWidth: layoutWidth,
-                    mountsSecondaryContent: mountsSecondaryContent, runtimeSettings: runtimeSettings.snapshot,
+                    mountsSecondaryContent: false, runtimeSettings: runtimeSettings.snapshot,
                     onShowNetworkDiagnostics: onShowNetworkDiagnostics,
                     onShowFavoriteFolders: onShowFavoriteFolders, onShowCoinPicker: onShowCoinPicker,
-                    showsSummary: true, showsRecommendations: true,
+                    showsSummary: true, showsRecommendations: false,
                     onOpenDanmakuComposer: onOpenDanmakuComposer)
             }
             .frame(width: layoutWidth, alignment: .leading)
-            .padding(.top, PlaybackDetailContentMetrics.topPadding)
-            .padding(.bottom, max(bottomInset, 20) + 12)
+            .accessibilityIdentifier("video.detail.summary"))
+        VideoDetailDetailUIKitPage(
+            viewModel: viewModel, runtimeSettings: runtimeSettings.snapshot,
+            summaryContent: summaryView,
+            context: VideoDetailDetailPageContext(
+                tab: .detail, layoutWidth: layoutWidth, topInset: 0, bottomInset: max(bottomInset, 20) + 12,
+                minimumPlayerHeight: 0, standardHorizontalInset: standardHorizontalInset,
+                topContentPadding: PlaybackDetailContentMetrics.topPadding, isActive: true,
+                mountsSecondaryContent: mountsSecondaryContent, contentRevision: updateGate.revision,
+                tabSwipeDriver: nil, contentTapGuard: nil, sheetDriver: nil, showsBottomEdgeEffect: false,
+                showsTopEdgeEffect: true, showsVerticalScrollIndicator: true, usesSheetChrome: false,
+                scrollAdjustment: nil, onScrollOffsetChange: nil, onScrollPhaseChange: nil),
+            retryRelated: { [weak viewModel] in await viewModel?.retryRelated() }
+        )
             .environmentObject(dependencies)
             .environmentObject(dependencies.libraryStore)
             .environmentObject(dependencies.sessionStore)
@@ -1673,7 +1703,6 @@ struct VideoDetailSplitDetailPane: View {
             .environment(\.shouldAllowVideoRouteTap, { allowsContentTap })
             .environment(\.openVideoOwnerRouteAction, openVideoOwnerRoute)
             .environment(\.commentContentOwnerMID, viewModel.detail.owner?.mid)
-        }
         .background(VideoDetailTheme.background)
         .allowsHitTesting(!state.suppressesInteractiveContentActions)
         .accessibilityIdentifier("video.detail.split.detailPane")

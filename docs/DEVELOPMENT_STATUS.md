@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1136`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1137`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,24 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-25：视频详情页简介与相关推荐改造为 UIKit `UICollectionView` 复用列表，上限提升至 20 条并接入登录态 Cookie，Build 1137）
+- **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1137`。
+- **已实现改动**：
+  1. **相关推荐接口接入登录态 Cookie 与 20 条上限（保留已看过滤策略）**（`bili/Sources/Services/BiliAPIClient+VideoPlayback.swift`、`bili/Sources/Features/VideoDetail/VideoDetailViewModel.swift`）：
+     - `fetchVideoRelated(bvid:)` 改为使用 `context.guestModeCookieHeader ?? context.cookieHeader`：正常登录态携带账号 Cookie 获取个性化相关推荐，开启游客模式时仍仅使用匿名 Cookie（不带 `SESSDATA`）；
+     - 将 `VideoDetailViewModel.relatedRecommendationsLimit`（及 `minimumExpandedRelatedCount`）从 `6` 提升至 `20`，继续沿用 `VideoDetailRelatedSelectionPolicy.selectRecommendations` 优先剔除已观看视频并在全部已看时回退的筛选策略。
+  2. **详情页简介与相关推荐改造为原生 UIKit `UICollectionView` 复用列表**（`bili/Sources/Features/VideoDetail/VideoDetailRelatedCollectionViewHost.swift`、`bili/Sources/Features/VideoDetail/VideoDetailRelatedSectionAndActions.swift`、`bili/Sources/Features/VideoDetail/VideoDetailTabSwipeNavigation.swift`、`bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellContentView.swift`）：
+     - 新增 `VideoDetailDetailUIKitPage` / `VideoDetailDetailCollectionViewHost`，采用 `UICollectionView` + `UICollectionViewCompositionalLayout` + `UICollectionViewDiffableDataSource`（Section 0 承载视频简介/选集/合集、Section 1 承载相关推荐标题栏、Section 2 按单列或 iPad 宽屏多列网格真正复用渲染相关推荐 Cell、占位骨架、空态与失败重试态）；
+     - 启用 `selfSizingInvalidation = .enabledIncludingConstraints` 支持简介展开/收起自动重算高度，接入 `UICollectionViewDataSourcePrefetching` 滚动按需预取封面图，并完整保留 `VideoDetailNestedSheetChrome`、`VideoDetailTabSwipeDriver`、底部/顶部边缘模糊、点击防误触与单目标视频预加载策略；
+     - 统一替换竖屏 `VideoDetailNativeContentTabView` 的 `.detail` 页与横屏分栏 `VideoDetailSplitDetailPane` 的原单 `UIHostingController` 滚动容器。
+  3. **补齐单元测试**（`biliTests/VideoPlaybackOrderPolicyTests.swift`、`biliTests/BiliAPIClientRequestContractTests.swift`）：
+     - 更新相关推荐默认上限断言至 `20` 并验证已看过滤补位；
+     - 新增 `testFetchVideoRelatedSendsLoggedInCookieWhenNotInGuestMode`（与既有游客态契约测试共同覆盖双态 Cookie）；
+     - 新增 `testDetailCollectionViewHostVirtualizesTwentyRelatedItems`，在真实 `UIWindow` 下验证 `UICollectionView` 挂载 20 条相关推荐时仅实例化视口附近 Cell（`0 < visibleCells.count < 20`）。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1137`）：
+  - **单元测试**（本机已就绪 `iOS 27.1` 模拟器 `04780036-FD65-4893-BEC1-1401DD821C06`，`-parallel-testing-enabled NO`）：3 组共 **25/25 PASSED（`** TEST SUCCEEDED **`，0 失败）**——`VideoPlaybackOrderPolicyTests`（11/11）、`BiliAPIClientRequestContractTests` 相关推荐双态 Cookie 契约（2/2）、`VideoDetailTabSwipeNavigationTests`（12/12）。
+- **待设备验收**：Build `1137` 尚未安装至真机 `RCe2027` 验收（竖屏/横屏双栏下 20 条相关推荐流畅滚动、简介展开/收起高度自适配、登录态个性化推荐质量与左右滑切页手感）。
 
 ### 本轮更新（2026-12-25：默认打开评论页时支持左滑切简介、右滑触发 iOS 原生全局返回，Build 1136）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1136`。

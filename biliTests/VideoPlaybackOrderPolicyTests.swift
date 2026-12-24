@@ -1,4 +1,6 @@
 import Foundation
+import SwiftUI
+import UIKit
 import XCTest
 
 @testable import bili
@@ -205,19 +207,19 @@ final class VideoPlaybackOrderPolicyTests: XCTestCase {
                 appliesToRelatedVideos: false), limit: 5)
         XCTAssertEqual(selected.map(\.bvid), ["BVFresh1", "BVFresh2", "BVFresh3", "BVFresh4", "BVFresh5"])
 
-        let fresh7 = makeVideo(bvid: "BVFresh7", aid: 10, cid: 100)
-        XCTAssertEqual(VideoDetailViewModel.relatedRecommendationsLimit, 6)
-        XCTAssertEqual(VideoDetailViewModel.minimumExpandedRelatedCount, 6)
-        let selectedDefaultSix = VideoDetailRelatedSelectionPolicy.selectRecommendations(
-            from: [current, watched1, fresh1, watched2, fresh2, fresh3, fresh4, fresh5, fresh6, fresh7],
+        let freshPool = (1...25).map { index in makeVideo(bvid: "BVFreshPool\(index)", aid: 100 + index, cid: 1000 + index) }
+        XCTAssertEqual(VideoDetailViewModel.relatedRecommendationsLimit, 20)
+        XCTAssertEqual(VideoDetailViewModel.minimumExpandedRelatedCount, 20)
+        let selectedDefaultTwenty = VideoDetailRelatedSelectionPolicy.selectRecommendations(
+            from: [current, watched1, watched2] + freshPool,
             currentBVID: "BVCurrent", watchedBVIDs: ["BVWatched1", "BVWatched2"],
             filterConfiguration: VideoRecommendationFilterConfiguration(
                 minimumDurationSeconds: 0, minimumViewCount: 0, minimumLikeRatioPercent: 0, blockedKeywords: [],
                 appliesToRelatedVideos: false),
             limit: VideoDetailViewModel.relatedRecommendationsLimit)
         XCTAssertEqual(
-            selectedDefaultSix.map(\.bvid),
-            ["BVFresh1", "BVFresh2", "BVFresh3", "BVFresh4", "BVFresh5", "BVFresh6"]
+            selectedDefaultTwenty.map(\.bvid),
+            (1...20).map { "BVFreshPool\($0)" }
         )
     }
     func testRelatedSelectionPolicyDoesNotPadWithWatchedAndFallsBackOnlyWhenAllWatched() {
@@ -258,6 +260,63 @@ final class VideoPlaybackOrderPolicyTests: XCTestCase {
         let limitedCached = await VideoPreloadCenter.shared.cachedRelatedVideos(for: bvid, limit: 5)
         XCTAssertEqual(fullCached?.count, 12)
         XCTAssertEqual(limitedCached?.count, 5)
+    }
+    @MainActor func testDetailCollectionViewHostVirtualizesTwentyRelatedItems() {
+        let store = VideoDetailRelatedRenderStore()
+        let related = (1...20).map { index in
+            makeVideo(bvid: "BVRelatedUIKit\(index)", aid: 200 + index, cid: 2000 + index)
+        }
+        store.update(related: related, state: .loaded, lastLoadTimedOut: false)
+
+        let dependencies = AppDependencies()
+        let runtimeSettings = VideoDetailRuntimeSettingsStore().snapshot
+        let cellEnvironment = VideoDetailDetailCellEnvironment(
+            dependencies: dependencies, libraryStore: dependencies.libraryStore, sessionStore: dependencies.sessionStore,
+            colorScheme: .light, appContentColorScheme: nil, appThemeTintColor: .blue, dynamicTypeSize: .large,
+            actionButtonStyle: .plain, showsActionCounts: true, videoCoverAspectRatio: .defaultValue,
+            standardHorizontalInset: 16, markRelatedVideoNavigation: nil, openAppURL: nil, openVideoOwnerRoute: nil,
+            shouldAllowVideoRouteTap: { true }, commentContentOwnerMID: nil)
+        let context = VideoDetailDetailPageContext(
+            tab: .detail, layoutWidth: 390, topInset: 0, bottomInset: 20, minimumPlayerHeight: 0,
+            standardHorizontalInset: 16, topContentPadding: 12, isActive: true, mountsSecondaryContent: true,
+            contentRevision: 1, tabSwipeDriver: nil, contentTapGuard: nil, sheetDriver: nil,
+            showsBottomEdgeEffect: false, showsTopEdgeEffect: false, showsVerticalScrollIndicator: true,
+            usesSheetChrome: false, scrollAdjustment: nil, onScrollOffsetChange: nil, onScrollPhaseChange: nil)
+
+        let host = VideoDetailDetailCollectionViewHost(
+            store: store, detailBVID: "BVAnchorUIKit", usesPGCPlaceholderPresentation: false,
+            runtimeSettings: runtimeSettings, summaryContent: AnyView(Color.clear.frame(height: 180)),
+            cellEnvironment: cellEnvironment, context: context, retryRelated: {})
+        let hostingController = UIHostingController(rootView: host)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 600))
+        window.rootViewController = hostingController
+        window.makeKeyAndVisible()
+        hostingController.view.frame = window.bounds
+        hostingController.view.setNeedsLayout()
+        hostingController.view.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        hostingController.view.layoutIfNeeded()
+
+        func findCollectionView(in view: UIView) -> VideoDetailDetailCollectionView? {
+            if let collectionView = view as? VideoDetailDetailCollectionView { return collectionView }
+            for subview in view.subviews {
+                if let found = findCollectionView(in: subview) { return found }
+            }
+            return nil
+        }
+
+        let collectionView = findCollectionView(in: hostingController.view)
+        XCTAssertNotNil(collectionView)
+        if let collectionView {
+            collectionView.layoutIfNeeded()
+            XCTAssertEqual(collectionView.numberOfSections, 3)
+            XCTAssertEqual(collectionView.numberOfItems(inSection: 0), 1)
+            XCTAssertEqual(collectionView.numberOfItems(inSection: 1), 1)
+            XCTAssertEqual(collectionView.numberOfItems(inSection: 2), 20)
+            let visibleCount = collectionView.visibleCells.count
+            XCTAssertGreaterThan(visibleCount, 0)
+            XCTAssertLessThan(visibleCount, 20)
+        }
     }
     private func makeVideo(bvid: String, aid: Int, cid: Int, pages: [VideoPage]? = nil, ugcSeason: UgcSeason? = nil)
         -> VideoItem

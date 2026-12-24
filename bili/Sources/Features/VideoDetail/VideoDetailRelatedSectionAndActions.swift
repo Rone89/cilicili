@@ -127,7 +127,7 @@ struct VideoDetailRelatedRenderSnapshot: Equatable {
 }
 
 @MainActor final class VideoDetailRelatedRenderStore: ObservableObject {
-    @Published private var snapshot = VideoDetailRelatedRenderSnapshot()
+    @Published private(set) var snapshot = VideoDetailRelatedRenderSnapshot()
     private var deferredSnapshot = VideoDetailDeferredValue<VideoDetailRelatedRenderSnapshot>()
     var related: [VideoItem] { snapshot.related }
     var relatedItems: [VideoDetailRelatedDisplayItem] { snapshot.relatedItems }
@@ -266,7 +266,7 @@ extension EnvironmentValues {
     }
 }
 
-private struct VideoDetailRelatedRow: View, Equatable {
+struct VideoDetailRelatedRow: View, Equatable {
     let item: VideoDetailRelatedDisplayItem
     let coverSize: CGSize
     static func == (lhs: VideoDetailRelatedRow, rhs: VideoDetailRelatedRow) -> Bool {
@@ -285,7 +285,7 @@ private struct VideoDetailRelatedRow: View, Equatable {
     }
 }
 
-@MainActor private struct VideoDetailRelatedPreloadActions {
+@MainActor struct VideoDetailRelatedPreloadActions {
     @Binding var preloadedVideoIDs: Set<String>
     let api: BiliAPIClient
     let runtimeSettings: VideoDetailRuntimeSettingsSnapshot
@@ -380,7 +380,7 @@ private struct VideoDetailRelatedRow: View, Equatable {
     }
 }
 
-private struct VideoDetailRelatedRowContextMenu: ViewModifier {
+struct VideoDetailRelatedRowContextMenu: ViewModifier {
     @EnvironmentObject private var dependencies: AppDependencies
     @Environment(\.openVideoOwnerRouteAction) private var openVideoOwnerRoute
     let video: VideoItem
