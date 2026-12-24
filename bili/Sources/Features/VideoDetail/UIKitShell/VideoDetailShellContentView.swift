@@ -1392,13 +1392,7 @@ struct VideoDetailShellContentView: View {
             contentTapGuard: state.contentTapGuard, sheetDriver: state.sheetDriver,
             onOpenCommentComposer: { onOpenCommentComposer(nil) }, onSelectionWillChange: onSelectionWillChange,
             onScrollOffsetChange: onScrollOffsetChange, onScrollPhaseChange: onScrollPhaseChange,
-            summary: AnyView(
-                VideoDetailLoadedDetailContentPage(
-                    viewModel: viewModel, detail: viewModel.detail, layoutWidth: layoutWidth,
-                    mountsSecondaryContent: false, runtimeSettings: runtimeSettings.snapshot,
-                    onShowNetworkDiagnostics: onShowNetworkDiagnostics, onShowFavoriteFolders: onShowFavoriteFolders,
-                    onShowCoinPicker: onShowCoinPicker, showsRecommendations: false
-                ).accessibilityIdentifier("video.detail.summary")),
+            summary: nil,
             detailPage: { pageContext in
                 let summaryView = AnyView(
                     VStack(alignment: .leading, spacing: PlaybackDetailContentMetrics.spacing) {

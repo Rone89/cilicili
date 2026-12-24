@@ -242,6 +242,60 @@ private func monospacedDigitUIFont(from font: UIFont) -> UIFont {
     return UIFont(descriptor: descriptor, size: font.pointSize)
 }
 
+@MainActor final class VideoDetailRelatedHeaderCollectionViewCell: UICollectionViewCell {
+    private let dividerView = UIView()
+    private let titleLabel = UILabel()
+    private let indicator = UIActivityIndicatorView(style: .medium)
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        contentView.backgroundColor = .clear
+
+        dividerView.backgroundColor = .separator
+        contentView.addSubview(dividerView)
+
+        titleLabel.text = "相关推荐"
+        titleLabel.textColor = .label
+        titleLabel.numberOfLines = 1
+        contentView.addSubview(titleLabel)
+
+        indicator.color = .secondaryLabel
+        indicator.hidesWhenStopped = true
+        indicator.transform = CGAffineTransform(scaleX: 0.78, y: 0.78)
+        contentView.addSubview(indicator)
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func configure(isLoading: Bool, contentSizeCategory: UIContentSizeCategory) {
+        let traits = UITraitCollection(preferredContentSizeCategory: contentSizeCategory)
+        let baseFont = UIFont.preferredFont(forTextStyle: .subheadline, compatibleWith: traits)
+        titleLabel.font = UIFont.systemFont(ofSize: baseFont.pointSize, weight: .semibold)
+        if isLoading {
+            if !indicator.isAnimating { indicator.startAnimating() }
+        } else {
+            if indicator.isAnimating { indicator.stopAnimating() }
+        }
+        setNeedsLayout()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let bounds = contentView.bounds
+        let hairline = 1 / max(traitCollection.displayScale, 2)
+        dividerView.frame = CGRect(x: 0, y: 0, width: bounds.width, height: hairline)
+
+        let titleY = hairline + 14
+        let titleHeight = ceil(titleLabel.font.lineHeight)
+        let indicatorSize: CGFloat = 18
+        let trailingReserve: CGFloat = indicator.isAnimating ? (indicatorSize + VideoDetailRelatedStyle.headerSpacing) : 0
+        titleLabel.frame = CGRect(
+            x: 0, y: titleY, width: max(bounds.width - trailingReserve, 1), height: titleHeight)
+        indicator.center = CGPoint(x: bounds.width - indicatorSize * 0.5, y: titleY + titleHeight * 0.5)
+    }
+}
+
 @MainActor final class VideoDetailRelatedNativeCollectionViewCell: UICollectionViewCell {
     private let coverContainerView = UIView()
     private let coverImageView = UIImageView()
@@ -591,7 +645,7 @@ private func monospacedDigitUIFont(from font: UIFont) -> UIFont {
         }
 
         private static let summaryCellReuseID = "detail.summary.cell"
-        private static let headerCellReuseID = "detail.related.header.cell"
+        private static let headerCellReuseID = "detail.related.nativeHeader.cell"
         private static let relatedRowCellReuseID = "detail.related.nativeRow.cell"
         private static let placeholderCellReuseID = "detail.related.nativePlaceholder.cell"
         private static let stateCellReuseID = "detail.related.state.cell"
@@ -601,8 +655,10 @@ private func monospacedDigitUIFont(from font: UIFont) -> UIFont {
         private weak var collectionView: VideoDetailDetailCollectionView?
         private var dataSource: UICollectionViewDiffableDataSource<Section, Item>?
         private var storeCancellable: AnyCancellable?
-        private var prefetchTask: Task<Void, Never>?
+        private var prefetchTasksByID: [String: Task<Void, Never>] = [:]
         private var preloadTask: Task<Void, Never>?
+        private let suppressionScopeID = UUID()
+        private var lastScrollPhase: ScrollPhase = .idle
         private let preloadState = VideoDetailRelatedPreloadState()
         private let memoryImageCache: NSCache<NSString, UIImage> = {
             let cache = NSCache<NSString, UIImage>()
@@ -784,7 +840,8 @@ private func monospacedDigitUIFont(from font: UIFont) -> UIFont {
             collectionView = view
             view.onLayout = { [weak self] in self?.handleCollectionViewLayout() }
             view.register(VideoDetailAnyCollectionCell.self, forCellWithReuseIdentifier: Self.summaryCellReuseID)
-            view.register(VideoDetailAnyCollectionCell.self, forCellWithReuseIdentifier: Self.headerCellReuseID)
+            view.register(
+                VideoDetailRelatedHeaderCollectionViewCell.self, forCellWithReuseIdentifier: Self.headerCellReuseID)
             view.register(
                 VideoDetailRelatedNativeCollectionViewCell.self,
                 forCellWithReuseIdentifier: Self.relatedRowCellReuseID)
@@ -829,10 +886,11 @@ private func monospacedDigitUIFont(from font: UIFont) -> UIFont {
             }
             storeCancellable?.cancel()
             storeCancellable = nil
-            prefetchTask?.cancel()
-            prefetchTask = nil
+            cancelAllPrefetchTasks()
             preloadTask?.cancel()
             preloadTask = nil
+            let scope = suppressionScopeID
+            Task { await RemoteImageLoadSuppressionGate.shared.setSuppressed(false, for: scope) }
             memoryImageCache.removeAllObjects()
             collectionView?.onLayout = nil
             collectionView?.delegate = nil
@@ -854,6 +912,7 @@ private func monospacedDigitUIFont(from font: UIFont) -> UIFont {
             self.props = props
 
             if previousProps.detailBVID != props.detailBVID {
+                cancelAllPrefetchTasks()
                 preloadTask?.cancel()
                 preloadTask = nil
                 preloadState.reset()
@@ -898,15 +957,21 @@ private func monospacedDigitUIFont(from font: UIFont) -> UIFont {
                 || previousProps.cellEnvironment.showsActionCounts != props.cellEnvironment.showsActionCounts
             let structureChanged =
                 previousProps.usesPGCPlaceholderPresentation != props.usesPGCPlaceholderPresentation
-                || previousProps.context.mountsSecondaryContent != props.context.mountsSecondaryContent
                 || previousProps.detailBVID != props.detailBVID
                 || previousProps.store !== props.store
+            let secondaryMountChanged =
+                previousProps.context.mountsSecondaryContent != props.context.mountsSecondaryContent
             let summaryRevisionChanged = previousProps.context.contentRevision != props.context.contentRevision
 
             if layoutMetricsChanged || structureChanged {
                 refreshSnapshot(reloadAll: true)
-            } else if summaryRevisionChanged {
-                reconfigureSummaryCellIfVisible()
+            } else {
+                if secondaryMountChanged {
+                    refreshSnapshot(reloadAll: false)
+                }
+                if summaryRevisionChanged {
+                    reconfigureSummaryCellIfVisible()
+                }
             }
 
             if props.context.usesSheetChrome, !collectionView.isTracking && !collectionView.isDecelerating {
@@ -1077,16 +1142,12 @@ private func monospacedDigitUIFont(from font: UIFont) -> UIFont {
             case .relatedHeader:
                 let cell =
                     collectionView.dequeueReusableCell(withReuseIdentifier: Self.headerCellReuseID, for: indexPath)
-                    as! VideoDetailAnyCollectionCell
+                    as! VideoDetailRelatedHeaderCollectionViewCell
                 let snapshot = props.store.snapshot
                 let showsLoading =
                     !props.context.mountsSecondaryContent
                     || (snapshot.relatedItems.isEmpty && (snapshot.state == .idle || snapshot.state.isLoading))
-                cell.configure(
-                    rootView: AnyView(
-                        VideoDetailRelatedHeader(isLoading: showsLoading)
-                            .applyingDetailCellEnvironment(props.cellEnvironment)),
-                    tracksIntrinsicContentSize: false)
+                cell.configure(isLoading: showsLoading, contentSizeCategory: currentContentSizeCategory())
                 return cell
             case .relatedVideo(let id):
                 let cell =
@@ -1298,32 +1359,54 @@ private func monospacedDigitUIFont(from font: UIFont) -> UIFont {
 
         // MARK: - Prefetching
 
+        private func cancelAllPrefetchTasks() {
+            for task in prefetchTasksByID.values { task.cancel() }
+            prefetchTasksByID.removeAll()
+        }
+
         func collectionView(_ collectionView: UICollectionView, prefetchItemsAt indexPaths: [IndexPath]) {
             guard let dataSource, !PlaybackEnvironment.current.shouldPreferConservativePlayback else { return }
-            let videos: [VideoItem] = indexPaths.compactMap { indexPath in
-                guard case .relatedVideo(let id) = dataSource.itemIdentifier(for: indexPath) else { return nil }
-                return itemsByID[id]?.video
-            }
-            guard !videos.isEmpty else { return }
             let width = max(collectionView.bounds.width, props.context.layoutWidth, 1)
             let displayScale = collectionView.traitCollection.displayScale > 0
                 ? collectionView.traitCollection.displayScale : 3
-            let spec = VideoDetailViewModel.relatedArtworkPrefetchSpec(
-                layoutWidth: width, displayScale: displayScale,
-                prefersConservativePlayback: PlaybackEnvironment.current.shouldPreferConservativePlayback,
-                coverAspectRatio: props.cellEnvironment.videoCoverAspectRatio)
-            let sources: [RemoteImageSource] = videos.compactMap { video in
-                let display = VideoCardDisplayModel(video: video)
-                guard let url = display.coverThumbnailURL(
-                    fitting: spec.coverSize, scale: displayScale, maximumPixelLength: spec.maximumPixelLength)
-                else { return nil }
-                return RemoteImageSource(url: url, fallbackURL: display.sourceCoverURL)
+            let relatedLayout = currentRelatedLayout(forWidth: width)
+            let maxPixels = VideoDetailRelatedStyle.standardCoverMaximumPixelLength
+            let targetPixelSize = String.biliThumbnailMaxPixelSide(
+                fitting: relatedLayout.coverSize, scale: displayScale, maximumPixelLength: maxPixels)
+
+            for indexPath in indexPaths {
+                guard case .relatedVideo(let id) = dataSource.itemIdentifier(for: indexPath),
+                    prefetchTasksByID[id] == nil,
+                    let displayItem = itemsByID[id]
+                else { continue }
+                let display = displayItem.display
+                let primaryURL = display.coverThumbnailURL(
+                    fitting: relatedLayout.coverSize, scale: displayScale, maximumPixelLength: maxPixels)
+                let fallbackURL = display.sourceCoverURL
+                let requestKey = "\(primaryURL?.absoluteString ?? fallbackURL?.absoluteString ?? "")|\(targetPixelSize)"
+                if memoryImageCache.object(forKey: requestKey as NSString) != nil { continue }
+                guard let url = primaryURL ?? fallbackURL else { continue }
+
+                let cache = memoryImageCache
+                prefetchTasksByID[id] = Task(priority: .utility) { [weak self] in
+                    defer {
+                        Task { @MainActor [weak self] in self?.prefetchTasksByID[id] = nil }
+                    }
+                    let loaded = await RemoteImageCache.shared.load(
+                        url: url, scale: displayScale, targetPixelSize: targetPixelSize, priority: .prefetch)
+                    guard !Task.isCancelled else { return }
+                    if let loaded {
+                        await MainActor.run { cache.setObject(loaded, forKey: requestKey as NSString) }
+                    }
+                }
             }
-            guard !sources.isEmpty else { return }
-            prefetchTask?.cancel()
-            prefetchTask = Task(priority: .utility) {
-                await RemoteImageCache.shared.prefetch(
-                    sources, targetPixelSize: spec.targetPixelSize, maximumConcurrentLoads: 3)
+        }
+
+        func collectionView(_ collectionView: UICollectionView, cancelPrefetchingForItemsAt indexPaths: [IndexPath]) {
+            guard let dataSource else { return }
+            for indexPath in indexPaths {
+                guard case .relatedVideo(let id) = dataSource.itemIdentifier(for: indexPath) else { continue }
+                prefetchTasksByID.removeValue(forKey: id)?.cancel()
             }
         }
 
@@ -1362,12 +1445,21 @@ private func monospacedDigitUIFont(from font: UIFont) -> UIFont {
             applyVirtualScrollOffset(scrollAdjustment.offset, to: scrollView)
         }
 
+        private func updateScrollPhase(_ phase: ScrollPhase) {
+            guard phase != lastScrollPhase || phase == .tracking else { return }
+            lastScrollPhase = phase
+            props.context.onScrollPhaseChange?(props.context.tab, phase)
+            let isSuppressed = FastScrollImageLoadSuppressionPolicy.suppressesNetworkLoads(phase: phase)
+            let scope = suppressionScopeID
+            Task { await RemoteImageLoadSuppressionGate.shared.setSuppressed(isSuppressed, for: scope) }
+        }
+
         func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
             hasUserScrolled = true
             if props.context.usesSheetChrome {
                 containerView?.sheetChrome.handleInnerWillBeginDragging(scrollView)
             }
-            props.context.onScrollPhaseChange?(props.context.tab, .tracking)
+            updateScrollPhase(.tracking)
         }
 
         func scrollViewDidScroll(_ scrollView: UIScrollView) {
@@ -1392,21 +1484,23 @@ private func monospacedDigitUIFont(from font: UIFont) -> UIFont {
         }
 
         func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
-            guard props.context.usesSheetChrome else { return }
-            if !decelerate { containerView?.sheetChrome.handleInnerDidEndScroll() }
-            props.context.onScrollPhaseChange?(props.context.tab, decelerate ? .decelerating : .idle)
+            if props.context.usesSheetChrome, !decelerate {
+                containerView?.sheetChrome.handleInnerDidEndScroll()
+            }
+            updateScrollPhase(decelerate ? .decelerating : .idle)
         }
 
         func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
-            guard props.context.usesSheetChrome else { return }
-            containerView?.sheetChrome.handleInnerDidEndScroll()
-            let minY = -scrollView.contentInset.top
-            let maxOffsetY = max(
-                minY, scrollView.contentSize.height + scrollView.contentInset.bottom - scrollView.bounds.height)
-            let clampedOffsetY = min(max(minY, scrollView.contentOffset.y), maxOffsetY)
-            applyVirtualScrollOffset(max(0, clampedOffsetY - minY), to: scrollView)
-            if hasUserScrolled { reportScrollOffset(tab: props.context.tab, offset: virtualScrollOffset, immediately: true) }
-            props.context.onScrollPhaseChange?(props.context.tab, .idle)
+            if props.context.usesSheetChrome {
+                containerView?.sheetChrome.handleInnerDidEndScroll()
+                let minY = -scrollView.contentInset.top
+                let maxOffsetY = max(
+                    minY, scrollView.contentSize.height + scrollView.contentInset.bottom - scrollView.bounds.height)
+                let clampedOffsetY = min(max(minY, scrollView.contentOffset.y), maxOffsetY)
+                applyVirtualScrollOffset(max(0, clampedOffsetY - minY), to: scrollView)
+                if hasUserScrolled { reportScrollOffset(tab: props.context.tab, offset: virtualScrollOffset, immediately: true) }
+            }
+            updateScrollPhase(.idle)
         }
 
         private func applyVirtualScrollOffset(_ offset: CGFloat, to scrollView: UIScrollView) {

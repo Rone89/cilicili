@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1139`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1140`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,16 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-25：简介页第一层性能优化——纯 UIKit 标题 Cell、快速滚动图片节流、按条目取消预取与收窄简介重绘，Build 1140）
+- **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1140`。
+- **已实现改动**（`bili/Sources/Features/VideoDetail/VideoDetailRelatedCollectionViewHost.swift`、`bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellContentView.swift`）：
+  1. **Section 1 标题栏改纯 UIKit Cell**：新增 `VideoDetailRelatedHeaderCollectionViewCell`（纯 frame 布局分割线 + 标题 + 缩放 `UIActivityIndicatorView`），彻底移除相关推荐标题栏的 `UIHostingController`。
+  2. **快速滚动图片节流与按条目取消预取**：接入 `RemoteImageLoadSuppressionGate`（复用 `FastScrollImageLoadSuppressionPolicy.suppressesNetworkLoads(phase:)`，在 `tracking` / `decelerating` / `idle` 与 `detach` 同步开关，覆盖竖屏与双栏）；将封面预取改为按条目维护 `prefetchTasksByID` 并直接回填同步 `memoryImageCache`，同时补齐 `collectionView(_:cancelPrefetchingForItemsAt:)` 及时取消划出窗口的在途任务。
+  3. **收窄 Section 0 简介区无效重绘**：`mountsSecondaryContent` 切换改为局部 diffable 刷新（`reloadAll: false`），不再全量 `applySnapshotUsingReloadData` 重建 Section 0 简介 `UIHostingController`；移除 `VideoDetailShellContentView` 中已由 `detailPage` 接管但仍重复构造的 `summary` 视图。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1140`）：
+  - **单元测试**（`iOS 27.1` 模拟器 `04780036-FD65-4893-BEC1-1401DD821C06`，`-parallel-testing-enabled NO`）：2 组共 **24/24 PASSED（`** TEST SUCCEEDED **`，0 失败）**——`VideoPlaybackOrderPolicyTests`（12/12，`testDetailCollectionViewHostVirtualizesTwentyRelatedItems` 进一步降至 `0.084s`）、`VideoDetailTabSwipeNavigationTests`（12/12）。
+- **待设备验收**：Build `1140` 尚未安装至真机 `RCe2027` 实测高速甩动滚动流畅度与封面命中表现（Build `1139` 已安装验收）。
 
 ### 本轮更新（2026-12-25：修复详情页展开简介时 Section 0 高度未自适配导致标题上移问题，Build 1139）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1139`。
