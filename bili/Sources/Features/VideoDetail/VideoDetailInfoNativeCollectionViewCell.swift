@@ -81,6 +81,23 @@ struct VideoDetailNativeInfoMeasuredLayout {
         return NSAttributedString(string: text, attributes: [.font: captionFont, .foregroundColor: metaColor])
     }
 
+    static func titleExceedsCollapsedLineLimit(
+        text: String,
+        font: UIFont,
+        lineSpacing: CGFloat = 2,
+        width: CGFloat,
+        lineLimit: Int = VideoDetailOverviewMetadataPolicy.collapsedTitleLineLimit
+    ) -> Bool {
+        guard lineLimit > 0, width > 1 else { return false }
+        let fullAttr = makeTitleAttributedString(text: text, font: font, lineLimit: nil)
+        let fullRect = fullAttr.boundingRect(
+            with: CGSize(width: width, height: CGFloat.greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            context: nil)
+        let cappedHeight = font.lineHeight * CGFloat(lineLimit) + lineSpacing * CGFloat(max(lineLimit - 1, 0))
+        return fullRect.height > cappedHeight + font.lineHeight * 0.35
+    }
+
     static func measure(
         store: VideoDetailDescriptionRenderStore,
         isExpanded: Bool,
@@ -131,8 +148,13 @@ struct VideoDetailNativeInfoMeasuredLayout {
         let presentation = VideoDetailInfoPresentation(store: store, isExpanded: effectiveExpanded)
         let usesWideOwnerStrip = VideoDetailActionStripLayoutPolicy.usesWideOwnerCapsuleStrip(
             contentWidth: contentWidth, isDuoUnfoldedInnerDisplay: isDuoUnfoldedInnerDisplay)
+        let titleExceedsCollapsed =
+            allowsCollapse && !presentation.hasExpandedContent
+            ? titleExceedsCollapsedLineLimit(text: presentation.titleText, font: titleFont, width: contentWidth)
+            : false
         let canToggle = VideoDetailResolvedInfoContent.canToggleExpansion(
-            allowsCollapse: allowsCollapse, presentation: presentation)
+            allowsCollapse: allowsCollapse, presentation: presentation,
+            titleExceedsCollapsedLimit: titleExceedsCollapsed)
 
         let titleWidth = canToggle ? max(contentWidth - titleChevronSpacing - chevronWidth, 1) : contentWidth
         let lineLimit = VideoDetailInfoTitleText.resolvedLineLimit(isExpanded: effectiveExpanded)
@@ -382,7 +404,7 @@ struct VideoDetailNativeInfoMeasuredLayout {
         metaSkeleton2.isHidden = true
         metaSkeleton3.isHidden = true
 
-        headerTapButton.isUserInteractionEnabled = layout.canToggle
+        headerTapButton.isUserInteractionEnabled = true
         headerTapButton.isAccessibilityElement = layout.canToggle
         headerTapButton.accessibilityTraits = layout.canToggle ? .button : .staticText
         headerTapButton.accessibilityLabel = layout.headerAccessibilityLabel

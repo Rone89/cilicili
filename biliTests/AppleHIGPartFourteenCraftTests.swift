@@ -26,10 +26,17 @@ final class AppleHIGPartFourteenCraftTests: XCTestCase {
         snapshot.descriptionText = "这个视频暂时没有简介。"
         store.update(snapshot)
 
+        let singleLineNoDesc = VideoDetailInfoPresentation(store: store, isExpanded: false)
+        XCTAssertEqual(singleLineNoDesc.detailMetadataText, "42.8万观看 · 2618弹幕 · 2026-12-08")
+        XCTAssertEqual(singleLineNoDesc.metadataText, "硬件茶谈 · 42.8万观看 · 2618弹幕 · 2026-12-08")
+        XCTAssertFalse(singleLineNoDesc.hasDescriptionContent)
+        XCTAssertFalse(singleLineNoDesc.hasExpandedContent)
+        XCTAssertFalse(
+            VideoDetailResolvedInfoContent.canToggleExpansion(allowsCollapse: true, presentation: singleLineNoDesc))
+
+        snapshot.titleText = "小米 18 Pro 深度评测：从屏幕亮度、能效曲线、影像算法到长期续航表现的全面实测与横评总结报告"
+        store.update(snapshot)
         let longTitleNoDesc = VideoDetailInfoPresentation(store: store, isExpanded: false)
-        XCTAssertEqual(longTitleNoDesc.detailMetadataText, "42.8万观看 · 2618弹幕 · 2026-12-08")
-        XCTAssertEqual(longTitleNoDesc.metadataText, "硬件茶谈 · 42.8万观看 · 2618弹幕 · 2026-12-08")
-        XCTAssertFalse(longTitleNoDesc.hasDescriptionContent)
         XCTAssertFalse(longTitleNoDesc.hasExpandedContent)
         XCTAssertTrue(
             VideoDetailResolvedInfoContent.canToggleExpansion(allowsCollapse: true, presentation: longTitleNoDesc))

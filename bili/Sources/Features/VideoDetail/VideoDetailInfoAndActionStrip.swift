@@ -1309,11 +1309,28 @@ struct VideoDetailResolvedInfoContent: View {
     var allowsCollapse = true
     var hidesOwnerInMetadata = false
     var omitsExpandedContent = false
+    var contentWidth: CGFloat? = nil
     private var effectiveIsExpanded: Bool { !allowsCollapse || isExpanded }
-    static func canToggleExpansion(allowsCollapse: Bool, presentation: VideoDetailInfoPresentation) -> Bool {
-        allowsCollapse
-            && (presentation.hasExpandedContent
-                || presentation.titleText.contains(where: \.isNewline) || presentation.titleText.count > 12)
+    static func canToggleExpansion(
+        allowsCollapse: Bool,
+        presentation: VideoDetailInfoPresentation,
+        titleExceedsCollapsedLimit: Bool
+    ) -> Bool {
+        allowsCollapse && (presentation.hasExpandedContent || titleExceedsCollapsedLimit)
+    }
+    @MainActor static func canToggleExpansion(
+        allowsCollapse: Bool,
+        presentation: VideoDetailInfoPresentation,
+        contentWidth: CGFloat = 358,
+        contentSizeCategory: UIContentSizeCategory = .large
+    ) -> Bool {
+        guard allowsCollapse else { return false }
+        if presentation.hasExpandedContent { return true }
+        let titleFont = AppTypography.Role.videoDetailTitle.uiFont(contentSizeCategory: contentSizeCategory)
+        let exceeds = VideoDetailNativeInfoLayoutCalculator.titleExceedsCollapsedLineLimit(
+            text: presentation.titleText, font: titleFont, width: contentWidth)
+        return canToggleExpansion(
+            allowsCollapse: allowsCollapse, presentation: presentation, titleExceedsCollapsedLimit: exceeds)
     }
     var body: some View {
         let presentation = VideoDetailInfoPresentation(store: store, isExpanded: effectiveIsExpanded)
@@ -1332,7 +1349,10 @@ struct VideoDetailResolvedInfoContent: View {
         .animation(allowsCollapse && !reduceMotion ? .snappy(duration: 0.22) : nil, value: effectiveIsExpanded)
     }
     @ViewBuilder private func disclosureHeader(presentation: VideoDetailInfoPresentation) -> some View {
-        let canToggle = Self.canToggleExpansion(allowsCollapse: allowsCollapse, presentation: presentation)
+        let canToggle = Self.canToggleExpansion(
+            allowsCollapse: allowsCollapse, presentation: presentation,
+            contentWidth: contentWidth ?? 358,
+            contentSizeCategory: dynamicTypeSize.uiContentSizeCategory)
         let headerBody = VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .top, spacing: 6) {
                 VideoDetailInfoTitleText(text: presentation.titleText, isExpanded: effectiveIsExpanded)
@@ -1467,17 +1487,20 @@ struct VideoDetailInfoBlock: View {
     let defaultExpanded: Bool
     var hidesOwnerInMetadata = false
     var omitsExpandedContent = false
+    var contentWidth: CGFloat? = nil
     @State private var isExpanded: Bool
     init(
         store: VideoDetailDescriptionRenderStore,
         defaultExpanded: Bool = LibraryStore.defaultVideoDetailDefaultExpandDescriptionEnabled,
         hidesOwnerInMetadata: Bool = false,
-        omitsExpandedContent: Bool = false
+        omitsExpandedContent: Bool = false,
+        contentWidth: CGFloat? = nil
     ) {
         self.store = store
         self.defaultExpanded = defaultExpanded
         self.hidesOwnerInMetadata = hidesOwnerInMetadata
         self.omitsExpandedContent = omitsExpandedContent
+        self.contentWidth = contentWidth
         _isExpanded = State(initialValue: defaultExpanded)
     }
     var body: some View {
@@ -1486,7 +1509,7 @@ struct VideoDetailInfoBlock: View {
                 VideoDetailResolvedInfoContent(
                     store: store, isExpanded: defaultExpanded ? .constant(true) : $isExpanded,
                     allowsCollapse: !defaultExpanded, hidesOwnerInMetadata: hidesOwnerInMetadata,
-                    omitsExpandedContent: omitsExpandedContent)
+                    omitsExpandedContent: omitsExpandedContent, contentWidth: contentWidth)
             } else {
                 VideoDetailInfoLoadingPlaceholder(titleText: store.titleText, isExpanded: defaultExpanded)
             }

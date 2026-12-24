@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1154`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1155`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,16 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-25：简介页无简介且标题未发生折行截断时隐藏展开按钮，Build 1155）
+- **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1155`。
+- **已实现改动**（`bili/Sources/Features/VideoDetail/VideoDetailInfoNativeCollectionViewCell.swift`、`bili/Sources/Features/VideoDetail/VideoDetailInfoAndActionStrip.swift`、`bili/Sources/Features/VideoDetail/VideoDetailView.swift`、`biliTests/VideoPlaybackOrderPolicyTests.swift`、`biliTests/VideoDetailOwnerMenuTests.swift`、`biliTests/AppleHIGPartFourteenCraftTests.swift`）：
+  1. 新增 `VideoDetailNativeInfoLayoutCalculator.titleExceedsCollapsedLineLimit(text:font:lineSpacing:width:lineLimit:)`，按真实标题字体与当前可用宽度精确测量标题是否超出 2 行折叠限制，取代原有的粗略字数阈值 `titleText.count > 12`；
+  2. 无简介且非充电专属时，凡标题不足 1 行或可在 2 行内完整展示（未截断），均自动隐藏右侧展开箭头并让标题占满整行宽度，同时保留长按复制标题菜单；仅当存在简介/充电专属徽章或标题实际超出 2 行截断时才展示展开按钮（纯 UIKit 路径与 SwiftUI `VideoDetailSummaryCard` 路径同步统一）；
+  3. 同步更新并扩充 `VideoPlaybackOrderPolicyTests`、`VideoDetailOwnerMenuTests` 与 `AppleHIGPartFourteenCraftTests` 回归断言。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1155`）：
+  - **单元测试**（`iOS 27.1` 模拟器 `04780036-FD65-4893-BEC1-1401DD821C06`，`-parallel-testing-enabled NO`）：3 组共 **31/31 PASSED（`** TEST SUCCEEDED **`，0 失败）**——`VideoPlaybackOrderPolicyTests`（22/22）、`VideoDetailOwnerMenuTests`（5/5）、`AppleHIGPartFourteenCraftTests`（4/4）。
+- **待设备验收**：Build `1155` 尚未安装至真机 `RCe2027` 实测（Build `1154` 已安装验收）。
 
 ### 本轮更新（2026-12-25：修复纯 UIKit 简介页 UP 主头像因复用取消任务后未清键导致永远停留在占位图标的问题，Build 1154）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1154`。

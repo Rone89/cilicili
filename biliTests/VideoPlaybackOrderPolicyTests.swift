@@ -669,6 +669,30 @@ final class VideoPlaybackOrderPolicyTests: XCTestCase {
         let recollapsedFrame = collectionView.cellForItem(at: infoIndexPath)?.frame ?? .zero
         XCTAssertEqual(recollapsedFrame.minY, 12, accuracy: 2)
         XCTAssertEqual(recollapsedFrame.height, collapsedFrame.height, accuracy: 2)
+
+        // When there is no description and the title fits within 1–2 lines, hide the expand button and use full width.
+        var noDescSnapshot = VideoDetailDescriptionRenderSnapshot()
+        noDescSnapshot.videoIdentity = "BVShortNoDesc"
+        noDescSnapshot.titleText = "小米 18 Pro 深度评测"
+        noDescSnapshot.descriptionText = "这个视频暂时没有简介。"
+        noDescSnapshot.hasResolvedDetailMetadata = true
+        let noDescStore = VideoDetailDescriptionRenderStore()
+        noDescStore.update(noDescSnapshot)
+        let shortMeasured = VideoDetailNativeInfoLayoutCalculator.measure(
+            store: noDescStore, isExpanded: false, defaultExpanded: false,
+            layoutWidth: 390, standardHorizontalInset: 16, isDuoUnfoldedInnerDisplay: false,
+            contentSizeCategory: .large, appThemeTintColor: .systemBlue, timestampDurationLimitSeconds: nil)
+        XCTAssertFalse(shortMeasured.canToggle)
+        XCTAssertEqual(shortMeasured.titleWidth, shortMeasured.contentWidth, accuracy: 0.5)
+
+        noDescSnapshot.titleText = "这是一个超过两行折叠限制的超长视频标题测试文本，用于在没有视频简介时验证只有发生实际截断才会展示展开按钮"
+        noDescStore.update(noDescSnapshot)
+        let truncatedMeasured = VideoDetailNativeInfoLayoutCalculator.measure(
+            store: noDescStore, isExpanded: false, defaultExpanded: false,
+            layoutWidth: 390, standardHorizontalInset: 16, isDuoUnfoldedInnerDisplay: false,
+            contentSizeCategory: .large, appThemeTintColor: .systemBlue, timestampDurationLimitSeconds: nil)
+        XCTAssertTrue(truncatedMeasured.canToggle)
+        XCTAssertLessThan(truncatedMeasured.titleWidth, truncatedMeasured.contentWidth)
     }
     @MainActor func testDefaultExpandedDescriptionPlacesActionsAboveDescriptionWithAlignedTopPadding() {
         XCTAssertEqual(PlaybackDetailContentMetrics.topPadding, 20)

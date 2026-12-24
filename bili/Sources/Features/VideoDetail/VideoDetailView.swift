@@ -233,7 +233,8 @@ struct VideoDetailSummaryCard: View {
             if showsVideoInfo {
                 VideoDetailInfoBlock(
                     store: viewModel.descriptionRenderStore, defaultExpanded: defaultExpandDescription,
-                    hidesOwnerInMetadata: usesWideOwnerStrip, omitsExpandedContent: defaultExpandDescription)
+                    hidesOwnerInMetadata: usesWideOwnerStrip, omitsExpandedContent: defaultExpandDescription,
+                    contentWidth: contentWidth)
             }
             VideoDetailActionStripContainer(
                 descriptionStore: viewModel.descriptionRenderStore, store: viewModel.interactionRenderStore,
