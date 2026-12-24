@@ -916,6 +916,166 @@ final class VideoPlaybackOrderPolicyTests: XCTestCase {
         nextButton.sendActions(for: .touchUpInside)
         XCTAssertEqual(steppedItemID, 2)
     }
+    @MainActor func testNativeActionsCellRendersWithoutSwiftUIHostAndHandlesInteractionsAndNotices() {
+        let descriptionStore = VideoDetailDescriptionRenderStore()
+        var descSnapshot = VideoDetailDescriptionRenderSnapshot()
+        descSnapshot.videoIdentity = "BVNativeActions1"
+        descSnapshot.bvidText = "BVNativeActions1"
+        descSnapshot.titleText = "纯 UIKit 操作行测试视频"
+        descSnapshot.owner = VideoOwner(mid: 12345, name: "测试UP主", face: nil)
+        descSnapshot.canFavorite = true
+        descSnapshot.shareURL = URL(string: "https://www.bilibili.com/video/BVNativeActions1")
+        descSnapshot.shareSubject = "纯 UIKit 操作行测试视频"
+        descSnapshot.likeCount = 1280
+        descSnapshot.coinCount = 320
+        descSnapshot.favoriteCount = 640
+        descSnapshot.hasResolvedDetailMetadata = true
+        descriptionStore.update(descSnapshot)
+
+        let interactionStore = VideoDetailInteractionRenderStore()
+        let placeholderStore = VideoDetailPlayerPlaceholderRenderStore()
+        let relatedStore = VideoDetailRelatedRenderStore()
+        relatedStore.update(
+            related: (1...4).map { makeVideo(bvid: "BVActRel\($0)", aid: 900 + $0, cid: 9000 + $0) },
+            state: .loaded, lastLoadTimedOut: false)
+
+        var likeCount = 0
+        var coinCount = 0
+        var favoriteCount = 0
+        var tripleCount = 0
+        let spec = VideoDetailNativeActionsSpec(
+            descriptionStore: descriptionStore,
+            interactionStore: interactionStore,
+            placeholderStore: placeholderStore,
+            aid: 99999,
+            showsNetworkDiagnosticsButton: false,
+            onFollow: {},
+            onLike: { likeCount += 1 },
+            onCoin: { coinCount += 1 },
+            onFavorite: { favoriteCount += 1 },
+            onTripleAction: { tripleCount += 1 },
+            onOpenDanmakuComposer: nil,
+            onShowNetworkDiagnostics: {},
+            onRetryPlayURL: {},
+            onNoticeMessage: { _ in })
+
+        let dependencies = AppDependencies()
+        let runtimeSettings = VideoDetailRuntimeSettingsStore().snapshot
+        let cellEnvironment = VideoDetailDetailCellEnvironment(
+            dependencies: dependencies, libraryStore: dependencies.libraryStore, sessionStore: dependencies.sessionStore,
+            colorScheme: .light, appContentColorScheme: nil, appThemeTintColor: .blue, dynamicTypeSize: .large,
+            actionButtonStyle: .plain, showsActionCounts: true, videoCoverAspectRatio: .defaultValue,
+            standardHorizontalInset: 16, isDuoUnfoldedInnerDisplay: false, markRelatedVideoNavigation: nil,
+            openVideo: nil, prewarmVideoRoute: nil, openAppURL: nil, openVideoOwnerRoute: nil,
+            shouldAllowVideoRouteTap: { true }, commentContentOwnerMID: 12345)
+        let context = VideoDetailDetailPageContext(
+            tab: .detail, layoutWidth: 390, topInset: 0, bottomInset: 20, minimumPlayerHeight: 0,
+            standardHorizontalInset: 16, topContentPadding: PlaybackDetailContentMetrics.topPadding, isActive: true,
+            mountsSecondaryContent: true, contentRevision: 1, tabSwipeDriver: nil, contentTapGuard: nil,
+            sheetDriver: nil, showsBottomEdgeEffect: false, showsTopEdgeEffect: false,
+            showsVerticalScrollIndicator: true, usesSheetChrome: false, scrollAdjustment: nil,
+            onScrollOffsetChange: nil, onScrollPhaseChange: nil)
+
+        let blocks = [
+            VideoDetailSummaryBlock(
+                id: .actions, estimatedHeight: VideoDetailActionStrip.Metrics.rowHeight,
+                content: AnyView(EmptyView()), nativeActions: spec)
+        ]
+        let host = VideoDetailDetailCollectionViewHost(
+            store: relatedStore, detailBVID: "BVNativeActions1", usesPGCPlaceholderPresentation: false,
+            runtimeSettings: runtimeSettings, summaryBlocks: blocks,
+            cellEnvironment: cellEnvironment, context: context, retryRelated: {})
+        let hostingController = UIHostingController(rootView: host)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 700))
+        window.rootViewController = hostingController
+        window.makeKeyAndVisible()
+        hostingController.view.frame = window.bounds
+        hostingController.view.setNeedsLayout()
+        hostingController.view.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.06))
+
+        func findCollectionView(in view: UIView) -> VideoDetailDetailCollectionView? {
+            if let collectionView = view as? VideoDetailDetailCollectionView { return collectionView }
+            for subview in view.subviews {
+                if let found = findCollectionView(in: subview) { return found }
+            }
+            return nil
+        }
+
+        guard let collectionView = findCollectionView(in: hostingController.view) else {
+            XCTFail("Expected VideoDetailDetailCollectionView")
+            return
+        }
+        collectionView.layoutIfNeeded()
+        let actionsIndexPath = IndexPath(item: 0, section: 0)
+        guard
+            let actionsCell = collectionView.cellForItem(at: actionsIndexPath)
+                as? VideoDetailActionsNativeCollectionViewCell
+        else {
+            XCTFail("Expected VideoDetailActionsNativeCollectionViewCell")
+            return
+        }
+        XCTAssertFalse(actionsCell.clipsToBounds)
+        XCTAssertFalse(actionsCell.contentView.clipsToBounds)
+        XCTAssertEqual(actionsCell.frame.height, VideoDetailActionStrip.Metrics.rowHeight, accuracy: 1)
+
+        func collectViews(in view: UIView) -> [UIView] {
+            var result: [UIView] = [view]
+            for sub in view.subviews { result.append(contentsOf: collectViews(in: sub)) }
+            return result
+        }
+        let allSubviews = collectViews(in: actionsCell.contentView)
+        XCTAssertFalse(
+            allSubviews.contains { String(describing: type(of: $0)).contains("HostingView") },
+            "Pure UIKit actions cell must not embed any SwiftUI HostingView")
+
+        let buttons = allSubviews.compactMap { $0 as? UIButton }
+        guard
+            let ownerButton = buttons.first(where: { $0.accessibilityIdentifier == "video.detail.ownerMenu" }),
+            let likeButton = buttons.first(where: { $0.accessibilityIdentifier == "video.detail.like" }),
+            let coinButton = buttons.first(where: { $0.accessibilityIdentifier == "video.detail.coin" }),
+            let favoriteButton = buttons.first(where: { $0.accessibilityIdentifier == "video.detail.favorite" }),
+            let moreButton = buttons.first(where: { $0.accessibilityIdentifier == "video.detail.more" })
+        else {
+            XCTFail("Expected all 5 native action strip buttons")
+            return
+        }
+        XCTAssertNotNil(ownerButton.menu)
+        XCTAssertNotNil(moreButton.menu)
+        XCTAssertEqual(moreButton.menu?.children.count, 2)
+
+        likeButton.sendActions(for: .touchUpInside)
+        coinButton.sendActions(for: .touchUpInside)
+        favoriteButton.sendActions(for: .touchUpInside)
+        XCTAssertEqual(likeCount, 1)
+        XCTAssertEqual(coinCount, 1)
+        XCTAssertEqual(favoriteCount, 1)
+        XCTAssertEqual(tripleCount, 0)
+
+        var likedState = VideoInteractionState()
+        likedState.isLiked = true
+        interactionStore.update(
+            interactionState: likedState, interactionMessage: "已完成一键三连",
+            isMutatingInteraction: false, isMutatingLike: false, isMutatingCoin: false,
+            isMutatingFavorite: false, isMutatingFollow: false, playbackFallbackMessage: nil)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.08))
+        collectionView.layoutIfNeeded()
+
+        let expandedHeight = collectionView.cellForItem(at: actionsIndexPath)?.frame.height ?? 0
+        XCTAssertGreaterThanOrEqual(
+            expandedHeight,
+            VideoDetailActionStrip.Metrics.rowHeight
+                + VideoDetailSummarySpacingPolicy.noticeTopSpacing
+                + VideoDetailNoticePresentationPolicy.minimumNoticeHeight - 1)
+        XCTAssertTrue(likeButton.accessibilityTraits.contains(.selected))
+
+        let wideLayout = VideoDetailNativeActionsLayoutCalculator.measure(
+            spec: spec, layoutWidth: 720, standardHorizontalInset: 24, isDuoUnfoldedInnerDisplay: true,
+            actionButtonStyle: .liquidGlass, showsActionCounts: true, contentSizeCategory: .large,
+            isAccessibilityDynamicType: false, activeFallbackMessage: nil, activeInteractionMessage: nil)
+        XCTAssertTrue(wideLayout.usesWideOwnerStrip)
+        XCTAssertEqual(wideLayout.totalHeight, VideoDetailActionStrip.Metrics.rowHeight, accuracy: 1)
+    }
     private func makeVideo(bvid: String, aid: Int, cid: Int, pages: [VideoPage]? = nil, ugcSeason: UgcSeason? = nil)
         -> VideoItem
     {

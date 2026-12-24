@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1152`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1153`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,22 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-25：简介页最后一块 SwiftUI 宿主（`.actions` 头像与赞/币/藏/…操作行）纯 UIKit 化，Build 1153）
+- **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1153`。
+- **已实现改动**：
+  1. **新增纯 UIKit `.actions` Cell、状态控制器与确定性布局计算器**（`bili/Sources/Features/VideoDetail/VideoDetailActionsNativeCollectionViewCell.swift`、`bili/Sources/Features/VideoDetail/VideoDetailRenderStores.swift`）：
+     - 新增 `VideoDetailActionsNativeCollectionViewCell`、`VideoDetailNativeActionsLayoutCalculator` 与 `VideoDetailNativeActionsStateController`，彻底替换原先的 `VideoDetailSplitActionsBlockView` SwiftUI 宿主，UGC 简介页 Section 0 / 1 / 2 全面达成 **零 `UIHostingController`**；
+     - 1:1 复刻紧凑 5 列操作行（UP 主头像菜单 + `+`/`✓` 关注角标、点赞/长按 0.45s 一键三连、投币、收藏、更多 `...` 菜单）与宽屏（iPad / iPhone Duo 展开态）UP 主名片 + 44pt 触控热区关注胶囊 + 发弹幕/赞/币/藏/更多圆形按钮组（含无障碍大字号双行横滚模式）；
+     - 原生支持普通 `.tinted()` 与 iOS 26/27 `UIButton.Configuration.glass()` + `UIGlassContainerEffect` 液态玻璃双模式（并遵循降低透明度/增强对比度回退），角标置于玻璃容器外层且 Cell 与 `contentView` 保持 `clipsToBounds = false` 无裁切；头像直查 `AvatarRemoteImageURLCache` + `RemoteImageDecodedMemoryStore` 同步上屏；
+     - 「更多」菜单原生支持稍后再看按需查询（零进页预拉取）、一键三连、复制链接、复制 BV 号、`UIActivityViewController` 系统分享与 2 秒完成勾选反馈；底部网络诊断按钮、互动/降级提示横幅（自动消失 + 点按关闭）与播放地址异常重试卡均原生绘制且无提示时精确保持 `44pt` 零幽灵留白。
+  2. **接入 `VideoDetailRelatedCollectionViewHost` 并透传主题填充色**（`bili/Sources/Features/VideoDetail/VideoDetailRelatedCollectionViewHost.swift`）：
+     - 移除 `VideoDetailSplitActionsBlockView`，在 `VideoDetailSummaryBlock` 与 `VideoDetailSummaryBlockBuilder` 中接入 `nativeActions: VideoDetailNativeActionsSpec`，并在 `Coordinator` 中订阅 `interactionStore` / `placeholderStore` / `descriptionStore` / `libraryStore.$accountWatchLaterChangeRevision` / `sessionStore` 局部刷新 Cell 与平滑更新高度；
+     - 在 `VideoDetailDetailCellEnvironment` 补充 `appThemeTintFillColor`（由 `VideoDetailDetailUIKitPage` 透传），确保选中角标与宽屏关注胶囊颜色与全局主题一致。
+  3. **补齐单元测试**（`biliTests/VideoPlaybackOrderPolicyTests.swift`）：新增 `testNativeActionsCellRendersWithoutSwiftUIHostAndHandlesInteractionsAndNotices`，验证纯 UIKit `.actions` Cell 无任何 `HostingView`、`clipsToBounds == false`、基线 `44pt` 零幽灵留白、点击与菜单结构、互动提示展开高度联动及宽屏布局测量。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1153`）：
+  - **单元测试**（`iOS 27.1` 模拟器 `04780036-FD65-4893-BEC1-1401DD821C06`，`-parallel-testing-enabled NO`）：4 组共 **43/43 PASSED（`** TEST SUCCEEDED **`，0 失败）**——`VideoPlaybackOrderPolicyTests`（22/22）、`VideoDetailTabSwipeNavigationTests`（12/12）、`VideoDetailOwnerMenuTests`（5/5）、`AppleHIGPartTwentyOneCraftTests`（4/4）。
+- **待设备验收**：Build `1153` 尚未安装至真机 `RCe2027` 实测（纯 UIKit 操作行在普通/液态玻璃双样式、深浅色与长按三连、头像/更多菜单以及互动提示展开收起手感）。
 
 ### 本轮更新（2026-12-25：简介页第五阶段性能优化——进页稍后再看零请求 + 合集/分P纯UIKit化与去重配 + 首屏相关推荐分片预计算与封面预热扩容，Build 1152）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1152`。

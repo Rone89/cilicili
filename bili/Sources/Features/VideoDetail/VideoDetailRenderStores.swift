@@ -82,6 +82,9 @@ struct VideoDetailInteractionRenderSnapshot: Equatable {
     var isMutatingFavorite: Bool { snapshot.isMutatingFavorite }
     var isMutatingFollow: Bool { snapshot.isMutatingFollow }
     var playbackFallbackMessage: String? { snapshot.playbackFallbackMessage }
+    var snapshotPublisher: AnyPublisher<VideoDetailInteractionRenderSnapshot, Never> {
+        $snapshot.eraseToAnyPublisher()
+    }
     func update(
         interactionState: VideoInteractionState, interactionMessage: String?, isMutatingInteraction: Bool,
         isMutatingLike: Bool, isMutatingCoin: Bool, isMutatingFavorite: Bool, isMutatingFollow: Bool,
@@ -182,6 +185,9 @@ struct VideoDetailPlayerPlaceholderRenderSnapshot: Equatable {
     var isDetailLoading: Bool { snapshot.isDetailLoading }
     var isDetailLoaded: Bool { snapshot.isDetailLoaded }
     var failedMessage: String? { snapshot.failedMessage }
+    var snapshotPublisher: AnyPublisher<VideoDetailPlayerPlaceholderRenderSnapshot, Never> {
+        $snapshot.eraseToAnyPublisher()
+    }
     func update(_ next: VideoDetailPlayerPlaceholderRenderSnapshot) { if next != snapshot { snapshot = next } }
 }
 

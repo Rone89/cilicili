@@ -32,6 +32,7 @@ struct VideoDetailDetailPageContext {
     let colorScheme: ColorScheme
     let appContentColorScheme: ColorScheme?
     let appThemeTintColor: Color
+    let appThemeTintFillColor: Color
     let dynamicTypeSize: DynamicTypeSize
     let actionButtonStyle: VideoDetailActionButtonStyle
     let showsActionCounts: Bool
@@ -45,6 +46,39 @@ struct VideoDetailDetailPageContext {
     let openVideoOwnerRoute: ((VideoOwner) -> Void)?
     let shouldAllowVideoRouteTap: (() -> Bool)?
     let commentContentOwnerMID: Int?
+
+    init(
+        dependencies: AppDependencies, libraryStore: LibraryStore, sessionStore: SessionStore,
+        colorScheme: ColorScheme, appContentColorScheme: ColorScheme?, appThemeTintColor: Color,
+        appThemeTintFillColor: Color? = nil, dynamicTypeSize: DynamicTypeSize,
+        actionButtonStyle: VideoDetailActionButtonStyle, showsActionCounts: Bool,
+        videoCoverAspectRatio: VideoCoverAspectRatio, standardHorizontalInset: CGFloat,
+        isDuoUnfoldedInnerDisplay: Bool, markRelatedVideoNavigation: ((VideoItem) -> Void)?,
+        openVideo: ((VideoItem) -> Void)?, prewarmVideoRoute: ((VideoItem) -> Void)?,
+        openAppURL: ((URL) -> Void)?, openVideoOwnerRoute: ((VideoOwner) -> Void)?,
+        shouldAllowVideoRouteTap: (() -> Bool)?, commentContentOwnerMID: Int?
+    ) {
+        self.dependencies = dependencies
+        self.libraryStore = libraryStore
+        self.sessionStore = sessionStore
+        self.colorScheme = colorScheme
+        self.appContentColorScheme = appContentColorScheme
+        self.appThemeTintColor = appThemeTintColor
+        self.appThemeTintFillColor = appThemeTintFillColor ?? appThemeTintColor
+        self.dynamicTypeSize = dynamicTypeSize
+        self.actionButtonStyle = actionButtonStyle
+        self.showsActionCounts = showsActionCounts
+        self.videoCoverAspectRatio = videoCoverAspectRatio
+        self.standardHorizontalInset = standardHorizontalInset
+        self.isDuoUnfoldedInnerDisplay = isDuoUnfoldedInnerDisplay
+        self.markRelatedVideoNavigation = markRelatedVideoNavigation
+        self.openVideo = openVideo
+        self.prewarmVideoRoute = prewarmVideoRoute
+        self.openAppURL = openAppURL
+        self.openVideoOwnerRoute = openVideoOwnerRoute
+        self.shouldAllowVideoRouteTap = shouldAllowVideoRouteTap
+        self.commentContentOwnerMID = commentContentOwnerMID
+    }
 }
 
 @MainActor final class VideoDetailRelatedPreloadState {
@@ -60,6 +94,7 @@ extension View {
             .environment(\.colorScheme, env.appContentColorScheme ?? env.colorScheme)
             .environment(\.appContentColorScheme, env.appContentColorScheme)
             .environment(\.appThemeTintColor, env.appThemeTintColor)
+            .environment(\.appThemeTintFillColor, env.appThemeTintFillColor)
             .environment(\.dynamicTypeSize, env.dynamicTypeSize)
             .environment(\.videoDetailActionButtonStyle, env.actionButtonStyle)
             .environment(\.showsVideoDetailActionCounts, env.showsActionCounts)
@@ -117,11 +152,13 @@ struct VideoDetailSummaryBlock {
     let estimatedHeight: CGFloat
     let content: AnyView
     let nativeInfo: VideoDetailNativeInfoSpec?
+    let nativeActions: VideoDetailNativeActionsSpec?
     let nativeCompactEntry: VideoDetailNativeCompactEntrySpec?
     let contentSignature: String?
     init(
         id: VideoDetailSummaryBlockID, estimatedHeight: CGFloat, content: AnyView,
         nativeInfo: VideoDetailNativeInfoSpec? = nil,
+        nativeActions: VideoDetailNativeActionsSpec? = nil,
         nativeCompactEntry: VideoDetailNativeCompactEntrySpec? = nil,
         contentSignature: String? = nil
     ) {
@@ -129,60 +166,9 @@ struct VideoDetailSummaryBlock {
         self.estimatedHeight = estimatedHeight
         self.content = content
         self.nativeInfo = nativeInfo
+        self.nativeActions = nativeActions
         self.nativeCompactEntry = nativeCompactEntry
         self.contentSignature = contentSignature
-    }
-}
-
-private struct VideoDetailSplitActionsBlockView: View {
-    let viewModel: VideoDetailViewModel
-    let contentWidth: CGFloat
-    let showsNetworkDiagnosticsButton: Bool
-    let onShowNetworkDiagnostics: () -> Void
-    let onShowFavoriteFolders: () -> Void
-    let onShowCoinPicker: () -> Void
-    var onOpenDanmakuComposer: (() -> Void)? = nil
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            VideoDetailActionStripContainer(
-                descriptionStore: viewModel.descriptionRenderStore, store: viewModel.interactionRenderStore,
-                contentWidth: contentWidth, aid: viewModel.detail.aid,
-                onFollow: {
-                    Haptics.light()
-                    Task { [weak viewModel] in if await viewModel?.toggleFollow() == true { Haptics.success() } }
-                },
-                onLike: {
-                    Haptics.light()
-                    Task { [weak viewModel] in if await viewModel?.toggleLike() == true { Haptics.success() } }
-                },
-                onCoin: {
-                    Haptics.medium()
-                    onShowCoinPicker()
-                },
-                onFavorite: {
-                    Haptics.light()
-                    onShowFavoriteFolders()
-                },
-                onTripleAction: {
-                    Haptics.medium()
-                    Task { [weak viewModel] in
-                        if await viewModel?.performTripleAction() == true { Haptics.success() }
-                    }
-                },
-                onOpenDanmakuComposer: onOpenDanmakuComposer,
-                onNoticeMessage: { [weak viewModel] message in
-                    viewModel?.interactionMessage = message
-                })
-            if showsNetworkDiagnosticsButton {
-                VideoDetailNetworkDiagnosticsButton(action: onShowNetworkDiagnostics)
-                    .padding(.top, VideoDetailSummarySpacingPolicy.noticeTopSpacing)
-            }
-            VideoDetailInteractionNotice(store: viewModel.interactionRenderStore)
-            VideoDetailPlayURLNotice(
-                placeholderStore: viewModel.playbackRenderStore.placeholderStore,
-                retry: { Task { [weak viewModel] in await viewModel?.retryPlayURL() } })
-        }
-        .frame(width: contentWidth, alignment: .leading)
     }
 }
 
@@ -224,24 +210,46 @@ private struct VideoDetailSplitActionsBlockView: View {
             descriptionStore: viewModel.descriptionRenderStore,
             defaultExpanded: runtimeSettings.defaultExpandDescriptionEnabled,
             commentTimestampJumpContext: viewModel.commentTimestampJumpContext)
-        let actionsSignature =
-            "actions:\(detail.aid ?? 0):\(runtimeSettings.showsNetworkDiagnosticsButton):\(Int(contentWidth.rounded())):\(onOpenDanmakuComposer != nil)"
+        let nativeActionsSpec = VideoDetailNativeActionsSpec(
+            descriptionStore: viewModel.descriptionRenderStore,
+            interactionStore: viewModel.interactionRenderStore,
+            placeholderStore: viewModel.playbackRenderStore.placeholderStore,
+            aid: detail.aid,
+            showsNetworkDiagnosticsButton: runtimeSettings.showsNetworkDiagnosticsButton,
+            onFollow: { [weak viewModel] in
+                Haptics.light()
+                Task { [weak viewModel] in if await viewModel?.toggleFollow() == true { Haptics.success() } }
+            },
+            onLike: { [weak viewModel] in
+                Haptics.light()
+                Task { [weak viewModel] in if await viewModel?.toggleLike() == true { Haptics.success() } }
+            },
+            onCoin: {
+                Haptics.medium()
+                onShowCoinPicker()
+            },
+            onFavorite: {
+                Haptics.light()
+                onShowFavoriteFolders()
+            },
+            onTripleAction: { [weak viewModel] in
+                Haptics.medium()
+                Task { [weak viewModel] in
+                    if await viewModel?.performTripleAction() == true { Haptics.success() }
+                }
+            },
+            onOpenDanmakuComposer: onOpenDanmakuComposer,
+            onShowNetworkDiagnostics: onShowNetworkDiagnostics,
+            onRetryPlayURL: { [weak viewModel] in Task { [weak viewModel] in await viewModel?.retryPlayURL() } },
+            onNoticeMessage: { [weak viewModel] message in
+                viewModel?.interactionMessage = message
+            })
         var blocks: [VideoDetailSummaryBlock] = [
             VideoDetailSummaryBlock(
                 id: .info, estimatedHeight: 92, content: AnyView(EmptyView()), nativeInfo: nativeInfoSpec),
             VideoDetailSummaryBlock(
                 id: .actions, estimatedHeight: VideoDetailActionStrip.Metrics.rowHeight,
-                content: AnyView(
-                    VideoDetailSplitActionsBlockView(
-                        viewModel: viewModel, contentWidth: contentWidth,
-                        showsNetworkDiagnosticsButton: runtimeSettings.showsNetworkDiagnosticsButton,
-                        onShowNetworkDiagnostics: onShowNetworkDiagnostics,
-                        onShowFavoriteFolders: onShowFavoriteFolders, onShowCoinPicker: onShowCoinPicker,
-                        onOpenDanmakuComposer: onOpenDanmakuComposer
-                    )
-                    .padding(.horizontal, inset)
-                    .frame(width: layoutWidth, alignment: .leading)),
-                contentSignature: actionsSignature),
+                content: AnyView(EmptyView()), nativeActions: nativeActionsSpec),
         ]
         if runtimeSettings.defaultExpandDescriptionEnabled {
             blocks.append(
@@ -312,6 +320,7 @@ private struct VideoDetailSplitActionsBlockView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.appContentColorScheme) private var appContentColorScheme
     @Environment(\.appThemeTintColor) private var appThemeTintColor
+    @Environment(\.appThemeTintFillColor) private var appThemeTintFillColor
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.videoDetailActionButtonStyle) private var actionButtonStyle
     @Environment(\.showsVideoDetailActionCounts) private var showsActionCounts
@@ -335,6 +344,7 @@ private struct VideoDetailSplitActionsBlockView: View {
         let cellEnvironment = VideoDetailDetailCellEnvironment(
             dependencies: dependencies, libraryStore: dependencies.libraryStore, sessionStore: dependencies.sessionStore,
             colorScheme: colorScheme, appContentColorScheme: appContentColorScheme, appThemeTintColor: appThemeTintColor,
+            appThemeTintFillColor: appThemeTintFillColor,
             dynamicTypeSize: dynamicTypeSize, actionButtonStyle: actionButtonStyle, showsActionCounts: showsActionCounts,
             videoCoverAspectRatio: videoCoverAspectRatio, standardHorizontalInset: context.standardHorizontalInset,
             isDuoUnfoldedInnerDisplay: isDuoUnfoldedInnerDisplay,
@@ -1136,6 +1146,7 @@ private struct VideoDetailRelatedPreparedRow {
             }
         }
         private static let nativeInfoCellReuseID = "detail.summary.nativeInfo.cell"
+        private static let nativeActionsCellReuseID = "detail.summary.nativeActions.cell"
         private static let nativeExpandedDescriptionCellReuseID = "detail.summary.nativeExpandedDescription.cell"
         private static let nativeCompactEntryCellReuseID = "detail.summary.nativeCompactEntry.cell"
         private static let headerCellReuseID = "detail.related.nativeHeader.cell"
@@ -1152,9 +1163,19 @@ private struct VideoDetailRelatedPreparedRow {
         private weak var subscribedDescriptionStore: VideoDetailDescriptionRenderStore?
         private var pageSelectorCancellable: AnyCancellable?
         private weak var subscribedPageSelectorStore: VideoDetailPageSelectorRenderStore?
+        private var interactionCancellable: AnyCancellable?
+        private weak var subscribedInteractionStore: VideoDetailInteractionRenderStore?
+        private var placeholderCancellable: AnyCancellable?
+        private weak var subscribedPlaceholderStore: VideoDetailPlayerPlaceholderRenderStore?
+        private var watchLaterCancellable: AnyCancellable?
+        private weak var subscribedLibraryStore: LibraryStore?
+        private var sessionCancellable: AnyCancellable?
+        private weak var subscribedSessionStore: SessionStore?
+        private let nativeActionsStateController = VideoDetailNativeActionsStateController()
         private var isNativeInfoExpanded = false
         private var lastNativeInfoVideoIdentity = ""
         private var cachedNativeInfoLayout: VideoDetailNativeInfoMeasuredLayout?
+        private var cachedNativeActionsLayout: VideoDetailNativeActionsLayout?
         private var cachedNativeExpandedDescriptionLayout: VideoDetailNativeExpandedDescriptionLayout?
         private var cachedNativeCompactEntryLayouts: [VideoDetailSummaryBlockID: VideoDetailNativeCompactEntryLayout] = [:]
         private var lastConfiguredSummarySignatures: [VideoDetailSummaryBlockID: String] = [:]
@@ -1257,6 +1278,69 @@ private struct VideoDetailRelatedPreparedRow {
             summaryBlocksByID[.info]?.nativeInfo ?? props.summaryBlocks.first(where: { $0.id == .info })?.nativeInfo
         }
 
+        private func currentNativeActionsSpec() -> VideoDetailNativeActionsSpec? {
+            summaryBlocksByID[.actions]?.nativeActions
+                ?? props.summaryBlocks.first(where: { $0.id == .actions })?.nativeActions
+        }
+
+        private func recomputeNativeActionsLayout(forWidth width: CGFloat? = nil) -> VideoDetailNativeActionsLayout? {
+            guard let spec = currentNativeActionsSpec() else {
+                cachedNativeActionsLayout = nil
+                return nil
+            }
+            nativeActionsStateController.syncFromStores(interactionStore: spec.interactionStore)
+            let resolvedWidth = max(width ?? collectionView?.bounds.width ?? props.context.layoutWidth, 1)
+            let layout = VideoDetailNativeActionsLayoutCalculator.measure(
+                spec: spec,
+                layoutWidth: resolvedWidth,
+                standardHorizontalInset: props.context.standardHorizontalInset,
+                isDuoUnfoldedInnerDisplay: props.cellEnvironment.isDuoUnfoldedInnerDisplay,
+                actionButtonStyle: props.cellEnvironment.actionButtonStyle,
+                showsActionCounts: props.cellEnvironment.showsActionCounts,
+                contentSizeCategory: currentContentSizeCategory(),
+                isAccessibilityDynamicType: props.cellEnvironment.dynamicTypeSize.isAccessibilitySize,
+                activeFallbackMessage: nativeActionsStateController.visibleFallbackMessage,
+                activeInteractionMessage: nativeActionsStateController.activeInteractionMessage(
+                    from: spec.interactionStore))
+            cachedNativeActionsLayout = layout
+            measuredSummaryHeights[.actions] = layout.totalHeight
+            return layout
+        }
+
+        private func applyNativeActionsUpdate(animated: Bool) {
+            guard let collectionView, let spec = currentNativeActionsSpec() else { return }
+            let previousHeight = cachedNativeActionsLayout?.totalHeight
+            guard let newLayout = recomputeNativeActionsLayout(forWidth: collectionView.bounds.width) else { return }
+            if let indexPath = dataSource?.indexPath(for: .summaryBlock(.actions)),
+                let cell = collectionView.cellForItem(at: indexPath) as? VideoDetailActionsNativeCollectionViewCell
+            {
+                cell.configure(
+                    layout: newLayout,
+                    spec: spec,
+                    environment: props.cellEnvironment,
+                    stateController: nativeActionsStateController,
+                    animatedTransitions: animated)
+            }
+            let heightChanged = previousHeight.map { abs($0 - newLayout.totalHeight) > 0.5 } ?? false
+            if heightChanged, !collectionView.isTracking && !collectionView.isDecelerating {
+                if animated, !UIAccessibility.isReduceMotionEnabled {
+                    UIView.animate(
+                        withDuration: 0.22, delay: 0, usingSpringWithDamping: 0.94, initialSpringVelocity: 0,
+                        options: [.beginFromCurrentState, .allowUserInteraction]
+                    ) {
+                        collectionView.performBatchUpdates(nil)
+                        collectionView.layoutIfNeeded()
+                    }
+                } else {
+                    UIView.performWithoutAnimation {
+                        collectionView.collectionViewLayout.invalidateLayout()
+                        collectionView.layoutIfNeeded()
+                    }
+                }
+                updateBottomInset(in: collectionView)
+            }
+        }
+
         private func recomputeNativeInfoLayout(forWidth width: CGFloat? = nil) -> VideoDetailNativeInfoMeasuredLayout? {
             guard let spec = currentNativeInfoSpec() else {
                 cachedNativeInfoLayout = nil
@@ -1324,6 +1408,10 @@ private struct VideoDetailRelatedPreparedRow {
                 if let cached = cachedNativeInfoLayout, cached.totalHeight > 1 { return cached.totalHeight }
                 if let measured = recomputeNativeInfoLayout() { return measured.totalHeight }
             }
+            if blockID == .actions, currentNativeActionsSpec() != nil {
+                if let cached = cachedNativeActionsLayout, cached.totalHeight > 1 { return cached.totalHeight }
+                if let measured = recomputeNativeActionsLayout() { return measured.totalHeight }
+            }
             if blockID == .expandedDescription, currentNativeInfoSpec()?.defaultExpanded == true {
                 if let cached = cachedNativeExpandedDescriptionLayout, cached.hasContent { return cached.totalHeight }
                 _ = recomputeNativeInfoLayout()
@@ -1381,7 +1469,12 @@ private struct VideoDetailRelatedPreparedRow {
         }
 
         private func applyNativeInfoStoreUpdate() {
-            guard let spec = currentNativeInfoSpec() else { return }
+            guard let spec = currentNativeInfoSpec() else {
+                if currentNativeActionsSpec() != nil {
+                    applyNativeActionsUpdate(animated: false)
+                }
+                return
+            }
             let identity = spec.descriptionStore.videoIdentity
             if !lastNativeInfoVideoIdentity.isEmpty, !identity.isEmpty, lastNativeInfoVideoIdentity != identity {
                 isNativeInfoExpanded = spec.defaultExpanded
@@ -1430,6 +1523,9 @@ private struct VideoDetailRelatedPreparedRow {
                     collectionView.layoutIfNeeded()
                 }
                 updateBottomInset(in: collectionView)
+            }
+            if currentNativeActionsSpec() != nil {
+                applyNativeActionsUpdate(animated: false)
             }
         }
 
@@ -1736,8 +1832,14 @@ private struct VideoDetailRelatedPreparedRow {
             view.register(
                 VideoDetailInfoNativeCollectionViewCell.self, forCellWithReuseIdentifier: Self.nativeInfoCellReuseID)
             view.register(
+                VideoDetailActionsNativeCollectionViewCell.self,
+                forCellWithReuseIdentifier: Self.nativeActionsCellReuseID)
+            view.register(
                 VideoDetailExpandedDescriptionCollectionViewCell.self,
                 forCellWithReuseIdentifier: Self.nativeExpandedDescriptionCellReuseID)
+            nativeActionsStateController.onStateChanged = { [weak self] animated in
+                self?.applyNativeActionsUpdate(animated: animated)
+            }
             view.register(
                 VideoDetailCompactEntryNativeCollectionViewCell.self,
                 forCellWithReuseIdentifier: Self.nativeCompactEntryCellReuseID)
@@ -1794,6 +1896,20 @@ private struct VideoDetailRelatedPreparedRow {
             pageSelectorCancellable?.cancel()
             pageSelectorCancellable = nil
             subscribedPageSelectorStore = nil
+            interactionCancellable?.cancel()
+            interactionCancellable = nil
+            subscribedInteractionStore = nil
+            placeholderCancellable?.cancel()
+            placeholderCancellable = nil
+            subscribedPlaceholderStore = nil
+            watchLaterCancellable?.cancel()
+            watchLaterCancellable = nil
+            subscribedLibraryStore = nil
+            sessionCancellable?.cancel()
+            sessionCancellable = nil
+            subscribedSessionStore = nil
+            nativeActionsStateController.onStateChanged = nil
+            nativeActionsStateController.cancelTasks()
             deferredPrepareTask?.cancel()
             deferredPrepareTask = nil
             cancelAllPrefetchTasks()
@@ -1830,9 +1946,11 @@ private struct VideoDetailRelatedPreparedRow {
                 preloadState.reset()
                 measuredSummaryHeights.removeAll()
                 cachedNativeInfoLayout = nil
+                cachedNativeActionsLayout = nil
                 cachedNativeExpandedDescriptionLayout = nil
                 cachedNativeCompactEntryLayouts.removeAll()
                 lastConfiguredSummarySignatures.removeAll()
+                nativeActionsStateController.resetForVideoChange()
                 pendingSummaryHeightAnimated = false
                 if let spec = props.summaryBlocks.first(where: { $0.id == .info })?.nativeInfo {
                     isNativeInfoExpanded = spec.defaultExpanded
@@ -1850,6 +1968,7 @@ private struct VideoDetailRelatedPreparedRow {
                 subscribeToStore()
             }
             subscribeToDescriptionStoreIfNeeded()
+            subscribeToActionsStoresIfNeeded()
             subscribeToPageSelectorStoreIfNeeded()
 
             guard let collectionView else { return }
@@ -1884,6 +2003,8 @@ private struct VideoDetailRelatedPreparedRow {
                 || previousProps.cellEnvironment.dynamicTypeSize != props.cellEnvironment.dynamicTypeSize
                 || previousProps.cellEnvironment.colorScheme != props.cellEnvironment.colorScheme
                 || previousProps.cellEnvironment.appContentColorScheme != props.cellEnvironment.appContentColorScheme
+                || previousProps.cellEnvironment.appThemeTintColor != props.cellEnvironment.appThemeTintColor
+                || previousProps.cellEnvironment.appThemeTintFillColor != props.cellEnvironment.appThemeTintFillColor
                 || previousProps.cellEnvironment.actionButtonStyle != props.cellEnvironment.actionButtonStyle
                 || previousProps.cellEnvironment.showsActionCounts != props.cellEnvironment.showsActionCounts
                 || previousProps.cellEnvironment.isDuoUnfoldedInnerDisplay != props.cellEnvironment.isDuoUnfoldedInnerDisplay
@@ -1923,7 +2044,60 @@ private struct VideoDetailRelatedPreparedRow {
                 Task { @MainActor in self?.scheduleSnapshotRefresh() }
             }
             subscribeToDescriptionStoreIfNeeded()
+            subscribeToActionsStoresIfNeeded()
             subscribeToPageSelectorStoreIfNeeded()
+        }
+
+        private func subscribeToActionsStoresIfNeeded() {
+            guard let spec = currentNativeActionsSpec() else {
+                interactionCancellable?.cancel()
+                interactionCancellable = nil
+                subscribedInteractionStore = nil
+                placeholderCancellable?.cancel()
+                placeholderCancellable = nil
+                subscribedPlaceholderStore = nil
+                watchLaterCancellable?.cancel()
+                watchLaterCancellable = nil
+                subscribedLibraryStore = nil
+                sessionCancellable?.cancel()
+                sessionCancellable = nil
+                subscribedSessionStore = nil
+                return
+            }
+            if subscribedInteractionStore !== spec.interactionStore {
+                subscribedInteractionStore = spec.interactionStore
+                interactionCancellable?.cancel()
+                interactionCancellable = spec.interactionStore.snapshotPublisher.dropFirst().sink { [weak self] _ in
+                    Task { @MainActor in self?.applyNativeActionsUpdate(animated: true) }
+                }
+            }
+            if subscribedPlaceholderStore !== spec.placeholderStore {
+                subscribedPlaceholderStore = spec.placeholderStore
+                placeholderCancellable?.cancel()
+                placeholderCancellable = spec.placeholderStore.snapshotPublisher.dropFirst().sink { [weak self] _ in
+                    Task { @MainActor in self?.applyNativeActionsUpdate(animated: true) }
+                }
+            }
+            let libraryStore = props.cellEnvironment.libraryStore
+            if subscribedLibraryStore !== libraryStore {
+                subscribedLibraryStore = libraryStore
+                watchLaterCancellable?.cancel()
+                watchLaterCancellable = libraryStore.$accountWatchLaterChangeRevision.removeDuplicates().dropFirst()
+                    .sink { [weak self] _ in
+                        Task { @MainActor in
+                            self?.nativeActionsStateController.invalidateWatchLaterCache()
+                            self?.applyNativeActionsUpdate(animated: false)
+                        }
+                    }
+            }
+            let sessionStore = props.cellEnvironment.sessionStore
+            if subscribedSessionStore !== sessionStore {
+                subscribedSessionStore = sessionStore
+                sessionCancellable?.cancel()
+                sessionCancellable = sessionStore.objectWillChange.sink { [weak self] _ in
+                    Task { @MainActor in self?.applyNativeActionsUpdate(animated: false) }
+                }
+            }
         }
 
         private func subscribeToPageSelectorStoreIfNeeded() {
@@ -1962,18 +2136,21 @@ private struct VideoDetailRelatedPreparedRow {
         }
 
         private func subscribeToDescriptionStoreIfNeeded() {
-            guard let spec = currentNativeInfoSpec() else {
+            let store = currentNativeInfoSpec()?.descriptionStore ?? currentNativeActionsSpec()?.descriptionStore
+            guard let store else {
                 descriptionCancellable?.cancel()
                 descriptionCancellable = nil
                 subscribedDescriptionStore = nil
                 return
             }
-            guard subscribedDescriptionStore !== spec.descriptionStore else { return }
-            subscribedDescriptionStore = spec.descriptionStore
-            isNativeInfoExpanded = spec.defaultExpanded
-            lastNativeInfoVideoIdentity = spec.descriptionStore.videoIdentity
+            guard subscribedDescriptionStore !== store else { return }
+            subscribedDescriptionStore = store
+            if let infoSpec = currentNativeInfoSpec() {
+                isNativeInfoExpanded = infoSpec.defaultExpanded
+            }
+            lastNativeInfoVideoIdentity = store.videoIdentity
             descriptionCancellable?.cancel()
-            descriptionCancellable = spec.descriptionStore.$snapshot.dropFirst().sink { [weak self] _ in
+            descriptionCancellable = store.$snapshot.dropFirst().sink { [weak self] _ in
                 Task { @MainActor in self?.applyNativeInfoStoreUpdate() }
             }
         }
@@ -2032,6 +2209,10 @@ private struct VideoDetailRelatedPreparedRow {
                     applyNativeInfoStoreUpdate()
                     continue
                 }
+                if block.id == .actions, block.nativeActions != nil {
+                    applyNativeActionsUpdate(animated: false)
+                    continue
+                }
                 if block.nativeCompactEntry != nil {
                     applyNativeCompactEntryUpdate(for: block.id)
                     continue
@@ -2083,9 +2264,11 @@ private struct VideoDetailRelatedPreparedRow {
             summaryBlocksByID = Dictionary(uniqueKeysWithValues: props.summaryBlocks.map { ($0.id, $0) })
             if reloadAll {
                 lastConfiguredSummarySignatures.removeAll()
+                cachedNativeActionsLayout = nil
                 cachedNativeCompactEntryLayouts.removeAll()
             }
             _ = recomputeNativeInfoLayout(forWidth: collectionView.bounds.width)
+            _ = recomputeNativeActionsLayout(forWidth: collectionView.bounds.width)
             for block in props.summaryBlocks where block.nativeCompactEntry != nil {
                 _ = recomputeNativeCompactEntryLayout(for: block.id, width: collectionView.bounds.width)
             }
@@ -2170,6 +2353,23 @@ private struct VideoDetailRelatedPreparedRow {
                             layout: layout, contentSizeCategory: currentContentSizeCategory(), animatedChevron: false,
                             onToggleExpand: { [weak self] in self?.toggleNativeInfoExpansion() },
                             onURLTap: { [weak self] url in self?.handleNativeInfoURLTap(url) })
+                    }
+                    return cell
+                }
+                if blockID == .actions, let block = summaryBlocksByID[blockID], let spec = block.nativeActions {
+                    let cell =
+                        collectionView.dequeueReusableCell(
+                            withReuseIdentifier: Self.nativeActionsCellReuseID, for: indexPath)
+                        as! VideoDetailActionsNativeCollectionViewCell
+                    if let layout = cachedNativeActionsLayout
+                        ?? recomputeNativeActionsLayout(forWidth: collectionView.bounds.width)
+                    {
+                        cell.configure(
+                            layout: layout,
+                            spec: spec,
+                            environment: props.cellEnvironment,
+                            stateController: nativeActionsStateController,
+                            animatedTransitions: false)
                     }
                     return cell
                 }
