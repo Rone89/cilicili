@@ -274,7 +274,8 @@ final class VideoPlaybackOrderPolicyTests: XCTestCase {
             dependencies: dependencies, libraryStore: dependencies.libraryStore, sessionStore: dependencies.sessionStore,
             colorScheme: .light, appContentColorScheme: nil, appThemeTintColor: .blue, dynamicTypeSize: .large,
             actionButtonStyle: .plain, showsActionCounts: true, videoCoverAspectRatio: .defaultValue,
-            standardHorizontalInset: 16, markRelatedVideoNavigation: nil, openAppURL: nil, openVideoOwnerRoute: nil,
+            standardHorizontalInset: 16, markRelatedVideoNavigation: nil, openVideo: nil, prewarmVideoRoute: nil,
+            openAppURL: nil, openVideoOwnerRoute: nil,
             shouldAllowVideoRouteTap: { true }, commentContentOwnerMID: nil)
         let context = VideoDetailDetailPageContext(
             tab: .detail, layoutWidth: 390, topInset: 0, bottomInset: 20, minimumPlayerHeight: 0,

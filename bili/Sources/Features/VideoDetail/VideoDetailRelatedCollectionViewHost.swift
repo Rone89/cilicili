@@ -38,6 +38,8 @@ struct VideoDetailDetailPageContext {
     let videoCoverAspectRatio: VideoCoverAspectRatio
     let standardHorizontalInset: CGFloat
     let markRelatedVideoNavigation: ((VideoItem) -> Void)?
+    let openVideo: ((VideoItem) -> Void)?
+    let prewarmVideoRoute: ((VideoItem) -> Void)?
     let openAppURL: ((URL) -> Void)?
     let openVideoOwnerRoute: ((VideoOwner) -> Void)?
     let shouldAllowVideoRouteTap: (() -> Bool)?
@@ -63,6 +65,8 @@ extension View {
             .environment(\.videoCoverAspectRatio, env.videoCoverAspectRatio)
             .environment(\.videoDetailStandardHorizontalInset, env.standardHorizontalInset)
             .environment(\.markRelatedVideoNavigation, env.markRelatedVideoNavigation)
+            .environment(\.openVideoAction, env.openVideo)
+            .environment(\.prewarmVideoRouteAction, env.prewarmVideoRoute)
             .environment(\.openAppURLAction, env.openAppURL)
             .environment(\.openVideoOwnerRouteAction, env.openVideoOwnerRoute)
             .environment(\.shouldAllowVideoRouteTap, env.shouldAllowVideoRouteTap)
@@ -80,6 +84,8 @@ extension View {
     @Environment(\.showsVideoDetailActionCounts) private var showsActionCounts
     @Environment(\.videoCoverAspectRatio) private var videoCoverAspectRatio
     @Environment(\.markRelatedVideoNavigation) private var markRelatedVideoNavigation
+    @Environment(\.openVideoAction) private var openVideo
+    @Environment(\.prewarmVideoRouteAction) private var prewarmVideoRoute
     @Environment(\.openAppURLAction) private var openAppURL
     @Environment(\.openVideoOwnerRouteAction) private var openVideoOwnerRoute
     @Environment(\.shouldAllowVideoRouteTap) private var shouldAllowVideoRouteTap
@@ -94,9 +100,9 @@ extension View {
             colorScheme: colorScheme, appContentColorScheme: appContentColorScheme, appThemeTintColor: appThemeTintColor,
             dynamicTypeSize: dynamicTypeSize, actionButtonStyle: actionButtonStyle, showsActionCounts: showsActionCounts,
             videoCoverAspectRatio: videoCoverAspectRatio, standardHorizontalInset: context.standardHorizontalInset,
-            markRelatedVideoNavigation: markRelatedVideoNavigation, openAppURL: openAppURL,
-            openVideoOwnerRoute: openVideoOwnerRoute, shouldAllowVideoRouteTap: shouldAllowVideoRouteTap,
-            commentContentOwnerMID: viewModel.detail.owner?.mid)
+            markRelatedVideoNavigation: markRelatedVideoNavigation, openVideo: openVideo,
+            prewarmVideoRoute: prewarmVideoRoute, openAppURL: openAppURL, openVideoOwnerRoute: openVideoOwnerRoute,
+            shouldAllowVideoRouteTap: shouldAllowVideoRouteTap, commentContentOwnerMID: viewModel.detail.owner?.mid)
         VideoDetailDetailCollectionViewHost(
             store: viewModel.relatedRenderStore, detailBVID: viewModel.detail.bvid,
             usesPGCPlaceholderPresentation: viewModel.detail.usesPGCPlaceholderPresentation,
@@ -223,39 +229,298 @@ extension View {
 }
 
 private typealias VideoDetailAnyCollectionCell = VideoDetailHostingCollectionViewCell<AnyView>
-private typealias VideoDetailRelatedItemCollectionCell = VideoDetailHostingCollectionViewCell<
-    VideoDetailRelatedItemCellView
->
 
-private struct VideoDetailRelatedItemCellView: View {
-    let item: VideoDetailRelatedDisplayItem
-    let coverSize: CGSize
-    let showsDivider: Bool
-    let dividerLeadingPadding: CGFloat
-    let runtimeSettings: VideoDetailRuntimeSettingsSnapshot
-    let preloadState: VideoDetailRelatedPreloadState
-    let cellEnvironment: VideoDetailDetailCellEnvironment
-    var body: some View {
-        VStack(spacing: 0) {
-            VideoRouteLink(item.video, onOpen: { cellEnvironment.markRelatedVideoNavigation?(item.video) }) {
-                VideoDetailRelatedRow(item: item, coverSize: coverSize).equatable()
-            }
-            .buttonStyle(.plain)
-            .modifier(VideoDetailRelatedRowContextMenu(video: item.video))
-            .task(id: item.id) {
-                let binding = Binding<Set<String>>(
-                    get: { preloadState.preloadedVideoIDs },
-                    set: { preloadState.preloadedVideoIDs = $0 })
-                await VideoDetailRelatedPreloadActions(
-                    preloadedVideoIDs: binding, api: cellEnvironment.dependencies.api,
-                    runtimeSettings: runtimeSettings
-                ).beginPreloadIfNeeded(item.video)
-            }
-            if showsDivider {
-                Divider().padding(.leading, dividerLeadingPadding)
+private func monospacedDigitUIFont(from font: UIFont) -> UIFont {
+    let descriptor = font.fontDescriptor.addingAttributes([
+        .featureSettings: [
+            [
+                UIFontDescriptor.FeatureKey.type: kNumberSpacingType,
+                UIFontDescriptor.FeatureKey.selector: kMonospacedNumbersSelector,
+            ]
+        ]
+    ])
+    return UIFont(descriptor: descriptor, size: font.pointSize)
+}
+
+@MainActor final class VideoDetailRelatedNativeCollectionViewCell: UICollectionViewCell {
+    private let coverContainerView = UIView()
+    private let coverImageView = UIImageView()
+    private let durationBadgeBackground = UIView()
+    private let durationLabel = UILabel()
+    private let titleLabel = UILabel()
+    private let authorLabel = UILabel()
+    private let statsLabel = UILabel()
+    private let dividerView = UIView()
+
+    private var coverSize: CGSize = CGSize(width: 148, height: 83)
+    private var dividerLeadingPadding: CGFloat = 160
+    private var showsDivider = false
+    private var currentImageKey: String?
+    private var imageLoadTask: Task<Void, Never>?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        contentView.backgroundColor = .clear
+
+        coverContainerView.backgroundColor = UIColor.tertiarySystemFill.withAlphaComponent(0.64)
+        coverContainerView.layer.cornerRadius = VideoDetailRelatedStyle.coverCornerRadius
+        coverContainerView.layer.cornerCurve = .continuous
+        coverContainerView.clipsToBounds = true
+        contentView.addSubview(coverContainerView)
+
+        coverImageView.contentMode = .scaleAspectFill
+        coverImageView.clipsToBounds = true
+        coverImageView.backgroundColor = .clear
+        coverContainerView.addSubview(coverImageView)
+
+        durationBadgeBackground.backgroundColor = UIColor.black.withAlphaComponent(0.68)
+        durationBadgeBackground.layer.cornerRadius = 5
+        durationBadgeBackground.layer.cornerCurve = .continuous
+        durationBadgeBackground.clipsToBounds = true
+        coverContainerView.addSubview(durationBadgeBackground)
+
+        durationLabel.textColor = .white
+        durationLabel.textAlignment = .center
+        durationLabel.numberOfLines = 1
+        durationBadgeBackground.addSubview(durationLabel)
+
+        titleLabel.textColor = .label
+        titleLabel.numberOfLines = 2
+        titleLabel.lineBreakMode = .byTruncatingTail
+        contentView.addSubview(titleLabel)
+
+        authorLabel.textColor = UIColor(CommentPalette.previewAuthorName)
+        authorLabel.numberOfLines = 1
+        authorLabel.lineBreakMode = .byTruncatingTail
+        contentView.addSubview(authorLabel)
+
+        statsLabel.textColor = UIColor(CommentPalette.secondaryMeta)
+        statsLabel.numberOfLines = 1
+        statsLabel.lineBreakMode = .byTruncatingTail
+        contentView.addSubview(statsLabel)
+
+        dividerView.backgroundColor = .separator
+        contentView.addSubview(dividerView)
+
+        isAccessibilityElement = true
+        accessibilityTraits = .button
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        imageLoadTask?.cancel()
+        imageLoadTask = nil
+        currentImageKey = nil
+        coverImageView.image = nil
+        alpha = 1
+    }
+
+    override var isHighlighted: Bool {
+        didSet {
+            contentView.alpha = isHighlighted ? 0.72 : 1
+        }
+    }
+
+    func configure(
+        item: VideoDetailRelatedDisplayItem, layout: VideoDetailRelatedListLayout, showsDivider: Bool,
+        contentSizeCategory: UIContentSizeCategory, displayScale: CGFloat,
+        prefersConservativePlayback: Bool, memoryImageCache: NSCache<NSString, UIImage>
+    ) {
+        self.coverSize = layout.coverSize
+        self.dividerLeadingPadding = layout.dividerLeadingPadding
+        self.showsDivider = showsDivider
+
+        let display = item.display
+        titleLabel.font = AppTypography.Role.relatedVideoTitle.uiFont(contentSizeCategory: contentSizeCategory)
+        titleLabel.text = display.title
+
+        authorLabel.font = AppTypography.Role.compactAuthor.uiFont(contentSizeCategory: contentSizeCategory)
+        authorLabel.text = display.authorName
+
+        let statsText = VideoCompactRelatedMetadataFormatter.relatedStatsText(
+            viewText: display.viewText, publishTimeText: display.publishTimeText)
+        statsLabel.font = monospacedDigitUIFont(
+            from: AppTypography.Role.commentMeta.uiFont(contentSizeCategory: contentSizeCategory))
+        statsLabel.text = statsText
+        statsLabel.isHidden = statsText.isEmpty
+
+        let durationText = display.durationText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasDuration = !durationText.isEmpty && durationText != "-"
+        durationBadgeBackground.isHidden = !hasDuration
+        if hasDuration {
+            durationLabel.font = monospacedDigitUIFont(
+                from: AppTypography.Role.badge.uiFont(contentSizeCategory: contentSizeCategory))
+            durationLabel.text = durationText
+        }
+
+        dividerView.isHidden = !showsDivider
+        accessibilityLabel = display.accessibilitySummary
+
+        let maxPixels =
+            prefersConservativePlayback
+            ? VideoDetailRelatedStyle.conservativeCoverMaximumPixelLength
+            : VideoDetailRelatedStyle.standardCoverMaximumPixelLength
+        let primaryURL = display.coverThumbnailURL(
+            fitting: layout.coverSize, scale: displayScale, maximumPixelLength: maxPixels)
+        let fallbackURL = display.sourceCoverURL
+        let targetPixelSize = String.biliThumbnailMaxPixelSide(
+            fitting: layout.coverSize, scale: displayScale, maximumPixelLength: maxPixels)
+        let requestKey = "\(primaryURL?.absoluteString ?? fallbackURL?.absoluteString ?? "")|\(targetPixelSize)"
+
+        if currentImageKey != requestKey {
+            imageLoadTask?.cancel()
+            imageLoadTask = nil
+            currentImageKey = requestKey
+
+            if let cached = memoryImageCache.object(forKey: requestKey as NSString) {
+                coverImageView.image = cached
+            } else {
+                coverImageView.image = nil
+                if let url = primaryURL ?? fallbackURL {
+                    let expectedKey = requestKey
+                    imageLoadTask = Task { [weak self, weak memoryImageCache] in
+                        let loaded = await RemoteImageCache.shared.load(
+                            url: url, scale: displayScale, targetPixelSize: targetPixelSize, priority: .visible)
+                        let resolved: UIImage?
+                        if let loaded {
+                            resolved = loaded
+                        } else if let fallbackURL, fallbackURL != url, !Task.isCancelled {
+                            resolved = await RemoteImageCache.shared.load(
+                                url: fallbackURL, scale: displayScale, targetPixelSize: targetPixelSize,
+                                priority: .visible)
+                        } else {
+                            resolved = nil
+                        }
+                        guard let self, !Task.isCancelled, self.currentImageKey == expectedKey else { return }
+                        if let resolved {
+                            memoryImageCache?.setObject(resolved, forKey: expectedKey as NSString)
+                            self.coverImageView.image = resolved
+                        }
+                    }
+                }
             }
         }
-        .applyingDetailCellEnvironment(cellEnvironment)
+
+        setNeedsLayout()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let bounds = contentView.bounds
+        let topPad = VideoDetailRelatedStyle.rowVerticalPadding
+        let coverFrame = CGRect(x: 0, y: topPad, width: coverSize.width, height: coverSize.height)
+        coverContainerView.frame = coverFrame
+        coverImageView.frame = coverContainerView.bounds
+
+        if !durationBadgeBackground.isHidden {
+            let badgeTextSize = durationLabel.sizeThatFits(CGSize(width: coverSize.width - 14, height: 24))
+            let badgeW = ceil(badgeTextSize.width) + 10
+            let badgeH = ceil(badgeTextSize.height) + 4
+            durationBadgeBackground.frame = CGRect(
+                x: coverContainerView.bounds.width - badgeW - 7,
+                y: coverContainerView.bounds.height - badgeH - 7,
+                width: badgeW, height: badgeH)
+            durationLabel.frame = durationBadgeBackground.bounds.insetBy(dx: 5, dy: 2)
+        }
+
+        let textX = coverFrame.maxX + 12
+        let textWidth = max(bounds.width - textX, 1)
+        let titleFit = titleLabel.sizeThatFits(CGSize(width: textWidth, height: .greatestFiniteMagnitude))
+        let maxTwoLineHeight = ceil(titleLabel.font.lineHeight * 2)
+        let titleHeight = min(ceil(titleFit.height), maxTwoLineHeight)
+        titleLabel.frame = CGRect(x: textX, y: topPad, width: textWidth, height: titleHeight)
+
+        let statsHeight = statsLabel.isHidden ? 0 : ceil(statsLabel.font.lineHeight)
+        let authorHeight = ceil(authorLabel.font.lineHeight)
+        let bottomAnchor = max(coverFrame.maxY, bounds.height - topPad - (showsDivider ? 1 : 0))
+
+        if statsLabel.isHidden {
+            authorLabel.frame = CGRect(
+                x: textX, y: bottomAnchor - authorHeight, width: textWidth, height: authorHeight)
+        } else {
+            let statsY = bottomAnchor - statsHeight
+            statsLabel.frame = CGRect(x: textX, y: statsY, width: textWidth, height: statsHeight)
+            let authorY = statsY - 5 - authorHeight
+            authorLabel.frame = CGRect(x: textX, y: authorY, width: textWidth, height: authorHeight)
+        }
+
+        if showsDivider {
+            let hairline = 1 / max(traitCollection.displayScale, 2)
+            dividerView.frame = CGRect(
+                x: dividerLeadingPadding, y: bounds.height - hairline,
+                width: max(bounds.width - dividerLeadingPadding, 0), height: hairline)
+        }
+    }
+}
+
+@MainActor final class VideoDetailRelatedPlaceholderCollectionViewCell: UICollectionViewCell {
+    private let coverBlock = UIView()
+    private let titleLine1 = UIView()
+    private let titleLine2 = UIView()
+    private let authorLine = UIView()
+    private let statsLine = UIView()
+    private let dividerView = UIView()
+
+    private var coverSize: CGSize = CGSize(width: 148, height: 83)
+    private var dividerLeadingPadding: CGFloat = 160
+    private var showsDivider = false
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        contentView.backgroundColor = .clear
+        isUserInteractionEnabled = false
+
+        let fillColor = UIColor.tertiarySystemFill.withAlphaComponent(0.64)
+        coverBlock.backgroundColor = fillColor
+        coverBlock.layer.cornerRadius = VideoDetailRelatedStyle.coverCornerRadius
+        coverBlock.layer.cornerCurve = .continuous
+        contentView.addSubview(coverBlock)
+
+        for block in [titleLine1, titleLine2, authorLine, statsLine] {
+            block.backgroundColor = fillColor
+            block.layer.cornerRadius = 4
+            block.layer.cornerCurve = .continuous
+            contentView.addSubview(block)
+        }
+        dividerView.backgroundColor = .separator
+        contentView.addSubview(dividerView)
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func configure(layout: VideoDetailRelatedListLayout, showsDivider: Bool) {
+        self.coverSize = layout.coverSize
+        self.dividerLeadingPadding = layout.dividerLeadingPadding
+        self.showsDivider = showsDivider
+        dividerView.isHidden = !showsDivider
+        setNeedsLayout()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let bounds = contentView.bounds
+        let topPad = VideoDetailRelatedStyle.rowVerticalPadding
+        let coverFrame = CGRect(x: 0, y: topPad, width: coverSize.width, height: coverSize.height)
+        coverBlock.frame = coverFrame
+
+        let textX = coverFrame.maxX + 12
+        let textWidth = max(bounds.width - textX, 1)
+        titleLine1.frame = CGRect(x: textX, y: topPad, width: textWidth, height: 15)
+        titleLine2.frame = CGRect(x: textX, y: topPad + 19, width: min(156, textWidth), height: 15)
+        let bottomAnchor = max(coverFrame.maxY, bounds.height - topPad - (showsDivider ? 1 : 0))
+        statsLine.frame = CGRect(x: textX, y: bottomAnchor - 11, width: min(64, textWidth), height: 11)
+        authorLine.frame = CGRect(x: textX, y: statsLine.frame.minY - 5 - 12, width: min(118, textWidth), height: 12)
+
+        if showsDivider {
+            let hairline = 1 / max(traitCollection.displayScale, 2)
+            dividerView.frame = CGRect(
+                x: dividerLeadingPadding, y: bounds.height - hairline,
+                width: max(bounds.width - dividerLeadingPadding, 0), height: hairline)
+        }
     }
 }
 
@@ -327,8 +592,8 @@ private struct VideoDetailRelatedItemCellView: View {
 
         private static let summaryCellReuseID = "detail.summary.cell"
         private static let headerCellReuseID = "detail.related.header.cell"
-        private static let relatedRowCellReuseID = "detail.related.row.cell"
-        private static let placeholderCellReuseID = "detail.related.placeholder.cell"
+        private static let relatedRowCellReuseID = "detail.related.nativeRow.cell"
+        private static let placeholderCellReuseID = "detail.related.nativePlaceholder.cell"
         private static let stateCellReuseID = "detail.related.state.cell"
 
         private var props: Props
@@ -337,7 +602,13 @@ private struct VideoDetailRelatedItemCellView: View {
         private var dataSource: UICollectionViewDiffableDataSource<Section, Item>?
         private var storeCancellable: AnyCancellable?
         private var prefetchTask: Task<Void, Never>?
+        private var preloadTask: Task<Void, Never>?
         private let preloadState = VideoDetailRelatedPreloadState()
+        private let memoryImageCache: NSCache<NSString, UIImage> = {
+            let cache = NSCache<NSString, UIImage>()
+            cache.countLimit = 48
+            return cache
+        }()
         private var itemsByID: [String: VideoDetailRelatedDisplayItem] = [:]
         private var orderedRelatedIDs: [String] = []
         private var isAttached = false
@@ -346,6 +617,7 @@ private struct VideoDetailRelatedItemCellView: View {
         private var lastRenderedColumnCount = 1
         private var lastRenderedHorizontalPadding: CGFloat = 0
         private var lastRenderedTopContentPadding: CGFloat = 0
+        private var lastRenderedRowHeight: CGFloat = 0
         private var appliedTopInset: CGFloat = 0
         private var appliedScrollAdjustmentToken: Int?
         private var isApplyingScrollAdjustment = false
@@ -371,7 +643,6 @@ private struct VideoDetailRelatedItemCellView: View {
             view.showsHorizontalScrollIndicator = false
             view.contentInsetAdjustmentBehavior = .never
             view.keyboardDismissMode = .onDrag
-            view.selfSizingInvalidation = .enabledIncludingConstraints
             view.enforcesVerticalPanPolicy = props.context.usesSheetChrome
             if props.context.showsTopEdgeEffect {
                 view.topEdgeEffect.style = .automatic
@@ -389,6 +660,22 @@ private struct VideoDetailRelatedItemCellView: View {
                 layoutWidth: resolvedWidth, horizontalPadding: props.context.standardHorizontalInset,
                 isAccessibilityDynamicType: props.cellEnvironment.dynamicTypeSize.isAccessibilitySize,
                 coverAspectRatio: props.cellEnvironment.videoCoverAspectRatio)
+        }
+
+        private func currentContentSizeCategory() -> UIContentSizeCategory {
+            collectionView?.traitCollection.preferredContentSizeCategory
+                ?? UIApplication.shared.preferredContentSizeCategory
+        }
+
+        private func deterministicRelatedRowHeight(for layout: VideoDetailRelatedListLayout) -> CGFloat {
+            let category = currentContentSizeCategory()
+            let titleFont = AppTypography.Role.relatedVideoTitle.uiFont(contentSizeCategory: category)
+            let authorFont = AppTypography.Role.compactAuthor.uiFont(contentSizeCategory: category)
+            let statsFont = AppTypography.Role.commentMeta.uiFont(contentSizeCategory: category)
+            let titleHeight = max(VideoDetailRelatedStyle.rowTitleMinHeight, ceil(titleFont.lineHeight * 2))
+            let textColumnHeight = titleHeight + 5 + ceil(authorFont.lineHeight) + 5 + ceil(statsFont.lineHeight)
+            let bodyHeight = max(layout.coverSize.height, textColumnHeight)
+            return ceil(bodyHeight) + VideoDetailRelatedStyle.rowVerticalPadding * 2 + (layout.columnCount == 1 ? 1 : 0)
         }
 
         private func makeCompositionalLayout() -> UICollectionViewCompositionalLayout {
@@ -416,10 +703,10 @@ private struct VideoDetailRelatedItemCellView: View {
                     case .relatedHeader:
                         let item = NSCollectionLayoutItem(
                             layoutSize: NSCollectionLayoutSize(
-                                widthDimension: .fractionalWidth(1.0), heightDimension: .estimated(44)))
+                                widthDimension: .fractionalWidth(1.0), heightDimension: .absolute(38)))
                         let group = NSCollectionLayoutGroup.vertical(
                             layoutSize: NSCollectionLayoutSize(
-                                widthDimension: .fractionalWidth(1.0), heightDimension: .estimated(44)),
+                                widthDimension: .fractionalWidth(1.0), heightDimension: .absolute(38)),
                             subitems: [item])
                         let section = NSCollectionLayoutSection(group: group)
                         section.contentInsets = NSDirectionalEdgeInsets(
@@ -427,31 +714,52 @@ private struct VideoDetailRelatedItemCellView: View {
                             bottom: VideoDetailRelatedStyle.sectionSpacing, trailing: relatedLayout.horizontalPadding)
                         return section
                     case .relatedContent:
-                        let useGrid = relatedLayout.columnCount > 1 && self.lastRenderedShowsGridItems
-                        if useGrid {
-                            let itemWidth = 1.0 / CGFloat(relatedLayout.columnCount)
-                            let item = NSCollectionLayoutItem(
-                                layoutSize: NSCollectionLayoutSize(
-                                    widthDimension: .fractionalWidth(itemWidth), heightDimension: .estimated(116)))
-                            let group = NSCollectionLayoutGroup.horizontal(
-                                layoutSize: NSCollectionLayoutSize(
-                                    widthDimension: .fractionalWidth(1.0), heightDimension: .estimated(116)),
-                                repeatingSubitem: item, count: relatedLayout.columnCount)
-                            group.interItemSpacing = .fixed(VideoDetailRelatedStyle.gridColumnSpacing)
-                            let section = NSCollectionLayoutSection(group: group)
-                            section.interGroupSpacing = VideoDetailRelatedStyle.gridRowSpacing
-                            section.contentInsets = NSDirectionalEdgeInsets(
-                                top: 0, leading: relatedLayout.horizontalPadding,
-                                bottom: VideoDetailRelatedStyle.sectionBottomPadding,
-                                trailing: relatedLayout.horizontalPadding)
-                            return section
+                        if self.lastRenderedShowsGridItems {
+                            let rowHeight = self.deterministicRelatedRowHeight(for: relatedLayout)
+                            if relatedLayout.columnCount > 1 {
+                                let itemWidth = 1.0 / CGFloat(relatedLayout.columnCount)
+                                let item = NSCollectionLayoutItem(
+                                    layoutSize: NSCollectionLayoutSize(
+                                        widthDimension: .fractionalWidth(itemWidth),
+                                        heightDimension: .absolute(rowHeight)))
+                                let group = NSCollectionLayoutGroup.horizontal(
+                                    layoutSize: NSCollectionLayoutSize(
+                                        widthDimension: .fractionalWidth(1.0),
+                                        heightDimension: .absolute(rowHeight)),
+                                    repeatingSubitem: item, count: relatedLayout.columnCount)
+                                group.interItemSpacing = .fixed(VideoDetailRelatedStyle.gridColumnSpacing)
+                                let section = NSCollectionLayoutSection(group: group)
+                                section.interGroupSpacing = VideoDetailRelatedStyle.gridRowSpacing
+                                section.contentInsets = NSDirectionalEdgeInsets(
+                                    top: 0, leading: relatedLayout.horizontalPadding,
+                                    bottom: VideoDetailRelatedStyle.sectionBottomPadding,
+                                    trailing: relatedLayout.horizontalPadding)
+                                return section
+                            } else {
+                                let item = NSCollectionLayoutItem(
+                                    layoutSize: NSCollectionLayoutSize(
+                                        widthDimension: .fractionalWidth(1.0),
+                                        heightDimension: .absolute(rowHeight)))
+                                let group = NSCollectionLayoutGroup.vertical(
+                                    layoutSize: NSCollectionLayoutSize(
+                                        widthDimension: .fractionalWidth(1.0),
+                                        heightDimension: .absolute(rowHeight)),
+                                    subitems: [item])
+                                let section = NSCollectionLayoutSection(group: group)
+                                section.interGroupSpacing = 0
+                                section.contentInsets = NSDirectionalEdgeInsets(
+                                    top: 0, leading: relatedLayout.horizontalPadding,
+                                    bottom: VideoDetailRelatedStyle.sectionBottomPadding,
+                                    trailing: relatedLayout.horizontalPadding)
+                                return section
+                            }
                         } else {
                             let item = NSCollectionLayoutItem(
                                 layoutSize: NSCollectionLayoutSize(
-                                    widthDimension: .fractionalWidth(1.0), heightDimension: .estimated(112)))
+                                    widthDimension: .fractionalWidth(1.0), heightDimension: .estimated(140)))
                             let group = NSCollectionLayoutGroup.vertical(
                                 layoutSize: NSCollectionLayoutSize(
-                                    widthDimension: .fractionalWidth(1.0), heightDimension: .estimated(112)),
+                                    widthDimension: .fractionalWidth(1.0), heightDimension: .estimated(140)),
                                 subitems: [item])
                             let section = NSCollectionLayoutSection(group: group)
                             section.interGroupSpacing = 0
@@ -477,8 +785,11 @@ private struct VideoDetailRelatedItemCellView: View {
             view.register(VideoDetailAnyCollectionCell.self, forCellWithReuseIdentifier: Self.summaryCellReuseID)
             view.register(VideoDetailAnyCollectionCell.self, forCellWithReuseIdentifier: Self.headerCellReuseID)
             view.register(
-                VideoDetailRelatedItemCollectionCell.self, forCellWithReuseIdentifier: Self.relatedRowCellReuseID)
-            view.register(VideoDetailAnyCollectionCell.self, forCellWithReuseIdentifier: Self.placeholderCellReuseID)
+                VideoDetailRelatedNativeCollectionViewCell.self,
+                forCellWithReuseIdentifier: Self.relatedRowCellReuseID)
+            view.register(
+                VideoDetailRelatedPlaceholderCollectionViewCell.self,
+                forCellWithReuseIdentifier: Self.placeholderCellReuseID)
             view.register(VideoDetailAnyCollectionCell.self, forCellWithReuseIdentifier: Self.stateCellReuseID)
 
             let dataSource = UICollectionViewDiffableDataSource<Section, Item>(collectionView: view) {
@@ -519,6 +830,9 @@ private struct VideoDetailRelatedItemCellView: View {
             storeCancellable = nil
             prefetchTask?.cancel()
             prefetchTask = nil
+            preloadTask?.cancel()
+            preloadTask = nil
+            memoryImageCache.removeAllObjects()
             collectionView?.onLayout = nil
             collectionView?.delegate = nil
             collectionView?.prefetchDataSource = nil
@@ -539,6 +853,8 @@ private struct VideoDetailRelatedItemCellView: View {
             self.props = props
 
             if previousProps.detailBVID != props.detailBVID {
+                preloadTask?.cancel()
+                preloadTask = nil
                 preloadState.reset()
             }
             if previousProps.store !== props.store {
@@ -620,8 +936,10 @@ private struct VideoDetailRelatedItemCellView: View {
         private func handleCollectionViewLayout() {
             guard let collectionView else { return }
             let layout = currentRelatedLayout(forWidth: collectionView.bounds.width)
+            let rowHeight = deterministicRelatedRowHeight(for: layout)
             if layout.columnCount != lastRenderedColumnCount
                 || abs(layout.horizontalPadding - lastRenderedHorizontalPadding) > 0.5
+                || abs(rowHeight - lastRenderedRowHeight) > 0.5
             {
                 refreshSnapshot(reloadAll: true)
             } else {
@@ -684,15 +1002,18 @@ private struct VideoDetailRelatedItemCellView: View {
             }
 
             let relatedLayout = currentRelatedLayout(forWidth: collectionView.bounds.width)
+            let rowHeight = deterministicRelatedRowHeight(for: relatedLayout)
             let layoutConfigChanged =
                 showsGridItems != lastRenderedShowsGridItems
                 || relatedLayout.columnCount != lastRenderedColumnCount
                 || abs(relatedLayout.horizontalPadding - lastRenderedHorizontalPadding) > 0.5
                 || abs(props.context.topContentPadding - lastRenderedTopContentPadding) > 0.5
+                || abs(rowHeight - lastRenderedRowHeight) > 0.5
             lastRenderedShowsGridItems = showsGridItems
             lastRenderedColumnCount = relatedLayout.columnCount
             lastRenderedHorizontalPadding = relatedLayout.horizontalPadding
             lastRenderedTopContentPadding = props.context.topContentPadding
+            lastRenderedRowHeight = rowHeight
 
             var snapshot = NSDiffableDataSourceSnapshot<Section, Item>()
             snapshot.appendSections([.summary])
@@ -764,39 +1085,27 @@ private struct VideoDetailRelatedItemCellView: View {
                 let cell =
                     collectionView.dequeueReusableCell(
                         withReuseIdentifier: Self.relatedRowCellReuseID, for: indexPath)
-                    as! VideoDetailRelatedItemCollectionCell
+                    as! VideoDetailRelatedNativeCollectionViewCell
                 if let displayItem = itemsByID[id] {
                     let isLastItem = orderedRelatedIDs.last == id
                     let showsDivider = relatedLayout.columnCount == 1 && !isLastItem
+                    let displayScale = collectionView.traitCollection.displayScale > 0
+                        ? collectionView.traitCollection.displayScale : 3
                     cell.configure(
-                        rootView: VideoDetailRelatedItemCellView(
-                            item: displayItem, coverSize: relatedLayout.coverSize, showsDivider: showsDivider,
-                            dividerLeadingPadding: relatedLayout.dividerLeadingPadding,
-                            runtimeSettings: props.runtimeSettings, preloadState: preloadState,
-                            cellEnvironment: props.cellEnvironment),
-                        tracksIntrinsicContentSize: false)
+                        item: displayItem, layout: relatedLayout, showsDivider: showsDivider,
+                        contentSizeCategory: currentContentSizeCategory(), displayScale: displayScale,
+                        prefersConservativePlayback: PlaybackEnvironment.current.shouldPreferConservativePlayback,
+                        memoryImageCache: memoryImageCache)
                 }
                 return cell
             case .placeholder(let index):
                 let cell =
                     collectionView.dequeueReusableCell(
                         withReuseIdentifier: Self.placeholderCellReuseID, for: indexPath)
-                    as! VideoDetailAnyCollectionCell
-                let showsDivider = relatedLayout.columnCount == 1 && index < VideoDetailRelatedStyle.placeholderCount - 1
-                let placeholderView = VStack(spacing: 0) {
-                    VideoCompactListPlaceholderRow(
-                        coverSize: relatedLayout.coverSize, fill: Color(.tertiarySystemFill).opacity(0.64),
-                        cornerRadius: VideoDetailRelatedStyle.coverCornerRadius,
-                        titleMinHeight: VideoDetailRelatedStyle.rowTitleMinHeight, authorStyle: .plain,
-                        metadataStyle: .related
-                    ).padding(.vertical, VideoDetailRelatedStyle.rowVerticalPadding)
-                    if showsDivider {
-                        Divider().padding(.leading, relatedLayout.dividerLeadingPadding)
-                    }
-                }
-                .allowsHitTesting(false)
-                .applyingDetailCellEnvironment(props.cellEnvironment)
-                cell.configure(rootView: AnyView(placeholderView), tracksIntrinsicContentSize: false)
+                    as! VideoDetailRelatedPlaceholderCollectionViewCell
+                let showsDivider =
+                    relatedLayout.columnCount == 1 && index < VideoDetailRelatedStyle.placeholderCount - 1
+                cell.configure(layout: relatedLayout, showsDivider: showsDivider)
                 return cell
             case .failed(let message):
                 let cell =
@@ -861,6 +1170,122 @@ private struct VideoDetailRelatedItemCellView: View {
                 .applyingDetailCellEnvironment(props.cellEnvironment)
                 cell.configure(rootView: AnyView(emptyView), tracksIntrinsicContentSize: false)
                 return cell
+            }
+        }
+
+        // MARK: - Selection, Highlight, Preload & Native ContextMenu
+
+        private func relatedVideo(at indexPath: IndexPath) -> VideoItem? {
+            guard case .relatedVideo(let id) = dataSource?.itemIdentifier(for: indexPath) else { return nil }
+            return itemsByID[id]?.video
+        }
+
+        func collectionView(_ collectionView: UICollectionView, shouldHighlightItemAt indexPath: IndexPath) -> Bool {
+            relatedVideo(at: indexPath) != nil
+        }
+
+        func collectionView(_ collectionView: UICollectionView, didHighlightItemAt indexPath: IndexPath) {
+            guard let video = relatedVideo(at: indexPath) else { return }
+            props.cellEnvironment.prewarmVideoRoute?(video)
+        }
+
+        func collectionView(_ collectionView: UICollectionView, didUnhighlightItemAt indexPath: IndexPath) {
+            guard let video = relatedVideo(at: indexPath) else { return }
+            VideoPlaybackStandbyPool.shared.scheduleAbandonedPressCleanup(forBVID: video.bvid)
+        }
+
+        func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
+            collectionView.deselectItem(at: indexPath, animated: false)
+            guard let video = relatedVideo(at: indexPath) else { return }
+            guard props.cellEnvironment.shouldAllowVideoRouteTap?() ?? true else { return }
+            props.cellEnvironment.markRelatedVideoNavigation?(video)
+            props.cellEnvironment.openVideo?(video)
+        }
+
+        func collectionView(
+            _ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath
+        ) {
+            guard preloadState.preloadedVideoIDs.isEmpty, preloadTask == nil,
+                let video = relatedVideo(at: indexPath)
+            else { return }
+            let api = props.cellEnvironment.dependencies.api
+            let runtimeSettings = props.runtimeSettings
+            let state = preloadState
+            preloadTask = Task { @MainActor [weak self] in
+                defer { self?.preloadTask = nil }
+                let binding = Binding<Set<String>>(
+                    get: { state.preloadedVideoIDs },
+                    set: { state.preloadedVideoIDs = $0 })
+                await VideoDetailRelatedPreloadActions(
+                    preloadedVideoIDs: binding, api: api, runtimeSettings: runtimeSettings
+                ).beginPreloadIfNeeded(video)
+            }
+        }
+
+        func collectionView(
+            _ collectionView: UICollectionView, contextMenuConfigurationForItemAt indexPath: IndexPath, point: CGPoint
+        ) -> UIContextMenuConfiguration? {
+            guard let video = relatedVideo(at: indexPath) else { return nil }
+            let env = props.cellEnvironment
+            let trimmedBVID = video.bvid.trimmingCharacters(in: .whitespacesAndNewlines)
+            let shareURL = trimmedBVID.isEmpty ? nil : URL(string: "https://www.bilibili.com/video/\(trimmedBVID)")
+            return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in
+                var topActions: [UIAction] = []
+                if let aid = video.aid, aid > 0, env.sessionStore.isLoggedIn {
+                    topActions.append(
+                        UIAction(title: "添加到稍后再看", image: UIImage(systemName: "clock.badge.plus")) { _ in
+                            Task { @MainActor in
+                                do {
+                                    let ctx = try await env.dependencies.api.libraryManagementContext(
+                                        purpose: .historyRead)
+                                    try await env.dependencies.api.setWatchLater(aid: aid, added: true, context: ctx)
+                                    Haptics.success()
+                                    UIAccessibility.post(notification: .announcement, argument: "已添加到稍后再看")
+                                } catch {
+                                    UINotificationFeedbackGenerator().notificationOccurred(.warning)
+                                    UIAccessibility.post(notification: .announcement, argument: "添加到稍后再看失败")
+                                }
+                            }
+                        })
+                }
+                if let owner = video.owner, owner.mid > 0, let openOwner = env.openVideoOwnerRoute {
+                    topActions.append(
+                        UIAction(title: "查看 UP 主空间", image: UIImage(systemName: "person.crop.rectangle")) { _ in
+                            openOwner(owner)
+                        })
+                }
+
+                var shareActions: [UIAction] = []
+                if let shareURL {
+                    shareActions.append(
+                        UIAction(title: "复制视频链接", image: UIImage(systemName: "link")) { _ in
+                            UIPasteboard.general.string = shareURL.absoluteString
+                            Haptics.success()
+                            UIAccessibility.post(notification: .announcement, argument: "已复制视频链接")
+                        })
+                    shareActions.append(
+                        UIAction(title: "分享视频", image: UIImage(systemName: "square.and.arrow.up")) {
+                            [weak collectionView] _ in
+                            guard let rootVC = collectionView?.window?.rootViewController else { return }
+                            var topVC = rootVC
+                            while let presented = topVC.presentedViewController { topVC = presented }
+                            let sheet = UIActivityViewController(activityItems: [shareURL], applicationActivities: nil)
+                            if let popover = sheet.popoverPresentationController, let collectionView {
+                                popover.sourceView = collectionView
+                                popover.sourceRect = CGRect(origin: point, size: CGSize(width: 1, height: 1))
+                            }
+                            topVC.present(sheet, animated: true)
+                        })
+                }
+
+                var sections: [UIMenuElement] = []
+                if !topActions.isEmpty {
+                    sections.append(UIMenu(title: "", options: .displayInline, children: topActions))
+                }
+                if !shareActions.isEmpty {
+                    sections.append(UIMenu(title: "", options: .displayInline, children: shareActions))
+                }
+                return UIMenu(title: "", children: sections)
             }
         }
 
