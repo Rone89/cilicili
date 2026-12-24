@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1140`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1141`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,17 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-25：关闭 `UICollectionView` 滚动期自适配失效、缓存字体、去除嵌套裁剪并修正占位色，Build 1141）
+- **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1141`。
+- **真机实测问题（Build 1140，`RCe2027`）**：(1) 仍偶发滚动掉帧，根因是 `selfSizingInvalidation = .enabledIncludingConstraints` 会在滚动复用 Cell / 封面图赋值时触发全列表自适配检查、每次复用重复构造 4 套 `UIFontMetrics` 字体与 2 套 `UIFontDescriptor`、以及封面外层嵌套 `coverContainerView.clipsToBounds`；(2) 占位块颜色偏亮，根因是 UIKit 的 `UIColor.tertiarySystemFill.withAlphaComponent(0.64)` 覆盖而非乘算系统色透明度。
+- **已实现改动**（`bili/Sources/Features/VideoDetail/VideoDetailRelatedCollectionViewHost.swift`）：
+  1. **全列表 3 个 Section 全面固定高度 + `selfSizingInvalidation = .disabled`**：新增 `VideoDetailSummaryCollectionViewCell` 通过 SwiftUI `.onGeometryChange(for: CGFloat.self)` 仅在简介实际高度变化 `> 0.5pt` 时回调更新 Section 0 的 `.absolute(measuredSummaryHeight)`，彻底关闭 `UICollectionView` 全局自适配重算，兼顾滚动零布局开销与展开简介不顶起标题。
+  2. **Coordinator 级字体缓存与单层封面圆角**：新增 `VideoDetailRelatedTypographyCache` 按 `UIContentSizeCategory` 缓存 5 套 `UIFont` 与行高，Cell 复用零字体对象分配；移除嵌套 `coverContainerView`，直接在 `coverImageView` 设圆角裁剪、时长角标改为同级子视图。
+  3. **占位颜色统一**：封面占位底色与骨架占位块统一改为 `UIColor(Color(.tertiarySystemFill).opacity(0.64))`，与全站 SwiftUI 占位块在浅色/深色模式下完全一致。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1141`）：
+  - **单元测试**（`iOS 27.1` 模拟器 `04780036-FD65-4893-BEC1-1401DD821C06`，`-parallel-testing-enabled NO`）：2 组共 **24/24 PASSED（`** TEST SUCCEEDED **`，0 失败）**——`VideoPlaybackOrderPolicyTests`（12/12，含 `testDetailCollectionViewHostResizesSummaryCellWhenDescriptionExpands` 与 `testDetailCollectionViewHostVirtualizesTwentyRelatedItems`）、`VideoDetailTabSwipeNavigationTests`（12/12）。
+- **待设备验收**：Build `1141` 尚未安装至真机 `RCe2027` 实测滚动帧率与占位块颜色一致性（Build `1140` 已安装验收并定位本轮问题）。
 
 ### 本轮更新（2026-12-25：简介页第一层性能优化——纯 UIKit 标题 Cell、快速滚动图片节流、按条目取消预取与收窄简介重绘，Build 1140）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1140`。

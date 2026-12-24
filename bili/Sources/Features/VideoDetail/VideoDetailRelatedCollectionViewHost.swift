@@ -242,6 +242,75 @@ private func monospacedDigitUIFont(from font: UIFont) -> UIFont {
     return UIFont(descriptor: descriptor, size: font.pointSize)
 }
 
+@MainActor final class VideoDetailSummaryCollectionViewCell: UICollectionViewCell {
+    private var hostingController: UIHostingController<AnyView>?
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        contentView.backgroundColor = .clear
+    }
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    func configure(rootView: AnyView, onMeasuredHeightChange: @escaping (CGFloat) -> Void) {
+        let measuredRoot = AnyView(
+            rootView.onGeometryChange(for: CGFloat.self) { proxy in
+                ceil(proxy.size.height)
+            } action: { _, newHeight in
+                guard newHeight.isFinite, newHeight > 1 else { return }
+                onMeasuredHeightChange(newHeight)
+            })
+        if let hostingController {
+            hostingController.rootView = measuredRoot
+            return
+        }
+        let controller = UIHostingController(rootView: measuredRoot)
+        controller.sizingOptions = []
+        controller.safeAreaRegions = []
+        controller.view.backgroundColor = .clear
+        controller.view.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(controller.view)
+        NSLayoutConstraint.activate([
+            controller.view.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            controller.view.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            controller.view.topAnchor.constraint(equalTo: contentView.topAnchor),
+            controller.view.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+        ])
+        hostingController = controller
+    }
+}
+
+private struct VideoDetailRelatedTypographyCache {
+    let contentSizeCategory: UIContentSizeCategory
+    let headerFont: UIFont
+    let titleFont: UIFont
+    let authorFont: UIFont
+    let statsFont: UIFont
+    let badgeFont: UIFont
+    let titleMaxTwoLineHeight: CGFloat
+    let authorLineHeight: CGFloat
+    let statsLineHeight: CGFloat
+    let textColumnHeight: CGFloat
+
+    init(contentSizeCategory: UIContentSizeCategory) {
+        self.contentSizeCategory = contentSizeCategory
+        let traits = UITraitCollection(preferredContentSizeCategory: contentSizeCategory)
+        let baseHeader = UIFont.preferredFont(forTextStyle: .subheadline, compatibleWith: traits)
+        headerFont = UIFont.systemFont(ofSize: baseHeader.pointSize, weight: .semibold)
+        titleFont = AppTypography.Role.relatedVideoTitle.uiFont(contentSizeCategory: contentSizeCategory)
+        authorFont = AppTypography.Role.compactAuthor.uiFont(contentSizeCategory: contentSizeCategory)
+        statsFont = monospacedDigitUIFont(
+            from: AppTypography.Role.commentMeta.uiFont(contentSizeCategory: contentSizeCategory))
+        badgeFont = monospacedDigitUIFont(
+            from: AppTypography.Role.badge.uiFont(contentSizeCategory: contentSizeCategory))
+        titleMaxTwoLineHeight = ceil(titleFont.lineHeight * 2)
+        authorLineHeight = ceil(authorFont.lineHeight)
+        statsLineHeight = ceil(statsFont.lineHeight)
+        let titleMinBlock = max(VideoDetailRelatedStyle.rowTitleMinHeight, titleMaxTwoLineHeight)
+        textColumnHeight = titleMinBlock + 5 + authorLineHeight + 5 + statsLineHeight
+    }
+}
+
+private let videoDetailRelatedPlaceholderFillColor = UIColor(Color(.tertiarySystemFill).opacity(0.64))
+
 @MainActor final class VideoDetailRelatedHeaderCollectionViewCell: UICollectionViewCell {
     private let dividerView = UIView()
     private let titleLabel = UILabel()
@@ -268,10 +337,8 @@ private func monospacedDigitUIFont(from font: UIFont) -> UIFont {
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    func configure(isLoading: Bool, contentSizeCategory: UIContentSizeCategory) {
-        let traits = UITraitCollection(preferredContentSizeCategory: contentSizeCategory)
-        let baseFont = UIFont.preferredFont(forTextStyle: .subheadline, compatibleWith: traits)
-        titleLabel.font = UIFont.systemFont(ofSize: baseFont.pointSize, weight: .semibold)
+    func configure(isLoading: Bool, font: UIFont) {
+        if titleLabel.font != font { titleLabel.font = font }
         if isLoading {
             if !indicator.isAnimating { indicator.startAnimating() }
         } else {
@@ -297,7 +364,6 @@ private func monospacedDigitUIFont(from font: UIFont) -> UIFont {
 }
 
 @MainActor final class VideoDetailRelatedNativeCollectionViewCell: UICollectionViewCell {
-    private let coverContainerView = UIView()
     private let coverImageView = UIImageView()
     private let durationBadgeBackground = UIView()
     private let durationLabel = UILabel()
@@ -309,6 +375,9 @@ private func monospacedDigitUIFont(from font: UIFont) -> UIFont {
     private var coverSize: CGSize = CGSize(width: 148, height: 83)
     private var dividerLeadingPadding: CGFloat = 160
     private var showsDivider = false
+    private var titleMaxTwoLineHeight: CGFloat = 36
+    private var authorLineHeight: CGFloat = 16
+    private var statsLineHeight: CGFloat = 15
     private var currentImageKey: String?
     private var imageLoadTask: Task<Void, Never>?
 
@@ -317,22 +386,18 @@ private func monospacedDigitUIFont(from font: UIFont) -> UIFont {
         backgroundColor = .clear
         contentView.backgroundColor = .clear
 
-        coverContainerView.backgroundColor = UIColor.tertiarySystemFill.withAlphaComponent(0.64)
-        coverContainerView.layer.cornerRadius = VideoDetailRelatedStyle.coverCornerRadius
-        coverContainerView.layer.cornerCurve = .continuous
-        coverContainerView.clipsToBounds = true
-        contentView.addSubview(coverContainerView)
-
+        coverImageView.backgroundColor = videoDetailRelatedPlaceholderFillColor
+        coverImageView.layer.cornerRadius = VideoDetailRelatedStyle.coverCornerRadius
+        coverImageView.layer.cornerCurve = .continuous
         coverImageView.contentMode = .scaleAspectFill
         coverImageView.clipsToBounds = true
-        coverImageView.backgroundColor = .clear
-        coverContainerView.addSubview(coverImageView)
+        contentView.addSubview(coverImageView)
 
         durationBadgeBackground.backgroundColor = UIColor.black.withAlphaComponent(0.68)
         durationBadgeBackground.layer.cornerRadius = 5
         durationBadgeBackground.layer.cornerCurve = .continuous
         durationBadgeBackground.clipsToBounds = true
-        coverContainerView.addSubview(durationBadgeBackground)
+        contentView.addSubview(durationBadgeBackground)
 
         durationLabel.textColor = .white
         durationLabel.textAlignment = .center
@@ -369,7 +434,7 @@ private func monospacedDigitUIFont(from font: UIFont) -> UIFont {
         imageLoadTask = nil
         currentImageKey = nil
         coverImageView.image = nil
-        alpha = 1
+        contentView.alpha = 1
     }
 
     override var isHighlighted: Bool {
@@ -378,36 +443,37 @@ private func monospacedDigitUIFont(from font: UIFont) -> UIFont {
         }
     }
 
-    func configure(
+    fileprivate func configure(
         item: VideoDetailRelatedDisplayItem, layout: VideoDetailRelatedListLayout, showsDivider: Bool,
-        contentSizeCategory: UIContentSizeCategory, displayScale: CGFloat,
+        typography: VideoDetailRelatedTypographyCache, displayScale: CGFloat,
         prefersConservativePlayback: Bool, memoryImageCache: NSCache<NSString, UIImage>
     ) {
         self.coverSize = layout.coverSize
         self.dividerLeadingPadding = layout.dividerLeadingPadding
         self.showsDivider = showsDivider
+        self.titleMaxTwoLineHeight = typography.titleMaxTwoLineHeight
+        self.authorLineHeight = typography.authorLineHeight
+        self.statsLineHeight = typography.statsLineHeight
 
         let display = item.display
-        titleLabel.font = AppTypography.Role.relatedVideoTitle.uiFont(contentSizeCategory: contentSizeCategory)
-        titleLabel.text = display.title
+        if titleLabel.font != typography.titleFont { titleLabel.font = typography.titleFont }
+        if titleLabel.text != display.title { titleLabel.text = display.title }
 
-        authorLabel.font = AppTypography.Role.compactAuthor.uiFont(contentSizeCategory: contentSizeCategory)
-        authorLabel.text = display.authorName
+        if authorLabel.font != typography.authorFont { authorLabel.font = typography.authorFont }
+        if authorLabel.text != display.authorName { authorLabel.text = display.authorName }
 
         let statsText = VideoCompactRelatedMetadataFormatter.relatedStatsText(
             viewText: display.viewText, publishTimeText: display.publishTimeText)
-        statsLabel.font = monospacedDigitUIFont(
-            from: AppTypography.Role.commentMeta.uiFont(contentSizeCategory: contentSizeCategory))
-        statsLabel.text = statsText
+        if statsLabel.font != typography.statsFont { statsLabel.font = typography.statsFont }
+        if statsLabel.text != statsText { statsLabel.text = statsText }
         statsLabel.isHidden = statsText.isEmpty
 
         let durationText = display.durationText.trimmingCharacters(in: .whitespacesAndNewlines)
         let hasDuration = !durationText.isEmpty && durationText != "-"
         durationBadgeBackground.isHidden = !hasDuration
         if hasDuration {
-            durationLabel.font = monospacedDigitUIFont(
-                from: AppTypography.Role.badge.uiFont(contentSizeCategory: contentSizeCategory))
-            durationLabel.text = durationText
+            if durationLabel.font != typography.badgeFont { durationLabel.font = typography.badgeFont }
+            if durationLabel.text != durationText { durationLabel.text = durationText }
         }
 
         dividerView.isHidden = !showsDivider
@@ -466,16 +532,15 @@ private func monospacedDigitUIFont(from font: UIFont) -> UIFont {
         let bounds = contentView.bounds
         let topPad = VideoDetailRelatedStyle.rowVerticalPadding
         let coverFrame = CGRect(x: 0, y: topPad, width: coverSize.width, height: coverSize.height)
-        coverContainerView.frame = coverFrame
-        coverImageView.frame = coverContainerView.bounds
+        coverImageView.frame = coverFrame
 
         if !durationBadgeBackground.isHidden {
             let badgeTextSize = durationLabel.sizeThatFits(CGSize(width: coverSize.width - 14, height: 24))
             let badgeW = ceil(badgeTextSize.width) + 10
             let badgeH = ceil(badgeTextSize.height) + 4
             durationBadgeBackground.frame = CGRect(
-                x: coverContainerView.bounds.width - badgeW - 7,
-                y: coverContainerView.bounds.height - badgeH - 7,
+                x: coverFrame.maxX - badgeW - 7,
+                y: coverFrame.maxY - badgeH - 7,
                 width: badgeW, height: badgeH)
             durationLabel.frame = durationBadgeBackground.bounds.insetBy(dx: 5, dy: 2)
         }
@@ -483,22 +548,19 @@ private func monospacedDigitUIFont(from font: UIFont) -> UIFont {
         let textX = coverFrame.maxX + 12
         let textWidth = max(bounds.width - textX, 1)
         let titleFit = titleLabel.sizeThatFits(CGSize(width: textWidth, height: .greatestFiniteMagnitude))
-        let maxTwoLineHeight = ceil(titleLabel.font.lineHeight * 2)
-        let titleHeight = min(ceil(titleFit.height), maxTwoLineHeight)
+        let titleHeight = min(ceil(titleFit.height), titleMaxTwoLineHeight)
         titleLabel.frame = CGRect(x: textX, y: topPad, width: textWidth, height: titleHeight)
 
-        let statsHeight = statsLabel.isHidden ? 0 : ceil(statsLabel.font.lineHeight)
-        let authorHeight = ceil(authorLabel.font.lineHeight)
         let bottomAnchor = max(coverFrame.maxY, bounds.height - topPad - (showsDivider ? 1 : 0))
 
         if statsLabel.isHidden {
             authorLabel.frame = CGRect(
-                x: textX, y: bottomAnchor - authorHeight, width: textWidth, height: authorHeight)
+                x: textX, y: bottomAnchor - authorLineHeight, width: textWidth, height: authorLineHeight)
         } else {
-            let statsY = bottomAnchor - statsHeight
-            statsLabel.frame = CGRect(x: textX, y: statsY, width: textWidth, height: statsHeight)
-            let authorY = statsY - 5 - authorHeight
-            authorLabel.frame = CGRect(x: textX, y: authorY, width: textWidth, height: authorHeight)
+            let statsY = bottomAnchor - statsLineHeight
+            statsLabel.frame = CGRect(x: textX, y: statsY, width: textWidth, height: statsLineHeight)
+            let authorY = statsY - 5 - authorLineHeight
+            authorLabel.frame = CGRect(x: textX, y: authorY, width: textWidth, height: authorLineHeight)
         }
 
         if showsDivider {
@@ -528,7 +590,7 @@ private func monospacedDigitUIFont(from font: UIFont) -> UIFont {
         contentView.backgroundColor = .clear
         isUserInteractionEnabled = false
 
-        let fillColor = UIColor.tertiarySystemFill.withAlphaComponent(0.64)
+        let fillColor = videoDetailRelatedPlaceholderFillColor
         coverBlock.backgroundColor = fillColor
         coverBlock.layer.cornerRadius = VideoDetailRelatedStyle.coverCornerRadius
         coverBlock.layer.cornerCurve = .continuous
@@ -674,6 +736,8 @@ private func monospacedDigitUIFont(from font: UIFont) -> UIFont {
         private var lastRenderedHorizontalPadding: CGFloat = 0
         private var lastRenderedTopContentPadding: CGFloat = 0
         private var lastRenderedRowHeight: CGFloat = 0
+        private var measuredSummaryHeight: CGFloat = 220
+        private var typographyCache: VideoDetailRelatedTypographyCache?
         private var appliedTopInset: CGFloat = 0
         private var appliedScrollAdjustmentToken: Int?
         private var isApplyingScrollAdjustment = false
@@ -699,7 +763,7 @@ private func monospacedDigitUIFont(from font: UIFont) -> UIFont {
             view.showsHorizontalScrollIndicator = false
             view.contentInsetAdjustmentBehavior = .never
             view.keyboardDismissMode = .onDrag
-            view.selfSizingInvalidation = .enabledIncludingConstraints
+            view.selfSizingInvalidation = .disabled
             view.enforcesVerticalPanPolicy = props.context.usesSheetChrome
             if props.context.showsTopEdgeEffect {
                 view.topEdgeEffect.style = .automatic
@@ -724,15 +788,30 @@ private func monospacedDigitUIFont(from font: UIFont) -> UIFont {
                 ?? UIApplication.shared.preferredContentSizeCategory
         }
 
-        private func deterministicRelatedRowHeight(for layout: VideoDetailRelatedListLayout) -> CGFloat {
+        private func currentTypographyCache() -> VideoDetailRelatedTypographyCache {
             let category = currentContentSizeCategory()
-            let titleFont = AppTypography.Role.relatedVideoTitle.uiFont(contentSizeCategory: category)
-            let authorFont = AppTypography.Role.compactAuthor.uiFont(contentSizeCategory: category)
-            let statsFont = AppTypography.Role.commentMeta.uiFont(contentSizeCategory: category)
-            let titleHeight = max(VideoDetailRelatedStyle.rowTitleMinHeight, ceil(titleFont.lineHeight * 2))
-            let textColumnHeight = titleHeight + 5 + ceil(authorFont.lineHeight) + 5 + ceil(statsFont.lineHeight)
-            let bodyHeight = max(layout.coverSize.height, textColumnHeight)
+            if let existing = typographyCache, existing.contentSizeCategory == category {
+                return existing
+            }
+            let created = VideoDetailRelatedTypographyCache(contentSizeCategory: category)
+            typographyCache = created
+            return created
+        }
+
+        private func deterministicRelatedRowHeight(for layout: VideoDetailRelatedListLayout) -> CGFloat {
+            let typography = currentTypographyCache()
+            let bodyHeight = max(layout.coverSize.height, typography.textColumnHeight)
             return ceil(bodyHeight) + VideoDetailRelatedStyle.rowVerticalPadding * 2 + (layout.columnCount == 1 ? 1 : 0)
+        }
+
+        private func handleSummaryMeasuredHeight(_ height: CGFloat) {
+            guard abs(height - measuredSummaryHeight) > 0.5 else { return }
+            measuredSummaryHeight = height
+            guard let collectionView else { return }
+            UIView.performWithoutAnimation {
+                collectionView.collectionViewLayout.invalidateLayout()
+            }
+            updateBottomInset(in: collectionView)
         }
 
         private func makeCompositionalLayout() -> UICollectionViewCompositionalLayout {
@@ -748,10 +827,12 @@ private func monospacedDigitUIFont(from font: UIFont) -> UIFont {
                     case .summary:
                         let item = NSCollectionLayoutItem(
                             layoutSize: NSCollectionLayoutSize(
-                                widthDimension: .fractionalWidth(1.0), heightDimension: .estimated(320)))
+                                widthDimension: .fractionalWidth(1.0),
+                                heightDimension: .absolute(self.measuredSummaryHeight)))
                         let group = NSCollectionLayoutGroup.vertical(
                             layoutSize: NSCollectionLayoutSize(
-                                widthDimension: .fractionalWidth(1.0), heightDimension: .estimated(320)),
+                                widthDimension: .fractionalWidth(1.0),
+                                heightDimension: .absolute(self.measuredSummaryHeight)),
                             subitems: [item])
                         let section = NSCollectionLayoutSection(group: group)
                         section.contentInsets = NSDirectionalEdgeInsets(
@@ -839,7 +920,8 @@ private func monospacedDigitUIFont(from font: UIFont) -> UIFont {
             containerView = container
             collectionView = view
             view.onLayout = { [weak self] in self?.handleCollectionViewLayout() }
-            view.register(VideoDetailAnyCollectionCell.self, forCellWithReuseIdentifier: Self.summaryCellReuseID)
+            view.register(
+                VideoDetailSummaryCollectionViewCell.self, forCellWithReuseIdentifier: Self.summaryCellReuseID)
             view.register(
                 VideoDetailRelatedHeaderCollectionViewCell.self, forCellWithReuseIdentifier: Self.headerCellReuseID)
             view.register(
@@ -1037,14 +1119,16 @@ private func monospacedDigitUIFont(from font: UIFont) -> UIFont {
         private func reconfigureSummaryCellIfVisible() {
             guard let collectionView, let dataSource else { return }
             if let indexPath = dataSource.indexPath(for: .summary),
-                let cell = collectionView.cellForItem(at: indexPath) as? VideoDetailAnyCollectionCell
+                let cell = collectionView.cellForItem(at: indexPath) as? VideoDetailSummaryCollectionViewCell
             {
                 cell.configure(
                     rootView: AnyView(
                         props.summaryContent
                             .fixedSize(horizontal: false, vertical: true)
                             .applyingDetailCellEnvironment(props.cellEnvironment)),
-                    tracksIntrinsicContentSize: true)
+                    onMeasuredHeightChange: { [weak self] height in
+                        self?.handleSummaryMeasuredHeight(height)
+                    })
             }
         }
 
@@ -1131,13 +1215,15 @@ private func monospacedDigitUIFont(from font: UIFont) -> UIFont {
             case .summary:
                 let cell =
                     collectionView.dequeueReusableCell(withReuseIdentifier: Self.summaryCellReuseID, for: indexPath)
-                    as! VideoDetailAnyCollectionCell
+                    as! VideoDetailSummaryCollectionViewCell
                 cell.configure(
                     rootView: AnyView(
                         props.summaryContent
                             .fixedSize(horizontal: false, vertical: true)
                             .applyingDetailCellEnvironment(props.cellEnvironment)),
-                    tracksIntrinsicContentSize: true)
+                    onMeasuredHeightChange: { [weak self] height in
+                        self?.handleSummaryMeasuredHeight(height)
+                    })
                 return cell
             case .relatedHeader:
                 let cell =
@@ -1147,7 +1233,7 @@ private func monospacedDigitUIFont(from font: UIFont) -> UIFont {
                 let showsLoading =
                     !props.context.mountsSecondaryContent
                     || (snapshot.relatedItems.isEmpty && (snapshot.state == .idle || snapshot.state.isLoading))
-                cell.configure(isLoading: showsLoading, contentSizeCategory: currentContentSizeCategory())
+                cell.configure(isLoading: showsLoading, font: currentTypographyCache().headerFont)
                 return cell
             case .relatedVideo(let id):
                 let cell =
@@ -1161,7 +1247,7 @@ private func monospacedDigitUIFont(from font: UIFont) -> UIFont {
                         ? collectionView.traitCollection.displayScale : 3
                     cell.configure(
                         item: displayItem, layout: relatedLayout, showsDivider: showsDivider,
-                        contentSizeCategory: currentContentSizeCategory(), displayScale: displayScale,
+                        typography: currentTypographyCache(), displayScale: displayScale,
                         prefersConservativePlayback: PlaybackEnvironment.current.shouldPreferConservativePlayback,
                         memoryImageCache: memoryImageCache)
                 }
