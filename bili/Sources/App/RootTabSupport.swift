@@ -108,8 +108,12 @@ enum AppTab: String, CaseIterable, Codable, Identifiable, Hashable {
     private static var cache: [CacheKey: UIImage] = [:]
     static let canvasSize = CGSize(width: 27, height: 24)
     static let symbolPointSize: CGFloat = 22
+    static let iconOnlyCanvasSize = CGSize(width: 31, height: 28)
+    static let iconOnlySymbolPointSize: CGFloat = 25
     private static let symbolConfiguration = UIImage.SymbolConfiguration(
         pointSize: symbolPointSize, weight: .semibold, scale: .medium)
+    private static let iconOnlySymbolConfiguration = UIImage.SymbolConfiguration(
+        pointSize: iconOnlySymbolPointSize, weight: .semibold, scale: .medium)
     private static let bottomBaselineInset: CGFloat = 0.5
 
     static func image(for tab: AppTab, isSelected: Bool, showsLabel: Bool = true) -> UIImage {
@@ -122,25 +126,27 @@ enum AppTab: String, CaseIterable, Codable, Identifiable, Hashable {
     }
 
     static func renderTemplateSymbol(named symbolName: String, centeredVertically: Bool = false) -> UIImage {
-        guard let source = UIImage(systemName: symbolName, withConfiguration: symbolConfiguration) else {
+        let config = centeredVertically ? iconOnlySymbolConfiguration : symbolConfiguration
+        let targetCanvasSize = centeredVertically ? iconOnlyCanvasSize : canvasSize
+        guard let source = UIImage(systemName: symbolName, withConfiguration: config) else {
             return UIImage()
         }
         let format = UIGraphicsImageRendererFormat()
         format.scale = 3
         format.opaque = false
         let tintedSource = source.withTintColor(.black, renderingMode: .alwaysOriginal)
-        let rendered = UIGraphicsImageRenderer(size: canvasSize, format: format).image { _ in
-            let maxW = canvasSize.width
-            let maxH = centeredVertically ? canvasSize.height : (canvasSize.height - bottomBaselineInset)
+        let rendered = UIGraphicsImageRenderer(size: targetCanvasSize, format: format).image { _ in
+            let maxW = targetCanvasSize.width
+            let maxH = centeredVertically ? targetCanvasSize.height : (targetCanvasSize.height - bottomBaselineInset)
             let scaleRatio = min(1, min(maxW / max(tintedSource.size.width, 1), maxH / max(tintedSource.size.height, 1)))
             let drawSize = CGSize(
                 width: tintedSource.size.width * scaleRatio,
                 height: tintedSource.size.height * scaleRatio)
             let rawOriginY = centeredVertically
-                ? (canvasSize.height - drawSize.height) * 0.5
-                : (canvasSize.height - bottomBaselineInset - drawSize.height)
+                ? (targetCanvasSize.height - drawSize.height) * 0.5
+                : (targetCanvasSize.height - bottomBaselineInset - drawSize.height)
             let origin = CGPoint(
-                x: ((canvasSize.width - drawSize.width) * 0.5 * format.scale).rounded() / format.scale,
+                x: ((targetCanvasSize.width - drawSize.width) * 0.5 * format.scale).rounded() / format.scale,
                 y: (rawOriginY * format.scale).rounded() / format.scale)
             tintedSource.draw(in: CGRect(origin: origin, size: drawSize))
         }

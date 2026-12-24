@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1132`，本地检查点提交，未推送远端；最近远端合并提交 `f773d8b4` / PR #100 对应 Build `1131`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1133`，本地检查点提交，未推送远端；最近远端合并提交 `f773d8b4` / PR #100 对应 Build `1131`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,15 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-25：纯图标底部 Tab 适度放大至 25pt / 31×28pt，Build 1133）
+- **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1133`。
+- **已实现改动**：
+  1. **为纯图标态单独配置放大规格**（`bili/Sources/App/RootTabSupport.swift`）：在 `AppTabBarIconRenderer` 新增 `iconOnlySymbolPointSize = 25` 与 `iconOnlyCanvasSize = CGSize(width: 31, height: 28)`；隐藏文字时使用 `25pt` semibold 并在 `31×28pt` 画布内垂直居中，使图标与右侧独立圆形搜索按钮体量更协调；开启文字时自动切回原 `22pt` / `27×24pt` 基线对齐规格。
+  2. **补充尺寸切换单测断言**（`biliTests/AppleHIGPartTwoNavigationAndGlassTests.swift`）：扩展 `testRootTabBarHidesLabelsByDefaultAndTogglesLiveWithPersistenceAndBackup`，校验 `UITab.image` / `selectedImage` 在纯图标态为 `31×28pt`、切换开启文字后恢复 `27×24pt`、再切回纯图标态恢复 `31×28pt`。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1133`）：
+  - **单元测试**（`iOS 27.1` 模拟器 `04780036-FD65-4893-BEC1-1401DD821C06`，`-parallel-testing-enabled NO`）：`AppleHIGPartTwoNavigationAndGlassTests` **5/5 PASSED（`** TEST SUCCEEDED **`，耗时 `1.64s`）**。
+- **待设备验收**：Build `1133` 尚未安装至真机 `RCe2027` 实看 `25pt / 31×28pt` 纯图标态观感（Build `1132` 已真机安装验收）。
 
 ### 本轮更新（2026-12-25：底部 Tab 默认仅显示图标，新增「显示底部 Tab 文字」设置开关，Build 1132）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1132`。

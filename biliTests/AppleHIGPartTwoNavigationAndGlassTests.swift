@@ -299,7 +299,9 @@ final class AppleHIGPartTwoNavigationAndGlassTests: XCTestCase {
         let tabBarController = try XCTUnwrap(findTabBarController(from: host))
         try await Task.sleep(for: .milliseconds(200))
 
-        // Icon-only default state: titles empty, accessibility labels preserved, distinct template bitmaps synced.
+        // Icon-only default state: titles empty, accessibility labels preserved, enlarged 31x28 template bitmaps synced.
+        XCTAssertEqual(AppTabBarIconRenderer.iconOnlySymbolPointSize, 25)
+        XCTAssertEqual(AppTabBarIconRenderer.iconOnlyCanvasSize, CGSize(width: 31, height: 28))
         XCTAssertEqual(tabBarController.tabs.count, 3)
         let expectedTitles = [AppTab.home.title, AppTab.dynamic.title, AppTab.mine.title]
         for (idx, uiTab) in tabBarController.tabs.enumerated() {
@@ -307,27 +309,35 @@ final class AppleHIGPartTwoNavigationAndGlassTests: XCTestCase {
             XCTAssertEqual(
                 uiTab.accessibilityLabel, expectedTitles[idx],
                 "Icon-only mode must preserve VoiceOver accessibilityLabel for tab \(idx)")
-            XCTAssertFalse(try XCTUnwrap(uiTab.image).isSymbolImage)
-            XCTAssertFalse(try XCTUnwrap(uiTab.selectedImage).isSymbolImage)
-            XCTAssertTrue(uiTab.image !== uiTab.selectedImage)
+            let img = try XCTUnwrap(uiTab.image)
+            let selImg = try XCTUnwrap(uiTab.selectedImage)
+            XCTAssertFalse(img.isSymbolImage)
+            XCTAssertFalse(selImg.isSymbolImage)
+            XCTAssertTrue(img !== selImg)
+            XCTAssertEqual(img.size, AppTabBarIconRenderer.iconOnlyCanvasSize)
+            XCTAssertEqual(selImg.size, AppTabBarIconRenderer.iconOnlyCanvasSize)
         }
 
-        // Toggle ON in-place: same UITabBarController instance, visible titles appear.
+        // Toggle ON in-place: same UITabBarController instance, visible titles appear and icons restore to 27x24.
         driver.showsLabels = true
         try await Task.sleep(for: .milliseconds(200))
         XCTAssertTrue(findTabBarController(from: host) === tabBarController)
         for (idx, uiTab) in tabBarController.tabs.enumerated() {
             XCTAssertEqual(uiTab.title, expectedTitles[idx])
             XCTAssertEqual(uiTab.accessibilityLabel, expectedTitles[idx])
+            XCTAssertEqual(try XCTUnwrap(uiTab.image).size, AppTabBarIconRenderer.canvasSize)
+            XCTAssertEqual(try XCTUnwrap(uiTab.selectedImage).size, AppTabBarIconRenderer.canvasSize)
         }
 
-        // Toggle back OFF in-place: titles hidden again, accessibility labels preserved.
+        // Toggle back OFF in-place: titles hidden again, accessibility labels preserved, icons enlarge back to 31x28.
         driver.showsLabels = false
         try await Task.sleep(for: .milliseconds(200))
         XCTAssertTrue(findTabBarController(from: host) === tabBarController)
         for (idx, uiTab) in tabBarController.tabs.enumerated() {
             XCTAssertEqual(uiTab.title, "")
             XCTAssertEqual(uiTab.accessibilityLabel, expectedTitles[idx])
+            XCTAssertEqual(try XCTUnwrap(uiTab.image).size, AppTabBarIconRenderer.iconOnlyCanvasSize)
+            XCTAssertEqual(try XCTUnwrap(uiTab.selectedImage).size, AppTabBarIconRenderer.iconOnlyCanvasSize)
         }
     }
 }
