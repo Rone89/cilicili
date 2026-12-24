@@ -477,9 +477,15 @@ private final class VideoDetailNativeOwnerAvatarView: UIView {
     private let imageView = UIImageView()
     private let placeholderImageView = UIImageView()
     private let borderLayer = CAShapeLayer()
-    private var currentURLKey: String?
+    private var loadedURLKey: String?
+    private var loadingURLKey: String?
+    private var loadGeneration: Int = 0
     private var loadTask: Task<Void, Never>?
     private var showsSubtleBorder = false
+
+    var isShowingLoadedAvatarImage: Bool {
+        !imageView.isHidden && imageView.image != nil
+    }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -494,6 +500,7 @@ private final class VideoDetailNativeOwnerAvatarView: UIView {
 
         imageView.contentMode = .scaleAspectFill
         imageView.clipsToBounds = true
+        imageView.isHidden = true
         addSubview(imageView)
 
         borderLayer.fillColor = UIColor.clear.cgColor
@@ -504,8 +511,14 @@ private final class VideoDetailNativeOwnerAvatarView: UIView {
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     func cancelLoad() {
+        loadGeneration &+= 1
         loadTask?.cancel()
         loadTask = nil
+        loadingURLKey = nil
+        loadedURLKey = nil
+        imageView.image = nil
+        imageView.isHidden = true
+        placeholderImageView.isHidden = false
     }
 
     func configure(urlString: String?, showsSubtleBorder: Bool, displayScale: CGFloat) {
@@ -515,46 +528,66 @@ private final class VideoDetailNativeOwnerAvatarView: UIView {
         let resolved = AvatarRemoteImageURLCache.resolve(urlString: urlString, pixelSize: pixelSize)
         let key = "\(resolved.thumbnailURL?.absoluteString ?? resolved.sourceURL?.absoluteString ?? "")|\(pixelSize)"
 
-        if currentURLKey != key {
-            loadTask?.cancel()
-            loadTask = nil
-            currentURLKey = key
+        if loadedURLKey == key, imageView.image != nil {
+            imageView.isHidden = false
+            placeholderImageView.isHidden = true
+            updateBorderColor()
+            return
+        }
+        if loadingURLKey == key, loadTask != nil {
+            updateBorderColor()
+            return
+        }
 
-            let memoryStore = RemoteImageDecodedMemoryStore.shared
-            let syncImage =
-                resolved.thumbnailURL.flatMap {
-                    memoryStore.image(for: $0, scale: displayScale, targetPixelSize: pixelSize)
-                }
-                ?? resolved.sourceURL.flatMap {
-                    memoryStore.image(for: $0, scale: displayScale, targetPixelSize: pixelSize)
-                }
-            if let syncImage {
-                imageView.image = syncImage
-                imageView.isHidden = false
-                placeholderImageView.isHidden = true
-            } else {
-                imageView.image = nil
-                imageView.isHidden = true
-                placeholderImageView.isHidden = false
-                if let primaryURL = resolved.thumbnailURL ?? resolved.sourceURL {
-                    let fallbackURL = resolved.sourceURL
-                    loadTask = Task { @MainActor [weak self] in
-                        let loaded = await RemoteImageCache.shared.load(
-                            url: primaryURL, scale: displayScale, targetPixelSize: pixelSize, priority: .visible)
-                        let finalImage: UIImage?
-                        if let loaded {
-                            finalImage = loaded
-                        } else if let fallbackURL, fallbackURL != primaryURL, !Task.isCancelled {
-                            finalImage = await RemoteImageCache.shared.load(
-                                url: fallbackURL, scale: displayScale, targetPixelSize: pixelSize, priority: .visible)
-                        } else {
-                            finalImage = nil
-                        }
-                        guard let self, !Task.isCancelled, self.currentURLKey == key, let finalImage else { return }
-                        self.imageView.image = finalImage
-                        self.imageView.isHidden = false
-                        self.placeholderImageView.isHidden = true
+        loadGeneration &+= 1
+        let generation = loadGeneration
+        loadTask?.cancel()
+        loadTask = nil
+        loadingURLKey = nil
+        loadedURLKey = nil
+
+        let memoryStore = RemoteImageDecodedMemoryStore.shared
+        let syncImage =
+            resolved.thumbnailURL.flatMap {
+                memoryStore.image(for: $0, scale: displayScale, targetPixelSize: pixelSize)
+            }
+            ?? resolved.sourceURL.flatMap {
+                memoryStore.image(for: $0, scale: displayScale, targetPixelSize: pixelSize)
+            }
+        if let syncImage {
+            loadedURLKey = key
+            imageView.image = syncImage
+            imageView.isHidden = false
+            placeholderImageView.isHidden = true
+            setNeedsLayout()
+        } else {
+            imageView.image = nil
+            imageView.isHidden = true
+            placeholderImageView.isHidden = false
+            if let primaryURL = resolved.thumbnailURL ?? resolved.sourceURL {
+                let fallbackURL = resolved.sourceURL
+                loadingURLKey = key
+                loadTask = Task(priority: .userInitiated) { @MainActor [weak self] in
+                    let loaded = await RemoteImageCache.shared.load(
+                        url: primaryURL, scale: displayScale, targetPixelSize: pixelSize, priority: .visible)
+                    let finalImage: UIImage?
+                    if let loaded {
+                        finalImage = loaded
+                    } else if let fallbackURL, fallbackURL != primaryURL, !Task.isCancelled {
+                        finalImage = await RemoteImageCache.shared.load(
+                            url: fallbackURL, scale: displayScale, targetPixelSize: pixelSize, priority: .visible)
+                    } else {
+                        finalImage = nil
                     }
+                    guard let self, self.loadGeneration == generation else { return }
+                    self.loadTask = nil
+                    self.loadingURLKey = nil
+                    guard !Task.isCancelled, let finalImage else { return }
+                    self.loadedURLKey = key
+                    self.imageView.image = finalImage
+                    self.imageView.isHidden = false
+                    self.placeholderImageView.isHidden = true
+                    self.setNeedsLayout()
                 }
             }
         }
@@ -1146,6 +1179,10 @@ private final class VideoDetailNativeNoticeBannerControl: UIControl {
         lastFavoriteSelected = nil
         suppressNextLikeTap = false
         buttonSignatures.removeAll()
+    }
+
+    var isShowingCompactOwnerAvatarImageForTesting: Bool {
+        compactOwnerAvatarView.isShowingLoadedAvatarImage
     }
 
     func configure(

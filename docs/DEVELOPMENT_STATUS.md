@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1153`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1154`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,16 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-25：修复纯 UIKit 简介页 UP 主头像因复用取消任务后未清键导致永远停留在占位图标的问题，Build 1154）
+- **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1154`。
+- **真机实测问题（Build 1153，`RCe2027`）**：进视频详情页后，`.actions` 行的 UP 主头像一直显示系统占位图标 `person.crop.circle.fill`；根因是 `VideoDetailNativeOwnerAvatarView.cancelLoad()` 在首帧 `applySnapshotUsingReloadData` 触发 `prepareForReuse()` 取消在途头像加载任务时未清空 `currentURLKey`，紧接着以同一头像 URL 重新 `configure` 时 `currentURLKey != key` 判定为假，永久跳过重新加载。
+- **已实现改动**（`bili/Sources/Features/VideoDetail/VideoDetailActionsNativeCollectionViewCell.swift`、`biliTests/VideoPlaybackOrderPolicyTests.swift`）：
+  1. 将 `VideoDetailNativeOwnerAvatarView` 拆分为 `loadedURLKey`、`loadingURLKey` 与单调代次 `loadGeneration` 状态机：`cancelLoad()` 完整递增代次、取消任务并复位键与图片态，异步加载失败/取消时不锁死同 URL 重试，命中缓存或下载完成时立即刷新视图。
+  2. 在 `testNativeActionsCellRendersWithoutSwiftUIHostAndHandlesInteractionsAndNotices` 补充回归断言：模拟未命中缓存发起加载 → `prepareForReuse()` 取消 → 同 URL 重新配置后必须正常加载并展示真实头像。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1154`）：
+  - **单元测试**（`iOS 27.1` 模拟器 `04780036-FD65-4893-BEC1-1401DD821C06`，`-parallel-testing-enabled NO`）：2 组共 **34/34 PASSED（`** TEST SUCCEEDED **`，0 失败）**——`VideoPlaybackOrderPolicyTests`（22/22）、`VideoDetailTabSwipeNavigationTests`（12/12）。
+- **待设备验收**：Build `1154` 尚未安装至真机 `RCe2027` 实测（Build `1153` 已安装验收并定位本问题）。
 
 ### 本轮更新（2026-12-25：简介页最后一块 SwiftUI 宿主（`.actions` 头像与赞/币/藏/…操作行）纯 UIKit 化，Build 1153）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1153`。

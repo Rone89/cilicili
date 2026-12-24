@@ -1075,6 +1075,48 @@ final class VideoPlaybackOrderPolicyTests: XCTestCase {
             isAccessibilityDynamicType: false, activeFallbackMessage: nil, activeInteractionMessage: nil)
         XCTAssertTrue(wideLayout.usesWideOwnerStrip)
         XCTAssertEqual(wideLayout.totalHeight, VideoDetailActionStrip.Metrics.rowHeight, accuracy: 1)
+
+        // Regression test: cancelling an in-flight avatar load in prepareForReuse() must reset URL tracking
+        // so re-configuring the cell with the same avatar URL still loads and displays the image.
+        let avatarURLString = "https://example.com/native-avatar-reuse-test.jpg"
+        let pixelSize = VideoDetailActionStrip.Metrics.avatarPixelSize
+        let resolvedAvatar = AvatarRemoteImageURLCache.resolve(urlString: avatarURLString, pixelSize: pixelSize)
+        var avatarSnapshot = descSnapshot
+        avatarSnapshot.owner = VideoOwner(mid: 12345, name: "测试UP主", face: avatarURLString)
+        descriptionStore.update(avatarSnapshot)
+        let reuseLayout = VideoDetailNativeActionsLayoutCalculator.measure(
+            spec: spec, layoutWidth: 390, standardHorizontalInset: 16, isDuoUnfoldedInnerDisplay: false,
+            actionButtonStyle: .plain, showsActionCounts: true, contentSizeCategory: .large,
+            isAccessibilityDynamicType: false, activeFallbackMessage: nil, activeInteractionMessage: nil)
+        let testCell = VideoDetailActionsNativeCollectionViewCell(frame: CGRect(x: 0, y: 0, width: 390, height: 44))
+        let stateController = VideoDetailNativeActionsStateController()
+        testCell.configure(
+            layout: reuseLayout, spec: spec, environment: cellEnvironment, stateController: stateController,
+            animatedTransitions: false)
+        XCTAssertFalse(testCell.isShowingCompactOwnerAvatarImageForTesting)
+
+        testCell.prepareForReuse()
+
+        if let cacheURL = resolvedAvatar.thumbnailURL ?? resolvedAvatar.sourceURL {
+            let renderer = UIGraphicsImageRenderer(size: CGSize(width: 20, height: 20))
+            let stubAvatar = renderer.image { ctx in
+                UIColor.systemPink.setFill()
+                ctx.fill(CGRect(x: 0, y: 0, width: 20, height: 20))
+            }
+            let scale = testCell.traitCollection.displayScale > 0 ? testCell.traitCollection.displayScale : 3
+            let cacheKey = RemoteImageDecodedMemoryStore.cacheKeyString(
+                for: cacheURL, scale: scale, targetPixelSize: pixelSize, decodePolicy: .standard)
+            RemoteImageDecodedMemoryStore.shared.store(
+                stubAvatar, forCacheKey: cacheKey,
+                identity: cacheURL.absoluteString.biliImageCacheIdentityURLString(),
+                sourcePixelSize: CGSize(width: 20, height: 20))
+        }
+        testCell.configure(
+            layout: reuseLayout, spec: spec, environment: cellEnvironment, stateController: stateController,
+            animatedTransitions: false)
+        XCTAssertTrue(
+            testCell.isShowingCompactOwnerAvatarImageForTesting,
+            "Avatar view must reload and display image when reconfigured with same URL after prepareForReuse()")
     }
     private func makeVideo(bvid: String, aid: Int, cid: Int, pages: [VideoPage]? = nil, ugcSeason: UgcSeason? = nil)
         -> VideoItem
