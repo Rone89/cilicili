@@ -1,10 +1,10 @@
 # 开发接续状态
 
-更新于 2026-12-24（Asia/Shanghai）。本文件记录 `v2.0.3` 以来的活跃开发里程碑、测试结论与发布状态；`v2.0.3` 之前的早期历史记录已完整归档至 [DEVELOPMENT_STATUS_ARCHIVE.md](archive/DEVELOPMENT_STATUS_ARCHIVE.md)，历史专项排障/实验文档归档在 [docs/archive/](archive/)。
+更新于 2026-12-25（Asia/Shanghai）。本文件记录 `v2.0.3` 以来的活跃开发里程碑、测试结论与发布状态；`v2.0.3` 之前的早期历史记录已完整归档至 [DEVELOPMENT_STATUS_ARCHIVE.md](archive/DEVELOPMENT_STATUS_ARCHIVE.md)，历史专项排障/实验文档归档在 [docs/archive/](archive/)。
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1131`，本地检查点提交，未推送远端；最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1132`，本地检查点提交，未推送远端；最近远端合并提交 `f773d8b4` / PR #100 对应 Build `1131`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,19 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-25：底部 Tab 默认仅显示图标，新增「显示底部 Tab 文字」设置开关，Build 1132）
+- **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1132`。
+- **已实现改动**：
+  1. **新增持久化设置与运行时快照**（`bili/Sources/Storage/LibraryStore.swift`、`bili/Sources/Storage/SettingsBackupService.swift`）：新增 `LibraryStore.defaultShowsTabBarLabels = false` 与 `showsTabBarLabels`（UserDefaults 键 `cc.bili.display.showsTabBarLabels.v1`，自动纳入设置备份导入/导出）及 `setShowsTabBarLabels(_:)`，接入 `RootRuntimeSettingsSnapshot`。
+  2. **底部 TabBar 纯图标态与实时切换实现**（`bili/Sources/App/RootTabView.swift`、`bili/Sources/App/NativeBottomBarVisibility.swift`、`bili/Sources/App/RootTabSupport.swift`）：
+     - 关闭「显示底部 Tab 文字」（默认）时，非搜索 Tab 仅渲染图标（`Image(uiImage:)`）并保留 `.accessibilityLabel(tab.title)`，图标在 `AppTabBarIconRenderer` 画布（`27×24pt`）内自动垂直居中对齐；开启后恢复「图标 + 文字」与基线对齐；
+     - `NativeRootTabBarTransitionSource` 接入 `displayedTabs` 与 `showsTabBarLabels`，在 `syncTabBarInterfaceStyle` 中通过标题/无障碍标签/顺序兜底匹配每个非搜索 `UITab`，原地同步 `uiTab.title`、`uiTab.accessibilityLabel` 与选中/未选中模板位图（不重建 `UITabBarController`，设置页内切换开关不打断当前导航栈）；同步修正选中态重点手势识别，使无文字态仍可识别 `accessibilityLabel`。
+  3. **设置页入口与搜索索引**（`bili/Sources/Features/Mine/MineSettingsViews.swift`、`bili/Sources/Features/Mine/MineView.swift`）：在「我的 → 外观与显示 → 导航与刷新」新增「显示底部 Tab 文字」开关（`settings.display.showsTabBarLabels`），并补充设置搜索关键词。
+  4. **补齐回归单元测试**（`biliTests/AppleHIGPartTwoNavigationAndGlassTests.swift`）：新增 `testRootTabBarHidesLabelsByDefaultAndTogglesLiveWithPersistenceAndBackup`，覆盖默认关闭、持久化、`RootRuntimeSettingsSnapshot`、备份还原，以及真实 `UIWindow` + `UITabBarController` 下的纯图标态渲染、无障碍标签保留与原地实时开关切换。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1132`）：
+  - **单元测试**（本机已就绪 `iOS 27.1` 模拟器 `04780036-FD65-4893-BEC1-1401DD821C06`，`-parallel-testing-enabled NO`）：3 组共 **72 项测试 0 失败**（71 PASSED / 1 skipped）——`AppleHIGPartTwoNavigationAndGlassTests`（5/5）、`AdaptiveLayoutAndPlayerIdentityTests`（39/39）、`RootTabBarVisibilityTests`（28 项中 27 通过、1 跳过、0 失败）。
+- **待设备验收**：Build `1132` 尚未安装至真机 `RCe2027` 或 iPad 实机验收，待安装后核对纯图标态在 Liquid Glass 底部浮岛中的图标居中视觉、滚动最小化及在「外观与显示」中切换「显示底部 Tab 文字」的即时生效效果。
 
 ### 本轮更新（2026-12-24：恢复播放页「标题在上 → 头像与操作行在下」顺序，保留 iPad 横屏双栏右下角发弹幕优化，Build 1131）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1131`。

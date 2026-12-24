@@ -418,7 +418,9 @@ struct RootTabView: View {
         RootTabBarPlacementPolicy.usesCompactBottomTabBar(userInterfaceIdiom: UIDevice.current.userInterfaceIdiom)
     }
     private var rootTabBar: some View {
-        let appTintColor = runtimeSettings.currentSnapshot(fallback: dependencies.libraryStore).appTintColor
+        let rootSettings = runtimeSettings.currentSnapshot(fallback: dependencies.libraryStore)
+        let appTintColor = rootSettings.appTintColor
+        let showsTabBarLabels = rootSettings.showsTabBarLabels
         let usesBottomFloatingTabBar = usesBottomCompactTabBarOnPad && displayedRootTabs != [.home]
         return Group {
             if displayedRootTabs == [.home] {
@@ -426,17 +428,22 @@ struct RootTabView: View {
             } else {
                 TabView(selection: tabSelection) {
                     ForEach(displayedRootTabs.filter { $0 != .search }) { tab in
-                        let tabIcon = tab.tabBarIconImage(isSelected: selectedTab == tab)
+                        let tabIcon = tab.tabBarIconImage(isSelected: selectedTab == tab, showsLabel: showsTabBarLabels)
                         if tab == .messages {
                             Tab(value: tab) {
                                 rootTabSlot(tab).tint(appTintColor)
                                     .environment(\.horizontalSizeClass, rootHorizontalSizeClass)
                                     .environment(\.usesBottomFloatingTabBar, usesBottomFloatingTabBar)
                             } label: {
-                                Label {
-                                    Text(tab.title)
-                                } icon: {
+                                if showsTabBarLabels {
+                                    Label {
+                                        Text(tab.title)
+                                    } icon: {
+                                        Image(uiImage: tabIcon)
+                                    }
+                                } else {
                                     Image(uiImage: tabIcon)
+                                        .accessibilityLabel(tab.title)
                                 }
                             }.badge(
                                 dependencies.sessionStore.isLoggedIn ? mineViewModelHolder.totalUnreadMessageCount : 0)
@@ -446,10 +453,15 @@ struct RootTabView: View {
                                     .environment(\.horizontalSizeClass, rootHorizontalSizeClass)
                                     .environment(\.usesBottomFloatingTabBar, usesBottomFloatingTabBar)
                             } label: {
-                                Label {
-                                    Text(tab.title)
-                                } icon: {
+                                if showsTabBarLabels {
+                                    Label {
+                                        Text(tab.title)
+                                    } icon: {
+                                        Image(uiImage: tabIcon)
+                                    }
+                                } else {
                                     Image(uiImage: tabIcon)
+                                        .accessibilityLabel(tab.title)
                                 }
                             }
                         }
@@ -580,6 +592,7 @@ struct RootTabView: View {
         }.coordinatesRootTabBarTransitions(
             isDetailPresented: !detailPath.wrappedValue.isEmpty, hidesRootTabBar: visibleRootTabs.count == 1,
             tabBarColorScheme: navigationBarColorScheme,
+            displayedTabs: displayedRootTabs, showsTabBarLabels: rootSettings.showsTabBarLabels,
             onRootTabTap: selectedTab == tab ? { tabSelection.wrappedValue = showsPageSwitcher ? .home : tab } : nil,
             capturesSelectedTabTap: showsPageSwitcher, isSearchTab: false
         ).navigationHistoryStack(path: detailPath, rootTitle: tab.title).nativeBottomScrollEdgeBlur()
@@ -622,6 +635,7 @@ struct RootTabView: View {
             ).coordinatesRootTabBarTransitions(
                 isDetailPresented: !detailPath.wrappedValue.isEmpty, hidesRootTabBar: visibleRootTabs.count == 1,
                 tabBarColorScheme: navigationBarColorScheme,
+                displayedTabs: displayedRootTabs, showsTabBarLabels: rootSettings.showsTabBarLabels,
                 onRootTabTap: selectedTab == .search ? { tabSelection.wrappedValue = .search } : nil,
                 capturesSelectedTabTap: false, isSearchTab: false)
         }.navigationHistoryStack(path: detailPath, rootTitle: AppTab.search.title).nativeBottomScrollEdgeBlur()

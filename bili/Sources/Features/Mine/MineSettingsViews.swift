@@ -344,6 +344,11 @@ struct MineDisplaySettingsSection: View {
         }
         Section("导航与刷新") {
             MineSettingsToggle(
+                "显示底部 Tab 文字", info: "默认仅显示图标；开启后会在底部 TabBar 图标下方显示页面名称。",
+                get: { libraryStore.showsTabBarLabels },
+                set: { libraryStore.setShowsTabBarLabels($0) }
+            ).accessibilityIdentifier("settings.display.showsTabBarLabels")
+            MineSettingsToggle(
                 "滚动时最小化 TabBar", info: "关闭后底部 TabBar 会始终保持完整高度。", get: { libraryStore.minimizesTabBarOnScroll },
                 set: { libraryStore.setMinimizesTabBarOnScroll($0) })
             NavigationLink {

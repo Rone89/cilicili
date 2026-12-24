@@ -1072,6 +1072,7 @@ enum MineSearchCatalog {
             section: .settings, route: .interfaceSettings,
             keywords: [
                 "外观", "深色模式", "浅色模式", "应用图标", "主色调", "主题色", "使用系统字号", "固定 App 字号", "固定字号", "图片质量", "图片清晰度",
+                "显示底部 Tab 文字", "底部 Tab 文字", "TabBar 文字", "仅显示图标", "底部栏文字",
                 "滚动时最小化 TabBar", "底部栏 Liquid Glass 材质", "液态玻璃", "强制 120Hz 滚动", "高刷新率",
                 "TabBar 与工具栏方向", "外屏 TabBar 与工具栏方向", "内屏 TabBar 与工具栏方向",
                 "隐藏视频页工具栏发弹幕按钮", "右侧竖栏发弹幕", "视频控件发送弹幕",

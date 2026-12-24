@@ -152,6 +152,7 @@ enum KeychainError: LocalizedError {
 
 struct RootRuntimeSettingsSnapshot: Equatable {
     var appearanceMode: AppAppearanceMode = .system
+    var showsTabBarLabels: Bool = LibraryStore.defaultShowsTabBarLabels
     var minimizesTabBarOnScroll = true
     var duoBarAxis: DuoBarAxisPreference = .horizontal
     var duoOuterBarAxis: DuoBarAxisPreference { duoBarAxis }
@@ -179,7 +180,9 @@ struct RootRuntimeSettingsSnapshot: Equatable {
 extension RootRuntimeSettingsSnapshot {
     @MainActor init(libraryStore: LibraryStore) {
         self.init(
-            appearanceMode: libraryStore.appearanceMode, minimizesTabBarOnScroll: libraryStore.minimizesTabBarOnScroll,
+            appearanceMode: libraryStore.appearanceMode,
+            showsTabBarLabels: libraryStore.showsTabBarLabels,
+            minimizesTabBarOnScroll: libraryStore.minimizesTabBarOnScroll,
             duoBarAxis: libraryStore.duoBarAxis,
             visibleRootTabs: libraryStore.visibleRootTabs,
             visibleHomePageOptions: libraryStore.visibleHomePageOptions,

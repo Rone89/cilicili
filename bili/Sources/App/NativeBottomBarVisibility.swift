@@ -64,13 +64,16 @@ extension View {
     @ViewBuilder func coordinatesRootTabBarTransitions(
         isDetailPresented: Bool, isEnabled: Bool = true, hidesRootTabBar: Bool = false,
         tabBarColorScheme: ColorScheme? = nil,
+        displayedTabs: [AppTab] = [], showsTabBarLabels: Bool? = nil,
         onRootTabTap: (() -> Void)? = nil, capturesSelectedTabTap: Bool = false, isSearchTab: Bool = false
     ) -> some View {
         if isEnabled {
             background(
                 NativeRootTabBarTransitionSource(
                     isDetailPresented: isDetailPresented, hidesRootTabBar: hidesRootTabBar,
-                    tabBarColorScheme: tabBarColorScheme, onRootTabTap: onRootTabTap,
+                    tabBarColorScheme: tabBarColorScheme,
+                    displayedTabs: displayedTabs, showsTabBarLabels: showsTabBarLabels,
+                    onRootTabTap: onRootTabTap,
                     capturesSelectedTabTap: capturesSelectedTabTap, isSearchTab: isSearchTab))
         } else { self }
     }
@@ -79,12 +82,16 @@ extension View {
 private struct NativeRootTabBarTransitionSource: UIViewControllerRepresentable {
     let isDetailPresented, hidesRootTabBar: Bool
     let tabBarColorScheme: ColorScheme?
+    let displayedTabs: [AppTab]
+    let showsTabBarLabels: Bool?
     let onRootTabTap: (() -> Void)?
     let capturesSelectedTabTap, isSearchTab: Bool
     func makeUIViewController(context _: Context) -> Controller {
         Controller(
             isDetailPresented: isDetailPresented, hidesRootTabBar: hidesRootTabBar,
-            tabBarColorScheme: tabBarColorScheme, onRootTabTap: onRootTabTap,
+            tabBarColorScheme: tabBarColorScheme,
+            displayedTabs: displayedTabs, showsTabBarLabels: showsTabBarLabels,
+            onRootTabTap: onRootTabTap,
             capturesSelectedTabTap: capturesSelectedTabTap, isSearchTab: isSearchTab)
     }
     func updateUIViewController(_ controller: Controller, context _: Context) {
@@ -94,7 +101,8 @@ private struct NativeRootTabBarTransitionSource: UIViewControllerRepresentable {
         controller.installRootTabTap()
         controller.update(
             isDetailPresented: isDetailPresented, hidesRootTabBar: hidesRootTabBar,
-            tabBarColorScheme: tabBarColorScheme)
+            tabBarColorScheme: tabBarColorScheme,
+            displayedTabs: displayedTabs, showsTabBarLabels: showsTabBarLabels)
     }
     static func dismantleUIViewController(_ controller: Controller, coordinator: ()) { controller.cleanup() }
     final class Controller: UIViewController, UIGestureRecognizerDelegate {
@@ -110,17 +118,22 @@ private struct NativeRootTabBarTransitionSource: UIViewControllerRepresentable {
         }()
         private var hidesRootTabBar, isDetailPresented: Bool
         private var tabBarColorScheme: ColorScheme?
+        private var displayedTabs: [AppTab]
+        private var showsTabBarLabels: Bool?
         private var isRevealingForPopTransition = false
         private var reconcileTask: Task<Void, Never>?
         private var settleCheckTask: Task<Void, Never>?
         private var traitChangeRegistration: (any UITraitChangeRegistration)?
         init(
             isDetailPresented: Bool, hidesRootTabBar: Bool, tabBarColorScheme: ColorScheme?,
+            displayedTabs: [AppTab], showsTabBarLabels: Bool?,
             onRootTabTap: (() -> Void)?, capturesSelectedTabTap: Bool, isSearchTab: Bool
         ) {
             self.isDetailPresented = isDetailPresented
             self.hidesRootTabBar = hidesRootTabBar
             self.tabBarColorScheme = tabBarColorScheme
+            self.displayedTabs = displayedTabs
+            self.showsTabBarLabels = showsTabBarLabels
             self.onRootTabTap = onRootTabTap
             self.capturesSelectedTabTap = capturesSelectedTabTap
             self.isSearchTab = isSearchTab
@@ -208,15 +221,23 @@ private struct NativeRootTabBarTransitionSource: UIViewControllerRepresentable {
             let tabBar = controller.tabBar
             if rootTabTap.view !== tabBar { tabBar.addGestureRecognizer(rootTabTap) }
         }
-        func update(isDetailPresented: Bool, hidesRootTabBar: Bool, tabBarColorScheme: ColorScheme?) {
-            let colorSchemeChanged = self.tabBarColorScheme != tabBarColorScheme
+        func update(
+            isDetailPresented: Bool, hidesRootTabBar: Bool, tabBarColorScheme: ColorScheme?,
+            displayedTabs: [AppTab], showsTabBarLabels: Bool?
+        ) {
+            let appearanceChanged =
+                self.tabBarColorScheme != tabBarColorScheme
+                || self.displayedTabs != displayedTabs
+                || self.showsTabBarLabels != showsTabBarLabels
             self.tabBarColorScheme = tabBarColorScheme
+            self.displayedTabs = displayedTabs
+            self.showsTabBarLabels = showsTabBarLabels
             if let tabBarController = enclosingTabBarController() {
                 syncPadBottomTabBarPlacementIfNeeded(on: tabBarController)
                 syncTabBarInterfaceStyle(on: tabBarController)
             }
             guard self.isDetailPresented != isDetailPresented || self.hidesRootTabBar != hidesRootTabBar else {
-                if colorSchemeChanged, let tabBarController = enclosingTabBarController() {
+                if appearanceChanged, let tabBarController = enclosingTabBarController() {
                     syncTabBarInterfaceStyle(on: tabBarController)
                 }
                 return
@@ -275,8 +296,14 @@ private struct NativeRootTabBarTransitionSource: UIViewControllerRepresentable {
                 let controller = enclosingTabBarController()
             else { return false }
             guard
-                let selectedTitle = controller.selectedTab?.title ?? controller.selectedViewController?.tabBarItem.title
-                    ?? controller.tabBar.selectedItem?.title
+                let selectedTitle = [
+                    controller.selectedTab?.accessibilityLabel,
+                    controller.selectedTab?.title,
+                    controller.selectedViewController?.tabBarItem.accessibilityLabel,
+                    controller.selectedViewController?.tabBarItem.title,
+                    controller.tabBar.selectedItem?.accessibilityLabel,
+                    controller.tabBar.selectedItem?.title,
+                ].compactMap({ $0?.trimmingCharacters(in: .whitespacesAndNewlines) }).first(where: { !$0.isEmpty })
             else { return false }
             let tabBar = controller.tabBar
             var touchedView = touch.view
@@ -407,12 +434,30 @@ private struct NativeRootTabBarTransitionSource: UIViewControllerRepresentable {
             if tabBar.unselectedItemTintColor !== Self.highContrastUnselectedTabTintColor {
                 tabBar.unselectedItemTintColor = Self.highContrastUnselectedTabTintColor
             }
+            let nonSearchTabs = displayedTabs.filter { $0 != .search }
+            let effectiveShowsLabels = showsTabBarLabels ?? true
+            var nonSearchIndex = 0
             for uiTab in tabBarController.tabs {
-                guard let appTab = AppTab.allCases.first(where: { $0 != .search && $0.title == uiTab.title }) else {
+                if uiTab is UISearchTab { continue }
+                let matchedByText = AppTab.allCases.first {
+                    $0 != .search && ($0.title == uiTab.title || $0.title == uiTab.accessibilityLabel)
+                }
+                let positionalTab = nonSearchIndex < nonSearchTabs.count ? nonSearchTabs[nonSearchIndex] : nil
+                nonSearchIndex += 1
+                guard let appTab = matchedByText ?? positionalTab else {
                     continue
                 }
-                let unselected = appTab.tabBarIconImage(isSelected: false)
-                let selected = appTab.tabBarIconImage(isSelected: true)
+                if uiTab.accessibilityLabel != appTab.title {
+                    uiTab.accessibilityLabel = appTab.title
+                }
+                if let showsTabBarLabels {
+                    let targetTitle = showsTabBarLabels ? appTab.title : ""
+                    if uiTab.title != targetTitle {
+                        uiTab.title = targetTitle
+                    }
+                }
+                let unselected = appTab.tabBarIconImage(isSelected: false, showsLabel: effectiveShowsLabels)
+                let selected = appTab.tabBarIconImage(isSelected: true, showsLabel: effectiveShowsLabels)
                 if uiTab.image !== unselected {
                     uiTab.image = unselected
                 }
