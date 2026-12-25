@@ -39,9 +39,10 @@
 - **已验证结果**（共享 `Xcode-27` 缓存，Build `1172`）：
   - **Release 编译**（`iOS 27.1` 模拟器 `04780036-FD65-4893-BEC1-1401DD821C06`）：`** BUILD SUCCEEDED **`（本次修改代码 **0 新增 warning / 0 error**）。
   - **Debug 单元测试**（经用户授权使用已启动的 `iPhone Duo` / `iOS 27.1` 模拟器 `04780036-FD65-4893-BEC1-1401DD821C06`，`-parallel-testing-enabled NO`）：6 套消息、直播弹幕与动态相关测试集 **78/78 全部通过**——`AccountMessageModelsTests`（30/30）、`LiveDanmakuRenderStoreTests`（19/19）、`LiveDanmakuServiceTests`（14/14）、`AppleHIGPartFourDynamicArticleLiveTests`（5/5）、`NativePrivateMessagePresentationTests`（5/5）、`PhaseThirteenProtobufLiveWebSocketAndSubtitleOptimizationTests`（5/5）。
+  - **真机 Release 编译与无线安装**（`make device-install` + `SKIP_BUILD=1 ./Scripts/install_device.sh`，复用共享 `Xcode-27` 缓存）：`** BUILD SUCCEEDED **`，签名校验通过（版本 `2.2.4 (1172)`，Bundle ID `app.bamboo2779.brussels691`，Team `G933USCY46`，二进制 SHA-256 `512b83a757a298db04dca7434c88de46fafd88ab335b0579a7023438e940e4af`），已无线覆盖安装至真机 `RCe2027`（`00008160-001C311028434036`）并自动拉起运行。
 - **待后续推进与待设备验收**：
-  - 待后续推进：初始 P0 → P1 → P2 → P3-A → P3-B 架构治理主线已全部收官；后续可按需推进真机回归验收、次一批 3,700～4,160 行视图宿主文件（`VideoDetailShellSurfaceHost` / `VideoDetailSwiftUIContainer` / `PlayerCastSheet`）模块化拆分或并发锁（`@unchecked Sendable`）现代化演进；
-  - 待设备验收：Build `1171`（P3-A）与 Build `1172`（P3-B）尚未安装至真机 `RCe2027` 实测。
+  - 待后续推进：初始 P0 → P1 → P2 → P3-A → P3-B 架构治理主线已全部收官；后续可按需推进次一批 3,700～4,160 行视图宿主文件（`VideoDetailShellSurfaceHost` / `VideoDetailSwiftUIContainer` / `PlayerCastSheet`）模块化拆分或并发锁（`@unchecked Sendable`）现代化演进；
+  - 待设备验收：Build `2.2.4 (1172)`（含 P3-A 播放器状态隔离与 P3-B 服务层强类型 `Codable` 重构）已安装并在 `RCe2027` 拉起，待真机实测确认视频播放、投屏/诊断面板、消息中心/私信与直播间实时弹幕体验。
 
 ### 本轮更新（2026-12-26：P3-A 播放器状态广播治理与模块化——剥离诊断、加载进度与 AirPlay 三大子 Store 根治播放期 2.5s 全树重绘广播，并将 5,589 行 `PlayerStateViewModel` 拆解为 4 个模块文件，Build 1171）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1171`。
