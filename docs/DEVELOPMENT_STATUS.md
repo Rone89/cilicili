@@ -41,9 +41,9 @@
   - **Release 编译**（`iOS 27.1` 模拟器 `04780036-FD65-4893-BEC1-1401DD821C06`）：`** BUILD SUCCEEDED **`（0 条新增编译警告，0 条 `#MemberImportVisibility` 警告）。
   - **Debug 单元测试**（经用户授权使用已启动的 `iPhone Duo` / `iOS 27.1` 模拟器 `04780036-FD65-4893-BEC1-1401DD821C06`，`-parallel-testing-enabled NO`）：横跨 Models（10 套）、Utilities 预加载/分片缓存/远程图片（9 套）与 Player/HLS 桥接引擎（16 套）共 **35 个核心测试套件 100% PASSED**（含 `PlayerFormalPlaybackConfigurationTests` 86/86、`VideoStartupP0OptimizationTests` 52/52、`VideoDefaultQualitySelectionTests` 39/39、`AdaptiveLayoutAndPlayerIdentityTests` 39/39、`VideoListenModeTests` 37/37、`PhaseNineCommentRenderingAndTableOptimizationTests` 19/19、`DynamicRichTextInteractionTests` 18/18、`HomeFeedSnapshotStorageTests` 13/13、`VideoRangeSharedFetchTests` 12/12、`RemoteImageCDNFailoverTests` 11/11、`HLSVideoRenditionPlannerTests` 10/10 等）。
   - **真机 Release 编译与无线安装**（`make device-install`，复用共享 `Xcode-27` 缓存）：`** BUILD SUCCEEDED **`，签名校验通过（版本 `2.2.4 (1170)`，Bundle ID `app.bamboo2779.brussels691`，Team `G933USCY46`，二进制 SHA-256 `e258d91202ebd1f6309eeb1a2dfbbd81df37180d2b8d5d15ca13d77e3882230c`），已无线覆盖安装至真机 `RCe2027`（`00008160-001C311028434036`）；安装完成时设备处于锁屏状态（`Locked`）未自动拉起。
-- **待后续推进与待设备验收**：
-  - 待后续推进：P3（拆分 `PlayerStateViewModel` 45 个 `@Published` 高频状态广播、消息与直播弹幕服务 `JSONSerialization` 字典拆包强类型化、以及其余大文件 `PlayerCastSheet` / `VideoDetailShellSurfaceHost` 等按需演进）；
-  - 待设备验收：请解锁 `RCe2027` 手动打开 `2.2.4 (1170)` 实测（覆盖 P0～P2 累计改动：首页四套纯 UIKit 布局与快滑停下封面补载、视频详情宽屏 UP 主头像浅淡描边、主评论/楼中楼九宫格及长按菜单「自由选择与过滤」一致性）。
+  - **真机实测验收**（`RCe2027`，Build `2.2.4 (1170)`）：用户真机实测反馈暂时未发现问题（P0 死代码清理与 Release 测试桩隔离、P1 `BiliNativeRemoteImageLoader` / `biliMultipliedAlpha` / 共享评论原生组件、P2 三大巨型文件 3 → 13 无损拆分均已真机验证通过）。
+- **待后续推进**：
+  - 待后续推进：P3（拆分 `PlayerStateViewModel` 45 个 `@Published` 高频状态广播、消息与直播弹幕服务 `JSONSerialization` 字典拆包强类型化、以及其余大文件 `PlayerCastSheet` / `VideoDetailShellSurfaceHost` 等按需演进）。
 
 ### 本轮更新（2026-12-25：P1 架构收敛——下沉纯 UIKit 公共底座 `BiliNativeRemoteImageLoader` 与 `UIColor.biliMultipliedAlpha`，并统一主评论/楼中楼共享原生组件，Build 1169）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1169`。
