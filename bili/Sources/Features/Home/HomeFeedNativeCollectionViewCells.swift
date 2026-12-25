@@ -1,18 +1,6 @@
 import SwiftUI
 import UIKit
 
-// MARK: - Dynamic Alpha Multiplication Helper
-
-private extension UIColor {
-    /// Multiplies the resolved dynamic color's intrinsic alpha (e.g. `separator` ~0.29, `tertiarySystemFill` ~0.12)
-    /// to match SwiftUI's `Color(.separator).opacity(factor)` instead of overwriting alpha with `withAlphaComponent`.
-    func biliMultipliedAlpha(_ factor: CGFloat, traits: UITraitCollection) -> UIColor {
-        let resolved = resolvedColor(with: traits)
-        let clamped = min(max(factor, 0), 1)
-        return resolved.withAlphaComponent(resolved.cgColor.alpha * clamped)
-    }
-}
-
 // MARK: - Style Snapshot & Cover Request Alignment
 
 struct HomeFeedNativeStyleSnapshot: Equatable {
@@ -351,8 +339,7 @@ nonisolated struct HomeFeedNativeCoverRequest: Equatable {
     private let durationPill = UIView()
     private let durationLabel = UILabel()
 
-    private var currentRequestKey: String?
-    private var loadTask: Task<Void, Never>?
+    private var imageLoader = BiliNativeRemoteImageLoader()
     private var metadataInset: CGFloat = 8
     private var showsViewCount = false
     private var showsDuration = false
@@ -425,10 +412,15 @@ nonisolated struct HomeFeedNativeCoverRequest: Equatable {
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
+    var displayedImageForTesting: UIImage? { imageView.image }
+
+    func setImageLoaderForTesting(_ loader: BiliNativeRemoteImageLoader) {
+        imageLoader.cancel()
+        imageLoader = loader
+    }
+
     func resetForReuse() {
-        loadTask?.cancel()
-        loadTask = nil
-        currentRequestKey = nil
+        imageLoader.cancel()
         imageView.image = nil
         placeholderIconView.isHidden = false
         updateOverlayVisibility()
@@ -513,12 +505,7 @@ nonisolated struct HomeFeedNativeCoverRequest: Equatable {
             durationPillSize = .zero
         }
 
-        if currentRequestKey != request.cacheKey {
-            loadTask?.cancel()
-            loadTask = nil
-            currentRequestKey = request.cacheKey
-            loadCoverImage(request: request)
-        }
+        loadCoverImage(request: request)
 
         updateOverlayVisibility()
         setNeedsLayout()
@@ -532,47 +519,27 @@ nonisolated struct HomeFeedNativeCoverRequest: Equatable {
     }
 
     private func loadCoverImage(request: HomeFeedNativeCoverRequest) {
-        let memoryStore = RemoteImageDecodedMemoryStore.shared
-        let syncCached =
-            request.primaryURL.flatMap {
-                memoryStore.image(for: $0, scale: request.displayScale, targetPixelSize: request.targetPixelSize)
-            }
-            ?? request.fallbackURL.flatMap {
-                memoryStore.image(for: $0, scale: request.displayScale, targetPixelSize: request.targetPixelSize)
-            }
-        if let syncCached {
-            imageView.image = syncCached
-            placeholderIconView.isHidden = true
-            updateOverlayVisibility()
-            return
-        }
-        imageView.image = nil
-        placeholderIconView.isHidden = false
-        updateOverlayVisibility()
-        guard let url = request.primaryURL ?? request.fallbackURL else { return }
-        let expectedKey = request.cacheKey
-        let fallbackURL = request.fallbackURL
-        let scale = request.displayScale
-        let targetPixelSize = request.targetPixelSize
-        loadTask = Task { [weak self] in
-            let loaded = await RemoteImageCache.shared.load(
-                url: url, scale: scale, targetPixelSize: targetPixelSize, priority: .visible)
-            let resolved: UIImage?
-            if let loaded {
-                resolved = loaded
-            } else if let fallbackURL, fallbackURL != url, !Task.isCancelled {
-                resolved = await RemoteImageCache.shared.load(
-                    url: fallbackURL, scale: scale, targetPixelSize: targetPixelSize, priority: .visible)
-            } else {
-                resolved = nil
-            }
-            guard let self, !Task.isCancelled, self.currentRequestKey == expectedKey else { return }
-            if let resolved {
-                self.imageView.image = resolved
+        let loaderRequest = BiliNativeRemoteImageRequest(
+            cacheKey: request.cacheKey,
+            primaryURL: request.primaryURL,
+            fallbackURL: request.fallbackURL,
+            scale: request.displayScale,
+            targetPixelSize: request.targetPixelSize,
+            priority: .visible)
+        imageLoader.load(
+            loaderRequest,
+            hasDisplayedImage: imageView.image != nil,
+            onClear: {
+                imageView.image = nil
+                placeholderIconView.isHidden = false
+                updateOverlayVisibility()
+            },
+            onImage: { [weak self] image in
+                guard let self else { return }
+                self.imageView.image = image
                 self.placeholderIconView.isHidden = true
                 self.updateOverlayVisibility()
-            }
-        }
+            })
     }
 
     private func refreshBorderColor() {

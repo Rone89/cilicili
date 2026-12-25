@@ -1412,6 +1412,101 @@ import XCTest
         XCTAssertEqual(prefetched[2].targetPixelSize, multiLayout.pictureTiles[1].targetPixelSize)
     }
 
+    func testSharedCommentPictureTileControlRendersBadgesOverflowAndResetsCleanly() throws {
+        let images = (0..<11).map { idx in
+            DynamicImageItem(
+                url: "https://i0.hdslb.com/bfs/new_dyn/shared_\(idx).jpg", width: 800, height: 800, size: nil)
+        }
+        let items = CompactDynamicImageDisplayItems.make(from: images)
+        let group = ZoomyImagePreviewGroup()
+        let tile = VideoDetailCommentNativePictureTileControl()
+        let stubImage = UIGraphicsImageRenderer(size: CGSize(width: 16, height: 16)).image { ctx in
+            UIColor.systemGreen.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 16, height: 16))
+        }
+        tile.setImageLoaderForTesting(
+            BiliNativeRemoteImageLoader(
+                memoryLookup: { _, _, _ in stubImage },
+                asyncFetch: { _, _, _, _ in nil }))
+
+        XCTAssertEqual(tile.placeholderIconView.tintColor, .tertiaryLabel)
+        XCTAssertEqual(tile.accessibilityTraits, [.button, .image])
+
+        let overflowSpec = VideoDetailCommentNativePictureTileFactory.makeSpec(
+            item: items[8], totalCount: items.count,
+            frame: CGRect(x: 0, y: 0, width: 84, height: 84), cornerRadius: 0, scale: 3)
+        let customFont = UIFont.systemFont(ofSize: 21, weight: .bold)
+        tile.configure(spec: overflowSpec, displayScale: 3, plusBadgeFont: customFont, previewGroup: group)
+        tile.layoutIfNeeded()
+
+        XCTAssertFalse(tile.isHidden)
+        XCTAssertEqual(tile.overflowLabel.text, "+2")
+        XCTAssertEqual(tile.overflowLabel.font, customFont)
+        XCTAssertFalse(tile.overflowLabel.isHidden)
+        XCTAssertTrue(tile.badgePill.isHidden)
+        XCTAssertNotNil(tile.imageView.image)
+        XCTAssertTrue(tile.placeholderIconView.isHidden)
+        XCTAssertEqual(tile.accessibilityLabel, "第 9 张图片，共 11 张")
+
+        tile.reset()
+        XCTAssertTrue(tile.isHidden)
+        XCTAssertEqual(tile.currentItemID, "")
+        XCTAssertNil(tile.imageView.image)
+        XCTAssertFalse(tile.placeholderIconView.isHidden)
+        XCTAssertTrue(tile.badgePill.isHidden)
+        XCTAssertTrue(tile.overflowLabel.isHidden)
+        XCTAssertEqual(tile.alpha, 1)
+    }
+
+    func testSharedCommentContextMenuBuilderAlignsFreeCopyAndSupportsReplyChain() {
+        let comment = Comment(
+            rpid: 8801,
+            member: CommentMember(mid: "42", uname: "测试用户", avatar: nil),
+            content: CommentContent(message: "这是一条用于验证共享菜单的评论"))
+        let coordinator = CommentActionCoordinator()
+        var repliedComment: Comment?
+        var chainInvoked = false
+
+        let config = VideoDetailCommentNativeContextMenuBuilder.makeConfiguration(
+            for: comment,
+            replyToComment: { repliedComment = $0 },
+            moderationContext: nil,
+            coordinator: coordinator,
+            replyChainProvider: { target in
+                chainInvoked = true
+                return [target]
+            })
+        XCTAssertNotNil(config)
+
+        let menu = VideoDetailCommentNativeContextMenuBuilder.makeMenu(
+            for: comment,
+            copyText: "这是一条用于验证共享菜单的评论",
+            replyToComment: { repliedComment = $0 },
+            moderationContext: nil,
+            coordinator: coordinator,
+            replyChainProvider: { target in
+                chainInvoked = true
+                return [target]
+            })
+        let actions = menu.children.flatMap { element -> [UIAction] in
+            if let inline = element as? UIMenu {
+                return inline.children.compactMap { $0 as? UIAction }
+            }
+            return (element as? UIAction).map { [$0] } ?? []
+        }
+        let titles = actions.map(\.title)
+        XCTAssertTrue(titles.contains("回复"))
+        XCTAssertTrue(titles.contains("复制评论"))
+        XCTAssertTrue(titles.contains("自由选择与过滤"))
+        XCTAssertFalse(titles.contains("自由选择文字"))
+        XCTAssertTrue(titles.contains(CommentContextMenuPolicy.saveCommentShareCardTitle))
+
+        let freeCopyAction = actions.first { $0.title == "自由选择与过滤" }
+        XCTAssertEqual(freeCopyAction?.image, UIImage(systemName: "text.viewfinder"))
+        XCTAssertNil(repliedComment)
+        XCTAssertFalse(chainInvoked)
+    }
+
     private func findTableView(in root: UIView) -> UITableView? {
         if let table = root as? UITableView { return table }
         for child in root.subviews {

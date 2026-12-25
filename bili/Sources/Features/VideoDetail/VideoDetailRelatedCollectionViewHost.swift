@@ -651,8 +651,7 @@ private struct VideoDetailRelatedPreparedRow {
     private var durationBadgeHeight: CGFloat = 0
     private var authorLineHeight: CGFloat = 16
     private var statsLineHeight: CGFloat = 15
-    private var currentImageKey: String?
-    private var imageLoadTask: Task<Void, Never>?
+    private let imageLoader = BiliNativeRemoteImageLoader()
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -710,9 +709,7 @@ private struct VideoDetailRelatedPreparedRow {
 
     override func prepareForReuse() {
         super.prepareForReuse()
-        imageLoadTask?.cancel()
-        imageLoadTask = nil
-        currentImageKey = nil
+        imageLoader.cancel()
         coverImageView.image = nil
         contentView.alpha = 1
     }
@@ -756,49 +753,22 @@ private struct VideoDetailRelatedPreparedRow {
         dividerView.isHidden = !showsDivider
         accessibilityLabel = display.accessibilitySummary
 
-        if currentImageKey != prepared.requestKey {
-            imageLoadTask?.cancel()
-            imageLoadTask = nil
-            currentImageKey = prepared.requestKey
-
-            let memoryStore = RemoteImageDecodedMemoryStore.shared
-            let primaryURL = prepared.primaryURL
-            let fallbackURL = prepared.fallbackURL
-            let targetPixelSize = prepared.targetPixelSize
-            let syncCached =
-                primaryURL.flatMap {
-                    memoryStore.image(for: $0, scale: displayScale, targetPixelSize: targetPixelSize)
-                }
-                ?? fallbackURL.flatMap {
-                    memoryStore.image(for: $0, scale: displayScale, targetPixelSize: targetPixelSize)
-                }
-            if let syncCached {
-                coverImageView.image = syncCached
-            } else {
+        let request = BiliNativeRemoteImageRequest(
+            cacheKey: prepared.requestKey,
+            primaryURL: prepared.primaryURL,
+            fallbackURL: prepared.fallbackURL,
+            scale: displayScale,
+            targetPixelSize: prepared.targetPixelSize,
+            priority: .visible)
+        imageLoader.load(
+            request,
+            hasDisplayedImage: coverImageView.image != nil,
+            onClear: {
                 coverImageView.image = nil
-                if let url = primaryURL ?? fallbackURL {
-                    let expectedKey = prepared.requestKey
-                    imageLoadTask = Task { [weak self] in
-                        let loaded = await RemoteImageCache.shared.load(
-                            url: url, scale: displayScale, targetPixelSize: targetPixelSize, priority: .visible)
-                        let resolved: UIImage?
-                        if let loaded {
-                            resolved = loaded
-                        } else if let fallbackURL, fallbackURL != url, !Task.isCancelled {
-                            resolved = await RemoteImageCache.shared.load(
-                                url: fallbackURL, scale: displayScale, targetPixelSize: targetPixelSize,
-                                priority: .visible)
-                        } else {
-                            resolved = nil
-                        }
-                        guard let self, !Task.isCancelled, self.currentImageKey == expectedKey else { return }
-                        if let resolved {
-                            self.coverImageView.image = resolved
-                        }
-                    }
-                }
-            }
-        }
+            },
+            onImage: { [weak self] resolved in
+                self?.coverImageView.image = resolved
+            })
 
         setNeedsLayout()
     }

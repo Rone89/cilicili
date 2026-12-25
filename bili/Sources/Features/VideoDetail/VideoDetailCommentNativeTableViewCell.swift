@@ -67,19 +67,6 @@ struct VideoDetailCommentNativeTypographyCache {
     }
 }
 
-struct VideoDetailCommentNativePictureTileSpec {
-    let item: CompactDynamicImageDisplayItem
-    let frame: CGRect
-    let cornerRadius: CGFloat
-    let primaryURL: URL?
-    let fallbackURL: URL?
-    let targetPixelSize: Int
-    let requestKey: String
-    let badgeText: String?
-    let overflowCountText: String?
-    let accessibilityLabel: String
-}
-
 struct VideoDetailCommentNativeReplyPreviewSpec {
     let reply: Comment
     let input: BiliEmoteRenderInput
@@ -379,7 +366,7 @@ struct VideoDetailCommentNativeMeasuredLayout {
                 mosaicContainerFrame = CGRect(x: contentX, y: cursorY, width: singleW, height: singleH)
                 mosaicCornerRadius = 8
                 pictureTiles.append(
-                    makePictureTileSpec(
+                    VideoDetailCommentNativePictureTileFactory.makeSpec(
                         item: first, totalCount: 1, frame: CGRect(x: 0, y: 0, width: singleW, height: singleH),
                         cornerRadius: 8, scale: scale))
             } else {
@@ -436,7 +423,7 @@ struct VideoDetailCommentNativeMeasuredLayout {
                 mosaicCornerRadius = min(CompactDynamicImageMosaicMetrics.groupCornerRadius, min(gridWidth, gridHeight) * 0.5)
                 for (idx, item) in displayed.enumerated() where idx < tileFrames.count {
                     pictureTiles.append(
-                        makePictureTileSpec(
+                        VideoDetailCommentNativePictureTileFactory.makeSpec(
                             item: item, totalCount: totalImageCount, frame: tileFrames[idx],
                             cornerRadius: 0, scale: scale))
                 }
@@ -565,29 +552,6 @@ struct VideoDetailCommentNativeMeasuredLayout {
             replyCountButtonFrame: replyCountButtonFrame)
     }
 
-    private static func makePictureTileSpec(
-        item: CompactDynamicImageDisplayItem, totalCount: Int, frame: CGRect, cornerRadius: CGFloat, scale: CGFloat
-    ) -> VideoDetailCommentNativePictureTileSpec {
-        let normalized = item.image.normalizedURL
-        let fallbackURL = normalized.flatMap(URL.init(string:))
-        let targetPixelSize = String.biliThumbnailMaxPixelSide(fitting: frame.size, scale: scale)
-        let primaryURL =
-            normalized.flatMap { URL(string: $0.biliCoverThumbnailURL(fitting: frame.size, scale: scale)) }
-            ?? fallbackURL
-        let requestKey = "\(primaryURL?.absoluteString ?? fallbackURL?.absoluteString ?? "")|\(targetPixelSize)"
-        let badgeText: String? = {
-            if let mediaBadge = item.image.mediaBadgeText, !mediaBadge.isEmpty { return mediaBadge }
-            if item.isLongImage { return "长图" }
-            return nil
-        }()
-        let overflowText = (item.index == 8 && totalCount > 9) ? "+\(totalCount - 9)" : nil
-        let a11y = totalCount > 1 ? "第 \(item.index + 1) 张图片，共 \(totalCount) 张" : "图片"
-        return VideoDetailCommentNativePictureTileSpec(
-            item: item, frame: frame, cornerRadius: cornerRadius, primaryURL: primaryURL,
-            fallbackURL: fallbackURL, targetPixelSize: targetPixelSize, requestKey: requestKey,
-            badgeText: badgeText, overflowCountText: overflowText, accessibilityLabel: a11y)
-    }
-
     static func measureAttributedTextHeight(
         _ attributedText: NSAttributedString,
         width: CGFloat,
@@ -635,190 +599,9 @@ struct VideoDetailCommentNativeMeasuredLayout {
     }
 }
 
-private final class VideoDetailCommentExpandedHitControl: UIControl {
-    var hitTestOutsets = UIEdgeInsets(top: 11, left: 6, bottom: 11, right: 6)
-    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-        let expanded = bounds.inset(
-            by: UIEdgeInsets(
-                top: -hitTestOutsets.top, left: -hitTestOutsets.left,
-                bottom: -hitTestOutsets.bottom, right: -hitTestOutsets.right))
-        return expanded.contains(point)
-    }
-}
-
-private final class VideoDetailCommentPictureTileControl: UIControl {
-    let imageView = ZoomyThumbnailUIImageView()
-    let placeholderIconView = UIImageView()
-    let badgePill = UILabel()
-    let overflowLabel = UILabel()
-    let sourceAnchor = ZoomySourceAnchor()
-    var currentItemID: String = ""
-    private var currentRequestKey: String?
-    private var imageTask: Task<Void, Never>?
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        backgroundColor = UIColor(VideoDetailTheme.secondarySurface)
-        clipsToBounds = true
-        layer.cornerCurve = .continuous
-
-        let iconConfig = UIImage.SymbolConfiguration(pointSize: 15, weight: .medium)
-        placeholderIconView.image = UIImage(systemName: "photo", withConfiguration: iconConfig)
-        placeholderIconView.tintColor = .tertiaryLabel
-        placeholderIconView.contentMode = .center
-        placeholderIconView.isUserInteractionEnabled = false
-        addSubview(placeholderIconView)
-
-        imageView.backgroundColor = .clear
-        imageView.clipsToBounds = true
-        imageView.displayContentMode = .scaleAspectFill
-        imageView.isUserInteractionEnabled = false
-        addSubview(imageView)
-
-        badgePill.backgroundColor = UIColor.black.withAlphaComponent(0.68)
-        badgePill.textColor = .white
-        badgePill.font = .systemFont(ofSize: 10, weight: .semibold)
-        badgePill.textAlignment = .center
-        badgePill.layer.cornerCurve = .continuous
-        badgePill.clipsToBounds = true
-        badgePill.isHidden = true
-        badgePill.isUserInteractionEnabled = false
-        addSubview(badgePill)
-
-        overflowLabel.backgroundColor = UIColor.black.withAlphaComponent(0.68)
-        overflowLabel.textColor = .white
-        overflowLabel.textAlignment = .center
-        overflowLabel.layer.cornerCurve = .continuous
-        overflowLabel.clipsToBounds = true
-        overflowLabel.isHidden = true
-        overflowLabel.isUserInteractionEnabled = false
-        addSubview(overflowLabel)
-
-        isAccessibilityElement = true
-        accessibilityTraits = [.button, .image]
-    }
-
-    @available(*, unavailable) required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
-    func reset() {
-        imageTask?.cancel()
-        imageTask = nil
-        currentRequestKey = nil
-        imageView.image = nil
-        placeholderIconView.isHidden = false
-        alpha = 1
-    }
-
-    func configure(
-        spec: VideoDetailCommentNativePictureTileSpec,
-        displayScale: CGFloat,
-        plusBadgeFont: UIFont,
-        previewGroup: ZoomyImagePreviewGroup
-    ) {
-        frame = spec.frame
-        layer.cornerRadius = spec.cornerRadius
-        imageView.layer.cornerRadius = spec.cornerRadius
-        imageView.contentAlignment = spec.item.isLongImage ? .top : .center
-        currentItemID = spec.item.id
-        accessibilityLabel = spec.accessibilityLabel
-        previewGroup.register(anchor: sourceAnchor, itemID: spec.item.id)
-        alpha = previewGroup.isItemHidden(spec.item.id) ? 0 : 1
-
-        if let badge = spec.badgeText, spec.overflowCountText == nil {
-            badgePill.isHidden = false
-            badgePill.text = badge
-        } else {
-            badgePill.isHidden = true
-        }
-
-        if let overflow = spec.overflowCountText {
-            overflowLabel.isHidden = false
-            overflowLabel.font = plusBadgeFont
-            overflowLabel.text = overflow
-        } else {
-            overflowLabel.isHidden = true
-        }
-
-        if currentRequestKey != spec.requestKey || imageView.image == nil {
-            imageTask?.cancel()
-            imageTask = nil
-            currentRequestKey = spec.requestKey
-
-            let memoryStore = RemoteImageDecodedMemoryStore.shared
-            let syncCached =
-                spec.primaryURL.flatMap {
-                    memoryStore.image(for: $0, scale: displayScale, targetPixelSize: spec.targetPixelSize)
-                }
-                ?? spec.fallbackURL.flatMap {
-                    memoryStore.image(for: $0, scale: displayScale, targetPixelSize: spec.targetPixelSize)
-                }
-            if let syncCached {
-                imageView.image = syncCached
-                placeholderIconView.isHidden = true
-                previewGroup.setImage(syncCached, for: spec.item.id, quality: .thumbnail)
-            } else {
-                imageView.image = nil
-                placeholderIconView.isHidden = false
-                if let url = spec.primaryURL ?? spec.fallbackURL {
-                    let expectedKey = spec.requestKey
-                    let fallback = spec.fallbackURL
-                    let px = spec.targetPixelSize
-                    let itemID = spec.item.id
-                    imageTask = Task { [weak self, weak previewGroup] in
-                        let loaded = await RemoteImageCache.shared.load(
-                            url: url, scale: displayScale, targetPixelSize: px, priority: .visible)
-                        let resolved: UIImage?
-                        if let loaded {
-                            resolved = loaded
-                        } else if let fallback, fallback != url, !Task.isCancelled {
-                            resolved = await RemoteImageCache.shared.load(
-                                url: fallback, scale: displayScale, targetPixelSize: px, priority: .visible)
-                        } else {
-                            resolved = nil
-                        }
-                        guard let self, !Task.isCancelled, self.currentRequestKey == expectedKey else { return }
-                        if let resolved {
-                            self.imageView.image = resolved
-                            self.placeholderIconView.isHidden = true
-                            previewGroup?.setImage(resolved, for: itemID, quality: .thumbnail)
-                        } else {
-                            self.currentRequestKey = nil
-                        }
-                    }
-                }
-            }
-        }
-        setNeedsLayout()
-    }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        imageView.frame = bounds
-        placeholderIconView.frame = bounds
-        if let window {
-            sourceAnchor.update(view: self, windowFrame: convert(bounds, to: window).integral)
-        }
-        if !badgePill.isHidden, let text = badgePill.text {
-            let sz = (text as NSString).size(withAttributes: [.font: badgePill.font as Any])
-            let w = ceil(sz.width) + 10
-            let h = ceil(sz.height) + 4
-            badgePill.frame = CGRect(x: bounds.width - w - 6, y: bounds.height - h - 6, width: w, height: h)
-            badgePill.layer.cornerRadius = h * 0.5
-        }
-        if !overflowLabel.isHidden, let text = overflowLabel.text {
-            let sz = (text as NSString).size(withAttributes: [.font: overflowLabel.font as Any])
-            let w = ceil(sz.width) + 24
-            let h = ceil(sz.height) + 12
-            overflowLabel.frame = CGRect(
-                x: (bounds.width - w) * 0.5, y: (bounds.height - h) * 0.5, width: w, height: h)
-            overflowLabel.layer.cornerRadius = h * 0.5
-        }
-    }
-}
-
 @MainActor final class VideoDetailCommentNativeTableViewCell: UITableViewCell, UIContextMenuInteractionDelegate {
     private let fullRowTapButton = UIControl()
-    private let avatarControl = VideoDetailCommentExpandedHitControl()
+    private let avatarControl = VideoDetailCommentNativeExpandedHitControl()
     private let avatarImageView = UIImageView()
     private let avatarPlaceholderView = UIImageView()
 
@@ -827,7 +610,7 @@ private final class VideoDetailCommentPictureTileControl: UIControl {
     private let pinnedBadgeLabel = UILabel()
     private let timeLabel = UILabel()
 
-    private let likeControl = VideoDetailCommentExpandedHitControl()
+    private let likeControl = VideoDetailCommentNativeExpandedHitControl()
     private let likeIconView = UIImageView()
     private let likeCountLabel = UILabel()
 
@@ -853,7 +636,7 @@ private final class VideoDetailCommentPictureTileControl: UIControl {
     private var chipControls: [UIButton] = []
 
     private var mosaicContainerView: UIView?
-    private var pictureTilePool: [VideoDetailCommentPictureTileControl] = []
+    private var pictureTilePool: [VideoDetailCommentNativePictureTileControl] = []
     private let previewGroup = ZoomyImagePreviewGroup()
     private var previewActiveCancellable: AnyCancellable?
 
@@ -872,8 +655,7 @@ private final class VideoDetailCommentPictureTileControl: UIControl {
     private var currentTypography: VideoDetailCommentNativeTypographyCache?
     private var currentEnvironment: VideoDetailCommentsCellEnvironment?
     private var currentOwnerMID: Int?
-    private var currentAvatarKey: String?
-    private var avatarLoadTask: Task<Void, Never>?
+    private let avatarImageLoader = BiliNativeRemoteImageLoader()
     private var bodyEmoteTasks: [URL: Task<Void, Never>] = [:]
     private var replyEmoteTasks: [URL: Task<Void, Never>] = [:]
 
@@ -1041,9 +823,7 @@ private final class VideoDetailCommentPictureTileControl: UIControl {
 
     override func prepareForReuse() {
         super.prepareForReuse()
-        avatarLoadTask?.cancel()
-        avatarLoadTask = nil
-        currentAvatarKey = nil
+        avatarImageLoader.cancel()
         avatarImageView.image = nil
         avatarPlaceholderView.isHidden = false
         cancelEmoteTasks()
@@ -1266,51 +1046,25 @@ private final class VideoDetailCommentPictureTileControl: UIControl {
         let fallbackURL = request.fallbackURL
         let key = "\(primaryURL?.absoluteString ?? fallbackURL?.absoluteString ?? "")|\(targetPx)"
 
-        guard currentAvatarKey != key || avatarImageView.image == nil else { return }
-        avatarLoadTask?.cancel()
-        avatarLoadTask = nil
-        currentAvatarKey = key
-
-        guard let url = primaryURL ?? fallbackURL else {
-            currentAvatarKey = nil
-            avatarImageView.image = nil
-            avatarPlaceholderView.isHidden = false
-            return
-        }
-
-        let memoryStore = RemoteImageDecodedMemoryStore.shared
-        let syncCached =
-            primaryURL.flatMap { memoryStore.image(for: $0, scale: scale, targetPixelSize: targetPx) }
-            ?? fallbackURL.flatMap { memoryStore.image(for: $0, scale: scale, targetPixelSize: targetPx) }
-        if let syncCached {
-            avatarImageView.image = syncCached
-            avatarPlaceholderView.isHidden = true
-            return
-        }
-
-        avatarImageView.image = nil
-        avatarPlaceholderView.isHidden = false
-        let expectedKey = key
-        avatarLoadTask = Task { [weak self] in
-            let loaded = await RemoteImageCache.shared.load(
-                url: url, scale: scale, targetPixelSize: targetPx, priority: .visible)
-            let resolved: UIImage?
-            if let loaded {
-                resolved = loaded
-            } else if let fallbackURL, fallbackURL != url, !Task.isCancelled {
-                resolved = await RemoteImageCache.shared.load(
-                    url: fallbackURL, scale: scale, targetPixelSize: targetPx, priority: .visible)
-            } else {
-                resolved = nil
-            }
-            guard let self, !Task.isCancelled, self.currentAvatarKey == expectedKey else { return }
-            if let resolved {
+        let loaderRequest = BiliNativeRemoteImageRequest(
+            cacheKey: key,
+            primaryURL: primaryURL,
+            fallbackURL: fallbackURL,
+            scale: scale,
+            targetPixelSize: targetPx,
+            priority: .visible)
+        avatarImageLoader.load(
+            loaderRequest,
+            hasDisplayedImage: avatarImageView.image != nil,
+            onClear: {
+                avatarImageView.image = nil
+                avatarPlaceholderView.isHidden = false
+            },
+            onImage: { [weak self] resolved in
+                guard let self else { return }
                 self.avatarImageView.image = resolved
                 self.avatarPlaceholderView.isHidden = true
-            } else {
-                self.currentAvatarKey = nil
-            }
-        }
+            })
     }
 
     private func refreshLikeAppearance() {
@@ -1517,7 +1271,7 @@ private final class VideoDetailCommentPictureTileControl: UIControl {
 
         while pictureTilePool.count < layout.pictureTiles.count {
             let idx = pictureTilePool.count
-            let tile = VideoDetailCommentPictureTileControl()
+            let tile = VideoDetailCommentNativePictureTileControl()
             tile.tag = idx
             tile.addTarget(self, action: #selector(handlePictureTileTap(_:)), for: .touchUpInside)
             container.addSubview(tile)
@@ -1525,12 +1279,10 @@ private final class VideoDetailCommentPictureTileControl: UIControl {
         }
         for (idx, tile) in pictureTilePool.enumerated() {
             if idx < layout.pictureTiles.count {
-                tile.isHidden = false
                 tile.configure(
                     spec: layout.pictureTiles[idx], displayScale: displayScale,
                     plusBadgeFont: typography.plusBadgeFont, previewGroup: previewGroup)
             } else {
-                tile.isHidden = true
                 tile.reset()
             }
         }
@@ -1837,14 +1589,10 @@ private final class VideoDetailCommentPictureTileControl: UIControl {
 
     private func handleURLTap(_ url: URL) {
         guard let env = currentEnvironment else { return }
-        if let jump = BiliCommentTimestampExtractor.parseLinkURL(url),
-            let ctx = env.commentTimestampJumpContext
-        {
-            Haptics.light()
-            ctx.onSeek(TimeInterval(jump.seconds), jump.label)
-        } else {
-            env.openAppURL?(BiliEmoteText.normalizedActionURL(url))
-        }
+        VideoDetailCommentNativeActionHelpers.handleURLTap(
+            url,
+            timestampJumpContext: env.commentTimestampJumpContext,
+            openAppURL: env.openAppURL)
     }
 
     @objc private func handleFullRowReplyTap() {
@@ -1953,22 +1701,15 @@ private final class VideoDetailCommentPictureTileControl: UIControl {
         currentEnvironment?.openAppURL?(url)
     }
 
-    @objc private func handlePictureTileTap(_ sender: VideoDetailCommentPictureTileControl) {
-        guard let layout = currentLayout, sender.tag >= 0, sender.tag < layout.pictureTiles.count else { return }
-        let spec = layout.pictureTiles[sender.tag]
-        let initialImg = sender.imageView.image
-        let canOpen = initialImg != nil || layout.previewItems.contains(where: { $0.displayURL != nil })
-        guard canOpen else { return }
-        ZoomyNativeViewerPresenter.present(
-            initialImage: initialImg,
-            url: spec.fallbackURL ?? spec.primaryURL,
-            items: layout.previewItems,
-            initialItemID: spec.item.id,
-            viewerGroup: previewGroup,
-            sourceAnchor: sender.sourceAnchor,
-            sourceCornerRadius: layout.totalImageCount == 1 ? spec.cornerRadius : layout.mosaicCornerRadius,
-            sourceContentMode: .scaleAspectFill,
-            from: sender)
+    @objc private func handlePictureTileTap(_ sender: VideoDetailCommentNativePictureTileControl) {
+        guard let layout = currentLayout else { return }
+        VideoDetailCommentNativeActionHelpers.presentZoomyPreview(
+            sender: sender,
+            pictureTiles: layout.pictureTiles,
+            previewItems: layout.previewItems,
+            totalImageCount: layout.totalImageCount,
+            mosaicCornerRadius: layout.mosaicCornerRadius,
+            previewGroup: previewGroup)
     }
 
     // MARK: - UIContextMenuInteractionDelegate
@@ -2004,108 +1745,10 @@ private final class VideoDetailCommentPictureTileControl: UIControl {
     private func makeContextMenuConfiguration(
         for comment: Comment, env: VideoDetailCommentsCellEnvironment
     ) -> UIContextMenuConfiguration? {
-        let rawCopy = comment.content?.message?.removingHTMLTags().trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let copyText: String? = rawCopy.isEmpty ? nil : rawCopy
-        let replyCallback = onReplyToComment
-        let moderationContext = env.commentModerationContext
-        let coordinator = env.commentActionCoordinator
-        let hasAny = copyText != nil || replyCallback != nil || moderationContext != nil || coordinator != nil
-        guard hasAny else { return nil }
-
-        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in
-            var section1: [UIAction] = []
-            if let replyCallback {
-                section1.append(
-                    UIAction(title: "回复", image: UIImage(systemName: "arrowshape.turn.up.left")) { _ in
-                        replyCallback(comment)
-                    })
-            }
-            if let moderationContext {
-                let isDisliked = moderationContext.isDisliked(comment)
-                section1.append(
-                    UIAction(
-                        title: isDisliked ? "取消点踩" : "点踩",
-                        image: UIImage(systemName: isDisliked ? "hand.thumbsdown.fill" : "hand.thumbsdown")
-                    ) { _ in
-                        Task { await moderationContext.toggleDislike(comment) }
-                    })
-                if moderationContext.canPin(comment) {
-                    section1.append(
-                        UIAction(
-                            title: comment.isPinned ? "取消置顶" : "设为置顶",
-                            image: UIImage(systemName: comment.isPinned ? "pin.slash" : "pin")
-                        ) { _ in
-                            Task { await moderationContext.togglePin(comment) }
-                        })
-                }
-            }
-
-            var section2: [UIAction] = []
-            if let copyText {
-                section2.append(
-                    UIAction(title: "复制评论", image: UIImage(systemName: "doc.on.doc")) { _ in
-                        CommentCopyAction.copy(copyText)
-                    })
-                if let coordinator {
-                    section2.append(
-                        UIAction(title: "自由选择与过滤", image: UIImage(systemName: "text.viewfinder")) { _ in
-                            coordinator.presentFreeCopy(text: copyText)
-                        })
-                }
-            }
-            if let coordinator {
-                section2.append(
-                    UIAction(
-                        title: CommentContextMenuPolicy.saveCommentShareCardTitle,
-                        image: UIImage(systemName: CommentContextMenuPolicy.saveCommentShareCardSymbol)
-                    ) { _ in
-                        coordinator.presentShareCard(
-                            CommentShareCardPayload(
-                                comments: [comment], target: moderationContext?.target,
-                                contentOwnerMID: moderationContext?.contentOwnerMID))
-                    })
-            }
-
-            var section3: [UIAction] = []
-            if let moderationContext {
-                if moderationContext.canDelete(comment) {
-                    section3.append(
-                        UIAction(
-                            title: "删除评论", image: UIImage(systemName: "trash"), attributes: .destructive
-                        ) { _ in
-                            if let coordinator {
-                                coordinator.requestDelete(comment, context: moderationContext)
-                            } else {
-                                Task { await moderationContext.deleteComment(comment) }
-                            }
-                        })
-                } else if comment.rpid > 0 {
-                    if let coordinator {
-                        section3.append(
-                            UIAction(title: "举报评论", image: UIImage(systemName: "exclamationmark.bubble")) { _ in
-                                coordinator.requestReport(comment, context: moderationContext)
-                            })
-                    }
-                    if moderationContext.canBlockAuthor(comment) {
-                        section3.append(
-                            UIAction(
-                                title: "屏蔽该用户", image: UIImage(systemName: "person.slash"), attributes: .destructive
-                            ) { _ in
-                                if let coordinator {
-                                    coordinator.requestBlock(comment, context: moderationContext)
-                                } else {
-                                    Task { await moderationContext.blockAuthor(of: comment) }
-                                }
-                            })
-                    }
-                }
-            }
-
-            var menus: [UIMenuElement] = []
-            if !section1.isEmpty { menus.append(UIMenu(title: "", options: .displayInline, children: section1)) }
-            if !section2.isEmpty { menus.append(UIMenu(title: "", options: .displayInline, children: section2)) }
-            if !section3.isEmpty { menus.append(UIMenu(title: "", options: .displayInline, children: section3)) }
-            return UIMenu(title: "", children: menus)
-        }
+        VideoDetailCommentNativeContextMenuBuilder.makeConfiguration(
+            for: comment,
+            replyToComment: onReplyToComment,
+            moderationContext: env.commentModerationContext,
+            coordinator: env.commentActionCoordinator)
     }
 }

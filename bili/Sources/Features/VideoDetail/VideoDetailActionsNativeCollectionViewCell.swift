@@ -477,10 +477,7 @@ private final class VideoDetailNativeOwnerAvatarView: UIView {
     private let imageView = UIImageView()
     private let placeholderImageView = UIImageView()
     private let borderLayer = CAShapeLayer()
-    private var loadedURLKey: String?
-    private var loadingURLKey: String?
-    private var loadGeneration: Int = 0
-    private var loadTask: Task<Void, Never>?
+    private let imageLoader = BiliNativeRemoteImageLoader()
     private var showsSubtleBorder = false
 
     var isShowingLoadedAvatarImage: Bool {
@@ -505,17 +502,19 @@ private final class VideoDetailNativeOwnerAvatarView: UIView {
 
         borderLayer.fillColor = UIColor.clear.cgColor
         borderLayer.lineWidth = 0.6
+        borderLayer.isHidden = true
         layer.addSublayer(borderLayer)
+
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitAccessibilityContrast.self]) {
+            (view: VideoDetailNativeOwnerAvatarView, _) in
+            view.updateBorderColor()
+        }
     }
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     func cancelLoad() {
-        loadGeneration &+= 1
-        loadTask?.cancel()
-        loadTask = nil
-        loadingURLKey = nil
-        loadedURLKey = nil
+        imageLoader.cancel()
         imageView.image = nil
         imageView.isHidden = true
         placeholderImageView.isHidden = false
@@ -528,76 +527,36 @@ private final class VideoDetailNativeOwnerAvatarView: UIView {
         let resolved = AvatarRemoteImageURLCache.resolve(urlString: urlString, pixelSize: pixelSize)
         let key = "\(resolved.thumbnailURL?.absoluteString ?? resolved.sourceURL?.absoluteString ?? "")|\(pixelSize)"
 
-        if loadedURLKey == key, imageView.image != nil {
-            imageView.isHidden = false
-            placeholderImageView.isHidden = true
-            updateBorderColor()
-            return
-        }
-        if loadingURLKey == key, loadTask != nil {
-            updateBorderColor()
-            return
-        }
-
-        loadGeneration &+= 1
-        let generation = loadGeneration
-        loadTask?.cancel()
-        loadTask = nil
-        loadingURLKey = nil
-        loadedURLKey = nil
-
-        let memoryStore = RemoteImageDecodedMemoryStore.shared
-        let syncImage =
-            resolved.thumbnailURL.flatMap {
-                memoryStore.image(for: $0, scale: displayScale, targetPixelSize: pixelSize)
-            }
-            ?? resolved.sourceURL.flatMap {
-                memoryStore.image(for: $0, scale: displayScale, targetPixelSize: pixelSize)
-            }
-        if let syncImage {
-            loadedURLKey = key
-            imageView.image = syncImage
-            imageView.isHidden = false
-            placeholderImageView.isHidden = true
-            setNeedsLayout()
-        } else {
-            imageView.image = nil
-            imageView.isHidden = true
-            placeholderImageView.isHidden = false
-            if let primaryURL = resolved.thumbnailURL ?? resolved.sourceURL {
-                let fallbackURL = resolved.sourceURL
-                loadingURLKey = key
-                loadTask = Task(priority: .userInitiated) { @MainActor [weak self] in
-                    let loaded = await RemoteImageCache.shared.load(
-                        url: primaryURL, scale: displayScale, targetPixelSize: pixelSize, priority: .visible)
-                    let finalImage: UIImage?
-                    if let loaded {
-                        finalImage = loaded
-                    } else if let fallbackURL, fallbackURL != primaryURL, !Task.isCancelled {
-                        finalImage = await RemoteImageCache.shared.load(
-                            url: fallbackURL, scale: displayScale, targetPixelSize: pixelSize, priority: .visible)
-                    } else {
-                        finalImage = nil
-                    }
-                    guard let self, self.loadGeneration == generation else { return }
-                    self.loadTask = nil
-                    self.loadingURLKey = nil
-                    guard !Task.isCancelled, let finalImage else { return }
-                    self.loadedURLKey = key
-                    self.imageView.image = finalImage
-                    self.imageView.isHidden = false
-                    self.placeholderImageView.isHidden = true
-                    self.setNeedsLayout()
-                }
-            }
-        }
+        let request = BiliNativeRemoteImageRequest(
+            cacheKey: key,
+            primaryURL: resolved.thumbnailURL,
+            fallbackURL: resolved.sourceURL,
+            scale: displayScale,
+            targetPixelSize: pixelSize,
+            priority: .visible)
+        imageLoader.load(
+            request,
+            hasDisplayedImage: imageView.image != nil,
+            taskPriority: .userInitiated,
+            onClear: {
+                imageView.image = nil
+                imageView.isHidden = true
+                placeholderImageView.isHidden = false
+            },
+            onImage: { [weak self] finalImage in
+                guard let self else { return }
+                self.imageView.image = finalImage
+                self.imageView.isHidden = false
+                self.placeholderImageView.isHidden = true
+                self.setNeedsLayout()
+            })
         updateBorderColor()
     }
 
     private func updateBorderColor() {
         guard showsSubtleBorder else { return }
         borderLayer.strokeColor =
-            UIColor.separator.withAlphaComponent(0.28).resolvedColor(with: traitCollection).cgColor
+            UIColor.separator.biliMultipliedAlpha(0.28, traits: traitCollection).cgColor
     }
 
     override func layoutSubviews() {

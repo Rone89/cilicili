@@ -459,3 +459,144 @@ nonisolated enum BiliFormatters {
         return year == nowYear ? "\(month)月\(day)日" : "\(year)年\(month)月\(day)日"
     }
 }
+
+// MARK: - Dynamic Alpha Multiplication Helper
+
+extension UIColor {
+    /// Multiplies the resolved dynamic color's intrinsic alpha (e.g. `separator` ~0.29, `tertiarySystemFill` ~0.12)
+    /// to match SwiftUI's `Color(.separator).opacity(factor)` instead of overwriting alpha with `withAlphaComponent`.
+    nonisolated func biliMultipliedAlpha(_ factor: CGFloat, traits: UITraitCollection) -> UIColor {
+        let resolved = resolvedColor(with: traits)
+        let clamped = min(max(factor, 0), 1)
+        return resolved.withAlphaComponent(resolved.cgColor.alpha * clamped)
+    }
+}
+
+// MARK: - Unified Pure UIKit Remote Image Loader
+
+nonisolated struct BiliNativeRemoteImageRequest: Equatable, Sendable {
+    let cacheKey: String
+    let primaryURL: URL?
+    let fallbackURL: URL?
+    let scale: CGFloat
+    let targetPixelSize: Int
+    let priority: RemoteImageLoadPriority
+
+    init(
+        cacheKey: String,
+        primaryURL: URL?,
+        fallbackURL: URL? = nil,
+        scale: CGFloat,
+        targetPixelSize: Int,
+        priority: RemoteImageLoadPriority = .visible
+    ) {
+        self.cacheKey = cacheKey
+        self.primaryURL = primaryURL
+        self.fallbackURL = fallbackURL
+        self.scale = scale
+        self.targetPixelSize = targetPixelSize
+        self.priority = priority
+    }
+}
+
+@MainActor final class BiliNativeRemoteImageLoader {
+    typealias MemoryLookup = @MainActor (URL, CGFloat, Int) -> UIImage?
+    typealias AsyncFetch = @Sendable (URL, CGFloat, Int, RemoteImageLoadPriority) async -> UIImage?
+
+    private let memoryLookup: MemoryLookup
+    private let asyncFetch: AsyncFetch
+
+    private(set) var loadedKey: String?
+    private(set) var loadingKey: String?
+    private var loadGeneration: Int = 0
+    private var loadTask: Task<Void, Never>?
+
+    init(
+        memoryLookup: @escaping MemoryLookup = { url, scale, targetPixelSize in
+            RemoteImageDecodedMemoryStore.shared.image(
+                for: url, scale: scale, targetPixelSize: targetPixelSize)
+        },
+        asyncFetch: @escaping AsyncFetch = { url, scale, targetPixelSize, priority in
+            await RemoteImageCache.shared.load(
+                url: url, scale: scale, targetPixelSize: targetPixelSize, priority: priority)
+        }
+    ) {
+        self.memoryLookup = memoryLookup
+        self.asyncFetch = asyncFetch
+    }
+
+    var hasInFlightTask: Bool { loadTask != nil }
+
+    func cancel() {
+        loadGeneration &+= 1
+        loadTask?.cancel()
+        loadTask = nil
+        loadedKey = nil
+        loadingKey = nil
+    }
+
+    /// Loads an image synchronously from the decoded memory store or asynchronously via `asyncFetch`.
+    /// Leaves `loadedKey` and `loadingKey` cleared on cancellation or `nil` result so future calls can retry.
+    func load(
+        _ request: BiliNativeRemoteImageRequest,
+        hasDisplayedImage: Bool,
+        taskPriority: TaskPriority? = nil,
+        onClear: () -> Void,
+        onImage: @escaping @MainActor (UIImage) -> Void
+    ) {
+        if loadedKey == request.cacheKey, hasDisplayedImage {
+            return
+        }
+        if loadingKey == request.cacheKey, loadTask != nil {
+            return
+        }
+
+        loadGeneration &+= 1
+        let generation = loadGeneration
+        loadTask?.cancel()
+        loadTask = nil
+        loadedKey = nil
+        loadingKey = nil
+
+        guard let primaryURL = request.primaryURL ?? request.fallbackURL else {
+            onClear()
+            return
+        }
+
+        let syncCached =
+            request.primaryURL.flatMap { memoryLookup($0, request.scale, request.targetPixelSize) }
+            ?? request.fallbackURL.flatMap { memoryLookup($0, request.scale, request.targetPixelSize) }
+        if let syncCached {
+            loadedKey = request.cacheKey
+            onImage(syncCached)
+            return
+        }
+
+        onClear()
+        loadingKey = request.cacheKey
+        let expectedKey = request.cacheKey
+        let fallbackURL = request.fallbackURL
+        let scale = request.scale
+        let targetPixelSize = request.targetPixelSize
+        let priority = request.priority
+        let fetch = asyncFetch
+
+        loadTask = Task(priority: taskPriority) { @MainActor [weak self] in
+            let loaded = await fetch(primaryURL, scale, targetPixelSize, priority)
+            let resolved: UIImage?
+            if let loaded {
+                resolved = loaded
+            } else if let fallbackURL, fallbackURL != primaryURL, !Task.isCancelled {
+                resolved = await fetch(fallbackURL, scale, targetPixelSize, priority)
+            } else {
+                resolved = nil
+            }
+            guard let self, self.loadGeneration == generation else { return }
+            self.loadTask = nil
+            self.loadingKey = nil
+            guard !Task.isCancelled, let resolved else { return }
+            self.loadedKey = expectedKey
+            onImage(resolved)
+        }
+    }
+}

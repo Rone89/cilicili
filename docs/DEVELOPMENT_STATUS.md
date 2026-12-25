@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1168`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1169`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,26 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-25：P1 架构收敛——下沉纯 UIKit 公共底座 `BiliNativeRemoteImageLoader` 与 `UIColor.biliMultipliedAlpha`，并统一主评论/楼中楼共享原生组件，Build 1169）
+- **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1169`。
+- **已实现改动**：
+  1. **下沉 `UIColor.biliMultipliedAlpha(_:traits:)` 至 `DesignSystem` 并清零全仓语义色透明度覆写**（`bili/Sources/DesignSystem/ThemeAndFormatters.swift`、`HomeFeedNativeCollectionViewCells.swift`、`VideoDetailActionsNativeCollectionViewCell.swift`、`VideoDetailCommentThreadNativeTableViewHost.swift`）：
+     - 将 `UIColor.biliMultipliedAlpha(_:traits:)` 上移为 `DesignSystem` 全局扩展；
+     - 修复 `VideoDetailNativeOwnerAvatarView`（描边 `0.28` + `borderLayer.isHidden = true` 初始态 + `registerForTraitChanges`）、`VideoDetailCommentThreadErrorNativeCell` 与 `VideoDetailCommentThreadEmptyNativeCell` 中的 `UIColor.separator.withAlphaComponent(...)` 透明度覆写，以及评论拼图占位图标的 `secondaryLabel.withAlphaComponent(0.5)`（对齐 `.tertiaryLabel`），全仓 `bili/Sources` 对自带半透明语义色误调 `.withAlphaComponent` 已清零。
+  2. **新增统一纯 UIKit 远程图片加载状态机 `BiliNativeRemoteImageLoader`，消除 6 处手写加载器并根治抑图重试锁死**（`ThemeAndFormatters.swift` 及 5 个纯 UIKit 业务视图文件）：
+     - 统一封装已加载幂等快路径、在途任务去重、`RemoteImageDecodedMemoryStore` 同步直出、代次安全（`loadGeneration`）主/备 URL 异步回退与 `cancel()` 完整复位；
+     - 异步加载返回 `nil`（如高速甩动被 `RemoteImageLoadSuppressionGate` 抑制或偶发网络失败）时自动清空 `loadingKey`/`loadedKey`，一并根治此前 `HomeFeedNativeCoverView` 与 `VideoDetailRelatedNativeCollectionViewCell` 在返回 `nil` 后保留旧 `requestKey` 导致后续无法重试加载封面的缺陷；
+     - 全面接管首页封面、详情相关推荐封面、详情 UP 主头像、主评论头像、楼中楼/对话头像及评论九宫格单格缩略图共 6 处纯 UIKit 图片加载。
+  3. **抽离主评论与楼中楼/对话页共享纯 UIKit 组件**（新增 `bili/Sources/Features/VideoDetail/VideoDetailCommentNativeSharedComponents.swift`，瘦身 `VideoDetailCommentNativeTableViewCell.swift` 与 `VideoDetailCommentThreadNativeTableViewHost.swift` 约 700 行重复代码）：
+     - 统一 `VideoDetailCommentNativePictureTileSpec`、`VideoDetailCommentNativePictureTileFactory`、`VideoDetailCommentNativeExpandedHitControl`、`VideoDetailCommentNativePictureTileControl`、`VideoDetailCommentNativeActionHelpers`（时间戳/外链点击与 `ZoomyNativeViewerPresenter` 弹出）以及 `VideoDetailCommentNativeContextMenuBuilder`（对齐全站标准 `"自由选择与过滤"` / `"text.viewfinder"` 并兼容楼中楼 `replyChainProvider` 分享卡片）。
+  4. **新增 5 条 P1 专项回归单元测试**（`biliTests/HomeFeedNativeCollectionViewTests.swift`、`biliTests/PhaseNineCommentRenderingAndTableOptimizationTests.swift`）：覆盖 `biliMultipliedAlpha` 乘法语义与宽屏 UP 主头像描边实测、`BiliNativeRemoteImageLoader` 同步命中/取消重配/`nil` 抑图重试恢复、`HomeFeedNativeCoverView` 抑图恢复以及共享评论九宫格与长按菜单构建。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1169`）：
+  - **Release 编译**（`iOS 27.1` 模拟器 `04780036-FD65-4893-BEC1-1401DD821C06`）：`** BUILD SUCCEEDED **`（本次修改与新增文件 0 warning / 0 error）。
+  - **Debug 单元测试**（经用户授权使用已启动的 `iPhone Duo` / `iOS 27.1` 模拟器 `04780036-FD65-4893-BEC1-1401DD821C06`，`-parallel-testing-enabled NO`）：7 组共 **78/78 PASSED（`** TEST SUCCEEDED **`，0 失败）**——`HomeFeedImagePrefetchPolicyTests`（4/4）、`HomeFeedModeSwitchTests`（8/8）、`HomeFeedNativeCollectionViewTests`（8/8）、`PhaseNineCommentRenderingAndTableOptimizationTests`（19/19）、`VideoDetailOwnerMenuTests`（5/5）、`VideoDetailTabSwipeNavigationTests`（12/12）、`VideoPlaybackOrderPolicyTests`（22/22）。
+- **待后续推进与待设备验收**：
+  - 待后续推进：P2（按职责无损拆分 `BiliModels` / `PerformanceServices` / `AVPlayerHLSBridgeEngine` 等 5,000+ 行巨型文件）、P3（拆分 `PlayerStateViewModel` 高频 `@Published` 状态及消息/直播弹幕 `JSONSerialization` 强类型化）；
+  - 待设备验收：Build `1169` 尚未安装至真机 `RCe2027` 实测（重点复核详情页宽屏 UP 主头像浅淡描边、首页快滑停下后的封面补载以及主评论/楼中楼九宫格与长按菜单体验）。
 
 ### 本轮更新（2026-12-25：P0 架构清理——移除纯 UIKit 迁移后残留的旧版 SwiftUI 死代码，并全量 `#if DEBUG` 隔离 Release 包中的 UI 测试桩，Build 1168）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1168`。
