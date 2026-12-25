@@ -685,6 +685,18 @@ final class VideoPlaybackOrderPolicyTests: XCTestCase {
         XCTAssertFalse(shortMeasured.canToggle)
         XCTAssertEqual(shortMeasured.titleWidth, shortMeasured.contentWidth, accuracy: 0.5)
 
+        let titleFont = AppTypography.Role.videoDetailTitle.uiFont(contentSizeCategory: .large)
+        noDescSnapshot.titleText = "吴尚垠:龙队 半决赛你是咋了 咋连老萨这个白俄罗斯老头都打不过"
+        noDescStore.update(noDescSnapshot)
+        let twoLineMeasured = VideoDetailNativeInfoLayoutCalculator.measure(
+            store: noDescStore, isExpanded: false, defaultExpanded: false,
+            layoutWidth: 390, standardHorizontalInset: 16, isDuoUnfoldedInnerDisplay: false,
+            contentSizeCategory: .large, appThemeTintColor: .systemBlue, timestampDurationLimitSeconds: nil)
+        XCTAssertFalse(twoLineMeasured.canToggle)
+        XCTAssertGreaterThan(
+            twoLineMeasured.titleHeight, titleFont.lineHeight * 1.5,
+            "Two-line collapsed title must reserve full 2-line height instead of truncating at 1 line")
+
         noDescSnapshot.titleText = "这是一个超过两行折叠限制的超长视频标题测试文本，用于在没有视频简介时验证只有发生实际截断才会展示展开按钮"
         noDescStore.update(noDescSnapshot)
         let truncatedMeasured = VideoDetailNativeInfoLayoutCalculator.measure(
@@ -693,6 +705,7 @@ final class VideoPlaybackOrderPolicyTests: XCTestCase {
             contentSizeCategory: .large, appThemeTintColor: .systemBlue, timestampDurationLimitSeconds: nil)
         XCTAssertTrue(truncatedMeasured.canToggle)
         XCTAssertLessThan(truncatedMeasured.titleWidth, truncatedMeasured.contentWidth)
+        XCTAssertGreaterThan(truncatedMeasured.titleHeight, titleFont.lineHeight * 1.5)
     }
     @MainActor func testDefaultExpandedDescriptionPlacesActionsAboveDescriptionWithAlignedTopPadding() {
         XCTAssertEqual(PlaybackDetailContentMetrics.topPadding, 20)

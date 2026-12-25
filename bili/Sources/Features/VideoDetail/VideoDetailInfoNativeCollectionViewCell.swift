@@ -42,6 +42,7 @@ struct VideoDetailNativeInfoMeasuredLayout {
     private static let titleChevronSpacing: CGFloat = 6
     private static let titleMetaSpacing: CGFloat = VideoDetailSummarySpacingPolicy.titleToMetadata
     private static let chipDescriptionSpacing: CGFloat = 8
+    private static let sizingTitleLabel = UILabel()
 
     static func makeTitleAttributedString(
         text: String, font: UIFont, lineLimit: Int?, textColor: UIColor = .label
@@ -90,12 +91,17 @@ struct VideoDetailNativeInfoMeasuredLayout {
     ) -> Bool {
         guard lineLimit > 0, width > 1 else { return false }
         let fullAttr = makeTitleAttributedString(text: text, font: font, lineLimit: nil)
-        let fullRect = fullAttr.boundingRect(
-            with: CGSize(width: width, height: CGFloat.greatestFiniteMagnitude),
-            options: [.usesLineFragmentOrigin, .usesFontLeading],
-            context: nil)
-        let cappedHeight = font.lineHeight * CGFloat(lineLimit) + lineSpacing * CGFloat(max(lineLimit - 1, 0))
-        return fullRect.height > cappedHeight + font.lineHeight * 0.35
+        sizingTitleLabel.attributedText = fullAttr
+        sizingTitleLabel.numberOfLines = 0
+        let unboundedHeight = sizingTitleLabel.sizeThatFits(
+            CGSize(width: ceil(width), height: CGFloat.greatestFiniteMagnitude)).height
+
+        let cappedAttr = makeTitleAttributedString(text: text, font: font, lineLimit: lineLimit)
+        sizingTitleLabel.attributedText = cappedAttr
+        sizingTitleLabel.numberOfLines = lineLimit
+        let cappedHeight = sizingTitleLabel.sizeThatFits(
+            CGSize(width: ceil(width), height: CGFloat.greatestFiniteMagnitude)).height
+        return unboundedHeight > cappedHeight + 1.0
     }
 
     static func measure(
@@ -229,10 +235,12 @@ struct VideoDetailNativeInfoMeasuredLayout {
     private static func measureTextHeight(
         attributedString: NSAttributedString, font: UIFont, lineSpacing: CGFloat, width: CGFloat, lineLimit: Int?
     ) -> CGFloat {
-        let rect = attributedString.boundingRect(
-            with: CGSize(width: width, height: CGFloat.greatestFiniteMagnitude),
-            options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
-        let natural = max(ceil(rect.height), ceil(font.lineHeight))
+        guard attributedString.length > 0 else { return ceil(font.lineHeight) }
+        sizingTitleLabel.numberOfLines = lineLimit ?? 0
+        sizingTitleLabel.attributedText = attributedString
+        let measured = sizingTitleLabel.sizeThatFits(
+            CGSize(width: ceil(width), height: CGFloat.greatestFiniteMagnitude))
+        let natural = max(ceil(measured.height), ceil(font.lineHeight))
         guard let lineLimit, lineLimit > 0 else { return natural }
         let capped = ceil(font.lineHeight * CGFloat(lineLimit) + lineSpacing * CGFloat(max(lineLimit - 1, 0)))
         return min(natural, capped)

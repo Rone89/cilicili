@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1160`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1161`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,16 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-25：修复纯 UIKit 简介页 2 行标题被 `boundingRect(.byTruncatingTail)` 压成 1 行截断且无展开按钮的问题，Build 1161）
+- **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1161`。
+- **真机实测问题（Build 1160，`RCe2027`）**：部分无简介视频在简介页标题实际只有 2 行，却在第 1 行末尾被截断成 `...` 且右侧没有展开按钮；根因是 `VideoDetailNativeInfoLayoutCalculator.measureTextHeight` 对带有 `paragraph.lineBreakMode = .byTruncatingTail` 的 `NSAttributedString` 调用了 `boundingRect`，而 Foundation 的 `boundingRect` 遇到 `.byTruncatingTail` 只按单行算高（约 `22pt`），导致 `titleExceedsCollapsedLineLimit` 正确判定未超 2 行隐藏按钮后，`titleLabel` 仍被压进 1 行高的 frame 中被迫截断。
+- **已实现改动**（`bili/Sources/Features/VideoDetail/VideoDetailInfoNativeCollectionViewCell.swift`、`biliTests/VideoPlaybackOrderPolicyTests.swift`）：
+  1. 将 `VideoDetailNativeInfoLayoutCalculator.measureTextHeight` 与 `titleExceedsCollapsedLineLimit` 统一改为使用共享 `UILabel.sizeThatFits` 测量（与实际渲染的 `titleLabel` 100% 同源，彻底消除 `.byTruncatingTail` 单行算高偏差与超行漏判）；
+  2. 在 `testNativeInfoCellExpandsAndCollapsesWithoutSwiftUIHost` 中补充 2 行/3 行标题 `titleHeight > titleFont.lineHeight * 1.5` 回归断言。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1161`）：
+  - **单元测试**（`iOS 27.1` 模拟器 `04780036-FD65-4893-BEC1-1401DD821C06`，`-parallel-testing-enabled NO`）：4 组共 **43/43 PASSED（`** TEST SUCCEEDED **`，0 失败）**——`VideoPlaybackOrderPolicyTests`（22/22）、`VideoDetailOwnerMenuTests`（5/5）、`AppleHIGPartFourteenCraftTests`（4/4）、`VideoDetailTabSwipeNavigationTests`（12/12）。
+- **待设备验收**：Build `1161` 随后安装至真机 `RCe2027` 实测（2 行标题完整显示两行、超 2 行标题正常显示展开按钮）。
 
 ### 本轮更新（2026-12-25：楼中楼回复弹窗与查看对话页全面纯 UIKit `UITableView` 化，Build 1160）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1160`。
