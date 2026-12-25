@@ -1764,11 +1764,10 @@ final class VideoDetailCommentThreadItemNativeTableViewCell: UITableViewCell, UI
         avatarControl.accessibilityTraits = .button
         avatarControl.accessibilityLabel = display.authorOwner.map { "查看 \($0.name) 的个人主页" }
 
-        let targetPx = Int(avatarSize * 3)
-        let normalized = display.avatarURLString?.normalizedBiliURL()
-        let fallbackURL = normalized.flatMap(URL.init(string:))
-        let primaryURL =
-            normalized.flatMap { URL(string: $0.biliImageThumbnailURL(maxSide: targetPx)) } ?? fallbackURL
+        let request = VideoDetailCommentTablePrefetchPolicy.avatarRequest(for: display.avatarURLString)
+        let targetPx = request.targetPixelSize
+        let primaryURL = request.primaryURL
+        let fallbackURL = request.fallbackURL
         let key = "\(primaryURL?.absoluteString ?? fallbackURL?.absoluteString ?? "")|\(targetPx)"
 
         guard primaryURL != nil || fallbackURL != nil else {
@@ -3260,22 +3259,42 @@ struct VideoDetailCommentThreadTableViewHost: UIViewRepresentable {
             guard !commentIDs.isEmpty, commentIDs != lastPrefetchBatchIDs else { return }
             let batch = VideoDetailCommentTablePrefetchPolicy.extractMedia(from: comments)
             guard !batch.isEmpty else { return }
+            let displayScale = max(currentDisplayScale(), 2)
+            let tableWidth = tableView?.bounds.width ?? lastWidth
+            let bodyWidth = max(
+                tableWidth - props.horizontalPadding * 2 - CommentRowMetrics.subReplyContentLeadingOffset, 120)
+            let alignedPictures: [VideoDetailCommentTablePrefetchPolicy.PictureRequest] =
+                tableWidth > 10
+                ? VideoDetailCommentTablePrefetchPolicy.extractAlignedPictureRequests(
+                    from: comments, bodyWidth: bodyWidth, displayScale: displayScale)
+                : batch.pictureSources.map {
+                    VideoDetailCommentTablePrefetchPolicy.PictureRequest(source: $0, targetPixelSize: 360)
+                }
             lastPrefetchBatchIDs = commentIDs
             prefetchTask?.cancel()
             prefetchTask = Task(priority: .utility) {
                 async let avatarsTask: Void = {
                     guard !batch.avatarSources.isEmpty else { return }
                     await RemoteImageCache.shared.prefetch(
-                        batch.avatarSources, targetPixelSize: 96, maximumConcurrentLoads: 3)
+                        batch.avatarSources, scale: displayScale,
+                        targetPixelSize: VideoDetailCommentTablePrefetchPolicy.avatarTargetPixelSize,
+                        maximumConcurrentLoads: 3)
                 }()
                 async let emotesTask: Void = {
                     guard !batch.emoteURLs.isEmpty else { return }
                     await BiliEmoteImageStore.shared.prefetch(batch.emoteURLs, maximumConcurrentLoads: 3)
                 }()
                 async let picturesTask: Void = {
-                    guard !batch.pictureSources.isEmpty else { return }
-                    await RemoteImageCache.shared.prefetch(
-                        batch.pictureSources, targetPixelSize: 360, maximumConcurrentLoads: 2)
+                    guard !alignedPictures.isEmpty else { return }
+                    var grouped: [Int: [RemoteImageSource]] = [:]
+                    for request in alignedPictures {
+                        grouped[request.targetPixelSize, default: []].append(request.source)
+                    }
+                    for (pixelSize, sources) in grouped {
+                        guard !Task.isCancelled else { return }
+                        await RemoteImageCache.shared.prefetch(
+                            sources, scale: displayScale, targetPixelSize: pixelSize, maximumConcurrentLoads: 2)
+                    }
                 }()
                 _ = await (avatarsTask, emotesTask, picturesTask)
             }

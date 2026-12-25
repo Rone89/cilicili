@@ -1260,11 +1260,10 @@ private final class VideoDetailCommentPictureTileControl: UIControl {
             avatarControl.isAccessibilityElement = false
         }
 
-        let targetPx = Int(CommentRowMetrics.avatarSize * 3)
-        let normalized = display.avatarURLString?.normalizedBiliURL()
-        let fallbackURL = normalized.flatMap(URL.init(string:))
-        let primaryURL =
-            normalized.flatMap { URL(string: $0.biliImageThumbnailURL(maxSide: targetPx)) } ?? fallbackURL
+        let request = VideoDetailCommentTablePrefetchPolicy.avatarRequest(for: display.avatarURLString)
+        let targetPx = request.targetPixelSize
+        let primaryURL = request.primaryURL
+        let fallbackURL = request.fallbackURL
         let key = "\(primaryURL?.absoluteString ?? fallbackURL?.absoluteString ?? "")|\(targetPx)"
 
         guard currentAvatarKey != key || avatarImageView.image == nil else { return }

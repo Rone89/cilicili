@@ -1338,22 +1338,41 @@ import UIKit
             guard !commentIDs.isEmpty, commentIDs != lastPrefetchBatchIDs else { return }
             let batch = VideoDetailCommentTablePrefetchPolicy.extractMedia(from: comments)
             guard !batch.isEmpty else { return }
+            let displayScale = max(currentDisplayScale(), 2)
+            let tableWidth = tableView?.bounds.width ?? lastCachedWidth
+            let bodyWidth = max(tableWidth - props.horizontalPadding * 2 - CommentRowMetrics.contentLeadingOffset, 120)
+            let alignedPictures: [VideoDetailCommentTablePrefetchPolicy.PictureRequest] =
+                tableWidth > 10
+                ? VideoDetailCommentTablePrefetchPolicy.extractAlignedPictureRequests(
+                    from: comments, bodyWidth: bodyWidth, displayScale: displayScale)
+                : batch.pictureSources.map {
+                    VideoDetailCommentTablePrefetchPolicy.PictureRequest(source: $0, targetPixelSize: 360)
+                }
             lastPrefetchBatchIDs = commentIDs
             prefetchTask?.cancel()
             prefetchTask = Task(priority: .utility) {
                 async let avatarsTask: Void = {
                     guard !batch.avatarSources.isEmpty else { return }
                     await RemoteImageCache.shared.prefetch(
-                        batch.avatarSources, targetPixelSize: 96, maximumConcurrentLoads: 3)
+                        batch.avatarSources, scale: displayScale,
+                        targetPixelSize: VideoDetailCommentTablePrefetchPolicy.avatarTargetPixelSize,
+                        maximumConcurrentLoads: 3)
                 }()
                 async let emotesTask: Void = {
                     guard !batch.emoteURLs.isEmpty else { return }
                     await BiliEmoteImageStore.shared.prefetch(batch.emoteURLs, maximumConcurrentLoads: 3)
                 }()
                 async let picturesTask: Void = {
-                    guard !batch.pictureSources.isEmpty else { return }
-                    await RemoteImageCache.shared.prefetch(
-                        batch.pictureSources, targetPixelSize: 360, maximumConcurrentLoads: 2)
+                    guard !alignedPictures.isEmpty else { return }
+                    var grouped: [Int: [RemoteImageSource]] = [:]
+                    for request in alignedPictures {
+                        grouped[request.targetPixelSize, default: []].append(request.source)
+                    }
+                    for (pixelSize, sources) in grouped {
+                        guard !Task.isCancelled else { return }
+                        await RemoteImageCache.shared.prefetch(
+                            sources, scale: displayScale, targetPixelSize: pixelSize, maximumConcurrentLoads: 2)
+                    }
                 }()
                 _ = await (avatarsTask, emotesTask, picturesTask)
             }
@@ -1564,6 +1583,105 @@ nonisolated enum VideoDetailCommentTablePrefetchPolicy {
     static let maxAvatarsPerBatch = 10
     static let maxEmotesPerBatch = 12
     static let maxPicturesPerBatch = 4
+    static let avatarTargetPixelSize = 96
+
+    struct PictureRequest: Equatable, Sendable {
+        let source: RemoteImageSource
+        let targetPixelSize: Int
+    }
+
+    static func avatarRequest(for rawAvatarURL: String?) -> (primaryURL: URL?, fallbackURL: URL?, targetPixelSize: Int) {
+        guard let normalized = rawAvatarURL?.normalizedBiliURL() else {
+            return (nil, nil, avatarTargetPixelSize)
+        }
+        let fallbackURL = URL(string: normalized)
+        let primaryURL = URL(string: normalized.biliAvatarThumbnailURL(size: avatarTargetPixelSize)) ?? fallbackURL
+        return (primaryURL, fallbackURL, avatarTargetPixelSize)
+    }
+
+    static func extractAlignedPictureRequests(
+        from comments: [Comment], bodyWidth: CGFloat, displayScale: CGFloat
+    ) -> [PictureRequest] {
+        guard !comments.isEmpty, bodyWidth > 1 else { return [] }
+        let scale = max(displayScale, 2)
+        var seen = Set<String>()
+        var requests: [PictureRequest] = []
+        requests.reserveCapacity(maxPicturesPerBatch)
+
+        func collect(from comment: Comment) {
+            guard requests.count < maxPicturesPerBatch, let rawPictures = comment.content?.pictures,
+                !rawPictures.isEmpty
+            else { return }
+            let visible = rawPictures.filter { $0.normalizedURL != nil }
+            guard !visible.isEmpty else { return }
+            let totalCount = visible.count
+            let displayed = Array(CompactDynamicImageDisplayItems.make(from: visible).prefix(9))
+
+            let tileSizes: [CGSize]
+            if totalCount == 1, let first = displayed.first {
+                let singleW = min(CGFloat(132), bodyWidth)
+                let clampedRatio = min(max(first.aspectRatio, 0.55), 1.85)
+                let singleH = ceil(min(max(singleW / clampedRatio, 78), 176))
+                tileSizes = [CGSize(width: singleW, height: singleH)]
+            } else {
+                let gridWidth = min(bodyWidth, CompactDynamicImageMosaicMetrics.maxMultiImageWidth)
+                let spacing = DynamicImageGridMetrics.spacing
+                switch displayed.count {
+                case 2:
+                    let gridH = ceil(gridWidth * 9 / 16)
+                    let tileW = (gridWidth - spacing) * 0.5
+                    tileSizes = Array(repeating: CGSize(width: tileW, height: gridH), count: 2)
+                case 3:
+                    let gridH = ceil(gridWidth * 9 / 16)
+                    let tileW = (gridWidth - spacing) * 0.5
+                    let halfH = (gridH - spacing) * 0.5
+                    tileSizes = [
+                        CGSize(width: tileW, height: gridH),
+                        CGSize(width: tileW, height: halfH),
+                        CGSize(width: tileW, height: halfH),
+                    ]
+                case 4:
+                    let gridH = ceil(gridWidth * 9 / 16)
+                    let tileW = (gridWidth - spacing) * 0.5
+                    let halfH = (gridH - spacing) * 0.5
+                    tileSizes = Array(repeating: CGSize(width: tileW, height: halfH), count: 4)
+                default:
+                    let squareSide = floor((gridWidth - spacing * 2) / 3)
+                    let rowCount = (displayed.count + 2) / 3
+                    var sizes: [CGSize] = []
+                    sizes.reserveCapacity(displayed.count)
+                    for rowIndex in 0..<rowCount {
+                        let start = rowIndex * 3
+                        let count = min(3, displayed.count - start)
+                        let tileW = (gridWidth - spacing * CGFloat(max(count - 1, 0))) / CGFloat(count)
+                        for _ in 0..<count { sizes.append(CGSize(width: tileW, height: squareSide)) }
+                    }
+                    tileSizes = sizes
+                }
+            }
+
+            for (idx, item) in displayed.enumerated() where idx < tileSizes.count {
+                guard requests.count < maxPicturesPerBatch else { break }
+                guard let normalized = item.image.normalizedURL, seen.insert(normalized).inserted else { continue }
+                let size = tileSizes[idx]
+                let targetPx = String.biliThumbnailMaxPixelSide(fitting: size, scale: scale)
+                let fallbackURL = URL(string: normalized)
+                let primaryURL =
+                    URL(string: normalized.biliCoverThumbnailURL(fitting: size, scale: scale)) ?? fallbackURL
+                guard let url = primaryURL ?? fallbackURL else { continue }
+                requests.append(
+                    PictureRequest(
+                        source: RemoteImageSource(url: url, fallbackURL: fallbackURL == url ? nil : fallbackURL),
+                        targetPixelSize: targetPx))
+            }
+        }
+
+        for comment in comments.prefix(maxRowsPerBatch) {
+            collect(from: comment)
+            for preview in (comment.replies ?? []).prefix(2) { collect(from: preview) }
+        }
+        return requests
+    }
     struct MediaBatch: Equatable, Sendable {
         let avatarSources: [RemoteImageSource]
         let emoteURLs: [URL]

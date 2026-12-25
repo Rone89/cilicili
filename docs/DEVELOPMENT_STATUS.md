@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1164`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1165`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,19 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-25：评论体系终极收尾——头像与九宫格预取/展示缓存键 100% 像素对齐 + 表情包后台 `byPreparingForDisplay()` 预解码，Build 1165）
+- **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1165`。
+- **已实现改动**：
+  1. **根治评论头像与配图预取 0% 缓存命中缺陷**（`VideoDetailCommentsTableViewHost.swift`、`VideoDetailCommentNativeTableViewCell.swift`、`VideoDetailCommentThreadNativeTableViewHost.swift`）：
+     - 原预取对头像使用 `@96w_96h` + `scale: 1` + `targetPixelSize: 96`、对配图固定 `@360w` + `scale: 1` + `targetPixelSize: 360`，而实际展示按 `@102w`/`@396w_528h` + `scale: displayScale(3)` + 格子真实 `targetPixelSize` 查询 `RemoteImageDecodedMemoryStore`，导致预取结果无法命中；
+     - 新增 `VideoDetailCommentTablePrefetchPolicy.avatarRequest(for:)`（统一 `@96w_96h` + `targetPixelSize: 96` + `scale: max(displayScale, 2)`，在主评论、楼中楼、对话页及预取中共享同一份解码位图）；
+     - 新增 `VideoDetailCommentTablePrefetchPolicy.extractAlignedPictureRequests(from:bodyWidth:displayScale:)`，按真实单图与 2/3/4/5–9 宫格几何尺寸计算 `biliCoverThumbnailURL(fitting:scale:)` 与 `biliThumbnailMaxPixelSide(fitting:scale:)` 并按 `targetPixelSize` 分组预取，消除二次下载与二次解码。
+  2. **表情包后台 GPU 预解码**（`bili/Sources/DesignSystem/BiliEmoteText.swift`）：`BiliEmoteImageStore.image(for:)` 与 `prefetch(_:)` 在后台执行 `byPreparingForDisplay()` 预解码并直接回填 `BiliEmoteImageStore.cache`，消除大量表情评论滑入时的主线程位图解压抖动。
+  3. **补齐专项回归测试**（`biliTests/PhaseNineCommentRenderingAndTableOptimizationTests.swift`）：新增 `testCommentAvatarAndMosaicPicturePrefetchMatchesDisplayTileCacheKeysExactly`，逐字段验证头像与单图/多图九宫格预取 URL 和 `targetPixelSize` 与真实 Cell 布局完全一致。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1165`）：
+  - **单元测试**（`iOS 27.1` 模拟器 `04780036-FD65-4893-BEC1-1401DD821C06`，`-parallel-testing-enabled NO`）：5 组共 **54/54 PASSED（`** TEST SUCCEEDED **`，0 失败）**——`PhaseNineCommentRenderingAndTableOptimizationTests`（17/17）、`CommentPhaseThreeEnhancementTests`（2/2）、`DynamicInteractionAndDetailTests/testCommentsSkeletonFitsDuoSplitColumnWithoutEdgeClipping`（1/1）、`VideoPlaybackOrderPolicyTests`（22/22）、`VideoDetailTabSwipeNavigationTests`（12/12）。
+- **待设备验收**：Build `1165` 随后安装至真机 `RCe2027` 实测（多图与高密度表情评论区连续滑动零闪白、头像秒出体感）。
 
 ### 本轮更新（2026-12-25：动态 / 专栏 / 竖屏短视频评论弹窗全面纯 UIKit `UITableView` 化，拉齐全 App 评论体验，Build 1164）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1164`。

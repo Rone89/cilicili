@@ -1358,6 +1358,60 @@ import XCTest
         XCTAssertEqual(bridged.visibleReplyCount, dynamicDisplay.visibleReplyCount)
     }
 
+    func testCommentAvatarAndMosaicPicturePrefetchMatchesDisplayTileCacheKeysExactly() throws {
+        let avatarURL = "https://i0.hdslb.com/bfs/face/align-avatar.jpg"
+        let singlePic = DynamicImageItem(
+            url: "https://i0.hdslb.com/bfs/new_dyn/single-align.jpg", width: 800, height: 1200, size: nil)
+        let multiPics = [
+            DynamicImageItem(url: "https://i0.hdslb.com/bfs/new_dyn/m1.jpg", width: 800, height: 600, size: nil),
+            DynamicImageItem(url: "https://i0.hdslb.com/bfs/new_dyn/m2.jpg", width: 800, height: 600, size: nil),
+        ]
+        let singleComment = Comment(
+            rpid: 3001, member: CommentMember(mid: "1", uname: "甲", avatar: avatarURL),
+            content: CommentContent(message: "单图评论", pictures: [singlePic]))
+        let multiComment = Comment(
+            rpid: 3002, member: CommentMember(mid: "2", uname: "乙", avatar: nil),
+            content: CommentContent(message: "双图评论", pictures: multiPics))
+
+        // 1. Avatar prefetch URL & pixel size exactly matches cell avatarRequest
+        let batch = VideoDetailCommentTablePrefetchPolicy.extractMedia(from: [singleComment])
+        let displayAvatarReq = VideoDetailCommentTablePrefetchPolicy.avatarRequest(for: avatarURL)
+        XCTAssertEqual(batch.avatarSources.first?.url, displayAvatarReq.primaryURL)
+        XCTAssertEqual(displayAvatarReq.targetPixelSize, VideoDetailCommentTablePrefetchPolicy.avatarTargetPixelSize)
+
+        // 2. Picture prefetch URL & targetPixelSize exactly matches VideoDetailCommentNativeLayoutCalculator tiles
+        let tableWidth: CGFloat = 390
+        let hPad: CGFloat = 16
+        let displayScale: CGFloat = 3
+        let bodyWidth = tableWidth - hPad * 2 - CommentRowMetrics.contentLeadingOffset
+        let typography = VideoDetailCommentNativeTypographyCache(contentSizeCategory: .large)
+
+        let singleLayout = VideoDetailCommentNativeLayoutCalculator.measure(
+            displayItem: VideoDetailCommentDisplayItem(comment: singleComment),
+            isTextExpanded: false, tableWidth: tableWidth, horizontalPadding: hPad, likeButtonTrailingPadding: 0,
+            style: .plain, ownerMID: nil, typography: typography, appTintUIColor: .systemPink,
+            collapseLineLimit: 6, inlineReplyExpandThreshold: 3, videoDurationSeconds: nil, displayScale: displayScale)
+        let multiLayout = VideoDetailCommentNativeLayoutCalculator.measure(
+            displayItem: VideoDetailCommentDisplayItem(comment: multiComment),
+            isTextExpanded: false, tableWidth: tableWidth, horizontalPadding: hPad, likeButtonTrailingPadding: 0,
+            style: .plain, ownerMID: nil, typography: typography, appTintUIColor: .systemPink,
+            collapseLineLimit: 6, inlineReplyExpandThreshold: 3, videoDurationSeconds: nil, displayScale: displayScale)
+
+        let prefetched = VideoDetailCommentTablePrefetchPolicy.extractAlignedPictureRequests(
+            from: [singleComment, multiComment], bodyWidth: bodyWidth, displayScale: displayScale)
+        XCTAssertEqual(prefetched.count, 3)
+
+        let singleTile = try XCTUnwrap(singleLayout.pictureTiles.first)
+        XCTAssertEqual(prefetched[0].source.url, singleTile.primaryURL)
+        XCTAssertEqual(prefetched[0].targetPixelSize, singleTile.targetPixelSize)
+
+        XCTAssertEqual(multiLayout.pictureTiles.count, 2)
+        XCTAssertEqual(prefetched[1].source.url, multiLayout.pictureTiles[0].primaryURL)
+        XCTAssertEqual(prefetched[1].targetPixelSize, multiLayout.pictureTiles[0].targetPixelSize)
+        XCTAssertEqual(prefetched[2].source.url, multiLayout.pictureTiles[1].primaryURL)
+        XCTAssertEqual(prefetched[2].targetPixelSize, multiLayout.pictureTiles[1].targetPixelSize)
+    }
+
     private func findTableView(in root: UIView) -> UITableView? {
         if let table = root as? UITableView { return table }
         for child in root.subviews {
