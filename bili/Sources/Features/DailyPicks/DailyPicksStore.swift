@@ -1,5 +1,6 @@
 import Foundation
 import UIKit
+import os
 
 nonisolated struct DailyPicksPersistedState: Codable, Equatable, Sendable {
     static let currentSchemaVersion = 6
@@ -89,18 +90,25 @@ nonisolated final class DailyPicksDiskStore: @unchecked Sendable {
     static let historyArchiveRetentionSeconds: TimeInterval = 90 * 86_400
     static let minimumSampleSpacingSeconds: TimeInterval = 30 * 60
 
+    private struct GlobalPlaybackRecord: Sendable {
+        let recordedAt: Date
+        let completionRatio: Double
+    }
+    private struct State: Sendable {
+        var lastGlobalPlaybackByBVID: [String: GlobalPlaybackRecord] = [:]
+        var cachedState: DailyPicksPersistedState?
+        var hasLoadedFromDisk = false
+        var pendingDiskPayload: DailyPicksPersistedState?
+        var isFlushScheduled = false
+        var stateRevision: UInt64 = 0
+        var diskDecodeCount = 0
+    }
     private let directoryURL: URL
     private let fileName = "daily-picks-state-v1.json"
     private let writesSynchronously: Bool
+    private let loadQueue = DispatchQueue(label: "cc.bili.dailyPicks.diskStore.load", qos: .userInitiated)
     private let writeQueue = DispatchQueue(label: "cc.bili.dailyPicks.diskStore.write", qos: .utility)
-    private let lock = NSLock()
-    private var lastGlobalPlaybackByBVID: [String: (recordedAt: Date, completionRatio: Double)] = [:]
-    private var cachedState: DailyPicksPersistedState?
-    private var hasLoadedFromDisk = false
-    private var pendingDiskPayload: DailyPicksPersistedState?
-    private var isFlushScheduled = false
-    private var stateRevision: UInt64 = 0
-    private var _diskDecodeCount = 0
+    private let state = OSAllocatedUnfairLock(initialState: State())
     private var lifecycleObserverTokens: [NSObjectProtocol] = []
 
     init(directoryURL: URL? = nil, writesSynchronously: Bool? = nil) {
@@ -141,15 +149,11 @@ nonisolated final class DailyPicksDiskStore: @unchecked Sendable {
     }
 
     var currentRevision: UInt64 {
-        lock.lock()
-        defer { lock.unlock() }
-        return stateRevision
+        state.withLock { $0.stateRevision }
     }
 
     var diskDecodeCount: Int {
-        lock.lock()
-        defer { lock.unlock() }
-        return _diskDecodeCount
+        state.withLock { $0.diskDecodeCount }
     }
 
     func flushPendingWrites() {
@@ -163,9 +167,48 @@ nonisolated final class DailyPicksDiskStore: @unchecked Sendable {
     }
 
     func loadState() -> DailyPicksPersistedState {
-        lock.lock()
-        defer { lock.unlock() }
-        return loadStateUnlocked()
+        if let cached = state.withLock({ $0.hasLoadedFromDisk ? ($0.cachedState ?? DailyPicksPersistedState()) : nil }) {
+            return cached
+        }
+        return loadQueue.sync {
+            let check: (cached: DailyPicksPersistedState?, revisionAtStart: UInt64) = state.withLock { s in
+                if s.hasLoadedFromDisk {
+                    return (s.cachedState ?? DailyPicksPersistedState(), s.stateRevision)
+                }
+                return (nil, s.stateRevision)
+            }
+            if let cached = check.cached {
+                return cached
+            }
+            let data = try? Data(contentsOf: stateFileURL)
+            let didAttemptDecode = data != nil
+            let decoded: DailyPicksPersistedState
+            if let data {
+                let decoder = JSONDecoder()
+                decoder.dateDecodingStrategy = .secondsSince1970
+                if let value = try? decoder.decode(DailyPicksPersistedState.self, from: data),
+                    value.schemaVersion >= 1,
+                    value.schemaVersion <= DailyPicksPersistedState.currentSchemaVersion
+                {
+                    decoded = value
+                } else {
+                    decoded = DailyPicksPersistedState()
+                }
+            } else {
+                decoded = DailyPicksPersistedState()
+            }
+            return state.withLock { s in
+                if didAttemptDecode {
+                    s.diskDecodeCount += 1
+                }
+                if s.hasLoadedFromDisk || s.stateRevision != check.revisionAtStart {
+                    return s.cachedState ?? decoded
+                }
+                s.cachedState = decoded
+                s.hasLoadedFromDisk = true
+                return decoded
+            }
+        }
     }
 
     func loadSnapshot(forDayKey dayKey: String, accountMID: Int?, isSignedIn: Bool) -> DailyPicksSnapshot? {
@@ -266,20 +309,22 @@ nonisolated final class DailyPicksDiskStore: @unchecked Sendable {
         }()
         let trackedRatio = completionRatio ?? 0.35
 
-        lock.lock()
-        if let prev = lastGlobalPlaybackByBVID[bvid],
-            now.timeIntervalSince(prev.recordedAt) < 20,
-            trackedRatio - prev.completionRatio < 0.15
-        {
-            lock.unlock()
-            return
+        let shouldRecord = state.withLock { s -> Bool in
+            if let prev = s.lastGlobalPlaybackByBVID[bvid],
+                now.timeIntervalSince(prev.recordedAt) < 20,
+                trackedRatio - prev.completionRatio < 0.15
+            {
+                return false
+            }
+            s.lastGlobalPlaybackByBVID[bvid] = GlobalPlaybackRecord(
+                recordedAt: now, completionRatio: trackedRatio)
+            if s.lastGlobalPlaybackByBVID.count > 200 {
+                let cutoff = now.addingTimeInterval(-3600)
+                s.lastGlobalPlaybackByBVID = s.lastGlobalPlaybackByBVID.filter { $0.value.recordedAt >= cutoff }
+            }
+            return true
         }
-        lastGlobalPlaybackByBVID[bvid] = (now, trackedRatio)
-        if lastGlobalPlaybackByBVID.count > 200 {
-            let cutoff = now.addingTimeInterval(-3600)
-            lastGlobalPlaybackByBVID = lastGlobalPlaybackByBVID.filter { $0.value.recordedAt >= cutoff }
-        }
-        lock.unlock()
+        guard shouldRecord else { return }
 
         let inferredRegion = DailyPicksRegion.resolve(tid: nil, tname: video.title)
         let entry = DailyPicksSignalEntry(
@@ -317,12 +362,11 @@ nonisolated final class DailyPicksDiskStore: @unchecked Sendable {
     }
 
     func markWeeklyReportViewed(weekKey: String) {
-        lock.lock()
-        defer { lock.unlock() }
-        var state = loadStateUnlocked()
-        guard state.lastViewedWeeklyReportKey != weekKey else { return }
-        state.lastViewedWeeklyReportKey = weekKey
-        writeStateUnlocked(state)
+        mutateState { state in
+            guard state.lastViewedWeeklyReportKey != weekKey else { return ((), false) }
+            state.lastViewedWeeklyReportKey = weekKey
+            return ((), true)
+        }
     }
 
     @discardableResult
@@ -332,28 +376,27 @@ nonisolated final class DailyPicksDiskStore: @unchecked Sendable {
         calendar: Calendar = .current,
         now: Date = Date()
     ) -> [DailyPicksWeeklyReport] {
-        lock.lock()
-        defer { lock.unlock() }
-        var state = loadStateUnlocked()
-        let mergedHistory = Self.mergeHistorySignals(
-            existing: state.archivedHistorySignals,
-            incoming: incomingSignals.filter { $0.kind == .history },
-            tagCache: state.videoTagCache,
-            now: now)
-        state.archivedHistorySignals = mergedHistory
+        mutateState { state in
+            let mergedHistory = Self.mergeHistorySignals(
+                existing: state.archivedHistorySignals,
+                incoming: incomingSignals.filter { $0.kind == .history },
+                tagCache: state.videoTagCache,
+                now: now)
+            state.archivedHistorySignals = mergedHistory
 
-        let combinedForWeekly = mergedHistory + incomingSignals.filter { $0.kind == .following }
-        let reconciled = DailyPicksWeeklyReportBuilder.reconcileArchivedReports(
-            existingReports: state.weeklyReports,
-            signals: combinedForWeekly,
-            accountMID: accountMID,
-            calendar: calendar,
-            now: now)
-        state.weeklyReports = reconciled
-        writeStateUnlocked(state)
-        return reconciled
-            .filter { !$0.isInProgressPreview && $0.accountMID == accountMID }
-            .sorted { $0.startDate > $1.startDate }
+            let combinedForWeekly = mergedHistory + incomingSignals.filter { $0.kind == .following }
+            let reconciled = DailyPicksWeeklyReportBuilder.reconcileArchivedReports(
+                existingReports: state.weeklyReports,
+                signals: combinedForWeekly,
+                accountMID: accountMID,
+                calendar: calendar,
+                now: now)
+            state.weeklyReports = reconciled
+            let result = reconciled
+                .filter { !$0.isInProgressPreview && $0.accountMID == accountMID }
+                .sorted { $0.startDate > $1.startDate }
+            return (result, true)
+        }
     }
 
     /// Merges newly fetched candidate engagement stats into the 7-day rolling snapshot table.
@@ -363,91 +406,85 @@ nonisolated final class DailyPicksDiskStore: @unchecked Sendable {
         from candidates: [DailyPicksCandidate],
         now: Date = Date()
     ) -> [String: [DailyPicksStatSample]] {
-        lock.lock()
-        defer { lock.unlock() }
-        var state = loadStateUnlocked()
-        let cutoff = now.addingTimeInterval(-Self.statSnapshotRetentionSeconds)
+        mutateState { state in
+            let cutoff = now.addingTimeInterval(-Self.statSnapshotRetentionSeconds)
 
-        var updated: [String: [DailyPicksStatSample]] = [:]
-        for (bvid, samples) in state.statSnapshots {
-            let valid = samples.filter { $0.capturedAt >= cutoff }.sorted { $0.capturedAt < $1.capturedAt }
-            if !valid.isEmpty {
-                updated[bvid] = valid
+            var updated: [String: [DailyPicksStatSample]] = [:]
+            for (bvid, samples) in state.statSnapshots {
+                let valid = samples.filter { $0.capturedAt >= cutoff }.sorted { $0.capturedAt < $1.capturedAt }
+                if !valid.isEmpty {
+                    updated[bvid] = valid
+                }
             }
-        }
 
-        for candidate in candidates {
-            let bvid = candidate.bvid.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !bvid.isEmpty, let view = candidate.video.view, view > 0 else { continue }
-            let sample = DailyPicksStatSample(
-                bvid: bvid,
-                capturedAt: now,
-                view: view,
-                favorite: max(candidate.video.favorite ?? 0, 0),
-                reply: max(candidate.video.reply ?? 0, 0),
-                coin: max(candidate.video.coin ?? 0, 0),
-                like: max(candidate.video.like ?? 0, 0))
-            var existing = updated[bvid] ?? []
-            if let last = existing.last, now.timeIntervalSince(last.capturedAt) < Self.minimumSampleSpacingSeconds {
-                if existing.count == 1 {
-                    if sample.view > last.view || sample.favorite > last.favorite {
-                        existing[0] = DailyPicksStatSample(
-                            bvid: bvid, capturedAt: last.capturedAt,
-                            view: max(last.view, sample.view), favorite: max(last.favorite, sample.favorite),
-                            reply: max(last.reply, sample.reply), coin: max(last.coin, sample.coin),
-                            like: max(last.like, sample.like))
+            for candidate in candidates {
+                let bvid = candidate.bvid.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !bvid.isEmpty, let view = candidate.video.view, view > 0 else { continue }
+                let sample = DailyPicksStatSample(
+                    bvid: bvid,
+                    capturedAt: now,
+                    view: view,
+                    favorite: max(candidate.video.favorite ?? 0, 0),
+                    reply: max(candidate.video.reply ?? 0, 0),
+                    coin: max(candidate.video.coin ?? 0, 0),
+                    like: max(candidate.video.like ?? 0, 0))
+                var existing = updated[bvid] ?? []
+                if let last = existing.last, now.timeIntervalSince(last.capturedAt) < Self.minimumSampleSpacingSeconds {
+                    if existing.count == 1 {
+                        if sample.view > last.view || sample.favorite > last.favorite {
+                            existing[0] = DailyPicksStatSample(
+                                bvid: bvid, capturedAt: last.capturedAt,
+                                view: max(last.view, sample.view), favorite: max(last.favorite, sample.favorite),
+                                reply: max(last.reply, sample.reply), coin: max(last.coin, sample.coin),
+                                like: max(last.like, sample.like))
+                        }
+                    } else {
+                        existing[existing.count - 1] = sample
                     }
                 } else {
-                    existing[existing.count - 1] = sample
+                    existing.append(sample)
+                    if existing.count > 4 {
+                        existing = [existing[0]] + Array(existing.suffix(3))
+                    }
                 }
-            } else {
-                existing.append(sample)
-                if existing.count > 4 {
-                    existing = [existing[0]] + Array(existing.suffix(3))
-                }
+                updated[bvid] = existing
             }
-            updated[bvid] = existing
-        }
 
-        if updated.count > Self.maxTrackedStatBVIDs {
-            let kept = updated
-                .sorted { lhs, rhs in
-                    let lDate = lhs.value.last?.capturedAt ?? .distantPast
-                    let rDate = rhs.value.last?.capturedAt ?? .distantPast
-                    return lDate > rDate
-                }
-                .prefix(Self.maxTrackedStatBVIDs)
-            updated = Dictionary(uniqueKeysWithValues: kept.map { ($0.key, $0.value) })
-        }
+            if updated.count > Self.maxTrackedStatBVIDs {
+                let kept = updated
+                    .sorted { lhs, rhs in
+                        let lDate = lhs.value.last?.capturedAt ?? .distantPast
+                        let rDate = rhs.value.last?.capturedAt ?? .distantPast
+                        return lDate > rDate
+                    }
+                    .prefix(Self.maxTrackedStatBVIDs)
+                updated = Dictionary(uniqueKeysWithValues: kept.map { ($0.key, $0.value) })
+            }
 
-        state.statSnapshots = updated
-        writeStateUnlocked(state)
-        return updated
+            state.statSnapshots = updated
+            return (updated, true)
+        }
     }
 
     @discardableResult
     func mergeVideoTags(_ newEntries: [String: [String]]) -> [String: [String]] {
-        lock.lock()
-        defer { lock.unlock() }
-        var state = loadStateUnlocked()
-        guard !newEntries.isEmpty else { return state.videoTagCache }
-        for (bvid, tags) in newEntries where !bvid.isEmpty && !tags.isEmpty {
-            state.videoTagCache[bvid] = tags
-        }
-        if state.videoTagCache.count > Self.maxCachedTagBVIDs {
-            let overflow = state.videoTagCache.count - Self.maxCachedTagBVIDs
-            for key in state.videoTagCache.keys.sorted().prefix(overflow) {
-                state.videoTagCache.removeValue(forKey: key)
+        mutateState { state in
+            guard !newEntries.isEmpty else { return (state.videoTagCache, false) }
+            for (bvid, tags) in newEntries where !bvid.isEmpty && !tags.isEmpty {
+                state.videoTagCache[bvid] = tags
             }
+            if state.videoTagCache.count > Self.maxCachedTagBVIDs {
+                let overflow = state.videoTagCache.count - Self.maxCachedTagBVIDs
+                for key in state.videoTagCache.keys.sorted().prefix(overflow) {
+                    state.videoTagCache.removeValue(forKey: key)
+                }
+            }
+            return (state.videoTagCache, true)
         }
-        writeStateUnlocked(state)
-        return state.videoTagCache
     }
 
     func exportBackupArchive(appVersion: String, now: Date = Date()) -> DailyPicksBackupArchive {
-        lock.lock()
-        defer { lock.unlock() }
-        let state = loadStateUnlocked()
+        let state = loadState()
         return DailyPicksBackupArchive(
             exportedAt: now,
             appVersion: appVersion,
@@ -462,101 +499,105 @@ nonisolated final class DailyPicksDiskStore: @unchecked Sendable {
 
     @discardableResult
     func importBackupArchive(_ archive: DailyPicksBackupArchive, now: Date = Date()) -> DailyPicksBackupImportSummary {
-        lock.lock()
-        defer { lock.unlock() }
-        var state = loadStateUnlocked()
-
-        // Merge negative feedback (dislikes + max weights).
-        var mergedFeedback = state.negativeFeedback
-        var seenDislikes = Set(mergedFeedback.dislikedBVIDs)
-        for bvid in archive.negativeFeedback.dislikedBVIDs where seenDislikes.insert(bvid).inserted {
-            mergedFeedback.dislikedBVIDs.append(bvid)
-        }
-        if mergedFeedback.dislikedBVIDs.count > DailyPicksNegativeFeedback.maxDislikedBVIDs {
-            mergedFeedback.dislikedBVIDs = Array(mergedFeedback.dislikedBVIDs.prefix(DailyPicksNegativeFeedback.maxDislikedBVIDs))
-        }
-        for (rid, weight) in archive.negativeFeedback.penalizedRegionWeights {
-            mergedFeedback.penalizedRegionWeights[rid] = max(mergedFeedback.penalizedRegionWeights[rid] ?? 0, weight)
-        }
-        for (mid, weight) in archive.negativeFeedback.penalizedOwnerWeights {
-            mergedFeedback.penalizedOwnerWeights[mid] = max(mergedFeedback.penalizedOwnerWeights[mid] ?? 0, weight)
-        }
-        for (kw, weight) in archive.negativeFeedback.penalizedKeywordWeights {
-            mergedFeedback.penalizedKeywordWeights[kw] = max(mergedFeedback.penalizedKeywordWeights[kw] ?? 0, weight)
-        }
-        state.negativeFeedback = mergedFeedback
-
-        // Merge pinned regions and custom boosted keywords preserving existing order up to caps.
-        var mergedPins = state.userPreferences.pinnedRegionIDs
-        for regionID in archive.userPreferences.pinnedRegionIDs where !mergedPins.contains(regionID) {
-            mergedPins.append(regionID)
-        }
-        var mergedKeywords = state.userPreferences.boostedKeywords
-        for keyword in archive.userPreferences.boostedKeywords
-        where !mergedKeywords.contains(where: { $0.lowercased() == keyword.lowercased() })
-        {
-            mergedKeywords.append(keyword)
-        }
-        state.userPreferences = DailyPicksUserPreferences(
-            pinnedRegionIDs: mergedPins, boostedKeywords: mergedKeywords)
-
-        // Merge video tags.
-        for (bvid, tags) in archive.videoTagCache where !bvid.isEmpty && !tags.isEmpty {
-            state.videoTagCache[bvid] = tags
-        }
-        if state.videoTagCache.count > Self.maxCachedTagBVIDs {
-            let overflow = state.videoTagCache.count - Self.maxCachedTagBVIDs
-            for key in state.videoTagCache.keys.sorted().prefix(overflow) {
-                state.videoTagCache.removeValue(forKey: key)
+        mutateState { state in
+            // Merge negative feedback (dislikes + max weights).
+            var mergedFeedback = state.negativeFeedback
+            var seenDislikes = Set(mergedFeedback.dislikedBVIDs)
+            for bvid in archive.negativeFeedback.dislikedBVIDs where seenDislikes.insert(bvid).inserted {
+                mergedFeedback.dislikedBVIDs.append(bvid)
             }
-        }
-
-        // Merge stat snapshots retaining recent 7 days.
-        let statCutoff = now.addingTimeInterval(-Self.statSnapshotRetentionSeconds)
-        for (bvid, incomingSamples) in archive.statSnapshots {
-            let combined = ((state.statSnapshots[bvid] ?? []) + incomingSamples)
-                .filter { $0.capturedAt >= statCutoff }
-                .sorted { $0.capturedAt < $1.capturedAt }
-            if !combined.isEmpty {
-                state.statSnapshots[bvid] =
-                    combined.count > 4 ? ([combined[0]] + Array(combined.suffix(3))) : combined
+            if mergedFeedback.dislikedBVIDs.count > DailyPicksNegativeFeedback.maxDislikedBVIDs {
+                mergedFeedback.dislikedBVIDs = Array(
+                    mergedFeedback.dislikedBVIDs.prefix(DailyPicksNegativeFeedback.maxDislikedBVIDs))
             }
-        }
+            for (rid, weight) in archive.negativeFeedback.penalizedRegionWeights {
+                mergedFeedback.penalizedRegionWeights[rid] = max(
+                    mergedFeedback.penalizedRegionWeights[rid] ?? 0, weight)
+            }
+            for (mid, weight) in archive.negativeFeedback.penalizedOwnerWeights {
+                mergedFeedback.penalizedOwnerWeights[mid] = max(
+                    mergedFeedback.penalizedOwnerWeights[mid] ?? 0, weight)
+            }
+            for (kw, weight) in archive.negativeFeedback.penalizedKeywordWeights {
+                mergedFeedback.penalizedKeywordWeights[kw] = max(
+                    mergedFeedback.penalizedKeywordWeights[kw] ?? 0, weight)
+            }
+            state.negativeFeedback = mergedFeedback
 
-        // Merge 90-day history archive.
-        state.archivedHistorySignals = Self.mergeHistorySignals(
-            existing: state.archivedHistorySignals,
-            incoming: archive.archivedHistorySignals,
-            tagCache: state.videoTagCache,
-            now: now)
+            // Merge pinned regions and custom boosted keywords preserving existing order up to caps.
+            var mergedPins = state.userPreferences.pinnedRegionIDs
+            for regionID in archive.userPreferences.pinnedRegionIDs where !mergedPins.contains(regionID) {
+                mergedPins.append(regionID)
+            }
+            var mergedKeywords = state.userPreferences.boostedKeywords
+            for keyword in archive.userPreferences.boostedKeywords
+            where !mergedKeywords.contains(where: { $0.lowercased() == keyword.lowercased() })
+            {
+                mergedKeywords.append(keyword)
+            }
+            state.userPreferences = DailyPicksUserPreferences(
+                pinnedRegionIDs: mergedPins, boostedKeywords: mergedKeywords)
 
-        // Merge weekly reports keyed by (accountMID, weekKey).
-        var reportMap: [String: DailyPicksWeeklyReport] = [:]
-        for report in state.weeklyReports where !report.isInProgressPreview {
-            reportMap["\(report.accountMID ?? 0)|\(report.weekKey)"] = report
-        }
-        for report in archive.weeklyReports where !report.isInProgressPreview {
-            let key = "\(report.accountMID ?? 0)|\(report.weekKey)"
-            if let existing = reportMap[key] {
-                if report.generatedAt > existing.generatedAt || report.watchedVideoCount > existing.watchedVideoCount {
+            // Merge video tags.
+            for (bvid, tags) in archive.videoTagCache where !bvid.isEmpty && !tags.isEmpty {
+                state.videoTagCache[bvid] = tags
+            }
+            if state.videoTagCache.count > Self.maxCachedTagBVIDs {
+                let overflow = state.videoTagCache.count - Self.maxCachedTagBVIDs
+                for key in state.videoTagCache.keys.sorted().prefix(overflow) {
+                    state.videoTagCache.removeValue(forKey: key)
+                }
+            }
+
+            // Merge stat snapshots retaining recent 7 days.
+            let statCutoff = now.addingTimeInterval(-Self.statSnapshotRetentionSeconds)
+            for (bvid, incomingSamples) in archive.statSnapshots {
+                let combined = ((state.statSnapshots[bvid] ?? []) + incomingSamples)
+                    .filter { $0.capturedAt >= statCutoff }
+                    .sorted { $0.capturedAt < $1.capturedAt }
+                if !combined.isEmpty {
+                    state.statSnapshots[bvid] =
+                        combined.count > 4 ? ([combined[0]] + Array(combined.suffix(3))) : combined
+                }
+            }
+
+            // Merge 90-day history archive.
+            state.archivedHistorySignals = Self.mergeHistorySignals(
+                existing: state.archivedHistorySignals,
+                incoming: archive.archivedHistorySignals,
+                tagCache: state.videoTagCache,
+                now: now)
+
+            // Merge weekly reports keyed by (accountMID, weekKey).
+            var reportMap: [String: DailyPicksWeeklyReport] = [:]
+            for report in state.weeklyReports where !report.isInProgressPreview {
+                reportMap["\(report.accountMID ?? 0)|\(report.weekKey)"] = report
+            }
+            for report in archive.weeklyReports where !report.isInProgressPreview {
+                let key = "\(report.accountMID ?? 0)|\(report.weekKey)"
+                if let existing = reportMap[key] {
+                    if report.generatedAt > existing.generatedAt
+                        || report.watchedVideoCount > existing.watchedVideoCount
+                    {
+                        reportMap[key] = report
+                    }
+                } else {
                     reportMap[key] = report
                 }
-            } else {
-                reportMap[key] = report
             }
-        }
-        state.weeklyReports = reportMap.values.sorted { $0.startDate > $1.startDate }
-        if state.lastViewedWeeklyReportKey == nil {
-            state.lastViewedWeeklyReportKey = archive.lastViewedWeeklyReportKey
-        }
+            state.weeklyReports = reportMap.values.sorted { $0.startDate > $1.startDate }
+            if state.lastViewedWeeklyReportKey == nil {
+                state.lastViewedWeeklyReportKey = archive.lastViewedWeeklyReportKey
+            }
 
-        writeStateUnlocked(state)
-        return DailyPicksBackupImportSummary(
-            weeklyReportCount: state.weeklyReports.count,
-            historySignalCount: state.archivedHistorySignals.count,
-            snapshotBVIDCount: state.statSnapshots.count,
-            tagBVIDCount: state.videoTagCache.count,
-            negativeAdjustmentCount: state.negativeFeedback.totalAdjustmentCount)
+            let summary = DailyPicksBackupImportSummary(
+                weeklyReportCount: state.weeklyReports.count,
+                historySignalCount: state.archivedHistorySignals.count,
+                snapshotBVIDCount: state.statSnapshots.count,
+                tagBVIDCount: state.videoTagCache.count,
+                negativeAdjustmentCount: state.negativeFeedback.totalAdjustmentCount)
+            return (summary, true)
+        }
     }
 
     func save(
@@ -568,50 +609,44 @@ nonisolated final class DailyPicksDiskStore: @unchecked Sendable {
         statSnapshots: [String: [DailyPicksStatSample]]? = nil,
         videoTagCache: [String: [String]]? = nil
     ) {
-        lock.lock()
-        defer { lock.unlock() }
-        let existing = loadStateUnlocked()
-        var updatedDailyArchives = existing.archivedDailySnapshots
-        if let snapshot, !snapshot.isEmpty {
-            updatedDailyArchives = Self.upsertArchivedDailySnapshot(snapshot, into: updatedDailyArchives)
+        mutateState { existing in
+            var updatedDailyArchives = existing.archivedDailySnapshots
+            if let snapshot, !snapshot.isEmpty {
+                updatedDailyArchives = Self.upsertArchivedDailySnapshot(snapshot, into: updatedDailyArchives)
+            }
+            existing = DailyPicksPersistedState(
+                snapshot: snapshot,
+                poolCache: poolCache,
+                signalCache: signalCache ?? existing.signalCache,
+                negativeFeedback: negativeFeedback ?? existing.negativeFeedback,
+                userPreferences: userPreferences ?? existing.userPreferences,
+                statSnapshots: statSnapshots ?? existing.statSnapshots,
+                videoTagCache: videoTagCache ?? existing.videoTagCache,
+                archivedHistorySignals: existing.archivedHistorySignals,
+                weeklyReports: existing.weeklyReports,
+                lastViewedWeeklyReportKey: existing.lastViewedWeeklyReportKey,
+                archivedDailySnapshots: updatedDailyArchives)
+            return ((), true)
         }
-        let next = DailyPicksPersistedState(
-            snapshot: snapshot,
-            poolCache: poolCache,
-            signalCache: signalCache ?? existing.signalCache,
-            negativeFeedback: negativeFeedback ?? existing.negativeFeedback,
-            userPreferences: userPreferences ?? existing.userPreferences,
-            statSnapshots: statSnapshots ?? existing.statSnapshots,
-            videoTagCache: videoTagCache ?? existing.videoTagCache,
-            archivedHistorySignals: existing.archivedHistorySignals,
-            weeklyReports: existing.weeklyReports,
-            lastViewedWeeklyReportKey: existing.lastViewedWeeklyReportKey,
-            archivedDailySnapshots: updatedDailyArchives)
-        writeStateUnlocked(next)
     }
 
     func saveNegativeFeedback(_ feedback: DailyPicksNegativeFeedback) {
-        lock.lock()
-        defer { lock.unlock() }
-        var existing = loadStateUnlocked()
-        existing.negativeFeedback = feedback
-        writeStateUnlocked(existing)
+        mutateState { existing in
+            existing.negativeFeedback = feedback
+            return ((), true)
+        }
     }
 
     func saveUserPreferences(_ preferences: DailyPicksUserPreferences) {
-        lock.lock()
-        defer { lock.unlock() }
-        var existing = loadStateUnlocked()
-        existing.userPreferences = preferences
-        writeStateUnlocked(existing)
+        mutateState { existing in
+            existing.userPreferences = preferences
+            return ((), true)
+        }
     }
 
     func clearDailyCachesPreservingFeedback() {
-        lock.lock()
-        defer { lock.unlock() }
-        let existing = loadStateUnlocked()
-        writeStateUnlocked(
-            DailyPicksPersistedState(
+        mutateState { existing in
+            existing = DailyPicksPersistedState(
                 negativeFeedback: existing.negativeFeedback,
                 userPreferences: existing.userPreferences,
                 statSnapshots: existing.statSnapshots,
@@ -619,21 +654,26 @@ nonisolated final class DailyPicksDiskStore: @unchecked Sendable {
                 archivedHistorySignals: existing.archivedHistorySignals,
                 weeklyReports: existing.weeklyReports,
                 lastViewedWeeklyReportKey: existing.lastViewedWeeklyReportKey,
-                archivedDailySnapshots: existing.archivedDailySnapshots))
+                archivedDailySnapshots: existing.archivedDailySnapshots)
+            return ((), true)
+        }
     }
 
     func clearAll() {
-        lock.lock()
-        cachedState = DailyPicksPersistedState()
-        hasLoadedFromDisk = true
-        pendingDiskPayload = nil
-        stateRevision &+= 1
-        let revisionAtClear = stateRevision
+        let revisionAtClear = state.withLock { s -> UInt64 in
+            s.cachedState = DailyPicksPersistedState()
+            s.hasLoadedFromDisk = true
+            s.pendingDiskPayload = nil
+            s.stateRevision &+= 1
+            return s.stateRevision
+        }
         let url = stateFileURL
-        lock.unlock()
 
         if writesSynchronously {
-            try? FileManager.default.removeItem(at: url)
+            writeQueue.sync { [weak self] in
+                guard let self, self.currentRevision == revisionAtClear else { return }
+                try? FileManager.default.removeItem(at: url)
+            }
         } else {
             writeQueue.async { [weak self] in
                 guard let self, self.currentRevision == revisionAtClear else { return }
@@ -706,55 +746,48 @@ nonisolated final class DailyPicksDiskStore: @unchecked Sendable {
         return keptCurrent + others
     }
 
-    private func loadStateUnlocked() -> DailyPicksPersistedState {
-        if hasLoadedFromDisk {
-            return cachedState ?? DailyPicksPersistedState()
+    private func mutateState<T: Sendable>(
+        _ transform: @Sendable (inout DailyPicksPersistedState) -> (value: T, shouldWrite: Bool)
+    ) -> T {
+        _ = loadState()
+        let (value, shouldWrite, shouldSchedule) = state.withLock { s -> (T, Bool, Bool) in
+            var working = s.cachedState ?? DailyPicksPersistedState()
+            let (result, dirty) = transform(&working)
+            guard dirty else { return (result, false, false) }
+            s.cachedState = working
+            s.hasLoadedFromDisk = true
+            s.stateRevision &+= 1
+            s.pendingDiskPayload = working
+            if writesSynchronously {
+                return (result, true, false)
+            }
+            let schedule = !s.isFlushScheduled
+            if schedule {
+                s.isFlushScheduled = true
+            }
+            return (result, true, schedule)
         }
-        guard let data = try? Data(contentsOf: stateFileURL) else {
-            cachedState = DailyPicksPersistedState()
-            hasLoadedFromDisk = true
-            return cachedState ?? DailyPicksPersistedState()
-        }
-        _diskDecodeCount += 1
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .secondsSince1970
-        guard let decoded = try? decoder.decode(DailyPicksPersistedState.self, from: data),
-            decoded.schemaVersion >= 1,
-            decoded.schemaVersion <= DailyPicksPersistedState.currentSchemaVersion
-        else {
-            cachedState = DailyPicksPersistedState()
-            hasLoadedFromDisk = true
-            return cachedState ?? DailyPicksPersistedState()
-        }
-        cachedState = decoded
-        hasLoadedFromDisk = true
-        return decoded
-    }
-
-    private func writeStateUnlocked(_ payload: DailyPicksPersistedState) {
-        cachedState = payload
-        hasLoadedFromDisk = true
-        stateRevision &+= 1
-        if writesSynchronously {
-            pendingDiskPayload = nil
-            persistPayloadToDisk(payload)
-            return
-        }
-        pendingDiskPayload = payload
-        if !isFlushScheduled {
-            isFlushScheduled = true
-            writeQueue.asyncAfter(deadline: .now() + 0.15) { [weak self] in
-                self?.drainPendingDiskWrite()
+        if shouldWrite {
+            if writesSynchronously {
+                writeQueue.sync {
+                    drainPendingDiskWrite()
+                }
+            } else if shouldSchedule {
+                writeQueue.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+                    self?.drainPendingDiskWrite()
+                }
             }
         }
+        return value
     }
 
     private func drainPendingDiskWrite() {
-        lock.lock()
-        let payload = pendingDiskPayload
-        pendingDiskPayload = nil
-        isFlushScheduled = false
-        lock.unlock()
+        let payload = state.withLock { s -> DailyPicksPersistedState? in
+            let next = s.pendingDiskPayload
+            s.pendingDiskPayload = nil
+            s.isFlushScheduled = false
+            return next
+        }
         if let payload {
             persistPayloadToDisk(payload)
         }

@@ -7,6 +7,7 @@ import Network
 import OSLog
 import SwiftUI
 import UIKit
+import os
 
 nonisolated enum LocalHLSSessionPathRouter {
     static func baseURL(port: UInt16, sessionID: String) -> URL? {
@@ -1698,15 +1699,14 @@ struct HLSBridgeRenderedPlaylists: Sendable {
     let routes: [String: HLSProxyRoute]
 }
 
-nonisolated private final class HLSContinuationResumeGate: @unchecked Sendable {
-    private let lock = NSLock()
-    private var didResume = false
+nonisolated private final class HLSContinuationResumeGate: Sendable {
+    private let didResume = OSAllocatedUnfairLock(initialState: false)
     func claim() -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        guard !didResume else { return false }
-        didResume = true
-        return true
+        didResume.withLock { flag in
+            guard !flag else { return false }
+            flag = true
+            return true
+        }
     }
 }
 

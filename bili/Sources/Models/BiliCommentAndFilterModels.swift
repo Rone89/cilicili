@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 
 nonisolated struct CommentSubjectControl: Equatable, Hashable, Sendable {
@@ -1146,14 +1147,13 @@ nonisolated struct BiliCommentFilterPolicy: Equatable, Sendable {
             return comment.withReplies(filteredNested)
         }
     }
-    private static let regexCacheLock = NSLock()
-    private nonisolated(unsafe) static var compiledRegexCache: [String: NSRegularExpression?] = [:]
+    private static let compiledRegexCache = OSAllocatedUnfairLock<[String: NSRegularExpression?]>(uncheckedState: [:])
     private static func cachedRegex(forPattern pattern: String) -> NSRegularExpression? {
-        regexCacheLock.withLock {
-            if let cached = compiledRegexCache[pattern] { return cached }
+        compiledRegexCache.withLockUnchecked { cache in
+            if let cached = cache[pattern] { return cached }
             let compiled = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive])
-            if compiledRegexCache.count >= 128 { compiledRegexCache.removeAll(keepingCapacity: true) }
-            compiledRegexCache[pattern] = compiled
+            if cache.count >= 128 { cache.removeAll(keepingCapacity: true) }
+            cache[pattern] = compiled
             return compiled
         }
     }

@@ -1,5 +1,6 @@
 import Combine
 import Foundation
+import os
 
 nonisolated struct AppSemanticVersion: Comparable, Hashable, Sendable {
     let numbers: [Int]
@@ -213,23 +214,25 @@ nonisolated struct GitHubReleaseAPIResponse: Decodable, Sendable {
     }
 
     static func parseISO8601Date(_ raw: String) -> Date? {
-        isoFormatterLock.withLock {
-            if let date = fractionalISOFormatter.date(from: raw) { return date }
-            return standardISOFormatter.date(from: raw)
+        isoFormatterState.withLockUnchecked { state in
+            if let date = state.fractional.date(from: raw) { return date }
+            return state.standard.date(from: raw)
         }
     }
 
-    private static let isoFormatterLock = NSLock()
-    private nonisolated(unsafe) static let fractionalISOFormatter: ISO8601DateFormatter = {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return formatter
-    }()
-    private nonisolated(unsafe) static let standardISOFormatter: ISO8601DateFormatter = {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime]
-        return formatter
-    }()
+    private struct ISOFormatterState {
+        let fractional: ISO8601DateFormatter = {
+            let formatter = ISO8601DateFormatter()
+            formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            return formatter
+        }()
+        let standard: ISO8601DateFormatter = {
+            let formatter = ISO8601DateFormatter()
+            formatter.formatOptions = [.withInternetDateTime]
+            return formatter
+        }()
+    }
+    private static let isoFormatterState = OSAllocatedUnfairLock(uncheckedState: ISOFormatterState())
 }
 
 nonisolated enum GitHubWebReleaseParser {

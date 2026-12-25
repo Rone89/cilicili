@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import QuartzCore
+import os
 
 #if DEBUG
     import OSLog
@@ -486,11 +487,13 @@ private nonisolated func recoveryTraceEventLine(id: String, type: String, event:
 }
 
 #if DEBUG
-    nonisolated final class RecoveryTraceStore: @unchecked Sendable {
+    nonisolated final class RecoveryTraceStore: Sendable {
         static let shared = RecoveryTraceStore()
-        private let lock = NSLock()
-        private var records: [String: RecoveryTraceRecord] = [:]
-        private var order: [String] = []
+        private struct State: Sendable {
+            var records: [String: RecoveryTraceRecord] = [:]
+            var order: [String] = []
+        }
+        private let state = OSAllocatedUnfairLock(initialState: State())
         private let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "bili", category: "RecoveryTrace")
         init() {}
         func start(type: String, metricsID: String?, at: Double = CACurrentMediaTime(), fields: [String: String] = [:])
@@ -503,20 +506,20 @@ private nonisolated func recoveryTraceEventLine(id: String, type: String, event:
             let initialEventLine = record.events.last.map {
                 recoveryTraceEventLine(id: record.id, type: record.type, event: $0)
             }
-            lock.withLock {
-                records[id] = record
-                order.append(id)
-                while order.count > 80 { records[order.removeFirst()] = nil }
+            state.withLock { s in
+                s.records[id] = record
+                s.order.append(id)
+                while s.order.count > 80 { s.records[s.order.removeFirst()] = nil }
             }
             if let initialEventLine { logger.debug("\(initialEventLine, privacy: .public)") }
             return id
         }
         func event(_ id: String?, _ name: String, at: Double = CACurrentMediaTime(), fields: [String: String] = [:]) {
             guard let id else { return }
-            let (eventLine, summaryLine): (String?, String?) = lock.withLock {
-                guard var record = records[id] else { return (nil, nil) }
+            let (eventLine, summaryLine): (String?, String?) = state.withLock { s in
+                guard var record = s.records[id] else { return (nil, nil) }
                 record.record(name: name, at: at, fields: fields)
-                records[id] = record
+                s.records[id] = record
                 let line = recoveryTraceEventLine(
                     id: record.id, type: record.type, event: .init(name: name, at: at, fields: fields))
                 let summary = shouldLogSummary(for: record, eventName: name) ? record.summary : nil
@@ -525,9 +528,9 @@ private nonisolated func recoveryTraceEventLine(id: String, type: String, event:
             if let eventLine { logger.debug("\(eventLine, privacy: .public)") }
             if let summaryLine { logger.info("\(summaryLine, privacy: .public)") }
         }
-        func summary(_ id: String) -> String? { lock.withLock { records[id]?.summary } }
+        func summary(_ id: String) -> String? { state.withLock { $0.records[id]?.summary } }
         func exportText() -> String {
-            lock.withLock { order.compactMap { records[$0]?.exportText } }.joined(separator: "\n")
+            state.withLock { s in s.order.compactMap { s.records[$0]?.exportText } }.joined(separator: "\n")
         }
         private func shouldLogSummary(for record: RecoveryTraceRecord, eventName: String) -> Bool {
             (eventName == "firstNewFrame" && record.type == "manualResume")
@@ -537,7 +540,7 @@ private nonisolated func recoveryTraceEventLine(id: String, type: String, event:
     }
 #endif
 
-nonisolated final class RecoveryRangeScope: @unchecked Sendable {
+nonisolated final class RecoveryRangeScope: Sendable {
     #if DEBUG
         struct Identity: Hashable, Sendable {
             let resource, track: String
@@ -551,44 +554,46 @@ nonisolated final class RecoveryRangeScope: @unchecked Sendable {
             let target: Bool
             let sameWarmRange: String
         }
-        private struct ActiveRequest {
+        private struct ActiveRequest: Sendable {
             let ticket: Ticket
             var source: String
         }
-        private struct PendingEvent {
+        private struct PendingEvent: Sendable {
             let traceID, name: String
             let at: Double
             let fields: [String: String]
+        }
+        private struct State: Sendable {
+            var attachedTraceID: String?
+            var attachedTargets: [Identity] = []
+            var activeRequests: [String: ActiveRequest] = [:]
+            var activeRequestOrder: [String] = []
+            var connectionRequestIDs: [ObjectIdentifier: String] = [:]
+            var connectionOrder: [ObjectIdentifier] = []
+            var warmedIdentities: [Identity] = []
+            var terminalRequestIDs: Set<String> = []
+            var terminalRequestOrder: [String] = []
         }
         private static let maximumActiveRequestCount = 256
         private static let terminalEventNames: Set<String> = [
             "rangeComplete", "rangeFailed", "rangeCancelled", "rangeEnded"]
         private static let sourceEventNames: Set<String> = ["rangeSource", "rangeFirstByte", "rangeComplete"]
-        private let lock = NSLock()
-        private var attachedTraceID: String?
-        private var attachedTargets: [Identity] = []
-        private var activeRequests: [String: ActiveRequest] = [:]
-        private var activeRequestOrder: [String] = []
-        private var connectionRequestIDs: [ObjectIdentifier: String] = [:]
-        private var connectionOrder: [ObjectIdentifier] = []
-        private var warmedIdentities: [Identity] = []
-        private var terminalRequestIDs: Set<String> = []
-        private var terminalRequestOrder: [String] = []
+        private let state = OSAllocatedUnfairLock(initialState: State())
         init() {}
         nonisolated static func identity(url: URL, track: String, range: HTTPByteRange) -> Identity {
             Identity(resource: recoveryTraceSHA256Hex(url.absoluteString), track: track, start: range.start,
                 length: range.length, host: sanitizedHost(url.host))
         }
         nonisolated func attach(traceID: String, targets: [Identity], at: Double = CACurrentMediaTime()) {
-            let oldRequestCount: Int? = lock.withLock {
-                if attachedTraceID == traceID {
-                    attachedTargets = targets
+            let oldRequestCount: Int? = state.withLock { s in
+                if s.attachedTraceID == traceID {
+                    s.attachedTargets = targets
                     return nil
                 }
-                let oldCount = activeRequests.values.filter { $0.ticket.traceID != traceID }.count
-                attachedTraceID = traceID
-                attachedTargets = targets
-                warmedIdentities.removeAll(keepingCapacity: true)
+                let oldCount = s.activeRequests.values.filter { $0.ticket.traceID != traceID }.count
+                s.attachedTraceID = traceID
+                s.attachedTargets = targets
+                s.warmedIdentities.removeAll(keepingCapacity: true)
                 return oldCount
             }
             guard let oldRequestCount, !traceID.isEmpty else { return }
@@ -598,33 +603,33 @@ nonisolated final class RecoveryRangeScope: @unchecked Sendable {
                     "oldRequestCount": String(oldRequestCount), ])
         }
         nonisolated func detach(traceID: String?) {
-            lock.withLock {
-                guard attachedTraceID == traceID else { return }
-                attachedTraceID = nil
-                attachedTargets.removeAll(keepingCapacity: true)
-                warmedIdentities.removeAll(keepingCapacity: true)
+            state.withLock { s in
+                guard s.attachedTraceID == traceID else { return }
+                s.attachedTraceID = nil
+                s.attachedTargets.removeAll(keepingCapacity: true)
+                s.warmedIdentities.removeAll(keepingCapacity: true)
             }
         }
         nonisolated func begin(identity: Identity, origin: String, traceID: String? = nil,
             at: Double = CACurrentMediaTime()) -> Ticket? {
-            let result: (ticket: Ticket, fields: [String: String]?) = lock.withLock {
-                let selectedTraceID = traceID ?? attachedTraceID ?? ""
-                let usesAttached = traceID == nil || traceID == attachedTraceID
-                let isTarget = usesAttached && attachedTargets.contains { Self.matchesTarget(identity, target: $0) }
-                let sameWarmRange = !usesAttached ? "unknown" : warmedIdentities.contains(identity)
-                        ? "true" : (warmedIdentities.contains { $0.track == identity.track } ? "false" : "unknown")
+            let result: (ticket: Ticket, fields: [String: String]?) = state.withLock { s in
+                let selectedTraceID = traceID ?? s.attachedTraceID ?? ""
+                let usesAttached = traceID == nil || traceID == s.attachedTraceID
+                let isTarget = usesAttached && s.attachedTargets.contains { Self.matchesTarget(identity, target: $0) }
+                let sameWarmRange = !usesAttached ? "unknown" : s.warmedIdentities.contains(identity)
+                        ? "true" : (s.warmedIdentities.contains { $0.track == identity.track } ? "false" : "unknown")
                 let ticket = Ticket(traceID: selectedTraceID, requestID: UUID().uuidString, identity: identity,
                     origin: origin, target: isTarget, sameWarmRange: sameWarmRange)
-                activeRequests[ticket.requestID] = ActiveRequest(ticket: ticket, source: "unknown")
-                activeRequestOrder.append(ticket.requestID)
-                while activeRequestOrder.count > Self.maximumActiveRequestCount {
-                    let requestID = activeRequestOrder.removeFirst()
-                    activeRequests[requestID] = nil
-                    removeConnections(for: requestID)
+                s.activeRequests[ticket.requestID] = ActiveRequest(ticket: ticket, source: "unknown")
+                s.activeRequestOrder.append(ticket.requestID)
+                while s.activeRequestOrder.count > Self.maximumActiveRequestCount {
+                    let requestID = s.activeRequestOrder.removeFirst()
+                    s.activeRequests[requestID] = nil
+                    removeConnections(for: requestID, from: &s)
                 }
-                if usesAttached, traceID != nil, !selectedTraceID.isEmpty, !warmedIdentities.contains(identity) {
-                    warmedIdentities.append(identity)
-                    while warmedIdentities.count > Self.maximumActiveRequestCount { warmedIdentities.removeFirst() }
+                if usesAttached, traceID != nil, !selectedTraceID.isEmpty, !s.warmedIdentities.contains(identity) {
+                    s.warmedIdentities.append(identity)
+                    while s.warmedIdentities.count > Self.maximumActiveRequestCount { s.warmedIdentities.removeFirst() }
                 }
                 let fields = fields(for: ticket, source: "unknown", warmJoinConfirmed: "unknown")
                 return (ticket, selectedTraceID.isEmpty ? nil : fields)
@@ -635,27 +640,27 @@ nonisolated final class RecoveryRangeScope: @unchecked Sendable {
             return result.ticket
         }
         nonisolated func ticket(for requestID: String?) -> Ticket? {
-            requestID.flatMap { id in lock.withLock { activeRequests[id]?.ticket } }
+            requestID.flatMap { id in state.withLock { $0.activeRequests[id]?.ticket } }
         }
         nonisolated func associateConnection(_ connectionID: ObjectIdentifier, requestID: String?) {
-            lock.withLock {
+            state.withLock { s in
                 guard let requestID else {
-                    connectionRequestIDs[connectionID] = nil
-                    connectionOrder.removeAll { $0 == connectionID }
+                    s.connectionRequestIDs[connectionID] = nil
+                    s.connectionOrder.removeAll { $0 == connectionID }
                     return
                 }
-                if connectionRequestIDs[connectionID] == nil { connectionOrder.append(connectionID) }
-                connectionRequestIDs[connectionID] = requestID
-                while connectionOrder.count > Self.maximumActiveRequestCount {
-                    connectionRequestIDs[connectionOrder.removeFirst()] = nil
+                if s.connectionRequestIDs[connectionID] == nil { s.connectionOrder.append(connectionID) }
+                s.connectionRequestIDs[connectionID] = requestID
+                while s.connectionOrder.count > Self.maximumActiveRequestCount {
+                    s.connectionRequestIDs[s.connectionOrder.removeFirst()] = nil
                 }
             }
         }
         nonisolated func connectionClosed(_ connectionID: ObjectIdentifier) {
-            let pendingEvent: PendingEvent? = lock.withLock {
-                guard let requestID = connectionRequestIDs.removeValue(forKey: connectionID) else { return nil }
-                connectionOrder.removeAll { $0 == connectionID }
-                guard let activeRequest = activeRequests[requestID], !activeRequest.ticket.traceID.isEmpty else {
+            let pendingEvent: PendingEvent? = state.withLock { s in
+                guard let requestID = s.connectionRequestIDs.removeValue(forKey: connectionID) else { return nil }
+                s.connectionOrder.removeAll { $0 == connectionID }
+                guard let activeRequest = s.activeRequests[requestID], !activeRequest.ticket.traceID.isEmpty else {
                     return nil
                 }
                 return PendingEvent(traceID: activeRequest.ticket.traceID, name: "localConnectionClosed",
@@ -669,11 +674,11 @@ nonisolated final class RecoveryRangeScope: @unchecked Sendable {
         nonisolated func event(_ ticket: Ticket?, _ name: String, source: String? = nil, bytes: Int? = nil,
             host: String? = nil, at: Double = CACurrentMediaTime()) {
             guard let ticket else { return }
-            let pendingEvents: [PendingEvent] = lock.withLock {
+            let pendingEvents: [PendingEvent] = state.withLock { s in
                 let isTerminal = Self.terminalEventNames.contains(name)
-                guard !isTerminal || !terminalRequestIDs.contains(ticket.requestID) else { return [] }
+                guard !isTerminal || !s.terminalRequestIDs.contains(ticket.requestID) else { return [] }
                 var effectiveSource = source
-                if var activeRequest = activeRequests[ticket.requestID] {
+                if var activeRequest = s.activeRequests[ticket.requestID] {
                     if effectiveSource == nil, Self.sourceEventNames.contains(name) || isTerminal {
                         effectiveSource = activeRequest.source
                     }
@@ -681,20 +686,20 @@ nonisolated final class RecoveryRangeScope: @unchecked Sendable {
                         activeRequest.source = source
                         effectiveSource = source
                     }
-                    activeRequests[ticket.requestID] = activeRequest
+                    s.activeRequests[ticket.requestID] = activeRequest
                 } else if Self.sourceEventNames.contains(name) || isTerminal {
                     effectiveSource = effectiveSource ?? "unknown"
                 }
                 if isTerminal {
-                    if terminalRequestIDs.insert(ticket.requestID).inserted {
-                        terminalRequestOrder.append(ticket.requestID)
-                        while terminalRequestOrder.count > Self.maximumActiveRequestCount {
-                            terminalRequestIDs.remove(terminalRequestOrder.removeFirst())
+                    if s.terminalRequestIDs.insert(ticket.requestID).inserted {
+                        s.terminalRequestOrder.append(ticket.requestID)
+                        while s.terminalRequestOrder.count > Self.maximumActiveRequestCount {
+                            s.terminalRequestIDs.remove(s.terminalRequestOrder.removeFirst())
                         }
                     }
-                    activeRequests[ticket.requestID] = nil
-                    activeRequestOrder.removeAll { $0 == ticket.requestID }
-                    removeConnections(for: ticket.requestID)
+                    s.activeRequests[ticket.requestID] = nil
+                    s.activeRequestOrder.removeAll { $0 == ticket.requestID }
+                    removeConnections(for: ticket.requestID, from: &s)
                 }
                 var fields = fields(for: ticket, source: effectiveSource,
                     warmJoinConfirmed: ticket.sameWarmRange == "true" ? "unknown" : nil)
@@ -705,7 +710,7 @@ nonisolated final class RecoveryRangeScope: @unchecked Sendable {
                 if !ticket.traceID.isEmpty {
                     events.append(PendingEvent(traceID: ticket.traceID, name: name, at: at, fields: fields))
                 }
-                if isTerminal, let currentTraceID = attachedTraceID, !currentTraceID.isEmpty,
+                if isTerminal, let currentTraceID = s.attachedTraceID, !currentTraceID.isEmpty,
                     currentTraceID != ticket.traceID, ["rangeComplete", "rangeFailed", "rangeCancelled"].contains(name)
                 {
                     let oldName = name == "rangeComplete"
@@ -718,11 +723,11 @@ nonisolated final class RecoveryRangeScope: @unchecked Sendable {
                 RecoveryTraceStore.shared.event(item.traceID, item.name, at: item.at, fields: item.fields)
             }
         }
-        nonisolated var activeRequestCount: Int { lock.withLock { activeRequests.count } }
-        private func removeConnections(for requestID: String) {
-            for (connectionID, mapped) in connectionRequestIDs where mapped == requestID {
-                connectionRequestIDs[connectionID] = nil
-                connectionOrder.removeAll { $0 == connectionID }
+        nonisolated var activeRequestCount: Int { state.withLock { $0.activeRequests.count } }
+        private func removeConnections(for requestID: String, from s: inout State) {
+            for (connectionID, mapped) in s.connectionRequestIDs where mapped == requestID {
+                s.connectionRequestIDs[connectionID] = nil
+                s.connectionOrder.removeAll { $0 == connectionID }
             }
         }
         private static func matchesTarget(_ identity: Identity, target: Identity) -> Bool {

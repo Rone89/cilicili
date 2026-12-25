@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 @MainActor final class AccountMessageService {
     private let apiBaseURL = URL(string: "https://api.bilibili.com")!
@@ -616,20 +617,22 @@ private nonisolated struct DeleteSystemNotificationBody: Encodable {
 }
 
 nonisolated private enum AccountMessageDateParsingCache {
-    private static let lock = NSLock()
-    nonisolated(unsafe) private static let isoFormatter = ISO8601DateFormatter()
-    private static let formatters: [DateFormatter] = ["yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd HH:mm", "yyyy/MM/dd HH:mm:ss"]
-        .map { format in
-            let formatter = DateFormatter()
-            formatter.locale = Locale(identifier: "zh_CN")
-            formatter.timeZone = .autoupdatingCurrent
-            formatter.dateFormat = format
-            return formatter
-        }
+    private struct State {
+        let isoFormatter = ISO8601DateFormatter()
+        let formatters: [DateFormatter] = ["yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd HH:mm", "yyyy/MM/dd HH:mm:ss"]
+            .map { format in
+                let formatter = DateFormatter()
+                formatter.locale = Locale(identifier: "zh_CN")
+                formatter.timeZone = .autoupdatingCurrent
+                formatter.dateFormat = format
+                return formatter
+            }
+    }
+    private static let state = OSAllocatedUnfairLock(uncheckedState: State())
     static func parse(_ timeText: String) -> Date? {
-        lock.withLock {
-            if let date = isoFormatter.date(from: timeText) { return date }
-            for formatter in formatters { if let date = formatter.date(from: timeText) { return date } }
+        state.withLockUnchecked { s in
+            if let date = s.isoFormatter.date(from: timeText) { return date }
+            for formatter in s.formatters { if let date = formatter.date(from: timeText) { return date } }
             return nil
         }
     }

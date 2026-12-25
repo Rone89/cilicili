@@ -1,6 +1,7 @@
 import Foundation
 import SwiftUI
 import UIKit
+import os
 
 enum AppLiquidGlassStylePreference: String, CaseIterable, Identifiable {
     case current
@@ -308,14 +309,16 @@ struct DetailToolbarFollowButton: View {
 }
 
 nonisolated enum BiliFormatters {
-    private static let calendarLock = NSLock()
-    private static let gregorianCalendar: Calendar = {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = .autoupdatingCurrent
-        return calendar
-    }()
-    private nonisolated(unsafe) static var cachedCurrentYear: Int?
-    private nonisolated(unsafe) static var cachedCurrentYearTimestamp: TimeInterval = -.infinity
+    private struct CalendarState: Sendable {
+        let calendar: Calendar = {
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = .autoupdatingCurrent
+            return calendar
+        }()
+        var cachedCurrentYear: Int?
+        var cachedCurrentYearTimestamp: TimeInterval = -.infinity
+    }
+    private static let calendarState = OSAllocatedUnfairLock(initialState: CalendarState())
     private static let twoDigitTable: [String] = (0..<60).map { $0 < 10 ? "0\($0)" : "\($0)" }
     private static let hexDigits: [UInt8] = Array("0123456789abcdef".utf8)
     static func lowercaseHex<B: ContiguousBytes>(_ bytes: B) -> String {
@@ -433,8 +436,8 @@ nonisolated enum BiliFormatters {
     }
     static func accountMessageDateTime(_ date: Date?) -> String? {
         guard let date else { return nil }
-        let comps = calendarLock.withLock {
-            gregorianCalendar.dateComponents([.year, .month, .day, .hour, .minute], from: date)
+        let comps = calendarState.withLock { state in
+            state.calendar.dateComponents([.year, .month, .day, .hour, .minute], from: date)
         }
         guard let y = comps.year, let m = comps.month, let d = comps.day, let h = comps.hour, let min = comps.minute
         else { return nil }
@@ -442,15 +445,15 @@ nonisolated enum BiliFormatters {
     }
     private static func formatDate(_ date: Date, relativeTo now: Date) -> String {
         let nowReference = now.timeIntervalSinceReferenceDate
-        let (comps, nowYear) = calendarLock.withLock {
-            let comps = gregorianCalendar.dateComponents([.year, .month, .day], from: date)
+        let (comps, nowYear) = calendarState.withLock { state in
+            let comps = state.calendar.dateComponents([.year, .month, .day], from: date)
             let currentYear: Int
-            if let cachedCurrentYear, abs(nowReference - cachedCurrentYearTimestamp) < 60 {
-                currentYear = cachedCurrentYear
+            if let cached = state.cachedCurrentYear, abs(nowReference - state.cachedCurrentYearTimestamp) < 60 {
+                currentYear = cached
             } else {
-                let resolved = gregorianCalendar.component(.year, from: now)
-                cachedCurrentYear = resolved
-                cachedCurrentYearTimestamp = nowReference
+                let resolved = state.calendar.component(.year, from: now)
+                state.cachedCurrentYear = resolved
+                state.cachedCurrentYearTimestamp = nowReference
                 currentYear = resolved
             }
             return (comps, currentYear)

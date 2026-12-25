@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 enum PlaybackCDNProbeRefreshPolicy: String, CaseIterable, Identifiable, Codable, Sendable {
     case interval, appLaunch
@@ -483,29 +484,32 @@ extension String {
     }
 }
 
-nonisolated final class PlaybackURLPreferenceStore: @unchecked Sendable {
+nonisolated final class PlaybackURLPreferenceStore: Sendable {
     static let shared = PlaybackURLPreferenceStore()
-    private let lock = NSLock()
+    private struct State: Sendable {
+        var scores: [String: HostScore] = [:]
+        var hasLoadedStore = false
+        var persistDirty = false
+        var isPersistScheduled = false
+    }
+    private let state = OSAllocatedUnfairLock(initialState: State())
     private let ttl: TimeInterval = 24 * 60 * 60
     private let maxScoreCount = 256
     private let storeURL = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("PlaybackURLPreferenceScores.json")
-    private var scores: [String: HostScore] = [:]
-    private var hasLoadedStore = false
-    private var persistTask: Task<Void, Never>?
-    private var persistDirty = false
     private init() {}
     func orderedURLs(_ urls: [URL]) -> [URL] {
         let urls = urls.removingDuplicates()
         guard urls.count > 1 else { return urls }
         loadStoreIfNeeded()
-        let (scoredURLs, shouldDemotePrimary) = lock.withLock {
+        let (scoredURLs, shouldDemotePrimary) = state.withLock { s in
             let scored = urls.enumerated().map { index, url -> (index: Int, url: URL, score: Double?) in
-                guard let host = url.host, let score = scores[scoreKey(for: host)], score.isUsefulForAutomaticOrdering
+                guard let host = url.host, let score = s.scores[scoreKey(for: host)],
+                    score.isUsefulForAutomaticOrdering
                 else { return (index, url, nil) }
                 return (index, url, score.rankScore)
             }
-            let demote = urls.first?.host.flatMap { scores[scoreKey(for: $0)] }?.shouldDemoteInAutomaticOrdering == true
+            let demote = urls.first?.host.flatMap { s.scores[scoreKey(for: $0)] }?.shouldDemoteInAutomaticOrdering == true
             return (scored, demote)
         }
         guard scoredURLs.filter({ $0.score != nil }).count >= 2 || shouldDemotePrimary else { return urls }
@@ -553,9 +557,9 @@ nonisolated final class PlaybackURLPreferenceStore: @unchecked Sendable {
     func rankedSnapshots(limit: Int = 8, currentNetworkOnly: Bool = true) -> [PlaybackURLPreferenceSnapshot] {
         loadStoreIfNeeded()
         let currentNetworkKey = PlaybackEnvironment.current.networkClass.rawValue
-        let snapshots = lock.withLock { () -> [PlaybackURLPreferenceSnapshot] in
-            trimExpiredLocked()
-            return scores.compactMap { key, score in
+        let snapshots = state.withLock { s -> [PlaybackURLPreferenceSnapshot] in
+            trimExpiredLocked(&s.scores)
+            return s.scores.compactMap { key, score in
                 guard let snapshot = snapshot(for: key, score: score),
                     !currentNetworkOnly || snapshot.networkKey == currentNetworkKey
                 else { return nil }
@@ -574,19 +578,19 @@ nonisolated final class PlaybackURLPreferenceStore: @unchecked Sendable {
     func snapshot(forHost host: String) -> PlaybackURLPreferenceSnapshot? {
         loadStoreIfNeeded()
         let key = scoreKey(for: host)
-        return lock.withLock { scores[key].flatMap { snapshot(for: key, score: $0) } }
+        return state.withLock { $0.scores[key].flatMap { snapshot(for: key, score: $0) } }
     }
     private func mutateScore(host: String, networkClass: PlaybackEnvironment.NetworkClass,
-        update: (inout HostScore) -> Void) {
+        update: @Sendable (inout HostScore) -> Void) {
         loadStoreIfNeeded()
-        lock.withLock {
+        state.withLock { s in
             let key = "\(networkClass.rawValue)|\(host.lowercased())"
-            var score = scores[key] ?? HostScore()
+            var score = s.scores[key] ?? HostScore()
             update(&score)
-            scores[key] = score
-            trimExpiredLocked()
-            trimIfNeededLocked()
-            persistDirty = true
+            s.scores[key] = score
+            trimExpiredLocked(&s.scores)
+            trimIfNeededLocked(&s.scores)
+            s.persistDirty = true
         }
         schedulePersist()
     }
@@ -604,46 +608,52 @@ nonisolated final class PlaybackURLPreferenceStore: @unchecked Sendable {
             failureCount: score.failureCount, lastUpdatedAt: score.date, rankScore: score.rankScore)
     }
     private func loadStoreIfNeeded() {
-        let shouldLoad = lock.withLock {
-            guard !hasLoadedStore else { return false }
-            hasLoadedStore = true
+        let shouldLoad = state.withLock { s in
+            guard !s.hasLoadedStore else { return false }
+            s.hasLoadedStore = true
             return true
         }
         guard shouldLoad else { return }
         let persisted = (try? Data(contentsOf: storeURL))
             .flatMap { try? JSONDecoder.bili.decode([String: HostScore].self, from: $0) } ?? [:]
-        lock.withLock {
-            scores = persisted
-            trimExpiredLocked()
-            trimIfNeededLocked()
+        state.withLock { s in
+            for (key, value) in persisted where s.scores[key] == nil {
+                s.scores[key] = value
+            }
+            trimExpiredLocked(&s.scores)
+            trimIfNeededLocked(&s.scores)
         }
     }
     private func schedulePersist() {
-        guard lock.withLock({ persistTask == nil }) else { return }
+        let shouldSchedule = state.withLock { s -> Bool in
+            guard !s.isPersistScheduled else { return false }
+            s.isPersistScheduled = true
+            return true
+        }
+        guard shouldSchedule else { return }
         let store = self
         let storeURL = storeURL
-        let task = Task.detached(priority: .utility) {
+        Task.detached(priority: .utility) {
             try? await Task.sleep(nanoseconds: 700_000_000)
-            let snapshot = store.lock.withLock { () -> [String: HostScore] in
-                store.persistDirty = false
-                return store.scores
+            let snapshot = store.state.withLock { s -> [String: HostScore] in
+                s.persistDirty = false
+                return s.scores
             }
             try? FileManager.default.createDirectory(
                 at: storeURL.deletingLastPathComponent(), withIntermediateDirectories: true)
             try? JSONEncoder.bili.encode(snapshot).write(to: storeURL, options: .atomic)
-            let reschedule = store.lock.withLock { () -> Bool in
-                store.persistTask = nil
-                return store.persistDirty
+            let reschedule = store.state.withLock { s -> Bool in
+                s.isPersistScheduled = false
+                return s.persistDirty
             }
             if reschedule { store.schedulePersist() }
         }
-        lock.withLock { persistTask = task }
     }
-    private func trimExpiredLocked() {
+    private func trimExpiredLocked(_ scores: inout [String: HostScore]) {
         let expiry = Date().addingTimeInterval(-ttl)
         scores = scores.filter { $0.value.date >= expiry }
     }
-    private func trimIfNeededLocked() {
+    private func trimIfNeededLocked(_ scores: inout [String: HostScore]) {
         guard scores.count > maxScoreCount else { return }
         let keptKeys = Set(scores.sorted { $0.value.date > $1.value.date }.prefix(maxScoreCount).map(\.key))
         scores = scores.filter { keptKeys.contains($0.key) }

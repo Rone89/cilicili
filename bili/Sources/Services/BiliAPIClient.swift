@@ -3,6 +3,7 @@ import Foundation
 import OSLog
 import QuartzCore
 import Security
+import os
 
 nonisolated enum BiliAPIError: LocalizedError, Sendable {
     case invalidURL, emptyData, missingPayload, missingSESSDATA, missingCSRF, emptyPlayURL
@@ -408,15 +409,17 @@ actor BiliAPIClientState {
     }
 }
 
-nonisolated final class PendingTaskWaiter<Value: Sendable>: @unchecked Sendable {
-    private let lock = NSLock()
-    private var continuation: CheckedContinuation<Value, Error>?
-    private var result: Result<Value, Error>?
+nonisolated final class PendingTaskWaiter<Value: Sendable>: Sendable {
+    private struct State: Sendable {
+        var continuation: CheckedContinuation<Value, Error>?
+        var result: Result<Value, Error>?
+    }
+    private let state = OSAllocatedUnfairLock(initialState: State())
     func value() async throws -> Value {
         try await withCheckedThrowingContinuation { continuation in
-            let existing: Result<Value, Error>? = lock.withLock {
-                if let result { return result }
-                self.continuation = continuation
+            let existing: Result<Value, Error>? = state.withLock { s in
+                if let result = s.result { return result }
+                s.continuation = continuation
                 return nil
             }
             if let existing { continuation.resume(with: existing) }
@@ -425,11 +428,11 @@ nonisolated final class PendingTaskWaiter<Value: Sendable>: @unchecked Sendable 
     func succeed(_ value: Value) { complete(.success(value)) }
     func fail(_ error: Error) { complete(.failure(error)) }
     private func complete(_ result: Result<Value, Error>) {
-        let continuation: CheckedContinuation<Value, Error>? = lock.withLock {
-            guard self.result == nil else { return nil }
-            self.result = result
-            defer { self.continuation = nil }
-            return self.continuation
+        let continuation: CheckedContinuation<Value, Error>? = state.withLock { s in
+            guard s.result == nil else { return nil }
+            s.result = result
+            defer { s.continuation = nil }
+            return s.continuation
         }
         continuation?.resume(with: result)
     }

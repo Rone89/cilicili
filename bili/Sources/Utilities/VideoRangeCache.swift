@@ -9,50 +9,48 @@ import os
 
 nonisolated enum VideoRangeFetchLeaseError: Error, Equatable, Sendable { case invalidSlice(offset: Int, length: Int?) }
 
-nonisolated private final class VideoRangeFetchWaiter: @unchecked Sendable {
-    enum State { case prepared, waiting, cancelled, finished }
-    let id = UUID()
+nonisolated private struct VideoRangeFetchWaiterEntry: Sendable {
+    enum State: Sendable { case prepared, waiting, cancelled, finished }
     let leaseID: UUID
     let offset: Int
     let length: Int?
     var state: State = .prepared
     var continuation: CheckedContinuation<Data, Error>?
-    var resolvedResult: Result<Data, Error>?
-    init(leaseID: UUID, offset: Int, length: Int?) {
-        self.leaseID = leaseID
-        self.offset = offset
-        self.length = length
-    }
 }
 
-nonisolated final class VideoRangeSharedFetch: @unchecked Sendable {
+nonisolated final class VideoRangeSharedFetch: Sendable {
     private typealias Completion = @Sendable (Result<Data, Error>) async -> Void
-    private let lock = NSLock()
+    private struct State: Sendable {
+        var registeredLeases = Set<UUID>()
+        var waiters: [UUID: VideoRangeFetchWaiterEntry] = [:]
+        var publishedResult: Result<Data, Error>?
+        var isFinishing = false
+        var startWasCalled = false
+        var cancellationRequested = false
+        var producerTask: Task<Void, Never>?
+        var completionHandler: Completion?
+    }
     private let hasExternalOwner: Bool
-    private var registeredLeases = Set<UUID>()
-    private var waiters: [UUID: VideoRangeFetchWaiter] = [:]
-    private var publishedResult: Result<Data, Error>?
-    private var isFinishing = false, startWasCalled = false, cancellationRequested = false
-    private var producerTask: Task<Void, Never>?
-    private var completionHandler: Completion?
+    private let state = OSAllocatedUnfairLock(initialState: State())
     init(hasExternalOwner: Bool = false) { self.hasExternalOwner = hasExternalOwner }
     var isJoinable: Bool {
-        lock.withLock {
-            publishedResult == nil && !cancellationRequested && (hasExternalOwner || !registeredLeases.isEmpty)
+        state.withLock { s in
+            s.publishedResult == nil && !s.cancellationRequested && (hasExternalOwner || !s.registeredLeases.isEmpty)
         }
     }
     func makeLease(offset: Int = 0, length: Int? = nil) -> VideoRangeFetchLease {
         let leaseID = UUID()
-        lock.withLock { if publishedResult == nil, !cancellationRequested { registeredLeases.insert(leaseID) } }
+        state.withLock { s in
+            if s.publishedResult == nil, !s.cancellationRequested { s.registeredLeases.insert(leaseID) }
+        }
         return VideoRangeFetchLease(fetch: self, leaseID: leaseID, offset: offset, length: length)
     }
     func joinLease(offset: Int = 0, length: Int? = nil) -> VideoRangeFetchLease? {
         let leaseID = UUID()
-        let joined = lock.withLock { () -> Bool in
-            guard publishedResult == nil, !cancellationRequested, hasExternalOwner || !registeredLeases.isEmpty else {
-                return false
-            }
-            registeredLeases.insert(leaseID)
+        let joined = state.withLock { s -> Bool in
+            guard s.publishedResult == nil, !s.cancellationRequested, hasExternalOwner || !s.registeredLeases.isEmpty
+            else { return false }
+            s.registeredLeases.insert(leaseID)
             return true
         }
         return joined ? VideoRangeFetchLease(fetch: self, leaseID: leaseID, offset: offset, length: length) : nil
@@ -65,17 +63,17 @@ nonisolated final class VideoRangeSharedFetch: @unchecked Sendable {
             case cancelImmediately
             case runLoader
         }
-        let action: StartAction = lock.withLock {
-            guard !startWasCalled else { return .alreadyStarted }
-            startWasCalled = true
-            completionHandler = onComplete
-            if let publishedResult, let callback = completionHandler {
-                completionHandler = nil
+        let action: StartAction = state.withLock { s in
+            guard !s.startWasCalled else { return .alreadyStarted }
+            s.startWasCalled = true
+            s.completionHandler = onComplete
+            if let publishedResult = s.publishedResult, let callback = s.completionHandler {
+                s.completionHandler = nil
                 return .scheduleCallback(callback, publishedResult)
             }
-            if !cancellationRequested {
-                if hasExternalOwner || !registeredLeases.isEmpty { return .runLoader }
-                cancellationRequested = true
+            if !s.cancellationRequested {
+                if hasExternalOwner || !s.registeredLeases.isEmpty { return .runLoader }
+                s.cancellationRequested = true
             }
             return .cancelImmediately
         }
@@ -95,13 +93,13 @@ nonisolated final class VideoRangeSharedFetch: @unchecked Sendable {
             do { result = .success(try await loader()) } catch { result = .failure(error) }
             self.beginCompletion(result)
         }
-        let attached = lock.withLock { () -> Bool in
-            if publishedResult == nil, !isFinishing, !cancellationRequested,
-                hasExternalOwner || !registeredLeases.isEmpty {
-                producerTask = task
+        let attached = state.withLock { s -> Bool in
+            if s.publishedResult == nil, !s.isFinishing, !s.cancellationRequested,
+                hasExternalOwner || !s.registeredLeases.isEmpty {
+                s.producerTask = task
                 return true
             }
-            if publishedResult == nil, !isFinishing { cancellationRequested = true }
+            if s.publishedResult == nil, !s.isFinishing { s.cancellationRequested = true }
             return false
         }
         guard !attached else { return }
@@ -110,29 +108,29 @@ nonisolated final class VideoRangeSharedFetch: @unchecked Sendable {
     }
     func complete(_ result: Result<Data, Error>) { beginCompletion(result) }
     func cancel() {
-        let task: (Bool, Task<Void, Never>?) = lock.withLock {
-            guard publishedResult == nil, !isFinishing else { return (false, nil) }
-            cancellationRequested = true
-            return (true, producerTask)
+        let task: (Bool, Task<Void, Never>?) = state.withLock { s in
+            guard s.publishedResult == nil, !s.isFinishing else { return (false, nil) }
+            s.cancellationRequested = true
+            return (true, s.producerTask)
         }
         guard task.0 else { return }
         task.1?.cancel()
         beginCompletion(.failure(CancellationError()))
     }
     private func shouldRunProducer() -> Bool {
-        lock.withLock {
-            publishedResult == nil && !isFinishing && !cancellationRequested
-                && (hasExternalOwner || !registeredLeases.isEmpty)
+        state.withLock { s in
+            s.publishedResult == nil && !s.isFinishing && !s.cancellationRequested
+                && (hasExternalOwner || !s.registeredLeases.isEmpty)
         }
     }
     private func beginCompletion(_ proposedResult: Result<Data, Error>) {
-        let outcome: (Bool, Result<Data, Error>, Completion?) = lock.withLock {
-            guard publishedResult == nil, !isFinishing else { return (false, proposedResult, nil) }
-            let finalResult = cancellationRequested ? .failure(CancellationError()) : proposedResult
-            isFinishing = true
-            producerTask = nil
-            let callback = completionHandler
-            completionHandler = nil
+        let outcome: (Bool, Result<Data, Error>, Completion?) = state.withLock { s in
+            guard s.publishedResult == nil, !s.isFinishing else { return (false, proposedResult, nil) }
+            let finalResult = s.cancellationRequested ? .failure(CancellationError()) : proposedResult
+            s.isFinishing = true
+            s.producerTask = nil
+            let callback = s.completionHandler
+            s.completionHandler = nil
             return (true, finalResult, callback)
         }
         guard outcome.0 else { return }
@@ -147,65 +145,74 @@ nonisolated final class VideoRangeSharedFetch: @unchecked Sendable {
         }
     }
     private func publish(_ result: Result<Data, Error>) {
-        let continuations: [(CheckedContinuation<Data, Error>, Result<Data, Error>)] = lock.withLock {
-            guard publishedResult == nil else { return [] }
-            publishedResult = result
-            isFinishing = false
-            producerTask = nil
-            completionHandler = nil
-            registeredLeases.removeAll(keepingCapacity: false)
+        let continuations: [(CheckedContinuation<Data, Error>, Result<Data, Error>)] = state.withLock { s in
+            guard s.publishedResult == nil else { return [] }
+            s.publishedResult = result
+            s.isFinishing = false
+            s.producerTask = nil
+            s.completionHandler = nil
+            s.registeredLeases.removeAll(keepingCapacity: false)
             var list: [(CheckedContinuation<Data, Error>, Result<Data, Error>)] = []
-            for waiter in waiters.values {
-                let waiterResult = slicedResult(result, offset: waiter.offset, length: waiter.length)
+            var remainingWaiters: [UUID: VideoRangeFetchWaiterEntry] = [:]
+            for (id, var waiter) in s.waiters {
                 switch waiter.state {
                 case .prepared:
                     waiter.state = .finished
-                    waiter.resolvedResult = waiterResult
+                    remainingWaiters[id] = waiter
                 case .waiting:
-                    waiter.state = .finished
-                    if let cont = waiter.continuation { list.append((cont, waiterResult)) }
-                    waiter.continuation = nil
-                case .cancelled, .finished: break
+                    if let cont = waiter.continuation {
+                        list.append((cont, slicedResult(result, offset: waiter.offset, length: waiter.length)))
+                    }
+                case .cancelled, .finished:
+                    remainingWaiters[id] = waiter
                 }
             }
-            waiters.removeAll(keepingCapacity: false)
+            s.waiters = remainingWaiters
             return list
         }
         for (continuation, waiterResult) in continuations { continuation.resume(with: waiterResult) }
     }
-    fileprivate func prepare(_ waiter: VideoRangeFetchWaiter) -> Bool {
+    fileprivate func prepare(waiterID: UUID, leaseID: UUID, offset: Int, length: Int?) -> Bool {
         let taskWasCancelled = Task.isCancelled
-        let shouldCancelProducer = lock.withLock { () -> Bool in
+        let shouldCancelProducer = state.withLock { s -> Bool in
             if taskWasCancelled {
-                waiter.state = .cancelled
-                return removeLeaseIfUnusedLocked(waiter.leaseID)
+                return removeLeaseIfUnusedLocked(leaseID, in: &s)
             }
-            if publishedResult == nil, !cancellationRequested { registeredLeases.insert(waiter.leaseID) }
-            waiters[waiter.id] = waiter
+            if s.publishedResult == nil, !s.cancellationRequested { s.registeredLeases.insert(leaseID) }
+            s.waiters[waiterID] = VideoRangeFetchWaiterEntry(
+                leaseID: leaseID, offset: offset, length: length)
             return false
         }
         if shouldCancelProducer { cancel() }
         return taskWasCancelled
     }
-    fileprivate func awaitValue(_ waiter: VideoRangeFetchWaiter) async throws -> Data {
+    fileprivate func awaitValue(waiterID: UUID) async throws -> Data {
         try await withCheckedThrowingContinuation { continuation in
-            let outcome: (Result<Data, Error>?, Bool) = lock.withLock {
+            let outcome: (Result<Data, Error>?, Bool) = state.withLock { s in
+                guard var waiter = s.waiters[waiterID] else {
+                    return (.failure(CancellationError()), false)
+                }
                 switch waiter.state {
-                case .cancelled: return (.failure(CancellationError()), false)
-                case .finished: return (waiter.resolvedResult ?? .failure(CancellationError()), false)
+                case .cancelled:
+                    s.waiters.removeValue(forKey: waiterID)
+                    return (.failure(CancellationError()), false)
+                case .finished:
+                    s.waiters.removeValue(forKey: waiterID)
+                    guard let publishedResult = s.publishedResult else {
+                        return (.failure(CancellationError()), false)
+                    }
+                    return (slicedResult(publishedResult, offset: waiter.offset, length: waiter.length), false)
                 case .prepared, .waiting:
                     if Task.isCancelled {
-                        waiter.state = .cancelled
-                        waiter.continuation = nil
-                        waiters.removeValue(forKey: waiter.id)
-                        return (.failure(CancellationError()), removeLeaseIfUnusedLocked(waiter.leaseID))
-                    } else if let publishedResult {
-                        waiter.state = .finished
-                        waiters.removeValue(forKey: waiter.id)
+                        s.waiters.removeValue(forKey: waiterID)
+                        return (.failure(CancellationError()), removeLeaseIfUnusedLocked(waiter.leaseID, in: &s))
+                    } else if let publishedResult = s.publishedResult {
+                        s.waiters.removeValue(forKey: waiterID)
                         return (slicedResult(publishedResult, offset: waiter.offset, length: waiter.length), false)
                     } else {
                         waiter.state = .waiting
                         waiter.continuation = continuation
+                        s.waiters[waiterID] = waiter
                         return (nil, false)
                     }
                 }
@@ -215,32 +222,40 @@ nonisolated final class VideoRangeSharedFetch: @unchecked Sendable {
             continuation.resume(with: immediateResult)
         }
     }
-    fileprivate func cancel(_ waiter: VideoRangeFetchWaiter) {
-        let (continuation, shouldCancelProducer) = lock.withLock {
-            () -> (CheckedContinuation<Data, Error>?, Bool) in
-            guard waiter.state == .prepared || waiter.state == .waiting else { return (nil, false) }
-            waiter.state = .cancelled
+    fileprivate func cancel(waiterID: UUID) {
+        let (continuation, shouldCancelProducer) = state.withLock { s
+            -> (CheckedContinuation<Data, Error>?, Bool) in
+            guard var waiter = s.waiters[waiterID],
+                waiter.state == .prepared || waiter.state == .waiting
+            else { return (nil, false) }
             let cont = waiter.continuation
-            waiter.continuation = nil
-            waiters.removeValue(forKey: waiter.id)
-            return (cont, removeLeaseIfUnusedLocked(waiter.leaseID))
+            if waiter.state == .prepared {
+                waiter.state = .cancelled
+                waiter.continuation = nil
+                s.waiters[waiterID] = waiter
+            } else {
+                s.waiters.removeValue(forKey: waiterID)
+            }
+            return (cont, removeLeaseIfUnusedLocked(waiter.leaseID, in: &s))
         }
         continuation?.resume(throwing: CancellationError())
         if shouldCancelProducer { cancel() }
     }
     fileprivate func releaseLease(_ leaseID: UUID) {
-        let shouldCancel = lock.withLock {
-            hasWaitingWaiterLocked(for: leaseID) ? false : removeLeaseIfUnusedLocked(leaseID)
+        let shouldCancel = state.withLock { s in
+            hasWaitingWaiterLocked(for: leaseID, in: s) ? false : removeLeaseIfUnusedLocked(leaseID, in: &s)
         }
         if shouldCancel { cancel() }
     }
-    private func hasWaitingWaiterLocked(for leaseID: UUID) -> Bool {
-        waiters.values.contains { $0.leaseID == leaseID && ($0.state == .prepared || $0.state == .waiting) }
+    private func hasWaitingWaiterLocked(for leaseID: UUID, in s: State) -> Bool {
+        s.waiters.values.contains { $0.leaseID == leaseID && ($0.state == .prepared || $0.state == .waiting) }
     }
-    private func removeLeaseIfUnusedLocked(_ leaseID: UUID) -> Bool {
-        guard !hasWaitingWaiterLocked(for: leaseID), registeredLeases.remove(leaseID) != nil else { return false }
-        let shouldCancel = publishedResult == nil && !isFinishing && !hasExternalOwner && registeredLeases.isEmpty
-        if shouldCancel { cancellationRequested = true }
+    private func removeLeaseIfUnusedLocked(_ leaseID: UUID, in s: inout State) -> Bool {
+        guard !hasWaitingWaiterLocked(for: leaseID, in: s), s.registeredLeases.remove(leaseID) != nil else {
+            return false
+        }
+        let shouldCancel = s.publishedResult == nil && !s.isFinishing && !hasExternalOwner && s.registeredLeases.isEmpty
+        if shouldCancel { s.cancellationRequested = true }
         return shouldCancel
     }
     private func slicedResult(_ result: Result<Data, Error>, offset: Int, length: Int?) -> Result<Data, Error> {
@@ -259,7 +274,7 @@ nonisolated final class VideoRangeSharedFetch: @unchecked Sendable {
     }
 }
 
-nonisolated final class VideoRangeFetchLease: @unchecked Sendable {
+nonisolated final class VideoRangeFetchLease: Sendable {
     private let fetch: VideoRangeSharedFetch
     private let leaseID: UUID
     private let offset: Int
@@ -273,10 +288,13 @@ nonisolated final class VideoRangeFetchLease: @unchecked Sendable {
     deinit { fetch.releaseLease(leaseID) }
     var value: Data {
         get async throws {
-            let waiter = VideoRangeFetchWaiter(leaseID: leaseID, offset: offset, length: length)
-            if fetch.prepare(waiter) { throw CancellationError() }
+            let waiterID = UUID()
+            if fetch.prepare(waiterID: waiterID, leaseID: leaseID, offset: offset, length: length) {
+                throw CancellationError()
+            }
             return try await withTaskCancellationHandler(
-                operation: { try await fetch.awaitValue(waiter) }, onCancel: { fetch.cancel(waiter) })
+                operation: { try await fetch.awaitValue(waiterID: waiterID) },
+                onCancel: { fetch.cancel(waiterID: waiterID) })
         }
     }
 }

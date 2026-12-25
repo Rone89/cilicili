@@ -1,4 +1,5 @@
 import Foundation
+import os
 import zlib
 
 // MARK: - Danmaku Settings & Models
@@ -1863,38 +1864,37 @@ private nonisolated struct SponsorBlockSegmentResponse: Decodable {
     }
 }
 
-nonisolated final class SponsorBlockSegmentCache: @unchecked Sendable {
+nonisolated final class SponsorBlockSegmentCache: Sendable {
     static let shared = SponsorBlockSegmentCache()
     private static let maxEntries = 64
     private static let nonEmptyTTLSeconds: TimeInterval = 300
     private static let emptyTTLSeconds: TimeInterval = 30
-    private struct Entry {
+    private struct Entry: Sendable {
         let segments: [SponsorBlockSegment]
         let expiresAt: Date
     }
-    private let lock = NSLock()
-    private var entries: [String: Entry] = [:]
+    private let entries = OSAllocatedUnfairLock<[String: Entry]>(initialState: [:])
     func get(key: String) -> [SponsorBlockSegment]? {
-        lock.withLock {
-            guard let entry = entries[key] else { return nil }
+        entries.withLock { map in
+            guard let entry = map[key] else { return nil }
             if entry.expiresAt > Date() { return entry.segments }
-            entries.removeValue(forKey: key)
+            map.removeValue(forKey: key)
             return nil
         }
     }
     func set(key: String, segments: [SponsorBlockSegment]) {
         let ttl = segments.isEmpty ? Self.emptyTTLSeconds : Self.nonEmptyTTLSeconds
-        lock.withLock {
-            if entries.count >= Self.maxEntries { entries.removeAll(keepingCapacity: true) }
-            entries[key] = Entry(segments: segments, expiresAt: Date().addingTimeInterval(ttl))
+        entries.withLock { map in
+            if map.count >= Self.maxEntries { map.removeAll(keepingCapacity: true) }
+            map[key] = Entry(segments: segments, expiresAt: Date().addingTimeInterval(ttl))
         }
     }
     func clear() {
-        lock.withLock { entries.removeAll() }
+        entries.withLock { $0.removeAll() }
     }
 }
 
-nonisolated final class SponsorBlockService: @unchecked Sendable {
+nonisolated final class SponsorBlockService: Sendable {
     static let shared = SponsorBlockService(cache: .shared)
     private let baseURL: URL
     private let backupBaseURLs: [URL]

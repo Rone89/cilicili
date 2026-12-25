@@ -7,6 +7,7 @@ import Network
 import OSLog
 import SwiftUI
 import UIKit
+import os
 
 nonisolated private struct HLSTimedCache<Value: Sendable>: Sendable {
     struct Entry: Sendable {
@@ -205,54 +206,54 @@ actor HLSRenditionCache {
     }
 }
 
-nonisolated private final class PendingWaiterState<T: Sendable>: @unchecked Sendable {
-    private let lock = NSLock()
-    private var continuation: CheckedContinuation<T, Error>?
-    private var finishedResult: Result<T, Error>?
-    private var remainingFailures: Int
-    private var lastError: Error?
-    init(expectedFailureCount: Int = 1) { self.remainingFailures = max(expectedFailureCount, 1) }
+nonisolated private final class PendingWaiterState<T: Sendable>: Sendable {
+    private struct State: Sendable {
+        var continuation: CheckedContinuation<T, Error>?
+        var finishedResult: Result<T, Error>?
+        var remainingFailures: Int
+        var lastError: Error?
+    }
+    private let state: OSAllocatedUnfairLock<State>
+    init(expectedFailureCount: Int = 1) {
+        self.state = OSAllocatedUnfairLock(initialState: State(remainingFailures: max(expectedFailureCount, 1)))
+    }
     func install(_ continuation: CheckedContinuation<T, Error>) {
-        lock.lock()
-        if let result = finishedResult {
-            lock.unlock()
-            continuation.resume(with: result)
-            return }
-        self.continuation = continuation
-        lock.unlock()
+        let existing: Result<T, Error>? = state.withLock { s in
+            if let result = s.finishedResult { return result }
+            s.continuation = continuation
+            return nil
+        }
+        if let existing {
+            continuation.resume(with: existing)
+        }
     }
     @discardableResult func succeed(_ value: T) -> Bool {
-        lock.lock()
-        guard finishedResult == nil else {
-            lock.unlock()
-            return false
+        let (accepted, cont): (Bool, CheckedContinuation<T, Error>?) = state.withLock { s in
+            guard s.finishedResult == nil else { return (false, nil) }
+            s.finishedResult = .success(value)
+            let cont = s.continuation
+            s.continuation = nil
+            return (true, cont)
         }
-        finishedResult = .success(value)
-        let cont = continuation
-        continuation = nil
-        lock.unlock()
         cont?.resume(returning: value)
-        return true
+        return accepted
     }
     @discardableResult func fail(_ error: Error, immediate: Bool = false) -> Bool {
-        lock.lock()
-        guard finishedResult == nil else {
-            lock.unlock()
-            return false
+        let (accepted, cont, finalError): (Bool, CheckedContinuation<T, Error>?, Error?) = state.withLock { s in
+            guard s.finishedResult == nil else { return (false, nil, nil) }
+            s.lastError = error
+            s.remainingFailures -= 1
+            guard immediate || s.remainingFailures <= 0 else { return (false, nil, nil) }
+            let resolved = s.lastError ?? error
+            s.finishedResult = .failure(resolved)
+            let cont = s.continuation
+            s.continuation = nil
+            return (true, cont, resolved)
         }
-        lastError = error
-        remainingFailures -= 1
-        guard immediate || remainingFailures <= 0 else {
-            lock.unlock()
-            return false
+        if let finalError {
+            cont?.resume(throwing: finalError)
         }
-        let finalError = lastError ?? error
-        finishedResult = .failure(finalError)
-        let cont = continuation
-        continuation = nil
-        lock.unlock()
-        cont?.resume(throwing: finalError)
-        return true
+        return accepted
     }
 }
 

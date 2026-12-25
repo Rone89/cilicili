@@ -1,6 +1,7 @@
 import Combine
 import Foundation
 import UIKit
+import os
 
 nonisolated struct DailyPicksNotice: Identifiable, Equatable, Sendable {
     enum Tone: Equatable, Sendable { case success, failure, info }
@@ -34,45 +35,43 @@ nonisolated struct DailyPicksPipelineTimeouts: Equatable, Sendable {
     }
 }
 
-nonisolated private final class DailyPicksSingleResumeBox<Value: Sendable>: @unchecked Sendable {
-    private let lock = NSLock()
-    private var continuation: CheckedContinuation<Value, Never>?
-    private var pendingValue: Value?
-    private var didResume = false
+nonisolated private final class DailyPicksSingleResumeBox<Value: Sendable>: Sendable {
+    private struct State: Sendable {
+        var continuation: CheckedContinuation<Value, Never>?
+        var pendingValue: Value?
+        var didResume = false
+    }
+    private let state = OSAllocatedUnfairLock(initialState: State())
 
     func install(_ continuation: CheckedContinuation<Value, Never>) {
-        lock.lock()
-        if let value = pendingValue {
-            didResume = true
-            pendingValue = nil
-            lock.unlock()
-            continuation.resume(returning: value)
-            return
+        let pending: Value? = state.withLock { s in
+            if let value = s.pendingValue {
+                s.didResume = true
+                s.pendingValue = nil
+                return value
+            }
+            s.continuation = continuation
+            return nil
         }
-        self.continuation = continuation
-        lock.unlock()
+        if let pending {
+            continuation.resume(returning: pending)
+        }
     }
 
     func finish(_ value: Value) -> Bool {
-        lock.lock()
-        guard !didResume else {
-            lock.unlock()
-            return false
+        let outcome: (accepted: Bool, continuation: CheckedContinuation<Value, Never>?) = state.withLock { s in
+            guard !s.didResume else { return (false, nil) }
+            if let continuation = s.continuation {
+                s.didResume = true
+                s.continuation = nil
+                return (true, continuation)
+            }
+            guard s.pendingValue == nil else { return (false, nil) }
+            s.pendingValue = value
+            return (true, nil)
         }
-        if let continuation {
-            didResume = true
-            self.continuation = nil
-            lock.unlock()
-            continuation.resume(returning: value)
-            return true
-        }
-        guard pendingValue == nil else {
-            lock.unlock()
-            return false
-        }
-        pendingValue = value
-        lock.unlock()
-        return true
+        outcome.continuation?.resume(returning: value)
+        return outcome.accepted
     }
 }
 

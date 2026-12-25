@@ -1,5 +1,6 @@
 import Foundation
 import QuartzCore
+import os
 
 struct DynamicCommentImage: Encodable, Equatable, Sendable {
     let imageURL: String
@@ -1572,34 +1573,40 @@ extension BiliAPIClient {
     }
 }
 
-private nonisolated final class PinnedLotteryDynamicVerdictCache: @unchecked Sendable {
+private nonisolated final class PinnedLotteryDynamicVerdictCache: Sendable {
     static let shared = PinnedLotteryDynamicVerdictCache()
     private static let maxEntries = 256
-    private let lock = NSLock()
-    private var verdictByDynamicID: [String: Bool] = [:]
-    private var verdictByShortURL: [String: Bool] = [:]
+    private struct State: Sendable {
+        var verdictByDynamicID: [String: Bool] = [:]
+        var verdictByShortURL: [String: Bool] = [:]
+    }
+    private let state = OSAllocatedUnfairLock(initialState: State())
     func dynamicVerdict(for id: String) -> Bool? {
-        lock.withLock { verdictByDynamicID[id] }
+        state.withLock { $0.verdictByDynamicID[id] }
     }
     func setDynamicVerdict(_ verdict: Bool, for id: String) {
-        lock.withLock {
-            if verdictByDynamicID.count >= Self.maxEntries { verdictByDynamicID.removeAll(keepingCapacity: true) }
-            verdictByDynamicID[id] = verdict
+        state.withLock { s in
+            if s.verdictByDynamicID.count >= Self.maxEntries {
+                s.verdictByDynamicID.removeAll(keepingCapacity: true)
+            }
+            s.verdictByDynamicID[id] = verdict
         }
     }
     func shortURLVerdict(for urlString: String) -> Bool? {
-        lock.withLock { verdictByShortURL[urlString] }
+        state.withLock { $0.verdictByShortURL[urlString] }
     }
     func setShortURLVerdict(_ verdict: Bool, for urlString: String) {
-        lock.withLock {
-            if verdictByShortURL.count >= Self.maxEntries { verdictByShortURL.removeAll(keepingCapacity: true) }
-            verdictByShortURL[urlString] = verdict
+        state.withLock { s in
+            if s.verdictByShortURL.count >= Self.maxEntries {
+                s.verdictByShortURL.removeAll(keepingCapacity: true)
+            }
+            s.verdictByShortURL[urlString] = verdict
         }
     }
     func reset() {
-        lock.withLock {
-            verdictByDynamicID.removeAll()
-            verdictByShortURL.removeAll()
+        state.withLock { s in
+            s.verdictByDynamicID.removeAll()
+            s.verdictByShortURL.removeAll()
         }
     }
 }
