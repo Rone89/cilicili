@@ -45,6 +45,7 @@ final class HomeFeedNativeCollectionViewTests: XCTestCase {
             // Verify contentScrollView is registered for TabBar minimization and top scroll edge blur.
             XCTAssertTrue(controller.contentScrollView(for: .top) === controller.collectionView)
             XCTAssertTrue(controller.contentScrollView(for: .bottom) === controller.collectionView)
+            XCTAssertEqual(controller.collectionView.contentInset.top, 0, accuracy: 0.5)
 
             // 8 videos + 1 lastSeenMarker = 9 items
             XCTAssertEqual(controller.collectionView.numberOfItems(inSection: 0), 9, "Layout \(layout) item count")
@@ -97,10 +98,26 @@ final class HomeFeedNativeCollectionViewTests: XCTestCase {
 
         XCTAssertEqual(doubleBordered - doubleStd, 10, accuracy: 1)
         XCTAssertGreaterThan(doubleA11y, doubleStd)
+        // Double-column 2-line title height matches StableVideoTitleText.minimumTwoLineHeight(for: .homeCompact).
+        let expectedMinTwoLine = StableVideoTitleText.minimumTwoLineHeight(for: .homeCompact, dynamicTypeSize: .large)
+        XCTAssertGreaterThanOrEqual(standard.doubleTitleTwoLineHeight, expectedMinTwoLine)
+        // Verify 2-line Chinese title actually wraps to 2 lines (not squashed to 1 line by paragraph lineBreakMode).
+        let probeLabel = UILabel()
+        probeLabel.numberOfLines = 2
+        probeLabel.lineBreakMode = .byTruncatingTail
+        probeLabel.attributedText = HomeFeedNativeLayoutCalculator.titleAttributedString(
+            "这是一段一定会换到第二行显示的首页双列测试中文视频标题", font: standard.doubleTitleFont)
+        let probeHeight = probeLabel.sizeThatFits(CGSize(width: 170, height: CGFloat.greatestFiniteMagnitude)).height
+        XCTAssertGreaterThanOrEqual(probeHeight, expectedMinTwoLine - 1)
 
         let singleShort = HomeFeedNativeLayoutCalculator.singleColumnCardHeight(
             cellID: "short", title: "短标题", cardWidth: 361, aspectRatio: 16.0 / 9.0, isFirstCell: true,
             isMultiColumn: false, style: standard)
+        let singleLongTitleHeight = HomeFeedNativeLayoutCalculator.measureSingleColumnTitleHeight(
+            cellID: "long-check",
+            title: "这是一段超过两行显示上限的非常非常长的测试视频标题用来验证单列卡片标题高度自适应计算是否正确",
+            width: 361, style: standard)
+        XCTAssertGreaterThanOrEqual(singleLongTitleHeight, 40)
         let singleLong = HomeFeedNativeLayoutCalculator.singleColumnCardHeight(
             cellID: "long",
             title: "这是一段超过两行显示上限的非常非常长的测试视频标题用来验证单列卡片标题高度自适应计算是否正确",
@@ -189,7 +206,7 @@ final class HomeFeedNativeCollectionViewTests: XCTestCase {
         )
     }
 
-    private func makeStyleSnapshot(
+    @MainActor private func makeStyleSnapshot(
         contentSizeCategory: UIContentSizeCategory = .large
     ) -> HomeFeedNativeStyleSnapshot {
         HomeFeedNativeStyleSnapshot(

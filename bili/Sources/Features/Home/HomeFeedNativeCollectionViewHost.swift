@@ -399,7 +399,7 @@ struct HomeFeedNativeCollectionViewHost: UIViewControllerRepresentable {
             (isRegular && !props.usesBottomFloatingTabBar)
             ? 20
             : max(18, RootFloatingTabBarMetrics.contentBottomPadding - safeBottom + 18)
-        let targetInset = UIEdgeInsets(top: 6, left: 0, bottom: targetBottom, right: 0)
+        let targetInset = UIEdgeInsets(top: 0, left: 0, bottom: targetBottom, right: 0)
         if abs(collectionView.contentInset.top - targetInset.top) > 0.5
             || abs(collectionView.contentInset.bottom - targetInset.bottom) > 0.5
         {
@@ -791,7 +791,8 @@ struct HomeFeedNativeCollectionViewHost: UIViewControllerRepresentable {
         insetForSectionAt section: Int
     ) -> UIEdgeInsets {
         let side = resolvedHorizontalSideInset()
-        return UIEdgeInsets(top: 0, left: side, bottom: 0, right: side)
+        let topInset: CGFloat = currentMetrics.mode == .borderedSingleColumn ? 12 : 6
+        return UIEdgeInsets(top: topInset, left: side, bottom: 0, right: side)
     }
 
     func collectionView(

@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1166`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1167`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,22 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-25：修复纯 UIKit 首页视觉还原偏差——系统动态色透明度相乘、顶部间距归入 `sectionInset` 与封面加载前隐藏底部遮罩，Build 1167）
+- **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1167`。
+- **真机实测问题（Build 1166，`RCe2027`）**：用户反馈纯 UIKit 首页与旧版 SwiftUI 视觉效果存在区别；排查定位到 4 处细节差异：
+  1. 对 `UIColor.separator`、`UIColor.tertiarySystemFill` 直接调用 `.withAlphaComponent(...)` 覆盖了系统语义色原有的半透明通道（而非相乘），导致封面描边、卡片边框和骨架屏颜色比旧版深 2.5～5 倍；
+  2. `collectionView.contentInset.top = 6` 改变了初始 `adjustedContentInset.top` 基准，可能轻微影响顶部首行间距与 `FeedChromeTitleState` 初始态；
+  3. 封面图片未加载完成前提前渲染了底部暗色渐隐遮罩与时长/播放量角标；
+  4. 双列与单列标题测量时对 `sizeThatFits` 施加过紧高度上限。
+- **已实现改动**：
+  1. 在 `bili/Sources/Features/Home/HomeFeedNativeCollectionViewCells.swift` 新增 `UIColor.biliMultipliedAlpha(_:traits:)`，全部封面描边、卡片边框、上次看到这里边框与骨架屏色块改用透明度相乘，与旧版 SwiftUI `Color(.separator).opacity(...)` / `Color(.tertiarySystemFill).opacity(...)` 1:1 对齐；
+  2. `HomeFeedNativeCoverView` 改为封面位图加载完成后再展示底部渐隐遮罩与播放量/时长胶囊，并与 `UILabel.sizeThatFits` 无限制高度实测双行中文标题；
+  3. 在 `bili/Sources/Features/Home/HomeFeedNativeCollectionViewHost.swift` 中保持 `collectionView.contentInset.top = 0`，将 6pt（双列/单列）与 12pt（卡片单列）顶部留白放进 `sectionInset.top`；
+  4. 在 `biliTests/HomeFeedNativeCollectionViewTests.swift` 中新增 `contentInset.top == 0` 与双行中文标题实际换行高度回归断言。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1167`）：
+  - **单元测试**（`iOS 27.1` 模拟器 `04780036-FD65-4893-BEC1-1401DD821C06`，`-parallel-testing-enabled NO`）：6 组共 **39/39 PASSED（`** TEST SUCCEEDED **`，0 失败）**。
+- **待设备验收**：Build `1167` 随后安装至真机 `RCe2027` 复核首页四套布局视觉与旧版一致性。
 
 ### 本轮更新（2026-12-25：首页推荐流纯 UIKit `UICollectionView` 改造 + 封面预取 `scale` 缓存键 100% 对齐 + CellStore O(Δ) 增量复用，Build 1166）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1166`。

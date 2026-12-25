@@ -1,6 +1,18 @@
 import SwiftUI
 import UIKit
 
+// MARK: - Dynamic Alpha Multiplication Helper
+
+private extension UIColor {
+    /// Multiplies the resolved dynamic color's intrinsic alpha (e.g. `separator` ~0.29, `tertiarySystemFill` ~0.12)
+    /// to match SwiftUI's `Color(.separator).opacity(factor)` instead of overwriting alpha with `withAlphaComponent`.
+    func biliMultipliedAlpha(_ factor: CGFloat, traits: UITraitCollection) -> UIColor {
+        let resolved = resolvedColor(with: traits)
+        let clamped = min(max(factor, 0), 1)
+        return resolved.withAlphaComponent(resolved.cgColor.alpha * clamped)
+    }
+}
+
 // MARK: - Style Snapshot & Cover Request Alignment
 
 struct HomeFeedNativeStyleSnapshot: Equatable {
@@ -26,7 +38,7 @@ struct HomeFeedNativeStyleSnapshot: Equatable {
     let authorLineHeight: CGFloat
     let metaLineHeight: CGFloat
 
-    init(
+    @MainActor init(
         contentSizeCategory: UIContentSizeCategory,
         displayScale: CGFloat,
         reduceMotion: Bool,
@@ -66,9 +78,11 @@ struct HomeFeedNativeStyleSnapshot: Equatable {
         self.metaFont = meta
         self.durationBadgeFont = durationBadge
         self.statBadgeFont = statBadge
-        self.doubleTitleTwoLineHeight = ceil(doubleTitle.lineHeight * 2 + 1.5)
-        self.authorLineHeight = ceil(author.lineHeight)
-        self.metaLineHeight = ceil(meta.lineHeight)
+        // Measure true CJK (PingFang SC) 2-line height rather than Latin UIFont.lineHeight alone,
+        // matching SwiftUI StableVideoTitleText's natural 2-line height (~41pt vs Latin 35pt at 14pt).
+        self.doubleTitleTwoLineHeight = Self.measureTwoLineCJKHeight(font: doubleTitle, lineSpacing: 1.5)
+        self.authorLineHeight = ceil(max(author.lineHeight, Self.measureSingleLineCJKHeight(font: author)))
+        self.metaLineHeight = ceil(max(meta.lineHeight, Self.measureSingleLineCJKHeight(font: meta)))
     }
 
     static func == (lhs: Self, rhs: Self) -> Bool {
@@ -85,6 +99,30 @@ struct HomeFeedNativeStyleSnapshot: Equatable {
     }
 
     var forcesHighContrastCoverBadges: Bool { reduceTransparency || increasedContrast }
+
+    @MainActor private static let cjkMetricsSizingLabel: UILabel = {
+        let label = UILabel()
+        label.lineBreakMode = .byTruncatingTail
+        return label
+    }()
+
+    @MainActor private static func measureTwoLineCJKHeight(font: UIFont, lineSpacing: CGFloat) -> CGFloat {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineSpacing = lineSpacing
+        cjkMetricsSizingLabel.numberOfLines = 2
+        cjkMetricsSizingLabel.attributedText = NSAttributedString(
+            string: "测试\n测试",
+            attributes: [.font: font, .paragraphStyle: paragraph])
+        let measured = cjkMetricsSizingLabel.sizeThatFits(CGSize(width: 240, height: CGFloat.greatestFiniteMagnitude))
+        return ceil(max(measured.height, font.lineHeight * 2 + lineSpacing))
+    }
+
+    @MainActor private static func measureSingleLineCJKHeight(font: UIFont) -> CGFloat {
+        cjkMetricsSizingLabel.numberOfLines = 1
+        cjkMetricsSizingLabel.attributedText = NSAttributedString(string: "测试", attributes: [.font: font])
+        let measured = cjkMetricsSizingLabel.sizeThatFits(CGSize(width: 240, height: CGFloat.greatestFiniteMagnitude))
+        return ceil(max(measured.height, font.lineHeight))
+    }
 
     private static func monospacedDigitFont(from base: UIFont) -> UIFont {
         let descriptor = base.fontDescriptor.addingAttributes([
@@ -200,8 +238,7 @@ nonisolated struct HomeFeedNativeCoverRequest: Equatable {
         sizingLabel.numberOfLines = lineLimit
         sizingLabel.attributedText = titleAttributedString(title, font: style.singleTitleFont)
         let measured = sizingLabel.sizeThatFits(CGSize(width: clampedWidth, height: .greatestFiniteMagnitude))
-        let maxHeight = ceil(style.singleTitleFont.lineHeight * CGFloat(lineLimit) + 1.5 * CGFloat(lineLimit - 1))
-        let resolved = min(ceil(max(measured.height, style.singleTitleFont.lineHeight)), maxHeight)
+        let resolved = ceil(max(measured.height, style.singleTitleFont.lineHeight))
         if singleTitleHeightCache.count >= maxTitleCacheEntries {
             singleTitleHeightCache.removeAll(keepingCapacity: true)
         }
@@ -342,7 +379,7 @@ nonisolated struct HomeFeedNativeCoverRequest: Equatable {
         layer.cornerCurve = .continuous
 
         placeholderIconView.image = Self.videoPlaceholderImage
-        placeholderIconView.tintColor = UIColor.tertiaryLabel.withAlphaComponent(0.65)
+        placeholderIconView.tintColor = .tertiaryLabel
         placeholderIconView.contentMode = .center
         addSubview(placeholderIconView)
 
@@ -394,6 +431,7 @@ nonisolated struct HomeFeedNativeCoverRequest: Equatable {
         currentRequestKey = nil
         imageView.image = nil
         placeholderIconView.isHidden = false
+        updateOverlayVisibility()
     }
 
     func applyCornerStyle(radius: CGFloat, topCornersOnly: Bool, displayScale: CGFloat) {
@@ -442,12 +480,8 @@ nonisolated struct HomeFeedNativeCoverRequest: Equatable {
                 UIColor.black.withAlphaComponent(scrimOpacity).cgColor,
             ]
             scrimLayer.locations = [0.0, 0.55, 1.0]
-            scrimLayer.isHidden = false
-        } else {
-            scrimLayer.isHidden = true
         }
 
-        viewCountPill.isHidden = !showView
         if showView {
             viewCountPill.backgroundColor = UIColor.black.withAlphaComponent(backingAlpha)
             viewCountPill.layer.borderColor = UIColor.white.withAlphaComponent(strokeAlpha).cgColor
@@ -463,7 +497,6 @@ nonisolated struct HomeFeedNativeCoverRequest: Equatable {
             viewCountPillSize = .zero
         }
 
-        durationPill.isHidden = !showDuration
         if showDuration {
             durationPill.backgroundColor = UIColor.black.withAlphaComponent(backingAlpha)
             durationPill.layer.borderColor = UIColor.white.withAlphaComponent(strokeAlpha).cgColor
@@ -487,7 +520,15 @@ nonisolated struct HomeFeedNativeCoverRequest: Equatable {
             loadCoverImage(request: request)
         }
 
+        updateOverlayVisibility()
         setNeedsLayout()
+    }
+
+    private func updateOverlayVisibility() {
+        let hasImage = imageView.image != nil
+        scrimLayer.isHidden = !hasImage || (!showsViewCount && !showsDuration)
+        viewCountPill.isHidden = !hasImage || !showsViewCount
+        durationPill.isHidden = !hasImage || !showsDuration
     }
 
     private func loadCoverImage(request: HomeFeedNativeCoverRequest) {
@@ -502,10 +543,12 @@ nonisolated struct HomeFeedNativeCoverRequest: Equatable {
         if let syncCached {
             imageView.image = syncCached
             placeholderIconView.isHidden = true
+            updateOverlayVisibility()
             return
         }
         imageView.image = nil
         placeholderIconView.isHidden = false
+        updateOverlayVisibility()
         guard let url = request.primaryURL ?? request.fallbackURL else { return }
         let expectedKey = request.cacheKey
         let fallbackURL = request.fallbackURL
@@ -527,12 +570,13 @@ nonisolated struct HomeFeedNativeCoverRequest: Equatable {
             if let resolved {
                 self.imageView.image = resolved
                 self.placeholderIconView.isHidden = true
+                self.updateOverlayVisibility()
             }
         }
     }
 
     private func refreshBorderColor() {
-        layer.borderColor = UIColor.separator.withAlphaComponent(0.72).resolvedColor(with: traitCollection).cgColor
+        layer.borderColor = UIColor.separator.biliMultipliedAlpha(0.72, traits: traitCollection).cgColor
     }
 
     override func layoutSubviews() {
@@ -754,7 +798,7 @@ nonisolated struct HomeFeedNativeCoverRequest: Equatable {
         }
         let alpha: CGFloat = (styleSnapshot?.increasedContrast == true) ? 0.42 : 0.16
         cardContainer.layer.borderColor =
-            UIColor.separator.withAlphaComponent(alpha).resolvedColor(with: traitCollection).cgColor
+            UIColor.separator.biliMultipliedAlpha(alpha, traits: traitCollection).cgColor
     }
 
     override func layoutSubviews() {
@@ -769,7 +813,7 @@ nonisolated struct HomeFeedNativeCoverRequest: Equatable {
         let textInsetX: CGFloat = isBordered ? 10 : 2
         let textWidth = max(b.width - textInsetX * 2, 1)
         let titleY = coverHeight + 8
-        let titleSize = titleLabel.sizeThatFits(CGSize(width: textWidth, height: style.doubleTitleTwoLineHeight))
+        let titleSize = titleLabel.sizeThatFits(CGSize(width: textWidth, height: .greatestFiniteMagnitude))
         let renderedTitleHeight = min(ceil(titleSize.height), style.doubleTitleTwoLineHeight)
         titleLabel.frame = CGRect(x: textInsetX, y: titleY, width: textWidth, height: renderedTitleHeight)
 
@@ -1207,7 +1251,7 @@ nonisolated struct HomeFeedNativeCoverRequest: Equatable {
 
     private func refreshBorderColor() {
         cardContainer.layer.borderColor =
-            UIColor.separator.withAlphaComponent(0.16).resolvedColor(with: traitCollection).cgColor
+            UIColor.separator.biliMultipliedAlpha(0.16, traits: traitCollection).cgColor
     }
 
     override func layoutSubviews() {
@@ -1221,7 +1265,7 @@ nonisolated struct HomeFeedNativeCoverRequest: Equatable {
 
         let textX = pad + coverSize.width + 12
         let textWidth = max(b.width - textX - pad, 1)
-        let titleSize = titleLabel.sizeThatFits(CGSize(width: textWidth, height: style.doubleTitleTwoLineHeight))
+        let titleSize = titleLabel.sizeThatFits(CGSize(width: textWidth, height: .greatestFiniteMagnitude))
         let renderedTitleH = min(ceil(titleSize.height), style.doubleTitleTwoLineHeight)
         titleLabel.frame = CGRect(x: textX, y: pad, width: textWidth, height: renderedTitleH)
 
@@ -1476,10 +1520,10 @@ nonisolated struct HomeFeedNativeCoverRequest: Equatable {
         guard let style = styleSnapshot else { return }
         let tint = style.appTintColor.resolvedColor(with: traitCollection)
         let softText = style.softBadgeTextColor.resolvedColor(with: traitCollection)
-        let tertiaryFill = UIColor.tertiarySystemFill.resolvedColor(with: traitCollection)
+        let tertiaryFill = UIColor.tertiarySystemFill.biliMultipliedAlpha(0.45, traits: traitCollection)
         coverGradientLayer.colors = [
             tint.withAlphaComponent(0.09).cgColor,
-            tertiaryFill.withAlphaComponent(0.45).cgColor,
+            tertiaryFill.cgColor,
         ]
         iconCircle.backgroundColor = tint.withAlphaComponent(0.14)
         iconCircle.layer.borderWidth = style.increasedContrast ? 1 : 0
@@ -1488,14 +1532,14 @@ nonisolated struct HomeFeedNativeCoverRequest: Equatable {
         cardSubtitleIconView.tintColor = softText
         cardSubtitleLabel.textColor = softText
         coverContainer.layer.borderColor =
-            UIColor.separator.withAlphaComponent(0.72).resolvedColor(with: traitCollection).cgColor
+            UIColor.separator.biliMultipliedAlpha(0.72, traits: traitCollection).cgColor
         let borderAlpha: CGFloat = style.increasedContrast ? 0.5 : 0.22
         pillContainer.layer.borderColor =
-            UIColor.separator.withAlphaComponent(borderAlpha).resolvedColor(with: traitCollection).cgColor
+            UIColor.separator.biliMultipliedAlpha(borderAlpha, traits: traitCollection).cgColor
         if mode == .borderedDoubleColumn {
             let cardAlpha: CGFloat = style.increasedContrast ? 0.42 : 0.16
             cardContainer.layer.borderColor =
-                UIColor.separator.withAlphaComponent(cardAlpha).resolvedColor(with: traitCollection).cgColor
+                UIColor.separator.biliMultipliedAlpha(cardAlpha, traits: traitCollection).cgColor
         }
     }
 
@@ -1520,7 +1564,7 @@ nonisolated struct HomeFeedNativeCoverRequest: Equatable {
             let textInsetX: CGFloat = isBordered ? 10 : 2
             let textWidth = max(b.width - textInsetX * 2, 1)
             let titleY = coverHeight + 8
-            let titleSize = cardTitleLabel.sizeThatFits(CGSize(width: textWidth, height: style.doubleTitleTwoLineHeight))
+            let titleSize = cardTitleLabel.sizeThatFits(CGSize(width: textWidth, height: .greatestFiniteMagnitude))
             cardTitleLabel.frame = CGRect(
                 x: textInsetX, y: titleY, width: textWidth,
                 height: min(ceil(titleSize.height), style.doubleTitleTwoLineHeight))
@@ -1588,7 +1632,7 @@ nonisolated struct HomeFeedNativeCoverRequest: Equatable {
     private var reduceMotion = false
 
     private static let blockFillColor = UIColor { traits in
-        UIColor.tertiarySystemFill.resolvedColor(with: traits).withAlphaComponent(0.64)
+        UIColor.tertiarySystemFill.biliMultipliedAlpha(0.64, traits: traits)
     }
 
     override init(frame: CGRect) {
@@ -1634,7 +1678,7 @@ nonisolated struct HomeFeedNativeCoverRequest: Equatable {
             metrics.mode == .borderedSingleColumn ? 20 : (metrics.mode == .borderedDoubleColumn ? 16 : 0)
         cardContainer.layer.borderWidth = isBorderedCard ? 0.5 : 0
         cardContainer.layer.borderColor =
-            isBorderedCard ? UIColor.separator.withAlphaComponent(0.16).resolvedColor(with: traitCollection).cgColor : nil
+            isBorderedCard ? UIColor.separator.biliMultipliedAlpha(0.16, traits: traitCollection).cgColor : nil
 
         titleLine2.isHidden = metrics.mode == .singleColumn
         metaTrailing.isHidden = metrics.mode == .borderedSingleColumn
@@ -1814,7 +1858,7 @@ nonisolated struct HomeFeedNativeCoverRequest: Equatable {
             title.font = .subheadline.weight(.semibold)
             config.attributedTitle = title
             config.background.strokeColor =
-                UIColor.separator.withAlphaComponent(style.increasedContrast ? 0.5 : 0.22)
+                UIColor.separator.biliMultipliedAlpha(style.increasedContrast ? 0.5 : 0.22, traits: traitCollection)
             config.background.strokeWidth = style.increasedContrast ? 1 : 0.5
             retryButton.configuration = config
             retryButton.tintColor = style.appTintColor
