@@ -1,10 +1,10 @@
 # 开发接续状态
 
-更新于 2026-12-25（Asia/Shanghai）。本文件记录 `v2.0.3` 以来的活跃开发里程碑、测试结论与发布状态；`v2.0.3` 之前的早期历史记录已完整归档至 [DEVELOPMENT_STATUS_ARCHIVE.md](archive/DEVELOPMENT_STATUS_ARCHIVE.md)，历史专项排障/实验文档归档在 [docs/archive/](archive/)。
+更新于 2026-12-26（Asia/Shanghai）。本文件记录 `v2.0.3` 以来的活跃开发里程碑、测试结论与发布状态；`v2.0.3` 之前的早期历史记录已完整归档至 [DEVELOPMENT_STATUS_ARCHIVE.md](archive/DEVELOPMENT_STATUS_ARCHIVE.md)，历史专项排障/实验文档归档在 [docs/archive/](archive/)。
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1169`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1170`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,33 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-26：P2 模块化无损拆分——将 `BiliModels`、`PerformanceServices` 与 `AVPlayerHLSBridgeEngine` 三大 5,000～7,270 行巨型文件按职责拆解为 13 个高内聚模块文件，Build 1170）
+- **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1170`。
+- **已实现改动**（17,812 行核心源码 1:1 零行为变更拆分，13 个目标文件全部控制在 `721～2,231` 行）：
+  1. **`bili/Sources/Models/BiliModels.swift`（5,530 行 → 5 个领域模型文件）**：
+     - `BiliModels.swift`（`1,201` 行）：顶层通用响应包、画质/HDR 枚举、核心视频/合集/UP 主模型、图片 URL/缩略图/缓存键量化工具及容错 `KeyedDecodingContainer` 扩展；
+     - `BiliFeedAndSearchModels.swift`（`788` 行）：推荐负反馈、首页推荐流、Story 竖屏流、历史/收藏/互动状态及全站搜索 DTO；
+     - `BiliPlaybackModels.swift`（`721` 行）：`PlayURLData`、`PlayVariant`、听视频音轨变体与 `DASH*` / `HTTPByteRange` 流媒体模型；
+     - `BiliCommentAndFilterModels.swift`（`1,210` 行）：评论分页/游标/富媒体/树节点模型、`@` 提及提取与 `BiliContentFilter` / `BiliCommentFilterPolicy` 屏蔽过滤引擎；
+     - `BiliDynamicModels.swift`（`1,620` 行）：动态富文本分段、通用 `DynamicJSONValue` 与全部 `Dynamic*` 卡片模型。
+  2. **`bili/Sources/Utilities/PerformanceServices.swift`（5,013 行 → 3 个独立子系统文件，0 处可见性放宽）**：
+     - `PerformanceServices.swift`（`2,231` 行）：视频启动包预加载核心 `VideoPreloadCenter` 与 `Haptics`；
+     - `VideoRangeCache.swift`（`866` 行）：字节范围共享拉取与分片缓存 `VideoRangeSharedFetch` / `VideoRangeCache`；
+     - `RemoteImageServices.swift`（`1,932` 行）：远程图片解码内存池、快速磁盘缓存、`RemoteImageCache`、CDN 故障转移与快滑抑图门控 `RemoteImageLoadSuppressionGate`。
+  3. **`bili/Sources/Features/Player/AVPlayerHLSBridgeEngine.swift`（7,269 行 → 5 个播放器与本地 HLS 代理模块文件）**：
+     - `AVPlayerHLSBridgeEngine.swift`（`2,019` 行）：播放器桥接引擎核心生命周期、媒体准备、流切换与播放控制；
+     - `AVPlayerHLSBridgeEngine+RecoveryAndObservers.swift`（`1,029` 行）：故障恢复、本地代理解级、KVO/时间观察器、Seek 事务与 Seek 保护；
+     - `LocalHLSBridge.swift`（`1,820` 行）：`LocalHLSSessionPathRouter`、`LocalHLSBridge`、HLS 播放列表格式化、`HLSRendition` 与 `HLSBridgeSeekPlanner`；
+     - `LocalHLSCaches.swift`（`899` 行）：`HLSTimedCache`、`HLSRenditionCache`、`HLSBridgeRoutePlanCache`、`LocalHLSBridgeInstanceCache` 与 `HLSSourcePreferenceCache`；
+     - `LocalHLSProxyServer.swift`（`1,551` 行）：`LocalHLSSharedListenerHub` 与 `LocalHLSProxyServer` 本地 HTTP/Range 代理服务。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1170`）：
+  - **独立代码守恒脚本核验**：与拆分前 `HEAD` 逐行做非空/非 `import` 多重集合比对——`BiliModels` 域 `missing=0, added=0`，`PerformanceServices` 域 `missing=0, added=0`，`AVPlayerHLSBridgeEngine` 域 `missing=0`（仅新增 8 行类扩展括号与 `fileprivate` URL 扩展），业务逻辑 100% 守恒。
+  - **Release 编译**（`iOS 27.1` 模拟器 `04780036-FD65-4893-BEC1-1401DD821C06`）：`** BUILD SUCCEEDED **`（0 条新增编译警告，0 条 `#MemberImportVisibility` 警告）。
+  - **Debug 单元测试**（经用户授权使用已启动的 `iPhone Duo` / `iOS 27.1` 模拟器 `04780036-FD65-4893-BEC1-1401DD821C06`，`-parallel-testing-enabled NO`）：横跨 Models（10 套）、Utilities 预加载/分片缓存/远程图片（9 套）与 Player/HLS 桥接引擎（16 套）共 **35 个核心测试套件 100% PASSED**（含 `PlayerFormalPlaybackConfigurationTests` 86/86、`VideoStartupP0OptimizationTests` 52/52、`VideoDefaultQualitySelectionTests` 39/39、`AdaptiveLayoutAndPlayerIdentityTests` 39/39、`VideoListenModeTests` 37/37、`PhaseNineCommentRenderingAndTableOptimizationTests` 19/19、`DynamicRichTextInteractionTests` 18/18、`HomeFeedSnapshotStorageTests` 13/13、`VideoRangeSharedFetchTests` 12/12、`RemoteImageCDNFailoverTests` 11/11、`HLSVideoRenditionPlannerTests` 10/10 等）。
+- **待后续推进与待设备验收**：
+  - 待后续推进：P3（拆分 `PlayerStateViewModel` 45 个 `@Published` 高频状态广播、消息与直播弹幕服务 `JSONSerialization` 字典拆包强类型化、以及其余大文件 `PlayerCastSheet` / `VideoDetailShellSurfaceHost` 等按需演进）；
+  - 待设备验收：Build `1170` 尚未安装至真机 `RCe2027`（纯物理模块拆分，运行时行为零变更）。
 
 ### 本轮更新（2026-12-25：P1 架构收敛——下沉纯 UIKit 公共底座 `BiliNativeRemoteImageLoader` 与 `UIColor.biliMultipliedAlpha`，并统一主评论/楼中楼共享原生组件，Build 1169）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1169`。

@@ -1,0 +1,866 @@
+import AVFoundation
+import Combine
+import CryptoKit
+import ImageIO
+import OSLog
+import SwiftUI
+import UIKit
+import os
+
+nonisolated enum VideoRangeFetchLeaseError: Error, Equatable, Sendable { case invalidSlice(offset: Int, length: Int?) }
+
+nonisolated private final class VideoRangeFetchWaiter: @unchecked Sendable {
+    enum State { case prepared, waiting, cancelled, finished }
+    let id = UUID()
+    let leaseID: UUID
+    let offset: Int
+    let length: Int?
+    var state: State = .prepared
+    var continuation: CheckedContinuation<Data, Error>?
+    var resolvedResult: Result<Data, Error>?
+    init(leaseID: UUID, offset: Int, length: Int?) {
+        self.leaseID = leaseID
+        self.offset = offset
+        self.length = length
+    }
+}
+
+nonisolated final class VideoRangeSharedFetch: @unchecked Sendable {
+    private typealias Completion = @Sendable (Result<Data, Error>) async -> Void
+    private let lock = NSLock()
+    private let hasExternalOwner: Bool
+    private var registeredLeases = Set<UUID>()
+    private var waiters: [UUID: VideoRangeFetchWaiter] = [:]
+    private var publishedResult: Result<Data, Error>?
+    private var isFinishing = false, startWasCalled = false, cancellationRequested = false
+    private var producerTask: Task<Void, Never>?
+    private var completionHandler: Completion?
+    init(hasExternalOwner: Bool = false) { self.hasExternalOwner = hasExternalOwner }
+    var isJoinable: Bool {
+        lock.withLock {
+            publishedResult == nil && !cancellationRequested && (hasExternalOwner || !registeredLeases.isEmpty)
+        }
+    }
+    func makeLease(offset: Int = 0, length: Int? = nil) -> VideoRangeFetchLease {
+        let leaseID = UUID()
+        lock.withLock { if publishedResult == nil, !cancellationRequested { registeredLeases.insert(leaseID) } }
+        return VideoRangeFetchLease(fetch: self, leaseID: leaseID, offset: offset, length: length)
+    }
+    func joinLease(offset: Int = 0, length: Int? = nil) -> VideoRangeFetchLease? {
+        let leaseID = UUID()
+        let joined = lock.withLock { () -> Bool in
+            guard publishedResult == nil, !cancellationRequested, hasExternalOwner || !registeredLeases.isEmpty else {
+                return false
+            }
+            registeredLeases.insert(leaseID)
+            return true
+        }
+        return joined ? VideoRangeFetchLease(fetch: self, leaseID: leaseID, offset: offset, length: length) : nil
+    }
+    func start(loader: @escaping @Sendable () async throws -> Data,
+        onComplete: @escaping @Sendable (Result<Data, Error>) async -> Void) {
+        enum StartAction {
+            case alreadyStarted
+            case scheduleCallback(Completion, Result<Data, Error>)
+            case cancelImmediately
+            case runLoader
+        }
+        let action: StartAction = lock.withLock {
+            guard !startWasCalled else { return .alreadyStarted }
+            startWasCalled = true
+            completionHandler = onComplete
+            if let publishedResult, let callback = completionHandler {
+                completionHandler = nil
+                return .scheduleCallback(callback, publishedResult)
+            }
+            if !cancellationRequested {
+                if hasExternalOwner || !registeredLeases.isEmpty { return .runLoader }
+                cancellationRequested = true
+            }
+            return .cancelImmediately
+        }
+        switch action {
+        case .alreadyStarted: return
+        case .scheduleCallback(let cb, let res):
+            scheduleCompletionCallback(cb, result: res)
+            return
+        case .cancelImmediately:
+            beginCompletion(.failure(CancellationError()))
+            return
+        case .runLoader: break
+        }
+        let task = Task.detached(priority: .userInitiated) { [weak self, loader] in
+            guard let self, self.shouldRunProducer() else { return }
+            let result: Result<Data, Error>
+            do { result = .success(try await loader()) } catch { result = .failure(error) }
+            self.beginCompletion(result)
+        }
+        let attached = lock.withLock { () -> Bool in
+            if publishedResult == nil, !isFinishing, !cancellationRequested,
+                hasExternalOwner || !registeredLeases.isEmpty {
+                producerTask = task
+                return true
+            }
+            if publishedResult == nil, !isFinishing { cancellationRequested = true }
+            return false
+        }
+        guard !attached else { return }
+        task.cancel()
+        beginCompletion(.failure(CancellationError()))
+    }
+    func complete(_ result: Result<Data, Error>) { beginCompletion(result) }
+    func cancel() {
+        let task: (Bool, Task<Void, Never>?) = lock.withLock {
+            guard publishedResult == nil, !isFinishing else { return (false, nil) }
+            cancellationRequested = true
+            return (true, producerTask)
+        }
+        guard task.0 else { return }
+        task.1?.cancel()
+        beginCompletion(.failure(CancellationError()))
+    }
+    private func shouldRunProducer() -> Bool {
+        lock.withLock {
+            publishedResult == nil && !isFinishing && !cancellationRequested
+                && (hasExternalOwner || !registeredLeases.isEmpty)
+        }
+    }
+    private func beginCompletion(_ proposedResult: Result<Data, Error>) {
+        let outcome: (Bool, Result<Data, Error>, Completion?) = lock.withLock {
+            guard publishedResult == nil, !isFinishing else { return (false, proposedResult, nil) }
+            let finalResult = cancellationRequested ? .failure(CancellationError()) : proposedResult
+            isFinishing = true
+            producerTask = nil
+            let callback = completionHandler
+            completionHandler = nil
+            return (true, finalResult, callback)
+        }
+        guard outcome.0 else { return }
+        if let callback = outcome.2 {
+            scheduleCompletionCallback(callback, result: outcome.1)
+        } else { publish(outcome.1) }
+    }
+    private func scheduleCompletionCallback(_ callback: @escaping Completion, result: Result<Data, Error>) {
+        Task.detached(priority: nil) { [weak self] in
+            await callback(result)
+            self?.publish(result)
+        }
+    }
+    private func publish(_ result: Result<Data, Error>) {
+        let continuations: [(CheckedContinuation<Data, Error>, Result<Data, Error>)] = lock.withLock {
+            guard publishedResult == nil else { return [] }
+            publishedResult = result
+            isFinishing = false
+            producerTask = nil
+            completionHandler = nil
+            registeredLeases.removeAll(keepingCapacity: false)
+            var list: [(CheckedContinuation<Data, Error>, Result<Data, Error>)] = []
+            for waiter in waiters.values {
+                let waiterResult = slicedResult(result, offset: waiter.offset, length: waiter.length)
+                switch waiter.state {
+                case .prepared:
+                    waiter.state = .finished
+                    waiter.resolvedResult = waiterResult
+                case .waiting:
+                    waiter.state = .finished
+                    if let cont = waiter.continuation { list.append((cont, waiterResult)) }
+                    waiter.continuation = nil
+                case .cancelled, .finished: break
+                }
+            }
+            waiters.removeAll(keepingCapacity: false)
+            return list
+        }
+        for (continuation, waiterResult) in continuations { continuation.resume(with: waiterResult) }
+    }
+    fileprivate func prepare(_ waiter: VideoRangeFetchWaiter) -> Bool {
+        let taskWasCancelled = Task.isCancelled
+        let shouldCancelProducer = lock.withLock { () -> Bool in
+            if taskWasCancelled {
+                waiter.state = .cancelled
+                return removeLeaseIfUnusedLocked(waiter.leaseID)
+            }
+            if publishedResult == nil, !cancellationRequested { registeredLeases.insert(waiter.leaseID) }
+            waiters[waiter.id] = waiter
+            return false
+        }
+        if shouldCancelProducer { cancel() }
+        return taskWasCancelled
+    }
+    fileprivate func awaitValue(_ waiter: VideoRangeFetchWaiter) async throws -> Data {
+        try await withCheckedThrowingContinuation { continuation in
+            let outcome: (Result<Data, Error>?, Bool) = lock.withLock {
+                switch waiter.state {
+                case .cancelled: return (.failure(CancellationError()), false)
+                case .finished: return (waiter.resolvedResult ?? .failure(CancellationError()), false)
+                case .prepared, .waiting:
+                    if Task.isCancelled {
+                        waiter.state = .cancelled
+                        waiter.continuation = nil
+                        waiters.removeValue(forKey: waiter.id)
+                        return (.failure(CancellationError()), removeLeaseIfUnusedLocked(waiter.leaseID))
+                    } else if let publishedResult {
+                        waiter.state = .finished
+                        waiters.removeValue(forKey: waiter.id)
+                        return (slicedResult(publishedResult, offset: waiter.offset, length: waiter.length), false)
+                    } else {
+                        waiter.state = .waiting
+                        waiter.continuation = continuation
+                        return (nil, false)
+                    }
+                }
+            }
+            guard let immediateResult = outcome.0 else { return }
+            if outcome.1 { cancel() }
+            continuation.resume(with: immediateResult)
+        }
+    }
+    fileprivate func cancel(_ waiter: VideoRangeFetchWaiter) {
+        let (continuation, shouldCancelProducer) = lock.withLock {
+            () -> (CheckedContinuation<Data, Error>?, Bool) in
+            guard waiter.state == .prepared || waiter.state == .waiting else { return (nil, false) }
+            waiter.state = .cancelled
+            let cont = waiter.continuation
+            waiter.continuation = nil
+            waiters.removeValue(forKey: waiter.id)
+            return (cont, removeLeaseIfUnusedLocked(waiter.leaseID))
+        }
+        continuation?.resume(throwing: CancellationError())
+        if shouldCancelProducer { cancel() }
+    }
+    fileprivate func releaseLease(_ leaseID: UUID) {
+        let shouldCancel = lock.withLock {
+            hasWaitingWaiterLocked(for: leaseID) ? false : removeLeaseIfUnusedLocked(leaseID)
+        }
+        if shouldCancel { cancel() }
+    }
+    private func hasWaitingWaiterLocked(for leaseID: UUID) -> Bool {
+        waiters.values.contains { $0.leaseID == leaseID && ($0.state == .prepared || $0.state == .waiting) }
+    }
+    private func removeLeaseIfUnusedLocked(_ leaseID: UUID) -> Bool {
+        guard !hasWaitingWaiterLocked(for: leaseID), registeredLeases.remove(leaseID) != nil else { return false }
+        let shouldCancel = publishedResult == nil && !isFinishing && !hasExternalOwner && registeredLeases.isEmpty
+        if shouldCancel { cancellationRequested = true }
+        return shouldCancel
+    }
+    private func slicedResult(_ result: Result<Data, Error>, offset: Int, length: Int?) -> Result<Data, Error> {
+        result.flatMap { data in
+            guard offset >= 0, offset <= data.count, length.map({ $0 >= 0 }) ?? true else {
+                return .failure(VideoRangeFetchLeaseError.invalidSlice(offset: offset, length: length))
+            }
+            let available = data.count - offset
+            let sliceLength = length ?? available
+            guard sliceLength <= available else {
+                return .failure(VideoRangeFetchLeaseError.invalidSlice(offset: offset, length: length))
+            }
+            return (offset == 0 && sliceLength == data.count)
+                ? .success(data) : .success(data.subdata(in: offset..<(offset + sliceLength)))
+        }
+    }
+}
+
+nonisolated final class VideoRangeFetchLease: @unchecked Sendable {
+    private let fetch: VideoRangeSharedFetch
+    private let leaseID: UUID
+    private let offset: Int
+    private let length: Int?
+    fileprivate init(fetch: VideoRangeSharedFetch, leaseID: UUID, offset: Int, length: Int?) {
+        self.fetch = fetch
+        self.leaseID = leaseID
+        self.offset = offset
+        self.length = length
+    }
+    deinit { fetch.releaseLease(leaseID) }
+    var value: Data {
+        get async throws {
+            let waiter = VideoRangeFetchWaiter(leaseID: leaseID, offset: offset, length: length)
+            if fetch.prepare(waiter) { throw CancellationError() }
+            return try await withTaskCancellationHandler(
+                operation: { try await fetch.awaitValue(waiter) }, onCancel: { fetch.cancel(waiter) })
+        }
+    }
+}
+
+nonisolated struct VideoRangeCacheStatistics: Sendable {
+    let entryCount, estimatedBytes, byteCapacity: Int
+}
+
+actor VideoRangeCache {
+    static let shared = VideoRangeCache()
+    private struct CachedRangeEntry: Sendable {
+        let range: HTTPByteRange
+        let fileURL: URL
+    }
+    private struct HotMemoryEntry: Sendable {
+        let range: HTTPByteRange
+        let mediaHash: String
+        let data: Data
+        var lastAccess: TimeInterval
+    }
+    private struct DiskFileMeta: Sendable {
+        let url: URL
+        var bytes: Int64
+        var lastAccess: TimeInterval
+    }
+    private struct PendingRangeEntry: Sendable {
+        let range: HTTPByteRange
+        let fetch: VideoRangeSharedFetch
+    }
+    private let maxCacheBytes: Int64 = 512 * 1024 * 1024
+    private let maxHotMemoryBytes: Int = 48 * 1024 * 1024
+    private let maxHotMemoryEntries: Int = 256
+    private let maxSingleHotMemoryEntryBytes: Int = 8 * 1024 * 1024
+    private let fileManager = FileManager.default
+    private let rootURL: URL
+    private let diskIOQueue = DispatchQueue(label: "cc.bili.video-range-disk-io", qos: .utility)
+    private let diskIndexLock = OSAllocatedUnfairLock(initialState: (isIndexed: false, files: [String: DiskFileMeta](), totalBytes: Int64(0)))
+    private var hotMemoryEntries: [String: HotMemoryEntry] = [:]
+    private var hotMemoryKeysByMediaHash: [String: Set<String>] = [:]
+    private var hotMemoryBytes = 0
+    private var hotMemoryHits = 0
+    private var pendingFetches: [String: VideoRangeSharedFetch] = [:]
+    #if DEBUG
+        private var recoveryTaskOwners: [String: RecoveryRangeTaskOwner] = [:]
+    #endif
+    private var cachedRangesByURLHash: [String: [CachedRangeEntry]] = [:]
+    private var pendingRangesByURLHash: [String: [PendingRangeEntry]] = [:]
+    private var storeCountSinceTrim = 0
+    private var trimTask: Task<Void, Never>?
+    init(rootURL: URL? = nil) {
+        self.rootURL = rootURL ?? FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("VideoRangeCache", isDirectory: true)
+        let targetRoot = self.rootURL
+        let lock = self.diskIndexLock
+        diskIOQueue.async {
+            Self.buildInitialDiskIndex(at: targetRoot, into: lock)
+        }
+    }
+    nonisolated static func canonicalMediaIdentity(for url: URL) -> String {
+        guard let host = url.host?.lowercased(),
+            host.contains(".bilivideo.") || host.contains(".acgvideo.") || host.contains(".akamaized.")
+        else { return url.absoluteString }
+        let path = url.path
+        let lowerPath = path.lowercased()
+        let isStableMediaPath =
+            path.count > 16
+            && (lowerPath.contains("/upgcxcode/") || lowerPath.contains("/v1/resource/")
+                || lowerPath.hasSuffix(".m4s") || lowerPath.hasSuffix(".mp4") || lowerPath.hasSuffix(".flv"))
+        return isStableMediaPath ? "bili-media:\(path)" : url.absoluteString
+    }
+    func data(url: URL, range: HTTPByteRange) -> Data? {
+        let storageKey = mediaCacheKey(url: url, range: range)
+        let now = CFAbsoluteTimeGetCurrent()
+        if var hot = hotMemoryEntries[storageKey] {
+            hot.lastAccess = now
+            hotMemoryEntries[storageKey] = hot
+            hotMemoryHits += 1
+            return hot.data
+        }
+        if let hotSubrange = containingHotMemoryData(url: url, range: range, now: now) {
+            hotMemoryHits += 1
+            return hotSubrange
+        }
+        let fileURL = cacheFileURL(forStorageKey: storageKey)
+        let fileName = fileURL.lastPathComponent
+        let diskCheck: (indexed: Bool, found: Bool) = diskIndexLock.withLock { state in
+            if state.files[fileName] != nil {
+                state.files[fileName]?.lastAccess = now
+                return (state.isIndexed, true)
+            }
+            return (state.isIndexed, false)
+        }
+        if diskCheck.found || (!diskCheck.indexed && fileManager.fileExists(atPath: fileURL.path)) {
+            if let mapped = try? Data(contentsOf: fileURL, options: .mappedIfSafe), !mapped.isEmpty {
+                storeInHotMemory(mapped, storageKey: storageKey, mediaHash: mediaHash(for: url), range: range, now: now)
+                return mapped
+            }
+        }
+        return containingCachedData(url: url, range: range, now: now)
+    }
+    func cachedOrFetch(url: URL, range: HTTPByteRange, loader: @escaping @Sendable () async throws -> Data) async throws
+        -> Data { try await cachedOrFetchWithSource(url: url, range: range, loader: loader).data }
+    func cachedOrFetchWithSource(url: URL, range: HTTPByteRange, loader: @escaping @Sendable () async throws -> Data)
+        async throws -> (data: Data, source: VideoRangeCacheFetchSource) {
+        #if DEBUG
+            let recoveryContext = RecoveryRangeTaskContext.current
+        #endif
+        if let cached = data(url: url, range: range) {
+            #if DEBUG
+                recoveryContext?.record("rangeTaskCacheHit", url: url, range: range)
+            #endif
+            return (cached, .cache)
+        }
+        try Task.checkCancellation()
+        let key = pendingKey(url: url, range: range)
+        if let pendingFetch = pendingFetches[key], let lease = pendingFetch.joinLease() {
+            #if DEBUG
+                recoveryContext?.record("rangeTaskJoined", owner: recoveryTaskOwners[key], url: url, range: range,
+                    fields: ["joinKind": "exact"])
+            #endif
+            return (try await lease.value, .pending)
+        }
+        if let pendingLease = containingPendingFetch(url: url, range: range) {
+            return (try await pendingLease.value, .pending)
+        }
+        let pendingFetch = VideoRangeSharedFetch()
+        let lease = pendingFetch.makeLease()
+        #if DEBUG
+            let recoveryOwner = RecoveryRangeTaskOwner(context: recoveryContext)
+            recoveryTaskOwners[key] = recoveryOwner
+            recoveryContext?.record("rangeTaskCreated", owner: recoveryOwner, url: url, range: range)
+        #endif
+        pendingFetches[key] = pendingFetch
+        indexPendingRange(url: url, range: range, fetch: pendingFetch)
+        #if DEBUG
+            let completionContext = recoveryContext
+        #endif
+        pendingFetch.start(loader: loader) { result in
+            #if DEBUG
+                await RecoveryRangeTaskContext.$current.withValue(completionContext) {
+                    await self.finishBufferedFetch(pendingFetch, url: url, range: range, result: result)
+                }
+            #else
+                await self.finishBufferedFetch(pendingFetch, url: url, range: range, result: result)
+            #endif
+        }
+        return (try await lease.value, .remote)
+    }
+    private func finishBufferedFetch(_ fetch: VideoRangeSharedFetch, url: URL, range: HTTPByteRange,
+        result: Result<Data, Error>) {
+        let key = pendingKey(url: url, range: range)
+        guard pendingFetches[key] === fetch else { return }
+        #if DEBUG
+            let owner = recoveryTaskOwners.removeValue(forKey: key)
+            switch result {
+            case .success(let data):
+                RecoveryRangeTaskContext.current?.record(
+                    "rangeTaskCompleted", owner: owner, url: url, range: range, fields: ["bytes": String(data.count)])
+            case .failure(let error):
+                RecoveryRangeTaskContext.current?.record(
+                    RecoveryTraceDiagnostics.rangeFailureEvent(error) == "rangeCancelled"
+                        ? "rangeTaskCancelled" : "rangeTaskFailed", owner: owner, url: url, range: range)
+            }
+        #endif
+        pendingFetches[key] = nil
+        removePendingRange(url: url, range: range)
+        if case .success(let data) = result { store(data, url: url, range: range) }
+    }
+    func reserveExternalFetch(url: URL, range: HTTPByteRange, maxCacheBytes: Int64)
+        -> VideoRangeExternalFetchReservation {
+        #if DEBUG
+            let recoveryContext = RecoveryRangeTaskContext.current
+        #endif
+        if let cached = data(url: url, range: range) {
+            #if DEBUG
+                recoveryContext?.record("rangeTaskCacheHit", url: url, range: range)
+            #endif
+            return .cached(cached)
+        }
+        let key = pendingKey(url: url, range: range)
+        if let pendingFetch = pendingFetches[key], let lease = pendingFetch.joinLease() {
+            #if DEBUG
+                recoveryContext?.record("rangeTaskJoined", owner: recoveryTaskOwners[key], url: url, range: range,
+                    fields: ["joinKind": "exact"])
+            #endif
+            return .pending(lease)
+        }
+        if let pendingFetch = containingPendingFetch(url: url, range: range) { return .pending(pendingFetch) }
+        guard range.length <= maxCacheBytes else {
+            #if DEBUG
+                recoveryContext?.record(
+                    "rangeTaskUnreserved", url: url, range: range, fields: ["reason": "rangeExceedsReservationLimit"])
+            #endif
+            return .unreserved
+        }
+        let pendingFetch = VideoRangeSharedFetch(hasExternalOwner: true)
+        #if DEBUG
+            let recoveryOwner = RecoveryRangeTaskOwner(context: recoveryContext)
+            recoveryTaskOwners[key] = recoveryOwner
+            recoveryContext?.record("rangeTaskCreated", owner: recoveryOwner, url: url, range: range)
+        #endif
+        pendingFetches[key] = pendingFetch
+        indexPendingRange(url: url, range: range, fetch: pendingFetch)
+        return .reserved(VideoRangeExternalFetchToken(key: key, url: url, range: range, completion: pendingFetch))
+    }
+    func finishExternalFetch(_ token: VideoRangeExternalFetchToken, data: Data) {
+        completeExternalFetch(token, result: .success(data), debugEvent: "rangeTaskCompleted")
+    }
+    func failExternalFetch(_ token: VideoRangeExternalFetchToken, error: Error) {
+        completeExternalFetch(token, result: .failure(error), debugEvent: "rangeTaskFailed")
+    }
+    private func completeExternalFetch(_ token: VideoRangeExternalFetchToken, result: Result<Data, Error>,
+        debugEvent: String) {
+        guard pendingFetches[token.key] === token.completion else { return }
+        #if DEBUG
+            RecoveryRangeTaskContext.current?.record(debugEvent,
+                owner: recoveryTaskOwners.removeValue(forKey: token.key), url: token.url, range: token.range)
+        #endif
+        pendingFetches[token.key] = nil
+        removePendingRange(url: token.url, range: token.range)
+        token.completion.complete(result)
+        if case .success(let data) = result { store(data, url: token.url, range: token.range) }
+    }
+    func store(_ data: Data, url: URL, range: HTTPByteRange) {
+        guard !data.isEmpty else { return }
+        let now = CFAbsoluteTimeGetCurrent()
+        let mHash = mediaHash(for: url)
+        let storageKey = "\(mHash)-\(range.start)-\(range.endInclusive)"
+        let fileURL = cacheFileURL(forStorageKey: storageKey)
+        storeInHotMemory(data, storageKey: storageKey, mediaHash: mHash, range: range, now: now)
+        indexCachedRange(mediaHash: mHash, range: range, fileURL: fileURL)
+        let rootURL = rootURL
+        let lock = diskIndexLock
+        let fileName = fileURL.lastPathComponent
+        let byteCount = Int64(data.count)
+        diskIOQueue.async {
+            do {
+                try FileManager.default.createDirectory(at: rootURL, withIntermediateDirectories: true)
+                try data.write(to: fileURL, options: .atomic)
+                lock.withLock { state in
+                    if let prev = state.files[fileName] { state.totalBytes = max(0, state.totalBytes - prev.bytes) }
+                    state.files[fileName] = DiskFileMeta(url: fileURL, bytes: byteCount, lastAccess: now)
+                    state.totalBytes += byteCount
+                }
+            } catch {}
+        }
+        scheduleTrimIfNeeded()
+        ResourceCacheAutoTrim.schedule()
+    }
+    func clearHotMemoryCache() {
+        hotMemoryEntries.removeAll(keepingCapacity: false)
+        hotMemoryKeysByMediaHash.removeAll(keepingCapacity: false)
+        hotMemoryBytes = 0
+    }
+    func hotMemoryStatistics() -> (entryCount: Int, bytes: Int, hits: Int) {
+        (hotMemoryEntries.count, hotMemoryBytes, hotMemoryHits)
+    }
+    func waitForPendingDiskWrites() async {
+        await withCheckedContinuation { continuation in diskIOQueue.async { continuation.resume() } }
+    }
+    func statistics() -> VideoRangeCacheStatistics {
+        let snapshot = diskIndexLock.withLock { ($0.files.count, $0.totalBytes, $0.isIndexed) }
+        if snapshot.2 {
+            return VideoRangeCacheStatistics(
+                entryCount: max(snapshot.0, hotMemoryEntries.count),
+                estimatedBytes: Int(min(Int64(Int.max), snapshot.1)),
+                byteCapacity: Int(min(Int64(Int.max), maxCacheBytes)))
+        }
+        let entries = cacheEntries()
+        let totalSize = entries.reduce(Int64(0)) { $0 + $1.size }
+        return VideoRangeCacheStatistics(entryCount: max(entries.count, hotMemoryEntries.count),
+            estimatedBytes: Int(min(Int64(Int.max), totalSize)), byteCapacity: Int(min(Int64(Int.max), maxCacheBytes)))
+    }
+    func clear() {
+        trimTask?.cancel()
+        trimTask = nil
+        clearHotMemoryCache()
+        cachedRangesByURLHash.removeAll(keepingCapacity: true)
+        storeCountSinceTrim = 0
+        let rootURL = rootURL
+        let lock = diskIndexLock
+        diskIOQueue.sync {
+            try? FileManager.default.removeItem(at: rootURL)
+            lock.withLock { state in
+                state.files.removeAll()
+                state.totalBytes = 0
+                state.isIndexed = true
+            }
+        }
+    }
+    func invalidate(urls: Set<String>) {
+        guard !urls.isEmpty else { return }
+        trimTask?.cancel()
+        trimTask = nil
+        var mediaHashesToPurge = Set<String>()
+        for urlString in urls {
+            guard let url = URL(string: urlString) else { continue }
+            let rawHash = Self.stableCacheHash(url.absoluteString)
+            for pendingEntry in pendingRangesByURLHash.removeValue(forKey: rawHash) ?? [] {
+                let key = pendingKey(url: url, range: pendingEntry.range)
+                #if DEBUG
+                    recoveryTaskOwners[key] = nil
+                #endif
+                pendingFetches[key]?.cancel()
+                pendingFetches[key] = nil
+            }
+            let mHash = mediaHash(for: url)
+            mediaHashesToPurge.insert(mHash)
+            mediaHashesToPurge.insert(rawHash)
+            for hash in [mHash, rawHash] {
+                if let hotKeys = hotMemoryKeysByMediaHash.removeValue(forKey: hash) {
+                    for hotKey in hotKeys {
+                        if let removed = hotMemoryEntries.removeValue(forKey: hotKey) {
+                            hotMemoryBytes = max(0, hotMemoryBytes - removed.data.count)
+                        }
+                    }
+                }
+                cachedRangesByURLHash.removeValue(forKey: hash)
+            }
+        }
+        let rootURL = rootURL
+        let lock = diskIndexLock
+        let prefixes = mediaHashesToPurge.map { "\($0)-" }
+        diskIOQueue.sync {
+            let matchingKeys: [DiskFileMeta] = lock.withLock { state in
+                let names = state.files.keys.filter { name in prefixes.contains { name.hasPrefix($0) } }
+                var metas: [DiskFileMeta] = []
+                for name in names {
+                    if let meta = state.files.removeValue(forKey: name) {
+                        state.totalBytes = max(0, state.totalBytes - meta.bytes)
+                        metas.append(meta)
+                    }
+                }
+                return metas
+            }
+            for meta in matchingKeys { try? FileManager.default.removeItem(at: meta.url) }
+            if matchingKeys.isEmpty,
+                let allFiles = try? FileManager.default.contentsOfDirectory(
+                    at: rootURL, includingPropertiesForKeys: nil)
+            {
+                for fileURL in allFiles where prefixes.contains(where: { fileURL.lastPathComponent.hasPrefix($0) }) {
+                    try? FileManager.default.removeItem(at: fileURL)
+                }
+            }
+        }
+    }
+    func trim(to targetBytes: Int64) { trimCache(to: max(0, targetBytes)) }
+    private func storeInHotMemory(
+        _ data: Data, storageKey: String, mediaHash: String, range: HTTPByteRange, now: TimeInterval
+    ) {
+        let constrained = PlaybackEnvironment.current.isLowPowerModeEnabled
+            || PlaybackEnvironment.current.isThermallyConstrained
+        let budgetBytes = constrained ? 16 * 1024 * 1024 : maxHotMemoryBytes
+        let budgetEntries = constrained ? 96 : maxHotMemoryEntries
+        guard data.count <= maxSingleHotMemoryEntryBytes, data.count <= budgetBytes else { return }
+        if let existing = hotMemoryEntries[storageKey] {
+            hotMemoryBytes = max(0, hotMemoryBytes - existing.data.count)
+        }
+        hotMemoryEntries[storageKey] = HotMemoryEntry(range: range, mediaHash: mediaHash, data: data, lastAccess: now)
+        hotMemoryKeysByMediaHash[mediaHash, default: []].insert(storageKey)
+        hotMemoryBytes += data.count
+        if hotMemoryEntries.count > budgetEntries || hotMemoryBytes > budgetBytes {
+            for (victimKey, _) in hotMemoryEntries.sorted(by: { $0.value.lastAccess < $1.value.lastAccess }) {
+                guard hotMemoryEntries.count > budgetEntries || hotMemoryBytes > budgetBytes else { break }
+                guard victimKey != storageKey, let removed = hotMemoryEntries.removeValue(forKey: victimKey) else {
+                    continue
+                }
+                hotMemoryBytes = max(0, hotMemoryBytes - removed.data.count)
+                hotMemoryKeysByMediaHash[removed.mediaHash]?.remove(victimKey)
+                if hotMemoryKeysByMediaHash[removed.mediaHash]?.isEmpty == true {
+                    hotMemoryKeysByMediaHash[removed.mediaHash] = nil
+                }
+            }
+        }
+    }
+    private func containingHotMemoryData(url: URL, range: HTTPByteRange, now: TimeInterval) -> Data? {
+        guard range.length > 0, let keys = hotMemoryKeysByMediaHash[mediaHash(for: url)], !keys.isEmpty else {
+            return nil
+        }
+        let candidateKey = keys.compactMap { key -> (String, HotMemoryEntry)? in
+            guard let entry = hotMemoryEntries[key],
+                entry.range.start <= range.start && entry.range.endInclusive >= range.endInclusive
+            else { return nil }
+            return (key, entry)
+        }.min(by: { $0.1.range.length < $1.1.range.length })?.0
+        guard let candidateKey, var entry = hotMemoryEntries[candidateKey],
+            let lowerBound = Int(exactly: range.start - entry.range.start),
+            let length = Int(exactly: range.length), length > 0,
+            lowerBound >= 0, lowerBound + length <= entry.data.count
+        else { return nil }
+        entry.lastAccess = now
+        hotMemoryEntries[candidateKey] = entry
+        return entry.data.subdata(in: lowerBound..<(lowerBound + length))
+    }
+    private func containingCachedData(url: URL, range: HTTPByteRange, now: TimeInterval) -> Data? {
+        guard range.length > 0,
+            let entries = cachedRangesByURLHash[mediaHash(for: url)], !entries.isEmpty
+        else { return nil }
+        let candidates = entries.filter { $0.range.start <= range.start && $0.range.endInclusive >= range.endInclusive }
+            .sorted { $0.range.length < $1.range.length }
+        for candidate in candidates {
+            guard fileManager.fileExists(atPath: candidate.fileURL.path),
+                let lowerBound = Int(exactly: range.start - candidate.range.start),
+                let length = Int(exactly: range.length), length > 0,
+                let cachedData = try? Data(contentsOf: candidate.fileURL, options: .mappedIfSafe),
+                lowerBound >= 0, lowerBound + length <= cachedData.count
+            else { continue }
+            let fileName = candidate.fileURL.lastPathComponent
+            diskIndexLock.withLock { $0.files[fileName]?.lastAccess = now }
+            PlayerMetricsLog.logger.info(
+                "videoRangeCacheSubrangeHit bytes=\(length, privacy: .public) sourceBytes=\(cachedData.count, privacy: .public)"
+            )
+            return cachedData.subdata(in: lowerBound..<(lowerBound + length))
+        }
+        return nil
+    }
+    private func containingPendingFetch(url: URL, range: HTTPByteRange) -> VideoRangeFetchLease? {
+        guard range.length > 0,
+            let entries = pendingRangesByURLHash[Self.stableCacheHash(url.absoluteString)], !entries.isEmpty,
+            let candidate = entries.filter({
+                $0.fetch.isJoinable && $0.range.start <= range.start && $0.range.endInclusive >= range.endInclusive
+            }).min(by: { $0.range.length < $1.range.length }),
+            let offset = Int(exactly: range.start - candidate.range.start), let length = Int(exactly: range.length)
+        else { return nil }
+        #if DEBUG
+            RecoveryRangeTaskContext.current?.record(
+                "rangeTaskJoined", owner: recoveryTaskOwners[pendingKey(url: url, range: candidate.range)], url: url,
+                range: range, fields: [
+                    "joinKind": "containing", "ownerRangeStart": String(candidate.range.start),
+                    "ownerRangeLength": String(candidate.range.length), ])
+        #endif
+        return candidate.fetch.joinLease(offset: offset, length: length)
+    }
+    private func indexCachedRange(mediaHash: String, range: HTTPByteRange, fileURL: URL) {
+        var entries = cachedRangesByURLHash[mediaHash] ?? []
+        guard !entries.contains(where: { $0.range == range }) else { return }
+        entries.append(CachedRangeEntry(range: range, fileURL: fileURL))
+        if entries.count > 128 { entries.removeFirst(entries.count - 128) }
+        cachedRangesByURLHash[mediaHash] = entries
+    }
+    private func indexPendingRange(url: URL, range: HTTPByteRange, fetch: VideoRangeSharedFetch) {
+        let urlHash = Self.stableCacheHash(url.absoluteString)
+        var entries = pendingRangesByURLHash[urlHash] ?? []
+        entries.removeAll { $0.range == range }
+        entries.append(PendingRangeEntry(range: range, fetch: fetch))
+        pendingRangesByURLHash[urlHash] = entries
+    }
+    private func removePendingRange(url: URL, range: HTTPByteRange) {
+        let urlHash = Self.stableCacheHash(url.absoluteString)
+        guard var entries = pendingRangesByURLHash[urlHash] else { return }
+        entries.removeAll { $0.range == range }
+        pendingRangesByURLHash[urlHash] = entries.isEmpty ? nil : entries
+    }
+    private func scheduleTrimIfNeeded() {
+        storeCountSinceTrim += 1
+        let currentDiskBytes = diskIndexLock.withLock(\.totalBytes)
+        guard trimTask == nil,
+            storeCountSinceTrim >= 32 || currentDiskBytes > maxCacheBytes + 64 * 1024 * 1024
+        else { return }
+        trimTask = Task(priority: .utility) {
+            try? await Task.sleep(nanoseconds: 900_000_000)
+            guard !Task.isCancelled else { return }
+            await self.trimCacheAsync(to: self.maxCacheBytes)
+            self.trimTask = nil
+        }
+    }
+    private func cacheFileURL(forStorageKey key: String) -> URL {
+        rootURL.appendingPathComponent("\(key).bin")
+    }
+    private func mediaHash(for url: URL) -> String {
+        Self.stableCacheHash(Self.canonicalMediaIdentity(for: url))
+    }
+    private func mediaCacheKey(url: URL, range: HTTPByteRange) -> String {
+        "\(mediaHash(for: url))-\(range.start)-\(range.endInclusive)"
+    }
+    private func pendingKey(url: URL, range: HTTPByteRange) -> String {
+        "\(Self.stableCacheHash(url.absoluteString))-\(range.start)-\(range.endInclusive)"
+    }
+    private nonisolated static func stableCacheHash(_ string: String) -> String {
+        let value = string.utf8.reduce(UInt64(14_695_981_039_346_656_037)) { ($0 ^ UInt64($1)) &* 1_099_511_628_211 }
+        return String(value, radix: 16)
+    }
+    private nonisolated static func buildInitialDiskIndex(
+        at rootURL: URL,
+        into lock: OSAllocatedUnfairLock<(isIndexed: Bool, files: [String: DiskFileMeta], totalBytes: Int64)>
+    ) {
+        guard let urls = try? FileManager.default.contentsOfDirectory(
+            at: rootURL, includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey])
+        else {
+            lock.withLock { $0.isIndexed = true }
+            return
+        }
+        var loaded: [String: DiskFileMeta] = [:]
+        loaded.reserveCapacity(urls.count)
+        for url in urls {
+            let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+            let size = Int64(max(values?.fileSize ?? 0, 0))
+            let access = values?.contentModificationDate?.timeIntervalSinceReferenceDate ?? 0
+            loaded[url.lastPathComponent] = DiskFileMeta(url: url, bytes: size, lastAccess: access)
+        }
+        lock.withLock { state in
+            for (k, v) in loaded where state.files[k] == nil {
+                state.files[k] = v
+                state.totalBytes += v.bytes
+            }
+            state.isIndexed = true
+        }
+    }
+    private func trimCacheAsync(to targetBytes: Int64) async {
+        storeCountSinceTrim = 0
+        let lock = diskIndexLock
+        let target = max(0, targetBytes)
+        let queue = diskIOQueue
+        let shouldPurgeRangeIndex: Bool = await withCheckedContinuation { continuation in
+            queue.async {
+                let victims: [DiskFileMeta] = lock.withLock { state in
+                    guard state.totalBytes > target else { return [] }
+                    var remaining = state.totalBytes
+                    var removed: [DiskFileMeta] = []
+                    for (name, meta) in state.files.sorted(by: { $0.value.lastAccess < $1.value.lastAccess }) {
+                        guard remaining > target else { break }
+                        removed.append(meta)
+                        remaining -= meta.bytes
+                        state.files.removeValue(forKey: name)
+                    }
+                    state.totalBytes = max(0, remaining)
+                    return removed
+                }
+                for victim in victims { try? FileManager.default.removeItem(at: victim.url) }
+                continuation.resume(returning: !victims.isEmpty)
+            }
+        }
+        if shouldPurgeRangeIndex { cachedRangesByURLHash.removeAll(keepingCapacity: true) }
+    }
+    private func trimCache(to targetBytes: Int64) {
+        storeCountSinceTrim = 0
+        let lock = diskIndexLock
+        let target = max(0, targetBytes)
+        let shouldPurgeRangeIndex: Bool = diskIOQueue.sync {
+            let victims: [DiskFileMeta] = lock.withLock { state in
+                guard state.totalBytes > target else { return [] }
+                var remaining = state.totalBytes
+                var removed: [DiskFileMeta] = []
+                for (name, meta) in state.files.sorted(by: { $0.value.lastAccess < $1.value.lastAccess }) {
+                    guard remaining > target else { break }
+                    removed.append(meta)
+                    remaining -= meta.bytes
+                    state.files.removeValue(forKey: name)
+                }
+                state.totalBytes = max(0, remaining)
+                return removed
+            }
+            for victim in victims { try? FileManager.default.removeItem(at: victim.url) }
+            return !victims.isEmpty
+        }
+        if shouldPurgeRangeIndex { cachedRangesByURLHash.removeAll(keepingCapacity: true) }
+    }
+    private func cacheEntries() -> [(url: URL, date: Date, size: Int64)] {
+        guard let files = try? fileManager.contentsOfDirectory(
+            at: rootURL, includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey])
+        else { return [] }
+        return files.compactMap { url in
+            guard let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey]) else {
+                return nil
+            }
+            return (url, values.contentModificationDate ?? .distantPast, Int64(values.fileSize ?? 0))
+        }
+    }
+}
+
+enum VideoRangeExternalFetchReservation: Sendable {
+    case cached(Data)
+    case pending(VideoRangeFetchLease)
+    case reserved(VideoRangeExternalFetchToken)
+    case unreserved
+}
+
+nonisolated enum VideoRangeCacheFetchSource: Sendable, Equatable {
+    case cache, pending, remote
+}
+
+struct VideoRangeExternalFetchToken: Sendable {
+    let key: String
+    let url: URL
+    let range: HTTPByteRange
+    let completion: VideoRangeSharedFetch
+}
