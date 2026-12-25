@@ -619,6 +619,173 @@ import XCTest
         _ = openedThreadReplyID
     }
 
+    func testCommentsTableViewHostUsesPureUIKitAuxiliaryCellsWithZeroHostingViews() async throws {
+        let suiteName = "PhaseNinePureUIKitAuxCellsTest.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let libraryStore = LibraryStore(userDefaults: defaults)
+        let dependencies = AppDependencies()
+        let store = VideoDetailCommentsRenderStore()
+
+        var selectedSorts: [CommentSort] = []
+        var composerOpenCount = 0
+        var retryCount = 0
+        var loadMoreCount = 0
+        var loadFoldedCount = 0
+        let actions = VideoDetailCommentsSectionActions(
+            beginInitialCommentsLoad: {},
+            selectCommentSort: { sort in selectedSorts.append(sort) },
+            retryComments: { retryCount += 1 },
+            loadMoreComments: { loadMoreCount += 1 },
+            loadFoldedComments: { loadFoldedCount += 1 },
+            showReplies: { _ in },
+            replyToComment: nil,
+            openCommentComposer: { composerOpenCount += 1 },
+            showAllComments: nil)
+        let hostView = VideoDetailCommentsTableViewHost(
+            store: store, actions: actions, style: .plain, horizontalPadding: 16, ownerMID: nil,
+            diagnosticsMetricsID: "BV1pureUIKitAux",
+            cellEnvironment: VideoDetailCommentsCellEnvironment(
+                dependencies: dependencies, libraryStore: libraryStore, appTintColor: .pink,
+                commentBodyCollapseLineLimit: 6, commentInlineReplyExpandThreshold: 3, commentLikeTarget: nil,
+                commentTimestampJumpContext: nil, commentModerationContext: nil, commentActionCoordinator: nil,
+                openAppURL: nil),
+            context: VideoDetailCommentsPageContext(
+                tab: .comments, topInset: 0, bottomInset: 40, minimumPlayerHeight: 56, standardHorizontalInset: 16,
+                isActive: true, tabSwipeDriver: nil, sheetDriver: nil, showsBottomEdgeEffect: false,
+                scrollAdjustment: nil, onScrollOffsetChange: nil, onScrollPhaseChange: nil))
+
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 740))
+        let hostController = UIHostingController(rootView: hostView)
+        window.rootViewController = hostController
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+
+        func settle() async {
+            window.setNeedsLayout()
+            window.layoutIfNeeded()
+            await Task.yield()
+            try? await Task.sleep(nanoseconds: 40_000_000)
+            window.layoutIfNeeded()
+        }
+
+        func assertZeroHostingViews(in root: UIView, context: String) {
+            func walk(_ view: UIView) {
+                let className = NSStringFromClass(type(of: view))
+                XCTAssertFalse(
+                    className.contains("UIHostingView") || className.contains("HostingView"),
+                    "\(context): found unexpected SwiftUI hosting view \(className)")
+                for sub in view.subviews { walk(sub) }
+            }
+            walk(root)
+        }
+
+        func collectControls(in view: UIView) -> [UIControl] {
+            var all: [UIControl] = []
+            if let control = view as? UIControl { all.append(control) }
+            for sub in view.subviews { all.append(contentsOf: collectControls(in: sub)) }
+            return all
+        }
+
+        // 1. Loading skeleton state
+        store.setSnapshot(
+            VideoDetailCommentsRenderSnapshot(
+                comments: [], state: .loading, selectedSort: .hot, didCompleteInitialLoad: false))
+        await settle()
+        let tableView = try XCTUnwrap(findTableView(in: hostController.view))
+        tableView.layoutIfNeeded()
+        XCTAssertTrue(tableView.cellForRow(at: IndexPath(row: 0, section: 0)) is VideoDetailCommentHeaderNativeTableViewCell)
+        XCTAssertTrue(tableView.cellForRow(at: IndexPath(row: 1, section: 0)) is VideoDetailCommentSkeletonNativeTableViewCell)
+        assertZeroHostingViews(in: tableView, context: "loading")
+
+        // Header composer & sort actions
+        let headerCell = try XCTUnwrap(tableView.cellForRow(at: IndexPath(row: 0, section: 0)))
+        let headerControls = collectControls(in: headerCell.contentView)
+        let composerControl = try XCTUnwrap(headerControls.first(where: { $0.accessibilityIdentifier == "comments.header" }))
+        let sortControl = try XCTUnwrap(headerControls.first(where: { $0.accessibilityIdentifier == "comments.sort" }))
+        composerControl.sendActions(for: .touchUpInside)
+        sortControl.sendActions(for: .touchUpInside)
+        await settle()
+        XCTAssertEqual(composerOpenCount, 1)
+        XCTAssertEqual(selectedSorts, [.time])
+
+        // 2. Empty state
+        store.setSnapshot(
+            VideoDetailCommentsRenderSnapshot(
+                comments: [], state: .loaded, selectedSort: .hot, didCompleteInitialLoad: true,
+                hasMoreComments: false))
+        await settle()
+        let emptyCell = try XCTUnwrap(
+            tableView.cellForRow(at: IndexPath(row: 1, section: 0)) as? VideoDetailCommentUnavailableNativeTableViewCell)
+        XCTAssertEqual(emptyCell.accessibilityIdentifier, "comments.empty")
+        assertZeroHostingViews(in: tableView, context: "empty")
+        let emptyButton = try XCTUnwrap(collectControls(in: emptyCell.contentView).first(where: { !$0.isHidden }))
+        emptyButton.sendActions(for: .touchUpInside)
+        await settle()
+        XCTAssertEqual(composerOpenCount, 2)
+
+        // 3. Error state
+        store.setSnapshot(
+            VideoDetailCommentsRenderSnapshot(
+                comments: [], state: .failed("网络开小差"), selectedSort: .hot, didCompleteInitialLoad: true))
+        await settle()
+        let errorCell = try XCTUnwrap(
+            tableView.cellForRow(at: IndexPath(row: 1, section: 0)) as? VideoDetailCommentUnavailableNativeTableViewCell)
+        assertZeroHostingViews(in: tableView, context: "error")
+        let retryButton = try XCTUnwrap(collectControls(in: errorCell.contentView).first(where: { !$0.isHidden }))
+        retryButton.sendActions(for: .touchUpInside)
+        await settle()
+        XCTAssertEqual(retryCount, 1)
+
+        // 4. Loaded state with .loadMore footer
+        let sampleComment = Comment(
+            rpid: 10, member: CommentMember(mid: "1", uname: "用户A", avatar: nil),
+            content: CommentContent(message: "纯 UIKit 评论页测试"))
+        store.setSnapshot(
+            VideoDetailCommentsRenderSnapshot(
+                comments: [sampleComment], state: .loaded, selectedSort: .hot, didCompleteInitialLoad: true,
+                hasMoreComments: true))
+        await settle()
+        XCTAssertTrue(tableView.cellForRow(at: IndexPath(row: 1, section: 0)) is VideoDetailCommentNativeTableViewCell)
+        let loadMoreFooterCell = try XCTUnwrap(
+            tableView.cellForRow(at: IndexPath(row: 2, section: 0)) as? VideoDetailCommentFooterNativeTableViewCell)
+        assertZeroHostingViews(in: tableView, context: "loaded.loadMore")
+        let loadMoreBeforeTap = loadMoreCount
+        let loadMoreButton = try XCTUnwrap(
+            collectControls(in: loadMoreFooterCell.contentView).first(where: { $0.accessibilityIdentifier == "comments.loadMore" }))
+        loadMoreButton.sendActions(for: .touchUpInside)
+        await settle()
+        XCTAssertEqual(loadMoreCount, loadMoreBeforeTap + 1)
+
+        // 5. Loaded state with .expandFolded footer
+        store.setSnapshot(
+            VideoDetailCommentsRenderSnapshot(
+                comments: [sampleComment], state: .loaded, selectedSort: .hot, didCompleteInitialLoad: true,
+                hasMoreComments: false,
+                foldCard: CommentFoldCard(bottomText: "展开折叠评论", pageSize: 20, offset: "fold")))
+        await settle()
+        let foldFooterCell = try XCTUnwrap(
+            tableView.cellForRow(at: IndexPath(row: 2, section: 0)) as? VideoDetailCommentFooterNativeTableViewCell)
+        assertZeroHostingViews(in: tableView, context: "loaded.expandFolded")
+        let expandFoldedButton = try XCTUnwrap(
+            collectControls(in: foldFooterCell.contentView).first(where: { $0.accessibilityIdentifier == "comments.expandFolded" }))
+        expandFoldedButton.sendActions(for: .touchUpInside)
+        await settle()
+        XCTAssertEqual(loadFoldedCount, 1)
+
+        // 6. Loaded state with .noMore footer
+        store.setSnapshot(
+            VideoDetailCommentsRenderSnapshot(
+                comments: [sampleComment], state: .loaded, selectedSort: .hot, didCompleteInitialLoad: true,
+                hasMoreComments: false))
+        await settle()
+        XCTAssertTrue(tableView.cellForRow(at: IndexPath(row: 2, section: 0)) is VideoDetailCommentFooterNativeTableViewCell)
+        assertZeroHostingViews(in: tableView, context: "loaded.noMore")
+    }
+
     private func findTableView(in root: UIView) -> UITableView? {
         if let table = root as? UITableView { return table }
         for child in root.subviews {

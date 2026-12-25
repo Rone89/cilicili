@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1157`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1158`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,24 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-25：评论页纯 UIKit 化第二阶段——全部辅助行纯 UIKit Cell 化并彻底清零评论页 `UIHostingController`，Build 1158）
+- **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1158`。
+- **已实现改动**：
+  1. **新增 5 类纯 UIKit 评论页辅助行 Cell 与确定性算高器**（`bili/Sources/Features/VideoDetail/VideoDetailCommentAuxNativeTableViewCells.swift`）：
+     - `VideoDetailCommentHeaderNativeTableViewCell`（`.header`）：1:1 复刻顶部 `20pt` / 底部 `10pt` 间距、等宽数字评论数输入触发胶囊（含禁评锁图标态）与原生 `UIButton` 排序胶囊（轻点切换最热/最新并触发选定触觉反馈，长按呼出原生 `UIMenu` 排序菜单）；
+     - `VideoDetailCommentSkeletonNativeTableViewCell`（`.loading`）：4 行预建无分配骨架屏，直接复用 `CommentSkeletonColumnMetrics` 与 `VideoDetailSkeletonStyle` 保持 Duo 竖栏点赞占位避让与分栏像素边距一致；
+     - `VideoDetailCommentUnavailableNativeTableViewCell`（`.empty` / `.reloadPrompt` / `.error(String)`）：按 `emptyStateMinimumHeight` 居中排版，采用 `.filled()` / `.tinted()` 胶囊按钮（`44pt` 触控热区）响应主题色与 Dynamic Type，并保持 `clipsToBounds = true` 与独立复用标识；
+     - `VideoDetailCommentFooterNativeTableViewCell`（`.footer`）：原生覆盖全部 6 种 `CommentListFooterDisplayState`（加载更多/失败重试/轻点加载/展开折叠加载中/展开折叠按钮/没有更多），复用时自动停止 `UIActivityIndicatorView`；
+     - `VideoDetailCommentSpacerNativeTableViewCell`（`.spacer`）：确定性 `1pt` 占位行。
+  2. **彻底清除 `VideoDetailCommentsTableViewHost` 内全部 SwiftUI 托管基础设施**（`bili/Sources/Features/VideoDetail/VideoDetailCommentsTableViewHost.swift`）：
+     - 全部 8 种 `Item` 均由纯 UIKit `UITableViewCell` 承接并走确定性算高；删除 `VideoDetailHostingTableViewCell`、`VideoDetailCommentContentCell`、`makeClearHostingController`、`applyingCommentsCellEnvironment`、`sizingHostController` 与 `CommentsTableFooterContent`，评论页 `UITableView` 与简介页 `UICollectionView` 均已达到 **100% 纯 UIKit（0 `UIHostingController`）**。
+  3. **补齐与升级回归测试**（`biliTests/PhaseNineCommentRenderingAndTableOptimizationTests.swift`、`biliTests/DynamicInteractionAndDetailTests.swift`）：
+     - 新增 `testCommentsTableViewHostUsesPureUIKitAuxiliaryCellsWithZeroHostingViews`，遍历 `.loading` / `.empty` / `.error` / `.loaded`（含 `.loadMore`、`.expandFolded`、`.noMore`）全状态校验零 `UIHostingView` 以及头部输入/排序、空态写评论、失败重试、加载更多、展开折叠交互；
+     - 将 `testCommentsSkeletonFitsDuoSplitColumnWithoutEdgeClipping` 升级为直接像素校验 `VideoDetailCommentSkeletonNativeTableViewCell`。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1158`）：
+  - **单元测试**（`iOS 27.1` 模拟器 `04780036-FD65-4893-BEC1-1401DD821C06`，`-parallel-testing-enabled NO`）：5 组共 **48/48 PASSED（`** TEST SUCCEEDED **`，0 失败）**——`PhaseNineCommentRenderingAndTableOptimizationTests`（11/11）、`CommentPhaseThreeEnhancementTests` 表格重排与 Duo 竖栏像素墨迹校验（2/2）、`DynamicInteractionAndDetailTests/testCommentsSkeletonFitsDuoSplitColumnWithoutEdgeClipping`（1/1）、`VideoPlaybackOrderPolicyTests`（22/22）、`VideoDetailTabSwipeNavigationTests`（12/12）。
+- **待设备验收**：Build `1158` 随后安装至真机 `RCe2027` 实测（顶部排序胶囊轻点切换与长按菜单、加载骨架屏、空态/重试页与底部加载/折叠态完整纯 UIKit 表现）。
 
 ### 本轮更新（2026-12-25：评论页纯 UIKit 化第一阶段——核心评论行纯 UIKit Cell 化 + 纯数学确定性算高 + 头像/配图同步解码内存池直出，Build 1157）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1157`。

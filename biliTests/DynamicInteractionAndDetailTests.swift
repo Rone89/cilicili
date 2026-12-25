@@ -473,21 +473,10 @@ import XCTest
         for paneWidth in [CGFloat(288), CGFloat(323)] {
             let vc = UIViewController()
             vc.view.backgroundColor = .black
-            let cell = VideoDetailCommentContentCell(style: .default, reuseIdentifier: "skeleton-test")
-            cell.configure(
-                rootView: AnyView(
-                    CommentsSkeletonContent(horizontalPadding: pad)
-                        .frame(maxWidth: .infinity, alignment: .topLeading)
-                        .environment(\.colorScheme, .dark)
-                ),
-                tracksIntrinsicContentSize: true
-            )
-            let fittedCellSize = cell.contentView.systemLayoutSizeFitting(
-                CGSize(width: paneWidth, height: UIView.layoutFittingCompressedSize.height),
-                withHorizontalFittingPriority: .required,
-                verticalFittingPriority: .fittingSizeLevel
-            )
-            let cellHeight = max(fittedCellSize.height.rounded(.up), 420)
+            let cell = VideoDetailCommentSkeletonNativeTableViewCell(style: .default, reuseIdentifier: "skeleton-test")
+            cell.configure(horizontalPadding: pad, displayScale: 2)
+            let cellHeight = max(
+                VideoDetailCommentSkeletonNativeTableViewCell.measureHeight(displayScale: 2), 420)
             cell.frame = CGRect(x: 0, y: 0, width: paneWidth, height: cellHeight)
             vc.view.addSubview(cell)
 

@@ -129,75 +129,6 @@ import UIKit
     }
 }
 
-extension View {
-    fileprivate func applyingCommentsCellEnvironment(_ env: VideoDetailCommentsCellEnvironment, ownerMID: Int?)
-        -> some View
-    {
-        self.fixedSize(horizontal: false, vertical: true).environmentObject(env.dependencies).environmentObject(
-            env.libraryStore
-        ).environment(\.appThemeTintColor, env.appTintColor).environment(
-            \.commentBodyCollapseLineLimit, env.commentBodyCollapseLineLimit
-        ).environment(\.commentInlineReplyExpandThreshold, env.commentInlineReplyExpandThreshold).environment(
-            \.commentLikeTarget, env.commentLikeTarget
-        ).environment(\.commentTimestampJumpContext, env.commentTimestampJumpContext).environment(
-            \.commentModerationContext, env.commentModerationContext
-        ).environment(\.commentActionCoordinator, env.commentActionCoordinator).environment(\.commentEmoteTapHandler) {
-            env.commentActionCoordinator?.presentEmotePreview($0)
-        }.environment(\.openAppURLAction, env.openAppURL).environment(\.commentContentOwnerMID, ownerMID)
-    }
-}
-
-@MainActor private func makeClearHostingController<Root: View>(
-    rootView: Root, sizingOptions: UIHostingControllerSizingOptions = []
-) -> UIHostingController<Root> {
-    let controller = UIHostingController(rootView: rootView)
-    controller.sizingOptions = sizingOptions
-    controller.safeAreaRegions = []
-    controller.view.backgroundColor = .clear
-    return controller
-}
-
-@MainActor final class VideoDetailHostingTableViewCell<Root: View>: UITableViewCell {
-    private var hostingController: UIHostingController<Root>?
-    override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
-        super.init(style: style, reuseIdentifier: reuseIdentifier)
-        backgroundColor = .clear
-        clipsToBounds = true
-        contentView.backgroundColor = .clear
-        contentView.clipsToBounds = true
-        backgroundConfiguration = .clear()
-    }
-    @available(*, unavailable) required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-    func configure(rootView: Root, tracksIntrinsicContentSize: Bool = false) {
-        let targetOptions: UIHostingControllerSizingOptions = tracksIntrinsicContentSize ? [.intrinsicContentSize] : []
-        if let hostingController {
-            if hostingController.sizingOptions != targetOptions {
-                hostingController.sizingOptions = targetOptions
-            }
-            hostingController.rootView = rootView
-            if tracksIntrinsicContentSize {
-                hostingController.view.invalidateIntrinsicContentSize()
-            }
-            hostingController.view.setNeedsLayout()
-            return
-        }
-        let controller = makeClearHostingController(rootView: rootView, sizingOptions: targetOptions)
-        controller.view.translatesAutoresizingMaskIntoConstraints = false
-        controller.view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        controller.view.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        contentView.addSubview(controller.view)
-        NSLayoutConstraint.activate([
-            controller.view.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
-            controller.view.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
-            controller.view.topAnchor.constraint(equalTo: contentView.topAnchor),
-            controller.view.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
-        ])
-        hostingController = controller
-    }
-}
-
-typealias VideoDetailCommentContentCell = VideoDetailHostingTableViewCell<AnyView>
-
 @MainActor extension VideoDetailCommentsTableViewHost {
     final class Coordinator: NSObject, UITableViewDelegate, UITableViewDataSourcePrefetching {
         nonisolated enum Item: Hashable {
@@ -248,9 +179,11 @@ typealias VideoDetailCommentContentCell = VideoDetailHostingTableViewCell<AnyVie
             let foldCard: CommentFoldCard?
             let isLoadingFoldedComments: Bool
         }
-        private static let listTopPadding: CGFloat = 20
-        private static let cellReuseIdentifier = "comments.cell"
+        private static let headerCellReuseIdentifier = "comments.header.cell"
+        private static let skeletonCellReuseIdentifier = "comments.skeleton.cell"
         private static let unavailableCellReuseIdentifier = "comments.unavailable.cell"
+        private static let footerCellReuseIdentifier = "comments.footer.cell"
+        private static let spacerCellReuseIdentifier = "comments.spacer.cell"
         private static let commentCellReuseIdentifier = "comments.row.cell"
         private static let defaultEstimatedRowHeight: CGFloat = 96
         static let logsHeightDebug = ProcessInfo.processInfo.arguments.contains("--ui-test-comment-pagination")
@@ -290,7 +223,6 @@ typealias VideoDetailCommentContentCell = VideoDetailHostingTableViewCell<AnyVie
         private var commentTypographyCache: VideoDetailCommentNativeTypographyCache?
         private var lastCachedWidth: CGFloat = 0
         private var lastEmptyStateMinimumHeight: CGFloat = 0
-        private lazy var sizingHostController = makeClearHostingController(rootView: AnyView(EmptyView()))
         private var suppressionScopeID = UUID()
         private(set) var diffableApplyCountForTesting = 0
         var seededHeightCountForTesting: Int { seededHeights.count }
@@ -327,56 +259,27 @@ typealias VideoDetailCommentContentCell = VideoDetailHostingTableViewCell<AnyVie
             tableView = view
             view.prefetchDataSource = self
             view.onLayout = { [weak self] in self?.scheduleLayoutAdjustment() }
-            view.register(VideoDetailCommentContentCell.self, forCellReuseIdentifier: Self.cellReuseIdentifier)
             view.register(
-                VideoDetailCommentContentCell.self, forCellReuseIdentifier: Self.unavailableCellReuseIdentifier)
+                VideoDetailCommentHeaderNativeTableViewCell.self,
+                forCellReuseIdentifier: Self.headerCellReuseIdentifier)
+            view.register(
+                VideoDetailCommentSkeletonNativeTableViewCell.self,
+                forCellReuseIdentifier: Self.skeletonCellReuseIdentifier)
+            view.register(
+                VideoDetailCommentUnavailableNativeTableViewCell.self,
+                forCellReuseIdentifier: Self.unavailableCellReuseIdentifier)
+            view.register(
+                VideoDetailCommentFooterNativeTableViewCell.self,
+                forCellReuseIdentifier: Self.footerCellReuseIdentifier)
+            view.register(
+                VideoDetailCommentSpacerNativeTableViewCell.self,
+                forCellReuseIdentifier: Self.spacerCellReuseIdentifier)
             view.register(
                 VideoDetailCommentNativeTableViewCell.self, forCellReuseIdentifier: Self.commentCellReuseIdentifier)
             let dataSource = UITableViewDiffableDataSource<Int, Item>(tableView: view) {
                 [weak self] tableView, indexPath, item in
                 guard let self else { return nil }
-                if case .comment(let id) = item, let displayItem = self.itemsByID[id] {
-                    let cell = tableView.dequeueReusableCell(
-                        withIdentifier: Self.commentCellReuseIdentifier, for: indexPath)
-                    if let rowCell = cell as? VideoDetailCommentNativeTableViewCell {
-                        let resolvedWidth = max(
-                            tableView.bounds.width > 10 ? tableView.bounds.width : self.lastCachedWidth, 320)
-                        let layout =
-                            self.measuredCommentLayouts[id]
-                            ?? self.measureNativeCommentLayout(
-                                for: id, displayItem: displayItem, width: resolvedWidth)
-                        let actions = self.props.actions
-                        let displayScale = tableView.traitCollection.displayScale > 0
-                            ? tableView.traitCollection.displayScale : 3
-                        rowCell.configure(
-                            displayItem: displayItem,
-                            layout: layout,
-                            typography: self.currentCommentTypographyCache(),
-                            cellEnvironment: self.props.cellEnvironment,
-                            ownerMID: self.props.ownerMID,
-                            displayScale: displayScale,
-                            showReplies: { actions.showReplies(displayItem.comment) },
-                            showReplyInThread: { targetReply in
-                                actions.showReply(displayItem.comment, targetReply: targetReply)
-                            },
-                            replyToComment: actions.replyToComment,
-                            onExpandText: self.expandedCommentIDs.contains(id)
-                                ? nil : { [weak self] in self?.expandCommentText(id) },
-                            onTranslationStateChanged: { [weak self] in
-                                self?.invalidateAndReloadCommentHeight(id)
-                            })
-                    }
-                    return cell
-                }
-                let reuseIdentifier =
-                    item.isUnavailableState ? Self.unavailableCellReuseIdentifier : Self.cellReuseIdentifier
-                let cell = tableView.dequeueReusableCell(withIdentifier: reuseIdentifier, for: indexPath)
-                if let contentCell = cell as? VideoDetailCommentContentCell {
-                    contentCell.configure(
-                        rootView: AnyView(self.injectedCellEnvironment(self.cellContent(for: item))),
-                        tracksIntrinsicContentSize: true)
-                }
-                return cell
+                return self.dequeueAndConfigureCell(in: tableView, at: indexPath, for: item)
             }
             self.dataSource = dataSource
             appliedTopInset = props.sheetDriver != nil ? 0 : max(props.topInset, 0)
@@ -432,6 +335,7 @@ typealias VideoDetailCommentContentCell = VideoDetailHostingTableViewCell<AnyVie
             let layoutChanged =
                 self.props.style != props.style || paddingChanged
                 || self.props.ownerMID != props.ownerMID || collapseLineLimitChanged
+                || self.props.cellEnvironment.appTintColor != props.cellEnvironment.appTintColor
                 || self.props.cellEnvironment.commentTimestampJumpContext?.videoDurationSeconds
                     != props.cellEnvironment.commentTimestampJumpContext?.videoDurationSeconds
             let showsInlineHeaderChanged = self.props.showsInlineHeader != props.showsInlineHeader
@@ -761,51 +665,140 @@ typealias VideoDetailCommentContentCell = VideoDetailHostingTableViewCell<AnyVie
             }
             return items
         }
-        @ViewBuilder private func cellContent(for item: Item) -> some View {
-            let props = props
+        private func dequeueAndConfigureCell(
+            in tableView: UITableView, at indexPath: IndexPath, for item: Item
+        ) -> UITableViewCell {
+            let category = currentContentSizeCategory()
+            let displayScale = currentDisplayScale()
             switch item {
+            case .comment(let id):
+                guard let displayItem = itemsByID[id] else {
+                    return tableView.dequeueReusableCell(withIdentifier: Self.spacerCellReuseIdentifier, for: indexPath)
+                }
+                let cell = tableView.dequeueReusableCell(
+                    withIdentifier: Self.commentCellReuseIdentifier, for: indexPath)
+                if let rowCell = cell as? VideoDetailCommentNativeTableViewCell {
+                    let resolvedWidth = max(
+                        tableView.bounds.width > 10 ? tableView.bounds.width : lastCachedWidth, 320)
+                    let layout =
+                        measuredCommentLayouts[id]
+                        ?? measureNativeCommentLayout(for: id, displayItem: displayItem, width: resolvedWidth)
+                    let actions = props.actions
+                    rowCell.configure(
+                        displayItem: displayItem,
+                        layout: layout,
+                        typography: currentCommentTypographyCache(),
+                        cellEnvironment: props.cellEnvironment,
+                        ownerMID: props.ownerMID,
+                        displayScale: displayScale,
+                        showReplies: { actions.showReplies(displayItem.comment) },
+                        showReplyInThread: { targetReply in
+                            actions.showReply(displayItem.comment, targetReply: targetReply)
+                        },
+                        replyToComment: actions.replyToComment,
+                        onExpandText: expandedCommentIDs.contains(id)
+                            ? nil : { [weak self] in self?.expandCommentText(id) },
+                        onTranslationStateChanged: { [weak self] in
+                            self?.invalidateAndReloadCommentHeight(id)
+                        })
+                }
+                return cell
+
             case .header:
-                CommentHeaderBar(
-                    selectedSort: props.store.selectedSort,
-                    replyCountText: props.store.replyCountText,
-                    isInputDisabled: props.store.inputDisable,
-                    disabledPlaceholder: props.store.inputDisableText,
-                    onOpenCommentComposer: props.actions.openCommentComposer,
-                    selectSort: props.actions.selectCommentSortAction
-                ).padding(.horizontal, props.horizontalPadding).padding(.top, Self.listTopPadding).padding(.bottom, 10)
+                let cell = tableView.dequeueReusableCell(
+                    withIdentifier: Self.headerCellReuseIdentifier, for: indexPath)
+                if let headerCell = cell as? VideoDetailCommentHeaderNativeTableViewCell {
+                    headerCell.configure(
+                        selectedSort: props.store.selectedSort,
+                        replyCountText: props.store.replyCountText,
+                        isInputDisabled: props.store.inputDisable,
+                        disabledPlaceholder: props.store.inputDisableText,
+                        horizontalPadding: props.horizontalPadding,
+                        contentSizeCategory: category,
+                        onOpenCommentComposer: props.actions.openCommentComposer,
+                        selectSort: props.actions.selectCommentSortAction)
+                }
+                return cell
+
             case .loading:
-                CommentsSkeletonContent(
-                    horizontalPadding: props.horizontalPadding,
-                    likeButtonTrailingPadding: props.likeButtonTrailingPadding
-                )
-                    .frame(maxWidth: .infinity, alignment: .topLeading)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("正在加载评论")
-                    .accessibilityIdentifier("comments.loading")
-            case .error(let message):
-                CommentUnavailableStateView(kind: .failed(message: message, retry: props.actions.retryCommentsAction))
-                    .padding(.horizontal, props.horizontalPadding).frame(
-                        minHeight: emptyStateMinimumHeight, alignment: .center)
-            case .reloadPrompt:
-                CommentUnavailableStateView(kind: .reloadPrompt(retry: props.actions.retryCommentsAction)).padding(
-                    .horizontal, props.horizontalPadding
-                ).frame(minHeight: emptyStateMinimumHeight, alignment: .center)
+                let cell = tableView.dequeueReusableCell(
+                    withIdentifier: Self.skeletonCellReuseIdentifier, for: indexPath)
+                if let skeletonCell = cell as? VideoDetailCommentSkeletonNativeTableViewCell {
+                    skeletonCell.configure(
+                        horizontalPadding: props.horizontalPadding,
+                        likeButtonTrailingPadding: props.likeButtonTrailingPadding,
+                        displayScale: displayScale)
+                }
+                return cell
+
             case .empty:
-                CommentUnavailableStateView(
-                    kind: .empty(openCommentComposer: props.store.inputDisable ? nil : props.actions.openCommentComposer)
-                )
-                    .padding(.horizontal, props.horizontalPadding).frame(
-                        minHeight: emptyStateMinimumHeight, alignment: .center
-                    ).accessibilityIdentifier("comments.empty")
-            case .spacer: Color.clear.frame(height: 1)
-            case .comment: Color.clear.frame(height: 1)
+                let cell = tableView.dequeueReusableCell(
+                    withIdentifier: Self.unavailableCellReuseIdentifier, for: indexPath)
+                if let unavailableCell = cell as? VideoDetailCommentUnavailableNativeTableViewCell {
+                    unavailableCell.configure(
+                        kind: .empty(
+                            openCommentComposer: props.store.inputDisable ? nil : props.actions.openCommentComposer),
+                        horizontalPadding: props.horizontalPadding,
+                        appTintUIColor: UIColor(props.cellEnvironment.appTintColor),
+                        contentSizeCategory: category)
+                }
+                return cell
+
+            case .reloadPrompt:
+                let cell = tableView.dequeueReusableCell(
+                    withIdentifier: Self.unavailableCellReuseIdentifier, for: indexPath)
+                if let unavailableCell = cell as? VideoDetailCommentUnavailableNativeTableViewCell {
+                    unavailableCell.configure(
+                        kind: .reloadPrompt(retry: props.actions.retryCommentsAction),
+                        horizontalPadding: props.horizontalPadding,
+                        appTintUIColor: UIColor(props.cellEnvironment.appTintColor),
+                        contentSizeCategory: category)
+                }
+                return cell
+
+            case .error(let message):
+                let cell = tableView.dequeueReusableCell(
+                    withIdentifier: Self.unavailableCellReuseIdentifier, for: indexPath)
+                if let unavailableCell = cell as? VideoDetailCommentUnavailableNativeTableViewCell {
+                    unavailableCell.configure(
+                        kind: .failed(message: message, retry: props.actions.retryCommentsAction),
+                        horizontalPadding: props.horizontalPadding,
+                        appTintUIColor: UIColor(props.cellEnvironment.appTintColor),
+                        contentSizeCategory: category)
+                }
+                return cell
+
+            case .spacer:
+                return tableView.dequeueReusableCell(withIdentifier: Self.spacerCellReuseIdentifier, for: indexPath)
+
             case .footer:
-                CommentsTableFooterContent(
-                    loadMoreState: props.store.loadMoreState, hasMoreComments: props.store.hasMoreComments,
-                    foldCard: props.store.foldCard, isLoadingFoldedComments: props.store.isLoadingFoldedComments,
-                    horizontalPadding: props.horizontalPadding, loadMore: props.actions.loadMoreCommentsAction,
-                    loadFoldedComments: props.actions.loadFoldedCommentsAction)
+                let cell = tableView.dequeueReusableCell(
+                    withIdentifier: Self.footerCellReuseIdentifier, for: indexPath)
+                if let footerCell = cell as? VideoDetailCommentFooterNativeTableViewCell {
+                    footerCell.configure(
+                        displayState: currentFooterDisplayState(),
+                        horizontalPadding: props.horizontalPadding,
+                        contentSizeCategory: category,
+                        loadMore: props.actions.loadMoreCommentsAction,
+                        loadFoldedComments: props.actions.loadFoldedCommentsAction)
+                }
+                return cell
             }
+        }
+        private func currentFooterDisplayState() -> CommentListFooterDisplayState {
+            CommentListFooterDisplayState.resolve(
+                loadMoreState: props.store.loadMoreState,
+                hasMoreComments: props.store.hasMoreComments,
+                foldCard: props.store.foldCard,
+                isLoadingFoldedComments: props.store.isLoadingFoldedComments)
+        }
+        private func currentContentSizeCategory() -> UIContentSizeCategory {
+            tableView?.traitCollection.preferredContentSizeCategory
+                ?? UIApplication.shared.preferredContentSizeCategory
+        }
+        private func currentDisplayScale() -> CGFloat {
+            let scale = tableView?.traitCollection.displayScale ?? 0
+            return scale > 0 ? scale : 3
         }
         private func expandCommentText(_ id: Int) {
             guard expandedCommentIDs.insert(id).inserted else { return }
@@ -826,9 +819,6 @@ typealias VideoDetailCommentContentCell = VideoDetailHostingTableViewCell<AnyVie
             snapshot.reloadItems([item])
             dataSource.apply(snapshot, animatingDifferences: false)
             diffableApplyCountForTesting += 1
-        }
-        private func injectedCellEnvironment(_ content: some View) -> some View {
-            content.applyingCommentsCellEnvironment(props.cellEnvironment, ownerMID: props.ownerMID)
         }
         private var emptyStateMinimumHeight: CGFloat {
             guard let tableView, tableView.bounds.height > 120 else { return 240 }
@@ -1016,12 +1006,8 @@ typealias VideoDetailCommentContentCell = VideoDetailHostingTableViewCell<AnyVie
             if let cachedHeight = cachedRowHeights[item] { return cachedHeight }
             if let seededHeight = seededHeights[item] { return seededHeight }
             if tableView.bounds.width > 10, props.isActive || props.tabSwipeDriver?.isTransitionActive == true {
-                switch item {
-                case .comment, .header, .footer:
-                    measureSeedHeight(for: item, width: tableView.bounds.width)
-                    if let measured = seededHeights[item] { return measured }
-                default: break
-                }
+                measureSeedHeight(for: item, width: tableView.bounds.width)
+                if let measured = seededHeights[item] { return measured }
             }
             return UITableView.automaticDimension
         }
@@ -1063,9 +1049,7 @@ typealias VideoDetailCommentContentCell = VideoDetailHostingTableViewCell<AnyVie
             cachedRowHeights[item] = height
         }
         private func currentCommentTypographyCache() -> VideoDetailCommentNativeTypographyCache {
-            let category =
-                tableView?.traitCollection.preferredContentSizeCategory
-                ?? UIApplication.shared.preferredContentSizeCategory
+            let category = currentContentSizeCategory()
             if let existing = commentTypographyCache, existing.contentSizeCategory == category {
                 return existing
             }
@@ -1076,8 +1060,7 @@ typealias VideoDetailCommentContentCell = VideoDetailHostingTableViewCell<AnyVie
         private func measureNativeCommentLayout(
             for id: Int, displayItem: VideoDetailCommentDisplayItem, width: CGFloat
         ) -> VideoDetailCommentNativeMeasuredLayout {
-            let displayScale = (tableView?.traitCollection.displayScale ?? 0) > 0
-                ? (tableView?.traitCollection.displayScale ?? 3) : 3
+            let displayScale = currentDisplayScale()
             let layout = VideoDetailCommentNativeLayoutCalculator.measure(
                 displayItem: displayItem,
                 isTextExpanded: expandedCommentIDs.contains(id),
@@ -1097,18 +1080,60 @@ typealias VideoDetailCommentContentCell = VideoDetailHostingTableViewCell<AnyVie
         }
         private func measureSeedHeight(for item: Item, width: CGFloat) {
             guard width > 10 else { return }
-            if case .comment(let id) = item, let displayItem = itemsByID[id] {
+            let category = currentContentSizeCategory()
+            let displayScale = currentDisplayScale()
+            switch item {
+            case .comment(let id):
+                guard let displayItem = itemsByID[id] else {
+                    seededHeights[item] = 1
+                    return
+                }
                 let layout =
                     measuredCommentLayouts[id]
                     ?? measureNativeCommentLayout(for: id, displayItem: displayItem, width: width)
                 seededHeights[item] = max(layout.totalHeight.rounded(.up), 1)
-                return
+            case .header:
+                seededHeights[item] = max(
+                    VideoDetailCommentHeaderNativeTableViewCell.measureHeight(contentSizeCategory: category), 1)
+            case .loading:
+                seededHeights[item] = max(
+                    VideoDetailCommentSkeletonNativeTableViewCell.measureHeight(displayScale: displayScale), 1)
+            case .empty:
+                seededHeights[item] = max(
+                    VideoDetailCommentUnavailableNativeTableViewCell.measureHeight(
+                        kind: .empty(
+                            openCommentComposer: props.store.inputDisable ? nil : props.actions.openCommentComposer),
+                        width: width,
+                        horizontalPadding: props.horizontalPadding,
+                        minimumHeight: emptyStateMinimumHeight,
+                        contentSizeCategory: category),
+                    1)
+            case .reloadPrompt:
+                seededHeights[item] = max(
+                    VideoDetailCommentUnavailableNativeTableViewCell.measureHeight(
+                        kind: .reloadPrompt(retry: props.actions.retryCommentsAction),
+                        width: width,
+                        horizontalPadding: props.horizontalPadding,
+                        minimumHeight: emptyStateMinimumHeight,
+                        contentSizeCategory: category),
+                    1)
+            case .error(let message):
+                seededHeights[item] = max(
+                    VideoDetailCommentUnavailableNativeTableViewCell.measureHeight(
+                        kind: .failed(message: message, retry: props.actions.retryCommentsAction),
+                        width: width,
+                        horizontalPadding: props.horizontalPadding,
+                        minimumHeight: emptyStateMinimumHeight,
+                        contentSizeCategory: category),
+                    1)
+            case .spacer:
+                seededHeights[item] = VideoDetailCommentSpacerNativeTableViewCell.fixedHeight
+            case .footer:
+                seededHeights[item] = max(
+                    VideoDetailCommentFooterNativeTableViewCell.measureHeight(
+                        displayState: currentFooterDisplayState(), contentSizeCategory: category),
+                    1)
             }
-            sizingHostController.rootView = AnyView(
-                injectedCellEnvironment(cellContent(for: item)).environment(\.isOffscreenCommentHeightMeasurement, true)
-                    .frame(width: width, alignment: .topLeading))
-            let fittingSize = sizingHostController.sizeThatFits(in: CGSize(width: width, height: 0))
-            seededHeights[item] = max(fittingSize.height.rounded(.up), 1)
         }
         private func seedImmediateItems(items: [Item], width: CGFloat, forceEvenIfInactive: Bool = false) {
             guard VideoDetailCommentHeightSeedingPolicy.shouldSeedOffscreen(
@@ -1291,64 +1316,6 @@ nonisolated enum CommentListFooterDisplayState: Equatable, Sendable {
             return isLoadingFoldedComments ? .loadingFolded : .expandFolded(foldCard.bottomText)
         }
         return .noMore
-    }
-}
-
-private struct CommentsTableFooterContent: View {
-    let loadMoreState: LoadingState
-    let hasMoreComments: Bool
-    let foldCard: CommentFoldCard?
-    let isLoadingFoldedComments: Bool
-    let horizontalPadding: CGFloat
-    let loadMore: () -> Void
-    let loadFoldedComments: () -> Void
-    var body: some View {
-        let displayState = CommentListFooterDisplayState.resolve(
-            loadMoreState: loadMoreState, hasMoreComments: hasMoreComments, foldCard: foldCard,
-            isLoadingFoldedComments: isLoadingFoldedComments)
-        VStack(spacing: 4) {
-            switch displayState {
-            case .loadingMore:
-                InlineLoadingStateView(title: "正在加载评论")
-            case .failedMore(let message):
-                Button(action: loadMore) {
-                    Label("评论加载失败，轻点重试", systemImage: "arrow.clockwise")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.82)
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                        .padding(.vertical, 6)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityHint(message)
-            case .loadMore:
-                Button(action: loadMore) {
-                    Text("继续下滑或轻点加载更多评论")
-                        .font(.caption)
-                        .foregroundStyle(CommentPalette.tertiaryMeta)
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                        .padding(.vertical, 12)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("comments.loadMore")
-            case .loadingFolded:
-                InlineLoadingStateView(title: "正在展开折叠评论").padding(.vertical, 10)
-            case .expandFolded(let title):
-                Button(action: loadFoldedComments) {
-                    Label(title, systemImage: "chevron.down").font(.caption.weight(.semibold))
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                        .padding(.vertical, 6)
-                        .contentShape(Rectangle())
-                }.buttonStyle(.plain).foregroundStyle(CommentPalette.replyAction)
-                    .accessibilityIdentifier("comments.expandFolded")
-            case .noMore:
-                Text("没有更多评论了").font(.caption).foregroundStyle(CommentPalette.tertiaryMeta).frame(maxWidth: .infinity)
-                    .padding(.vertical, 14)
-            }
-        }.padding(.horizontal, horizontalPadding).padding(.top, 8)
     }
 }
 
