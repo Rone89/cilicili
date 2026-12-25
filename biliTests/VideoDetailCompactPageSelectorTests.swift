@@ -150,6 +150,23 @@ final class VideoDetailCompactPageSelectorTests: XCTestCase {
         let merged = base.mergingFilledValues(from: fullDetail)
         XCTAssertEqual(merged.ugcSeason?.title, "测试合集")
         XCTAssertEqual(merged.desc, "完整简介")
+
+        // When fullDetail explicitly returns an empty description (""), do not fall back to a stale seed desc (e.g. UP name).
+        let staleSeed = VideoItem(
+            bvid: "BVEmptyDesc1", aid: 903, title: "无简介视频", pic: nil, desc: "Jacob废墟南瓜",
+            duration: 90, pubdate: nil, owner: VideoOwner(mid: 1, name: "Jacob废墟南瓜", face: nil),
+            stat: nil, cid: 2003, pages: nil, dimension: nil)
+        let emptyDescDetail = VideoItem(
+            bvid: "BVEmptyDesc1", aid: 903, title: "无简介视频", pic: nil, desc: "",
+            duration: 90, pubdate: nil, owner: VideoOwner(mid: 1, name: "Jacob废墟南瓜", face: nil),
+            stat: nil, cid: 2003, pages: nil, dimension: nil)
+        let cleared = staleSeed.mergingFilledValues(from: emptyDescDetail)
+        XCTAssertEqual(cleared.desc, "")
+
+        let partialWithoutDesc = VideoItem(
+            bvid: "BVEmptyDesc1", aid: 903, title: "无简介视频", pic: nil, desc: nil,
+            duration: 90, pubdate: nil, owner: nil, stat: nil, cid: 2003, pages: nil, dimension: nil)
+        XCTAssertEqual(fullDetail.mergingFilledValues(from: partialWithoutDesc).desc, "完整简介")
     }
     @MainActor func testUgcSeasonEpisodeMatchesDetailByBvid() throws {
         let season = try decodeUgcSeason()

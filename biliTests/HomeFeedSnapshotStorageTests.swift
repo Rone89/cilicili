@@ -5,10 +5,11 @@ import XCTest
 
 @MainActor final class HomeFeedSnapshotStorageTests: XCTestCase {
     func testAppRecommendationSecondCoverCountIsNeverUsedAsPlayCount() throws {
-        let data = Data(#"{"bvid":"BV1demo","title":"视频","cover_left_text_2":"46"}"#.utf8)
+        let data = Data(#"{"bvid":"BV1demo","title":"视频","cover_left_text_2":"46","desc":"Jacob废墟南瓜","args":{"up_name":"Jacob废墟南瓜"}}"#.utf8)
         let video = try XCTUnwrap(JSONDecoder.bili.decode(RecommendFeedItem.self, from: data).asVideoItem())
         XCTAssertNil(video.stat?.view)
         XCTAssertEqual(video.stat?.danmaku, 46)
+        XCTAssertNil(video.desc)
     }
     func testCoverCountsArePreservedThroughHomeSnapshotAndLegacyStatsStillDecode() throws {
         let data = Data(

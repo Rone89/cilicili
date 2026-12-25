@@ -217,8 +217,7 @@ nonisolated struct VideoItem: Identifiable, Decodable, Hashable, Sendable {
     }
     nonisolated func mergingFilledValues(from fullDetail: VideoItem) -> VideoItem {
         let mergedOwner = fullDetail.owner.map { owner?.mergingFilledValues(from: $0) ?? $0 } ?? owner
-        let mergedDescription = fullDetail.desc?.trimmedNil != nil ? fullDetail.desc
-            : (desc?.trimmedNil != nil ? desc : (fullDetail.desc ?? desc))
+        let mergedDescription = fullDetail.desc != nil ? fullDetail.desc : desc
         return VideoItem(bvid: fullDetail.bvid.isEmpty ? bvid : fullDetail.bvid, aid: fullDetail.aid ?? aid,
             title: fullDetail.title.isEmpty ? title : fullDetail.title, pic: fullDetail.pic ?? pic,
             desc: mergedDescription, duration: fullDetail.duration ?? duration, pubdate: fullDetail.pubdate ?? pubdate,
@@ -965,7 +964,7 @@ nonisolated struct RecommendFeedItem: Identifiable, Decodable, Hashable, Sendabl
             recommendReasonStyle?.content, bottomRecommendReasonStyle?.content, topRecommendReasonStyle?.content,
         ].compactMap { $0?.trimmedNil }.first { $0 != "已关注" && $0 != "新关注" }
         return VideoItem(bvid: resolvedBVID, aid: idValue ?? aid, title: title,
-            pic: (pic ?? cover)?.normalizedBiliURL(), desc: desc, duration: duration, pubdate: pubdate,
+            pic: (pic ?? cover)?.normalizedBiliURL(), desc: nil, duration: duration, pubdate: pubdate,
             owner: mergedOwner, stat: stat, cid: cid, pages: nil, dimension: dimension, recommendReason: reason,
             recommendationFeedback: feedback, isChargingExclusive: isChargingExclusive)
     }

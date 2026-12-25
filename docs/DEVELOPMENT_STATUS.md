@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1155`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1156`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,17 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-25：修复无简介视频展开后错误显示 UP 主名称的问题，Build 1156）
+- **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1156`。
+- **真机实测问题（Build 1155，`RCe2027`）**：部分官方 App 中并无简介的视频在详情页仍出现展开箭头，点开后简介区显示 UP 主名称；根因有两点：(1) B 站 App 首页推荐流（`RecommendFeedItem`）的 `desc` 字段实为卡片副标题（即 UP 主名称），此前被直接写入 `VideoItem.desc`；(2) `VideoItem.mergingFilledValues(from fullDetail:)` 在详情接口显式返回空简介（`""`）时因 `trimmedNil == nil` 而错误回退保留列表种子里的 `self.desc`。
+- **已实现改动**（`bili/Sources/Models/BiliModels.swift`、`biliTests/HomeFeedSnapshotStorageTests.swift`、`biliTests/VideoDetailCompactPageSelectorTests.swift`）：
+  1. `RecommendFeedItem.asVideoItem()` 不再将首页卡片副标题 `desc` 写入 `VideoItem.desc`（改为 `desc: nil`）；
+  2. `VideoItem.mergingFilledValues(from fullDetail:)` 改为 `fullDetail.desc != nil ? fullDetail.desc : desc`，详情接口显式返回空简介时权威覆盖旧种子（同步兼容升级前首页快照缓存中的历史条目），仅当合并局部模型 `fullDetail.desc == nil` 时保留原简介；
+  3. 补齐 `HomeFeedSnapshotStorageTests` 与 `VideoDetailCompactPageSelectorTests` 回归断言。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1156`）：
+  - **单元测试**（`iOS 27.1` 模拟器 `04780036-FD65-4893-BEC1-1401DD821C06`，`-parallel-testing-enabled NO`）：4 组共 **56/56 PASSED（`** TEST SUCCEEDED **`，0 失败）**——`HomeFeedSnapshotStorageTests`（13/13）、`HomeRecommendationFeedbackTests`（5/5）、`VideoDetailCompactPageSelectorTests`（16/16）、`VideoPlaybackOrderPolicyTests`（22/22）。
+- **待设备验收**：Build `1156` 尚未安装至真机 `RCe2027` 实测（Build `1155` 已安装验收并发现本问题）。
 
 ### 本轮更新（2026-12-25：简介页无简介且标题未发生折行截断时隐藏展开按钮，Build 1155）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1155`。
