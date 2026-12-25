@@ -159,22 +159,50 @@ struct VideoDetailCommentsRenderSnapshot: Equatable {
             inputDisable: inputDisable, inputDisableText: inputDisableText)
     }
     mutating func setComments(_ newComments: [Comment]) {
-        guard !comments.isEmpty else {
+        let hasMatchingArrays = commentItems.count == comments.count && commentsSignature.items.count == comments.count
+        guard !comments.isEmpty, hasMatchingArrays else {
             comments = newComments
             commentItems = Self.makeCommentItems(newComments)
             commentsSignature = VideoDetailCommentListSignature(newComments)
             return
         }
+        if comments.count == newComments.count {
+            let sameBuffer = comments.withUnsafeBufferPointer { lhs in
+                newComments.withUnsafeBufferPointer { rhs in lhs.baseAddress == rhs.baseAddress }
+            }
+            if sameBuffer { return }
+        }
+        var sharedPrefix = 0
+        let minCount = min(comments.count, newComments.count)
+        while sharedPrefix < minCount, comments[sharedPrefix] == newComments[sharedPrefix] {
+            sharedPrefix += 1
+        }
+        if sharedPrefix == comments.count && sharedPrefix == newComments.count {
+            return
+        }
+        if sharedPrefix == comments.count && newComments.count > comments.count {
+            let tail = Array(newComments[sharedPrefix...])
+            comments.append(contentsOf: tail)
+            commentItems.append(contentsOf: Self.makeCommentItems(tail))
+            commentsSignature.append(tail)
+            return
+        }
         var oldIndexByID: [Int: Int] = [:]
-        oldIndexByID.reserveCapacity(comments.count)
-        for (index, item) in comments.enumerated() where oldIndexByID[item.id] == nil { oldIndexByID[item.id] = index }
+        oldIndexByID.reserveCapacity(max(comments.count - sharedPrefix, 0))
+        for index in sharedPrefix..<comments.count where oldIndexByID[comments[index].id] == nil {
+            oldIndexByID[comments[index].id] = index
+        }
         var updatedDisplayItems: [VideoDetailCommentDisplayItem] = []
         var updatedSignatures: [VideoDetailCommentSignature] = []
         updatedDisplayItems.reserveCapacity(newComments.count)
         updatedSignatures.reserveCapacity(newComments.count)
-        let hasMatchingArrays = commentItems.count == comments.count && commentsSignature.items.count == comments.count
-        for comment in newComments {
-            if hasMatchingArrays, let oldIndex = oldIndexByID[comment.id], comments[oldIndex] == comment {
+        if sharedPrefix > 0 {
+            updatedDisplayItems.append(contentsOf: commentItems[0..<sharedPrefix])
+            updatedSignatures.append(contentsOf: commentsSignature.items[0..<sharedPrefix])
+        }
+        for index in sharedPrefix..<newComments.count {
+            let comment = newComments[index]
+            if let oldIndex = oldIndexByID[comment.id], comments[oldIndex] == comment {
                 updatedDisplayItems.append(commentItems[oldIndex])
                 updatedSignatures.append(commentsSignature.items[oldIndex])
             } else {
@@ -380,6 +408,7 @@ nonisolated struct VideoDetailCommentThreadRenderChangeSignature: Equatable {
     @Published private(set) var contentRevision = 0
     var replyDisplayCache: [Int: VideoDetailCommentReplyDisplayCacheEntry] = [:]
     var dialogDisplayCache: [String: VideoDetailCommentDialogDisplayCacheEntry] = [:]
+    var replyDisplayBuildItemCountForTesting = 0
     func invalidateContent() {
         replyDisplayCache.removeAll()
         dialogDisplayCache.removeAll()
@@ -1622,13 +1651,20 @@ extension VideoDetailViewModel {
         foldCard: CommentFoldCard? = nil, isLoadingFoldedComments: Bool = false,
         inputDisable: Bool = false, inputDisableText: String? = nil
     ) {
-        setSnapshot(
-            VideoDetailCommentsRenderSnapshot(
-                detail: detail, comments: comments, state: state, loadMoreState: loadMoreState,
-                selectedSort: selectedSort, didCompleteInitialLoad: didCompleteInitialLoad,
-                hasMoreComments: hasMoreComments, foldCard: foldCard,
-                isLoadingFoldedComments: isLoadingFoldedComments, inputDisable: inputDisable,
-                inputDisableText: inputDisableText))
+        updateSnapshot { next in
+            next.detail = detail
+            next.replyCountText = VideoDetailCommentsRenderSnapshot.makeReplyCountText(detail: detail)
+            next.setComments(comments)
+            next.state = state
+            next.loadMoreState = loadMoreState
+            next.selectedSort = selectedSort
+            next.didCompleteInitialLoad = didCompleteInitialLoad
+            next.hasMoreComments = hasMoreComments
+            next.foldCard = foldCard
+            next.isLoadingFoldedComments = isLoadingFoldedComments
+            next.inputDisable = inputDisable
+            next.inputDisableText = inputDisableText
+        }
     }
     func appendComments(_ newComments: [Comment]) {
         guard !newComments.isEmpty else { return }
@@ -1678,8 +1714,48 @@ extension VideoDetailViewModel {
     func replySort(for comment: Comment) -> CommentSort { snapshot.replyThreadSorts[comment.id] ?? .hot }
     func replyDisplays(for comment: Comment, replies: [Comment]) -> [VideoDetailCommentReplyDisplayItem] {
         let signature = VideoDetailCommentReplyDisplaySignature(rootComment: comment, replies: replies)
-        if let cached = replyDisplayCache[comment.id], cached.signature == signature { return cached.items }
+        if let cached = replyDisplayCache[comment.id] {
+            if cached.signature == signature { return cached.items }
+            if cached.signature.rootID == comment.id, !cached.items.isEmpty {
+                var sharedPrefix = 0
+                let minCount = min(cached.items.count, replies.count)
+                while sharedPrefix < minCount, cached.items[sharedPrefix].reply == replies[sharedPrefix] {
+                    sharedPrefix += 1
+                }
+                var items: [VideoDetailCommentReplyDisplayItem] = []
+                items.reserveCapacity(replies.count)
+                if sharedPrefix > 0 {
+                    items.append(contentsOf: cached.items[0..<sharedPrefix])
+                }
+                if sharedPrefix < replies.count {
+                    var cachedByID: [Int: VideoDetailCommentReplyDisplayItem] = [:]
+                    if sharedPrefix < cached.items.count {
+                        cachedByID.reserveCapacity(cached.items.count - sharedPrefix)
+                        for idx in sharedPrefix..<cached.items.count where cachedByID[cached.items[idx].id] == nil {
+                            cachedByID[cached.items[idx].id] = cached.items[idx]
+                        }
+                    }
+                    for idx in sharedPrefix..<replies.count {
+                        let reply = replies[idx]
+                        if let existing = cachedByID[reply.id], existing.reply == reply {
+                            items.append(existing)
+                        } else {
+                            replyDisplayBuildItemCountForTesting += 1
+                            items.append(
+                                VideoDetailCommentReplyDisplayItem(
+                                    id: reply.id, reply: reply, display: VideoDetailCommentDisplayModel(comment: reply),
+                                    canShowDialog: VideoDetailCommentReplyDialogEligibility.canShowDialog(
+                                        for: reply, rootComment: comment)))
+                        }
+                    }
+                }
+                replyDisplayCache[comment.id] = VideoDetailCommentReplyDisplayCacheEntry(
+                    signature: signature, items: items)
+                return items
+            }
+        }
         let items = VideoDetailCommentReplyDisplayItems.make(replies: replies, rootComment: comment)
+        replyDisplayBuildItemCountForTesting += items.count
         replyDisplayCache[comment.id] = VideoDetailCommentReplyDisplayCacheEntry(signature: signature, items: items)
         return items
     }
@@ -1694,7 +1770,40 @@ extension VideoDetailViewModel {
     }
     func dialogDisplays(for root: Comment, key: String, replies: [Comment]) -> [VideoDetailCommentDialogDisplayItem] {
         let signature = VideoDetailCommentReplyDisplaySignature(rootComment: root, replies: replies)
-        if let cached = dialogDisplayCache[key], cached.signature == signature { return cached.items }
+        if let cached = dialogDisplayCache[key] {
+            if cached.signature == signature { return cached.items }
+            if cached.signature.rootID == root.id, !cached.items.isEmpty {
+                var sharedPrefix = 0
+                let minCount = min(cached.items.count, replies.count)
+                while sharedPrefix < minCount, cached.items[sharedPrefix].reply == replies[sharedPrefix] {
+                    sharedPrefix += 1
+                }
+                var items: [VideoDetailCommentDialogDisplayItem] = []
+                items.reserveCapacity(replies.count)
+                if sharedPrefix > 0 {
+                    items.append(contentsOf: cached.items[0..<sharedPrefix])
+                }
+                if sharedPrefix < replies.count {
+                    var cachedByID: [Int: VideoDetailCommentDialogDisplayItem] = [:]
+                    if sharedPrefix < cached.items.count {
+                        cachedByID.reserveCapacity(cached.items.count - sharedPrefix)
+                        for idx in sharedPrefix..<cached.items.count where cachedByID[cached.items[idx].id] == nil {
+                            cachedByID[cached.items[idx].id] = cached.items[idx]
+                        }
+                    }
+                    for idx in sharedPrefix..<replies.count {
+                        let reply = replies[idx]
+                        if let existing = cachedByID[reply.id], existing.reply == reply {
+                            items.append(existing)
+                        } else {
+                            items.append(VideoDetailCommentDialogDisplayItem(reply: reply))
+                        }
+                    }
+                }
+                dialogDisplayCache[key] = VideoDetailCommentDialogDisplayCacheEntry(signature: signature, items: items)
+                return items
+            }
+        }
         let items = replies.map(VideoDetailCommentDialogDisplayItem.init(reply:))
         dialogDisplayCache[key] = VideoDetailCommentDialogDisplayCacheEntry(signature: signature, items: items)
         return items

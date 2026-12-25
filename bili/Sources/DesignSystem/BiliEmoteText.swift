@@ -889,7 +889,7 @@ private final class BiliEmoteRenderCacheEntry {
 }
 
 nonisolated enum BiliEmoteCacheBudget {
-    static let renderCountLimit = 240
+    static let renderCountLimit = 480
     static let renderCostLimit = 24 * 1024 * 1024
     static let imageCountLimit = 160
     static let imageCostLimit = 16 * 1024 * 1024

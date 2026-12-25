@@ -2449,6 +2449,7 @@ struct VideoDetailCommentThreadTableViewHost: UIViewRepresentable {
         private var lastFooterSignature: String?
         private var lastAppliedScrollToken: Int = -1
         private var pendingScrollTarget: (item: Item, animated: Bool)?
+        private var lastAutoLoadMoreReplyCount: Int?
 
         init(props: VideoDetailCommentThreadTableViewHost) {
             self.props = props
@@ -2822,6 +2823,9 @@ struct VideoDetailCommentThreadTableViewHost: UIViewRepresentable {
                 }
             }
 
+            if reloadData || lastHeaderSignature != built.headerMode {
+                lastAutoLoadMoreReplyCount = nil
+            }
             lastHeaderSignature = built.headerMode
             lastFooterSignature = built.footerSignature
 
@@ -3187,6 +3191,46 @@ struct VideoDetailCommentThreadTableViewHost: UIViewRepresentable {
         func tableView(_ tableView: UITableView, estimatedHeightForRowAt indexPath: IndexPath) -> CGFloat {
             guard let item = dataSource?.itemIdentifier(for: indexPath) else { return 96 }
             return measuredHeights[item] ?? 96
+        }
+
+        func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
+            let totalRows = tableView.numberOfRows(inSection: indexPath.section)
+            switch props.mode {
+            case .replies(
+                _, let snapshot, _, _, _, let isLoadingAllForTree, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
+                let loadMore, _):
+                let isFailed: Bool = {
+                    if case .failed = snapshot.state { return true }
+                    return false
+                }()
+                let replyCount = snapshot.replies.count
+                if !snapshot.state.isLoading && lastAutoLoadMoreReplyCount != replyCount {
+                    if VideoDetailCommentPaginationTriggerPolicy.shouldTriggerThreadAutoLoadMore(
+                        rowIndex: indexPath.row, totalRowCount: totalRows, replyCount: replyCount,
+                        hasMore: snapshot.hasMoreReplies, isLoading: snapshot.state.isLoading, isFailed: isFailed,
+                        isTreeLoadingAll: isLoadingAllForTree)
+                    {
+                        lastAutoLoadMoreReplyCount = replyCount
+                        loadMore()
+                    }
+                }
+            case .dialog(_, _, let snapshot, _, _, _, _, let loadMore):
+                let isFailed: Bool = {
+                    if case .failed = snapshot.state { return true }
+                    return false
+                }()
+                let itemCount = snapshot.items.count
+                if !snapshot.state.isLoading && lastAutoLoadMoreReplyCount != itemCount {
+                    if VideoDetailCommentPaginationTriggerPolicy.shouldTriggerThreadAutoLoadMore(
+                        rowIndex: indexPath.row, totalRowCount: totalRows, replyCount: itemCount,
+                        hasMore: snapshot.hasMore, isLoading: snapshot.state.isLoading, isFailed: isFailed,
+                        isTreeLoadingAll: false)
+                    {
+                        lastAutoLoadMoreReplyCount = itemCount
+                        loadMore()
+                    }
+                }
+            }
         }
 
         // MARK: - Media Prefetching

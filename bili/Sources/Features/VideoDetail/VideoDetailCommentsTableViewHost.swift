@@ -1060,7 +1060,20 @@ import UIKit
                     .manifestStage, metricsID: props.diagnosticsMetricsID,
                     message: "commentsRow \(String(describing: item)) height=\(cell.frame.height)")
             }
-            if case .footer = item { requestLoadMorePage() }
+            if case .footer = item {
+                requestLoadMorePage()
+            } else if case .comment = item,
+                VideoDetailCommentPaginationTriggerPolicy.shouldTriggerMainListEarlyLoadMore(
+                    rowIndex: indexPath.row,
+                    totalRowCount: tableView.numberOfRows(inSection: indexPath.section),
+                    commentCount: props.store.comments.count,
+                    hasMoreComments: props.store.hasMoreComments,
+                    isLoadingMore: props.store.loadMoreState.isLoading,
+                    consecutiveFailures: consecutiveLoadMoreFailures,
+                    isActive: props.isActive)
+            {
+                requestLoadMorePage()
+            }
             guard case .comment = item, props.isActive, let seed = seededHeights[item] else { return }
             let height = cell.frame.height
             guard height > 1 else { return }
@@ -1346,6 +1359,47 @@ import UIKit
             reportPhase(.idle)
         }
         func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) { reportPhase(.idle) }
+    }
+}
+
+nonisolated enum VideoDetailCommentPaginationTriggerPolicy {
+    static let mainListLeadRows = 5
+    static let mainListMinimumCommentsForEarlyTrigger = 6
+    static let threadListLeadRows = 4
+    static let threadListMinimumRepliesForAutoTrigger = 6
+
+    static func shouldTriggerMainListEarlyLoadMore(
+        rowIndex: Int,
+        totalRowCount: Int,
+        commentCount: Int,
+        hasMoreComments: Bool,
+        isLoadingMore: Bool,
+        consecutiveFailures: Int,
+        isActive: Bool
+    ) -> Bool {
+        guard isActive, hasMoreComments, !isLoadingMore, consecutiveFailures == 0,
+            commentCount >= mainListMinimumCommentsForEarlyTrigger,
+            totalRowCount > 0
+        else { return false }
+        let thresholdRow = max(0, totalRowCount - 1 - mainListLeadRows)
+        return rowIndex >= thresholdRow
+    }
+
+    static func shouldTriggerThreadAutoLoadMore(
+        rowIndex: Int,
+        totalRowCount: Int,
+        replyCount: Int,
+        hasMore: Bool,
+        isLoading: Bool,
+        isFailed: Bool,
+        isTreeLoadingAll: Bool
+    ) -> Bool {
+        guard hasMore, !isLoading, !isFailed, !isTreeLoadingAll,
+            replyCount >= threadListMinimumRepliesForAutoTrigger,
+            totalRowCount > 0
+        else { return false }
+        let thresholdRow = max(0, totalRowCount - 1 - threadListLeadRows)
+        return rowIndex >= thresholdRow
     }
 }
 

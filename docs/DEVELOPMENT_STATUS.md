@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1161`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1162`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,22 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-25：评论区第四阶段深层优化——Store 增量复用根治翻页 O(N) 重建 + 主评论/楼中楼提前无感预加载分页 + 富文本排版缓存扩容，Build 1162）
+- **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1162`。
+- **已实现改动**：
+  1. **根治 `VideoDetailCommentsRenderStore` 与 `VideoDetailCommentThreadRenderStore` 翻页 O(N) 全量重建**（`bili/Sources/Features/VideoDetail/VideoDetailCommentStoreAndActions.swift`）：
+     - 将 `VideoDetailCommentsRenderStore.update(...)` 改为通过 `updateSnapshot` + `setComments(_:)` 增量更新，不再在每次 `loadMoreState` 切换或新页到达时整表重建 `0..<N` 的 `VideoDetailCommentDisplayModel`（含相对时间与计数格式化）及签名数组；
+     - 为 `VideoDetailCommentsRenderSnapshot.setComments(_:)` 新增 O(1) 同缓冲区零工作快路径（`loadMoreState` 切换零分配）与 O(Δ) 共享前缀纯追加快路径（无字典分配，仅构造新增页的 20 条）；
+     - 为 `VideoDetailCommentThreadRenderStore.replyDisplays` 与 `dialogDisplays` 同样接入 O(Δ) 前缀与 ID 增量复用，楼中楼多页加载与树形全量展开不再重复构造历史回复模型。
+  2. **主评论区与楼中楼/对话页无感提前预加载分页**（`bili/Sources/Features/VideoDetail/VideoDetailCommentsTableViewHost.swift`、`bili/Sources/Features/VideoDetail/VideoDetailCommentThreadNativeTableViewHost.swift`）：
+     - 新增 `VideoDetailCommentPaginationTriggerPolicy`：主评论区在 `commentCount >= 6`、无连续失败且激活状态下，滚至距底部 `5` 行时即静默触发 `requestLoadMorePage()`，消除每 20 条撞底等菊花；
+     - 楼中楼回复弹窗与查看对话页在 `replyCount >= 6`、非树形全量加载且未失败时，滚至距底部 `4` 行自动衔接加载下一页（保留「查看更多回复/对话」手动按钮兜底，且绝不自动展开用户需主动点击的折叠回复；切换排序或整表刷新时自动复位去重令牌）。
+  3. **长评论回滑富文本缓存扩容**（`bili/Sources/DesignSystem/BiliEmoteText.swift`）：将 `BiliEmoteCacheBudget.renderCountLimit` 从 `240` 提升至 `480`（同时保持 `renderCostLimit = 24 MiB` 严格内存上限不变），显著降低长评论区上下回滑时的正则与 `NSAttributedString` 重建。
+  4. **补齐专项回归测试**（`biliTests/PhaseNineCommentRenderingAndTableOptimizationTests.swift`）：新增 `testCommentPaginationTriggerPolicyAndIncrementalStoreReuseEliminateFullRebuilds`，验证主评论与楼中楼提前分页策略、Store 增量前缀复用、楼中楼增量构造计数以及缓存上限配置。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1162`）：
+  - **单元测试**（`iOS 27.1` 模拟器 `04780036-FD65-4893-BEC1-1401DD821C06`，`-parallel-testing-enabled NO`）：5 组共 **51/51 PASSED（`** TEST SUCCEEDED **`，0 失败）**——`PhaseNineCommentRenderingAndTableOptimizationTests`（14/14）、`CommentPhaseThreeEnhancementTests`（2/2）、`DynamicInteractionAndDetailTests/testCommentsSkeletonFitsDuoSplitColumnWithoutEdgeClipping`（1/1）、`VideoPlaybackOrderPolicyTests`（22/22）、`VideoDetailTabSwipeNavigationTests`（12/12）。
+- **待设备验收**：Build `1162` 随后安装至真机 `RCe2027` 实测（主评论区与长楼中楼连续下翻无感续页衔接手感与回滑流畅度）。
 
 ### 本轮更新（2026-12-25：修复纯 UIKit 简介页 2 行标题被 `boundingRect(.byTruncatingTail)` 压成 1 行截断且无展开按钮的问题，Build 1161）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1161`。

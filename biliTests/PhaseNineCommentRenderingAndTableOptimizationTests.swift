@@ -1118,6 +1118,106 @@ import XCTest
         assertZeroHostingViews(in: tableView, context: "dialog")
     }
 
+    func testCommentPaginationTriggerPolicyAndIncrementalStoreReuseEliminateFullRebuilds() {
+        // 1. Predictive pagination trigger policy for main comments
+        XCTAssertFalse(
+            VideoDetailCommentPaginationTriggerPolicy.shouldTriggerMainListEarlyLoadMore(
+                rowIndex: 10, totalRowCount: 22, commentCount: 20, hasMoreComments: true,
+                isLoadingMore: false, consecutiveFailures: 0, isActive: true))
+        XCTAssertTrue(
+            VideoDetailCommentPaginationTriggerPolicy.shouldTriggerMainListEarlyLoadMore(
+                rowIndex: 16, totalRowCount: 22, commentCount: 20, hasMoreComments: true,
+                isLoadingMore: false, consecutiveFailures: 0, isActive: true))
+        XCTAssertFalse(
+            VideoDetailCommentPaginationTriggerPolicy.shouldTriggerMainListEarlyLoadMore(
+                rowIndex: 18, totalRowCount: 22, commentCount: 20, hasMoreComments: true,
+                isLoadingMore: false, consecutiveFailures: 1, isActive: true))
+        XCTAssertFalse(
+            VideoDetailCommentPaginationTriggerPolicy.shouldTriggerMainListEarlyLoadMore(
+                rowIndex: 18, totalRowCount: 22, commentCount: 20, hasMoreComments: true,
+                isLoadingMore: false, consecutiveFailures: 0, isActive: false))
+        XCTAssertFalse(
+            VideoDetailCommentPaginationTriggerPolicy.shouldTriggerMainListEarlyLoadMore(
+                rowIndex: 4, totalRowCount: 6, commentCount: 4, hasMoreComments: true,
+                isLoadingMore: false, consecutiveFailures: 0, isActive: true))
+
+        // 2. Predictive auto-pagination trigger policy for reply & dialog threads
+        XCTAssertTrue(
+            VideoDetailCommentPaginationTriggerPolicy.shouldTriggerThreadAutoLoadMore(
+                rowIndex: 19, totalRowCount: 24, replyCount: 20, hasMore: true,
+                isLoading: false, isFailed: false, isTreeLoadingAll: false))
+        XCTAssertFalse(
+            VideoDetailCommentPaginationTriggerPolicy.shouldTriggerThreadAutoLoadMore(
+                rowIndex: 19, totalRowCount: 24, replyCount: 20, hasMore: true,
+                isLoading: false, isFailed: false, isTreeLoadingAll: true))
+        XCTAssertFalse(
+            VideoDetailCommentPaginationTriggerPolicy.shouldTriggerThreadAutoLoadMore(
+                rowIndex: 19, totalRowCount: 24, replyCount: 20, hasMore: true,
+                isLoading: false, isFailed: true, isTreeLoadingAll: false))
+        XCTAssertFalse(
+            VideoDetailCommentPaginationTriggerPolicy.shouldTriggerThreadAutoLoadMore(
+                rowIndex: 4, totalRowCount: 6, replyCount: 2, hasMore: true,
+                isLoading: false, isFailed: false, isTreeLoadingAll: false))
+
+        // 3. VideoDetailCommentsRenderStore.update incremental prefix reuse
+        let commentsStore = VideoDetailCommentsRenderStore()
+        let detail = VideoItem(
+            bvid: "BV1incReuse", aid: 1001, title: "测试视频", pic: nil, desc: nil, duration: 120, pubdate: nil,
+            owner: nil, stat: nil, cid: 2001, pages: nil, dimension: nil, ugcSeason: nil)
+        let page1 = (1...20).map { idx in
+            Comment(rpid: idx, content: CommentContent(message: "第 \(idx) 条评论"))
+        }
+        commentsStore.update(
+            detail: detail, comments: page1, state: .loaded, loadMoreState: .idle,
+            selectedSort: .hot, didCompleteInitialLoad: true, hasMoreComments: true)
+        XCTAssertEqual(commentsStore.commentItems.count, 20)
+        let firstItemSnapshot = commentsStore.commentItems[0]
+
+        // Loading state transition with same comments buffer preserves items cleanly
+        commentsStore.update(
+            detail: detail, comments: page1, state: .loaded, loadMoreState: .loading,
+            selectedSort: .hot, didCompleteInitialLoad: true, hasMoreComments: true)
+        XCTAssertEqual(commentsStore.commentItems.count, 20)
+        XCTAssertEqual(commentsStore.commentItems[0], firstItemSnapshot)
+
+        // Pagination append reuses prefix 0..<20 and appends 21...30
+        let page2 = page1 + (21...30).map { idx in
+            Comment(rpid: idx, content: CommentContent(message: "第 \(idx) 条评论"))
+        }
+        commentsStore.update(
+            detail: detail, comments: page2, state: .loaded, loadMoreState: .loaded,
+            selectedSort: .hot, didCompleteInitialLoad: true, hasMoreComments: false)
+        XCTAssertEqual(commentsStore.commentItems.count, 30)
+        XCTAssertEqual(commentsStore.commentItems[0], firstItemSnapshot)
+        XCTAssertEqual(commentsStore.commentItems[29].id, 30)
+
+        // 4. VideoDetailCommentThreadRenderStore.replyDisplays incremental reuse builds only delta
+        let threadStore = VideoDetailCommentThreadRenderStore()
+        let root = Comment(rpid: 900, content: CommentContent(message: "楼主"))
+        let repliesPage1 = (1...20).map { idx in
+            Comment(rpid: 1000 + idx, rootID: 900, parentID: 900, content: CommentContent(message: "回复 \(idx)"))
+        }
+        let firstBuilt = threadStore.replyDisplays(for: root, replies: repliesPage1)
+        XCTAssertEqual(firstBuilt.count, 20)
+        XCTAssertEqual(threadStore.replyDisplayBuildItemCountForTesting, 20)
+
+        // Exact cache hit builds 0 new items
+        _ = threadStore.replyDisplays(for: root, replies: repliesPage1)
+        XCTAssertEqual(threadStore.replyDisplayBuildItemCountForTesting, 20)
+
+        // Appending 10 more replies builds ONLY 10 new display items (total 30, not 50)
+        let repliesPage2 = repliesPage1 + (21...30).map { idx in
+            Comment(rpid: 1000 + idx, rootID: 900, parentID: 900, content: CommentContent(message: "回复 \(idx)"))
+        }
+        let secondBuilt = threadStore.replyDisplays(for: root, replies: repliesPage2)
+        XCTAssertEqual(secondBuilt.count, 30)
+        XCTAssertEqual(threadStore.replyDisplayBuildItemCountForTesting, 30)
+
+        // 5. Render cache count limit expanded to 480 while maintaining 24 MiB memory cap
+        XCTAssertEqual(BiliEmoteCacheBudget.renderCountLimit, 480)
+        XCTAssertEqual(BiliEmoteCacheBudget.renderCostLimit, 24 * 1024 * 1024)
+    }
+
     private func findTableView(in root: UIView) -> UITableView? {
         if let table = root as? UITableView { return table }
         for child in root.subviews {
