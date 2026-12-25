@@ -591,6 +591,249 @@ final class AccountMessageModelsTests: XCTestCase {
         XCTAssertEqual(page.root?.id, 67_890)
         XCTAssertEqual(page.replies?.first?.id, 13_579)
     }
+    func testPrivateMessageActorsSupportAllPolymorphicDataShapes() throws {
+        let formA = try AccountMessagePayloadDecoder.privateMessageActors(
+            from: data(
+                #"""
+                {
+                  "code": 0,
+                  "data": [
+                    { "mid": 1, "uname": "数组用户", "pic_url": "//i0.hdslb.com/a.jpg" },
+                    "garbage",
+                    { "mid": 0, "name": "忽略" }
+                  ]
+                }
+                """#))
+        XCTAssertEqual(formA[1]?.name, "数组用户")
+        XCTAssertEqual(formA[1]?.avatarURLString, "https://i0.hdslb.com/a.jpg")
+        XCTAssertEqual(formA.count, 1)
+
+        let formB = try AccountMessagePayloadDecoder.privateMessageActors(
+            from: data(
+                #"""
+                {
+                  "code": 0,
+                  "data": {
+                    "cards": [
+                      { "mid": "2", "name": "卡片数组", "avatar": "https://i0.hdslb.com/b.jpg" }
+                    ]
+                  }
+                }
+                """#))
+        XCTAssertEqual(formB[2]?.name, "卡片数组")
+        XCTAssertEqual(formB[2]?.avatarURLString, "https://i0.hdslb.com/b.jpg")
+
+        let formC = try AccountMessagePayloadDecoder.privateMessageActors(
+            from: data(
+                #"""
+                {
+                  "code": 0,
+                  "data": {
+                    "cards": {
+                      "3": { "name": "键回退" },
+                      "4": { "mid": 40, "name": "内部MID优先" },
+                      "bad": 123
+                    }
+                  }
+                }
+                """#))
+        XCTAssertEqual(formC[3]?.name, "键回退")
+        XCTAssertEqual(formC[40]?.name, "内部MID优先")
+        XCTAssertNil(formC[4])
+
+        let formD = try AccountMessagePayloadDecoder.privateMessageActors(
+            from: data(
+                #"""
+                {
+                  "code": 0,
+                  "data": {
+                    "5": { "uname": 12345, "face": "//i0.hdslb.com/c.jpg" },
+                    "meta": "ignored",
+                    "count": 9
+                  }
+                }
+                """#))
+        XCTAssertEqual(formD[5]?.name, "12345")
+        XCTAssertEqual(formD[5]?.avatarURLString, "https://i0.hdslb.com/c.jpg")
+        XCTAssertEqual(formD.count, 1)
+
+        XCTAssertThrowsError(
+            try AccountMessagePayloadDecoder.privateMessageActors(from: data(#"{"code":-101,"msg":"未登录"}"#)))
+        XCTAssertThrowsError(
+            try AccountMessagePayloadDecoder.privateMessageActors(from: data(#"{"code":0,"data":null}"#)))
+    }
+    func testPrivateMessageTipContentSupportsArrayStringAndDirtyFields() throws {
+        let page = try AccountMessagePayloadDecoder.privateMessages(
+            from: data(
+                #"""
+                {
+                  "code": 0,
+                  "data": {
+                    "has_more": false,
+                    "messages": [
+                      {
+                        "sender_uid": 123,
+                        "msg_type": 18,
+                        "content": "{\"content\":[{\"text\":\"直接一\"},123,{\"text\":999},{\"text\":\"直接二\"}]}",
+                        "msg_seqno": 1
+                      },
+                      {
+                        "sender_uid": 123,
+                        "msg_type": 18,
+                        "content": "{\"content\":\"[{\\\"text\\\":\\\"字符串一\\\"},\\\"bad\\\",{\\\"text\\\":\\\"字符串二\\\"}]\"}",
+                        "msg_seqno": 2
+                      },
+                      {
+                        "sender_uid": 123,
+                        "msg_type": 18,
+                        "content": "{\"content\":[123],\"text\":\"回退标题\"}",
+                        "msg_seqno": 3
+                      },
+                      {
+                        "sender_uid": 123,
+                        "msg_type": 12,
+                        "content": "{\"title\":\"专栏\",\"rid\":987,\"image_urls\":[123,\"  \",\"//i0.hdslb.com/ok.jpg\"]}",
+                        "msg_seqno": 4
+                      },
+                      {
+                        "sender_uid": 123,
+                        "msg_type": 14,
+                        "content": "{\"source\":123,\"sourceID\":2468,\"title\":\"非字符串来源\"}",
+                        "msg_seqno": 5
+                      },
+                      {
+                        "sender_uid": 123,
+                        "msg_type": 16,
+                        "content": "{\"main_title\":\"合集\",\"sub_cards\":[\"skip\",{\"field1\":\"合集项\",\"jump_url\":\"bilibili://video/BV1Ok\"}]}",
+                        "msg_seqno": 6
+                      }
+                    ]
+                  }
+                }
+                """#), currentUserMID: 999)
+        XCTAssertEqual(page.items[0].text, "直接一\n直接二")
+        XCTAssertEqual(page.items[1].text, "字符串一\n字符串二")
+        XCTAssertEqual(page.items[2].text, "回退标题")
+        XCTAssertEqual(page.items[3].imageURLString, "https://i0.hdslb.com/ok.jpg")
+        XCTAssertEqual(page.items[3].routeURL?.absoluteString, "https://www.bilibili.com/read/cv987")
+        XCTAssertEqual(page.items[4].text, "非字符串来源\n123")
+        XCTAssertNil(page.items[4].routeURL)
+        XCTAssertEqual(page.items[5].text, "合集\n合集项")
+        XCTAssertEqual(page.items[5].routeURL?.absoluteString, "https://www.bilibili.com/video/BV1Ok")
+
+        let systemPage = try AccountMessagePayloadDecoder.page(
+            category: .system,
+            from: data(
+                #"""
+                {
+                  "code": 0,
+                  "data": [{
+                    "id": 1,
+                    "cursor": 2,
+                    "title": "容错系统消息",
+                    "content": "{\"web\":123,\"content\":[\"bad\"],\"text\":\"系统回退\"}"
+                  }]
+                }
+                """#), pageSize: 20)
+        XCTAssertEqual(systemPage.items.first?.body, "系统回退")
+        XCTAssertNil(systemPage.items.first?.routeURL)
+    }
+    func testValidateGenericPayloadChecksCodeDataAndNestedKey() throws {
+        XCTAssertNoThrow(
+            try AccountMessagePayloadDecoder.validateGenericPayload(data(#"{"code":0,"data":{"ok":true}}"#)))
+        XCTAssertNoThrow(
+            try AccountMessagePayloadDecoder.validateGenericPayload(
+                data(#"{"code":"0","data":{"item":{"id":1}}}"#), requiredNestedKey: "item"))
+        XCTAssertThrowsError(
+            try AccountMessagePayloadDecoder.validateGenericPayload(data(#"{"code":-404,"msg":"不存在"}"#))) { error in
+            guard case BiliAPIError.api(let code, let message) = error else {
+                return XCTFail("Expected BiliAPIError.api, got \(error)")
+            }
+            XCTAssertEqual(code, -404)
+            XCTAssertEqual(message, "不存在")
+        }
+        for invalidPayload in [
+            #"{"code":0,"data":null}"#,
+            #"{"code":0}"#,
+            #"{"code":0,"data":{"other":1}}"#,
+            #"{"code":0,"data":{"item":null}}"#,
+            #"[1,2,3]"#,
+        ] {
+            XCTAssertThrowsError(
+                try AccountMessagePayloadDecoder.validateGenericPayload(
+                    data(invalidPayload), requiredNestedKey: invalidPayload.contains("other") || invalidPayload.contains("item") ? "item" : nil)
+            ) { error in
+                guard case BiliAPIError.missingPayload = error else {
+                    return XCTFail("Expected BiliAPIError.missingPayload for \(invalidPayload), got \(error)")
+                }
+            }
+        }
+        XCTAssertThrowsError(
+            try AccountMessagePayloadDecoder.validateGenericPayload(data("{not-json"))
+        ) { error in
+            XCTAssertFalse(error is BiliAPIError)
+        }
+    }
+    func testDynamicSnapshotPayloadValidation() {
+        XCTAssertTrue(BiliAPIClient.isValidDynamicSnapshotPayload(data(#"{"code":0,"data":{}}"#)))
+        XCTAssertTrue(BiliAPIClient.isValidDynamicSnapshotPayload(data(#"{"code":"0","data":[]}"#)))
+        XCTAssertFalse(BiliAPIClient.isValidDynamicSnapshotPayload(data(#"{"code":-101,"data":{}}"#)))
+        XCTAssertFalse(BiliAPIClient.isValidDynamicSnapshotPayload(data(#"{"code":0,"data":null}"#)))
+        XCTAssertFalse(BiliAPIClient.isValidDynamicSnapshotPayload(data(#"{"code":0}"#)))
+        XCTAssertFalse(BiliAPIClient.isValidDynamicSnapshotPayload(data(#"{"code":false,"data":{}}"#)))
+        XCTAssertFalse(BiliAPIClient.isValidDynamicSnapshotPayload(data("[1,2,3]")))
+        XCTAssertFalse(BiliAPIClient.isValidDynamicSnapshotPayload(data("{bad")))
+    }
+    func testDecodeLiveRoomsFallbackPriorityAndDirtyElements() throws {
+        let recFirst = try BiliAPIClient.decodeLiveRoomsFallback(
+            from: data(
+                #"""
+                {
+                  "code": 0,
+                  "data": {
+                    "recommend_room_list": [
+                      "garbage",
+                      {"roomid": 0, "title": "零ID"},
+                      {"roomid": 42, "title": 123},
+                      {"roomid": 101, "title": "推荐房"}
+                    ],
+                    "room_list": [{"roomid": 202, "title": "房间列表"}],
+                    "list": [{"roomid": 303, "title": "兜底列表"}]
+                  }
+                }
+                """#))
+        XCTAssertEqual(recFirst.map(\.roomID), [101])
+
+        let roomListFallback = try BiliAPIClient.decodeLiveRoomsFallback(
+            from: data(
+                #"""
+                {
+                  "code": 0,
+                  "data": {
+                    "recommend_room_list": [],
+                    "room_list": [{"room_id": "202", "title": "房间列表"}],
+                    "list": [{"roomid": 303, "title": "兜底列表"}]
+                  }
+                }
+                """#))
+        XCTAssertEqual(roomListFallback.map(\.roomID), [202])
+
+        let listFallback = try BiliAPIClient.decodeLiveRoomsFallback(
+            from: data(
+                #"""
+                {
+                  "code": 0,
+                  "data": {
+                    "room_list": ["invalid"],
+                    "list": [{"roomid": 303, "title": "兜底列表"}]
+                  }
+                }
+                """#))
+        XCTAssertEqual(listFallback.map(\.roomID), [303])
+
+        XCTAssertEqual(try BiliAPIClient.decodeLiveRoomsFallback(from: data(#"{"code":0,"data":{}}"#)), [])
+        XCTAssertThrowsError(try BiliAPIClient.decodeLiveRoomsFallback(from: data("{bad-json")))
+    }
     func testAppendingPagesDoesNotDuplicateRows() {
         let first = sampleItem(id: "one")
         let second = sampleItem(id: "two")

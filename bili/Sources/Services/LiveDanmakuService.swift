@@ -635,7 +635,7 @@ nonisolated final class LiveDanmakuService: @unchecked Sendable {
         let reason: String
         var errorDescription: String? { "\(mode.label) · \(stage.label)：\(reason)" }
     }
-    private enum AuthenticationReply {
+    enum AuthenticationReply: Equatable {
         case accepted
         case rejected(code: Int)
     }
@@ -1022,19 +1022,36 @@ nonisolated final class LiveDanmakuService: @unchecked Sendable {
         for (key, value) in headers where !value.isEmpty { request.setValue(value, forHTTPHeaderField: key) }
         return request
     }
-    static func authenticationBody(roomID: Int, uid: Int, token: String?) throws -> Data {
-        try JSONSerialization.data(withJSONObject: [
-            "roomid": roomID, "uid": uid, "protover": 3, "platform": "web", "type": 2, "key": token ?? "", ])
+    private struct AuthenticationRequestBody: Encodable {
+        let roomid: Int
+        let uid: Int
+        let protover: Int
+        let platform: String
+        let type: Int
+        let key: String
     }
-    private static func authenticationReply(in data: Data) -> AuthenticationReply? {
+    private struct AuthenticationReplyPayload: Decodable {
+        let code: Int?
+        enum CodingKeys: String, CodingKey { case code }
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            code = c.lossyInt(.code)
+        }
+    }
+    static func authenticationBody(roomID: Int, uid: Int, token: String?) throws -> Data {
+        try JSONEncoder().encode(
+            AuthenticationRequestBody(
+                roomid: roomID, uid: uid, protover: 3, platform: "web", type: 2, key: token ?? ""))
+    }
+    static func authenticationReply(in data: Data) -> AuthenticationReply? {
         var reply: AuthenticationReply?
         forEachPacket(in: data) { packet in
             guard reply == nil, packet.operation == Operation.authReply else { return }
-            guard let payload = try? JSONSerialization.jsonObject(with: packet.body) as? [String: Any] else {
+            guard let payload = try? JSONDecoder.bili.decode(AuthenticationReplyPayload.self, from: packet.body) else {
                 reply = .rejected(code: -1)
                 return
             }
-            let code = intValue(payload["code"]) ?? -1
+            let code = payload.code ?? -1
             reply = code == 0 ? .accepted : .rejected(code: code)
         }
         return reply
@@ -1118,15 +1135,437 @@ nonisolated final class LiveDanmakuService: @unchecked Sendable {
         (UInt32(bytes[index]) << 24) | (UInt32(bytes[index + 1]) << 16)
             | (UInt32(bytes[index + 2]) << 8) | UInt32(bytes[index + 3])
     }
-    private static func parseJSONCommands(_ data: Data, roomID: Int, startDate: Date) -> ParseResult {
-        guard let object = try? JSONSerialization.jsonObject(with: data) else { return ParseResult() }
-        if let commands = object as? [[String: Any]] {
-            return commands.reduce(into: ParseResult()) {
-                $0.append(parseJSONCommand($1, roomID: roomID, startDate: startDate))
+    private struct AnyCodingKey: CodingKey {
+        let stringValue: String
+        let intValue: Int?
+        init(_ stringValue: String) {
+            self.stringValue = stringValue
+            self.intValue = Int(stringValue)
+        }
+        init?(stringValue: String) { self.init(stringValue) }
+        init?(intValue: Int) {
+            self.stringValue = String(intValue)
+            self.intValue = intValue
+        }
+    }
+    private struct IgnoredJSONValue: Decodable {
+        init(from decoder: Decoder) throws {}
+    }
+    private struct LossyDecodableElement<T: Decodable>: Decodable {
+        let value: T?
+        init(from decoder: Decoder) throws { value = try? T(from: decoder) }
+    }
+    private struct InlineOrEmbeddedObject<T: Decodable>: Decodable {
+        let value: T?
+        init(from decoder: Decoder) throws {
+            if let single = try? decoder.singleValueContainer(), let json = try? single.decode(String.self) {
+                value = LiveDanmakuService.decodeEmbeddedObject(T.self, from: json)
+            } else {
+                value = try? T(from: decoder)
             }
         }
-        return (object as? [String: Any]).map { parseJSONCommand($0, roomID: roomID, startDate: startDate) }
-            ?? ParseResult()
+    }
+    private struct LiveCommandFrame: Decodable {
+        let commands: [LiveCommandEnvelope]
+        init(from decoder: Decoder) throws {
+            if var array = try? decoder.unkeyedContainer() {
+                var parsed = [LiveCommandEnvelope]()
+                if let count = array.count { parsed.reserveCapacity(count) }
+                while !array.isAtEnd {
+                    if let command = (try? array.decode(LossyDecodableElement<LiveCommandEnvelope>.self))?.value {
+                        parsed.append(command)
+                    }
+                }
+                commands = parsed
+            } else if let command = try? LiveCommandEnvelope(from: decoder) {
+                commands = [command]
+            } else {
+                commands = []
+            }
+        }
+    }
+    private struct LiveSenderPayload: Decodable {
+        let name: String?
+        private static let nameKeys = ["uname", "user_name", "username", "name"].map(AnyCodingKey.init)
+        private static let nestedKeys = ["user", "user_info", "userInfo", "uinfo", "base", "data"].map(
+            AnyCodingKey.init)
+        init(from decoder: Decoder) throws {
+            guard let c = try? decoder.container(keyedBy: AnyCodingKey.self) else {
+                name = nil
+                return
+            }
+            if let direct = LiveDanmakuService.firstNormalizedString(in: c, keys: Self.nameKeys) {
+                name = direct
+                return
+            }
+            for key in Self.nestedKeys {
+                if let nested = try? c.decodeIfPresent(LiveSenderPayload.self, forKey: key),
+                    let nestedName = nested.name {
+                    name = nestedName
+                    return
+                }
+            }
+            name = nil
+        }
+    }
+    private struct RawEmotePayload: Decodable {
+        let url: String?
+        let token: String?
+        let width: Double?
+        let height: Double?
+        enum CodingKeys: String, CodingKey {
+            case url, gifURL = "gif_url", urlWebP = "url_webp", urlPNG = "url_png"
+            case text, emoticonUnique = "emoticon_unique", emote, width, height
+        }
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            url = LiveDanmakuService.firstTrimmedString(in: c, keys: [.url, .gifURL, .urlWebP, .urlPNG])
+            token = LiveDanmakuService.firstTrimmedString(in: c, keys: [.text, .emoticonUnique, .emote])
+            width = c.lossyDouble(.width)
+            height = c.lossyDouble(.height)
+        }
+        func inlineEmote(fallbackToken: String) -> BiliInlineEmote? {
+            guard let url else { return nil }
+            return BiliInlineEmote(
+                token: token ?? fallbackToken, url: url.normalizedBiliURL(), width: width, height: height)
+        }
+    }
+    private struct EmoteExtraPayload: Decodable {
+        let emots: [(token: String, emote: RawEmotePayload)]
+        enum CodingKeys: String, CodingKey { case emots }
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            if let emotsContainer = try? c.nestedContainer(keyedBy: AnyCodingKey.self, forKey: .emots) {
+                var parsed = [(token: String, emote: RawEmotePayload)]()
+                for key in emotsContainer.allKeys {
+                    if let emote = (try? emotsContainer.decode(
+                        InlineOrEmbeddedObject<RawEmotePayload>.self, forKey: key))?.value {
+                        parsed.append((token: key.stringValue, emote: emote))
+                    }
+                }
+                emots = parsed
+            } else {
+                emots = []
+            }
+        }
+    }
+    private struct EmoteDescriptorPayload: Decodable {
+        let extra: EmoteExtraPayload?
+        let emots: [(token: String, emote: RawEmotePayload)]
+        enum CodingKeys: String, CodingKey { case extra, emots }
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            extra = (try? c.decodeIfPresent(InlineOrEmbeddedObject<EmoteExtraPayload>.self, forKey: .extra))?.value
+            if let emotsContainer = try? c.nestedContainer(keyedBy: AnyCodingKey.self, forKey: .emots) {
+                var parsed = [(token: String, emote: RawEmotePayload)]()
+                for key in emotsContainer.allKeys {
+                    if let emote = (try? emotsContainer.decode(
+                        InlineOrEmbeddedObject<RawEmotePayload>.self, forKey: key))?.value {
+                        parsed.append((token: key.stringValue, emote: emote))
+                    }
+                }
+                emots = parsed
+            } else {
+                emots = []
+            }
+        }
+        var resolvedEmots: [(token: String, emote: RawEmotePayload)] { extra?.emots ?? emots }
+    }
+    private struct DanmakuColorSlot: Decodable {
+        let color: UInt32?
+        init(from decoder: Decoder) throws {
+            guard let single = try? decoder.singleValueContainer() else {
+                color = nil
+                return
+            }
+            if let v = try? single.decode(UInt32.self), v > 0 {
+                color = v
+            } else if let v = try? single.decode(Int.self), v > 0 {
+                color = UInt32(v)
+            } else {
+                color = nil
+            }
+        }
+    }
+    private struct DanmakuMetadataSlot: Decodable {
+        let color: UInt32
+        let singleEmote: RawEmotePayload?
+        let descriptor: EmoteDescriptorPayload?
+        init(from decoder: Decoder) throws {
+            guard var meta = try? decoder.unkeyedContainer() else {
+                color = 0xFF_FF_FF
+                singleEmote = nil
+                descriptor = nil
+                return
+            }
+            var resolvedColor: UInt32 = 0xFF_FF_FF
+            var resolvedSingle: RawEmotePayload?
+            var resolvedDescriptor: EmoteDescriptorPayload?
+            var index = 0
+            while !meta.isAtEnd && index <= 15 {
+                switch index {
+                case 3:
+                    resolvedColor = (try? meta.decode(DanmakuColorSlot.self))?.color ?? 0xFF_FF_FF
+                case 13:
+                    resolvedSingle = (try? meta.decode(InlineOrEmbeddedObject<RawEmotePayload>.self))?.value
+                case 15:
+                    resolvedDescriptor = (try? meta.decode(InlineOrEmbeddedObject<EmoteDescriptorPayload>.self))?.value
+                default:
+                    _ = try? meta.decode(IgnoredJSONValue.self)
+                }
+                index += 1
+            }
+            color = resolvedColor
+            singleEmote = resolvedSingle
+            descriptor = resolvedDescriptor
+        }
+        func inlineEmotes(for text: String) -> [String: BiliInlineEmote] {
+            var emotes = [String: BiliInlineEmote]()
+            func insert(_ emote: BiliInlineEmote, token: String) {
+                guard let trimmedToken = token.trimmedNil else { return }
+                emotes[trimmedToken] = BiliInlineEmote(
+                    token: trimmedToken, url: emote.url, width: emote.width, height: emote.height)
+            }
+            if let singleEmote, let emote = singleEmote.inlineEmote(fallbackToken: text) {
+                insert(emote, token: text)
+            }
+            if let descriptor {
+                for (token, rawEmote) in descriptor.resolvedEmots {
+                    if let emote = rawEmote.inlineEmote(fallbackToken: token) { insert(emote, token: token) }
+                }
+            }
+            return emotes
+        }
+    }
+    private struct DanmakuTextSlot: Decodable {
+        let text: String?
+        init(from decoder: Decoder) throws {
+            text = (try? decoder.singleValueContainer()).flatMap { try? $0.decode(String.self) }
+        }
+    }
+    private struct DanmakuSenderSlot: Decodable {
+        let name: String?
+        init(from decoder: Decoder) throws {
+            if var array = try? decoder.unkeyedContainer() {
+                if !array.isAtEnd { _ = try? array.decode(IgnoredJSONValue.self) }
+                if !array.isAtEnd {
+                    name = (try? array.decode(DanmakuTextSlot.self))?.text?.trimmedNil
+                } else {
+                    name = nil
+                }
+            } else {
+                name = (try? LiveSenderPayload(from: decoder))?.name
+            }
+        }
+    }
+    private struct SuperChatDataPayload: Decodable {
+        let payload: LiveMessagePayload?
+        enum CodingKeys: String, CodingKey {
+            case message, messageJPN = "message_jpn", messageTrans = "message_trans", msg, content
+            case backgroundBottomColor = "background_bottom_color", backgroundColor = "background_color"
+            case messageColor = "message_color"
+        }
+        init(from decoder: Decoder) throws {
+            guard let c = try? decoder.container(keyedBy: CodingKeys.self),
+                let text = LiveDanmakuService.firstNormalizedString(
+                    in: c, keys: [.message, .messageJPN, .messageTrans, .msg, .content])
+            else {
+                payload = nil
+                return
+            }
+            let color = LiveDanmakuService.firstColor(
+                in: c, keys: [.backgroundBottomColor, .backgroundColor, .messageColor], defaultColor: 0xFACC15)
+            let sender = (try? LiveSenderPayload(from: decoder))?.name
+            payload = LiveMessagePayload(text: text, color: color, mode: 5, fontSize: 25, senderName: sender)
+        }
+    }
+    private struct DMInteractionDataPayload: Decodable {
+        let payload: LiveMessagePayload?
+        private struct NestedTextPayload: Decodable {
+            let text: String?
+            let sender: String?
+            enum CodingKeys: String, CodingKey { case msg, message, content, text, desc }
+            init(from decoder: Decoder) throws {
+                guard let c = try? decoder.container(keyedBy: CodingKeys.self) else {
+                    text = nil
+                    sender = nil
+                    return
+                }
+                text = LiveDanmakuService.firstNormalizedString(
+                    in: c, keys: [.msg, .message, .content, .text, .desc])
+                sender = (try? LiveSenderPayload(from: decoder))?.name
+            }
+        }
+        enum CodingKeys: String, CodingKey { case data }
+        init(from decoder: Decoder) throws {
+            let outer = try? NestedTextPayload(from: decoder)
+            let c = try? decoder.container(keyedBy: CodingKeys.self)
+            let nested = try? c?.decodeIfPresent(NestedTextPayload.self, forKey: .data)
+            guard let text = outer?.text ?? nested?.text else {
+                payload = nil
+                return
+            }
+            let sender = outer?.sender ?? nested?.sender
+            payload = LiveMessagePayload(
+                text: LiveDanmakuService.textWithoutLeadingSenderName(text, senderName: sender),
+                color: 0x7DD3FC, mode: 1, fontSize: 24, senderName: sender)
+        }
+    }
+    private struct InteractWordDataPayload: Decodable {
+        let payload: LiveMessagePayload?
+        enum CodingKeys: String, CodingKey { case msg, message, content, text, msgType = "msg_type" }
+        init(from decoder: Decoder) throws {
+            guard let c = try? decoder.container(keyedBy: CodingKeys.self) else {
+                payload = nil
+                return
+            }
+            let sender = (try? LiveSenderPayload(from: decoder))?.name
+            if let text = LiveDanmakuService.firstNormalizedString(in: c, keys: [.msg, .message, .content, .text]) {
+                payload = LiveMessagePayload(
+                    text: LiveDanmakuService.textWithoutLeadingSenderName(text, senderName: sender),
+                    color: 0xE5E7EB, mode: 1, fontSize: 24, senderName: sender)
+                return
+            }
+            let action = [1: "进入直播间", 2: "关注了直播间", 3: "分享了直播间", 4: "特别关注进入直播间"][
+                c.lossyInt(.msgType) ?? 0]
+            guard let sender, let action else {
+                payload = nil
+                return
+            }
+            payload = LiveMessagePayload(text: action, color: 0xE5E7EB, mode: 1, fontSize: 24, senderName: sender)
+        }
+    }
+    private struct EntryEffectDataPayload: Decodable {
+        let payload: LiveMessagePayload?
+        enum CodingKeys: String, CodingKey { case copyWriting = "copy_writing", msg, content, text }
+        init(from decoder: Decoder) throws {
+            guard let c = try? decoder.container(keyedBy: CodingKeys.self),
+                var text = LiveDanmakuService.firstNormalizedString(
+                    in: c, keys: [.copyWriting, .msg, .content, .text])
+            else {
+                payload = nil
+                return
+            }
+            let sender = (try? LiveSenderPayload(from: decoder))?.name
+            if sender != nil, text.contains("<%user_name%>") {
+                text = text.replacingOccurrences(of: "<%user_name%>", with: "")
+            }
+            guard let normalizedText = LiveDanmakuService.normalizedMessageText(text) else {
+                payload = nil
+                return
+            }
+            payload = LiveMessagePayload(
+                text: LiveDanmakuService.textWithoutLeadingSenderName(normalizedText, senderName: sender),
+                color: 0xFDE68A, mode: 1, fontSize: 24, senderName: sender)
+        }
+    }
+    private struct GiftDataPayload: Decodable {
+        let payload: LiveMessagePayload?
+        enum CodingKeys: String, CodingKey {
+            case giftName, giftNameSnake = "gift_name", gift, action
+            case num, totalNum = "total_num", comboNum = "combo_num"
+        }
+        init(from decoder: Decoder) throws {
+            guard let c = try? decoder.container(keyedBy: CodingKeys.self),
+                let sender = (try? LiveSenderPayload(from: decoder))?.name,
+                let giftName = LiveDanmakuService.firstNormalizedString(
+                    in: c, keys: [.giftName, .giftNameSnake, .gift])
+            else {
+                payload = nil
+                return
+            }
+            let action = LiveDanmakuService.firstNormalizedString(in: c, keys: [.action]) ?? "送出"
+            let count = max(1, c.lossyInt(.num) ?? c.lossyInt(.totalNum) ?? c.lossyInt(.comboNum) ?? 1)
+            payload = LiveMessagePayload(
+                text: "\(action) \(count > 1 ? "\(count) 个 " : "")\(giftName)", color: 0xF9A8D4, mode: 1,
+                fontSize: 24, senderName: sender)
+        }
+    }
+    private struct GuardBuyDataPayload: Decodable {
+        let payload: LiveMessagePayload?
+        enum CodingKeys: String, CodingKey { case guardLevel = "guard_level" }
+        init(from decoder: Decoder) throws {
+            guard let c = try? decoder.container(keyedBy: CodingKeys.self),
+                let sender = (try? LiveSenderPayload(from: decoder))?.name
+            else {
+                payload = nil
+                return
+            }
+            let guardName = [1: "总督", 2: "提督", 3: "舰长"][c.lossyInt(.guardLevel) ?? 0] ?? "大航海"
+            payload = LiveMessagePayload(
+                text: "开通了\(guardName)", color: 0xFCA5A5, mode: 5, fontSize: 24, senderName: sender)
+        }
+    }
+    private struct LiveCommandEnvelope: Decodable {
+        let command: String?
+        let payload: LiveMessagePayload?
+        enum CodingKeys: String, CodingKey {
+            case cmd, data, info
+            case msgCommon = "msg_common", msgSelf = "msg_self", message, msg, content
+        }
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            guard let command = c.soft(.cmd) as String? else {
+                self.command = nil
+                self.payload = nil
+                return
+            }
+            self.command = command
+            let baseCommand: Substring = command.firstIndex(of: ":").map { command[..<$0] } ?? command[...]
+            switch baseCommand {
+            case "DANMU_MSG":
+                guard var info = try? c.nestedUnkeyedContainer(forKey: .info) else {
+                    self.payload = nil
+                    return
+                }
+                var metadata: DanmakuMetadataSlot?
+                var rawText: String?
+                var sender: String?
+                var index = 0
+                while !info.isAtEnd && index <= 2 {
+                    switch index {
+                    case 0: metadata = try? info.decode(DanmakuMetadataSlot.self)
+                    case 1: rawText = (try? info.decode(DanmakuTextSlot.self))?.text
+                    case 2: sender = (try? info.decode(DanmakuSenderSlot.self))?.name
+                    default: break
+                    }
+                    index += 1
+                }
+                guard let rawText, let normalizedText = LiveDanmakuService.normalizedMessageText(rawText) else {
+                    self.payload = nil
+                    return
+                }
+                let resolvedSender = sender
+                    ?? (try? c.decodeIfPresent(LiveSenderPayload.self, forKey: .data))?.name
+                self.payload = LiveMessagePayload(
+                    text: normalizedText, color: metadata?.color ?? 0xFF_FF_FF, mode: 1, fontSize: 25,
+                    senderName: resolvedSender, inlineEmotes: metadata?.inlineEmotes(for: normalizedText) ?? [:])
+            case "SUPER_CHAT_MESSAGE", "SUPER_CHAT_MESSAGE_JPN":
+                self.payload = (try? c.decodeIfPresent(SuperChatDataPayload.self, forKey: .data))?.payload
+            case "DM_INTERACTION":
+                self.payload = (try? c.decodeIfPresent(DMInteractionDataPayload.self, forKey: .data))?.payload
+            case "INTERACT_WORD":
+                self.payload = (try? c.decodeIfPresent(InteractWordDataPayload.self, forKey: .data))?.payload
+            case "ENTRY_EFFECT":
+                self.payload = (try? c.decodeIfPresent(EntryEffectDataPayload.self, forKey: .data))?.payload
+            case "NOTICE_MSG":
+                self.payload = LiveDanmakuService.firstNormalizedString(
+                    in: c, keys: [.msgCommon, .msgSelf, .message, .msg, .content]
+                ).map { LiveMessagePayload(text: $0, color: 0xFDE68A, mode: 5, fontSize: 24) }
+            case "SEND_GIFT", "COMBO_SEND":
+                self.payload = (try? c.decodeIfPresent(GiftDataPayload.self, forKey: .data))?.payload
+            case "GUARD_BUY":
+                self.payload = (try? c.decodeIfPresent(GuardBuyDataPayload.self, forKey: .data))?.payload
+            default:
+                self.payload = nil
+            }
+        }
+    }
+    private static func parseJSONCommands(_ data: Data, roomID: Int, startDate: Date) -> ParseResult {
+        guard let frame = try? JSONDecoder.bili.decode(LiveCommandFrame.self, from: data) else { return ParseResult() }
+        return frame.commands.reduce(into: ParseResult()) {
+            $0.append(parseCommandEnvelope($1, roomID: roomID, startDate: startDate))
+        }
     }
     private nonisolated static let liveMessageSequence = OSAllocatedUnfairLock(initialState: UInt64(0))
     nonisolated static func sanitizeCommandIdentifier(_ command: String) -> String {
@@ -1150,8 +1589,10 @@ nonisolated final class LiveDanmakuService: @unchecked Sendable {
         }
         return String(result)
     }
-    private static func parseJSONCommand(_ object: [String: Any], roomID: Int, startDate: Date) -> ParseResult {
-        guard let command = object["cmd"] as? String, let payload = liveMessagePayload(for: command, object: object),
+    private static func parseCommandEnvelope(
+        _ envelope: LiveCommandEnvelope, roomID: Int, startDate: Date
+    ) -> ParseResult {
+        guard let command = envelope.command, let payload = envelope.payload,
             let trimmedText = payload.text.trimmedNil
         else { return ParseResult() }
         let currentTime = max(0, Date().timeIntervalSince(startDate))
@@ -1169,112 +1610,8 @@ nonisolated final class LiveDanmakuService: @unchecked Sendable {
             ],
             danmakuParsedCount: 1, sawAuthReply: false)
     }
-    static func parsedItems(for command: [String: Any], roomID: Int, startDate: Date) -> [DanmakuItem] {
-        parseJSONCommand(command, roomID: roomID, startDate: startDate).items
-    }
-    private static func liveMessagePayload(for command: String, object: [String: Any]) -> LiveMessagePayload? {
-        let baseCommand: Substring = command.firstIndex(of: ":").map { command[..<$0] } ?? command[...]
-        let data = object["data"] as? [String: Any]
-        switch baseCommand {
-        case "DANMU_MSG":
-            guard let info = object["info"] as? [Any], info.count > 1, let text = info[1] as? String,
-                let normalizedText = normalizedMessageText(text)
-            else { return nil }
-            let sender = (info.indices.contains(2)
-                    ? ((info[2] as? [Any]).flatMap { $0.indices.contains(1) ? ($0[1] as? String)?.trimmedNil : nil }
-                        ?? senderName(in: info[2] as? [String: Any])) : nil) ?? senderName(in: data)
-            let metadata = info.first as? [Any]
-            let msgColor: UInt32 = {
-                guard let metadata, metadata.count > 3 else { return 0xFF_FF_FF }
-                if let c = metadata[3] as? UInt32 { return c }
-                if let c = metadata[3] as? Int, c > 0 { return UInt32(c) }
-                return 0xFF_FF_FF
-            }()
-            return LiveMessagePayload(text: normalizedText, color: msgColor, mode: 1, fontSize: 25, senderName: sender,
-                inlineEmotes: liveDanmakuInlineEmotes(in: info, text: normalizedText))
-        case "SUPER_CHAT_MESSAGE", "SUPER_CHAT_MESSAGE_JPN":
-            guard let text = firstString(in: data, keys: ["message", "message_jpn", "message_trans", "msg", "content"])
-            else { return nil }
-            let color = firstColor(in: data, keys: ["background_bottom_color", "background_color", "message_color"],
-                defaultColor: 0xFACC15)
-            return LiveMessagePayload(text: text, color: color, mode: 5, fontSize: 25, senderName: senderName(in: data))
-        case "DM_INTERACTION":
-            guard let data else { return nil }
-            let nested = data["data"] as? [String: Any]
-            let keys = ["msg", "message", "content", "text", "desc"]
-            guard let text = firstString(in: data, keys: keys) ?? firstString(in: nested, keys: keys) else {
-                return nil
-            }
-            let sender = senderName(in: data) ?? senderName(in: nested)
-            return LiveMessagePayload(text: textWithoutLeadingSenderName(text, senderName: sender), color: 0x7DD3FC,
-                mode: 1, fontSize: 24, senderName: sender)
-        case "INTERACT_WORD":
-            guard let data else { return nil }
-            let sender = senderName(in: data)
-            if let text = firstString(in: data, keys: ["msg", "message", "content", "text"]) {
-                return LiveMessagePayload(text: textWithoutLeadingSenderName(text, senderName: sender),
-                    color: 0xE5E7EB, mode: 1, fontSize: 24, senderName: sender)
-            }
-            let action = [1: "进入直播间", 2: "关注了直播间", 3: "分享了直播间", 4: "特别关注进入直播间"][intValue(data["msg_type"]) ?? 0]
-            guard let sender, let action else { return nil }
-            return LiveMessagePayload(text: action, color: 0xE5E7EB, mode: 1, fontSize: 24, senderName: sender)
-        case "ENTRY_EFFECT":
-            guard let data, var text = firstString(in: data, keys: ["copy_writing", "msg", "content", "text"]) else {
-                return nil
-            }
-            let sender = senderName(in: data)
-            if sender != nil, text.contains("<%user_name%>") {
-                text = text.replacingOccurrences(of: "<%user_name%>", with: "")
-            }
-            guard let normalizedText = normalizedMessageText(text) else { return nil }
-            return LiveMessagePayload(text: textWithoutLeadingSenderName(normalizedText, senderName: sender),
-                color: 0xFDE68A, mode: 1, fontSize: 24, senderName: sender)
-        case "NOTICE_MSG":
-            return firstString(in: object, keys: ["msg_common", "msg_self", "message", "msg", "content"]).map {
-                LiveMessagePayload(text: $0, color: 0xFDE68A, mode: 5, fontSize: 24)
-            }
-        case "SEND_GIFT", "COMBO_SEND":
-            guard let data, let sender = senderName(in: data),
-                let giftName = firstString(in: data, keys: ["giftName", "gift_name", "gift"])
-            else { return nil }
-            let action = firstString(in: data, keys: ["action"]) ?? "送出"
-            let count = max(1, intValue(data["num"]) ?? intValue(data["total_num"]) ?? intValue(data["combo_num"]) ?? 1)
-            return LiveMessagePayload(text: "\(action) \(count > 1 ? "\(count) 个 " : "")\(giftName)", color: 0xF9A8D4,
-                mode: 1, fontSize: 24, senderName: sender)
-        case "GUARD_BUY":
-            guard let data, let sender = senderName(in: data) else { return nil }
-            let guardName = [1: "总督", 2: "提督", 3: "舰长"][intValue(data["guard_level"]) ?? 0] ?? "大航海"
-            return LiveMessagePayload(
-                text: "开通了\(guardName)", color: 0xFCA5A5, mode: 5, fontSize: 24, senderName: sender)
-        default: return nil
-        }
-    }
-    private static func liveDanmakuInlineEmotes(in info: [Any], text: String) -> [String: BiliInlineEmote] {
-        guard let metadata = info.first as? [Any] else { return [:] }
-        var emotes = [String: BiliInlineEmote]()
-        func insert(_ emote: BiliInlineEmote, token: String) {
-            guard let trimmedToken = token.trimmedNil else { return }
-            emotes[trimmedToken] = BiliInlineEmote(
-                token: trimmedToken, url: emote.url, width: emote.width, height: emote.height)
-        }
-        if metadata.indices.contains(13), let rawEmote = jsonDictionary(from: metadata[13]),
-            let emote = liveInlineEmote(from: rawEmote, fallbackToken: text) { insert(emote, token: text) }
-        guard metadata.indices.contains(15), let descriptor = jsonDictionary(from: metadata[15]) else { return emotes }
-        let extra = jsonDictionary(from: descriptor["extra"]) ?? descriptor
-        for (token, rawValue) in (extra["emots"] as? [String: Any]) ?? [:] {
-            if let rawEmote = jsonDictionary(from: rawValue),
-                let emote = liveInlineEmote(from: rawEmote, fallbackToken: token) { insert(emote, token: token) }
-        }
-        return emotes
-    }
-    private static func liveInlineEmote(from raw: [String: Any], fallbackToken: String) -> BiliInlineEmote? {
-        guard let url = ["url", "gif_url", "url_webp", "url_png"].lazy.compactMap({ (raw[$0] as? String)?.trimmedNil }).first
-        else { return nil }
-        let token =
-            ["text", "emoticon_unique", "emote"].lazy.compactMap({ (raw[$0] as? String)?.trimmedNil }).first
-            ?? fallbackToken
-        return BiliInlineEmote(token: token, url: url.normalizedBiliURL(), width: doubleValue(raw["width"]),
-            height: doubleValue(raw["height"]))
+    static func parsedItems(from commandJSON: Data, roomID: Int, startDate: Date) -> [DanmakuItem] {
+        parseJSONCommands(commandJSON, roomID: roomID, startDate: startDate).items
     }
     private static func looksLikeJSONContainer(_ data: Data) -> Bool {
         data.withUnsafeBytes { rawBuffer in
@@ -1286,27 +1623,32 @@ nonisolated final class LiveDanmakuService: @unchecked Sendable {
             return false
         }
     }
-    private static func jsonDictionary(from value: Any?) -> [String: Any]? {
-        if let dictionary = value as? [String: Any] { return dictionary }
-        guard let json = value as? String, json.utf8.count > 2 else { return nil }
+    private static func decodeEmbeddedObject<T: Decodable>(_ type: T.Type, from rawString: String) -> T? {
+        guard rawString.utf8.count > 2 else { return nil }
         var startsWithObject = false
-        for byte in json.utf8 {
+        for byte in rawString.utf8 {
             if byte == 0x20 || byte == 0x09 || byte == 0x0A || byte == 0x0D { continue }
             startsWithObject = (byte == 0x7B)
             break
         }
-        guard startsWithObject, let data = json.data(using: .utf8) else { return nil }
-        return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        guard startsWithObject, let data = rawString.data(using: .utf8) else { return nil }
+        return try? JSONDecoder.bili.decode(T.self, from: data)
     }
-    private static func doubleValue(_ value: Any?) -> Double? {
-        if let v = value as? Double { return v }
-        if let v = value as? NSNumber { return v.doubleValue }
-        if let v = value as? String { return Double(v) }
+    private static func firstTrimmedString<K: CodingKey>(in container: KeyedDecodingContainer<K>, keys: [K]) -> String? {
+        for key in keys {
+            if let value = (try? container.decodeIfPresent(String.self, forKey: key))?.trimmedNil { return value }
+        }
         return nil
     }
-    private static func firstString(in dictionary: [String: Any]?, keys: [String]) -> String? {
-        guard let dictionary else { return nil }
-        return keys.lazy.compactMap { (dictionary[$0] as? String).flatMap(normalizedMessageText) }.first
+    private static func firstNormalizedString<K: CodingKey>(in container: KeyedDecodingContainer<K>, keys: [K])
+        -> String? {
+        for key in keys {
+            if let value = (try? container.decodeIfPresent(String.self, forKey: key))
+                .flatMap(normalizedMessageText) {
+                return value
+            }
+        }
+        return nil
     }
     nonisolated static func normalizedMessageText(_ text: String) -> String? {
         let scalars = text.unicodeScalars
@@ -1360,14 +1702,17 @@ nonisolated final class LiveDanmakuService: @unchecked Sendable {
         }
         return output.isEmpty ? nil : String(output)
     }
-    private static func firstColor(in dictionary: [String: Any]?, keys: [String], defaultColor: UInt32) -> UInt32 {
-        guard let dictionary else { return defaultColor }
+    private static func firstColor<K: CodingKey>(
+        in container: KeyedDecodingContainer<K>, keys: [K], defaultColor: UInt32
+    ) -> UInt32 {
         for key in keys {
-            let value = dictionary[key]
-            if let v = value as? UInt32 { return v }
-            if let v = value as? Int, v > 0 { return UInt32(v) }
-            if let v = value as? NSNumber, v.intValue > 0 { return UInt32(v.intValue) }
-            if let v = value as? String {
+            if let v = try? container.decodeIfPresent(UInt32.self, forKey: key), v > 0 { return v }
+            if let v = try? container.decodeIfPresent(Int.self, forKey: key), v > 0 { return UInt32(v) }
+            if let v = try? container.decodeIfPresent(Double.self, forKey: key), v.isFinite, v > 0,
+                v <= Double(UInt32.max) {
+                return UInt32(v)
+            }
+            if let v = try? container.decodeIfPresent(String.self, forKey: key) {
                 let sanitized = v.trimmingCharacters(in: .whitespacesAndNewlines)
                     .replacingOccurrences(of: "0x", with: "", options: .caseInsensitive)
                     .trimmingCharacters(in: CharacterSet(charactersIn: "#"))
@@ -1375,22 +1720,6 @@ nonisolated final class LiveDanmakuService: @unchecked Sendable {
             }
         }
         return defaultColor
-    }
-    private static func intValue(_ value: Any?) -> Int? {
-        if let v = value as? Int { return v }
-        if let v = value as? NSNumber { return v.intValue }
-        if let v = value as? String { return Int(v) }
-        return nil
-    }
-    private static func senderName(in dictionary: [String: Any]?) -> String? {
-        guard let dictionary else { return nil }
-        if let userName = firstString(in: dictionary, keys: ["uname", "user_name", "username", "name"]) {
-            return userName
-        }
-        for key in ["user", "user_info", "userInfo", "uinfo", "base", "data"] {
-            if let nested = dictionary[key] as? [String: Any], let userName = senderName(in: nested) { return userName }
-        }
-        return nil
     }
     private static func textWithoutLeadingSenderName(_ text: String, senderName: String?) -> String {
         let trimmedText = text.trimmingCharacters(in: .whitespacesAndNewlines)

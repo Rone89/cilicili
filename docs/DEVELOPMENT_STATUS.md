@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1171`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1172`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,32 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-26：P3-B 服务层 JSON 编解码强类型收敛——清零 `bili/Sources/Services` 全部手写 `JSONSerialization` 与 `[String: Any]` 字典拆包，迁移为容错 `Codable`，Build 1172）
+- **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1172`。
+- **已实现改动**：
+  1. **`AccountMessageService` 请求体与多态消息/私信负载强类型化**（`bili/Sources/Services/AccountMessageService.swift`）：
+     - 将 `encodedJSONString` 与 `postJSON` 升级为泛型 `<T: Encodable>` + `JSONEncoder()`，为私信文本发送、私信图片发送、私信举报（`comment`/`extra`）与系统通知批量删除补齐 5 个 `nonisolated` `Encodable` 请求体结构；
+     - 下沉 `AccountMessagePayloadDecoder.validateGenericPayload(_:requiredNestedKey:)`，通过动态 `AnyCodingKey` 与 `decodeNil` 原地校验顶层对象、`lossyInt("code") == 0`、`data` 非空及可选嵌套键，无需将整棵 `data` 反序列化为 `[String: Any]`；
+     - 将 `privateMessageActors(from:)` 迁移为多态 `Decodable`，完整保留直接数组、`{"cards": [...]}`、`{"cards": {"mid": {...}}}` 与顶层 `{"mid": {...}}` 四种 B 站用户卡片返回形态及单项脏元素容错（`LossyDecodableElement`）、内部有效 `mid` 优先与无小数点数字昵称格式化；
+     - 将 `SystemContent` 与 `PrivateMessageContent` 的内嵌 JSON 字符串拆包全面改为基于 `c.soft(...)` 的强类型容错 `Decodable`，完整保留 `msg_type` `1/2/5/6/7/10/11/12/13/14/16/18` 的文案拼接、路由推断以及 `msg_type == 18` 提示消息在直接对象数组与二次编码 JSON 字符串两种形态下的兼容能力。
+  2. **`LiveDanmakuService` 鉴权与 WebSocket 实时命令帧按需 `Codable` 化**（`bili/Sources/Services/LiveDanmakuService.swift`）：
+     - `authenticationBody` 与 `authenticationReply(in:)` 分别迁移至 `AuthenticationRequestBody: Encodable` 与 `AuthenticationReplyPayload: Decodable`；
+     - `LiveCommandFrame` / `LiveCommandEnvelope` 支持单命令对象与命令数组帧（单项脏元素容错跳过），并在 `init(from:)` 首步先解码 `"cmd"` 提取 `baseCommand`：对高频非弹幕命令（如 `WATCHED_CHANGE`、`ONLINE_RANK_COUNT` 等）直接短路跳过 `data` 树解码，降低高热度直播间实时包内存分配；
+     - 通过 `UnkeyedDecodingContainer` + `InlineOrEmbeddedObject` 完整承接 `DANMU_MSG` 异构位置数组（`metadata[3]` 颜色、`metadata[13]` 单表情与 `metadata[15].extra.emots` 双重内嵌 JSON 字符串/对象多态表情、`info[2]` 数组/嵌套字典与顶层 `data` 发送者回退），以及 `SUPER_CHAT_MESSAGE(_JPN)`、`DM_INTERACTION`、`INTERACT_WORD`、`ENTRY_EFFECT`、`NOTICE_MSG`、`SEND_GIFT`/`COMBO_SEND`、`GUARD_BUY` 全部命令语义；测试入口升级为 `parsedItems(from commandJSON: Data, ...)`。
+  3. **`BiliAPIClient` 动态快照校验、直播列表回退与动态点赞请求体强类型化**（`BiliAPIClient+FeedSearch.swift`、`BiliAPIClient+Comments.swift`）：
+     - 保留后台 SWR 依赖的 `responseDataObserver` 回调机制，将其内部整包 `JSONSerialization` 替换为轻量 `BiliAPIClient.isValidDynamicSnapshotPayload(_:)` 头校验；
+     - 将 `BiliAPIClient.decodeLiveRoomsFallback(from:)` 改为单次 `JSONDecoder.bili` 按 `recommend_room_list` → `room_list` → `list` 顺序容错解码（消除逐个房间 `JSONSerialization.data` 二次反序列化开销）；
+     - `setDynamicLike` 请求体迁移为 `DynamicThumbRequestBody: Encodable`。
+  4. **服务层静态清零与新增专项回归单测**（`biliTests/AccountMessageModelsTests.swift`、`biliTests/LiveDanmakuServiceTests.swift`）：
+     - `bili/Sources/Services/` 全目录 `JSONSerialization`、`**[String: Any]**` 与 `**[Any]**` 均已清零（`0` 处残留）；
+     - 新增 9 组多态与脏数据容错单测（覆盖 `privateMessageActors` 4 种形态、`msg_type == 18` 双形态与异常字段类型、`validateGenericPayload`、`isValidDynamicSnapshotPayload`、`decodeLiveRoomsFallback`、`DANMU_MSG` 双形态表情与嵌套发送者、混合命令数组帧、全套直播互动/醒目留言/舰长命令及鉴权回包）。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1172`）：
+  - **Release 编译**（`iOS 27.1` 模拟器 `04780036-FD65-4893-BEC1-1401DD821C06`）：`** BUILD SUCCEEDED **`（本次修改代码 **0 新增 warning / 0 error**）。
+  - **Debug 单元测试**（经用户授权使用已启动的 `iPhone Duo` / `iOS 27.1` 模拟器 `04780036-FD65-4893-BEC1-1401DD821C06`，`-parallel-testing-enabled NO`）：6 套消息、直播弹幕与动态相关测试集 **78/78 全部通过**——`AccountMessageModelsTests`（30/30）、`LiveDanmakuRenderStoreTests`（19/19）、`LiveDanmakuServiceTests`（14/14）、`AppleHIGPartFourDynamicArticleLiveTests`（5/5）、`NativePrivateMessagePresentationTests`（5/5）、`PhaseThirteenProtobufLiveWebSocketAndSubtitleOptimizationTests`（5/5）。
+- **待后续推进与待设备验收**：
+  - 待后续推进：初始 P0 → P1 → P2 → P3-A → P3-B 架构治理主线已全部收官；后续可按需推进真机回归验收、次一批 3,700～4,160 行视图宿主文件（`VideoDetailShellSurfaceHost` / `VideoDetailSwiftUIContainer` / `PlayerCastSheet`）模块化拆分或并发锁（`@unchecked Sendable`）现代化演进；
+  - 待设备验收：Build `1171`（P3-A）与 Build `1172`（P3-B）尚未安装至真机 `RCe2027` 实测。
 
 ### 本轮更新（2026-12-26：P3-A 播放器状态广播治理与模块化——剥离诊断、加载进度与 AirPlay 三大子 Store 根治播放期 2.5s 全树重绘广播，并将 5,589 行 `PlayerStateViewModel` 拆解为 4 个模块文件，Build 1171）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1171`。

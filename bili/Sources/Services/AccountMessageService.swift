@@ -163,7 +163,7 @@ import Foundation
             guard let content = text.trimmedNil else { throw BiliAPIError.api(code: -1, message: "请输入私信内容") }
             guard content.count <= 1_000 else { throw BiliAPIError.api(code: -1, message: "私信内容不能超过 1000 个字") }
             try await sendPrivateMessage(senderID: senderID, talkerID: talkerID, messageType: 1,
-                content: try encodedJSONString(["content": content]))
+                content: try encodedJSONString(PrivateTextMessageContentBody(content: content)))
         }
     }
     func sendPrivateImageMessage(talkerID: Int, imageData: Data) async throws {
@@ -176,9 +176,10 @@ import Foundation
             }
             let upload = try await uploadPrivateMessageImage(imageData)
             try await sendPrivateMessage(
-                senderID: senderID, talkerID: talkerID, messageType: 2, content: try encodedJSONString([
-                    "url": upload.url, "height": upload.height, "width": upload.width, "imageType": "jpg",
-                    "original": 1, "size": upload.size, ]))
+                senderID: senderID, talkerID: talkerID, messageType: 2,
+                content: try encodedJSONString(
+                    PrivateImageMessageContentBody(
+                        url: upload.url, height: upload.height, width: upload.width, size: upload.size)))
         }
     }
     func withdrawPrivateMessage(talkerID: Int, messageKey: Int) async throws {
@@ -201,8 +202,8 @@ import Foundation
                 base: privateMessageBaseURL, path: "/x/bplus/im/report/add", body: [
                     "biz_code": "4", "accused_uid": String(accusedUserID), "object_id": String(accusedUserID),
                     "reason_type": String(reasonType), "reason_desc": description, "module": "604",
-                    "comment": try encodedJSONString(["group_id": 0, "msg_key": String(messageKey)]),
-                    "extra": try encodedJSONString(["msg_keys": [String]()]), "csrf": csrf,
+                    "comment": try encodedJSONString(PrivateMessageReportCommentBody(msgKey: String(messageKey))),
+                    "extra": try encodedJSONString(PrivateMessageReportExtraBody(msgKeys: [])), "csrf": csrf,
                 ], referer: "https://message.bilibili.com/")
             try AccountMessagePayloadDecoder.validateAcknowledgement(from: data)
         }
@@ -352,7 +353,8 @@ import Foundation
         if item.category == .system {
             let data = try await postJSON(
                 base: messageBaseURL, path: "/x/sys-msg/del_notify_list", query: ["mobi_app": "android", "csrf": csrf],
-                body: ["csrf": csrf, "ids": [serverID], "station_ids": [], "type": 4, "mobi_app": "android"],
+                body: DeleteSystemNotificationBody(
+                    csrf: csrf, ids: [serverID], stationIDs: [], type: 4, mobiApp: "android"),
                 referer: "https://message.bilibili.com")
             try AccountMessagePayloadDecoder.validateAcknowledgement(from: data)
             return
@@ -404,30 +406,14 @@ import Foundation
             let dynamicID = components.last.flatMap(Int.init) {
             let data = try await request(base: apiBaseURL, path: "/x/polymer/web-dynamic/v1/detail",
                 query: ["id": String(dynamicID), "features": "itemOpusStyle,opusBigCover,onlyfansVote"])
-            try validateGenericPayload(data, requiredNestedKey: "item")
+            try AccountMessagePayloadDecoder.validateGenericPayload(data, requiredNestedKey: "item")
             return
         }
         if components.first?.lowercased() == "read", let articleComponent = components.dropFirst().first,
             let articleID = Int(articleComponent.lowercased().replacingOccurrences(of: "cv", with: "")) {
             let data = try await request(base: apiBaseURL, path: "/x/article/viewinfo",
                 query: ["id": String(articleID), "mobi_app": "pc", "from": "web"])
-            try validateGenericPayload(data)
-        }
-    }
-    private func validateGenericPayload(_ data: Data, requiredNestedKey: String? = nil) throws {
-        guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw BiliAPIError.missingPayload
-        }
-        let code = (object["code"] as? Int) ?? (object["code"] as? NSNumber)?.intValue
-            ?? (object["code"] as? String).flatMap(Int.init) ?? -1
-        guard code == 0 else {
-            throw BiliAPIError.api(code: code, message: object["message"] as? String ?? object["msg"] as? String)
-        }
-        guard let payload = object["data"], !(payload is NSNull) else { throw BiliAPIError.missingPayload }
-        if let requiredNestedKey {
-            guard let dict = payload as? [String: Any], let val = dict[requiredNestedKey], !(val is NSNull) else {
-                throw BiliAPIError.missingPayload
-            }
+            try AccountMessagePayloadDecoder.validateGenericPayload(data)
         }
     }
     private func diagnosed<T>(
@@ -512,8 +498,8 @@ import Foundation
                 "csrf": csrf, ], referer: "https://message.bilibili.com/")
         try AccountMessagePayloadDecoder.validateAcknowledgement(from: data)
     }
-    private func encodedJSONString(_ object: Any) throws -> String {
-        String(decoding: try JSONSerialization.data(withJSONObject: object), as: UTF8.self)
+    private func encodedJSONString<T: Encodable>(_ value: T) throws -> String {
+        String(decoding: try JSONEncoder().encode(value), as: UTF8.self)
     }
     private func request(base: URL, path: String, query: [String: String], referer: String = "https://www.bilibili.com")
         async throws -> Data {
@@ -527,12 +513,13 @@ import Foundation
         request.httpBody = BiliAPIClient.formBody(from: body)
         return try await execute(request)
     }
-    private func postJSON(base: URL, path: String, query: [String: String], body: [String: Any], referer: String)
-        async throws -> Data {
+    private func postJSON<Body: Encodable>(
+        base: URL, path: String, query: [String: String], body: Body, referer: String
+    ) async throws -> Data {
         var request = try makeRequest(base: base, path: path, query: query, referer: referer)
         request.httpMethod = "POST"
         request.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        request.httpBody = try JSONEncoder().encode(body)
         return try await execute(request)
     }
     private func makeRequest(base: URL, path: String, query: [String: String], referer: String) throws -> URLRequest {
@@ -574,6 +561,57 @@ import Foundation
         configuration.httpAdditionalHeaders = BiliURLSessionFactory.apiHeaders(
             referer: "https://www.bilibili.com", userAgent: nil, cookieHeader: "")
         return URLSession(configuration: configuration)
+    }
+}
+
+private nonisolated struct PrivateTextMessageContentBody: Encodable {
+    let content: String
+}
+
+private nonisolated struct PrivateImageMessageContentBody: Encodable {
+    let url: String
+    let height: Int
+    let width: Int
+    let imageType: String
+    let original: Int
+    let size: Double
+    init(url: String, height: Int, width: Int, imageType: String = "jpg", original: Int = 1, size: Double) {
+        self.url = url
+        self.height = height
+        self.width = width
+        self.imageType = imageType
+        self.original = original
+        self.size = size
+    }
+}
+
+private nonisolated struct PrivateMessageReportCommentBody: Encodable {
+    let groupID: Int
+    let msgKey: String
+    enum CodingKeys: String, CodingKey {
+        case groupID = "group_id", msgKey = "msg_key"
+    }
+    init(groupID: Int = 0, msgKey: String) {
+        self.groupID = groupID
+        self.msgKey = msgKey
+    }
+}
+
+private nonisolated struct PrivateMessageReportExtraBody: Encodable {
+    let msgKeys: [String]
+    enum CodingKeys: String, CodingKey {
+        case msgKeys = "msg_keys"
+    }
+}
+
+private nonisolated struct DeleteSystemNotificationBody: Encodable {
+    let csrf: String
+    let ids: [Int]
+    let stationIDs: [Int]
+    let type: Int
+    let mobiApp: String
+    enum CodingKeys: String, CodingKey {
+        case csrf, ids, stationIDs = "station_ids", type, mobiApp = "mobi_app"
     }
 }
 
@@ -685,40 +723,32 @@ nonisolated enum AccountMessagePayloadDecoder {
             return talkerID
         }
     }
+    static func validateGenericPayload(_ data: Data, requiredNestedKey: String? = nil) throws {
+        let envelope: GenericPayloadEnvelope
+        if let requiredNestedKey {
+            let decoder = JSONDecoder()
+            decoder.userInfo[requiredNestedKeyUserInfoKey] = requiredNestedKey
+            envelope = try decoder.decode(GenericPayloadEnvelope.self, from: data)
+        } else {
+            envelope = try JSONDecoder.bili.decode(GenericPayloadEnvelope.self, from: data)
+        }
+        guard envelope.isObject else { throw BiliAPIError.missingPayload }
+        guard envelope.code == 0 else {
+            throw BiliAPIError.api(code: envelope.code, message: envelope.message)
+        }
+        guard envelope.hasData, envelope.hasRequiredNestedKey else { throw BiliAPIError.missingPayload }
+    }
     static func privateMessageActors(from data: Data) throws -> [Int: AccountMessageActor] {
-        guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw BiliAPIError.missingPayload
+        let envelope = try JSONDecoder.bili.decode(PrivateMessageActorsEnvelope.self, from: data)
+        guard envelope.isObject else { throw BiliAPIError.missingPayload }
+        guard envelope.code == 0 else {
+            throw BiliAPIError.api(code: envelope.code, message: envelope.message)
         }
-        let code = integer(object["code"]) ?? -1
-        guard code == 0 else {
-            throw BiliAPIError.api(code: code, message: object["message"] as? String ?? object["msg"] as? String)
-        }
-        let rawData = object["data"]
-        let values: [[String: Any]]
-        if let array = rawData as? [[String: Any]] {
-            values = array
-        } else if let dictionary = rawData as? [String: Any] {
-            if let cards = dictionary["cards"] as? [[String: Any]] {
-                values = cards
-            } else if let cards = dictionary["cards"] as? [String: [String: Any]] {
-                values = cards.map { key, value in
-                    var v = value
-                    v["mid"] = v["mid"] ?? key
-                    return v
-                }
-            } else {
-                values = dictionary.compactMap { key, rawValue in
-                    guard var v = rawValue as? [String: Any] else { return nil }
-                    v["mid"] = v["mid"] ?? key
-                    return v
-                }
-            }
-        } else { throw BiliAPIError.missingPayload }
-        return values.reduce(into: [Int: AccountMessageActor]()) { result, value in
-            guard let mid = integer(value["mid"]), mid > 0 else { return }
-            let name = string(value["name"]) ?? string(value["uname"]) ?? "用户 \(mid)"
-            let avatar = normalizedImageURL(
-                string(value["face"]) ?? string(value["pic_url"]) ?? string(value["avatar"]))
+        guard let entries = envelope.entries else { throw BiliAPIError.missingPayload }
+        return entries.reduce(into: [Int: AccountMessageActor]()) { result, entry in
+            guard let mid = entry.mid, mid > 0 else { return }
+            let name = entry.name ?? "用户 \(mid)"
+            let avatar = normalizedImageURL(entry.avatar)
             result[mid] = AccountMessageActor(mid: mid, name: name, avatarURLString: avatar)
         }
     }
@@ -1046,12 +1076,163 @@ nonisolated enum AccountMessagePayloadDecoder {
         let timeAt: FlexibleString?
         enum CodingKeys: String, CodingKey { case id, cursor, title, content, timeAt = "time_at" }
     }
+    private static let requiredNestedKeyUserInfoKey = CodingUserInfoKey(
+        rawValue: "cc.bili.accountMessage.requiredNestedKey")!
+    private struct AnyCodingKey: CodingKey {
+        let stringValue: String
+        let intValue: Int?
+        init(_ stringValue: String) {
+            self.stringValue = stringValue
+            self.intValue = Int(stringValue)
+        }
+        init?(stringValue: String) { self.init(stringValue) }
+        init?(intValue: Int) {
+            self.stringValue = String(intValue)
+            self.intValue = intValue
+        }
+    }
+    private struct LossyDecodableElement<T: Decodable>: Decodable {
+        let value: T?
+        init(from decoder: Decoder) throws { value = try? T(from: decoder) }
+    }
+    private struct GenericPayloadEnvelope: Decodable {
+        let isObject: Bool
+        let code: Int
+        let message: String?
+        let hasData: Bool
+        let hasRequiredNestedKey: Bool
+        init(from decoder: Decoder) throws {
+            guard let c = try? decoder.container(keyedBy: AnyCodingKey.self) else {
+                isObject = false
+                code = -1
+                message = nil
+                hasData = false
+                hasRequiredNestedKey = false
+                return
+            }
+            isObject = true
+            code = c.lossyInt(AnyCodingKey("code")) ?? -1
+            message = c.soft(AnyCodingKey("message")) ?? c.soft(AnyCodingKey("msg"))
+            let dataKey = AnyCodingKey("data")
+            let dataIsPresent = c.contains(dataKey) && ((try? c.decodeNil(forKey: dataKey)) == false)
+            hasData = dataIsPresent
+            if let requiredKey = decoder.userInfo[requiredNestedKeyUserInfoKey] as? String {
+                if dataIsPresent, let nested = try? c.nestedContainer(keyedBy: AnyCodingKey.self, forKey: dataKey) {
+                    let key = AnyCodingKey(requiredKey)
+                    hasRequiredNestedKey = nested.contains(key) && ((try? nested.decodeNil(forKey: key)) == false)
+                } else {
+                    hasRequiredNestedKey = false
+                }
+            } else {
+                hasRequiredNestedKey = true
+            }
+        }
+    }
+    private struct PrivateMessageActorEntry: Decodable {
+        let mid: Int?
+        let name: String?
+        let avatar: String?
+        init(mid: Int?, name: String?, avatar: String?) {
+            self.mid = mid
+            self.name = name
+            self.avatar = avatar
+        }
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: AnyCodingKey.self)
+            mid = c.lossyInt(AnyCodingKey("mid"))
+            name = AccountMessagePayloadDecoder.scalarString(in: c, key: AnyCodingKey("name"))
+                ?? AccountMessagePayloadDecoder.scalarString(in: c, key: AnyCodingKey("uname"))
+            avatar = AccountMessagePayloadDecoder.scalarString(in: c, key: AnyCodingKey("face"))
+                ?? AccountMessagePayloadDecoder.scalarString(in: c, key: AnyCodingKey("pic_url"))
+                ?? AccountMessagePayloadDecoder.scalarString(in: c, key: AnyCodingKey("avatar"))
+        }
+        func resolvingFallbackMID(fromKey key: String) -> PrivateMessageActorEntry {
+            if let mid, mid > 0 { return self }
+            return PrivateMessageActorEntry(mid: Int(key), name: name, avatar: avatar)
+        }
+    }
+    private struct PrivateMessageActorsEnvelope: Decodable {
+        let isObject: Bool
+        let code: Int
+        let message: String?
+        let entries: [PrivateMessageActorEntry]?
+        init(from decoder: Decoder) throws {
+            guard let c = try? decoder.container(keyedBy: AnyCodingKey.self) else {
+                isObject = false
+                code = -1
+                message = nil
+                entries = nil
+                return
+            }
+            isObject = true
+            code = c.lossyInt(AnyCodingKey("code")) ?? -1
+            message = c.soft(AnyCodingKey("message")) ?? c.soft(AnyCodingKey("msg"))
+            guard code == 0 else {
+                entries = nil
+                return
+            }
+            let dataKey = AnyCodingKey("data")
+            if var array = try? c.nestedUnkeyedContainer(forKey: dataKey) {
+                var parsed = [PrivateMessageActorEntry]()
+                while !array.isAtEnd {
+                    if let entry = (try? array.decode(LossyDecodableElement<PrivateMessageActorEntry>.self))?.value {
+                        parsed.append(entry)
+                    }
+                }
+                entries = parsed
+            } else if let dictionary = try? c.nestedContainer(keyedBy: AnyCodingKey.self, forKey: dataKey) {
+                let cardsKey = AnyCodingKey("cards")
+                if var cardsArray = try? dictionary.nestedUnkeyedContainer(forKey: cardsKey) {
+                    var parsed = [PrivateMessageActorEntry]()
+                    while !cardsArray.isAtEnd {
+                        if let entry = (try? cardsArray.decode(
+                            LossyDecodableElement<PrivateMessageActorEntry>.self))?.value {
+                            parsed.append(entry)
+                        }
+                    }
+                    entries = parsed
+                } else if let cardsDictionary = try? dictionary.nestedContainer(
+                    keyedBy: AnyCodingKey.self, forKey: cardsKey) {
+                    entries = cardsDictionary.allKeys.compactMap { key in
+                        (try? cardsDictionary.decode(PrivateMessageActorEntry.self, forKey: key))?
+                            .resolvingFallbackMID(fromKey: key.stringValue)
+                    }
+                } else {
+                    entries = dictionary.allKeys.compactMap { key in
+                        (try? dictionary.decode(PrivateMessageActorEntry.self, forKey: key))?
+                            .resolvingFallbackMID(fromKey: key.stringValue)
+                    }
+                }
+            } else {
+                entries = nil
+            }
+        }
+    }
+    private struct SystemContentPayload: Decodable {
+        let web, url, nativeURI, nativeURICamel, content, text, desc, image, pic: String?
+        enum CodingKeys: String, CodingKey {
+            case web, url, nativeURI = "native_uri", nativeURICamel = "nativeUri"
+            case content, text, desc, image, pic
+        }
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            web = c.soft(.web)
+            url = c.soft(.url)
+            nativeURI = c.soft(.nativeURI)
+            nativeURICamel = c.soft(.nativeURICamel)
+            content = c.soft(.content)
+            text = c.soft(.text)
+            desc = c.soft(.desc)
+            image = c.soft(.image)
+            pic = c.soft(.pic)
+        }
+    }
     private struct SystemContent {
         let text, webURLString, nativeURI, imageURLString: String?
         init(rawValue: String?) {
             let rawText = rawValue?.trimmedNil
             guard let rawText, let data = rawText.data(using: .utf8),
-                let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+                let payload = try? JSONDecoder.bili.decode(SystemContentPayload.self, from: data)
             else {
                 text = rawText
                 webURLString = nil
@@ -1059,17 +1240,118 @@ nonisolated enum AccountMessagePayloadDecoder {
                 imageURLString = nil
                 return
             }
-            let web = object["web"] as? String
-            let url = object["url"] as? String
-            let native = (object["native_uri"] as? String) ?? (object["nativeUri"] as? String)
+            let web = payload.web
+            let url = payload.url
+            let native = payload.nativeURI ?? payload.nativeURICamel
                 ?? (url?.hasPrefix("bilibili://") == true ? url : nil)
-            let content = (object["content"] as? String) ?? (object["text"] as? String) ?? (object["desc"] as? String)
-            let image = (object["image"] as? String) ?? (object["pic"] as? String)
+            let content = payload.content ?? payload.text ?? payload.desc
+            let image = payload.image ?? payload.pic
             let webIsHTTP = web?.lowercased().hasPrefix("https://") == true || web?.lowercased().hasPrefix("http://") == true
             text = content?.trimmedNil ?? (webIsHTTP ? nil : web?.trimmedNil) ?? rawText
             webURLString = (webIsHTTP ? web : url)?.trimmedNil
             nativeURI = native?.trimmedNil
             imageURLString = image?.trimmedNil
+        }
+    }
+    private struct PrivateMessageSubCardPayload: Decodable {
+        let coverURL, cover, field1, jumpURL, jumpURLCamel, uri: String?
+        enum CodingKeys: String, CodingKey {
+            case coverURL = "cover_url", cover, field1, jumpURL = "jump_url", jumpURLCamel = "jumpUrl", uri
+        }
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            coverURL = c.soft(.coverURL)
+            cover = c.soft(.cover)
+            field1 = c.soft(.field1)
+            jumpURL = c.soft(.jumpURL)
+            jumpURLCamel = c.soft(.jumpURLCamel)
+            uri = c.soft(.uri)
+        }
+    }
+    private struct PrivateMessageTipSegmentPayload: Decodable {
+        let text: String?
+        enum CodingKeys: String, CodingKey { case text }
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            text = c.soft(.text)
+        }
+    }
+    private struct PrivateMessageContentPayload: Decodable {
+        let contentString, text, title, mainTitle, summary: String?
+        let contentTipSegments: [PrivateMessageTipSegmentPayload]?
+        let imageURL, coverURL, cover, thumb, picURL, url: String?
+        let imageURLs: [String]
+        let jumpURL, jumpURLCamel, jumpURI, uri: String?
+        let headline, author, sourceString: String?
+        let bvidValue, idValue, sourceValue, aidValue, ridValue, sourceIDValue, sourceIDSnakeValue: String?
+        let firstSubcard: PrivateMessageSubCardPayload?
+        enum CodingKeys: String, CodingKey {
+            case content, text, title, mainTitle = "main_title", summary
+            case imageURL = "image_url", coverURL = "cover_url", cover, thumb, picURL = "pic_url", url
+            case imageURLs = "image_urls", subCards = "sub_cards"
+            case jumpURL = "jump_url", jumpURLCamel = "jumpUrl", jumpURI = "jump_uri", uri
+            case headline, author, source, bvid, id, aid, rid, sourceID = "sourceID", sourceIDSnake = "source_id"
+        }
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            contentString = c.soft(.content)
+            if var tipArray = try? c.nestedUnkeyedContainer(forKey: .content) {
+                var segments = [PrivateMessageTipSegmentPayload]()
+                while !tipArray.isAtEnd {
+                    if let segment = (try? tipArray.decode(
+                        LossyDecodableElement<PrivateMessageTipSegmentPayload>.self))?.value {
+                        segments.append(segment)
+                    }
+                }
+                contentTipSegments = segments
+            } else {
+                contentTipSegments = nil
+            }
+            text = c.soft(.text)
+            title = c.soft(.title)
+            mainTitle = c.soft(.mainTitle)
+            summary = c.soft(.summary)
+            imageURL = c.soft(.imageURL)
+            coverURL = c.soft(.coverURL)
+            cover = c.soft(.cover)
+            thumb = c.soft(.thumb)
+            picURL = c.soft(.picURL)
+            url = c.soft(.url)
+            if var urlsArray = try? c.nestedUnkeyedContainer(forKey: .imageURLs) {
+                var parsedURLs = [String]()
+                while !urlsArray.isAtEnd {
+                    if let value = (try? urlsArray.decode(LossyDecodableElement<String>.self))?.value?.trimmedNil {
+                        parsedURLs.append(value)
+                    }
+                }
+                imageURLs = parsedURLs
+            } else {
+                imageURLs = []
+            }
+            if var subcardsArray = try? c.nestedUnkeyedContainer(forKey: .subCards) {
+                var first: PrivateMessageSubCardPayload?
+                while !subcardsArray.isAtEnd && first == nil {
+                    first = (try? subcardsArray.decode(
+                        LossyDecodableElement<PrivateMessageSubCardPayload>.self))?.value
+                }
+                firstSubcard = first
+            } else {
+                firstSubcard = nil
+            }
+            jumpURL = c.soft(.jumpURL)
+            jumpURLCamel = c.soft(.jumpURLCamel)
+            jumpURI = c.soft(.jumpURI)
+            uri = c.soft(.uri)
+            headline = c.soft(.headline)
+            author = c.soft(.author)
+            sourceString = c.soft(.source)
+            bvidValue = AccountMessagePayloadDecoder.scalarString(in: c, key: .bvid)
+            idValue = AccountMessagePayloadDecoder.scalarString(in: c, key: .id)
+            sourceValue = AccountMessagePayloadDecoder.scalarString(in: c, key: .source)
+            aidValue = AccountMessagePayloadDecoder.scalarString(in: c, key: .aid)
+            ridValue = AccountMessagePayloadDecoder.scalarString(in: c, key: .rid)
+            sourceIDValue = AccountMessagePayloadDecoder.scalarString(in: c, key: .sourceID)
+            sourceIDSnakeValue = AccountMessagePayloadDecoder.scalarString(in: c, key: .sourceIDSnake)
         }
     }
     private struct PrivateMessageContent {
@@ -1079,23 +1361,28 @@ nonisolated enum AccountMessagePayloadDecoder {
         init(rawValue: String?, type: Int?) {
             let rawText = rawValue?.trimmedNil
             guard let rawText, let data = rawText.data(using: .utf8),
-                let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+                let payload = try? JSONDecoder.bili.decode(PrivateMessageContentPayload.self, from: data)
             else {
                 text = rawText ?? "[消息]"
                 imageURLString = nil
                 routeURL = nil
                 return
             }
-            let firstSubcard = (object["sub_cards"] as? [[String: Any]])?.first
-            let title = Self.firstString(in: object, keys: ["content", "text", "title", "main_title", "summary"])
-            let image = Self.firstString(in: object, keys: ["image_url", "cover_url", "cover", "thumb", "pic_url"])
-                ?? ((object["image_urls"] as? [Any])?.lazy.compactMap { ($0 as? String)?.trimmedNil }.first)
-                ?? Self.firstString(in: firstSubcard, keys: ["cover_url", "cover"])
-                ?? ((type == 2 || type == 6) ? Self.firstString(in: object, keys: ["url"]) : nil)
-            let directDestination = Self.firstString(in: object, keys: ["jump_url", "jumpUrl", "jump_uri", "uri"])
-                ?? ((type == 2 || type == 6) ? nil : Self.firstString(in: object, keys: ["url"]))
+            let firstSubcard = payload.firstSubcard
+            let title = Self.firstTrimmed([
+                payload.contentString, payload.text, payload.title, payload.mainTitle, payload.summary,
+            ])
+            let image = Self.firstTrimmed([
+                payload.imageURL, payload.coverURL, payload.cover, payload.thumb, payload.picURL,
+            ])
+                ?? payload.imageURLs.first
+                ?? Self.firstTrimmed([firstSubcard?.coverURL, firstSubcard?.cover])
+                ?? ((type == 2 || type == 6) ? payload.url?.trimmedNil : nil)
+            let directDestination = Self.firstTrimmed([
+                payload.jumpURL, payload.jumpURLCamel, payload.jumpURI, payload.uri,
+            ]) ?? ((type == 2 || type == 6) ? nil : payload.url?.trimmedNil)
             let destination =
-                directDestination ?? Self.inferredDestination(in: object, type: type, firstSubcard: firstSubcard)
+                directDestination ?? Self.inferredDestination(in: payload, type: type, firstSubcard: firstSubcard)
             switch type {
             case 1:
                 text = title ?? "[文字消息]"
@@ -1107,40 +1394,31 @@ nonisolated enum AccountMessagePayloadDecoder {
                 text = "[消息已撤回]"
                 imageURLString = nil
             case 7:
-                text = Self.joinedText([
-                        title, Self.firstString(in: object, keys: ["headline"]),
-                        Self.firstString(in: object, keys: ["author"]), ]) ?? "[分享]"
+                text = Self.joinedText([title, payload.headline, payload.author]) ?? "[分享]"
                 imageURLString = image
             case 10:
-                text = Self.joinedText([
-                        Self.firstString(in: object, keys: ["title"]),
-                        Self.firstString(in: object, keys: ["text", "content"]), ]) ?? "[通知]"
+                text = Self.joinedText([payload.title, Self.firstTrimmed([payload.text, payload.contentString])])
+                    ?? "[通知]"
                 imageURLString = image
             case 11:
-                text = Self.firstString(in: object, keys: ["title"]) ?? "[视频]"
+                text = payload.title?.trimmedNil ?? "[视频]"
                 imageURLString = image
             case 12:
-                text = Self.joinedText([
-                        Self.firstString(in: object, keys: ["title"]), Self.firstString(in: object, keys: ["summary"]),
-                    ]) ?? "[专栏]"
+                text = Self.joinedText([payload.title, payload.summary]) ?? "[专栏]"
                 imageURLString = image
             case 13:
                 text = title ?? "[图片卡片]"
                 imageURLString = image
             case 14:
                 text = Self.joinedText([
-                        Self.firstString(in: object, keys: ["title"]), Self.joinedText(
-                            [Self.firstString(in: object, keys: ["author"]), Self.firstValueString(in: object, keys: ["source"])],
-                            separator: " · "),
-                    ]) ?? "[分享卡片]"
+                    payload.title, Self.joinedText([payload.author, payload.sourceValue], separator: " · "),
+                ]) ?? "[分享卡片]"
                 imageURLString = image
             case 16:
-                text = Self.joinedText([
-                        Self.firstString(in: object, keys: ["main_title"]),
-                        Self.firstString(in: firstSubcard, keys: ["field1"]), ]) ?? "[视频合集]"
+                text = Self.joinedText([payload.mainTitle, firstSubcard?.field1]) ?? "[视频合集]"
                 imageURLString = image
             case 18:
-                text = Self.tipText(in: object) ?? title ?? "[提示消息]"
+                text = Self.tipText(in: payload) ?? title ?? "[提示消息]"
                 imageURLString = nil
             default:
                 text = title ?? "[消息]"
@@ -1148,46 +1426,40 @@ nonisolated enum AccountMessagePayloadDecoder {
             }
             routeURL = destination.flatMap { AccountMessageLinkResolver.resolve(nativeURI: $0, webURLString: $0) }
         }
-        private static func firstString(in object: [String: Any]?, keys: [String]) -> String? {
-            guard let object else { return nil }
-            return keys.lazy.compactMap { (object[$0] as? String)?.trimmedNil }.first
+        private static func firstTrimmed(_ values: [String?]) -> String? {
+            values.lazy.compactMap { $0?.trimmedNil }.first
         }
-        private static func firstValueString(in object: [String: Any], keys: [String]) -> String? {
-            keys.lazy.compactMap { key -> String? in
-                if let value = object[key] as? String { return value.trimmedNil }
-                if let value = object[key] as? NSNumber { return value.stringValue }
-                return nil
-            }.first
-        }
-        private static func inferredDestination(in object: [String: Any], type: Int?, firstSubcard: [String: Any]?)
-            -> String? {
+        private static func inferredDestination(
+            in payload: PrivateMessageContentPayload, type: Int?, firstSubcard: PrivateMessageSubCardPayload?
+        ) -> String? {
             func videoDest(fallbackID: String?) -> String? {
-                if let bvid = firstValueString(in: object, keys: ["bvid"]), !bvid.isEmpty {
+                if let bvid = payload.bvidValue, !bvid.isEmpty {
                     return "https://www.bilibili.com/video/\(bvid)"
                 }
                 return fallbackID.map { "https://www.bilibili.com/video/\($0.hasPrefix("av") ? $0 : "av\($0)")" }
             }
             switch type {
             case 7:
-                let id = firstValueString(in: object, keys: ["id"])
-                switch Int(firstValueString(in: object, keys: ["source"]) ?? "") {
+                let id = payload.idValue
+                switch Int(payload.sourceValue ?? "") {
                 case 2, 11: return id.map { "https://t.bilibili.com/\($0)" }
                 case 5: return videoDest(fallbackID: id)
                 case 6: return id.map { "https://www.bilibili.com/read/\($0.hasPrefix("cv") ? $0 : "cv\($0)")" }
                 case 16: return id.map { "https://www.bilibili.com/bangumi/play/\($0.hasPrefix("ep") ? $0 : "ep\($0)")" }
                 default: return nil
                 }
-            case 11: return videoDest(fallbackID: firstValueString(in: object, keys: ["aid", "id"]))
+            case 11: return videoDest(fallbackID: payload.aidValue ?? payload.idValue)
             case 12:
-                return firstValueString(in: object, keys: ["rid", "id"]).map {
+                return (payload.ridValue ?? payload.idValue).map {
                     "https://www.bilibili.com/read/\($0.hasPrefix("cv") ? $0 : "cv\($0)")"
                 }
             case 14:
-                guard firstString(in: object, keys: ["source"]) == "直播",
-                    let roomID = firstValueString(in: object, keys: ["sourceID", "source_id", "id"])
+                guard payload.sourceString?.trimmedNil == "直播",
+                    let roomID = payload.sourceIDValue ?? payload.sourceIDSnakeValue ?? payload.idValue
                 else { return nil }
                 return "https://live.bilibili.com/\(roomID)"
-            case 16: return firstString(in: firstSubcard, keys: ["jump_url", "jumpUrl", "uri"])
+            case 16:
+                return Self.firstTrimmed([firstSubcard?.jumpURL, firstSubcard?.jumpURLCamel, firstSubcard?.uri])
             default: return nil
             }
         }
@@ -1199,25 +1471,32 @@ nonisolated enum AccountMessagePayloadDecoder {
             }
             return vals.isEmpty ? nil : vals.joined(separator: separator)
         }
-        private static func tipText(in object: [String: Any]) -> String? {
-            let content = (object["content"] as? [[String: Any]])
-                ?? (object["content"] as? String).flatMap { $0.data(using: .utf8) }.flatMap {
-                    (try? JSONSerialization.jsonObject(with: $0)) as? [[String: Any]]
-                }
-            guard let content else { return nil }
-            let vals = content.compactMap { ($0["text"] as? String)?.trimmedNil }
+        private static func tipText(in payload: PrivateMessageContentPayload) -> String? {
+            let segments: [PrivateMessageTipSegmentPayload]?
+            if let inlineSegments = payload.contentTipSegments {
+                segments = inlineSegments
+            } else if let data = payload.contentString?.data(using: .utf8),
+                let decoded = try? JSONDecoder.bili.decode(
+                    [LossyDecodableElement<PrivateMessageTipSegmentPayload>].self, from: data) {
+                segments = decoded.compactMap(\.value)
+            } else {
+                segments = nil
+            }
+            guard let segments else { return nil }
+            let vals = segments.compactMap { $0.text?.trimmedNil }
             return vals.isEmpty ? nil : vals.joined(separator: "\n")
         }
     }
-    private static func integer(_ value: Any?) -> Int? {
-        if let v = value as? Int { return v }
-        if let v = value as? NSNumber { return v.intValue }
-        if let v = value as? String { return Int(v) }
-        return nil
-    }
-    private static func string(_ value: Any?) -> String? {
-        if let v = value as? String { return v.trimmedNil }
-        if let v = value as? NSNumber { return v.stringValue }
+    private static func scalarString<K: CodingKey>(in container: KeyedDecodingContainer<K>, key: K) -> String? {
+        if let value = try? container.decodeIfPresent(String.self, forKey: key) { return value.trimmedNil }
+        if let value = try? container.decodeIfPresent(Int.self, forKey: key) { return String(value) }
+        if let value = try? container.decodeIfPresent(Double.self, forKey: key) {
+            if value.isFinite, value.rounded(.towardZero) == value,
+                value >= Double(Int.min), value < Double(Int.max) {
+                return String(Int(value))
+            }
+            return String(value)
+        }
         return nil
     }
 }

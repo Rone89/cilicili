@@ -894,10 +894,7 @@ extension BiliAPIClient {
     ) async throws -> DynamicFeedData {
         let observer: (@Sendable (Data) -> Void)? = diskSnapshotIdentity.map { identity in
             { data in
-                guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                    let code = object["code"] as? NSNumber, code.intValue == 0, let payload = object["data"],
-                    !(payload is NSNull)
-                else { return }
+                guard Self.isValidDynamicSnapshotPayload(data) else { return }
                 Task(priority: .utility) { await DynamicFeedDiskSnapshotStore.shared.store(data, for: identity) }
             }
         }
@@ -1310,21 +1307,68 @@ extension BiliAPIClient {
         guard !candidates.isEmpty else { throw BiliAPIError.missingPayload }
         return candidates
     }
-    private static func decodeLiveRoomsFallback(from data: Data) throws -> [LiveRoom] {
-        guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-            let dataObject = object["data"] as? [String: Any]
-        else { return [] }
-        for key in ["recommend_room_list", "room_list", "list"] {
-            guard let rawRooms = dataObject[key] as? [[String: Any]], !rawRooms.isEmpty else { continue }
-            return rawRooms.compactMap { rawRoom in
-                guard JSONSerialization.isValidJSONObject(rawRoom),
-                    let roomData = try? JSONSerialization.data(withJSONObject: rawRoom),
-                    let room = try? JSONDecoder.bili.decode(LiveRoom.self, from: roomData), room.roomID > 0
-                else { return nil }
-                return room
-            }
+    private nonisolated struct DynamicSnapshotValidationEnvelope: Decodable {
+        let code: Int?
+        let hasData: Bool
+        enum CodingKeys: String, CodingKey { case code, data }
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            code = c.lossyInt(.code)
+            hasData = c.contains(.data) && ((try? c.decodeNil(forKey: .data)) == false)
         }
-        return []
+    }
+    private nonisolated struct LossyDecodableElement<T: Decodable>: Decodable {
+        let value: T?
+        init(from decoder: Decoder) throws { value = try? T(from: decoder) }
+    }
+    private nonisolated struct LiveRoomsFallbackData: Decodable {
+        let rooms: [LiveRoom]
+        enum CodingKeys: String, CodingKey {
+            case recommendRoomList = "recommend_room_list", roomList = "room_list", list
+        }
+        init(from decoder: Decoder) throws {
+            guard let c = try? decoder.container(keyedBy: CodingKeys.self) else {
+                rooms = []
+                return
+            }
+            for key in [CodingKeys.recommendRoomList, .roomList, .list] {
+                if var array = try? c.nestedUnkeyedContainer(forKey: key) {
+                    var decoded = [LiveRoom]()
+                    if let count = array.count { decoded.reserveCapacity(count) }
+                    while !array.isAtEnd {
+                        if let room = (try? array.decode(LossyDecodableElement<LiveRoom>.self))?.value,
+                            room.roomID > 0 {
+                            decoded.append(room)
+                        }
+                    }
+                    if !decoded.isEmpty {
+                        rooms = decoded
+                        return
+                    }
+                }
+            }
+            rooms = []
+        }
+    }
+    private nonisolated struct LiveRoomsFallbackEnvelope: Decodable {
+        let data: LiveRoomsFallbackData?
+        enum CodingKeys: String, CodingKey { case data }
+        init(from decoder: Decoder) throws {
+            guard let c = try? decoder.container(keyedBy: CodingKeys.self) else {
+                data = nil
+                return
+            }
+            data = try? c.decodeIfPresent(LiveRoomsFallbackData.self, forKey: .data)
+        }
+    }
+    nonisolated static func isValidDynamicSnapshotPayload(_ data: Data) -> Bool {
+        guard let envelope = try? JSONDecoder.bili.decode(DynamicSnapshotValidationEnvelope.self, from: data) else {
+            return false
+        }
+        return envelope.code == 0 && envelope.hasData
+    }
+    nonisolated static func decodeLiveRoomsFallback(from data: Data) throws -> [LiveRoom] {
+        try JSONDecoder.bili.decode(LiveRoomsFallbackEnvelope.self, from: data).data?.rooms ?? []
     }
 }
 

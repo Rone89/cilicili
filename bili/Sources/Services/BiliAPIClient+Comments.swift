@@ -1439,6 +1439,13 @@ extension BiliAPIClient {
                 "source": "web_normal", "ga": "1",
             ], cookieHeader: context.cookieHeader, retryPolicy: .idempotentMutation)
     }
+    private nonisolated struct DynamicThumbRequestBody: Encodable {
+        let dynIDStr: String
+        let up: Int
+        enum CodingKeys: String, CodingKey {
+            case dynIDStr = "dyn_id_str", up
+        }
+    }
     func setDynamicLike(dynamicID: String, liked: Bool) async throws {
         guard let normalizedID = dynamicID.trimmedNil else { throw BiliAPIError.missingPayload }
         let (csrf, context) = try await requireInteractionCSRF()
@@ -1446,7 +1453,8 @@ extension BiliAPIClient {
             referer: "https://t.bilibili.com/\(normalizedID)", cookieHeader: context.cookieHeader)
         request.httpMethod = "POST"
         request.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONSerialization.data(withJSONObject: ["dyn_id_str": normalizedID, "up": liked ? 1 : 2])
+        request.httpBody = try JSONEncoder().encode(
+            DynamicThumbRequestBody(dynIDStr: normalizedID, up: liked ? 1 : 2))
         let (data, _) = try await data(
             for: request, priority: URLSessionTask.highPriority, retryPolicy: .idempotentMutation)
         guard !data.isEmpty else { throw BiliAPIError.emptyData }
