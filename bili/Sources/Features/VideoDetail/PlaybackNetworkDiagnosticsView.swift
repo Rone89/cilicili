@@ -243,7 +243,15 @@ private func diagnosticMultilineRow(_ title: String, _ value: String) -> some Vi
 
 private struct ObservedNetworkPlayerSection: View {
     @ObservedObject var playerViewModel: PlayerStateViewModel
+    @ObservedObject private var diagnosticsStore: PlayerDiagnosticsStore
+    @ObservedObject private var loadingProgressStore: PlayerLoadingProgressStore
     let fallbackMessage: String?
+    init(playerViewModel: PlayerStateViewModel, fallbackMessage: String?) {
+        self.playerViewModel = playerViewModel
+        self._diagnosticsStore = ObservedObject(wrappedValue: playerViewModel.diagnosticsStore)
+        self._loadingProgressStore = ObservedObject(wrappedValue: playerViewModel.loadingProgressStore)
+        self.fallbackMessage = fallbackMessage
+    }
     var body: some View {
         Section("播放器") {
             ForEach(PlaybackNetworkPlayerDiagnosticSnapshot.rows(playerViewModel: playerViewModel), id: \.0) {

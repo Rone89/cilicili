@@ -124,7 +124,7 @@ struct PlayerSurfaceSnapshot: Equatable {
         observe(viewModel.$isPictureInPictureActive)
         observe(viewModel.$isPictureInPictureEnabled)
         observe(viewModel.$recentSponsorBlockSkipNotice)
-        viewModel.$loadingProgress.removeDuplicates { abs($0 - $1) < 0.01 }
+        viewModel.loadingProgressStore.$loadingProgress.removeDuplicates { abs($0 - $1) < 0.01 }
             .sink { [weak self] _ in self?.scheduleSnapshotRefresh() }.store(in: &cancellables)
     }
     private func scheduleSnapshotRefresh() {

@@ -2027,6 +2027,7 @@ struct PlayerCastSheet: View {
     @State private var isResolvingStream = false
     @State private var isSwitchingQuality = false
     @State private var isPreparingAirPlayStream = false
+    @State private var isAirPlayStoreSwitching = false
     @State private var showsSearchStatusBanner = false
     @State private var airPlayErrorMessage: String?
     @State private var qualityFeedbackMessage: String?
@@ -2309,6 +2310,49 @@ struct PlayerCastSheet: View {
                 ?? Empty<Bool, Never>().eraseToAnyPublisher()
         ) { _ in
             syncNavigationBridge()
+        }
+        .onReceive(
+            (request.localPlayer?.airPlayStore.$airPlayAvailableQualities.eraseToAnyPublisher())
+                ?? Empty<[CastQualityOption], Never>().eraseToAnyPublisher()
+        ) { qualities in
+            if !qualities.isEmpty, resolvedAvailableQualities != qualities {
+                resolvedAvailableQualities = qualities
+            }
+        }
+        .onReceive(
+            (request.localPlayer?.airPlayStore.$airPlayDirectStreamErrorMessage.eraseToAnyPublisher())
+                ?? Empty<String?, Never>().eraseToAnyPublisher()
+        ) { message in
+            if castManager.isAirPlayRouteActive, airPlayErrorMessage != message {
+                airPlayErrorMessage = message
+            }
+        }
+        .onReceive(
+            (request.localPlayer?.airPlayStore.$airPlayDirectStreamQuality.eraseToAnyPublisher())
+                ?? Empty<Int?, Never>().eraseToAnyPublisher()
+        ) { quality in
+            guard castManager.isAirPlayRouteActive, !isSwitchingQuality, !isPreparingAirPlayStream,
+                  let quality else { return }
+            preferredQualityQN = quality
+            if let title = request.localPlayer?.airPlayStore.airPlayDirectStreamQualityTitle {
+                selectedQualityTitleOverride = title
+            }
+        }
+        .onReceive(
+            (request.localPlayer?.airPlayStore.$airPlayDirectStreamQualityTitle.eraseToAnyPublisher())
+                ?? Empty<String?, Never>().eraseToAnyPublisher()
+        ) { title in
+            guard castManager.isAirPlayRouteActive, !isSwitchingQuality, !isPreparingAirPlayStream,
+                  let title else { return }
+            selectedQualityTitleOverride = title
+        }
+        .onReceive(
+            (request.localPlayer?.airPlayStore.$isSwitchingAirPlayDirectStream.eraseToAnyPublisher())
+                ?? Empty<Bool, Never>().eraseToAnyPublisher()
+        ) { isSwitching in
+            if isAirPlayStoreSwitching != isSwitching {
+                isAirPlayStoreSwitching = isSwitching
+            }
         }
         .onChange(of: isShowingDeviceSwitcher) { _, _ in
             syncNavigationBridge()
@@ -3520,7 +3564,7 @@ struct PlayerCastSheet: View {
         PlayerCastConsolePolicy.resolvedStatusBannerText(
             isResolvingStream: isResolvingStream,
             isSwitchingQuality: isSwitchingQuality,
-            isPreparingAirPlayStream: isPreparingAirPlayStream,
+            isPreparingAirPlayStream: isPreparingAirPlayStream || (activeRoute.isAirPlay && isAirPlayStoreSwitching),
             airPlayErrorMessage: airPlayErrorMessage,
             isSearchingDLNA: castManager.isSearching,
             showsSearchBanner: showsSearchStatusBanner,
@@ -3539,6 +3583,7 @@ struct PlayerCastSheet: View {
                 if isResolvingStream
                     || isSwitchingQuality
                     || isPreparingAirPlayStream
+                    || (activeRoute.isAirPlay && isAirPlayStoreSwitching)
                     || castManager.isConnecting
                     || (showsSearchStatusBanner && castManager.isSearching)
                     || isDLNABuffering

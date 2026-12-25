@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import XCTest
 
@@ -131,5 +132,108 @@ import XCTest
         XCTAssertNotNil(object["firstCorrectSurfaceGeometryMilliseconds"])
         XCTAssertNotNil(object["firstOverlayGeometryMilliseconds"])
         XCTAssertNotNil(object["danmakuCanvasConfiguredMilliseconds"])
+    }
+
+    func testDiagnosticsStoreUpdatesIsolateMainPlayerObjectWillChange() {
+        let player = PlayerStateViewModel(
+            videoURL: nil, audioURL: nil, title: "diag-isolation", referer: "https://www.bilibili.com",
+            engine: AVPlayerHLSBridgeEngine())
+        defer { player.stop() }
+
+        var playerEvents = 0
+        var diagnosticsEvents = 0
+        var cancellables = Set<AnyCancellable>()
+        player.objectWillChange.sink { playerEvents += 1 }.store(in: &cancellables)
+        player.diagnosticsStore.objectWillChange.sink { diagnosticsEvents += 1 }.store(in: &cancellables)
+
+        var nextDiagnostics = PlayerEngineDiagnostics.empty
+        nextDiagnostics.engineName = "AVPlayerHLSBridgeEngine"
+        nextDiagnostics.codec = "hevc"
+        nextDiagnostics.resolution = "1920x1080"
+        nextDiagnostics.frameRate = "60"
+        let reason = HLSBridgeFailureReason(
+            layer: .remoteRange, category: .timeout, statusCode: 504,
+            urlHost: "example.com", rangeDescription: "bytes=0-1", underlyingDescription: "timeout")
+
+        player.diagnosticsStore.setEngineDiagnostics(nextDiagnostics)
+        player.diagnosticsStore.setEngineDiagnostics(nextDiagnostics) // duplicate must be ignored
+        player.diagnosticsStore.setPrepareElapsedMilliseconds(120)
+        player.diagnosticsStore.setFirstFrameElapsedMilliseconds(380)
+        player.diagnosticsStore.incrementBufferingCount()
+        player.diagnosticsStore.setLastBufferingElapsedMilliseconds(640)
+        player.diagnosticsStore.incrementRecoveryAttemptCount()
+        player.diagnosticsStore.setLastFailureReason(reason)
+
+        XCTAssertEqual(player.engineDiagnostics, nextDiagnostics)
+        XCTAssertEqual(player.prepareElapsedMilliseconds, 120)
+        XCTAssertEqual(player.firstFrameElapsedMilliseconds, 380)
+        XCTAssertEqual(player.bufferingCount, 1)
+        XCTAssertEqual(player.lastBufferingElapsedMilliseconds, 640)
+        XCTAssertEqual(player.recoveryAttemptCount, 1)
+        XCTAssertEqual(player.lastFailureReason, reason)
+        XCTAssertEqual(diagnosticsEvents, 7)
+        XCTAssertEqual(playerEvents, 0)
+    }
+
+    func testLoadingProgressStoreUpdatesIsolateMainPlayerAndSyncSurfaceState() async {
+        let player = PlayerStateViewModel(
+            videoURL: nil, audioURL: nil, title: "progress-isolation", referer: "https://www.bilibili.com",
+            engine: AVPlayerHLSBridgeEngine())
+        let surfaceState = PlayerSurfaceStateModel()
+        surfaceState.bind(viewModel: player)
+        defer { player.stop() }
+
+        var playerEvents = 0
+        var progressEvents = 0
+        var cancellables = Set<AnyCancellable>()
+        player.objectWillChange.sink { playerEvents += 1 }.store(in: &cancellables)
+        player.loadingProgressStore.objectWillChange.sink { progressEvents += 1 }.store(in: &cancellables)
+
+        player.loadingProgressStore.setLoadingProgress(0.35)
+        player.loadingProgressStore.setLoadingProgress(0.35) // duplicate must be ignored
+        player.loadingProgressStore.setLoadingProgress(0.72)
+
+        XCTAssertEqual(player.loadingProgress, 0.72, accuracy: 0.0001)
+        XCTAssertEqual(progressEvents, 2)
+        XCTAssertEqual(playerEvents, 0)
+
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertEqual(surfaceState.loadingProgress, 0.72, accuracy: 0.0001)
+        XCTAssertEqual(playerEvents, 0)
+    }
+
+    func testAirPlayStateStoreUpdatesIsolateMainPlayerObjectWillChange() {
+        let player = PlayerStateViewModel(
+            videoURL: nil, audioURL: nil, title: "airplay-isolation", referer: "https://www.bilibili.com",
+            engine: AVPlayerHLSBridgeEngine())
+        defer { player.stop() }
+
+        var playerEvents = 0
+        var airPlayEvents = 0
+        var cancellables = Set<AnyCancellable>()
+        player.objectWillChange.sink { playerEvents += 1 }.store(in: &cancellables)
+        player.airPlayStore.objectWillChange.sink { airPlayEvents += 1 }.store(in: &cancellables)
+
+        let qualities = [
+            CastQualityOption(qn: 80, title: "1080P 高清"),
+            CastQualityOption(qn: 64, title: "720P 高清"),
+        ]
+        player.airPlayStore.setIsSwitchingAirPlayDirectStream(true)
+        player.airPlayStore.setIsUsingAirPlayDirectStream(true)
+        player.airPlayStore.setAirPlayDirectStreamErrorMessage("准备失败")
+        player.airPlayStore.setAirPlayDirectStreamQuality(80)
+        player.airPlayStore.setAirPlayDirectStreamQualityTitle("1080P 高清")
+        player.airPlayStore.setAirPlayAvailableQualities(qualities)
+        player.airPlayStore.setSuppressesAutomaticAirPlayExternalPlayback(true)
+
+        XCTAssertTrue(player.isSwitchingAirPlayDirectStream)
+        XCTAssertTrue(player.isUsingAirPlayDirectStream)
+        XCTAssertEqual(player.airPlayDirectStreamErrorMessage, "准备失败")
+        XCTAssertEqual(player.airPlayDirectStreamQuality, 80)
+        XCTAssertEqual(player.airPlayDirectStreamQualityTitle, "1080P 高清")
+        XCTAssertEqual(player.airPlayAvailableQualities, qualities)
+        XCTAssertTrue(player.suppressesAutomaticAirPlayExternalPlayback)
+        XCTAssertEqual(airPlayEvents, 7)
+        XCTAssertEqual(playerEvents, 0)
     }
 }

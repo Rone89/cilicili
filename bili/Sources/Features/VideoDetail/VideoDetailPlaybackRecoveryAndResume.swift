@@ -814,7 +814,7 @@ extension VideoDetailViewModel {
     func observeFirstFrameMetrics(
         _ playerViewModel: PlayerStateViewModel, variant: PlayVariant, resumeCandidate: PlaybackResumeCandidate
     ) {
-        stablePlayerFirstFrameCancellable = playerViewModel.$firstFrameElapsedMilliseconds.compactMap { $0 }.first()
+        stablePlayerFirstFrameCancellable = playerViewModel.diagnosticsStore.$firstFrameElapsedMilliseconds.compactMap { $0 }.first()
             .sink { [weak self, weak playerViewModel] firstFrameElapsedMilliseconds in
                 guard let self, let playerViewModel, self.stablePlayerViewModel === playerViewModel else { return }
                 self.finishPlaybackStartupWaiters(with: .firstFrame)

@@ -517,10 +517,24 @@ extension View {
 private struct PlayerPerformanceOverlayObservedLiveDiagnosticsSection: View {
     @ObservedObject var diagnosticsStore: VideoDetailNetworkDiagnosticsRenderStore
     @ObservedObject var playerViewModel: PlayerStateViewModel
+    @ObservedObject private var playerDiagnosticsStore: PlayerDiagnosticsStore
+    init(diagnosticsStore: VideoDetailNetworkDiagnosticsRenderStore, playerViewModel: PlayerStateViewModel) {
+        self.diagnosticsStore = diagnosticsStore
+        self.playerViewModel = playerViewModel
+        self._playerDiagnosticsStore = ObservedObject(wrappedValue: playerViewModel.diagnosticsStore)
+    }
     var body: some View {
         liveDiagnosticsCardView(
             rows: buildLiveDiagnosticRows(diagnosticsStore: diagnosticsStore, playerViewModel: playerViewModel),
-            isFailure: playerViewModel.errorMessage?.isEmpty == false || playerViewModel.lastFailureReason != nil)
+            isFailure: playerViewModel.errorMessage?.isEmpty == false || playerDiagnosticsStore.lastFailureReason != nil)
+    }
+}
+
+private struct PlayerPerformanceOverlayEngineDiagnosticsText: View {
+    @ObservedObject var diagnosticsStore: PlayerDiagnosticsStore
+    var body: some View {
+        Text(diagnosticsStore.engineDiagnostics.compactDescription).foregroundStyle(.secondary).lineLimit(nil)
+            .fixedSize(horizontal: false, vertical: true)
     }
 }
 
@@ -915,7 +929,9 @@ struct PlayerPerformanceOverlay: View {
     private func diagnosticsSection(_ session: PlayerPerformanceSession) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             if let detailSource = session.detailSourceMessage { diagLabel(detailSource, "doc.text.magnifyingglass") }
-            if let diagnostics = playerViewModel?.engineDiagnostics { diagText(diagnostics.compactDescription) }
+            if let playerViewModel {
+                PlayerPerformanceOverlayEngineDiagnosticsText(diagnosticsStore: playerViewModel.diagnosticsStore)
+            }
             if let decodeLog = session.decodeLogMessage {
                 diagLabel(
                     decodeLog, "cpu", color: decodeLog.localizedCaseInsensitiveContains("success") ? .green : .orange,

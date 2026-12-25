@@ -395,8 +395,19 @@ private struct BiliPlayerMoreControlsSheet: View {
     @AppStorage(PlaybackRecoveryTestSettings.showsPlayerMenuEntryKey) private var showsRecoveryTestEntry = false
     @AppStorage(PlaybackDeveloperMenuPolicy.showsPlayerDebugEntriesKey) private var showsPlayerDebugEntries = false
     @ObservedObject var viewModel: PlayerStateViewModel
+    @ObservedObject private var diagnosticsStore: PlayerDiagnosticsStore
     let configuration: BiliPlayerViewConfiguration
     @Binding var showsRateChoices: Bool
+    init(
+        viewModel: PlayerStateViewModel,
+        configuration: BiliPlayerViewConfiguration,
+        showsRateChoices: Binding<Bool>
+    ) {
+        self.viewModel = viewModel
+        self._diagnosticsStore = ObservedObject(wrappedValue: viewModel.diagnosticsStore)
+        self.configuration = configuration
+        self._showsRateChoices = showsRateChoices
+    }
     var body: some View {
         NavigationStack {
             List {
@@ -507,14 +518,14 @@ private struct BiliPlayerMoreControlsSheet: View {
         }.appNativeNonVideoSheetSizing(kind: .shortContent, wideSizing: .form)
     }
     private var decodeTitle: String {
-        let diagnostics = viewModel.engineDiagnostics
+        let diagnostics = diagnosticsStore.engineDiagnostics
         var parts = [diagnostics.decodePath.title]
         if diagnostics.hardwareDecodeRequested { parts.append("硬解") }
         if let compat = diagnostics.isHardwareDecodeCompatible { parts.append(compat ? "硬解兼容" : "硬解不兼容") }
         return parts.joined(separator: " · ")
     }
     private var videoFormatTitle: String {
-        let diagnostics = viewModel.engineDiagnostics
+        let diagnostics = diagnosticsStore.engineDiagnostics
         let codecName = diagnostics.codec.flatMap { codec -> String? in
             guard !codec.isEmpty else { return nil }
             switch codec.uppercased() {

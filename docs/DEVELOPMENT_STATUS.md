@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1170`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1171`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,27 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-26：P3-A 播放器状态广播治理与模块化——剥离诊断、加载进度与 AirPlay 三大子 Store 根治播放期 2.5s 全树重绘广播，并将 5,589 行 `PlayerStateViewModel` 拆解为 4 个模块文件，Build 1171）
+- **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1171`。
+- **已实现改动**：
+  1. **剥离 3 个高频/垂直响应式子 Store，`PlayerStateViewModel` `@Published` 属性从 `42` 个瘦身至 `27` 个**（新增 `bili/Sources/Features/Player/PlayerPlaybackStoresAndRemoteControl.swift`）：
+     - **`PlayerDiagnosticsStore`（7 项 `@Published`）**：剥离 `engineDiagnostics`、`prepareElapsedMilliseconds`、`firstFrameElapsedMilliseconds`、`bufferingCount`、`lastBufferingElapsedMilliseconds`、`recoveryAttemptCount`、`lastFailureReason`（均带值相等短路保护），根治稳态视频播放期每 `2.5s` 定时同步 `engineDiagnostics` 导致主 `PlayerStateViewModel.objectWillChange` 向外层 `BiliPlayerView`、`VideoSurfaceView` 等全树广播的无效重绘；仅在 `LivePlaybackDiagnosticsSheet`、`PlaybackNetworkDiagnosticsView`、`VideoDetailPlayerPerformanceOverlay`、`BiliPlayerMoreControlsSheet` 及 `VideoDetailPlaybackSettingsMenu` 的独立诊断叶子视图打开时按需订阅；
+     - **`PlayerLoadingProgressStore`（1 项 `@Published`）**：剥离缓冲/准备/Seek 期每 `0.5%` 微跳的 `loadingProgress`，仅由 `PlayerSurfaceStateModel`（`BiliPlayerLifecycleHost`）与网络诊断面板精准订阅；
+     - **`PlayerAirPlayStateStore`（7 项 `@Published`）**：剥离仅投屏控制台使用的 `isSwitchingAirPlayDirectStream`、`isUsingAirPlayDirectStream`、`airPlayDirectStreamErrorMessage`、`airPlayDirectStreamQuality`、`airPlayDirectStreamQualityTitle`、`airPlayAvailableQualities`、`suppressesAutomaticAirPlayExternalPlayback`，仅由 `PlayerCastSheet` 监听；
+     - 主 `PlayerStateViewModel` 保留全部 15 个非 `@Published` 的同名只读计算属性转发器，全仓命令式读取零改动兼容。
+  2. **将全仓剩余最大单体文件 `PlayerStateViewModel.swift`（5,589 行）按职责无损拆分为 4 个 `<= 1,818` 行高内聚模块**：
+     - `PlayerPlaybackStoresAndRemoteControl.swift`（`456` 行）：系统媒体控制会话 `PlayerRemoteControlSession`、轮询策略与 `PlayerPlaybackClock` / `PlayerDiagnosticsStore` / `PlayerLoadingProgressStore` / `PlayerAirPlayStateStore` 四大子 Store；
+     - `PlayerStateViewModel.swift`（`1,709` 行）：核心播放状态、画面宿主挂载/迁移/布局稳定化、AirPlay 直连协调与媒体准备/待命预热交接；
+     - `PlayerStateViewModel+SeekingAndRecovery.swift`（`1,818` 行）：播放控制、Scrub/合并 Seek、Seek 揭幕稳定器与启动续播恢复；
+     - `PlayerStateViewModel+PeriodicRefreshAndPiP.swift`（`1,736` 行）：前后台恢复、看门狗、周期性刷新、`SponsorBlock` 空降跳过与画中画（PiP）委托。
+  3. **新增 3 条定量状态隔离回归单测**（`biliTests/VideoDetailPlaybackDiagnosticsTests.swift`）：断言诊断 7 项、加载进度微跳与 AirPlay 7 项状态更新均正常同步目标子 Store 与 `PlayerSurfaceStateModel`，且主 `PlayerStateViewModel.objectWillChange` 触发次数严格为 **`0`**。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1171`）：
+  - **Release 编译**（`iOS 27.1` 模拟器 `04780036-FD65-4893-BEC1-1401DD821C06`）：`** BUILD SUCCEEDED **`（4 个拆分文件 **0 warning / 0 error**）。
+  - **Debug 单元测试**（经用户授权使用已启动的 `iPhone Duo` / `iOS 27.1` 模拟器 `04780036-FD65-4893-BEC1-1401DD821C06`，`-parallel-testing-enabled NO`）：13 套播放器核心直连测试集 **302/302 全部通过**——`PlayerFormalPlaybackConfigurationTests`（86/86）、`VideoStartupP0OptimizationTests`（52/52）、`VideoListenModeTests`（37/37）、`PlayerDisplayLockAndCastingTests`（34/34）、`SystemMiniPlayerCoordinatorTests`（26/26）、`PlayerSpeedBoostPolicyTests`（12/12）、`LiveRoomPlaybackLifecycleTests`（11/11）、`PlayerPlaybackControlsVisibilityModelTests`（10/10）、`ActivePlaybackCoordinatorTests`（9/9）、`VideoDetailPlaybackDiagnosticsTests`（9/9，含 3 条新增隔离单测）、`PlayerOverlappingSeekTests`（8/8）、`PlayerVolumeHUDSuppressionTests`（4/4）、`StartupResumeSeekOwnershipTests`（4/4）。
+- **待后续推进与待设备验收**：
+  - 待后续推进：P3-B（将 `AccountMessageService` 与 `LiveDanmakuService` 的手工 `JSONSerialization` 字典拆包迁移为强类型 `Decodable`）、以及次一批 3,700～4,160 行大文件按需拆分；
+  - 待设备验收：Build `1171` 尚未安装至真机 `RCe2027` 实测。
 
 ### 本轮更新（2026-12-26：P2 模块化无损拆分——将 `BiliModels`、`PerformanceServices` 与 `AVPlayerHLSBridgeEngine` 三大 5,000～7,270 行巨型文件按职责拆解为 13 个高内聚模块文件，Build 1170）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1170`。

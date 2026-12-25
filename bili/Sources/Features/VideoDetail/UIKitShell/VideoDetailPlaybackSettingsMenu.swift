@@ -619,13 +619,53 @@ nonisolated enum PlaybackDeveloperMenuPolicy {
     }
 }
 
+private struct SurfaceOnlyDiagnosticsCompactSummaryText: View {
+    @ObservedObject var diagnosticsStore: PlayerDiagnosticsStore
+    let isListenMode: Bool
+    let forceHardwareDecode: Bool
+    var body: some View {
+        Text(
+            PlaybackSettingsSummaryFormatter.diagnosticsCompactSummary(
+                diagnostics: diagnosticsStore.engineDiagnostics,
+                isListenMode: isListenMode,
+                forceHardwareDecode: forceHardwareDecode)
+        )
+    }
+}
+
+private struct SurfaceOnlyLandscapeDiagnosticsMenuRow: View {
+    @ObservedObject var diagnosticsStore: PlayerDiagnosticsStore
+    let isListenMode: Bool
+    let forceHardwareDecode: Bool
+    let action: () -> Void
+    var body: some View {
+        SurfaceOnlyLandscapeMenuRow(
+            title: "解码与播放信息", systemImage: "cpu",
+            accessory: PlaybackSettingsSummaryFormatter.diagnosticsCompactSummary(
+                diagnostics: diagnosticsStore.engineDiagnostics,
+                isListenMode: isListenMode,
+                forceHardwareDecode: forceHardwareDecode), showsChevron: true, action: action)
+    }
+}
+
 struct SurfaceOnlyPlaybackDiagnosticsAndInfoPage: View {
     @AppStorage(PlaybackDeveloperMenuPolicy.showsPlayerDebugEntriesKey) private var showsPlayerDebugEntries = false
     @AppStorage(PlaybackRecoveryTestSettings.showsPlayerMenuEntryKey) private var showsRecoveryTestEntry = false
     @ObservedObject var detailViewModel: VideoDetailViewModel
     @ObservedObject var viewModel: PlayerStateViewModel
+    @ObservedObject private var diagnosticsStore: PlayerDiagnosticsStore
     @ObservedObject var libraryStore: LibraryStore
     let usesLandscapePanel: Bool
+    init(
+        detailViewModel: VideoDetailViewModel, viewModel: PlayerStateViewModel,
+        libraryStore: LibraryStore, usesLandscapePanel: Bool
+    ) {
+        self.detailViewModel = detailViewModel
+        self.viewModel = viewModel
+        self._diagnosticsStore = ObservedObject(wrappedValue: viewModel.diagnosticsStore)
+        self.libraryStore = libraryStore
+        self.usesLandscapePanel = usesLandscapePanel
+    }
     private var showsDebugControls: Bool {
         PlaybackDeveloperMenuPolicy.showsDebugControls(
             showsPlayerDebugEntries: showsPlayerDebugEntries, showsRecoveryTestEntry: showsRecoveryTestEntry)
@@ -693,12 +733,12 @@ struct SurfaceOnlyPlaybackDiagnosticsAndInfoPage: View {
     private var edgeScrimBinding: Binding<Bool> {
         storeToggle(\.playerControlEdgeScrimEnabled, libraryStore.setPlayerControlEdgeScrimEnabled)
     }
-    private var decodeTitle: String { SurfaceOnlyPlaybackFormatText.decodeTitle(for: viewModel.engineDiagnostics) }
+    private var decodeTitle: String { SurfaceOnlyPlaybackFormatText.decodeTitle(for: diagnosticsStore.engineDiagnostics) }
     private var videoFormatTitle: String {
-        SurfaceOnlyPlaybackFormatText.videoFormatTitle(for: viewModel.engineDiagnostics)
+        SurfaceOnlyPlaybackFormatText.videoFormatTitle(for: diagnosticsStore.engineDiagnostics)
     }
     private var dynamicRangeTitle: String {
-        SurfaceOnlyPlaybackFormatText.dynamicRangeDisplayTitle(for: viewModel.engineDiagnostics.dynamicRange)
+        SurfaceOnlyPlaybackFormatText.dynamicRangeDisplayTitle(for: diagnosticsStore.engineDiagnostics.dynamicRange)
     }
     private var mediaFormatLabel: String { detailViewModel.isVideoListenModeEnabled ? "音频格式" : "视频格式" }
     private var mediaFormatSystemImage: String { detailViewModel.isVideoListenModeEnabled ? "waveform" : "film" }
@@ -1446,11 +1486,10 @@ struct SurfaceOnlyMoreControlsSheet: View {
                         HStack {
                             PlaybackSettingsRowLabel(title: "解码与播放信息", systemImage: "cpu")
                             Spacer()
-                            Text(
-                                PlaybackSettingsSummaryFormatter.diagnosticsCompactSummary(
-                                    diagnostics: viewModel.engineDiagnostics,
-                                    isListenMode: detailViewModel.isVideoListenModeEnabled,
-                                    forceHardwareDecode: libraryStore.forceHardwareDecodeEnabled)
+                            SurfaceOnlyDiagnosticsCompactSummaryText(
+                                diagnosticsStore: viewModel.diagnosticsStore,
+                                isListenMode: detailViewModel.isVideoListenModeEnabled,
+                                forceHardwareDecode: libraryStore.forceHardwareDecodeEnabled
                             ).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                         }
                     }
@@ -1648,12 +1687,10 @@ struct SurfaceOnlyLandscapeMoreControlsOverlay: View {
                         ) { subpage = .danmakuStability }
                         Divider().padding(.leading, 44)
                     }
-                    SurfaceOnlyLandscapeMenuRow(
-                        title: "解码与播放信息", systemImage: "cpu",
-                        accessory: PlaybackSettingsSummaryFormatter.diagnosticsCompactSummary(
-                            diagnostics: viewModel.engineDiagnostics,
-                            isListenMode: detailViewModel.isVideoListenModeEnabled,
-                            forceHardwareDecode: libraryStore.forceHardwareDecodeEnabled), showsChevron: true
+                    SurfaceOnlyLandscapeDiagnosticsMenuRow(
+                        diagnosticsStore: viewModel.diagnosticsStore,
+                        isListenMode: detailViewModel.isVideoListenModeEnabled,
+                        forceHardwareDecode: libraryStore.forceHardwareDecodeEnabled
                     ) { subpage = .diagnosticsAndInfo }
                 }.surfaceOnlyLandscapeGlassGroup()
             }.padding(12)

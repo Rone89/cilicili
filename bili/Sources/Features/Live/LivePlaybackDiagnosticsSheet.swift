@@ -122,16 +122,21 @@ private func livePresentationSizeText(_ size: CGSize) -> String {
 
 private struct LivePlaybackDiagnosticsPlayerRows: View {
     @ObservedObject var playerViewModel: PlayerStateViewModel
+    @ObservedObject private var diagnosticsStore: PlayerDiagnosticsStore
+    init(playerViewModel: PlayerStateViewModel) {
+        self.playerViewModel = playerViewModel
+        self._diagnosticsStore = ObservedObject(wrappedValue: playerViewModel.diagnosticsStore)
+    }
     var body: some View {
-        let diagnostics = playerViewModel.engineDiagnostics
+        let diagnostics = diagnosticsStore.engineDiagnostics
         let spec = [diagnostics.codec, diagnostics.resolution, diagnostics.frameRate.map { "\($0) fps" },
             diagnostics.dynamicRange.rawValue.uppercased(), ].compactMap { $0?.nilIfEmpty }.joined(separator: " · ")
         LivePlaybackDiagnosticsRow("阶段", value: playerViewModel.playbackPhase.diagnosticTitle)
-        LivePlaybackDiagnosticsRow("首帧", value: msText(playerViewModel.firstFrameElapsedMilliseconds), monospaced: true)
-        LivePlaybackDiagnosticsRow("Prepare", value: msText(playerViewModel.prepareElapsedMilliseconds), monospaced: true)
-        LivePlaybackDiagnosticsRow("缓冲", value: "\(playerViewModel.bufferingCount) 次", monospaced: true)
+        LivePlaybackDiagnosticsRow("首帧", value: msText(diagnosticsStore.firstFrameElapsedMilliseconds), monospaced: true)
+        LivePlaybackDiagnosticsRow("Prepare", value: msText(diagnosticsStore.prepareElapsedMilliseconds), monospaced: true)
+        LivePlaybackDiagnosticsRow("缓冲", value: "\(diagnosticsStore.bufferingCount) 次", monospaced: true)
         LivePlaybackDiagnosticsRow(
-            "最近缓冲", value: msText(playerViewModel.lastBufferingElapsedMilliseconds), monospaced: true)
+            "最近缓冲", value: msText(diagnosticsStore.lastBufferingElapsedMilliseconds), monospaced: true)
         LivePlaybackDiagnosticsRow("播放器", value: diagnostics.engineName)
         LivePlaybackDiagnosticsRow("播放链路", value: diagnostics.playbackPipeline.title)
         LivePlaybackDiagnosticsRow("解码", value: diagnostics.decodePath.title)
