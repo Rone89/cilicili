@@ -4,7 +4,7 @@
 
 ## 当前基线与环境
 
-- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1172`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
+- **仓库与分支**：https://github.com/Rone89/cilicili · 当前主分支 `main` 处于 `2.2.4`（Build `1173`，本地检查点提交，未推送远端；远端 `origin/main` 处于 `e61c99ae` 对应 Build `1135`，最近远端发布标签 `v2.2.4` 对应 Build `1127`）
 - **最新已发布版本**：`2.2.4`（Build `1127`）· GitHub Release：https://github.com/Rone89/cilicili/releases/tag/v2.2.4
 - **未签名 Release IPA**：`build/release-unsigned-ipa/bili-release-unsigned.ipa`（`25.10 MiB`，Bundle ID：`com.rayc.cilicili`，SHA-256：`b1ec0f44052968781d659041951e242ebdf2eeca7156ee4f241a0b4a6428747e`）
 - **开发环境与约束**：
@@ -16,6 +16,29 @@
 ---
 
 ## 近期开发与发版记录（v2.0.3 – v2.2.4）
+
+### 本轮更新（2026-12-26：P4-A 次一批巨型视图宿主文件无损模块化拆分——将 `VideoDetailShellSurfaceHost`、`VideoDetailSwiftUIContainer` 与 `PlayerCastSheet` 三大 3,812～4,160 行单体文件按职责拆解为 9 个 `<= 1,997` 行模块文件，Build 1173）
+- **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1173`。
+- **已实现改动**（11,801 行核心视图宿主与投屏源码 1:1 零行为变更无损拆分，全仓最大单体文件上限从 `4,160` 行进一步压降至 `3,182` 行）：
+  1. **`bili/Sources/Features/VideoDetail/UIKitShell/VideoDetailShellSurfaceHost.swift`（4,160 行 → 3 个文件，仅 5 处最小跨文件可见性放宽）**：
+     - `PlayerSurfaceControllerAndStatusViews.swift`（`640` 行）：`DirectUIKitPlayerSurfaceHostView`、`PlayerSurfaceController`、全屏时钟/电量状态监控与 `UIView` 布局/动画辅助扩展；
+     - `VideoDetailShellSurfaceHost.swift`（`1,992` 行）：`VideoDetailShellSurfaceHost` 核心画面宿主、`PlayerSurfaceHosting` 与竖屏分页 `PortraitFeedPagingPresenting`；
+     - `VideoDetailShellPlayerOverlayViews.swift`（`1,538` 行）：`VideoDetailShellOverlaySnapshot`、`VideoDetailShellOverlayState`、`SurfaceOnlyPlayerOverlayRoot`、听视频封面层、纯 UIKit 发弹幕/更多菜单按钮与全屏状态栏。
+  2. **`bili/Sources/Features/VideoDetail/VideoDetailSwiftUIContainer.swift`（3,829 行 → 3 个文件，0 处可见性放宽）**：
+     - `VideoDetailRotationPolicies.swift`（`415` 行）：沉浸式导航栏/旋转合并/恢复策略、`PlaybackRotationCoordinator`、`GeometryProxy` 辅助与旋转帧率浮窗；
+     - `VideoDetailSwiftUIContainer.swift`（`1,997` 行）：`VideoDetailSwiftUIContainerModel`、竖屏流恢复遮罩、交互播放层与 `VideoDetailSwiftUIContainerViewController`；
+     - `VideoDetailRotationBridgeViewController.swift`（`1,427` 行）：折叠顶栏手势桥接与 `VideoDetailRotationBridgeViewController` 全套旋转/转场/手势委托。
+  3. **`bili/Sources/Features/Player/PlayerCastSheet.swift`（3,812 行 → 3 个文件，仅 6 处最小跨文件可见性放宽）**：
+     - `PlayerCastPolicies.swift`（`562` 行）：全部纯 `nonisolated` 可单测投屏路由、清晰度、本地会话、占位遮罩与控制台策略；
+     - `PlayerCastPresentationAndComponents.swift`（`1,451` 行）：全区域原生 AirPlay 触发器、音量条/弹性滑块、独立全屏投屏转场容器、`PlayerActiveCastPlaceholderOverlay` 与自适应玻璃/封面/本地播放隔离组件；
+     - `PlayerCastSheet.swift`（`1,809` 行）：`PlayerCastSheet` 主视图、清晰度菜单、设备选择/投屏中控制台/切设备状态页与底部操作栏。
+- **已验证结果**（共享 `Xcode-27` 缓存，Build `1173`）：
+  - **独立代码守恒脚本核验**：与拆分前 `HEAD` 逐行做非空/非 `import` 多重集合比对——域 1 `missing=5, added=5`（严格等于 5 处最小可见性放宽）、域 2 `missing=0, added=0`（100% 字节级行守恒）、域 3 `missing=6, added=6`（严格等于 6 处最小可见性放宽），业务逻辑 100% 守恒；详情域 `toolbarVisibility(.hidden, for: .tabBar)` 维持 `0` 匹配。
+  - **Release 编译**（`iOS 27.1` 模拟器 `04780036-FD65-4893-BEC1-1401DD821C06`）：`** BUILD SUCCEEDED **`（0 error，0 条 `#MemberImportVisibility` 警告）。
+  - **Debug 单元测试**（经用户授权使用已启动的 `iPhone Duo` / `iOS 27.1` 模拟器 `04780036-FD65-4893-BEC1-1401DD821C06`，`-parallel-testing-enabled NO`）：13 套详情页/旋转/播放器宿主与投屏测试集 **162/162 全部通过**——`AdaptiveLayoutAndPlayerIdentityTests`（39/39）、`PlayerDisplayLockAndCastingTests`（34/34）、`VideoDetailCompactPageSelectorTests`（16/16）、`PlayerSurfaceVerticalAdjustmentPolicyTests`（14/14）、`VideoDetailSubtitleStoreTests`（13/13）、`VideoDetailTabSwipeNavigationTests`（12/12）、`VideoDetailPlaybackDiagnosticsTests`（9/9）、`VideoDetailInteractionReliabilityTests`（5/5）、`VideoDetailOwnerMenuTests`（5/5）、`VideoDetailTripleFavoriteSyncTests`（5/5）、`PhaseSevenVideoDetailAndLiveEfficiencyTests`（4/4）、`StartupResumeSeekOwnershipTests`（4/4）、`VideoDetailFormalPerformancePolicyTests`（2/2）。
+- **待后续推进与待设备验收**：
+  - 待后续推进：可按需继续推进 P4-B（并发手工锁与 `@unchecked Sendable` 热点现代化，如 `HLSRemoteRangeStreaming` 等）或剩余 2,700～3,182 行热点文件按需拆解；
+  - 待设备验收：Build `1173` 尚未安装至真机 `RCe2027` 实测。
 
 ### 本轮更新（2026-12-26：P3-B 服务层 JSON 编解码强类型收敛——清零 `bili/Sources/Services` 全部手写 `JSONSerialization` 与 `[String: Any]` 字典拆包，迁移为容错 `Codable`，Build 1172）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1172`。
@@ -40,9 +63,9 @@
   - **Release 编译**（`iOS 27.1` 模拟器 `04780036-FD65-4893-BEC1-1401DD821C06`）：`** BUILD SUCCEEDED **`（本次修改代码 **0 新增 warning / 0 error**）。
   - **Debug 单元测试**（经用户授权使用已启动的 `iPhone Duo` / `iOS 27.1` 模拟器 `04780036-FD65-4893-BEC1-1401DD821C06`，`-parallel-testing-enabled NO`）：6 套消息、直播弹幕与动态相关测试集 **78/78 全部通过**——`AccountMessageModelsTests`（30/30）、`LiveDanmakuRenderStoreTests`（19/19）、`LiveDanmakuServiceTests`（14/14）、`AppleHIGPartFourDynamicArticleLiveTests`（5/5）、`NativePrivateMessagePresentationTests`（5/5）、`PhaseThirteenProtobufLiveWebSocketAndSubtitleOptimizationTests`（5/5）。
   - **真机 Release 编译与无线安装**（`make device-install` + `SKIP_BUILD=1 ./Scripts/install_device.sh`，复用共享 `Xcode-27` 缓存）：`** BUILD SUCCEEDED **`，签名校验通过（版本 `2.2.4 (1172)`，Bundle ID `app.bamboo2779.brussels691`，Team `G933USCY46`，二进制 SHA-256 `512b83a757a298db04dca7434c88de46fafd88ab335b0579a7023438e940e4af`），已无线覆盖安装至真机 `RCe2027`（`00008160-001C311028434036`）并自动拉起运行。
-- **待后续推进与待设备验收**：
-  - 待后续推进：初始 P0 → P1 → P2 → P3-A → P3-B 架构治理主线已全部收官；后续可按需推进次一批 3,700～4,160 行视图宿主文件（`VideoDetailShellSurfaceHost` / `VideoDetailSwiftUIContainer` / `PlayerCastSheet`）模块化拆分或并发锁（`@unchecked Sendable`）现代化演进；
-  - 待设备验收：Build `2.2.4 (1172)`（含 P3-A 播放器状态隔离与 P3-B 服务层强类型 `Codable` 重构）已安装并在 `RCe2027` 拉起，待真机实测确认视频播放、投屏/诊断面板、消息中心/私信与直播间实时弹幕体验。
+  - **真机实测验收**（`RCe2027`，Build `2.2.4 (1172)`）：用户真机实测反馈未出现问题（P3-A 播放器三大子 Store 状态隔离与 4 文件拆分、P3-B 全服务层强类型 `Codable` 收敛均已真机验证通过）。
+- **待后续推进**：
+  - 已衔接至 Build `1173`（P4-A 次一批三大巨型视图宿主文件无损拆分）。
 
 ### 本轮更新（2026-12-26：P3-A 播放器状态广播治理与模块化——剥离诊断、加载进度与 AirPlay 三大子 Store 根治播放期 2.5s 全树重绘广播，并将 5,589 行 `PlayerStateViewModel` 拆解为 4 个模块文件，Build 1171）
 - **分支与版本**：`main` 分支本地提交检查点（未推送远端）；全部 6 处目标配置同步为 `MARKETING_VERSION = 2.2.4`、`CURRENT_PROJECT_VERSION = 1171`。
